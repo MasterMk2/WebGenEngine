@@ -4,6 +4,7 @@
 // index.html#p=<id>.
 
 import { cleanPath, cleanTitle, dateLabel, FOOTER, HEADER, newPostId, pageIdFor, postTemplate, today } from './posts-core.mjs';
+import { createEntries } from './entries.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -19,6 +20,8 @@ let siteMode = false;
 let withBlog = false;
 // Ids in use (pages, deleted pages and the parts), so a new page never takes another's.
 let taken = new Set([HEADER, FOOTER]);
+// The site's data types (data.md §5): their lists here and the form of one thing (#e=<id>).
+let entries = null;
 
 // The line under the form; `action` is a button after the text, such as 元に戻す.
 function status(text, kind = '', action = null) {
@@ -120,13 +123,13 @@ function renderDeleted(pages) {
     const li = document.createElement('li');
     const title = document.createElement('span');
     title.className = 'post-title';
-    title.textContent = page.title;
+    title.textContent = page.title || '（題名なし）';
     const side = document.createElement('span');
     side.className = 'post-side';
     const meta = document.createElement('span');
     meta.className = 'post-meta';
     meta.textContent = `${dateLabel(today(new Date(page.deletedAt)))}に削除`;
-    side.append(meta, rowButton('元に戻す', `「${page.title}」を元に戻す`, '', () => restore(page)));
+    side.append(meta, rowButton('元に戻す', `「${page.title || '（題名なし）'}」を元に戻す`, '', () => restore(page)));
     li.append(title, side);
     list.append(li);
   }
@@ -153,12 +156,13 @@ async function refresh() {
     render(listed.pages);
     if (withBlog) render(listed.sitePages ?? [], $('page-list'), WORDS.site.empty);
     if (Array.isArray(listed.parts)) renderParts(listed.parts);
+    if (entries && Array.isArray(listed.entries)) entries.renderLists(listed.entries);
   } else {
     status(said(listed, `${words.list}を読み込めませんでした。`), 'error');
   }
-  const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
+  const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? []), ...(deleted.entries ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
   if (deleted.ok) renderDeleted(gone);
-  taken = new Set([HEADER, FOOTER, ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
+  taken = new Set([HEADER, FOOTER, ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
   return listed.ok;
 }
 
@@ -277,8 +281,34 @@ if (ping.ok === false) {
     $('view-site').hidden = false;
   }
   $('new-date').value = today();
+  // A site's data types, each with a list of its things (data.md §5).
+  if (siteMode && Array.isArray(ping.types) && ping.types.length > 0) {
+    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken });
+    $('trash-label').textContent = '削除したもの';
+    window.addEventListener('hashchange', route);
+  }
+  await refresh();
+  await route();
+}
+
+// #e=<id> is the form of one thing; anything else is the lists.
+async function route() {
+  if (!entries) return;
+  const id = /^#e=([a-z0-9-]{1,64})$/.exec(location.hash)?.[1];
+  if (id) {
+    await entries.open(id);
+    return;
+  }
+  await entries.close();
   await refresh();
 }
+
+$('entry-back').addEventListener('click', (event) => {
+  event.preventDefault();
+  // The list is the page without a hash; replaced, so "back" in the browser returns to the form.
+  history.pushState(null, '', location.pathname + location.search);
+  route();
+});
 
 // A new site page: its id comes from its path; another page with the same id is never opened.
 async function createPage(title) {

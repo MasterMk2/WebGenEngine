@@ -17,10 +17,12 @@ require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Site.php';
+require __DIR__ . '/Data.php';
 require __DIR__ . '/StaticFiles.php';
 
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Data;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\StaticFiles;
@@ -57,6 +59,8 @@ if (str_starts_with($path, '/api/')) {
         hosts: ["127.0.0.1:{$port}", "localhost:{$port}"],
         blog: $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer),
         site: $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR)),
+        // A site's data types (data.md §2); a wrong declaration fails loudly here.
+        data: $siteName !== '' && is_file($data . '/types.json') ? Data::fromDeclaration(json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR)) : null,
     );
     $headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
     [$status, $body] = $api->handle($_SERVER['REQUEST_METHOD'], $path, (string) file_get_contents('php://input'), $headers);

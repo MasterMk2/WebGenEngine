@@ -1,0 +1,50 @@
+// Tests for data-core.mjs: the shared cases in packages/server/fixtures/data.json (Data.php runs
+// them too), and the helpers only the editor has. Usage: node --test packages/editor/data-core.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { checkEntry, cleanKey, decode, encode, entryId, firstMissing, mergeFields, randomKey, titleOf } from './data-core.mjs';
+
+const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/data.json', import.meta.url), 'utf8'));
+const type = fixture.editor;
+
+for (const c of fixture.cases) {
+  test(`data.json: ${c.name}`, () => {
+    assert.deepEqual(checkEntry(type, c.source), c.error);
+    if (c.error === null) {
+      assert.equal(firstMissing(type, c.source), c.missing);
+      assert.equal(titleOf(type, c.source), c.title);
+    }
+  });
+}
+
+test('encode keeps the declared order, leaves out empty fields, and reads back as it was', () => {
+  const source = encode(type, { order: 2, name: '合成', kind: '', when: '1日目\n2日目', extra: 'x' });
+  assert.equal(source, '{\n  "v": 1,\n  "fields": {\n    "name": "合成",\n    "when": "1日目\\n2日目",\n    "order": 2\n  }\n}\n');
+  assert.equal(checkEntry(type, source), null);
+  assert.deepEqual(decode(source), { name: '合成', when: '1日目\n2日目', order: 2 });
+});
+
+test('a thing’s id and the names typed for it', () => {
+  assert.equal(entryId('event', 'event-chorus'), 'data-event-event-chorus');
+  assert.equal(entryId('event', 'a--b'), null);
+  assert.equal(entryId('event', 'x'.repeat(54)), null);
+  assert.equal(entryId('event', 'x'.repeat(53)), `data-event-${'x'.repeat(53)}`);
+  assert.equal(cleanKey(' Event  Chorus '), 'event-chorus');
+  assert.equal(cleanKey('a_b--c-'), 'a-b-c');
+  assert.equal(cleanKey('コーラス'), null);
+  assert.equal(cleanKey(''), null);
+  assert.equal(randomKey(new Uint8Array([0, 171])), '00ab');
+});
+
+test('a conflict is merged field by field: one side’s change is kept, both sides’ differing changes keep theirs', () => {
+  const base = { name: '合成', when: '1日目', order: 1 };
+  const mine = { name: '合成', when: '1日目 10:00', order: 2, site: '/a.html' };
+  const theirs = { name: '合成の企画', when: '1日目', order: 3 };
+  assert.deepEqual(mergeFields(type, base, mine, theirs), {
+    merged: { name: '合成の企画', kind: '', photo: '', when: '1日目 10:00', site: '/a.html', order: 3 },
+    clashes: ['並び順'],
+  });
+  // The same change on both sides is no clash.
+  assert.deepEqual(mergeFields(type, base, { ...base, order: 5 }, { ...base, order: 5 }).clashes, []);
+});

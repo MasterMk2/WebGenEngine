@@ -120,6 +120,32 @@ small { font-size: var(--wge-font-size-sm); }
   .wge-nav { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 }
 
+/* A list of data (data.md §4): cards in as many columns as fit, grouped under a heading each, with
+   links to the groups first. A card that a link points at (exhibitors.html#…) is outlined. */
+.wge-collection { display: flex; flex-direction: column; gap: var(--wge-space-lg); }
+.wge-collection-jump { display: flex; flex-wrap: wrap; gap: var(--wge-space-xs) var(--wge-space-sm); }
+.wge-collection-jump a { display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: 0.875rem; border: 1px solid color-mix(in srgb, var(--wge-color-primary) 35%, var(--wge-color-background)); border-radius: 999px; color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); font-weight: 700; text-decoration: none; }
+.wge-collection-jump a:hover { background: color-mix(in srgb, var(--wge-color-primary) 8%, var(--wge-color-background)); }
+.wge-collection-group { display: flex; flex-direction: column; gap: var(--wge-space-md); }
+.wge-collection-group-title { margin: 0; padding-block-end: 0.375rem; border-block-end: 2px solid var(--wge-color-primary); color: var(--wge-color-primary); font-size: 1.25rem; line-height: 1.4; scroll-margin-top: var(--wge-space-md); }
+.wge-collection-empty { margin: 0; }
+.wge-bg-primary :is(.wge-collection-jump a, .wge-collection-group-title) { color: var(--wge-color-on-primary); border-color: var(--wge-color-on-primary); }
+.wge-bg-inverse :is(.wge-collection-jump a, .wge-collection-group-title) { color: var(--wge-color-on-inverse); border-color: var(--wge-color-on-inverse); }
+.wge-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--wge-space-md); margin: 0; padding: 0; list-style: none; }
+.wge-card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid color-mix(in srgb, var(--wge-color-text) 14%, var(--wge-color-background)); border-radius: var(--wge-radius); background: var(--wge-color-background); color: var(--wge-color-text); scroll-margin-top: var(--wge-space-md); }
+.wge-card:target { outline: 3px solid var(--wge-color-primary); outline-offset: 2px; }
+.wge-card a { color: var(--wge-color-primary); }
+.wge-card-image { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; background: var(--wge-color-subtle); }
+.wge-card-body { display: flex; flex-direction: column; gap: 0.375rem; padding: var(--wge-space-md); }
+.wge-card-badge { align-self: flex-start; margin: 0; padding: 0.125rem 0.625rem; border-radius: 999px; background: var(--wge-color-subtle); color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); font-weight: 700; line-height: 1.6; }
+.wge-card-title { margin: 0; font-size: 1.125rem; line-height: 1.5; }
+.wge-card-sub { margin: 0; color: color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background)); font-size: var(--wge-font-size-sm); }
+.wge-card-meta { display: grid; gap: 0.25rem; margin: 0.25rem 0 0; font-size: var(--wge-font-size-sm); }
+.wge-card-meta > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--wge-space-sm); }
+.wge-card-meta dt { color: var(--wge-color-primary); font-weight: 700; }
+.wge-card-meta dd { margin: 0; }
+.wge-card-text { margin: 0.25rem 0 0; font-size: 0.9375rem; line-height: 1.8; }
+
 /* The site's header and footer (site.md §5): set apart from the page by a line. */
 .wge-site-header { border-block-end: 1px solid var(--wge-color-subtle); }
 .wge-site-footer { border-block-start: 1px solid var(--wge-color-subtle); }

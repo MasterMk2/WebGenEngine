@@ -47,6 +47,7 @@
     <ul class="post-list" id="page-list"></ul>
     <p class="posts-hint">下書きのページは「削除」で一覧から外せます。公開中のページは「非公開に戻す」で下書きにしてから削除します。書き出し先を変えたページは、次に公開したときに移ります。WGE が書いていない今のページと同じ場所には、公開できません。</p>
   </section>
+  <div class="types" id="types" hidden></div>
   <section id="parts" aria-labelledby="parts-title" hidden>
     <h2 id="parts-title">共通の部分</h2>
     <ul class="post-list" id="part-list"></ul>
@@ -57,6 +58,24 @@
     <p class="posts-hint">元に戻すと、下書きとして一覧に戻ります。</p>
     <ul class="post-list" id="trash-list"></ul>
   </details>
+</main>
+<main class="posts entry-view" id="entry" aria-labelledby="entry-title" hidden>
+  <p class="entry-back"><a href="#" id="entry-back">‹ 一覧へ</a></p>
+  <div class="entry-head">
+    <h1 id="entry-title">読み込んでいます…</h1>
+    <code class="post-path" id="entry-key"></code>
+  </div>
+  <p class="entry-state" id="entry-state"></p>
+  <form class="entry-form" id="entry-form" novalidate>
+    <div class="entry-fields" id="entry-fields"></div>
+  </form>
+  <p class="posts-hint">書くと自動で下書きに保存します。「公開に必須」の欄は、公開するときに要ります。</p>
+  <div class="entry-actions" id="entry-actions">
+    <button type="button" class="primary" id="entry-publish">公開</button>
+    <button type="button" id="entry-unpublish" hidden>非公開に戻す</button>
+    <span class="save-state" id="entry-save" role="status" aria-live="polite"></span>
+  </div>
+  <p class="posts-status" id="entry-status" role="status" aria-live="polite"></p>
 </main>
 <script type="module" src="posts.mjs"></script>
 </body>

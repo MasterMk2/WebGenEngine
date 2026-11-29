@@ -48,7 +48,142 @@ final class Api
         private readonly ?Blog $blog = null,
         /** With a site, each page is written where its path says, and only files WGE wrote are touched (site.md) */
         private readonly ?Site $site = null,
+        /** The site's data types (data.md): things kept one by one and listed in the pages; a site's only */
+        private readonly ?Data $data = null,
     ) {
+    }
+
+    // ------------------------------------------------------------ data (data.md)
+
+    /** Whether things of data types are kept: a site with types declared. */
+    private function hasData(): bool
+    {
+        return $this->data !== null && $this->site !== null;
+    }
+
+    /** [type, key] when $pageId is a thing of a declared type (data.md §3), else null. */
+    private function entryOf(string $pageId): ?array
+    {
+        return $this->hasData() ? $this->data->entryOf($pageId) : null;
+    }
+
+    /** Whether $pageId is kept for things: never a page nor a post once types are declared. */
+    private function isEntryId(string $pageId): bool
+    {
+        return $this->hasData() && Data::reserved($pageId);
+    }
+
+    // A thing's content must read back against its type, as a page's source must (checkSource).
+    private function checkEntrySource(string $type, mixed $source): ?array
+    {
+        if (!is_string($source) || strlen($source) > self::MAX_SOURCE || !mb_check_encoding($source, 'UTF-8')) {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        $problem = Data::checkEntry($this->data->type($type), $source);
+        return $problem === null ? null : self::reply(422, ['ok' => false, 'reason' => 'invalid'] + $problem);
+    }
+
+    /**
+     * The things (deleted ones left out), each with its draft's content: of one type, or all of
+     * them, in the declared order of the types and each type's own order.
+     *
+     * @return list<array{id: string, type: string, key: string, values: array<string, mixed>, title: string, published: int|null, savedAt: int|null}>
+     */
+    private function entryRows(?string $only = null): array
+    {
+        $rows = $this->db->query("SELECT id, draft_source, published, draft_saved_at FROM pages WHERE id LIKE 'data-%' AND id NOT IN (SELECT id FROM deleted_pages)")->fetchAll(PDO::FETCH_ASSOC);
+        $byType = [];
+        foreach ($rows as $r) {
+            $of = $this->data->entryOf((string) $r['id']);
+            if ($of === null || ($only !== null && $of[0] !== $only)) {
+                continue;
+            }
+            $type = $this->data->type($of[0]);
+            $byType[$of[0]][] = [
+                'id' => (string) $r['id'],
+                'type' => $of[0],
+                'key' => $of[1],
+                'values' => Data::valuesOf((string) $r['draft_source']),
+                'title' => Data::titleOf($type, (string) $r['draft_source']),
+                'published' => $r['published'] === null ? null : (int) $r['published'],
+                'savedAt' => $r['draft_saved_at'] === null ? null : (int) $r['draft_saved_at'],
+            ];
+        }
+        $all = [];
+        foreach ($this->data->typeIds() as $id) {
+            array_push($all, ...$this->data->sorted($id, $byType[$id] ?? []));
+        }
+        return $all;
+    }
+
+    /** @return list<array{id: string, type: string, key: string, title: string, published: bool, savedAt: int|null}> */
+    private function listEntries(): array
+    {
+        return array_map(static fn (array $e): array => ['id' => $e['id'], 'type' => $e['type'], 'key' => $e['key'], 'title' => $e['title'], 'published' => $e['published'] !== null, 'savedAt' => $e['savedAt']], $this->entryRows());
+    }
+
+    /** @return list<array{id: string, type: string, key: string, title: string, deletedAt: int}> */
+    private function listDeletedEntries(): array
+    {
+        $rows = $this->db->query("SELECT d.id, d.at, p.draft_source FROM deleted_pages d JOIN pages p ON p.id = d.id WHERE d.id LIKE 'data-%' ORDER BY d.at DESC, d.id")->fetchAll(PDO::FETCH_ASSOC);
+        $list = [];
+        foreach ($rows as $r) {
+            $of = $this->data->entryOf((string) $r['id']);
+            if ($of !== null) {
+                $list[] = ['id' => (string) $r['id'], 'type' => $of[0], 'key' => $of[1], 'title' => Data::titleOf($this->data->type($of[0]), (string) $r['draft_source']), 'deletedAt' => (int) $r['at']];
+            }
+        }
+        return $list;
+    }
+
+    /**
+     * The published things of a type, in its order, with their published content: what a
+     * Collection lists (data.md §4).
+     *
+     * @return list<array{id: string, values: array<string, mixed>}>
+     */
+    private function publishedEntries(string $type): array
+    {
+        if (!$this->data->has($type)) {
+            return [];
+        }
+        $q = $this->db->prepare("SELECT p.id, v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published
+            WHERE p.id LIKE ? ESCAPE '!' AND p.id NOT IN (SELECT id FROM deleted_pages)");
+        $q->execute([str_replace(['!', '%', '_'], ['!!', '!%', '!_'], Data::PREFIX . $type . '-') . '%']);
+        $things = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $of = $this->data->entryOf((string) $r['id']);
+            if ($of !== null && $of[0] === $type) {
+                $things[] = ['id' => (string) $r['id'], 'values' => Data::valuesOf((string) $r['source'])];
+            }
+        }
+        return $this->data->sorted($type, $things);
+    }
+
+    // The renderer for a page $depth folders down: with types declared, each Collection in it is
+    // filled with its published things, their pictures and links made relative to the page.
+    private function rendererAt(int $depth): Renderer
+    {
+        if (!$this->hasData()) {
+            return $this->renderer;
+        }
+        $up = str_repeat('../', $depth);
+        return $this->renderer->withCollection(fn (array $props, string $indent): ?string => $this->data->render(
+            $props,
+            $this->publishedEntries((string) ($props['type'] ?? '')),
+            $indent,
+            static fn (string $value): string => Site::relative($value, $up),
+        ));
+    }
+
+    // After a thing is published or taken back: every published page and post again, since any of
+    // them may list it (as after the header or footer, site.md §5).
+    private function rewriteForData(): void
+    {
+        $this->rewriteAll();
+        if ($this->withBlog()) {
+            $this->rewritePosts();
+        }
     }
 
     /** The header and footer (site.md §5): a site's, and since 2026-11-25 a blog's too (blog.md §8). */
@@ -97,21 +232,25 @@ final class Api
         }
         if ($method === 'GET' && $path === '/api/ping') {
             return self::reply(200, ['ok' => true] + ($this->siteUrl !== null ? ['siteUrl' => $this->siteUrl] : []) + ($this->blog !== null ? ['blog' => true, 'blogTitle' => $this->blog->title()] : [])
-                + ($this->site !== null ? ['site' => true, 'siteName' => $this->site->name()] : []) + ($this->hasParts() ? ['parts' => true] : []));
+                + ($this->site !== null ? ['site' => true, 'siteName' => $this->site->name()] : []) + ($this->hasParts() ? ['parts' => true] : [])
+                + ($this->hasData() ? ['types' => $this->data->forEditor()] : []));
         }
         if ($method === 'GET' && $path === '/api/pages') {
             // The header and footer are listed apart from the pages (site.md §5, blog.md §8).
+            // Things of data types too, apart from both (data.md §3.1).
+            $entries = $this->hasData() ? ['entries' => $this->listEntries()] : [];
             if ($this->withBlog()) {
-                return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false, 'post'), 'sitePages' => $this->listPages(false, 'page'), 'parts' => $this->listParts()]);
+                return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false, 'post'), 'sitePages' => $this->listPages(false, 'page'), 'parts' => $this->listParts()] + $entries);
             }
-            return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false)] + ($this->hasParts() ? ['parts' => $this->listParts()] : []));
+            return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false)] + ($this->hasParts() ? ['parts' => $this->listParts()] : []) + $entries);
         }
         if ($method === 'GET' && $path === '/api/deleted-pages') {
+            $entries = $this->hasData() ? ['entries' => $this->listDeletedEntries()] : [];
             if ($this->withBlog()) {
                 $deleted = $this->listDeleted();
-                return self::reply(200, ['ok' => true, 'pages' => array_values(array_filter($deleted, fn (array $p): bool => $this->isPost($p['id']))), 'sitePages' => array_values(array_filter($deleted, fn (array $p): bool => !$this->isPost($p['id'])))]);
+                return self::reply(200, ['ok' => true, 'pages' => array_values(array_filter($deleted, fn (array $p): bool => $this->isPost($p['id']))), 'sitePages' => array_values(array_filter($deleted, fn (array $p): bool => !$this->isPost($p['id'])))] + $entries);
             }
-            return self::reply(200, ['ok' => true, 'pages' => $this->listDeleted()]);
+            return self::reply(200, ['ok' => true, 'pages' => $this->listDeleted()] + $entries);
         }
         if ($path === '/api/media') {
             if ($method !== 'POST') {
@@ -131,6 +270,11 @@ final class Api
         // A site's or a blog's own parts are its header and footer only.
         $isPart = $this->hasParts() && Site::isPart($pageId);
         if ($this->hasParts() && !$isPart && str_starts_with($pageId, Site::PART_PREFIX)) {
+            return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        // With types declared, data-… are things of those types only (data.md §3).
+        $entry = $this->entryOf($pageId);
+        if ($entry === null && $this->isEntryId($pageId)) {
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
         $versionId = isset($m[3]) ? (int) $m[3] : null;
@@ -163,6 +307,9 @@ final class Api
         switch ($action) {
             case 'load':
                 $source = $input['initialSource'] ?? null;
+                if ($entry !== null) {
+                    return $this->loadEntry($store, $pageId, $entry[0], $source, $input);
+                }
                 if (($problem = $this->checkSource($source)) !== null) {
                     return $problem;
                 }
@@ -203,13 +350,17 @@ final class Api
                 if (!is_int($base)) {
                     return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
                 }
-                if (($problem = $this->checkSource($source)) !== null) {
+                if (($problem = $entry !== null ? $this->checkEntrySource($entry[0], $source) : $this->checkSource($source)) !== null) {
                     return $problem;
                 }
                 return $this->result($store->saveDraft($source, $base));
             case 'meta':
                 if ($isPart) {
                     return self::reply(409, ['ok' => false, 'reason' => 'part']);
+                }
+                // A thing's title is one of its fields (data.md §3).
+                if ($entry !== null) {
+                    return self::reply(409, ['ok' => false, 'reason' => 'entry']);
                 }
                 $post = $this->isPost($pageId);
                 if (($problem = $this->checkMeta($input, $post)) !== null) {
@@ -238,6 +389,9 @@ final class Api
                 if (!is_int($revision)) {
                     return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
                 }
+                if ($entry !== null) {
+                    return $this->publishEntry($store, $pageId, $entry[0], $revision);
+                }
                 // A site's page is not published over a file WGE did not write (site.md §4).
                 if ($this->site !== null && !$this->isPost($pageId) && ($problem = $this->checkWritable($pageId)) !== null) {
                     return $problem;
@@ -260,7 +414,9 @@ final class Api
                     return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
                 }
                 $result = $store->undoPublish($id, $unpublish);
-                if ($result['ok']) {
+                if ($result['ok'] && $entry !== null) {
+                    $this->rewriteForData();
+                } elseif ($result['ok']) {
                     $this->writeSite($pageId, $store->publishedSource());
                     if ($this->isBlogPost($pageId)) {
                         $this->rewriteBlogPosts();
@@ -282,6 +438,49 @@ final class Api
                 return $this->result($store->restore());
         }
         return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
+    }
+
+    // A thing is made with "create": true (its id must be new, deleted ones too) or opened as it is.
+    // It has no title nor path of its own (data.md §3).
+    private function loadEntry(PageStore $store, string $pageId, string $type, mixed $source, array $input): array
+    {
+        if (array_key_exists('meta', $input)) {
+            return self::reply(409, ['ok' => false, 'reason' => 'entry']);
+        }
+        $create = $input['create'] ?? false;
+        if (!is_bool($create)) {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        if (($problem = $this->checkEntrySource($type, $source)) !== null) {
+            return $problem;
+        }
+        if ($create) {
+            $q = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
+            $q->execute([$pageId]);
+            if ($q->fetchColumn() !== false) {
+                return self::reply(409, ['ok' => false, 'reason' => 'exists']);
+            }
+        }
+        return self::reply(200, ['ok' => true] + $store->load($source) + ['meta' => null]);
+    }
+
+    // Publishing needs the required fields (the title's too); a draft may be without them.
+    private function publishEntry(PageStore $store, string $pageId, string $type, int $revision): array
+    {
+        $q = $this->db->prepare('SELECT draft_source, draft_revision FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if ($row !== false && (int) $row['draft_revision'] === $revision) {
+            $missing = Data::firstMissing($this->data->type($type), (string) $row['draft_source']);
+            if ($missing !== null) {
+                return self::reply(409, ['ok' => false, 'reason' => 'incomplete', 'field' => $missing]);
+            }
+        }
+        $result = $store->publish($revision);
+        if ($result['ok']) {
+            $this->rewriteForData();
+        }
+        return $this->result($result);
     }
 
     // A page on another site can send a plain form POST here, but not one with a custom header
@@ -384,7 +583,7 @@ final class Api
      */
     private function isPost(string $pageId): bool
     {
-        if (!$this->withBlog() || $pageId === 'top' || Site::isPart($pageId)) {
+        if (!$this->withBlog() || $pageId === 'top' || Site::isPart($pageId) || $this->isEntryId($pageId)) {
             return false;
         }
         $q = $this->db->prepare('SELECT path FROM page_meta WHERE id = ?');
@@ -426,7 +625,7 @@ final class Api
             return null;
         }
         foreach ($this->db->query('SELECT id FROM pages')->fetchAll(PDO::FETCH_COLUMN) as $other) {
-            if ((string) $other !== $pageId && !Site::isPart((string) $other) && !$this->isPost((string) $other) && $this->pathOf((string) $other) === $path) {
+            if ((string) $other !== $pageId && !Site::isPart((string) $other) && !$this->isEntryId((string) $other) && !$this->isPost((string) $other) && $this->pathOf((string) $other) === $path) {
                 return self::reply(409, ['ok' => false, 'reason' => 'path-taken']);
             }
         }
@@ -512,7 +711,7 @@ final class Api
             WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
         $pages = [];
         foreach ($rows as $r) {
-            if (($this->blog !== null && $this->site === null && $r['id'] === 'top') || ($publishedOnly && $r['published'] === null) || ($this->hasParts() && Site::isPart((string) $r['id']))) {
+            if (($this->blog !== null && $this->site === null && $r['id'] === 'top') || ($publishedOnly && $r['published'] === null) || ($this->hasParts() && Site::isPart((string) $r['id'])) || $this->isEntryId((string) $r['id'])) {
                 continue;
             }
             $post = $this->isPost((string) $r['id']);
@@ -550,6 +749,8 @@ final class Api
     private function listDeleted(): array
     {
         $rows = $this->db->query('SELECT d.id, d.at, m.title, m.date FROM deleted_pages d LEFT JOIN page_meta m ON m.id = d.id ORDER BY d.at DESC, d.id')->fetchAll(PDO::FETCH_ASSOC);
+        // Things are listed apart (listDeletedEntries).
+        $rows = array_values(array_filter($rows, fn (array $r): bool => !$this->isEntryId((string) $r['id'])));
         return array_map(fn (array $r): array => [
             'id' => (string) $r['id'],
             'title' => $this->titleOf($r),
@@ -709,7 +910,7 @@ final class Api
         try {
             $doc = $this->format->parse($source);
             $this->site->relink($doc, 2);
-            $html = $this->renderer->renderPage($doc, $title, 'ja', '../style.css', false, $this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->blogUrl()), $this->partOf(Site::HEADER, 2), $this->partOf(Site::FOOTER, 2));
+            $html = $this->rendererAt(2)->renderPage($doc, $title, 'ja', '../style.css', false, $this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->blogUrl()), $this->partOf(Site::HEADER, 2), $this->partOf(Site::FOOTER, 2));
             if (is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
             }
@@ -863,7 +1064,7 @@ final class Api
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
             $this->site->relink($doc, $depth);
             // Only the published versions of the header and footer go in: never their drafts.
-            $html = $this->renderer->renderPage($doc, $title, 'ja', str_repeat('../', $depth) . 'style.css', false, $this->siteHead($path, $doc, $meta['description'] ?? ''), $this->partOf(Site::HEADER, $depth), $this->partOf(Site::FOOTER, $depth));
+            $html = $this->rendererAt($depth)->renderPage($doc, $title, 'ja', str_repeat('../', $depth) . 'style.css', false, $this->siteHead($path, $doc, $meta['description'] ?? ''), $this->partOf(Site::HEADER, $depth), $this->partOf(Site::FOOTER, $depth));
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;

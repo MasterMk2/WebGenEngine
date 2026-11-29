@@ -1,0 +1,161 @@
+// Things of the site's data types (docs/design/data.md §3): the rules a thing's content is
+// checked by, the same as packages/server/Data.php's (both run fixtures/data.json), and the small
+// helpers the list and the form use. A type here is as GET /api/ping gives it: { id, label, title,
+// fields: [{ name, label, type, required, max?, values?, hint? }] }.
+
+export const PREFIX = 'data-';
+const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_ID = 64;
+const MEDIA = /^\.\.\/media\/[0-9a-f]{16}\.(?:jpg|png|gif|webp)$/;
+// Spaces and controls as single characters (no \s, which matches more in JS than in PCRE).
+// eslint-disable-next-line no-control-regex
+const URL = /^(?:https?:\/\/[^ "<>\\\u0000-\u001f\u007f]+|\/(?!\/)[^ "<>\\\u0000-\u001f\u007f]*)$/;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/;
+// eslint-disable-next-line no-control-regex
+const CONTROL_BUT_LINES = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const MAX_URL = 2000;
+const INT_MAX = 1_000_000_000;
+// PHP's json_decode refuses deeper nesting (Data.php reads with a depth of 512).
+const MAX_DEPTH = 512;
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const length = (s) => [...s].length;
+
+// Code point order, as PHP's sort() of UTF-8 strings (JS's own sort compares UTF-16 units).
+function byCodePoint(a, b) {
+  const x = [...a];
+  const y = [...b];
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i].codePointAt(0) - y[i].codePointAt(0);
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+}
+
+function depth(v) {
+  if (v === null || typeof v !== 'object') return 0;
+  let most = 0;
+  for (const c of Object.values(v)) most = Math.max(most, depth(c));
+  return most + 1;
+}
+
+// Any string (a name or a value) with half of a surrogate pair: PHP cannot read it as UTF-8.
+function hasLoneSurrogate(v) {
+  if (typeof v === 'string') return LONE_SURROGATE.test(v);
+  if (v === null || typeof v !== 'object') return false;
+  return Object.entries(v).some(([k, c]) => LONE_SURROGATE.test(k) || hasLoneSurrogate(c));
+}
+
+/** The fields of a thing's content, or null when it is not {"v": 1, "fields": {…}}. */
+export function decode(source) {
+  if (typeof source !== 'string') return null;
+  let doc;
+  try {
+    doc = JSON.parse(source);
+  } catch {
+    return null;
+  }
+  if (!isObject(doc) || depth(doc) > MAX_DEPTH || hasLoneSurrogate(doc)) return null;
+  if (Object.keys(doc).some((k) => k !== 'v' && k !== 'fields')) return null;
+  if (doc.v !== 1 || !isObject(doc.fields)) return null;
+  return doc.fields;
+}
+
+const wholeNumber = (v) => (typeof v === 'number' && Number.isInteger(v) ? v : null);
+
+function validValue(field, value) {
+  if (value === '') return true;
+  if (field.type === 'int') {
+    const n = wholeNumber(value);
+    return n !== null && Math.abs(n) <= INT_MAX;
+  }
+  if (typeof value !== 'string') return false;
+  switch (field.type) {
+    case 'text': return !CONTROL.test(value) && length(value) <= field.max;
+    case 'longtext': return !CONTROL_BUT_LINES.test(value) && length(value) <= field.max;
+    case 'choice': return field.values.includes(value);
+    case 'image': return MEDIA.test(value);
+    case 'url': return length(value) <= MAX_URL && URL.test(value);
+    default: return false;
+  }
+}
+
+/** Null when the content may be saved, else the problem as { code, field? } (data.md §3). */
+export function checkEntry(type, source) {
+  const values = decode(source);
+  if (values === null) return { code: 'E_DATA_JSON' };
+  const known = new Set(type.fields.map((f) => f.name));
+  const unknown = Object.keys(values).filter((k) => !known.has(k)).sort(byCodePoint);
+  if (unknown.length > 0) return { code: 'E_DATA_FIELD', field: unknown[0] };
+  for (const field of type.fields) {
+    if (Object.prototype.hasOwnProperty.call(values, field.name) && !validValue(field, values[field.name])) return { code: 'E_DATA_VALUE', field: field.name };
+  }
+  return null;
+}
+
+const isEmpty = (v) => v === '' || v === null || v === undefined;
+
+/** The first required field that is empty (the title's always is), in the declared order. */
+export function firstMissing(type, source) {
+  const values = decode(source) ?? {};
+  return type.fields.find((f) => (f.required || f.name === type.title) && isEmpty(values[f.name]))?.name ?? null;
+}
+
+/** The thing's title (its title field), or "" when that is empty. */
+export function titleOf(type, source) {
+  const title = (decode(source) ?? {})[type.title];
+  return typeof title === 'string' ? title : '';
+}
+
+/** A thing's content for saving: only the fields that are not empty, in the declared order. */
+export function encode(type, values) {
+  const fields = {};
+  for (const f of type.fields) {
+    const v = values[f.name];
+    if (!isEmpty(v)) fields[f.name] = v;
+  }
+  return `${JSON.stringify({ v: 1, fields }, null, 2)}\n`;
+}
+
+/** The id of a thing: data-<type>-<key>, or null when the key is not one (data.md §3). */
+export function entryId(type, key) {
+  const id = `${PREFIX}${type}-${key}`;
+  return KEY.test(key) && id.length <= MAX_ID ? id : null;
+}
+
+/** A name typed for a new thing, made as the server keeps it, or null: " Event Chorus " → "event-chorus". */
+export function cleanKey(value) {
+  const key = String(value ?? '').trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+  return KEY.test(key) ? key : null;
+}
+
+/** A new thing's name when none is typed: four random hex digits, as a new post's id has. */
+export function randomKey(random = crypto.getRandomValues(new Uint8Array(2))) {
+  return [...random].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * A three-way merge of a thing's fields (after a save was refused as a conflict): `base` is what
+ * this form last saved, `mine` what it holds now, `theirs` what the other person saved. A field
+ * only one side changed takes that side's value; one both changed differently takes theirs and is
+ * named in `clashes` (by its label).
+ */
+export function mergeFields(type, base, mine, theirs) {
+  const merged = {};
+  const clashes = [];
+  const of = (values, name) => values[name] ?? '';
+  for (const f of type.fields) {
+    const b = of(base, f.name);
+    const m = of(mine, f.name);
+    const t = of(theirs, f.name);
+    if (m === b) merged[f.name] = t;
+    else if (t === b || t === m) merged[f.name] = m;
+    else {
+      merged[f.name] = t;
+      clashes.push(f.label);
+    }
+  }
+  return { merged, clashes };
+}
