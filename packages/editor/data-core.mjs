@@ -41,11 +41,13 @@ function depth(v) {
   return most + 1;
 }
 
-// Any string (a name or a value) with half of a surrogate pair: PHP cannot read it as UTF-8.
-function hasLoneSurrogate(v) {
+// What PHP's json_decode refuses after JSON.parse took it: half of a surrogate pair in any string
+// (a name or a value), which is not UTF-8, and an object's name starting with NUL, which cannot be
+// a property's name.
+function unreadableInPhp(v) {
   if (typeof v === 'string') return LONE_SURROGATE.test(v);
   if (v === null || typeof v !== 'object') return false;
-  return Object.entries(v).some(([k, c]) => LONE_SURROGATE.test(k) || hasLoneSurrogate(c));
+  return Object.entries(v).some(([k, c]) => LONE_SURROGATE.test(k) || (!Array.isArray(v) && k.startsWith('\u0000')) || unreadableInPhp(c));
 }
 
 /** The fields of a thing's content, or null when it is not {"v": 1, "fields": {…}}. */
@@ -57,7 +59,7 @@ export function decode(source) {
   } catch {
     return null;
   }
-  if (!isObject(doc) || depth(doc) > MAX_DEPTH || hasLoneSurrogate(doc)) return null;
+  if (!isObject(doc) || depth(doc) > MAX_DEPTH || unreadableInPhp(doc)) return null;
   if (Object.keys(doc).some((k) => k !== 'v' && k !== 'fields')) return null;
   if (doc.v !== 1 || !isObject(doc.fields)) return null;
   return doc.fields;

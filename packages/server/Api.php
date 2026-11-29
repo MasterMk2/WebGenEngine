@@ -67,10 +67,24 @@ final class Api
         return $this->hasData() ? $this->data->entryOf($pageId) : null;
     }
 
-    /** Whether $pageId is kept for things: never a page nor a post once types are declared. */
+    /**
+     * Whether $pageId is kept for things: never a page nor a post once types are declared. Without
+     * the declaration (types.json taken away), a thing already kept is still left out of the pages,
+     * the posts, the blog's contents, its feed and the sitemap, and is not opened: its content is
+     * JSON, which starts with "{" and so can never be a page's source (data.md §7).
+     */
     private function isEntryId(string $pageId): bool
     {
-        return $this->hasData() && Data::reserved($pageId);
+        if (!Data::reserved($pageId)) {
+            return false;
+        }
+        if ($this->hasData()) {
+            return true;
+        }
+        $q = $this->db->prepare('SELECT draft_source FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $source = $q->fetchColumn();
+        return is_string($source) && str_starts_with(ltrim($source, "\u{FEFF} \t\r\n"), '{');
     }
 
     // A thing's content must read back against its type, as a page's source must (checkSource).
@@ -454,12 +468,15 @@ final class Api
         if (($problem = $this->checkEntrySource($type, $source)) !== null) {
             return $problem;
         }
-        if ($create) {
-            $q = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
-            $q->execute([$pageId]);
-            if ($q->fetchColumn() !== false) {
-                return self::reply(409, ['ok' => false, 'reason' => 'exists']);
-            }
+        $q = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $there = $q->fetchColumn() !== false;
+        if ($create && $there) {
+            return self::reply(409, ['ok' => false, 'reason' => 'exists']);
+        }
+        // Opening one that is not there (a mistyped address) makes nothing (data.md §3).
+        if (!$create && !$there) {
+            return self::reply(404, ['ok' => false, 'reason' => 'not-loaded']);
         }
         return self::reply(200, ['ok' => true] + $store->load($source) + ['meta' => null]);
     }

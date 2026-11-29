@@ -243,13 +243,17 @@ export function createEntries(types, deps) {
       return;
     }
     Object.assign(form, { id, type: of.type, key: of.key });
-    // Read as it is; the content given is never saved (no "create").
+    // Read as it is: without "create" the server makes nothing, so the content given is never kept.
     const res = await deps.call(`/pages/${id}/load`, { initialSource: encode(of.type, {}) });
     if (!res.ok) {
       $('entry-title').textContent = of.type.label;
       $('entry-fields').replaceChildren();
       $('entry-actions').hidden = true;
-      entryStatus(res.reason === 'deleted' ? 'この件は削除されています。一覧の「削除したもの」から元に戻せます。' : deps.said(res, '読み込めませんでした。開き直してください。'), 'error');
+      const why = {
+        deleted: 'この件は削除されています。一覧の「削除したもの」から元に戻せます。',
+        'not-loaded': 'この件は見つかりません。一覧から開き直してください。',
+      }[res.reason];
+      entryStatus(why ?? deps.said(res, '読み込めませんでした。開き直してください。'), 'error');
       return;
     }
     $('entry-actions').hidden = false;

@@ -1107,6 +1107,9 @@ check($status === 200 && $body['meta'] === null && $body['draft']['revision'] ==
 check($status === 409 && $body['reason'] === 'exists', 'create refuses an id there is already');
 [$status, $body] = $dtp('/api/pages/data-event-chorus/load', ['initialSource' => $entry([])]);
 check($status === 200 && str_contains($body['draft']['source'], '合成のコーラス'), 'without create, load opens it as it is');
+[$status, $body] = $dtp('/api/pages/data-event-typo/load', ['initialSource' => $entry([])]);
+$made = $dtDb->query("SELECT COUNT(*) FROM pages WHERE id = 'data-event-typo'")->fetchColumn();
+check($status === 404 && $body['reason'] === 'not-loaded' && (int) $made === 0, 'without create, one that is not there is not found, and nothing is made');
 foreach (['data-other-a' => 'a type not declared', 'data-event-a--b' => 'a name with "--"', 'data-event-' => 'no name', 'data-event' => 'no type and name', 'data-x' => 'any other data-…'] as $id => $what) {
     [$status] = $dtp("/api/pages/{$id}/load", ['initialSource' => $entry([]), 'create' => true]);
     check($status === 404, "data-… is for things of a declared type only: {$what} ({$status})");
@@ -1214,6 +1217,18 @@ $before = $dtr('exhibitors.html');
 unlink($dtDir . '/exhibitors.html');
 $dt->rebuildSite();
 check($dtr('exhibitors.html') === $before && str_contains($before, 'id="dance"'), 'a rebuild writes the lists as publishing does');
+
+// types.json taken away (data.md §7): the things kept stay out of every list, and are not opened.
+$dt = new Api($dtDb, $dtDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
+[, $body] = $dt->handle('GET', '/api/pages', '', []);
+$ids = array_column([...$body['pages'], ...$body['sitePages']], 'id');
+check(!array_key_exists('entries', $body) && array_filter($ids, static fn (string $id): bool => str_starts_with($id, 'data-event-')) === [] && in_array('exhibitors', $ids, true), 'without the declaration, the things kept are no posts nor pages: ' . json_encode($ids));
+[, $body] = $dt->handle('GET', '/api/deleted-pages', '', []);
+check(array_filter(array_column([...$body['pages'], ...$body['sitePages']], 'id'), static fn (string $id): bool => str_starts_with($id, 'data-')) === [], 'nor deleted pages');
+[$status] = $dt->handle('POST', '/api/pages/data-event-dance/load', json_encode(['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => 'x', 'path' => 'x.html']]), $json);
+check($status === 404, 'and one is not opened as a page: ' . $status);
+$dt->rebuildSite();
+check(!str_contains($dtr('blog/index.html'), 'data-') && !str_contains($dtr('sitemap.xml'), 'data-') && !str_contains($dtr('blog/feed.xml'), 'data-') && str_contains($dtr('exhibitors.html'), '<div class="wge-collection"></div>'), 'a rebuild lists none of them anywhere; a list of them is left empty');
 $dt = null;
 removeTree($dtDir);
 

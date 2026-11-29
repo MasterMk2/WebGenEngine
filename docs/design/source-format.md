@@ -52,7 +52,7 @@ sh php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
 |---|---|---|
 | `container` | Section、Stack、Grid、Table、Row | ブロックの部品とコメント。空白以外の文字は書けない（`E_TEXT_IN_BLOCK`） |
 | `text` | Heading、Text、Button、HeaderCell、Cell | 文（文字とインラインの部品） |
-| `void` | Image、Embed | なし。必ず `/>` で閉じる（`E_VOID_NOT_SELF_CLOSED`） |
+| `void` | Image、Embed、Collection | なし。必ず `/>` で閉じる（`E_VOID_NOT_SELF_CLOSED`）。Collection は一覧のデータ（data.md §4） |
 | `raw` | Html | `</Html>` までの文字をそのまま持つ。中身は解釈しない（R4 の「GUI では中身を編集しない箱」）。スキーマで `trusted` を付けてあり、将来は管理者だけが書けるようにする（§3.4） |
 | `inline` | Link、Strong、Em、Small | 文 |
 | `inline-void` | Br | なし |

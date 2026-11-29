@@ -17,6 +17,8 @@
     {"name": "a name besides v and fields", "source": "{\"v\": 1, \"fields\": {}, \"meta\": {}}", "error": {"code": "E_DATA_JSON"}},
     {"name": "half of a surrogate pair, which PHP cannot read", "source": "{\"v\": 1, \"fields\": {\"name\": \"a\\ud800\"}}", "error": {"code": "E_DATA_JSON"}},
     {"name": "a whole surrogate pair is a character", "source": "{\"v\": 1, \"fields\": {\"name\": \"\\ud842\\udfb7\", \"order\": 1}}", "error": null, "missing": null, "title": "𠮷"},
+    {"name": "a field's name starting with NUL, which PHP cannot make a property", "source": "{\"v\": 1, \"fields\": {\"\\u0000a\": \"x\"}}", "error": {"code": "E_DATA_JSON"}},
+    {"name": "NUL later in a name is only an unknown field", "source": "{\"v\": 1, \"fields\": {\"a\\u0000\": \"x\"}}", "error": {"code": "E_DATA_FIELD", "field": "a\u0000"}},
     {"name": "a field the type does not have: the first by code point is named", "source": "{\"v\": 1, \"fields\": {\"zeta\": \"x\", \"name\": \"a\", \"Éa\": \"y\", \"alpha\": 1}}", "error": {"code": "E_DATA_FIELD", "field": "alpha"}},
     {"name": "code point order, not UTF-16 order", "source": "{\"v\": 1, \"fields\": {\"𝐀\": 1, \"Ａ\": 2}}", "error": {"code": "E_DATA_FIELD", "field": "Ａ"}},
     {"name": "an unknown field before a wrong value", "source": "{\"v\": 1, \"fields\": {\"name\": \"12345678901\", \"extra\": 1}}", "error": {"code": "E_DATA_FIELD", "field": "extra"}},
