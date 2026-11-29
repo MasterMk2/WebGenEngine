@@ -82,8 +82,8 @@ export function pageHref(path) {
 export function pageIdFor(path, taken = new Set()) {
   let base = path.replace(/\.html$/, '').replaceAll('/', '-').slice(0, 56).replace(/-+$/, '');
   if (base === 'index') base = 'top';
-  // part-… are the site's header and footer.
-  if (base.startsWith('part-')) base = `page-${base}`.slice(0, 56);
+  // part-… are the site's header and footer, data-… the things of its data types (data.md §3).
+  if (base.startsWith('part-') || base.startsWith('data-')) base = `page-${base}`.slice(0, 56);
   let id = base;
   for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
   return id;

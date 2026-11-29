@@ -11,12 +11,15 @@ require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Site.php';
+require __DIR__ . '/Data.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/SvcAuth.php';
 require __DIR__ . '/Front.php';
 
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Data;
+use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Front;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Site;
@@ -992,6 +995,242 @@ check(str_contains((string) @file_get_contents($ilDir . '/index.html'), '<a clas
 check(str_contains((string) @file_get_contents($ilDir . '/blog/20261101-aaaa/index.html'), '<a class="wge-image-link" href="../../"><img class="wge-image" src="../../media/0123456789abcdef.png"'), "and from a post of its blog, two folders down");
 $il = null;
 removeTree($ilDir);
+
+// ------------------------------------------------------- part 11: a site's data types (data.md)
+
+// The shared cases (fixtures/data.json), run by data-core.mjs too.
+$dataFixture = json_decode((string) file_get_contents(__DIR__ . '/fixtures/data.json'), true, 512, JSON_THROW_ON_ERROR);
+$fixtureData = Data::fromDeclaration(['version' => 1, 'types' => [$dataFixture['declared']]]);
+check($fixtureData->forEditor() === [$dataFixture['editor']], 'data.json: the editor gets the declared type as written there: ' . json_encode($fixtureData->forEditor(), JSON_UNESCAPED_UNICODE));
+$fixtureType = $fixtureData->type('event');
+foreach ($dataFixture['cases'] as $c) {
+    $error = Data::checkEntry($fixtureType, $c['source']);
+    check($error === $c['error'], "data.json: {$c['name']}: " . json_encode($error, JSON_UNESCAPED_UNICODE));
+    if ($c['error'] === null) {
+        check(Data::firstMissing($fixtureType, $c['source']) === $c['missing'], "data.json: {$c['name']}: missing");
+        check(Data::titleOf($fixtureType, $c['source']) === $c['title'], "data.json: {$c['name']}: title");
+    }
+}
+
+// The declaration (data.md §2): each mistake is refused, naming where it is.
+$okType = ['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]];
+$withType = static fn (array $change): array => ['version' => 1, 'types' => [array_merge($okType, $change)]];
+$withField = static fn (array $field): array => ['version' => 1, 'types' => [array_merge($okType, ['fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text'], $field]])]];
+$badDeclarations = [
+    'not an object' => [[1], 'types.json'],
+    'another version' => [['version' => 2, 'types' => [$okType]], 'version'],
+    'no types' => [['version' => 1, 'types' => []], 'types'],
+    'an unknown name at the top' => [['version' => 1, 'types' => [$okType], 'theme' => []], 'theme'],
+    'a type id in capitals' => [$withType(['id' => 'Event']), 'types[0].id'],
+    'a type id with a hyphen' => [$withType(['id' => 'my-event']), 'types[0].id'],
+    'two types of one id' => [['version' => 1, 'types' => [$okType, $okType]], 'types[1].id'],
+    'an empty label' => [$withType(['label' => ' ']), 'types[0].label'],
+    'a label of two lines' => [$withType(['label' => "a\nb"]), 'types[0].label'],
+    'an unknown name in a type' => [$withType(['color' => 'red']), 'types[0].color'],
+    'a title that is no field' => [$withType(['title' => 'nope']), 'types[0].title'],
+    'no fields' => [$withType(['fields' => []]), 'types[0].fields'],
+    'a field name in capitals' => [$withField(['name' => 'Kind', 'label' => '区分', 'type' => 'text']), 'types[0].fields[1].name'],
+    'two fields of one name' => [$withField(['name' => 'name', 'label' => '区分', 'type' => 'text']), 'types[0].fields[1].name'],
+    'an unknown kind of field' => [$withField(['name' => 'day', 'label' => '日', 'type' => 'date']), 'types[0].fields[1].type'],
+    'required not true or false' => [$withField(['name' => 'kind', 'label' => '区分', 'type' => 'text', 'required' => 'yes']), 'types[0].fields[1].required'],
+    'a default (an unknown name in a field)' => [$withField(['name' => 'kind', 'label' => '区分', 'type' => 'text', 'default' => 'x']), 'types[0].fields[1].default'],
+    'a max over its limit' => [$withField(['name' => 'kind', 'label' => '区分', 'type' => 'text', 'max' => 501]), 'types[0].fields[1].max'],
+    'a max for a choice' => [$withField(['name' => 'kind', 'label' => '区分', 'type' => 'choice', 'values' => ['a'], 'max' => 5]), 'types[0].fields[1].max'],
+    'a choice without values' => [$withField(['name' => 'kind', 'label' => '区分', 'type' => 'choice']), 'types[0].fields[1].values'],
+    'values for text' => [$withField(['name' => 'kind', 'label' => '区分', 'type' => 'text', 'values' => ['a']]), 'types[0].fields[1].values'],
+    'a value twice' => [$withField(['name' => 'kind', 'label' => '区分', 'type' => 'choice', 'values' => ['a', 'a']]), 'types[0].fields[1].values'],
+    'a hint of two lines' => [$withField(['name' => 'kind', 'label' => '区分', 'type' => 'text', 'hint' => "a\nb"]), 'types[0].fields[1].hint'],
+    'sorting by many lines' => [$withType(['fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text'], ['name' => 'about', 'label' => '紹介', 'type' => 'longtext']], 'sort' => ['about']]), 'types[0].sort[0]'],
+    'a card picture that is text' => [$withType(['card' => ['image' => 'name']]), 'types[0].card.image'],
+    'an unknown place on a card' => [$withType(['card' => ['footer' => 'name']]), 'types[0].card.footer'],
+    'a card meta that is no list' => [$withType(['card' => ['meta' => 'name']]), 'types[0].card.meta'],
+];
+foreach ($badDeclarations as $what => [$decl, $key]) {
+    try {
+        Data::fromDeclaration($decl);
+        check(false, "types.json: {$what} is refused");
+    } catch (DataError $e) {
+        check($e->key === $key, "types.json: {$what} is refused at {$key}, not {$e->key}");
+    }
+}
+check(Data::fromDeclaration(['version' => 1, 'types' => [$okType]])->has('event'), 'types.json: the smallest declaration');
+
+// A site with a blog and a type (the synthetic one below), and the same site without types.
+$declared = Data::fromDeclaration(['version' => 1, 'types' => [[
+    'id' => 'event',
+    'label' => '企画',
+    'title' => 'name',
+    'fields' => [
+        ['name' => 'name', 'label' => '企画名', 'type' => 'text', 'required' => true],
+        ['name' => 'kind', 'label' => '区分', 'type' => 'choice', 'values' => ['ステージ', '屋内', '屋外']],
+        ['name' => 'group', 'label' => '団体', 'type' => 'text'],
+        ['name' => 'photo', 'label' => '写真', 'type' => 'image'],
+        ['name' => 'when', 'label' => '日時', 'type' => 'longtext'],
+        ['name' => 'site', 'label' => 'サイト', 'type' => 'url'],
+        ['name' => 'about', 'label' => '紹介', 'type' => 'longtext'],
+        ['name' => 'order', 'label' => '並び順', 'type' => 'int', 'required' => true],
+    ],
+    'sort' => ['kind', 'order'],
+    'card' => ['image' => 'photo', 'badge' => 'kind', 'sub' => 'group', 'meta' => ['when', 'site'], 'text' => 'about'],
+]]]);
+$dtDir = sys_get_temp_dir() . '/wge-test-data-' . bin2hex(random_bytes(4));
+mkdir($dtDir);
+$dtDb = PageStore::openDatabase('sqlite::memory:');
+$dtClock = 1_000_000;
+$dt = new Api($dtDb, $dtDir, $format, $renderer, static function () use (&$dtClock): int {
+    return $dtClock += 1000;
+}, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), data: $declared);
+$dtp = static fn (string $path, array $body) => $dt->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$dtr = static fn (string $path): string => (string) @file_get_contents($dtDir . '/' . $path);
+$entry = static fn (array $fields): string => json_encode(['v' => 1, 'fields' => (object) $fields], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+
+[, $body] = $dt->handle('GET', '/api/ping', '', []);
+check(($body['types'] ?? null) === $declared->forEditor() && !isset($body['types'][0]['card']) && !isset($body['types'][0]['sort']), 'ping gives the editor the types, without the card and the order');
+// The same site without types: nothing of this shows, and data-… is a page id as before.
+$noTypesDir = sys_get_temp_dir() . '/wge-test-nodata-' . bin2hex(random_bytes(4));
+mkdir($noTypesDir);
+$noTypes = new Api(PageStore::openDatabase('sqlite::memory:'), $noTypesDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
+[, $body] = $noTypes->handle('GET', '/api/ping', '', []);
+check(!array_key_exists('types', $body), 'without types.json, ping is as before');
+[$status] = $noTypes->handle('POST', '/api/pages/data-event-a/load', json_encode(['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => '合成', 'path' => 'a.html']]), $json);
+[, $body] = $noTypes->handle('GET', '/api/pages', '', []);
+check($status === 200 && !array_key_exists('entries', $body) && ($body['sitePages'][0]['id'] ?? null) === 'data-event-a', 'without types.json, data-… is a page as before, and the list has no entries');
+[, $body] = $noTypes->handle('GET', '/api/deleted-pages', '', []);
+check(!array_key_exists('entries', $body), 'without types.json, the deleted list is as before');
+$noTypes = null;
+removeTree($noTypesDir);
+
+// Making one (data.md §3): create, its id taken, ids that are not of a declared type.
+[$status, $body] = $dtp('/api/pages/data-event-chorus/load', ['initialSource' => $entry(['name' => '合成のコーラス']), 'create' => true]);
+check($status === 200 && $body['meta'] === null && $body['draft']['revision'] === 0 && $body['published'] === null, 'a new thing is made by load with create: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, $body] = $dtp('/api/pages/data-event-chorus/load', ['initialSource' => $entry([]), 'create' => true]);
+check($status === 409 && $body['reason'] === 'exists', 'create refuses an id there is already');
+[$status, $body] = $dtp('/api/pages/data-event-chorus/load', ['initialSource' => $entry([])]);
+check($status === 200 && str_contains($body['draft']['source'], '合成のコーラス'), 'without create, load opens it as it is');
+[$status, $body] = $dtp('/api/pages/data-event-typo/load', ['initialSource' => $entry([])]);
+$made = $dtDb->query("SELECT COUNT(*) FROM pages WHERE id = 'data-event-typo'")->fetchColumn();
+check($status === 404 && $body['reason'] === 'not-loaded' && (int) $made === 0, 'without create, one that is not there is not found, and nothing is made');
+foreach (['data-other-a' => 'a type not declared', 'data-event-a--b' => 'a name with "--"', 'data-event-' => 'no name', 'data-event' => 'no type and name', 'data-x' => 'any other data-…'] as $id => $what) {
+    [$status] = $dtp("/api/pages/{$id}/load", ['initialSource' => $entry([]), 'create' => true]);
+    check($status === 404, "data-… is for things of a declared type only: {$what} ({$status})");
+}
+[$status, $body] = $dtp('/api/pages/data-event-b/load', ['initialSource' => $entry([]), 'meta' => ['title' => 'x']]);
+check($status === 409 && $body['reason'] === 'entry', 'a thing has no title nor path of its own');
+[$status, $body] = $dtp('/api/pages/data-event-b/load', ['initialSource' => "<Text>合成</Text>\n", 'create' => true]);
+check($status === 422 && $body['reason'] === 'invalid' && $body['code'] === 'E_DATA_JSON', 'a page source is not a thing');
+[$status, $body] = $dtp('/api/pages/data-event-b/load', ['initialSource' => $entry([]), 'create' => 'yes']);
+check($status === 400, 'create is true or false');
+
+// Saving and publishing.
+[$status, $body] = $dtp('/api/pages/data-event-chorus/draft', ['source' => $entry(['name' => 'a', 'colour' => 'red']), 'baseRevision' => 0]);
+check($status === 422 && $body['code'] === 'E_DATA_FIELD' && $body['field'] === 'colour', 'a field the type does not have is refused, naming it');
+[$status, $body] = $dtp('/api/pages/data-event-chorus/draft', ['source' => $entry(['name' => 'a', 'kind' => '屋上']), 'baseRevision' => 0]);
+check($status === 422 && $body['code'] === 'E_DATA_VALUE' && $body['field'] === 'kind', 'a value the type does not take is refused, naming the field');
+$chorus = ['name' => '合成のコーラス <b>&"', 'kind' => 'ステージ', 'group' => '合成合唱部', 'photo' => '../media/0123456789abcdef.jpg', 'when' => "1日目 15:35〜\n2日目 なし", 'site' => '/timetable.html#day1', 'about' => "一つ目の段落。\n同じ段落の二行目。\n\n二つ目の段落。"];
+[$status, $body] = $dtp('/api/pages/data-event-chorus/draft', ['source' => $entry($chorus), 'baseRevision' => 0]);
+check($status === 200 && $body['revision'] === 1, 'a draft without a required field may be saved');
+[$status, $body] = $dtp('/api/pages/data-event-chorus/meta', ['title' => 'x']);
+check($status === 409 && $body['reason'] === 'entry', 'meta is refused for a thing');
+[$status, $body] = $dtp('/api/pages/data-event-chorus/publish', ['revision' => 1]);
+check($status === 409 && $body['reason'] === 'incomplete' && $body['field'] === 'order', 'publishing names the first required field that is empty');
+[$status, $body] = $dtp('/api/pages/data-event-chorus/draft', ['source' => $entry($chorus + ['order' => 2]), 'baseRevision' => 1]);
+[$status, $body] = $dtp('/api/pages/data-event-chorus/publish', ['revision' => 2]);
+check($status === 200, 'with them all, it is published');
+[$status, $body] = $dtp('/api/pages/data-event-chorus/publish', ['revision' => 1]);
+check($status === 409 && $body['reason'] === 'stale', 'an old revision is stale, as for a page');
+
+// Pages that list them: grouped, in a folder, in a post, an unknown type, an unknown group.
+$dtp('/api/pages/exhibitors/load', ['initialSource' => "<Section>\n  <Heading level=\"1\">合成の企画</Heading>\n  <Collection type=\"event\" group=\"kind\" />\n</Section>\n", 'meta' => ['title' => '企画', 'path' => 'exhibitors.html']]);
+[$status] = $dtp('/api/pages/exhibitors/publish', ['revision' => 0]);
+$dtp('/api/pages/en-list/load', ['initialSource' => "<Collection type=\"event\" level=\"3\" />\n<Collection type=\"nope\" />\n<Collection type=\"event\" group=\"group\" />\n", 'meta' => ['title' => 'List', 'path' => 'en/list.html']]);
+$dtp('/api/pages/en-list/publish', ['revision' => 0]);
+$dtp('/api/pages/20261130-aaaa/load', ['initialSource' => "<Section>\n  <Collection type=\"event\" />\n</Section>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-11-30']]);
+$dtp('/api/pages/20261130-aaaa/publish', ['revision' => 0]);
+$page = $dtr('exhibitors.html');
+$card = <<<'HTML'
+        <ul class="wge-cards">
+          <li class="wge-card" id="chorus">
+            <img class="wge-card-image" src="media/0123456789abcdef.jpg" alt="" loading="lazy" decoding="async">
+            <div class="wge-card-body">
+              <h3 class="wge-card-title">合成のコーラス &lt;b&gt;&amp;&quot;</h3>
+              <p class="wge-card-sub">合成合唱部</p>
+              <dl class="wge-card-meta">
+                <div><dt>日時</dt><dd>1日目 15:35〜<br>2日目 なし</dd></div>
+                <div><dt>サイト</dt><dd><a href="timetable.html#day1">/timetable.html#day1</a></dd></div>
+              </dl>
+              <p class="wge-card-text">一つ目の段落。<br>同じ段落の二行目。</p>
+              <p class="wge-card-text">二つ目の段落。</p>
+            </div>
+          </li>
+        </ul>
+HTML;
+check($status === 200 && str_contains($page, "    <div class=\"wge-collection\">\n      <nav class=\"wge-collection-jump\" aria-label=\"企画の区分\">\n        <a href=\"#event--1\">ステージ（1）</a>\n      </nav>\n      <section class=\"wge-collection-group\">\n        <h2 class=\"wge-collection-group-title\" id=\"event--1\">ステージ</h2>\n" . $card . "\n      </section>\n    </div>\n  </section>"), 'a page lists the published thing as a card in its group, every value escaped, the badge left out under its own heading: ' . $page);
+$list = $dtr('en/list.html');
+check(str_contains($list, '<li class="wge-card" id="chorus">') && str_contains($list, 'src="../media/0123456789abcdef.jpg"') && str_contains($list, '<h3 class="wge-card-title">') && str_contains($list, '<p class="wge-card-badge">ステージ</p>') && str_contains($list, 'href="../timetable.html#day1"'), 'one folder down: the picture and the link are relative to it, a level 3 list, the badge shown');
+check(str_contains($list, "<div class=\"wge-collection\"></div>\n  <div class=\"wge-collection\"></div>"), 'a type not declared and a group that is no choice leave the list empty');
+check(str_contains($dtr('blog/20261130-aaaa/index.html'), 'src="../../media/0123456789abcdef.jpg"'), 'a post lists them too, two folders down');
+
+// A second one, in a group declared earlier, with no picture; the groups follow the declaration.
+$dtp('/api/pages/data-event-quiz/load', ['initialSource' => $entry(['name' => '合成のクイズ', 'kind' => '屋内', 'order' => 1]), 'create' => true]);
+$dtp('/api/pages/data-event-quiz/publish', ['revision' => 0]);
+$dtp('/api/pages/data-event-dance/load', ['initialSource' => $entry(['name' => '合成のダンス', 'kind' => 'ステージ', 'order' => 1]), 'create' => true]);
+$dtp('/api/pages/data-event-dance/publish', ['revision' => 0]);
+$dtp('/api/pages/data-event-none/load', ['initialSource' => $entry(['name' => '合成の未定', 'order' => 9]), 'create' => true]);
+$dtp('/api/pages/data-event-none/publish', ['revision' => 0]);
+$page = $dtr('exhibitors.html');
+check(str_contains($page, "<a href=\"#event--1\">ステージ（2）</a>\n        <a href=\"#event--2\">屋内（1）</a>\n        <a href=\"#event--3\">未分類（1）</a>"), 'publishing one writes the pages again; the groups in the declared order, those with none last, and none for 屋外 which has none');
+check(strpos($page, 'id="dance"') < strpos($page, 'id="chorus"') && strpos($page, 'id="chorus"') < strpos($page, 'id="quiz"') && !str_contains(substr($page, strpos($page, 'id="quiz"'), 300), 'wge-card-image'), 'in a group, the declared order (order 1 before 2); a card without its picture has none');
+[, $body] = $dt->handle('GET', '/api/pages', '', []);
+check(array_map(static fn (array $e): string => $e['key'], $body['entries']) === ['dance', 'chorus', 'quiz', 'none'] && $body['entries'][1] === ['id' => 'data-event-chorus', 'type' => 'event', 'key' => 'chorus', 'title' => '合成のコーラス <b>&"', 'published' => true, 'savedAt' => $body['entries'][1]['savedAt']], 'the list gives the things apart, in the type\'s order: ' . json_encode($body['entries'], JSON_UNESCAPED_UNICODE));
+check(!in_array('data-event-chorus', array_column([...$body['pages'], ...$body['sitePages']], 'id'), true), 'no thing is listed as a post or a page');
+check(!str_contains($dtr('sitemap.xml'), 'data-') && !str_contains($dtr('blog/feed.xml'), 'data-') && !str_contains($dtr('blog/index.html'), 'data-'), 'nor in the sitemap, the feed or the blog contents');
+
+// A page may be written where a thing's id would have put a page before (data-…/index.html).
+[$status] = $dtp('/api/pages/pg/load', ['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => '合成', 'path' => 'data-event-chorus/index.html']]);
+check($status === 200, "a thing holds no path: " . $status);
+
+// Taking one back, deleting and restoring.
+[$status, $body] = $dtp('/api/pages/data-event-quiz/delete', []);
+check($status === 409 && $body['reason'] === 'published', 'a published thing is not deleted');
+[, $versions] = $dt->handle('GET', '/api/pages/data-event-quiz/versions', '', []);
+$live = array_values(array_filter($versions['versions'], static fn (array $v): bool => $v['live']))[0]['id'];
+[$status] = $dtp('/api/pages/data-event-quiz/undo-publish', ['versionId' => $live, 'unpublish' => true]);
+check($status === 200 && !str_contains($dtr('exhibitors.html'), 'id="quiz"') && !str_contains($dtr('exhibitors.html'), '屋内（'), 'made a draft again, it leaves every page and its group with it');
+[$status] = $dtp('/api/pages/data-event-quiz/delete', []);
+[, $body] = $dt->handle('GET', '/api/deleted-pages', '', []);
+check($status === 200 && array_column($body['entries'], 'id') === ['data-event-quiz'] && $body['entries'][0]['title'] === '合成のクイズ' && !in_array('data-event-quiz', array_column([...$body['pages'], ...$body['sitePages']], 'id'), true), 'a deleted thing is listed apart');
+[, $body] = $dt->handle('GET', '/api/pages', '', []);
+check(!in_array('data-event-quiz', array_column($body['entries'], 'id'), true), 'and not with the others');
+[$status] = $dtp('/api/pages/data-event-quiz/restore', []);
+[, $body] = $dt->handle('GET', '/api/pages', '', []);
+check($status === 200 && in_array('data-event-quiz', array_column($body['entries'], 'id'), true), 'restored, it is listed again (a draft)');
+
+// Nothing published of a type: the list says so. A rebuild writes them as publishing did.
+foreach (['chorus', 'dance', 'none'] as $key) {
+    [, $versions] = $dt->handle('GET', "/api/pages/data-event-{$key}/versions", '', []);
+    $live = array_values(array_filter($versions['versions'], static fn (array $v): bool => $v['live']))[0]['id'];
+    $dtp("/api/pages/data-event-{$key}/undo-publish", ['versionId' => $live, 'unpublish' => true]);
+}
+check(str_contains($dtr('exhibitors.html'), "<div class=\"wge-collection\">\n      <p class=\"wge-collection-empty\">準備中です。</p>\n    </div>"), 'with none published, the list says it is being prepared');
+$dtp('/api/pages/data-event-dance/publish', ['revision' => 0]);
+$before = $dtr('exhibitors.html');
+unlink($dtDir . '/exhibitors.html');
+$dt->rebuildSite();
+check($dtr('exhibitors.html') === $before && str_contains($before, 'id="dance"'), 'a rebuild writes the lists as publishing does');
+
+// types.json taken away (data.md §7): the things kept stay out of every list, and are not opened.
+$dt = new Api($dtDb, $dtDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema));
+[, $body] = $dt->handle('GET', '/api/pages', '', []);
+$ids = array_column([...$body['pages'], ...$body['sitePages']], 'id');
+check(!array_key_exists('entries', $body) && array_filter($ids, static fn (string $id): bool => str_starts_with($id, 'data-event-')) === [] && in_array('exhibitors', $ids, true), 'without the declaration, the things kept are no posts nor pages: ' . json_encode($ids));
+[, $body] = $dt->handle('GET', '/api/deleted-pages', '', []);
+check(array_filter(array_column([...$body['pages'], ...$body['sitePages']], 'id'), static fn (string $id): bool => str_starts_with($id, 'data-')) === [], 'nor deleted pages');
+[$status] = $dt->handle('POST', '/api/pages/data-event-dance/load', json_encode(['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => 'x', 'path' => 'x.html']]), $json);
+check($status === 404, 'and one is not opened as a page: ' . $status);
+$dt->rebuildSite();
+check(!str_contains($dtr('blog/index.html'), 'data-') && !str_contains($dtr('sitemap.xml'), 'data-') && !str_contains($dtr('blog/feed.xml'), 'data-') && str_contains($dtr('exhibitors.html'), '<div class="wge-collection"></div>'), 'a rebuild lists none of them anywhere; a list of them is left empty');
+$dt = null;
+removeTree($dtDir);
 
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";

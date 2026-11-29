@@ -8,7 +8,8 @@ import { slotIndex, slotGuide, nearEdge, moveArgs } from './slots.mjs';
 import { inlineFromDom } from './inline-dom.mjs';
 import { createPageStore } from './store.mjs';
 import { createHttpStore } from './http-store.mjs';
-import { addressOf, cleanPath, cleanTitle, embedSrcFrom, fitWithin, FOOTER, HEADER, isPart, PAGE_ID, pageHref, partTemplate, postTemplate } from './posts-core.mjs';
+import { addressOf, cleanPath, cleanTitle, embedSrcFrom, FOOTER, HEADER, isPart, PAGE_ID, pageHref, partTemplate, postTemplate } from './posts-core.mjs';
+import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -28,6 +29,7 @@ const components = new Map(schema.components.map((c) => [c.name, c]));
 const NAMES = {
   Section: '区画', Stack: '並び', Grid: '格子', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '地図・埋め込み',
   Table: '表', Row: '行', HeaderCell: '見出しのセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', Html: 'HTML', document: 'ページ',
+  Collection: 'データの一覧',
 };
 const ATTRS = {
   padding: '上下の余白', background: '背景', width: '中身の幅', direction: '向き', align: '揃え', justify: '並びの配置',
@@ -36,7 +38,12 @@ const ATTRS = {
   'aria-label': 'メニューの名前（読み上げ用）', 'aria-current': '今いる所の印',
 };
 // Where one name means something else on a component (a picture's own size, not a layout width).
-const ATTRS_OF = { Image: { width: '元の幅（px）', height: '元の高さ（px）', href: '押すと開く所（空なら開かない）' }, Embed: { src: '埋め込む場所', title: '中身の説明（読み上げ用）' } };
+const ATTRS_OF = {
+  Image: { width: '元の幅（px）', height: '元の高さ（px）', href: '押すと開く所（空なら開かない）' },
+  Embed: { src: '埋め込む場所', title: '中身の説明（読み上げ用）' },
+  // A list of things of a data type (data.md §4): their names, as types.json declares them.
+  Collection: { type: '一覧にする型（英字の名前）', group: '分ける項目（英字の名前。空なら分けない）', level: 'いちばん上の見出しの段階' },
+};
 const VALUES = {
   vertical: '縦', horizontal: '横', start: '先頭側', center: '中央', end: '末尾側', stretch: '伸ばす', between: '両端',
   true: 'する', false: 'しない', none: 'なし', subtle: '薄い色', primary: '主な色', inverse: '反転', secondary: '控えめ',
@@ -274,13 +281,13 @@ function render() {
   frameWrap.classList.toggle('stale', Boolean(state.sourceError));
   previewScroll = frame.contentWindow?.scrollY ?? previewScroll;
   // Inert: an embed or Html in the header or footer is a frame here, never loaded (rendering.md §7.2).
-  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${renderer.renderFragment(doc, '  ', { inert: true })}</${tag}>` : '');
+  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${renderer.renderFragment(doc, '  ', { inert: true, collectionLabel })}</${tag}>` : '');
   frame.srcdoc = [
     '<!doctype html><html lang="ja"><head><meta charset="utf-8">',
     `<style>${renderer.stylesheet()}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（全ページ共通。${siteMode ? 'ページ' : '記事'}の一覧から直します）`),
     '<main class="wge-page" data-wge-path="">',
-    renderer.renderFragment(state.doc, '  ', { annotate: true }),
+    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel }),
     '</main>',
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（全ページ共通。${siteMode ? 'ページ' : '記事'}の一覧から直します）`),
     '</body></html>',
@@ -1153,6 +1160,12 @@ insertPoint.addEventListener('pointerleave', (e) => {
 // The parts of a table come last: in a table only a row fits, in a row only cells (the schema's rules).
 const MENU = [['Heading', 'Text', 'Image', 'Button'], ['Card', 'Notice', 'Embed', 'Table'], ['Hero', 'Nav', 'Section', 'Stack', 'Grid'], ['NavLink', 'Row', 'HeaderCell', 'Cell']];
 let menuTarget = null;
+// The site's data types (data.md §4), from /api/ping: each is offered in the menu as a list.
+let dataTypes = [];
+const collectionLabel = (props) => {
+  const type = dataTypes.find((t) => t.id === props.type);
+  return type ? `データの一覧：${type.label}（公開すると、公開中の${type.label}がここに並びます）` : `データの一覧：${props.type}（この型はありません。何も出ません）`;
+};
 
 // Only what may stand in the target is offered (source-format.md §4.1).
 function fillInsertMenu(parentType) {
@@ -1166,6 +1179,14 @@ function fillInsertMenu(parentType) {
       insertMenu.append(b);
     }
   });
+  if (dataTypes.length > 0 && placeable(parentType, 'Collection')) {
+    insertMenu.append(document.createElement('hr'));
+    for (const type of dataTypes) {
+      const b = button(`データの一覧（${type.label}）`, () => insertBlock('Collection', type));
+      b.setAttribute('role', 'menuitem');
+      insertMenu.append(b);
+    }
+  }
 }
 
 function openInsertMenu(target, anchor) {
@@ -1191,13 +1212,16 @@ function closeInsertMenu() {
   menuTarget = null;
 }
 
-function insertBlock(name) {
+function insertBlock(name, dataType = null) {
   const target = menuTarget;
   closeInsertMenu();
   if (!target) return;
   const path = [...target.parent, target.index];
-  // A new row takes the shape of the table's last one.
-  const node = name === 'Row' ? rowLike(nodeAt(state.doc, target.parent)) : structuredClone(TEMPLATES[name]);
+  // A new row takes the shape of the table's last one. A list is of the type chosen, grouped by
+  // its first choice field when it has one.
+  const group = dataType?.fields.find((f) => f.type === 'choice')?.name;
+  const node = name === 'Collection' ? { type: 'Collection', props: { type: dataType.id, ...(group ? { group } : {}) } }
+    : name === 'Row' ? rowLike(nodeAt(state.doc, target.parent)) : structuredClone(TEMPLATES[name]);
   if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), path)) return;
   if (name === 'Hero' && countTitles(state.doc) > 1) status('ページの冒頭を足しました。ページの題名（見出し 1）が 2 つになったので、前からある方を消すか、見出し 2 にしてください', 'ok');
   // A new heading or paragraph starts with its placeholder selected, so typing replaces it.
@@ -1767,35 +1791,7 @@ $('page-path').addEventListener('change', saveMeta);
 $('page-description').addEventListener('input', showDescriptionCount);
 $('page-description').addEventListener('change', saveMeta);
 
-// A picture for an Image block (with the server only). A photo is made smaller first (1600 px,
-// JPEG), so a phone's picture fits; a small PNG (a logo) and a GIF go as they are (blog.md).
-const IMAGE_MAX = 2_500_000;
-
-async function imageForUpload(file) {
-  if (file.type === 'image/gif' || (file.type === 'image/png' && file.size <= 1_000_000)) return file;
-  const bitmap = await createImageBitmap(file);
-  const { width, height } = fitWithin(bitmap.width, bitmap.height, 1600);
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  // JPEG has no transparency: what was transparent becomes white, not black.
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, width, height);
-  ctx.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close?.();
-  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('encode'))), 'image/jpeg', 0.85));
-}
-
-function base64Of(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-}
-
+// A picture for an Image block (with the server only), made smaller first (media.mjs).
 function uploadControl(path) {
   const wrap = document.createElement('div');
   wrap.className = 'field upload';
@@ -2169,6 +2165,12 @@ const SITE_ROOT = typeof ping?.siteUrl === 'string' && /^https?:\/\//.test(ping.
 let SITE_URL = pageId === 'top' ? SITE_ROOT : `${SITE_ROOT}${pageId}/`;
 siteMode = ping?.wge === 1 && ping.site === true;
 hasParts = ping?.wge === 1 && (ping.parts === true || siteMode);
+dataTypes = siteMode && Array.isArray(ping.types) ? ping.types : [];
+// A thing of a data type is not a page: it opens in its own form (data.md §5).
+if (dataTypes.length > 0 && pageId.startsWith('data-')) {
+  location.replace(`posts.html#e=${pageId}`);
+  await new Promise(() => {});
+}
 const siteName = siteMode && typeof ping.siteName === 'string' ? ping.siteName : '';
 if (siteMode) $('posts-link').textContent = ping.blog === true ? '一覧' : 'ページの一覧';
 if (hasParts && isPart(pageId)) {

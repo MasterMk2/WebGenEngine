@@ -27,12 +27,15 @@ require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Site.php';
+require __DIR__ . '/Data.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/SvcAuth.php';
 require __DIR__ . '/Front.php';
 
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Data;
+use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Front;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Site;
@@ -105,7 +108,18 @@ if ($siteName !== '' && !Site::validName($siteName)) {
 $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
 $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl);
 $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR));
-$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages);
+// A site's data types (data.md §2): refused as a wrong theme is, so nothing half-declared is served.
+$types = null;
+if ($sitePages !== null && is_file($data . '/types.json')) {
+    try {
+        $types = Data::fromDeclaration(json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR));
+    } catch (\JsonException) {
+        return $refuse('types.json is not JSON');
+    } catch (DataError $e) {
+        return $refuse('types.json: ' . $e->getMessage());
+    }
+}
+$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types);
 if ($rebuild) {
     $ids = $api->rebuildSite();
     fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n");

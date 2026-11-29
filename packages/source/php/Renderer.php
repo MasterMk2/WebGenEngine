@@ -37,6 +37,15 @@ final class Renderer
     /** @var array<string, HtmlSanitizer> by raw component name */
     private array $sanitizers = [];
 
+    /**
+     * Writes the inside of a Collection (data.md §4): given its attributes and the indent of its
+     * start tag, the lines to put in it, or null to leave it empty. Only the server publishing a
+     * page gives one (withCollection); without it a Collection is always empty.
+     *
+     * @var (\Closure(array<string, string>, string): ?string)|null
+     */
+    private ?\Closure $collection = null;
+
     public function __construct(private readonly array $schema, private readonly array $theme, private readonly string $baseCss)
     {
         self::validateTheme($schema, $theme);
@@ -46,6 +55,14 @@ final class Renderer
                 $this->sanitizers[$c['name']] = new HtmlSanitizer($c['sanitize'], $schema['urlSchemes']);
             }
         }
+    }
+
+    /** The same renderer, filling each Collection with what $collection writes (data.md §4). */
+    public function withCollection(\Closure $collection): self
+    {
+        $copy = clone $this;
+        $copy->collection = $collection;
+        return $copy;
     }
 
     public static function fromFiles(string $root, ?array $theme = null): self
@@ -194,6 +211,13 @@ final class Renderer
         if ($comp['kind'] === 'void' || $comp['kind'] === 'inline-void') {
             // An element that HTML does not leave open (iframe) still gets its end tag. A block that
             // may link (a picture with a link, rendering.md §7.7) is wrapped in <a> when it has one.
+            // A list of data the server writes: its lines go inside, the end tag on a line of its own.
+            if (($comp['render']['collection'] ?? false) && $this->collection !== null) {
+                $inside = ($this->collection)($node->props, $indent);
+                if ($inside !== null && $inside !== '') {
+                    return $open . "\n" . $inside . $indent . '</' . $tag . '>';
+                }
+            }
             $out = ($comp['render']['close'] ?? false) ? $open . '</' . $tag . '>' : $open;
             $link = $comp['render']['link'] ?? null;
             if ($link !== null && array_key_exists($link['attr'], $node->props)) {

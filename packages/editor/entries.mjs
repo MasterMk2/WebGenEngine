@@ -1,0 +1,621 @@
+// Things of the site's data types (docs/design/data.md §5): a list for each type in the list of
+// pages (posts.html), and the form that edits one thing (posts.html#e=<id>). A thing is saved,
+// published and taken back as a page is, through the same API; its content is checked here by the
+// rules the server checks it by (data-core.mjs). The front in front of the server passes only
+// index.html and posts.html, so the form is a view of posts.html.
+
+import { checkEntry, cleanKey, decode, encode, entryId, firstMissing, mergeFields, randomKey } from './data-core.mjs';
+import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
+
+const $ = (id) => document.getElementById(id);
+const SAVE_DELAY = 800;
+const INT_MAX = 1_000_000_000;
+const length = (s) => [...s].length;
+const NO_TITLE = '（題名なし）';
+
+/**
+ * @param {object} deps from posts.mjs
+ * @param {(path: string, body?: object) => Promise<object>} deps.call the API
+ * @param {(res: object, fallback: string) => string} deps.said the server's words, or the fallback
+ * @param {(text: string, label: string, className: string, run: () => Promise<void>) => HTMLButtonElement} deps.rowButton
+ * @param {() => Promise<boolean>} deps.refresh reads the lists again
+ * @param {(text: string, kind?: string, action?: object) => void} deps.status the line under the form
+ * @param {() => Set<string>} deps.taken the ids in use
+ */
+export function createEntries(types, deps) {
+  const byId = new Map(types.map((t) => [t.id, t]));
+  const typeOf = (id) => {
+    const m = /^data-([a-z][a-z0-9]{0,15})-(.+)$/.exec(id);
+    const type = m ? byId.get(m[1]) : undefined;
+    return type && entryId(type.id, m[2]) === id ? { type, key: m[2] } : null;
+  };
+
+  // ---------------------------------------------------------------- the lists
+
+  function renderLists(entries) {
+    const box = $('types');
+    box.hidden = false;
+    box.replaceChildren();
+    for (const type of types) box.append(typeSection(type, entries.filter((e) => e.type === type.id)));
+  }
+
+  function typeSection(type, entries) {
+    const section = document.createElement('section');
+    section.className = 'type-section';
+    section.setAttribute('aria-labelledby', `type-${type.id}-title`);
+    const h = document.createElement('h2');
+    h.id = `type-${type.id}-title`;
+    h.textContent = `${type.label}（${entries.length} 件）`;
+    section.append(h, newForm(type));
+    const list = document.createElement('ul');
+    list.className = 'post-list';
+    if (entries.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = `まだ${type.label}はありません。上で${titleField(type).label}を入れて足してください。`;
+      list.append(li);
+    }
+    for (const e of entries) list.append(entryRow(type, e));
+    const hint = document.createElement('p');
+    hint.className = 'posts-hint';
+    hint.textContent = `1 件ずつ公開します。公開した${type.label}は、「データの一覧」を置いたページに並びます。下書きは「削除」で一覧から外せます。公開中のものは「非公開に戻す」で下書きにしてから削除します。`;
+    section.append(list, hint);
+    return section;
+  }
+
+  function entryRow(type, e) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = `#e=${e.id}`;
+    a.textContent = e.title || NO_TITLE;
+    const side = document.createElement('span');
+    side.className = 'post-side';
+    const key = document.createElement('code');
+    key.className = 'post-path';
+    key.textContent = `#${e.key}`;
+    const meta = document.createElement('span');
+    meta.className = 'post-meta';
+    meta.textContent = e.published ? '公開中' : '下書き';
+    side.append(key, meta);
+    const name = e.title || NO_TITLE;
+    if (!e.published) side.append(deps.rowButton('削除', `「${name}」を削除`, 'danger', () => remove(type, e)));
+    else side.append(deps.rowButton('非公開に戻す', `「${name}」を非公開に戻す`, '', () => unpublish(type, e)));
+    li.append(a, side);
+    if (e.published) li.classList.add('live');
+    return li;
+  }
+
+  const titleField = (type) => type.fields.find((f) => f.name === type.title);
+
+  // A new thing: its title, and the name it is found by on the page (its anchor), or four hex digits.
+  function newForm(type) {
+    const form = document.createElement('form');
+    form.className = 'new-post new-entry';
+    const tf = titleField(type);
+    const row = document.createElement('div');
+    row.className = 'new-post-row';
+    const titleId = `new-${type.id}-title`;
+    const keyId = `new-${type.id}-key`;
+    const hintId = `new-${type.id}-hint`;
+    row.append(label(titleId, tf.label), input(titleId, 'text'), label(keyId, 'アドレスの名前（任意）'));
+    const keyInput = input(keyId, 'text');
+    keyInput.spellcheck = false;
+    keyInput.setAttribute('aria-describedby', hintId);
+    keyInput.placeholder = '例: event-chorus';
+    const add = document.createElement('button');
+    add.type = 'submit';
+    add.className = 'primary';
+    add.textContent = '足す';
+    row.append(keyInput, add);
+    const hint = document.createElement('p');
+    hint.className = 'posts-hint';
+    hint.id = hintId;
+    hint.textContent = 'ページの中でこの件を指す名前です（例: exhibitors.html#event-chorus）。英小文字・数字・ハイフンで書きます。空なら自動で付けます。あとからは変えられません。';
+    form.append(row, hint);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      add.disabled = true;
+      try {
+        await create(type, $(titleId).value, keyInput.value, keyInput);
+      } finally {
+        add.disabled = false;
+      }
+    });
+    return form;
+  }
+
+  async function create(type, titleText, keyText, keyInput) {
+    const title = String(titleText ?? '').trim();
+    const tf = titleField(type);
+    const typed = String(keyText ?? '').trim();
+    const key = typed === '' ? randomKey() : cleanKey(typed);
+    const id = key === null ? null : entryId(type.id, key);
+    if (title === '') {
+      deps.status(`${tf.label}を入れてください。`, 'error');
+      return;
+    }
+    if (id === null) {
+      deps.status('アドレスの名前は、英小文字・数字をハイフン 1 つでつないで書いてください（例: event-chorus）。', 'error');
+      keyInput.focus();
+      return;
+    }
+    const source = encode(type, { [type.title]: title });
+    const problem = checkEntry(type, source);
+    if (problem) {
+      deps.status(`${tf.label}は 1 行で ${tf.max} 文字までにしてください。`, 'error');
+      return;
+    }
+    if (deps.taken().has(id)) {
+      deps.status(`「${key}」はもう使われています（削除したものを含みます）。別の名前にしてください。`, 'error');
+      keyInput.focus();
+      return;
+    }
+    const res = await deps.call(`/pages/${id}/load`, { initialSource: source, create: true });
+    if (!res.ok) {
+      deps.status(res.reason === 'exists' ? `「${key}」はもう使われています（削除したものを含みます）。別の名前にしてください。` : deps.said(res, '作れませんでした。もう一度押してください。'), 'error');
+      return;
+    }
+    location.hash = `#e=${id}`;
+  }
+
+  // Deleting can be undone from the list of deleted things, so it asks nothing first.
+  async function remove(type, e) {
+    const name = e.title || NO_TITLE;
+    const res = await deps.call(`/pages/${e.id}/delete`, {});
+    await deps.refresh();
+    if (res.ok) deps.status(`「${name}」を削除しました。`, '', { label: '元に戻す', run: () => restore(e) });
+    else deps.status(res.reason === 'published' ? `公開中の${type.label}は削除できません。「非公開に戻す」を押してから削除してください。` : deps.said(res, '削除できませんでした。もう一度押してください。'), 'error');
+  }
+
+  async function restore(e) {
+    const res = await deps.call(`/pages/${e.id}/restore`, {});
+    await deps.refresh();
+    deps.status(res.ok ? `「${e.title || NO_TITLE}」を元に戻しました。下書きとして一覧にあります。` : deps.said(res, '元に戻せませんでした。もう一度押してください。'), res.ok ? '' : 'error');
+  }
+
+  // It leaves the pages at once, so it asks first. The draft stays.
+  async function unpublish(type, e) {
+    const name = e.title || NO_TITLE;
+    if (!window.confirm(`「${name}」を非公開に戻しますか？\n${type.label}の一覧のページから外れます。書いた内容は下書きに残り、もう一度公開すれば戻ります。`)) return false;
+    const versions = await deps.call(`/pages/${e.id}/versions`);
+    const live = versions.ok ? versions.versions.find((v) => v.live) : undefined;
+    if (!live) {
+      await deps.refresh();
+      deps.status(versions.ok ? 'すでに公開されていません。' : deps.said(versions, '非公開に戻せませんでした。もう一度押してください。'), versions.ok ? '' : 'error');
+      return false;
+    }
+    const res = await deps.call(`/pages/${e.id}/undo-publish`, { versionId: live.id, unpublish: true });
+    await deps.refresh();
+    if (res.ok) deps.status(`「${name}」を非公開に戻しました。下書きとして一覧にあります。`);
+    else deps.status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開に戻せませんでした。もう一度押してください。' : deps.said(res, '非公開に戻せませんでした。もう一度押してください。'), 'error');
+    return res.ok;
+  }
+
+  // ---------------------------------------------------------------- the form of one thing
+
+  const form = {
+    id: null,
+    type: null,
+    key: null,
+    revision: 0,
+    live: false,
+    changed: false,
+    timer: null,
+    // The save running now, so the next waits for it (and publishing waits for both).
+    chain: Promise.resolve(),
+    savedSource: null,
+    // The list's own title, given back when the form closes.
+    listTitle: null,
+  };
+
+  function entryStatus(text, kind = '') {
+    const el = $('entry-status');
+    el.textContent = text;
+    el.className = `posts-status ${kind}`;
+  }
+
+  function saveState(text, kind = '') {
+    const el = $('entry-save');
+    el.textContent = text;
+    el.className = `save-state ${kind}`;
+  }
+
+  function showState() {
+    $('entry-state').textContent = !form.live ? '下書き（まだ公開していません）' : form.changed ? '公開中（直した所はまだ公開していません）' : '公開中';
+    $('entry-state').classList.toggle('live', form.live);
+    $('entry-unpublish').hidden = !form.live;
+    $('entry-publish').textContent = form.live ? '直した所を公開' : '公開';
+    $('entry-publish').disabled = form.live && !form.changed;
+  }
+
+  async function open(id) {
+    const of = typeOf(id);
+    form.listTitle ??= document.title;
+    $('posts').hidden = true;
+    $('entry').hidden = false;
+    entryStatus('');
+    saveState('');
+    if (!of) {
+      $('entry-title').textContent = '見つかりません';
+      $('entry-fields').replaceChildren();
+      $('entry-actions').hidden = true;
+      entryStatus('この件は見つかりません。一覧から開き直してください。', 'error');
+      return;
+    }
+    Object.assign(form, { id, type: of.type, key: of.key });
+    // Read as it is: without "create" the server makes nothing, so the content given is never kept.
+    const res = await deps.call(`/pages/${id}/load`, { initialSource: encode(of.type, {}) });
+    if (!res.ok) {
+      $('entry-title').textContent = of.type.label;
+      $('entry-fields').replaceChildren();
+      $('entry-actions').hidden = true;
+      const why = {
+        deleted: 'この件は削除されています。一覧の「削除したもの」から元に戻せます。',
+        'not-loaded': 'この件は見つかりません。一覧から開き直してください。',
+      }[res.reason];
+      entryStatus(why ?? deps.said(res, '読み込めませんでした。開き直してください。'), 'error');
+      return;
+    }
+    $('entry-actions').hidden = false;
+    form.revision = res.draft.revision;
+    form.savedSource = res.draft.source;
+    form.live = res.published !== null;
+    form.changed = res.unpublishedChanges;
+    fill(decode(res.draft.source) ?? {});
+    showState();
+    document.title = `${of.type.label}：${titleNow()} – WebGenEngine`;
+  }
+
+  const titleNow = () => {
+    const v = valueOf(form.type.fields.find((f) => f.name === form.type.title));
+    return typeof v === 'string' && v !== '' ? v : NO_TITLE;
+  };
+
+  function fill(values) {
+    const box = $('entry-fields');
+    box.replaceChildren();
+    $('entry-title').textContent = `${form.type.label}：${values[form.type.title] || NO_TITLE}`;
+    $('entry-key').textContent = `#${form.key}`;
+    for (const field of form.type.fields) box.append(fieldRow(field, values[field.name]));
+  }
+
+  const fieldId = (field) => `f-${field.name}`;
+
+  function fieldRow(field, value) {
+    const row = document.createElement('div');
+    row.className = 'entry-field';
+    const id = fieldId(field);
+    const l = field.type === 'image' ? groupLabel(`${id}-label`, field.label) : label(id, field.label);
+    if (field.required || field.name === form.type.title) {
+      const req = document.createElement('span');
+      req.className = 'entry-required';
+      req.textContent = '公開に必須';
+      l.append(' ', req);
+    }
+    row.append(l);
+    const described = [];
+    let control;
+    if (field.type === 'image') {
+      control = imageControl(field, typeof value === 'string' ? value : '');
+      control.setAttribute('role', 'group');
+      control.setAttribute('aria-labelledby', `${id}-label`);
+    } else if (field.type === 'choice') {
+      control = document.createElement('select');
+      control.id = id;
+      const none = document.createElement('option');
+      none.value = '';
+      none.textContent = '（選ばない）';
+      control.append(none);
+      for (const v of field.values) {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = v;
+        control.append(o);
+      }
+      control.value = typeof value === 'string' ? value : '';
+      control.addEventListener('change', changed);
+    } else {
+      control = field.type === 'longtext' ? document.createElement('textarea') : input(id, 'text');
+      control.id = id;
+      if (field.type === 'longtext') control.rows = 4;
+      if (field.type === 'url' || field.type === 'int') control.spellcheck = false;
+      if (field.type === 'url') control.inputMode = 'url';
+      if (field.type === 'int') control.inputMode = 'numeric';
+      control.value = value === undefined || value === null ? '' : String(value);
+      control.addEventListener('input', changed);
+    }
+    row.append(control);
+    if (field.hint) {
+      const hint = document.createElement('p');
+      hint.className = 'posts-hint';
+      hint.id = `${id}-hint`;
+      hint.textContent = field.hint;
+      described.push(hint.id);
+      row.append(hint);
+    }
+    if (field.type === 'text' || field.type === 'longtext') {
+      const count = document.createElement('p');
+      count.className = 'entry-count';
+      count.id = `${id}-count`;
+      row.append(count);
+    }
+    const problem = document.createElement('p');
+    problem.className = 'entry-problem';
+    problem.id = `${id}-problem`;
+    problem.hidden = true;
+    described.push(problem.id);
+    row.append(problem);
+    const target = field.type === 'image' ? row.querySelector('button') : control;
+    target?.setAttribute('aria-describedby', described.join(' '));
+    showCount(field);
+    return row;
+  }
+
+  // A picture: shown, chosen (made smaller and sent first) or taken off.
+  function imageControl(field, value) {
+    const wrap = document.createElement('div');
+    wrap.className = 'entry-image';
+    wrap.dataset.value = value;
+    const img = document.createElement('img');
+    img.alt = '';
+    img.hidden = value === '';
+    if (value) img.src = value;
+    const file = document.createElement('input');
+    file.type = 'file';
+    file.accept = 'image/jpeg,image/png,image/webp,image/gif';
+    file.hidden = true;
+    const choose = document.createElement('button');
+    choose.type = 'button';
+    choose.id = fieldId(field);
+    choose.textContent = value ? '画像を替える…' : '画像を選ぶ…';
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.textContent = '外す';
+    clear.hidden = value === '';
+    const set = (v) => {
+      wrap.dataset.value = v;
+      img.hidden = v === '';
+      if (v) img.src = v;
+      else img.removeAttribute('src');
+      choose.textContent = v ? '画像を替える…' : '画像を選ぶ…';
+      clear.hidden = v === '';
+      changed();
+    };
+    choose.addEventListener('click', () => file.click());
+    clear.addEventListener('click', () => set(''));
+    file.addEventListener('change', async () => {
+      const picked = file.files?.[0];
+      file.value = '';
+      if (!picked) return;
+      entryStatus('画像を送っています…');
+      let blob;
+      try {
+        blob = await imageForUpload(picked);
+      } catch {
+        entryStatus('この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'error');
+        return;
+      }
+      if (blob.size > IMAGE_MAX) {
+        entryStatus('画像が大きすぎます（2.5MB まで）。小さくしてから選んでください。', 'error');
+        return;
+      }
+      const res = await deps.call('/media', { data: await base64Of(blob) });
+      if (!res.ok) {
+        const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。' }[res.reason];
+        entryStatus(deps.said(res, why ?? '画像を送れませんでした。もう一度選んでください。'), 'error');
+        return;
+      }
+      entryStatus('');
+      set(res.src);
+    });
+    const buttons = document.createElement('div');
+    buttons.className = 'entry-image-buttons';
+    buttons.append(choose, clear, file);
+    wrap.append(img, buttons);
+    return wrap;
+  }
+
+  // The value in a field's control: "" for empty, a number for an int written as one, else the
+  // text as written (an int that is not one stays a string, which the check refuses).
+  function valueOf(field) {
+    const el = $(fieldId(field));
+    if (!el) return '';
+    if (field.type === 'image') return el.closest('.entry-image').dataset.value ?? '';
+    const v = el.value;
+    if (field.type === 'int') {
+      const t = v.trim();
+      return t === '' ? '' : /^-?(0|[1-9][0-9]{0,9})$/.test(t) ? Number(t) : t;
+    }
+    return field.type === 'text' || field.type === 'url' ? v.trim() : v.replace(/\s+$/, '');
+  }
+
+  function values() {
+    return Object.fromEntries(form.type.fields.map((f) => [f.name, valueOf(f)]));
+  }
+
+  // Why a field's value is refused, in words for the person writing it.
+  function problemWith(field, value) {
+    if (value === '') return '';
+    if (field.type === 'int') {
+      if (typeof value !== 'number') return '整数で書いてください（例: 3）。';
+      return Math.abs(value) <= INT_MAX ? '' : '-1000000000〜1000000000 の整数にしてください。';
+    }
+    if ((field.type === 'text' || field.type === 'longtext') && length(value) > field.max) return `${field.max} 文字までです（いま ${length(value)} 文字）。`;
+    if (field.type === 'text' && /[\n\r\t]/.test(value)) return '1 行で書いてください。';
+    if (field.type === 'url') return '「https://」か「http://」で始まる URL か、「/」で始まるこのサイトの中の場所を書いてください（空白は使えません）。';
+    return '使えない文字が入っています。';
+  }
+
+  function showCount(field) {
+    const el = $(`${fieldId(field)}-count`);
+    if (!el) return;
+    const v = valueOf(field);
+    el.textContent = `${length(String(v))} / ${field.max} 文字`;
+    el.classList.toggle('over', length(String(v)) > field.max);
+  }
+
+  // Shows each field's problem; true when the content may be saved.
+  function check() {
+    const v = values();
+    const source = encode(form.type, v);
+    const problem = checkEntry(form.type, source);
+    for (const field of form.type.fields) {
+      const el = $(`${fieldId(field)}-problem`);
+      const words = problem?.field === field.name ? problemWith(field, v[field.name]) || '使えない値です。' : '';
+      el.textContent = words;
+      el.hidden = words === '';
+      $(fieldId(field))?.setAttribute('aria-invalid', words === '' ? 'false' : 'true');
+      showCount(field);
+    }
+    return problem === null ? source : null;
+  }
+
+  function changed() {
+    clearTimeout(form.timer);
+    $('entry-title').textContent = `${form.type.label}：${titleNow()}`;
+    const source = check();
+    if (source === null) {
+      saveState('直すまで保存しません', 'error');
+      return;
+    }
+    if (source === form.savedSource) return;
+    saveState('書いています…');
+    form.timer = setTimeout(() => queueSave(), SAVE_DELAY);
+  }
+
+  function queueSave() {
+    clearTimeout(form.timer);
+    form.timer = null;
+    form.chain = form.chain.then(save);
+    return form.chain;
+  }
+
+  async function save() {
+    const source = check();
+    if (source === null || source === form.savedSource) return true;
+    saveState('保存しています…');
+    const res = await deps.call(`/pages/${form.id}/draft`, { source, baseRevision: form.revision });
+    if (res.ok) {
+      Object.assign(form, { revision: res.revision, savedSource: source, changed: res.unpublishedChanges ?? true });
+      saveState('保存しました', 'ok');
+      showState();
+      return true;
+    }
+    if (res.reason === 'conflict') {
+      // Another person saved first. Field by field: what only one of us changed is kept; where we
+      // both changed a field differently, theirs is kept and named, so nothing of theirs is lost.
+      const { merged, clashes } = mergeFields(form.type, decode(form.savedSource) ?? {}, decode(source) ?? {}, decode(res.draft.source) ?? {});
+      Object.assign(form, { revision: res.draft.revision, savedSource: res.draft.source });
+      fill(merged);
+      saveState('');
+      entryStatus(clashes.length > 0
+        ? `ほかの人が先に同じ欄（${clashes.join('、')}）を直していたため、その欄はその人の内容にしました。ほかの欄は、あなたが直した内容を残しています。`
+        : 'ほかの人が先にこの件を保存していました。その人が直した欄とあなたが直した欄を合わせて保存します。', clashes.length > 0 ? 'error' : '');
+      // What is left of ours goes on top of theirs.
+      if (check() !== res.draft.source) return save();
+      return false;
+    }
+    saveState(res.reason === 'invalid' ? '保存できない値があります' : '保存できませんでした。書いた内容はこの画面に残っています。少しして書き直すと、もう一度保存します。', 'error');
+    return false;
+  }
+
+  async function flush() {
+    if (form.timer !== null) await queueSave();
+    else await form.chain;
+  }
+
+  async function publish() {
+    $('entry-publish').disabled = true;
+    try {
+      await flush();
+      if (check() === null) {
+        entryStatus('直すまで公開できません。赤字の欄を直してください。', 'error');
+        return;
+      }
+      const missing = firstMissing(form.type, form.savedSource);
+      if (missing !== null) {
+        missingField(missing);
+        return;
+      }
+      const res = await deps.call(`/pages/${form.id}/publish`, { revision: form.revision });
+      if (res.ok) {
+        Object.assign(form, { live: true, changed: false });
+        entryStatus(`公開しました。${form.type.label}の一覧を載せているページに出ています。`, 'ok');
+      } else if (res.reason === 'incomplete') {
+        missingField(res.field);
+      } else if (res.reason === 'stale') {
+        await open(form.id);
+        entryStatus('ほかの人がこの件を直していたため、公開しませんでした。読み込み直した内容を確かめて、もう一度押してください。', 'error');
+      } else {
+        entryStatus(deps.said(res, '公開できませんでした。もう一度押してください。'), 'error');
+      }
+    } finally {
+      showState();
+    }
+  }
+
+  function missingField(name) {
+    const field = form.type.fields.find((f) => f.name === name);
+    entryStatus(`「${field?.label ?? name}」を入れてから公開してください。下書きは保存されています。`, 'error');
+    $(fieldId(field ?? { name }))?.focus();
+  }
+
+  async function takeBack() {
+    await flush();
+    const ok = await unpublish(form.type, { id: form.id, title: titleNow() === NO_TITLE ? '' : titleNow() });
+    if (ok) {
+      form.live = false;
+      form.changed = true;
+      entryStatus('非公開に戻しました。ページから外れました。書いた内容は下書きに残っています。', 'ok');
+      showState();
+    }
+  }
+
+  $('entry-publish').addEventListener('click', publish);
+  $('entry-unpublish').addEventListener('click', takeBack);
+  // A save started while the page closes: sent with keepalive so it may finish.
+  window.addEventListener('pagehide', () => {
+    if (form.timer === null || !form.id) return;
+    const source = check();
+    if (source === null || source === form.savedSource) return;
+    fetch(`../api/pages/${form.id}/draft`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', 'x-wge-request': '1' }, body: JSON.stringify({ source, baseRevision: form.revision }) }).catch(() => {});
+  });
+
+  return {
+    renderLists,
+    open,
+    // Before leaving the form for the list: the last change saved.
+    async close() {
+      if (form.id) await flush();
+      form.id = null;
+      if (form.listTitle !== null) document.title = form.listTitle;
+      $('entry').hidden = true;
+      $('posts').hidden = false;
+    },
+    typeOf,
+  };
+}
+
+function label(forId, text) {
+  const l = document.createElement('label');
+  l.htmlFor = forId;
+  l.textContent = text;
+  return l;
+}
+
+// The name of a group of controls (a picture's buttons), drawn as a field's label.
+function groupLabel(id, text) {
+  const l = document.createElement('span');
+  l.id = id;
+  l.className = 'entry-label';
+  l.textContent = text;
+  return l;
+}
+
+function input(id, type) {
+  const el = document.createElement('input');
+  el.id = id;
+  el.type = type;
+  el.autocomplete = 'off';
+  return el;
+}

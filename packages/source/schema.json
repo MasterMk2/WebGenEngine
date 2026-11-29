@@ -96,6 +96,17 @@
       "preview": "placeholder"
     },
     {
+      "name": "Collection",
+      "kind": "void",
+      "attributes": [
+        { "name": "type", "type": "string", "required": true },
+        { "name": "group", "type": "string" },
+        { "name": "level", "type": "int", "min": 2, "max": 5 }
+      ],
+      "render": { "tag": "div", "class": "wge-collection", "close": true, "collection": true },
+      "preview": "placeholder"
+    },
+    {
       "name": "Table",
       "kind": "container",
       "children": ["Row"],

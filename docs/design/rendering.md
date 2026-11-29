@@ -208,6 +208,10 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
   - 無作為テスト（種 7・11・23 で各 2 万件）で、JS と PHP の食い違い 0 件（PHP 8.3 と 8.5）、不変条件の違反 0 件
   - サーバー：サイトのトップと、ブログの記事（2 段下）から、ロゴのリンク先と画像が深さで直ること
 
+## 7.8 一覧のデータ（2026-11-30）
+
+`Collection`（data.md §4）の `render` には `collection: true` を付ける。書き出し器（JS・PHP）は、ふだん `<div class="wge-collection"></div>` だけを書く（属性は書かない）。PHP の `Renderer::withCollection($fn)` は、`$fn($props, $indent)` が返す行をその中に入れる複製を返す（サーバーが公開のときだけ使う。中身はサーバーが決まったクラスで書き、値はすべて文字参照にする）。`$fn` が null か空を返せば空のまま。JS には中身を入れる口はなく、エディタのプレビュー（`annotate`・`inert`）では枠にして、`renderFragment` の `collectionLabel(props)` が返す文字を出す（無ければ型の名前）。中身を入れない限り、出力も共通テストデータも無作為テストの検査も前と同じ決まりで通る。
+
 ## 8. まだ決めていないこと
 
 - 構造化データ（JSON-LD）。説明文と OGP は 2026-11-24 に §5 の `head` で入れた
