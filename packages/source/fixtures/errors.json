@@ -93,5 +93,9 @@
   {"name": "a button as wide as the schema does not name", "source": "<Button href=\"/\" width=\"half\">x</Button>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 24}},
   {"name": "a map at a ratio the schema does not name", "source": "<Embed src=\"/m.html\" title=\"t\" ratio=\"16:11\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 38}},
   {"name": "a list's group headings shown in a way the schema does not name", "source": "<Collection type=\"a\" group=\"b\" titles=\"shown\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 39}},
-  {"name": "a list's frames in a shape the schema does not name", "source": "<Collection type=\"a\" frame=\"round\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 28}}
+  {"name": "a list's frames in a shape the schema does not name", "source": "<Collection type=\"a\" frame=\"round\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 28}},
+  {"name": "a table shaped on a narrow screen in a way the schema does not name", "source": "<Table narrow=\"scroll\"></Table>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 15}},
+  {"name": "a table's column headings in a colour the schema does not name", "source": "<Table head=\"inverse\"></Table>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 13}},
+  {"name": "a table striped in a way the schema does not name", "source": "<Table stripes=\"false\"></Table>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 16}},
+  {"name": "a list's table shaped in a way the schema does not name", "source": "<Collection type=\"a\" view=\"table\" narrow=\"cards\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 42}}
 ]

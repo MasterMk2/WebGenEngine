@@ -113,7 +113,10 @@
         { "name": "switch", "type": "enum", "values": ["links", "filter", "tabs", "none"] },
         { "name": "titles", "type": "enum", "values": ["hidden"] },
         { "name": "frame", "type": "enum", "values": ["square"] },
-        { "name": "caption", "type": "string" }
+        { "name": "caption", "type": "string" },
+        { "name": "narrow", "type": "enum", "values": ["stack"] },
+        { "name": "head", "type": "enum", "values": ["primary"] },
+        { "name": "stripes", "type": "enum", "values": ["true"] }
       ],
       "render": { "tag": "div", "class": "wge-collection", "close": true, "collection": true },
       "preview": "placeholder"
@@ -129,8 +132,12 @@
       "name": "Table",
       "kind": "container",
       "children": ["Row"],
-      "attributes": [],
-      "render": { "tag": "table", "class": "wge-table", "inner": "tbody" }
+      "attributes": [
+        { "name": "narrow", "type": "enum", "values": ["stack"] },
+        { "name": "head", "type": "enum", "values": ["primary"] },
+        { "name": "stripes", "type": "enum", "values": ["true"] }
+      ],
+      "render": { "tag": "table", "class": "wge-table", "classes": ["narrow:table-narrow", "head:table-head", "stripes:table-stripes"], "inner": "tbody" }
     },
     {
       "name": "Row",

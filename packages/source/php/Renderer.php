@@ -508,11 +508,23 @@ final class Renderer
             }
         }
         $lines[] = '}';
-        // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen.
+        // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen. The
+        // rules for narrow screens (@narrow) are moved into the breakpoint's @media.
         $base = rtrim(str_replace("\r\n", "\n", $this->baseCss), "\n") . "\n";
-        $lines[] = (string) preg_replace_callback(
+        $base = (string) preg_replace_callback(
             '#/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*/\n(.*?)/\* @end \*/\n#s',
             fn (array $m): string => ($t['decor'][$m[1]] ?? null) === $m[2] ? $m[3] : '',
+            $base,
+        );
+        $narrow = [];
+        $lines[] = (string) preg_replace_callback(
+            '#/\* @narrow \*/\n(.*?)/\* @end \*/\n#s',
+            static function (array $m) use (&$narrow): string {
+                foreach (explode("\n", (string) preg_replace('/\n$/D', '', $m[1])) as $line) {
+                    $narrow[] = $line === '' ? '' : '  ' . $line;
+                }
+                return '';
+            },
             $base,
         );
         foreach ($s['tokens']['space'] as $k) {
@@ -521,7 +533,7 @@ final class Renderer
         foreach ($s['tokens']['space'] as $k) {
             $lines[] = '.wge-padding-' . self::slug($k) . " { padding-block: var(--wge-space-{$k}); }";
         }
-        array_push($lines, '', "@media (max-width: {$t['breakpoint']}) {", '  .wge-grid { grid-template-columns: minmax(0, 1fr); }', '  .wge-button-width-full-narrow { display: block; width: 100%; }', '}', '');
+        array_push($lines, '', "@media (max-width: {$t['breakpoint']}) {", '  .wge-grid { grid-template-columns: minmax(0, 1fr); }', ...[...$narrow, '}', '']);
         return implode("\n", $lines);
     }
 }

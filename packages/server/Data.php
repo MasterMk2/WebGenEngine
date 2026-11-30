@@ -587,9 +587,16 @@ final class Data
         // A table's title, and logos in square frames of the theme's sizes (data.md §9.11).
         $caption = (string) ($props['caption'] ?? '');
         $square = ($props['frame'] ?? null) === 'square';
+        // A table's looks, as the Table part's (rendering.md §7.12): the same classes.
+        $looks = '';
+        foreach (['narrow' => 'stack', 'head' => 'primary', 'stripes' => 'true'] as $attr => $value) {
+            if (($props[$attr] ?? null) === $value) {
+                $looks .= ' wge-table-' . $attr . '-' . $value;
+            }
+        }
         // $value is the group's own value: null without groups, and for the things with none.
         $list = fn (array $things, string $in, ?string $value): string => match ($view) {
-            'table' => $this->table($type, $things, $in, $at, $caption),
+            'table' => $this->table($type, $things, $in, $at, $caption, $looks),
             'logos' => $this->logos($type, $things, $in, self::logoSize($type, $group, $value), $at, $square),
             default => $this->cards($type, $things, $in, $group === null ? $level : min(6, $level + 1), $group, $at),
         };
@@ -694,14 +701,14 @@ final class Data
      *
      * @param array{find: \Closure, relative: \Closure, here: ?string} $at
      */
-    private function table(array $type, array $things, string $in, array $at, string $caption = ''): string
+    private function table(array $type, array $things, string $in, array $at, string $caption = '', string $looks = ''): string
     {
         $head = '';
         foreach ($type['table'] as $name) {
             $head .= '<th scope="col">' . self::h($type['fields'][$name]['label']) . '</th>';
         }
         $out = $in . '<div class="wge-table-scroll">' . "\n";
-        $out .= $in . '  <table class="wge-table wge-data-table">' . "\n";
+        $out .= $in . '  <table class="wge-table wge-data-table' . $looks . '">' . "\n";
         if (trim($caption) !== '') {
             $out .= $in . '    <caption class="wge-data-caption">' . self::h($caption) . "</caption>\n";
         }
