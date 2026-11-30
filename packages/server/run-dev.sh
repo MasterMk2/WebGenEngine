@@ -14,7 +14,8 @@
 #   sh server/run-dev.sh php:8.3-apache 8772 - 合成の祭 ja,en
 # WGE_SITE_URL, WGE_SITE_ICON, WGE_SITE_IMAGE and WGE_SITE_PAGE_TYPE are passed on when set (site.md
 # §3.1, §10), so the canonical address, the sitemap, the plugins' scripts' source and the site's icon
-# can be tried here; through wsl, give them with env:
+# can be tried here, and WGE_SITE_NAME_EN and WGE_SITE_NAME_JA (i18n.md §1); through wsl, give them
+# with env:
 #   wsl -d Ubuntu -- env WGE_SITE_URL=http://127.0.0.1:8768/site/ sh server/run-dev.sh php:8.3-apache 8768 - 合成の祭
 set -eu
 cd "$(dirname "$0")/.."
@@ -35,5 +36,6 @@ docker rm -f "wge-dev-$port" >/dev/null 2>&1 || true
 exec docker run --rm --pull never --name "wge-dev-$port" -p "127.0.0.1:$port:8080" -e WGE_PORT="$port" \
   -e WGE_DATA="/app/packages/$data" -e WGE_BLOG_TITLE="$blog" -e WGE_SITE_NAME="$site" -e WGE_SITE_LANGS="$langs" \
   -e WGE_SITE_URL="${WGE_SITE_URL:-}" -e WGE_SITE_ICON="${WGE_SITE_ICON:-}" -e WGE_SITE_IMAGE="${WGE_SITE_IMAGE:-}" -e WGE_SITE_PAGE_TYPE="${WGE_SITE_PAGE_TYPE:-}" \
+  -e WGE_SITE_NAME_EN="${WGE_SITE_NAME_EN:-}" -e WGE_SITE_NAME_JA="${WGE_SITE_NAME_JA:-}" \
   -v "$PWD":/app/packages -w /app "$image" \
   php -S 0.0.0.0:8080 -t packages packages/server/router.php

@@ -52,6 +52,8 @@ const ATTRS_OF = {
   Table: { narrow: '狭い画面での形', head: '列の見出しの色', stripes: '1 行おきの縞' },
   // A menu that folds on a phone, and the page being shown marked by the server (rendering.md §7.13).
   Nav: { narrow: '狭い画面での形', current: '今いるページの印' },
+  // The language switch may leave out the page's own language (i18n.md §4).
+  LangSwitch: { current: '今の言語の名前' },
   Button: { width: 'ボタンの幅' },
 };
 const VALUES = {
@@ -63,10 +65,10 @@ const VALUES = {
   cards: 'カード', table: '表', logos: 'ロゴの格子', links: '区分の見出しへのリンク', filter: '絞り込みのボタン', tabs: 'タブ（区分を 1 つずつ）',
   // Looks for a site's own look (rendering.md §7.11, data.md §9.11).
   accent: '上に線のカード', xl: '特大（表示用）', muted: '控えめ', wider: 'もっと広い', outline: '線で囲んだ札',
-  'full-narrow': '狭い画面だけ全幅', stack: '項目名の下に内容を積む', _blank: '新しいタブで開く', menu: '開閉するメニュー（プラグイン「メニューの開閉」）', eager: 'すぐ読み込む（画面の最初に出る画像）', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
+  'full-narrow': '狭い画面だけ全幅', stack: '項目名の下に内容を積む', _blank: '新しいタブで開く', menu: '開閉するメニュー（プラグイン「メニューの開閉」）', list: '縦に並べる（開閉しない）', eager: 'すぐ読み込む（画面の最初に出る画像）', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
 };
 // Words for a value on one attribute only, where the same value means something else elsewhere.
-const VALUES_OF = { current: { auto: '公開のときに自動で付ける' } };
+const VALUES_OF = { current: { auto: '公開のときに自動で付ける', hidden: '出さない（ほかの言語へのリンクだけ）' } };
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
   Stack: { type: 'Stack', props: { gap: 'md' }, children: [] },
@@ -1503,7 +1505,7 @@ function renderProps() {
     const note = document.createElement('p');
     note.className = 'note';
     note.textContent = siteLangs.length > 1
-      ? '公開すると、このページのほかの言語の版（公開中のもの）へのリンクと、いまの言語の名前が入ります。ふつうはヘッダーに置きます。ほかの言語の版が無い・公開していないときは、何も出ません。プレビューでは枠だけを出します。'
+      ? '公開すると、このページのほかの言語の版（公開中のもの）へのリンクと、いまの言語の名前が入ります。今の言語の名前を「出さない」にすると、リンクだけになります。ふつうはヘッダーに置きます。ほかの言語の版が無い・公開していないときは、何も出ません。プレビューでは枠だけを出します。'
       : 'このサイトには言語の設定が無いため、公開しても何も出ません。';
     panel.append(note);
   }

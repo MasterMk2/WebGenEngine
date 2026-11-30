@@ -56,6 +56,11 @@ if (str_starts_with($path, '/api/')) {
     // WGE_SITE_LANGS gives a site its languages (i18n.md §1); a wrong one fails loudly here.
     $siteLangs = $siteName === '' ? '' : trim((string) getenv('WGE_SITE_LANGS'));
     $langs = $siteLangs === '' ? null : (Site::parseLangs($siteLangs) ?? throw new RuntimeException('WGE_SITE_LANGS must be ja,en or en,ja'));
+    // WGE_SITE_NAME_EN and the like: the site's name in its other languages, as with trusted-front.php.
+    $names = Site::parseNames($langs, static fn (string $lang): string => (string) getenv('WGE_SITE_NAME_' . strtoupper($lang)));
+    if (is_string($names)) {
+        throw new RuntimeException($names);
+    }
     // WGE_SITE_URL as with trusted-front.php, so the canonical address, the sitemap and the plugins'
     // scripts' source can be tried here (the server still answers 127.0.0.1 only, run-dev.sh).
     $siteUrl = getenv('WGE_SITE_URL') ?: null;
@@ -83,7 +88,7 @@ if (str_starts_with($path, '/api/')) {
         siteUrl: $siteUrl,
         hosts: ["127.0.0.1:{$port}", "localhost:{$port}"],
         blog: $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl),
-        site: $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share),
+        site: $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names),
         data: $types,
         plugins: $plugins,
     );
@@ -106,10 +111,12 @@ if ($path === '/source/theme.json') {
 
 if (preg_match('#^/site/(.*)$#D', $path, $m) === 1) {
     // Until there is a media library, the sample page's images come from the editor's sample folder.
+    // The site's sitemap.xml and the blog's feed are given out here too, so they can be opened as on
+    // the real site; the editor's and source packages' files stay as StaticFiles lists them.
     if (str_starts_with($m[1], 'sample/')) {
         StaticFiles::send($packages . '/editor', $m[1]);
     } else {
-        StaticFiles::send($site, $m[1]);
+        StaticFiles::send($site, $m[1], ['xml' => 'application/xml; charset=utf-8']);
     }
     return true;
 }

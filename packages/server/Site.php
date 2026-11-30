@@ -38,8 +38,10 @@ final class Site
      * @param array{icon?: string, image?: string, pageType?: string} $share the site's icon, its
      *   share picture and the og:type of its pages other than a folder's index (site.md §10), as
      *   parseShare gives them; none, as before
+     * @param array<string, string> $names the site's name in its other languages (WGE_SITE_NAME_EN,
+     *   i18n.md §1), as parseNames gives them; none, the one name in every language as before
      */
-    public function __construct(private readonly string $name, array $schema, private readonly ?array $langs = null, private readonly array $share = [])
+    public function __construct(private readonly string $name, array $schema, private readonly ?array $langs = null, private readonly array $share = [], private readonly array $names = [])
     {
         foreach ($schema['components'] as $c) {
             foreach ($c['attributes'] as $a) {
@@ -54,6 +56,38 @@ final class Site
     public function name(): string
     {
         return $this->name;
+    }
+
+    /** The site's name on a page in $lang: its name in that language when it has one, else its name. */
+    public function nameIn(?string $lang): string
+    {
+        return $lang === null ? $this->name : ($this->names[$lang] ?? $this->name);
+    }
+
+    /**
+     * The site's name in its languages other than the main one (i18n.md §1), each read by $read from
+     * its own setting (WGE_SITE_NAME_EN; siteNameEn on a rental server): one line, as WGE_SITE_NAME;
+     * "" leaves it out. The main language's name is WGE_SITE_NAME, and a language the site does not
+     * have is not read. A string says what is wrong.
+     *
+     * @param list<string>|null $langs the site's languages, the main one first
+     * @param \Closure(string): string $read a language's setting, "" when there is none
+     * @return array<string, string>|string
+     */
+    public static function parseNames(?array $langs, \Closure $read): array|string
+    {
+        $names = [];
+        foreach (array_slice($langs ?? [], 1) as $lang) {
+            $name = trim($read($lang));
+            if ($name === '') {
+                continue;
+            }
+            if (!self::validName($name)) {
+                return "the site's name in {$lang} must be one line of " . self::MAX_NAME . ' characters or fewer';
+            }
+            $names[$lang] = $name;
+        }
+        return $names;
     }
 
     public static function isPart(string $pageId): bool

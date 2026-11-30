@@ -84,6 +84,10 @@ return [
     'blogTitle' => '',
     // A site of pages in two languages: 'ja,en' (the main language first); '' for one language.
     'siteLangs' => '',
+    // The site's name in its other language, for its pages in that language ('' for the one name):
+    // 'siteNameEn' for a 'ja,en' site, 'siteNameJa' for an 'en,ja' one.
+    'siteNameEn' => '',
+    'siteNameJa' => '',
     // A site's icon and share picture: a path from the site's root ('/img/icon.png') or an
     // http(s) address; '' for none. 'article' gives pages other than a folder's index og:type article.
     'siteIcon' => '',

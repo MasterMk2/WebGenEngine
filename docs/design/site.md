@@ -158,13 +158,14 @@
 | 変数（`trusted-front.php`・開発用の `router.php`） | レンタルサーバーの `settings.php` | 内容 |
 |---|---|---|
 | `WGE_SITE_ICON` | `siteIcon` | サイトのアイコン。サイトの根からのパス（`/img/icon.png`）か `http(s)://` の URL。すべてのページ（サイトの中のブログの記事と目次も）の `<head>` に `<link rel="icon">` を、ページの深さから見た相対で書く（rendering.md §5 の `icon`） |
-| `WGE_SITE_IMAGE` | `siteImage` | 共有の画像。同じ形。ページに画像が無いとき（`og:image` はページの最初の画像のまま）、この画像の絶対 URL を `og:image` にする。`WGE_SITE_URL` が無ければ共有の印ごと書かない（今までどおり） |
+| `WGE_SITE_IMAGE` | `siteImage` | 共有の画像。同じ形。ページに画像が無いとき（`og:image` はページの最初の画像のまま）、この画像の絶対 URL を `og:image` にする。サイトの根からのパスは `WGE_SITE_URL` の下として解く（サイトの URL がフォルダ `https://host.example/fest/` なら `https://host.example/fest/img/ogp.png`。§10.4 で直した）。`WGE_SITE_URL` が無ければ共有の印ごと書かない（今までどおり） |
 | `WGE_SITE_PAGE_TYPE` | `sitePageType` | `article` にすると、フォルダの `index.html` でないページの `og:type` を `article` にする（`index.html`・`en/index.html` は `website` のまま）。`website` か空なら今までどおり |
 
 - サイト（`WGE_SITE_NAME`）のときだけ読む。形が違えば起動しない（`trusted-front.php`・`standalone-entry.php` は 503、`--rebuild` は終了 1、`router.php` は例外）。検査は `Site::parseShare`
 - パスに使える文字は英数字と `. _ ~ -` と `/`（`?` のあとの問い合わせも可）。空白・引用符・`//` で始まるもの・`javascript:` などは断る
 - アイコンと共有の画像は、運営者がサイトの公開のフォルダに置く（`WGE_SITE_DIR` の下の、WGE の台帳の外のファイル。§4 のとおり WGE は触らない）か、エディタで送った画像（`/media/…`）を指す
 - 開発用の `router.php` は、`trusted-front.php` と同じく `WGE_SITE_URL` も読むようにした（127.0.0.1 だけで答えるのは変わらない）。canonical・サイトマップ・プラグインの CSP の読み込み元を開発用サーバーで試せる。`run-dev.sh` は、呼んだ側の環境にある `WGE_SITE_URL`・`WGE_SITE_ICON`・`WGE_SITE_IMAGE`・`WGE_SITE_PAGE_TYPE` をそのまま渡す（wsl 越しなら `wsl -d Ubuntu -- env WGE_SITE_URL=… sh server/run-dev.sh …`）
+- 開発用の `router.php` は、公開したサイト（`/site/…`）の `.xml`（サイトマップ・ブログのフィード）も配る（2026-11-30。§10.4）。`StaticFiles` の既定の種類は変えていない（エディタとパッケージのファイル、`Front.php`・`Standalone.php` が配るものは前のまま）
 
 ### 10.2 今いるページの印（`Nav current="auto"`、rendering.md §7.13）
 
@@ -178,3 +179,10 @@
 - `test.php` の部 19（23 件）：`parseShare` の受け付けと 7 通りの断り、型の値。サイトの中のブログ・アイコン・共有の画像・`article` を設定したサイトで、トップ・`exhibitors.html`・`en/index.html`・ブログの記事・目次の、印（`./`・`exhibitors.html`・`../en/`・`../../blog/`・`../blog/`、手で付けた印が外れる、ページの中の場所へのリンクに付かない、`current` の無いメニューは書いたまま）、`current`・`narrow` を書き出さないこと、本文へ移動のリンクとヘッダーの位置・`id="wge-main"`（`<main>` に `id` が付いても、ブログの記事の枠と目次の一覧が入ること。`Blog::insertIntoMain` を `id` のある形でも見つけるよう直した）、アイコンの相対（深さ 0・1・2 と目次）、`og:type`（`index.html` は website、ほかは article）、`og:image`（ページの画像が先、無ければ共有の画像）、開閉するメニューのプラグイン（plugins.md §8.5）、`decor.header`。前からの 821 件は中身を変えずに通過（PHP 8.3.36・8.5.12 で 844 件）。設定が無いときの今までの動きは、前からの試験がそのまま確かめる
 - 開発用サーバー（`WGE_SITE_URL`・`WGE_SITE_ICON`・`WGE_SITE_PAGE_TYPE` を渡した合成の見本）を Playwright の Chromium で：アイコンの `<link>`、`og:type`、CSP の読み込み元がサイトの URL の `_wge/plugins/`、メニューの印（1280px でトップ、375px でタイムテーブル）、ヘッダーが下へ送っても画面の上に残る（375px で 1200px 送って上端 0）、Tab で本文へ移動のリンクが画面に出て Enter で `#wge-main`、ロゴの `loading="eager"`、新しいタブのリンク 2 つに `rel="noopener"`、ui-audit の問題 0
 - 確かめていないこと：`standalone-entry.php`（レンタルサーバー）で設定を読む道は、`test-apache.sh` が空の設定で通ることだけを見た。設定を入れたときの表示は `trusted-front.php` と同じコード（`Site`・`Api`）の試験による
+
+### 10.4 見比べ（v2）で見つけた直し（2026-11-30）
+
+- 共有の画像（§10.1）：前は `og:image` を `Api::resolveUrl` でページのアドレスのオリジンの根から解いていたので、サイトの URL がフォルダ（試験の場所など）だと、そのフォルダが落ちて 404 になった（`WGE_SITE_URL=http://127.0.0.1:18130/site/` で `http://127.0.0.1:18130/img/ogp.png`）。サイトの URL を根として解くようにした（`Api::siteImageUrl`。サイトのページ・サイトの中のブログの記事の両方）。`resolveUrl` そのものは変えていない（ページの最初の画像は `relink` でページからの相対になっているので、前のまま正しい。ブログだけの構成の `/x` は外のサイトの根の決まりのまま）。サイトの URL がドメインの根なら、前と同じアドレス
+- 開発用サーバーの `.xml`（§10.1）：`StaticFiles::read`・`send` に、呼ぶ側が足す種類の引数を足し、`router.php` の `/site/` の道だけが `xml` を渡す
+- 確かめたこと
+  - `test.php` の部 21（17 件）：フォルダの下のサイト（`https://host.example/fest/`）・言語 `ja,en`・英語の名前・アイコン・共有の画像・サイトの中のブログで、共有の画像が深さ 0・1 とブログの記事でフォルダの下になること、ページの画像・`og:url`・アイコンは前のまま、`og:site_name` がページの言語の名前（ブログは題名のまま）、`LangSwitch current="hidden"` で今の言語が出ないこと、相手の無いページで空の箱、`narrow="list"` のフッターのメニューのクラスと今いるページの印、メニューの開閉のプラグインを有効にしても `list` だけのページにスクリプトが入らないこと（同じサイトの `menu` のページには入る）、`.xml` を頼まれた所でだけ配ること、言語ごとの名前の読み方。前からの 971 件は中身を変えずに通過（PHP 8.3.36・8.5.12 で 988 件）

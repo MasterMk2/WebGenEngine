@@ -58,11 +58,11 @@ final class Renderer
     private ?\Closure $collection = null;
 
     /**
-     * Writes the inside of a language switch (i18n.md §4): given the indent of its start tag, the
-     * lines to put in it, or null to leave it empty. Only the server publishing a site's page gives
-     * one (withLangSwitch); without it a language switch is always empty.
+     * Writes the inside of a language switch (i18n.md §4): given the indent of its start tag and its
+     * attributes, the lines to put in it, or null to leave it empty. Only the server publishing a
+     * site's page gives one (withLangSwitch); without it a language switch is always empty.
      *
-     * @var (\Closure(string): ?string)|null
+     * @var (\Closure(string, array<string, string>): ?string)|null
      */
     private ?\Closure $langSwitch = null;
 
@@ -289,7 +289,7 @@ final class Renderer
             }
             // The language switch, filled the same way (i18n.md §4).
             if (($comp['render']['langSwitch'] ?? false) && $this->langSwitch !== null) {
-                $inside = ($this->langSwitch)($indent);
+                $inside = ($this->langSwitch)($indent, $node->props);
                 if ($inside !== null && $inside !== '') {
                     return $open . "\n" . $inside . $indent . '</' . $tag . '>';
                 }

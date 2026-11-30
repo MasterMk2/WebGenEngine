@@ -193,7 +193,8 @@ small { font-size: var(--wge-font-size-sm); }
 /* A menu marked to fold on a narrow screen (Nav narrow="menu", rendering.md §7.13): below the theme's
    breakpoint it takes a line of its own and its links go one under the other, across it. With the
    bundled plugin "nav-menu", a button the script puts before it opens and closes it; the button
-   shows on a narrow screen only. Without the script every link stays in sight. */
+   shows on a narrow screen only. Without the script every link stays in sight. A menu marked to
+   be a list there (narrow="list", a footer's) goes one under the other the same way, never folded. */
 .wge-nav-toggle { display: none; }
 
 /* The language switch (i18n.md §4): the server fills it with the page's other published languages,
@@ -369,7 +370,8 @@ h3.wge-heading { font-size: 1.125rem; }
   .wge-table-narrow-stack tr { padding-block: var(--wge-space-sm); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); }
   .wge-table-narrow-stack tr:last-child { border-block-end: 0; }
   .wge-table-narrow-stack :is(th, td) { width: auto; min-width: 0; padding-block: 0; border: 0; background: none; }
-  .wge-table-narrow-stack th[scope="row"] { color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); }
+  /* A row's heading goes across too: the 30% of a table on a wide screen is as specific as this. */
+  .wge-table-narrow-stack th[scope="row"] { width: auto; min-width: 0; color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); }
   .wge-table-narrow-stack td:first-child { color: var(--wge-color-primary); font-weight: 700; }
   .wge-table-narrow-stack:has(th[scope="col"]) { border: 0; }
   .wge-table-narrow-stack > caption { display: block; margin-block-end: var(--wge-space-sm); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-radius: var(--wge-radius); }
@@ -379,8 +381,8 @@ h3.wge-heading { font-size: 1.125rem; }
   .wge-table-narrow-stack.wge-table-stripes-true tr:nth-child(even) > td { background: none; }
   :is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack :is(th[scope="row"], td:first-child) { color: inherit; }
   :is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack:has(th[scope="col"]) tr:has(> td) { border-inline-start-color: currentColor; }
-  .wge-nav-narrow-menu { flex: 1 1 100%; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; overflow-x: visible; }
-  .wge-nav-narrow-menu .wge-nav-link { padding-inline: var(--wge-space-sm); border-block-start: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 0; font-size: var(--wge-font-size-md); white-space: normal; }
+  :is(.wge-nav-narrow-menu, .wge-nav-narrow-list) { flex: 1 1 100%; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; overflow-x: visible; }
+  :is(.wge-nav-narrow-menu, .wge-nav-narrow-list) .wge-nav-link { padding-inline: var(--wge-space-sm); border-block-start: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 0; font-size: var(--wge-font-size-md); white-space: normal; }
   .wge-nav-toggle { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 4.75rem; padding-inline: 0.875rem; border: 1px solid currentColor; border-radius: var(--wge-radius); background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
   .wge-nav-toggle[aria-expanded="false"] + .wge-nav-narrow-menu { display: none; }
 }
