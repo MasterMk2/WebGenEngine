@@ -271,6 +271,13 @@ WordPress の上位互換となる CMS「WebGenEngine」を作る。要件をほ
   - プラグインの `scripts`（権限 `viewer-script`、`on: "collection"`）。有効にすると `_wge/plugins/<id>/` に写し、一覧のあるページだけに CSP の meta と `<script integrity defer>` を書く。スクリプトの無いサイト・ページは 1 バイトも変わらない
   - 同梱のプラグイン「一覧の絞り込み」（`packages/plugins/collection-filter/`）
   - テスト：共通テストデータ 207 件（JS、PHP 8.3.36・8.5.12）、サーバー 584 件、エディタ 99 件（無作為テストは回していない。本文の書き出しは不変）。公開ページで絞り込み・キーボード・アドレス・375px・書き換えたファイルを止めること
+- ログインと役割（流れ 1 の 1。2026-11-30。ブランチ `feat/standalone-login-20261130`。docs/design/standalone.md）
+  - 前段なしで動かす入口 `standalone-entry.php`（`Standalone.php`）。「道 → 権限」の表 `Standalone::ROUTES` を持ち、表に無い道は 403。`Api` は役割を持たないまま。利用者・セッション・試行の記録は `Accounts.php`（SQLite に表を足す）
+  - 役割は管理者・編集者・書き手（foundation.md §2）。公開中のページの題名の変更は `publish`。プラグインの道は `admin`。書き手には公開系のボタンを出さない（サーバーでも断る）。プラグインの入口は管理者だけに出す
+  - セッションはトークンのハッシュだけを SQLite に。Cookie は HttpOnly・SameSite=Strict（https なら Secure と `__Host-`）。無操作 2 時間・絶対 12 時間。ログインの制限は名前ごと 5 回・全体 100 回／15 分。パスワードは 12 文字以上・72 バイトまで。`WGE_ORIGIN` から Host を決め、http は 127.0.0.1 などだけ
+  - 最初の管理者は CLI（`--add-admin`、パスワードは標準入力）。エディタにログイン画面・名前とログアウト・期限切れのときに画面を残したままログインし直す窓・`account.html`（自分のパスワード、管理者には利用者の管理）
+  - テスト：単独の形 298 件・前からのサーバー 584 件（PHP 8.3.36・8.5.12）、エディタ 103 件、共通テストデータ 207 件。開発用の入口（`editor-standalone`）をアプリ内のブラウザで操作（standalone.md §8）
+  - まだのこと：公開サイトの配り方・画面からの最初の管理者・Apache の下の入口（次の PR＝レンタルサーバーへの置き方）、`trustRaw`、passkey・2 段階認証、サブディレクトリに置く場合（standalone.md §7）
 
 ## 次の一手
 
