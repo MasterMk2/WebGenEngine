@@ -1,0 +1,150 @@
+// The site's plugins (docs/design/plugins.md §4): those the operator put on the server, each with
+// the rights it asks for in WGE's words. An admin turns one on by allowing those rights, and off
+// again; turning off loses nothing, so it is not asked twice and can be undone from the line above.
+
+import { changedText, describePlugin } from './plugins-core.mjs';
+
+const $ = (id) => document.getElementById(id);
+const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
+
+// The API's answer, or a refusal in the same form (network, or a page that is not the API's).
+async function call(path, body) {
+  try {
+    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => null);
+    return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
+  } catch {
+    return { ok: false, reason: 'network' };
+  }
+}
+
+const said = (res, fallback) => (typeof res.message === 'string' && res.message ? res.message : fallback);
+
+function status(text, kind = '', action = null) {
+  const el = $('status');
+  el.replaceChildren(text);
+  el.className = `posts-status ${kind}`;
+  if (action) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = action.label;
+    button.addEventListener('click', action.run, { once: true });
+    el.append(' ', button);
+  }
+}
+
+const text = (tag, className, content) => {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  el.textContent = content;
+  return el;
+};
+
+function render(plugins) {
+  const list = $('plugin-list');
+  list.replaceChildren();
+  if (plugins.length === 0) {
+    const li = text('li', 'empty', 'プラグインはまだ置かれていません。サイトの運営者が、サーバーの WGE_DATA/plugins/ にプラグインのフォルダを置くと、ここに出ます。');
+    list.append(li);
+    return;
+  }
+  for (const p of plugins) {
+    const d = describePlugin(p);
+    const li = document.createElement('li');
+    li.className = `plugin plugin-${p.state}`;
+    li.dataset.id = p.id;
+    const head = document.createElement('div');
+    head.className = 'plugin-head';
+    head.append(text('h2', 'plugin-name', p.name));
+    head.append(text('span', 'plugin-state', d.state));
+    li.append(head);
+    const about = [p.id, p.version ? `版 ${p.version}` : ''].filter(Boolean).join('・');
+    li.append(text('p', 'plugin-id', about));
+    if (p.description) li.append(text('p', 'plugin-description', p.description));
+    if (Array.isArray(p.types) && p.types.length > 0) {
+      li.append(text('p', 'plugin-adds', `足すもの: 型 ${p.types.map((t) => `「${t.label}」`).join('')}`));
+    }
+    if (Array.isArray(p.permissions) && p.permissions.length > 0) {
+      const rights = document.createElement('div');
+      rights.className = 'plugin-rights';
+      const id = `rights-${p.id}`;
+      rights.append(text('h3', '', '求める権限'));
+      const ul = document.createElement('ul');
+      ul.id = id;
+      for (const r of p.permissions) {
+        const item = document.createElement('li');
+        item.append(`${r.label} `, text('span', 'plugin-right-id', `（${r.id}）`));
+        ul.append(item);
+      }
+      rights.append(ul);
+      li.append(rights);
+    }
+    if (d.note) li.append(text('p', p.state === 'broken' || p.state === 'clash' ? 'plugin-note problem' : 'plugin-note', d.note));
+    if (d.action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = d.action.primary ? 'primary' : '';
+      button.textContent = d.action.text;
+      // Two plugins may show the same button: its name says whose it is (the words seen come first).
+      button.setAttribute('aria-label', `${d.action.text}（${p.name}）`);
+      if (d.action.kind === 'enable') button.setAttribute('aria-describedby', `rights-${p.id}`);
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        await change(p, d.action.kind);
+        button.disabled = false;
+      });
+      const actions = document.createElement('div');
+      actions.className = 'plugin-actions';
+      actions.append(button);
+      li.append(actions);
+    }
+    list.append(li);
+  }
+}
+
+// Turns one on with the rights it showed, or off; the list is redrawn from the answer.
+async function change(p, kind, undo = false) {
+  const rights = (p.permissions ?? []).map((r) => r.id);
+  const res = await call(`/plugins/${p.id}/${kind}`, kind === 'enable' ? { permissions: rights } : {});
+  if (res.ok) {
+    render(res.plugins);
+    // The button pressed is drawn again; the one that takes its place keeps the focus.
+    document.querySelector(`li[data-id="${p.id}"] .plugin-actions button`)?.focus();
+    const back = kind === 'disable' ? 'enable' : 'disable';
+    status(changedText(p.name, kind), '', undo ? null : { label: '元に戻す', run: () => change(p, back, true) });
+    return;
+  }
+  if (res.reason === 'permissions') {
+    // It asks for other rights than those shown (a new version was put meanwhile): show them first.
+    await load();
+    status(`「${p.name}」の求める権限が、表示していたものから変わりました。読み直したので、確かめてからもう一度押してください。`, 'error');
+    return;
+  }
+  if (res.reason === 'clash' || res.reason === 'invalid') {
+    await load();
+    status(`「${p.name}」は有効にできません。${res.problem?.message ?? ''}`, 'error');
+    return;
+  }
+  status(said(res, kind === 'enable' ? '有効にできませんでした。もう一度押してください。' : '無効にできませんでした。もう一度押してください。'), 'error');
+}
+
+async function load() {
+  const res = await call('/plugins');
+  if (!res.ok) {
+    status(said(res, res.reason === 'not-found' ? 'このサイトでは、プラグインを使えません。' : 'プラグインの一覧を読み込めませんでした。開き直してください。'), 'error');
+    return false;
+  }
+  render(res.plugins);
+  return true;
+}
+
+const ping = await call('/ping');
+if (ping.ok === false) {
+  status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
+} else {
+  if (typeof ping.siteName === 'string') {
+    $('site-name').textContent = `${ping.siteName} のプラグイン`;
+    document.title = `${ping.siteName} – プラグイン`;
+  }
+  await load();
+}

@@ -341,3 +341,19 @@ body.posts-body { grid-template-rows: auto 1fr; }
   .side { border-left: 0; border-top: 1px solid var(--line); }
   .source-pane { flex: none; height: 50vh; }
 }
+
+/* The site's plugins (plugins.md §4) */
+.plugin-list > li { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: normal; gap: 6px; padding: 14px 16px; }
+.plugin-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.plugin-name { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.plugin-state { color: var(--muted); font-size: 13px; }
+.plugin-on .plugin-state { color: var(--ok); font-weight: 600; }
+.plugin-id, .plugin-description, .plugin-adds, .plugin-note { margin: 0; overflow-wrap: anywhere; }
+.plugin-id { color: var(--muted); font-size: 13px; }
+.plugin-note.problem { color: var(--danger); }
+.plugin-rights h3 { margin: 4px 0 2px; font-size: 13px; }
+.plugin-rights ul { margin: 0; padding-left: 1.2em; }
+.plugin-rights li { display: list-item; padding: 0; border: 0; }
+.plugin-right-id { color: var(--muted); font-size: 13px; font-family: ui-monospace, monospace; }
+.plugin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.plugin-actions button { min-height: 32px; }

@@ -13,6 +13,8 @@
 //   WGE_SITE_NAME     when set, the site is pages written where their paths say, with a header and
 //                     footer shared by them all (docs/design/site.md). With WGE_BLOG_TITLE too, the
 //                     blog is the site's blog/ (site.md §9)
+// A site's plugins go in WGE_DATA/plugins/<id>/ (docs/design/plugins.md); each does nothing until
+// an admin turns it on.
 // A theme of the site's own goes in WGE_DATA/theme.json (docs/design/rendering.md §4); without
 // it the default theme is used. After a new theme or a new version of WGE, write the published
 // pages again with the same settings: php packages/server/trusted-front.php --rebuild
@@ -28,6 +30,7 @@ require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
+require __DIR__ . '/Plugins.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/SvcAuth.php';
 require __DIR__ . '/Front.php';
@@ -38,6 +41,7 @@ use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Front;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\SvcAuth;
 use WebGenEngine\Source\RenderError;
@@ -110,16 +114,24 @@ $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blo
 $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR));
 // A site's data types (data.md §2): refused as a wrong theme is, so nothing half-declared is served.
 $types = null;
+$declared = null;
 if ($sitePages !== null && is_file($data . '/types.json')) {
     try {
-        $types = Data::fromDeclaration(json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR));
+        $declared = json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR);
+        $types = Data::fromDeclaration($declared);
     } catch (\JsonException) {
         return $refuse('types.json is not JSON');
     } catch (DataError $e) {
         return $refuse('types.json: ' . $e->getMessage());
     }
 }
-$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types);
+// The plugins (plugins.md): a plugin that cannot be read is listed with why and never turns on,
+// and the site is served as without it. Its types join those of types.json only once it is on.
+$plugins = $sitePages !== null && is_dir($data . '/plugins') ? Plugins::open($db, $data . '/plugins', $declared) : null;
+if ($plugins !== null) {
+    $types = $plugins->resolve()['data'];
+}
+$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins);
 if ($rebuild) {
     $ids = $api->rebuildSite();
     fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n");

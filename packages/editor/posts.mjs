@@ -276,6 +276,8 @@ if (ping.ok === false) {
     $('parts').hidden = false;
     $('parts-hint').textContent = 'ヘッダーとフッターは、記事の一覧とすべての記事に入ります。公開すると、公開中の記事と一覧がまとめて書き直されます。';
   }
+  // The site's plugins (plugins.md §4), when the operator made a place for them.
+  if (ping.plugins === true) $('plugins-link').hidden = false;
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;

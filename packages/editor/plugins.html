@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>プラグイン – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name" id="site-name">プラグイン</span>
+  <div class="group end">
+    <a class="link" href="posts.html">‹ 一覧へ戻る</a>
+  </div>
+</header>
+<main class="posts">
+  <section aria-labelledby="plugins-title">
+    <h1 id="plugins-title">プラグイン</h1>
+    <p class="posts-hint">ここに出るのは、サイトの運営者がサーバーの <code>WGE_DATA/plugins/</code> に置いたものだけです。有効にするまで、プラグインは何もしません。有効にするときは、求める権限を読んでから許可してください。</p>
+  </section>
+  <p class="posts-status" id="status" role="status" aria-live="polite"></p>
+  <ul class="post-list plugin-list" id="plugin-list" aria-labelledby="plugins-title"></ul>
+</main>
+<script type="module" src="plugins.mjs"></script>
+</body>
+</html>
