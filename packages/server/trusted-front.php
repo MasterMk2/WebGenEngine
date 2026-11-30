@@ -13,6 +13,8 @@
 //   WGE_SITE_NAME     when set, the site is pages written where their paths say, with a header and
 //                     footer shared by them all (docs/design/site.md). With WGE_BLOG_TITLE too, the
 //                     blog is the site's blog/ (site.md §9)
+//   WGE_SITE_LANGS    with WGE_SITE_NAME, the site's languages, the main one first: ja,en or en,ja
+//                     (pages in two languages, docs/design/i18n.md)
 // A site's plugins go in WGE_DATA/plugins/<id>/ (docs/design/plugins.md); each does nothing until
 // an admin turns it on.
 // A theme of the site's own goes in WGE_DATA/theme.json (docs/design/rendering.md §4); without
@@ -111,7 +113,13 @@ if ($siteName !== '' && !Site::validName($siteName)) {
 // With both, the blog is the site's blog/ (site.md §9): WGE_SITE_URL is the site's, and the blog's is under it.
 $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
 $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl);
-$sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR));
+// Pages in two languages (i18n.md §1): a site's only; anything but ja and en is refused.
+$siteLangs = $siteName === '' ? '' : trim((string) getenv('WGE_SITE_LANGS'));
+$langs = $siteLangs === '' ? null : Site::parseLangs($siteLangs);
+if ($siteLangs !== '' && $langs === null) {
+    return $refuse('WGE_SITE_LANGS must be ja,en or en,ja (the main language first)');
+}
+$sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs);
 // A site's data types (data.md §2): refused as a wrong theme is, so nothing half-declared is served.
 $types = null;
 $declared = null;

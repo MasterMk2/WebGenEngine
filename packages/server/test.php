@@ -1851,6 +1851,279 @@ check($lgr('sponsors.html') === $before, 'a rebuild writes the logos as publishi
 $lg = null;
 removeTree($lgDir);
 
+// ------------------------------------------------------- part 16: pages in two languages (i18n.md §1–§5)
+
+// The setting (§1): two of ja and en, each once, the main one first.
+foreach (['ja,en' => ['ja', 'en'], 'en,ja' => ['en', 'ja'], ' ja , en ' => ['ja', 'en']] as $setting => $want) {
+    check(Site::parseLangs($setting) === $want, 'WGE_SITE_LANGS ' . json_encode($setting) . ' is read as ' . json_encode($want));
+}
+foreach (['', 'ja', 'en', 'ja,ja', 'ja,fr', 'JA,en', 'ja,en,', 'ja;en', 'ja,en,ja', 'ja-JP,en'] as $setting) {
+    check(Site::parseLangs($setting) === null, 'WGE_SITE_LANGS ' . json_encode($setting) . ' is refused');
+}
+
+$lnTables = static fn (PDO $db): array => $db->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
+$lnPage = "<Section>\n  <Heading level=\"1\">合成の出展</Heading>\n  <LangSwitch />\n  <Text><Link href=\"/\">トップ</Link></Text>\n</Section>\n";
+
+// Without the setting nothing of this shows (§1): no table, nothing more in the answers, part-…-en is
+// no part, and lang and of given to load are left alone as before.
+$plainDir = sys_get_temp_dir() . '/wge-test-onelang-' . bin2hex(random_bytes(4));
+mkdir($plainDir);
+$plainDb = PageStore::openDatabase('sqlite::memory:');
+$tablesBefore = $lnTables($plainDb);
+$plain = new Api($plainDb, $plainDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
+$plp = static fn (string $path, array $body) => $plain->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+[, $body] = $plain->handle('GET', '/api/ping', '', []);
+check(!array_key_exists('langs', $body), 'without languages, ping says none');
+[$status, $body] = $plp('/api/pages/exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
+check($status === 200 && $body['meta'] === ['title' => '出展', 'date' => '', 'description' => '', 'path' => 'exhibitors.html', 'livePath' => null], 'without languages, the meta is as before');
+[$status, $body] = $plp('/api/pages/en-exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'Exhibitors', 'path' => 'en/exhibitors.html', 'lang' => 'en', 'of' => 'exh']]);
+check($status === 200 && $body['meta'] === ['title' => 'Exhibitors', 'date' => '', 'description' => '', 'path' => 'en/exhibitors.html', 'livePath' => null], 'without languages, lang and of in load are left alone, as any key the server does not know');
+[$status] = $plp('/api/pages/part-header-en/load', ['initialSource' => '']);
+check($status === 404, 'without languages, part-header-en is no part');
+[, $body] = $plain->handle('GET', '/api/pages', '', []);
+check(array_map(static fn (array $p): array => array_keys($p), $body['pages']) === array_fill(0, 2, ['id', 'title', 'date', 'description', 'published', 'savedAt', 'path', 'livePath']) && array_column($body['parts'], 'id') === ['part-header', 'part-footer'] && !array_key_exists('lang', $body['parts'][0]), 'without languages, the list is as before');
+$plp('/api/pages/en-exh/publish', ['revision' => 0]);
+$plainEn = (string) file_get_contents($plainDir . '/en/exhibitors.html');
+check(str_contains($plainEn, '<html lang="ja">') && !str_contains($plainEn, 'hreflang') && str_contains($plainEn, '<div class="wge-lang-switch"></div>'), 'without languages, a page is in Japanese with an empty language switch');
+check($lnTables($plainDb) === $tablesBefore && !in_array('page_lang', $lnTables($plainDb), true), 'without languages, the database has no new table');
+$plain = null;
+removeTree($plainDir);
+
+// A site in Japanese and English, with its URL.
+$lnDir = sys_get_temp_dir() . '/wge-test-langs-' . bin2hex(random_bytes(4));
+mkdir($lnDir);
+$lnDb = PageStore::openDatabase('sqlite::memory:');
+$ln = new Api($lnDb, $lnDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema, ['ja', 'en']));
+// Each Api below is $ln, in its folder $lnDir; these follow them.
+$lnp = static function (string $path, array $body) use (&$ln, $json): array {
+    return $ln->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+};
+$lnr = static function (string $path) use (&$lnDir): string {
+    return (string) @file_get_contents($lnDir . '/' . $path);
+};
+$lnList = static function () use (&$ln): array {
+    [, $body] = $ln->handle('GET', '/api/pages', '', []);
+    return array_column($body['pages'], null, 'id');
+};
+$lnLive = static function (string $id) use (&$ln): int {
+    [, $body] = $ln->handle('GET', "/api/pages/{$id}/versions", '', []);
+    return array_values(array_filter($body['versions'], static fn (array $v) => $v['live'] ?? false))[0]['id'];
+};
+[, $body] = $ln->handle('GET', '/api/ping', '', []);
+check(($body['langs'] ?? null) === ['ja', 'en'], 'ping gives the site\'s languages, the main one first');
+check(in_array('page_lang', $lnTables($lnDb), true) && array_column($lnDb->query('PRAGMA table_info(page_lang)')->fetchAll(PDO::FETCH_ASSOC), 'name') === ['id', 'lang', 'of', 'based_on'], 'with languages, the table page_lang is made (id, lang, of, based_on)');
+
+[$status, $body] = $lnp('/api/pages/top/load', ['initialSource' => $lnPage, 'meta' => ['title' => '合成の祭', 'path' => 'index.html']]);
+check($status === 200 && $body['meta']['lang'] === 'ja' && !array_key_exists('of', $body['meta']), 'a page in the main language says its language, and has no original');
+$lnp('/api/pages/exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
+$lnp('/api/pages/deep/load', ['initialSource' => $lnPage, 'meta' => ['title' => '深い', 'path' => 'a/b/c/deep.html']]);
+
+// Making a translation (§2, §2.1).
+$enMeta = ['title' => 'Exhibitors', 'path' => 'en/exhibitors.html', 'lang' => 'en', 'of' => 'exh'];
+foreach ([
+    'a language the site does not have' => [['lang' => 'fr'], 422, 'invalid', 'lang'],
+    'the main language' => [['lang' => 'ja'], 422, 'invalid', 'lang'],
+    'a language that is not a string' => [['lang' => ['en']], 422, 'invalid', 'lang'],
+    'no original' => [['of' => null], 422, 'invalid', 'of'],
+    'an original that is not there' => [['of' => 'nope'], 422, 'invalid', 'of'],
+    'the header as the original' => [['of' => 'part-header'], 422, 'invalid', 'of'],
+    'an original of a bad id' => [['of' => 'Exh'], 422, 'invalid', 'of'],
+    'a path taken by another page' => [['path' => 'exhibitors.html'], 409, 'path-taken', null],
+    'a path that is not one' => [['path' => 'en/'], 422, 'invalid-path', null],
+    'a bad title, checked first' => [['title' => '', 'lang' => 'fr'], 422, 'invalid-title', null],
+] as $what => [$change, $wantStatus, $wantReason, $wantField]) {
+    [$status, $body] = $lnp('/api/pages/en-exh/load', ['initialSource' => $lnPage, 'meta' => array_merge($enMeta, $change)]);
+    check($status === $wantStatus && $body['reason'] === $wantReason && ($body['field'] ?? null) === $wantField, "a translation with {$what} is refused: " . json_encode($body, JSON_UNESCAPED_UNICODE));
+}
+$noPath = $enMeta;
+unset($noPath['path']);
+[$status, $body] = $lnp('/api/pages/en-exh/load', ['initialSource' => $lnPage, 'meta' => $noPath]);
+check($status === 422 && $body['reason'] === 'invalid-path', 'a translation needs a path');
+$noLang = $enMeta;
+unset($noLang['lang']);
+[$status, $body] = $lnp('/api/pages/en-exh/load', ['initialSource' => $lnPage, 'meta' => $noLang]);
+check($status === 422 && ($body['field'] ?? null) === 'lang', 'an original alone is not a translation');
+[$status, $body] = $lnp('/api/pages/top/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'Top', 'path' => 'en/index.html', 'lang' => 'en', 'of' => 'exh']]);
+check($status === 409 && $body['reason'] === 'exists', 'a page that has its title already is not made a translation');
+[, $body] = $ln->handle('GET', '/api/pages', '', []);
+check(array_column($body['pages'], 'id') === ['top', 'deep', 'exh'], 'refused translations make no page');
+[$status, $body] = $lnp('/api/pages/en-exh/load', ['initialSource' => $lnPage, 'meta' => $enMeta]);
+check($status === 200 && $body['meta'] === ['title' => 'Exhibitors', 'date' => '', 'description' => '', 'path' => 'en/exhibitors.html', 'livePath' => null, 'lang' => 'en', 'of' => 'exh', 'stale' => false], 'a translation is made, with its language and original: ' . json_encode($body['meta'] ?? null, JSON_UNESCAPED_UNICODE));
+check($lnDb->query("SELECT id, lang, \"of\", based_on FROM page_lang")->fetchAll(PDO::FETCH_ASSOC) === [['id' => 'en-exh', 'lang' => 'en', 'of' => 'exh', 'based_on' => null]], 'page_lang has its row, not yet based on a version');
+[$status, $body] = $lnp('/api/pages/en-exh-2/load', ['initialSource' => $lnPage, 'meta' => array_merge($enMeta, ['path' => 'en/exhibitors-2.html'])]);
+check($status === 409 && $body['reason'] === 'exists', 'a second translation in the same language is refused');
+[$status, $body] = $lnp('/api/pages/en-en/load', ['initialSource' => $lnPage, 'meta' => array_merge($enMeta, ['path' => 'en/en.html', 'of' => 'en-exh'])]);
+check($status === 422 && $body['field'] === 'of', 'a translation is no original');
+[$status, $body] = $lnp('/api/pages/en-exh/load', ['initialSource' => '']);
+check($status === 200 && $body['meta']['of'] === 'exh' && $body['draft']['source'] === $lnPage, 'a translation opens as it is');
+[$status, $body] = $lnp('/api/pages/en-exh/meta', ['title' => 'Exhibitors!', 'path' => 'en/exhibitors.html', 'lang' => 'ja', 'of' => 'top']);
+check($status === 200 && $body['meta']['lang'] === 'en' && $body['meta']['of'] === 'exh' && $body['meta']['title'] === 'Exhibitors!', 'meta changes the title, never the language nor the original');
+$list = $lnList();
+check(array_keys($list) === ['top', 'deep', 'en-exh', 'exh'] && $list['top']['lang'] === 'ja' && !array_key_exists('of', $list['top']) && $list['en-exh']['lang'] === 'en' && $list['en-exh']['of'] === 'exh' && $list['en-exh']['stale'] === false, 'the list says each page\'s language, and a translation\'s original, in the order of the paths');
+[$status, $body] = $lnp('/api/pages/en-deep/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'Deep', 'path' => 'en/a/b/c/deep.html', 'lang' => 'en', 'of' => 'deep']]);
+check($status === 422 && $body['reason'] === 'invalid-path', 'a translation of a page three folders down cannot be put under en/ (four folders)');
+
+// Publishing (§3, §4): the original alone has no links to other languages, and its switch is empty.
+$lnp('/api/pages/exh/publish', ['revision' => 0]);
+$ja = $lnr('exhibitors.html');
+check(str_contains($ja, '<html lang="ja">') && !str_contains($ja, 'hreflang') && str_contains($ja, '<div class="wge-lang-switch"></div>'), 'an original whose translation is not published: no other language');
+// A draft of the translation is not on the site, so not in the switch either.
+[$status] = $lnp('/api/pages/en-exh/publish', ['revision' => 0]);
+$en = $lnr('en/exhibitors.html');
+$ja = $lnr('exhibitors.html');
+check($status === 200 && str_contains($en, '<html lang="en">') && str_contains($en, '<title>Exhibitors!</title>'), 'a translation is written in its own language');
+$alternates = "<link rel=\"canonical\" href=\"https://fest.example/en/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"ja\" href=\"https://fest.example/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"en\" href=\"https://fest.example/en/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://fest.example/exhibitors.html\">\n";
+check(str_contains($en, $alternates), 'the translation links to both pages of the pair, the original also as the one for any other language');
+check(str_contains($ja, "<link rel=\"canonical\" href=\"https://fest.example/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"ja\" href=\"https://fest.example/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"en\" href=\"https://fest.example/en/exhibitors.html\">\n<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://fest.example/exhibitors.html\">\n"), 'publishing the translation writes the original again, with the same links');
+check(str_contains($en, "    <div class=\"wge-lang-switch\">\n      <a class=\"wge-lang-link\" href=\"../exhibitors.html\" hreflang=\"ja\" lang=\"ja\">日本語</a>\n      <span class=\"wge-lang-current\" lang=\"en\">English</span>\n    </div>"), 'the translation\'s switch links to the original, one folder up, and names its own language: ' . $en);
+check(str_contains($ja, "    <div class=\"wge-lang-switch\">\n      <span class=\"wge-lang-current\" lang=\"ja\">日本語</span>\n      <a class=\"wge-lang-link\" href=\"en/exhibitors.html\" hreflang=\"en\" lang=\"en\">English</a>\n    </div>"), 'the original\'s switch links to the translation');
+check(str_contains($en, 'href="../">トップ</a>'), 'a translation\'s addresses from the root are relative to it, as any page\'s');
+check(str_contains($lnr('sitemap.xml'), '<loc>https://fest.example/en/exhibitors.html</loc>'), 'the translation is in the sitemap');
+check($lnDb->query("SELECT based_on FROM page_lang WHERE id = 'en-exh'")->fetchColumn() === $lnLive('exh'), 'publishing a translation keeps the original\'s published version it follows');
+
+// The mark of a translation behind its original (§2): the original publishes a newer version.
+check($lnList()['en-exh']['stale'] === false, 'a translation just published is not behind');
+[, $body] = $lnp('/api/pages/exh/draft', ['source' => str_replace('合成の出展', '合成の出展（新）', $lnPage), 'baseRevision' => 0]);
+check($lnList()['en-exh']['stale'] === false, 'a new draft of the original is not a new version on the site');
+$lnp('/api/pages/exh/publish', ['revision' => 1]);
+check($lnList()['en-exh']['stale'] === true, 'once the original publishes a new version, its translation is marked');
+[, $body] = $lnp('/api/pages/en-exh/load', ['initialSource' => '']);
+check($body['meta']['stale'] === true, 'and the translation\'s meta says so');
+check(!str_contains($lnr('en/exhibitors.html'), 'stale') && !str_contains($lnr('en/exhibitors.html'), '新しく'), 'the mark is not on the public page');
+$lnp('/api/pages/en-exh/publish', ['revision' => 0]);
+check($lnList()['en-exh']['stale'] === false, 'publishing the translation again takes the mark off');
+$lnp('/api/pages/exh/undo-publish', ['versionId' => $lnLive('exh')]);
+check($lnList()['en-exh']['stale'] === false, 'the original back to an older version is not newer');
+$lnp('/api/pages/exh/publish', ['revision' => 1]);
+
+// The top page and its translation: the switch at depth 0 and 1.
+$lnp('/api/pages/top/publish', ['revision' => 0]);
+[$status] = $lnp('/api/pages/en-top/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'Synthetic fest', 'path' => 'en/index.html', 'lang' => 'en', 'of' => 'top']]);
+$lnp('/api/pages/en-top/publish', ['revision' => 0]);
+check(str_contains($lnr('index.html'), '<a class="wge-lang-link" href="en/" hreflang="en" lang="en">English</a>') && str_contains($lnr('en/index.html'), '<a class="wge-lang-link" href="../" hreflang="ja" lang="ja">日本語</a>'), 'the top pages link to each other\'s folders');
+check(str_contains($lnr('en/index.html'), '<link rel="alternate" hreflang="ja" href="https://fest.example/">') && str_contains($lnr('en/index.html'), '<link rel="alternate" hreflang="en" href="https://fest.example/en/">'), 'their addresses leave off index.html');
+
+// The header and footer (§5): the main language's, until a language has its own.
+$header = "<Section padding=\"sm\">\n  <Stack direction=\"horizontal\" justify=\"between\">\n    <Text><Link href=\"/\">合成の祭</Link></Text>\n    <LangSwitch />\n  </Stack>\n</Section>\n";
+$lnp('/api/pages/part-header/load', ['initialSource' => $header]);
+$lnp('/api/pages/part-header/publish', ['revision' => 0]);
+$en = $lnr('en/exhibitors.html');
+check(str_contains($en, "<header class=\"wge-site-header\">") && str_contains($en, '<a href="../">合成の祭</a>') && str_contains($en, "      <div class=\"wge-lang-switch\">\n        <a class=\"wge-lang-link\" href=\"../exhibitors.html\" hreflang=\"ja\" lang=\"ja\">日本語</a>\n        <span class=\"wge-lang-current\" lang=\"en\">English</span>\n      </div>"), 'a translation without a header of its language gets the main one, its switch filled for the page');
+check(str_contains($lnr('exhibitors.html'), "        <a class=\"wge-lang-link\" href=\"en/exhibitors.html\" hreflang=\"en\" lang=\"en\">English</a>"), 'the same header in the original links the other way');
+[, $body] = $ln->handle('GET', '/api/pages', '', []);
+check(array_map(static fn (array $p): array => [$p['id'], $p['lang'], $p['loaded']], $body['parts']) === [['part-header', 'ja', true], ['part-footer', 'ja', false], ['part-header-en', 'en', false], ['part-footer-en', 'en', false]], 'the list of parts has each language\'s, with their languages');
+foreach (['part-header-ja', 'part-header-fr', 'part-menu-en'] as $id) {
+    [$status] = $lnp("/api/pages/{$id}/load", ['initialSource' => '']);
+    check($status === 404, "{$id} is no part");
+}
+$enHeader = "<Section padding=\"sm\">\n  <Text><Link href=\"/en/\">Synthetic fest</Link></Text>\n</Section>\n";
+[$status, $body] = $lnp('/api/pages/part-header-en/load', ['initialSource' => $enHeader]);
+check($status === 200 && $body['meta'] === null, 'the English header is loaded as a part, without meta');
+[$status, $body] = $lnp('/api/pages/part-header-en/meta', ['title' => 't']);
+[$status2, $body2] = $lnp('/api/pages/part-header-en/delete', []);
+check($status === 409 && $body['reason'] === 'part' && $status2 === 409 && $body2['reason'] === 'part', 'a language\'s part takes no title and is not deleted');
+check(!str_contains($lnr('en/exhibitors.html'), 'Synthetic fest'), 'its draft is on no page');
+$lnp('/api/pages/part-header-en/publish', ['revision' => 0]);
+check(str_contains($lnr('en/exhibitors.html'), '<a href="../en/">Synthetic fest</a>') && !str_contains($lnr('en/exhibitors.html'), '合成の祭</a>') && str_contains($lnr('en/index.html'), 'Synthetic fest'), 'publishing it writes it into the English pages');
+check(str_contains($lnr('exhibitors.html'), '<a href="./">合成の祭</a>') && !str_contains($lnr('exhibitors.html'), 'Synthetic fest'), 'the Japanese pages keep theirs');
+check(!is_dir($lnDir . '/part-header-en') && !in_array('part-header-en', array_column($lnList(), 'id'), true), 'a language\'s part has no file and is not listed as a page');
+$lnp('/api/pages/part-header-en/undo-publish', ['versionId' => $lnLive('part-header-en'), 'unpublish' => true]);
+check(str_contains($lnr('en/exhibitors.html'), '<a href="../">合成の祭</a>'), 'taken back, the English pages get the main header again');
+$lnp('/api/pages/part-footer-en/load', ['initialSource' => "<Text size=\"sm\">© Synthetic fest</Text>\n"]);
+$lnp('/api/pages/part-footer-en/publish', ['revision' => 0]);
+check(str_contains($lnr('en/exhibitors.html'), '© Synthetic fest') && !str_contains($lnr('exhibitors.html'), '© Synthetic fest') && !str_contains($lnr('exhibitors.html'), 'wge-site-footer'), 'an English footer goes into the English pages only, while Japanese has none');
+
+// Moving and taking back a page of the pair writes the other again (§3).
+$lnp('/api/pages/en-exh/meta', ['title' => 'Exhibitors!', 'path' => 'en/exhibitors-2026.html']);
+check(str_contains($lnr('exhibitors.html'), 'href="en/exhibitors.html" hreflang="en"'), 'a new path of the translation is not on the site until it is published');
+$lnp('/api/pages/en-exh/publish', ['revision' => 0]);
+$ja = $lnr('exhibitors.html');
+check(!is_file($lnDir . '/en/exhibitors.html') && str_contains($ja, '<a class="wge-lang-link" href="en/exhibitors-2026.html" hreflang="en" lang="en">English</a>') && str_contains($ja, '<link rel="alternate" hreflang="en" href="https://fest.example/en/exhibitors-2026.html">'), 'publishing the translation at its new path points the original there');
+$lnp('/api/pages/en-exh/undo-publish', ['versionId' => $lnLive('en-exh'), 'unpublish' => true]);
+$ja = $lnr('exhibitors.html');
+check(!str_contains($ja, 'hreflang') && str_contains($ja, '<div class="wge-lang-switch"></div>'), 'taking the translation off the site takes the links to it off the original');
+$lnp('/api/pages/en-exh/publish', ['revision' => 0]);
+$lnp('/api/pages/exh/undo-publish', ['versionId' => $lnLive('exh'), 'unpublish' => true]);
+check(!str_contains($lnr('en/exhibitors-2026.html'), 'hreflang') && str_contains($lnr('en/exhibitors-2026.html'), "<div class=\"wge-lang-switch\"></div>\n"), 'taking the original off the site takes the links to it off the translation');
+
+// The original deleted (§2): its translation stays, still naming it.
+[$status] = $lnp('/api/pages/exh/delete', []);
+$list = $lnList();
+check($status === 200 && !isset($list['exh']) && $list['en-exh']['of'] === 'exh' && $list['en-exh']['stale'] === false, 'deleting the original leaves the translation, naming an original no longer listed');
+[$status, $body] = $lnp('/api/pages/en-exh-3/load', ['initialSource' => $lnPage, 'meta' => array_merge($enMeta, ['path' => 'en/x.html'])]);
+check($status === 422 && $body['field'] === 'of', 'a deleted page is no original');
+$lnp('/api/pages/exh/restore', []);
+$lnp('/api/pages/exh/publish', ['revision' => 1]);
+check(str_contains($lnr('en/exhibitors-2026.html'), 'hreflang="ja"') && $lnList()['en-exh']['stale'] === true, 'restored and published again, the pair is linked again, and the translation behind it');
+// A deleted translation keeps its place: restoring it would make two.
+$lnp('/api/pages/en-top/undo-publish', ['versionId' => $lnLive('en-top'), 'unpublish' => true]);
+$lnp('/api/pages/en-top/delete', []);
+check(!str_contains($lnr('index.html'), 'hreflang') && !isset($lnList()['en-top']), 'a deleted translation is off the list and the site');
+[$status, $body] = $lnp('/api/pages/en-top-2/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'Top', 'path' => 'en/top.html', 'lang' => 'en', 'of' => 'top']]);
+check($status === 409 && $body['reason'] === 'exists', 'a deleted translation counts: another of the same original and language is refused');
+
+// A translation published before its original ever was is behind it once the original is (based_on null).
+$lnp('/api/pages/about/load', ['initialSource' => $lnPage, 'meta' => ['title' => '概要', 'path' => 'about.html']]);
+$lnp('/api/pages/en-about/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'About', 'path' => 'en/about.html', 'lang' => 'en', 'of' => 'about']]);
+$lnp('/api/pages/en-about/publish', ['revision' => 0]);
+check($lnList()['en-about']['stale'] === false && str_contains($lnr('en/about.html'), "<div class=\"wge-lang-switch\"></div>\n"), 'a translation alone on the site: not behind, nothing to switch to');
+$lnp('/api/pages/about/publish', ['revision' => 0]);
+check($lnList()['en-about']['stale'] === true, 'its original published after it: behind');
+
+// A rebuild writes the pairs as publishing did.
+$before = [$lnr('exhibitors.html'), $lnr('en/exhibitors-2026.html'), $lnr('en/about.html')];
+unlink($lnDir . '/exhibitors.html');
+$ln->rebuildSite();
+check([$lnr('exhibitors.html'), $lnr('en/exhibitors-2026.html'), $lnr('en/about.html')] === $before, 'a rebuild writes the pages of a pair as publishing did');
+$ln = null;
+removeTree($lnDir);
+
+// Without the site's URL there are no absolute addresses, so no links in the head; the switch is relative.
+$lnDir = sys_get_temp_dir() . '/wge-test-langs-' . bin2hex(random_bytes(4));
+mkdir($lnDir);
+$ln = new Api(PageStore::openDatabase('sqlite::memory:'), $lnDir, $format, $renderer, site: new Site('合成の祭', $schema, ['ja', 'en']));
+$lnp('/api/pages/exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
+$lnp('/api/pages/en-exh/load', ['initialSource' => $lnPage, 'meta' => $enMeta]);
+$lnp('/api/pages/exh/publish', ['revision' => 0]);
+$lnp('/api/pages/en-exh/publish', ['revision' => 0]);
+check(!str_contains($lnr('en/exhibitors.html'), 'hreflang="x-default"') && !str_contains($lnr('en/exhibitors.html'), '<link rel="alternate"') && str_contains($lnr('en/exhibitors.html'), 'href="../exhibitors.html" hreflang="ja"'), 'without the site\'s URL, no links in the head, and the switch as before');
+$ln = null;
+removeTree($lnDir);
+
+// English first (en,ja): the main pages are in English and the translations in Japanese.
+$lnDir = sys_get_temp_dir() . '/wge-test-langs-' . bin2hex(random_bytes(4));
+mkdir($lnDir);
+$ln = new Api(PageStore::openDatabase('sqlite::memory:'), $lnDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('Synthetic fest', $schema, ['en', 'ja']));
+$lnp('/api/pages/exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'Exhibitors', 'path' => 'exhibitors.html']]);
+[$status, $body] = $lnp('/api/pages/ja-exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => '出展', 'path' => 'ja/exhibitors.html', 'lang' => 'ja', 'of' => 'exh']]);
+$lnp('/api/pages/exh/publish', ['revision' => 0]);
+$lnp('/api/pages/ja-exh/publish', ['revision' => 0]);
+check($status === 200 && str_contains($lnr('exhibitors.html'), '<html lang="en">') && str_contains($lnr('ja/exhibitors.html'), '<html lang="ja">') && str_contains($lnr('ja/exhibitors.html'), '<link rel="alternate" hreflang="x-default" href="https://fest.example/exhibitors.html">'), 'with English first, the main pages are English, and the one for any other language');
+check(str_contains($lnr('exhibitors.html'), "<span class=\"wge-lang-current\" lang=\"en\">English</span>\n      <a class=\"wge-lang-link\" href=\"ja/exhibitors.html\" hreflang=\"ja\" lang=\"ja\">日本語</a>"), 'the switch follows the site\'s order of languages');
+[, $body] = $ln->handle('GET', '/api/pages', '', []);
+check(array_column($body['parts'], 'id') === ['part-header', 'part-footer', 'part-header-ja', 'part-footer-ja'], 'the other language\'s parts are Japanese');
+$ln = null;
+removeTree($lnDir);
+
+// In a site with a blog: a post is no original, and a translation is a page, never a post.
+$lnDir = sys_get_temp_dir() . '/wge-test-langs-' . bin2hex(random_bytes(4));
+mkdir($lnDir);
+$lnDeclared = Data::fromDeclaration(['version' => 1, 'types' => [['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]]);
+$ln = new Api(PageStore::openDatabase('sqlite::memory:'), $lnDir, $format, $renderer, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema, ['ja', 'en']), data: $lnDeclared);
+$lnp('/api/pages/20261130-aaaa/load', ['initialSource' => $lnPage, 'meta' => ['title' => '記事', 'date' => '2026-11-30']]);
+$lnp('/api/pages/data-event-chorus/load', ['initialSource' => "{\"v\": 1, \"fields\": {\"name\": \"合成の合唱\"}}\n", 'create' => true]);
+$lnp('/api/pages/exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
+[$status, $body] = $lnp('/api/pages/en-post/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'Post', 'path' => 'en/post.html', 'lang' => 'en', 'of' => '20261130-aaaa']]);
+[$status2, $body2] = $lnp('/api/pages/en-event/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'Event', 'path' => 'en/event.html', 'lang' => 'en', 'of' => 'data-event-chorus']]);
+check($status === 422 && $body['field'] === 'of' && $status2 === 422 && $body2['field'] === 'of', 'neither a post nor a thing of a data type is an original');
+[$status, $body] = $lnp('/api/pages/en-exh/load', ['initialSource' => $lnPage, 'meta' => ['title' => 'Exhibitors', 'lang' => 'en', 'of' => 'exh']]);
+check($status === 422 && $body['reason'] === 'invalid-path', 'in a site with a blog, a translation without a path is refused, not made a post');
+[$status, $body] = $lnp('/api/pages/en-exh/load', ['initialSource' => $lnPage, 'meta' => $enMeta]);
+[, $list] = $ln->handle('GET', '/api/pages', '', []);
+check($status === 200 && $body['meta']['kind'] === 'page' && $body['meta']['lang'] === 'en' && array_column($list['sitePages'], 'lang', 'id') === ['en-exh' => 'en', 'exh' => 'ja'] && !array_key_exists('lang', $list['pages'][0]), 'in a site with a blog, the site\'s pages say their languages; the posts do not');
+$ln = null;
+removeTree($lnDir);
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }
