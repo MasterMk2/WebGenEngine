@@ -314,7 +314,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
   - 前段のキャッシュ・WAF。HTTPS（`Secure`・`__Secure-` はテストで属性を見ただけ）
   - `DOCUMENT_ROOT` が公開の道と合わない置き方（ユーザーごとのフォルダ・別名など）。試すアドレスがずれると、読めても 404 に見えうる
   - A と C をブラウザで開くこと（HTTP の試験だけ）
-  - CI の Apache の段（push のあとに回る）
+- CI（GitHub Actions）：`apache` の段（`php:8.3-apache` のコンテナ）を含め、JS・PHP 8.3・8.4・8.5 がすべて通過（PR #35）
 
 ### 8.7 まだのこと（置き方）
 
