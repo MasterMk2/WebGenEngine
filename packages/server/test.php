@@ -2611,6 +2611,87 @@ check($trUntranslated() === ['data-exhibitor-a' => [], 'data-exhibitor-b' => ['j
 $tr = null;
 removeTree($trDir);
 
+// ------------------------------------------------------- part 21: after the second comparison with a site (rendering.md §7.14, site.md §10, i18n.md §1, §4)
+
+// A table put one cell under the other (rendering.md §7.12): a row's heading goes across, the 30% of
+// a wide screen gone. The rule is as specific as that one and comes after it, in the breakpoint's @media.
+$v2Css = Renderer::fromFiles(__DIR__ . '/../source', array_replace(json_decode((string) file_get_contents(__DIR__ . '/../source/theme.default.json'), true), ['breakpoint' => '56.25rem']))->stylesheet();
+$v2Media = substr($v2Css, (int) strpos($v2Css, "@media (max-width: 56.25rem) {\n"));
+check(str_contains($v2Media, "\n  .wge-table-narrow-stack th[scope=\"row\"] { width: auto; min-width: 0; ") && (int) strpos($v2Css, '.wge-table th[scope="row"] { width: 30%; min-width: 6em; }') < (int) strpos($v2Css, '.wge-table-narrow-stack th[scope="row"] { width: auto;'), 'a stacked table\'s row heading goes across the narrow screen');
+// A menu listed on a narrow screen (Nav narrow="list"): one link under the other, as a folding one,
+// and never hidden by a button.
+check(str_contains($v2Media, "\n  :is(.wge-nav-narrow-menu, .wge-nav-narrow-list) { flex: 1 1 100%; flex-direction: column;") && str_contains($v2Media, "\n  :is(.wge-nav-narrow-menu, .wge-nav-narrow-list) .wge-nav-link { ") && !str_contains($v2Css, '+ .wge-nav-narrow-list'), 'a listed menu goes one link under the other on a narrow screen, never folded');
+
+// The site's name in its other languages (i18n.md §1): read for those only, one line each.
+$v2Read = static fn (array $settings): \Closure => static fn (string $lang): string => $settings[$lang] ?? '';
+check(Site::parseNames(null, $v2Read(['en' => 'Synthetic Festival'])) === [], 'a site in one language reads no other name');
+check(Site::parseNames(['ja', 'en'], $v2Read(['en' => '  Synthetic Festival 2026 ', 'ja' => '読まない'])) === ['en' => 'Synthetic Festival 2026'], 'the other language\'s name, trimmed; the main language\'s is WGE_SITE_NAME and is not read');
+check(Site::parseNames(['en', 'ja'], $v2Read(['ja' => '合成の祭 2026'])) === ['ja' => '合成の祭 2026'] && Site::parseNames(['ja', 'en'], $v2Read(['en' => ' '])) === [], 'with English first, the Japanese one; an empty one is none');
+foreach (["Synthetic\nFestival", str_repeat('x', 121), "Synthetic\x7f"] as $bad) {
+    check(is_string(Site::parseNames(['ja', 'en'], $v2Read(['en' => $bad]))), 'refused as a name: ' . json_encode($bad));
+}
+check((new Site('合成の祭', $schema))->nameIn('en') === '合成の祭' && (new Site('合成の祭', $schema, ['ja', 'en'], [], ['en' => 'Synthetic Festival']))->nameIn('ja') === '合成の祭', 'without its name in a language, the site\'s one name');
+
+// A site in two languages under a folder of its host (https://host.example/fest/), with its blog,
+// icon, share picture and English name; a language switch without the page's own language, and a
+// footer menu listed on a narrow screen. Synthetic names only.
+$v2Dir = sys_get_temp_dir() . '/wge-test-v2-' . bin2hex(random_bytes(4));
+$v2Site = $v2Dir . '/site';
+mkdir($v2Site, 0775, true);
+mkdir($v2Dir . '/plugins/nav-menu', 0775, true);
+foreach (['plugin.json', 'menu.js'] as $f) {
+    copy($packages . '/plugins/nav-menu/' . $f, $v2Dir . '/plugins/nav-menu/' . $f);
+}
+$v2Db = PageStore::openDatabase('sqlite::memory:');
+$v2Plugins = Plugins::open($v2Db, $v2Dir . '/plugins', null);
+$v2Clock = 8_000_000;
+$v2 = new Api($v2Db, $v2Site, $format, $renderer, static function () use (&$v2Clock): int {
+    return $v2Clock += 1000;
+}, siteUrl: 'https://host.example/fest/', blog: new Blog('合成のブログ', $format, $renderer, 'https://host.example/fest/blog/'), site: new Site('合成の祭', $schema, ['ja', 'en'], Site::parseShare('/img/icon.png', '/img/ogp.png', ''), ['en' => 'Synthetic Festival']), data: $v2Plugins->resolve()['data'], plugins: $v2Plugins);
+$v2p = static fn (string $path, array $body): array => $v2->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$v2r = static fn (string $path): string => (string) @file_get_contents($v2Site . '/' . $path);
+[$status] = $v2p('/api/plugins/nav-menu/enable', ['permissions' => ['viewer-script']]);
+$v2p('/api/pages/part-header/load', ['initialSource' => "<Section>\n  <LangSwitch current=\"hidden\" />\n</Section>\n"]);
+$v2p('/api/pages/part-header/publish', ['revision' => 0]);
+$v2p('/api/pages/part-footer/load', ['initialSource' => "<Nav aria-label=\"合成のフッター\" narrow=\"list\" current=\"auto\">\n  <NavLink href=\"/\">トップ</NavLink>\n  <NavLink href=\"/exhibitors.html\">出展</NavLink>\n</Nav>\n"]);
+$v2p('/api/pages/part-footer/publish', ['revision' => 0]);
+foreach ([
+    ['top', ['title' => 'top', 'path' => 'index.html'], "<Text>合成のトップ</Text>\n"],
+    ['exh', ['title' => 'exh', 'path' => 'exhibitors.html'], "<Image src=\"../media/0123456789abcdef.png\" alt=\"合成の絵\" />\n"],
+    ['en-exh', ['title' => 'Exhibitors', 'path' => 'en/exhibitors.html', 'lang' => 'en', 'of' => 'exh'], "<Text>Synthetic exhibitors</Text>\n"],
+    ['folds', ['title' => 'folds', 'path' => 'folds.html'], "<Nav aria-label=\"合成の開閉\" narrow=\"menu\">\n  <NavLink href=\"/\">トップ</NavLink>\n</Nav>\n"],
+] as [$id, $meta, $source]) {
+    $v2p("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => $meta]);
+    $v2p("/api/pages/{$id}/publish", ['revision' => 0]);
+}
+$v2p('/api/pages/20261130-v2v2/load', ['initialSource' => "<Text>合成の記事</Text>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-11-30']]);
+$v2p('/api/pages/20261130-v2v2/publish', ['revision' => 0]);
+$top = $v2r('index.html');
+$ja = $v2r('exhibitors.html');
+$en = $v2r('en/exhibitors.html');
+$post = $v2r('blog/20261130-v2v2/index.html');
+// The share picture from the site's root is under the site's URL, at any depth, and in the blog.
+check(str_contains($top, '<meta property="og:image" content="https://host.example/fest/img/ogp.png">') && str_contains($en, '<meta property="og:image" content="https://host.example/fest/img/ogp.png">') && str_contains($post, '<meta property="og:image" content="https://host.example/fest/img/ogp.png">'), 'the site\'s share picture is under the folder of the site\'s URL, from every depth and in the blog: ' . json_encode([$top, $post], JSON_UNESCAPED_UNICODE));
+check(str_contains($ja, '<meta property="og:image" content="https://host.example/fest/media/0123456789abcdef.png">') && str_contains($top, '<meta property="og:url" content="https://host.example/fest/">') && str_contains($en, '<link rel="icon" href="../img/icon.png">'), 'a page\'s own picture, its address and the icon as before');
+// The site's name in the page's language; the blog keeps its own title.
+check(str_contains($en, '<meta property="og:site_name" content="Synthetic Festival">') && str_contains($ja, '<meta property="og:site_name" content="合成の祭">') && str_contains($top, '<meta property="og:site_name" content="合成の祭">') && str_contains($post, '<meta property="og:site_name" content="合成のブログ">'), 'og:site_name is the site\'s name in the page\'s language');
+// The language switch without the page's own language: only the links to the others; with none, empty.
+check(str_contains($en, '<a class="wge-lang-link" href="../exhibitors.html" hreflang="ja" lang="ja">日本語</a>') && str_contains($ja, '<a class="wge-lang-link" href="en/exhibitors.html" hreflang="en" lang="en">English</a>') && !str_contains($en . $ja, 'wge-lang-current'), 'current="hidden" leaves the page\'s own language out of the switch: ' . $en);
+check(str_contains($top, '<div class="wge-lang-switch"></div>') && !str_contains($top, ' current="hidden"'), 'with no other language on the site, the switch is empty, and the attribute is not written');
+// The listed footer menu: its class, the page marked, and no script (the plugin is on, for folding menus only).
+check($status === 200 && str_contains($ja, '<nav class="wge-nav wge-nav-narrow-list" aria-label="合成のフッター">') && str_contains($ja, '<a class="wge-nav-link" href="exhibitors.html" aria-current="page">出展</a>') && !str_contains($ja . $top . $en . $post, '<script') && !str_contains($ja, ' narrow="'), 'a listed menu has its class and its mark, and loads no script');
+check(str_contains($v2r('folds.html'), '<script src="_wge/plugins/nav-menu/menu.js?v='), 'while a folding menu on the same site does');
+$v2 = null;
+removeTree($v2Dir);
+
+// The development server gives out .xml from the published site only (router.php): the files of the
+// editor and the source packages, which Front.php serves too, are as before.
+$v2Files = sys_get_temp_dir() . '/wge-test-static-' . bin2hex(random_bytes(4));
+mkdir($v2Files);
+file_put_contents($v2Files . '/sitemap.xml', "<urlset/>\n");
+check(\WebGenEngine\Server\StaticFiles::read($v2Files, 'sitemap.xml') === null && \WebGenEngine\Server\StaticFiles::read($v2Files, 'sitemap.xml', ['xml' => 'application/xml; charset=utf-8']) === ['application/xml; charset=utf-8', "<urlset/>\n"], 'an .xml is given out where it is asked for only');
+removeTree($v2Files);
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }

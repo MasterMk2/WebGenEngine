@@ -283,5 +283,7 @@
   {"name": "page head: the site's icon as a number", "source": "", "page": {"title": "t", "head": {"icon": 1}}, "renderError": {"code": "E_HEAD", "key": "head.icon"}},
   {"name": "page head: the site's icon is checked after the other languages, before unknown keys", "source": "", "page": {"title": "t", "head": {"zzz": 1, "icon": "x\"", "alternates": "x"}}, "renderError": {"code": "E_HEAD", "key": "head.alternates"}},
   {"name": "page head: and the icon before unknown keys", "source": "", "page": {"title": "t", "head": {"zzz": 1, "icon": "x\""}}, "renderError": {"code": "E_HEAD", "key": "head.icon"}},
-  {"name": "theme: a header kept in sight in a way the schema does not name", "themePatch": {"decor": {"header": "fixed"}}, "renderError": {"code": "E_THEME", "key": "decor.header"}}
+  {"name": "theme: a header kept in sight in a way the schema does not name", "themePatch": {"decor": {"header": "fixed"}}, "renderError": {"code": "E_THEME", "key": "decor.header"}},
+  {"name": "a menu listed one under the other on a narrow screen, never folded (Nav narrow=\"list\", rendering.md §7.14)", "source": "<Nav aria-label=\"合成のフッター\" narrow=\"list\" current=\"auto\">\n  <NavLink href=\"/\">トップ</NavLink>\n  <NavLink href=\"/a.html\">合成</NavLink>\n</Nav>\n", "html": "<nav class=\"wge-nav wge-nav-narrow-list\" aria-label=\"合成のフッター\">\n  <a class=\"wge-nav-link\" href=\"/\">トップ</a>\n  <a class=\"wge-nav-link\" href=\"/a.html\">合成</a>\n</nav>\n"},
+  {"name": "a language switch that leaves out the page's own language is still an empty box the server fills (i18n.md §4)", "source": "<LangSwitch current=\"hidden\" />\n", "html": "<div class=\"wge-lang-switch\"></div>\n"}
 ]

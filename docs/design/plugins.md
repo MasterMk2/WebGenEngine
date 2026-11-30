@@ -152,7 +152,7 @@
 
 今のサイトのスマートフォンのメニュー（「メニュー」のボタンで開け閉め、スクリプトが無ければ全部の項目を縦に）に合わせるため。主担当（Claude）の判断で、開閉は同梱のプラグインのスクリプトで行い、スクリプトが無いときは全項目を縦に出す形にした（持ち主の決定ではない）。
 
-- `on: "nav"`。読むのは WGE が書く `nav.wge-nav-narrow-menu`（`Nav narrow="menu"`、rendering.md §7.13）だけ。ほかのメニューとページには何もしない
+- `on: "nav"`。読むのは WGE が書く `nav.wge-nav-narrow-menu`（`Nav narrow="menu"`、rendering.md §7.13）だけ。ほかのメニューとページには何もしない。狭い幅で縦に並べるだけのメニュー（`narrow="list"`、rendering.md §7.14）は開け閉めしないので、そのメニューだけのページにはスクリプトを入れない
 - メニューの前に `<button type="button" class="wge-nav-toggle" aria-expanded aria-controls>` を 1 つ置く。メニューに `id` が無ければ `wge-menu-<番号>` を付ける（`aria-controls` のため）。ボタンの文字は「メニュー」「閉じる」（`<html lang>` が `en` で始まれば Menu・Close）
 - 見せる・隠すは WGE の CSS が決める：テーマの `breakpoint` 以下でボタンを見せ、ボタンが閉じている（`aria-expanded="false"`）ときはメニューを隠す。広い画面ではボタンを隠し、メニューはいつも見える。スクリプトは `style` を書かない
 - 開いているメニューの中で Esc を押すと閉じ、キーボードの位置をボタンへ戻す

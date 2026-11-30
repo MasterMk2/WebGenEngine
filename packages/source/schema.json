@@ -127,7 +127,9 @@
     {
       "name": "LangSwitch",
       "kind": "void",
-      "attributes": [],
+      "attributes": [
+        { "name": "current", "type": "enum", "values": ["hidden"] }
+      ],
       "render": { "tag": "div", "class": "wge-lang-switch", "close": true, "langSwitch": true },
       "preview": "placeholder"
     },
@@ -172,7 +174,7 @@
       "children": ["NavLink"],
       "attributes": [
         { "name": "aria-label", "type": "string" },
-        { "name": "narrow", "type": "enum", "values": ["menu"] },
+        { "name": "narrow", "type": "enum", "values": ["menu", "list"] },
         { "name": "current", "type": "enum", "values": ["auto"] }
       ],
       "render": { "tag": "nav", "class": "wge-nav", "classes": ["narrow:nav-narrow"], "attrs": ["aria-label"] }

@@ -24,12 +24,13 @@ final class StaticFiles
     ];
 
     // $root/$relative ("" or a path ending in "/" means its index.html) as [type, content], or null.
-    public static function read(string $root, string $relative): ?array
+    // $more gives out more types there (extension => type), for a caller that serves such files.
+    public static function read(string $root, string $relative, array $more = []): ?array
     {
         if (str_ends_with($relative, '/') || $relative === '') {
             $relative .= 'index.html';
         }
-        $type = self::TYPES[pathinfo($relative, PATHINFO_EXTENSION)] ?? null;
+        $type = (self::TYPES + $more)[pathinfo($relative, PATHINFO_EXTENSION)] ?? null;
         if ($type === null || preg_match('#(^|/)\.#', $relative) === 1 || !is_file($root . '/' . $relative)) {
             return null;
         }
@@ -37,9 +38,9 @@ final class StaticFiles
     }
 
     // Sends the file, or answers 404.
-    public static function send(string $root, string $relative): void
+    public static function send(string $root, string $relative, array $more = []): void
     {
-        $file = self::read($root, $relative);
+        $file = self::read($root, $relative, $more);
         if ($file === null) {
             http_response_code(404);
             return;

@@ -104,5 +104,7 @@
   {"name": "a menu folded in a way the schema does not name", "source": "<Nav narrow=\"scroll\"></Nav>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 13}},
   {"name": "a menu's current page marked in a way the schema does not name", "source": "<Nav current=\"page\"></Nav>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 14}},
   {"name": "a skip link has no attributes", "source": "<SkipLink href=\"#x\">本文へ</SkipLink>", "error": {"code": "E_UNKNOWN_ATTRIBUTE", "line": 1, "column": 11}},
-  {"name": "a skip link has no link in it", "source": "<SkipLink><Link href=\"/\">本文へ</Link></SkipLink>", "error": {"code": "E_NOT_ALLOWED_HERE", "line": 1, "column": 11}}
+  {"name": "a skip link has no link in it", "source": "<SkipLink><Link href=\"/\">本文へ</Link></SkipLink>", "error": {"code": "E_NOT_ALLOWED_HERE", "line": 1, "column": 11}},
+  {"name": "a menu laid out on a narrow screen in a way the schema does not name", "source": "<Nav narrow=\"column\"></Nav>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 13}},
+  {"name": "a language switch's own language shown in a way the schema does not name", "source": "<LangSwitch current=\"shown\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 21}}
 ]

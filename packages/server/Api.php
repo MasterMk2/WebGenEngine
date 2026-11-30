@@ -254,9 +254,10 @@ final class Api
     }
 
     // What the language switch of a page in $lang, $depth folders down, holds (i18n.md §4): the pair's
-    // other languages on the site as links relative to the page, its own named only. Nothing (an empty
-    // switch) when no other language is on the site.
-    private function langSwitch(array $live, string $lang, int $depth, string $indent): ?string
+    // other languages on the site as links relative to the page, its own named only, or not at all
+    // when the switch says current="hidden". Nothing (an empty switch) when no other language is on
+    // the site.
+    private function langSwitch(array $live, string $lang, int $depth, string $indent, array $props = []): ?string
     {
         if (count($live) < 2) {
             return null;
@@ -264,6 +265,9 @@ final class Api
         $up = str_repeat('../', $depth);
         $out = '';
         foreach ($live as $l => $path) {
+            if ($l === $lang && ($props['current'] ?? null) === 'hidden') {
+                continue;
+            }
             $name = Site::LANG_NAMES[$l];
             $out .= $indent . '  ' . ($l === $lang
                 ? '<span class="wge-lang-current" lang="' . $l . '">' . $name . '</span>'
@@ -1580,10 +1584,10 @@ final class Api
             $doc = $this->format->parse($source);
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
             $this->site->relink($doc, $depth);
-            $head = $this->siteHead($path, $doc, $meta['description'] ?? '');
+            $head = $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
             if ($lang !== null) {
                 $pair = $this->livePair($pageId, $path);
-                $renderer = $renderer->withLangSwitch(fn (string $indent): ?string => $this->langSwitch($pair, $lang, $depth, $indent));
+                $renderer = $renderer->withLangSwitch(fn (string $indent, array $props = []): ?string => $this->langSwitch($pair, $lang, $depth, $indent, $props));
                 $head += $this->alternates($pair);
             }
             // Only the published versions of the header and footer go in: never their drafts. The
@@ -1636,8 +1640,9 @@ final class Api
 
     // As pageHead, for a site's page at $path: its address leaves off a last index.html. The site's
     // icon, its share picture for a page without a picture, and the type of its pages other than a
-    // folder's index come from its settings (site.md §10); without them, as before.
-    private function siteHead(string $path, Node $doc, string $description): array
+    // folder's index come from its settings (site.md §10); without them, as before. The site's name
+    // is its name in $lang, the page's language, when it has one there (i18n.md §1).
+    private function siteHead(string $path, Node $doc, string $description, ?string $lang = null): array
     {
         $head = ['description' => $description];
         $icon = $this->site->iconAt(Site::depth($path));
@@ -1648,13 +1653,26 @@ final class Api
             return $head;
         }
         $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf($path);
-        $head += ['url' => $url, 'type' => $this->site->typeOf($path), 'siteName' => $this->site->name()];
-        $src = self::firstImage($doc) ?? $this->site->image();
-        $image = $src === null ? null : self::resolveUrl($url, $src);
+        $head += ['url' => $url, 'type' => $this->site->typeOf($path), 'siteName' => $this->site->nameIn($lang)];
+        // The page's own first picture is relative to it already (relink); the site's is from its root.
+        $src = self::firstImage($doc);
+        $image = $src === null ? $this->siteImageUrl() : self::resolveUrl($url, $src);
         if ($image !== null) {
             $head['image'] = $image;
         }
         return $head;
+    }
+
+    // The site's share picture (site.md §10.1) as an address: a path from the site's root is under
+    // WGE_SITE_URL, which may be a folder of its host (https://host/site/), not under the host's
+    // root; an http(s) address as it is. Null without one or without a site URL.
+    private function siteImageUrl(): ?string
+    {
+        $image = $this->site?->image();
+        if ($image === null || $this->siteUrl === null || preg_match('#^https?://[^\s"<>]+$#D', $this->siteUrl) !== 1) {
+            return null;
+        }
+        return self::resolveUrl(rtrim($this->siteUrl, '/') . '/', Site::relative($image, ''));
     }
 
     // A post of a site's blog (site.md §9): as pageHead, with the site's icon and share picture (§10).
@@ -1665,8 +1683,8 @@ final class Api
         if ($icon !== null) {
             $head['icon'] = $icon;
         }
-        $image = $this->site->image();
-        if (isset($head['url']) && !isset($head['image']) && $image !== null && ($image = self::resolveUrl($head['url'], $image)) !== null) {
+        $image = $this->siteImageUrl();
+        if (isset($head['url']) && !isset($head['image']) && $image !== null) {
             $head['image'] = $image;
         }
         return $head;

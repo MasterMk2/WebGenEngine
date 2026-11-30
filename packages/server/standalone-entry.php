@@ -10,6 +10,7 @@
 //   siteUrl            where the published site is seen
 //   siteName, blogTitle  as WGE_SITE_NAME and WGE_BLOG_TITLE below
 //   siteLangs          as WGE_SITE_LANGS below
+//   siteNameEn, siteNameJa  as WGE_SITE_NAME_EN and WGE_SITE_NAME_JA below
 //   siteIcon, siteImage, sitePageType  as WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE below
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
@@ -30,6 +31,7 @@
 //   WGE_BLOG_TITLE  when set, the site is a blog with this name (docs/design/blog.md)
 //   WGE_SITE_NAME   when set, the site is pages written where their paths say (docs/design/site.md)
 //   WGE_SITE_LANGS  with a site name, its languages, the main one first: ja,en or en,ja (docs/design/i18n.md)
+//   WGE_SITE_NAME_EN, WGE_SITE_NAME_JA  with languages, the site's name in one other than the main one
 //   WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE  with a site name, its icon and share picture
 //                   (/img/x.png or an http(s) address) and "article" for og:type (docs/design/site.md §10)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
@@ -207,12 +209,17 @@ $langs = $siteLangs === '' ? null : Site::parseLangs($siteLangs);
 if ($siteLangs !== '' && $langs === null) {
     return $refuse('the site\'s languages (siteLangs / WGE_SITE_LANGS) must be ja,en or en,ja (the main language first)');
 }
+// The site's name in its other languages (i18n.md §1): siteNameEn / WGE_SITE_NAME_EN and the like.
+$names = Site::parseNames($langs, static fn (string $lang): string => $setting('siteName' . ucfirst($lang), 'WGE_SITE_NAME_' . strtoupper($lang)));
+if (is_string($names)) {
+    return $refuse('siteNameEn, siteNameJa (WGE_SITE_NAME_EN, WGE_SITE_NAME_JA): ' . $names);
+}
 // The site's icon, share picture and pages' type (site.md §10): a site's only.
 $share = $siteName === '' ? [] : Site::parseShare($setting('siteIcon', 'WGE_SITE_ICON'), $setting('siteImage', 'WGE_SITE_IMAGE'), $setting('sitePageType', 'WGE_SITE_PAGE_TYPE'));
 if (is_string($share)) {
     return $refuse('siteIcon, siteImage, sitePageType (WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE): ' . $share);
 }
-$sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share);
+$sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
 $types = null;
 $declared = null;
 if ($sitePages !== null && is_file($data . '/types.json')) {

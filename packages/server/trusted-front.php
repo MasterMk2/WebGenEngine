@@ -14,10 +14,12 @@
 //                     footer shared by them all (docs/design/site.md). With WGE_BLOG_TITLE too, the
 //                     blog is the site's blog/ (site.md §9)
 //   WGE_SITE_LANGS    with WGE_SITE_NAME, the site's languages, the main one first: ja,en or en,ja
+//                     (pages in two languages, docs/design/i18n.md)
+//   WGE_SITE_NAME_EN, WGE_SITE_NAME_JA  with WGE_SITE_LANGS, the site's name in a language other
+//                     than the main one, for its pages in that language (i18n.md §1)
 //   WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE  with WGE_SITE_NAME, the site's icon and share
 //                     picture (/img/x.png or an http(s) address), and "article" to give pages other
 //                     than a folder's index og:type article (docs/design/site.md §10)
-//                     (pages in two languages, docs/design/i18n.md)
 // A site's plugins go in WGE_DATA/plugins/<id>/ (docs/design/plugins.md); each does nothing until
 // an admin turns it on.
 // A theme of the site's own goes in WGE_DATA/theme.json (docs/design/rendering.md §4); without
@@ -122,12 +124,17 @@ $langs = $siteLangs === '' ? null : Site::parseLangs($siteLangs);
 if ($siteLangs !== '' && $langs === null) {
     return $refuse('WGE_SITE_LANGS must be ja,en or en,ja (the main language first)');
 }
+// The site's name in its other languages (i18n.md §1): WGE_SITE_NAME_EN and the like.
+$names = Site::parseNames($langs, static fn (string $lang): string => (string) getenv('WGE_SITE_NAME_' . strtoupper($lang)));
+if (is_string($names)) {
+    return $refuse('WGE_SITE_NAME_EN, WGE_SITE_NAME_JA: ' . $names);
+}
 // The site's icon, share picture and pages' type (site.md §10): a site's only.
 $share = $siteName === '' ? [] : Site::parseShare(trim((string) getenv('WGE_SITE_ICON')), trim((string) getenv('WGE_SITE_IMAGE')), trim((string) getenv('WGE_SITE_PAGE_TYPE')));
 if (is_string($share)) {
     return $refuse('WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE: ' . $share);
 }
-$sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share);
+$sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
 // A site's data types (data.md §2): refused as a wrong theme is, so nothing half-declared is served.
 $types = null;
 $declared = null;
