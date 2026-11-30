@@ -8,7 +8,7 @@ import { slotIndex, slotGuide, nearEdge, moveArgs } from './slots.mjs';
 import { inlineFromDom } from './inline-dom.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, cleanPath, cleanTitle, embedSrcFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate } from './posts-core.mjs';
+import { addressOf, cleanPath, cleanTitle, deletedWords, embedSrcFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 
@@ -1769,7 +1769,7 @@ async function saveDraft() {
     // Deleted from the list of posts meanwhile: saves are refused until it is restored there.
     saving.failed = 'refused';
     showSaveState('blocked');
-    status(`${DELETED_HELP}書いた内容はこの画面に残っていますが、保存されていません。`, 'error');
+    status(`${deletedHelp()}書いた内容はこの画面に残っていますが、保存されていません。`, 'error');
   } else {
     saving.failed = res.reason ?? 'unknown';
     showSaveState('failed');
@@ -2008,7 +2008,8 @@ function documentControl(path) {
 
 // Shown when an answer did not come from the API (requirements §3.3: a WAF on rental servers).
 const WAF_HELP = 'サーバーの防御機能（WAF）が保存を止めた可能性があります。サーバーの管理画面で、この管理画面の場所を WAF の対象から外してください。書いた内容はこの画面に残っています。';
-const DELETED_HELP = 'この記事は削除されています。記事の一覧の「削除した記事」から元に戻すと、また開いて保存できます。';
+// The words for this page when it was deleted from the list (posts-core.mjs).
+const deletedHelp = () => deletedWords({ site: siteMode, blog: ping?.blog === true, post: postInSite, id: pageId, types: dataTypes.length > 0 });
 
 function showConflict() {
   showSaveState('conflict');
@@ -2323,7 +2324,7 @@ if (ping?.wge === 1) {
   const opened = await openServerPage('../api', pageId, firstSource);
   if (opened.refused) {
     // Deleted from the list of posts, refused by the front (its words as they are) or not answered.
-    cannotOpen(opened.refused.reason === 'deleted' ? DELETED_HELP : opened.refused.message);
+    cannotOpen(opened.refused.reason === 'deleted' ? deletedHelp() : opened.refused.message);
     // A session that ended (standalone.md §5): signed in again, the page opens again.
     if (signedOut(opened.refused)) offerSignIn(() => location.reload());
     await new Promise(() => {});

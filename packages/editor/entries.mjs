@@ -238,7 +238,11 @@ export function createEntries(types, deps) {
     listTitle: null,
     // The things a ref may point to (GET /api/pages' entries), or null when they could not be read.
     targets: [],
+    // Whether the form holds the thing `id` as read: only then is anything of it saved or published.
+    ready: false,
   };
+  // Counts the opening of things: a thing read after another was opened leaves the form alone.
+  let opening = 0;
 
   function entryStatus(text, kind = '') {
     const el = $('entry-status');
@@ -261,26 +265,36 @@ export function createEntries(types, deps) {
   }
 
   async function open(id) {
+    const ticket = ++opening;
     const of = typeOf(id);
+    // A change of the last thing not saved yet goes to that thing first: another thing may be opened
+    // from the address with no list between (close() does the same on the way to the list).
+    if (form.ready) await flush();
+    if (ticket !== opening) return;
+    // Until this thing is read, the form holds nothing of it nor of the last one: no fields to write
+    // in, no buttons, no version to save by. (It used to show the last thing's fields, and what was
+    // written there was sent to this thing with the last one's content and version.)
+    clearTimeout(form.timer);
+    Object.assign(form, { id: null, ready: false, timer: null, revision: 0, savedSource: null, live: false, changed: false });
     form.listTitle ??= document.title;
     $('posts').hidden = true;
     $('entry').hidden = false;
+    $('entry-fields').replaceChildren();
+    $('entry-actions').hidden = true;
+    $('entry-key').textContent = '';
     entryStatus('');
     saveState('');
     if (!of) {
       $('entry-title').textContent = '見つかりません';
-      $('entry-fields').replaceChildren();
-      $('entry-actions').hidden = true;
       entryStatus('この件は見つかりません。一覧から開き直してください。', 'error');
       return;
     }
-    Object.assign(form, { id, type: of.type, key: of.key });
+    $('entry-title').textContent = of.type.label;
+    entryStatus('読み込んでいます…');
     // Read as it is: without "create" the server makes nothing, so the content given is never kept.
     const res = await deps.call(`/pages/${id}/load`, { initialSource: encode(of.type, {}) });
+    if (ticket !== opening) return;
     if (!res.ok) {
-      $('entry-title').textContent = of.type.label;
-      $('entry-fields').replaceChildren();
-      $('entry-actions').hidden = true;
       const why = {
         deleted: 'この件は削除されています。一覧の「削除したもの」から元に戻せます。',
         'not-loaded': 'この件は見つかりません。一覧から開き直してください。',
@@ -288,19 +302,18 @@ export function createEntries(types, deps) {
       entryStatus(why ?? deps.said(res, '読み込めませんでした。開き直してください。'), 'error');
       return;
     }
-    $('entry-actions').hidden = false;
     // What its refs may point to, as they are now (another person may have just added one).
+    let targets = [];
     if (of.type.fields.some((f) => f.type === 'ref')) {
       const listed = await deps.call('/pages');
-      form.targets = listed.ok && Array.isArray(listed.entries) ? listed.entries : null;
-    } else {
-      form.targets = [];
+      if (ticket !== opening) return;
+      targets = listed.ok && Array.isArray(listed.entries) ? listed.entries : null;
     }
-    form.revision = res.draft.revision;
-    form.savedSource = res.draft.source;
-    form.live = res.published !== null;
-    form.changed = res.unpublishedChanges;
+    Object.assign(form, { id, type: of.type, key: of.key, targets, revision: res.draft.revision, savedSource: res.draft.source, live: res.published !== null, changed: res.unpublishedChanges });
     fill(decode(res.draft.source) ?? {}, decodeTr(res.draft.source));
+    form.ready = true;
+    entryStatus('');
+    $('entry-actions').hidden = false;
     showState();
     document.title = `${of.type.label}：${titleNow()} – WebGenEngine`;
   }
@@ -537,6 +550,8 @@ export function createEntries(types, deps) {
         entryStatus(deps.said(res, why ?? '画像を送れませんでした。もう一度選んでください。'), 'error');
         return;
       }
+      // Chosen in a form since closed (another thing opened while it was sent): nothing to set.
+      if (!wrap.isConnected) return;
       entryStatus('');
       set(res.src);
     });
@@ -619,6 +634,7 @@ export function createEntries(types, deps) {
   }
 
   function changed() {
+    if (!form.ready) return;
     clearTimeout(form.timer);
     $('entry-title').textContent = `${form.type.label}：${titleNow()}`;
     const source = check();
@@ -681,9 +697,11 @@ export function createEntries(types, deps) {
   }
 
   async function publish() {
+    const id = form.id;
     $('entry-publish').disabled = true;
     try {
       await flush();
+      if (!form.ready || form.id !== id) return;
       if (check() === null) {
         entryStatus('直すまで公開できません。赤字の欄を直してください。', 'error');
         return;
@@ -693,7 +711,9 @@ export function createEntries(types, deps) {
         missingField(missing);
         return;
       }
-      const res = await deps.call(`/pages/${form.id}/publish`, { revision: form.revision });
+      const res = await deps.call(`/pages/${id}/publish`, { revision: form.revision });
+      // Another thing opened meanwhile: what is said here is of this one, which the form no longer is.
+      if (form.id !== id) return;
       if (res.ok) {
         Object.assign(form, { live: true, changed: false });
         entryStatus(`公開しました。${form.type.label}の一覧を載せているページに出ています。`, 'ok');
@@ -717,9 +737,11 @@ export function createEntries(types, deps) {
   }
 
   async function takeBack() {
+    const id = form.id;
     await flush();
-    const ok = await unpublish(form.type, { id: form.id, title: titleNow() === NO_TITLE ? '' : titleNow() });
-    if (ok) {
+    if (!form.ready || form.id !== id) return;
+    const ok = await unpublish(form.type, { id, title: titleNow() === NO_TITLE ? '' : titleNow() });
+    if (ok && form.id === id) {
       form.live = false;
       form.changed = true;
       entryStatus('非公開に戻しました。ページから外れました。書いた内容は下書きに残っています。', 'ok');
@@ -731,7 +753,7 @@ export function createEntries(types, deps) {
   $('entry-unpublish').addEventListener('click', takeBack);
   // A save started while the page closes: sent with keepalive so it may finish.
   window.addEventListener('pagehide', () => {
-    if (form.timer === null || !form.id) return;
+    if (form.timer === null || !form.ready) return;
     const source = check();
     if (source === null || source === form.savedSource) return;
     fetch(`../api/pages/${form.id}/draft`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', 'x-wge-request': '1' }, body: JSON.stringify({ source, baseRevision: form.revision }) }).catch(() => {});
@@ -742,8 +764,9 @@ export function createEntries(types, deps) {
     open,
     // Before leaving the form for the list: the last change saved.
     async close() {
-      if (form.id) await flush();
-      form.id = null;
+      opening += 1;
+      if (form.ready) await flush();
+      Object.assign(form, { id: null, ready: false });
       if (form.listTitle !== null) document.title = form.listTitle;
       $('entry').hidden = true;
       $('posts').hidden = false;

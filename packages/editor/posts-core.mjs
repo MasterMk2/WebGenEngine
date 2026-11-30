@@ -10,6 +10,18 @@ export function newPostId(date, random = crypto.getRandomValues(new Uint8Array(2
   return `${date.replaceAll('-', '')}-${[...random].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 }
 
+/**
+ * The words for a page deleted from the list (blog.md §2), as the list names it and its deleted
+ * things: a post in a blog, else a site's page; in a site with its blog, a post when it was read as
+ * one (`post`) or when its id is a new post's (it was not read).
+ */
+export function deletedWords({ site, blog, post = false, id = '', types = false }) {
+  const isPost = !site || (blog && (post || /^\d{8}-[0-9a-f]{4}$/.test(id)));
+  const list = !site ? '記事の一覧' : blog ? '一覧' : 'ページの一覧';
+  const trash = types ? '削除したもの' : !site ? '削除した記事' : blog ? '削除した記事とページ' : '削除したページ';
+  return `この${isPost ? '記事' : 'ページ'}は削除されています。${list}の「${trash}」から元に戻すと、また開いて保存できます。`;
+}
+
 /** Today's date in the given time zone, as YYYY-MM-DD. */
 export function today(now = new Date(), timeZone = 'Asia/Tokyo') {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now).map((p) => [p.type, p.value]));
