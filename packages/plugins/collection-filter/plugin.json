@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "id": "collection-filter",
+  "name": "一覧の絞り込み",
+  "description": "区分で分けた「データの一覧」の区分のリンクを、押すとその区分だけを出すボタンにします。スクリプトが動かないときは、今までどおり区分の見出しへ飛びます",
+  "pluginVersion": "1.0.0",
+  "permissions": ["viewer-script"],
+  "scripts": [{"file": "filter.js", "on": "collection"}]
+}

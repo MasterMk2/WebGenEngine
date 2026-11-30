@@ -3,7 +3,8 @@
 // each with a plugin.json declaring what it adds and the rights it asks for. A plugin does nothing
 // until an admin turns it on, approving those rights; when the rights it declares change, it waits
 // for a new approval. Nothing in a plugin is ever run by the server, and nothing a person uploads
-// becomes a plugin (foundation.md §1). This round a plugin adds data types (data.md) only.
+// becomes a plugin (foundation.md §1). A plugin adds data types (data.md) and scripts that run in
+// the browsers of the site's visitors (plugins.md §8), each with the right it needs.
 
 declare(strict_types=1);
 
@@ -20,7 +21,12 @@ final class Plugins
     private const MAX_NAME = 60;
     private const MAX_DESCRIPTION = 300;
     private const VERSION = '/^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/D';
-    private const KEYS = ['version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types'];
+    private const KEYS = ['version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts'];
+    /** A script is a file in the plugin's own folder (no folders below it), run on the pages it is for. */
+    private const SCRIPT_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.js$/D';
+    private const SCRIPT_ON = ['collection'];
+    private const MAX_SCRIPTS = 5;
+    private const MAX_SCRIPT_BYTES = 262_144;
 
     /**
      * The rights a plugin may ask for, in the words the admin reads before turning it on. The
@@ -28,6 +34,7 @@ final class Plugins
      */
     public const RIGHTS = [
         'data-types' => '独自の型のデータを足し、画面で 1 件ずつ入力して公開できるようにします。型を足すだけで、ほかのデータは読みません',
+        'viewer-script' => 'サイトを見る人のブラウザで、このプラグインのスクリプトを動かします。スクリプトはそのページの中身を読み書きでき、ログインしている人が公開ページを開いたときにも動きます。読み込めるのは、このプラグインのファイルだけです',
     ];
 
     /**
@@ -36,6 +43,7 @@ final class Plugins
      */
     private function __construct(
         private readonly PDO $db,
+        private readonly string $dir,
         private readonly array $found,
         private readonly array $base,
     ) {
@@ -66,7 +74,7 @@ final class Plugins
             }
             $found[] = self::read($dir, $name);
         }
-        return new self($db, $found, $base['types'] ?? []);
+        return new self($db, $dir, $found, $base['types'] ?? []);
     }
 
     /** @return array{id: string, manifest: ?array<string, mixed>, problem: ?array{key: string, message: string}} */
@@ -96,7 +104,20 @@ final class Plugins
             return $broken('plugin.json', 'JSON として読めません');
         }
         $problem = self::check($name, $manifest);
-        return $problem === null ? ['id' => $name, 'manifest' => $manifest, 'problem' => null] : $broken($problem[0], $problem[1]);
+        if ($problem !== null) {
+            return $broken($problem[0], $problem[1]);
+        }
+        // The scripts must be there, as files of the folder itself.
+        foreach ($manifest['scripts'] ?? [] as $i => $script) {
+            $path = $dir . '/' . $name . '/' . $script['file'];
+            if (!is_file($path) || is_link($path)) {
+                return $broken("scripts[{$i}].file", "{$script['file']} がありません");
+            }
+            if (filesize($path) > self::MAX_SCRIPT_BYTES) {
+                return $broken("scripts[{$i}].file", '256 KB までにしてください');
+            }
+        }
+        return ['id' => $name, 'manifest' => $manifest, 'problem' => null];
     }
 
     /**
@@ -139,16 +160,46 @@ final class Plugins
                 return ["permissions[{$i}]", implode('・', array_keys(self::RIGHTS)) . ' のどれかにしてください'];
             }
         }
-        if (!array_key_exists('types', $m)) {
-            return ['types', '足すもの（types）がありません'];
+        if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m)) {
+            return ['types', '足すもの（types か scripts）がありません'];
         }
-        try {
-            Data::fromDeclaration(['version' => 1, 'types' => $m['types']]);
-        } catch (DataError $e) {
-            return [$e->key, $e->getMessage()];
+        if (array_key_exists('types', $m)) {
+            try {
+                Data::fromDeclaration(['version' => 1, 'types' => $m['types']]);
+            } catch (DataError $e) {
+                return [$e->key, $e->getMessage()];
+            }
+        }
+        if (array_key_exists('scripts', $m)) {
+            $scripts = $m['scripts'];
+            if (!is_array($scripts) || !array_is_list($scripts) || $scripts === [] || count($scripts) > self::MAX_SCRIPTS) {
+                return ['scripts', '1〜' . self::MAX_SCRIPTS . ' 個のスクリプトの並びにしてください'];
+            }
+            $files = [];
+            foreach ($scripts as $i => $script) {
+                if (!is_array($script) || array_is_list($script)) {
+                    return ["scripts[{$i}]", 'オブジェクトにしてください'];
+                }
+                foreach (array_keys($script) as $k) {
+                    if ($k !== 'file' && $k !== 'on') {
+                        return ["scripts[{$i}].{$k}", '知らない項目です'];
+                    }
+                }
+                $file = $script['file'] ?? null;
+                if (!is_string($file) || preg_match(self::SCRIPT_FILE, $file) !== 1) {
+                    return ["scripts[{$i}].file", 'プラグインのフォルダの中の .js の名前（英小文字・数字・_・- で 64 文字まで）にしてください'];
+                }
+                if (in_array($file, $files, true)) {
+                    return ["scripts[{$i}].file", "{$file} が 2 つあります"];
+                }
+                $files[] = $file;
+                if (!in_array($script['on'] ?? null, self::SCRIPT_ON, true)) {
+                    return ["scripts[{$i}].on", implode('・', self::SCRIPT_ON) . ' にしてください'];
+                }
+            }
         }
         // The rights must be exactly what the plugin uses: approving them is approving all it does.
-        $needs = ['data-types'];
+        $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : []);
         foreach ($needs as $right) {
             if (!in_array($right, $asked, true)) {
                 return ['permissions', "使うものに要る権限 {$right} がありません"];
@@ -168,12 +219,13 @@ final class Plugins
      * of one already there is left off ("clash"), and the others still count.
      *
      * @param array<string, list<string>>|null $approved by id, in place of what is saved (to try a change first)
-     * @return array{data: ?Data, list: list<array<string, mixed>>}
+     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string}>}
      */
     public function resolve(?array $approved = null): array
     {
         $approved ??= $this->approved();
         $types = $this->base;
+        $scripts = [];
         $from = [];
         foreach ($this->base as $t) {
             $from[$t['id']] = 'types.json';
@@ -191,7 +243,8 @@ final class Plugins
                 'description' => $m['description'] ?? '',
                 'version' => $m['pluginVersion'] ?? '',
                 'permissions' => array_map(static fn (string $r): array => ['id' => $r, 'label' => self::RIGHTS[$r]], $m['permissions']),
-                'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $m['types']),
+                'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $m['types'] ?? []),
+                'scripts' => array_map(static fn (array $s): array => ['file' => $s['file'], 'on' => $s['on']], $m['scripts'] ?? []),
             ];
             $was = $approved[$p['id']] ?? null;
             if ($was === null) {
@@ -203,13 +256,13 @@ final class Plugins
                 continue;
             }
             $clash = null;
-            foreach ($m['types'] as $t) {
+            foreach ($m['types'] ?? [] as $t) {
                 if (isset($from[$t['id']])) {
                     $clash = ['key' => 'types', 'message' => "型「{$t['id']}」は、{$from[$t['id']]} の型と同じ名前です"];
                     break;
                 }
             }
-            if ($clash === null) {
+            if ($clash === null && isset($m['types'])) {
                 try {
                     Data::fromDeclaration(['version' => 1, 'types' => array_merge($types, $m['types'])]);
                 } catch (DataError $e) {
@@ -220,13 +273,16 @@ final class Plugins
                 $list[] = $row + ['state' => 'clash', 'problem' => $clash];
                 continue;
             }
-            foreach ($m['types'] as $t) {
+            foreach ($m['types'] ?? [] as $t) {
                 $from[$t['id']] = "プラグイン「{$m['name']}」";
             }
-            $types = array_merge($types, $m['types']);
+            $types = array_merge($types, $m['types'] ?? []);
+            foreach ($m['scripts'] ?? [] as $s) {
+                $scripts[] = ['plugin' => $p['id'], 'file' => $s['file'], 'on' => $s['on'], 'path' => $this->dir . '/' . $p['id'] . '/' . $s['file']];
+            }
             $list[] = $row + ['state' => 'on'];
         }
-        return ['data' => $types === [] ? null : Data::fromDeclaration(['version' => 1, 'types' => $types]), 'list' => $list];
+        return ['data' => $types === [] ? null : Data::fromDeclaration(['version' => 1, 'types' => $types]), 'list' => $list, 'scripts' => $scripts];
     }
 
     /**

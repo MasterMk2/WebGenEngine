@@ -137,6 +137,36 @@
   {"name": "page head: an address with a quote", "source": "", "page": {"title": "t", "head": {"url": "https://a.example/\"x"}}, "renderError": {"code": "E_HEAD", "key": "head.url"}},
   {"name": "page head: an address ending in a line break", "source": "", "page": {"title": "t", "head": {"url": "https://a.example/\n"}}, "renderError": {"code": "E_HEAD", "key": "head.url"}},
   {
+    "name": "page scripts: a plugin's script, with the policy that lets only this origin's in",
+    "source": "",
+    "page": {"title":"t","stylesheetHref":"../style.css","scripts":{"source":"'self'","files":[{"src":"../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}},
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self'; object-src 'none'; base-uri 'none'\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../style.css\">\n<script src=\"../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page scripts: two files, from the site's folder of them",
+    "source": "",
+    "page": {"title":"t","scripts":{"source":"https://site.example/_wge/plugins/","files":[{"src":"_wge/plugins/collection-filter/filter.js?v=0123456789abcdef","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"},{"src":"_wge/plugins/a-b/x_y.js?v=fedcba9876543210","integrity":"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}},
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://site.example/_wge/plugins/; object-src 'none'; base-uri 'none'\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n<script src=\"_wge/plugins/collection-filter/filter.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n<script src=\"_wge/plugins/a-b/x_y.js?v=fedcba9876543210\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page scripts: none is as before",
+    "source": "",
+    "page": {"title":"t","scripts":{}},
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {"name": "page scripts: a list", "source": "", "page": {"title": "t", "scripts": [1]}, "renderError": {"code": "E_SCRIPTS", "key": "scripts"}},
+  {"name": "page scripts: an unknown name", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}], "nonce": "x"}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.nonce"}},
+  {"name": "page scripts: a source with another directive", "source": "", "page": {"title": "t", "scripts": {"source": "https://a.example/; script-src *", "files": [{"src": "../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.source"}},
+  {"name": "page scripts: any source", "source": "", "page": {"title": "t", "scripts": {"source": "*", "files": [{"src": "../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.source"}},
+  {"name": "page scripts: a source without its folder", "source": "", "page": {"title": "t", "scripts": {"source": "https://a.example", "files": [{"src": "../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.source"}},
+  {"name": "page scripts: no files", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": []}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files"}},
+  {"name": "page scripts: a file elsewhere", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "https://a.example/x.js", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0].src"}},
+  {"name": "page scripts: a file without its version", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "_wge/plugins/a/x.js", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0].src"}},
+  {"name": "page scripts: a file out of the plugins folder", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "_wge/plugins/a/../../x.js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0].src"}},
+  {"name": "page scripts: a file with a quote", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "_wge/plugins/a/x\".js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0].src"}},
+  {"name": "page scripts: a sha256 hash", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef", "integrity": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0].integrity"}},
+  {"name": "page scripts: a file with more", "source": "", "page": {"title": "t", "scripts": {"source": "'self'", "files": [{"src": "../_wge/plugins/collection-filter/filter.js?v=0123456789abcdef", "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9", "async": true}]}}, "renderError": {"code": "E_SCRIPTS", "key": "scripts.files[0]"}},
+  {
     "name": "page with the site's header and footer",
     "source": "<Text>本文</Text>\n",
     "page": {"title": "t", "head": {"description": "説明"}, "header": "<Section padding=\"sm\">\n  <Text>合成の祭</Text>\n</Section>\n", "footer": "<Text size=\"sm\">© 合成</Text>\n"},

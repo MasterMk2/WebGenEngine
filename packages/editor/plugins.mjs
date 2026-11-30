@@ -6,6 +6,8 @@ import { changedText, describePlugin } from './plugins-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
+// Which pages a script is put in (plugins.md §8).
+const SCRIPT_ON = { collection: '「データの一覧」のあるページ' };
 
 // The API's answer, or a refusal in the same form (network, or a page that is not the API's).
 async function call(path, body) {
@@ -63,6 +65,9 @@ function render(plugins) {
     if (p.description) li.append(text('p', 'plugin-description', p.description));
     if (Array.isArray(p.types) && p.types.length > 0) {
       li.append(text('p', 'plugin-adds', `足すもの: 型 ${p.types.map((t) => `「${t.label}」`).join('')}`));
+    }
+    if (Array.isArray(p.scripts) && p.scripts.length > 0) {
+      li.append(text('p', 'plugin-adds', `足すもの: スクリプト ${p.scripts.map((s) => `${s.file}（${SCRIPT_ON[s.on] ?? s.on}）`).join('、')}`));
     }
     if (Array.isArray(p.permissions) && p.permissions.length > 0) {
       const rights = document.createElement('div');
