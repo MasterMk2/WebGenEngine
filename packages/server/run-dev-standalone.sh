@@ -1,0 +1,30 @@
+#!/bin/sh
+# Starts the editor on its own, with its sign-in and roles (standalone-entry.php,
+# docs/design/standalone.md), at http://127.0.0.1:8770/editor/ in Docker (WSL). The port is
+# published on 127.0.0.1 only.
+# Usage: sh server/run-dev-standalone.sh [image] [port] [blog title] [site name]
+#   (default: php:8.3-apache 8770; "-" as the blog title is no blog, as with run-dev.sh)
+# Data goes to server/data/standalone/ (Git ignores server/data/), or standalone-blog/,
+# standalone-pages/ or standalone-site-blog/ with a blog, a site, or both. The published pages are
+# written to its site/ but not served (standalone.md §7).
+# The first admin, with the password typed where it is not shown (never as an argument):
+#   wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standalone-entry.php --add-admin <name>
+set -eu
+cd "$(dirname "$0")/.."
+image=${1:-php:8.3-apache}
+port=${2:-8770}
+blog=${3:-}
+[ "$blog" != "-" ] || blog=
+site=${4:-}
+data=server/data/standalone
+[ -z "$site" ] || data=server/data/standalone-pages
+[ -z "$blog" ] || data=server/data/standalone-blog
+[ -z "$site" ] || [ -z "$blog" ] || data=server/data/standalone-site-blog
+mkdir -p "$data"
+# A container left over from a previous run would hold the port.
+docker rm -f "wge-standalone-$port" >/dev/null 2>&1 || true
+exec docker run --rm --pull never --name "wge-standalone-$port" -p "127.0.0.1:$port:8080" \
+  -e WGE_ORIGIN="http://127.0.0.1:$port,http://localhost:$port" \
+  -e WGE_DATA="/app/packages/$data" -e WGE_BLOG_TITLE="$blog" -e WGE_SITE_NAME="$site" \
+  -v "$PWD":/app/packages -w /app "$image" \
+  php -S 0.0.0.0:8080 packages/server/standalone-entry.php

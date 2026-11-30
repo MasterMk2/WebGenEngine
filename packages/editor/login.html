@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ログイン – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">ログイン</span>
+</header>
+<main class="posts signin">
+  <!-- method="post": should the script not run, the form goes to this page (and is refused), never into an address. -->
+  <form class="new-post signin-form" id="login-form" method="post">
+    <h1>ログイン</h1>
+    <label for="login-name">名前</label>
+    <input id="login-name" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required>
+    <label for="login-password">パスワード</label>
+    <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit" class="primary" id="login-submit">ログイン</button>
+    <p class="posts-status" id="login-status" role="status" aria-live="polite"></p>
+  </form>
+  <p class="posts-hint">パスワードを忘れたときは、サイトの管理者に再設定を頼んでください。操作しないまま 2 時間たつと、ログインし直すことになります。</p>
+</main>
+<script type="module" src="login.mjs"></script>
+</body>
+</html>

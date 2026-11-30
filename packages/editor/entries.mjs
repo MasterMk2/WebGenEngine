@@ -78,8 +78,8 @@ export function createEntries(types, deps) {
     meta.textContent = e.published ? '公開中' : '下書き';
     side.append(key, meta);
     const name = e.title || NO_TITLE;
-    if (!e.published) side.append(deps.rowButton('削除', `「${name}」を削除`, 'danger', () => remove(type, e)));
-    else side.append(deps.rowButton('非公開に戻す', `「${name}」を非公開に戻す`, '', () => unpublish(type, e)));
+    if (!e.published) side.append(deps.rowButton('削除', `「${name}」を削除`, 'danger needs-publish', () => remove(type, e)));
+    else side.append(deps.rowButton('非公開に戻す', `「${name}」を非公開に戻す`, 'needs-publish', () => unpublish(type, e)));
     li.append(a, side);
     if (e.published) li.classList.add('live');
     return li;
