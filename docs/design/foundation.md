@@ -55,7 +55,7 @@
 
 ## 4. 変えないもの
 
-- `trusted-front.php`・`Front.php`・`SvcAuth.php`（前段の形）。前からのテストは中身を変えずに通す
+- `trusted-front.php`・`Front.php`・`SvcAuth.php`（前段の形）。前からのテストは中身を変えずに通す。例外として、`trusted-front.php` にはプラグインを読む数行を足した（3 の PR。プラグインのフォルダが無ければ動きは前と同じ。plugins.md §5）
 - 開発用の `router.php` は 127.0.0.1 専用のまま
 
 ## 5. まだ決めていないこと

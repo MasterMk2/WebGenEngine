@@ -48,9 +48,50 @@ final class Api
         private readonly ?Blog $blog = null,
         /** With a site, each page is written where its path says, and only files WGE wrote are touched (site.md) */
         private readonly ?Site $site = null,
-        /** The site's data types (data.md): things kept one by one and listed in the pages; a site's only */
-        private readonly ?Data $data = null,
+        /** The site's data types (data.md): things kept one by one and listed in the pages; a site's only.
+         *  With plugins, these are what Plugins::resolve gives, made again when one is turned on or off. */
+        private ?Data $data = null,
+        /** The plugins the operator put in WGE_DATA/plugins/ (plugins.md); a site's only */
+        private readonly ?Plugins $plugins = null,
     ) {
+    }
+
+    // ------------------------------------------------------------ plugins (plugins.md)
+
+    private function hasPlugins(): bool
+    {
+        return $this->plugins !== null && $this->site !== null;
+    }
+
+    /**
+     * GET /api/plugins lists them; POST …/enable with the rights shown to the admin turns one on,
+     * POST …/disable turns it off. A change makes the site's types again and writes every page
+     * again, so the lists of data show (or no longer show) the plugin's things at once.
+     */
+    private function plugin(string $method, ?string $id, ?string $action, string $body, array $headers): array
+    {
+        if ($id === null) {
+            return $method === 'GET'
+                ? self::reply(200, ['ok' => true, 'plugins' => $this->plugins->resolve()['list']])
+                : self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        if ($method !== 'POST') {
+            return self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        [$problem, $input] = self::postInput($body, $headers);
+        if ($problem !== null) {
+            return $problem;
+        }
+        $refused = $action === 'enable'
+            ? $this->plugins->enable($id, $input['permissions'] ?? null, $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000))
+            : $this->plugins->disable($id);
+        if ($refused !== null) {
+            return self::reply($refused[0], $refused[1]);
+        }
+        $resolved = $this->plugins->resolve();
+        $this->data = $resolved['data'];
+        $this->rebuildSite();
+        return self::reply(200, ['ok' => true, 'plugins' => $resolved['list']]);
     }
 
     // ------------------------------------------------------------ data (data.md)
@@ -247,7 +288,11 @@ final class Api
         if ($method === 'GET' && $path === '/api/ping') {
             return self::reply(200, ['ok' => true] + ($this->siteUrl !== null ? ['siteUrl' => $this->siteUrl] : []) + ($this->blog !== null ? ['blog' => true, 'blogTitle' => $this->blog->title()] : [])
                 + ($this->site !== null ? ['site' => true, 'siteName' => $this->site->name()] : []) + ($this->hasParts() ? ['parts' => true] : [])
-                + ($this->hasData() ? ['types' => $this->data->forEditor()] : []));
+                + ($this->hasData() ? ['types' => $this->data->forEditor()] : []) + ($this->hasPlugins() ? ['plugins' => true] : []));
+        }
+        // The plugins and turning them on and off (plugins.md §3). Without a plugins folder, these are not here.
+        if ($this->hasPlugins() && preg_match('#^/api/plugins(?:/(' . Plugins::ID . ')/(enable|disable))?$#D', $path, $m) === 1) {
+            return $this->plugin($method, $m[1] ?? null, $m[2] ?? null, $body, $headers);
         }
         if ($method === 'GET' && $path === '/api/pages') {
             // The header and footer are listed apart from the pages (site.md §5, blog.md §8).

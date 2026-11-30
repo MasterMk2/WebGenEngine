@@ -12,6 +12,7 @@ require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
+require __DIR__ . '/Plugins.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/SvcAuth.php';
 require __DIR__ . '/Front.php';
@@ -22,6 +23,7 @@ use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Front;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\SvcAuth;
 use WebGenEngine\Source\Renderer;
@@ -1231,6 +1233,152 @@ $dt->rebuildSite();
 check(!str_contains($dtr('blog/index.html'), 'data-') && !str_contains($dtr('sitemap.xml'), 'data-') && !str_contains($dtr('blog/feed.xml'), 'data-') && str_contains($dtr('exhibitors.html'), '<div class="wge-collection"></div>'), 'a rebuild lists none of them anywhere; a list of them is left empty');
 $dt = null;
 removeTree($dtDir);
+
+// ------------------------------------------------------- part 12: plugins (plugins.md)
+
+// The manifest (plugins.md §2): each mistake is refused, naming where it is.
+$stallType = ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true]]];
+$okManifest = ['version' => 1, 'id' => 'stalls', 'name' => '合成の出展', 'description' => '出展の一覧の型', 'pluginVersion' => '1.0.0', 'permissions' => ['data-types'], 'types' => [$stallType]];
+$withManifest = static fn (array $change): array => array_merge($okManifest, $change);
+check(Plugins::check('stalls', $okManifest) === null, 'plugin.json: a whole manifest');
+$without = $okManifest;
+unset($without['description'], $without['pluginVersion']);
+check(Plugins::check('stalls', $without) === null, 'plugin.json: description and pluginVersion may be left out');
+$badManifests = [
+    'a list' => [[1], 'plugin.json'],
+    'a string' => ['stalls', 'plugin.json'],
+    'an unknown name' => [$withManifest(['scripts' => []]), 'scripts'],
+    'another version' => [$withManifest(['version' => 2]), 'version'],
+    'version as a string' => [$withManifest(['version' => '1']), 'version'],
+    'an id that is not the folder' => [$withManifest(['id' => 'other']), 'id'],
+    'no name' => [$withManifest(['name' => ' ']), 'name'],
+    'a name of two lines' => [$withManifest(['name' => "a\nb"]), 'name'],
+    'a name too long' => [$withManifest(['name' => str_repeat('あ', 61)]), 'name'],
+    'a description of two lines' => [$withManifest(['description' => "a\nb"]), 'description'],
+    'a pluginVersion with a space' => [$withManifest(['pluginVersion' => '1 0']), 'pluginVersion'],
+    'permissions as a string' => [$withManifest(['permissions' => 'data-types']), 'permissions'],
+    'a right twice' => [$withManifest(['permissions' => ['data-types', 'data-types']]), 'permissions'],
+    'an unknown right' => [$withManifest(['permissions' => ['data-types', 'network']]), 'permissions[1]'],
+    'no types' => [array_diff_key($okManifest, ['types' => 1]), 'types'],
+    'empty types' => [$withManifest(['types' => []]), 'types'],
+    'a wrong type' => [$withManifest(['types' => [array_merge($stallType, ['id' => 'Stall'])]]), 'types[0].id'],
+    'types without the right' => [$withManifest(['permissions' => []]), 'permissions'],
+];
+foreach ($badManifests as $what => [$manifest, $key]) {
+    $problem = Plugins::check('stalls', $manifest);
+    check($problem !== null && $problem[0] === $key, "plugin.json: {$what} is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
+}
+
+// A site with types.json (the event type of part 11) and a folder of plugins.
+$plDir = sys_get_temp_dir() . '/wge-test-plugins-' . bin2hex(random_bytes(4));
+$plSite = $plDir . '/site';
+$plFolder = $plDir . '/plugins';
+mkdir($plSite, 0775, true);
+$putPlugin = static function (string $name, ?string $json) use ($plFolder): void {
+    @mkdir($plFolder . '/' . $name, 0775, true);
+    if ($json !== null) {
+        file_put_contents($plFolder . '/' . $name . '/plugin.json', $json);
+    }
+};
+$putPlugin('stalls', json_encode($okManifest, JSON_UNESCAPED_UNICODE));
+$putPlugin('dup', json_encode($withManifest(['id' => 'dup', 'name' => '型の名前がぶつかる', 'types' => [array_merge($stallType, ['id' => 'event'])]]), JSON_UNESCAPED_UNICODE));
+$putPlugin('broken', '{"version": 1,');
+$putPlugin('empty', null);
+$putPlugin('Bad_Name', json_encode($okManifest));
+$putPlugin('.hidden', json_encode($okManifest));
+file_put_contents($plFolder . '/README.md', "plugins go here\n");
+$eventDecl = ['version' => 1, 'types' => [$okType]];
+$plDb = PageStore::openDatabase('sqlite::memory:');
+$plClock = 2_000_000;
+$plNow = static function () use (&$plClock): int {
+    return $plClock += 1000;
+};
+$plugins = Plugins::open($plDb, $plFolder, $eventDecl);
+$pl = new Api($plDb, $plSite, $format, $renderer, $plNow, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: $plugins->resolve()['data'], plugins: $plugins);
+$plp = static fn (string $path, array $body) => $pl->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$plr = static fn (string $path): string => (string) @file_get_contents($plSite . '/' . $path);
+$typeIds = static function () use (&$pl): array {
+    [, $body] = $pl->handle('GET', '/api/ping', '', []);
+    return array_column($body['types'] ?? [], 'id');
+};
+
+[, $body] = $pl->handle('GET', '/api/ping', '', []);
+check(($body['plugins'] ?? null) === true && $typeIds() === ['event'], 'ping says there are plugins; only the types of types.json are used before one is on');
+[$status, $body] = $pl->handle('GET', '/api/plugins', '', []);
+$byId = array_column($body['plugins'] ?? [], null, 'id');
+check($status === 200 && array_column($body['plugins'], 'id') === ['Bad_Name', 'broken', 'dup', 'empty', 'stalls'], 'the list has every folder in the order of their names, without hidden ones and files: ' . json_encode(array_column($body['plugins'] ?? [], 'id')));
+check(($byId['stalls']['state'] ?? null) === 'off' && $byId['stalls']['name'] === '合成の出展' && $byId['stalls']['version'] === '1.0.0' && $byId['stalls']['types'] === [['id' => 'stall', 'label' => '出展']], 'a plugin is off until an admin turns it on');
+check(($byId['stalls']['permissions'] ?? null) === [['id' => 'data-types', 'label' => Plugins::RIGHTS['data-types']]], 'its rights are shown in the words of WGE');
+check(($byId['broken']['state'] ?? null) === 'broken' && $byId['broken']['problem']['key'] === 'plugin.json' && ($byId['empty']['problem']['message'] ?? '') === 'plugin.json がありません' && ($byId['Bad_Name']['problem']['key'] ?? null) === 'id', 'one that cannot be read is listed with why: ' . json_encode([$byId['broken'] ?? null, $byId['Bad_Name'] ?? null], JSON_UNESCAPED_UNICODE));
+
+[$status] = $pl->handle('POST', '/api/plugins/stalls/enable', json_encode(['permissions' => ['data-types']]), ['content-type' => 'application/json']);
+check($status === 403, 'turning one on needs the request header, as every change does');
+[$status, $body] = $plp('/api/plugins/stalls/enable', ['permissions' => []]);
+check($status === 409 && $body['reason'] === 'permissions' && array_column($body['permissions'], 'id') === ['data-types'], 'rights other than those it declares are refused, with those it declares');
+[$status] = $plp('/api/plugins/stalls/enable', []);
+check($status === 400, 'the rights must be sent');
+[$status, $body] = $plp('/api/plugins/broken/enable', ['permissions' => []]);
+check($status === 422 && $body['reason'] === 'invalid' && $body['problem']['key'] === 'plugin.json', 'one that cannot be read cannot be turned on');
+[$status, $body] = $plp('/api/plugins/nope/enable', ['permissions' => []]);
+check($status === 404 && $body['reason'] === 'not-found', 'nor one that is not there');
+[$status, $body] = $plp('/api/plugins/dup/enable', ['permissions' => ['data-types']]);
+check($status === 409 && $body['reason'] === 'clash' && str_contains($body['problem']['message'], 'types.json'), 'a type of a name already used is refused, saying by what: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status] = $pl->handle('GET', '/api/plugins/stalls/enable', '', []);
+check($status === 405, 'turning on is a POST');
+[$status] = $plp('/api/plugins', []);
+check($status === 405, 'the list is a GET');
+
+// Before it is on, its type is not there: data-stall-… is refused as an unknown type's.
+[$status] = $plp('/api/pages/data-stall-curry/load', ['initialSource' => $entry(['name' => '合成のカレー']), 'create' => true]);
+check($status === 404, 'a thing of a plugin that is off is not made');
+$plp('/api/pages/stalls/load', ['initialSource' => "<Section>\n  <Collection type=\"stall\" />\n</Section>\n", 'meta' => ['title' => '出展', 'path' => 'stalls.html']]);
+$plp('/api/pages/stalls/publish', ['revision' => 0]);
+check(str_contains($plr('stalls.html'), '<div class="wge-collection"></div>'), 'a list of its type is left empty while it is off');
+
+[$status, $body] = $plp('/api/plugins/stalls/enable', ['permissions' => ['data-types']]);
+$byId = array_column($body['plugins'] ?? [], null, 'id');
+check($status === 200 && ($byId['stalls']['state'] ?? null) === 'on' && ($byId['dup']['state'] ?? null) === 'off', 'with its rights, it is turned on');
+check($typeIds() === ['event', 'stall'], 'its types come after those of types.json: ' . json_encode($typeIds()));
+check(str_contains($plr('stalls.html'), '準備中です。'), 'turning it on writes the pages again: its list is there, still empty');
+[$status] = $plp('/api/pages/data-stall-curry/load', ['initialSource' => $entry(['name' => '合成のカレー']), 'create' => true]);
+[$status2] = $plp('/api/pages/data-stall-curry/publish', ['revision' => 0]);
+check($status === 200 && $status2 === 200 && str_contains($plr('stalls.html'), 'id="curry"'), 'then a thing of its type is made and published, and listed');
+
+// Turned off, what it added is not used, and nothing is lost.
+[$status, $body] = $plp('/api/plugins/stalls/disable', []);
+check($status === 200 && $typeIds() === ['event'], 'turned off, its types are gone');
+check(!str_contains($plr('stalls.html'), 'curry') && str_contains($plr('stalls.html'), '<div class="wge-collection"></div>'), 'and the pages are written again without its things');
+[$status] = $plp('/api/pages/data-stall-curry/load', ['initialSource' => $entry([])]);
+[, $list] = $pl->handle('GET', '/api/pages', '', []);
+check($status === 404 && !in_array('data-stall-curry', array_column([...$list['pages'], ...($list['entries'] ?? [])], 'id'), true), 'its things are neither opened nor listed while it is off');
+[$status] = $plp('/api/plugins/stalls/disable', []);
+check($status === 200, 'turning off one that is off is no error');
+$plp('/api/plugins/stalls/enable', ['permissions' => ['data-types']]);
+check(str_contains($plr('stalls.html'), 'id="curry"'), 'turned on again, its things are back as they were');
+
+// When the rights saved are not those it declares now (a new version asks for others), it waits.
+$plDb->exec("UPDATE plugin_state SET permissions = '[]' WHERE id = 'stalls'");
+$again = Plugins::open($plDb, $plFolder, $eventDecl)->resolve();
+$byId = array_column($again['list'], null, 'id');
+check(($byId['stalls']['state'] ?? null) === 'changed' && $byId['stalls']['approved'] === [] && $again['data']->typeIds() === ['event'], 'with other rights declared than approved, it waits for a new approval and adds nothing');
+$plDb->exec("UPDATE plugin_state SET permissions = '[\"data-types\"]' WHERE id = 'stalls'");
+// A plugin whose type comes to clash later (types.json gained one) is left off; the site still runs.
+$clashing = Plugins::open($plDb, $plFolder, ['version' => 1, 'types' => [$okType, $stallType]])->resolve();
+$byId = array_column($clashing['list'], null, 'id');
+check(($byId['stalls']['state'] ?? null) === 'clash' && $clashing['data']->typeIds() === ['event', 'stall'], 'a type that comes to clash leaves the plugin off, and types.json wins');
+
+// Without the folder: nothing of this, and no table is made.
+$noPl = new Api(PageStore::openDatabase('sqlite::memory:'), $plSite, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema));
+[, $body] = $noPl->handle('GET', '/api/ping', '', []);
+[$status] = $noPl->handle('GET', '/api/plugins', '', []);
+check(!array_key_exists('plugins', $body) && $status === 404, 'without plugins, ping is as before and there is no list of them');
+$blogOnly = new Api(PageStore::openDatabase('sqlite::memory:'), $plSite, $format, $renderer, blog: new Blog('合成のブログ', $format, $renderer), plugins: $plugins);
+[$status] = $blogOnly->handle('GET', '/api/plugins', '', []);
+check($status === 404, 'plugins are a site\'s only, not a blog\'s');
+$fresh = PageStore::openDatabase('sqlite::memory:');
+check($fresh->query("SELECT 1 FROM sqlite_master WHERE name = 'plugin_state'")->fetchColumn() === false, 'the database has no table for them until there is a folder of plugins');
+$pl = $noPl = $blogOnly = $plugins = null;
+removeTree($plDir);
 
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
