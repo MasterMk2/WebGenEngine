@@ -3,7 +3,7 @@
   "id": "collection-filter",
   "name": "一覧の絞り込み",
   "description": "「データの一覧」で区分の出し方を「絞り込み」にした一覧は、押すとその区分だけを出すボタンに、「タブ」にした一覧は、区分を 1 つずつ見せるタブにします。ほかの一覧には何もしません。スクリプトが動かないときは、今までどおり区分の見出しへ飛びます",
-  "pluginVersion": "2.0.0",
+  "pluginVersion": "2.1.0",
   "permissions": ["viewer-script"],
   "scripts": [{"file": "filter.js", "on": "collection"}]
 }

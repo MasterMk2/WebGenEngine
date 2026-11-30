@@ -2363,6 +2363,229 @@ removeTree($mnDir);
 $stickyCss = Renderer::fromFiles(__DIR__ . '/../source', array_replace(json_decode((string) file_get_contents(__DIR__ . '/../source/theme.default.json'), true), ['decor' => ['header' => 'sticky']]))->stylesheet();
 check(str_contains($stickyCss, '.wge-site-header { position: sticky;') && !str_contains(Renderer::fromFiles(__DIR__ . '/../source')->stylesheet(), 'position: sticky'), 'decor.header sticky keeps the header in sight; the default theme does not');
 
+// ------------------------------------------------------- part 20: the data in two languages (i18n.md §6, §7)
+
+// The shared cases (fixtures/data.json translations), run by data-core.mjs too.
+$trFixture = $dataFixture['translations'];
+$trData = Data::fromDeclaration(['version' => 1, 'types' => [$trFixture['declared']]]);
+check($trData->forEditor() === [$trFixture['editor']], 'data.json translations: the editor gets "translate" where it is true, and no i18n: ' . json_encode($trData->forEditor(), JSON_UNESCAPED_UNICODE));
+$trType = $trData->type('exhibitor');
+foreach ($trFixture['cases'] as $c) {
+    $error = Data::checkEntry($trType, $c['source'], $c['langs']);
+    check($error === $c['error'], "data.json translations: {$c['name']}: " . json_encode($error, JSON_UNESCAPED_UNICODE));
+    if ($c['error'] === null) {
+        check(Data::firstMissing($trType, $c['source']) === $c['missing'], "data.json translations: {$c['name']}: missing");
+        check(Data::titleOf($trType, $c['source']) === $c['title'], "data.json translations: {$c['name']}: title");
+    }
+}
+
+// The declaration (§6): i18n and translate, each mistake refused, naming where it is.
+$trOk = ['id' => 'exhibitor', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'translate' => true], ['name' => 'kind', 'label' => '区分', 'type' => 'choice', 'values' => ['ステージ', '屋内']]]];
+$trWith = static fn (array $i18n): array => ['version' => 1, 'types' => [$trOk + ['i18n' => $i18n]]];
+$trField = static fn (array $field): array => ['version' => 1, 'types' => [array_merge($trOk, ['fields' => [...$trOk['fields'], $field]])]];
+$trFields = static fn (array $words): array => $trWith(['en' => ['fields' => $words]]);
+$badTr = [
+    'translate on a choice' => [$trField(['name' => 'k2', 'label' => '区分2', 'type' => 'choice', 'values' => ['a'], 'translate' => true]), 'types[0].fields[2].translate'],
+    'translate on an int' => [$trField(['name' => 'n', 'label' => '数', 'type' => 'int', 'translate' => true]), 'types[0].fields[2].translate'],
+    'translate, even false, on a url' => [$trField(['name' => 'u', 'label' => 'URL', 'type' => 'url', 'translate' => false]), 'types[0].fields[2].translate'],
+    'translate that is not true or false' => [$trField(['name' => 't', 'label' => '文', 'type' => 'text', 'translate' => 'yes']), 'types[0].fields[2].translate'],
+    'translate that is 1' => [$trField(['name' => 't', 'label' => '文', 'type' => 'longtext', 'translate' => 1]), 'types[0].fields[2].translate'],
+    'i18n that is a list' => [$trWith(['en']), 'types[0].i18n'],
+    'i18n that is text' => [['version' => 1, 'types' => [$trOk + ['i18n' => 'en']]], 'types[0].i18n'],
+    'a language WGE does not know' => [$trWith(['fr' => ['label' => 'Exposants']]), 'types[0].i18n.fr'],
+    'a language in capitals' => [$trWith(['EN' => ['label' => 'Exhibitors']]), 'types[0].i18n.EN'],
+    'a language’s words that are a list' => [$trWith(['en' => ['Exhibitors']]), 'types[0].i18n.en'],
+    'a language’s words that are text' => [$trWith(['en' => 'Exhibitors']), 'types[0].i18n.en'],
+    'an unknown name in a language’s words' => [$trWith(['en' => ['title' => 'Exhibitors']]), 'types[0].i18n.en.title'],
+    'an empty label' => [$trWith(['en' => ['label' => ' ']]), 'types[0].i18n.en.label'],
+    'a label of two lines' => [$trWith(['en' => ['label' => "Ex\nhibitors"]]), 'types[0].i18n.en.label'],
+    'a label that is a number' => [$trWith(['en' => ['label' => 1]]), 'types[0].i18n.en.label'],
+    'fields that are a list' => [$trFields(['name']), 'types[0].i18n.en.fields'],
+    'a field the type does not have' => [$trFields(['nope' => ['label' => 'Nope']]), 'types[0].i18n.en.fields.nope'],
+    'a field’s words that are text' => [$trFields(['name' => 'Name']), 'types[0].i18n.en.fields.name'],
+    'an unknown name in a field’s words' => [$trFields(['name' => ['hint' => 'A hint']]), 'types[0].i18n.en.fields.name.hint'],
+    'a field’s label of two lines' => [$trFields(['name' => ['label' => "Na\nme"]]), 'types[0].i18n.en.fields.name.label'],
+    'values for text' => [$trFields(['name' => ['values' => ['a' => 'b']]]), 'types[0].i18n.en.fields.name.values'],
+    'values that are a list' => [$trFields(['kind' => ['values' => ['Stage']]]), 'types[0].i18n.en.fields.kind.values'],
+    'a value the field does not have' => [$trFields(['kind' => ['values' => ['屋外' => 'Outdoor']]]), 'types[0].i18n.en.fields.kind.values.屋外'],
+    'a value’s word that is empty' => [$trFields(['kind' => ['values' => ['屋内' => '']]]), 'types[0].i18n.en.fields.kind.values.屋内'],
+    'a value’s word that is a number' => [$trFields(['kind' => ['values' => ['屋内' => 1]]]), 'types[0].i18n.en.fields.kind.values.屋内'],
+];
+foreach ($badTr as $what => [$decl, $key]) {
+    try {
+        Data::fromDeclaration($decl);
+        check(false, "types.json i18n: {$what} is refused");
+    } catch (DataError $e) {
+        check($e->key === $key, "types.json i18n: {$what} is refused at {$key}, not {$e->key}");
+    }
+}
+$trWhole = $trWith(['en' => ['label' => 'Exhibitors', 'fields' => ['name' => ['label' => 'Name'], 'kind' => ['label' => 'Category', 'values' => ['ステージ' => 'Stage']]]], 'ja' => []]);
+check(Data::fromDeclaration($trWhole)->forEditor() === Data::fromDeclaration(['version' => 1, 'types' => [$trOk]])->forEditor(), 'types.json i18n: words for some fields and values, and none for a language; the editor gets no i18n');
+check(Data::fromDeclaration($trWith([]))->has('exhibitor'), 'types.json i18n: an empty i18n');
+$trManifest = ['version' => 1, 'id' => 'exhibitors', 'name' => '合成の出展', 'permissions' => ['data-types'], 'types' => $trWhole['types']];
+check(Plugins::check('exhibitors', $trManifest) === null, 'plugin.json: a type with translated fields and i18n');
+$problem = Plugins::check('exhibitors', array_merge($trManifest, ['types' => $trWith(['fr' => []])['types']]));
+check($problem !== null && $problem[0] === 'types[0].i18n.fr', 'plugin.json: its i18n is checked as types.json\'s: ' . json_encode($problem, JSON_UNESCAPED_UNICODE));
+
+// A site in Japanese and English with exhibitors (words in English for some), a timetable whose
+// slots point to them, and news with nothing published.
+$trDecl = ['version' => 1, 'types' => [
+    ['id' => 'exhibitor', 'label' => '出展', 'title' => 'name', 'fields' => [
+        ['name' => 'name', 'label' => '名前', 'type' => 'text', 'translate' => true],
+        ['name' => 'kind', 'label' => '区分', 'type' => 'choice', 'values' => ['ステージ', '屋内']],
+        ['name' => 'about', 'label' => '紹介', 'type' => 'longtext', 'translate' => true],
+        ['name' => 'site', 'label' => 'サイト', 'type' => 'url'],
+    ], 'page' => 'exhibitors.html', 'card' => ['badge' => 'kind', 'meta' => ['about', 'site']],
+        'i18n' => ['en' => ['label' => 'Exhibitors', 'fields' => ['kind' => ['label' => 'Category', 'values' => ['ステージ' => 'Stage']], 'about' => ['label' => 'About']]]]],
+    ['id' => 'slot', 'label' => '時間割', 'title' => 'name', 'fields' => [
+        ['name' => 'name', 'label' => '企画名', 'type' => 'text', 'translate' => true],
+        ['name' => 'event', 'label' => '出展', 'type' => 'ref', 'to' => 'exhibitor'],
+    ], 'page' => 'timetable.html', 'links' => ['name' => 'event'], 'table' => ['name', 'event'],
+        'i18n' => ['en' => ['label' => 'Timetable', 'fields' => ['name' => ['label' => 'Program'], 'event' => ['label' => 'Exhibitor']]]]],
+    ['id' => 'news', 'label' => 'お知らせ', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '題名', 'type' => 'text']]],
+]];
+$trSource = static fn (array $fields, array $tr = []): string => json_encode(['v' => 1, 'fields' => (object) $fields] + ($tr === [] ? [] : ['tr' => (object) array_map(static fn (array $f): object => (object) $f, $tr)]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+$trDir = sys_get_temp_dir() . '/wge-test-trdata-' . bin2hex(random_bytes(4));
+mkdir($trDir);
+$tr = new Api(PageStore::openDatabase('sqlite::memory:'), $trDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema, ['ja', 'en']), data: Data::fromDeclaration($trDecl));
+$trp = static function (string $path, array $body) use (&$tr, $json): array {
+    return $tr->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+};
+$trr = static function (string $path) use (&$trDir): string {
+    return (string) @file_get_contents($trDir . '/' . $path);
+};
+$trMake = static function (string $id, string $source, bool $publish = true) use ($trp): array {
+    $made = $trp("/api/pages/{$id}/load", ['initialSource' => $source, 'create' => true]);
+    if ($publish) {
+        $trp("/api/pages/{$id}/publish", ['revision' => 0]);
+    }
+    return $made;
+};
+$trPage = "<Section>\n  <Collection type=\"exhibitor\" group=\"kind\" switch=\"filter\" />\n  <Collection type=\"slot\" view=\"table\" />\n  <Collection type=\"news\" />\n</Section>\n";
+$ttPage = "<Section>\n  <Collection type=\"slot\" view=\"table\" />\n</Section>\n";
+
+// The things: two of the stage, sorted by their Japanese names (あ before い), the English the
+// other way round; one indoor with no English; one with no kind; a slot of the first.
+$trMake('data-exhibitor-a', $trSource(['name' => '合成あの合唱', 'kind' => 'ステージ', 'about' => "歌います\n2 回", 'site' => '/about.html'], ['en' => ['name' => 'Zeta Choir', 'about' => "We sing\ntwice"]]));
+$trMake('data-exhibitor-d', $trSource(['name' => '合成いの劇', 'kind' => 'ステージ'], ['en' => ['name' => 'Alpha Play']]));
+$trMake('data-exhibitor-b', $trSource(['name' => '合成の展示', 'kind' => '屋内', 'about' => '見てください']));
+$trMake('data-exhibitor-c', $trSource(['name' => '合成の模擬店'], ['en' => ['name' => 'Synthetic Stall', 'about' => '']]));
+$trMake('data-slot-x', $trSource(['name' => '合成の時間', 'event' => 'a'], ['en' => ['name' => 'Synthetic Hour']]));
+$trp('/api/pages/exh/load', ['initialSource' => $trPage, 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
+$trp('/api/pages/exh/publish', ['revision' => 0]);
+$trp('/api/pages/tt/load', ['initialSource' => $ttPage, 'meta' => ['title' => '時間割', 'path' => 'timetable.html']]);
+$trp('/api/pages/tt/publish', ['revision' => 0]);
+$trp('/api/pages/en-tt/load', ['initialSource' => $ttPage, 'meta' => ['title' => 'Timetable', 'path' => 'en/timetable.html', 'lang' => 'en', 'of' => 'tt']]);
+$trp('/api/pages/en-tt/publish', ['revision' => 0]);
+$trp('/api/pages/en-exh/load', ['initialSource' => $trPage, 'meta' => ['title' => 'Exhibitors', 'path' => 'en/exhibitors.html', 'lang' => 'en', 'of' => 'exh']]);
+
+// Type-to-type links (§6): to the main page while its English is a draft.
+$trRow = static fn (string $to): string => "<tr class=\"wge-data-row\" id=\"x\"><td><a href=\"{$to}#a\">Synthetic Hour</a></td><td><a href=\"{$to}#a\">Zeta Choir</a></td></tr>";
+check(str_contains($trr('en/timetable.html'), '<thead><tr><th scope="col">Program</th><th scope="col">Exhibitor</th></tr></thead>') && str_contains($trr('en/timetable.html'), $trRow('../exhibitors.html')), 'an English page links to the Japanese page of the things while that has no English one published');
+$trp('/api/pages/en-exh/publish', ['revision' => 0]);
+check(str_contains($trr('en/timetable.html'), $trRow('../en/exhibitors.html')), 'publishing the English page of the things writes the pages linking to it again, to it');
+check(str_contains($trr('timetable.html'), '<tr class="wge-data-row" id="x"><td><a href="exhibitors.html#a">合成の時間</a></td><td><a href="exhibitors.html#a">合成あの合唱</a></td></tr>'), 'the Japanese page still links to the Japanese one');
+
+// The English page (§6, §7): the values and the words in English where there are, the rest as written.
+$trEn = $trr('en/exhibitors.html');
+check(str_contains($trEn, "<nav class=\"wge-collection-jump wge-collection-filter\" aria-label=\"Exhibitors: Category\">\n        <a href=\"#exhibitor--1\">Stage (2)</a>\n        <a href=\"#exhibitor--2\">屋内 (1)</a>\n        <a href=\"#exhibitor--3\">Others (1)</a>\n      </nav>"), 'the English groups: the type\'s and field\'s words, a value\'s word or the value, Others, the counts in English');
+check(str_contains($trEn, '<h2 class="wge-collection-group-title" id="exhibitor--1">Stage</h2>') && str_contains($trEn, '<h2 class="wge-collection-group-title" id="exhibitor--3">Others</h2>'), 'the groups\' headings in English');
+check(str_contains($trEn, '<h3 class="wge-card-title">Zeta Choir</h3>') && str_contains($trEn, '<div><dt>About</dt><dd>We sing<br>twice</dd></div>') && str_contains($trEn, '<div><dt>サイト</dt><dd><a href="../about.html">/about.html</a></dd></div>'), 'a card in English: the translated values and labels, a field without words as declared');
+check(strpos($trEn, 'Zeta Choir') < strpos($trEn, 'Alpha Play'), 'the things in the order of their Japanese names, not their English ones');
+check(str_contains($trEn, '<h3 class="wge-card-title">合成の展示</h3>') && str_contains($trEn, '<div><dt>About</dt><dd>見てください</dd></div>') && str_contains($trEn, '<h3 class="wge-card-title">Synthetic Stall</h3>'), 'a thing without English is in Japanese; an empty translation is as none');
+check(str_contains($trEn, '<tr class="wge-data-row" id="x"><td><a href="#a">Synthetic Hour</a></td><td><a href="#a">Zeta Choir</a></td></tr>'), 'on the English page of the things, a link to one of them is its anchor alone');
+check(str_contains($trEn, '<p class="wge-collection-empty">Coming soon.</p>') && !str_contains($trEn, '合成あの合唱') && !str_contains($trEn, '準備中です。'), 'an empty list in English');
+
+// The Japanese page is as in a site in one language, whose things have no translations.
+$trPlainDir = sys_get_temp_dir() . '/wge-test-trplain-' . bin2hex(random_bytes(4));
+mkdir($trPlainDir);
+$trPlain = new Api(PageStore::openDatabase('sqlite::memory:'), $trPlainDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($trDecl));
+$tpp = static fn (string $path, array $body): array => $trPlain->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+foreach (['a' => ['name' => '合成あの合唱', 'kind' => 'ステージ', 'about' => "歌います\n2 回", 'site' => '/about.html'], 'd' => ['name' => '合成いの劇', 'kind' => 'ステージ'], 'b' => ['name' => '合成の展示', 'kind' => '屋内', 'about' => '見てください'], 'c' => ['name' => '合成の模擬店']] as $key => $fields) {
+    $tpp("/api/pages/data-exhibitor-{$key}/load", ['initialSource' => $trSource($fields), 'create' => true]);
+    $tpp("/api/pages/data-exhibitor-{$key}/publish", ['revision' => 0]);
+}
+$tpp('/api/pages/data-slot-x/load', ['initialSource' => $trSource(['name' => '合成の時間', 'event' => 'a']), 'create' => true]);
+$tpp('/api/pages/data-slot-x/publish', ['revision' => 0]);
+$tpp('/api/pages/exh/load', ['initialSource' => $trPage, 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
+$tpp('/api/pages/exh/publish', ['revision' => 0]);
+$mainOf = static fn (string $html): string => substr($html, (int) strpos($html, '<main'));
+check($mainOf($trr('exhibitors.html')) === $mainOf((string) file_get_contents($trPlainDir . '/exhibitors.html')) && str_contains($trr('exhibitors.html'), '<a href="#exhibitor--3">未分類（1）</a>'), 'the Japanese page of the things is as without languages, translations or not');
+[$status, $body] = $tpp('/api/pages/data-exhibitor-e/load', ['initialSource' => $trSource(['name' => 'e'], ['en' => ['name' => 'E']]), 'create' => true]);
+check($status === 422 && $body['code'] === 'E_DATA_JSON', 'without languages, a thing with translations is refused as before');
+[, $body] = $trPlain->handle('GET', '/api/pages', '', []);
+check(array_map(static fn (array $e): array => array_keys($e), $body['entries']) === array_fill(0, 5, ['id', 'type', 'key', 'title', 'published', 'savedAt']), 'without languages, the things in the list are as before');
+$trPlain = null;
+removeTree($trPlainDir);
+
+// The list marks what is not in English (§6): a translated field written in Japanese only.
+$trUntranslated = static function () use (&$tr): array {
+    [, $body] = $tr->handle('GET', '/api/pages', '', []);
+    return array_column($body['entries'], 'untranslated', 'id');
+};
+check($trUntranslated() === ['data-exhibitor-a' => [], 'data-exhibitor-d' => [], 'data-exhibitor-b' => ['en'], 'data-exhibitor-c' => [], 'data-slot-x' => []], 'the things not in English are marked: one with a translated field in Japanese and none in English');
+$trMake('data-exhibitor-f', $trSource(['name' => '合成の半分', 'about' => '紹介'], ['en' => ['name' => 'Half']]), false);
+$trMake('data-exhibitor-g', $trSource([], ['en' => []]), false);
+$trMake('data-exhibitor-h', $trSource(['kind' => '屋内', 'site' => '/a.html']), false);
+$marks = $trUntranslated();
+check($marks['data-exhibitor-f'] === ['en'] && $marks['data-exhibitor-g'] === [] && $marks['data-exhibitor-h'] === [], 'a draft half in English is marked; one with nothing to translate is not');
+
+// Saving checks the translations as the editor does (§6), naming where the problem is.
+foreach ([
+    'a choice' => [['en' => ['kind' => 'Stage']], 'E_DATA_VALUE', 'tr.en.kind'],
+    'a language the site does not have' => [['fr' => ['name' => 'x']], 'E_DATA_VALUE', 'tr.fr'],
+    'the main language' => [['ja' => ['name' => 'x']], 'E_DATA_VALUE', 'tr.ja'],
+    'a line break in a text field' => [['en' => ['name' => "a\nb"]], 'E_DATA_VALUE', 'tr.en.name'],
+] as $what => [$given, $code, $field]) {
+    [$status, $body] = $trp('/api/pages/data-exhibitor-b/draft', ['source' => $trSource(['name' => '合成の展示'], $given), 'baseRevision' => 0]);
+    check($status === 422 && $body['reason'] === 'invalid' && $body['code'] === $code && $body['field'] === $field, "saving a translation: {$what} is refused at {$field}: " . json_encode($body, JSON_UNESCAPED_UNICODE));
+}
+[$status, $body] = $trp('/api/pages/data-exhibitor-b/draft', ['source' => $trSource(['name' => '合成の展示', 'kind' => '屋内', 'about' => '見てください'], ['en' => ['name' => 'Synthetic Exhibit', 'about' => 'Please look']]), 'baseRevision' => 0]);
+check($status === 200 && $trUntranslated()['data-exhibitor-b'] === [], 'a translation saved, the mark goes');
+$trp('/api/pages/data-exhibitor-b/publish', ['revision' => $body['revision']]);
+check(str_contains($trr('en/exhibitors.html'), '<h3 class="wge-card-title">Synthetic Exhibit</h3>') && str_contains($trr('en/exhibitors.html'), '<dd>Please look</dd>') && str_contains($trr('exhibitors.html'), '<h3 class="wge-card-title">合成の展示</h3>'), 'publishing a thing with its translation writes both pages');
+
+// Taking the English page of the things back links the English pages to the Japanese one again.
+[, $versions] = $tr->handle('GET', '/api/pages/en-exh/versions', '', []);
+$trp('/api/pages/en-exh/undo-publish', ['versionId' => array_values(array_filter($versions['versions'], static fn (array $v) => $v['live'] ?? false))[0]['id'], 'unpublish' => true]);
+check(!is_file($trDir . '/en/exhibitors.html') && str_contains($trr('en/timetable.html'), $trRow('../exhibitors.html')), 'taking the English page back links to the Japanese one again');
+$trp('/api/pages/en-exh/publish', ['revision' => 0]);
+check(str_contains($trr('en/timetable.html'), $trRow('../en/exhibitors.html')), 'publishing it again links to it again');
+
+// A rebuild writes the pages as publishing did.
+$before = [$trr('exhibitors.html'), $trr('en/exhibitors.html'), $trr('en/timetable.html'), $trr('timetable.html')];
+unlink($trDir . '/en/exhibitors.html');
+$tr->rebuildSite();
+check([$trr('exhibitors.html'), $trr('en/exhibitors.html'), $trr('en/timetable.html'), $trr('timetable.html')] === $before, 'a rebuild writes the lists in both languages as publishing did');
+$tr = null;
+removeTree($trDir);
+
+// English first (en,ja): the main pages have the English words, the Japanese pages the Japanese ones.
+$trDir = sys_get_temp_dir() . '/wge-test-trdata-' . bin2hex(random_bytes(4));
+mkdir($trDir);
+$enFirst = ['version' => 1, 'types' => [
+    ['id' => 'exhibitor', 'label' => 'Exhibitors', 'title' => 'name', 'fields' => [
+        ['name' => 'name', 'label' => 'Name', 'type' => 'text', 'translate' => true],
+        ['name' => 'kind', 'label' => 'Category', 'type' => 'choice', 'values' => ['Stage', 'Indoor']],
+    ], 'i18n' => ['ja' => ['label' => '出展', 'fields' => ['kind' => ['label' => '区分', 'values' => ['Stage' => 'ステージ']]]]]],
+    ['id' => 'news', 'label' => 'News', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => 'Title', 'type' => 'text']]],
+]];
+$tr = new Api(PageStore::openDatabase('sqlite::memory:'), $trDir, $format, $renderer, siteUrl: 'https://fest.example/', site: new Site('Synthetic fest', $schema, ['en', 'ja']), data: Data::fromDeclaration($enFirst));
+$trMake('data-exhibitor-a', $trSource(['name' => 'Choir', 'kind' => 'Stage'], ['ja' => ['name' => '合成の合唱']]));
+$trMake('data-exhibitor-b', $trSource(['name' => 'Stall']));
+$enFirstPage = "<Section>\n  <Collection type=\"exhibitor\" group=\"kind\" />\n  <Collection type=\"news\" />\n</Section>\n";
+$trp('/api/pages/exh/load', ['initialSource' => $enFirstPage, 'meta' => ['title' => 'Exhibitors', 'path' => 'exhibitors.html']]);
+$trp('/api/pages/exh/publish', ['revision' => 0]);
+$trp('/api/pages/ja-exh/load', ['initialSource' => $enFirstPage, 'meta' => ['title' => '出展', 'path' => 'ja/exhibitors.html', 'lang' => 'ja', 'of' => 'exh']]);
+$trp('/api/pages/ja-exh/publish', ['revision' => 0]);
+$main = $trr('exhibitors.html');
+$ja = $trr('ja/exhibitors.html');
+check(str_contains($main, 'aria-label="Exhibitors: Category"') && str_contains($main, '<a href="#exhibitor--1">Stage (1)</a>') && str_contains($main, '<a href="#exhibitor--2">Others (1)</a>') && str_contains($main, '<h3 class="wge-card-title">Choir</h3>') && str_contains($main, 'Coming soon.'), 'with English first, its pages have the English words and the values as written');
+check(str_contains($ja, 'aria-label="出展の区分"') && str_contains($ja, '<a href="#exhibitor--1">ステージ（1）</a>') && str_contains($ja, '<a href="#exhibitor--2">未分類（1）</a>') && str_contains($ja, '<h3 class="wge-card-title">合成の合唱</h3>') && str_contains($ja, '<h3 class="wge-card-title">Stall</h3>') && str_contains($ja, '準備中です。'), 'its Japanese pages have the Japanese words and translations');
+check($trUntranslated() === ['data-exhibitor-a' => [], 'data-exhibitor-b' => ['ja']], 'with English first, a thing without Japanese is marked');
+$tr = null;
+removeTree($trDir);
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }

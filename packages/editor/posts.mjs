@@ -420,7 +420,7 @@ if (ping.ok === false) {
   $('new-date').value = today();
   // A site's data types, each with a list of its things (data.md §5).
   if (siteMode && Array.isArray(ping.types) && ping.types.length > 0) {
-    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken });
+    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs });
     $('trash-label').textContent = '削除したもの';
     window.addEventListener('hashchange', route);
   }
