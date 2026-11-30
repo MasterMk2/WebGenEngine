@@ -682,8 +682,8 @@ final class Data
     /**
      * The things as a grid of logos (data.md §9.5): each its picture, named by its title (the
      * picture's alt, as it is the link's name), linking where the type's logo says; its name
-     * under it, never a link (one place, one link). Without an address the frame is a <span>, and
-     * the picture says nothing (the name under it does); without a picture the frame holds the
+     * under it, never a link (one place, one link). Without an address the frame is a <span>, its
+     * picture still named (§9.5 says the alt is the name); without a picture the frame holds the
      * name alone, and there is no line for it under.
      *
      * @param array{find: \Closure, relative: \Closure, here: ?string} $at
@@ -697,7 +697,7 @@ final class Data
             $name = self::h(self::text($v[$type['title']] ?? ''));
             $url = isset($logo['url']) && !self::isEmpty($v[$logo['url']] ?? '') ? ($at['relative'])((string) $v[$logo['url']]) : null;
             $image = self::isEmpty($v[$logo['image']] ?? '') ? null : ($at['relative'])((string) $v[$logo['image']]);
-            $inside = $image === null ? $name : '<img class="wge-logo-image" src="' . self::h($image) . '" alt="' . ($url === null ? '' : $name) . '" loading="lazy" decoding="async">';
+            $inside = $image === null ? $name : '<img class="wge-logo-image" src="' . self::h($image) . '" alt="' . $name . '" loading="lazy" decoding="async">';
             $frame = $url === null ? '<span class="wge-logo-link">' . $inside . '</span>' : '<a class="wge-logo-link" href="' . self::h($url) . '">' . $inside . '</a>';
             $under = $image === null ? '' : '<p class="wge-logo-name">' . $name . '</p>';
             $out .= $in . '  <li class="wge-logo" id="' . self::h(self::keyOf($thing['id'])) . '">' . $frame . $under . "</li>\n";

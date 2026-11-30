@@ -1810,7 +1810,7 @@ $logos = <<<'HTML'
       <section class="wge-collection-group">
         <h2 class="wge-collection-group-title" id="sponsor--2">小</h2>
         <ul class="wge-logos wge-logos-sm">
-          <li class="wge-logo" id="sample-b"><span class="wge-logo-link"><img class="wge-logo-image" src="media/1111111111111111.jpg" alt="" loading="lazy" decoding="async"></span><p class="wge-logo-name">合成商店 &lt;b&gt;</p></li>
+          <li class="wge-logo" id="sample-b"><span class="wge-logo-link"><img class="wge-logo-image" src="media/1111111111111111.jpg" alt="合成商店 &lt;b&gt;" loading="lazy" decoding="async"></span><p class="wge-logo-name">合成商店 &lt;b&gt;</p></li>
         </ul>
       </section>
       <section class="wge-collection-group">
@@ -1828,7 +1828,7 @@ $logos = <<<'HTML'
     </div>
 HTML;
 $sp = $lgr('sponsors.html');
-check(str_contains($sp, "\n" . $logos . "\n"), 'logos in groups: sized by where the group\'s value is declared (中 md though 大 has none published, 小 and 協力 sm, 未分類 md); a picture named by its title when it links, a <span> and no alt without an address, the name alone in the frame without a picture; every value escaped: ' . $sp);
+check(str_contains($sp, "\n" . $logos . "\n"), 'logos in groups: sized by where the group\'s value is declared (中 md though 大 has none published, 小 and 協力 sm, 未分類 md); a picture named by its title, in a <span> without an address, the name alone in the frame without a picture; every value escaped: ' . $sp);
 check(!str_contains($sp, ' view="') && !str_contains($sp, 'sample-e'), 'the attribute is not written, and a draft is not listed');
 $all = $lgr('all.html');
 check(str_contains($all, "<div class=\"wge-collection\">\n      <ul class=\"wge-logos wge-logos-md\">\n        <li class=\"wge-logo\" id=\"sample-a\">") && substr_count($all, '<li class="wge-logo"') === 4 && !str_contains($all, '<nav'), 'logos without groups are one grid of md');
