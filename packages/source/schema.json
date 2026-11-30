@@ -10,7 +10,7 @@
     "fontSize": ["sm", "md", "lg"],
     "width": ["narrow", "normal", "wide"],
     "colorOptional": ["border", "muted", "notice", "notice-border"],
-    "decor": { "heading2": ["plain", "rule"], "shadow": ["soft", "none"] },
+    "decor": { "heading2": ["plain", "rule"], "shadow": ["soft", "none"], "header": ["static", "sticky"] },
     "logo": ["lg", "md", "sm"]
   },
   "components": [
@@ -74,9 +74,10 @@
       "attributes": [
         { "name": "href", "type": "url", "required": true },
         { "name": "variant", "type": "enum", "values": ["primary", "secondary"] },
-        { "name": "width", "type": "enum", "values": ["full", "full-narrow"] }
+        { "name": "width", "type": "enum", "values": ["full", "full-narrow"] },
+        { "name": "target", "type": "enum", "values": ["_blank"] }
       ],
-      "render": { "tag": "a", "class": "wge-button", "classes": ["variant", "width:button-width"], "attrs": ["href"] }
+      "render": { "tag": "a", "class": "wge-button", "classes": ["variant", "width:button-width"], "attrs": ["href", "target"], "with": { "target": [["rel", "noopener"]] } }
     },
     {
       "name": "Image",
@@ -87,9 +88,11 @@
         { "name": "ratio", "type": "enum", "values": ["auto", "1:1", "4:3", "16:9"] },
         { "name": "width", "type": "int", "min": 1, "max": 20000 },
         { "name": "height", "type": "int", "min": 1, "max": 20000 },
-        { "name": "href", "type": "url" }
+        { "name": "href", "type": "url" },
+        { "name": "target", "type": "enum", "values": ["_blank"] },
+        { "name": "loading", "type": "enum", "values": ["eager"] }
       ],
-      "render": { "tag": "img", "class": "wge-image", "classes": ["ratio"], "attrs": ["src", "alt", "width", "height"], "fixed": [["loading", "lazy"], ["decoding", "async"]], "link": { "attr": "href", "class": "wge-image-link" } }
+      "render": { "tag": "img", "class": "wge-image", "classes": ["ratio"], "attrs": ["src", "alt", "width", "height", "loading"], "fixed": [["loading", "lazy"], ["decoding", "async"]], "link": { "attr": "href", "class": "wge-image-link", "attrs": ["target"], "with": { "target": [["rel", "noopener"]] } } }
     },
     {
       "name": "Embed",
@@ -168,9 +171,11 @@
       "kind": "container",
       "children": ["NavLink"],
       "attributes": [
-        { "name": "aria-label", "type": "string" }
+        { "name": "aria-label", "type": "string" },
+        { "name": "narrow", "type": "enum", "values": ["menu"] },
+        { "name": "current", "type": "enum", "values": ["auto"] }
       ],
-      "render": { "tag": "nav", "class": "wge-nav", "attrs": ["aria-label"] }
+      "render": { "tag": "nav", "class": "wge-nav", "classes": ["narrow:nav-narrow"], "attrs": ["aria-label"] }
     },
     {
       "name": "NavLink",
@@ -179,9 +184,10 @@
       "excludes": ["Link"],
       "attributes": [
         { "name": "href", "type": "url", "required": true },
-        { "name": "aria-current", "type": "enum", "values": ["page"] }
+        { "name": "aria-current", "type": "enum", "values": ["page"] },
+        { "name": "target", "type": "enum", "values": ["_blank"] }
       ],
-      "render": { "tag": "a", "class": "wge-nav-link", "attrs": ["href", "aria-current"] }
+      "render": { "tag": "a", "class": "wge-nav-link", "attrs": ["href", "aria-current", "target"], "with": { "target": [["rel", "noopener"]] } }
     },
     {
       "name": "Html",
@@ -209,9 +215,17 @@
       "kind": "inline",
       "excludes": ["Link"],
       "attributes": [
-        { "name": "href", "type": "url", "required": true }
+        { "name": "href", "type": "url", "required": true },
+        { "name": "target", "type": "enum", "values": ["_blank"] }
       ],
-      "render": { "tag": "a", "attrs": ["href"] }
+      "render": { "tag": "a", "attrs": ["href", "target"], "with": { "target": [["rel", "noopener"]] } }
+    },
+    {
+      "name": "SkipLink",
+      "kind": "text",
+      "excludes": ["Link"],
+      "attributes": [],
+      "render": { "tag": "a", "class": "wge-skip-link", "fixed": [["href", "#wge-main"]] }
     },
     { "name": "Strong", "kind": "inline", "attributes": [], "render": { "tag": "strong" } },
     { "name": "Em", "kind": "inline", "attributes": [], "render": { "tag": "em" } },

@@ -190,6 +190,11 @@ small { font-size: var(--wge-font-size-sm); }
 @media (max-width: 40rem) {
   .wge-nav { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 }
+/* A menu marked to fold on a narrow screen (Nav narrow="menu", rendering.md §7.13): below the theme's
+   breakpoint it takes a line of its own and its links go one under the other, across it. With the
+   bundled plugin "nav-menu", a button the script puts before it opens and closes it; the button
+   shows on a narrow screen only. Without the script every link stays in sight. */
+.wge-nav-toggle { display: none; }
 
 /* The language switch (i18n.md §4): the server fills it with the page's other published languages,
    the one shown named but not a link. With no other language it is empty and takes no room. */
@@ -271,6 +276,10 @@ a.wge-logo-link:hover { border-color: var(--wge-color-primary); }
 /* The site's header and footer (site.md §5): set apart from the page by a line. */
 .wge-site-header { border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); }
 .wge-site-footer { border-block-start: 1px solid var(--wge-color-border, var(--wge-color-subtle)); }
+/* A link to the page's main part for keyboards (SkipLink, rendering.md §7.13): out of sight until it
+   has the keyboard's place. */
+.wge-skip-link { position: absolute; inset-inline-start: var(--wge-space-sm); top: var(--wge-space-sm); z-index: 20; padding: var(--wge-space-sm) var(--wge-space-md); border: 2px solid var(--wge-color-primary); border-radius: var(--wge-radius); background: var(--wge-color-background); color: var(--wge-color-primary); font-weight: 700; transform: translateY(-300%); }
+.wge-skip-link:focus { transform: none; }
 
 /* Heading sizes that read well on a phone and on a computer (2026-11-24). */
 h1.wge-heading { font-size: clamp(1.375rem, 5.6vw, 1.875rem); }
@@ -370,4 +379,8 @@ h3.wge-heading { font-size: 1.125rem; }
   .wge-table-narrow-stack.wge-table-stripes-true tr:nth-child(even) > td { background: none; }
   :is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack :is(th[scope="row"], td:first-child) { color: inherit; }
   :is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack:has(th[scope="col"]) tr:has(> td) { border-inline-start-color: currentColor; }
+  .wge-nav-narrow-menu { flex: 1 1 100%; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; overflow-x: visible; }
+  .wge-nav-narrow-menu .wge-nav-link { padding-inline: var(--wge-space-sm); border-block-start: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 0; font-size: var(--wge-font-size-md); white-space: normal; }
+  .wge-nav-toggle { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 4.75rem; padding-inline: 0.875rem; border: 1px solid currentColor; border-radius: var(--wge-radius); background: transparent; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+  .wge-nav-toggle[aria-expanded="false"] + .wge-nav-narrow-menu { display: none; }
 }

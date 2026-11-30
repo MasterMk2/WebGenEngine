@@ -30,18 +30,18 @@ const components = new Map(schema.components.map((c) => [c.name, c]));
 const NAMES = {
   Section: '区画', Stack: '並び', Grid: '格子', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '地図・埋め込み',
   Table: '表', Row: '行', HeaderCell: '見出しのセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', Html: 'HTML', document: 'ページ',
-  Collection: 'データの一覧', LangSwitch: '言語の切り替え',
+  Collection: 'データの一覧', LangSwitch: '言語の切り替え', SkipLink: '本文へ移動のリンク',
 };
 const ATTRS = {
   padding: '上下の余白', background: '背景', width: '中身の幅', direction: '向き', align: '揃え', justify: '並びの配置',
   gap: '間隔', wrap: '折り返し', columns: '列の数', level: '見出しの段階', size: '文字の大きさ', href: 'リンク先',
   variant: '種類', src: '画像の場所', alt: '代わりの文', ratio: '縦横の比', surface: '囲み', scope: '何の見出しか',
   'aria-label': 'メニューの名前（読み上げ用）', 'aria-current': '今いる所の印',
-  tone: '文字の色', tracking: '字間', frame: '枠',
+  tone: '文字の色', tracking: '字間', frame: '枠', target: '開き方',
 };
 // Where one name means something else on a component (a picture's own size, not a layout width).
 const ATTRS_OF = {
-  Image: { width: '元の幅（px）', height: '元の高さ（px）', href: '押すと開く所（空なら開かない）' },
+  Image: { width: '元の幅（px）', height: '元の高さ（px）', href: '押すと開く所（空なら開かない）', loading: '読み込み' },
   Embed: { src: '埋め込む場所', title: '中身の説明（読み上げ用）' },
   // A list of things of a data type (data.md §4): their names, as types.json declares them.
   Collection: {
@@ -50,6 +50,8 @@ const ATTRS_OF = {
     narrow: '狭い画面での表の形', head: '表の列の見出しの色', stripes: '表の縞',
   },
   Table: { narrow: '狭い画面での形', head: '列の見出しの色', stripes: '1 行おきの縞' },
+  // A menu that folds on a phone, and the page being shown marked by the server (rendering.md §7.13).
+  Nav: { narrow: '狭い画面での形', current: '今いるページの印' },
   Button: { width: 'ボタンの幅' },
 };
 const VALUES = {
@@ -61,8 +63,10 @@ const VALUES = {
   cards: 'カード', table: '表', logos: 'ロゴの格子', links: '区分の見出しへのリンク', filter: '絞り込みのボタン', tabs: 'タブ（区分を 1 つずつ）',
   // Looks for a site's own look (rendering.md §7.11, data.md §9.11).
   accent: '上に線のカード', xl: '特大（表示用）', muted: '控えめ', wider: 'もっと広い', outline: '線で囲んだ札',
-  'full-narrow': '狭い画面だけ全幅', stack: '項目名の下に内容を積む', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
+  'full-narrow': '狭い画面だけ全幅', stack: '項目名の下に内容を積む', _blank: '新しいタブで開く', menu: '開閉するメニュー（プラグイン「メニューの開閉」）', eager: 'すぐ読み込む（画面の最初に出る画像）', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
 };
+// Words for a value on one attribute only, where the same value means something else elsewhere.
+const VALUES_OF = { current: { auto: '公開のときに自動で付ける' } };
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
   Stack: { type: 'Stack', props: { gap: 'md' }, children: [] },
@@ -83,6 +87,8 @@ const TEMPLATES = {
 TEMPLATES.Embed = { type: 'Embed', props: { src: 'https://www.google.com/maps/embed?pb=', title: '地図' } };
 // The language switch (i18n.md §4): offered on a site with languages only; the server fills it.
 TEMPLATES.LangSwitch = { type: 'LangSwitch', props: {} };
+// A link to the page's main part for keyboards (rendering.md §7.13): first in the header.
+TEMPLATES.SkipLink = { type: 'SkipLink', props: {}, children: [{ type: 'text', value: '本文へ移動' }] };
 // A table starts as two rows of a header cell and a cell (the most common: an outline of facts).
 const headed = (head, body) => ({ type: 'Row', props: {}, children: [
   { type: 'HeaderCell', props: { scope: 'row' }, children: [{ type: 'text', value: head }] },
@@ -114,7 +120,9 @@ const PREVIEW_CSS = `
 [data-wge-path] { cursor: grab; }
 .wge-edit-raw { padding: 12px; border: 1px dashed currentColor; font: 12px ui-monospace, monospace; opacity: 0.7; }
 .wge-section:empty, .wge-stack:empty, .wge-grid:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
-.wge-heading, .wge-text, .wge-button { cursor: text; }
+.wge-heading, .wge-text, .wge-button, .wge-skip-link { cursor: text; }
+/* A skip link is out of sight on the page until it has the keyboard; here it is shown to be edited. */
+.wge-skip-link[data-wge-path] { position: static; display: inline-block; transform: none; }
 [contenteditable] { outline: none; cursor: text; }
 .wge-text:empty, .wge-heading:empty { min-height: 1.5em; }
 /* An empty row or cell keeps room to click on. */
@@ -1215,7 +1223,7 @@ insertPoint.addEventListener('pointerleave', (e) => {
 
 // The menu lists the everyday blocks first; the boxes for layout come after a rule.
 // The parts of a table come last: in a table only a row fits, in a row only cells (the schema's rules).
-const MENU = [['Heading', 'Text', 'Image', 'Button'], ['Card', 'Notice', 'Embed', 'Table'], ['Hero', 'Nav', 'Section', 'Stack', 'Grid'], ['NavLink', 'Row', 'HeaderCell', 'Cell']];
+const MENU = [['Heading', 'Text', 'Image', 'Button'], ['Card', 'Notice', 'Embed', 'Table'], ['Hero', 'Nav', 'SkipLink', 'Section', 'Stack', 'Grid'], ['NavLink', 'Row', 'HeaderCell', 'Cell']];
 let menuTarget = null;
 // The site's data types (data.md §4), from /api/ping: each is offered in the menu as a list.
 let dataTypes = [];
@@ -1393,7 +1401,7 @@ function attrControl(attr, value, onChange) {
     const select = document.createElement('select');
     if (!attr.required) select.add(new Option('（指定なし）', ''));
     for (const v of options) {
-      const label = VALUES[v] && attr.type !== 'space' ? VALUES[v] : v;
+      const label = VALUES_OF[attr.name]?.[v] ?? (VALUES[v] && attr.type !== 'space' ? VALUES[v] : v);
       select.add(new Option(sourceShown() && label !== v ? `${label} (${v})` : label, v));
     }
     select.value = value ?? '';

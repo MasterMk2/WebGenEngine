@@ -84,6 +84,11 @@ return [
     'blogTitle' => '',
     // A site of pages in two languages: 'ja,en' (the main language first); '' for one language.
     'siteLangs' => '',
+    // A site's icon and share picture: a path from the site's root ('/img/icon.png') or an
+    // http(s) address; '' for none. 'article' gives pages other than a folder's index og:type article.
+    'siteIcon' => '',
+    'siteImage' => '',
+    'sitePageType' => '',
     // Plugins' scripts on the published pages when the editor and the site share one origin.
     // They then run with the editor's rights; leave it false unless you have read §8.3.
     'sameOriginScripts' => false,

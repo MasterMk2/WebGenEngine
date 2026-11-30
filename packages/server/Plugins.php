@@ -24,7 +24,8 @@ final class Plugins
     private const KEYS = ['version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts'];
     /** A script is a file in the plugin's own folder (no folders below it), run on the pages it is for. */
     private const SCRIPT_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.js$/D';
-    private const SCRIPT_ON = ['collection'];
+    /** Which pages a script goes in: those with a list of data, those with a menu that folds (plugins.md §8). */
+    private const SCRIPT_ON = ['collection', 'nav'];
     private const MAX_SCRIPTS = 5;
     private const MAX_SCRIPT_BYTES = 262_144;
 

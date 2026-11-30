@@ -29,11 +29,17 @@ final class Site
     /** @var array<string, list<string>> the attributes of type url, by component */
     private array $urlAttributes = [];
 
+    /** The site's icon and share picture (site.md §10): a path from the site's root, or an http(s) address. */
+    private const SHARED = '#^(?:https?://[^\s"<>]+|/(?!/)(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
+
     /**
      * @param list<string>|null $langs the site's languages, the main one first (WGE_SITE_LANGS,
      *   i18n.md); null for a site in one language, as before
+     * @param array{icon?: string, image?: string, pageType?: string} $share the site's icon, its
+     *   share picture and the og:type of its pages other than a folder's index (site.md §10), as
+     *   parseShare gives them; none, as before
      */
-    public function __construct(private readonly string $name, array $schema, private readonly ?array $langs = null)
+    public function __construct(private readonly string $name, array $schema, private readonly ?array $langs = null, private readonly array $share = [])
     {
         foreach ($schema['components'] as $c) {
             foreach ($c['attributes'] as $a) {
@@ -76,6 +82,90 @@ final class Site
             }
         }
         return count($langs) >= 2 && count(array_unique($langs)) === count($langs) ? $langs : null;
+    }
+
+    /**
+     * WGE_SITE_ICON, WGE_SITE_IMAGE and WGE_SITE_PAGE_TYPE read (site.md §10): the icon and the share
+     * picture each a path from the site's root (/img/icon.png) or an http(s) address, the type
+     * "website" or "article"; "" leaves one out. A string says what is wrong.
+     *
+     * @return array{icon?: string, image?: string, pageType?: string}|string
+     */
+    public static function parseShare(string $icon, string $image, string $pageType): array|string
+    {
+        $share = [];
+        foreach (['icon' => $icon, 'image' => $image] as $key => $value) {
+            if ($value === '') {
+                continue;
+            }
+            if (strlen($value) > 2000 || preg_match(self::SHARED, $value) !== 1) {
+                return "the site's {$key} must be a path from the site's root (/img/x.png) or an http(s) address";
+            }
+            $share[$key] = $value;
+        }
+        if ($pageType !== '' && $pageType !== 'website' && $pageType !== 'article') {
+            return 'the type of the site\'s pages must be website or article';
+        }
+        if ($pageType === 'article') {
+            $share['pageType'] = $pageType;
+        }
+        return $share;
+    }
+
+    /** The site's icon as a page $depth folders down links it, or null without one (site.md §10). */
+    public function iconAt(int $depth): ?string
+    {
+        return isset($this->share['icon']) ? self::relative($this->share['icon'], str_repeat('../', $depth)) : null;
+    }
+
+    /** The site's share picture as written in its settings (a path from the root or an address), or null. */
+    public function image(): ?string
+    {
+        return $this->share['image'] ?? null;
+    }
+
+    /** The og:type of the page at $path: "article" for one not a folder's index when the site says so. */
+    public function typeOf(string $path): string
+    {
+        return ($this->share['pageType'] ?? 'website') === 'article' && preg_match('#(^|/)index\.html$#D', $path) !== 1 ? 'article' : 'website';
+    }
+
+    /**
+     * Marks, in place, the page being written in its menus that ask for it (Nav current="auto",
+     * rendering.md §7.13): in such a menu, a link to the page at $path (as seen from it, after
+     * relink) gets aria-current="page" and every other link loses one. A page of the blog (blog/…)
+     * marks a link to the blog's contents (/blog/). Other menus are left as they are.
+     */
+    public static function markCurrent(Node $node, string $path, int $depth): void
+    {
+        if ($node->type === 'Nav') {
+            if (($node->props['current'] ?? null) !== 'auto') {
+                return;
+            }
+            $up = str_repeat('../', $depth);
+            $here = ['/' . $path];
+            if (str_ends_with('/' . $path, '/index.html')) {
+                $here[] = '/' . substr($path, 0, -strlen('index.html'));
+            }
+            if (str_starts_with($path, 'blog/')) {
+                array_push($here, '/blog/', '/blog/index.html');
+            }
+            $here = array_map(static fn (string $p): string => self::relative($p, $up), $here);
+            foreach ($node->children ?? [] as $link) {
+                if ($link->type !== 'NavLink') {
+                    continue;
+                }
+                if (in_array($link->props['href'] ?? null, $here, true)) {
+                    $link->props['aria-current'] = 'page';
+                } else {
+                    unset($link->props['aria-current']);
+                }
+            }
+            return;
+        }
+        foreach ($node->children ?? [] as $child) {
+            self::markCurrent($child, $path, $depth);
+        }
     }
 
     /** A language's own header or footer (i18n.md §5): part-header-en for part-header and en. */

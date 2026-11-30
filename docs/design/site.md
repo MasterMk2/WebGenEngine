@@ -147,3 +147,33 @@
 
 - テーマ（G2）、ナビやヒーローなどの部品（G3）、一覧のデータ（G4。最初の形は data.md、2026-11-30）、日英の対訳（G5。ページと言語ごとの共通の部分は i18n.md、2026-11-30）
 - 書き出し先を変えたとき、古い URL から新しい URL へ転送すること（静的なサイトなので、いまは古い URL が 404 になる）
+
+## 10. サイトのアイコン・共有の画像・ページの種類・今いるページの印（2026-11-30）
+
+今のサイトに合わせる（持ち主の決定、2026-11-30）ために足した。どれも設定か属性を書いたときだけ効き、**書かなければ公開ページは前と 1 バイトも変わらない。**
+
+### 10.1 設定
+
+| 変数（`trusted-front.php`・開発用の `router.php`） | レンタルサーバーの `settings.php` | 内容 |
+|---|---|---|
+| `WGE_SITE_ICON` | `siteIcon` | サイトのアイコン。サイトの根からのパス（`/img/icon.png`）か `http(s)://` の URL。すべてのページ（サイトの中のブログの記事と目次も）の `<head>` に `<link rel="icon">` を、ページの深さから見た相対で書く（rendering.md §5 の `icon`） |
+| `WGE_SITE_IMAGE` | `siteImage` | 共有の画像。同じ形。ページに画像が無いとき（`og:image` はページの最初の画像のまま）、この画像の絶対 URL を `og:image` にする。`WGE_SITE_URL` が無ければ共有の印ごと書かない（今までどおり） |
+| `WGE_SITE_PAGE_TYPE` | `sitePageType` | `article` にすると、フォルダの `index.html` でないページの `og:type` を `article` にする（`index.html`・`en/index.html` は `website` のまま）。`website` か空なら今までどおり |
+
+- サイト（`WGE_SITE_NAME`）のときだけ読む。形が違えば起動しない（`trusted-front.php`・`standalone-entry.php` は 503、`--rebuild` は終了 1、`router.php` は例外）。検査は `Site::parseShare`
+- パスに使える文字は英数字と `. _ ~ -` と `/`（`?` のあとの問い合わせも可）。空白・引用符・`//` で始まるもの・`javascript:` などは断る
+- アイコンと共有の画像は、運営者がサイトの公開のフォルダに置く（`WGE_SITE_DIR` の下の、WGE の台帳の外のファイル。§4 のとおり WGE は触らない）か、エディタで送った画像（`/media/…`）を指す
+- 開発用の `router.php` は、`trusted-front.php` と同じく `WGE_SITE_URL` も読むようにした（127.0.0.1 だけで答えるのは変わらない）。canonical・サイトマップ・プラグインの CSP の読み込み元を開発用サーバーで試せる。`run-dev.sh` は、呼んだ側の環境にある `WGE_SITE_URL`・`WGE_SITE_ICON`・`WGE_SITE_IMAGE`・`WGE_SITE_PAGE_TYPE` をそのまま渡す（wsl 越しなら `wsl -d Ubuntu -- env WGE_SITE_URL=… sh server/run-dev.sh …`）
+
+### 10.2 今いるページの印（`Nav current="auto"`、rendering.md §7.13）
+
+- サーバーがサイトのページを書くとき、ページ・ヘッダー・フッターの中の `current="auto"` のメニューで、今書いているページへのリンクに `aria-current="page"` を付け、ほかのリンクの印は外す（手で付けた印も外す）。`current` の無いメニューは書いたとおり
+- 「今書いているページへのリンク」は、`/` + 書き出し先（`/exhibitors.html`）と、フォルダの `index.html` ならそのフォルダ（`/`・`/en/`）を、ページの深さで相対に直したもの（§3.1 の直し方）。`/#access` のようにページの中の場所を指すリンクは、そのページ自身でも印を付けない
+- サイトの中のブログ（§9）では、目次と記事で `/blog/` へのリンクに印を付ける（記事は 1 つずつのページではなく「ブログ」の中にいる、とする）
+- 言語ごとの共通の部分（i18n.md §5）でも同じ
+
+### 10.3 確かめたこと（2026-11-30）
+
+- `test.php` の部 19（23 件）：`parseShare` の受け付けと 7 通りの断り、型の値。サイトの中のブログ・アイコン・共有の画像・`article` を設定したサイトで、トップ・`exhibitors.html`・`en/index.html`・ブログの記事・目次の、印（`./`・`exhibitors.html`・`../en/`・`../../blog/`・`../blog/`、手で付けた印が外れる、ページの中の場所へのリンクに付かない、`current` の無いメニューは書いたまま）、`current`・`narrow` を書き出さないこと、本文へ移動のリンクとヘッダーの位置・`id="wge-main"`（`<main>` に `id` が付いても、ブログの記事の枠と目次の一覧が入ること。`Blog::insertIntoMain` を `id` のある形でも見つけるよう直した）、アイコンの相対（深さ 0・1・2 と目次）、`og:type`（`index.html` は website、ほかは article）、`og:image`（ページの画像が先、無ければ共有の画像）、開閉するメニューのプラグイン（plugins.md §8.5）、`decor.header`。前からの 821 件は中身を変えずに通過（PHP 8.3.36・8.5.12 で 844 件）。設定が無いときの今までの動きは、前からの試験がそのまま確かめる
+- 開発用サーバー（`WGE_SITE_URL`・`WGE_SITE_ICON`・`WGE_SITE_PAGE_TYPE` を渡した合成の見本）を Playwright の Chromium で：アイコンの `<link>`、`og:type`、CSP の読み込み元がサイトの URL の `_wge/plugins/`、メニューの印（1280px でトップ、375px でタイムテーブル）、ヘッダーが下へ送っても画面の上に残る（375px で 1200px 送って上端 0）、Tab で本文へ移動のリンクが画面に出て Enter で `#wge-main`、ロゴの `loading="eager"`、新しいタブのリンク 2 つに `rel="noopener"`、ui-audit の問題 0
+- 確かめていないこと：`standalone-entry.php`（レンタルサーバー）で設定を読む道は、`test-apache.sh` が空の設定で通ることだけを見た。設定を入れたときの表示は `trusted-front.php` と同じコード（`Site`・`Api`）の試験による

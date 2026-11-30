@@ -56,6 +56,18 @@ if (str_starts_with($path, '/api/')) {
     // WGE_SITE_LANGS gives a site its languages (i18n.md §1); a wrong one fails loudly here.
     $siteLangs = $siteName === '' ? '' : trim((string) getenv('WGE_SITE_LANGS'));
     $langs = $siteLangs === '' ? null : (Site::parseLangs($siteLangs) ?? throw new RuntimeException('WGE_SITE_LANGS must be ja,en or en,ja'));
+    // WGE_SITE_URL as with trusted-front.php, so the canonical address, the sitemap and the plugins'
+    // scripts' source can be tried here (the server still answers 127.0.0.1 only, run-dev.sh).
+    $siteUrl = getenv('WGE_SITE_URL') ?: null;
+    if ($siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
+        throw new RuntimeException('WGE_SITE_URL must be an http:// or https:// address');
+    }
+    $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
+    // The site's icon, share picture and pages' type (site.md §10), as with trusted-front.php.
+    $share = $siteName === '' ? [] : Site::parseShare(trim((string) getenv('WGE_SITE_ICON')), trim((string) getenv('WGE_SITE_IMAGE')), trim((string) getenv('WGE_SITE_PAGE_TYPE')));
+    if (is_string($share)) {
+        throw new RuntimeException($share);
+    }
     // A site's data types (data.md §2); a wrong declaration fails loudly here. Plugins as in trusted-front.php.
     $declared = $siteName !== '' && is_file($data . '/types.json') ? json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR) : null;
     $types = $declared === null ? null : Data::fromDeclaration($declared);
@@ -68,9 +80,10 @@ if (str_starts_with($path, '/api/')) {
         $site,
         $format,
         $renderer,
+        siteUrl: $siteUrl,
         hosts: ["127.0.0.1:{$port}", "localhost:{$port}"],
-        blog: $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer),
-        site: $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs),
+        blog: $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl),
+        site: $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share),
         data: $types,
         plugins: $plugins,
     );

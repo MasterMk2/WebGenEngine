@@ -97,5 +97,12 @@
   {"name": "a table shaped on a narrow screen in a way the schema does not name", "source": "<Table narrow=\"scroll\"></Table>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 15}},
   {"name": "a table's column headings in a colour the schema does not name", "source": "<Table head=\"inverse\"></Table>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 13}},
   {"name": "a table striped in a way the schema does not name", "source": "<Table stripes=\"false\"></Table>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 16}},
-  {"name": "a list's table shaped in a way the schema does not name", "source": "<Collection type=\"a\" view=\"table\" narrow=\"cards\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 42}}
+  {"name": "a list's table shaped in a way the schema does not name", "source": "<Collection type=\"a\" view=\"table\" narrow=\"cards\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 42}},
+  {"name": "a link opened in a target the schema does not name", "source": "<Text><Link href=\"/\" target=\"_self\">x</Link></Text>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 29}},
+  {"name": "a button opened in a target the schema does not name", "source": "<Button href=\"/\" target=\"top\">x</Button>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 25}},
+  {"name": "a picture loaded in a way the schema does not name", "source": "<Image src=\"/a.png\" alt=\"\" loading=\"lazy\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 36}},
+  {"name": "a menu folded in a way the schema does not name", "source": "<Nav narrow=\"scroll\"></Nav>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 13}},
+  {"name": "a menu's current page marked in a way the schema does not name", "source": "<Nav current=\"page\"></Nav>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 14}},
+  {"name": "a skip link has no attributes", "source": "<SkipLink href=\"#x\">本文へ</SkipLink>", "error": {"code": "E_UNKNOWN_ATTRIBUTE", "line": 1, "column": 11}},
+  {"name": "a skip link has no link in it", "source": "<SkipLink><Link href=\"/\">本文へ</Link></SkipLink>", "error": {"code": "E_NOT_ALLOWED_HERE", "line": 1, "column": 11}}
 ]
