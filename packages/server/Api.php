@@ -279,9 +279,9 @@ final class Api
         if ($this->langs() === null || $this->isPart($pageId) || $this->isPost($pageId) || $this->isEntryId($pageId)) {
             return;
         }
-        // With data types, a translation is also where the lists in its language link their things
-        // to (i18n.md §6): every page again, as after a thing is published.
-        if ($this->hasData() && $this->translationOf($pageId) !== null) {
+        // With data types, a page of a pair is also where the lists in the other languages link
+        // their things to (i18n.md §6): every page again, as after a thing is published.
+        if ($this->hasData() && count($this->pairOf($pageId)) > 1) {
             $this->rewriteAll();
             return;
         }
@@ -635,25 +635,29 @@ final class Api
     /**
      * Where a link to the page written at $path goes from a page in $lang (i18n.md §6): that page's
      * translation in $lang when it is on the site, else $path. The page is the one on the site at
-     * $path, else the one that goes there when published.
+     * $path, else one that goes there when published: one not deleted first, then a deleted one,
+     * whose translation may still be on the site (§2).
      */
     private function translatedPath(string $path, string $lang): string
     {
         $q = $this->db->prepare("SELECT page FROM site_files WHERE path = ? AND page != ''");
         $q->execute([$path]);
-        $page = $q->fetchColumn();
-        if ($page === false) {
-            $q = $this->db->prepare('SELECT id FROM page_meta WHERE path = ? AND id NOT IN (SELECT id FROM deleted_pages)');
+        $pages = $q->fetchAll(PDO::FETCH_COLUMN);
+        if ($pages === []) {
+            $q = $this->db->prepare('SELECT id FROM page_meta WHERE path = ? ORDER BY id IN (SELECT id FROM deleted_pages), id');
             $q->execute([$path]);
-            $page = $q->fetchColumn();
-        }
-        if ($page === false) {
-            return $path;
+            $pages = $q->fetchAll(PDO::FETCH_COLUMN);
         }
         $q = $this->db->prepare('SELECT id FROM page_lang WHERE "of" = ? AND lang = ? AND id NOT IN (SELECT id FROM deleted_pages)');
-        $q->execute([(string) $page, $lang]);
-        $translation = $q->fetchColumn();
-        return $translation === false ? $path : ($this->livePath((string) $translation) ?? $path);
+        foreach ($pages as $page) {
+            $q->execute([(string) $page, $lang]);
+            $translation = $q->fetchColumn();
+            $live = $translation === false ? null : $this->livePath((string) $translation);
+            if ($live !== null) {
+                return $live;
+            }
+        }
+        return $path;
     }
 
     // After a thing is published or taken back: every published page and post again, since any of

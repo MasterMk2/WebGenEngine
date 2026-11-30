@@ -2410,6 +2410,10 @@ $badTr = [
     'a value the field does not have' => [$trFields(['kind' => ['values' => ['屋外' => 'Outdoor']]]), 'types[0].i18n.en.fields.kind.values.屋外'],
     'a value’s word that is empty' => [$trFields(['kind' => ['values' => ['屋内' => '']]]), 'types[0].i18n.en.fields.kind.values.屋内'],
     'a value’s word that is a number' => [$trFields(['kind' => ['values' => ['屋内' => 1]]]), 'types[0].i18n.en.fields.kind.values.屋内'],
+    'notes for text' => [$trFields(['name' => ['notes' => ['a' => 'b']]]), 'types[0].i18n.en.fields.name.notes'],
+    'notes that are a list' => [$trFields(['kind' => ['notes' => ['On the stage']]]), 'types[0].i18n.en.fields.kind.notes'],
+    'a note for a value the field does not have' => [$trFields(['kind' => ['notes' => ['屋外' => 'Outdoors']]]), 'types[0].i18n.en.fields.kind.notes.屋外'],
+    'a note of two lines' => [$trFields(['kind' => ['notes' => ['屋内' => "In\ndoors"]]]), 'types[0].i18n.en.fields.kind.notes.屋内'],
 ];
 foreach ($badTr as $what => [$decl, $key]) {
     try {
@@ -2432,11 +2436,11 @@ check($problem !== null && $problem[0] === 'types[0].i18n.fr', 'plugin.json: its
 $trDecl = ['version' => 1, 'types' => [
     ['id' => 'exhibitor', 'label' => '出展', 'title' => 'name', 'fields' => [
         ['name' => 'name', 'label' => '名前', 'type' => 'text', 'translate' => true],
-        ['name' => 'kind', 'label' => '区分', 'type' => 'choice', 'values' => ['ステージ', '屋内']],
+        ['name' => 'kind', 'label' => '区分', 'type' => 'choice', 'values' => ['ステージ', '屋内'], 'notes' => ['ステージ' => '屋外の舞台です', '屋内' => '室内です']],
         ['name' => 'about', 'label' => '紹介', 'type' => 'longtext', 'translate' => true],
         ['name' => 'site', 'label' => 'サイト', 'type' => 'url'],
     ], 'page' => 'exhibitors.html', 'card' => ['badge' => 'kind', 'meta' => ['about', 'site']],
-        'i18n' => ['en' => ['label' => 'Exhibitors', 'fields' => ['kind' => ['label' => 'Category', 'values' => ['ステージ' => 'Stage']], 'about' => ['label' => 'About']]]]],
+        'i18n' => ['en' => ['label' => 'Exhibitors', 'fields' => ['kind' => ['label' => 'Category', 'values' => ['ステージ' => 'Stage'], 'notes' => ['ステージ' => 'On the outdoor stage']], 'about' => ['label' => 'About']]]]],
     ['id' => 'slot', 'label' => '時間割', 'title' => 'name', 'fields' => [
         ['name' => 'name', 'label' => '企画名', 'type' => 'text', 'translate' => true],
         ['name' => 'event', 'label' => '出展', 'type' => 'ref', 'to' => 'exhibitor'],
@@ -2462,7 +2466,7 @@ $trMake = static function (string $id, string $source, bool $publish = true) use
     return $made;
 };
 $trPage = "<Section>\n  <Collection type=\"exhibitor\" group=\"kind\" switch=\"filter\" />\n  <Collection type=\"slot\" view=\"table\" />\n  <Collection type=\"news\" />\n</Section>\n";
-$ttPage = "<Section>\n  <Collection type=\"slot\" view=\"table\" />\n</Section>\n";
+$ttPage = "<Section>\n  <Collection type=\"slot\" view=\"table\" />\n  <Collection type=\"exhibitor\" group=\"kind\" switch=\"none\" titles=\"hidden\" />\n</Section>\n";
 
 // The things: two of the stage, sorted by their Japanese names (あ before い), the English the
 // other way round; one indoor with no English; one with no kind; a slot of the first.
@@ -2494,6 +2498,8 @@ check(str_contains($trEn, '<h3 class="wge-card-title">Zeta Choir</h3>') && str_c
 check(strpos($trEn, 'Zeta Choir') < strpos($trEn, 'Alpha Play'), 'the things in the order of their Japanese names, not their English ones');
 check(str_contains($trEn, '<h3 class="wge-card-title">合成の展示</h3>') && str_contains($trEn, '<div><dt>About</dt><dd>見てください</dd></div>') && str_contains($trEn, '<h3 class="wge-card-title">Synthetic Stall</h3>'), 'a thing without English is in Japanese; an empty translation is as none');
 check(str_contains($trEn, '<tr class="wge-data-row" id="x"><td><a href="#a">Synthetic Hour</a></td><td><a href="#a">Zeta Choir</a></td></tr>'), 'on the English page of the things, a link to one of them is its anchor alone');
+check(str_contains($trEn, "<h2 class=\"wge-collection-group-title\" id=\"exhibitor--1\">Stage</h2>\n        <p class=\"wge-collection-note\">On the outdoor stage</p>") && str_contains($trEn, "<h2 class=\"wge-collection-group-title\" id=\"exhibitor--2\">屋内</h2>\n        <p class=\"wge-collection-note\">室内です</p>") && str_contains($trr('exhibitors.html'), '<p class="wge-collection-note">屋外の舞台です</p>'), 'a value\'s note in English where i18n has it, else as declared; the Japanese page keeps its own');
+check(substr_count($trr('en/timetable.html'), '<nav class="wge-collection-jump') === 0 && str_contains($trr('en/timetable.html'), '<h2 class="wge-collection-group-title wge-visually-hidden" id="exhibitor--1">Stage</h2>') && str_contains($trr('en/timetable.html'), '<h2 class="wge-collection-group-title wge-visually-hidden" id="exhibitor--3">Others</h2>'), 'a list without links to its groups: its hidden headings in English');
 check(str_contains($trEn, '<p class="wge-collection-empty">Coming soon.</p>') && !str_contains($trEn, '合成あの合唱') && !str_contains($trEn, '準備中です。'), 'an empty list in English');
 
 // The Japanese page is as in a site in one language, whose things have no translations.
@@ -2557,6 +2563,25 @@ $before = [$trr('exhibitors.html'), $trr('en/exhibitors.html'), $trr('en/timetab
 unlink($trDir . '/en/exhibitors.html');
 $tr->rebuildSite();
 check([$trr('exhibitors.html'), $trr('en/exhibitors.html'), $trr('en/timetable.html'), $trr('timetable.html')] === $before, 'a rebuild writes the lists in both languages as publishing did');
+
+// The original of the list's page moved, taken back and deleted (§2): the English pages link as a
+// rebuild writes them, to the English page while it is on the site.
+$trRebuilt = static function () use (&$tr, $trr): bool {
+    $now = $trr('en/timetable.html');
+    $tr->rebuildSite();
+    return $trr('en/timetable.html') === $now;
+};
+$trp('/api/pages/exh/meta', ['title' => '出展', 'path' => 'exhibitors-2026.html']);
+$trp('/api/pages/exh/publish', ['revision' => 0]);
+check(str_contains($trr('en/timetable.html'), $trRow('../exhibitors.html')) && $trRebuilt(), 'the original moved off the type\'s page: the English pages link to the type\'s page, as the Japanese ones, and as a rebuild writes them');
+$trp('/api/pages/exh/meta', ['title' => '出展', 'path' => 'exhibitors.html']);
+$trp('/api/pages/exh/publish', ['revision' => 0]);
+check(str_contains($trr('en/timetable.html'), $trRow('../en/exhibitors.html')) && $trRebuilt(), 'moved back, to the English page again');
+[, $versions] = $tr->handle('GET', '/api/pages/exh/versions', '', []);
+$trp('/api/pages/exh/undo-publish', ['versionId' => array_values(array_filter($versions['versions'], static fn (array $v) => $v['live'] ?? false))[0]['id'], 'unpublish' => true]);
+check(!is_file($trDir . '/exhibitors.html') && str_contains($trr('en/timetable.html'), $trRow('../en/exhibitors.html')) && $trRebuilt(), 'the original taken back: the English page is still on the site, and linked to');
+[$status] = $trp('/api/pages/exh/delete', []);
+check($status === 200 && str_contains($trr('en/timetable.html'), $trRow('../en/exhibitors.html')) && $trRebuilt(), 'the original deleted: the same, and a rebuild writes the same');
 $tr = null;
 removeTree($trDir);
 
