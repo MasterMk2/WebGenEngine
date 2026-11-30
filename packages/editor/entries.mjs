@@ -32,23 +32,41 @@ export function createEntries(types, deps) {
 
   // ---------------------------------------------------------------- the lists
 
+  // Each type's part of the list is made once. Drawing the lists again (after any change, and as
+  // they are read again) replaces its count and its things only: the form for a new thing is never
+  // made again, so what is being typed into it stays, and so does the keyboard's place in it.
+  const sections = new Map();
+
   function renderLists(entries) {
     const box = $('types');
     box.hidden = false;
-    box.replaceChildren();
-    for (const type of types) box.append(typeSection(type, entries.filter((e) => e.type === type.id)));
+    for (const type of types) {
+      if (!sections.has(type.id)) {
+        sections.set(type.id, typeSection(type));
+        box.append(sections.get(type.id).section);
+      }
+      fillSection(sections.get(type.id), type, entries.filter((e) => e.type === type.id));
+    }
   }
 
-  function typeSection(type, entries) {
+  function typeSection(type) {
     const section = document.createElement('section');
     section.className = 'type-section';
     section.setAttribute('aria-labelledby', `type-${type.id}-title`);
-    const h = document.createElement('h2');
-    h.id = `type-${type.id}-title`;
-    h.textContent = `${type.label}（${entries.length} 件）`;
-    section.append(h, newForm(type));
+    const heading = document.createElement('h2');
+    heading.id = `type-${type.id}-title`;
     const list = document.createElement('ul');
     list.className = 'post-list';
+    const hint = document.createElement('p');
+    hint.className = 'posts-hint';
+    hint.textContent = `1 件ずつ公開します。公開した${type.label}は、「データの一覧」を置いたページに並びます。下書きは「削除」で一覧から外せます。公開中のものは「非公開に戻す」で下書きにしてから削除します。`;
+    section.append(heading, newForm(type), list, hint);
+    return { section, heading, list };
+  }
+
+  function fillSection({ heading, list }, type, entries) {
+    heading.textContent = `${type.label}（${entries.length} 件）`;
+    list.replaceChildren();
     if (entries.length === 0) {
       const li = document.createElement('li');
       li.className = 'empty';
@@ -56,11 +74,6 @@ export function createEntries(types, deps) {
       list.append(li);
     }
     for (const e of entries) list.append(entryRow(type, e));
-    const hint = document.createElement('p');
-    hint.className = 'posts-hint';
-    hint.textContent = `1 件ずつ公開します。公開した${type.label}は、「データの一覧」を置いたページに並びます。下書きは「削除」で一覧から外せます。公開中のものは「非公開に戻す」で下書きにしてから削除します。`;
-    section.append(list, hint);
-    return section;
   }
 
   function entryRow(type, e) {
@@ -155,6 +168,9 @@ export function createEntries(types, deps) {
       deps.status(res.reason === 'exists' ? `「${key}」はもう使われています（削除したものを含みます）。別の名前にしてください。` : deps.said(res, '作れませんでした。もう一度押してください。'), 'error');
       return;
     }
+    // Made: the form is kept across the lists' redrawing, so it is emptied here for the next one.
+    $(`new-${type.id}-title`).value = '';
+    keyInput.value = '';
     location.hash = `#e=${id}`;
   }
 

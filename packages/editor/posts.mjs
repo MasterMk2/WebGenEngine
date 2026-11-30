@@ -295,13 +295,20 @@ if (ping.ok === false) {
     window.addEventListener('hashchange', route);
   }
   await refresh();
-  await route();
+  // The lists were just read: only the form of one thing (#e=…) is left to open. route() would read
+  // them again, and draw them a second time while one may already be typing in them.
+  if (entryInAddress()) await route();
+}
+
+// The thing whose form the address asks for (#e=<id>), or null.
+function entryInAddress() {
+  return /^#e=([a-z0-9-]{1,64})$/.exec(location.hash)?.[1] ?? null;
 }
 
 // #e=<id> is the form of one thing; anything else is the lists.
 async function route() {
   if (!entries) return;
-  const id = /^#e=([a-z0-9-]{1,64})$/.exec(location.hash)?.[1];
+  const id = entryInAddress();
   if (id) {
     await entries.open(id);
     return;
