@@ -82,6 +82,8 @@ return [
     // blog's title too; a blog alone: its title only.
     'siteName' => '',
     'blogTitle' => '',
+    // A site of pages in two languages: 'ja,en' (the main language first); '' for one language.
+    'siteLangs' => '',
     // Plugins' scripts on the published pages when the editor and the site share one origin.
     // They then run with the editor's rights; leave it false unless you have read §8.3.
     'sameOriginScripts' => false,

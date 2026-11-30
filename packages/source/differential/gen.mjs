@@ -282,6 +282,9 @@ function htmlProblem(doc) {
   // data.md §9.2): only the server fills it.
   const lists = (html.match(/<div class="wge-collection[" ]/g) ?? []).length;
   if (lists !== countOf(doc, 'Collection') || (html.match(/<div class="wge-collection"><\/div>/g) ?? []).length !== lists) return 'a list of data written with more than its empty box';
+  // So is a language switch (i18n.md §4): only the server fills it.
+  const switches = (html.match(/<div class="wge-lang-switch[" ]/g) ?? []).length;
+  if (switches !== countOf(doc, 'LangSwitch') || (html.match(/<div class="wge-lang-switch"><\/div>/g) ?? []).length !== switches) return 'a language switch written with more than its empty box';
   return null;
 }
 

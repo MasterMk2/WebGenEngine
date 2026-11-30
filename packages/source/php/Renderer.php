@@ -29,7 +29,7 @@ final class Renderer
     private const ABSOLUTE_URL = '#^https?://[^\s"<>]+$#D';
     /** A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket. */
     private const FONT_STYLESHEET = '{^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*$}D';
-    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName'];
+    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates'];
     /** Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them. */
     private const SCRIPT_SOURCE = '#^(?:\'self\'|https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/(?:[A-Za-z0-9._~-]+/)*)$#D';
     private const SCRIPT_SRC = '#^(?:\.\./){0,4}_wge/plugins/[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$#D';
@@ -51,6 +51,15 @@ final class Renderer
      */
     private ?\Closure $collection = null;
 
+    /**
+     * Writes the inside of a language switch (i18n.md §4): given the indent of its start tag, the
+     * lines to put in it, or null to leave it empty. Only the server publishing a site's page gives
+     * one (withLangSwitch); without it a language switch is always empty.
+     *
+     * @var (\Closure(string): ?string)|null
+     */
+    private ?\Closure $langSwitch = null;
+
     public function __construct(private readonly array $schema, private readonly array $theme, private readonly string $baseCss)
     {
         self::validateTheme($schema, $theme);
@@ -67,6 +76,14 @@ final class Renderer
     {
         $copy = clone $this;
         $copy->collection = $collection;
+        return $copy;
+    }
+
+    /** The same renderer, filling each language switch with what $langSwitch writes (i18n.md §4). */
+    public function withLangSwitch(\Closure $langSwitch): self
+    {
+        $copy = clone $this;
+        $copy->langSwitch = $langSwitch;
         return $copy;
     }
 
@@ -223,7 +240,14 @@ final class Renderer
                     return $open . "\n" . $inside . $indent . '</' . $tag . '>';
                 }
             }
-            $out = ($comp['render']['close'] ?? false) ? $open . '</' . $tag . '>' : $open;
+            // The language switch, filled the same way (i18n.md §4).
+            if (($comp['render']['langSwitch'] ?? false) && $this->langSwitch !== null) {
+                $inside = ($this->langSwitch)($indent);
+                if ($inside !== null && $inside !== '') {
+                    return $open . "\n" . $inside . $indent . '</' . $tag . '>';
+                }
+            }
+            $out =($comp['render']['close'] ?? false) ? $open . '</' . $tag . '>' : $open;
             $link = $comp['render']['link'] ?? null;
             if ($link !== null && array_key_exists($link['attr'], $node->props)) {
                 return '<a class="' . $link['class'] . '" href="' . self::escapeAttr($node->props[$link['attr']]) . '">' . $out . '</a>';
@@ -358,6 +382,28 @@ final class Renderer
         return [['<meta http-equiv="Content-Security-Policy" content="script-src ' . self::escapeAttr($source) . '; object-src \'none\'; base-uri \'none\'">'], $tags];
     }
 
+    /**
+     * The same page in other languages (i18n.md §3): a list of {lang, href}, href absolute, each
+     * language once; "x-default" names the page for any other language. Empty is none.
+     */
+    private static function alternatesOk(mixed $v): bool
+    {
+        if (!is_array($v) || !array_is_list($v)) {
+            return false;
+        }
+        $langs = [];
+        foreach ($v as $a) {
+            if (!is_array($a) || count($a) !== 2 || !is_string($a['lang'] ?? null) || !is_string($a['href'] ?? null)) {
+                return false;
+            }
+            if (!($a['lang'] === 'x-default' || preg_match(self::LANG, $a['lang']) === 1) || isset($langs[$a['lang']]) || preg_match(self::ABSOLUTE_URL, $a['href']) !== 1) {
+                return false;
+            }
+            $langs[$a['lang']] = true;
+        }
+        return true;
+    }
+
     /** @return list<string> */
     private function headLines(string $title, array $head): array
     {
@@ -373,6 +419,7 @@ final class Renderer
             $ok = match ($k) {
                 'url', 'image' => is_string($v) && preg_match(self::ABSOLUTE_URL, $v) === 1,
                 'type' => $v === 'website' || $v === 'article',
+                'alternates' => self::alternatesOk($v),
                 default => is_string($v),
             };
             if (!$ok) {
@@ -381,14 +428,20 @@ final class Renderer
         }
         $meta = static fn (string $attr, string $name, string $content): string => '<meta ' . $attr . '="' . $name . '" content="' . self::escapeAttr($content) . '">';
         $description = $has('description') ? $head['description'] : '';
+        // Next to the canonical address, or after the description when the page has no address.
+        $alternates = array_map(
+            static fn (array $a): string => '<link rel="alternate" hreflang="' . self::escapeAttr($a['lang']) . '" href="' . self::escapeAttr($a['href']) . '">',
+            $has('alternates') ? $head['alternates'] : [],
+        );
         $lines = [];
         if ($description !== '') {
             $lines[] = $meta('name', 'description', $description);
         }
         if (!$has('url')) {
-            return $lines;
+            return [...$lines, ...$alternates];
         }
         $lines[] = '<link rel="canonical" href="' . self::escapeAttr($head['url']) . '">';
+        array_push($lines, ...$alternates);
         $lines[] = $meta('property', 'og:type', $has('type') ? $head['type'] : 'website');
         $lines[] = $meta('property', 'og:title', $title);
         $lines[] = $meta('property', 'og:url', $head['url']);
