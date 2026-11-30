@@ -4,7 +4,7 @@
 // rules the server checks it by (data-core.mjs). The front in front of the server passes only
 // index.html and posts.html, so the form is a view of posts.html.
 
-import { checkEntry, cleanKey, decode, decodeTr, encode, entryId, firstMissing, mergeFields, randomKey } from './data-core.mjs';
+import { checkEntry, cleanKey, decode, decodeTr, encode, entryId, firstMissing, maxSideOf, mergeFields, randomKey } from './data-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { LANG_NAMES, LANG_WORDS } from './posts-core.mjs';
 
@@ -498,7 +498,7 @@ export function createEntries(types, deps) {
     el.hidden = words === '';
   }
 
-  // A picture: shown, chosen (made smaller and sent first) or taken off.
+  // A picture: shown, chosen (made smaller and sent first, to the field's own longer side) or taken off.
   function imageControl(field, value) {
     const wrap = document.createElement('div');
     wrap.className = 'entry-image';
@@ -537,7 +537,7 @@ export function createEntries(types, deps) {
       entryStatus('画像を送っています…');
       let blob;
       try {
-        blob = await imageForUpload(picked);
+        blob = await imageForUpload(picked, maxSideOf(field));
       } catch {
         entryStatus('この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'error');
         return;

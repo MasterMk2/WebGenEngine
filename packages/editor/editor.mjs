@@ -1911,7 +1911,8 @@ $('page-path').addEventListener('change', saveMeta);
 $('page-description').addEventListener('input', showDescriptionCount);
 $('page-description').addEventListener('change', saveMeta);
 
-// A picture for an Image block (with the server only), made smaller first (media.mjs).
+// A picture for an Image block (with the server only), made smaller first (media.mjs; its longer
+// side to 1600 px: an Image block has no maxSide of its own, as a data type's field may).
 function uploadControl(path) {
   const wrap = document.createElement('div');
   wrap.className = 'field upload';

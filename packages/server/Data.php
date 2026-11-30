@@ -38,6 +38,12 @@ final class Data
     private const MAX_URL = 2000;
     private const INT_MAX = 1_000_000_000;
     /**
+     * The longest side an image field may ask its pictures to be made at most before they are sent
+     * (data.md §9.14). Only the editor makes them so (media-core.mjs); the server does not check it.
+     */
+    private const MIN_SIDE = 160;
+    private const MAX_SIDE = 4000;
+    /**
      * Where on a card each field may go, and the kinds of field each place takes (data.md §4.1, §9.4):
      * the button at its foot goes where an address says, named by the title and the field's label (§9.13).
      */
@@ -208,7 +214,7 @@ final class Data
             if (!self::isMap($f)) {
                 throw new DataError($here, 'オブジェクトにしてください');
             }
-            self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'values', 'to', 'notes', 'translate'], $here);
+            self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'maxSide', 'values', 'to', 'notes', 'translate'], $here);
             $name = $f['name'] ?? null;
             if (!is_string($name) || preg_match(self::FIELD_NAME, $name) !== 1) {
                 throw new DataError("{$here}.name", '英小文字で始まる英小文字・数字・_ 32 文字までにしてください');
@@ -230,6 +236,9 @@ final class Data
             $limit = ['text' => 500, 'longtext' => 5000][$type] ?? null;
             if (array_key_exists('max', $f) && ($limit === null || !is_int($f['max']) || $f['max'] < 1 || $f['max'] > $limit)) {
                 throw new DataError("{$here}.max", $limit === null ? 'この型には書けません' : "1〜{$limit} の整数にしてください");
+            }
+            if (array_key_exists('maxSide', $f) && ($type !== 'image' || !is_int($f['maxSide']) || $f['maxSide'] < self::MIN_SIDE || $f['maxSide'] > self::MAX_SIDE)) {
+                throw new DataError("{$here}.maxSide", $type !== 'image' ? 'image のときだけ書けます' : self::MIN_SIDE . '〜' . self::MAX_SIDE . ' の整数にしてください');
             }
             if (array_key_exists('values', $f) !== ($type === 'choice')) {
                 throw new DataError("{$here}.values", $type === 'choice' ? 'choice には values が要ります' : 'choice のときだけ書けます');
@@ -274,6 +283,10 @@ final class Data
             $field = ['name' => $name, 'label' => $f['label'], 'type' => $type, 'required' => $f['required'] ?? false];
             if ($type === 'text' || $type === 'longtext') {
                 $field['max'] = $f['max'] ?? ($type === 'text' ? 200 : 2000);
+            }
+            // Given to the editor only where it is written: without it, the editor's 1600.
+            if (isset($f['maxSide'])) {
+                $field['maxSide'] = $f['maxSide'];
             }
             if ($type === 'choice') {
                 $field['values'] = $values;
