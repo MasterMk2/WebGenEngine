@@ -197,4 +197,4 @@ wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standal
   - `.claude/launch.json` の `editor-standalone` からの起動（Bash から同じスクリプトで起こした）、`localhost:8770` で開くこと
   - ブログ・サイト・プラグインのある形での単独の画面（サーバーのテストではプラグインの道を確かめた）
   - 前段の後ろ（`trusted-front.php`）での画面（ログインの無い形は `router.php` で見た。エディタの JS は同じ）
-  - CI の PHP 8.4
+- CI（GitHub Actions）：JS と PHP 8.3・8.4・8.5 の段がすべて通過（PR #33）
