@@ -80,5 +80,7 @@
   {"name": "menu: no unsafe address", "source": "<Nav><NavLink href=\"javascript:alert(1)\">x</NavLink></Nav>", "error": {"code": "E_UNSAFE_URL", "line": 1, "column": 20}},
   {"name": "a picture's link: no unsafe address", "source": "<Image src=\"a.png\" alt=\"\" href=\"javascript:alert(1)\" />", "error": {"code": "E_UNSAFE_URL", "line": 1, "column": 32}},
   {"name": "a list of data: its type is needed", "source": "<Collection group=\"category\" />", "error": {"code": "E_MISSING_ATTRIBUTE", "line": 1, "column": 1}},
-  {"name": "a list of data: its heading level from 2 to 5", "source": "<Collection type=\"a\" level=\"6\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 28}}
+  {"name": "a list of data: its heading level from 2 to 5", "source": "<Collection type=\"a\" level=\"6\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 28}},
+  {"name": "a list of data: shown in a way the schema names", "source": "<Collection type=\"a\" view=\"grid\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 27}},
+  {"name": "a list of data: its groups switched in a way the schema names", "source": "<Collection type=\"a\" group=\"b\" switch=\"tab\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 39}}
 ]

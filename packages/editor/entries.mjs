@@ -206,6 +206,8 @@ export function createEntries(types, deps) {
     savedSource: null,
     // The list's own title, given back when the form closes.
     listTitle: null,
+    // The things a ref may point to (GET /api/pages' entries), or null when they could not be read.
+    targets: [],
   };
 
   function entryStatus(text, kind = '') {
@@ -257,6 +259,13 @@ export function createEntries(types, deps) {
       return;
     }
     $('entry-actions').hidden = false;
+    // What its refs may point to, as they are now (another person may have just added one).
+    if (of.type.fields.some((f) => f.type === 'ref')) {
+      const listed = await deps.call('/pages');
+      form.targets = listed.ok && Array.isArray(listed.entries) ? listed.entries : null;
+    } else {
+      form.targets = [];
+    }
     form.revision = res.draft.revision;
     form.savedSource = res.draft.source;
     form.live = res.published !== null;
@@ -277,6 +286,7 @@ export function createEntries(types, deps) {
     $('entry-title').textContent = `${form.type.label}：${values[form.type.title] || NO_TITLE}`;
     $('entry-key').textContent = `#${form.key}`;
     for (const field of form.type.fields) box.append(fieldRow(field, values[field.name]));
+    for (const field of form.type.fields) if (field.type === 'ref') showTarget(field);
   }
 
   const fieldId = (field) => `f-${field.name}`;
@@ -314,6 +324,8 @@ export function createEntries(types, deps) {
       }
       control.value = typeof value === 'string' ? value : '';
       control.addEventListener('change', changed);
+    } else if (field.type === 'ref') {
+      control = refControl(field, typeof value === 'string' ? value : '');
     } else {
       control = field.type === 'longtext' ? document.createElement('textarea') : input(id, 'text');
       control.id = id;
@@ -333,6 +345,15 @@ export function createEntries(types, deps) {
       described.push(hint.id);
       row.append(hint);
     }
+    // What the thing chosen is: a draft, or not there (filled in by showTarget).
+    if (field.type === 'ref') {
+      const note = document.createElement('p');
+      note.className = 'posts-hint';
+      note.id = `${id}-target`;
+      note.hidden = true;
+      described.push(note.id);
+      row.append(note);
+    }
     if (field.type === 'text' || field.type === 'longtext') {
       const count = document.createElement('p');
       count.className = 'entry-count';
@@ -349,6 +370,48 @@ export function createEntries(types, deps) {
     target?.setAttribute('aria-describedby', described.join(' '));
     showCount(field);
     return row;
+  }
+
+  const typeLabel = (id) => byId.get(id)?.label ?? id;
+
+  // A ref (data.md §9.1): one of the things of the type it points to, by its title (with its name
+  // when two have the same title), a draft marked so; or none. A name that is not among them (one
+  // deleted, or never made) stays chosen, so that opening and saving the form never drops it.
+  function refControl(field, value) {
+    const select = document.createElement('select');
+    select.id = fieldId(field);
+    select.append(new Option('（選ばない）', ''));
+    const things = (form.targets ?? []).filter((e) => e.type === field.to);
+    const titles = things.map((e) => e.title || NO_TITLE);
+    const twice = new Set(titles.filter((t, i) => titles.indexOf(t) !== i));
+    things.forEach((e, i) => {
+      select.append(new Option(`${titles[i]}${twice.has(titles[i]) ? ` #${e.key}` : ''}${e.published ? '' : '（下書き）'}`, e.key));
+    });
+    if (value !== '' && !things.some((e) => e.key === value)) {
+      select.append(new Option(form.targets === null ? `#${value}` : `#${value}（見つかりません）`, value));
+    }
+    select.value = value;
+    select.addEventListener('change', () => {
+      showTarget(field);
+      changed();
+    });
+    return select;
+  }
+
+  // Under a ref: why what it points to is not linked on the site yet, or how to have one to choose.
+  function showTarget(field) {
+    const el = $(`${fieldId(field)}-target`);
+    if (!el) return;
+    const label = typeLabel(field.to);
+    const key = valueOf(field);
+    const thing = (form.targets ?? []).find((e) => e.type === field.to && e.key === key);
+    let words = '';
+    if (form.targets === null) words = `${label}の一覧を読み込めませんでした。開き直すと選べます。`;
+    else if (key !== '' && !thing) words = `この${label}（#${key}）は見つかりません。削除されたか、まだ作られていません。公開ページではつながりません。`;
+    else if (thing && !thing.published) words = `「${thing.title || NO_TITLE}」はまだ下書きです。公開ページでは、公開するまでつながりません。`;
+    else if (!form.targets.some((e) => e.type === field.to)) words = `まだ${label}がありません。一覧の「${label}」の欄で足してから選んでください。`;
+    el.textContent = words;
+    el.hidden = words === '';
   }
 
   // A picture: shown, chosen (made smaller and sent first) or taken off.

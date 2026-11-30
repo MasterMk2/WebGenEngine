@@ -1,7 +1,7 @@
 // Things of the site's data types (docs/design/data.md §3): the rules a thing's content is
 // checked by, the same as packages/server/Data.php's (both run fixtures/data.json), and the small
 // helpers the list and the form use. A type here is as GET /api/ping gives it: { id, label, title,
-// fields: [{ name, label, type, required, max?, values?, hint? }] }.
+// fields: [{ name, label, type, required, max?, values?, to?, hint? }] }.
 
 export const PREFIX = 'data-';
 const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -80,6 +80,8 @@ function validValue(field, value) {
     case 'choice': return field.values.includes(value);
     case 'image': return MEDIA.test(value);
     case 'url': return length(value) <= MAX_URL && URL.test(value);
+    // The name of a thing the type it points to could have (data.md §9.1); whether it is there is not asked.
+    case 'ref': return isKeyOf(field.to, value);
     default: return false;
   }
 }
@@ -121,10 +123,13 @@ export function encode(type, values) {
   return `${JSON.stringify({ v: 1, fields }, null, 2)}\n`;
 }
 
+// Whether key may name a thing of type: data-<type>-<key> in MAX_ID, the key in KEY's form. The
+// length first, as Data.php does (there in bytes: a key that is not ASCII fails the form in both).
+const isKeyOf = (type, key) => key.length <= MAX_ID - PREFIX.length - type.length - 1 && KEY.test(key);
+
 /** The id of a thing: data-<type>-<key>, or null when the key is not one (data.md §3). */
 export function entryId(type, key) {
-  const id = `${PREFIX}${type}-${key}`;
-  return KEY.test(key) && id.length <= MAX_ID ? id : null;
+  return isKeyOf(type, key) ? `${PREFIX}${type}-${key}` : null;
 }
 
 /** A name typed for a new thing, made as the server keeps it, or null: " Event Chorus " → "event-chorus". */
