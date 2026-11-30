@@ -62,7 +62,8 @@
   }
 
   // From the address: a group's heading shows that group; anything else (such as a card) shows all,
-  // so what it points to is there to be seen.
+  // so what it points to is there to be seen. The browser has scrolled to the heading before the
+  // groups above it are hidden, so it is brought back into view (not every browser does that itself).
   const fromAddress = () => {
     let id = '';
     try {
@@ -70,7 +71,11 @@
     } catch {
       id = '';
     }
-    for (const list of lists) list.show(list.heads.findIndex((h) => h.id === id));
+    for (const list of lists) {
+      const index = list.heads.findIndex((h) => h.id === id);
+      list.show(index);
+      if (index !== -1) list.heads[index].scrollIntoView({ block: 'start' });
+    }
   };
   fromAddress();
   window.addEventListener('hashchange', fromAddress);

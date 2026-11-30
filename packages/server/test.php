@@ -1456,6 +1456,20 @@ file_put_contents($scSite . '/_wge/plugins/collection-filter/filter.js', 'not ou
 $scSelf->handle('POST', '/api/plugins/collection-filter/enable', json_encode(['permissions' => ['viewer-script']]), $json);
 check($scr('_wge/plugins/collection-filter/filter.js') === 'not ours', 'a file there that WGE did not write is never overwritten');
 check(str_contains($scr('list.html'), "content=\"script-src 'self'; object-src 'none'; base-uri 'none'\""), 'without the site\'s address, scripts may come from this origin only');
+// A post of the site's blog with a list (site.md §9): framed as posts are, loading from two folders up.
+$sbDir = $scDir . '/with-blog';
+mkdir($sbDir . '/site', 0775, true);
+$sbDb = PageStore::openDatabase('sqlite::memory:');
+$sbPlugins = Plugins::open($sbDb, $scFolder, $eventDecl);
+$sb = new Api($sbDb, $sbDir . '/site', $format, $renderer, $plNow, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), data: $sbPlugins->resolve()['data'], plugins: $sbPlugins);
+$sbp = static fn (string $path, array $body) => $sb->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$sbp('/api/plugins/collection-filter/enable', ['permissions' => ['viewer-script']]);
+$sbp('/api/pages/20261130-abcd/load', ['initialSource' => "<Collection type=\"event\" />\n", 'meta' => ['title' => '一覧の記事', 'date' => '2026-11-30']]);
+$sbp('/api/pages/20261130-abcd/publish', ['revision' => 0]);
+$post = (string) @file_get_contents($sbDir . '/site/blog/20261130-abcd/index.html');
+check(str_contains($post, '<script src="../../_wge/plugins/collection-filter/filter.js?v=' . $v . '" integrity="' . $integrity . '" defer></script>') && str_contains($post, "script-src https://fest.example/_wge/plugins/;") && str_contains($post, 'wge-post-head') && is_file($sbDir . '/site/_wge/plugins/collection-filter/filter.js'), 'a post of the site\'s blog with a list loads it from two folders up, framed as posts are: ' . $post);
+check(!str_contains((string) @file_get_contents($sbDir . '/site/blog/index.html'), '<script'), 'the blog\'s contents page has none');
+$sb = $sbPlugins = null;
 $sc = $scSelf = $scPlugins = null;
 removeTree($scDir);
 
