@@ -37,13 +37,18 @@ const ATTRS = {
   gap: '間隔', wrap: '折り返し', columns: '列の数', level: '見出しの段階', size: '文字の大きさ', href: 'リンク先',
   variant: '種類', src: '画像の場所', alt: '代わりの文', ratio: '縦横の比', surface: '囲み', scope: '何の見出しか',
   'aria-label': 'メニューの名前（読み上げ用）', 'aria-current': '今いる所の印',
+  tone: '文字の色', tracking: '字間', frame: '枠',
 };
 // Where one name means something else on a component (a picture's own size, not a layout width).
 const ATTRS_OF = {
   Image: { width: '元の幅（px）', height: '元の高さ（px）', href: '押すと開く所（空なら開かない）' },
   Embed: { src: '埋め込む場所', title: '中身の説明（読み上げ用）' },
   // A list of things of a data type (data.md §4): their names, as types.json declares them.
-  Collection: { type: '一覧にする型（英字の名前）', group: '分ける項目（英字の名前。空なら分けない）', level: 'いちばん上の見出しの段階', view: '出し方', switch: '区分の出し方' },
+  Collection: {
+    type: '一覧にする型（英字の名前）', group: '分ける項目（英字の名前。空なら分けない）', level: 'いちばん上の見出しの段階', view: '出し方', switch: '区分の出し方',
+    titles: '区分の見出し', frame: 'ロゴの枠', caption: '表の題（表のときだけ）',
+  },
+  Button: { width: 'ボタンの幅' },
 };
 const VALUES = {
   vertical: '縦', horizontal: '横', start: '先頭側', center: '中央', end: '末尾側', stretch: '伸ばす', between: '両端',
@@ -52,6 +57,9 @@ const VALUES = {
   card: 'カード', notice: 'お知らせ枠', row: 'この行の見出し', col: 'この列の見出し', page: '今いる所として目立たせる',
   // How a list of data is shown, and how its groups are switched (data.md §9.2).
   cards: 'カード', table: '表', logos: 'ロゴの格子', links: '区分の見出しへのリンク', filter: '絞り込みのボタン', tabs: 'タブ（区分を 1 つずつ）',
+  // Looks for a site's own look (rendering.md §7.11, data.md §9.11).
+  accent: '上に線のカード', xl: '特大（表示用）', muted: '控えめ', wider: 'もっと広い', outline: '線で囲んだ札',
+  'full-narrow': '狭い画面だけ全幅', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
 };
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
@@ -1478,7 +1486,7 @@ function renderProps() {
   if (node.type === 'Collection') {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = '出し方の「表」は型の宣言に表の列が、「ロゴの格子」はロゴの絵があるときに使えます（無ければ何も出ません）。ロゴは、区分の 1 つ目が大きく、2 つ目が中くらい、3 つ目からは小さく並びます。区分の出し方の「絞り込みのボタン」と「タブ」は、区分で分けた一覧で、プラグイン「一覧の絞り込み」を有効にしたサイトで動きます。動かないときは、区分の見出しへのリンクのままです。';
+    note.textContent = '出し方の「表」は型の宣言に表の列が、「ロゴの格子」はロゴの絵があるときに使えます（無ければ何も出ません）。ロゴは、区分の 1 つ目が大きく、2 つ目が中くらい、3 つ目からは小さく並びます。区分の出し方の「絞り込みのボタン」と「タブ」は、区分で分けた一覧で、プラグイン「一覧の絞り込み」を有効にしたサイトで動きます。動かないときは、区分の見出しへのリンクのままです。区分の出し方の「なし」は区分へのリンクを出しません。区分の見出しを「出さない」にすると、画面には出さず読み上げには残します。ロゴの枠の「正方形」は、テーマで決めた大きさの正方形で並べます。表の題は、出し方が「表」のときに表の上に出ます。';
     panel.append(note);
   }
   if (node.type === 'LangSwitch') {

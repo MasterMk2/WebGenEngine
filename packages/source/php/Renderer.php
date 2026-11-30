@@ -25,6 +25,10 @@ final class Renderer
     private const BREAKPOINT = '/^[0-9]+(\.[0-9]+)?(rem|em|px)$/D';
     private const COLOR = '/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/D';
     private const FONT = '/^[A-Za-z0-9 ,"-]{1,200}$/D';
+    /** The theme's optional looks (rendering.md §4.1): a unitless line height, a weight, a size. */
+    private const LINE_HEIGHT = '/^[1-3](\.[0-9]{1,2})?$/D';
+    private const WEIGHT = '/^[1-9]00$/D';
+    private const SIZE = '/^[0-9]+(\.[0-9]+)?(rem|em|px)$/D';
     private const LANG = '/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/D';
     private const ABSOLUTE_URL = '#^https?://[^\s"<>]+$#D';
     /** A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket. */
@@ -162,9 +166,17 @@ final class Renderer
         self::checkGroup($theme, 'width', $schema['theme']['width'], self::LENGTH);
         self::checkScalar($theme, 'radius', self::LENGTH);
         self::checkScalar($theme, 'breakpoint', self::BREAKPOINT);
-        self::checkGroup($theme, 'color', $schema['theme']['color'], self::COLOR);
-        self::checkGroup($theme, 'font', ['body'], self::FONT, ['stylesheet' => self::FONT_STYLESHEET]);
-        $known = ['space', 'fontSize', 'width', 'radius', 'breakpoint', 'color', 'font'];
+        self::checkGroup($theme, 'color', $schema['theme']['color'], self::COLOR, array_fill_keys($schema['theme']['colorOptional'], self::COLOR));
+        self::checkGroup($theme, 'font', ['body'], self::FONT, ['stylesheet' => self::FONT_STYLESHEET, 'lineHeight' => self::LINE_HEIGHT, 'buttonWeight' => self::WEIGHT]);
+        // Groups a theme may leave out: looks chosen by name, and the sizes of square logos.
+        if (array_key_exists('decor', $theme)) {
+            $choices = array_map(static fn (array $values): string => '/^(?:' . implode('|', array_map(static fn (string $v): string => preg_quote($v, '/'), $values)) . ')$/D', $schema['theme']['decor']);
+            self::checkGroup($theme, 'decor', [], '', $choices);
+        }
+        if (array_key_exists('logo', $theme)) {
+            self::checkGroup($theme, 'logo', [], '', array_fill_keys($schema['theme']['logo'], self::SIZE));
+        }
+        $known = ['space', 'fontSize', 'width', 'radius', 'breakpoint', 'color', 'font', 'decor', 'logo'];
         foreach (array_keys($theme) as $k) {
             if (!in_array((string) $k, $known, true)) {
                 throw new RenderError('E_THEME', (string) $k, '使えない項目です');
@@ -476,16 +488,40 @@ final class Renderer
         foreach ($s['theme']['color'] as $k) {
             $lines[] = "  --wge-color-{$k}: {$t['color'][$k]};";
         }
+        // The optional tokens are written only when the theme has them: where base.css uses one,
+        // it falls back to the default look (rendering.md §4.1).
+        foreach ($s['theme']['colorOptional'] as $k) {
+            if (isset($t['color'][$k])) {
+                $lines[] = "  --wge-color-{$k}: {$t['color'][$k]};";
+            }
+        }
         $lines[] = "  --wge-font-body: {$t['font']['body']};";
+        if (isset($t['font']['lineHeight'])) {
+            $lines[] = "  --wge-line-height: {$t['font']['lineHeight']};";
+        }
+        if (isset($t['font']['buttonWeight'])) {
+            $lines[] = "  --wge-button-weight: {$t['font']['buttonWeight']};";
+        }
+        foreach ($s['theme']['logo'] as $k) {
+            if (isset($t['logo'][$k])) {
+                $lines[] = "  --wge-logo-{$k}: {$t['logo'][$k]};";
+            }
+        }
         $lines[] = '}';
-        $lines[] = rtrim(str_replace("\r\n", "\n", $this->baseCss), "\n") . "\n";
+        // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen.
+        $base = rtrim(str_replace("\r\n", "\n", $this->baseCss), "\n") . "\n";
+        $lines[] = (string) preg_replace_callback(
+            '#/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*/\n(.*?)/\* @end \*/\n#s',
+            fn (array $m): string => ($t['decor'][$m[1]] ?? null) === $m[2] ? $m[3] : '',
+            $base,
+        );
         foreach ($s['tokens']['space'] as $k) {
             $lines[] = '.wge-gap-' . self::slug($k) . " { gap: var(--wge-space-{$k}); }";
         }
         foreach ($s['tokens']['space'] as $k) {
             $lines[] = '.wge-padding-' . self::slug($k) . " { padding-block: var(--wge-space-{$k}); }";
         }
-        array_push($lines, '', "@media (max-width: {$t['breakpoint']}) {", '  .wge-grid { grid-template-columns: minmax(0, 1fr); }', '}', '');
+        array_push($lines, '', "@media (max-width: {$t['breakpoint']}) {", '  .wge-grid { grid-template-columns: minmax(0, 1fr); }', '  .wge-button-width-full-narrow { display: block; width: 100%; }', '}', '');
         return implode("\n", $lines);
     }
 }

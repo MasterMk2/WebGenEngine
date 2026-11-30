@@ -8,7 +8,10 @@
   "theme": {
     "color": ["text", "background", "subtle", "primary", "on-primary", "inverse", "on-inverse"],
     "fontSize": ["sm", "md", "lg"],
-    "width": ["narrow", "normal", "wide"]
+    "width": ["narrow", "normal", "wide"],
+    "colorOptional": ["border", "muted", "notice", "notice-border"],
+    "decor": { "heading2": ["plain", "rule"], "shadow": ["soft", "none"] },
+    "logo": ["lg", "md", "sm"]
   },
   "components": [
     {
@@ -30,7 +33,7 @@
         { "name": "justify", "type": "enum", "values": ["start", "center", "end", "between"] },
         { "name": "gap", "type": "space" },
         { "name": "wrap", "type": "enum", "values": ["true", "false"] },
-        { "name": "surface", "type": "enum", "values": ["none", "card", "notice"] }
+        { "name": "surface", "type": "enum", "values": ["none", "card", "notice", "accent"] }
       ],
       "render": { "tag": "div", "class": "wge-stack", "classes": ["direction", "align", "justify", "gap", "wrap", "surface"] }
     },
@@ -56,10 +59,13 @@
       "name": "Text",
       "kind": "text",
       "attributes": [
-        { "name": "size", "type": "enum", "values": ["sm", "md", "lg"] },
-        { "name": "align", "type": "enum", "values": ["start", "center", "end"] }
+        { "name": "size", "type": "enum", "values": ["sm", "md", "lg", "xl"] },
+        { "name": "align", "type": "enum", "values": ["start", "center", "end"] },
+        { "name": "tone", "type": "enum", "values": ["muted"] },
+        { "name": "tracking", "type": "enum", "values": ["wide", "wider"] },
+        { "name": "frame", "type": "enum", "values": ["outline"] }
       ],
-      "render": { "tag": "p", "class": "wge-text", "classes": ["size", "align:text-align"] }
+      "render": { "tag": "p", "class": "wge-text", "classes": ["size", "align:text-align", "tone", "tracking", "frame"] }
     },
     {
       "name": "Button",
@@ -67,9 +73,10 @@
       "excludes": ["Link"],
       "attributes": [
         { "name": "href", "type": "url", "required": true },
-        { "name": "variant", "type": "enum", "values": ["primary", "secondary"] }
+        { "name": "variant", "type": "enum", "values": ["primary", "secondary"] },
+        { "name": "width", "type": "enum", "values": ["full", "full-narrow"] }
       ],
-      "render": { "tag": "a", "class": "wge-button", "classes": ["variant"], "attrs": ["href"] }
+      "render": { "tag": "a", "class": "wge-button", "classes": ["variant", "width:button-width"], "attrs": ["href"] }
     },
     {
       "name": "Image",
@@ -90,7 +97,7 @@
       "attributes": [
         { "name": "src", "type": "embed", "required": true },
         { "name": "title", "type": "string", "required": true },
-        { "name": "ratio", "type": "enum", "values": ["16:9", "4:3", "1:1", "3:4"] }
+        { "name": "ratio", "type": "enum", "values": ["16:9", "16:10", "4:3", "1:1", "3:4"] }
       ],
       "render": { "tag": "iframe", "class": "wge-embed", "classes": ["ratio:embed-ratio"], "attrs": ["src", "title"], "fixed": [["loading", "lazy"]], "close": true },
       "preview": "placeholder"
@@ -103,7 +110,10 @@
         { "name": "group", "type": "string" },
         { "name": "level", "type": "int", "min": 2, "max": 5 },
         { "name": "view", "type": "enum", "values": ["cards", "table", "logos"] },
-        { "name": "switch", "type": "enum", "values": ["links", "filter", "tabs"] }
+        { "name": "switch", "type": "enum", "values": ["links", "filter", "tabs", "none"] },
+        { "name": "titles", "type": "enum", "values": ["hidden"] },
+        { "name": "frame", "type": "enum", "values": ["square"] },
+        { "name": "caption", "type": "string" }
       ],
       "render": { "tag": "div", "class": "wge-collection", "close": true, "collection": true },
       "preview": "placeholder"
