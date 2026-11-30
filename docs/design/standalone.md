@@ -267,6 +267,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - 設定は `wge-<乱数>/settings.php`（配列を返す PHP。万一配られても中身は出ない）
   - `editorUrl`（`https://cms.example.com/` か `https://example.com/cms/`。オリジンとフォルダはここから決める）、`siteUrl`、`siteDir`、`siteName`、`blogTitle`、`sameOriginScripts`、`siteHtaccess`（§8.2）、`data`（既定は `wge-<乱数>/data`）
   - 足りなければ 503 で、理由はサーバーのエラーログに出る
+  - 書き換えてから効くまで、数秒かかることがある（OPcache が `settings.php` を読み直すのは、既定で 2 秒ごと。`php:8.3-apache` で見た）
 - CGI・FastCGI などで `getallheaders()` が無いサーバーでは、`$_SERVER` の `HTTP_*` と `CONTENT_TYPE` から見出しを組み立てる（`Standalone::headersFrom`）。無いままだと `Host` が空で、全部 403 になる
 - SSH のある契約では `php <公開フォルダ>/index.php --rebuild` と `--add-admin` も使える（`index.php` 経由で同じ設定を読む）
 

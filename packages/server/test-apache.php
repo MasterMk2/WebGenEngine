@@ -101,11 +101,13 @@ function cli(array $args, string $stdin = ''): array
     return [proc_close($proc), $out];
 }
 
-// A setting of a layout's settings.php, changed as the operator would.
+// A setting of a layout's settings.php, changed as the operator would. OPcache looks at a file
+// again every 2 seconds (opcache.revalidate_freq), so the change is waited for.
 function setSetting(string $file, string $from, string $to): void
 {
     $text = (string) file_get_contents($file);
     file_put_contents($file, str_replace($from, $to, $text));
+    sleep(3);
 }
 $page = "<Section>\n  <Heading level=\"1\">合成の祭へようこそ</Heading>\n</Section>\n";
 
