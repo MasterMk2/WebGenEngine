@@ -240,6 +240,8 @@ export function createEntries(types, deps) {
     targets: [],
     // Whether the form holds the thing `id` as read: only then is anything of it saved or published.
     ready: false,
+    // Whether this form has saved the thing: what the save line says when nothing waits.
+    savedHere: false,
   };
   // Counts the opening of things: a thing read after another was opened leaves the form alone.
   let opening = 0;
@@ -275,7 +277,7 @@ export function createEntries(types, deps) {
     // in, no buttons, no version to save by. (It used to show the last thing's fields, and what was
     // written there was sent to this thing with the last one's content and version.)
     clearTimeout(form.timer);
-    Object.assign(form, { id: null, ready: false, timer: null, revision: 0, savedSource: null, live: false, changed: false });
+    Object.assign(form, { id: null, ready: false, timer: null, revision: 0, savedSource: null, live: false, changed: false, savedHere: false });
     form.listTitle ??= document.title;
     $('posts').hidden = true;
     $('entry').hidden = false;
@@ -642,10 +644,18 @@ export function createEntries(types, deps) {
       saveState('直すまで保存しません', 'error');
       return;
     }
-    if (source === form.savedSource) return;
+    // Back to what is saved: nothing waits, and what was said of the change is over.
+    if (source === form.savedSource) {
+      form.timer = null;
+      saveState(...savedLine());
+      return;
+    }
     saveState('書いています…');
     form.timer = setTimeout(() => queueSave(), SAVE_DELAY);
   }
+
+  // The save line when what is written is saved: nothing until this form saves.
+  const savedLine = () => (form.savedHere ? ['保存しました', 'ok'] : ['', '']);
 
   function queueSave() {
     clearTimeout(form.timer);
@@ -665,7 +675,8 @@ export function createEntries(types, deps) {
     if (!form.ready || form.id !== id) return res.ok === true;
     if (res.ok) {
       Object.assign(form, { revision: res.revision, savedSource: source, changed: res.unpublishedChanges ?? true });
-      saveState('保存しました', 'ok');
+      form.savedHere = true;
+      saveState(...savedLine());
       showState();
       return true;
     }
