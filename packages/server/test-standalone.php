@@ -12,6 +12,7 @@ require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
+require __DIR__ . '/Plugins.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Standalone.php';
@@ -19,6 +20,8 @@ require __DIR__ . '/Standalone.php';
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Plugins;
+use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
@@ -285,6 +288,9 @@ $ways = [
     ['POST', '/api/pages/nopage/undo-publish', 'publish'],
     ['POST', '/api/pages/nopage/delete', 'publish'],
     ['POST', '/api/pages/nopage/restore', 'publish'],
+    ['GET', '/api/plugins', 'admin'],
+    ['POST', '/api/plugins/nothing/enable', 'admin'],
+    ['POST', '/api/plugins/nothing/disable', 'admin'],
     ['GET', '/api/users', 'admin'],
     ['POST', '/api/users', 'admin'],
     ['POST', '/api/users/nobody/role', 'admin'],
@@ -317,6 +323,11 @@ $apiWays = array_merge(
 );
 $missing = array_filter($apiWays, static fn (array $w): bool => Standalone::routeOf($w[0], $w[1]) === null);
 check(count($apiWays) >= 13 && $missing === [], 'every way Api answers has a row in the table: missing ' . json_encode(array_values($missing)));
+// Ways Api reads with a pattern (such as /api/plugins…): each has a row naming it.
+preg_match_all("#preg_match\('\\#\\^(/api/[a-z-]+)#", $apiSource, $patterns);
+$rows = implode("\n", array_column(Standalone::ROUTES, 1));
+$unlisted = array_filter(array_unique($patterns[1]), static fn (string $p): bool => !str_contains($rows, '#^' . $p . '/') && !str_contains($rows, '#^' . $p . '$'));
+check(in_array('/api/plugins', $patterns[1], true) && $unlisted === [], 'every way Api reads by a pattern has a row: missing ' . json_encode(array_values($unlisted)));
 foreach (Standalone::ROUTES as $route) {
     check(in_array($route[2], ['open', 'signed-in', 'edit', 'publish', 'admin'], true) && (!isset($route[3]) || $route[3] === 'publish'), 'each row needs one of the five: ' . $route[1]);
 }
@@ -374,7 +385,52 @@ check($status === 403, 'a writer cannot delete');
 check($status === 200 && $restore === 403 && $restored === 200, 'an editor deletes, a writer cannot restore, an admin can');
 check(count(glob($site . '/sample/*.svg') ?: []) === count(glob($packages . '/editor/sample/*.svg') ?: []) && is_file($site . '/sample/cake.svg'), 'the sample images are copied beside published pages, as Front.php does');
 
-// ------------------------------------------------- part 9: the users, by an admin
+// ------------------------------------------------- part 9: plugins, turned on by admins only (plugins.md §5)
+
+$plData = $site . '-plugins';
+mkdir($plData . '/plugins/collection-filter', 0775, true);
+foreach (['plugin.json', 'filter.js'] as $f) {
+    copy($packages . '/plugins/collection-filter/' . $f, $plData . '/plugins/collection-filter/' . $f);
+}
+$plDb = PageStore::openDatabase('sqlite::memory:');
+$plAccounts = new Accounts($plDb, $now, hashOptions: $cheap);
+$plAccounts->addUser('admin', 'admin', $pw['admin']);
+$plAccounts->addUser('editor', 'editor', $pw['editor']);
+$plugins = Plugins::open($plDb, $plData . '/plugins', null);
+$schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+$plApi = new Api($plDb, $plData . '/site', $format, $renderer, $now, hosts: [$host], siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: $plugins->resolve()['data'], plugins: $plugins);
+$plSa = new Standalone($plAccounts, $plApi, $plDb, $packages, $plData . '/site', ['http://127.0.0.1:8770'], null, $now, copySamples: false);
+$plJar = [];
+$plReq = static function (string $method, string $target, ?array $body, string $as) use ($plSa, &$plJar, $json, $host): array {
+    $h = ['host' => $host] + ($method === 'POST' ? $json : []) + (isset($plJar[$as]) ? ['cookie' => 'wge-session=' . $plJar[$as]] : []);
+    [$status, $replyHeaders, $out] = $plSa->handle($method, $target, $body === null ? '' : json_encode($body), $h);
+    if (preg_match('/^wge-session=([^;]+)/', $replyHeaders['Set-Cookie'] ?? '', $m) === 1) {
+        $plJar[$as] = $m[1];
+    }
+    return [$status, json_decode($out, true)];
+};
+$plReq('POST', '/api/login', ['name' => 'admin', 'password' => $pw['admin']], 'admin');
+$plReq('POST', '/api/login', ['name' => 'editor', 'password' => $pw['editor']], 'editor');
+[, $body] = $plReq('GET', '/api/ping', null, 'editor');
+check(($body['plugins'] ?? null) === true, 'ping says there are plugins (the editor shows the link to admins only)');
+[$status, $body] = $plReq('GET', '/api/plugins', null, 'editor');
+check($status === 403 && $body['need'] === 'admin', 'an editor cannot list the plugins');
+[$status, $body] = $plReq('GET', '/api/plugins', null, 'admin');
+check($status === 200 && array_column($body['plugins'], 'id') === ['collection-filter'] && $body['plugins'][0]['state'] === 'off', 'an admin lists them, off until turned on');
+[$status] = $plReq('POST', '/api/plugins/collection-filter/enable', ['permissions' => ['viewer-script']], 'editor');
+check($status === 403, 'an editor cannot turn one on');
+[$status, $body] = $plReq('POST', '/api/plugins/collection-filter/enable', ['permissions' => ['viewer-script']], 'admin');
+check($status === 200 && $body['plugins'][0]['state'] === 'on', 'an admin turns it on, with the rights shown');
+[$status] = $plReq('POST', '/api/plugins/collection-filter/disable', [], 'editor');
+[$adminStatus, $body] = $plReq('POST', '/api/plugins/collection-filter/disable', [], 'admin');
+check($status === 403 && $adminStatus === 200 && $body['plugins'][0]['state'] === 'off', 'and off: an admin only');
+$plSa = null;
+$plApi = null;
+$plugins = null;
+$plDb = null;
+removeTree($plData);
+
+// ------------------------------------------------- part 10: the users, by an admin
 
 [$status, , $body] = $req('GET', '/api/users', null, 'editor');
 check($status === 403 && $body['need'] === 'admin', 'only an admin lists the users');
@@ -429,7 +485,7 @@ $accounts->setDisabled('admin', false);
 $accounts->setRole('hanako', 'writer');
 $login('admin', $pw['admin']);
 
-// ------------------------------------------------- part 10: one's own password
+// ------------------------------------------------- part 11: one's own password
 
 $login('writer', $pw['writer']);
 $login('writer', $pw['writer'], 'writer-elsewhere');
@@ -450,7 +506,7 @@ check($status === 429 && $body['reason'] === 'throttled', 'guessing it from an o
 $clock += 900_001;
 $login('writer', 'writer-password-2');
 
-// ------------------------------------------------- part 11: signing out, and the record of changes
+// ------------------------------------------------- part 12: signing out, and the record of changes
 
 $login('editor', $pw['editor']);
 $editorToken = $jar['editor'];
@@ -469,7 +525,7 @@ check(in_array('editor', array_column($byPath('/api/pages/news/publish', 200), '
 check(array_filter($lines, static fn (array $l): bool => $l['path'] === '/api/ping' || $l['path'] === '/api/pages') === [], 'reading is not recorded');
 check(count($byPath('/api/pages/nopage/load')) === 3, 'a change refused before signing in is not recorded; one signed in is');
 
-// ------------------------------------------------- part 12: the entry (standalone-entry.php)
+// ------------------------------------------------- part 13: the entry (standalone-entry.php)
 
 $data = $site . '-data';
 $run = static function (array $args, string $stdin, array $env = []) use ($data): array {

@@ -13,8 +13,8 @@
 //   WGE_SITE_URL    where the published site is seen (http:// or https://), for "サイトを見る"
 //   WGE_BLOG_TITLE  when set, the site is a blog with this name (docs/design/blog.md)
 //   WGE_SITE_NAME   when set, the site is pages written where their paths say (docs/design/site.md)
-// A theme of the site's own goes in WGE_DATA/theme.json, and a site's data types in
-// WGE_DATA/types.json, as with trusted-front.php.
+// A theme of the site's own goes in WGE_DATA/theme.json, a site's data types in
+// WGE_DATA/types.json, and its plugins in WGE_DATA/plugins/<id>/, as with trusted-front.php.
 // The first admin is made here, the password read from standard input (never an argument nor the
 // environment, which other people on the server may see):
 //   php packages/server/standalone-entry.php --add-admin <name>
@@ -30,6 +30,7 @@ require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
+require __DIR__ . '/Plugins.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Standalone.php';
@@ -40,6 +41,7 @@ use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\RenderError;
@@ -134,18 +136,25 @@ $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog
 $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl);
 $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR));
 $types = null;
+$declared = null;
 if ($sitePages !== null && is_file($data . '/types.json')) {
     try {
-        $types = Data::fromDeclaration(json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR));
+        $declared = json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR);
+        $types = Data::fromDeclaration($declared);
     } catch (\JsonException) {
         return $refuse('types.json is not JSON');
     } catch (DataError $e) {
         return $refuse('types.json: ' . $e->getMessage());
     }
 }
+// The plugins, read as trusted-front.php reads them (plugins.md): only admins turn one on (Standalone::ROUTES).
+$plugins = $sitePages !== null && is_dir($data . '/plugins') ? Plugins::open($db, $data . '/plugins', $declared) : null;
+if ($plugins !== null) {
+    $types = $plugins->resolve()['data'];
+}
 // The Host headers are the setting's, never the request's (DNS rebinding, server.md §2.2).
 $hosts = $origins === null ? [] : array_map(Standalone::hostOf(...), $origins);
-$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types);
+$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins);
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n");

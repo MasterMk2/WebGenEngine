@@ -342,6 +342,7 @@ body.posts-body { grid-template-rows: auto 1fr; }
 /* What the person's role may not do is not offered; the server refuses it anyway. Only with
    accounts (data-wge-can is set from ping), so the pages behind a front stay as they were. */
 body[data-wge-can]:not([data-wge-can~="publish"]) .needs-publish { display: none !important; }
+body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !important; }
 .signin-banner { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 6px 10px; border-radius: 6px; background: #fdecea; color: var(--danger); }
 .signin-form { display: grid; gap: 6px; justify-items: start; }
 .signin-form h1 { margin-bottom: 4px; }
