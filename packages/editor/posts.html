@@ -33,7 +33,8 @@
         <label for="new-path">書き出し先</label>
         <input id="new-path" name="path" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="new-path-hint" disabled>
       </span>
-      <button type="submit" class="primary" id="create" disabled>書き始める</button>
+      <!-- Usable once the list is read (posts.mjs). autocomplete="off": Firefox would otherwise bring back the state it had before a reload. -->
+      <button type="submit" class="primary" id="create" disabled autocomplete="off">書き始める</button>
     </div>
     <p class="posts-hint" id="new-path-hint" hidden>サイトの中の場所です（例: exhibitors.html、en/index.html）。英小文字・数字・ハイフンで書きます。あとから変えられます。</p>
   </form>
