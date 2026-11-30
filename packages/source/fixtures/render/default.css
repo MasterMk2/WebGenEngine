@@ -74,7 +74,7 @@ a:focus-visible { outline: 2px solid var(--wge-color-primary); outline-offset: 2
 .wge-surface-none { padding: 0; }
 .wge-surface-card { padding: var(--wge-space-md); background: var(--wge-color-background); color: var(--wge-color-text); border: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-radius: var(--wge-radius); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
 .wge-surface-notice { padding: var(--wge-space-md); background: var(--wge-color-notice, var(--wge-color-subtle)); color: var(--wge-color-text); border-inline-start: 4px solid var(--wge-color-notice-border, var(--wge-color-primary)); border-radius: var(--wge-radius); }
-/* A card with a line of the main colour along its top and no shadow (rendering.md §7.10). */
+/* A card with a line of the main colour along its top and no shadow (rendering.md §7.11). */
 .wge-surface-accent { padding: var(--wge-space-md); background: var(--wge-color-background); color: var(--wge-color-text); border: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-block-start: 3px solid var(--wge-color-primary); border-radius: var(--wge-radius); }
 :is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) a:not(.wge-button, .wge-nav-link) { color: var(--wge-color-primary); }
 
@@ -92,7 +92,7 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-text-align-center { text-align: center; }
 .wge-text-align-end { text-align: end; }
 /* Quieter words (theme color.muted). On a coloured section they are the section's own light text a
-   little toward its ground, and in a card or notice the page's again (rendering.md §7.10). */
+   little toward its ground, and in a card or notice the page's again (rendering.md §7.11). */
 .wge-tone-muted { color: var(--wge-color-muted, color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background))); }
 .wge-bg-primary .wge-tone-muted { color: color-mix(in srgb, var(--wge-color-on-primary) 85%, var(--wge-color-primary)); }
 .wge-bg-inverse .wge-tone-muted { color: color-mix(in srgb, var(--wge-color-on-inverse) 85%, var(--wge-color-inverse)); }
@@ -174,6 +174,15 @@ small { font-size: var(--wge-font-size-sm); }
 @media (max-width: 40rem) {
   .wge-nav { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 }
+
+/* The language switch (i18n.md §4): the server fills it with the page's other published languages,
+   the one shown named but not a link. With no other language it is empty and takes no room. */
+.wge-lang-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 0.125rem 0.25rem; }
+.wge-lang-switch:empty { display: none; }
+.wge-lang-current, .wge-lang-link { display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: 0.5rem; font-size: var(--wge-font-size-sm); white-space: nowrap; }
+.wge-lang-current { color: inherit; }
+.wge-lang-link { font-weight: 700; text-decoration: none; }
+.wge-lang-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* A list of data (data.md §4): cards in as many columns as fit, grouped under a heading each, with
    links to the groups first. A card that a link points at (exhibitors.html#…) is outlined. */

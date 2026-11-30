@@ -23,10 +23,17 @@ final class Site
     private const RESERVED = ['media', 'blog'];
     public const MAX_NAME = 120;
 
+    /** The languages a site may have, with the names its language switch shows (i18n.md §1, §4). */
+    public const LANG_NAMES = ['ja' => '日本語', 'en' => 'English'];
+
     /** @var array<string, list<string>> the attributes of type url, by component */
     private array $urlAttributes = [];
 
-    public function __construct(private readonly string $name, array $schema)
+    /**
+     * @param list<string>|null $langs the site's languages, the main one first (WGE_SITE_LANGS,
+     *   i18n.md); null for a site in one language, as before
+     */
+    public function __construct(private readonly string $name, array $schema, private readonly ?array $langs = null)
     {
         foreach ($schema['components'] as $c) {
             foreach ($c['attributes'] as $a) {
@@ -46,6 +53,46 @@ final class Site
     public static function isPart(string $pageId): bool
     {
         return $pageId === self::HEADER || $pageId === self::FOOTER;
+    }
+
+    /** @return list<string>|null the site's languages, the main one first; null without WGE_SITE_LANGS */
+    public function langs(): ?array
+    {
+        return $this->langs;
+    }
+
+    /**
+     * WGE_SITE_LANGS read (i18n.md §1): language codes joined by ",", the main one first, each
+     * once, two at least, and only those WGE has words for (ja, en). Null when it is not that.
+     *
+     * @return list<string>|null
+     */
+    public static function parseLangs(string $value): ?array
+    {
+        $langs = array_map('trim', explode(',', $value));
+        foreach ($langs as $lang) {
+            if (!array_key_exists($lang, self::LANG_NAMES)) {
+                return null;
+            }
+        }
+        return count($langs) >= 2 && count(array_unique($langs)) === count($langs) ? $langs : null;
+    }
+
+    /** A language's own header or footer (i18n.md §5): part-header-en for part-header and en. */
+    public static function partIn(string $part, string $lang): string
+    {
+        return $part . '-' . $lang;
+    }
+
+    /** Whether $pageId is the header or footer of one of the site's other languages. */
+    public function isLangPart(string $pageId): bool
+    {
+        foreach (array_slice($this->langs ?? [], 1) as $lang) {
+            if ($pageId === self::partIn(self::HEADER, $lang) || $pageId === self::partIn(self::FOOTER, $lang)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static function validName(string $name): bool

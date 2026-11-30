@@ -119,6 +119,13 @@
       "preview": "placeholder"
     },
     {
+      "name": "LangSwitch",
+      "kind": "void",
+      "attributes": [],
+      "render": { "tag": "div", "class": "wge-lang-switch", "close": true, "langSwitch": true },
+      "preview": "placeholder"
+    },
+    {
       "name": "Table",
       "kind": "container",
       "children": ["Row"],

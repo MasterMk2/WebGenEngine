@@ -60,6 +60,251 @@ final class Api
         /** The plugins the operator put in WGE_DATA/plugins/ (plugins.md); a site's only */
         private readonly ?Plugins $plugins = null,
     ) {
+        // A translation's language, its original and the original's version it was last published
+        // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
+        if ($this->langs() !== null) {
+            $this->db->exec('CREATE TABLE IF NOT EXISTS page_lang (
+                id TEXT PRIMARY KEY REFERENCES pages(id),
+                lang TEXT NOT NULL,
+                "of" TEXT NOT NULL REFERENCES pages(id),
+                based_on INTEGER
+            )');
+        }
+    }
+
+    // ------------------------------------------------------------ pages in two languages (i18n.md)
+
+    /** The site's languages, the main one first; null for a site in one language (and for a blog). */
+    private function langs(): ?array
+    {
+        return $this->site?->langs();
+    }
+
+    /** A site's or a blog's header or footer, and with languages each language's own (i18n.md §5). */
+    private function isPart(string $pageId): bool
+    {
+        return Site::isPart($pageId) || ($this->langs() !== null && $this->site->isLangPart($pageId));
+    }
+
+    /** @return array{lang: string, of: string, based_on: int|null}|null a translation's row; null for a page in the main language */
+    private function translationOf(string $pageId): ?array
+    {
+        $q = $this->db->prepare('SELECT lang, "of", based_on FROM page_lang WHERE id = ?');
+        $q->execute([$pageId]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        return $row === false ? null : ['lang' => (string) $row['lang'], 'of' => (string) $row['of'], 'based_on' => $row['based_on'] === null ? null : (int) $row['based_on']];
+    }
+
+    /** A site's page's language: its translation's, else the main one. */
+    private function langOf(string $pageId): string
+    {
+        return $this->translationOf($pageId)['lang'] ?? $this->langs()[0];
+    }
+
+    /** What the list and the meta say of a site's page's language (i18n.md §2.1); nothing without languages. */
+    private function langFields(string $pageId): array
+    {
+        if ($this->langs() === null) {
+            return [];
+        }
+        $t = $this->translationOf($pageId);
+        return $t === null ? ['lang' => $this->langs()[0]] : ['lang' => $t['lang'], 'of' => $t['of'], 'stale' => $this->isStale($pageId, $t)];
+    }
+
+    // Whether a translation on the site is behind its original: the original published a newer version
+    // after the translation was published (or was published only after it, based_on null). A
+    // translation that is not published, or whose original is not, is behind nothing (i18n.md §2).
+    private function isStale(string $pageId, array $t): bool
+    {
+        $q = $this->db->prepare('SELECT published FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $own = $q->fetchColumn();
+        $q->execute([$t['of']]);
+        $original = $q->fetchColumn();
+        if ($own === null || $own === false || $original === null || $original === false) {
+            return false;
+        }
+        return $t['based_on'] === null || (int) $original > $t['based_on'];
+    }
+
+    /** Whether load's meta names a translation's language or original, on a site with languages. */
+    private function wantsTranslation(mixed $meta): bool
+    {
+        return $this->langs() !== null && is_array($meta) && (array_key_exists('lang', $meta) || array_key_exists('of', $meta));
+    }
+
+    // A page a translation may be of: a site's page in the main language that is there and not deleted.
+    private function translatable(mixed $pageId): bool
+    {
+        if (!is_string($pageId) || preg_match('#^' . self::PAGE_ID . '$#D', $pageId) !== 1 || $this->isPart($pageId) || $this->isEntryId($pageId)
+            || $this->isPost($pageId) || $this->isDeleted($pageId) || $this->translationOf($pageId) !== null) {
+            return false;
+        }
+        $q = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        return $q->fetchColumn() !== false;
+    }
+
+    /**
+     * A new translation (i18n.md §2): its language is one of the site's others, its original a page
+     * in the main language, it has a path, and its original has no translation in that language yet
+     * (deleted ones count: they may be restored). The checks and the writes share one write lock,
+     * so two people making the same translation at once make one.
+     */
+    private function loadTranslation(PageStore $store, string $pageId, string $source, array $meta): array
+    {
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $refused = $this->refuseTranslation($pageId, $meta);
+            if ($refused !== null) {
+                $this->db->exec('ROLLBACK');
+                return $refused;
+            }
+            $state = $store->load($source);
+            $this->setMeta($pageId, $meta['title'], $meta['date'] ?? '', $meta['description'] ?? '', $meta['path']);
+            $this->db->prepare('INSERT INTO page_lang (id, lang, "of", based_on) VALUES (?, ?, ?, NULL)')->execute([$pageId, $meta['lang'], $meta['of']]);
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+        return self::reply(200, ['ok' => true] + $state + ['meta' => $this->metaOf($pageId)]);
+    }
+
+    private function refuseTranslation(string $pageId, array $meta): ?array
+    {
+        // An id that has its title already is another page, as for any new page.
+        if ($this->metaOf($pageId) !== null) {
+            return self::reply(409, ['ok' => false, 'reason' => 'exists']);
+        }
+        // The site's first page and a page others are translations of stay in the main language.
+        $q = $this->db->prepare('SELECT 1 FROM page_lang WHERE "of" = ?');
+        $q->execute([$pageId]);
+        $lang = $meta['lang'] ?? null;
+        if (!is_string($lang) || !in_array($lang, array_slice($this->langs(), 1), true) || $pageId === 'top' || $q->fetchColumn() !== false) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid', 'field' => 'lang']);
+        }
+        if (($meta['of'] ?? null) === $pageId || !$this->translatable($meta['of'] ?? null)) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid', 'field' => 'of']);
+        }
+        if (!array_key_exists('path', $meta)) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid-path']);
+        }
+        $q = $this->db->prepare('SELECT 1 FROM page_lang WHERE "of" = ? AND lang = ?');
+        $q->execute([$meta['of'], $lang]);
+        if ($q->fetchColumn() !== false) {
+            return self::reply(409, ['ok' => false, 'reason' => 'exists']);
+        }
+        return $this->checkPathFree($pageId, $meta['path']);
+    }
+
+    /**
+     * The pages of $pageId's pair that are on the site, by language in the site's order, each at the
+     * path it is written at: $path for $pageId itself, which is being written there.
+     *
+     * @return array<string, string>
+     */
+    private function livePair(string $pageId, string $path): array
+    {
+        $ids = [];
+        foreach ($this->pairOf($pageId) as $lang => $id) {
+            $at = $id === $pageId ? $path : $this->livePath($id);
+            if ($at !== null) {
+                $ids[$lang] = $at;
+            }
+        }
+        return $ids;
+    }
+
+    /** @return array<string, string> the original and its translations (deleted ones left out), by language in the site's order */
+    private function pairOf(string $pageId): array
+    {
+        $original = $this->translationOf($pageId)['of'] ?? $pageId;
+        $ids = [$this->langs()[0] => $original];
+        $q = $this->db->prepare('SELECT id, lang FROM page_lang WHERE "of" = ? AND id NOT IN (SELECT id FROM deleted_pages)');
+        $q->execute([$original]);
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $ids[(string) $r['lang']] ??= (string) $r['id'];
+        }
+        $pair = [];
+        foreach ($this->langs() as $lang) {
+            if (isset($ids[$lang])) {
+                $pair[$lang] = $ids[$lang];
+            }
+        }
+        return $pair;
+    }
+
+    // The head's links to the same page in the other languages (i18n.md §3): only with the site's URL
+    // and another language on the site; the main language's page is also the one for any other.
+    private function alternates(array $live): array
+    {
+        if (count($live) < 2 || $this->siteUrl === null || preg_match('#^https?://[^\s"<>]+$#D', $this->siteUrl) !== 1) {
+            return [];
+        }
+        $base = rtrim($this->siteUrl, '/') . '/';
+        $list = [];
+        foreach ($live as $lang => $path) {
+            $list[] = ['lang' => $lang, 'href' => $base . Site::addressOf($path)];
+        }
+        if (isset($live[$this->langs()[0]])) {
+            $list[] = ['lang' => 'x-default', 'href' => $base . Site::addressOf($live[$this->langs()[0]])];
+        }
+        return ['alternates' => $list];
+    }
+
+    // What the language switch of a page in $lang, $depth folders down, holds (i18n.md §4): the pair's
+    // other languages on the site as links relative to the page, its own named only. Nothing (an empty
+    // switch) when no other language is on the site.
+    private function langSwitch(array $live, string $lang, int $depth, string $indent): ?string
+    {
+        if (count($live) < 2) {
+            return null;
+        }
+        $up = str_repeat('../', $depth);
+        $out = '';
+        foreach ($live as $l => $path) {
+            $name = Site::LANG_NAMES[$l];
+            $out .= $indent . '  ' . ($l === $lang
+                ? '<span class="wge-lang-current" lang="' . $l . '">' . $name . '</span>'
+                : '<a class="wge-lang-link" href="' . str_replace(['&', '<', '>', '"'], ['&amp;', '&lt;', '&gt;', '&quot;'], Site::relative('/' . Site::addressOf($path), $up)) . '" hreflang="' . $l . '" lang="' . $l . '">' . $name . '</a>') . "\n";
+        }
+        return $out;
+    }
+
+    // After a page of a pair is published, moved or taken back: the pair's other pages on the site
+    // again, as their links to it (the head's and the language switch's) changed.
+    private function rewritePartners(string $pageId): void
+    {
+        if ($this->langs() === null || $this->isPart($pageId) || $this->isPost($pageId) || $this->isEntryId($pageId)) {
+            return;
+        }
+        foreach ($this->pairOf($pageId) as $id) {
+            if ($id === $pageId || $this->livePath($id) === null) {
+                continue;
+            }
+            try {
+                $source = (new PageStore($this->db, $id, $this->now))->publishedSource();
+            } catch (PageNotLoaded) {
+                continue;
+            }
+            if ($source !== null) {
+                $this->writeSitePage($id, $source, false);
+            }
+        }
+    }
+
+    // The header or footer for a page in $lang: the language's own when it is published, else the
+    // main language's (i18n.md §5).
+    private function partFor(string $part, ?string $lang, int $depth): ?Document
+    {
+        if ($lang !== null && $lang !== $this->langs()[0]) {
+            $own = $this->partOf(Site::partIn($part, $lang), $depth);
+            if ($own !== null) {
+                return $own;
+            }
+        }
+        return $this->partOf($part, $depth);
     }
 
     // ------------------------------------------------------------ plugins (plugins.md)
@@ -400,7 +645,8 @@ final class Api
         if ($method === 'GET' && $path === '/api/ping') {
             return self::reply(200, ['ok' => true] + ($this->siteUrl !== null ? ['siteUrl' => $this->siteUrl] : []) + ($this->blog !== null ? ['blog' => true, 'blogTitle' => $this->blog->title()] : [])
                 + ($this->site !== null ? ['site' => true, 'siteName' => $this->site->name()] : []) + ($this->hasParts() ? ['parts' => true] : [])
-                + ($this->hasData() ? ['types' => $this->data->forEditor()] : []) + ($this->hasPlugins() ? ['plugins' => true] : []));
+                + ($this->hasData() ? ['types' => $this->data->forEditor()] : []) + ($this->hasPlugins() ? ['plugins' => true] : [])
+                + ($this->langs() !== null ? ['langs' => $this->langs()] : []));
         }
         // The plugins and turning them on and off (plugins.md §3). Without a plugins folder, these are not here.
         if ($this->hasPlugins() && preg_match('#^/api/plugins(?:/(' . Plugins::ID . ')/(enable|disable))?$#D', $path, $m) === 1) {
@@ -438,8 +684,8 @@ final class Api
         if ($this->blog !== null && $this->site === null && $pageId === 'top') {
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
-        // A site's or a blog's own parts are its header and footer only.
-        $isPart = $this->hasParts() && Site::isPart($pageId);
+        // A site's or a blog's own parts are its header and footer only (and each language's, i18n.md §5).
+        $isPart = $this->hasParts() && $this->isPart($pageId);
         if ($this->hasParts() && !$isPart && str_starts_with($pageId, Site::PART_PREFIX)) {
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
@@ -490,10 +736,15 @@ final class Api
                 if ($isPart && $meta !== null) {
                     return self::reply(409, ['ok' => false, 'reason' => 'part']);
                 }
+                // A translation is a site's page, never a post (i18n.md §2).
+                $translation = $this->wantsTranslation($meta);
                 // In a site with a blog, a new page given no path is a post (site.md §9).
-                $post = $this->withBlog() && is_array($meta) && !array_key_exists('path', $meta) && $pageId !== 'top';
+                $post = !$translation && $this->withBlog() && is_array($meta) && !array_key_exists('path', $meta) && $pageId !== 'top';
                 if ($meta !== null && ($problem = $this->checkMeta($meta, $post)) !== null) {
                     return $problem;
+                }
+                if ($translation) {
+                    return $this->loadTranslation($store, $pageId, $source, $meta);
                 }
                 if ($meta !== null && $this->site !== null) {
                     // An id that has its title already is another page: never open it in its place.
@@ -512,7 +763,7 @@ final class Api
                 // fields filled as it is written now, so its title and path can be set in the editor.
                 $kept = $this->metaOf($pageId);
                 if ($kept === null && $this->site !== null && !$isPart && !$this->isPost($pageId)) {
-                    $kept = ['title' => self::TITLES[$pageId] ?? $pageId, 'date' => '', 'description' => '', 'path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []);
+                    $kept = ['title' => self::TITLES[$pageId] ?? $pageId, 'date' => '', 'description' => '', 'path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($pageId);
                 }
                 return self::reply(200, ['ok' => true] + $state + ['meta' => $kept]);
             case 'draft':
@@ -569,7 +820,12 @@ final class Api
                 }
                 $result = $store->publish($revision);
                 if ($result['ok']) {
+                    // A translation is now as new as the original's version on the site (i18n.md §2).
+                    if ($this->langs() !== null && ($t = $this->translationOf($pageId)) !== null) {
+                        $this->db->prepare('UPDATE page_lang SET based_on = (SELECT published FROM pages WHERE id = ?) WHERE id = ?')->execute([$t['of'], $pageId]);
+                    }
                     $this->writeSite($pageId, $store->publishedSource(), true);
+                    $this->rewritePartners($pageId);
                     // The posts on either side now link to it (blog.md §10).
                     if ($this->isBlogPost($pageId)) {
                         $this->rewriteBlogPosts();
@@ -589,6 +845,7 @@ final class Api
                     $this->rewriteForData();
                 } elseif ($result['ok']) {
                     $this->writeSite($pageId, $store->publishedSource());
+                    $this->rewritePartners($pageId);
                     if ($this->isBlogPost($pageId)) {
                         $this->rewriteBlogPosts();
                     }
@@ -731,7 +988,7 @@ final class Api
             return $meta + ['kind' => 'post'];
         }
         // A site's page: where it goes when next published, and where it is now (null: nowhere).
-        return $meta + ['path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []);
+        return $meta + ['path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($pageId);
     }
 
     // A null description (or path) keeps the one stored (or none, for a new row).
@@ -757,7 +1014,7 @@ final class Api
      */
     private function isPost(string $pageId): bool
     {
-        if (!$this->withBlog() || $pageId === 'top' || Site::isPart($pageId) || $this->isEntryId($pageId)) {
+        if (!$this->withBlog() || $pageId === 'top' || $this->isPart($pageId) || $this->isEntryId($pageId)) {
             return false;
         }
         $q = $this->db->prepare('SELECT path FROM page_meta WHERE id = ?');
@@ -799,7 +1056,7 @@ final class Api
             return null;
         }
         foreach ($this->db->query('SELECT id FROM pages')->fetchAll(PDO::FETCH_COLUMN) as $other) {
-            if ((string) $other !== $pageId && !Site::isPart((string) $other) && !$this->isEntryId((string) $other) && !$this->isPost((string) $other) && $this->pathOf((string) $other) === $path) {
+            if ((string) $other !== $pageId && !$this->isPart((string) $other) && !$this->isEntryId((string) $other) && !$this->isPost((string) $other) && $this->pathOf((string) $other) === $path) {
                 return self::reply(409, ['ok' => false, 'reason' => 'path-taken']);
             }
         }
@@ -810,7 +1067,7 @@ final class Api
     // The header and footer have no file of their own; the pages they go in are written already.
     private function checkWritable(string $pageId): ?array
     {
-        if (Site::isPart($pageId)) {
+        if ($this->isPart($pageId)) {
             return null;
         }
         foreach ([[$this->pathOf($pageId), $pageId], ['style.css', '']] as [$path, $owner]) {
@@ -885,7 +1142,7 @@ final class Api
             WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
         $pages = [];
         foreach ($rows as $r) {
-            if (($this->blog !== null && $this->site === null && $r['id'] === 'top') || ($publishedOnly && $r['published'] === null) || ($this->hasParts() && Site::isPart((string) $r['id'])) || $this->isEntryId((string) $r['id'])) {
+            if (($this->blog !== null && $this->site === null && $r['id'] === 'top') || ($publishedOnly && $r['published'] === null) || ($this->hasParts() && $this->isPart((string) $r['id'])) || $this->isEntryId((string) $r['id'])) {
                 continue;
             }
             $post = $this->isPost((string) $r['id']);
@@ -904,7 +1161,7 @@ final class Api
             if ($post) {
                 $pages[] = $page + ['kind' => 'post'];
             } else {
-                $pages[] = $this->site !== null ? $page + ['path' => $this->pathOf($page['id']), 'livePath' => $this->livePath($page['id'])] + ($this->withBlog() ? ['kind' => 'page'] : []) : $page;
+                $pages[] = $this->site !== null ? $page + ['path' => $this->pathOf($page['id']), 'livePath' => $this->livePath($page['id'])] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($page['id']) : $page;
             }
         }
         if ($this->site !== null && $kind !== 'post') {
@@ -1029,7 +1286,7 @@ final class Api
         }
         // A blog's header or footer is in every post and in the contents page (blog.md §8), which
         // the caller writes after this; it has no file of its own.
-        if ($this->blog !== null && Site::isPart($pageId)) {
+        if ($this->blog !== null && $this->isPart($pageId)) {
             $this->writeBlogPosts();
             return;
         }
@@ -1099,7 +1356,7 @@ final class Api
     /** Whether $pageId is one of the blog's posts: a blog alone's pages but its contents and parts, or a site's blog's posts. */
     private function isBlogPost(string $pageId): bool
     {
-        if ($this->blog === null || $pageId === 'top' || Site::isPart($pageId)) {
+        if ($this->blog === null || $pageId === 'top' || $this->isPart($pageId)) {
             return false;
         }
         return $this->site === null || $this->isPost($pageId);
@@ -1158,12 +1415,19 @@ final class Api
     private function listParts(): array
     {
         $parts = [];
-        foreach ([Site::HEADER, Site::FOOTER] as $id) {
+        // With languages, each part says its language, and each other language's own header and
+        // footer come after the main ones (i18n.md §5).
+        $langs = $this->langs();
+        $ids = [Site::HEADER => $langs[0] ?? null, Site::FOOTER => $langs[0] ?? null];
+        foreach (array_slice($langs ?? [], 1) as $lang) {
+            $ids[Site::partIn(Site::HEADER, $lang)] = $lang;
+            $ids[Site::partIn(Site::FOOTER, $lang)] = $lang;
+        }
+        foreach ($ids as $id => $lang) {
             $q = $this->db->prepare('SELECT published, draft_saved_at FROM pages WHERE id = ?');
             $q->execute([$id]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
-            $parts[] = [
-                'id' => $id,
+            $parts[] = ['id' => $id] + ($lang === null ? [] : ['lang' => $lang]) + [
                 'loaded' => $row !== false,
                 'published' => $row !== false && $row['published'] !== null,
                 'savedAt' => $row !== false && $row['draft_saved_at'] !== null ? (int) $row['draft_saved_at'] : null,
@@ -1215,7 +1479,7 @@ final class Api
 
     private function writeSitePage(string $pageId, ?string $source, bool $move): void
     {
-        if (Site::isPart($pageId)) {
+        if ($this->isPart($pageId)) {
             $this->rewriteAll();
             if ($this->withBlog()) {
                 $this->rewritePosts();
@@ -1233,12 +1497,22 @@ final class Api
         $meta = $this->metaOf($pageId);
         $title = $meta['title'] ?? (self::TITLES[$pageId] ?? $pageId);
         $depth = Site::depth($path);
+        // With languages (i18n.md §3–§5): the page's own language, the links to its pair's other pages
+        // on the site in the head and the language switch, and its language's header and footer.
+        $lang = $this->langs() === null ? null : $this->langOf($pageId);
+        $renderer = $this->rendererAt($depth, $path);
         try {
             $doc = $this->format->parse($source);
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
             $this->site->relink($doc, $depth);
+            $head = $this->siteHead($path, $doc, $meta['description'] ?? '');
+            if ($lang !== null) {
+                $pair = $this->livePair($pageId, $path);
+                $renderer = $renderer->withLangSwitch(fn (string $indent): ?string => $this->langSwitch($pair, $lang, $depth, $indent));
+                $head += $this->alternates($pair);
+            }
             // Only the published versions of the header and footer go in: never their drafts.
-            $html = $this->rendererAt($depth, $path)->renderPage($doc, $title, 'ja', str_repeat('../', $depth) . 'style.css', false, $this->siteHead($path, $doc, $meta['description'] ?? ''), $this->partOf(Site::HEADER, $depth), $this->partOf(Site::FOOTER, $depth), $this->pageScripts($doc, $depth));
+            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', str_repeat('../', $depth) . 'style.css', false, $head, $this->partFor(Site::HEADER, $lang, $depth), $this->partFor(Site::FOOTER, $lang, $depth), $this->pageScripts($doc, $depth));
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;

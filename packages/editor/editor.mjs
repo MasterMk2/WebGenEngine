@@ -8,7 +8,7 @@ import { slotIndex, slotGuide, nearEdge, moveArgs } from './slots.mjs';
 import { inlineFromDom } from './inline-dom.mjs';
 import { createPageStore } from './store.mjs';
 import { createHttpStore } from './http-store.mjs';
-import { addressOf, cleanPath, cleanTitle, embedSrcFrom, FOOTER, HEADER, isPart, PAGE_ID, pageHref, partTemplate, postTemplate } from './posts-core.mjs';
+import { addressOf, cleanPath, cleanTitle, embedSrcFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 
@@ -30,7 +30,7 @@ const components = new Map(schema.components.map((c) => [c.name, c]));
 const NAMES = {
   Section: '区画', Stack: '並び', Grid: '格子', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '地図・埋め込み',
   Table: '表', Row: '行', HeaderCell: '見出しのセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', Html: 'HTML', document: 'ページ',
-  Collection: 'データの一覧',
+  Collection: 'データの一覧', LangSwitch: '言語の切り替え',
 };
 const ATTRS = {
   padding: '上下の余白', background: '背景', width: '中身の幅', direction: '向き', align: '揃え', justify: '並びの配置',
@@ -57,7 +57,7 @@ const VALUES = {
   card: 'カード', notice: 'お知らせ枠', row: 'この行の見出し', col: 'この列の見出し', page: '今いる所として目立たせる',
   // How a list of data is shown, and how its groups are switched (data.md §9.2).
   cards: 'カード', table: '表', logos: 'ロゴの格子', links: '区分の見出しへのリンク', filter: '絞り込みのボタン', tabs: 'タブ（区分を 1 つずつ）',
-  // Looks for a site's own look (rendering.md §7.10, data.md §9.11).
+  // Looks for a site's own look (rendering.md §7.11, data.md §9.11).
   accent: '上に線のカード', xl: '特大（表示用）', muted: '控えめ', wider: 'もっと広い', outline: '線で囲んだ札',
   'full-narrow': '狭い画面だけ全幅', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
 };
@@ -79,6 +79,8 @@ const TEMPLATES = {
   ] },
 };
 TEMPLATES.Embed = { type: 'Embed', props: { src: 'https://www.google.com/maps/embed?pb=', title: '地図' } };
+// The language switch (i18n.md §4): offered on a site with languages only; the server fills it.
+TEMPLATES.LangSwitch = { type: 'LangSwitch', props: {} };
 // A table starts as two rows of a header cell and a cell (the most common: an outline of facts).
 const headed = (head, body) => ({ type: 'Row', props: {}, children: [
   { type: 'HeaderCell', props: { scope: 'row' }, children: [{ type: 'text', value: head }] },
@@ -292,15 +294,21 @@ function render() {
   frameWrap.classList.toggle('stale', Boolean(state.sourceError));
   previewScroll = frame.contentWindow?.scrollY ?? previewScroll;
   // Inert: an embed or Html in the header or footer is a frame here, never loaded (rendering.md §7.2).
-  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${renderer.renderFragment(doc, '  ', { inert: true, collectionLabel })}</${tag}>` : '');
+  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${renderer.renderFragment(doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel() })}</${tag}>` : '');
+  // A page in another language is previewed in it, with that language's parts, or the main ones
+  // until its own are published (i18n.md §5).
+  const list = siteMode ? 'ページ' : '記事';
+  const shared = (lang) => (siteLangs.length < 2 ? `全ページ共通。${list}の一覧から直します`
+    : lang === pageLang ? `${LANG_WORDS[lang]}のページに共通。${list}の一覧から直します`
+      : `${LANG_WORDS[lang]}のもの。${LANG_WORDS[pageLang]}のものを公開するまで入ります。${list}の一覧から直します`);
   frame.srcdoc = [
-    '<!doctype html><html lang="ja"><head><meta charset="utf-8">',
+    `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
     `<style>${renderer.stylesheet()}${PREVIEW_CSS}</style></head><body>`,
-    part('header', 'wge-site-header', siteParts.header, `ヘッダー（全ページ共通。${siteMode ? 'ページ' : '記事'}の一覧から直します）`),
+    part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     '<main class="wge-page" data-wge-path="">',
-    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel }),
+    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel() }),
     '</main>',
-    part('footer', 'wge-site-footer', siteParts.footer, `フッター（全ページ共通。${siteMode ? 'ページ' : '記事'}の一覧から直します）`),
+    part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     '</body></html>',
   ].join('\n');
   renderProps();
@@ -311,22 +319,58 @@ function render() {
 
 // The site's published header and footer, drawn around a page in the preview as every page
 // carries them (site.md §5). Read once when the editor opens; none for the parts themselves.
-let siteParts = { header: null, footer: null };
+let siteParts = { header: null, footer: null, headerLang: null, footerLang: null };
+
+// The list of pages, read once when the editor opens (the parts and a translation's original).
+const siteList = () => fetch('../api/pages', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+
+// The published source of a part in the list, or null.
+const partSource = (res, id) => {
+  const source = res?.parts?.find?.((p) => p.id === id)?.source;
+  return typeof source === 'string' ? source : null;
+};
 
 async function loadSiteParts() {
-  const res = await fetch('../api/pages', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  const res = await siteList();
   const of = (id) => {
-    const source = res?.parts?.find?.((p) => p.id === id)?.source;
-    if (typeof source !== 'string') return null;
+    const source = partSource(res, id);
+    if (source === null) return null;
     try {
       return sf.parse(source);
     } catch {
       return null;
     }
   };
-  siteParts = { header: of(HEADER), footer: of(FOOTER) };
+  // A page in another language has that language's parts once published, else the main ones.
+  const main = siteLangs[0] ?? 'ja';
+  const pick = (part) => {
+    const own = pageLang !== main ? of(`${part}-${pageLang}`) : null;
+    return own ? [own, pageLang] : [of(part), main];
+  };
+  const [header, headerLang] = pick(HEADER);
+  const [footer, footerLang] = pick(FOOTER);
+  siteParts = { header, footer, headerLang, footerLang };
+  if (translationOf) showOriginal(res);
   // Never while writing: rendering would drop what is being typed. The next render draws them.
   if ((siteParts.header || siteParts.footer) && !state.editing) render();
+}
+
+// The line under the toolbar of a translation (i18n.md §8): its original, opened by its title, and
+// whether the original has published a newer version since.
+function showOriginal(res) {
+  const pages = [...(Array.isArray(res?.pages) ? res.pages : []), ...(Array.isArray(res?.sitePages) ? res.sitePages : [])];
+  const original = pages.find((p) => p.id === translationOf);
+  const of = $('lang-bar-of');
+  of.replaceChildren(`${LANG_WORDS[pageLang] ?? pageLang}版です。`);
+  if (original) {
+    const a = document.createElement('a');
+    a.href = `index.html#p=${original.id}`;
+    a.textContent = original.title;
+    of.append(`元のページ（${LANG_WORDS[original.lang] ?? original.lang}）：`, a);
+  } else {
+    of.append(`元のページ（${translationOf}）は削除されています。`);
+  }
+  $('lang-bar').hidden = false;
 }
 
 // Runs once after the next preview load, to continue an action on the new document.
@@ -1178,6 +1222,8 @@ const collectionLabel = (props) => {
   const view = { table: '・表', logos: '・ロゴ' }[props.view] ?? '';
   return type ? `データの一覧：${type.label}${view}（公開すると、公開中の${type.label}がここに並びます）` : `データの一覧：${props.type}（この型はありません。何も出ません）`;
 };
+// The language switch's frame (i18n.md §4): what it will hold, or that this site has one language.
+const langSwitchLabel = () => (siteLangs.length > 1 ? '言語の切り替え（公開すると、このページのほかの言語の版のうち公開中のものへのリンクが入ります）' : '言語の切り替え（このサイトは言語が 1 つなので、何も出ません）');
 
 // Only what may stand in the target is offered (source-format.md §4.1).
 function fillInsertMenu(parentType) {
@@ -1198,6 +1244,12 @@ function fillInsertMenu(parentType) {
       b.setAttribute('role', 'menuitem');
       insertMenu.append(b);
     }
+  }
+  if (siteLangs.length > 1 && placeable(parentType, 'LangSwitch')) {
+    insertMenu.append(document.createElement('hr'));
+    const b = button(NAMES.LangSwitch, () => insertBlock('LangSwitch'));
+    b.setAttribute('role', 'menuitem');
+    insertMenu.append(b);
   }
 }
 
@@ -1437,6 +1489,14 @@ function renderProps() {
     note.textContent = '出し方の「表」は型の宣言に表の列が、「ロゴの格子」はロゴの絵があるときに使えます（無ければ何も出ません）。ロゴは、区分の 1 つ目が大きく、2 つ目が中くらい、3 つ目からは小さく並びます。区分の出し方の「絞り込みのボタン」と「タブ」は、区分で分けた一覧で、プラグイン「一覧の絞り込み」を有効にしたサイトで動きます。動かないときは、区分の見出しへのリンクのままです。区分の出し方の「なし」は区分へのリンクを出しません。区分の見出しを「出さない」にすると、画面には出さず読み上げには残します。ロゴの枠の「正方形」は、テーマで決めた大きさの正方形で並べます。表の題は、出し方が「表」のときに表の上に出ます。';
     panel.append(note);
   }
+  if (node.type === 'LangSwitch') {
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = siteLangs.length > 1
+      ? '公開すると、このページのほかの言語の版（公開中のもの）へのリンクと、いまの言語の名前が入ります。ふつうはヘッダーに置きます。ほかの言語の版が無い・公開していないときは、何も出ません。プレビューでは枠だけを出します。'
+      : 'このサイトには言語の設定が無いため、公開しても何も出ません。';
+    panel.append(note);
+  }
   if (node.type === 'Embed') {
     const note = document.createElement('p');
     note.className = 'note';
@@ -1586,6 +1646,13 @@ let postInSite = false;
 // A site's or a blog's header and footer (site.md §5, blog.md §8): edited here like a page, and
 // drawn around the other pages in the preview. Set at start-up from /api/ping.
 let hasParts = false;
+// A site's languages, the main one first (i18n.md §8; empty for one language), the language of the
+// page open, and the original it is a translation of (null for a page in the main language).
+let siteLangs = [];
+let pageLang = 'ja';
+let translationOf = null;
+// The header or footer, and with languages each other language's own (part-header-en, …).
+const isPart = (id) => isPartOf(id, siteLangs.slice(1));
 // Where a site's page goes when next published, and where it is written now (null: nowhere).
 const sitePaths = { path: null, livePath: null };
 // Replaced at start-up by the server's store when the editor is served with the PHP API
@@ -1623,11 +1690,13 @@ function showSaveState(kind) {
   // the press saves the text and then publishes it.
   // A site's page with a new path is published again to move it, even with the same content (site.md §3).
   const moving = siteMode && sitePaths.livePath !== null && sitePaths.path !== null && sitePaths.livePath !== sitePaths.path;
-  const live = !moving && state.source === saving.publishedSource && !state.editing?.dirty;
+  // A translation behind its original is published again to say it follows it, even unchanged (i18n.md §2).
+  const behind = translationOf !== null && !$('lang-bar-stale').hidden;
+  const live = !moving && !behind && state.source === saving.publishedSource && !state.editing?.dirty;
   const pub = $('publish');
   pub.disabled = live;
   pub.textContent = live ? '公開済み' : '公開';
-  pub.title = live ? '公開中のページと同じ内容です' : moving ? `公開して、書き出し先を ${sitePaths.path} へ移す` : 'いまの内容を公開する';
+  pub.title = live ? '公開中のページと同じ内容です' : moving ? `公開して、書き出し先を ${sitePaths.path} へ移す` : behind ? '公開し直して、元のページが新しくなった知らせを消す' : 'いまの内容を公開する';
 }
 
 // The save state when nothing is running: what the header shows after a no-op.
@@ -1981,6 +2050,8 @@ async function publish() {
     showPathNote();
     siteAddress();
   }
+  // A translation published again follows its original's version on the site (i18n.md §2).
+  if (translationOf) $('lang-bar-stale').hidden = true;
   showSaveState(restingSaveState());
   renderHistory();
   const actions = [{ label: '公開を取り消す', run: () => undoPublish(res.version.id) }];
@@ -2203,20 +2274,26 @@ if (dataTypes.length > 0 && pageId.startsWith('data-')) {
   await new Promise(() => {});
 }
 const siteName = siteMode && typeof ping.siteName === 'string' ? ping.siteName : '';
+// A site's languages (i18n.md §8): nothing of them shows without.
+if (siteMode && Array.isArray(ping.langs) && ping.langs.length > 1 && ping.langs.every((l) => typeof l === 'string')) siteLangs = ping.langs;
+pageLang = partLang(pageId) && isPart(pageId) ? partLang(pageId) : siteLangs[0] ?? 'ja';
 if (siteMode) $('posts-link').textContent = ping.blog === true ? '一覧' : 'ページの一覧';
 if (hasParts && isPart(pageId)) {
   SITE_URL = SITE_ROOT;
-  const name = pageId === HEADER ? 'ヘッダー' : 'フッター';
-  $('page-name').textContent = `${name}（すべてのページに共通）`;
+  const name = pageId.startsWith(HEADER) ? 'ヘッダー' : 'フッター';
+  $('page-name').textContent = siteLangs.length > 1 ? `${name}（${LANG_WORDS[pageLang] ?? pageLang}のすべてのページに共通）` : `${name}（すべてのページに共通）`;
   document.title = `${name} – エディタ`;
 }
 $('view-site').href = SITE_URL;
 // The header, footer and a site's first page start from a short page of their own, not the sample.
-// A blog is a folder of a larger site, so its name links to where the blog is seen.
+// A blog is a folder of a larger site, so its name links to where the blog is seen. Another
+// language's header or footer starts as a copy of the main one on the site (i18n.md §8).
 const blogTitle = typeof ping?.blogTitle === 'string' ? ping.blogTitle : '';
-const firstSource = hasParts && isPart(pageId)
-  ? (siteMode ? partTemplate(pageId, siteName) : partTemplate(pageId, blogTitle || 'ブログ', SITE_ROOT.startsWith('http') ? SITE_ROOT : null))
-  : !siteMode ? sample : postTemplate(siteName || 'トップページ');
+const mainPart = hasParts && isPart(pageId) && partLang(pageId) ? partSource(await siteList(), pageId.startsWith(HEADER) ? HEADER : FOOTER) : null;
+const firstSource = mainPart !== null && readable(mainPart) ? mainPart
+  : hasParts && isPart(pageId)
+    ? (siteMode ? partTemplate(pageId.startsWith(HEADER) ? HEADER : FOOTER, siteName) : partTemplate(pageId, blogTitle || 'ブログ', SITE_ROOT.startsWith('http') ? SITE_ROOT : null))
+    : !siteMode ? sample : postTemplate(siteName || 'トップページ');
 let page;
 if (ping?.wge === 1) {
   try {
@@ -2244,6 +2321,15 @@ if (serverMode) {
   postInSite = siteMode && page.meta?.kind === 'post';
   if (page.meta) showMeta(page.meta);
   if (siteMode && !isPart(pageId)) siteAddress();
+  // A translation (i18n.md §8): its language, and a line with its original (filled once the list is
+  // read) and whether the original is newer.
+  if (siteLangs.length > 1 && typeof page.meta?.lang === 'string') pageLang = page.meta.lang;
+  if (siteLangs.length > 1 && typeof page.meta?.of === 'string') {
+    translationOf = page.meta.of;
+    $('lang-bar-of').textContent = `${LANG_WORDS[pageLang] ?? pageLang}版です。`;
+    $('lang-bar-stale').hidden = page.meta.stale !== true;
+    $('lang-bar').hidden = false;
+  }
 }
 if (!page) {
   const legacy = storage.getItem(LEGACY_KEY);
