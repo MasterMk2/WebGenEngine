@@ -2766,6 +2766,38 @@ check(!str_contains($links, ' target="_blank" rel="noopener" target') && substr_
 $lk = null;
 removeTree($lkDir);
 
+// ------------------------------------------------------- part 23: an image field's longer side (data.md §9.14)
+
+// The shared cases (fixtures/data.json maxSides), whose maxSide data-core.mjs's maxSideOf reads.
+$sideOf = static fn (array $field): array => ['version' => 1, 'types' => [['id' => 'sponsor', 'label' => '協賛', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text'], $field]]]];
+foreach ($dataFixture['maxSides']['cases'] as $c) {
+    try {
+        $given = Data::fromDeclaration($sideOf($c['field']))->forEditor()[0]['fields'][1];
+        check($c['error'] === null && $given === $c['editor'], "data.json maxSides: {$c['name']}: " . json_encode($given, JSON_UNESCAPED_UNICODE));
+    } catch (DataError $e) {
+        check($e->key === $c['error'], "data.json maxSides: {$c['name']}: refused at {$e->key}");
+    }
+}
+// What JSON.parse cannot tell from an integer (so not in the shared cases): written with a point, or 1e3.
+foreach (['600.0' => 600.0, '1e3' => 1e3] as $what => $side) {
+    try {
+        Data::fromDeclaration($sideOf(['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image', 'maxSide' => $side]));
+        check(false, "types.json: maxSide {$what} is refused");
+    } catch (DataError $e) {
+        check($e->key === 'types[0].fields[1].maxSide', "types.json: maxSide {$what} is refused at {$e->key}");
+    }
+}
+// The editor gets it through ping; a declaration without one is given as before.
+$sideDir = sys_get_temp_dir() . '/wge-test-side-' . bin2hex(random_bytes(4));
+mkdir($sideDir);
+$sideApi = new Api(PageStore::openDatabase('sqlite::memory:'), $sideDir, $format, $renderer, site: new Site('合成の祭', $schema), data: Data::fromDeclaration($sideOf(['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image', 'maxSide' => 600])));
+[$status, $body] = $sideApi->handle('GET', '/api/ping', '', []);
+check($status === 200 && ($body['types'][0]['fields'][1] ?? null) === ['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image', 'required' => false, 'maxSide' => 600], 'ping gives the editor an image field\'s maxSide: ' . json_encode($body['types'] ?? null, JSON_UNESCAPED_UNICODE));
+$sideNone = Data::fromDeclaration($sideOf(['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image']))->forEditor();
+check($sideNone[0]['fields'][1] === ['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image', 'required' => false], 'without maxSide, an image field is given as before: ' . json_encode($sideNone, JSON_UNESCAPED_UNICODE));
+$sideApi = null;
+removeTree($sideDir);
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }

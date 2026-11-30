@@ -133,5 +133,27 @@
       {"name":"a wrong value in the main language first","source":"{\"v\":1,\"fields\":{\"name\":\"xxxxxxxxxxxxxxxxxxxxx\"},\"tr\":{\"fr\":{}}}","langs":["en"],"error":{"code":"E_DATA_VALUE","field":"name"}},
       {"name":"a field the type does not have in the main language first","source":"{\"v\":1,\"fields\":{\"name\":\"a\",\"nothing\":\"x\"},\"tr\":{\"fr\":{}}}","langs":["en"],"error":{"code":"E_DATA_FIELD","field":"nothing"}}
     ]
+  },
+  "maxSides": {
+    "about": "An image field's maxSide (data.md §9.14): the longer side its pictures are made at most before they are sent, an integer from 160 to 4000, for an image field only. Data.php refuses any other at error (the field is the second, after a text field name); editor is the field as GET /api/ping gives it, with maxSide only where it is written. maxSide is what data-core.mjs's maxSideOf reads from the field (1600 when there is none or Data.php would refuse it). A number written with a point (600.0) is in test.php only: JSON.parse reads it as 600.",
+    "cases": [
+      {"name":"none: the editor's own 1600","field":{"name":"logo","label":"ロゴ","type":"image"},"error":null,"editor":{"name":"logo","label":"ロゴ","type":"image","required":false},"maxSide":1600},
+      {"name":"a logo's 600","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":600},"error":null,"editor":{"name":"logo","label":"ロゴ","type":"image","required":false,"maxSide":600},"maxSide":600},
+      {"name":"the least, 160","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":160},"error":null,"editor":{"name":"logo","label":"ロゴ","type":"image","required":false,"maxSide":160},"maxSide":160},
+      {"name":"the most, 4000","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":4000},"error":null,"editor":{"name":"logo","label":"ロゴ","type":"image","required":false,"maxSide":4000},"maxSide":4000},
+      {"name":"1600 written, given as written","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":1600},"error":null,"editor":{"name":"logo","label":"ロゴ","type":"image","required":false,"maxSide":1600},"maxSide":1600},
+      {"name":"with required and a hint: after required, as max is","field":{"name":"logo","label":"ロゴ","type":"image","hint":"横長の絵","maxSide":600,"required":true},"error":null,"editor":{"name":"logo","label":"ロゴ","type":"image","required":true,"maxSide":600,"hint":"横長の絵"},"maxSide":600},
+      {"name":"one under the least (159)","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":159},"error":"types[0].fields[1].maxSide","maxSide":1600},
+      {"name":"one over the most (4001)","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":4001},"error":"types[0].fields[1].maxSide","maxSide":1600},
+      {"name":"0","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":0},"error":"types[0].fields[1].maxSide","maxSide":1600},
+      {"name":"a negative number","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":-600},"error":"types[0].fields[1].maxSide","maxSide":1600},
+      {"name":"a number written as text","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":"600"},"error":"types[0].fields[1].maxSide","maxSide":1600},
+      {"name":"null","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":null},"error":"types[0].fields[1].maxSide","maxSide":1600},
+      {"name":"true","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":true},"error":"types[0].fields[1].maxSide","maxSide":1600},
+      {"name":"a list","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":[600]},"error":"types[0].fields[1].maxSide","maxSide":1600},
+      {"name":"an object","field":{"name":"logo","label":"ロゴ","type":"image","maxSide":{"px":600}},"error":"types[0].fields[1].maxSide","maxSide":1600},
+      {"name":"on a text field","field":{"name":"logo","label":"ロゴ","type":"text","maxSide":600},"error":"types[0].fields[1].maxSide","maxSide":1600},
+      {"name":"on a url field","field":{"name":"logo","label":"ロゴ","type":"url","maxSide":600},"error":"types[0].fields[1].maxSide","maxSide":1600}
+    ]
   }
 }

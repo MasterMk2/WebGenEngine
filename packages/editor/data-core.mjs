@@ -1,7 +1,9 @@
 // Things of the site's data types (docs/design/data.md §3): the rules a thing's content is
 // checked by, the same as packages/server/Data.php's (both run fixtures/data.json), and the small
 // helpers the list and the form use. A type here is as GET /api/ping gives it: { id, label, title,
-// fields: [{ name, label, type, required, max?, values?, to?, hint? }] }.
+// fields: [{ name, label, type, required, max?, maxSide?, values?, to?, hint? }] }.
+
+import { MAX_SIDE, MAX_SIDE_MAX, MAX_SIDE_MIN } from './media-core.mjs';
 
 export const PREFIX = 'data-';
 const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -140,6 +142,15 @@ const isEmpty = (v) => v === '' || v === null || v === undefined;
 export function firstMissing(type, source) {
   const values = decode(source) ?? {};
   return type.fields.find((f) => (f.required || f.name === type.title) && isEmpty(values[f.name]))?.name ?? null;
+}
+
+/**
+ * The longer side an image field's picture is made at most before it is sent (data.md §9.14): its
+ * `maxSide` where Data.php takes one (an image field's, an integer from 160 to 4000), else 1600.
+ */
+export function maxSideOf(field) {
+  const side = field?.maxSide;
+  return field?.type === 'image' && Number.isInteger(side) && side >= MAX_SIDE_MIN && side <= MAX_SIDE_MAX ? side : MAX_SIDE;
 }
 
 /** The thing's title (its title field), or "" when that is empty. */

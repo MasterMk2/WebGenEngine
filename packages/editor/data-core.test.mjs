@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkEntry, cleanKey, decode, decodeTr, encode, entryId, firstMissing, mergeFields, randomKey, titleOf } from './data-core.mjs';
+import { checkEntry, cleanKey, decode, decodeTr, encode, entryId, firstMissing, maxSideOf, mergeFields, randomKey, titleOf } from './data-core.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/data.json', import.meta.url), 'utf8'));
 const type = fixture.editor;
@@ -39,6 +39,14 @@ for (const c of fixture.translations.cases) {
       assert.equal(firstMissing(trType, c.source), c.missing);
       assert.equal(titleOf(trType, c.source), c.title);
     }
+  });
+}
+
+// An image field's longer side (data.md §9.14): what Data.php gives the editor, else 1600.
+for (const c of fixture.maxSides.cases) {
+  test(`data.json maxSides: ${c.name}`, () => {
+    assert.equal(maxSideOf(c.field), c.maxSide);
+    if (c.error === null) assert.equal(maxSideOf(c.editor), c.maxSide);
   });
 }
 
