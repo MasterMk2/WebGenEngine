@@ -57,6 +57,7 @@ button.primary:hover:not(:disabled) { background: #0842a0; }
 button.danger { color: var(--danger); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+.workspace[hidden] { display: none; }
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 440px;
@@ -291,6 +292,7 @@ body.posts-body { grid-template-rows: auto 1fr; }
 #new-path { width: 16em; max-width: 100%; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .post-path { font-size: 13px; overflow-wrap: anywhere; }
 .new-kind { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 8px; }
+.new-kind[hidden] { display: none; }
 .new-kind label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
 .posts-status { margin: 0; min-height: 1.5em; color: var(--muted); }
 .posts-status.error { color: var(--danger); }

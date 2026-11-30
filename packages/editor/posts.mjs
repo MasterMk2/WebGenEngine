@@ -411,8 +411,9 @@ if (ping.ok === false) {
     const [main, other] = [LANG_WORDS[siteLangs[0]], LANG_WORDS[siteLangs[1]]];
     $('parts-hint').textContent = `ヘッダーとフッターは、その言語のすべてのページに入ります。${other}のものを公開するまでは、${other}のページにも${main}のものが入ります。公開すると、公開中のページがまとめて書き直されます。`;
   }
-  // The site's plugins (plugins.md §4), when the operator made a place for them.
-  if (ping.plugins === true) $('plugins-link').hidden = false;
+  // The site's plugins (plugins.md §4, §5), when the operator made a place for them: the way in
+  // only for one who is given their list, asked beside the lists (not waited for).
+  if (ping.plugins === true) showPluginsLink();
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;
@@ -428,6 +429,20 @@ if (ping.ok === false) {
   // The lists were just read: only the form of one thing (#e=…) is left to open. route() would read
   // them again, and draw them a second time while one may already be typing in them.
   if (entryInAddress()) await route();
+}
+
+// The way in to the plugins: shown when their list is given, as it is to an admin alone (a front
+// lets admins alone have it and WebGenEngine does not know who is one; on its own, .needs-admin
+// hides it too). Asked without call(), so that a refusal or no answer leaves it hidden and says
+// nothing: no line under the form and no offer to sign in.
+async function showPluginsLink() {
+  try {
+    const res = await fetch('../api/plugins', { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (data?.wge === 1 && data.ok === true) $('plugins-link').hidden = false;
+  } catch {
+    // No answer: it stays hidden.
+  }
 }
 
 // The thing whose form the address asks for (#e=<id>), or null.
@@ -511,3 +526,7 @@ $('new-post').addEventListener('submit', async (event) => {
     $('create').disabled = false;
   }
 });
+
+// Until here the form is not ready (what it makes and the ids in use are not known yet), and its
+// button stays as posts.html has it: not usable, by Enter either. Without the server it stays so.
+if (ping.ok !== false) $('create').disabled = false;
