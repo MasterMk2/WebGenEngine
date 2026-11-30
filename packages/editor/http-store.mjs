@@ -10,9 +10,38 @@
 const KEEPALIVE_LIMIT = 60_000;
 
 export class StoreError extends Error {
-  constructor(reason) {
+  constructor(reason, serverMessage = '') {
     super(`page store: ${reason}`);
     this.reason = reason;
+    // The words of the API's refusal (a front's, server.md §6.3), or "" when it gave none.
+    this.serverMessage = serverMessage;
+  }
+}
+
+// What the editor says when a page cannot be opened from the server and the API gave no words.
+const LOAD_WORDS = {
+  network: 'サーバーにつながりませんでした。しばらくしてから開き直してください。',
+  // An answer not of the API: a WAF's page, which stops the same request again (server.md §2.3).
+  blocked: 'サーバーの答えを読めませんでした。サーバーの防御機能（WAF）が読み込みを止めた可能性があります。サーバーの管理画面で、この管理画面の場所を WAF の対象から外してください。',
+  forbidden: 'このページを開く権限がありません。',
+  unauthenticated: 'ログインの期限が切れました。ログインし直してから開き直してください。',
+  unavailable: 'サーバーが一時的に使えません。しばらくしてから開き直してください。',
+};
+
+/**
+ * Opens a page from the server for the editor: { store, page }, or { refused: { reason, message } }
+ * with the words to show. Refused or not answered, the editor stops there and never keeps the page
+ * in this browser instead: what was written there would never reach the server, though it would look
+ * saved (server.md §6.3). The API's own words are shown as they are.
+ */
+export async function openServerPage(base, pageId, initialSource, { fetch = globalThis.fetch } = {}) {
+  const store = createHttpStore(base, pageId, { fetch });
+  try {
+    return { store, page: await store.load(initialSource) };
+  } catch (e) {
+    const reason = e instanceof StoreError ? e.reason : 'network';
+    const message = (e instanceof StoreError && e.serverMessage) || LOAD_WORDS[reason] || `サーバーの保存先を開けませんでした（${reason}）。開き直してください。`;
+    return { refused: { reason, message } };
   }
 }
 
@@ -51,7 +80,7 @@ export function createHttpStore(base, pageId, { fetch = globalThis.fetch } = {})
     // Unlike the other methods, load throws: the editor cannot start without the page.
     async load(initialSource) {
       const res = await call('/load', { initialSource });
-      if (!res.ok) throw new StoreError(res.reason);
+      if (!res.ok) throw new StoreError(res.reason, typeof res.message === 'string' ? res.message : '');
       delete res.ok;
       return res;
     },

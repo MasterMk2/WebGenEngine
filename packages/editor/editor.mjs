@@ -7,7 +7,7 @@ import { createRenderer } from '../source/js/render.mjs';
 import { slotIndex, slotGuide, nearEdge, moveArgs } from './slots.mjs';
 import { inlineFromDom } from './inline-dom.mjs';
 import { createPageStore } from './store.mjs';
-import { createHttpStore } from './http-store.mjs';
+import { openServerPage } from './http-store.mjs';
 import { addressOf, cleanPath, cleanTitle, embedSrcFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
@@ -1773,9 +1773,21 @@ async function saveDraft() {
   } else {
     saving.failed = res.reason ?? 'unknown';
     showSaveState('failed');
+    // A front's refusal that may pass (unavailable, server.md §6.3): its words, and the retry below.
+    if (typeof res.message === 'string' && res.message !== '') status(res.message, 'error');
     clearTimeout(saving.timer);
     saving.timer = setTimeout(saveNow, 5000);
   }
+}
+
+// Nothing was loaded: the page, its name and its source are not shown, so nothing can be written that
+// would not be saved, and nothing here may act. The reason stays, with the way back to the list.
+function cannotOpen(words) {
+  status(words, 'error');
+  $('posts-link').hidden = false;
+  $('page-name').hidden = true;
+  $('workspace').hidden = true;
+  for (const b of document.querySelectorAll('button')) b.disabled = true;
 }
 
 function resumeSaving() {
@@ -2305,24 +2317,19 @@ const firstSource = mainPart !== null && readable(mainPart) ? mainPart
     ? (siteMode ? partTemplate(pageId.startsWith(HEADER) ? HEADER : FOOTER, siteName) : partTemplate(pageId, blogTitle || 'ブログ', SITE_ROOT.startsWith('http') ? SITE_ROOT : null))
     : !siteMode ? sample : postTemplate(siteName || 'トップページ');
 let page;
+// With the API there, the page opens from the server or not at all (server.md §6.3): this browser's
+// copy is only for the editor served without the API (serve.mjs, where ping is no answer of its).
 if (ping?.wge === 1) {
-  try {
-    const remote = createHttpStore('../api', pageId);
-    page = await remote.load(firstSource);
-    store = remote;
-    serverMode = true;
-  } catch (e) {
-    if (e.reason === 'deleted') {
-      // Never fall back to this browser's copy: what is written there would not reach the post.
-      status(DELETED_HELP, 'error');
-      $('posts-link').hidden = false;
-      $('page-name').hidden = true;
-      // Nothing is loaded, so nothing here may act: only the way back to the list stays.
-      for (const b of document.querySelectorAll('button')) b.disabled = true;
-      await new Promise(() => {});
-    }
-    status(`サーバーの保存先を開けなかったため、このブラウザの中に保存します（${e.reason ?? e.message}）`, 'error');
+  const opened = await openServerPage('../api', pageId, firstSource);
+  if (opened.refused) {
+    // Deleted from the list of posts, refused by the front (its words as they are) or not answered.
+    cannotOpen(opened.refused.reason === 'deleted' ? DELETED_HELP : opened.refused.message);
+    // A session that ended (standalone.md §5): signed in again, the page opens again.
+    if (signedOut(opened.refused)) offerSignIn(() => location.reload());
+    await new Promise(() => {});
   }
+  ({ page, store } = opened);
+  serverMode = true;
 }
 if (serverMode) {
   $('posts-link').hidden = false;
