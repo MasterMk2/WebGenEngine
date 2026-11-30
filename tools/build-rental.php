@@ -1,0 +1,175 @@
+<?php
+// Makes the files to put on a rental server (docs/design/standalone.md §8): a public folder with
+// index.php and .htaccess only, and the WebGenEngine folder with the program, the settings and the
+// data, under a name no one guesses. Only what runs there is copied: no tests, no fixtures, no
+// development server (router.php, which anyone could save and publish with), no scripts.
+//
+//   php tools/build-rental.php <out folder> [--inside] [--home=<path from the public folder>]
+//
+// By default the WebGenEngine folder is meant to go beside the public folder (../wge-<random>).
+// --inside puts it in the public folder, for servers where nothing can be put outside it; its
+// .htaccess refuses every request either way (requirements R7: wherever it is put).
+
+declare(strict_types=1);
+
+require __DIR__ . '/../packages/server/Htaccess.php';
+
+use WebGenEngine\Server\Htaccess;
+
+$args = array_slice($argv, 1);
+$out = null;
+$inside = false;
+$homeFromPublic = null;
+foreach ($args as $arg) {
+    if ($arg === '--inside') {
+        $inside = true;
+    } elseif (str_starts_with($arg, '--home=')) {
+        $homeFromPublic = substr($arg, 7);
+    } elseif ($out === null && !str_starts_with($arg, '--')) {
+        $out = $arg;
+    } else {
+        fail("unknown argument: {$arg}");
+    }
+}
+if ($out === null) {
+    fail('usage: php tools/build-rental.php <out folder> [--inside] [--home=<path from the public folder>]');
+}
+if (file_exists($out) && (!is_dir($out) || (scandir($out) ?: []) !== ['.', '..'])) {
+    fail("{$out} is there already and not empty; nothing was written");
+}
+if ($inside && $homeFromPublic !== null) {
+    fail('--inside and --home= are two answers to the same question; give one');
+}
+
+$name = 'wge-' . bin2hex(random_bytes(8));
+$homeFromPublic ??= $inside ? $name : '../' . $name;
+if (preg_match('#^(\.\./)*[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$#D', $homeFromPublic) !== 1) {
+    fail('--home= is a relative path of plain names, such as ../wge or ../../private/wge');
+}
+$repo = dirname(__DIR__);
+$public = $out . '/public';
+$home = $inside ? $public . '/' . $name : $out . '/' . $name;
+
+// The program: the files that run, as in the Dockerfile, with the standalone entry instead of the front's.
+$server = ['Accounts.php', 'Api.php', 'Blog.php', 'Data.php', 'Htaccess.php', 'PageStore.php', 'Plugins.php', 'Site.php', 'Standalone.php', 'StaticFiles.php', 'standalone-entry.php'];
+foreach ($server as $file) {
+    put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
+}
+foreach (['schema.json', 'theme.default.json', 'render/base.css', 'js/render.mjs', 'js/sanitize-html.mjs', 'js/source-format.mjs', 'php/HtmlSanitizer.php', 'php/Renderer.php', 'php/SourceFormat.php'] as $file) {
+    put($home . '/packages/source/' . $file, read($repo . '/packages/source/' . $file));
+}
+copyTree($repo . '/packages/editor', $home . '/packages/editor', static fn (string $f): bool => !str_ends_with($f, '.test.mjs') && $f !== 'serve.mjs');
+// The plugins that come with WebGenEngine, for the operator to copy into data/plugins/ (plugins.md §8.2).
+copyTree($repo . '/packages/plugins', $home . '/packages/plugins', static fn (string $f): bool => true);
+
+put($home . '/.htaccess', Htaccess::denyAll());
+put($home . '/data/.htaccess', Htaccess::denyAll());
+put($home . '/settings.php', <<<'PHP'
+<?php
+// WebGenEngine's settings (docs/design/standalone.md §8). Write the values below, put the
+// passphrase for the first admin in data/first-admin.txt, then open the editor's address.
+// This file stays in the WebGenEngine folder; no browser can read it.
+return [
+    // Where people open the editor: 'https://cms.example.com/', or 'https://example.com/cms/'
+    // when it is a folder of the site's own address (§8.1).
+    'editorUrl' => '',
+    // Where the published site is seen, such as 'https://example.com/'.
+    'siteUrl' => '',
+    // The site's public folder on this server, which WebGenEngine writes the pages to, such as
+    // __DIR__ . '/../public_html'.
+    'siteDir' => '',
+    // A site of pages with a header and footer: its name ('' for none). With a blog in it, the
+    // blog's title too; a blog alone: its title only.
+    'siteName' => '',
+    'blogTitle' => '',
+    // Plugins' scripts on the published pages when the editor and the site share one origin.
+    // They then run with the editor's rights; leave it false unless you have read §8.3.
+    'sameOriginScripts' => false,
+];
+
+PHP);
+
+put($public . '/.htaccess', Htaccess::editor());
+put($public . '/index.php', <<<PHP
+<?php
+// WebGenEngine: the only PHP file the web server runs here (docs/design/standalone.md §8). The
+// rest of WebGenEngine is in the folder named below, which no browser can open.
+ini_set('display_errors', '0');
+\$home = __DIR__ . '/{$homeFromPublic}';
+if (!is_file(\$home . '/packages/server/standalone-entry.php')) {
+    http_response_code(503);
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Cache-Control: no-store, private');
+    echo "not configured\\n";
+    return;
+}
+define('WGE_HOME', \$home);
+require WGE_HOME . '/packages/server/standalone-entry.php';
+
+PHP);
+
+$where = $inside
+    ? "public の中にある {$name} は、public と一緒にそのまま置きます（このフォルダは .htaccess でブラウザからの取得をすべて断ります）。"
+    : "{$name} は、public の中身を置くフォルダの 1 つ上（例：public_html と同じ階層）に置きます。ほかの場所に置くときは、index.php の \$home を書き換えます。";
+put($out . '/README.txt', <<<TXT
+WebGenEngine をレンタルサーバーに置く（docs/design/standalone.md §8）
+
+1. public の中身（index.php と .htaccess）を、編集画面を開くアドレスの公開フォルダに置きます。
+   例：サブドメイン cms.example.com の公開フォルダ。公開サイトとは別のサブドメインを勧めます（§8.1）。
+2. {$where}
+   {$name} の名前は推測されにくいように乱数にしてあります。変えずに使ってください。
+3. {$name}/settings.php に、編集画面のアドレス・公開サイトのアドレス・公開サイトのフォルダを書きます。
+4. {$name}/data/first-admin.txt を作り、20 文字以上の合言葉を 1 行で書きます。
+   合言葉はほかで使っていないものにし、人に教えません。最初の管理者を作ると、このファイルは消えます。
+5. ブラウザで編集画面のアドレスを開き、「最初の管理者を作る」から合言葉・名前・パスワードを入れます。
+   画面が、WebGenEngine のフォルダがブラウザから読めないことを確かめます。
+6. 公開サイトのフォルダには、WebGenEngine が .htaccess の区画（スクリプトを動かさない設定）を書きます。
+
+HTTPS を有効にしてから開いてください（http:// の編集画面は動きません）。
+mod_rewrite が使えないサーバーでは、編集画面が開きません。
+
+TXT);
+
+$count = count(iterator_to_array(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($out, FilesystemIterator::SKIP_DOTS))));
+fwrite(STDOUT, "wge: wrote {$count} files to {$out}" . ($inside ? ' (the WebGenEngine folder inside public)' : '') . "\n");
+exit(0);
+
+function read(string $file): string
+{
+    $text = file_get_contents($file);
+    if ($text === false) {
+        fail("cannot read {$file}");
+    }
+    return $text;
+}
+
+function put(string $file, string $content): void
+{
+    if (!is_dir(dirname($file)) && !mkdir(dirname($file), 0775, true)) {
+        fail('cannot make ' . dirname($file));
+    }
+    if (file_put_contents($file, $content) !== strlen($content)) {
+        fail("cannot write {$file}");
+    }
+}
+
+// Copies a folder's files (not hidden ones), those $keep keeps by their names.
+function copyTree(string $from, string $to, \Closure $keep): void
+{
+    foreach (scandir($from) ?: [] as $name) {
+        if ($name === '.' || $name === '..' || str_starts_with($name, '.')) {
+            continue;
+        }
+        if (is_dir($from . '/' . $name)) {
+            copyTree($from . '/' . $name, $to . '/' . $name, $keep);
+        } elseif ($keep($name)) {
+            put($to . '/' . $name, read($from . '/' . $name));
+        }
+    }
+}
+
+function fail(string $why): never
+{
+    fwrite(STDERR, 'wge: ' . $why . "\n");
+    exit(1);
+}

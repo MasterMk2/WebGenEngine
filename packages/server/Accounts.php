@@ -123,6 +123,45 @@ final class Accounts
         return $insert->rowCount() === 1 ? ['ok' => true, 'user' => $this->user($name)] : ['ok' => false, 'reason' => 'exists'];
     }
 
+    /**
+     * The first admin, made from the screen (Standalone's setup): only while there is no one. The
+     * check and the write share the write lock, so two people at once cannot both make one; once
+     * anyone is there, this answers "done" for good.
+     */
+    public function addFirstAdmin(string $name, string $password): array
+    {
+        if (!self::validName($name)) {
+            return ['ok' => false, 'reason' => 'invalid-name'];
+        }
+        if (($problem = self::passwordProblem($password)) !== null) {
+            return ['ok' => false, 'reason' => $problem];
+        }
+        $hash = $this->hash($password);
+        return $this->write(function () use ($name, $hash): array {
+            if ($this->hasUsers()) {
+                return ['ok' => false, 'reason' => 'done'];
+            }
+            $at = ($this->now)();
+            $this->run("INSERT INTO users (name, password_hash, role, disabled, created_at, password_at) VALUES (?, ?, 'admin', 0, ?, ?)", [$name, $hash, $at, $at]);
+            return ['ok' => true, 'token' => $this->newSession($name), 'account' => self::account($name, 'admin')];
+        });
+    }
+
+    /**
+     * Counts a try of something guessed (a passphrase, under a key no name can be) as signing in is
+     * counted: the attempt's id while under the limits, else null. forgetAttempt() takes it back
+     * when it was right.
+     */
+    public function attempt(string $key): ?int
+    {
+        return $this->beginAttempt($key);
+    }
+
+    public function forgetAttempt(int $id): void
+    {
+        $this->run('DELETE FROM login_attempts WHERE id = ?', [$id]);
+    }
+
     /** @return list<array{name: string, role: string, disabled: bool, createdAt: int}> */
     public function users(): array
     {

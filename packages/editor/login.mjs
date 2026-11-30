@@ -20,6 +20,13 @@ if (ping.ok === true) {
   status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
 } else {
   $('login-name').focus();
+  // No one yet, and the operator put a passphrase on the server: the first admin is made there (§8.4).
+  const setup = await call('/setup');
+  if (setup.ok === true && setup.open === true) {
+    const link = Object.assign(document.createElement('a'), { className: 'link', href: 'setup.html', textContent: '最初の管理者を作る' });
+    status('まだ管理者がいません。');
+    $('login-status').append(' ', link);
+  }
 }
 
 form.addEventListener('submit', async (e) => {

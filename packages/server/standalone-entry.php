@@ -1,25 +1,39 @@
 <?php
 // Entry for running the editor on its own, with its own sign-in and roles (Standalone.php,
-// docs/design/standalone.md), with PHP's built-in server:
-//   php -S 127.0.0.1:8080 packages/server/standalone-entry.php
+// docs/design/standalone.md). Two ways to run it:
+//
+// On a rental server (Apache, §8): the public folder holds only index.php and .htaccess (made by
+// tools/build-rental.php). index.php defines WGE_HOME, the WebGenEngine folder, and requires this
+// file; the settings are WGE_HOME/settings.php, which returns them as an array:
+//   editorUrl          where people open the editor: https://cms.example.com/ or https://example.com/cms/
+//   siteDir            folder the published pages are written to (the site's public folder)
+//   siteUrl            where the published site is seen
+//   siteName, blogTitle  as WGE_SITE_NAME and WGE_BLOG_TITLE below
+//   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3)
+//   data               folder of the data (default: WGE_HOME/data)
+//
+// With PHP's built-in server: php -S 127.0.0.1:8080 packages/server/standalone-entry.php
 // (Not "standalone.php": on Windows and macOS that is the same file as Standalone.php.)
 // Settings, by environment:
 //   WGE_ORIGIN      where people open the editor, such as https://cms.example.com (several are
 //                   separated by commas). Only these Host headers are answered, and the session's
 //                   cookie is Secure with https://. http:// is for 127.0.0.1, localhost and [::1] only
+//   WGE_BASE        the folder the editor is in on its host, such as /cms (default: none)
 //   WGE_DATA        folder for wge.sqlite and audit.jsonl (default: packages/server/data)
 //   WGE_SITE_DIR    folder the published pages are written to (default: WGE_DATA/site). It is not
-//                   served here (standalone.md §7)
+//                   served here: a web server serves it (§8)
 //   WGE_SITE_URL    where the published site is seen (http:// or https://), for "サイトを見る"
 //   WGE_BLOG_TITLE  when set, the site is a blog with this name (docs/design/blog.md)
 //   WGE_SITE_NAME   when set, the site is pages written where their paths say (docs/design/site.md)
-// A theme of the site's own goes in WGE_DATA/theme.json, a site's data types in
-// WGE_DATA/types.json, and its plugins in WGE_DATA/plugins/<id>/, as with trusted-front.php.
-// The first admin is made here, the password read from standard input (never an argument nor the
-// environment, which other people on the server may see):
-//   php packages/server/standalone-entry.php --add-admin <name>
-// After a new theme or a new version of WGE, write the published pages again with the same
-// settings: php packages/server/standalone-entry.php --rebuild
+//   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
+//
+// Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
+// as types.json, its plugins in plugins/<id>/, and the passphrase for making the first admin from
+// the screen in first-admin.txt (§8.4). From the command line (with the same settings):
+//   php packages/server/standalone-entry.php --add-admin <name>   the password from standard input,
+//       never an argument nor the environment, which other people on the server may see
+//   php packages/server/standalone-entry.php --rebuild   writes the published pages again (after a
+//       new theme or a new version of WebGenEngine)
 
 declare(strict_types=1);
 
@@ -33,6 +47,7 @@ require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
+require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 
 use WebGenEngine\Server\Accounts;
@@ -68,9 +83,26 @@ $refuse = static function (string $why) use ($cli): bool {
     return true;
 };
 
+// The settings: WGE_HOME/settings.php when index.php named the folder (a rental server), else the environment.
+$home = defined('WGE_HOME') ? (string) constant('WGE_HOME') : null;
+$file = [];
+if ($home !== null) {
+    $file = is_file($home . '/settings.php') ? (static fn (string $f): mixed => require $f)($home . '/settings.php') : null;
+    if (!is_array($file)) {
+        return $refuse('settings.php must return the settings as an array');
+    }
+}
+$setting = static function (string $key, string $env) use ($home, $file): string {
+    $value = $home !== null ? ($file[$key] ?? '') : getenv($env);
+    return is_bool($value) ? ($value ? '1' : '') : (is_string($value) ? trim($value) : '');
+};
+
 $packages = dirname(__DIR__);
-$data = getenv('WGE_DATA') ?: __DIR__ . '/data';
-$site = getenv('WGE_SITE_DIR') ?: $data . '/site';
+$data = $setting('data', 'WGE_DATA') ?: ($home !== null ? $home . '/data' : __DIR__ . '/data');
+$site = $setting('siteDir', 'WGE_SITE_DIR') ?: ($home !== null ? '' : $data . '/site');
+if ($site === '') {
+    return $refuse('settings.php: siteDir, the folder the published pages are written to, is needed');
+}
 if (!is_dir($data)) {
     mkdir($data, 0775, true);
 }
@@ -102,13 +134,22 @@ if ($cli && ($args[0] ?? '') === '--add-admin') {
     exit(0);
 }
 
-$origins = Standalone::origins((string) getenv('WGE_ORIGIN'));
-if (!$cli && $origins === null) {
-    return $refuse('WGE_ORIGIN must be https://<host>[:port] (http:// only for 127.0.0.1, localhost and [::1])');
+// Where people open the editor: its origins, and the folder it is in on its host.
+if ($home !== null) {
+    $at = Standalone::editorAt($setting('editorUrl', ''));
+    [$origins, $base] = $at === null ? [null, null] : [[$at[0]], $at[1]];
+} else {
+    $origins = Standalone::origins($setting('', 'WGE_ORIGIN'));
+    $base = Standalone::base($setting('', 'WGE_BASE'));
 }
-$siteUrl = getenv('WGE_SITE_URL') ?: null;
+if (!$cli && ($origins === null || $base === null)) {
+    return $refuse($home !== null
+        ? 'settings.php: editorUrl must be https://<host>[:port]/[folder/] (http:// only for 127.0.0.1, localhost and [::1])'
+        : 'WGE_ORIGIN must be https://<host>[:port] (http:// only for 127.0.0.1, localhost and [::1]), and WGE_BASE a folder such as /cms');
+}
+$siteUrl = $setting('siteUrl', 'WGE_SITE_URL') ?: null;
 if ($siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
-    return $refuse('WGE_SITE_URL must be an http:// or https:// address');
+    return $refuse('the site\'s address (siteUrl / WGE_SITE_URL) must be an http:// or https:// address');
 }
 $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
 $theme = null;
@@ -123,13 +164,13 @@ try {
 } catch (RenderError $e) {
     return $refuse('theme.json: ' . $e->getMessage());
 }
-$blogTitle = trim((string) getenv('WGE_BLOG_TITLE'));
+$blogTitle = $setting('blogTitle', 'WGE_BLOG_TITLE');
 if ($blogTitle !== '' && (mb_strlen($blogTitle) > 120 || preg_match('/[\x00-\x1f\x7f]/', $blogTitle) === 1)) {
-    return $refuse('WGE_BLOG_TITLE must be one line of 120 characters or fewer');
+    return $refuse('the blog\'s title must be one line of 120 characters or fewer');
 }
-$siteName = trim((string) getenv('WGE_SITE_NAME'));
+$siteName = $setting('siteName', 'WGE_SITE_NAME');
 if ($siteName !== '' && !Site::validName($siteName)) {
-    return $refuse('WGE_SITE_NAME must be one line of 120 characters or fewer');
+    return $refuse('the site\'s name must be one line of 120 characters or fewer');
 }
 // With both, the blog is the site's blog/ (site.md §9).
 $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
@@ -173,15 +214,51 @@ $standalone = new Standalone(
     $data . '/audit.jsonl',
     copySamples: $blog === null && $sitePages === null,
     theme: $theme,
+    base: $base,
+    // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
+    viewerScripts: Standalone::siteApart($siteUrl, $origins) || $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1',
+    passphraseFile: $data . '/' . Standalone::PASSPHRASE_FILE,
+    probes: $accounts->hasUsers() ? [] : probes($data, $home ?? $packages),
 );
-$headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
-[$status, $replyHeaders, $out] = $standalone->handle($_SERVER['REQUEST_METHOD'] ?? 'GET', $_SERVER['REQUEST_URI'] ?? '/', (string) file_get_contents('php://input'), $headers);
+[$status, $replyHeaders, $out] = $standalone->handle(
+    $_SERVER['REQUEST_METHOD'] ?? 'GET',
+    $_SERVER['REQUEST_URI'] ?? '/',
+    (string) file_get_contents('php://input'),
+    Standalone::headersFrom($_SERVER, function_exists('getallheaders') ? getallheaders() : null),
+);
 http_response_code($status);
 foreach ($replyHeaders as $name => $value) {
     header($name . ': ' . $value);
 }
 echo $out;
 return true;
+
+/**
+ * While the first admin is being made: addresses of WebGenEngine's own files when they are inside
+ * the public folder (DOCUMENT_ROOT), for the setup page to fetch and find refused (requirements R7).
+ * A small file of no worth is put in the data folder for it.
+ *
+ * @return list<string>
+ */
+function probes(string $data, string $home): array
+{
+    $root = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+    if ($root === false || $root === '' || !is_dir($data)) {
+        return [];
+    }
+    $probe = $data . '/probe.txt';
+    if (!is_file($probe)) {
+        @file_put_contents($probe, "WebGenEngine: this file must not be readable from a browser\n");
+    }
+    $out = [];
+    foreach ([$probe, $home . '/settings.php', $home . '/server/Accounts.php', $home . '/packages/server/Accounts.php'] as $file) {
+        $real = realpath($file);
+        if ($real !== false && str_starts_with($real, rtrim($root, '/') . '/')) {
+            $out[] = str_replace(DIRECTORY_SEPARATOR, '/', substr($real, strlen(rtrim($root, '/'))));
+        }
+    }
+    return $out;
+}
 
 // One line of standard input, without its line end; typed without being shown when it is a terminal.
 function readPassword(string $prompt): ?string

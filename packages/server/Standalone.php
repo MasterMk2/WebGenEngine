@@ -3,9 +3,10 @@
 // sign in here (Accounts.php), and one table, ROUTES, says what each way in needs. A way not in
 // the table is refused (403), so a way added to Api stays closed here until a row is added for it.
 // Api itself keeps no roles (foundation.md §2): this is what stands in front of it. The published
-// site is not served here; where it is served from is decided with the way of setting it up on a
-// rental server. handle() takes the request as plain values and returns [status, headers, body],
-// so the tests call it without a web server; standalone.php is the entry for PHP's built-in server.
+// site is not served here: the web server serves the folder it is written to (standalone.md §8).
+// handle() takes the request as plain values and returns [status, headers, body], so the tests
+// call it without a web server; standalone-entry.php is the entry, for PHP's built-in server and,
+// through a rental server's index.php, for Apache.
 
 declare(strict_types=1);
 
@@ -35,6 +36,9 @@ final class Standalone
         ['GET', '#^/api/ping$#D', 'open'],
         ['POST', '#^/api/login$#D', 'open'],
         ['POST', '#^/api/logout$#D', 'open'],
+        // The first admin, from the screen, with the passphrase the operator put on the server (§8.4).
+        ['GET', '#^/api/setup$#D', 'open'],
+        ['POST', '#^/api/setup(?:/check)?$#D', 'open'],
         ['POST', '#^/api/account/password$#D', 'signed-in'],
         ['GET', '#^/api/pages$#D', 'edit'],
         ['GET', '#^/api/deleted-pages$#D', 'edit'],
@@ -78,8 +82,19 @@ final class Standalone
         'password-long' => 'パスワードが長すぎます。72 バイト（半角で 72 文字、全角ならおよそ 24 文字）までにしてください',
         'password-chars' => 'パスワードに使えない文字（改行など）が入っています',
         'bad-request' => '要求の形が正しくありません',
+        'same-origin' => '編集画面と公開サイトが同じアドレス（オリジン）にあるため、サイトを見る人のブラウザで動くスクリプトを持つプラグインは有効にできません。公開サイトを別のサブドメインに分けるか、サイトの運営者に相談してください',
+        'done' => '管理者はもういます。ログインしてください',
+        'no-passphrase' => 'サーバーに合言葉のファイルがありません。サイトの運営者が、WebGenEngine のデータのフォルダに first-admin.txt を置いてください',
+        'passphrase-short' => '合言葉のファイルの合言葉が短すぎます（' . self::MIN_PASSPHRASE . ' 文字以上）。サイトの運営者が書き直してください',
+        'wrong-passphrase' => '合言葉が違います',
     ];
-    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429];
+    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401];
+
+    /** The passphrase for the first admin: a file the operator writes, at least this many characters. */
+    public const MIN_PASSPHRASE = 20;
+    public const PASSPHRASE_FILE = 'first-admin.txt';
+    /** Under this key the passphrase's tries are limited; no name can be it. */
+    private const SETUP_KEY = '#setup';
 
     private const NOT_FOUND = [404, ['Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, "not found\n"];
 
@@ -110,16 +125,119 @@ final class Standalone
         private readonly bool $copySamples = true,
         /** The site's theme, which the editor's preview reads as source/theme.json; null is the default one */
         private readonly ?array $theme = null,
+        /** The folder the editor is in on its host, such as "/cms" ("" for the root; base()) */
+        private readonly string $base = '',
+        /**
+         * Whether plugins whose scripts run in the visitors' browsers may be turned on: only when the
+         * published site is on an origin of its own, or the operator said so in the settings (§8.3)
+         */
+        private readonly bool $viewerScripts = false,
+        /** The operator's passphrase for the first admin (PASSPHRASE_FILE); null: none from the screen */
+        private readonly ?string $passphraseFile = null,
+        /**
+         * Addresses (paths on this host) the setup page fetches to see that WebGenEngine's own files
+         * are refused, when they are inside the public folder (requirements R7); shown only to whoever
+         * has the passphrase, since they name the folder
+         *
+         * @var list<string>
+         */
+        private readonly array $probes = [],
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
         }
+        if (self::base($base) !== $base) {
+            throw new \InvalidArgumentException('base must be as Standalone::base() gives it');
+        }
         $this->origins = $origins;
         $this->hosts = array_map(self::hostOf(...), $origins);
         $this->secure = str_starts_with($origins[0], 'https://');
-        // __Host-: the browser keeps it only from https, for this host and path "/" (no other host sets it).
-        $this->cookie = $this->secure ? '__Host-wge-session' : 'wge-session';
+        // __Host-: kept only from https, for this host and path "/" (no other host can set it). In a
+        // folder the path is the folder's, which __Host- does not allow: __Secure- keeps the rest.
+        $this->cookie = !$this->secure ? 'wge-session' : ($base === '' ? '__Host-wge-session' : '__Secure-wge-session');
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+    }
+
+    /**
+     * The folder from a setting such as "/cms/" or "cms": "/cms", or "" for the root. Null when it is
+     * not plain names (letters, digits, ".", "_", "-") separated by "/".
+     */
+    public static function base(string $setting): ?string
+    {
+        $trimmed = trim($setting, '/');
+        if ($trimmed === '') {
+            return '';
+        }
+        foreach (explode('/', $trimmed) as $part) {
+            if (preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $part) !== 1 || trim($part, '.') === '') {
+                return null;
+            }
+        }
+        return '/' . $trimmed;
+    }
+
+    /**
+     * Where the editor is, from its address such as "https://example.com/cms/": [origin, base].
+     * Null when it is not an address origins() and base() accept (no query, no fragment).
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    public static function editorAt(string $url): ?array
+    {
+        if (preg_match('#^(https?://[^/?\#]+)(/[^?\#]*)?$#D', trim($url), $m) !== 1) {
+            return null;
+        }
+        $origin = self::origins($m[1]);
+        $base = self::base($m[2] ?? '');
+        return $origin === null || $base === null ? null : [$origin[0], $base];
+    }
+
+    /** The origin of an address (such as the published site's) as browsers write it, or null. */
+    public static function originOf(string $url): ?string
+    {
+        if (preg_match('#^(https?)://([a-z0-9.-]+|\[[0-9a-f:.]+\])(?::(\d{1,5}))?(?:[/?\#]|$)#i', trim($url), $m) !== 1) {
+            return null;
+        }
+        $scheme = strtolower($m[1]);
+        $port = isset($m[3]) && $m[3] !== '' ? (int) $m[3] : null;
+        return $scheme . '://' . strtolower($m[2]) . ($port !== null && $port !== ($scheme === 'https' ? 443 : 80) ? ':' . $port : '');
+    }
+
+    /**
+     * Whether the published site is on an origin apart from all of the editor's: only then do
+     * scripts on its pages stay out of the editor (foundation.md §1). No site address: not apart.
+     *
+     * @param list<string> $origins the editor's
+     */
+    public static function siteApart(?string $siteUrl, array $origins): bool
+    {
+        $site = $siteUrl === null ? null : self::originOf($siteUrl);
+        return $site !== null && !in_array($site, $origins, true);
+    }
+
+    /**
+     * The request's headers with lower-case names, from getallheaders() where the server has it and
+     * from $_SERVER where it has not (CGI and FastCGI on some servers): HTTP_X_WGE_REQUEST becomes
+     * x-wge-request, and the body's type, which has no HTTP_, content-type.
+     *
+     * @param array<string, mixed> $server
+     * @param array<string, string>|false|null $all
+     * @return array<string, string>
+     */
+    public static function headersFrom(array $server, array|false|null $all): array
+    {
+        $headers = is_array($all) ? array_change_key_case($all, CASE_LOWER) : [];
+        foreach ($server as $key => $value) {
+            if (is_string($key) && is_string($value) && str_starts_with($key, 'HTTP_')) {
+                $headers += [strtolower(str_replace('_', '-', substr($key, 5))) => $value];
+            }
+        }
+        foreach (['CONTENT_TYPE' => 'content-type', 'CONTENT_LENGTH' => 'content-length'] as $key => $name) {
+            if (isset($server[$key]) && is_string($server[$key])) {
+                $headers += [$name => $server[$key]];
+            }
+        }
+        return $headers;
     }
 
     /**
@@ -176,6 +294,16 @@ final class Standalone
         if (!in_array(strtolower($headers['host'] ?? ''), $this->hosts, true)) {
             return self::refused($target, 403, 'forbidden');
         }
+        // In a folder ("/cms"), only what is under it is the editor's; the table reads the rest of the path.
+        if ($this->base !== '') {
+            if ($target === $this->base) {
+                return [302, ['Location' => $this->base . '/editor/'] + self::HEADERS, ''];
+            }
+            if (!str_starts_with($target, $this->base . '/')) {
+                return self::NOT_FOUND;
+            }
+            $target = substr($target, strlen($this->base));
+        }
         // Plain paths only, as Front.php: no query, no escapes, no dot segments.
         if (preg_match('#^/[A-Za-z0-9._/-]*$#D', $target) !== 1 || str_contains($target, '..') || str_contains($target, '//')) {
             return self::NOT_FOUND;
@@ -214,7 +342,19 @@ final class Standalone
     private function answer(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
     {
         if ($target === '/') {
-            return [302, ['Location' => '/editor/'] + self::HEADERS, ''];
+            return [302, ['Location' => $this->base . '/editor/'] + self::HEADERS, ''];
+        }
+        if ($target === '/api/setup' || $target === '/api/setup/check') {
+            return $this->setup($method, $target, $body);
+        }
+        // Scripts in the visitors' browsers run with the editor's rights when the site shares its
+        // origin, so they are turned on only where the site is apart, or the operator allowed it (§8.3).
+        // Turning one on sends exactly the rights it declares (Plugins::enable), so the request says.
+        if (!$this->viewerScripts && preg_match('#^/api/plugins/[^/]+/enable$#D', $target) === 1) {
+            $rights = self::input($body)['permissions'] ?? null;
+            if (is_array($rights) && in_array('viewer-script', $rights, true)) {
+                return self::failed('same-origin', 409);
+            }
         }
         if ($target === '/api/ping') {
             if ($account === null) {
@@ -286,6 +426,83 @@ final class Standalone
             return self::failed($result['reason'], 422);
         }
         return self::json(200, ['ok' => true, 'account' => $result['account']], ['Set-Cookie' => $this->cookieFor($result['token'])]);
+    }
+
+    // ------------------------------------------------------------ the first admin (§8.4)
+
+    // GET: whether one can be made here now. POST …/check: the passphrase alone, answered with the
+    // addresses to try from the browser. POST: the passphrase with the admin's name and password.
+    // The passphrase is a file the operator put on the server, so whoever finds the page first does
+    // not get the site. Once anyone is there, nothing here makes anyone again.
+    private function setup(string $method, string $target, string $body): array
+    {
+        $state = $this->setupState();
+        if ($method === 'GET') {
+            return self::json(200, ['ok' => true, 'open' => $state === null] + ($state === null ? [] : ['reason' => $state, 'message' => self::MESSAGES[$state]]));
+        }
+        if ($state !== null) {
+            return self::failed($state, 409);
+        }
+        $input = self::input($body);
+        $given = $input['passphrase'] ?? null;
+        if (!is_string($given) || ($target === '/api/setup' && (!is_string($input['name'] ?? null) || !is_string($input['password'] ?? null)))) {
+            return self::failed('bad-request', 400);
+        }
+        // Guessing it is limited as signing in is, under a key no name can be.
+        $attempt = $this->accounts->attempt(self::SETUP_KEY);
+        if ($attempt === null) {
+            return self::failed('throttled', 429);
+        }
+        if (!hash_equals((string) $this->passphrase(), $given)) {
+            $this->actor = '';
+            return self::failed('wrong-passphrase', 401);
+        }
+        $this->accounts->forgetAttempt($attempt);
+        if ($target === '/api/setup/check') {
+            return self::json(200, ['ok' => true, 'probes' => $this->probes]);
+        }
+        $made = $this->accounts->addFirstAdmin(strtolower(trim($input['name'])), $input['password']);
+        if (!$made['ok']) {
+            return self::failed($made['reason'], 422);
+        }
+        $this->actor = $made['account']['name'];
+        // The passphrase is spent: no one is made here again whatever happens to the file (there is
+        // someone now). The file goes too, and the operator is told when it could not.
+        $removed = @unlink((string) $this->passphraseFile) || !is_file((string) $this->passphraseFile);
+        return self::json(200, [
+            'ok' => true,
+            'account' => $made['account'],
+            'passphraseRemoved' => $removed,
+            // The published site's folder: files only, no script runs (§8.2).
+            'siteHtaccess' => Htaccess::write($this->siteDir, Htaccess::site()),
+        ], ['Set-Cookie' => $this->cookieFor($made['token'])]);
+    }
+
+    // Why no first admin can be made from the screen now, or null when one can.
+    private function setupState(): ?string
+    {
+        if ($this->accounts->hasUsers()) {
+            return 'done';
+        }
+        $passphrase = $this->passphrase();
+        if ($passphrase === null) {
+            return 'no-passphrase';
+        }
+        return mb_strlen($passphrase) < self::MIN_PASSPHRASE ? 'passphrase-short' : null;
+    }
+
+    // The passphrase as the operator wrote it, without a BOM, a line end or spaces around it (an
+    // editor such as Notepad adds them). Null when there is no file (or it is too big to be one).
+    private function passphrase(): ?string
+    {
+        $file = $this->passphraseFile;
+        if ($file === null || !is_file($file) || !is_readable($file) || filesize($file) > 1024) {
+            return null;
+        }
+        $text = (string) file_get_contents($file);
+        $text = str_starts_with($text, "\xEF\xBB\xBF") ? substr($text, 3) : $text;
+        $text = trim($text);
+        return $text === '' || !mb_check_encoding($text, 'UTF-8') ? null : $text;
     }
 
     // ------------------------------------------------------------ the users (admins only)
@@ -390,10 +607,11 @@ final class Standalone
     // HttpOnly: scripts never read it. SameSite=Strict: no other site's page sends it, and nothing is
     // lost by it, since the pages are served without it and only their own requests carry it
     // (standalone.md §4). No Max-Age: it goes when the browser closes; the session ends on its own
-    // after its time anyway. An empty value removes it.
+    // after its time anyway. An empty value removes it. In a folder, the path is the folder's: the
+    // browser then sends it to nothing else on the host (a convenience, not a guard, §8.3).
     private function cookieFor(string $token): string
     {
-        return $this->cookie . '=' . $token . '; Path=/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . ($token === '' ? '; Max-Age=0' : '');
+        return $this->cookie . '=' . $token . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . ($token === '' ? '; Max-Age=0' : '');
     }
 
     private static function input(string $body): ?array

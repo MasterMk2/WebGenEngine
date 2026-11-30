@@ -1,0 +1,89 @@
+// The first admin, made from the screen with the passphrase the operator put on the server
+// (docs/design/standalone.md §8.4). Before the admin is made, the page fetches WebGenEngine's own
+// files where they are in the public folder and goes on only when every one is refused
+// (requirements R7: tried from the browser, the way a visitor would).
+
+import { call, said } from './session.mjs';
+
+const $ = (id) => document.getElementById(id);
+let passphrase = '';
+
+function status(text, kind = '') {
+  $('setup-status').textContent = text;
+  $('setup-status').className = `posts-status ${kind}`;
+}
+
+// Whether a browser can read the address: refused (403, 404) or not answered is fine.
+async function readable(path) {
+  try {
+    const res = await fetch(`${path}?wge-probe=${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`, { cache: 'no-store', redirect: 'manual', credentials: 'omit' });
+    return !(res.status === 403 || res.status === 404 || res.type === 'opaqueredirect');
+  } catch {
+    return false;
+  }
+}
+
+const state = await call('/setup');
+if (state.ok === true && state.open === true) {
+  status('');
+  $('check-form').hidden = false;
+  $('setup-passphrase').focus();
+} else if (state.reason === 'done') {
+  status('管理者はもういます。');
+  const login = Object.assign(document.createElement('a'), { className: 'link', href: 'login.html', textContent: 'ログインする' });
+  $('setup-status').append(' ', login);
+} else {
+  status(said(state, 'このサーバーでは、画面から管理者を作れません。'), 'error');
+}
+
+$('check-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  status('確かめています…');
+  const res = await call('/setup/check', { passphrase: $('setup-passphrase').value });
+  if (!res.ok) {
+    status(said(res, '合言葉を確かめられませんでした。'), 'error');
+    $('setup-passphrase').select();
+    return;
+  }
+  // WebGenEngine's files inside the public folder must not reach a browser.
+  const open = [];
+  for (const path of res.probes ?? []) {
+    if (await readable(path)) open.push(path);
+  }
+  if (open.length > 0) {
+    status(`WebGenEngine のフォルダの中身がブラウザから読めます（${open.join('、')}）。.htaccess が効いていないか、置き場所が違います。サイトの運営者が直すまで、管理者は作れません。`, 'error');
+    return;
+  }
+  passphrase = $('setup-passphrase').value;
+  $('check-form').hidden = true;
+  $('admin-form').hidden = false;
+  $('probe-note').textContent = (res.probes ?? []).length > 0
+    ? `公開フォルダの中に置いた WebGenEngine のファイル（${res.probes.length} つ）が、ブラウザから読めないことを確かめました。`
+    : 'WebGenEngine のフォルダは公開フォルダの外にあります。';
+  status('');
+  $('setup-name').focus();
+});
+
+$('admin-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if ($('setup-password').value !== $('setup-again').value) {
+    status('パスワードが 2 つで違います。同じものを入れてください。', 'error');
+    return;
+  }
+  const res = await call('/setup', { passphrase, name: $('setup-name').value, password: $('setup-password').value });
+  if (!res.ok) {
+    status(said(res, '管理者を作れませんでした。'), 'error');
+    return;
+  }
+  passphrase = '';
+  $('admin-form').hidden = true;
+  const notes = [`${res.account.name} を管理者にして、ログインしました。ほかの人は「アカウント」から足せます。`];
+  notes.push(res.passphraseRemoved ? '合言葉のファイルは消しました。もう使えません。' : '合言葉はもう使えませんが、ファイルを消せませんでした。サーバーの first-admin.txt を消してください。');
+  notes.push({
+    written: '公開サイトのフォルダに .htaccess の区画（スクリプトを動かさない設定）を書きました。',
+    kept: '公開サイトのフォルダの .htaccess は、すでに WebGenEngine の区画を持っていました。',
+  }[res.siteHtaccess] ?? '公開サイトのフォルダに .htaccess を書けませんでした。サイトの運営者が、区画（docs/design/standalone.md §8.2）を置いてください。');
+  $('done-notes').replaceChildren(...notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
+  $('done').hidden = false;
+  status('');
+});
