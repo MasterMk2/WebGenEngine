@@ -278,7 +278,15 @@ function htmlProblem(doc) {
   const starts = (html.match(/<[a-z]/g) ?? []).length;
   const matched = [...html.matchAll(/<([a-z0-9]+)((?:\s[a-z-]+="[^"]*")*)>/g)].length;
   if (starts !== matched) return `unexpected tag syntax in ${html}`;
+  // A list of data is its empty box and nothing else, whatever its attributes (rendering.md §7.8,
+  // data.md §9.2): only the server fills it.
+  const lists = (html.match(/<div class="wge-collection[" ]/g) ?? []).length;
+  if (lists !== countOf(doc, 'Collection') || (html.match(/<div class="wge-collection"><\/div>/g) ?? []).length !== lists) return 'a list of data written with more than its empty box';
   return null;
+}
+
+function countOf(node, type) {
+  return (node.type === type ? 1 : 0) + (node.children ?? []).reduce((n, c) => n + countOf(c, type), 0);
 }
 
 function stripRaw(node) {

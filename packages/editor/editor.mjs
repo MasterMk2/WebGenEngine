@@ -43,13 +43,15 @@ const ATTRS_OF = {
   Image: { width: '元の幅（px）', height: '元の高さ（px）', href: '押すと開く所（空なら開かない）' },
   Embed: { src: '埋め込む場所', title: '中身の説明（読み上げ用）' },
   // A list of things of a data type (data.md §4): their names, as types.json declares them.
-  Collection: { type: '一覧にする型（英字の名前）', group: '分ける項目（英字の名前。空なら分けない）', level: 'いちばん上の見出しの段階' },
+  Collection: { type: '一覧にする型（英字の名前）', group: '分ける項目（英字の名前。空なら分けない）', level: 'いちばん上の見出しの段階', view: '出し方', switch: '区分の出し方' },
 };
 const VALUES = {
   vertical: '縦', horizontal: '横', start: '先頭側', center: '中央', end: '末尾側', stretch: '伸ばす', between: '両端',
   true: 'する', false: 'しない', none: 'なし', subtle: '薄い色', primary: '主な色', inverse: '反転', secondary: '控えめ',
   narrow: '狭い', normal: '標準', wide: '広い', full: '全幅', auto: '元のまま', sm: '小', md: '中', lg: '大',
   card: 'カード', notice: 'お知らせ枠', row: 'この行の見出し', col: 'この列の見出し', page: '今いる所として目立たせる',
+  // How a list of data is shown, and how its groups are switched (data.md §9.2).
+  cards: 'カード', table: '表', links: '区分の見出しへのリンク', filter: '絞り込みのボタン', tabs: 'タブ（区分を 1 つずつ）',
 };
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
@@ -1165,7 +1167,8 @@ let menuTarget = null;
 let dataTypes = [];
 const collectionLabel = (props) => {
   const type = dataTypes.find((t) => t.id === props.type);
-  return type ? `データの一覧：${type.label}（公開すると、公開中の${type.label}がここに並びます）` : `データの一覧：${props.type}（この型はありません。何も出ません）`;
+  const view = props.view === 'table' ? '・表' : '';
+  return type ? `データの一覧：${type.label}${view}（公開すると、公開中の${type.label}がここに並びます）` : `データの一覧：${props.type}（この型はありません。何も出ません）`;
 };
 
 // Only what may stand in the target is offered (source-format.md §4.1).
@@ -1417,6 +1420,13 @@ function renderProps() {
     const note = document.createElement('p');
     note.className = 'note';
     note.textContent = 'セルの文字は、プレビューのセルをクリックしてそのまま書けます。行やセルを 1 つ足すときは、選んだときに出る ＋ を使います。表の中には行だけ、行の中にはセルだけを置けます。';
+    panel.append(note);
+  }
+  // What the site must have for each way a list is shown (data.md §9.2): said where it is chosen.
+  if (node.type === 'Collection') {
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = '出し方の「表」は、型の宣言に表の列があるときに使えます（無ければ何も出ません）。区分の出し方の「絞り込みのボタン」と「タブ」は、区分で分けた一覧で、プラグイン「一覧の絞り込み」を有効にしたサイトで動きます。動かないときは、区分の見出しへのリンクのままです。';
     panel.append(note);
   }
   if (node.type === 'Embed') {

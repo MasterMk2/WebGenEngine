@@ -29,7 +29,7 @@ final class Data
     private const MAX_ID = 64;
     /** A picture the editor sent (Api::saveMedia), as written in a page one folder down. */
     private const MEDIA = '#^\.\./media/[0-9a-f]{16}\.(?:jpg|png|gif|webp)$#D';
-    private const TYPES = ['text', 'longtext', 'choice', 'image', 'url', 'int'];
+    private const TYPES = ['text', 'longtext', 'choice', 'image', 'url', 'int', 'ref'];
     private const MAX_TYPES = 20;
     private const MAX_FIELDS = 30;
     private const MAX_VALUES = 50;
@@ -37,14 +37,19 @@ final class Data
     private const MAX_HINT = 200;
     private const MAX_URL = 2000;
     private const INT_MAX = 1_000_000_000;
-    /** Where on a card each field may go, and the kinds of field each place takes (data.md §4.1). */
+    /** Where on a card each field may go, and the kinds of field each place takes (data.md §4.1, §9.4). */
     private const CARD = [
         'image' => ['image'],
         'badge' => ['choice', 'text'],
         'sub' => ['text', 'choice'],
-        'meta' => ['text', 'longtext', 'choice', 'int', 'url'],
+        'meta' => ['text', 'longtext', 'choice', 'int', 'url', 'ref'],
         'text' => ['longtext', 'text'],
     ];
+    /** The kinds of field a table may have as its columns, and at most how many (data.md §9.1). */
+    private const TABLE = ['text', 'longtext', 'choice', 'int', 'url', 'ref'];
+    private const MAX_COLUMNS = 8;
+    /** The kinds of field that may be shown as a link to the thing a ref points to (data.md §9.1). */
+    private const LINKED = ['text', 'choice'];
     public const EMPTY_GROUP = '未分類';
 
     /** @param array<string, array<string, mixed>> $types by id, in the declared order */
@@ -70,12 +75,14 @@ final class Data
             throw new DataError('types', '1〜' . self::MAX_TYPES . ' 個の型の並びにしてください');
         }
         $types = [];
+        // The types each ref points to, checked once every type is read (one may point to a later one).
+        $refs = [];
         foreach ($list as $i => $type) {
             $at = "types[{$i}]";
             if (!self::isMap($type)) {
                 throw new DataError($at, 'オブジェクトにしてください');
             }
-            self::onlyKeys($type, ['id', 'label', 'title', 'fields', 'sort', 'card'], $at);
+            self::onlyKeys($type, ['id', 'label', 'title', 'fields', 'sort', 'card', 'page', 'links', 'table'], $at);
             $id = $type['id'] ?? null;
             if (!is_string($id) || preg_match(self::TYPE_ID, $id) !== 1) {
                 throw new DataError("{$at}.id", '英小文字で始まる英小文字・数字 16 文字までにしてください');
@@ -114,7 +121,49 @@ final class Data
                     }
                 }
             }
-            $types[$id] = ['id' => $id, 'label' => $type['label'], 'title' => $title, 'fields' => $fields, 'sort' => $sort, 'card' => $card];
+            // Where its things are listed: the other end of a link to one of them (data.md §9.1).
+            $page = $type['page'] ?? null;
+            if (array_key_exists('page', $type) && !Site::validPath($page)) {
+                throw new DataError("{$at}.page", 'この型の件を並べるページの書き出し先（例: exhibitors.html）にしてください');
+            }
+            $links = $type['links'] ?? [];
+            if (!self::isMap($links)) {
+                throw new DataError("{$at}.links", 'オブジェクトにしてください');
+            }
+            foreach ($links as $shown => $via) {
+                $shown = (string) $shown;
+                if (!in_array($fields[$shown]['type'] ?? null, self::LINKED, true)) {
+                    throw new DataError("{$at}.links.{$shown}", 'リンクにする項目は text・choice の項目の名前にしてください');
+                }
+                if (!is_string($via) || ($fields[$via]['type'] ?? null) !== 'ref') {
+                    throw new DataError("{$at}.links.{$shown}", '同じ型の ref の項目の名前にしてください');
+                }
+            }
+            $table = $type['table'] ?? [];
+            if (!is_array($table) || !array_is_list($table) || (array_key_exists('table', $type) && ($table === [] || count($table) > self::MAX_COLUMNS))) {
+                throw new DataError("{$at}.table", '列にする項目の名前を 1〜' . self::MAX_COLUMNS . ' 個並べてください');
+            }
+            foreach ($table as $j => $name) {
+                if (!is_string($name) || !in_array($fields[$name]['type'] ?? null, self::TABLE, true)) {
+                    throw new DataError("{$at}.table[{$j}]", implode('・', self::TABLE) . ' の項目の名前にしてください');
+                }
+                if (array_search($name, $table, true) !== $j) {
+                    throw new DataError("{$at}.table[{$j}]", "「{$name}」が 2 つあります");
+                }
+            }
+            foreach (array_values($fields) as $j => $field) {
+                if ($field['type'] === 'ref') {
+                    $refs[] = ["{$at}.fields[{$j}].to", $field['to'], $id];
+                }
+            }
+            $types[$id] = ['id' => $id, 'label' => $type['label'], 'title' => $title, 'fields' => $fields, 'sort' => $sort, 'card' => $card, 'page' => $page, 'links' => $links, 'table' => $table];
+        }
+        // A ref points to another type of this same declaration only (types.json's to its own, a
+        // plugin's to its own: each is read alone first), never to its own type (data.md §9.1).
+        foreach ($refs as [$where, $to, $from]) {
+            if (!isset($types[$to]) || $to === $from) {
+                throw new DataError($where, '同じ宣言の中の、ほかの型の id にしてください');
+            }
         }
         return new self($types);
     }
@@ -131,7 +180,7 @@ final class Data
             if (!self::isMap($f)) {
                 throw new DataError($here, 'オブジェクトにしてください');
             }
-            self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'values'], $here);
+            self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'values', 'to'], $here);
             $name = $f['name'] ?? null;
             if (!is_string($name) || preg_match(self::FIELD_NAME, $name) !== 1) {
                 throw new DataError("{$here}.name", '英小文字で始まる英小文字・数字・_ 32 文字までにしてください');
@@ -169,12 +218,22 @@ final class Data
                     throw new DataError("{$here}.values", '同じ値が 2 つあります');
                 }
             }
+            // The type a ref points to; that it is one of the declaration is checked once all are read.
+            if (array_key_exists('to', $f) !== ($type === 'ref')) {
+                throw new DataError("{$here}.to", $type === 'ref' ? 'ref には指す先の型（to）が要ります' : 'ref のときだけ書けます');
+            }
+            if ($type === 'ref' && (!is_string($f['to']) || preg_match(self::TYPE_ID, $f['to']) !== 1)) {
+                throw new DataError("{$here}.to", '指す先の型の id にしてください');
+            }
             $field = ['name' => $name, 'label' => $f['label'], 'type' => $type, 'required' => $f['required'] ?? false];
             if ($type === 'text' || $type === 'longtext') {
                 $field['max'] = $f['max'] ?? ($type === 'text' ? 200 : 2000);
             }
             if ($type === 'choice') {
                 $field['values'] = $values;
+            }
+            if ($type === 'ref') {
+                $field['to'] = $f['to'];
             }
             if (isset($f['hint'])) {
                 $field['hint'] = $f['hint'];
@@ -358,8 +417,18 @@ final class Data
             case 'url':
                 // Spaces as bytes (no \s: JS's would match more than PCRE's), as data-core.mjs.
                 return mb_strlen($value) <= self::MAX_URL && preg_match('#^(?:https?://[^ "<>\\\\\x00-\x1f\x7f]+|/(?!/)[^ "<>\\\\\x00-\x1f\x7f]*)$#D', $value) === 1;
+            case 'ref':
+                // The name of a thing the type it points to could have (data.md §9.1): the length
+                // first, so a long value never reaches the pattern. Whether it is there is not asked.
+                return self::isKeyOf($field['to'], $value);
         }
         return false;
+    }
+
+    /** Whether $key may name a thing of $type: data-<type>-<key> in MAX_ID, the key in KEY's form. */
+    private static function isKeyOf(string $type, string $key): bool
+    {
+        return strlen($key) <= self::MAX_ID - strlen(self::PREFIX) - strlen($type) - 1 && preg_match(self::KEY, $key) === 1;
     }
 
     /** The first required field that is empty, in the declared order (publishing needs them, data.md §3). */
@@ -436,19 +505,22 @@ final class Data
         return $things;
     }
 
-    // ------------------------------------------------------------ the list in a page (data.md §4)
+    // ------------------------------------------------------------ the list in a page (data.md §4, §9)
 
     /**
-     * The inside of a Collection: its published things as cards, grouped when "group" says so.
-     * Lines are indented from $indent; null leaves the Collection empty (a type or a group field
-     * that is not declared). $relative makes a picture's address (../media/…) and a link from the
-     * site's root (/…) relative to the page (Site::relative).
+     * The inside of a Collection: its published things as cards or as a table ("view"), grouped
+     * when "group" says so, the groups' links marked for a script when "switch" says so. Lines are
+     * indented from $indent; null leaves the Collection empty (a type, a group field or a table
+     * that is not declared). $published gives the published things of a type in its order: those
+     * of the list, and those its refs point to. $relative makes a picture's address (../media/…)
+     * and a link from the site's root (/…) relative to the page (Site::relative). $here is the
+     * page's own path, so that a link to a thing listed on it is the thing's anchor alone.
      *
      * @param array<string, string> $props the Collection's attributes
-     * @param list<array{id: string, values: array<string, mixed>}> $things published, in order
+     * @param \Closure(string): list<array{id: string, values: array<string, mixed>}> $published
      * @param \Closure(string): string $relative
      */
-    public function render(array $props, array $things, string $indent, \Closure $relative): ?string
+    public function render(array $props, \Closure $published, string $indent, \Closure $relative, ?string $here = null): ?string
     {
         $type = $this->types[$props['type'] ?? ''] ?? null;
         if ($type === null) {
@@ -458,13 +530,28 @@ final class Data
         if ($group !== null && ($type['fields'][$group]['type'] ?? null) !== 'choice') {
             return null;
         }
+        $asTable = ($props['view'] ?? 'cards') === 'table';
+        if ($asTable && $type['table'] === []) {
+            return null;
+        }
         $level = isset($props['level']) ? (int) $props['level'] : 2;
         $in = $indent . '  ';
+        $things = $published($type['id']);
         if ($things === []) {
             return $in . '<p class="wge-collection-empty">準備中です。</p>' . "\n";
         }
+        // The things refs point to, by id, read once for each type they are of.
+        $index = [];
+        $find = static function (string $typeId, string $key) use ($published, &$index): ?array {
+            $index[$typeId] ??= array_column($published($typeId), 'values', 'id');
+            return $index[$typeId][self::PREFIX . $typeId . '-' . $key] ?? null;
+        };
+        $at = ['find' => $find, 'relative' => $relative, 'here' => $here];
+        $list = fn (array $things, string $in, ?string $group): string => $asTable
+            ? $this->table($type, $things, $in, $at)
+            : $this->cards($type, $things, $in, $group === null ? $level : min(6, $level + 1), $group, $at);
         if ($group === null) {
-            return $this->cards($type, $things, $in, $level, null, $relative);
+            return $list($things, $in, null);
         }
         // The groups in the declared order of their values; things with none last.
         $groups = [];
@@ -483,22 +570,25 @@ final class Data
             $anchors[$name] = $type['id'] . '--' . ++$n;
         }
         $label = static fn (string $name): string => str_ends_with($name, "\0") ? self::EMPTY_GROUP : $name;
-        $out = $in . '<nav class="wge-collection-jump" aria-label="' . self::h($type['label'] . 'の' . $type['fields'][$group]['label']) . '">' . "\n";
-        foreach ($groups as $name => $list) {
-            $out .= $in . '  <a href="#' . $anchors[$name] . '">' . self::h($label((string) $name)) . '（' . count($list) . '）</a>' . "\n";
+        // How the groups are switched (data.md §9.2): a class a script looks for; none for links.
+        $mark = ['filter' => ' wge-collection-filter', 'tabs' => ' wge-collection-tabs'][$props['switch'] ?? 'links'] ?? '';
+        $out = $in . '<nav class="wge-collection-jump' . $mark . '" aria-label="' . self::h($type['label'] . 'の' . $type['fields'][$group]['label']) . '">' . "\n";
+        foreach ($groups as $name => $things) {
+            $out .= $in . '  <a href="#' . $anchors[$name] . '">' . self::h($label((string) $name)) . '（' . count($things) . '）</a>' . "\n";
         }
         $out .= $in . "</nav>\n";
-        foreach ($groups as $name => $list) {
+        foreach ($groups as $name => $things) {
             $h = 'h' . $level;
             $out .= $in . '<section class="wge-collection-group">' . "\n";
             $out .= $in . '  <' . $h . ' class="wge-collection-group-title" id="' . $anchors[$name] . '">' . self::h($label((string) $name)) . '</' . $h . '>' . "\n";
-            $out .= $this->cards($type, $list, $in . '  ', min(6, $level + 1), $group, $relative);
+            $out .= $list($things, $in . '  ', $group);
             $out .= $in . "</section>\n";
         }
         return $out;
     }
 
-    private function cards(array $type, array $things, string $in, int $level, ?string $group, \Closure $relative): string
+    /** @param array{find: \Closure, relative: \Closure, here: ?string} $at */
+    private function cards(array $type, array $things, string $in, int $level, ?string $group, array $at): string
     {
         $card = $type['card'];
         $fields = $type['fields'];
@@ -506,11 +596,10 @@ final class Data
         foreach ($things as $thing) {
             $v = $thing['values'];
             $has = static fn (?string $name): bool => $name !== null && !self::isEmpty($v[$name] ?? '');
-            [, $key] = explode('-', substr($thing['id'], strlen(self::PREFIX)), 2);
-            $out .= $in . '  <li class="wge-card" id="' . self::h($key) . '">' . "\n";
+            $out .= $in . '  <li class="wge-card" id="' . self::h(self::keyOf($thing['id'])) . '">' . "\n";
             if ($has($card['image'] ?? null)) {
                 // Right above its title, which says the same: screen readers skip it.
-                $out .= $in . '    <img class="wge-card-image" src="' . self::h($relative((string) $v[$card['image']])) . '" alt="" loading="lazy" decoding="async">' . "\n";
+                $out .= $in . '    <img class="wge-card-image" src="' . self::h(($at['relative'])((string) $v[$card['image']])) . '" alt="" loading="lazy" decoding="async">' . "\n";
             }
             $out .= $in . '    <div class="wge-card-body">' . "\n";
             $badge = $card['badge'] ?? null;
@@ -518,18 +607,20 @@ final class Data
                 $out .= $in . '      <p class="wge-card-badge">' . self::h((string) $v[$badge]) . '</p>' . "\n";
             }
             $h = 'h' . $level;
-            $out .= $in . '      <' . $h . ' class="wge-card-title">' . self::h(self::text($v[$type['title']] ?? '')) . '</' . $h . '>' . "\n";
+            $out .= $in . '      <' . $h . ' class="wge-card-title">' . $this->value($type, $type['title'], $v, $at, true) . '</' . $h . '>' . "\n";
             if ($has($card['sub'] ?? null)) {
                 $out .= $in . '      <p class="wge-card-sub">' . self::h((string) $v[$card['sub']]) . '</p>' . "\n";
             }
-            $meta = array_values(array_filter($card['meta'] ?? [], $has));
-            if ($meta !== []) {
-                $out .= $in . '      <dl class="wge-card-meta">' . "\n";
-                foreach ($meta as $name) {
-                    $value = $fields[$name]['type'] === 'url' ? self::link((string) $v[$name], $relative) : self::lines(self::text($v[$name]));
-                    $out .= $in . '        <div><dt>' . self::h($fields[$name]['label']) . '</dt><dd>' . $value . '</dd></div>' . "\n";
+            // A ref to a thing not published is as empty: no heading without its value (§4.1).
+            $meta = [];
+            foreach ($card['meta'] ?? [] as $name) {
+                $value = $this->value($type, $name, $v, $at, false);
+                if ($value !== '') {
+                    $meta[] = $in . '        <div><dt>' . self::h($fields[$name]['label']) . '</dt><dd>' . $value . '</dd></div>' . "\n";
                 }
-                $out .= $in . "      </dl>\n";
+            }
+            if ($meta !== []) {
+                $out .= $in . '      <dl class="wge-card-meta">' . "\n" . implode('', $meta) . $in . "      </dl>\n";
             }
             if ($has($card['text'] ?? null)) {
                 foreach (preg_split('/\n[ \t]*\n+/', trim(self::text($v[$card['text']]))) ?: [] as $paragraph) {
@@ -540,6 +631,99 @@ final class Data
             $out .= $in . "  </li>\n";
         }
         return $out . $in . "</ul>\n";
+    }
+
+    /**
+     * The things as the rows of a table (data.md §9.3): its columns as the type's "table" says,
+     * headed by their labels; each row has the thing's name as its id, as a card does.
+     *
+     * @param array{find: \Closure, relative: \Closure, here: ?string} $at
+     */
+    private function table(array $type, array $things, string $in, array $at): string
+    {
+        $head = '';
+        foreach ($type['table'] as $name) {
+            $head .= '<th scope="col">' . self::h($type['fields'][$name]['label']) . '</th>';
+        }
+        $out = $in . '<div class="wge-table-scroll">' . "\n";
+        $out .= $in . '  <table class="wge-table wge-data-table">' . "\n";
+        $out .= $in . '    <thead><tr>' . $head . "</tr></thead>\n";
+        $out .= $in . "    <tbody>\n";
+        foreach ($things as $thing) {
+            $cells = '';
+            foreach ($type['table'] as $name) {
+                $cells .= '<td>' . $this->value($type, $name, $thing['values'], $at, true) . '</td>';
+            }
+            $out .= $in . '      <tr class="wge-data-row" id="' . self::h(self::keyOf($thing['id'])) . '">' . $cells . "</tr>\n";
+        }
+        $out .= $in . "    </tbody>\n";
+        $out .= $in . "  </table>\n";
+        return $out . $in . "</div>\n";
+    }
+
+    /**
+     * A field's value as HTML, every character escaped; "" when it is empty. A ref is the title of
+     * the thing it points to, or "" when that is not published. $linked (a card's title, a table's
+     * cell) makes a field the type's "links" names a link to the thing its ref points to.
+     *
+     * @param array{find: \Closure, relative: \Closure, here: ?string} $at
+     */
+    private function value(array $type, string $name, array $values, array $at, bool $linked): string
+    {
+        $field = $type['fields'][$name];
+        $v = $values[$name] ?? '';
+        if (self::isEmpty($v)) {
+            return '';
+        }
+        if ($field['type'] === 'ref') {
+            $target = $this->target($field, $v, $at);
+            return $target === null ? '' : self::anchor($target['href'], self::h($target['title']));
+        }
+        if ($field['type'] === 'url') {
+            return self::link((string) $v, $at['relative']);
+        }
+        $html = self::lines(self::text($v));
+        $via = $linked ? ($type['links'][$name] ?? null) : null;
+        if ($via === null) {
+            return $html;
+        }
+        return self::anchor($this->target($type['fields'][$via], $values[$via] ?? '', $at)['href'] ?? null, $html);
+    }
+
+    /**
+     * The thing a ref's value points to, when it is published (data.md §9.4): its title, and its
+     * address when its type says on which page it is listed (its anchor alone on that page itself).
+     *
+     * @param array{find: \Closure, relative: \Closure, here: ?string} $at
+     * @return array{title: string, href: ?string}|null
+     */
+    private function target(array $field, mixed $value, array $at): ?array
+    {
+        $to = $this->types[$field['to']] ?? null;
+        if ($to === null || !is_string($value) || $value === '') {
+            return null;
+        }
+        $values = ($at['find'])($to['id'], $value);
+        if ($values === null) {
+            return null;
+        }
+        $href = null;
+        if ($to['page'] !== null) {
+            $href = ($to['page'] === $at['here'] ? '' : ($at['relative'])('/' . $to['page'])) . '#' . $value;
+        }
+        return ['title' => self::text($values[$to['title']] ?? ''), 'href' => $href];
+    }
+
+    // $html as a link to $href, or as it is when there is no address to go to.
+    private static function anchor(?string $href, string $html): string
+    {
+        return $href === null ? $html : '<a href="' . self::h($href) . '">' . $html . '</a>';
+    }
+
+    // A thing's own name, from its id (data-<type>-<key>).
+    private static function keyOf(string $id): string
+    {
+        return explode('-', substr($id, strlen(self::PREFIX)), 2)[1] ?? '';
     }
 
     private static function text(mixed $v): string

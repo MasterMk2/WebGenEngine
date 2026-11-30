@@ -1473,6 +1473,261 @@ $sb = $sbPlugins = null;
 $sc = $scSelf = $scPlugins = null;
 removeTree($scDir);
 
+// ------------------------------------------------------- part 14: tables, links between types, how groups are shown (data.md §9)
+
+// The shared cases of refs (fixtures/data.json), run by data-core.mjs too.
+$refsFixture = $dataFixture['refs'];
+$refsData = Data::fromDeclaration(['version' => 1, 'types' => $refsFixture['declared']]);
+check($refsData->forEditor() === $refsFixture['editor'], 'data.json refs: the editor gets each ref with the type it points to, and no page, links or table: ' . json_encode($refsData->forEditor(), JSON_UNESCAPED_UNICODE));
+$refsType = $refsData->type($refsFixture['type']);
+foreach ($refsFixture['cases'] as $c) {
+    $error = Data::checkEntry($refsType, $c['source']);
+    check($error === $c['error'], "data.json refs: {$c['name']}: " . json_encode($error, JSON_UNESCAPED_UNICODE));
+    if ($c['error'] === null) {
+        check(Data::firstMissing($refsType, $c['source']) === $c['missing'], "data.json refs: {$c['name']}: missing");
+        check(Data::titleOf($refsType, $c['source']) === $c['title'], "data.json refs: {$c['name']}: title");
+    }
+}
+
+// The declaration (data.md §9.1): each mistake is refused, naming where it is.
+$exType = ['id' => 'exhibitor', 'label' => '出展', 'title' => 'name', 'fields' => [
+    ['name' => 'name', 'label' => '企画名', 'type' => 'text', 'required' => true],
+    ['name' => 'photo', 'label' => '写真', 'type' => 'image'],
+]];
+$ttType = ['id' => 'timetable', 'label' => 'タイムテーブル', 'title' => 'name', 'fields' => [
+    ['name' => 'name', 'label' => '企画名', 'type' => 'text', 'required' => true],
+    ['name' => 'day', 'label' => '日', 'type' => 'choice', 'values' => ['1日目', '2日目']],
+    ['name' => 'time', 'label' => '時間', 'type' => 'text'],
+    ['name' => 'event', 'label' => '出展', 'type' => 'ref', 'to' => 'exhibitor'],
+    ['name' => 'about', 'label' => '紹介', 'type' => 'longtext'],
+]];
+$withTt = static fn (array $change): array => ['version' => 1, 'types' => [array_merge($ttType, $change), $exType]];
+$withTtField = static fn (array $field): array => $withTt(['fields' => [...$ttType['fields'], $field]]);
+$badViews = [
+    'a ref without the type it points to' => [$withTtField(['name' => 'other', 'label' => '別', 'type' => 'ref']), 'types[0].fields[5].to'],
+    'to on a field that is no ref' => [$withTtField(['name' => 'other', 'label' => '別', 'type' => 'text', 'to' => 'exhibitor']), 'types[0].fields[5].to'],
+    'to that is no type id' => [$withTtField(['name' => 'other', 'label' => '別', 'type' => 'ref', 'to' => 'Exhibitor']), 'types[0].fields[5].to'],
+    'to as a list' => [$withTtField(['name' => 'other', 'label' => '別', 'type' => 'ref', 'to' => ['exhibitor']]), 'types[0].fields[5].to'],
+    'to a type not declared' => [$withTtField(['name' => 'other', 'label' => '別', 'type' => 'ref', 'to' => 'sponsor']), 'types[0].fields[5].to'],
+    'to its own type' => [$withTtField(['name' => 'other', 'label' => '別', 'type' => 'ref', 'to' => 'timetable']), 'types[0].fields[5].to'],
+    'a max for a ref' => [$withTtField(['name' => 'other', 'label' => '別', 'type' => 'ref', 'to' => 'exhibitor', 'max' => 10]), 'types[0].fields[5].max'],
+    'values for a ref' => [$withTtField(['name' => 'other', 'label' => '別', 'type' => 'ref', 'to' => 'exhibitor', 'values' => ['a']]), 'types[0].fields[5].values'],
+    'sorting by a ref' => [$withTt(['sort' => ['event']]), 'types[0].sort[0]'],
+    'a card badge that is a ref' => [$withTt(['card' => ['badge' => 'event']]), 'types[0].card.badge'],
+    'a page that is no file' => [$withTt(['page' => 'timetable']), 'types[0].page'],
+    'a page from the root' => [$withTt(['page' => '/timetable.html']), 'types[0].page'],
+    'a page under blog/, which is WGE\'s' => [$withTt(['page' => 'blog/timetable.html']), 'types[0].page'],
+    'a page that is a number' => [$withTt(['page' => 1]), 'types[0].page'],
+    'a page that is null' => [$withTt(['page' => null]), 'types[0].page'],
+    'links as a list' => [$withTt(['links' => ['name']]), 'types[0].links'],
+    'links from a field not there' => [$withTt(['links' => ['nope' => 'event']]), 'types[0].links.nope'],
+    'links from many lines' => [$withTt(['links' => ['about' => 'event']]), 'types[0].links.about'],
+    'links from the ref itself (the wrong way round)' => [$withTt(['links' => ['event' => 'name']]), 'types[0].links.event'],
+    'links through a field that is no ref' => [$withTt(['links' => ['name' => 'time']]), 'types[0].links.name'],
+    'links through a field not there' => [$withTt(['links' => ['name' => 'nope']]), 'types[0].links.name'],
+    'links through a ref of another type' => [['version' => 1, 'types' => [array_merge($ttType, ['links' => ['name' => 'event']]), array_merge($exType, ['links' => ['name' => 'event']])]], 'types[1].links.name'],
+    'a table of no columns' => [$withTt(['table' => []]), 'types[0].table'],
+    'a table of 9 columns' => [$withTt(['fields' => [...$ttType['fields'], ...array_map(static fn (int $i): array => ['name' => "c{$i}", 'label' => "列{$i}", 'type' => 'text'], range(1, 4))], 'table' => ['name', 'day', 'time', 'event', 'about', 'c1', 'c2', 'c3', 'c4']]), 'types[0].table'],
+    'a table that is no list' => [$withTt(['table' => 'name']), 'types[0].table'],
+    'a table that is null' => [$withTt(['table' => null]), 'types[0].table'],
+    'a picture in a table' => [['version' => 1, 'types' => [$ttType, array_merge($exType, ['table' => ['name', 'photo']])]], 'types[1].table[1]'],
+    'a column not there' => [$withTt(['table' => ['name', 'nope']]), 'types[0].table[1]'],
+    'a column twice' => [$withTt(['table' => ['name', 'time', 'name']]), 'types[0].table[2]'],
+    'logos come in the next part (② of data.md §9)' => [$withTt(['logo' => ['image' => 'name']]), 'types[0].logo'],
+];
+foreach ($badViews as $what => [$decl, $key]) {
+    try {
+        Data::fromDeclaration($decl);
+        check(false, "types.json §9: {$what} is refused");
+    } catch (DataError $e) {
+        check($e->key === $key, "types.json §9: {$what} is refused at {$key}, not {$e->key}");
+    }
+}
+$wholeTt = array_merge($ttType, ['page' => 'en/timetable.html', 'links' => ['name' => 'event', 'day' => 'event'], 'table' => ['time', 'name', 'event', 'about', 'day'], 'card' => ['meta' => ['time', 'event']]]);
+check(Data::fromDeclaration(['version' => 1, 'types' => [$wholeTt, $exType]])->has('timetable'), 'types.json §9: a ref to a type declared after it, a page in a folder, links from text and choice, a table, a ref in a card\'s meta');
+check(Data::fromDeclaration(['version' => 1, 'types' => [$exType, array_merge($ttType, ['links' => []])]])->has('exhibitor'), 'types.json §9: a ref to a type declared before it, and empty links');
+// Each declaration alone (data.md §9.1, §9.7): types.json's refs point to its own types, a plugin's to its own.
+try {
+    Data::fromDeclaration(['version' => 1, 'types' => [$ttType]]);
+    check(false, 'types.json alone: a ref to a type it does not declare (one a plugin has) is refused');
+} catch (DataError $e) {
+    check($e->key === 'types[0].fields[3].to', 'types.json alone: a ref to a type it does not declare (one a plugin has) is refused at its field: ' . $e->key);
+}
+$ttManifest = ['version' => 1, 'id' => 'times', 'name' => '合成のタイムテーブル', 'permissions' => ['data-types'], 'types' => [$ttType]];
+$problem = Plugins::check('times', $ttManifest);
+check($problem !== null && $problem[0] === 'types[0].fields[3].to', 'plugin.json: a ref to a type of types.json is refused: ' . json_encode($problem, JSON_UNESCAPED_UNICODE));
+check(Plugins::check('times', array_merge($ttManifest, ['types' => [$ttType, $exType]])) === null, 'plugin.json: a ref to a type of the same plugin');
+
+// A site with a blog, and the two types: the exhibitors listed on exhibitors.html, the timetable
+// on timetable.html, its names linked to the exhibitors. Synthetic names only.
+$viewDecl = ['version' => 1, 'types' => [
+    [
+        'id' => 'timetable', 'label' => 'タイムテーブル', 'title' => 'name',
+        'fields' => [
+            ['name' => 'name', 'label' => '企画名', 'type' => 'text', 'required' => true],
+            ['name' => 'day', 'label' => '日', 'type' => 'choice', 'values' => ['10月17日（土）', '10月18日（日）', '10月19日（月）']],
+            ['name' => 'time', 'label' => '時間', 'type' => 'text'],
+            ['name' => 'event', 'label' => '出展', 'type' => 'ref', 'to' => 'exhibitor'],
+            ['name' => 'place', 'label' => '場所', 'type' => 'longtext'],
+            ['name' => 'site', 'label' => 'サイト', 'type' => 'url'],
+            ['name' => 'order', 'label' => '並び順', 'type' => 'int'],
+        ],
+        'sort' => ['day', 'time'],
+        'card' => ['meta' => ['time', 'event']],
+        'page' => 'timetable.html',
+        'links' => ['name' => 'event'],
+        'table' => ['time', 'name', 'event', 'place', 'site', 'order'],
+    ],
+    [
+        'id' => 'exhibitor', 'label' => '出展', 'title' => 'name',
+        'fields' => [
+            ['name' => 'name', 'label' => '企画名', 'type' => 'text', 'required' => true],
+            ['name' => 'kind', 'label' => '区分', 'type' => 'choice', 'values' => ['ステージ', '屋内']],
+        ],
+        'sort' => ['kind'],
+        'card' => ['badge' => 'kind'],
+        'page' => 'exhibitors.html',
+    ],
+]];
+$vwDir = sys_get_temp_dir() . '/wge-test-views-' . bin2hex(random_bytes(4));
+mkdir($vwDir);
+$vwDb = PageStore::openDatabase('sqlite::memory:');
+$vwClock = 3_000_000;
+$vwNow = static function () use (&$vwClock): int {
+    return $vwClock += 1000;
+};
+$vwApi = static fn (array $decl): Api => new Api($vwDb, $vwDir, $format, $renderer, $vwNow, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: new Site('合成の祭', $schema), data: Data::fromDeclaration($decl));
+$vw = $vwApi($viewDecl);
+$vwp = static function (string $path, array $body) use (&$vw, $json): array {
+    return $vw->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+};
+$vwr = static fn (string $path): string => (string) @file_get_contents($vwDir . '/' . $path);
+$make = static function (string $id, array $fields, bool $publish = true) use ($vwp, $entry): void {
+    $vwp("/api/pages/{$id}/load", ['initialSource' => $entry($fields), 'create' => true]);
+    if ($publish) {
+        $vwp("/api/pages/{$id}/publish", ['revision' => 0]);
+    }
+};
+$takeBack = static function (string $id) use (&$vw, $vwp): void {
+    [, $versions] = $vw->handle('GET', "/api/pages/{$id}/versions", '', []);
+    $live = array_values(array_filter($versions['versions'], static fn (array $v): bool => $v['live']))[0]['id'];
+    $vwp("/api/pages/{$id}/undo-publish", ['versionId' => $live, 'unpublish' => true]);
+};
+$putPage = static function (string $id, string $path, string $source) use ($vwp): void {
+    $vwp("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => ['title' => $id, 'path' => $path]]);
+    $vwp("/api/pages/{$id}/publish", ['revision' => 0]);
+};
+// The list in a page, from its start tag to its end tag.
+$listIn = static function (string $html, int $nth = 0): string {
+    preg_match_all('#\n( *)<div class="wge-collection">\n.*?\n\1</div>|<div class="wge-collection"></div>#s', $html, $m);
+    return $m[0][$nth] ?? '';
+};
+
+$make('data-exhibitor-chorus', ['name' => '合成合唱部のコーラス', 'kind' => 'ステージ']);
+$make('data-exhibitor-dance', ['name' => '合成ダンス部のダンス', 'kind' => 'ステージ'], false);
+$make('data-exhibitor-gone', ['name' => '合成の取りやめ', 'kind' => '屋内']);
+$takeBack('data-exhibitor-gone');
+[$status] = $vwp('/api/pages/data-exhibitor-gone/delete', []);
+check($status === 200, 'an exhibitor is published, taken back and deleted');
+[$status, $body] = $vwp('/api/pages/data-timetable-bad/load', ['initialSource' => $entry(['name' => '合成の誤り', 'event' => 'Chorus']), 'create' => true]);
+check($status === 422 && $body['code'] === 'E_DATA_VALUE' && $body['field'] === 'event', 'a ref that is no name is refused on saving, naming the field');
+// Nothing of the timetable published yet: a table in groups says so, with no links and no table.
+$putPage('empty', 'empty.html', "<Section>\n  <Collection type=\"timetable\" group=\"day\" view=\"table\" switch=\"tabs\" />\n</Section>\n");
+check(str_contains($vwr('empty.html'), "  <section class=\"wge-section\">\n    <div class=\"wge-collection\">\n      <p class=\"wge-collection-empty\">準備中です。</p>\n    </div>\n  </section>") && !str_contains($vwr('empty.html'), '<nav') && !str_contains($vwr('empty.html'), '<table'), 'a table with none published says it is being prepared, with no links to groups: ' . $listIn($vwr('empty.html')));
+$make('data-timetable-day1-1030', ['name' => '合成のコーラス <b>', 'day' => '10月17日（土）', 'time' => '10:30 〜 11:00', 'event' => 'chorus', 'place' => "中庭\n雨天は体育館", 'site' => 'https://example.com/a?b=1&c=2', 'order' => 2]);
+$make('data-timetable-day1-0930', ['name' => '合成のダンス', 'day' => '10月17日（土）', 'time' => '09:30 〜 10:00', 'event' => 'dance']);
+$make('data-timetable-day2-rest', ['name' => '合成の休憩', 'day' => '10月18日（日）', 'time' => '12:00']);
+$make('data-timetable-day2-nope', ['name' => '合成の未登録', 'day' => '10月18日（日）', 'time' => '13:00', 'event' => 'nope']);
+$make('data-timetable-later', ['name' => '合成の取りやめた企画', 'event' => 'gone']);
+
+$putPage('timetable', 'timetable.html', "<Section>\n  <Collection type=\"timetable\" group=\"day\" view=\"table\" switch=\"tabs\" />\n</Section>\n");
+$putPage('exhibitors', 'exhibitors.html', "<Section>\n  <Collection type=\"exhibitor\" group=\"kind\" switch=\"filter\" />\n  <Collection type=\"timetable\" view=\"table\" />\n  <Collection type=\"exhibitor\" view=\"table\" />\n  <Collection type=\"exhibitor\" group=\"kind\" />\n  <Collection type=\"exhibitor\" group=\"kind\" view=\"cards\" switch=\"links\" />\n  <Collection type=\"timetable\" view=\"table\" switch=\"tabs\" />\n</Section>\n");
+$putPage('cards', 'cards.html', "<Section>\n  <Collection type=\"timetable\" />\n</Section>\n");
+$putPage('en-table', 'en/table.html', "<Section>\n  <Collection type=\"timetable\" view=\"table\" />\n</Section>\n");
+$vwp('/api/pages/20261130-tttt/load', ['initialSource' => "<Section>\n  <Collection type=\"timetable\" view=\"table\" />\n</Section>\n", 'meta' => ['title' => '表の記事', 'date' => '2026-11-30']]);
+$vwp('/api/pages/20261130-tttt/publish', ['revision' => 0]);
+
+$table = <<<'HTML'
+    <div class="wge-collection">
+      <nav class="wge-collection-jump wge-collection-tabs" aria-label="タイムテーブルの日">
+        <a href="#timetable--1">10月17日（土）（2）</a>
+        <a href="#timetable--2">10月18日（日）（2）</a>
+        <a href="#timetable--3">未分類（1）</a>
+      </nav>
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title" id="timetable--1">10月17日（土）</h2>
+        <div class="wge-table-scroll">
+          <table class="wge-table wge-data-table">
+            <thead><tr><th scope="col">時間</th><th scope="col">企画名</th><th scope="col">出展</th><th scope="col">場所</th><th scope="col">サイト</th><th scope="col">並び順</th></tr></thead>
+            <tbody>
+              <tr class="wge-data-row" id="day1-0930"><td>09:30 〜 10:00</td><td>合成のダンス</td><td></td><td></td><td></td><td></td></tr>
+              <tr class="wge-data-row" id="day1-1030"><td>10:30 〜 11:00</td><td><a href="exhibitors.html#chorus">合成のコーラス &lt;b&gt;</a></td><td><a href="exhibitors.html#chorus">合成合唱部のコーラス</a></td><td>中庭<br>雨天は体育館</td><td><a href="https://example.com/a?b=1&amp;c=2">https://example.com/a?b=1&amp;c=2</a></td><td>2</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title" id="timetable--2">10月18日（日）</h2>
+        <div class="wge-table-scroll">
+          <table class="wge-table wge-data-table">
+            <thead><tr><th scope="col">時間</th><th scope="col">企画名</th><th scope="col">出展</th><th scope="col">場所</th><th scope="col">サイト</th><th scope="col">並び順</th></tr></thead>
+            <tbody>
+              <tr class="wge-data-row" id="day2-rest"><td>12:00</td><td>合成の休憩</td><td></td><td></td><td></td><td></td></tr>
+              <tr class="wge-data-row" id="day2-nope"><td>13:00</td><td>合成の未登録</td><td></td><td></td><td></td><td></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title" id="timetable--3">未分類</h2>
+        <div class="wge-table-scroll">
+          <table class="wge-table wge-data-table">
+            <thead><tr><th scope="col">時間</th><th scope="col">企画名</th><th scope="col">出展</th><th scope="col">場所</th><th scope="col">サイト</th><th scope="col">並び順</th></tr></thead>
+            <tbody>
+              <tr class="wge-data-row" id="later"><td></td><td>合成の取りやめた企画</td><td></td><td></td><td></td><td></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+HTML;
+$tt = $vwr('timetable.html');
+check(str_contains($tt, "\n" . $table . "\n"), 'a table in groups, marked for tabs: a link to a published exhibitor, text alone for a draft, no ref, a name not there and a deleted one; a ref alone is the title it points to; every value escaped, lines broken, the address a link, 未分類 last and 10月19日 left out: ' . $listIn($tt));
+$ex = $vwr('exhibitors.html');
+check(str_contains($listIn($ex, 0), '<nav class="wge-collection-jump wge-collection-filter" aria-label="出展の区分">'), 'switch="filter" marks the groups\' links for the filter');
+check(str_contains($listIn($ex, 1), '<td><a href="#chorus">合成のコーラス &lt;b&gt;</a></td><td><a href="#chorus">合成合唱部のコーラス</a></td>') && !str_contains($listIn($ex, 1), '<nav') && str_contains($listIn($ex, 1), "\n      <div class=\"wge-table-scroll\">\n        <table class=\"wge-table wge-data-table\">"), 'on the page the exhibitors are listed on, a link is the anchor alone; a table without groups is one table: ' . $listIn($ex, 1));
+check($listIn($ex, 2) === '<div class="wge-collection"></div>', 'view="table" for a type without a table leaves the list empty');
+check($listIn($ex, 3) !== '' && $listIn($ex, 3) === $listIn($ex, 4) && str_contains($listIn($ex, 3), '<nav class="wge-collection-jump" aria-label="出展の区分">'), 'view="cards" and switch="links" written out are as when left out, to the byte');
+check($listIn($ex, 5) === $listIn($ex, 1), 'switch does nothing without groups');
+check(!str_contains($tt . $ex, ' view="') && !str_contains($tt . $ex, ' switch="'), 'the new attributes are not written to the page');
+check(str_contains($listIn($ex, 3), '<li class="wge-card" id="chorus">') && !str_contains($ex, 'id="dance"') && !str_contains($ex, 'id="gone"'), 'the exhibitors listed are the published ones');
+$cards = $vwr('cards.html');
+check(str_contains($cards, '<h2 class="wge-card-title"><a href="exhibitors.html#chorus">合成のコーラス &lt;b&gt;</a></h2>') && str_contains($cards, '<div><dt>出展</dt><dd><a href="exhibitors.html#chorus">合成合唱部のコーラス</a></dd></div>'), 'a card\'s title is a link through links, and a ref in its meta the title it points to, linked: ' . $listIn($cards));
+check(str_contains($cards, "<h2 class=\"wge-card-title\">合成のダンス</h2>\n            <dl class=\"wge-card-meta\">\n              <div><dt>時間</dt><dd>09:30 〜 10:00</dd></div>\n            </dl>"), 'a ref to a draft is no link, and no heading in the meta without its value');
+check(str_contains($vwr('en/table.html'), '<td><a href="../exhibitors.html#chorus">合成のコーラス &lt;b&gt;</a></td><td><a href="../exhibitors.html#chorus">'), 'one folder down, a link goes up to the page');
+check(str_contains($vwr('blog/20261130-tttt/index.html'), '<td><a href="../../exhibitors.html#chorus">合成のコーラス &lt;b&gt;</a></td>'), 'in a post of the blog, two folders up');
+
+// The thing pointed to published: every page that points to it is written again, now with a link.
+$vwp('/api/pages/data-exhibitor-dance/publish', ['revision' => 0]);
+check(str_contains($vwr('timetable.html'), '<tr class="wge-data-row" id="day1-0930"><td>09:30 〜 10:00</td><td><a href="exhibitors.html#dance">合成のダンス</a></td><td><a href="exhibitors.html#dance">合成ダンス部のダンス</a></td>') && str_contains($vwr('en/table.html'), 'href="../exhibitors.html#dance"') && str_contains($vwr('exhibitors.html'), 'id="dance"'), 'publishing the exhibitor writes the timetable again, linked to it');
+// Taken back: the link and the title go, the timetable's own name stays.
+$takeBack('data-exhibitor-chorus');
+$tt = $vwr('timetable.html');
+check(str_contains($tt, '<tr class="wge-data-row" id="day1-1030"><td>10:30 〜 11:00</td><td>合成のコーラス &lt;b&gt;</td><td></td>') && !str_contains($tt, '#chorus') && !str_contains($vwr('cards.html'), '#chorus'), 'taking the exhibitor back leaves the timetable\'s name as text, and the ref empty');
+$before = $vwr('timetable.html');
+unlink($vwDir . '/timetable.html');
+$vw->rebuildSite();
+check($vwr('timetable.html') === $before, 'a rebuild writes the table as publishing did');
+
+// Without a page for the exhibitors: no link to make, the names and titles stay as text.
+$noPage = $viewDecl;
+unset($noPage['types'][1]['page']);
+$vw = $vwApi($noPage);
+$vw->rebuildSite();
+check(!str_contains($vwr('timetable.html'), '.html#') && !str_contains($vwr('exhibitors.html') . $vwr('cards.html'), '#dance"') && str_contains($vwr('timetable.html'), '<td>合成のダンス</td><td>合成ダンス部のダンス</td>') && str_contains($vwr('exhibitors.html'), '<td>合成のダンス</td><td>合成ダンス部のダンス</td>'), 'without the page of the type pointed to, no link is written: ' . $listIn($vwr('timetable.html')));
+$vw = null;
+removeTree($vwDir);
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }

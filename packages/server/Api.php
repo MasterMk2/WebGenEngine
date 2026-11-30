@@ -320,19 +320,26 @@ final class Api
         return $this->data->sorted($type, $things);
     }
 
-    // The renderer for a page $depth folders down: with types declared, each Collection in it is
-    // filled with its published things, their pictures and links made relative to the page.
-    private function rendererAt(int $depth): Renderer
+    // The renderer for a page $depth folders down, written at $path (null for a post): with types
+    // declared, each Collection in it is filled with its published things, their pictures and links
+    // made relative to the page, and a link to a thing listed on this page is its anchor alone
+    // (data.md §9.4). The published things of each type are read once for the page.
+    private function rendererAt(int $depth, ?string $path = null): Renderer
     {
         if (!$this->hasData()) {
             return $this->renderer;
         }
         $up = str_repeat('../', $depth);
+        $read = [];
+        $published = function (string $type) use (&$read): array {
+            return $read[$type] ??= $this->publishedEntries($type);
+        };
         return $this->renderer->withCollection(fn (array $props, string $indent): ?string => $this->data->render(
             $props,
-            $this->publishedEntries((string) ($props['type'] ?? '')),
+            $published,
             $indent,
             static fn (string $value): string => Site::relative($value, $up),
+            $path,
         ));
     }
 
@@ -1231,7 +1238,7 @@ final class Api
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
             $this->site->relink($doc, $depth);
             // Only the published versions of the header and footer go in: never their drafts.
-            $html = $this->rendererAt($depth)->renderPage($doc, $title, 'ja', str_repeat('../', $depth) . 'style.css', false, $this->siteHead($path, $doc, $meta['description'] ?? ''), $this->partOf(Site::HEADER, $depth), $this->partOf(Site::FOOTER, $depth), $this->pageScripts($doc, $depth));
+            $html = $this->rendererAt($depth, $path)->renderPage($doc, $title, 'ja', str_repeat('../', $depth) . 'style.css', false, $this->siteHead($path, $doc, $meta['description'] ?? ''), $this->partOf(Site::HEADER, $depth), $this->partOf(Site::FOOTER, $depth), $this->pageScripts($doc, $depth));
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;
