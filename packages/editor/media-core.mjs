@@ -38,9 +38,10 @@ export function needsAlpha({ type, size, width, height }, maxSide = MAX_SIDE) {
  *
  * `type` and `size` are the file's, `width` and `height` the picture's, `hasAlpha` whether a pixel
  * is not fully opaque (never, for a JPEG). Only a PNG may go as it is: a JPEG or a WebP may say where
- * it was taken (Exif), which drawing it again leaves out. And only one within `maxSide`: a browser
- * holds a PNG at its full size however small it is shown, so a page of many large logos is slow
- * even when their files are light.
+ * it was taken (Exif), which drawing it again leaves out. And only one within `maxSide`, so the
+ * longer side is never over it: a browser decodes a PNG at its full size however small it is shown,
+ * so a page of many large logos may be slow even when their files are light (not measured). What is
+ * made may then be heavier than the original (blog.md §11).
  */
 export function uploadPlan({ type, size, width, height, hasAlpha }, maxSide = MAX_SIDE) {
   if (keptAsItIs(type)) return { send: 'original' };
