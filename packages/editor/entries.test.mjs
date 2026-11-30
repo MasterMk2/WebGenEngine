@@ -252,3 +252,33 @@ test('written while the last thing’s save is on its way, that goes to the last
   assert.equal(nameOf(api.drafts.get('data-event-a').source), '合成の合唱 2');
   assert.equal(nameOf(api.drafts.get('data-event-b').source), '合成の展示 1');
 });
+
+// The line beside the buttons says what is being done with what was written (saveState).
+const saveLine = () => document.getElementById('entry-save').textContent;
+
+test('back to what is saved, the line no longer says a change waits or cannot be saved', async () => {
+  const api = server({ 'data-event-a': '合成の合唱' });
+  const entries = makeForm(api);
+  await entries.open('data-event-a');
+  // Not saved yet in this form: a value that cannot be saved, then the saved one again.
+  typeInto('f-name', 'x'.repeat(201));
+  assert.equal(saveLine(), '直すまで保存しません');
+  typeInto('f-name', '合成の合唱');
+  assert.equal(saveLine(), '');
+  // Written and taken back before the wait is over: nothing waits, nothing is sent.
+  typeInto('f-name', '合成の合唱 1');
+  assert.equal(saveLine(), '書いています…');
+  typeInto('f-name', '合成の合唱');
+  assert.equal(saveLine(), '');
+  await sleep(900);
+  assert.deepEqual(api.saves, []);
+  // Saved once: back to the saved value after a wrong one, it says so again.
+  typeInto('f-name', '合成の合唱 2');
+  await sleep(900);
+  assert.equal(saveLine(), '保存しました');
+  typeInto('f-name', 'x'.repeat(201));
+  assert.equal(saveLine(), '直すまで保存しません');
+  typeInto('f-name', '合成の合唱 2');
+  assert.equal(saveLine(), '保存しました');
+  assert.deepEqual(api.saves.map((s) => nameOf(s.source)), ['合成の合唱 2']);
+});
