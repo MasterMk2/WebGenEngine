@@ -78,6 +78,7 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 | `image` | `http(s)://` の絶対 URL | `og:image`。`twitter:card` を `summary_large_image` にする（無ければ `summary`） |
 | `type` | `website`（既定）か `article` | `og:type` |
 | `siteName` | 文字列（空なら書かない） | `og:site_name` |
+| `alternates`（2026-11-30） | `[{lang, href}]`（空なら書かない）。`lang` は言語コードか `x-default`、`href` は `http(s)://` の絶対 URL、同じ言語は 1 つ | 項目ごとに `<link rel="alternate" hreflang href>`。canonical のすぐ後ろ（`url` が無ければ説明文の後ろ）。同じページのほかの言語の版（i18n.md §3） |
 
 値の誤りと知らない項目は `RenderError`（`E_HEAD`、key は `head.<項目>`）。調べる順は表の順、そのあと知らない項目。`null` は渡さなかったのと同じ。
 
@@ -228,6 +229,10 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 - ファイルは 1〜10 個。`src` と `integrity` のほかの項目は断る
 
 サーバーは、有効なプラグインのスクリプトを公開のフォルダの `_wge/plugins/<id>/` に写し、それが要るページにだけ渡す（plugins.md §8）。本文（`renderFragment`）は変えないので、R4 の検査と無作為テストはそのまま。
+
+## 7.10 言語の切り替え（2026-11-30）
+
+`LangSwitch`（i18n.md §4）は、`Collection`（§7.8）と同じ仕組み。スキーマの `render` に `langSwitch: true` を付け、書き出し器（JS・PHP）は `<div class="wge-lang-switch"></div>` だけを書く（属性は持たない）。PHP の `Renderer::withLangSwitch($fn)` は、`$fn($indent)` が返す行をその中に入れる複製を返す（サーバーがサイトのページを公開するときだけ使う）。エディタのプレビュー（`annotate`・`inert`）では枠にして、`renderFragment` の `langSwitchLabel` の文字を出す（無ければ部品の名前）。無作為テストの不変条件に「`LangSwitch` は空の箱だけを書く」を足した。
 
 ## 8. まだ決めていないこと
 

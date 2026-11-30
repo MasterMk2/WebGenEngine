@@ -39,7 +39,7 @@
 | `WGE_ORIGIN` | 編集画面を開くアドレス（`https://cms.example.com`。カンマで複数）。ここから受け付ける `Host` と、Cookie に `Secure` を付けるかが決まる。`http://` は `127.0.0.1`・`localhost`・`[::1]` だけ（ほかでは起動しない。パスワードが暗号化されずに流れるため。R7 の「HTTPS でない間はログインさせない」） |
 | `WGE_BASE` | 編集画面がホストの中のフォルダにあるとき、その道（`/cms`）。無ければ根（§8.1） |
 | `WGE_DATA` | `wge.sqlite` と `audit.jsonl` の置き場所 |
-| `WGE_SITE_DIR`・`WGE_SITE_URL`・`WGE_BLOG_TITLE`・`WGE_SITE_NAME` | `trusted-front.php` と同じ（server.md §6.2） |
+| `WGE_SITE_DIR`・`WGE_SITE_URL`・`WGE_BLOG_TITLE`・`WGE_SITE_NAME`・`WGE_SITE_LANGS` | `trusted-front.php` と同じ（server.md §6.2。`WGE_SITE_LANGS` は i18n.md §1） |
 | `WGE_SAME_ORIGIN_SCRIPTS` | `1` で、公開サイトが編集画面と同じオリジンでもプラグインのスクリプトを有効にできる（§8.3。既定は断る） |
 | `WGE_SITE_HTACCESS` | 公開サイトのフォルダの `.htaccess` の区画：`auto`（既定）・`always`・`never`（§8.2） |
 
@@ -266,7 +266,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - **入れないもの：`router.php`（だれでも保存・公開できる開発用）、`trusted-front.php` などの前段の形、テスト、fixtures、`run-*.sh`**
 - `index.php` は最初に `display_errors` を切り、本体が無ければ素の 503 を返す（`require` の失敗の表示で、フォルダの名前やアカウントのパスが出ないように）。本体があれば `WGE_HOME` を決めて `standalone-entry.php` を読む
 - 設定は `wge-<乱数>/settings.php`（配列を返す PHP。万一配られても中身は出ない）
-  - `editorUrl`（`https://cms.example.com/` か `https://example.com/cms/`。オリジンとフォルダはここから決める）、`siteUrl`、`siteDir`、`siteName`、`blogTitle`、`sameOriginScripts`、`siteHtaccess`（§8.2）、`data`（既定は `wge-<乱数>/data`）
+  - `editorUrl`（`https://cms.example.com/` か `https://example.com/cms/`。オリジンとフォルダはここから決める）、`siteUrl`、`siteDir`、`siteName`、`blogTitle`、`siteLangs`（i18n.md §1。2026-11-30）、`sameOriginScripts`、`siteHtaccess`（§8.2）、`data`（既定は `wge-<乱数>/data`）
   - 足りなければ 503 で、理由はサーバーのエラーログに出る
   - 書き換えてから効くまで、数秒かかることがある（OPcache が `settings.php` を読み直すのは、既定で 2 秒ごと。`php:8.3-apache` で見た）
 - CGI・FastCGI などで `getallheaders()` が無いサーバーでは、`$_SERVER` の `HTTP_*` と `CONTENT_TYPE` から見出しを組み立てる（`Standalone::headersFrom`）。無いままだと `Host` が空で、全部 403 になる
