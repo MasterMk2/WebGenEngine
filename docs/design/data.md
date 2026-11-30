@@ -212,7 +212,97 @@
 
 ## 8. まだのこと
 
-- タイムテーブル（日ごとの表）、協賛（区分ごとのロゴの格子）、型どうしのリンク（タイムテーブルから出展へ）
+- タイムテーブル（日ごとの表）、協賛（区分ごとのロゴの格子）、型どうしのリンク（タイムテーブルから出展へ）→ 仕様は §9
 - 画面で型を作る（R1）、日英（段 3）
-- 絞り込み・タブを動かすスクリプト（持ち主の判断）
+- 絞り込み・タブを動かすスクリプト → plugins.md §8（2026-11-30）、一覧ごとの出し方は §9.2
 - 今のサイトからの取り込み（段 4）
+
+## 9. 表・ロゴ・型どうしのリンク・区分の出し方（仕様。2026-11-30）
+
+状態: 仕様（実装は 2 本の PR に分ける。① 表・型どうしのリンク・区分の出し方、② ロゴの格子）。持ち主の決定（2026-11-30）: 絞り込み・タブはスクリプトで作る（plugins.md §8）。
+
+### 9.1 宣言に足すもの
+
+| 場所 | 項目 | 決まり |
+|---|---|---|
+| 項目（`fields[]`） | `"type": "ref"`、`"to": "<型の id>"` | 別の型の 1 件を指す。値はその件の名前（`KEY` の形の文字列）か空。`to` は**同じ宣言の中の型**だけ（`types.json` の型は `types.json` の型、プラグインの型は同じプラグインの型）。指す先の件があるかは保存のときには見ない |
+| 型 | `"page": "exhibitors.html"` | この型の件を並べているページの書き出し先（site.md の書き出し先と同じ形）。型どうしのリンクの行き先になる。無ければリンクは作らず文字だけ |
+| 型 | `"links": {"<項目>": "<ref の項目>"}` | その項目を出すとき（カードの題名・表の欄）、ref が指す件へのリンクにする。例: タイムテーブルの `name` を `event`（出展）へ。リンクにする項目は `text`・`choice`、指す側は同じ型の `ref` |
+| 型 | `"table": ["time", "name", "group"]` | 表で出すときの列（1〜8 個）。`text`・`longtext`・`choice`・`int`・`url`・`ref`。見出しは項目の `label` |
+| 型 | `"logo": {"image": "<image の項目>", "url": "<url の項目>"}` | ロゴで出すときの絵と行き先（`url` は任意）。名前は題名（`title`）（② の PR） |
+
+- `ref` の値の検査は `Data.php`・`data-core.mjs`・`fixtures/data.json` の 3 か所で同じにする（`KEY` の形でなければ `E_DATA_VALUE`）
+- エディタに渡す宣言（`forEditor`）には `ref` の `to` を入れる（入力欄で指す先を選ぶため）。`page`・`links`・`table`・`logo` は入れない
+- 時刻の並び: 並べ替え（`sort`）は今のまま。文字は文字の順なので、時刻は 0 埋め（`09:30`）で書く。日は `choice` にし、宣言の順で並べる
+
+### 9.2 `Collection` に足す属性
+
+| 属性 | 値 | 意味 |
+|---|---|---|
+| `view` | `cards`（既定）・`table`・`logos` | 出し方。`logos` は ② の PR |
+| `switch` | `links`（既定）・`filter`・`tabs` | 区分（`group`）の出し方。`group` が無ければ効かない |
+
+- `links`: 今のまま（区分の見出しへ飛ぶリンク）。スクリプトは何もしない
+- `filter`: 「すべて」と区分のボタン（#32 の同梱プラグインの今の動き）
+- `tabs`: 区分を 1 つずつ（日ごとのタブ）。「すべて」は無い
+- サーバーは、区分のリンクの並び（`nav`）のクラスで目印を書く: `filter` は `wge-collection-jump wge-collection-filter`、`tabs` は `wge-collection-jump wge-collection-tabs`（どちらも CSS に規則を置く）。`links` は今と 1 バイトも同じ
+- 書き出し器（JS・PHP）は今までどおり `<div class="wge-collection"></div>` だけを書き、新しい属性は出さない
+
+### 9.3 表（`view="table"`）
+
+```html
+<section class="wge-collection-group">
+  <h2 class="wge-collection-group-title" id="timetable--1">10月17日（土）</h2>
+  <div class="wge-table-scroll">
+    <table class="wge-table wge-data-table">
+      <thead><tr><th scope="col">時間</th><th scope="col">企画名</th><th scope="col">団体名</th></tr></thead>
+      <tbody>
+        <tr class="wge-data-row" id="day1-1030"><td>10:30 〜 11:00</td><td><a href="exhibitors.html#event-chorus">コーラス</a></td><td>…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+```
+
+- 見た目は表の部品（`wge-table`）にそろえる。狭い幅では表の外枠だけを横に送る（`wge-table-scroll`）。375px でページ全体が横にはみ出さないこと
+- 区分が無ければ表 1 つ。件の無い区分は出さない。公開中の件が 1 つも無ければ「準備中です。」
+
+### 9.4 型どうしのリンクの書き方
+
+- 指す先の件が**公開中**で、その型に `page` があるときだけ `<a href="<ページの深さからの相対>/<page>#<件の名前>">` を書く。同じページの中なら `#<件の名前>` だけ
+- それ以外（下書き・削除・無い件・`page` が無い・指す先の型が無い）は、切れたリンクを書かずに文字だけにする。503 にしない
+- `ref` の項目を単独で出すとき（表の列・カードの `meta`）は、指す先の件の題名を出す（公開中でなければ何も出さない）
+- 指す先の件を公開・取り消し・削除すると、指している側のページも書き直す（今の「件の公開で全ページを書き直す」の中に入る）
+
+### 9.5 ロゴの格子（`view="logos"`。② の PR）
+
+```html
+<section class="wge-collection-group">
+  <h2 class="wge-collection-group-title" id="sponsor--2">中</h2>
+  <ul class="wge-logos wge-logos-md">
+    <li class="wge-logo" id="sample-a"><a class="wge-logo-link" href="https://…"><img class="wge-logo-image" src="media/…" alt="合成株式会社" loading="lazy" decoding="async"></a><p class="wge-logo-name">合成株式会社</p></li>
+  </ul>
+</section>
+```
+
+- 大きさは、分ける項目（`choice`）の**宣言した値の位置**で決める: 1 つ目 `wge-logos-lg`、2 つ目 `wge-logos-md`、3 つ目から `wge-logos-sm`、未分類と区分なしは `md`。件の数や、出ている区分の順では決めない（先頭の区分が 0 件でも 2 つ目は `md`）
+- 絵の `alt` は名前（リンクの名前になるため）。名前の行はリンクにしない（同じ行き先のリンクを 2 つ並べない）。行き先が無ければ `<a>` の代わりに `<span class="wge-logo-link">`。絵が無ければ名前だけの枠
+- `logo` の宣言が無い型に `view="logos"` を置いたら空のまま
+
+### 9.6 スクリプト（同梱の「一覧の絞り込み」を直す）
+
+- 目印（§9.2 のクラス）のある並びだけに効く。目印の無い一覧（`switch="links"`、今までのページ）には何もしない。**#32 の今の動き（区分のある一覧すべてに効く）はここで変わる**（本番に件が無いうちに変える）
+- 件の数え方: カード `li.wge-card`・表の行 `tr.wge-data-row`・ロゴ `li.wge-logo`
+- `filter`: 今の動き（「すべて（件数）」・区分のボタン・アドレス）
+- `tabs`: `role="tablist"`・`role="tab"`・`aria-selected`・`aria-controls`、区分の `section` に `role="tabpanel"`。左右の矢印・Home・End で選び直し（選んだタブにキーボードの位置を移す）、Tab の順に入るのは選んだタブだけ。最初は 1 つ目の区分。アドレスが区分の見出しを指せばその区分、件（行）を指せばその件のある区分に切り替える
+- スクリプトが動かないときは、今のまま全部の区分が見える
+
+### 9.7 未対応（今回は作らない）
+
+- 日ごとの補足（開催時間）と表の題（「屋外ステージ」）。今は表の上の見出しだけ
+- 別の宣言の型を指す `ref`（`types.json` からプラグインの型へなど）
+- 今のサイトからの取り込み（段 4）。そのときの注意: 出展への今のリンクは `exhibitors.html#event-…` なので、件の名前を `event-…` にすれば保てる。SVG のロゴは WGE が受け付けないので PNG などに直す。行き先の無い協賛がある
+
+### 9.8 前の版に戻すとき（§7 に足す）
+
+- この仕様の版より前の WGE に戻すと、`view`・`switch` を書いた `Collection` のページは書き直せず（知らない属性）、`ref`・`page`・`links`・`table`・`logo` を書いた types.json は読めない（形の誤りとして 503）。戻すときは §7 と同じく反映のキットの undo を使う
