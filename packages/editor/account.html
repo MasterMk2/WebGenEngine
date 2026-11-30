@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>アカウント – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <a class="link" href="posts.html">一覧</a>
+  <span class="page-name">アカウント</span>
+</header>
+<main class="posts" id="account" hidden>
+  <form class="new-post signin-form" id="password-form" method="post">
+    <h1>自分のパスワードを変える</h1>
+    <input id="own-name" name="username" autocomplete="username" hidden>
+    <label for="own-current">いまのパスワード</label>
+    <input id="own-current" type="password" autocomplete="current-password" required>
+    <label for="own-new">新しいパスワード</label>
+    <input id="own-new" type="password" autocomplete="new-password" minlength="12" required aria-describedby="password-rule">
+    <label for="own-again">新しいパスワード（もう一度）</label>
+    <input id="own-again" type="password" autocomplete="new-password" minlength="12" required>
+    <button type="submit" class="primary">変える</button>
+    <p class="posts-hint" id="password-rule">12 文字以上。長さは 72 バイト（半角で 72 文字、全角ならおよそ 24 文字）まで。変えると、ほかの画面や端末のログインは終わります。</p>
+    <p class="posts-status" id="password-status" role="status" aria-live="polite"></p>
+  </form>
+
+  <section id="users" aria-labelledby="users-title" hidden>
+    <h2 id="users-title">利用者の管理</h2>
+    <ul class="post-list" id="user-list"></ul>
+    <p class="posts-hint">管理者＝書く・公開する・利用者の管理。編集者＝書く・公開する。書き手＝書くだけ（公開・非公開に戻す・削除は、編集者か管理者が行います）。役割の変更はすぐに効きます。パスワードを再設定するか無効にすると、その人のログインは終わります。</p>
+    <p class="posts-status" id="users-status" role="status" aria-live="polite"></p>
+    <form class="new-post" id="add-user" method="post">
+      <h2>利用者を足す</h2>
+      <div class="new-post-row">
+        <label for="add-name">名前</label>
+        <input id="add-name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required>
+        <label for="add-role">役割</label>
+        <select id="add-role">
+          <option value="writer">書き手</option>
+          <option value="editor">編集者</option>
+          <option value="admin">管理者</option>
+        </select>
+        <label for="add-password">最初のパスワード</label>
+        <input id="add-password" type="password" autocomplete="new-password" minlength="12" required>
+        <button type="submit" class="primary">足す</button>
+      </div>
+      <p class="posts-hint">名前は、英小文字・数字・ハイフン・下線で 32 文字まで（ログインのときに打つ名前です）。最初のパスワードは本人に直接伝え、本人に変えてもらってください。</p>
+    </form>
+  </section>
+</main>
+<script type="module" src="account.mjs"></script>
+</body>
+</html>

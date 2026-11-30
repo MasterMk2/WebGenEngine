@@ -10,6 +10,7 @@ import { createPageStore } from './store.mjs';
 import { createHttpStore } from './http-store.mjs';
 import { addressOf, cleanPath, cleanTitle, embedSrcFrom, FOOTER, HEADER, isPart, PAGE_ID, pageHref, partTemplate, postTemplate } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
+import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -1665,6 +1666,8 @@ async function saveDraft() {
     saving.failed = 'refused';
     showSaveState('blocked');
     status(serverMessage(res, '保存する権限がありません。書いた内容はこの画面に残っています'), 'error');
+    // Signed out while writing (standalone.md §5): signed in again in place, the save is sent again.
+    if (signedOut(res)) offerSignIn(resumeSaving);
   } else if (res.reason === 'deleted') {
     // Deleted from the list of posts meanwhile: saves are refused until it is restored there.
     saving.failed = 'refused';
@@ -1676,6 +1679,12 @@ async function saveDraft() {
     clearTimeout(saving.timer);
     saving.timer = setTimeout(saveNow, 5000);
   }
+}
+
+function resumeSaving() {
+  saving.failed = null;
+  status('ログインし直しました', 'ok');
+  saveNow();
 }
 
 // A refusal from the front that signs people in carries its own words (server.md §6).
@@ -1944,6 +1953,7 @@ async function publish() {
     // A file this editor did not write is never replaced (site.md §4).
     else if (res.reason === 'path-occupied') status(`書き出し先（${res.path ?? ''}）に、このエディタで書いていないファイルがあるため公開できません。書き出し先を変えるか、サイトの管理者に相談してください`, 'error');
     else status(serverMessage(res, '公開できませんでした。もう一度押してください'), 'error');
+    if (signedOut(res)) offerSignIn();
     return;
   }
   saving.publishedSource = source;
@@ -2009,7 +2019,7 @@ async function renderHistory() {
   if (liveVersion && !(siteMode && pageId === 'top')) {
     off = document.createElement('p');
     off.className = 'live-note';
-    off.append('公開中です。', button('非公開に戻す', () => unpublishPage(liveVersion.id)));
+    off.append('公開中です。', button('非公開に戻す', () => unpublishPage(liveVersion.id), 'needs-publish'));
   }
   for (const v of versions) {
     const li = document.createElement('li');
@@ -2149,11 +2159,14 @@ const readable = (source) => {
 // the sample. Otherwise it lives in this browser, starting from what the earlier prototype
 // kept, else the sample.
 const ping = await fetch('../api/ping', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+// A server with accounts of its own asks to sign in first; nothing is written yet, so the page can go.
+if (loginNeeded(ping)) await goToLogin();
 if (ping?.wge === 1 && ping.ok === false) {
   // The front refused (signed out, or the server behind it is down): never fall back to this browser's copy.
   status(serverMessage(ping, 'サーバーが編集を受け付けませんでした'), 'error');
   throw new Error('the save API refused the editor');
 }
+showAccount(ping?.account, { beforeSignOut: () => { finishEditing(); return saveNow(); } });
 // With a blog, "top" is the contents page the server makes: the list of posts opens instead.
 if (ping?.wge === 1 && ping.blog === true && ping.site !== true && pageId === 'top') {
   location.replace('posts.html');

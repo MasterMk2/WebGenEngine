@@ -5,6 +5,7 @@
 
 import { cleanPath, cleanTitle, dateLabel, FOOTER, HEADER, newPostId, pageIdFor, postTemplate, today } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
+import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -42,6 +43,8 @@ async function call(path, body) {
   try {
     const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
     const data = await res.json().catch(() => null);
+    // Signed out meanwhile (standalone.md §5): the page stays, and offers to sign in again.
+    if (signedOut(data)) offerSignIn(refresh);
     return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
   } catch {
     return { ok: false, reason: 'network' };
@@ -86,9 +89,9 @@ function render(pages, list = $('post-list'), empty = words.empty) {
     side.append(meta);
     // A published page is made a draft first (非公開に戻す), so deleting never changes the site.
     // A site's first page stays (the editor opens it by default).
-    if (!page.published && !(siteMode && page.id === 'top')) side.append(rowButton('削除', `「${page.title}」を削除`, 'danger', () => remove(page)));
+    if (!page.published && !(siteMode && page.id === 'top')) side.append(rowButton('削除', `「${page.title}」を削除`, 'danger needs-publish', () => remove(page)));
     // A published page can be taken off the site here; its draft stays. A site's first page stays up.
-    if (page.published && !(siteMode && page.id === 'top')) side.append(rowButton('非公開に戻す', `「${page.title}」を非公開に戻す`, '', () => unpublish(page)));
+    if (page.published && !(siteMode && page.id === 'top')) side.append(rowButton('非公開に戻す', `「${page.title}」を非公開に戻す`, 'needs-publish', () => unpublish(page)));
     li.append(a, side);
     if (page.published) li.classList.add('live');
     list.append(li);
@@ -129,7 +132,7 @@ function renderDeleted(pages) {
     const meta = document.createElement('span');
     meta.className = 'post-meta';
     meta.textContent = `${dateLabel(today(new Date(page.deletedAt)))}に削除`;
-    side.append(meta, rowButton('元に戻す', `「${page.title || '（題名なし）'}」を元に戻す`, '', () => restore(page)));
+    side.append(meta, rowButton('元に戻す', `「${page.title || '（題名なし）'}」を元に戻す`, 'needs-publish', () => restore(page)));
     li.append(title, side);
     list.append(li);
   }
@@ -260,9 +263,11 @@ function showKind() {
 }
 
 const ping = await call('/ping');
+if (loginNeeded(ping)) await goToLogin();
 if (ping.ok === false) {
   status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
 } else {
+  showAccount(ping.account);
   if (ping.site === true && ping.blog === true && typeof ping.siteName === 'string') {
     useSiteWithBlog(ping.siteName);
   } else if (ping.site === true && typeof ping.siteName === 'string') {
