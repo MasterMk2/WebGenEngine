@@ -194,7 +194,7 @@ final class Data
             if (!self::isMap($f)) {
                 throw new DataError($here, 'オブジェクトにしてください');
             }
-            self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'values', 'to'], $here);
+            self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'values', 'to', 'notes'], $here);
             $name = $f['name'] ?? null;
             if (!is_string($name) || preg_match(self::FIELD_NAME, $name) !== 1) {
                 throw new DataError("{$here}.name", '英小文字で始まる英小文字・数字・_ 32 文字までにしてください');
@@ -232,6 +232,24 @@ final class Data
                     throw new DataError("{$here}.values", '同じ値が 2 つあります');
                 }
             }
+            // A note under the heading of a value's group, in a list grouped by it (data.md §9.11).
+            $notes = [];
+            if (array_key_exists('notes', $f)) {
+                if ($type !== 'choice') {
+                    throw new DataError("{$here}.notes", 'choice のときだけ書けます');
+                }
+                if (!self::isMap($f['notes'])) {
+                    throw new DataError("{$here}.notes", '値から補足へのオブジェクトにしてください');
+                }
+                foreach ($f['notes'] as $value => $note) {
+                    $value = (string) $value;
+                    if (!in_array($value, $values, true)) {
+                        throw new DataError("{$here}.notes", "「{$value}」は values にありません");
+                    }
+                    self::checkLabel($note, "{$here}.notes.{$value}", self::MAX_HINT);
+                    $notes[$value] = $note;
+                }
+            }
             // The type a ref points to; that it is one of the declaration is checked once all are read.
             if (array_key_exists('to', $f) !== ($type === 'ref')) {
                 throw new DataError("{$here}.to", $type === 'ref' ? 'ref には指す先の型（to）が要ります' : 'ref のときだけ書けます');
@@ -245,6 +263,9 @@ final class Data
             }
             if ($type === 'choice') {
                 $field['values'] = $values;
+            }
+            if ($notes !== []) {
+                $field['notes'] = $notes;
             }
             if ($type === 'ref') {
                 $field['to'] = $f['to'];
@@ -299,14 +320,15 @@ final class Data
     }
 
     /**
-     * The declaration for the editor (GET /api/ping): what its forms need, without the card and
-     * the order, which only publishing uses.
+     * The declaration for the editor (GET /api/ping): what its forms need, without the card, the
+     * order and a choice's notes, which only publishing uses.
      *
      * @return list<array<string, mixed>>
      */
     public function forEditor(): array
     {
-        return array_values(array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label'], 'title' => $t['title'], 'fields' => array_values($t['fields'])], $this->types));
+        $fields = static fn (array $t): array => array_values(array_map(static fn (array $f): array => array_diff_key($f, ['notes' => true]), $t['fields']));
+        return array_values(array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label'], 'title' => $t['title'], 'fields' => $fields($t)], $this->types));
     }
 
     /** Whether $pageId is in the ids kept for things (declared types or not). */
@@ -562,10 +584,13 @@ final class Data
             return $index[$typeId][self::PREFIX . $typeId . '-' . $key] ?? null;
         };
         $at = ['find' => $find, 'relative' => $relative, 'here' => $here];
+        // A table's title, and logos in square frames of the theme's sizes (data.md §9.11).
+        $caption = (string) ($props['caption'] ?? '');
+        $square = ($props['frame'] ?? null) === 'square';
         // $value is the group's own value: null without groups, and for the things with none.
         $list = fn (array $things, string $in, ?string $value): string => match ($view) {
-            'table' => $this->table($type, $things, $in, $at),
-            'logos' => $this->logos($type, $things, $in, self::logoSize($type, $group, $value), $at),
+            'table' => $this->table($type, $things, $in, $at, $caption),
+            'logos' => $this->logos($type, $things, $in, self::logoSize($type, $group, $value), $at, $square),
             default => $this->cards($type, $things, $in, $group === null ? $level : min(6, $level + 1), $group, $at),
         };
         if ($group === null) {
@@ -588,17 +613,29 @@ final class Data
             $anchors[$name] = $type['id'] . '--' . ++$n;
         }
         $label = static fn (string $name): string => str_ends_with($name, "\0") ? self::EMPTY_GROUP : $name;
-        // How the groups are switched (data.md §9.2): a class a script looks for; none for links.
-        $mark = ['filter' => ' wge-collection-filter', 'tabs' => ' wge-collection-tabs'][$props['switch'] ?? 'links'] ?? '';
-        $out = $in . '<nav class="wge-collection-jump' . $mark . '" aria-label="' . self::h($type['label'] . 'の' . $type['fields'][$group]['label']) . '">' . "\n";
-        foreach ($groups as $name => $things) {
-            $out .= $in . '  <a href="#' . $anchors[$name] . '">' . self::h($label((string) $name)) . '（' . count($things) . '）</a>' . "\n";
+        // How the groups are switched (data.md §9.2): a class a script looks for; none for links;
+        // no links to the groups at all for none (data.md §9.11).
+        $switch = $props['switch'] ?? 'links';
+        $mark = ['filter' => ' wge-collection-filter', 'tabs' => ' wge-collection-tabs'][$switch] ?? '';
+        $out = '';
+        if ($switch !== 'none') {
+            $out .= $in . '<nav class="wge-collection-jump' . $mark . '" aria-label="' . self::h($type['label'] . 'の' . $type['fields'][$group]['label']) . '">' . "\n";
+            foreach ($groups as $name => $things) {
+                $out .= $in . '  <a href="#' . $anchors[$name] . '">' . self::h($label((string) $name)) . '（' . count($things) . '）</a>' . "\n";
+            }
+            $out .= $in . "</nav>\n";
         }
-        $out .= $in . "</nav>\n";
+        // A heading the page does not show is still read, and still the group's anchor (data.md §9.11).
+        $titleClass = ($props['titles'] ?? null) === 'hidden' ? 'wge-collection-group-title wge-visually-hidden' : 'wge-collection-group-title';
+        $notes = $type['fields'][$group]['notes'] ?? [];
         foreach ($groups as $name => $things) {
             $h = 'h' . $level;
             $out .= $in . '<section class="wge-collection-group">' . "\n";
-            $out .= $in . '  <' . $h . ' class="wge-collection-group-title" id="' . $anchors[$name] . '">' . self::h($label((string) $name)) . '</' . $h . '>' . "\n";
+            $out .= $in . '  <' . $h . ' class="' . $titleClass . '" id="' . $anchors[$name] . '">' . self::h($label((string) $name)) . '</' . $h . '>' . "\n";
+            $note = str_ends_with((string) $name, "\0") ? null : ($notes[$name] ?? null);
+            if ($note !== null) {
+                $out .= $in . '  <p class="wge-collection-note">' . self::h($note) . '</p>' . "\n";
+            }
             $out .= $list($things, $in . '  ', str_ends_with((string) $name, "\0") ? null : (string) $name);
             $out .= $in . "</section>\n";
         }
@@ -657,7 +694,7 @@ final class Data
      *
      * @param array{find: \Closure, relative: \Closure, here: ?string} $at
      */
-    private function table(array $type, array $things, string $in, array $at): string
+    private function table(array $type, array $things, string $in, array $at, string $caption = ''): string
     {
         $head = '';
         foreach ($type['table'] as $name) {
@@ -665,6 +702,9 @@ final class Data
         }
         $out = $in . '<div class="wge-table-scroll">' . "\n";
         $out .= $in . '  <table class="wge-table wge-data-table">' . "\n";
+        if (trim($caption) !== '') {
+            $out .= $in . '    <caption class="wge-data-caption">' . self::h($caption) . "</caption>\n";
+        }
         $out .= $in . '    <thead><tr>' . $head . "</tr></thead>\n";
         $out .= $in . "    <tbody>\n";
         foreach ($things as $thing) {
@@ -688,10 +728,10 @@ final class Data
      *
      * @param array{find: \Closure, relative: \Closure, here: ?string} $at
      */
-    private function logos(array $type, array $things, string $in, string $size, array $at): string
+    private function logos(array $type, array $things, string $in, string $size, array $at, bool $square = false): string
     {
         $logo = $type['logo'];
-        $out = $in . '<ul class="wge-logos wge-logos-' . $size . '">' . "\n";
+        $out = $in . '<ul class="wge-logos wge-logos-' . $size . ($square ? ' wge-logos-square' : '') . '">' . "\n";
         foreach ($things as $thing) {
             $v = $thing['values'];
             $name = self::h(self::text($v[$type['title']] ?? ''));

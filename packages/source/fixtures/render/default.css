@@ -23,9 +23,11 @@
   --wge-color-on-inverse: #ffffff;
   --wge-font-body: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
 }
-/* Fixed rules. Token-dependent rules (:root, gap, padding, breakpoint) are generated from the theme. */
+/* Fixed rules. Token-dependent rules (:root, gap, padding, breakpoint) are generated from the theme.
+   A token the theme may leave out (rendering.md §4.1) is used as var(--token, the default look), and
+   a look it chooses by name is a block between "@decor <name>=<value>" and "@end", kept only then. */
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; color: var(--wge-color-text); background: var(--wge-color-background); font-family: var(--wge-font-body); font-size: var(--wge-font-size-md); line-height: 1.7; overflow-wrap: anywhere; }
+body { margin: 0; color: var(--wge-color-text); background: var(--wge-color-background); font-family: var(--wge-font-body); font-size: var(--wge-font-size-md); line-height: var(--wge-line-height, 1.7); overflow-wrap: anywhere; }
 a { color: var(--wge-color-primary); }
 a:focus-visible { outline: 2px solid var(--wge-color-primary); outline-offset: 2px; }
 
@@ -70,9 +72,11 @@ a:focus-visible { outline: 2px solid var(--wge-color-primary); outline-offset: 2
 /* A stack can stand apart as a card, or draw the eye as a notice. Their text keeps the page's
    colours even on a coloured section, since their own background is the page's. */
 .wge-surface-none { padding: 0; }
-.wge-surface-card { padding: var(--wge-space-md); background: var(--wge-color-background); color: var(--wge-color-text); border: 1px solid var(--wge-color-subtle); border-radius: var(--wge-radius); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
-.wge-surface-notice { padding: var(--wge-space-md); background: var(--wge-color-subtle); color: var(--wge-color-text); border-inline-start: 4px solid var(--wge-color-primary); border-radius: var(--wge-radius); }
-:is(.wge-surface-card, .wge-surface-notice) a:not(.wge-button, .wge-nav-link) { color: var(--wge-color-primary); }
+.wge-surface-card { padding: var(--wge-space-md); background: var(--wge-color-background); color: var(--wge-color-text); border: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-radius: var(--wge-radius); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+.wge-surface-notice { padding: var(--wge-space-md); background: var(--wge-color-notice, var(--wge-color-subtle)); color: var(--wge-color-text); border-inline-start: 4px solid var(--wge-color-notice-border, var(--wge-color-primary)); border-radius: var(--wge-radius); }
+/* A card with a line of the main colour along its top and no shadow (rendering.md §7.10). */
+.wge-surface-accent { padding: var(--wge-space-md); background: var(--wge-color-background); color: var(--wge-color-text); border: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-block-start: 3px solid var(--wge-color-primary); border-radius: var(--wge-radius); }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) a:not(.wge-button, .wge-nav-link) { color: var(--wge-color-primary); }
 
 /* Only the browser's space above and below goes: placed straight in a section, a heading or a
    paragraph keeps the section's centred column (.wge-section > *). */
@@ -82,11 +86,33 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-size-sm { font-size: var(--wge-font-size-sm); }
 .wge-size-md { font-size: var(--wge-font-size-md); }
 .wge-size-lg { font-size: var(--wge-font-size-lg); }
+/* Words set large for display (a catchphrase at the top of a page), on a phone and on a computer. */
+.wge-size-xl { font-size: clamp(1.375rem, 6vw, 2.125rem); font-weight: 700; line-height: 1.35; }
 .wge-text-align-start { text-align: start; }
 .wge-text-align-center { text-align: center; }
 .wge-text-align-end { text-align: end; }
+/* Quieter words (theme color.muted). On a coloured section they are the section's own light text a
+   little toward its ground, and in a card or notice the page's again (rendering.md §7.10). */
+.wge-tone-muted { color: var(--wge-color-muted, color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background))); }
+.wge-bg-primary .wge-tone-muted { color: color-mix(in srgb, var(--wge-color-on-primary) 85%, var(--wge-color-primary)); }
+.wge-bg-inverse .wge-tone-muted { color: color-mix(in srgb, var(--wge-color-on-inverse) 85%, var(--wge-color-inverse)); }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-tone-muted { color: var(--wge-color-muted, color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background))); }
+.wge-tracking-wide { letter-spacing: 0.12em; }
+.wge-tracking-wider { letter-spacing: 0.18em; }
+/* A small label in a frame of its own colour, as wide as its words, at the start of the column. */
+.wge-frame-outline { width: fit-content; max-width: 100%; padding: 0.125rem 0.75rem; border: 2px solid currentColor; border-radius: var(--wge-radius); font-weight: 700; }
+.wge-section > .wge-frame-outline { margin-inline: max(0px, (100% - var(--wge-width-normal)) / 2) auto; }
+.wge-width-narrow > .wge-frame-outline { margin-inline-start: max(0px, (100% - var(--wge-width-narrow)) / 2); }
+.wge-width-wide > .wge-frame-outline { margin-inline-start: max(0px, (100% - var(--wge-width-wide)) / 2); }
+.wge-width-full > .wge-frame-outline { margin-inline-start: 0; }
+.wge-page > .wge-frame-outline { margin-inline: max(var(--wge-space-md), (100% - var(--wge-width-normal)) / 2) auto; }
+/* What only screen readers read (a list's group heading the page does not show, data.md §9.11). */
+.wge-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
-.wge-button { display: inline-block; padding: var(--wge-space-sm) var(--wge-space-lg); border: 2px solid var(--wge-color-primary); border-radius: var(--wge-radius); text-decoration: none; text-align: center; }
+.wge-button { display: inline-block; padding: var(--wge-space-sm) var(--wge-space-lg); border: 2px solid var(--wge-color-primary); border-radius: var(--wge-radius); font-weight: var(--wge-button-weight, inherit); text-decoration: none; text-align: center; }
+/* A button across its column (always, or below the theme's breakpoint, in the generated rules). */
+.wge-button-width-full { display: block; width: 100%; }
+.wge-page > .wge-button-width-full { width: auto; margin-inline: auto; }
 .wge-variant-primary, .wge-button:not(.wge-variant-secondary) { background: var(--wge-color-primary); color: var(--wge-color-on-primary); }
 .wge-variant-secondary { background: transparent; color: var(--wge-color-primary); }
 /* On a primary background a primary button would vanish, so swap its colours. */
@@ -94,8 +120,8 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-bg-primary .wge-variant-secondary { color: var(--wge-color-on-primary); border-color: var(--wge-color-on-primary); }
 .wge-bg-inverse .wge-variant-secondary { color: var(--wge-color-on-inverse); border-color: var(--wge-color-on-inverse); }
 /* A card or a notice has the page's background, so its buttons are drawn as on the page again. */
-:is(.wge-surface-card, .wge-surface-notice) .wge-button:not(.wge-variant-secondary) { background: var(--wge-color-primary); color: var(--wge-color-on-primary); border-color: var(--wge-color-primary); }
-:is(.wge-surface-card, .wge-surface-notice) .wge-variant-secondary { color: var(--wge-color-primary); border-color: var(--wge-color-primary); }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-button:not(.wge-variant-secondary) { background: var(--wge-color-primary); color: var(--wge-color-on-primary); border-color: var(--wge-color-primary); }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-variant-secondary { color: var(--wge-color-primary); border-color: var(--wge-color-primary); }
 
 /* :where() has no weight, so a section's width above still limits a picture placed in it. */
 .wge-image { display: block; height: auto; }
@@ -112,11 +138,12 @@ small { font-size: var(--wge-font-size-sm); }
    colour, and on a card or notice there in the main colour again. */
 .wge-bg-primary :focus-visible { outline-color: var(--wge-color-on-primary); }
 .wge-bg-inverse :focus-visible { outline-color: var(--wge-color-on-inverse); }
-:is(.wge-surface-card, .wge-surface-notice) :focus-visible { outline-color: var(--wge-color-primary); }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) :focus-visible { outline-color: var(--wge-color-primary); }
 
 /* A map or a page of this site, set in the page (rendering.md §7.2): full width, at a set ratio. */
 .wge-embed { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: var(--wge-radius); background: var(--wge-color-subtle); }
 .wge-embed-ratio-16-9 { aspect-ratio: 16 / 9; }
+.wge-embed-ratio-16-10 { aspect-ratio: 16 / 10; }
 .wge-embed-ratio-4-3 { aspect-ratio: 4 / 3; }
 .wge-embed-ratio-1-1 { aspect-ratio: 1 / 1; }
 .wge-embed-ratio-3-4 { aspect-ratio: 3 / 4; }
@@ -124,7 +151,7 @@ small { font-size: var(--wge-font-size-sm); }
 /* A table (rendering.md §7.3): full width, rows ruled apart, a header cell on a tinted ground.
    Long words wrap (body's overflow-wrap), so a few columns fit a phone without widening the page. */
 .wge-table { width: 100%; border-collapse: collapse; }
-.wge-table :is(th, td) { padding: var(--wge-space-sm) var(--wge-space-md); border-block-end: 1px solid var(--wge-color-subtle); text-align: start; vertical-align: top; }
+.wge-table :is(th, td) { padding: var(--wge-space-sm) var(--wge-space-md); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); text-align: start; vertical-align: top; }
 .wge-table th { background: var(--wge-color-subtle); font-weight: 600; }
 .wge-table th[scope="row"] { width: 30%; min-width: 6em; }
 /* On a coloured section the header cells keep their tinted ground, so their text takes the body's
@@ -142,8 +169,8 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-bg-primary .wge-nav-link[aria-current="page"] { background: var(--wge-color-on-primary); color: var(--wge-color-primary); }
 .wge-bg-inverse .wge-nav-link { color: var(--wge-color-on-inverse); }
 .wge-bg-inverse .wge-nav-link[aria-current="page"] { background: var(--wge-color-on-inverse); color: var(--wge-color-inverse); }
-:is(.wge-surface-card, .wge-surface-notice) .wge-nav-link { color: var(--wge-color-text); }
-:is(.wge-surface-card, .wge-surface-notice) .wge-nav-link[aria-current="page"] { background: var(--wge-color-primary); color: var(--wge-color-on-primary); }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-nav-link { color: var(--wge-color-text); }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-nav-link[aria-current="page"] { background: var(--wge-color-primary); color: var(--wge-color-on-primary); }
 @media (max-width: 40rem) {
   .wge-nav { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 }
@@ -157,17 +184,20 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-collection-group { display: flex; flex-direction: column; gap: var(--wge-space-md); }
 .wge-collection-group-title { margin: 0; padding-block-end: 0.375rem; border-block-end: 2px solid var(--wge-color-primary); color: var(--wge-color-primary); font-size: 1.25rem; line-height: 1.4; scroll-margin-top: var(--wge-space-md); }
 .wge-collection-empty { margin: 0; }
+/* A group's note under its heading (a choice's notes in types.json, data.md §9.11). */
+.wge-collection-note { margin: 0; color: var(--wge-color-muted, color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background))); font-size: var(--wge-font-size-sm); }
 .wge-bg-primary :is(.wge-collection-jump a, .wge-collection-group-title) { color: var(--wge-color-on-primary); border-color: var(--wge-color-on-primary); }
 .wge-bg-inverse :is(.wge-collection-jump a, .wge-collection-group-title) { color: var(--wge-color-on-inverse); border-color: var(--wge-color-on-inverse); }
+:is(.wge-bg-primary, .wge-bg-inverse) .wge-collection-note { color: inherit; }
 .wge-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--wge-space-md); margin: 0; padding: 0; list-style: none; }
-.wge-card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid color-mix(in srgb, var(--wge-color-text) 14%, var(--wge-color-background)); border-radius: var(--wge-radius); background: var(--wge-color-background); color: var(--wge-color-text); scroll-margin-top: var(--wge-space-md); }
+.wge-card { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--wge-color-border, color-mix(in srgb, var(--wge-color-text) 14%, var(--wge-color-background))); border-radius: var(--wge-radius); background: var(--wge-color-background); color: var(--wge-color-text); scroll-margin-top: var(--wge-space-md); }
 .wge-card:target { outline: 3px solid var(--wge-color-primary); outline-offset: 2px; }
 .wge-card a { color: var(--wge-color-primary); }
 .wge-card-image { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; background: var(--wge-color-subtle); }
 .wge-card-body { display: flex; flex-direction: column; gap: 0.375rem; padding: var(--wge-space-md); }
 .wge-card-badge { align-self: flex-start; margin: 0; padding: 0.125rem 0.625rem; border-radius: 999px; background: var(--wge-color-subtle); color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); font-weight: 700; line-height: 1.6; }
 .wge-card-title { margin: 0; font-size: 1.125rem; line-height: 1.5; }
-.wge-card-sub { margin: 0; color: color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background)); font-size: var(--wge-font-size-sm); }
+.wge-card-sub { margin: 0; color: var(--wge-color-muted, color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background))); font-size: var(--wge-font-size-sm); }
 .wge-card-meta { display: grid; gap: 0.25rem; margin: 0.25rem 0 0; font-size: var(--wge-font-size-sm); }
 .wge-card-meta > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--wge-space-sm); }
 .wge-card-meta dt { color: var(--wge-color-primary); font-weight: 700; }
@@ -180,6 +210,8 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-data-table a { color: var(--wge-color-primary); }
 .wge-data-row { scroll-margin-top: var(--wge-space-md); }
 .wge-data-row:target > td { background: color-mix(in srgb, var(--wge-color-primary) 14%, transparent); }
+/* A table's title (Collection caption, data.md §9.11): above it, on a tint of the main colour. */
+.wge-data-caption { padding: var(--wge-space-xs) var(--wge-space-md); border: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-block-end: 0; border-radius: var(--wge-radius) var(--wge-radius) 0 0; background: color-mix(in srgb, var(--wge-color-primary) 8%, var(--wge-color-background)); color: var(--wge-color-primary); font-weight: 700; text-align: start; }
 /* A list as logos (data.md §9.5): a grid of frames of one shape, larger for the first groups, each
    picture fitted inside its frame (never cut), its name under it. A frame without a picture holds
    the name. The frames keep a light ground on coloured sections, as logos are drawn for one. */
@@ -188,7 +220,7 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-logos-md { grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
 .wge-logos-sm { grid-template-columns: repeat(auto-fill, minmax(min(100%, 7rem), 1fr)); }
 .wge-logo { display: flex; flex-direction: column; gap: 0.375rem; min-width: 0; scroll-margin-top: var(--wge-space-md); }
-.wge-logo-link { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 3 / 2; padding: var(--wge-space-sm); border: 1px solid color-mix(in srgb, var(--wge-color-text) 14%, var(--wge-color-background)); border-radius: var(--wge-radius); background: var(--wge-color-background); color: var(--wge-color-text); font-weight: 700; line-height: 1.5; text-align: center; text-decoration: none; overflow-wrap: anywhere; }
+.wge-logo-link { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 3 / 2; padding: var(--wge-space-sm); border: 1px solid var(--wge-color-border, color-mix(in srgb, var(--wge-color-text) 14%, var(--wge-color-background))); border-radius: var(--wge-radius); background: var(--wge-color-background); color: var(--wge-color-text); font-weight: 700; line-height: 1.5; text-align: center; text-decoration: none; overflow-wrap: anywhere; }
 :is(.wge-bg-primary, .wge-bg-inverse) a.wge-logo-link { color: var(--wge-color-text); }
 a.wge-logo-link:hover { border-color: var(--wge-color-primary); }
 .wge-logo:target .wge-logo-link { outline: 3px solid var(--wge-color-primary); outline-offset: 2px; }
@@ -196,6 +228,13 @@ a.wge-logo-link:hover { border-color: var(--wge-color-primary); }
    its frame taller than the others (a frame of only a name grows with it). */
 .wge-logo-image { position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%; padding: var(--wge-space-sm); object-fit: contain; }
 .wge-logo-name { margin: 0; font-size: var(--wge-font-size-sm); line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
+/* Square frames of set sizes (Collection frame="square", data.md §9.11): each group's frames as wide
+   as the theme's logo.lg, .md or .sm (or the default here), never wider than the column, centred in
+   a column at least 7rem wide so that the name under a small one has room. */
+.wge-logos-square { --wge-logo-size: var(--wge-logo-md, 6.5rem); grid-template-columns: repeat(auto-fill, minmax(min(100%, max(var(--wge-logo-size), 7rem)), 1fr)); }
+.wge-logos-square.wge-logos-lg { --wge-logo-size: var(--wge-logo-lg, 9rem); }
+.wge-logos-square.wge-logos-sm { --wge-logo-size: var(--wge-logo-sm, 4.5rem); }
+.wge-logos-square .wge-logo-link { inline-size: min(100%, var(--wge-logo-size)); aspect-ratio: 1 / 1; margin-inline: auto; }
 /* How the groups are switched (data.md §9.2, §9.6): the bundled script makes the links of a list
    marked so into buttons (filter) or tabs, the chosen one in the colours of a primary button, and
    hides the other groups. Without the script they stay links to the groups' headings. */
@@ -205,8 +244,8 @@ a.wge-logo-link:hover { border-color: var(--wge-color-primary); }
 .wge-bg-inverse :is(.wge-collection-filter a[aria-pressed="true"], .wge-collection-tabs a[aria-selected="true"]) { background: var(--wge-color-on-inverse); color: var(--wge-color-inverse); }
 
 /* The site's header and footer (site.md §5): set apart from the page by a line. */
-.wge-site-header { border-block-end: 1px solid var(--wge-color-subtle); }
-.wge-site-footer { border-block-start: 1px solid var(--wge-color-subtle); }
+.wge-site-header { border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); }
+.wge-site-footer { border-block-start: 1px solid var(--wge-color-border, var(--wge-color-subtle)); }
 
 /* Heading sizes that read well on a phone and on a computer (2026-11-24). */
 h1.wge-heading { font-size: clamp(1.375rem, 5.6vw, 1.875rem); }
@@ -218,7 +257,7 @@ h3.wge-heading { font-size: 1.125rem; }
 .wge-posts { padding-inline: var(--wge-space-md); padding-block-end: var(--wge-space-xl); }
 .wge-posts > * { max-width: min(100%, var(--wge-width-narrow)); margin-inline: auto; }
 .wge-posts-list { margin-block: 0; padding: 0; list-style: none; }
-.wge-posts-item { position: relative; display: flex; gap: var(--wge-space-md); align-items: flex-start; padding-block: 1.25rem; border-block-end: 1px solid color-mix(in srgb, var(--wge-color-text) 18%, var(--wge-color-background)); }
+.wge-posts-item { position: relative; display: flex; gap: var(--wge-space-md); align-items: flex-start; padding-block: 1.25rem; border-block-end: 1px solid var(--wge-color-border, color-mix(in srgb, var(--wge-color-text) 18%, var(--wge-color-background))); }
 .wge-posts-body { flex: 1 1 auto; min-width: 0; }
 .wge-posts-date, .wge-post-date { display: block; color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); font-weight: 700; font-variant-numeric: tabular-nums; }
 .wge-posts-title { margin: 0.125rem 0 0; font-size: 1.125rem; line-height: 1.5; }
@@ -226,7 +265,7 @@ h3.wge-heading { font-size: 1.125rem; }
 /* The whole row opens the post; the link is still the title, for screen readers. */
 .wge-posts-title a::after { content: ""; position: absolute; inset: 0; }
 .wge-posts-item:hover .wge-posts-title a { color: var(--wge-color-primary); text-decoration: underline; text-underline-offset: 3px; }
-.wge-posts-description { margin: 0.25rem 0 0; color: color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background)); font-size: 0.9375rem; line-height: 1.7; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wge-posts-description { margin: 0.25rem 0 0; color: var(--wge-color-muted, color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background))); font-size: 0.9375rem; line-height: 1.7; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .wge-posts-thumb { flex: 0 0 auto; width: 6.5rem; height: auto; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--wge-radius); background: var(--wge-color-subtle); }
 .wge-posts-empty { margin-block: 0; padding-block: var(--wge-space-xl); }
 .wge-posts-feed { margin-block: var(--wge-space-lg) 0; font-size: var(--wge-font-size-sm); }
@@ -247,13 +286,13 @@ h3.wge-heading { font-size: 1.125rem; }
 .wge-page > .wge-section:has(+ .wge-posts) { border-block-end: 1px solid color-mix(in srgb, var(--wge-color-primary) 18%, var(--wge-color-background)); }
 .wge-page > .wge-section:has(+ .wge-posts):not(.wge-bg-primary, .wge-bg-inverse) h1.wge-heading { color: var(--wge-color-primary); }
 .wge-post-foot { padding-block-end: var(--wge-space-xl); }
-.wge-post-foot > div { display: flex; flex-wrap: wrap; gap: var(--wge-space-sm) var(--wge-space-md); padding-block-start: var(--wge-space-lg); border-block-start: 1px solid color-mix(in srgb, var(--wge-color-text) 18%, var(--wge-color-background)); }
+.wge-post-foot > div { display: flex; flex-wrap: wrap; gap: var(--wge-space-sm) var(--wge-space-md); padding-block-start: var(--wge-space-lg); border-block-start: 1px solid var(--wge-color-border, color-mix(in srgb, var(--wge-color-text) 18%, var(--wge-color-background))); }
 .wge-post-back { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0.5rem 1.375rem; border: 2px solid var(--wge-color-primary); border-radius: var(--wge-radius); color: var(--wge-color-primary); font-weight: 700; text-decoration: none; }
 .wge-post-back:hover { background: color-mix(in srgb, var(--wge-color-primary) 10%, var(--wge-color-background)); }
 /* The posts on either side (blog.md §10): one above the other on a phone, the older on the left and
    the newer on the right on a computer. Each names the post it opens. */
 .wge-post-pager { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wge-space-sm); margin-block-end: var(--wge-space-sm); }
-.wge-post-pager-link { display: flex; flex-direction: column; gap: 0.125rem; min-height: 2.75rem; padding: 0.75rem 1rem; border: 1px solid color-mix(in srgb, var(--wge-color-text) 18%, var(--wge-color-background)); border-radius: var(--wge-radius); color: var(--wge-color-text); text-decoration: none; }
+.wge-post-pager-link { display: flex; flex-direction: column; gap: 0.125rem; min-height: 2.75rem; padding: 0.75rem 1rem; border: 1px solid var(--wge-color-border, color-mix(in srgb, var(--wge-color-text) 18%, var(--wge-color-background))); border-radius: var(--wge-radius); color: var(--wge-color-text); text-decoration: none; }
 .wge-post-pager-link:hover { border-color: var(--wge-color-primary); background: color-mix(in srgb, var(--wge-color-primary) 6%, var(--wge-color-background)); }
 .wge-post-pager-label { color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); font-weight: 700; }
 .wge-post-pager-title { font-weight: 700; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -283,4 +322,5 @@ h3.wge-heading { font-size: 1.125rem; }
 
 @media (max-width: 40rem) {
   .wge-grid { grid-template-columns: minmax(0, 1fr); }
+  .wge-button-width-full-narrow { display: block; width: 100%; }
 }

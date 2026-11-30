@@ -82,5 +82,14 @@
   {"name": "a list of data: its type is needed", "source": "<Collection group=\"category\" />", "error": {"code": "E_MISSING_ATTRIBUTE", "line": 1, "column": 1}},
   {"name": "a list of data: its heading level from 2 to 5", "source": "<Collection type=\"a\" level=\"6\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 28}},
   {"name": "a list of data: shown in a way the schema names", "source": "<Collection type=\"a\" view=\"grid\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 27}},
-  {"name": "a list of data: its groups switched in a way the schema names", "source": "<Collection type=\"a\" group=\"b\" switch=\"tab\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 39}}
+  {"name": "a list of data: its groups switched in a way the schema names", "source": "<Collection type=\"a\" group=\"b\" switch=\"tab\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 39}},
+  {"name": "a text in a tone the schema does not name", "source": "<Text tone=\"loud\">x</Text>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 12}},
+  {"name": "a text spaced in a way the schema does not name", "source": "<Text tracking=\"tight\">x</Text>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 16}},
+  {"name": "a text framed in a way the schema does not name", "source": "<Text frame=\"box\">x</Text>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 13}},
+  {"name": "a text larger than the schema names", "source": "<Text size=\"2xl\">x</Text>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 12}},
+  {"name": "a stack drawn as a box the schema does not name", "source": "<Stack surface=\"banner\"></Stack>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 16}},
+  {"name": "a button as wide as the schema does not name", "source": "<Button href=\"/\" width=\"half\">x</Button>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 24}},
+  {"name": "a map at a ratio the schema does not name", "source": "<Embed src=\"/m.html\" title=\"t\" ratio=\"16:11\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 38}},
+  {"name": "a list's group headings shown in a way the schema does not name", "source": "<Collection type=\"a\" group=\"b\" titles=\"shown\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 39}},
+  {"name": "a list's frames in a shape the schema does not name", "source": "<Collection type=\"a\" frame=\"round\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 28}}
 ]

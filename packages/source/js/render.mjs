@@ -16,6 +16,10 @@ const LENGTH = /^(0|[0-9]+(\.[0-9]+)?(rem|em|px|%))$/;
 const BREAKPOINT = /^[0-9]+(\.[0-9]+)?(rem|em|px)$/;
 const COLOR = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const FONT = /^[A-Za-z0-9 ,"-]{1,200}$/;
+// The theme's optional looks (rendering.md §4.1): a unitless line height, a weight, a size.
+const LINE_HEIGHT = /^[1-3](\.[0-9]{1,2})?$/;
+const WEIGHT = /^[1-9]00$/;
+const SIZE = /^[0-9]+(\.[0-9]+)?(rem|em|px)$/;
 const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const ABSOLUTE_URL = /^https?:\/\/[^\s"<>]+$/;
 // A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket.
@@ -121,9 +125,13 @@ export function validateTheme(schema, theme) {
   checkGroup(theme, 'width', schema.theme.width, LENGTH);
   checkScalar(theme, 'radius', LENGTH);
   checkScalar(theme, 'breakpoint', BREAKPOINT);
-  checkGroup(theme, 'color', schema.theme.color, COLOR);
-  checkGroup(theme, 'font', ['body'], FONT, { stylesheet: FONT_STYLESHEET });
-  const known = ['space', 'fontSize', 'width', 'radius', 'breakpoint', 'color', 'font'];
+  checkGroup(theme, 'color', schema.theme.color, COLOR, Object.fromEntries(schema.theme.colorOptional.map((k) => [k, COLOR])));
+  checkGroup(theme, 'font', ['body'], FONT, { stylesheet: FONT_STYLESHEET, lineHeight: LINE_HEIGHT, buttonWeight: WEIGHT });
+  // Groups a theme may leave out: looks chosen by name, and the sizes of square logos.
+  const has = (k) => Object.prototype.hasOwnProperty.call(theme, k);
+  if (has('decor')) checkGroup(theme, 'decor', [], null, Object.fromEntries(Object.entries(schema.theme.decor).map(([k, values]) => [k, new RegExp(`^(?:${values.join('|')})$`)])));
+  if (has('logo')) checkGroup(theme, 'logo', [], null, Object.fromEntries(schema.theme.logo.map((k) => [k, SIZE])));
+  const known = ['space', 'fontSize', 'width', 'radius', 'breakpoint', 'color', 'font', 'decor', 'logo'];
   for (const k of Object.keys(theme)) {
     if (!known.includes(k)) throw new RenderError('E_THEME', k, '使えない項目です');
   }
@@ -253,11 +261,19 @@ export function createRenderer(schema, theme, baseCss) {
     for (const k of schema.theme.width) vars.push(`  --wge-width-${k}: ${theme.width[k]};`);
     vars.push(`  --wge-radius: ${theme.radius};`);
     for (const k of schema.theme.color) vars.push(`  --wge-color-${k}: ${theme.color[k]};`);
+    // The optional tokens are written only when the theme has them: where base.css uses one, it
+    // falls back to the default look (rendering.md §4.1).
+    for (const k of schema.theme.colorOptional) if (theme.color[k] !== undefined) vars.push(`  --wge-color-${k}: ${theme.color[k]};`);
     vars.push(`  --wge-font-body: ${theme.font.body};`);
+    if (theme.font.lineHeight !== undefined) vars.push(`  --wge-line-height: ${theme.font.lineHeight};`);
+    if (theme.font.buttonWeight !== undefined) vars.push(`  --wge-button-weight: ${theme.font.buttonWeight};`);
+    for (const k of schema.theme.logo) if (theme.logo?.[k] !== undefined) vars.push(`  --wge-logo-${k}: ${theme.logo[k]};`);
     const tokenRules = [];
     for (const k of schema.tokens.space) tokenRules.push(`.wge-gap-${slug(k)} { gap: var(--wge-space-${k}); }`);
     for (const k of schema.tokens.space) tokenRules.push(`.wge-padding-${slug(k)} { padding-block: var(--wge-space-${k}); }`);
-    const base = baseCss.replace(/\r\n/g, '\n').replace(/\n*$/, '\n');
+    // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen.
+    const base = baseCss.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')
+      .replace(/\/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, k, v, rules) => (theme.decor?.[k] === v ? rules : ''));
     return [
       '/* WebGenEngine stylesheet. Generated from the theme; edit the theme instead. */',
       ':root {',
@@ -268,6 +284,7 @@ export function createRenderer(schema, theme, baseCss) {
       '',
       `@media (max-width: ${theme.breakpoint}) {`,
       '  .wge-grid { grid-template-columns: minmax(0, 1fr); }',
+      '  .wge-button-width-full-narrow { display: block; width: 100%; }',
       '}',
       '',
     ].join('\n');

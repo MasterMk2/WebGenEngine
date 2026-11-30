@@ -1851,6 +1851,139 @@ check($lgr('sponsors.html') === $before, 'a rebuild writes the logos as publishi
 $lg = null;
 removeTree($lgDir);
 
+// ------------------------------------------------------- part 16: a list's looks (data.md §9.11, rendering.md §4.1)
+
+// A choice's notes: one line each, for values it has, in a choice only.
+$noteType = static fn (array $day): array => ['version' => 1, 'types' => [['id' => 'slot', 'label' => '合成の枠', 'title' => 'name', 'fields' => [
+    ['name' => 'name', 'label' => '名前', 'type' => 'text'],
+    $day,
+]]]];
+$dayField = ['name' => 'day', 'label' => '日', 'type' => 'choice', 'values' => ['一日目', '二日目', '1']];
+$badNotes = [
+    'notes on a text field' => [$noteType(['name' => 'day', 'label' => '日', 'type' => 'text', 'notes' => ['一日目' => 'x']]), 'types[0].fields[1].notes'],
+    'notes as a list' => [$noteType($dayField + ['notes' => ['x']]), 'types[0].fields[1].notes'],
+    'notes as a string' => [$noteType($dayField + ['notes' => 'x']), 'types[0].fields[1].notes'],
+    'a note for a value not declared' => [$noteType($dayField + ['notes' => ['三日目' => 'x']]), 'types[0].fields[1].notes'],
+    'an empty note' => [$noteType($dayField + ['notes' => ['一日目' => ' ']]), 'types[0].fields[1].notes.一日目'],
+    'a note of two lines' => [$noteType($dayField + ['notes' => ['二日目' => "a\nb"]]), 'types[0].fields[1].notes.二日目'],
+    'a note too long' => [$noteType($dayField + ['notes' => ['一日目' => str_repeat('あ', 201)]]), 'types[0].fields[1].notes.一日目'],
+    'a note as a number' => [$noteType($dayField + ['notes' => ['1' => 1]]), 'types[0].fields[1].notes.1'],
+];
+foreach ($badNotes as $what => [$decl, $key]) {
+    try {
+        Data::fromDeclaration($decl);
+        check(false, "types.json §9.11: {$what} is refused");
+    } catch (DataError $e) {
+        check($e->key === $key, "types.json §9.11: {$what} is refused at {$key}, not {$e->key}");
+    }
+}
+$okNotes = Data::fromDeclaration($noteType($dayField + ['notes' => ['一日目' => 'a', '1' => str_repeat('あ', 200)]]));
+check($okNotes->has('slot') && Data::fromDeclaration($noteType($dayField + ['notes' => []]))->has('slot'), 'types.json §9.11: notes for some values (a value that reads as a number too, 200 characters), and none');
+check(!array_key_exists('notes', $okNotes->forEditor()[0]['fields'][1]) && $okNotes->forEditor()[0]['fields'][1]['values'] === ['一日目', '二日目', '1'], 'the editor is not given the notes');
+
+// A site with logos and a table of a type whose groups have notes. Synthetic names only.
+$lkDecl = ['version' => 1, 'types' => [
+    $sponsorType,
+    ['id' => 'slot', 'label' => '合成の枠', 'title' => 'name', 'fields' => [
+        ['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true],
+        ['name' => 'day', 'label' => '日', 'type' => 'choice', 'values' => ['一日目', '二日目'], 'notes' => ['一日目' => '合成の開催時間 9:00〜17:00 & <b>']],
+        ['name' => 'time', 'label' => '時間', 'type' => 'text'],
+    ], 'sort' => ['day', 'time'], 'table' => ['time', 'name']],
+]];
+$lkDir = sys_get_temp_dir() . '/wge-test-looks-' . bin2hex(random_bytes(4));
+mkdir($lkDir);
+$lkClock = 5_000_000;
+$lk = new Api(PageStore::openDatabase('sqlite::memory:'), $lkDir, $format, $renderer, static function () use (&$lkClock): int {
+    return $lkClock += 1000;
+}, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($lkDecl));
+$lkp = static fn (string $path, array $body): array => $lk->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$lkr = static fn (string $path): string => (string) @file_get_contents($lkDir . '/' . $path);
+$lkMake = static function (string $id, array $fields) use ($lkp, $entry): void {
+    $lkp("/api/pages/{$id}/load", ['initialSource' => $entry($fields), 'create' => true]);
+    $lkp("/api/pages/{$id}/publish", ['revision' => 0]);
+};
+$lkPage = static function (string $id, string $path, string $source) use ($lkp): void {
+    $lkp("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => ['title' => $id, 'path' => $path]]);
+    $lkp("/api/pages/{$id}/publish", ['revision' => 0]);
+};
+$lkMake('data-sponsor-sample-a', ['name' => '合成株式会社', 'tier' => '中', 'logo' => '../media/0123456789abcdef.png', 'site' => 'https://example.com/a']);
+$lkMake('data-sponsor-sample-b', ['name' => '合成商店', 'tier' => '小', 'logo' => '../media/1111111111111111.jpg']);
+$lkMake('data-slot-a', ['name' => '合成の開会', 'day' => '一日目', 'time' => '09:00']);
+$lkMake('data-slot-b', ['name' => '合成の閉会', 'day' => '二日目', 'time' => '16:00']);
+$lkMake('data-slot-c', ['name' => '合成の未定']);
+$lkPage('sponsors', 'sponsors.html', "<Section>\n  <Collection type=\"sponsor\" group=\"tier\" view=\"logos\" switch=\"none\" titles=\"hidden\" frame=\"square\" />\n  <Collection type=\"sponsor\" group=\"tier\" view=\"logos\" switch=\"none\" />\n  <Collection type=\"sponsor\" group=\"tier\" view=\"logos\" switch=\"filter\" titles=\"hidden\" />\n  <Collection type=\"sponsor\" view=\"logos\" frame=\"square\" switch=\"none\" titles=\"hidden\" />\n</Section>\n");
+$lkPage('times', 'times.html', "<Section>\n  <Collection type=\"slot\" group=\"day\" view=\"table\" caption=\"合成の会場 &amp; &lt;x&gt;\" />\n  <Collection type=\"slot\" view=\"table\" caption=\"  \" />\n  <Collection type=\"slot\" group=\"day\" caption=\"合成の会場\" frame=\"square\" />\n  <Collection type=\"slot\" group=\"day\" />\n</Section>\n");
+
+$quiet = <<<'HTML'
+    <div class="wge-collection">
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title wge-visually-hidden" id="sponsor--1">中</h2>
+        <ul class="wge-logos wge-logos-md wge-logos-square">
+          <li class="wge-logo" id="sample-a"><a class="wge-logo-link" href="https://example.com/a"><img class="wge-logo-image" src="media/0123456789abcdef.png" alt="合成株式会社" loading="lazy" decoding="async"></a><p class="wge-logo-name">合成株式会社</p></li>
+        </ul>
+      </section>
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title wge-visually-hidden" id="sponsor--2">小</h2>
+        <ul class="wge-logos wge-logos-sm wge-logos-square">
+          <li class="wge-logo" id="sample-b"><span class="wge-logo-link"><img class="wge-logo-image" src="media/1111111111111111.jpg" alt="" loading="lazy" decoding="async"></span><p class="wge-logo-name">合成商店</p></li>
+        </ul>
+      </section>
+    </div>
+HTML;
+$sp = $lkr('sponsors.html');
+check($listIn($sp, 0) === "\n" . $quiet, 'switch="none" writes no links to the groups, titles="hidden" keeps each heading and its id for screen readers only, frame="square" marks the grids: ' . $listIn($sp, 0));
+check(str_contains($listIn($sp, 1), '<h2 class="wge-collection-group-title" id="sponsor--1">中</h2>') && !str_contains($listIn($sp, 1), '<nav') && !str_contains($listIn($sp, 1), 'wge-logos-square'), 'switch="none" alone keeps the headings shown');
+check(str_contains($listIn($sp, 2), '<nav class="wge-collection-jump wge-collection-filter" aria-label="協賛の区分">') && str_contains($listIn($sp, 2), '<h2 class="wge-collection-group-title wge-visually-hidden" id="sponsor--2">小</h2>'), 'titles="hidden" with the filter: the buttons stay, the headings are hidden');
+check(str_contains($listIn($sp, 3), "<div class=\"wge-collection\">\n      <ul class=\"wge-logos wge-logos-md wge-logos-square\">") && !str_contains($listIn($sp, 3), '<h2') && !str_contains($listIn($sp, 3), '<nav'), 'without groups: one square grid, no headings to hide, no links');
+check(!str_contains($sp, ' titles="') && !str_contains($sp, ' frame="') && !str_contains($sp, ' switch="'), 'the new attributes are not written to the page');
+
+$tm = $lkr('times.html');
+$tmTable = <<<'HTML'
+    <div class="wge-collection">
+      <nav class="wge-collection-jump" aria-label="合成の枠の日">
+        <a href="#slot--1">一日目（1）</a>
+        <a href="#slot--2">二日目（1）</a>
+        <a href="#slot--3">未分類（1）</a>
+      </nav>
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title" id="slot--1">一日目</h2>
+        <p class="wge-collection-note">合成の開催時間 9:00〜17:00 &amp; &lt;b&gt;</p>
+        <div class="wge-table-scroll">
+          <table class="wge-table wge-data-table">
+            <caption class="wge-data-caption">合成の会場 &amp; &lt;x&gt;</caption>
+            <thead><tr><th scope="col">時間</th><th scope="col">名前</th></tr></thead>
+            <tbody>
+              <tr class="wge-data-row" id="a"><td>09:00</td><td>合成の開会</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title" id="slot--2">二日目</h2>
+        <div class="wge-table-scroll">
+          <table class="wge-table wge-data-table">
+            <caption class="wge-data-caption">合成の会場 &amp; &lt;x&gt;</caption>
+HTML;
+check(str_starts_with($listIn($tm, 0), "\n" . $tmTable) && substr_count($listIn($tm, 0), '<caption') === 3 && substr_count($listIn($tm, 0), 'wge-collection-note') === 1, 'a group\'s note under its heading (none for a value without one, nor for 未分類), a table\'s title in every table of the list, every value escaped: ' . $listIn($tm, 0));
+check(!str_contains($listIn($tm, 1), '<caption') && str_contains($listIn($tm, 1), '<table class="wge-table wge-data-table">'), 'a blank caption writes no title');
+check(str_contains($listIn($tm, 2), '<p class="wge-collection-note">') && !str_contains($listIn($tm, 2), '<caption') && !str_contains($listIn($tm, 2), 'square'), 'cards: the note is written, the caption and the square frames are not (they are for tables and logos)');
+check($listIn($tm, 2) !== '' && $listIn($tm, 2) === $listIn($tm, 3), 'a caption and a frame on cards change nothing, to the byte');
+check(!str_contains($tm, ' caption="'), 'the caption is not written as an attribute');
+$before = $lkr('times.html') . $lkr('sponsors.html');
+unlink($lkDir . '/times.html');
+$lk->rebuildSite();
+check($lkr('times.html') . $lkr('sponsors.html') === $before, 'a rebuild writes the same');
+$lk = null;
+removeTree($lkDir);
+
+// The theme's optional tokens and looks (rendering.md §4.1): a theme in the shape before them still
+// loads, and one with them writes them into style.css.
+$themeWith = array_replace_recursive(json_decode((string) file_get_contents(__DIR__ . '/../source/theme.default.json'), true), ['color' => ['border' => '#cfd4da'], 'font' => ['lineHeight' => '1.75'], 'decor' => ['shadow' => 'none'], 'logo' => ['md' => '7rem']]);
+$css = Renderer::fromFiles(__DIR__ . '/../source', $themeWith)->stylesheet();
+check(str_contains($css, "  --wge-color-border: #cfd4da;\n") && str_contains($css, "  --wge-line-height: 1.75;\n") && str_contains($css, "  --wge-logo-md: 7rem;\n") && str_contains($css, '.wge-surface-card { box-shadow: none; }') && !str_contains($css, '/* @decor ') && !str_contains($css, 'h2.wge-heading:not('), 'a theme with optional tokens writes them, and keeps only the looks it chooses');
+$cssDefault = Renderer::fromFiles(__DIR__ . '/../source')->stylesheet();
+check(!str_contains($cssDefault, '--wge-color-border:') && !str_contains($cssDefault, 'box-shadow: none') && !str_contains($cssDefault, '/* @decor '), 'the default theme writes none of them');
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }
