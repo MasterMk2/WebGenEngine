@@ -119,7 +119,8 @@
         { "name": "caption", "type": "string" },
         { "name": "narrow", "type": "enum", "values": ["stack"] },
         { "name": "head", "type": "enum", "values": ["primary"] },
-        { "name": "stripes", "type": "enum", "values": ["true"] }
+        { "name": "stripes", "type": "enum", "values": ["true"] },
+        { "name": "target", "type": "enum", "values": ["_blank"] }
       ],
       "render": { "tag": "div", "class": "wge-collection", "close": true, "collection": true },
       "preview": "placeholder"

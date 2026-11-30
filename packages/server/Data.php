@@ -37,14 +37,20 @@ final class Data
     private const MAX_HINT = 200;
     private const MAX_URL = 2000;
     private const INT_MAX = 1_000_000_000;
-    /** Where on a card each field may go, and the kinds of field each place takes (data.md §4.1, §9.4). */
+    /**
+     * Where on a card each field may go, and the kinds of field each place takes (data.md §4.1, §9.4):
+     * the button at its foot goes where an address says, named by the title and the field's label (§9.13).
+     */
     private const CARD = [
         'image' => ['image'],
         'badge' => ['choice', 'text'],
         'sub' => ['text', 'choice'],
         'meta' => ['text', 'longtext', 'choice', 'int', 'url', 'ref'],
         'text' => ['longtext', 'text'],
+        'button' => ['url'],
     ];
+    /** What a link made from an address field gets when its list opens them in a new tab (data.md §9.13). */
+    private const NEW_TAB = ' target="_blank" rel="noopener"';
     /** The kinds of field a table may have as its columns, and at most how many (data.md §9.1). */
     private const TABLE = ['text', 'longtext', 'choice', 'int', 'url', 'ref'];
     private const MAX_COLUMNS = 8;
@@ -786,7 +792,10 @@ final class Data
             $index[$typeId] ??= array_column($published($typeId), null, 'id');
             return $index[$typeId][self::PREFIX . $typeId . '-' . $key] ?? null;
         };
-        $at = ['find' => $find, 'relative' => $relative, 'here' => $here, 'tr' => $translate, 'pageIn' => $pageIn];
+        // The links made from its address fields open in a new tab when the list says so (data.md §9.13):
+        // the logos', the cards' and the tables'. The links within the site (refs, groups) do not.
+        $tab = ($props['target'] ?? null) === '_blank' ? self::NEW_TAB : '';
+        $at = ['find' => $find, 'relative' => $relative, 'here' => $here, 'tr' => $translate, 'pageIn' => $pageIn, 'tab' => $tab];
         // A table's title, and logos in square frames of the theme's sizes (data.md §9.11).
         $caption = (string) ($props['caption'] ?? '');
         $square = ($props['frame'] ?? null) === 'square';
@@ -893,6 +902,12 @@ final class Data
                     $out .= $in . '      <p class="wge-card-text">' . self::lines($paragraph) . '</p>' . "\n";
                 }
             }
+            // A button at its foot to where its address says (data.md §9.13), named by the thing's
+            // title and the field's label, so that no two buttons of a list read the same.
+            if ($has($card['button'] ?? null)) {
+                $words = self::text($v($type['title'])) . ' ' . $this->fieldWord($type, $card['button'], $at['tr']);
+                $out .= $in . '      <p class="wge-card-action"><a class="wge-button wge-variant-secondary wge-button-width-full" href="' . self::h(($at['relative'])((string) $v($card['button']))) . '"' . $at['tab'] . '>' . self::h($words) . "</a></p>\n";
+            }
             $out .= $in . "    </div>\n";
             $out .= $in . "  </li>\n";
         }
@@ -949,7 +964,7 @@ final class Data
             $url = isset($logo['url']) && !self::isEmpty($v[$logo['url']] ?? '') ? ($at['relative'])((string) $v[$logo['url']]) : null;
             $image = self::isEmpty($v[$logo['image']] ?? '') ? null : ($at['relative'])((string) $v[$logo['image']]);
             $inside = $image === null ? $name : '<img class="wge-logo-image" src="' . self::h($image) . '" alt="' . ($url === null ? '' : $name) . '" loading="lazy" decoding="async">';
-            $frame = $url === null ? '<span class="wge-logo-link">' . $inside . '</span>' : '<a class="wge-logo-link" href="' . self::h($url) . '">' . $inside . '</a>';
+            $frame = $url === null ? '<span class="wge-logo-link">' . $inside . '</span>' : '<a class="wge-logo-link" href="' . self::h($url) . '"' . $at['tab'] . '>' . $inside . '</a>';
             $under = $image === null ? '' : '<p class="wge-logo-name">' . $name . '</p>';
             $out .= $in . '  <li class="wge-logo" id="' . self::h(self::keyOf($thing['id'])) . '">' . $frame . $under . "</li>\n";
         }
@@ -977,7 +992,7 @@ final class Data
      * cell) makes a field the type's "links" names a link to the thing its ref points to.
      *
      * @param array{id: string, values: array<string, mixed>, tr?: array<string, array<string, mixed>>} $thing
-     * @param array{find: \Closure, relative: \Closure, here: ?string, tr: ?string, pageIn: ?\Closure} $at
+     * @param array{find: \Closure, relative: \Closure, here: ?string, tr: ?string, pageIn: ?\Closure, tab: string} $at
      */
     private function value(array $type, string $name, array $thing, array $at, bool $linked): string
     {
@@ -991,7 +1006,7 @@ final class Data
             return $target === null ? '' : self::anchor($target['href'], self::h($target['title']));
         }
         if ($field['type'] === 'url') {
-            return self::link((string) $v, $at['relative']);
+            return self::link((string) $v, $at['relative'], $at['tab']);
         }
         $html = self::lines(self::text($v));
         $via = $linked ? ($type['links'][$name] ?? null) : null;
@@ -1097,10 +1112,11 @@ final class Data
         return implode('<br>', array_map(self::h(...), explode("\n", $s)));
     }
 
-    // A link shown as its address; one from the site's root is made relative to the page.
-    private static function link(string $url, \Closure $relative): string
+    // A link shown as its address; one from the site's root is made relative to the page. $tab is
+    // what opens it in a new tab (NEW_TAB), or "".
+    private static function link(string $url, \Closure $relative, string $tab = ''): string
     {
-        return '<a href="' . self::h($relative($url)) . '">' . self::h($url) . '</a>';
+        return '<a href="' . self::h($relative($url)) . '"' . $tab . '>' . self::h($url) . '</a>';
     }
 
     private static function h(string $s): string

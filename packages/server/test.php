@@ -2692,6 +2692,80 @@ file_put_contents($v2Files . '/sitemap.xml', "<urlset/>\n");
 check(\WebGenEngine\Server\StaticFiles::read($v2Files, 'sitemap.xml') === null && \WebGenEngine\Server\StaticFiles::read($v2Files, 'sitemap.xml', ['xml' => 'application/xml; charset=utf-8']) === ['application/xml; charset=utf-8', "<urlset/>\n"], 'an .xml is given out where it is asked for only');
 removeTree($v2Files);
 
+// ------------------------------------------------------- part 22: a card's button, a list's links in a new tab (data.md §9.13)
+
+$lkDecl = ['version' => 1, 'types' => [
+    ['id' => 'festival', 'label' => '合成の祭', 'title' => 'name', 'page' => 'links.html', 'fields' => [
+        ['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true, 'translate' => true],
+        ['name' => 'area', 'label' => '地域', 'type' => 'choice', 'values' => ['北', '南']],
+        ['name' => 'place', 'label' => '会場', 'type' => 'text'],
+        ['name' => 'site', 'label' => '公式サイト', 'type' => 'url'],
+        ['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image'],
+    ], 'card' => ['meta' => ['place', 'site'], 'button' => 'site'], 'table' => ['name', 'site'], 'logo' => ['image' => 'logo', 'url' => 'site'],
+        'i18n' => ['en' => ['fields' => ['site' => ['label' => 'Official Website']]]]],
+    ['id' => 'slot', 'label' => '合成の枠', 'title' => 'title', 'fields' => [
+        ['name' => 'title', 'label' => '題', 'type' => 'text', 'required' => true],
+        ['name' => 'fest', 'label' => '祭', 'type' => 'ref', 'to' => 'festival'],
+        ['name' => 'more', 'label' => '詳しく', 'type' => 'url'],
+    ], 'table' => ['title', 'fest', 'more']],
+]];
+// The button is an address field's, one of them; the declaration says nothing else new.
+$lkKey = static function (array $card) use ($lkDecl): ?string {
+    $decl = $lkDecl;
+    $decl['types'][0]['card'] = $card;
+    try {
+        Data::fromDeclaration($decl);
+        return null;
+    } catch (DataError $e) {
+        return $e->key;
+    }
+};
+check($lkKey(['button' => 'site']) === null && $lkKey(['button' => 'place']) === 'types[0].card.button' && $lkKey(['button' => ['site']]) === 'types[0].card.button' && $lkKey(['buttons' => 'site']) === 'types[0].card.buttons', 'a card\'s button is one url field: ' . json_encode([$lkKey(['button' => 'place']), $lkKey(['button' => ['site']])]));
+
+$lkDir = sys_get_temp_dir() . '/wge-test-links-' . bin2hex(random_bytes(4));
+mkdir($lkDir);
+$lkClock = 9_000_000;
+$lk = new Api(PageStore::openDatabase('sqlite::memory:'), $lkDir, $format, $renderer, static function () use (&$lkClock): int {
+    return $lkClock += 1000;
+}, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema, ['ja', 'en']), data: Data::fromDeclaration($lkDecl));
+$lkp = static fn (string $path, array $body): array => $lk->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$lkr = static fn (string $path): string => (string) @file_get_contents($lkDir . '/' . $path);
+foreach ([
+    'data-festival-a' => ['v' => 1, 'fields' => ['name' => '合成祭', 'area' => '北', 'place' => '合成キャンパス', 'site' => 'https://a.example/', 'logo' => '../media/0123456789abcdef.png'], 'tr' => ['en' => ['name' => 'Synthetic Fest']]],
+    'data-festival-b' => ['v' => 1, 'fields' => ['name' => '試験祭', 'area' => '南', 'site' => '/apply.html']],
+    'data-festival-c' => ['v' => 1, 'fields' => ['name' => '空祭', 'area' => '南']],
+    'data-slot-x' => ['v' => 1, 'fields' => ['title' => '合成の開会', 'fest' => 'a', 'more' => 'https://more.example/x']],
+] as $id => $content) {
+    $lkp("/api/pages/{$id}/load", ['initialSource' => json_encode($content, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n", 'create' => true]);
+    $lkp("/api/pages/{$id}/publish", ['revision' => 0]);
+}
+$lkSource = "<Section>\n  <Collection type=\"festival\" />\n  <Collection type=\"festival\" group=\"area\" target=\"_blank\" />\n  <Collection type=\"festival\" view=\"logos\" target=\"_blank\" />\n  <Collection type=\"festival\" view=\"logos\" />\n  <Collection type=\"festival\" view=\"table\" target=\"_blank\" />\n  <Collection type=\"festival\" view=\"table\" />\n</Section>\n";
+foreach ([
+    ['links', ['title' => 'links', 'path' => 'links.html'], $lkSource],
+    ['en-links', ['title' => 'Links', 'path' => 'en/links.html', 'lang' => 'en', 'of' => 'links'], $lkSource],
+    ['tt', ['title' => 'tt', 'path' => 'timetable.html'], "<Collection type=\"slot\" view=\"table\" target=\"_blank\" />\n"],
+] as [$id, $meta, $source]) {
+    $lkp("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => $meta]);
+    $lkp("/api/pages/{$id}/publish", ['revision' => 0]);
+}
+$links = $lkr('links.html');
+$enLinks = $lkr('en/links.html');
+$tab = ' target="_blank" rel="noopener"';
+// The button: at the card's foot, named by the title and the field's label; none without an address.
+check(str_contains($listIn($links, 0), "            <dl class=\"wge-card-meta\">\n              <div><dt>会場</dt><dd>合成キャンパス</dd></div>\n              <div><dt>公式サイト</dt><dd><a href=\"https://a.example/\">https://a.example/</a></dd></div>\n            </dl>\n            <p class=\"wge-card-action\"><a class=\"wge-button wge-variant-secondary wge-button-width-full\" href=\"https://a.example/\">合成祭 公式サイト</a></p>\n          </div>"), 'a card ends with its button, after the rest: ' . $listIn($links, 0));
+check(str_contains($listIn($links, 0), '<p class="wge-card-action"><a class="wge-button wge-variant-secondary wge-button-width-full" href="apply.html">試験祭 公式サイト</a></p>') && substr_count($listIn($links, 0), 'wge-card-action') === 2, 'an address from the site\'s root is relative to the page, and a thing without an address has no button');
+check(str_contains($listIn($enLinks, 0), '>Synthetic Fest Official Website</a></p>') && str_contains($listIn($enLinks, 0), '>試験祭 Official Website</a></p>'), 'on the English page, the title\'s translation and the label\'s, else as written');
+// In a new tab: the address links of the cards, logos and tables, never the links within the site.
+check(str_contains($listIn($links, 1), '<dd><a href="https://a.example/"' . $tab . '>https://a.example/</a></dd>') && str_contains($listIn($links, 1), 'href="https://a.example/"' . $tab . '>合成祭 公式サイト</a>') && str_contains($listIn($links, 1), '<a href="#festival--1">') && !str_contains($listIn($links, 1), '#festival--1"' . $tab), 'a list in a new tab: the address and the button, not the links to its groups');
+check(str_contains($listIn($links, 2), '<a class="wge-logo-link" href="https://a.example/"' . $tab . '><img') && str_contains($listIn($links, 2), '<a class="wge-logo-link" href="apply.html"' . $tab . '>') && str_contains($listIn($links, 2), '<span class="wge-logo-link">空祭</span>'), 'the logos with an address open in a new tab; one without stays a frame');
+check(str_contains($listIn($links, 4), '<td><a href="https://a.example/"' . $tab . '>https://a.example/</a></td>'), 'and a table\'s address cells');
+check(str_replace($tab, '', $listIn($links, 2)) === $listIn($links, 3) && str_replace($tab, '', $listIn($links, 4)) === $listIn($links, 5) && !str_contains($listIn($links, 0) . $listIn($links, 3) . $listIn($links, 5), 'target='), 'without it, the same list but for the attribute, as before');
+$tt = $lkr('timetable.html');
+check(str_contains($tt, '<td><a href="links.html#a">合成祭</a></td>') && str_contains($tt, '<td><a href="https://more.example/x"' . $tab . '>https://more.example/x</a></td>'), 'a link to a thing of the site stays in the tab, its address field does not: ' . $listIn($tt, 0));
+check(!str_contains($links, ' target="_blank" rel="noopener" target') && substr_count($links, 'target="_blank"') === substr_count($links, 'rel="noopener"') && !str_contains($links . $tt, ' target="_blank">'), 'target and rel go together');
+$lk = null;
+removeTree($lkDir);
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }

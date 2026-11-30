@@ -285,5 +285,6 @@
   {"name": "page head: and the icon before unknown keys", "source": "", "page": {"title": "t", "head": {"zzz": 1, "icon": "x\""}}, "renderError": {"code": "E_HEAD", "key": "head.icon"}},
   {"name": "theme: a header kept in sight in a way the schema does not name", "themePatch": {"decor": {"header": "fixed"}}, "renderError": {"code": "E_THEME", "key": "decor.header"}},
   {"name": "a menu listed one under the other on a narrow screen, never folded (Nav narrow=\"list\", rendering.md §7.14)", "source": "<Nav aria-label=\"合成のフッター\" narrow=\"list\" current=\"auto\">\n  <NavLink href=\"/\">トップ</NavLink>\n  <NavLink href=\"/a.html\">合成</NavLink>\n</Nav>\n", "html": "<nav class=\"wge-nav wge-nav-narrow-list\" aria-label=\"合成のフッター\">\n  <a class=\"wge-nav-link\" href=\"/\">トップ</a>\n  <a class=\"wge-nav-link\" href=\"/a.html\">合成</a>\n</nav>\n"},
-  {"name": "a language switch that leaves out the page's own language is still an empty box the server fills (i18n.md §4)", "source": "<LangSwitch current=\"hidden\" />\n", "html": "<div class=\"wge-lang-switch\"></div>\n"}
+  {"name": "a language switch that leaves out the page's own language is still an empty box the server fills (i18n.md §4)", "source": "<LangSwitch current=\"hidden\" />\n", "html": "<div class=\"wge-lang-switch\"></div>\n"},
+  {"name": "a list whose address links open in a new tab is still an empty box the server fills (data.md §9.13)", "source": "<Collection type=\"festival\" view=\"logos\" target=\"_blank\" />\n", "html": "<div class=\"wge-collection\"></div>\n"}
 ]

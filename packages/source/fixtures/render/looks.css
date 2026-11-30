@@ -234,6 +234,12 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-card-meta dt { color: var(--wge-color-primary); font-weight: 700; }
 .wge-card-meta dd { margin: 0; }
 .wge-card-text { margin: 0.25rem 0 0; font-size: 0.9375rem; line-height: 1.8; }
+/* A card's button at its foot (data.md §9.13): a secondary button across the card, at the bottom so
+   that the buttons of a row of cards line up. A card is light on any section, so its button keeps the
+   main colour there too (a coloured section's own secondary buttons are light). */
+.wge-card-body:has(> .wge-card-action) { flex-grow: 1; }
+.wge-card-action { margin: auto 0 0; padding-block-start: var(--wge-space-sm); }
+.wge-card .wge-variant-secondary { color: var(--wge-color-primary); border-color: var(--wge-color-primary); }
 /* A list as a table (data.md §9.3): when it is wider than a phone, only the table scrolls sideways,
    never the page. A row that a link points at (timetable.html#…) is tinted. */
 .wge-table-scroll { max-width: 100%; overflow-x: auto; }
