@@ -127,6 +127,9 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-table :is(th, td) { padding: var(--wge-space-sm) var(--wge-space-md); border-block-end: 1px solid var(--wge-color-subtle); text-align: start; vertical-align: top; }
 .wge-table th { background: var(--wge-color-subtle); font-weight: 600; }
 .wge-table th[scope="row"] { width: 30%; min-width: 6em; }
+/* On a coloured section the header cells keep their tinted ground, so their text takes the body's
+   colour, not the section's light one (white on the tint was 1.1:1). */
+:is(.wge-bg-primary, .wge-bg-inverse) .wge-table th { color: var(--wge-color-text); }
 
 /* A menu of links (rendering.md §7.6): in a row that wraps on a computer, and in one row that
    scrolls sideways on a phone, so the page itself is not pushed down. The page one is on is marked
@@ -174,7 +177,6 @@ small { font-size: var(--wge-font-size-sm); }
    never the page. A row that a link points at (timetable.html#…) is tinted. */
 .wge-table-scroll { max-width: 100%; overflow-x: auto; }
 .wge-data-table th { white-space: nowrap; }
-:is(.wge-bg-primary, .wge-bg-inverse) .wge-data-table th { color: var(--wge-color-text); }
 .wge-data-table a { color: var(--wge-color-primary); }
 .wge-data-row { scroll-margin-top: var(--wge-space-md); }
 .wge-data-row:target > td { background: color-mix(in srgb, var(--wge-color-primary) 14%, transparent); }
