@@ -9,6 +9,7 @@
 //   siteDir            folder the published pages are written to (the site's public folder)
 //   siteUrl            where the published site is seen
 //   siteName, blogTitle  as WGE_SITE_NAME and WGE_BLOG_TITLE below
+//   siteLangs          as WGE_SITE_LANGS below
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
@@ -27,6 +28,7 @@
 //   WGE_SITE_URL    where the published site is seen (http:// or https://), for "サイトを見る"
 //   WGE_BLOG_TITLE  when set, the site is a blog with this name (docs/design/blog.md)
 //   WGE_SITE_NAME   when set, the site is pages written where their paths say (docs/design/site.md)
+//   WGE_SITE_LANGS  with a site name, its languages, the main one first: ja,en or en,ja (docs/design/i18n.md)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
 //
@@ -196,7 +198,13 @@ if ($siteName !== '' && !Site::validName($siteName)) {
 // With both, the blog is the site's blog/ (site.md §9).
 $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
 $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl);
-$sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR));
+// Pages in two languages (i18n.md §1): a site's only; anything but ja and en is refused.
+$siteLangs = $siteName === '' ? '' : $setting('siteLangs', 'WGE_SITE_LANGS');
+$langs = $siteLangs === '' ? null : Site::parseLangs($siteLangs);
+if ($siteLangs !== '' && $langs === null) {
+    return $refuse('the site\'s languages (siteLangs / WGE_SITE_LANGS) must be ja,en or en,ja (the main language first)');
+}
+$sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs);
 $types = null;
 $declared = null;
 if ($sitePages !== null && is_file($data . '/types.json')) {

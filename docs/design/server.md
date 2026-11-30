@@ -139,6 +139,7 @@ WGE にまだログインがない間も、利用者のログインと権限を�
 | `WGE_DATA` | `wge.sqlite` と `audit.jsonl` の置き場所（既定 `/data`） |
 | `WGE_SITE_DIR` | 公開で書き出す先（既定 `/site`）。別のオリジンの静的配信がここを配る |
 | `WGE_SITE_URL` | 公開サイトの URL。エディタの「サイトを見る」がここを開く（`/api/ping` の `siteUrl`） |
+| `WGE_SITE_LANGS` | サイト（`WGE_SITE_NAME`）の言語。`ja,en` か `en,ja`（1 つ目が主の言語）。対訳ページ（i18n.md、2026-11-30） |
 
 テーマは環境変数でなく `WGE_DATA/theme.json` に置く（rendering.md §4。2026-11-24）。テーマや WGE の版を変えたら、同じ環境変数で `php packages/server/trusted-front.php --rebuild` を流し、公開中のページを書き直す（blog.md §7）。
 

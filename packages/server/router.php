@@ -53,6 +53,9 @@ if (str_starts_with($path, '/api/')) {
     // WGE_BLOG_TITLE makes the site a blog, and WGE_SITE_NAME a site of pages, as with trusted-front.php.
     $blogTitle = trim((string) getenv('WGE_BLOG_TITLE'));
     $siteName = trim((string) getenv('WGE_SITE_NAME'));
+    // WGE_SITE_LANGS gives a site its languages (i18n.md §1); a wrong one fails loudly here.
+    $siteLangs = $siteName === '' ? '' : trim((string) getenv('WGE_SITE_LANGS'));
+    $langs = $siteLangs === '' ? null : (Site::parseLangs($siteLangs) ?? throw new RuntimeException('WGE_SITE_LANGS must be ja,en or en,ja'));
     // A site's data types (data.md §2); a wrong declaration fails loudly here. Plugins as in trusted-front.php.
     $declared = $siteName !== '' && is_file($data . '/types.json') ? json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR) : null;
     $types = $declared === null ? null : Data::fromDeclaration($declared);
@@ -67,7 +70,7 @@ if (str_starts_with($path, '/api/')) {
         $renderer,
         hosts: ["127.0.0.1:{$port}", "localhost:{$port}"],
         blog: $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer),
-        site: $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR)),
+        site: $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs),
         data: $types,
         plugins: $plugins,
     );

@@ -587,7 +587,7 @@ final class Data
         // A table's title, and logos in square frames of the theme's sizes (data.md §9.11).
         $caption = (string) ($props['caption'] ?? '');
         $square = ($props['frame'] ?? null) === 'square';
-        // A table's looks, as the Table part's (rendering.md §7.11): the same classes.
+        // A table's looks, as the Table part's (rendering.md §7.12): the same classes.
         $looks = '';
         foreach (['narrow' => 'stack', 'head' => 'primary', 'stripes' => 'true'] as $attr => $value) {
             if (($props[$attr] ?? null) === $value) {

@@ -83,6 +83,8 @@
   {"name": "a list of data: its heading level from 2 to 5", "source": "<Collection type=\"a\" level=\"6\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 28}},
   {"name": "a list of data: shown in a way the schema names", "source": "<Collection type=\"a\" view=\"grid\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 27}},
   {"name": "a list of data: its groups switched in a way the schema names", "source": "<Collection type=\"a\" group=\"b\" switch=\"tab\" />", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 39}},
+  {"name":"a language switch has no attributes","source":"<LangSwitch lang=\"en\" />","error":{"code":"E_UNKNOWN_ATTRIBUTE","line":1,"column":13}},
+  {"name":"a language switch has nothing inside","source":"<LangSwitch></LangSwitch>","error":{"code":"E_VOID_NOT_SELF_CLOSED","line":1,"column":1}},
   {"name": "a text in a tone the schema does not name", "source": "<Text tone=\"loud\">x</Text>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 12}},
   {"name": "a text spaced in a way the schema does not name", "source": "<Text tracking=\"tight\">x</Text>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 16}},
   {"name": "a text framed in a way the schema does not name", "source": "<Text frame=\"box\">x</Text>", "error": {"code": "E_INVALID_VALUE", "line": 1, "column": 13}},
