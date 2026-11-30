@@ -8,11 +8,19 @@
 # Then once more with mod_rewrite off: the editor stops, and nothing of WebGenEngine is given out.
 # Usage: sh packages/server/test-apache.sh          in WSL: runs it in php:8.3-apache (--pull never)
 #        sh packages/server/test-apache.sh --here   inside a php:*-apache container (CI)
+#        sh packages/server/test-apache.sh --serve  lays it out and leaves Apache running, on
+#            127.0.0.1:8081-8083 only, to try in a browser (container wge-rental-dev; the
+#            passphrases are in the containers' data folders, first-admin.txt)
 set -eu
 cd "$(dirname "$0")/../.."
-if [ "${1:-}" != "--here" ]; then
-  exec docker run --rm --pull never -v "$PWD":/w:ro -w /w "${WGE_APACHE_IMAGE:-php:8.3-apache}" sh packages/server/test-apache.sh --here
-fi
+image=${WGE_APACHE_IMAGE:-php:8.3-apache}
+case "${1:-}" in
+  --here | --serve-here) ;;
+  --serve)
+    docker rm -f wge-rental-dev >/dev/null 2>&1 || true
+    exec docker run --rm --pull never --name wge-rental-dev -p 127.0.0.1:8081-8083:8081-8083 -v "$PWD":/w:ro -w /w "$image" sh packages/server/test-apache.sh --serve-here ;;
+  *) exec docker run --rm --pull never -v "$PWD":/w:ro -w /w "$image" sh packages/server/test-apache.sh --here ;;
+esac
 
 php tools/build-rental.php /tmp/build-a >/dev/null
 php tools/build-rental.php /tmp/build-b --inside >/dev/null
@@ -78,6 +86,9 @@ Listen 8083
 EOF
 echo 'ServerName localhost' > /etc/apache2/conf-enabled/wge-test-name.conf
 a2enmod rewrite >/dev/null
+if [ "$1" = "--serve-here" ]; then
+  exec apache2ctl -D FOREGROUND
+fi
 apache2ctl start
 sleep 1
 
