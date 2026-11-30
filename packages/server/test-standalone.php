@@ -529,7 +529,9 @@ check(count($byPath('/api/pages/nopage/load')) === 3, 'a change refused before s
 
 $data = $site . '-data';
 $run = static function (array $args, string $stdin, array $env = []) use ($data): array {
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + ['WGE_DATA' => $data, 'PATH' => (string) getenv('PATH')]);
+    // The environment as it is (CI's PHP may need its own), with this data folder and no origin.
+    $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1]);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $data] + $env + $inherited);
     fwrite($pipes[0], $stdin);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);

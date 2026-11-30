@@ -155,7 +155,9 @@ wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standal
 
 `http://127.0.0.1:8770/editor/` を開く。アプリ内のブラウザでは `.claude/launch.json` の `editor-standalone`。データは `packages/server/data/standalone/`（Git の対象外）。止めても残ったときは `wsl -d Ubuntu -- docker rm -f wge-standalone-8770`。
 
-本番に近い形では、HTTPS の逆プロキシの後ろで `php -S 127.0.0.1:<port> packages/server/standalone-entry.php` を動かし、`WGE_ORIGIN=https://<編集画面のホスト>` を渡す。管理者のパスワードを忘れたら、CLI で別の管理者を作り、その人が画面から再設定する。
+本番に近い形では、HTTPS の逆プロキシの後ろで `php -S 127.0.0.1:<port> packages/server/standalone-entry.php` を動かし、`WGE_ORIGIN=https://<編集画面のホスト>` を渡す。逆プロキシは `Host` を書き換えずに渡すこと（nginx の `proxy_pass` の既定は上流の名前に変えるので、`proxy_set_header Host $host;` が要る。書き換わるとすべて 403 になる）。管理者のパスワードを忘れたら、CLI で別の管理者を作り、その人が画面から再設定する。
+
+`Dockerfile`（前段の形のイメージ）は `packages/editor/` をフォルダごと入れるので `session.mjs` なども入るが、単独の形の PHP（`Accounts.php`・`Standalone.php`・`standalone-entry.php`）は入れていない。単独の形のイメージをどうするかは、置き方の PR で決める。前段のアプリが `/editor/` の中継をファイルごとに絞っているなら、`session.mjs` を足す必要がある（WGE の外）。
 
 ## 7. まだのこと
 
@@ -185,4 +187,14 @@ wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standal
   - 書き手でログイン（Enter で送る）→「公開」のボタンが出ない。下書きは保存される。履歴の「非公開に戻す」が出ない。直接 `publish` を送ると 403 `need: publish`。公開のファイルは変わらない。記事の一覧の「非公開に戻す」と「プラグイン」も出ない。`account.html` に利用者の管理が出ない。短いパスワード・違ういまのパスワードの言葉が出る
   - 書き手のセッションを裏で切ってから書き換える →「サーバーが保存を受け付けませんでした」とツールバーの「ログインの期限が切れました。［ログインし直す］」。書いた内容は画面に残る。押して窓でパスワードを入れる →「ログインし直しました」「保存しました」
   - `account.html` を 375px で開き、横スクロールが出ないこと
-- 確かめていないこと：実際の HTTPS の逆プロキシの後ろ（`Secure` と `__Host-` はテストで属性を見ただけ）、`--add-admin` を端末から打つとき（文字を出さない・2 回聞く。テストは標準入力を流し込む形だけ）、管理者の画面からの再設定・無効化・自分のパスワードの変更の成功（サーバーのテストでは確かめた）、期限の 2 時間・12 時間を実時間で待つこと（テストは時計を差し替えた）
+- ログインの無い形が変わらないこと：`run-dev.sh`（`router.php`）の入口をアプリ内のブラウザで開き、ログイン画面へ飛ばない・ツールバーに名前とログアウトが出ない・「公開」が出て公開できる・履歴と記事の一覧の「非公開に戻す」が出ることを確かめた
+- 確かめていないこと
+  - 実際の HTTPS の逆プロキシの後ろ（`Secure` と `__Host-` はテストで属性を見ただけ）
+  - `--add-admin` を端末から打つとき（文字を出さない・2 回聞く。テストは標準入力を流し込む形だけ）
+  - 管理者の画面からの再設定・無効化・自分のパスワードの変更の成功（サーバーのテストでは確かめた。画面では断られるときの言葉だけ）
+  - エディタの画面からのログアウト（画面で押したのは `account.html` のログアウトだけ）
+  - 期限の 2 時間・12 時間を実時間で待つこと（テストは時計を差し替えた。画面の期限切れは、セッションを裏で切って確かめた）
+  - `.claude/launch.json` の `editor-standalone` からの起動（Bash から同じスクリプトで起こした）、`localhost:8770` で開くこと
+  - ブログ・サイト・プラグインのある形での単独の画面（サーバーのテストではプラグインの道を確かめた）
+  - 前段の後ろ（`trusted-front.php`）での画面（ログインの無い形は `router.php` で見た。エディタの JS は同じ）
+  - CI の PHP 8.4
