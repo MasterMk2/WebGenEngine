@@ -2288,6 +2288,81 @@ check(!str_contains($tb, ' narrow="') && !str_contains($tb, ' head="') && !str_c
 $tn = null;
 removeTree($tnDir);
 
+// ------------------------------------------------------- part 19: the menu, the page marked in it, the skip link, the site's icon (rendering.md §7.13, site.md §10)
+
+// The settings: each a path from the site's root or an http(s) address; the type article or website.
+check(Site::parseShare('', '', '') === [] && Site::parseShare('', '', 'website') === [], 'no icon, picture or type: nothing, as before');
+check(Site::parseShare('/img/icon.png', 'https://cdn.example/ogp.png?v=2', 'article') === ['icon' => '/img/icon.png', 'image' => 'https://cdn.example/ogp.png?v=2', 'pageType' => 'article'], 'an icon from the root, a picture elsewhere, and article');
+foreach (['img/icon.png', '//evil.example/x.png', '/img/a b.png', '/img/x.png"', 'javascript:x', '/', "/x.png\n"] as $bad) {
+    check(is_string(Site::parseShare($bad, '', '')) && is_string(Site::parseShare('', $bad, '')), 'refused as the icon and the picture: ' . json_encode($bad));
+}
+check(is_string(Site::parseShare('', '', 'Article')) && is_string(Site::parseShare('', '', 'blog')), 'the type is website or article only');
+
+// A site with its blog, its icon, share picture and article type; a header with a skip link and a
+// menu that marks the page and folds. Synthetic names only.
+$mnDir = sys_get_temp_dir() . '/wge-test-menu-' . bin2hex(random_bytes(4));
+$mnSite = $mnDir . '/site';
+mkdir($mnSite, 0775, true);
+mkdir($mnDir . '/plugins/nav-menu', 0775, true);
+foreach (['plugin.json', 'menu.js'] as $f) {
+    copy($packages . '/plugins/nav-menu/' . $f, $mnDir . '/plugins/nav-menu/' . $f);
+}
+$mnDb = PageStore::openDatabase('sqlite::memory:');
+$mnPlugins = Plugins::open($mnDb, $mnDir . '/plugins', null);
+$mnClock = 7_000_000;
+$mnSiteObj = new Site('合成の祭', $schema, null, Site::parseShare('/img/icon.png', '/img/ogp.png', 'article'));
+$mn = new Api($mnDb, $mnSite, $format, $renderer, static function () use (&$mnClock): int {
+    return $mnClock += 1000;
+}, siteUrl: 'https://fest.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://fest.example/blog/'), site: $mnSiteObj, data: $mnPlugins->resolve()['data'], plugins: $mnPlugins);
+$mnp = static fn (string $path, array $body): array => $mn->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$mnr = static fn (string $path): string => (string) @file_get_contents($mnSite . '/' . $path);
+$mnPage = static function (string $id, string $path, string $source) use ($mnp): void {
+    $mnp("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => ['title' => $id, 'path' => $path]]);
+    $mnp("/api/pages/{$id}/publish", ['revision' => 0]);
+};
+$mnp('/api/pages/part-header/load', ['initialSource' => "<SkipLink>本文へ移動</SkipLink>\n<Section>\n  <Nav aria-label=\"合成のメニュー\" narrow=\"menu\" current=\"auto\">\n    <NavLink href=\"/\">トップ</NavLink>\n    <NavLink href=\"/exhibitors.html\" aria-current=\"page\">出展</NavLink>\n    <NavLink href=\"/en/\">English</NavLink>\n    <NavLink href=\"/blog/\">ブログ</NavLink>\n    <NavLink href=\"/#access\">アクセス</NavLink>\n  </Nav>\n  <Nav aria-label=\"合成の手で付けた印\">\n    <NavLink href=\"/blog/\" aria-current=\"page\">ブログ</NavLink>\n  </Nav>\n</Section>\n"]);
+$mnp('/api/pages/part-header/publish', ['revision' => 0]);
+$mnPage('top', 'index.html', "<Text>合成のトップ</Text>\n");
+$mnPage('exh', 'exhibitors.html', "<Image src=\"../media/0123456789abcdef.png\" alt=\"合成の絵\" />\n");
+$mnPage('en-top', 'en/index.html', "<Text>Synthetic top</Text>\n");
+$mnp('/api/pages/20261130-mnmn/load', ['initialSource' => "<Text>合成の記事</Text>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-11-30']]);
+$mnp('/api/pages/20261130-mnmn/publish', ['revision' => 0]);
+$top = $mnr('index.html');
+$exh = $mnr('exhibitors.html');
+$enTop = $mnr('en/index.html');
+$post = $mnr('blog/20261130-mnmn/index.html');
+$contents = $mnr('blog/index.html');
+$current = static function (string $html): array {
+    preg_match('#<nav class="wge-nav wge-nav-narrow-menu" aria-label="合成のメニュー">(.*?)</nav>#s', $html, $m);
+    preg_match_all('#<a class="wge-nav-link" href="([^"]*)" aria-current="page">#', $m[1] ?? '', $c);
+    return $c[1];
+};
+check($current($top) === ['./'] && $current($exh) === ['exhibitors.html'] && $current($enTop) === ['../en/'] && $current($post) === ['../../blog/'] && $current($contents) === ['../blog/'], 'current="auto" marks the link to the page being written, and the blog\'s link on its posts and contents; the mark written by hand on another link goes: ' . json_encode([$current($top), $current($exh), $current($enTop), $current($post), $current($contents)]));
+check(str_contains($top, '<a class="wge-nav-link" href="./#access">アクセス</a>') && str_contains($top, '<a class="wge-nav-link" href="blog/" aria-current="page">ブログ</a>'), 'a link to a place in the page is not the page; a menu without current="auto" keeps its marks as written');
+check(!str_contains($top, ' current="') && !str_contains($top, ' narrow="'), 'the attributes are not written');
+check(str_contains($top, "<header class=\"wge-site-header\">\n  <a class=\"wge-skip-link\" href=\"#wge-main\">本文へ移動</a>") && str_contains($top, '<main class="wge-page" id="wge-main">') && str_contains($post, '<main class="wge-page" id="wge-main">'), 'the skip link is first in the header, and the main part has its id on the site\'s pages and the blog\'s posts');
+check(str_contains($post, "<main class=\"wge-page\" id=\"wge-main\">\n<div class=\"wge-post-head\">") && str_contains($post, 'wge-post-foot') && str_contains($contents, "<main class=\"wge-page\" id=\"wge-main\">\n") && str_contains($contents, 'class="wge-posts-list"') && str_contains($contents, '合成の記事'), 'with the main part\'s id, a post keeps its frame and the contents page its list: ' . $contents);
+check(str_contains($top, '<link rel="icon" href="img/icon.png">') && str_contains($enTop, '<link rel="icon" href="../img/icon.png">') && str_contains($post, '<link rel="icon" href="../../img/icon.png">') && str_contains($contents, '<link rel="icon" href="../img/icon.png">'), 'the site\'s icon on every page, relative to it');
+check(str_contains($top, '<meta property="og:type" content="website">') && str_contains($enTop, '<meta property="og:type" content="website">') && str_contains($exh, '<meta property="og:type" content="article">'), 'article for a page that is not a folder\'s index, website for the index pages');
+check(str_contains($top, '<meta property="og:image" content="https://fest.example/img/ogp.png">') && str_contains($exh, '<meta property="og:image" content="https://fest.example/media/0123456789abcdef.png">') && str_contains($post, '<meta property="og:image" content="https://fest.example/img/ogp.png">'), 'the site\'s share picture for a page without a picture of its own; a page\'s own picture first');
+check(!str_contains($top, '<script'), 'the menu\'s plugin does nothing while it is off');
+// The plugin on: every page with the menu (in its header) loads the script, from its depth.
+[$status] = $mnp('/api/plugins/nav-menu/enable', ['permissions' => ['viewer-script']]);
+$menuJs = (string) file_get_contents($packages . '/plugins/nav-menu/menu.js');
+$menuSrc = '_wge/plugins/nav-menu/menu.js?v=' . substr(hash('sha256', $menuJs), 0, 16) . '" integrity="sha384-' . base64_encode(hash('sha384', $menuJs, true)) . '" defer></script>';
+check($status === 200 && str_contains($mnr('index.html'), '<script src="' . $menuSrc) && str_contains($mnr('en/index.html'), '<script src="../' . $menuSrc) && str_contains($mnr('blog/20261130-mnmn/index.html'), '<script src="../../' . $menuSrc) && str_contains($mnr('blog/index.html'), '<script src="../' . $menuSrc), 'turned on, the pages with the folding menu load its script (the blog\'s posts and contents too): ' . $mnr('index.html'));
+check(str_contains($mnr('index.html'), "content=\"script-src https://fest.example/_wge/plugins/; object-src 'none'; base-uri 'none'\""), 'under the same policy as the other plugins\' scripts');
+[, $state] = $mnp('/api/pages/part-header/load', ['initialSource' => '']);
+[, $saved] = $mnp('/api/pages/part-header/draft', ['source' => "<Nav aria-label=\"合成\">\n  <NavLink href=\"/\">トップ</NavLink>\n</Nav>\n", 'baseRevision' => $state['draft']['revision']]);
+$mnp('/api/pages/part-header/publish', ['revision' => $saved['draft']['revision']]);
+check(!str_contains($mnr('index.html'), '<script') && !str_contains($mnr('index.html'), 'id="wge-main"') && !str_contains($mnr('index.html'), 'aria-current'), 'a header without the folding menu and the skip link: no script, no id, no mark');
+$mn = null;
+removeTree($mnDir);
+
+// A header kept in sight is a look the theme chooses (rendering.md §4.1).
+$stickyCss = Renderer::fromFiles(__DIR__ . '/../source', array_replace(json_decode((string) file_get_contents(__DIR__ . '/../source/theme.default.json'), true), ['decor' => ['header' => 'sticky']]))->stylesheet();
+check(str_contains($stickyCss, '.wge-site-header { position: sticky;') && !str_contains(Renderer::fromFiles(__DIR__ . '/../source')->stylesheet(), 'position: sticky'), 'decor.header sticky keeps the header in sight; the default theme does not');
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }

@@ -33,7 +33,9 @@ final class Renderer
     private const ABSOLUTE_URL = '#^https?://[^\s"<>]+$#D';
     /** A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket. */
     private const FONT_STYLESHEET = '{^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*$}D';
-    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates'];
+    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon'];
+    /** The site's icon (site.md §10): an http(s) address, or a path relative to the page. */
+    private const ICON = '#^(?:https?://[^\s"<>]+|(?:\.\./)*(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
     /** Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them. */
     private const SCRIPT_SOURCE = '#^(?:\'self\'|https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/(?:[A-Za-z0-9._~-]+/)*)$#D';
     private const SCRIPT_SRC = '#^(?:\.\./){0,4}_wge/plugins/[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$#D';
@@ -209,15 +211,48 @@ final class Renderer
         if ($classes !== []) {
             $s .= ' class="' . implode(' ', $classes) . '"';
         }
+        return [$tag, $s . self::attrsOf($r, $node->props) . '>'];
+    }
+
+    /**
+     * The attributes a part's props give ("attrs"), its fixed ones unless a prop of the same name
+     * gives it ("fixed": an Image's loading), and those that come with a prop ("with": rel="noopener"
+     * with a target, rendering.md §7.13).
+     */
+    private static function attrsOf(array $r, array $props): string
+    {
+        $s = '';
         foreach ($r['attrs'] ?? [] as $attr) {
-            if (array_key_exists($attr, $node->props)) {
-                $s .= ' ' . $attr . '="' . self::escapeAttr($node->props[$attr]) . '"';
+            if (array_key_exists($attr, $props)) {
+                $s .= ' ' . $attr . '="' . self::escapeAttr($props[$attr]) . '"';
             }
         }
         foreach ($r['fixed'] ?? [] as [$k, $v]) {
-            $s .= ' ' . $k . '="' . self::escapeAttr($v) . '"';
+            if (!(in_array($k, $r['attrs'] ?? [], true) && array_key_exists($k, $props))) {
+                $s .= ' ' . $k . '="' . self::escapeAttr($v) . '"';
+            }
         }
-        return [$tag, $s . '>'];
+        foreach ($r['with'] ?? [] as $attr => $pairs) {
+            if (array_key_exists((string) $attr, $props)) {
+                foreach ($pairs as [$k, $v]) {
+                    $s .= ' ' . $k . '="' . self::escapeAttr($v) . '"';
+                }
+            }
+        }
+        return $s;
+    }
+
+    private static function hasSkipLink(Node $node): bool
+    {
+        if ($node->type === 'SkipLink') {
+            return true;
+        }
+        foreach ($node->children ?? [] as $child) {
+            if (self::hasSkipLink($child)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** @param Node[] $children */
@@ -262,7 +297,7 @@ final class Renderer
             $out =($comp['render']['close'] ?? false) ? $open . '</' . $tag . '>' : $open;
             $link = $comp['render']['link'] ?? null;
             if ($link !== null && array_key_exists($link['attr'], $node->props)) {
-                return '<a class="' . $link['class'] . '" href="' . self::escapeAttr($node->props[$link['attr']]) . '">' . $out . '</a>';
+                return '<a class="' . $link['class'] . '" href="' . self::escapeAttr($node->props[$link['attr']]) . '"' . self::attrsOf($link, $node->props) . '>' . $out . '</a>';
             }
             return $out;
         }
@@ -334,7 +369,8 @@ final class Renderer
             '</head>',
             '<body>',
             ...$part('header', 'wge-site-header', $header),
-            '<main class="wge-page">',
+            // A skip link (rendering.md §7.13) anywhere on the page has the main part to go to.
+            self::hasSkipLink($doc) || ($header !== null && self::hasSkipLink($header)) || ($footer !== null && self::hasSkipLink($footer)) ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
             $this->renderFragment($doc, '  ', $trustRaw) . '</main>',
             ...$part('footer', 'wge-site-footer', $footer),
             '</body>',
@@ -432,6 +468,7 @@ final class Renderer
                 'url', 'image' => is_string($v) && preg_match(self::ABSOLUTE_URL, $v) === 1,
                 'type' => $v === 'website' || $v === 'article',
                 'alternates' => self::alternatesOk($v),
+                'icon' => is_string($v) && preg_match(self::ICON, $v) === 1,
                 default => is_string($v),
             };
             if (!$ok) {
@@ -445,12 +482,14 @@ final class Renderer
             static fn (array $a): string => '<link rel="alternate" hreflang="' . self::escapeAttr($a['lang']) . '" href="' . self::escapeAttr($a['href']) . '">',
             $has('alternates') ? $head['alternates'] : [],
         );
+        // The site's icon comes last, with or without an address.
+        $icon = $has('icon') ? ['<link rel="icon" href="' . self::escapeAttr($head['icon']) . '">'] : [];
         $lines = [];
         if ($description !== '') {
             $lines[] = $meta('name', 'description', $description);
         }
         if (!$has('url')) {
-            return [...$lines, ...$alternates];
+            return [...$lines, ...$alternates, ...$icon];
         }
         $lines[] = '<link rel="canonical" href="' . self::escapeAttr($head['url']) . '">';
         array_push($lines, ...$alternates);
@@ -467,7 +506,7 @@ final class Renderer
             $lines[] = $meta('property', 'og:image', $head['image']);
         }
         $lines[] = $meta('name', 'twitter:card', $has('image') ? 'summary_large_image' : 'summary');
-        return $lines;
+        return [...$lines, ...$icon];
     }
 
     public function stylesheet(): string

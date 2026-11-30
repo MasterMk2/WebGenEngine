@@ -24,7 +24,9 @@ const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const ABSOLUTE_URL = /^https?:\/\/[^\s"<>]+$/;
 // A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket.
 const FONT_STYLESHEET = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~:\/?#@!$&()*+,;=%-]*$/;
-const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates'];
+const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon'];
+// The site's icon (site.md §10): an http(s) address, or a path relative to the page.
+const ICON = /^(?:https?:\/\/[^\s"<>]+|(?:\.\.\/)*(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$/;
 // Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them.
 const SCRIPT_SOURCE = /^(?:'self'|https?:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/(?:[A-Za-z0-9._~-]+\/)*)$/;
 const SCRIPT_SRC = /^(?:\.\.\/){0,4}_wge\/plugins\/[a-z][a-z0-9-]{0,31}\/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$/;
@@ -78,7 +80,8 @@ function headLines(title, head) {
     const ok = k === 'url' || k === 'image' ? typeof v === 'string' && ABSOLUTE_URL.test(v)
       : k === 'type' ? v === 'website' || v === 'article'
         : k === 'alternates' ? alternatesOk(v)
-          : typeof v === 'string';
+          : k === 'icon' ? typeof v === 'string' && ICON.test(v)
+            : typeof v === 'string';
     if (!ok) throw new RenderError('E_HEAD', `head.${k}`, '使えない値です');
   }
   const meta = (attr, name, content) => `<meta ${attr}="${name}" content="${escapeAttr(content)}">`;
@@ -86,9 +89,11 @@ function headLines(title, head) {
   // Next to the canonical address, or after the description when the page has no address.
   const alternates = has('alternates') && Array.isArray(head.alternates)
     ? head.alternates.map((a) => `<link rel="alternate" hreflang="${escapeAttr(a.lang)}" href="${escapeAttr(a.href)}">`) : [];
+  // The site's icon comes last, with or without an address.
+  const icon = has('icon') ? [`<link rel="icon" href="${escapeAttr(head.icon)}">`] : [];
   const lines = [];
   if (description !== '') lines.push(meta('name', 'description', description));
-  if (!has('url')) return [...lines, ...alternates];
+  if (!has('url')) return [...lines, ...alternates, ...icon];
   lines.push(`<link rel="canonical" href="${escapeAttr(head.url)}">`);
   lines.push(...alternates);
   lines.push(meta('property', 'og:type', has('type') ? head.type : 'website'));
@@ -98,6 +103,7 @@ function headLines(title, head) {
   if (description !== '') lines.push(meta('property', 'og:description', description));
   if (has('image')) lines.push(meta('property', 'og:image', head.image));
   lines.push(meta('name', 'twitter:card', has('image') ? 'summary_large_image' : 'summary'));
+  lines.push(...icon);
   return lines;
 }
 
@@ -172,6 +178,24 @@ export function createRenderer(schema, theme, baseCss) {
     return list;
   }
 
+  // The attributes a part's props give (`attrs`), its fixed ones unless a prop of the same name gives
+  // it (`fixed`: an Image's loading), and those that come with a prop (`with`: rel="noopener" with a
+  // target, rendering.md §7.13).
+  function attrsOf(r, props) {
+    const has = (k) => Object.prototype.hasOwnProperty.call(props, k);
+    let s = '';
+    for (const attr of r.attrs ?? []) {
+      if (has(attr)) s += ` ${attr}="${escapeAttr(props[attr])}"`;
+    }
+    for (const [k, v] of r.fixed ?? []) {
+      if (!((r.attrs ?? []).includes(k) && has(k))) s += ` ${k}="${escapeAttr(v)}"`;
+    }
+    for (const [attr, pairs] of Object.entries(r.with ?? {})) {
+      if (has(attr)) for (const [k, v] of pairs) s += ` ${k}="${escapeAttr(v)}"`;
+    }
+    return s;
+  }
+
   function openTag(comp, node, path) {
     const r = comp.render;
     const tag = r.tag.replace(/\{([a-z]+)\}/g, (_, k) => node.props[k]);
@@ -179,10 +203,7 @@ export function createRenderer(schema, theme, baseCss) {
     if (path) s += ` data-wge-path="${path.join('.')}"`;
     const classes = classesOf(comp, node.props);
     if (classes.length > 0) s += ` class="${classes.join(' ')}"`;
-    for (const attr of r.attrs ?? []) {
-      if (Object.prototype.hasOwnProperty.call(node.props, attr)) s += ` ${attr}="${escapeAttr(node.props[attr])}"`;
-    }
-    for (const [k, v] of r.fixed ?? []) s += ` ${k}="${escapeAttr(v)}"`;
+    s += attrsOf(r, node.props);
     return [tag, s + '>'];
   }
 
@@ -218,7 +239,7 @@ export function createRenderer(schema, theme, baseCss) {
     if (comp.kind === 'void' || comp.kind === 'inline-void') {
       const out = comp.render.close ? `${open}</${tag}>` : open;
       const link = comp.render.link;
-      if (link && Object.prototype.hasOwnProperty.call(node.props, link.attr)) return `<a class="${link.class}" href="${escapeAttr(node.props[link.attr])}">${out}</a>`;
+      if (link && Object.prototype.hasOwnProperty.call(node.props, link.attr)) return `<a class="${link.class}" href="${escapeAttr(node.props[link.attr])}"${attrsOf(link, node.props)}>${out}</a>`;
       return out;
     }
     if (comp.kind === 'container') {
@@ -248,6 +269,10 @@ export function createRenderer(schema, theme, baseCss) {
   }
 
   // `header` and `footer` are the site's own parts (site.md §5), written around <main> when given.
+  function hasSkipLink(node) {
+    return node.type === 'SkipLink' || (node.children ?? []).some(hasSkipLink);
+  }
+
   function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null }) {
     if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
     const [policy, scriptTags] = scriptLines(scripts);
@@ -268,7 +293,8 @@ export function createRenderer(schema, theme, baseCss) {
       '</head>',
       '<body>',
       ...part('header', 'wge-site-header', header),
-      '<main class="wge-page">',
+      // A skip link (rendering.md §7.13) anywhere on the page has the main part to go to.
+      [doc, header, footer].some((d) => d != null && hasSkipLink(d)) ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
       renderFragment(doc, '  ', { trustRaw }) + '</main>',
       ...part('footer', 'wge-site-footer', footer),
       '</body>',

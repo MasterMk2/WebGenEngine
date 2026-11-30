@@ -38,13 +38,15 @@ final class Blog
      * $header and $footer are the blog's published parts as seen from the contents page (blog.md §8).
      *
      * @param list<array{id: string, title: string, date: string, description?: string, image?: string|null}> $posts
+     * @param array<string, string> $more more for the head: a site's icon (site.md §10)
+     * @param array<string, mixed> $scripts the plugins' scripts for it (rendering.md §7.9): a site's menu that folds
      * @return array<string, string|null> null removes the file
      */
-    public function files(array $posts, ?Document $header = null, ?Document $footer = null): array
+    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = []): array
     {
-        $head = $this->siteUrl === null ? [] : ['url' => rtrim($this->siteUrl, '/') . '/', 'type' => 'website', 'siteName' => $this->title];
+        $head = ($this->siteUrl === null ? [] : ['url' => rtrim($this->siteUrl, '/') . '/', 'type' => 'website', 'siteName' => $this->title]) + $more;
         // In a site (site.md §9) the contents page carries the site's header and footer, made for it.
-        $html = $this->renderer->renderPage($this->format->parse($this->contentsSource()), $this->title, 'ja', 'style.css', false, $head, $header, $footer);
+        $html = $this->renderer->renderPage($this->format->parse($this->contentsSource()), $this->title, 'ja', 'style.css', false, $head, $header, $footer, $scripts);
         return ['index.html' => self::insertIntoMain($html, '', $this->contentsList($posts)), 'feed.xml' => $this->feed($posts)];
     }
 
@@ -115,16 +117,19 @@ final class Blog
     // renderPage puts the page's body in <main class="wge-page"> (rendering.md §5); $before goes
     // first in it and $after last. Both are markup made here, never a page's source. The page's
     // own text comes between its first opening tag and its last closing tag, so whatever that
-    // text holds (Html is sanitized and has no <main>, but still) cannot move them.
+    // text holds (Html is sanitized and has no <main>, but still) cannot move them. The tag has an
+    // id when a skip link points to it (rendering.md §7.13).
     private static function insertIntoMain(string $page, string $before, string $after): string
     {
-        $open = "<main class=\"wge-page\">\n";
-        $start = strpos($page, $open);
-        $end = strrpos($page, "</main>\n");
-        if ($start === false || $end === false || $end < $start) {
+        if (preg_match('#<main class="wge-page"(?: id="wge-main")?>\n#', $page, $m, PREG_OFFSET_CAPTURE) !== 1) {
             return $page;
         }
-        $start += strlen($open);
+        $start = $m[0][1];
+        $end = strrpos($page, "</main>\n");
+        if ($end === false || $end < $start) {
+            return $page;
+        }
+        $start += strlen($m[0][0]);
         return substr($page, 0, $start) . $before . substr($page, $start, $end - $start) . $after . substr($page, $end);
     }
 

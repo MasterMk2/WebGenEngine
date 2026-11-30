@@ -35,7 +35,8 @@
 | `class` | 常に付けるクラス |
 | `classes` | 属性からクラスを作る。`gap` なら `wge-gap-<値>`。`align:text-align` のように書くと、接頭辞を `text-align` にする。値の英数字以外は `-` にする（`4:3` → `wge-ratio-4-3`） |
 | `attrs` | そのまま HTML の属性にする属性（`href`、`src`、`alt`） |
-| `fixed` | 常に付ける属性（Image の `loading="lazy"` `decoding="async"`） |
+| `fixed` | 常に付ける属性（Image の `loading="lazy"` `decoding="async"`）。同じ名前の属性が `attrs` にあって書かれているときは、その値を書く（Image の `loading="eager"`。2026-11-30） |
+| `with` | 属性があるときだけ一緒に書く属性（`target` があるときの `rel="noopener"`。2026-11-30、§7.13） |
 
 - クラスは、`class` の次に、`classes` に書いた順で並べる。ソースに書いた順ではない
 - コメントは書き出さない。Html の中身は、既定では無害化して出す（§7）。そのまま出すのは、生の HTML を書いてよい人（管理者）が書いたものとして呼び出したときだけ
@@ -62,7 +63,7 @@
 | `color.border`・`color.muted`・`color.notice`・`color.notice-border`（任意） | `color` と同じ形（§4.1） |
 | `font.lineHeight`（任意） | 単位の無い 1〜3.99（`1`・`1.8`・`1.75`。小数は 2 桁まで） |
 | `font.buttonWeight`（任意） | `100`〜`900`（100 刻み） |
-| `decor`（任意） | オブジェクト。`heading2` は `plain`・`rule`、`shadow` は `soft`・`none`（どれも任意） |
+| `decor`（任意） | オブジェクト。`heading2` は `plain`・`rule`、`shadow` は `soft`・`none`、`header` は `static`・`sticky`（どれも任意） |
 | `logo`（任意） | オブジェクト。`lg`・`md`・`sm`（どれも任意）は数と単位（`rem` `em` `px`。`0` と `%` は不可） |
 
 - 問題は決まった順番（`space` → `fontSize` → `width` → `radius` → `breakpoint` → `color` → `font` → `decor` → `logo` → 未知の項目）で探し、最初の 1 件を返す。グループの中は、必須の項目、任意の項目（表の順）、知らない項目の順
@@ -82,6 +83,7 @@
 | `font.lineHeight` | `--wge-line-height` | 本文（`body`）の行間 | `1.7` |
 | `font.buttonWeight` | `--wge-button-weight` | ボタンの文字の太さ | 指定なし（親から受け継ぐ） |
 | `decor.shadow` | — | `none`：カード（`surface="card"`）の影を消す | `soft`（今の影） |
+| `decor.header` | — | `sticky`：サイトのヘッダーを画面の上に留める（§7.13） | `static`（前のまま） |
 | `decor.heading2` | — | `rule`：見出し 2 を主な色の文字にし、下に 2px の主な色の線（ブログの記事の中と同じ形）。ページの地の上だけで、色付きの区画・カード・お知らせ枠・上に線のカードの中では付けない（色が背景に溶けるため） | `plain`（飾りなし） |
 | `logo.lg`・`.md`・`.sm` | `--wge-logo-lg` など | 正方形のロゴの枠の 1 辺（`Collection frame="square"`、data.md §9.11） | `9rem`・`6.5rem`・`4.5rem` |
 
@@ -103,6 +105,7 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 | `image` | `http(s)://` の絶対 URL | `og:image`。`twitter:card` を `summary_large_image` にする（無ければ `summary`） |
 | `type` | `website`（既定）か `article` | `og:type` |
 | `siteName` | 文字列（空なら書かない） | `og:site_name` |
+| `icon`（2026-11-30） | `http(s)://` の絶対 URL か、ページから見た相対のパス（`img/icon.png`・`../img/icon.png`。`?` のあとも書ける。`/` で始まるものは不可） | `<link rel="icon" href>`。`head` の行の最後（`url` が無くても書く）。サイトのアイコン（site.md §10） |
 | `alternates`（2026-11-30） | `[{lang, href}]`（空なら書かない）。`lang` は言語コードか `x-default`、`href` は `http(s)://` の絶対 URL、同じ言語は 1 つ | 項目ごとに `<link rel="alternate" hreflang href>`。canonical のすぐ後ろ（`url` が無ければ説明文の後ろ）。同じページのほかの言語の版（i18n.md §3） |
 
 値の誤りと知らない項目は `RenderError`（`E_HEAD`、key は `head.<項目>`）。調べる順は表の順、そのあと知らない項目。`null` は渡さなかったのと同じ。
@@ -118,7 +121,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 - 共通テストデータ（`fixtures/render/cases.json`）を、JS と PHP の両方で通す
 - スキーマから作られうるクラスのすべてに、CSS の規則があることを確かめる（`base.css` の書き漏れを防ぐ）
 - 無作為テスト（`differential/`）では、HTML が JS と PHP で一致することに加えて、次の 2 点を確かめる。Html の箱の中身は利用者が書いたものなので除く
-  - 出る属性が `class` `href` `src` `alt` `width` `height` `loading` `decoding` だけであること（`width` `height` は 2026-11-24 に足した）
+  - 出る属性が `class` `href` `src` `alt` `width` `height` `loading` `decoding` `title` `scope` `aria-label` `aria-current` `target` `rel` だけであること（`width` `height` は 2026-11-24、`target` `rel` は 2026-11-30 に足した）。`target` は `_blank` だけで `rel="noopener"` と組、`loading` は `lazy`・`eager`
   - 使ったクラスのすべてに CSS の規則があること
 - Html の無害化（§7）
   - 共通テストデータで、スクリプト、イベントの属性（`on…`）、`javascript:` などの URL、`svg` や `iframe` が消えることと、許した書き方が元のまま残ることを確かめる
@@ -204,7 +207,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 - 出さないところ：ボタンの文字の中（ボタンがリンクなので、スキーマの `excludes`）、リンクを含む範囲（先にそのリンクを外す）
 - 付けたあとも書き続けられる。キャレットはリンクの後ろに移る。書いた分と一緒に 1 回の変更として残るので、「元に戻す」1 回で書く前に戻る
 - 欄を開いている間は、欄と帯の「リンク」を押しても書き終わらない（ほかの操作は、押すと書き終わる）。Esc で欄を閉じ、選んでいた文字に戻る
-- まだしないこと：新しいタブで開くリンク（`target`）。スキーマを変えることになるので、要るときに別に決める
+- まだしないこと：新しいタブで開くリンク（`target`）。スキーマを変えることになるので、要るときに別に決める → 2026-11-30 に §7.13 で足した（エディタでは属性の欄で選ぶ。リンク先の欄にはまだ無い）
 
 ## 7.6 メニュー（2026-11-25）
 
@@ -217,7 +220,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 - メニューのリンクの色はメニューの規則だけで決める（区画の背景やカードのリンクの色の規則から外した）
 - エディタ：挿入の一覧の「メニュー」（項目 3 つのひな形）、メニューの中では「メニューの項目」だけ。項目の文字はプレビューの上で書き、リンク先と今いる所の印は右の欄で変える
 - テスト：共通テストデータ（JS・PHP 8.3・8.5）に出力 1 件と誤り 6 件（置き場所・中のリンク・`href` なし・印の値・危ない方式）。無作為テスト（種 7・11・23 で各 2 万件）で JS と PHP の食い違い 0 件（PHP 8.3 と 8.5）、不変条件の違反 0 件
-- まだのこと：ロゴの画像からトップへのリンク、サイトのページごとに印を自動で付けること
+- まだのこと：ロゴの画像からトップへのリンク、サイトのページごとに印を自動で付けること → 画像のリンクは §7.7、印は §7.13 の `current="auto"`（2026-11-30）
 
 ## 7.7 画像のリンク（2026-11-26）
 
@@ -310,6 +313,33 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
   - サーバーの試験: 狭い幅の規則がテーマの `breakpoint`（`56.25rem` にしたテーマ）の `@media` の中に 1 度だけ、字下げして入り、印が残らないこと
   - 無作為テスト（種 7・11・23 で各 2 万件）で JS と PHP の食い違い 0 件（PHP 8.3.36 と 8.5.12）、不変条件の違反 0 件。3 つの属性のどれかを書いた `Table` は種ごとに約 500 件
   - 開発用サーバーの合成の見本で、開催概要の表とタイムテーブルを 375px で今のサイトの画像と並べた（項目名の下に内容・行ごとの枠・時刻が 1 行で、ほぼ同じ形）。主な色・反転の区画に積んだ表と縞の表を置いたページも含め、ui-audit の問題 0
+
+## 7.13 新しいタブ・開閉するメニュー・今いるページの印・本文へ移動・すぐ読み込む画像（2026-11-30）
+
+今のサイトに合わせる（持ち主の決定、2026-11-30）ために足した。**書かなければ HTML は前と 1 バイトも変わらない。**
+
+| 部品 | 属性・値 | 書き出すもの |
+|---|---|---|
+| Link・Button・NavLink | `target="_blank"` | `target="_blank" rel="noopener"`（新しいタブで開く） |
+| Image | `target="_blank"` | リンク（`href`）があるときだけ、包む `<a class="wge-image-link">` に `target="_blank" rel="noopener"`。リンクが無ければ何も書かない |
+| Image | `loading="eager"` | `loading="lazy"` の代わりに `loading="eager"`（同じ位置）。ヘッダーのロゴなど、画面の最初に出る画像に |
+| Nav | `narrow="menu"` | クラス `wge-nav-narrow-menu`。テーマの `breakpoint` 以下で、メニューが 1 行を取り、項目を縦に幅いっぱいに並べる。同梱のプラグイン「メニューの開閉」（plugins.md §8.4）を有効にすると、前に「メニュー」のボタンが付いて開け閉めできる。スクリプトが無ければ全部の項目が見えたまま |
+| Nav | `current="auto"` | 書き出し器は何も書かない。サーバーがサイトのページを書くとき、そのメニューの中で、今書いているページへのリンクに `aria-current="page"` を付け、ほかのリンクの印は外す（site.md §10） |
+| SkipLink（新しい部品） | 中身は文字（`<SkipLink>本文へ移動</SkipLink>`） | `<a class="wge-skip-link" href="#wge-main">`。キーボードの位置が来るまで画面の外。ページ・ヘッダー・フッターのどこかにあれば、`renderPage` が `<main class="wge-page" id="wge-main">` にする（無ければ前のまま `id` なし） |
+
+- テーマの `decor.header`（§4.1）: `sticky` でヘッダー（`.wge-site-header`）を画面の上に留める。ページの中へのリンクの着地は上から 5rem 下げる（`scroll-padding-top`）
+- 書き出しの仕組み（§2 の対応表に足した）
+  - `with`: 属性があるときだけ一緒に書く属性（`{"target": [["rel", "noopener"]]}`）
+  - `fixed` は、同じ名前の属性が `attrs` にあって値が書かれているときは書かない（Image の `loading`）。書くときの位置は同じなので、`loading="eager"` も `lazy` と同じ場所に出る
+  - `link`（画像のリンク）にも `attrs`・`with` を書ける（Image の `target` は `<img>` ではなく包む `<a>` に出る）
+- `rel` は `noopener` だけにした（`noreferrer` は付けない。行き先のサイトに、どのページから来たかが伝わる今の動きのまま）
+- 新しいタブにできるのは、ページのソースで書くリンクだけ。一覧のデータ（ロゴ・カードの `url`）のリンクは今のまま（同じタブ）
+- 画面の最初に出る画像を自動で `eager` にすること（ヘッダーの中の画像は遅らせない、など）はしなかった。今のヘッダーに画像のあるサイトの公開ページが、次の書き直しで変わるため。属性で選ぶ形にした
+- エディタ：属性の欄の名前（「開き方」「読み込み」「狭い画面での形」「今いるページの印」）と値の名前（「新しいタブで開く」「すぐ読み込む（画面の最初に出る画像）」「開閉するメニュー（プラグイン「メニューの開閉」）」「公開のときに自動で付ける」）。挿入の一覧に「本文へ移動のリンク」。プレビューでは本文へ移動のリンクも見えるようにした。文章の中のリンクを書き直しても `target="_blank"` は残る（`inline-dom.mjs`）
+- 確かめたこと
+  - 共通テストデータ（JS、PHP 8.3.36・8.5.12）: 4 つの部品の `target`、画像の `target`（リンクあり・なし）と `loading`、メニューの `narrow`・`current`、本文へ移動のリンク（ヘッダーの中・ページの中）、`head.icon` 3 件と誤り 6 件、知らない値の誤り 7 件、`decor.header` の誤り 1 件
+  - 無作為テストの不変条件に「`target` は `_blank` だけで、必ず `rel="noopener"` と組。`rel` は `target` のあるときだけ。`loading` は `lazy`・`eager`、`decoding` は `async`」を足した（R4 の属性の決まりを `target`・`rel` に広げた）
+  - サーバーの試験と、開発用サーバーで Playwright の Chromium を使った確かめは site.md §10・plugins.md §8.5
 
 ## 8. まだ決めていないこと
 

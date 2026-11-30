@@ -402,12 +402,15 @@ final class Api
 
     /**
      * What a page loads of the plugins' scripts (rendering.md §7.9): those for pages with a list of
-     * data, when it has one. Nothing ([]) otherwise, so a page is as before.
+     * data, when it has one, and those for pages with a menu that folds (Nav narrow="menu", plugins.md
+     * §8.4), when it or its header or footer has one. Nothing ([]) otherwise, so a page is as before.
      */
-    private function pageScripts(Document $doc, int $depth): array
+    private function pageScripts(Document $doc, int $depth, ?Document ...$parts): array
     {
-        $files = array_values(array_filter($this->scriptFiles(), static fn (array $f): bool => $f['on'] === 'collection'));
-        if ($files === [] || !self::hasCollection($doc)) {
+        $menu = self::has($doc, self::isMenu(...)) || array_filter($parts, static fn (?Document $p): bool => $p !== null && self::has($p, self::isMenu(...))) !== [];
+        $collection = self::hasCollection($doc);
+        $files = array_values(array_filter($this->scriptFiles(), static fn (array $f): bool => ($f['on'] === 'collection' && $collection) || ($f['on'] === 'nav' && $menu)));
+        if ($files === []) {
             return [];
         }
         $this->copyScripts();
@@ -433,11 +436,32 @@ final class Api
 
     private static function hasCollection(Node $node): bool
     {
-        if ($node->type === 'Collection') {
+        return self::has($node, static fn (Node $n): bool => $n->type === 'Collection');
+    }
+
+    // The page at $path marked in the menus that ask for it (Nav current="auto", rendering.md §7.13).
+    private static function markCurrentIn(string $path, int $depth, ?Document ...$docs): void
+    {
+        foreach ($docs as $doc) {
+            if ($doc !== null) {
+                Site::markCurrent($doc, $path, $depth);
+            }
+        }
+    }
+
+    private static function isMenu(Node $node): bool
+    {
+        return $node->type === 'Nav' && ($node->props['narrow'] ?? null) === 'menu';
+    }
+
+    /** Whether $node or a node in it is as $is says. */
+    private static function has(Node $node, \Closure $is): bool
+    {
+        if ($is($node)) {
             return true;
         }
         foreach ($node->children ?? [] as $child) {
-            if (self::hasCollection($child)) {
+            if (self::has($child, $is)) {
                 return true;
             }
         }
@@ -1341,7 +1365,10 @@ final class Api
         try {
             $doc = $this->format->parse($source);
             $this->site->relink($doc, 2);
-            $html = $this->rendererAt(2)->renderPage($doc, $title, 'ja', '../style.css', false, $this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->blogUrl()), $this->partOf(Site::HEADER, 2), $this->partOf(Site::FOOTER, 2), $this->pageScripts($doc, 2));
+            $header = $this->partOf(Site::HEADER, 2);
+            $footer = $this->partOf(Site::FOOTER, 2);
+            self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
+            $html = $this->rendererAt(2)->renderPage($doc, $title, 'ja', '../style.css', false, $this->postHead($pageId, $doc, $meta['description'] ?? ''), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if (is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
             }
@@ -1511,8 +1538,12 @@ final class Api
                 $renderer = $renderer->withLangSwitch(fn (string $indent): ?string => $this->langSwitch($pair, $lang, $depth, $indent));
                 $head += $this->alternates($pair);
             }
-            // Only the published versions of the header and footer go in: never their drafts.
-            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', str_repeat('../', $depth) . 'style.css', false, $head, $this->partFor(Site::HEADER, $lang, $depth), $this->partFor(Site::FOOTER, $lang, $depth), $this->pageScripts($doc, $depth));
+            // Only the published versions of the header and footer go in: never their drafts. The
+            // page being written is marked in the menus that ask for it (rendering.md §7.13).
+            $header = $this->partFor(Site::HEADER, $lang, $depth);
+            $footer = $this->partFor(Site::FOOTER, $lang, $depth);
+            self::markCurrentIn($path, $depth, $doc, $header, $footer);
+            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', str_repeat('../', $depth) . 'style.css', false, $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;
@@ -1555,18 +1586,39 @@ final class Api
         $this->writeOwned(self::SITEMAP, '', $xml . "</urlset>\n");
     }
 
-    // As pageHead, for a site's page at $path: its address leaves off a last index.html.
+    // As pageHead, for a site's page at $path: its address leaves off a last index.html. The site's
+    // icon, its share picture for a page without a picture, and the type of its pages other than a
+    // folder's index come from its settings (site.md §10); without them, as before.
     private function siteHead(string $path, Node $doc, string $description): array
     {
         $head = ['description' => $description];
+        $icon = $this->site->iconAt(Site::depth($path));
+        if ($icon !== null) {
+            $head['icon'] = $icon;
+        }
         if ($this->siteUrl === null || preg_match('#^https?://[^\s"<>]+$#D', $this->siteUrl) !== 1) {
             return $head;
         }
         $url = rtrim($this->siteUrl, '/') . '/' . Site::addressOf($path);
-        $head += ['url' => $url, 'type' => 'website', 'siteName' => $this->site->name()];
-        $src = self::firstImage($doc);
+        $head += ['url' => $url, 'type' => $this->site->typeOf($path), 'siteName' => $this->site->name()];
+        $src = self::firstImage($doc) ?? $this->site->image();
         $image = $src === null ? null : self::resolveUrl($url, $src);
         if ($image !== null) {
+            $head['image'] = $image;
+        }
+        return $head;
+    }
+
+    // A post of a site's blog (site.md §9): as pageHead, with the site's icon and share picture (§10).
+    private function postHead(string $pageId, Node $doc, string $description): array
+    {
+        $head = $this->pageHead($pageId, $doc, $description, $this->blogUrl());
+        $icon = $this->site->iconAt(2);
+        if ($icon !== null) {
+            $head['icon'] = $icon;
+        }
+        $image = $this->site->image();
+        if (isset($head['url']) && !isset($head['image']) && $image !== null && ($image = self::resolveUrl($head['url'], $image)) !== null) {
             $head['image'] = $image;
         }
         return $head;
@@ -1710,7 +1762,18 @@ final class Api
         try {
             // A blog's contents page is its folder's index (depth 0); a site's blog is one folder down.
             $depth = $this->withBlog() ? 1 : 0;
-            $files = $this->blog->files($posts, $this->partOf(Site::HEADER, $depth), $this->partOf(Site::FOOTER, $depth));
+            $header = $this->partOf(Site::HEADER, $depth);
+            $footer = $this->partOf(Site::FOOTER, $depth);
+            $icon = null;
+            $scripts = [];
+            if ($this->withBlog()) {
+                // The site's header and footer marked for the contents page, its icon, and the
+                // script of a menu that folds in them (site.md §10, plugins.md §8.4).
+                self::markCurrentIn('blog/index.html', 1, $header, $footer);
+                $icon = $this->site->iconAt(1);
+                $scripts = $this->pageScripts($this->format->parse(''), 1, $header, $footer);
+            }
+            $files = $this->blog->files($posts, $header, $footer, $icon === null ? [] : ['icon' => $icon], $scripts);
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
             return;

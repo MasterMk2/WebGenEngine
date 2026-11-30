@@ -62,6 +62,14 @@ test('keeps a small note, and every inline component of the schema has a tag kep
   }
 });
 
+test('a link that opens a new tab keeps it; another target is dropped', () => {
+  const p = el('P', [el('A', [t('外')], { href: 'https://example.com/', target: '_blank', rel: 'noopener' }), el('A', [t('枠')], { href: '/x', target: 'frame' })]);
+  assert.deepEqual(inlineFromDom(p), [
+    { type: 'Link', props: { href: 'https://example.com/', target: '_blank' }, children: [{ type: 'text', value: '外' }] },
+    { type: 'Link', props: { href: '/x' }, children: [{ type: 'text', value: '枠' }] },
+  ]);
+});
+
 test('the result goes through setInline and changes only that line', () => {
   const sf = createSourceFormat(JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8')));
   const source = '<Section>\n    <Text>前の文</Text>\n    <Text>そのまま</Text>\n</Section>\n';

@@ -32,7 +32,10 @@ function convert(nodes) {
     } else if (WRAPPERS[name]) {
       out.push({ type: WRAPPERS[name], props: {}, children: convert(node.childNodes) });
     } else if (name === 'A' && node.getAttribute('href') !== null) {
-      out.push({ type: 'Link', props: { href: node.getAttribute('href') }, children: convert(node.childNodes) });
+      // A link that opens a new tab (rendering.md §7.13) keeps that; other targets are the browser's.
+      const props = { href: node.getAttribute('href') };
+      if (node.getAttribute('target') === '_blank') props.target = '_blank';
+      out.push({ type: 'Link', props, children: convert(node.childNodes) });
     } else {
       out.push(...convert(node.childNodes));
     }

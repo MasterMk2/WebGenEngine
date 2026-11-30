@@ -256,7 +256,10 @@ function result(source, ops) {
 // R4 on the published HTML: layout lives only in classes (no style attribute or
 // other attributes outside a fixed set), and every class has a CSS rule.
 // Raw Html blocks are the author's own markup, so they are left out of the check.
-const ALLOWED_ATTRS = new Set(['class', 'href', 'src', 'alt', 'width', 'height', 'loading', 'decoding', 'title', 'scope', 'aria-label', 'aria-current']);
+const ALLOWED_ATTRS = new Set(['class', 'href', 'src', 'alt', 'width', 'height', 'loading', 'decoding', 'title', 'scope', 'aria-label', 'aria-current', 'target', 'rel']);
+// The values a few of them may have (rendering.md §7.13): a link opens a new tab only with
+// rel="noopener", and a rel comes only with such a target.
+const FIXED_VALUES = { target: ['_blank'], rel: ['noopener'], loading: ['lazy', 'eager'], decoding: ['async'] };
 // An <iframe> loads only from the places schema.embedSources lists, and is always closed.
 const EMBED_SOURCES = schema.embedSources ?? [];
 const decodeAttr = (v) => v.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -265,8 +268,10 @@ function htmlProblem(doc) {
   const html = renderer.renderFragment(stripRaw(doc));
   if ((html.match(/<iframe[\s>]/g) ?? []).length !== (html.match(/<\/iframe>/g) ?? []).length) return 'an <iframe> left open';
   for (const tag of html.matchAll(/<([a-z0-9]+)((?:\s[a-z-]+="[^"]*")*)>/g)) {
+    if (/\starget="/.test(tag[2]) !== /\srel="noopener"/.test(tag[2])) return `a target without rel="noopener", or a rel without a target: ${tag[0]}`;
     for (const [, name, value] of tag[2].matchAll(/\s([a-z-]+)="([^"]*)"/g)) {
       if (!ALLOWED_ATTRS.has(name)) return `attribute ${name} on <${tag[1]}>`;
+      if (FIXED_VALUES[name] && !FIXED_VALUES[name].includes(value)) return `${name}="${value}" on <${tag[1]}>`;
       if (tag[1] === 'iframe' && name === 'src' && !embedPlaceOk(decodeAttr(value))) return `an <iframe> loads from ${value}`;
       if (name !== 'class') continue;
       for (const cls of value.split(' ')) {
