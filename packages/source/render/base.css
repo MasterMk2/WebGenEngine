@@ -153,6 +153,22 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-data-table a { color: var(--wge-color-primary); }
 .wge-data-row { scroll-margin-top: var(--wge-space-md); }
 .wge-data-row:target > td { background: color-mix(in srgb, var(--wge-color-primary) 14%, transparent); }
+/* A list as logos (data.md §9.5): a grid of frames of one shape, larger for the first groups, each
+   picture fitted inside its frame (never cut), its name under it. A frame without a picture holds
+   the name. The frames keep a light ground on coloured sections, as logos are drawn for one. */
+.wge-logos { display: grid; gap: var(--wge-space-md); margin: 0; padding: 0; list-style: none; }
+.wge-logos-lg { grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
+.wge-logos-md { grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); }
+.wge-logos-sm { grid-template-columns: repeat(auto-fill, minmax(min(100%, 7rem), 1fr)); }
+.wge-logo { display: flex; flex-direction: column; gap: 0.375rem; min-width: 0; scroll-margin-top: var(--wge-space-md); }
+.wge-logo-link { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 3 / 2; padding: var(--wge-space-sm); border: 1px solid color-mix(in srgb, var(--wge-color-text) 14%, var(--wge-color-background)); border-radius: var(--wge-radius); background: var(--wge-color-background); color: var(--wge-color-text); font-weight: 700; line-height: 1.5; text-align: center; text-decoration: none; overflow-wrap: anywhere; }
+:is(.wge-bg-primary, .wge-bg-inverse) a.wge-logo-link { color: var(--wge-color-text); }
+a.wge-logo-link:hover { border-color: var(--wge-color-primary); }
+.wge-logo:target .wge-logo-link { outline: 3px solid var(--wge-color-primary); outline-offset: 2px; }
+/* The picture fills the frame's inside and is fitted there, so a tall or square one never makes
+   its frame taller than the others (a frame of only a name grows with it). */
+.wge-logo-image { position: absolute; inset: 0; box-sizing: border-box; width: 100%; height: 100%; padding: var(--wge-space-sm); object-fit: contain; }
+.wge-logo-name { margin: 0; font-size: var(--wge-font-size-sm); line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
 /* How the groups are switched (data.md §9.2, §9.6): the bundled script makes the links of a list
    marked so into buttons (filter) or tabs, the chosen one in the colours of a primary button, and
    hides the other groups. Without the script they stay links to the groups' headings. */
