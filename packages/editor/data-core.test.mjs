@@ -18,6 +18,24 @@ for (const c of fixture.cases) {
   });
 }
 
+// A type that points to another (data.md §9.1): the values its refs take.
+const refType = fixture.refs.editor.find((t) => t.id === fixture.refs.type);
+for (const c of fixture.refs.cases) {
+  test(`data.json refs: ${c.name}`, () => {
+    assert.deepEqual(checkEntry(refType, c.source), c.error);
+    if (c.error === null) {
+      assert.equal(firstMissing(refType, c.source), c.missing);
+      assert.equal(titleOf(refType, c.source), c.title);
+    }
+  });
+}
+
+test('a ref’s value is a name that the type it points to may have, as a thing’s id is made', () => {
+  const to = refType.fields.find((f) => f.type === 'ref').to;
+  assert.equal(entryId(to, 'a'.repeat(49)), `data-${to}-${'a'.repeat(49)}`);
+  assert.equal(entryId(to, 'a'.repeat(50)), null);
+});
+
 test('encode keeps the declared order, leaves out empty fields, and reads back as it was', () => {
   const source = encode(type, { order: 2, name: '合成', kind: '', when: '1日目\n2日目', extra: 'x' });
   assert.equal(source, '{\n  "v": 1,\n  "fields": {\n    "name": "合成",\n    "when": "1日目\\n2日目",\n    "order": 2\n  }\n}\n');

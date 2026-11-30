@@ -133,9 +133,10 @@
 
 ### 8.2 同梱のプラグイン「一覧の絞り込み」（`packages/plugins/collection-filter/`）
 
-- 区分で分けた一覧（`group` を付けた `Collection`）の区分のリンクを、押すとその区分だけを出すボタンにし、先頭に「すべて（件数）」を足す。押すとアドレスが `#<区分の見出しの id>` になり、共有できる。スペースキーでも押せる（`role="button"`・`aria-pressed`）
-- 区分の見出しを指すアドレスで開くとその区分だけ、カードを指すアドレスで開くとすべてを出す（カードが隠れないように）
-- WGE が書くもの（`.wge-collection`・`nav.wge-collection-jump`・`section.wge-collection-group` と見出しの id）だけを読み、クラスを足さない。選んだ区分の印は、リンクの色をそのまま使ってスクリプトが付ける（プラグインは CSS を持たないため）
+- 2.0.0（2026-11-30、data.md §9.6）から、サーバーが目印のクラスを書いた一覧だけに効く。区分の出し方（`switch`）が `filter` の一覧は `wge-collection-filter`、`tabs` の一覧は `wge-collection-tabs` を区分のリンクの並びに持つ。目印の無い一覧（`switch="links"`、それまでのページ）には何もしない。**1.0.0 は区分のある一覧すべてに効いていた**
+- `filter`: 区分のリンクを、押すとその区分だけを出すボタンにし、先頭に「すべて（件数）」を足す。件数はカード・表の行・ロゴを数える。押すとアドレスが `#<区分の見出しの id>` になり、共有できる。スペースキーでも押せる（`role="button"`・`aria-pressed`）。区分の見出しを指すアドレスで開くとその区分だけ、カードを指すアドレスで開くとすべてを出す（カードが隠れないように）
+- `tabs`: 区分を 1 つずつ出すタブにする（`role="tablist"`・`tab`・`tabpanel`、`aria-selected`・`aria-controls`）。最初は 1 つ目。←・→・Home・End で選び直し、Tab の順に入るのは選んだタブだけ。アドレスが区分の見出しを指せばその区分、件（カード・行）を指せばその件のある区分を出す
+- WGE が書くもの（`.wge-collection`・`nav.wge-collection-jump` と目印のクラス・`section.wge-collection-group` と見出しの id・件の id）だけを読み、クラスを足さない。選んだボタン・タブの色と、隠した区分（`[hidden]`）は WGE の CSS にある（1.0.0 はスクリプトが `style` で色を付けていた）
 - 使うには、運営者がこのフォルダを `WGE_DATA/plugins/collection-filter/` に写し、管理者が有効にする。イメージには入れていない
 
 ### 8.3 確かめたこと（2026-11-30）
