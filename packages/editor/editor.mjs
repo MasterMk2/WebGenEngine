@@ -47,7 +47,9 @@ const ATTRS_OF = {
   Collection: {
     type: '一覧にする型（英字の名前）', group: '分ける項目（英字の名前。空なら分けない）', level: 'いちばん上の見出しの段階', view: '出し方', switch: '区分の出し方',
     titles: '区分の見出し', frame: 'ロゴの枠', caption: '表の題（表のときだけ）',
+    narrow: '狭い画面での表の形', head: '表の列の見出しの色', stripes: '表の縞',
   },
+  Table: { narrow: '狭い画面での形', head: '列の見出しの色', stripes: '1 行おきの縞' },
   Button: { width: 'ボタンの幅' },
 };
 const VALUES = {
@@ -59,7 +61,7 @@ const VALUES = {
   cards: 'カード', table: '表', logos: 'ロゴの格子', links: '区分の見出しへのリンク', filter: '絞り込みのボタン', tabs: 'タブ（区分を 1 つずつ）',
   // Looks for a site's own look (rendering.md §7.10, data.md §9.11).
   accent: '上に線のカード', xl: '特大（表示用）', muted: '控えめ', wider: 'もっと広い', outline: '線で囲んだ札',
-  'full-narrow': '狭い画面だけ全幅', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
+  'full-narrow': '狭い画面だけ全幅', stack: '項目名の下に内容を積む', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
 };
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
@@ -1427,7 +1429,7 @@ function renderProps() {
     panel.append(actions);
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'セルの文字は、プレビューのセルをクリックしてそのまま書けます。行やセルを 1 つ足すときは、選んだときに出る ＋ を使います。表の中には行だけ、行の中にはセルだけを置けます。';
+    note.textContent = 'セルの文字は、プレビューのセルをクリックしてそのまま書けます。行やセルを 1 つ足すときは、選んだときに出る ＋ を使います。表の中には行だけ、行の中にはセルだけを置けます。表を選んで「狭い画面での形」を「項目名の下に内容を積む」にすると、スマートフォンの幅では行ごとに見出しの下に内容を並べます（列の見出しの行がある表は、行ごとの枠にします）。';
     panel.append(note);
   }
   // What the site must have for each way a list is shown (data.md §9.2): said where it is chosen.

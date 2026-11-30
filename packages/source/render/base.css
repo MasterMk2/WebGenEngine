@@ -1,6 +1,7 @@
 /* Fixed rules. Token-dependent rules (:root, gap, padding, breakpoint) are generated from the theme.
    A token the theme may leave out (rendering.md §4.1) is used as var(--token, the default look), and
-   a look it chooses by name is a block between "@decor <name>=<value>" and "@end", kept only then. */
+   a look it chooses by name is a block between "@decor <name>=<value>" and "@end", kept only then.
+   The rules between "@narrow" and "@end" go into the @media of the theme's breakpoint. */
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; color: var(--wge-color-text); background: var(--wge-color-background); font-family: var(--wge-font-body); font-size: var(--wge-font-size-md); line-height: var(--wge-line-height, 1.7); overflow-wrap: anywhere; }
 a { color: var(--wge-color-primary); }
@@ -89,9 +90,12 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 .wge-button { display: inline-block; padding: var(--wge-space-sm) var(--wge-space-lg); border: 2px solid var(--wge-color-primary); border-radius: var(--wge-radius); font-weight: var(--wge-button-weight, inherit); text-decoration: none; text-align: center; }
-/* A button across its column (always, or below the theme's breakpoint, in the generated rules). */
+/* A button across its column, always or below the theme's breakpoint. */
 .wge-button-width-full { display: block; width: 100%; }
 .wge-page > .wge-button-width-full { width: auto; margin-inline: auto; }
+/* @narrow */
+.wge-button-width-full-narrow { display: block; width: 100%; }
+/* @end */
 .wge-variant-primary, .wge-button:not(.wge-variant-secondary) { background: var(--wge-color-primary); color: var(--wge-color-on-primary); }
 .wge-variant-secondary { background: transparent; color: var(--wge-color-primary); }
 /* On a primary background a primary button would vanish, so swap its colours. */
@@ -136,6 +140,31 @@ small { font-size: var(--wge-font-size-sm); }
 /* On a coloured section the header cells keep their tinted ground, so their text takes the body's
    colour, not the section's light one (white on the tint was 1.1:1). */
 :is(.wge-bg-primary, .wge-bg-inverse) .wge-table th { color: var(--wge-color-text); }
+/* A table's own looks (rendering.md §7.11): its column headings in the main colour, and every other
+   row tinted by its own text colour, so that the stripes read on a coloured section as well. */
+.wge-table-head-primary th[scope="col"] { background: var(--wge-color-primary); color: var(--wge-color-on-primary); }
+.wge-table-stripes-true tr:nth-child(even) > td { background: color-mix(in srgb, currentColor 6%, transparent); }
+/* @narrow */
+/* Below the theme's breakpoint a table marked so (narrow="stack") puts each row's cells one under
+   the other: a row's heading above its content, in a frame around the table. A table headed by its
+   columns makes each row a box of its own, its first cell (a time, a name) in the main colour, and
+   keeps the column headings for screen readers only. */
+.wge-table-narrow-stack, .wge-table-narrow-stack :is(thead, tbody, tr, th, td) { display: block; }
+.wge-table-narrow-stack { border: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-radius: var(--wge-radius); }
+.wge-table-narrow-stack tr { padding-block: var(--wge-space-sm); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); }
+.wge-table-narrow-stack tr:last-child { border-block-end: 0; }
+.wge-table-narrow-stack :is(th, td) { width: auto; min-width: 0; padding-block: 0; border: 0; background: none; }
+.wge-table-narrow-stack th[scope="row"] { color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); }
+.wge-table-narrow-stack td:first-child { color: var(--wge-color-primary); font-weight: 700; }
+.wge-table-narrow-stack:has(th[scope="col"]) { border: 0; }
+.wge-table-narrow-stack > caption { display: block; margin-block-end: var(--wge-space-sm); border-block-end: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-radius: var(--wge-radius); }
+.wge-table-narrow-stack tr:has(> th[scope="col"]) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wge-table-narrow-stack:has(th[scope="col"]) tr:has(> td) { margin-block-end: var(--wge-space-sm); border: 1px solid var(--wge-color-border, var(--wge-color-subtle)); border-inline-start: 4px solid var(--wge-color-primary); border-radius: var(--wge-radius); }
+.wge-table-narrow-stack.wge-table-stripes-true tr:nth-child(even) { background: color-mix(in srgb, currentColor 6%, transparent); }
+.wge-table-narrow-stack.wge-table-stripes-true tr:nth-child(even) > td { background: none; }
+:is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack :is(th[scope="row"], td:first-child) { color: inherit; }
+:is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack:has(th[scope="col"]) tr:has(> td) { border-inline-start-color: currentColor; }
+/* @end */
 
 /* A menu of links (rendering.md §7.6): in a row that wraps on a computer, and in one row that
    scrolls sideways on a phone, so the page itself is not pushed down. The page one is on is marked

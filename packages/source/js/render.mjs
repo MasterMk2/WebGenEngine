@@ -271,9 +271,15 @@ export function createRenderer(schema, theme, baseCss) {
     const tokenRules = [];
     for (const k of schema.tokens.space) tokenRules.push(`.wge-gap-${slug(k)} { gap: var(--wge-space-${k}); }`);
     for (const k of schema.tokens.space) tokenRules.push(`.wge-padding-${slug(k)} { padding-block: var(--wge-space-${k}); }`);
-    // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen.
+    // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen. The
+    // rules for narrow screens (@narrow) are moved into the breakpoint's @media.
+    const narrow = [];
     const base = baseCss.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')
-      .replace(/\/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, k, v, rules) => (theme.decor?.[k] === v ? rules : ''));
+      .replace(/\/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, k, v, rules) => (theme.decor?.[k] === v ? rules : ''))
+      .replace(/\/\* @narrow \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => {
+        narrow.push(...rules.replace(/\n$/, '').split('\n').map((line) => (line === '' ? '' : `  ${line}`)));
+        return '';
+      });
     return [
       '/* WebGenEngine stylesheet. Generated from the theme; edit the theme instead. */',
       ':root {',
@@ -284,7 +290,7 @@ export function createRenderer(schema, theme, baseCss) {
       '',
       `@media (max-width: ${theme.breakpoint}) {`,
       '  .wge-grid { grid-template-columns: minmax(0, 1fr); }',
-      '  .wge-button-width-full-narrow { display: block; width: 100%; }',
+      ...narrow,
       '}',
       '',
     ].join('\n');

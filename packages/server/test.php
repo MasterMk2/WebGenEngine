@@ -1984,6 +1984,37 @@ check(str_contains($css, "  --wge-color-border: #cfd4da;\n") && str_contains($cs
 $cssDefault = Renderer::fromFiles(__DIR__ . '/../source')->stylesheet();
 check(!str_contains($cssDefault, '--wge-color-border:') && !str_contains($cssDefault, 'box-shadow: none') && !str_contains($cssDefault, '/* @decor '), 'the default theme writes none of them');
 
+// ------------------------------------------------------- part 17: a table on a narrow screen (rendering.md §7.11, data.md §9.12)
+
+// The rules for narrow screens are in the breakpoint's @media, wherever the theme puts it.
+$narrowCss = Renderer::fromFiles(__DIR__ . '/../source', array_replace(json_decode((string) file_get_contents(__DIR__ . '/../source/theme.default.json'), true), ['breakpoint' => '56.25rem']))->stylesheet();
+$media = substr($narrowCss, (int) strpos($narrowCss, "@media (max-width: 56.25rem) {\n"));
+check(str_starts_with($media, "@media (max-width: 56.25rem) {\n  .wge-grid { grid-template-columns: minmax(0, 1fr); }\n  .wge-button-width-full-narrow { display: block; width: 100%; }\n") && str_contains($media, "\n  .wge-table-narrow-stack, .wge-table-narrow-stack :is(thead, tbody, tr, th, td) { display: block; }\n") && str_ends_with($media, "}\n") && substr_count($narrowCss, '.wge-table-narrow-stack, ') === 1 && !str_contains($narrowCss, '/* @narrow */'), 'the narrow rules are moved into the @media of the theme\'s breakpoint, indented, once, without their marks');
+
+// A list's table takes the Table part's looks; without them it is as before, to the byte.
+$tnDecl = ['version' => 1, 'types' => [['id' => 'slot', 'label' => '合成の枠', 'title' => 'name', 'fields' => [
+    ['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true],
+    ['name' => 'time', 'label' => '時間', 'type' => 'text'],
+], 'sort' => ['time'], 'table' => ['time', 'name']]]];
+$tnDir = sys_get_temp_dir() . '/wge-test-narrow-' . bin2hex(random_bytes(4));
+mkdir($tnDir);
+$tnClock = 6_000_000;
+$tn = new Api(PageStore::openDatabase('sqlite::memory:'), $tnDir, $format, $renderer, static function () use (&$tnClock): int {
+    return $tnClock += 1000;
+}, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($tnDecl));
+$tnp = static fn (string $path, array $body): array => $tn->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$tnp('/api/pages/data-slot-a/load', ['initialSource' => $entry(['name' => '合成の開会', 'time' => '09:00 〜 09:30']), 'create' => true]);
+$tnp('/api/pages/data-slot-a/publish', ['revision' => 0]);
+$tnp('/api/pages/tables/load', ['initialSource' => "<Section>\n  <Collection type=\"slot\" view=\"table\" narrow=\"stack\" head=\"primary\" stripes=\"true\" />\n  <Collection type=\"slot\" view=\"table\" head=\"primary\" />\n  <Collection type=\"slot\" view=\"table\" />\n  <Collection type=\"slot\" narrow=\"stack\" stripes=\"true\" />\n  <Collection type=\"slot\" />\n</Section>\n", 'meta' => ['title' => 'tables', 'path' => 'tables.html']]);
+$tnp('/api/pages/tables/publish', ['revision' => 0]);
+$tb = (string) @file_get_contents($tnDir . '/tables.html');
+check(str_contains($listIn($tb, 0), '<table class="wge-table wge-data-table wge-table-narrow-stack wge-table-head-primary wge-table-stripes-true">') && str_contains($listIn($tb, 1), '<table class="wge-table wge-data-table wge-table-head-primary">'), 'a list\'s table carries the looks it is given, in the Table part\'s order: ' . $listIn($tb, 0));
+check(str_replace(' wge-table-head-primary', '', $listIn($tb, 1)) === $listIn($tb, 2) && str_contains($listIn($tb, 2), '<table class="wge-table wge-data-table">'), 'and otherwise the same table, to the byte');
+check($listIn($tb, 3) !== '' && $listIn($tb, 3) === $listIn($tb, 4), 'the table looks do nothing for cards');
+check(!str_contains($tb, ' narrow="') && !str_contains($tb, ' head="') && !str_contains($tb, ' stripes="'), 'the attributes are not written to the page');
+$tn = null;
+removeTree($tnDir);
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }
