@@ -142,6 +142,15 @@ final class Standalone
          * @var list<string>
          */
         private readonly array $probes = [],
+        /** The site's .htaccess block: "auto" (only over no scripts), true (always), false (never). §8.2 */
+        private readonly bool|string $siteHtaccess = 'auto',
+        /**
+         * Folders not looked into for a site's own scripts: the editor's public folder and
+         * WebGenEngine's, which may be inside the site's
+         *
+         * @var list<string>
+         */
+        private readonly array $siteHtaccessSkip = [],
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -381,8 +390,12 @@ final class Standalone
         }
         if (str_starts_with($target, '/api/')) {
             [$status, $reply] = $this->api->handle($method, $target, $body, $headers);
-            if ($this->copySamples && $status === 200 && preg_match('#^/api/pages/[a-z0-9-]+/(publish|undo-publish)$#D', $target) === 1) {
-                $this->copySampleImages();
+            if ($status === 200 && preg_match('#^/api/pages/[a-z0-9-]+/(publish|undo-publish)$#D', $target) === 1) {
+                if ($this->copySamples) {
+                    $this->copySampleImages();
+                }
+                // However the admin was made, the site's folder has its block once something is published (§8.2).
+                Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip);
             }
             return self::json($status, $reply);
         }
@@ -469,13 +482,14 @@ final class Standalone
         // The passphrase is spent: no one is made here again whatever happens to the file (there is
         // someone now). The file goes too, and the operator is told when it could not.
         $removed = @unlink((string) $this->passphraseFile) || !is_file((string) $this->passphraseFile);
+        // The published site's folder: files only, no script runs; not over a site's own scripts (§8.2).
+        $site = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip);
         return self::json(200, [
             'ok' => true,
             'account' => $made['account'],
             'passphraseRemoved' => $removed,
-            // The published site's folder: files only, no script runs (§8.2).
-            'siteHtaccess' => Htaccess::write($this->siteDir, Htaccess::site()),
-        ], ['Set-Cookie' => $this->cookieFor($made['token'])]);
+            'siteHtaccess' => $site['state'],
+        ] + (isset($site['scripts']) ? ['siteScripts' => $site['scripts']] : []), ['Set-Cookie' => $this->cookieFor($made['token'])]);
     }
 
     // Why no first admin can be made from the screen now, or null when one can.

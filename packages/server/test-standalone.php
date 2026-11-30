@@ -573,6 +573,21 @@ mkdir($htDir);
 check(Htaccess::write($htDir, Htaccess::site()) === 'written' && Htaccess::write($htDir, Htaccess::site()) === 'kept' && file_get_contents($htDir . '/.htaccess') === Htaccess::site() && Htaccess::write($htDir . '/none', Htaccess::site()) === 'failed', 'written, kept when the same, failed where there is no folder');
 check(count(scandir($htDir)) === 3, 'nothing is left beside it');
 removeTree($htDir);
+// The site's block over a site's own scripts: "auto" does not stop them without a word.
+mkdir($htDir . '/form', 0775, true);
+mkdir($htDir . '/cms/wge-x', 0775, true);
+file_put_contents($htDir . '/cms/index.php', "<?php\n");
+file_put_contents($htDir . '/cms/wge-x/Api.php', "<?php\n");
+file_put_contents($htDir . '/index.html', "<p>\n");
+check(Htaccess::ensureSite($htDir, 'auto', [$htDir . '/cms']) === ['state' => 'written'], 'auto: no script outside the editor\'s folders, so the block is written');
+unlink($htDir . '/.htaccess');
+file_put_contents($htDir . '/form/send.PHP', "<?php\n");
+check(Htaccess::ensureSite($htDir, 'auto', [$htDir . '/cms']) === ['state' => 'skipped', 'scripts' => ['form/send.PHP']] && !is_file($htDir . '/.htaccess'), 'auto: a script of the site\'s own (any case) is not stopped; it is named instead');
+check(Htaccess::ensureSite($htDir, 'auto', [])['scripts'] === ['cms/index.php', 'cms/wge-x/Api.php', 'form/send.PHP'], 'the editor\'s folders are looked into unless they are said to be skipped');
+check(Htaccess::ensureSite($htDir, false, []) === ['state' => 'off'] && !is_file($htDir . '/.htaccess'), 'false: never written');
+check(Htaccess::ensureSite($htDir, true, []) === ['state' => 'written'] && file_get_contents($htDir . '/.htaccess') === Htaccess::site(), 'true: written over the site\'s scripts too');
+check(Htaccess::ensureSite($htDir, 'auto', []) === ['state' => 'kept'], 'a block there already is kept, scripts or not');
+removeTree($htDir);
 
 // In a folder, over https: the cookie keeps to the folder, and __Secure- (no __Host-, which needs the path "/").
 $fDb = PageStore::openDatabase('sqlite::memory:');
@@ -622,6 +637,11 @@ check($body['siteHtaccess'] === 'written' && file_get_contents($fSite . '/.htacc
 $chief = explode(';', substr($headers['Set-Cookie'], strlen('__Secure-wge-session=')))[0];
 [$status, , $body] = $fReq('GET', '/cms/api/ping', null, '__Secure-wge-session=' . $chief);
 check($status === 200 && $body['account']['name'] === 'chief', 'and the session works under the folder');
+// However the first admin came (--add-admin too), publishing puts the site's block back in place.
+unlink($fSite . '/.htaccess');
+$fReq('POST', '/cms/api/pages/top/load', ['initialSource' => $page], '__Secure-wge-session=' . $chief);
+[$status] = $fReq('POST', '/cms/api/pages/top/publish', ['revision' => 0], '__Secure-wge-session=' . $chief);
+check($status === 200 && is_file($fSite . '/index.html') && file_get_contents($fSite . '/.htaccess') === Htaccess::site(), 'publishing writes the site\'s block where it is missing');
 file_put_contents($fPass, $phrase);
 [, , $body] = $fReq('GET', '/cms/api/setup');
 [$status, , $again] = $fReq('POST', '/cms/api/setup', ['passphrase' => $phrase, 'name' => 'second', 'password' => 'second-password-1']);

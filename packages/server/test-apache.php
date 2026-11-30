@@ -80,10 +80,33 @@ function cookieFrom(array $headers): ?string
 
 $homeA = (string) getenv('WGE_HOME_A');
 $homeB = (string) getenv('WGE_HOME_B');
+$homeC = (string) getenv('WGE_HOME_C');
 $a = 'http://localhost:8081';
 $siteA = 'http://localhost:8082';
 $b = 'http://localhost:8083';
 $wgeB = "{$b}/cms/{$homeB}";
+$siteC = 'http://localhost:8084';
+$editorC = 'http://localhost:8085';
+
+/**
+ * Runs index.php from the command line as the web server's user, as an operator with SSH would
+ * (standalone.md §8.5): [exit code, output].
+ */
+function cli(array $args, string $stdin = ''): array
+{
+    $proc = proc_open(['runuser', '-u', 'www-data', '--', PHP_BINARY, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    fwrite($pipes[0], $stdin);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    return [proc_close($proc), $out];
+}
+
+// A setting of a layout's settings.php, changed as the operator would.
+function setSetting(string $file, string $from, string $to): void
+{
+    $text = (string) file_get_contents($file);
+    file_put_contents($file, str_replace($from, $to, $text));
+}
 $page = "<Section>\n  <Heading level=\"1\">合成の祭へようこそ</Heading>\n</Section>\n";
 
 if (in_array('--no-rewrite', $argv, true)) {
@@ -92,8 +115,12 @@ if (in_array('--no-rewrite', $argv, true)) {
         refused("{$wgeB}/{$path}", 'without rewrite, the WebGenEngine folder in the public one', 'WebGenEngine');
     }
     refused("{$wgeB}/data/wge.sqlite", 'the database', 'SQLite format');
-    foreach (["{$b}/evil.php", "{$b}/evil.phtml", "{$b}/cms/evil.php", "{$b}/cms/evil.PHP", "{$siteA}/evil.php", "{$wgeB}/index.php", "{$wgeB}/data/plugins/index.php"] as $url) {
+    foreach (["{$b}/evil.php", "{$b}/evil.phtml", "{$b}/cms/evil.php", "{$b}/cms/evil.PHP", "{$wgeB}/index.php", "{$wgeB}/data/plugins/index.php", "{$siteC}/{$homeC}/index.php"] as $url) {
         refused($url, 'without rewrite, a script left in a public folder');
+    }
+    refused("{$siteA}/contact.php", 'without rewrite, the site\'s own form once the operator chose the block', 'FORM-RAN');
+    foreach (['data/wge.sqlite', 'settings.php', 'packages/server/Accounts.php', ''] as $path) {
+        refused("{$siteC}/{$homeC}/{$path}", 'without rewrite, C\'s WebGenEngine folder from the site', 'WebGenEngine');
     }
     [$status] = http('GET', "{$b}/cms/editor/");
     check($status === 404, "without rewrite, the editor does not open ({$status})");
@@ -117,7 +144,10 @@ check($status === 200 && json_decode($body, true)['probes'] === [], 'A: the WebG
 [$status, $headers, $body] = http('POST', "{$a}/api/setup", ['passphrase' => (string) getenv('WGE_PASS_A'), 'name' => 'chief', 'password' => 'chief-password-1']);
 $cookieA = cookieFrom($headers);
 $made = json_decode($body, true);
-check($status === 200 && $cookieA !== null && ($made['passphraseRemoved'] ?? null) === true && ($made['siteHtaccess'] ?? null) === 'written', "A: the first admin is made, the passphrase spent, the site's .htaccess written: {$body}");
+check($status === 200 && $cookieA !== null && ($made['passphraseRemoved'] ?? null) === true, "A: the first admin is made, the passphrase spent: {$body}");
+check(($made['siteHtaccess'] ?? null) === 'skipped' && ($made['siteScripts'] ?? null) === ['contact.php'], 'A: the site has a form of its own, so its .htaccess block is not written, and the form is named');
+[$status, , $body] = http('GET', "{$siteA}/contact.php");
+check($status === 200 && str_contains($body, 'FORM-RAN'), "A: the site's own form keeps running ({$status})");
 check(str_contains(implode("\n", $headers['set-cookie']), 'Path=/; HttpOnly; SameSite=Strict'), 'A: the cookie is the root\'s');
 $as = ['Cookie' => (string) $cookieA, 'Origin' => $a];
 http('POST', "{$a}/api/pages/top/load", ['initialSource' => $page], $as);
@@ -125,7 +155,16 @@ http('POST', "{$a}/api/pages/top/load", ['initialSource' => $page], $as);
 check($status === 200, "A: the top page is published ({$status} {$body})");
 [$status, , $body] = http('GET', "{$siteA}/");
 check($status === 200 && str_contains($body, '合成の祭へようこそ'), "A: and served from the site's own origin ({$status})");
-refused("{$siteA}/evil.php", 'A: a script left in the site\'s folder');
+[$status, , $body] = http('GET', "{$siteA}/contact.php");
+check($status === 200 && str_contains($body, 'FORM-RAN'), "A: publishing does not stop it either ({$status})");
+// The operator decides to stop the site's scripts, and puts the block in place from the command line.
+setSetting("/var/www/a/{$homeA}/settings.php", "'sameOriginScripts' => false,", "'sameOriginScripts' => false,\n    'siteHtaccess' => true,");
+[$code, $out] = cli(['/var/www/a/cms/index.php', '--rebuild']);
+check($code === 0 && str_contains($out, 'published pages again') && str_contains($out, 'no script runs there'), "A: index.php --rebuild from the command line, with the block: {$out}");
+refused("{$siteA}/contact.php", 'A: with siteHtaccess true, the site\'s own form', 'FORM-RAN');
+[$code, $out] = cli(['/var/www/a/cms/index.php', '--add-admin', 'second'], "second-password-1\n");
+[$status] = http('POST', "{$a}/api/login", ['name' => 'second', 'password' => 'second-password-1'], ['Origin' => $a]);
+check($code === 0 && str_contains($out, 'second can sign in now') && $status === 200, "A: index.php --add-admin from the command line, and the admin signs in ({$code} {$status})");
 refused("{$siteA}/.htaccess", 'A: the site\'s .htaccess', 'WebGenEngine');
 [$status] = http('GET', "{$siteA}/_wge/");
 check($status === 403 || $status === 404, "A: no folder is listed ({$status})");
@@ -160,7 +199,11 @@ foreach ($probes as $probe) {
 [$status, $headers, $body] = http('POST', "{$b}/cms/api/setup", ['passphrase' => (string) getenv('WGE_PASS_B'), 'name' => 'chief', 'password' => 'chief-password-1']);
 $cookieB = cookieFrom($headers);
 check($status === 200 && $cookieB !== null && str_contains(implode("\n", $headers['set-cookie']), 'Path=/cms/;'), "B: the first admin, the cookie kept to /cms/ ({$status})");
-check(is_string(@file_get_contents('/var/www/b/.htaccess')) && str_contains((string) file_get_contents('/var/www/b/.htaccess'), '# BEGIN WebGenEngine'), "B: the site's .htaccess (the parent of the editor's folder) has the block");
+check((json_decode($body, true)['siteHtaccess'] ?? null) === 'written' && str_contains((string) @file_get_contents('/var/www/b/.htaccess'), '# BEGIN WebGenEngine'), "B: the site's .htaccess (the parent of the editor's folder) has the block; the editor's folders are not the site's scripts");
+// Scripts put in the site's folder afterwards (by mistake, or by someone who could write there).
+foreach (['evil.php', 'evil.phtml'] as $name) {
+    file_put_contents("/var/www/b/{$name}", '<?php echo "RAN-" . "SCRIPT";' . "\n");
+}
 $as = ['Cookie' => (string) $cookieB, 'Origin' => $b];
 [$status] = http('GET', "{$b}/cms/editor/");
 check($status === 200, "B: under the site's block that refuses scripts, the editor's index.php still runs ({$status})");
@@ -174,6 +217,11 @@ check($status === 200 && $siteStatus === 200 && str_contains($body, '合成の�
 // The same origin: a plugin whose scripts run in the visitors' browsers is refused (§8.3).
 [$status, , $body] = http('POST', "{$b}/cms/api/plugins/collection-filter/enable", ['permissions' => ['viewer-script']], $as);
 check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'same-origin', "B: on one origin, a plugin with viewer scripts is refused ({$status})");
+// Unless the operator says so in the settings (§8.3).
+setSetting("/var/www/b/cms/{$homeB}/settings.php", "'sameOriginScripts' => false", "'sameOriginScripts' => true");
+[$status, , $body] = http('POST', "{$b}/cms/api/plugins/collection-filter/enable", ['permissions' => ['viewer-script']], $as);
+[$scriptStatus, , $script] = http('GET', "{$b}/_wge/plugins/collection-filter/filter.js");
+check($status === 200 && $scriptStatus === 200 && str_contains($script, 'wge-collection'), "B: with sameOriginScripts true, it is turned on, and its script is served ({$status} {$scriptStatus})");
 // A page written where the editor is: it is written, but the editor's folder answers first.
 $cmsPage = "<Section>\n  <Heading level=\"1\">エディタの場所のページ</Heading>\n</Section>\n";
 http('POST', "{$b}/cms/api/pages/clash/load", ['initialSource' => $cmsPage, 'meta' => ['title' => 'ぶつかるページ', 'path' => 'cms/index.html']], $as);
@@ -183,6 +231,30 @@ http('POST', "{$b}/cms/api/pages/clash/load", ['initialSource' => $cmsPage, 'met
 check($editorStatus === 302 && ($headers['location'] ?? '') === '/cms/editor/' && !str_contains($pageBody, 'エディタの場所のページ'), "B: a page published at cms/index.html ({$status}) does not hide the editor; the page is not seen ({$pageStatus})");
 [$status] = http('GET', "{$b}/cms/editor/");
 check($status === 200, 'B: and the editor still opens');
+
+// ------------------------------------------------- C: the editor's public folder inside the site's, WebGenEngine beside it
+
+foreach (['data/wge.sqlite', 'data/first-admin.txt', 'settings.php', 'packages/server/Accounts.php', 'index.php', ''] as $path) {
+    refused("{$siteC}/{$homeC}/{$path}", 'C: the WebGenEngine folder, inside the site\'s public folder', 'WebGenEngine');
+}
+refused("{$siteC}/{$homeC}/index.php", 'C: a script in the WebGenEngine folder');
+foreach (['/cms/', '/cms/editor/', '/cms/api/ping'] as $path) {
+    [$status] = http('GET', $siteC . $path);
+    check($status === 403 || $status === 404, "C: the editor's files through the site's address are not the editor ({$path}: {$status})");
+}
+[$status, , $body] = http('POST', "{$editorC}/api/setup/check", ['passphrase' => (string) getenv('WGE_PASS_C')]);
+check($status === 200 && json_decode($body, true)['probes'] === [], 'C: outside the editor\'s public folder, so nothing is tried from the browser (the page says it may be inside another one)');
+[$status, $headers, $body] = http('POST', "{$editorC}/api/setup", ['passphrase' => (string) getenv('WGE_PASS_C'), 'name' => 'chief', 'password' => 'chief-password-1']);
+$made = json_decode($body, true);
+$as = ['Cookie' => (string) cookieFrom($headers), 'Origin' => $editorC];
+check($status === 200 && ($made['siteHtaccess'] ?? null) === 'written', "C: the site's block is written; the editor's folders in it are not taken for the site's scripts ({$body})");
+[$status] = http('GET', "{$editorC}/editor/");
+check($status === 200, "C: under the site's block, the editor still runs ({$status})");
+http('POST', "{$editorC}/api/pages/top/load", ['initialSource' => $page], $as);
+[$status] = http('POST', "{$editorC}/api/pages/top/publish", ['revision' => 0], $as);
+[$siteStatus, , $body] = http('GET', "{$siteC}/");
+check($status === 200 && $siteStatus === 200 && str_contains($body, '合成の祭へようこそ'), "C: published and served ({$status} {$siteStatus})");
+refused("{$siteC}/{$homeC}/data/wge.sqlite", 'C: the database, after publishing', 'SQLite format');
 
 report();
 

@@ -13,11 +13,12 @@ function status(text, kind = '') {
   $('setup-status').className = `posts-status ${kind}`;
 }
 
-// Whether a browser can read the address: refused (403, 404) or not answered is fine.
+// Whether a browser can read the address: only an answer with the file (2xx) is. Refusals, and
+// the other errors a server's WAF may send (406, 500), are not reading it.
 async function readable(path) {
   try {
     const res = await fetch(`${path}?wge-probe=${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`, { cache: 'no-store', redirect: 'manual', credentials: 'omit' });
-    return !(res.status === 403 || res.status === 404 || res.type === 'opaqueredirect');
+    return res.ok;
   } catch {
     return false;
   }
@@ -59,7 +60,7 @@ $('check-form').addEventListener('submit', async (e) => {
   $('admin-form').hidden = false;
   $('probe-note').textContent = (res.probes ?? []).length > 0
     ? `公開フォルダの中に置いた WebGenEngine のファイル（${res.probes.length} つ）が、ブラウザから読めないことを確かめました。`
-    : 'WebGenEngine のフォルダは公開フォルダの外にあります。';
+    : 'WebGenEngine のフォルダは、この編集画面の公開フォルダの外にあります（ほかのサイトの公開フォルダの中に置いたときは、そちらでも .htaccess が読ませないことを運営者が確かめてください）。';
   status('');
   $('setup-name').focus();
 });
@@ -82,6 +83,8 @@ $('admin-form').addEventListener('submit', async (e) => {
   notes.push({
     written: '公開サイトのフォルダに .htaccess の区画（スクリプトを動かさない設定）を書きました。',
     kept: '公開サイトのフォルダの .htaccess は、すでに WebGenEngine の区画を持っていました。',
+    skipped: `公開サイトのフォルダにスクリプトがある${(res.siteScripts ?? []).length > 0 ? `（${res.siteScripts.join('、')}）` : ''}ため、止めないよう .htaccess の区画を書きませんでした。そのフォルダでは今までどおりスクリプトが動きます。区画を書くかどうかは、サイトの運営者が settings.php の siteHtaccess で決めます。`,
+    off: '公開サイトのフォルダの .htaccess は、設定（siteHtaccess）のとおり書きませんでした。',
   }[res.siteHtaccess] ?? '公開サイトのフォルダに .htaccess を書けませんでした。サイトの運営者が、区画（docs/design/standalone.md §8.2）を置いてください。');
   $('done-notes').replaceChildren(...notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
   $('done').hidden = false;

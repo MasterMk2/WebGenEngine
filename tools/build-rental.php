@@ -85,6 +85,10 @@ return [
     // Plugins' scripts on the published pages when the editor and the site share one origin.
     // They then run with the editor's rights; leave it false unless you have read §8.3.
     'sameOriginScripts' => false,
+    // The .htaccess block that runs no script in the site's folder (§8.2): 'auto' writes it only
+    // while that folder has no scripts of its own (a contact form's PHP keeps running, and the
+    // setup page says so); true always writes it (such scripts stop); false never does.
+    'siteHtaccess' => 'auto',
 ];
 
 PHP);
@@ -110,20 +114,27 @@ PHP);
 
 $where = $inside
     ? "public の中にある {$name} は、public と一緒にそのまま置きます（このフォルダは .htaccess でブラウザからの取得をすべて断ります）。"
-    : "{$name} は、public の中身を置くフォルダの 1 つ上（例：public_html と同じ階層）に置きます。ほかの場所に置くときは、index.php の \$home を書き換えます。";
+    : "{$name} は、public の中身を置くフォルダの 1 つ上（例：public_html と同じ階層）に置きます。\n"
+        . "   サブドメインの公開フォルダが本体の公開フォルダ（public_html）の中にある契約では、1 つ上もまだ公開フォルダの中です。\n"
+        . "   そのままでも .htaccess で読めませんが、できれば public_html の外に置き、index.php の \$home をその場所に書き換えます\n"
+        . "   （例：__DIR__ . '/../../{$name}'）。";
 put($out . '/README.txt', <<<TXT
 WebGenEngine をレンタルサーバーに置く（docs/design/standalone.md §8）
 
 1. public の中身（index.php と .htaccess）を、編集画面を開くアドレスの公開フォルダに置きます。
    例：サブドメイン cms.example.com の公開フォルダ。公開サイトとは別のサブドメインを勧めます（§8.1）。
+   そのフォルダにすでに .htaccess があるときは、置き換えずに、# BEGIN WebGenEngine から
+   # END WebGenEngine までの区画をその末尾に足します（サーバーが自動で入れた行を消さないため）。
 2. {$where}
    {$name} の名前は推測されにくいように乱数にしてあります。変えずに使ってください。
 3. {$name}/settings.php に、編集画面のアドレス・公開サイトのアドレス・公開サイトのフォルダを書きます。
 4. {$name}/data/first-admin.txt を作り、20 文字以上の合言葉を 1 行で書きます。
    合言葉はほかで使っていないものにし、人に教えません。最初の管理者を作ると、このファイルは消えます。
 5. ブラウザで編集画面のアドレスを開き、「最初の管理者を作る」から合言葉・名前・パスワードを入れます。
-   画面が、WebGenEngine のフォルダがブラウザから読めないことを確かめます。
-6. 公開サイトのフォルダには、WebGenEngine が .htaccess の区画（スクリプトを動かさない設定）を書きます。
+   画面が、公開フォルダの中に置いた WebGenEngine のファイルがブラウザから読めないことを確かめます。
+6. 公開サイトのフォルダの .htaccess に、WebGenEngine が区画（そのフォルダでスクリプトを動かさない設定）を足します。
+   そのフォルダにすでに PHP などのスクリプト（問い合わせフォームなど）があるときは、止めないよう区画を足さず、
+   画面でそのことを知らせます。足すかどうかは settings.php の siteHtaccess で決められます。
 
 HTTPS を有効にしてから開いてください（http:// の編集画面は動きません）。
 mod_rewrite が使えないサーバーでは、編集画面が開きません。

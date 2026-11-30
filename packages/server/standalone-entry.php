@@ -10,6 +10,8 @@
 //   siteUrl            where the published site is seen
 //   siteName, blogTitle  as WGE_SITE_NAME and WGE_BLOG_TITLE below
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3)
+//   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
+//                      own), true (always) or false (never) (§8.2)
 //   data               folder of the data (default: WGE_HOME/data)
 //
 // With PHP's built-in server: php -S 127.0.0.1:8080 packages/server/standalone-entry.php
@@ -26,6 +28,7 @@
 //   WGE_BLOG_TITLE  when set, the site is a blog with this name (docs/design/blog.md)
 //   WGE_SITE_NAME   when set, the site is pages written where their paths say (docs/design/site.md)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
+//   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
 //
 // Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
 // as types.json, its plugins in plugins/<id>/, and the passphrase for making the first admin from
@@ -55,6 +58,7 @@ use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
+use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
@@ -103,6 +107,15 @@ $site = $setting('siteDir', 'WGE_SITE_DIR') ?: ($home !== null ? '' : $data . '/
 if ($site === '') {
     return $refuse('settings.php: siteDir, the folder the published pages are written to, is needed');
 }
+// The site's .htaccess block (§8.2): "auto" writes it only while the site's folder runs no script
+// of its own. Not looked into: WebGenEngine's folders and the editor's public one, which may be inside.
+$siteHtaccess = $home !== null
+    ? ($file['siteHtaccess'] ?? 'auto')
+    : match ((string) getenv('WGE_SITE_HTACCESS')) { '', 'auto' => 'auto', 'always' => true, 'never' => false, default => null };
+if (!in_array($siteHtaccess, ['auto', true, false], true)) {
+    return $refuse('siteHtaccess must be "auto", true or false (WGE_SITE_HTACCESS: auto, always or never)');
+}
+$skip = array_values(array_filter([$home, $data, $home !== null && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null]));
 if (!is_dir($data)) {
     mkdir($data, 0775, true);
 }
@@ -130,7 +143,7 @@ if ($cli && ($args[0] ?? '') === '--add-admin') {
             default => 'the password has characters that cannot be used (such as control characters)',
         });
     }
-    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n");
+    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . siteHtaccessNote($site, $siteHtaccess, $skip));
     exit(0);
 }
 
@@ -198,7 +211,7 @@ $hosts = $origins === null ? [] : array_map(Standalone::hostOf(...), $origins);
 $api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins);
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
-    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n");
+    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip));
     exit(0);
 }
 if ($cli) {
@@ -219,6 +232,8 @@ $standalone = new Standalone(
     viewerScripts: Standalone::siteApart($siteUrl, $origins) || $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1',
     passphraseFile: $data . '/' . Standalone::PASSPHRASE_FILE,
     probes: $accounts->hasUsers() ? [] : probes($data, $home ?? $packages),
+    siteHtaccess: $siteHtaccess,
+    siteHtaccessSkip: $skip,
 );
 [$status, $replyHeaders, $out] = $standalone->handle(
     $_SERVER['REQUEST_METHOD'] ?? 'GET',
@@ -258,6 +273,22 @@ function probes(string $data, string $home): array
         }
     }
     return $out;
+}
+
+// The site's .htaccess block, put in place from the command line too (the first admin may come from
+// --add-admin, §8.2), and what became of it; nothing while the site's folder is not there yet.
+function siteHtaccessNote(string $site, bool|string $mode, array $skip): string
+{
+    if (!is_dir($site)) {
+        return '';
+    }
+    $r = Htaccess::ensureSite($site, $mode, $skip);
+    return match ($r['state']) {
+        'written', 'kept' => "wge: the site's folder has the .htaccess block: no script runs there\n",
+        'skipped' => "wge: the site's folder has scripts of its own (" . implode(', ', $r['scripts'] ?? []) . "); the .htaccess block was not written, so they keep running. siteHtaccess: true writes it anyway\n",
+        'failed' => "wge: the .htaccess block could not be written in the site's folder\n",
+        default => '',
+    };
 }
 
 // One line of standard input, without its line end; typed without being shown when it is a terminal.

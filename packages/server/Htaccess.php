@@ -15,6 +15,9 @@ final class Htaccess
 
     /** Files a web server may run, whatever their case; none runs where these blocks are. */
     private const SCRIPTS = '"(?i)\.(php[0-9]*|phtml|pht|phps|phar|cgi|pl|py|sh)$"';
+    private const SCRIPT_NAME = '/\.(php[0-9]*|phtml|pht|phps|phar|cgi|pl|py|sh)$/i';
+    /** Entries looked at, at most, for scripts in a site's folder; more is "do not know". */
+    private const LOOK_AT = 5000;
 
     /**
      * WebGenEngine's own folder and its data: nothing is given out, wherever the folder is put.
@@ -110,6 +113,77 @@ final class Htaccess
             return 'failed';
         }
         return 'written';
+    }
+
+    /**
+     * Puts the site's block in $dir/.htaccess (standalone.md §8.2) as the setting says: true always,
+     * false never ("off"), "auto" only while no script is in the folder outside $skip (the editor's
+     * public folder, WebGenEngine's own), so a site's own PHP (a contact form, another program) is
+     * never stopped without a word: then "skipped", with the scripts found (some of them). A block
+     * that is there already is written again as it should be, whatever is in the folder.
+     *
+     * @param list<string> $skip
+     * @return array{state: string, scripts?: list<string>}
+     */
+    public static function ensureSite(string $dir, bool|string $mode, array $skip = []): array
+    {
+        if ($mode === false) {
+            return ['state' => 'off'];
+        }
+        $current = is_file($dir . '/.htaccess') ? (string) @file_get_contents($dir . '/.htaccess') : '';
+        if ($mode !== true && !str_contains($current, self::BEGIN)) {
+            $scripts = self::scriptsIn($dir, $skip);
+            if ($scripts !== []) {
+                return ['state' => 'skipped', 'scripts' => $scripts ?? []];
+            }
+        }
+        return ['state' => self::write($dir, self::site())];
+    }
+
+    /**
+     * Up to five scripts in $dir and the folders below it (not $skip, nor links), by their paths
+     * from $dir; null when there are too many entries to look through.
+     *
+     * @param list<string> $skip
+     * @return list<string>|null
+     */
+    private static function scriptsIn(string $dir, array $skip): ?array
+    {
+        $root = realpath($dir);
+        if ($root === false) {
+            return [];
+        }
+        $skip = array_values(array_filter(array_map(static fn (string $s): string|false => realpath($s), $skip)));
+        $found = [];
+        $seen = 0;
+        $stack = [$root];
+        while ($stack !== []) {
+            $folder = array_pop($stack);
+            foreach (scandir($folder) ?: [] as $name) {
+                if ($name === '.' || $name === '..') {
+                    continue;
+                }
+                if (++$seen > self::LOOK_AT) {
+                    return null;
+                }
+                $path = $folder . '/' . $name;
+                if (is_link($path)) {
+                    continue;
+                }
+                if (is_dir($path)) {
+                    if (!in_array(realpath($path), $skip, true)) {
+                        $stack[] = $path;
+                    }
+                } elseif (preg_match(self::SCRIPT_NAME, $name) === 1) {
+                    $found[] = substr($path, strlen($root) + 1);
+                    if (count($found) >= 5) {
+                        return $found;
+                    }
+                }
+            }
+        }
+        sort($found);
+        return $found;
     }
 
     /** @param list<string> $lines */
