@@ -51,6 +51,13 @@ final class Data
     /** The kinds of field that may be shown as a link to the thing a ref points to (data.md §9.1). */
     private const LINKED = ['text', 'choice'];
     public const EMPTY_GROUP = '未分類';
+    /** The kinds of field whose values may be translated, a thing's "tr" (i18n.md §6). */
+    private const TRANSLATED = ['text', 'longtext'];
+    /** The words the server writes in a list, by the page's language (i18n.md §7). */
+    private const WORDS = [
+        'ja' => ['empty' => '準備中です。', 'none' => self::EMPTY_GROUP, 'groups' => '%sの%s', 'count' => '%s（%d）'],
+        'en' => ['empty' => 'Coming soon.', 'none' => 'Others', 'groups' => '%s: %s', 'count' => '%s (%d)'],
+    ];
 
     /** @param array<string, array<string, mixed>> $types by id, in the declared order */
     private function __construct(private readonly array $types)
@@ -82,7 +89,7 @@ final class Data
             if (!self::isMap($type)) {
                 throw new DataError($at, 'オブジェクトにしてください');
             }
-            self::onlyKeys($type, ['id', 'label', 'title', 'fields', 'sort', 'card', 'page', 'links', 'table', 'logo'], $at);
+            self::onlyKeys($type, ['id', 'label', 'title', 'fields', 'sort', 'card', 'page', 'links', 'table', 'logo', 'i18n'], $at);
             $id = $type['id'] ?? null;
             if (!is_string($id) || preg_match(self::TYPE_ID, $id) !== 1) {
                 throw new DataError("{$at}.id", '英小文字で始まる英小文字・数字 16 文字までにしてください');
@@ -170,7 +177,8 @@ final class Data
                     $refs[] = ["{$at}.fields[{$j}].to", $field['to'], $id];
                 }
             }
-            $types[$id] = ['id' => $id, 'label' => $type['label'], 'title' => $title, 'fields' => $fields, 'sort' => $sort, 'card' => $card, 'page' => $page, 'links' => $links, 'table' => $table, 'logo' => $logo];
+            $i18n = self::checkI18n($type, $fields, $at);
+            $types[$id] = ['id' => $id, 'label' => $type['label'], 'title' => $title, 'fields' => $fields, 'sort' => $sort, 'card' => $card, 'page' => $page, 'links' => $links, 'table' => $table, 'logo' => $logo, 'i18n' => $i18n];
         }
         // A ref points to another type of this same declaration only (types.json's to its own, a
         // plugin's to its own: each is read alone first), never to its own type (data.md §9.1).
@@ -194,7 +202,7 @@ final class Data
             if (!self::isMap($f)) {
                 throw new DataError($here, 'オブジェクトにしてください');
             }
-            self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'values', 'to', 'notes'], $here);
+            self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'values', 'to', 'notes', 'translate'], $here);
             $name = $f['name'] ?? null;
             if (!is_string($name) || preg_match(self::FIELD_NAME, $name) !== 1) {
                 throw new DataError("{$here}.name", '英小文字で始まる英小文字・数字・_ 32 文字までにしてください');
@@ -273,9 +281,107 @@ final class Data
             if (isset($f['hint'])) {
                 $field['hint'] = $f['hint'];
             }
+            // Its value may have a translation in a thing's "tr" (i18n.md §6); said only when it may.
+            if (array_key_exists('translate', $f) && (!is_bool($f['translate']) || !in_array($type, self::TRANSLATED, true))) {
+                throw new DataError("{$here}.translate", in_array($type, self::TRANSLATED, true) ? 'true か false にしてください' : 'text・longtext のときだけ書けます');
+            }
+            if (($f['translate'] ?? false) === true) {
+                $field['translate'] = true;
+            }
             $fields[$name] = $field;
         }
         return $fields;
+    }
+
+    /**
+     * A type's words in other languages (i18n.md §6): by language, its label, and for each field
+     * its label and, for a choice, its values and their notes (data.md §9.11). Each is optional;
+     * what is not said stays as declared.
+     *
+     * @param array<string, array<string, mixed>> $fields
+     * @return array<string, array{label?: string, fields: array<string, array{label?: string, values: array<string, string>, notes: array<string, string>}>}>
+     */
+    private static function checkI18n(array $type, array $fields, string $at): array
+    {
+        if (!array_key_exists('i18n', $type)) {
+            return [];
+        }
+        if (!self::isMap($type['i18n'])) {
+            throw new DataError("{$at}.i18n", '言語ごとのオブジェクトにしてください');
+        }
+        $i18n = [];
+        foreach ($type['i18n'] as $lang => $words) {
+            $lang = (string) $lang;
+            $here = "{$at}.i18n.{$lang}";
+            if (!array_key_exists($lang, Site::LANG_NAMES)) {
+                throw new DataError($here, implode('・', array_keys(Site::LANG_NAMES)) . ' のどれかにしてください');
+            }
+            if (!self::isMap($words)) {
+                throw new DataError($here, 'オブジェクトにしてください');
+            }
+            self::onlyKeys($words, ['label', 'fields'], $here);
+            $out = ['fields' => []];
+            if (array_key_exists('label', $words)) {
+                self::checkLabel($words['label'], "{$here}.label", self::MAX_LABEL);
+                $out['label'] = $words['label'];
+            }
+            $fieldWords = $words['fields'] ?? [];
+            if (!self::isMap($fieldWords)) {
+                throw new DataError("{$here}.fields", '項目の名前ごとのオブジェクトにしてください');
+            }
+            foreach ($fieldWords as $name => $w) {
+                $name = (string) $name;
+                $where = "{$here}.fields.{$name}";
+                if (!isset($fields[$name])) {
+                    throw new DataError($where, '型に無い項目です');
+                }
+                if (!self::isMap($w)) {
+                    throw new DataError($where, 'オブジェクトにしてください');
+                }
+                self::onlyKeys($w, ['label', 'values', 'notes'], $where);
+                $field = ['values' => [], 'notes' => []];
+                if (array_key_exists('label', $w)) {
+                    self::checkLabel($w['label'], "{$where}.label", self::MAX_LABEL);
+                    $field['label'] = $w['label'];
+                }
+                if (array_key_exists('values', $w)) {
+                    if ($fields[$name]['type'] !== 'choice') {
+                        throw new DataError("{$where}.values", 'choice のときだけ書けます');
+                    }
+                    if (!self::isMap($w['values'])) {
+                        throw new DataError("{$where}.values", '値から訳へのオブジェクトにしてください');
+                    }
+                    foreach ($w['values'] as $value => $word) {
+                        $value = (string) $value;
+                        if (!in_array($value, $fields[$name]['values'], true)) {
+                            throw new DataError("{$where}.values.{$value}", 'values にありません');
+                        }
+                        self::checkLabel($word, "{$where}.values.{$value}", self::MAX_LABEL);
+                        $field['values'][$value] = $word;
+                    }
+                }
+                // A value's note under its group's heading (data.md §9.11), as the declared notes.
+                if (array_key_exists('notes', $w)) {
+                    if ($fields[$name]['type'] !== 'choice') {
+                        throw new DataError("{$where}.notes", 'choice のときだけ書けます');
+                    }
+                    if (!self::isMap($w['notes'])) {
+                        throw new DataError("{$where}.notes", '値から補足へのオブジェクトにしてください');
+                    }
+                    foreach ($w['notes'] as $value => $note) {
+                        $value = (string) $value;
+                        if (!in_array($value, $fields[$name]['values'], true)) {
+                            throw new DataError("{$where}.notes.{$value}", 'values にありません');
+                        }
+                        self::checkLabel($note, "{$where}.notes.{$value}", self::MAX_HINT);
+                        $field['notes'][$value] = $note;
+                    }
+                }
+                $out['fields'][$name] = $field;
+            }
+            $i18n[$lang] = $out;
+        }
+        return $i18n;
     }
 
     private static function checkLabel(mixed $label, string $at, int $max): void
@@ -359,14 +465,19 @@ final class Data
      * Checks a thing's content against its type: null when it may be saved, else the problem as
      * {code, field?}. The same rules as data-core.mjs's checkEntry (fixtures/data.json).
      *
+     * $langs are the languages a translation may be in (the site's but its main one, i18n.md §6).
+     * Without them a thing has no "tr", as before languages.
+     *
+     * @param list<string> $langs
      * @return array{code: string, field?: string}|null
      */
-    public static function checkEntry(array $type, mixed $source): ?array
+    public static function checkEntry(array $type, mixed $source, array $langs = []): ?array
     {
-        $values = self::decode($source);
-        if ($values === null) {
+        $doc = self::parse($source);
+        if ($doc === null || ($doc['tr'] !== null && $langs === [])) {
             return ['code' => 'E_DATA_JSON'];
         }
+        $values = $doc['fields'];
         // Names it should not have first, the first by code point (as data-core.mjs).
         $unknown = array_values(array_filter(array_map('strval', array_keys($values)), static fn (string $k): bool => !isset($type['fields'][$k])));
         if ($unknown !== []) {
@@ -378,17 +489,53 @@ final class Data
                 return ['code' => 'E_DATA_VALUE', 'field' => $name];
             }
         }
+        // The translations (i18n.md §6), named tr.<lang>.<field>: a language the site has but its
+        // main one, then fields that are translated, then their values; each in code point order.
+        $tr = $doc['tr'] ?? [];
+        $codes = self::sortedKeys($tr);
+        foreach ($codes as $lang) {
+            if (!in_array($lang, $langs, true)) {
+                return ['code' => 'E_DATA_VALUE', 'field' => "tr.{$lang}"];
+            }
+        }
+        foreach ($codes as $lang) {
+            foreach (self::sortedKeys($tr[$lang]) as $name) {
+                if (($type['fields'][$name]['translate'] ?? false) !== true) {
+                    return ['code' => 'E_DATA_VALUE', 'field' => "tr.{$lang}.{$name}"];
+                }
+            }
+            foreach ($type['fields'] as $name => $field) {
+                if (array_key_exists($name, $tr[$lang]) && !self::validValue($field, $tr[$lang][$name])) {
+                    return ['code' => 'E_DATA_VALUE', 'field' => "tr.{$lang}.{$name}"];
+                }
+            }
+        }
         return null;
     }
 
+    /** @return list<string> an object's names, in code point order (PHP's byte order of UTF-8) */
+    private static function sortedKeys(array $map): array
+    {
+        $keys = array_map('strval', array_keys($map));
+        sort($keys, SORT_STRING);
+        return $keys;
+    }
+
+    /** The fields of a thing's content, or null when it is not {"v": 1, "fields": {…}[, "tr": {…}]}. */
+    private static function decode(mixed $source): ?array
+    {
+        return self::parse($source)['fields'] ?? null;
+    }
+
     /**
-     * The fields of a thing's content, or null when it is not {"v": 1, "fields": {…}}. Decoded as
+     * A thing's content read: its fields, and its translations ("tr", i18n.md §6: by language, an
+     * object of fields) or null when it has none; null for content not of that shape. Decoded as
      * objects so that [] (a list) is told from {} (an object); numbers that are whole (1, 1.0) are
      * ints, as JSON.parse reads them in data-core.mjs.
      *
-     * @return array<string, mixed>|null
+     * @return array{fields: array<string, mixed>, tr: array<string, array<string, mixed>>|null}|null
      */
-    private static function decode(mixed $source): ?array
+    private static function parse(mixed $source): ?array
     {
         if (!is_string($source)) {
             return null;
@@ -403,15 +550,34 @@ final class Data
         }
         $top = get_object_vars($doc);
         foreach (array_keys($top) as $k) {
-            if ((string) $k !== 'v' && (string) $k !== 'fields') {
+            if (!in_array((string) $k, ['v', 'fields', 'tr'], true)) {
                 return null;
             }
         }
         if (!array_key_exists('v', $top) || self::wholeNumber($top['v']) !== 1 || !($top['fields'] ?? null) instanceof \stdClass) {
             return null;
         }
+        $tr = null;
+        if (array_key_exists('tr', $top)) {
+            if (!$top['tr'] instanceof \stdClass) {
+                return null;
+            }
+            $tr = [];
+            foreach (get_object_vars($top['tr']) as $lang => $fields) {
+                if (!$fields instanceof \stdClass) {
+                    return null;
+                }
+                $tr[(string) $lang] = self::objectVars($fields);
+            }
+        }
+        return ['fields' => self::objectVars($top['fields']), 'tr' => $tr];
+    }
+
+    /** @return array<string, mixed> an object's names and values, the names as strings */
+    private static function objectVars(\stdClass $o): array
+    {
         $values = [];
-        foreach (get_object_vars($top['fields']) as $k => $v) {
+        foreach (get_object_vars($o) as $k => $v) {
             $values[(string) $k] = $v;
         }
         return $values;
@@ -497,6 +663,36 @@ final class Data
         return self::decode($source) ?? [];
     }
 
+    /** @return array<string, array<string, mixed>> the translations of a saved content, by language (i18n.md §6) */
+    public static function translationsOf(string $source): array
+    {
+        return self::parse($source)['tr'] ?? [];
+    }
+
+    /**
+     * The languages of $langs a thing lacks a translation in (i18n.md §6, the list's 英訳なし): one
+     * of its translated fields has a value, and none in that language.
+     *
+     * @param list<string> $langs
+     * @return list<string>
+     */
+    public static function untranslated(array $type, string $source, array $langs): array
+    {
+        $doc = self::parse($source) ?? ['fields' => [], 'tr' => null];
+        $missing = [];
+        foreach ($langs as $lang) {
+            foreach ($type['fields'] as $name => $field) {
+                $mine = $doc['fields'][$name] ?? '';
+                $theirs = $doc['tr'][$lang][$name] ?? '';
+                if (($field['translate'] ?? false) === true && !self::isEmpty($mine) && self::isEmpty($theirs)) {
+                    $missing[] = $lang;
+                    break;
+                }
+            }
+        }
+        return $missing;
+    }
+
     /**
      * The things in the type's order (data.md §2): each sort field in turn (a choice by its
      * declared values, an int as a number, text by code point; empty ones after), then the title,
@@ -552,12 +748,19 @@ final class Data
      * and a link from the site's root (/…) relative to the page (Site::relative). $here is the
      * page's own path, so that a link to a thing listed on it is the thing's anchor alone.
      *
+     * In a site with languages (i18n.md §6, §7), $lang is the page's language, which the words the
+     * server writes are in; $translate is the language the values and the type's words are taken
+     * in where they have a translation (null on a page in the main language); $pageIn gives, for the
+     * path of the page a type is listed on, the path to link to from this page (its translation's).
+     *
      * @param array<string, string> $props the Collection's attributes
-     * @param \Closure(string): list<array{id: string, values: array<string, mixed>}> $published
+     * @param \Closure(string): list<array{id: string, values: array<string, mixed>, tr?: array<string, array<string, mixed>>}> $published
      * @param \Closure(string): string $relative
+     * @param (\Closure(string): string)|null $pageIn
      */
-    public function render(array $props, \Closure $published, string $indent, \Closure $relative, ?string $here = null): ?string
+    public function render(array $props, \Closure $published, string $indent, \Closure $relative, ?string $here = null, string $lang = 'ja', ?string $translate = null, ?\Closure $pageIn = null): ?string
     {
+        $words = self::WORDS[$lang] ?? self::WORDS['ja'];
         $type = $this->types[$props['type'] ?? ''] ?? null;
         if ($type === null) {
             return null;
@@ -575,15 +778,15 @@ final class Data
         $in = $indent . '  ';
         $things = $published($type['id']);
         if ($things === []) {
-            return $in . '<p class="wge-collection-empty">準備中です。</p>' . "\n";
+            return $in . '<p class="wge-collection-empty">' . self::h($words['empty']) . '</p>' . "\n";
         }
         // The things refs point to, by id, read once for each type they are of.
         $index = [];
         $find = static function (string $typeId, string $key) use ($published, &$index): ?array {
-            $index[$typeId] ??= array_column($published($typeId), 'values', 'id');
+            $index[$typeId] ??= array_column($published($typeId), null, 'id');
             return $index[$typeId][self::PREFIX . $typeId . '-' . $key] ?? null;
         };
-        $at = ['find' => $find, 'relative' => $relative, 'here' => $here];
+        $at = ['find' => $find, 'relative' => $relative, 'here' => $here, 'tr' => $translate, 'pageIn' => $pageIn];
         // A table's title, and logos in square frames of the theme's sizes (data.md §9.11).
         $caption = (string) ($props['caption'] ?? '');
         $square = ($props['frame'] ?? null) === 'square';
@@ -619,16 +822,17 @@ final class Data
         foreach (array_keys($groups) as $name) {
             $anchors[$name] = $type['id'] . '--' . ++$n;
         }
-        $label = static fn (string $name): string => str_ends_with($name, "\0") ? self::EMPTY_GROUP : $name;
+        // The groups are kept and ordered by the main language's values; shown in the page's.
+        $label = fn (string $name): string => str_ends_with($name, "\0") ? $words['none'] : $this->choiceWord($type, $group, $name, $translate);
         // How the groups are switched (data.md §9.2): a class a script looks for; none for links;
         // no links to the groups at all for none (data.md §9.11).
         $switch = $props['switch'] ?? 'links';
         $mark = ['filter' => ' wge-collection-filter', 'tabs' => ' wge-collection-tabs'][$switch] ?? '';
         $out = '';
         if ($switch !== 'none') {
-            $out .= $in . '<nav class="wge-collection-jump' . $mark . '" aria-label="' . self::h($type['label'] . 'の' . $type['fields'][$group]['label']) . '">' . "\n";
+            $out .= $in . '<nav class="wge-collection-jump' . $mark . '" aria-label="' . self::h(sprintf($words['groups'], $this->typeWord($type, $translate), $this->fieldWord($type, $group, $translate))) . '">' . "\n";
             foreach ($groups as $name => $things) {
-                $out .= $in . '  <a href="#' . $anchors[$name] . '">' . self::h($label((string) $name)) . '（' . count($things) . '）</a>' . "\n";
+                $out .= $in . '  <a href="#' . $anchors[$name] . '">' . self::h(sprintf($words['count'], $label((string) $name), count($things))) . '</a>' . "\n";
             }
             $out .= $in . "</nav>\n";
         }
@@ -639,7 +843,7 @@ final class Data
             $h = 'h' . $level;
             $out .= $in . '<section class="wge-collection-group">' . "\n";
             $out .= $in . '  <' . $h . ' class="' . $titleClass . '" id="' . $anchors[$name] . '">' . self::h($label((string) $name)) . '</' . $h . '>' . "\n";
-            $note = str_ends_with((string) $name, "\0") ? null : ($notes[$name] ?? null);
+            $note = str_ends_with((string) $name, "\0") ? null : ($this->noteWord($type, $group, (string) $name, $translate) ?? $notes[$name] ?? null);
             if ($note !== null) {
                 $out .= $in . '  <p class="wge-collection-note">' . self::h($note) . '</p>' . "\n";
             }
@@ -653,39 +857,39 @@ final class Data
     private function cards(array $type, array $things, string $in, int $level, ?string $group, array $at): string
     {
         $card = $type['card'];
-        $fields = $type['fields'];
         $out = $in . '<ul class="wge-cards">' . "\n";
         foreach ($things as $thing) {
-            $v = $thing['values'];
-            $has = static fn (?string $name): bool => $name !== null && !self::isEmpty($v[$name] ?? '');
+            // What is shown: a translation where there is one (i18n.md §6), else as written.
+            $v = fn (string $name): mixed => $this->shown($type, $name, $thing, $at['tr']);
+            $has = static fn (?string $name): bool => $name !== null && !self::isEmpty($v($name));
             $out .= $in . '  <li class="wge-card" id="' . self::h(self::keyOf($thing['id'])) . '">' . "\n";
             if ($has($card['image'] ?? null)) {
                 // Right above its title, which says the same: screen readers skip it.
-                $out .= $in . '    <img class="wge-card-image" src="' . self::h(($at['relative'])((string) $v[$card['image']])) . '" alt="" loading="lazy" decoding="async">' . "\n";
+                $out .= $in . '    <img class="wge-card-image" src="' . self::h(($at['relative'])((string) $v($card['image']))) . '" alt="" loading="lazy" decoding="async">' . "\n";
             }
             $out .= $in . '    <div class="wge-card-body">' . "\n";
             $badge = $card['badge'] ?? null;
             if ($badge !== $group && $has($badge)) {
-                $out .= $in . '      <p class="wge-card-badge">' . self::h((string) $v[$badge]) . '</p>' . "\n";
+                $out .= $in . '      <p class="wge-card-badge">' . self::h((string) $v($badge)) . '</p>' . "\n";
             }
             $h = 'h' . $level;
-            $out .= $in . '      <' . $h . ' class="wge-card-title">' . $this->value($type, $type['title'], $v, $at, true) . '</' . $h . '>' . "\n";
+            $out .= $in . '      <' . $h . ' class="wge-card-title">' . $this->value($type, $type['title'], $thing, $at, true) . '</' . $h . '>' . "\n";
             if ($has($card['sub'] ?? null)) {
-                $out .= $in . '      <p class="wge-card-sub">' . self::h((string) $v[$card['sub']]) . '</p>' . "\n";
+                $out .= $in . '      <p class="wge-card-sub">' . self::h((string) $v($card['sub'])) . '</p>' . "\n";
             }
             // A ref to a thing not published is as empty: no heading without its value (§4.1).
             $meta = [];
             foreach ($card['meta'] ?? [] as $name) {
-                $value = $this->value($type, $name, $v, $at, false);
+                $value = $this->value($type, $name, $thing, $at, false);
                 if ($value !== '') {
-                    $meta[] = $in . '        <div><dt>' . self::h($fields[$name]['label']) . '</dt><dd>' . $value . '</dd></div>' . "\n";
+                    $meta[] = $in . '        <div><dt>' . self::h($this->fieldWord($type, $name, $at['tr'])) . '</dt><dd>' . $value . '</dd></div>' . "\n";
                 }
             }
             if ($meta !== []) {
                 $out .= $in . '      <dl class="wge-card-meta">' . "\n" . implode('', $meta) . $in . "      </dl>\n";
             }
             if ($has($card['text'] ?? null)) {
-                foreach (preg_split('/\n[ \t]*\n+/', trim(self::text($v[$card['text']]))) ?: [] as $paragraph) {
+                foreach (preg_split('/\n[ \t]*\n+/', trim(self::text($v($card['text'])))) ?: [] as $paragraph) {
                     $out .= $in . '      <p class="wge-card-text">' . self::lines($paragraph) . '</p>' . "\n";
                 }
             }
@@ -705,7 +909,7 @@ final class Data
     {
         $head = '';
         foreach ($type['table'] as $name) {
-            $head .= '<th scope="col">' . self::h($type['fields'][$name]['label']) . '</th>';
+            $head .= '<th scope="col">' . self::h($this->fieldWord($type, $name, $at['tr'])) . '</th>';
         }
         $out = $in . '<div class="wge-table-scroll">' . "\n";
         $out .= $in . '  <table class="wge-table wge-data-table' . $looks . '">' . "\n";
@@ -717,7 +921,7 @@ final class Data
         foreach ($things as $thing) {
             $cells = '';
             foreach ($type['table'] as $name) {
-                $cells .= '<td>' . $this->value($type, $name, $thing['values'], $at, true) . '</td>';
+                $cells .= '<td>' . $this->value($type, $name, $thing, $at, true) . '</td>';
             }
             $out .= $in . '      <tr class="wge-data-row" id="' . self::h(self::keyOf($thing['id'])) . '">' . $cells . "</tr>\n";
         }
@@ -741,7 +945,7 @@ final class Data
         $out = $in . '<ul class="wge-logos wge-logos-' . $size . ($square ? ' wge-logos-square' : '') . '">' . "\n";
         foreach ($things as $thing) {
             $v = $thing['values'];
-            $name = self::h(self::text($v[$type['title']] ?? ''));
+            $name = self::h(self::text($this->shown($type, $type['title'], $thing, $at['tr'])));
             $url = isset($logo['url']) && !self::isEmpty($v[$logo['url']] ?? '') ? ($at['relative'])((string) $v[$logo['url']]) : null;
             $image = self::isEmpty($v[$logo['image']] ?? '') ? null : ($at['relative'])((string) $v[$logo['image']]);
             $inside = $image === null ? $name : '<img class="wge-logo-image" src="' . self::h($image) . '" alt="' . ($url === null ? '' : $name) . '" loading="lazy" decoding="async">';
@@ -772,12 +976,13 @@ final class Data
      * the thing it points to, or "" when that is not published. $linked (a card's title, a table's
      * cell) makes a field the type's "links" names a link to the thing its ref points to.
      *
-     * @param array{find: \Closure, relative: \Closure, here: ?string} $at
+     * @param array{id: string, values: array<string, mixed>, tr?: array<string, array<string, mixed>>} $thing
+     * @param array{find: \Closure, relative: \Closure, here: ?string, tr: ?string, pageIn: ?\Closure} $at
      */
-    private function value(array $type, string $name, array $values, array $at, bool $linked): string
+    private function value(array $type, string $name, array $thing, array $at, bool $linked): string
     {
         $field = $type['fields'][$name];
-        $v = $values[$name] ?? '';
+        $v = $this->shown($type, $name, $thing, $at['tr']);
         if (self::isEmpty($v)) {
             return '';
         }
@@ -793,14 +998,16 @@ final class Data
         if ($via === null) {
             return $html;
         }
-        return self::anchor($this->target($type['fields'][$via], $values[$via] ?? '', $at)['href'] ?? null, $html);
+        return self::anchor($this->target($type['fields'][$via], $thing['values'][$via] ?? '', $at)['href'] ?? null, $html);
     }
 
     /**
      * The thing a ref's value points to, when it is published (data.md §9.4): its title, and its
      * address when its type says on which page it is listed (its anchor alone on that page itself).
+     * On a page in another language, the title is the thing's translation when it has one, and the
+     * page is that page's translation when it is on the site (i18n.md §6).
      *
-     * @param array{find: \Closure, relative: \Closure, here: ?string} $at
+     * @param array{find: \Closure, relative: \Closure, here: ?string, tr: ?string, pageIn: ?\Closure} $at
      * @return array{title: string, href: ?string}|null
      */
     private function target(array $field, mixed $value, array $at): ?array
@@ -809,15 +1016,62 @@ final class Data
         if ($to === null || !is_string($value) || $value === '') {
             return null;
         }
-        $values = ($at['find'])($to['id'], $value);
-        if ($values === null) {
+        $thing = ($at['find'])($to['id'], $value);
+        if ($thing === null) {
             return null;
         }
         $href = null;
         if ($to['page'] !== null) {
-            $href = ($to['page'] === $at['here'] ? '' : ($at['relative'])('/' . $to['page'])) . '#' . $value;
+            $page = $at['pageIn'] !== null ? ($at['pageIn'])($to['page']) : $to['page'];
+            $href = ($page === $at['here'] ? '' : ($at['relative'])('/' . $page)) . '#' . $value;
         }
-        return ['title' => self::text($values[$to['title']] ?? ''), 'href' => $href];
+        return ['title' => self::text($this->shown($to, $to['title'], $thing, $at['tr'])), 'href' => $href];
+    }
+
+    /**
+     * A field's value as a page in $tr shows it (i18n.md §6): a translated field's translation in
+     * that language when it has one, a choice's value in its words; else the value as written.
+     * $tr null (a page in the main language) is the value as written.
+     */
+    private function shown(array $type, string $name, array $thing, ?string $tr): mixed
+    {
+        $v = $thing['values'][$name] ?? '';
+        if ($tr === null) {
+            return $v;
+        }
+        $field = $type['fields'][$name];
+        $translation = $thing['tr'][$tr][$name] ?? '';
+        if (($field['translate'] ?? false) === true && is_string($translation) && $translation !== '') {
+            return $translation;
+        }
+        if ($field['type'] === 'choice' && is_string($v) && $v !== '') {
+            return $this->choiceWord($type, $name, $v, $tr);
+        }
+        return $v;
+    }
+
+    /** A type's label in $tr, as its i18n says (i18n.md §6), else as declared. */
+    private function typeWord(array $type, ?string $tr): string
+    {
+        return $tr === null ? $type['label'] : ($type['i18n'][$tr]['label'] ?? $type['label']);
+    }
+
+    /** A field's label in $tr, as its type's i18n says, else as declared. */
+    private function fieldWord(array $type, string $name, ?string $tr): string
+    {
+        return $tr === null ? $type['fields'][$name]['label'] : ($type['i18n'][$tr]['fields'][$name]['label'] ?? $type['fields'][$name]['label']);
+    }
+
+    /** One of a choice's values in $tr, as its type's i18n says, else as declared. */
+    private function choiceWord(array $type, string $name, string $value, ?string $tr): string
+    {
+        return $tr === null ? $value : (string) ($type['i18n'][$tr]['fields'][$name]['values'][$value] ?? $value);
+    }
+
+    /** A choice value's note in $tr, as its i18n says (data.md §9.11), or null to keep the declared one. */
+    private function noteWord(array $type, string $name, string $value, ?string $tr): ?string
+    {
+        return $tr === null ? null : $type['i18n'][$tr]['fields'][$name]['notes'][$value] ?? null;
     }
 
     // $html as a link to $href, or as it is when there is no address to go to.

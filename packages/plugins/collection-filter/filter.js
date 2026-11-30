@@ -12,6 +12,12 @@
   // The things a group holds: cards, the rows of a table, logos.
   const ITEMS = 'li.wge-card, tr.wge-data-row, li.wge-logo';
 
+  // Its words in the page's language (i18n.md §7): English for a page in English, else Japanese
+  // (read as nav-menu reads it).
+  const english = /^en\b/i.test(document.documentElement.lang);
+  const allWords = (count) => (english ? `All (${count})` : `すべて（${count}）`);
+  const filterName = (name) => (english ? `${name} filter` : `${name}で絞り込む`);
+
   // The groups of a list and the links to them, when they are as WGE writes them.
   function partsOf(nav) {
     const groups = [...nav.parentElement.children].filter((el) => el.matches('section.wge-collection-group'));
@@ -33,12 +39,12 @@
   function filter(nav, { groups, links, heads }) {
     const count = groups.reduce((n, g) => n + g.querySelectorAll(ITEMS).length, 0);
     const all = links[0].cloneNode(false);
-    all.textContent = `すべて（${count}）`;
+    all.textContent = allWords(count);
     all.setAttribute('href', location.pathname + location.search);
     nav.prepend(all);
     const buttons = [all, ...links];
     for (const b of buttons) b.setAttribute('role', 'button');
-    nav.setAttribute('aria-label', `${nav.getAttribute('aria-label') ?? ''}で絞り込む`);
+    nav.setAttribute('aria-label', filterName(nav.getAttribute('aria-label') ?? ''));
 
     const choose = (index) => {
       show(groups, index);

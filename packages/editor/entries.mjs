@@ -4,8 +4,9 @@
 // rules the server checks it by (data-core.mjs). The front in front of the server passes only
 // index.html and posts.html, so the form is a view of posts.html.
 
-import { checkEntry, cleanKey, decode, encode, entryId, firstMissing, mergeFields, randomKey } from './data-core.mjs';
+import { checkEntry, cleanKey, decode, decodeTr, encode, entryId, firstMissing, mergeFields, randomKey } from './data-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
+import { LANG_NAMES, LANG_WORDS } from './posts-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 const SAVE_DELAY = 800;
@@ -21,9 +22,14 @@ const NO_TITLE = '（題名なし）';
  * @param {() => Promise<boolean>} deps.refresh reads the lists again
  * @param {(text: string, kind?: string, action?: object) => void} deps.status the line under the form
  * @param {() => Set<string>} deps.taken the ids in use
+ * @param {string[]} [deps.langs] the site's languages, the main one first (i18n.md §6); none for a
+ *   site in one language, whose things have no translations
  */
 export function createEntries(types, deps) {
   const byId = new Map(types.map((t) => [t.id, t]));
+  // The languages a thing's translated fields are written in besides the main one.
+  const others = (deps.langs ?? []).slice(1);
+  const translated = (type) => (others.length > 0 ? type.fields.filter((f) => f.translate === true) : []);
   const typeOf = (id) => {
     const m = /^data-([a-z][a-z0-9]{0,15})-(.+)$/.exec(id);
     const type = m ? byId.get(m[1]) : undefined;
@@ -90,6 +96,14 @@ export function createEntries(types, deps) {
     meta.className = 'post-meta';
     meta.textContent = e.published ? '公開中' : '下書き';
     side.append(key, meta);
+    // A translated field written in the main language and not in another (i18n.md §6), in words.
+    for (const lang of others) {
+      if (!Array.isArray(e.untranslated) || !e.untranslated.includes(lang)) continue;
+      const mark = document.createElement('span');
+      mark.className = 'post-stale';
+      mark.textContent = missingWords(lang);
+      side.append(mark);
+    }
     const name = e.title || NO_TITLE;
     if (!e.published) side.append(deps.rowButton('削除', `「${name}」を削除`, 'danger needs-publish', () => remove(type, e)));
     else side.append(deps.rowButton('非公開に戻す', `「${name}」を非公開に戻す`, 'needs-publish', () => unpublish(type, e)));
@@ -286,7 +300,7 @@ export function createEntries(types, deps) {
     form.savedSource = res.draft.source;
     form.live = res.published !== null;
     form.changed = res.unpublishedChanges;
-    fill(decode(res.draft.source) ?? {});
+    fill(decode(res.draft.source) ?? {}, decodeTr(res.draft.source));
     showState();
     document.title = `${of.type.label}：${titleNow()} – WebGenEngine`;
   }
@@ -296,18 +310,27 @@ export function createEntries(types, deps) {
     return typeof v === 'string' && v !== '' ? v : NO_TITLE;
   };
 
-  function fill(values) {
+  // `tr` is the thing's translations by language (i18n.md §6), each under its field.
+  function fill(values, tr = {}) {
     const box = $('entry-fields');
     box.replaceChildren();
     $('entry-title').textContent = `${form.type.label}：${values[form.type.title] || NO_TITLE}`;
     $('entry-key').textContent = `#${form.key}`;
-    for (const field of form.type.fields) box.append(fieldRow(field, values[field.name]));
+    if (translated(form.type).length > 0) {
+      const note = document.createElement('p');
+      note.className = 'posts-hint';
+      const main = LANG_WORDS[deps.langs[0]] ?? deps.langs[0];
+      note.textContent = others.map((l) => `「${LANG_NAMES[l] ?? l}」の欄は${LANG_WORDS[l] ?? l}のページに出ます。`).join('') + `空のときは${main}のまま出ます。`;
+      box.append(note);
+    }
+    for (const field of form.type.fields) box.append(fieldRow(field, values[field.name], tr));
     for (const field of form.type.fields) if (field.type === 'ref') showTarget(field);
   }
 
   const fieldId = (field) => `f-${field.name}`;
+  const trId = (field, lang) => `f-${field.name}-tr-${lang}`;
 
-  function fieldRow(field, value) {
+  function fieldRow(field, value, tr = {}) {
     const row = document.createElement('div');
     row.className = 'entry-field';
     const id = fieldId(field);
@@ -385,7 +408,37 @@ export function createEntries(types, deps) {
     const target = field.type === 'image' ? row.querySelector('button') : control;
     target?.setAttribute('aria-describedby', described.join(' '));
     showCount(field);
+    if (field.translate === true) for (const lang of others) row.append(trRow(field, lang, tr[lang]?.[field.name]));
     return row;
+  }
+
+  // A translated field's value in another language, under the field (i18n.md §6): written as the
+  // field is, with its own count and problem. Its name says the field's (the label shows only the
+  // language), so each is told from the others by a screen reader.
+  function trRow(field, lang, value) {
+    const box = document.createElement('div');
+    box.className = 'entry-tr';
+    const id = trId(field, lang);
+    const name = LANG_NAMES[lang] ?? lang;
+    const control = field.type === 'longtext' ? document.createElement('textarea') : input(id, 'text');
+    control.id = id;
+    control.lang = lang;
+    if (field.type === 'longtext') control.rows = 4;
+    control.value = typeof value === 'string' ? value : '';
+    control.setAttribute('aria-label', `${field.label}（${name}）`);
+    control.setAttribute('aria-describedby', `${id}-count ${id}-problem`);
+    control.addEventListener('input', changed);
+    const count = document.createElement('p');
+    count.className = 'entry-count';
+    count.id = `${id}-count`;
+    const problem = document.createElement('p');
+    problem.className = 'entry-problem';
+    problem.id = `${id}-problem`;
+    problem.hidden = true;
+    const l = label(id, name);
+    l.lang = lang;
+    box.append(l, control, count, problem);
+    return box;
   }
 
   const typeLabel = (id) => byId.get(id)?.label ?? id;
@@ -496,8 +549,9 @@ export function createEntries(types, deps) {
 
   // The value in a field's control: "" for empty, a number for an int written as one, else the
   // text as written (an int that is not one stays a string, which the check refuses).
-  function valueOf(field) {
-    const el = $(fieldId(field));
+  // With `lang`, the field's value in that language (a translated field's, i18n.md §6).
+  function valueOf(field, lang = null) {
+    const el = $(lang === null ? fieldId(field) : trId(field, lang));
     if (!el) return '';
     if (field.type === 'image') return el.closest('.entry-image').dataset.value ?? '';
     const v = el.value;
@@ -510,6 +564,12 @@ export function createEntries(types, deps) {
 
   function values() {
     return Object.fromEntries(form.type.fields.map((f) => [f.name, valueOf(f)]));
+  }
+
+  // The translations in the form, by language: { en: { name: "…" } }.
+  function trValues() {
+    const fields = translated(form.type);
+    return Object.fromEntries(others.map((lang) => [lang, Object.fromEntries(fields.map((f) => [f.name, valueOf(f, lang)]))]));
   }
 
   // Why a field's value is refused, in words for the person writing it.
@@ -525,26 +585,35 @@ export function createEntries(types, deps) {
     return '使えない文字が入っています。';
   }
 
-  function showCount(field) {
-    const el = $(`${fieldId(field)}-count`);
+  function showCount(field, lang = null) {
+    const el = $(`${lang === null ? fieldId(field) : trId(field, lang)}-count`);
     if (!el) return;
-    const v = valueOf(field);
+    const v = valueOf(field, lang);
     el.textContent = `${length(String(v))} / ${field.max} 文字`;
     el.classList.toggle('over', length(String(v)) > field.max);
+  }
+
+  // A field's problem under it (problem: as checkEntry gives it; the field's own name, or
+  // tr.<lang>.<name> for its value in another language).
+  function showProblem(field, lang, problem, value) {
+    const id = lang === null ? fieldId(field) : trId(field, lang);
+    const el = $(`${id}-problem`);
+    const words = problem?.field === (lang === null ? field.name : `tr.${lang}.${field.name}`) ? problemWith(field, value) || '使えない値です。' : '';
+    el.textContent = words;
+    el.hidden = words === '';
+    $(id)?.setAttribute('aria-invalid', words === '' ? 'false' : 'true');
+    showCount(field, lang);
   }
 
   // Shows each field's problem; true when the content may be saved.
   function check() {
     const v = values();
-    const source = encode(form.type, v);
-    const problem = checkEntry(form.type, source);
+    const t = trValues();
+    const source = encode(form.type, v, t);
+    const problem = checkEntry(form.type, source, others);
     for (const field of form.type.fields) {
-      const el = $(`${fieldId(field)}-problem`);
-      const words = problem?.field === field.name ? problemWith(field, v[field.name]) || '使えない値です。' : '';
-      el.textContent = words;
-      el.hidden = words === '';
-      $(fieldId(field))?.setAttribute('aria-invalid', words === '' ? 'false' : 'true');
-      showCount(field);
+      showProblem(field, null, problem, v[field.name]);
+      if (field.translate === true) for (const lang of others) showProblem(field, lang, problem, t[lang][field.name]);
     }
     return problem === null ? source : null;
   }
@@ -584,8 +653,16 @@ export function createEntries(types, deps) {
       // Another person saved first. Field by field: what only one of us changed is kept; where we
       // both changed a field differently, theirs is kept and named, so nothing of theirs is lost.
       const { merged, clashes } = mergeFields(form.type, decode(form.savedSource) ?? {}, decode(source) ?? {}, decode(res.draft.source) ?? {});
+      // The translations the same way, each language's fields named with the language.
+      const mergedTr = {};
+      for (const lang of others) {
+        const fields = translated(form.type).map((f) => ({ ...f, label: `${f.label}（${LANG_NAMES[lang] ?? lang}）` }));
+        const one = mergeFields({ fields }, decodeTr(form.savedSource)[lang] ?? {}, decodeTr(source)[lang] ?? {}, decodeTr(res.draft.source)[lang] ?? {});
+        mergedTr[lang] = one.merged;
+        clashes.push(...one.clashes);
+      }
       Object.assign(form, { revision: res.draft.revision, savedSource: res.draft.source });
-      fill(merged);
+      fill(merged, mergedTr);
       saveState('');
       entryStatus(clashes.length > 0
         ? `ほかの人が先に同じ欄（${clashes.join('、')}）を直していたため、その欄はその人の内容にしました。ほかの欄は、あなたが直した内容を残しています。`
@@ -674,6 +751,9 @@ export function createEntries(types, deps) {
     typeOf,
   };
 }
+
+// The list's mark for a thing not translated into a language: 英訳なし for English.
+const missingWords = (lang) => (lang === 'en' ? '英訳なし' : `${LANG_WORDS[lang] ?? lang}訳なし`);
 
 function label(forId, text) {
   const l = document.createElement('label');

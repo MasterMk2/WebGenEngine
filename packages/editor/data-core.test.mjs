@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkEntry, cleanKey, decode, encode, entryId, firstMissing, mergeFields, randomKey, titleOf } from './data-core.mjs';
+import { checkEntry, cleanKey, decode, decodeTr, encode, entryId, firstMissing, mergeFields, randomKey, titleOf } from './data-core.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/data.json', import.meta.url), 'utf8'));
 const type = fixture.editor;
@@ -29,6 +29,35 @@ for (const c of fixture.refs.cases) {
     }
   });
 }
+
+// A type with translated fields (i18n.md §6): the translations of its things, in the site's languages.
+const trType = fixture.translations.editor;
+for (const c of fixture.translations.cases) {
+  test(`data.json translations: ${c.name}`, () => {
+    assert.deepEqual(checkEntry(trType, c.source, c.langs), c.error);
+    if (c.error === null) {
+      assert.equal(firstMissing(trType, c.source), c.missing);
+      assert.equal(titleOf(trType, c.source), c.title);
+    }
+  });
+}
+
+test('encode adds the translations of translated fields only, and none when all are empty', () => {
+  const values = { name: '合成の出展', kind: 'ステージ' };
+  const none = encode(trType, values);
+  // As before languages, byte for byte: no "tr" without a translation.
+  assert.equal(encode(trType, values, { en: { name: '', about: '' } }), none);
+  assert.equal(encode(trType, values, {}), none);
+  assert.equal(none, '{\n  "v": 1,\n  "fields": {\n    "name": "合成の出展",\n    "kind": "ステージ"\n  }\n}\n');
+  // In the declared order; a field not translated (kind, note) is left out even if given.
+  const source = encode(trType, values, { en: { about: 'Line\nnext', name: 'Synthetic', kind: 'Stage', note: 'x' } });
+  assert.equal(source, '{\n  "v": 1,\n  "fields": {\n    "name": "合成の出展",\n    "kind": "ステージ"\n  },\n  "tr": {\n    "en": {\n      "name": "Synthetic",\n      "about": "Line\\nnext"\n    }\n  }\n}\n');
+  assert.equal(checkEntry(trType, source, ['en']), null);
+  assert.deepEqual(decode(source), values);
+  assert.deepEqual(decodeTr(source), { en: { name: 'Synthetic', about: 'Line\nnext' } });
+  assert.deepEqual(decodeTr(none), {});
+  assert.deepEqual(decodeTr('not json'), {});
+});
 
 test('a ref’s value is a name that the type it points to may have, as a thing’s id is made', () => {
   const to = refType.fields.find((f) => f.type === 'ref').to;

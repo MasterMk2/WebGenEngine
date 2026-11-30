@@ -279,6 +279,12 @@ final class Api
         if ($this->langs() === null || $this->isPart($pageId) || $this->isPost($pageId) || $this->isEntryId($pageId)) {
             return;
         }
+        // With data types, a page of a pair is also where the lists in the other languages link
+        // their things to (i18n.md §6): every page again, as after a thing is published.
+        if ($this->hasData() && count($this->pairOf($pageId)) > 1) {
+            $this->rewriteAll();
+            return;
+        }
         foreach ($this->pairOf($pageId) as $id) {
             if ($id === $pageId || $this->livePath($id) === null) {
                 continue;
@@ -508,7 +514,8 @@ final class Api
         if (!is_string($source) || strlen($source) > self::MAX_SOURCE || !mb_check_encoding($source, 'UTF-8')) {
             return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
         }
-        $problem = Data::checkEntry($this->data->type($type), $source);
+        // Translations in the site's other languages (i18n.md §6); none without languages.
+        $problem = Data::checkEntry($this->data->type($type), $source, array_slice($this->langs() ?? [], 1));
         return $problem === null ? null : self::reply(422, ['ok' => false, 'reason' => 'invalid'] + $problem);
     }
 
@@ -516,7 +523,7 @@ final class Api
      * The things (deleted ones left out), each with its draft's content: of one type, or all of
      * them, in the declared order of the types and each type's own order.
      *
-     * @return list<array{id: string, type: string, key: string, values: array<string, mixed>, title: string, published: int|null, savedAt: int|null}>
+     * @return list<array{id: string, type: string, key: string, values: array<string, mixed>, source: string, title: string, published: int|null, savedAt: int|null}>
      */
     private function entryRows(?string $only = null): array
     {
@@ -533,6 +540,7 @@ final class Api
                 'type' => $of[0],
                 'key' => $of[1],
                 'values' => Data::valuesOf((string) $r['draft_source']),
+                'source' => (string) $r['draft_source'],
                 'title' => Data::titleOf($type, (string) $r['draft_source']),
                 'published' => $r['published'] === null ? null : (int) $r['published'],
                 'savedAt' => $r['draft_saved_at'] === null ? null : (int) $r['draft_saved_at'],
@@ -545,10 +553,16 @@ final class Api
         return $all;
     }
 
-    /** @return list<array{id: string, type: string, key: string, title: string, published: bool, savedAt: int|null}> */
+    /**
+     * With languages, each says the languages its draft lacks a translation in (i18n.md §6).
+     *
+     * @return list<array{id: string, type: string, key: string, title: string, published: bool, savedAt: int|null, untranslated?: list<string>}>
+     */
     private function listEntries(): array
     {
-        return array_map(static fn (array $e): array => ['id' => $e['id'], 'type' => $e['type'], 'key' => $e['key'], 'title' => $e['title'], 'published' => $e['published'] !== null, 'savedAt' => $e['savedAt']], $this->entryRows());
+        $others = array_slice($this->langs() ?? [], 1);
+        return array_map(fn (array $e): array => ['id' => $e['id'], 'type' => $e['type'], 'key' => $e['key'], 'title' => $e['title'], 'published' => $e['published'] !== null, 'savedAt' => $e['savedAt']]
+            + ($this->langs() !== null ? ['untranslated' => Data::untranslated($this->data->type($e['type']), $e['source'], $others)] : []), $this->entryRows());
     }
 
     /** @return list<array{id: string, type: string, key: string, title: string, deletedAt: int}> */
@@ -583,7 +597,7 @@ final class Api
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $of = $this->data->entryOf((string) $r['id']);
             if ($of !== null && $of[0] === $type) {
-                $things[] = ['id' => (string) $r['id'], 'values' => Data::valuesOf((string) $r['source'])];
+                $things[] = ['id' => (string) $r['id'], 'values' => Data::valuesOf((string) $r['source']), 'tr' => Data::translationsOf((string) $r['source'])];
             }
         }
         return $this->data->sorted($type, $things);
@@ -592,8 +606,10 @@ final class Api
     // The renderer for a page $depth folders down, written at $path (null for a post): with types
     // declared, each Collection in it is filled with its published things, their pictures and links
     // made relative to the page, and a link to a thing listed on this page is its anchor alone
-    // (data.md §9.4). The published things of each type are read once for the page.
-    private function rendererAt(int $depth, ?string $path = null): Renderer
+    // (data.md §9.4). The published things of each type are read once for the page. A site's page in
+    // $lang (with languages, i18n.md §6, §7) has the list's words in its language, and a page in
+    // another language than the main one its values and links in that language where they are.
+    private function rendererAt(int $depth, ?string $path = null, ?string $lang = null): Renderer
     {
         if (!$this->hasData()) {
             return $this->renderer;
@@ -603,13 +619,45 @@ final class Api
         $published = function (string $type) use (&$read): array {
             return $read[$type] ??= $this->publishedEntries($type);
         };
+        $translate = $lang !== null && $lang !== $this->langs()[0] ? $lang : null;
         return $this->renderer->withCollection(fn (array $props, string $indent): ?string => $this->data->render(
             $props,
             $published,
             $indent,
             static fn (string $value): string => Site::relative($value, $up),
             $path,
+            lang: $lang ?? 'ja',
+            translate: $translate,
+            pageIn: $translate === null ? null : fn (string $page): string => $this->translatedPath($page, $translate),
         ));
+    }
+
+    /**
+     * Where a link to the page written at $path goes from a page in $lang (i18n.md §6): that page's
+     * translation in $lang when it is on the site, else $path. The page is the one on the site at
+     * $path, else one that goes there when published: one not deleted first, then a deleted one,
+     * whose translation may still be on the site (§2).
+     */
+    private function translatedPath(string $path, string $lang): string
+    {
+        $q = $this->db->prepare("SELECT page FROM site_files WHERE path = ? AND page != ''");
+        $q->execute([$path]);
+        $pages = $q->fetchAll(PDO::FETCH_COLUMN);
+        if ($pages === []) {
+            $q = $this->db->prepare('SELECT id FROM page_meta WHERE path = ? ORDER BY id IN (SELECT id FROM deleted_pages), id');
+            $q->execute([$path]);
+            $pages = $q->fetchAll(PDO::FETCH_COLUMN);
+        }
+        $q = $this->db->prepare('SELECT id FROM page_lang WHERE "of" = ? AND lang = ? AND id NOT IN (SELECT id FROM deleted_pages)');
+        foreach ($pages as $page) {
+            $q->execute([(string) $page, $lang]);
+            $translation = $q->fetchColumn();
+            $live = $translation === false ? null : $this->livePath((string) $translation);
+            if ($live !== null) {
+                return $live;
+            }
+        }
+        return $path;
     }
 
     // After a thing is published or taken back: every published page and post again, since any of
@@ -1527,7 +1575,7 @@ final class Api
         // With languages (i18n.md §3–§5): the page's own language, the links to its pair's other pages
         // on the site in the head and the language switch, and its language's header and footer.
         $lang = $this->langs() === null ? null : $this->langOf($pageId);
-        $renderer = $this->rendererAt($depth, $path);
+        $renderer = $this->rendererAt($depth, $path, $lang);
         try {
             $doc = $this->format->parse($source);
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).

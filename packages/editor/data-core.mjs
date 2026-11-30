@@ -50,8 +50,11 @@ function unreadableInPhp(v) {
   return Object.entries(v).some(([k, c]) => LONE_SURROGATE.test(k) || (!Array.isArray(v) && k.startsWith('\u0000')) || unreadableInPhp(c));
 }
 
-/** The fields of a thing's content, or null when it is not {"v": 1, "fields": {…}}. */
-export function decode(source) {
+/**
+ * A thing's content read: its fields, and its translations ("tr", i18n.md §6: by language, an
+ * object of fields) or null when it has none; null for content not of that shape.
+ */
+function parse(source) {
   if (typeof source !== 'string') return null;
   let doc;
   try {
@@ -60,9 +63,21 @@ export function decode(source) {
     return null;
   }
   if (!isObject(doc) || depth(doc) > MAX_DEPTH || unreadableInPhp(doc)) return null;
-  if (Object.keys(doc).some((k) => k !== 'v' && k !== 'fields')) return null;
+  if (Object.keys(doc).some((k) => k !== 'v' && k !== 'fields' && k !== 'tr')) return null;
   if (doc.v !== 1 || !isObject(doc.fields)) return null;
-  return doc.fields;
+  if (!Object.prototype.hasOwnProperty.call(doc, 'tr')) return { fields: doc.fields, tr: null };
+  if (!isObject(doc.tr) || Object.values(doc.tr).some((f) => !isObject(f))) return null;
+  return { fields: doc.fields, tr: doc.tr };
+}
+
+/** The fields of a thing's content, or null when it is not {"v": 1, "fields": {…}[, "tr": {…}]}. */
+export function decode(source) {
+  return parse(source)?.fields ?? null;
+}
+
+/** The translations of a thing's content by language (i18n.md §6); {} when it has none. */
+export function decodeTr(source) {
+  return parse(source)?.tr ?? {};
 }
 
 const wholeNumber = (v) => (typeof v === 'number' && Number.isInteger(v) ? v : null);
@@ -86,15 +101,35 @@ function validValue(field, value) {
   }
 }
 
-/** Null when the content may be saved, else the problem as { code, field? } (data.md §3). */
-export function checkEntry(type, source) {
-  const values = decode(source);
-  if (values === null) return { code: 'E_DATA_JSON' };
-  const known = new Set(type.fields.map((f) => f.name));
-  const unknown = Object.keys(values).filter((k) => !known.has(k)).sort(byCodePoint);
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+/**
+ * Null when the content may be saved, else the problem as { code, field? } (data.md §3). `langs`
+ * are the languages a translation may be in (the site's but its main one, i18n.md §6); without
+ * them a thing has no "tr", as before languages.
+ */
+export function checkEntry(type, source, langs = []) {
+  const doc = parse(source);
+  if (doc === null || (doc.tr !== null && langs.length === 0)) return { code: 'E_DATA_JSON' };
+  const values = doc.fields;
+  const byName = new Map(type.fields.map((f) => [f.name, f]));
+  const unknown = Object.keys(values).filter((k) => !byName.has(k)).sort(byCodePoint);
   if (unknown.length > 0) return { code: 'E_DATA_FIELD', field: unknown[0] };
   for (const field of type.fields) {
-    if (Object.prototype.hasOwnProperty.call(values, field.name) && !validValue(field, values[field.name])) return { code: 'E_DATA_VALUE', field: field.name };
+    if (has(values, field.name) && !validValue(field, values[field.name])) return { code: 'E_DATA_VALUE', field: field.name };
+  }
+  // The translations, named tr.<lang>.<field>: a language the site has but its main one, then
+  // fields that are translated, then their values; each in code point order (as Data.php).
+  const tr = doc.tr ?? {};
+  const codes = Object.keys(tr).sort(byCodePoint);
+  const bad = codes.find((lang) => !langs.includes(lang));
+  if (bad !== undefined) return { code: 'E_DATA_VALUE', field: `tr.${bad}` };
+  for (const lang of codes) {
+    const name = Object.keys(tr[lang]).sort(byCodePoint).find((n) => byName.get(n)?.translate !== true);
+    if (name !== undefined) return { code: 'E_DATA_VALUE', field: `tr.${lang}.${name}` };
+    for (const field of type.fields) {
+      if (has(tr[lang], field.name) && !validValue(field, tr[lang][field.name])) return { code: 'E_DATA_VALUE', field: `tr.${lang}.${field.name}` };
+    }
   }
   return null;
 }
@@ -113,14 +148,25 @@ export function titleOf(type, source) {
   return typeof title === 'string' ? title : '';
 }
 
-/** A thing's content for saving: only the fields that are not empty, in the declared order. */
-export function encode(type, values) {
+/**
+ * A thing's content for saving: only the fields that are not empty, in the declared order; and its
+ * translations (`tr`, by language, i18n.md §6), only those of translated fields that are not empty.
+ * Without any, "tr" is left out, so the content is as before languages.
+ */
+export function encode(type, values, tr = {}) {
   const fields = {};
   for (const f of type.fields) {
     const v = values[f.name];
     if (!isEmpty(v)) fields[f.name] = v;
   }
-  return `${JSON.stringify({ v: 1, fields }, null, 2)}\n`;
+  const translations = {};
+  for (const [lang, of] of Object.entries(tr)) {
+    const t = {};
+    for (const f of type.fields) if (f.translate === true && !isEmpty(of?.[f.name])) t[f.name] = of[f.name];
+    if (Object.keys(t).length > 0) translations[lang] = t;
+  }
+  const doc = Object.keys(translations).length > 0 ? { v: 1, fields, tr: translations } : { v: 1, fields };
+  return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
 // Whether key may name a thing of type: data-<type>-<key> in MAX_ID, the key in KEY's form. The
