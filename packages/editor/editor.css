@@ -8,6 +8,7 @@
   --accent-soft: rgba(11, 87, 208, 0.12);
   --danger: #b3261e;
   --ok: #1b7f3b;
+  --warn: #8a4b00;
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   color-scheme: light;
 }
@@ -279,6 +280,12 @@ body.posts-body { grid-template-rows: auto 1fr; }
 #page-path { width: 14em; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .page-path-note { color: var(--muted); font-size: 12px; }
 .page-path-note[hidden] { display: none; }
+/* A translation's original, and whether it is newer (i18n.md §8): a line under the toolbar. */
+.lang-bar { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--muted); font-size: 13px; }
+.lang-bar[hidden] { display: none; }
+.lang-bar a { color: var(--accent); font-weight: 600; }
+.lang-stale { color: var(--warn); font-weight: 600; }
+.lang-stale[hidden] { display: none; }
 .new-field { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .new-field[hidden] { display: none; }
 #new-path { width: 16em; max-width: 100%; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
@@ -298,6 +305,12 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .post-list button { min-height: 28px; }
 .post-title { font-weight: 600; overflow-wrap: anywhere; }
 .posts-hint { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+/* Pages in two languages (i18n.md §8): each translation in a small row under its original. */
+.post-langs { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 12px; border-left: 2px solid var(--line); display: grid; gap: 2px; }
+.post-list .post-langs li { padding: 4px 0 4px 8px; border-top: 0; align-items: center; }
+.post-list .post-langs a { font-weight: 600; min-height: 28px; display: inline-flex; align-items: center; }
+.post-list .post-langs li.post-lang-missing { justify-content: flex-start; }
+.post-stale { color: var(--warn); font-size: 13px; font-weight: 600; }
 .trash[hidden] { display: none; }
 .trash summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .trash .post-list { margin-top: 8px; }

@@ -115,3 +115,29 @@ test("the header's and footer's first sources read back as pages", () => {
   assert.ok(partTemplate(HEADER, 'x', 'https://fest.example/blog/').includes('<Link href="https://fest.example/blog/">x</Link>'));
   assert.ok(partTemplate(HEADER, 'x', null).includes('<Text size="lg">x</Text>'));
 });
+
+test('pages in two languages: parts, default paths and the list grouped by original (i18n.md §8)', async () => {
+  const { isPart, LANG_NAMES, LANG_WORDS, pairPages, partLang, translationPath } = await import('./posts-core.mjs');
+  // A language's own header and footer are parts only when the site has that language.
+  assert.ok(!isPart('part-header-en') && isPart('part-header-en', ['en']) && isPart('part-footer-en', ['en']) && !isPart('part-header-fr', ['en']) && isPart('part-header', ['en']));
+  assert.equal(partLang('part-header-en'), 'en');
+  assert.equal(partLang('part-footer-ja'), 'ja');
+  assert.equal(partLang('part-header'), null);
+  assert.equal(partLang('part-menu-en'), null);
+  assert.equal(translationPath('exhibitors.html', 'en'), 'en/exhibitors.html');
+  assert.equal(translationPath('index.html', 'en'), 'en/index.html');
+  assert.equal(translationPath('a/b/x.html', 'en'), 'en/a/b/x.html');
+  // Three folders down plus the language's folder is four: not a path the server takes.
+  assert.equal(translationPath('a/b/c/x.html', 'en'), null);
+  assert.deepEqual([LANG_NAMES.en, LANG_WORDS.en, LANG_NAMES.ja, LANG_WORDS.ja], ['English', '英語', '日本語', '日本語']);
+  const pages = [
+    { id: 'top', lang: 'ja' },
+    { id: 'en-exh', lang: 'en', of: 'exh' },
+    { id: 'en-gone', lang: 'en', of: 'gone' },
+    { id: 'exh', lang: 'ja' },
+  ];
+  const { rows, orphans } = pairPages(pages);
+  assert.deepEqual(rows.map((r) => [r.page.id, Object.keys(r.translations)]), [['top', []], ['exh', ['en']]]);
+  assert.equal(rows[1].translations.en.id, 'en-exh');
+  assert.deepEqual(orphans.map((p) => p.id), ['en-gone']);
+});

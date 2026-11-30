@@ -54,7 +54,40 @@ export const SITE_PATH = /^(?:[a-z0-9][a-z0-9-]{0,63}\/){0,3}[a-z0-9][a-z0-9-]{0
 const RESERVED_FOLDERS = ['media', 'blog'];
 export const HEADER = 'part-header';
 export const FOOTER = 'part-footer';
-export const isPart = (id) => id === HEADER || id === FOOTER;
+/** The header or footer; with `others` (the site's languages but the main one), each one's own too. */
+export const isPart = (id, others = []) => id === HEADER || id === FOOTER || others.some((lang) => id === `${HEADER}-${lang}` || id === `${FOOTER}-${lang}`);
+
+// ------------------------------------------------ pages in two languages (docs/design/i18n.md)
+
+/** The languages WGE has words for, by the names a language switch shows. */
+export const LANG_NAMES = { ja: '日本語', en: 'English' };
+/** The languages in the editor's own words (英語版を作る, ヘッダー（英語）). */
+export const LANG_WORDS = { ja: '日本語', en: '英語' };
+
+/** The language of a language's own header or footer (part-header-en → en), else null. */
+export function partLang(id) {
+  return /^part-(?:header|footer)-([a-z]{2})$/.exec(String(id))?.[1] ?? null;
+}
+
+/** Where a translation goes by default: the original's path under the language's folder, or null
+ *  when that is too deep (a page three folders down). */
+export function translationPath(path, lang) {
+  const at = `${lang}/${path}`;
+  return SITE_PATH.test(at) ? at : null;
+}
+
+/**
+ * A site's pages as the list shows them: each page in the main language with its translations by
+ * language, then the translations whose original is not listed (deleted), in the order given.
+ */
+export function pairPages(pages) {
+  const originals = pages.filter((p) => typeof p.of !== 'string');
+  const listed = new Set(originals.map((p) => p.id));
+  return {
+    rows: originals.map((page) => ({ page, translations: Object.fromEntries(pages.filter((t) => t.of === page.id).map((t) => [t.lang, t])) })),
+    orphans: pages.filter((t) => typeof t.of === 'string' && !listed.has(t.of)),
+  };
+}
 
 /**
  * A path typed by a person, made the way the server keeps it, or null: "/Exhibitors" →

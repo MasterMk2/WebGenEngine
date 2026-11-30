@@ -3,7 +3,7 @@
 // and restore it. Needs the save API (packages/server); the editor opens a page with
 // index.html#p=<id>.
 
-import { cleanPath, cleanTitle, dateLabel, FOOTER, HEADER, newPostId, pageIdFor, postTemplate, today } from './posts-core.mjs';
+import { cleanPath, cleanTitle, dateLabel, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, newPostId, pageIdFor, pairPages, partLang, postTemplate, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 
@@ -23,6 +23,10 @@ let withBlog = false;
 let taken = new Set([HEADER, FOOTER]);
 // The site's data types (data.md §5): their lists here and the form of one thing (#e=<id>).
 let entries = null;
+// The site's languages, the main one first (i18n.md §8); empty for a site in one language.
+let siteLangs = [];
+// Each other language's own header and footer (part-header-en, …), also ids no page may take.
+const langParts = () => siteLangs.slice(1).flatMap((lang) => [`${HEADER}-${lang}`, `${FOOTER}-${lang}`]);
 
 // The line under the form; `action` is a button after the text, such as 元に戻す.
 function status(text, kind = '', action = null) {
@@ -70,32 +74,143 @@ function render(pages, list = $('post-list'), empty = words.empty) {
     list.append(li);
     return;
   }
-  for (const page of pages) {
-    const li = document.createElement('li');
-    const a = document.createElement('a');
-    a.href = `index.html#p=${page.id}`;
-    a.textContent = page.title;
-    const side = document.createElement('span');
-    side.className = 'post-side';
-    if (siteMode && page.kind !== 'post') {
-      const path = document.createElement('code');
-      path.className = 'post-path';
-      path.textContent = page.path;
-      side.append(path);
+  // A site in two languages (i18n.md §8): each translation under its original, and the
+  // translations whose original was deleted after the rest.
+  if (siteLangs.length > 1 && pages.some((p) => typeof p.lang === 'string')) {
+    const { rows, orphans } = pairPages(pages);
+    for (const { page, translations } of rows) {
+      const li = pageRow(page);
+      li.append(translationList(page, translations));
+      list.append(li);
     }
-    const meta = document.createElement('span');
-    meta.className = 'post-meta';
-    meta.textContent = pageState(page);
-    side.append(meta);
-    // A published page is made a draft first (非公開に戻す), so deleting never changes the site.
-    // A site's first page stays (the editor opens it by default).
-    if (!page.published && !(siteMode && page.id === 'top')) side.append(rowButton('削除', `「${page.title}」を削除`, 'danger needs-publish', () => remove(page)));
-    // A published page can be taken off the site here; its draft stays. A site's first page stays up.
-    if (page.published && !(siteMode && page.id === 'top')) side.append(rowButton('非公開に戻す', `「${page.title}」を非公開に戻す`, 'needs-publish', () => unpublish(page)));
-    li.append(a, side);
-    if (page.published) li.classList.add('live');
-    list.append(li);
+    for (const page of orphans) list.append(pageRow(page, `${LANG_WORDS[page.lang] ?? page.lang}版・元のページがありません（削除されています）`));
+    return;
   }
+  for (const page of pages) list.append(pageRow(page));
+}
+
+// One page of the list: its title (opening it in the editor), path, state and the row's buttons.
+// `note` is said after its state, such as the original being gone.
+function pageRow(page, note = '') {
+  const li = document.createElement('li');
+  const a = document.createElement('a');
+  a.href = `index.html#p=${page.id}`;
+  a.textContent = page.title;
+  li.append(a, rowSide(page, note));
+  if (page.published) li.classList.add('live');
+  return li;
+}
+
+function rowSide(page, note = '') {
+  const side = document.createElement('span');
+  side.className = 'post-side';
+  if (siteMode && page.kind !== 'post') {
+    const path = document.createElement('code');
+    path.className = 'post-path';
+    path.textContent = page.path;
+    side.append(path);
+  }
+  const meta = document.createElement('span');
+  meta.className = 'post-meta';
+  meta.textContent = [pageState(page), note].filter(Boolean).join('・');
+  side.append(meta);
+  // A translation behind its original, said in words and not by colour alone (i18n.md §2).
+  if (page.stale === true) {
+    const mark = document.createElement('span');
+    mark.className = 'post-stale';
+    mark.textContent = '元が新しくなりました';
+    side.append(mark);
+  }
+  // A published page is made a draft first (非公開に戻す), so deleting never changes the site.
+  // A site's first page stays (the editor opens it by default).
+  if (!page.published && !(siteMode && page.id === 'top')) side.append(rowButton('削除', `「${page.title}」を削除`, 'danger needs-publish', () => remove(page)));
+  // A published page can be taken off the site here; its draft stays. A site's first page stays up.
+  if (page.published && !(siteMode && page.id === 'top')) side.append(rowButton('非公開に戻す', `「${page.title}」を非公開に戻す`, 'needs-publish', () => unpublish(page)));
+  return side;
+}
+
+// Under a page in the main language, a small row for each other language: its translation (opened
+// by the language's name), or a button that makes one.
+function translationList(page, translations) {
+  const ul = document.createElement('ul');
+  ul.className = 'post-langs';
+  ul.setAttribute('aria-label', `「${page.title}」のほかの言語`);
+  for (const lang of siteLangs.slice(1)) {
+    const name = LANG_NAMES[lang] ?? lang;
+    const t = translations[lang];
+    const li = document.createElement('li');
+    if (t) {
+      const a = document.createElement('a');
+      a.href = `index.html#p=${t.id}`;
+      a.lang = lang;
+      a.textContent = name;
+      a.setAttribute('aria-label', `${name}：${t.title}`);
+      li.append(a, rowSide(t));
+      if (t.published) li.classList.add('live');
+    } else {
+      const make = rowButton(`${LANG_WORDS[lang] ?? name}版を作る`, `「${page.title}」の${LANG_WORDS[lang] ?? name}版を作る`, '', () => makeTranslation(page, lang));
+      const where = document.createElement('code');
+      where.className = 'post-path';
+      where.textContent = translationPath(page.path, lang) ?? `${lang}/…`;
+      li.append(make, where);
+      li.classList.add('post-lang-missing');
+    }
+    ul.append(li);
+  }
+  return ul;
+}
+
+// The original's content to start a translation from: its published version, else its draft.
+async function contentOf(page) {
+  const versions = await call(`/pages/${page.id}/versions`);
+  const live = versions.ok ? versions.versions.find((v) => v.live) : undefined;
+  if (live) {
+    const version = await call(`/pages/${page.id}/versions/${live.id}`);
+    return version.ok ? version.source : null;
+  }
+  const opened = await call(`/pages/${page.id}/load`, { initialSource: '' });
+  return opened.ok ? opened.draft.source : null;
+}
+
+// 英語版を作る: the original's title and content, at its path under the language's folder, then the
+// editor opens the new page to translate it (i18n.md §8).
+async function makeTranslation(page, lang) {
+  const name = LANG_WORDS[lang] ?? lang;
+  const path = translationPath(page.path, lang);
+  if (!path) {
+    status(`「${page.title}」は 3 段のフォルダの中（${page.path}）にあるため、${lang}/ を付けると 4 段になって作れません。元のページの書き出し先を浅くしてから押してください。`, 'error');
+    return;
+  }
+  const source = await contentOf(page);
+  if (source === null) {
+    await refresh();
+    status(`「${page.title}」の中身を読み込めませんでした。もう一度押してください。`, 'error');
+    return;
+  }
+  const meta = { title: page.title, path, lang, of: page.id };
+  let id = pageIdFor(path, taken);
+  let res = await call(`/pages/${id}/load`, { initialSource: source, meta });
+  // Someone made a page with this id a moment ago: take the next one. When the id is free and it is
+  // still "exists", the translation is there already (perhaps deleted).
+  if (!res.ok && res.reason === 'exists') {
+    await refresh();
+    const again = pageIdFor(path, taken);
+    if (again !== id) {
+      id = again;
+      res = await call(`/pages/${id}/load`, { initialSource: source, meta });
+    }
+  }
+  if (!res.ok) {
+    await refresh();
+    const why = {
+      exists: `「${page.title}」の${name}版はもうあります。一覧に無ければ、削除したものの中にあります。そこから元に戻してください。`,
+      'path-taken': `書き出し先「${path}」は、ほかのページが使っています（削除したページを含みます）。そのページの書き出し先を変えてから、もう一度押してください。`,
+      invalid: `「${page.title}」の${name}版は作れません（元のページが削除されたか、ほかの人が変えました）。一覧を読み直しました。`,
+    }[res.reason];
+    status(why ?? said(res, `${name}版を作れませんでした。もう一度押してください。`), 'error');
+    return;
+  }
+  location.href = `index.html#p=${id}`;
 }
 
 // The header and footer, each opened in the editor like a page.
@@ -107,10 +222,18 @@ function renderParts(parts) {
     const li = document.createElement('li');
     const a = document.createElement('a');
     a.href = `index.html#p=${part.id}`;
-    a.textContent = names[part.id] ?? part.id;
+    // With languages, each part says whose it is; another language's stands in for nothing until it
+    // is published, and the main one's is on its pages meanwhile (i18n.md §5).
+    const own = siteLangs.length > 1 ? partLang(part.id) : null;
+    const base = own ? part.id.slice(0, -own.length - 1) : part.id;
+    a.textContent = siteLangs.length > 1 ? `${names[base] ?? part.id}（${LANG_WORDS[own ?? siteLangs[0]] ?? own}）` : names[part.id] ?? part.id;
     const meta = document.createElement('span');
     meta.className = 'post-meta';
-    meta.textContent = !part.loaded ? 'まだありません（開くと作ります）' : part.published ? '公開中' : '下書き（どのページにも出ていません）';
+    const main = `${LANG_WORDS[siteLangs[0]] ?? ''}の${names[base] ?? ''}`;
+    const pages = `${LANG_WORDS[own] ?? own}のページ`;
+    meta.textContent = own
+      ? !part.loaded ? `まだありません（開くと${main}の写しで作ります。それまで${pages}には${main}が入ります）` : part.published ? '公開中' : `下書き（${pages}には${main}が入っています）`
+      : !part.loaded ? 'まだありません（開くと作ります）' : part.published ? '公開中' : '下書き（どのページにも出ていません）';
     li.append(a, meta);
     if (part.published) li.classList.add('live');
     list.append(li);
@@ -165,7 +288,7 @@ async function refresh() {
   }
   const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? []), ...(deleted.entries ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
   if (deleted.ok) renderDeleted(gone);
-  taken = new Set([HEADER, FOOTER, ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
+  taken = new Set([HEADER, FOOTER, ...langParts(), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
   return listed.ok;
 }
 
@@ -268,6 +391,8 @@ if (ping.ok === false) {
   status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
 } else {
   showAccount(ping.account);
+  // A site's languages (i18n.md §8): nothing of them shows without.
+  if (ping.site === true && Array.isArray(ping.langs) && ping.langs.length > 1 && ping.langs.every((l) => typeof l === 'string')) siteLangs = ping.langs;
   if (ping.site === true && ping.blog === true && typeof ping.siteName === 'string') {
     useSiteWithBlog(ping.siteName);
   } else if (ping.site === true && typeof ping.siteName === 'string') {
@@ -280,6 +405,11 @@ if (ping.ok === false) {
   if (ping.parts === true && !siteMode) {
     $('parts').hidden = false;
     $('parts-hint').textContent = 'ヘッダーとフッターは、記事の一覧とすべての記事に入ります。公開すると、公開中の記事と一覧がまとめて書き直されます。';
+  }
+  // Each language has its header and footer; another language's own is on its pages once published.
+  if (siteLangs.length > 1) {
+    const [main, other] = [LANG_WORDS[siteLangs[0]], LANG_WORDS[siteLangs[1]]];
+    $('parts-hint').textContent = `ヘッダーとフッターは、その言語のすべてのページに入ります。${other}のものを公開するまでは、${other}のページにも${main}のものが入ります。公開すると、公開中のページがまとめて書き直されます。`;
   }
   // The site's plugins (plugins.md §4), when the operator made a place for them.
   if (ping.plugins === true) $('plugins-link').hidden = false;
