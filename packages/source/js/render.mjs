@@ -21,6 +21,33 @@ const ABSOLUTE_URL = /^https?:\/\/[^\s"<>]+$/;
 // A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket.
 const FONT_STYLESHEET = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~:\/?#@!$&()*+,;=%-]*$/;
 const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName'];
+// Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them.
+const SCRIPT_SOURCE = /^(?:'self'|https?:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/(?:[A-Za-z0-9._~-]+\/)*)$/;
+const SCRIPT_SRC = /^(?:\.\.\/){0,4}_wge\/plugins\/[a-z][a-z0-9-]{0,31}\/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$/;
+const INTEGRITY = /^sha384-[A-Za-z0-9+/]{64}$/;
+const MAX_SCRIPTS = 10;
+
+// The plugins' scripts: a policy that lets scripts come only from the source, and each file with
+// the hash of what it must be. None writes nothing, so pages without them are as before.
+function scriptLines(scripts) {
+  // As PHP reads them, an empty list and an empty object are both none.
+  if (scripts == null || (typeof scripts === 'object' && Object.keys(scripts).length === 0)) return [[], []];
+  if (typeof scripts !== 'object' || Array.isArray(scripts)) throw new RenderError('E_SCRIPTS', 'scripts', 'オブジェクトにしてください');
+  for (const k of Object.keys(scripts)) {
+    if (k !== 'source' && k !== 'files') throw new RenderError('E_SCRIPTS', `scripts.${k}`, '知らない項目です');
+  }
+  const { source, files } = scripts;
+  if (typeof source !== 'string' || !SCRIPT_SOURCE.test(source)) throw new RenderError('E_SCRIPTS', 'scripts.source', '使えない読み込み元です');
+  if (!Array.isArray(files) || files.length === 0 || files.length > MAX_SCRIPTS) throw new RenderError('E_SCRIPTS', 'scripts.files', `1〜${MAX_SCRIPTS} 個のファイルの並びにしてください`);
+  const tags = files.map((f, i) => {
+    const src = f !== null && typeof f === 'object' && !Array.isArray(f) ? f.src : undefined;
+    if (typeof src !== 'string' || !SCRIPT_SRC.test(src)) throw new RenderError('E_SCRIPTS', `scripts.files[${i}].src`, 'プラグインのスクリプトの場所にしてください');
+    if (typeof f.integrity !== 'string' || !INTEGRITY.test(f.integrity)) throw new RenderError('E_SCRIPTS', `scripts.files[${i}].integrity`, 'sha384 のハッシュにしてください');
+    if (Object.keys(f).length !== 2) throw new RenderError('E_SCRIPTS', `scripts.files[${i}]`, 'src と integrity だけにしてください');
+    return `<script src="${escapeAttr(src)}" integrity="${f.integrity}" defer></script>`;
+  });
+  return [[`<meta http-equiv="Content-Security-Policy" content="script-src ${escapeAttr(source)}; object-src 'none'; base-uri 'none'">`], tags];
+}
 
 // The description and the page's address for search and sharing (rendering.md §5).
 function headLines(title, head) {
@@ -190,8 +217,9 @@ export function createRenderer(schema, theme, baseCss) {
   }
 
   // `header` and `footer` are the site's own parts (site.md §5), written around <main> when given.
-  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null }) {
+  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null }) {
     if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
+    const [policy, scriptTags] = scriptLines(scripts);
     const part = (tag, cls, d) => (d == null ? [] : [`<${tag} class="${cls}">`, renderFragment(d, '  ', { trustRaw }) + `</${tag}>`]);
     return [
       '<!doctype html>',
@@ -199,11 +227,13 @@ export function createRenderer(schema, theme, baseCss) {
       '<head>',
       '<meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1">',
+      ...policy,
       `<title>${escapeText(title)}</title>`,
       ...headLines(title, head),
       // The theme's font, before the site's own stylesheet (rendering.md §4).
       ...(theme.font.stylesheet ? [`<link rel="stylesheet" href="${escapeAttr(theme.font.stylesheet)}">`] : []),
       `<link rel="stylesheet" href="${escapeAttr(stylesheetHref)}">`,
+      ...scriptTags,
       '</head>',
       '<body>',
       ...part('header', 'wge-site-header', header),

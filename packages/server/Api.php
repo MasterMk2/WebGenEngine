@@ -33,6 +33,12 @@ final class Api
     private const TITLES = ['top' => 'トップページ'];
     /** Rewrites a blog's parts' pictures for its contents page (relink), made when first needed. */
     private ?Site $blogLinks = null;
+    /** The plugins' scripts that are on, read once (plugins.md §8); null until needed. */
+    private ?array $scriptFiles = null;
+    /** Whether they were copied into the site in this request. */
+    private bool $scriptsCopied = false;
+    /** Where they are written in the site: never a page's path, which starts with a letter or digit. */
+    private const SCRIPTS_DIR = '_wge/plugins/';
 
     public function __construct(
         private readonly PDO $db,
@@ -90,8 +96,107 @@ final class Api
         }
         $resolved = $this->plugins->resolve();
         $this->data = $resolved['data'];
+        $this->scriptFiles = null;
+        $this->scriptsCopied = false;
         $this->rebuildSite();
         return self::reply(200, ['ok' => true, 'plugins' => $resolved['list']]);
+    }
+
+    /**
+     * The scripts of the plugins that are on, each with where it goes in the site, its hash for the
+     * page (integrity) and a version for caches. A file that cannot be read is left out.
+     *
+     * @return list<array{path: string, on: string, bytes: string, integrity: string, v: string}>
+     */
+    private function scriptFiles(): array
+    {
+        if ($this->scriptFiles !== null) {
+            return $this->scriptFiles;
+        }
+        $files = [];
+        foreach ($this->hasPlugins() ? $this->plugins->resolve()['scripts'] : [] as $s) {
+            $bytes = @file_get_contents($s['path']);
+            if ($bytes === false) {
+                error_log('wge: cannot read the script ' . $s['plugin'] . '/' . $s['file']);
+                continue;
+            }
+            $files[] = [
+                'path' => self::SCRIPTS_DIR . $s['plugin'] . '/' . $s['file'],
+                'on' => $s['on'],
+                'bytes' => $bytes,
+                'integrity' => 'sha384-' . base64_encode(hash('sha384', $bytes, true)),
+                'v' => substr(hash('sha256', $bytes), 0, 16),
+            ];
+        }
+        return $this->scriptFiles = $files;
+    }
+
+    /**
+     * Copies the scripts that are on into the site, and removes those that are not any more (only
+     * files WGE wrote are touched, site.md §4). Once a request is enough.
+     */
+    private function copyScripts(): void
+    {
+        if ($this->site === null || $this->scriptsCopied) {
+            return;
+        }
+        $this->scriptsCopied = true;
+        $wanted = [];
+        foreach ($this->scriptFiles() as $f) {
+            $wanted[$f['path']] = true;
+            $this->writeOwned($f['path'], '', $f['bytes']);
+        }
+        $q = $this->db->prepare("SELECT path FROM site_files WHERE page = '' AND substr(path, 1, ?) = ?");
+        $q->execute([strlen(self::SCRIPTS_DIR), self::SCRIPTS_DIR]);
+        foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $path) {
+            if (!isset($wanted[(string) $path])) {
+                $this->removeOwned((string) $path);
+            }
+        }
+    }
+
+    /**
+     * What a page loads of the plugins' scripts (rendering.md §7.9): those for pages with a list of
+     * data, when it has one. Nothing ([]) otherwise, so a page is as before.
+     */
+    private function pageScripts(Document $doc, int $depth): array
+    {
+        $files = array_values(array_filter($this->scriptFiles(), static fn (array $f): bool => $f['on'] === 'collection'));
+        if ($files === [] || !self::hasCollection($doc)) {
+            return [];
+        }
+        $this->copyScripts();
+        $up = str_repeat('../', $depth);
+        return [
+            'source' => $this->scriptSource(),
+            'files' => array_map(static fn (array $f): array => ['src' => $up . $f['path'] . '?v=' . $f['v'], 'integrity' => $f['integrity']], $files),
+        ];
+    }
+
+    // The site's folder of scripts when its address is known (scripts from elsewhere on it are not
+    // let in either); else this origin.
+    private function scriptSource(): string
+    {
+        if ($this->siteUrl !== null) {
+            $source = rtrim($this->siteUrl, '/') . '/' . self::SCRIPTS_DIR;
+            if (Renderer::validScriptSource($source)) {
+                return $source;
+            }
+        }
+        return "'self'";
+    }
+
+    private static function hasCollection(Node $node): bool
+    {
+        if ($node->type === 'Collection') {
+            return true;
+        }
+        foreach ($node->children ?? [] as $child) {
+            if (self::hasCollection($child)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------ data (data.md)
@@ -972,7 +1077,7 @@ final class Api
         try {
             $doc = $this->format->parse($source);
             $this->site->relink($doc, 2);
-            $html = $this->rendererAt(2)->renderPage($doc, $title, 'ja', '../style.css', false, $this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->blogUrl()), $this->partOf(Site::HEADER, 2), $this->partOf(Site::FOOTER, 2));
+            $html = $this->rendererAt(2)->renderPage($doc, $title, 'ja', '../style.css', false, $this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->blogUrl()), $this->partOf(Site::HEADER, 2), $this->partOf(Site::FOOTER, 2), $this->pageScripts($doc, 2));
             if (is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
             }
@@ -1126,7 +1231,7 @@ final class Api
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
             $this->site->relink($doc, $depth);
             // Only the published versions of the header and footer go in: never their drafts.
-            $html = $this->rendererAt($depth)->renderPage($doc, $title, 'ja', str_repeat('../', $depth) . 'style.css', false, $this->siteHead($path, $doc, $meta['description'] ?? ''), $this->partOf(Site::HEADER, $depth), $this->partOf(Site::FOOTER, $depth));
+            $html = $this->rendererAt($depth)->renderPage($doc, $title, 'ja', str_repeat('../', $depth) . 'style.css', false, $this->siteHead($path, $doc, $meta['description'] ?? ''), $this->partOf(Site::HEADER, $depth), $this->partOf(Site::FOOTER, $depth), $this->pageScripts($doc, $depth));
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;
@@ -1280,7 +1385,10 @@ final class Api
     public function rebuildSite(): array
     {
         // A site of pages: each page WGE wrote, again where it is, with style.css (only files in
-        // the ledger are touched, site.md §4).
+        // the ledger are touched, site.md §4). The plugins' scripts first, as the pages load them,
+        // copied again even if this request did already.
+        $this->scriptsCopied = false;
+        $this->copyScripts();
         if ($this->withBlog()) {
             $this->rewriteAll();
             $this->rewritePosts();

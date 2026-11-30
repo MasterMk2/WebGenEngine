@@ -1244,10 +1244,12 @@ check(Plugins::check('stalls', $okManifest) === null, 'plugin.json: a whole mani
 $without = $okManifest;
 unset($without['description'], $without['pluginVersion']);
 check(Plugins::check('stalls', $without) === null, 'plugin.json: description and pluginVersion may be left out');
+check(Plugins::check('stalls', $withManifest(['permissions' => ['viewer-script', 'data-types'], 'scripts' => [['file' => 'a.js', 'on' => 'collection']]])) === null, 'plugin.json: types and scripts, with both rights in any order');
+check(Plugins::check('f', ['version' => 1, 'id' => 'f', 'name' => 'f', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'a.js', 'on' => 'collection']]]) === null, 'plugin.json: scripts alone');
 $badManifests = [
     'a list' => [[1], 'plugin.json'],
     'a string' => ['stalls', 'plugin.json'],
-    'an unknown name' => [$withManifest(['scripts' => []]), 'scripts'],
+    'an unknown name' => [$withManifest(['styles' => []]), 'styles'],
     'another version' => [$withManifest(['version' => 2]), 'version'],
     'version as a string' => [$withManifest(['version' => '1']), 'version'],
     'an id that is not the folder' => [$withManifest(['id' => 'other']), 'id'],
@@ -1263,6 +1265,16 @@ $badManifests = [
     'empty types' => [$withManifest(['types' => []]), 'types'],
     'a wrong type' => [$withManifest(['types' => [array_merge($stallType, ['id' => 'Stall'])]]), 'types[0].id'],
     'types without the right' => [$withManifest(['permissions' => []]), 'permissions'],
+    'a right it does not use' => [$withManifest(['permissions' => ['data-types', 'viewer-script']]), 'permissions'],
+    'no scripts in the list' => [$withManifest(['scripts' => []]), 'scripts'],
+    'a script as a string' => [$withManifest(['scripts' => ['filter.js']]), 'scripts[0]'],
+    'a script in a folder' => [$withManifest(['scripts' => [['file' => 'js/filter.js', 'on' => 'collection']]]), 'scripts[0].file'],
+    'a script up a folder' => [$withManifest(['scripts' => [['file' => '../filter.js', 'on' => 'collection']]]), 'scripts[0].file'],
+    'a script that is no .js' => [$withManifest(['scripts' => [['file' => 'filter.php', 'on' => 'collection']]]), 'scripts[0].file'],
+    'a script twice' => [$withManifest(['permissions' => ['data-types', 'viewer-script'], 'scripts' => [['file' => 'a.js', 'on' => 'collection'], ['file' => 'a.js', 'on' => 'collection']]]), 'scripts[1].file'],
+    'a script for every page' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'all']]]), 'scripts[0].on'],
+    'a script with more' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'collection', 'async' => true]]]), 'scripts[0].async'],
+    'scripts without their right' => [$withManifest(['scripts' => [['file' => 'a.js', 'on' => 'collection']]]), 'permissions'],
 ];
 foreach ($badManifests as $what => [$manifest, $key]) {
     $problem = Plugins::check('stalls', $manifest);
@@ -1379,6 +1391,73 @@ $fresh = PageStore::openDatabase('sqlite::memory:');
 check($fresh->query("SELECT 1 FROM sqlite_master WHERE name = 'plugin_state'")->fetchColumn() === false, 'the database has no table for them until there is a folder of plugins');
 $pl = $noPl = $blogOnly = $plugins = null;
 removeTree($plDir);
+
+// ------------------------------------------------------- part 13: the plugins' scripts (plugins.md §8, rendering.md §7.9)
+
+$scDir = sys_get_temp_dir() . '/wge-test-scripts-' . bin2hex(random_bytes(4));
+$scSite = $scDir . '/site';
+$scFolder = $scDir . '/plugins';
+mkdir($scSite, 0775, true);
+// The plugin this repository ships, as an operator puts it.
+mkdir($scFolder . '/collection-filter', 0775, true);
+foreach (['plugin.json', 'filter.js'] as $f) {
+    copy($packages . '/plugins/collection-filter/' . $f, $scFolder . '/collection-filter/' . $f);
+}
+mkdir($scFolder . '/nofile', 0775, true);
+file_put_contents($scFolder . '/nofile/plugin.json', json_encode(['version' => 1, 'id' => 'nofile', 'name' => 'ファイルが無い', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'gone.js', 'on' => 'collection']]]));
+$scDb = PageStore::openDatabase('sqlite::memory:');
+$scPlugins = Plugins::open($scDb, $scFolder, $eventDecl);
+$sc = new Api($scDb, $scSite, $format, $renderer, $plNow, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: $scPlugins->resolve()['data'], plugins: $scPlugins);
+$scp = static fn (string $path, array $body) => $sc->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$scr = static fn (string $path): string => (string) @file_get_contents($scSite . '/' . $path);
+
+[, $body] = $sc->handle('GET', '/api/plugins', '', []);
+$byId = array_column($body['plugins'], null, 'id');
+check(($byId['collection-filter']['state'] ?? null) === 'off' && $byId['collection-filter']['scripts'] === [['file' => 'filter.js', 'on' => 'collection']] && $byId['collection-filter']['types'] === [], 'the shipped plugin reads, with its script and no types');
+check(array_column($byId['collection-filter']['permissions'], 'id') === ['viewer-script'] && str_contains($byId['collection-filter']['permissions'][0]['label'], 'ログインしている人'), 'its right says that it runs for those signed in too');
+check(($byId['nofile']['state'] ?? null) === 'broken' && $byId['nofile']['problem']['key'] === 'scripts[0].file', 'a script that is not there is named');
+
+// Pages: one with a grouped list, one in a folder, one without a list.
+$scp('/api/pages/data-event-a/load', ['initialSource' => $entry(['name' => '合成の企画']), 'create' => true]);
+$scp('/api/pages/data-event-a/publish', ['revision' => 0]);
+$scp('/api/pages/list/load', ['initialSource' => "<Section>\n  <Collection type=\"event\" />\n</Section>\n", 'meta' => ['title' => '一覧', 'path' => 'list.html']]);
+$scp('/api/pages/list/publish', ['revision' => 0]);
+$scp('/api/pages/deep/load', ['initialSource' => "<Collection type=\"event\" />\n", 'meta' => ['title' => '下の一覧', 'path' => 'en/more/list.html']]);
+$scp('/api/pages/deep/publish', ['revision' => 0]);
+$scp('/api/pages/plain/load', ['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => '文だけ', 'path' => 'plain.html']]);
+$scp('/api/pages/plain/publish', ['revision' => 0]);
+$before = ['list.html' => $scr('list.html'), 'plain.html' => $scr('plain.html')];
+check(!str_contains($before['list.html'], '<script') && !str_contains($before['list.html'], 'Content-Security-Policy') && !is_dir($scSite . '/_wge'), 'while it is off, nothing of it is written');
+
+[$status] = $scp('/api/plugins/collection-filter/enable', ['permissions' => ['viewer-script']]);
+$js = (string) file_get_contents($scFolder . '/collection-filter/filter.js');
+$integrity = 'sha384-' . base64_encode(hash('sha384', $js, true));
+$v = substr(hash('sha256', $js), 0, 16);
+check($status === 200 && $scr('_wge/plugins/collection-filter/filter.js') === $js, 'turned on, its script is copied into the site, as it is');
+$list = $scr('list.html');
+check(str_contains($list, "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://fest.example/_wge/plugins/; object-src 'none'; base-uri 'none'\">"), 'a page with a list lets scripts come only from the site\'s folder of them: ' . $list);
+check(str_contains($list, '<script src="_wge/plugins/collection-filter/filter.js?v=' . $v . '" integrity="' . $integrity . '" defer></script>'), 'and loads the script with the hash of what it must be');
+check(str_contains($scr('en/more/list.html'), '<script src="../../_wge/plugins/collection-filter/filter.js?v=' . $v . '"'), 'a page in a folder loads it from there');
+check($scr('plain.html') === $before['plain.html'], 'a page without a list is as before, to the byte');
+check(str_replace(["<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://fest.example/_wge/plugins/; object-src 'none'; base-uri 'none'\">\n", '<script src="_wge/plugins/collection-filter/filter.js?v=' . $v . '" integrity="' . $integrity . "\" defer></script>\n"], '', $list) === $before['list.html'], 'and a page with one differs only by those two lines');
+$scDb->exec("INSERT INTO site_files (path, page) VALUES ('_wge/plugins/old/x.js', '')");
+@mkdir($scSite . '/_wge/plugins/old', 0775, true);
+file_put_contents($scSite . '/_wge/plugins/old/x.js', 'old');
+$sc->rebuildSite();
+check(!is_file($scSite . '/_wge/plugins/old/x.js') && is_file($scSite . '/_wge/plugins/collection-filter/filter.js'), 'a rebuild removes a script WGE wrote that is no longer on, and keeps those that are');
+
+[$status] = $scp('/api/plugins/collection-filter/disable', []);
+check($status === 200 && !is_dir($scSite . '/_wge') && $scr('list.html') === $before['list.html'], 'turned off, the script is removed with its folders, and the pages are as before');
+
+// Without the site's address, this origin: and a file of WGE's place that WGE did not write is kept.
+$scSelf = new Api($scDb, $scSite, $format, $renderer, $plNow, site: new Site('合成の祭', $schema), data: $scPlugins->resolve()['data'], plugins: $scPlugins);
+mkdir($scSite . '/_wge/plugins/collection-filter', 0775, true);
+file_put_contents($scSite . '/_wge/plugins/collection-filter/filter.js', 'not ours');
+$scSelf->handle('POST', '/api/plugins/collection-filter/enable', json_encode(['permissions' => ['viewer-script']]), $json);
+check($scr('_wge/plugins/collection-filter/filter.js') === 'not ours', 'a file there that WGE did not write is never overwritten');
+check(str_contains($scr('list.html'), "content=\"script-src 'self'; object-src 'none'; base-uri 'none'\""), 'without the site\'s address, scripts may come from this origin only');
+$sc = $scSelf = $scPlugins = null;
+removeTree($scDir);
 
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";

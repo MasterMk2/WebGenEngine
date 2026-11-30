@@ -30,6 +30,11 @@ final class Renderer
     /** A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket. */
     private const FONT_STYLESHEET = '{^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*$}D';
     private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName'];
+    /** Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them. */
+    private const SCRIPT_SOURCE = '#^(?:\'self\'|https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/(?:[A-Za-z0-9._~-]+/)*)$#D';
+    private const SCRIPT_SRC = '#^(?:\.\./){0,4}_wge/plugins/[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$#D';
+    private const INTEGRITY = '#^sha384-[A-Za-z0-9+/]{64}$#D';
+    private const MAX_SCRIPTS = 10;
 
     /** @var array<string, array> */
     private array $components = [];
@@ -270,11 +275,12 @@ final class Renderer
      *   "article"), siteName
      * @param Document|null $header,$footer the site's header and footer (site.md §5), around <main>
      */
-    public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null): string
+    public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = []): string
     {
         if (preg_match(self::LANG, $lang) !== 1) {
             throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
         }
+        [$policy, $scriptTags] = self::scriptLines($scripts);
         $part = fn (string $tag, string $class, ?Document $d): array => $d === null ? [] : ['<' . $tag . ' class="' . $class . '">', $this->renderFragment($d, '  ', $trustRaw) . '</' . $tag . '>'];
         return implode("\n", [
             '<!doctype html>',
@@ -282,11 +288,13 @@ final class Renderer
             '<head>',
             '<meta charset="utf-8">',
             '<meta name="viewport" content="width=device-width, initial-scale=1">',
+            ...$policy,
             '<title>' . self::escapeText($title) . '</title>',
             ...$this->headLines($title, $head),
             // The theme's font, before the site's own stylesheet (rendering.md §4).
             ...(isset($this->theme['font']['stylesheet']) ? ['<link rel="stylesheet" href="' . self::escapeAttr($this->theme['font']['stylesheet']) . '">'] : []),
             '<link rel="stylesheet" href="' . self::escapeAttr($stylesheetHref) . '">',
+            ...$scriptTags,
             '</head>',
             '<body>',
             ...$part('header', 'wge-site-header', $header),
@@ -297,6 +305,57 @@ final class Renderer
             '</html>',
             '',
         ]);
+    }
+
+    public static function validScriptSource(string $source): bool
+    {
+        return preg_match(self::SCRIPT_SOURCE, $source) === 1;
+    }
+
+    /**
+     * The plugins' scripts (rendering.md §7.9): a policy that lets scripts come only from $scripts['source'],
+     * and each file with the hash of what it must be. None ([]) writes nothing, so pages without
+     * them are as before.
+     *
+     * @return array{0: list<string>, 1: list<string>}
+     */
+    private static function scriptLines(array $scripts): array
+    {
+        if ($scripts === []) {
+            return [[], []];
+        }
+        if (array_is_list($scripts)) {
+            throw new RenderError('E_SCRIPTS', 'scripts', 'オブジェクトにしてください');
+        }
+        foreach (array_keys($scripts) as $k) {
+            if ($k !== 'source' && $k !== 'files') {
+                throw new RenderError('E_SCRIPTS', "scripts.{$k}", '知らない項目です');
+            }
+        }
+        $source = $scripts['source'] ?? null;
+        if (!is_string($source) || preg_match(self::SCRIPT_SOURCE, $source) !== 1) {
+            throw new RenderError('E_SCRIPTS', 'scripts.source', '使えない読み込み元です');
+        }
+        $files = $scripts['files'] ?? null;
+        if (!is_array($files) || !array_is_list($files) || $files === [] || count($files) > self::MAX_SCRIPTS) {
+            throw new RenderError('E_SCRIPTS', 'scripts.files', '1〜' . self::MAX_SCRIPTS . ' 個のファイルの並びにしてください');
+        }
+        $tags = [];
+        foreach ($files as $i => $f) {
+            $src = is_array($f) ? ($f['src'] ?? null) : null;
+            if (!is_string($src) || preg_match(self::SCRIPT_SRC, $src) !== 1) {
+                throw new RenderError('E_SCRIPTS', "scripts.files[{$i}].src", 'プラグインのスクリプトの場所にしてください');
+            }
+            $integrity = $f['integrity'] ?? null;
+            if (!is_string($integrity) || preg_match(self::INTEGRITY, $integrity) !== 1) {
+                throw new RenderError('E_SCRIPTS', "scripts.files[{$i}].integrity", 'sha384 のハッシュにしてください');
+            }
+            if (count($f) !== 2) {
+                throw new RenderError('E_SCRIPTS', "scripts.files[{$i}]", 'src と integrity だけにしてください');
+            }
+            $tags[] = '<script src="' . self::escapeAttr($src) . '" integrity="' . $integrity . '" defer></script>';
+        }
+        return [['<meta http-equiv="Content-Security-Policy" content="script-src ' . self::escapeAttr($source) . '; object-src \'none\'; base-uri \'none\'">'], $tags];
     }
 
     /** @return list<string> */

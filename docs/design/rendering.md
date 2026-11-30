@@ -212,6 +212,22 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 
 `Collection`（data.md §4）の `render` には `collection: true` を付ける。書き出し器（JS・PHP）は、ふだん `<div class="wge-collection"></div>` だけを書く（属性は書かない）。PHP の `Renderer::withCollection($fn)` は、`$fn($props, $indent)` が返す行をその中に入れる複製を返す（サーバーが公開のときだけ使う。中身はサーバーが決まったクラスで書き、値はすべて文字参照にする）。`$fn` が null か空を返せば空のまま。JS には中身を入れる口はなく、エディタのプレビュー（`annotate`・`inert`）では枠にして、`renderFragment` の `collectionLabel(props)` が返す文字を出す（無ければ型の名前）。中身を入れない限り、出力も共通テストデータも無作為テストの検査も前と同じ決まりで通る。
 
+## 7.9 プラグインのスクリプト（2026-11-30）
+
+`renderPage` に任意の `scripts`（PHP は最後の引数、JS は `scripts` の項目）。`{"source": 読み込み元, "files": [{"src": 場所, "integrity": ハッシュ}]}` を渡すと、次の 2 つを書く。無い・空なら何も書かず、出力は前と同じ。
+
+- `<meta name="viewport">` の直後に `<meta http-equiv="Content-Security-Policy" content="script-src 読み込み元; object-src 'none'; base-uri 'none'">`。スクリプトより前に置く。`style-src`・`img-src`・`frame-src` は決めない（テーマの書体、画像、埋め込みの地図を止めない）
+- サイトの CSS の `<link>` のあとに、ファイルごとに `<script src="場所" integrity="ハッシュ" defer></script>`
+
+値は書き出し器が確かめる（誤りは `E_SCRIPTS`）。
+
+- 読み込み元は `'self'` か、`https://ホスト[:ポート]/フォルダ/`（`/` で終わる）。`;`・`,`・空白・引用符は書けないので、ほかの指示を足せない
+- 場所は `(../)*_wge/plugins/<プラグインの id>/<名前>.js?v=<16 桁の 16 進>`（`../` は 4 つまで）。プラグインのフォルダの外や、ほかのサイトは書けない
+- ハッシュは `sha384-` と base64 の 64 文字（SRI）。ブラウザは中身がハッシュと違えば読み込まない
+- ファイルは 1〜10 個。`src` と `integrity` のほかの項目は断る
+
+サーバーは、有効なプラグインのスクリプトを公開のフォルダの `_wge/plugins/<id>/` に写し、それが要るページにだけ渡す（plugins.md §8）。本文（`renderFragment`）は変えないので、R4 の検査と無作為テストはそのまま。
+
 ## 8. まだ決めていないこと
 
 - 構造化データ（JSON-LD）。説明文と OGP は 2026-11-24 に §5 の `head` で入れた
