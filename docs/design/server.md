@@ -102,7 +102,7 @@ node --test packages/editor/store.test.mjs packages/editor/http-store.test.mjs
 
 - ~~**ログインと役割。**~~ 2026-11-30 に、WGE だけで動かす形（`standalone-entry.php`）にログインと役割を入れた（standalone.md）。`router.php` は今までどおり誰でも保存・公開できるので、127.0.0.1 から出してはいけない。利用者のログインと権限を持つアプリの後ろに置く形（§6）は 2026-11-23 から
 - **管理者だけが Html の中身をそのまま公開できること。** 公開では Html の中身を無害化して書き出す（rendering.md §7）。そのまま出す（`trustRaw`）経路はまだない。役割はできた（standalone.md）が、foundation.md §2 のとおり「その Html を保存した人の権限」で決めるため、版ごとに保存した人を残す仕組みと一緒に入れる（standalone.md §7）
-- レンタルサーバーでの置き方（Apache の下で `Api.php` を呼ぶ入口、データの置き場所を公開ディレクトリの外にすること、書き出し先の権限）。いまの `router.php` は開発用で、本番には使わない
+- ~~レンタルサーバーでの置き方~~ 2026-11-30 に、単独の形の一式（`tools/build-rental.php`：公開フォルダには `index.php` と `.htaccess` だけ、データは外か拒否の区画の中、公開サイトの `.php` を拒否する区画）を作り、`php:8.3-apache` で確かめた（standalone.md §8）。実機・LiteSpeed・インストーラーはまだ（§8.7）。いまの `router.php` は開発用で、本番には使わない。一式にも入れない
 - 実際の WAF での確認（mixhost など。アカウントが要る）
 - ページの題名。ソース形式に題名がまだないので、`top` は「トップページ」、ほかは id を題名にしている
 - 画像の置き場所。公開ページの `sample/` の画像は、開発用サーバーがエディタのサンプルから返しているだけ

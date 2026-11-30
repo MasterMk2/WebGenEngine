@@ -1,0 +1,141 @@
+#!/bin/sh
+# Puts the files for a rental server (tools/build-rental.php) under Apache, laid out as servers
+# would have them, and fetches what must and must not be served (docs/design/standalone.md §8.6):
+#   A  the editor on an origin of its own (localhost:8081), the site on another (localhost:8082),
+#      the WebGenEngine folder outside both public folders; the site has a PHP form of its own
+#   B  one origin (localhost:8083): the site at its root, the editor in /cms/, the WebGenEngine
+#      folder inside the editor's public folder (servers where nothing can be put outside it)
+#   C  the editor's origin (localhost:8085) has its public folder inside the site's (localhost:8084),
+#      as servers make a subdomain's, and the WebGenEngine folder beside it, so inside the site's
+# Then once more with mod_rewrite off: the editor stops, and nothing of WebGenEngine is given out.
+# Usage: sh packages/server/test-apache.sh          in WSL: runs it in php:8.3-apache (--pull never)
+#        sh packages/server/test-apache.sh --here   inside a php:*-apache container (CI)
+#        sh packages/server/test-apache.sh --serve  lays it out and leaves Apache running in the
+#            foreground, on 127.0.0.1:8081-8085 only, to try in a browser (container
+#            wge-rental-dev; the passphrases are in the data folders, first-admin.txt)
+set -eu
+cd "$(dirname "$0")/../.."
+image=${WGE_APACHE_IMAGE:-php:8.3-apache}
+case "${1:-}" in
+  --here | --serve-here) ;;
+  --serve)
+    docker rm -f wge-rental-dev >/dev/null 2>&1 || true
+    exec docker run --rm --pull never --name wge-rental-dev -p 127.0.0.1:8081-8085:8081-8085 -v "$PWD":/w:ro -w /w "$image" sh packages/server/test-apache.sh --serve-here ;;
+  *) exec docker run --rm --pull never -v "$PWD":/w:ro -w /w "$image" sh packages/server/test-apache.sh --here ;;
+esac
+
+php tools/build-rental.php /tmp/build-a >/dev/null
+php tools/build-rental.php /tmp/build-b --inside >/dev/null
+php tools/build-rental.php /tmp/build-c >/dev/null
+rm -rf /var/www/a /var/www/b /var/www/c
+mkdir -p /var/www/a/site /var/www/b /var/www/c
+
+# A: <public folder of the editor>/ and <WebGenEngine folder>/ side by side, the site's folder apart.
+mv /tmp/build-a/public /var/www/a/cms
+home_a=$(basename /tmp/build-a/wge-*)
+mv "/tmp/build-a/$home_a" "/var/www/a/$home_a"
+# B: the editor's public folder is /cms in the site's, with the WebGenEngine folder in it.
+mv /tmp/build-b/public /var/www/b/cms
+home_b=$(basename /var/www/b/cms/wge-*)
+# C: as A's files, but the editor's public folder is cms/ in the site's, so "one up" is the site's.
+mv /tmp/build-c/public /var/www/c/cms
+home_c=$(basename /tmp/build-c/wge-*)
+mv "/tmp/build-c/$home_c" "/var/www/c/$home_c"
+
+settings() {
+  # $1 folder, $2 editorUrl, $3 siteUrl, $4 siteDir
+  cat > "$1/settings.php" <<EOF
+<?php
+return [
+    'editorUrl' => '$2',
+    'siteUrl' => '$3',
+    'siteDir' => '$4',
+    'siteName' => '合成の祭',
+    'blogTitle' => '',
+    'sameOriginScripts' => false,
+];
+EOF
+}
+settings "/var/www/a/$home_a" http://localhost:8081/ http://localhost:8082/ /var/www/a/site
+settings "/var/www/b/cms/$home_b" http://localhost:8083/cms/ http://localhost:8083/ /var/www/b
+settings "/var/www/c/$home_c" http://localhost:8085/ http://localhost:8084/ /var/www/c
+
+# The operator's passphrases, made here and never kept (B's as Notepad writes: a BOM and CRLF);
+# the plugin that comes with WebGenEngine.
+pass_a=$(php -r 'echo bin2hex(random_bytes(16));')
+pass_b=$(php -r 'echo bin2hex(random_bytes(16));')
+pass_c=$(php -r 'echo bin2hex(random_bytes(16));')
+printf '%s\n' "$pass_a" > "/var/www/a/$home_a/data/first-admin.txt"
+printf '\357\273\277%s\r\n' "$pass_b" > "/var/www/b/cms/$home_b/data/first-admin.txt"
+printf '%s\n' "$pass_c" > "/var/www/c/$home_c/data/first-admin.txt"
+for home in "/var/www/a/$home_a" "/var/www/b/cms/$home_b" "/var/www/c/$home_c"; do
+  mkdir -p "$home/data/plugins"
+  cp -r "$home/packages/plugins/collection-filter" "$home/data/plugins/"
+done
+
+# Files that print a mark when run: none of them may run, in the editor's folder, nor in the
+# WebGenEngine folder (an index.php there is granted by the editor's .htaccess unless its own
+# refuses). Those in B's site come after its first admin (test-apache.php): scripts put there later.
+for f in /var/www/b/cms/evil.php /var/www/b/cms/evil.PHP \
+  "/var/www/b/cms/$home_b/index.php" "/var/www/b/cms/$home_b/data/plugins/index.php" "/var/www/c/$home_c/index.php"; do
+  printf '<?php echo "RAN-" . "SCRIPT";\n' > "$f"
+done
+# A's site has a script of its own (a form): it keeps running until the operator says otherwise.
+printf '<?php echo "FORM-" . "RAN";\n' > /var/www/a/site/contact.php
+chown -R www-data:www-data /var/www/a /var/www/b /var/www/c
+
+cat > /etc/apache2/sites-enabled/wge-test.conf <<'EOF'
+Listen 8081
+Listen 8082
+Listen 8083
+Listen 8084
+Listen 8085
+<VirtualHost *:8081>
+    DocumentRoot /var/www/a/cms
+</VirtualHost>
+<VirtualHost *:8082>
+    DocumentRoot /var/www/a/site
+</VirtualHost>
+<VirtualHost *:8083>
+    DocumentRoot /var/www/b
+</VirtualHost>
+<VirtualHost *:8084>
+    DocumentRoot /var/www/c
+</VirtualHost>
+<VirtualHost *:8085>
+    DocumentRoot /var/www/c/cms
+</VirtualHost>
+EOF
+echo 'ServerName localhost' > /etc/apache2/conf-enabled/wge-test-name.conf
+a2enmod rewrite >/dev/null
+if [ "$1" = "--serve-here" ]; then
+  exec apache2ctl -D FOREGROUND
+fi
+
+# Until every port answers (a CI container may be slow to start).
+ready() {
+  for i in $(seq 1 30); do
+    if curl -s -o /dev/null http://localhost:8081/ && curl -s -o /dev/null http://localhost:8085/; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo 'apache did not answer' >&2
+  return 1
+}
+apache2ctl start
+ready
+
+status=0
+WGE_HOME_A="$home_a" WGE_HOME_B="$home_b" WGE_HOME_C="$home_c" WGE_PASS_A="$pass_a" WGE_PASS_B="$pass_b" WGE_PASS_C="$pass_c" \
+  php -d error_reporting=-1 -d display_errors=1 packages/server/test-apache.php || status=1
+
+a2dismod rewrite >/dev/null
+apache2ctl graceful
+sleep 2
+ready
+WGE_HOME_A="$home_a" WGE_HOME_B="$home_b" WGE_HOME_C="$home_c" \
+  php -d error_reporting=-1 -d display_errors=1 packages/server/test-apache.php --no-rewrite || status=1
+
+apache2ctl stop
+exit $status

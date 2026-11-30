@@ -1,0 +1,201 @@
+<?php
+// The .htaccess blocks WebGenEngine writes for a rental server (docs/design/standalone.md §8,
+// requirements §3.3): ASCII only, Apache 2.4's way (Require all denied), no php_value / php_flag,
+// and of Options only -Indexes. A file that is there already keeps its own lines: only the block
+// between the marks is written, so a server's own lines (some add them by themselves) stay.
+
+declare(strict_types=1);
+
+namespace WebGenEngine\Server;
+
+final class Htaccess
+{
+    public const BEGIN = '# BEGIN WebGenEngine';
+    public const END = '# END WebGenEngine';
+
+    /** Files a web server may run, whatever their case; none runs where these blocks are. */
+    private const SCRIPTS = '"(?i)\.(php[0-9]*|phtml|pht|phps|phar|cgi|pl|py|sh)$"';
+    private const SCRIPT_NAME = '/\.(php[0-9]*|phtml|pht|phps|phar|cgi|pl|py|sh)$/i';
+    /** Entries looked at, at most, for scripts in a site's folder; more is "do not know". */
+    private const LOOK_AT = 5000;
+
+    /**
+     * WebGenEngine's own folder and its data: nothing is given out, wherever the folder is put.
+     * Apache applies <Files> sections after the folders' own lines, so a <Files> that grants in a
+     * folder above (the editor's "index.php") would win over a plain "Require all denied" here;
+     * this block's own <Files> comes later and wins over it.
+     */
+    public static function denyAll(): string
+    {
+        return self::block([
+            '# Nothing here is for a browser: the program, its settings and its data.',
+            'Require all denied',
+            '<Files "*">',
+            'Require all denied',
+            '</Files>',
+        ]);
+    }
+
+    /**
+     * The folder the editor is opened from: every request goes to index.php, the only file that
+     * runs. Other files there (a WebGenEngine folder put inside, for one) are never served as they are.
+     */
+    public static function editor(): string
+    {
+        return self::block([
+            '# The editor: every request goes to index.php, and no other script runs.',
+            'Options -Indexes',
+            'DirectoryIndex index.php',
+            '<IfModule mod_rewrite.c>',
+            'RewriteEngine On',
+            'RewriteRule ^index\.php$ - [L]',
+            'RewriteRule ^ index.php [L]',
+            '</IfModule>',
+            '<FilesMatch ' . self::SCRIPTS . '>',
+            'Require all denied',
+            '</FilesMatch>',
+            '<Files "index.php">',
+            'Require all granted',
+            '</Files>',
+            '<FilesMatch "^\.">',
+            'Require all denied',
+            '</FilesMatch>',
+        ]);
+    }
+
+    /** The published site: files only. No script runs and no folder is listed. */
+    public static function site(): string
+    {
+        return self::block([
+            '# The published site: pages and files only, no script runs here.',
+            'Options -Indexes',
+            '<FilesMatch ' . self::SCRIPTS . '>',
+            'Require all denied',
+            '</FilesMatch>',
+            '<FilesMatch "^\.">',
+            'Require all denied',
+            '</FilesMatch>',
+        ]);
+    }
+
+    /** $current with the block in place of the one it had, or after its own lines. */
+    public static function withBlock(string $current, string $block): string
+    {
+        $begin = strpos($current, self::BEGIN);
+        $end = $begin === false ? false : strpos($current, self::END, $begin);
+        if ($begin !== false && $end !== false) {
+            $after = substr($current, $end + strlen(self::END));
+            return substr($current, 0, $begin) . rtrim($block, "\n") . (str_starts_with($after, "\n") ? $after : "\n" . ltrim($after, "\r\n"));
+        }
+        $current = rtrim($current, "\r\n");
+        return ($current === '' ? '' : $current . "\n\n") . $block;
+    }
+
+    /**
+     * Writes the block into $dir/.htaccess, keeping its other lines. Returns "written", "kept" (it
+     * was there already, the same) or "failed" (the folder or the file cannot be written).
+     */
+    public static function write(string $dir, string $block): string
+    {
+        $file = $dir . '/.htaccess';
+        $current = is_file($file) ? @file_get_contents($file) : '';
+        if ($current === false || !is_dir($dir)) {
+            return 'failed';
+        }
+        $next = self::withBlock($current, $block);
+        if ($next === $current) {
+            return 'kept';
+        }
+        // A half-written .htaccess stops the whole site (500), so it is written aside and renamed.
+        $tmp = $dir . '/.htaccess.wge-' . bin2hex(random_bytes(4));
+        if (@file_put_contents($tmp, $next) !== strlen($next) || !@rename($tmp, $file)) {
+            @unlink($tmp);
+            return 'failed';
+        }
+        return 'written';
+    }
+
+    /**
+     * Puts the site's block in $dir/.htaccess (standalone.md §8.2) as the setting says: true always,
+     * false never ("off"), "auto" only while no script is in the folder outside $skip (the editor's
+     * public folder, WebGenEngine's own), so a site's own PHP (a contact form, another program) is
+     * never stopped without a word: then "skipped", with the scripts found (some of them). A block
+     * that is there already is written again as it should be, whatever is in the folder.
+     *
+     * @param list<string> $skip
+     * @return array{state: string, scripts?: list<string>}
+     */
+    public static function ensureSite(string $dir, bool|string $mode, array $skip = []): array
+    {
+        if ($mode === false) {
+            return ['state' => 'off'];
+        }
+        // Never in a folder of WebGenEngine's or the editor's: their own block would be replaced.
+        $real = realpath($dir);
+        foreach ($skip as $folder) {
+            if ($real !== false && $real === realpath($folder)) {
+                return ['state' => 'failed'];
+            }
+        }
+        $current = is_file($dir . '/.htaccess') ? (string) @file_get_contents($dir . '/.htaccess') : '';
+        if ($mode !== true && !str_contains($current, self::BEGIN)) {
+            $scripts = self::scriptsIn($dir, $skip);
+            if ($scripts !== []) {
+                return ['state' => 'skipped', 'scripts' => $scripts ?? []];
+            }
+        }
+        return ['state' => self::write($dir, self::site())];
+    }
+
+    /**
+     * Up to five scripts in $dir and the folders below it (not $skip, nor links), by their paths
+     * from $dir; null when there are too many entries to look through.
+     *
+     * @param list<string> $skip
+     * @return list<string>|null
+     */
+    private static function scriptsIn(string $dir, array $skip): ?array
+    {
+        $root = realpath($dir);
+        if ($root === false) {
+            return [];
+        }
+        $skip = array_values(array_filter(array_map(static fn (string $s): string|false => realpath($s), $skip)));
+        $found = [];
+        $seen = 0;
+        $stack = [$root];
+        while ($stack !== []) {
+            $folder = array_pop($stack);
+            foreach (scandir($folder) ?: [] as $name) {
+                if ($name === '.' || $name === '..') {
+                    continue;
+                }
+                if (++$seen > self::LOOK_AT) {
+                    return null;
+                }
+                $path = $folder . '/' . $name;
+                if (is_link($path)) {
+                    continue;
+                }
+                if (is_dir($path)) {
+                    if (!in_array(realpath($path), $skip, true)) {
+                        $stack[] = $path;
+                    }
+                } elseif (preg_match(self::SCRIPT_NAME, $name) === 1) {
+                    $found[] = substr($path, strlen($root) + 1);
+                    if (count($found) >= 5) {
+                        return $found;
+                    }
+                }
+            }
+        }
+        sort($found);
+        return $found;
+    }
+
+    /** @param list<string> $lines */
+    private static function block(array $lines): string
+    {
+        return implode("\n", [self::BEGIN, ...$lines, self::END]) . "\n";
+    }
+}

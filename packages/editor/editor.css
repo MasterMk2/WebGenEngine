@@ -350,6 +350,8 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .signin-form button { margin-top: 6px; min-height: 36px; }
 .signin-form .posts-status, .signin-form .posts-hint { margin: 0; }
 .posts-status.ok { color: var(--ok); }
+.signin-form[hidden] { display: none; }
+.setup-done { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
 .signin-dialog { width: min(24em, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; }
 .signin-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
 .signin-dialog form { display: grid; gap: 6px; }

@@ -15,10 +15,12 @@ require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
+require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
@@ -291,6 +293,9 @@ $ways = [
     ['GET', '/api/plugins', 'admin'],
     ['POST', '/api/plugins/nothing/enable', 'admin'],
     ['POST', '/api/plugins/nothing/disable', 'admin'],
+    ['GET', '/api/setup', 'open'],
+    ['POST', '/api/setup/check', 'open'],
+    ['POST', '/api/setup', 'open'],
     ['GET', '/api/users', 'admin'],
     ['POST', '/api/users', 'admin'],
     ['POST', '/api/users/nobody/role', 'admin'],
@@ -399,7 +404,8 @@ $plAccounts->addUser('editor', 'editor', $pw['editor']);
 $plugins = Plugins::open($plDb, $plData . '/plugins', null);
 $schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
 $plApi = new Api($plDb, $plData . '/site', $format, $renderer, $now, hosts: [$host], siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: $plugins->resolve()['data'], plugins: $plugins);
-$plSa = new Standalone($plAccounts, $plApi, $plDb, $packages, $plData . '/site', ['http://127.0.0.1:8770'], null, $now, copySamples: false);
+// The site (fest.example) is on an origin of its own here, so its scripts may be turned on (§8.3).
+$plSa = new Standalone($plAccounts, $plApi, $plDb, $packages, $plData . '/site', ['http://127.0.0.1:8770'], null, $now, copySamples: false, viewerScripts: true);
 $plJar = [];
 $plReq = static function (string $method, string $target, ?array $body, string $as) use ($plSa, &$plJar, $json, $host): array {
     $h = ['host' => $host] + ($method === 'POST' ? $json : []) + (isset($plJar[$as]) ? ['cookie' => 'wge-session=' . $plJar[$as]] : []);
@@ -424,6 +430,16 @@ check($status === 200 && $body['plugins'][0]['state'] === 'on', 'an admin turns 
 [$status] = $plReq('POST', '/api/plugins/collection-filter/disable', [], 'editor');
 [$adminStatus, $body] = $plReq('POST', '/api/plugins/collection-filter/disable', [], 'admin');
 check($status === 403 && $adminStatus === 200 && $body['plugins'][0]['state'] === 'off', 'and off: an admin only');
+// Where the site shares the editor's origin, a plugin with scripts is not turned on (§8.3), even by an admin.
+$plSame = new Standalone($plAccounts, $plApi, $plDb, $packages, $plData . '/site', ['http://127.0.0.1:8770'], null, $now, copySamples: false);
+[$status, , $out] = $plSame->handle('POST', '/api/plugins/collection-filter/enable', json_encode(['permissions' => ['viewer-script']]), ['host' => $host, 'cookie' => 'wge-session=' . $plJar['admin']] + $json);
+$body = json_decode($out, true);
+check($status === 409 && $body['reason'] === 'same-origin' && str_contains($body['message'], 'サブドメイン'), 'on a shared origin, a plugin with viewer scripts is refused, with why');
+[, $body] = $plReq('GET', '/api/plugins', null, 'admin');
+check($body['plugins'][0]['state'] === 'off', 'and it stays off');
+[$status] = $plSame->handle('POST', '/api/plugins/collection-filter/disable', '{}', ['host' => $host, 'cookie' => 'wge-session=' . $plJar['admin']] + $json);
+check($status === 200, 'turning one off is never refused for that');
+$plSame = null;
 $plSa = null;
 $plApi = null;
 $plugins = null;
@@ -525,7 +541,134 @@ check(in_array('editor', array_column($byPath('/api/pages/news/publish', 200), '
 check(array_filter($lines, static fn (array $l): bool => $l['path'] === '/api/ping' || $l['path'] === '/api/pages') === [], 'reading is not recorded');
 check(count($byPath('/api/pages/nopage/load')) === 3, 'a change refused before signing in is not recorded; one signed in is');
 
-// ------------------------------------------------- part 13: the entry (standalone-entry.php)
+// ------------------------------------------------- part 13: on a rental server (standalone.md §8)
+
+// Where the editor is: an origin, and a folder on it.
+check(Standalone::base('/cms/') === '/cms' && Standalone::base('cms') === '/cms' && Standalone::base('/') === '' && Standalone::base('') === '' && Standalone::base('/a/b.c/') === '/a/b.c', 'a folder is read as /name');
+check(Standalone::base('/a/../b') === null && Standalone::base('/c m/') === null && Standalone::base('/./') === null && Standalone::base('/%2e/') === null, 'dot segments, spaces and escapes are no folder');
+check(Standalone::editorAt('https://Example.com/cms/') === ['https://example.com', '/cms'] && Standalone::editorAt('https://cms.example.com/') === ['https://cms.example.com', ''] && Standalone::editorAt('https://cms.example.com') === ['https://cms.example.com', ''], 'the editor\'s address gives its origin and folder');
+check(Standalone::editorAt('http://example.com/cms/') === null && Standalone::editorAt('https://example.com/cms/?a=1') === null && Standalone::editorAt('') === null, 'not over http elsewhere than this machine, nor with a query');
+check(Standalone::originOf('https://Example.com:443/blog/') === 'https://example.com' && Standalone::originOf('http://example.com:8080') === 'http://example.com:8080' && Standalone::originOf('example.com') === null, 'the origin of an address');
+check(Standalone::siteApart('https://example.com/', ['https://cms.example.com']) && !Standalone::siteApart('https://example.com/', ['https://example.com']) && !Standalone::siteApart('https://EXAMPLE.com:443/x/', ['https://example.com']) && !Standalone::siteApart(null, ['https://cms.example.com']), 'the site is apart only on another origin; with no address, it is not');
+
+// Headers from $_SERVER, for servers without getallheaders() (CGI, FastCGI).
+$fromServer = Standalone::headersFrom(['HTTP_HOST' => 'cms.example.com', 'HTTP_X_WGE_REQUEST' => '1', 'HTTP_COOKIE' => 'a=b', 'CONTENT_TYPE' => 'application/json', 'CONTENT_LENGTH' => '2', 'REQUEST_URI' => '/x', 'HTTP_SEC_FETCH_SITE' => 'same-origin'], null);
+check($fromServer === ['host' => 'cms.example.com', 'x-wge-request' => '1', 'cookie' => 'a=b', 'sec-fetch-site' => 'same-origin', 'content-type' => 'application/json', 'content-length' => '2'], 'headers are read from $_SERVER, the body\'s type too: ' . json_encode($fromServer));
+check(Standalone::headersFrom(['HTTP_HOST' => 'from-server'], ['Host' => 'cms.example.com', 'X-WGE-Request' => '1']) === ['host' => 'cms.example.com', 'x-wge-request' => '1'] && Standalone::headersFrom([], false) === [], 'getallheaders() comes first where there is one');
+
+// The .htaccess blocks: Apache 2.4's way, ASCII only, no php_value nor php_flag, of Options only -Indexes (requirements §3.3).
+foreach (['denyAll' => Htaccess::denyAll(), 'editor' => Htaccess::editor(), 'site' => Htaccess::site()] as $what => $block) {
+    preg_match_all('/^\s*Options\s+(.*)$/m', $block, $options);
+    check(preg_match('/^[\x0a\x20-\x7e]*$/D', $block) === 1 && !preg_match('/php_(value|flag)|Order |Deny from|Allow from/i', $block) && array_diff($options[1], ['-Indexes']) === [] && str_starts_with($block, Htaccess::BEGIN . "\n") && str_ends_with($block, Htaccess::END . "\n"), "the {$what} block keeps to the rules for .htaccess");
+}
+check(str_contains(Htaccess::denyAll(), "Require all denied\n") && str_contains(Htaccess::site(), '(?i)\.(php[0-9]*|phtml') && str_contains(Htaccess::editor(), "RewriteRule ^ index.php [L]") && str_contains(Htaccess::editor(), "<Files \"index.php\">\nRequire all granted"), 'what each block says');
+check(Htaccess::withBlock('', "B\n") === "B\n", 'a new file is the block');
+$theirs = "# the server's own line\nAddHandler x-php .php\n";
+$once = Htaccess::withBlock($theirs, Htaccess::site());
+check($once === $theirs . "\n" . Htaccess::site(), 'the block goes after the lines there, which stay');
+$changed = str_replace(Htaccess::site(), Htaccess::BEGIN . "\nold\n" . Htaccess::END . "\n# after\n", $once);
+check(Htaccess::withBlock($changed, Htaccess::site()) === $theirs . "\n" . Htaccess::site() . "# after\n" && Htaccess::withBlock($once, Htaccess::site()) === $once, 'the block is written in its own place only; the same block changes nothing');
+$htDir = $site . '-htaccess';
+mkdir($htDir);
+check(Htaccess::write($htDir, Htaccess::site()) === 'written' && Htaccess::write($htDir, Htaccess::site()) === 'kept' && file_get_contents($htDir . '/.htaccess') === Htaccess::site() && Htaccess::write($htDir . '/none', Htaccess::site()) === 'failed', 'written, kept when the same, failed where there is no folder');
+check(count(scandir($htDir)) === 3, 'nothing is left beside it');
+removeTree($htDir);
+// The site's block over a site's own scripts: "auto" does not stop them without a word.
+mkdir($htDir . '/form', 0775, true);
+mkdir($htDir . '/cms/wge-x', 0775, true);
+file_put_contents($htDir . '/cms/index.php', "<?php\n");
+file_put_contents($htDir . '/cms/wge-x/Api.php', "<?php\n");
+file_put_contents($htDir . '/index.html', "<p>\n");
+check(Htaccess::ensureSite($htDir, 'auto', [$htDir . '/cms']) === ['state' => 'written'], 'auto: no script outside the editor\'s folders, so the block is written');
+unlink($htDir . '/.htaccess');
+file_put_contents($htDir . '/form/send.PHP', "<?php\n");
+check(Htaccess::ensureSite($htDir, 'auto', [$htDir . '/cms']) === ['state' => 'skipped', 'scripts' => ['form/send.PHP']] && !is_file($htDir . '/.htaccess'), 'auto: a script of the site\'s own (any case) is not stopped; it is named instead');
+check(Htaccess::ensureSite($htDir, 'auto', [])['scripts'] === ['cms/index.php', 'cms/wge-x/Api.php', 'form/send.PHP'], 'the editor\'s folders are looked into unless they are said to be skipped');
+check(Htaccess::ensureSite($htDir, false, []) === ['state' => 'off'] && !is_file($htDir . '/.htaccess'), 'false: never written');
+check(Htaccess::ensureSite($htDir, true, []) === ['state' => 'written'] && file_get_contents($htDir . '/.htaccess') === Htaccess::site(), 'true: written over the site\'s scripts too');
+check(Htaccess::ensureSite($htDir, 'auto', []) === ['state' => 'kept'], 'a block there already is kept, scripts or not');
+file_put_contents($htDir . '/cms/.htaccess', Htaccess::editor());
+check(Htaccess::ensureSite($htDir . '/cms', true, [$htDir . '/cms']) === ['state' => 'failed'] && file_get_contents($htDir . '/cms/.htaccess') === Htaccess::editor(), 'never in the editor\'s own folder, whose block would be replaced');
+removeTree($htDir);
+
+// In a folder, over https: the cookie keeps to the folder, and __Secure- (no __Host-, which needs the path "/").
+$fDb = PageStore::openDatabase('sqlite::memory:');
+$fAccounts = new Accounts($fDb, $now, hashOptions: $cheap);
+$fSite = $site . '-folder';
+mkdir($fSite);
+$fApi = new Api($fDb, $fSite, $format, $renderer, $now, hosts: ['example.com']);
+$fPass = $site . '-first-admin.txt';
+$fSa = new Standalone($fAccounts, $fApi, $fDb, $packages, $fSite, ['https://example.com'], null, $now, base: '/cms', passphraseFile: $fPass, probes: ['/cms/wge-x/data/probe.txt']);
+$fReq = static function (string $method, string $target, ?array $body = null, ?string $cookie = null) use ($fSa, $json): array {
+    $h = ['host' => 'example.com'] + ($method === 'POST' ? $json + ['origin' => 'https://example.com'] : []) + ($cookie === null ? [] : ['cookie' => $cookie]);
+    [$status, $headers, $out] = $fSa->handle($method, $target, $body === null ? '' : json_encode($body), $h);
+    return [$status, $headers, str_starts_with($headers['Content-Type'] ?? '', 'application/json') ? json_decode($out, true) : $out];
+};
+[$status, $headers] = $fReq('GET', '/cms');
+[$status2, $headers2] = $fReq('GET', '/cms/');
+check($status === 302 && $headers['Location'] === '/cms/editor/' && $status2 === 302 && $headers2['Location'] === '/cms/editor/', '/cms and /cms/ go to the editor in the folder');
+check($fReq('GET', '/editor/')[0] === 404 && $fReq('GET', '/cmsx/editor/')[0] === 404 && $fReq('GET', '/index.html')[0] === 404, 'nothing outside the folder is the editor\'s');
+[$status, , $out] = $fReq('GET', '/cms/editor/login.html');
+check($status === 200 && str_contains($out, 'login.mjs'), 'the editor\'s files are under the folder');
+[$status, , $body] = $fReq('GET', '/cms/api/ping');
+check($status === 401 && $body['login'] === true, 'and the API');
+
+// The first admin from the screen, with the operator's passphrase.
+[$status, , $body] = $fReq('GET', '/cms/api/setup');
+check($status === 200 && $body['open'] === false && $body['reason'] === 'no-passphrase', 'without the passphrase file, no first admin from the screen');
+[$status, , $body] = $fReq('POST', '/cms/api/setup', ['passphrase' => '', 'name' => 'chief', 'password' => 'chief-password-1']);
+check($status === 409 && $body['reason'] === 'no-passphrase' && !$fAccounts->hasUsers(), 'nor with an empty one');
+file_put_contents($fPass, "short-phrase\n");
+[, , $body] = $fReq('GET', '/cms/api/setup');
+check($body['open'] === false && $body['reason'] === 'passphrase-short', 'a passphrase under ' . Standalone::MIN_PASSPHRASE . ' characters is not taken');
+// As Notepad writes it: a BOM, and CRLF.
+$phrase = 'まつりの合言葉-' . bin2hex(random_bytes(8));
+file_put_contents($fPass, "\xEF\xBB\xBF" . $phrase . "\r\n");
+[, , $body] = $fReq('GET', '/cms/api/setup');
+check($body === ['wge' => 1, 'ok' => true, 'open' => true], 'with a passphrase file, one can be made (and nothing else is said)');
+[$status, , $body] = $fReq('POST', '/cms/api/setup/check', ['passphrase' => 'not-it']);
+check($status === 401 && $body['reason'] === 'wrong-passphrase' && !isset($body['probes']), 'a wrong passphrase is refused, and the addresses are not shown');
+[$status, , $body] = $fReq('POST', '/cms/api/setup/check', ['passphrase' => $phrase]);
+check($status === 200 && $body['probes'] === ['/cms/wge-x/data/probe.txt'], 'the right one (without the BOM and the line end) shows the addresses to try from the browser');
+[$status, , $body] = $fReq('POST', '/cms/api/setup', ['passphrase' => $phrase, 'name' => 'chief', 'password' => 'short']);
+check($status === 422 && $body['reason'] === 'password-short' && !$fAccounts->hasUsers() && is_file($fPass), 'a short password makes no one, and the passphrase stays');
+[$status, $headers, $body] = $fReq('POST', '/cms/api/setup', ['passphrase' => $phrase, 'name' => 'Chief', 'password' => 'chief-password-1']);
+check($status === 200 && $body['account'] === ['name' => 'chief', 'role' => 'admin', 'can' => ['edit', 'publish', 'admin']] && $body['passphraseRemoved'] === true && !is_file($fPass), 'the first admin is made, and the passphrase file goes');
+check(preg_match('/^__Secure-wge-session=[A-Za-z0-9_-]{43}; Path=\/cms\/; HttpOnly; SameSite=Strict; Secure$/D', $headers['Set-Cookie'] ?? '') === 1, 'signed in at once, the cookie kept to the folder: ' . ($headers['Set-Cookie'] ?? ''));
+check($body['siteHtaccess'] === 'written' && file_get_contents($fSite . '/.htaccess') === Htaccess::site(), 'the published site\'s folder gets its .htaccess block');
+$chief = explode(';', substr($headers['Set-Cookie'], strlen('__Secure-wge-session=')))[0];
+[$status, , $body] = $fReq('GET', '/cms/api/ping', null, '__Secure-wge-session=' . $chief);
+check($status === 200 && $body['account']['name'] === 'chief', 'and the session works under the folder');
+// However the first admin came (--add-admin too), publishing puts the site's block back in place.
+unlink($fSite . '/.htaccess');
+$fReq('POST', '/cms/api/pages/top/load', ['initialSource' => $page], '__Secure-wge-session=' . $chief);
+[$status] = $fReq('POST', '/cms/api/pages/top/publish', ['revision' => 0], '__Secure-wge-session=' . $chief);
+check($status === 200 && is_file($fSite . '/index.html') && file_get_contents($fSite . '/.htaccess') === Htaccess::site(), 'publishing writes the site\'s block where it is missing');
+file_put_contents($fPass, $phrase);
+[, , $body] = $fReq('GET', '/cms/api/setup');
+[$status, , $again] = $fReq('POST', '/cms/api/setup', ['passphrase' => $phrase, 'name' => 'second', 'password' => 'second-password-1']);
+check($body['open'] === false && $body['reason'] === 'done' && $status === 409 && $again['reason'] === 'done' && count($fAccounts->users()) === 1, 'once there is someone, the passphrase makes no one again, even if its file comes back');
+check($fAccounts->addFirstAdmin('third', 'third-password-1')['reason'] === 'done', 'nor does anything else make a "first" admin');
+unlink($fPass);
+$fDb2 = PageStore::openDatabase('sqlite::memory:');
+$fSa2 = new Standalone(new Accounts($fDb2, $now, hashOptions: $cheap), new Api($fDb2, $fSite, $format, $renderer, $now, hosts: ['example.com']), $fDb2, $packages, $fSite, ['https://example.com'], null, $now, passphraseFile: $fPass);
+file_put_contents($fPass, $phrase);
+for ($i = 0; $i < 5; $i++) {
+    $fSa2->handle('POST', '/api/setup/check', json_encode(['passphrase' => 'guess-' . $i]), ['host' => 'example.com'] + $json);
+}
+[$status, $headers, $out] = $fSa2->handle('POST', '/api/setup/check', json_encode(['passphrase' => $phrase]), ['host' => 'example.com'] + $json);
+check($status === 429 && json_decode($out, true)['reason'] === 'throttled', 'guessing the passphrase is limited as signing in is');
+[, $headers] = $fSa2->handle('GET', '/', '', ['host' => 'example.com']);
+check($headers['Location'] === '/editor/', 'at the root, / goes to /editor/');
+$fSa2 = null;
+$fDb2 = null;
+$fSa = null;
+$fApi = null;
+$fDb = null;
+@unlink($fPass);
+removeTree($fSite);
+
+// ------------------------------------------------- part 14: the entry (standalone-entry.php)
 
 $data = $site . '-data';
 $run = static function (array $args, string $stdin, array $env = []) use ($data): array {

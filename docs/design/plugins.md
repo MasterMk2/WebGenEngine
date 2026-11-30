@@ -94,7 +94,7 @@
 `Api` は役割を持たない（foundation.md §2）。
 
 - 前段の形（server.md §6）：前段のアプリが中継する道に、`GET /api/plugins` と `POST /api/plugins/{id}/enable`・`/disable` を足し、管理者だけに許す。足すまでは、前段の後ろではプラグインの一覧が開けない（`plugins.html` は「読み込めませんでした」を出す）
-- 単独の形（standalone.md）：foundation.md §2 の「道 → 権限」の表に、3 つとも `admin` の行で足す
+- 単独の形（standalone.md）：foundation.md §2 の「道 → 権限」の表に、3 つとも `admin` の行で足す。編集画面と公開サイトが同じオリジンのときは、`viewer-script` を持つプラグインを有効にできない（運営者が設定で許したときを除く。standalone.md §8.3）
 - 開発用の `router.php`：127.0.0.1 だけなので、誰でも使える
 
 ## 6. 確かめたこと（2026-11-30）

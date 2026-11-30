@@ -42,4 +42,13 @@ jobs:
       - name: Standalone tests
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-standalone.php
       - name: Entries parse
-        run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php
+        run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php
+
+  # The files for a rental server under Apache: what is served and what is refused (standalone.md §8.6).
+  apache:
+    runs-on: ubuntu-latest
+    container: php:8.3-apache
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rental server layout under Apache
+        run: sh packages/server/test-apache.sh --here
