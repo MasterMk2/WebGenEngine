@@ -148,6 +148,15 @@ small { font-size: var(--wge-font-size-sm); }
   .wge-nav { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 }
 
+/* The language switch (i18n.md §4): the server fills it with the page's other published languages,
+   the one shown named but not a link. With no other language it is empty and takes no room. */
+.wge-lang-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 0.125rem 0.25rem; }
+.wge-lang-switch:empty { display: none; }
+.wge-lang-current, .wge-lang-link { display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: 0.5rem; font-size: var(--wge-font-size-sm); white-space: nowrap; }
+.wge-lang-current { color: inherit; }
+.wge-lang-link { font-weight: 700; text-decoration: none; }
+.wge-lang-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
 /* A list of data (data.md §4): cards in as many columns as fit, grouped under a heading each, with
    links to the groups first. A card that a link points at (exhibitors.html#…) is outlined. */
 .wge-collection { display: flex; flex-direction: column; gap: var(--wge-space-lg); }

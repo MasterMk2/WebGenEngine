@@ -20,7 +20,7 @@ const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const ABSOLUTE_URL = /^https?:\/\/[^\s"<>]+$/;
 // A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket.
 const FONT_STYLESHEET = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~:\/?#@!$&()*+,;=%-]*$/;
-const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName'];
+const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates'];
 // Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them.
 const SCRIPT_SOURCE = /^(?:'self'|https?:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/(?:[A-Za-z0-9._~-]+\/)*)$/;
 const SCRIPT_SRC = /^(?:\.\.\/){0,4}_wge\/plugins\/[a-z][a-z0-9-]{0,31}\/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$/;
@@ -49,6 +49,21 @@ function scriptLines(scripts) {
   return [[`<meta http-equiv="Content-Security-Policy" content="script-src ${escapeAttr(source)}; object-src 'none'; base-uri 'none'">`], tags];
 }
 
+// The same page in other languages (i18n.md §3): a list of {lang, href}, href absolute, each language
+// once; "x-default" names the page for any other language. As PHP reads them, an empty list and an
+// empty object are both none.
+function alternatesOk(v) {
+  if (typeof v !== 'object' || (!Array.isArray(v) && Object.keys(v).length > 0)) return false;
+  const langs = new Set();
+  for (const a of Array.isArray(v) ? v : []) {
+    if (a === null || typeof a !== 'object' || Array.isArray(a) || Object.keys(a).length !== 2) return false;
+    if (typeof a.lang !== 'string' || !(a.lang === 'x-default' || LANG.test(a.lang)) || langs.has(a.lang)) return false;
+    if (typeof a.href !== 'string' || !ABSOLUTE_URL.test(a.href)) return false;
+    langs.add(a.lang);
+  }
+  return true;
+}
+
 // The description and the page's address for search and sharing (rendering.md §5).
 function headLines(title, head) {
   const has = (k) => Object.prototype.hasOwnProperty.call(head, k) && head[k] !== null && head[k] !== undefined;
@@ -58,15 +73,20 @@ function headLines(title, head) {
     const v = head[k];
     const ok = k === 'url' || k === 'image' ? typeof v === 'string' && ABSOLUTE_URL.test(v)
       : k === 'type' ? v === 'website' || v === 'article'
-        : typeof v === 'string';
+        : k === 'alternates' ? alternatesOk(v)
+          : typeof v === 'string';
     if (!ok) throw new RenderError('E_HEAD', `head.${k}`, '使えない値です');
   }
   const meta = (attr, name, content) => `<meta ${attr}="${name}" content="${escapeAttr(content)}">`;
   const description = has('description') ? head.description : '';
+  // Next to the canonical address, or after the description when the page has no address.
+  const alternates = has('alternates') && Array.isArray(head.alternates)
+    ? head.alternates.map((a) => `<link rel="alternate" hreflang="${escapeAttr(a.lang)}" href="${escapeAttr(a.href)}">`) : [];
   const lines = [];
   if (description !== '') lines.push(meta('name', 'description', description));
-  if (!has('url')) return lines;
+  if (!has('url')) return [...lines, ...alternates];
   lines.push(`<link rel="canonical" href="${escapeAttr(head.url)}">`);
+  lines.push(...alternates);
   lines.push(meta('property', 'og:type', has('type') ? head.type : 'website'));
   lines.push(meta('property', 'og:title', title));
   lines.push(meta('property', 'og:url', head.url));
@@ -167,8 +187,9 @@ export function createRenderer(schema, theme, baseCss) {
   // an inert placeholder so its content never runs inside the editor. `inert` is the preview of
   // what is not edited there (the site's header and footer): the same placeholders, no paths.
   // Otherwise Html content is sanitized unless `trustRaw` says its author may publish raw HTML (§7).
-  // `label` names a Collection's frame in the editor (the type's name, data.md §4).
-  function renderNode(node, indent, path, trustRaw, inert = false, label = null) {
+  // `labels` name the frames in the editor: `collection(props)` a Collection's (the type's name,
+  // data.md §4), `langSwitch` the language switch's (i18n.md §4).
+  function renderNode(node, indent, path, trustRaw, inert = false, labels = {}) {
     if (node.type === 'comment') return null;
     const comp = components.get(node.type);
     const at = path ? ` data-wge-path="${path.join('.')}"` : '';
@@ -179,7 +200,8 @@ export function createRenderer(schema, theme, baseCss) {
     // An Embed loads another page: in the editor (on the editor's own origin) it is a frame with its
     // title only, the size it will take, and nothing loaded.
     if ((path || inert) && comp.preview === 'placeholder') {
-      const words = comp.render.collection ? (label?.(node.props) ?? node.props.type) : (node.props.title ?? comp.name);
+      const words = comp.render.collection ? (labels.collection?.(node.props) ?? node.props.type)
+        : comp.render.langSwitch ? (labels.langSwitch ?? comp.name) : (node.props.title ?? comp.name);
       return `<div${at} class="${['wge-edit-raw', ...classesOf(comp, node.props)].join(' ')}">${escapeText(words)}</div>`;
     }
     const [tag, open] = openTag(comp, node, path);
@@ -196,7 +218,7 @@ export function createRenderer(schema, theme, baseCss) {
       // add anyway), so the page's elements are the ones written.
       const wrap = comp.render.inner;
       const inner = indent + (wrap ? '    ' : '  ');
-      const kids = node.children.map((c, i) => renderNode(c, inner, path && [...path, i], trustRaw, inert, label)).filter((s) => s !== null);
+      const kids = node.children.map((c, i) => renderNode(c, inner, path && [...path, i], trustRaw, inert, labels)).filter((s) => s !== null);
       if (wrap) {
         if (kids.length === 0) return `${open}<${wrap}></${wrap}></${tag}>`;
         return `${open}\n${indent}  <${wrap}>` + kids.map((k) => `\n${inner}${k}`).join('') + `\n${indent}  </${wrap}>\n${indent}</${tag}>`;
@@ -208,9 +230,10 @@ export function createRenderer(schema, theme, baseCss) {
   }
 
   // `annotate` and `inert` are for the editor preview only; published pages never carry them.
-  function renderFragment(doc, indent = '', { annotate = false, trustRaw = false, inert = false, collectionLabel = null } = {}) {
+  function renderFragment(doc, indent = '', { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null } = {}) {
+    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel };
     return doc.children
-      .map((c, i) => renderNode(c, indent, annotate ? [i] : null, trustRaw, inert, collectionLabel))
+      .map((c, i) => renderNode(c, indent, annotate ? [i] : null, trustRaw, inert, labels))
       .filter((s) => s !== null)
       .map((s) => `${indent}${s}\n`)
       .join('');
