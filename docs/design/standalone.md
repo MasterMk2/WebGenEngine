@@ -26,7 +26,7 @@
 | `tools/build-rental.php` | レンタルサーバーに置くファイル一式を作る（§8.5） |
 | `run-dev-standalone.sh` | 開発用。Docker で起こし、127.0.0.1:8770 だけに出す。`.claude/launch.json` の `editor-standalone` |
 | `test-standalone.php` | テスト（§9・§8.6）。`test-docker.sh` と CI で `test.php` と並べて回す |
-| `test-apache.sh`・`test-apache.php` | 一式を `php:8.3-apache` の Apache の下に 2 通りに置き、配るもの・断るものを HTTP で取りに行く（§8.6）。CI にも足した |
+| `test-apache.sh`・`test-apache.php` | 一式を `php:8.3-apache` の Apache の下に 3 通りに置き、配るもの・断るものを HTTP で取りに行く（§8.6）。CI にも足した |
 | `editor/session.mjs` | エディタの各画面で共通：ログイン画面へ送る、ツールバーの名前とログアウト、役割に無いボタンを隠す、期限切れのときに画面を残したままログインし直す |
 | `editor/login.html`・`login.mjs` | ログイン画面 |
 | `editor/account.html`・`account.mjs` | 自分のパスワードを変える。管理者には利用者の管理 |
@@ -166,7 +166,7 @@ wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standal
 
 `http://127.0.0.1:8770/editor/` を開く。アプリ内のブラウザでは `.claude/launch.json` の `editor-standalone`。データは `packages/server/data/standalone/`（Git の対象外）。止めても残ったときは `wsl -d Ubuntu -- docker rm -f wge-standalone-8770`。
 
-レンタルサーバーに置く一式は `php tools/build-rental.php <出力先>` で作る（§8.5）。Apache の下で試すときは `wsl -d Ubuntu -- sh packages/server/test-apache.sh --serve`（`php:8.3-apache` で §8.6 の 2 通りを並べ、127.0.0.1:8081〜8083 だけに出す。合言葉はコンテナの中のデータのフォルダの `first-admin.txt`。止めるのは `docker rm -f wge-rental-dev`）。WSL では `docker run -d` で切り離すと、WSL が止まってコンテナも消えるので、前に置いたまま起こす。
+レンタルサーバーに置く一式は `php tools/build-rental.php <出力先>` で作る（§8.5）。Apache の下で試すときは `wsl -d Ubuntu -- sh packages/server/test-apache.sh --serve`（`php:8.3-apache` で §8.6 の 3 通りを並べ、127.0.0.1:8081〜8085 だけに出す。合言葉はコンテナの中のデータのフォルダの `first-admin.txt`。止めるのは `docker rm -f wge-rental-dev`）。WSL では `docker run -d` で切り離すと、WSL が止まってコンテナも消えるので、前に置いたまま起こす。
 
 本番に近い形では、HTTPS の逆プロキシの後ろで `php -S 127.0.0.1:<port> packages/server/standalone-entry.php` を動かし、`WGE_ORIGIN=https://<編集画面のホスト>` を渡す。逆プロキシは `Host` を書き換えずに渡すこと（nginx の `proxy_pass` の既定は上流の名前に変えるので、`proxy_set_header Host $host;` が要る。書き換わるとすべて 403 になる）。管理者のパスワードを忘れたら、CLI で別の管理者を作り、その人が画面から再設定する。
 
@@ -205,6 +205,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - B は 1 契約 1 ドメインで分けられないとき。編集画面は `/cms` の下の道だけを読み、前置きを外してから表（§3）を引く。`/cms` と `/cms/` は `/cms/editor/` へ送る
 - フォルダに置くときの Cookie は `Path=/cms/` で、名前は `__Secure-wge-session`（`__Host-` は `Path=/` が条件のため）。根に置くときは今までどおり `__Host-wge-session`
 - **Cookie の Path は守りの境界ではない。** 同じオリジンのページは、`iframe` などを使えば Path の違う Cookie の付く要求も出せる。B で守りになるのは、公開ページでスクリプトを動かさないこと（§8.3）と、無害化（rendering.md §7）
+- `siteDir` を編集画面の公開フォルダ（または WGE のフォルダ）と同じにすると、起動しない（503。理由はエラーログ）。公開サイトの区画が編集画面の区画に置き換わり、`index.php` が拒否されて画面から直せなくなるため。1 ドメインの契約で編集画面を根に置き、`siteDir` も同じ `public_html` にする間違いを止める
 - WGE のフォルダ（本体・設定・データ）は、公開フォルダの外を既定にする。**名前は外に置くときも乱数（`wge-` と 16 桁）にし、フォルダと `data/` の両方に `.htaccess` の拒否を必ず入れる**（R7：置き場所にかかわらず。ロリポップでは外が別のドメインの公開領域になりうる）
 - 外に置けない契約では、`--inside` で作った一式で WGE のフォルダを編集画面の公開フォルダの中に置く。そのときも中身は配られない（§8.2、§8.6）
 - B で、編集画面と同じ場所を指すページ（サイトの形で書き出し先 `cms/index.html`）は公開できてしまう（`Api` は変えていない）。書かれるだけで、編集画面の `.htaccess` がすべてを `index.php` へ回すので見えず、編集画面も止まらない（§8.6）。サイトの形は WGE が書いていないファイルを上書きしない（site.md §4）ので、`index.php` と `.htaccess` は残る
@@ -273,7 +274,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 
 ### 8.6 確かめたこと（2026-11-30）
 
-- `test-apache.sh`：一式を `php:8.3-apache`（Apache 2.4、mod_php）の中に 3 通りに置き、HTTP で取りに行った。rewrite ありで 66 件、mod_rewrite を切って 27 件が通過
+- `test-apache.sh`：一式を `php:8.3-apache`（Apache 2.4、mod_php）の中に 3 通りに置き、HTTP で取りに行った。rewrite ありで 68 件、mod_rewrite を切って 27 件が通過
   - **A**（編集画面 `localhost:8081`、公開サイト `localhost:8082`、WGE のフォルダは両方の公開フォルダの外）
     - `/` が `/editor/` へ。エディタと API が `index.php` 越しに `no-store, private` 付きで答える
     - 合言葉で管理者を作る（外にあるので、試すアドレスは無い）。Cookie は `Path=/`
@@ -293,11 +294,12 @@ B            https://example.com/       公開サイトの公開フォルダ（W
     - サイトのアドレスから WGE のフォルダ（sqlite・合言葉・設定・PHP・フォルダそのもの）は 403 か 404。そこに置いた `index.php` も動かない
     - サイトのアドレスで `/cms/`・`/cms/editor/`・`/cms/api/ping` を開いても、編集画面としては答えない（`Host` が違う）
     - 設置：編集画面の公開フォルダの外なので試すアドレスは無い。サイトの区画は書かれる（編集画面と WGE のフォルダはサイトのスクリプトとして数えない）。その下でも編集画面は動き、公開ページがサイトのアドレスに出る
+    - `siteDir` を編集画面の公開フォルダにすると 503 になり、編集画面の区画は残る。戻すと開く
   - **mod_rewrite なし**：編集画面は 404。B と C の WGE のフォルダの中身（sqlite・`probe.txt`・プラグイン・設定・PHP・`.htaccess`）は 403。どこの `.php` も動かない（A のフォームは区画を書いたあとなので 403）。公開サイトはそのまま配られる
-- `.htaccess` の規則を弱めた複製（拒否を許可に、サイトの区画のスクリプト拒否を外す、編集画面の区画の拒否を外す、拒否の区画の `<Files "*">` を外す）で、それぞれテストが落ちることを確かめた。最後のもので §8.2 の「`<Files>` が勝つ」穴を見つけて直した
-- `test-standalone.php`：358 件（PHP 8.3.36・8.5.12）。§9 のものに加えて次を確かめた
+- `.htaccess` の規則を弱めた複製（拒否を許可に、サイトの区画のスクリプト拒否を外す、編集画面の区画の拒否を外す、拒否の区画の `<Files "*">` を外す）で、それぞれテストが落ちることを確かめた。最後のもので §8.2 の「`<Files>` が勝つ」穴を見つけて直した。これは配置を 3 通りにして `siteHtaccess` を足す前の試験で回した
+- `test-standalone.php`：359 件（PHP 8.3.36・8.5.12）。§9 のものに加えて次を確かめた
   - フォルダと編集画面のアドレスの読み方、`siteUrl` が同じオリジンか、`$_SERVER` からの見出し
-  - `.htaccess` の区画の規則と書き換え。`siteHtaccess` の 3 つの値（`'auto'` はサイトのスクリプトを大文字の拡張子も見つけて書かない・除くフォルダ・区画があれば書き直す）。最初の管理者のあとで区画を消しても、公開で戻る
+  - `.htaccess` の区画の規則と書き換え。`siteHtaccess` の 3 つの値（`'auto'` はサイトのスクリプトを大文字の拡張子も見つけて書かない・除くフォルダ・区画があれば書き直す）。最初の管理者のあとで区画を消しても、公開で戻る。編集画面のフォルダには書かない
   - フォルダの下だけを読むこと、転送、Cookie の名前と Path
   - 合言葉：ファイルが無い・短い・BOM と CRLF・違う・合う・作ったあとはファイルを戻しても作れない・制限
   - 同じオリジンでのスクリプトの拒否と、分かれているときの許可
@@ -308,12 +310,15 @@ B            https://example.com/       公開サイトの公開フォルダ（W
   - エディタで見出しを書き換えて公開 → `http://localhost:8083/` に出る
   - プラグインの画面で有効にしようとすると理由が出て、無効のまま
   - ログアウト
+- 最後の変更（`siteHtaccess`・取得の 2xx の判定・文言）のあとで、もう一度ブラウザで設置の画面を開いた
+  - A：合言葉のあとに「WebGenEngine のフォルダは、この編集画面の公開フォルダの外にあります（…）」、作ったあとに「公開サイトのフォルダにスクリプトがある（contact.php）ため、止めないよう .htaccess の区画を書きませんでした…」
+  - B：合言葉のあとに「公開フォルダの中に置いた WebGenEngine のファイル（3 つ）が、ブラウザから読めないことを確かめました」
 - 確かめていないこと
   - レンタルサーバーの実機（6 社とも）、LiteSpeed（ConoHa・mixhost）
   - FastCGI・CGI の下（`getallheaders()` の無い経路は、テストで値を渡しただけ）
   - 前段のキャッシュ・WAF。HTTPS（`Secure`・`__Secure-` はテストで属性を見ただけ）
   - `DOCUMENT_ROOT` が公開の道と合わない置き方（ユーザーごとのフォルダ・別名など）。試すアドレスがずれると、読めても 404 に見えうる
-  - A と C をブラウザで開くこと（HTTP の試験だけ）
+  - C をブラウザで開くこと、A でエディタを使うこと（設置の画面だけ開いた。ほかは HTTP の試験）
 - CI（GitHub Actions）：`apache` の段（`php:8.3-apache` のコンテナ）を含め、JS・PHP 8.3・8.4・8.5 がすべて通過（PR #35）
 
 ### 8.7 まだのこと（置き方）
@@ -323,6 +328,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - cron（予約投稿・自動更新・自動バックアップ）。MySQL・MariaDB（SQLite が使えない契約）
 - 設定の変更で同じオリジンになったとき、有効なスクリプトを止めること（§8.3）
 - `settings.php` を画面から書くこと（いまは運営者がファイルを書く）
+- ブラウザからの取得の確かめ（§8.4）は、WGE のフォルダが編集画面の公開フォルダの中にあるときだけ働く。入れ子の契約で既定の `../wge-…` が本体の `public_html` の中に入るとき（C）は試すアドレスが無く、守りは拒否の区画だけ（Apache の試験の C で確かめた）
 - `'auto'` で区画を書かなかったことを、設置のあとにも画面で知らせる道（いまは設置の画面と CLI の出力だけ。公開のたびに確かめるが、黙って書かない）
 
 ## 9. 確かめたこと（ログインと役割、2026-11-30）

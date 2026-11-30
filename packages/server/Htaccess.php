@@ -130,6 +130,13 @@ final class Htaccess
         if ($mode === false) {
             return ['state' => 'off'];
         }
+        // Never in a folder of WebGenEngine's or the editor's: their own block would be replaced.
+        $real = realpath($dir);
+        foreach ($skip as $folder) {
+            if ($real !== false && $real === realpath($folder)) {
+                return ['state' => 'failed'];
+            }
+        }
         $current = is_file($dir . '/.htaccess') ? (string) @file_get_contents($dir . '/.htaccess') : '';
         if ($mode !== true && !str_contains($current, self::BEGIN)) {
             $scripts = self::scriptsIn($dir, $skip);

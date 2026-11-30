@@ -116,6 +116,14 @@ if (!in_array($siteHtaccess, ['auto', true, false], true)) {
     return $refuse('siteHtaccess must be "auto", true or false (WGE_SITE_HTACCESS: auto, always or never)');
 }
 $skip = array_values(array_filter([$home, $data, $home !== null && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null]));
+// The site in the editor's own public folder would put the site's .htaccess block in place of the
+// editor's, and index.php would be refused from then on (§8.1): the site needs a folder of its own.
+$siteReal = realpath($site);
+foreach ($skip as $folder) {
+    if ($siteReal !== false && $siteReal === realpath($folder)) {
+        return $refuse('the site\'s folder (siteDir) is the editor\'s public folder or WebGenEngine\'s own; give the site a folder of its own');
+    }
+}
 if (!is_dir($data)) {
     mkdir($data, 0775, true);
 }

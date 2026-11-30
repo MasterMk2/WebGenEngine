@@ -257,6 +257,14 @@ http('POST', "{$editorC}/api/pages/top/load", ['initialSource' => $page], $as);
 [$siteStatus, , $body] = http('GET', "{$siteC}/");
 check($status === 200 && $siteStatus === 200 && str_contains($body, '合成の祭へようこそ'), "C: published and served ({$status} {$siteStatus})");
 refused("{$siteC}/{$homeC}/data/wge.sqlite", 'C: the database, after publishing', 'SQLite format');
+// A likely mistake: the site's folder set to the editor's own public folder. Its block would take
+// the editor's place and lock it out, so nothing is served until it is put right.
+setSetting("/var/www/c/{$homeC}/settings.php", "'siteDir' => '/var/www/c',", "'siteDir' => '/var/www/c/cms',");
+[$status, , $body] = http('GET', "{$editorC}/editor/");
+check($status === 503 && trim($body) === 'not configured' && str_contains((string) file_get_contents('/var/www/c/cms/.htaccess'), 'RewriteRule ^ index.php'), "C: siteDir set to the editor's folder is refused, and the editor's block stays ({$status})");
+setSetting("/var/www/c/{$homeC}/settings.php", "'siteDir' => '/var/www/c/cms',", "'siteDir' => '/var/www/c',");
+[$status] = http('GET', "{$editorC}/editor/");
+check($status === 200, "C: put right, the editor opens again ({$status})");
 
 report();
 

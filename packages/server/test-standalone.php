@@ -587,6 +587,8 @@ check(Htaccess::ensureSite($htDir, 'auto', [])['scripts'] === ['cms/index.php', 
 check(Htaccess::ensureSite($htDir, false, []) === ['state' => 'off'] && !is_file($htDir . '/.htaccess'), 'false: never written');
 check(Htaccess::ensureSite($htDir, true, []) === ['state' => 'written'] && file_get_contents($htDir . '/.htaccess') === Htaccess::site(), 'true: written over the site\'s scripts too');
 check(Htaccess::ensureSite($htDir, 'auto', []) === ['state' => 'kept'], 'a block there already is kept, scripts or not');
+file_put_contents($htDir . '/cms/.htaccess', Htaccess::editor());
+check(Htaccess::ensureSite($htDir . '/cms', true, [$htDir . '/cms']) === ['state' => 'failed'] && file_get_contents($htDir . '/cms/.htaccess') === Htaccess::editor(), 'never in the editor\'s own folder, whose block would be replaced');
 removeTree($htDir);
 
 // In a folder, over https: the cookie keeps to the folder, and __Secure- (no __Host-, which needs the path "/").
