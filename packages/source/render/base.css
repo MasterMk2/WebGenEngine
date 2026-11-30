@@ -149,9 +149,10 @@ small { font-size: var(--wge-font-size-sm); }
    never the page. A row that a link points at (timetable.html#…) is tinted. */
 .wge-table-scroll { max-width: 100%; overflow-x: auto; }
 .wge-data-table th { white-space: nowrap; }
+:is(.wge-bg-primary, .wge-bg-inverse) .wge-data-table th { color: var(--wge-color-text); }
 .wge-data-table a { color: var(--wge-color-primary); }
 .wge-data-row { scroll-margin-top: var(--wge-space-md); }
-.wge-data-row:target > td { background: color-mix(in srgb, var(--wge-color-primary) 12%, var(--wge-color-background)); }
+.wge-data-row:target > td { background: color-mix(in srgb, var(--wge-color-primary) 14%, transparent); }
 /* How the groups are switched (data.md §9.2, §9.6): the bundled script makes the links of a list
    marked so into buttons (filter) or tabs, the chosen one in the colours of a primary button, and
    hides the other groups. Without the script they stay links to the groups' headings. */

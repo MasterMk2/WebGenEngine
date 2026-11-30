@@ -1631,6 +1631,9 @@ $takeBack('data-exhibitor-gone');
 check($status === 200, 'an exhibitor is published, taken back and deleted');
 [$status, $body] = $vwp('/api/pages/data-timetable-bad/load', ['initialSource' => $entry(['name' => '合成の誤り', 'event' => 'Chorus']), 'create' => true]);
 check($status === 422 && $body['code'] === 'E_DATA_VALUE' && $body['field'] === 'event', 'a ref that is no name is refused on saving, naming the field');
+// Nothing of the timetable published yet: a table in groups says so, with no links and no table.
+$putPage('empty', 'empty.html', "<Section>\n  <Collection type=\"timetable\" group=\"day\" view=\"table\" switch=\"tabs\" />\n</Section>\n");
+check(str_contains($vwr('empty.html'), "  <section class=\"wge-section\">\n    <div class=\"wge-collection\">\n      <p class=\"wge-collection-empty\">準備中です。</p>\n    </div>\n  </section>") && !str_contains($vwr('empty.html'), '<nav') && !str_contains($vwr('empty.html'), '<table'), 'a table with none published says it is being prepared, with no links to groups: ' . $listIn($vwr('empty.html')));
 $make('data-timetable-day1-1030', ['name' => '合成のコーラス <b>', 'day' => '10月17日（土）', 'time' => '10:30 〜 11:00', 'event' => 'chorus', 'place' => "中庭\n雨天は体育館", 'site' => 'https://example.com/a?b=1&c=2', 'order' => 2]);
 $make('data-timetable-day1-0930', ['name' => '合成のダンス', 'day' => '10月17日（土）', 'time' => '09:30 〜 10:00', 'event' => 'dance']);
 $make('data-timetable-day2-rest', ['name' => '合成の休憩', 'day' => '10月18日（日）', 'time' => '12:00']);
