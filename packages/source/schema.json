@@ -102,7 +102,7 @@
         { "name": "type", "type": "string", "required": true },
         { "name": "group", "type": "string" },
         { "name": "level", "type": "int", "min": 2, "max": 5 },
-        { "name": "view", "type": "enum", "values": ["cards", "table"] },
+        { "name": "view", "type": "enum", "values": ["cards", "table", "logos"] },
         { "name": "switch", "type": "enum", "values": ["links", "filter", "tabs"] }
       ],
       "render": { "tag": "div", "class": "wge-collection", "close": true, "collection": true },

@@ -1533,7 +1533,7 @@ $badViews = [
     'a picture in a table' => [['version' => 1, 'types' => [$ttType, array_merge($exType, ['table' => ['name', 'photo']])]], 'types[1].table[1]'],
     'a column not there' => [$withTt(['table' => ['name', 'nope']]), 'types[0].table[1]'],
     'a column twice' => [$withTt(['table' => ['name', 'time', 'name']]), 'types[0].table[2]'],
-    'logos come in the next part (② of data.md §9)' => [$withTt(['logo' => ['image' => 'name']]), 'types[0].logo'],
+    'a logo whose picture is text (logos are part ②, §9.5)' => [$withTt(['logo' => ['image' => 'name']]), 'types[0].logo.image'],
 ];
 foreach ($badViews as $what => [$decl, $key]) {
     try {
@@ -1727,6 +1727,124 @@ $vw->rebuildSite();
 check(!str_contains($vwr('timetable.html'), '.html#') && !str_contains($vwr('exhibitors.html') . $vwr('cards.html'), '#dance"') && str_contains($vwr('timetable.html'), '<td>合成のダンス</td><td>合成ダンス部のダンス</td>') && str_contains($vwr('exhibitors.html'), '<td>合成のダンス</td><td>合成ダンス部のダンス</td>'), 'without the page of the type pointed to, no link is written: ' . $listIn($vwr('timetable.html')));
 $vw = null;
 removeTree($vwDir);
+
+// ------------------------------------------------------- part 15: logos (data.md §9.5)
+
+// The declaration: a type's logo is its picture (an image field) and where it goes (a url field, if any).
+$sponsorType = ['id' => 'sponsor', 'label' => '協賛', 'title' => 'name', 'fields' => [
+    ['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true],
+    ['name' => 'tier', 'label' => '区分', 'type' => 'choice', 'values' => ['大', '中', '小', '協力']],
+    ['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image'],
+    ['name' => 'site', 'label' => 'サイト', 'type' => 'url'],
+    ['name' => 'note', 'label' => '備考', 'type' => 'text'],
+], 'sort' => ['tier'], 'logo' => ['image' => 'logo', 'url' => 'site']];
+$withLogo = static fn (mixed $logo): array => ['version' => 1, 'types' => [array_merge($sponsorType, ['logo' => $logo])]];
+$badLogos = [
+    'a logo that is a name' => [$withLogo('logo'), 'types[0].logo'],
+    'a logo as a list' => [$withLogo(['logo']), 'types[0].logo'],
+    'a logo that is null' => [$withLogo(null), 'types[0].logo'],
+    'a logo without its picture' => [$withLogo(['url' => 'site']), 'types[0].logo.image'],
+    'a picture that is text' => [$withLogo(['image' => 'name']), 'types[0].logo.image'],
+    'a picture not there' => [$withLogo(['image' => 'nope']), 'types[0].logo.image'],
+    'a picture as a list' => [$withLogo(['image' => ['logo']]), 'types[0].logo.image'],
+    'where it goes that is text' => [$withLogo(['image' => 'logo', 'url' => 'note']), 'types[0].logo.url'],
+    'where it goes as a number' => [$withLogo(['image' => 'logo', 'url' => 1]), 'types[0].logo.url'],
+    'an unknown name in a logo' => [$withLogo(['image' => 'logo', 'alt' => 'name']), 'types[0].logo.alt'],
+];
+foreach ($badLogos as $what => [$decl, $key]) {
+    try {
+        Data::fromDeclaration($decl);
+        check(false, "types.json §9.5: {$what} is refused");
+    } catch (DataError $e) {
+        check($e->key === $key, "types.json §9.5: {$what} is refused at {$key}, not {$e->key}");
+    }
+}
+check(Data::fromDeclaration($withLogo(['image' => 'logo']))->has('sponsor'), 'types.json §9.5: a logo without where it goes');
+
+// A site with the sponsors, and a type without a logo.
+$lgDecl = ['version' => 1, 'types' => [$sponsorType, ['id' => 'news', 'label' => 'お知らせ', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '題名', 'type' => 'text']]]]];
+$lgDir = sys_get_temp_dir() . '/wge-test-logos-' . bin2hex(random_bytes(4));
+mkdir($lgDir);
+$lgClock = 4_000_000;
+$lg = new Api(PageStore::openDatabase('sqlite::memory:'), $lgDir, $format, $renderer, static function () use (&$lgClock): int {
+    return $lgClock += 1000;
+}, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), data: Data::fromDeclaration($lgDecl));
+$lgp = static fn (string $path, array $body): array => $lg->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$lgr = static fn (string $path): string => (string) @file_get_contents($lgDir . '/' . $path);
+$lgMake = static function (string $id, array $fields, bool $publish = true) use ($lgp, $entry): void {
+    $lgp("/api/pages/{$id}/load", ['initialSource' => $entry($fields), 'create' => true]);
+    if ($publish) {
+        $lgp("/api/pages/{$id}/publish", ['revision' => 0]);
+    }
+};
+$lgPage = static function (string $id, string $path, string $source) use ($lgp): void {
+    $lgp("/api/pages/{$id}/load", ['initialSource' => $source, 'meta' => ['title' => $id, 'path' => $path]]);
+    $lgp("/api/pages/{$id}/publish", ['revision' => 0]);
+};
+[, $body] = $lg->handle('GET', '/api/ping', '', []);
+check(!array_key_exists('logo', $body['types'][0] ?? []) && ($body['types'][0]['id'] ?? null) === 'sponsor', 'ping gives the editor no logo');
+
+$lgMake('data-sponsor-sample-a', ['name' => '合成株式会社', 'tier' => '中', 'logo' => '../media/0123456789abcdef.png', 'site' => 'https://example.com/a?b=1&c=2']);
+$lgMake('data-sponsor-sample-b', ['name' => '合成商店 <b>', 'tier' => '小', 'logo' => '../media/1111111111111111.jpg']);
+$lgMake('data-sponsor-sample-c', ['name' => '合成の会', 'tier' => '協力', 'site' => '/about.html']);
+$lgMake('data-sponsor-sample-d', ['name' => '合成の個人']);
+$lgMake('data-sponsor-sample-e', ['name' => '合成の大会社', 'tier' => '大', 'logo' => '../media/2222222222222222.webp', 'site' => 'https://example.com/e'], false);
+$lgPage('sponsors', 'sponsors.html', "<Section>\n  <Collection type=\"sponsor\" group=\"tier\" view=\"logos\" switch=\"filter\" />\n</Section>\n");
+$lgPage('all', 'all.html', "<Section>\n  <Collection type=\"sponsor\" view=\"logos\" />\n  <Collection type=\"news\" view=\"logos\" />\n</Section>\n");
+$lgPage('en-sponsors', 'en/sponsors.html', "<Section>\n  <Collection type=\"sponsor\" group=\"tier\" view=\"logos\" />\n</Section>\n");
+
+$logos = <<<'HTML'
+    <div class="wge-collection">
+      <nav class="wge-collection-jump wge-collection-filter" aria-label="協賛の区分">
+        <a href="#sponsor--1">中（1）</a>
+        <a href="#sponsor--2">小（1）</a>
+        <a href="#sponsor--3">協力（1）</a>
+        <a href="#sponsor--4">未分類（1）</a>
+      </nav>
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title" id="sponsor--1">中</h2>
+        <ul class="wge-logos wge-logos-md">
+          <li class="wge-logo" id="sample-a"><a class="wge-logo-link" href="https://example.com/a?b=1&amp;c=2"><img class="wge-logo-image" src="media/0123456789abcdef.png" alt="合成株式会社" loading="lazy" decoding="async"></a><p class="wge-logo-name">合成株式会社</p></li>
+        </ul>
+      </section>
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title" id="sponsor--2">小</h2>
+        <ul class="wge-logos wge-logos-sm">
+          <li class="wge-logo" id="sample-b"><span class="wge-logo-link"><img class="wge-logo-image" src="media/1111111111111111.jpg" alt="" loading="lazy" decoding="async"></span><p class="wge-logo-name">合成商店 &lt;b&gt;</p></li>
+        </ul>
+      </section>
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title" id="sponsor--3">協力</h2>
+        <ul class="wge-logos wge-logos-sm">
+          <li class="wge-logo" id="sample-c"><a class="wge-logo-link" href="about.html">合成の会</a></li>
+        </ul>
+      </section>
+      <section class="wge-collection-group">
+        <h2 class="wge-collection-group-title" id="sponsor--4">未分類</h2>
+        <ul class="wge-logos wge-logos-md">
+          <li class="wge-logo" id="sample-d"><span class="wge-logo-link">合成の個人</span></li>
+        </ul>
+      </section>
+    </div>
+HTML;
+$sp = $lgr('sponsors.html');
+check(str_contains($sp, "\n" . $logos . "\n"), 'logos in groups: sized by where the group\'s value is declared (中 md though 大 has none published, 小 and 協力 sm, 未分類 md); a picture named by its title when it links, a <span> and no alt without an address, the name alone in the frame without a picture; every value escaped: ' . $sp);
+check(!str_contains($sp, ' view="') && !str_contains($sp, 'sample-e'), 'the attribute is not written, and a draft is not listed');
+$all = $lgr('all.html');
+check(str_contains($all, "<div class=\"wge-collection\">\n      <ul class=\"wge-logos wge-logos-md\">\n        <li class=\"wge-logo\" id=\"sample-a\">") && substr_count($all, '<li class="wge-logo"') === 4 && !str_contains($all, '<nav'), 'logos without groups are one grid of md');
+check(str_contains($all, "  <div class=\"wge-collection\"></div>\n  </section>"), 'view="logos" for a type without a logo leaves the list empty');
+$en = $lgr('en/sponsors.html');
+check(str_contains($en, 'src="../media/0123456789abcdef.png"') && str_contains($en, '<a class="wge-logo-link" href="../about.html">合成の会</a>') && str_contains($en, 'href="https://example.com/a?b=1&amp;c=2"'), 'one folder down, the pictures and the site\'s own addresses are relative to it; another site\'s as it is');
+// The first group published: it comes first and large; the second stays md.
+$lgp('/api/pages/data-sponsor-sample-e/publish', ['revision' => 0]);
+$sp = $lgr('sponsors.html');
+check(str_contains($sp, "<a href=\"#sponsor--1\">大（1）</a>\n        <a href=\"#sponsor--2\">中（1）</a>") && str_contains($sp, "id=\"sponsor--1\">大</h2>\n        <ul class=\"wge-logos wge-logos-lg\">") && str_contains($sp, "id=\"sponsor--2\">中</h2>\n        <ul class=\"wge-logos wge-logos-md\">"), 'publishing one of the first group writes it first, large, and the second stays md');
+$before = $lgr('sponsors.html');
+unlink($lgDir . '/sponsors.html');
+$lg->rebuildSite();
+check($lgr('sponsors.html') === $before, 'a rebuild writes the logos as publishing did');
+$lg = null;
+removeTree($lgDir);
 
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";

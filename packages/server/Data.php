@@ -82,7 +82,7 @@ final class Data
             if (!self::isMap($type)) {
                 throw new DataError($at, 'オブジェクトにしてください');
             }
-            self::onlyKeys($type, ['id', 'label', 'title', 'fields', 'sort', 'card', 'page', 'links', 'table'], $at);
+            self::onlyKeys($type, ['id', 'label', 'title', 'fields', 'sort', 'card', 'page', 'links', 'table', 'logo'], $at);
             $id = $type['id'] ?? null;
             if (!is_string($id) || preg_match(self::TYPE_ID, $id) !== 1) {
                 throw new DataError("{$at}.id", '英小文字で始まる英小文字・数字 16 文字までにしてください');
@@ -151,12 +151,26 @@ final class Data
                     throw new DataError("{$at}.table[{$j}]", "「{$name}」が 2 つあります");
                 }
             }
+            // Its picture and where it goes, when it is shown as a logo (data.md §9.5); named by its title.
+            $logo = $type['logo'] ?? null;
+            if (array_key_exists('logo', $type)) {
+                if (!self::isMap($logo)) {
+                    throw new DataError("{$at}.logo", 'オブジェクトにしてください');
+                }
+                self::onlyKeys($logo, ['image', 'url'], "{$at}.logo");
+                if (!is_string($logo['image'] ?? null) || ($fields[$logo['image']]['type'] ?? null) !== 'image') {
+                    throw new DataError("{$at}.logo.image", '絵にする image の項目の名前にしてください');
+                }
+                if (array_key_exists('url', $logo) && (!is_string($logo['url']) || ($fields[$logo['url']]['type'] ?? null) !== 'url')) {
+                    throw new DataError("{$at}.logo.url", '行き先にする url の項目の名前にしてください');
+                }
+            }
             foreach (array_values($fields) as $j => $field) {
                 if ($field['type'] === 'ref') {
                     $refs[] = ["{$at}.fields[{$j}].to", $field['to'], $id];
                 }
             }
-            $types[$id] = ['id' => $id, 'label' => $type['label'], 'title' => $title, 'fields' => $fields, 'sort' => $sort, 'card' => $card, 'page' => $page, 'links' => $links, 'table' => $table];
+            $types[$id] = ['id' => $id, 'label' => $type['label'], 'title' => $title, 'fields' => $fields, 'sort' => $sort, 'card' => $card, 'page' => $page, 'links' => $links, 'table' => $table, 'logo' => $logo];
         }
         // A ref points to another type of this same declaration only (types.json's to its own, a
         // plugin's to its own: each is read alone first), never to its own type (data.md §9.1).
@@ -508,10 +522,10 @@ final class Data
     // ------------------------------------------------------------ the list in a page (data.md §4, §9)
 
     /**
-     * The inside of a Collection: its published things as cards or as a table ("view"), grouped
+     * The inside of a Collection: its published things as cards, a table or logos ("view"), grouped
      * when "group" says so, the groups' links marked for a script when "switch" says so. Lines are
-     * indented from $indent; null leaves the Collection empty (a type, a group field or a table
-     * that is not declared). $published gives the published things of a type in its order: those
+     * indented from $indent; null leaves the Collection empty (a type, a group field, a table or a
+     * logo that is not declared). $published gives the published things of a type in its order: those
      * of the list, and those its refs point to. $relative makes a picture's address (../media/…)
      * and a link from the site's root (/…) relative to the page (Site::relative). $here is the
      * page's own path, so that a link to a thing listed on it is the thing's anchor alone.
@@ -530,8 +544,9 @@ final class Data
         if ($group !== null && ($type['fields'][$group]['type'] ?? null) !== 'choice') {
             return null;
         }
-        $asTable = ($props['view'] ?? 'cards') === 'table';
-        if ($asTable && $type['table'] === []) {
+        // A table or logos of a type that does not say how is left empty (data.md §9.5).
+        $view = $props['view'] ?? 'cards';
+        if (($view === 'table' && $type['table'] === []) || ($view === 'logos' && $type['logo'] === null)) {
             return null;
         }
         $level = isset($props['level']) ? (int) $props['level'] : 2;
@@ -547,9 +562,12 @@ final class Data
             return $index[$typeId][self::PREFIX . $typeId . '-' . $key] ?? null;
         };
         $at = ['find' => $find, 'relative' => $relative, 'here' => $here];
-        $list = fn (array $things, string $in, ?string $group): string => $asTable
-            ? $this->table($type, $things, $in, $at)
-            : $this->cards($type, $things, $in, $group === null ? $level : min(6, $level + 1), $group, $at);
+        // $value is the group's own value: null without groups, and for the things with none.
+        $list = fn (array $things, string $in, ?string $value): string => match ($view) {
+            'table' => $this->table($type, $things, $in, $at),
+            'logos' => $this->logos($type, $things, $in, self::logoSize($type, $group, $value), $at),
+            default => $this->cards($type, $things, $in, $group === null ? $level : min(6, $level + 1), $group, $at),
+        };
         if ($group === null) {
             return $list($things, $in, null);
         }
@@ -581,7 +599,7 @@ final class Data
             $h = 'h' . $level;
             $out .= $in . '<section class="wge-collection-group">' . "\n";
             $out .= $in . '  <' . $h . ' class="wge-collection-group-title" id="' . $anchors[$name] . '">' . self::h($label((string) $name)) . '</' . $h . '>' . "\n";
-            $out .= $list($things, $in . '  ', $group);
+            $out .= $list($things, $in . '  ', str_ends_with((string) $name, "\0") ? null : (string) $name);
             $out .= $in . "</section>\n";
         }
         return $out;
@@ -659,6 +677,47 @@ final class Data
         $out .= $in . "    </tbody>\n";
         $out .= $in . "  </table>\n";
         return $out . $in . "</div>\n";
+    }
+
+    /**
+     * The things as a grid of logos (data.md §9.5): each its picture, named by its title (the
+     * picture's alt, as it is the link's name), linking where the type's logo says; its name
+     * under it, never a link (one place, one link). Without an address the frame is a <span>, and
+     * the picture says nothing (the name under it does); without a picture the frame holds the
+     * name alone, and there is no line for it under.
+     *
+     * @param array{find: \Closure, relative: \Closure, here: ?string} $at
+     */
+    private function logos(array $type, array $things, string $in, string $size, array $at): string
+    {
+        $logo = $type['logo'];
+        $out = $in . '<ul class="wge-logos wge-logos-' . $size . '">' . "\n";
+        foreach ($things as $thing) {
+            $v = $thing['values'];
+            $name = self::h(self::text($v[$type['title']] ?? ''));
+            $url = isset($logo['url']) && !self::isEmpty($v[$logo['url']] ?? '') ? ($at['relative'])((string) $v[$logo['url']]) : null;
+            $image = self::isEmpty($v[$logo['image']] ?? '') ? null : ($at['relative'])((string) $v[$logo['image']]);
+            $inside = $image === null ? $name : '<img class="wge-logo-image" src="' . self::h($image) . '" alt="' . ($url === null ? '' : $name) . '" loading="lazy" decoding="async">';
+            $frame = $url === null ? '<span class="wge-logo-link">' . $inside . '</span>' : '<a class="wge-logo-link" href="' . self::h($url) . '">' . $inside . '</a>';
+            $under = $image === null ? '' : '<p class="wge-logo-name">' . $name . '</p>';
+            $out .= $in . '  <li class="wge-logo" id="' . self::h(self::keyOf($thing['id'])) . '">' . $frame . $under . "</li>\n";
+        }
+        return $out . $in . "</ul>\n";
+    }
+
+    /**
+     * How large a group's logos are (data.md §9.5): by where its value is declared, never by how
+     * many there are or which groups are shown. The first value lg, the second md, the others sm;
+     * those with none, and a list without groups, md.
+     */
+    private static function logoSize(array $type, ?string $group, ?string $value): string
+    {
+        $at = $group === null || $value === null ? false : array_search($value, $type['fields'][$group]['values'], true);
+        return match ($at) {
+            false, 1 => 'md',
+            0 => 'lg',
+            default => 'sm',
+        };
     }
 
     /**

@@ -51,7 +51,7 @@ const VALUES = {
   narrow: '狭い', normal: '標準', wide: '広い', full: '全幅', auto: '元のまま', sm: '小', md: '中', lg: '大',
   card: 'カード', notice: 'お知らせ枠', row: 'この行の見出し', col: 'この列の見出し', page: '今いる所として目立たせる',
   // How a list of data is shown, and how its groups are switched (data.md §9.2).
-  cards: 'カード', table: '表', links: '区分の見出しへのリンク', filter: '絞り込みのボタン', tabs: 'タブ（区分を 1 つずつ）',
+  cards: 'カード', table: '表', logos: 'ロゴの格子', links: '区分の見出しへのリンク', filter: '絞り込みのボタン', tabs: 'タブ（区分を 1 つずつ）',
 };
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
@@ -1167,7 +1167,7 @@ let menuTarget = null;
 let dataTypes = [];
 const collectionLabel = (props) => {
   const type = dataTypes.find((t) => t.id === props.type);
-  const view = props.view === 'table' ? '・表' : '';
+  const view = { table: '・表', logos: '・ロゴ' }[props.view] ?? '';
   return type ? `データの一覧：${type.label}${view}（公開すると、公開中の${type.label}がここに並びます）` : `データの一覧：${props.type}（この型はありません。何も出ません）`;
 };
 
@@ -1426,7 +1426,7 @@ function renderProps() {
   if (node.type === 'Collection') {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = '出し方の「表」は、型の宣言に表の列があるときに使えます（無ければ何も出ません）。区分の出し方の「絞り込みのボタン」と「タブ」は、区分で分けた一覧で、プラグイン「一覧の絞り込み」を有効にしたサイトで動きます。動かないときは、区分の見出しへのリンクのままです。';
+    note.textContent = '出し方の「表」は型の宣言に表の列が、「ロゴの格子」はロゴの絵があるときに使えます（無ければ何も出ません）。ロゴは、区分の 1 つ目が大きく、2 つ目が中くらい、3 つ目からは小さく並びます。区分の出し方の「絞り込みのボタン」と「タブ」は、区分で分けた一覧で、プラグイン「一覧の絞り込み」を有効にしたサイトで動きます。動かないときは、区分の見出しへのリンクのままです。';
     panel.append(note);
   }
   if (node.type === 'Embed') {
