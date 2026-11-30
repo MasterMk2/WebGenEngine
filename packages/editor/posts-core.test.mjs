@@ -141,3 +141,16 @@ test('pages in two languages: parts, default paths and the list grouped by origi
   assert.equal(rows[1].translations.en.id, 'en-exh');
   assert.deepEqual(orphans.map((p) => p.id), ['en-gone']);
 });
+
+test('a deleted page is named as the list names it: a post or a page, and where it can be brought back', async () => {
+  const { deletedWords } = await import('./posts-core.mjs');
+  // A blog alone: as before.
+  assert.equal(deletedWords({ site: false, blog: true }), 'この記事は削除されています。記事の一覧の「削除した記事」から元に戻すと、また開いて保存できます。');
+  assert.equal(deletedWords({ site: true, blog: false, id: 'about' }), 'このページは削除されています。ページの一覧の「削除したページ」から元に戻すと、また開いて保存できます。');
+  assert.equal(deletedWords({ site: true, blog: false, id: 'about', types: true }), 'このページは削除されています。ページの一覧の「削除したもの」から元に戻すと、また開いて保存できます。');
+  assert.equal(deletedWords({ site: true, blog: true, id: 'about' }), 'このページは削除されています。一覧の「削除した記事とページ」から元に戻すと、また開いて保存できます。');
+  assert.equal(deletedWords({ site: true, blog: true, id: '20261130-a1b2' }), 'この記事は削除されています。一覧の「削除した記事とページ」から元に戻すと、また開いて保存できます。');
+  assert.equal(deletedWords({ site: true, blog: true, id: 'news', post: true }), 'この記事は削除されています。一覧の「削除した記事とページ」から元に戻すと、また開いて保存できます。');
+  // A site without its blog has no posts, whatever the id.
+  assert.match(deletedWords({ site: true, blog: false, id: '20261130-a1b2' }), /^このページは/);
+});
