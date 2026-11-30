@@ -269,7 +269,7 @@ export function createEntries(types, deps) {
     const of = typeOf(id);
     // A change of the last thing not saved yet goes to that thing first: another thing may be opened
     // from the address with no list between (close() does the same on the way to the list).
-    if (form.ready) await flush();
+    await flushAll(ticket);
     if (ticket !== opening) return;
     // Until this thing is read, the form holds nothing of it nor of the last one: no fields to write
     // in, no buttons, no version to save by. (It used to show the last thing's fields, and what was
@@ -655,10 +655,14 @@ export function createEntries(types, deps) {
   }
 
   async function save() {
+    if (!form.ready) return true;
+    const id = form.id;
     const source = check();
     if (source === null || source === form.savedSource) return true;
     saveState('保存しています…');
-    const res = await deps.call(`/pages/${form.id}/draft`, { source, baseRevision: form.revision });
+    const res = await deps.call(`/pages/${id}/draft`, { source, baseRevision: form.revision });
+    // The form holds another thing now: this answer is of a thing it no longer shows.
+    if (!form.ready || form.id !== id) return res.ok === true;
     if (res.ok) {
       Object.assign(form, { revision: res.revision, savedSource: source, changed: res.unpublishedChanges ?? true });
       saveState('保存しました', 'ok');
@@ -694,6 +698,17 @@ export function createEntries(types, deps) {
   async function flush() {
     if (form.timer !== null) await queueSave();
     else await form.chain;
+  }
+
+  // Before the form leaves its thing: every change of it saved, also those written while a save was
+  // on its way (its fields are there until then), unless another thing is opened meanwhile.
+  async function flushAll(ticket = opening) {
+    if (!form.ready) return;
+    let chain;
+    do {
+      chain = form.chain;
+      await flush();
+    } while (ticket === opening && (form.timer !== null || form.chain !== chain));
   }
 
   async function publish() {
@@ -764,8 +779,9 @@ export function createEntries(types, deps) {
     open,
     // Before leaving the form for the list: the last change saved.
     async close() {
-      opening += 1;
-      if (form.ready) await flush();
+      const ticket = ++opening;
+      await flushAll(ticket);
+      if (ticket !== opening) return;
       Object.assign(form, { id: null, ready: false });
       if (form.listTitle !== null) document.title = form.listTitle;
       $('entry').hidden = true;

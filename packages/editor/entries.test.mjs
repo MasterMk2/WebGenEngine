@@ -104,7 +104,7 @@ const type = { id: 'event', label: '企画', title: 'name', fields: [{ name: 'na
 const sourceOf = (name) => `{\n  "v": 1,\n  "fields": {\n    "name": "${name}"\n  }\n}\n`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Each thing's draft on the "server", and the saves sent; a load waits while held. Every thing is
+// Each thing's draft on the "server", and the saves sent; a load or a save waits while held. Every thing is
 // at the same version, as two things just made are: a save sent to the wrong one is taken as it is.
 function server(things) {
   const drafts = new Map(Object.entries(things).map(([id, name]) => [id, { source: sourceOf(name), revision: 1 }]));
@@ -114,24 +114,25 @@ function server(things) {
     const m = /^\/pages\/([a-z0-9-]+)\/(load|draft)$/.exec(path);
     if (!m) return { ok: false, reason: 'not-found' };
     const [, id, what] = m;
+    if (held.has(`${what}:${id}`)) await held.get(`${what}:${id}`).promise;
     if (what === 'load') {
-      if (held.has(id)) await held.get(id).promise;
       const d = drafts.get(id);
       return { ok: true, draft: { ...d, savedAt: 1 }, published: null, unpublishedChanges: true };
     }
     saves.push({ id, source: body.source, baseRevision: body.baseRevision });
     const d = drafts.get(id);
+    if (!d) return { ok: false, reason: 'not-loaded' };
     if (body.baseRevision !== d.revision) return { ok: false, reason: 'conflict', draft: { ...d } };
     d.revision += 1;
     d.source = body.source;
     return { ok: true, revision: d.revision, unpublishedChanges: true };
   };
-  const hold = (id) => {
+  const hold = (id, what = 'load') => {
     let release;
     const promise = new Promise((r) => { release = r; });
-    held.set(id, { promise, release });
+    held.set(`${what}:${id}`, { promise, release });
     return () => {
-      held.delete(id);
+      held.delete(`${what}:${id}`);
       release();
     };
   };
@@ -221,4 +222,33 @@ test('while a thing is read, the form has no fields or buttons, and leaving the 
   release();
   await opening;
   assert.equal(document.getElementById('entry-actions').hidden, false);
+});
+
+test('written while the last thing’s save is on its way, that goes to the last thing too; the next starts from its own version', async () => {
+  const api = server({ 'data-event-a': '合成の合唱', 'data-event-b': '合成の展示' });
+  const entries = makeForm(api);
+  await entries.open('data-event-a');
+  const releaseSave = api.hold('data-event-a', 'draft');
+  typeInto('f-name', '合成の合唱 1');
+  await sleep(900);
+  // A's save is on its way (slow) when B is opened; A's fields are still there, and written into.
+  const opening = entries.open('data-event-b');
+  typeInto('f-name', '合成の合唱 2');
+  await sleep(900);
+  // The first save answered; the second (sent after it) is slower than reading B would be.
+  releaseSave();
+  const releaseSecond = api.hold('data-event-a', 'draft');
+  await sleep(50);
+  releaseSecond();
+  await opening;
+  assert.equal(document.getElementById('f-name').value, '合成の展示');
+  typeInto('f-name', '合成の展示 1');
+  await sleep(900);
+  assert.deepEqual(api.saves.map((s) => [s.id, nameOf(s.source), s.baseRevision]), [
+    ['data-event-a', '合成の合唱 1', 1],
+    ['data-event-a', '合成の合唱 2', 2],
+    ['data-event-b', '合成の展示 1', 1],
+  ]);
+  assert.equal(nameOf(api.drafts.get('data-event-a').source), '合成の合唱 2');
+  assert.equal(nameOf(api.drafts.get('data-event-b').source), '合成の展示 1');
 });
