@@ -2094,6 +2094,8 @@ async function publish() {
 // Before asking for the page to be published (review.mjs): what is written is saved first, as
 // before publishing. The draft's revision, or null when it could not be (said why).
 async function readyToAsk() {
+  // Typing in the source counts as soon as it is asked (it is read 0.3 s after the last key otherwise).
+  if (textarea.value !== state.source) flushTyping();
   if (state.sourceError) {
     status('ソースにエラーがあります。直してから依頼してください', 'error');
     return null;

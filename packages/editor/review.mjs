@@ -113,7 +113,10 @@ export function reviewList(deps) {
     for (const a of document.querySelectorAll(`#posts .post-list:not(.review-list) a[href="index.html#p=${review.page}"]`)) {
       const li = a.closest('li');
       const side = li?.querySelector(':scope > .post-side') ?? li;
-      side?.append(el('span', { className: `post-review review-${mark.tone}`, textContent: mark.text }));
+      const after = side?.querySelector(':scope > .post-meta');
+      const span = el('span', { className: `post-review review-${mark.tone}`, textContent: mark.text });
+      if (after) after.after(span);
+      else side?.append(span);
     }
   }
 
@@ -170,7 +173,7 @@ export function reviewList(deps) {
     const reject = el('button', { type: 'button', textContent: '差し戻す' });
     const close = el('button', { type: 'button', textContent: '閉じる' });
     close.addEventListener('click', () => d.close());
-    d.append(
+    d.append(...[
       el('h2', { id: 'review-title', textContent: `「${title}」の公開の依頼` }),
       el('p', { className: 'review-who', textContent: `${whoOf(review.by)}・${when(review.at)}に依頼` }),
       review.note ? el('p', { className: 'review-note', textContent: `ひとこと：「${review.note}」` }) : null,
@@ -182,7 +185,7 @@ export function reviewList(deps) {
       el('div', { className: 'review-reject' }, el('label', { htmlFor: reasonId, textContent: '差し戻すときの理由（書き手に見えます）' }), reason, reject),
       problem,
       el('div', { className: 'signin-buttons' }, close),
-    );
+    ].filter(Boolean));
     publish.disabled = review.changed;
     d.showModal();
     (review.changed ? reason : publish).focus();
@@ -298,7 +301,8 @@ export async function editorReview(deps) {
   document.getElementById('publish')?.after(ask);
   const bar = el('p', { className: 'review-bar', hidden: true });
   bar.setAttribute('role', 'status');
-  (document.getElementById('lang-bar') ?? document.querySelector('.toolbar'))?.after(bar);
+  // A line of its own at the end of the toolbar, after the name and 「ログアウト」.
+  document.querySelector('.toolbar')?.append(bar);
 
   // The page's latest request, and the version it asked for (to tell whether the draft moved on).
   async function read() {
@@ -328,9 +332,9 @@ export async function editorReview(deps) {
 
   async function withdraw() {
     const res = await call(`/pages/${deps.pageId}/withdraw`, { request: review.id });
+    await read();
     if (res.ok) deps.status('依頼を取り下げました', 'ok');
     else deps.status(words(res, '取り下げられませんでした。もう一度押してください'), 'error');
-    await read();
   }
 
   // Asks what to say with it, then saves what is written and asks for that.
