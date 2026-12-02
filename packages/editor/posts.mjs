@@ -414,6 +414,8 @@ if (ping.ok === false) {
   // The site's plugins (plugins.md §4, §5), when the operator made a place for them: the way in
   // only for one who is given their list, asked beside the lists (not waited for).
   if (ping.plugins === true) showPluginsLink();
+  // The messages from the site's forms (forms.md §7): where forms send (on its own, with the site's address).
+  if (ping.account && typeof ping.siteUrl === 'string') showInquiriesLink(ping.account);
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;
@@ -442,6 +444,21 @@ async function showPluginsLink() {
     if (data?.wge === 1 && data.ok === true) $('plugins-link').hidden = false;
   } catch {
     // No answer: it stays hidden.
+  }
+}
+
+// The way in to the messages from the site's forms, with how many are unread, for those who may
+// read them (editors and admins; .needs-publish hides it from writers too). The count is asked
+// without call(), so that no answer leaves the link as it is and says nothing.
+async function showInquiriesLink(account) {
+  const link = $('inquiries-link');
+  link.hidden = false;
+  if (!Array.isArray(account.can) || !account.can.includes('publish')) return;
+  try {
+    const data = await (await fetch('../api/inquiries', { cache: 'no-store' })).json();
+    if (data?.wge === 1 && data.ok === true && data.unread > 0) link.textContent = `お問い合わせ（未読 ${data.unread}）`;
+  } catch {
+    // No answer: the link without the count.
   }
 }
 

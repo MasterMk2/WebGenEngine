@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>お問い合わせ – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">お問い合わせ</span>
+  <div class="group end">
+    <a class="link" href="posts.html">‹ 一覧へ戻る</a>
+  </div>
+</header>
+<main class="posts" id="list-view">
+  <section aria-labelledby="inquiries-title">
+    <h1 id="inquiries-title">お問い合わせ</h1>
+    <p class="posts-hint">公開サイトのフォームから届いたものです。新しい順に並びます。メールでは知らせません。個人情報なので、対応が済んだものは削除してください（削除すると元に戻せません）。</p>
+  </section>
+  <p class="posts-status" id="status" role="status" aria-live="polite"></p>
+  <ul class="post-list inquiry-list" id="inquiry-list" aria-labelledby="inquiries-title"></ul>
+  <p class="posts-hint" id="kept"></p>
+</main>
+<main class="posts entry-view" id="one-view" aria-labelledby="one-title" hidden>
+  <p class="entry-back"><a href="#" id="one-back">‹ お問い合わせの一覧へ</a></p>
+  <div class="entry-head">
+    <h1 id="one-title" tabindex="-1">読み込んでいます…</h1>
+  </div>
+  <p class="entry-state" id="one-state"></p>
+  <dl class="inquiry-fields" id="one-fields"></dl>
+  <div class="entry-actions" id="one-actions" hidden>
+    <a class="link inquiry-reply" id="one-reply" hidden>メールで返事を書く</a>
+    <button type="button" id="one-read">未読に戻す</button>
+    <button type="button" class="danger" id="one-delete">削除</button>
+  </div>
+  <p class="posts-status" id="one-status" role="status" aria-live="polite"></p>
+</main>
+<script type="module" src="inquiries.mjs"></script>
+</body>
+</html>

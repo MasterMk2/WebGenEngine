@@ -268,7 +268,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 
 - **イメージではなく、ファイル一式にした**（`tools/build-rental.php`）。主な置き先は国内のレンタルサーバー（D1・R7）で、FTP で置くファイルが要るため。VPS や Docker には、同じ一式を Apache の下に置くか、`standalone-entry.php` を `php -S` で動かせば足りる
 - `php tools/build-rental.php <出力先> [--inside] [--home=<公開フォルダからの道>]`。出力は `public/`（`index.php` と `.htaccess`）、`wge-<乱数>/`（`--inside` では `public/` の中）、`README.txt`。zip は作らない（拡張が要るため。フォルダのまま FTP で置ける）
-- 入れるものは並べて決める（`Dockerfile` と同じ考え）。サーバーの PHP 11 個、ソースの部品（schema・既定のテーマ・CSS・JS 3 つ・PHP 3 つ）、エディタ（テストと `serve.mjs` を除く）、同梱のプラグインで、合わせて 55 ファイル
+- 入れるものは並べて決める（`Dockerfile` と同じ考え）。サーバーの PHP 11 個、ソースの部品（schema・既定のテーマ・CSS・JS 3 つ・PHP 3 つ）、エディタ（テストと `serve.mjs` を除く）、同梱のプラグインで、合わせて 55 ファイル（2026-12-02 にお問い合わせフォームの 5 つ（`Forms.php`、エディタの `forms-core.mjs`・`inquiries.html`・`inquiries.mjs`・`inquiries-core.mjs`）を足して 60。forms.md）
 - **入れないもの：`router.php`（だれでも保存・公開できる開発用）、`trusted-front.php` などの前段の形、テスト、fixtures、`run-*.sh`**
 - `index.php` は最初に `display_errors` を切り、本体が無ければ素の 503 を返す（`require` の失敗の表示で、フォルダの名前やアカウントのパスが出ないように）。本体があれば `WGE_HOME` を決めて `standalone-entry.php` を読む
 - 設定は `wge-<乱数>/settings.php`（配列を返す PHP。万一配られても中身は出ない）

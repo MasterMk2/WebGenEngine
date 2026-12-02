@@ -338,6 +338,8 @@ h3.wge-heading { font-size: 1.125rem; }
    a column, the label above its control; a check box beside its words. Controls keep the page's
    colours on a coloured section, and are tall enough to touch (2.75rem; the box 1.5rem). */
 .wge-form { display: flex; flex-direction: column; gap: var(--wge-space-md); }
+/* Placed in a section after a heading or words, it keeps a step from them, as a stack's gap would. */
+.wge-section > .wge-form:not(:first-child) { margin-block-start: var(--wge-space-md); }
 .wge-field { display: flex; flex-direction: column; gap: var(--wge-space-xs); }
 .wge-field-label { font-weight: 700; }
 .wge-field-required { display: inline-block; margin-inline-start: var(--wge-space-xs); padding: 0 0.375rem; border: 1px solid currentColor; border-radius: var(--wge-radius); font-size: var(--wge-font-size-sm); line-height: 1.5; vertical-align: 0.1em; }

@@ -510,9 +510,10 @@ final class Forms
         [$title, $text] = $words[$name];
         $esc = static fn (string $s): string => str_replace(['&', '<', '>', '"'], ['&amp;', '&lt;', '&gt;', '&quot;'], $s);
         $up = str_repeat('../', $depth);
-        $source = "<Section>\n  <Heading level=\"1\">{$esc($title)}</Heading>\n  <Text>{$esc($text)}</Text>\n"
-            . ($name === 'sent' ? '' : "  <Text>{$esc($words['back'])}</Text>\n")
-            . "  <Button href=\"{$up}\" variant=\"secondary\">{$esc($words['top'])}</Button>\n</Section>\n";
+        // In a stack, so the button keeps to the column of the words (a section does not move one).
+        $source = "<Section>\n  <Stack gap=\"md\" align=\"start\">\n    <Heading level=\"1\">{$esc($title)}</Heading>\n    <Text>{$esc($text)}</Text>\n"
+            . ($name === 'sent' ? '' : "    <Text>{$esc($words['back'])}</Text>\n")
+            . "    <Button href=\"{$up}\" variant=\"secondary\">{$esc($words['top'])}</Button>\n  </Stack>\n</Section>\n";
         return $this->renderer->renderPage($this->format->parse($source), $title, $lang, $up . 'style.css');
     }
 
