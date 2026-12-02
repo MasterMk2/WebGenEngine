@@ -188,6 +188,24 @@ final class PageStore
         return $page['published'] === null ? null : $this->getVersion($page['published']);
     }
 
+    // The draft as it is now, kept as a version of its own for a request to publish it (Reviews,
+    // docs/design/review.md): kind "request", which is never pruned as autosaves are. The newest
+    // version is used again when it is that already. $then runs in the same write lock with the
+    // version and the page, and its answer is the answer: when it says no, nothing is kept.
+    public function snapshot(int $revision, \Closure $then): array
+    {
+        return $this->write(function (array $page) use ($revision, $then): array {
+            if ($page['draft_revision'] !== $revision) {
+                return ['ok' => false, 'reason' => 'stale', 'draft' => $this->draft($page)];
+            }
+            $newest = $this->row('SELECT id, kind, at, revision, source FROM versions WHERE page = ? ORDER BY id DESC LIMIT 1', [$this->pageId]);
+            $version = $newest !== null && $newest['kind'] === 'request' && $newest['source'] === $page['draft_source']
+                ? ['id' => (int) $newest['id'], 'kind' => 'request', 'at' => (int) $newest['at'], 'revision' => (int) $newest['revision']]
+                : $this->addVersion('request', ($this->now)(), $revision, $page['draft_source'], null);
+            return $then($version, $page);
+        });
+    }
+
     // ------------------------------------------------------------ helpers
 
     // Runs $fn inside a write transaction on a fresh read of the page. BEGIN IMMEDIATE
@@ -278,4 +296,252 @@ class PageNotLoaded extends \RuntimeException
 
 final class PageDeleted extends PageNotLoaded
 {
+}
+
+/**
+ * Requests to publish (docs/design/review.md): one who may not publish asks for a version of a page
+ * to be published, with a note; one who may publishes it or sends it back with a reason. A request
+ * names a version kept for it (PageStore::snapshot), so what is looked at is what is published: it
+ * is published only while the draft is still as it was asked for. Who asks and who answers is the
+ * name Api is given (x-svc-actor), "" for no one named. Kept in this file beside the pages it is
+ * about, so every entry that reads PageStore has it. Its table is made with the first request only:
+ * a site where no one asked keeps its database as it was, and an older version of WGE opens it.
+ */
+final class Reviews
+{
+    /** A note's and a reason's characters at most. */
+    public const MAX_TEXT = 200;
+
+    /** @var \Closure(): int */
+    private \Closure $now;
+
+    public function __construct(private readonly PDO $db, ?\Closure $now = null)
+    {
+        $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+    }
+
+    /**
+     * A note or a reason as it is kept: one line (any run of spaces and line ends is one space), at
+     * most MAX_TEXT characters, no other control characters. Null when it cannot be one, or is empty
+     * and $required.
+     */
+    public static function text(mixed $value, bool $required): ?string
+    {
+        if (!is_string($value) || strlen($value) > 4 * self::MAX_TEXT + 1000 || !mb_check_encoding($value, 'UTF-8')) {
+            return null;
+        }
+        $text = trim((string) preg_replace('/\s+/u', ' ', $value));
+        if (preg_match('/[\x00-\x1f\x7f]/', $text) === 1 || mb_strlen($text) > self::MAX_TEXT || ($required && $text === '')) {
+            return null;
+        }
+        return $text;
+    }
+
+    /**
+     * Asks for the draft at $revision to be published: it is kept as a version, and a request still
+     * open for the page is replaced by this one (there is one draft, so the newest request has it
+     * all). Refused when the draft is the version on the site already ("same").
+     */
+    public function request(PageStore $store, string $page, int $revision, string $note, string $by): array
+    {
+        return $store->snapshot($revision, function (array $version, array $draft) use ($page, $note, $by): array {
+            $live = $draft['published'] === null ? null : $this->value('SELECT source FROM versions WHERE page = ? AND id = ?', [$page, $draft['published']]);
+            if ($live === $draft['draft_source']) {
+                return ['ok' => false, 'reason' => 'same'];
+            }
+            // Made here, in the write lock: a request refused leaves no table behind.
+            $this->db->exec('CREATE TABLE IF NOT EXISTS review_requests (
+                id INTEGER PRIMARY KEY,
+                page TEXT NOT NULL REFERENCES pages(id),
+                version INTEGER NOT NULL,
+                note TEXT NOT NULL,
+                requested_by TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                state TEXT NOT NULL,
+                decided_by TEXT,
+                decided_at INTEGER,
+                reason TEXT
+            )');
+            $this->db->exec('CREATE INDEX IF NOT EXISTS review_requests_page ON review_requests (page, id)');
+            $at = ($this->now)();
+            foreach ($this->rows("SELECT id, version FROM review_requests WHERE page = ? AND state = 'open'", [$page]) as $old) {
+                // One published meanwhile is kept as that; the others are replaced by this one.
+                $after = $this->publishedAfter($page, (int) $old['version']);
+                $this->run('UPDATE review_requests SET state = ?, decided_by = ?, decided_at = ? WHERE id = ?', $after !== null
+                    ? ['published', null, (int) $after['at'], (int) $old['id']]
+                    : ['replaced', $by, $at, (int) $old['id']]);
+            }
+            $this->run("INSERT INTO review_requests (page, version, note, requested_by, at, state) VALUES (?, ?, ?, ?, ?, 'open')", [$page, $version['id'], $note, $by, $at]);
+            return ['ok' => true, 'review' => $this->of($page, $by)];
+        });
+    }
+
+    /** Takes back request $id, which must be the one open for the page and $by's (or no one's). */
+    public function withdraw(string $page, int $id, string $by): array
+    {
+        return $this->decide($page, $id, $by, function (array $row) use ($by): ?string {
+            return $row['requested_by'] === '' || $row['requested_by'] === $by ? null : 'not-yours';
+        }, 'withdrawn', null);
+    }
+
+    /** Sends request $id back with a reason; it must be the one open for the page. */
+    public function reject(string $page, int $id, string $reason, string $by): array
+    {
+        return $this->decide($page, $id, $by, static fn (): ?string => null, 'rejected', $reason);
+    }
+
+    /**
+     * Why request $id cannot be published at the draft's $revision now, or null when it can: it is
+     * the one open for the page, and the draft is still the version asked for ("changed" when it was
+     * written again since; "stale" when the draft is not at $revision any more, as publish says).
+     */
+    public function checkPublish(string $page, int $id, int $revision): ?array
+    {
+        $open = $this->openRow($page);
+        if ($open === null || (int) $open['id'] !== $id) {
+            return ['ok' => false, 'reason' => 'closed', 'review' => $this->of($page, '')];
+        }
+        $draft = $this->row('SELECT draft_source, draft_revision FROM pages WHERE id = ?', [$page]);
+        if ($draft === null || (int) $draft['draft_revision'] !== $revision) {
+            return ['ok' => false, 'reason' => 'stale'];
+        }
+        if ($draft['draft_source'] !== $this->value('SELECT source FROM versions WHERE page = ? AND id = ?', [$page, (int) $open['version']])) {
+            return ['ok' => false, 'reason' => 'changed', 'review' => $this->of($page, '')];
+        }
+        return null;
+    }
+
+    /** Request $id was published by $by (after checkPublish and the publishing itself). */
+    public function published(string $page, int $id, string $by): void
+    {
+        $this->run("UPDATE review_requests SET state = 'published', decided_by = ?, decided_at = ? WHERE id = ? AND page = ? AND state = 'open'", [$by, ($this->now)(), $id, $page]);
+    }
+
+    /**
+     * The latest request of each page that is not deleted, oldest first, as of() gives each. None
+     * where no one ever asked (and the table is not made for it).
+     */
+    public function list(string $as): array
+    {
+        if (!$this->hasTable()) {
+            return [];
+        }
+        $rows = $this->rows('SELECT r.* FROM review_requests r
+            WHERE r.id = (SELECT MAX(id) FROM review_requests WHERE page = r.page)
+            AND NOT EXISTS (SELECT 1 FROM deleted_pages d WHERE d.id = r.page)
+            ORDER BY r.id', []);
+        return array_map(fn (array $row): array => $this->shape($row, $as), $rows);
+    }
+
+    /** The latest request of a page as the editor shows it, or null. "mine": $as may take it back. */
+    public function of(string $page, string $as): ?array
+    {
+        if (!$this->hasTable()) {
+            return null;
+        }
+        $row = $this->row('SELECT * FROM review_requests WHERE page = ? ORDER BY id DESC LIMIT 1', [$page]);
+        return $row === null ? null : $this->shape($row, $as);
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    // Withdrawing and sending back: the request named must be the one open, checked and written in
+    // one write lock, so a request asked again a moment ago is never sent back from an older screen.
+    private function decide(string $page, int $id, string $by, \Closure $refuse, string $state, ?string $reason): array
+    {
+        if (!$this->hasTable()) {
+            return ['ok' => false, 'reason' => 'closed', 'review' => null];
+        }
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $open = $this->openRow($page);
+            $why = $open === null || (int) $open['id'] !== $id ? 'closed' : $refuse($open);
+            if ($why === null) {
+                $this->run('UPDATE review_requests SET state = ?, decided_by = ?, decided_at = ?, reason = ? WHERE id = ?', [$state, $by, ($this->now)(), $reason, $id]);
+            }
+            $result = $why === null ? ['ok' => true, 'review' => $this->of($page, $by)] : ['ok' => false, 'reason' => $why, 'review' => $this->of($page, $by)];
+            $this->db->exec($why === null ? 'COMMIT' : 'ROLLBACK');
+            return $result;
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    // The page's request that is open: the latest, not answered, and with nothing published since.
+    private function openRow(string $page): ?array
+    {
+        $row = $this->hasTable() ? $this->row('SELECT * FROM review_requests WHERE page = ? ORDER BY id DESC LIMIT 1', [$page]) : null;
+        return $row !== null && $row['state'] === 'open' && $this->publishedAfter($page, (int) $row['version']) === null ? $row : null;
+    }
+
+    // The first version published after $version (kept for a request), however it was published:
+    // asked for, published from the editor at once, or later. Its request is then done.
+    private function publishedAfter(string $page, int $version): ?array
+    {
+        return $this->row("SELECT id, at, source FROM versions WHERE page = ? AND kind = 'publish' AND id > ? ORDER BY id LIMIT 1", [$page, $version]);
+    }
+
+    private function shape(array $row, string $as): array
+    {
+        $page = (string) $row['page'];
+        $asked = $this->value('SELECT source FROM versions WHERE page = ? AND id = ?', [$page, (int) $row['version']]);
+        $draft = $this->row('SELECT draft_source, draft_revision, published FROM pages WHERE id = ?', [$page]);
+        $after = $this->publishedAfter($page, (int) $row['version']);
+        // Anything published after the version asked for answers the request, even one sent back or
+        // taken back before (it was then published from the editor).
+        $state = $after !== null && $row['state'] !== 'replaced' ? 'published' : (string) $row['state'];
+        $stored = $state === (string) $row['state'];
+        return [
+            'id' => (int) $row['id'],
+            'page' => $page,
+            'version' => (int) $row['version'],
+            'note' => (string) $row['note'],
+            'by' => (string) $row['requested_by'],
+            'at' => (int) $row['at'],
+            'state' => $state,
+            'mine' => $row['requested_by'] === '' || $row['requested_by'] === $as,
+            'decidedBy' => $stored && $row['decided_by'] !== null ? (string) $row['decided_by'] : null,
+            'decidedAt' => $stored && $row['decided_at'] !== null ? (int) $row['decided_at'] : ($after !== null ? (int) $after['at'] : null),
+            'reason' => $state === 'rejected' ? (string) $row['reason'] : null,
+            // Published as it was asked for, or another version (written again and published at once).
+            'asRequested' => $state === 'published' ? $after !== null && $after['source'] === $asked : null,
+            // The draft now: its revision (to publish it at), whether it was written again since, and
+            // the version on the site (null: none).
+            'revision' => $draft === null ? 0 : (int) $draft['draft_revision'],
+            'changed' => $draft === null || $draft['draft_source'] !== $asked,
+            'live' => $draft === null || $draft['published'] === null ? null : (int) $draft['published'],
+        ];
+    }
+
+    private function hasTable(): bool
+    {
+        return $this->value("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'review_requests'", []) !== null;
+    }
+
+    private function run(string $sql, array $params): void
+    {
+        $this->db->prepare($sql)->execute($params);
+    }
+
+    private function rows(string $sql, array $params): array
+    {
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private function row(string $sql, array $params): ?array
+    {
+        $rows = $this->rows($sql, $params);
+        return $rows[0] ?? null;
+    }
+
+    private function value(string $sql, array $params): mixed
+    {
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        $v = $stmt->fetchColumn();
+        return $v === false ? null : $v;
+    }
 }
