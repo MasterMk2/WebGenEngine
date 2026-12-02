@@ -516,6 +516,7 @@ check(count($made) >= 12 && $unsorted === [], 'every table WebGenEngine makes is
 check(array_intersect(Backups::RESTORED, Backups::KEPT) === [] && array_diff(Backups::NOT_COPIED, Backups::KEPT) === [], 'no table is both; those not copied are kept');
 check(array_diff(['users', 'sessions', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'session_info'], Backups::KEPT) === [], 'the people and how they sign in are kept, the 2-step sign-in\'s tables (merged later) too');
 check(in_array('session_info', Backups::NOT_COPIED, true), 'the sessions\' own information is not copied, as the sessions are not');
+check(in_array('form_messages', Backups::NOT_COPIED, true), 'the messages from the site\'s forms are not copied: personal data deleted on purpose stays deleted (forms.md §6)');
 check(in_array('schedules', Backups::RESTORED, true) && in_array('site_files', Backups::KEPT, true), 'schedules go back with their pages; the ledger follows the files on the disk');
 
 // ------------------------------------------------- part 8: what a backup holds

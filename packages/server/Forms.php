@@ -29,6 +29,8 @@ final class Forms
      * what a browser lets one type is never refused for its size.
      */
     public const MAX_BODY = 131_072;
+    /** Messages deleted at once by their numbers, at most (the list shows them all). */
+    public const MAX_DELETE = 2000;
     /** All the values of one message together, in characters: what a form's fields may take together. */
     public const MAX_TOTAL = 10_000;
     /** Addresses (http://, https://, www.) in one message at most: more is how advertising robots write. */
@@ -243,12 +245,20 @@ final class Forms
      */
     public function receive(string $pageId, string $formName, string $body, array $headers): string
     {
-        $lang = $this->langOf($pageId);
-        // The pages the answer goes to are written when a page is published through the editor's
-        // way in; a page published some other way (a schedule, a command) gets them here (forms.md §5).
-        if (!is_file($this->siteDir . '/' . $this->resultPath('sent', $lang))) {
-            $this->writePages();
+        $lang = 'ja';
+        try {
+            $lang = $this->langOf($pageId);
+            return $this->take($pageId, $formName, $body, $headers, $lang);
+        } catch (\Throwable) {
+            // The database busy or the disk full: the visitor gets the page that says to try later,
+            // and the log a fixed line only (what was typed is not written anywhere, forms.md §3.3).
+            error_log('wge: a contact form could not take a message (the database or the disk)');
+            return $this->resultUrl('error-busy', $lang);
         }
+    }
+
+    private function take(string $pageId, string $formName, string $body, array $headers, string $lang): string
+    {
         // As a browser's form sends it, from the site's pages (or the editor's), not too big.
         if (!str_starts_with(strtolower($headers['content-type'] ?? ''), 'application/x-www-form-urlencoded') || strlen($body) > self::MAX_BODY || !$this->fromSite($headers)) {
             return $this->resultUrl('error-refused', $lang);
@@ -266,6 +276,12 @@ final class Forms
         $form = $this->publishedForm($pageId, $formName);
         if ($form === null) {
             return $this->resultUrl('error-changed', $lang);
+        }
+        // The pages the answer goes to are written when a page is published through the editor's
+        // way in; a page published some other way (a schedule, a command) gets them here (forms.md
+        // §5). Only once a published form is found: a site without forms is never searched for one.
+        if (!is_file($this->siteDir . '/' . $this->resultPath('sent', $lang))) {
+            $this->writePages();
         }
         $fields = self::all($form, 'Field');
         $declared = array_map(static fn (Node $f): string => $f->props['name'], $fields);
@@ -563,6 +579,30 @@ final class Forms
         if ($target === '/api/inquiries') {
             return [200, ['ok' => true, 'inquiries' => $this->listed(), 'unread' => $this->unread(), 'kept' => $this->kept(), 'limit' => $this->limits['kept']]];
         }
+        // Only how many: the list of pages asks this each time it opens, without reading them all.
+        if ($method === 'GET' && $target === '/api/inquiries/count') {
+            return [200, ['ok' => true, 'unread' => $this->unread(), 'kept' => $this->kept(), 'limit' => $this->limits['kept']]];
+        }
+        // Many at once ({"ids": [..]}, or {"all": true}): after a flood of junk, the list is emptied
+        // without deleting them one by one (forms.md §4).
+        if ($method === 'POST' && $target === '/api/inquiries/delete') {
+            $ids = $input['ids'] ?? null;
+            $all = ($input['all'] ?? null) === true;
+            if (!$all && (!is_array($ids) || $ids === [] || count($ids) > self::MAX_DELETE || array_filter($ids, static fn ($i): bool => !is_int($i) || $i < 1) !== [])) {
+                return [400, ['ok' => false, 'reason' => 'bad-request']];
+            }
+            $deleted = 0;
+            if ($this->hasTable()) {
+                if ($all) {
+                    $deleted = (int) $this->db->exec('DELETE FROM form_messages');
+                } else {
+                    $q = $this->db->prepare('DELETE FROM form_messages WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+                    $q->execute(array_values($ids));
+                    $deleted = $q->rowCount();
+                }
+            }
+            return [200, ['ok' => true, 'deleted' => $deleted, 'unread' => $this->unread(), 'kept' => $this->kept()]];
+        }
         if (preg_match('#^/api/inquiries/(\d{1,12})(?:/(read|delete))?$#D', $target, $m) !== 1) {
             return [404, ['ok' => false, 'reason' => 'not-found']];
         }
@@ -583,8 +623,12 @@ final class Forms
             $this->db->prepare('UPDATE form_messages SET read_at = ? WHERE id = ?')->execute([$read ? ($this->now)() : null, $id]);
             return [200, ['ok' => true, 'read' => $read, 'unread' => $this->unread()]];
         }
-        $this->db->prepare('DELETE FROM form_messages WHERE id = ?')->execute([$id]);
-        return [200, ['ok' => true, 'unread' => $this->unread(), 'kept' => $this->kept()]];
+        if ($method === 'POST' && $action === 'delete') {
+            $this->db->prepare('DELETE FROM form_messages WHERE id = ?')->execute([$id]);
+            return [200, ['ok' => true, 'unread' => $this->unread(), 'kept' => $this->kept()]];
+        }
+        // Nothing else: a way given a row in the table but no answer here does nothing.
+        return [405, ['ok' => false, 'reason' => 'method']];
     }
 
     private function unread(): int

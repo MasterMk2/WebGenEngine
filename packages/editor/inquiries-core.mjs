@@ -24,7 +24,8 @@ export function valueText(field) {
 
 // An e-mail address plain enough to put in a mailto: link as it is (the server took it as the
 // browser does; this is narrower, so an address with other signs gets no link rather than a wrong one).
-const PLAIN_EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+// No "%": in a mailto: link "%2C" is another address and "%0A" a new line (RFC 6068).
+const PLAIN_EMAIL = /^[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
 /** A mailto: link to the first e-mail address written, or null. */
 export function replyHref(fields) {

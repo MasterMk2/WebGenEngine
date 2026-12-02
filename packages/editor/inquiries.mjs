@@ -49,10 +49,17 @@ async function showList() {
   }
   list.replaceChildren();
   if (res.inquiries.length === 0) list.append(text('li', 'empty', 'まだ届いていません。公開サイトのフォームから送られると、ここに新しい順に並びます。'));
+  $('bulk').hidden = res.inquiries.length === 0;
+  $('delete-all').textContent = `すべて削除（${res.inquiries.length} 件）`;
+  $('delete-selected').disabled = true;
   for (const item of res.inquiries) {
     const line = listLine(item);
     const li = document.createElement('li');
     li.className = item.read ? 'inquiry' : 'inquiry unread';
+    const pick = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'inquiry-pick', value: String(item.id) });
+    pick.setAttribute('aria-label', `${line.who}（${timeLabel(item.at)}）を選ぶ`);
+    pick.addEventListener('change', picked);
+    li.append(pick);
     const open = document.createElement('a');
     open.className = 'inquiry-open';
     open.href = `#i=${item.id}`;
@@ -93,7 +100,8 @@ async function showOne(id) {
   lastOpened = m.id;
   const title = titleOf(m.fields);
   $('one-title').textContent = title;
-  document.title = `${title} – ${TITLE}`;
+  // Not the sender's name or address: the title stays in the browser's history.
+  document.title = `#${m.id} – ${TITLE}`;
   $('one-state').textContent = `${timeLabel(m.at)} に、ページ「${m.pageTitle}」のフォーム ${m.form} から届きました。`;
   for (const f of m.fields) {
     $('one-fields').append(text('dt', '', f.label), text('dd', f.type === 'textarea' ? 'inquiry-long' : '', valueText(f)));
@@ -157,3 +165,33 @@ if (ping.ok === false) {
   window.addEventListener('hashchange', route);
   await route();
 }
+
+// ------------------------------------------------------------ many at once (forms.md §4)
+
+function picked() {
+  const n = document.querySelectorAll('.inquiry-pick:checked').length;
+  $('delete-selected').disabled = n === 0;
+  $('delete-selected').textContent = n === 0 ? '選んだものを削除' : `選んだ ${n} 件を削除`;
+}
+
+async function deleteMany(body, question) {
+  if (!window.confirm(question)) return;
+  const res = await call('/inquiries/delete', body);
+  if (!res.ok) {
+    if (signedOut(res)) offerSignIn();
+    status('status', refusal(res, '削除できませんでした。'), 'error');
+    return;
+  }
+  backWith = `${res.deleted} 件を削除しました。`;
+  await showList();
+}
+
+$('delete-selected').addEventListener('click', () => {
+  const ids = [...document.querySelectorAll('.inquiry-pick:checked')].map((c) => Number(c.value));
+  if (ids.length > 0) deleteMany({ ids }, `選んだ ${ids.length} 件を削除しますか？\n個人情報なので、元に戻せません。`);
+});
+
+$('delete-all').addEventListener('click', () => {
+  const n = document.querySelectorAll('.inquiry-pick').length;
+  deleteMany({ all: true }, `お問い合わせを、未読のものも含めてすべて（${n} 件）削除しますか？\n迷惑な送信が続いたあとなどに使います。元に戻せません。`);
+});

@@ -414,7 +414,10 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 
 /* The messages from the site's forms (inquiries.html; forms.md §7). An unread one in bold with its
    mark in words; what was typed keeps its lines. */
-.inquiry-list > li { display: grid; justify-content: normal; gap: 2px; }
+.inquiry-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr); justify-content: normal; column-gap: 10px; row-gap: 2px; }
+.inquiry-list > li > * { grid-column: 2; }
+.inquiry-list > li > .inquiry-pick { grid-column: 1; grid-row: 1 / span 3; align-self: start; width: 20px; height: 20px; margin: 6px 0 0; }
+.inquiry-list > li.empty { display: block; }
 .inquiry-list .inquiry-open { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; font-weight: 400; }
 .inquiry-list .unread .inquiry-open { font-weight: 700; }
 .inquiry-mark { padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; font-size: 12px; line-height: 1.6; }

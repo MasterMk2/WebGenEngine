@@ -467,7 +467,7 @@ async function showInquiriesLink(account) {
   link.hidden = false;
   if (!Array.isArray(account.can) || !account.can.includes('publish')) return;
   try {
-    const data = await (await fetch('../api/inquiries', { cache: 'no-store' })).json();
+    const data = await (await fetch('../api/inquiries/count', { cache: 'no-store' })).json();
     if (data?.wge === 1 && data.ok === true && data.unread > 0) link.textContent = `お問い合わせ（未読 ${data.unread}）`;
   } catch {
     // No answer: the link without the count.

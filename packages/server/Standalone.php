@@ -71,8 +71,9 @@ final class Standalone
         // A contact form on the published site (FORM_POST), and the messages the forms took: someone's
         // personal data, so for those who publish only, never writers (forms.md §7).
         ['POST', self::FORM_POST, 'open'],
-        ['GET', '#^/api/inquiries(?:/\d{1,12})?$#D', 'publish'],
+        ['GET', '#^/api/inquiries(?:/\d{1,12}|/count)?$#D', 'publish'],
         ['POST', '#^/api/inquiries/\d{1,12}/(?:read|delete)$#D', 'publish'],
+        ['POST', '#^/api/inquiries/delete$#D', 'publish'],
         // Publishing at a set time (operations.md §2): seen by all who write, set and cancelled as
         // publishing is. Cron's state shows the server's paths, so admins only (operations.md §1).
         ['GET', '#^/api/schedules$#D', 'edit'],

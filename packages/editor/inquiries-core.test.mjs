@@ -27,7 +27,7 @@ test('values as words', () => {
 
 test('a reply link only to a plain e-mail address', () => {
   assert.equal(replyHref([{ type: 'text', value: 'a@example.com' }, { type: 'email', value: 'taro@example.com' }]), 'mailto:taro@example.com');
-  for (const value of ['', 'a@b', 'a b@example.com', 'a@example.com?cc=x@example.com', 'a@example.com&body=x', 'javascript:alert(1)//@example.com', 'a"@example.com']) {
+  for (const value of ['', 'a@b', 'a b@example.com', 'a@example.com?cc=x@example.com', 'a@example.com&body=x', 'javascript:alert(1)//@example.com', 'a"@example.com', 'a%2Cb@example.com', 'a%0Ab@example.com', 'a%@example.com']) {
     assert.equal(replyHref([{ type: 'email', value }]), null, value);
   }
 });

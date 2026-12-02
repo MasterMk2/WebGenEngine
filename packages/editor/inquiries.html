@@ -20,6 +20,11 @@
     <p class="posts-hint">公開サイトのフォームから届いたものです。新しい順に並びます。メールでは知らせません。個人情報なので、対応が済んだものは削除してください（削除すると元に戻せません）。</p>
   </section>
   <p class="posts-status" id="status" role="status" aria-live="polite"></p>
+  <!-- Many at once, after a flood of junk (forms.md §4). -->
+  <div class="account-actions inquiry-bulk" id="bulk" hidden>
+    <button type="button" class="danger" id="delete-selected" disabled>選んだものを削除</button>
+    <button type="button" class="danger" id="delete-all">すべて削除</button>
+  </div>
   <ul class="post-list inquiry-list" id="inquiry-list" aria-labelledby="inquiries-title"></ul>
   <p class="posts-hint" id="kept"></p>
 </main>

@@ -357,6 +357,28 @@ check($status === 404 && $status2 === 404, 'one that is not there: 404');
 [$status] = $req('POST', '/api/inquiries/1/read', ['read' => true], 'editor', ['x-wge-request' => '']);
 check($status === 403, 'changes to them need the editor\'s header (CSRF), as every other change');
 check(str_contains((string) file_get_contents($audit), '/api/inquiries/' . $first['id'] . '/delete'), 'deleting one is in the record of changes, as every change by someone signed in');
+[, , $listed] = $req('GET', '/api/inquiries', null, 'editor');
+[$status, , $body] = $req('GET', '/api/inquiries/count', null, 'editor');
+check($status === 200 && $body === ['wge' => 1, 'ok' => true, 'unread' => $listed['unread'], 'kept' => $listed['kept'], 'limit' => $listed['limit']], 'how many only (the list of pages asks this), as the list says');
+[$status] = $req('GET', '/api/inquiries/count', null, 'writer');
+check($status === 403, 'a writer may not ask how many either');
+$ids = array_column($listed['inquiries'], 'id');
+check($forms->manage('GET', '/api/inquiries/' . $ids[0] . '/delete', null)[0] === 405 && $req('GET', '/api/inquiries/' . $ids[0], null, 'editor')[0] === 200, 'deleting one is a POST only; any other way does nothing (405)');
+$bad = [];
+foreach ([['ids' => []], ['ids' => ['1']], ['ids' => [0]], ['ids' => [1.5]], ['ids' => 1], ['all' => 'yes'], ['all' => false], [], ['ids' => range(1, Forms::MAX_DELETE + 1)]] as $input) {
+    $bad[] = $req('POST', '/api/inquiries/delete', $input, 'editor')[0];
+}
+check($bad === array_fill(0, 9, 400) && $req('GET', '/api/inquiries/count', null, 'editor')[2]['kept'] === $listed['kept'], 'many at once: numbers (1 to ' . Forms::MAX_DELETE . ' of them), or all: true; nothing else, and nothing is deleted');
+[$status] = $req('POST', '/api/inquiries/delete', ['ids' => [$ids[0]]], 'writer');
+[$status2] = $req('POST', '/api/inquiries/delete', ['all' => true], 'editor', ['x-wge-request' => '']);
+check($status === 403 && $status2 === 403, 'a writer may not delete them, nor a request without the editor\'s header');
+[$status, , $body] = $req('POST', '/api/inquiries/delete', ['ids' => [$ids[0], $ids[1], 99999]], 'editor');
+check($status === 200 && $body['deleted'] === 2 && $body['kept'] === $listed['kept'] - 2 && $req('GET', '/api/inquiries/' . $ids[1], null, 'editor')[0] === 404 && $req('GET', '/api/inquiries/' . $ids[2], null, 'editor')[0] === 200, 'the ones named are deleted; one not there is passed over');
+[$status, , $body] = $req('POST', '/api/inquiries/delete', ['all' => true], 'editor');
+check($status === 200 && $body === ['wge' => 1, 'ok' => true, 'deleted' => $listed['kept'] - 2, 'unread' => 0, 'kept' => 0] && $req('GET', '/api/inquiries', null, 'editor')[2]['inquiries'] === [], 'all at once, read or not (after a flood of junk)');
+check((int) $db->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 0 && str_contains((string) file_get_contents($audit), '/api/inquiries/delete'), 'gone from the database, and in the record of changes');
+[, $location] = $send(['name' => 'z'], [], 'other', 'second');
+check($location === $sent, 'and the form takes messages again');
 [$status, , $body] = $req('GET', '/api/ping', null, 'editor');
 check($status === 200 && !isset($body['forms']) && !isset($body['inquiries']), 'ping says nothing new: the editor knows forms are sent from "account" and "siteUrl"');
 
@@ -427,9 +449,20 @@ check(strlen(http_build_query($full)) > 65_536 && $gSend('two', $full) === 'http
 removeTree($gDir . '/_wge');
 $gApi->handle('POST', '/api/pages/three/publish', json_encode(['revision' => 0]), $json);
 check(!is_file($gDir . '/_wge/forms/sent.html'), 'published through Api alone, there are no answer pages yet');
+check($gSend('nowhere', ['name' => 'a']) === 'https://example.com/_wge/forms/error-changed.html' && !is_file($gDir . '/_wge/forms/sent.html') && !is_file($gDir . '/_wge/forms/error-changed.html'), 'a form that is not published writes nothing (the answer\'s pages wait for a published one)');
 $three = ['name' => 'a', 't1' => str_repeat('a', 4000), 't2' => str_repeat('b', 4000), 't3' => str_repeat('c', 2001)];
 check($gSend('three', $three) === 'https://example.com/_wge/forms/error-invalid.html' && is_file($gDir . '/_wge/forms/error-invalid.html'), 'a message over ' . Forms::MAX_TOTAL . ' characters in all is refused; the answer\'s pages were written for it');
 check($gSend('three', ['t3' => str_repeat('c', 1999)] + $three) === 'https://example.com/_wge/forms/sent.html', 'at ' . Forms::MAX_TOTAL . ', taken');
+// The database refusing to write (busy, or the disk full): the page that says to try later, and a
+// fixed line in the log, without what was typed.
+$errors = $tmp . '/php-errors.log';
+$logWas = ini_set('error_log', $errors);
+$gDb->exec('PRAGMA query_only = ON');
+$busy = $gSend('two', ['name' => 'typed-name-7341', 't1' => 'typed-text-7341', 't2' => '']);
+$gDb->exec('PRAGMA query_only = OFF');
+ini_set('error_log', $logWas === false ? '' : $logWas);
+$logged = is_file($errors) ? (string) file_get_contents($errors) : '';
+check($busy === 'https://example.com/_wge/forms/error-busy.html' && str_contains($logged, 'wge: a contact form could not take a message') && !str_contains($logged, '7341'), 'the database not writing: "try later", and the log says so without what was typed');
 
 removeTree($tmp);
 if (is_file($audit)) {
