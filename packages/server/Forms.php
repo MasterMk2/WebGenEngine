@@ -23,9 +23,13 @@ final class Forms
 {
     /** A form's name and a field's, as the schema's "ident" (SourceFormat::IDENT). */
     public const NAME = '[a-z][a-z0-9]*(?:-[a-z0-9]+)*';
-    /** A request's body at most (bytes): 30 fields of 4,000 characters do not fit, which the next limit refuses anyway. */
-    public const MAX_BODY = 65_536;
-    /** All the values of one message together, in characters. */
+    /**
+     * A request's body at most (bytes). A form may take MAX_TOTAL characters (publishProblem), and a
+     * browser sends a character in 9 bytes at most (%E3%81%82): 90,000, and room for the names. So
+     * what a browser lets one type is never refused for its size.
+     */
+    public const MAX_BODY = 131_072;
+    /** All the values of one message together, in characters: what a form's fields may take together. */
     public const MAX_TOTAL = 10_000;
     /** Addresses (http://, https://, www.) in one message at most: more is how advertising robots write. */
     public const MAX_LINKS = 3;
@@ -78,6 +82,7 @@ final class Forms
         'field-name-twice' => 'フォーム「%s」に、識別名が「%s」の欄が 2 つあります。どちらかの識別名を変えてください',
         'no-label' => 'フォーム「%s」の欄「%s」に見出しがありません',
         'no-choices' => 'フォーム「%s」の選択の欄「%s」に選択肢がありません',
+        'too-long' => 'フォーム「%s」の欄に書ける文字の合計が多すぎます（' . self::MAX_TOTAL . ' 文字まで。複数行の欄は 2 つまでが目安です）',
     ];
 
     /** @var array{form: int, all: int, windowMs: int, kept: int} */
@@ -195,6 +200,18 @@ final class Forms
                     return self::problem('no-choices', $name, $field);
                 }
             }
+            // What the browser lets one type in all the fields stays within what is taken (MAX_TOTAL).
+            $most = 0;
+            foreach ($fields as $f) {
+                $most += match ($f->props['type']) {
+                    'select' => max(array_map(static fn (string $c): int => mb_strlen($c, 'UTF-8'), explode('|', $f->props['options']))),
+                    'checkbox' => 2,
+                    default => (int) $this->renderer->formMaxLength($f->props['type']),
+                };
+            }
+            if ($most > self::MAX_TOTAL) {
+                return self::problem('too-long', $name);
+            }
         }
         return null;
     }
@@ -227,6 +244,11 @@ final class Forms
     public function receive(string $pageId, string $formName, string $body, array $headers): string
     {
         $lang = $this->langOf($pageId);
+        // The pages the answer goes to are written when a page is published through the editor's
+        // way in; a page published some other way (a schedule, a command) gets them here (forms.md §5).
+        if (!is_file($this->siteDir . '/' . $this->resultPath('sent', $lang))) {
+            $this->writePages();
+        }
         // As a browser's form sends it, from the site's pages (or the editor's), not too big.
         if (!str_starts_with(strtolower($headers['content-type'] ?? ''), 'application/x-www-form-urlencoded') || strlen($body) > self::MAX_BODY || !$this->fromSite($headers)) {
             return $this->resultUrl('error-refused', $lang);

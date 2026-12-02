@@ -398,6 +398,36 @@ $call($xApi, '/api/pages/top/publish', ['revision' => 0]);
 $xForms->writePages();
 check(file_get_contents($xDir . '/_wge/forms/sent.html') === 'the site\'s own' && is_file($xDir . '/_wge/forms/error-busy.html'), 'a page of the site\'s own where "sent" goes is left as it is; the others are written');
 
+// ------------------------------------------------- part 6: the longest a browser sends, and pages published another way
+
+$gDb = PageStore::openDatabase('sqlite::memory:');
+$gDir = $tmp . '/long';
+$gForms = new Forms($gDb, $format, $plain, $gDir, 'https://example.com/', $editor, [$editor], null, $now);
+$gApi = new Api($gDb, $gDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $gForms->actionFor(...));
+$gAccounts = new Accounts($gDb, $now, hashOptions: $cheap);
+$gAccounts->addUser('editor', 'editor', $pw['editor']);
+$gSa = new Standalone($gAccounts, $gApi, $gDb, $packages, $gDir, [$editor], null, $now, copySamples: false, forms: $gForms);
+[, $h] = $gSa->handle('POST', '/api/login', json_encode(['name' => 'editor', 'password' => $pw['editor']]), ['host' => $host, 'x-wge-request' => '1', 'content-type' => 'application/json']);
+preg_match('/^__Host-wge-session=([^;]*)/', $h['Set-Cookie'], $m);
+$gCall = static fn (string $path, array $body): array => $gSa->handle('POST', $path, json_encode($body), ['host' => $host, 'x-wge-request' => '1', 'content-type' => 'application/json', 'cookie' => '__Host-wge-session=' . $m[1]]);
+$areas = static fn (int $n): string => "<Form name=\"long\">\n  <Field type=\"text\" name=\"name\" label=\"名\" />\n" . implode('', array_map(static fn (int $i): string => "  <Field type=\"textarea\" name=\"t{$i}\" label=\"内容 {$i}\" />\n", range(1, $n))) . "  <Submit>送る</Submit>\n</Form>\n";
+$gCall('/api/pages/two/load', ['initialSource' => $areas(2), 'meta' => ['title' => '2', 'path' => 'two.html']]);
+[$status] = $gCall('/api/pages/two/publish', ['revision' => 0]);
+$gCall('/api/pages/three/load', ['initialSource' => $areas(3), 'meta' => ['title' => '3', 'path' => 'three.html']]);
+[$threeStatus, , $threeBody] = $gCall('/api/pages/three/publish', ['revision' => 0]);
+check($status === 200 && $threeStatus === 422 && json_decode($threeBody, true)['problem'] === 'too-long', 'a form whose fields take more than ' . Forms::MAX_TOTAL . ' characters together (3 multi-line fields) is not published; 2 are');
+$gSend = static fn (string $page, array $fields) => $gSa->handle('POST', "/api/forms/{$page}/long", http_build_query($fields), ['host' => $host, 'content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com'])[1]['Location'];
+$full = ['name' => str_repeat('名', 200), 't1' => str_repeat("あ\r\n", 1999) . 'あい', 't2' => str_repeat('あ', 4000)];
+check(strlen(http_build_query($full)) > 65_536 && $gSend('two', $full) === 'https://example.com/_wge/forms/sent.html', 'the longest a browser lets one type in it, in Japanese (' . strlen(http_build_query($full)) . ' bytes): taken');
+// Published by another way than the editor's (Api alone, as a schedule might): the answer's pages
+// are not there yet, and come with the first message; its forms are not checked, so the total is.
+removeTree($gDir . '/_wge');
+$gApi->handle('POST', '/api/pages/three/publish', json_encode(['revision' => 0]), $json);
+check(!is_file($gDir . '/_wge/forms/sent.html'), 'published through Api alone, there are no answer pages yet');
+$three = ['name' => 'a', 't1' => str_repeat('a', 4000), 't2' => str_repeat('b', 4000), 't3' => str_repeat('c', 2001)];
+check($gSend('three', $three) === 'https://example.com/_wge/forms/error-invalid.html' && is_file($gDir . '/_wge/forms/error-invalid.html'), 'a message over ' . Forms::MAX_TOTAL . ' characters in all is refused; the answer\'s pages were written for it');
+check($gSend('three', ['t3' => str_repeat('c', 1999)] + $three) === 'https://example.com/_wge/forms/sent.html', 'at ' . Forms::MAX_TOTAL . ', taken');
+
 removeTree($tmp);
 if (is_file($audit)) {
     unlink($audit);
