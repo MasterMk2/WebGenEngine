@@ -5,7 +5,7 @@
 
 import { cleanPath, cleanTitle, dateLabel, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, newPostId, pageIdFor, pairPages, partLang, postTemplate, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
-import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -390,6 +390,7 @@ function showKind() {
 
 const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
+if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {
   status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
 } else {

@@ -3,7 +3,7 @@
 // again; turning off loses nothing, so it is not asked twice and can be undone from the line above.
 
 import { changedText, describePlugin } from './plugins-core.mjs';
-import { goToLogin, loginNeeded, showAccount } from './session.mjs';
+import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -146,6 +146,7 @@ async function load() {
 
 const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
+if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {
   status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
 } else {
