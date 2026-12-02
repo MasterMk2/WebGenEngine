@@ -50,6 +50,11 @@ final class Standalone
         // The site's plugins, listed and turned on or off by admins (plugins.md §5).
         ['GET', '#^/api/plugins$#D', 'admin'],
         ['POST', '#^/api/plugins/' . Plugins::ID . '/(?:enable|disable)$#D', 'admin'],
+        // Asking for a page to be published and taking it back; sending it back is for those who
+        // may publish (review.md §5). Publishing what was asked for is "publish" above.
+        ['GET', '#^/api/reviews$#D', 'edit'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/(?:request|withdraw)$#D', 'edit'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/reject$#D', 'publish'],
         ['GET', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/(?:role|password|disabled)$#D', 'admin'],
@@ -350,6 +355,8 @@ final class Standalone
 
     private function answer(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
     {
+        // Api is told who asks (review.md §4): the name signed in, never what the browser sent.
+        $headers = ['x-svc-actor' => $account['name'] ?? ''] + $headers;
         if ($target === '/') {
             return [302, ['Location' => $this->base . '/editor/'] + self::HEADERS, ''];
         }

@@ -399,3 +399,42 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .plugin-right-id { color: var(--muted); font-size: 13px; font-family: ui-monospace, monospace; }
 .plugin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .plugin-actions button { min-height: 32px; }
+
+/* Requests to publish (review.mjs; review.md §5). The writer's button shows only to one who may not
+   publish, signed in here; behind a front it is offered when publishing is refused. */
+body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask { display: none; }
+.review-bar { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 6px 10px; border-radius: 6px; font-size: 13px; background: #eef3fd; color: var(--text); overflow-wrap: anywhere; }
+.review-bar[hidden] { display: none; }
+.review-bar.review-rejected { background: #fdecea; }
+.review-bar.review-done { background: #e8f4ec; }
+.review-bar a { color: var(--accent); font-weight: 600; }
+.reviews { display: grid; gap: 8px; }
+.reviews[hidden] { display: none; }
+.reviews h2 { margin: 0; }
+.review-list .review-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.review-list .review-reason { color: var(--danger); }
+.post-review { font-size: 13px; font-weight: 600; color: var(--accent); }
+.post-review.review-rejected { color: var(--danger); }
+.post-review.review-done { color: var(--ok); font-weight: 400; }
+.review-dialog { width: min(52em, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; overflow: auto; }
+.review-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.review-dialog h2 { margin: 0 0 4px; font-size: 16px; overflow-wrap: anywhere; }
+.review-dialog h3 { margin: 12px 0 4px; font-size: 14px; }
+.review-dialog p { margin: 4px 0; overflow-wrap: anywhere; }
+.review-dialog form { display: grid; gap: 6px; }
+.review-dialog input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.review-who, .review-note { color: var(--muted); }
+.review-warn { color: var(--warn); font-weight: 600; }
+.review-diff { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px/1.5 var(--mono); }
+.review-summary { margin: 0; padding: 4px 8px; border-bottom: 1px solid var(--line); font-family: system-ui, sans-serif; color: var(--muted); }
+.review-line { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-sign { flex: none; width: 1.5em; text-align: center; user-select: none; }
+.review-text { min-width: 0; padding-right: 8px; }
+.review-del { background: #fbe4e2; }
+.review-add { background: #e3f3e7; }
+.review-fold { display: block; width: 100%; padding: 2px 8px; border: 0; border-block: 1px dashed var(--line); border-radius: 0; background: var(--panel); color: var(--accent); font: 12px/1.5 system-ui, sans-serif; text-align: left; }
+.review-answer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.review-answer button, .review-reject button { min-height: 36px; }
+.review-reject { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 12px; }
+.review-reject label { flex-basis: 100%; }
+.review-reject input { flex: 1 1 14em; width: auto; }
