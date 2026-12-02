@@ -745,6 +745,10 @@ final class Api
             }
             return self::reply(200, ['ok' => true, 'pages' => $this->listDeleted()] + $entries);
         }
+        // Requests to publish and their answers, the latest of each page (review.md §3).
+        if ($method === 'GET' && $path === '/api/reviews') {
+            return self::reply(200, ['ok' => true, 'reviews' => (new Reviews($this->db, $this->now))->list(self::actorOf($headers))]);
+        }
         if ($path === '/api/media') {
             if ($method !== 'POST') {
                 return self::reply(405, ['ok' => false, 'reason' => 'method']);
@@ -798,6 +802,11 @@ final class Api
         }
 
         switch ($action) {
+            // Asking for the draft to be published, taking it back, sending it back (review.md §3).
+            case 'request':
+            case 'withdraw':
+            case 'reject':
+                return $this->review($action, $store, $pageId, $entry, $input, $headers);
             case 'load':
                 $source = $input['initialSource'] ?? null;
                 if ($entry !== null) {
@@ -883,6 +892,10 @@ final class Api
                 $this->writeBlog();
                 return self::reply(200, ['ok' => true, 'meta' => $this->metaOf($pageId)]);
             case 'publish':
+                // A request named: published only while the draft is the version asked for (review.md §3).
+                if (array_key_exists('request', $input)) {
+                    return $this->publishRequested($pageId, $input, $headers);
+                }
                 $revision = $input['revision'] ?? null;
                 if (!is_int($revision)) {
                     return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
@@ -988,6 +1001,74 @@ final class Api
             $this->rewriteForData();
         }
         return $this->result($result);
+    }
+
+    // ------------------------------------------------------------ requests to publish (review.md)
+
+    /**
+     * Who asks, as what stands in front of Api says (review.md §4): a front signs x-svc-actor
+     * (Front.php checks it), and Standalone puts the name signed in there over anything a browser
+     * sent. "" when no one is named (a front that names no one, router.php without one).
+     */
+    private static function actorOf(array $headers): string
+    {
+        $actor = $headers['x-svc-actor'] ?? '';
+        return is_string($actor) && preg_match('/^[\x21-\x7e]{1,128}$/D', $actor) === 1 ? $actor : '';
+    }
+
+    private function review(string $action, PageStore $store, string $pageId, ?array $entry, array $input, array $headers): array
+    {
+        // A thing of a data type is published from its own form, which has no way to ask yet (review.md §7).
+        if ($entry !== null) {
+            return self::reply(409, ['ok' => false, 'reason' => 'entry']);
+        }
+        if ($this->isDeleted($pageId)) {
+            throw new PageDeleted("page {$pageId} is deleted");
+        }
+        $reviews = new Reviews($this->db, $this->now);
+        $actor = self::actorOf($headers);
+        if ($action === 'request') {
+            $revision = $input['revision'] ?? null;
+            $note = Reviews::text($input['note'] ?? '', false);
+            if (!is_int($revision) || $note === null) {
+                return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+            }
+            return $this->result($reviews->request($store, $pageId, $revision, $note, $actor));
+        }
+        // Taking back and sending back name the request seen, so an older screen never answers a newer one.
+        $id = $input['request'] ?? null;
+        $reason = $action === 'reject' ? Reviews::text($input['reason'] ?? null, true) : '';
+        if (!is_int($id) || $reason === null) {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        $result = $action === 'withdraw' ? $reviews->withdraw($pageId, $id, $actor) : $reviews->reject($pageId, $id, $reason, $actor);
+        return self::reply($result['ok'] ? 200 : ($result['reason'] === 'not-yours' ? 403 : 409), $result);
+    }
+
+    // Publishing what was asked for: the request must be the one open, and the draft (at the revision
+    // seen) still the version asked for. It is then published exactly as "publish" without a request
+    // publishes, and the request is answered by the one who published it.
+    private function publishRequested(string $pageId, array $input, array $headers): array
+    {
+        $id = $input['request'];
+        $revision = $input['revision'] ?? null;
+        if (!is_int($id) || !is_int($revision)) {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        if ($this->isDeleted($pageId)) {
+            throw new PageDeleted("page {$pageId} is deleted");
+        }
+        $reviews = new Reviews($this->db, $this->now);
+        if (($problem = $reviews->checkPublish($pageId, $id, $revision)) !== null) {
+            return self::reply(409, $problem);
+        }
+        unset($input['request']);
+        [$status, $reply] = $this->route('POST', "/api/pages/{$pageId}/publish", json_encode($input, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $headers);
+        if ($status === 200) {
+            $reviews->published($pageId, $id, self::actorOf($headers));
+            $reply['review'] = $reviews->of($pageId, self::actorOf($headers));
+        }
+        return [$status, $reply];
     }
 
     // A page on another site can send a plain form POST here, but not one with a custom header
