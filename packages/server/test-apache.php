@@ -266,6 +266,72 @@ setSetting("/var/www/c/{$homeC}/settings.php", "'siteDir' => '/var/www/c/cms',",
 [$status] = http('GET', "{$editorC}/editor/");
 check($status === 200, "C: put right, the editor opens again ({$status})");
 
+// ------------------------------------------------- contact forms (forms.md §10), in A and B
+
+/**
+ * As a browser's plain HTML form sends it (no script): urlencoded, with no cookie unless given, and
+ * without following the answer. [status, headers, body] as http().
+ */
+function sendForm(string $url, array $fields, array $headers = []): array
+{
+    $lines = ['Content-Type: application/x-www-form-urlencoded'];
+    foreach ($headers as $name => $value) {
+        $lines[] = "{$name}: {$value}";
+    }
+    $context = stream_context_create(['http' => ['method' => 'POST', 'header' => implode("\r\n", $lines), 'content' => http_build_query($fields), 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 20]]);
+    $out = @file_get_contents($url, false, $context);
+    $status = 0;
+    $got = ['set-cookie' => []];
+    foreach ($http_response_header ?? [] as $line) {
+        if (preg_match('#^HTTP/\S+ (\d{3})#', $line, $m) === 1) {
+            $status = (int) $m[1];
+        } elseif (str_contains($line, ':')) {
+            [$name, $value] = array_map('trim', explode(':', $line, 2));
+            $name = strtolower($name);
+            if ($name === 'set-cookie') {
+                $got['set-cookie'][] = $value;
+            } else {
+                $got[$name] = $value;
+            }
+        }
+    }
+    return [$status, $got, $out === false ? '' : $out];
+}
+$contact = "<Section>\n  <Heading level=\"1\">お問い合わせ</Heading>\n  <Form name=\"inquiry\">\n    <Field type=\"text\" name=\"name\" label=\"お名前\" required=\"true\" autocomplete=\"name\" />\n    <Field type=\"email\" name=\"email\" label=\"メールアドレス\" required=\"true\" autocomplete=\"email\" />\n    <Field type=\"textarea\" name=\"message\" label=\"内容\" required=\"true\" />\n    <Submit>送信する</Submit>\n  </Form>\n</Section>\n";
+$message = ['wge_trap' => '', 'name' => '合成 花子', 'email' => 'hanako@example.com', 'message' => "見学したいです。\r\n2 行目"];
+foreach (['A' => [$a, $siteA, (string) $cookieA, "/var/www/a/{$homeA}/data"], 'B' => ["{$b}/cms", $b, (string) $cookieB, "/var/www/b/cms/{$homeB}/data"]] as $layout => [$editorAt, $siteAt, $cookie, $dataDir]) {
+    $origin = (string) preg_replace('#^(https?://[^/]+).*$#', '$1', $editorAt);
+    $as = ['Cookie' => $cookie, 'Origin' => $origin];
+    http('POST', "{$editorAt}/api/pages/contact/load", ['initialSource' => $contact, 'meta' => ['title' => 'お問い合わせ', 'path' => 'contact.html']], $as);
+    [$status, , $body] = http('POST', "{$editorAt}/api/pages/contact/publish", ['revision' => 0], $as);
+    [$pageStatus, , $page] = http('GET', "{$siteAt}/contact.html");
+    check($status === 200 && $pageStatus === 200 && str_contains($page, "<form class=\"wge-form\" method=\"post\" action=\"{$editorAt}/api/forms/contact/inquiry\">") && !str_contains($page, 'wge-form-closed') && !str_contains($page, '<script'), "{$layout}: the published page's form sends to the editor's address, with no script ({$status} {$pageStatus} {$body})");
+    [, , $css] = http('GET', "{$siteAt}/style.css");
+    [$sentStatus, , $sentPage] = http('GET', "{$siteAt}/_wge/forms/sent.html");
+    check(str_contains($css, '.wge-form {') && $sentStatus === 200 && str_contains($sentPage, '送りました'), "{$layout}: the site's style.css has the forms' rules, and the page that says it was sent is served ({$sentStatus})");
+    // A visitor's browser: no cookie of the site's, the site's page as where it comes from.
+    [$status, $headers] = sendForm("{$editorAt}/api/forms/contact/inquiry", $message, ['Origin' => $siteAt]);
+    $location = $headers['location'] ?? '';
+    check($status === 303 && $location === "{$siteAt}/_wge/forms/sent.html" && $headers['set-cookie'] === [] && ($headers['cache-control'] ?? '') === 'no-store, private', "{$layout}: a message from the site's page, without a cookie or a script: 303 to the site's page ({$status} {$location})");
+    [$status, , $landed] = http('GET', $location);
+    check($status === 200 && str_contains($landed, '<title>送りました</title>'), "{$layout}: which the site serves ({$status})");
+    // In B a signed-in person's browser sends the editor's cookie with it: it is not read, nor set.
+    [$status, $headers] = sendForm("{$editorAt}/api/forms/contact/inquiry", ['name' => '合成 次郎'] + $message, ['Origin' => $siteAt, 'Cookie' => $cookie]);
+    check($status === 303 && ($headers['location'] ?? '') === "{$siteAt}/_wge/forms/sent.html" && $headers['set-cookie'] === [], "{$layout}: with the editor's cookie too, the same, and no cookie in the answer ({$status})");
+    [$status, $headers] = sendForm("{$editorAt}/api/forms/contact/inquiry", $message, ['Origin' => 'http://evil.example']);
+    check($status === 303 && ($headers['location'] ?? '') === "{$siteAt}/_wge/forms/error-refused.html", "{$layout}: from another site's page: refused (" . ($headers['location'] ?? '') . ')');
+    [$status, $headers] = sendForm("{$editorAt}/api/forms/contact/inquiry", ['email' => 'not-an-address'] + $message, ['Origin' => $siteAt]);
+    [$errorStatus, , $errorPage] = http('GET', $headers['location'] ?? '');
+    check($status === 303 && ($headers['location'] ?? '') === "{$siteAt}/_wge/forms/error-invalid.html" && $errorStatus === 200 && str_contains($errorPage, '「戻る」'), "{$layout}: a wrong e-mail address: the site's page that says so, and how to go back ({$errorStatus})");
+    [$status, , $body] = http('GET', "{$editorAt}/api/inquiries", null, ['Cookie' => $cookie]);
+    $list = json_decode($body, true)['inquiries'] ?? [];
+    check($status === 200 && array_column($list, 'who') === ['合成 次郎', '合成 花子'], "{$layout}: the two messages are in the editor's list, newest first ({$status})");
+    [$status, , $body] = http('GET', "{$editorAt}/api/inquiries/" . ($list[1]['id'] ?? 0), null, ['Cookie' => $cookie]);
+    check($status === 200 && (json_decode($body, true)['inquiry']['fields'][2]['value'] ?? null) === "見学したいです。\n2 行目", "{$layout}: one of them as it was written, lines in LF");
+    check(!str_contains((string) @file_get_contents("{$dataDir}/audit.jsonl"), '/api/forms/'), "{$layout}: nothing of the messages in the record of changes");
+    refused("{$siteAt}/_wge/forms/", "{$layout}: no folder is listed");
+}
+
 report();
 
 function report(): never
