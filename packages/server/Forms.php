@@ -1,0 +1,625 @@
+<?php
+// Contact forms on the published site (docs/design/forms.md). The pages stay static files (R6): a
+// form posts to the editor's own address (POST /api/forms/<page>/<form>, a way in that anyone may
+// use, Standalone::FORM_POST), which takes only the fields the published version of that form
+// declares, keeps the message in SQLite, and answers 303 with one of the site's own static pages
+// ("sent", or why it was not). No script, no cookie: a plain HTML form works without JavaScript.
+// The editor lists the messages to those who publish (GET /api/inquiries…). Only the server on its
+// own builds this, with the site's address; behind a front there is none, and forms say they
+// cannot be sent (rendering.md §7.15).
+
+declare(strict_types=1);
+
+namespace WebGenEngine\Server;
+
+use PDO;
+use WebGenEngine\Source\Node;
+use WebGenEngine\Source\RenderError;
+use WebGenEngine\Source\Renderer;
+use WebGenEngine\Source\SourceError;
+use WebGenEngine\Source\SourceFormat;
+
+final class Forms
+{
+    /** A form's name and a field's, as the schema's "ident" (SourceFormat::IDENT). */
+    public const NAME = '[a-z][a-z0-9]*(?:-[a-z0-9]+)*';
+    /** A request's body at most (bytes): 30 fields of 4,000 characters do not fit, which the next limit refuses anyway. */
+    public const MAX_BODY = 65_536;
+    /** All the values of one message together, in characters. */
+    public const MAX_TOTAL = 10_000;
+    /** Addresses (http://, https://, www.) in one message at most: more is how advertising robots write. */
+    public const MAX_LINKS = 3;
+    /** Forms on a page, and fields in a form, at most (forms.md §2). */
+    public const MAX_FORMS = 5;
+    public const MAX_FIELDS = 30;
+    /** Where the pages a form answers with are written, in the site: WebGenEngine's own folder. */
+    public const DIR = '_wge/forms/';
+    /** The pages the answer goes to: "sent", and each reason a message was not taken. */
+    public const RESULTS = ['sent', 'error-invalid', 'error-links', 'error-busy', 'error-changed', 'error-refused'];
+
+    /**
+     * How many messages are taken (forms.md §4): by one form and by all of them in a window, and
+     * how many are kept at most. Past either, new messages are refused; old ones are never pushed out.
+     */
+    private const LIMITS = ['form' => 20, 'all' => 60, 'windowMs' => 600_000, 'kept' => 2_000];
+
+    /** The words of the pages a form answers with (forms.md §5), in Japanese and English. */
+    private const PAGES = [
+        'ja' => [
+            'top' => 'トップページへ',
+            'back' => 'ブラウザの「戻る」で入力の画面に戻れます。入力した内容は、多くのブラウザで残っています。',
+            'sent' => ['送りました', 'お問い合わせを受け付けました。ありがとうございました。'],
+            'error-invalid' => ['送れませんでした', '入力した内容に、受け付けられないものがありました（必須の欄が空、メールアドレスの形、長さ、選択肢など）。確かめてから送り直してください。'],
+            'error-links' => ['送れませんでした', 'URL（http:// など）が多すぎます。' . self::MAX_LINKS . ' つまでにして送り直してください。'],
+            'error-busy' => ['送れませんでした', 'いまは送信が多いため、受け付けを止めています。しばらく（10 分ほど）待ってから送り直してください。'],
+            'error-changed' => ['送れませんでした', 'このフォームは、変わったか、なくなりました。お手数ですが、フォームのページを開き直してから送ってください。'],
+            'error-refused' => ['送れませんでした', 'この送り方は受け付けていません。サイトのページのフォームから送ってください。'],
+        ],
+        'en' => [
+            'top' => 'Back to the top page',
+            'back' => 'Use your browser\'s Back button to return to the form. Most browsers keep what you typed.',
+            'sent' => ['Sent', 'Thank you. We have received your message.'],
+            'error-invalid' => ['Not sent', 'Something you entered could not be accepted (a required field left empty, the form of an e-mail address, a length, a choice). Please check it and send it again.'],
+            'error-links' => ['Not sent', 'There are too many addresses (http:// and the like). Please keep to ' . self::MAX_LINKS . ' and send it again.'],
+            'error-busy' => ['Not sent', 'We are not taking messages for a while, as there have been many. Please wait about 10 minutes and send it again.'],
+            'error-changed' => ['Not sent', 'This form has changed or is no longer there. Please open the form\'s page again and send it from there.'],
+            'error-refused' => ['Not sent', 'Messages are taken only from the forms on this site\'s pages.'],
+        ],
+    ];
+
+    /** Why a page with a form is not published (forms.md §2), in the editor's words. */
+    private const PROBLEMS = [
+        'form-in-part' => 'ヘッダーとフッターには、フォームを置けません（送り先はページごとに決まるため）。フォームはページの中に置いてください',
+        'too-many-forms' => '1 つのページに置けるフォームは ' . self::MAX_FORMS . ' つまでです',
+        'form-name-twice' => 'このページに、識別名が「%s」のフォームが 2 つあります。どちらかの識別名を変えてください',
+        'no-fields' => 'フォーム「%s」に欄がありません。欄を足してください',
+        'too-many-fields' => 'フォーム「%s」の欄が多すぎます（' . self::MAX_FIELDS . ' 個まで）',
+        'no-submit' => 'フォーム「%s」に送信ボタンがありません',
+        'field-name-twice' => 'フォーム「%s」に、識別名が「%s」の欄が 2 つあります。どちらかの識別名を変えてください',
+        'no-label' => 'フォーム「%s」の欄「%s」に見出しがありません',
+        'no-choices' => 'フォーム「%s」の選択の欄「%s」に選択肢がありません',
+    ];
+
+    /** @var array{form: int, all: int, windowMs: int, kept: int} */
+    private readonly array $limits;
+    /** @var list<string> the origins a form may be sent from: the site's and the editor's */
+    private readonly array $from;
+    /** @var \Closure(): int */
+    private readonly \Closure $now;
+
+    /**
+     * @param string $endpoint the editor's origin and folder, such as https://cms.example.com or https://example.com/cms
+     * @param list<string> $origins the editor's origins (Standalone::origins)
+     * @param list<string>|null $langs the site's languages, the main one first (i18n.md §1); null for Japanese alone
+     */
+    public function __construct(
+        private readonly PDO $db,
+        private readonly SourceFormat $format,
+        private readonly Renderer $renderer,
+        private readonly string $siteDir,
+        private readonly string $siteUrl,
+        private readonly string $endpoint,
+        array $origins,
+        private readonly ?array $langs = null,
+        ?\Closure $now = null,
+        array $limits = [],
+    ) {
+        $site = Standalone::originOf($siteUrl);
+        if ($site === null || preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
+            throw new \InvalidArgumentException('the site\'s address must be an http(s) address');
+        }
+        $this->from = array_values(array_unique([$site, ...$origins]));
+        $this->limits = $limits + self::LIMITS;
+        $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+    }
+
+    /**
+     * Whether a published page (a header or footer too) has a form: the site's style.css then has the
+     * forms' rules (Renderer::withFormStyles). A comment that writes "<Form" counts too: a rule more.
+     */
+    public static function anyPublished(PDO $db): bool
+    {
+        return $db->query("SELECT 1 FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published
+            WHERE p.id NOT IN (SELECT id FROM deleted_pages) AND instr(v.source, '<Form') > 0 LIMIT 1")->fetchColumn() !== false;
+    }
+
+    /** Where a page's form sends (Renderer::withFormAction): this editor's way in for forms. */
+    public function actionFor(string $pageId, array $props): ?string
+    {
+        $name = $props['name'] ?? null;
+        return is_string($name) && preg_match('#^' . self::NAME . '$#D', $name) === 1 ? $this->endpoint . '/api/forms/' . $pageId . '/' . $name : null;
+    }
+
+    // ------------------------------------------------------------ publishing (forms.md §2)
+
+    /**
+     * Why the draft at $revision of $pageId may not be published with its forms, or null: forms and
+     * fields with names of their own (the address and the ids are made from them), something to send
+     * and a button to send it with, a label for every field, choices for every select field; and
+     * none in the header or footer, whose forms would be in every page. A revision that is not the
+     * draft's is left to Api, which refuses it.
+     *
+     * @return array{reason: string, problem: string, message: string, form?: string, field?: string}|null
+     */
+    public function publishProblem(string $pageId, mixed $revision): ?array
+    {
+        $q = $this->db->prepare('SELECT draft_source, draft_revision FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if ($row === false || !is_int($revision) || (int) $row['draft_revision'] !== $revision || !str_contains((string) $row['draft_source'], '<Form')) {
+            return null;
+        }
+        try {
+            $doc = $this->format->parse((string) $row['draft_source']);
+        } catch (SourceError) {
+            return null;
+        }
+        $forms = self::all($doc, 'Form');
+        if ($forms === []) {
+            return null;
+        }
+        if (str_starts_with($pageId, Site::PART_PREFIX)) {
+            return self::problem('form-in-part');
+        }
+        if (count($forms) > self::MAX_FORMS) {
+            return self::problem('too-many-forms');
+        }
+        $seen = [];
+        foreach ($forms as $form) {
+            $name = $form->props['name'];
+            if (isset($seen[$name])) {
+                return self::problem('form-name-twice', $name);
+            }
+            $seen[$name] = true;
+            $fields = self::all($form, 'Field');
+            if ($fields === []) {
+                return self::problem('no-fields', $name);
+            }
+            if (count($fields) > self::MAX_FIELDS) {
+                return self::problem('too-many-fields', $name);
+            }
+            if (self::all($form, 'Submit') === []) {
+                return self::problem('no-submit', $name);
+            }
+            $names = [];
+            foreach ($fields as $f) {
+                $field = $f->props['name'];
+                if (isset($names[$field])) {
+                    return self::problem('field-name-twice', $name, $field);
+                }
+                $names[$field] = true;
+                if (self::strip($f->props['label']) === '') {
+                    return self::problem('no-label', $name, $field);
+                }
+                if ($f->props['type'] === 'select' && ($f->props['options'] ?? '') === '') {
+                    return self::problem('no-choices', $name, $field);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static function problem(string $problem, ?string $form = null, ?string $field = null): array
+    {
+        return ['reason' => 'form-invalid', 'problem' => $problem, 'message' => sprintf(self::PROBLEMS[$problem], $form ?? '', $field ?? '')]
+            + ($form !== null ? ['form' => $form] : []) + ($field !== null ? ['field' => $field] : []);
+    }
+
+    /** @return list<Node> $type nodes in $node and below, in the order the page has them */
+    private static function all(Node $node, string $type): array
+    {
+        $found = $node->type === $type ? [$node] : [];
+        foreach ($node->children ?? [] as $child) {
+            array_push($found, ...self::all($child, $type));
+        }
+        return $found;
+    }
+
+    // ------------------------------------------------------------ taking a message (forms.md §3, §4)
+
+    /**
+     * A message sent by a form on the site: where the answer goes (303). The form's own static page
+     * says it was sent, or why it was not; a message a robot filled the hidden field of is dropped
+     * and answered as sent. Nothing of what was typed goes to a log.
+     *
+     * @param array<string, string> $headers lower-case names
+     */
+    public function receive(string $pageId, string $formName, string $body, array $headers): string
+    {
+        $lang = $this->langOf($pageId);
+        // As a browser's form sends it, from the site's pages (or the editor's), not too big.
+        if (!str_starts_with(strtolower($headers['content-type'] ?? ''), 'application/x-www-form-urlencoded') || strlen($body) > self::MAX_BODY || !$this->fromSite($headers)) {
+            return $this->resultUrl('error-refused', $lang);
+        }
+        $input = self::pairs($body);
+        if ($input === null) {
+            return $this->resultUrl('error-invalid', $lang);
+        }
+        $trap = $this->renderer->formTrap();
+        // Filled in by a robot: people neither see it nor reach it. Answered as sent, kept nowhere.
+        if (($input[$trap] ?? '') !== '') {
+            return $this->resultUrl('sent', $lang);
+        }
+        unset($input[$trap]);
+        $form = $this->publishedForm($pageId, $formName);
+        if ($form === null) {
+            return $this->resultUrl('error-changed', $lang);
+        }
+        $fields = self::all($form, 'Field');
+        $declared = array_map(static fn (Node $f): string => $f->props['name'], $fields);
+        // A field the form does not have (now): the page was opened before it was published again.
+        if (array_diff(array_keys($input), $declared) !== []) {
+            return $this->resultUrl('error-changed', $lang);
+        }
+        $values = [];
+        $total = 0;
+        foreach ($fields as $f) {
+            $value = $this->checked($f->props, $input[$f->props['name']] ?? '');
+            if ($value === null) {
+                return $this->resultUrl('error-invalid', $lang);
+            }
+            $total += mb_strlen($value, 'UTF-8');
+            $values[] = ['name' => $f->props['name'], 'label' => $f->props['label'], 'type' => $f->props['type'], 'value' => $value];
+        }
+        if ($total > self::MAX_TOTAL) {
+            return $this->resultUrl('error-invalid', $lang);
+        }
+        $links = 0;
+        foreach ($values as $v) {
+            $links += preg_match_all('#https?://|www\.#i', $v['value']);
+        }
+        if ($links > self::MAX_LINKS) {
+            return $this->resultUrl('error-links', $lang);
+        }
+        return $this->resultUrl($this->keep($pageId, $formName, $values) ? 'sent' : 'error-busy', $lang);
+    }
+
+    // Browsers say where a form was sent from (Origin; older ones Referer). When they do, it must be
+    // the site or the editor; "null" (a sandboxed frame, a file) is not. Without either it passes:
+    // a robot can write them anyway, so this stops other sites' pages, not robots (forms.md §4).
+    private function fromSite(array $headers): bool
+    {
+        if (isset($headers['origin'])) {
+            return in_array(Standalone::originOf($headers['origin']), $this->from, true);
+        }
+        if (isset($headers['referer'])) {
+            return in_array(Standalone::originOf($headers['referer']), $this->from, true);
+        }
+        return true;
+    }
+
+    /**
+     * The body as a browser's form writes it (name=value&…, + for a space), read here rather than by
+     * parse_str, which renames and nests names. Null when a name comes twice, there are more pairs
+     * than any form has, or a value is not UTF-8.
+     *
+     * @return array<string, string>|null
+     */
+    private static function pairs(string $body): ?array
+    {
+        $out = [];
+        if ($body === '') {
+            return $out;
+        }
+        $pairs = explode('&', $body);
+        if (count($pairs) > self::MAX_FIELDS + 1) {
+            return null;
+        }
+        foreach ($pairs as $pair) {
+            [$name, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $name = urldecode($name);
+            $value = urldecode($value);
+            if (array_key_exists($name, $out) || !mb_check_encoding($name, 'UTF-8') || !mb_check_encoding($value, 'UTF-8')) {
+                return null;
+            }
+            $out[$name] = $value;
+        }
+        return $out;
+    }
+
+    /**
+     * A field's value as kept, or null when the form must refuse it: the rules the browser checks
+     * before sending (required, the length, an e-mail address, a choice), so what a browser lets
+     * through is taken here too, and lines only where there may be lines.
+     */
+    private function checked(array $props, string $value): ?string
+    {
+        $type = $props['type'];
+        $required = ($props['required'] ?? null) === 'true';
+        if ($type === 'checkbox') {
+            return match ($value) {
+                'on' => 'on',
+                '' => $required ? null : '',
+                default => null,
+            };
+        }
+        // Lines end in CRLF as a browser sends a textarea; counted as maxlength counts them (one each).
+        $value = str_replace(["\r\n", "\r"], "\n", $value);
+        $controls = $type === 'textarea' ? '/[\x00-\x08\x0b-\x1f\x7f]/' : '/[\x00-\x1f\x7f]/';
+        if (preg_match($controls, $value) === 1) {
+            return null;
+        }
+        if ($type !== 'textarea') {
+            $value = self::strip($value);
+        }
+        if (self::strip($value) === '') {
+            return $required ? null : '';
+        }
+        if ($type === 'select') {
+            return in_array($value, explode('|', $props['options'] ?? ''), true) ? $value : null;
+        }
+        $max = $this->renderer->formMaxLength($type);
+        if ($max === null || mb_strlen($value, 'UTF-8') > $max) {
+            return null;
+        }
+        // As the HTML standard checks type="email" (a valid e-mail address).
+        if ($type === 'email' && preg_match('/^[A-Za-z0-9.!#$%&\'*+\/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/D', $value) !== 1) {
+            return null;
+        }
+        return $value;
+    }
+
+    // Spaces at either end, the wide one too (trim() would cut the bytes of other characters).
+    private static function strip(string $s): string
+    {
+        return (string) preg_replace('/^[ \t\n\r\x{3000}]+|[ \t\n\r\x{3000}]+$/uD', '', $s);
+    }
+
+    // The form named $name in the published version of $pageId (not a header's or footer's, whose
+    // forms never send), or null.
+    private function publishedForm(string $pageId, string $name): ?Node
+    {
+        if (str_starts_with($pageId, Site::PART_PREFIX)) {
+            return null;
+        }
+        $q = $this->db->prepare('SELECT v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published
+            WHERE p.id = ? AND p.id NOT IN (SELECT id FROM deleted_pages)');
+        $q->execute([$pageId]);
+        $source = $q->fetchColumn();
+        if (!is_string($source) || !str_contains($source, '<Form')) {
+            return null;
+        }
+        try {
+            $doc = $this->format->parse($source);
+        } catch (SourceError) {
+            return null;
+        }
+        foreach (self::all($doc, 'Form') as $form) {
+            if ($form->props['name'] === $name) {
+                return $form;
+            }
+        }
+        return null;
+    }
+
+    // Keeps a message, unless the forms have taken too many in the window or too many are kept:
+    // counted and written under one write lock, so messages sent at once are all counted.
+    private function keep(string $pageId, string $formName, array $values): bool
+    {
+        $this->makeTable();
+        $now = ($this->now)();
+        $since = $now - $this->limits['windowMs'];
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $count = fn (string $sql, array $args): int => (int) $this->one($sql, $args);
+            if ($count('SELECT COUNT(*) FROM form_messages WHERE at > ?', [$since]) >= $this->limits['all']
+                || $count('SELECT COUNT(*) FROM form_messages WHERE at > ? AND page = ? AND form = ?', [$since, $pageId, $formName]) >= $this->limits['form']
+                || $count('SELECT COUNT(*) FROM form_messages', []) >= $this->limits['kept']) {
+                $this->db->exec('ROLLBACK');
+                return false;
+            }
+            $this->db->prepare('INSERT INTO form_messages (page, form, at, fields, read_at) VALUES (?, ?, ?, ?, NULL)')
+                ->execute([$pageId, $formName, $now, json_encode($values, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+        return true;
+    }
+
+    // The table is made when the first message comes, so a site that never takes one keeps the
+    // database it had (forms.md §6). Its rows are never changed by anything but the list's own ways.
+    private function makeTable(): void
+    {
+        $this->db->exec('CREATE TABLE IF NOT EXISTS form_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            page TEXT NOT NULL,
+            form TEXT NOT NULL,
+            at INTEGER NOT NULL,
+            fields TEXT NOT NULL,
+            read_at INTEGER
+        )');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS form_messages_at ON form_messages (at)');
+    }
+
+    private function hasTable(): bool
+    {
+        return $this->one("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'form_messages'", []) !== false;
+    }
+
+    private function one(string $sql, array $args): mixed
+    {
+        $q = $this->db->prepare($sql);
+        $q->execute($args);
+        return $q->fetchColumn();
+    }
+
+    // ------------------------------------------------------------ the pages a form answers with (forms.md §5)
+
+    /** The language of $pageId's pages (a translation's, else the site's main one). */
+    private function langOf(string $pageId): string
+    {
+        $main = $this->langs[0] ?? 'ja';
+        if ($this->langs === null || $this->one("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'page_lang'", []) === false) {
+            return $main;
+        }
+        $lang = $this->one('SELECT lang FROM page_lang WHERE id = ?', [$pageId]);
+        return is_string($lang) && in_array($lang, $this->langs, true) ? $lang : $main;
+    }
+
+    /** Where in the site a result page is: the main language's in DIR, the others' in DIR/<lang>/. */
+    private function resultPath(string $name, string $lang): string
+    {
+        return self::DIR . ($lang === ($this->langs[0] ?? 'ja') ? '' : $lang . '/') . $name . '.html';
+    }
+
+    // The answer's address, made from the site's address alone: never from what the request says.
+    private function resultUrl(string $name, string $lang): string
+    {
+        return rtrim($this->siteUrl, '/') . '/' . $this->resultPath($name, $lang);
+    }
+
+    /**
+     * The result pages, written while a published page has a form (after publishing, and by
+     * --rebuild): each the same as the last time, or written again. A file WebGenEngine did not write
+     * is never replaced (the ledger of the site's files, site.md §4).
+     */
+    public function writePages(): void
+    {
+        if (!self::anyPublished($this->db)) {
+            return;
+        }
+        foreach ($this->langs ?? ['ja'] as $lang) {
+            foreach (self::RESULTS as $name) {
+                $path = $this->resultPath($name, $lang);
+                try {
+                    $html = $this->resultPage($name, $lang, substr_count($path, '/'));
+                } catch (SourceError | RenderError $e) {
+                    error_log('wge: cannot render the form\'s page ' . $path . ': ' . $e->getMessage());
+                    continue;
+                }
+                $owner = $this->one('SELECT page FROM site_files WHERE path = ?', [$path]);
+                $file = $this->siteDir . '/' . $path;
+                if (($owner === false && (file_exists($file) || is_link($file))) || ($owner !== false && $owner !== '')) {
+                    error_log('wge: not writing ' . $path . ': a file WGE did not write is there');
+                    continue;
+                }
+                if (!is_file($file) || file_get_contents($file) !== $html) {
+                    self::writeAtomically($file, $html);
+                }
+                $this->db->prepare('INSERT OR REPLACE INTO site_files (path, page) VALUES (?, ?)')->execute([$path, '']);
+            }
+        }
+    }
+
+    // A short page in the site's look: what happened, how to go back to the form, and the way to the top.
+    private function resultPage(string $name, string $lang, int $depth): string
+    {
+        $words = self::PAGES[$lang] ?? self::PAGES['ja'];
+        [$title, $text] = $words[$name];
+        $esc = static fn (string $s): string => str_replace(['&', '<', '>', '"'], ['&amp;', '&lt;', '&gt;', '&quot;'], $s);
+        $up = str_repeat('../', $depth);
+        $source = "<Section>\n  <Heading level=\"1\">{$esc($title)}</Heading>\n  <Text>{$esc($text)}</Text>\n"
+            . ($name === 'sent' ? '' : "  <Text>{$esc($words['back'])}</Text>\n")
+            . "  <Button href=\"{$up}\" variant=\"secondary\">{$esc($words['top'])}</Button>\n</Section>\n";
+        return $this->renderer->renderPage($this->format->parse($source), $title, $lang, $up . 'style.css');
+    }
+
+    private static function writeAtomically(string $file, string $content): void
+    {
+        $dir = dirname($file);
+        if (!is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+        $tmp = $dir . '/.' . basename($file) . '.' . bin2hex(random_bytes(4));
+        file_put_contents($tmp, $content);
+        rename($tmp, $file);
+    }
+
+    // ------------------------------------------------------------ the messages, in the editor (forms.md §7)
+
+    /**
+     * GET /api/inquiries (the list, newest first), GET /api/inquiries/<id> (one), POST …/<id>/read
+     * ({"read": true|false}) and POST …/<id>/delete (gone for good: it is someone's personal data).
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function manage(string $method, string $target, ?array $input): array
+    {
+        if ($target === '/api/inquiries') {
+            return [200, ['ok' => true, 'inquiries' => $this->listed(), 'unread' => $this->unread(), 'kept' => $this->kept(), 'limit' => $this->limits['kept']]];
+        }
+        if (preg_match('#^/api/inquiries/(\d{1,12})(?:/(read|delete))?$#D', $target, $m) !== 1) {
+            return [404, ['ok' => false, 'reason' => 'not-found']];
+        }
+        $id = (int) $m[1];
+        $row = $this->hasTable() ? $this->row($id) : null;
+        if ($row === null) {
+            return [404, ['ok' => false, 'reason' => 'not-found']];
+        }
+        $action = $m[2] ?? null;
+        if ($method === 'GET' && $action === null) {
+            return [200, ['ok' => true, 'inquiry' => $this->shown($row, true)]];
+        }
+        if ($action === 'read') {
+            $read = $input['read'] ?? null;
+            if (!is_bool($read)) {
+                return [400, ['ok' => false, 'reason' => 'bad-request']];
+            }
+            $this->db->prepare('UPDATE form_messages SET read_at = ? WHERE id = ?')->execute([$read ? ($this->now)() : null, $id]);
+            return [200, ['ok' => true, 'read' => $read, 'unread' => $this->unread()]];
+        }
+        $this->db->prepare('DELETE FROM form_messages WHERE id = ?')->execute([$id]);
+        return [200, ['ok' => true, 'unread' => $this->unread(), 'kept' => $this->kept()]];
+    }
+
+    private function unread(): int
+    {
+        return $this->hasTable() ? (int) $this->one('SELECT COUNT(*) FROM form_messages WHERE read_at IS NULL', []) : 0;
+    }
+
+    private function kept(): int
+    {
+        return $this->hasTable() ? (int) $this->one('SELECT COUNT(*) FROM form_messages', []) : 0;
+    }
+
+    private function row(int $id): ?array
+    {
+        $q = $this->db->prepare('SELECT m.id, m.page, m.form, m.at, m.fields, m.read_at, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page WHERE m.id = ?');
+        $q->execute([$id]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        return $row === false ? null : $row;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function listed(): array
+    {
+        if (!$this->hasTable()) {
+            return [];
+        }
+        $rows = $this->db->query('SELECT m.id, m.page, m.form, m.at, m.fields, m.read_at, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page ORDER BY m.at DESC, m.id DESC')->fetchAll(PDO::FETCH_ASSOC);
+        return array_map(fn (array $r): array => $this->shown($r, false), $rows);
+    }
+
+    // A message as the editor shows it: in the list a line of who and what, alone every field.
+    private function shown(array $row, bool $whole): array
+    {
+        $fields = json_decode((string) $row['fields'], true);
+        $fields = is_array($fields) ? $fields : [];
+        $out = [
+            'id' => (int) $row['id'],
+            'page' => (string) $row['page'],
+            'pageTitle' => $row['title'] !== null ? (string) $row['title'] : ((string) $row['page'] === 'top' ? 'トップページ' : (string) $row['page']),
+            'form' => (string) $row['form'],
+            'at' => (int) $row['at'],
+            'read' => $row['read_at'] !== null,
+        ];
+        if ($whole) {
+            return $out + ['fields' => $fields];
+        }
+        // Who: the first line field or e-mail written; what: the first lines written, cut short.
+        $who = '';
+        $what = '';
+        foreach ($fields as $f) {
+            $value = (string) ($f['value'] ?? '');
+            if ($who === '' && in_array($f['type'] ?? '', ['text', 'email'], true) && $value !== '') {
+                $who = $value;
+            } elseif ($what === '' && ($f['type'] ?? '') === 'textarea' && $value !== '') {
+                $what = $value;
+            }
+        }
+        $what = (string) preg_replace('/\s+/u', ' ', $what);
+        return $out + ['who' => mb_substr($who, 0, 60, 'UTF-8'), 'summary' => mb_strlen($what, 'UTF-8') > 80 ? mb_substr($what, 0, 80, 'UTF-8') . '…' : $what];
+    }
+}

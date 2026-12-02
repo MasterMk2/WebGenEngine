@@ -1234,7 +1234,7 @@ insertPoint.addEventListener('pointerleave', (e) => {
 // The menu lists the everyday blocks first; the boxes for layout come after a rule.
 // The parts of a table come last: in a table only a row fits, in a row only cells (the schema's rules).
 const MENU = [['Heading', 'Text', 'Image', 'Button'], ['Card', 'Notice', 'Embed', 'Table'], ['Hero', 'Nav', 'SkipLink', 'Section', 'Stack', 'Grid'], ['NavLink', 'Row', 'HeaderCell', 'Cell']];
-// A contact form is offered where its messages can be sent (ping's "forms", forms.md); its fields
+// A contact form is offered where its messages can be sent (formsOn, forms.md); its fields
 // and button in a form only (the schema's "parents").
 MENU[2].push('ContactForm');
 MENU.push(FORM_MENU);
@@ -1703,7 +1703,8 @@ const sitePaths = { path: null, livePath: null };
 // (packages/server/router.php); otherwise the page stays in this browser.
 let store = createPageStore(storage, pageId);
 let serverMode = false;
-// Whether a contact form's messages can be sent here (ping's "forms": the server on its own with the site's address, forms.md).
+// Whether a contact form's messages can be sent here: the server on its own (ping's "account") with the
+// site's address (forms.md §3). Ping itself says nothing new, so sites without forms get its answer as before.
 let formsOn = false;
 const saving = {
   revision: 0, // draft revision the editor's source is based on
@@ -2328,7 +2329,7 @@ let SITE_URL = pageId === 'top' ? SITE_ROOT : `${SITE_ROOT}${pageId}/`;
 siteMode = ping?.wge === 1 && ping.site === true;
 hasParts = ping?.wge === 1 && (ping.parts === true || siteMode);
 dataTypes = siteMode && Array.isArray(ping.types) ? ping.types : [];
-formsOn = ping?.wge === 1 && ping.forms === true;
+formsOn = ping?.wge === 1 && ping.ok === true && ping.account != null && typeof ping.siteUrl === 'string';
 // A thing of a data type is not a page: it opens in its own form (data.md §5).
 if (dataTypes.length > 0 && pageId.startsWith('data-')) {
   location.replace(`posts.html#e=${pageId}`);

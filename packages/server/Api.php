@@ -59,6 +59,13 @@ final class Api
         private ?Data $data = null,
         /** The plugins the operator put in WGE_DATA/plugins/ (plugins.md); a site's only */
         private readonly ?Plugins $plugins = null,
+        /**
+         * Where a page's contact form sends, given the page's id and the form's attributes (forms.md
+         * §3); null where none can be sent (a front): the forms then say so (rendering.md §7.15)
+         *
+         * @var (\Closure(string, array<string, string>): ?string)|null
+         */
+        private readonly ?\Closure $formAction = null,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -476,6 +483,12 @@ final class Api
             }
         }
         return false;
+    }
+
+    // A page's contact forms send where formAction says, made from the page's id (forms.md §3).
+    private function formsIn(Renderer $renderer, string $pageId): Renderer
+    {
+        return $this->formAction === null ? $renderer : $renderer->withFormAction(fn (array $props): ?string => ($this->formAction)($pageId, $props));
     }
 
     // ------------------------------------------------------------ data (data.md)
@@ -1383,7 +1396,7 @@ final class Api
             $doc = $this->format->parse($source);
             // Only a blog has parts here: its posts are one folder down (only the published versions go in).
             $depth = $pageId === 'top' ? 0 : 1;
-            $html = $this->renderer->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
+            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
             // A post carries its date and the way back to the contents (blog.md §7).
             if ($this->blog !== null && $pageId !== 'top' && is_string($meta['date'] ?? null)) {
                 $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
@@ -1420,7 +1433,7 @@ final class Api
             $header = $this->partOf(Site::HEADER, 2);
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
-            $html = $this->rendererAt(2)->renderPage($doc, $title, 'ja', '../style.css', false, $this->postHead($pageId, $doc, $meta['description'] ?? ''), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->postHead($pageId, $doc, $meta['description'] ?? ''), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if (is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
             }
@@ -1580,6 +1593,7 @@ final class Api
         // on the site in the head and the language switch, and its language's header and footer.
         $lang = $this->langs() === null ? null : $this->langOf($pageId);
         $renderer = $this->rendererAt($depth, $path, $lang);
+        $renderer = $this->formsIn($renderer, $pageId);
         try {
             $doc = $this->format->parse($source);
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).

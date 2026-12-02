@@ -126,6 +126,18 @@ final class Renderer
         return $copy;
     }
 
+    /** The name of a form's field for robots (rendering.md §7.15). */
+    public function formTrap(): string
+    {
+        return $this->schema['forms']['trap'];
+    }
+
+    /** The longest value a field of $type takes, as its maxlength says (rendering.md §7.15); null for none. */
+    public function formMaxLength(string $type): ?int
+    {
+        return $this->schema['forms']['maxLength'][$type] ?? null;
+    }
+
     public static function fromFiles(string $root, ?array $theme = null): self
     {
         $read = static fn (string $p): array => json_decode((string) file_get_contents($root . $p), true, 512, JSON_THROW_ON_ERROR);

@@ -18,6 +18,14 @@ final class Standalone
     private const PAGE = '[a-z0-9][a-z0-9-]{0,63}';
 
     /**
+     * A contact form on the published site sends here (Forms.php, forms.md §3). Anyone may: it is a
+     * plain HTML form, so the editor's header and JSON (§4.8) are not asked for, and no cookie is
+     * read or set. Its row in ROUTES is "open"; handle() answers it before the rest. The form's name
+     * is Forms::NAME written out, so that the table is read without Forms.php.
+     */
+    public const FORM_POST = '#^/api/forms/(' . self::PAGE . ')/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)$#D';
+
+    /**
      * Every way in: [method, path, what it needs]. "open" is answered before signing in too,
      * "signed-in" needs anyone signed in, and the others are permissions (Accounts::ROLES).
      * A fourth value is what the way needs instead when the page is published: a published page's
@@ -53,6 +61,11 @@ final class Standalone
         ['GET', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/(?:role|password|disabled)$#D', 'admin'],
+        // A contact form on the published site (FORM_POST), and the messages the forms took: someone's
+        // personal data, so for those who publish only, never writers (forms.md §7).
+        ['POST', self::FORM_POST, 'open'],
+        ['GET', '#^/api/inquiries(?:/\d{1,12})?$#D', 'publish'],
+        ['POST', '#^/api/inquiries/\d{1,12}/(?:read|delete)$#D', 'publish'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -151,6 +164,8 @@ final class Standalone
          * @var list<string>
          */
         private readonly array $siteHtaccessSkip = [],
+        /** The site's contact forms (forms.md); null where none can be sent (no site address) */
+        private readonly ?Forms $forms = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -321,6 +336,11 @@ final class Standalone
         if ($route === null) {
             return self::refused($target, 403, 'forbidden');
         }
+        // A contact form (FORM_POST): before the editor's own checks, and with no cookie (forms.md §3).
+        if ($method === 'POST' && preg_match(self::FORM_POST, $target, $m) === 1) {
+            return $this->forms === null ? self::refused($target, 403, 'forbidden')
+                : [303, ['Location' => $this->forms->receive($m[1], $m[2], $body, $headers), 'Content-Type' => 'text/plain; charset=utf-8'] + self::HEADERS, ''];
+        }
         // A change must come from the editor's own pages (server.md §2.2, standalone.md §4).
         if ($method === 'POST' && !$this->fromHere($headers)) {
             return self::refused($target, 403, 'forbidden');
@@ -388,6 +408,20 @@ final class Standalone
         if ($target === '/api/users' || str_starts_with($target, '/api/users/')) {
             return $this->manage($method, $target, $body, $account);
         }
+        if ($target === '/api/inquiries' || str_starts_with($target, '/api/inquiries/')) {
+            if ($this->forms === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            [$status, $reply] = $this->forms->manage($method, $target, self::input($body));
+            return self::json($status, $reply);
+        }
+        // A page whose forms could not be told apart, or with a form in the header, is not published (forms.md §2).
+        if ($this->forms !== null && preg_match('#^/api/pages/(' . self::PAGE . ')/publish$#D', $target, $m) === 1) {
+            $problem = $this->forms->publishProblem($m[1], self::input($body)['revision'] ?? null);
+            if ($problem !== null) {
+                return self::json(422, ['ok' => false] + $problem);
+            }
+        }
         if (str_starts_with($target, '/api/')) {
             [$status, $reply] = $this->api->handle($method, $target, $body, $headers);
             if ($status === 200 && preg_match('#^/api/pages/[a-z0-9-]+/(publish|undo-publish)$#D', $target) === 1) {
@@ -396,6 +430,8 @@ final class Standalone
                 }
                 // However the admin was made, the site's folder has its block once something is published (§8.2).
                 Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip);
+                // The pages a form answers with, once a page has one (forms.md §5).
+                $this->forms?->writePages();
             }
             return self::json($status, $reply);
         }

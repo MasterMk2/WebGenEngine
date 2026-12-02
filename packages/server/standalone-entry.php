@@ -15,6 +15,7 @@
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
+//   (contact forms need no setting of their own: they send to editorUrl and answer with siteUrl, forms.md)
 //   data               folder of the data (default: WGE_HOME/data)
 //
 // With PHP's built-in server: php -S 127.0.0.1:8080 packages/server/standalone-entry.php
@@ -59,12 +60,14 @@ require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
+require __DIR__ . '/Forms.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
+use WebGenEngine\Server\Forms;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
@@ -192,6 +195,8 @@ try {
 } catch (RenderError $e) {
     return $refuse('theme.json: ' . $e->getMessage());
 }
+// The site's style.css has the contact forms' rules while a published page has a form (forms.md §6).
+$renderer = $renderer->withFormStyles(static fn (): bool => Forms::anyPublished($db));
 $blogTitle = $setting('blogTitle', 'WGE_BLOG_TITLE');
 if ($blogTitle !== '' && (mb_strlen($blogTitle) > 120 || preg_match('/[\x00-\x1f\x7f]/', $blogTitle) === 1)) {
     return $refuse('the blog\'s title must be one line of 120 characters or fewer');
@@ -232,6 +237,11 @@ if ($sitePages !== null && is_file($data . '/types.json')) {
         return $refuse('types.json: ' . $e->getMessage());
     }
 }
+// Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
+// only with the site's address; without it the forms say they cannot be sent.
+$forms = $origins !== null && $base !== null && $siteUrl !== null
+    ? new Forms($db, $format, $renderer, $site, $siteUrl, $origins[0] . $base, $origins, $langs)
+    : null;
 // The plugins, read as trusted-front.php reads them (plugins.md): only admins turn one on (Standalone::ROUTES).
 $plugins = $sitePages !== null && is_dir($data . '/plugins') ? Plugins::open($db, $data . '/plugins', $declared) : null;
 if ($plugins !== null) {
@@ -239,9 +249,10 @@ if ($plugins !== null) {
 }
 // The Host headers are the setting's, never the request's (DNS rebinding, server.md §2.2).
 $hosts = $origins === null ? [] : array_map(Standalone::hostOf(...), $origins);
-$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins);
+$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, formAction: $forms === null ? null : $forms->actionFor(...));
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
+    $forms?->writePages();
     fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip));
     exit(0);
 }
@@ -265,6 +276,7 @@ $standalone = new Standalone(
     probes: $accounts->hasUsers() ? [] : probes($data, $home ?? $packages),
     siteHtaccess: $siteHtaccess,
     siteHtaccessSkip: $skip,
+    forms: $forms,
 );
 [$status, $replyHeaders, $out] = $standalone->handle(
     $_SERVER['REQUEST_METHOD'] ?? 'GET',

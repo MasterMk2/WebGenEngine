@@ -31,6 +31,7 @@
 | `editor/login.html`・`login.mjs` | ログイン画面 |
 | `editor/account.html`・`account.mjs` | 自分のパスワードを変える。管理者には利用者の管理 |
 | `editor/setup.html`・`setup.mjs` | 画面からの最初の管理者（合言葉。§8.4） |
+| `Forms.php`・`test-forms.php` | お問い合わせフォームの受け口・保存・受信の一覧の API（2026-12-02。forms.md） |
 
 ### 2.1 設定（環境変数。レンタルサーバーでは `settings.php`、§8.5）
 
@@ -73,6 +74,9 @@
 | GET | `/api/users` | `admin` |
 | POST | `/api/users` | `admin`（作る） |
 | POST | `/api/users/{名前}/role`、`/password`、`/disabled` | `admin` |
+| POST | `/api/forms/{ページ}/{フォーム}` | だれでも。公開サイトのフォームの送り先。§4.8 の例外（2026-12-02。forms.md §3.2） |
+| GET | `/api/inquiries`、`/api/inquiries/{番号}` | `publish`（フォームに届いたもの。個人情報なので書き手には見せない。forms.md §7） |
+| POST | `/api/inquiries/{番号}/read`、`/delete` | `publish` |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
@@ -127,6 +131,8 @@
 ### 4.8 よその画面からの書き込み（CSRF）
 
 server.md §2.2 の `X-WGE-Request: 1` と `application/json` を、`Api` の道だけでなくすべての POST（ログイン・ログアウト・利用者の管理を含む）で入口が求める。さらに、ブラウザが付ける `Origin` があれば `WGE_ORIGIN` のどれかと一致すること、`Sec-Fetch-Site` があれば `same-origin` であることを求める（同じサイトの別のサブドメインからも断る）。`Host` も `WGE_ORIGIN` から決めた値だけを受け、`Api` にも同じ値を `hosts` として渡す。要求の `Host` は信じない
+
+**例外（2026-12-02）：お問い合わせフォームの送り先 `POST /api/forms/{ページ}/{フォーム}`**（`Standalone::FORM_POST`。forms.md §3.2）。公開サイトのふつうの HTML のフォームが JS なしで送るので、`X-WGE-Request` と JSON を求めず、`application/x-www-form-urlencoded` だけを受ける。`Origin` は公開サイトか編集画面のオリジンであること（無ければ `Referer`、どちらも無ければ通す）。`Host` の照合はほかと同じ。この道は表を引いたらすぐに分けて答え、**Cookie を読まず、出さず、変更の記録にも残さない**。できるのは、公開中のフォームに宣言された欄を 1 件保存することだけ
 
 ### 4.9 変更の記録
 

@@ -52,6 +52,8 @@ $home = $inside ? $public . '/' . $name : $out . '/' . $name;
 
 // The program: the files that run, as in the Dockerfile, with the standalone entry instead of the front's.
 $server = ['Accounts.php', 'Api.php', 'Blog.php', 'Data.php', 'Htaccess.php', 'PageStore.php', 'Plugins.php', 'Site.php', 'Standalone.php', 'StaticFiles.php', 'standalone-entry.php'];
+// Contact forms (forms.md): the server on its own takes their messages.
+$server[] = 'Forms.php';
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }
