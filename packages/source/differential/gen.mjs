@@ -12,7 +12,11 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const schema = JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8'));
 const fmt = createSourceFormat(schema);
 const renderer = createRenderer(schema, JSON.parse(readFileSync(join(root, 'theme.default.json'), 'utf8')), readFileSync(join(root, 'render', 'base.css'), 'utf8'));
-const css = renderer.stylesheet();
+// A site with a form has the forms' rules too (rendering.md §7.15): the classes are checked against all of them.
+const css = renderer.stylesheet({ forms: true });
+// Where the server says a form sends, for the HTML of a published page with forms (rendering.md §7.15).
+const ACTION = 'https://cms.example.com/api/forms/p/';
+const formAction = (props) => ACTION + props.name;
 const [out, count = '2000', seedArg = '1'] = process.argv.slice(2);
 
 let seed = Number(seedArg) >>> 0;
@@ -57,6 +61,9 @@ function attrValue(attr) {
       '//evil.example/x', '/\\evil.example', 'https://evil.example/x', 'https://www.google.com/maps/embedded', 'HTTPS://www.google.com/maps/embed?x',
       'map/x.html', 'javascript:x', 'https://www.google.com.evil.example/maps/embed?x',
     ]);
+    // Names of forms and fields (few, so they repeat), and names a form must refuse.
+    case 'ident': return pick(['contact', 'name', 'email', 'message', 'a', 'kind-2', 'x1', 'tel', 'agree', 'note', 'Contact', 'a_b']);
+    case 'choices': return pick(['見学|出展|その他', 'a', 'a&amp;b|&quot;q&quot;|&lt;c&gt;', '東京|大阪', 'x|y|z', '𠮷|🍣', '甲', 'a||b', 'a|a']);
     default: return pick(['', '説明', '"q"'.replace(/"/g, '&quot;'), 'a&amp;b']);
   }
 }
@@ -110,15 +117,32 @@ function nav(depth) {
   }
   return s + pick(['\n' + '  '.repeat(depth), '']) + '</Nav>';
 }
+// A contact form as its rules want it (fields, a paragraph, the button), with the spacing varied.
+function form(depth) {
+  const indent = '  '.repeat(depth + 1);
+  let s = `<Form${attrs(components.get('Form'))}>`;
+  const n = Math.floor(rand() * 5);
+  for (let i = 0; i < n; i++) {
+    const r = rand();
+    const comp = components.get(r < 0.6 ? 'Field' : r < 0.85 ? 'Submit' : 'Text');
+    s += pick(['\n' + indent, '\n', ' ', '']);
+    if (comp.kind === 'void') s += `<Field${attrs(comp)}${pick(['/>', ' />'])}`;
+    else s += chance(0.1) ? `<${comp.name}${attrs(comp)} />` : `<${comp.name}${attrs(comp)}>${inline(0, comp.excludes ?? [])}</${comp.name}>`;
+  }
+  return s + pick(['\n' + '  '.repeat(depth), '']) + '</Form>';
+}
 const components = new Map(comps.map((c) => [c.name, c]));
 
 function block(depth) {
   if (chance(0.08)) return `<!--${pick([' メモ ', '', 'a\nb'])}-->`;
+  // Forms a little more often than their share, so that enough of them read as forms.
+  if (chance(0.03)) return form(depth);
   let comp = pick(byKind(depth > 3 ? ['text', 'void', 'raw'] : ['container', 'text', 'void', 'raw']));
   // Parts that stand only in a table appear out of place now and then (to see them refused).
   while (comp.parents && chance(0.85)) comp = pick(byKind(['container', 'text', 'void', 'raw']));
   if (comp.name === 'Table' && chance(0.85)) return table(depth);
   if (comp.name === 'Nav' && chance(0.85)) return nav(depth);
+  if (comp.name === 'Form' && chance(0.85)) return form(depth);
   const open = `<${comp.name}${attrs(comp)}`;
   if (comp.kind === 'void') return open + pick(['/>', ' />']);
   if (comp.kind === 'raw') return `${open}>${pick(RAW)}${chance(0.5) ? pick(RAW) + pick(RAW) : ''}</Html>`;
@@ -178,6 +202,9 @@ function randomNode() {
     { type: 'Html', props: {}, raw: '<hr>' },
     { type: 'Strong', props: {}, children: [] },
     { type: 'Grid', props: {}, children: [] },
+    { type: 'Form', props: { name: pick(['contact', 'a']) }, children: [{ type: 'Field', props: { type: 'email', name: 'email', label: 'メール', required: 'true' } }, { type: 'Submit', props: {}, children: [{ type: 'text', value: '送る' }] }] },
+    { type: 'Field', props: { type: pick(['text', 'select', 'checkbox', 'textarea']), name: pick(['name', 'kind']), label: '<欄>', options: '甲|乙' } },
+    { type: 'Submit', props: {}, children: [{ type: 'text', value: '送信' }] },
   ]);
 }
 
@@ -236,7 +263,7 @@ function result(source, ops) {
     if (!(e instanceof SourceError)) throw e;
     return { error: [e.code, e.line, e.column] };
   }
-  const res = { tree: fmt.toJSON(doc), canonical: fmt.serializeCanonical(doc), html: renderer.renderFragment(doc) };
+  const res = { tree: fmt.toJSON(doc), canonical: fmt.serializeCanonical(doc), html: renderer.renderFragment(doc), htmlLive: renderer.renderFragment(doc, '', { formAction }) };
   if (ops) {
     res.editErrors = ops.map((op) => {
       try {
@@ -249,6 +276,7 @@ function result(source, ops) {
     });
     res.output = fmt.serialize(doc);
     res.htmlAfter = renderer.renderFragment(doc);
+    res.htmlLiveAfter = renderer.renderFragment(doc, '', { formAction });
   }
   return res;
 }
@@ -256,16 +284,23 @@ function result(source, ops) {
 // R4 on the published HTML: layout lives only in classes (no style attribute or
 // other attributes outside a fixed set), and every class has a CSS rule.
 // Raw Html blocks are the author's own markup, so they are left out of the check.
-const ALLOWED_ATTRS = new Set(['class', 'href', 'src', 'alt', 'width', 'height', 'loading', 'decoding', 'title', 'scope', 'aria-label', 'aria-current', 'target', 'rel']);
+const ALLOWED_ATTRS = new Set(['class', 'href', 'src', 'alt', 'width', 'height', 'loading', 'decoding', 'title', 'scope', 'aria-label', 'aria-current', 'target', 'rel',
+  // A form's (rendering.md §7.15): its address only from the server (formProblem).
+  'method', 'action', 'id', 'for', 'type', 'name', 'value', 'maxlength', 'rows', 'required', 'disabled', 'autocomplete', 'aria-describedby', 'aria-hidden', 'tabindex']);
 // The values a few of them may have (rendering.md §7.13): a link opens a new tab only with
-// rel="noopener", and a rel comes only with such a target.
-const FIXED_VALUES = { target: ['_blank'], rel: ['noopener'], loading: ['lazy', 'eager'], decoding: ['async'] };
+// rel="noopener", and a rel comes only with such a target. A form's are fixed by the schema.
+const FIXED_VALUES = {
+  target: ['_blank'], rel: ['noopener'], loading: ['lazy', 'eager'], decoding: ['async'],
+  method: ['post'], required: [''], disabled: [''], 'aria-hidden': ['true'], tabindex: ['-1'], rows: ['6'],
+  type: ['text', 'email', 'tel', 'checkbox', 'submit'], maxlength: Object.values(schema.forms.maxLength).map(String),
+  autocomplete: [...comps.find((c) => c.name === 'Field').attributes.find((a) => a.name === 'autocomplete').values, 'off'],
+};
 // An <iframe> loads only from the places schema.embedSources lists, and is always closed.
 const EMBED_SOURCES = schema.embedSources ?? [];
 const decodeAttr = (v) => v.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const embedPlaceOk = (src) => !/[\x00-\x20\x7f\\]/.test(src) && EMBED_SOURCES.some((s) => (s === '/' ? src.startsWith('/') && !src.startsWith('//') : src.startsWith(s)));
-function htmlProblem(doc) {
-  const html = renderer.renderFragment(stripRaw(doc));
+function htmlProblem(doc, live = false) {
+  const html = renderer.renderFragment(stripRaw(doc), '', live ? { formAction } : {});
   if ((html.match(/<iframe[\s>]/g) ?? []).length !== (html.match(/<\/iframe>/g) ?? []).length) return 'an <iframe> left open';
   for (const tag of html.matchAll(/<([a-z0-9]+)((?:\s[a-z-]+="[^"]*")*)>/g)) {
     if (/\starget="/.test(tag[2]) !== /\srel="noopener"/.test(tag[2])) return `a target without rel="noopener", or a rel without a target: ${tag[0]}`;
@@ -290,7 +325,39 @@ function htmlProblem(doc) {
   // So is a language switch (i18n.md §4): only the server fills it.
   const switches = (html.match(/<div class="wge-lang-switch[" ]/g) ?? []).length;
   if (switches !== countOf(doc, 'LangSwitch') || (html.match(/<div class="wge-lang-switch"><\/div>/g) ?? []).length !== switches) return 'a language switch written with more than its empty box';
+  return formProblem(doc, html, live);
+}
+
+// A form (rendering.md §7.15): one <form> for each Form, sent to the server's address and with the
+// field for robots only when the server gives one; otherwise it says it cannot be sent and its button
+// is disabled. Every control has its label, every hint its control, and on a page whose forms and
+// fields have names of their own no id comes twice.
+function formProblem(doc, html, live) {
+  const forms = all(doc, 'Form');
+  const opens = [...html.matchAll(/<form class="wge-form"[^>]*>/g)];
+  if (opens.length !== forms.length || (html.match(/<\/form>/g) ?? []).length !== forms.length) return 'the <form>s written are not the Forms';
+  for (const [i, m] of opens.entries()) {
+    if (!m[0].endsWith(live ? ` method="post" action="${ACTION}${forms[i].props.name}">` : ' method="post">')) return `a form written as ${m[0]}`;
+  }
+  if ((html.match(/ action="/g) ?? []).length !== (live ? forms.length : 0)) return 'an address that is not a form\'s from the server';
+  if ((html.match(/ name="wge_trap"/g) ?? []).length !== (live ? forms.length : 0)) return 'the field for robots where a form does not send, or missing where it does';
+  if ((html.match(/<p class="wge-form-closed">/g) ?? []).length !== (live ? 0 : forms.length)) return 'a form that cannot be sent does not say so';
+  const buttons = [...html.matchAll(/<button class="wge-button" type="submit"( disabled="")?>/g)];
+  if (buttons.length !== all(doc, 'Submit').length || buttons.some((b) => (b[1] !== undefined) === live)) return 'a button that sends where nothing is sent, or a disabled one where it is';
+  const ids = [...html.matchAll(/<(?:input|select|textarea) [^>]*?id="([^"]*)"/g)].map((m) => m[1]).sort();
+  const fors = [...html.matchAll(/<label [^>]*?for="([^"]*)"/g)].map((m) => m[1]).sort();
+  if (JSON.stringify(ids) !== JSON.stringify(fors)) return 'a control without its label, or a label without its control';
+  for (const [, id] of html.matchAll(/ aria-describedby="([^"]*)"/g)) {
+    if (!html.includes(`<p class="wge-field-hint" id="${id}">`)) return `a hint that is not there: ${id}`;
+  }
+  const own = forms.every((f, i) => forms.findIndex((g) => g.props.name === f.props.name) === i && new Set(all(f, 'Field').map((x) => x.props.name)).size === all(f, 'Field').length);
+  const every = [...html.matchAll(/ id="([^"]*)"/g)].map((m) => m[1]);
+  if (own && new Set(every).size !== every.length) return 'an id twice where every form and field has a name of its own';
   return null;
+}
+
+function all(node, type) {
+  return [...(node.type === type ? [node] : []), ...(node.children ?? []).flatMap((c) => all(c, type))];
 }
 
 function countOf(node, type) {
@@ -355,7 +422,7 @@ function invariant(source, ops) {
     throw e;
   }
   if (fmt.serialize(doc) !== source) return 'untouched serialize differs from the source';
-  const before = htmlProblem(doc) ?? rawProblem(doc);
+  const before = htmlProblem(doc) ?? htmlProblem(doc, true) ?? rawProblem(doc);
   if (before) return before;
   const canonical = fmt.serializeCanonical(doc);
   const again = fmt.parse(canonical);
@@ -368,7 +435,7 @@ function invariant(source, ops) {
       if (!(e instanceof EditError)) throw e;
     }
   }
-  const after = htmlProblem(doc) ?? rawProblem(doc);
+  const after = htmlProblem(doc) ?? htmlProblem(doc, true) ?? rawProblem(doc);
   if (after) return after;
   const output = fmt.serialize(doc);
   try {

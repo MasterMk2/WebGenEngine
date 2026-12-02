@@ -25,6 +25,9 @@ const NAME_CHAR = /[A-Za-z0-9]/;
 const ATTR_CHAR = /[A-Za-z0-9-]/;
 const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const LONE_CR = /\r(?!\n)/;
+// A name that goes into an address and an id (a form's, a field's; forms.md §2).
+const IDENT = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const MAX_IDENT = 32;
 
 function isWs(ch) {
   return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
@@ -107,6 +110,15 @@ export function createSourceFormat(schema) {
       case 'embed':
         if (value === '' || /[\x00-\x20\x7f\\]/.test(value)) return ['E_INVALID_VALUE', `${attr.name} に空白・制御文字・\\ は使えません`];
         return embedAllowed(value) ? null : ['E_UNSAFE_URL', `${attr.name} には、決まった地図のサービスか、このサイトのページだけを埋め込めます`];
+      case 'ident':
+        return IDENT.test(value) && value.length <= MAX_IDENT ? null : ['E_INVALID_VALUE', `${attr.name} には、英小文字で始まる英小文字・数字・ハイフンの名前（${MAX_IDENT} 文字まで）を書いてください`];
+      // Choices separated by "|" (a select field's): each one once, none empty, no space at either end.
+      case 'choices': {
+        const items = value.split('|');
+        const ok = items.length <= attr.max && new Set(items).size === items.length
+          && items.every((x) => x !== '' && !/^ | $/.test(x) && !/[\x00-\x1f\x7f]/.test(x) && [...x].length <= attr.maxLength);
+        return ok ? null : ['E_INVALID_VALUE', `${attr.name} には、| で区切った選択肢（${attr.max} 個まで。各 ${attr.maxLength} 文字まで。前後に空白を置かず、同じものは 1 度だけ）を書いてください`];
+      }
       default:
         return null;
     }

@@ -5,6 +5,14 @@
   },
   "urlSchemes": ["http", "https", "mailto", "tel"],
   "embedSources": ["https://www.google.com/maps/embed?", "https://maps.google.com/maps?", "/"],
+  "forms": {
+    "maxLength": { "text": 200, "email": 254, "tel": 30, "textarea": 4000 },
+    "trap": "wge_trap",
+    "words": {
+      "ja": { "required": "必須", "choose": "選んでください", "trap": "この欄は空のままにしてください", "closed": "このフォームは、いまは送れません。" },
+      "en": { "required": "Required", "choose": "Choose one", "trap": "Leave this empty", "closed": "This form cannot be sent now." }
+    }
+  },
   "theme": {
     "color": ["text", "background", "subtle", "primary", "on-primary", "inverse", "on-inverse"],
     "fontSize": ["sm", "md", "lg"],
@@ -191,6 +199,39 @@
         { "name": "target", "type": "enum", "values": ["_blank"] }
       ],
       "render": { "tag": "a", "class": "wge-nav-link", "attrs": ["href", "aria-current", "target"], "with": { "target": [["rel", "noopener"]] } }
+    },
+    {
+      "name": "Form",
+      "kind": "container",
+      "children": ["Field", "Submit", "Text"],
+      "attributes": [
+        { "name": "name", "type": "ident", "required": true },
+        { "name": "aria-label", "type": "string" }
+      ],
+      "render": { "tag": "form", "class": "wge-form", "attrs": ["aria-label"], "fixed": [["method", "post"]], "form": true, "editTag": "div", "css": "forms" }
+    },
+    {
+      "name": "Field",
+      "kind": "void",
+      "parents": ["Form"],
+      "attributes": [
+        { "name": "type", "type": "enum", "values": ["text", "email", "tel", "textarea", "select", "checkbox"], "required": true },
+        { "name": "name", "type": "ident", "required": true },
+        { "name": "label", "type": "string", "required": true },
+        { "name": "required", "type": "enum", "values": ["true"] },
+        { "name": "autocomplete", "type": "enum", "values": ["name", "family-name", "given-name", "organization", "email", "tel", "postal-code", "address-level1", "address-level2", "address-line1", "address-line2"] },
+        { "name": "options", "type": "choices", "max": 30, "maxLength": 100 },
+        { "name": "hint", "type": "string" }
+      ],
+      "render": { "field": true, "css": "forms" }
+    },
+    {
+      "name": "Submit",
+      "kind": "text",
+      "parents": ["Form"],
+      "excludes": ["Link"],
+      "attributes": [],
+      "render": { "tag": "button", "class": "wge-button", "fixed": [["type", "submit"]], "submit": true, "editTag": "span" }
     },
     {
       "name": "Html",

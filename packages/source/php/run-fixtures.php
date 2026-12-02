@@ -144,12 +144,13 @@ function patch(array $base, array $p): array
     return $base;
 }
 
-// Every class name the schema can put on an element.
-function producibleClasses(array $schema): array
+// Every class name the schema can put on an element. A form's are in base.css's "@forms" block,
+// which only a stylesheet with forms has (rendering.md §7.15).
+function producibleClasses(array $schema, bool $withForms = false): array
 {
     $list = [];
     foreach ($schema['components'] as $comp) {
-        if (!isset($comp['render'])) {
+        if (!isset($comp['render']) || (($comp['render']['css'] ?? null) === 'forms' && !$withForms)) {
             continue;
         }
         if (isset($comp['render']['class'])) {
@@ -186,13 +187,15 @@ function runRenderCase(SourceFormat $fmt, array $schema, array $defaultTheme, st
     try {
         $theme = isset($c['themePatch']) ? patch($defaultTheme, $c['themePatch']) : $defaultTheme;
         $renderer = new Renderer($schema, $theme, $baseCss);
+        // "forms" asks for the stylesheet of a site with a form (rendering.md §7.15).
+        $forms = ($c['forms'] ?? false) === true;
         if (isset($c['stylesheet'])) {
             $expected = (string) file_get_contents($root . '/fixtures/render/' . $c['stylesheet']);
-            $check($renderer->stylesheet() === $expected, 'stylesheet', $renderer->stylesheet(), $c['stylesheet']);
+            $check($renderer->stylesheet($forms) === $expected, 'stylesheet', $renderer->stylesheet($forms), $c['stylesheet']);
         }
         if (isset($c['classCoverage'])) {
-            $css = $renderer->stylesheet();
-            foreach (producibleClasses($schema) as $cls) {
+            $css = $renderer->stylesheet($forms);
+            foreach (producibleClasses($schema, $forms) as $cls) {
                 if (preg_match('/\.' . preg_quote($cls, '/') . '(?![a-z0-9-])/', $css) !== 1) {
                     $errors[] = "no CSS rule for .{$cls}";
                 }
@@ -202,8 +205,13 @@ function runRenderCase(SourceFormat $fmt, array $schema, array $defaultTheme, st
             $doc = $fmt->parse($c['source']);
             // `trustRaw` marks a case rendered for an author who may publish raw HTML.
             $trustRaw = ($c['trustRaw'] ?? false) === true;
+            // "formAction" is where the server says a form sends: the address before the form's name.
+            if (is_string($c['formAction'] ?? null)) {
+                $prefix = $c['formAction'];
+                $renderer = $renderer->withFormAction(static fn (array $props): string => $prefix . $props['name']);
+            }
             if (isset($c['html'])) {
-                $html = $renderer->renderFragment($doc, '', $trustRaw);
+                $html = $renderer->renderFragment($doc, '', $trustRaw, $c['lang'] ?? 'ja');
                 $check($html === $c['html'], 'html', $html, $c['html']);
             }
             if (isset($c['page'])) {

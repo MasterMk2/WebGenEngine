@@ -4,7 +4,7 @@
 
 export const ROLE_NAMES = { admin: '管理者', editor: '編集者', writer: '書き手' };
 // Where the sign-in page may go after: the editor's own pages only, never another site.
-const PAGES = /^(?:index|posts|account|operations)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
+const PAGES = /^(?:index|posts|account|operations|inquiries)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 
 // The account signed in, once ping has said who (null: no accounts here, or not yet known).

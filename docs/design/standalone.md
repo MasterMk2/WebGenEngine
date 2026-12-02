@@ -31,6 +31,7 @@
 | `editor/login.html`・`login.mjs` | ログイン画面 |
 | `editor/account.html`・`account.mjs` | 自分のパスワードを変える。管理者には利用者の管理 |
 | `editor/setup.html`・`setup.mjs` | 画面からの最初の管理者（合言葉。§8.4） |
+| `Forms.php`・`test-forms.php` | お問い合わせフォームの受け口・保存・受信の一覧の API（2026-12-02。forms.md） |
 
 ### 2.1 設定（環境変数。レンタルサーバーでは `settings.php`、§8.5）
 
@@ -74,6 +75,9 @@
 | GET | `/api/users` | `admin` |
 | POST | `/api/users` | `admin`（作る） |
 | POST | `/api/users/{名前}/role`、`/password`、`/disabled` | `admin` |
+| POST | `/api/forms/{ページ}/{フォーム}` | だれでも。公開サイトのフォームの送り先。§4.8 の例外（2026-12-02。forms.md §3.2） |
+| GET | `/api/inquiries`、`/api/inquiries/count`、`/api/inquiries/{番号}` | `publish`（フォームに届いたもの。個人情報なので書き手には見せない。forms.md §7） |
+| POST | `/api/inquiries/{番号}/read`、`/delete`、`/api/inquiries/delete`（まとめて） | `publish` |
 | GET・POST | 予約（`/api/schedules`・`/api/pages/{id}/schedule`・`/unschedule`）、cron の状態（`/api/cron`）、バックアップ（`/api/backups`・`/api/backups/{id}/restore`） | operations.md §2・§3 の表（予約は `edit`／`publish`、ほかは `admin`） |
 | POST | `/api/users/{名前}/second-factor` | `admin`（その人の 2 段階認証を外す。§10.6） |
 | GET | `/api/account` | ログインしていれば（自分の 2 段階認証の状態とセッションの一覧。§10） |
@@ -135,6 +139,8 @@
 ### 4.8 よその画面からの書き込み（CSRF）
 
 server.md §2.2 の `X-WGE-Request: 1` と `application/json` を、`Api` の道だけでなくすべての POST（ログイン・ログアウト・利用者の管理を含む）で入口が求める。さらに、ブラウザが付ける `Origin` があれば `WGE_ORIGIN` のどれかと一致すること、`Sec-Fetch-Site` があれば `same-origin` であることを求める（同じサイトの別のサブドメインからも断る）。`Host` も `WGE_ORIGIN` から決めた値だけを受け、`Api` にも同じ値を `hosts` として渡す。要求の `Host` は信じない
+
+**例外（2026-12-02）：お問い合わせフォームの送り先 `POST /api/forms/{ページ}/{フォーム}`**（`Standalone::FORM_POST`。forms.md §3.2）。公開サイトのふつうの HTML のフォームが JS なしで送るので、`X-WGE-Request` と JSON を求めず、`application/x-www-form-urlencoded` だけを受ける。`Origin` は公開サイトか編集画面のオリジンであること（無ければ `Referer`、どちらも無ければ通す）。`Host` の照合はほかと同じ。この道は表を引いたらすぐに分けて答え、**Cookie を読まず、出さず、変更の記録にも残さない**。できるのは、公開中のフォームに宣言された欄を 1 件保存することだけ
 
 ### 4.9 変更の記録
 
@@ -270,7 +276,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 
 - **イメージではなく、ファイル一式にした**（`tools/build-rental.php`）。主な置き先は国内のレンタルサーバー（D1・R7）で、FTP で置くファイルが要るため。VPS や Docker には、同じ一式を Apache の下に置くか、`standalone-entry.php` を `php -S` で動かせば足りる
 - `php tools/build-rental.php <出力先> [--inside] [--home=<公開フォルダからの道>]`。出力は `public/`（`index.php` と `.htaccess`）、`wge-<乱数>/`（`--inside` では `public/` の中）、`README.txt`。zip は作らない（拡張が要るため。フォルダのまま FTP で置ける）
-- 入れるものは並べて決める（`Dockerfile` と同じ考え）。サーバーの PHP 11 個、ソースの部品（schema・既定のテーマ・CSS・JS 3 つ・PHP 3 つ）、エディタ（テストと `serve.mjs` を除く）、同梱のプラグインで、合わせて 55 ファイル
+- 入れるものは並べて決める（`Dockerfile` と同じ考え）。サーバーの PHP 11 個、ソースの部品（schema・既定のテーマ・CSS・JS 3 つ・PHP 3 つ）、エディタ（テストと `serve.mjs` を除く）、同梱のプラグインで、合わせて 55 ファイル（2026-12-02 にお問い合わせフォームの 5 つ（`Forms.php`、エディタの `forms-core.mjs`・`inquiries.html`・`inquiries.mjs`・`inquiries-core.mjs`）を足して 60。forms.md）
   - 2026-12-02：cron・予約・バックアップ（operations.md）の PHP 3 つ（`Schedules.php`・`Cron.php`・`Backups.php`）とエディタの 4 つを足した。サーバーの PHP は 14 個、一式は 65 ファイル（`README.txt` を含む。足す前の main では 58）。`settings.php` に `timeZone` と `backups`、`README.txt` に cron の登録の手順
 - **入れないもの：`router.php`（だれでも保存・公開できる開発用）、`trusted-front.php` などの前段の形、テスト、fixtures、`run-*.sh`**
 - `index.php` は最初に `display_errors` を切り、本体が無ければ素の 503 を返す（`require` の失敗の表示で、フォルダの名前やアカウントのパスが出ないように）。本体があれば `WGE_HOME` を決めて `standalone-entry.php` を読む

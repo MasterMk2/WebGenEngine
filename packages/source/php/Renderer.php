@@ -66,6 +66,23 @@ final class Renderer
      */
     private ?\Closure $langSwitch = null;
 
+    /**
+     * Where a form sends (rendering.md §7.15): given its attributes, the address, or null when it
+     * cannot be sent. Only the server publishing a page gives one (withFormAction); without it a
+     * form says it cannot be sent and its button is disabled.
+     *
+     * @var (\Closure(array<string, string>): ?string)|null
+     */
+    private ?\Closure $formAction = null;
+
+    /**
+     * Whether style.css has the rules of base.css's "@forms" block: the server asks whether a
+     * published page has a form (withFormStyles). Without it, never: the stylesheet is as before.
+     *
+     * @var (\Closure(): bool)|null
+     */
+    private ?\Closure $formStyles = null;
+
     public function __construct(private readonly array $schema, private readonly array $theme, private readonly string $baseCss)
     {
         self::validateTheme($schema, $theme);
@@ -91,6 +108,34 @@ final class Renderer
         $copy = clone $this;
         $copy->langSwitch = $langSwitch;
         return $copy;
+    }
+
+    /** The same renderer, writing each form with the address $formAction gives (rendering.md §7.15). */
+    public function withFormAction(?\Closure $formAction): self
+    {
+        $copy = clone $this;
+        $copy->formAction = $formAction;
+        return $copy;
+    }
+
+    /** The same renderer, whose stylesheet has the forms' rules when $formStyles says so (rendering.md §7.15). */
+    public function withFormStyles(\Closure $formStyles): self
+    {
+        $copy = clone $this;
+        $copy->formStyles = $formStyles;
+        return $copy;
+    }
+
+    /** The name of a form's field for robots (rendering.md §7.15). */
+    public function formTrap(): string
+    {
+        return $this->schema['forms']['trap'];
+    }
+
+    /** The longest value a field of $type takes, as its maxlength says (rendering.md §7.15); null for none. */
+    public function formMaxLength(string $type): ?int
+    {
+        return $this->schema['forms']['maxLength'][$type] ?? null;
     }
 
     public static function fromFiles(string $root, ?array $theme = null): self
@@ -265,9 +310,86 @@ final class Renderer
         return $out;
     }
 
+    /** The words a form writes, in the page's language (§7.15): its own, its primary subtag's, or Japanese. */
+    private function wordsFor(string $lang): array
+    {
+        $words = $this->schema['forms']['words'];
+        return $words[$lang] ?? $words[strtolower(explode('-', $lang)[0])] ?? $words['ja'];
+    }
+
+    // A field of a form (rendering.md §7.15): its label (with "required" in words when it is), its
+    // hint and its control, in a box of its own. The ids come from the form's name and the field's.
+    private function renderField(Node $node, string $indent, array $ctx): string
+    {
+        $p = $node->props;
+        $words = $this->wordsFor($ctx['lang'] ?? 'ja');
+        $id = 'wge-' . ($ctx['form']['name'] ?? '') . '_' . $p['name'];
+        $required = ($p['required'] ?? null) === 'true';
+        $check = $p['type'] === 'checkbox';
+        $hint = isset($p['hint']) && $p['hint'] !== '' ? '<p class="wge-field-hint" id="' . $id . '_hint">' . self::escapeText($p['hint']) . '</p>' : null;
+        $label = '<label class="wge-field-label" for="' . $id . '">' . self::escapeText($p['label']) . ($required ? ' <span class="wge-field-required">' . self::escapeText($words['required']) . '</span>' : '') . '</label>';
+        $named = ' id="' . $id . '" name="' . $p['name'] . '"';
+        $tail = ($required ? ' required=""' : '') . (isset($p['autocomplete']) && !$check ? ' autocomplete="' . $p['autocomplete'] . '"' : '') . ($hint !== null ? ' aria-describedby="' . $id . '_hint"' : '');
+        $max = $this->schema['forms']['maxLength'][$p['type']] ?? null;
+        if ($p['type'] === 'textarea') {
+            $control = ['<textarea class="wge-field-input"' . $named . ' rows="6" maxlength="' . $max . '"' . $tail . '></textarea>'];
+        } elseif ($p['type'] === 'select') {
+            $control = ['<select class="wge-field-input"' . $named . $tail . '>', '  <option value="">' . self::escapeText($words['choose']) . '</option>'];
+            foreach (isset($p['options']) ? explode('|', $p['options']) : [] as $c) {
+                $control[] = '  <option value="' . self::escapeAttr($c) . '">' . self::escapeText($c) . '</option>';
+            }
+            $control[] = '</select>';
+        } elseif ($check) {
+            $control = ['<input class="wge-field-check" type="checkbox"' . $named . ' value="on"' . $tail . '>'];
+        } else {
+            $control = ['<input class="wge-field-input" type="' . $p['type'] . '"' . $named . ' maxlength="' . $max . '"' . $tail . '>'];
+        }
+        $hints = $hint === null ? [] : [$hint];
+        $lines = $check ? [...$control, $label, ...$hints] : [$label, ...$hints, ...$control];
+        $out = '<div class="wge-field' . ($check ? ' wge-field-checkbox' : '') . '">';
+        foreach ($lines as $line) {
+            $out .= "\n" . $indent . '  ' . $line;
+        }
+        return $out . "\n" . $indent . '</div>';
+    }
+
+    // A contact form (rendering.md §7.15). Only where the server says where it sends (withFormAction)
+    // does it send: with that address, and a field robots fill in and people do not see. Otherwise it
+    // says it cannot be sent and its button is disabled, so nothing typed goes anywhere (a form with
+    // no address would post to the page itself).
+    private function renderForm(array $comp, Node $node, string $indent, bool $trustRaw, array $ctx): string
+    {
+        $action = $this->formAction === null ? null : ($this->formAction)($node->props);
+        $live = is_string($action) && $action !== '';
+        $words = $this->wordsFor($ctx['lang'] ?? 'ja');
+        $inner = $indent . '  ';
+        [$tag, $open] = $this->openTag($comp, $node);
+        if ($live) {
+            $open = substr($open, 0, -1) . ' action="' . self::escapeAttr($action) . '">';
+            $trapId = 'wge-' . $node->props['name'] . '-trap';
+            $kids = ['<div class="wge-form-trap" aria-hidden="true">' . "\n" . $inner . '  <label for="' . $trapId . '">' . self::escapeText($words['trap']) . '</label>' . "\n"
+                . $inner . '  <input type="text" id="' . $trapId . '" name="' . $this->schema['forms']['trap'] . '" tabindex="-1" autocomplete="off">' . "\n" . $inner . '</div>'];
+        } else {
+            $kids = ['<p class="wge-form-closed">' . self::escapeText($words['closed']) . '</p>'];
+        }
+        $own = ['form' => ['name' => $node->props['name'], 'live' => $live]] + $ctx;
+        foreach ($node->children as $c) {
+            $s = $this->renderNode($c, $inner, $trustRaw, $own);
+            if ($s !== null) {
+                $kids[] = $s;
+            }
+        }
+        $out = $open;
+        foreach ($kids as $k) {
+            $out .= "\n" . $inner . $k;
+        }
+        return $out . "\n" . $indent . '</' . $tag . '>';
+    }
+
     // Returns null for nodes that are not published (comments).
     // Html content is sanitized unless $trustRaw says its author may publish raw HTML (§7).
-    private function renderNode(Node $node, string $indent, bool $trustRaw): ?string
+    // $ctx carries the page's language ("lang") and the form being written ("form").
+    private function renderNode(Node $node, string $indent, bool $trustRaw, array $ctx = []): ?string
     {
         if ($node->type === 'comment') {
             return null;
@@ -275,6 +397,17 @@ final class Renderer
         $comp = $this->components[$node->type];
         if ($comp['kind'] === 'raw') {
             return $trustRaw ? $node->raw : $this->sanitizers[$node->type]->sanitize($node->raw);
+        }
+        // A form, its fields and its button (rendering.md §7.15).
+        if ($comp['render']['field'] ?? false) {
+            return $this->renderField($node, $indent, $ctx);
+        }
+        if ($comp['render']['form'] ?? false) {
+            return $this->renderForm($comp, $node, $indent, $trustRaw, $ctx);
+        }
+        if ($comp['render']['submit'] ?? false) {
+            [$tag, $open] = $this->openTag($comp, $node);
+            return (($ctx['form']['live'] ?? false) ? $open : substr($open, 0, -1) . ' disabled="">') . $this->inline($node->children) . '</' . $tag . '>';
         }
         [$tag, $open] = $this->openTag($comp, $node);
         if ($comp['kind'] === 'void' || $comp['kind'] === 'inline-void') {
@@ -308,7 +441,7 @@ final class Renderer
             $inner = $indent . ($wrap !== null ? '    ' : '  ');
             $kids = [];
             foreach ($node->children as $c) {
-                $s = $this->renderNode($c, $inner, $trustRaw);
+                $s = $this->renderNode($c, $inner, $trustRaw, $ctx);
                 if ($s !== null) {
                     $kids[] = $s;
                 }
@@ -328,11 +461,12 @@ final class Renderer
         return $open . $this->inline($node->children) . '</' . $tag . '>';
     }
 
-    public function renderFragment(Document $doc, string $indent = '', bool $trustRaw = false): string
+    /** $lang is the page's language, for the words a form writes (rendering.md §7.15). */
+    public function renderFragment(Document $doc, string $indent = '', bool $trustRaw = false, string $lang = 'ja'): string
     {
         $out = '';
         foreach ($doc->children as $c) {
-            $s = $this->renderNode($c, $indent, $trustRaw);
+            $s = $this->renderNode($c, $indent, $trustRaw, ['lang' => $lang]);
             if ($s !== null) {
                 $out .= $indent . $s . "\n";
             }
@@ -352,7 +486,9 @@ final class Renderer
             throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
         }
         [$policy, $scriptTags] = self::scriptLines($scripts);
-        $part = fn (string $tag, string $class, ?Document $d): array => $d === null ? [] : ['<' . $tag . ' class="' . $class . '">', $this->renderFragment($d, '  ', $trustRaw) . '</' . $tag . '>'];
+        // A form in the header or footer never sends: where a form sends is the page's own forms' (§7.15).
+        $parts = $this->withFormAction(null);
+        $part = fn (string $tag, string $class, ?Document $d): array => $d === null ? [] : ['<' . $tag . ' class="' . $class . '">', $parts->renderFragment($d, '  ', $trustRaw, $lang) . '</' . $tag . '>'];
         return implode("\n", [
             '<!doctype html>',
             '<html lang="' . $lang . '">',
@@ -371,7 +507,7 @@ final class Renderer
             ...$part('header', 'wge-site-header', $header),
             // A skip link (rendering.md §7.13) anywhere on the page has the main part to go to.
             self::hasSkipLink($doc) || ($header !== null && self::hasSkipLink($header)) || ($footer !== null && self::hasSkipLink($footer)) ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
-            $this->renderFragment($doc, '  ', $trustRaw) . '</main>',
+            $this->renderFragment($doc, '  ', $trustRaw, $lang) . '</main>',
             ...$part('footer', 'wge-site-footer', $footer),
             '</body>',
             '</html>',
@@ -509,8 +645,13 @@ final class Renderer
         return [...$lines, ...$icon];
     }
 
-    public function stylesheet(): string
+    /**
+     * $forms keeps the rules of base.css's "@forms" block: a site has them while a published page
+     * has a form (rendering.md §7.15). Null asks withFormStyles, else none: the stylesheet as before.
+     */
+    public function stylesheet(?bool $forms = null): string
     {
+        $forms ??= $this->formStyles !== null && ($this->formStyles)();
         $t = $this->theme;
         $s = $this->schema;
         $lines = ['/* WebGenEngine stylesheet. Generated from the theme; edit the theme instead. */', ':root {'];
@@ -550,6 +691,7 @@ final class Renderer
         // A look the theme chooses by name (decor) is a block of base.css, kept only when chosen. The
         // rules for narrow screens (@narrow) are moved into the breakpoint's @media.
         $base = rtrim(str_replace("\r\n", "\n", $this->baseCss), "\n") . "\n";
+        $base = (string) preg_replace_callback('#/\* @forms \*/\n(.*?)/\* @end \*/\n#s', static fn (array $m): string => $forms ? $m[1] : '', $base);
         $base = (string) preg_replace_callback(
             '#/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*/\n(.*?)/\* @end \*/\n#s',
             fn (array $m): string => ($t['decor'][$m[1]] ?? null) === $m[2] ? $m[3] : '',

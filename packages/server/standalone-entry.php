@@ -15,6 +15,7 @@
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
+//   (contact forms need no setting of their own: they send to editorUrl and answer with siteUrl, forms.md)
 //   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
 //                      too, and sets it up first; "optional": each person decides (§10)
 //   data               folder of the data (default: WGE_HOME/data)
@@ -73,6 +74,7 @@ require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
+require __DIR__ . '/Forms.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
@@ -84,6 +86,7 @@ use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
+use WebGenEngine\Server\Forms;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
@@ -230,6 +233,8 @@ try {
 } catch (RenderError $e) {
     return $refuse('theme.json: ' . $e->getMessage());
 }
+// The site's style.css has the contact forms' rules while a published page has a form (forms.md §6).
+$renderer = $renderer->withFormStyles(static fn (): bool => Forms::anyPublished($db));
 $blogTitle = $setting('blogTitle', 'WGE_BLOG_TITLE');
 if ($blogTitle !== '' && (mb_strlen($blogTitle) > 120 || preg_match('/[\x00-\x1f\x7f]/', $blogTitle) === 1)) {
     return $refuse('the blog\'s title must be one line of 120 characters or fewer');
@@ -270,6 +275,11 @@ if ($sitePages !== null && is_file($data . '/types.json')) {
         return $refuse('types.json: ' . $e->getMessage());
     }
 }
+// Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
+// only with the site's address; without it the forms say they cannot be sent.
+$forms = $origins !== null && $base !== null && $siteUrl !== null
+    ? new Forms($db, $format, $renderer, $site, $siteUrl, $origins[0] . $base, $origins, $langs)
+    : null;
 // The plugins, read as trusted-front.php reads them (plugins.md): only admins turn one on (Standalone::ROUTES).
 $plugins = $sitePages !== null && is_dir($data . '/plugins') ? Plugins::open($db, $data . '/plugins', $declared) : null;
 if ($plugins !== null) {
@@ -293,7 +303,7 @@ if (!is_bool($daily)) {
     return $refuse('settings.php: backups must be true or false');
 }
 $backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily);
-$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups);
+$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, formAction: $forms === null ? null : $forms->actionFor(...));
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
     $report = $cron->run($api, static fn (): array => $api->finishRestore() + $backups->cronStep());
@@ -312,6 +322,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
 }
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
+    $forms?->writePages();
     fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip));
     exit(0);
 }
@@ -335,6 +346,7 @@ $standalone = new Standalone(
     probes: $accounts->hasUsers() ? [] : probes($data, $home ?? $packages),
     siteHtaccess: $siteHtaccess,
     siteHtaccessSkip: $skip,
+    forms: $forms,
     secondFactorRequired: $secondFactor === 'required',
     secondFactorResetFile: $data . '/reset-second-factor.txt',
 );
