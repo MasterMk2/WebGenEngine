@@ -25,8 +25,9 @@ use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
-use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\Data;
+use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
@@ -340,6 +341,51 @@ foreach ($forms as $form => $parts) {
     check($trees['by hand'] !== [] && $trees['by hand'] === $trees['at its time'], "{$form}: the folder after publishing at its time is the one publishing by hand writes (" . implode(', ', array_keys(array_diff_assoc($trees['by hand'], $trees['at its time']) + array_diff_assoc($trees['at its time'], $trees['by hand']))) . ')');
 }
 
+// Two more: a translation (its version's mark and its pair's pages, i18n.md §2) and a thing of a
+// data type (every page with a list again, data.md §3), published by hand or at its time.
+$twice = static function (string $name, array $parts, \Closure $setup, string $id, int $revision) use ($call, $format, $renderer, $now, &$clock, $noon, $tmp): array {
+    $out = [];
+    foreach (['by hand', 'at its time'] as $way) {
+        $clock = $noon;
+        $dir = $tmp . '/twice-' . md5($name . $way);
+        $tdb = PageStore::openDatabase('sqlite::memory:');
+        $tapi = new Api(...['db' => $tdb, 'siteDir' => $dir, 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'schedules' => new Schedules($tdb)] + $parts);
+        $setup($tapi);
+        if ($way === 'by hand') {
+            $clock = $noon + 86_400_000;
+            [$status] = $call($tapi, 'POST', "/api/pages/{$id}/publish", ['revision' => $revision]);
+        } else {
+            [$status] = $call($tapi, 'POST', "/api/pages/{$id}/schedule", ['revision' => $revision, 'at' => '2026-12-03T12:00']);
+            $clock = $noon + 86_400_000;
+            $status = ($tapi->publishDue(20)[0]['ok'] ?? false) ? 200 : $status;
+        }
+        $out[$way] = [$status, treeOf($dir), $tdb->query("SELECT name FROM sqlite_master WHERE name = 'page_lang'")->fetchColumn() !== false ? $tdb->query('SELECT id, based_on FROM page_lang ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) : []];
+        removeTree($dir);
+    }
+    return $out;
+};
+$langPage = "<Section>\n  <Heading level=\"1\">合成の出展</Heading>\n  <LangSwitch />\n</Section>\n";
+$pair = $twice('langs', ['site' => new Site('合成の祭', $schema, ['ja', 'en'])], static function (Api $a) use ($call, $langPage, &$clock): void {
+    $call($a, 'POST', '/api/pages/top/load', ['initialSource' => $langPage, 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    $call($a, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    $call($a, 'POST', '/api/pages/exh/load', ['initialSource' => $langPage, 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
+    $call($a, 'POST', '/api/pages/exh/publish', ['revision' => 0]);
+    $clock += 60_000;
+    $call($a, 'POST', '/api/pages/en-exh/load', ['initialSource' => $langPage, 'meta' => ['title' => 'Exhibitors', 'path' => 'en/exhibitors.html', 'lang' => 'en', 'of' => 'exh']]);
+}, 'en-exh', 0);
+check($pair['by hand'][0] === 200 && $pair['at its time'][0] === 200 && $pair['by hand'][1] !== [] && $pair['by hand'][1] === $pair['at its time'][1] && $pair['by hand'][2] === $pair['at its time'][2] && $pair['by hand'][2] !== [], 'a translation published at its time: the same files, and the same version of its original marked as followed: ' . json_encode($pair['at its time'][2]));
+$events = Data::fromDeclaration(['version' => 1, 'types' => [['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true]]]]]);
+$thing = $twice('data', ['site' => new Site('合成の祭', $schema), 'data' => $events], static function (Api $a) use ($call): void {
+    $call($a, 'POST', '/api/pages/list/load', ['initialSource' => "<Section>\n  <Collection type=\"event\" />\n</Section>\n", 'meta' => ['title' => '企画', 'path' => 'list.html']]);
+    $call($a, 'POST', '/api/pages/list/publish', ['revision' => 0]);
+    $call($a, 'POST', '/api/pages/data-event-a/load', ['initialSource' => '{"v": 1, "fields": {"name": "合成の企画"}}', 'create' => true]);
+    // Without its required field, a thing is refused when scheduled (as when published).
+    $call($a, 'POST', '/api/pages/data-event-b/load', ['initialSource' => '{"v": 1, "fields": {}}', 'create' => true]);
+    [$status, $reply] = $call($a, 'POST', '/api/pages/data-event-b/schedule', ['revision' => 0, 'at' => '2026-12-03T12:00']);
+    check($status === 409 && $reply['reason'] === 'incomplete' && $reply['field'] === 'name', 'a thing without its required field is refused when scheduled');
+}, 'data-event-a', 0);
+check($thing['by hand'][0] === 200 && $thing['at its time'][0] === 200 && str_contains($thing['at its time'][1]['list.html'] ?? '', '合成の企画') && $thing['by hand'][1] === $thing['at its time'][1], 'a thing of a data type published at its time: the pages listing it are the ones publishing writes');
+
 // A site's page over a file WGE did not write: refused when scheduled, and failed at its time if one
 // appears meanwhile (kept, with why).
 $clock = $noon;
@@ -399,6 +445,13 @@ foreach ($ways as [$method, $target, $body, $allowed]) {
         $need = str_starts_with($target, '/api/cron') || str_starts_with($target, '/api/backups') ? 'admin' : 'publish';
         check($yes ? $status !== 401 && $status !== 403 : $status === 403 && $reply['need'] === $need, "{$method} {$target} as {$role}: " . ($yes ? 'passes' : "403 needing {$need}") . " ({$status})");
     }
+}
+// The table writes out a backup's id (Backups.php is not loaded where it is read): the two agree.
+foreach (['20261202-030000-auto', '20261202-030000-manual-2', '20261202-030000-restore-9'] as $id) {
+    check(preg_match('/^' . Backups::ID . '$/D', $id) === 1 && Standalone::routeOf('POST', "/api/backups/{$id}/restore") !== null, "a backup's id {$id} is one, in Backups and in the table");
+}
+foreach (['20261202-030000-other', '20261202-030000-auto-1', '2026120-030000-auto'] as $id) {
+    check(preg_match('/^' . Backups::ID . '$/D', $id) !== 1 && Standalone::routeOf('POST', "/api/backups/{$id}/restore") === null, "{$id} is no backup's id, in Backups nor in the table");
 }
 [$status, $reply] = $as('admin', 'GET', '/api/cron');
 check($status === 200 && $reply['state'] === 'never' && $reply['command'] === ['command' => 'php x --cron'], 'an admin sees cron\'s state and the command');
@@ -733,6 +786,24 @@ $call($aapi, 'POST', '/api/pages/top/draft', ['source' => $page('新しい版'),
 $call($aapi, 'POST', '/api/pages/top/publish', ['revision' => 1]);
 [$status] = $call($aapi, 'POST', "/api/backups/{$aid}/restore", []);
 check($status === 200 && str_contains((string) file_get_contents($asite . '/index.html'), '古い版'), 'a backup without a newer column is put back');
+check($ab->rememberedWritten() === null, 'a restore that went through leaves nothing noted to settle');
+
+// A restore the server stopped after the tables were put back (a long request cut off): the post
+// published since stays on the site until the next cron run settles what the restore noted.
+$clock = $noon;
+[$idb, $iapi, $ib, $idata, $isite] = $mk('interrupted', ['blog' => new Blog('合成のお知らせ', $format, $renderer, 'https://site.example/')]);
+$call($iapi, 'POST', '/api/pages/20261201-aaaa/load', ['initialSource' => $page('前からの記事'), 'meta' => ['title' => '前からの記事', 'date' => '2026-12-01']]);
+$call($iapi, 'POST', '/api/pages/20261201-aaaa/publish', ['revision' => 0]);
+$iid = $takeNow($ib)['id'];
+$call($iapi, 'POST', '/api/pages/20261202-bbbb/load', ['initialSource' => $page('あとからの記事'), 'meta' => ['title' => 'あとからの記事', 'date' => '2026-12-02']]);
+$call($iapi, 'POST', '/api/pages/20261202-bbbb/publish', ['revision' => 0]);
+// As restoreBackup does, up to where the server stops it.
+$ib->rememberWritten(['20261201-aaaa/index.html', '20261202-bbbb/index.html']);
+$ib->restoreDatabase($iid);
+check(is_file($isite . '/20261202-bbbb/index.html'), 'stopped there, the post published since is still on the site');
+$report = (new Cron($idb, $idata, $now))->run($iapi, static fn (): array => $iapi->finishRestore() + $ib->cronStep());
+check(($report['restoreSettled'] ?? null) === true && !is_file($isite . '/20261202-bbbb/index.html') && !str_contains((string) file_get_contents($isite . '/index.html'), 'あとからの記事') && str_contains((string) file_get_contents($isite . '/index.html'), '前からの記事') && $ib->rememberedWritten() === null, 'cron\'s next run takes it off the site and out of the contents page: ' . json_encode($report));
+check($iapi->finishRestore() === [], 'with nothing noted, nothing to settle');
 
 $db = null;
 $api = null;

@@ -41,6 +41,8 @@ final class Backups
     private const LOCK = '.lock';
     private const MANIFEST = 'manifest.json';
     private const PROGRESS = 'progress.json';
+    /** The site's files written before a restore that has not settled the site's folder yet. */
+    private const SETTLE = '.settle.json';
     private const PARTIAL = '.partial';
     /** The operator's files of the data folder, and its plugins' folder (never first-admin.txt, the audit log, keys). */
     private const DATA_FILES = ['theme.json', 'types.json'];
@@ -399,6 +401,32 @@ final class Backups
             }
         }
         return $put;
+    }
+
+    /**
+     * The site's files WGE had written before a restore, kept in a file until the site's folder
+     * agrees with what was put back: a server that stops a long request could stop the restore
+     * after the tables were replaced, and the files of pages published since would stay on the site.
+     * The next restore or cron run settles them (Api::finishRestore).
+     *
+     * @param list<string> $paths
+     */
+    public function rememberWritten(array $paths): void
+    {
+        $this->makeDir();
+        self::writeJson($this->dir() . '/' . self::SETTLE, ['wge' => 1, 'paths' => array_values($paths)]);
+    }
+
+    /** @return list<string>|null the files noted by a restore not settled yet; null when there is none */
+    public function rememberedWritten(): ?array
+    {
+        $noted = self::readJson($this->dir() . '/' . self::SETTLE);
+        return $noted === null ? null : array_values(array_map('strval', $noted['paths'] ?? []));
+    }
+
+    public function forgetWritten(): void
+    {
+        @unlink($this->dir() . '/' . self::SETTLE);
     }
 
     // ------------------------------------------------------------ helpers

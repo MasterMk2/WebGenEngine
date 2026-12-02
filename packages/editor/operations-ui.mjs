@@ -55,18 +55,30 @@ export async function scheduleInEditor({ pageId, revision, ready, status }) {
     draw();
   }
 
-  // The draft moves on as it is saved: the line says so from the editor's own revision.
+  // The draft moves on as it is saved: the line says so from the editor's own revision. Drawn again
+  // only when what it says changes, so typing does not take away the focus on its buttons, nor
+  // have the line read out again.
+  let drawn = '';
   function draw() {
     const s = mine();
     bar.hidden = s === null;
-    if (!s) return;
+    if (!s) {
+      drawn = '';
+      return;
+    }
     const words = scheduleWords({ ...s, newer: s.newer || s.revision < revision() }, yearOf(info.now));
+    const key = `${s.id} ${s.revision} ${words.kind} ${words.text}`;
+    if (key === drawn) return;
+    drawn = key;
     bar.className = `schedule-bar ${words.kind}`;
     const actions = [];
     if (words.kind === 'newer') actions.push(button('いまの下書きで予約し直す', () => schedule(s.local), 'needs-publish'));
     if (words.kind === 'failed') actions.push(button('日時を指定し直す', () => openDialog(), 'needs-publish'));
     actions.push(button('予約を取り消す', cancel, 'needs-publish'));
+    // When it does change, a button that had the focus hands it to the new one of the same name.
+    const focused = bar.contains(document.activeElement) ? document.activeElement.textContent : null;
     bar.replaceChildren(el('strong', { textContent: '予約' }), ' ', words.text, ' ', ...actions);
+    actions.find((b) => b.textContent === focused)?.focus();
   }
 
   async function cancel() {

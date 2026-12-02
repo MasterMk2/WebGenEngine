@@ -1278,17 +1278,54 @@ final class Api
                 error_log('wge: the backup before a restore: ' . $e->getMessage());
                 return self::reply(500, ['ok' => false, 'reason' => 'backup-failed']);
             }
-            $written = $this->writtenFiles();
+            // Noted in a file first: should the server stop this request after the tables are
+            // replaced, the next restore or cron run settles the site's folder (finishRestore).
+            $earlier = $this->backups->rememberedWritten();
+            $written = array_values(array_unique([...$this->writtenFiles(), ...($earlier ?? [])]));
+            $this->backups->rememberWritten($written);
             try {
                 $dropped = $this->backups->restoreDatabase($id);
             } catch (\Throwable $e) {
-                // One transaction: nothing changed.
+                // One transaction: nothing changed (a restore left unsettled before stays noted).
+                if ($earlier === null) {
+                    $this->backups->forgetWritten();
+                }
                 error_log('wge: restoring ' . $id . ': ' . $e->getMessage());
                 return self::reply(500, ['ok' => false, 'reason' => 'restore-failed', 'before' => $before['id']]);
             }
             $media = $this->backups->restoreMedia($id);
             $unwritten = $this->settleAfterRestore($written);
-            return self::reply(200, ['ok' => true, 'restored' => $id, 'before' => $before['id'], 'droppedSchedules' => $dropped, 'media' => $media] + ($unwritten === [] ? [] : ['unwritten' => $unwritten]));
+            $this->backups->forgetWritten();
+            return self::reply(200, ['ok' => true, 'restored' => $id, 'before' => $before['id'], 'beforeComplete' => $before['complete'], 'droppedSchedules' => $dropped, 'media' => $media] + ($unwritten === [] ? [] : ['unwritten' => $unwritten]));
+        } finally {
+            $this->backups->unlock($lock);
+        }
+    }
+
+    /**
+     * A restore stopped after the tables were put back and before the site's folder agreed (a server
+     * that stops long requests): the files it noted are settled now, as the restore would have.
+     * Cron calls it each run; nothing happens when no restore was left so, or one is running.
+     *
+     * @return array<string, mixed> for cron's record
+     */
+    public function finishRestore(): array
+    {
+        if ($this->backups === null || $this->backups->rememberedWritten() === null) {
+            return [];
+        }
+        $lock = $this->backups->lock();
+        if ($lock === null) {
+            return [];
+        }
+        try {
+            $noted = $this->backups->rememberedWritten();
+            if ($noted === null) {
+                return [];
+            }
+            $unwritten = $this->settleAfterRestore($noted);
+            $this->backups->forgetWritten();
+            return ['restoreSettled' => true] + ($unwritten === [] ? [] : ['unwritten' => $unwritten]);
         } finally {
             $this->backups->unlock($lock);
         }

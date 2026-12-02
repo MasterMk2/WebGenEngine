@@ -126,6 +126,7 @@ function askRestore(backup, from) {
       return;
     }
     const notes = [`${localLabel(backup.local, thisYear)} の時点に戻し、公開中のページを書き直しました。戻す前の状態は「復元の前」のバックアップに残しています。`];
+    if (res.beforeComplete === false) notes.push('ただし「復元の前」は画像を写している途中のため、次の cron の回が終わるまでは戻せません。');
     if (res.droppedSchedules?.length > 0) notes.push(`時刻の過ぎた予約（${res.droppedSchedules.length} 件）は戻していません。`);
     if (res.unwritten?.length > 0) notes.push(`次のページは、その場所に WebGenEngine の書いていないファイルがあるため書けませんでした：${res.unwritten.map((u) => u.path).join('、')}。書き出し先を変えて公開し直してください。`);
     status('backups-status', notes.join(''), res.unwritten?.length > 0 ? 'error' : 'ok');

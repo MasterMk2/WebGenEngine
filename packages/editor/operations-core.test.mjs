@@ -58,10 +58,12 @@ test('cron\'s state: never, stale, ok, with an older PHP and last time\'s proble
   assert.equal(cronWords({ state: 'never', lastRun: null, now }).kind, 'never');
   const stale = cronWords({ state: 'stale', now, staleMinutes: 15, lastRun: { at: now - 40 * 60_000, phpVersion: '8.3.1', errors: [] }, webPhpVersion: '8.3.9' });
   assert.equal(stale.kind, 'stale');
-  assert.match(stale.text, /40 分前/);
+  assert.match(stale.text, /最後に動いたのは 40 分前です/);
   assert.deepEqual(stale.notes, []);
   const old = cronWords({ state: 'ok', now, lastRun: { at: now - 60_000, phpVersion: '8.0.30', errors: ['publish: x'] }, webPhpVersion: '8.3.9' });
   assert.equal(old.kind, 'ok');
+  assert.match(old.text, /最後に動いたのは 1 分前）/);
+  assert.match(cronWords({ state: 'ok', now, lastRun: { at: now, phpVersion: '8.3.9', errors: [] }, webPhpVersion: '8.3.9' }).text, /最後に動いたのはたったいま）/);
   assert.equal(old.notes.length, 2);
   assert.match(old.notes[0], /8\.0\.30/);
 });

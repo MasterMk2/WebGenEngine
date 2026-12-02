@@ -175,7 +175,7 @@ $cron = new Cron($db, $data, command: PHP_SAPI === 'cli' ? [] : Cron::command(PH
 $backups = new Backups($db, $data, $site, $timeZone, daily: !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true));
 $api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($db, $timeZone), cron: $cron, backups: $backups);
 if ($cronRun) {
-    $report = $cron->run($api, $backups->cronStep(...));
+    $report = $cron->run($api, static fn (): array => $api->finishRestore() + $backups->cronStep());
     foreach ($report['errors'] ?? [] as $error) {
         fwrite(STDERR, 'wge: ' . $error . "\n");
     }

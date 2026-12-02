@@ -271,7 +271,8 @@ if (!is_bool($daily)) {
 $backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily);
 $api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups);
 if ($cli && ($args[0] ?? '') === '--cron') {
-    $report = $cron->run($api, $backups->cronStep(...));
+    // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
+    $report = $cron->run($api, static fn (): array => $api->finishRestore() + $backups->cronStep());
     // Another run holds the lock: it does the work.
     if ($report === null) {
         exit(0);

@@ -100,11 +100,13 @@ export function cronWords(status) {
   if (!last || status.state === 'never') {
     return { kind: 'never', text: 'cron はまだ一度も動いていません。下のコマンドを、サーバーの cron に 5 分ごとで登録してください。動くまで、予約した公開と毎日のバックアップは行われません（予約は、だれかが編集画面を開いたときに公開します）。', notes };
   }
-  const when = `${ago(last.at, status.now)}`;
+  // A space before a number only, as elsewhere (「15 分」, 「たったいま」).
+  const ago_ = ago(last.at, status.now);
+  const when = /^\d/.test(ago_) ? ` ${ago_}` : ago_;
   if (status.state === 'stale') {
-    return { kind: 'stale', text: `cron が止まっています。最後に動いたのは ${when} です（${status.staleMinutes ?? 15} 分以上動いていません）。サーバーの cron の設定を確かめてください。止まっている間、毎日のバックアップは取られず、予約は編集画面を開いたときに公開されます。`, notes };
+    return { kind: 'stale', text: `cron が止まっています。最後に動いたのは${when}です（${status.staleMinutes ?? 15} 分以上動いていません）。サーバーの cron の設定を確かめてください。止まっている間、毎日のバックアップは取られず、予約は編集画面を開いたときに公開されます。`, notes };
   }
-  return { kind: 'ok', text: `cron は動いています（最後に動いたのは ${when}）。`, notes };
+  return { kind: 'ok', text: `cron は動いています（最後に動いたのは${when}）。`, notes };
 }
 
 /** The notes under the command: whether the PHP was found, has its version in its name, needs the environment. */
