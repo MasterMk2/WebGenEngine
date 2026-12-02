@@ -11,6 +11,7 @@ import { openServerPage } from './http-store.mjs';
 import { addressOf, cleanPath, cleanTitle, deletedWords, embedSrcFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { choicesFromText, fieldAttrShown, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, textFromChoices, withOwnNames } from './forms-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -31,6 +32,7 @@ const NAMES = {
   Section: '区画', Stack: '並び', Grid: '格子', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '地図・埋め込み',
   Table: '表', Row: '行', HeaderCell: '見出しのセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', Html: 'HTML', document: 'ページ',
   Collection: 'データの一覧', LangSwitch: '言語の切り替え', SkipLink: '本文へ移動のリンク',
+  ...FORM_NAMES,
 };
 const ATTRS = {
   padding: '上下の余白', background: '背景', width: '中身の幅', direction: '向き', align: '揃え', justify: '並びの配置',
@@ -55,6 +57,8 @@ const ATTRS_OF = {
   // The language switch may leave out the page's own language (i18n.md §4).
   LangSwitch: { current: '今の言語の名前' },
   Button: { width: 'ボタンの幅' },
+  // A contact form and its fields (forms.md).
+  ...FORM_ATTRS,
 };
 const VALUES = {
   vertical: '縦', horizontal: '横', start: '先頭側', center: '中央', end: '末尾側', stretch: '伸ばす', between: '両端',
@@ -69,6 +73,7 @@ const VALUES = {
 };
 // Words for a value on one attribute only, where the same value means something else elsewhere.
 const VALUES_OF = { current: { auto: '公開のときに自動で付ける', hidden: '出さない（ほかの言語へのリンクだけ）' } };
+Object.assign(VALUES_OF, FORM_VALUES);
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
   Stack: { type: 'Stack', props: { gap: 'md' }, children: [] },
@@ -117,6 +122,9 @@ TEMPLATES.Hero = { type: 'Section', props: { padding: 'lg', background: 'primary
   ] },
 ] };
 const PRESET_NAMES = { Card: 'カード', Notice: 'お知らせ枠', Hero: 'ページの冒頭' };
+// A contact form and the blocks that go in one (forms.md).
+Object.assign(TEMPLATES, FORM_TEMPLATES);
+Object.assign(PRESET_NAMES, FORM_PRESET_NAMES);
 const LEGACY_KEY = 'wge-editor-source'; // the single slot the prototype used before the page store
 const PREVIEW_CSS = `
 [data-wge-path] { cursor: grab; }
@@ -315,10 +323,10 @@ function render() {
       : `${LANG_WORDS[lang]}のもの。${LANG_WORDS[pageLang]}のものを公開するまで入ります。${list}の一覧から直します`);
   frame.srcdoc = [
     `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
-    `<style>${renderer.stylesheet()}${PREVIEW_CSS}</style></head><body>`,
+    `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     '<main class="wge-page" data-wge-path="">',
-    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel() }),
+    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang }),
     '</main>',
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     '</body></html>',
@@ -1226,6 +1234,10 @@ insertPoint.addEventListener('pointerleave', (e) => {
 // The menu lists the everyday blocks first; the boxes for layout come after a rule.
 // The parts of a table come last: in a table only a row fits, in a row only cells (the schema's rules).
 const MENU = [['Heading', 'Text', 'Image', 'Button'], ['Card', 'Notice', 'Embed', 'Table'], ['Hero', 'Nav', 'SkipLink', 'Section', 'Stack', 'Grid'], ['NavLink', 'Row', 'HeaderCell', 'Cell']];
+// A contact form is offered where its messages can be sent (ping's "forms", forms.md); its fields
+// and button in a form only (the schema's "parents").
+MENU[2].push('ContactForm');
+MENU.push(FORM_MENU);
 let menuTarget = null;
 // The site's data types (data.md §4), from /api/ping: each is offered in the menu as a list.
 let dataTypes = [];
@@ -1240,7 +1252,7 @@ const langSwitchLabel = () => (siteLangs.length > 1 ? '言語の切り替え（�
 // Only what may stand in the target is offered (source-format.md §4.1).
 function fillInsertMenu(parentType) {
   insertMenu.replaceChildren();
-  const groups = MENU.map((names) => names.filter((name) => placeable(parentType, TEMPLATES[name].type))).filter((g) => g.length > 0);
+  const groups = MENU.map((names) => names.filter((name) => placeable(parentType, TEMPLATES[name].type) && (name !== 'ContactForm' || formsOn))).filter((g) => g.length > 0);
   groups.forEach((names, i) => {
     if (i > 0) insertMenu.append(document.createElement('hr'));
     for (const name of names) {
@@ -1297,7 +1309,7 @@ function insertBlock(name, dataType = null) {
   // its first choice field when it has one.
   const group = dataType?.fields.find((f) => f.type === 'choice')?.name;
   const node = name === 'Collection' ? { type: 'Collection', props: { type: dataType.id, ...(group ? { group } : {}) } }
-    : name === 'Row' ? rowLike(nodeAt(state.doc, target.parent)) : structuredClone(TEMPLATES[name]);
+    : name === 'Row' ? rowLike(nodeAt(state.doc, target.parent)) : withOwnNames(structuredClone(TEMPLATES[name]), state.doc, nodeAt(state.doc, target.parent));
   if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), path)) return;
   if (name === 'Hero' && countTitles(state.doc) > 1) status('ページの冒頭を足しました。ページの題名（見出し 1）が 2 つになったので、前からある方を消すか、見出し 2 にしてください', 'ok');
   // A new heading or paragraph starts with its placeholder selected, so typing replaces it.
@@ -1387,6 +1399,14 @@ function field(labelText, attrName, control) {
 }
 
 function attrControl(attr, value, onChange) {
+  // A select field's choices, one to a line (forms.md).
+  if (attr.type === 'choices') {
+    const ta = document.createElement('textarea');
+    ta.rows = 4;
+    ta.value = textFromChoices(value);
+    ta.addEventListener('change', () => onChange(choicesFromText(ta.value)));
+    return ta;
+  }
   let options = null;
   if (attr.type === 'enum') options = attr.values;
   else if (attr.type === 'space') options = schema.tokens.space;
@@ -1474,6 +1494,8 @@ function renderProps() {
   panel.append(h);
 
   for (const attr of comp.attributes) {
+    // A field shows what its kind uses (forms.md).
+    if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
     const control = attrControl(attr, node.props[attr.name], (value) => apply((doc) => sf.edit.setProp(doc, path, attr.name, value), path));
     panel.append(field(ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name, attr.name, control));
   }
@@ -1507,6 +1529,16 @@ function renderProps() {
     note.textContent = siteLangs.length > 1
       ? '公開すると、このページのほかの言語の版（公開中のもの）へのリンクと、いまの言語の名前が入ります。今の言語の名前を「出さない」にすると、リンクだけになります。ふつうはヘッダーに置きます。ほかの言語の版が無い・公開していないときは、何も出ません。プレビューでは枠だけを出します。'
       : 'このサイトには言語の設定が無いため、公開しても何も出ません。';
+    panel.append(note);
+  }
+  if (node.type === 'Form' || node.type === 'Field') {
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = node.type === 'Field'
+      ? '見出しは入力欄の上（チェックは横）に出ます。必須にすると「必須」の印が付き、空のままでは送れません。識別名はフォームの中で 1 つずつにします。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを入れられます。'
+      : formsOn
+        ? '送られた内容は、記事の一覧の「お問い合わせ」に届きます（メールでは知らせません）。識別名は、このページの中で 1 つずつにします。欄は ＋ で足し、欄を選ぶと種類や必須を変えられます。プレビューでは送れません。'
+        : 'この置き方では、フォームの送り先がありません。公開すると「このフォームは、いまは送れません」と出て、送信ボタンは押せません。送り先は、単独で動かす形で公開サイトのアドレス（siteUrl）を設定したときにできます。';
     panel.append(note);
   }
   if (node.type === 'Embed') {
@@ -1671,6 +1703,8 @@ const sitePaths = { path: null, livePath: null };
 // (packages/server/router.php); otherwise the page stays in this browser.
 let store = createPageStore(storage, pageId);
 let serverMode = false;
+// Whether a contact form's messages can be sent here (ping's "forms": the server on its own with the site's address, forms.md).
+let formsOn = false;
 const saving = {
   revision: 0, // draft revision the editor's source is based on
   savedSource: null,
@@ -2294,6 +2328,7 @@ let SITE_URL = pageId === 'top' ? SITE_ROOT : `${SITE_ROOT}${pageId}/`;
 siteMode = ping?.wge === 1 && ping.site === true;
 hasParts = ping?.wge === 1 && (ping.parts === true || siteMode);
 dataTypes = siteMode && Array.isArray(ping.types) ? ping.types : [];
+formsOn = ping?.wge === 1 && ping.forms === true;
 // A thing of a data type is not a page: it opens in its own form (data.md §5).
 if (dataTypes.length > 0 && pageId.startsWith('data-')) {
   location.replace(`posts.html#e=${pageId}`);

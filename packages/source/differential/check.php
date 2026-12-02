@@ -14,6 +14,8 @@ use WebGenEngine\Source\SourceFormat;
 
 $fmt = SourceFormat::fromSchemaFile(dirname(__DIR__) . '/schema.json');
 $renderer = Renderer::fromFiles(dirname(__DIR__));
+// Where the server says a form sends, as gen.mjs gives it (rendering.md §7.15).
+$live = $renderer->withFormAction(static fn (array $props): string => 'https://cms.example.com/api/forms/p/' . $props['name']);
 
 function canon(mixed $v): string
 {
@@ -57,14 +59,14 @@ function apply(SourceFormat $fmt, $doc, array $op): void
     };
 }
 
-function result(SourceFormat $fmt, Renderer $renderer, string $source, ?array $ops): array
+function result(SourceFormat $fmt, Renderer $renderer, Renderer $live, string $source, ?array $ops): array
 {
     try {
         $doc = $fmt->parse($source);
     } catch (SourceError $e) {
         return ['error' => [$e->errorCode, $e->sourceLine, $e->sourceColumn]];
     }
-    $res = ['tree' => $fmt->toJSON($doc), 'canonical' => $fmt->serializeCanonical($doc), 'html' => $renderer->renderFragment($doc)];
+    $res = ['tree' => $fmt->toJSON($doc), 'canonical' => $fmt->serializeCanonical($doc), 'html' => $renderer->renderFragment($doc), 'htmlLive' => $live->renderFragment($doc)];
     if ($ops !== null) {
         $res['editErrors'] = array_map(static function (array $op) use ($fmt, $doc): ?string {
             try {
@@ -76,6 +78,7 @@ function result(SourceFormat $fmt, Renderer $renderer, string $source, ?array $o
         }, $ops);
         $res['output'] = $fmt->serialize($doc);
         $res['htmlAfter'] = $renderer->renderFragment($doc);
+        $res['htmlLiveAfter'] = $live->renderFragment($doc);
     }
     return $res;
 }
@@ -84,7 +87,7 @@ $cases = json_decode((string) file_get_contents($argv[1]), false, 512, JSON_THRO
 $diffs = 0;
 foreach ($cases as $i => $c) {
     $ops = $c->ops === null ? null : toArrays($c->ops);
-    $php = result($fmt, $renderer, $c->source, $ops);
+    $php = result($fmt, $renderer, $live, $c->source, $ops);
     if (canon($php) !== canon($c->js)) {
         if (++$diffs <= 5) {
             echo "DIFF case {$i}\n  source: " . json_encode($c->source, JSON_UNESCAPED_UNICODE) . "\n";

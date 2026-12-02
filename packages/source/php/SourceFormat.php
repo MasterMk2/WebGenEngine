@@ -69,6 +69,9 @@ final class SourceFormat
     private const INLINE_KINDS = ['inline', 'inline-void'];
     private const NAMED_ENTITIES = ['amp' => '&', 'lt' => '<', 'gt' => '>', 'quot' => '"', 'apos' => "'"];
     private const LONE_CR = '/\r(?!\n)/';
+    /** A name that goes into an address and an id (a form's, a field's; forms.md §2). */
+    public const IDENT = '/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/D';
+    public const MAX_IDENT = 32;
 
     /** @var array<string, array> */
     private array $components = [];
@@ -286,6 +289,17 @@ final class SourceFormat
                     return ['E_INVALID_VALUE', "{$name} に空白・制御文字・\\ は使えません"];
                 }
                 return $this->embedAllowed($value) ? null : ['E_UNSAFE_URL', "{$name} には、決まった地図のサービスか、このサイトのページだけを埋め込めます"];
+            case 'ident':
+                return preg_match(self::IDENT, $value) === 1 && strlen($value) <= self::MAX_IDENT ? null
+                    : ['E_INVALID_VALUE', "{$name} には、英小文字で始まる英小文字・数字・ハイフンの名前（" . self::MAX_IDENT . ' 文字まで）を書いてください'];
+            // Choices separated by "|" (a select field's): each one once, none empty, no space at either end.
+            case 'choices':
+                $items = explode('|', $value);
+                $ok = count($items) <= $attr['max'] && count(array_unique($items)) === count($items);
+                foreach ($items as $x) {
+                    $ok = $ok && $x !== '' && preg_match('/^ | $/D', $x) !== 1 && preg_match('/[\x00-\x1f\x7f]/', $x) !== 1 && mb_strlen($x, 'UTF-8') <= $attr['maxLength'];
+                }
+                return $ok ? null : ['E_INVALID_VALUE', "{$name} には、| で区切った選択肢（{$attr['max']} 個まで。各 {$attr['maxLength']} 文字まで。前後に空白を置かず、同じものは 1 度だけ）を書いてください"];
             default:
                 return null;
         }

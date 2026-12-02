@@ -121,7 +121,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 - 共通テストデータ（`fixtures/render/cases.json`）を、JS と PHP の両方で通す
 - スキーマから作られうるクラスのすべてに、CSS の規則があることを確かめる（`base.css` の書き漏れを防ぐ）
 - 無作為テスト（`differential/`）では、HTML が JS と PHP で一致することに加えて、次の 2 点を確かめる。Html の箱の中身は利用者が書いたものなので除く
-  - 出る属性が `class` `href` `src` `alt` `width` `height` `loading` `decoding` `title` `scope` `aria-label` `aria-current` `target` `rel` だけであること（`width` `height` は 2026-11-24、`target` `rel` は 2026-11-30 に足した）。`target` は `_blank` だけで `rel="noopener"` と組、`loading` は `lazy`・`eager`
+  - 出る属性が `class` `href` `src` `alt` `width` `height` `loading` `decoding` `title` `scope` `aria-label` `aria-current` `target` `rel` だけであること（`width` `height` は 2026-11-24、`target` `rel` は 2026-11-30 に足した。フォームの属性は §7.15）。`target` は `_blank` だけで `rel="noopener"` と組、`loading` は `lazy`・`eager`
   - 使ったクラスのすべてに CSS の規則があること
 - Html の無害化（§7）
   - 共通テストデータで、スクリプト、イベントの属性（`on…`）、`javascript:` などの URL、`svg` や `iframe` が消えることと、許した書き方が元のまま残ることを確かめる
@@ -364,6 +364,50 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
   - 無作為テスト（種 7・11・23 で各 2 万件）で JS と PHP の食い違い 0 件（PHP 8.3.36 と 8.5.12）、不変条件の違反 0 件（`LangSwitch` は `current` があっても空の箱だけ）
   - サーバーの試験（部 21）: 積んだ表の行の見出しの規則がテーマの `breakpoint` の `@media` の中にあり、30% の規則よりあと。`list` の規則が `menu` と同じ縦並びで、ボタンで隠す規則に入らないこと。言語の切り替え・フッターのメニューを入れたサイトでの書き出し（site.md §10.4）
   - ブラウザでの確かめは site.md §10.4
+
+## 7.15 お問い合わせフォーム（2026-12-02）
+
+閲覧者が名前やメールアドレス、問い合わせの内容を送れるようにする部品。受け口・保存・迷惑投稿の対策・受信の一覧は forms.md。ここは部品と書き出しの決まり。**フォームを置いていないページの HTML と、フォームを公開していないサイトの `style.css` は 1 バイトも変わらない。**
+
+| 部品 | 種類・置ける場所 | 属性 | 書き出すもの |
+|---|---|---|---|
+| `Form` | `container`。中は `Field`・`Submit`・`Text` だけ | `name`（必須。`ident`）・`aria-label` | `<form class="wge-form" method="post">`。サーバーが送り先を渡したときだけ `action`（下） |
+| `Field`（欄） | `void`。`Form` の中だけ | `type`（必須。`text`・`email`・`tel`・`textarea`・`select`・`checkbox`）・`name`（必須。`ident`）・`label`（必須）・`required="true"`・`autocomplete`・`options`（`choices`。選択の欄の選択肢）・`hint`（補足） | 下の箱 |
+| `Submit`（送信ボタン） | `text`。`Form` の中だけ。中に `Link` は置けない | なし | `<button class="wge-button" type="submit">`（色はボタンと同じ） |
+
+欄の書き出し（`wge-<フォームの名前>_<欄の名前>` が `id`。フォームと欄の名前に `_` は使えないので、名前が違えば `id` も違う）:
+
+```html
+<div class="wge-field">
+  <label class="wge-field-label" for="wge-contact_email">メールアドレス <span class="wge-field-required">必須</span></label>
+  <p class="wge-field-hint" id="wge-contact_email_hint">返事はこのアドレスに送ります</p>
+  <input class="wge-field-input" type="email" id="wge-contact_email" name="email" maxlength="254" required="" autocomplete="email" aria-describedby="wge-contact_email_hint">
+</div>
+```
+
+- `textarea` は `rows="6"`、`select` は先頭に値の空の「選んでください」と選択肢（`value` も同じ文字）、`checkbox` は箱を先に、見出しを横に（`value="on"`、`autocomplete` は書かない）。`maxlength` はスキーマの `forms.maxLength`（1 行 200・メール 254・電話 30・複数行 4000）で、受け口の上限と同じ
+- 必須の印は見出しの中の文字（「必須」）と `required=""`。色だけでは伝えない（WCAG 1.4.1）。補足は `aria-describedby` で欄に結ぶ（3.3.2）。`autocomplete` は欄の目的を伝える（1.3.5）。入力の誤りは、ブラウザが送る前に欄ごとに知らせる（必須・メールの形・長さ。JS なしで動く。3.3.1）。受け口の誤りの伝え方は forms.md §5
+- 属性の値は書く前にいつもの決まりで文字参照にする。`name`・`id` は `ident` なので、そのまま書ける
+- 言葉（「必須」「選んでください」と下の 2 つ）はスキーマの `forms.words` に日本語と英語。ページの言語（`renderPage` の `lang`、`renderFragment` の `lang`。既定 `ja`）で選び、無ければ言語の主な部分（`en-GB` → `en`）、それも無ければ日本語
+
+送り先（`action`）はソースに書かない。サーバーだけが決める（設定の編集画面のアドレスから。forms.md §3）。
+
+- **送り先があるとき**（PHP の `Renderer::withFormAction($fn)`、JS の `formAction` を渡したとき）：`<form … method="post" action="…">` の最初に、人には見えず読み上げられない隠し欄（`<div class="wge-form-trap" aria-hidden="true">` の中の `name="wge_trap"`・`tabindex="-1"`・`autocomplete="off"` の入力と、その `label`）を書く。forms.md §4
+- **送り先が無いとき**（前段の形・送り先を設定していない単独の形・`renderFragment` をそのまま呼んだとき）：`action` を書かず、最初に `<p class="wge-form-closed">このフォームは、いまは送れません。</p>`、送信ボタンに `disabled=""`。`action` の無い `<form>` はページ自身へ送られ、Apache は静的なページにも POST を受けて同じページを返すので、送れたように見えて入力が消える。それを止める（ボタンが押せなければ、Enter でも送られない）
+- ヘッダー・フッター（`renderPage` の `header`・`footer`）のフォームは、送り先を渡しても送れない形で書く。送り先はページごとのため（forms.md §2）
+- エディタのプレビュー（`annotate`・`inert`）では、フォームを `<div class="wge-form">`、送信ボタンを `<span class="wge-button">` にする（スキーマの `render.editTag`）。プレビューから送られないように、またボタンの文字をその場で書けるように（`<button>` の中は空白のキーと文字の入力の扱いがブラウザで違う）。注記と隠し欄は出さない
+
+CSS は `base.css` の `/* @forms */` から `/* @end */` までの塊。`stylesheet()` は、JS では `stylesheet({ forms: true })`、PHP では `stylesheet(true)` か `withFormStyles($fn)` の `$fn()` が真のときだけ塊を残し、ほかは印ごと消す。サーバー（単独の形の入口）は「公開中のページかヘッダー・フッターにフォームがある」ときに真にする（forms.md §6）。前の版の `default.css`（共通テストデータ）はそのまま通る。
+
+- 入力欄は幅いっぱい、高さ 2.75rem 以上、枠は文字の色を地に 60% 混ぜた色（既定のテーマで白地に約 4.2:1。1.4.11 の 3:1 を超える）、地と文字はページの色（色付きの区画の中でも読める）。チェックの箱は 1.5rem（2.5.8 の 24px）
+- キーボードの位置の枠は主な色の 2px。色付きの区画では区画の文字の色、カードの中では主な色に戻す（§7.7 と同じ決まり）
+- 送信ボタンは `.wge-button` の色のまま、文字は太字、列の先頭に寄せる。押せないときは 60% の濃さ（押せない部品はコントラストの決まりの外）
+
+確かめたこと:
+
+- 共通テストデータ（JS、PHP 8.3.36・8.5.12、320 件）：送れない形・送り先のある形・英語の言葉と選択肢の無い選択と空のフォーム・ヘッダーのフォームは送らない、`forms` 付きの CSS（`fixtures/render/forms.css`）とクラスの網羅、名前と選択肢と置き場所の誤り 18 件、編集操作（欄・ボタンはフォームの中だけ、フォームの中にフォームは入らない）
+- 無作為テスト（種 7・11・23 で各 2 万件。フォームの生成器を足し、送り先を渡した書き出しも JS と PHP で比べる）：食い違い 0 件（PHP 8.3.36・8.5.12）、不変条件の違反 0 件。フォームの読めたケースは種ごとに約 560 件、欄は約 430 個。足した不変条件：`<form>` は Form と同じ数・送り先はサーバーが渡したときだけで値はそのフォームのもの・隠し欄は送れるときだけ 1 つ・送れないときは注記とボタンの `disabled`・入力にはすべて対の `label`・補足の `id` がある・フォームと欄の名前が重ならないページでは `id` が重ならない・属性は決まったものと決まった値だけ
+- 壊した複製（送れないのにボタンを押せる、`label` の `for` をずらす）で違反が出ることも確かめた
 
 ## 8. まだ決めていないこと
 

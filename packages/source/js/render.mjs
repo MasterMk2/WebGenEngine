@@ -167,6 +167,11 @@ export function createRenderer(schema, theme, baseCss) {
   validateTheme(schema, theme);
   const components = new Map(schema.components.map((c) => [c.name, c]));
   const sanitizers = new Map(schema.components.filter((c) => c.kind === 'raw').map((c) => [c.name, createSanitizer(c.sanitize, schema.urlSchemes)]));
+  const forms = schema.forms;
+  // The words a form writes, in the page's language (rendering.md §7.15): its own, its primary
+  // subtag's, or Japanese.
+  const ownWords = (k) => (Object.prototype.hasOwnProperty.call(forms.words, k) ? forms.words[k] : undefined);
+  const wordsFor = (lang) => ownWords(lang) ?? ownWords(String(lang).split('-')[0].toLowerCase()) ?? forms.words.ja;
 
   function classesOf(comp, props) {
     const r = comp.render;
@@ -211,13 +216,66 @@ export function createRenderer(schema, theme, baseCss) {
     return children.map((c) => (c.type === 'text' ? escapeText(c.value) : renderNode(c, '', null, false))).join('');
   }
 
+  // A field of a form (rendering.md §7.15): its label (with "required" in words when it is), its
+  // hint and its control, in a box of its own. The ids come from the form's name and the field's.
+  function renderField(node, indent, at, labels) {
+    const p = node.props;
+    const has = (k) => Object.prototype.hasOwnProperty.call(p, k);
+    const words = wordsFor(labels.lang ?? 'ja');
+    const id = `wge-${labels.form?.name ?? ''}_${p.name}`;
+    const required = p.required === 'true';
+    const check = p.type === 'checkbox';
+    const hint = has('hint') && p.hint !== '' ? `<p class="wge-field-hint" id="${id}_hint">${escapeText(p.hint)}</p>` : null;
+    const label = `<label class="wge-field-label" for="${id}">${escapeText(p.label)}${required ? ` <span class="wge-field-required">${escapeText(words.required)}</span>` : ''}</label>`;
+    const named = ` id="${id}" name="${p.name}"`;
+    const tail = (required ? ' required=""' : '') + (has('autocomplete') && !check ? ` autocomplete="${p.autocomplete}"` : '') + (hint ? ` aria-describedby="${id}_hint"` : '');
+    const max = forms.maxLength[p.type];
+    let control;
+    if (p.type === 'textarea') {
+      control = [`<textarea class="wge-field-input"${named} rows="6" maxlength="${max}"${tail}></textarea>`];
+    } else if (p.type === 'select') {
+      const choices = has('options') ? p.options.split('|') : [];
+      control = [`<select class="wge-field-input"${named}${tail}>`, `  <option value="">${escapeText(words.choose)}</option>`, ...choices.map((c) => `  <option value="${escapeAttr(c)}">${escapeText(c)}</option>`), '</select>'];
+    } else if (check) {
+      control = [`<input class="wge-field-check" type="checkbox"${named} value="on"${tail}>`];
+    } else {
+      control = [`<input class="wge-field-input" type="${p.type}"${named} maxlength="${max}"${tail}>`];
+    }
+    const lines = check ? [...control, label, ...(hint ? [hint] : [])] : [label, ...(hint ? [hint] : []), ...control];
+    return `<div${at} class="wge-field${check ? ' wge-field-checkbox' : ''}">${lines.map((l) => `\n${indent}  ${l}`).join('')}\n${indent}</div>`;
+  }
+
+  // A contact form (rendering.md §7.15). Only where the server says where it sends (formAction)
+  // does it send: with that address, and a field robots fill in and people do not see. Otherwise it
+  // says it cannot be sent and its button is disabled, so nothing typed goes anywhere (a form with
+  // no address would post to the page itself). In the editor it is a box, never a form.
+  function renderForm(comp, node, indent, path, trustRaw, inert, labels, at) {
+    const preview = Boolean(path) || inert;
+    const action = preview || !labels.formAction ? null : labels.formAction(node.props);
+    const live = typeof action === 'string' && action !== '';
+    const words = wordsFor(labels.lang ?? 'ja');
+    const inner = `${indent}  `;
+    const tag = preview ? comp.render.editTag : comp.render.tag;
+    const open = preview ? `<${tag}${at} class="${classesOf(comp, node.props).join(' ')}">`
+      : openTag(comp, node, null)[1].replace(/>$/, live ? ` action="${escapeAttr(action)}">` : '>');
+    const trapId = `wge-${node.props.name}-trap`;
+    const first = preview ? []
+      : live ? [`<div class="wge-form-trap" aria-hidden="true">\n${inner}  <label for="${trapId}">${escapeText(words.trap)}</label>\n${inner}  <input type="text" id="${trapId}" name="${forms.trap}" tabindex="-1" autocomplete="off">\n${inner}</div>`]
+        : [`<p class="wge-form-closed">${escapeText(words.closed)}</p>`];
+    const own = { ...labels, form: { name: node.props.name, live } };
+    const kids = [...first, ...node.children.map((c, i) => renderNode(c, inner, path && [...path, i], trustRaw, inert, own)).filter((s) => s !== null)];
+    if (kids.length === 0) return `${open}</${tag}>`;
+    return open + kids.map((k) => `\n${inner}${k}`).join('') + `\n${indent}</${tag}>`;
+  }
+
   // Returns null for nodes that are not published (comments).
   // `path` is set only in the editor preview: blocks get data-wge-path, and Html becomes
   // an inert placeholder so its content never runs inside the editor. `inert` is the preview of
   // what is not edited there (the site's header and footer): the same placeholders, no paths.
   // Otherwise Html content is sanitized unless `trustRaw` says its author may publish raw HTML (§7).
   // `labels` name the frames in the editor: `collection(props)` a Collection's (the type's name,
-  // data.md §4), `langSwitch` the language switch's (i18n.md §4).
+  // data.md §4), `langSwitch` the language switch's (i18n.md §4). They also carry the page's
+  // language (`lang`), where a form sends (`formAction(props)`) and the form being written (`form`).
   function renderNode(node, indent, path, trustRaw, inert = false, labels = {}) {
     if (node.type === 'comment') return null;
     const comp = components.get(node.type);
@@ -232,6 +290,15 @@ export function createRenderer(schema, theme, baseCss) {
       const words = comp.render.collection ? (labels.collection?.(node.props) ?? node.props.type)
         : comp.render.langSwitch ? (labels.langSwitch ?? comp.name) : (node.props.title ?? comp.name);
       return `<div${at} class="${['wge-edit-raw', ...classesOf(comp, node.props)].join(' ')}">${escapeText(words)}</div>`;
+    }
+    // A form, its fields and its button (rendering.md §7.15).
+    if (comp.render.field) return renderField(node, indent, at, labels);
+    if (comp.render.form) return renderForm(comp, node, indent, path, trustRaw, inert, labels, at);
+    if (comp.render.submit) {
+      // Written in, in the editor: a button would take the space key and the caret.
+      if (path || inert) return `<${comp.render.editTag}${at} class="${classesOf(comp, node.props).join(' ')}">${inline(node.children)}</${comp.render.editTag}>`;
+      const [tag, open] = openTag(comp, node, null);
+      return `${labels.form?.live ? open : open.replace(/>$/, ' disabled="">')}${inline(node.children)}</${tag}>`;
     }
     const [tag, open] = openTag(comp, node, path);
     // An element that HTML does not leave open (iframe) still gets its end tag. A block that may
@@ -259,8 +326,10 @@ export function createRenderer(schema, theme, baseCss) {
   }
 
   // `annotate` and `inert` are for the editor preview only; published pages never carry them.
-  function renderFragment(doc, indent = '', { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null } = {}) {
-    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel };
+  // `lang` is the page's language (a form's words), and `formAction(props)` where a form sends, or
+  // null when it cannot be sent (rendering.md §7.15).
+  function renderFragment(doc, indent = '', { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null } = {}) {
+    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction };
     return doc.children
       .map((c, i) => renderNode(c, indent, annotate ? [i] : null, trustRaw, inert, labels))
       .filter((s) => s !== null)
@@ -273,10 +342,11 @@ export function createRenderer(schema, theme, baseCss) {
     return node.type === 'SkipLink' || (node.children ?? []).some(hasSkipLink);
   }
 
-  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null }) {
+  // A form in the header or footer never sends (`formAction` is the page's own forms').
+  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null }) {
     if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
     const [policy, scriptTags] = scriptLines(scripts);
-    const part = (tag, cls, d) => (d == null ? [] : [`<${tag} class="${cls}">`, renderFragment(d, '  ', { trustRaw }) + `</${tag}>`]);
+    const part = (tag, cls, d) => (d == null ? [] : [`<${tag} class="${cls}">`, renderFragment(d, '  ', { trustRaw, lang }) + `</${tag}>`]);
     return [
       '<!doctype html>',
       `<html lang="${lang}">`,
@@ -295,7 +365,7 @@ export function createRenderer(schema, theme, baseCss) {
       ...part('header', 'wge-site-header', header),
       // A skip link (rendering.md §7.13) anywhere on the page has the main part to go to.
       [doc, header, footer].some((d) => d != null && hasSkipLink(d)) ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
-      renderFragment(doc, '  ', { trustRaw }) + '</main>',
+      renderFragment(doc, '  ', { trustRaw, lang, formAction }) + '</main>',
       ...part('footer', 'wge-site-footer', footer),
       '</body>',
       '</html>',
@@ -303,7 +373,9 @@ export function createRenderer(schema, theme, baseCss) {
     ].join('\n');
   }
 
-  function stylesheet() {
+  // `forms` keeps the rules of base.css's "@forms" block: a site has them while a published page
+  // has a form (rendering.md §7.15), so a site without one gets the stylesheet it had before.
+  function stylesheet({ forms: withForms = false } = {}) {
     const vars = [];
     for (const k of schema.tokens.space) vars.push(`  --wge-space-${k}: ${theme.space[k]};`);
     for (const k of schema.theme.fontSize) vars.push(`  --wge-font-size-${k}: ${theme.fontSize[k]};`);
@@ -324,6 +396,7 @@ export function createRenderer(schema, theme, baseCss) {
     // rules for narrow screens (@narrow) are moved into the breakpoint's @media.
     const narrow = [];
     const base = baseCss.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')
+      .replace(/\/\* @forms \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => (withForms ? rules : ''))
       .replace(/\/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, k, v, rules) => (theme.decor?.[k] === v ? rules : ''))
       .replace(/\/\* @narrow \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => {
         narrow.push(...rules.replace(/\n$/, '').split('\n').map((line) => (line === '' ? '' : `  ${line}`)));

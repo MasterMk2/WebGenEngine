@@ -93,11 +93,12 @@ function patch(base, p) {
   return out;
 }
 
-// Every class name the schema can put on an element.
-function producibleClasses() {
+// Every class name the schema can put on an element. A form's are in base.css's "@forms" block,
+// which only a stylesheet with forms has (rendering.md §7.15).
+function producibleClasses(withForms = false) {
   const list = [];
   for (const comp of schema.components) {
-    if (!comp.render) continue;
+    if (!comp.render || (comp.render.css === 'forms' && !withForms)) continue;
     if (comp.render.class) list.push(comp.render.class);
     if (comp.render.link) list.push(comp.render.link.class);
     for (const entry of comp.render.classes ?? []) {
@@ -119,10 +120,12 @@ function runRenderCase(c) {
   };
   try {
     const renderer = createRenderer(schema, c.themePatch ? patch(defaultTheme, c.themePatch) : defaultTheme, baseCss);
-    if (c.stylesheet) check(renderer.stylesheet() === readFileSync(join(root, 'fixtures', 'render', c.stylesheet), 'utf8'), 'stylesheet', renderer.stylesheet(), c.stylesheet);
+    // `forms` asks for the stylesheet of a site with a form (rendering.md §7.15).
+    const forms = c.forms === true;
+    if (c.stylesheet) check(renderer.stylesheet({ forms }) === readFileSync(join(root, 'fixtures', 'render', c.stylesheet), 'utf8'), 'stylesheet', renderer.stylesheet({ forms }), c.stylesheet);
     if (c.classCoverage) {
-      const css = renderer.stylesheet();
-      for (const cls of producibleClasses()) {
+      const css = renderer.stylesheet({ forms });
+      for (const cls of producibleClasses(forms)) {
         if (!new RegExp(`\\.${cls}(?![a-z0-9-])`).test(css)) errors.push(`no CSS rule for .${cls}`);
       }
     }
@@ -130,14 +133,16 @@ function runRenderCase(c) {
       const doc = fmt.parse(c.source);
       // `trustRaw` marks a case rendered for an author who may publish raw HTML.
       const trustRaw = c.trustRaw === true;
+      // `formAction` is where the server says a form sends: the address before the form's name.
+      const formAction = typeof c.formAction === 'string' ? (props) => c.formAction + props.name : null;
       if (c.html !== undefined) {
-        const html = renderer.renderFragment(doc, '', { trustRaw });
+        const html = renderer.renderFragment(doc, '', { trustRaw, lang: c.lang ?? 'ja', formAction });
         check(html === c.html, 'html', html, c.html);
       }
       if (c.page) {
         // The site's header and footer are given as sources (site.md §5).
         const parts = { header: c.page.header === undefined ? null : fmt.parse(c.page.header), footer: c.page.footer === undefined ? null : fmt.parse(c.page.footer) };
-        const page = renderer.renderPage(doc, { ...c.page, ...parts, trustRaw });
+        const page = renderer.renderPage(doc, { ...c.page, ...parts, trustRaw, formAction });
         if (c.pageHtml !== undefined) check(page === c.pageHtml, 'page', page, c.pageHtml);
       }
     }
