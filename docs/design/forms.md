@@ -222,6 +222,10 @@
 - **公開の断り（§2）は、編集画面の入口（`Standalone`）の `POST /api/pages/{id}/publish` にだけある。** 予約投稿（cron）や承認フローが `Api` をほかの道や CLI から呼んで公開すると、識別名の重なりやヘッダーのフォームを断らずに公開する。そのときは、そちらの公開の前に `Forms::publishProblem($id, $revision)` を呼ぶ。答えのページは受け口が無ければ書くので、行き先が 404 にはならない
 - ほかの担当と同じ所に足した行：`Api` と `Standalone` のコンストラクタの末尾（`formAction`・`forms`）、`Standalone::ROUTES` の末尾、`Standalone::handle()` の表を引いた直後、`Standalone::answer()` の `/api/` の枝の前と公開のあとの枝、`test-docker.sh` の `for` の行、`build-rental.php` の `$server[]`、`session.mjs` の `PAGES`、`posts.html` のツールバー、`test-apache.php` の `report()` の前、`.github/workflows/test.yml`
 - source-format.md §4 の表に、フォームの部品と一緒に、前から抜けていた Nav・NavLink・SkipLink も足した
+- **統合したこと（2026-12-02、主担当）**：2 段階認証（#52）・承認フロー（#53）・予約投稿とバックアップ（#54）と合わせた
+  - 承認フローの公開（`publish` に `request` を付けたもの）は同じ `POST …/publish` の道なので、そのまま公開の断りを通る
+  - 予約（`POST …/schedule`）も公開と同じく断る。予約した版がそのまま時刻に出て、cron は入口を通らないため。`test-forms.php` に 1 件足した
+  - 受信した問い合わせの表 `form_messages` は、バックアップの復元で戻さない側（`Backups::KEPT`）に入れた。個人のデータなので、消したものが復元で戻らないように。また、バックアップのあとに届いたものを復元で失わないように
 
 ## 12. まだのこと
 

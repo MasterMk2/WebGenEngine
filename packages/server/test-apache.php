@@ -68,6 +68,49 @@ function refused(string $url, string $what, string $not = 'RAN-SCRIPT'): void
     check(in_array($status, [403, 404], true) && !str_contains($body, $not), "{$what}: {$url} is refused ({$status})");
 }
 
+require __DIR__ . '/Accounts.php';
+
+/**
+ * Sets up the second step of signing in for the one whose cookie this is (required unless the
+ * settings say otherwise, standalone.md §10), with the code an app would show; the new cookie.
+ */
+function enroll(string $editor, string $origin, string $cookie, string $password, string $what): string
+{
+    $as = ['Cookie' => $cookie, 'Origin' => $origin];
+    [, , $body] = http('POST', "{$editor}/api/account/second-factor/begin", [], $as);
+    $secret = (string) (json_decode($body, true)['secret'] ?? '');
+    $code = \WebGenEngine\Server\Accounts::totp((string) \WebGenEngine\Server\Accounts::base32Decode($secret), intdiv(time(), 30));
+    [$status, $headers, $body] = http('POST', "{$editor}/api/account/second-factor/confirm", ['password' => $password, 'code' => $code], $as);
+    $codes = json_decode($body, true)['codes'] ?? [];
+    $GLOBALS['recoveryCodes'] = $codes;
+    $new = cookieFrom($headers);
+    check($status === 200 && count($codes) === 10 && $new !== null && $new !== $cookie, "{$what}: the second step is set up, with ten recovery codes ({$status})");
+    return (string) $new;
+}
+
+/** The backups' ids in a backups folder, the newest first. */
+function backupsIn(string $dir): array
+{
+    $ids = array_values(array_filter(is_dir($dir) ? (scandir($dir) ?: []) : [], static fn (string $n): bool => preg_match('/^\d{8}-\d{6}-(?:auto|manual|restore)/', $n) === 1));
+    rsort($ids);
+    return $ids;
+}
+
+// Nothing of the backups is given out: the folder, a backup's database and manifest, the shared
+// pictures' folder, the lock files (operations.md §3).
+function refusedBackups(string $wge, string $id, string $where): void
+{
+    refused("{$wge}/data/backups/", "{$where}: the backups' folder", $id);
+    refused("{$wge}/data/backups/{$id}/", "{$where}: a backup's folder", 'manifest');
+    refused("{$wge}/data/backups/{$id}/wge.sqlite", "{$where}: a backup's database", 'SQLite format');
+    refused("{$wge}/data/backups/{$id}/manifest.json", "{$where}: a backup's manifest", '"media"');
+    refused("{$wge}/data/backups/media/", "{$where}: the pictures kept for the backups", 'Index of');
+    refused("{$wge}/data/backups/.htaccess", "{$where}: the backups' .htaccess", 'Require');
+    // The locks are empty files: only the status tells.
+    refused("{$wge}/data/backups/.lock", "{$where}: the backups' lock", 'nothing-in-a-lock');
+    refused("{$wge}/data/cron.lock", "{$where}: cron's lock", 'nothing-in-a-lock');
+}
+
 function cookieFrom(array $headers): ?string
 {
     foreach ($headers['set-cookie'] as $c) {
@@ -117,6 +160,7 @@ if (in_array('--no-rewrite', $argv, true)) {
         refused("{$wgeB}/{$path}", 'without rewrite, the WebGenEngine folder in the public one', 'WebGenEngine');
     }
     refused("{$wgeB}/data/wge.sqlite", 'the database', 'SQLite format');
+    refusedBackups($wgeB, backupsIn("/var/www/b/cms/{$homeB}/data/backups")[0] ?? 'none', 'without rewrite, B');
     foreach (["{$b}/evil.php", "{$b}/evil.phtml", "{$b}/cms/evil.php", "{$b}/cms/evil.PHP", "{$wgeB}/index.php", "{$wgeB}/data/plugins/index.php", "{$siteC}/{$homeC}/index.php"] as $url) {
         refused($url, 'without rewrite, a script left in a public folder');
     }
@@ -148,6 +192,14 @@ $cookieA = cookieFrom($headers);
 $made = json_decode($body, true);
 check($status === 200 && $cookieA !== null && ($made['passphraseRemoved'] ?? null) === true, "A: the first admin is made, the passphrase spent: {$body}");
 check(($made['siteHtaccess'] ?? null) === 'skipped' && ($made['siteScripts'] ?? null) === ['contact.php'], 'A: the site has a form of its own, so its .htaccess block is not written, and the form is named');
+// The second step is required by default: the first admin sets it up before anything else.
+[$status, , $body] = http('POST', "{$a}/api/pages/top/load", ['initialSource' => $page], ['Cookie' => (string) $cookieA, 'Origin' => $a]);
+check(($made['enroll'] ?? null) === true && $status === 403 && (json_decode($body, true)['reason'] ?? null) === 'enroll', "A: with the default settings, nothing is done before the second step is set up ({$status})");
+$cookieA = enroll($a, $a, (string) $cookieA, 'chief-password-1', 'A');
+[$status, , $body] = http('POST', "{$a}/api/login", ['name' => 'chief', 'password' => 'chief-password-1'], ['Origin' => $a]);
+check($status === 401 && (json_decode($body, true)['reason'] ?? null) === 'code-needed', "A: from then on, the password asks for the code ({$status})");
+[$status, $headers] = http('POST', "{$a}/api/login", ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $GLOBALS['recoveryCodes'][0] ?? ''], ['Origin' => $a]);
+check($status === 200 && cookieFrom($headers) !== null, "A: and the password with a code signs in (a recovery code here) ({$status})");
 [$status, , $body] = http('GET', "{$siteA}/contact.php");
 check($status === 200 && str_contains($body, 'FORM-RAN'), "A: the site's own form keeps running ({$status})");
 check(str_contains(implode("\n", $headers['set-cookie']), 'Path=/; HttpOnly; SameSite=Strict'), 'A: the cookie is the root\'s');
@@ -201,6 +253,7 @@ foreach ($probes as $probe) {
 [$status, $headers, $body] = http('POST', "{$b}/cms/api/setup", ['passphrase' => (string) getenv('WGE_PASS_B'), 'name' => 'chief', 'password' => 'chief-password-1']);
 $cookieB = cookieFrom($headers);
 check($status === 200 && $cookieB !== null && str_contains(implode("\n", $headers['set-cookie']), 'Path=/cms/;'), "B: the first admin, the cookie kept to /cms/ ({$status})");
+$cookieB = enroll("{$b}/cms", $b, (string) $cookieB, 'chief-password-1', 'B (in the folder)');
 check((json_decode($body, true)['siteHtaccess'] ?? null) === 'written' && str_contains((string) @file_get_contents('/var/www/b/.htaccess'), '# BEGIN WebGenEngine'), "B: the site's .htaccess (the parent of the editor's folder) has the block; the editor's folders are not the site's scripts");
 // Scripts put in the site's folder afterwards (by mistake, or by someone who could write there).
 foreach (['evil.php', 'evil.phtml'] as $name) {
@@ -216,6 +269,17 @@ http('POST', "{$b}/cms/api/pages/top/load", ['initialSource' => $page], $as);
 [$status] = http('POST', "{$b}/cms/api/pages/top/publish", ['revision' => 0], $as);
 [$siteStatus, , $body] = http('GET', "{$b}/");
 check($status === 200 && $siteStatus === 200 && str_contains($body, '合成の祭へようこそ'), "B: published, and served at the root of the same origin ({$status} {$siteStatus})");
+// Cron, as registered (the web server's user), takes the day's backup in the data folder; nothing of
+// it is served (docs/design/operations.md §3).
+[$code, $out] = cli(['/var/www/b/cms/index.php', '--cron']);
+$backupB = backupsIn("/var/www/b/cms/{$homeB}/data/backups")[0] ?? 'none';
+check($code === 0 && $out === '' && $backupB !== 'none', "B: index.php --cron takes the day's backup, quietly ({$code} {$out})");
+refusedBackups($wgeB, $backupB, 'B');
+[$status, , $body] = http('GET', "{$b}/cms/api/cron", null, $as);
+$cron = json_decode($body, true);
+check($status === 200 && ($cron['state'] ?? null) === 'ok' && ($cron['lastRun']['sapi'] ?? null) === 'cli' && str_ends_with($cron['command']['command'] ?? '', '/var/www/b/cms/index.php --cron') && ($cron['command']['checked'] ?? null) === true, "B: an admin sees that cron ran, and the command to register: {$body}");
+[$status, , $body] = http('GET', "{$b}/cms/api/backups", null, $as);
+check($status === 200 && (json_decode($body, true)['backups'][0]['id'] ?? null) === $backupB, "B: and the backup ({$status})");
 // The same origin: a plugin whose scripts run in the visitors' browsers is refused (§8.3).
 [$status, , $body] = http('POST', "{$b}/cms/api/plugins/collection-filter/enable", ['permissions' => ['viewer-script']], $as);
 check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'same-origin', "B: on one origin, a plugin with viewer scripts is refused ({$status})");
@@ -248,7 +312,7 @@ foreach (['/cms/', '/cms/editor/', '/cms/api/ping'] as $path) {
 check($status === 200 && json_decode($body, true)['probes'] === [], 'C: outside the editor\'s public folder, so nothing is tried from the browser (the page says it may be inside another one)');
 [$status, $headers, $body] = http('POST', "{$editorC}/api/setup", ['passphrase' => (string) getenv('WGE_PASS_C'), 'name' => 'chief', 'password' => 'chief-password-1']);
 $made = json_decode($body, true);
-$as = ['Cookie' => (string) cookieFrom($headers), 'Origin' => $editorC];
+$as = ['Cookie' => enroll($editorC, $editorC, (string) cookieFrom($headers), 'chief-password-1', 'C'), 'Origin' => $editorC];
 check($status === 200 && ($made['siteHtaccess'] ?? null) === 'written', "C: the site's block is written; the editor's folders in it are not taken for the site's scripts ({$body})");
 [$status] = http('GET', "{$editorC}/editor/");
 check($status === 200, "C: under the site's block, the editor still runs ({$status})");
@@ -257,6 +321,10 @@ http('POST', "{$editorC}/api/pages/top/load", ['initialSource' => $page], $as);
 [$siteStatus, , $body] = http('GET', "{$siteC}/");
 check($status === 200 && $siteStatus === 200 && str_contains($body, '合成の祭へようこそ'), "C: published and served ({$status} {$siteStatus})");
 refused("{$siteC}/{$homeC}/data/wge.sqlite", 'C: the database, after publishing', 'SQLite format');
+[$code] = cli(['/var/www/c/cms/index.php', '--cron']);
+$backupC = backupsIn("/var/www/c/{$homeC}/data/backups")[0] ?? 'none';
+check($code === 0 && $backupC !== 'none', "C: cron's backup ({$code})");
+refusedBackups("{$siteC}/{$homeC}", $backupC, 'C, from the site\'s address');
 // A likely mistake: the site's folder set to the editor's own public folder. Its block would take
 // the editor's place and lock it out, so nothing is served until it is put right.
 setSetting("/var/www/c/{$homeC}/settings.php", "'siteDir' => '/var/www/c',", "'siteDir' => '/var/www/c/cms',");

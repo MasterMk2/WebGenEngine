@@ -5,7 +5,8 @@
 
 import { cleanPath, cleanTitle, dateLabel, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, newPostId, pageIdFor, pairPages, partLang, postTemplate, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
-import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { markScheduled, showOperations } from './operations-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -23,6 +24,8 @@ let withBlog = false;
 let taken = new Set([HEADER, FOOTER]);
 // The site's data types (data.md §5): their lists here and the form of one thing (#e=<id>).
 let entries = null;
+// Requests to publish (review.md §5): what waits for an editor, and a mark on each page's row.
+let reviews = null;
 // The site's languages, the main one first (i18n.md §8); empty for a site in one language.
 let siteLangs = [];
 // Each other language's own header and footer (part-header-en, …), also ids no page may take.
@@ -289,6 +292,9 @@ async function refresh() {
   const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? []), ...(deleted.entries ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
   if (deleted.ok) renderDeleted(gone);
   taken = new Set([HEADER, FOOTER, ...langParts(), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
+  // Pages waiting for their time: a mark with it (operations.md §2), where the server has schedules.
+  if (listed.ok) await markScheduled(refresh);
+  if (listed.ok) await reviews?.show(listed);
   return listed.ok;
 }
 
@@ -387,6 +393,7 @@ function showKind() {
 
 const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
+if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {
   status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
 } else {
@@ -416,6 +423,8 @@ if (ping.ok === false) {
   if (ping.plugins === true) showPluginsLink();
   // The messages from the site's forms (forms.md §7): where forms send (on its own, with the site's address).
   if (ping.account && typeof ping.siteUrl === 'string') showInquiriesLink(ping.account);
+  // The backups and cron (operations.md): the way in, and a line while cron is not running, for admins.
+  showOperations();
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;
@@ -427,6 +436,9 @@ if (ping.ok === false) {
     $('trash-label').textContent = '削除したもの';
     window.addEventListener('hashchange', route);
   }
+  // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
+  // pass its files leaves this list as it was.
+  reviews = await import('./review.mjs').then((m) => m.reviewList({ call, refresh, status })).catch(() => null);
   await refresh();
   // The lists were just read: only the form of one thing (#e=…) is left to open. route() would read
   // them again, and draw them a second time while one may already be typing in them.

@@ -1,0 +1,817 @@
+<?php
+// Tests for publishing at a set time, cron and the backups (Schedules.php, Cron.php, Backups.php,
+// Api's ways for them, the entries' --cron; docs/design/operations.md).
+// Usage: php packages/server/test-operations.php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../source/php/SourceFormat.php';
+require __DIR__ . '/../source/php/Renderer.php';
+require __DIR__ . '/PageStore.php';
+require __DIR__ . '/Api.php';
+require __DIR__ . '/Blog.php';
+require __DIR__ . '/Site.php';
+require __DIR__ . '/Data.php';
+require __DIR__ . '/Plugins.php';
+require __DIR__ . '/StaticFiles.php';
+require __DIR__ . '/Accounts.php';
+require __DIR__ . '/Htaccess.php';
+require __DIR__ . '/Standalone.php';
+require __DIR__ . '/Schedules.php';
+require __DIR__ . '/Cron.php';
+require __DIR__ . '/Backups.php';
+
+use WebGenEngine\Server\Accounts;
+use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Backups;
+use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\Data;
+use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Schedules;
+use WebGenEngine\Server\Site;
+use WebGenEngine\Server\Standalone;
+use WebGenEngine\Source\Renderer;
+use WebGenEngine\Source\SourceFormat;
+
+$failures = [];
+$passed = 0;
+
+function check(bool $ok, string $what): void
+{
+    global $failures, $passed;
+    if ($ok) {
+        $passed++;
+    } else {
+        $failures[] = $what;
+    }
+}
+
+function removeTree(string $dir): void
+{
+    foreach (is_dir($dir) && !is_link($dir) ? scandir($dir) : [] as $name) {
+        if ($name !== '.' && $name !== '..') {
+            is_dir("{$dir}/{$name}") && !is_link("{$dir}/{$name}") ? removeTree("{$dir}/{$name}") : unlink("{$dir}/{$name}");
+        }
+    }
+    if (is_dir($dir)) {
+        rmdir($dir);
+    }
+}
+
+/** Every file under $dir with its content, by path: two folders are the same when these are. */
+function treeOf(string $dir): array
+{
+    $out = [];
+    if (!is_dir($dir)) {
+        return $out;
+    }
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $file) {
+        $out[substr((string) $file, strlen($dir) + 1)] = (string) file_get_contents((string) $file);
+    }
+    ksort($out);
+    return $out;
+}
+
+/** The tables of a database, by name. */
+function tablesOf(PDO $db): array
+{
+    return array_map('strval', $db->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN));
+}
+
+$packages = dirname(__DIR__);
+$format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
+$renderer = Renderer::fromFiles($packages . '/source');
+$schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+$json = ['x-wge-request' => '1', 'content-type' => 'application/json'];
+$tmp = sys_get_temp_dir() . '/wge-test-operations-' . bin2hex(random_bytes(4));
+mkdir($tmp, 0775, true);
+$page = static fn (string $words): string => "<Section>\n  <Heading level=\"1\">{$words}</Heading>\n</Section>\n";
+// 2026-12-02 12:00 in Tokyo.
+$noon = gmmktime(3, 0, 0, 12, 2, 2026) * 1000;
+
+// ------------------------------------------------- part 1: times in the site's zone
+
+$tokyo = new Schedules(PageStore::openDatabase('sqlite::memory:'));
+check($tokyo->timeZone() === 'Asia/Tokyo', 'the default zone is Asia/Tokyo');
+check(Schedules::validTimeZone('Asia/Tokyo') && Schedules::validTimeZone('UTC') && !Schedules::validTimeZone('Mars/Base') && !Schedules::validTimeZone(''), 'zones are those PHP knows');
+check($tokyo->parseLocal('2026-12-03T10:00') === gmmktime(1, 0, 0, 12, 3, 2026) * 1000, 'a local time in Tokyo is nine hours ahead of UTC');
+check($tokyo->parseLocal('2026-12-03T10:00:30') === gmmktime(1, 0, 30, 12, 3, 2026) * 1000, 'seconds may follow');
+foreach (['2026-02-30T10:00', '2026-12-03 10:00', '2026-12-03T24:00', '2026-12-03T10:60', '2026-12-03', '', '2026-12-03T10:00Z', "2026-12-03T10:00\n"] as $bad) {
+    check($tokyo->parseLocal($bad) === null, 'not a local time: ' . json_encode($bad));
+}
+$york = new Schedules(PageStore::openDatabase('sqlite::memory:'), 'America/New_York');
+check($york->parseLocal('2026-03-08T02:30') === null && $york->parseLocal('2026-03-08T03:30') !== null, 'an hour skipped when clocks go forward is not a time there');
+check($tokyo->local(gmmktime(1, 0, 0, 12, 3, 2026) * 1000) === '2026-12-03T10:00' && $tokyo->localDate(gmmktime(15, 30, 0, 12, 3, 2026) * 1000) === '2026-12-04', 'times are shown in the site\'s zone, and its date');
+check(Schedules::problemWith($noon, $noon) === 'past' && Schedules::problemWith($noon - 1, $noon) === 'past' && Schedules::problemWith($noon + 60_000, $noon) === null, 'now and before are the past');
+check(Schedules::problemWith($noon + 6 * 366 * 86_400_000, $noon) === 'too-far', 'more than five years ahead is refused');
+$threw = false;
+try {
+    new Schedules(PageStore::openDatabase('sqlite::memory:'), 'Tokyo');
+} catch (\InvalidArgumentException) {
+    $threw = true;
+}
+check($threw, 'a zone PHP does not know is refused');
+
+// ------------------------------------------------- part 2: the command cron runs
+
+$only = static fn (string ...$there): \Closure => static fn (string $p): bool => in_array($p, $there, true);
+$c = Cron::command('', '/usr/local/bin', '8.3.36', '/var/www/cms/index.php', false, $only('/usr/local/bin/php'));
+check($c['command'] === '/usr/local/bin/php /var/www/cms/index.php --cron' && $c['checked'] && !$c['versioned'], 'under Apache\'s module PHP_BINARY is empty: the command line\'s php in PHP_BINDIR, said to have no version in its name');
+$c = Cron::command('', '/usr/bin', '8.3.36', '/srv/site/public_html/index.php', false, $only('/usr/bin/php', '/usr/bin/php8.3'));
+check($c['php'] === '/usr/bin/php8.3' && $c['versioned'], 'the name with the version comes before the plain one (which may be an older PHP)');
+$c = Cron::command('/usr/sbin/php-fpm8.3', '/usr/bin', '8.3.36', '/x/index.php', false, $only('/usr/bin/php8.3'));
+check($c['php'] === '/usr/bin/php8.3', 'FPM\'s sbin/php-fpm8.3: bin/php8.3');
+$c = Cron::command('/opt/alt/php83/usr/bin/lsphp', '/opt/alt/php83/usr/bin', '8.3.36', '/x/index.php', false, $only('/opt/alt/php83/usr/bin/php'));
+check($c['php'] === '/opt/alt/php83/usr/bin/php' && $c['versioned'], 'LiteSpeed\'s lsphp: php beside it, in a folder named for the version');
+$c = Cron::command('/usr/local/php/8.3/bin/php-cgi', '/usr/local/php/8.3/bin', '8.3.36', '/x/index.php', false, $only('/usr/local/php/8.3/bin/php'));
+check($c['php'] === '/usr/local/php/8.3/bin/php' && $c['versioned'], 'FastCGI\'s php-cgi: php beside it');
+$c = Cron::command('/usr/bin/php8.3', '/usr/bin', '8.3.36', '/x/index.php', false, $only('/usr/bin/php8.3'));
+check($c['php'] === '/usr/bin/php8.3', 'the command line\'s own program as it is');
+$c = Cron::command('', '/opt/php/bin', '8.4.1', '/srv/my site/index.php', true, $only());
+check(!$c['checked'] && $c['php'] === '/opt/php/bin/php8.4' && $c['command'] === "/opt/php/bin/php8.4 '/srv/my site/index.php' --cron" && $c['env'], 'nothing found: a guess with the version, said not to be checked; a path with a space is quoted');
+
+// ------------------------------------------------- part 3: scheduling through the API
+
+$clock = $noon;
+$now = static function () use (&$clock): int {
+    return $clock;
+};
+$dataDir = $tmp . '/data';
+mkdir($dataDir, 0775, true);
+$siteDir = $tmp . '/site';
+$db = PageStore::openDatabase('sqlite:' . $dataDir . '/wge.sqlite');
+$cron = new Cron($db, $dataDir, $now);
+$api = new Api($db, $siteDir, $format, $renderer, $now, schedules: new Schedules($db), cron: $cron);
+$call = static function (Api $api, string $method, string $path, ?array $body = null) use ($json): array {
+    return $api->handle($method, $path, $body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+};
+
+// Without the feature in use: the answers, the tables and the files are as before.
+$before = tablesOf($db);
+$call($api, 'GET', '/api/ping');
+$call($api, 'POST', '/api/pages/top/load', ['initialSource' => $page('合成の喫茶')]);
+$call($api, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+$call($api, 'GET', '/api/pages');
+check(tablesOf($db) === $before && !in_array('schedules', $before, true) && !in_array('cron_runs', $before, true), 'pinging, opening, publishing and listing make no new table');
+$plain = new Api(PageStore::openDatabase('sqlite::memory:'), $tmp . '/plain', $format, $renderer, $now);
+foreach ([['GET', '/api/schedules', null], ['GET', '/api/cron', null], ['POST', '/api/pages/top/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00']], ['POST', '/api/pages/top/unschedule', []]] as [$method, $path, $body]) {
+    [$status, $reply] = $call($plain, $method, $path, $body);
+    check($status === 404 && $reply['reason'] === 'not-found', "without schedules given, {$method} {$path} is not here, as before ({$status})");
+}
+[$status, $reply] = $call($api, 'GET', '/api/schedules');
+check($status === 200 && $reply['schedules'] === [] && $reply['timeZone'] === 'Asia/Tokyo' && $reply['now'] === '2026-12-02T12:00' && $reply['cron'] === 'never', 'no schedules: the zone, the time now there, and cron never ran');
+check(tablesOf($db) === $before, 'listing the schedules makes no table either');
+
+$call($api, 'POST', '/api/pages/news/load', ['initialSource' => $page('予告の版')]);
+$call($api, 'POST', '/api/pages/news/draft', ['source' => $page('予約した版'), 'baseRevision' => 0]);
+[$status, $reply] = $call($api, 'POST', '/api/pages/news/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00']);
+check($status === 409 && $reply['reason'] === 'stale' && $reply['draft']['revision'] === 1 && str_contains($reply['draft']['source'], '予約した版'), 'a revision not the draft\'s is stale, with the draft (as publish)');
+[$status, $reply] = $call($api, 'POST', '/api/pages/news/schedule', ['revision' => 1, 'at' => '2026-12-02T12:00']);
+check($status === 422 && $reply['reason'] === 'past' && $reply['now'] === '2026-12-02T12:00', 'now is the past, and the answer says the time now');
+[$status, $reply] = $call($api, 'POST', '/api/pages/news/schedule', ['revision' => 1, 'at' => '2026-02-30T10:00']);
+check($status === 422 && $reply['reason'] === 'invalid-time', 'a time that does not exist');
+foreach ([['revision' => '1', 'at' => '2026-12-03T10:00'], ['revision' => 1], ['revision' => 1, 'at' => 20261203]] as $body) {
+    [$status] = $call($api, 'POST', '/api/pages/news/schedule', $body);
+    check($status === 400, 'a schedule without an integer revision and a local time: 400 ' . json_encode($body));
+}
+[$status, $reply] = $call($api, 'POST', '/api/pages/nopage/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00']);
+check($status === 404 && $reply['reason'] === 'not-loaded', 'a page never opened');
+check(!in_array('schedules', tablesOf($db), true), 'refusals make no table');
+[$status, $reply] = $call($api, 'POST', '/api/pages/news/schedule', ['revision' => 1, 'at' => '2026-12-03T10:00']);
+$tenAm = gmmktime(1, 0, 0, 12, 3, 2026) * 1000;
+check($status === 200 && $reply['scheduled'] === ['id' => 'news', 'at' => $tenAm, 'local' => '2026-12-03T10:00', 'revision' => 1, 'newer' => false, 'superseded' => false], 'scheduled: when, as local time too, and the revision: ' . json_encode($reply));
+check(in_array('schedules', tablesOf($db), true), 'the first schedule makes its table');
+$call($api, 'POST', '/api/pages/news/draft', ['source' => $page('予約のあとの下書き'), 'baseRevision' => 1]);
+[, $reply] = $call($api, 'GET', '/api/schedules');
+check(count($reply['schedules']) === 1 && $reply['schedules'][0]['newer'] === true, 'a draft saved after it is newer than the version scheduled');
+check($api->publishDue(20) === [] && !is_file($siteDir . '/news/index.html'), 'before its time, nothing goes out');
+// A ping does not publish it either while it is not due.
+$call($api, 'GET', '/api/ping');
+check(!is_file($siteDir . '/news/index.html'), 'nor does a ping');
+
+// Its time: cron publishes the version scheduled, not the newer draft.
+$clock = $tenAm + 60_000;
+$report = $cron->run($api);
+check(count($report['published'] ?? []) === 1 && $report['published'][0]['id'] === 'news' && $report['published'][0]['ok'] === true && is_int($report['published'][0]['version']), 'cron publishes it: ' . json_encode($report));
+$html = (string) @file_get_contents($siteDir . '/news/index.html');
+check(str_contains($html, '予約した版') && !str_contains($html, '予約のあとの下書き'), 'the version scheduled is what went out');
+[, $state] = $call($api, 'POST', '/api/pages/news/load', ['initialSource' => '']);
+check($state['draft']['revision'] === 2 && str_contains($state['draft']['source'], '予約のあとの下書き') && $state['published']['revision'] === 1 && $state['unpublishedChanges'] === true, 'the draft stays as it is, newer than what is published');
+[, $versions] = $call($api, 'GET', '/api/pages/news/versions');
+check($versions['versions'][0]['kind'] === 'publish' && $versions['versions'][0]['live'] && $versions['versions'][0]['at'] === $clock, 'it is a publish in the history, at the time it went out');
+[, $reply] = $call($api, 'GET', '/api/schedules');
+check($reply['schedules'] === [] && $reply['cron'] === 'ok', 'the schedule is gone, and cron is said to run');
+check($cron->run($api)['published'] === [], 'the next run has nothing to publish');
+
+// Cancelled before its time.
+$call($api, 'POST', '/api/pages/news/schedule', ['revision' => 2, 'at' => '2026-12-04T09:00']);
+[$status] = $call($api, 'POST', '/api/pages/news/unschedule', []);
+[$again, $reply] = $call($api, 'POST', '/api/pages/news/unschedule', []);
+check($status === 200 && $again === 409 && $reply['reason'] === 'not-scheduled', 'cancelled; a second cancel says there is none');
+$clock = gmmktime(1, 0, 0, 12, 4, 2026) * 1000;
+check($cron->run($api)['published'] === [] && !str_contains((string) file_get_contents($siteDir . '/news/index.html'), '予約のあとの下書き'), 'a cancelled schedule never goes out');
+
+// Scheduled again: the same page has one schedule, the last one given.
+$call($api, 'POST', '/api/pages/news/schedule', ['revision' => 2, 'at' => '2026-12-05T09:00']);
+[, $reply] = $call($api, 'POST', '/api/pages/news/schedule', ['revision' => 2, 'at' => '2026-12-06T09:00']);
+[, $listed] = $call($api, 'GET', '/api/schedules');
+check(count($listed['schedules']) === 1 && $listed['schedules'][0]['local'] === '2026-12-06T09:00', 'scheduling again moves it');
+
+// Published by hand after it was scheduled: its time puts nothing back.
+$clock += 60_000;
+$call($api, 'POST', '/api/pages/news/publish', ['revision' => 2]);
+[, $listed] = $call($api, 'GET', '/api/schedules');
+check($listed['schedules'][0]['superseded'] === true, 'a publish of its version after it was made leaves it nothing to do');
+[, $before] = $call($api, 'GET', '/api/pages/news/versions');
+$clock = gmmktime(0, 1, 0, 12, 6, 2026) * 1000;
+$report = $cron->run($api);
+[, $after] = $call($api, 'GET', '/api/pages/news/versions');
+check(($report['published'][0]['reason'] ?? null) === 'superseded' && count($after['versions']) === count($before['versions']), 'at its time it is dropped, and no version is added');
+
+// The same draft as the one live, scheduled again (a site's page moved, for one): it does go out.
+$call($api, 'POST', '/api/pages/news/schedule', ['revision' => 2, 'at' => '2026-12-06T10:00']);
+$clock = gmmktime(1, 1, 0, 12, 6, 2026) * 1000;
+check(($cron->run($api)['published'][0]['ok'] ?? null) === true, 'a schedule made after the last publish is not superseded by it');
+
+// A page deleted while it waited does not go out, and is not listed.
+$call($api, 'POST', '/api/pages/old/load', ['initialSource' => $page('消すページ')]);
+$call($api, 'POST', '/api/pages/old/schedule', ['revision' => 0, 'at' => '2026-12-07T09:00']);
+$call($api, 'POST', '/api/pages/old/delete', []);
+[, $listed] = $call($api, 'GET', '/api/schedules');
+check($listed['schedules'] === [], 'a deleted page\'s schedule is not listed');
+$clock = gmmktime(0, 1, 0, 12, 7, 2026) * 1000;
+$report = $cron->run($api);
+check(($report['published'][0] ?? null) === ['id' => 'old', 'ok' => false, 'reason' => 'deleted'] && !is_file($siteDir . '/old/index.html') && !Schedules::has($db, 'old'), 'at its time it is dropped, and nothing is written');
+
+// Cancel and publish never both happen: the claim is inside the publish's write lock.
+$call($api, 'POST', '/api/pages/race/load', ['initialSource' => $page('競争')]);
+$call($api, 'POST', '/api/pages/race/schedule', ['revision' => 0, 'at' => '2026-12-07T10:00']);
+$raced = (new PageStore($db, 'race', $now))->publishSource($page('競争'), 0, static fn (): bool => false);
+check($raced === ['ok' => false, 'reason' => 'gone'] && $db->query("SELECT published FROM pages WHERE id = 'race'")->fetchColumn() === null, 'a schedule taken away first is not published');
+$call($api, 'POST', '/api/pages/race/unschedule', []);
+
+// While cron runs, a ping publishes nothing; once it has stopped (or never ran), a ping does.
+$call($api, 'POST', '/api/pages/late/load', ['initialSource' => $page('遅れた予約')]);
+$call($api, 'POST', '/api/pages/late/schedule', ['revision' => 0, 'at' => '2026-12-07T09:05']);
+$clock = gmmktime(0, 6, 0, 12, 7, 2026) * 1000;
+$call($api, 'GET', '/api/ping');
+check(!is_file($siteDir . '/late/index.html'), 'cron ran five minutes ago: the ping leaves it to cron');
+$clock += Cron::STALE_MS + 60_000;
+[$status] = $call($api, 'GET', '/api/ping');
+check($status === 200 && str_contains((string) @file_get_contents($siteDir . '/late/index.html'), '遅れた予約'), 'cron stopped over fifteen minutes ago: the editor\'s ping publishes it');
+
+// The lock: a run while another holds it does nothing.
+$held = fopen($dataDir . '/cron.lock', 'c');
+flock($held, LOCK_EX);
+$rows = (int) $db->query('SELECT COUNT(*) FROM cron_runs')->fetchColumn();
+check($cron->run($api) === null && (int) $db->query('SELECT COUNT(*) FROM cron_runs')->fetchColumn() === $rows, 'while the lock is held, a run does nothing and records nothing');
+flock($held, LOCK_UN);
+fclose($held);
+
+// Cron's state, for the admins' screen.
+$status = (new Cron($db, $dataDir, $now, ['command' => 'php x --cron']))->status();
+check($status['state'] === 'stale' && $status['lastRun']['sapi'] === PHP_SAPI && $status['lastRun']['phpVersion'] === PHP_VERSION && is_int($status['firstRun']) && $status['command'] === ['command' => 'php x --cron'], 'the state, the PHP that ran it and the command: ' . json_encode($status['lastRun']));
+check(Cron::stateOf(PageStore::openDatabase('sqlite::memory:'), $clock) === 'never', 'a database where cron never ran: never');
+$clock += 60_000;
+$cron->run($api);
+check($cron->status()['state'] === 'ok', 'a run just now: ok');
+
+// A site with nothing scheduled: cron leaves the site's folder as it is.
+$quietData = $tmp . '/quiet-data';
+mkdir($quietData);
+$quietSite = $tmp . '/quiet-site';
+$quietDb = PageStore::openDatabase('sqlite:' . $quietData . '/wge.sqlite');
+$quiet = new Api($quietDb, $quietSite, $format, $renderer, $now, blog: new Blog('合成のお知らせ', $format, $renderer, 'https://blog.example/'), schedules: new Schedules($quietDb), cron: new Cron($quietDb, $quietData, $now));
+$call($quiet, 'POST', '/api/pages/20261201-aaaa/load', ['initialSource' => $page('記事'), 'meta' => ['title' => '記事', 'date' => '2026-12-01']]);
+$call($quiet, 'POST', '/api/pages/20261201-aaaa/publish', ['revision' => 0]);
+$folder = treeOf($quietSite);
+$mtimes = array_map(static fn (string $f): int => (int) filemtime($quietSite . '/' . $f), array_combine(array_keys($folder), array_keys($folder)));
+$tables = tablesOf($quietDb);
+(new Cron($quietDb, $quietData, $now))->run($quiet);
+clearstatcache();
+check(treeOf($quietSite) === $folder && array_map(static fn (string $f): int => (int) filemtime($quietSite . '/' . $f), array_combine(array_keys($folder), array_keys($folder))) === $mtimes, 'nothing scheduled: the site\'s folder is not touched by cron');
+check(array_values(array_diff(tablesOf($quietDb), $tables)) === ['cron_runs'], 'cron adds only its record\'s table');
+
+// ------------------------------------------------- part 4: what a schedule writes is what publishing writes
+
+// The same pages in four forms, the last one published by hand or at its time: the folders are equal.
+$forms = [
+    'plain' => static fn (): array => [],
+    'blog' => static fn (): array => ['blog' => new Blog('合成のお知らせ', $format, $renderer, 'https://site.example/')],
+    'site' => static fn (): array => ['site' => new Site('合成の祭', $schema)],
+    'site and blog' => static fn (): array => ['site' => new Site('合成の祭', $schema), 'blog' => new Blog('合成のお知らせ', $format, $renderer, 'https://site.example/blog/')],
+];
+foreach ($forms as $form => $parts) {
+    $trees = [];
+    foreach (['by hand', 'at its time'] as $way) {
+        $clock = $noon;
+        $dir = $tmp . '/same-' . md5($form . $way);
+        $fdb = PageStore::openDatabase('sqlite::memory:');
+        $fapi = new Api(...['db' => $fdb, 'siteDir' => $dir, 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'schedules' => new Schedules($fdb)] + $parts());
+        $isSite = $form === 'site' || $form === 'site and blog';
+        $postMeta = static fn (string $title, string $date): ?array => $form === 'plain' ? null : ($form === 'site' ? ['title' => $title, 'path' => 'news/' . substr($date, 8) . '.html'] : ['title' => $title, 'date' => $date]);
+        if ($isSite) {
+            $call($fapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('トップ'), 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+            $call($fapi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+        }
+        foreach ([['20261130-aaaa', '前の記事', '2026-11-30'], ['20261201-bbbb', '次の記事', '2026-12-01']] as [$id, $title, $date]) {
+            $call($fapi, 'POST', "/api/pages/{$id}/load", ['initialSource' => $page($title)] + ($postMeta($title, $date) === null ? [] : ['meta' => $postMeta($title, $date)]));
+            $clock += 60_000;
+            if ($id === '20261130-aaaa') {
+                $call($fapi, 'POST', "/api/pages/{$id}/publish", ['revision' => 0]);
+            }
+        }
+        $call($fapi, 'POST', '/api/pages/20261201-bbbb/draft', ['source' => $page('次の記事・直した'), 'baseRevision' => 0]);
+        $publishAt = $noon + 86_400_000;
+        if ($way === 'by hand') {
+            $clock = $publishAt;
+            [$status] = $call($fapi, 'POST', '/api/pages/20261201-bbbb/publish', ['revision' => 1]);
+        } else {
+            [$status] = $call($fapi, 'POST', '/api/pages/20261201-bbbb/schedule', ['revision' => 1, 'at' => '2026-12-03T12:00']);
+            $clock = $publishAt;
+            $done = $fapi->publishDue(20);
+            $status = ($done[0]['ok'] ?? false) ? 200 : 0;
+        }
+        check($status === 200, "{$form}, {$way}: published");
+        $trees[$way] = treeOf($dir);
+        removeTree($dir);
+    }
+    check($trees['by hand'] !== [] && $trees['by hand'] === $trees['at its time'], "{$form}: the folder after publishing at its time is the one publishing by hand writes (" . implode(', ', array_keys(array_diff_assoc($trees['by hand'], $trees['at its time']) + array_diff_assoc($trees['at its time'], $trees['by hand']))) . ')');
+}
+
+// Two more: a translation (its version's mark and its pair's pages, i18n.md §2) and a thing of a
+// data type (every page with a list again, data.md §3), published by hand or at its time.
+$twice = static function (string $name, array $parts, \Closure $setup, string $id, int $revision) use ($call, $format, $renderer, $now, &$clock, $noon, $tmp): array {
+    $out = [];
+    foreach (['by hand', 'at its time'] as $way) {
+        $clock = $noon;
+        $dir = $tmp . '/twice-' . md5($name . $way);
+        $tdb = PageStore::openDatabase('sqlite::memory:');
+        $tapi = new Api(...['db' => $tdb, 'siteDir' => $dir, 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'schedules' => new Schedules($tdb)] + $parts);
+        $setup($tapi);
+        if ($way === 'by hand') {
+            $clock = $noon + 86_400_000;
+            [$status] = $call($tapi, 'POST', "/api/pages/{$id}/publish", ['revision' => $revision]);
+        } else {
+            [$status] = $call($tapi, 'POST', "/api/pages/{$id}/schedule", ['revision' => $revision, 'at' => '2026-12-03T12:00']);
+            $clock = $noon + 86_400_000;
+            $status = ($tapi->publishDue(20)[0]['ok'] ?? false) ? 200 : $status;
+        }
+        $out[$way] = [$status, treeOf($dir), $tdb->query("SELECT name FROM sqlite_master WHERE name = 'page_lang'")->fetchColumn() !== false ? $tdb->query('SELECT id, based_on FROM page_lang ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) : []];
+        removeTree($dir);
+    }
+    return $out;
+};
+$langPage = "<Section>\n  <Heading level=\"1\">合成の出展</Heading>\n  <LangSwitch />\n</Section>\n";
+$pair = $twice('langs', ['site' => new Site('合成の祭', $schema, ['ja', 'en'])], static function (Api $a) use ($call, $langPage, &$clock): void {
+    $call($a, 'POST', '/api/pages/top/load', ['initialSource' => $langPage, 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    $call($a, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    $call($a, 'POST', '/api/pages/exh/load', ['initialSource' => $langPage, 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
+    $call($a, 'POST', '/api/pages/exh/publish', ['revision' => 0]);
+    $clock += 60_000;
+    $call($a, 'POST', '/api/pages/en-exh/load', ['initialSource' => $langPage, 'meta' => ['title' => 'Exhibitors', 'path' => 'en/exhibitors.html', 'lang' => 'en', 'of' => 'exh']]);
+}, 'en-exh', 0);
+check($pair['by hand'][0] === 200 && $pair['at its time'][0] === 200 && $pair['by hand'][1] !== [] && $pair['by hand'][1] === $pair['at its time'][1] && $pair['by hand'][2] === $pair['at its time'][2] && $pair['by hand'][2] !== [], 'a translation published at its time: the same files, and the same version of its original marked as followed: ' . json_encode($pair['at its time'][2]));
+$events = Data::fromDeclaration(['version' => 1, 'types' => [['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true]]]]]);
+$thing = $twice('data', ['site' => new Site('合成の祭', $schema), 'data' => $events], static function (Api $a) use ($call): void {
+    $call($a, 'POST', '/api/pages/list/load', ['initialSource' => "<Section>\n  <Collection type=\"event\" />\n</Section>\n", 'meta' => ['title' => '企画', 'path' => 'list.html']]);
+    $call($a, 'POST', '/api/pages/list/publish', ['revision' => 0]);
+    $call($a, 'POST', '/api/pages/data-event-a/load', ['initialSource' => '{"v": 1, "fields": {"name": "合成の企画"}}', 'create' => true]);
+    // Without its required field, a thing is refused when scheduled (as when published).
+    $call($a, 'POST', '/api/pages/data-event-b/load', ['initialSource' => '{"v": 1, "fields": {}}', 'create' => true]);
+    [$status, $reply] = $call($a, 'POST', '/api/pages/data-event-b/schedule', ['revision' => 0, 'at' => '2026-12-03T12:00']);
+    check($status === 409 && $reply['reason'] === 'incomplete' && $reply['field'] === 'name', 'a thing without its required field is refused when scheduled');
+}, 'data-event-a', 0);
+check($thing['by hand'][0] === 200 && $thing['at its time'][0] === 200 && str_contains($thing['at its time'][1]['list.html'] ?? '', '合成の企画') && $thing['by hand'][1] === $thing['at its time'][1], 'a thing of a data type published at its time: the pages listing it are the ones publishing writes');
+
+// A site's page over a file WGE did not write: refused when scheduled, and failed at its time if one
+// appears meanwhile (kept, with why).
+$clock = $noon;
+$occupied = $tmp . '/occupied';
+$odb = PageStore::openDatabase('sqlite::memory:');
+$oapi = new Api($odb, $occupied, $format, $renderer, $now, site: new Site('合成の祭', $schema), schedules: new Schedules($odb));
+mkdir($occupied . '/form', 0775, true);
+file_put_contents($occupied . '/form/index.html', 'the operator\'s own');
+$call($oapi, 'POST', '/api/pages/form/load', ['initialSource' => $page('フォーム'), 'meta' => ['title' => 'フォーム', 'path' => 'form/index.html']]);
+[$status, $reply] = $call($oapi, 'POST', '/api/pages/form/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00']);
+check($status === 409 && $reply['reason'] === 'path-occupied' && $reply['path'] === 'form/index.html', 'a site\'s page over a file WGE did not write is refused when scheduled');
+$call($oapi, 'POST', '/api/pages/info/load', ['initialSource' => $page('案内'), 'meta' => ['title' => '案内', 'path' => 'info.html']]);
+$call($oapi, 'POST', '/api/pages/info/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00']);
+file_put_contents($occupied . '/info.html', 'put there meanwhile');
+$clock = $tenAm + 60_000;
+$done = $oapi->publishDue(20);
+[, $listed] = $call($oapi, 'GET', '/api/schedules');
+check(($done[0]['reason'] ?? null) === 'path-occupied' && file_get_contents($occupied . '/info.html') === 'put there meanwhile' && ($listed['schedules'][0]['failed'] ?? null) === 'path-occupied', 'a file put there meanwhile: not written over, the schedule kept with why');
+check($oapi->publishDue(20) === [], 'a failed schedule is not tried again');
+removeTree($occupied);
+
+// ------------------------------------------------- part 5: the gate (Standalone::ROUTES)
+
+$clock = $noon;
+$sdb = PageStore::openDatabase('sqlite::memory:');
+$accounts = new Accounts($sdb, $now, hashOptions: ['cost' => 4]);
+foreach (['admin', 'editor', 'writer'] as $role) {
+    $accounts->addUser($role, $role, "{$role}-password-1");
+}
+$sapi = new Api($sdb, $tmp . '/gate-site', $format, $renderer, $now, hosts: ['127.0.0.1:8770'], blog: new Blog('合成', $format, $renderer), schedules: new Schedules($sdb), cron: new Cron($sdb, $tmp . '/gate-data', $now, ['command' => 'php x --cron']), backups: new Backups($sdb, $tmp . '/gate-data', $tmp . '/gate-site', now: $now));
+$gate = new Standalone($accounts, $sapi, $sdb, $packages, $tmp . '/gate-site', ['http://127.0.0.1:8770'], null, $now);
+$cookies = [];
+foreach (['admin', 'editor', 'writer'] as $role) {
+    [, $h] = $gate->handle('POST', '/api/login', json_encode(['name' => $role, 'password' => "{$role}-password-1"]), $json + ['host' => '127.0.0.1:8770']);
+    preg_match('/^wge-session=([^;]*)/', $h['Set-Cookie'], $m);
+    $cookies[$role] = $m[1];
+}
+$as = static function (string $role, string $method, string $target, ?array $body = null) use ($gate, $json, &$cookies): array {
+    [$status, , $out] = $gate->handle($method, $target, $body === null ? '' : json_encode($body), $json + ['host' => '127.0.0.1:8770', 'cookie' => 'wge-session=' . $cookies[$role]]);
+    return [$status, json_decode($out, true)];
+};
+$as('editor', 'POST', '/api/pages/20261201-cccc/load', ['initialSource' => $page('予約の記事'), 'meta' => ['title' => '予約の記事', 'date' => '2026-12-01']]);
+$ways = [
+    ['GET', '/api/schedules', null, ['writer' => true, 'editor' => true, 'admin' => true]],
+    ['POST', '/api/pages/20261201-cccc/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00'], ['writer' => false, 'editor' => true, 'admin' => true]],
+    ['POST', '/api/pages/20261201-cccc/unschedule', [], ['writer' => false, 'editor' => true, 'admin' => true]],
+    ['GET', '/api/cron', null, ['writer' => false, 'editor' => false, 'admin' => true]],
+    ['GET', '/api/backups', null, ['writer' => false, 'editor' => false, 'admin' => true]],
+    ['POST', '/api/backups', [], ['writer' => false, 'editor' => false, 'admin' => true]],
+    ['POST', '/api/backups/20261201-000000-auto/restore', [], ['writer' => false, 'editor' => false, 'admin' => true]],
+];
+foreach ($ways as [$method, $target, $body, $allowed]) {
+    [$status, $reply] = $gate->handle($method, $target, $body === null ? '' : json_encode($body), $json + ['host' => '127.0.0.1:8770']);
+    check($status === 401, "{$method} {$target} before signing in: 401 ({$status})");
+    foreach ($allowed as $role => $yes) {
+        [$status, $reply] = $as($role, $method, $target, $body);
+        $need = str_starts_with($target, '/api/cron') || str_starts_with($target, '/api/backups') ? 'admin' : 'publish';
+        check($yes ? $status !== 401 && $status !== 403 : $status === 403 && $reply['need'] === $need, "{$method} {$target} as {$role}: " . ($yes ? 'passes' : "403 needing {$need}") . " ({$status})");
+    }
+}
+// The table writes out a backup's id (Backups.php is not loaded where it is read): the two agree.
+foreach (['20261202-030000-auto', '20261202-030000-manual-2', '20261202-030000-restore-9'] as $id) {
+    check(preg_match('/^' . Backups::ID . '$/D', $id) === 1 && Standalone::routeOf('POST', "/api/backups/{$id}/restore") !== null, "a backup's id {$id} is one, in Backups and in the table");
+}
+foreach (['20261202-030000-other', '20261202-030000-auto-1', '2026120-030000-auto'] as $id) {
+    check(preg_match('/^' . Backups::ID . '$/D', $id) !== 1 && Standalone::routeOf('POST', "/api/backups/{$id}/restore") === null, "{$id} is no backup's id, in Backups nor in the table");
+}
+[$status, $reply] = $as('admin', 'GET', '/api/cron');
+check($status === 200 && $reply['state'] === 'never' && $reply['command'] === ['command' => 'php x --cron'], 'an admin sees cron\'s state and the command');
+// A page waiting for its time has its title and date as a published page's: changing them is publishing.
+$as('editor', 'POST', '/api/pages/20261201-cccc/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00']);
+[$status, $reply] = $as('writer', 'POST', '/api/pages/20261201-cccc/meta', ['title' => '書き手の題名', 'date' => '2026-12-01']);
+check($status === 403 && $reply['need'] === 'publish', 'a writer cannot change the title of a page waiting for its time');
+[$status] = $as('editor', 'POST', '/api/pages/20261201-cccc/meta', ['title' => '編集者の題名', 'date' => '2026-12-01']);
+check($status === 200, 'an editor can');
+$as('editor', 'POST', '/api/pages/20261201-cccc/unschedule', []);
+[$status] = $as('writer', 'POST', '/api/pages/20261201-cccc/meta', ['title' => '書き手の題名', 'date' => '2026-12-01']);
+check($status === 200, 'once cancelled, a draft\'s title is the writer\'s again');
+
+// ------------------------------------------------- part 6: the entries' --cron
+
+$entryData = $tmp . '/entry-data';
+$run = static function (string $entry, array $args, array $env = []) use ($entryData): array {
+    $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1]);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/' . $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + ['WGE_DATA' => $entryData] + $inherited);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    return [proc_close($proc), $out, $err];
+};
+[$code, $out, $err] = $run('standalone-entry.php', ['--cron']);
+$edb = PageStore::openDatabase('sqlite:' . $entryData . '/wge.sqlite');
+check($code === 0 && $out === '' && $err === '' && (int) $edb->query('SELECT COUNT(*) FROM cron_runs')->fetchColumn() === 1, "standalone-entry.php --cron runs quietly and records the run ({$code} {$out} {$err})");
+$row = $edb->query('SELECT sapi, php_version FROM cron_runs')->fetch(PDO::FETCH_ASSOC);
+check($row['sapi'] === 'cli' && $row['php_version'] === PHP_VERSION, 'the record says the command line\'s PHP ran it');
+$held = fopen($entryData . '/cron.lock', 'c');
+flock($held, LOCK_EX);
+[$code, $out] = $run('standalone-entry.php', ['--cron']);
+check($code === 0 && (int) $edb->query('SELECT COUNT(*) FROM cron_runs')->fetchColumn() === 1, 'a second run while one holds the lock does nothing');
+flock($held, LOCK_UN);
+fclose($held);
+[$code, , $err] = $run('standalone-entry.php', ['--cron'], ['WGE_TIME_ZONE' => 'Tokyo']);
+check($code === 1 && str_contains($err, 'time zone'), 'a time zone PHP does not know is refused');
+$keyFile = $tmp . '/svc-key';
+file_put_contents($keyFile, bin2hex(random_bytes(32)));
+[$code, , $err] = $run('trusted-front.php', ['--cron'], ['WGE_SVC_KEY_FILE' => $keyFile, 'WGE_SVC_CLIENT' => 'front']);
+check($code === 0 && (int) $edb->query('SELECT COUNT(*) FROM cron_runs')->fetchColumn() === 2, "trusted-front.php --cron runs with the same settings ({$code} {$err})");
+[$code, , $err] = $run('trusted-front.php', ['--cron']);
+check($code === 1 && str_contains($err, 'WGE_SVC_KEY_FILE'), 'and, as --rebuild, refuses without the key');
+$taken = array_values(array_filter(scandir($entryData . '/backups') ?: [], static fn (string $n): bool => preg_match('/^' . Backups::ID . '$/D', $n) === 1));
+check(count($taken) === 1 && str_ends_with($taken[0], '-auto'), 'the first run took the day\'s backup, the next ones the same day did not: ' . json_encode($taken));
+[$code] = $run('standalone-entry.php', ['--cron'], ['WGE_BACKUPS' => '0', 'WGE_DATA' => $entryData . '-off']);
+check($code === 0 && !is_dir($entryData . '-off/backups'), 'WGE_BACKUPS=0: cron takes none');
+$edb = null;
+
+// ------------------------------------------------- part 7: which tables a backup holds and a restore puts back
+
+$made = [];
+foreach (glob(__DIR__ . '/*.php') ?: [] as $file) {
+    if (!str_starts_with(basename($file), 'test')) {
+        preg_match_all('/CREATE TABLE IF NOT EXISTS ([a-z_]+)/', (string) file_get_contents($file), $m);
+        $made = array_merge($made, $m[1]);
+    }
+}
+$made = array_values(array_unique($made));
+$unsorted = array_diff($made, Backups::RESTORED, Backups::KEPT);
+check(count($made) >= 12 && $unsorted === [], 'every table WebGenEngine makes is put back or kept by a restore: not said ' . json_encode(array_values($unsorted)));
+check(array_intersect(Backups::RESTORED, Backups::KEPT) === [] && array_diff(Backups::NOT_COPIED, Backups::KEPT) === [], 'no table is both; those not copied are kept');
+check(array_diff(['users', 'sessions', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'session_info'], Backups::KEPT) === [], 'the people and how they sign in are kept, the 2-step sign-in\'s tables (merged later) too');
+check(in_array('session_info', Backups::NOT_COPIED, true), 'the sessions\' own information is not copied, as the sessions are not');
+check(in_array('schedules', Backups::RESTORED, true) && in_array('site_files', Backups::KEPT, true), 'schedules go back with their pages; the ledger follows the files on the disk');
+
+// ------------------------------------------------- part 8: what a backup holds
+
+$png = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', true);
+$gif = (string) base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', true);
+$mk = static function (string $name, array $parts, int $budgetMs = 20_000) use ($tmp, $format, $renderer, $now): array {
+    $data = "{$tmp}/{$name}-data";
+    $site = "{$tmp}/{$name}-site";
+    mkdir($data, 0775, true);
+    $db = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
+    $db->exec('PRAGMA busy_timeout = 10000');
+    $backups = new Backups($db, $data, $site, now: $now, budgetMs: $budgetMs, deny: Htaccess::denyAll());
+    $api = new Api(...['db' => $db, 'siteDir' => $site, 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'schedules' => new Schedules($db), 'backups' => $backups] + $parts);
+    return [$db, $api, $backups, $data, $site];
+};
+$takeNow = static function (Backups $b, string $kind = 'manual'): array {
+    $lock = $b->lock();
+    try {
+        return $b->take($kind);
+    } finally {
+        $b->unlock($lock);
+    }
+};
+$clock = $noon;
+[$hdb, $hapi, $hb, $hdata, $hsite] = $mk('hold', ['site' => new Site('合成の祭', $schema)]);
+$haccounts = new Accounts($hdb, $now, hashOptions: ['cost' => 4]);
+$haccounts->addUser('chief', 'admin', 'chief-password-1');
+$haccounts->signIn('chief', 'chief-password-1');
+$haccounts->signIn('chief', 'wrong-password-1');
+file_put_contents($hdata . '/theme.json', '{"color": {}}');
+mkdir($hdata . '/plugins/demo', 0775, true);
+file_put_contents($hdata . '/plugins/demo/plugin.json', '{}');
+file_put_contents($hdata . '/plugins/demo/.secret', 'hidden');
+file_put_contents($hdata . '/first-admin.txt', 'a passphrase of more than twenty characters');
+file_put_contents($hdata . '/audit.jsonl', "{}\n");
+[, $media] = $call($hapi, 'POST', '/api/media', ['data' => base64_encode($png)]);
+$pngName = basename($media['src']);
+$call($hapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('トップ'), 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+$call($hapi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+[$status, $reply] = $call($hapi, 'POST', '/api/backups', []);
+check($status === 200 && $reply['backup']['complete'] === true && str_ends_with($reply['backup']['id'], '-manual'), 'POST /api/backups takes one now: ' . json_encode($reply));
+$hid = $reply['backup']['id'];
+$folder = $hdata . '/backups/' . $hid;
+$copy = new PDO('sqlite:' . $folder . '/wge.sqlite');
+$copied = tablesOf($copy);
+check(in_array('users', $copied, true) && in_array('pages', $copied, true) && in_array('site_files', $copied, true) && !in_array('sessions', $copied, true) && !in_array('login_attempts', $copied, true), 'the copy has the tables but sessions and the failed sign-ins: ' . json_encode($copied));
+check($copy->query('PRAGMA quick_check')->fetchColumn() === 'ok' && (int) $copy->query('SELECT COUNT(*) FROM users')->fetchColumn() === 1 && (int) $copy->query("SELECT COUNT(*) FROM pages WHERE published IS NOT NULL")->fetchColumn() === 1, 'and reads back whole, with the rows');
+$copy = null;
+check(is_file($folder . '/data/theme.json') && is_file($folder . '/data/plugins/demo/plugin.json') && !file_exists($folder . '/data/plugins/demo/.secret') && !file_exists($folder . '/data/first-admin.txt') && !file_exists($folder . '/data/audit.jsonl'), 'the operator\'s files are copied; the passphrase, the audit log and hidden files are not');
+$manifest = json_decode((string) file_get_contents($folder . '/manifest.json'), true);
+check($manifest['media'] === [$pngName] && $manifest['files'] === ['plugins/demo/plugin.json', 'theme.json'] && $manifest['kind'] === 'manual' && $manifest['at'] === $noon && $manifest['published'] === 1 && $manifest['bytes'] > 0, 'the manifest says what is in it: ' . json_encode(array_diff_key($manifest, ['tables' => 1])));
+check(file_get_contents($hdata . '/backups/media/' . $pngName) === $png && file_get_contents($hdata . '/backups/.htaccess') === Htaccess::denyAll(), 'the picture is in the shared folder, and the backups\' folder refuses every request');
+[$status, $reply] = $call($hapi, 'GET', '/api/backups');
+check($status === 200 && $reply['backups'][0]['id'] === $hid && $reply['backups'][0]['complete'] && $reply['backups'][0]['local'] === '2026-12-02T12:00' && $reply['usage']['files'] > 3 && $reply['keep'] === Backups::KEEP && $reply['daily'] === true, 'GET /api/backups lists it, in the site\'s time');
+$held = $hb->lock();
+[$status, $reply] = $call($hapi, 'POST', '/api/backups', []);
+[$status2, $reply2] = $call($hapi, 'POST', '/api/backups/' . $hid . '/restore', []);
+$hb->unlock($held);
+check($status === 409 && $reply['reason'] === 'busy' && $status2 === 409 && $reply2['reason'] === 'busy', 'while one is being taken or put back, another waits (busy)');
+[$status, $reply] = $call($hapi, 'POST', '/api/backups/20200101-000000-auto/restore', []);
+check($status === 409 && $reply['reason'] === 'not-complete', 'one that is not there is not put back');
+[$status] = $hapi->handle('POST', '/api/backups', '{}', ['content-type' => 'application/json']);
+check($status === 403, 'taking one needs the editor\'s header, as every POST');
+
+// The pictures are kept once for all backups.
+$clock += 60_000;
+$takeNow($hb);
+$store = static fn (string $data): array => array_values(array_filter(scandir($data . '/backups/media') ?: [], static fn (string $n): bool => !str_starts_with($n, '.')));
+check($store($hdata) === [$pngName], 'a second backup adds no copy of a picture already kept');
+[, $media] = $call($hapi, 'POST', '/api/media', ['data' => base64_encode($gif)]);
+$gifName = basename($media['src']);
+$clock += 60_000;
+$takeNow($hb);
+check(count($store($hdata)) === 2, 'a new picture is one more file');
+
+// A backup whose pictures are not all copied in the time given is finished by the next cron run.
+$slow = new Backups($hdb, $hdata, $hsite, now: $now, budgetMs: 0, deny: Htaccess::denyAll());
+unlink($hdata . '/backups/media/' . $gifName);
+$clock += 60_000;
+$partial = $takeNow($slow);
+[, $listed] = $call($hapi, 'GET', '/api/backups');
+check($partial['complete'] === false && $listed['backups'][0]['id'] === $partial['id'] && $listed['backups'][0]['complete'] === false && is_dir($hdata . '/backups/' . $partial['id'] . '.partial'), 'out of time: listed as not finished');
+[$status, $reply] = $call($hapi, 'POST', '/api/backups/' . $partial['id'] . '/restore', []);
+check($status === 409 && $reply['reason'] === 'not-complete', 'and not put back');
+$step = $hb->cronStep();
+check(($step['backup'] ?? null) === ['id' => $partial['id'], 'complete' => true] && is_file($hdata . '/backups/' . $partial['id'] . '/manifest.json') && is_file($hdata . '/backups/media/' . $gifName), 'cron goes on with it (the pictures only) and finishes it: ' . json_encode($step));
+
+// ------------------------------------------------- part 9: one moment, while another process writes
+
+$writer = $tmp . '/writer.php';
+file_put_contents($writer, <<<'PHP'
+<?php
+require $argv[1] . '/PageStore.php';
+$db = WebGenEngine\Server\PageStore::openDatabase('sqlite:' . $argv[2]);
+$db->exec('PRAGMA busy_timeout = 10000');
+$end = microtime(true) + (float) $argv[3];
+$n = 0;
+while (microtime(true) < $end) {
+    $store = new WebGenEngine\Server\PageStore($db, 'busy-' . ($n % 5));
+    $state = $store->load("<Section>\n</Section>\n");
+    $saved = $store->saveDraft("<Section>\n  <Heading level=\"1\">{$n}</Heading>\n</Section>\n", $state['draft']['revision']);
+    if ($saved['ok']) {
+        $store->publish($saved['revision']);
+    }
+    $n++;
+    // As people save: often, not without a pause (a writer that never pauses starves readers).
+    usleep(20_000);
+}
+echo $n;
+PHP);
+// The writer goes on longer than the copies, so that every copy is taken while it writes; slow disks
+// make few writes in that time, so the copies stop at five or after five seconds.
+$proc = proc_open([PHP_BINARY, $writer, __DIR__, $hdata . '/wge.sqlite', '7'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+usleep(300_000);
+$copies = 0;
+$torn = 0;
+$end = microtime(true) + 5;
+while (microtime(true) < $end && $copies < 5) {
+    $clock += 1000;
+    $t = $takeNow($hb);
+    $c = new PDO('sqlite:' . $hdata . '/backups/' . $t['id'] . '/wge.sqlite');
+    $torn += (int) $c->query('SELECT COUNT(*) FROM pages p WHERE p.published IS NOT NULL AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.page = p.id AND v.id = p.published)')->fetchColumn();
+    $torn += (int) $c->query('SELECT COUNT(*) FROM versions v JOIN pages p ON p.id = v.page WHERE v.id >= p.next_id')->fetchColumn();
+    $c = null;
+    $copies++;
+}
+$written = (int) stream_get_contents($pipes[1]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+proc_close($proc);
+check($copies >= 3 && $written >= 3 && $torn === 0, "copies taken while another process published ({$copies} copies, {$written} writes): in each copy, pages and versions agree ({$torn} not)");
+check(count(array_filter($hb->list(), static fn (array $b): bool => $b['kind'] === 'manual')) > 3 && $hb->prune() !== [] && count(array_filter($hb->list(), static fn (array $b): bool => $b['kind'] === 'manual')) === 3, 'then the old ones taken by hand go, the newest three stay');
+
+// ------------------------------------------------- part 10: how many are kept
+
+$clock = $noon;
+[$kdb, $kapi, $kb, $kdata, $ksite] = $mk('keep', []);
+$call($kapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('毎日')]);
+for ($day = 0; $day < 60; $day++) {
+    $clock = $noon + $day * 86_400_000;
+    $kb->cronStep();
+    $clock += 3_600_000;
+    $kb->cronStep();
+}
+$autos = array_values(array_filter($kb->list(), static fn (array $b): bool => $b['kind'] === 'auto'));
+$weeks = array_map(static fn (array $b): string => (new DateTimeImmutable('@' . intdiv($b['at'], 1000)))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('o-W'), array_slice($autos, 7));
+$days = array_map(static fn (array $b): string => substr($b['local'], 0, 10), array_slice($autos, 0, 7));
+check(count($autos) === 11 && $days === ['2027-01-30', '2027-01-29', '2027-01-28', '2027-01-27', '2027-01-26', '2027-01-25', '2027-01-24'] && count(array_unique($weeks)) === 4, 'sixty days of cron: one a day (not two), the last seven days and one a week for four weeks: ' . json_encode([$days, $weeks]));
+check(count($store($kdata)) === 0 && is_file($kdata . '/backups/.htaccess'), 'no picture, nothing in the shared folder');
+
+// ------------------------------------------------- part 11: putting one back
+
+// The same changes in four forms: after the restore, the folder is the one publishing that state wrote.
+foreach ($forms as $form => $parts) {
+    $clock = $noon;
+    [$rdb, $rapi, $rb, $rdata, $rsite] = $mk('restore-' . md5($form), $parts());
+    $isSite = $form === 'site' || $form === 'site and blog';
+    $meta = static fn (string $id, string $title): ?array => match ($form) {
+        'plain' => null,
+        'site' => ['title' => $title, 'path' => $id . '.html'],
+        default => ['title' => $title, 'date' => '2026-12-0' . (ord($id) - 96)],
+    };
+    $live = static function (string $id) use ($call, $rapi): ?int {
+        [, $v] = $call($rapi, 'GET', "/api/pages/{$id}/versions");
+        foreach ($v['versions'] ?? [] as $row) {
+            if ($row['live']) {
+                return $row['id'];
+            }
+        }
+        return null;
+    };
+    $publish = static function (string $id) use ($call, $rapi): void {
+        [, $s] = $call($rapi, 'POST', "/api/pages/{$id}/load", ['initialSource' => '']);
+        $call($rapi, 'POST', "/api/pages/{$id}/publish", ['revision' => $s['draft']['revision']]);
+    };
+    if ($isSite) {
+        $call($rapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('トップ'), 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+        $publish('top');
+    }
+    if ($form === 'site and blog') {
+        $call($rapi, 'POST', '/api/pages/about/load', ['initialSource' => $page('案内'), 'meta' => ['title' => '案内', 'path' => 'about.html']]);
+        $publish('about');
+    }
+    foreach (['a' => 'いち', 'b' => 'に', 'c' => 'さん'] as $id => $title) {
+        $clock += 60_000;
+        $call($rapi, 'POST', "/api/pages/{$id}/load", ['initialSource' => $page($title)] + ($meta($id, $title) === null ? [] : ['meta' => $meta($id, $title)]));
+        if ($id !== 'c') {
+            $publish($id);
+        }
+    }
+    [, $m] = $call($rapi, 'POST', '/api/media', ['data' => base64_encode($png)]);
+    // A schedule that will have passed at the restore, and one that will not.
+    $call($rapi, 'POST', '/api/pages/c/schedule', ['revision' => 0, 'at' => '2026-12-02T13:00']);
+    $call($rapi, 'POST', '/api/pages/b/schedule', ['revision' => 0, 'at' => '2027-01-10T10:00']);
+    $rapi->rebuildSite();
+    $withoutMedia = static fn (array $tree): array => array_filter($tree, static fn (string $k): bool => !str_starts_with($k, 'media/'), ARRAY_FILTER_USE_KEY);
+    $first = $withoutMedia(treeOf($rsite));
+    $clock += 60_000;
+    $backupId = $takeNow($rb)['id'];
+    // Then: c published, a taken off, b changed, d new, a picture gone from media/, someone added.
+    $clock += 60_000;
+    $publish('c');
+    $call($rapi, 'POST', '/api/pages/a/undo-publish', ['versionId' => $live('a'), 'unpublish' => true]);
+    [, $s] = $call($rapi, 'POST', '/api/pages/b/load', ['initialSource' => '']);
+    $call($rapi, 'POST', '/api/pages/b/draft', ['source' => $page('に・直した'), 'baseRevision' => $s['draft']['revision']]);
+    if ($form === 'site') {
+        $call($rapi, 'POST', '/api/pages/b/meta', ['title' => 'に', 'path' => 'moved/b.html']);
+    }
+    if ($form === 'site and blog') {
+        $call($rapi, 'POST', '/api/pages/about/meta', ['title' => '案内', 'path' => 'info/about.html']);
+        $publish('about');
+    }
+    $publish('b');
+    $call($rapi, 'POST', '/api/pages/d/load', ['initialSource' => $page('よん')] + ($meta('d', 'よん') === null ? [] : ['meta' => $meta('d', 'よん')]));
+    $publish('d');
+    unlink($rsite . '/media/' . basename($m['src']));
+    (new Accounts($rdb, $now, hashOptions: ['cost' => 4]))->addUser('later', 'editor', 'later-password-1');
+    $rapi->rebuildSite();
+    $second = $withoutMedia(treeOf($rsite));
+    check($first !== $second, "{$form}: the changes changed the folder");
+    $clock = $noon + 2 * 3_600_000;
+    [$status, $reply] = $call($rapi, 'POST', "/api/backups/{$backupId}/restore", []);
+    check($status === 200 && $reply['restored'] === $backupId && str_ends_with($reply['before'], '-restore') && $reply['droppedSchedules'] === ['c'] && $reply['media'] === 1 && !isset($reply['unwritten']), "{$form}: restored, the state before kept, the schedule past its time dropped, the picture put back: " . json_encode($reply));
+    $after = $withoutMedia(treeOf($rsite));
+    check($after === $first, "{$form}: the folder is the one that state wrote (" . implode(', ', array_keys(array_diff_assoc($first, $after) + array_diff_assoc($after, $first))) . ')');
+    check(is_file($rsite . '/media/' . basename($m['src'])), "{$form}: the picture is back");
+    [, $listed] = $call($rapi, 'GET', '/api/schedules');
+    check(array_column($listed['schedules'], 'id') === ['b'], "{$form}: the schedule still ahead is back");
+    check(array_column((new Accounts($rdb, $now))->users(), 'name') === ['later'], "{$form}: the people are as they are now (one added after the backup stays)");
+    // The restore undone with the backup taken before it.
+    [$status] = $call($rapi, 'POST', "/api/backups/{$reply['before']}/restore", []);
+    check($status === 200 && $withoutMedia(treeOf($rsite)) === $second, "{$form}: putting back the one taken before the restore brings the changes back");
+}
+
+// A site's page whose path has a file WGE did not write by now: not written over, and said.
+$clock = $noon;
+[$odb, $oapi, $ob, $odata, $osite] = $mk('operator', ['site' => new Site('合成の祭', $schema)]);
+$call($oapi, 'POST', '/api/pages/x/load', ['initialSource' => $page('エックス'), 'meta' => ['title' => 'エックス', 'path' => 'x.html']]);
+$call($oapi, 'POST', '/api/pages/x/publish', ['revision' => 0]);
+$xid = $takeNow($ob)['id'];
+[, $v] = $call($oapi, 'GET', '/api/pages/x/versions');
+$call($oapi, 'POST', '/api/pages/x/undo-publish', ['versionId' => $v['versions'][0]['id'], 'unpublish' => true]);
+file_put_contents($osite . '/x.html', 'the operator\'s own page');
+$clock += 60_000;
+[$status, $reply] = $call($oapi, 'POST', "/api/backups/{$xid}/restore", []);
+check($status === 200 && ($reply['unwritten'] ?? null) === [['id' => 'x', 'path' => 'x.html']] && file_get_contents($osite . '/x.html') === 'the operator\'s own page' && $odb->query("SELECT COUNT(*) FROM site_files WHERE path = 'x.html'")->fetchColumn() === 0, 'a file put there since is not written over, and the page is named: ' . json_encode($reply));
+
+// A backup that does not read back: nothing changes.
+$tree = treeOf($osite);
+$pagesBefore = $odb->query('SELECT id, published, draft_revision FROM pages ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+file_put_contents($odata . '/backups/' . $xid . '/wge.sqlite', str_repeat('not a database ', 100));
+[$status, $reply] = $call($oapi, 'POST', "/api/backups/{$xid}/restore", []);
+check($status === 500 && $reply['reason'] === 'restore-failed' && treeOf($osite) === $tree && $odb->query('SELECT id, published, draft_revision FROM pages ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) === $pagesBefore, 'a backup that does not read back changes nothing: ' . json_encode($reply));
+
+// A backup from before page_meta had its path (as an older version's): the columns both have go back.
+[$adb, $aapi, $ab, $adata, $asite] = $mk('older', []);
+$call($aapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('古い版')]);
+$call($aapi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+$aid = $takeNow($ab)['id'];
+$old = new PDO('sqlite:' . $adata . '/backups/' . $aid . '/wge.sqlite');
+$old->exec('CREATE TABLE page_meta_old (id TEXT PRIMARY KEY, title TEXT NOT NULL, date TEXT NOT NULL)');
+$old->exec('DROP TABLE page_meta');
+$old->exec('ALTER TABLE page_meta_old RENAME TO page_meta');
+$old = null;
+$call($aapi, 'POST', '/api/pages/top/load', ['initialSource' => '']);
+$call($aapi, 'POST', '/api/pages/top/draft', ['source' => $page('新しい版'), 'baseRevision' => 0]);
+$call($aapi, 'POST', '/api/pages/top/publish', ['revision' => 1]);
+[$status] = $call($aapi, 'POST', "/api/backups/{$aid}/restore", []);
+check($status === 200 && str_contains((string) file_get_contents($asite . '/index.html'), '古い版'), 'a backup without a newer column is put back');
+check($ab->rememberedWritten() === null, 'a restore that went through leaves nothing noted to settle');
+
+// A restore the server stopped after the tables were put back (a long request cut off): the post
+// published since stays on the site until the next cron run settles what the restore noted.
+$clock = $noon;
+[$idb, $iapi, $ib, $idata, $isite] = $mk('interrupted', ['blog' => new Blog('合成のお知らせ', $format, $renderer, 'https://site.example/')]);
+$call($iapi, 'POST', '/api/pages/20261201-aaaa/load', ['initialSource' => $page('前からの記事'), 'meta' => ['title' => '前からの記事', 'date' => '2026-12-01']]);
+$call($iapi, 'POST', '/api/pages/20261201-aaaa/publish', ['revision' => 0]);
+$iid = $takeNow($ib)['id'];
+$call($iapi, 'POST', '/api/pages/20261202-bbbb/load', ['initialSource' => $page('あとからの記事'), 'meta' => ['title' => 'あとからの記事', 'date' => '2026-12-02']]);
+$call($iapi, 'POST', '/api/pages/20261202-bbbb/publish', ['revision' => 0]);
+// As restoreBackup does, up to where the server stops it.
+$ib->rememberWritten(['20261201-aaaa/index.html', '20261202-bbbb/index.html']);
+$ib->restoreDatabase($iid);
+check(is_file($isite . '/20261202-bbbb/index.html'), 'stopped there, the post published since is still on the site');
+$report = (new Cron($idb, $idata, $now))->run($iapi, static fn (): array => $iapi->finishRestore() + $ib->cronStep());
+check(($report['restoreSettled'] ?? null) === true && !is_file($isite . '/20261202-bbbb/index.html') && !str_contains((string) file_get_contents($isite . '/index.html'), 'あとからの記事') && str_contains((string) file_get_contents($isite . '/index.html'), '前からの記事') && $ib->rememberedWritten() === null, 'cron\'s next run takes it off the site and out of the contents page: ' . json_encode($report));
+check($iapi->finishRestore() === [], 'with nothing noted, nothing to settle');
+
+$db = null;
+$api = null;
+$cron = null;
+removeTree($tmp);
+
+foreach ($failures as $f) {
+    echo "FAIL {$f}\n";
+}
+echo 'php ' . PHP_VERSION . " (operations): {$passed} passed, " . count($failures) . " failed\n";
+exit($failures === [] ? 0 : 1);

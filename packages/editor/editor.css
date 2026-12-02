@@ -375,6 +375,34 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .signin-dialog h2 { margin: 0 0 4px; font-size: 16px; }
 .signin-dialog input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .signin-buttons { display: flex; gap: 8px; margin-top: 6px; }
+/* The second step of signing in, and one's sessions (account.html, login.html; standalone.md §10). */
+.signin-step { display: grid; gap: 6px; justify-items: start; }
+.signin-step[hidden] { display: none; }
+.signin-step input { width: min(22em, 100%); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.signin-step p, .account-section p { margin: 0; }
+.signin-form > button.link { margin-top: 0; padding-inline: 0; background: none; border: 0; text-decoration: underline; cursor: pointer; }
+.enroll-note { margin: 0; padding: 10px 14px; border-radius: 8px; background: #fdecea; color: var(--danger); font-weight: 600; }
+.enroll-note[hidden] { display: none; }
+.account-section { display: grid; gap: 10px; }
+.account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.account-actions[hidden], .account-section form[hidden], .account-section section[hidden] { display: none; }
+.account-actions button { min-height: 36px; }
+.second-factor-state { font-weight: 600; }
+.enroll { display: grid; gap: 10px; }
+.enroll-steps { margin: 0; padding-left: 1.4em; display: grid; gap: 12px; }
+.enroll-steps li { overflow-wrap: anywhere; }
+.enroll-qr { margin: 8px 0; width: fit-content; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: 6px; line-height: 0; }
+.enroll-qr svg { display: block; width: min(228px, 70vw); height: auto; }
+.enroll-key { margin-top: 4px; }
+.enroll-key summary { cursor: pointer; color: var(--accent); }
+.enroll-key p { margin: 6px 0 0; }
+.enroll-key-text { font-size: 16px; letter-spacing: 0.06em; word-spacing: 0.3em; user-select: all; }
+.recovery { display: grid; gap: 10px; padding: 12px; border: 2px solid var(--accent); border-radius: 8px; }
+.recovery h3 { margin: 0; font-size: 15px; }
+.recovery-codes { margin: 0; padding-left: 2.2em; display: grid; grid-template-columns: repeat(auto-fill, minmax(10em, 1fr)); gap: 4px 16px; font-family: ui-monospace, Consolas, monospace; font-size: 16px; }
+.recovery-kept { display: flex; align-items: center; gap: 6px; }
+.password-ask { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+#sessions { display: grid; gap: 8px; }
 #user-list select, #user-list input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); min-width: 0; }
 #user-list input { width: 11em; }
 
@@ -414,3 +442,75 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .plugin-right-id { color: var(--muted); font-size: 13px; font-family: ui-monospace, monospace; }
 .plugin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .plugin-actions button { min-height: 32px; }
+
+/* Publishing at a set time, cron and the backups (operations-ui.mjs, operations.html; operations.md) */
+.schedule-bar { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 13px; }
+.schedule-bar[hidden] { display: none; }
+.schedule-bar.newer, .schedule-bar.superseded { color: var(--warn); }
+.schedule-bar.failed { color: var(--danger); }
+.schedule-dialog input[type="datetime-local"] { width: 100%; }
+.schedule-dialog .note { margin: 0; color: var(--muted); font-size: 13px; }
+.schedule-dialog .note.warn { color: var(--warn); font-weight: 600; }
+.post-scheduled { color: var(--accent); font-size: 13px; font-weight: 600; }
+.post-scheduled.failed { color: var(--danger); }
+.ops-banner { margin: 0; padding: 8px 12px; border-radius: 6px; background: #fff4e5; color: var(--warn); font-weight: 600; }
+.ops-banner a { color: var(--accent); }
+.ops-section { display: grid; gap: 8px; justify-items: start; }
+.ops-section[hidden] { display: none; }
+.ops-section .post-list, .ops-section .ops-command-box { justify-self: stretch; }
+.ops-state { margin: 0; font-weight: 600; }
+.ops-state.ok { color: var(--ok); }
+.ops-state.stale, .ops-state.never { color: var(--warn); }
+.ops-state.error { color: var(--danger); }
+.ops-command-box { display: grid; gap: 6px; min-width: 0; }
+.ops-command-box h2, .ops-command-box h3 { margin: 4px 0 0; font-size: 14px; }
+.ops-command-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ops-command { flex: 1 1 20em; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font: 13px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
+.ops-notes { margin: 0; padding-left: 1.2em; color: var(--warn); font-size: 13px; }
+.ops-notes:empty { display: none; }
+.ops-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ops-setup { display: grid; gap: 8px; justify-items: start; margin: 8px 0; }
+.ops-setup .ops-command-box { justify-self: stretch; }
+.ops-setup h2 { margin: 0; }
+.restore-dialog { width: min(32em, calc(100vw - 32px)); }
+.restore-lines { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.restore-dialog button.danger { border-color: var(--danger); font-weight: 600; }
+
+/* Requests to publish (review.mjs; review.md §5). The writer's button shows only to one who may not
+   publish, signed in here; behind a front it is offered when publishing is refused. */
+body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask { display: none; }
+.review-bar { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 6px 10px; border-radius: 6px; font-size: 13px; background: #eef3fd; color: var(--text); overflow-wrap: anywhere; }
+.review-bar[hidden] { display: none; }
+.review-bar.review-rejected { background: #fdecea; }
+.review-bar.review-done { background: #e8f4ec; }
+.review-bar a { color: var(--accent); font-weight: 600; }
+.reviews { display: grid; gap: 8px; }
+.reviews[hidden] { display: none; }
+.reviews h2 { margin: 0; }
+.review-list .review-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.review-list .review-reason { color: var(--danger); }
+.post-review { font-size: 13px; font-weight: 600; color: var(--accent); }
+.post-review.review-rejected { color: var(--danger); }
+.post-review.review-done { color: var(--ok); font-weight: 400; }
+.review-dialog { width: min(52em, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; overflow: auto; }
+.review-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.review-dialog h2 { margin: 0 0 4px; font-size: 16px; overflow-wrap: anywhere; }
+.review-dialog h3 { margin: 12px 0 4px; font-size: 14px; }
+.review-dialog p { margin: 4px 0; overflow-wrap: anywhere; }
+.review-dialog form { display: grid; gap: 6px; }
+.review-dialog input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.review-who, .review-note { color: var(--muted); }
+.review-warn { color: var(--warn); font-weight: 600; }
+.review-diff { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 12px/1.5 var(--mono); }
+.review-summary { margin: 0; padding: 4px 8px; border-bottom: 1px solid var(--line); font-family: system-ui, sans-serif; color: var(--muted); }
+.review-line { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-sign { flex: none; width: 1.5em; text-align: center; user-select: none; }
+.review-text { min-width: 0; padding-right: 8px; }
+.review-del { background: #fbe4e2; }
+.review-add { background: #e3f3e7; }
+.review-fold { display: block; width: 100%; padding: 2px 8px; border: 0; border-block: 1px dashed var(--line); border-radius: 0; background: var(--panel); color: var(--accent); font: 12px/1.5 system-ui, sans-serif; text-align: left; }
+.review-answer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.review-answer button, .review-reject button { min-height: 36px; }
+.review-reject { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 12px; }
+.review-reject label { flex-basis: 100%; }
+.review-reject input { flex: 1 1 14em; width: auto; }

@@ -16,7 +16,12 @@
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
 //   (contact forms need no setting of their own: they send to editorUrl and answer with siteUrl, forms.md)
+//   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
+//                      too, and sets it up first; "optional": each person decides (§10)
 //   data               folder of the data (default: WGE_HOME/data)
+//   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
+//                      docs/design/operations.md)
+//   backups            false stops the daily backups cron takes (default: true; operations.md §3)
 //
 // With PHP's built-in server: php -S 127.0.0.1:8080 packages/server/standalone-entry.php
 // (Not "standalone.php": on Windows and macOS that is the same file as Standalone.php.)
@@ -37,6 +42,9 @@
 //                   (/img/x.png or an http(s) address) and "article" for og:type (docs/design/site.md §10)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
+//   WGE_TIME_ZONE   as timeZone above
+//   WGE_BACKUPS     0 as backups: false above
+//   WGE_SECOND_FACTOR  required (default) or optional, as secondFactor above
 //
 // Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
 // as types.json, its plugins in plugins/<id>/, and the passphrase for making the first admin from
@@ -45,6 +53,12 @@
 //       never an argument nor the environment, which other people on the server may see
 //   php packages/server/standalone-entry.php --rebuild   writes the published pages again (after a
 //       new theme or a new version of WebGenEngine)
+//   php packages/server/standalone-entry.php --cron   what cron runs every five minutes: publishes
+//       the pages whose time has come and takes the day's backup (docs/design/operations.md);
+//       quiet unless something fails
+//   php packages/server/standalone-entry.php --reset-2fa <name>   takes off someone's second step of
+//       signing in (they lost their phone and their recovery codes); they set it up again (§10.6).
+//       Without a command line: put the name in the data folder's reset-second-factor.txt
 
 declare(strict_types=1);
 
@@ -61,16 +75,22 @@ require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
+require __DIR__ . '/Schedules.php';
+require __DIR__ . '/Cron.php';
+require __DIR__ . '/Backups.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Forms;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
+use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\RenderError;
@@ -125,6 +145,11 @@ $siteHtaccess = $home !== null
 if (!in_array($siteHtaccess, ['auto', true, false], true)) {
     return $refuse('siteHtaccess must be "auto", true or false (WGE_SITE_HTACCESS: auto, always or never)');
 }
+// The second step of signing in is required unless the operator says otherwise (requirements R6, §10).
+$secondFactor = $setting('secondFactor', 'WGE_SECOND_FACTOR') ?: 'required';
+if (!in_array($secondFactor, ['required', 'optional'], true)) {
+    return $refuse('secondFactor (WGE_SECOND_FACTOR) must be "required" or "optional"');
+}
 $skip = array_values(array_filter([$home, $data, $home !== null && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null]));
 // The site in the editor's own public folder would put the site's .htaccess block in place of the
 // editor's, and index.php would be refused from then on (§8.1): the site needs a folder of its own.
@@ -161,7 +186,20 @@ if ($cli && ($args[0] ?? '') === '--add-admin') {
             default => 'the password has characters that cannot be used (such as control characters)',
         });
     }
-    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . siteHtaccessNote($site, $siteHtaccess, $skip));
+    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . ($secondFactor === 'required' ? "wge: after the password, {$name} sets up the second step of signing in (an authenticator app)\n" : '') . siteHtaccessNote($site, $siteHtaccess, $skip));
+    exit(0);
+}
+
+if ($cli && ($args[0] ?? '') === '--reset-2fa') {
+    $name = strtolower($args[1] ?? '');
+    if (!Accounts::validName($name) || count($args) !== 2) {
+        $refuse('usage: php packages/server/standalone-entry.php --reset-2fa <name>');
+    }
+    if (!$accounts->resetSecondFactor($name)['ok']) {
+        $refuse("{$name} is no one here");
+    }
+    file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/users/' . $name . '/second-factor', 'status' => 200], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    fwrite(STDOUT, "wge: {$name}'s second step is taken off, and their sessions ended" . ($secondFactor === 'required' ? "; they set it up again after signing in with their password\n" : "\n"));
     exit(0);
 }
 
@@ -249,7 +287,39 @@ if ($plugins !== null) {
 }
 // The Host headers are the setting's, never the request's (DNS rebinding, server.md §2.2).
 $hosts = $origins === null ? [] : array_map(Standalone::hostOf(...), $origins);
-$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, formAction: $forms === null ? null : $forms->actionFor(...));
+// Publishing at a set time, in the site's time zone, and cron (docs/design/operations.md). The
+// command to register is the command line's PHP and the file the web runs first (index.php on a
+// rental server), with --cron; the screen shows it to admins.
+$timeZone = $setting('timeZone', 'WGE_TIME_ZONE') ?: Schedules::DEFAULT_TIME_ZONE;
+if (!Schedules::validTimeZone($timeZone)) {
+    return $refuse('the time zone (timeZone / WGE_TIME_ZONE) must be one PHP knows, such as Asia/Tokyo');
+}
+$schedules = new Schedules($db, $timeZone);
+$cron = new Cron($db, $data, command: $cli ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, (string) (get_included_files()[0] ?? __FILE__), $home === null));
+// The backups, in the data folder (operations.md §3): cron takes one a day unless backups: false
+// (WGE_BACKUPS=0) says not to; admins take one and put one back from the screen either way.
+$daily = $home !== null ? ($file['backups'] ?? true) : !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true);
+if (!is_bool($daily)) {
+    return $refuse('settings.php: backups must be true or false');
+}
+$backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily);
+$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, formAction: $forms === null ? null : $forms->actionFor(...));
+if ($cli && ($args[0] ?? '') === '--cron') {
+    // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
+    $report = $cron->run($api, static fn (): array => $api->finishRestore() + $backups->cronStep());
+    // Another run holds the lock: it does the work.
+    if ($report === null) {
+        exit(0);
+    }
+    // A page published now gets the site's folder its block, as one published from the screen (§8.2).
+    if (array_filter($report['published'] ?? [], static fn (array $p): bool => $p['ok']) !== [] && is_dir($site)) {
+        Htaccess::ensureSite($site, $siteHtaccess, $skip);
+    }
+    foreach ($report['errors'] ?? [] as $error) {
+        fwrite(STDERR, 'wge: ' . $error . "\n");
+    }
+    exit(($report['errors'] ?? []) === [] ? 0 : 1);
+}
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     $forms?->writePages();
@@ -257,7 +327,7 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name> or --rebuild');
+    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild or --cron');
 }
 $standalone = new Standalone(
     $accounts,
@@ -277,6 +347,8 @@ $standalone = new Standalone(
     siteHtaccess: $siteHtaccess,
     siteHtaccessSkip: $skip,
     forms: $forms,
+    secondFactorRequired: $secondFactor === 'required',
+    secondFactorResetFile: $data . '/reset-second-factor.txt',
 );
 [$status, $replyHeaders, $out] = $standalone->handle(
     $_SERVER['REQUEST_METHOD'] ?? 'GET',

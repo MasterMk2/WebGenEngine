@@ -181,6 +181,9 @@ foreach ($problems as $problem => $source) {
 $req('POST', '/api/pages/part-footer/load', ['initialSource' => $header], 'editor');
 [$status, , $body] = $req('POST', '/api/pages/part-footer/publish', ['revision' => 0], 'editor');
 check($status === 422 && $body['problem'] === 'form-in-part', 'nor a footer with a form (its address would be every page\'s)');
+// Nor set to be published at a time (operations.md §2): cron publishes it without coming through the check.
+[$status, , $body] = $req('POST', '/api/pages/bad-no-label/schedule', ['revision' => 0, 'at' => '2030-01-01T10:00'], 'editor');
+check($status === 422 && ($body['problem'] ?? null) === 'no-label', "nor set to be published at a time ({$status})");
 [$status] = $req('POST', '/api/pages/bad-no-label/publish', ['revision' => 7], 'editor');
 check($status === 409, 'a revision that is not the draft\'s is left to Api, which refuses it');
 [$status, , $body] = $req('POST', '/api/pages/bad-no-fields/publish', ['revision' => 0], 'writer');

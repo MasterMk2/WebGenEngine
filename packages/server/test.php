@@ -2798,6 +2798,9 @@ check($sideNone[0]['fields'][1] === ['name' => 'logo', 'label' => 'ロゴ', 'typ
 $sideApi = null;
 removeTree($sideDir);
 
+// Requests to publish (review.md), in a file of their own.
+require __DIR__ . '/test-review.php';
+
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";
 }
