@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>バックアップと cron – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">バックアップと cron</span>
+  <div class="group end">
+    <a class="link" href="posts.html">‹ 一覧へ戻る</a>
+  </div>
+</header>
+<main class="posts" id="operations">
+  <p class="posts-status" id="page-status" role="status" aria-live="polite"></p>
+  <section class="ops-section" id="cron" aria-labelledby="cron-title" hidden>
+    <h1 id="cron-title">cron（5 分ごとの自動の処理）</h1>
+    <p class="posts-hint">予約した公開と毎日のバックアップは、サーバーの cron が動かします。</p>
+  </section>
+  <section class="ops-section" id="backups" aria-labelledby="backups-title" hidden>
+    <h2 id="backups-title">バックアップ</h2>
+    <div class="ops-actions">
+      <button type="button" class="primary" id="take">今すぐ取る</button>
+      <span class="posts-hint" id="usage"></span>
+    </div>
+    <p class="posts-status" id="backups-status" role="status" aria-live="polite"></p>
+    <ul class="post-list" id="backup-list" aria-labelledby="backups-title"></ul>
+    <p class="posts-hint" id="backups-hint">毎日 1 回、cron が自動で取ります。残すのは、直近 7 日分と、その前の 4 週は週に 1 つ。手で取ったものと「復元の前」は、それぞれ新しい 3 つです。中身はページと下書き・版の履歴・予約・画像・テーマと型とプラグインのファイルです。置き場所は、サーバーの WebGenEngine のデータのフォルダの backups です（ブラウザからは取り出せません）。</p>
+  </section>
+</main>
+<script type="module" src="operations.mjs"></script>
+</body>
+</html>

@@ -74,6 +74,7 @@
 | GET | `/api/users` | `admin` |
 | POST | `/api/users` | `admin`（作る） |
 | POST | `/api/users/{名前}/role`、`/password`、`/disabled` | `admin` |
+| GET・POST | 予約（`/api/schedules`・`/api/pages/{id}/schedule`・`/unschedule`）、cron の状態（`/api/cron`）、バックアップ（`/api/backups`・`/api/backups/{id}/restore`） | operations.md §2・§3 の表（予約は `edit`／`publish`、ほかは `admin`） |
 | POST | `/api/users/{名前}/second-factor` | `admin`（その人の 2 段階認証を外す。§10.6） |
 | GET | `/api/account` | ログインしていれば（自分の 2 段階認証の状態とセッションの一覧。§10） |
 | POST | `/api/account/second-factor/begin`・`/confirm`・`/recovery-codes`・`/remove` | ログインしていれば（`begin` 以外はパスワードも要る。§10.4） |
@@ -270,6 +271,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - **イメージではなく、ファイル一式にした**（`tools/build-rental.php`）。主な置き先は国内のレンタルサーバー（D1・R7）で、FTP で置くファイルが要るため。VPS や Docker には、同じ一式を Apache の下に置くか、`standalone-entry.php` を `php -S` で動かせば足りる
 - `php tools/build-rental.php <出力先> [--inside] [--home=<公開フォルダからの道>]`。出力は `public/`（`index.php` と `.htaccess`）、`wge-<乱数>/`（`--inside` では `public/` の中）、`README.txt`。zip は作らない（拡張が要るため。フォルダのまま FTP で置ける）
 - 入れるものは並べて決める（`Dockerfile` と同じ考え）。サーバーの PHP 11 個、ソースの部品（schema・既定のテーマ・CSS・JS 3 つ・PHP 3 つ）、エディタ（テストと `serve.mjs` を除く）、同梱のプラグインで、合わせて 55 ファイル
+  - 2026-12-02：cron・予約・バックアップ（operations.md）の PHP 3 つ（`Schedules.php`・`Cron.php`・`Backups.php`）とエディタの 4 つを足した。サーバーの PHP は 14 個、一式は 65 ファイル（`README.txt` を含む。足す前の main では 58）。`settings.php` に `timeZone` と `backups`、`README.txt` に cron の登録の手順
 - **入れないもの：`router.php`（だれでも保存・公開できる開発用）、`trusted-front.php` などの前段の形、テスト、fixtures、`run-*.sh`**
 - `index.php` は最初に `display_errors` を切り、本体が無ければ素の 503 を返す（`require` の失敗の表示で、フォルダの名前やアカウントのパスが出ないように）。本体があれば `WGE_HOME` を決めて `standalone-entry.php` を読む
 - 設定は `wge-<乱数>/settings.php`（配列を返す PHP。万一配られても中身は出ない）
@@ -334,6 +336,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - 実機での確かめ（`tools/diagnose.php` の結果と合わせる）。LiteSpeed の `.htaccess` の読み方
 - R7 のインストーラー（FTP でファイルを 1 つ置き、画面の指示に従う。本体の取得と診断）。いまは一式を FTP で置き、`settings.php` を書き、合言葉を置く
 - cron（予約投稿・自動更新・自動バックアップ）。MySQL・MariaDB（SQLite が使えない契約）
+  - 2026-12-02：cron（`index.php --cron`）・予約投稿・自動バックアップと復元を入れた（operations.md）。残りは自動更新
 - 設定の変更で同じオリジンになったとき、有効なスクリプトを止めること（§8.3）
 - `settings.php` を画面から書くこと（いまは運営者がファイルを書く）
 - ブラウザからの取得の確かめ（§8.4）は、WGE のフォルダが編集画面の公開フォルダの中にあるときだけ働く。入れ子の契約で既定の `../wge-…` が本体の `public_html` の中に入るとき（C）は試すアドレスが無く、守りは拒否の区画だけ（Apache の試験の C で確かめた）

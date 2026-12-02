@@ -4,6 +4,7 @@
 // (requirements R7: tried from the browser, the way a visitor would).
 
 import { call, said } from './session.mjs';
+import { cronPanel } from './operations-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
 let passphrase = '';
@@ -95,4 +96,11 @@ $('admin-form').addEventListener('submit', async (e) => {
   $('done-notes').replaceChildren(...notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
   $('done').hidden = false;
   status('');
+  // Setting up is over once cron has run (requirements R7, operations.md §1): the command, and a
+  // check every 20 seconds until the first run is recorded.
+  const cron = Object.assign(document.createElement('section'), { className: 'ops-setup' });
+  cron.setAttribute('aria-labelledby', 'setup-cron-title');
+  cron.append(Object.assign(document.createElement('h2'), { id: 'setup-cron-title', textContent: '最後に：cron を登録する' }));
+  $('done').querySelector('a.link')?.before(cron);
+  await cronPanel(cron, { untilRun: true });
 });
