@@ -53,6 +53,11 @@ final class Standalone
         ['GET', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/(?:role|password|disabled)$#D', 'admin'],
+        // Publishing at a set time (operations.md §2): seen by all who write, set and cancelled as
+        // publishing is. Cron's state shows the server's paths, so admins only (operations.md §1).
+        ['GET', '#^/api/schedules$#D', 'edit'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/(?:schedule|unschedule)$#D', 'publish'],
+        ['GET', '#^/api/cron$#D', 'admin'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -586,7 +591,9 @@ final class Standalone
             return false;
         }
         try {
-            return (new PageStore($this->db, $m[1]))->publishedSource() !== null;
+            // A page waiting for its time goes out with the title and date it has then, so changing
+            // them is publishing too (operations.md §2.6).
+            return (new PageStore($this->db, $m[1]))->publishedSource() !== null || $this->api->isScheduled($m[1]);
         } catch (PageNotLoaded) {
             return false;
         }

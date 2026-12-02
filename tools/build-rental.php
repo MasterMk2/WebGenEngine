@@ -52,6 +52,8 @@ $home = $inside ? $public . '/' . $name : $out . '/' . $name;
 
 // The program: the files that run, as in the Dockerfile, with the standalone entry instead of the front's.
 $server = ['Accounts.php', 'Api.php', 'Blog.php', 'Data.php', 'Htaccess.php', 'PageStore.php', 'Plugins.php', 'Site.php', 'Standalone.php', 'StaticFiles.php', 'standalone-entry.php'];
+// Publishing at a set time and cron (docs/design/operations.md).
+$server = [...$server, 'Schedules.php', 'Cron.php'];
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }
@@ -100,6 +102,8 @@ return [
     // while that folder has no scripts of its own (a contact form's PHP keeps running, and the
     // setup page says so); true always writes it (such scripts stop); false never does.
     'siteHtaccess' => 'auto',
+    // The time zone of the times given for publishing at a set time (docs/design/operations.md).
+    'timeZone' => 'Asia/Tokyo',
 ];
 
 PHP);
@@ -146,6 +150,9 @@ WebGenEngine をレンタルサーバーに置く（docs/design/standalone.md §
 6. 公開サイトのフォルダの .htaccess に、WebGenEngine が区画（そのフォルダでスクリプトを動かさない設定）を足します。
    そのフォルダにすでに PHP などのスクリプト（問い合わせフォームなど）があるときは、止めないよう区画を足さず、
    画面でそのことを知らせます。足すかどうかは settings.php の siteHtaccess で決められます。
+7. サーバーの管理画面で cron を 1 件、5 分ごとに登録します（docs/design/operations.md）。登録するコマンドは、
+   管理者を作ったあとの画面に出ます（版の付いた PHP のパスと、public に置いた index.php のパスに --cron）。
+   cron が最初に動いたことを画面が確かめるまで、設置は終わっていません。予約した公開は cron が行います。
 
 HTTPS を有効にしてから開いてください（http:// の編集画面は動きません）。
 mod_rewrite が使えないサーバーでは、編集画面が開きません。

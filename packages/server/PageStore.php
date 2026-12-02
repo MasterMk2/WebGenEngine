@@ -119,6 +119,22 @@ final class PageStore
         });
     }
 
+    // A page published at a set time (the server's only, docs/design/operations.md §2): $source is
+    // the draft as it was at $revision when it was scheduled, which the draft may have moved on
+    // from; the draft is not changed. $claim runs inside the same write lock and says whether the
+    // schedule is still there (and takes it away), so a cancel and this never both happen.
+    public function publishSource(string $source, int $revision, ?\Closure $claim = null): array
+    {
+        return $this->write(function (array $page) use ($source, $revision, $claim): array {
+            if ($claim !== null && !$claim()) {
+                return ['ok' => false, 'reason' => 'gone'];
+            }
+            $version = $this->addVersion('publish', ($this->now)(), $revision, $source, $page['published']);
+            $this->run('UPDATE pages SET published = ? WHERE id = ?', [$version['id'], $this->pageId]);
+            return ['ok' => true, 'version' => $version] + $this->state($this->page());
+        });
+    }
+
     // "公開を取り消す": only the version that is live can be taken back. With $unpublish
     // ("非公開に戻す"), the page goes back to not published at all, however many times it was
     // published before; the draft and the versions stay.

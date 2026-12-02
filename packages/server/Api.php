@@ -59,6 +59,10 @@ final class Api
         private ?Data $data = null,
         /** The plugins the operator put in WGE_DATA/plugins/ (plugins.md); a site's only */
         private readonly ?Plugins $plugins = null,
+        /** Pages published at a set time (operations.md §2); null: no such ways, as before */
+        private readonly ?Schedules $schedules = null,
+        /** Cron's record, for its state (operations.md §1); null: none */
+        private readonly ?Cron $cron = null,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -719,6 +723,8 @@ final class Api
             return self::reply(403, ['ok' => false, 'reason' => 'forbidden']);
         }
         if ($method === 'GET' && $path === '/api/ping') {
+            // Pages whose time has come, while cron has stopped or never ran (operations.md §2.5).
+            $this->catchUp();
             return self::reply(200, ['ok' => true] + ($this->siteUrl !== null ? ['siteUrl' => $this->siteUrl] : []) + ($this->blog !== null ? ['blog' => true, 'blogTitle' => $this->blog->title()] : [])
                 + ($this->site !== null ? ['site' => true, 'siteName' => $this->site->name()] : []) + ($this->hasParts() ? ['parts' => true] : [])
                 + ($this->hasData() ? ['types' => $this->data->forEditor()] : []) + ($this->hasPlugins() ? ['plugins' => true] : [])
@@ -727,6 +733,13 @@ final class Api
         // The plugins and turning them on and off (plugins.md §3). Without a plugins folder, these are not here.
         if ($this->hasPlugins() && preg_match('#^/api/plugins(?:/(' . Plugins::ID . ')/(enable|disable))?$#D', $path, $m) === 1) {
             return $this->plugin($method, $m[1] ?? null, $m[2] ?? null, $body, $headers);
+        }
+        // The pages' schedules and cron's state (operations.md). Without them, these are not here.
+        if ($this->schedules !== null && $path === '/api/schedules') {
+            return $method === 'GET' ? $this->listSchedules() : self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        if ($this->cron !== null && $path === '/api/cron') {
+            return $method === 'GET' ? self::reply(200, ['ok' => true] + $this->cron->status()) : self::reply(405, ['ok' => false, 'reason' => 'method']);
         }
         if ($method === 'GET' && $path === '/api/pages') {
             // The header and footer are listed apart from the pages (site.md §5, blog.md §8).
@@ -798,6 +811,17 @@ final class Api
         }
 
         switch ($action) {
+            // Publishing at a set time (operations.md §2), where schedules are set up.
+            case 'schedule':
+                if ($this->schedules !== null) {
+                    return $this->schedulePage($pageId, $entry, $input);
+                }
+                break;
+            case 'unschedule':
+                if ($this->schedules !== null) {
+                    return $this->schedules->remove($pageId) ? self::reply(200, ['ok' => true]) : self::reply(409, ['ok' => false, 'reason' => 'not-scheduled']);
+                }
+                break;
             case 'load':
                 $source = $input['initialSource'] ?? null;
                 if ($entry !== null) {
@@ -988,6 +1012,207 @@ final class Api
             $this->rewriteForData();
         }
         return $this->result($result);
+    }
+
+    // ------------------------------------------------------------ publishing at a set time (operations.md §2)
+
+    private function nowMs(): int
+    {
+        return $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000);
+    }
+
+    // POST …/schedule with the draft's revision that was seen and a local time ("at"): that draft
+    // goes out then, even if the draft moves on meanwhile (the editor says so).
+    private function schedulePage(string $pageId, ?array $entry, array $input): array
+    {
+        $revision = $input['revision'] ?? null;
+        $at = $input['at'] ?? null;
+        if (!is_int($revision) || !is_string($at)) {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        $ms = $this->schedules->parseLocal($at);
+        if ($ms === null) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid-time']);
+        }
+        $now = $this->nowMs();
+        if (($why = Schedules::problemWith($ms, $now)) !== null) {
+            return self::reply(422, ['ok' => false, 'reason' => $why, 'now' => $this->schedules->local($now)]);
+        }
+        if ($this->isDeleted($pageId)) {
+            throw new PageDeleted("page {$pageId} is deleted");
+        }
+        // The draft and its revision read together: what is kept is what was seen.
+        $q = $this->db->prepare('SELECT draft_source, draft_revision, draft_saved_at FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            throw new PageNotLoaded("page {$pageId} is not loaded");
+        }
+        if ((int) $row['draft_revision'] !== $revision) {
+            return self::reply(409, ['ok' => false, 'reason' => 'stale', 'draft' => ['source' => (string) $row['draft_source'], 'revision' => (int) $row['draft_revision'], 'savedAt' => $row['draft_saved_at'] === null ? null : (int) $row['draft_saved_at']]]);
+        }
+        // What publishing would refuse is refused now too, not only at the time.
+        if (($problem = $this->cannotPublish($pageId, $entry, (string) $row['draft_source'])) !== null) {
+            return self::reply(409, $problem);
+        }
+        $this->schedules->set($pageId, $ms, $revision, (string) $row['draft_source'], $now);
+        foreach ($this->schedules->all() as $s) {
+            if ($s['page'] === $pageId) {
+                return self::reply(200, ['ok' => true, 'scheduled' => $this->scheduleRow($s)]);
+            }
+        }
+        return self::reply(500, ['ok' => false, 'reason' => 'storage']);
+    }
+
+    // What publishing $source would refuse: a thing without its required fields (publishEntry), or a
+    // site's page over a file WGE did not write (site.md §4). Null when nothing.
+    private function cannotPublish(string $pageId, ?array $entry, string $source): ?array
+    {
+        if ($entry !== null) {
+            $missing = Data::firstMissing($this->data->type($entry[0]), $source);
+            return $missing === null ? null : ['ok' => false, 'reason' => 'incomplete', 'field' => $missing];
+        }
+        if ($this->site !== null && !$this->isPost($pageId) && ($problem = $this->checkWritable($pageId)) !== null) {
+            return $problem[1];
+        }
+        return null;
+    }
+
+    /** Whether $pageId waits for its time (the entry asks, to treat its title as a published one's). */
+    public function isScheduled(string $pageId): bool
+    {
+        return $this->schedules !== null && Schedules::has($this->db, $pageId);
+    }
+
+    // GET /api/schedules: every page's schedule but deleted pages', with the site's time zone and its
+    // time now (for the editor's field), and whether cron runs (it says when publishing may wait).
+    private function listSchedules(): array
+    {
+        $now = $this->nowMs();
+        $rows = [];
+        foreach ($this->schedules->all() as $s) {
+            if (!$this->isDeleted($s['page'])) {
+                $rows[] = $this->scheduleRow($s);
+            }
+        }
+        return self::reply(200, ['ok' => true, 'timeZone' => $this->schedules->timeZone(), 'now' => $this->schedules->local($now), 'schedules' => $rows]
+            + ($this->cron !== null ? ['cron' => Cron::stateOf($this->db, $now)] : []));
+    }
+
+    // One schedule as the editor shows it: when (also as local time), the revision, whether the draft
+    // moved on since ("newer"), whether a later publish left it nothing to do ("superseded"), and
+    // why it could not be published at its time ("failed").
+    private function scheduleRow(array $s): array
+    {
+        $page = $this->liveOf($s['page']) ?? [];
+        return [
+            'id' => $s['page'],
+            'at' => $s['at'],
+            'local' => $this->schedules->local($s['at']),
+            'revision' => $s['revision'],
+            'newer' => isset($page['draft_revision']) && (int) $page['draft_revision'] > $s['revision'],
+            'superseded' => self::superseded($page, $s),
+        ] + ($s['failed'] !== null ? ['failed' => $s['failed']] : []);
+    }
+
+    /** The draft's revision and the live version's revision and time; null for a page not there. */
+    private function liveOf(string $pageId): ?array
+    {
+        $q = $this->db->prepare('SELECT p.draft_revision, v.revision AS live_revision, v.at AS live_at FROM pages p LEFT JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id = ?');
+        $q->execute([$pageId]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        return $row === false ? null : $row;
+    }
+
+    // Published after the schedule was made, its draft or a newer one: going out at its time would
+    // only put an older version back.
+    private static function superseded(array $page, array $s): bool
+    {
+        return ($page['live_at'] ?? null) !== null && (int) $page['live_at'] > $s['madeAt'] && (int) $page['live_revision'] >= $s['revision'];
+    }
+
+    /**
+     * Publishes the pages whose time has come, at most $limit, each as the version that was
+     * scheduled and the way "publish" does it: the page, the posts beside it, the contents page, the
+     * feed and the sitemap (operations.md §2). Cron calls it, and ping while cron has stopped.
+     * What became of each, for cron's record.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function publishDue(int $limit): array
+    {
+        if ($this->schedules === null) {
+            return [];
+        }
+        $done = [];
+        foreach ($this->schedules->due($this->nowMs(), $limit) as $s) {
+            try {
+                $done[] = ['id' => $s['page']] + $this->publishScheduled($s);
+            } catch (PageNotLoaded) {
+                // Deleted meanwhile (PageDeleted is one): it does not go out.
+                $this->schedules->remove($s['page']);
+                $done[] = ['id' => $s['page'], 'ok' => false, 'reason' => 'deleted'];
+            }
+        }
+        return $done;
+    }
+
+    private function publishScheduled(array $s): array
+    {
+        $pageId = $s['page'];
+        $page = $this->liveOf($pageId);
+        if ($page === null || $this->isDeleted($pageId)) {
+            throw new PageDeleted("page {$pageId} is not there");
+        }
+        if (self::superseded($page, $s)) {
+            $this->schedules->remove($pageId);
+            return ['ok' => false, 'reason' => 'superseded'];
+        }
+        $entry = $this->entryOf($pageId);
+        // A thing of a type no longer declared, or a blog's contents page, is never published.
+        if (($entry === null && $this->isEntryId($pageId)) || ($this->blog !== null && $this->site === null && $pageId === 'top')) {
+            $this->schedules->fail($pageId, 'not-found');
+            return ['ok' => false, 'reason' => 'not-found'];
+        }
+        if (($problem = $this->cannotPublish($pageId, $entry, $s['source'])) !== null) {
+            $this->schedules->fail($pageId, $problem['reason']);
+            return ['ok' => false, 'reason' => $problem['reason']];
+        }
+        $store = new PageStore($this->db, $pageId, $this->now);
+        $result = $store->publishSource($s['source'], $s['revision'], fn (): bool => $this->schedules->claim($pageId, $s['at']));
+        if (!$result['ok']) {
+            return ['ok' => false, 'reason' => $result['reason']];
+        }
+        // From here as "publish" does (route(), case 'publish', and publishEntry). The tests compare
+        // the files with those a publish writes, so the two cannot drift apart unseen.
+        if ($entry !== null) {
+            $this->rewriteForData();
+            return ['ok' => true, 'version' => $result['version']['id']];
+        }
+        if ($this->langs() !== null && ($t = $this->translationOf($pageId)) !== null) {
+            $this->db->prepare('UPDATE page_lang SET based_on = (SELECT published FROM pages WHERE id = ?) WHERE id = ?')->execute([$t['of'], $pageId]);
+        }
+        $this->writeSite($pageId, $store->publishedSource(), true);
+        $this->rewritePartners($pageId);
+        if ($this->isBlogPost($pageId)) {
+            $this->rewriteBlogPosts();
+        }
+        $this->writeBlog();
+        return ['ok' => true, 'version' => $result['version']['id']];
+    }
+
+    // While cron has stopped or never ran (or there is none), opening the editor publishes a few of
+    // the pages whose time has come (requirements §3.3). With none due, nothing is made nor written.
+    private function catchUp(): void
+    {
+        if ($this->schedules === null || ($this->cron !== null && Cron::stateOf($this->db, $this->nowMs()) === 'ok')) {
+            return;
+        }
+        try {
+            $this->publishDue(5);
+        } catch (\Throwable $e) {
+            error_log('wge: publishing pages at their time: ' . $e->getMessage());
+        }
     }
 
     // A page on another site can send a plain form POST here, but not one with a custom header

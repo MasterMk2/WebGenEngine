@@ -25,6 +25,8 @@
 // A theme of the site's own goes in WGE_DATA/theme.json (docs/design/rendering.md §4); without
 // it the default theme is used. After a new theme or a new version of WGE, write the published
 // pages again with the same settings: php packages/server/trusted-front.php --rebuild
+// Cron runs php packages/server/trusted-front.php --cron every five minutes, with the same settings
+// (docs/design/operations.md). WGE_TIME_ZONE is the site's time zone for it (default Asia/Tokyo).
 // Without a usable key and client ID nothing is served: it never falls back to router.php's
 // open behaviour.
 
@@ -41,9 +43,13 @@ require __DIR__ . '/Plugins.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/SvcAuth.php';
 require __DIR__ . '/Front.php';
+require __DIR__ . '/Schedules.php';
+require __DIR__ . '/Cron.php';
 
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Front;
@@ -58,8 +64,9 @@ use WebGenEngine\Source\SourceFormat;
 header_remove('X-Powered-By');
 
 $rebuild = PHP_SAPI === 'cli' && in_array('--rebuild', $argv ?? [], true);
-$refuse = static function (string $why) use ($rebuild): bool {
-    if ($rebuild) {
+$cronRun = PHP_SAPI === 'cli' && in_array('--cron', $argv ?? [], true);
+$refuse = static function (string $why) use ($rebuild, $cronRun): bool {
+    if ($rebuild || $cronRun) {
         fwrite(STDERR, 'wge: ' . $why . "\n");
         exit(1);
     }
@@ -154,7 +161,21 @@ $plugins = $sitePages !== null && is_dir($data . '/plugins') ? Plugins::open($db
 if ($plugins !== null) {
     $types = $plugins->resolve()['data'];
 }
-$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins);
+// Publishing at a set time and cron (docs/design/operations.md). The front relays their ways to
+// whom it lets (operations.md §5); cron runs this file with --cron.
+$timeZone = trim((string) getenv('WGE_TIME_ZONE')) ?: Schedules::DEFAULT_TIME_ZONE;
+if (!Schedules::validTimeZone($timeZone)) {
+    return $refuse('WGE_TIME_ZONE must be a time zone PHP knows, such as Asia/Tokyo');
+}
+$cron = new Cron($db, $data, command: PHP_SAPI === 'cli' ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, __FILE__, true));
+$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($db, $timeZone), cron: $cron);
+if ($cronRun) {
+    $report = $cron->run($api);
+    foreach ($report['errors'] ?? [] as $error) {
+        fwrite(STDERR, 'wge: ' . $error . "\n");
+    }
+    exit(($report['errors'] ?? []) === [] ? 0 : 1);
+}
 if ($rebuild) {
     $ids = $api->rebuildSite();
     fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n");

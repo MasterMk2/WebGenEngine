@@ -16,6 +16,8 @@
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
 //   data               folder of the data (default: WGE_HOME/data)
+//   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
+//                      docs/design/operations.md)
 //
 // With PHP's built-in server: php -S 127.0.0.1:8080 packages/server/standalone-entry.php
 // (Not "standalone.php": on Windows and macOS that is the same file as Standalone.php.)
@@ -36,6 +38,7 @@
 //                   (/img/x.png or an http(s) address) and "article" for og:type (docs/design/site.md §10)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
+//   WGE_TIME_ZONE   as timeZone above
 //
 // Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
 // as types.json, its plugins in plugins/<id>/, and the passphrase for making the first admin from
@@ -44,6 +47,8 @@
 //       never an argument nor the environment, which other people on the server may see
 //   php packages/server/standalone-entry.php --rebuild   writes the published pages again (after a
 //       new theme or a new version of WebGenEngine)
+//   php packages/server/standalone-entry.php --cron   what cron runs every five minutes: publishes
+//       the pages whose time has come (docs/design/operations.md); quiet unless something fails
 
 declare(strict_types=1);
 
@@ -59,15 +64,19 @@ require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
+require __DIR__ . '/Schedules.php';
+require __DIR__ . '/Cron.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
+use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\RenderError;
@@ -239,14 +248,38 @@ if ($plugins !== null) {
 }
 // The Host headers are the setting's, never the request's (DNS rebinding, server.md §2.2).
 $hosts = $origins === null ? [] : array_map(Standalone::hostOf(...), $origins);
-$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins);
+// Publishing at a set time, in the site's time zone, and cron (docs/design/operations.md). The
+// command to register is the command line's PHP and the file the web runs first (index.php on a
+// rental server), with --cron; the screen shows it to admins.
+$timeZone = $setting('timeZone', 'WGE_TIME_ZONE') ?: Schedules::DEFAULT_TIME_ZONE;
+if (!Schedules::validTimeZone($timeZone)) {
+    return $refuse('the time zone (timeZone / WGE_TIME_ZONE) must be one PHP knows, such as Asia/Tokyo');
+}
+$schedules = new Schedules($db, $timeZone);
+$cron = new Cron($db, $data, command: $cli ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, (string) (get_included_files()[0] ?? __FILE__), $home === null));
+$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron);
+if ($cli && ($args[0] ?? '') === '--cron') {
+    $report = $cron->run($api);
+    // Another run holds the lock: it does the work.
+    if ($report === null) {
+        exit(0);
+    }
+    // A page published now gets the site's folder its block, as one published from the screen (§8.2).
+    if (array_filter($report['published'] ?? [], static fn (array $p): bool => $p['ok']) !== [] && is_dir($site)) {
+        Htaccess::ensureSite($site, $siteHtaccess, $skip);
+    }
+    foreach ($report['errors'] ?? [] as $error) {
+        fwrite(STDERR, 'wge: ' . $error . "\n");
+    }
+    exit(($report['errors'] ?? []) === [] ? 0 : 1);
+}
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip));
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name> or --rebuild');
+    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --rebuild or --cron');
 }
 $standalone = new Standalone(
     $accounts,

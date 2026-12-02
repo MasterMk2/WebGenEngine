@@ -41,6 +41,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test.php
       - name: Standalone tests
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-standalone.php
+      - name: Operations tests (publishing at a set time, cron, backups)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-operations.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php
 
