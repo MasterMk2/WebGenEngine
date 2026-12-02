@@ -126,11 +126,16 @@ export function reviewList(deps) {
 
   function waitingRow(review, titles) {
     const title = titles.get(review.page) ?? review.page;
+    const look = button('確認する', () => openReview(review, title), 'primary');
+    look.setAttribute('aria-label', `「${title}」の依頼を確認する`);
+    // One's own may be taken back here too (behind a front, where a writer's role is not known).
+    const back = review.mine ? button('取り下げる', () => withdraw(review, title)) : null;
+    back?.setAttribute('aria-label', `「${title}」の依頼を取り下げる`);
     const side = el('span', { className: 'post-side' },
       el('span', { className: 'post-meta', textContent: `${whoOf(review.by)}・${when(review.at)}` }),
       review.changed ? el('span', { className: 'post-stale', textContent: '依頼のあとに書き直しあり' }) : null,
-      button('確認する', () => openReview(review, title), 'primary'));
-    side.lastChild.setAttribute('aria-label', `「${title}」の依頼を確認する`);
+      look,
+      back);
     const li = el('li', {}, titleLink(review, titles), side);
     if (review.note) li.append(el('p', { className: 'review-note', textContent: `ひとこと：「${review.note}」` }));
     return li;
@@ -321,13 +326,14 @@ export async function editorReview(deps) {
     const label = askButton(review);
     ask.textContent = label.text;
     ask.disabled = label.disabled;
+    // One's own request is told as the writer's, also where the role is not known (behind a front).
     const line = barWords(review, { canPublish: canPublish(), when });
     bar.hidden = line === null;
     if (!line) return;
     bar.className = `review-bar review-${line.tone}`;
     bar.replaceChildren(line.text);
-    if (review.state === 'open' && review.mine && !canPublish()) bar.append(' ', button('依頼を取り下げる', withdraw));
-    if (review.state === 'open' && canPublish()) bar.append(' ', el('a', { href: 'posts.html', textContent: '一覧で確認する' }));
+    if (review.state === 'open' && review.mine) bar.append(' ', button('依頼を取り下げる', withdraw));
+    if (review.state === 'open' && canPublish() && !review.mine) bar.append(' ', el('a', { href: 'posts.html', textContent: '一覧で確認する' }));
   }
 
   async function withdraw() {

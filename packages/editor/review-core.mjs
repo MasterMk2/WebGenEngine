@@ -134,15 +134,17 @@ export function whoWhen(name, at, when) {
 }
 
 /**
- * The line about a page's request in the editor: { text, tone }, or null. `canPublish`: the one
- * looking may publish (an editor); else they are the writer. `when` formats a time.
+ * The line about a page's request in the editor: { text, tone }, or null. It is told to the one who
+ * asked (`review.mine`), else to one who may publish (`canPublish`: an editor, or not known behind a
+ * front), else to another writer. `when` formats a time.
  */
 export function barWords(review, { canPublish, when }) {
   if (!review) return null;
   const note = review.note ? `ひとこと：「${review.note}」` : '';
-  if (review.state === 'open' && canPublish) {
+  if (review.state === 'open' && !review.mine) {
+    const next = canPublish ? '公開すると、この依頼は片付きます。差し戻すときは一覧の「確認待ち」から。' : '編集者か管理者が確認します。';
     return {
-      text: [`公開の依頼があります（${whoWhen(review.by, review.at, when)}）。`, note, review.changed ? '依頼のあとで書き直されています。' : '', '公開すると、この依頼は片付きます。差し戻すときは一覧の「確認待ち」から。'].filter(Boolean).join(''),
+      text: [`公開の依頼があります（${whoWhen(review.by, review.at, when)}）。`, note, review.changed ? '依頼のあとで書き直されています。' : '', next].filter(Boolean).join(''),
       tone: 'waiting',
     };
   }
@@ -156,7 +158,7 @@ export function barWords(review, { canPublish, when }) {
   }
   if (review.state === 'rejected') {
     return {
-      text: `差し戻されました（${whoWhen(review.decidedBy, review.decidedAt, when)}）。理由：「${review.reason}」${canPublish ? '' : '直してから、もう一度依頼してください。'}`,
+      text: `差し戻されました（${whoWhen(review.decidedBy, review.decidedAt, when)}）。理由：「${review.reason}」${review.mine ? '直してから、もう一度依頼してください。' : ''}`,
       tone: 'rejected',
     };
   }

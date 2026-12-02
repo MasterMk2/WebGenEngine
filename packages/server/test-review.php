@@ -251,6 +251,7 @@ $rsClock = 2_000_000_000_000;
 $rsNow = static function () use (&$rsClock): int {
     return $rsClock += 1000;
 };
+// Test passwords only. Cheap hashing (cost 4) keeps the tests quick.
 $rsAccounts = new Accounts($rsDb, $rsNow, hashOptions: ['cost' => 4]);
 $rsPw = ['boss' => 'boss-password-12', 'ed' => 'ed-password-1234', 'wr' => 'wr-password-1234', 'wr2' => 'wr2-password-123'];
 $rsAccounts->addUser('boss', 'admin', $rsPw['boss']);

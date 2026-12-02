@@ -99,12 +99,16 @@ test('the marks in the list, in words', () => {
   assert.equal(markOf(null), null);
 });
 
-test('the line in the editor says who, when and why', () => {
+test('the line in the editor says who, when and why, to the one who asked, an editor, another writer', () => {
   assert.equal(barWords(open, { canPublish: false, when }).text, '公開を依頼しています（t30）。編集者か管理者が確認します。');
+  assert.equal(barWords(open, { canPublish: true, when }).text, '公開を依頼しています（t30）。編集者か管理者が確認します。', 'one\'s own, where the role is not known (behind a front)');
   assert.match(barWords({ ...open, changed: true }, { canPublish: false, when }).text, /依頼のあとで書き直しました。届いているのは依頼したときの内容です/);
-  assert.equal(barWords({ ...open, note: '見て' }, { canPublish: true, when }).text, '公開の依頼があります（wr、t30）。ひとこと：「見て」公開すると、この依頼は片付きます。差し戻すときは一覧の「確認待ち」から。');
+  const theirs = { ...open, mine: false, note: '見て' };
+  assert.equal(barWords(theirs, { canPublish: true, when }).text, '公開の依頼があります（wr、t30）。ひとこと：「見て」公開すると、この依頼は片付きます。差し戻すときは一覧の「確認待ち」から。');
+  assert.equal(barWords(theirs, { canPublish: false, when }).text, '公開の依頼があります（wr、t30）。ひとこと：「見て」編集者か管理者が確認します。');
   const rejected = { ...open, state: 'rejected', decidedBy: 'ed', decidedAt: 40, reason: '写真を足して' };
   assert.equal(barWords(rejected, { canPublish: false, when }).text, '差し戻されました（ed、t40）。理由：「写真を足して」直してから、もう一度依頼してください。');
+  assert.equal(barWords({ ...rejected, mine: false }, { canPublish: true, when }).text, '差し戻されました（ed、t40）。理由：「写真を足して」');
   assert.equal(barWords({ ...open, state: 'published', decidedBy: null, decidedAt: 50, asRequested: true }, { canPublish: false, when }).text, '依頼した内容が公開されました（t50）。');
   assert.match(barWords({ ...open, state: 'published', decidedBy: 'ed', decidedAt: 50, asRequested: false }, { canPublish: false, when }).text, /ほかの内容が公開されました（ed、t50）/);
   assert.equal(barWords({ ...open, state: 'withdrawn' }, { canPublish: false, when }), null);
