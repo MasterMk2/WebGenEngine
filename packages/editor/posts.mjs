@@ -6,6 +6,7 @@
 import { cleanPath, cleanTitle, dateLabel, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, newPostId, pageIdFor, pairPages, partLang, postTemplate, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { markScheduled, showOperations } from './operations-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -289,6 +290,8 @@ async function refresh() {
   const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? []), ...(deleted.entries ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
   if (deleted.ok) renderDeleted(gone);
   taken = new Set([HEADER, FOOTER, ...langParts(), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
+  // Pages waiting for their time: a mark with it (operations.md §2), where the server has schedules.
+  if (listed.ok) await markScheduled(refresh);
   return listed.ok;
 }
 
@@ -414,6 +417,8 @@ if (ping.ok === false) {
   // The site's plugins (plugins.md §4, §5), when the operator made a place for them: the way in
   // only for one who is given their list, asked beside the lists (not waited for).
   if (ping.plugins === true) showPluginsLink();
+  // The backups and cron (operations.md): the way in, and a line while cron is not running, for admins.
+  showOperations();
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;

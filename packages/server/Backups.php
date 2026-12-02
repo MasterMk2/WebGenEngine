@@ -22,8 +22,8 @@ final class Backups
     public const ID = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore)(?:-[2-9])?';
     /** Kept: the newest seven of the daily ones, then one a week for four weeks; the newest three taken by hand, and three taken before restores. */
     public const KEEP = ['daily' => 7, 'weekly' => 4, 'manual' => 3, 'restore' => 3];
-    /** Tables not copied: they last minutes or hours, and hold nothing to put back. */
-    public const NOT_COPIED = ['sessions', 'login_attempts', 'svc_nonces'];
+    /** Tables not copied: they last minutes or hours, and hold nothing to put back (session_info: the sessions' own, merged later). */
+    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces'];
     /** Tables a restore puts back: the pages and what goes with them. */
     public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules'];
     /**
@@ -35,7 +35,7 @@ final class Backups
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';

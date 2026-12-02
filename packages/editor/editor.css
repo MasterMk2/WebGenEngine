@@ -399,3 +399,36 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .plugin-right-id { color: var(--muted); font-size: 13px; font-family: ui-monospace, monospace; }
 .plugin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .plugin-actions button { min-height: 32px; }
+
+/* Publishing at a set time, cron and the backups (operations-ui.mjs, operations.html; operations.md) */
+.schedule-bar { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 13px; }
+.schedule-bar[hidden] { display: none; }
+.schedule-bar.newer, .schedule-bar.superseded { color: var(--warn); }
+.schedule-bar.failed { color: var(--danger); }
+.schedule-dialog input[type="datetime-local"] { width: 100%; }
+.schedule-dialog .note { margin: 0; color: var(--muted); font-size: 13px; }
+.schedule-dialog .note.warn { color: var(--warn); font-weight: 600; }
+.post-scheduled { color: var(--accent); font-size: 13px; font-weight: 600; }
+.post-scheduled.failed { color: var(--danger); }
+.ops-banner { margin: 0; padding: 8px 12px; border-radius: 6px; background: #fff4e5; color: var(--warn); font-weight: 600; }
+.ops-banner a { color: var(--accent); }
+.ops-section { display: grid; gap: 8px; justify-items: start; }
+.ops-section[hidden] { display: none; }
+.ops-section .post-list, .ops-section .ops-command-box { justify-self: stretch; }
+.ops-state { margin: 0; font-weight: 600; }
+.ops-state.ok { color: var(--ok); }
+.ops-state.stale, .ops-state.never { color: var(--warn); }
+.ops-state.error { color: var(--danger); }
+.ops-command-box { display: grid; gap: 6px; min-width: 0; }
+.ops-command-box h2, .ops-command-box h3 { margin: 4px 0 0; font-size: 14px; }
+.ops-command-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ops-command { flex: 1 1 20em; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font: 13px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
+.ops-notes { margin: 0; padding-left: 1.2em; color: var(--warn); font-size: 13px; }
+.ops-notes:empty { display: none; }
+.ops-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ops-setup { display: grid; gap: 8px; justify-items: start; margin: 8px 0; }
+.ops-setup .ops-command-box { justify-self: stretch; }
+.ops-setup h2 { margin: 0; }
+.restore-dialog { width: min(32em, calc(100vw - 32px)); }
+.restore-lines { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.restore-dialog button.danger { border-color: var(--danger); font-weight: 600; }

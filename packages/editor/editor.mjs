@@ -11,6 +11,7 @@ import { openServerPage } from './http-store.mjs';
 import { addressOf, cleanPath, cleanTitle, deletedWords, embedSrcFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { scheduleInEditor } from './operations-ui.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -2084,6 +2085,8 @@ async function publish() {
   if (serverMode) actions.push({ label: 'サイトを見る', run: () => window.open(SITE_URL, '_blank', 'noopener') });
   const what = hasParts && isPart(pageId) ? '公開しました。公開中のすべてのページに入りました' : '公開しました';
   status(`${what}（${clock.format(res.version.at)}）`, 'ok', actions);
+  // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
+  scheduling?.afterPublish().then((note) => note && status(`${what}（${clock.format(res.version.at)}）。${note}`, 'ok', actions));
 }
 
 // `unpublish` ("非公開に戻す"): nothing stays published, however many publishes came before.
@@ -2116,6 +2119,16 @@ async function unpublishPage(versionId) {
 }
 
 $('publish').addEventListener('click', publish);
+
+// 「日時を指定して公開」 (operations-ui.mjs, operations.md §2), where the server has it: what is
+// written is saved first, as for 「公開」.
+let scheduling = null;
+async function scheduleReady() {
+  if (state.sourceError) return 'ソースにエラーがあります。直してから予約してください';
+  await saveNow();
+  if (saving.conflict || state.source !== saving.savedSource) return '保存できていないため、予約できません';
+  return null;
+}
 
 async function renderHistory() {
   const panel = $('history');
@@ -2368,3 +2381,4 @@ if (readable(page.draft.source)) {
 }
 showSaveState(saving.savedSource === state.source ? 'saved' : 'pending');
 if (serverMode && hasParts && !isPart(pageId)) loadSiteParts();
+if (serverMode) scheduling = await scheduleInEditor({ pageId, revision: () => saving.revision, ready: scheduleReady, status });
