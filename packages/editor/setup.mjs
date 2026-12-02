@@ -87,6 +87,12 @@ $('admin-form').addEventListener('submit', async (e) => {
     skipped: `公開サイトのフォルダにスクリプトがある${(res.siteScripts ?? []).length > 0 ? `（${res.siteScripts.join('、')}）` : ''}ため、止めないよう .htaccess の区画を書きませんでした。そのフォルダでは今までどおりスクリプトが動きます。区画を書くかどうかは、サイトの運営者が settings.php の siteHtaccess で決めます。`,
     off: '公開サイトのフォルダの .htaccess は、設定（siteHtaccess）のとおり書きませんでした。',
   }[res.siteHtaccess] ?? '公開サイトのフォルダに .htaccess を書けませんでした。サイトの運営者が、区画（docs/design/standalone.md §8.2）を置いてください。');
+  if (res.enroll === true) {
+    // Where the second step is required, it is set up before the editor opens (standalone.md §10.3).
+    notes.push('このサイトでは、ログインに 2 段階認証が必須です。次の画面で、スマートフォンの認証アプリを設定してください。');
+    $('done-next').href = 'account.html#second-factor';
+    $('done-next').textContent = '2 段階認証を設定する';
+  }
   $('done-notes').replaceChildren(...notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
   $('done').hidden = false;
   status('');

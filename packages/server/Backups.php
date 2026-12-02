@@ -25,7 +25,7 @@ final class Backups
     /** Tables not copied: they last minutes or hours, and hold nothing to put back (session_info: the sessions' own, merged later). */
     public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces'];
     /** Tables a restore puts back: the pages and what goes with them. */
-    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules'];
+    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests'];
     /**
      * Tables a restore keeps as they are now. The people and how they sign in (putting them back
      * would bring back someone who was disabled, or a password that was changed because it leaked),

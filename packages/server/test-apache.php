@@ -68,6 +68,26 @@ function refused(string $url, string $what, string $not = 'RAN-SCRIPT'): void
     check(in_array($status, [403, 404], true) && !str_contains($body, $not), "{$what}: {$url} is refused ({$status})");
 }
 
+require __DIR__ . '/Accounts.php';
+
+/**
+ * Sets up the second step of signing in for the one whose cookie this is (required unless the
+ * settings say otherwise, standalone.md §10), with the code an app would show; the new cookie.
+ */
+function enroll(string $editor, string $origin, string $cookie, string $password, string $what): string
+{
+    $as = ['Cookie' => $cookie, 'Origin' => $origin];
+    [, , $body] = http('POST', "{$editor}/api/account/second-factor/begin", [], $as);
+    $secret = (string) (json_decode($body, true)['secret'] ?? '');
+    $code = \WebGenEngine\Server\Accounts::totp((string) \WebGenEngine\Server\Accounts::base32Decode($secret), intdiv(time(), 30));
+    [$status, $headers, $body] = http('POST', "{$editor}/api/account/second-factor/confirm", ['password' => $password, 'code' => $code], $as);
+    $codes = json_decode($body, true)['codes'] ?? [];
+    $GLOBALS['recoveryCodes'] = $codes;
+    $new = cookieFrom($headers);
+    check($status === 200 && count($codes) === 10 && $new !== null && $new !== $cookie, "{$what}: the second step is set up, with ten recovery codes ({$status})");
+    return (string) $new;
+}
+
 /** The backups' ids in a backups folder, the newest first. */
 function backupsIn(string $dir): array
 {
@@ -172,6 +192,14 @@ $cookieA = cookieFrom($headers);
 $made = json_decode($body, true);
 check($status === 200 && $cookieA !== null && ($made['passphraseRemoved'] ?? null) === true, "A: the first admin is made, the passphrase spent: {$body}");
 check(($made['siteHtaccess'] ?? null) === 'skipped' && ($made['siteScripts'] ?? null) === ['contact.php'], 'A: the site has a form of its own, so its .htaccess block is not written, and the form is named');
+// The second step is required by default: the first admin sets it up before anything else.
+[$status, , $body] = http('POST', "{$a}/api/pages/top/load", ['initialSource' => $page], ['Cookie' => (string) $cookieA, 'Origin' => $a]);
+check(($made['enroll'] ?? null) === true && $status === 403 && (json_decode($body, true)['reason'] ?? null) === 'enroll', "A: with the default settings, nothing is done before the second step is set up ({$status})");
+$cookieA = enroll($a, $a, (string) $cookieA, 'chief-password-1', 'A');
+[$status, , $body] = http('POST', "{$a}/api/login", ['name' => 'chief', 'password' => 'chief-password-1'], ['Origin' => $a]);
+check($status === 401 && (json_decode($body, true)['reason'] ?? null) === 'code-needed', "A: from then on, the password asks for the code ({$status})");
+[$status, $headers] = http('POST', "{$a}/api/login", ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $GLOBALS['recoveryCodes'][0] ?? ''], ['Origin' => $a]);
+check($status === 200 && cookieFrom($headers) !== null, "A: and the password with a code signs in (a recovery code here) ({$status})");
 [$status, , $body] = http('GET', "{$siteA}/contact.php");
 check($status === 200 && str_contains($body, 'FORM-RAN'), "A: the site's own form keeps running ({$status})");
 check(str_contains(implode("\n", $headers['set-cookie']), 'Path=/; HttpOnly; SameSite=Strict'), 'A: the cookie is the root\'s');
@@ -225,6 +253,7 @@ foreach ($probes as $probe) {
 [$status, $headers, $body] = http('POST', "{$b}/cms/api/setup", ['passphrase' => (string) getenv('WGE_PASS_B'), 'name' => 'chief', 'password' => 'chief-password-1']);
 $cookieB = cookieFrom($headers);
 check($status === 200 && $cookieB !== null && str_contains(implode("\n", $headers['set-cookie']), 'Path=/cms/;'), "B: the first admin, the cookie kept to /cms/ ({$status})");
+$cookieB = enroll("{$b}/cms", $b, (string) $cookieB, 'chief-password-1', 'B (in the folder)');
 check((json_decode($body, true)['siteHtaccess'] ?? null) === 'written' && str_contains((string) @file_get_contents('/var/www/b/.htaccess'), '# BEGIN WebGenEngine'), "B: the site's .htaccess (the parent of the editor's folder) has the block; the editor's folders are not the site's scripts");
 // Scripts put in the site's folder afterwards (by mistake, or by someone who could write there).
 foreach (['evil.php', 'evil.phtml'] as $name) {
@@ -283,7 +312,7 @@ foreach (['/cms/', '/cms/editor/', '/cms/api/ping'] as $path) {
 check($status === 200 && json_decode($body, true)['probes'] === [], 'C: outside the editor\'s public folder, so nothing is tried from the browser (the page says it may be inside another one)');
 [$status, $headers, $body] = http('POST', "{$editorC}/api/setup", ['passphrase' => (string) getenv('WGE_PASS_C'), 'name' => 'chief', 'password' => 'chief-password-1']);
 $made = json_decode($body, true);
-$as = ['Cookie' => (string) cookieFrom($headers), 'Origin' => $editorC];
+$as = ['Cookie' => enroll($editorC, $editorC, (string) cookieFrom($headers), 'chief-password-1', 'C'), 'Origin' => $editorC];
 check($status === 200 && ($made['siteHtaccess'] ?? null) === 'written', "C: the site's block is written; the editor's folders in it are not taken for the site's scripts ({$body})");
 [$status] = http('GET', "{$editorC}/editor/");
 check($status === 200, "C: under the site's block, the editor still runs ({$status})");

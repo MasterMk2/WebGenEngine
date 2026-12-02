@@ -2,7 +2,7 @@
 // the command to register, the backups with 「今すぐ取る」, and a restore that asks first, saying it
 // cannot be undone. The server decides who may (admins); this page shows its answers.
 
-import { call, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { backupRefusal, KIND_WORDS, localLabel, restoreQuestion, sizeLabel } from './operations-core.mjs';
 import { cronPanel } from './operations-ui.mjs';
 
@@ -16,6 +16,7 @@ function status(id, text, kind = '') {
 
 const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
+if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === true) showAccount(ping.account);
 
 // Only admins are answered; others (and a server without it) see why.

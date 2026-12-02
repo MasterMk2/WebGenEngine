@@ -10,7 +10,7 @@ import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
 import { addressOf, cleanPath, cleanTitle, deletedWords, embedSrcFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
-import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
@@ -1682,6 +1682,8 @@ const saving = {
   timer: null,
   chain: Promise.resolve(),
 };
+// The page's request to publish (review.mjs), once loaded at start-up; null without one.
+let review = null;
 
 const clock = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit' });
 const dateClock = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -1753,6 +1755,7 @@ async function saveDraft() {
     Object.assign(saving, { revision: res.revision, savedSource: source, savedAt: res.savedAt, failed: null });
     showSaveState(restingSaveState());
     renderHistory();
+    review?.saved();
   } else if (res.reason === 'conflict') {
     saving.conflict = res.draft;
     showConflict();
@@ -2068,6 +2071,7 @@ async function publish() {
     else if (res.reason === 'path-occupied') status(`書き出し先（${res.path ?? ''}）に、このエディタで書いていないファイルがあるため公開できません。書き出し先を変えるか、サイトの管理者に相談してください`, 'error');
     else status(serverMessage(res, '公開できませんでした。もう一度押してください'), 'error');
     if (signedOut(res)) offerSignIn();
+    review?.refused(res);
     return;
   }
   saving.publishedSource = source;
@@ -2087,6 +2091,24 @@ async function publish() {
   status(`${what}（${clock.format(res.version.at)}）`, 'ok', actions);
   // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
   scheduling?.afterPublish().then((note) => note && status(`${what}（${clock.format(res.version.at)}）。${note}`, 'ok', actions));
+  review?.published();
+}
+
+// Before asking for the page to be published (review.mjs): what is written is saved first, as
+// before publishing. The draft's revision, or null when it could not be (said why).
+async function readyToAsk() {
+  // Typing in the source counts as soon as it is asked (it is read 0.3 s after the last key otherwise).
+  if (textarea.value !== state.source) flushTyping();
+  if (state.sourceError) {
+    status('ソースにエラーがあります。直してから依頼してください', 'error');
+    return null;
+  }
+  await saveNow();
+  if (saving.conflict || state.source !== saving.savedSource) {
+    status('保存できていないため、依頼できません', 'error');
+    return null;
+  }
+  return saving.revision;
 }
 
 // `unpublish` ("非公開に戻す"): nothing stays published, however many publishes came before.
@@ -2151,7 +2173,7 @@ async function renderHistory() {
   }
   for (const v of versions) {
     const li = document.createElement('li');
-    const label = `${v.kind === 'publish' ? '公開' : '自動保存'} ${dateClock.format(v.at)}`;
+    const label = `${{ publish: '公開', request: '公開の依頼' }[v.kind] ?? '自動保存'} ${dateClock.format(v.at)}`;
     const text = document.createElement('span');
     text.textContent = label;
     if (v.live) {
@@ -2289,6 +2311,8 @@ const readable = (source) => {
 const ping = await fetch('../api/ping', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
 // A server with accounts of its own asks to sign in first; nothing is written yet, so the page can go.
 if (loginNeeded(ping)) await goToLogin();
+// Signed in, where the second step is required and not set up yet: that comes first (standalone.md §10).
+if (enrollNeeded(ping)) await goToEnroll();
 if (ping?.wge === 1 && ping.ok === false) {
   // The front refused (signed out, or the server behind it is down): never fall back to this browser's copy.
   status(serverMessage(ping, 'サーバーが編集を受け付けませんでした'), 'error');
@@ -2382,3 +2406,6 @@ if (readable(page.draft.source)) {
 showSaveState(saving.savedSource === state.source ? 'saved' : 'pending');
 if (serverMode && hasParts && !isPart(pageId)) loadSiteParts();
 if (serverMode) scheduling = await scheduleInEditor({ pageId, revision: () => saving.revision, ready: scheduleReady, status });
+// Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
+// pass its files leaves the editor as it was.
+if (serverMode) review = await import('./review.mjs').then((m) => m.editorReview({ pageId, status, ready: readyToAsk, source: () => state.source })).catch(() => null);

@@ -15,6 +15,8 @@
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
+//   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
+//                      too, and sets it up first; "optional": each person decides (§10)
 //   data               folder of the data (default: WGE_HOME/data)
 //   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
 //                      docs/design/operations.md)
@@ -41,6 +43,7 @@
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
 //   WGE_TIME_ZONE   as timeZone above
 //   WGE_BACKUPS     0 as backups: false above
+//   WGE_SECOND_FACTOR  required (default) or optional, as secondFactor above
 //
 // Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
 // as types.json, its plugins in plugins/<id>/, and the passphrase for making the first admin from
@@ -52,6 +55,9 @@
 //   php packages/server/standalone-entry.php --cron   what cron runs every five minutes: publishes
 //       the pages whose time has come and takes the day's backup (docs/design/operations.md);
 //       quiet unless something fails
+//   php packages/server/standalone-entry.php --reset-2fa <name>   takes off someone's second step of
+//       signing in (they lost their phone and their recovery codes); they set it up again (§10.6).
+//       Without a command line: put the name in the data folder's reset-second-factor.txt
 
 declare(strict_types=1);
 
@@ -136,6 +142,11 @@ $siteHtaccess = $home !== null
 if (!in_array($siteHtaccess, ['auto', true, false], true)) {
     return $refuse('siteHtaccess must be "auto", true or false (WGE_SITE_HTACCESS: auto, always or never)');
 }
+// The second step of signing in is required unless the operator says otherwise (requirements R6, §10).
+$secondFactor = $setting('secondFactor', 'WGE_SECOND_FACTOR') ?: 'required';
+if (!in_array($secondFactor, ['required', 'optional'], true)) {
+    return $refuse('secondFactor (WGE_SECOND_FACTOR) must be "required" or "optional"');
+}
 $skip = array_values(array_filter([$home, $data, $home !== null && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null]));
 // The site in the editor's own public folder would put the site's .htaccess block in place of the
 // editor's, and index.php would be refused from then on (§8.1): the site needs a folder of its own.
@@ -172,7 +183,20 @@ if ($cli && ($args[0] ?? '') === '--add-admin') {
             default => 'the password has characters that cannot be used (such as control characters)',
         });
     }
-    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . siteHtaccessNote($site, $siteHtaccess, $skip));
+    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . ($secondFactor === 'required' ? "wge: after the password, {$name} sets up the second step of signing in (an authenticator app)\n" : '') . siteHtaccessNote($site, $siteHtaccess, $skip));
+    exit(0);
+}
+
+if ($cli && ($args[0] ?? '') === '--reset-2fa') {
+    $name = strtolower($args[1] ?? '');
+    if (!Accounts::validName($name) || count($args) !== 2) {
+        $refuse('usage: php packages/server/standalone-entry.php --reset-2fa <name>');
+    }
+    if (!$accounts->resetSecondFactor($name)['ok']) {
+        $refuse("{$name} is no one here");
+    }
+    file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/users/' . $name . '/second-factor', 'status' => 200], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    fwrite(STDOUT, "wge: {$name}'s second step is taken off, and their sessions ended" . ($secondFactor === 'required' ? "; they set it up again after signing in with their password\n" : "\n"));
     exit(0);
 }
 
@@ -292,7 +316,7 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --rebuild or --cron');
+    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild or --cron');
 }
 $standalone = new Standalone(
     $accounts,
@@ -311,6 +335,8 @@ $standalone = new Standalone(
     probes: $accounts->hasUsers() ? [] : probes($data, $home ?? $packages),
     siteHtaccess: $siteHtaccess,
     siteHtaccessSkip: $skip,
+    secondFactorRequired: $secondFactor === 'required',
+    secondFactorResetFile: $data . '/reset-second-factor.txt',
 );
 [$status, $replyHeaders, $out] = $standalone->handle(
     $_SERVER['REQUEST_METHOD'] ?? 'GET',

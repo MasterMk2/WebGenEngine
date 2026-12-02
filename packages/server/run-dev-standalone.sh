@@ -9,8 +9,12 @@
 # written to its site/ but not served (standalone.md §7).
 # The first admin, with the password typed where it is not shown (never as an argument):
 #   wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standalone-entry.php --add-admin <name>
+# The second step of signing in (standalone.md §10) is optional here, so a test signs in with a
+# password alone; WGE_SECOND_FACTOR=required in the environment makes it as on a server:
+#   wsl -d Ubuntu -- env WGE_SECOND_FACTOR=required sh packages/server/run-dev-standalone.sh
 set -eu
 cd "$(dirname "$0")/.."
+second=${WGE_SECOND_FACTOR:-optional}
 image=${1:-php:8.3-apache}
 port=${2:-8770}
 blog=${3:-}
@@ -25,6 +29,6 @@ mkdir -p "$data"
 docker rm -f "wge-standalone-$port" >/dev/null 2>&1 || true
 exec docker run --rm --pull never --name "wge-standalone-$port" -p "127.0.0.1:$port:8080" \
   -e WGE_ORIGIN="http://127.0.0.1:$port,http://localhost:$port" \
-  -e WGE_DATA="/app/packages/$data" -e WGE_BLOG_TITLE="$blog" -e WGE_SITE_NAME="$site" \
+  -e WGE_DATA="/app/packages/$data" -e WGE_BLOG_TITLE="$blog" -e WGE_SITE_NAME="$site" -e WGE_SECOND_FACTOR="$second" \
   -v "$PWD":/app/packages -w /app "$image" \
   php -S 0.0.0.0:8080 packages/server/standalone-entry.php

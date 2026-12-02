@@ -4,7 +4,7 @@
 
 export const ROLE_NAMES = { admin: '管理者', editor: '編集者', writer: '書き手' };
 // Where the sign-in page may go after: the editor's own pages only, never another site.
-const PAGES = /^(?:index|posts|account)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
+const PAGES = /^(?:index|posts|account|operations)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 
 // The account signed in, once ping has said who (null: no accounts here, or not yet known).
@@ -32,6 +32,37 @@ export function said(res, fallback) {
 /** Whether /api/ping asks to sign in first (Standalone.php's answer before signing in). */
 export function loginNeeded(ping) {
   return ping?.wge === 1 && ping.ok === false && ping.reason === 'unauthenticated' && ping.login === true;
+}
+
+/**
+ * Whether ping says the second step of signing in must be set up before anything else: signed in
+ * with the password, where the site requires it (Standalone.php, standalone.md §10.3).
+ */
+export function enrollNeeded(ping) {
+  return ping?.wge === 1 && ping.ok === false && ping.reason === 'enroll' && ping.enroll === true;
+}
+
+/** Goes to one's own page, where the second step is set up. Never resolves. */
+export function goToEnroll() {
+  location.replace('account.html#second-factor');
+  return new Promise(() => {});
+}
+
+/**
+ * What a session was opened from, in a few words (「Windows の Chrome」), from the browser's
+ * User-Agent the server kept; '' when it says nothing known.
+ */
+export function deviceName(agent) {
+  if (typeof agent !== 'string' || agent === '') return '';
+  const os = [
+    [/iPhone/, 'iPhone'], [/iPad/, 'iPad'], [/Android/, 'Android'], [/CrOS/, 'Chromebook'],
+    [/Windows/, 'Windows'], [/Macintosh|Mac OS X/, 'Mac'], [/Linux/, 'Linux'],
+  ].find(([re]) => re.test(agent))?.[1];
+  const browser = [
+    [/Edg(?:e|A|iOS)?\//, 'Edge'], [/OPR\//, 'Opera'], [/Firefox\/|FxiOS\//, 'Firefox'], [/Chrome\/|CriOS\//, 'Chrome'], [/Safari\//, 'Safari'],
+  ].find(([re]) => re.test(agent))?.[1];
+  if (os && browser) return `${os} の ${browser}`;
+  return os ?? browser ?? '';
 }
 
 /** Goes to the sign-in page, which comes back to this page after. Never resolves. */
@@ -124,6 +155,9 @@ function signInAgain() {
   const name = Object.assign(document.createElement('input'), { type: 'text', autocomplete: 'username', value: account.name, hidden: true });
   const label = Object.assign(document.createElement('label'), { htmlFor: 'signin-again-password', textContent: 'パスワード' });
   const password = Object.assign(document.createElement('input'), { id: 'signin-again-password', type: 'password', autocomplete: 'current-password', required: true });
+  // The second step (standalone.md §10.2): asked for once the password is right.
+  const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'signin-again-code', textContent: '確認コード（認証アプリの 6 桁、または予備のコード）', hidden: true });
+  const code = Object.assign(document.createElement('input'), { id: 'signin-again-code', type: 'text', inputMode: 'numeric', autocomplete: 'one-time-code', spellcheck: false, maxLength: 20, hidden: true });
   const problem = Object.assign(document.createElement('p'), { className: 'posts-status error' });
   problem.setAttribute('role', 'status');
   const buttons = document.createElement('div');
@@ -132,16 +166,32 @@ function signInAgain() {
   const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'やめる' });
   cancel.addEventListener('click', () => d.close());
   buttons.append(ok, cancel);
-  form.append(title, name, label, password, problem, buttons);
+  form.append(title, name, label, password, codeLabel, code, problem, buttons);
   d.append(form);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     ok.disabled = true;
-    const res = await call('/login', { name: account.name, password: password.value });
+    const res = await call('/login', { name: account.name, password: password.value, ...(code.hidden ? {} : { code: code.value }) });
     ok.disabled = false;
+    if (!res.ok && res.reason === 'code-needed') {
+      codeLabel.hidden = false;
+      code.hidden = false;
+      code.required = true;
+      problem.textContent = said(res, '確認コードを入れてください。');
+      code.focus();
+      return;
+    }
     if (!res.ok) {
       problem.textContent = said(res, 'ログインできませんでした。もう一度試してください。');
-      password.select();
+      if (code.hidden) password.select();
+      else code.select();
+      return;
+    }
+    if (res.enroll === true) {
+      // Signed in, but the second step must be set up first: on one's own page, in another tab, so this one keeps what was written.
+      problem.replaceChildren('続けるには、2 段階認証の設定が必要です。', Object.assign(document.createElement('a'), { href: 'account.html#second-factor', target: '_blank', className: 'link', textContent: 'アカウントの画面を新しいタブで開く' }), '。設定が終わったら、もう一度ログインしてください。');
+      code.hidden = true;
+      codeLabel.hidden = true;
       return;
     }
     d.close();

@@ -52,6 +52,11 @@ final class Standalone
         // The site's plugins, listed and turned on or off by admins (plugins.md §5).
         ['GET', '#^/api/plugins$#D', 'admin'],
         ['POST', '#^/api/plugins/' . Plugins::ID . '/(?:enable|disable)$#D', 'admin'],
+        // Asking for a page to be published and taking it back; sending it back is for those who
+        // may publish (review.md §5). Publishing what was asked for is "publish" above.
+        ['GET', '#^/api/reviews$#D', 'edit'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/(?:request|withdraw)$#D', 'edit'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/reject$#D', 'publish'],
         ['GET', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users$#D', 'admin'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/(?:role|password|disabled)$#D', 'admin'],
@@ -64,6 +69,14 @@ final class Standalone
         ['GET', '#^/api/backups$#D', 'admin'],
         ['POST', '#^/api/backups$#D', 'admin'],
         ['POST', '#^/api/backups/' . self::BACKUP . '/restore$#D', 'admin'],
+        // The second step of signing in, and one's own sessions (§10). Someone who must set the second
+        // step up first may use only these, ping, signing out and their own password.
+        ['GET', '#^/api/account$#D', 'signed-in'],
+        // Confirming who one is again, before the weighty changes to others' accounts (§10.6).
+        ['POST', '#^/api/account/reauth$#D', 'signed-in'],
+        ['POST', '#^/api/account/second-factor/(?:begin|confirm|recovery-codes|remove)$#D', 'signed-in'],
+        ['POST', '#^/api/account/sessions/(?:' . Accounts::SESSION_ID . '/end|end-others)$#D', 'signed-in'],
+        ['POST', '#^/api/users/' . Accounts::NAME . '/second-factor$#D', 'admin'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -98,8 +111,19 @@ final class Standalone
         'no-passphrase' => 'サーバーに合言葉のファイルがありません。サイトの運営者が、WebGenEngine のデータのフォルダに first-admin.txt を置いてください',
         'passphrase-short' => '合言葉のファイルの合言葉が短すぎます（' . self::MIN_PASSPHRASE . ' 文字以上）。サイトの運営者が書き直してください',
         'wrong-passphrase' => '合言葉が違います',
+        'code-needed' => '認証アプリに出ている 6 桁の数字を入れてください。スマートフォンが手元に無いときは、予備のコードを入れます',
+        'code-failed' => 'コードが違います。アプリの数字は 30 秒ごとに変わるので、いま出ている数字を入れてください。予備のコードは 1 つにつき 1 回しか使えません',
+        'enroll' => 'このサイトでは 2 段階認証が必須です。続けるには、「アカウント」の画面で 2 段階認証を設定してください',
+        'no-pending' => '設定の途中の情報がありません。はじめからやり直してください',
+        'no-second-factor' => '2 段階認証を設定していません',
+        'second-factor-required' => 'このサイトでは 2 段階認証が必須のため、外せません。スマートフォンを替えるときは「設定し直す」を使ってください',
+        'no-session' => 'そのログインは、もう終わっています',
+        'current-session' => 'いま使っているこの画面のログインは、「ログアウト」で終えてください',
+        'code-locked' => 'コードの間違いが続いたため、認証アプリの数字は受け付けていません。予備のコードを入れてください（無ければ管理者に 2 段階認証を外してもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変えてください',
+        'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、そのコードも）をもう一度確かめます',
+        'current-code-failed' => 'いまの 2 段階認証のコード（認証アプリの 6 桁、または予備のコード）を入れてください。違っているか、入っていません',
     ];
-    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401];
+    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403];
 
     /** The passphrase for the first admin: a file the operator writes, at least this many characters. */
     public const MIN_PASSPHRASE = 20;
@@ -119,6 +143,8 @@ final class Standalone
     private \Closure $now;
     /** Who the change being answered is recorded under; null records nothing. */
     private ?string $actor = null;
+    /** Whether the one asking is signed in but must set up the second step before anything else (§10.3). */
+    private bool $enroll = false;
 
     public function __construct(
         private readonly Accounts $accounts,
@@ -162,6 +188,13 @@ final class Standalone
          * @var list<string>
          */
         private readonly array $siteHtaccessSkip = [],
+        /**
+         * Whether everyone must sign in with a second step (§10): someone without it may only set it
+         * up. The entry makes it so unless the operator says otherwise (requirements R6)
+         */
+        private readonly bool $secondFactorRequired = false,
+        /** The operator's file of names whose second step is taken off (§10.6); null: none */
+        private readonly ?string $secondFactorResetFile = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -310,6 +343,13 @@ final class Standalone
     public function handle(string $method, string $target, string $body, array $headers): array
     {
         $this->actor = null;
+        $this->enroll = false;
+        // The operator's file, for someone who lost both their phone and their recovery codes (§10.6).
+        if ($this->secondFactorResetFile !== null) {
+            foreach ($this->accounts->resetFromFile($this->secondFactorResetFile) as $name) {
+                $this->record('#operator', '/api/users/' . $name . '/second-factor', 200);
+            }
+        }
         // Only the names it is set up for: another name pointed at this server (DNS rebinding) is refused.
         if (!in_array(strtolower($headers['host'] ?? ''), $this->hosts, true)) {
             return self::refused($target, 403, 'forbidden');
@@ -342,8 +382,12 @@ final class Standalone
         if ($method === 'POST' && $account !== null) {
             $this->actor = $account['name'];
         }
+        $this->enroll = $account !== null && $this->secondFactorRequired && !$this->accounts->hasSecondFactor($account['name']);
         if ($need !== 'open' && $account === null) {
             $reply = self::refused($target, 401, 'unauthenticated');
+        } elseif ($this->enroll && $need !== 'open' && $need !== 'signed-in') {
+            // Signed in with the password only, where the second step is required: nothing but setting it up.
+            $reply = self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true, 'message' => self::MESSAGES['enroll']]);
         } elseif ($need !== 'open' && $need !== 'signed-in' && !in_array($need, $account['can'], true)) {
             $reply = self::json(403, ['ok' => false, 'reason' => 'forbidden', 'need' => $need, 'message' => self::MESSAGES[$need]]);
         } else {
@@ -361,6 +405,8 @@ final class Standalone
 
     private function answer(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
     {
+        // Api is told who asks (review.md §4): the name signed in, never what the browser sent.
+        $headers = ['x-svc-actor' => $account['name'] ?? ''] + $headers;
         if ($target === '/') {
             return [302, ['Location' => $this->base . '/editor/'] + self::HEADERS, ''];
         }
@@ -381,11 +427,15 @@ final class Standalone
                 // Nothing of the site before signing in: only that this server signs people in.
                 return self::json(401, ['ok' => false, 'reason' => 'unauthenticated', 'login' => true, 'message' => self::MESSAGES['unauthenticated']]);
             }
+            if ($this->enroll) {
+                // Nor before the second step is set up where it is required: who, and that it is needed.
+                return self::json(403, ['ok' => false, 'reason' => 'enroll', 'enroll' => true, 'account' => $account, 'message' => self::MESSAGES['enroll']]);
+            }
             [$status, $reply] = $this->api->handle('GET', '/api/ping', '', $headers);
             return self::json($status, $reply + ($status === 200 ? ['account' => $account] : []));
         }
         if ($target === '/api/login') {
-            return $this->login($body, $token);
+            return $this->login($body, $token, $headers);
         }
         if ($target === '/api/logout') {
             if ($token !== null) {
@@ -394,10 +444,16 @@ final class Standalone
             return self::json(200, ['ok' => true], ['Set-Cookie' => $this->cookieFor('')]);
         }
         if ($target === '/api/account/password') {
-            return $this->changePassword($body, $account);
+            return $this->changePassword($body, $account, $headers, $token);
+        }
+        if ($target === '/api/account' || str_starts_with($target, '/api/account/')) {
+            return $this->own($target, $body, $headers, (string) $token, $account);
+        }
+        if (preg_match('#^/api/users/(' . Accounts::NAME . ')/second-factor$#D', $target, $m) === 1) {
+            return $this->resetFor($m[1], $body, $account, (string) $token);
         }
         if ($target === '/api/users' || str_starts_with($target, '/api/users/')) {
-            return $this->manage($method, $target, $body, $account);
+            return $this->manage($method, $target, $body, $account, (string) $token);
         }
         if (str_starts_with($target, '/api/')) {
             [$status, $reply] = $this->api->handle($method, $target, $body, $headers);
@@ -415,19 +471,26 @@ final class Standalone
 
     // ------------------------------------------------------------ signing in
 
-    private function login(string $body, ?string $token): array
+    // With the second step set up, the password first answers "code-needed", and the page sends the
+    // name and password again with the code (§10.2): nothing of a half-done sign-in is kept here.
+    private function login(string $body, ?string $token, array $headers): array
     {
         // Recorded only once the password is checked: refusals before that (the limit) are not.
         $this->actor = null;
         $input = self::input($body);
-        if (!is_string($input['name'] ?? null) || !is_string($input['password'] ?? null)) {
+        $code = $input['code'] ?? null;
+        if (!is_string($input['name'] ?? null) || !is_string($input['password'] ?? null) || ($code !== null && (!is_string($code) || strlen($code) > 64))) {
             return self::failed('bad-request', 400);
         }
-        $result = $this->accounts->signIn(strtolower(trim($input['name'])), $input['password']);
+        $result = $this->accounts->signIn(strtolower(trim($input['name'])), $input['password'], $code, (string) ($headers['user-agent'] ?? ''));
         if (!$result['ok']) {
             // A failure that was checked is recorded, without the name typed (it may be a password).
+            // Past the password (asked for the code, or a wrong code) the name is someone's: it is
+            // kept, since a right password tried without the code is what to look for after a leak.
             if ($result['reason'] === 'login-failed') {
                 $this->actor = '';
+            } elseif (in_array($result['reason'], ['code-needed', 'code-failed', 'code-locked'], true)) {
+                $this->actor = strtolower(trim($input['name']));
             }
             return self::failed($result['reason'], 401);
         }
@@ -436,20 +499,124 @@ final class Standalone
             $this->accounts->signOut($token);
         }
         $this->actor = $result['account']['name'];
-        return self::json(200, ['ok' => true, 'account' => $result['account']], ['Set-Cookie' => $this->cookieFor($result['token'])]);
+        $enroll = $this->secondFactorRequired && !$this->accounts->hasSecondFactor($result['account']['name']);
+        return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []), ['Set-Cookie' => $this->cookieFor($result['token'])]);
     }
 
-    private function changePassword(string $body, array $account): array
+    private function changePassword(string $body, array $account, array $headers, ?string $token): array
     {
         $input = self::input($body);
-        if (!is_string($input['current'] ?? null) || !is_string($input['password'] ?? null)) {
+        $code = $input['code'] ?? null;
+        if (!is_string($input['current'] ?? null) || !is_string($input['password'] ?? null) || ($code !== null && (!is_string($code) || strlen($code) > 64))) {
             return self::failed('bad-request', 400);
         }
-        $result = $this->accounts->changePassword($account['name'], $input['current'], $input['password']);
+        $result = $this->accounts->changePassword($account['name'], $input['current'], $input['password'], (string) ($headers['user-agent'] ?? ''), (string) $token, $code);
         if (!$result['ok']) {
             return self::failed($result['reason'], 422);
         }
         return self::json(200, ['ok' => true, 'account' => $result['account']], ['Set-Cookie' => $this->cookieFor($result['token'])]);
+    }
+
+    // ------------------------------------------------------------ one's own second step and sessions (§10)
+
+    private function own(string $target, string $body, array $headers, string $token, array $account): array
+    {
+        $name = $account['name'];
+        if ($target === '/api/account') {
+            return self::json(200, [
+                'ok' => true,
+                'account' => $account,
+                'secondFactor' => $this->accounts->secondFactorState($name) + ['required' => $this->secondFactorRequired],
+                'sessions' => $this->accounts->sessionsOf($name, $token),
+            ]);
+        }
+        if ($target === '/api/account/second-factor/begin') {
+            $begun = $this->accounts->beginSecondFactor($name);
+            if (!$begun['ok']) {
+                return self::failed($begun['reason'], 409);
+            }
+            return self::json(200, ['ok' => true, 'secret' => $begun['secret']] + self::otpauth($name, $begun['secret'], self::hostOf($this->origins[0])));
+        }
+        if ($target === '/api/account/sessions/end-others') {
+            // Said in so many words, so a request sent without meaning it ends nothing.
+            if ((self::input($body)['all'] ?? null) !== true) {
+                return self::failed('bad-request', 400);
+            }
+            return self::json(200, $this->accounts->endOtherSessions($name, $token));
+        }
+        if (preg_match('#^/api/account/sessions/(' . Accounts::SESSION_ID . ')/end$#D', $target, $m) === 1) {
+            $ended = $this->accounts->endSession($name, $m[1], $token);
+            return $ended['ok'] ? self::json(200, $ended) : self::failed($ended['reason'], 409);
+        }
+        // The rest change one's second step: the password, and a code of the one in use if there is one.
+        $input = self::input($body);
+        $current = $input['current'] ?? null;
+        if (!is_string($input['password'] ?? null) || ($current !== null && (!is_string($current) || strlen($current) > 64))) {
+            return self::failed('bad-request', 400);
+        }
+        if ($target === '/api/account/second-factor/confirm') {
+            if (!is_string($input['code'] ?? null) || strlen($input['code']) > 64) {
+                return self::failed('bad-request', 400);
+            }
+            $done = $this->accounts->confirmSecondFactor($name, $input['password'], $input['code'], (string) ($headers['user-agent'] ?? ''), $current);
+            if (!$done['ok']) {
+                return self::failed($done['reason'], 422);
+            }
+            // Every other session of theirs ended (opened without it); this page goes on with a new one.
+            return self::json(200, ['ok' => true, 'account' => $done['account'], 'codes' => $done['codes']], ['Set-Cookie' => $this->cookieFor($done['token'])]);
+        }
+        if ($target === '/api/account/reauth') {
+            $confirmed = $this->accounts->confirmIdentity($name, $token, $input['password'], $current);
+            return $confirmed['ok'] ? self::json(200, $confirmed) : self::failed($confirmed['reason'], 422);
+        }
+        if ($target === '/api/account/second-factor/recovery-codes') {
+            $made = $this->accounts->newRecoveryCodes($name, $input['password'], $current);
+            return $made['ok'] ? self::json(200, $made) : self::failed($made['reason'], 422);
+        }
+        if ($target === '/api/account/second-factor/remove') {
+            // One's own choice, only where the site does not require it.
+            if ($this->secondFactorRequired) {
+                return self::failed('second-factor-required', 409);
+            }
+            $removed = $this->accounts->removeSecondFactor($name, $input['password'], $current);
+            return $removed['ok'] ? self::json(200, $removed) : self::failed($removed['reason'], 422);
+        }
+        // A way under /api/account/ given a row but not an answer here is answered with nothing.
+        return self::NOT_FOUND;
+    }
+
+    /**
+     * The address an authenticator app reads from the QR code: the app shows the issuer and the name.
+     * The issuer names the editor's host, unless the address would then be too long for the QR code
+     * the page makes (qr.mjs: 213 bytes); then it is "WebGenEngine" alone.
+     *
+     * @return array{uri: string, issuer: string}
+     */
+    public static function otpauth(string $name, string $secret, string $host): array
+    {
+        foreach (['WebGenEngine (' . $host . ')', 'WebGenEngine'] as $issuer) {
+            $uri = 'otpauth://totp/' . rawurlencode($issuer) . ':' . rawurlencode($name) . '?secret=' . $secret . '&issuer=' . rawurlencode($issuer);
+            if (strlen($uri) <= 213) {
+                break;
+            }
+        }
+        return ['uri' => $uri, 'issuer' => $issuer];
+    }
+
+    // An admin takes someone's second step off (they lost their phone and their recovery codes).
+    // One's own goes through one's own page, which needs the password.
+    private function resetFor(string $name, string $body, array $account, string $token): array
+    {
+        if ((self::input($body)['reset'] ?? null) !== true) {
+            return self::failed('bad-request', 400);
+        }
+        if ($name === $account['name']) {
+            return self::failed('self', 409);
+        }
+        if (!$this->accounts->identityConfirmed($token)) {
+            return self::failed('reauth', 403);
+        }
+        return self::result($this->accounts->resetSecondFactor($name));
     }
 
     // ------------------------------------------------------------ the first admin (§8.4)
@@ -500,7 +667,7 @@ final class Standalone
             'account' => $made['account'],
             'passphraseRemoved' => $removed,
             'siteHtaccess' => $site['state'],
-        ] + (isset($site['scripts']) ? ['siteScripts' => $site['scripts']] : []), ['Set-Cookie' => $this->cookieFor($made['token'])]);
+        ] + ($this->secondFactorRequired ? ['enroll' => true] : []) + (isset($site['scripts']) ? ['siteScripts' => $site['scripts']] : []), ['Set-Cookie' => $this->cookieFor($made['token'])]);
     }
 
     // Why no first admin can be made from the screen now, or null when one can.
@@ -532,7 +699,10 @@ final class Standalone
 
     // ------------------------------------------------------------ the users (admins only)
 
-    private function manage(string $method, string $target, string $body, array $account): array
+    // Making someone, making someone an admin and setting someone's password are weighty: whoever
+    // does them could keep the site (they would know that password). They need the admin to have
+    // confirmed who they are within REAUTH_MS (reauth), not just a screen left open (§10.6).
+    private function manage(string $method, string $target, string $body, array $account, string $token): array
     {
         if ($method === 'GET') {
             return self::json(200, ['ok' => true, 'users' => $this->accounts->users()]);
@@ -545,6 +715,9 @@ final class Standalone
             if (!is_string($input['name'] ?? null) || !is_string($input['role'] ?? null) || !is_string($input['password'] ?? null)) {
                 return self::failed('bad-request', 400);
             }
+            if (!$this->accounts->identityConfirmed($token)) {
+                return self::failed('reauth', 403);
+            }
             return self::result($this->accounts->addUser(strtolower(trim($input['name'])), $input['role'], $input['password']));
         }
         preg_match('#^/api/users/(' . Accounts::NAME . ')/(role|password|disabled)$#D', $target, $m);
@@ -556,6 +729,9 @@ final class Standalone
         $value = $input[$what] ?? null;
         if ($what === 'disabled' ? !is_bool($value) : !is_string($value)) {
             return self::failed('bad-request', 400);
+        }
+        if (($what === 'password' || ($what === 'role' && $value === 'admin')) && !$this->accounts->identityConfirmed($token)) {
+            return self::failed('reauth', 403);
         }
         return self::result(match ($what) {
             'role' => $this->accounts->setRole($name, $value),
