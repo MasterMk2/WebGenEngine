@@ -31,6 +31,9 @@ function refusal(res, fallback) {
 // The message last opened, to come back to in the list; and what the list says once back (a deletion).
 let lastOpened = null;
 let backWith = null;
+// The newest number the list shows: "delete all" goes no further (a message that came after the
+// list was read is not deleted unread).
+let shownUpTo = 0;
 
 async function showList() {
   $('list-view').hidden = false;
@@ -51,7 +54,7 @@ async function showList() {
   if (res.inquiries.length === 0) list.append(text('li', 'empty', 'まだ届いていません。公開サイトのフォームから送られると、ここに新しい順に並びます。'));
   $('bulk').hidden = res.inquiries.length === 0;
   $('delete-all').textContent = `すべて削除（${res.inquiries.length} 件）`;
-  $('delete-selected').disabled = true;
+  shownUpTo = res.inquiries.reduce((most, item) => Math.max(most, item.id), 0);
   for (const item of res.inquiries) {
     const line = listLine(item);
     const li = document.createElement('li');
@@ -69,6 +72,7 @@ async function showList() {
     if (line.summary !== '') li.append(text('p', 'inquiry-summary', line.summary));
     list.append(li);
   }
+  picked();
   $('kept').textContent = keptNote(res.kept, res.limit);
   if (backWith) {
     status('status', backWith, 'ok');
@@ -182,7 +186,9 @@ async function deleteMany(body, question) {
     status('status', refusal(res, '削除できませんでした。'), 'error');
     return;
   }
-  backWith = `${res.deleted} 件を削除しました。`;
+  backWith = body.all && res.kept > 0
+    ? `${res.deleted} 件を削除しました。一覧を開いたあとに届いた ${res.kept} 件は残しています。`
+    : `${res.deleted} 件を削除しました。`;
   await showList();
 }
 
@@ -193,5 +199,5 @@ $('delete-selected').addEventListener('click', () => {
 
 $('delete-all').addEventListener('click', () => {
   const n = document.querySelectorAll('.inquiry-pick').length;
-  deleteMany({ all: true }, `お問い合わせを、未読のものも含めてすべて（${n} 件）削除しますか？\n迷惑な送信が続いたあとなどに使います。元に戻せません。`);
+  deleteMany({ all: true, upTo: shownUpTo }, `お問い合わせを、未読のものも含めてすべて（${n} 件）削除しますか？\n迷惑な送信が続いたあとなどに使います。元に戻せません。`);
 });

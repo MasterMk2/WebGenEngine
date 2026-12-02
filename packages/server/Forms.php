@@ -583,18 +583,29 @@ final class Forms
         if ($method === 'GET' && $target === '/api/inquiries/count') {
             return [200, ['ok' => true, 'unread' => $this->unread(), 'kept' => $this->kept(), 'limit' => $this->limits['kept']]];
         }
-        // Many at once ({"ids": [..]}, or {"all": true}): after a flood of junk, the list is emptied
-        // without deleting them one by one (forms.md §4).
+        // Many at once ({"ids": [..]}, or {"all": true} with "upTo", the newest number the list
+        // showed): after a flood of junk, the list is emptied without deleting them one by one
+        // (forms.md §4). With "upTo", what came after the list was read is not deleted unread.
         if ($method === 'POST' && $target === '/api/inquiries/delete') {
+            $input ??= [];
             $ids = $input['ids'] ?? null;
-            $all = ($input['all'] ?? null) === true;
-            if (!$all && (!is_array($ids) || $ids === [] || count($ids) > self::MAX_DELETE || array_filter($ids, static fn ($i): bool => !is_int($i) || $i < 1) !== [])) {
+            $upTo = $input['upTo'] ?? null;
+            $byIds = !array_key_exists('all', $input) && !array_key_exists('upTo', $input)
+                && is_array($ids) && $ids !== [] && count($ids) <= self::MAX_DELETE
+                && array_filter($ids, static fn ($i): bool => !is_int($i) || $i < 1) === [];
+            $byAll = ($input['all'] ?? null) === true && !array_key_exists('ids', $input)
+                && ($upTo === null || (is_int($upTo) && $upTo >= 1));
+            if (!$byIds && !$byAll) {
                 return [400, ['ok' => false, 'reason' => 'bad-request']];
             }
             $deleted = 0;
             if ($this->hasTable()) {
-                if ($all) {
+                if ($byAll && $upTo === null) {
                     $deleted = (int) $this->db->exec('DELETE FROM form_messages');
+                } elseif ($byAll) {
+                    $q = $this->db->prepare('DELETE FROM form_messages WHERE id <= ?');
+                    $q->execute([$upTo]);
+                    $deleted = $q->rowCount();
                 } else {
                     $q = $this->db->prepare('DELETE FROM form_messages WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
                     $q->execute(array_values($ids));

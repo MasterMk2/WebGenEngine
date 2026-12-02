@@ -229,6 +229,11 @@ $refusals = [
     'from another site' => [$good, ['origin' => 'https://evil.example']],
     'from a sandboxed frame (Origin: null)' => [$good, ['origin' => 'null']],
     'from another site, said by Referer only' => [$good, ['origin' => null, 'referer' => 'https://evil.example/form.html']],
+    'a Referer with the site\'s name before an @' => [$good, ['origin' => null, 'referer' => 'https://example.com@evil.example/form.html']],
+    'from the site over http' => [$good, ['origin' => 'http://example.com']],
+    'from the site on another port' => [$good, ['origin' => 'https://example.com:8443']],
+    'sent as multipart/form-data (a file)' => [$good, ['content-type' => 'multipart/form-data; boundary=x']],
+    'sent as text/plain' => [$good, ['content-type' => 'text/plain']],
 ];
 foreach ($refusals as $what => [$fields, $h]) {
     [$status, $location] = $send($fields, $h);
@@ -365,17 +370,25 @@ check($status === 403, 'a writer may not ask how many either');
 $ids = array_column($listed['inquiries'], 'id');
 check($forms->manage('GET', '/api/inquiries/' . $ids[0] . '/delete', null)[0] === 405 && $req('GET', '/api/inquiries/' . $ids[0], null, 'editor')[0] === 200, 'deleting one is a POST only; any other way does nothing (405)');
 $bad = [];
-foreach ([['ids' => []], ['ids' => ['1']], ['ids' => [0]], ['ids' => [1.5]], ['ids' => 1], ['all' => 'yes'], ['all' => false], [], ['ids' => range(1, Forms::MAX_DELETE + 1)]] as $input) {
+$shapes = [['ids' => []], ['ids' => ['1']], ['ids' => [0]], ['ids' => [1.5]], ['ids' => 1], ['all' => 'yes'], ['all' => false], [], ['ids' => range(1, Forms::MAX_DELETE + 1)],
+    ['all' => true, 'upTo' => 0], ['all' => true, 'upTo' => '9'], ['all' => true, 'ids' => [$ids[0]]], ['ids' => [$ids[0]], 'upTo' => 9], ['ids' => [$ids[0]], 'all' => false]];
+foreach ($shapes as $input) {
     $bad[] = $req('POST', '/api/inquiries/delete', $input, 'editor')[0];
 }
-check($bad === array_fill(0, 9, 400) && $req('GET', '/api/inquiries/count', null, 'editor')[2]['kept'] === $listed['kept'], 'many at once: numbers (1 to ' . Forms::MAX_DELETE . ' of them), or all: true; nothing else, and nothing is deleted');
+check($bad === array_fill(0, count($shapes), 400) && $req('GET', '/api/inquiries/count', null, 'editor')[2]['kept'] === $listed['kept'], 'many at once: numbers (1 to ' . Forms::MAX_DELETE . ' of them), or all: true; nothing else, and nothing is deleted');
 [$status] = $req('POST', '/api/inquiries/delete', ['ids' => [$ids[0]]], 'writer');
 [$status2] = $req('POST', '/api/inquiries/delete', ['all' => true], 'editor', ['x-wge-request' => '']);
 check($status === 403 && $status2 === 403, 'a writer may not delete them, nor a request without the editor\'s header');
 [$status, , $body] = $req('POST', '/api/inquiries/delete', ['ids' => [$ids[0], $ids[1], 99999]], 'editor');
 check($status === 200 && $body['deleted'] === 2 && $body['kept'] === $listed['kept'] - 2 && $req('GET', '/api/inquiries/' . $ids[1], null, 'editor')[0] === 404 && $req('GET', '/api/inquiries/' . $ids[2], null, 'editor')[0] === 200, 'the ones named are deleted; one not there is passed over');
+// One more comes after the list was read: "all" up to the newest the list showed leaves it.
+$clock += 600_001;
+[, $location] = $send(['name' => 'late'], [], 'other', 'second');
+[$status, , $body] = $req('POST', '/api/inquiries/delete', ['all' => true, 'upTo' => max($ids)], 'editor');
+$left = $req('GET', '/api/inquiries', null, 'editor')[2]['inquiries'];
+check($location === $sent && $status === 200 && $body === ['wge' => 1, 'ok' => true, 'deleted' => $listed['kept'] - 2, 'unread' => 1, 'kept' => 1] && count($left) === 1 && $left[0]['id'] > max($ids), 'all at once, read or not, up to the newest the list showed: one that came later is left');
 [$status, , $body] = $req('POST', '/api/inquiries/delete', ['all' => true], 'editor');
-check($status === 200 && $body === ['wge' => 1, 'ok' => true, 'deleted' => $listed['kept'] - 2, 'unread' => 0, 'kept' => 0] && $req('GET', '/api/inquiries', null, 'editor')[2]['inquiries'] === [], 'all at once, read or not (after a flood of junk)');
+check($status === 200 && $body === ['wge' => 1, 'ok' => true, 'deleted' => 1, 'unread' => 0, 'kept' => 0] && $req('GET', '/api/inquiries', null, 'editor')[2]['inquiries'] === [], 'all, without a number: every one');
 check((int) $db->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 0 && str_contains((string) file_get_contents($audit), '/api/inquiries/delete'), 'gone from the database, and in the record of changes');
 [, $location] = $send(['name' => 'z'], [], 'other', 'second');
 check($location === $sent, 'and the form takes messages again');
