@@ -58,12 +58,15 @@ async function load() {
   $('second-factor-state').textContent = s.on
     ? `設定済みです（${day(s.since)} から）。予備のコードは残り ${s.codesLeft} 個です。${s.codesLeft <= 3 ? '少なくなったので、作り直してください。' : ''}`
     : s.required ? 'まだ設定していません。このサイトでは必須です。' : 'まだ設定していません。';
+  // Wrong codes before the last right one: someone may know the password.
+  if (s.on && s.missed > 0) status('second-factor-status', `前回ログインするまでに、コードの間違いが ${s.missed} 回ありました。心当たりが無ければ、パスワードを変えてください。`, 'error');
   $('second-factor-begin').textContent = s.on ? '設定し直す（スマートフォンを替えたとき）' : '設定する';
   $('codes-open').hidden = !s.on;
   $('remove-open').hidden = !s.on || s.required;
   // Moving it to another phone asks for a code of the one in use too.
   for (const el of document.querySelectorAll('.when-on')) el.hidden = !s.on;
   $('enroll-current').required = s.on;
+  $('own-code').required = s.on;
   showSessions(res.sessions);
 }
 
@@ -282,7 +285,7 @@ $('password-form').addEventListener('submit', async (e) => {
     status('password-status', '新しいパスワードが 2 つで違います。同じものを入れてください。', 'error');
     return;
   }
-  const res = await send('/account/password', { current: $('own-current').value, password: $('own-new').value });
+  const res = await send('/account/password', { current: $('own-current').value, password: $('own-new').value, ...(state?.on ? { code: $('own-code').value } : {}) });
   if (!res.ok) {
     status('password-status', said(res, '変えられませんでした。もう一度試してください。'), 'error');
     return;
@@ -293,6 +296,68 @@ $('password-form').addEventListener('submit', async (e) => {
 });
 
 // ------------------------------------------------------------ the users (admins only)
+
+// Making someone, making an admin, setting someone's password and taking off someone's second step
+// ask the admin to confirm who they are first (403 reauth, standalone.md §10.6): a window asks for
+// the password (and a code of the second step), then the change is sent again.
+async function weighty(path, body) {
+  const res = await send(path, body);
+  if (res.reason !== 'reauth') return res;
+  return (await reauth(res)) ? send(path, body) : res;
+}
+
+function reauth(refusal) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.className = 'signin-dialog';
+    d.setAttribute('aria-labelledby', 'reauth-title');
+    const form = document.createElement('form');
+    form.method = 'dialog';
+    const title = Object.assign(document.createElement('h2'), { id: 'reauth-title', textContent: 'あなたであることを確かめます' });
+    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: said(refusal, 'この操作の前に、パスワードをもう一度確かめます。') + ' 確かめてから 10 分間は、聞かずに続けられます。' });
+    const name = Object.assign(document.createElement('input'), { type: 'text', autocomplete: 'username', value: me.name, hidden: true });
+    const label = Object.assign(document.createElement('label'), { htmlFor: 'reauth-password', textContent: 'あなたのパスワード' });
+    const password = Object.assign(document.createElement('input'), { id: 'reauth-password', type: 'password', autocomplete: 'current-password', required: true });
+    const parts = [title, note, name, label, password];
+    let code = null;
+    if (state?.on) {
+      const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'reauth-code', textContent: '2 段階認証のコード（アプリの 6 桁、または予備のコード）' });
+      code = Object.assign(document.createElement('input'), { id: 'reauth-code', inputMode: 'numeric', autocomplete: 'one-time-code', spellcheck: false, maxLength: 20, required: true });
+      parts.push(codeLabel, code);
+    }
+    const problem = Object.assign(document.createElement('p'), { className: 'posts-status error' });
+    problem.setAttribute('role', 'status');
+    const buttons = document.createElement('div');
+    buttons.className = 'signin-buttons';
+    const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: '確かめる' });
+    const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'やめる' });
+    buttons.append(ok, cancel);
+    form.append(...parts, problem, buttons);
+    d.append(form);
+    let done = false;
+    cancel.addEventListener('click', () => d.close());
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      ok.disabled = true;
+      const res = await send('/account/reauth', { password: password.value, ...(code ? { current: code.value } : {}) });
+      ok.disabled = false;
+      if (!res.ok) {
+        problem.textContent = said(res, '確かめられませんでした。もう一度試してください。');
+        (res.reason === 'wrong-password' || !code ? password : code).select();
+        return;
+      }
+      done = true;
+      d.close();
+    });
+    d.addEventListener('close', () => {
+      d.remove();
+      resolve(done);
+    });
+    document.body.append(d);
+    d.showModal();
+    password.focus();
+  });
+}
 
 const admin = me.can.includes('admin');
 if (admin && !enrolling) {
@@ -329,7 +394,7 @@ function userRow(user) {
   role.setAttribute('aria-label', `${user.name} の役割`);
   for (const [value, label] of Object.entries(ROLE_NAMES)) role.append(new Option(label, value, false, value === user.role));
   role.addEventListener('change', async () => {
-    const res = await send(`/users/${user.name}/role`, { role: role.value });
+    const res = await weighty(`/users/${user.name}/role`, { role: role.value });
     if (!res.ok) role.value = user.role;
     else user.role = role.value;
     status('users-status', res.ok ? `${user.name} を${ROLE_NAMES[user.role]}にしました。` : said(res, '役割を変えられませんでした。'), res.ok ? 'ok' : 'error');
@@ -340,7 +405,7 @@ function userRow(user) {
     password.setAttribute('aria-label', `${user.name} の新しいパスワード`);
     const reset = Object.assign(document.createElement('button'), { type: 'button', textContent: '再設定' });
     reset.addEventListener('click', async () => {
-      const res = await send(`/users/${user.name}/password`, { password: password.value });
+      const res = await weighty(`/users/${user.name}/password`, { password: password.value });
       if (res.ok) password.value = '';
       status('users-status', res.ok ? `${user.name} のパスワードを再設定しました。本人に直接伝えてください。` : said(res, '再設定できませんでした。'), res.ok ? 'ok' : 'error');
     });
@@ -349,7 +414,7 @@ function userRow(user) {
       const off = Object.assign(document.createElement('button'), { type: 'button', textContent: '2 段階認証を外す' });
       off.addEventListener('click', async () => {
         if (!window.confirm(`${user.name} の 2 段階認証を外しますか？\nスマートフォンと予備のコードを両方無くしたときに使います。本人のログインは終わり、次のログインで設定し直します。`)) return;
-        const res = await send(`/users/${user.name}/second-factor`, { reset: true });
+        const res = await weighty(`/users/${user.name}/second-factor`, { reset: true });
         status('users-status', res.ok ? `${user.name} の 2 段階認証を外しました。本人に、ログインして設定し直すよう伝えてください。` : said(res, '外せませんでした。'), res.ok ? 'ok' : 'error');
         if (res.ok) await listUsers();
       });
@@ -370,7 +435,7 @@ function userRow(user) {
 
 $('add-user').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const res = await send('/users', { name: $('add-name').value, role: $('add-role').value, password: $('add-password').value });
+  const res = await weighty('/users', { name: $('add-name').value, role: $('add-role').value, password: $('add-password').value });
   if (!res.ok) {
     status('users-status', said(res, '足せませんでした。'), 'error');
     return;

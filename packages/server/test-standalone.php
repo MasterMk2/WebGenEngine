@@ -462,6 +462,13 @@ removeTree($plData);
 check($status === 403 && $body['need'] === 'admin', 'only an admin lists the users');
 [$status, , $body] = $req('GET', '/api/users', null, 'admin');
 check($status === 200 && array_column($body['users'], 'name') === ['admin', 'away', 'editor', 'writer'] && $body['users'][1]['disabled'] === true, 'an admin lists them, the disabled marked');
+// Making someone, making an admin and setting a password need the admin to confirm who they are first (§10.6).
+[$status, , $body] = $req('POST', '/api/users', ['name' => 'Hanako', 'role' => 'writer', 'password' => 'hanako-password'], 'admin');
+check($status === 403 && $body['reason'] === 'reauth' && count($accounts->users()) === 4, 'an admin\'s open screen alone does not make anyone (403 reauth)');
+[$status, , $body] = $req('POST', '/api/account/reauth', ['password' => 'not-the-password'], 'admin');
+check($status === 409 && $body['reason'] === 'wrong-password', 'confirming who one is needs one\'s password');
+[$status, , $body] = $req('POST', '/api/account/reauth', ['password' => $pw['admin']], 'admin');
+check($status === 200 && $body['until'] === $clock + Accounts::REAUTH_MS, 'with it, the weighty changes are open for 10 minutes');
 [$status, , $body] = $req('POST', '/api/users', ['name' => 'Hanako', 'role' => 'writer', 'password' => 'hanako-password'], 'admin');
 check($status === 200 && $body['user']['name'] === 'hanako' && $body['user']['role'] === 'writer', 'an admin adds someone (the name in lower case)');
 [$status, , $body] = $req('POST', '/api/users', ['name' => 'hanako', 'role' => 'writer', 'password' => 'hanako-password'], 'admin');
@@ -501,6 +508,7 @@ $req('POST', '/api/users/hanako/role', ['role' => 'admin'], 'admin');
 check($status === 200 && $body['user']['role'] === 'editor', 'with another admin, an admin can step down');
 [$status, , $body] = $req('POST', '/api/users/hanako/role', ['role' => 'writer'], 'hanako');
 check($status === 409 && $body['reason'] === 'last-admin', 'and then the other is the last');
+$req('POST', '/api/account/reauth', ['password' => 'hanako-new-password'], 'hanako');
 $req('POST', '/api/users/admin/role', ['role' => 'admin'], 'hanako');
 [$status] = $req('POST', '/api/users/hanako/disabled', ['disabled' => true], 'admin');
 check($status === 200, 'an admin disables another admin');
@@ -787,7 +795,7 @@ foreach ([['GET', '/api/pages'], ['POST', '/api/pages/top/load'], ['GET', '/api/
     check($status === 403 && ($body['reason'] ?? null) === 'enroll', "{$m} {$p} before the second step is set up: 403 enroll ({$status})");
 }
 [$status, , $body] = $tfReq('GET', '/api/account', null, 'chief');
-check($status === 200 && $body['secondFactor'] === ['on' => false, 'since' => null, 'codesLeft' => 0, 'pending' => false, 'required' => true] && count($body['sessions']) === 1 && $body['sessions'][0]['current'] === true && $body['sessions'][0]['agent'] === 'Mozilla/5.0 (Windows NT 10.0) Chrome/140', 'one\'s own page: not set up, required, this one session and what it was opened from (no control characters)');
+check($status === 200 && $body['secondFactor'] === ['on' => false, 'since' => null, 'codesLeft' => 0, 'pending' => false, 'missed' => 0, 'required' => true] && count($body['sessions']) === 1 && $body['sessions'][0]['current'] === true && $body['sessions'][0]['agent'] === 'Mozilla/5.0 (Windows NT 10.0) Chrome/140', 'one\'s own page: not set up, required, this one session and what it was opened from (no control characters)');
 // Another browser of chief's, signed in with the password too.
 $tfReq('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1'], 'chief-phone');
 [$status, , $begun] = $tfReq('POST', '/api/account/second-factor/begin', [], 'chief');
@@ -927,6 +935,14 @@ check(!in_array($deputyId, array_column($body['sessions'], 'id'), true) && $stat
 check($status === 200 && array_column($body['users'], 'secondFactor', 'name') === ['chief' => true, 'deputy' => true, 'pen' => false], 'admins see who has it set up');
 [$status] = $tfReq('POST', '/api/users/deputy/second-factor', [], 'chief');
 check($status === 400 && $tfAccounts->hasSecondFactor('deputy'), 'taking it off needs "reset": true');
+[$status, , $body] = $tfReq('POST', '/api/users/deputy/second-factor', ['reset' => true], 'chief');
+check($status === 403 && $body['reason'] === 'reauth' && $tfAccounts->hasSecondFactor('deputy'), 'and the admin to confirm who they are first');
+[$status, , $body] = $tfReq('POST', '/api/account/reauth', ['password' => 'chief-password-1'], 'chief');
+check($status === 409 && $body['reason'] === 'current-code-failed', 'someone with the second step confirms with its code too');
+$tfClock += 30_000;
+[$status] = $tfReq('POST', '/api/account/reauth', ['password' => 'chief-password-1', 'current' => $code($secret)], 'chief');
+[$roleStatus] = $tfReq('POST', '/api/users/pen/role', ['role' => 'editor'], 'chief');
+check($status === 200 && $roleStatus === 200, 'confirmed with the password and the code; making someone an editor needs no confirming');
 [$status, , $body] = $tfReq('POST', '/api/users/chief/second-factor', ['reset' => true], 'chief');
 check($status === 409 && $body['reason'] === 'self', 'not one\'s own (that is one\'s own page, with the password)');
 [$status] = $tfReq('POST', '/api/users/deputy/second-factor', ['reset' => true], 'chief');
@@ -935,6 +951,10 @@ check($status === 200 && !$tfAccounts->hasSecondFactor('deputy') && $tfAccounts-
 check($status === 200 && ($body['enroll'] ?? null) === true, 'they sign in with the password, to set it up again');
 [$status, , $body] = $tfReq('POST', '/api/users/nobody/second-factor', ['reset' => true], 'chief');
 check($status === 404 && $body['reason'] === 'no-user', 'no one of that name');
+$tfClock += Accounts::REAUTH_MS;
+[$status, , $body] = $tfReq('POST', '/api/users/pen/role', ['role' => 'admin'], 'chief');
+[$writerStatus] = $tfReq('POST', '/api/users/pen/role', ['role' => 'writer'], 'chief');
+check($status === 403 && $body['reason'] === 'reauth' && $writerStatus === 200, 'ten minutes later it is closed again: making an admin needs confirming, a writer does not');
 
 // The only admin lost both, on a server with no command line: the operator's file (§10.6).
 file_put_contents($tfReset, "\xEF\xBB\xBFChief\r\nno one\r\n");
@@ -1037,15 +1057,25 @@ $tfDb->prepare('INSERT INTO sessions (token_hash, user, created_at, seen_at) VAL
 check($tfAccounts->session($late) === null && $tfDb->query("SELECT COUNT(*) FROM sessions WHERE token_hash = '" . hash('sha256', $late) . "'")->fetchColumn() === 0, 'one written after it, without the code, is no session (and goes)');
 $tfDb->prepare('INSERT INTO sessions (token_hash, user, created_at, seen_at) VALUES (?, ?, ?, ?)')->execute([hash('sha256', $late), 'pen', $tfClock, $tfClock]);
 $changed = $tfAccounts->changePassword('pen', 'pen-password-12', 'pen-password-123', '', $late);
+check(!$changed['ok'] && $changed['reason'] === 'current-code-failed', 'changing one\'s password needs a code of the second step too');
+$tfClock += 30_000;
+$changed = $tfAccounts->changePassword('pen', 'pen-password-12', 'pen-password-123', '', $late, $code($penSecret));
 check($changed['ok'] && $tfAccounts->session($changed['token']) === null, 'nor does changing the password from such a session make one that passed');
 $tfClock += 30_000;
 $tfReq('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-123', 'code' => $code($penSecret)], 'pen');
-$changed = $tfAccounts->changePassword('pen', 'pen-password-123', 'pen-password-12', '', $tfJar['pen']);
-check($changed['ok'] && $tfAccounts->session($changed['token']) !== null, 'from one that passed, the new session passed too');
+$tfClock += 30_000;
+[$status, , $body] = $tfReq('POST', '/api/account/password', ['current' => 'pen-password-123', 'password' => 'pen-password-12', 'code' => $code($penSecret)], 'pen');
+check($status === 200 && $tfAccounts->session($tfJar['pen']) !== null, 'from one that passed (over HTTP, with the code), the new session passed too');
+
+// Moving it with a recovery code as the code in use: a mistyped new code does not use that up.
+$penCodes = $tfAccounts->newRecoveryCodes('pen', 'pen-password-12', $code($penSecret, 1))['codes'] ?? [];
+$moved = $tfReq('POST', '/api/account/second-factor/begin', [], 'pen')[2]['secret'];
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'pen-password-12', 'code' => $wrongCode($moved), 'current' => $penCodes[5]], 'pen');
+check($status === 401 && $body['reason'] === 'code-failed' && $tfAccounts->secondFactorState('pen')['codesLeft'] === 10, 'a mistyped new code fails before the code in use is taken (the recovery code is kept)');
+$tfDb->exec("UPDATE second_factors SET pending = NULL, pending_at = NULL WHERE user = 'pen'");
 
 // Wrong codes in a row: after ten, the app's codes are not taken; a recovery code is, and clears it.
 $tfReq('POST', '/api/logout', [], 'pen');
-$penCodes = $tfAccounts->newRecoveryCodes('pen', 'pen-password-12', $code($penSecret, 1))['codes'] ?? [];
 $penIn = static fn (string $with): array => $tfReq('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-12', 'code' => $with], 'pen');
 for ($i = 1; $i <= 10; $i++) {
     [$status, , $body] = $penIn($wrongCode($penSecret));
@@ -1058,10 +1088,12 @@ $tfClock += 30_000;
 [$status, , $body] = $penIn($code($penSecret));
 check($status === 423 && $body['reason'] === 'code-locked', 'then even the right code from the app is not taken');
 [$status] = $penIn($penCodes[0]);
+$missed = $tfAccounts->secondFactorState('pen')['missed'];
 $tfReq('POST', '/api/logout', [], 'pen');
 $tfClock += 30_000;
 [$after] = $penIn($code($penSecret));
 check(count($penCodes) === 10 && $status === 200 && $after === 200, 'a recovery code still signs in, and clears the count');
+check($missed === 11 && $tfAccounts->secondFactorState('pen')['missed'] === 0, 'the wrong codes before a right one are kept for the person\'s page (11 here), until the next right one');
 
 // The address for the QR code stays short enough for it.
 $short = Standalone::otpauth('chief', 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', 'cms.example.com');

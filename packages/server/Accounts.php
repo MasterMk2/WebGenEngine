@@ -49,6 +49,8 @@ final class Accounts
     private const PENDING_MS = 15 * 60_000;
     /** The operator's file is read once it has not changed for this long (it may be being written). */
     private const SETTLED_SECONDS = 5;
+    /** After confirming who one is again (reauth), the weighty changes to others' accounts are open this long. */
+    public const REAUTH_MS = 10 * 60_000;
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -102,6 +104,7 @@ final class Accounts
             confirmed_at INTEGER,
             last_step INTEGER NOT NULL DEFAULT 0,
             failures INTEGER NOT NULL DEFAULT 0,
+            missed INTEGER NOT NULL DEFAULT 0,
             pending TEXT,
             pending_at INTEGER
         )');
@@ -119,7 +122,8 @@ final class Accounts
         $db->exec('CREATE TABLE IF NOT EXISTS session_info (
             token_hash TEXT PRIMARY KEY,
             agent TEXT NOT NULL DEFAULT \'\',
-            second INTEGER NOT NULL DEFAULT 0
+            second INTEGER NOT NULL DEFAULT 0,
+            confirmed_at INTEGER
         )');
         // Files the operator put in the data folder that were acted on, so one that cannot be removed is not acted on again.
         $db->exec('CREATE TABLE IF NOT EXISTS operator_files (
@@ -330,7 +334,7 @@ final class Accounts
     // One's own new password needs the one in use, and ends every session of theirs; the one
     // asking gets a new session (signing in again, in effect), marked as theirs was ($token's):
     // never more than it was, so a session that did not pass the second step does not become one.
-    public function changePassword(string $name, string $current, string $password, string $agent = '', string $token = ''): array
+    public function changePassword(string $name, string $current, string $password, string $agent = '', string $token = '', ?string $code = null): array
     {
         if (($problem = self::passwordProblem($password)) !== null) {
             return ['ok' => false, 'reason' => $problem];
@@ -343,6 +347,14 @@ final class Accounts
         $user = $this->row('SELECT name, password_hash, role, disabled FROM users WHERE name = ?', [$name]);
         if (!$this->passwordMatches($current, $user)) {
             return ['ok' => false, 'reason' => 'wrong-password'];
+        }
+        // With the second step, a code of it too: an open screen and the password alone do not
+        // shut the person out (§10.4).
+        if ($this->hasSecondFactor($name)) {
+            $taken = $code === null || trim($code) === '' ? 'failed' : $this->takeCode($name, $code);
+            if ($taken !== 'ok') {
+                return ['ok' => false, 'reason' => $taken === 'locked' ? 'code-locked' : 'current-code-failed'];
+            }
         }
         $this->run('DELETE FROM login_attempts WHERE id = ?', [$attempt]);
         $second = $this->passedSecond($token);
@@ -376,6 +388,36 @@ final class Accounts
             $this->run('UPDATE sessions SET seen_at = ? WHERE token_hash = ?', [$now, $hash]);
         }
         return self::account((string) $row['user'], (string) $row['role']);
+    }
+
+    /**
+     * One confirms who one is again (the password, and a code of the second step if one has it),
+     * counted as signing in is; the weighty changes to others' accounts are then open to this
+     * session for REAUTH_MS (§10.6). A screen left open is not enough to make an admin.
+     */
+    public function confirmIdentity(string $name, string $token, string $password, ?string $current = null): array
+    {
+        if (preg_match(self::TOKEN, $token) !== 1) {
+            return ['ok' => false, 'reason' => 'bad-request'];
+        }
+        $checked = $this->checkOwnPassword($name, $password, $current);
+        if (!$checked['ok']) {
+            return $checked;
+        }
+        $hash = hash('sha256', $token);
+        $this->run('INSERT OR IGNORE INTO session_info (token_hash, agent, second) VALUES (?, \'\', 0)', [$hash]);
+        $this->run('UPDATE session_info SET confirmed_at = ? WHERE token_hash = ?', [($this->now)(), $hash]);
+        return ['ok' => true, 'until' => ($this->now)() + self::REAUTH_MS];
+    }
+
+    /** Whether the session with this token confirmed who it is within REAUTH_MS. */
+    public function identityConfirmed(string $token): bool
+    {
+        if (preg_match(self::TOKEN, $token) !== 1) {
+            return false;
+        }
+        $at = $this->value('SELECT confirmed_at FROM session_info WHERE token_hash = ?', [hash('sha256', $token)]);
+        return $at !== null && ($this->now)() - (int) $at < self::REAUTH_MS;
     }
 
     /** Whether the session with this token passed the second step when it was opened. */
@@ -451,17 +493,20 @@ final class Accounts
      * For the person's own page: whether it is set up, since when, how many recovery codes are left
      * unused, and whether a new secret is waiting for its first code.
      *
-     * @return array{on: bool, since: int|null, codesLeft: int, pending: bool}
+     * "missed" is how many wrong codes came before the last right one (someone may know the password).
+     *
+     * @return array{on: bool, since: int|null, codesLeft: int, pending: bool, missed: int}
      */
     public function secondFactorState(string $name): array
     {
-        $row = $this->row('SELECT secret, confirmed_at, pending FROM second_factors WHERE user = ?', [$name]);
+        $row = $this->row('SELECT secret, confirmed_at, pending, missed FROM second_factors WHERE user = ?', [$name]);
         $on = $row !== null && $row['secret'] !== null;
         return [
             'on' => $on,
             'since' => $on ? (int) $row['confirmed_at'] : null,
             'codesLeft' => $on ? (int) $this->value('SELECT COUNT(*) FROM recovery_codes WHERE user = ? AND used_at IS NULL', [$name]) : 0,
             'pending' => $row !== null && $row['pending'] !== null,
+            'missed' => $on ? (int) $row['missed'] : 0,
         ];
     }
 
@@ -495,14 +540,20 @@ final class Accounts
      */
     public function confirmSecondFactor(string $name, string $password, string $code, string $agent = '', ?string $current = null): array
     {
-        $checked = $this->checkOwnPassword($name, $password, $current);
-        if (!$checked['ok']) {
-            return $checked;
+        $attempt = $this->beginAttempt($name);
+        if ($attempt === null) {
+            return ['ok' => false, 'reason' => 'throttled'];
+        }
+        $user = $this->row('SELECT name, password_hash, role, disabled FROM users WHERE name = ?', [$name]);
+        if (!$this->passwordMatches($password, $user)) {
+            return ['ok' => false, 'reason' => 'wrong-password'];
         }
         $plain = self::plainCode($code);
-        // A wrong code here guesses nothing: the secret is the one this person was just given.
-        $done = $this->write(function () use ($name, $plain): array {
-            $row = $this->row('SELECT pending, pending_at FROM second_factors WHERE user = ?', [$name]);
+        // The new code and the deadline are checked before the code in use is taken, all under one
+        // lock: a mistyped new code does not use up a recovery code. A wrong new code guesses nothing
+        // (the secret is the one this person was just given).
+        $done = $this->write(function () use ($name, $plain, $current): array {
+            $row = $this->row('SELECT pending, pending_at, secret FROM second_factors WHERE user = ?', [$name]);
             if ($row === null || $row['pending'] === null || ($this->now)() - (int) $row['pending_at'] > self::PENDING_MS) {
                 return ['ok' => false, 'reason' => 'no-pending'];
             }
@@ -510,15 +561,27 @@ final class Accounts
             if ($step === null) {
                 return ['ok' => false, 'reason' => 'code-failed'];
             }
-            $this->run('UPDATE second_factors SET secret = pending, confirmed_at = ?, last_step = ?, failures = 0, pending = NULL, pending_at = NULL WHERE user = ?', [($this->now)(), $step, $name]);
+            if ($row['secret'] !== null) {
+                $taken = $current === null || trim($current) === '' ? 'failed' : $this->takeCodeLocked($name, $current);
+                if ($taken !== 'ok') {
+                    // Committed, so a wrong code in use is counted (failures) as at signing in.
+                    return ['ok' => true, 'refused' => $taken === 'locked' ? 'code-locked' : 'current-code-failed'];
+                }
+            }
+            $this->run('UPDATE second_factors SET secret = pending, confirmed_at = ?, last_step = ?, failures = 0, missed = 0, pending = NULL, pending_at = NULL WHERE user = ?', [($this->now)(), $step, $name]);
             $codes = $this->makeRecoveryCodes($name);
             $this->run('DELETE FROM sessions WHERE user = ?', [$name]);
             return ['ok' => true, 'codes' => $codes];
         });
+        if (isset($done['refused'])) {
+            // The attempt stays recorded as a failure.
+            return ['ok' => false, 'reason' => $done['refused']];
+        }
+        $this->forgetAttempt($attempt);
         if (!$done['ok']) {
             return $done;
         }
-        return ['ok' => true, 'token' => $this->newSession($name, $agent, true), 'account' => self::account($name, (string) $checked['role']), 'codes' => $done['codes']];
+        return ['ok' => true, 'token' => $this->newSession($name, $agent, true), 'account' => self::account($name, (string) $user['role']), 'codes' => $done['codes']];
     }
 
     /** New recovery codes in place of all the old ones, with one's password and a code (counted as signing in is). */
@@ -662,8 +725,14 @@ final class Accounts
     // the count. Answers "ok", "failed" or "locked" (the app's codes are not taken now).
     private function takeCode(string $name, string $code): string
     {
+        return $this->write(fn (): array => ['ok' => true, 'taken' => $this->takeCodeLocked($name, $code)])['taken'];
+    }
+
+    // takeCode's work, for a caller that holds the write lock already.
+    private function takeCodeLocked(string $name, string $code): string
+    {
         $plain = self::plainCode($code);
-        return $this->write(function () use ($name, $plain): array {
+        return (function () use ($name, $plain): array {
             $row = $this->row('SELECT secret, last_step, failures FROM second_factors WHERE user = ? AND secret IS NOT NULL', [$name]);
             if ($row === null) {
                 return ['ok' => true, 'taken' => 'failed'];
@@ -682,13 +751,13 @@ final class Accounts
                 $taken = $stmt->rowCount() === 1;
             }
             if ($taken) {
-                $this->run('UPDATE second_factors SET failures = 0 WHERE user = ?', [$name]);
+                // How many wrong ones came before this right one is kept, for the person's page.
+                $this->run('UPDATE second_factors SET missed = failures, failures = 0 WHERE user = ?', [$name]);
                 return ['ok' => true, 'taken' => 'ok'];
             }
             $this->run('UPDATE second_factors SET failures = failures + 1 WHERE user = ?', [$name]);
-            // Committed (ok: true) so the count stays.
             return ['ok' => true, 'taken' => (int) $row['failures'] + 1 >= self::CODE_FAILURES ? 'locked' : 'failed'];
-        })['taken'];
+        })()['taken'];
     }
 
     // The time step whose code this is (now, or one step either side), when it is after $after; else null.
@@ -809,11 +878,13 @@ final class Accounts
         $hash = hash('sha256', $token);
         // Printable ASCII only, and not long: it is shown back to the person as plain text.
         $agent = substr((string) preg_replace('/[^\x20-\x7e]/', '', $agent), 0, 300);
-        // No lock needed (and newSession runs inside one at times): no one has the token until it is returned.
+        // No lock needed (and newSession runs inside one at times): no one has the token until it is
+        // returned. The session's row first: another request clearing rows beside no session
+        // (clearSessions) would otherwise take the mark away in between.
+        $this->run('INSERT INTO sessions (token_hash, user, created_at, seen_at) VALUES (?, ?, ?, ?)', [$hash, $name, $now, $now]);
         if ($agent !== '' || $second) {
             $this->run('INSERT OR REPLACE INTO session_info (token_hash, agent, second) VALUES (?, ?, ?)', [$hash, $agent, $second ? 1 : 0]);
         }
-        $this->run('INSERT INTO sessions (token_hash, user, created_at, seen_at) VALUES (?, ?, ?, ?)', [$hash, $name, $now, $now]);
         return $token;
     }
 

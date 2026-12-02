@@ -44,7 +44,8 @@ form.addEventListener('submit', async (e) => {
     return;
   }
   status(said(res, 'ログインできませんでした。もう一度試してください。'), 'error');
-  if (withCode && res.reason === 'code-failed') {
+  // Still the code step: a wrong code, or the app's codes stopped (a recovery code is taken then).
+  if (withCode && (res.reason === 'code-failed' || res.reason === 'code-locked')) {
     $('login-code').select();
     return;
   }

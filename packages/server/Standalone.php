@@ -56,6 +56,8 @@ final class Standalone
         // The second step of signing in, and one's own sessions (§10). Someone who must set the second
         // step up first may use only these, ping, signing out and their own password.
         ['GET', '#^/api/account$#D', 'signed-in'],
+        // Confirming who one is again, before the weighty changes to others' accounts (§10.6).
+        ['POST', '#^/api/account/reauth$#D', 'signed-in'],
         ['POST', '#^/api/account/second-factor/(?:begin|confirm|recovery-codes|remove)$#D', 'signed-in'],
         ['POST', '#^/api/account/sessions/(?:' . Accounts::SESSION_ID . '/end|end-others)$#D', 'signed-in'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/second-factor$#D', 'admin'],
@@ -101,10 +103,11 @@ final class Standalone
         'second-factor-required' => 'このサイトでは 2 段階認証が必須のため、外せません。スマートフォンを替えるときは「設定し直す」を使ってください',
         'no-session' => 'そのログインは、もう終わっています',
         'current-session' => 'いま使っているこの画面のログインは、「ログアウト」で終えてください',
-        'code-locked' => 'コードの間違いが続いたため、認証アプリの数字は受け付けていません。予備のコードを入れるか、管理者に 2 段階認証を外してもらってください',
+        'code-locked' => 'コードの間違いが続いたため、認証アプリの数字は受け付けていません。予備のコードを入れてください（無ければ管理者に 2 段階認証を外してもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変えてください',
+        'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、そのコードも）をもう一度確かめます',
         'current-code-failed' => 'いまの 2 段階認証のコード（認証アプリの 6 桁、または予備のコード）を入れてください。違っているか、入っていません',
     ];
-    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409];
+    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403];
 
     /** The passphrase for the first admin: a file the operator writes, at least this many characters. */
     public const MIN_PASSPHRASE = 20;
@@ -429,10 +432,10 @@ final class Standalone
             return $this->own($target, $body, $headers, (string) $token, $account);
         }
         if (preg_match('#^/api/users/(' . Accounts::NAME . ')/second-factor$#D', $target, $m) === 1) {
-            return $this->resetFor($m[1], $body, $account);
+            return $this->resetFor($m[1], $body, $account, (string) $token);
         }
         if ($target === '/api/users' || str_starts_with($target, '/api/users/')) {
-            return $this->manage($method, $target, $body, $account);
+            return $this->manage($method, $target, $body, $account, (string) $token);
         }
         if (str_starts_with($target, '/api/')) {
             [$status, $reply] = $this->api->handle($method, $target, $body, $headers);
@@ -485,10 +488,11 @@ final class Standalone
     private function changePassword(string $body, array $account, array $headers, ?string $token): array
     {
         $input = self::input($body);
-        if (!is_string($input['current'] ?? null) || !is_string($input['password'] ?? null)) {
+        $code = $input['code'] ?? null;
+        if (!is_string($input['current'] ?? null) || !is_string($input['password'] ?? null) || ($code !== null && (!is_string($code) || strlen($code) > 64))) {
             return self::failed('bad-request', 400);
         }
-        $result = $this->accounts->changePassword($account['name'], $input['current'], $input['password'], (string) ($headers['user-agent'] ?? ''), (string) $token);
+        $result = $this->accounts->changePassword($account['name'], $input['current'], $input['password'], (string) ($headers['user-agent'] ?? ''), (string) $token, $code);
         if (!$result['ok']) {
             return self::failed($result['reason'], 422);
         }
@@ -543,6 +547,10 @@ final class Standalone
             // Every other session of theirs ended (opened without it); this page goes on with a new one.
             return self::json(200, ['ok' => true, 'account' => $done['account'], 'codes' => $done['codes']], ['Set-Cookie' => $this->cookieFor($done['token'])]);
         }
+        if ($target === '/api/account/reauth') {
+            $confirmed = $this->accounts->confirmIdentity($name, $token, $input['password'], $current);
+            return $confirmed['ok'] ? self::json(200, $confirmed) : self::failed($confirmed['reason'], 422);
+        }
         if ($target === '/api/account/second-factor/recovery-codes') {
             $made = $this->accounts->newRecoveryCodes($name, $input['password'], $current);
             return $made['ok'] ? self::json(200, $made) : self::failed($made['reason'], 422);
@@ -579,13 +587,16 @@ final class Standalone
 
     // An admin takes someone's second step off (they lost their phone and their recovery codes).
     // One's own goes through one's own page, which needs the password.
-    private function resetFor(string $name, string $body, array $account): array
+    private function resetFor(string $name, string $body, array $account, string $token): array
     {
         if ((self::input($body)['reset'] ?? null) !== true) {
             return self::failed('bad-request', 400);
         }
         if ($name === $account['name']) {
             return self::failed('self', 409);
+        }
+        if (!$this->accounts->identityConfirmed($token)) {
+            return self::failed('reauth', 403);
         }
         return self::result($this->accounts->resetSecondFactor($name));
     }
@@ -670,7 +681,10 @@ final class Standalone
 
     // ------------------------------------------------------------ the users (admins only)
 
-    private function manage(string $method, string $target, string $body, array $account): array
+    // Making someone, making someone an admin and setting someone's password are weighty: whoever
+    // does them could keep the site (they would know that password). They need the admin to have
+    // confirmed who they are within REAUTH_MS (reauth), not just a screen left open (§10.6).
+    private function manage(string $method, string $target, string $body, array $account, string $token): array
     {
         if ($method === 'GET') {
             return self::json(200, ['ok' => true, 'users' => $this->accounts->users()]);
@@ -683,6 +697,9 @@ final class Standalone
             if (!is_string($input['name'] ?? null) || !is_string($input['role'] ?? null) || !is_string($input['password'] ?? null)) {
                 return self::failed('bad-request', 400);
             }
+            if (!$this->accounts->identityConfirmed($token)) {
+                return self::failed('reauth', 403);
+            }
             return self::result($this->accounts->addUser(strtolower(trim($input['name'])), $input['role'], $input['password']));
         }
         preg_match('#^/api/users/(' . Accounts::NAME . ')/(role|password|disabled)$#D', $target, $m);
@@ -694,6 +711,9 @@ final class Standalone
         $value = $input[$what] ?? null;
         if ($what === 'disabled' ? !is_bool($value) : !is_string($value)) {
             return self::failed('bad-request', 400);
+        }
+        if (($what === 'password' || ($what === 'role' && $value === 'admin')) && !$this->accounts->identityConfirmed($token)) {
+            return self::failed('reauth', 403);
         }
         return self::result(match ($what) {
             'role' => $this->accounts->setRole($name, $value),

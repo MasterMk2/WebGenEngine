@@ -107,6 +107,8 @@
     <input id="own-new" type="password" autocomplete="new-password" minlength="12" required aria-describedby="password-rule">
     <label for="own-again">新しいパスワード（もう一度）</label>
     <input id="own-again" type="password" autocomplete="new-password" minlength="12" required>
+    <label for="own-code" class="when-on" hidden>2 段階認証のコード（アプリの 6 桁、または予備のコード）</label>
+    <input id="own-code" class="when-on" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" hidden>
     <button type="submit" class="primary">変える</button>
     <p class="posts-hint" id="password-rule">12 文字以上。長さは 72 バイト（半角で 72 文字、全角ならおよそ 24 文字）まで。変えると、ほかの画面や端末のログインは終わります。</p>
     <p class="posts-status" id="password-status" role="status" aria-live="polite"></p>
