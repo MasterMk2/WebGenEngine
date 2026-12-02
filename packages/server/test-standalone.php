@@ -301,6 +301,14 @@ $ways = [
     ['POST', '/api/users/nobody/role', 'admin'],
     ['POST', '/api/users/nobody/password', 'admin'],
     ['POST', '/api/users/nobody/disabled', 'admin'],
+    ['POST', '/api/users/nobody/second-factor', 'admin'],
+    ['GET', '/api/account', 'signed-in'],
+    ['POST', '/api/account/second-factor/begin', 'signed-in'],
+    ['POST', '/api/account/second-factor/confirm', 'signed-in'],
+    ['POST', '/api/account/second-factor/recovery-codes', 'signed-in'],
+    ['POST', '/api/account/second-factor/remove', 'signed-in'],
+    ['POST', '/api/account/sessions/0123456789abcdef/end', 'signed-in'],
+    ['POST', '/api/account/sessions/end-others', 'signed-in'],
 ];
 $can = ['admin' => ['edit', 'publish', 'admin'], 'editor' => ['edit', 'publish'], 'writer' => ['edit']];
 foreach ($ways as [$method, $path, $need]) {
@@ -343,6 +351,8 @@ $outside = [
     ['GET', '/media/0123456789abcdef.svg'], ['GET', '/media/0123456789abcdef.pdf'], ['GET', '/editor'], ['GET', '/index.php'],
     ['GET', '/server/Api.php'], ['GET', '/data/wge.sqlite'], ['POST', '/api/pages/live/versions'], ['GET', '/api/pages/live/publish'],
     ['POST', '/api/users/Admin/role'], ['POST', '/api/users/admin/delete'],
+    ['GET', '/api/account/second-factor/begin'], ['POST', '/api/account'], ['POST', '/api/account/second-factor/enable'],
+    ['POST', '/api/account/sessions/0123/end'], ['POST', '/api/account/sessions/0123456789ABCDEF/end'], ['GET', '/api/account/sessions'],
 ];
 foreach ($outside as [$method, $path]) {
     [$status] = $req($method, $path, $method === 'POST' ? [] : null, 'admin');
@@ -673,7 +683,7 @@ removeTree($fSite);
 $data = $site . '-data';
 $run = static function (array $args, string $stdin, array $env = []) use ($data): array {
     // The environment as it is (CI's PHP may need its own), with this data folder and no origin.
-    $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1]);
+    $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_SECOND_FACTOR' => 1]);
     $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $data] + $env + $inherited);
     fwrite($pipes[0], $stdin);
     fclose($pipes[0]);
@@ -696,7 +706,259 @@ check($code === 1, 'a name that cannot be used is refused');
 check($code === 1 && str_contains($err, 'php -S'), 'without a task, it says how to run it');
 [$code, $out] = $run(['--rebuild'], '');
 check($code === 0 && str_contains($out, 'wrote 0'), '--rebuild writes the published pages again');
+// The second step (§10): required unless the operator says otherwise, and taken off from the command line.
+[$code, $out] = $run(['--add-admin', 'deputy'], "deputy-password-1\n");
+check($code === 0 && str_contains($out, 'sets up the second step'), '--add-admin says the second step comes next, where it is required');
+[$code, $out] = $run(['--add-admin', 'third'], "third-password-12\n", ['WGE_SECOND_FACTOR' => 'optional']);
+check($code === 0 && !str_contains($out, 'second step'), 'and not where it is optional');
+[$code, , $err] = $run(['--add-admin', 'fourth'], "fourth-password-1\n", ['WGE_SECOND_FACTOR' => 'sometimes']);
+check($code === 1 && str_contains($err, 'required') && count($made->users()) === 3, 'a setting that is neither is refused');
+$begun = $made->beginSecondFactor('chief');
+$made->confirmSecondFactor('chief', 'chief-password-1', Accounts::totp((string) Accounts::base32Decode($begun['secret']), intdiv(time(), 30)));
+[$code, $out] = $run(['--reset-2fa', 'Chief'], '');
+check($code === 0 && str_contains($out, 'taken off') && !$made->hasSecondFactor('chief') && str_contains((string) file_get_contents($data . '/audit.jsonl'), '"actor":"#command-line","path":"/api/users/chief/second-factor"'), '--reset-2fa takes someone\'s second step off, and it is recorded');
+[$code, , $err] = $run(['--reset-2fa', 'nobody'], '');
+check($code === 1 && str_contains($err, 'no one'), 'not for a name that is no one\'s');
 $made = null;
+
+// ------------------------------------------------- part 15: the second step of signing in (standalone.md §10)
+
+// RFC 6238 appendix B (SHA-1, 8 digits), and the 6 digits the apps show; RFC 4648's base32.
+$rfcKey = '12345678901234567890';
+$allRight = true;
+foreach ([59 => '94287082', 1111111109 => '07081804', 1111111111 => '14050471', 1234567890 => '89005924', 2000000000 => '69279037', 20000000000 => '65353130'] as $t => $expected) {
+    $allRight = $allRight && Accounts::totp($rfcKey, intdiv($t, 30), 8) === $expected && Accounts::totp($rfcKey, intdiv($t, 30)) === substr($expected, 2);
+}
+check($allRight, 'TOTP codes are those of RFC 6238 (SHA-1), in 8 digits and in the 6 the apps show');
+$allRight = true;
+foreach (['' => '', 'f' => 'MY', 'fo' => 'MZXQ', 'foo' => 'MZXW6', 'foob' => 'MZXW6YQ', 'fooba' => 'MZXW6YTB', 'foobar' => 'MZXW6YTBOI'] as $plain => $coded) {
+    $allRight = $allRight && Accounts::base32Encode((string) $plain) === $coded && Accounts::base32Decode($coded) === (string) $plain;
+}
+check($allRight && Accounts::base32Decode('mzxw 6ytb-oi') === 'foobar' && Accounts::base32Decode('MZXW1') === null, 'base32 is RFC 4648\'s, read without case, spaces or hyphens');
+
+$tfClock = 1_800_000_000_000;
+$tfNow = static function () use (&$tfClock): int {
+    return $tfClock;
+};
+$tfDb = PageStore::openDatabase('sqlite::memory:');
+$tfAccounts = new Accounts($tfDb, $tfNow, nameLimit: 5, allLimit: 100, hashOptions: $cheap);
+$tfSite = $site . '-2fa';
+mkdir($tfSite, 0775, true);
+$tfAudit = $tfSite . '-audit.jsonl';
+$tfReset = $tfSite . '-reset.txt';
+$tfApi = new Api($tfDb, $tfSite, $format, $renderer, $tfNow, hosts: [$host]);
+$tfSa = new Standalone($tfAccounts, $tfApi, $tfDb, $packages, $tfSite, ['http://127.0.0.1:8770'], $tfAudit, $tfNow, secondFactorRequired: true, secondFactorResetFile: $tfReset);
+$tfJar = [];
+$tfReq = static function (string $method, string $target, ?array $body = null, ?string $as = null, array $headers = []) use ($tfSa, &$tfJar, $json, $host): array {
+    $h = $headers + ['host' => $host] + ($method === 'POST' ? $json + ['origin' => 'http://127.0.0.1:8770', 'sec-fetch-site' => 'same-origin'] : []);
+    if ($as !== null && isset($tfJar[$as])) {
+        $h += ['cookie' => 'wge-session=' . $tfJar[$as]];
+    }
+    [$status, $replyHeaders, $out] = $tfSa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), $h);
+    if ($as !== null && isset($replyHeaders['Set-Cookie']) && preg_match('/^wge-session=([^;]*)/', $replyHeaders['Set-Cookie'], $m) === 1) {
+        if ($m[1] === '') {
+            unset($tfJar[$as]);
+        } else {
+            $tfJar[$as] = $m[1];
+        }
+    }
+    return [$status, $replyHeaders, str_starts_with($replyHeaders['Content-Type'] ?? '', 'application/json') ? json_decode($out, true) : $out];
+};
+// The code an app shows now (or $steps steps from now) for a secret as the page gets it.
+$code = static function (string $secret, int $steps = 0) use (&$tfClock): string {
+    return Accounts::totp((string) Accounts::base32Decode($secret), intdiv($tfClock, 30_000) + $steps);
+};
+// A six-digit code that is none of those taken now.
+$wrongCode = static function (string $secret) use ($code): string {
+    $taken = [$code($secret, -1), $code($secret), $code($secret, 1)];
+    for ($n = 0; in_array(str_pad((string) $n, 6, '0', STR_PAD_LEFT), $taken, true); $n++);
+    return str_pad((string) $n, 6, '0', STR_PAD_LEFT);
+};
+$tfAccounts->addUser('chief', 'admin', 'chief-password-1');
+$tfAccounts->addUser('deputy', 'editor', 'deputy-password-1');
+$tfAccounts->addUser('pen', 'writer', 'pen-password-12');
+
+[$status, $headers, $body] = $tfReq('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1'], 'chief', ['user-agent' => "Mozilla/5.0 (Windows NT 10.0) Chrome/140\x01"]);
+check($status === 200 && ($body['enroll'] ?? null) === true && $body['account']['name'] === 'chief' && isset($tfJar['chief']), 'where it is required, the password alone signs in only to set the second step up');
+[$status, , $body] = $tfReq('GET', '/api/ping', null, 'chief');
+check($status === 403 && $body['reason'] === 'enroll' && $body['enroll'] === true && $body['account']['name'] === 'chief' && !isset($body['siteName']) && !isset($body['blog']), 'ping says the second step comes first, and nothing of the site');
+foreach ([['GET', '/api/pages'], ['POST', '/api/pages/top/load'], ['GET', '/api/users'], ['POST', '/api/users/pen/second-factor'], ['GET', '/source/theme.json'], ['POST', '/api/media'], ['GET', '/api/plugins']] as [$m, $p]) {
+    [$status, , $body] = $tfReq($m, $p, $m === 'POST' ? [] : null, 'chief');
+    check($status === 403 && ($body['reason'] ?? null) === 'enroll', "{$m} {$p} before the second step is set up: 403 enroll ({$status})");
+}
+[$status, , $body] = $tfReq('GET', '/api/account', null, 'chief');
+check($status === 200 && $body['secondFactor'] === ['on' => false, 'since' => null, 'codesLeft' => 0, 'pending' => false, 'required' => true] && count($body['sessions']) === 1 && $body['sessions'][0]['current'] === true && $body['sessions'][0]['agent'] === 'Mozilla/5.0 (Windows NT 10.0) Chrome/140', 'one\'s own page: not set up, required, this one session and what it was opened from (no control characters)');
+// Another browser of chief's, signed in with the password too.
+$tfReq('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1'], 'chief-phone');
+[$status, , $begun] = $tfReq('POST', '/api/account/second-factor/begin', [], 'chief');
+$secret = $begun['secret'] ?? '';
+$issuer = 'WebGenEngine%20%28127.0.0.1%3A8770%29';
+check($status === 200 && preg_match('/^[A-Z2-7]{32}$/D', $secret) === 1 && $begun['uri'] === "otpauth://totp/{$issuer}:chief?secret={$secret}&issuer={$issuer}", 'a new secret (160 bits) and the address for the app\'s QR code: ' . ($begun['uri'] ?? ''));
+check(!$tfAccounts->hasSecondFactor('chief') && $tfAccounts->secondFactorState('chief')['pending'], 'it is not in use until a code confirms it');
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'not-the-password', 'code' => $code($secret)], 'chief');
+check($status === 409 && $body['reason'] === 'wrong-password', 'confirming needs one\'s password');
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'chief-password-1', 'code' => $code($secret, 5)], 'chief');
+check($status === 401 && $body['reason'] === 'code-failed' && !$tfAccounts->hasSecondFactor('chief'), 'a code of another time does not confirm it (a clock far off fails here, locking no one out)');
+$before = $tfJar['chief'];
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'chief-password-1', 'code' => $code($secret)], 'chief');
+$codes = $body['codes'] ?? [];
+check($status === 200 && count($codes) === Accounts::RECOVERY_CODES && count(array_unique($codes)) === 10 && preg_match('/^[a-z2-7]{5}-[a-z2-7]{5}$/D', $codes[0]) === 1 && $tfAccounts->hasSecondFactor('chief'), 'a code from the app confirms it, and ten recovery codes are shown once');
+check($tfJar['chief'] !== $before && $tfAccounts->session($before) === null && $tfAccounts->session($tfJar['chief-phone']) === null && $tfAccounts->session($tfJar['chief']) !== null, 'every session opened without it ends; this page goes on with a new one');
+$stored = $tfDb->query("SELECT code_hash FROM recovery_codes WHERE user = 'chief'")->fetchAll(PDO::FETCH_COLUMN);
+check(count($stored) === 10 && !in_array(str_replace('-', '', $codes[0]), $stored, true) && in_array(hash('sha256', str_replace('-', '', $codes[0])), $stored, true), 'only the recovery codes\' hashes are kept');
+[$status, , $body] = $tfReq('GET', '/api/ping', null, 'chief');
+check($status === 200 && $body['ok'] === true && $body['account']['name'] === 'chief', 'set up, the editor opens');
+
+$signIn = static fn (array $with, string $as = 'chief'): array => $tfReq('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1'] + $with, $as);
+$tfReq('POST', '/api/logout', [], 'chief');
+[$status, $headers, $body] = $signIn([]);
+check($status === 401 && $body['reason'] === 'code-needed' && !isset($headers['Set-Cookie']), 'the right password asks for the code, and gives no session');
+[$status, , $body] = $tfReq('POST', '/api/login', ['name' => 'chief', 'password' => 'wrong-password-1', 'code' => $code($secret, 1)], 'chief');
+check($status === 401 && $body['reason'] === 'login-failed', 'a wrong password says only that, whatever the code');
+[$status, , $body] = $signIn(['code' => $code($secret)]);
+check($status === 401 && $body['reason'] === 'code-failed', 'the code that confirmed it is not taken again (the same time step)');
+$tfClock += 30_000;
+[$status, , $body] = $signIn(['code' => $code($secret)]);
+check($status === 200 && !isset($body['enroll']) && isset($tfJar['chief']), 'the next code signs in');
+$tfReq('POST', '/api/logout', [], 'chief');
+[$status, , $body] = $signIn(['code' => $code($secret)]);
+[$olderStatus] = $signIn(['code' => $code($secret, -1)]);
+check($status === 401 && $body['reason'] === 'code-failed' && $olderStatus === 401, 'a code taken once is not taken again (seen over a shoulder), nor an older one');
+$tfClock += 30_000;
+$next = $code($secret, 1);
+[$status] = $signIn(['code' => ' ' . substr($next, 0, 3) . ' ' . substr($next, 3)]);
+check($status === 200, 'the code of the step after is taken too (a phone\'s clock may run ahead), typed with spaces');
+$tfReq('POST', '/api/logout', [], 'chief');
+[$status] = $signIn(['code' => strtoupper($codes[0])]);
+check($status === 200 && $tfAccounts->secondFactorState('chief')['codesLeft'] === 9, 'a recovery code signs in, typed in capitals too, and is used up');
+$tfReq('POST', '/api/logout', [], 'chief');
+[$status, , $body] = $signIn(['code' => $codes[0]]);
+check($status === 401 && $body['reason'] === 'code-failed', 'a recovery code works once');
+// Guessing codes counts against the limit as guessing passwords does; asking for the code does not.
+for ($i = 0; $i < 8; $i++) {
+    [$status, , $body] = $signIn([]);
+}
+check($status === 401 && $body['reason'] === 'code-needed', 'asking for the code with the right password counts for nothing');
+for ($i = 0; $i < 3; $i++) {
+    $signIn(['code' => $wrongCode($secret)]);
+}
+$signIn([]);
+$signIn(['code' => $wrongCode($secret)]);
+[$status, , $body] = $signIn(['code' => $code($secret)]);
+check($status === 429 && $body['reason'] === 'throttled', 'five wrong codes (the right password between them clears nothing): then even the right code waits');
+$tfClock += 900_000;
+[$status] = $signIn(['code' => $code($secret)]);
+check($status === 200, 'after the window, the right code signs in');
+$tfLog = (string) file_get_contents($tfAudit);
+check(str_contains($tfLog, '{"at":') && substr_count($tfLog,'"actor":"","path":"/api/login","status":401') >= 5, 'wrong codes are recorded as failed sign-ins, without the name');
+
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/recovery-codes', ['password' => 'not-the-password'], 'chief');
+check($status === 409 && $body['reason'] === 'wrong-password', 'new recovery codes need the password');
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/recovery-codes', ['password' => 'chief-password-1'], 'chief');
+$newCodes = $body['codes'] ?? [];
+check($status === 200 && count($newCodes) === 10 && $tfAccounts->secondFactorState('chief')['codesLeft'] === 10, 'new recovery codes, all ten');
+$tfReq('POST', '/api/logout', [], 'chief');
+[$oldStatus] = $signIn(['code' => $codes[1]]);
+[$newStatus] = $signIn(['code' => $newCodes[1]]);
+check($oldStatus === 401 && $newStatus === 200, 'the old ones stop working, the new ones work');
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/remove', ['password' => 'chief-password-1'], 'chief');
+check($status === 409 && $body['reason'] === 'second-factor-required' && $tfAccounts->hasSecondFactor('chief'), 'where it is required, its owner does not take it off');
+
+// A new phone: the one in use keeps working until the new one is confirmed.
+[, , $begun] = $tfReq('POST', '/api/account/second-factor/begin', [], 'chief');
+$newSecret = $begun['secret'];
+check($tfAccounts->hasSecondFactor('chief') && $newSecret !== $secret, 'setting it up again keeps the one in use until the new one is confirmed');
+$tfClock += 30_000;
+[$status] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'chief-password-1', 'code' => $code($newSecret)], 'chief');
+$tfReq('POST', '/api/logout', [], 'chief');
+$tfClock += 30_000;
+[$oldStatus] = $signIn(['code' => $code($secret)]);
+[$newStatus] = $signIn(['code' => $code($newSecret)]);
+check($status === 200 && $oldStatus === 401 && $newStatus === 200, 'once confirmed, the new phone\'s codes work and the old one\'s do not');
+$secret = $newSecret;
+
+// One's own sessions.
+$tfClock += 30_000;
+$signIn(['code' => $code($secret)], 'chief-phone');
+[$status, , $body] = $tfReq('GET', '/api/account', null, 'chief');
+$others = array_values(array_filter($body['sessions'] ?? [], static fn (array $s): bool => !$s['current']));
+check($status === 200 && count($body['sessions']) === 2 && count($others) === 1 && preg_match('/^[0-9a-f]{16}$/D', $others[0]['id']) === 1 && !str_contains(json_encode($body), $tfJar['chief-phone']) && !str_contains(json_encode($body), hash('sha256', $tfJar['chief-phone'])), 'one\'s sessions are listed by an id that is neither the token nor its whole hash');
+[$status, , $body] = $tfReq('POST', '/api/account/sessions/' . substr(hash('sha256', $tfJar['chief']), 0, 16) . '/end', [], 'chief');
+check($status === 409 && $body['reason'] === 'current-session', 'this one ends by signing out, not from the list');
+[$status] = $tfReq('POST', '/api/account/sessions/' . $others[0]['id'] . '/end', [], 'chief');
+[$phoneStatus] = $tfReq('GET', '/api/ping', null, 'chief-phone');
+check($status === 200 && $phoneStatus === 401, 'another one ends from the list');
+[$status, , $body] = $tfReq('POST', '/api/account/sessions/' . $others[0]['id'] . '/end', [], 'chief');
+check($status === 404 && $body['reason'] === 'no-session', 'once only');
+$tfClock += 30_000;
+$signIn(['code' => $code($secret)], 'chief-phone');
+$tfClock += 30_000;
+$signIn(['code' => $code($secret)], 'chief-tablet');
+[$status] = $tfReq('POST', '/api/account/sessions/end-others', [], 'chief');
+check($status === 400 && $tfAccounts->session($tfJar['chief-phone']) !== null, 'ending all the others needs to be said ("all": true)');
+[$status, , $body] = $tfReq('POST', '/api/account/sessions/end-others', ['all' => true], 'chief');
+check($status === 200 && $body['ended'] === 2 && $tfAccounts->session($tfJar['chief-phone']) === null && $tfAccounts->session($tfJar['chief-tablet']) === null && $tfAccounts->session($tfJar['chief']) !== null, 'ほかの端末をすべてログアウト ends the others, not this one');
+
+// Someone who lost the phone and the codes: an admin takes it off.
+$enroll = static function (string $who, string $password) use ($tfReq, $code): string {
+    $tfReq('POST', '/api/login', ['name' => $who, 'password' => $password], $who);
+    $begun = $tfReq('POST', '/api/account/second-factor/begin', [], $who)[2];
+    $tfReq('POST', '/api/account/second-factor/confirm', ['password' => $password, 'code' => $code($begun['secret'])], $who);
+    return $begun['secret'];
+};
+$enroll('deputy', 'deputy-password-1');
+[$status, , $body] = $tfReq('GET', '/api/users', null, 'chief');
+check($status === 200 && array_column($body['users'], 'secondFactor', 'name') === ['chief' => true, 'deputy' => true, 'pen' => false], 'admins see who has it set up');
+[$status] = $tfReq('POST', '/api/users/deputy/second-factor', [], 'chief');
+check($status === 400 && $tfAccounts->hasSecondFactor('deputy'), 'taking it off needs "reset": true');
+[$status, , $body] = $tfReq('POST', '/api/users/chief/second-factor', ['reset' => true], 'chief');
+check($status === 409 && $body['reason'] === 'self', 'not one\'s own (that is one\'s own page, with the password)');
+[$status] = $tfReq('POST', '/api/users/deputy/second-factor', ['reset' => true], 'chief');
+check($status === 200 && !$tfAccounts->hasSecondFactor('deputy') && $tfAccounts->session($tfJar['deputy']) === null, 'an admin takes someone\'s off, and their sessions end');
+[$status, , $body] = $tfReq('POST', '/api/login', ['name' => 'deputy', 'password' => 'deputy-password-1'], 'deputy');
+check($status === 200 && ($body['enroll'] ?? null) === true, 'they sign in with the password, to set it up again');
+[$status, , $body] = $tfReq('POST', '/api/users/nobody/second-factor', ['reset' => true], 'chief');
+check($status === 404 && $body['reason'] === 'no-user', 'no one of that name');
+
+// The only admin lost both, on a server with no command line: the operator's file (§10.6).
+file_put_contents($tfReset, "\xEF\xBB\xBFChief\r\nno one\r\n");
+$tfReq('GET', '/editor/');
+check(!$tfAccounts->hasSecondFactor('chief') && !is_file($tfReset) && $tfAccounts->session($tfJar['chief']) === null && str_contains((string) file_get_contents($tfAudit), '"actor":"#operator","path":"/api/users/chief/second-factor","status":200'), 'the operator\'s file takes it off (written with a BOM and CRLF), goes, and is recorded');
+$secret = $enroll('chief', 'chief-password-1');
+file_put_contents($tfReset, "chief\n");
+touch($tfReset, 1_700_000_000);
+check($tfAccounts->resetFromFile($tfReset) === ['chief'], 'a file written again is acted on again');
+$secret = $enroll('chief', 'chief-password-1');
+file_put_contents($tfReset, "chief\n");
+touch($tfReset, 1_700_000_000);
+check($tfAccounts->resetFromFile($tfReset) === [] && $tfAccounts->hasSecondFactor('chief') && !is_file($tfReset), 'one left in place (the same content and time) is not acted on again');
+
+// Where it is optional (the operator's choice): the password alone signs in fully, and one may take it off.
+$opSa = new Standalone($tfAccounts, $tfApi, $tfDb, $packages, $tfSite, ['http://127.0.0.1:8770'], null, $tfNow);
+$opHeaders = $json + ['host' => $host, 'origin' => 'http://127.0.0.1:8770', 'sec-fetch-site' => 'same-origin'];
+[$status, , $out] = $opSa->handle('POST', '/api/login', json_encode(['name' => 'pen', 'password' => 'pen-password-12']), $opHeaders);
+check($status === 200 && !isset(json_decode($out, true)['enroll']), 'where it is optional, the password alone signs in fully');
+[$status, , $out] = $opSa->handle('POST', '/api/login', json_encode(['name' => 'chief', 'password' => 'chief-password-1']), $opHeaders);
+check($status === 401 && json_decode($out, true)['reason'] === 'code-needed', 'and someone who set it up still needs the code');
+$tfClock += 30_000;
+[$status, $headers] = $opSa->handle('POST', '/api/login', json_encode(['name' => 'chief', 'password' => 'chief-password-1', 'code' => $code($secret)]), $opHeaders);
+preg_match('/^wge-session=([^;]*)/', $headers['Set-Cookie'] ?? '', $m);
+[$status, , $out] = $opSa->handle('POST', '/api/account/second-factor/remove', json_encode(['password' => 'chief-password-1']), $opHeaders + ['cookie' => 'wge-session=' . ($m[1] ?? '')]);
+check($status === 200 && !$tfAccounts->hasSecondFactor('chief'), 'one may take one\'s own off there, with the password');
+
+// The first admin from the screen, where it is required: the page is told the second step comes next.
+$tfPass = $tfSite . '-first-admin.txt';
+file_put_contents($tfPass, 'a passphrase that is long enough');
+$suDb = PageStore::openDatabase('sqlite::memory:');
+$suSa = new Standalone(new Accounts($suDb, $tfNow, hashOptions: $cheap), new Api($suDb, $tfSite, $format, $renderer, $tfNow, hosts: [$host]), $suDb, $packages, $tfSite, ['http://127.0.0.1:8770'], null, $tfNow, passphraseFile: $tfPass, siteHtaccess: false, secondFactorRequired: true);
+[$status, $headers, $out] = $suSa->handle('POST', '/api/setup', json_encode(['passphrase' => 'a passphrase that is long enough', 'name' => 'first', 'password' => 'first-password-1']), $opHeaders);
+preg_match('/^wge-session=([^;]*)/', $headers['Set-Cookie'] ?? '', $m);
+[$pingStatus, , $ping] = $suSa->handle('GET', '/api/ping', '', ['host' => $host, 'cookie' => 'wge-session=' . ($m[1] ?? '')]);
+check($status === 200 && (json_decode($out, true)['enroll'] ?? null) === true && $pingStatus === 403 && json_decode($ping, true)['reason'] === 'enroll', 'the first admin made from the screen sets the second step up before anything else');
+removeTree($tfSite);
+@unlink($tfAudit);
+@unlink($tfPass);
+$tfSa = $opSa = $suSa = $tfApi = $tfAccounts = $tfDb = $suDb = null;
 
 $db = null;
 $sa = null;

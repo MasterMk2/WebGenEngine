@@ -10,7 +10,7 @@ import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
 import { addressOf, cleanPath, cleanTitle, deletedWords, embedSrcFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
-import { goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -2276,6 +2276,8 @@ const readable = (source) => {
 const ping = await fetch('../api/ping', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
 // A server with accounts of its own asks to sign in first; nothing is written yet, so the page can go.
 if (loginNeeded(ping)) await goToLogin();
+// Signed in, where the second step is required and not set up yet: that comes first (standalone.md §10).
+if (enrollNeeded(ping)) await goToEnroll();
 if (ping?.wge === 1 && ping.ok === false) {
   // The front refused (signed out, or the server behind it is down): never fall back to this browser's copy.
   status(serverMessage(ping, 'サーバーが編集を受け付けませんでした'), 'error');

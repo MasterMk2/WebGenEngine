@@ -375,6 +375,34 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .signin-dialog h2 { margin: 0 0 4px; font-size: 16px; }
 .signin-dialog input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .signin-buttons { display: flex; gap: 8px; margin-top: 6px; }
+/* The second step of signing in, and one's sessions (account.html, login.html; standalone.md §10). */
+.signin-step { display: grid; gap: 6px; justify-items: start; }
+.signin-step[hidden] { display: none; }
+.signin-step input { width: min(22em, 100%); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.signin-step p, .account-section p { margin: 0; }
+.signin-form > button.link { margin-top: 0; padding-inline: 0; background: none; border: 0; text-decoration: underline; cursor: pointer; }
+.enroll-note { margin: 0; padding: 10px 14px; border-radius: 8px; background: #fdecea; color: var(--danger); font-weight: 600; }
+.enroll-note[hidden] { display: none; }
+.account-section { display: grid; gap: 10px; }
+.account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.account-actions[hidden], .account-section form[hidden], .account-section section[hidden] { display: none; }
+.account-actions button { min-height: 36px; }
+.second-factor-state { font-weight: 600; }
+.enroll { display: grid; gap: 10px; }
+.enroll-steps { margin: 0; padding-left: 1.4em; display: grid; gap: 12px; }
+.enroll-steps li { overflow-wrap: anywhere; }
+.enroll-qr { margin: 8px 0; width: fit-content; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: 6px; line-height: 0; }
+.enroll-qr svg { display: block; width: min(228px, 70vw); height: auto; }
+.enroll-key { margin-top: 4px; }
+.enroll-key summary { cursor: pointer; color: var(--accent); }
+.enroll-key p { margin: 6px 0 0; }
+.enroll-key-text { font-size: 16px; letter-spacing: 0.06em; word-spacing: 0.3em; user-select: all; }
+.recovery { display: grid; gap: 10px; padding: 12px; border: 2px solid var(--accent); border-radius: 8px; }
+.recovery h3 { margin: 0; font-size: 15px; }
+.recovery-codes { margin: 0; padding-left: 2.2em; display: grid; grid-template-columns: repeat(auto-fill, minmax(10em, 1fr)); gap: 4px 16px; font-family: ui-monospace, Consolas, monospace; font-size: 16px; }
+.recovery-kept { display: flex; align-items: center; gap: 6px; }
+.password-ask { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+#sessions { display: grid; gap: 8px; }
 #user-list select, #user-list input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); min-width: 0; }
 #user-list input { width: 11em; }
 

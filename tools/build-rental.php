@@ -100,6 +100,11 @@ return [
     // while that folder has no scripts of its own (a contact form's PHP keeps running, and the
     // setup page says so); true always writes it (such scripts stop); false never does.
     'siteHtaccess' => 'auto',
+    // The second step of signing in (§10): 'required' has everyone sign in with a code from an
+    // authenticator app on their phone too, and set it up first; 'optional' leaves it to each person.
+    // Someone who lost both their phone and their recovery codes: an admin takes it off for them, or
+    // put their name in data/reset-second-factor.txt.
+    'secondFactor' => 'required',
 ];
 
 PHP);

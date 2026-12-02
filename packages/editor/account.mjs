@@ -1,10 +1,14 @@
-// One's own password, and for admins the users (docs/design/standalone.md §5): add someone,
-// change a role, set a new password, disable or enable. The server decides; this page shows its
-// answers, its words included.
+// One's own account (docs/design/standalone.md §5, §10): the second step of signing in (set up with
+// an authenticator app, recovery codes), one's password, the sessions one holds, and for admins the
+// users: add someone, change a role, set a new password, disable or enable, take off someone's
+// second step. The server decides; this page shows its answers, its words included.
 
-import { call, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
+import { qrCode } from './qr.mjs';
+import { call, deviceName, enrollNeeded, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
+const time = (ms) => new Date(ms).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
+const day = (ms) => new Date(ms).toLocaleDateString('ja-JP', { dateStyle: 'medium' });
 
 function status(id, text, kind = '') {
   $(id).textContent = text;
@@ -20,19 +24,253 @@ async function send(path, body, retry) {
 
 const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
-if (ping.ok !== true || !ping.account) {
+// Signed in with the password, where the second step is required and not set up yet (§10.3).
+let enrolling = enrollNeeded(ping);
+if (!enrolling && (ping.ok !== true || !ping.account)) {
   // Behind a front or with router.php there are no accounts here.
   document.querySelector('main').hidden = false;
-  $('password-form').hidden = true;
+  for (const id of ['password-form', 'second-factor', 'sessions', 'add-user']) $(id).hidden = true;
   status('users-status', ping.ok === true ? 'このサーバーでは、ログインと利用者は WebGenEngine の外で管理しています。' : said(ping, 'サーバーにつながりません。'), 'error');
   $('users').hidden = false;
-  $('add-user').hidden = true;
   await new Promise(() => {});
 }
 const me = ping.account;
 showAccount(me);
 $('account').hidden = false;
 $('own-name').value = me.name;
+$('enroll-name').value = me.name;
+$('enroll-note').hidden = !enrolling;
+$('list-link').hidden = enrolling;
+if (location.hash === '#second-factor') $('second-factor').scrollIntoView();
+
+// ------------------------------------------------------------ the second step (§10)
+
+let state = null;
+
+async function load() {
+  const res = await send('/account', undefined, load);
+  if (!res.ok) {
+    status('second-factor-status', said(res, 'アカウントの情報を読めませんでした。'), 'error');
+    return;
+  }
+  state = res.secondFactor;
+  const s = state;
+  $('second-factor-state').textContent = s.on
+    ? `設定済みです（${day(s.since)} から）。予備のコードは残り ${s.codesLeft} 個です。${s.codesLeft <= 3 ? '少なくなったので、作り直してください。' : ''}`
+    : s.required ? 'まだ設定していません。このサイトでは必須です。' : 'まだ設定していません。';
+  $('second-factor-begin').textContent = s.on ? '設定し直す（スマートフォンを替えたとき）' : '設定する';
+  $('codes-open').hidden = !s.on;
+  $('remove-open').hidden = !s.on || s.required;
+  showSessions(res.sessions);
+}
+
+// The QR code for the app, drawn as SVG: dark modules on white whatever the page's colours (readers need it).
+function drawQr(box, text) {
+  const q = qrCode(text);
+  const quiet = 4;
+  const n = q.size + quiet * 2;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${n} ${n}`);
+  svg.setAttribute('width', String(n * 4));
+  svg.setAttribute('height', String(n * 4));
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  svg.setAttribute('aria-hidden', 'true');
+  const ground = document.createElementNS(ns, 'rect');
+  ground.setAttribute('width', String(n));
+  ground.setAttribute('height', String(n));
+  ground.setAttribute('fill', '#fff');
+  let d = '';
+  for (let y = 0; y < q.size; y++) for (let x = 0; x < q.size; x++) if (q.modules[y][x]) d += `M${x + quiet} ${y + quiet}h1v1h-1z`;
+  const dark = document.createElementNS(ns, 'path');
+  dark.setAttribute('d', d);
+  dark.setAttribute('fill', '#000');
+  svg.append(ground, dark);
+  box.replaceChildren(svg);
+}
+
+function closeForms() {
+  for (const id of ['enroll-form', 'codes-form', 'remove-form']) {
+    $(id).hidden = true;
+    $(id).reset();
+  }
+  $('enroll-qr').replaceChildren();
+  $('enroll-key').textContent = '';
+  $('second-factor-actions').hidden = false;
+}
+
+$('second-factor-begin').addEventListener('click', async () => {
+  closeForms();
+  const res = await send('/account/second-factor/begin', {});
+  if (!res.ok) {
+    status('second-factor-status', said(res, '設定をはじめられませんでした。'), 'error');
+    return;
+  }
+  status('second-factor-status', '');
+  drawQr($('enroll-qr'), res.uri);
+  $('enroll-key').textContent = res.secret.match(/.{1,4}/g).join(' ');
+  $('enroll-open').href = res.uri;
+  $('second-factor-actions').hidden = true;
+  $('enroll-form').hidden = false;
+  $('enroll-form').scrollIntoView({ block: 'start' });
+});
+
+$('enroll-cancel').addEventListener('click', () => {
+  closeForms();
+  status('second-factor-status', state?.on ? 'やめました。いままでの設定のまま使えます。' : 'やめました。');
+});
+
+$('enroll-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await send('/account/second-factor/confirm', { password: $('enroll-password').value, code: $('enroll-code').value });
+  if (!res.ok) {
+    status('second-factor-status', said(res, '有効にできませんでした。もう一度試してください。'), 'error');
+    if (res.reason === 'wrong-password') $('enroll-password').select();
+    else $('enroll-code').select();
+    return;
+  }
+  closeForms();
+  status('second-factor-status', '2 段階認証を有効にしました。ほかの画面や端末のログインは終わりました。', 'ok');
+  showCodes(res.codes);
+  await load();
+});
+
+// Recovery codes, shown once: copied, saved as a file, or written down, then closed.
+let shown = [];
+function showCodes(codes) {
+  shown = codes;
+  $('recovery-codes').replaceChildren(...codes.map((c) => Object.assign(document.createElement('li'), { textContent: c })));
+  $('recovery-kept').checked = false;
+  $('recovery-done').disabled = true;
+  $('second-factor-actions').hidden = true;
+  $('recovery').hidden = false;
+  $('recovery').scrollIntoView({ block: 'start' });
+  $('recovery-copy').focus();
+}
+
+const codesText = () => [
+  `WebGenEngine の予備のコード（${location.host}、${me.name}、${day(Date.now())}）`,
+  '6 桁の数字の代わりに入れます。1 つにつき 1 回だけ使えます。',
+  '',
+  ...shown,
+  '',
+].join('\n');
+
+$('recovery-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(codesText());
+    status('second-factor-status', '予備のコードをコピーしました。安全な場所に貼り付けて保存してください。', 'ok');
+  } catch {
+    status('second-factor-status', 'コピーできませんでした。書き写すか、「ファイルに保存」を使ってください。', 'error');
+  }
+});
+
+$('recovery-save').addEventListener('click', () => {
+  const url = URL.createObjectURL(new Blob([codesText()], { type: 'text/plain;charset=utf-8' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: `webgenengine-recovery-codes-${me.name}.txt` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+});
+
+$('recovery-kept').addEventListener('change', () => {
+  $('recovery-done').disabled = !$('recovery-kept').checked;
+});
+
+$('recovery-done').addEventListener('click', () => {
+  shown = [];
+  $('recovery-codes').replaceChildren();
+  $('recovery').hidden = true;
+  $('second-factor-actions').hidden = false;
+  if (enrolling) {
+    // Set up now: the editor opens.
+    enrolling = false;
+    location.replace('index.html');
+  }
+});
+
+$('codes-open').addEventListener('click', () => {
+  closeForms();
+  $('codes-form').hidden = false;
+  $('codes-password').focus();
+});
+$('remove-open').addEventListener('click', () => {
+  closeForms();
+  $('remove-form').hidden = false;
+  $('remove-password').focus();
+});
+for (const button of document.querySelectorAll('[data-cancel]')) button.addEventListener('click', closeForms);
+
+$('codes-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await send('/account/second-factor/recovery-codes', { password: $('codes-password').value });
+  if (!res.ok) {
+    status('second-factor-status', said(res, '作り直せませんでした。'), 'error');
+    $('codes-password').select();
+    return;
+  }
+  closeForms();
+  status('second-factor-status', '予備のコードを作り直しました。前のコードはもう使えません。', 'ok');
+  showCodes(res.codes);
+  await load();
+});
+
+$('remove-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await send('/account/second-factor/remove', { password: $('remove-password').value });
+  if (!res.ok) {
+    status('second-factor-status', said(res, '外せませんでした。'), 'error');
+    $('remove-password').select();
+    return;
+  }
+  closeForms();
+  status('second-factor-status', '2 段階認証を外しました。', 'ok');
+  await load();
+});
+
+// ------------------------------------------------------------ one's sessions (§10.5)
+
+function showSessions(list) {
+  $('session-list').replaceChildren(...list.map(sessionRow));
+  $('sessions-end-others').hidden = !list.some((s) => !s.current);
+}
+
+function sessionRow(s) {
+  const li = document.createElement('li');
+  const head = document.createElement('span');
+  head.className = 'post-side';
+  const name = Object.assign(document.createElement('span'), { className: 'post-title', textContent: deviceName(s.agent) || '不明な端末' });
+  const meta = Object.assign(document.createElement('span'), { className: 'post-meta', textContent: `ログイン ${time(s.createdAt)}・最後の操作 ${time(s.seenAt)}` });
+  head.append(name, meta);
+  const side = document.createElement('span');
+  side.className = 'post-side';
+  if (s.current) {
+    side.append(Object.assign(document.createElement('span'), { className: 'post-meta', textContent: 'この画面' }));
+  } else {
+    const end = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: 'ログアウトさせる' });
+    end.setAttribute('aria-label', `${name.textContent}（${time(s.createdAt)} にログイン）をログアウトさせる`);
+    end.addEventListener('click', async () => {
+      const res = await send(`/account/sessions/${s.id}/end`, {});
+      status('sessions-status', res.ok ? `${name.textContent} をログアウトさせました。` : said(res, 'ログアウトさせられませんでした。'), res.ok ? 'ok' : 'error');
+      await load();
+    });
+    side.append(end);
+  }
+  li.append(head, side);
+  return li;
+}
+
+$('sessions-end-others').addEventListener('click', async () => {
+  if (!window.confirm('この画面のほかの、すべての画面と端末をログアウトさせますか？\nほかの端末で書きかけのものは、ログインし直すまで保存されません。')) return;
+  const res = await send('/account/sessions/end-others', { all: true });
+  status('sessions-status', res.ok ? `ほかの ${res.ended} か所をログアウトさせました。` : said(res, 'ログアウトさせられませんでした。'), res.ok ? 'ok' : 'error');
+  await load();
+});
+
+await load();
+
+// ------------------------------------------------------------ one's password
 
 $('password-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -47,12 +285,13 @@ $('password-form').addEventListener('submit', async (e) => {
   }
   e.target.reset();
   status('password-status', 'パスワードを変えました。ほかの画面や端末では、ログインし直しになります。', 'ok');
+  await load();
 });
 
 // ------------------------------------------------------------ the users (admins only)
 
 const admin = me.can.includes('admin');
-if (admin) {
+if (admin && !enrolling) {
   $('users').hidden = false;
   await listUsers();
 }
@@ -75,7 +314,7 @@ function userRow(user) {
   name.textContent = user.name;
   const state = document.createElement('span');
   state.className = 'post-meta';
-  state.textContent = self ? '自分' : user.disabled ? '無効' : '有効';
+  state.textContent = `${self ? '自分' : user.disabled ? '無効' : '有効'}・2 段階認証${user.secondFactor ? 'あり' : 'なし'}`;
   const head = document.createElement('span');
   head.className = 'post-side';
   head.append(name, state);
@@ -101,6 +340,17 @@ function userRow(user) {
       if (res.ok) password.value = '';
       status('users-status', res.ok ? `${user.name} のパスワードを再設定しました。本人に直接伝えてください。` : said(res, '再設定できませんでした。'), res.ok ? 'ok' : 'error');
     });
+    side.append(password, reset);
+    if (user.secondFactor) {
+      const off = Object.assign(document.createElement('button'), { type: 'button', textContent: '2 段階認証を外す' });
+      off.addEventListener('click', async () => {
+        if (!window.confirm(`${user.name} の 2 段階認証を外しますか？\nスマートフォンと予備のコードを両方無くしたときに使います。本人のログインは終わり、次のログインで設定し直します。`)) return;
+        const res = await send(`/users/${user.name}/second-factor`, { reset: true });
+        status('users-status', res.ok ? `${user.name} の 2 段階認証を外しました。本人に、ログインして設定し直すよう伝えてください。` : said(res, '外せませんでした。'), res.ok ? 'ok' : 'error');
+        if (res.ok) await listUsers();
+      });
+      side.append(off);
+    }
     const toggle = Object.assign(document.createElement('button'), { type: 'button', textContent: user.disabled ? '有効にする' : '無効にする', className: user.disabled ? '' : 'danger' });
     toggle.addEventListener('click', async () => {
       if (!user.disabled && !window.confirm(`${user.name} を無効にしますか？\nログイン中の画面もすぐに使えなくなります。`)) return;
@@ -108,7 +358,7 @@ function userRow(user) {
       status('users-status', res.ok ? `${user.name} を${user.disabled ? '有効' : '無効'}にしました。` : said(res, '変えられませんでした。'), res.ok ? 'ok' : 'error');
       if (res.ok) await listUsers();
     });
-    side.append(password, reset, toggle);
+    side.append(toggle);
   }
   li.append(head, side);
   return li;

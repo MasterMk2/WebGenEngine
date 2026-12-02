@@ -1,7 +1,7 @@
 // The sign-in page (docs/design/standalone.md §5). It comes back to the page that sent people here
 // (#next=), one of the editor's own pages only.
 
-import { call, loginNeeded, nextPage, said } from './session.mjs';
+import { call, enrollNeeded, loginNeeded, nextPage, said } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
 const next = nextPage(location.hash);
@@ -12,14 +12,64 @@ function status(text, kind = '') {
   $('login-status').className = `posts-status ${kind}`;
 }
 
+// The second step (standalone.md §10.2): after a right password, the code from the app.
+function codeStep(on) {
+  $('password-step').hidden = on;
+  $('code-step').hidden = !on;
+  $('code-back').hidden = !on;
+  $('login-code').required = on;
+  for (const id of ['login-name', 'login-password']) $(id).required = !on;
+  if (!on) $('login-code').value = '';
+  (on ? $('login-code') : $('login-password')).focus();
+}
+
+// Listened to before anything is asked of the server: a form sent while the page was still
+// starting (a quick Enter, a password manager) would otherwise go to the page itself and be refused.
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('login-submit').disabled = true;
+  status('確かめています…');
+  const withCode = !$('code-step').hidden;
+  const res = await call('/login', { name: $('login-name').value, password: $('login-password').value, ...(withCode ? { code: $('login-code').value } : {}) });
+  if (res.ok) {
+    status('ログインしました', 'ok');
+    // Where the second step is required and not set up yet, that comes first.
+    location.replace(res.enroll === true ? 'account.html#second-factor' : next);
+    return;
+  }
+  $('login-submit').disabled = false;
+  if (res.reason === 'code-needed') {
+    status(said(res, '確認コードを入れてください。'));
+    codeStep(true);
+    return;
+  }
+  status(said(res, 'ログインできませんでした。もう一度試してください。'), 'error');
+  if (withCode && res.reason === 'code-failed') {
+    $('login-code').select();
+    return;
+  }
+  if (withCode) codeStep(false);
+  $('login-password').value = '';
+  $('login-password').focus();
+});
+
+$('code-back').addEventListener('click', () => {
+  status('');
+  codeStep(false);
+});
+
 const ping = await call('/ping');
-if (ping.ok === true) {
+if (enrollNeeded(ping)) {
+  // Signed in already, but the second step must be set up first.
+  location.replace('account.html#second-factor');
+} else if (ping.ok === true) {
   // Signed in already, or a server without accounts (behind a front, or router.php): nothing to do here.
   location.replace(next);
 } else if (!loginNeeded(ping)) {
   status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
 } else {
-  $('login-name').focus();
+  // Not when something is typed already (the page was quick to type into).
+  if (document.activeElement === document.body) $('login-name').focus();
   // No one yet, and the operator put a passphrase on the server: the first admin is made there (§8.4).
   const setup = await call('/setup');
   if (setup.ok === true && setup.open === true) {
@@ -28,19 +78,3 @@ if (ping.ok === true) {
     $('login-status').append(' ', link);
   }
 }
-
-form.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  $('login-submit').disabled = true;
-  status('確かめています…');
-  const res = await call('/login', { name: $('login-name').value, password: $('login-password').value });
-  if (res.ok) {
-    status('ログインしました', 'ok');
-    location.replace(next);
-    return;
-  }
-  $('login-submit').disabled = false;
-  status(said(res, 'ログインできませんでした。もう一度試してください。'), 'error');
-  $('login-password').value = '';
-  $('login-password').focus();
-});

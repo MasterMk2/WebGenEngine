@@ -9,12 +9,90 @@
 <body class="posts-body">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <a class="link" href="posts.html">一覧</a>
+  <a class="link" href="posts.html" id="list-link">一覧</a>
   <span class="page-name">アカウント</span>
 </header>
 <main class="posts" id="account" hidden>
+  <h1 class="sr-only">アカウント</h1>
+  <p class="enroll-note" id="enroll-note" role="alert" hidden>このサイトでは、ログインに 2 段階認証が必須です。下の「2 段階認証」を設定すると、編集画面を使えるようになります。</p>
+
+  <!-- The second step of signing in (docs/design/standalone.md §10). -->
+  <section class="new-post account-section" id="second-factor" aria-labelledby="second-factor-title">
+    <h2 id="second-factor-title">2 段階認証</h2>
+    <p class="posts-hint">ログインのとき、パスワードのあとに、スマートフォンの認証アプリ（Google Authenticator、Microsoft Authenticator など）に出る 6 桁の数字を入れます。パスワードが知られても、そのスマートフォンが無ければログインされません。</p>
+    <p class="second-factor-state" id="second-factor-state"></p>
+    <div class="account-actions" id="second-factor-actions">
+      <button type="button" class="primary" id="second-factor-begin">設定する</button>
+      <button type="button" id="codes-open" hidden>予備のコードを作り直す</button>
+      <button type="button" class="danger" id="remove-open" hidden>2 段階認証を外す</button>
+    </div>
+
+    <form class="enroll" id="enroll-form" method="post" hidden>
+      <ol class="enroll-steps">
+        <li>スマートフォンに認証アプリを入れます（入っていれば、そのまま使えます）。</li>
+        <li>アプリの「追加」（＋）から QR コードの読み取りを選び、次の QR コードを読み取ります。
+          <div class="enroll-qr" id="enroll-qr" role="img" aria-label="認証アプリに読み取らせる QR コード"></div>
+          <details class="enroll-key">
+            <summary>QR コードを読み取れないとき</summary>
+            <p>アプリで「セットアップキーを入力」を選び、名前（なんでも構いません）と次のキーを入れます。種類は「時間ベース」です。</p>
+            <p><code class="enroll-key-text" id="enroll-key"></code></p>
+            <p>この画面をスマートフォンで開いているときは、<a class="link" id="enroll-open" href="#">認証アプリで開く</a>こともできます。</p>
+          </details>
+        </li>
+        <li>アプリに出た 6 桁の数字と、いまのパスワードを入れて確かめます。
+          <div class="signin-step">
+            <input id="enroll-name" name="username" autocomplete="username" hidden>
+            <label for="enroll-code">アプリの 6 桁の数字</label>
+            <input id="enroll-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
+            <label for="enroll-password">いまのパスワード</label>
+            <input id="enroll-password" type="password" autocomplete="current-password" required>
+          </div>
+        </li>
+      </ol>
+      <div class="account-actions">
+        <button type="submit" class="primary">確かめて有効にする</button>
+        <button type="button" id="enroll-cancel">やめる</button>
+      </div>
+      <p class="posts-hint">有効にすると、ほかの画面や端末のログインは終わります（2 段階認証なしで開いたものだからです）。この画面はそのまま使えます。</p>
+    </form>
+
+    <section class="recovery" id="recovery" aria-labelledby="recovery-title" hidden>
+      <h3 id="recovery-title">予備のコード</h3>
+      <p>スマートフォンを無くしたり替えたりしたときに、6 桁の数字の代わりに入れるコードです。1 つにつき 1 回しか使えません。<strong>この画面を閉じると、二度と表示されません。</strong>紙に書き写すか、パスワード管理ソフトなどに保存してください。</p>
+      <ol class="recovery-codes" id="recovery-codes"></ol>
+      <div class="account-actions">
+        <button type="button" id="recovery-copy">コピー</button>
+        <button type="button" id="recovery-save">ファイルに保存</button>
+      </div>
+      <label class="recovery-kept"><input type="checkbox" id="recovery-kept"> 予備のコードを控えました</label>
+      <div class="account-actions">
+        <button type="button" class="primary" id="recovery-done" disabled>閉じる</button>
+      </div>
+    </section>
+
+    <form class="signin-step password-ask" id="codes-form" method="post" hidden>
+      <p>いまの予備のコードはすべて使えなくなり、新しい 10 個を表示します。</p>
+      <label for="codes-password">いまのパスワード</label>
+      <input id="codes-password" type="password" autocomplete="current-password" required>
+      <div class="account-actions">
+        <button type="submit" class="primary">作り直す</button>
+        <button type="button" data-cancel>やめる</button>
+      </div>
+    </form>
+    <form class="signin-step password-ask" id="remove-form" method="post" hidden>
+      <p>外すと、パスワードだけでログインできるようになります。</p>
+      <label for="remove-password">いまのパスワード</label>
+      <input id="remove-password" type="password" autocomplete="current-password" required>
+      <div class="account-actions">
+        <button type="submit" class="danger">外す</button>
+        <button type="button" data-cancel>やめる</button>
+      </div>
+    </form>
+    <p class="posts-status" id="second-factor-status" role="status" aria-live="polite"></p>
+  </section>
+
   <form class="new-post signin-form" id="password-form" method="post">
-    <h1>自分のパスワードを変える</h1>
+    <h2>自分のパスワードを変える</h2>
     <input id="own-name" name="username" autocomplete="username" hidden>
     <label for="own-current">いまのパスワード</label>
     <input id="own-current" type="password" autocomplete="current-password" required>
@@ -27,10 +105,20 @@
     <p class="posts-status" id="password-status" role="status" aria-live="polite"></p>
   </form>
 
+  <section id="sessions" aria-labelledby="sessions-title">
+    <h2 id="sessions-title">ログインしている端末</h2>
+    <ul class="post-list" id="session-list"></ul>
+    <div class="account-actions">
+      <button type="button" class="danger" id="sessions-end-others" hidden>ほかの端末をすべてログアウト</button>
+    </div>
+    <p class="posts-hint">心当たりの無い端末があれば、その端末をログアウトさせてから、パスワードを変えてください。</p>
+    <p class="posts-status" id="sessions-status" role="status" aria-live="polite"></p>
+  </section>
+
   <section id="users" aria-labelledby="users-title" hidden>
     <h2 id="users-title">利用者の管理</h2>
     <ul class="post-list" id="user-list"></ul>
-    <p class="posts-hint">管理者＝書く・公開する・利用者の管理。編集者＝書く・公開する。書き手＝書くだけ（公開・非公開に戻す・削除は、編集者か管理者が行います）。役割の変更はすぐに効きます。パスワードを再設定するか無効にすると、その人のログインは終わります。</p>
+    <p class="posts-hint">管理者＝書く・公開する・利用者の管理。編集者＝書く・公開する。書き手＝書くだけ（公開・非公開に戻す・削除は、編集者か管理者が行います）。役割の変更はすぐに効きます。パスワードを再設定するか無効にすると、その人のログインは終わります。スマートフォンと予備のコードを両方無くした人は、「2 段階認証を外す」で外すと、次のログインで設定し直せます。</p>
     <p class="posts-status" id="users-status" role="status" aria-live="polite"></p>
     <form class="new-post" id="add-user" method="post">
       <h2>利用者を足す</h2>
