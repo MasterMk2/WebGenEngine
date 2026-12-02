@@ -46,6 +46,9 @@
             <input id="enroll-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
             <label for="enroll-password">いまのパスワード</label>
             <input id="enroll-password" type="password" autocomplete="current-password" required>
+            <!-- Moving it to another phone: a code of the one in use too (standalone.md §10.4). -->
+            <label for="enroll-current" class="when-on" hidden>いままでのアプリの 6 桁（スマートフォンを無くしたときは予備のコード）</label>
+            <input id="enroll-current" class="when-on" autocomplete="off" spellcheck="false" maxlength="20" hidden>
           </div>
         </li>
       </ol>
@@ -74,6 +77,8 @@
       <p>いまの予備のコードはすべて使えなくなり、新しい 10 個を表示します。</p>
       <label for="codes-password">いまのパスワード</label>
       <input id="codes-password" type="password" autocomplete="current-password" required>
+      <label for="codes-current">アプリの 6 桁（または、いまの予備のコード）</label>
+      <input id="codes-current" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" required>
       <div class="account-actions">
         <button type="submit" class="primary">作り直す</button>
         <button type="button" data-cancel>やめる</button>
@@ -83,6 +88,8 @@
       <p>外すと、パスワードだけでログインできるようになります。</p>
       <label for="remove-password">いまのパスワード</label>
       <input id="remove-password" type="password" autocomplete="current-password" required>
+      <label for="remove-current">アプリの 6 桁（または予備のコード）</label>
+      <input id="remove-current" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" required>
       <div class="account-actions">
         <button type="submit" class="danger">外す</button>
         <button type="button" data-cancel>やめる</button>

@@ -101,8 +101,10 @@ final class Standalone
         'second-factor-required' => 'このサイトでは 2 段階認証が必須のため、外せません。スマートフォンを替えるときは「設定し直す」を使ってください',
         'no-session' => 'そのログインは、もう終わっています',
         'current-session' => 'いま使っているこの画面のログインは、「ログアウト」で終えてください',
+        'code-locked' => 'コードの間違いが続いたため、認証アプリの数字は受け付けていません。予備のコードを入れるか、管理者に 2 段階認証を外してもらってください',
+        'current-code-failed' => 'いまの 2 段階認証のコード（認証アプリの 6 桁、または予備のコード）を入れてください。違っているか、入っていません',
     ];
-    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409];
+    private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409];
 
     /** The passphrase for the first admin: a file the operator writes, at least this many characters. */
     public const MIN_PASSPHRASE = 20;
@@ -421,7 +423,7 @@ final class Standalone
             return self::json(200, ['ok' => true], ['Set-Cookie' => $this->cookieFor('')]);
         }
         if ($target === '/api/account/password') {
-            return $this->changePassword($body, $account, $headers);
+            return $this->changePassword($body, $account, $headers, $token);
         }
         if ($target === '/api/account' || str_starts_with($target, '/api/account/')) {
             return $this->own($target, $body, $headers, (string) $token, $account);
@@ -462,8 +464,12 @@ final class Standalone
         $result = $this->accounts->signIn(strtolower(trim($input['name'])), $input['password'], $code, (string) ($headers['user-agent'] ?? ''));
         if (!$result['ok']) {
             // A failure that was checked is recorded, without the name typed (it may be a password).
-            if ($result['reason'] === 'login-failed' || $result['reason'] === 'code-failed') {
+            // Past the password (asked for the code, or a wrong code) the name is someone's: it is
+            // kept, since a right password tried without the code is what to look for after a leak.
+            if ($result['reason'] === 'login-failed') {
                 $this->actor = '';
+            } elseif (in_array($result['reason'], ['code-needed', 'code-failed', 'code-locked'], true)) {
+                $this->actor = strtolower(trim($input['name']));
             }
             return self::failed($result['reason'], 401);
         }
@@ -476,13 +482,13 @@ final class Standalone
         return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []), ['Set-Cookie' => $this->cookieFor($result['token'])]);
     }
 
-    private function changePassword(string $body, array $account, array $headers): array
+    private function changePassword(string $body, array $account, array $headers, ?string $token): array
     {
         $input = self::input($body);
         if (!is_string($input['current'] ?? null) || !is_string($input['password'] ?? null)) {
             return self::failed('bad-request', 400);
         }
-        $result = $this->accounts->changePassword($account['name'], $input['current'], $input['password'], (string) ($headers['user-agent'] ?? ''));
+        $result = $this->accounts->changePassword($account['name'], $input['current'], $input['password'], (string) ($headers['user-agent'] ?? ''), (string) $token);
         if (!$result['ok']) {
             return self::failed($result['reason'], 422);
         }
@@ -507,10 +513,7 @@ final class Standalone
             if (!$begun['ok']) {
                 return self::failed($begun['reason'], 409);
             }
-            // As authenticator apps read it from the QR code: the app shows the issuer and the name.
-            $issuer = 'WebGenEngine (' . self::hostOf($this->origins[0]) . ')';
-            $uri = 'otpauth://totp/' . rawurlencode($issuer) . ':' . rawurlencode($name) . '?secret=' . $begun['secret'] . '&issuer=' . rawurlencode($issuer);
-            return self::json(200, ['ok' => true, 'secret' => $begun['secret'], 'uri' => $uri, 'issuer' => $issuer]);
+            return self::json(200, ['ok' => true, 'secret' => $begun['secret']] + self::otpauth($name, $begun['secret'], self::hostOf($this->origins[0])));
         }
         if ($target === '/api/account/sessions/end-others') {
             // Said in so many words, so a request sent without meaning it ends nothing.
@@ -523,15 +526,17 @@ final class Standalone
             $ended = $this->accounts->endSession($name, $m[1], $token);
             return $ended['ok'] ? self::json(200, $ended) : self::failed($ended['reason'], 409);
         }
+        // The rest change one's second step: the password, and a code of the one in use if there is one.
         $input = self::input($body);
-        if (!is_string($input['password'] ?? null)) {
+        $current = $input['current'] ?? null;
+        if (!is_string($input['password'] ?? null) || ($current !== null && (!is_string($current) || strlen($current) > 64))) {
             return self::failed('bad-request', 400);
         }
         if ($target === '/api/account/second-factor/confirm') {
             if (!is_string($input['code'] ?? null) || strlen($input['code']) > 64) {
                 return self::failed('bad-request', 400);
             }
-            $done = $this->accounts->confirmSecondFactor($name, $input['password'], $input['code'], (string) ($headers['user-agent'] ?? ''));
+            $done = $this->accounts->confirmSecondFactor($name, $input['password'], $input['code'], (string) ($headers['user-agent'] ?? ''), $current);
             if (!$done['ok']) {
                 return self::failed($done['reason'], 422);
             }
@@ -539,15 +544,37 @@ final class Standalone
             return self::json(200, ['ok' => true, 'account' => $done['account'], 'codes' => $done['codes']], ['Set-Cookie' => $this->cookieFor($done['token'])]);
         }
         if ($target === '/api/account/second-factor/recovery-codes') {
-            $made = $this->accounts->newRecoveryCodes($name, $input['password']);
+            $made = $this->accounts->newRecoveryCodes($name, $input['password'], $current);
             return $made['ok'] ? self::json(200, $made) : self::failed($made['reason'], 422);
         }
-        // remove: one's own choice, only where the site does not require it.
-        if ($this->secondFactorRequired) {
-            return self::failed('second-factor-required', 409);
+        if ($target === '/api/account/second-factor/remove') {
+            // One's own choice, only where the site does not require it.
+            if ($this->secondFactorRequired) {
+                return self::failed('second-factor-required', 409);
+            }
+            $removed = $this->accounts->removeSecondFactor($name, $input['password'], $current);
+            return $removed['ok'] ? self::json(200, $removed) : self::failed($removed['reason'], 422);
         }
-        $removed = $this->accounts->removeSecondFactor($name, $input['password']);
-        return $removed['ok'] ? self::json(200, $removed) : self::failed($removed['reason'], 422);
+        // A way under /api/account/ given a row but not an answer here is answered with nothing.
+        return self::NOT_FOUND;
+    }
+
+    /**
+     * The address an authenticator app reads from the QR code: the app shows the issuer and the name.
+     * The issuer names the editor's host, unless the address would then be too long for the QR code
+     * the page makes (qr.mjs: 213 bytes); then it is "WebGenEngine" alone.
+     *
+     * @return array{uri: string, issuer: string}
+     */
+    public static function otpauth(string $name, string $secret, string $host): array
+    {
+        foreach (['WebGenEngine (' . $host . ')', 'WebGenEngine'] as $issuer) {
+            $uri = 'otpauth://totp/' . rawurlencode($issuer) . ':' . rawurlencode($name) . '?secret=' . $secret . '&issuer=' . rawurlencode($issuer);
+            if (strlen($uri) <= 213) {
+                break;
+            }
+        }
+        return ['uri' => $uri, 'issuer' => $issuer];
     }
 
     // An admin takes someone's second step off (they lost their phone and their recovery codes).

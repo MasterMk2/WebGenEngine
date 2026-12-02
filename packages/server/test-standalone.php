@@ -829,6 +829,13 @@ $next = $code($secret, 1);
 [$status] = $signIn(['code' => ' ' . substr($next, 0, 3) . ' ' . substr($next, 3)]);
 check($status === 200, 'the code of the step after is taken too (a phone\'s clock may run ahead), typed with spaces');
 $tfReq('POST', '/api/logout', [], 'chief');
+$tfClock += 120_000;
+[$aheadStatus] = $signIn(['code' => $code($secret, 2)]);
+[$behindStatus] = $signIn(['code' => $code($secret, -2)]);
+check($aheadStatus === 401 && $behindStatus === 401, 'but not two steps away, either side (a minute off)');
+$tfClock += 900_000;
+$signIn(['code' => $code($secret)]);
+$tfReq('POST', '/api/logout', [], 'chief');
 [$status] = $signIn(['code' => strtoupper($codes[0])]);
 check($status === 200 && $tfAccounts->secondFactorState('chief')['codesLeft'] === 9, 'a recovery code signs in, typed in capitals too, and is used up');
 $tfReq('POST', '/api/logout', [], 'chief');
@@ -850,11 +857,14 @@ $tfClock += 900_000;
 [$status] = $signIn(['code' => $code($secret)]);
 check($status === 200, 'after the window, the right code signs in');
 $tfLog = (string) file_get_contents($tfAudit);
-check(str_contains($tfLog, '{"at":') && substr_count($tfLog,'"actor":"","path":"/api/login","status":401') >= 5, 'wrong codes are recorded as failed sign-ins, without the name');
+check(substr_count($tfLog, '"actor":"chief","path":"/api/login","status":401') >= 10 && str_contains($tfLog, '"actor":"","path":"/api/login","status":401'), 'past the password, asking for the code and wrong codes are recorded under the name; a wrong password without it');
 
 [$status, , $body] = $tfReq('POST', '/api/account/second-factor/recovery-codes', ['password' => 'not-the-password'], 'chief');
 check($status === 409 && $body['reason'] === 'wrong-password', 'new recovery codes need the password');
 [$status, , $body] = $tfReq('POST', '/api/account/second-factor/recovery-codes', ['password' => 'chief-password-1'], 'chief');
+check($status === 409 && $body['reason'] === 'current-code-failed', 'and a code of the one in use (a password alone does not give the codes)');
+$tfClock += 30_000;
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/recovery-codes', ['password' => 'chief-password-1', 'current' => $code($secret)], 'chief');
 $newCodes = $body['codes'] ?? [];
 check($status === 200 && count($newCodes) === 10 && $tfAccounts->secondFactorState('chief')['codesLeft'] === 10, 'new recovery codes, all ten');
 $tfReq('POST', '/api/logout', [], 'chief');
@@ -869,12 +879,14 @@ check($status === 409 && $body['reason'] === 'second-factor-required' && $tfAcco
 $newSecret = $begun['secret'];
 check($tfAccounts->hasSecondFactor('chief') && $newSecret !== $secret, 'setting it up again keeps the one in use until the new one is confirmed');
 $tfClock += 30_000;
-[$status] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'chief-password-1', 'code' => $code($newSecret)], 'chief');
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'chief-password-1', 'code' => $code($newSecret)], 'chief');
+check($status === 409 && $body['reason'] === 'current-code-failed' && $tfAccounts->secondFactorState('chief')['pending'], 'moving it to a new phone needs a code of the one in use too');
+[$status] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'chief-password-1', 'code' => $code($newSecret), 'current' => $newCodes[2]], 'chief');
 $tfReq('POST', '/api/logout', [], 'chief');
 $tfClock += 30_000;
 [$oldStatus] = $signIn(['code' => $code($secret)]);
 [$newStatus] = $signIn(['code' => $code($newSecret)]);
-check($status === 200 && $oldStatus === 401 && $newStatus === 200, 'once confirmed, the new phone\'s codes work and the old one\'s do not');
+check($status === 200 && $oldStatus === 401 && $newStatus === 200, 'with a recovery code as the code in use, it is confirmed: the new phone\'s codes work and the old one\'s do not');
 $secret = $newSecret;
 
 // One's own sessions.
@@ -907,6 +919,10 @@ $enroll = static function (string $who, string $password) use ($tfReq, $code): s
     return $begun['secret'];
 };
 $enroll('deputy', 'deputy-password-1');
+$deputyId = substr(hash('sha256', $tfJar['deputy']), 0, 16);
+[, , $body] = $tfReq('GET', '/api/account', null, 'chief');
+[$status, , $ended] = $tfReq('POST', "/api/account/sessions/{$deputyId}/end", [], 'chief');
+check(!in_array($deputyId, array_column($body['sessions'], 'id'), true) && $status === 404 && $ended['reason'] === 'no-session' && $tfAccounts->session($tfJar['deputy']) !== null, 'someone else\'s sessions are neither listed nor ended from one\'s own list');
 [$status, , $body] = $tfReq('GET', '/api/users', null, 'chief');
 check($status === 200 && array_column($body['users'], 'secondFactor', 'name') === ['chief' => true, 'deputy' => true, 'pen' => false], 'admins see who has it set up');
 [$status] = $tfReq('POST', '/api/users/deputy/second-factor', [], 'chief');
@@ -923,6 +939,9 @@ check($status === 404 && $body['reason'] === 'no-user', 'no one of that name');
 // The only admin lost both, on a server with no command line: the operator's file (§10.6).
 file_put_contents($tfReset, "\xEF\xBB\xBFChief\r\nno one\r\n");
 $tfReq('GET', '/editor/');
+check($tfAccounts->hasSecondFactor('chief') && is_file($tfReset), 'a file just written is left for a few seconds (it may be being written)');
+touch($tfReset, time() - 10);
+$tfReq('GET', '/editor/');
 check(!$tfAccounts->hasSecondFactor('chief') && !is_file($tfReset) && $tfAccounts->session($tfJar['chief']) === null && str_contains((string) file_get_contents($tfAudit), '"actor":"#operator","path":"/api/users/chief/second-factor","status":200'), 'the operator\'s file takes it off (written with a BOM and CRLF), goes, and is recorded');
 $secret = $enroll('chief', 'chief-password-1');
 file_put_contents($tfReset, "chief\n");
@@ -932,6 +951,12 @@ $secret = $enroll('chief', 'chief-password-1');
 file_put_contents($tfReset, "chief\n");
 touch($tfReset, 1_700_000_000);
 check($tfAccounts->resetFromFile($tfReset) === [] && $tfAccounts->hasSecondFactor('chief') && !is_file($tfReset), 'one left in place (the same content and time) is not acted on again');
+file_put_contents($tfReset, 'chief' . str_repeat("\n", 4100));
+touch($tfReset, time() - 10);
+check($tfAccounts->resetFromFile($tfReset) === [] && $tfAccounts->hasSecondFactor('chief'), 'a file over 4096 bytes is not read');
+file_put_contents($tfReset, "Not A Name\n../chief\n");
+touch($tfReset, time() - 20);
+check($tfAccounts->resetFromFile($tfReset) === [] && $tfAccounts->hasSecondFactor('chief') && !is_file($tfReset), 'lines that are no one\'s name take nothing off');
 
 // Where it is optional (the operator's choice): the password alone signs in fully, and one may take it off.
 $opSa = new Standalone($tfAccounts, $tfApi, $tfDb, $packages, $tfSite, ['http://127.0.0.1:8770'], null, $tfNow);
@@ -943,8 +968,14 @@ check($status === 401 && json_decode($out, true)['reason'] === 'code-needed', 'a
 $tfClock += 30_000;
 [$status, $headers] = $opSa->handle('POST', '/api/login', json_encode(['name' => 'chief', 'password' => 'chief-password-1', 'code' => $code($secret)]), $opHeaders);
 preg_match('/^wge-session=([^;]*)/', $headers['Set-Cookie'] ?? '', $m);
-[$status, , $out] = $opSa->handle('POST', '/api/account/second-factor/remove', json_encode(['password' => 'chief-password-1']), $opHeaders + ['cookie' => 'wge-session=' . ($m[1] ?? '')]);
-check($status === 200 && !$tfAccounts->hasSecondFactor('chief'), 'one may take one\'s own off there, with the password');
+$opCookie = ['cookie' => 'wge-session=' . ($m[1] ?? '')];
+[$status, , $out] = $opSa->handle('POST', '/api/account/second-factor/remove', json_encode(['password' => 'chief-password-1']), $opHeaders + $opCookie);
+check($status === 409 && json_decode($out, true)['reason'] === 'current-code-failed' && $tfAccounts->hasSecondFactor('chief'), 'one may take one\'s own off there, but not with the password alone');
+$tfClock += 30_000;
+[$status, , $out] = $opSa->handle('POST', '/api/account/second-factor/remove', json_encode(['password' => 'chief-password-1', 'current' => $code($secret)]), $opHeaders + $opCookie);
+check($status === 200 && !$tfAccounts->hasSecondFactor('chief'), 'with the password and a code it is taken off');
+[$status, , $out] = $opSa->handle('POST', '/api/account/second-factor/recovery-codes', json_encode(['password' => 'chief-password-1']), $opHeaders + $opCookie);
+check($status === 409 && json_decode($out, true)['reason'] === 'no-second-factor', 'no recovery codes for someone without it');
 
 // The first admin from the screen, where it is required: the page is told the second step comes next.
 $tfPass = $tfSite . '-first-admin.txt';
@@ -955,9 +986,92 @@ $suSa = new Standalone(new Accounts($suDb, $tfNow, hashOptions: $cheap), new Api
 preg_match('/^wge-session=([^;]*)/', $headers['Set-Cookie'] ?? '', $m);
 [$pingStatus, , $ping] = $suSa->handle('GET', '/api/ping', '', ['host' => $host, 'cookie' => 'wge-session=' . ($m[1] ?? '')]);
 check($status === 200 && (json_decode($out, true)['enroll'] ?? null) === true && $pingStatus === 403 && json_decode($ping, true)['reason'] === 'enroll', 'the first admin made from the screen sets the second step up before anything else');
+// Every way, for someone signed in where it is required but without it: only "open" and "signed-in" pass.
+$tfReq('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-12'], 'pen');
+foreach ($ways as [$method, $path, $need]) {
+    if ($path === '/api/account/sessions/end-others') {
+        continue;
+    }
+    [$status, , $reply] = $tfReq($method, $path, $method === 'POST' ? [] : null, 'pen');
+    $gated = $status === 403 && is_array($reply) && ($reply['reason'] ?? null) === 'enroll';
+    // Ping is open, and its own answer says what comes first.
+    if ($path === '/api/ping') {
+        check($gated && ($reply['account']['name'] ?? null) === 'pen', 'ping before the second step is set up: 403 enroll, with who');
+        continue;
+    }
+    check(in_array($need, ['open', 'signed-in'], true) ? !$gated && $status !== 401 : $gated, "{$method} {$path} before the second step is set up: " . ($need === 'open' || $need === 'signed-in' ? 'passes' : '403 enroll') . " ({$status})");
+}
+check(isset($tfJar['pen']), 'going through the table ended no session');
+
+// Answers of setting it up: nothing begun, begun too long ago, a recovery code, bad codes.
+$tfDb->exec("UPDATE second_factors SET pending = NULL, pending_at = NULL WHERE user = 'pen'");
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'pen-password-12', 'code' => '123456'], 'pen');
+check($status === 409 && $body['reason'] === 'no-pending', 'confirming nothing begun');
+$tfReq('POST', '/api/account/second-factor/begin', [], 'pen');
+$tfClock += 16 * 60_000;
+$penSecret = $tfReq('POST', '/api/account/second-factor/begin', [], 'pen')[2]['secret'];
+$tfDb->exec("UPDATE second_factors SET pending_at = pending_at - 960000 WHERE user = 'pen'");
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'pen-password-12', 'code' => $code($penSecret)], 'pen');
+check($status === 409 && $body['reason'] === 'no-pending', 'a secret begun more than 15 minutes ago is not confirmed');
+$penSecret = $tfReq('POST', '/api/account/second-factor/begin', [], 'pen')[2]['secret'];
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'pen-password-12', 'code' => 'abcde-fghij'], 'pen');
+check($status === 401 && $body['reason'] === 'code-failed', 'a recovery code\'s shape does not confirm it');
+[$status] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'pen-password-12', 'code' => str_repeat('1', 65)], 'pen');
+[$status2] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'pen-password-12', 'code' => 123456], 'pen');
+[$status3] = $tfReq('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-12', 'code' => ['123456']]);
+check($status === 400 && $status2 === 400 && $status3 === 400, 'a code over 64 characters, or not text, is a bad request');
+for ($i = 0; $i < 5; $i++) {
+    [$status, , $body] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'not-pen-password', 'code' => $code($penSecret)], 'pen');
+}
+[$status, , $body] = $tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'pen-password-12', 'code' => $code($penSecret)], 'pen');
+check($status === 429 && $body['reason'] === 'throttled', 'wrong passwords while setting it up are counted as at signing in');
+$tfClock += 900_000;
+
+// A session opened in a race with setting it up (password only, written after) is no session.
+$penToken = $tfJar['pen'];
+$penSecret = $tfReq('POST', '/api/account/second-factor/begin', [], 'pen')[2]['secret'];
+$tfReq('POST', '/api/account/second-factor/confirm', ['password' => 'pen-password-12', 'code' => $code($penSecret)], 'pen');
+check($tfAccounts->hasSecondFactor('pen') && $tfAccounts->session($penToken) === null, 'setting it up ends the sessions opened before');
+$late = str_repeat('L', 43);
+$tfDb->prepare('INSERT INTO sessions (token_hash, user, created_at, seen_at) VALUES (?, ?, ?, ?)')->execute([hash('sha256', $late), 'pen', $tfClock, $tfClock]);
+check($tfAccounts->session($late) === null && $tfDb->query("SELECT COUNT(*) FROM sessions WHERE token_hash = '" . hash('sha256', $late) . "'")->fetchColumn() === 0, 'one written after it, without the code, is no session (and goes)');
+$tfDb->prepare('INSERT INTO sessions (token_hash, user, created_at, seen_at) VALUES (?, ?, ?, ?)')->execute([hash('sha256', $late), 'pen', $tfClock, $tfClock]);
+$changed = $tfAccounts->changePassword('pen', 'pen-password-12', 'pen-password-123', '', $late);
+check($changed['ok'] && $tfAccounts->session($changed['token']) === null, 'nor does changing the password from such a session make one that passed');
+$tfClock += 30_000;
+$tfReq('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-123', 'code' => $code($penSecret)], 'pen');
+$changed = $tfAccounts->changePassword('pen', 'pen-password-123', 'pen-password-12', '', $tfJar['pen']);
+check($changed['ok'] && $tfAccounts->session($changed['token']) !== null, 'from one that passed, the new session passed too');
+
+// Wrong codes in a row: after ten, the app's codes are not taken; a recovery code is, and clears it.
+$tfReq('POST', '/api/logout', [], 'pen');
+$penCodes = $tfAccounts->newRecoveryCodes('pen', 'pen-password-12', $code($penSecret, 1))['codes'] ?? [];
+$penIn = static fn (string $with): array => $tfReq('POST', '/api/login', ['name' => 'pen', 'password' => 'pen-password-12', 'code' => $with], 'pen');
+for ($i = 1; $i <= 10; $i++) {
+    [$status, , $body] = $penIn($wrongCode($penSecret));
+    if ($i % 4 === 0) {
+        $tfClock += 900_000;
+    }
+}
+check($status === 423 && $body['reason'] === 'code-locked', 'the tenth wrong code in a row stops the app\'s codes (the limit only slowed them)');
+$tfClock += 30_000;
+[$status, , $body] = $penIn($code($penSecret));
+check($status === 423 && $body['reason'] === 'code-locked', 'then even the right code from the app is not taken');
+[$status] = $penIn($penCodes[0]);
+$tfReq('POST', '/api/logout', [], 'pen');
+$tfClock += 30_000;
+[$after] = $penIn($code($penSecret));
+check(count($penCodes) === 10 && $status === 200 && $after === 200, 'a recovery code still signs in, and clears the count');
+
+// The address for the QR code stays short enough for it.
+$short = Standalone::otpauth('chief', 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', 'cms.example.com');
+$long = Standalone::otpauth(str_repeat('n', 32), 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', str_repeat('h', 60) . '.example.com:8443');
+check($short['issuer'] === 'WebGenEngine (cms.example.com)' && $long['issuer'] === 'WebGenEngine' && strlen($long['uri']) <= 213, 'the QR code\'s address names the host, unless that makes it too long for the QR code');
+
 removeTree($tfSite);
 @unlink($tfAudit);
 @unlink($tfPass);
+@unlink($tfReset);
 $tfSa = $opSa = $suSa = $tfApi = $tfAccounts = $tfDb = $suDb = null;
 
 $db = null;

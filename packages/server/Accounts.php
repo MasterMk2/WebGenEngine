@@ -40,6 +40,15 @@ final class Accounts
     private const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     /** A session as the person's own list names it: the start of its token's hash. */
     public const SESSION_ID = '[0-9a-f]{16}';
+    /**
+     * Wrong codes in a row after which codes from the app are no longer taken, only recovery codes
+     * (§10.2): the limit on sign-ins only slows guessing, this stops it. A right code clears it.
+     */
+    public const CODE_FAILURES = 10;
+    /** How long a secret being set up waits for its first code. */
+    private const PENDING_MS = 15 * 60_000;
+    /** The operator's file is read once it has not changed for this long (it may be being written). */
+    private const SETTLED_SECONDS = 5;
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -92,6 +101,7 @@ final class Accounts
             secret TEXT,
             confirmed_at INTEGER,
             last_step INTEGER NOT NULL DEFAULT 0,
+            failures INTEGER NOT NULL DEFAULT 0,
             pending TEXT,
             pending_at INTEGER
         )');
@@ -103,10 +113,13 @@ final class Accounts
             used_at INTEGER
         )');
         $db->exec('CREATE INDEX IF NOT EXISTS recovery_codes_user ON recovery_codes (user)');
-        // What a session was opened from, for the person's own list of sessions (the sessions' table is not changed).
-        $db->exec('CREATE TABLE IF NOT EXISTS session_agents (
+        // Beside each session (the sessions' table is not changed): what it was opened from, for the
+        // person's own list, and whether the second step was passed when it was opened. A session of
+        // someone with the second step that did not pass it is no session (§10.2).
+        $db->exec('CREATE TABLE IF NOT EXISTS session_info (
             token_hash TEXT PRIMARY KEY,
-            agent TEXT NOT NULL
+            agent TEXT NOT NULL DEFAULT \'\',
+            second INTEGER NOT NULL DEFAULT 0
         )');
         // Files the operator put in the data folder that were acted on, so one that cannot be removed is not acted on again.
         $db->exec('CREATE TABLE IF NOT EXISTS operator_files (
@@ -278,7 +291,7 @@ final class Accounts
      * name's failures are cleared only when everything is right, so guessing codes counts against
      * the same limit as guessing passwords, and a right password does not start the count again.
      *
-     * @return array{ok: true, token: string, account: array}|array{ok: false, reason: 'login-failed'|'throttled'|'code-needed'|'code-failed'}
+     * @return array{ok: true, token: string, account: array}|array{ok: false, reason: 'login-failed'|'throttled'|'code-needed'|'code-failed'|'code-locked'}
      */
     public function signIn(string $name, string $password, ?string $code = null, string $agent = ''): array
     {
@@ -292,27 +305,32 @@ final class Accounts
             // The attempt stays recorded as a failure.
             return ['ok' => false, 'reason' => 'login-failed'];
         }
-        if ($this->hasSecondFactor($key)) {
+        $second = $this->hasSecondFactor($key);
+        if ($second) {
             if ($code === null || trim($code) === '') {
                 // Nothing guessed here but the password, which was right: only this attempt is taken back.
                 $this->forgetAttempt($attempt);
                 return ['ok' => false, 'reason' => 'code-needed'];
             }
-            if (!$this->takeCode($key, $code)) {
+            $taken = $this->takeCode($key, $code);
+            if ($taken !== 'ok') {
                 // The attempt stays recorded as a failure, as a wrong password's does.
-                return ['ok' => false, 'reason' => 'code-failed'];
+                return ['ok' => false, 'reason' => $taken === 'locked' ? 'code-locked' : 'code-failed'];
             }
         }
         $this->run('DELETE FROM login_attempts WHERE name = ?', [$key]);
         if (password_needs_rehash((string) $user['password_hash'], PASSWORD_DEFAULT, $this->hashOptions)) {
             $this->run('UPDATE users SET password_hash = ? WHERE name = ?', [$this->hash($password), $key]);
         }
-        return ['ok' => true, 'token' => $this->newSession($key, $agent), 'account' => self::account($key, (string) $user['role'])];
+        // Marked only when a code was taken: should the second step be set up while this was being
+        // answered, an unmarked session is no session (session()).
+        return ['ok' => true, 'token' => $this->newSession($key, $agent, $second), 'account' => self::account($key, (string) $user['role'])];
     }
 
     // One's own new password needs the one in use, and ends every session of theirs; the one
-    // asking gets a new session (signing in again, in effect).
-    public function changePassword(string $name, string $current, string $password, string $agent = ''): array
+    // asking gets a new session (signing in again, in effect), marked as theirs was ($token's):
+    // never more than it was, so a session that did not pass the second step does not become one.
+    public function changePassword(string $name, string $current, string $password, string $agent = '', string $token = ''): array
     {
         if (($problem = self::passwordProblem($password)) !== null) {
             return ['ok' => false, 'reason' => $problem];
@@ -327,11 +345,12 @@ final class Accounts
             return ['ok' => false, 'reason' => 'wrong-password'];
         }
         $this->run('DELETE FROM login_attempts WHERE id = ?', [$attempt]);
+        $second = $this->passedSecond($token);
         $done = $this->setPassword($name, $password);
         if (!$done['ok']) {
             return $done;
         }
-        return ['ok' => true, 'token' => $this->newSession($name, $agent), 'account' => self::account($name, (string) $user['role'])];
+        return ['ok' => true, 'token' => $this->newSession($name, $agent, $second), 'account' => self::account($name, (string) $user['role'])];
     }
 
     /** The account of the session with this token, or null when there is none or it is over. */
@@ -341,12 +360,15 @@ final class Accounts
             return null;
         }
         $hash = hash('sha256', $token);
-        $row = $this->row('SELECT s.token_hash, s.user, s.created_at, s.seen_at, u.role, u.disabled FROM sessions s JOIN users u ON u.name = s.user WHERE s.token_hash = ?', [$hash]);
+        $row = $this->row('SELECT s.token_hash, s.user, s.created_at, s.seen_at, u.role, u.disabled, i.second, f.secret IS NOT NULL AS has_second FROM sessions s JOIN users u ON u.name = s.user LEFT JOIN session_info i ON i.token_hash = s.token_hash LEFT JOIN second_factors f ON f.user = s.user WHERE s.token_hash = ?', [$hash]);
         if ($row === null || !hash_equals((string) $row['token_hash'], $hash)) {
             return null;
         }
         $now = ($this->now)();
-        if ((int) $row['disabled'] === 1 || $now - (int) $row['seen_at'] >= $this->idleMs || $now - (int) $row['created_at'] >= $this->lifetimeMs) {
+        // Someone with the second step has only sessions that passed it (one opened in a race with
+        // setting it up did not, §10.2).
+        $unpassed = (int) $row['has_second'] === 1 && (int) ($row['second'] ?? 0) !== 1;
+        if ($unpassed || (int) $row['disabled'] === 1 || $now - (int) $row['seen_at'] >= $this->idleMs || $now - (int) $row['created_at'] >= $this->lifetimeMs) {
             $this->run('DELETE FROM sessions WHERE token_hash = ?', [$hash]);
             return null;
         }
@@ -354,6 +376,13 @@ final class Accounts
             $this->run('UPDATE sessions SET seen_at = ? WHERE token_hash = ?', [$now, $hash]);
         }
         return self::account((string) $row['user'], (string) $row['role']);
+    }
+
+    /** Whether the session with this token passed the second step when it was opened. */
+    public function passedSecond(string $token): bool
+    {
+        return preg_match(self::TOKEN, $token) === 1
+            && (int) $this->value('SELECT second FROM session_info WHERE token_hash = ?', [hash('sha256', $token)]) === 1;
     }
 
     public function signOut(string $token): void
@@ -375,7 +404,7 @@ final class Accounts
     {
         $this->clearSessions();
         $here = preg_match(self::TOKEN, $token) === 1 ? hash('sha256', $token) : '';
-        $stmt = $this->db->prepare('SELECT s.token_hash, s.created_at, s.seen_at, a.agent FROM sessions s LEFT JOIN session_agents a ON a.token_hash = s.token_hash WHERE s.user = ? ORDER BY s.created_at DESC, s.token_hash');
+        $stmt = $this->db->prepare('SELECT s.token_hash, s.created_at, s.seen_at, a.agent FROM sessions s LEFT JOIN session_info a ON a.token_hash = s.token_hash WHERE s.user = ? ORDER BY s.created_at DESC, s.token_hash');
         $stmt->execute([$name]);
         return array_map(static fn (array $r): array => [
             'id' => substr((string) $r['token_hash'], 0, 16),
@@ -458,33 +487,30 @@ final class Accounts
     /**
      * The pending secret confirmed with one's password and a code from the app: it becomes the one in
      * use, new recovery codes are made (shown once), and every session of theirs ends, since they were
-     * opened without it; the one asking gets a new session. The password is counted as signing in is.
+     * opened without it; the one asking gets a new session. Someone who has one in use already gives a
+     * code of it too ($current; a recovery code does), so a password alone does not move it to another
+     * phone. The password and that code are counted as signing in is.
      *
      * @return array{ok: true, token: string, account: array, codes: list<string>}|array{ok: false, reason: string}
      */
-    public function confirmSecondFactor(string $name, string $password, string $code, string $agent = ''): array
+    public function confirmSecondFactor(string $name, string $password, string $code, string $agent = '', ?string $current = null): array
     {
-        $attempt = $this->beginAttempt($name);
-        if ($attempt === null) {
-            return ['ok' => false, 'reason' => 'throttled'];
+        $checked = $this->checkOwnPassword($name, $password, $current);
+        if (!$checked['ok']) {
+            return $checked;
         }
-        $user = $this->row('SELECT name, password_hash, role, disabled FROM users WHERE name = ?', [$name]);
-        if (!$this->passwordMatches($password, $user)) {
-            return ['ok' => false, 'reason' => 'wrong-password'];
-        }
-        // A wrong code here guesses nothing: the secret is the one this person was just given.
-        $this->forgetAttempt($attempt);
         $plain = self::plainCode($code);
+        // A wrong code here guesses nothing: the secret is the one this person was just given.
         $done = $this->write(function () use ($name, $plain): array {
             $row = $this->row('SELECT pending, pending_at FROM second_factors WHERE user = ?', [$name]);
-            if ($row === null || $row['pending'] === null) {
+            if ($row === null || $row['pending'] === null || ($this->now)() - (int) $row['pending_at'] > self::PENDING_MS) {
                 return ['ok' => false, 'reason' => 'no-pending'];
             }
             $step = preg_match('/^\d{6}$/D', $plain) === 1 ? $this->matchStep((string) $row['pending'], $plain, 0) : null;
             if ($step === null) {
                 return ['ok' => false, 'reason' => 'code-failed'];
             }
-            $this->run('UPDATE second_factors SET secret = pending, confirmed_at = ?, last_step = ?, pending = NULL, pending_at = NULL WHERE user = ?', [($this->now)(), $step, $name]);
+            $this->run('UPDATE second_factors SET secret = pending, confirmed_at = ?, last_step = ?, failures = 0, pending = NULL, pending_at = NULL WHERE user = ?', [($this->now)(), $step, $name]);
             $codes = $this->makeRecoveryCodes($name);
             $this->run('DELETE FROM sessions WHERE user = ?', [$name]);
             return ['ok' => true, 'codes' => $codes];
@@ -492,13 +518,16 @@ final class Accounts
         if (!$done['ok']) {
             return $done;
         }
-        return ['ok' => true, 'token' => $this->newSession($name, $agent), 'account' => self::account($name, (string) $user['role']), 'codes' => $done['codes']];
+        return ['ok' => true, 'token' => $this->newSession($name, $agent, true), 'account' => self::account($name, (string) $checked['role']), 'codes' => $done['codes']];
     }
 
-    /** New recovery codes in place of all the old ones, with one's password (counted as signing in is). */
-    public function newRecoveryCodes(string $name, string $password): array
+    /** New recovery codes in place of all the old ones, with one's password and a code (counted as signing in is). */
+    public function newRecoveryCodes(string $name, string $password, ?string $current = null): array
     {
-        $checked = $this->checkOwnPassword($name, $password);
+        if (!$this->hasSecondFactor($name)) {
+            return ['ok' => false, 'reason' => 'no-second-factor'];
+        }
+        $checked = $this->checkOwnPassword($name, $password, $current);
         if (!$checked['ok']) {
             return $checked;
         }
@@ -510,15 +539,20 @@ final class Accounts
         });
     }
 
-    /** Taken off by its owner, with the password. Standalone allows it only where it is not required. */
-    public function removeSecondFactor(string $name, string $password): array
+    /** Taken off by its owner, with the password and a code. Standalone allows it only where it is not required. */
+    public function removeSecondFactor(string $name, string $password, ?string $current = null): array
     {
-        $checked = $this->checkOwnPassword($name, $password);
+        if (!$this->hasSecondFactor($name)) {
+            return ['ok' => false, 'reason' => 'no-second-factor'];
+        }
+        $checked = $this->checkOwnPassword($name, $password, $current);
         if (!$checked['ok']) {
             return $checked;
         }
-        $this->clearSecondFactor($name);
-        return ['ok' => true];
+        return $this->write(function () use ($name): array {
+            $this->clearSecondFactor($name);
+            return ['ok' => true];
+        });
     }
 
     /**
@@ -548,6 +582,11 @@ final class Accounts
     public function resetFromFile(string $file): array
     {
         if (!is_file($file) || !is_readable($file) || filesize($file) > 4096) {
+            return [];
+        }
+        // One being written (over FTP, say) could be read half-way: "chief2" read as "chief".
+        clearstatcache(true, $file);
+        if (time() - (int) filemtime($file) < self::SETTLED_SECONDS) {
             return [];
         }
         $text = (string) file_get_contents($file);
@@ -616,29 +655,40 @@ final class Accounts
         return $text === '' ? '' : $out;
     }
 
-    // A code at sign-in: six digits from the app (a step after the last one taken, so a code seen
-    // over someone's shoulder does not work again), or an unused recovery code, used up here. Under
-    // the write lock, so one code sent twice at once is taken once.
-    private function takeCode(string $name, string $code): bool
+    // A code: six digits from the app (a step after the last one taken, so a code seen over someone's
+    // shoulder does not work again), or an unused recovery code, used up here. Under the write lock,
+    // so one code sent twice at once is taken once. Wrong codes in a row are counted, and after
+    // CODE_FAILURES the app's codes are not taken any more, only recovery codes; a right code clears
+    // the count. Answers "ok", "failed" or "locked" (the app's codes are not taken now).
+    private function takeCode(string $name, string $code): string
     {
         $plain = self::plainCode($code);
         return $this->write(function () use ($name, $plain): array {
-            if (preg_match('/^\d{6}$/D', $plain) === 1) {
-                $row = $this->row('SELECT secret, last_step FROM second_factors WHERE user = ? AND secret IS NOT NULL', [$name]);
-                $step = $row === null ? null : $this->matchStep((string) $row['secret'], $plain, (int) $row['last_step']);
-                if ($step === null) {
-                    return ['ok' => false];
-                }
-                $this->run('UPDATE second_factors SET last_step = ? WHERE user = ?', [$step, $name]);
-                return ['ok' => true];
+            $row = $this->row('SELECT secret, last_step, failures FROM second_factors WHERE user = ? AND secret IS NOT NULL', [$name]);
+            if ($row === null) {
+                return ['ok' => true, 'taken' => 'failed'];
             }
-            if (preg_match('/^[a-z2-7]{10}$/D', $plain) === 1) {
+            $locked = (int) $row['failures'] >= self::CODE_FAILURES;
+            $taken = false;
+            if (preg_match('/^\d{6}$/D', $plain) === 1 && !$locked) {
+                $step = $this->matchStep((string) $row['secret'], $plain, (int) $row['last_step']);
+                if ($step !== null) {
+                    $this->run('UPDATE second_factors SET last_step = ? WHERE user = ?', [$step, $name]);
+                    $taken = true;
+                }
+            } elseif (preg_match('/^[a-z2-7]{10}$/D', $plain) === 1) {
                 $stmt = $this->db->prepare('UPDATE recovery_codes SET used_at = ? WHERE user = ? AND code_hash = ? AND used_at IS NULL');
                 $stmt->execute([($this->now)(), $name, hash('sha256', $plain)]);
-                return ['ok' => $stmt->rowCount() === 1];
+                $taken = $stmt->rowCount() === 1;
             }
-            return ['ok' => false];
-        })['ok'];
+            if ($taken) {
+                $this->run('UPDATE second_factors SET failures = 0 WHERE user = ?', [$name]);
+                return ['ok' => true, 'taken' => 'ok'];
+            }
+            $this->run('UPDATE second_factors SET failures = failures + 1 WHERE user = ?', [$name]);
+            // Committed (ok: true) so the count stays.
+            return ['ok' => true, 'taken' => (int) $row['failures'] + 1 >= self::CODE_FAILURES ? 'locked' : 'failed'];
+        })['taken'];
     }
 
     // The time step whose code this is (now, or one step either side), when it is after $after; else null.
@@ -689,8 +739,9 @@ final class Accounts
         $this->run('DELETE FROM recovery_codes WHERE user = ?', [$name]);
     }
 
-    // One's own password, for changes to one's own second step: counted as signing in is.
-    private function checkOwnPassword(string $name, string $password): array
+    // One's own password for changes to one's own second step, and a code of the one in use when
+    // there is one ($current): both counted as signing in is. Answers the person's role when right.
+    private function checkOwnPassword(string $name, string $password, ?string $current = null): array
     {
         $attempt = $this->beginAttempt($name);
         if ($attempt === null) {
@@ -700,8 +751,14 @@ final class Accounts
         if (!$this->passwordMatches($password, $user)) {
             return ['ok' => false, 'reason' => 'wrong-password'];
         }
+        if ($this->hasSecondFactor($name)) {
+            $taken = $current === null || trim($current) === '' ? 'failed' : $this->takeCode($name, $current);
+            if ($taken !== 'ok') {
+                return ['ok' => false, 'reason' => $taken === 'locked' ? 'code-locked' : 'current-code-failed'];
+            }
+        }
         $this->forgetAttempt($attempt);
-        return ['ok' => true];
+        return ['ok' => true, 'role' => (string) $user['role']];
     }
 
     // ------------------------------------------------------------ helpers
@@ -742,19 +799,21 @@ final class Accounts
         return $hash !== null ? (string) $hash : $this->hash(bin2hex(random_bytes(16)));
     }
 
-    // $agent is what the browser says it is (User-Agent), for the person's own list of sessions.
-    private function newSession(string $name, string $agent = ''): string
+    // $agent is what the browser says it is (User-Agent), for the person's own list of sessions;
+    // $second, whether the second step was passed to open it.
+    private function newSession(string $name, string $agent = '', bool $second = false): string
     {
         $now = ($this->now)();
         $this->clearSessions();
         $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $hash = hash('sha256', $token);
-        $this->run('INSERT INTO sessions (token_hash, user, created_at, seen_at) VALUES (?, ?, ?, ?)', [$hash, $name, $now, $now]);
         // Printable ASCII only, and not long: it is shown back to the person as plain text.
-        $agent = substr((string) preg_replace('/[^ -~]/', '', $agent), 0, 300);
-        if ($agent !== '') {
-            $this->run('INSERT OR REPLACE INTO session_agents (token_hash, agent) VALUES (?, ?)', [$hash, $agent]);
+        $agent = substr((string) preg_replace('/[^\x20-\x7e]/', '', $agent), 0, 300);
+        // No lock needed (and newSession runs inside one at times): no one has the token until it is returned.
+        if ($agent !== '' || $second) {
+            $this->run('INSERT OR REPLACE INTO session_info (token_hash, agent, second) VALUES (?, ?, ?)', [$hash, $agent, $second ? 1 : 0]);
         }
+        $this->run('INSERT INTO sessions (token_hash, user, created_at, seen_at) VALUES (?, ?, ?, ?)', [$hash, $name, $now, $now]);
         return $token;
     }
 
@@ -763,7 +822,7 @@ final class Accounts
     {
         $now = ($this->now)();
         $this->run('DELETE FROM sessions WHERE seen_at <= ? OR created_at <= ?', [$now - $this->idleMs, $now - $this->lifetimeMs]);
-        $this->db->exec('DELETE FROM session_agents WHERE token_hash NOT IN (SELECT token_hash FROM sessions)');
+        $this->db->exec('DELETE FROM session_info WHERE token_hash NOT IN (SELECT token_hash FROM sessions)');
     }
 
     private function hash(string $password): string

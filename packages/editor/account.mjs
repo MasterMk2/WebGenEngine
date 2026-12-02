@@ -61,6 +61,9 @@ async function load() {
   $('second-factor-begin').textContent = s.on ? '設定し直す（スマートフォンを替えたとき）' : '設定する';
   $('codes-open').hidden = !s.on;
   $('remove-open').hidden = !s.on || s.required;
+  // Moving it to another phone asks for a code of the one in use too.
+  for (const el of document.querySelectorAll('.when-on')) el.hidden = !s.on;
+  $('enroll-current').required = s.on;
   showSessions(res.sessions);
 }
 
@@ -122,10 +125,11 @@ $('enroll-cancel').addEventListener('click', () => {
 
 $('enroll-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const res = await send('/account/second-factor/confirm', { password: $('enroll-password').value, code: $('enroll-code').value });
+  const res = await send('/account/second-factor/confirm', { password: $('enroll-password').value, code: $('enroll-code').value, ...(state?.on ? { current: $('enroll-current').value } : {}) });
   if (!res.ok) {
     status('second-factor-status', said(res, '有効にできませんでした。もう一度試してください。'), 'error');
     if (res.reason === 'wrong-password') $('enroll-password').select();
+    else if (res.reason === 'current-code-failed' || res.reason === 'code-locked') $('enroll-current').select();
     else $('enroll-code').select();
     return;
   }
@@ -204,10 +208,10 @@ for (const button of document.querySelectorAll('[data-cancel]')) button.addEvent
 
 $('codes-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const res = await send('/account/second-factor/recovery-codes', { password: $('codes-password').value });
+  const res = await send('/account/second-factor/recovery-codes', { password: $('codes-password').value, current: $('codes-current').value });
   if (!res.ok) {
     status('second-factor-status', said(res, '作り直せませんでした。'), 'error');
-    $('codes-password').select();
+    $(res.reason === 'wrong-password' ? 'codes-password' : 'codes-current').select();
     return;
   }
   closeForms();
@@ -218,10 +222,10 @@ $('codes-form').addEventListener('submit', async (e) => {
 
 $('remove-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const res = await send('/account/second-factor/remove', { password: $('remove-password').value });
+  const res = await send('/account/second-factor/remove', { password: $('remove-password').value, current: $('remove-current').value });
   if (!res.ok) {
     status('second-factor-status', said(res, '外せませんでした。'), 'error');
-    $('remove-password').select();
+    $(res.reason === 'wrong-password' ? 'remove-password' : 'remove-current').select();
     return;
   }
   closeForms();

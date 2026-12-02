@@ -302,7 +302,8 @@ WordPress の上位互換となる CMS「WebGenEngine」を作る。要件をほ
   - 既定で必須（`secondFactor`・`WGE_SECOND_FACTOR`。開発用の `run-dev-standalone.sh` だけ `optional`）。未設定の人は自分のアカウントの道だけ（ほかと ping は 403 `enroll`）。エディタは `account.html#second-factor` へ送る
   - QR コードはブラウザで作る（`editor/qr.mjs`。M、版 1〜10）。自分のセッションの一覧と、1 つずつ・ほか全部のログアウト。管理者・`--reset-2fa`・データのフォルダの `reset-second-factor.txt` で外せる
   - ログイン画面の前からの穴（スクリプトの準備中の Enter で 403 の画面）を直した
-  - テスト：単独の形 463 件・サーバー 1019 件（PHP 8.3.36・8.5.12）、エディタ 239 件、共通テストデータ 295 件、Apache 74＋27 件。壊した複製 10 通りがすべて落ちる。QR は OpenCV で 496 枚を読めた。開発用サーバー（必須）を Playwright で 24 項目
+  - 独立レビュー（迂回は無し、11 件の指摘のうち 9 件を直した）：セッションごとに 2 段階目を通った印（設定と同時のログインの競合）、コードを 10 回続けて間違えたらアプリのコードを止める（予備のコードは受ける）、変えるときはいまのコードも要る、設定の途中は 15 分、運営者のファイルは書いて 5 秒後、長いホスト名の QR
+  - テスト：単独の形 526 件・サーバー 1019 件（PHP 8.3.36・8.5.12）、エディタ 239 件、共通テストデータ 295 件、Apache 74＋27 件。壊した複製 14 通りがすべて落ちる。QR は OpenCV で 496 枚を読めた。開発用サーバー（必須）を Playwright で 29 項目
   - まだのこと：passkey、実際の認証アプリでの読み取り、新しい端末のログインの通知
 
 ## 次の一手
@@ -317,7 +318,7 @@ WordPress の上位互換となる CMS「WebGenEngine」を作る。要件をほ
 | お問い合わせフォーム | `feat/contact-form-20261202` | forms.md | 8773（Apache の `--serve` も） |
 
 - 2 段階認証は既定で必須にした。ほかの流れの Apache の試験と開発用サーバーは、パスワードだけのログインを前提にしているので、2 段階認証を後からマージするか、マージのときに `test-apache.php` の `enroll()` を使って直す
-- バックアップの復元は、`second_factors`・`recovery_codes`・`operator_files`・`session_agents` を `users`・`sessions` と同じ扱い（復元で戻さない）にすること（担当に伝えた）
+- バックアップの復元は、`second_factors`・`recovery_codes`・`operator_files`・`session_info` を `users`・`sessions` と同じ扱い（復元で戻さない）にすること（担当に伝えた。表の名前は最初 `session_agents` と伝え、あとで `session_info` に変えた）
 - フォームの受け口（だれでも POST できる道）と 2 段階認証は、独立のレビューを通してからマージする
 
 この 4 つの後の候補：
