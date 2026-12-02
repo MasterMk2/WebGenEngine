@@ -18,6 +18,7 @@
 //   data               folder of the data (default: WGE_HOME/data)
 //   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
 //                      docs/design/operations.md)
+//   backups            false stops the daily backups cron takes (default: true; operations.md §3)
 //
 // With PHP's built-in server: php -S 127.0.0.1:8080 packages/server/standalone-entry.php
 // (Not "standalone.php": on Windows and macOS that is the same file as Standalone.php.)
@@ -39,6 +40,7 @@
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
 //   WGE_TIME_ZONE   as timeZone above
+//   WGE_BACKUPS     0 as backups: false above
 //
 // Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
 // as types.json, its plugins in plugins/<id>/, and the passphrase for making the first admin from
@@ -48,7 +50,8 @@
 //   php packages/server/standalone-entry.php --rebuild   writes the published pages again (after a
 //       new theme or a new version of WebGenEngine)
 //   php packages/server/standalone-entry.php --cron   what cron runs every five minutes: publishes
-//       the pages whose time has come (docs/design/operations.md); quiet unless something fails
+//       the pages whose time has come and takes the day's backup (docs/design/operations.md);
+//       quiet unless something fails
 
 declare(strict_types=1);
 
@@ -66,9 +69,11 @@ require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
+require __DIR__ . '/Backups.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
@@ -257,9 +262,16 @@ if (!Schedules::validTimeZone($timeZone)) {
 }
 $schedules = new Schedules($db, $timeZone);
 $cron = new Cron($db, $data, command: $cli ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, (string) (get_included_files()[0] ?? __FILE__), $home === null));
-$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron);
+// The backups, in the data folder (operations.md §3): cron takes one a day unless backups: false
+// (WGE_BACKUPS=0) says not to; admins take one and put one back from the screen either way.
+$daily = $home !== null ? ($file['backups'] ?? true) : !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true);
+if (!is_bool($daily)) {
+    return $refuse('settings.php: backups must be true or false');
+}
+$backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily);
+$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups);
 if ($cli && ($args[0] ?? '') === '--cron') {
-    $report = $cron->run($api);
+    $report = $cron->run($api, $backups->cronStep(...));
     // Another run holds the lock: it does the work.
     if ($report === null) {
         exit(0);

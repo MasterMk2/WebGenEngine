@@ -1,6 +1,6 @@
 <?php
-// Tests for publishing at a set time and cron (Schedules.php, Cron.php, Api's ways for them, the
-// entries' --cron; docs/design/operations.md).
+// Tests for publishing at a set time, cron and the backups (Schedules.php, Cron.php, Backups.php,
+// Api's ways for them, the entries' --cron; docs/design/operations.md).
 // Usage: php packages/server/test-operations.php
 
 declare(strict_types=1);
@@ -19,10 +19,13 @@ require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
+require __DIR__ . '/Backups.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
@@ -366,7 +369,7 @@ $accounts = new Accounts($sdb, $now, hashOptions: ['cost' => 4]);
 foreach (['admin', 'editor', 'writer'] as $role) {
     $accounts->addUser($role, $role, "{$role}-password-1");
 }
-$sapi = new Api($sdb, $tmp . '/gate-site', $format, $renderer, $now, hosts: ['127.0.0.1:8770'], blog: new Blog('合成', $format, $renderer), schedules: new Schedules($sdb), cron: new Cron($sdb, $tmp . '/gate-data', $now, ['command' => 'php x --cron']));
+$sapi = new Api($sdb, $tmp . '/gate-site', $format, $renderer, $now, hosts: ['127.0.0.1:8770'], blog: new Blog('合成', $format, $renderer), schedules: new Schedules($sdb), cron: new Cron($sdb, $tmp . '/gate-data', $now, ['command' => 'php x --cron']), backups: new Backups($sdb, $tmp . '/gate-data', $tmp . '/gate-site', now: $now));
 $gate = new Standalone($accounts, $sapi, $sdb, $packages, $tmp . '/gate-site', ['http://127.0.0.1:8770'], null, $now);
 $cookies = [];
 foreach (['admin', 'editor', 'writer'] as $role) {
@@ -384,13 +387,16 @@ $ways = [
     ['POST', '/api/pages/20261201-cccc/schedule', ['revision' => 0, 'at' => '2026-12-03T10:00'], ['writer' => false, 'editor' => true, 'admin' => true]],
     ['POST', '/api/pages/20261201-cccc/unschedule', [], ['writer' => false, 'editor' => true, 'admin' => true]],
     ['GET', '/api/cron', null, ['writer' => false, 'editor' => false, 'admin' => true]],
+    ['GET', '/api/backups', null, ['writer' => false, 'editor' => false, 'admin' => true]],
+    ['POST', '/api/backups', [], ['writer' => false, 'editor' => false, 'admin' => true]],
+    ['POST', '/api/backups/20261201-000000-auto/restore', [], ['writer' => false, 'editor' => false, 'admin' => true]],
 ];
 foreach ($ways as [$method, $target, $body, $allowed]) {
     [$status, $reply] = $gate->handle($method, $target, $body === null ? '' : json_encode($body), $json + ['host' => '127.0.0.1:8770']);
     check($status === 401, "{$method} {$target} before signing in: 401 ({$status})");
     foreach ($allowed as $role => $yes) {
         [$status, $reply] = $as($role, $method, $target, $body);
-        $need = $target === '/api/cron' ? 'admin' : 'publish';
+        $need = str_starts_with($target, '/api/cron') || str_starts_with($target, '/api/backups') ? 'admin' : 'publish';
         check($yes ? $status !== 401 && $status !== 403 : $status === 403 && $reply['need'] === $need, "{$method} {$target} as {$role}: " . ($yes ? 'passes' : "403 needing {$need}") . " ({$status})");
     }
 }
@@ -411,7 +417,7 @@ check($status === 200, 'once cancelled, a draft\'s title is the writer\'s again'
 $entryData = $tmp . '/entry-data';
 $run = static function (string $entry, array $args, array $env = []) use ($entryData): array {
     $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1]);
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/' . $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $entryData] + $env + $inherited);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/' . $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + ['WGE_DATA' => $entryData] + $inherited);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
@@ -436,7 +442,296 @@ file_put_contents($keyFile, bin2hex(random_bytes(32)));
 check($code === 0 && (int) $edb->query('SELECT COUNT(*) FROM cron_runs')->fetchColumn() === 2, "trusted-front.php --cron runs with the same settings ({$code} {$err})");
 [$code, , $err] = $run('trusted-front.php', ['--cron']);
 check($code === 1 && str_contains($err, 'WGE_SVC_KEY_FILE'), 'and, as --rebuild, refuses without the key');
+$taken = array_values(array_filter(scandir($entryData . '/backups') ?: [], static fn (string $n): bool => preg_match('/^' . Backups::ID . '$/D', $n) === 1));
+check(count($taken) === 1 && str_ends_with($taken[0], '-auto'), 'the first run took the day\'s backup, the next ones the same day did not: ' . json_encode($taken));
+[$code] = $run('standalone-entry.php', ['--cron'], ['WGE_BACKUPS' => '0', 'WGE_DATA' => $entryData . '-off']);
+check($code === 0 && !is_dir($entryData . '-off/backups'), 'WGE_BACKUPS=0: cron takes none');
 $edb = null;
+
+// ------------------------------------------------- part 7: which tables a backup holds and a restore puts back
+
+$made = [];
+foreach (glob(__DIR__ . '/*.php') ?: [] as $file) {
+    if (!str_starts_with(basename($file), 'test')) {
+        preg_match_all('/CREATE TABLE IF NOT EXISTS ([a-z_]+)/', (string) file_get_contents($file), $m);
+        $made = array_merge($made, $m[1]);
+    }
+}
+$made = array_values(array_unique($made));
+$unsorted = array_diff($made, Backups::RESTORED, Backups::KEPT);
+check(count($made) >= 12 && $unsorted === [], 'every table WebGenEngine makes is put back or kept by a restore: not said ' . json_encode(array_values($unsorted)));
+check(array_intersect(Backups::RESTORED, Backups::KEPT) === [] && array_diff(Backups::NOT_COPIED, Backups::KEPT) === [], 'no table is both; those not copied are kept');
+check(array_diff(['users', 'sessions', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files'], Backups::KEPT) === [], 'the people and how they sign in are kept, the 2-step sign-in\'s tables (merged later) too');
+check(in_array('schedules', Backups::RESTORED, true) && in_array('site_files', Backups::KEPT, true), 'schedules go back with their pages; the ledger follows the files on the disk');
+
+// ------------------------------------------------- part 8: what a backup holds
+
+$png = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', true);
+$gif = (string) base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', true);
+$mk = static function (string $name, array $parts, int $budgetMs = 20_000) use ($tmp, $format, $renderer, $now): array {
+    $data = "{$tmp}/{$name}-data";
+    $site = "{$tmp}/{$name}-site";
+    mkdir($data, 0775, true);
+    $db = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
+    $db->exec('PRAGMA busy_timeout = 10000');
+    $backups = new Backups($db, $data, $site, now: $now, budgetMs: $budgetMs, deny: Htaccess::denyAll());
+    $api = new Api(...['db' => $db, 'siteDir' => $site, 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'schedules' => new Schedules($db), 'backups' => $backups] + $parts);
+    return [$db, $api, $backups, $data, $site];
+};
+$takeNow = static function (Backups $b, string $kind = 'manual'): array {
+    $lock = $b->lock();
+    try {
+        return $b->take($kind);
+    } finally {
+        $b->unlock($lock);
+    }
+};
+$clock = $noon;
+[$hdb, $hapi, $hb, $hdata, $hsite] = $mk('hold', ['site' => new Site('合成の祭', $schema)]);
+$haccounts = new Accounts($hdb, $now, hashOptions: ['cost' => 4]);
+$haccounts->addUser('chief', 'admin', 'chief-password-1');
+$haccounts->signIn('chief', 'chief-password-1');
+$haccounts->signIn('chief', 'wrong-password-1');
+file_put_contents($hdata . '/theme.json', '{"color": {}}');
+mkdir($hdata . '/plugins/demo', 0775, true);
+file_put_contents($hdata . '/plugins/demo/plugin.json', '{}');
+file_put_contents($hdata . '/plugins/demo/.secret', 'hidden');
+file_put_contents($hdata . '/first-admin.txt', 'a passphrase of more than twenty characters');
+file_put_contents($hdata . '/audit.jsonl', "{}\n");
+[, $media] = $call($hapi, 'POST', '/api/media', ['data' => base64_encode($png)]);
+$pngName = basename($media['src']);
+$call($hapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('トップ'), 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+$call($hapi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+[$status, $reply] = $call($hapi, 'POST', '/api/backups', []);
+check($status === 200 && $reply['backup']['complete'] === true && str_ends_with($reply['backup']['id'], '-manual'), 'POST /api/backups takes one now: ' . json_encode($reply));
+$hid = $reply['backup']['id'];
+$folder = $hdata . '/backups/' . $hid;
+$copy = new PDO('sqlite:' . $folder . '/wge.sqlite');
+$copied = tablesOf($copy);
+check(in_array('users', $copied, true) && in_array('pages', $copied, true) && in_array('site_files', $copied, true) && !in_array('sessions', $copied, true) && !in_array('login_attempts', $copied, true), 'the copy has the tables but sessions and the failed sign-ins: ' . json_encode($copied));
+check($copy->query('PRAGMA quick_check')->fetchColumn() === 'ok' && (int) $copy->query('SELECT COUNT(*) FROM users')->fetchColumn() === 1 && (int) $copy->query("SELECT COUNT(*) FROM pages WHERE published IS NOT NULL")->fetchColumn() === 1, 'and reads back whole, with the rows');
+$copy = null;
+check(is_file($folder . '/data/theme.json') && is_file($folder . '/data/plugins/demo/plugin.json') && !file_exists($folder . '/data/plugins/demo/.secret') && !file_exists($folder . '/data/first-admin.txt') && !file_exists($folder . '/data/audit.jsonl'), 'the operator\'s files are copied; the passphrase, the audit log and hidden files are not');
+$manifest = json_decode((string) file_get_contents($folder . '/manifest.json'), true);
+check($manifest['media'] === [$pngName] && $manifest['files'] === ['plugins/demo/plugin.json', 'theme.json'] && $manifest['kind'] === 'manual' && $manifest['at'] === $noon && $manifest['published'] === 1 && $manifest['bytes'] > 0, 'the manifest says what is in it: ' . json_encode(array_diff_key($manifest, ['tables' => 1])));
+check(file_get_contents($hdata . '/backups/media/' . $pngName) === $png && file_get_contents($hdata . '/backups/.htaccess') === Htaccess::denyAll(), 'the picture is in the shared folder, and the backups\' folder refuses every request');
+[$status, $reply] = $call($hapi, 'GET', '/api/backups');
+check($status === 200 && $reply['backups'][0]['id'] === $hid && $reply['backups'][0]['complete'] && $reply['backups'][0]['local'] === '2026-12-02T12:00' && $reply['usage']['files'] > 3 && $reply['keep'] === Backups::KEEP && $reply['daily'] === true, 'GET /api/backups lists it, in the site\'s time');
+$held = $hb->lock();
+[$status, $reply] = $call($hapi, 'POST', '/api/backups', []);
+[$status2, $reply2] = $call($hapi, 'POST', '/api/backups/' . $hid . '/restore', []);
+$hb->unlock($held);
+check($status === 409 && $reply['reason'] === 'busy' && $status2 === 409 && $reply2['reason'] === 'busy', 'while one is being taken or put back, another waits (busy)');
+[$status, $reply] = $call($hapi, 'POST', '/api/backups/20200101-000000-auto/restore', []);
+check($status === 409 && $reply['reason'] === 'not-complete', 'one that is not there is not put back');
+[$status] = $hapi->handle('POST', '/api/backups', '{}', ['content-type' => 'application/json']);
+check($status === 403, 'taking one needs the editor\'s header, as every POST');
+
+// The pictures are kept once for all backups.
+$clock += 60_000;
+$takeNow($hb);
+$store = static fn (string $data): array => array_values(array_filter(scandir($data . '/backups/media') ?: [], static fn (string $n): bool => !str_starts_with($n, '.')));
+check($store($hdata) === [$pngName], 'a second backup adds no copy of a picture already kept');
+[, $media] = $call($hapi, 'POST', '/api/media', ['data' => base64_encode($gif)]);
+$gifName = basename($media['src']);
+$clock += 60_000;
+$takeNow($hb);
+check(count($store($hdata)) === 2, 'a new picture is one more file');
+
+// A backup whose pictures are not all copied in the time given is finished by the next cron run.
+$slow = new Backups($hdb, $hdata, $hsite, now: $now, budgetMs: 0, deny: Htaccess::denyAll());
+unlink($hdata . '/backups/media/' . $gifName);
+$clock += 60_000;
+$partial = $takeNow($slow);
+[, $listed] = $call($hapi, 'GET', '/api/backups');
+check($partial['complete'] === false && $listed['backups'][0]['id'] === $partial['id'] && $listed['backups'][0]['complete'] === false && is_dir($hdata . '/backups/' . $partial['id'] . '.partial'), 'out of time: listed as not finished');
+[$status, $reply] = $call($hapi, 'POST', '/api/backups/' . $partial['id'] . '/restore', []);
+check($status === 409 && $reply['reason'] === 'not-complete', 'and not put back');
+$step = $hb->cronStep();
+check(($step['backup'] ?? null) === ['id' => $partial['id'], 'complete' => true] && is_file($hdata . '/backups/' . $partial['id'] . '/manifest.json') && is_file($hdata . '/backups/media/' . $gifName), 'cron goes on with it (the pictures only) and finishes it: ' . json_encode($step));
+
+// ------------------------------------------------- part 9: one moment, while another process writes
+
+$writer = $tmp . '/writer.php';
+file_put_contents($writer, <<<'PHP'
+<?php
+require $argv[1] . '/PageStore.php';
+$db = WebGenEngine\Server\PageStore::openDatabase('sqlite:' . $argv[2]);
+$db->exec('PRAGMA busy_timeout = 10000');
+$end = microtime(true) + (float) $argv[3];
+$n = 0;
+while (microtime(true) < $end) {
+    $store = new WebGenEngine\Server\PageStore($db, 'busy-' . ($n % 5));
+    $state = $store->load("<Section>\n</Section>\n");
+    $saved = $store->saveDraft("<Section>\n  <Heading level=\"1\">{$n}</Heading>\n</Section>\n", $state['draft']['revision']);
+    if ($saved['ok']) {
+        $store->publish($saved['revision']);
+    }
+    $n++;
+    // As people save: often, not without a pause (a writer that never pauses starves readers).
+    usleep(20_000);
+}
+echo $n;
+PHP);
+// The writer goes on longer than the copies, so that every copy is taken while it writes; slow disks
+// make few writes in that time, so the copies stop at five or after five seconds.
+$proc = proc_open([PHP_BINARY, $writer, __DIR__, $hdata . '/wge.sqlite', '7'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+usleep(300_000);
+$copies = 0;
+$torn = 0;
+$end = microtime(true) + 5;
+while (microtime(true) < $end && $copies < 5) {
+    $clock += 1000;
+    $t = $takeNow($hb);
+    $c = new PDO('sqlite:' . $hdata . '/backups/' . $t['id'] . '/wge.sqlite');
+    $torn += (int) $c->query('SELECT COUNT(*) FROM pages p WHERE p.published IS NOT NULL AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.page = p.id AND v.id = p.published)')->fetchColumn();
+    $torn += (int) $c->query('SELECT COUNT(*) FROM versions v JOIN pages p ON p.id = v.page WHERE v.id >= p.next_id')->fetchColumn();
+    $c = null;
+    $copies++;
+}
+$written = (int) stream_get_contents($pipes[1]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+proc_close($proc);
+check($copies >= 3 && $written >= 3 && $torn === 0, "copies taken while another process published ({$copies} copies, {$written} writes): in each copy, pages and versions agree ({$torn} not)");
+check(count(array_filter($hb->list(), static fn (array $b): bool => $b['kind'] === 'manual')) > 3 && $hb->prune() !== [] && count(array_filter($hb->list(), static fn (array $b): bool => $b['kind'] === 'manual')) === 3, 'then the old ones taken by hand go, the newest three stay');
+
+// ------------------------------------------------- part 10: how many are kept
+
+$clock = $noon;
+[$kdb, $kapi, $kb, $kdata, $ksite] = $mk('keep', []);
+$call($kapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('毎日')]);
+for ($day = 0; $day < 60; $day++) {
+    $clock = $noon + $day * 86_400_000;
+    $kb->cronStep();
+    $clock += 3_600_000;
+    $kb->cronStep();
+}
+$autos = array_values(array_filter($kb->list(), static fn (array $b): bool => $b['kind'] === 'auto'));
+$weeks = array_map(static fn (array $b): string => (new DateTimeImmutable('@' . intdiv($b['at'], 1000)))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('o-W'), array_slice($autos, 7));
+$days = array_map(static fn (array $b): string => substr($b['local'], 0, 10), array_slice($autos, 0, 7));
+check(count($autos) === 11 && $days === ['2027-01-30', '2027-01-29', '2027-01-28', '2027-01-27', '2027-01-26', '2027-01-25', '2027-01-24'] && count(array_unique($weeks)) === 4, 'sixty days of cron: one a day (not two), the last seven days and one a week for four weeks: ' . json_encode([$days, $weeks]));
+check(count($store($kdata)) === 0 && is_file($kdata . '/backups/.htaccess'), 'no picture, nothing in the shared folder');
+
+// ------------------------------------------------- part 11: putting one back
+
+// The same changes in four forms: after the restore, the folder is the one publishing that state wrote.
+foreach ($forms as $form => $parts) {
+    $clock = $noon;
+    [$rdb, $rapi, $rb, $rdata, $rsite] = $mk('restore-' . md5($form), $parts());
+    $isSite = $form === 'site' || $form === 'site and blog';
+    $meta = static fn (string $id, string $title): ?array => match ($form) {
+        'plain' => null,
+        'site' => ['title' => $title, 'path' => $id . '.html'],
+        default => ['title' => $title, 'date' => '2026-12-0' . (ord($id) - 96)],
+    };
+    $live = static function (string $id) use ($call, $rapi): ?int {
+        [, $v] = $call($rapi, 'GET', "/api/pages/{$id}/versions");
+        foreach ($v['versions'] ?? [] as $row) {
+            if ($row['live']) {
+                return $row['id'];
+            }
+        }
+        return null;
+    };
+    $publish = static function (string $id) use ($call, $rapi): void {
+        [, $s] = $call($rapi, 'POST', "/api/pages/{$id}/load", ['initialSource' => '']);
+        $call($rapi, 'POST', "/api/pages/{$id}/publish", ['revision' => $s['draft']['revision']]);
+    };
+    if ($isSite) {
+        $call($rapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('トップ'), 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+        $publish('top');
+    }
+    if ($form === 'site and blog') {
+        $call($rapi, 'POST', '/api/pages/about/load', ['initialSource' => $page('案内'), 'meta' => ['title' => '案内', 'path' => 'about.html']]);
+        $publish('about');
+    }
+    foreach (['a' => 'いち', 'b' => 'に', 'c' => 'さん'] as $id => $title) {
+        $clock += 60_000;
+        $call($rapi, 'POST', "/api/pages/{$id}/load", ['initialSource' => $page($title)] + ($meta($id, $title) === null ? [] : ['meta' => $meta($id, $title)]));
+        if ($id !== 'c') {
+            $publish($id);
+        }
+    }
+    [, $m] = $call($rapi, 'POST', '/api/media', ['data' => base64_encode($png)]);
+    // A schedule that will have passed at the restore, and one that will not.
+    $call($rapi, 'POST', '/api/pages/c/schedule', ['revision' => 0, 'at' => '2026-12-02T13:00']);
+    $call($rapi, 'POST', '/api/pages/b/schedule', ['revision' => 0, 'at' => '2027-01-10T10:00']);
+    $rapi->rebuildSite();
+    $withoutMedia = static fn (array $tree): array => array_filter($tree, static fn (string $k): bool => !str_starts_with($k, 'media/'), ARRAY_FILTER_USE_KEY);
+    $first = $withoutMedia(treeOf($rsite));
+    $clock += 60_000;
+    $backupId = $takeNow($rb)['id'];
+    // Then: c published, a taken off, b changed, d new, a picture gone from media/, someone added.
+    $clock += 60_000;
+    $publish('c');
+    $call($rapi, 'POST', '/api/pages/a/undo-publish', ['versionId' => $live('a'), 'unpublish' => true]);
+    [, $s] = $call($rapi, 'POST', '/api/pages/b/load', ['initialSource' => '']);
+    $call($rapi, 'POST', '/api/pages/b/draft', ['source' => $page('に・直した'), 'baseRevision' => $s['draft']['revision']]);
+    if ($form === 'site') {
+        $call($rapi, 'POST', '/api/pages/b/meta', ['title' => 'に', 'path' => 'moved/b.html']);
+    }
+    if ($form === 'site and blog') {
+        $call($rapi, 'POST', '/api/pages/about/meta', ['title' => '案内', 'path' => 'info/about.html']);
+        $publish('about');
+    }
+    $publish('b');
+    $call($rapi, 'POST', '/api/pages/d/load', ['initialSource' => $page('よん')] + ($meta('d', 'よん') === null ? [] : ['meta' => $meta('d', 'よん')]));
+    $publish('d');
+    unlink($rsite . '/media/' . basename($m['src']));
+    (new Accounts($rdb, $now, hashOptions: ['cost' => 4]))->addUser('later', 'editor', 'later-password-1');
+    $rapi->rebuildSite();
+    $second = $withoutMedia(treeOf($rsite));
+    check($first !== $second, "{$form}: the changes changed the folder");
+    $clock = $noon + 2 * 3_600_000;
+    [$status, $reply] = $call($rapi, 'POST', "/api/backups/{$backupId}/restore", []);
+    check($status === 200 && $reply['restored'] === $backupId && str_ends_with($reply['before'], '-restore') && $reply['droppedSchedules'] === ['c'] && $reply['media'] === 1 && !isset($reply['unwritten']), "{$form}: restored, the state before kept, the schedule past its time dropped, the picture put back: " . json_encode($reply));
+    $after = $withoutMedia(treeOf($rsite));
+    check($after === $first, "{$form}: the folder is the one that state wrote (" . implode(', ', array_keys(array_diff_assoc($first, $after) + array_diff_assoc($after, $first))) . ')');
+    check(is_file($rsite . '/media/' . basename($m['src'])), "{$form}: the picture is back");
+    [, $listed] = $call($rapi, 'GET', '/api/schedules');
+    check(array_column($listed['schedules'], 'id') === ['b'], "{$form}: the schedule still ahead is back");
+    check(array_column((new Accounts($rdb, $now))->users(), 'name') === ['later'], "{$form}: the people are as they are now (one added after the backup stays)");
+    // The restore undone with the backup taken before it.
+    [$status] = $call($rapi, 'POST', "/api/backups/{$reply['before']}/restore", []);
+    check($status === 200 && $withoutMedia(treeOf($rsite)) === $second, "{$form}: putting back the one taken before the restore brings the changes back");
+}
+
+// A site's page whose path has a file WGE did not write by now: not written over, and said.
+$clock = $noon;
+[$odb, $oapi, $ob, $odata, $osite] = $mk('operator', ['site' => new Site('合成の祭', $schema)]);
+$call($oapi, 'POST', '/api/pages/x/load', ['initialSource' => $page('エックス'), 'meta' => ['title' => 'エックス', 'path' => 'x.html']]);
+$call($oapi, 'POST', '/api/pages/x/publish', ['revision' => 0]);
+$xid = $takeNow($ob)['id'];
+[, $v] = $call($oapi, 'GET', '/api/pages/x/versions');
+$call($oapi, 'POST', '/api/pages/x/undo-publish', ['versionId' => $v['versions'][0]['id'], 'unpublish' => true]);
+file_put_contents($osite . '/x.html', 'the operator\'s own page');
+$clock += 60_000;
+[$status, $reply] = $call($oapi, 'POST', "/api/backups/{$xid}/restore", []);
+check($status === 200 && ($reply['unwritten'] ?? null) === [['id' => 'x', 'path' => 'x.html']] && file_get_contents($osite . '/x.html') === 'the operator\'s own page' && $odb->query("SELECT COUNT(*) FROM site_files WHERE path = 'x.html'")->fetchColumn() === 0, 'a file put there since is not written over, and the page is named: ' . json_encode($reply));
+
+// A backup that does not read back: nothing changes.
+$tree = treeOf($osite);
+$pagesBefore = $odb->query('SELECT id, published, draft_revision FROM pages ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+file_put_contents($odata . '/backups/' . $xid . '/wge.sqlite', str_repeat('not a database ', 100));
+[$status, $reply] = $call($oapi, 'POST', "/api/backups/{$xid}/restore", []);
+check($status === 500 && $reply['reason'] === 'restore-failed' && treeOf($osite) === $tree && $odb->query('SELECT id, published, draft_revision FROM pages ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) === $pagesBefore, 'a backup that does not read back changes nothing: ' . json_encode($reply));
+
+// A backup from before page_meta had its path (as an older version's): the columns both have go back.
+[$adb, $aapi, $ab, $adata, $asite] = $mk('older', []);
+$call($aapi, 'POST', '/api/pages/top/load', ['initialSource' => $page('古い版')]);
+$call($aapi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+$aid = $takeNow($ab)['id'];
+$old = new PDO('sqlite:' . $adata . '/backups/' . $aid . '/wge.sqlite');
+$old->exec('CREATE TABLE page_meta_old (id TEXT PRIMARY KEY, title TEXT NOT NULL, date TEXT NOT NULL)');
+$old->exec('DROP TABLE page_meta');
+$old->exec('ALTER TABLE page_meta_old RENAME TO page_meta');
+$old = null;
+$call($aapi, 'POST', '/api/pages/top/load', ['initialSource' => '']);
+$call($aapi, 'POST', '/api/pages/top/draft', ['source' => $page('新しい版'), 'baseRevision' => 0]);
+$call($aapi, 'POST', '/api/pages/top/publish', ['revision' => 1]);
+[$status] = $call($aapi, 'POST', "/api/backups/{$aid}/restore", []);
+check($status === 200 && str_contains((string) file_get_contents($asite . '/index.html'), '古い版'), 'a backup without a newer column is put back');
 
 $db = null;
 $api = null;

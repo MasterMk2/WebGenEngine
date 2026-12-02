@@ -63,6 +63,8 @@ final class Api
         private readonly ?Schedules $schedules = null,
         /** Cron's record, for its state (operations.md §1); null: none */
         private readonly ?Cron $cron = null,
+        /** The site's backups, listed, taken and put back by admins (operations.md §3); null: none */
+        private readonly ?Backups $backups = null,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -723,7 +725,7 @@ final class Api
             return self::reply(403, ['ok' => false, 'reason' => 'forbidden']);
         }
         if ($method === 'GET' && $path === '/api/ping') {
-            // Pages whose time has come, while cron has stopped or never ran (operations.md §2.5).
+            // Pages whose time has come, while cron has stopped or never ran (operations.md §1.2).
             $this->catchUp();
             return self::reply(200, ['ok' => true] + ($this->siteUrl !== null ? ['siteUrl' => $this->siteUrl] : []) + ($this->blog !== null ? ['blog' => true, 'blogTitle' => $this->blog->title()] : [])
                 + ($this->site !== null ? ['site' => true, 'siteName' => $this->site->name()] : []) + ($this->hasParts() ? ['parts' => true] : [])
@@ -740,6 +742,12 @@ final class Api
         }
         if ($this->cron !== null && $path === '/api/cron') {
             return $method === 'GET' ? self::reply(200, ['ok' => true] + $this->cron->status()) : self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        if ($this->backups !== null && $path === '/api/backups') {
+            return $method === 'GET' ? $this->listBackups() : $this->takeBackup($body, $headers);
+        }
+        if ($this->backups !== null && preg_match('#^/api/backups/(' . Backups::ID . ')/restore$#D', $path, $m) === 1) {
+            return $method === 'POST' ? $this->restoreBackup($m[1], $body, $headers) : self::reply(405, ['ok' => false, 'reason' => 'method']);
         }
         if ($method === 'GET' && $path === '/api/pages') {
             // The header and footer are listed apart from the pages (site.md §5, blog.md §8).
@@ -1212,6 +1220,161 @@ final class Api
             $this->publishDue(5);
         } catch (\Throwable $e) {
             error_log('wge: publishing pages at their time: ' . $e->getMessage());
+        }
+    }
+
+    // ------------------------------------------------------------ the backups (operations.md §3)
+
+    // GET /api/backups: the backups, the newest first, what they take on the disk and how many are kept.
+    private function listBackups(): array
+    {
+        return self::reply(200, ['ok' => true, 'backups' => $this->backups->list(), 'usage' => $this->backups->usage(), 'keep' => Backups::KEEP, 'daily' => $this->backups->dailyOn()]);
+    }
+
+    // POST /api/backups: one now (the pictures, if many, are finished by cron), then the old ones go.
+    private function takeBackup(string $body, array $headers): array
+    {
+        [$problem] = self::postInput($body, $headers);
+        if ($problem !== null) {
+            return $problem;
+        }
+        $lock = $this->backups->lock();
+        if ($lock === null) {
+            return self::reply(409, ['ok' => false, 'reason' => 'busy']);
+        }
+        try {
+            $taken = $this->backups->take('manual');
+            $this->backups->prune();
+            return self::reply(200, ['ok' => true, 'backup' => $taken]);
+        } catch (\Throwable $e) {
+            error_log('wge: taking a backup: ' . $e->getMessage());
+            return self::reply(500, ['ok' => false, 'reason' => 'backup-failed']);
+        } finally {
+            $this->backups->unlock($lock);
+        }
+    }
+
+    // POST /api/backups/{id}/restore: the state now is kept first as a backup of its own (its copy of
+    // the database read back and counted before anything changes), then the pages' tables and the
+    // pictures are put back, and the site's folder is made what publishing that state writes.
+    private function restoreBackup(string $id, string $body, array $headers): array
+    {
+        [$problem] = self::postInput($body, $headers);
+        if ($problem !== null) {
+            return $problem;
+        }
+        $lock = $this->backups->lock();
+        if ($lock === null) {
+            return self::reply(409, ['ok' => false, 'reason' => 'busy']);
+        }
+        try {
+            if ($this->backups->manifest($id) === null) {
+                // Not there, or its pictures are still being copied.
+                return self::reply(409, ['ok' => false, 'reason' => 'not-complete']);
+            }
+            try {
+                $before = $this->backups->take('restore');
+            } catch (\Throwable $e) {
+                error_log('wge: the backup before a restore: ' . $e->getMessage());
+                return self::reply(500, ['ok' => false, 'reason' => 'backup-failed']);
+            }
+            $written = $this->writtenFiles();
+            try {
+                $dropped = $this->backups->restoreDatabase($id);
+            } catch (\Throwable $e) {
+                // One transaction: nothing changed.
+                error_log('wge: restoring ' . $id . ': ' . $e->getMessage());
+                return self::reply(500, ['ok' => false, 'reason' => 'restore-failed', 'before' => $before['id']]);
+            }
+            $media = $this->backups->restoreMedia($id);
+            $unwritten = $this->settleAfterRestore($written);
+            return self::reply(200, ['ok' => true, 'restored' => $id, 'before' => $before['id'], 'droppedSchedules' => $dropped, 'media' => $media] + ($unwritten === [] ? [] : ['unwritten' => $unwritten]));
+        } finally {
+            $this->backups->unlock($lock);
+        }
+    }
+
+    /**
+     * The pages' files WGE has written in the site's folder now: a site's from the ledger (site.md
+     * §4), the others by their rule (a blog's posts, pages without a site). Taken before a restore,
+     * so that what is no longer published can be taken away after (the tables are replaced then).
+     *
+     * @return list<string> paths from the site's folder
+     */
+    private function writtenFiles(): array
+    {
+        $paths = $this->site !== null ? array_map('strval', $this->db->query("SELECT path FROM site_files WHERE page != ''")->fetchAll(PDO::FETCH_COLUMN)) : [];
+        foreach ($this->db->query('SELECT id FROM pages WHERE published IS NOT NULL AND id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            $id = (string) $id;
+            if ($this->site !== null) {
+                if ($this->isPost($id)) {
+                    $paths[] = 'blog/' . $id . '/index.html';
+                }
+            } elseif (!$this->isPart($id) && !($this->blog !== null && $id === 'top')) {
+                $paths[] = $id === 'top' ? 'index.html' : $id . '/index.html';
+            }
+        }
+        return array_values(array_unique($paths));
+    }
+
+    /**
+     * After the pages' tables were put back: a site's pages no longer published leave the site, those
+     * published are written where their paths say (never over a file WGE did not write, site.md §4),
+     * everything is written again, and the files of $before that nothing writes now are taken away.
+     * Returns the pages that could not be written where they go, with their paths.
+     *
+     * @param list<string> $before writtenFiles() from before
+     * @return list<array{id: string, path: string}>
+     */
+    private function settleAfterRestore(array $before): array
+    {
+        $unwritten = [];
+        if ($this->site !== null) {
+            $published = [];
+            foreach ($this->db->query('SELECT id FROM pages WHERE published IS NOT NULL AND id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_COLUMN) as $id) {
+                $id = (string) $id;
+                if (!$this->isPart($id) && !$this->isEntryId($id) && !$this->isPost($id)) {
+                    $published[$id] = true;
+                }
+            }
+            foreach ($this->db->query("SELECT path, page FROM site_files WHERE page != ''")->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                if (!isset($published[(string) $row['page']])) {
+                    $this->removeOwned((string) $row['path']);
+                }
+            }
+            // Twice: a page may wait for another to move off the path it goes to.
+            $left = array_keys($published);
+            for ($round = 0; $round < 2 && $left !== []; $round++) {
+                $next = [];
+                foreach ($left as $id) {
+                    $this->writeSitePage((string) $id, (new PageStore($this->db, (string) $id, $this->now))->publishedSource(), true);
+                    if ($this->livePath((string) $id) !== $this->pathOf((string) $id)) {
+                        $next[] = (string) $id;
+                    }
+                }
+                $left = $next;
+            }
+            $unwritten = array_map(fn (string $id): array => ['id' => $id, 'path' => $this->pathOf($id)], $left);
+        }
+        $this->rebuildSite();
+        foreach (array_diff($before, $this->writtenFiles()) as $path) {
+            $this->removeWritten($path);
+        }
+        return $unwritten;
+    }
+
+    // Takes away a file WGE wrote by rule (a post, a page without a site), then the folders it leaves empty.
+    private function removeWritten(string $path): void
+    {
+        if (is_file($this->siteDir . '/' . $path)) {
+            unlink($this->siteDir . '/' . $path);
+        }
+        for ($dir = dirname($path); $dir !== '.'; $dir = dirname($dir)) {
+            $full = $this->siteDir . '/' . $dir;
+            if (!is_dir($full) || (scandir($full) ?: []) !== ['.', '..']) {
+                break;
+            }
+            rmdir($full);
         }
     }
 

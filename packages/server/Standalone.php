@@ -16,6 +16,8 @@ final class Standalone
 {
     /** A page's id, as Api reads it. */
     private const PAGE = '[a-z0-9][a-z0-9-]{0,63}';
+    /** A backup's id, as Backups::ID (written out: the table is read where Backups.php is not loaded). */
+    private const BACKUP = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore)(?:-[2-9])?';
 
     /**
      * Every way in: [method, path, what it needs]. "open" is answered before signing in too,
@@ -58,6 +60,10 @@ final class Standalone
         ['GET', '#^/api/schedules$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:schedule|unschedule)$#D', 'publish'],
         ['GET', '#^/api/cron$#D', 'admin'],
+        // The backups: listed, taken and put back by admins only (operations.md §3).
+        ['GET', '#^/api/backups$#D', 'admin'],
+        ['POST', '#^/api/backups$#D', 'admin'],
+        ['POST', '#^/api/backups/' . self::BACKUP . '/restore$#D', 'admin'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -592,7 +598,7 @@ final class Standalone
         }
         try {
             // A page waiting for its time goes out with the title and date it has then, so changing
-            // them is publishing too (operations.md §2.6).
+            // them is publishing too (operations.md §2.2).
             return (new PageStore($this->db, $m[1]))->publishedSource() !== null || $this->api->isScheduled($m[1]);
         } catch (PageNotLoaded) {
             return false;
