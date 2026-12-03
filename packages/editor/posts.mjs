@@ -421,6 +421,8 @@ if (ping.ok === false) {
   // The site's plugins (plugins.md §4, §5), when the operator made a place for them: the way in
   // only for one who is given their list, asked beside the lists (not waited for).
   if (ping.plugins === true) showPluginsLink();
+  // The site's design (design.md §7): the way in, for one who is given it (admins), as the plugins'.
+  showDesignLink();
   // The messages from the site's forms (forms.md §7): where forms send (on its own, with the site's address).
   if (ping.account && typeof ping.siteUrl === 'string') showInquiriesLink(ping.account);
   // The backups and cron (operations.md): the way in, and a line while cron is not running, for admins.
@@ -454,6 +456,18 @@ async function showPluginsLink() {
     const res = await fetch('../api/plugins', { cache: 'no-store' });
     const data = await res.json().catch(() => null);
     if (data?.wge === 1 && data.ok === true) $('plugins-link').hidden = false;
+  } catch {
+    // No answer: it stays hidden.
+  }
+}
+
+// The way in to the site's design: shown when it is given, as the plugins' (refused or no answer:
+// hidden, and nothing said). Before signing in or behind a front that does not relay it, it stays hidden.
+async function showDesignLink() {
+  try {
+    const res = await fetch('../api/design', { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (data?.wge === 1 && data.ok === true) $('design-link').hidden = false;
   } catch {
     // No answer: it stays hidden.
   }
