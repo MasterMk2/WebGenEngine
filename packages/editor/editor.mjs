@@ -13,6 +13,7 @@ import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
 import { choicesFromText, fieldAttrShown, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, textFromChoices, withOwnNames } from './forms-core.mjs';
+import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -126,6 +127,17 @@ const PRESET_NAMES = { Card: 'カード', Notice: 'お知らせ枠', Hero: 'ペ�
 // A contact form and the blocks that go in one (forms.md).
 Object.assign(TEMPLATES, FORM_TEMPLATES);
 Object.assign(PRESET_NAMES, FORM_PRESET_NAMES);
+// Lists (rendering.md §7.16): offered as bullets and as numbers, each starting with one item to write.
+Object.assign(NAMES, { List: 'リスト', ListItem: 'リストの項目' });
+ATTRS_OF.List = { ordered: '行頭の印' };
+VALUES_OF.ordered = { true: '番号（1. 2. 3.）' };
+// What "no value" means where that is not plain (a list without `ordered` has bullets).
+const NONE_OF = { ordered: '点（•）' };
+const listItem = (words) => ({ type: 'ListItem', props: {}, children: [{ type: 'text', value: words }] });
+TEMPLATES.BulletList = { type: 'List', props: {}, children: [listItem('項目')] };
+TEMPLATES.NumberedList = { type: 'List', props: { ordered: 'true' }, children: [listItem('項目')] };
+TEMPLATES.ListItem = listItem('項目');
+Object.assign(PRESET_NAMES, { BulletList: '箇条書き', NumberedList: '番号つきリスト' });
 const LEGACY_KEY = 'wge-editor-source'; // the single slot the prototype used before the page store
 const PREVIEW_CSS = `
 [data-wge-path] { cursor: grab; }
@@ -147,6 +159,10 @@ const PREVIEW_CSS = `
 /* Room above the first block for the toolbar of the selected block (placeBlockbar): the toolbar
    is about 35px tall and stands 6px off, 4px from the edge. A section at the very top needs it all. */
 body { padding-top: 48px; }
+/* A list's items are written in where they are clicked; an empty list or item keeps room to click on. */
+.wge-list > li { cursor: text; }
+.wge-list:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
+.wge-list > li:empty { min-height: 1.5em; }
 `;
 
 const $ = (id) => document.getElementById(id);
@@ -258,7 +274,9 @@ function setSource(source, { fromGui = true, select } = {}) {
   state.doc = sf.parse(source);
   state.sourceError = null;
   if (select !== undefined) state.selected = select;
-  if (state.selected && !nodeAt(state.doc, state.selected)) state.selected = null;
+  // The selection must still be a block: undoing a list made from a paragraph leaves its item's path
+  // pointing at the paragraph's words.
+  if (state.selected && !components.has(nodeAt(state.doc, state.selected)?.type)) state.selected = null;
   if (fromGui) textarea.value = source;
   if (source !== saving.savedSource) scheduleSave();
   render();
@@ -680,6 +698,11 @@ function finishEditing() {
   const ed = stopEditing();
   const node = nodeAt(state.doc, ed.path);
   const list = inlineFromDom(ed.el);
+  // An item left empty goes too, and its list when nothing else is left in it (rendering.md §7.16).
+  if (node.type === 'ListItem' && list.length === 0) {
+    apply((doc) => removeEmptyItem(sf, doc, ed.path), null);
+    return 'removed';
+  }
   if (node.type === 'Text' && list.length === 0) {
     apply((doc) => sf.edit.remove(doc, ed.path), null);
     return 'removed';
@@ -950,13 +973,13 @@ linkBox.addEventListener('keydown', (e) => {
   }
 });
 
-// Enter in a paragraph splits it at the caret, as in a document (editor-ux.md §4.2):
-// the text after the caret moves into a new paragraph, written as one edit.
-function splitParagraph() {
+// The words before and after the caret in the block being written, the chosen words left out (they
+// go, as typing over them would). Null without a caret.
+function cutAtCaret() {
   const d = previewDoc();
   const { el } = state.editing;
   const sel = d.getSelection();
-  if (!sel.rangeCount) return;
+  if (!sel.rangeCount) return null;
   const range = sel.getRangeAt(0);
   range.deleteContents();
   const tail = d.createRange();
@@ -964,8 +987,15 @@ function splitParagraph() {
   tail.setEnd(el, el.childNodes.length);
   const holder = d.createElement('p');
   holder.append(tail.extractContents());
-  const after = inlineFromDom(holder);
-  const before = inlineFromDom(el);
+  return { before: inlineFromDom(el), after: inlineFromDom(holder) };
+}
+
+// Enter in a paragraph splits it at the caret, as in a document (editor-ux.md §4.2):
+// the text after the caret moves into a new paragraph, written as one edit.
+function splitParagraph() {
+  const cut = cutAtCaret();
+  if (!cut) return;
+  const { before, after } = cut;
   if (before.length === 0 && after.length === 0) {
     finishEditing(); // Enter on an empty paragraph just leaves it (and removes it)
     return;
@@ -992,6 +1022,7 @@ function onEditKey(e) {
   }
   // While the IME is composing, Enter and Esc belong to the IME (R2).
   if (e.isComposing || ed.composing || e.keyCode === 229) return;
+  if (nodeAt(state.doc, ed.path).type === 'ListItem' && onItemKey(e)) return;
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape') {
     e.preventDefault();
@@ -1028,6 +1059,10 @@ function watchPreview(d) {
   d.addEventListener('compositionstart', () => { if (state.editing) state.editing.composing = true; });
   d.addEventListener('compositionend', () => { if (state.editing) state.editing.composing = false; });
   d.addEventListener('input', markTyping);
+  // A mark typed at the head of a paragraph makes it a list (rendering.md §7.16): on the key that
+  // completes it, or when the IME hands it over, never while it is still composing.
+  d.addEventListener('input', (e) => { if (!e.isComposing) autoList(e.data); });
+  d.addEventListener('compositionend', (e) => autoList(e.data));
   d.addEventListener('beforeinput', (e) => {
     // Formatting, paragraphs and undo are handled above. Dragging text would delete it
     // here and drop foreign markup there, so drags inside the preview are refused.
@@ -1159,7 +1194,8 @@ function placeBlockbar(el) {
     blockbar.hidden = true;
     return;
   }
-  const r = (el.closest('table') ?? el).getBoundingClientRect();
+  // A list's items are short and close together too: theirs goes by the whole list.
+  const r = (el.closest('table, .wge-list') ?? el).getBoundingClientRect();
   const height = overlay.clientHeight;
   if (r.bottom < 0 || r.top > height) {
     blockbar.hidden = true;
@@ -1239,6 +1275,9 @@ const MENU = [['Heading', 'Text', 'Image', 'Button'], ['Card', 'Notice', 'Embed'
 // and button in a form only (the schema's "parents").
 MENU[2].push('ContactForm');
 MENU.push(FORM_MENU);
+// Lists next to paragraphs, and an item where a list is (rendering.md §7.16).
+MENU[0].splice(MENU[0].indexOf('Text') + 1, 0, 'BulletList', 'NumberedList');
+MENU[3].push('ListItem');
 let menuTarget = null;
 // The site's data types (data.md §4), from /api/ping: each is offered in the menu as a list.
 let dataTypes = [];
@@ -1316,6 +1355,7 @@ function insertBlock(name, dataType = null) {
   // A new heading or paragraph starts with its placeholder selected, so typing replaces it.
   if (components.get(node.type).kind === 'text') afterLoad = () => startEditing(path, null, { selectAll: true });
   else if (node.type === 'Row' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
+  else if (node.type === 'List' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
 }
 
 // Level-1 headings in the page: a page has one title.
@@ -1380,6 +1420,151 @@ document.addEventListener('pointerdown', (e) => {
   if (!insertMenu.hidden && !insertMenu.contains(e.target)) closeInsertMenu();
 }, true);
 
+// ------------------------------------------------------------------- lists
+// Writing in a list as in a word processor (rendering.md §7.16, editor-ux.md §3.9): Enter makes the
+// next item and leaves the list from an empty one, Backspace at an item's head joins it to the one
+// before, Delete at its end takes in the next. What each does to the page is in lists-core.mjs; here
+// the words around the caret are read, and the result is written as one edit (one undo step).
+
+// The keys of an item being written. True when the key was taken.
+function onItemKey(e) {
+  const { el, path: itemPath } = state.editing;
+  const key = e.key.toLowerCase();
+  // Ctrl+Z in an item that was empty and still is (one Enter or a typed mark just made) takes back
+  // that step at once: ending the writing first would remove the item as a step of its own.
+  if ((e.ctrlKey || e.metaKey) && (key === 'z' || key === 'y') && nodeAt(state.doc, itemPath).children.length === 0 && inlineFromDom(el).length === 0) {
+    e.preventDefault();
+    stopEditing();
+    if (key === 'y' || e.shiftKey) redo();
+    else undo();
+    return true;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    const cut = cutAtCaret();
+    if (!cut) return true;
+    const { path } = stopEditing();
+    const { before, after } = cut;
+    writeListEdit((doc) => (before.length === 0 && after.length === 0 ? leaveList(sf, doc, path) : splitItem(sf, doc, path, before, after)));
+    return true;
+  }
+  if (e.key === 'Backspace' && !e.shiftKey && caretAtEdge(el, 'start')) {
+    e.preventDefault();
+    const own = inlineFromDom(el);
+    const { path } = stopEditing();
+    writeListEdit((doc) => joinPrevious(sf, doc, path, own));
+    return true;
+  }
+  if (e.key === 'Delete' && !e.shiftKey && caretAtEdge(el, 'end')) {
+    const own = inlineFromDom(el);
+    if (joinNext(sf, sf.parse(state.source), itemPath, own) === null) return false;
+    e.preventDefault();
+    stopEditing();
+    writeListEdit((doc) => joinNext(sf, doc, itemPath, own));
+    return true;
+  }
+  if (e.key === 'Tab') {
+    // Lists do not nest yet, so Tab does not indent; it stays in the item rather than leaving it.
+    e.preventDefault();
+    status('リストの中にリストは、まだ作れません（字下げの段は 1 つです）');
+    return true;
+  }
+  return false;
+}
+
+// Runs one list edit, then goes on writing where it says. Run first on a copy, so the block it
+// leads to is selected with the edit.
+function writeListEdit(edit) {
+  let at;
+  try {
+    at = edit(sf.parse(state.source));
+  } catch (e) {
+    status(describeError(e), 'error');
+    render();
+    return;
+  }
+  if (!apply((doc) => edit(doc), at.path)) {
+    render();
+    return;
+  }
+  afterLoad = () => {
+    startEditing(at.path, null, { atStart: true });
+    if (at.caret > 0) placeCaret(elementFor(at.path), at.caret);
+  };
+}
+
+// Whether the caret stands at the very start (or end) of the words being written: nothing but empty
+// wrappers or the browser's trailing <br> between it and that edge.
+function caretAtEdge(el, edge) {
+  const d = previewDoc();
+  const sel = d.getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed || !el.contains(sel.anchorNode)) return false;
+  const r = d.createRange();
+  if (edge === 'start') {
+    r.setStart(el, 0);
+    r.setEnd(sel.anchorNode, sel.anchorOffset);
+  } else {
+    r.setStart(sel.anchorNode, sel.anchorOffset);
+    r.setEnd(el, el.childNodes.length);
+  }
+  return inlineFromDom(r.cloneContents()).length === 0;
+}
+
+// Puts the caret after `offset` characters of the words in `el` (where two joined items meet).
+function placeCaret(el, offset) {
+  if (!el) return;
+  const d = previewDoc();
+  const walker = d.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+  let left = offset;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (left <= node.length) {
+      const range = d.createRange();
+      range.setStart(node, left);
+      range.collapse(true);
+      const sel = d.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return;
+    }
+    left -= node.length;
+  }
+}
+
+// A paragraph whose words so far are a list's mark ("・", "- ", "1. ") becomes a list. `data` is what
+// was just typed (or what the IME handed over): only the key that completes the mark does it. The
+// words as typed are saved first and the list made after, as two steps, so one Ctrl+Z gives back the
+// paragraph with its mark, and the next key there does not make the list again.
+function autoList(data) {
+  const ed = state.editing;
+  if (!ed || ed.composing || !data) return;
+  setTimeout(() => {
+    if (state.editing !== ed || ed.composing) return;
+    const node = nodeAt(state.doc, ed.path);
+    if (node?.type !== 'Text' || !placeable(nodeAt(state.doc, ed.path.slice(0, -1)).type, 'List')) return;
+    const d = previewDoc();
+    const sel = d.getSelection();
+    if (!sel.rangeCount || !sel.isCollapsed || !ed.el.contains(sel.anchorNode)) return;
+    const head = d.createRange();
+    head.setStart(ed.el, 0);
+    head.setEnd(sel.anchorNode, sel.anchorOffset);
+    const typed = head.toString();
+    const marker = listMarker(typed);
+    const plain = (s) => s.replace(/\u00a0/g, ' ');
+    if (!marker || !plain(typed).endsWith(plain(data))) return;
+    const words = inlineFromDom(ed.el);
+    const rest = withoutMarker(words, typed);
+    if (!rest) return;
+    const { path } = stopEditing();
+    if (!apply((doc) => sf.edit.setInline(doc, path, words), path)) {
+      render();
+      return;
+    }
+    writeListEdit((doc) => paragraphToList(sf, doc, path, marker.ordered, rest));
+    status(`${marker.ordered ? '番号つきリスト' : '箇条書き'}にしました。文章に戻すときは、続けて Ctrl+Z を押します`, 'ok');
+  }, 0);
+}
+
 // ---------------------------------------------------------- property panel
 
 function field(labelText, attrName, control) {
@@ -1422,7 +1607,7 @@ function attrControl(attr, value, onChange) {
   }
   if (options) {
     const select = document.createElement('select');
-    if (!attr.required) select.add(new Option('（指定なし）', ''));
+    if (!attr.required) select.add(new Option(NONE_OF[attr.name] ?? '（指定なし）', ''));
     for (const v of options) {
       const label = VALUES_OF[attr.name]?.[v] ?? (VALUES[v] && attr.type !== 'space' ? VALUES[v] : v);
       select.add(new Option(sourceShown() && label !== v ? `${label} (${v})` : label, v));
@@ -1555,11 +1740,20 @@ function renderProps() {
     panel.append(note);
   }
 
+  if (node.type === 'List' || node.type === 'ListItem') {
+    const note = document.createElement('p');
+    note.className = 'note';
+    const writing = node.type === 'List' ? '項目はプレビューの上でそのまま書けます。Enter で次の項目です。' : '';
+    note.textContent = `${writing}空の項目で Enter を押すと、リストを抜けて文章になります。項目の頭で Backspace を押すと、前の項目とつながります（最初の項目は文章に戻ります）。行頭の印（点か番号か）は、リストを選んで変えます。リストの中にリストは置けません。文章の頭に「・」「- 」「1. 」と打つと、その文章がリストになります（すぐ Ctrl+Z で文章に戻せます）。`;
+    panel.append(note);
+  }
+
   if (comp.kind === 'text') {
     const note = document.createElement('p');
     note.className = 'note';
     const linking = linkAllowedIn(node.type) ? '文字を選んで Ctrl+K（または上の帯の「リンク」）でリンクにできます。' : '';
-    note.textContent = `文字はプレビューの上でそのまま書けます。Ctrl+B で太字、Ctrl+I で斜体、Enter で次の段落、Shift+Enter で改行、Esc で書き終わります。${linking}`;
+    const enter = node.type === 'ListItem' ? 'Enter で次の項目' : 'Enter で次の段落';
+    note.textContent = `文字はプレビューの上でそのまま書けます。Ctrl+B で太字、Ctrl+I で斜体、${enter}、Shift+Enter で改行、Esc で書き終わります。${linking}`;
     panel.append(note);
   }
   if (comp.kind === 'raw') {
