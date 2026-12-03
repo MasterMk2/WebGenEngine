@@ -107,9 +107,9 @@ $page = static fn (string $words): string => "<Section>\n  <Heading level=\"1\">
  *
  * @return array{0: PDO, 1: Design, 2: Api, 3: Renderer}
  */
-$make = static function (string $dir, \Closure $api, ?array $theme = null) use ($packages, $defaultTheme, $fonts, $now): array {
+$make = static function (string $dir, \Closure $api, ?array $theme = null) use ($packages, $defaultTheme, $fonts, $schema, $now): array {
     $db = PageStore::openDatabase('sqlite::memory:');
-    $design = new Design($db, $theme ?? $defaultTheme, $fonts, $now);
+    $design = new Design($db, $theme ?? $defaultTheme, $fonts, $schema, $now);
     $renderer = Renderer::fromFiles($packages . '/source', $theme)->withTheme($design->theme(...));
     return [$db, $design, $api($db, $renderer, $design), $renderer];
 };
@@ -193,7 +193,7 @@ check(array_column($reply['history'], 'n') === [4, 3, 2, 1] && $reply['live']['n
 
 // The checks run inside SQLite's write lock (two admins cannot both pass them).
 $db2 = new PDO('sqlite:' . $tmp . '/locked.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 0]);
-$lockedDesign = new Design($db2, $defaultTheme, $fonts, $now);
+$lockedDesign = new Design($db2, $defaultTheme, $fonts, $schema, $now);
 $lockedDesign->saveDraft(['fonts' => ['body' => 'noto-sans-jp']], 0, '');
 $other = new PDO('sqlite:' . $tmp . '/locked.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 0]);
 $other->exec('BEGIN IMMEDIATE');
@@ -294,7 +294,7 @@ $dir4 = $tmp . '/standalone';
 $host = 'cms.example.com';
 $editor = 'https://cms.example.com';
 $db4 = PageStore::openDatabase('sqlite::memory:');
-$design4 = new Design($db4, $defaultTheme, $fonts, $now);
+$design4 = new Design($db4, $defaultTheme, $fonts, $schema, $now);
 $styled = Renderer::fromFiles($packages . '/source')->withTheme($design4->theme(...))->withFormStyles(static fn (): bool => Forms::anyPublished($db4));
 $forms4 = new Forms($db4, $format, $styled, $dir4, 'https://example.com/', $editor, [$editor], null, $now);
 $api4 = new Api($db4, $dir4, $format, $styled, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('合成の祭', $schema), formAction: $forms4->actionFor(...), design: $design4);
@@ -344,7 +344,7 @@ $data5 = $tmp . '/restore-data';
 $dir5 = $tmp . '/restore-site';
 mkdir($data5, 0775, true);
 $db5 = PageStore::openDatabase('sqlite:' . $data5 . '/wge.sqlite');
-$design5 = new Design($db5, $defaultTheme, $fonts, $now);
+$design5 = new Design($db5, $defaultTheme, $fonts, $schema, $now);
 $renderer5 = Renderer::fromFiles($packages . '/source')->withTheme($design5->theme(...));
 $backups = new Backups($db5, $data5, $dir5, now: $now, deny: Htaccess::denyAll());
 $api5 = new Api($db5, $dir5, $format, $renderer5, $now, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), backups: $backups, design: $design5);
@@ -397,6 +397,27 @@ check($status === 422 && $reply['problem']['key'] === 'fonts.body', 'it can no l
 $db->exec("UPDATE design_versions SET design = 'not json'");
 check($design->theme() === $defaultTheme, 'a design that cannot be read is no design (never an error)');
 
+// The operator's theme loads four stylesheets: with one slot left to it, Google's would be a fifth.
+$four = $defaultTheme;
+$four['font']['stylesheet'] = ['https://fonts.example/1.css', 'https://fonts.example/2.css', 'https://fonts.example/3.css', 'https://fonts.example/4.css'];
+$dir8 = $tmp . '/four';
+[$db, $design, $api] = $make($dir8, static fn (PDO $db, Renderer $r, Design $d): Api => new Api($db, $dir8, $format, $r, $now, design: $d), $four);
+$call($api, 'POST', '/api/pages/top/load', ['initialSource' => $page('トップ')]);
+$call($api, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+$fourBefore = treeOf($dir8);
+$call($api, 'POST', '/api/design/draft', ['design' => ['fonts' => ['heading' => 'zen-maru-gothic']], 'baseRevision' => 0]);
+[$status, $reply] = $call($api, 'POST', '/api/design/publish', ['revision' => 1]);
+check($status === 422 && $reply['reason'] === 'theme' && $reply['problem']['key'] === 'font.stylesheet', 'a design that makes no theme with the operator\'s (a fifth stylesheet) is refused: ' . json_encode($reply));
+check($design->live() === null && treeOf($dir8) === $fourBefore, 'and nothing is published nor written');
+$call($api, 'POST', '/api/design/draft', ['design' => ['fonts' => ['body' => 'noto-sans-jp', 'heading' => 'zen-maru-gothic']], 'baseRevision' => 1]);
+[$status, $reply] = $call($api, 'POST', '/api/design/publish', ['revision' => 2]);
+check($status === 200 && substr_count((string) file_get_contents($dir8 . '/index.html'), 'rel="stylesheet"') === 2, 'both slots set: the operator\'s four go, Google\'s one and style.css stay');
+// A theme.json changed after the design was published (four stylesheets, the body left to it): the
+// design is passed over, and the site is written with the theme as it is.
+$db->exec("UPDATE design_versions SET design = '{\"fonts\":{\"heading\":\"zen-maru-gothic\"}}'");
+check($design->theme() === $four, 'a published design that no longer goes with theme.json is passed over');
+check($api->rebuildSite() === ['top'] && treeOf($dir8) === $fourBefore, 'and the site is written with the theme alone, not stopped');
+
 // A theme the closure gives is checked as the constructor checks its own.
 $broken = Renderer::fromFiles($packages . '/source')->withTheme(static fn (): array => ['font' => []] + $defaultTheme);
 try {
@@ -411,7 +432,7 @@ try {
 $data7 = $tmp . '/entry-data';
 mkdir($data7, 0775, true);
 $db7 = PageStore::openDatabase('sqlite:' . $data7 . '/wge.sqlite');
-$design7 = new Design($db7, $defaultTheme, $fonts, $now);
+$design7 = new Design($db7, $defaultTheme, $fonts, $schema, $now);
 $api7 = new Api($db7, $data7 . '/site', $format, Renderer::fromFiles($packages . '/source')->withTheme($design7->theme(...)), $now, design: $design7);
 $call($api7, 'POST', '/api/pages/top/load', ['initialSource' => $page('トップ')]);
 $call($api7, 'POST', '/api/pages/top/publish', ['revision' => 0]);

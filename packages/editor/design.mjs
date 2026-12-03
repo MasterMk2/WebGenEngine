@@ -23,6 +23,7 @@ const SAMPLE_SOURCE = `<Section padding="lg">
   <Button href="/">くわしく見る</Button>
 </Section>
 `;
+const THEME_REFUSED = 'この組み合わせは、サーバーのテーマ（theme.json）と合わせると使えない形になるため、公開できません。片方の枠をテーマのままにせず両方を選ぶか、サイトの運営者に伝えてください';
 // The previews show what is published, inert: Html and embeds as frames, nothing loaded but the fonts.
 const PREVIEW_CSS = `
 .wge-edit-raw { padding: 12px; border: 1px dashed currentColor; font: 12px ui-monospace, monospace; opacity: 0.7; }
@@ -135,7 +136,14 @@ function previewHtml(theme) {
 // Each preview is drawn again only when what it shows changes, so choosing does not reload the other.
 const drawn = { live: '', draft: '' };
 function drawPreview(which, design) {
-  const html = previewHtml(themeOf(design));
+  let html;
+  try {
+    html = previewHtml(themeOf(design));
+  } catch (e) {
+    // With the operator's theme it is no theme (theme.json loads four stylesheets already): said in
+    // the frame, and publishing it is refused by the server too.
+    html = `<!doctype html><html lang="ja"><body style="font: 14px/1.6 system-ui, sans-serif; padding: 12px">${THEME_REFUSED}（${String(e.key ?? e.message).replace(/[<&]/g, '')}）</body></html>`;
+  }
   if (drawn[which] === html) return;
   drawn[which] = html;
   $(`preview-${which}`).srcdoc = html;
@@ -249,7 +257,8 @@ async function publish() {
   else drawActions();
   status('publish-status', res.reason === 'stale' ? 'ほかの管理者が下書きを変えていました。読み直したので、見比べてからもう一度押してください。'
     : res.reason === 'same' ? '公開中のデザインと同じなので、公開しませんでした。'
-      : said(res, '公開できませんでした。もう一度押してください。'), 'error');
+      : res.reason === 'theme' ? `${THEME_REFUSED}（${res.problem?.key ?? ''}）。`
+        : said(res, '公開できませんでした。もう一度押してください。'), 'error');
 }
 
 async function undo(n, button = null) {

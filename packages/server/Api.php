@@ -1457,7 +1457,8 @@ final class Api
         if (($result['reason'] ?? null) === 'bad-request') {
             return self::reply(400, $result);
         }
-        if (($result['reason'] ?? null) === 'invalid') {
+        // A design not among the candidates, or one that makes no theme with the operator's.
+        if (in_array($result['reason'] ?? null, ['invalid', 'theme'], true)) {
             return self::reply(422, $result);
         }
         if ($result['ok'] && $action !== 'draft') {

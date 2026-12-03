@@ -64,7 +64,6 @@ use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\SvcAuth;
-use WebGenEngine\Source\Fonts;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
@@ -124,7 +123,7 @@ try {
 }
 // The fonts admins chose on the screen, over the theme (design.md): each page is written with the
 // theme they make when it is written, so publishing a design writes every page with it at once.
-$design = new Design($db, $theme ?? json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true, 512, JSON_THROW_ON_ERROR), Fonts::fromFile($packages . '/source'));
+$design = Design::open($db, $packages . '/source', $theme);
 $renderer = $renderer->withTheme($design->theme(...));
 $blogTitle = trim((string) getenv('WGE_BLOG_TITLE'));
 if ($blogTitle !== '' && (mb_strlen($blogTitle) > 120 || preg_match('/[\x00-\x1f\x7f]/', $blogTitle) === 1)) {

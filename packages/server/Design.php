@@ -11,6 +11,8 @@ namespace WebGenEngine\Server;
 
 use PDO;
 use WebGenEngine\Source\Fonts;
+use WebGenEngine\Source\RenderError;
+use WebGenEngine\Source\Renderer;
 
 final class Design
 {
@@ -29,19 +31,48 @@ final class Design
         /** The operator's theme (theme.json, or the default one), checked by the entry */
         private readonly array $theme,
         private readonly Fonts $fonts,
+        /** schema.json, to check a theme with a design on it as the renderer does */
+        private readonly array $schema,
         ?\Closure $now = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
 
+    /** As the entries make it: over the operator's theme (null: the default one), from the source package's files. */
+    public static function open(PDO $db, string $source, ?array $theme): self
+    {
+        $read = static fn (string $file): array => json_decode((string) file_get_contents($source . '/' . $file), true, 512, JSON_THROW_ON_ERROR);
+        return new self($db, $theme ?? $read('theme.default.json'), Fonts::fromFile($source), $read('schema.json'));
+    }
+
     /**
      * The theme pages are written with: the operator's with the live design on it. Read from the
-     * database each time, so a restore or another request's publish is seen at once.
+     * database each time, so a restore or another request's publish is seen at once. A design that
+     * makes no theme with the operator's (a theme.json changed since) is passed over, never an error.
      */
     public function theme(): array
     {
         $live = $this->live();
-        return $live === null ? $this->theme : $this->fonts->apply($this->theme, $live['design']);
+        if ($live === null) {
+            return $this->theme;
+        }
+        $theme = $this->fonts->apply($this->theme, $live['design']);
+        if ($this->themeProblem($theme) !== null) {
+            error_log('wge: the published design does not go with theme.json; the theme is used as it is');
+            return $this->theme;
+        }
+        return $theme;
+    }
+
+    /** @return array{key: string, message: string}|null the first problem of a theme, as the renderer finds it */
+    private function themeProblem(array $theme): ?array
+    {
+        try {
+            Renderer::validateTheme($this->schema, $theme);
+            return null;
+        } catch (RenderError $e) {
+            return ['key' => $e->key, 'message' => $e->getMessage()];
+        }
     }
 
     /** @return array{n: int, design: array, at: int, actor: string}|null */
@@ -104,7 +135,8 @@ final class Design
 
     /**
      * Makes the draft of revision $revision live. "stale" when the draft moved on since, "same" when
-     * it is what is live already (nothing would change). The caller writes the site again.
+     * it is what is live already (nothing would change), "theme" when it makes no theme with the
+     * operator's. The caller writes the site again.
      */
     public function publish(mixed $revision, string $actor): array
     {
@@ -119,6 +151,11 @@ final class Design
             }
             if ($draft['design'] === ($live === null ? $this->normal([]) : $live['design'])) {
                 return ['ok' => false, 'reason' => 'same'];
+            }
+            // With the operator's theme it must still be a theme (four stylesheets there leave no room for Google's).
+            $problem = $this->themeProblem($this->fonts->apply($this->theme, $draft['design']));
+            if ($problem !== null) {
+                return ['ok' => false, 'reason' => 'theme', 'problem' => $problem];
             }
             $n = (int) $this->db->query('SELECT COALESCE(MAX(n), 0) + 1 FROM ' . self::VERSIONS)->fetchColumn();
             $this->db->prepare('INSERT INTO ' . self::VERSIONS . ' (n, design, published_at, actor) VALUES (?, ?, ?, ?)')

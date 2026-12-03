@@ -31,7 +31,6 @@ use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\StaticFiles;
-use WebGenEngine\Source\Fonts;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
@@ -157,6 +156,5 @@ function devTheme(string $data): ?array
 // The site's design over its theme (design.md).
 function devDesign(PDO $db, string $data, string $packages): Design
 {
-    $theme = devTheme($data) ?? json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true, 512, JSON_THROW_ON_ERROR);
-    return new Design($db, $theme, Fonts::fromFile($packages . '/source'));
+    return Design::open($db, $packages . '/source', devTheme($data));
 }

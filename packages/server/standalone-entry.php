@@ -96,7 +96,6 @@ use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
-use WebGenEngine\Source\Fonts;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
@@ -239,7 +238,7 @@ try {
 }
 // The fonts admins chose on the screen, over the theme (design.md): each page is written with the
 // theme they make when it is written, so publishing a design writes every page with it at once.
-$design = new Design($db, $theme ?? json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true, 512, JSON_THROW_ON_ERROR), Fonts::fromFile($packages . '/source'));
+$design = Design::open($db, $packages . '/source', $theme);
 $renderer = $renderer->withTheme($design->theme(...));
 // The site's style.css has the contact forms' rules while a published page has a form (forms.md §6).
 $renderer = $renderer->withFormStyles(static fn (): bool => Forms::anyPublished($db));
