@@ -88,6 +88,29 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-page > .wge-frame-outline { margin-inline: max(var(--wge-space-md), (100% - var(--wge-width-normal)) / 2) auto; }
 /* What only screen readers read (a list's group heading the page does not show, data.md §9.11). */
 .wge-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* Words in one of the theme's colours (Color, rendering.md §7.16). The colour is --wge-ink. On a
+   coloured ground (a primary or inverse section, a table's main-coloured column headings) a word takes
+   the ground's own text colour with a fifth of its colour mixed in: readable even when its colour is
+   the ground's. A card, a notice, a heading cell's tint and a marker are the page's ground again. The
+   nearest ground decides, as these are custom properties the words inherit. */
+.wge-color { color: color-mix(in srgb, var(--wge-ink) var(--wge-ink-share, 100%), var(--wge-ink-ground, transparent)); }
+.wge-color-primary { --wge-ink: var(--wge-color-primary); }
+.wge-color-muted { --wge-ink: var(--wge-color-muted, color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background))); }
+/* Without the theme's own (color.alert): a red with a little of the text colour, so that it also
+   reads on a dark page. */
+.wge-color-alert { --wge-ink: var(--wge-color-alert, color-mix(in srgb, #d1242f 85%, var(--wge-color-text))); }
+.wge-bg-primary { --wge-ink-share: 20%; --wge-ink-ground: var(--wge-color-on-primary); }
+.wge-bg-inverse { --wge-ink-share: 20%; --wge-ink-ground: var(--wge-color-on-inverse); }
+.wge-surface-card, .wge-surface-notice, .wge-surface-accent, :is(.wge-bg-primary, .wge-bg-inverse) .wge-table th { --wge-ink-share: 100%; }
+.wge-table-head-primary th[scope="col"] { --wge-ink-share: 20%; --wge-ink-ground: var(--wge-color-on-primary); }
+/* A marker (Mark): a light ground of the theme's marker colour (color.marker, or a yellow light on the
+   page's background) under words in the page's text colour, or in their own colour inside a Color, so
+   that they read on any section. */
+.wge-mark { --wge-ink-share: 100%; background: var(--wge-color-marker, color-mix(in srgb, #ffd43b 45%, var(--wge-color-background))); color: var(--wge-color-text); }
+.wge-color .wge-mark { color: var(--wge-ink); }
+/* An underline (Underline): two lines, so that it is not taken for a link, which has one (and on a
+   coloured section the words' own colour). */
+.wge-underline { text-decoration-line: underline; text-decoration-style: double; text-underline-offset: 0.2em; }
 
 .wge-button { display: inline-block; padding: var(--wge-space-sm) var(--wge-space-lg); border: 2px solid var(--wge-color-primary); border-radius: var(--wge-radius); font-weight: var(--wge-button-weight, inherit); text-decoration: none; text-align: center; }
 /* A button across its column, always or below the theme's breakpoint. */
@@ -165,6 +188,8 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-table-narrow-stack.wge-table-stripes-true tr:nth-child(even) > td { background: none; }
 :is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack :is(th[scope="row"], td:first-child) { color: inherit; }
 :is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack:has(th[scope="col"]) tr:has(> td) { border-inline-start-color: currentColor; }
+/* Stacked, a row's heading loses its tint and stands on the section's ground: its coloured words too. */
+:is(.wge-bg-primary, .wge-bg-inverse) .wge-table-narrow-stack th { --wge-ink-share: 20%; }
 /* @end */
 
 /* A menu of links (rendering.md §7.6): in a row that wraps on a computer, and in one row that

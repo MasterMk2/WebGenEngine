@@ -96,6 +96,28 @@
     ]}
   },
   {
+    "name": "a theme colour, a marker and an underline inside text, nested (rendering.md §7.16)",
+    "source": "<Text>受付は\n  <Color name=\"alert\">12月10日<Mark>まで</Mark></Color>。<Underline><Strong>上履き</Strong></Underline>と<Mark><Color name=\"muted\">名札</Color></Mark></Text>\n",
+    "canonical": "<Text>受付は<Color name=\"alert\">12月10日<Mark>まで</Mark></Color>。<Underline><Strong>上履き</Strong></Underline>と<Mark><Color name=\"muted\">名札</Color></Mark></Text>\n",
+    "tree": {"type": "document", "children": [
+      {"type": "Text", "props": {}, "children": [
+        {"type": "text", "value": "受付は"},
+        {"type": "Color", "props": {"name": "alert"}, "children": [
+          {"type": "text", "value": "12月10日"},
+          {"type": "Mark", "props": {}, "children": [{"type": "text", "value": "まで"}]}
+        ]},
+        {"type": "text", "value": "。"},
+        {"type": "Underline", "props": {}, "children": [
+          {"type": "Strong", "props": {}, "children": [{"type": "text", "value": "上履き"}]}
+        ]},
+        {"type": "text", "value": "と"},
+        {"type": "Mark", "props": {}, "children": [
+          {"type": "Color", "props": {"name": "muted"}, "children": [{"type": "text", "value": "名札"}]}
+        ]}
+      ]}
+    ]}
+  },
+  {
     "name": "relative and fragment URLs are allowed",
     "source": "<Button href=\"#top\">上へ</Button>\n<Button href=\"../list?page=2\" variant=\"secondary\">一覧</Button>\n<Button href=\"MAILTO:info@example.com\">メール</Button>\n",
     "tree": {"type": "document", "children": [
