@@ -23,7 +23,7 @@
     "color": ["text", "background", "subtle", "primary", "on-primary", "inverse", "on-inverse"],
     "fontSize": ["sm", "md", "lg"],
     "width": ["narrow", "normal", "wide"],
-    "colorOptional": ["border", "muted", "notice", "notice-border"],
+    "colorOptional": ["border", "muted", "notice", "notice-border", "alert", "marker"],
     "decor": { "heading2": ["plain", "rule"], "shadow": ["soft", "none"], "header": ["static", "sticky"] },
     "logo": ["lg", "md", "sm"]
   },
@@ -84,7 +84,7 @@
     {
       "name": "Button",
       "kind": "text",
-      "excludes": ["Link"],
+      "excludes": ["Link", "Color", "Mark", "Underline"],
       "attributes": [
         { "name": "href", "type": "url", "required": true },
         { "name": "variant", "type": "enum", "values": ["primary", "secondary"] },
@@ -224,7 +224,7 @@
       "name": "NavLink",
       "kind": "text",
       "parents": ["Nav"],
-      "excludes": ["Link"],
+      "excludes": ["Link", "Color", "Mark", "Underline"],
       "attributes": [
         { "name": "href", "type": "url", "required": true },
         { "name": "aria-current", "type": "enum", "values": ["page"] },
@@ -277,7 +277,7 @@
       "name": "Submit",
       "kind": "text",
       "parents": ["Form"],
-      "excludes": ["Link"],
+      "excludes": ["Link", "Color", "Mark", "Underline"],
       "attributes": [],
       "render": { "tag": "button", "class": "wge-button", "fixed": [["type", "submit"]], "submit": true, "editTag": "span" }
     },
@@ -305,7 +305,7 @@
     {
       "name": "Link",
       "kind": "inline",
-      "excludes": ["Link"],
+      "excludes": ["Link", "Color", "Mark", "Underline"],
       "attributes": [
         { "name": "href", "type": "url", "required": true },
         { "name": "target", "type": "enum", "values": ["_blank"] }
@@ -315,13 +315,16 @@
     {
       "name": "SkipLink",
       "kind": "text",
-      "excludes": ["Link"],
+      "excludes": ["Link", "Color", "Mark", "Underline"],
       "attributes": [],
       "render": { "tag": "a", "class": "wge-skip-link", "fixed": [["href", "#wge-main"]] }
     },
     { "name": "Strong", "kind": "inline", "attributes": [], "render": { "tag": "strong" } },
     { "name": "Em", "kind": "inline", "attributes": [], "render": { "tag": "em" } },
     { "name": "Small", "kind": "inline", "attributes": [], "render": { "tag": "small" } },
+    { "name": "Color", "kind": "inline", "excludes": ["Color"], "attributes": [{ "name": "name", "type": "enum", "values": ["primary", "muted", "alert"], "required": true }], "render": { "tag": "span", "class": "wge-color", "classes": ["name:color"] } },
+    { "name": "Mark", "kind": "inline", "excludes": ["Mark"], "attributes": [], "render": { "tag": "mark", "class": "wge-mark" } },
+    { "name": "Underline", "kind": "inline", "excludes": ["Underline", "Link"], "attributes": [], "render": { "tag": "span", "class": "wge-underline" } },
     { "name": "Br", "kind": "inline-void", "attributes": [], "render": { "tag": "br" } }
   ]
 }

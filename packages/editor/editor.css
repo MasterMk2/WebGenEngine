@@ -131,6 +131,9 @@ button.danger { color: var(--danger); }
   .blockbar button { padding-inline: 4px; min-width: 24px; }
   .blockbar .handle { padding-inline: 3px; }
   .blockbar .sep { margin-inline: 1px; }
+  /* With the words' buttons (link, colour, marker, underline) it does not fit one row: a second row
+     rather than buttons cut short. */
+  .blockbar { flex-wrap: wrap; }
 }
 .insert-point {
   position: absolute;
@@ -187,6 +190,25 @@ button.danger { color: var(--danger); }
 .insert-menu .video-form button.primary { border-color: var(--accent); background: var(--accent); }
 .insert-menu .video-form button.primary:hover { background: #0842a0; }
 .link-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The theme's colours for words, each a swatch with its name (rendering.md §7.18). */
+.mark-menu {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: 2px;
+  min-width: 9em;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+.mark-menu[hidden] { display: none; }
+.mark-menu button { display: flex; align-items: center; gap: 8px; min-height: 32px; text-align: left; border-color: transparent; }
+.mark-menu button:hover, .mark-menu button:focus-visible { background: var(--accent-soft); }
+.mark-menu button[aria-checked="true"] { font-weight: 600; }
+.mark-menu button[aria-checked="true"]::after { content: "✓"; margin-left: auto; color: var(--accent); }
+.mark-menu .swatch { width: 18px; height: 18px; flex: none; border: 1px solid rgba(0, 0, 0, 0.2); border-radius: 4px; }
 .ghost {
   position: absolute;
   pointer-events: none;

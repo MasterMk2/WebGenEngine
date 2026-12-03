@@ -96,6 +96,28 @@
     ]}
   },
   {
+    "name": "a theme colour, a marker and an underline inside text, nested (rendering.md §7.18)",
+    "source": "<Text>受付は\n  <Color name=\"alert\">12月10日<Mark>まで</Mark></Color>。<Underline><Strong>上履き</Strong></Underline>と<Mark><Color name=\"muted\">名札</Color></Mark></Text>\n",
+    "canonical": "<Text>受付は<Color name=\"alert\">12月10日<Mark>まで</Mark></Color>。<Underline><Strong>上履き</Strong></Underline>と<Mark><Color name=\"muted\">名札</Color></Mark></Text>\n",
+    "tree": {"type": "document", "children": [
+      {"type": "Text", "props": {}, "children": [
+        {"type": "text", "value": "受付は"},
+        {"type": "Color", "props": {"name": "alert"}, "children": [
+          {"type": "text", "value": "12月10日"},
+          {"type": "Mark", "props": {}, "children": [{"type": "text", "value": "まで"}]}
+        ]},
+        {"type": "text", "value": "。"},
+        {"type": "Underline", "props": {}, "children": [
+          {"type": "Strong", "props": {}, "children": [{"type": "text", "value": "上履き"}]}
+        ]},
+        {"type": "text", "value": "と"},
+        {"type": "Mark", "props": {}, "children": [
+          {"type": "Color", "props": {"name": "muted"}, "children": [{"type": "text", "value": "名札"}]}
+        ]}
+      ]}
+    ]}
+  },
+  {
     "name": "a divider, a quotation and a disclosure (rendering.md §7.17): attributes in the schema's order, a comment anywhere in them",
     "source": "<Divider/>\n<Quote cite=\"https://example.com/a\" source=\"合成の人\"><!-- メモ --><Text>引用</Text></Quote>\n<Details open=\"true\" summary=\"質問\">\n  <Text>答え</Text>\n  <Divider />\n</Details>\n",
     "canonical": "<Divider />\n<Quote source=\"合成の人\" cite=\"https://example.com/a\">\n  <!-- メモ -->\n  <Text>引用</Text>\n</Quote>\n<Details summary=\"質問\" open=\"true\">\n  <Text>答え</Text>\n  <Divider />\n</Details>\n",

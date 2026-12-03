@@ -54,11 +54,11 @@ sh php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
 | `text` | Heading、Text、Button、HeaderCell、Cell、NavLink、SkipLink、Submit、ListItem | 文（文字とインラインの部品） |
 | `void` | Image、Embed、Collection、LangSwitch、Field、Divider | なし。必ず `/>` で閉じる（`E_VOID_NOT_SELF_CLOSED`）。Collection は一覧のデータ（data.md §4）、LangSwitch は言語の切り替え（属性なし。i18n.md §4）、Field はフォームの欄（rendering.md §7.15）、Divider は区切り線（属性なし。rendering.md §7.17） |
 | `raw` | Html | `</Html>` までの文字をそのまま持つ。中身は解釈しない（R4 の「GUI では中身を編集しない箱」）。スキーマで `trusted` を付けてあり、将来は管理者だけが書けるようにする（§3.4） |
-| `inline` | Link、Strong、Em、Small | 文 |
+| `inline` | Link、Strong、Em、Small、Color、Mark、Underline | 文。Color は文字の色、Mark はマーカー、Underline は下線（§4.2、rendering.md §7.18） |
 | `inline-void` | Br | なし |
 
 - ページの最上位は `container` と同じ規則で、ブロックの部品を並べる
-- ブロックの場所にインラインの部品を、文の中にブロックの部品を置くとエラー（`E_NOT_ALLOWED_HERE`）。スキーマの `excludes` に挙げた部品も中に置けない（Link の中の Link、Button の中の Link）
+- ブロックの場所にインラインの部品を、文の中にブロックの部品を置くとエラー（`E_NOT_ALLOWED_HERE`）。スキーマの `excludes` に挙げた部品も中に置けない（Link の中の Link、Button の中の Link。文字の飾りは §4.2）
 - 中身のない部品は `/>` で閉じてもよい（`<Stack gap="md" />`）
 
 ### 4.1 置ける場所の決まり（2026-11-25）
@@ -72,6 +72,19 @@ sh php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
   - 箇条書き（`List`）も、引用と折りたたみの中に置ける（2026-12-03 の統合で `children` に足した）
 - 外れたら `E_NOT_ALLOWED_HERE`（位置は部品の `<`）。編集操作の `insert`・`move` も同じ決まりで断る（足す部品の中の子も確かめる）
 - パーサー（JS・PHP）、編集操作、無作為テストの生成器、エディタの挿入の一覧とドラッグの行き先が、同じスキーマの定義を読む
+
+### 4.2 文字の飾りの置き場所と入れ子（2026-12-03）
+
+Color（文字の色）・Mark（マーカー）・Underline（下線）の決まり。どれもスキーマの `excludes` だけで書いていて、パーサーと編集操作は変えていない。
+
+- 置ける所: 種類が `text` の部品の文（Heading・Text・HeaderCell・Cell など）と、その中のインラインの部品（Strong・Em・Small と、ほかの種類の飾り）の中。これから足す `text` の部品も、`excludes` に挙げなければそのまま置ける
+- 置けない所
+  - 同じ種類の中（`Color`・`Mark`・`Underline` はそれぞれ自分を `excludes` に持つ）。`<Color name="primary">a<Strong><Color name="alert">b</Color></Strong></Color>` のように間に別の部品があっても断る（`excludes` は子孫に受け継がれる）
+  - リンクの見た目の部品の中：Link・Button・NavLink・SkipLink・Submit の `excludes` に 3 つを足した。リンクとボタンは自分の色と線で押せるものと分かるようにしているため（rendering.md §7.18.2）
+  - 下線の中のリンク（Underline の `excludes` に Link）。線が重なって、どちらか分からなくなるため
+- 置けるものの例: 色の中のマーカー、マーカーの中の色、太字の中の色、色の中の太字、色やマーカーの中のリンク
+- Color の `name` は必須の `enum`（`primary`・`muted`・`alert`）。ほかの値は `E_INVALID_VALUE`、無ければ `E_MISSING_ATTRIBUTE`。Mark と Underline は属性を持たない
+- 確かめたこと: 共通テストデータに、読み取りと正規形 1 件、誤り 16 件（名前なし・テーマの名前でない名前 2 件・同じ種類の入れ子 3 件・リンクとの入れ子 4 件・ボタン・メニューの項目・本文へ移動のリンク・送信ボタン・ブロックの場所・属性）、編集操作 2 件（GUI から付けて変わるのはその行だけ、断るもの 7 通りで何も変わらない）。JS と PHP 8.3.36・8.5.12 で一致
 
 ## 5. 属性の値
 

@@ -105,6 +105,32 @@
     "output": "<Stack>\n  <Text>前<Strong>新しい</Strong>後</Text>\n</Stack>\n"
   },
   {
+    "name": "marks from the GUI: a colour, a marker and an underline rewrite only that line (rendering.md §7.18)",
+    "source": "<Stack>\n  <Text>受付は12月10日まで</Text>\n  <Table>\n    <Row>\n      <Cell>上履き</Cell>\n    </Row>\n  </Table>\n</Stack>\n",
+    "edits": [
+      {"op": "setInline", "path": [0, 0], "children": [
+        {"type": "text", "value": "受付は"},
+        {"type": "Color", "props": {"name": "alert"}, "children": [{"type": "text", "value": "12月10日"}, {"type": "Mark", "props": {}, "children": [{"type": "text", "value": "まで"}]}]}
+      ]},
+      {"op": "setInline", "path": [0, 1, 0, 0], "children": [{"type": "Underline", "props": {}, "children": [{"type": "Link", "props": {"href": "/a"}, "children": [{"type": "text", "value": "x"}]}]}], "expectError": "E_NOT_ALLOWED_HERE"},
+      {"op": "setInline", "path": [0, 1, 0, 0], "children": [{"type": "Mark", "props": {}, "children": [{"type": "Underline", "props": {}, "children": [{"type": "text", "value": "上履き"}]}]}]}
+    ],
+    "output": "<Stack>\n  <Text>受付は<Color name=\"alert\">12月10日<Mark>まで</Mark></Color></Text>\n  <Table>\n    <Row>\n      <Cell><Mark><Underline>上履き</Underline></Mark></Cell>\n    </Row>\n  </Table>\n</Stack>\n"
+  },
+  {
+    "name": "marks from the GUI that the schema refuses change nothing",
+    "source": "<Text><Link href=\"/a\">x</Link></Text>\n<Button href=\"/\">y</Button>\n",
+    "edits": [
+      {"op": "setInline", "path": [0], "children": [{"type": "Color", "props": {"name": "alert"}, "children": [{"type": "Color", "props": {"name": "primary"}, "children": [{"type": "text", "value": "a"}]}]}], "expectError": "E_NOT_ALLOWED_HERE"},
+      {"op": "setInline", "path": [0], "children": [{"type": "Color", "props": {"name": "red"}, "children": [{"type": "text", "value": "a"}]}], "expectError": "E_INVALID_VALUE"},
+      {"op": "setInline", "path": [0], "children": [{"type": "Color", "props": {}, "children": [{"type": "text", "value": "a"}]}], "expectError": "E_MISSING_ATTRIBUTE"},
+      {"op": "setInline", "path": [0, 0], "children": [{"type": "Mark", "props": {}, "children": [{"type": "text", "value": "a"}]}], "expectError": "E_NOT_ALLOWED_HERE"},
+      {"op": "setInline", "path": [1], "children": [{"type": "Underline", "props": {}, "children": [{"type": "text", "value": "a"}]}], "expectError": "E_NOT_ALLOWED_HERE"},
+      {"op": "insert", "parent": [], "index": 0, "node": {"type": "Mark", "props": {}, "children": []}, "expectError": "E_NOT_ALLOWED_HERE"}
+    ],
+    "output": "<Text><Link href=\"/a\">x</Link></Text>\n<Button href=\"/\">y</Button>\n"
+  },
+  {
     "name": "edit values with a lone CR are rejected",
     "source": "<Image src=\"/a.png\" alt=\"a\" />\n<Html></Html>\n",
     "edits": [

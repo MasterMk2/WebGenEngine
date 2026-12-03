@@ -249,6 +249,16 @@ function randomNode() {
   ]);
 }
 
+// Words as the editor writes them, with colours, markers and underlines (rendering.md §7.18), now and
+// then nested or named as the schema refuses (a colour in a colour, a link in an underline).
+function markedWords() {
+  const mark = () => (chance(0.1)
+    ? pick([{ type: 'Color', props: { name: 'red' } }, { type: 'Color', props: {} }, { type: 'Link', props: { href: '/a' } }])
+    : pick([{ type: 'Color', props: { name: pick(['primary', 'muted', 'alert']) } }, { type: 'Mark', props: {} }, { type: 'Underline', props: {} }, { type: 'Strong', props: {} }]));
+  const words = (depth) => Array.from({ length: 1 + Math.floor(rand() * 3) }, () => (depth < 2 && chance(0.4) ? { ...mark(), children: words(depth + 1) } : { type: 'text', value: pick(WORDS) + pick(WS) }));
+  return words(0);
+}
+
 function randomOps(doc) {
   const ops = [];
   const n = 1 + Math.floor(rand() * 4);
@@ -270,7 +280,7 @@ function randomOps(doc) {
       const to = pick(all);
       op = { op: 'move', from: t.path, parent: to.path, index: Math.floor(rand() * ((to.node.children ?? []).length + 1)) };
     } else if (r < 0.92) {
-      op = { op: 'setInline', path: t.path, children: [{ type: 'text', value: pick(WORDS) + pick(WS) }, { type: 'Em', props: {}, children: [{ type: 'text', value: ' e ' }] }, { type: 'text', value: pick(WS) + 'z' }] };
+      op = { op: 'setInline', path: t.path, children: chance(0.4) ? markedWords() : [{ type: 'text', value: pick(WORDS) + pick(WS) }, { type: 'Em', props: {}, children: [{ type: 'text', value: ' e ' }] }, { type: 'text', value: pick(WS) + 'z' }] };
     } else {
       op = { op: 'setRaw', path: t.path, raw: pick(['<p>r</p>', 'a\r\nb', 'x</Html>', 'a\rb', pick(RAW)]) };
     }
@@ -458,6 +468,18 @@ function countOf(node, type) {
   return (node.type === type ? 1 : 0) + (node.children ?? []).reduce((n, c) => n + countOf(c, type), 0);
 }
 
+// Every part stands where the schema lets it: none inside a part that excludes it, however deep (a
+// link in a button, a colour in a colour or a link, a link in an underline; rendering.md §7.18).
+function excludesProblem(node, excluded = new Set()) {
+  if (excluded.has(node.type)) return `${node.type} inside a part that excludes it`;
+  const inner = new Set([...excluded, ...(components.get(node.type)?.excludes ?? [])]);
+  for (const c of node.children ?? []) {
+    const problem = excludesProblem(c, inner);
+    if (problem) return problem;
+  }
+  return null;
+}
+
 function stripRaw(node) {
   if (!node.children) return node;
   return { ...node, children: node.children.filter((c) => c.type !== 'Html').map(stripRaw) };
@@ -518,6 +540,8 @@ function invariant(source, ops) {
   if (fmt.serialize(doc) !== source) return 'untouched serialize differs from the source';
   const before = htmlProblem(doc) ?? htmlProblem(doc, true) ?? rawProblem(doc);
   if (before) return before;
+  const placed = excludesProblem(doc);
+  if (placed) return placed;
   const canonical = fmt.serializeCanonical(doc);
   const again = fmt.parse(canonical);
   if (fmt.serializeCanonical(again) !== canonical) return 'canonical is not stable';
@@ -531,6 +555,8 @@ function invariant(source, ops) {
   }
   const after = htmlProblem(doc) ?? htmlProblem(doc, true) ?? rawProblem(doc);
   if (after) return after;
+  const placedAfter = excludesProblem(doc);
+  if (placedAfter) return placedAfter;
   const output = fmt.serialize(doc);
   try {
     if (JSON.stringify(fmt.toJSON(fmt.parse(output))) !== JSON.stringify(fmt.toJSON(doc))) return 'edited output reads back as a different tree';

@@ -56,7 +56,12 @@ test('keeps a small note, and every inline component of the schema has a tag kep
   const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
   for (const c of schema.components.filter((c) => c.kind === 'inline' || c.kind === 'inline-void')) {
     const tag = c.render.tag.toUpperCase();
-    const node = el(tag, c.kind === 'inline' ? [t('x')] : [], { href: '/x' });
+    // The classes the renderer writes, an attribute's from its first value (a <span> is known by them).
+    const classes = [c.render.class, ...(c.render.classes ?? []).map((entry) => {
+      const [attr, prefix = attr] = entry.split(':');
+      return `wge-${prefix}-${c.attributes.find((a) => a.name === attr).values[0]}`;
+    })].filter(Boolean).join(' ');
+    const node = el(tag, c.kind === 'inline' ? [t('x')] : [], { href: '/x', class: classes });
     const read = inlineFromDom(el('P', [t('a'), node, t('b')]));
     assert.equal(read[1]?.type, c.name, `${c.name} (<${c.render.tag}>) is read back`);
   }
@@ -68,6 +73,29 @@ test('a link that opens a new tab keeps it; another target is dropped', () => {
     { type: 'Link', props: { href: 'https://example.com/', target: '_blank' }, children: [{ type: 'text', value: '外' }] },
     { type: 'Link', props: { href: '/x' }, children: [{ type: 'text', value: '枠' }] },
   ]);
+});
+
+test('colours, markers and underlines are read back by their tags and classes (rendering.md §7.18)', () => {
+  const p = el('P', [
+    el('SPAN', [t('赤'), el('MARK', [t('黄')], { class: 'wge-mark' })], { class: 'wge-color wge-color-alert' }),
+    el('SPAN', [t('線')], { class: 'wge-underline' }),
+    el('U', [t('u')]),
+    el('MARK', [t('素')]),
+  ]);
+  assert.deepEqual(inlineFromDom(p), [
+    { type: 'Color', props: { name: 'alert' }, children: [{ type: 'text', value: '赤' }, { type: 'Mark', props: {}, children: [{ type: 'text', value: '黄' }] }] },
+    { type: 'Underline', props: {}, children: [{ type: 'text', value: '線' }] },
+    { type: 'Underline', props: {}, children: [{ type: 'text', value: 'u' }] },
+    { type: 'Mark', props: {}, children: [{ type: 'text', value: '素' }] },
+  ]);
+  // A colour the schema does not name, a span of the browser's own: only their words stay.
+  const other = el('P', [el('SPAN', [t('a')], { class: 'wge-color wge-color-red' }), el('SPAN', [t('b')], { style: 'color: red' }), el('SPAN', [t('c')], { class: 'wge-color-alert' })]);
+  assert.deepEqual(inlineFromDom(other), [{ type: 'text', value: 'a' }, { type: 'text', value: 'b' }, { type: 'text', value: 'c' }]);
+  // The colours kept here are the schema's.
+  const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
+  for (const name of schema.components.find((c) => c.name === 'Color').attributes.find((a) => a.name === 'name').values) {
+    assert.equal(inlineFromDom(el('P', [el('SPAN', [t('x')], { class: `wge-color wge-color-${name}` })]))[0].props?.name, name);
+  }
 });
 
 test('the result goes through setInline and changes only that line', () => {
