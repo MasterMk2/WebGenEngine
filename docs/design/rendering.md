@@ -59,17 +59,19 @@
 | `breakpoint` | 数と単位（`rem` `em` `px`） |
 | `color` | `#rgb`、`#rrggbb`、`#rrggbbaa` |
 | `font.body` | 英数字、空白、`,` `"` `-` だけ |
-| `font.stylesheet`（任意） | 書体の読み込み先。`https://` で始まり、ホスト名のあとに `/` がある URL。引用符・空白・山かっこは不可。あれば公開ページの `<head>` で、サイトの `style.css` の前に `<link rel="stylesheet">` で読む（2026-11-26） |
+| `font.stylesheet`（任意） | 書体の読み込み先。`https://` で始まり、ホスト名のあとに `/` がある URL。引用符・空白・山かっこは不可。あれば公開ページの `<head>` で、サイトの `style.css` の前に `<link rel="stylesheet">` で読む（2026-11-26）。1〜4 本の並びも書ける。並びなら、その順に 1 本ずつ `<link>` を書く（運営者のものと画面のデザインの Google Fonts を並べるため。2026-12-03、design.md §3.3・§4） |
 | `color.border`・`color.muted`・`color.notice`・`color.notice-border`（任意） | `color` と同じ形（§4.1） |
 | `font.lineHeight`（任意） | 単位の無い 1〜3.99（`1`・`1.8`・`1.75`。小数は 2 桁まで） |
 | `font.buttonWeight`（任意） | `100`〜`900`（100 刻み） |
+| `font.heading`（任意） | `font.body` と同じ形。見出しの書体の枠（2026-12-03、design.md §2）。`font` のグループの最後に調べる |
 | `decor`（任意） | オブジェクト。`heading2` は `plain`・`rule`、`shadow` は `soft`・`none`、`header` は `static`・`sticky`（どれも任意） |
 | `logo`（任意） | オブジェクト。`lg`・`md`・`sm`（どれも任意）は数と単位（`rem` `em` `px`。`0` と `%` は不可） |
 
 - 問題は決まった順番（`space` → `fontSize` → `width` → `radius` → `breakpoint` → `color` → `font` → `decor` → `logo` → 未知の項目）で探し、最初の 1 件を返す。グループの中は、必須の項目、任意の項目（表の順）、知らない項目の順
 - サーバー（`trusted-front.php`・`router.php`）は、`WGE_DATA/theme.json` があればそれをテーマにする（2026-11-24）。形が違えば何も配らない（503。`--rebuild` では終了コード 1）。エディタのプレビューは `source/theme.json` を読み、サーバーが同じテーマを返す（無ければ既定のテーマ。`serve.mjs` では `theme.default.json` に戻る）
 - `space` の項目は `schema.json` の `tokens.space`、`color` などの項目は `schema.json` の `theme` で決める
-- `font.stylesheet` は、Web フォント（例：Google Fonts の Noto Sans JP）を読むためのもの。テーマは運営者が置くファイルなので、書く人は変えられない。閲覧者の端末がその配信元につなぐことになる。エディタのプレビューでは読まない（前段の CSP で止まりうるため。端末の書体で出る）
+- `font.stylesheet` は、Web フォント（例：Google Fonts の Noto Sans JP）を読むためのもの。テーマは運営者が置くファイルなので、書く人は変えられない。閲覧者の端末がその配信元につなぐことになる。エディタのプレビューでは読まない（前段の CSP で止まりうるため。端末の書体で出る）→ 2026-12-03 からは読む。読めなければ、端末の書体で出ていることをツールバーの下に出す（design.md §7.3）
+- 管理者は画面（`design.html`）で、本文と見出しの書体を候補から選べる（2026-12-03、design.md）。サーバーはそれを SQLite に持ち、このテーマの `font.body`・`font.heading`・`font.stylesheet` の上に重ねてから書き出す（`Renderer::withTheme`）。画面で何も設定していなければ、テーマはこのファイルのまま
 
 ### 4.1 任意のトークンと飾り（2026-11-30）
 
@@ -86,6 +88,7 @@
 | `decor.header` | — | `sticky`：サイトのヘッダーを画面の上に留める（§7.13） | `static`（前のまま） |
 | `decor.heading2` | — | `rule`：見出し 2 を主な色の文字にし、下に 2px の主な色の線（ブログの記事の中と同じ形）。ページの地の上だけで、色付きの区画・カード・お知らせ枠・上に線のカードの中では付けない（色が背景に溶けるため） | `plain`（飾りなし） |
 | `logo.lg`・`.md`・`.sm` | `--wge-logo-lg` など | 正方形のロゴの枠の 1 辺（`Collection frame="square"`、data.md §9.11） | `9rem`・`6.5rem`・`4.5rem` |
+| `font.heading`（2026-12-03） | `--wge-font-heading` | すべての見出しの要素（`h1`〜`h6`）と、Heading・Text の `font="heading"`（design.md §2） | 本文の書体（`--wge-font-body`） |
 
 - 書き方: `base.css` では `var(--wge-color-border, 前の色)` のように、使う所ごとに前の値を代わりに書く。線の色は場所ごとに前の値が違うので、1 つの既定の値にはしなかった
 - 名前で選ぶ飾り（`decor`）は、`base.css` の `/* @decor <名前>=<値> */` から `/* @end */` までの塊。`stylesheet()` は、テーマがその値を選んだときだけ塊の中身を残し、印の行は消す（JS と PHP で同じ正規表現）。選べる値は `schema.json` の `theme.decor`、任意の色の名前は `theme.colorOptional`、ロゴの大きさの名前は `theme.logo`
@@ -413,6 +416,6 @@ CSS は `base.css` の `/* @forms */` から `/* @end */` までの塊。`styles
 
 - 構造化データ（JSON-LD）。説明文と OGP は 2026-11-24 に §5 の `head` で入れた
 - 見出しの大きさのトークン（いまはブラウザの既定のまま）
-- テーマを GUI で変える画面
+- テーマを GUI で変える画面 → 書体（本文と見出し）だけ、2026-12-03 に design.md で入れた。色・余白などはまだ
 - 箇条書きの部品（W13。2026-11-30 の載せ替えの棚卸し）: 今は Html の箱でだけ `ul`・`li` を書け、無害化でクラスが消えるので、印の形（主な色の点など）を付けられない。部品にするなら `List`・`ListItem`（文の中身だけ）と印の種類の属性。作るかどうかは、載せ替えで Html の箱の箇条書きを見てから決める
 - ブレークポイントを 2 段にすること（W17）: 今のサイトは 600px と 900px、WGE はテーマの `breakpoint` 1 つ。今のサイトの写し（読むだけ）と合成の見本を 700px・860px で並べた（2026-11-30）。600〜900px の間の違いは、①メニューが開閉になる幅（今のサイトは 900px 未満）、②表の縦積み（同）、③3 列の格子が今のサイトでは 700px で 2 列（`auto-fit` の最小 240px）、WGE は `breakpoint` を超えると 3 列のまま。`breakpoint` を `56.25rem`（900px）にすれば ①② は同じ幅で切り替わり、違いは ③ の 600〜900px で 2 列の格子が 1 列になることだけになる。この 1 つで近似できると見ている（案）。③ を合わせるなら、2 段目のブレークポイントより、Grid に「最小の幅で自動の列数」（`columns="auto"` など）を足すほうが汎用（まだ作らない）
