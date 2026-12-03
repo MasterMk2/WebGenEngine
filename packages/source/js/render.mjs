@@ -201,6 +201,15 @@ export function createRenderer(schema, theme, baseCss) {
     return s;
   }
 
+  // The attributes the place an Embed loads from asks for (embedRules, rendering.md §7.17): a video
+  // player's, after the fixed ones. Other places get none, so their iframes are as before.
+  function sourceAttrs(r, props) {
+    const value = r.sourceAttrs ? props[r.sourceAttrs] : undefined;
+    if (typeof value !== 'string') return '';
+    const source = Object.keys(schema.embedRules ?? {}).find((s) => value.startsWith(s));
+    return source ? schema.embedRules[source].attrs.map(([k, v]) => ` ${k}="${escapeAttr(v)}"`).join('') : '';
+  }
+
   function openTag(comp, node, path) {
     const r = comp.render;
     let tag = r.tag.replace(/\{([a-z]+)\}/g, (_, k) => node.props[k]);
@@ -212,7 +221,7 @@ export function createRenderer(schema, theme, baseCss) {
     if (path) s += ` data-wge-path="${path.join('.')}"`;
     const classes = classesOf(comp, node.props);
     if (classes.length > 0) s += ` class="${classes.join(' ')}"`;
-    s += attrsOf(r, node.props);
+    s += attrsOf(r, node.props) + sourceAttrs(r, node.props);
     return [tag, s + '>'];
   }
 
@@ -272,13 +281,42 @@ export function createRenderer(schema, theme, baseCss) {
     return open + kids.map((k) => `\n${inner}${k}`).join('') + `\n${indent}</${tag}>`;
   }
 
+  // A block with lines of its own around its children (rendering.md §7.17). A disclosure writes its
+  // summary first, from an attribute. A quotation with a source goes in a <figure>, the source as its
+  // caption: a link when the quotation names its address. In the editor a block that HTML draws as a
+  // control (a disclosure) is a plain box (render.editTag), so no click or key there folds it and it
+  // stays open to be written in. The path goes on the outermost element.
+  function renderFramed(comp, node, indent, path, trustRaw, inert, labels, at) {
+    const r = comp.render;
+    const p = node.props;
+    const plain = path || inert ? r.editTag : undefined;
+    const cap = r.caption && typeof p[r.caption.attr] === 'string' && p[r.caption.attr] !== '' ? r.caption : null;
+    const own = cap ? `${indent}  ` : indent;
+    const inner = `${own}  `;
+    const [tag, open] = plain ? [plain, `<${plain}${cap ? '' : at} class="${classesOf(comp, p).join(' ')}">`] : openTag(comp, node, cap ? null : path);
+    const lines = [];
+    if (r.summary) {
+      const summaryTag = plain ? 'div' : 'summary';
+      lines.push(`<${summaryTag} class="${r.summary.class}">${escapeText(p[r.summary.attr] ?? '')}</${summaryTag}>`);
+    }
+    node.children.forEach((c, i) => {
+      const s = renderNode(c, inner, path && [...path, i], trustRaw, inert, labels);
+      if (s !== null) lines.push(s);
+    });
+    const body = lines.length === 0 ? `${open}</${tag}>` : open + lines.map((l) => `\n${inner}${l}`).join('') + `\n${own}</${tag}>`;
+    if (!cap) return body;
+    const words = escapeText(p[cap.attr]);
+    const source = Object.prototype.hasOwnProperty.call(p, cap.href) ? `<a href="${escapeAttr(p[cap.href])}">${words}</a>` : words;
+    return `<figure${at} class="${cap.class}">\n${own}${body}\n${own}<figcaption class="${cap.captionClass}">${source}</figcaption>\n${indent}</figure>`;
+  }
+
   // Returns null for nodes that are not published (comments).
   // `path` is set only in the editor preview: blocks get data-wge-path, and Html becomes
   // an inert placeholder so its content never runs inside the editor. `inert` is the preview of
   // what is not edited there (the site's header and footer): the same placeholders, no paths.
   // Otherwise Html content is sanitized unless `trustRaw` says its author may publish raw HTML (§7).
   // `labels` name the frames in the editor: `collection(props)` a Collection's (the type's name,
-  // data.md §4), `langSwitch` the language switch's (i18n.md §4). They also carry the page's
+  // data.md §4), `langSwitch` the language switch's (i18n.md §4), `embed(props)` an Embed's. They also carry the page's
   // language (`lang`), where a form sends (`formAction(props)`) and the form being written (`form`).
   function renderNode(node, indent, path, trustRaw, inert = false, labels = {}) {
     if (node.type === 'comment') return null;
@@ -292,12 +330,14 @@ export function createRenderer(schema, theme, baseCss) {
     // title only, the size it will take, and nothing loaded.
     if ((path || inert) && comp.preview === 'placeholder') {
       const words = comp.render.collection ? (labels.collection?.(node.props) ?? node.props.type)
-        : comp.render.langSwitch ? (labels.langSwitch ?? comp.name) : (node.props.title ?? comp.name);
+        : comp.render.langSwitch ? (labels.langSwitch ?? comp.name) : (labels.embed?.(node.props) ?? node.props.title ?? comp.name);
       return `<div${at} class="${['wge-edit-raw', ...classesOf(comp, node.props)].join(' ')}">${escapeText(words)}</div>`;
     }
     // A form, its fields and its button (rendering.md §7.15).
     if (comp.render.field) return renderField(node, indent, at, labels);
     if (comp.render.form) return renderForm(comp, node, indent, path, trustRaw, inert, labels, at);
+    // A disclosure and a quotation (rendering.md §7.17).
+    if (comp.render.summary || comp.render.caption) return renderFramed(comp, node, indent, path, trustRaw, inert, labels, at);
     if (comp.render.submit) {
       // Written in, in the editor: a button would take the space key and the caret.
       if (path || inert) return `<${comp.render.editTag}${at} class="${classesOf(comp, node.props).join(' ')}">${inline(node.children)}</${comp.render.editTag}>`;
@@ -332,8 +372,10 @@ export function createRenderer(schema, theme, baseCss) {
   // `annotate` and `inert` are for the editor preview only; published pages never carry them.
   // `lang` is the page's language (a form's words), and `formAction(props)` where a form sends, or
   // null when it cannot be sent (rendering.md §7.15).
-  function renderFragment(doc, indent = '', { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null } = {}) {
-    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction };
+  // `embedLabel(props)` names an Embed's frame in the editor (a video's title and id, rendering.md
+  // §7.17); without it, or when it gives nothing, the frame shows the Embed's title.
+  function renderFragment(doc, indent = '', { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null, embedLabel = null } = {}) {
+    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction, embed: embedLabel };
     return doc.children
       .map((c, i) => renderNode(c, indent, annotate ? [i] : null, trustRaw, inert, labels))
       .filter((s) => s !== null)

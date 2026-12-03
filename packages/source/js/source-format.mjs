@@ -87,7 +87,11 @@ export function createSourceFormat(schema) {
 
   // An Embed's address starts with one of the listed prefixes; "/" means a page of this site,
   // never "//" (another host). A backslash is refused before this: browsers read it as "/".
-  const embedAllowed = (value) => embedSources.some((s) => (s === '/' ? value.startsWith('/') && !value.startsWith('//') : value.startsWith(s)));
+  // A prefix with a rule (embedRules) takes only the rest its pattern names, whole: a video's id
+  // and its start, nothing else (rendering.md §7.17).
+  const embedRests = new Map(Object.entries(schema.embedRules ?? {}).map(([s, rule]) => [s, new RegExp(`^(?:${rule.rest})$`)]));
+  const embedAllowed = (value) => embedSources.some((s) => (s === '/' ? value.startsWith('/') && !value.startsWith('//')
+    : value.startsWith(s) && (!embedRests.has(s) || embedRests.get(s).test(value.slice(s.length)))));
 
   // Returns null when valid, otherwise [code, message].
   function checkValue(attr, value) {
@@ -109,7 +113,7 @@ export function createSourceFormat(schema) {
       }
       case 'embed':
         if (value === '' || /[\x00-\x20\x7f\\]/.test(value)) return ['E_INVALID_VALUE', `${attr.name} に空白・制御文字・\\ は使えません`];
-        return embedAllowed(value) ? null : ['E_UNSAFE_URL', `${attr.name} には、決まった地図のサービスか、このサイトのページだけを埋め込めます`];
+        return embedAllowed(value) ? null : ['E_UNSAFE_URL', `${attr.name} には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます`];
       case 'ident':
         return IDENT.test(value) && value.length <= MAX_IDENT ? null : ['E_INVALID_VALUE', `${attr.name} には、英小文字で始まる英小文字・数字・ハイフンの名前（${MAX_IDENT} 文字まで）を書いてください`];
       // Choices separated by "|" (a select field's): each one once, none empty, no space at either end.

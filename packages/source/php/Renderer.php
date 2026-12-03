@@ -262,7 +262,29 @@ final class Renderer
         if ($classes !== []) {
             $s .= ' class="' . implode(' ', $classes) . '"';
         }
-        return [$tag, $s . self::attrsOf($r, $node->props) . '>'];
+        return [$tag, $s . self::attrsOf($r, $node->props) . $this->sourceAttrs($r, $node->props) . '>'];
+    }
+
+    /**
+     * The attributes the place an Embed loads from asks for (embedRules, rendering.md §7.17): a video
+     * player's, after the fixed ones. Other places get none, so their iframes are as before.
+     */
+    private function sourceAttrs(array $r, array $props): string
+    {
+        $value = isset($r['sourceAttrs']) ? ($props[$r['sourceAttrs']] ?? null) : null;
+        if (!is_string($value)) {
+            return '';
+        }
+        foreach ($this->schema['embedRules'] ?? [] as $source => $rule) {
+            if (str_starts_with($value, (string) $source)) {
+                $s = '';
+                foreach ($rule['attrs'] as [$k, $v]) {
+                    $s .= ' ' . $k . '="' . self::escapeAttr($v) . '"';
+                }
+                return $s;
+            }
+        }
+        return '';
     }
 
     /**
@@ -392,6 +414,40 @@ final class Renderer
         return $out . "\n" . $indent . '</' . $tag . '>';
     }
 
+    // A block with lines of its own around its children (rendering.md §7.17). A disclosure writes its
+    // summary first, from an attribute. A quotation with a source goes in a <figure>, the source as
+    // its caption: a link when the quotation names its address.
+    private function renderFramed(array $comp, Node $node, string $indent, bool $trustRaw, array $ctx): string
+    {
+        $r = $comp['render'];
+        $p = $node->props;
+        $cap = isset($r['caption']) && is_string($p[$r['caption']['attr']] ?? null) && $p[$r['caption']['attr']] !== '' ? $r['caption'] : null;
+        $own = $cap !== null ? $indent . '  ' : $indent;
+        $inner = $own . '  ';
+        [$tag, $open] = $this->openTag($comp, $node);
+        $lines = [];
+        if (isset($r['summary'])) {
+            $lines[] = '<summary class="' . $r['summary']['class'] . '">' . self::escapeText($p[$r['summary']['attr']] ?? '') . '</summary>';
+        }
+        foreach ($node->children as $c) {
+            $s = $this->renderNode($c, $inner, $trustRaw, $ctx);
+            if ($s !== null) {
+                $lines[] = $s;
+            }
+        }
+        $body = $open;
+        foreach ($lines as $line) {
+            $body .= "\n" . $inner . $line;
+        }
+        $body .= ($lines === [] ? '' : "\n" . $own) . '</' . $tag . '>';
+        if ($cap === null) {
+            return $body;
+        }
+        $words = self::escapeText($p[$cap['attr']]);
+        $source = array_key_exists($cap['href'], $p) ? '<a href="' . self::escapeAttr($p[$cap['href']]) . '">' . $words . '</a>' : $words;
+        return '<figure class="' . $cap['class'] . '">' . "\n" . $own . $body . "\n" . $own . '<figcaption class="' . $cap['captionClass'] . '">' . $source . '</figcaption>' . "\n" . $indent . '</figure>';
+    }
+
     // Returns null for nodes that are not published (comments).
     // Html content is sanitized unless $trustRaw says its author may publish raw HTML (§7).
     // $ctx carries the page's language ("lang") and the form being written ("form").
@@ -414,6 +470,10 @@ final class Renderer
         if ($comp['render']['submit'] ?? false) {
             [$tag, $open] = $this->openTag($comp, $node);
             return (($ctx['form']['live'] ?? false) ? $open : substr($open, 0, -1) . ' disabled="">') . $this->inline($node->children) . '</' . $tag . '>';
+        }
+        // A disclosure and a quotation (rendering.md §7.17).
+        if (isset($comp['render']['summary']) || isset($comp['render']['caption'])) {
+            return $this->renderFramed($comp, $node, $indent, $trustRaw, $ctx);
         }
         [$tag, $open] = $this->openTag($comp, $node);
         if ($comp['kind'] === 'void' || $comp['kind'] === 'inline-void') {

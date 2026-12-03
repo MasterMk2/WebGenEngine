@@ -96,6 +96,22 @@
     ]}
   },
   {
+    "name": "a divider, a quotation and a disclosure (rendering.md §7.17): attributes in the schema's order, a comment anywhere in them",
+    "source": "<Divider/>\n<Quote cite=\"https://example.com/a\" source=\"合成の人\"><!-- メモ --><Text>引用</Text></Quote>\n<Details open=\"true\" summary=\"質問\">\n  <Text>答え</Text>\n  <Divider />\n</Details>\n",
+    "canonical": "<Divider />\n<Quote source=\"合成の人\" cite=\"https://example.com/a\">\n  <!-- メモ -->\n  <Text>引用</Text>\n</Quote>\n<Details summary=\"質問\" open=\"true\">\n  <Text>答え</Text>\n  <Divider />\n</Details>\n",
+    "tree": {"type": "document", "children": [
+      {"type": "Divider", "props": {}},
+      {"type": "Quote", "props": {"source": "合成の人", "cite": "https://example.com/a"}, "children": [
+        {"type": "comment", "value": " メモ "},
+        {"type": "Text", "props": {}, "children": [{"type": "text", "value": "引用"}]}
+      ]},
+      {"type": "Details", "props": {"summary": "質問", "open": "true"}, "children": [
+        {"type": "Text", "props": {}, "children": [{"type": "text", "value": "答え"}]},
+        {"type": "Divider", "props": {}}
+      ]}
+    ]}
+  },
+  {
     "name": "relative and fragment URLs are allowed",
     "source": "<Button href=\"#top\">上へ</Button>\n<Button href=\"../list?page=2\" variant=\"secondary\">一覧</Button>\n<Button href=\"MAILTO:info@example.com\">メール</Button>\n",
     "tree": {"type": "document", "children": [

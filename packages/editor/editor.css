@@ -177,6 +177,15 @@ button.danger { color: var(--danger); }
 .link-box input[type="text"] { width: 100%; }
 .link-box .note { margin: 0; }
 .link-box .problem { margin: 0; color: var(--danger); font-size: 13px; }
+/* The insert menu asking for a video's address (openVideoForm, rendering.md §7.17): as the link's box. */
+.video-form { display: grid; gap: 6px; width: min(26rem, calc(100vw - 32px)); padding: 6px; }
+.video-form label { font-weight: 600; }
+.video-form input[type="text"] { width: 100%; }
+.video-form .note, .video-form .problem { margin: 0; }
+.video-form .problem { color: var(--danger); font-size: 13px; }
+.video-form .problem:empty { display: none; }
+.insert-menu .video-form button.primary { border-color: var(--accent); background: var(--accent); }
+.insert-menu .video-form button.primary:hover { background: #0842a0; }
 .link-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .ghost {
   position: absolute;

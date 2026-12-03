@@ -8,7 +8,7 @@ import { slotIndex, slotGuide, nearEdge, moveArgs } from './slots.mjs';
 import { inlineFromDom } from './inline-dom.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, cleanPath, cleanTitle, deletedWords, embedSrcFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate } from './posts-core.mjs';
+import { addressOf, cleanPath, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
@@ -31,10 +31,12 @@ const renderer = createRenderer(schema, theme, baseCss);
 const components = new Map(schema.components.map((c) => [c.name, c]));
 
 const NAMES = {
-  Section: '区画', Stack: '並び', Grid: '格子', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '地図・埋め込み',
+  Section: '区画', Stack: '並び', Grid: '格子', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '埋め込み（地図・動画）',
   Table: '表', Row: '行', HeaderCell: '見出しのセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', Html: 'HTML', document: 'ページ',
   Collection: 'データの一覧', LangSwitch: '言語の切り替え', SkipLink: '本文へ移動のリンク',
   ...FORM_NAMES,
+  // A divider, a quotation and a disclosure (rendering.md §7.17).
+  Divider: '区切り線', Quote: '引用', Details: '折りたたみ',
 };
 const ATTRS = {
   padding: '上下の余白', background: '背景', width: '中身の幅', direction: '向き', align: '揃え', justify: '並びの配置',
@@ -61,6 +63,8 @@ const ATTRS_OF = {
   Button: { width: 'ボタンの幅' },
   // A contact form and its fields (forms.md).
   ...FORM_ATTRS,
+  Quote: { source: '出典（だれの言葉か・どこからか）', cite: '出典のアドレス（任意）' },
+  Details: { summary: '見出し（押すと開く行）', open: '初めの状態' },
 };
 const VALUES = {
   vertical: '縦', horizontal: '横', start: '先頭側', center: '中央', end: '末尾側', stretch: '伸ばす', between: '両端',
@@ -74,7 +78,7 @@ const VALUES = {
   'full-narrow': '狭い画面だけ全幅', stack: '項目名の下に内容を積む', _blank: '新しいタブで開く', menu: '開閉するメニュー（プラグイン「メニューの開閉」）', list: '縦に並べる（開閉しない）', eager: 'すぐ読み込む（画面の最初に出る画像）', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
 };
 // Words for a value on one attribute only, where the same value means something else elsewhere.
-const VALUES_OF = { current: { auto: '公開のときに自動で付ける', hidden: '出さない（ほかの言語へのリンクだけ）' } };
+const VALUES_OF = { current: { auto: '公開のときに自動で付ける', hidden: '出さない（ほかの言語へのリンクだけ）' }, open: { true: '開いておく' } };
 Object.assign(VALUES_OF, FORM_VALUES);
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
@@ -124,6 +128,13 @@ TEMPLATES.Hero = { type: 'Section', props: { padding: 'lg', background: 'primary
   ] },
 ] };
 const PRESET_NAMES = { Card: 'カード', Notice: 'お知らせ枠', Hero: 'ページの冒頭' };
+// A divider, a quotation, a question and its answer, and a video (rendering.md §7.17). A video is
+// added from its address (openVideoForm); its template only says where an Embed may stand.
+TEMPLATES.Divider = { type: 'Divider', props: {} };
+TEMPLATES.Quote = { type: 'Quote', props: {}, children: [{ type: 'Text', props: {}, children: [{ type: 'text', value: '引用する文を入れてください。' }] }] };
+TEMPLATES.Details = { type: 'Details', props: { summary: '質問を入れてください' }, children: [{ type: 'Text', props: {}, children: [{ type: 'text', value: '答えを入れてください。' }] }] };
+TEMPLATES.Video = { type: 'Embed', props: { title: 'YouTube の動画' } };
+Object.assign(PRESET_NAMES, { Embed: '地図・埋め込み', Details: '折りたたみ（よくある質問）', Video: '動画（YouTube）' });
 // A contact form and the blocks that go in one (forms.md).
 Object.assign(TEMPLATES, FORM_TEMPLATES);
 Object.assign(PRESET_NAMES, FORM_PRESET_NAMES);
@@ -159,6 +170,14 @@ const PREVIEW_CSS = `
 /* Room above the first block for the toolbar of the selected block (placeBlockbar): the toolbar
    is about 35px tall and stands 6px off, 4px from the edge. A section at the very top needs it all. */
 body { padding-top: 48px; }
+/* A divider is 1px: 8px around it take a click too, the page's room unchanged (rendering.md §7.17). */
+.wge-divider[data-wge-path] { position: relative; overflow: visible; }
+.wge-divider[data-wge-path]::after { content: ""; position: absolute; inset: -8px; }
+/* An empty quotation, and an empty disclosure under its question, keep room to drop into; a
+   disclosure is shown open to be written in. */
+.wge-quote:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
+div.wge-details:not(:has(> [data-wge-path]))::after { content: ""; display: block; height: 36px; margin-block-end: 8px; outline: 1px dashed #9aa3ad; }
+div.wge-details > .wge-details-summary::before { transform: rotate(45deg); }
 /* A list's items are written in where they are clicked; an empty list or item keeps room to click on. */
 .wge-list > li { cursor: text; }
 .wge-list:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
@@ -202,8 +221,9 @@ function nodeAt(doc, path) {
 const kindOf = (node) => (node.type === 'document' ? 'container' : components.get(node.type)?.kind);
 const axisOf = (node) => (node.type === 'Grid' || node.type === 'Row' || (node.type === 'Stack' && node.props.direction === 'horizontal') ? 'flow' : 'vertical');
 const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
-// A block's own children in the preview: a table's rows stand in the <tbody> the renderer writes.
-const childBlocks = (el) => [...(el.matches('table') && el.tBodies[0] ? el.tBodies[0] : el).children].filter((c) => c.matches('[data-wge-path]'));
+// A block's own children in the preview: a table's rows stand in the <tbody> the renderer writes,
+// and a quotation's paragraphs in the <blockquote> of its <figure> when it has a source.
+const childBlocks = (el) => [...(el.matches('table') && el.tBodies[0] ? el.tBodies[0] : el.matches('figure') ? el.querySelector(':scope > blockquote') ?? el : el).children].filter((c) => c.matches('[data-wge-path]'));
 
 // `actions` ({ label, run } or a list of them) adds buttons after the message, such as "元に戻す".
 function status(message, tone = '', actions = []) {
@@ -333,7 +353,7 @@ function render() {
   frameWrap.classList.toggle('stale', Boolean(state.sourceError));
   previewScroll = frame.contentWindow?.scrollY ?? previewScroll;
   // Inert: an embed or Html in the header or footer is a frame here, never loaded (rendering.md §7.2).
-  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${renderer.renderFragment(doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel() })}</${tag}>` : '');
+  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${renderer.renderFragment(doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel(), embedLabel })}</${tag}>` : '');
   // A page in another language is previewed in it, with that language's parts, or the main ones
   // until its own are published (i18n.md §5).
   const list = siteMode ? 'ページ' : '記事';
@@ -345,7 +365,7 @@ function render() {
     `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     '<main class="wge-page" data-wge-path="">',
-    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang }),
+    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel }),
     '</main>',
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     '</body></html>',
@@ -502,7 +522,11 @@ function dropTarget(from, point) {
   const k = slotIndex(axis, rects, point);
   const index = k < kids.length ? parsePath(kids[k].dataset.wgePath).at(-1) : node.children.length;
   const rect = containerEl.getBoundingClientRect();
-  return { parent, index, slot: k, type: node.type, rect, guide: slotGuide(axis, rect, rects, k) };
+  // A disclosure's children go under its question's line (rendering.md §7.17): so does the line
+  // that shows where, when it has none yet.
+  const head = containerEl.querySelector(':scope > .wge-details-summary')?.getBoundingClientRect();
+  const area = head ? { left: rect.left, right: rect.right, top: head.bottom, bottom: rect.bottom } : rect;
+  return { parent, index, slot: k, type: node.type, rect, guide: slotGuide(axis, area, rects, k) };
 }
 
 let pointer = null;
@@ -1281,6 +1305,8 @@ const MENU = [['Heading', 'Text', 'Image', 'Button'], ['Card', 'Notice', 'Embed'
 // and button in a form only (the schema's "parents").
 MENU[2].push('ContactForm');
 MENU.push(FORM_MENU);
+// A video, a quotation, a question and its answer, and a divider (rendering.md §7.17).
+MENU[1].push('Video', 'Quote', 'Details', 'Divider');
 // Lists next to paragraphs, and an item where a list is (rendering.md §7.16).
 MENU[0].splice(MENU[0].indexOf('Text') + 1, 0, 'BulletList', 'NumberedList');
 MENU[3].push('ListItem');
@@ -1298,6 +1324,9 @@ const langSwitchLabel = () => (siteLangs.length > 1 ? '言語の切り替え（�
 // Only what may stand in the target is offered (source-format.md §4.1).
 function fillInsertMenu(parentType) {
   insertMenu.replaceChildren();
+  // The video's form (openVideoForm) made the menu a dialog.
+  insertMenu.setAttribute('role', 'menu');
+  insertMenu.setAttribute('aria-label', '足す部品');
   const groups = MENU.map((names) => names.filter((name) => placeable(parentType, TEMPLATES[name].type) && (name !== 'ContactForm' || formsOn))).filter((g) => g.length > 0);
   groups.forEach((names, i) => {
     if (i > 0) insertMenu.append(document.createElement('hr'));
@@ -1347,6 +1376,7 @@ function closeInsertMenu() {
 }
 
 function insertBlock(name, dataType = null) {
+  if (name === 'Video') return openVideoForm();
   const target = menuTarget;
   closeInsertMenu();
   if (!target) return;
@@ -1362,6 +1392,72 @@ function insertBlock(name, dataType = null) {
   if (components.get(node.type).kind === 'text') afterLoad = () => startEditing(path, null, { selectAll: true });
   else if (node.type === 'Row' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
   else if (node.type === 'List' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
+}
+
+const NOT_A_VIDEO = 'YouTube の動画 1 本のアドレスとして読めませんでした。動画のページのアドレス（watch?v=…）、共有のアドレス（youtu.be/…）、ショート（shorts/…）か、「埋め込む」の HTML を貼ってください。再生リストとチャンネルは埋め込めません。';
+
+// A video is added from its address (rendering.md §7.17): the menu becomes a small form that asks for
+// it, and for its title for screen readers. An Embed's place must be one video's, and an id made up
+// here as a placeholder could be somebody's real video, so nothing is added until it is given.
+function openVideoForm() {
+  insertMenu.replaceChildren();
+  insertMenu.setAttribute('role', 'dialog');
+  insertMenu.setAttribute('aria-label', '動画（YouTube）を足す');
+  const form = document.createElement('form');
+  form.className = 'video-form';
+  const row = (id, words, input) => {
+    const label = document.createElement('label');
+    label.htmlFor = id;
+    label.textContent = words;
+    input.id = id;
+    input.type = 'text';
+    return [label, input];
+  };
+  const src = document.createElement('input');
+  const title = document.createElement('input');
+  const hint = document.createElement('p');
+  hint.className = 'note';
+  hint.textContent = 'YouTube の「共有」でコピーしたアドレスか、「埋め込む」の HTML を貼ります。開始の時刻（t=）は残ります。Cookie を使わない埋め込み（youtube-nocookie.com）にして載せます。';
+  const problem = document.createElement('p');
+  problem.className = 'problem';
+  problem.setAttribute('aria-live', 'polite');
+  // The title YouTube's "埋め込む" gives is taken while the title is still empty.
+  src.addEventListener('input', () => {
+    problem.textContent = '';
+    if (title.value.trim() === '') title.value = embedTitleFrom(src.value) ?? '';
+  });
+  const actions = document.createElement('div');
+  actions.className = 'link-actions';
+  const add = button('足す', () => {}, 'primary');
+  add.type = 'submit';
+  // Back to the list, where the menu stands.
+  actions.append(add, button('戻る', () => {
+    fillInsertMenu(nodeAt(state.doc, menuTarget.parent).type);
+    insertMenu.querySelector('button').focus();
+  }));
+  form.append(...row('video-src', '動画のアドレス', src), hint, ...row('video-title', '動画の題名（読み上げ用）', title), problem, actions);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const place = embedSrcFrom(src.value);
+    // Only YouTube's own addresses of one video become an embed here (a map has its own item).
+    if (!place || youtubeEmbedFrom(place) !== place) {
+      problem.textContent = NOT_A_VIDEO;
+      src.focus();
+      return;
+    }
+    const target = menuTarget;
+    closeInsertMenu();
+    const named = title.value.trim() !== '';
+    const node = { type: 'Embed', props: { src: place, title: named ? title.value.trim() : TEMPLATES.Video.props.title } };
+    if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), [...target.parent, target.index])) return;
+    status(named ? '動画を足しました' : '動画を足しました。右の「中身の説明」に動画の題名を書くと、読み上げで何の動画か伝わります', 'ok');
+  });
+  insertMenu.append(form);
+  // The form is wider than the list was: keep it inside the preview.
+  const wrap = frameWrap.getBoundingClientRect();
+  insertMenu.style.left = `${Math.max(4, Math.min(parseFloat(insertMenu.style.left) || 4, wrap.width - insertMenu.offsetWidth - 4))}px`;
+  insertMenu.style.top = `${Math.max(4, Math.min(parseFloat(insertMenu.style.top) || 4, wrap.height - insertMenu.offsetHeight - 4))}px`;
+  src.focus();
 }
 
 // Level-1 headings in the page: a page has one title.
@@ -1417,7 +1513,8 @@ insertMenu.addEventListener('keydown', (e) => {
     e.preventDefault();
     e.stopPropagation();
     closeInsertMenu();
-  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && insertMenu.getAttribute('role') === 'menu') {
+    // The video's form (openVideoForm) keeps the arrows for its fields.
     e.preventDefault();
     items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
   }
@@ -1624,8 +1721,14 @@ function attrControl(attr, value, onChange) {
   input.type = 'text';
   input.value = value ?? '';
   // An Embed's place may be pasted as the whole <iframe> a map service gives; its src is taken.
+  // A YouTube video's address becomes its embed; one of YouTube's that is no video is said so, and
+  // what was typed stays in the field.
   const read = () => (attr.type === 'embed' ? embedSrcFrom(input.value) : input.value);
-  input.addEventListener('change', () => onChange(read() === '' && !attr.required ? null : read()));
+  input.addEventListener('change', () => {
+    const value = read();
+    if (value === null) status(NOT_A_VIDEO, 'error');
+    else onChange(value === '' && !attr.required ? null : value);
+  });
   return input;
 }
 
@@ -1734,7 +1837,19 @@ function renderProps() {
   if (node.type === 'Embed') {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'Google マップの「共有」→「地図を埋め込む」でコピーした HTML を、そのまま「埋め込む場所」に貼れます。埋め込めるのは Google マップと、このサイトのページ（/ で始まる場所）だけです。プレビューでは中身を読み込まず、枠だけを出します。';
+    note.textContent = 'Google マップの「共有」→「地図を埋め込む」でコピーした HTML を、そのまま「埋め込む場所」に貼れます。YouTube の動画は、動画のアドレス（共有でコピーしたもの）か「埋め込む」の HTML を貼ると、Cookie を使わない埋め込みに直します（開始の時刻は残ります）。埋め込めるのは Google マップ・YouTube の動画・このサイトのページ（/ で始まる場所）だけです。プレビューでは中身を読み込まず、枠だけを出します。';
+    panel.append(note);
+  }
+  // A divider, a quotation and a disclosure (rendering.md §7.17).
+  const framedNote = {
+    Divider: '区切り線は、前後の内容の区切りを示す横の線です。並びや格子の中では間隔の中に、横の並びの中では縦の線になります。色の付いた区画の中でも見える色にします。',
+    Quote: '引用の中には文章だけを置けます（Enter で次の段落）。出典を書くと引用の下に出て、出典のアドレスも書くと、出典がそのアドレスへのリンクになります。',
+    Details: '公開したページでは、見出しの行を押すと中身が開き、もう一度押すと閉じます（キーボードでも開閉でき、スクリプトは使いません）。ここでは中身を書けるよう、いつも開いて見せます。初めから開いておくには「初めの状態」を「開いておく」にします。中には文章・ボタン・画像・埋め込み・表・引用・区切り線を置けます。',
+  }[node.type];
+  if (framedNote) {
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = framedNote;
     panel.append(note);
   }
   if (node.type === 'Image') {

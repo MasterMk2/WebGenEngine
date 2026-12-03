@@ -115,14 +115,23 @@ final class SourceFormat
 
     // An Embed's address starts with one of the listed prefixes; "/" means a page of this site,
     // never "//" (another host). A backslash is refused before this: browsers read it as "/".
+    // A prefix with a rule (embedRules) takes only the rest its pattern names, whole: a video's id
+    // and its start, nothing else (rendering.md §7.17).
     private function embedAllowed(string $value): bool
     {
         foreach ($this->embedSources as $source) {
-            if ($source === '/' ? str_starts_with($value, '/') && !str_starts_with($value, '//') : str_starts_with($value, $source)) {
+            if ($source === '/' ? str_starts_with($value, '/') && !str_starts_with($value, '//') : str_starts_with($value, $source) && $this->embedRestOk($source, substr($value, strlen($source)))) {
                 return true;
             }
         }
         return false;
+    }
+
+    private function embedRestOk(string $source, string $rest): bool
+    {
+        $rule = $this->schema['embedRules'][$source] ?? null;
+        // D: without it PHP's $ also matches before a trailing "\n", unlike JS.
+        return $rule === null || preg_match('#^(?:' . str_replace('#', '\#', $rule['rest']) . ')$#D', $rest) === 1;
     }
 
     public static function fromSchemaFile(string $path): self
@@ -288,7 +297,7 @@ final class SourceFormat
                 if ($value === '' || preg_match('/[\x00-\x20\x7f\\\\]/', $value) === 1) {
                     return ['E_INVALID_VALUE', "{$name} に空白・制御文字・\\ は使えません"];
                 }
-                return $this->embedAllowed($value) ? null : ['E_UNSAFE_URL', "{$name} には、決まった地図のサービスか、このサイトのページだけを埋め込めます"];
+                return $this->embedAllowed($value) ? null : ['E_UNSAFE_URL', "{$name} には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます"];
             case 'ident':
                 return preg_match(self::IDENT, $value) === 1 && strlen($value) <= self::MAX_IDENT ? null
                     : ['E_INVALID_VALUE', "{$name} には、英小文字で始まる英小文字・数字・ハイフンの名前（" . self::MAX_IDENT . ' 文字まで）を書いてください'];

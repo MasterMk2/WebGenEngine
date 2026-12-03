@@ -50,9 +50,9 @@ sh php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
 
 | 種類 | 部品 | 中身 |
 |---|---|---|
-| `container` | Section、Stack、Grid、Table、Row、Nav、Form、List | ブロックの部品とコメント。空白以外の文字は書けない（`E_TEXT_IN_BLOCK`） |
+| `container` | Section、Stack、Grid、Table、Row、Nav、Form、List、Quote、Details | ブロックの部品とコメント。空白以外の文字は書けない（`E_TEXT_IN_BLOCK`） |
 | `text` | Heading、Text、Button、HeaderCell、Cell、NavLink、SkipLink、Submit、ListItem | 文（文字とインラインの部品） |
-| `void` | Image、Embed、Collection、LangSwitch、Field | なし。必ず `/>` で閉じる（`E_VOID_NOT_SELF_CLOSED`）。Collection は一覧のデータ（data.md §4）、LangSwitch は言語の切り替え（属性なし。i18n.md §4）、Field はフォームの欄（rendering.md §7.15） |
+| `void` | Image、Embed、Collection、LangSwitch、Field、Divider | なし。必ず `/>` で閉じる（`E_VOID_NOT_SELF_CLOSED`）。Collection は一覧のデータ（data.md §4）、LangSwitch は言語の切り替え（属性なし。i18n.md §4）、Field はフォームの欄（rendering.md §7.15）、Divider は区切り線（属性なし。rendering.md §7.17） |
 | `raw` | Html | `</Html>` までの文字をそのまま持つ。中身は解釈しない（R4 の「GUI では中身を編集しない箱」）。スキーマで `trusted` を付けてあり、将来は管理者だけが書けるようにする（§3.4） |
 | `inline` | Link、Strong、Em、Small | 文 |
 | `inline-void` | Br | なし |
@@ -67,6 +67,9 @@ sh php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
 - 表：`Table` の中には `Row` だけ、`Row` の中には `HeaderCell` と `Cell` だけ。`Row` は `Table` の中だけ、セルは `Row` の中だけに置ける。コメントはどこにでも書ける
 - フォーム（2026-12-02。forms.md）：`Form` の中には `Field`・`Submit`・`Text` だけ。`Field` と `Submit` は `Form` の中だけに置ける。`Form` の中に `Form` は置けない（`Form` の `children` に無い。箱（Stack など）も中に置けないので、入れ子にはならない）
 - リスト（2026-12-03。rendering.md §7.16）：`List` の中には `ListItem` だけ、`ListItem` は `List` の中だけに置ける。`List` には `parents` が無いので、ページ・区画・並び・格子には置ける。表の行・メニュー・フォームの中には、それぞれの `children` に無いので置けない。項目は `text` なので中身は文だけで、リストの中にリストは置けない（入れ子は v0 では作らない）
+- 引用と折りたたみ（2026-12-03。rendering.md §7.17）：`Quote` の中には `Text`・`List`。`Details` の中には `Text`・`List`・`Button`・`Image`・`Embed`・`Table`・`Quote`・`Divider`・`Html` だけ（見出し・箱・フォーム・一覧・`Details` は入らない）。どちらもブロックの場所ならどこにでも置ける（`parents` は無い）。`Divider` にも `parents` は無く、`children` を決めた箱（表・行・メニュー・フォーム・引用）の中には入らない
+  - 折りたたみの見出し（HTML の `<summary>`）は部品ではなく、`Details` の必須の属性 `summary` にした。`<summary>` は `<details>` の最初に 1 つだけと決まっているが、`children`・`parents` では数と順番を書けないため。属性なら、必須の属性の決まりだけで「必ず 1 つ、必ず先頭」になる
+  - 箇条書き（`List`）も、引用と折りたたみの中に置ける（2026-12-03 の統合で `children` に足した）
 - 外れたら `E_NOT_ALLOWED_HERE`（位置は部品の `<`）。編集操作の `insert`・`move` も同じ決まりで断る（足す部品の中の子も確かめる）
 - パーサー（JS・PHP）、編集操作、無作為テストの生成器、エディタの挿入の一覧とドラッグの行き先が、同じスキーマの定義を読む
 
@@ -78,7 +81,7 @@ sh php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
 | `enum` | `values` のどれか |
 | `int` | 先頭に 0 を付けない 10 進数で、`min` 以上 `max` 以下。ツリーには文字列のまま持つ |
 | `url` | 空でない。空白と制御文字を含まない。スキーム（`xxx:`）があるなら `urlSchemes` のどれか。`javascript:` などは `E_UNSAFE_URL` |
-| `embed` | 空でない。空白・制御文字・`\` を含まない（`E_INVALID_VALUE`。ブラウザは `\` を `/` と読むため）。スキーマの `embedSources` のどれかで始まる。`/` はこのサイトのページの意味で、`//` は断る。外れたら `E_UNSAFE_URL`（2026-11-25） |
+| `embed` | 空でない。空白・制御文字・`\` を含まない（`E_INVALID_VALUE`。ブラウザは `\` を `/` と読むため）。スキーマの `embedSources` のどれかで始まる。`/` はこのサイトのページの意味で、`//` は断る。スキーマの `embedRules` に決まりのある接頭辞では、そのあとの残り全体が決まりの形（`rest`。YouTube なら 11 文字の動画 ID と任意の `?start=秒`）でなければならない。外れたら `E_UNSAFE_URL`（2026-11-25。`embedRules` は 2026-12-03、rendering.md §7.17） |
 | `ident` | 英小文字で始まり、英小文字・数字と、間の `-` だけ。32 文字まで（`contact`・`kind-2`）。フォームと欄の名前で、送り先のアドレスと HTML の `id` に入る（2026-12-02、forms.md） |
 | `choices` | `\|` で区切った選択肢。空・前後の空白・制御文字（改行を含む）は不可、同じものは 1 度だけ。個数（`max`）と 1 つの長さ（`maxLength`、コードポイントで数える）は属性の定義に書く（選択の欄は 30 個・各 100 文字まで。2026-12-02） |
 | `string` | 何でもよい |
