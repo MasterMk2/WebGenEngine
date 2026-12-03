@@ -65,9 +65,10 @@
       "kind": "text",
       "attributes": [
         { "name": "level", "type": "int", "min": 1, "max": 6, "required": true },
-        { "name": "align", "type": "enum", "values": ["start", "center", "end"] }
+        { "name": "align", "type": "enum", "values": ["start", "center", "end"] },
+        { "name": "font", "type": "enum", "values": ["body", "heading"] }
       ],
-      "render": { "tag": "h{level}", "class": "wge-heading", "classes": ["align:text-align"] }
+      "render": { "tag": "h{level}", "class": "wge-heading", "classes": ["align:text-align", "font"] }
     },
     {
       "name": "Text",
@@ -77,9 +78,10 @@
         { "name": "align", "type": "enum", "values": ["start", "center", "end"] },
         { "name": "tone", "type": "enum", "values": ["muted"] },
         { "name": "tracking", "type": "enum", "values": ["wide", "wider"] },
-        { "name": "frame", "type": "enum", "values": ["outline"] }
+        { "name": "frame", "type": "enum", "values": ["outline"] },
+        { "name": "font", "type": "enum", "values": ["body", "heading"] }
       ],
-      "render": { "tag": "p", "class": "wge-text", "classes": ["size", "align:text-align", "tone", "tracking", "frame"] }
+      "render": { "tag": "p", "class": "wge-text", "classes": ["size", "align:text-align", "tone", "tracking", "frame", "font"] }
     },
     {
       "name": "Button",

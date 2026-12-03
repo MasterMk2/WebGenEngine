@@ -33,6 +33,8 @@ final class Renderer
     private const ABSOLUTE_URL = '#^https?://[^\s"<>]+$#D';
     /** A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket. */
     private const FONT_STYLESHEET = '{^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*$}D';
+    /** One stylesheet, or a list of up to four: the operator's and a design's (design.md §3). */
+    private const MAX_FONT_STYLESHEETS = 4;
     private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon'];
     /** The site's icon (site.md §10): an http(s) address, or a path relative to the page. */
     private const ICON = '#^(?:https?://[^\s"<>]+|(?:\.\./)*(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
@@ -83,6 +85,18 @@ final class Renderer
      */
     private ?\Closure $formStyles = null;
 
+    /**
+     * The theme a page or the stylesheet is written with, asked each time (design.md §4): the
+     * operator's theme with the site's published design on it, so that publishing a design writes
+     * every page with it in the same request. Without it, the theme given to the constructor.
+     *
+     * @var (\Closure(): array)|null
+     */
+    private ?\Closure $themeFrom = null;
+
+    /** The last theme $themeFrom gave that was checked, so the same one is not checked again. */
+    private ?array $checkedTheme = null;
+
     public function __construct(private readonly array $schema, private readonly array $theme, private readonly string $baseCss)
     {
         self::validateTheme($schema, $theme);
@@ -126,6 +140,29 @@ final class Renderer
         return $copy;
     }
 
+    /** The same renderer, whose theme is what $theme gives each time it writes (design.md §4). */
+    public function withTheme(\Closure $theme): self
+    {
+        $copy = clone $this;
+        $copy->themeFrom = $theme;
+        $copy->checkedTheme = null;
+        return $copy;
+    }
+
+    /** The theme to write with now, checked as the constructor checks its own. */
+    private function theme(): array
+    {
+        if ($this->themeFrom === null) {
+            return $this->theme;
+        }
+        $theme = ($this->themeFrom)();
+        if ($theme !== $this->checkedTheme) {
+            self::validateTheme($this->schema, $theme);
+            $this->checkedTheme = $theme;
+        }
+        return $theme;
+    }
+
     /** The name of a form's field for robots (rendering.md §7.15). */
     public function formTrap(): string
     {
@@ -165,7 +202,7 @@ final class Renderer
         return is_array($v) && ($v === [] || !array_is_list($v));
     }
 
-    /** @param array<string, string> $optional keys that may be left out, each with its own pattern */
+    /** @param array<string, string|\Closure> $optional keys that may be left out, each with its own pattern (or a test of its own) */
     private static function checkGroup(array $theme, string $group, array $keys, string $re, array $optional = []): void
     {
         $values = $theme[$group] ?? null;
@@ -184,7 +221,8 @@ final class Renderer
             if (!array_key_exists($k, $values)) {
                 continue;
             }
-            if (!is_string($values[$k]) || preg_match($okRe, $values[$k]) !== 1) {
+            $ok = $okRe instanceof \Closure ? $okRe($values[$k]) : is_string($values[$k]) && preg_match($okRe, $values[$k]) === 1;
+            if (!$ok) {
                 throw new RenderError('E_THEME', "{$group}.{$k}", '使えない値です');
             }
         }
@@ -193,6 +231,15 @@ final class Renderer
                 throw new RenderError('E_THEME', "{$group}.{$k}", '使えない項目です');
             }
         }
+    }
+
+    private static function fontStylesheetsOk(mixed $v): bool
+    {
+        $one = static fn (mixed $s): bool => is_string($s) && preg_match(self::FONT_STYLESHEET, $s) === 1;
+        if (!is_array($v)) {
+            return $one($v);
+        }
+        return array_is_list($v) && $v !== [] && count($v) <= self::MAX_FONT_STYLESHEETS && array_filter($v, static fn (mixed $s): bool => !$one($s)) === [];
     }
 
     private static function checkScalar(array $theme, string $key, string $re): void
@@ -214,7 +261,7 @@ final class Renderer
         self::checkScalar($theme, 'radius', self::LENGTH);
         self::checkScalar($theme, 'breakpoint', self::BREAKPOINT);
         self::checkGroup($theme, 'color', $schema['theme']['color'], self::COLOR, array_fill_keys($schema['theme']['colorOptional'], self::COLOR));
-        self::checkGroup($theme, 'font', ['body'], self::FONT, ['stylesheet' => self::FONT_STYLESHEET, 'lineHeight' => self::LINE_HEIGHT, 'buttonWeight' => self::WEIGHT]);
+        self::checkGroup($theme, 'font', ['body'], self::FONT, ['stylesheet' => self::fontStylesheetsOk(...), 'lineHeight' => self::LINE_HEIGHT, 'buttonWeight' => self::WEIGHT, 'heading' => self::FONT]);
         // Groups a theme may leave out: looks chosen by name, and the sizes of square logos.
         if (array_key_exists('decor', $theme)) {
             $choices = array_map(static fn (array $values): string => '/^(?:' . implode('|', array_map(static fn (string $v): string => preg_quote($v, '/'), $values)) . ')$/D', $schema['theme']['decor']);
@@ -564,8 +611,8 @@ final class Renderer
             ...$policy,
             '<title>' . self::escapeText($title) . '</title>',
             ...$this->headLines($title, $head),
-            // The theme's font, before the site's own stylesheet (rendering.md §4).
-            ...(isset($this->theme['font']['stylesheet']) ? ['<link rel="stylesheet" href="' . self::escapeAttr($this->theme['font']['stylesheet']) . '">'] : []),
+            // The theme's fonts, before the site's own stylesheet (rendering.md §4).
+            ...array_map(static fn (string $href): string => '<link rel="stylesheet" href="' . self::escapeAttr($href) . '">', (array) ($this->theme()['font']['stylesheet'] ?? [])),
             '<link rel="stylesheet" href="' . self::escapeAttr($stylesheetHref) . '">',
             ...$scriptTags,
             '</head>',
@@ -718,7 +765,7 @@ final class Renderer
     public function stylesheet(?bool $forms = null): string
     {
         $forms ??= $this->formStyles !== null && ($this->formStyles)();
-        $t = $this->theme;
+        $t = $this->theme();
         $s = $this->schema;
         $lines = ['/* WebGenEngine stylesheet. Generated from the theme; edit the theme instead. */', ':root {'];
         foreach ($s['tokens']['space'] as $k) {
@@ -742,6 +789,10 @@ final class Renderer
             }
         }
         $lines[] = "  --wge-font-body: {$t['font']['body']};";
+        // The headings' font (design.md), only when the theme has one: base.css falls back to the body's.
+        if (isset($t['font']['heading'])) {
+            $lines[] = "  --wge-font-heading: {$t['font']['heading']};";
+        }
         if (isset($t['font']['lineHeight'])) {
             $lines[] = "  --wge-line-height: {$t['font']['lineHeight']};";
         }

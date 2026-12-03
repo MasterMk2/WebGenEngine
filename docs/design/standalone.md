@@ -84,6 +84,7 @@
 | POST | `/api/account/second-factor/begin`・`/confirm`・`/recovery-codes`・`/remove` | ログインしていれば（`begin` 以外はパスワードも要る。§10.4） |
 | POST | `/api/account/reauth` | ログインしていれば（パスワードと、あればコードで、重い操作を 10 分開く。§10.6） |
 | POST | `/api/account/sessions/{16 桁}/end`、`/api/account/sessions/end-others` | ログインしていれば（自分のセッションだけ。§10.5） |
+| GET・POST | サイトのデザイン（`/api/design`・`/api/design/draft`・`/publish`・`/undo-publish`） | `admin`（書体を選んで公開する。2026-12-03、design.md §5.3） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）

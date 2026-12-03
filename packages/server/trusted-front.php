@@ -23,7 +23,8 @@
 // A site's plugins go in WGE_DATA/plugins/<id>/ (docs/design/plugins.md); each does nothing until
 // an admin turns it on.
 // A theme of the site's own goes in WGE_DATA/theme.json (docs/design/rendering.md §4); without
-// it the default theme is used. After a new theme or a new version of WGE, write the published
+// it the default theme is used. The fonts admins choose on the screen are kept in the database and
+// laid over it (docs/design/design.md). After a new theme or a new version of WGE, write the published
 // pages again with the same settings: php packages/server/trusted-front.php --rebuild
 // Cron runs php packages/server/trusted-front.php --cron every five minutes, with the same settings
 // (docs/design/operations.md). WGE_TIME_ZONE is the site's time zone for it (default Asia/Tokyo);
@@ -47,11 +48,14 @@ require __DIR__ . '/Front.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
+require __DIR__ . '/Design.php';
+require __DIR__ . '/../source/php/Fonts.php';
 
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\Design;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
@@ -117,6 +121,10 @@ try {
 } catch (RenderError $e) {
     return $refuse('theme.json: ' . $e->getMessage());
 }
+// The fonts admins chose on the screen, over the theme (design.md): each page is written with the
+// theme they make when it is written, so publishing a design writes every page with it at once.
+$design = Design::open($db, $packages . '/source', $theme);
+$renderer = $renderer->withTheme($design->theme(...));
 $blogTitle = trim((string) getenv('WGE_BLOG_TITLE'));
 if ($blogTitle !== '' && (mb_strlen($blogTitle) > 120 || preg_match('/[\x00-\x1f\x7f]/', $blogTitle) === 1)) {
     return $refuse('WGE_BLOG_TITLE must be one line of 120 characters or fewer');
@@ -173,7 +181,7 @@ if (!Schedules::validTimeZone($timeZone)) {
 $cron = new Cron($db, $data, command: PHP_SAPI === 'cli' ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, __FILE__, true));
 // The backups in WGE_DATA/backups/ (operations.md §3); WGE_BACKUPS=0 stops the daily ones.
 $backups = new Backups($db, $data, $site, $timeZone, daily: !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true));
-$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($db, $timeZone), cron: $cron, backups: $backups);
+$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($db, $timeZone), cron: $cron, backups: $backups, design: $design);
 if ($cronRun) {
     $report = $cron->run($api, static fn (): array => $api->finishRestore() + $backups->cronStep());
     foreach ($report['errors'] ?? [] as $error) {
@@ -193,7 +201,8 @@ $front = new Front(
     $site,
     $data . '/audit.jsonl',
     copySamples: $blog === null && $sitePages === null,
-    theme: $theme,
+    // The editor's preview has the design too (design.md §7); without one, the theme as before.
+    theme: $design->live() === null ? $theme : $design->theme(),
 );
 $headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
 [$status, $replyHeaders, $out] = $front->handle($_SERVER['REQUEST_METHOD'] ?? 'GET', $_SERVER['REQUEST_URI'] ?? '/', (string) file_get_contents('php://input'), $headers);

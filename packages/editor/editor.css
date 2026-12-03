@@ -548,3 +548,64 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .review-reject { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 12px; }
 .review-reject label { flex-basis: 100%; }
 .review-reject input { flex: 1 1 14em; width: auto; }
+
+/* The site's design (design.html; design.md §7): the candidates on the left, the previews of what is
+   live and of the draft on the right with the button that publishes, held in view while the list
+   scrolls. One column on a phone, the button at the foot of the screen. */
+.design { width: min(1240px, 100%); margin: 0 auto; padding: 16px; display: grid; gap: 12px; align-content: start; }
+.design h1 { font-size: 18px; margin: 0; }
+.design h2 { font-size: 16px; margin: 0; }
+.design-body { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px 24px; align-items: start; }
+.design-body[hidden] { display: none; }
+.design-choices, .design-preview { display: grid; gap: 10px; min-width: 0; }
+.design-preview { position: sticky; top: 8px; }
+.design-slots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.design-slots button { display: grid; gap: 2px; justify-items: start; min-height: 52px; padding: 6px 12px; text-align: left; }
+.design-slots .slot-name { font-weight: 600; }
+/* A darker grey than --muted: these small words sit on the chosen one's tinted ground too (4.5:1). */
+.design-slots .slot-now { color: #4b535c; font-size: 12px; overflow-wrap: anywhere; }
+.font-list { display: grid; gap: 12px; }
+.font-group { display: grid; gap: 6px; }
+.font-group h3 { margin: 4px 0 0; font-size: 14px; }
+.font-group .posts-hint { margin: 0; }
+.font-option { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: start; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.font-option:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.font-option input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--accent); }
+.font-text { display: grid; gap: 2px; min-width: 0; }
+.font-name { font-weight: 600; }
+.font-tag { padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.font-sample { font-size: 17px; line-height: 1.6; overflow-wrap: anywhere; }
+.font-sample-heading { font-size: 20px; font-weight: 700; line-height: 1.4; }
+.font-note { color: #4b535c; font-size: 12px; }
+.design-note { margin: 0; padding: 8px 12px; border-left: 4px solid var(--warn); background: var(--panel); color: var(--warn); font-size: 13px; }
+.design-note[hidden] { display: none; }
+/* The editor's line under the toolbar when the theme's fonts did not load in the preview. */
+.font-bar { flex-basis: 100%; margin: 0; color: var(--warn); font-size: 13px; }
+.font-bar[hidden] { display: none; }
+.design-note.problem { border-color: var(--danger); color: var(--danger); }
+.preview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.preview-page { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.preview-page select { max-width: 16em; min-height: 32px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.design-diff { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
+.design-diff li { overflow-wrap: anywhere; }
+.design-diff li.changed { color: var(--text); }
+.design-diff strong { display: inline-block; min-width: 3.5em; }
+.preview-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.preview-pair figure { margin: 0; display: grid; gap: 4px; min-width: 0; }
+.preview-pair figcaption { color: var(--muted); font-size: 13px; font-weight: 600; }
+.preview-pair iframe { width: 100%; height: 360px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.design-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; background: var(--bg); }
+.design-actions button { min-height: 40px; }
+.design-history { grid-column: 1 / -1; }
+.design-history summary { cursor: pointer; min-height: 32px; font-weight: 600; }
+.design-version { align-items: center; }
+.design-version-head { font-weight: 600; }
+.design-version-fonts { flex-basis: 100%; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .design-body { grid-template-columns: 1fr; }
+  .design-preview { position: static; }
+  .preview-pair { grid-template-columns: 1fr; }
+  .preview-pair iframe { height: 260px; }
+  .design { padding-bottom: 76px; }
+  .design-actions { position: fixed; inset-inline: 0; bottom: 0; z-index: 2; padding: 10px 16px; border-top: 1px solid var(--line); background: var(--panel); }
+}

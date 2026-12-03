@@ -24,6 +24,10 @@ const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const ABSOLUTE_URL = /^https?:\/\/[^\s"<>]+$/;
 // A font's stylesheet (theme.font.stylesheet): https only, and no quote, space or angle bracket.
 const FONT_STYLESHEET = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~:\/?#@!$&()*+,;=%-]*$/;
+// One stylesheet, or a list of up to four: the operator's and a design's (design.md §3).
+const MAX_FONT_STYLESHEETS = 4;
+const fontStylesheetsOk = (v) => (typeof v === 'string' && FONT_STYLESHEET.test(v))
+  || (Array.isArray(v) && v.length >= 1 && v.length <= MAX_FONT_STYLESHEETS && v.every((s) => typeof s === 'string' && FONT_STYLESHEET.test(s)));
 const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon'];
 // The site's icon (site.md §10): an http(s) address, or a path relative to the page.
 const ICON = /^(?:https?:\/\/[^\s"<>]+|(?:\.\.\/)*(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$/;
@@ -122,7 +126,7 @@ function slug(value) {
 // An empty array counts as an object, because PHP's json_decode cannot tell [] from {}.
 const isObject = (v) => v !== null && typeof v === 'object' && (!Array.isArray(v) || v.length === 0);
 
-// `optional` names keys that may be left out, each with its own pattern.
+// `optional` names keys that may be left out, each with its own pattern (or a test of its own).
 function checkGroup(theme, group, keys, re, optional = {}) {
   const values = theme[group];
   if (!isObject(values)) throw new RenderError('E_THEME', group, 'オブジェクトで指定してください');
@@ -132,7 +136,8 @@ function checkGroup(theme, group, keys, re, optional = {}) {
   }
   for (const [k, okRe] of Object.entries(optional)) {
     if (!Object.prototype.hasOwnProperty.call(values, k)) continue;
-    if (typeof values[k] !== 'string' || !okRe.test(values[k])) throw new RenderError('E_THEME', `${group}.${k}`, '使えない値です');
+    const ok = typeof okRe === 'function' ? okRe(values[k]) : typeof values[k] === 'string' && okRe.test(values[k]);
+    if (!ok) throw new RenderError('E_THEME', `${group}.${k}`, '使えない値です');
   }
   for (const k of Object.keys(values)) {
     if (!keys.includes(k) && !Object.prototype.hasOwnProperty.call(optional, k)) throw new RenderError('E_THEME', `${group}.${k}`, '使えない項目です');
@@ -152,7 +157,7 @@ export function validateTheme(schema, theme) {
   checkScalar(theme, 'radius', LENGTH);
   checkScalar(theme, 'breakpoint', BREAKPOINT);
   checkGroup(theme, 'color', schema.theme.color, COLOR, Object.fromEntries(schema.theme.colorOptional.map((k) => [k, COLOR])));
-  checkGroup(theme, 'font', ['body'], FONT, { stylesheet: FONT_STYLESHEET, lineHeight: LINE_HEIGHT, buttonWeight: WEIGHT });
+  checkGroup(theme, 'font', ['body'], FONT, { stylesheet: fontStylesheetsOk, lineHeight: LINE_HEIGHT, buttonWeight: WEIGHT, heading: FONT });
   // Groups a theme may leave out: looks chosen by name, and the sizes of square logos.
   const has = (k) => Object.prototype.hasOwnProperty.call(theme, k);
   if (has('decor')) checkGroup(theme, 'decor', [], null, Object.fromEntries(Object.entries(schema.theme.decor).map(([k, values]) => [k, new RegExp(`^(?:${values.join('|')})$`)])));
@@ -402,8 +407,8 @@ export function createRenderer(schema, theme, baseCss) {
       ...policy,
       `<title>${escapeText(title)}</title>`,
       ...headLines(title, head),
-      // The theme's font, before the site's own stylesheet (rendering.md §4).
-      ...(theme.font.stylesheet ? [`<link rel="stylesheet" href="${escapeAttr(theme.font.stylesheet)}">`] : []),
+      // The theme's fonts, before the site's own stylesheet (rendering.md §4).
+      ...[theme.font.stylesheet ?? []].flat().map((href) => `<link rel="stylesheet" href="${escapeAttr(href)}">`),
       `<link rel="stylesheet" href="${escapeAttr(stylesheetHref)}">`,
       ...scriptTags,
       '</head>',
@@ -432,6 +437,8 @@ export function createRenderer(schema, theme, baseCss) {
     // falls back to the default look (rendering.md §4.1).
     for (const k of schema.theme.colorOptional) if (theme.color[k] !== undefined) vars.push(`  --wge-color-${k}: ${theme.color[k]};`);
     vars.push(`  --wge-font-body: ${theme.font.body};`);
+    // The headings' font (design.md), only when the theme has one: base.css falls back to the body's.
+    if (theme.font.heading !== undefined) vars.push(`  --wge-font-heading: ${theme.font.heading};`);
     if (theme.font.lineHeight !== undefined) vars.push(`  --wge-line-height: ${theme.font.lineHeight};`);
     if (theme.font.buttonWeight !== undefined) vars.push(`  --wge-button-weight: ${theme.font.buttonWeight};`);
     for (const k of schema.theme.logo) if (theme.logo?.[k] !== undefined) vars.push(`  --wge-logo-${k}: ${theme.logo[k]};`);

@@ -83,6 +83,9 @@ final class Standalone
         ['GET', '#^/api/backups$#D', 'admin'],
         ['POST', '#^/api/backups$#D', 'admin'],
         ['POST', '#^/api/backups/' . self::BACKUP . '/restore$#D', 'admin'],
+        // The site's design: its fonts, seen, drafted, published and taken back by admins (design.md §5).
+        ['GET', '#^/api/design$#D', 'admin'],
+        ['POST', '#^/api/design/(?:draft|publish|undo-publish)$#D', 'admin'],
         // The second step of signing in, and one's own sessions (§10). Someone who must set the second
         // step up first may use only these, ping, signing out and their own password.
         ['GET', '#^/api/account$#D', 'signed-in'],
@@ -501,6 +504,10 @@ final class Standalone
                 // However the admin was made, the site's folder has its block once something is published (§8.2).
                 Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip);
                 // The pages a form answers with, once a page has one (forms.md §5).
+                $this->forms?->writePages();
+            }
+            // A new design writes the pages a form answers with again too, in the new fonts (design.md §5).
+            if ($status === 200 && preg_match('#^/api/design/(?:publish|undo-publish)$#D', $target) === 1) {
                 $this->forms?->writePages();
             }
             return self::json($status, $reply);

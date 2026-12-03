@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>デザイン – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name" id="site-name">デザイン</span>
+  <div class="group end">
+    <a class="link" href="posts.html">‹ 一覧へ戻る</a>
+  </div>
+</header>
+<main class="design" id="design">
+  <div class="design-head">
+    <h1 id="design-title">デザイン：書体</h1>
+    <p class="posts-hint">サイト全体の本文と見出しの書体を選びます。選ぶと下書きに保存し、「公開する」で公開中のすべてのページに入ります。見出しや文章ごとに変えるときは、エディタで部品の「書体」の欄を使います。</p>
+  </div>
+  <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+  <div class="design-body" id="design-body" hidden>
+    <section class="design-choices" aria-labelledby="choices-title">
+      <h2 id="choices-title">書体を選ぶ</h2>
+      <div class="design-slots" role="group" aria-label="どこの書体を選ぶか">
+        <button type="button" id="slot-body" data-slot="body" aria-pressed="true"><span class="slot-name">本文</span><span class="slot-now" id="now-body"></span></button>
+        <button type="button" id="slot-heading" data-slot="heading" aria-pressed="false"><span class="slot-name">見出し</span><span class="slot-now" id="now-heading"></span></button>
+      </div>
+      <div class="font-list" id="font-list" role="radiogroup" aria-labelledby="slot-body"></div>
+      <p class="design-note" id="sample-note" role="status" hidden></p>
+    </section>
+    <section class="design-preview" aria-labelledby="preview-title">
+      <div class="preview-head">
+        <h2 id="preview-title">見比べる</h2>
+        <label class="preview-page">見本
+          <select id="sample-page"><option value="">見本の文</option></select>
+        </label>
+      </div>
+      <ul class="design-diff" id="diff" aria-label="公開中との違い"></ul>
+      <div class="preview-pair">
+        <figure>
+          <figcaption>公開中</figcaption>
+          <iframe id="preview-live" title="公開中のデザインの見本" sandbox="allow-same-origin"></iframe>
+        </figure>
+        <figure>
+          <figcaption>下書き（公開すると、こうなります）</figcaption>
+          <iframe id="preview-draft" title="下書きのデザインの見本" sandbox="allow-same-origin"></iframe>
+        </figure>
+      </div>
+      <p class="design-note" id="preview-note" role="status" hidden></p>
+      <div class="design-actions">
+        <button type="button" class="primary" id="publish" aria-describedby="publish-why">公開する</button>
+        <span class="save-state" id="publish-why"></span>
+        <span class="save-state" id="save-state" role="status" aria-live="polite"></span>
+      </div>
+      <p class="posts-status" id="publish-status" role="status" aria-live="polite"></p>
+    </section>
+    <details class="design-history" id="history">
+      <summary>公開の履歴</summary>
+      <ul class="post-list" id="history-list"></ul>
+      <p class="posts-hint">取り消すと、その前に公開していたデザイン（無ければテーマのまま）に戻り、公開中のページがまとめて書き直されます。下書きはそのまま残ります。</p>
+    </details>
+  </div>
+</main>
+<script type="module" src="design.mjs"></script>
+</body>
+</html>

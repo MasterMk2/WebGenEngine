@@ -81,6 +81,17 @@ const VALUES = {
 // Words for a value on one attribute only, where the same value means something else elsewhere.
 const VALUES_OF = { current: { auto: '公開のときに自動で付ける', hidden: '出さない（ほかの言語へのリンクだけ）' }, open: { true: '開いておく' } };
 Object.assign(VALUES_OF, FORM_VALUES);
+// A heading's or words' font, by the theme's slot (design.md §3), named with the font the slot has now.
+ATTRS.font = '書体';
+VALUES_OF.font = { body: '本文の書体', heading: '見出しの書体' };
+// The theme's fonts in the preview and in those words (design.md §7): modules of their own, loaded so
+// that a front which passes the editor's files one by one, and not these yet, leaves it as it was.
+const fontsUi = await Promise.all([import('./design-core.mjs'), import('../source/js/fonts.mjs'), fetchText('../source/fonts.json')])
+  .then(([ui, { createFonts }, list]) => {
+    Object.assign(VALUES_OF.font, ui.fontValueWords(createFonts(JSON.parse(list)), theme));
+    return ui;
+  })
+  .catch(() => null);
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
   Stack: { type: 'Stack', props: { gap: 'md' }, children: [] },
@@ -363,6 +374,8 @@ function render() {
       : `${LANG_WORDS[lang]}のもの。${LANG_WORDS[pageLang]}のものを公開するまで入ります。${list}の一覧から直します`);
   frame.srcdoc = [
     `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
+    // The theme's fonts, as the published pages load them (design.md §7); checked once loaded.
+    fontsUi?.fontLinks(theme) ?? '',
     `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     '<main class="wge-page" data-wge-path="">',
@@ -443,7 +456,18 @@ frame.addEventListener('load', () => {
   const next = afterLoad;
   afterLoad = null;
   next?.();
+  checkFonts(previewDoc());
 });
+
+// When the theme's fonts could not be loaded (a front's CSP, no network), the preview is in the
+// device's fonts: a line under the toolbar says so while it is.
+async function checkFonts(doc) {
+  if (!doc || !fontsUi) return;
+  const ok = await fontsUi.fontsLoaded(doc);
+  if (doc !== previewDoc()) return; // drawn again meanwhile: that load asks again
+  $('font-bar').textContent = ok ? '' : fontsUi.FONTS_FAILED;
+  $('font-bar').hidden = ok;
+}
 
 const previewDoc = () => frame.contentDocument;
 const elementFor = (path) => previewDoc()?.querySelector(`[data-wge-path="${pathKey(path)}"]`) ?? null;

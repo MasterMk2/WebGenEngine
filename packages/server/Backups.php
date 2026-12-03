@@ -29,8 +29,12 @@ final class Backups
      * (forms.md §6).
      */
     public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages'];
-    /** Tables a restore puts back: the pages and what goes with them. */
-    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests'];
+    /**
+     * Tables a restore puts back: the pages and what goes with them, and the site's design (its
+     * fonts, design.md §6), so the site looks as it did. A backup taken before the design was first
+     * saved has none of it: the site goes back to the operator's theme as it is.
+     */
+    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions'];
     /**
      * Tables a restore keeps as they are now. The people and how they sign in (putting them back
      * would bring back someone who was disabled, or a password that was changed because it leaked),

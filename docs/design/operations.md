@@ -116,7 +116,7 @@ WGE_DATA/backups/
 
 | 戻す（RESTORED） | 戻さない（KEPT） |
 |---|---|
-| `pages`・`versions`・`page_meta`・`deleted_pages`・`page_lang`・`schedules` | `users`・`sessions`・`session_info`・`login_attempts`・`second_factors`・`recovery_codes`・`operator_files`（利用者とログイン。`session_info` から後ろの 4 つは 2 段階認証の担当が別のブランチで足す表で、名前だけ先に入れた。戻すと、無効にした人や、漏れて変えたパスワードが戻る。復元した管理者自身が締め出されることもある）、`plugin_state`（管理者が承認したプラグイン。無効にしたものが黙って有効に戻らないように）、`cron_runs`・`svc_nonces`（このサーバーの動き）、`site_files`（公開フォルダの台帳。ディスクのファイルに合わせ、戻したページから作り直す） |
+| `pages`・`versions`・`page_meta`・`deleted_pages`・`page_lang`・`schedules`・`design_draft`・`design_versions`（サイトのデザインの書体。戻したデザインで全ページを書き直す。2026-12-03、design.md §6.1） | `users`・`sessions`・`session_info`・`login_attempts`・`second_factors`・`recovery_codes`・`operator_files`（利用者とログイン。`session_info` から後ろの 4 つは 2 段階認証の担当が別のブランチで足す表で、名前だけ先に入れた。戻すと、無効にした人や、漏れて変えたパスワードが戻る。復元した管理者自身が締め出されることもある）、`plugin_state`（管理者が承認したプラグイン。無効にしたものが黙って有効に戻らないように）、`cron_runs`・`svc_nonces`（このサーバーの動き）、`site_files`（公開フォルダの台帳。ディスクのファイルに合わせ、戻したページから作り直す） |
 
 - **戻すのは 1 つの書き込みのトランザクション：** `ATTACH` した写しから、戻す表を消して入れ直す。全部か何もしないか。写しが読めない・形が合わないときは何も変えずに 500。列は両方にあるものだけを入れる（古い版のバックアップに無い列は既定の値になる）
 - **期限の過ぎた予約は戻さない：** バックアップのあとで時刻が過ぎた予約は消し、`droppedSchedules` で知らせる。復元の直後に勝手に公開しないため。時刻がまだ先のものは戻す

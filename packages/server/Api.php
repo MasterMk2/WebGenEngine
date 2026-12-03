@@ -72,6 +72,8 @@ final class Api
         private readonly ?Cron $cron = null,
         /** The site's backups, listed, taken and put back by admins (operations.md §3); null: none */
         private readonly ?Backups $backups = null,
+        /** The site's design, drafted and published by admins (design.md); null: no such ways, as before */
+        private readonly ?Design $design = null,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -762,6 +764,10 @@ final class Api
         if ($this->backups !== null && preg_match('#^/api/backups/(' . Backups::ID . ')/restore$#D', $path, $m) === 1) {
             return $method === 'POST' ? $this->restoreBackup($m[1], $body, $headers) : self::reply(405, ['ok' => false, 'reason' => 'method']);
         }
+        // The site's design: its fonts, drafted, published and taken back (design.md §5).
+        if ($this->design !== null && preg_match('#^/api/design(?:/(draft|publish|undo-publish))?$#D', $path, $m) === 1) {
+            return $this->designWay($method, $m[1] ?? null, $body, $headers);
+        }
         if ($method === 'GET' && $path === '/api/pages') {
             // The header and footer are listed apart from the pages (site.md §5, blog.md §8).
             // Things of data types too, apart from both (data.md §3.1).
@@ -1423,6 +1429,42 @@ final class Api
         } finally {
             $this->backups->unlock($lock);
         }
+    }
+
+    /**
+     * GET /api/design: the operator's theme, the draft, the live version and the newest ones.
+     * POST …/draft, …/publish, …/undo-publish: as a page's (server.md §2.1); publishing and taking
+     * back write every published page again with the new theme, as --rebuild does (design.md §5).
+     */
+    private function designWay(string $method, ?string $action, string $body, array $headers): array
+    {
+        if ($action === null) {
+            return $method === 'GET' ? self::reply(200, ['ok' => true] + $this->design->state()) : self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        if ($method !== 'POST') {
+            return self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        [$problem, $input] = self::postInput($body, $headers);
+        if ($problem !== null) {
+            return $problem;
+        }
+        $actor = self::actorOf($headers);
+        $result = match ($action) {
+            'draft' => $this->design->saveDraft($input['design'] ?? null, $input['baseRevision'] ?? null, $actor),
+            'publish' => $this->design->publish($input['revision'] ?? null, $actor),
+            'undo-publish' => $this->design->undo($input['n'] ?? null),
+        };
+        if (($result['reason'] ?? null) === 'bad-request') {
+            return self::reply(400, $result);
+        }
+        // A design not among the candidates, or one that makes no theme with the operator's.
+        if (in_array($result['reason'] ?? null, ['invalid', 'theme'], true)) {
+            return self::reply(422, $result);
+        }
+        if ($result['ok'] && $action !== 'draft') {
+            $result['written'] = count($this->rebuildSite());
+        }
+        return $this->result($result);
     }
 
     /**

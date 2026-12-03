@@ -36,6 +36,7 @@ test('after signing in, it goes back to one of the editor\'s own pages only', ()
   assert.equal(nextPage('#next=posts.html%23e%3Ddata-event-dance'), 'posts.html#e=data-event-dance');
   assert.equal(nextPage('#next=account.html'), 'account.html');
   assert.equal(nextPage('#next=operations.html'), 'operations.html');
+  assert.equal(nextPage('#next=design.html'), 'design.html');
   for (const away of ['#next=https%3A%2F%2Fevil.example%2F', '#next=%2F%2Fevil.example', '#next=..%2Fsite%2F', '#next=javascript%3Aalert(1)', '#next=index.html%3Fx', '#next=%E0%A4%A', '', '#p=top']) {
     assert.equal(nextPage(away), 'index.html', away);
   }

@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSourceFormat, SourceError, EditError } from './source-format.mjs';
 import { createRenderer, RenderError } from './render.mjs';
+import { createFonts } from './fonts.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fmt = createSourceFormat(JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8')));
@@ -168,6 +169,95 @@ for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'render', 'cases.
   } else {
     failed++;
     console.log(`FAIL render/cases.json :: ${c.name}`);
+    for (const e of errors) console.log(`    ${e}`);
+  }
+}
+
+// ---------------------------------------------------------------- a site's design (design.md)
+
+const fontList = JSON.parse(readFileSync(join(root, 'fonts.json'), 'utf8'));
+const fonts = createFonts(fontList);
+
+function runDesignCase(c) {
+  const errors = [];
+  const check = (ok, what, actual, expected) => {
+    if (!ok) errors.push(`${what}\n      actual:   ${JSON.stringify(actual)}\n      expected: ${JSON.stringify(expected)}`);
+  };
+  if (c.sourceError) {
+    try {
+      fmt.parse(c.source);
+      errors.push(`expected ${canon(c.sourceError)} but parsed`);
+    } catch (e) {
+      if (!(e instanceof SourceError)) throw e;
+      const got = { code: e.code, line: e.line, column: e.column };
+      check(canon(got) === canon(c.sourceError), 'source error', got, c.sourceError);
+    }
+    return errors;
+  }
+  if ('check' in c) {
+    const problem = fonts.check(c.design);
+    const got = problem === null ? null : { key: problem.key };
+    check(canon(got) === canon(c.check), 'check', got, c.check);
+  }
+  if (c.google) check(fonts.google(c.google) === c.url, 'google', fonts.google(c.google), c.url);
+  try {
+    const base = c.themePatch ? patch(defaultTheme, c.themePatch) : defaultTheme;
+    const theme = c.design !== undefined ? fonts.apply(base, c.design) : base;
+    if (c.font) check(canon(theme.font) === canon(c.font), 'font', theme.font, c.font);
+    if (c.rootFonts || c.source !== undefined || c.renderError) {
+      const renderer = createRenderer(schema, theme, baseCss);
+      if (c.rootFonts) {
+        const got = renderer.stylesheet().split('\n').filter((l) => /^ {2}--wge-font-(?!size-)/.test(l));
+        check(canon(got) === canon(c.rootFonts), 'root fonts', got, c.rootFonts);
+      }
+      if (c.source !== undefined) {
+        const doc = fmt.parse(c.source);
+        if (c.html !== undefined) check(renderer.renderFragment(doc) === c.html, 'html', renderer.renderFragment(doc), c.html);
+        if (c.page) check(renderer.renderPage(doc, c.page) === c.pageHtml, 'page', renderer.renderPage(doc, c.page), c.pageHtml);
+      }
+    }
+    if (c.renderError) errors.push(`expected ${canon(c.renderError)} but rendered`);
+  } catch (e) {
+    if (!(e instanceof RenderError)) throw e;
+    const got = { code: e.code, key: e.key };
+    if (c.renderError) check(canon(got) === canon(c.renderError), 'render error', got, c.renderError);
+    else errors.push(`unexpected error: ${e.message}`);
+  }
+  return errors;
+}
+
+// The list itself: ids once, known kinds and groups, Google's families and weights as the css2 API
+// takes them, every candidate a theme accepts in both slots, and the slots the parts' "font" names.
+function listProblems() {
+  const errors = [];
+  const ids = new Set();
+  for (const f of fontList.fonts) {
+    if (ids.has(f.id) || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(f.id)) errors.push(`id ${f.id}`);
+    ids.add(f.id);
+    if (!['system', 'google'].includes(f.kind) || !Object.hasOwn(fontList.groups, f.group) || typeof f.label !== 'string') errors.push(`kind, group or label of ${f.id}`);
+    if (f.kind === 'google' && (!/^[A-Za-z0-9]+( [A-Za-z0-9]+)*$/.test(f.family) || !f.weights.every((w) => Number.isInteger(w) && w >= 100 && w <= 900 && w % 100 === 0))) errors.push(`family or weights of ${f.id}`);
+    try {
+      createRenderer(schema, fonts.apply(defaultTheme, { fonts: { body: f.id, heading: f.id } }), baseCss);
+    } catch (e) {
+      errors.push(`${f.id}: ${e.message}`);
+    }
+  }
+  for (const name of ['Heading', 'Text']) {
+    const values = schema.components.find((comp) => comp.name === name).attributes.find((a) => a.name === 'font')?.values;
+    if (canon(values) !== canon(fontList.slots)) errors.push(`${name}'s font is not the slots`);
+  }
+  return errors;
+}
+
+for (const [name, errors] of [
+  ...JSON.parse(readFileSync(join(root, 'fixtures', 'render', 'design.json'), 'utf8')).map((c) => [`render/design.json :: ${c.name}`, runDesignCase(c)]),
+  ['fonts.json :: the list of candidates', listProblems()],
+]) {
+  if (errors.length === 0) {
+    passed++;
+  } else {
+    failed++;
+    console.log(`FAIL ${name}`);
     for (const e of errors) console.log(`    ${e}`);
   }
 }
