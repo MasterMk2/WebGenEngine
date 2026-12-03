@@ -25,8 +25,10 @@ use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Forms;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\SvcAuth;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
@@ -476,6 +478,106 @@ $gDb->exec('PRAGMA query_only = OFF');
 ini_set('error_log', $logWas === false ? '' : $logWas);
 $logged = is_file($errors) ? (string) file_get_contents($errors) : '';
 check($busy === 'https://example.com/_wge/forms/error-busy.html' && str_contains($logged, 'wge: a contact form could not take a message') && !str_contains($logged, '7341'), 'the database not writing: "try later", and the log says so without what was typed');
+
+// ------------------------------------------------- part 7: behind a front (Api's noForms, forms.md §8)
+// Nothing takes what a form sends there: a source with a form is neither saved nor published, by any
+// way in (a page made, a draft, a publish, with a request, at a set time, by cron); a page published
+// with one before is written again as before, as a form that cannot send.
+
+require_once __DIR__ . '/Schedules.php';
+require_once __DIR__ . '/SvcAuth.php';
+
+$fDb = PageStore::openDatabase('sqlite::memory:');
+$fDir = $tmp . '/front';
+$fApi = new Api($fDb, $fDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), schedules: new Schedules($fDb), noForms: true);
+// The same site without it, as the database was before this change (and as router.php still is).
+$fBefore = new Api($fDb, $fDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), schedules: new Schedules($fDb));
+$fPage = "<Section>\n  <Heading level=\"1\">合成の連絡</Heading>\n</Section>\n";
+$fRevision = static fn (string $id): ?int => ($r = $fDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn()) === false ? null : (int) $r;
+$closed = static fn (array $r, string $words): bool => $r[0] === 422 && ($r[1]['reason'] ?? '') === 'form-closed' && str_contains($r[1]['message'] ?? '', 'お問い合わせフォーム') && str_contains($r[1]['message'], $words);
+
+check($closed($call($fApi, '/api/pages/c1/load', ['initialSource' => $contact, 'meta' => ['title' => '連絡', 'path' => 'c1.html']]), '保存') && $fRevision('c1') === null, 'behind a front, a new page with a contact form is not made (422 form-closed, with the words to show)');
+check($call($fApi, '/api/pages/c1/load', ['initialSource' => $fPage, 'meta' => ['title' => '連絡', 'path' => 'c1.html']])[0] === 200, 'without one, it is made');
+check($closed($call($fApi, '/api/pages/c1/draft', ['source' => $contact, 'baseRevision' => 0]), '保存') && $fRevision('c1') === 0, 'a draft with a contact form is not saved');
+$bare = "<Section>\n  <Form name=\"x\">\n    <Field type=\"text\" name=\"a\" label=\"a\" />\n    <Submit>送る</Submit>\n  </Form>\n</Section>\n";
+check($closed($call($fApi, '/api/pages/c1/draft', ['source' => $bare, 'baseRevision' => 0]), '保存'), 'nor one with a bare form');
+check($closed($call($fApi, '/api/pages/c1/draft', ['source' => "<Section>\n  <Form name=\"x\">\n    <Text>準備中です。</Text>\n  </Form>\n</Section>\n", 'baseRevision' => 0]), '保存'), 'nor one with a form of no field and no button');
+[$status, $reply] = $call($fApi, '/api/pages/c1/draft', ['source' => str_replace('合成の連絡', '合成の連絡（直した）', $fPage), 'baseRevision' => 0]);
+check($status === 200 && $reply['revision'] === 1, 'a draft without one is saved');
+check($call($fApi, '/api/pages/c1/draft', ['source' => "<Section>\n  <!-- <Form name=\"x\"> は置かない -->\n  <Text>&lt;Form name=\"x\"&gt; と書いた文</Text>\n</Section>\n", 'baseRevision' => 1])[0] === 200, 'a comment and words that only read like a form are saved');
+
+// Made with a form before: it opens as it is (to take the form out), and is not published by any way.
+$call($fBefore, '/api/pages/c2/load', ['initialSource' => $contact, 'meta' => ['title' => '連絡 2', 'path' => 'c2.html']]);
+[$status, $reply] = $call($fApi, '/api/pages/c2/load', ['initialSource' => '']);
+check($status === 200 && $reply['draft']['source'] === $contact, 'a page made with a form before opens as it is');
+check($closed($call($fApi, '/api/pages/c2/publish', ['revision' => 0]), '公開') && !is_file($fDir . '/c2.html') && $fDb->query("SELECT published FROM pages WHERE id = 'c2'")->fetchColumn() === null, 'its draft is not published, and nothing is written');
+check($call($fApi, '/api/pages/c2/publish', ['revision' => 7])[1]['reason'] === 'stale', 'a publish of another revision answers as before');
+$fAt = (new Schedules($fDb))->local($clock + 7_200_000);
+check($closed($call($fApi, '/api/pages/c2/schedule', ['revision' => 0, 'at' => $fAt]), '公開') && !Schedules::has($fDb, 'c2'), 'nor set to be published at a time');
+[$status, $reply] = $call($fApi, '/api/pages/c2/request', ['revision' => 0, 'note' => '']);
+check($status === 200 && is_int($reply['review']['id'] ?? null), 'asking for it to be published is taken (the publish is what is refused)');
+check($closed($call($fApi, '/api/pages/c2/publish', ['request' => $reply['review']['id'], 'revision' => 0]), '公開') && $fDb->query("SELECT state FROM review_requests WHERE page = 'c2'")->fetchColumn() === 'open', 'nor published with the request, which stays open');
+// A schedule made before: cron (and ping) leave it failed, unpublished.
+check($call($fBefore, '/api/pages/c2/schedule', ['revision' => 0, 'at' => $fAt])[0] === 200, 'a schedule of it made before');
+$clock += 3 * 3_600_000;
+$fDone = $fApi->publishDue(5);
+$clock -= 3 * 3_600_000;
+check(($fDone[0]['reason'] ?? '') === 'form-closed' && $fDb->query("SELECT published FROM pages WHERE id = 'c2'")->fetchColumn() === null && $fDb->query("SELECT failed FROM schedules WHERE page = 'c2'")->fetchColumn() === 'form-closed', 'is not published at its time (form-closed)');
+// Published with a form before: written again as before, as a form that cannot send.
+check($call($fBefore, '/api/pages/c2/publish', ['revision' => 0])[0] === 200, 'published with a form before (without noForms)');
+unlink($fDir . '/c2.html');
+$fIds = $fApi->rebuildSite();
+$html = (string) @file_get_contents($fDir . '/c2.html');
+check(in_array('c2', $fIds, true) && str_contains($html, '<p class="wge-form-closed">') && str_contains($html, 'type="submit" disabled=""') && !str_contains($html, 'action='), 'written again (--rebuild) as a form that cannot send');
+check($call($fApi, '/api/pages/c2/undo-publish', ['versionId' => (int) $fDb->query("SELECT published FROM pages WHERE id = 'c2'")->fetchColumn(), 'unpublish' => true])[0] === 200 && !is_file($fDir . '/c2.html'), 'and taken back as before');
+// Without noForms nothing changes: the same draft is saved and published (as router.php does, and a
+// standalone site, which checks its forms itself, part 2).
+check($call($fBefore, '/api/pages/c1/draft', ['source' => $contact, 'baseRevision' => 2])[0] === 200 && $call($fBefore, '/api/pages/c1/publish', ['revision' => 3])[0] === 200, 'without noForms, a form is saved and published as before');
+
+// trusted-front.php turns it on, and --rebuild still writes a page published with a form before.
+$eData = $tmp . '/entry';
+mkdir($eData, 0775, true);
+$eKey = random_bytes(32);
+file_put_contents($eData . '/svc.key', bin2hex($eKey));
+$eDb = PageStore::openDatabase('sqlite:' . $eData . '/wge.sqlite');
+$eApi = new Api($eDb, $eData . '/site', $format, $plain, $now);
+$call($eApi, '/api/pages/top/load', ['initialSource' => $contact]);
+$call($eApi, '/api/pages/top/publish', ['revision' => 0]);
+$eDb = null;
+$eApi = null;
+unlink($eData . '/site/index.html');
+$eEnv = ['WGE_SVC_KEY_FILE' => $eData . '/svc.key', 'WGE_SVC_CLIENT' => 'test-front', 'WGE_DATA' => $eData] + array_diff_key(getenv(), ['WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1]);
+$proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/trusted-front.php', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $eEnv);
+fclose($pipes[0]);
+$out = stream_get_contents($pipes[1]);
+$err = stream_get_contents($pipes[2]);
+$code = proc_close($proc);
+$html = (string) @file_get_contents($eData . '/site/index.html');
+check($code === 0 && str_contains($html, '<p class="wge-form-closed">') && !str_contains($html, 'action='), "trusted-front.php --rebuild writes a page published with a form as one that cannot send ({$code} {$out} {$err})");
+// Over HTTP, signed as a front signs (server.md §6): a draft with a form is refused, one without saved.
+$port = random_int(20000, 59999);
+$server = proc_open([PHP_BINARY, '-S', "127.0.0.1:{$port}", __DIR__ . '/trusted-front.php'], [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $eEnv);
+for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.1)) === false; $i++) {
+    usleep(50_000);
+}
+if ($sock !== false) {
+    fclose($sock);
+}
+$ask = static function (string $path, array $input) use ($port, $eKey): array {
+    $body = json_encode($input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    $ts = (string) (int) floor(microtime(true) * 1000);
+    $nonce = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+    $headers = ['x-svc-client: test-front', "x-svc-timestamp: {$ts}", "x-svc-nonce: {$nonce}", 'x-svc-actor: writer-1', 'x-svc-signature: ' . SvcAuth::sign($eKey, 'test-front', 'POST', $path, $ts, $nonce, 'writer-1', $body), 'content-type: application/json', 'x-wge-request: 1'];
+    $context = stream_context_create(['http' => ['method' => 'POST', 'header' => implode("\r\n", $headers), 'content' => $body, 'ignore_errors' => true, 'timeout' => 10]]);
+    $text = @file_get_contents("http://127.0.0.1:{$port}{$path}", false, $context);
+    $head = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
+    return [preg_match('#^HTTP/\S+ (\d{3})#', $head[0] ?? '', $m) === 1 ? (int) $m[1] : 0, json_decode((string) $text, true) ?? []];
+};
+check($closed($ask('/api/pages/top/draft', ['source' => $contact . "\n", 'baseRevision' => 0]), '保存'), 'behind trusted-front.php, a draft with a form is refused (422 form-closed)');
+check($closed($ask('/api/pages/top/publish', ['revision' => 0]), '公開'), 'and a draft saved with a form before is not published');
+check($ask('/api/pages/top/draft', ['source' => $fPage, 'baseRevision' => 0])[0] === 200, 'a draft without one is saved');
+proc_terminate($server);
+proc_close($server);
 
 removeTree($tmp);
 if (is_file($audit)) {

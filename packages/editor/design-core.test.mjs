@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createFonts } from '../source/js/fonts.mjs';
-import { choiceWords, compareSlots, draftDiffers, fontLinks, fontValueWords, goneIds, publishedWords, SAMPLE, sampleStylesheet, themeFontWords, withChoice } from './design-core.mjs';
+import { choiceWords, compareSlots, draftDiffers, fontLinks, fontsLineWanted, fontValueWords, goneIds, publishedWords, SAMPLE, sampleStylesheet, themeFontWords, withChoice } from './design-core.mjs';
 
 const fonts = createFonts(JSON.parse(readFileSync(new URL('../source/fonts.json', import.meta.url), 'utf8')));
 const theme = JSON.parse(readFileSync(new URL('../source/theme.default.json', import.meta.url), 'utf8'));
@@ -67,4 +67,16 @@ test('the words after publishing and taking back, and the editor\'s field', () =
   assert.equal(publishedWords('undo'), '公開を取り消して、前のデザインに戻しました。');
   const designed = fonts.apply(theme, { fonts: { heading: 'zen-maru-gothic' } });
   assert.deepEqual(fontValueWords(fonts, designed), { body: '本文の書体（ゴシック・端末）', heading: '見出しの書体（Zen Maru Gothic・Google）' });
+});
+
+test('the line that the fonts could not be loaded: not where the roles are not known (behind a front)', () => {
+  // Behind a front (trusted-front.php) and with router.php, ping answers without an account.
+  assert.equal(fontsLineWanted({ wge: 1, ok: true, siteUrl: 'https://example.invalid/', site: true }), false);
+  assert.equal(fontsLineWanted({ wge: 1, ok: true }), false);
+  // Signed in on a server with accounts of its own: as before.
+  assert.equal(fontsLineWanted({ wge: 1, ok: true, account: { name: 'writer', role: 'writer', can: ['edit'] } }), true);
+  // The editor alone (no answer of the API), an answer not of the API, and a refusal: as before.
+  assert.equal(fontsLineWanted(null), true);
+  assert.equal(fontsLineWanted({ ok: true }), true);
+  assert.equal(fontsLineWanted({ wge: 1, ok: false, reason: 'unauthenticated', login: true }), true);
 });

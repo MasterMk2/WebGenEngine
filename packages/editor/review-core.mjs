@@ -2,6 +2,19 @@
 // keeps it, the lines that changed between two versions, and the words for a request's state.
 // review.mjs draws them; the tests run here in node.
 
+/**
+ * Whether the server answered GET /api/reviews: it has requests to publish, and a front in front of
+ * it relays their ways. Otherwise (a front that does not, review.md §6) nothing of them is offered.
+ */
+export function reviewsAnswered(res) {
+  return res?.ok === true && Array.isArray(res.reviews);
+}
+
+/** Whether a publish refused offers to ask instead: refused for the right to publish, where requests are answered. */
+export function offersAsk(res, answered) {
+  return answered === true && res?.reason === 'forbidden';
+}
+
 /** A note's and a reason's characters at most (Reviews::MAX_TEXT). */
 export const MAX_TEXT = 200;
 

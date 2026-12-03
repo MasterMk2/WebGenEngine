@@ -5,7 +5,7 @@
 // front that does not pass this file (or review-core.mjs) leaves those pages as they were.
 // Everything here is made by this file: posts.html and index.html are not changed for it.
 
-import { askButton, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, MAX_TEXT, ownToSee, REFUSED, waiting } from './review-core.mjs';
+import { askButton, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, MAX_TEXT, offersAsk, ownToSee, REFUSED, reviewsAnswered, waiting } from './review-core.mjs';
 import { call, said } from './session.mjs';
 
 const clock = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -300,6 +300,9 @@ function drawDiff(box, lines, whole) {
 export async function editorReview(deps) {
   let review = null;
   let askedSource = null;
+  // Whether the server answers requests: behind a front that does not relay their ways (review.md §6),
+  // neither the button nor the offer after a refused publish shows, as before requests.
+  let answered = false;
   const ask = el('button', { type: 'button', className: 'primary review-ask', textContent: '公開を依頼' });
   ask.title = '編集者か管理者に、いまの内容の公開を頼む';
   ask.addEventListener('click', () => openAsk());
@@ -312,7 +315,8 @@ export async function editorReview(deps) {
   // The page's latest request, and the version it asked for (to tell whether the draft moved on).
   async function read() {
     const res = await call('/reviews');
-    review = res.ok && Array.isArray(res.reviews) ? res.reviews.find((r) => r.page === deps.pageId) ?? null : null;
+    answered = reviewsAnswered(res);
+    review = answered ? res.reviews.find((r) => r.page === deps.pageId) ?? null : null;
     askedSource = null;
     if (review?.state === 'open') {
       const asked = await call(`/pages/${deps.pageId}/versions/${review.version}`);
@@ -326,6 +330,7 @@ export async function editorReview(deps) {
     const label = askButton(review);
     ask.textContent = label.text;
     ask.disabled = label.disabled;
+    ask.hidden = !answered;
     // One's own request is told as the writer's, also where the role is not known (behind a front).
     const line = barWords(review, { canPublish: canPublish(), when });
     bar.hidden = line === null;
@@ -398,7 +403,7 @@ export async function editorReview(deps) {
     published: () => read(),
     /** Publishing was refused (a front that lets this person edit only): offer to ask instead. */
     refused(res) {
-      if (res?.reason !== 'forbidden') return;
+      if (!offersAsk(res, answered)) return;
       deps.status(said(res, '公開する権限がありません'), 'error', [{ label: '公開を依頼する', run: openAsk }]);
     },
   };

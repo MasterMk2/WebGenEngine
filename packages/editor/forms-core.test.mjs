@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { choicesFromText, fieldAttrShown, FORM_MENU, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, textFromChoices, uniqueName, withOwnNames } from './forms-core.mjs';
+import { choicesFromText, fieldAttrShown, FORM_CLOSED_WORDS, FORM_MENU, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, isFormClosed, textFromChoices, uniqueName, withOwnNames } from './forms-core.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
 const sf = createSourceFormat(schema);
@@ -59,4 +59,14 @@ test('every kind of field and every kind of autocomplete has its words', () => {
     const values = field.attributes.find((a) => a.name === attr).values;
     assert.deepEqual(Object.keys(FORM_VALUES[attr]).sort(), [...values].sort(), attr);
   }
+});
+
+test('a save refused for its contact form behind a front: the server\'s words, else the editor\'s', () => {
+  const refused = { ok: false, reason: 'form-closed', message: 'このサイトでは、お問い合わせフォームを使えません。' };
+  assert.equal(isFormClosed(refused), true);
+  assert.equal(isFormClosed({ ok: false, reason: 'invalid' }), false);
+  assert.equal(isFormClosed(null), false);
+  assert.equal(formClosedWords(refused), refused.message);
+  assert.equal(formClosedWords({ ok: false, reason: 'form-closed' }), FORM_CLOSED_WORDS);
+  assert.equal(formClosedWords({ ok: false, reason: 'form-closed', message: '' }), FORM_CLOSED_WORDS);
 });
