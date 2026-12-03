@@ -6,13 +6,15 @@ import { createSourceFormat, SourceError, EditError } from '../source/js/source-
 import { createRenderer } from '../source/js/render.mjs';
 import { slotIndex, slotGuide, nearEdge, moveArgs } from './slots.mjs';
 import { inlineFromDom } from './inline-dom.mjs';
+import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, cleanPath, cleanTitle, deletedWords, embedSrcFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate } from './posts-core.mjs';
+import { addressOf, cleanPath, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
 import { choicesFromText, fieldAttrShown, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, textFromChoices, withOwnNames } from './forms-core.mjs';
+import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -30,10 +32,12 @@ const renderer = createRenderer(schema, theme, baseCss);
 const components = new Map(schema.components.map((c) => [c.name, c]));
 
 const NAMES = {
-  Section: '区画', Stack: '並び', Grid: '格子', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '地図・埋め込み',
+  Section: '区画', Stack: '並び', Grid: '格子', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '埋め込み（地図・動画）',
   Table: '表', Row: '行', HeaderCell: '見出しのセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', Html: 'HTML', document: 'ページ',
   Collection: 'データの一覧', LangSwitch: '言語の切り替え', SkipLink: '本文へ移動のリンク',
   ...FORM_NAMES,
+  // A divider, a quotation and a disclosure (rendering.md §7.17).
+  Divider: '区切り線', Quote: '引用', Details: '折りたたみ',
 };
 const ATTRS = {
   padding: '上下の余白', background: '背景', width: '中身の幅', direction: '向き', align: '揃え', justify: '並びの配置',
@@ -60,6 +64,8 @@ const ATTRS_OF = {
   Button: { width: 'ボタンの幅' },
   // A contact form and its fields (forms.md).
   ...FORM_ATTRS,
+  Quote: { source: '出典（だれの言葉か・どこからか）', cite: '出典のアドレス（任意）' },
+  Details: { summary: '見出し（押すと開く行）', open: '初めの状態' },
 };
 const VALUES = {
   vertical: '縦', horizontal: '横', start: '先頭側', center: '中央', end: '末尾側', stretch: '伸ばす', between: '両端',
@@ -73,7 +79,7 @@ const VALUES = {
   'full-narrow': '狭い画面だけ全幅', stack: '項目名の下に内容を積む', _blank: '新しいタブで開く', menu: '開閉するメニュー（プラグイン「メニューの開閉」）', list: '縦に並べる（開閉しない）', eager: 'すぐ読み込む（画面の最初に出る画像）', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
 };
 // Words for a value on one attribute only, where the same value means something else elsewhere.
-const VALUES_OF = { current: { auto: '公開のときに自動で付ける', hidden: '出さない（ほかの言語へのリンクだけ）' } };
+const VALUES_OF = { current: { auto: '公開のときに自動で付ける', hidden: '出さない（ほかの言語へのリンクだけ）' }, open: { true: '開いておく' } };
 Object.assign(VALUES_OF, FORM_VALUES);
 // A heading's or words' font, by the theme's slot (design.md §3), named with the font the slot has now.
 ATTRS.font = '書体';
@@ -134,9 +140,27 @@ TEMPLATES.Hero = { type: 'Section', props: { padding: 'lg', background: 'primary
   ] },
 ] };
 const PRESET_NAMES = { Card: 'カード', Notice: 'お知らせ枠', Hero: 'ページの冒頭' };
+// A divider, a quotation, a question and its answer, and a video (rendering.md §7.17). A video is
+// added from its address (openVideoForm); its template only says where an Embed may stand.
+TEMPLATES.Divider = { type: 'Divider', props: {} };
+TEMPLATES.Quote = { type: 'Quote', props: {}, children: [{ type: 'Text', props: {}, children: [{ type: 'text', value: '引用する文を入れてください。' }] }] };
+TEMPLATES.Details = { type: 'Details', props: { summary: '質問を入れてください' }, children: [{ type: 'Text', props: {}, children: [{ type: 'text', value: '答えを入れてください。' }] }] };
+TEMPLATES.Video = { type: 'Embed', props: { title: 'YouTube の動画' } };
+Object.assign(PRESET_NAMES, { Embed: '地図・埋め込み', Details: '折りたたみ（よくある質問）', Video: '動画（YouTube）' });
 // A contact form and the blocks that go in one (forms.md).
 Object.assign(TEMPLATES, FORM_TEMPLATES);
 Object.assign(PRESET_NAMES, FORM_PRESET_NAMES);
+// Lists (rendering.md §7.16): offered as bullets and as numbers, each starting with one item to write.
+Object.assign(NAMES, { List: 'リスト', ListItem: 'リストの項目' });
+ATTRS_OF.List = { ordered: '行頭の印' };
+VALUES_OF.ordered = { true: '番号（1. 2. 3.）' };
+// What "no value" means where that is not plain (a list without `ordered` has bullets).
+const NONE_OF = { ordered: '点（•）' };
+const listItem = (words) => ({ type: 'ListItem', props: {}, children: [{ type: 'text', value: words }] });
+TEMPLATES.BulletList = { type: 'List', props: {}, children: [listItem('項目')] };
+TEMPLATES.NumberedList = { type: 'List', props: { ordered: 'true' }, children: [listItem('項目')] };
+TEMPLATES.ListItem = listItem('項目');
+Object.assign(PRESET_NAMES, { BulletList: '箇条書き', NumberedList: '番号つきリスト' });
 const LEGACY_KEY = 'wge-editor-source'; // the single slot the prototype used before the page store
 const PREVIEW_CSS = `
 [data-wge-path] { cursor: grab; }
@@ -158,6 +182,18 @@ const PREVIEW_CSS = `
 /* Room above the first block for the toolbar of the selected block (placeBlockbar): the toolbar
    is about 35px tall and stands 6px off, 4px from the edge. A section at the very top needs it all. */
 body { padding-top: 48px; }
+/* A divider is 1px: 8px around it take a click too, the page's room unchanged (rendering.md §7.17). */
+.wge-divider[data-wge-path] { position: relative; overflow: visible; }
+.wge-divider[data-wge-path]::after { content: ""; position: absolute; inset: -8px; }
+/* An empty quotation, and an empty disclosure under its question, keep room to drop into; a
+   disclosure is shown open to be written in. */
+.wge-quote:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
+div.wge-details:not(:has(> [data-wge-path]))::after { content: ""; display: block; height: 36px; margin-block-end: 8px; outline: 1px dashed #9aa3ad; }
+div.wge-details > .wge-details-summary::before { transform: rotate(45deg); }
+/* A list's items are written in where they are clicked; an empty list or item keeps room to click on. */
+.wge-list > li { cursor: text; }
+.wge-list:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
+.wge-list > li:empty { min-height: 1.5em; }
 `;
 
 const $ = (id) => document.getElementById(id);
@@ -197,8 +233,9 @@ function nodeAt(doc, path) {
 const kindOf = (node) => (node.type === 'document' ? 'container' : components.get(node.type)?.kind);
 const axisOf = (node) => (node.type === 'Grid' || node.type === 'Row' || (node.type === 'Stack' && node.props.direction === 'horizontal') ? 'flow' : 'vertical');
 const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
-// A block's own children in the preview: a table's rows stand in the <tbody> the renderer writes.
-const childBlocks = (el) => [...(el.matches('table') && el.tBodies[0] ? el.tBodies[0] : el).children].filter((c) => c.matches('[data-wge-path]'));
+// A block's own children in the preview: a table's rows stand in the <tbody> the renderer writes,
+// and a quotation's paragraphs in the <blockquote> of its <figure> when it has a source.
+const childBlocks = (el) => [...(el.matches('table') && el.tBodies[0] ? el.tBodies[0] : el.matches('figure') ? el.querySelector(':scope > blockquote') ?? el : el).children].filter((c) => c.matches('[data-wge-path]'));
 
 // `actions` ({ label, run } or a list of them) adds buttons after the message, such as "元に戻す".
 function status(message, tone = '', actions = []) {
@@ -269,7 +306,9 @@ function setSource(source, { fromGui = true, select } = {}) {
   state.doc = sf.parse(source);
   state.sourceError = null;
   if (select !== undefined) state.selected = select;
-  if (state.selected && !nodeAt(state.doc, state.selected)) state.selected = null;
+  // The selection must still be a block: undoing a list made from a paragraph leaves its item's path
+  // pointing at the paragraph's words.
+  if (state.selected && !components.has(nodeAt(state.doc, state.selected)?.type)) state.selected = null;
   if (fromGui) textarea.value = source;
   if (source !== saving.savedSource) scheduleSave();
   render();
@@ -326,7 +365,7 @@ function render() {
   frameWrap.classList.toggle('stale', Boolean(state.sourceError));
   previewScroll = frame.contentWindow?.scrollY ?? previewScroll;
   // Inert: an embed or Html in the header or footer is a frame here, never loaded (rendering.md §7.2).
-  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${renderer.renderFragment(doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel() })}</${tag}>` : '');
+  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${renderer.renderFragment(doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel(), embedLabel })}</${tag}>` : '');
   // A page in another language is previewed in it, with that language's parts, or the main ones
   // until its own are published (i18n.md §5).
   const list = siteMode ? 'ページ' : '記事';
@@ -340,7 +379,7 @@ function render() {
     `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     '<main class="wge-page" data-wge-path="">',
-    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang }),
+    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel }),
     '</main>',
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     '</body></html>',
@@ -508,7 +547,11 @@ function dropTarget(from, point) {
   const k = slotIndex(axis, rects, point);
   const index = k < kids.length ? parsePath(kids[k].dataset.wgePath).at(-1) : node.children.length;
   const rect = containerEl.getBoundingClientRect();
-  return { parent, index, slot: k, type: node.type, rect, guide: slotGuide(axis, rect, rects, k) };
+  // A disclosure's children go under its question's line (rendering.md §7.17): so does the line
+  // that shows where, when it has none yet.
+  const head = containerEl.querySelector(':scope > .wge-details-summary')?.getBoundingClientRect();
+  const area = head ? { left: rect.left, right: rect.right, top: head.bottom, bottom: rect.bottom } : rect;
+  return { parent, index, slot: k, type: node.type, rect, guide: slotGuide(axis, area, rects, k) };
 }
 
 let pointer = null;
@@ -691,6 +734,7 @@ function startEditing(path, point, { atStart = false, selectAll = false, holdOve
 function stopEditing() {
   const ed = state.editing;
   closeLinkBox(false);
+  closeColorMenu(false);
   state.editing = null;
   overlay.classList.remove('editing');
   ed.el.removeAttribute('contenteditable');
@@ -704,6 +748,11 @@ function finishEditing() {
   const ed = stopEditing();
   const node = nodeAt(state.doc, ed.path);
   const list = inlineFromDom(ed.el);
+  // An item left empty goes too, and its list when nothing else is left in it (rendering.md §7.16).
+  if (node.type === 'ListItem' && list.length === 0) {
+    apply((doc) => removeEmptyItem(sf, doc, ed.path), null);
+    return 'removed';
+  }
   if (node.type === 'Text' && list.length === 0) {
     apply((doc) => sf.edit.remove(doc, ed.path), null);
     return 'removed';
@@ -751,6 +800,255 @@ function toggleWrap(tag) {
   sel.selectAllChildren(w);
   markTyping();
 }
+
+// ------------------------------------------- colours, markers, underlines
+// Words chosen while writing take a colour of the theme, a marker or an underline (rendering.md
+// §7.18, editor-ux.md §3.11). The words are read back into source nodes, the mark is put on or taken
+// off there (inline-marks.mjs) and checked with the source format's own setInline; only then are they
+// written back into the words being written, so a refused mark never touches what was typed. Like
+// bold and links, the words stay in the preview until writing ends: one undo step with the typing.
+// The caret inside a mark changes or takes off all of it; chosen words change only themselves.
+
+const markMenu = $('mark-menu');
+const MARK_NAMES = { Color: '色', Mark: 'マーカー', Underline: '下線' };
+const MARK_DONE = { Mark: ['マーカーを引きました', 'マーカーを外しました'], Underline: ['下線を引きました', '下線を外しました'] };
+const MARK_REFUSED = { Color: '色を付けられません', Mark: 'マーカーを引けません', Underline: '下線を引けません' };
+// The renderer's element for each mark, to find the one the caret is in (inline-dom.mjs reads <u> too).
+const MARK_SELECTORS = { Color: '.wge-color', Mark: 'mark', Underline: '.wge-underline, u' };
+const COLOR_NAMES = { primary: '主な色', muted: '控えめ', alert: '注意' };
+const colorChoices = components.get('Color').attributes.find((a) => a.name === 'name').values;
+let colorMenuRange = null;
+
+// Only blocks of words that do not exclude the mark (a button keeps its own colours and line).
+function markAllowedIn(type, mark) {
+  const comp = components.get(type);
+  return comp?.kind === 'text' && !(comp.excludes ?? []).includes(mark);
+}
+
+// Places in the words being written, as inline-marks.mjs counts them: characters, a line break one.
+function placeIn(el, node, offset) {
+  const range = el.ownerDocument.createRange();
+  range.setStart(el, 0);
+  range.setEnd(node, offset);
+  return range.toString().length + range.cloneContents().querySelectorAll('br').length;
+}
+
+// The DOM point at a place. A range's start goes into what begins there (a mark just put on), its
+// end stays in what ends there.
+function pointIn(el, place, isEnd) {
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const end = isEnd && place > 0;
+  let at = 0;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const length = n.nodeType === 3 ? n.data.length : n.nodeName === 'BR' ? 1 : 0;
+    if (length === 0) continue;
+    if (end ? place > at && place <= at + length : place >= at && place < at + length) {
+      return n.nodeType === 3 ? [n, place - at] : [n.parentNode, [...n.parentNode.childNodes].indexOf(n) + (place > at ? 1 : 0)];
+    }
+    at += length;
+  }
+  return [el, el.childNodes.length];
+}
+
+// A DOM node as child indexes from `el`, to find it again in a copy of `el` put back in its place.
+function pathTo(el, node) {
+  const path = [];
+  for (let n = node; n !== el; n = n.parentNode) path.unshift([...n.parentNode.childNodes].indexOf(n));
+  return path;
+}
+const nodeAtPath = (el, path) => path.reduce((n, i) => n.childNodes[i], el);
+
+// Why a link just put in the words being written cannot stand there (Link and Underline's excludes),
+// or null. Read back from the paragraph itself, as writing will end with it.
+function linkPlaceProblem(ed, a) {
+  try {
+    sf.edit.setInline(sf.parse(state.source), ed.path, inlineFromDom(ed.el));
+    return null;
+  } catch (e) {
+    if (!(e instanceof EditError)) throw e;
+    if (a.parentElement?.closest('.wge-underline, u')) return '下線の付いた文字はリンクにできません（線が重なって見分けられなくなるため）。先に下線を外してください';
+    if (a.querySelector('.wge-color, mark, .wge-underline, u')) return '色・マーカー・下線の付いた文字をまたいでリンクにはできません。色やマーカーの中の文字だけを選ぶか、先に飾りを外してください';
+    return describeError(e);
+  }
+}
+
+// The words being written as source nodes and the chosen ones as places, or null when not writing.
+function chosenWords() {
+  const ed = state.editing;
+  const sel = previewDoc()?.getSelection();
+  if (!ed || !sel?.rangeCount) return null;
+  const range = sel.getRangeAt(0);
+  if (!ed.el.contains(range.startContainer) || !ed.el.contains(range.endContainer)) return null;
+  return { ed, range, list: inlineFromDom(ed.el), start: placeIn(ed.el, range.startContainer, range.startOffset), end: placeIn(ed.el, range.endContainer, range.endOffset) };
+}
+
+// What a mark works on: the chosen words, or with only a caret, all of the mark of `type` it is in.
+function markTarget(w, type) {
+  if (w.start !== w.end) return { start: w.start, end: w.end, caret: false };
+  let n = w.range.startContainer;
+  if (n.nodeType === 3) n = n.parentNode;
+  const m = n.closest?.(MARK_SELECTORS[type]);
+  if (!m || m === w.ed.el || !w.ed.el.contains(m)) return null;
+  return { start: placeIn(w.ed.el, m, 0), end: placeIn(w.ed.el, m, m.childNodes.length), caret: true };
+}
+
+// Words that cannot take a mark now, with the reason told; else the words and what to mark.
+function wordsToMark(type) {
+  const w = chosenWords();
+  if (!w) {
+    status(`${MARK_NAMES[type]}を付ける文字を、プレビューで選んでから押してください`, 'error');
+    return null;
+  }
+  if (w.ed.composing) {
+    status('変換を確定してから押してください', 'error');
+    return null;
+  }
+  // Ctrl+U in a button: the toolbar has no such buttons there.
+  const block = nodeAt(state.doc, w.ed.path)?.type;
+  if (!markAllowedIn(block, type)) {
+    status(`${NAMES[block] ?? 'この部品'}の文字には${MARK_REFUSED[type]}`, 'error');
+    return null;
+  }
+  const target = markTarget(w, type);
+  if (!target) {
+    status(`${MARK_NAMES[type]}を付ける文字を選んでから押してください。${MARK_NAMES[type]}の付いた文字の中で押すと、それを${type === 'Color' ? '変えたり外したり' : '外'}できます`, 'error');
+    return null;
+  }
+  return { w, target };
+}
+
+// Writes `next` in place of the words being written if the schema takes it there, then chooses the
+// marked words again (or puts the caret back). Returns whether it was written.
+function rewriteWords({ w, target }, next, type) {
+  try {
+    sf.edit.setInline(sf.parse(state.source), w.ed.path, next);
+  } catch (e) {
+    if (!(e instanceof EditError)) throw e;
+    // The schema keeps marks out of links and links out of underlines (rendering.md §7.18).
+    const inLink = e.code === 'E_NOT_ALLOWED_HERE' && touches(w.list, target.start, target.end, 'Link');
+    status(inLink ? (type === 'Underline' ? 'リンクを含む文字には下線を引けません（リンクと見分けがつかなくなるため）' : `リンクの一部だけには${MARK_REFUSED[type]}。リンク全体を選ぶと、リンクごと付けられます`) : describeError(e), 'error');
+    return false;
+  }
+  const d = previewDoc();
+  const holder = d.createElement('template');
+  holder.innerHTML = renderer.renderFragment({ type: 'document', children: [{ type: 'Text', props: {}, children: next }] });
+  w.ed.el.replaceChildren(...holder.content.firstElementChild.childNodes);
+  // A line break at the very end draws only with one more after it, as the browser writes it; without
+  // that one, reading back (inlineFromDom drops a last <br>) would lose the line break.
+  if (next.at(-1)?.type === 'Br') w.ed.el.append(d.createElement('br'));
+  const [start, end] = target.caret ? [w.start, w.start] : [target.start, target.end];
+  const range = d.createRange();
+  range.setStart(...pointIn(w.ed.el, start, false));
+  range.setEnd(...pointIn(w.ed.el, end, start !== end));
+  w.ed.el.focus({ preventScroll: true });
+  d.getSelection().removeAllRanges();
+  d.getSelection().addRange(range);
+  markTyping();
+  return true;
+}
+
+// A marker or an underline: on the chosen words, or off them when they all have it already.
+function toggleMark(type) {
+  closeColorMenu(false);
+  const found = wordsToMark(type);
+  if (!found) return;
+  const { w, target } = found;
+  const off = target.caret || markedThroughout(w.list, target.start, target.end, type);
+  const next = off ? takeMark(w.list, target.start, target.end, type) : putMark(w.list, target.start, target.end, { type, props: {} });
+  if (rewriteWords(found, next, type)) status(MARK_DONE[type][off ? 1 : 0], 'ok');
+}
+
+// The colour the theme gives a word on the page (rendering.md §7.18), for the swatches.
+function inkOf(name) {
+  const d = previewDoc();
+  const probe = d.createElement('span');
+  probe.className = `wge-color wge-color-${name}`;
+  d.body.append(probe);
+  const ink = d.defaultView.getComputedStyle(probe).color;
+  probe.remove();
+  return ink;
+}
+
+// The theme's colours for words as swatches with their names, the one the words have marked, and
+// "色を外す" when any of them has one. Opened from the toolbar of the block being written.
+function toggleColorMenu(anchor) {
+  if (!markMenu.hidden) {
+    closeColorMenu(true);
+    return;
+  }
+  const found = wordsToMark('Color');
+  if (!found) return;
+  const { w, target } = found;
+  const current = colorOf(w.list, target.start, target.end);
+  const items = colorChoices.map((name) => {
+    const b = button('', () => chooseColor(name));
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.style.background = inkOf(name);
+    b.append(swatch, COLOR_NAMES[name] ?? name);
+    b.setAttribute('role', 'menuitemradio');
+    b.setAttribute('aria-checked', String(current === name));
+    return b;
+  });
+  if (touches(w.list, target.start, target.end, 'Color')) {
+    const off = button('色を外す', () => chooseColor(null));
+    off.setAttribute('role', 'menuitem');
+    items.push(off);
+  }
+  markMenu.replaceChildren(...items);
+  colorMenuRange = w.range.cloneRange();
+  markMenu.hidden = false;
+  anchor.setAttribute('aria-expanded', 'true');
+  const wrap = frameWrap.getBoundingClientRect();
+  const a = anchor.getBoundingClientRect();
+  let top = a.bottom - wrap.top + 4;
+  if (top + markMenu.offsetHeight > wrap.height && a.top - wrap.top - markMenu.offsetHeight - 4 >= 0) top = a.top - wrap.top - markMenu.offsetHeight - 4;
+  const left = Math.max(4, Math.min(a.left - wrap.left, wrap.width - markMenu.offsetWidth - 4));
+  Object.assign(markMenu.style, { left: `${left}px`, top: `${top}px` });
+  (items.find((b) => b.getAttribute('aria-checked') === 'true') ?? items[0]).focus();
+}
+
+// `restore` puts the caret back on the chosen words, as when the menu is left with Esc.
+function closeColorMenu(restore) {
+  if (markMenu.hidden) return;
+  markMenu.hidden = true;
+  blockbar.querySelector('[aria-expanded="true"]')?.setAttribute('aria-expanded', 'false');
+  const ed = state.editing;
+  if (restore && ed && colorMenuRange && ed.el.contains(colorMenuRange.startContainer)) {
+    ed.el.focus({ preventScroll: true });
+    previewDoc().getSelection().removeAllRanges();
+    previewDoc().getSelection().addRange(colorMenuRange);
+  }
+  colorMenuRange = null;
+}
+
+// The chosen colour, or none, on what the menu was opened for (the words are read again).
+function chooseColor(name) {
+  closeColorMenu(true);
+  const found = wordsToMark('Color');
+  if (!found) return;
+  const { w, target } = found;
+  const next = name ? putMark(w.list, target.start, target.end, { type: 'Color', props: { name } }) : takeMark(w.list, target.start, target.end, 'Color');
+  if (rewriteWords(found, next, 'Color')) status(name ? `文字の色を「${COLOR_NAMES[name] ?? name}」にしました` : '文字の色を外しました', 'ok');
+}
+
+markMenu.addEventListener('mousedown', (e) => e.preventDefault());
+markMenu.addEventListener('keydown', (e) => {
+  // Keys typed here are the menu's: the page's shortcuts (Delete removes a block) stay out.
+  e.stopPropagation();
+  const items = [...markMenu.querySelectorAll('button')];
+  const i = items.indexOf(document.activeElement);
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeColorMenu(true);
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+  }
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest?.('#mark-menu, [aria-haspopup="menu"][data-keeps-editing]')) closeColorMenu(false);
+}, true);
 
 // ------------------------------------------------------- links in text
 // Words chosen while writing become a link (editor-ux.md §3.1, rendering.md §7.5). The box asks
@@ -931,10 +1229,27 @@ function applyLink(href, problem) {
   if (a) {
     a.setAttribute('href', href);
   } else {
+    // The link must stand where the words are (rendering.md §7.18): never around a colour, a marker
+    // or an underline, never in an underline. It is tried on the paragraph itself; refused, the
+    // paragraph goes back as it was with the words still chosen, and the box says why.
+    const kept = ed.el.cloneNode(true);
+    const from = [pathTo(ed.el, target.range.startContainer), target.range.startOffset];
+    const to = [pathTo(ed.el, target.range.endContainer), target.range.endOffset];
     a = d.createElement('a');
     a.setAttribute('href', href);
     a.append(target.range.extractContents());
     target.range.insertNode(a);
+    const refused = linkPlaceProblem(ed, a);
+    if (refused) {
+      ed.el.replaceChildren(...kept.childNodes);
+      target.range = d.createRange();
+      target.range.setStart(nodeAtPath(ed.el, from[0]), from[1]);
+      target.range.setEnd(nodeAtPath(ed.el, to[0]), to[1]);
+      problem.textContent = refused;
+      problem.hidden = false;
+      $('link-href').focus();
+      return;
+    }
   }
   markTyping();
   // The caret goes after the link, so typing goes on outside it.
@@ -974,13 +1289,13 @@ linkBox.addEventListener('keydown', (e) => {
   }
 });
 
-// Enter in a paragraph splits it at the caret, as in a document (editor-ux.md §4.2):
-// the text after the caret moves into a new paragraph, written as one edit.
-function splitParagraph() {
+// The words before and after the caret in the block being written, the chosen words left out (they
+// go, as typing over them would). Null without a caret.
+function cutAtCaret() {
   const d = previewDoc();
   const { el } = state.editing;
   const sel = d.getSelection();
-  if (!sel.rangeCount) return;
+  if (!sel.rangeCount) return null;
   const range = sel.getRangeAt(0);
   range.deleteContents();
   const tail = d.createRange();
@@ -988,8 +1303,15 @@ function splitParagraph() {
   tail.setEnd(el, el.childNodes.length);
   const holder = d.createElement('p');
   holder.append(tail.extractContents());
-  const after = inlineFromDom(holder);
-  const before = inlineFromDom(el);
+  return { before: inlineFromDom(el), after: inlineFromDom(holder) };
+}
+
+// Enter in a paragraph splits it at the caret, as in a document (editor-ux.md §4.2):
+// the text after the caret moves into a new paragraph, written as one edit.
+function splitParagraph() {
+  const cut = cutAtCaret();
+  if (!cut) return;
+  const { before, after } = cut;
   if (before.length === 0 && after.length === 0) {
     finishEditing(); // Enter on an empty paragraph just leaves it (and removes it)
     return;
@@ -1016,6 +1338,7 @@ function onEditKey(e) {
   }
   // While the IME is composing, Enter and Esc belong to the IME (R2).
   if (e.isComposing || ed.composing || e.keyCode === 229) return;
+  if (nodeAt(state.doc, ed.path).type === 'ListItem' && onItemKey(e)) return;
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape') {
     e.preventDefault();
@@ -1029,8 +1352,11 @@ function onEditKey(e) {
   } else if (mod && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
     // The browser's own undo does not know about toggleWrap's changes, so Ctrl+Z and
     // Ctrl+Y end editing and use the editor's history: one editing session is one step.
+    // A paragraph or an item still empty (one Enter just made) is not saved first: removing it
+    // would be a step of its own, and the Ctrl+Z would seem to do nothing.
     e.preventDefault();
-    finishEditing();
+    if (stillEmpty(ed)) stopEditing();
+    else finishEditing();
     if (e.key.toLowerCase() === 'y' || e.shiftKey) redo();
     else undo();
   } else if (mod && (e.key.toLowerCase() === 'b' || e.key.toLowerCase() === 'i')) {
@@ -1039,6 +1365,10 @@ function onEditKey(e) {
   } else if (mod && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     openLinkBox();
+  } else if (mod && e.key.toLowerCase() === 'u') {
+    // The browser's own underline is refused (beforeinput); Chromium's Ctrl+U would show the source.
+    e.preventDefault();
+    toggleMark('Underline');
   } else if (mod && (e.key.toLowerCase() === 'd' || e.key === '/')) {
     // Duplicate and the source toggle act on the block, so they end editing first.
     e.preventDefault();
@@ -1049,9 +1379,14 @@ function onEditKey(e) {
 
 function watchPreview(d) {
   d.addEventListener('keydown', onEditKey);
+  d.addEventListener('pointerdown', () => closeColorMenu(false), true);
   d.addEventListener('compositionstart', () => { if (state.editing) state.editing.composing = true; });
   d.addEventListener('compositionend', () => { if (state.editing) state.editing.composing = false; });
   d.addEventListener('input', markTyping);
+  // A mark typed at the head of a paragraph makes it a list (rendering.md §7.16): on the key that
+  // completes it, or when the IME hands it over, never while it is still composing.
+  d.addEventListener('input', (e) => { if (!e.isComposing) autoList(e.data); });
+  d.addEventListener('compositionend', (e) => autoList(e.data));
   d.addEventListener('beforeinput', (e) => {
     // Formatting, paragraphs and undo are handled above. Dragging text would delete it
     // here and drop foreign markup there, so drags inside the preview are refused.
@@ -1155,6 +1490,24 @@ function renderBlockbar() {
     link.dataset.keepsEditing = '';
     link.addEventListener('mousedown', (e) => e.preventDefault());
   }
+  // Colour, marker and underline work on the words being written in the same way (rendering.md §7.18).
+  const markTitles = {
+    Color: '選んだ文字の色を、テーマの色から選ぶ',
+    Mark: '選んだ文字にマーカーを引く・外す',
+    Underline: '選んだ文字に下線を引く・外す (Ctrl+U)。リンクと見分けるため二重の線になります',
+  };
+  const marks = ['Color', 'Mark', 'Underline'].filter((m) => markAllowedIn(node?.type, m)).map((m) => {
+    const b = button(MARK_NAMES[m], (e) => (m === 'Color' ? toggleColorMenu(e.currentTarget) : toggleMark(m)));
+    b.title = markTitles[m];
+    b.dataset.keepsEditing = '';
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    if (m === 'Color') {
+      b.setAttribute('aria-haspopup', 'menu');
+      b.setAttribute('aria-expanded', 'false');
+    }
+    return b;
+  });
+  const words = link || marks.length > 0 ? [sep(), ...(link ? [link] : []), ...marks] : [];
   const up = button('↑', () => moveBy(-1));
   up.title = '前へ (Alt+↑)';
   up.setAttribute('aria-label', '前へ');
@@ -1171,7 +1524,7 @@ function renderBlockbar() {
   dup.title = '複製 (Ctrl+D)';
   const del = button('削除', removeSelected, 'danger');
   del.title = '削除 (Delete)';
-  blockbar.append(handle, crumbs, ...(link ? [sep(), link] : []), sep(), up, down, sep(), add, dup, del);
+  blockbar.append(handle, crumbs, ...words, sep(), up, down, sep(), add, dup, del);
 }
 
 // Above the block when there is room, else below it, so the toolbar never covers what is selected
@@ -1183,7 +1536,11 @@ function placeBlockbar(el) {
     blockbar.hidden = true;
     return;
   }
-  const r = (el.closest('table') ?? el).getBoundingClientRect();
+  // A list's items are short and close together too: theirs goes by the whole list, unless the list
+  // is taller than half the view (the toolbar would then be far from the item being written).
+  const list = el.closest('.wge-list');
+  const byList = list && list.getBoundingClientRect().height <= overlay.clientHeight / 2;
+  const r = (el.closest('table') ?? (byList ? list : el)).getBoundingClientRect();
   const height = overlay.clientHeight;
   if (r.bottom < 0 || r.top > height) {
     blockbar.hidden = true;
@@ -1263,6 +1620,11 @@ const MENU = [['Heading', 'Text', 'Image', 'Button'], ['Card', 'Notice', 'Embed'
 // and button in a form only (the schema's "parents").
 MENU[2].push('ContactForm');
 MENU.push(FORM_MENU);
+// A video, a quotation, a question and its answer, and a divider (rendering.md §7.17).
+MENU[1].push('Video', 'Quote', 'Details', 'Divider');
+// Lists next to paragraphs, and an item where a list is (rendering.md §7.16).
+MENU[0].splice(MENU[0].indexOf('Text') + 1, 0, 'BulletList', 'NumberedList');
+MENU[3].push('ListItem');
 let menuTarget = null;
 // The site's data types (data.md §4), from /api/ping: each is offered in the menu as a list.
 let dataTypes = [];
@@ -1277,6 +1639,9 @@ const langSwitchLabel = () => (siteLangs.length > 1 ? '言語の切り替え（�
 // Only what may stand in the target is offered (source-format.md §4.1).
 function fillInsertMenu(parentType) {
   insertMenu.replaceChildren();
+  // The video's form (openVideoForm) made the menu a dialog.
+  insertMenu.setAttribute('role', 'menu');
+  insertMenu.setAttribute('aria-label', '足す部品');
   const groups = MENU.map((names) => names.filter((name) => placeable(parentType, TEMPLATES[name].type) && (name !== 'ContactForm' || formsOn))).filter((g) => g.length > 0);
   groups.forEach((names, i) => {
     if (i > 0) insertMenu.append(document.createElement('hr'));
@@ -1326,6 +1691,7 @@ function closeInsertMenu() {
 }
 
 function insertBlock(name, dataType = null) {
+  if (name === 'Video') return openVideoForm();
   const target = menuTarget;
   closeInsertMenu();
   if (!target) return;
@@ -1340,6 +1706,73 @@ function insertBlock(name, dataType = null) {
   // A new heading or paragraph starts with its placeholder selected, so typing replaces it.
   if (components.get(node.type).kind === 'text') afterLoad = () => startEditing(path, null, { selectAll: true });
   else if (node.type === 'Row' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
+  else if (node.type === 'List' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
+}
+
+const NOT_A_VIDEO = 'YouTube の動画 1 本のアドレスとして読めませんでした。動画のページのアドレス（watch?v=…）、共有のアドレス（youtu.be/…）、ショート（shorts/…）か、「埋め込む」の HTML を貼ってください。再生リストとチャンネルは埋め込めません。';
+
+// A video is added from its address (rendering.md §7.17): the menu becomes a small form that asks for
+// it, and for its title for screen readers. An Embed's place must be one video's, and an id made up
+// here as a placeholder could be somebody's real video, so nothing is added until it is given.
+function openVideoForm() {
+  insertMenu.replaceChildren();
+  insertMenu.setAttribute('role', 'dialog');
+  insertMenu.setAttribute('aria-label', '動画（YouTube）を足す');
+  const form = document.createElement('form');
+  form.className = 'video-form';
+  const row = (id, words, input) => {
+    const label = document.createElement('label');
+    label.htmlFor = id;
+    label.textContent = words;
+    input.id = id;
+    input.type = 'text';
+    return [label, input];
+  };
+  const src = document.createElement('input');
+  const title = document.createElement('input');
+  const hint = document.createElement('p');
+  hint.className = 'note';
+  hint.textContent = 'YouTube の「共有」でコピーしたアドレスか、「埋め込む」の HTML を貼ります。開始の時刻（t=）は残ります。Cookie を使わない埋め込み（youtube-nocookie.com）にして載せます。';
+  const problem = document.createElement('p');
+  problem.className = 'problem';
+  problem.setAttribute('aria-live', 'polite');
+  // The title YouTube's "埋め込む" gives is taken while the title is still empty.
+  src.addEventListener('input', () => {
+    problem.textContent = '';
+    if (title.value.trim() === '') title.value = embedTitleFrom(src.value) ?? '';
+  });
+  const actions = document.createElement('div');
+  actions.className = 'link-actions';
+  const add = button('足す', () => {}, 'primary');
+  add.type = 'submit';
+  // Back to the list, where the menu stands.
+  actions.append(add, button('戻る', () => {
+    fillInsertMenu(nodeAt(state.doc, menuTarget.parent).type);
+    insertMenu.querySelector('button').focus();
+  }));
+  form.append(...row('video-src', '動画のアドレス', src), hint, ...row('video-title', '動画の題名（読み上げ用）', title), problem, actions);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const place = embedSrcFrom(src.value);
+    // Only YouTube's own addresses of one video become an embed here (a map has its own item).
+    if (!place || youtubeEmbedFrom(place) !== place) {
+      problem.textContent = NOT_A_VIDEO;
+      src.focus();
+      return;
+    }
+    const target = menuTarget;
+    closeInsertMenu();
+    const named = title.value.trim() !== '';
+    const node = { type: 'Embed', props: { src: place, title: named ? title.value.trim() : TEMPLATES.Video.props.title } };
+    if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), [...target.parent, target.index])) return;
+    status(named ? '動画を足しました' : '動画を足しました。右の「中身の説明」に動画の題名を書くと、読み上げで何の動画か伝わります', 'ok');
+  });
+  insertMenu.append(form);
+  // The form is wider than the list was: keep it inside the preview.
+  const wrap = frameWrap.getBoundingClientRect();
+  insertMenu.style.left = `${Math.max(4, Math.min(parseFloat(insertMenu.style.left) || 4, wrap.width - insertMenu.offsetWidth - 4))}px`;
+  insertMenu.style.top = `${Math.max(4, Math.min(parseFloat(insertMenu.style.top) || 4, wrap.height - insertMenu.offsetHeight - 4))}px`;
+  src.focus();
 }
 
 // Level-1 headings in the page: a page has one title.
@@ -1395,7 +1828,8 @@ insertMenu.addEventListener('keydown', (e) => {
     e.preventDefault();
     e.stopPropagation();
     closeInsertMenu();
-  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+  } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && insertMenu.getAttribute('role') === 'menu') {
+    // The video's form (openVideoForm) keeps the arrows for its fields.
     e.preventDefault();
     items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
   }
@@ -1403,6 +1837,149 @@ insertMenu.addEventListener('keydown', (e) => {
 document.addEventListener('pointerdown', (e) => {
   if (!insertMenu.hidden && !insertMenu.contains(e.target)) closeInsertMenu();
 }, true);
+
+// ------------------------------------------------------------------- lists
+// Writing in a list as in a word processor (rendering.md §7.16, editor-ux.md §3.9): Enter makes the
+// next item and leaves the list from an empty one, Backspace at an item's head joins it to the one
+// before, Delete at its end takes in the next. What each does to the page is in lists-core.mjs; here
+// the words around the caret are read, and the result is written as one edit (one undo step).
+
+// The keys of an item being written. True when the key was taken.
+function onItemKey(e) {
+  const { el, path: itemPath } = state.editing;
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    const cut = cutAtCaret();
+    if (!cut) return true;
+    const { path } = stopEditing();
+    const { before, after } = cut;
+    writeListEdit((doc) => (before.length === 0 && after.length === 0 ? leaveList(sf, doc, path) : splitItem(sf, doc, path, before, after)));
+    return true;
+  }
+  if (e.key === 'Backspace' && !e.shiftKey && caretAtEdge(el, 'start')) {
+    e.preventDefault();
+    const own = inlineFromDom(el);
+    const { path } = stopEditing();
+    writeListEdit((doc) => joinPrevious(sf, doc, path, own));
+    return true;
+  }
+  if (e.key === 'Delete' && !e.shiftKey && caretAtEdge(el, 'end')) {
+    const own = inlineFromDom(el);
+    if (joinNext(sf, sf.parse(state.source), itemPath, own) === null) return false;
+    e.preventDefault();
+    stopEditing();
+    writeListEdit((doc) => joinNext(sf, doc, itemPath, own));
+    return true;
+  }
+  if (e.key === 'Tab') {
+    // Lists do not nest yet, so Tab does not indent; it stays in the item rather than leaving it.
+    e.preventDefault();
+    status('リストの中にリストは、まだ作れません（字下げの段は 1 つです）');
+    return true;
+  }
+  return false;
+}
+
+// Whether the block being written is empty in the source and still is: a paragraph or an item, which
+// finishEditing would remove (onEditKey's Ctrl+Z leaves it as it is instead).
+function stillEmpty(ed) {
+  const node = nodeAt(state.doc, ed.path);
+  return (node.type === 'Text' || node.type === 'ListItem') && node.children.length === 0 && inlineFromDom(ed.el).length === 0;
+}
+
+// Runs one list edit, then goes on writing where it says. Run first on a copy, so the block it
+// leads to is selected with the edit. False when the edit was refused.
+function writeListEdit(edit) {
+  let at;
+  try {
+    at = edit(sf.parse(state.source));
+  } catch (e) {
+    status(describeError(e), 'error');
+    render();
+    return false;
+  }
+  if (!apply((doc) => edit(doc), at.path)) {
+    render();
+    return false;
+  }
+  afterLoad = () => {
+    startEditing(at.path, null, { atStart: true });
+    if (at.caret > 0) placeCaret(elementFor(at.path), at.caret);
+  };
+  return true;
+}
+
+// Whether the caret stands at the very start (or end) of the words being written: nothing but empty
+// wrappers or the browser's trailing <br> between it and that edge.
+function caretAtEdge(el, edge) {
+  const d = previewDoc();
+  const sel = d.getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed || !el.contains(sel.anchorNode)) return false;
+  const r = d.createRange();
+  if (edge === 'start') {
+    r.setStart(el, 0);
+    r.setEnd(sel.anchorNode, sel.anchorOffset);
+  } else {
+    r.setStart(sel.anchorNode, sel.anchorOffset);
+    r.setEnd(el, el.childNodes.length);
+  }
+  return inlineFromDom(r.cloneContents()).length === 0;
+}
+
+// Puts the caret after `offset` characters of the words in `el` (where two joined items meet).
+function placeCaret(el, offset) {
+  if (!el) return;
+  const d = previewDoc();
+  const walker = d.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+  let left = offset;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (left <= node.length) {
+      const range = d.createRange();
+      range.setStart(node, left);
+      range.collapse(true);
+      const sel = d.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return;
+    }
+    left -= node.length;
+  }
+}
+
+// A paragraph whose words so far are a list's mark ("・", "- ", "1. ") becomes a list. `data` is what
+// was just typed (or what the IME handed over): only the key that completes the mark does it. The
+// words as typed are saved first and the list made after, as two steps, so one Ctrl+Z gives back the
+// paragraph with its mark, and the next key there does not make the list again.
+function autoList(data) {
+  const ed = state.editing;
+  if (!ed || ed.composing || !data) return;
+  setTimeout(() => {
+    if (state.editing !== ed || ed.composing) return;
+    const node = nodeAt(state.doc, ed.path);
+    if (node?.type !== 'Text' || !placeable(nodeAt(state.doc, ed.path.slice(0, -1)).type, 'List')) return;
+    const d = previewDoc();
+    const sel = d.getSelection();
+    if (!sel.rangeCount || !sel.isCollapsed || !ed.el.contains(sel.anchorNode)) return;
+    const head = d.createRange();
+    head.setStart(ed.el, 0);
+    head.setEnd(sel.anchorNode, sel.anchorOffset);
+    const typed = head.toString();
+    const marker = listMarker(typed);
+    const plain = (s) => s.replace(/\u00a0/g, ' ');
+    if (!marker || !plain(typed).endsWith(plain(data))) return;
+    const words = inlineFromDom(ed.el);
+    const rest = withoutMarker(words, typed);
+    if (!rest) return;
+    const { path } = stopEditing();
+    if (!apply((doc) => sf.edit.setInline(doc, path, words), path)) {
+      render();
+      return;
+    }
+    if (!writeListEdit((doc) => paragraphToList(sf, doc, path, marker.ordered, rest))) return;
+    status(`${marker.ordered ? '番号つきリスト' : '箇条書き'}にしました。文章に戻すときは、続けて Ctrl+Z を押します`, 'ok');
+  }, 0);
+}
 
 // ---------------------------------------------------------- property panel
 
@@ -1446,7 +2023,7 @@ function attrControl(attr, value, onChange) {
   }
   if (options) {
     const select = document.createElement('select');
-    if (!attr.required) select.add(new Option('（指定なし）', ''));
+    if (!attr.required) select.add(new Option(NONE_OF[attr.name] ?? '（指定なし）', ''));
     for (const v of options) {
       const label = VALUES_OF[attr.name]?.[v] ?? (VALUES[v] && attr.type !== 'space' ? VALUES[v] : v);
       select.add(new Option(sourceShown() && label !== v ? `${label} (${v})` : label, v));
@@ -1459,8 +2036,14 @@ function attrControl(attr, value, onChange) {
   input.type = 'text';
   input.value = value ?? '';
   // An Embed's place may be pasted as the whole <iframe> a map service gives; its src is taken.
+  // A YouTube video's address becomes its embed; one of YouTube's that is no video is said so, and
+  // what was typed stays in the field.
   const read = () => (attr.type === 'embed' ? embedSrcFrom(input.value) : input.value);
-  input.addEventListener('change', () => onChange(read() === '' && !attr.required ? null : read()));
+  input.addEventListener('change', () => {
+    const value = read();
+    if (value === null) status(NOT_A_VIDEO, 'error');
+    else onChange(value === '' && !attr.required ? null : value);
+  });
   return input;
 }
 
@@ -1569,7 +2152,19 @@ function renderProps() {
   if (node.type === 'Embed') {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'Google マップの「共有」→「地図を埋め込む」でコピーした HTML を、そのまま「埋め込む場所」に貼れます。埋め込めるのは Google マップと、このサイトのページ（/ で始まる場所）だけです。プレビューでは中身を読み込まず、枠だけを出します。';
+    note.textContent = 'Google マップの「共有」→「地図を埋め込む」でコピーした HTML を、そのまま「埋め込む場所」に貼れます。YouTube の動画は、動画のアドレス（共有でコピーしたもの）か「埋め込む」の HTML を貼ると、Cookie を使わない埋め込みに直します（開始の時刻は残ります）。埋め込めるのは Google マップ・YouTube の動画・このサイトのページ（/ で始まる場所）だけです。プレビューでは中身を読み込まず、枠だけを出します。';
+    panel.append(note);
+  }
+  // A divider, a quotation and a disclosure (rendering.md §7.17).
+  const framedNote = {
+    Divider: '区切り線は、前後の内容の区切りを示す横の線です。並びや格子の中では間隔の中に、横の並びの中では縦の線になります。色の付いた区画の中でも見える色にします。',
+    Quote: '引用の中には文章だけを置けます（Enter で次の段落）。出典を書くと引用の下に出て、出典のアドレスも書くと、出典がそのアドレスへのリンクになります。',
+    Details: '公開したページでは、見出しの行を押すと中身が開き、もう一度押すと閉じます（キーボードでも開閉でき、スクリプトは使いません）。ここでは中身を書けるよう、いつも開いて見せます。初めから開いておくには「初めの状態」を「開いておく」にします。中には文章・ボタン・画像・埋め込み・表・引用・区切り線を置けます。',
+  }[node.type];
+  if (framedNote) {
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = framedNote;
     panel.append(note);
   }
   if (node.type === 'Image') {
@@ -1579,11 +2174,21 @@ function renderProps() {
     panel.append(note);
   }
 
+  if (node.type === 'List' || node.type === 'ListItem') {
+    const note = document.createElement('p');
+    note.className = 'note';
+    const writing = node.type === 'List' ? '項目はプレビューの上でそのまま書けます。Enter で次の項目です。' : '';
+    note.textContent = `${writing}空の項目で Enter を押すと、リストを抜けて文章になります。項目の頭で Backspace を押すと、前の項目とつながります（最初の項目は文章に戻ります）。行頭の印（点か番号か）は、リストを選んで変えます。リストの中にリストは置けません。文章の頭に「・」「- 」「1. 」と打つと、その文章がリストになります（すぐ Ctrl+Z で文章に戻せます）。`;
+    panel.append(note);
+  }
+
   if (comp.kind === 'text') {
     const note = document.createElement('p');
     note.className = 'note';
     const linking = linkAllowedIn(node.type) ? '文字を選んで Ctrl+K（または上の帯の「リンク」）でリンクにできます。' : '';
-    note.textContent = `文字はプレビューの上でそのまま書けます。Ctrl+B で太字、Ctrl+I で斜体、Enter で次の段落、Shift+Enter で改行、Esc で書き終わります。${linking}`;
+    const enter = node.type === 'ListItem' ? 'Enter で次の項目' : 'Enter で次の段落';
+    const marking = markAllowedIn(node.type, 'Color') ? '選んだ文字だけの色・マーカー・下線は、上の帯から付けます（下線は Ctrl+U でも）。' : '';
+    note.textContent = `文字はプレビューの上でそのまま書けます。Ctrl+B で太字、Ctrl+I で斜体、${enter}、Shift+Enter で改行、Esc で書き終わります。${linking}${marking}`;
     panel.append(note);
   }
   if (comp.kind === 'raw') {

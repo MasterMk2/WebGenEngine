@@ -60,6 +60,10 @@ function attrValue(attr) {
       'https://www.google.com/maps/embed?pb=1&amp;z=2', 'https://maps.google.com/maps?q=x&amp;output=embed', '/map/viewer.html?v=1', '/',
       '//evil.example/x', '/\\evil.example', 'https://evil.example/x', 'https://www.google.com/maps/embedded', 'HTTPS://www.google.com/maps/embed?x',
       'map/x.html', 'javascript:x', 'https://www.google.com.evil.example/maps/embed?x',
+      // A video (rendering.md §7.17): its id and start, and what its rule refuses.
+      'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_', 'https://www.youtube-nocookie.com/embed/a-b_c-D9xyZ?start=90',
+      'https://www.youtube-nocookie.com/embed/', 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj', 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?autoplay=1',
+      'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?start=0', 'https://www.youtube-nocookie.com/embed/../../x/AbCdEfGhIj_', 'https://www.youtube.com/embed/AbCdEfGhIj_',
     ]);
     // Names of forms and fields (few, so they repeat), and names a form must refuse.
     case 'ident': return pick(['contact', 'name', 'email', 'message', 'a', 'kind-2', 'x1', 'tel', 'agree', 'note', 'Contact', 'a_b']);
@@ -131,6 +135,35 @@ function form(depth) {
   }
   return s + pick(['\n' + '  '.repeat(depth), '']) + '</Form>';
 }
+// A quotation or a disclosure as its rules want it (only the blocks its children name, a few of
+// them containers' own forms), with the spacing varied (rendering.md §7.17).
+function framed(comp, depth) {
+  const indent = '  '.repeat(depth + 1);
+  let s = `<${comp.name}${attrs(comp)}>`;
+  const n = Math.floor(rand() * 4);
+  for (let i = 0; i < n; i++) {
+    const kid = components.get(pick(comp.children));
+    const one = kid.name === 'Table' ? table(depth + 1) : kid.name === 'List' ? list(depth + 1) : kid.name === 'Quote' ? framed(kid, depth + 1)
+      : kid.kind === 'void' ? `<${kid.name}${attrs(kid)} />`
+        : kid.kind === 'raw' ? `<Html>${pick(RAW)}</Html>` : `<${kid.name}${attrs(kid)}>${inline(0, kid.excludes ?? [])}</${kid.name}>`;
+    s += pick(['\n' + indent, '\n', ' ', '']) + (chance(0.1) ? `<!--${pick([' メモ ', ''])}-->` : one);
+  }
+  return s + pick(['\n' + '  '.repeat(depth), '']) + `</${comp.name}>`;
+}
+
+// A list as its rules want it (items of words, now and then a comment), with the spacing varied.
+function list(depth) {
+  const indent = '  '.repeat(depth + 1);
+  const item = components.get('ListItem');
+  let s = `<List${attrs(components.get('List'))}>`;
+  const n = Math.floor(rand() * 4);
+  for (let i = 0; i < n; i++) {
+    s += pick(['\n' + indent, '\n', ' ', '', '\r\n' + indent]);
+    if (chance(0.1)) s += `<!--${pick([' メモ ', ''])}-->`;
+    else s += chance(0.1) ? '<ListItem />' : `<ListItem>${pick(WS)}${inline(0, item.excludes ?? [])}</ListItem>`;
+  }
+  return s + pick(['\n' + '  '.repeat(depth), '']) + '</List>';
+}
 const components = new Map(comps.map((c) => [c.name, c]));
 
 function block(depth) {
@@ -143,6 +176,8 @@ function block(depth) {
   if (comp.name === 'Table' && chance(0.85)) return table(depth);
   if (comp.name === 'Nav' && chance(0.85)) return nav(depth);
   if (comp.name === 'Form' && chance(0.85)) return form(depth);
+  if ((comp.name === 'Quote' || comp.name === 'Details') && chance(0.85)) return framed(comp, depth);
+  if (comp.name === 'List' && chance(0.85)) return list(depth);
   const open = `<${comp.name}${attrs(comp)}`;
   if (comp.kind === 'void') return open + pick(['/>', ' />']);
   if (comp.kind === 'raw') return `${open}>${pick(RAW)}${chance(0.5) ? pick(RAW) + pick(RAW) : ''}</Html>`;
@@ -205,7 +240,23 @@ function randomNode() {
     { type: 'Form', props: { name: pick(['contact', 'a']) }, children: [{ type: 'Field', props: { type: 'email', name: 'email', label: 'メール', required: 'true' } }, { type: 'Submit', props: {}, children: [{ type: 'text', value: '送る' }] }] },
     { type: 'Field', props: { type: pick(['text', 'select', 'checkbox', 'textarea']), name: pick(['name', 'kind']), label: '<欄>', options: '甲|乙' } },
     { type: 'Submit', props: {}, children: [{ type: 'text', value: '送信' }] },
+    { type: 'Divider', props: {} },
+    { type: 'Quote', props: pick([{}, { source: '<人> & "本"', cite: '/a?b=1&c=2' }, { source: '' }]), children: [{ type: 'Text', props: {}, children: [{ type: 'text', value: '引用' }] }] },
+    { type: 'Details', props: { summary: pick(['<質問>', '']), ...(chance(0.5) ? { open: 'true' } : {}) }, children: pick([[], [{ type: 'Text', props: {}, children: [{ type: 'text', value: '答え' }] }], [{ type: 'Heading', props: { level: '3' }, children: [] }]]) },
+    { type: 'Embed', props: { src: pick(['https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?start=5', 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_&x=1']), title: '動画' } },
+    { type: 'List', props: pick([{}, { ordered: 'true' }]), children: [{ type: 'ListItem', props: {}, children: [{ type: 'text', value: '項目' }] }] },
+    { type: 'ListItem', props: {}, children: [{ type: 'text', value: '<新しい項目>' }] },
   ]);
+}
+
+// Words as the editor writes them, with colours, markers and underlines (rendering.md §7.18), now and
+// then nested or named as the schema refuses (a colour in a colour, a link in an underline).
+function markedWords() {
+  const mark = () => (chance(0.1)
+    ? pick([{ type: 'Color', props: { name: 'red' } }, { type: 'Color', props: {} }, { type: 'Link', props: { href: '/a' } }])
+    : pick([{ type: 'Color', props: { name: pick(['primary', 'muted', 'alert']) } }, { type: 'Mark', props: {} }, { type: 'Underline', props: {} }, { type: 'Strong', props: {} }]));
+  const words = (depth) => Array.from({ length: 1 + Math.floor(rand() * 3) }, () => (depth < 2 && chance(0.4) ? { ...mark(), children: words(depth + 1) } : { type: 'text', value: pick(WORDS) + pick(WS) }));
+  return words(0);
 }
 
 function randomOps(doc) {
@@ -229,7 +280,7 @@ function randomOps(doc) {
       const to = pick(all);
       op = { op: 'move', from: t.path, parent: to.path, index: Math.floor(rand() * ((to.node.children ?? []).length + 1)) };
     } else if (r < 0.92) {
-      op = { op: 'setInline', path: t.path, children: [{ type: 'text', value: pick(WORDS) + pick(WS) }, { type: 'Em', props: {}, children: [{ type: 'text', value: ' e ' }] }, { type: 'text', value: pick(WS) + 'z' }] };
+      op = { op: 'setInline', path: t.path, children: chance(0.4) ? markedWords() : [{ type: 'text', value: pick(WORDS) + pick(WS) }, { type: 'Em', props: {}, children: [{ type: 'text', value: ' e ' }] }, { type: 'text', value: pick(WS) + 'z' }] };
     } else {
       op = { op: 'setRaw', path: t.path, raw: pick(['<p>r</p>', 'a\r\nb', 'x</Html>', 'a\rb', pick(RAW)]) };
     }
@@ -286,7 +337,9 @@ function result(source, ops) {
 // Raw Html blocks are the author's own markup, so they are left out of the check.
 const ALLOWED_ATTRS = new Set(['class', 'href', 'src', 'alt', 'width', 'height', 'loading', 'decoding', 'title', 'scope', 'aria-label', 'aria-current', 'target', 'rel',
   // A form's (rendering.md §7.15): its address only from the server (formProblem).
-  'method', 'action', 'id', 'for', 'type', 'name', 'value', 'maxlength', 'rows', 'required', 'disabled', 'autocomplete', 'aria-describedby', 'aria-hidden', 'tabindex']);
+  'method', 'action', 'id', 'for', 'type', 'name', 'value', 'maxlength', 'rows', 'required', 'disabled', 'autocomplete', 'aria-describedby', 'aria-hidden', 'tabindex',
+  // A quotation's address, an open disclosure, and what a video player asks for (rendering.md §7.17).
+  'cite', 'open', 'allow', 'allowfullscreen', 'referrerpolicy']);
 // The values a few of them may have (rendering.md §7.13): a link opens a new tab only with
 // rel="noopener", and a rel comes only with such a target. A form's are fixed by the schema.
 const FIXED_VALUES = {
@@ -294,20 +347,43 @@ const FIXED_VALUES = {
   method: ['post'], required: [''], disabled: [''], 'aria-hidden': ['true'], tabindex: ['-1'], rows: ['6'],
   type: ['text', 'email', 'tel', 'checkbox', 'submit'], maxlength: Object.values(schema.forms.maxLength).map(String),
   autocomplete: [...comps.find((c) => c.name === 'Field').attributes.find((a) => a.name === 'autocomplete').values, 'off'],
+  open: [''],
 };
-// An <iframe> loads only from the places schema.embedSources lists, and is always closed.
+// An <iframe> loads only from the places schema.embedSources lists, and is always closed. A place
+// with a rule (embedRules) takes only the rest its pattern names, whole, and its iframes alone carry
+// the attributes it asks for, all of them and in its order (rendering.md §7.17).
 const EMBED_SOURCES = schema.embedSources ?? [];
+const EMBED_RULES = schema.embedRules ?? {};
+const RULE_ATTRS = new Set(Object.values(EMBED_RULES).flatMap((r) => r.attrs.map(([k]) => k)));
+for (const rule of Object.values(EMBED_RULES)) for (const [k, v] of rule.attrs) (FIXED_VALUES[k] ??= []).push(v);
 const decodeAttr = (v) => v.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-const embedPlaceOk = (src) => !/[\x00-\x20\x7f\\]/.test(src) && EMBED_SOURCES.some((s) => (s === '/' ? src.startsWith('/') && !src.startsWith('//') : src.startsWith(s)));
+const restOk = (s, src) => !EMBED_RULES[s] || new RegExp(`^(?:${EMBED_RULES[s].rest})$`).test(src.slice(s.length));
+const embedPlaceOk = (src) => !/[\x00-\x20\x7f\\]/.test(src) && EMBED_SOURCES.some((s) => (s === '/' ? src.startsWith('/') && !src.startsWith('//') : src.startsWith(s) && restOk(s, src)));
+const ruleAttrsOf = (src) => Object.entries(EMBED_RULES).find(([s]) => src.startsWith(s))?.[1].attrs ?? [];
+// The url rule (source-format.md §5), for a quotation's address.
+const urlOk = (v) => {
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(v);
+  return v !== '' && !/[\x00-\x20\x7f]/.test(v) && (!scheme || schema.urlSchemes.includes(scheme[1].toLowerCase()));
+};
 function htmlProblem(doc, live = false) {
   const html = renderer.renderFragment(stripRaw(doc), '', live ? { formAction } : {});
   if ((html.match(/<iframe[\s>]/g) ?? []).length !== (html.match(/<\/iframe>/g) ?? []).length) return 'an <iframe> left open';
   for (const tag of html.matchAll(/<([a-z0-9]+)((?:\s[a-z-]+="[^"]*")*)>/g)) {
     if (/\starget="/.test(tag[2]) !== /\srel="noopener"/.test(tag[2])) return `a target without rel="noopener", or a rel without a target: ${tag[0]}`;
+    if (tag[1] === 'iframe') {
+      const src = decodeAttr(/\ssrc="([^"]*)"/.exec(tag[2])?.[1] ?? '');
+      const want = ruleAttrsOf(src).map(([k, v]) => ` ${k}="${v}"`).join('');
+      const got = [...tag[2].matchAll(/\s([a-z-]+)="([^"]*)"/g)].filter(([, k]) => RULE_ATTRS.has(k)).map(([m]) => m).join('');
+      if (got !== want || (want !== '' && !tag[2].endsWith(want))) return `an <iframe> with the attributes of another place, or without its own: ${tag[0]}`;
+    } else if (RULE_ATTRS.size > 0 && [...RULE_ATTRS].some((k) => new RegExp(`\\s${k}="`).test(tag[2]))) {
+      return `a video player's attribute on <${tag[1]}>`;
+    }
     for (const [, name, value] of tag[2].matchAll(/\s([a-z-]+)="([^"]*)"/g)) {
       if (!ALLOWED_ATTRS.has(name)) return `attribute ${name} on <${tag[1]}>`;
       if (FIXED_VALUES[name] && !FIXED_VALUES[name].includes(value)) return `${name}="${value}" on <${tag[1]}>`;
       if (tag[1] === 'iframe' && name === 'src' && !embedPlaceOk(decodeAttr(value))) return `an <iframe> loads from ${value}`;
+      if (name === 'cite' && (tag[1] !== 'blockquote' || !urlOk(decodeAttr(value)))) return `cite="${value}" on <${tag[1]}>`;
+      if (name === 'open' && tag[1] !== 'details') return `open on <${tag[1]}>`;
       if (name !== 'class') continue;
       for (const cls of value.split(' ')) {
         if (!new RegExp(`\\.${cls}(?![a-z0-9-])`).test(css)) return `class .${cls} has no CSS rule`;
@@ -325,7 +401,35 @@ function htmlProblem(doc, live = false) {
   // So is a language switch (i18n.md §4): only the server fills it.
   const switches = (html.match(/<div class="wge-lang-switch[" ]/g) ?? []).length;
   if (switches !== countOf(doc, 'LangSwitch') || (html.match(/<div class="wge-lang-switch"><\/div>/g) ?? []).length !== switches) return 'a language switch written with more than its empty box';
-  return formProblem(doc, html, live);
+  // A list (rendering.md §7.16): an <ol> for each numbered List, a <ul> for each other one, and an
+  // <li> for each item; nothing else outside Html writes an <li>.
+  const listNodes = all(doc, 'List');
+  const numbered = listNodes.filter((l) => l.props.ordered === 'true').length;
+  const bulleted = listNodes.length - numbered;
+  if ((html.match(/<ol[\s>]/g) ?? []).length !== numbered || (html.match(/<ol class="wge-list">/g) ?? []).length !== numbered) return 'the <ol>s written are not the numbered Lists';
+  if ((html.match(/<ul[\s>]/g) ?? []).length !== bulleted || (html.match(/<ul class="wge-list">/g) ?? []).length !== bulleted) return 'the <ul>s written are not the other Lists';
+  const items = countOf(doc, 'ListItem');
+  if ((html.match(/<li[\s>]/g) ?? []).length !== items || (html.match(/<li>/g) ?? []).length !== items || (html.match(/<\/li>/g) ?? []).length !== items) return 'the <li>s written are not the ListItems';
+  return framedProblem(doc, html) ?? formProblem(doc, html, live);
+}
+
+// A disclosure is one <details> with its <summary> first (open="" only when marked open); a
+// quotation one <blockquote>, in a <figure> with one caption when its source is not empty, the
+// caption a link when it names its address too; a divider one <hr> (rendering.md §7.17).
+function framedProblem(doc, html) {
+  const count = (re) => (html.match(re) ?? []).length;
+  const details = all(doc, 'Details');
+  if (count(/<details[ >]/g) !== details.length || count(/<\/details>/g) !== details.length) return 'the <details> written are not the Details';
+  if (count(/<details[^>]*>\n\s*<summary class="wge-details-summary">[^<]*<\/summary>/g) !== details.length || count(/<summary[ >]/g) !== details.length) return 'a <details> without its summary first, or a <summary> elsewhere';
+  if (count(/<details[^>]* open=""/g) !== details.filter((d) => d.props.open === 'true').length) return 'open where a disclosure is not marked open, or not where it is';
+  const quotes = all(doc, 'Quote');
+  const sourced = quotes.filter((q) => (q.props.source ?? '') !== '');
+  if (count(/<blockquote[ >]/g) !== quotes.length || count(/<\/blockquote>/g) !== quotes.length) return 'the <blockquote>s written are not the Quotes';
+  if (count(/<figure class="wge-quote-figure">\n\s*<blockquote /g) !== sourced.length || count(/<figure[ >]/g) !== sourced.length || count(/<\/figure>/g) !== sourced.length) return 'a figure where a quotation has no source, or none where it has';
+  if (count(/<\/blockquote>\n\s*<figcaption class="wge-quote-source">/g) !== sourced.length || count(/<figcaption[ >]/g) !== sourced.length) return 'a quotation\'s caption that is not its source';
+  if (count(/<figcaption class="wge-quote-source"><a href="/g) !== sourced.filter((q) => Object.hasOwn(q.props, 'cite')).length) return 'a source that links where the quotation names no address, or does not where it does';
+  if (count(/<hr[ >]/g) !== all(doc, 'Divider').length) return 'the <hr>s written are not the Dividers';
+  return null;
 }
 
 // A form (rendering.md §7.15): one <form> for each Form, sent to the server's address and with the
@@ -362,6 +466,18 @@ function all(node, type) {
 
 function countOf(node, type) {
   return (node.type === type ? 1 : 0) + (node.children ?? []).reduce((n, c) => n + countOf(c, type), 0);
+}
+
+// Every part stands where the schema lets it: none inside a part that excludes it, however deep (a
+// link in a button, a colour in a colour or a link, a link in an underline; rendering.md §7.18).
+function excludesProblem(node, excluded = new Set()) {
+  if (excluded.has(node.type)) return `${node.type} inside a part that excludes it`;
+  const inner = new Set([...excluded, ...(components.get(node.type)?.excludes ?? [])]);
+  for (const c of node.children ?? []) {
+    const problem = excludesProblem(c, inner);
+    if (problem) return problem;
+  }
+  return null;
 }
 
 function stripRaw(node) {
@@ -424,6 +540,8 @@ function invariant(source, ops) {
   if (fmt.serialize(doc) !== source) return 'untouched serialize differs from the source';
   const before = htmlProblem(doc) ?? htmlProblem(doc, true) ?? rawProblem(doc);
   if (before) return before;
+  const placed = excludesProblem(doc);
+  if (placed) return placed;
   const canonical = fmt.serializeCanonical(doc);
   const again = fmt.parse(canonical);
   if (fmt.serializeCanonical(again) !== canonical) return 'canonical is not stable';
@@ -437,6 +555,8 @@ function invariant(source, ops) {
   }
   const after = htmlProblem(doc) ?? htmlProblem(doc, true) ?? rawProblem(doc);
   if (after) return after;
+  const placedAfter = excludesProblem(doc);
+  if (placedAfter) return placedAfter;
   const output = fmt.serialize(doc);
   try {
     if (JSON.stringify(fmt.toJSON(fmt.parse(output))) !== JSON.stringify(fmt.toJSON(doc))) return 'edited output reads back as a different tree';
@@ -466,6 +586,9 @@ writeFileSync(out, JSON.stringify(cases));
 const errorsSeen = new Set(cases.filter((c) => c.js.error).map((c) => c.js.error[0]));
 const edited = cases.filter((c) => c.ops && c.js.output !== c.source).length;
 console.log(`generated ${cases.length} cases (${cases.filter((c) => c.js.error).length} parse errors, ${edited} changed by edits, codes: ${[...errorsSeen].sort().join(' ')})`);
+// How many lists were read (rendering.md §7.16), so a run shows they were tried.
+const readLists = cases.filter((c) => c.js.tree).map((c) => [countOf(c.js.tree, 'List'), countOf(c.js.tree, 'ListItem')]);
+console.log(`lists: ${readLists.filter(([n]) => n > 0).length} cases read with a list, ${readLists.reduce((s, [n]) => s + n, 0)} lists, ${readLists.reduce((s, [, k]) => s + k, 0)} items`);
 for (const x of violations.slice(0, 3)) console.log(`VIOLATION case ${x.i}: ${x.v}\n  source: ${JSON.stringify(x.source)}\n  ops:    ${JSON.stringify(x.ops)}`);
 console.log(`invariants: ${violations.length} violations`);
 if (violations.length > 0) process.exitCode = 1;

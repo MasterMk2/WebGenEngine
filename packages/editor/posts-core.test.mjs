@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { addressOf, cleanPath, cleanTitle, dateLabel, embedSrcFrom, fitWithin, FOOTER, HEADER, isPart, newPostId, PAGE_ID, pageHref, pageIdFor, partTemplate, postTemplate, today } from './posts-core.mjs';
+import { addressOf, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, FOOTER, HEADER, isPart, newPostId, PAGE_ID, pageHref, pageIdFor, partTemplate, postTemplate, today, youtubeEmbedFrom } from './posts-core.mjs';
 
 test('the inert preview (the site\'s header and footer) draws an embed and Html as frames, with no paths', async () => {
   const { createRenderer } = await import('../source/js/render.mjs');
@@ -31,6 +31,58 @@ test("an embed's place is taken out of a pasted <iframe>, or kept as typed", () 
   assert.equal(embedSrcFrom("  <IFRAME title='x' SRC='/map/viewer.html?v=1'></IFRAME> "), '/map/viewer.html?v=1');
   assert.equal(embedSrcFrom(' /map/viewer.html '), '/map/viewer.html');
   assert.equal(embedSrcFrom('<iframe data-src="x"></iframe>'), '<iframe data-src="x"></iframe>');
+});
+
+test("a YouTube video's addresses become its embed without cookies, keeping only its id and start (rendering.md §7.17)", () => {
+  const id = 'AbCdEfGhIj_';
+  const embed = `https://www.youtube-nocookie.com/embed/${id}`;
+  for (const [given, want] of [
+    [`https://www.youtube.com/watch?v=${id}`, embed],
+    [`https://www.youtube.com/watch?app=desktop&v=${id}&list=PLx&index=2`, embed],
+    [`https://m.youtube.com/watch?v=${id}&t=90`, `${embed}?start=90`],
+    [`https://music.youtube.com/watch?v=${id}`, embed],
+    [`www.youtube.com/watch?v=${id}&t=1m30s`, `${embed}?start=90`],
+    [`https://youtu.be/${id}?si=abc&t=1h2m3s`, `${embed}?start=3723`],
+    [`youtu.be/${id}`, embed],
+    [`https://www.youtube.com/shorts/${id}`, embed],
+    [`https://youtube.com/shorts/${id}/?feature=share`, embed],
+    [`https://www.youtube.com/live/${id}?t=5s`, `${embed}?start=5`],
+    [`https://www.youtube.com/embed/${id}?si=abc&start=30`, `${embed}?start=30`],
+    [`${embed}?start=30`, `${embed}?start=30`],
+    [`HTTPS://WWW.YOUTUBE.COM/watch?v=${id}`, embed],
+    [`https://www.youtube.com/watch?v=${id}#t=45`, `${embed}?start=45`],
+    // A start it cannot read, of 0 or longer than the rule takes: the video starts at its beginning.
+    [`https://youtu.be/${id}?t=abc`, embed],
+    [`https://youtu.be/${id}?t=0`, embed],
+    [`https://youtu.be/${id}?t=1000000`, embed],
+  ]) assert.equal(youtubeEmbedFrom(given), want, given);
+  // What is not one video on YouTube.
+  for (const given of [
+    'https://www.youtube.com/playlist?list=PLx', 'https://www.youtube.com/@channel', `https://www.youtube.com/watch?v=${id}x`,
+    'https://www.youtube.com/watch?v=short', `https://www.youtube.com/watch/${id}`, `https://youtu.be/${id}/x`, `https://www.youtube.com/embed/${id}/x`,
+    `https://www.youtube.com.evil.example/watch?v=${id}`, `https://evil.example/www.youtube.com/watch?v=${id}`, `https://www.youtube.com@evil.example/watch?v=${id}`,
+    `https://user@www.youtube.com/watch?v=${id}`, `https://www.youtube.com:8443/watch?v=${id}`, `javascript:alert(1)//www.youtube.com/watch?v=${id}`,
+    `ftp://www.youtube.com/watch?v=${id}`, `https://www.youtube.com/watch?v=${id.slice(0, 10)}%2F`, '', 'youtube', `/watch?v=${id}`,
+  ]) assert.equal(youtubeEmbedFrom(given), null, given);
+});
+
+test("a pasted video becomes its embed in an Embed's place; an address of YouTube's that is not a video is null", () => {
+  const pasted = '<iframe width="560" height="315" src="https://www.youtube.com/embed/AbCdEfGhIj_?si=x&amp;start=12" title="合成の動画 &quot;紹介&quot;" frameborder="0" allow="autoplay" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>';
+  assert.equal(embedSrcFrom(pasted), 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?start=12');
+  assert.equal(embedTitleFrom(pasted), '合成の動画 "紹介"');
+  assert.equal(embedTitleFrom('https://youtu.be/AbCdEfGhIj_'), null);
+  assert.equal(embedTitleFrom('<iframe title=" " src="/x"></iframe>'), null);
+  assert.equal(embedSrcFrom(' https://youtu.be/AbCdEfGhIj_ '), 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_');
+  assert.equal(embedSrcFrom('https://www.youtube.com/playlist?list=PLx'), null);
+  assert.equal(embedSrcFrom('https://www.youtube.com.evil.example/watch?v=AbCdEfGhIj_'), 'https://www.youtube.com.evil.example/watch?v=AbCdEfGhIj_', 'not YouTube: left for the source format to refuse');
+});
+
+test("a video's frame in the editor names it, its id and where it starts; other embeds keep their title", () => {
+  assert.equal(embedLabel({ src: 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_', title: '合成の動画' }), '動画（YouTube）：合成の動画（ID AbCdEfGhIj_）');
+  assert.equal(embedLabel({ src: 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?start=90', title: 't' }), '動画（YouTube）：t（ID AbCdEfGhIj_・1:30 から）');
+  assert.equal(embedLabel({ src: 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?start=3725', title: 't' }), '動画（YouTube）：t（ID AbCdEfGhIj_・1:02:05 から）');
+  assert.equal(embedLabel({ src: 'https://www.google.com/maps/embed?pb=1', title: '地図' }), null);
+  assert.equal(embedLabel({ src: '/map/viewer.html', title: '地図' }), null);
 });
 
 test('a new post ID is its date and four hex digits, and a valid page ID', () => {
