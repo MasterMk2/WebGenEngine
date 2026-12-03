@@ -132,7 +132,7 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-color-muted { --wge-ink: var(--wge-color-muted, color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background))); }
 /* Without the theme's own (color.alert): a red with a little of the text colour, so that it also
    reads on a dark page. */
-.wge-color-alert { --wge-ink: var(--wge-color-alert, color-mix(in srgb, #d1242f 85%, var(--wge-color-text))); }
+.wge-color-alert { --wge-ink: var(--wge-color-alert, color-mix(in srgb, #d1242f 75%, var(--wge-color-text))); }
 .wge-bg-primary { --wge-ink-share: 20%; --wge-ink-ground: var(--wge-color-on-primary); }
 .wge-bg-inverse { --wge-ink-share: 20%; --wge-ink-ground: var(--wge-color-on-inverse); }
 .wge-surface-card, .wge-surface-notice, .wge-surface-accent, :is(.wge-bg-primary, .wge-bg-inverse) .wge-table th { --wge-ink-share: 100%; }
@@ -140,7 +140,7 @@ small { font-size: var(--wge-font-size-sm); }
 /* A marker (Mark): a light ground of the theme's marker colour (color.marker, or a yellow light on the
    page's background) under words in the page's text colour, or in their own colour inside a Color, so
    that they read on any section. */
-.wge-mark { --wge-ink-share: 100%; background: var(--wge-color-marker, color-mix(in srgb, #ffd43b 45%, var(--wge-color-background))); color: var(--wge-color-text); }
+.wge-mark { --wge-ink-share: 100%; background: var(--wge-color-marker, color-mix(in srgb, #ffd43b 40%, var(--wge-color-background))); color: var(--wge-color-text); }
 .wge-color .wge-mark { color: var(--wge-ink); }
 /* An underline (Underline): two lines, so that it is not taken for a link, which has one (and on a
    coloured section the words' own colour). */
