@@ -42,6 +42,9 @@ let shown = null;
 let partSources = {};
 // Saves one after another; publishing waits for the last.
 let saving = Promise.resolve();
+// Whether the draft on the screen is not the one on the server yet (a save failed): publishing saves
+// it first, and does not publish the server's older one.
+let unsaved = false;
 
 function el(tag, props = {}, ...children) {
   const e = Object.assign(document.createElement(tag), props);
@@ -220,16 +223,19 @@ function choose(id) {
 
 function save() {
   const design = draftDesign();
+  unsaved = true;
   $('save-state').textContent = '保存しています…';
   saving = saving.then(async () => {
     const res = await call('/design/draft', { design, baseRevision: state.draft.revision });
     if (res.ok) {
       // A later choice made while this was on its way stays the draft on the screen.
       state.draft = { ...res.draft, design: draftDesign() };
+      unsaved = JSON.stringify(draftDesign()) !== JSON.stringify(design);
       $('save-state').textContent = '下書きに保存しました';
       return;
     }
     $('save-state').textContent = '';
+    if (res.reason === 'conflict') unsaved = false;
     if (res.reason === 'conflict') {
       state.draft = res.draft;
       drawAll();
@@ -246,6 +252,13 @@ function save() {
 async function publish() {
   $('publish').disabled = true;
   await saving;
+  // What is on the screen is what goes out: a draft whose save failed is saved again first.
+  if (unsaved) await save();
+  if (unsaved) {
+    drawActions();
+    status('publish-status', '下書きを保存できなかったので、公開しませんでした。つながってから、もう一度押してください。', 'error');
+    return;
+  }
   const res = await call('/design/publish', { revision: state.draft.revision });
   if (res.ok) {
     await load();
