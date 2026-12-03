@@ -101,6 +101,9 @@ function producibleClasses(withForms = false) {
     if (!comp.render || (comp.render.css === 'forms' && !withForms)) continue;
     if (comp.render.class) list.push(comp.render.class);
     if (comp.render.link) list.push(comp.render.link.class);
+    // A quotation's figure and caption, a disclosure's summary (rendering.md §7.16).
+    if (comp.render.caption) list.push(comp.render.caption.class, comp.render.caption.captionClass);
+    if (comp.render.summary) list.push(comp.render.summary.class);
     for (const entry of comp.render.classes ?? []) {
       const [name, prefix = name] = entry.split(':');
       const attr = comp.attributes.find((a) => a.name === name);
