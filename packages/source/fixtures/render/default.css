@@ -156,11 +156,12 @@ small { font-size: var(--wge-font-size-sm); }
 :is(.wge-bg-primary, .wge-bg-inverse) :is(.wge-divider, .wge-details) { --wge-rule: color-mix(in srgb, currentColor 45%, transparent); }
 :is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) :is(.wge-divider, .wge-details) { --wge-rule: var(--wge-color-border, color-mix(in srgb, currentColor 22%, transparent)); }
 /* A divider goes across its column. In a stack or a grid their gap sets it apart (across every
-   column of a grid); in a horizontal stack it stands upright between its neighbours. */
-.wge-divider { width: 100%; height: 0; margin-block: var(--wge-space-md); border: 0; border-block-start: 1px solid var(--wge-rule); }
+   column of a grid); in a horizontal stack it stands upright between its neighbours. Its colour is
+   its ground's text colour (browsers give <hr> a grey of their own). */
+.wge-divider { width: 100%; height: 0; margin-block: var(--wge-space-md); border: 0; border-block-start: 1px solid var(--wge-rule); color: inherit; }
 :is(.wge-stack, .wge-grid) > .wge-divider { margin-block: 0; }
 .wge-grid > .wge-divider { grid-column: 1 / -1; }
-.wge-direction-horizontal > .wge-divider { align-self: stretch; width: auto; height: auto; border-block-start: 0; border-inline-start: 1px solid var(--wge-rule); }
+.wge-direction-horizontal > .wge-divider { align-self: stretch; width: auto; height: auto; margin-inline: 0; border-block-start: 0; border-inline-start: 1px solid var(--wge-rule); }
 /* A quotation is set in by a line of the main colour on its start side; its source (a figure's
    caption) is under it, smaller and quieter, after a dash. :where() has no weight, so the browser's
    own margins go but a section's centred column (.wge-section > *) stays. */
@@ -179,9 +180,10 @@ small { font-size: var(--wge-font-size-sm); }
    question's line goes to the frame's edges so that all of it can be pressed (2.75rem high). The ring
    that shows the keyboard's place weighs less than a coloured section's (:where), so it takes its colour. */
 .wge-details { padding-inline: var(--wge-space-md); border: 1px solid var(--wge-rule); border-radius: var(--wge-radius); }
-.wge-details-summary { display: flex; align-items: center; gap: var(--wge-space-sm); min-height: 2.75rem; margin-inline: calc(-1 * var(--wge-space-md)); padding: var(--wge-space-xs) var(--wge-space-md); border-radius: var(--wge-radius); font-weight: 700; line-height: 1.5; cursor: pointer; list-style: none; }
+.wge-details-summary { display: flex; align-items: flex-start; gap: var(--wge-space-sm); min-height: 2.75rem; margin-inline: calc(-1 * var(--wge-space-md)); padding: 0.625rem var(--wge-space-md); border-radius: var(--wge-radius); font-weight: 700; line-height: 1.5; cursor: pointer; list-style: none; }
 .wge-details-summary::-webkit-details-marker { display: none; }
-.wge-details-summary::before { content: ""; display: inline-block; flex: none; vertical-align: middle; width: 0.5em; height: 0.5em; margin-inline: 0.125em 0.25em; border-block-end: 2px solid currentColor; border-inline-end: 2px solid currentColor; transform: rotate(-45deg); }
+/* The mark stands by the question's first line, however many lines it takes. */
+.wge-details-summary::before { content: ""; display: inline-block; flex: none; vertical-align: middle; width: 0.5em; height: 0.5em; margin-block-start: 0.5em; margin-inline: 0.125em 0.25em; border-block-end: 2px solid currentColor; border-inline-end: 2px solid currentColor; transform: rotate(-45deg); }
 .wge-details[open] > .wge-details-summary::before { transform: rotate(45deg); }
 .wge-details-summary:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
 :where(.wge-details-summary):focus-visible { outline: 2px solid var(--wge-color-primary); outline-offset: 2px; }
