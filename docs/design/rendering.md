@@ -121,7 +121,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 - 共通テストデータ（`fixtures/render/cases.json`）を、JS と PHP の両方で通す
 - スキーマから作られうるクラスのすべてに、CSS の規則があることを確かめる（`base.css` の書き漏れを防ぐ）
 - 無作為テスト（`differential/`）では、HTML が JS と PHP で一致することに加えて、次の 2 点を確かめる。Html の箱の中身は利用者が書いたものなので除く
-  - 出る属性が `class` `href` `src` `alt` `width` `height` `loading` `decoding` `title` `scope` `aria-label` `aria-current` `target` `rel` だけであること（`width` `height` は 2026-11-24、`target` `rel` は 2026-11-30 に足した。フォームの属性は §7.15）。`target` は `_blank` だけで `rel="noopener"` と組、`loading` は `lazy`・`eager`
+  - 出る属性が `class` `href` `src` `alt` `width` `height` `loading` `decoding` `title` `scope` `aria-label` `aria-current` `target` `rel` だけであること（`width` `height` は 2026-11-24、`target` `rel` は 2026-11-30 に足した。フォームの属性は §7.15。引用の `cite`、折りたたみの `open`、動画の `allow` `allowfullscreen` `referrerpolicy` は §7.16）。`target` は `_blank` だけで `rel="noopener"` と組、`loading` は `lazy`・`eager`
   - 使ったクラスのすべてに CSS の規則があること
 - Html の無害化（§7）
   - 共通テストデータで、スクリプト、イベントの属性（`on…`）、`javascript:` などの URL、`svg` や `iframe` が消えることと、許した書き方が元のまま残ることを確かめる
@@ -172,6 +172,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 - エディタ：挿入の一覧の「地図・埋め込み」。「埋め込む場所」に、Google マップの「地図を埋め込む」の `<iframe …>` をそのまま貼ると、`src` だけを取り出す（`posts-core.mjs` の `embedSrcFrom`）
 - `sandbox` は付けていない。載せられる場所を限ったため。埋め込んだこのサイトのページ（地図の画面など）が、親のページの表示を移すことがあるため
 - 無作為テストでは、`<iframe>` がすべて閉じていることと、`src` が `embedSources` の規則を満たすことを確かめる
+- YouTube の動画（Cookie を使わない埋め込み）は §7.16 で足した
 
 ## 7.3 表（2026-11-25）
 
@@ -408,6 +409,83 @@ CSS は `base.css` の `/* @forms */` から `/* @end */` までの塊。`styles
 - 共通テストデータ（JS、PHP 8.3.36・8.5.12、320 件）：送れない形・送り先のある形・英語の言葉と選択肢の無い選択と空のフォーム・ヘッダーのフォームは送らない、`forms` 付きの CSS（`fixtures/render/forms.css`）とクラスの網羅、名前と選択肢と置き場所の誤り 18 件、編集操作（欄・ボタンはフォームの中だけ、フォームの中にフォームは入らない）
 - 無作為テスト（種 7・11・23 で各 2 万件。フォームの生成器を足し、送り先を渡した書き出しも JS と PHP で比べる）：食い違い 0 件（PHP 8.3.36・8.5.12）、不変条件の違反 0 件。フォームの読めたケースは種ごとに約 560 件、欄は約 430 個。足した不変条件：`<form>` は Form と同じ数・送り先はサーバーが渡したときだけで値はそのフォームのもの・隠し欄は送れるときだけ 1 つ・送れないときは注記とボタンの `disabled`・入力にはすべて対の `label`・補足の `id` がある・フォームと欄の名前が重ならないページでは `id` が重ならない・属性は決まったものと決まった値だけ
 - 壊した複製（送れないのにボタンを押せる、`label` の `for` をずらす）で違反が出ることも確かめた
+
+## 7.16 区切り線・引用・折りたたみ・YouTube の動画（2026-12-03）
+
+記事やお知らせのページでよく使う 4 つを足した。**これらを使わないページの HTML は 1 バイトも変わらない**（`style.css` は下の規則のぶん増える）。公開ページにスクリプトは出さない。
+
+| 部品 | 種類・置ける場所 | 属性 | 書き出すもの |
+|---|---|---|---|
+| `Divider`（区切り線） | `void`。ブロックの置ける所ならどこでも（`children` を決めた表・行・メニュー・フォーム・引用の中は除く） | なし | `<hr class="wge-divider">` |
+| `Quote`（引用） | `container`。中は `Text` だけ | `source`（出典。だれの言葉か・どこからか。任意）・`cite`（出典のアドレス。型 `url`。任意） | 出典が無い（空を含む）とき `<blockquote class="wge-quote" cite="…">`。あるときは `<figure class="wge-quote-figure">` で包み、`</blockquote>` のあとに `<figcaption class="wge-quote-source">出典</figcaption>`。`cite` もあれば出典をそのアドレスへのリンクにする |
+| `Details`（折りたたみ） | `container`。中は `Text`・`Button`・`Image`・`Embed`・`Table`・`Quote`・`Divider`・`Html` | `summary`（見出し。必須）・`open`（`true` だけ） | `<details class="wge-details">`（`open="true"` なら `open=""`）の最初の行に `<summary class="wge-details-summary">見出し</summary>`、そのあとに中身 |
+| `Embed`（YouTube の動画） | 前と同じ（§7.2） | `src` に `https://www.youtube-nocookie.com/embed/<動画 ID>`、開始の時刻があれば `?start=<秒>` | 前と同じ `<iframe>` の `loading="lazy"` のあとに `allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen="" referrerpolicy="strict-origin-when-cross-origin"` |
+
+```html
+<figure class="wge-quote-figure">
+  <blockquote class="wge-quote" cite="https://example.com/book">
+    <p class="wge-text">引用の文</p>
+  </blockquote>
+  <figcaption class="wge-quote-source"><a href="https://example.com/book">作者『本』</a></figcaption>
+</figure>
+<details class="wge-details">
+  <summary class="wge-details-summary">駐車場はありますか？</summary>
+  <p class="wge-text">会場の北側に 50 台あります。</p>
+</details>
+```
+
+書き出しの仕組み（§2 の対応表に足した）:
+
+- `render.caption`（引用）: `attr` の属性が空でなければ、部品の要素を `<figure class>` で包み、`captionClass` の `<figcaption>` を後ろに書く。`href` の属性があれば、出典の文字をそのリンクにする。エディタのプレビューでは `data-wge-path` を外側の `<figure>` に付ける（出典を押しても引用が選ばれる）。エディタは引用の段落を `<figure>` の中の `<blockquote>` から数える（`childBlocks`）
+- `render.summary`（折りたたみ）: `attr` の属性の値を、中身の前に `<summary class>` で書く
+- `render.editTag` を箱（`container`）でも読む（JS の `annotate`・`inert` だけ）: 折りたたみはプレビューでは `<div>`、見出しの行も `<div>` にする。プレビューで見出しを押しても閉じず、いつも開いた形で中身を書ける（印はプレビューの CSS で下向き）
+- `render.sourceAttrs`（埋め込み）: その属性の値がスキーマの `embedRules` の接頭辞で始まれば、その決まりの `attrs` を決まった順に書く。地図とこのサイトのページには決まりが無いので、前と同じ
+- スキーマの `embedRules`（`embedSources` と並ぶ）: 接頭辞ごとに、残り全体の形 `rest`（`[A-Za-z0-9_-]{11}(?:\?start=[1-9][0-9]{0,5})?`）と、`<iframe>` に足す属性 `attrs`。パーサー（JS・PHP。PHP は `/D`）・書き出し器・無作為テストが同じ決まりを読む
+
+決めたこと（実装の担当の判断。持ち主の決定ではない）:
+
+- 出典は `<figure>` と `<figcaption>` にした。HTML の仕様（WHATWG）は、出典を `<blockquote>` の中に書かず、外（`figure` の `figcaption` など）に書くよう求めている。出典の無い引用は `<figure>` で包まない（読み上げで中身の無い「図」と言われないように）
+- `cite` の属性はブラウザが見せないので、出典もあるときは出典の文字をリンクにした。型は `url`（危ない方式は断る。サイトでは `/` の場所を深さで直す。`Site::relink` が型で見るので、サーバーは変えていない）。出典の前の「— 」は CSS（`::before`）。言葉ではないので、日英の言葉は要らない
+- 折りたたみの見出しは部品（`Summary`）にせず、`Details` の必須の属性にした（source-format.md §4.1）。代わりに、見出しに太字やリンクは入れられない（`<summary>` の中のリンクは開閉と取り合うので、入れないほうがよい）。見出しはプレビューの上ではなく右の欄で書く
+- 初めから開いておく `open` を入れた（よくある質問の 1 つ目を開いておく、など）。値は `true` だけ（`with` で `open=""`）
+- 開閉・キーボード（Enter と Space）・読み上げは、ブラウザの `<details>` に任せた。Chromium のアクセシビリティの木では、見出しの文を名前にした「グループ」になる（Playwright の `ariaSnapshot` で確かめた）
+- 印（＞、開くと下向き）は CSS の線で描き、ブラウザの三角は消した（`display: flex`・`list-style: none`・`::-webkit-details-marker`）。長い見出しが折り返しても、印は 1 行目の横
+- 見出しの行は枠の端から端まで押せ、高さは 2.75rem 以上。キーボードの位置の枠は `:where()` で軽くし、色付きの区画とカードの決まりの色（§7.7）に従う
+- 線の色（区切り線・折りたたみの枠）: テーマの `color.border`、無ければ文字の色の 22%。色付きの区画（`primary`・`inverse`）では区画の文字の色の 45%、カード・お知らせ枠・上に線のカードの中ではページの色に戻す。ブラウザが `<hr>` に付ける灰色は消す（`color: inherit`）。引用の左の線は主な色、色付きの区画では区画の文字の色
+- 区切り線は、区画の中では列の幅、並びと格子の中では上下の余白を 0 にして間隔に任せ、格子ではすべての列にまたがる。横の並びの中では縦の線になる（ブラウザの `<hr>` の左右の `auto` の余白も消す。消さないと両隣を押し広げた）
+- 引用と折りたたみを区画に直に置いても、区画の列の中央にそろう（ブラウザの余白は `:where()` で消し、`.wge-section > *` の `margin-inline: auto` を残す）
+- YouTube は Cookie を使わない埋め込み（`www.youtube-nocookie.com/embed/`）だけを許す。`www.youtube.com/embed/`・`watch?v=` などのアドレスはソースでは断り、エディタが貼り付けのときに直す（editor-ux.md §3.9）
+- 開始の時刻は残す（`?start=秒`。1〜999999）。ほかのパラメーター（`autoplay`・`list`・`si` など）は書けない。動画 ID は英数字と `_` `-` の 11 文字
+- `<iframe>` の属性: `allow` は YouTube の埋め込みのコードの既定から `autoplay` を外したもの（自動再生のパラメーターは書けないので要らない）。`allowfullscreen` は全画面のボタンのため。`referrerpolicy="strict-origin-when-cross-origin"` は、YouTube が参照元の無い埋め込みの再生を断るため（サイトやサーバーが `no-referrer` などを決めていても、この `<iframe>` にはサイトのオリジンだけを送る）。`sandbox` は付けない（§7.2 と同じ）
+- 閲覧者の端末と YouTube: Cookie を使わない埋め込みでも、`<iframe>` が画面に近づいて読み込まれた時点で、閲覧者の端末は YouTube と Google のホストにつながる。1 回だけ実際に読み込んで測ったホストは `www.youtube-nocookie.com`・`www.google.com`・`fonts.gstatic.com`・`i.ytimg.com`・`yt3.ggpht.com`・`www.gstatic.com`・`jnn-pa.googleapis.com`、再生で `*.googlevideo.com`。埋め込みの中の `document.cookie` は空だった
+
+確かめたこと:
+
+- 共通テストデータ（JS、PHP 8.3.36・8.5.12、358 件）: 書き出し 4 件（動画と地図の並び、区切り線を並び・格子・色付きの区画のカード・ページに、引用の出典あり・リンクあり・空の出典・アドレスだけ・空の引用、折りたたみの開いた形・中に置けるもの・空の折りたたみ）、誤り 32 件（動画 ID の長さと文字、`../`、ID のあとの `/`、`autoplay`、`start=0`・`09`・7 桁、`#t=`、`www.youtube.com`、`watch?v=`、大文字のホスト、似た名前のホスト、`http`、`\`、改行、区切り線の中身と属性と置き場所、引用の中の見出し・引用・文字・危ないアドレス・空白、折りたたみの見出しなし・`open` の値・中の区画・折りたたみ・見出し）、読み取り 1 件（属性の並び・コメント）、編集 1 件（置ける場所・見出しは消せない・`open` の値・`cite` の方式）。CSS の正解 3 つ（`default.css`・`forms.css`・`looks.css`）は足した行だけが増えた
+- 無作為テスト（種 7・11・23 で各 2 万件）: JS と PHP の食い違い 0 件（PHP 8.3.36・8.5.12）、不変条件の違反 0 件。読めたケースに、種ごとに折りたたみ約 460〜520 個、引用約 610 個（うち出典つき約 220〜250 個）、区切り線約 760〜820 個、YouTube の `<iframe>` 約 65〜77 個
+  - 足した不変条件: R4 の属性に `cite`・`open`・`allow`・`allowfullscreen`・`referrerpolicy` を足し、`open` は `<details>` だけ、`cite` は `<blockquote>` だけで `url` の決まりどおり。動画の 3 つの属性は、決まりのある接頭辞の `<iframe>` にだけ、全部そろって決まった順に出る。`<details>` は `Details` と同じ数で、どれも最初が `<summary>`（`<summary>` はほかに無い）、`open=""` は開いておくものだけ。`<blockquote>` は `Quote` と同じ数、`<figure>`・`<figcaption>` は出典のある引用と同じ数、出典のリンクは `cite` もある引用だけ。`<hr>` は `Divider` と同じ数
+  - 壊した複製 5 通り（地図の `<iframe>` にも動画の属性を書く、動画 ID の決まりを外す、見出しを書かない、出典の無い引用も `<figure>` で包む、`cite` の型を `string` にする）で、それぞれ違反が出ることを確かめた
+- サーバーのテスト（PHP 8.3.36・8.5.12）: 1102・単独の形 550・運用 192・フォーム 124 件が、前と同じ件数で通る（サーバーは変えていない）
+- 開発用サーバー（`run-dev.sh php:8.3-apache 8795 - 合成の祭`）に合成の見本を公開し、Playwright の Chromium で 1280px と 375px を確かめた
+  - 公開ページにスクリプトは 0。折りたたみはクリックで開いて閉じ、Tab で見出しの行に来て Enter で開き Space で閉じる。キーボードの位置の枠は、ページの地で主な色、主な色の区画で白
+  - 区切り線は、ページ・折りたたみ・格子・カードで文字の色の 22%、主な色と反転の区画で白の 45%。格子では格子の幅いっぱい、横の並びでは高さ 27px の縦の線
+  - 区画に直に置いた折りたたみ・区切り線・引用が、区画の列と同じ左端と幅（1280px で x=128・幅 1024、375px で x=16・幅 343）
+  - ui-audit で、小さすぎる押し領域・名前の無い操作・コントラスト不足・小さい文字・横のはみ出しが、どちらの幅でも 0
+  - YouTube の埋め込みを 1 回だけ実際に読み込んだ: `www.youtube-nocookie.com/embed/<ID>?start=5` の枠に動画が出て、押すと 5 秒から再生が進んだ。最初の要求の参照元はサイトのオリジン（`http://127.0.0.1:8795/`）
+
+まだのこと:
+
+- 折りたたみの見出しと動画の題名に、空の値を書ける（属性の型 `string` は空を許す。今の `Embed` の `title` と同じ）。空なら名前の無い操作になるので、エディタで知らせるか、空を断る型を足すか
+- 閲覧者が押すまで YouTube につながない形（押すと読み込む見本の画像など）。公開ページにスクリプトを出さない決まりと、サムネイルの画像も YouTube から取ることになる点をどうするか
+- 再生リスト・チャンネル・終わりの時刻（`end`）・字幕の既定など、動画 ID と開始の時刻のほかのパラメーター
+- Safari・Firefox と、スマートフォンの実機での開閉と印の向き。読み上げソフトの実機（NVDA・VoiceOver）での開閉の状態の読み上げ。ページ内の検索で閉じた中身の文字が見つかったときに開くか
+- 印刷すると、閉じた折りたたみの中身は出ない（ブラウザの決まりのまま）
+
+持ち主の判断を待つこと:
+
+- 引用と折りたたみの中に置ける部品（`children`）の範囲。見出し・並び・格子を入れたいか
+- YouTube の `allow` の中身（`clipboard-write`・`web-share`・`accelerometer`・`gyroscope` を残すか）
+- 閲覧者の端末が YouTube と Google につながることを、サイトのプライバシーの説明でどう扱うか（WGE の側で注記を出すか）
 
 ## 8. まだ決めていないこと
 
