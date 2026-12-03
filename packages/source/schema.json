@@ -128,7 +128,7 @@
     {
       "name": "Quote",
       "kind": "container",
-      "children": ["Text"],
+      "children": ["Text", "List"],
       "attributes": [
         { "name": "source", "type": "string" },
         { "name": "cite", "type": "url" }
@@ -138,7 +138,7 @@
     {
       "name": "Details",
       "kind": "container",
-      "children": ["Text", "Button", "Image", "Embed", "Table", "Quote", "Divider", "Html"],
+      "children": ["Text", "List", "Button", "Image", "Embed", "Table", "Quote", "Divider", "Html"],
       "attributes": [
         { "name": "summary", "type": "string", "required": true },
         { "name": "open", "type": "enum", "values": ["true"] }
@@ -231,6 +231,22 @@
         { "name": "target", "type": "enum", "values": ["_blank"] }
       ],
       "render": { "tag": "a", "class": "wge-nav-link", "attrs": ["href", "aria-current", "target"], "with": { "target": [["rel", "noopener"]] } }
+    },
+    {
+      "name": "List",
+      "kind": "container",
+      "children": ["ListItem"],
+      "attributes": [
+        { "name": "ordered", "type": "enum", "values": ["true"] }
+      ],
+      "render": { "tag": "ul", "class": "wge-list", "tagWith": { "ordered": "ol" } }
+    },
+    {
+      "name": "ListItem",
+      "kind": "text",
+      "parents": ["List"],
+      "attributes": [],
+      "render": { "tag": "li" }
     },
     {
       "name": "Form",

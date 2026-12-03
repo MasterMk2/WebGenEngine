@@ -201,7 +201,7 @@ export function createRenderer(schema, theme, baseCss) {
     return s;
   }
 
-  // The attributes the place an Embed loads from asks for (embedRules, rendering.md §7.16): a video
+  // The attributes the place an Embed loads from asks for (embedRules, rendering.md §7.17): a video
   // player's, after the fixed ones. Other places get none, so their iframes are as before.
   function sourceAttrs(r, props) {
     const value = r.sourceAttrs ? props[r.sourceAttrs] : undefined;
@@ -212,7 +212,11 @@ export function createRenderer(schema, theme, baseCss) {
 
   function openTag(comp, node, path) {
     const r = comp.render;
-    const tag = r.tag.replace(/\{([a-z]+)\}/g, (_, k) => node.props[k]);
+    let tag = r.tag.replace(/\{([a-z]+)\}/g, (_, k) => node.props[k]);
+    // A tag chosen by an attribute that is there (a numbered list is <ol>, rendering.md §7.16).
+    for (const [attr, other] of Object.entries(r.tagWith ?? {})) {
+      if (Object.prototype.hasOwnProperty.call(node.props, attr)) tag = other;
+    }
     let s = `<${tag}`;
     if (path) s += ` data-wge-path="${path.join('.')}"`;
     const classes = classesOf(comp, node.props);
@@ -277,7 +281,7 @@ export function createRenderer(schema, theme, baseCss) {
     return open + kids.map((k) => `\n${inner}${k}`).join('') + `\n${indent}</${tag}>`;
   }
 
-  // A block with lines of its own around its children (rendering.md §7.16). A disclosure writes its
+  // A block with lines of its own around its children (rendering.md §7.17). A disclosure writes its
   // summary first, from an attribute. A quotation with a source goes in a <figure>, the source as its
   // caption: a link when the quotation names its address. In the editor a block that HTML draws as a
   // control (a disclosure) is a plain box (render.editTag), so no click or key there folds it and it
@@ -332,7 +336,7 @@ export function createRenderer(schema, theme, baseCss) {
     // A form, its fields and its button (rendering.md §7.15).
     if (comp.render.field) return renderField(node, indent, at, labels);
     if (comp.render.form) return renderForm(comp, node, indent, path, trustRaw, inert, labels, at);
-    // A disclosure and a quotation (rendering.md §7.16).
+    // A disclosure and a quotation (rendering.md §7.17).
     if (comp.render.summary || comp.render.caption) return renderFramed(comp, node, indent, path, trustRaw, inert, labels, at);
     if (comp.render.submit) {
       // Written in, in the editor: a button would take the space key and the caret.
@@ -369,7 +373,7 @@ export function createRenderer(schema, theme, baseCss) {
   // `lang` is the page's language (a form's words), and `formAction(props)` where a form sends, or
   // null when it cannot be sent (rendering.md §7.15).
   // `embedLabel(props)` names an Embed's frame in the editor (a video's title and id, rendering.md
-  // §7.16); without it, or when it gives nothing, the frame shows the Embed's title.
+  // §7.17); without it, or when it gives nothing, the frame shows the Embed's title.
   function renderFragment(doc, indent = '', { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null, embedLabel = null } = {}) {
     const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction, embed: embedLabel };
     return doc.children

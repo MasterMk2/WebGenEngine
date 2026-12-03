@@ -116,7 +116,7 @@ final class SourceFormat
     // An Embed's address starts with one of the listed prefixes; "/" means a page of this site,
     // never "//" (another host). A backslash is refused before this: browsers read it as "/".
     // A prefix with a rule (embedRules) takes only the rest its pattern names, whole: a video's id
-    // and its start, nothing else (rendering.md §7.16).
+    // and its start, nothing else (rendering.md §7.17).
     private function embedAllowed(string $value): bool
     {
         foreach ($this->embedSources as $source) {

@@ -33,7 +33,7 @@ test("an embed's place is taken out of a pasted <iframe>, or kept as typed", () 
   assert.equal(embedSrcFrom('<iframe data-src="x"></iframe>'), '<iframe data-src="x"></iframe>');
 });
 
-test("a YouTube video's addresses become its embed without cookies, keeping only its id and start (rendering.md §7.16)", () => {
+test("a YouTube video's addresses become its embed without cookies, keeping only its id and start (rendering.md §7.17)", () => {
   const id = 'AbCdEfGhIj_';
   const embed = `https://www.youtube-nocookie.com/embed/${id}`;
   for (const [given, want] of [

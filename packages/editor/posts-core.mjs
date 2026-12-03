@@ -166,7 +166,7 @@ export function embedTitleFrom(value) {
   return title === '' ? null : title;
 }
 
-// YouTube's own hosts (rendering.md §7.16), compared whole: a lookalike host is not one of them.
+// YouTube's own hosts (rendering.md §7.17), compared whole: a lookalike host is not one of them.
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtube-nocookie.com', 'www.youtube-nocookie.com', 'youtu.be']);
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 // The longest start the schema's rule takes (6 digits).

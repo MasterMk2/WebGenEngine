@@ -88,7 +88,7 @@ export function createSourceFormat(schema) {
   // An Embed's address starts with one of the listed prefixes; "/" means a page of this site,
   // never "//" (another host). A backslash is refused before this: browsers read it as "/".
   // A prefix with a rule (embedRules) takes only the rest its pattern names, whole: a video's id
-  // and its start, nothing else (rendering.md §7.16).
+  // and its start, nothing else (rendering.md §7.17).
   const embedRests = new Map(Object.entries(schema.embedRules ?? {}).map(([s, rule]) => [s, new RegExp(`^(?:${rule.rest})$`)]));
   const embedAllowed = (value) => embedSources.some((s) => (s === '/' ? value.startsWith('/') && !value.startsWith('//')
     : value.startsWith(s) && (!embedRests.has(s) || embedRests.get(s).test(value.slice(s.length)))));

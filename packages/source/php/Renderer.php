@@ -251,6 +251,12 @@ final class Renderer
     {
         $r = $comp['render'];
         $tag = (string) preg_replace_callback('/\{([a-z]+)\}/', static fn (array $m): string => $node->props[$m[1]], $r['tag']);
+        // A tag chosen by an attribute that is there (a numbered list is <ol>, rendering.md §7.16).
+        foreach ($r['tagWith'] ?? [] as $attr => $other) {
+            if (array_key_exists((string) $attr, $node->props)) {
+                $tag = $other;
+            }
+        }
         $s = '<' . $tag;
         $classes = $this->classesOf($comp, $node->props);
         if ($classes !== []) {
@@ -260,7 +266,7 @@ final class Renderer
     }
 
     /**
-     * The attributes the place an Embed loads from asks for (embedRules, rendering.md §7.16): a video
+     * The attributes the place an Embed loads from asks for (embedRules, rendering.md §7.17): a video
      * player's, after the fixed ones. Other places get none, so their iframes are as before.
      */
     private function sourceAttrs(array $r, array $props): string
@@ -408,7 +414,7 @@ final class Renderer
         return $out . "\n" . $indent . '</' . $tag . '>';
     }
 
-    // A block with lines of its own around its children (rendering.md §7.16). A disclosure writes its
+    // A block with lines of its own around its children (rendering.md §7.17). A disclosure writes its
     // summary first, from an attribute. A quotation with a source goes in a <figure>, the source as
     // its caption: a link when the quotation names its address.
     private function renderFramed(array $comp, Node $node, string $indent, bool $trustRaw, array $ctx): string
@@ -465,7 +471,7 @@ final class Renderer
             [$tag, $open] = $this->openTag($comp, $node);
             return (($ctx['form']['live'] ?? false) ? $open : substr($open, 0, -1) . ' disabled="">') . $this->inline($node->children) . '</' . $tag . '>';
         }
-        // A disclosure and a quotation (rendering.md §7.16).
+        // A disclosure and a quotation (rendering.md §7.17).
         if (isset($comp['render']['summary']) || isset($comp['render']['caption'])) {
             return $this->renderFramed($comp, $node, $indent, $trustRaw, $ctx);
         }

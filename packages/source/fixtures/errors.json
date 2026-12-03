@@ -157,5 +157,15 @@
   {"name":"form: a choice with a space at its start","source":"<Form name=\"a\"><Field type=\"select\" name=\"a\" label=\"x\" options=\" a|b\" /></Form>","error":{"code":"E_INVALID_VALUE","line":1,"column":64}},
   {"name":"form: a choice with a line break","source":"<Form name=\"a\"><Field type=\"select\" name=\"a\" label=\"x\" options=\"a&#10;b\" /></Form>","error":{"code":"E_INVALID_VALUE","line":1,"column":64}},
   {"name":"form: 31 choices","source":"<Form name=\"a\"><Field type=\"select\" name=\"a\" label=\"x\" options=\"c0|c1|c2|c3|c4|c5|c6|c7|c8|c9|c10|c11|c12|c13|c14|c15|c16|c17|c18|c19|c20|c21|c22|c23|c24|c25|c26|c27|c28|c29|c30\" /></Form>","error":{"code":"E_INVALID_VALUE","line":1,"column":64}},
-  {"name":"form: a choice of 101 characters","source":"<Form name=\"a\"><Field type=\"select\" name=\"a\" label=\"x\" options=\"あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ\" /></Form>","error":{"code":"E_INVALID_VALUE","line":1,"column":64}}
+  {"name":"form: a choice of 101 characters","source":"<Form name=\"a\"><Field type=\"select\" name=\"a\" label=\"x\" options=\"あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ\" /></Form>","error":{"code":"E_INVALID_VALUE","line":1,"column":64}},
+  {"name":"list: an item outside a list","source":"<Stack>\n  <ListItem>x</ListItem>\n</Stack>","error":{"code":"E_NOT_ALLOWED_HERE","line":2,"column":3}},
+  {"name":"list: a paragraph straight in a list","source":"<List>\n  <Text>x</Text>\n</List>","error":{"code":"E_NOT_ALLOWED_HERE","line":2,"column":3}},
+  {"name":"list: words straight in a list","source":"<List>x</List>","error":{"code":"E_TEXT_IN_BLOCK","line":1,"column":7}},
+  {"name":"list: no list inside an item (lists do not nest in v0)","source":"<List><ListItem>a<List><ListItem>b</ListItem></List></ListItem></List>","error":{"code":"E_NOT_ALLOWED_HERE","line":1,"column":18}},
+  {"name":"list: no comment inside an item","source":"<List><ListItem>a<!-- x --></ListItem></List>","error":{"code":"E_COMMENT_IN_INLINE","line":1,"column":18}},
+  {"name":"list: not in a table cell","source":"<Table><Row><Cell><List></List></Cell></Row></Table>","error":{"code":"E_NOT_ALLOWED_HERE","line":1,"column":19}},
+  {"name":"list: not in a menu","source":"<Nav><List></List></Nav>","error":{"code":"E_NOT_ALLOWED_HERE","line":1,"column":6}},
+  {"name":"list: not in a form","source":"<Form name=\"a\"><List></List></Form>","error":{"code":"E_NOT_ALLOWED_HERE","line":1,"column":16}},
+  {"name":"list: numbered only as \"true\"","source":"<List ordered=\"false\"></List>","error":{"code":"E_INVALID_VALUE","line":1,"column":15}},
+  {"name":"list: an item has no attributes","source":"<List><ListItem value=\"2\">x</ListItem></List>","error":{"code":"E_UNKNOWN_ATTRIBUTE","line":1,"column":17}}
 ]

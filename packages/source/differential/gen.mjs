@@ -60,7 +60,7 @@ function attrValue(attr) {
       'https://www.google.com/maps/embed?pb=1&amp;z=2', 'https://maps.google.com/maps?q=x&amp;output=embed', '/map/viewer.html?v=1', '/',
       '//evil.example/x', '/\\evil.example', 'https://evil.example/x', 'https://www.google.com/maps/embedded', 'HTTPS://www.google.com/maps/embed?x',
       'map/x.html', 'javascript:x', 'https://www.google.com.evil.example/maps/embed?x',
-      // A video (rendering.md §7.16): its id and start, and what its rule refuses.
+      // A video (rendering.md §7.17): its id and start, and what its rule refuses.
       'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_', 'https://www.youtube-nocookie.com/embed/a-b_c-D9xyZ?start=90',
       'https://www.youtube-nocookie.com/embed/', 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj', 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?autoplay=1',
       'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?start=0', 'https://www.youtube-nocookie.com/embed/../../x/AbCdEfGhIj_', 'https://www.youtube.com/embed/AbCdEfGhIj_',
@@ -136,19 +136,33 @@ function form(depth) {
   return s + pick(['\n' + '  '.repeat(depth), '']) + '</Form>';
 }
 // A quotation or a disclosure as its rules want it (only the blocks its children name, a few of
-// them containers' own forms), with the spacing varied (rendering.md §7.16).
+// them containers' own forms), with the spacing varied (rendering.md §7.17).
 function framed(comp, depth) {
   const indent = '  '.repeat(depth + 1);
   let s = `<${comp.name}${attrs(comp)}>`;
   const n = Math.floor(rand() * 4);
   for (let i = 0; i < n; i++) {
     const kid = components.get(pick(comp.children));
-    const one = kid.name === 'Table' ? table(depth + 1) : kid.name === 'Quote' ? framed(kid, depth + 1)
+    const one = kid.name === 'Table' ? table(depth + 1) : kid.name === 'List' ? list(depth + 1) : kid.name === 'Quote' ? framed(kid, depth + 1)
       : kid.kind === 'void' ? `<${kid.name}${attrs(kid)} />`
         : kid.kind === 'raw' ? `<Html>${pick(RAW)}</Html>` : `<${kid.name}${attrs(kid)}>${inline(0, kid.excludes ?? [])}</${kid.name}>`;
     s += pick(['\n' + indent, '\n', ' ', '']) + (chance(0.1) ? `<!--${pick([' メモ ', ''])}-->` : one);
   }
   return s + pick(['\n' + '  '.repeat(depth), '']) + `</${comp.name}>`;
+}
+
+// A list as its rules want it (items of words, now and then a comment), with the spacing varied.
+function list(depth) {
+  const indent = '  '.repeat(depth + 1);
+  const item = components.get('ListItem');
+  let s = `<List${attrs(components.get('List'))}>`;
+  const n = Math.floor(rand() * 4);
+  for (let i = 0; i < n; i++) {
+    s += pick(['\n' + indent, '\n', ' ', '', '\r\n' + indent]);
+    if (chance(0.1)) s += `<!--${pick([' メモ ', ''])}-->`;
+    else s += chance(0.1) ? '<ListItem />' : `<ListItem>${pick(WS)}${inline(0, item.excludes ?? [])}</ListItem>`;
+  }
+  return s + pick(['\n' + '  '.repeat(depth), '']) + '</List>';
 }
 const components = new Map(comps.map((c) => [c.name, c]));
 
@@ -163,6 +177,7 @@ function block(depth) {
   if (comp.name === 'Nav' && chance(0.85)) return nav(depth);
   if (comp.name === 'Form' && chance(0.85)) return form(depth);
   if ((comp.name === 'Quote' || comp.name === 'Details') && chance(0.85)) return framed(comp, depth);
+  if (comp.name === 'List' && chance(0.85)) return list(depth);
   const open = `<${comp.name}${attrs(comp)}`;
   if (comp.kind === 'void') return open + pick(['/>', ' />']);
   if (comp.kind === 'raw') return `${open}>${pick(RAW)}${chance(0.5) ? pick(RAW) + pick(RAW) : ''}</Html>`;
@@ -229,6 +244,8 @@ function randomNode() {
     { type: 'Quote', props: pick([{}, { source: '<人> & "本"', cite: '/a?b=1&c=2' }, { source: '' }]), children: [{ type: 'Text', props: {}, children: [{ type: 'text', value: '引用' }] }] },
     { type: 'Details', props: { summary: pick(['<質問>', '']), ...(chance(0.5) ? { open: 'true' } : {}) }, children: pick([[], [{ type: 'Text', props: {}, children: [{ type: 'text', value: '答え' }] }], [{ type: 'Heading', props: { level: '3' }, children: [] }]]) },
     { type: 'Embed', props: { src: pick(['https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?start=5', 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_&x=1']), title: '動画' } },
+    { type: 'List', props: pick([{}, { ordered: 'true' }]), children: [{ type: 'ListItem', props: {}, children: [{ type: 'text', value: '項目' }] }] },
+    { type: 'ListItem', props: {}, children: [{ type: 'text', value: '<新しい項目>' }] },
   ]);
 }
 
@@ -311,7 +328,7 @@ function result(source, ops) {
 const ALLOWED_ATTRS = new Set(['class', 'href', 'src', 'alt', 'width', 'height', 'loading', 'decoding', 'title', 'scope', 'aria-label', 'aria-current', 'target', 'rel',
   // A form's (rendering.md §7.15): its address only from the server (formProblem).
   'method', 'action', 'id', 'for', 'type', 'name', 'value', 'maxlength', 'rows', 'required', 'disabled', 'autocomplete', 'aria-describedby', 'aria-hidden', 'tabindex',
-  // A quotation's address, an open disclosure, and what a video player asks for (rendering.md §7.16).
+  // A quotation's address, an open disclosure, and what a video player asks for (rendering.md §7.17).
   'cite', 'open', 'allow', 'allowfullscreen', 'referrerpolicy']);
 // The values a few of them may have (rendering.md §7.13): a link opens a new tab only with
 // rel="noopener", and a rel comes only with such a target. A form's are fixed by the schema.
@@ -324,7 +341,7 @@ const FIXED_VALUES = {
 };
 // An <iframe> loads only from the places schema.embedSources lists, and is always closed. A place
 // with a rule (embedRules) takes only the rest its pattern names, whole, and its iframes alone carry
-// the attributes it asks for, all of them and in its order (rendering.md §7.16).
+// the attributes it asks for, all of them and in its order (rendering.md §7.17).
 const EMBED_SOURCES = schema.embedSources ?? [];
 const EMBED_RULES = schema.embedRules ?? {};
 const RULE_ATTRS = new Set(Object.values(EMBED_RULES).flatMap((r) => r.attrs.map(([k]) => k)));
@@ -374,12 +391,21 @@ function htmlProblem(doc, live = false) {
   // So is a language switch (i18n.md §4): only the server fills it.
   const switches = (html.match(/<div class="wge-lang-switch[" ]/g) ?? []).length;
   if (switches !== countOf(doc, 'LangSwitch') || (html.match(/<div class="wge-lang-switch"><\/div>/g) ?? []).length !== switches) return 'a language switch written with more than its empty box';
+  // A list (rendering.md §7.16): an <ol> for each numbered List, a <ul> for each other one, and an
+  // <li> for each item; nothing else outside Html writes an <li>.
+  const listNodes = all(doc, 'List');
+  const numbered = listNodes.filter((l) => l.props.ordered === 'true').length;
+  const bulleted = listNodes.length - numbered;
+  if ((html.match(/<ol[\s>]/g) ?? []).length !== numbered || (html.match(/<ol class="wge-list">/g) ?? []).length !== numbered) return 'the <ol>s written are not the numbered Lists';
+  if ((html.match(/<ul[\s>]/g) ?? []).length !== bulleted || (html.match(/<ul class="wge-list">/g) ?? []).length !== bulleted) return 'the <ul>s written are not the other Lists';
+  const items = countOf(doc, 'ListItem');
+  if ((html.match(/<li[\s>]/g) ?? []).length !== items || (html.match(/<li>/g) ?? []).length !== items || (html.match(/<\/li>/g) ?? []).length !== items) return 'the <li>s written are not the ListItems';
   return framedProblem(doc, html) ?? formProblem(doc, html, live);
 }
 
 // A disclosure is one <details> with its <summary> first (open="" only when marked open); a
 // quotation one <blockquote>, in a <figure> with one caption when its source is not empty, the
-// caption a link when it names its address too; a divider one <hr> (rendering.md §7.16).
+// caption a link when it names its address too; a divider one <hr> (rendering.md §7.17).
 function framedProblem(doc, html) {
   const count = (re) => (html.match(re) ?? []).length;
   const details = all(doc, 'Details');
@@ -534,6 +560,9 @@ writeFileSync(out, JSON.stringify(cases));
 const errorsSeen = new Set(cases.filter((c) => c.js.error).map((c) => c.js.error[0]));
 const edited = cases.filter((c) => c.ops && c.js.output !== c.source).length;
 console.log(`generated ${cases.length} cases (${cases.filter((c) => c.js.error).length} parse errors, ${edited} changed by edits, codes: ${[...errorsSeen].sort().join(' ')})`);
+// How many lists were read (rendering.md §7.16), so a run shows they were tried.
+const readLists = cases.filter((c) => c.js.tree).map((c) => [countOf(c.js.tree, 'List'), countOf(c.js.tree, 'ListItem')]);
+console.log(`lists: ${readLists.filter(([n]) => n > 0).length} cases read with a list, ${readLists.reduce((s, [n]) => s + n, 0)} lists, ${readLists.reduce((s, [, k]) => s + k, 0)} items`);
 for (const x of violations.slice(0, 3)) console.log(`VIOLATION case ${x.i}: ${x.v}\n  source: ${JSON.stringify(x.source)}\n  ops:    ${JSON.stringify(x.ops)}`);
 console.log(`invariants: ${violations.length} violations`);
 if (violations.length > 0) process.exitCode = 1;

@@ -159,7 +159,7 @@ function producibleClasses(array $schema, bool $withForms = false): array
         if (isset($comp['render']['link'])) {
             $list[] = $comp['render']['link']['class'];
         }
-        // A quotation's figure and caption, a disclosure's summary (rendering.md §7.16).
+        // A quotation's figure and caption, a disclosure's summary (rendering.md §7.17).
         if (isset($comp['render']['caption'])) {
             array_push($list, $comp['render']['caption']['class'], $comp['render']['caption']['captionClass']);
         }
