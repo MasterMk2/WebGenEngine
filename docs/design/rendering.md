@@ -71,7 +71,7 @@
 - 問題は決まった順番（`space` → `fontSize` → `width` → `radius` → `breakpoint` → `color` → `font` → `decor` → `logo` → 未知の項目）で探し、最初の 1 件を返す。グループの中は、必須の項目、任意の項目（表の順）、知らない項目の順
 - サーバー（`trusted-front.php`・`router.php`）は、`WGE_DATA/theme.json` があればそれをテーマにする（2026-11-24）。形が違えば何も配らない（503。`--rebuild` では終了コード 1）。エディタのプレビューは `source/theme.json` を読み、サーバーが同じテーマを返す（無ければ既定のテーマ。`serve.mjs` では `theme.default.json` に戻る）
 - `space` の項目は `schema.json` の `tokens.space`、`color` などの項目は `schema.json` の `theme` で決める
-- `font.stylesheet` は、Web フォント（例：Google Fonts の Noto Sans JP）を読むためのもの。テーマは運営者が置くファイルなので、書く人は変えられない。閲覧者の端末がその配信元につなぐことになる。エディタのプレビューでは読まない（前段の CSP で止まりうるため。端末の書体で出る）→ 2026-12-03 からは読む。読めなければ、端末の書体で出ていることをツールバーの下に出す（design.md §7.3）
+- `font.stylesheet` は、Web フォント（例：Google Fonts の Noto Sans JP）を読むためのもの。テーマは運営者が置くファイルなので、書く人は変えられない。閲覧者の端末がその配信元につなぐことになる。エディタのプレビューでは読まない（前段の CSP で止まりうるため。端末の書体で出る）→ 2026-12-03 からは読む。読めなければ、端末の書体で出ていることをツールバーの下に出す（design.md §7.3。役割の分からない形＝前段の後ろでは 2026-12-04 から出さない）
 - 管理者は画面（`design.html`）で、本文と見出しの書体を候補から選べる（2026-12-03、design.md）。サーバーはそれを SQLite に持ち、このテーマの `font.body`・`font.heading`・`font.stylesheet` の上に重ねてから書き出す（`Renderer::withTheme`）。画面で何も設定していなければ、テーマはこのファイルのまま
 
 ### 4.1 任意のトークンと飾り（2026-11-30）
@@ -400,7 +400,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 送り先（`action`）はソースに書かない。サーバーだけが決める（設定の編集画面のアドレスから。forms.md §3）。
 
 - **送り先があるとき**（PHP の `Renderer::withFormAction($fn)`、JS の `formAction` を渡したとき）：`<form … method="post" action="…">` の最初に、人には見えず読み上げられない隠し欄（`<div class="wge-form-trap" aria-hidden="true">` の中の `name="wge_trap"`・`tabindex="-1"`・`autocomplete="off"` の入力と、その `label`）を書く。forms.md §4
-- **送り先が無いとき**（前段の形・送り先を設定していない単独の形・`renderFragment` をそのまま呼んだとき）：`action` を書かず、最初に `<p class="wge-form-closed">このフォームは、いまは送れません。</p>`、送信ボタンに `disabled=""`。`action` の無い `<form>` はページ自身へ送られ、Apache は静的なページにも POST を受けて同じページを返すので（`php:8.3-apache` の既定の設定で、200 と同じページが返ることを確かめた）、送れたように見えて入力が消える。それを止める（ボタンが押せなければ、Enter でも送られない）
+- **送り先が無いとき**（前段の形・送り先を設定していない単独の形・`renderFragment` をそのまま呼んだとき）：`action` を書かず、最初に `<p class="wge-form-closed">このフォームは、いまは送れません。</p>`、送信ボタンに `disabled=""`。`action` の無い `<form>` はページ自身へ送られ、Apache は静的なページにも POST を受けて同じページを返すので（`php:8.3-apache` の既定の設定で、200 と同じページが返ることを確かめた）、送れたように見えて入力が消える。それを止める（ボタンが押せなければ、Enter でも送られない）。前段の形では、2026-12-04 から `Api` がフォームを含むソースの保存と公開を断る（forms.md §9）ので、この形で書かれるのはそれより前に公開したフォームだけ
 - ヘッダー・フッター（`renderPage` の `header`・`footer`）のフォームは、送り先を渡しても送れない形で書く。送り先はページごとのため（forms.md §2）
 - エディタのプレビュー（`annotate`・`inert`）では、フォームを `<div class="wge-form">`、送信ボタンを `<span class="wge-button">` にする（スキーマの `render.editTag`）。プレビューから送られないように、またボタンの文字をその場で書けるように（`<button>` の中は空白のキーと文字の入力の扱いがブラウザで違う）。注記と隠し欄は出さない
 
