@@ -15,6 +15,9 @@ COPY packages/editor packages/editor
 COPY packages/server/Api.php packages/server/Blog.php packages/server/Data.php packages/server/Front.php packages/server/PageStore.php packages/server/Plugins.php packages/server/Site.php packages/server/StaticFiles.php packages/server/SvcAuth.php packages/server/trusted-front.php packages/server/
 # Publishing at a set time, cron and the backups (docs/design/operations.md): php packages/server/trusted-front.php --cron
 COPY packages/server/Schedules.php packages/server/Cron.php packages/server/Backups.php packages/server/
+# The site's design: the fonts admins choose on the screen (docs/design/design.md).
+COPY packages/source/fonts.json packages/source/
+COPY packages/server/Design.php packages/server/
 
 # The built-in server, with a few workers so that one slow request does not hold the others.
 ENV WGE_DATA=/data WGE_SITE_DIR=/site PHP_CLI_SERVER_WORKERS=4

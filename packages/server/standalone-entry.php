@@ -78,6 +78,8 @@ require __DIR__ . '/Forms.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
+require __DIR__ . '/Design.php';
+require __DIR__ . '/../source/php/Fonts.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -86,6 +88,7 @@ use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
+use WebGenEngine\Server\Design;
 use WebGenEngine\Server\Forms;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
@@ -93,6 +96,7 @@ use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Source\Fonts;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
@@ -233,6 +237,10 @@ try {
 } catch (RenderError $e) {
     return $refuse('theme.json: ' . $e->getMessage());
 }
+// The fonts admins chose on the screen, over the theme (design.md): each page is written with the
+// theme they make when it is written, so publishing a design writes every page with it at once.
+$design = new Design($db, $theme ?? json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true, 512, JSON_THROW_ON_ERROR), Fonts::fromFile($packages . '/source'));
+$renderer = $renderer->withTheme($design->theme(...));
 // The site's style.css has the contact forms' rules while a published page has a form (forms.md §6).
 $renderer = $renderer->withFormStyles(static fn (): bool => Forms::anyPublished($db));
 $blogTitle = $setting('blogTitle', 'WGE_BLOG_TITLE');
@@ -303,7 +311,7 @@ if (!is_bool($daily)) {
     return $refuse('settings.php: backups must be true or false');
 }
 $backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily);
-$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, formAction: $forms === null ? null : $forms->actionFor(...));
+$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...));
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
     $report = $cron->run($api, static fn (): array => $api->finishRestore() + $backups->cronStep());
@@ -338,7 +346,8 @@ $standalone = new Standalone(
     $origins,
     $data . '/audit.jsonl',
     copySamples: $blog === null && $sitePages === null,
-    theme: $theme,
+    // The editor's preview has the design too (design.md §7); without one, the theme as before.
+    theme: $design->live() === null ? $theme : $design->theme(),
     base: $base,
     // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
     viewerScripts: Standalone::siteApart($siteUrl, $origins) || $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1',

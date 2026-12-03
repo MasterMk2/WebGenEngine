@@ -20,14 +20,18 @@ require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
 require __DIR__ . '/StaticFiles.php';
+require __DIR__ . '/Design.php';
+require __DIR__ . '/../source/php/Fonts.php';
 
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Data;
+use WebGenEngine\Server\Design;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\StaticFiles;
+use WebGenEngine\Source\Fonts;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
@@ -49,7 +53,9 @@ if (str_starts_with($path, '/api/')) {
     // The port the browser uses, which differs from the container's (run-dev.sh sets it).
     $port = getenv('WGE_PORT') ?: '8766';
     $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
-    $renderer = Renderer::fromFiles($packages . '/source', devTheme($data));
+    // The fonts admins chose on the screen, over the theme, as with trusted-front.php (design.md).
+    $design = devDesign($db, $data, $packages);
+    $renderer = Renderer::fromFiles($packages . '/source', devTheme($data))->withTheme($design->theme(...));
     // WGE_BLOG_TITLE makes the site a blog, and WGE_SITE_NAME a site of pages, as with trusted-front.php.
     $blogTitle = trim((string) getenv('WGE_BLOG_TITLE'));
     $siteName = trim((string) getenv('WGE_SITE_NAME'));
@@ -91,6 +97,7 @@ if (str_starts_with($path, '/api/')) {
         site: $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names),
         data: $types,
         plugins: $plugins,
+        design: $design,
     );
     $headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
     [$status, $body] = $api->handle($_SERVER['REQUEST_METHOD'], $path, (string) file_get_contents('php://input'), $headers);
@@ -101,11 +108,16 @@ if (str_starts_with($path, '/api/')) {
     return true;
 }
 
-// The editor's preview uses the site's theme, as trusted-front.php does (rendering.md §4).
+// The editor's preview uses the site's theme with its design, as trusted-front.php does (rendering.md
+// §4, design.md §7). Without a database yet, there is no design.
 if ($path === '/source/theme.json') {
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
-    echo json_encode(devTheme($data) ?? json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $theme = devTheme($data) ?? json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true);
+    if (is_file($data . '/wge.sqlite')) {
+        $theme = devDesign(PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite'), $data, $packages)->theme();
+    }
+    echo json_encode($theme, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     return true;
 }
 
@@ -140,4 +152,11 @@ function devTheme(string $data): ?array
 {
     $file = $data . '/theme.json';
     return is_file($file) ? json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR) : null;
+}
+
+// The site's design over its theme (design.md).
+function devDesign(PDO $db, string $data, string $packages): Design
+{
+    $theme = devTheme($data) ?? json_decode((string) file_get_contents($packages . '/source/theme.default.json'), true, 512, JSON_THROW_ON_ERROR);
+    return new Design($db, $theme, Fonts::fromFile($packages . '/source'));
 }

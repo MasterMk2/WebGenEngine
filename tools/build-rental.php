@@ -56,10 +56,15 @@ $server = ['Accounts.php', 'Api.php', 'Blog.php', 'Data.php', 'Htaccess.php', 'P
 $server[] = 'Forms.php';
 // Publishing at a set time, cron and the backups (docs/design/operations.md).
 $server = [...$server, 'Schedules.php', 'Cron.php', 'Backups.php'];
+// The site's design: the fonts admins choose on the screen (docs/design/design.md).
+$server[] = 'Design.php';
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }
-foreach (['schema.json', 'theme.default.json', 'render/base.css', 'js/render.mjs', 'js/sanitize-html.mjs', 'js/source-format.mjs', 'php/HtmlSanitizer.php', 'php/Renderer.php', 'php/SourceFormat.php'] as $file) {
+$source = ['schema.json', 'theme.default.json', 'render/base.css', 'js/render.mjs', 'js/sanitize-html.mjs', 'js/source-format.mjs', 'php/HtmlSanitizer.php', 'php/Renderer.php', 'php/SourceFormat.php'];
+// The fonts a design may choose, read by the server and the screen alike (design.md).
+$source = [...$source, 'fonts.json', 'js/fonts.mjs', 'php/Fonts.php'];
+foreach ($source as $file) {
     put($home . '/packages/source/' . $file, read($repo . '/packages/source/' . $file));
 }
 copyTree($repo . '/packages/editor', $home . '/packages/editor', static fn (string $f): bool => !str_ends_with($f, '.test.mjs') && $f !== 'serve.mjs');
