@@ -161,8 +161,10 @@ body { padding-top: 48px; }
 /* A divider is 1px: 8px around it take a click too, the page's room unchanged (rendering.md §7.16). */
 .wge-divider[data-wge-path] { position: relative; overflow: visible; }
 .wge-divider[data-wge-path]::after { content: ""; position: absolute; inset: -8px; }
-/* An empty quotation keeps room to drop into; a disclosure is shown open to be written in. */
+/* An empty quotation, and an empty disclosure under its question, keep room to drop into; a
+   disclosure is shown open to be written in. */
 .wge-quote:empty { min-height: 48px; outline: 1px dashed #9aa3ad; outline-offset: -4px; }
+div.wge-details:not(:has(> [data-wge-path]))::after { content: ""; display: block; height: 36px; margin-block-end: 8px; outline: 1px dashed #9aa3ad; }
 div.wge-details > .wge-details-summary::before { transform: rotate(45deg); }
 `;
 
@@ -502,7 +504,11 @@ function dropTarget(from, point) {
   const k = slotIndex(axis, rects, point);
   const index = k < kids.length ? parsePath(kids[k].dataset.wgePath).at(-1) : node.children.length;
   const rect = containerEl.getBoundingClientRect();
-  return { parent, index, slot: k, type: node.type, rect, guide: slotGuide(axis, rect, rects, k) };
+  // A disclosure's children go under its question's line (rendering.md §7.16): so does the line
+  // that shows where, when it has none yet.
+  const head = containerEl.querySelector(':scope > .wge-details-summary')?.getBoundingClientRect();
+  const area = head ? { left: rect.left, right: rect.right, top: head.bottom, bottom: rect.bottom } : rect;
+  return { parent, index, slot: k, type: node.type, rect, guide: slotGuide(axis, area, rects, k) };
 }
 
 let pointer = null;

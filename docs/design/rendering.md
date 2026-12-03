@@ -434,7 +434,7 @@ CSS は `base.css` の `/* @forms */` から `/* @end */` までの塊。`styles
 </details>
 ```
 
-書き出しの仕組み（§2 の対応表に足した）:
+書き出しの仕組み（スキーマの `render` に足した項目）:
 
 - `render.caption`（引用）: `attr` の属性が空でなければ、部品の要素を `<figure class>` で包み、`captionClass` の `<figcaption>` を後ろに書く。`href` の属性があれば、出典の文字をそのリンクにする。エディタのプレビューでは `data-wge-path` を外側の `<figure>` に付ける（出典を押しても引用が選ばれる）。エディタは引用の段落を `<figure>` の中の `<blockquote>` から数える（`childBlocks`）
 - `render.summary`（折りたたみ）: `attr` の属性の値を、中身の前に `<summary class>` で書く
@@ -456,7 +456,7 @@ CSS は `base.css` の `/* @forms */` から `/* @end */` までの塊。`styles
 - 引用と折りたたみを区画に直に置いても、区画の列の中央にそろう（ブラウザの余白は `:where()` で消し、`.wge-section > *` の `margin-inline: auto` を残す）
 - YouTube は Cookie を使わない埋め込み（`www.youtube-nocookie.com/embed/`）だけを許す。`www.youtube.com/embed/`・`watch?v=` などのアドレスはソースでは断り、エディタが貼り付けのときに直す（editor-ux.md §3.9）
 - 開始の時刻は残す（`?start=秒`。1〜999999）。ほかのパラメーター（`autoplay`・`list`・`si` など）は書けない。動画 ID は英数字と `_` `-` の 11 文字
-- `<iframe>` の属性: `allow` は YouTube の埋め込みのコードの既定から `autoplay` を外したもの（自動再生のパラメーターは書けないので要らない）。`allowfullscreen` は全画面のボタンのため。`referrerpolicy="strict-origin-when-cross-origin"` は、YouTube が参照元の無い埋め込みの再生を断るため（サイトやサーバーが `no-referrer` などを決めていても、この `<iframe>` にはサイトのオリジンだけを送る）。`sandbox` は付けない（§7.2 と同じ）
+- `<iframe>` の属性: `allow` は YouTube の埋め込みのコードの既定から `autoplay` を外したもの（自動再生のパラメーターは書けないので要らない）。`allowfullscreen` は全画面のボタンのため。`referrerpolicy="strict-origin-when-cross-origin"` は、YouTube の埋め込みが参照元（サイトのオリジン）を求めるため。サイトやサーバーが `no-referrer` などを決めていても、この `<iframe>` にはオリジンだけを送る。ただし測ったのは「参照元つきで再生できた」ことだけで、参照元が無いと断られること、`no-referrer` のサイトでこの属性が効くことは確かめていない。`sandbox` は付けない（§7.2 と同じ）
 - 閲覧者の端末と YouTube: Cookie を使わない埋め込みでも、`<iframe>` が画面に近づいて読み込まれた時点で、閲覧者の端末は YouTube と Google のホストにつながる。1 回だけ実際に読み込んで測ったホストは `www.youtube-nocookie.com`・`www.google.com`・`fonts.gstatic.com`・`i.ytimg.com`・`yt3.ggpht.com`・`www.gstatic.com`・`jnn-pa.googleapis.com`、再生で `*.googlevideo.com`。埋め込みの中の `document.cookie` は空だった
 
 確かめたこと:
@@ -467,7 +467,7 @@ CSS は `base.css` の `/* @forms */` から `/* @end */` までの塊。`styles
   - 壊した複製 5 通り（地図の `<iframe>` にも動画の属性を書く、動画 ID の決まりを外す、見出しを書かない、出典の無い引用も `<figure>` で包む、`cite` の型を `string` にする）で、それぞれ違反が出ることを確かめた
 - サーバーのテスト（PHP 8.3.36・8.5.12）: 1102・単独の形 550・運用 192・フォーム 124 件が、前と同じ件数で通る（サーバーは変えていない）
 - 開発用サーバー（`run-dev.sh php:8.3-apache 8795 - 合成の祭`）に合成の見本を公開し、Playwright の Chromium で 1280px と 375px を確かめた
-  - 公開ページにスクリプトは 0。折りたたみはクリックで開いて閉じ、Tab で見出しの行に来て Enter で開き Space で閉じる。キーボードの位置の枠は、ページの地で主な色、主な色の区画で白
+  - 公開ページにスクリプトは 0。折りたたみはクリックで開いて閉じ、Tab で見出しの行に来て Enter で開き Space で閉じる。Tab で来たときの枠（2px）は、ページの地・薄い色の区画・主な色の区画の中のカードで主な色、主な色の区画と反転の区画で白
   - 区切り線は、ページ・折りたたみ・格子・カードで文字の色の 22%、主な色と反転の区画で白の 45%。格子では格子の幅いっぱい、横の並びでは高さ 27px の縦の線
   - 区画に直に置いた折りたたみ・区切り線・引用が、区画の列と同じ左端と幅（1280px で x=128・幅 1024、375px で x=16・幅 343）
   - ui-audit で、小さすぎる押し領域・名前の無い操作・コントラスト不足・小さい文字・横のはみ出しが、どちらの幅でも 0
