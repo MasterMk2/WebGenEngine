@@ -1036,8 +1036,11 @@ function onEditKey(e) {
   } else if (mod && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
     // The browser's own undo does not know about toggleWrap's changes, so Ctrl+Z and
     // Ctrl+Y end editing and use the editor's history: one editing session is one step.
+    // A paragraph or an item still empty (one Enter just made) is not saved first: removing it
+    // would be a step of its own, and the Ctrl+Z would seem to do nothing.
     e.preventDefault();
-    finishEditing();
+    if (stillEmpty(ed)) stopEditing();
+    else finishEditing();
     if (e.key.toLowerCase() === 'y' || e.shiftKey) redo();
     else undo();
   } else if (mod && (e.key.toLowerCase() === 'b' || e.key.toLowerCase() === 'i')) {
@@ -1194,8 +1197,11 @@ function placeBlockbar(el) {
     blockbar.hidden = true;
     return;
   }
-  // A list's items are short and close together too: theirs goes by the whole list.
-  const r = (el.closest('table, .wge-list') ?? el).getBoundingClientRect();
+  // A list's items are short and close together too: theirs goes by the whole list, unless the list
+  // is taller than half the view (the toolbar would then be far from the item being written).
+  const list = el.closest('.wge-list');
+  const byList = list && list.getBoundingClientRect().height <= overlay.clientHeight / 2;
+  const r = (el.closest('table') ?? (byList ? list : el)).getBoundingClientRect();
   const height = overlay.clientHeight;
   if (r.bottom < 0 || r.top > height) {
     blockbar.hidden = true;
@@ -1429,16 +1435,6 @@ document.addEventListener('pointerdown', (e) => {
 // The keys of an item being written. True when the key was taken.
 function onItemKey(e) {
   const { el, path: itemPath } = state.editing;
-  const key = e.key.toLowerCase();
-  // Ctrl+Z in an item that was empty and still is (one Enter or a typed mark just made) takes back
-  // that step at once: ending the writing first would remove the item as a step of its own.
-  if ((e.ctrlKey || e.metaKey) && (key === 'z' || key === 'y') && nodeAt(state.doc, itemPath).children.length === 0 && inlineFromDom(el).length === 0) {
-    e.preventDefault();
-    stopEditing();
-    if (key === 'y' || e.shiftKey) redo();
-    else undo();
-    return true;
-  }
   if (e.ctrlKey || e.metaKey || e.altKey) return false;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
@@ -1473,8 +1469,15 @@ function onItemKey(e) {
   return false;
 }
 
+// Whether the block being written is empty in the source and still is: a paragraph or an item, which
+// finishEditing would remove (onEditKey's Ctrl+Z leaves it as it is instead).
+function stillEmpty(ed) {
+  const node = nodeAt(state.doc, ed.path);
+  return (node.type === 'Text' || node.type === 'ListItem') && node.children.length === 0 && inlineFromDom(ed.el).length === 0;
+}
+
 // Runs one list edit, then goes on writing where it says. Run first on a copy, so the block it
-// leads to is selected with the edit.
+// leads to is selected with the edit. False when the edit was refused.
 function writeListEdit(edit) {
   let at;
   try {
@@ -1482,16 +1485,17 @@ function writeListEdit(edit) {
   } catch (e) {
     status(describeError(e), 'error');
     render();
-    return;
+    return false;
   }
   if (!apply((doc) => edit(doc), at.path)) {
     render();
-    return;
+    return false;
   }
   afterLoad = () => {
     startEditing(at.path, null, { atStart: true });
     if (at.caret > 0) placeCaret(elementFor(at.path), at.caret);
   };
+  return true;
 }
 
 // Whether the caret stands at the very start (or end) of the words being written: nothing but empty
@@ -1560,7 +1564,7 @@ function autoList(data) {
       render();
       return;
     }
-    writeListEdit((doc) => paragraphToList(sf, doc, path, marker.ordered, rest));
+    if (!writeListEdit((doc) => paragraphToList(sf, doc, path, marker.ordered, rest))) return;
     status(`${marker.ordered ? '番号つきリスト' : '箇条書き'}にしました。文章に戻すときは、続けて Ctrl+Z を押します`, 'ok');
   }, 0);
 }
