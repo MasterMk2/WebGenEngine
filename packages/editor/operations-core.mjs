@@ -64,6 +64,8 @@ export const failedWords = (reason) => ({
   'path-occupied': '書き出し先に、このエディタで書いていないファイルがありました',
   incomplete: '公開に必須の欄が空でした',
   'not-found': 'このページはもう公開できません',
+  // Behind a front, a page with a contact form is not published (forms.md §9).
+  'form-closed': 'お問い合わせフォームがありました（このサイトでは使えません）',
 }[reason] ?? `公開できませんでした（${reason}）`);
 
 /**

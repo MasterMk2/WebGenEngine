@@ -41,6 +41,7 @@ test('a schedule\'s words: waiting, a newer draft, published since, failed', () 
   assert.match(scheduleWords({ ...s, newer: true }).text, /予約した版より新しい下書き/);
   assert.equal(scheduleWords({ ...s, newer: true, superseded: true }).kind, 'superseded');
   assert.match(scheduleWords({ ...s, failed: 'path-occupied' }).text, /書いていないファイル/);
+  assert.match(scheduleWords({ ...s, failed: 'form-closed' }).text, /お問い合わせフォームがありました/);
   assert.equal(scheduleMark(s), '予約 12月3日（木）10:00');
   assert.match(scheduleMark({ ...s, failed: 'incomplete' }), /失敗/);
 });
