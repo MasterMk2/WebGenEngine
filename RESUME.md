@@ -1,4 +1,4 @@
-# RESUME（2026-12-02 時点）
+# RESUME（2026-12-03 時点）
 
 ## 目的
 
@@ -325,6 +325,24 @@ WordPress の上位互換となる CMS「WebGenEngine」を作る。要件をほ
   - テスト：共通テストデータ 320 件、無作為テスト 6 万件で食い違い 0、サーバー 1102・単独の形 550・運用 192・フォーム 124 件（PHP 8.3.36・8.5.12）、エディタ 271 件、Apache 116＋35 件
   - 持ち主の判断：保存期間、上限の値（祭の申し込みの集中）、`www` のあり・なし、隠し欄に当たったもの、届いたものをバックアップに写さないこと（DB を失うと未読も失う。戻せる決定）（forms.md §13）
   - まだのこと：メールでの通知、CSV、添付、欄の種類の追加
+
+## 書体と、足りなかった部品（2026-12-03。PR #56〜#59）
+
+利用者「フォント切り替えとかいろいろ機能が足りない」。持ち主の選択（範囲は「サイト全体＋部品ごと」、候補は「端末の書体と Google Fonts の両方」、ほかにリスト・文字の飾り・区切り線など・YouTube の 4 つ全部）で、4 本を並行で作り、主担当がレビューして 1 本ずつ main に入れた（#56 → #57 → #58 → #59、main b846c9a）。作業コピーは ForClaude の `_worktrees/WebGenEngine/WebGenEngine-<名前>`（どれもマージ済み・未コミットなし）。
+
+- ② 箇条書き・番号つきリスト（#56。rendering.md §7.16、editor-ux.md §3.9）：`List`（`ordered="true"` で `<ol>`）と `ListItem`。Enter・空の項目の Enter・Backspace・Delete をワープロの感覚で、「・」「- 」「1. 」で自動の変換（Ctrl+Z 1 回で戻る）。入れ子は v0 では作らない
+- ④ 区切り線・引用・折りたたみ・YouTube（#57。rendering.md §7.17、editor-ux.md §3.10）：`Divider`・`Quote`（出典は figure／figcaption）・`Details`（見出しは属性 `summary`、スクリプトなし）・`Embed` に `youtube-nocookie.com/embed/<ID>?start=秒` だけ（`embedRules`）。統合で `Quote`・`Details` の中に `List` を置けるようにした
+- ③ 文字の色・マーカー・下線（#58。rendering.md §7.18、editor-ux.md §3.11、source-format.md §4.2）：`Color`（primary・muted・alert）・`Mark`（`<mark>`）・`Underline`（2 本線の span）。テーマの任意の色 `color.alert`・`color.marker`。リンク・ボタン類の中には置けない。リストの項目には何もせずに入る
+- ① 書体（#59。design.md）：テーマに任意の `font.heading`、`Heading`・`Text` に `font="body|heading"`。候補は `packages/source/fonts.json`（端末 3・Google 8）。管理者の画面 `design.html`（下書き・公開・取り消し・履歴、表 `design_draft`・`design_versions`、復元で戻す）。公開で全ページを書き直す。`font.stylesheet` は 1〜4 本の並びも受ける（前の版の WGE はこのテーマを読めない）
+- 統合のときに直したこと：設計書の節番号の振り直し（リスト §7.16 → ブロック §7.17 → 飾り §7.18）、CSS の正解は書き出し器から作り直して確かめた（統合の手順：cases.json の `stylesheet` のケースごとに `themePatch` のテーマで `stylesheet({ forms })` を書く）
+- テスト（main b846c9a 相当の #59 の統合で）：共通テストデータ 434 件（JS、PHP 8.3.36・8.5.12）、エディタ 303 件、サーバー 1102・単独の形 552・運用 192・フォーム 124・デザイン 86 件（PHP 8.3.36・8.5.12）、Apache 116＋35 件、無作為テスト（種 7・11・23 で各 2 万件）で食い違い 0 件（PHP 8.3・8.5）・不変条件の違反 0 件。CI は 4 本とも 5 つ通過
+- 通しの確認（main、開発用サーバー、Playwright の Chromium）：全部の新しい部品を 1 ページに置いて公開し、デザイン（本文 Zen Maru Gothic・見出し Shippori Mincho）を公開。`style` 属性 0・スクリプト 0、書体は 2 つとも読み込まれ、見出しの書体の文章・本文の書体の見出しも効く。1280px・375px で横のはみ出し 0
+- 持ち主の判断を待っているもの：
+  - リスト：印を主な色にしたこと、「・」は空白なしで変換、空の項目は消す、入れ子
+  - 区切り線など：引用・折りたたみの中に置ける部品の範囲、YouTube の `allow` の中身、閲覧者の端末が YouTube と Google につながることのサイトでの説明、押すまで読み込まない形
+  - 文字の飾り：色は 3 つ（主な色・控えめ・注意）でよいか、既定の赤と黄の値、色付きの区画で色を 2 割に薄めること
+  - 書体：design.md §11 の 7 つ（3 つ目の枠、候補の数、デザインの画面が開くと Google から読むこと、復元でデザインも戻すこと、前段の CSP、太さ 400・700 だけ、公開に確認の窓を出さないこと）
+- まだのこと：実際の IME・タッチ・Chromium 以外・実機。前段の形では、前段のアプリが `/api/design…` を中継するまでデザインの画面は使えない（design.md §5.4）。挿入の一覧が約 20 項目になったので分類か絞り込みを考える時期
 
 ## 次の一手
 
