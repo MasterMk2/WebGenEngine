@@ -13,8 +13,6 @@ import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
 import { choicesFromText, fieldAttrShown, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, textFromChoices, withOwnNames } from './forms-core.mjs';
-import { createFonts } from '../source/js/fonts.mjs';
-import { fontLinks, fontsLoaded, FONTS_FAILED, fontValueWords } from './design-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -80,7 +78,14 @@ Object.assign(VALUES_OF, FORM_VALUES);
 // A heading's or words' font, by the theme's slot (design.md §3), named with the font the slot has now.
 ATTRS.font = '書体';
 VALUES_OF.font = { body: '本文の書体', heading: '見出しの書体' };
-fetchText('../source/fonts.json').then((text) => Object.assign(VALUES_OF.font, fontValueWords(createFonts(JSON.parse(text)), theme))).catch(() => {});
+// The theme's fonts in the preview and in those words (design.md §7): modules of their own, loaded so
+// that a front which passes the editor's files one by one, and not these yet, leaves it as it was.
+const fontsUi = await Promise.all([import('./design-core.mjs'), import('../source/js/fonts.mjs'), fetchText('../source/fonts.json')])
+  .then(([ui, { createFonts }, list]) => {
+    Object.assign(VALUES_OF.font, ui.fontValueWords(createFonts(JSON.parse(list)), theme));
+    return ui;
+  })
+  .catch(() => null);
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
   Stack: { type: 'Stack', props: { gap: 'md' }, children: [] },
@@ -331,7 +336,7 @@ function render() {
   frame.srcdoc = [
     `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
     // The theme's fonts, as the published pages load them (design.md §7); checked once loaded.
-    fontLinks(theme),
+    fontsUi?.fontLinks(theme) ?? '',
     `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     '<main class="wge-page" data-wge-path="">',
@@ -418,10 +423,10 @@ frame.addEventListener('load', () => {
 // When the theme's fonts could not be loaded (a front's CSP, no network), the preview is in the
 // device's fonts: a line under the toolbar says so while it is.
 async function checkFonts(doc) {
-  if (!doc) return;
-  const ok = await fontsLoaded(doc);
+  if (!doc || !fontsUi) return;
+  const ok = await fontsUi.fontsLoaded(doc);
   if (doc !== previewDoc()) return; // drawn again meanwhile: that load asks again
-  $('font-bar').textContent = ok ? '' : FONTS_FAILED;
+  $('font-bar').textContent = ok ? '' : fontsUi.FONTS_FAILED;
   $('font-bar').hidden = ok;
 }
 
