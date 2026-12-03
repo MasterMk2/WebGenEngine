@@ -511,8 +511,10 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .restore-dialog button.danger { border-color: var(--danger); font-weight: 600; }
 
 /* Requests to publish (review.mjs; review.md §5). The writer's button shows only to one who may not
-   publish, signed in here; behind a front it is offered when publishing is refused. */
+   publish, signed in here; behind a front it is offered when publishing is refused, where the front
+   relays the requests' ways (hidden where the server does not answer them, review.md §6). */
 body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask { display: none; }
+.review-ask[hidden] { display: none; }
 .review-bar { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 6px 10px; border-radius: 6px; font-size: 13px; background: #eef3fd; color: var(--text); overflow-wrap: anywhere; }
 .review-bar[hidden] { display: none; }
 .review-bar.review-rejected { background: #fdecea; }

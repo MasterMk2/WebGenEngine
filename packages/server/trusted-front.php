@@ -181,7 +181,9 @@ if (!Schedules::validTimeZone($timeZone)) {
 $cron = new Cron($db, $data, command: PHP_SAPI === 'cli' ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, __FILE__, true));
 // The backups in WGE_DATA/backups/ (operations.md §3); WGE_BACKUPS=0 stops the daily ones.
 $backups = new Backups($db, $data, $site, $timeZone, daily: !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true));
-$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($db, $timeZone), cron: $cron, backups: $backups, design: $design);
+// Nothing takes what a contact form sends here (forms.md §8): a source with a form is neither saved
+// nor published, and the pages published with one before are written as forms that cannot send.
+$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($db, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true);
 if ($cronRun) {
     $report = $cron->run($api, static fn (): array => $api->finishRestore() + $backups->cronStep());
     foreach ($report['errors'] ?? [] as $error) {

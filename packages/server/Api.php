@@ -74,6 +74,13 @@ final class Api
         private readonly ?Backups $backups = null,
         /** The site's design, drafted and published by admins (design.md); null: no such ways, as before */
         private readonly ?Design $design = null,
+        /**
+         * No contact form is written here (behind a front, which makes no way in for what a form
+         * sends, forms.md §8): a draft, a new page or a publish whose source has one is refused (422
+         * "form-closed"). Pages published with one before are written again as before, as forms that
+         * cannot send (rendering.md §7.15).
+         */
+        private readonly bool $noForms = false,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -866,6 +873,10 @@ final class Api
                 if (($problem = $this->checkSource($source)) !== null) {
                     return $problem;
                 }
+                // Behind a front, a page is never made with a contact form (forms.md §8); one made before opens.
+                if (!$this->isLoaded($pageId) && ($closed = $this->formClosed($source, 'save')) !== null) {
+                    return $closed;
+                }
                 // A new page may come with its title and date (a new blog post), or a site's page with its path.
                 $meta = $input['meta'] ?? null;
                 // The header and footer have no title nor path.
@@ -911,6 +922,9 @@ final class Api
                 if (($problem = $entry !== null ? $this->checkEntrySource($entry[0], $source) : $this->checkSource($source)) !== null) {
                     return $problem;
                 }
+                if ($entry === null && ($closed = $this->formClosed($source, 'save')) !== null) {
+                    return $closed;
+                }
                 return $this->result($store->saveDraft($source, $base));
             case 'meta':
                 if ($isPart) {
@@ -953,6 +967,10 @@ final class Api
                 }
                 if ($entry !== null) {
                     return $this->publishEntry($store, $pageId, $entry[0], $revision);
+                }
+                // Behind a front, a draft saved with a contact form before is not published (forms.md §8).
+                if (($closed = $this->formClosed($this->draftAt($pageId, $revision), 'publish')) !== null) {
+                    return $closed;
                 }
                 // A site's page is not published over a file WGE did not write (site.md §4).
                 if ($this->site !== null && !$this->isPost($pageId) && ($problem = $this->checkWritable($pageId)) !== null) {
@@ -1160,6 +1178,9 @@ final class Api
             return self::reply(409, ['ok' => false, 'reason' => 'stale', 'draft' => ['source' => (string) $row['draft_source'], 'revision' => (int) $row['draft_revision'], 'savedAt' => $row['draft_saved_at'] === null ? null : (int) $row['draft_saved_at']]]);
         }
         // What publishing would refuse is refused now too, not only at the time.
+        if ($entry === null && ($closed = $this->formClosed((string) $row['draft_source'], 'publish')) !== null) {
+            return $closed;
+        }
         if (($problem = $this->cannotPublish($pageId, $entry, (string) $row['draft_source'])) !== null) {
             return self::reply(409, $problem);
         }
@@ -1281,6 +1302,10 @@ final class Api
         if (($entry === null && $this->isEntryId($pageId)) || ($this->blog !== null && $this->site === null && $pageId === 'top')) {
             $this->schedules->fail($pageId, 'not-found');
             return ['ok' => false, 'reason' => 'not-found'];
+        }
+        if ($entry === null && $this->formClosed($s['source'], 'publish') !== null) {
+            $this->schedules->fail($pageId, 'form-closed');
+            return ['ok' => false, 'reason' => 'form-closed'];
         }
         if (($problem = $this->cannotPublish($pageId, $entry, $s['source'])) !== null) {
             $this->schedules->fail($pageId, $problem['reason']);
@@ -1568,6 +1593,59 @@ final class Api
     private function result(array $result): array
     {
         return self::reply($result['ok'] ? 200 : 409, $result);
+    }
+
+    /** The words of form-closed (shown by the editor as they are, as a front's are). */
+    private const FORM_CLOSED = [
+        'save' => 'このサイトでは、お問い合わせフォームを使えません（送られた内容を受け取る所がありません）。フォーム（欄と送信ボタンも）を外すと保存されます。書いた内容はこの画面に残っています。',
+        'publish' => 'このサイトでは、お問い合わせフォームを使えません（送られた内容を受け取る所がありません）。フォーム（欄と送信ボタンも）を外してから公開してください。',
+    ];
+
+    /**
+     * Behind a front (noForms), a source with a contact form or any of its parts: the refusal (422
+     * "form-closed", forms.md §8). Null elsewhere, and for a source without one or that does not parse
+     * (what does not parse is refused by checkSource, or was never saved).
+     */
+    private function formClosed(?string $source, string $doing): ?array
+    {
+        if (!$this->noForms || $source === null || (!str_contains($source, '<Form') && !str_contains($source, '<Field') && !str_contains($source, '<Submit'))) {
+            return null;
+        }
+        try {
+            $doc = $this->format->parse($source);
+        } catch (SourceError) {
+            return null;
+        }
+        return self::hasFormPart($doc) ? self::reply(422, ['ok' => false, 'reason' => 'form-closed', 'message' => self::FORM_CLOSED[$doing]]) : null;
+    }
+
+    private static function hasFormPart(Node $node): bool
+    {
+        if (in_array($node->type, ['Form', 'Field', 'Submit'], true)) {
+            return true;
+        }
+        foreach ($node->children ?? [] as $child) {
+            if (self::hasFormPart($child)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The page's draft when it is at $revision; null otherwise (the publish then answers as before). */
+    private function draftAt(string $pageId, mixed $revision): ?string
+    {
+        $q = $this->db->prepare('SELECT draft_source, draft_revision FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        return $row !== false && is_int($revision) && (int) $row['draft_revision'] === $revision ? (string) $row['draft_source'] : null;
+    }
+
+    private function isLoaded(string $pageId): bool
+    {
+        $q = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
+        $q->execute([$pageId]);
+        return $q->fetchColumn() !== false;
     }
 
     // Drafts must read back as a page, so the public page can always be written from one.

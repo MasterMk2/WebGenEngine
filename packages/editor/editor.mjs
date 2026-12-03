@@ -13,7 +13,7 @@ import { addressOf, cleanPath, cleanTitle, deletedWords, embedLabel, embedSrcFro
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
-import { choicesFromText, fieldAttrShown, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, textFromChoices, withOwnNames } from './forms-core.mjs';
+import { choicesFromText, fieldAttrShown, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, isFormClosed, textFromChoices, withOwnNames } from './forms-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
@@ -449,6 +449,13 @@ function showOriginal(res) {
 // Runs once after the next preview load, to continue an action on the new document.
 let afterLoad = null;
 
+// The answer of /api/ping, once read at start-up (null: none). Whether the font line may show waits
+// for it, so it is known before the line is decided, whichever comes first.
+let pingRead;
+const pinged = new Promise((done) => {
+  pingRead = done;
+});
+
 frame.addEventListener('load', () => {
   frame.contentWindow.scrollTo(0, previewScroll);
   watchPreview(previewDoc());
@@ -459,10 +466,12 @@ frame.addEventListener('load', () => {
   checkFonts(previewDoc());
 });
 
-// When the theme's fonts could not be loaded (a front's CSP, no network), the preview is in the
-// device's fonts: a line under the toolbar says so while it is.
+// When the theme's fonts could not be loaded (no network, a server's CSP), the preview is in the
+// device's fonts: a line under the toolbar says so while it is. Not where the roles are not known
+// (behind a front, design.md §7.3): nothing is asked or said there.
 async function checkFonts(doc) {
   if (!doc || !fontsUi) return;
+  if (!fontsUi.fontsLineWanted(await pinged)) return;
   const ok = await fontsUi.fontsLoaded(doc);
   if (doc !== previewDoc()) return; // drawn again meanwhile: that load asks again
   $('font-bar').textContent = ok ? '' : fontsUi.FONTS_FAILED;
@@ -2342,6 +2351,7 @@ const saving = {
   savedAt: null,
   publishedSource: null,
   failed: null, // why the last save failed: 'blocked' (a WAF, most likely), 'network', ...
+  closed: null, // the words of a draft refused for its contact form (forms.md §8), until one is saved
   conflict: null, // the other tab's draft, until the user chooses
   timer: null,
   chain: Promise.resolve(),
@@ -2416,7 +2426,7 @@ async function saveDraft() {
   showSaveState('saving');
   const res = await store.saveDraft(source, saving.revision);
   if (res.ok) {
-    Object.assign(saving, { revision: res.revision, savedSource: source, savedAt: res.savedAt, failed: null });
+    Object.assign(saving, { revision: res.revision, savedSource: source, savedAt: res.savedAt, failed: null, closed: null });
     showSaveState(restingSaveState());
     renderHistory();
     review?.saved();
@@ -2435,6 +2445,13 @@ async function saveDraft() {
     status(serverMessage(res, '保存する権限がありません。書いた内容はこの画面に残っています'), 'error');
     // Signed out while writing (standalone.md §5): signed in again in place, the save is sent again.
     if (signedOut(res)) offerSignIn(resumeSaving);
+  } else if (isFormClosed(res)) {
+    // Behind a front, a contact form is not kept (forms.md §8): the same text would be refused again,
+    // so there is no retry; the next change tries again, and taking the form out saves.
+    saving.failed = 'refused';
+    saving.closed = formClosedWords(res);
+    showSaveState('blocked');
+    status(saving.closed, 'error');
   } else if (res.reason === 'deleted') {
     // Deleted from the list of posts meanwhile: saves are refused until it is restored there.
     saving.failed = 'refused';
@@ -2723,7 +2740,7 @@ async function publish() {
   }
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) {
-    status('保存できていないため、公開できません', 'error');
+    status(saving.closed ?? '保存できていないため、公開できません', 'error');
     return;
   }
   const source = state.source;
@@ -2973,6 +2990,7 @@ const readable = (source) => {
 // the sample. Otherwise it lives in this browser, starting from what the earlier prototype
 // kept, else the sample.
 const ping = await fetch('../api/ping', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+pingRead(ping);
 // A server with accounts of its own asks to sign in first; nothing is written yet, so the page can go.
 if (loginNeeded(ping)) await goToLogin();
 // Signed in, where the second step is required and not set up yet: that comes first (standalone.md §10).

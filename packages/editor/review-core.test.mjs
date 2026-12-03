@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { askButton, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, ownToSee, waiting } from './review-core.mjs';
+import { askButton, barWords, cleanText, countChanges, foldDiff, lineDiff, markOf, offersAsk, ownToSee, reviewsAnswered, waiting } from './review-core.mjs';
 
 const when = (at) => `t${at}`;
 
@@ -120,4 +120,19 @@ test('the writer\'s button: ask, ask again after writing, or asked', () => {
   assert.deepEqual(askButton({ ...open, changed: true }), { text: '依頼し直す', disabled: false });
   assert.deepEqual(askButton({ ...open, mine: false }), { text: '公開を依頼', disabled: false });
   assert.deepEqual(askButton({ ...open, state: 'rejected' }), { text: '公開を依頼', disabled: false });
+});
+
+test('requests are offered only where the server answers them (a front may not relay their ways)', () => {
+  assert.equal(reviewsAnswered({ wge: 1, ok: true, reviews: [] }), true);
+  // A front that does not relay GET /api/reviews: its refusal, a page not of the API, no answer.
+  assert.equal(reviewsAnswered({ wge: 1, ok: false, reason: 'not-found', message: 'ページが見つかりません。' }), false);
+  assert.equal(reviewsAnswered({ ok: false, reason: 'blocked' }), false);
+  assert.equal(reviewsAnswered({ ok: false, reason: 'network' }), false);
+  assert.equal(reviewsAnswered({ ok: true }), false);
+  // After a publish refused for the right to publish: the offer to ask, where requests are answered.
+  const forbidden = { ok: false, reason: 'forbidden', message: '公開する権限がありません。' };
+  assert.equal(offersAsk(forbidden, true), true);
+  assert.equal(offersAsk(forbidden, false), false);
+  assert.equal(offersAsk({ ok: false, reason: 'stale' }, true), false);
+  assert.equal(offersAsk(undefined, true), false);
 });

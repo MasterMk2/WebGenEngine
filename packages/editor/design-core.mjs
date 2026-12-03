@@ -111,6 +111,18 @@ function stylesheetLoads(href) {
 
 export const FONTS_FAILED = 'Google などから書体を読み込めませんでした。プレビューは端末の書体で出しています。公開したページでは、閲覧者の端末が読み込みます。';
 
+/**
+ * Whether the editor may say FONTS_FAILED under its toolbar, from the answer of /api/ping. Not where
+ * the API answers without an account, where the roles are not known (behind a front, and router.php):
+ * a front's own policy (its CSP) decides there what the preview may load, nobody writing can change
+ * it, and the line would stand on every page for every writer (design.md §7.3). The preview still
+ * loads the fonts, so a front that allows them shows them. On a server with accounts of its own, and
+ * for the editor alone (no answer of the API), as before.
+ */
+export function fontsLineWanted(ping) {
+  return !(ping?.wge === 1 && ping.ok === true && ping.account == null);
+}
+
 /** The line after publishing or taking back. */
 export function publishedWords(kind, written) {
   const pages = typeof written === 'number' ? `公開中のページ ${written} 件を書き直しました。` : '';

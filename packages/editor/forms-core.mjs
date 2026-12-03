@@ -24,6 +24,16 @@ export const FORM_ATTRS = {
 
 const field = (type, name, label, more = {}) => ({ type: 'Field', props: { type, name, label, ...more } });
 
+/**
+ * A save or a publish refused for a contact form, where nothing takes what a form sends (behind a
+ * front, forms.md §8: 422 "form-closed"), and the words to show: the server's, else these.
+ */
+export const isFormClosed = (res) => res?.reason === 'form-closed';
+export const FORM_CLOSED_WORDS = 'このサイトでは、お問い合わせフォームを使えません。フォーム（欄と送信ボタンも）を外すと保存されます。書いた内容はこの画面に残っています。';
+export function formClosedWords(res) {
+  return typeof res?.message === 'string' && res.message !== '' ? res.message : FORM_CLOSED_WORDS;
+}
+
 /** The blocks offered in the insert menu, by the menu's own names. */
 export const FORM_TEMPLATES = {
   // The template the task asks for: name, e-mail, the message, and the button.
