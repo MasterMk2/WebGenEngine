@@ -1,5 +1,5 @@
 // Colours, markers and underlines put on or taken off words chosen while writing (rendering.md
-// §7.16, editor-ux.md §3.9). Works on the inline nodes of the source format, as inlineFromDom reads
+// §7.18, editor-ux.md §3.11). Works on the inline nodes of the source format, as inlineFromDom reads
 // them. Places count the text in UTF-16 code units and each line break (Br) as one, as a DOM range
 // over the same words does. No DOM here, so node tests it; editor.mjs maps the selection to places.
 //

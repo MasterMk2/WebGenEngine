@@ -10,7 +10,7 @@
 const TEXT_NODE = 3;
 const ELEMENT_NODE = 1;
 const WRAPPERS = { STRONG: 'Strong', B: 'Strong', EM: 'Em', I: 'Em', SMALL: 'Small', MARK: 'Mark', U: 'Underline' };
-// Words in a theme colour and underlined words are <span>s known by their classes (rendering.md §7.16).
+// Words in a theme colour and underlined words are <span>s known by their classes (rendering.md §7.18).
 // Only the colours the schema's Color names are kept (the test checks this list against it): any
 // other would be refused when the words are saved, and the words written with them lost.
 const COLORS = new Set(['primary', 'muted', 'alert']);

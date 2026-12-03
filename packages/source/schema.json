@@ -4,7 +4,13 @@
     "space": ["none", "xs", "sm", "md", "lg", "xl", "2xl"]
   },
   "urlSchemes": ["http", "https", "mailto", "tel"],
-  "embedSources": ["https://www.google.com/maps/embed?", "https://maps.google.com/maps?", "/"],
+  "embedSources": ["https://www.google.com/maps/embed?", "https://maps.google.com/maps?", "/", "https://www.youtube-nocookie.com/embed/"],
+  "embedRules": {
+    "https://www.youtube-nocookie.com/embed/": {
+      "rest": "[A-Za-z0-9_-]{11}(?:\\?start=[1-9][0-9]{0,5})?",
+      "attrs": [["allow", "accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"], ["allowfullscreen", ""], ["referrerpolicy", "strict-origin-when-cross-origin"]]
+    }
+  },
   "forms": {
     "maxLength": { "text": 200, "email": 254, "tel": 30, "textarea": 4000 },
     "trap": "wge_trap",
@@ -110,8 +116,34 @@
         { "name": "title", "type": "string", "required": true },
         { "name": "ratio", "type": "enum", "values": ["16:9", "16:10", "4:3", "1:1", "3:4"] }
       ],
-      "render": { "tag": "iframe", "class": "wge-embed", "classes": ["ratio:embed-ratio"], "attrs": ["src", "title"], "fixed": [["loading", "lazy"]], "close": true },
+      "render": { "tag": "iframe", "class": "wge-embed", "classes": ["ratio:embed-ratio"], "attrs": ["src", "title"], "fixed": [["loading", "lazy"]], "close": true, "sourceAttrs": "src" },
       "preview": "placeholder"
+    },
+    {
+      "name": "Divider",
+      "kind": "void",
+      "attributes": [],
+      "render": { "tag": "hr", "class": "wge-divider" }
+    },
+    {
+      "name": "Quote",
+      "kind": "container",
+      "children": ["Text", "List"],
+      "attributes": [
+        { "name": "source", "type": "string" },
+        { "name": "cite", "type": "url" }
+      ],
+      "render": { "tag": "blockquote", "class": "wge-quote", "attrs": ["cite"], "caption": { "attr": "source", "class": "wge-quote-figure", "captionClass": "wge-quote-source", "href": "cite" } }
+    },
+    {
+      "name": "Details",
+      "kind": "container",
+      "children": ["Text", "List", "Button", "Image", "Embed", "Table", "Quote", "Divider", "Html"],
+      "attributes": [
+        { "name": "summary", "type": "string", "required": true },
+        { "name": "open", "type": "enum", "values": ["true"] }
+      ],
+      "render": { "tag": "details", "class": "wge-details", "with": { "open": [["open", ""]] }, "summary": { "attr": "summary", "class": "wge-details-summary" }, "editTag": "div" }
     },
     {
       "name": "Collection",
@@ -199,6 +231,22 @@
         { "name": "target", "type": "enum", "values": ["_blank"] }
       ],
       "render": { "tag": "a", "class": "wge-nav-link", "attrs": ["href", "aria-current", "target"], "with": { "target": [["rel", "noopener"]] } }
+    },
+    {
+      "name": "List",
+      "kind": "container",
+      "children": ["ListItem"],
+      "attributes": [
+        { "name": "ordered", "type": "enum", "values": ["true"] }
+      ],
+      "render": { "tag": "ul", "class": "wge-list", "tagWith": { "ordered": "ol" } }
+    },
+    {
+      "name": "ListItem",
+      "kind": "text",
+      "parents": ["List"],
+      "attributes": [],
+      "render": { "tag": "li" }
     },
     {
       "name": "Form",

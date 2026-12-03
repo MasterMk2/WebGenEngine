@@ -75,7 +75,7 @@ test('a link that opens a new tab keeps it; another target is dropped', () => {
   ]);
 });
 
-test('colours, markers and underlines are read back by their tags and classes (rendering.md §7.16)', () => {
+test('colours, markers and underlines are read back by their tags and classes (rendering.md §7.18)', () => {
   const p = el('P', [
     el('SPAN', [t('赤'), el('MARK', [t('黄')], { class: 'wge-mark' })], { class: 'wge-color wge-color-alert' }),
     el('SPAN', [t('線')], { class: 'wge-underline' }),

@@ -96,7 +96,7 @@
     ]}
   },
   {
-    "name": "a theme colour, a marker and an underline inside text, nested (rendering.md §7.16)",
+    "name": "a theme colour, a marker and an underline inside text, nested (rendering.md §7.18)",
     "source": "<Text>受付は\n  <Color name=\"alert\">12月10日<Mark>まで</Mark></Color>。<Underline><Strong>上履き</Strong></Underline>と<Mark><Color name=\"muted\">名札</Color></Mark></Text>\n",
     "canonical": "<Text>受付は<Color name=\"alert\">12月10日<Mark>まで</Mark></Color>。<Underline><Strong>上履き</Strong></Underline>と<Mark><Color name=\"muted\">名札</Color></Mark></Text>\n",
     "tree": {"type": "document", "children": [
@@ -114,6 +114,22 @@
         {"type": "Mark", "props": {}, "children": [
           {"type": "Color", "props": {"name": "muted"}, "children": [{"type": "text", "value": "名札"}]}
         ]}
+      ]}
+    ]}
+  },
+  {
+    "name": "a divider, a quotation and a disclosure (rendering.md §7.17): attributes in the schema's order, a comment anywhere in them",
+    "source": "<Divider/>\n<Quote cite=\"https://example.com/a\" source=\"合成の人\"><!-- メモ --><Text>引用</Text></Quote>\n<Details open=\"true\" summary=\"質問\">\n  <Text>答え</Text>\n  <Divider />\n</Details>\n",
+    "canonical": "<Divider />\n<Quote source=\"合成の人\" cite=\"https://example.com/a\">\n  <!-- メモ -->\n  <Text>引用</Text>\n</Quote>\n<Details summary=\"質問\" open=\"true\">\n  <Text>答え</Text>\n  <Divider />\n</Details>\n",
+    "tree": {"type": "document", "children": [
+      {"type": "Divider", "props": {}},
+      {"type": "Quote", "props": {"source": "合成の人", "cite": "https://example.com/a"}, "children": [
+        {"type": "comment", "value": " メモ "},
+        {"type": "Text", "props": {}, "children": [{"type": "text", "value": "引用"}]}
+      ]},
+      {"type": "Details", "props": {"summary": "質問", "open": "true"}, "children": [
+        {"type": "Text", "props": {}, "children": [{"type": "text", "value": "答え"}]},
+        {"type": "Divider", "props": {}}
       ]}
     ]}
   },
@@ -138,6 +154,31 @@
     "tree": {"type": "document", "children": [
       {"type": "Heading", "props": {"level": "2"}, "children": []},
       {"type": "Heading", "props": {"level": "2"}, "children": []}
+    ]}
+  },
+  {
+    "name": "lists: items of words as a paragraph's, a comment between them, numbered, empty",
+    "source": "<Stack>\n    <List>\n      <ListItem>  開場は\n        10 時</ListItem>\n      <!-- 次は太字 -->\n      <ListItem><Strong>入場</Strong>は<Link href=\"/access\">無料</Link><Br/>（予約なし）</ListItem>\n      <ListItem />\n    </List>\n  <List ordered=\"true\"><ListItem>受付</ListItem></List>\n  <List></List>\n</Stack>\n",
+    "canonical": "<Stack>\n  <List>\n    <ListItem>開場は10 時</ListItem>\n    <!-- 次は太字 -->\n    <ListItem><Strong>入場</Strong>は<Link href=\"/access\">無料</Link><Br />（予約なし）</ListItem>\n    <ListItem />\n  </List>\n  <List ordered=\"true\">\n    <ListItem>受付</ListItem>\n  </List>\n  <List />\n</Stack>\n",
+    "tree": {"type": "document", "children": [
+      {"type": "Stack", "props": {}, "children": [
+        {"type": "List", "props": {}, "children": [
+          {"type": "ListItem", "props": {}, "children": [{"type": "text", "value": "開場は10 時"}]},
+          {"type": "comment", "value": " 次は太字 "},
+          {"type": "ListItem", "props": {}, "children": [
+            {"type": "Strong", "props": {}, "children": [{"type": "text", "value": "入場"}]},
+            {"type": "text", "value": "は"},
+            {"type": "Link", "props": {"href": "/access"}, "children": [{"type": "text", "value": "無料"}]},
+            {"type": "Br", "props": {}},
+            {"type": "text", "value": "（予約なし）"}
+          ]},
+          {"type": "ListItem", "props": {}, "children": []}
+        ]},
+        {"type": "List", "props": {"ordered": "true"}, "children": [
+          {"type": "ListItem", "props": {}, "children": [{"type": "text", "value": "受付"}]}
+        ]},
+        {"type": "List", "props": {}, "children": []}
+      ]}
     ]}
   }
 ]

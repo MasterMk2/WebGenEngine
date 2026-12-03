@@ -88,7 +88,7 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-page > .wge-frame-outline { margin-inline: max(var(--wge-space-md), (100% - var(--wge-width-normal)) / 2) auto; }
 /* What only screen readers read (a list's group heading the page does not show, data.md §9.11). */
 .wge-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-/* Words in one of the theme's colours (Color, rendering.md §7.16). The colour is --wge-ink. On a
+/* Words in one of the theme's colours (Color, rendering.md §7.18). The colour is --wge-ink. On a
    coloured ground (a primary or inverse section, a table's main-coloured column headings) a word takes
    the ground's own text colour with a fifth of its colour mixed in: readable even when its colour is
    the ground's. A card, a notice, a heading cell's tint and a marker are the page's ground again. The
@@ -111,6 +111,16 @@ small { font-size: var(--wge-font-size-sm); }
 /* An underline (Underline): two lines, so that it is not taken for a link, which has one (and on a
    coloured section the words' own colour). */
 .wge-underline { text-decoration-line: underline; text-decoration-style: double; text-underline-offset: 0.2em; }
+/* A list (rendering.md §7.16): its marks in the column where a paragraph's words start, its items'
+   words after them, a little apart. The marks take the main colour (the numbers in figures of one
+   width); on a coloured section the section's text colour, and in a card or notice the main again. */
+.wge-list { margin-block: 0; padding-inline-start: 1.5em; }
+ol.wge-list { padding-inline-start: 2em; }
+.wge-list > li + li { margin-block-start: 0.25em; }
+.wge-list > li::marker { color: var(--wge-color-primary); }
+ol.wge-list > li::marker { font-variant-numeric: tabular-nums; }
+:is(.wge-bg-primary, .wge-bg-inverse) .wge-list > li::marker { color: inherit; }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-list > li::marker { color: var(--wge-color-primary); }
 
 .wge-button { display: inline-block; padding: var(--wge-space-sm) var(--wge-space-lg); border: 2px solid var(--wge-color-primary); border-radius: var(--wge-radius); font-weight: var(--wge-button-weight, inherit); text-decoration: none; text-align: center; }
 /* A button across its column, always or below the theme's breakpoint. */
@@ -153,6 +163,47 @@ small { font-size: var(--wge-font-size-sm); }
 .wge-embed-ratio-4-3 { aspect-ratio: 4 / 3; }
 .wge-embed-ratio-1-1 { aspect-ratio: 1 / 1; }
 .wge-embed-ratio-3-4 { aspect-ratio: 3 / 4; }
+
+/* A divider, a quotation and a disclosure (rendering.md §7.17). Their lines take the theme's line
+   colour, or the text's own colour made faint, on the page and in a card; on a coloured section the
+   section's text colour, less faint, so that they show on any ground. */
+:is(.wge-divider, .wge-details) { --wge-rule: var(--wge-color-border, color-mix(in srgb, currentColor 22%, transparent)); }
+:is(.wge-bg-primary, .wge-bg-inverse) :is(.wge-divider, .wge-details) { --wge-rule: color-mix(in srgb, currentColor 45%, transparent); }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) :is(.wge-divider, .wge-details) { --wge-rule: var(--wge-color-border, color-mix(in srgb, currentColor 22%, transparent)); }
+/* A divider goes across its column. In a stack or a grid their gap sets it apart (across every
+   column of a grid); in a horizontal stack it stands upright between its neighbours. Its colour is
+   its ground's text colour (browsers give <hr> a grey of their own). */
+.wge-divider { width: 100%; height: 0; margin-block: var(--wge-space-md); border: 0; border-block-start: 1px solid var(--wge-rule); color: inherit; }
+:is(.wge-stack, .wge-grid) > .wge-divider { margin-block: 0; }
+.wge-grid > .wge-divider { grid-column: 1 / -1; }
+.wge-direction-horizontal > .wge-divider { align-self: stretch; width: auto; height: auto; margin-inline: 0; border-block-start: 0; border-inline-start: 1px solid var(--wge-rule); }
+/* A quotation is set in by a line of the main colour on its start side; its source (a figure's
+   caption) is under it, smaller and quieter, after a dash. :where() has no weight, so the browser's
+   own margins go but a section's centred column (.wge-section > *) stays. */
+:where(.wge-quote, .wge-quote-figure) { margin: 0; }
+.wge-quote { display: flex; flex-direction: column; gap: var(--wge-space-sm); padding-block: var(--wge-space-xs); padding-inline-start: var(--wge-space-md); border-inline-start: 4px solid var(--wge-color-primary); }
+.wge-quote-figure { display: flex; flex-direction: column; gap: var(--wge-space-xs); }
+.wge-quote-source { padding-inline-start: calc(var(--wge-space-md) + 4px); color: var(--wge-color-muted, color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background))); font-size: var(--wge-font-size-sm); }
+.wge-quote-source::before { content: "— "; }
+:is(.wge-bg-primary, .wge-bg-inverse) .wge-quote { border-inline-start-color: currentColor; }
+.wge-bg-primary .wge-quote-source { color: color-mix(in srgb, var(--wge-color-on-primary) 85%, var(--wge-color-primary)); }
+.wge-bg-inverse .wge-quote-source { color: color-mix(in srgb, var(--wge-color-on-inverse) 85%, var(--wge-color-inverse)); }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-quote { border-inline-start-color: var(--wge-color-primary); }
+:is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-quote-source { color: var(--wge-color-muted, color-mix(in srgb, var(--wge-color-text) 72%, var(--wge-color-background))); }
+/* A disclosure (a question and its answer): a frame whose first line, the question, opens and closes
+   it with a mark that turns. The browser does the opening and closing and its keys; no script. The
+   question's line goes to the frame's edges so that all of it can be pressed (2.75rem high). The ring
+   that shows the keyboard's place weighs less than a coloured section's (:where), so it takes its colour. */
+.wge-details { padding-inline: var(--wge-space-md); border: 1px solid var(--wge-rule); border-radius: var(--wge-radius); }
+.wge-details-summary { display: flex; align-items: flex-start; gap: var(--wge-space-sm); min-height: 2.75rem; margin-inline: calc(-1 * var(--wge-space-md)); padding: 0.625rem var(--wge-space-md); border-radius: var(--wge-radius); font-weight: 700; line-height: 1.5; cursor: pointer; list-style: none; }
+.wge-details-summary::-webkit-details-marker { display: none; }
+/* The mark stands by the question's first line, however many lines it takes. */
+.wge-details-summary::before { content: ""; display: inline-block; flex: none; vertical-align: middle; width: 0.5em; height: 0.5em; margin-block-start: 0.5em; margin-inline: 0.125em 0.25em; border-block-end: 2px solid currentColor; border-inline-end: 2px solid currentColor; transform: rotate(-45deg); }
+.wge-details[open] > .wge-details-summary::before { transform: rotate(45deg); }
+.wge-details-summary:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+:where(.wge-details-summary):focus-visible { outline: 2px solid var(--wge-color-primary); outline-offset: 2px; }
+.wge-details > :not(.wge-details-summary) { margin-block: 0 var(--wge-space-sm); }
+.wge-details > :last-child:not(.wge-details-summary) { margin-block-end: var(--wge-space-md); }
 
 /* A table (rendering.md §7.3): full width, rows ruled apart, a header cell on a tinted ground.
    Long words wrap (body's overflow-wrap), so a few columns fit a phone without widening the page. */
@@ -357,6 +408,8 @@ h3.wge-heading { font-size: 1.125rem; }
 /* A post reads as running text: more room between its lines, and a little larger on a computer. */
 .wge-post-head ~ .wge-section .wge-text:not(.wge-size-sm) { line-height: 1.9; }
 .wge-post-head ~ .wge-section .wge-text:not(.wge-size-sm, .wge-size-lg) { font-size: clamp(1rem, 0.95rem + 0.25vw, 1.0625rem); }
+/* A list in a post reads as the paragraphs around it do (rendering.md §7.16). */
+.wge-post-head ~ .wge-section .wge-list { line-height: 1.9; font-size: clamp(1rem, 0.95rem + 0.25vw, 1.0625rem); }
 /* The contents page's band (the section right before the list): the blog's name in the main colour,
    ruled off from the list. */
 .wge-page > .wge-section:has(+ .wge-posts) { border-block-end: 1px solid color-mix(in srgb, var(--wge-color-primary) 18%, var(--wge-color-background)); }
