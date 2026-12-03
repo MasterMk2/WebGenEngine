@@ -779,6 +779,28 @@ function pointIn(el, place, isEnd) {
   return [el, el.childNodes.length];
 }
 
+// A DOM node as child indexes from `el`, to find it again in a copy of `el` put back in its place.
+function pathTo(el, node) {
+  const path = [];
+  for (let n = node; n !== el; n = n.parentNode) path.unshift([...n.parentNode.childNodes].indexOf(n));
+  return path;
+}
+const nodeAtPath = (el, path) => path.reduce((n, i) => n.childNodes[i], el);
+
+// Why a link just put in the words being written cannot stand there (Link and Underline's excludes),
+// or null. Read back from the paragraph itself, as writing will end with it.
+function linkPlaceProblem(ed, a) {
+  try {
+    sf.edit.setInline(sf.parse(state.source), ed.path, inlineFromDom(ed.el));
+    return null;
+  } catch (e) {
+    if (!(e instanceof EditError)) throw e;
+    if (a.parentElement?.closest('.wge-underline, u')) return '下線の付いた文字はリンクにできません（線が重なって見分けられなくなるため）。先に下線を外してください';
+    if (a.querySelector('.wge-color, mark, .wge-underline, u')) return '色・マーカー・下線の付いた文字をまたいでリンクにはできません。色やマーカーの中の文字だけを選ぶか、先に飾りを外してください';
+    return describeError(e);
+  }
+}
+
 // The words being written as source nodes and the chosen ones as places, or null when not writing.
 function chosenWords() {
   const ed = state.editing;
@@ -840,6 +862,9 @@ function rewriteWords({ w, target }, next, type) {
   const holder = d.createElement('template');
   holder.innerHTML = renderer.renderFragment({ type: 'document', children: [{ type: 'Text', props: {}, children: next }] });
   w.ed.el.replaceChildren(...holder.content.firstElementChild.childNodes);
+  // A line break at the very end draws only with one more after it, as the browser writes it; without
+  // that one, reading back (inlineFromDom drops a last <br>) would lose the line break.
+  if (next.at(-1)?.type === 'Br') w.ed.el.append(d.createElement('br'));
   const [start, end] = target.caret ? [w.start, w.start] : [target.start, target.end];
   const range = d.createRange();
   range.setStart(...pointIn(w.ed.el, start, false));
@@ -1133,10 +1158,27 @@ function applyLink(href, problem) {
   if (a) {
     a.setAttribute('href', href);
   } else {
+    // The link must stand where the words are (rendering.md §7.16): never around a colour, a marker
+    // or an underline, never in an underline. It is tried on the paragraph itself; refused, the
+    // paragraph goes back as it was with the words still chosen, and the box says why.
+    const kept = ed.el.cloneNode(true);
+    const from = [pathTo(ed.el, target.range.startContainer), target.range.startOffset];
+    const to = [pathTo(ed.el, target.range.endContainer), target.range.endOffset];
     a = d.createElement('a');
     a.setAttribute('href', href);
     a.append(target.range.extractContents());
     target.range.insertNode(a);
+    const refused = linkPlaceProblem(ed, a);
+    if (refused) {
+      ed.el.replaceChildren(...kept.childNodes);
+      target.range = d.createRange();
+      target.range.setStart(nodeAtPath(ed.el, from[0]), from[1]);
+      target.range.setEnd(nodeAtPath(ed.el, to[0]), to[1]);
+      problem.textContent = refused;
+      problem.hidden = false;
+      $('link-href').focus();
+      return;
+    }
   }
   markTyping();
   // The caret goes after the link, so typing goes on outside it.
