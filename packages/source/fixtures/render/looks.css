@@ -292,6 +292,11 @@ a.wge-logo-link:hover { border-color: var(--wge-color-primary); }
 h1.wge-heading { font-size: clamp(1.375rem, 5.6vw, 1.875rem); }
 h2.wge-heading { font-size: clamp(1.1875rem, 5vw, 1.4375rem); }
 h3.wge-heading { font-size: 1.125rem; }
+/* The theme's fonts (design.md): every heading, the blog's and the lists' titles too, in the headings'
+   font (the body's while the theme has none), and a heading or words set to one of them by name. */
+:where(h1, h2, h3, h4, h5, h6) { font-family: var(--wge-font-heading, var(--wge-font-body)); }
+.wge-font-body { font-family: var(--wge-font-body); }
+.wge-font-heading { font-family: var(--wge-font-heading, var(--wge-font-body)); }
 /* The theme sets second-level headings apart (rendering.md §4.1): in the main colour over a line of
    it, on the page's own ground only, not on a coloured section, a card or a notice. */
 :where(.wge-page, .wge-site-header, .wge-site-footer) h2.wge-heading:not(:is(.wge-bg-primary, .wge-bg-inverse, .wge-surface-card, .wge-surface-notice, .wge-surface-accent) *) { padding-block-end: 0.5rem; border-block-end: 2px solid var(--wge-color-primary); color: var(--wge-color-primary); }

@@ -1,0 +1,18 @@
+{
+  "slots": ["body", "heading"],
+  "google": { "css": "https://fonts.googleapis.com/css2", "display": "swap" },
+  "groups": { "gothic": "ゴシック", "rounded": "丸ゴシック", "mincho": "明朝" },
+  "fonts": [
+    { "id": "system-gothic", "kind": "system", "group": "gothic", "label": "ゴシック", "note": "端末に入っているゴシック（Windows は游ゴシック、Mac・iPhone はヒラギノ角ゴ）", "stack": "system-ui, -apple-system, \"Hiragino Sans\", \"Noto Sans JP\", \"Yu Gothic UI\", sans-serif" },
+    { "id": "system-rounded", "kind": "system", "group": "rounded", "label": "丸ゴシック", "note": "Mac・iPhone はヒラギノ丸ゴ。Windows は Office の丸ゴシックがあればそれ、無ければゴシック。Android はゴシック", "stack": "\"Hiragino Maru Gothic ProN\", \"HGMaruGothicMPRO\", system-ui, -apple-system, \"Hiragino Sans\", \"Yu Gothic UI\", sans-serif" },
+    { "id": "system-mincho", "kind": "system", "group": "mincho", "label": "明朝", "note": "端末に入っている明朝（Windows は游明朝、Mac・iPhone はヒラギノ明朝）", "stack": "\"Hiragino Mincho ProN\", \"Yu Mincho\", YuMincho, \"Noto Serif JP\", \"Noto Serif CJK JP\", serif" },
+    { "id": "noto-sans-jp", "kind": "google", "group": "gothic", "label": "Noto Sans JP", "note": "癖の少ない標準的なゴシック", "family": "Noto Sans JP", "weights": [400, 700], "stack": "\"Noto Sans JP\", system-ui, -apple-system, \"Hiragino Sans\", \"Yu Gothic UI\", sans-serif" },
+    { "id": "zen-kaku-gothic-new", "kind": "google", "group": "gothic", "label": "Zen Kaku Gothic New", "note": "やわらかい形のゴシック", "family": "Zen Kaku Gothic New", "weights": [400, 700], "stack": "\"Zen Kaku Gothic New\", system-ui, -apple-system, \"Hiragino Sans\", \"Yu Gothic UI\", sans-serif" },
+    { "id": "biz-udpgothic", "kind": "google", "group": "gothic", "label": "BIZ UDPGothic", "note": "読み間違えにくさに配慮した UD 書体のゴシック", "family": "BIZ UDPGothic", "weights": [400, 700], "stack": "\"BIZ UDPGothic\", system-ui, -apple-system, \"Hiragino Sans\", \"Yu Gothic UI\", sans-serif" },
+    { "id": "m-plus-rounded-1c", "kind": "google", "group": "rounded", "label": "M PLUS Rounded 1c", "note": "親しみやすい丸ゴシック", "family": "M PLUS Rounded 1c", "weights": [400, 700], "stack": "\"M PLUS Rounded 1c\", \"Hiragino Maru Gothic ProN\", system-ui, -apple-system, \"Hiragino Sans\", \"Yu Gothic UI\", sans-serif" },
+    { "id": "zen-maru-gothic", "kind": "google", "group": "rounded", "label": "Zen Maru Gothic", "note": "落ち着いた丸ゴシック", "family": "Zen Maru Gothic", "weights": [400, 700], "stack": "\"Zen Maru Gothic\", \"Hiragino Maru Gothic ProN\", system-ui, -apple-system, \"Hiragino Sans\", \"Yu Gothic UI\", sans-serif" },
+    { "id": "noto-serif-jp", "kind": "google", "group": "mincho", "label": "Noto Serif JP", "note": "癖の少ない標準的な明朝", "family": "Noto Serif JP", "weights": [400, 700], "stack": "\"Noto Serif JP\", \"Hiragino Mincho ProN\", \"Yu Mincho\", YuMincho, serif" },
+    { "id": "biz-udpmincho", "kind": "google", "group": "mincho", "label": "BIZ UDPMincho", "note": "読み間違えにくさに配慮した UD 書体の明朝", "family": "BIZ UDPMincho", "weights": [400, 700], "stack": "\"BIZ UDPMincho\", \"Hiragino Mincho ProN\", \"Yu Mincho\", YuMincho, serif" },
+    { "id": "shippori-mincho", "kind": "google", "group": "mincho", "label": "Shippori Mincho", "note": "見出しに向く、筆の形を残した明朝", "family": "Shippori Mincho", "weights": [400, 700], "stack": "\"Shippori Mincho\", \"Hiragino Mincho ProN\", \"Yu Mincho\", YuMincho, serif" }
+  ]
+}

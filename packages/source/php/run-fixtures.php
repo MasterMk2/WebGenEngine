@@ -5,8 +5,10 @@ declare(strict_types=1);
 
 require __DIR__ . '/SourceFormat.php';
 require __DIR__ . '/Renderer.php';
+require __DIR__ . '/Fonts.php';
 
 use WebGenEngine\Source\EditError;
+use WebGenEngine\Source\Fonts;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceError;
@@ -248,6 +250,124 @@ foreach (json_decode((string) file_get_contents($root . '/fixtures/render/cases.
     } else {
         $failed++;
         echo 'FAIL render/cases.json :: ' . $c['name'] . "\n";
+        foreach ($errors as $e) {
+            echo "    {$e}\n";
+        }
+    }
+}
+
+// ---------------------------------------------------------------- a site's design (design.md)
+
+$fontList = json_decode((string) file_get_contents($root . '/fonts.json'), true, 512, JSON_THROW_ON_ERROR);
+$fonts = new Fonts($fontList);
+
+function runDesignCase(SourceFormat $fmt, Fonts $fonts, array $schema, array $defaultTheme, string $baseCss, array $c): array
+{
+    $errors = [];
+    $check = static function (bool $ok, string $what, mixed $actual, mixed $expected) use (&$errors): void {
+        if (!$ok) {
+            $errors[] = $what . "\n      actual:   " . canon($actual) . "\n      expected: " . canon($expected);
+        }
+    };
+    if (isset($c['sourceError'])) {
+        try {
+            $fmt->parse($c['source']);
+            $errors[] = 'expected ' . canon($c['sourceError']) . ' but parsed';
+        } catch (SourceError $e) {
+            $got = ['code' => $e->errorCode, 'line' => $e->sourceLine, 'column' => $e->sourceColumn];
+            $check(canon($got) === canon($c['sourceError']), 'source error', $got, $c['sourceError']);
+        }
+        return $errors;
+    }
+    if (array_key_exists('check', $c)) {
+        $problem = $fonts->check($c['design']);
+        $got = $problem === null ? null : ['key' => $problem['key']];
+        $check(canon($got) === canon($c['check']), 'check', $got, $c['check']);
+    }
+    if (isset($c['google'])) {
+        $check($fonts->google($c['google']) === $c['url'], 'google', $fonts->google($c['google']), $c['url']);
+    }
+    try {
+        $base = isset($c['themePatch']) ? patch($defaultTheme, $c['themePatch']) : $defaultTheme;
+        $theme = array_key_exists('design', $c) ? $fonts->apply($base, $c['design']) : $base;
+        if (isset($c['font'])) {
+            $check(canon($theme['font']) === canon($c['font']), 'font', $theme['font'], $c['font']);
+        }
+        if (isset($c['rootFonts']) || array_key_exists('source', $c) || isset($c['renderError'])) {
+            $renderer = new Renderer($schema, $theme, $baseCss);
+            if (isset($c['rootFonts'])) {
+                $got = array_values(array_filter(explode("\n", $renderer->stylesheet()), static fn (string $l): bool => preg_match('/^ {2}--wge-font-(?!size-)/', $l) === 1));
+                $check(canon($got) === canon($c['rootFonts']), 'root fonts', $got, $c['rootFonts']);
+            }
+            if (array_key_exists('source', $c)) {
+                $doc = $fmt->parse($c['source']);
+                if (isset($c['html'])) {
+                    $check($renderer->renderFragment($doc) === $c['html'], 'html', $renderer->renderFragment($doc), $c['html']);
+                }
+                if (isset($c['page'])) {
+                    $page = $renderer->renderPage($doc, $c['page']['title']);
+                    $check($page === $c['pageHtml'], 'page', $page, $c['pageHtml']);
+                }
+            }
+        }
+        if (isset($c['renderError'])) {
+            $errors[] = 'expected ' . canon($c['renderError']) . ' but rendered';
+        }
+    } catch (RenderError $e) {
+        $got = ['code' => $e->errorCode, 'key' => $e->key];
+        if (isset($c['renderError'])) {
+            $check(canon($got) === canon($c['renderError']), 'render error', $got, $c['renderError']);
+        } else {
+            $errors[] = 'unexpected error: ' . $e->getMessage();
+        }
+    }
+    return $errors;
+}
+
+// The list itself: ids once, known kinds and groups, Google's families and weights as the css2 API
+// takes them, every candidate a theme accepts in both slots, and the slots the parts' "font" names.
+function listProblems(Fonts $fonts, array $fontList, array $schema, array $defaultTheme, string $baseCss): array
+{
+    $errors = [];
+    $ids = [];
+    foreach ($fontList['fonts'] as $f) {
+        if (isset($ids[$f['id']]) || preg_match('/^[a-z0-9]+(-[a-z0-9]+)*$/D', $f['id']) !== 1) {
+            $errors[] = "id {$f['id']}";
+        }
+        $ids[$f['id']] = true;
+        if (!in_array($f['kind'], ['system', 'google'], true) || !array_key_exists($f['group'], $fontList['groups']) || !is_string($f['label'])) {
+            $errors[] = "kind, group or label of {$f['id']}";
+        }
+        if ($f['kind'] === 'google' && (preg_match('/^[A-Za-z0-9]+( [A-Za-z0-9]+)*$/D', $f['family']) !== 1 || array_filter($f['weights'], static fn (mixed $w): bool => !is_int($w) || $w < 100 || $w > 900 || $w % 100 !== 0) !== [])) {
+            $errors[] = "family or weights of {$f['id']}";
+        }
+        try {
+            new Renderer($schema, $fonts->apply($defaultTheme, ['fonts' => ['body' => $f['id'], 'heading' => $f['id']]]), $baseCss);
+        } catch (RenderError $e) {
+            $errors[] = "{$f['id']}: " . $e->getMessage();
+        }
+    }
+    foreach (['Heading', 'Text'] as $name) {
+        $comp = array_values(array_filter($schema['components'], static fn (array $comp): bool => $comp['name'] === $name))[0];
+        $attr = array_values(array_filter($comp['attributes'], static fn (array $a): bool => $a['name'] === 'font'))[0] ?? null;
+        if (canon($attr['values'] ?? null) !== canon($fontList['slots'])) {
+            $errors[] = "{$name}'s font is not the slots";
+        }
+    }
+    return $errors;
+}
+
+$designResults = [];
+foreach (json_decode((string) file_get_contents($root . '/fixtures/render/design.json'), true, 512, JSON_THROW_ON_ERROR) as $c) {
+    $designResults['render/design.json :: ' . $c['name']] = runDesignCase($fmt, $fonts, $schema, $defaultTheme, $baseCss, $c);
+}
+$designResults['fonts.json :: the list of candidates'] = listProblems($fonts, $fontList, $schema, $defaultTheme, $baseCss);
+foreach ($designResults as $name => $errors) {
+    if ($errors === []) {
+        $passed++;
+    } else {
+        $failed++;
+        echo "FAIL {$name}\n";
         foreach ($errors as $e) {
             echo "    {$e}\n";
         }
