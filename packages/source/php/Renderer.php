@@ -251,6 +251,12 @@ final class Renderer
     {
         $r = $comp['render'];
         $tag = (string) preg_replace_callback('/\{([a-z]+)\}/', static fn (array $m): string => $node->props[$m[1]], $r['tag']);
+        // A tag chosen by an attribute that is there (a numbered list is <ol>, rendering.md §7.16).
+        foreach ($r['tagWith'] ?? [] as $attr => $other) {
+            if (array_key_exists((string) $attr, $node->props)) {
+                $tag = $other;
+            }
+        }
         $s = '<' . $tag;
         $classes = $this->classesOf($comp, $node->props);
         if ($classes !== []) {

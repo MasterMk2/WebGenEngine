@@ -203,7 +203,11 @@ export function createRenderer(schema, theme, baseCss) {
 
   function openTag(comp, node, path) {
     const r = comp.render;
-    const tag = r.tag.replace(/\{([a-z]+)\}/g, (_, k) => node.props[k]);
+    let tag = r.tag.replace(/\{([a-z]+)\}/g, (_, k) => node.props[k]);
+    // A tag chosen by an attribute that is there (a numbered list is <ol>, rendering.md §7.16).
+    for (const [attr, other] of Object.entries(r.tagWith ?? {})) {
+      if (Object.prototype.hasOwnProperty.call(node.props, attr)) tag = other;
+    }
     let s = `<${tag}`;
     if (path) s += ` data-wge-path="${path.join('.')}"`;
     const classes = classesOf(comp, node.props);

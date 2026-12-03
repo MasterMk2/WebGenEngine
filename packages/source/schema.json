@@ -201,6 +201,22 @@
       "render": { "tag": "a", "class": "wge-nav-link", "attrs": ["href", "aria-current", "target"], "with": { "target": [["rel", "noopener"]] } }
     },
     {
+      "name": "List",
+      "kind": "container",
+      "children": ["ListItem"],
+      "attributes": [
+        { "name": "ordered", "type": "enum", "values": ["true"] }
+      ],
+      "render": { "tag": "ul", "class": "wge-list", "tagWith": { "ordered": "ol" } }
+    },
+    {
+      "name": "ListItem",
+      "kind": "text",
+      "parents": ["List"],
+      "attributes": [],
+      "render": { "tag": "li" }
+    },
+    {
       "name": "Form",
       "kind": "container",
       "children": ["Field", "Submit", "Text"],

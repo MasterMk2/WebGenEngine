@@ -50,8 +50,8 @@ sh php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
 
 | 種類 | 部品 | 中身 |
 |---|---|---|
-| `container` | Section、Stack、Grid、Table、Row、Nav、Form | ブロックの部品とコメント。空白以外の文字は書けない（`E_TEXT_IN_BLOCK`） |
-| `text` | Heading、Text、Button、HeaderCell、Cell、NavLink、SkipLink、Submit | 文（文字とインラインの部品） |
+| `container` | Section、Stack、Grid、Table、Row、Nav、Form、List | ブロックの部品とコメント。空白以外の文字は書けない（`E_TEXT_IN_BLOCK`） |
+| `text` | Heading、Text、Button、HeaderCell、Cell、NavLink、SkipLink、Submit、ListItem | 文（文字とインラインの部品） |
 | `void` | Image、Embed、Collection、LangSwitch、Field | なし。必ず `/>` で閉じる（`E_VOID_NOT_SELF_CLOSED`）。Collection は一覧のデータ（data.md §4）、LangSwitch は言語の切り替え（属性なし。i18n.md §4）、Field はフォームの欄（rendering.md §7.15） |
 | `raw` | Html | `</Html>` までの文字をそのまま持つ。中身は解釈しない（R4 の「GUI では中身を編集しない箱」）。スキーマで `trusted` を付けてあり、将来は管理者だけが書けるようにする（§3.4） |
 | `inline` | Link、Strong、Em、Small | 文 |
@@ -66,6 +66,7 @@ sh php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
 - スキーマの部品に `children`（中に置ける部品の名前）と `parents`（置ける親の名前。ページは `document`）を書ける。どちらも無い部品は、今までどおりブロックの場所ならどこにでも置ける
 - 表：`Table` の中には `Row` だけ、`Row` の中には `HeaderCell` と `Cell` だけ。`Row` は `Table` の中だけ、セルは `Row` の中だけに置ける。コメントはどこにでも書ける
 - フォーム（2026-12-02。forms.md）：`Form` の中には `Field`・`Submit`・`Text` だけ。`Field` と `Submit` は `Form` の中だけに置ける。`Form` の中に `Form` は置けない（`Form` の `children` に無い。箱（Stack など）も中に置けないので、入れ子にはならない）
+- リスト（2026-12-03。rendering.md §7.16）：`List` の中には `ListItem` だけ、`ListItem` は `List` の中だけに置ける。`List` には `parents` が無いので、ページ・区画・並び・格子には置ける。表の行・メニュー・フォームの中には、それぞれの `children` に無いので置けない。項目は `text` なので中身は文だけで、リストの中にリストは置けない（入れ子は v0 では作らない）
 - 外れたら `E_NOT_ALLOWED_HERE`（位置は部品の `<`）。編集操作の `insert`・`move` も同じ決まりで断る（足す部品の中の子も確かめる）
 - パーサー（JS・PHP）、編集操作、無作為テストの生成器、エディタの挿入の一覧とドラッグの行き先が、同じスキーマの定義を読む
 
