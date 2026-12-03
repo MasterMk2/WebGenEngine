@@ -144,15 +144,83 @@ export function partTemplate(id, siteName, home = '/') {
   return ['<Section padding="sm">', `  <Text size="sm">${name}</Text>`, '</Section>', ''].join('\n');
 }
 
+const decodeAttr = (v) => v.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
 /**
  * An Embed's place from what was typed or pasted: a map service gives a whole <iframe …>, so its
- * src is taken out (with its &amp; read back as &). Anything else is the place as it was typed.
+ * src is taken out (with its &amp; read back as &). A video on YouTube becomes its embed without
+ * cookies (youtubeEmbedFrom), and null when the address is YouTube's but not one video's (a list, a
+ * channel), so that the editor can say so. Anything else is the place as it was typed.
  */
 export function embedSrcFrom(value) {
   const text = String(value ?? '').trim();
   const m = /<iframe\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(text);
-  if (!m) return text;
-  return (m[1] ?? m[2]).trim().replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const src = m ? decodeAttr(m[1] ?? m[2]).trim() : text;
+  return youtubeUrl(src) ? youtubeEmbedFrom(src) : src;
+}
+
+/** The title of a pasted <iframe …> (YouTube's "埋め込む" gives the video's), or null. */
+export function embedTitleFrom(value) {
+  const m = /<iframe\b[^>]*?\stitle\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(String(value ?? ''));
+  const title = m ? decodeAttr(m[1] ?? m[2]).trim() : '';
+  return title === '' ? null : title;
+}
+
+// YouTube's own hosts (rendering.md §7.16), compared whole: a lookalike host is not one of them.
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtube-nocookie.com', 'www.youtube-nocookie.com', 'youtu.be']);
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+// The longest start the schema's rule takes (6 digits).
+const MAX_START = 999999;
+const NOCOOKIE = 'https://www.youtube-nocookie.com/embed/';
+
+// The address read as a URL when it is on YouTube (with or without "https://"), else null. An
+// address with a user, a password or a port is not taken as YouTube's.
+function youtubeUrl(text) {
+  const withScheme = /^(?:(?:www|m|music)\.)?youtube(?:-nocookie)?\.com\/|^youtu\.be\//i.test(text) ? `https://${text}` : text;
+  let url;
+  try {
+    url = new URL(withScheme);
+  } catch {
+    return null;
+  }
+  return /^https?:$/.test(url.protocol) && YOUTUBE_HOSTS.has(url.hostname) && !url.username && !url.password && !url.port ? url : null;
+}
+
+// Seconds from a start as YouTube writes it ("90", "90s", "1m30s", "1h2m3s"); 0 for none, nothing
+// it can read, or more than the rule takes (the video then starts at its beginning).
+function startSeconds(value) {
+  const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/.exec(value ?? '');
+  if (!m || !value) return 0;
+  const seconds = Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0);
+  return seconds <= MAX_START ? seconds : 0;
+}
+
+/**
+ * The address that embeds one YouTube video without cookies (https://www.youtube-nocookie.com/embed/
+ * <id>, with ?start=<seconds> when the address starts it later), from the address of its page
+ * (watch?v=), a short link (youtu.be/), a Short (shorts/), a live stream (live/) or an embed. Only the
+ * id and the start are kept, and the address is written anew from them. null for anything else.
+ */
+export function youtubeEmbedFrom(value) {
+  const url = youtubeUrl(String(value ?? '').trim());
+  if (!url) return null;
+  const path = url.pathname;
+  const id = url.hostname === 'youtu.be' ? /^\/([^/]+)\/?$/.exec(path)?.[1]
+    : /^\/watch\/?$/.test(path) ? url.searchParams.get('v')
+      : /^\/(?:embed|shorts|live)\/([^/]+)\/?$/.exec(path)?.[1];
+  if (!id || !VIDEO_ID.test(id)) return null;
+  const start = startSeconds(url.searchParams.get('t') ?? url.searchParams.get('start') ?? new URLSearchParams(url.hash.slice(1)).get('t'));
+  return `${NOCOOKIE}${id}${start > 0 ? `?start=${start}` : ''}`;
+}
+
+/** What the editor's frame of an Embed says: a video's title, id and start; null for other places. */
+export function embedLabel(props) {
+  const m = /^([A-Za-z0-9_-]{11})(?:\?start=([0-9]+))?$/.exec(String(props?.src ?? '').startsWith(NOCOOKIE) ? props.src.slice(NOCOOKIE.length) : '');
+  if (!m) return null;
+  const s = Number(m[2] ?? 0);
+  const two = (n) => String(n).padStart(2, '0');
+  const at = s === 0 ? '' : `・${s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}` : Math.floor(s / 60)}:${two(s % 60)} から`;
+  return `動画（YouTube）：${props.title ?? ''}（ID ${m[1]}${at}）`;
 }
 
 /** "2026-11-23" → "2026年11月23日" */
