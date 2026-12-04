@@ -144,7 +144,7 @@ final class Editions
     /** What GET /api/editions says of each. */
     public function described(): array
     {
-        return array_map(fn (array $row): array => self::said($row) + ['url' => $this->siteUrlOf($row), 'createdAt' => $row['created_at']], $this->all());
+        return array_map(fn (array $row): array => self::said($row) + ['url' => $this->siteUrlOf($row), 'createdAt' => $row['created_at']] + ($row['state'] === 'past' ? ['archivePath' => $row['archive_path']] : []), $this->all());
     }
 
     /**
@@ -375,6 +375,171 @@ final class Editions
         )");
         // One live edition at most, kept by the database (editions.md §3).
         $this->db->exec("CREATE UNIQUE INDEX IF NOT EXISTS editions_one_live ON editions (state) WHERE state = 'live'");
+    }
+
+    // ------------------------------------------------------------ switching (editions.md §9)
+
+    /** The record of switches, made by the first one (Backups keeps it as it is). */
+    public const SWITCHES = 'edition_switches';
+    /** The server's lock while a switch runs: held exclusively by it, tried shared by every write. */
+    private const LOCK = '.editions.lock';
+    /** A past edition's folder: one or two lower-case names, and not one the site's pages use itself. */
+    private const ARCHIVE = '#^[a-z0-9][a-z0-9-]{0,63}(?:/[a-z0-9][a-z0-9-]{0,63})?$#D';
+    public const ARCHIVE_RESERVED = ['media', 'blog', '_wge'];
+
+    /**
+     * The switch's lock, or null when another switch holds it. Let go by unlock(), or when the
+     * process ends however it ends.
+     *
+     * @return resource|null
+     */
+    public function lock()
+    {
+        $handle = @fopen($this->dataDir . '/' . self::LOCK, 'c');
+        if ($handle === false) {
+            throw new \RuntimeException('cannot open the editions\' lock file');
+        }
+        if (!flock($handle, LOCK_EX | LOCK_NB)) {
+            fclose($handle);
+            return null;
+        }
+        return $handle;
+    }
+
+    /** @param resource $handle */
+    public function unlock($handle): void
+    {
+        flock($handle, LOCK_UN);
+        fclose($handle);
+    }
+
+    /** Whether a switch is running now (its lock is held): writes wait for it to end. */
+    public function switching(): bool
+    {
+        if (!is_file($this->dataDir . '/' . self::LOCK)) {
+            return false;
+        }
+        $handle = @fopen($this->dataDir . '/' . self::LOCK, 'r');
+        if ($handle === false) {
+            return false;
+        }
+        $free = flock($handle, LOCK_SH | LOCK_NB);
+        if ($free) {
+            flock($handle, LOCK_UN);
+        }
+        fclose($handle);
+        return !$free;
+    }
+
+    public static function validArchivePath(mixed $path): bool
+    {
+        return is_string($path) && preg_match(self::ARCHIVE, $path) === 1 && !in_array(explode('/', $path)[0], self::ARCHIVE_RESERVED, true);
+    }
+
+    /** The first folders of the past editions' places in the site, but $except's. @return list<string> */
+    public function archiveFirsts(?string $except = null): array
+    {
+        $out = [];
+        foreach ($this->all() as $row) {
+            if ($row['state'] === 'past' && $row['archive_path'] !== null && $row['id'] !== $except) {
+                $out[] = explode('/', $row['archive_path'])[0];
+            }
+        }
+        return array_values(array_unique($out));
+    }
+
+    /**
+     * The newest switch recorded, or null: what it moved, so it can be taken back (editions.md §9).
+     *
+     * @return array{n: int, at: int, from: string, to: string, archive_path: string, record: array<string, mixed>, undone_at: int|null}|null
+     */
+    public function lastSwitch(): ?array
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::SWITCHES . "'")->fetchColumn() === false) {
+            return null;
+        }
+        $row = $this->db->query('SELECT n, at, from_id, to_id, archive_path, record, undone_at FROM ' . self::SWITCHES . ' ORDER BY n DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return null;
+        }
+        return [
+            'n' => (int) $row['n'],
+            'at' => (int) $row['at'],
+            'from' => (string) $row['from_id'],
+            'to' => (string) $row['to_id'],
+            'archive_path' => (string) $row['archive_path'],
+            'record' => json_decode((string) $row['record'], true, 32, JSON_THROW_ON_ERROR),
+            'undone_at' => $row['undone_at'] === null ? null : (int) $row['undone_at'],
+        ];
+    }
+
+    /**
+     * The ledger after a switch, in one transaction (editions.md §9 step 4): $to is live, $from is
+     * past in $archivePath, and the switch is recorded.
+     *
+     * @param array<string, mixed> $record
+     */
+    public function recordSwitch(string $from, string $to, string $archivePath, array $record): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $this->makeSwitches();
+            // Two live ones for a moment would break the index: the one going first.
+            $this->db->prepare("UPDATE editions SET state = 'past', archive_path = ?, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$archivePath, $now, $from]);
+            $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'preparing'")->execute([$now, $to]);
+            $this->db->prepare('INSERT INTO ' . self::SWITCHES . ' (at, from_id, to_id, archive_path, record, undone_at) VALUES (?, ?, ?, ?, ?, NULL)')
+                ->execute([$now, $from, $to, $archivePath, json_encode($record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+            if ((int) $this->db->query("SELECT COUNT(*) FROM editions WHERE state = 'live'")->fetchColumn() !== 1
+                || $this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($to))->fetchColumn() !== 'live') {
+                throw new \RuntimeException('the ledger did not change as asked');
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * The ledger after taking switch $n back, in one transaction: $from is live again, $to is being
+     * prepared again, and the switch is marked as taken back.
+     */
+    public function recordUndo(int $n, string $from, string $to): void
+    {
+        $now = ($this->now)();
+        $this->db->beginTransaction();
+        try {
+            $this->db->prepare("UPDATE editions SET state = 'preparing', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$now, $to]);
+            $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'past'")->execute([$now, $from]);
+            $this->db->prepare('UPDATE ' . self::SWITCHES . ' SET undone_at = ? WHERE n = ?')->execute([$now, $n]);
+            if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($from))->fetchColumn() !== 'live') {
+                throw new \RuntimeException('the ledger did not change as asked');
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    private function makeSwitches(): void
+    {
+        $this->db->exec('CREATE TABLE IF NOT EXISTS edition_switches (
+            n INTEGER PRIMARY KEY,
+            at INTEGER NOT NULL,
+            from_id TEXT NOT NULL,
+            to_id TEXT NOT NULL,
+            archive_path TEXT NOT NULL,
+            record TEXT NOT NULL,
+            undone_at INTEGER
+        )');
+    }
+
+    /** The edition's row as it would be in another state (and place): where it is written then. */
+    public static function placed(array $row, string $state, ?string $archivePath = null): array
+    {
+        return ['state' => $state, 'archive_path' => $state === 'past' ? $archivePath : null] + $row;
     }
 
     public static function validId(mixed $id): bool

@@ -38,6 +38,12 @@
 //     [--first <id> --first-label <name tag>] [--site-name <name>] [--files-from <id>]
 // (--first names the site as it is, the first time), or by the front with POST /api/editions.
 // Its settings are WGE_DATA/editions/<id>/site.json; its theme, types and plugins beside it.
+// A prepared edition is made live, the live one kept as a past one in a folder of the site, with
+//   php packages/server/trusted-front.php --edition-switch <id> --archive-path <folder>
+//     [--copy <path,…>] [--keep-posts <id,…>] [--drop-posts <id,…>] [--dry-run]
+// (--dry-run only looks; editions.md §9), and the last switch is taken back with
+//   php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
+// or by the front with POST /api/editions/<id>/switch/preview, …/switch and /api/editions/undo-switch.
 // Without a usable key and client ID nothing is served: it never falls back to router.php's
 // open behaviour.
 
@@ -59,6 +65,7 @@ require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
 require __DIR__ . '/Design.php';
 require __DIR__ . '/Editions.php';
+require __DIR__ . '/EditionSwitch.php';
 require __DIR__ . '/../source/php/Fonts.php';
 
 use WebGenEngine\Server\Api;
@@ -66,6 +73,7 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Design;
+use WebGenEngine\Server\EditionSwitch;
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Data;
@@ -85,13 +93,15 @@ $args = PHP_SAPI === 'cli' ? array_slice($argv ?? [], 1) : [];
 $rebuild = in_array('--rebuild', $args, true);
 $cronRun = in_array('--cron', $args, true);
 $createRun = in_array('--edition-create', $args, true);
+$switchRun = in_array('--edition-switch', $args, true);
+$undoRun = in_array('--edition-switch-undo', $args, true);
 // A command line option's value: the word after it ("" when it is the last), null when it is not there.
 $option = static function (string $name) use ($args): ?string {
     $at = array_search($name, $args, true);
     return $at === false ? null : (string) ($args[$at + 1] ?? '');
 };
-$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun): bool {
-    if ($rebuild || $cronRun || $createRun) {
+$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun): bool {
+    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun) {
         fwrite(STDERR, 'wge: ' . $why . "\n");
         exit(1);
     }
@@ -127,11 +137,16 @@ $site = getenv('WGE_SITE_DIR') ?: $data . '/site';
 if (!is_dir($data)) {
     mkdir($data, 0775, true);
 }
+// One connection to each database in a run (a switch opens an edition more than once, editions.md §9).
 $openDatabase = static function (string $dir): PDO {
+    static $open = [];
+    if (isset($open[$dir])) {
+        return $open[$dir];
+    }
     $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
     // The built-in server may run several workers (PHP_CLI_SERVER_WORKERS); they wait for each other's writes.
     $db->exec('PRAGMA busy_timeout = 5000');
-    return $db;
+    return $open[$dir] = $db;
 };
 $db = $openDatabase($data);
 
@@ -175,9 +190,12 @@ if ($createRun) {
  *
  * @param \Closure(string): string $get its settings, by key of Editions::SETTINGS
  * @param \Closure(string): string $nameOf a setting's name, for what is wrong
- * @return array{api: Api, backups: Backups, siteDir: string, theme: array|null, copySamples: bool}|string
+ * @param array{depth: int, first: list<string>}|null $outer a past edition, in a folder of the site
+ *   (editions.md §9): its addresses from the root stay in it, but those to the blog and to other past
+ *   editions; its blog is not written (the posts went with the live site, §9.1)
+ * @return array{api: Api, backups: Backups, db: PDO, siteDir: string, theme: array|null, copySamples: bool}|string
  */
-$open = static function (string $dataDir, string $siteDir, ?string $url, \Closure $get, \Closure $nameOf, PDO $edDb, ?array $said, bool $noindex) use ($packages, $format, $timeZone, $cron, $dailyBackups): array|string {
+$open = static function (string $dataDir, string $siteDir, ?string $url, \Closure $get, \Closure $nameOf, PDO $edDb, ?array $said, bool $noindex, ?array $outer = null, array $reserved = []) use ($packages, $format, $timeZone, $cron, $dailyBackups): array|string {
     $theme = null;
     if (is_file($dataDir . '/theme.json')) {
         $theme = json_decode((string) file_get_contents($dataDir . '/theme.json'), true);
@@ -204,6 +222,9 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     $blogUrl = $siteName !== '' && $url !== null ? rtrim($url, '/') . '/blog/' : $url;
     $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl, noindex: $noindex);
     $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
+    if ($sitePages !== null && $outer !== null) {
+        $sitePages = $sitePages->withOuter($outer['depth'], $outer['first']);
+    }
     // A site's data types (data.md §2): refused as a wrong theme is, so nothing half-declared is served.
     $types = null;
     $declared = null;
@@ -226,10 +247,11 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     $backups = new Backups($edDb, $dataDir, $siteDir, $timeZone, daily: $dailyBackups);
     // Nothing takes what a contact form sends here (forms.md §8): a source with a form is neither saved
     // nor published, and the pages published with one before are written as forms that cannot send.
-    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex);
+    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved);
     return [
         'api' => $api,
         'backups' => $backups,
+        'db' => $edDb,
         'siteDir' => $siteDir,
         // The editor's preview has the design too (design.md §7); without one, the theme as before.
         'theme' => $design->live() === null ? $theme : $design->theme(),
@@ -249,12 +271,46 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
         return 'its database is missing';
     }
     $nameOf = $first ? $envNames : static fn (string $key): string => Editions::SETTINGS_FILE . ': ' . $key;
+    // A past one: the blog and the other past ones' folders are the site's root's (editions.md §9).
+    $outer = $row['state'] === 'past' && is_string($row['archive_path'] ?? null)
+        ? ['depth' => substr_count($row['archive_path'], '/') + 1, 'first' => array_merge(['blog'], $editions->archiveFirsts($row['id']))]
+        : null;
     try {
-        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row), $row['state'] === 'preparing');
+        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row), $row['state'] === 'preparing', $outer, $outer === null ? $editions->archiveFirsts() : []);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }
 };
+
+// Switching (editions.md §9): on the command line, as the operator runs it; the report as JSON.
+$failAt = (string) getenv('WGE_TEST_SWITCH_FAIL');
+$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null);
+if ($switchRun || $undoRun) {
+    if (!$editions->exist()) {
+        fwrite(STDERR, "wge: this server keeps no editions\n");
+        exit(1);
+    }
+    $list = static fn (?string $value): array => $value === null || trim($value) === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
+    $dry = in_array('--dry-run', $args, true);
+    if ($undoRun) {
+        [$status, $reply] = $switcher->undo($dry);
+    } else {
+        $input = ['copy' => $list($option('--copy')), 'keepPosts' => $list($option('--keep-posts')), 'dropPosts' => $list($option('--drop-posts'))];
+        if ($option('--archive-path') !== null) {
+            $input['archivePath'] = $option('--archive-path');
+        }
+        $id = (string) $option('--edition-switch');
+        [$status, $reply] = $dry ? $switcher->preview($id, $input) : $switcher->run($id, $input);
+    }
+    fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    $fine = $status === 200 && ($reply['ok'] ?? false) === true && (!$dry || ($reply['ready'] ?? false) === true);
+    exit($fine ? 0 : 1);
+}
+// While a switch runs, nothing else writes (it holds the lock; editions.md §9).
+if (($rebuild || $cronRun) && $editions->switching()) {
+    fwrite(STDERR, "wge: a switch of editions is running; try again when it has ended\n");
+    exit($cronRun ? 0 : 1);
+}
 
 // The live edition: without editions, the site as it always was.
 $liveRow = $editions->live();
@@ -340,13 +396,28 @@ $front = new Front(
         $edition = $liveRow !== null && $row['id'] === $liveRow['id'] ? $live : $openEdition($row);
         return is_string($edition) ? $edition : $edition + ['state' => $row['state']];
     },
-    // POST /api/editions makes one; GET lists them once there are any (editions.md §6, §8).
-    editions: static function (string $method, string $body, array $headers) use ($editions, $env): ?array {
+    // POST /api/editions makes one; GET lists them once there are any (editions.md §6, §8). The
+    // switch, its look first, and taking the last one back (§9).
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher): ?array {
+        // Without editions, the switch's ways are not here (answered as any way the API does not have).
+        if ($path !== '/api/editions' && !$editions->exist()) {
+            return null;
+        }
         if ($method === 'POST') {
             if (($headers['x-wge-request'] ?? '') !== '1' || !str_starts_with($headers['content-type'] ?? '', 'application/json')) {
                 return [403, ['ok' => false, 'reason' => 'forbidden']];
             }
+            if ($path === '/api/editions/undo-switch') {
+                $input = json_decode($body, true);
+                return $switcher->undo(is_array($input) && ($input['dryRun'] ?? false) === true);
+            }
+            if (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
+                return isset($m[2]) ? $switcher->preview($m[1], json_decode($body, true)) : $switcher->run($m[1], json_decode($body, true));
+            }
             return $editions->create(json_decode($body, true), $env);
+        }
+        if ($path !== '/api/editions') {
+            return $editions->exist() ? [405, ['ok' => false, 'reason' => 'method']] : null;
         }
         if (!$editions->exist()) {
             return null;
@@ -355,6 +426,14 @@ $front = new Front(
     },
 );
 $headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
+// While a switch runs, every write waits (editions.md §9): the answer says so, and nothing is changed.
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && $editions->switching()) {
+    http_response_code(409);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode(['wge' => 1, 'ok' => false, 'reason' => 'edition-switching', 'message' => 'サイトの入れ替えの最中です。終わってから保存してください'], JSON_UNESCAPED_UNICODE);
+    return true;
+}
 [$status, $replyHeaders, $out] = $front->handle($_SERVER['REQUEST_METHOD'] ?? 'GET', $_SERVER['REQUEST_URI'] ?? '/', (string) file_get_contents('php://input'), $headers);
 http_response_code($status);
 foreach ($replyHeaders as $name => $value) {

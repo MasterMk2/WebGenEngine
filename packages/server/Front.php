@@ -39,11 +39,12 @@ final class Front
          */
         private readonly ?\Closure $edition = null,
         /**
-         * The server's own ways of the editions (/api/editions, editions.md §6): given the method, the
-         * body and the headers, [status, body]; null leaves the request to the live edition's Api (as
-         * before).
+         * The server's own ways of the editions (/api/editions, and the switch: /api/editions/<id>/switch,
+         * …/switch/preview, /api/editions/undo-switch; editions.md §6, §9): given the method, the path,
+         * the body and the headers, [status, body]; null leaves the request to the live edition's Api
+         * (as before).
          *
-         * @var (\Closure(string, string, array<string, string>): (array{0: int, 1: array<string, mixed>}|null))|null
+         * @var (\Closure(string, string, string, array<string, string>): (array{0: int, 1: array<string, mixed>}|null))|null
          */
         private readonly ?\Closure $editions = null,
     ) {
@@ -86,8 +87,8 @@ final class Front
             }
             [$api, $siteDir, $theme, $copySamples] = [$edition['api'], $edition['siteDir'], $edition['theme'], $edition['copySamples']];
             $target = $m[2];
-        } elseif ($this->editions !== null && $target === '/api/editions') {
-            $answer = ($this->editions)($method, $body, $headers);
+        } elseif ($this->editions !== null && preg_match('#^/api/editions(?:/' . Editions::ID . '/switch(?:/preview)?|/undo-switch)?$#D', $target) === 1) {
+            $answer = ($this->editions)($method, $target, $body, $headers);
             if ($answer !== null) {
                 if ($method === 'POST') {
                     $this->record($check['actor'], $audit, $answer[0]);

@@ -29,6 +29,16 @@ final class Site
     /** @var array<string, list<string>> the attributes of type url, by component */
     private array $urlAttributes = [];
 
+    /**
+     * A past edition is written in a folder of the site (editions.md §5, §9): its addresses from the
+     * root stay in that folder, but those whose first folder is one of these (the blog, other past
+     * editions) mean the site's own root, $outerDepth folders up from the edition's.
+     *
+     * @var list<string>
+     */
+    private array $outerFirst = [];
+    private int $outerDepth = 0;
+
     /** The site's icon and share picture (site.md §10): a path from the site's root, or an http(s) address. */
     private const SHARED = '#^(?:https?://[^\s"<>]+|/(?!/)(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
 
@@ -56,6 +66,21 @@ final class Site
     public function name(): string
     {
         return $this->name;
+    }
+
+    /**
+     * The same site written $depth folders below the site's root (a past edition, editions.md §9):
+     * an address from the root whose first folder is one of $first is written to the site's root,
+     * every other one stays in the edition's folder.
+     *
+     * @param list<string> $first
+     */
+    public function withOuter(int $depth, array $first): self
+    {
+        $site = clone $this;
+        $site->outerDepth = max(0, $depth);
+        $site->outerFirst = array_values(array_unique(array_filter($first, static fn (string $f): bool => $f !== '')));
+        return $site;
     }
 
     /** The site's name on a page in $lang: its name in that language when it has one, else its name. */
@@ -259,12 +284,22 @@ final class Site
         foreach ($this->urlAttributes[$node->type] ?? [] as $attr) {
             $value = $node->props[$attr] ?? null;
             if (is_string($value) && ($fromRoot || str_starts_with($value, '../media/'))) {
-                $node->props[$attr] = self::relative($value, $up);
+                $node->props[$attr] = $fromRoot && $this->isOuter($value) ? str_repeat('../', $depth + $this->outerDepth) . substr($value, 1) : self::relative($value, $up);
             }
         }
         foreach ($node->children ?? [] as $child) {
             $this->relink($child, $depth, $fromRoot);
         }
+    }
+
+    /** Whether $value, an address from the root, leaves a past edition's folder for the site's root. */
+    private function isOuter(string $value): bool
+    {
+        if ($this->outerDepth === 0 || !str_starts_with($value, '/') || str_starts_with($value, '//')) {
+            return false;
+        }
+        $first = explode('/', (string) preg_replace('/[?#].*$/s', '', substr($value, 1)))[0];
+        return in_array($first, $this->outerFirst, true);
     }
 
     public static function relative(string $value, string $up): string
