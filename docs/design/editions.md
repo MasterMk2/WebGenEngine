@@ -1,8 +1,13 @@
 # エディション：1 つの編集サーバーで、サイト一式を年ごとなどに持つ（v0）
 
-- 状態: 段 1 を実装（2026-12-04、ブランチ `feat/editions-1-20261204`）。段 3（入れ替え・過去のエディション・記事の移動・取り消し）を実装（2026-12-05、ブランチ `feat/editions-3-20261205`）。段 2 は設計案のまま
+- 状態: 段 1 を実装（2026-12-04、ブランチ `feat/editions-1-20261204`）。段 3（入れ替え・過去のエディション・記事の移動・取り消し）を実装（2026-12-05、ブランチ `feat/editions-3-20261205`）。段 2 のうち前段の道（一覧の足し・設定・外す・テーマ・型・入れ替えの `retire` と案内ページ・時間切れ対策。§6）を実装（2026-12-05、ブランチ `feat/editions-2-20261205`）。画面は前段のアプリの側。写して作る（§8）は設計案のまま
+- 実装（段 2 の道）: `packages/server/EditionAdmin.php`（一覧の足し・設定・テーマ・型・外す）、`MovedPages.php`（案内ページと表 `moved_pages`）、`EditionSwitch.php`（`retire`・案内ページ・その戻し）、`Editions.php`（共有の錠・入れ替えの番号・`switchedAt`）、`Api.php`（記録のままの案内ページの上に書ける）、`Front.php`・`trusted-front.php`（道・番人の例外・時間切れ対策・`--retire`・`--no-stubs`）、`Backups.php`（`moved_pages` は復元で残す）
 - 実装（段 1）: `packages/server/Editions.php`（台帳・置き場・設定の読み方と検査・作る）、`trusted-front.php`（エディションごとに開く・`--edition-create`・`--rebuild --edition`・cron）、`Front.php`（`/e/<id>` と `/api/editions`）、`Api.php`・`Blog.php`（ping の `edition`・検索除け）、`Cron.php`（エディションの誤りを記録に合わせる）、`Backups.php`（台帳は復元で残す）、書き出し器の `head.robots`（rendering.md §5）、エディタの `edition-core.mjs`（札と、開いたエディションへの固定）
 - 実装（段 3）: `packages/server/EditionSwitch.php`（下見・入れ替え・失敗したときの戻し・取り消し）、`Editions.php`（錠・過去の場所の名前・入れ替えの記録 `edition_switches`）、`Site.php`（`withOuter`：過去のエディションの中から根へ向かうリンク）、`Api.php`（`past`：ブログを書かない・`reserved`：過去のフォルダへの道を断る・`postIds`）、`trusted-front.php`（`--edition-switch`・`--edition-switch-undo`・過去の開き方・入れ替えの最中の書き込みを断る）、`Front.php`（入れ替えの道）、`Backups.php`（入れ替えの記録は復元で残す）
+- 持ち主の決定（2026-12-05、2 回目）: エディションの操作を、サーバーのファイルやコマンドラインに頼らず、前段のアプリの画面だけで済むようにする
+  - 作る・外す・入れ替え・取り消しを押せるのは、前段が `manage` を許す人（プラグインの有効化と同じ人）
+  - テーマ（色・大きさ・飾り）と一覧のデータの型は、画面から直せるようにする（WGE は前段の `manage` の道で受け、検査・履歴・書き直しをする。§4・foundation.md §1）。プラグイン（公開ページで動くスクリプト）は今どおりサーバーに置く人だけ
+  - 入れ替えでサイトの根から消える道には、WGE が「過去のフォルダの同じページへ移る案内ページ」を置く（§9.2）。配るウェブサーバーの転送の設定には頼らない
 - 持ち主の決定（2026-12-05）
   - 来年の前に、委員の練習として「お礼版」を作り、**公開する**。順番は「今のサイト（公開中）→ お礼版（公開中）→ 来年のサイト（公開中）」。お礼版を公開するとき今のサイトは過去として `2026/` に、来年のサイトを公開するときお礼版も過去として別のフォルダ（例 `2026-thanks/`。名前は入れ替えのときに運営者が決める）に残す
   - お礼版は見た目（テーマ・型・プラグイン）だけ今のサイトから写し、ページは白紙から作る（`--files-from`。§8）
@@ -53,21 +58,27 @@ WGE では「版」はもう使っている（ページの版 `versions`、デ�
 WGE_DATA/
   wge.sqlite          最初のエディションの表＋サーバー全体の表（今のまま）
   theme.json types.json plugins/ backups/   最初のエディションのもの（今のまま）
+  history/            最初のエディションのテーマと型の前の版（画面から直したとき。§4）
   audit.jsonl         変更の記録。全部のエディションの分をここに 1 つ（道に /e/<id> が入るので区別できる）
   editions/
     2027/
       wge.sqlite      このエディションの表だけ
       site.json       このエディションのサイトの設定（§4）
-      theme.json types.json plugins/   運営者のファイル（無くてよい）
+      theme.json types.json plugins/   運営者のファイル（無くてよい。テーマと型は画面からも置ける。§4）
+      history/        テーマと型の前の版（§4）
       backups/        このエディションのバックアップ（operations.md §3 と同じ形）
       site/           準備中の書き出し先（既定。§5）
+  editions-removed/
+    2028-20261205-101500/   外したエディション（§8.1）。data/（editions/2028/ だったもの）と site/（WGE_PREVIEW_DIR/2028/ だったもの）
+  switch-retired/
+    3/                入れ替え 3 で根から外したファイルの元のバイト（§9。取り消しで根に戻す）
 ```
 
 表の仕分け:
 
 | どこ | 表 |
 |---|---|
-| サーバー全体（`WGE_DATA/wge.sqlite` だけ） | `users`・`sessions`・`session_info`・`login_attempts`・`second_factors`・`recovery_codes`・`operator_files`（利用者とログイン）、`svc_nonces`（前段の署名）、`cron_runs`（cron の動き）、**`editions`（台帳。新しい表）** |
+| サーバー全体（`WGE_DATA/wge.sqlite` だけ） | `users`・`sessions`・`session_info`・`login_attempts`・`second_factors`・`recovery_codes`・`operator_files`（利用者とログイン）、`svc_nonces`（前段の署名）、`cron_runs`（cron の動き）、**`editions`（台帳。新しい表）**・`edition_switches`（入れ替えの記録。§9）・`moved_pages`（根に置いた案内ページ。§9.2） |
 | エディションごと（それぞれの `wge.sqlite`） | `pages`・`versions`・`page_meta`・`deleted_pages`・`page_lang`・`schedules`・`review_requests`・`design_draft`・`design_versions`・`plugin_state`・`site_files`・フォームが受けたもの |
 
 - 最初のエディションの `wge.sqlite` には両方が入る（今のまま）。2 つ目からのファイルには、エディションごとの表だけを作る
@@ -83,8 +94,22 @@ WGE_DATA/
 
 - 最初のエディションは、今のまま環境変数を使う
 - 2 つ目からは `editions/<id>/site.json` に同じ項目を、どれも文字列で持つ: `name`（`WGE_SITE_NAME`）・`nameEn`・`nameJa`（`WGE_SITE_NAME_EN`・`_JA`）・`langs`（`ja,en` の形）・`icon`・`image`・`pageType`・`blogTitle`。知らない項目と文字列でない値は誤り。読み方と断り方は環境変数と同じ（`Editions::checkSettings` を両方で使う。中身は `Site::validName`・`parseLangs`・`parseShare`・`parseNames`）。誤りがあれば、そのエディションだけが 503（`not configured`。ほかのエディションは動く）
-- `site.json` は作るときに書く（作る人が名札と名前を入れ、残りは写し元のエディションから写す）。あとから管理者が画面で変えられる（§10 の段 2）。サイトの名前やアイコンは、公開ページに出る文字と画像の道で、スクリプトを出す経路ではないので、foundation.md §1 の「運営者が置くもの」には当たらない
-- `theme.json`・`types.json`・`plugins/` は、今のとおり運営者がサーバーに置くファイル（foundation.md §1）。作るときに写し元から写せる（§8）。画面からは置けない
+- `site.json` は作るときに書く（作る人が名札と名前を入れ、残りは写し元のエディションから写す）。あとから前段の `manage` の道で丸ごと置き換えられる（`POST /api/editions/{id}/settings`。§6）。サイトの名前やアイコンは、公開ページに出る文字と画像の道で、スクリプトを出す経路ではないので、foundation.md §1 の「運営者が置くもの」には当たらない
+  - 置き換えの検査は環境変数と同じ `Editions::checkSettings`。最初のエディションは環境変数なので、道では変えない（409 `edition-first-settings`。読むのは `fromEnvironment: true`）
+  - サイトの種類は道では変えない: 名前（`name`）とブログ名（`blogTitle`）の、空と空でないの入れ替わりは 422 `site-settings`（`key` つき）。種類が変わると、書いたページの道と記事の見分け方が変わり、台帳と合わなくなるため（取り決めの外で足した断り）
+  - 置き換えたら、そのエディションの公開したページを書き直す（`--rebuild --edition` と同じ。開き直せないときの扱いは下のテーマと同じ）
+- `plugins/` は、今のとおり運営者がサーバーに置くファイル（foundation.md §1）。画面からは置けない
+- `theme.json`・`types.json` は、運営者がサーバーに置くほかに、前段の `manage` の道でも置ける（2026-12-05。`GET|POST /api/editions/{id}/theme`・`…/types`。§6）。作るときに写し元から写せる（§8）
+  - 書く前に、読むときと同じ検査をする（テーマは書き出し器の `validateTheme`、rendering.md §4。型は `Data::fromDeclaration` と、新しい宣言で読み直したプラグインの型との合わせ `Plugins::resolve`、plugins.md §3）。通らなければ何も書かない
+  - **`font.stylesheet`（書体の読み込み先）は道では変えない。** 新しいテーマの値が今のファイルの値と同じでなければ 422 `theme-stylesheet`（今のファイルに無ければ書けない）。閲覧者のブラウザを別のサーバーにつながせる値は、運営者のファイルとデザインの画面（候補から選ぶ。design.md）だけで決める。null（ファイルを消して既定のテーマ）はよい
+  - 楽観の錠: 本文の `expectedHash` は、読んだときのファイルの SHA-256（無ければ null）。今のファイルと違えば 409 `theme-changed`・`types-changed`。答えの `hash` は書いたバイトの SHA-256 で、次の GET の `hash` と同じ
+  - 前のファイルを、そのエディションのデータの `history/theme-<UTC の時刻>.json`・`history/types-<UTC の時刻>.json` に残す（種類ごとに新しい 20 個。同じ秒なら `-2` から）。前のファイルが無ければ残すものは無い
+  - JSON の空のオブジェクト（`"decor": {}`）は、オブジェクトのまま書き、そのまま答える（配列 `[]` にしない）
+  - 型の `affected`（`dryRun` の答えと、書いたときの答え）: `[{type, label, reason, items, ids}]`。数えるのは削除していない件（`data-<型>-…`）。`reason` は 2 つ
+    - `removed`: 今の型（`types.json` と有効なプラグインの型）にあって新しい型に無い。その型の件は、ページの一覧にも編集サーバーの一覧にも出なくなり、開けない（data.md §7。件は消えない。型を戻せば戻る）
+    - `invalid`: 型は残るが、件の下書きか公開中の版が新しい型の検査（`Data::checkEntry`）に通らない。**公開中の版はページの一覧に出たまま**（`Data::render` は件を検査しない。宣言から消えた項目の値は出ず、選べなくなった値はそのまま出る）だが、そのままでは保存も公開もし直せない
+    - 型が消えるか、合わなくなる件が無ければ、その型は並びに入れない
+  - 書いたら、そのエディションを開き直して公開したページを書き直す。書く前は開けたのに、書いたあと開けなければ、前のファイルに戻して 500 `storage`。書く前から開けなかった（ほかのファイルの誤り）なら、書いたまま 200 で `rewrote: 0`・`unserved`（開けない理由）を返す
 - サイトの種類（素・ブログだけ・サイト・サイト＋ブログ）はエディションごとに決まる。ただし、前段の形の前段が使う道（`/api/pages` など）は同じ
 
 ## 5. 書き出し先と URL
@@ -116,15 +141,23 @@ WGE_DATA/
 
 | 道 | 権限 | 答え |
 |---|---|---|
-| `GET /api/editions` | `edit` | `editions`（`id`・`label`・`state`・`url`・`createdAt`。公開中が先、あとは作った順）。台帳が無ければ、前と同じく API に無い道の 404 |
+| `GET /api/editions` | `edit` | `editions`（`id`・`label`・`state`・`url`・`createdAt`・`switchedAt`（入れ替え・取り消しで状態が変わった時。無ければ null）・`archivePath`（過去のときだけ）。公開中が先、あとは作った順）、`switching`（入れ替え・取り消し・外すが動いている間 true）、`lastSwitch`（最後の入れ替え。無ければ null。`n`・`from`・`to`・`archivePath`・`at`・`undone`・`undoneAt`）。前段は、入れ替えなどの答えが届かなかったとき（時間切れ・回線）、これを読み直して結果を出す。台帳が無ければ、前と同じく API に無い道の 404 |
 | `POST /api/editions` | `manage` | 作る（§8）。本文は `id`・`label`、台帳が無いときは `first`（`{id, label}`＝今のサイトの id と名札）、任意で `site`（§4 の項目）と `filesFrom`（運営者のファイルを写すエディション）。200 で `edition` と `editions`。409 `edition-exists`・`edition-folder`（前のフォルダが残っている）、422 `edition-id`・`edition-label`・`first-needed`・`site-settings`、404 `edition-unknown`（`filesFrom`）、403（エディタの見出しが無い） |
-| `POST /api/editions/{id}/settings` | `manage` | §4 の項目を変える。そのエディションの公開中のページを書き直す |
-| `POST /api/editions/{id}/switch/preview` | `manage` | 入れ替えの下見（§9）。本文は `archivePath`・`copy`・`keepPosts`・`dropPosts`。200 で下見の答え（`ready` が true なら入れ替えられる）。404 `edition-unknown`、400（並びでない） |
-| `POST /api/editions/{id}/switch` | `manage` | 入れ替え（§9）。本文は下見と同じ。200 で `editions` と、移した記事・写したもの・バックアップの id。409 `not-ready`（下見の答えつき）・`busy`（ほかの入れ替え・バックアップの最中）、500 `switch-failed`（戻した。`recovered`・`errors`・`backups`） |
+| `GET /api/editions/{id}/settings` | `manage` | `settings`（§4 の 8 項目。どれも文字列、無いものは ""）・`fromEnvironment`（最初のエディションは true＝環境変数の値で、読むだけ）。`site.json` が読めなければ `problem`（何が違うか）も |
+| `POST /api/editions/{id}/settings` | `manage` | 本文 `{settings: {…8 項目のうち要るもの。どれも文字列}}` で `site.json` を置き換え（§4）、そのエディションの公開したページを書き直す。200 `edition`・`settings`・`rewrote`（書き直したページの数）。409 `edition-first-settings`・`edition-past`・`busy`、422 `site-settings`（`key`・`message`）、400、500 `storage` |
+| `GET /api/editions/{id}/theme` | `manage` | `theme`（そのエディションの `theme.json`。無ければ null。読めなければ null と `problem`）・`hash`（ファイルの SHA-256。無ければ null）・`default`（`theme.default.json`） |
+| `POST /api/editions/{id}/theme` | `manage` | 本文 `{theme: object\|null, expectedHash: string\|null}`（§4）。200 `theme`・`hash`・`rewrote`。422 `theme-invalid`（`key`・`message`）・`theme-stylesheet`、409 `theme-changed`・`edition-past`・`busy`、400、500 `storage` |
+| `GET /api/editions/{id}/types` | `manage` | `types`（`types.json`。無ければ null）・`hash`・`pluginTypes`（有効なプラグインの型 `{id, label, plugin}`。画面で同じ id を使わないため）。サイトでないエディションは 409 `not-a-site` |
+| `POST /api/editions/{id}/types` | `manage` | 本文 `{types: object\|null, expectedHash, dryRun?: bool}`（§4）。`dryRun` は何も変えず 200 `affected`。200 `types`・`hash`・`rewrote`・`affected`。422 `types-invalid`（`message`・`key`）、409 `types-changed`・`not-a-site`・`edition-past`・`busy`、400、500 `storage` |
+| `POST /api/editions/{id}/remove` | `manage` | 準備中のエディションを外す（§8.1）。本文 `{confirm: "<id>"}`。200 `editions`・`removedTo`。409 `edition-first`・`edition-not-preparing`・`busy`、422 `confirm-needed`、500 `storage` |
+| `POST /api/editions/{id}/switch/preview` | `manage` | 入れ替えの下見（§9）。本文は `archivePath`・`copy`・`retire`・`keepPosts`・`dropPosts`・`stubs`。200 で下見の答え（`ready` が true なら入れ替えられる）。404 `edition-unknown`、400（並び・真偽でない）、422 `retire-path`（`path`・`message`） |
+| `POST /api/editions/{id}/switch` | `manage` | 入れ替え（§9）。本文は下見と同じ。200 で `editions` と、移した記事・写したもの・根から外したもの・案内ページ・バックアップの id。409 `not-ready`（下見の答えつき）・`busy`（ほかの入れ替え・バックアップ・外す・テーマなどの最中）、422 `retire-path`、500 `switch-failed`（戻した。`recovered`・`errors`・`backups`） |
 | `POST /api/editions/undo-switch` | `manage` | 直前の入れ替えの取り消し（§9）。本文 `{"dryRun": true}` で下見だけ。200 / 409 `nothing-to-undo`・`switch-changed`・`not-ready`・`busy` / 500 `undo-failed` |
 
-- 台帳が無ければ、入れ替えの道 3 つは、API に無い道と同じ 404 で答える（見出しの有無も見ない）
-- 入れ替えの最中（サーバー全体の錠 `WGE_DATA/.editions.lock` を入れ替えが持っている間）は、前段からの書き込み（POST）をすべて 409 `edition-switching` で断る。`--cron` は何もせず 0 で、`--rebuild` は 1 で終わる
+- 台帳が無ければ、`POST /api/editions` を除くこれらの道は、API に無い道と同じ 404 で答える（見出しの有無も見ない）。台帳にない id は 404 `edition-unknown`
+- 入れ替えの最中（サーバー全体の錠 `WGE_DATA/.editions.lock` を入れ替え・取り消し・外すが排他で持っている間）は、前段からの書き込み（POST）をすべて 409 `edition-switching` で断る。ただし設定・テーマ・型・外すの 4 つの道はこの番人を通らず、自分で錠を取りにいって 409 `busy` で断る（取り決め §3 の答え）。`--cron` は何もせず 0 で、`--rebuild` は 1 で終わる
+- 設定・テーマ・型は、書き直しの間に入れ替えが始まらないよう、同じ錠を**共有**で持つ（外すと入れ替えは排他）。共有なので、その間も編集者の保存は断られない（ページの保存は前からエディションの錠を持たずに書く。プラグインの有効化・デザインの公開の書き直しと同じ）。同じ道の 2 つが同時に来たときは `expectedHash` で後のほうが断られる
+- **時間切れ対策**（2026-12-05）: 書き込みの道（作る・設定・外す・テーマ・型・入れ替えと下見・取り消し）は `ignore_user_abort(true)` と `set_time_limit(0)` で動く。前段との接続が切れても途中で止まらず、最後まで流す（前段はこれらの道だけ待ち時間を 300 秒にする。答えが届かなければ `GET /api/editions` の `switching`・`lastSwitch` と各エディションの状態を読み直す）
 
 - 台帳があるとき、`GET …/api/ping` の答えに `edition`（id・label・state）を足す。エディタ（`index.html`・`posts.html`）はこれで、ツールバーの下に札を出す（「2027 年のサイト（準備中）を直しています。公開すると、検索には出ない試しの場所に出ます。」）
 - **エディタは、自分のエディションの id を知ったら、以後の要求に必ず `/e/<id>` を付ける。** 付けない道は「その時の公開中」を指すので、入れ替えの最中に開いていたエディタが、別のエディションに保存してしまうのを防ぐため。段 1 では、`/e/<id>` の無い道で開いたエディタの画面を、同じ画面の `/e/<id>/editor/…` へ移す（`location.replace`。`#` のあとは残す）。そのあとの要求は、相対の道のまま `/e/<id>/api/…` に行く
@@ -143,6 +176,17 @@ WGE_DATA/
 - コマンドラインでは `php packages/server/trusted-front.php --edition-create <id> --label <名札> [--first <id> --first-label <名札>] [--site-name <名前>] [--files-from <id>]`（運営者の環境変数のまま流す）。途中で失敗したら、作ったフォルダを消し、台帳は変えない
 - 写して作る（段 2）: 写し元のエディションの、公開中の版（無ければ下書き）を、新しいエディションの下書きとして写す。画像・デザイン・一覧のデータの件・共通の部分・対訳も写す。履歴（`versions` の過去の版）と、削除したページ・予約・依頼・フォームが受けたものは写さない
 - 作ったばかりのエディションは準備中。何も公開しないので、書き出し先は空
+- 前段からは `POST /api/editions`（§6）。作るのは書き込みの道なので、時間切れ対策（§6）の下で動く
+
+### 8.1 外す（段 2・2026-12-05 実装）
+
+作った準備中のエディションを、台帳から外す（`POST /api/editions/{id}/remove`、本文 `{confirm: "<id>"}`）。**消さずに退避する。**
+
+- 外せるのは準備中のもので、最初のエディションでないものだけ（409 `edition-first`・`edition-not-preparing`）。`confirm` が id と同じでなければ 422 `confirm-needed`（打ち間違いで別のものを外さないため）。サーバー全体の錠を排他で持って行う（409 `busy`）
+- `WGE_DATA/editions/<id>/`（データベース・`site.json`・運営者のファイル・履歴・バックアップ）を `WGE_DATA/editions-removed/<id>-<UTC の時刻>/data/` へ、準備中の書き出し先 `WGE_PREVIEW_DIR/<id>/`（画像の一次データ `media/` がある）を同じフォルダの `site/` へ移し、台帳の行を消す。`WGE_PREVIEW_DIR` が無いときの書き出し先は `editions/<id>/site/` で、`data/site/` として一緒に移る（`site/` は作らない）。同じ秒に 2 つなら `-2` から
+- 移すのは、まず `rename()`。前段の形では `WGE_PREVIEW_DIR` と `WGE_DATA` が別のマウント（別のファイルシステム）のことがあり、そのときはフォルダの `rename()` が失敗するので、写してから元を消す。途中で失敗したら、移したものを元へ戻し、台帳は変えない（500 `storage`）
+- 答えは 200 `editions`（外したあとの一覧）・`removedTo`（`WGE_DATA` からの道。例 `editions-removed/2028-20261205-101500`）
+- 戻すのは運営者（フォルダを `editions/<id>/` などへ戻し、台帳に行を入れる）。この段では画面を作らない
 
 ## 9. 入れ替え（段 3・2026-12-05 実装）
 
@@ -150,7 +194,7 @@ WGE_DATA/
 
 ```
 php packages/server/trusted-front.php --edition-switch <id> --archive-path <folder> \
-  [--copy <path,…>] [--keep-posts <id,…>] [--drop-posts <id,…>] [--dry-run]
+  [--copy <path,…>] [--retire <path,…>] [--keep-posts <id,…>] [--drop-posts <id,…>] [--no-stubs] [--dry-run]
 php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 ```
 
@@ -161,7 +205,9 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 - `archivePath`（今の公開中を残すフォルダ）: 英小文字・数字・ハイフンの名前 1 つか 2 つ（`2026`、`archive/2026`）。`media`・`blog`・`_wge` で始まらない（`archive-path`）。ほかの過去のエディションの最初のフォルダと同じでない・サイトの根に空でないフォルダやファイルが無い（`archive-taken`）
 - 新しい公開中のページの道（その台帳の道）が、サイトの根の台帳の外のファイルとぶつからない（`path-occupied`。今の公開中が書いたファイルは消すので構わない）・過去のフォルダの中でない（`path-reserved`）
 - `outside`: 今の公開中のページ（台帳の `.html`）が相対の道とサイトの URL で指す先のうち、台帳の外のもの（ブログ・`media/`・`_wge/`・ほかの過去のフォルダを除く）。道・根にあるか・指すページ（5 つまで）。共有の画像（`og:image` の `WGE_SITE_IMAGE`）とアイコンもここに出る。過去のフォルダに書き出すと、これらはそのフォルダの中を指すので、運営者が `copy` で写すものを選ぶ
-- `copy`: サイトの根からの道（ファイルかフォルダ）。根にあり、台帳のファイル（とそれを含むフォルダ）でなく、`media/`・`blog/`・`_wge/`・過去のフォルダでないもの（`copy-path`）
+- `copy`: サイトの根からの道（ファイルかフォルダ）。根にあり、台帳のファイル（とそれを含むフォルダ）でなく、`media/`・`blog/`・`_wge/`・過去のフォルダでなく、記録のままの案内ページ（§9.2）でないもの（`copy-path`）。フォルダの中の案内ページは写さない
+- `retire`（段 2・2026-12-05）: `copy` と同じ条件の道のうち、**根から外す**もの。過去のフォルダへ写したうえで根から消し（`copy` に書かなくても写す）、元のバイトを `WGE_DATA/switch-retired/<入れ替えの番号>/` に残し、入れ替えの記録に入れる（取り消しで根に戻す）。手で置いた古いページ（例 `logo-check.html`）を、過去のエディションと一緒に片付けるため。条件に合わない道は、下見でも入れ替えでも 422 `retire-path`（`path`・`message`。`problems` には入れない＝取り決め §3.6 の文面どおり）。`retire` の道は根から消えるので、新しい公開中のページの道とぶつかっても `path-occupied` に数えない
+- `stubs`（段 2。真偽、既定 true）: 根から消える道に案内ページを置くか（§9.2）。答えの `stubs` は `{count, sample}`（置く数と、最大 20 の道）。false なら `count` は 0
 - 記事（§9.1）: 移す記事（今の公開中の記事すべて。削除したもの・公開していないものも）の一覧、準備中の記事の一覧と残す・消すの指定。消していない準備中の記事に指定が無い・両方にある（`post-decision`）、知らない id（`post-unknown`）、移す記事と同じ id のページが新しい公開中に残る（`post-conflict`）、記事を移す先にブログが無い（`blog-needed`）
 - `pending`: 両方の予約・開いている依頼・公開したことのないページ・公開したあと書き換えた下書きの数（残っていても入れ替えられる）
 
@@ -169,16 +215,17 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 
 1. 両方のエディションのバックアップを取る（`Backups::take('manual')`、それぞれの錠の中で。管理者が取ったものと同じく新しい 3 つが残る）。取れなければ何も変えずに 409
 2. （`posts`）準備中の記事のうち消すものを「削除」の印にし（`deleted_pages`。削除したものの一覧から戻せる）、移す記事を履歴ごと新しい公開中のデータベースへ写す（`pages`・`versions`・`page_meta`・`deleted_pages`・`schedules`・`review_requests`。依頼の番号は写した先で振り直す）。今の公開中には、終わりまで残す
-3. （`archive`）根の `media/` を過去のフォルダへ写し、`copy` のものを写し、今の公開中を過去として過去のフォルダに書き直す（`--rebuild` と同じ書き方。ブログは書かない）
-4. （`root`）今の公開中が根に書いたファイル（入れ替えの前の台帳の分）を根から消す
-5. （`live`）準備中の書き出し先の `media/` を根へ写し、新しい公開中を根に書き直す（ブログはすべての記事で）。根の `blog/` の中の、新しい公開中が公開していない記事のフォルダを消す
+3. （`archive`）根の `media/` を過去のフォルダへ写し、`copy` と `retire` のものを写し、今の公開中を過去として過去のフォルダに書き直す（`--rebuild` と同じ書き方。ブログは書かない）
+4. （`root`）今の公開中が根に書いたファイル（入れ替えの前の台帳の分）を根から消す。`retire` のファイルを `switch-retired/<n>/` に写してから根から消す（`n` は錠の中で、記録を入れる前に決める入れ替えの番号。前の失敗の残りのフォルダがあれば `<n>-old-<UTC の時刻>` に名前を変えてから使う）
+5. （`live`）準備中の書き出し先の `media/` を根へ写し、新しい公開中を根に書き直す（ブログはすべての記事で）。根の `blog/` の中の、新しい公開中が公開していない記事のフォルダを消す。そのあと案内ページを置く（§9.2）
 6. （`preview`）新しい公開中が準備中の書き出し先に書いたファイル（入れ替えの前の台帳の分）と `blog/` を消す。画像は残す（写しただけで、動かさない）
-7. （`ledger`）移した記事を今の公開中のデータベースから消し、エディションの台帳（状態・`archive_path`・`switched_at`）と入れ替えの記録（`edition_switches`：移した・残した・消した・写したもの（SHA-256 つき）・バックアップの id）を 1 つのトランザクションで直す
+7. （`ledger`）移した記事を今の公開中のデータベースから消し、エディションの台帳（状態・`archive_path`・`switched_at`）と入れ替えの記録（`edition_switches`：移した・残した・消した・写したもの（SHA-256 つき）・根から外したもの（SHA-256 つき）・置いた案内ページ・上書きした前の案内ページ・バックアップの id）と案内ページの表 `moved_pages` の行を 1 つのトランザクションで直す
 
 - 画像は「写すだけで、消さない」。名前が中身から付く（同じ名前は同じ中身）ので、写した先にあれば写さない
 - 書き出しの台帳（`site_files`）はエディションの中の道で持つので、どこに書き出しても同じ行のまま使う。ただ、準備中として書き直すと共有のファイル（`sitemap.xml`）の行が消えるなど、書いた場所で行が変わる。だから、どこから何を消すかは、入れ替えの前に控えた台帳で決める
-- **途中で失敗したら**（例外・書けない・`WGE_TEST_SWITCH_FAIL` の段）、そこまでを逆にたどって戻す: 移した記事を消し（今の公開中から消したあとなら写し戻してから）、消した印を外し、ID がぶつかって取り除いた準備中の記事は控えた行から入れ直す。過去のフォルダは丸ごと消す（下見で無かった・空だったことを見ている）。根からは新しい公開中が書いたものを消し、今の公開中の台帳を控えに戻して根に書き直す。準備中の書き出し先も、台帳を控えに戻して書き直す。台帳は変えない。答えは 500 `switch-failed` と `recovered`（すべて戻せたか）・`errors`・`backups`
-- **取り消し**（直前の入れ替えだけ。`undo-switch`）: 入れ替えの記録のとおりに逆へ。記事は、新しい公開中にある記事のうち、準備中から残したもの（`kept`）と、入れ替えで消した印を付けたものを除いて、過去のエディションへ戻す（入れ替えのあとに書いた記事も戻る）。新しい公開中は準備中の書き出し先に書き直し、根から消し、過去のエディションを根に書き直す。過去のフォルダからは、その台帳のファイル・入れ替えで写したファイル（SHA-256 が同じもの）・根にもある画像の写しだけを消し、空になったフォルダを消す（運営者が足したものは残り、`leftInArchive` で知らせる）。途中で失敗したら入れ替えたあとの形に戻す（500 `undo-failed`）
+- **途中で失敗したら**（例外・書けない・`WGE_TEST_SWITCH_FAIL` の段）、そこまでを逆にたどって戻す: 移した記事を消し（今の公開中から消したあとなら写し戻してから）、消した印を外し、ID がぶつかって取り除いた準備中の記事は控えた行から入れ直す。過去のフォルダは丸ごと消す（下見で無かった・空だったことを見ている）。この入れ替えが置いた案内ページを消し、根からは新しい公開中が書いたものを消し、今の公開中の台帳を控えに戻して根に書き直す。入れ替えの前に控えた案内ページ（表の行とバイト）を戻し（新しい公開中が上書きしたものも）、`retire` のファイルを控えから根に戻す。準備中の書き出し先も、台帳を控えに戻して書き直す。台帳は変えない。答えは 500 `switch-failed` と `recovered`（すべて戻せたか）・`errors`・`backups`
+- **取り消し**（直前の入れ替えだけ。`undo-switch`）: 入れ替えの記録のとおりに逆へ。記事は、新しい公開中にある記事のうち、準備中から残したもの（`kept`）と、入れ替えで消した印を付けたものを除いて、過去のエディションへ戻す（入れ替えのあとに書いた記事も戻る）。新しい公開中は準備中の書き出し先に書き直し、この入れ替えが置いた案内ページ（記録のままのもの。変えられていたら行だけ消してファイルは残す）を消し、新しい公開中を根から消し、**この入れ替えで新しい公開中が上書きした前の案内ページを戻し**（その道が空いていれば。記録に中身を持っている）、過去のエディションを根に書き直し、`retire` のファイルを `switch-retired/<n>/` から根に戻す（控えのフォルダは残す）。過去のフォルダからは、その台帳のファイル・入れ替えで写したファイル（SHA-256 が同じもの。`retire` の写しを含む）・根にもある画像の写しだけを消し、空になったフォルダを消す（運営者が足したものは残り、`leftInArchive` で知らせる）。途中で失敗したら入れ替えたあとの形に戻す（案内ページは取り消しの前の行とバイトに戻す。500 `undo-failed`）
+  - 取り消しの下見（`dryRun`）は、消す案内ページ（`stubs: {count, sample}`）と根に戻すファイル（`retired`）も出す。戻す道に WGE の書いていないファイルがあれば `path-occupied`、控えにファイルが無ければ `retired-missing`（取り決めの外で足した理由）で、取り消さない
 - 入れ替えの記録の表 `edition_switches` はサーバー全体の表（最初のエディションの `wge.sqlite`）。バックアップの復元では残す（`Backups::KEPT`）
 
 ### 9.1 ブログ（エディションをまたいで 1 本）
@@ -192,21 +239,40 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 - 準備中のエディションのブログは、試しの場所に書き出す（検索除け・RSS なし。§5）
 - 入れ替えの前に記事を移す試験：移す前と後で、`/blog/` の記事のページの本文が同じであること（共通の部分とテーマの違いだけ）
 
+### 9.2 案内ページ（段 2・2026-12-05）
+
+入れ替えで、前の公開中のページはサイトの根から消え、過去のフォルダ（例 `2026/`）へ移る。外から来た人や検索の結果が古い道（`/info/a.html`）で 404 にならないよう、WGE が小さな案内ページを置く。配るウェブサーバーの転送の設定には頼らない（`stubs: false` で置かない）。
+
+- **置く道**: 入れ替えで根から消える道（出ていく公開中が根に書いた `.html`＝入れ替えの前の台帳の分と、`retire` の `.html`）のうち、新しい公開中が書かない道（その台帳に無い道）
+- **中身**（スクリプトなし。`MovedPages::page`）: `<meta name="robots" content="noindex">`、`<link rel="canonical" href="<サイトの URL><archive>/<道>">`（サイトの URL が無ければ書かない）、`<meta http-equiv="refresh" content="0; url=<相対の道>">`、本文「このページは「<名札>」（<archive>/）へ移りました。」と、移った先へのリンク。`en/` の下の道では英語の 1 行（`lang="en"`）も足す。名札は出ていく公開中のエディションのもの。`x/index.html` は `<archive>/x/`（フォルダ）を指す（canonical・refresh・リンクとも）。相対の道は案内ページの深さから（`info/a.html` → `../2026/info/a.html`）
+- **表** `moved_pages`（サーバー全体。最初のエディションの `wge.sqlite`）: `path`（根からの道。主キー）・`archive_path`・`switch_n`（置いた入れ替えの番号）・`sha256`（書いたバイト）。どのエディションの台帳（`site_files`）にも入れない＝`--rebuild` は触らず、サイトマップにも出ない。表は最初の案内ページを置く入れ替えで作る（台帳があるときだけ）
+- **記録のままの案内ページ**＝表に行があり、ファイルの SHA-256 が行と同じもの。運営者が手で書き換えたら、もう WGE のものではない（WGE の書いていないファイルとして扱う）
+- **公開中のエディションがその道にページを書くとき**（公開・書き直し・入れ替え・復元のあとの書き直し）: 記録のままの案内ページなら上書きしてよく、表の行を消す。判定は `Api::mayWrite` の 1 か所で、入口が最初のエディションのデータベースを見る `MovedPages` を、**根に書く Api（公開中として開いたもの）にだけ**渡す。準備中・過去の Api には渡さない（別のフォルダの同じ道に当たるため）
+- 入れ替えの下見の `path-occupied`・取り消しの下見の `path-occupied` は、記録のままの案内ページを数えない。`copy`・`retire` に案内ページは書けず（`copy-path`・`retire-path`）、`outside` にも出さない
+- **前の入れ替えの案内ページは、次の入れ替えでも残す。** 新しい公開中が書く道のものだけが上書きで消える（その行とバイトは入れ替えの記録 `stubsReplaced` に残し、取り消しで戻す。取り決めに無かったので決めた: 取り消しは入れ替えの前の形に戻すものなので、前の案内ページも戻す）
+- **取り消し**は、その入れ替えが置いた案内ページ（記録のままのもの）を消し、`retire` を根に戻す
+- 入れ替えと取り消しは、始める前に表の行と記録のままの案内ページのバイトを控え、途中で失敗したらその形に戻す（`live` の段で新しい公開中が前の案内ページを上書きして行を消したあとでも戻せるように）
+- 答え: 下見・入れ替えの `stubs: {count, sample}`、入れ替えの `retired`（根から外したファイル）、取り消しの `stubsRemoved`（消した案内ページの数）・`retiredBack`（根に戻したファイル）
+- 復元（operations.md §3）では、`moved_pages` は戻さない（`Backups::KEPT`）。根のファイルに従う表なので、戻すと根に残る案内ページの記録が消える（`site_files` と同じ考え）
+
 ## 10. 段
 
 | 段 | 中身 |
 |---|---|
 | 1（実装済み） | 台帳・`/e/<id>` の道・準備中の書き出しと検索除け・白紙から作る（CLI と API）・エディタの札と固定・cron／`--rebuild`／バックアップが全部を回る・試験。過去のエディションへの書き込みの断り（409）も入れた（状態を `past` にする操作は段 3） |
-| 2 | エディションの画面（一覧・作る・設定）・写して作る |
+| 2（道は実装済み・2026-12-05） | 前段の `manage` の道: 一覧の足し（`switching`・`lastSwitch`・`switchedAt`）・設定（§4）・外す（§8.1）・テーマと型（§4）・入れ替えの `retire` と案内ページ（§9・§9.2）・時間切れ対策（§6）。画面は前段のアプリの側（一覧・作る・設定・テーマ・型・書体・入れ替え・取り消し・外す）。残り: 写して作る（§8。ページごとに写す）、外した版を画面で戻す、過去のエディションの検索除け（§12）、単独の形での `/e/<id>`（§12） |
 | 3（実装済み・2026-12-05） | 入れ替えと過去のエディション（下見・入れ替え・失敗したときの戻し・取り消し・記事の移動・過去のフォルダへの道の断り・過去の中から根へのリンク）。コマンドラインと前段の道。画面は無い（前段のアプリの側か段 2） |
 
 前段のアプリの側（エディションを選ぶ画面と、中継が通す道に `/e/<id>` を足すこと）は、段 1 のあとにアプリの側で行う。入れ替えの道（`/api/editions/{id}/switch…`・`/api/editions/undo-switch`）を前段から使うなら、前段が `manage` の人にだけ通す（段 3 では運営者がコマンドラインで流す前提）。
+
+段 2 の道（2026-12-05）は、前段が `manage` の人（権限管理者）にだけ通す。前段の中継に足す道: `POST /api/editions`・`GET|POST /api/editions/{id}/(settings|theme|types)`・`POST /api/editions/{id}/remove`・`POST /api/editions/{id}/switch/preview`・`POST /api/editions/{id}/switch`・`POST /api/editions/undo-switch`、デザイン（書体）の `GET /e/<id>/api/design`・`POST /e/<id>/api/design/(draft|publish|undo-publish)`（design.md。WGE は前からある）。書き込みの道は待ち時間を 300 秒にする（§6 の時間切れ対策）。
 
 ## 11. 前の版の WGE に戻すとき
 
 - 入れ替えの前なら、戻してよい。前の版は `editions/` と `editions` の表を読まないので、公開中のサイトは今のまま動く。準備中のエディションのデータはディスクに残り、版を上げ直せばまた使える
 - **入れ替えのあとは、エディションを知らない WGE に戻さない。** 前の版は `WGE_DATA/wge.sqlite`（最初のエディション＝過去になったもの）を公開中と見て、次の公開でサイトの根に書き戻してしまう
 - **入れ替えのあとは、段 3 より前の WGE（段 1）にも戻さない。** 段 1 は過去のエディションをブログつきで開き（`past` を知らない）、`--rebuild` で過去のフォルダに空のブログを書く。また過去のフォルダへの道を断らない。戻すなら、先に取り消し（`--edition-switch-undo`）で入れ替えの前に戻してから
+- **段 2 の道より前の WGE（段 3、8043c0d）に戻すとき**: 前の版は `moved_pages`・`history/`・`editions-removed/`・`switch-retired/` を読まない。根に置いた案内ページは、前の版には「WGE の書いていないファイル」なので、その道にページを公開すると 409 `path-occupied` になる（運営者が案内ページを消せば書ける）。案内ページや `retire` のある入れ替えを前の版で取り消すと、案内ページは根に残り、`retire` のファイルは根に戻らない（`switch-retired/<n>/` から手で戻す）。テーマと型は普通のファイルなので、そのまま読める。戻すなら、先にこの版で取り消してから
 
 ## 12. 未決
 
@@ -218,6 +284,25 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 - 公開中でないエディションのサイトの URL が無い（`WGE_PREVIEW_URL` が無い）とき、エディタの「サイトを見る」は前段の形の既定（`../site/`）のまま。出さないようにするかは段 2 で決める
 
 ## 13. 試験
+
+### 段 2 の道（2026-12-05）
+
+- `packages/server/test-editions-admin.php`（CI の php ジョブに足した。102 件。PHP 8.3.37・8.5.12 で通過）: `trusted-front.php` を組み込みサーバーで動かし、前段と同じ署名で呼ぶ。準備中の書き出し先 `WGE_PREVIEW_DIR` は、使えれば `/dev/shm`（`WGE_DATA` と別のファイルシステム）に置き、外すの「写してから消す」分岐を通す
+  - 台帳が無いとき、新しい道はすべて API に無い道と同じ答え
+  - 一覧: `switching`・`lastSwitch`・`switchedAt`。外すの錠を持つ間は `switching` が true
+  - 設定: 最初のエディションは環境変数の値で `fromEnvironment`、置き換えは 409 `edition-first-settings`。誤りの値・知らない項目・文字列でない値・種類の入れ替わりを 422 `site-settings` と `key` で断り、何も書かない。置き換えると `site.json` が変わり、公開したページが新しい名前で書き直される
+  - テーマ: GET（ファイルが無いとき・あるとき・既定）、検査の断り（`key`）、`font.stylesheet` の足し・変え・外しの断りと、同じ値・null のときの通り、`theme-changed`、書いたバイトの SHA-256 と GET の一致、`{}` がオブジェクトのまま、`history/` に前の版（新しい 20 個）、`style.css` の書き直し、null で既定に戻ること
+  - 型: サイトでないエディションの 409 `not-a-site`、検査の断り、有効なプラグインの型と同じ id の断り、`pluginTypes`、`dryRun` の `affected`（`removed`・`invalid` の件数と id。削除した件は数えない）と何も変えないこと、書いたあとの一覧の書き直し、`types-changed`、履歴
+  - 過去のエディション: 設定・テーマ・型の書き込みは 409 `edition-past`
+  - 外す: 無い id・最初・過去・`confirm` の違いの断り、退避先の `data/` と `site/`（別のファイルシステムから写して消す）、台帳と一覧から消えること、`/e/<id>` が 404 になること
+  - 錠: 排他で持たれている間、新しい道は `busy`（番人の `edition-switching` ではない）。共有で持たれている間は、テーマの書き込みも編集者の保存も通り、入れ替えは `busy`
+- `packages/server/test-switch.php` に足したもの（段 3 の流れの中で。178 件 → 249 件。PHP 8.3.37・8.5.12 で通過）。段 3 の試験のうち「入れ替えたあと、最初のエディションのページ `info/a.html` が根に無い」の 1 件は、案内ページが置かれることを確かめる形に直した（`stubs` の既定が true なので、入れ替えが根に書くファイルが段 3 と変わる）
+  - 案内ページ: 置かれる道と置かれない道、中身（noindex・canonical・相対の道・スクリプトなし・名札）、`en/index.html` の英語の 1 行と `../2026-thanks/en/` を指すこと、サイトマップに出ないこと、`--rebuild` が触らないこと、取り消しで消えること、失敗した入れ替え・取り消しのすべての段で根が 1 バイトも変わらないこと（**前の入れ替えの案内ページが根にある 2 回目・3 回目の入れ替えでも**）、次の入れ替えで残ること、新しい公開中が同じ道に書くと上書きされて行が消え、取り消すと戻ること、下見の `path-occupied` に数えないこと、書き換えた案内ページは WGE のものでなくなること、公開中のページの公開で上書きされ行が消えること
+  - `retire`: 下見の 422 `retire-path`（台帳のファイル・無い道・`media/`・案内ページ）、`retire` で空く道を `path-occupied` に数えないこと、根から消えて過去のフォルダと `switch-retired/<n>/` に元のバイトがあること、案内ページが置かれること、取り消しで元のバイトが根に戻ること
+  - 一覧の `lastSwitch`・`switchedAt`
+  - 接続が切れたとき: 前段の道の入れ替えを送ってすぐ接続を切り、一覧を読み直すと終わっていること。PHP は出力するまで切断に気づかないので、この試験は `ignore_user_abort` の有無を見分けない（「切っても最後まで流れる」ことだけを見る）
+- 壊した複製 8 通りで、試験が落ちることを確かめた: 失敗した入れ替えで前の案内ページを戻さない・失敗した取り消しで案内ページを戻さない・取り消しで上書きした前の案内ページを戻さない・`mayWrite` が案内ページの上に書かない・下見が案内ページを `path-occupied` に数える・取り消しで `retire` を戻さない・`font.stylesheet` の断りを外す・プラグインの型とのぶつかりを通す
+- イメージ（Dockerfile。PHP 8.5 で作った）に `EditionAdmin.php`・`MovedPages.php` が入り、`--rebuild`・`--edition-create`・`--edition-switch --dry-run` が終了 0
 
 ### 段 3（2026-12-05）
 

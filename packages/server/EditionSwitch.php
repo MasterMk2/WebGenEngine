@@ -3,7 +3,9 @@
 // site's root, and the live one is kept as a past one in a folder of the site (2026/); the blog's
 // posts go with the live site (§9.1). First a look (preview: nothing changes), then the switch under
 // the server's lock, with a backup of both editions before; a failure puts the files back and leaves
-// the ledger as it was. The last switch can be taken back (undo). Spec: docs/design/editions.md §9.
+// the ledger as it was. The last switch can be taken back (undo). Files of the operator's at the root
+// may be taken off it with the live one (retire), and where a page leaves the root a small page sends
+// the reader on to the past folder (stubs, §9.2). Spec: docs/design/editions.md §9.
 
 declare(strict_types=1);
 
@@ -37,6 +39,8 @@ final class EditionSwitch
         private readonly string $siteDir,
         /** For the tests only: the step at which the switch or its undo throws (WGE_TEST_SWITCH_FAIL) */
         private readonly ?string $failAt = null,
+        /** The pages put at the root for those moved (editions.md §9.2); null puts none */
+        private readonly ?MovedPages $moved = null,
     ) {
     }
 
@@ -105,12 +109,17 @@ final class EditionSwitch
             $problems[] = ['reason' => 'archive-path', 'message' => '今のサイトを残すフォルダ（archivePath）は、英小文字・数字・ハイフンの名前 1 つか 2 つです（例: 2026）。media・blog・_wge は使えません'];
         }
         $lists = [];
-        foreach (['copy', 'keepPosts', 'dropPosts'] as $key) {
+        foreach (['copy', 'retire', 'keepPosts', 'dropPosts'] as $key) {
             $value = $input[$key] ?? [];
             if (!is_array($value) || !array_is_list($value) || array_filter($value, static fn (mixed $v): bool => !is_string($v)) !== []) {
                 return $fail(400, 'bad-request', $key . ' は文字列の並びです');
             }
             $lists[$key] = array_values(array_unique($value));
+        }
+        // The pages put where pages leave the root (§9.2): on unless asked not to.
+        $stubs = $input['stubs'] ?? true;
+        if (!is_bool($stubs)) {
+            return $fail(400, 'bad-request', 'stubs は真偽です');
         }
 
         $a = ($this->open)($from);
@@ -140,9 +149,21 @@ final class EditionSwitch
                 }
             }
         }
-        // The new live one's files at the root: free, or the live one's own (taken away first).
+        // What is taken off the root with the live one (retire): as copy, else nothing is looked at further.
+        $retire = [];
+        foreach ($lists['retire'] as $path) {
+            $path = trim($path, '/');
+            $why = $this->copyProblem($path, $aLedger, $firsts);
+            if ($why !== null) {
+                return [422, ['report' => ['ok' => false, 'ready' => false, 'reason' => 'retire-path', 'path' => $path, 'message' => $why]]];
+            }
+            $retire[] = $path;
+        }
+        $retire = self::outermost($retire);
+        // The new live one's files at the root: free, or the live one's own (taken away first), or
+        // what is retired (taken off first too).
         foreach (array_keys($bLedger) as $path) {
-            if (isset($aLedger[$path])) {
+            if (isset($aLedger[$path]) || self::under($path, $retire)) {
                 continue;
             }
             if (in_array(explode('/', $path)[0], $firsts, true)) {
@@ -198,6 +219,13 @@ final class EditionSwitch
             $problems[] = ['reason' => 'post-conflict', 'id' => $post, 'message' => '移す記事と同じ id のページが新しく公開するエディションにあります'];
         }
 
+        // Where a page leaves the root and the new live one writes nothing (§9.2).
+        $retired = [];
+        foreach ($retire as $item) {
+            array_push($retired, ...$this->filesUnder($item));
+        }
+        $stubPaths = $stubs && $this->moved !== null ? self::stubPaths(array_keys($aLedger), $retired, $bLedger) : [];
+
         $report = [
             'ok' => true,
             'ready' => $problems === [],
@@ -207,6 +235,8 @@ final class EditionSwitch
             'problems' => $problems,
             'outside' => $outside,
             'copy' => $copy,
+            'retire' => $retire,
+            'stubs' => ['count' => count($stubPaths), 'sample' => array_slice($stubPaths, 0, 20)],
             'posts' => [
                 'move' => $this->postRows($a['db'], $aPosts),
                 'prepared' => $this->postRows($b['db'], $bPosts, $keep, $dropped),
@@ -214,7 +244,7 @@ final class EditionSwitch
             'pending' => ['from' => $this->pending($a['db']), 'to' => $this->pending($b['db'])],
             'files' => ['live' => count($aLedger), 'prepared' => count($bLedger)],
         ];
-        return [200, ['report' => $report, 'from' => $from, 'to' => $to, 'archive' => $archive, 'a' => $a, 'b' => $b, 'copy' => $copy, 'moved' => $aPosts, 'kept' => array_values(array_intersect($keep, $bPosts)), 'dropped' => $dropped]];
+        return [200, ['report' => $report, 'from' => $from, 'to' => $to, 'archive' => $archive, 'a' => $a, 'b' => $b, 'copy' => $copy, 'retire' => $retire, 'retired' => $retired, 'stubPaths' => $stubPaths, 'moved' => $aPosts, 'kept' => array_values(array_intersect($keep, $bPosts)), 'dropped' => $dropped]];
     }
 
     // ------------------------------------------------------------ the switch
@@ -233,13 +263,18 @@ final class EditionSwitch
         // The ledgers as they are: writing an edition in another place changes the rows of the files
         // it shares (a prepared one has no sitemap), so what was where is taken from these.
         $plan['ledgers'] = [$this->ledger($a['db']), $this->ledger($b['db'])];
+        // Its number, known before it is recorded (under the lock): what is retired is kept under it.
+        $n = $this->editions->nextSwitch();
+        $plan['store'] = $this->editions->dataDir() . '/switch-retired/' . $n;
 
         // 1. A backup of both, before anything changes (as an admin's, kept with theirs).
         $backups = $this->backupBoth([$from['id'] => $a['backups'], $to['id'] => $b['backups']]);
         if (is_array($backups) && isset($backups['reason'])) {
             return [409, ['ok' => false] + $backups];
         }
-        $record = ['moved' => $plan['moved'], 'kept' => $plan['kept'], 'dropped' => $plan['dropped'], 'copied' => [], 'backups' => $backups];
+        // The pages put at the root before, as they are: a failure puts them back (§9.2).
+        $plan['movedBefore'] = $this->moved?->snapshot($root);
+        $record = ['moved' => $plan['moved'], 'kept' => $plan['kept'], 'dropped' => $plan['dropped'], 'copied' => [], 'retired' => [], 'stubs' => [], 'stubsReplaced' => [], 'backups' => $backups];
         $done = [];
         try {
             // 2. The posts into the edition made live; the prepared ones not kept are deleted there (as
@@ -252,10 +287,10 @@ final class EditionSwitch
             $this->failAt('posts');
 
             // 3. The live one written again in its folder, as a past one: its pictures and the files
-            // its pages point to that the operator named go with it.
+            // its pages point to that the operator named (to copy, or to take off the root) go with it.
             $done['archive'] = true;
             $this->copyMedia($root, $archiveDir);
-            foreach ($plan['copy'] as $path) {
+            foreach (self::outermost(array_merge($plan['copy'], $plan['retire'])) as $path) {
                 $record['copied'] += $this->copyTree($root . '/' . $path, $archiveDir . '/' . $path, $path);
             }
             $past = ($this->open)(Editions::placed($from, 'past', $archive));
@@ -265,19 +300,46 @@ final class EditionSwitch
             $past['api']->rebuildSite();
             $this->failAt('archive');
 
-            // 4. Its files taken off the root (only those its ledger lists).
+            // 4. Its files taken off the root (only those its ledger lists), and the files retired:
+            // their bytes kept first, so taking the switch back puts them back.
             $done['root'] = true;
             $this->removeFiles($root, array_keys($plan['ledgers'][0]));
+            if ($plan['retired'] !== []) {
+                $this->setAside($plan['store']);
+                foreach ($plan['retired'] as $path) {
+                    $sha = $this->keep($root . '/' . $path, $plan['store'] . '/' . $path, $path);
+                    $this->removeFile($root, $path);
+                    $done['retired'][$path] = $sha;
+                    $record['retired'][$path] = $sha;
+                }
+            }
             $this->failAt('root');
 
-            // 5. The new live one at the root: its pictures, its pages, the blog with every post.
+            // 5. The new live one at the root: its pictures, its pages, the blog with every post. The
+            // pages put before where it writes are written over (kept in the record, for its undo).
             $this->copyMedia($previewDir, $root);
+            foreach ($plan['movedBefore']['rows'] ?? [] as $path => $row) {
+                if (isset($plan['ledgers'][1][$path]) && isset($plan['movedBefore']['bytes'][$path])) {
+                    $record['stubsReplaced'][] = $row + ['html' => $plan['movedBefore']['bytes'][$path]];
+                }
+            }
             $live = ($this->open)(Editions::placed($to, 'live'));
             if (is_string($live)) {
                 throw new \RuntimeException('cannot open ' . $to['id'] . ' as the live edition: ' . $live);
             }
             $live['api']->rebuildSite();
             $this->pruneBlog($root, $live['api'], $live['db']);
+            // Where a page left the root and none is written now: a page that sends on to the past folder.
+            $siteUrl = $this->editions->siteUrlOf(Editions::placed($from, 'live'));
+            foreach ($plan['stubPaths'] as $path) {
+                if (file_exists($root . '/' . $path) || is_link($root . '/' . $path)) {
+                    continue;
+                }
+                $html = MovedPages::page($path, $archive, $from['label'], $siteUrl);
+                MovedPages::write($root . '/' . $path, $html);
+                $done['stubs'][$path] = hash('sha256', $html);
+                $record['stubs'][$path] = $done['stubs'][$path];
+            }
             $this->failAt('live');
 
             // 6. Its files taken off the place it was prepared in (its pictures stay: copies, never moved).
@@ -286,11 +348,15 @@ final class EditionSwitch
             self::removeTree($previewDir . '/blog');
             $this->failAt('preview');
 
-            // 7. The posts out of the past one, then the ledger, in one transaction.
+            // 7. The posts out of the past one, then the ledger and the pages put, in one transaction.
             $this->deletePosts($a['db'], $plan['moved']);
             $done['postsOut'] = true;
             $this->failAt('ledger');
-            $this->editions->recordSwitch($from['id'], $to['id'], $archive, $record);
+            $rows = [];
+            foreach ($record['stubs'] as $path => $sha) {
+                $rows[] = ['path' => (string) $path, 'archive_path' => $archive, 'switch_n' => $n, 'sha256' => $sha];
+            }
+            $this->editions->recordSwitch($from['id'], $to['id'], $archive, $record, $n, $rows === [] ? null : fn () => $this->moved?->record($rows));
         } catch (\Throwable $e) {
             error_log('wge: the switch to ' . $to['id'] . ' failed: ' . $e->getMessage());
             $errors = $this->putBack($done, $plan);
@@ -304,9 +370,11 @@ final class EditionSwitch
             ]];
         }
         $left = $this->leftIn($previewDir);
+        $stubPaths = array_keys($record['stubs']);
         return [200, [
             'ok' => true,
             'editions' => $this->editions->described(),
+            'n' => $n,
             'from' => $from['id'],
             'to' => $to['id'],
             'archive' => ['path' => $archive, 'url' => $this->editions->siteUrlOf(Editions::placed($from, 'past', $archive))],
@@ -315,13 +383,16 @@ final class EditionSwitch
             'dropped' => $plan['dropped'],
             'removed' => $record['removed'],
             'copied' => array_keys($record['copied']),
+            'retired' => array_keys($record['retired']),
+            'stubs' => ['count' => count($stubPaths), 'sample' => array_slice($stubPaths, 0, 20)],
             'backups' => $backups,
         ] + ($left === [] ? [] : ['leftInPreview' => $left])];
     }
 
     /**
-     * After a failed switch: the posts back, the past one's folder taken away, the live one written
-     * again at the root and the prepared one where it was. Returns what could not be put back.
+     * After a failed switch: the posts back, the past one's folder taken away, the pages put taken
+     * off, the live one written again at the root, the pages put before and the files retired back,
+     * and the prepared one where it was. Returns what could not be put back.
      *
      * @return list<string>
      */
@@ -357,6 +428,15 @@ final class EditionSwitch
         if ($done['archive'] ?? false) {
             $try('the past folder', fn () => self::removeTree($this->siteDir . '/' . $plan['archive']));
         }
+        if (($done['stubs'] ?? []) !== []) {
+            $try('the pages put', function () use ($done): void {
+                foreach ($done['stubs'] as $path => $sha) {
+                    if (is_file($this->siteDir . '/' . $path) && hash_file('sha256', $this->siteDir . '/' . $path) === $sha) {
+                        $this->removeFile($this->siteDir, (string) $path);
+                    }
+                }
+            });
+        }
         if ($done['root'] ?? false) {
             $try('the live site', function () use ($from, $a, $b, $aLedger): void {
                 // What the new one wrote at the root, then the live one written again as it was.
@@ -369,8 +449,26 @@ final class EditionSwitch
                 $live['api']->rebuildSite();
                 $this->pruneBlog($this->siteDir, $live['api'], $live['db']);
             });
+            if ($plan['movedBefore'] !== null) {
+                $try('the pages put before', fn () => $this->moved->restore($plan['movedBefore'], $this->siteDir));
+            }
         } elseif ($done['archive'] ?? false) {
             $try("the live one's ledger", fn () => $this->setLedger($a['db'], $aLedger));
+        }
+        if (($done['retired'] ?? []) !== []) {
+            $try('the files retired', function () use ($done, $plan): void {
+                foreach ($done['retired'] as $path => $sha) {
+                    $file = $this->siteDir . '/' . $path;
+                    if (!file_exists($file) && !is_link($file)) {
+                        $this->keep($plan['store'] . '/' . $path, $file, (string) $path);
+                    }
+                    if (!is_file($file) || hash_file('sha256', $file) !== $sha) {
+                        throw new \RuntimeException($path . ' is not back at the root; its bytes are kept in switch-retired/');
+                    }
+                }
+                // All back where they were: the copies are not needed.
+                self::removeTree($plan['store']);
+            });
         }
         if ($done['root'] ?? false) {
             $try('the prepared one', function () use ($to, $b, $bLedger, $done): void {
@@ -437,13 +535,27 @@ final class EditionSwitch
                     $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトの根に、WGE が書いていないファイルがあります'];
                 }
             }
+            // The files retired go back to the root (§9): kept, and where nothing else is.
+            $store = $this->editions->dataDir() . '/switch-retired/' . $last['n'];
+            $retired = array_filter($record['retired'] ?? [], 'is_string');
+            foreach (array_keys($retired) as $path) {
+                $path = (string) $path;
+                if (!is_file($store . '/' . $path)) {
+                    $problems[] = ['reason' => 'retired-missing', 'path' => $path, 'message' => '根から外したファイルの控え（switch-retired/' . $last['n'] . '/）がありません'];
+                } elseif (!isset($bLedger[$path]) && !isset($aLedger[$path]) && $this->occupied($path)) {
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '根から外したファイルを戻す場所に、ほかのファイルがあります'];
+                }
+            }
+            $stubs = $this->stubsOf($last);
             $report = [
                 'ok' => true,
                 'ready' => $problems === [],
-                'switch' => ['at' => $last['at'], 'from' => $last['from'], 'to' => $last['to'], 'archivePath' => $last['archive_path']],
+                'switch' => ['n' => $last['n'], 'at' => $last['at'], 'from' => $last['from'], 'to' => $last['to'], 'archivePath' => $last['archive_path']],
                 'problems' => $problems,
                 'postsBack' => $back,
                 'postsStay' => array_values(array_intersect($kept, $b['api']->postIds())),
+                'stubs' => ['count' => count($stubs), 'sample' => array_slice($stubs, 0, 20)],
+                'retired' => array_map('strval', array_keys($retired)),
             ];
             if ($dryRun) {
                 return [200, $report];
@@ -459,6 +571,21 @@ final class EditionSwitch
         }
     }
 
+    /** The pages switch $last put that are still as they were put (its rows, its files). @return list<string> */
+    private function stubsOf(array $last): array
+    {
+        if ($this->moved === null) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->moved->all() as $path => $row) {
+            if ($row['switch_n'] === $last['n'] && $this->isStubAt($path)) {
+                $out[] = $path;
+            }
+        }
+        return $out;
+    }
+
     /** @return array{0: int, 1: array<string, mixed>} */
     private function undoNow(array $last, array $from, array $to, array $a, array $b, array $back): array
     {
@@ -472,8 +599,13 @@ final class EditionSwitch
         $previewDir = $this->editions->siteDirOf($prepared);
         // The ledgers as they are (see switchNow): the past one's in its folder, the live one's at the root.
         $ledgers = [$this->ledger($a['db']), $this->ledger($b['db'])];
+        // The pages put at the root, as they are now: a failure puts them back (§9.2).
+        $movedBefore = $this->moved?->snapshot($root);
+        $record = $last['record'];
+        $store = $this->editions->dataDir() . '/switch-retired/' . $last['n'];
         $done = [];
         $left = [];
+        $stubsRemoved = 0;
         try {
             // The posts back first (out of the one made live too), so neither is written with the other's.
             $this->copyPosts($b['db'], $a['db'], $back);
@@ -493,9 +625,34 @@ final class EditionSwitch
             $this->pruneBlog($previewDir, $p['api'], $p['db']);
             $this->failAt('preview');
 
-            // Its files off the root; the past one at the root again, with the posts.
+            // The pages the switch put taken off (those changed by hand are left, no longer kept), its
+            // files off the root; the pages put before that it wrote over back where nothing is; the
+            // past one at the root again, with the posts; the files retired back.
             $done['root'] = true;
+            if ($this->moved !== null) {
+                $mine = [];
+                foreach ($this->moved->all() as $path => $row) {
+                    if ($row['switch_n'] === $last['n']) {
+                        $mine[] = (string) $path;
+                        if ($this->isStubAt($path)) {
+                            $this->removeFile($root, (string) $path);
+                            $stubsRemoved++;
+                        }
+                    }
+                }
+                $this->moved->forget($mine);
+            }
             $this->removeFiles($root, array_keys($ledgers[1]));
+            foreach ($record['stubsReplaced'] ?? [] as $row) {
+                if (!is_array($row) || !is_string($row['path'] ?? null) || !is_string($row['html'] ?? null) || $this->moved === null) {
+                    continue;
+                }
+                $file = $root . '/' . $row['path'];
+                if (!file_exists($file) && !is_link($file)) {
+                    MovedPages::write($file, $row['html']);
+                    $this->moved->record([['path' => $row['path'], 'archive_path' => (string) $row['archive_path'], 'switch_n' => (int) $row['switch_n'], 'sha256' => hash('sha256', $row['html'])]]);
+                }
+            }
             $this->copyMedia($archiveDir, $root);
             $live = ($this->open)(Editions::placed($from, 'live'));
             if (is_string($live)) {
@@ -503,12 +660,16 @@ final class EditionSwitch
             }
             $live['api']->rebuildSite();
             $this->pruneBlog($root, $live['api'], $live['db']);
+            foreach (array_filter($record['retired'] ?? [], 'is_string') as $path => $sha) {
+                $this->keep($store . '/' . $path, $root . '/' . $path, (string) $path);
+                $done['retiredBack'][(string) $path] = $sha;
+            }
             $this->failAt('live');
 
             // The past folder: what the switch wrote and copied there, nothing else.
             $done['archive'] = true;
             $this->removeFiles($archiveDir, array_keys($ledgers[0]));
-            foreach ($last['record']['copied'] ?? [] as $path => $sha) {
+            foreach ($record['copied'] ?? [] as $path => $sha) {
                 if (is_string($path) && is_file($archiveDir . '/' . $path) && hash_file('sha256', $archiveDir . '/' . $path) === $sha) {
                     $this->removeFile($archiveDir, $path);
                 }
@@ -525,7 +686,7 @@ final class EditionSwitch
             $this->editions->recordUndo($last['n'], $from['id'], $to['id']);
         } catch (\Throwable $e) {
             error_log('wge: taking the switch back failed: ' . $e->getMessage());
-            $errors = $this->putForward($done, $last, $from, $to, $a, $b, $back, $previewDir, $ledgers);
+            $errors = $this->putForward($done, $last, $from, $to, $a, $b, $back, $previewDir, $ledgers, $movedBefore);
             return [500, ['ok' => false, 'reason' => 'undo-failed', 'message' => $e->getMessage(), 'recovered' => $errors === [], 'errors' => $errors, 'backups' => $backups]];
         }
         return [200, [
@@ -534,6 +695,8 @@ final class EditionSwitch
             'live' => $from['id'],
             'prepared' => $to['id'],
             'postsBack' => $back,
+            'stubsRemoved' => $stubsRemoved,
+            'retiredBack' => array_map('strval', array_keys($done['retiredBack'] ?? [])),
             'backups' => $backups,
         ] + ($left === [] ? [] : ['leftInArchive' => $left])];
     }
@@ -543,7 +706,7 @@ final class EditionSwitch
      *
      * @return list<string>
      */
-    private function putForward(array $done, array $last, array $from, array $to, array $a, array $b, array $back, string $previewDir, array $ledgers): array
+    private function putForward(array $done, array $last, array $from, array $to, array $a, array $b, array $back, string $previewDir, array $ledgers, ?array $movedBefore): array
     {
         $errors = [];
         $try = static function (string $what, \Closure $do) use (&$errors): void {
@@ -567,6 +730,16 @@ final class EditionSwitch
                 self::removeTree($previewDir . '/blog');
             });
         }
+        // The files retired, off the root again (their bytes stay kept).
+        if (($done['retiredBack'] ?? []) !== []) {
+            $try('the files retired', function () use ($done): void {
+                foreach ($done['retiredBack'] as $path => $sha) {
+                    if (is_file($this->siteDir . '/' . $path) && hash_file('sha256', $this->siteDir . '/' . $path) === $sha) {
+                        $this->removeFile($this->siteDir, (string) $path);
+                    }
+                }
+            });
+        }
         if ($done['root'] ?? false) {
             $try('the live site', function () use ($to, $a, $b, $bLedger): void {
                 // What the past one wrote at the root, then the live one written again as it was.
@@ -579,6 +752,17 @@ final class EditionSwitch
                 $live['api']->rebuildSite();
                 $this->pruneBlog($this->siteDir, $live['api'], $live['db']);
             });
+            if ($movedBefore !== null) {
+                $try('the pages put', function () use ($movedBefore): void {
+                    // The pages put before it wrote back (they are where the live one writes now) go.
+                    foreach ($this->moved->all() as $path => $row) {
+                        if (!isset($movedBefore['rows'][$path]) && $this->isStubAt($path)) {
+                            $this->removeFile($this->siteDir, (string) $path);
+                        }
+                    }
+                    $this->moved->restore($movedBefore, $this->siteDir);
+                });
+            }
         } elseif ($done['preview'] ?? false) {
             $try("the live one's ledger", fn () => $this->setLedger($b['db'], $bLedger));
         }
@@ -590,10 +774,17 @@ final class EditionSwitch
                     throw new \RuntimeException($past);
                 }
                 $this->copyMedia($this->siteDir, $past['siteDir']);
-                // The files the switch copied there, copied again from the root where they are.
+                // The files the switch copied there, copied again from the root where they are, or
+                // from the copies kept of the files retired.
+                $store = $this->editions->dataDir() . '/switch-retired/' . $last['n'];
                 foreach (array_keys($last['record']['copied'] ?? []) as $path) {
-                    if (is_string($path) && is_file($this->siteDir . '/' . $path) && !file_exists($past['siteDir'] . '/' . $path)) {
+                    if (!is_string($path) || file_exists($past['siteDir'] . '/' . $path)) {
+                        continue;
+                    }
+                    if (is_file($this->siteDir . '/' . $path)) {
                         $this->copyTree($this->siteDir . '/' . $path, $past['siteDir'] . '/' . $path, $path);
+                    } elseif (is_file($store . '/' . $path)) {
+                        $this->keep($store . '/' . $path, $past['siteDir'] . '/' . $path, $path);
                     }
                 }
                 $past['api']->rebuildSite();
@@ -814,7 +1005,8 @@ final class EditionSwitch
      */
     private function copyTree(string $from, string $to, string $path): array
     {
-        if (is_link($from)) {
+        // Never a link, nor a page a switch put at the root (§9.2): it stays the root's.
+        if (is_link($from) || ($from === $this->siteDir . '/' . $path && $this->isStubAt($path))) {
             return [];
         }
         if (is_file($from)) {
@@ -859,11 +1051,14 @@ final class EditionSwitch
         }
     }
 
-    /** Whether something not WGE's is at $path from the site's root (a file, or a file where one of its folders goes). */
+    /**
+     * Whether something not WGE's is at $path from the site's root (a file, or a file where one of its
+     * folders goes). A page a switch put there, as it was put, is WGE's (§9.2): written over.
+     */
     private function occupied(string $path): bool
     {
         if (file_exists($this->siteDir . '/' . $path) || is_link($this->siteDir . '/' . $path)) {
-            return true;
+            return !$this->isStubAt($path);
         }
         for ($dir = dirname($path); $dir !== '.'; $dir = dirname($dir)) {
             if (file_exists($this->siteDir . '/' . $dir) && !is_dir($this->siteDir . '/' . $dir)) {
@@ -895,6 +1090,9 @@ final class EditionSwitch
         }
         if (!file_exists($this->siteDir . '/' . $path)) {
             return 'サイトの根にありません';
+        }
+        if ($this->isStubAt($path)) {
+            return '前の入れ替えで WGE が置いた案内ページです（写さず、根に残ります）';
         }
         foreach (array_keys($ledger) as $written) {
             if ($written === $path || str_starts_with($written, $path . '/')) {
@@ -939,7 +1137,7 @@ final class EditionSwitch
                     $path .= 'index.html';
                 }
                 $first = explode('/', $path)[0];
-                if (isset($ledger[$path]) || $first === 'media' || $first === '_wge' || in_array($first, $outer, true) || isset($ledger[rtrim($path, '/') . '/index.html'])) {
+                if (isset($ledger[$path]) || $first === 'media' || $first === '_wge' || in_array($first, $outer, true) || isset($ledger[rtrim($path, '/') . '/index.html']) || $this->isStubAt($path)) {
                     continue;
                 }
                 if (!in_array($page, $found[$path] ?? [], true)) {
@@ -953,6 +1151,107 @@ final class EditionSwitch
             $out[] = ['path' => (string) $path, 'exists' => file_exists($this->siteDir . '/' . $path), 'pages' => array_slice($pages, 0, 5)];
         }
         return $out;
+    }
+
+    /** Whether the file at $path from the site's root is a page a switch put there, as it was put (§9.2). */
+    private function isStubAt(string $path): bool
+    {
+        return $this->moved !== null && $this->moved->isStub($path, $this->siteDir . '/' . $path);
+    }
+
+    /** Of paths from the root, those not in another one of them (a folder's file goes with the folder). @return list<string> */
+    private static function outermost(array $paths): array
+    {
+        $paths = array_values(array_unique($paths));
+        return array_values(array_filter($paths, static fn (string $p): bool => !self::under($p, array_diff($paths, [$p]))));
+    }
+
+    /** Whether $path is one of $items or in one of them (a folder). */
+    private static function under(string $path, array $items): bool
+    {
+        foreach ($items as $item) {
+            if ($path === $item || str_starts_with($path, $item . '/')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The files at $path from the root (itself, or those in the folder), but links and the pages switches put. @return list<string> */
+    private function filesUnder(string $path): array
+    {
+        $full = $this->siteDir . '/' . $path;
+        if (is_link($full) || $this->isStubAt($path)) {
+            return [];
+        }
+        if (is_file($full)) {
+            return [$path];
+        }
+        $out = [];
+        $names = is_dir($full) ? (scandir($full) ?: []) : [];
+        sort($names, SORT_STRING);
+        foreach ($names as $name) {
+            if ($name !== '.' && $name !== '..') {
+                array_push($out, ...$this->filesUnder($path . '/' . $name));
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Where pages are put for those that leave the root (§9.2): the live one's pages (its ledger's
+     * .html) and the .html retired, where the new live one writes nothing.
+     *
+     * @param list<string> $written the live one's ledger's paths
+     * @param list<string> $retired
+     * @param array<string, string> $newLedger
+     * @return list<string>
+     */
+    private static function stubPaths(array $written, array $retired, array $newLedger): array
+    {
+        $out = [];
+        foreach (array_merge($written, $retired) as $path) {
+            if (str_ends_with($path, '.html') && !isset($newLedger[$path])) {
+                $out[$path] = true;
+            }
+        }
+        $out = array_map('strval', array_keys($out));
+        sort($out, SORT_STRING);
+        return $out;
+    }
+
+    /** Copies one file to $to (never over one there), checked by its SHA-256, which it returns. */
+    private function keep(string $from, string $to, string $path): string
+    {
+        if (!is_file($from) || is_link($from)) {
+            throw new \RuntimeException($path . ' is not there to copy');
+        }
+        if (file_exists($to) || is_link($to)) {
+            throw new \RuntimeException($path . ' is there already');
+        }
+        if (!is_dir(dirname($to))) {
+            mkdir(dirname($to), 0775, true);
+        }
+        $sha = (string) hash_file('sha256', $from);
+        if (!copy($from, $to) || hash_file('sha256', $to) !== $sha) {
+            throw new \RuntimeException('cannot copy ' . $path);
+        }
+        return $sha;
+    }
+
+    /** A folder left by a switch that failed and could not put everything back: renamed, never removed. */
+    private function setAside(string $store): void
+    {
+        if (!file_exists($store)) {
+            return;
+        }
+        $aside = $store . '-old-' . gmdate('Ymd-His');
+        for ($i = 2; file_exists($aside); $i++) {
+            $aside = $store . '-old-' . gmdate('Ymd-His') . '-' . $i;
+        }
+        if (!rename($store, $aside)) {
+            throw new \RuntimeException('cannot set aside ' . basename($store));
+        }
     }
 
     /** $ref, relative to the folder $dir of the site, as a path from the site's root; null when it leaves the site. */

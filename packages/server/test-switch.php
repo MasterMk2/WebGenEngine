@@ -2,9 +2,11 @@
 // Tests for switching editions (docs/design/editions.md §9, stage 3): a site in two languages with
 // a blog, a data type and a plugin is switched from its first edition to a "thank you" edition (the
 // first kept in 2026/), the switch is taken back, made again through the front, and then a third
-// edition is made live (the second kept in 2026-thanks/). The entry behind a front (trusted-front.php)
-// runs with PHP's built-in server and is called as a front calls it; the command line is run as the
-// operator runs it. Run: php packages/server/test-switch.php
+// edition is made live (the second kept in 2026-thanks/). Where pages leave the root, small pages
+// send readers on to the past folder (§9.2), and files of the operator's are taken off the root with
+// the live one (retire). The entry behind a front (trusted-front.php) runs with PHP's built-in server
+// and is called as a front calls it; the command line is run as the operator runs it.
+// Run: php packages/server/test-switch.php
 
 declare(strict_types=1);
 
@@ -217,6 +219,26 @@ $publish = static function (string $prefix, string $id, string $source, ?array $
     return $s1 === 200 && $s2 === 200;
 };
 $ids = static fn (array $list): array => array_column($list, 'id');
+// The pages switches put at the root (§9.2): their rows, by path.
+$movedRows = static function () use ($data): array {
+    $db = new PDO('sqlite:' . $data . '/wge.sqlite');
+    if ($db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'moved_pages'")->fetchColumn() === false) {
+        return [];
+    }
+    $out = [];
+    foreach ($db->query('SELECT path, archive_path, switch_n, sha256 FROM moved_pages ORDER BY path')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $out[$r['path']] = [$r['archive_path'], (int) $r['switch_n'], $r['sha256']];
+    }
+    return $out;
+};
+// Whether the file at $path of the root is a page put by a switch, sending to $to (relative), and kept as such.
+$isStub = static function (string $path, string $to) use ($root, $movedRows): bool {
+    $html = (string) @file_get_contents($root . '/' . $path);
+    $row = $movedRows()[$path] ?? null;
+    return str_contains($html, '<meta http-equiv="refresh" content="0; url=' . $to . '">') && str_contains($html, '<a href="' . $to . '">')
+        && str_contains($html, '<meta name="robots" content="noindex">') && !str_contains($html, '<script') && !str_contains($html, '<main')
+        && $row !== null && $row[2] === hash('sha256', $html);
+};
 $postsOf = static function (string $prefix) use ($get, $ids): array {
     [, , $pages] = $get($prefix . '/api/pages');
     [, , $deleted] = $get($prefix . '/api/deleted-pages');
@@ -322,6 +344,24 @@ check(in_array('path-occupied', $problemsFor(['--archive-path', '2026']), true),
 unlink($root . '/info/b.html');
 [$code, $r] = $cli(['--edition-switch', 'thanks', '--dry-run', '--archive-path', '2026', '--copy', 'img,map', '--keep-posts', 'thanks-note', '--drop-posts', 'trial,hello']);
 check($code === 0 && ($r['ready'] ?? null) === true && $r['problems'] === [] && ($r['archive']['url'] ?? null) === 'https://fest.example/2026/', 'with all chosen, it is ready, and says where the past one will be');
+check(($r['stubs'] ?? null) === ['count' => 1, 'sample' => ['info/a.html']] && ($r['retire'] ?? null) === [], 'the look says where pages are put for those leaving the root (none where the new one writes): ' . json_encode($r['stubs'] ?? null));
+[, $r] = $cli(['--edition-switch', 'thanks', '--dry-run', '--archive-path', '2026', '--copy', 'img,map', '--keep-posts', 'thanks-note', '--drop-posts', 'trial,hello', '--no-stubs']);
+check(($r['stubs']['count'] ?? null) === 0 && ($r['ready'] ?? null) === true, 'none with --no-stubs');
+$retireLook = static function (array $retire) use ($cli): array {
+    [$code, $r] = $cli(['--edition-switch', 'thanks', '--dry-run', '--archive-path', '2026', '--copy', 'img,map', '--keep-posts', 'thanks-note', '--drop-posts', 'trial,hello', '--retire', implode(',', $retire)]);
+    return [$code, $r['reason'] ?? null, $r['path'] ?? null, $r];
+};
+check(array_slice($retireLook(['index.html']), 0, 3) === [1, 'retire-path', 'index.html'], 'a file WGE wrote is not retired (it is written in the past folder)');
+check(array_slice($retireLook(['nope.html']), 0, 3) === [1, 'retire-path', 'nope.html'] && array_slice($retireLook(['media']), 0, 3) === [1, 'retire-path', 'media'] && array_slice($retireLook(['../x']), 0, 3) === [1, 'retire-path', '../x'], 'nor one not there, nor the pictures, nor a path out of the site');
+[$status, , $body] = $post('/api/editions/thanks/switch/preview', ['archivePath' => '2026', 'retire' => ['index.html']]);
+check($status === 422 && ($body['reason'] ?? null) === 'retire-path' && ($body['path'] ?? null) === 'index.html' && is_string($body['message'] ?? null), 'through the front: 422 retire-path, with the path and why');
+[$status, , $body] = $post('/api/editions/thanks/switch/preview', ['archivePath' => '2026', 'retire' => 'logo-check.html']);
+[$status2, , $body2] = $post('/api/editions/thanks/switch/preview', ['archivePath' => '2026', 'stubs' => 'no']);
+check($status === 400 && $status2 === 400, 'retire must be a list, stubs true or false');
+file_put_contents($root . '/info/b.html', "手で置いた\n");
+[$code, , , $r] = $retireLook(['info/b.html']);
+check($code === 0 && ($r['ready'] ?? null) === true && ($r['retire'] ?? null) === ['info/b.html'] && ($r['stubs']['count'] ?? null) === 1, 'a file retired frees its path for the new live one (no page is put where it writes)');
+unlink($root . '/info/b.html');
 check($snapshot($root) === $root0 && $snapshot($thanksDir) === $prepared0, 'the look changes nothing');
 [$status, , $body] = $post('/api/editions/thanks/switch/preview', ['archivePath' => '2026', 'copy' => ['img', 'map'], 'keepPosts' => ['thanks-note'], 'dropPosts' => ['trial', 'hello']]);
 check($status === 200 && ($body['ready'] ?? null) === true, 'the look through the front');
@@ -372,7 +412,14 @@ check($states === ['thanks' => ['live', 'https://fest.example/', null], '2026' =
 
 $after = $snapshot($root);
 check(str_contains((string) file_get_contents($root . '/index.html'), 'ご来場ありがとうございました') && isset($after['info/b.html'], $after['en/index.html']), 'the root is the thank-you site');
-check(!isset($after['info/a.html']) && !isset($after['blog/trial/index.html']), 'the first one\'s pages are off the root; the dropped post is not published');
+check($isStub('info/a.html', '../2026/info/a.html') && !isset($after['blog/trial/index.html']), 'the first one\'s pages are off the root (where none is written now, a page sends on to 2026/); the dropped post is not published');
+$stub = (string) file_get_contents($root . '/info/a.html');
+check(str_contains($stub, '<link rel="canonical" href="https://fest.example/2026/info/a.html">') && str_contains($stub, '「2026 年のサイト」（2026/）へ移りました') && !str_contains($stub, 'lang="en"'), 'that page: its address in 2026/ as canonical, the name tag of the past one, no English line outside en/');
+check(($r['stubs'] ?? null) === ['count' => 1, 'sample' => ['info/a.html']] && $movedRows() === ['info/a.html' => ['2026', 1, hash('sha256', $stub)]], 'the switch says so, and the server\'s table keeps it (path, folder, switch, hash)');
+check($reach($root, 'info/a.html') === [], 'it reaches the page in 2026/');
+[, , $list] = $get('/api/editions');
+check(($list['switching'] ?? null) === false && ($list['lastSwitch'] ?? null) === ['n' => 1, 'from' => '2026', 'to' => 'thanks', 'archivePath' => '2026', 'at' => $list['lastSwitch']['at'] ?? 0, 'undone' => false, 'undoneAt' => null] && is_int($list['lastSwitch']['at'] ?? null), 'the list says the last switch: ' . json_encode($list['lastSwitch'] ?? null));
+check(count(array_filter(array_column($list['editions'] ?? [], 'switchedAt'), 'is_int')) === 2, 'and when each of the two was switched');
 check(($after['logo-check.html'] ?? null) === $root0['logo-check.html'] && ($after['img/icon.png'] ?? null) === $root0['img/icon.png'] && ($after['map/viewer.html'] ?? null) === $root0['map/viewer.html'], 'the files WGE did not write are left at the root');
 check(str_contains((string) file_get_contents($root . '/blog/hello/index.html'), '2026 年のこんにちは') && isset($after['blog/thanks-note/index.html']), 'the blog at the root: the moved post as it was, and the one kept');
 $feed = (string) file_get_contents($root . '/blog/feed.xml');
@@ -425,6 +472,8 @@ $before = $snapshot($root);
 $back = $r['postsBack'] ?? [];
 sort($back);
 check($status === 200 && ($r['ready'] ?? null) === true && $back === ['gone', 'hello', 'later', 'memo'] && ($r['postsStay'] ?? null) === ['thanks-note'], 'the look of taking it back: the posts that go back, and those that stay: ' . json_encode($r));
+check(($r['stubs'] ?? null) === ['count' => 1, 'sample' => ['info/a.html']] && ($r['retired'] ?? null) === [], 'and the pages put that go (the page put is not counted as in the way)');
+$movedBeforeUndo = $movedRows();
 check($snapshot($root) === $before && is_dir($archive), 'the look changes nothing');
 $postsBefore = [$postsOf(''), $postsOf('/e/2026'), $postsOf('/e/thanks')];
 foreach (['posts', 'preview', 'live', 'archive', 'ledger'] as $step) {
@@ -435,6 +484,7 @@ foreach (['posts', 'preview', 'live', 'archive', 'ledger'] as $step) {
     check(array_column($list['editions'] ?? [], 'state', 'id') === ['thanks' => 'live', '2026' => 'past'], "taking back, failing at {$step}: the ledger is as it was");
     check([$postsOf(''), $postsOf('/e/2026'), $postsOf('/e/thanks')] === $postsBefore, "taking back, failing at {$step}: the posts are where they were");
     check(array_filter(array_keys($snapshot($thanksDir)), static fn (string $p): bool => str_ends_with($p, '.html')) === [], "taking back, failing at {$step}: nothing is written where it was prepared");
+    check($movedRows() === $movedBeforeUndo, "taking back, failing at {$step}: the pages put are kept as they were");
 }
 [$status, $raw, $r] = $post('/api/editions/undo-switch', []);
 check($status === 200 && ($r['ok'] ?? null) === true, 'taken back through the front: ' . $explain($status, $raw));
@@ -447,24 +497,78 @@ check(str_contains((string) file_get_contents($root . '/blog/hello/index.html'),
 check($postsOf('') === ['live' => ['hello', 'later', 'memo'], 'deleted' => ['gone']] && $postsOf('/e/thanks') === ['live' => ['thanks-note'], 'deleted' => ['trial']], 'the posts went back: ' . json_encode([$postsOf(''), $postsOf('/e/thanks')]));
 $again = $snapshot($thanksDir);
 check(isset($again['index.html'], $again['info/b.html'], $again['blog/thanks-note/index.html']) && !isset($again['blog/trial/index.html']) && str_contains((string) file_get_contents($thanksDir . '/index.html'), 'name="robots" content="noindex'), 'the thank-you one is prepared again where it was, with noindex');
+check($movedRows() === [], 'the page put is gone, and its row');
+[, , $list] = $get('/api/editions');
+check(($list['lastSwitch']['undone'] ?? null) === true && is_int($list['lastSwitch']['undoneAt'] ?? null), 'the list says the last switch was taken back');
 [$status, , $r] = $post('/api/editions/undo-switch', []);
 check($status === 409 && $r['reason'] === 'nothing-to-undo', 'it is taken back once');
 
 // ------------------------------------------------- the switch through the front, then a third edition
 
-[$status, $raw, $r] = $post('/api/editions/thanks/switch', ['archivePath' => '2026', 'copy' => ['img', 'map'], 'keepPosts' => ['thanks-note'], 'dropPosts' => ['trial']]);
-check($status === 200 && ($r['ok'] ?? null) === true, 'the switch through the front: ' . $explain($status, $raw));
+$logoCheck = (string) file_get_contents($root . '/logo-check.html');
+$switchBody = ['archivePath' => '2026', 'copy' => ['img', 'map'], 'retire' => ['logo-check.html'], 'keepPosts' => ['thanks-note'], 'dropPosts' => ['trial']];
+[$status, $raw, $r] = $post('/api/editions/thanks/switch', $switchBody);
+check($status === 200 && ($r['ok'] ?? null) === true, 'the switch through the front, a file of the root retired: ' . $explain($status, $raw));
 $audit = (string) file_get_contents($data . '/audit.jsonl');
 check(str_contains($audit, '"path":"/api/editions/thanks/switch"'), 'who switched is kept in who changed what');
+check(($r['retired'] ?? null) === ['logo-check.html'] && ($r['stubs']['count'] ?? null) === 2 && ($r['n'] ?? null) === 2, 'it says what it retired and the pages it put: ' . json_encode([$r['retired'] ?? null, $r['stubs'] ?? null]));
+check(file_get_contents($root . '/2026/logo-check.html') === $logoCheck && file_get_contents($data . '/switch-retired/2/logo-check.html') === $logoCheck, 'the file retired is in 2026/, and its bytes kept in switch-retired/2/');
+check($isStub('logo-check.html', '2026/logo-check.html') && $isStub('info/a.html', '../2026/info/a.html'), 'where it was, a page sends on to 2026/ (and so for the page that left)');
+[$status, , $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check($status === 200 && ($r['ready'] ?? null) === true && ($r['retired'] ?? null) === ['logo-check.html'] && ($r['stubs']['count'] ?? null) === 2, 'the look of taking it back: the file goes back, the pages put go');
+[$status, $raw, $r] = $post('/api/editions/undo-switch', []);
+check($status === 200 && ($r['retiredBack'] ?? null) === ['logo-check.html'] && ($r['stubsRemoved'] ?? null) === 2, 'taken back: ' . $explain($status, $raw));
+check(file_get_contents($root . '/logo-check.html') === $logoCheck && !is_dir($root . '/2026') && $movedRows() === [], 'the file retired is back at the root, byte for byte; 2026/ and the pages put are gone');
+check($without($snapshot($root), ['media', 'blog', 'sitemap.xml']) === $without($root0, ['media', 'blog', 'sitemap.xml']), 'the site is the first one again, byte for byte (but the blog and the pictures)');
+// The same switch again, the connection dropped as soon as it is sent: it runs to its end (§6).
+$body = json_encode($switchBody, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$ts = (string) (int) floor(microtime(true) * 1000);
+$nonce = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+$sock = fsockopen('127.0.0.1', $port);
+fwrite($sock, "POST /api/editions/thanks/switch HTTP/1.1\r\nHost: 127.0.0.1:{$port}\r\nx-svc-client: {$client}\r\nx-svc-timestamp: {$ts}\r\nx-svc-nonce: {$nonce}\r\nx-svc-actor: tester\r\nx-svc-signature: " . SvcAuth::sign($key, $client, 'POST', '/api/editions/thanks/switch', $ts, $nonce, 'tester', $body) . "\r\ncontent-type: application/json\r\nx-wge-request: 1\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
+fclose($sock);
+$list = null;
+for ($i = 0; $i < 120; $i++) {
+    [, , $list] = $get('/api/editions');
+    if (($list['switching'] ?? true) === false && ($list['lastSwitch']['n'] ?? 0) === 3) {
+        break;
+    }
+    usleep(250_000);
+}
+check(($list['lastSwitch']['n'] ?? null) === 3 && ($list['lastSwitch']['undone'] ?? null) === false && ($list['switching'] ?? null) === false && array_column($list['editions'] ?? [], 'state', 'id') === ['thanks' => 'live', '2026' => 'past'], 'a switch whose connection was dropped ran to its end; the list says so: ' . json_encode($list['lastSwitch'] ?? null));
+check($isStub('logo-check.html', '2026/logo-check.html') && file_get_contents($root . '/2026/logo-check.html') === $logoCheck, 'with the file retired');
 [$code, , $err] = $cli(['--edition-create', '2027', '--label', '2027 年のサイト', '--site-name', '合成の祭 2027']);
 check($code === 0, 'an edition for next year: ' . $err);
 check($publish('/e/2027', 'top', "<Section>\n  <Heading level=\"1\">合成の祭 2027</Heading>\n  <Text><Link href=\"/2026/\">2026</Link>・<Link href=\"/2026-thanks/\">お礼</Link>・<Link href=\"/blog/\">ブログ</Link></Text>\n</Section>\n", ['title' => 'トップ', 'path' => 'index.html']), 'its first page');
+check($publish('/e/2027', 'guide', "<Section>\n  <Heading level=\"1\">案内 2027</Heading>\n</Section>\n", ['title' => '案内', 'path' => 'info/a.html']), 'a page where a page put by a switch is at the root');
 [$code, $r] = $cli(['--edition-switch', '2027', '--archive-path', '2026', '--dry-run']);
 check($code === 1 && in_array('archive-taken', array_column($r['problems'] ?? [], 'reason'), true), 'a past one\'s folder is not taken by another');
 [$code, $r] = $cli(['--edition-switch', '2027', '--archive-path', '2026-thanks', '--dry-run']);
 check(in_array('img/icon.png', array_column($r['outside'] ?? [], 'path'), true) && !in_array('2026/index.html', array_column($r['outside'] ?? [], 'path'), true), 'the look lists the icon the thank-you one points to, not the other past one');
-[$code, $r, $err] = $cli(['--edition-switch', '2027', '--archive-path', '2026-thanks', '--copy', 'img']);
+[$code, $r] = $cli(['--edition-switch', '2027', '--archive-path', '2026-thanks', '--copy', 'img', '--dry-run']);
+check($code === 0 && ($r['ready'] ?? null) === true && ($r['stubs'] ?? null) === ['count' => 2, 'sample' => ['en/index.html', 'info/b.html']], 'a page put by a switch is not in the way of a new page there; pages are put where the thank-you one\'s leave: ' . json_encode([$r['problems'] ?? null, $r['stubs'] ?? null]));
+[$code, $r] = $cli(['--edition-switch', '2027', '--archive-path', '2026-thanks', '--retire', 'logo-check.html', '--dry-run']);
+check(($r['reason'] ?? null) === 'retire-path' && ($r['path'] ?? null) === 'logo-check.html', 'a page put by a switch is not retired');
+[$code, $r] = $cli(['--edition-switch', '2027', '--archive-path', '2026-thanks', '--copy', 'logo-check.html', '--dry-run']);
+check(in_array('copy-path', array_column($r['problems'] ?? [], 'reason'), true), 'nor copied');
+$third = ['--edition-switch', '2027', '--archive-path', '2026-thanks', '--copy', 'img'];
+$rootBefore = $snapshot($root);
+$movedBefore = $movedRows();
+foreach (['posts', 'archive', 'root', 'live', 'preview', 'ledger'] as $step) {
+    [$code, $r, $err] = $cli($third, ['WGE_TEST_SWITCH_FAIL' => $step]);
+    check($code === 1 && ($r['reason'] ?? null) === 'switch-failed' && ($r['recovered'] ?? null) === true, "the third, failing at {$step}: all put back: " . json_encode($r['errors'] ?? null) . ' ' . substr($err, 0, 1500));
+    check($without($snapshot($root), ['media']) === $without($rootBefore, ['media']) && !is_dir($root . '/2026-thanks'), "the third, failing at {$step}: the root is as it was, byte for byte, the pages put by the earlier switch too (but the pictures)");
+    check($movedRows() === $movedBefore, "the third, failing at {$step}: the pages put are kept as they were");
+}
+[$code, $r, $err] = $cli($third);
 check($code === 0 && ($r['ok'] ?? null) === true, 'the thank-you one is kept in 2026-thanks/, next year\'s made live: ' . $err . json_encode($r));
+check(str_contains((string) file_get_contents($root . '/info/a.html'), '案内 2027') && !isset($movedRows()['info/a.html']), 'the new live one wrote its page over the page put there, whose row is gone');
+check($isStub('logo-check.html', '2026/logo-check.html') && $movedRows()['logo-check.html'][1] === 3, 'the page put by the earlier switch where nothing is written stays');
+check($isStub('info/b.html', '../2026-thanks/info/b.html') && $isStub('en/index.html', '../2026-thanks/en/') && $movedRows()['en/index.html'][1] === 4, 'pages are put where the thank-you one\'s left');
+$enStub = (string) file_get_contents($root . '/en/index.html');
+check(str_contains($enStub, '<link rel="canonical" href="https://fest.example/2026-thanks/en/">') && str_contains($enStub, '<p lang="en">This page has moved to “お礼版” (2026-thanks/).') && str_contains($enStub, '「お礼版」（2026-thanks/）'), 'a folder\'s index sends to the folder; under en/ it says so in English too');
+check($reach($root, 'en/index.html') === [] && $reach($root, 'info/b.html') === [], 'they reach the pages in 2026-thanks/');
+check(!str_contains((string) file_get_contents($root . '/sitemap.xml'), 'en/') && !str_contains((string) file_get_contents($root . '/sitemap.xml'), 'logo-check'), 'the pages put are not in the sitemap');
 [, , $list] = $get('/api/editions');
 check(array_column($list['editions'] ?? [], 'archivePath', 'id') === ['2026' => '2026', 'thanks' => '2026-thanks'] && array_column($list['editions'] ?? [], 'state', 'id')['2027'] === 'live', 'two past editions, each in its folder');
 $thanksTop = (string) file_get_contents($root . '/2026-thanks/index.html');
@@ -478,10 +582,26 @@ check($postsOf('') === ['live' => ['hello', 'later', 'memo', 'thanks-note'], 'de
 $before = $snapshot($root);
 [$code] = $cli(['--rebuild']);
 check($code === 0 && $snapshot($root) === $before, '--rebuild with two past editions gives the same bytes');
+// Taking it back fails at each step: the pages put (this switch's, and the one it wrote over) as they were.
+$movedAfter = $movedRows();
+foreach (['posts', 'preview', 'live', 'archive', 'ledger'] as $step) {
+    [$code, $r, $err] = $cli(['--edition-switch-undo'], ['WGE_TEST_SWITCH_FAIL' => $step]);
+    check($code === 1 && ($r['reason'] ?? null) === 'undo-failed' && ($r['recovered'] ?? null) === true, "taking the third back, failing at {$step}: all put back: " . json_encode($r['errors'] ?? null) . ' ' . substr($err, 0, 1500));
+    check($without($snapshot($root), ['media']) === $without($before, ['media']) && $movedRows() === $movedAfter, "taking the third back, failing at {$step}: the root and the pages put as the switch left them, byte for byte (but the pictures)");
+}
 [$status, $raw, $r] = $post('/api/editions/undo-switch', []);
 check($status === 200 && !is_dir($root . '/2026-thanks') && is_dir($root . '/2026') && str_contains((string) file_get_contents($root . '/index.html'), 'ご来場ありがとうございました'), 'taking the last back: the thank-you one live again, the first one still in 2026/: ' . $explain($status, $raw) . ' ' . (is_dir($root . '/2026-thanks') ? json_encode(array_keys($snapshot($root . '/2026-thanks'))) : ''));
 [, , $list] = $get('/api/editions');
 check(array_column($list['editions'] ?? [], 'state', 'id') === ['thanks' => 'live', '2026' => 'past', '2027' => 'preparing'], 'the ledger after it');
+check($without($snapshot($root), ['media', 'blog', 'sitemap.xml']) === $without($rootBefore, ['media', 'blog', 'sitemap.xml']) && $movedRows() === $movedBefore, 'the root as before the third switch: the page put that it wrote over is back, with its row');
+
+// The live one publishes where a page was put: written over, the row gone; one changed by hand is not.
+check($publish('', 'logo', "<Section>\n  <Heading level=\"1\">ロゴ</Heading>\n</Section>\n", ['title' => 'ロゴ', 'path' => 'logo-check.html']), 'a page published where a page was put');
+check(str_contains((string) file_get_contents($root . '/logo-check.html'), 'ロゴ') && !isset($movedRows()['logo-check.html']), 'it is written over, its row gone');
+file_put_contents($root . '/info/a.html', "手で直した\n", FILE_APPEND);
+[$s1] = $post('/api/pages/again/load', ['initialSource' => "<Text>x</Text>\n", 'meta' => ['title' => 'x', 'path' => 'info/a.html']]);
+[$s2, , $body] = $post('/api/pages/again/publish', ['revision' => 0]);
+check($s1 === 200 && $s2 === 409 && ($body['reason'] ?? null) === 'path-occupied', 'a page put and changed by hand is no longer WGE\'s: nothing is written over it');
 
 $version = PHP_VERSION;
 fwrite($failures === 0 ? STDOUT : STDERR, "php {$version} (switch): {$passes} passed, {$failures} failed\n");

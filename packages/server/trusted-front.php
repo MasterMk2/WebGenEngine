@@ -40,10 +40,14 @@
 // Its settings are WGE_DATA/editions/<id>/site.json; its theme, types and plugins beside it.
 // A prepared edition is made live, the live one kept as a past one in a folder of the site, with
 //   php packages/server/trusted-front.php --edition-switch <id> --archive-path <folder>
-//     [--copy <path,…>] [--keep-posts <id,…>] [--drop-posts <id,…>] [--dry-run]
-// (--dry-run only looks; editions.md §9), and the last switch is taken back with
+//     [--copy <path,…>] [--retire <path,…>] [--keep-posts <id,…>] [--drop-posts <id,…>] [--no-stubs] [--dry-run]
+// (--dry-run only looks; --retire takes files of the root off it with the live one; where pages leave
+// the root, small pages send readers on to the past folder unless --no-stubs; editions.md §9), and the
+// last switch is taken back with
 //   php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 // or by the front with POST /api/editions/<id>/switch/preview, …/switch and /api/editions/undo-switch.
+// The front may also change an edition's settings, theme and types, and take one being prepared off
+// (GET|POST /api/editions/<id>/settings, …/theme, …/types; POST …/remove; editions.md §4, §6, §8.1).
 // Without a usable key and client ID nothing is served: it never falls back to router.php's
 // open behaviour.
 
@@ -66,6 +70,8 @@ require __DIR__ . '/Backups.php';
 require __DIR__ . '/Design.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/EditionSwitch.php';
+require __DIR__ . '/EditionAdmin.php';
+require __DIR__ . '/MovedPages.php';
 require __DIR__ . '/../source/php/Fonts.php';
 
 use WebGenEngine\Server\Api;
@@ -73,12 +79,14 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Design;
+use WebGenEngine\Server\EditionAdmin;
 use WebGenEngine\Server\EditionSwitch;
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Front;
+use WebGenEngine\Server\MovedPages;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
@@ -163,6 +171,8 @@ $cron = new Cron($db, $data, command: PHP_SAPI === 'cli' ? [] : Cron::command(PH
 $dailyBackups = !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true);
 $env = static fn (string $name): string => (string) getenv($name);
 $editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl);
+// The pages a switch put at the root for those moved to a past edition's folder (editions.md §9.2).
+$movedPages = new MovedPages($db);
 
 if ($createRun) {
     $input = ['id' => $option('--edition-create'), 'label' => $option('--label')];
@@ -193,9 +203,10 @@ if ($createRun) {
  * @param array{depth: int, first: list<string>}|null $outer a past edition, in a folder of the site
  *   (editions.md §9): its addresses from the root stay in it, but those to the blog and to other past
  *   editions; its blog is not written (the posts went with the live site, §9.1)
+ * @param MovedPages|null $moved the pages switches put at the root, for the edition written there (§9.2)
  * @return array{api: Api, backups: Backups, db: PDO, siteDir: string, theme: array|null, copySamples: bool}|string
  */
-$open = static function (string $dataDir, string $siteDir, ?string $url, \Closure $get, \Closure $nameOf, PDO $edDb, ?array $said, bool $noindex, ?array $outer = null, array $reserved = []) use ($packages, $format, $timeZone, $cron, $dailyBackups): array|string {
+$open = static function (string $dataDir, string $siteDir, ?string $url, \Closure $get, \Closure $nameOf, PDO $edDb, ?array $said, bool $noindex, ?array $outer = null, array $reserved = [], ?MovedPages $moved = null) use ($packages, $format, $timeZone, $cron, $dailyBackups): array|string {
     $theme = null;
     if (is_file($dataDir . '/theme.json')) {
         $theme = json_decode((string) file_get_contents($dataDir . '/theme.json'), true);
@@ -247,7 +258,7 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     $backups = new Backups($edDb, $dataDir, $siteDir, $timeZone, daily: $dailyBackups);
     // Nothing takes what a contact form sends here (forms.md §8): a source with a form is neither saved
     // nor published, and the pages published with one before are written as forms that cannot send.
-    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved);
+    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved, moved: $moved);
     return [
         'api' => $api,
         'backups' => $backups,
@@ -260,7 +271,7 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
 };
 $envNames = static fn (string $key): string => Editions::SETTINGS[$key];
 // An edition of the ledger, opened: the first one with the first database, each other with its own.
-$openEdition = static function (array $row) use ($editions, $env, $envNames, $open, $openDatabase, $db): array|string {
+$openEdition = static function (array $row) use ($editions, $env, $envNames, $open, $openDatabase, $db, $movedPages): array|string {
     $get = $editions->settingsOf($row, $env);
     if (is_string($get)) {
         return $get;
@@ -276,7 +287,8 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
         ? ['depth' => substr_count($row['archive_path'], '/') + 1, 'first' => array_merge(['blog'], $editions->archiveFirsts($row['id']))]
         : null;
     try {
-        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row), $row['state'] === 'preparing', $outer, $outer === null ? $editions->archiveFirsts() : []);
+        // Only the one written at the root may write over the pages switches put there (§9.2).
+        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row), $row['state'] === 'preparing', $outer, $outer === null ? $editions->archiveFirsts() : [], $row['state'] === 'live' ? $movedPages : null);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }
@@ -284,7 +296,9 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
 
 // Switching (editions.md §9): on the command line, as the operator runs it; the report as JSON.
 $failAt = (string) getenv('WGE_TEST_SWITCH_FAIL');
-$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null);
+$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages);
+// An edition's settings, theme and types, and taking one off, for the front (editions.md §4, §6, §8.1).
+$admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $packages . '/source', $env, $previewDir);
 if ($switchRun || $undoRun) {
     if (!$editions->exist()) {
         fwrite(STDERR, "wge: this server keeps no editions\n");
@@ -295,7 +309,7 @@ if ($switchRun || $undoRun) {
     if ($undoRun) {
         [$status, $reply] = $switcher->undo($dry);
     } else {
-        $input = ['copy' => $list($option('--copy')), 'keepPosts' => $list($option('--keep-posts')), 'dropPosts' => $list($option('--drop-posts'))];
+        $input = ['copy' => $list($option('--copy')), 'retire' => $list($option('--retire')), 'keepPosts' => $list($option('--keep-posts')), 'dropPosts' => $list($option('--drop-posts')), 'stubs' => !in_array('--no-stubs', $args, true)];
         if ($option('--archive-path') !== null) {
             $input['archivePath'] = $option('--archive-path');
         }
@@ -397,9 +411,10 @@ $front = new Front(
         return is_string($edition) ? $edition : $edition + ['state' => $row['state']];
     },
     // POST /api/editions makes one; GET lists them once there are any (editions.md §6, §8). The
-    // switch, its look first, and taking the last one back (§9).
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher): ?array {
-        // Without editions, the switch's ways are not here (answered as any way the API does not have).
+    // switch, its look first, and taking the last one back (§9). An edition's settings, theme and
+    // types, and taking one off (§4, §8.1).
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher, $admin): ?array {
+        // Without editions, these ways are not here (answered as any way the API does not have).
         if ($path !== '/api/editions' && !$editions->exist()) {
             return null;
         }
@@ -407,6 +422,10 @@ $front = new Front(
             if (($headers['x-wge-request'] ?? '') !== '1' || !str_starts_with($headers['content-type'] ?? '', 'application/json')) {
                 return [403, ['ok' => false, 'reason' => 'forbidden']];
             }
+            // These may take long (a switch writes two whole sites): they run to their end even when
+            // the front stops waiting or the connection drops; the front reads the list again (§6).
+            ignore_user_abort(true);
+            set_time_limit(0);
             if ($path === '/api/editions/undo-switch') {
                 $input = json_decode($body, true);
                 return $switcher->undo(is_array($input) && ($input['dryRun'] ?? false) === true);
@@ -414,20 +433,29 @@ $front = new Front(
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/switch(/preview)?$#D', $path, $m) === 1) {
                 return isset($m[2]) ? $switcher->preview($m[1], json_decode($body, true)) : $switcher->run($m[1], json_decode($body, true));
             }
+            if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|remove)$#D', $path, $m) === 1) {
+                return $admin->post($m[1], $m[2], $body);
+            }
             return $editions->create(json_decode($body, true), $env);
         }
+        if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types)$#D', $path, $m) === 1) {
+            return $method === 'GET' ? $admin->get($m[1], $m[2]) : [405, ['ok' => false, 'reason' => 'method']];
+        }
         if ($path !== '/api/editions') {
-            return $editions->exist() ? [405, ['ok' => false, 'reason' => 'method']] : null;
+            return [405, ['ok' => false, 'reason' => 'method']];
         }
         if (!$editions->exist()) {
             return null;
         }
-        return $method === 'GET' ? [200, ['ok' => true, 'editions' => $editions->described()]] : [405, ['ok' => false, 'reason' => 'method']];
+        return $method === 'GET' ? $admin->list() : [405, ['ok' => false, 'reason' => 'method']];
     },
 );
 $headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
 // While a switch runs, every write waits (editions.md §9): the answer says so, and nothing is changed.
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && $editions->switching()) {
+// An edition's settings, theme, types and taking one off go on to take the lock themselves, and say
+// "busy" (§6).
+$own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1;
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$own && $editions->switching()) {
     http_response_code(409);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');

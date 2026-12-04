@@ -51,6 +51,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-editions.php
       - name: Switch tests (an edition made live, the live one kept as a past one)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-switch.php
+      - name: Editions admin tests (settings, theme, types, taking one off)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-editions-admin.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php
 

@@ -71,7 +71,8 @@
 - 問題は決まった順番（`space` → `fontSize` → `width` → `radius` → `breakpoint` → `color` → `font` → `decor` → `logo` → 未知の項目）で探し、最初の 1 件を返す。グループの中は、必須の項目、任意の項目（表の順）、知らない項目の順
 - サーバー（`trusted-front.php`・`router.php`）は、`WGE_DATA/theme.json` があればそれをテーマにする（2026-11-24）。形が違えば何も配らない（503。`--rebuild` では終了コード 1）。エディタのプレビューは `source/theme.json` を読み、サーバーが同じテーマを返す（無ければ既定のテーマ。`serve.mjs` では `theme.default.json` に戻る）
 - `space` の項目は `schema.json` の `tokens.space`、`color` などの項目は `schema.json` の `theme` で決める
-- `font.stylesheet` は、Web フォント（例：Google Fonts の Noto Sans JP）を読むためのもの。テーマは運営者が置くファイルなので、書く人は変えられない。閲覧者の端末がその配信元につなぐことになる。エディタのプレビューでは読まない（前段の CSP で止まりうるため。端末の書体で出る）→ 2026-12-03 からは読む。読めなければ、端末の書体で出ていることをツールバーの下に出す（design.md §7.3。役割の分からない形＝前段の後ろでは 2026-12-04 から出さない）
+- 注（2026-12-05）: 前段の形では、運営者がファイルを置くほかに、`POST /api/editions/{id}/theme`（前段が `manage` の人にだけ通す）でも `theme.json` を置ける（editions.md §4・§6）。書く前にこの節の検査をし、前の版を `history/` に残し、公開したページを書き直す。ただし `font.stylesheet` は変えられない（今のファイルの値と同じでなければ 422 `theme-stylesheet`。下の行）。台帳（エディション）が無いサーバーには、この道は無い
+- `font.stylesheet` は、Web フォント（例：Google Fonts の Noto Sans JP）を読むためのもの。テーマは運営者が置くファイルなので、書く人は変えられない（前段の `manage` の道でも変えられない）。閲覧者の端末がその配信元につなぐことになる。エディタのプレビューでは読まない（前段の CSP で止まりうるため。端末の書体で出る）→ 2026-12-03 からは読む。読めなければ、端末の書体で出ていることをツールバーの下に出す（design.md §7.3。役割の分からない形＝前段の後ろでは 2026-12-04 から出さない）
 - 管理者は画面（`design.html`）で、本文と見出しの書体を候補から選べる（2026-12-03、design.md）。サーバーはそれを SQLite に持ち、このテーマの `font.body`・`font.heading`・`font.stylesheet` の上に重ねてから書き出す（`Renderer::withTheme`）。画面で何も設定していなければ、テーマはこのファイルのまま
 
 ### 4.1 任意のトークンと飾り（2026-11-30）
