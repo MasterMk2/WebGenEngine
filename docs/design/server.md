@@ -127,7 +127,7 @@ WGE にまだログインがない間も、利用者のログインと権限を�
 | `SvcAuth.php` | 署名を確かめる。正規文字列は `svc-auth/v1`・クライアント ID・メソッド・パス（クエリ込み、受け取ったまま）・時刻（ミリ秒）・nonce・actor・本文の SHA-256 を改行でつないだもの。HMAC-SHA256。時刻のずれは前後 30 秒まで、nonce は 1 回だけ（SQLite の `svc_nonces`）。ヘッダーは `x-svc-client`・`x-svc-timestamp`・`x-svc-nonce`・`x-svc-actor`（空なら付けない）・`x-svc-signature` |
 | `Front.php` | すべての要求に署名を求め、エディタ（`/editor/`）・ソースの部品（`/source/`）・保存 API（`/api/`）だけに答える。公開サイト（`/site/`）は配らない。変更（POST）は、誰が・どの道を・結果を `audit.jsonl` に 1 行ずつ残す |
 | `trusted-front.php` | PHP の組み込みサーバー用の入口。設定は環境変数 |
-| `Dockerfile` | `php:8.3-cli-alpine` に、上と必要な部品だけを入れる。利用者は `www-data` |
+| `Dockerfile` | `php:8.3-cli-alpine` に、上と必要な部品だけを入れる。利用者は `www-data`。組み込みサーバーは OPcache の JIT を切って起こす（`CMD` の `-d opcache.jit=disable -d opcache.jit_buffer_size=0`。2026-12-05）。JIT つきの PHP 8.3 の組み込みサーバーが、エディションの入れ替えの最中に時々 SIGSEGV で落ちたため（editions.md §13）。PHP の既定も JIT なしだが、既定に頼らず明示する |
 | `fixtures/svc-auth.json` | 前段（統合アプリ）の署名のコードそのもので作った値。正規文字列と署名が一致することをテストで確かめる |
 
 ### 6.2 設定（環境変数）

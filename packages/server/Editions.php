@@ -49,6 +49,8 @@ final class Editions
         private readonly ?string $previewDir = null,
         private readonly ?string $previewUrl = null,
         ?\Closure $now = null,
+        /** For the tests only (WGE_TEST_ADMIN): a hook at a point (create) that waits while the test holds it */
+        private readonly ?\Closure $testHook = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -141,10 +143,39 @@ final class Editions
         return ['id' => $row['id'], 'label' => $row['label'], 'state' => $row['state']];
     }
 
-    /** What GET /api/editions says of each. */
+    /** What GET /api/editions says of each: when it was made, and when a switch or its undo last changed its state (editions.md §6). */
     public function described(): array
     {
-        return array_map(fn (array $row): array => self::said($row) + ['url' => $this->siteUrlOf($row), 'createdAt' => $row['created_at']] + ($row['state'] === 'past' ? ['archivePath' => $row['archive_path']] : []), $this->all());
+        return array_map(fn (array $row): array => self::said($row) + ['url' => $this->siteUrlOf($row), 'createdAt' => $row['created_at'], 'switchedAt' => $row['switched_at']] + ($row['state'] === 'past' ? ['archivePath' => $row['archive_path']] : []), $this->all());
+    }
+
+    /**
+     * The last switch as GET /api/editions says it (editions.md §6): what a front reads again when the
+     * answer of a switch did not reach it. Null when there was none.
+     *
+     * @return array{n: int, from: string, to: string, archivePath: string, at: int, undone: bool, undoneAt: int|null}|null
+     */
+    public function lastSwitchSaid(): ?array
+    {
+        $last = $this->lastSwitch();
+        return $last === null ? null : ['n' => $last['n'], 'from' => $last['from'], 'to' => $last['to'], 'archivePath' => $last['archive_path'], 'at' => $last['at'], 'undone' => $last['undone_at'] !== null, 'undoneAt' => $last['undone_at']];
+    }
+
+    /** WGE_DATA, where the editions' folders and the server's own are. */
+    public function dataDir(): string
+    {
+        return $this->dataDir;
+    }
+
+    /**
+     * Takes an edition being prepared off the ledger (editions.md §8.1): its folders were moved away
+     * by the caller. False when it is no longer there as one being prepared.
+     */
+    public function forget(string $id): bool
+    {
+        $q = $this->db->prepare("DELETE FROM editions WHERE id = ? AND state = 'preparing' AND dir != '.'");
+        $q->execute([$id]);
+        return $q->rowCount() === 1;
     }
 
     /**
@@ -207,33 +238,50 @@ final class Editions
      *
      * @param \Closure(string): string $get
      * @param \Closure(string): string $nameOf
+     * @param string|null $key set to the key of SETTINGS that is wrong (the first one named), when one is
      * @return array{blogTitle: string, siteName: string, langs: list<string>|null, names: array<string, string>, share: array<string, string>}|string
      */
-    public static function checkSettings(\Closure $get, \Closure $nameOf): array|string
+    public static function checkSettings(\Closure $get, \Closure $nameOf, ?string &$key = null): array|string
     {
         $blogTitle = $get('blogTitle');
         if ($blogTitle !== '' && (mb_strlen($blogTitle) > 120 || preg_match('/[\x00-\x1f\x7f]/', $blogTitle) === 1)) {
+            $key = 'blogTitle';
             return $nameOf('blogTitle') . ' must be one line of 120 characters or fewer';
         }
         $siteName = $get('name');
         if ($siteName !== '' && !Site::validName($siteName)) {
+            $key = 'name';
             return $nameOf('name') . ' must be one line of 120 characters or fewer';
         }
         // Pages in two languages (i18n.md §1): a site's only; anything but ja and en is refused.
         $siteLangs = $siteName === '' ? '' : $get('langs');
         $langs = $siteLangs === '' ? null : Site::parseLangs($siteLangs);
         if ($siteLangs !== '' && $langs === null) {
+            $key = 'langs';
             return $nameOf('langs') . ' must be ja,en or en,ja (the main language first)';
         }
         $names = Site::parseNames($langs, static fn (string $lang): string => $get('name' . ucfirst($lang)));
         if (is_string($names)) {
+            $key = $langs !== null && $langs[0] === 'en' ? 'nameJa' : 'nameEn';
             return $nameOf('nameEn') . ', ' . $nameOf('nameJa') . ': ' . $names;
         }
         $share = $siteName === '' ? [] : Site::parseShare($get('icon'), $get('image'), $get('pageType'));
         if (is_string($share)) {
+            $key = self::shareKey($get);
             return $nameOf('icon') . ', ' . $nameOf('image') . ', ' . $nameOf('pageType') . ': ' . $share;
         }
         return ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share];
+    }
+
+    /** Which of the icon, the share picture and the page type is wrong: the first that fails alone. */
+    private static function shareKey(\Closure $get): string
+    {
+        foreach (['icon', 'image', 'pageType'] as $key) {
+            if (is_string(Site::parseShare($key === 'icon' ? $get('icon') : '', $key === 'image' ? $get('image') : '', $key === 'pageType' ? $get('pageType') : ''))) {
+                return $key;
+            }
+        }
+        return 'icon';
     }
 
     /**
@@ -247,6 +295,23 @@ final class Editions
      * @return array{0: int, 1: array<string, mixed>}
      */
     public function create(mixed $input, \Closure $env): array
+    {
+        // One at a time (the command line's and the front's): two made with one id never both pass
+        // the checks, and one that fails never takes away the folder another made.
+        $handle = @fopen($this->dataDir . '/.editions-create.lock', 'c');
+        if ($handle === false || !flock($handle, LOCK_EX)) {
+            return [500, ['ok' => false, 'reason' => 'storage']];
+        }
+        try {
+            return $this->createLocked($input, $env);
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    /** @return array{0: int, 1: array<string, mixed>} */
+    private function createLocked(mixed $input, \Closure $env): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
@@ -313,13 +378,22 @@ final class Editions
             }
         }
 
+        if ($this->testHook !== null) {
+            ($this->testHook)('create');
+        }
         // The folder, the settings, the operator's files, the database; the ledger last, so a
-        // failure before leaves no edition (its folder is taken away again).
-        $made = !is_dir($dir);
-        try {
-            if ($made) {
-                mkdir($dir, 0775, true);
+        // failure before leaves no edition (its folder is taken away again, only when this made it).
+        $made = false;
+        if (!is_dir($dir)) {
+            if (!is_dir(dirname($dir))) {
+                @mkdir(dirname($dir), 0775, true);
             }
+            if (!@mkdir($dir, 0775)) {
+                return [409, ['ok' => false, 'reason' => 'edition-exists']];
+            }
+            $made = true;
+        }
+        try {
             file_put_contents($dir . '/' . self::SETTINGS_FILE, json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
             if ($from !== null) {
                 $source = $this->dataOf($from);
@@ -406,11 +480,40 @@ final class Editions
         return $handle;
     }
 
+    /**
+     * The same lock, shared (editions.md §6): held while a theme, types or settings are written and the
+     * pages written again, so that no switch starts meanwhile, while the editors' saves go on (they
+     * only look whether it is held exclusively). Null when a switch (or a removal) holds it.
+     *
+     * @return resource|null
+     */
+    public function lockShared()
+    {
+        $handle = @fopen($this->dataDir . '/' . self::LOCK, 'c');
+        if ($handle === false) {
+            throw new \RuntimeException('cannot open the editions\' lock file');
+        }
+        if (!flock($handle, LOCK_SH | LOCK_NB)) {
+            fclose($handle);
+            return null;
+        }
+        return $handle;
+    }
+
     /** @param resource $handle */
     public function unlock($handle): void
     {
         flock($handle, LOCK_UN);
         fclose($handle);
+    }
+
+    /** The number the next switch is recorded with: known before it is recorded (its files are kept by it, §9). */
+    public function nextSwitch(): int
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::SWITCHES . "'")->fetchColumn() === false) {
+            return 1;
+        }
+        return (int) $this->db->query('SELECT COALESCE(MAX(n), 0) + 1 FROM ' . self::SWITCHES)->fetchColumn();
     }
 
     /** Whether a switch is running now (its lock is held): writes wait for it to end. */
@@ -474,12 +577,13 @@ final class Editions
     }
 
     /**
-     * The ledger after a switch, in one transaction (editions.md §9 step 4): $to is live, $from is
-     * past in $archivePath, and the switch is recorded.
+     * The ledger after a switch, in one transaction (editions.md §9 step 7): $to is live, $from is
+     * past in $archivePath, and the switch is recorded as number $n (nextSwitch(), taken under the
+     * lock before). $also runs in the same transaction (the pages put at the root, §9.2).
      *
      * @param array<string, mixed> $record
      */
-    public function recordSwitch(string $from, string $to, string $archivePath, array $record): void
+    public function recordSwitch(string $from, string $to, string $archivePath, array $record, ?int $n = null, ?\Closure $also = null): void
     {
         $now = ($this->now)();
         $this->db->beginTransaction();
@@ -488,8 +592,14 @@ final class Editions
             // Two live ones for a moment would break the index: the one going first.
             $this->db->prepare("UPDATE editions SET state = 'past', archive_path = ?, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$archivePath, $now, $from]);
             $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'preparing'")->execute([$now, $to]);
-            $this->db->prepare('INSERT INTO ' . self::SWITCHES . ' (at, from_id, to_id, archive_path, record, undone_at) VALUES (?, ?, ?, ?, ?, NULL)')
-                ->execute([$now, $from, $to, $archivePath, json_encode($record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+            $this->db->prepare('INSERT INTO ' . self::SWITCHES . ' (n, at, from_id, to_id, archive_path, record, undone_at) VALUES (?, ?, ?, ?, ?, ?, NULL)')
+                ->execute([$n, $now, $from, $to, $archivePath, json_encode($record, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+            if ($n !== null && (int) $this->db->lastInsertId() !== $n) {
+                throw new \RuntimeException('the switch was not recorded as number ' . $n);
+            }
+            if ($also !== null) {
+                $also();
+            }
             if ((int) $this->db->query("SELECT COUNT(*) FROM editions WHERE state = 'live'")->fetchColumn() !== 1
                 || $this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($to))->fetchColumn() !== 'live') {
                 throw new \RuntimeException('the ledger did not change as asked');

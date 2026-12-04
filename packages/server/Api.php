@@ -105,6 +105,12 @@ final class Api
          * @var list<string>
          */
         private readonly array $reserved = [],
+        /**
+         * The pages a switch put at the site's root for those moved to a past edition's folder
+         * (editions.md §9.2): given only to the Api that writes at the root (the live edition), which
+         * may write over one that is as it was put, its row then gone. Null: as before.
+         */
+        private readonly ?MovedPages $moved = null,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -1868,7 +1874,8 @@ final class Api
         }
         $file = $this->siteDir . '/' . $path;
         if (file_exists($file) || is_link($file)) {
-            return false;
+            // A page a switch put there for one moved away, as it was put (editions.md §9.2).
+            return $this->moved !== null && $this->moved->isStub($path, $file);
         }
         for ($dir = dirname($path); $dir !== '.'; $dir = dirname($dir)) {
             if (file_exists($this->siteDir . '/' . $dir) && !is_dir($this->siteDir . '/' . $dir)) {
@@ -1886,6 +1893,8 @@ final class Api
         }
         self::writeAtomically($this->siteDir . '/' . $path, $content);
         $this->db->prepare('INSERT OR REPLACE INTO site_files (path, page) VALUES (?, ?)')->execute([$path, $owner]);
+        // The page a switch put there, if any, is written over: it is no longer kept.
+        $this->moved?->written($path);
         return true;
     }
 
