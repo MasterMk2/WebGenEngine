@@ -477,7 +477,7 @@ $before = $snapshot($root);
 [$code] = $cli(['--rebuild']);
 check($code === 0 && $snapshot($root) === $before, '--rebuild with two past editions gives the same bytes');
 [$status, , $r] = $post('/api/editions/undo-switch', []);
-check($status === 200 && !is_dir($root . '/2026-thanks') && is_dir($root . '/2026') && str_contains((string) file_get_contents($root . '/index.html'), 'ご来場ありがとうございました'), 'taking the last back: the thank-you one live again, the first one still in 2026/');
+check($status === 200 && !is_dir($root . '/2026-thanks') && is_dir($root . '/2026') && str_contains((string) file_get_contents($root . '/index.html'), 'ご来場ありがとうございました'), 'taking the last back: the thank-you one live again, the first one still in 2026/: ' . $status . ' ' . json_encode($r, JSON_UNESCAPED_UNICODE) . ' ' . (is_dir($root . '/2026-thanks') ? json_encode(array_keys($snapshot($root . '/2026-thanks'))) : ''));
 [, , $list] = $get('/api/editions');
 check(array_column($list['editions'] ?? [], 'state', 'id') === ['thanks' => 'live', '2026' => 'past', '2027' => 'preparing'], 'the ledger after it');
 
