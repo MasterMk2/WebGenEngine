@@ -32,14 +32,22 @@
         <label for="new-date">日付</label>
         <input id="new-date" name="date" type="date" required>
       </span>
+      <!-- A page's address (site.md §3.1): the site's address and a folder are chosen, only the name is
+           typed, and .html is added (posts-core.mjs readAddress). -->
       <span class="new-field" id="new-path-field" hidden>
-        <label for="new-path">書き出し先</label>
-        <input id="new-path" name="path" maxlength="200" autocomplete="off" spellcheck="false" aria-describedby="new-path-hint" disabled>
+        <label for="new-path">アドレス</label>
+        <span class="address-box">
+          <label class="sr-only" for="new-folder">フォルダ</label>
+          <select id="new-folder" disabled hidden></select>
+          <span class="address-root" id="new-root"></span>
+          <input id="new-path" name="path" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" placeholder="例: access" aria-describedby="new-path-hint" disabled>
+          <span class="address-ext" id="new-ext" aria-hidden="true">.html</span>
+        </span>
       </span>
       <!-- Usable once the list is read (posts.mjs). autocomplete="off": Firefox would otherwise bring back the state it had before a reload. -->
       <button type="submit" class="primary" id="create" disabled autocomplete="off">書き始める</button>
     </div>
-    <p class="posts-hint" id="new-path-hint" hidden>サイトの中の場所です（例: exhibitors.html、en/index.html）。英小文字・数字・ハイフンで書きます。あとから変えられます。</p>
+    <p class="posts-hint address-check" id="new-path-hint" aria-live="polite" hidden></p>
   </form>
   <p class="posts-status" id="status" role="status" aria-live="polite"></p>
   <section aria-labelledby="list-title">
@@ -50,7 +58,7 @@
   <section id="site-pages" aria-labelledby="site-pages-title" hidden>
     <h2 id="site-pages-title">サイトのページ</h2>
     <ul class="post-list" id="page-list"></ul>
-    <p class="posts-hint">下書きのページは「削除」で一覧から外せます。公開中のページは「非公開に戻す」で下書きにしてから削除します。書き出し先を変えたページは、次に公開したときに移ります。WGE が書いていない今のページと同じ場所には、公開できません。</p>
+    <p class="posts-hint">下書きのページは「削除」で一覧から外せます。公開中のページは「非公開に戻す」で下書きにしてから削除します。アドレスを変えたページは、次に公開したときに移ります。WGE が書いていない今のページと同じアドレスには、公開できません。</p>
   </section>
   <div class="types" id="types" hidden></div>
   <section id="parts" aria-labelledby="parts-title" hidden>

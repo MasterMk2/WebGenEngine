@@ -3,7 +3,7 @@
 // and restore it. Needs the save API (packages/server); the editor opens a page with
 // index.html#p=<id>.
 
-import { cleanPath, cleanTitle, dateLabel, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, newPostId, pageIdFor, pairPages, partLang, postTemplate, today, translationPath } from './posts-core.mjs';
+import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, nameWidth, newPostId, pageIdFor, pairPages, partLang, postTemplate, readAddress, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, showOperations } from './operations-ui.mjs';
@@ -15,8 +15,13 @@ const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 // The words that differ between a blog and a site of pages.
 const WORDS = {
   blog: { page: '記事', list: '記事の一覧', empty: 'まだ記事はありません。上で題名を入れて書き始めてください。' },
-  site: { page: 'ページ', list: 'ページの一覧', empty: 'まだページはありません。上で題名と書き出し先を入れて作ってください。' },
+  site: { page: 'ページ', list: 'ページの一覧', empty: 'まだページはありません。上で題名とアドレスを入れて作ってください。' },
 };
+// The site's pages as listed ({id, title, path}): a new page's address is checked against them as it
+// is typed, and their folders are offered to put it in.
+let sitePagesNow = [];
+// Where the site (or the edition opened) is seen, from ping; null when the server does not say.
+let siteUrl = null;
 let words = WORDS.blog;
 let siteMode = false;
 // A site with a blog (site.md §9): the blog's posts and the site's pages, each in a list of its own.
@@ -65,7 +70,7 @@ const said = (res, fallback) => (typeof res.message === 'string' && res.message 
 function pageState(page) {
   if (!siteMode || page.kind === 'post') return [dateLabel(page.date), page.published ? '公開中' : '下書き'].filter(Boolean).join('・');
   if (!page.published) return '下書き';
-  if (page.livePath && page.livePath !== page.path) return `公開中（${page.livePath}）・次の公開で移ります`;
+  if (page.livePath && page.livePath !== page.path) return `公開中（${addressShown(page.livePath)}）・次の公開で移ります`;
   return '公開中';
 }
 
@@ -111,7 +116,7 @@ function rowSide(page, note = '') {
   if (siteMode && page.kind !== 'post') {
     const path = document.createElement('code');
     path.className = 'post-path';
-    path.textContent = page.path;
+    path.textContent = typeof page.path === 'string' ? addressShown(page.path) : '';
     side.append(path);
   }
   const meta = document.createElement('span');
@@ -155,7 +160,8 @@ function translationList(page, translations) {
       const make = rowButton(`${LANG_WORDS[lang] ?? name}版を作る`, `「${page.title}」の${LANG_WORDS[lang] ?? name}版を作る`, '', () => makeTranslation(page, lang));
       const where = document.createElement('code');
       where.className = 'post-path';
-      where.textContent = translationPath(page.path, lang) ?? `${lang}/…`;
+      const at = translationPath(page.path, lang);
+      where.textContent = at ? addressShown(at) : `/${lang}/…`;
       li.append(make, where);
       li.classList.add('post-lang-missing');
     }
@@ -182,7 +188,7 @@ async function makeTranslation(page, lang) {
   const name = LANG_WORDS[lang] ?? lang;
   const path = translationPath(page.path, lang);
   if (!path) {
-    status(`「${page.title}」は 3 段のフォルダの中（${page.path}）にあるため、${lang}/ を付けると 4 段になって作れません。元のページの書き出し先を浅くしてから押してください。`, 'error');
+    status(`「${page.title}」は 3 段のフォルダの中（${addressShown(page.path)}）にあるため、${lang}/ を付けると 4 段になって作れません。元のページのアドレスを浅くしてから押してください。`, 'error');
     return;
   }
   const source = await contentOf(page);
@@ -208,7 +214,7 @@ async function makeTranslation(page, lang) {
     await refresh();
     const why = {
       exists: `「${page.title}」の${name}版はもうあります。一覧に無ければ、削除したものの中にあります。そこから元に戻してください。`,
-      'path-taken': `書き出し先「${path}」は、ほかのページが使っています（削除したページを含みます）。そのページの書き出し先を変えてから、もう一度押してください。`,
+      'path-taken': `アドレス「${addressShown(path)}」は、ほかのページが使っています（削除したページを含みます）。そのページのアドレスを変えてから、もう一度押してください。`,
       invalid: `「${page.title}」の${name}版は作れません（元のページが削除されたか、ほかの人が変えました）。一覧を読み直しました。`,
     }[res.reason];
     status(why ?? said(res, `${name}版を作れませんでした。もう一度押してください。`), 'error');
@@ -293,6 +299,11 @@ async function refresh() {
   const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? []), ...(deleted.entries ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
   if (deleted.ok) renderDeleted(gone);
   taken = new Set([HEADER, FOOTER, ...langParts(), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
+  if (listed.ok && siteMode) {
+    sitePagesNow = [...(listed.pages ?? []), ...(listed.sitePages ?? [])].filter((p) => typeof p?.path === 'string');
+    fillFolders();
+    checkAddress();
+  }
   // Pages waiting for their time: a mark with it (operations.md §2), where the server has schedules.
   if (listed.ok) await markScheduled(refresh);
   if (listed.ok) await reviews?.show(listed);
@@ -350,12 +361,9 @@ function useSiteWords(siteName) {
   $('create').textContent = '作る';
   $('new-date-field').hidden = true;
   $('new-date').disabled = true;
-  $('new-path-field').hidden = false;
-  $('new-path').disabled = false;
-  $('new-path').required = true;
-  $('new-path-hint').hidden = false;
+  showAddress(true);
   $('list-title').textContent = 'ページ';
-  $('list-hint').textContent = '下書きのページは「削除」で一覧から外せます。公開中のページは「非公開に戻す」で下書きにしてから削除します。書き出し先を変えたページは、次に公開したときに移ります。';
+  $('list-hint').textContent = '下書きのページは「削除」で一覧から外せます。公開中のページは「非公開に戻す」で下書きにしてから削除します。アドレスを変えたページは、次に公開したときに移ります。';
   $('parts').hidden = false;
   $('trash-label').textContent = '削除したページ';
 }
@@ -386,11 +394,79 @@ function showKind() {
   $('create').textContent = page ? '作る' : '書き始める';
   $('new-date-field').hidden = page;
   $('new-date').disabled = page;
-  $('new-path-field').hidden = !page;
-  $('new-path').disabled = !page;
-  $('new-path').required = page;
-  $('new-path-hint').hidden = !page;
+  showAddress(page);
 }
+
+// ------------------------------------------------ a new page's address (site.md §3.1)
+
+// The site's address before the name, as the person reads it ("fest.example/2027/"), or "/".
+function rootWords() {
+  try {
+    const url = new URL(siteUrl);
+    return `${url.host}${url.pathname.replace(/\/?$/, '/')}`;
+  } catch {
+    return '/';
+  }
+}
+
+// The address's field, for a page; a post has a date instead.
+function showAddress(on) {
+  $('new-path-field').hidden = !on;
+  $('new-path').disabled = !on;
+  $('new-folder').disabled = !on || $('new-folder').hidden;
+  $('new-path-hint').hidden = !on;
+  checkAddress();
+}
+
+// The folders the site's pages are in, to choose before the name; with none, the site's address alone.
+function fillFolders() {
+  const select = $('new-folder');
+  const folders = foldersOf(sitePagesNow.map((p) => p.path));
+  const chosen = select.value;
+  const root = rootWords();
+  select.replaceChildren(new Option(root, ''), ...folders.map((f) => new Option(`${root}${f}`, f)));
+  select.value = folders.includes(chosen) ? chosen : '';
+  select.hidden = folders.length === 0;
+  select.disabled = select.hidden || $('new-path').disabled;
+  $('new-root').hidden = !select.hidden;
+  $('new-root').textContent = root;
+}
+
+// The line under the form says where the page will be seen, or what is wrong, as the name is typed.
+// `submitting`: an empty name is a problem then, not before. Returns the path, or null.
+function checkAddress(submitting = false) {
+  const folder = $('new-folder').value;
+  const name = $('new-path').value;
+  const line = $('new-path-hint');
+  // A folder's first page is the folder itself: the name may be left empty there.
+  $('new-path').required = folder === '';
+  const typed = name.trim();
+  $('new-path').style.width = `${nameWidth(name, $('new-path').placeholder)}ch`;
+  $('new-ext').hidden = (typed === '' && folder !== '') || /(?:\/|\.html)$/i.test(typed);
+  let problem = null;
+  let path = null;
+  if (typed === '' && folder === '') {
+    if (submitting) problem = 'アドレスの名前を入れてください（例: access）。';
+  } else {
+    ({ path, problem } = readAddress(folder, name, sitePagesNow));
+  }
+  line.classList.toggle('problem', problem !== null);
+  $('new-path').setAttribute('aria-invalid', String(problem !== null));
+  if (problem !== null) line.textContent = problem;
+  else if (path !== null) line.textContent = `公開すると ${addressShown(path, siteUrl)} に出ます。あとから変えられます。`;
+  else line.textContent = '英小文字・数字・ハイフンで書きます（例: access、sponsors）。.html は付けなくてかまいません。あとから変えられます。';
+  return problem === null ? path : null;
+}
+
+$('new-path').addEventListener('input', () => checkAddress());
+// The field is as wide as the name, so that .html stands after it: the rest of the box focuses it too.
+$('new-path-field').querySelector('.address-box').addEventListener('mousedown', (e) => {
+  if (e.target === e.currentTarget || e.target.classList.contains('address-ext')) {
+    e.preventDefault();
+    $('new-path').focus();
+  }
+});
+$('new-folder').addEventListener('change', () => checkAddress());
 
 const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
@@ -411,6 +487,8 @@ if (ping.ok === false) {
     $('edition-bar').hidden = false;
   }
   showAccount(ping.account);
+  // Where a new page will be seen is said under its address as it is typed.
+  if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) siteUrl = ping.siteUrl;
   // A site's languages (i18n.md §8): nothing of them shows without.
   if (ping.site === true && Array.isArray(ping.langs) && ping.langs.length > 1 && ping.langs.every((l) => typeof l === 'string')) siteLangs = ping.langs;
   if (ping.site === true && ping.blog === true && typeof ping.siteName === 'string') {
@@ -527,9 +605,10 @@ $('entry-back').addEventListener('click', (event) => {
 
 // A new site page: its id comes from its path; another page with the same id is never opened.
 async function createPage(title) {
-  const path = cleanPath($('new-path').value);
+  // What is wrong is said under the address, where it is typed (checkAddress).
+  const path = checkAddress(true);
   if (!path) {
-    status('書き出し先は、英小文字・数字・ハイフンの名前を「/」でつないで書いてください（例: exhibitors.html、en/index.html）。フォルダは 3 段までです。', 'error');
+    status('');
     $('new-path').focus();
     return;
   }
@@ -543,11 +622,18 @@ async function createPage(title) {
   }
   if (!res.ok) {
     const why = {
-      'path-taken': `書き出し先「${path}」は、ほかのページが使っています（削除したページを含みます）。別の場所にしてください。`,
-      'invalid-path': '書き出し先に使えない名前です。英小文字・数字・ハイフンで書いてください。',
+      'path-taken': `アドレス「${addressShown(path, siteUrl)}」は、ほかのページが使っています（削除したページを含みます）。別の名前にしてください。`,
+      'invalid-path': 'このアドレスは使えません。英小文字・数字・ハイフンで書いてください。',
     }[res.reason];
-    status(why ?? said(res, 'ページを作れませんでした。もう一度押してください。'), 'error');
-    if (why) $('new-path').focus();
+    if (why) {
+      status('');
+      $('new-path-hint').textContent = why;
+      $('new-path-hint').classList.add('problem');
+      $('new-path').setAttribute('aria-invalid', 'true');
+      $('new-path').focus();
+      return;
+    }
+    status(said(res, 'ページを作れませんでした。もう一度押してください。'), 'error');
     return;
   }
   location.href = `index.html#p=${id}`;
