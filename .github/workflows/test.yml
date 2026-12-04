@@ -35,6 +35,11 @@ jobs:
           php-version: ${{ matrix.php }}
           extensions: mbstring, pdo_sqlite
           coverage: none
+          # setup-php turns OPcache's JIT on (opcache.jit=1235), and OPcache runs in PHP's built-in
+          # server whatever opcache.enable_cli says. With it, PHP 8.3's built-in server now and then
+          # died of SIGSEGV in the middle of a switch through the front (test-switch.php; on main
+          # too). The image (Dockerfile) runs with the JIT off, as PHP's default: so do the tests.
+          ini-values: opcache.jit=disable, opcache.jit_buffer_size=0
       - name: Shared fixtures
         run: php -d error_reporting=-1 -d display_errors=1 packages/source/php/run-fixtures.php
       - name: Save API tests
