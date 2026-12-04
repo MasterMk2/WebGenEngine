@@ -220,6 +220,11 @@ $publish = static function (string $prefix, string $id, string $source, ?array $
 };
 $ids = static fn (array $list): array => array_column($list, 'id');
 // The pages switches put at the root (§9.2): their rows, by path.
+// Each switch and undo takes a backup of both editions first, at most nine a second for one
+// (Backups::newId): runs made one after another wait for a second of their own.
+$ownSecond = static function (): void {
+    usleep(1_000_000 - (int) (microtime(true) * 1_000_000) % 1_000_000 + 2_000);
+};
 $movedRows = static function () use ($data): array {
     $db = new PDO('sqlite:' . $data . '/wge.sqlite');
     if ($db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'moved_pages'")->fetchColumn() === false) {
@@ -528,6 +533,7 @@ check($status === 409 && $r['reason'] === 'nothing-to-undo', 'it is taken back o
 
 $logoCheck = (string) file_get_contents($root . '/logo-check.html');
 $switchBody = ['archivePath' => '2026', 'copy' => ['img', 'map'], 'retire' => ['logo-check.html'], 'keepPosts' => ['thanks-note'], 'dropPosts' => ['trial']];
+$ownSecond();
 [$status, $raw, $r] = $post('/api/editions/thanks/switch', $switchBody);
 check($status === 200 && ($r['ok'] ?? null) === true, 'the switch through the front, a file of the root retired: ' . $explain($status, $raw));
 $audit = (string) file_get_contents($data . '/audit.jsonl');
@@ -537,6 +543,7 @@ check(file_get_contents($root . '/2026/logo-check.html') === $logoCheck && file_
 check($isStub('logo-check.html', '2026/logo-check.html') && $isStub('info/a.html', '../2026/info/a.html'), 'where it was, a page sends on to 2026/ (and so for the page that left)');
 [$status, , $r] = $post('/api/editions/undo-switch', ['dryRun' => true]);
 check($status === 200 && ($r['ready'] ?? null) === true && ($r['retired'] ?? null) === ['logo-check.html'] && ($r['stubs']['count'] ?? null) === 2, 'the look of taking it back: the file goes back, the pages put go');
+$ownSecond();
 [$status, $raw, $r] = $post('/api/editions/undo-switch', []);
 check($status === 200 && ($r['retiredBack'] ?? null) === ['logo-check.html'] && ($r['stubsRemoved'] ?? null) === 2, 'taken back: ' . $explain($status, $raw));
 check(file_get_contents($root . '/logo-check.html') === $logoCheck && !is_dir($root . '/2026') && $movedRows() === [], 'the file retired is back at the root, byte for byte; 2026/ and the pages put are gone');
@@ -545,6 +552,7 @@ check($without($snapshot($root), ['media', 'blog', 'sitemap.xml']) === $without(
 $body = json_encode($switchBody, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 $ts = (string) (int) floor(microtime(true) * 1000);
 $nonce = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+$ownSecond();
 $sock = fsockopen('127.0.0.1', $port);
 fwrite($sock, "POST /api/editions/thanks/switch HTTP/1.1\r\nHost: 127.0.0.1:{$port}\r\nx-svc-client: {$client}\r\nx-svc-timestamp: {$ts}\r\nx-svc-nonce: {$nonce}\r\nx-svc-actor: tester\r\nx-svc-signature: " . SvcAuth::sign($key, $client, 'POST', '/api/editions/thanks/switch', $ts, $nonce, 'tester', $body) . "\r\ncontent-type: application/json\r\nx-wge-request: 1\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
 fclose($sock);
@@ -578,11 +586,13 @@ $third = ['--edition-switch', '2027', '--archive-path', '2026-thanks', '--copy',
 $rootBefore = $snapshot($root);
 $movedBefore = $movedRows();
 foreach (['posts', 'archive', 'root', 'live', 'preview', 'ledger'] as $step) {
+    $ownSecond();
     [$code, $r, $err] = $cli($third, ['WGE_TEST_SWITCH_FAIL' => $step]);
     check($code === 1 && ($r['reason'] ?? null) === 'switch-failed' && ($r['recovered'] ?? null) === true, "the third, failing at {$step}: all put back: " . json_encode($r['errors'] ?? null) . ' ' . substr($err, 0, 1500));
     check($without($snapshot($root), ['media']) === $without($rootBefore, ['media']) && !is_dir($root . '/2026-thanks'), "the third, failing at {$step}: the root is as it was, byte for byte, the pages put by the earlier switch too (but the pictures)");
     check($movedRows() === $movedBefore, "the third, failing at {$step}: the pages put are kept as they were");
 }
+$ownSecond();
 [$code, $r, $err] = $cli($third);
 check($code === 0 && ($r['ok'] ?? null) === true, 'the thank-you one is kept in 2026-thanks/, next year\'s made live: ' . $err . json_encode($r));
 check(str_contains((string) file_get_contents($root . '/info/a.html'), '案内 2027') && !isset($movedRows()['info/a.html']), 'the new live one wrote its page over the page put there, whose row is gone');
@@ -608,10 +618,12 @@ check($code === 0 && $snapshot($root) === $before, '--rebuild with two past edit
 // Taking it back fails at each step: the pages put (this switch's, and the one it wrote over) as they were.
 $movedAfter = $movedRows();
 foreach (['posts', 'preview', 'live', 'archive', 'ledger'] as $step) {
+    $ownSecond();
     [$code, $r, $err] = $cli(['--edition-switch-undo'], ['WGE_TEST_SWITCH_FAIL' => $step]);
     check($code === 1 && ($r['reason'] ?? null) === 'undo-failed' && ($r['recovered'] ?? null) === true, "taking the third back, failing at {$step}: all put back: " . json_encode($r['errors'] ?? null) . ' ' . substr($err, 0, 1500));
     check($without($snapshot($root), ['media']) === $without($before, ['media']) && $movedRows() === $movedAfter, "taking the third back, failing at {$step}: the root and the pages put as the switch left them, byte for byte (but the pictures)");
 }
+$ownSecond();
 [$status, $raw, $r] = $post('/api/editions/undo-switch', []);
 check($status === 200 && !is_dir($root . '/2026-thanks') && is_dir($root . '/2026') && str_contains((string) file_get_contents($root . '/index.html'), 'ご来場ありがとうございました'), 'taking the last back: the thank-you one live again, the first one still in 2026/: ' . $explain($status, $raw) . ' ' . (is_dir($root . '/2026-thanks') ? json_encode(array_keys($snapshot($root . '/2026-thanks'))) : ''));
 [, , $list] = $get('/api/editions');
