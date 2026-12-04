@@ -644,11 +644,13 @@ final class Accounts
      */
     public function resetFromFile(string $file): array
     {
+        // What PHP remembers of the file is from before (one replaced since keeps its old size on
+        // PHP 8.3.6, whose touch() leaves that standing): look again before any check.
+        clearstatcache(true, $file);
         if (!is_file($file) || !is_readable($file) || filesize($file) > 4096) {
             return [];
         }
         // One being written (over FTP, say) could be read half-way: "chief2" read as "chief".
-        clearstatcache(true, $file);
         if (time() - (int) filemtime($file) < self::SETTLED_SECONDS) {
             return [];
         }
