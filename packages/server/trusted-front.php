@@ -462,6 +462,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$own && $editions->swit
     echo json_encode(['wge' => 1, 'ok' => false, 'reason' => 'edition-switching', 'message' => 'サイトの入れ替えの最中です。終わってから保存してください'], JSON_UNESCAPED_UNICODE);
     return true;
 }
+// The writes that may write every published page again (a design, a plugin, a restore, a page that
+// is a part, a thing or a post; editions.md §6): run to their end, whatever PHP's time limit (30 s in
+// the built-in server without php.ini) and even when the front stops waiting. The editions' own ways
+// do the same where they are answered.
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && preg_match('#^(?:/e/' . Editions::ID . ')?/api/(?:design/(?:publish|undo-publish)|plugins/' . Plugins::ID . '/(?:enable|disable)|backups/' . Backups::ID . '/restore|pages/[a-z0-9][a-z0-9-]{0,63}/(?:publish|undo-publish|meta|delete|restore))$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
+    ignore_user_abort(true);
+    set_time_limit(0);
+}
 [$status, $replyHeaders, $out] = $front->handle($_SERVER['REQUEST_METHOD'] ?? 'GET', $_SERVER['REQUEST_URI'] ?? '/', (string) file_get_contents('php://input'), $headers);
 http_response_code($status);
 foreach ($replyHeaders as $name => $value) {
