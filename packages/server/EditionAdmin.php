@@ -131,14 +131,24 @@ final class EditionAdmin
         if (is_string($checked)) {
             return $refuse($key, $checked);
         }
-        // The kind of site stays: its pages' paths and which pages are posts follow from it (§4).
+        // The kind of site stays: its pages' paths and which pages are posts follow from it (§4). A
+        // site may be given a blog while none of its pages would become a post (a switch needs one
+        // to take the live one's posts: blog-needed, §9).
         $file = $this->editions->dataOf($row) . '/' . Editions::SETTINGS_FILE;
         $now = Editions::readSettings($file);
         if (is_array($now)) {
             foreach (['name' => 'サイトの名前', 'blogTitle' => 'ブログの名前'] as $k => $word) {
-                if ((($now[$k] ?? '') === '') !== (($settings[$k] ?? '') === '')) {
-                    return $refuse($k, $word . 'を空にする・空から付けることはできません（サイトの種類が変わるため）');
+                $was = ($now[$k] ?? '') !== '';
+                if ($was === (($settings[$k] ?? '') !== '')) {
+                    continue;
                 }
+                if ($k === 'blogTitle' && !$was && ($now['name'] ?? '') !== '' && ($settings['name'] ?? '') !== '') {
+                    if ($this->pathless($row) === 0) {
+                        continue;
+                    }
+                    return $refuse($k, 'ブログの名前を付けられるのは、道の無いページが無いときだけです（付けると、そのページはブログの記事になります）');
+                }
+                return $refuse($k, $word . 'を空にする・空から付けることはできません（サイトの種類が変わるため）');
             }
         }
         $lock = $this->editions->lockShared();
@@ -229,8 +239,14 @@ final class EditionAdmin
         $dataDir = $this->editions->dataOf($row);
         [$types, $hash, $problem] = self::readJson($dataDir . '/types.json');
         [$base] = self::readJson($dataDir . '/types.json', true);
+        $resolved = $this->pluginsOf($dataDir, is_array($base) ? $base : null);
+        if (is_string($resolved)) {
+            // types.json is not of the form (the edition is not served): said, and the plugins as without it.
+            $problem ??= 'types.json: ' . $resolved;
+            $resolved = $this->pluginsOf($dataDir, null);
+        }
         $pluginTypes = [];
-        foreach ($this->pluginsOf($dataDir, is_array($base) ? $base : null)['list'] ?? [] as $plugin) {
+        foreach (is_array($resolved) ? ($resolved['list'] ?? []) : [] as $plugin) {
             if ($plugin['state'] === 'on') {
                 foreach ($plugin['types'] as $t) {
                     $pluginTypes[] = ['id' => $t['id'], 'label' => $t['label'], 'plugin' => $plugin['id']];
@@ -325,13 +341,23 @@ final class EditionAdmin
     private function pluginsOf(string $dataDir, ?array $base): array|string
     {
         try {
+            // Checked first, as the entry checks types.json before the plugins read it.
+            $data = $base === null ? null : Data::fromDeclaration($base);
             if (is_dir($dataDir . '/plugins')) {
                 return Plugins::open(($this->database)($dataDir), $dataDir . '/plugins', $base)->resolve();
             }
-            return ['data' => $base === null ? null : Data::fromDeclaration($base)];
+            return ['data' => $data];
         } catch (DataError $e) {
             return $e->getMessage();
         }
+    }
+
+    /** The pages of an edition that have no path of their own: in a site given a blog, they would be its posts (site.md §9). */
+    private function pathless(array $row): int
+    {
+        $db = ($this->database)($this->editions->dataOf($row));
+        return (int) $db->query("SELECT COUNT(*) FROM pages p LEFT JOIN page_meta m ON m.id = p.id
+            WHERE p.id != 'top' AND p.id NOT LIKE 'part-%' AND p.id NOT LIKE 'data-%' AND (m.path IS NULL OR m.path = '')")->fetchColumn();
     }
 
     /**

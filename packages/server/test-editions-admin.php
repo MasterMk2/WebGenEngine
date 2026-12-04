@@ -345,6 +345,50 @@ check($status === 200 && !is_file($typesFile) && !str_contains((string) file_get
 [, , $body] = $get('/api/editions/2027/types');
 check(array_key_exists('types', $body ?? []) && $body['types'] === null && count($body['pluginTypes'] ?? []) === 1, 'the plugin\'s type stays on');
 
+// ------------------------------------------------- files broken by hand are mended here
+
+// A theme.json that is not JSON: the edition is not served; the theme said as none, with why; a theme put mends it.
+file_put_contents($themeFile, "{not json\n");
+[$status] = $get('/e/2027/api/ping');
+[$status2, , $body] = $get('/api/editions/2027/theme');
+check($status === 503 && $status2 === 200 && $body['theme'] === null && ($body['hash'] ?? null) === $sha($themeFile) && is_string($body['problem'] ?? null), 'a broken theme: not served; read as none, with its hash and why');
+[$status, $raw, $body] = $post('/api/editions/2027/theme', ['theme' => $defaultTheme, 'expectedHash' => $sha($themeFile)]);
+[$status2] = $get('/e/2027/api/ping');
+check($status === 200 && ($body['rewrote'] ?? 0) >= 1 && !isset($body['unserved']) && $status2 === 200, 'a theme put mends it: served, and its pages written again: ' . $explain($status, $raw));
+// A types.json of JSON not of the form, with plugins there: said with why, the plugins' types still listed.
+file_put_contents($typesFile, "{\"types\": \"x\"}\n");
+[$status, $raw, $body] = $get('/api/editions/2027/types');
+check($status === 200 && is_string($body['problem'] ?? null) && ($body['hash'] ?? null) === $sha($typesFile) && count($body['pluginTypes'] ?? []) === 1, 'broken types: read with why, the plugin\'s types still said: ' . $explain($status, $raw));
+// Another file wrong meanwhile: what is put is kept (it is checked), and the pages wait.
+[$status, $raw, $body] = $post('/api/editions/2027/theme', ['theme' => $red, 'expectedHash' => $sha($themeFile)]);
+check($status === 200 && ($body['rewrote'] ?? null) === 0 && is_string($body['unserved'] ?? null) && str_contains((string) file_get_contents($themeFile), '#654321'), 'a theme put while the types are broken: kept, nothing written, and why said: ' . $explain($status, $raw));
+[$status, $raw, $body] = $post('/api/editions/2027/types', ['types' => $event(['a']), 'expectedHash' => $sha($typesFile), 'dryRun' => true]);
+check($status === 200 && ($body['affected'] ?? null) === [], 'the look of types mending broken ones');
+[$status, $raw, $body] = $post('/api/editions/2027/types', ['types' => $event(['a']), 'expectedHash' => $sha($typesFile)]);
+[$status2] = $get('/e/2027/api/ping');
+check($status === 200 && ($body['rewrote'] ?? 0) >= 1 && $status2 === 200 && str_contains((string) file_get_contents($preview . '/2027/style.css'), '#654321'), 'types put mend them: served again, written with the theme put before: ' . $explain($status, $raw));
+[$status] = $post('/api/editions/2027/types', ['types' => null, 'expectedHash' => $sha($typesFile)]);
+[$status2] = $post('/api/editions/2027/theme', ['theme' => null, 'expectedHash' => $sha($themeFile)]);
+check($status === 200 && $status2 === 200, 'both taken away again');
+// A site.json broken by hand: read as none, with why; settings put mend it.
+$siteBefore = (string) file_get_contents($siteJson);
+file_put_contents($siteJson, '{"name": 3}');
+[$status, , $body] = $get('/api/editions/2027/settings');
+check($status === 200 && ($body['settings']['name'] ?? null) === '' && is_string($body['problem'] ?? null), 'broken settings: read as none, with why');
+[$status, $raw, $body] = $post('/api/editions/2027/settings', ['settings' => $new]);
+[$status2] = $get('/e/2027/api/ping');
+check($status === 200 && $status2 === 200 && json_decode((string) file_get_contents($siteJson), true) === $new, 'settings put mend them: ' . $explain($status, $raw));
+
+// A site given a blog: while none of its pages would become a post.
+[$status] = $post('/api/editions', ['id' => 'noblog', 'label' => 'ブログなし', 'site' => ['name' => '合成の祭', 'blogTitle' => '']]);
+[$status2, $raw, $body] = $post('/api/editions/noblog/settings', ['settings' => ['name' => '合成の祭', 'blogTitle' => '合成の祭ブログ']]);
+check($status === 200 && $status2 === 200, 'a site with no page without a path is given a blog: ' . $explain($status2, $raw));
+[$status] = $post('/api/editions', ['id' => 'noblog2', 'label' => 'ブログなし 2', 'site' => ['name' => '合成の祭', 'blogTitle' => '']]);
+[$s1] = $post('/e/noblog2/api/pages/about/load', ['initialSource' => "<Text>x</Text>\n", 'meta' => ['title' => 'について']]);
+check($status === 200 && $s1 === 200, 'a site with a page without a path');
+[$status, , $body] = $post('/api/editions/noblog2/settings', ['settings' => ['name' => '合成の祭', 'blogTitle' => '合成の祭ブログ']]);
+check($status === 422 && ($body['reason'] ?? null) === 'site-settings' && ($body['key'] ?? null) === 'blogTitle', 'is not given one: that page would become a post');
+
 // ------------------------------------------------- a past edition is not changed
 
 $db = new PDO('sqlite:' . $data . '/wge.sqlite');
@@ -410,7 +454,7 @@ check($status === 404 && $raw === "not found\n", 'and not served');
 [$status, , $body] = $post('/api/editions/plain/remove', ['confirm' => 'plain']);
 check($status === 200 && is_dir($data . '/' . ($body['removedTo'] ?? 'none') . '/data') && is_dir($data . '/' . ($body['removedTo'] ?? 'none') . '/site') && !file_exists($preview . '/plain'), 'one never published: its data and its empty folder are kept aside');
 [, , $list] = $get('/api/editions');
-check(array_column($list['editions'] ?? [], 'state', 'id') === ['2026' => 'live', 'old' => 'past'], 'the ledger: the others as they were');
+check(array_column($list['editions'] ?? [], 'state', 'id') === ['2026' => 'live', 'old' => 'past', 'noblog' => 'preparing', 'noblog2' => 'preparing'], 'the ledger: the others as they were');
 [$status] = $post('/api/editions', ['id' => '2027', 'label' => '2027 年のサイト（作り直し）']);
 check($status === 200 && is_file($data . '/editions/2027/wge.sqlite'), 'the id can be used again');
 

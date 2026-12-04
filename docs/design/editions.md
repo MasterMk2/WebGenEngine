@@ -96,7 +96,8 @@ WGE_DATA/
 - 2 つ目からは `editions/<id>/site.json` に同じ項目を、どれも文字列で持つ: `name`（`WGE_SITE_NAME`）・`nameEn`・`nameJa`（`WGE_SITE_NAME_EN`・`_JA`）・`langs`（`ja,en` の形）・`icon`・`image`・`pageType`・`blogTitle`。知らない項目と文字列でない値は誤り。読み方と断り方は環境変数と同じ（`Editions::checkSettings` を両方で使う。中身は `Site::validName`・`parseLangs`・`parseShare`・`parseNames`）。誤りがあれば、そのエディションだけが 503（`not configured`。ほかのエディションは動く）
 - `site.json` は作るときに書く（作る人が名札と名前を入れ、残りは写し元のエディションから写す）。あとから前段の `manage` の道で丸ごと置き換えられる（`POST /api/editions/{id}/settings`。§6）。サイトの名前やアイコンは、公開ページに出る文字と画像の道で、スクリプトを出す経路ではないので、foundation.md §1 の「運営者が置くもの」には当たらない
   - 置き換えの検査は環境変数と同じ `Editions::checkSettings`。最初のエディションは環境変数なので、道では変えない（409 `edition-first-settings`。読むのは `fromEnvironment: true`）
-  - サイトの種類は道では変えない: 名前（`name`）とブログ名（`blogTitle`）の、空と空でないの入れ替わりは 422 `site-settings`（`key` つき）。種類が変わると、書いたページの道と記事の見分け方が変わり、台帳と合わなくなるため（取り決めの外で足した断り）
+  - サイトの種類は道では変えない: 名前（`name`）とブログ名（`blogTitle`）の、空と空でないの入れ替わりは 422 `site-settings`（`key` つき）。種類が変わると、書いたページの道と記事の見分け方が変わり、台帳と合わなくなるため（取り決めの外で足した断り）。ただし、サイトにブログ名を空から付けるのは、道の無いページ（付けると記事になるもの）が 1 つも無いときだけ許す（入れ替えの下見の `blog-needed` を画面から直せるように）
+  - `site.json` が読めない（手で壊した）ときも、GET は 200 で項目を "" にして `problem` を付け、POST で置き換えれば直る
   - 置き換えたら、そのエディションの公開したページを書き直す（`--rebuild --edition` と同じ。開き直せないときの扱いは下のテーマと同じ）
 - `plugins/` は、今のとおり運営者がサーバーに置くファイル（foundation.md §1）。画面からは置けない
 - `theme.json`・`types.json` は、運営者がサーバーに置くほかに、前段の `manage` の道でも置ける（2026-12-05。`GET|POST /api/editions/{id}/theme`・`…/types`。§6）。作るときに写し元から写せる（§8）
@@ -147,7 +148,7 @@ WGE_DATA/
 | `POST /api/editions/{id}/settings` | `manage` | 本文 `{settings: {…8 項目のうち要るもの。どれも文字列}}` で `site.json` を置き換え（§4）、そのエディションの公開したページを書き直す。200 `edition`・`settings`・`rewrote`（書き直したページの数）。409 `edition-first-settings`・`edition-past`・`busy`、422 `site-settings`（`key`・`message`）、400、500 `storage` |
 | `GET /api/editions/{id}/theme` | `manage` | `theme`（そのエディションの `theme.json`。無ければ null。読めなければ null と `problem`）・`hash`（ファイルの SHA-256。無ければ null）・`default`（`theme.default.json`） |
 | `POST /api/editions/{id}/theme` | `manage` | 本文 `{theme: object\|null, expectedHash: string\|null}`（§4）。200 `theme`・`hash`・`rewrote`。422 `theme-invalid`（`key`・`message`）・`theme-stylesheet`、409 `theme-changed`・`edition-past`・`busy`、400、500 `storage` |
-| `GET /api/editions/{id}/types` | `manage` | `types`（`types.json`。無ければ null）・`hash`・`pluginTypes`（有効なプラグインの型 `{id, label, plugin}`。画面で同じ id を使わないため）。サイトでないエディションは 409 `not-a-site` |
+| `GET /api/editions/{id}/types` | `manage` | `types`（`types.json`。無ければ null。読めなければ null と `problem`、形が違えば中身と `problem`）・`hash`・`pluginTypes`（有効なプラグインの型 `{id, label, plugin}`。画面で同じ id を使わないため）。サイトでないエディションは 409 `not-a-site` |
 | `POST /api/editions/{id}/types` | `manage` | 本文 `{types: object\|null, expectedHash, dryRun?: bool}`（§4）。`dryRun` は何も変えず 200 `affected`。200 `types`・`hash`・`rewrote`・`affected`。422 `types-invalid`（`message`・`key`）、409 `types-changed`・`not-a-site`・`edition-past`・`busy`、400、500 `storage` |
 | `POST /api/editions/{id}/remove` | `manage` | 準備中のエディションを外す（§8.1）。本文 `{confirm: "<id>"}`。200 `editions`・`removedTo`。409 `edition-first`・`edition-not-preparing`・`busy`、422 `confirm-needed`、500 `storage` |
 | `POST /api/editions/{id}/switch/preview` | `manage` | 入れ替えの下見（§9）。本文は `archivePath`・`copy`・`retire`・`keepPosts`・`dropPosts`・`stubs`。200 で下見の答え（`ready` が true なら入れ替えられる）。404 `edition-unknown`、400（並び・真偽でない）、422 `retire-path`（`path`・`message`） |
@@ -287,12 +288,14 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 
 ### 段 2 の道（2026-12-05）
 
-- `packages/server/test-editions-admin.php`（CI の php ジョブに足した。102 件。PHP 8.3.37・8.5.12 で通過）: `trusted-front.php` を組み込みサーバーで動かし、前段と同じ署名で呼ぶ。準備中の書き出し先 `WGE_PREVIEW_DIR` は、使えれば `/dev/shm`（`WGE_DATA` と別のファイルシステム）に置き、外すの「写してから消す」分岐を通す
+- `packages/server/test-editions-admin.php`（CI の php ジョブに足した。114 件。PHP 8.3.37・8.5.12 で通過）: `trusted-front.php` を組み込みサーバーで動かし、前段と同じ署名で呼ぶ。準備中の書き出し先 `WGE_PREVIEW_DIR` は、使えれば `/dev/shm`（`WGE_DATA` と別のファイルシステム）に置き、外すの「写してから消す」分岐を通す
   - 台帳が無いとき、新しい道はすべて API に無い道と同じ答え
   - 一覧: `switching`・`lastSwitch`・`switchedAt`。外すの錠を持つ間は `switching` が true
   - 設定: 最初のエディションは環境変数の値で `fromEnvironment`、置き換えは 409 `edition-first-settings`。誤りの値・知らない項目・文字列でない値・種類の入れ替わりを 422 `site-settings` と `key` で断り、何も書かない。置き換えると `site.json` が変わり、公開したページが新しい名前で書き直される
   - テーマ: GET（ファイルが無いとき・あるとき・既定）、検査の断り（`key`）、`font.stylesheet` の足し・変え・外しの断りと、同じ値・null のときの通り、`theme-changed`、書いたバイトの SHA-256 と GET の一致、`{}` がオブジェクトのまま、`history/` に前の版（新しい 20 個）、`style.css` の書き直し、null で既定に戻ること
   - 型: サイトでないエディションの 409 `not-a-site`、検査の断り、有効なプラグインの型と同じ id の断り、`pluginTypes`、`dryRun` の `affected`（`removed`・`invalid` の件数と id。削除した件は数えない）と何も変えないこと、書いたあとの一覧の書き直し、`types-changed`、履歴
+  - 手で壊したファイル: 読めない `theme.json`（配らない・GET は `problem`・テーマを置くと直って配る）、形の違う `types.json`（プラグインのあるエディションで GET が `problem` と有効なプラグインの型を返す・型を置くと直る）、ほかのファイルが壊れている間に置いたテーマは書いたまま `rewrote: 0` と `unserved`、読めない `site.json`（GET が `problem`・置き換えで直る）
+  - ブログ名を空から付ける: 道の無いページが無いサイトには付けられ、あるサイトは 422
   - 過去のエディション: 設定・テーマ・型の書き込みは 409 `edition-past`
   - 外す: 無い id・最初・過去・`confirm` の違いの断り、退避先の `data/` と `site/`（別のファイルシステムから写して消す）、台帳と一覧から消えること、`/e/<id>` が 404 になること
   - 錠: 排他で持たれている間、新しい道は `busy`（番人の `edition-switching` ではない）。共有で持たれている間は、テーマの書き込みも編集者の保存も通り、入れ替えは `busy`
@@ -301,7 +304,7 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
   - `retire`: 下見の 422 `retire-path`（台帳のファイル・無い道・`media/`・案内ページ）、`retire` で空く道を `path-occupied` に数えないこと、根から消えて過去のフォルダと `switch-retired/<n>/` に元のバイトがあること、案内ページが置かれること、取り消しで元のバイトが根に戻ること
   - 一覧の `lastSwitch`・`switchedAt`
   - 接続が切れたとき: 前段の道の入れ替えを送ってすぐ接続を切り、一覧を読み直すと終わっていること。PHP は出力するまで切断に気づかないので、この試験は `ignore_user_abort` の有無を見分けない（「切っても最後まで流れる」ことだけを見る）
-- 壊した複製 8 通りで、試験が落ちることを確かめた: 失敗した入れ替えで前の案内ページを戻さない・失敗した取り消しで案内ページを戻さない・取り消しで上書きした前の案内ページを戻さない・`mayWrite` が案内ページの上に書かない・下見が案内ページを `path-occupied` に数える・取り消しで `retire` を戻さない・`font.stylesheet` の断りを外す・プラグインの型とのぶつかりを通す
+- 壊した複製 10 通りで、試験が落ちることを確かめた: 失敗した入れ替えで前の案内ページを戻さない・失敗した取り消しで案内ページを戻さない・取り消しで上書きした前の案内ページを戻さない・`mayWrite` が案内ページの上に書かない・下見が案内ページを `path-occupied` に数える・取り消しで `retire` を戻さない・`font.stylesheet` の断りを外す・プラグインの型とのぶつかりを通す・型の道で今の `types.json` を先に検査しない（形の違うファイルで 500 になっていた。直した）・ブログ名を付けるときに道の無いページを見ない
 - イメージ（Dockerfile。PHP 8.5 で作った）に `EditionAdmin.php`・`MovedPages.php` が入り、`--rebuild`・`--edition-create`・`--edition-switch --dry-run` が終了 0
 
 ### 段 3（2026-12-05）
