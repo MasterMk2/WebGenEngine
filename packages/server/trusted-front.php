@@ -156,10 +156,15 @@ if ($previewDir !== null) {
 // For the tests only: WGE_TEST_ADMIN=1 waits at a point while WGE_DATA/.test-wait-<point> is there
 // (up to 30 s), and fails it where WGE_DATA/.test-fail-<point> is (editions.md §13).
 $testHook = getenv('WGE_TEST_ADMIN') === '1' ? static function (string $point) use ($data): void {
-    for ($i = 0; $i < 300 && is_file($data . '/.test-wait-' . $point); $i++) {
+    // PHP keeps what is_file found: forgotten each time, so a file the test took away is seen gone.
+    $there = static function (string $file): bool {
+        clearstatcache(true, $file);
+        return is_file($file);
+    };
+    for ($i = 0; $i < 300 && $there($data . '/.test-wait-' . $point); $i++) {
         usleep(100_000);
     }
-    if (is_file($data . '/.test-fail-' . $point)) {
+    if ($there($data . '/.test-fail-' . $point)) {
         throw new \RuntimeException('made to fail at ' . $point . ' (WGE_TEST_ADMIN)');
     }
 } : null;
