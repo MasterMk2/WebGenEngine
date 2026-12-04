@@ -20,15 +20,24 @@
 //   WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE  with WGE_SITE_NAME, the site's icon and share
 //                     picture (/img/x.png or an http(s) address), and "article" to give pages other
 //                     than a folder's index og:type article (docs/design/site.md §10)
+//   WGE_PREVIEW_DIR, WGE_PREVIEW_URL  where editions being prepared are written and seen, each in a
+//                     folder of its id (docs/design/editions.md §5). Without the folder, each is
+//                     written to WGE_DATA/editions/<id>/site/; without the address, none is linked
 // A site's plugins go in WGE_DATA/plugins/<id>/ (docs/design/plugins.md); each does nothing until
 // an admin turns it on.
 // A theme of the site's own goes in WGE_DATA/theme.json (docs/design/rendering.md §4); without
 // it the default theme is used. The fonts admins choose on the screen are kept in the database and
 // laid over it (docs/design/design.md). After a new theme or a new version of WGE, write the published
 // pages again with the same settings: php packages/server/trusted-front.php --rebuild
+// (every edition; --edition <id> for one).
 // Cron runs php packages/server/trusted-front.php --cron every five minutes, with the same settings
 // (docs/design/operations.md). WGE_TIME_ZONE is the site's time zone for it (default Asia/Tokyo);
 // it takes a backup a day in WGE_DATA/backups/ unless WGE_BACKUPS=0.
+// Editions (docs/design/editions.md): WGE_DATA itself is the first one; another is made with
+//   php packages/server/trusted-front.php --edition-create <id> --label <name tag>
+//     [--first <id> --first-label <name tag>] [--site-name <name>] [--files-from <id>]
+// (--first names the site as it is, the first time), or by the front with POST /api/editions.
+// Its settings are WGE_DATA/editions/<id>/site.json; its theme, types and plugins beside it.
 // Without a usable key and client ID nothing is served: it never falls back to router.php's
 // open behaviour.
 
@@ -49,6 +58,7 @@ require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
 require __DIR__ . '/Design.php';
+require __DIR__ . '/Editions.php';
 require __DIR__ . '/../source/php/Fonts.php';
 
 use WebGenEngine\Server\Api;
@@ -56,6 +66,7 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Design;
+use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
@@ -70,10 +81,17 @@ use WebGenEngine\Source\SourceFormat;
 
 header_remove('X-Powered-By');
 
-$rebuild = PHP_SAPI === 'cli' && in_array('--rebuild', $argv ?? [], true);
-$cronRun = PHP_SAPI === 'cli' && in_array('--cron', $argv ?? [], true);
-$refuse = static function (string $why) use ($rebuild, $cronRun): bool {
-    if ($rebuild || $cronRun) {
+$args = PHP_SAPI === 'cli' ? array_slice($argv ?? [], 1) : [];
+$rebuild = in_array('--rebuild', $args, true);
+$cronRun = in_array('--cron', $args, true);
+$createRun = in_array('--edition-create', $args, true);
+// A command line option's value: the word after it ("" when it is the last), null when it is not there.
+$option = static function (string $name) use ($args): ?string {
+    $at = array_search($name, $args, true);
+    return $at === false ? null : (string) ($args[$at + 1] ?? '');
+};
+$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun): bool {
+    if ($rebuild || $cronRun || $createRun) {
         fwrite(STDERR, 'wge: ' . $why . "\n");
         exit(1);
     }
@@ -97,6 +115,11 @@ $siteUrl = getenv('WGE_SITE_URL') ?: null;
 if ($siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
     return $refuse('WGE_SITE_URL must be an http:// or https:// address');
 }
+$previewUrl = getenv('WGE_PREVIEW_URL') ?: null;
+if ($previewUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $previewUrl) !== 1) {
+    return $refuse('WGE_PREVIEW_URL must be an http:// or https:// address');
+}
+$previewDir = getenv('WGE_PREVIEW_DIR') ?: null;
 
 $packages = dirname(__DIR__);
 $data = getenv('WGE_DATA') ?: __DIR__ . '/data';
@@ -104,107 +127,232 @@ $site = getenv('WGE_SITE_DIR') ?: $data . '/site';
 if (!is_dir($data)) {
     mkdir($data, 0775, true);
 }
-$db = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
-// The built-in server may run several workers (PHP_CLI_SERVER_WORKERS); they wait for each other's writes.
-$db->exec('PRAGMA busy_timeout = 5000');
+$openDatabase = static function (string $dir): PDO {
+    $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
+    // The built-in server may run several workers (PHP_CLI_SERVER_WORKERS); they wait for each other's writes.
+    $db->exec('PRAGMA busy_timeout = 5000');
+    return $db;
+};
+$db = $openDatabase($data);
 
 $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
-$theme = null;
-if (is_file($data . '/theme.json')) {
-    $theme = json_decode((string) file_get_contents($data . '/theme.json'), true);
-    if (!is_array($theme)) {
-        return $refuse('theme.json is not a JSON object');
-    }
-}
-try {
-    $renderer = Renderer::fromFiles($packages . '/source', $theme);
-} catch (RenderError $e) {
-    return $refuse('theme.json: ' . $e->getMessage());
-}
-// The fonts admins chose on the screen, over the theme (design.md): each page is written with the
-// theme they make when it is written, so publishing a design writes every page with it at once.
-$design = Design::open($db, $packages . '/source', $theme);
-$renderer = $renderer->withTheme($design->theme(...));
-$blogTitle = trim((string) getenv('WGE_BLOG_TITLE'));
-if ($blogTitle !== '' && (mb_strlen($blogTitle) > 120 || preg_match('/[\x00-\x1f\x7f]/', $blogTitle) === 1)) {
-    return $refuse('WGE_BLOG_TITLE must be one line of 120 characters or fewer');
-}
-$siteName = trim((string) getenv('WGE_SITE_NAME'));
-if ($siteName !== '' && !Site::validName($siteName)) {
-    return $refuse('WGE_SITE_NAME must be one line of 120 characters or fewer');
-}
-// With both, the blog is the site's blog/ (site.md §9): WGE_SITE_URL is the site's, and the blog's is under it.
-$blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
-$blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl);
-// Pages in two languages (i18n.md §1): a site's only; anything but ja and en is refused.
-$siteLangs = $siteName === '' ? '' : trim((string) getenv('WGE_SITE_LANGS'));
-$langs = $siteLangs === '' ? null : Site::parseLangs($siteLangs);
-if ($siteLangs !== '' && $langs === null) {
-    return $refuse('WGE_SITE_LANGS must be ja,en or en,ja (the main language first)');
-}
-// The site's name in its other languages (i18n.md §1): WGE_SITE_NAME_EN and the like.
-$names = Site::parseNames($langs, static fn (string $lang): string => (string) getenv('WGE_SITE_NAME_' . strtoupper($lang)));
-if (is_string($names)) {
-    return $refuse('WGE_SITE_NAME_EN, WGE_SITE_NAME_JA: ' . $names);
-}
-// The site's icon, share picture and pages' type (site.md §10): a site's only.
-$share = $siteName === '' ? [] : Site::parseShare(trim((string) getenv('WGE_SITE_ICON')), trim((string) getenv('WGE_SITE_IMAGE')), trim((string) getenv('WGE_SITE_PAGE_TYPE')));
-if (is_string($share)) {
-    return $refuse('WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE: ' . $share);
-}
-$sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
-// A site's data types (data.md §2): refused as a wrong theme is, so nothing half-declared is served.
-$types = null;
-$declared = null;
-if ($sitePages !== null && is_file($data . '/types.json')) {
-    try {
-        $declared = json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR);
-        $types = Data::fromDeclaration($declared);
-    } catch (\JsonException) {
-        return $refuse('types.json is not JSON');
-    } catch (DataError $e) {
-        return $refuse('types.json: ' . $e->getMessage());
-    }
-}
-// The plugins (plugins.md): a plugin that cannot be read is listed with why and never turns on,
-// and the site is served as without it. Its types join those of types.json only once it is on.
-$plugins = $sitePages !== null && is_dir($data . '/plugins') ? Plugins::open($db, $data . '/plugins', $declared) : null;
-if ($plugins !== null) {
-    $types = $plugins->resolve()['data'];
-}
 // Publishing at a set time and cron (docs/design/operations.md). The front relays their ways to
 // whom it lets (operations.md §7); cron runs this file with --cron.
 $timeZone = trim((string) getenv('WGE_TIME_ZONE')) ?: Schedules::DEFAULT_TIME_ZONE;
 if (!Schedules::validTimeZone($timeZone)) {
     return $refuse('WGE_TIME_ZONE must be a time zone PHP knows, such as Asia/Tokyo');
 }
+// Cron is the server's, one for every edition: its record is in the first edition's database.
 $cron = new Cron($db, $data, command: PHP_SAPI === 'cli' ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, __FILE__, true));
-// The backups in WGE_DATA/backups/ (operations.md §3); WGE_BACKUPS=0 stops the daily ones.
-$backups = new Backups($db, $data, $site, $timeZone, daily: !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true));
-// Nothing takes what a contact form sends here (forms.md §8): a source with a form is neither saved
-// nor published, and the pages published with one before are written as forms that cannot send.
-$api = new Api($db, $site, $format, $renderer, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($db, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true);
+// The backups in each edition's backups/ (operations.md §3); WGE_BACKUPS=0 stops the daily ones.
+$dailyBackups = !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true);
+$env = static fn (string $name): string => (string) getenv($name);
+$editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl);
+
+if ($createRun) {
+    $input = ['id' => $option('--edition-create'), 'label' => $option('--label')];
+    if ($option('--first') !== null) {
+        $input['first'] = ['id' => $option('--first'), 'label' => $option('--first-label')];
+    }
+    if ($option('--site-name') !== null) {
+        $input['site'] = ['name' => $option('--site-name')];
+    }
+    if ($option('--files-from') !== null) {
+        $input['filesFrom'] = $option('--files-from');
+    }
+    [$status, $reply] = $editions->create($input, $env);
+    if ($status !== 200) {
+        fwrite(STDERR, 'wge: the edition was not made: ' . $reply['reason'] . (isset($reply['message']) ? ' (' . $reply['message'] . ')' : '') . "\n");
+        exit(1);
+    }
+    fwrite(STDOUT, 'wge: made the edition ' . $reply['edition']['id'] . ', being prepared; it is written to ' . $editions->siteDirOf($editions->find($reply['edition']['id'])) . "\n");
+    exit(0);
+}
+
+/**
+ * Opens one edition (editions.md §3, §4): its theme, design, settings and data types, and the Api
+ * over them. A string says why it cannot be served.
+ *
+ * @param \Closure(string): string $get its settings, by key of Editions::SETTINGS
+ * @param \Closure(string): string $nameOf a setting's name, for what is wrong
+ * @return array{api: Api, backups: Backups, siteDir: string, theme: array|null, copySamples: bool}|string
+ */
+$open = static function (string $dataDir, string $siteDir, ?string $url, \Closure $get, \Closure $nameOf, PDO $edDb, ?array $said, bool $noindex) use ($packages, $format, $timeZone, $cron, $dailyBackups): array|string {
+    $theme = null;
+    if (is_file($dataDir . '/theme.json')) {
+        $theme = json_decode((string) file_get_contents($dataDir . '/theme.json'), true);
+        if (!is_array($theme)) {
+            return 'theme.json is not a JSON object';
+        }
+    }
+    try {
+        $renderer = Renderer::fromFiles($packages . '/source', $theme);
+    } catch (RenderError $e) {
+        return 'theme.json: ' . $e->getMessage();
+    }
+    // The fonts admins chose on the screen, over the theme (design.md): each page is written with the
+    // theme they make when it is written, so publishing a design writes every page with it at once.
+    $design = Design::open($edDb, $packages . '/source', $theme);
+    $renderer = $renderer->withTheme($design->theme(...));
+    // The site's name, languages, icon and blog, checked as they always were (site.md, i18n.md, blog.md).
+    $settings = Editions::checkSettings($get, $nameOf);
+    if (is_string($settings)) {
+        return $settings;
+    }
+    ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share] = $settings;
+    // With both, the blog is the site's blog/ (site.md §9): the site's address is the site's, and the blog's is under it.
+    $blogUrl = $siteName !== '' && $url !== null ? rtrim($url, '/') . '/blog/' : $url;
+    $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl, noindex: $noindex);
+    $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
+    // A site's data types (data.md §2): refused as a wrong theme is, so nothing half-declared is served.
+    $types = null;
+    $declared = null;
+    if ($sitePages !== null && is_file($dataDir . '/types.json')) {
+        try {
+            $declared = json_decode((string) file_get_contents($dataDir . '/types.json'), true, 64, JSON_THROW_ON_ERROR);
+            $types = Data::fromDeclaration($declared);
+        } catch (\JsonException) {
+            return 'types.json is not JSON';
+        } catch (DataError $e) {
+            return 'types.json: ' . $e->getMessage();
+        }
+    }
+    // The plugins (plugins.md): a plugin that cannot be read is listed with why and never turns on,
+    // and the site is served as without it. Its types join those of types.json only once it is on.
+    $plugins = $sitePages !== null && is_dir($dataDir . '/plugins') ? Plugins::open($edDb, $dataDir . '/plugins', $declared) : null;
+    if ($plugins !== null) {
+        $types = $plugins->resolve()['data'];
+    }
+    $backups = new Backups($edDb, $dataDir, $siteDir, $timeZone, daily: $dailyBackups);
+    // Nothing takes what a contact form sends here (forms.md §8): a source with a form is neither saved
+    // nor published, and the pages published with one before are written as forms that cannot send.
+    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex);
+    return [
+        'api' => $api,
+        'backups' => $backups,
+        'siteDir' => $siteDir,
+        // The editor's preview has the design too (design.md §7); without one, the theme as before.
+        'theme' => $design->live() === null ? $theme : $design->theme(),
+        'copySamples' => $blog === null && $sitePages === null,
+    ];
+};
+$envNames = static fn (string $key): string => Editions::SETTINGS[$key];
+// An edition of the ledger, opened: the first one with the first database, each other with its own.
+$openEdition = static function (array $row) use ($editions, $env, $envNames, $open, $openDatabase, $db): array|string {
+    $get = $editions->settingsOf($row, $env);
+    if (is_string($get)) {
+        return $get;
+    }
+    $first = Editions::isFirst($row);
+    $dataDir = $editions->dataOf($row);
+    if (!$first && !is_file($dataDir . '/wge.sqlite')) {
+        return 'its database is missing';
+    }
+    $nameOf = $first ? $envNames : static fn (string $key): string => Editions::SETTINGS_FILE . ': ' . $key;
+    try {
+        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row), $row['state'] === 'preparing');
+    } catch (\Throwable $e) {
+        return $e->getMessage();
+    }
+};
+
+// The live edition: without editions, the site as it always was.
+$liveRow = $editions->live();
+$live = $liveRow === null
+    ? $open($data, $site, $siteUrl, static fn (string $key): string => trim($env(Editions::SETTINGS[$key])), $envNames, $db, null, false)
+    : $openEdition($liveRow);
+if (is_string($live)) {
+    return $refuse($live);
+}
+$api = $live['api'];
+$backups = $live['backups'];
+
 if ($cronRun) {
-    $report = $cron->run($api, static fn (): array => $api->finishRestore() + $backups->cronStep());
+    $report = $cron->run($api, static function () use ($api, $backups, $editions, $openEdition): array {
+        $report = $api->finishRestore() + $backups->cronStep();
+        // The editions being prepared too, each on its own: one that cannot be opened stops no other.
+        foreach ($editions->all() as $row) {
+            if ($row['state'] !== 'preparing') {
+                continue;
+            }
+            $edition = $openEdition($row);
+            if (is_string($edition)) {
+                $report['errors'][] = 'edition ' . $row['id'] . ': ' . $edition;
+                continue;
+            }
+            try {
+                $report['editions'][$row['id']] = ['published' => $edition['api']->publishDue(Cron::PUBLISH_LIMIT)] + $edition['api']->finishRestore() + $edition['backups']->cronStep();
+            } catch (\Throwable $e) {
+                $report['errors'][] = 'edition ' . $row['id'] . ': ' . $e->getMessage();
+            }
+        }
+        return $report;
+    });
     foreach ($report['errors'] ?? [] as $error) {
         fwrite(STDERR, 'wge: ' . $error . "\n");
     }
     exit(($report['errors'] ?? []) === [] ? 0 : 1);
 }
 if ($rebuild) {
-    $ids = $api->rebuildSite();
-    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n");
-    exit(0);
+    $only = $option('--edition');
+    if ($liveRow === null) {
+        if ($only !== null) {
+            fwrite(STDERR, "wge: this server keeps no editions\n");
+            exit(1);
+        }
+        $ids = $api->rebuildSite();
+        fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n");
+        exit(0);
+    }
+    // Every edition, or the one named; one that cannot be opened stops no other (editions.md §7).
+    $rows = array_values(array_filter($editions->all(), static fn (array $row): bool => $only === null || $row['id'] === $only));
+    if ($rows === []) {
+        fwrite(STDERR, "wge: no edition {$only}\n");
+        exit(1);
+    }
+    $failed = false;
+    foreach ($rows as $row) {
+        $edition = $row['id'] === $liveRow['id'] ? $live : $openEdition($row);
+        if (is_string($edition)) {
+            fwrite(STDERR, 'wge: edition ' . $row['id'] . ': ' . $edition . "\n");
+            $failed = true;
+            continue;
+        }
+        $ids = $edition['api']->rebuildSite();
+        fwrite(STDOUT, 'wge: edition ' . $row['id'] . ': wrote ' . count($ids) . " published pages again, with the contents page and style.css\n");
+    }
+    exit($failed ? 1 : 0);
 }
 $front = new Front(
     new SvcAuth($key, $client, $db),
     $api,
     $packages,
-    $site,
+    $live['siteDir'],
     $data . '/audit.jsonl',
-    copySamples: $blog === null && $sitePages === null,
-    // The editor's preview has the design too (design.md §7); without one, the theme as before.
-    theme: $design->live() === null ? $theme : $design->theme(),
+    copySamples: $live['copySamples'],
+    theme: $live['theme'],
+    // /e/<id>: the edition named, opened when asked (the live one is the one opened above).
+    edition: static function (string $id) use ($editions, $liveRow, $live, $openEdition): array|string|null {
+        $row = $editions->find($id);
+        if ($row === null) {
+            return null;
+        }
+        $edition = $liveRow !== null && $row['id'] === $liveRow['id'] ? $live : $openEdition($row);
+        return is_string($edition) ? $edition : $edition + ['state' => $row['state']];
+    },
+    // POST /api/editions makes one; GET lists them once there are any (editions.md §6, §8).
+    editions: static function (string $method, string $body, array $headers) use ($editions, $env): ?array {
+        if ($method === 'POST') {
+            if (($headers['x-wge-request'] ?? '') !== '1' || !str_starts_with($headers['content-type'] ?? '', 'application/json')) {
+                return [403, ['ok' => false, 'reason' => 'forbidden']];
+            }
+            return $editions->create(json_decode($body, true), $env);
+        }
+        if (!$editions->exist()) {
+            return null;
+        }
+        return $method === 'GET' ? [200, ['ok' => true, 'editions' => $editions->described()]] : [405, ['ok' => false, 'reason' => 'method']];
+    },
 );
 $headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
 [$status, $replyHeaders, $out] = $front->handle($_SERVER['REQUEST_METHOD'] ?? 'GET', $_SERVER['REQUEST_URI'] ?? '/', (string) file_get_contents('php://input'), $headers);

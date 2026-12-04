@@ -63,7 +63,13 @@ final class Cron
             }
             if ($more !== null) {
                 try {
-                    $report += $more();
+                    $extra = $more();
+                    // What went wrong in $more (an edition that cannot be opened, editions.md §7) joins the rest.
+                    if (isset($extra['errors'])) {
+                        $report['errors'] = array_merge($report['errors'] ?? [], $extra['errors']);
+                        unset($extra['errors']);
+                    }
+                    $report += $extra;
                 } catch (\Throwable $e) {
                     $report['errors'][] = 'backups: ' . $e->getMessage();
                 }

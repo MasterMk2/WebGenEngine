@@ -28,7 +28,7 @@ const FONT_STYLESHEET = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~:\/?#@!$
 const MAX_FONT_STYLESHEETS = 4;
 const fontStylesheetsOk = (v) => (typeof v === 'string' && FONT_STYLESHEET.test(v))
   || (Array.isArray(v) && v.length >= 1 && v.length <= MAX_FONT_STYLESHEETS && v.every((s) => typeof s === 'string' && FONT_STYLESHEET.test(s)));
-const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon'];
+const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots'];
 // The site's icon (site.md §10): an http(s) address, or a path relative to the page.
 const ICON = /^(?:https?:\/\/[^\s"<>]+|(?:\.\.\/)*(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$/;
 // Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them.
@@ -85,7 +85,8 @@ function headLines(title, head) {
       : k === 'type' ? v === 'website' || v === 'article'
         : k === 'alternates' ? alternatesOk(v)
           : k === 'icon' ? typeof v === 'string' && ICON.test(v)
-            : typeof v === 'string';
+            : k === 'robots' ? v === 'noindex'
+              : typeof v === 'string';
     if (!ok) throw new RenderError('E_HEAD', `head.${k}`, '使えない値です');
   }
   const meta = (attr, name, content) => `<meta ${attr}="${name}" content="${escapeAttr(content)}">`;
@@ -96,6 +97,8 @@ function headLines(title, head) {
   // The site's icon comes last, with or without an address.
   const icon = has('icon') ? [`<link rel="icon" href="${escapeAttr(head.icon)}">`] : [];
   const lines = [];
+  // A page not for search engines (a site being prepared, editions.md §5) says so first.
+  if (has('robots')) lines.push(meta('name', 'robots', 'noindex, nofollow'));
   if (description !== '') lines.push(meta('name', 'description', description));
   if (!has('url')) return [...lines, ...alternates, ...icon];
   lines.push(`<link rel="canonical" href="${escapeAttr(head.url)}">`);

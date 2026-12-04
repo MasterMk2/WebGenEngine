@@ -7,6 +7,7 @@ import { cleanPath, cleanTitle, dateLabel, FOOTER, HEADER, LANG_NAMES, LANG_WORD
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, showOperations } from './operations-ui.mjs';
+import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -397,6 +398,18 @@ if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {
   status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
 } else {
+  // Which edition (editions.md §6): opened without /e/<id>, the page goes to itself under it, so that
+  // it keeps saving to the edition it opened even if another is made live meanwhile.
+  const edition = editionOf(ping);
+  const pinned = pinnedHref(location.href, edition);
+  if (pinned !== null) {
+    location.replace(pinned);
+    await new Promise(() => {});
+  }
+  if (edition !== null) {
+    $('edition-bar').textContent = editionLine(edition);
+    $('edition-bar').hidden = false;
+  }
   showAccount(ping.account);
   // A site's languages (i18n.md §8): nothing of them shows without.
   if (ping.site === true && Array.isArray(ping.langs) && ping.langs.length > 1 && ping.langs.every((l) => typeof l === 'string')) siteLangs = ping.langs;

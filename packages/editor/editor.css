@@ -583,6 +583,9 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .design-note[hidden] { display: none; }
 /* The editor's line under the toolbar when the theme's fonts did not load in the preview. */
 .font-bar { flex-basis: 100%; margin: 0; color: var(--warn); font-size: 13px; }
+/* Which edition is being edited (editions.md §6): only where the server keeps editions. */
+.edition-bar { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; }
+.edition-bar[hidden] { display: none; }
 .font-bar[hidden] { display: none; }
 .design-note.problem { border-color: var(--danger); color: var(--danger); }
 .preview-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }

@@ -81,6 +81,18 @@ final class Api
          * cannot send (rendering.md §7.15).
          */
         private readonly bool $noForms = false,
+        /**
+         * The edition this serves (editions.md §6): id, label and state, said by ping; null where the
+         * server keeps no editions, as before.
+         *
+         * @var array{id: string, label: string, state: string}|null
+         */
+        private readonly ?array $edition = null,
+        /**
+         * An edition being prepared (editions.md §5): every page says noindex, and no sitemap.xml nor
+         * feed is written (a sitemap written before is taken away). False: as before.
+         */
+        private readonly bool $noindex = false,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -752,7 +764,7 @@ final class Api
             return self::reply(200, ['ok' => true] + ($this->siteUrl !== null ? ['siteUrl' => $this->siteUrl] : []) + ($this->blog !== null ? ['blog' => true, 'blogTitle' => $this->blog->title()] : [])
                 + ($this->site !== null ? ['site' => true, 'siteName' => $this->site->name()] : []) + ($this->hasParts() ? ['parts' => true] : [])
                 + ($this->hasData() ? ['types' => $this->data->forEditor()] : []) + ($this->hasPlugins() ? ['plugins' => true] : [])
-                + ($this->langs() !== null ? ['langs' => $this->langs()] : []));
+                + ($this->langs() !== null ? ['langs' => $this->langs()] : []) + ($this->edition !== null ? ['edition' => $this->edition] : []));
         }
         // The plugins and turning them on and off (plugins.md §3). Without a plugins folder, these are not here.
         if ($this->hasPlugins() && preg_match('#^/api/plugins(?:/(' . Plugins::ID . ')/(enable|disable))?$#D', $path, $m) === 1) {
@@ -2022,7 +2034,7 @@ final class Api
             $doc = $this->format->parse($source);
             // Only a blog has parts here: its posts are one folder down (only the published versions go in).
             $depth = $pageId === 'top' ? 0 : 1;
-            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
+            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl)), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
             // A post carries its date and the way back to the contents (blog.md §7).
             if ($this->blog !== null && $pageId !== 'top' && is_string($meta['date'] ?? null)) {
                 $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
@@ -2059,7 +2071,7 @@ final class Api
             $header = $this->partOf(Site::HEADER, 2);
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
-            $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->postHead($pageId, $doc, $meta['description'] ?? ''), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '')), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if (is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
             }
@@ -2235,7 +2247,7 @@ final class Api
             $header = $this->partFor(Site::HEADER, $lang, $depth);
             $footer = $this->partFor(Site::FOOTER, $lang, $depth);
             self::markCurrentIn($path, $depth, $doc, $header, $footer);
-            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', str_repeat('../', $depth) . 'style.css', false, $head, $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
+            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', str_repeat('../', $depth) . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;
@@ -2254,6 +2266,11 @@ final class Api
     // not write is left alone (writeOwned); with no page published, the one WGE wrote goes.
     private function writeSitemap(): void
     {
+        // Not for search engines (editions.md §5): one written before goes, none is written.
+        if ($this->noindex) {
+            $this->removeOwned(self::SITEMAP);
+            return;
+        }
         if ($this->siteUrl === null || preg_match('#^https?://[^\s"<>]+$#D', $this->siteUrl) !== 1) {
             return;
         }
@@ -2276,6 +2293,12 @@ final class Api
             $xml .= '  <url><loc>' . htmlspecialchars($url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
         }
         $this->writeOwned(self::SITEMAP, '', $xml . "</urlset>\n");
+    }
+
+    // The head of a page of an edition being prepared says noindex first (editions.md §5); else as it is.
+    private function robots(array $head): array
+    {
+        return $this->noindex ? ['robots' => 'noindex'] + $head : $head;
     }
 
     // As pageHead, for a site's page at $path: its address leaves off a last index.html. The site's
