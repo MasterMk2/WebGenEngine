@@ -35,7 +35,7 @@ final class Renderer
     private const FONT_STYLESHEET = '{^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*$}D';
     /** One stylesheet, or a list of up to four: the operator's and a design's (design.md §3). */
     private const MAX_FONT_STYLESHEETS = 4;
-    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon'];
+    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots'];
     /** The site's icon (site.md §10): an http(s) address, or a path relative to the page. */
     private const ICON = '#^(?:https?://[^\s"<>]+|(?:\.\./)*(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
     /** Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them. */
@@ -718,6 +718,7 @@ final class Renderer
                 'type' => $v === 'website' || $v === 'article',
                 'alternates' => self::alternatesOk($v),
                 'icon' => is_string($v) && preg_match(self::ICON, $v) === 1,
+                'robots' => $v === 'noindex',
                 default => is_string($v),
             };
             if (!$ok) {
@@ -734,6 +735,10 @@ final class Renderer
         // The site's icon comes last, with or without an address.
         $icon = $has('icon') ? ['<link rel="icon" href="' . self::escapeAttr($head['icon']) . '">'] : [];
         $lines = [];
+        // A page not for search engines (a site being prepared, editions.md §5) says so first.
+        if ($has('robots')) {
+            $lines[] = $meta('name', 'robots', 'noindex, nofollow');
+        }
         if ($description !== '') {
             $lines[] = $meta('name', 'description', $description);
         }

@@ -13,6 +13,7 @@ import { addressOf, cleanPath, cleanTitle, deletedWords, embedLabel, embedSrcFro
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
+import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 import { choicesFromText, fieldAttrShown, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, isFormClosed, textFromChoices, withOwnNames } from './forms-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 
@@ -2999,6 +3000,18 @@ if (ping?.wge === 1 && ping.ok === false) {
   // The front refused (signed out, or the server behind it is down): never fall back to this browser's copy.
   status(serverMessage(ping, 'サーバーが編集を受け付けませんでした'), 'error');
   throw new Error('the save API refused the editor');
+}
+// Which edition (editions.md §6): opened without /e/<id>, the page goes to itself under it, so that
+// it keeps saving to the edition it opened even if another is made live meanwhile.
+const edition = editionOf(ping);
+const pinned = pinnedHref(location.href, edition);
+if (pinned !== null) {
+  location.replace(pinned);
+  await new Promise(() => {});
+}
+if (edition !== null) {
+  $('edition-bar').textContent = editionLine(edition);
+  $('edition-bar').hidden = false;
 }
 showAccount(ping?.account, { beforeSignOut: () => { finishEditing(); return saveNow(); } });
 // With a blog, "top" is the contents page the server makes: the list of posts opens instead.

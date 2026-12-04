@@ -23,6 +23,8 @@ final class Blog
         /** Where the site is seen (https://…/), for the feed's links; null writes no feed */
         private readonly ?string $siteUrl = null,
         private readonly string $timeZone = 'Asia/Tokyo',
+        /** An edition being prepared (editions.md §5): the contents page says noindex, and no feed is written */
+        private readonly bool $noindex = false,
     ) {
     }
 
@@ -44,7 +46,7 @@ final class Blog
      */
     public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = []): array
     {
-        $head = ($this->siteUrl === null ? [] : ['url' => rtrim($this->siteUrl, '/') . '/', 'type' => 'website', 'siteName' => $this->title]) + $more;
+        $head = ($this->noindex ? ['robots' => 'noindex'] : []) + ($this->siteUrl === null ? [] : ['url' => rtrim($this->siteUrl, '/') . '/', 'type' => 'website', 'siteName' => $this->title]) + $more;
         // In a site (site.md §9) the contents page carries the site's header and footer, made for it.
         $html = $this->renderer->renderPage($this->format->parse($this->contentsSource()), $this->title, 'ja', 'style.css', false, $head, $header, $footer, $scripts);
         return ['index.html' => self::insertIntoMain($html, '', $this->contentsList($posts)), 'feed.xml' => $this->feed($posts)];
@@ -86,7 +88,7 @@ final class Blog
             $lines[] = '    </li>';
         }
         $lines[] = '  </ol>';
-        if ($this->siteUrl !== null) {
+        if ($this->siteUrl !== null && !$this->noindex) {
             $lines[] = '  <p class="wge-posts-feed"><a href="feed.xml">RSS フィード（新しい記事の知らせを受け取る）</a></p>';
         }
         $lines[] = '</div>';
@@ -141,7 +143,7 @@ final class Blog
     /** @param list<array{id: string, title: string, date: string, description?: string}> $posts */
     public function feed(array $posts): ?string
     {
-        if ($this->siteUrl === null) {
+        if ($this->siteUrl === null || $this->noindex) {
             return null;
         }
         $base = rtrim($this->siteUrl, '/') . '/';

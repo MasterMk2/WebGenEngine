@@ -29,6 +29,23 @@ final class Front
         private readonly bool $copySamples = true,
         /** The site's theme, which the editor's preview reads as source/theme.json; null is the default one */
         private readonly ?array $theme = null,
+        /**
+         * The editions (editions.md §6): given an id, the edition's Api, the folder it is written
+         * to, its theme, whether sample images go with it and its state; a string when it cannot be
+         * served (what is wrong, for the log); null when there is no such edition (or none at all).
+         * Null here: /e/… is not found, as before.
+         *
+         * @var (\Closure(string): (array{api: Api, siteDir: string, theme: array|null, copySamples: bool, state: string}|string|null))|null
+         */
+        private readonly ?\Closure $edition = null,
+        /**
+         * The server's own ways of the editions (/api/editions, editions.md §6): given the method, the
+         * body and the headers, [status, body]; null leaves the request to the live edition's Api (as
+         * before).
+         *
+         * @var (\Closure(string, string, array<string, string>): (array{0: int, 1: array<string, mixed>}|null))|null
+         */
+        private readonly ?\Closure $editions = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -50,23 +67,51 @@ final class Front
         if (preg_match('#^/[A-Za-z0-9._/-]*$#D', $target) !== 1 || str_contains($target, '..') || str_contains($target, '//')) {
             return self::NOT_FOUND;
         }
+        // The live edition, unless /e/<id> names another (editions.md §6). The signature was checked
+        // on the whole path, /e/<id> with it, so an edition cannot be swapped for another on the way.
+        $audit = $target;
+        [$api, $siteDir, $theme, $copySamples] = [$this->api, $this->siteDir, $this->theme, $this->copySamples];
+        if ($this->edition !== null && preg_match('#^/e/(' . Editions::ID . ')(/.*)$#D', $target, $m) === 1) {
+            $edition = ($this->edition)($m[1]);
+            if ($edition === null) {
+                return self::NOT_FOUND;
+            }
+            if (is_string($edition)) {
+                error_log('wge: the edition ' . $m[1] . ' is not served: ' . $edition);
+                return [503, ['Content-Type' => 'text/plain; charset=utf-8', 'Cache-Control' => 'no-store'], "not configured\n"];
+            }
+            // A past edition is kept as it was written: it is read, never written (editions.md §6).
+            if ($edition['state'] === 'past' && $method === 'POST' && str_starts_with($m[2], '/api/')) {
+                return self::reply(409, ['ok' => false, 'reason' => 'edition-past']);
+            }
+            [$api, $siteDir, $theme, $copySamples] = [$edition['api'], $edition['siteDir'], $edition['theme'], $edition['copySamples']];
+            $target = $m[2];
+        } elseif ($this->editions !== null && $target === '/api/editions') {
+            $answer = ($this->editions)($method, $body, $headers);
+            if ($answer !== null) {
+                if ($method === 'POST') {
+                    $this->record($check['actor'], $audit, $answer[0]);
+                }
+                return self::reply($answer[0], $answer[1]);
+            }
+        }
         if (str_starts_with($target, '/api/')) {
-            [$status, $reply] = $this->api->handle($method, $target, $body, $headers);
+            [$status, $reply] = $api->handle($method, $target, $body, $headers);
             if ($method === 'POST') {
-                $this->record($check['actor'], $target, $status);
-                if ($this->copySamples && $status === 200 && preg_match('#^/api/pages/[a-z0-9-]+/(publish|undo-publish)$#D', $target) === 1) {
-                    $this->copySampleImages();
+                $this->record($check['actor'], $audit, $status);
+                if ($copySamples && $status === 200 && preg_match('#^/api/pages/[a-z0-9-]+/(publish|undo-publish)$#D', $target) === 1) {
+                    $this->copySampleImages($siteDir);
                 }
             }
             return [$status, ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'no-store'], json_encode($reply, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
         }
         // Images of the pages, for the editor's preview (posts reach them as ../media/…). Images only: never SVG.
         if ($method === 'GET' && preg_match('#^/media/([0-9a-f]{16}\.(?:jpg|png|gif|webp))$#D', $target, $m) === 1) {
-            $file = StaticFiles::read($this->siteDir . '/media', $m[1]);
+            $file = StaticFiles::read($siteDir . '/media', $m[1]);
             return $file === null ? self::NOT_FOUND : [200, ['Content-Type' => $file[0], 'Cache-Control' => 'no-store', 'X-Content-Type-Options' => 'nosniff'], $file[1]];
         }
         if ($method === 'GET' && $target === '/source/theme.json') {
-            $theme = $this->theme ?? json_decode((string) file_get_contents($this->packages . '/source/theme.default.json'), true, 512, JSON_THROW_ON_ERROR);
+            $theme = $theme ?? json_decode((string) file_get_contents($this->packages . '/source/theme.default.json'), true, 512, JSON_THROW_ON_ERROR);
             return [200, ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'no-store'], json_encode($theme, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
         }
         if ($method === 'GET' && preg_match('#^/(editor|source)/(.*)$#D', $target, $m) === 1) {
@@ -74,6 +119,12 @@ final class Front
             return $file === null ? self::NOT_FOUND : [200, ['Content-Type' => $file[0], 'Cache-Control' => 'no-store'], $file[1]];
         }
         return self::NOT_FOUND;
+    }
+
+    // An answer of the server's own, as the Api's are written.
+    private static function reply(int $status, array $body): array
+    {
+        return [$status, ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'no-store'], json_encode(['wge' => 1] + $body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
     }
 
     private static function json(int $status, array $body): array
@@ -93,9 +144,9 @@ final class Front
 
     // Until there is a media library, the sample page's images come from the editor's sample folder
     // (router.php serves them from there; here the site is served elsewhere, so they are copied).
-    private function copySampleImages(): void
+    private function copySampleImages(string $siteDir): void
     {
-        $dir = $this->siteDir . '/sample';
+        $dir = $siteDir . '/sample';
         foreach (glob($this->packages . '/editor/sample/*.svg') ?: [] as $image) {
             $copy = $dir . '/' . basename($image);
             if (!is_file($copy)) {

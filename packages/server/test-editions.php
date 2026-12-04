@@ -1,0 +1,352 @@
+<?php
+// Tests for the editions (docs/design/editions.md, stage 1): the entry behind a front
+// (trusted-front.php) is run with PHP's built-in server and called as a front calls it, with
+// svc-auth signatures; the command line (--edition-create, --rebuild, --cron) is run as the
+// operator runs it. Run: php packages/server/test-editions.php
+
+declare(strict_types=1);
+
+require __DIR__ . '/SvcAuth.php';
+
+use WebGenEngine\Server\SvcAuth;
+
+$failures = 0;
+$passes = 0;
+function check(bool $ok, string $what): void
+{
+    global $failures, $passes;
+    if ($ok) {
+        $passes++;
+        return;
+    }
+    $failures++;
+    fwrite(STDERR, "FAIL {$what}\n");
+}
+
+$entry = __DIR__ . '/trusted-front.php';
+$tmp = sys_get_temp_dir() . '/wge-editions-' . bin2hex(random_bytes(4));
+mkdir($tmp . '/data', 0775, true);
+mkdir($tmp . '/site', 0775, true);
+$key = random_bytes(32);
+file_put_contents($tmp . '/key', bin2hex($key));
+$client = 'front-test';
+$env = [
+    'WGE_SVC_KEY_FILE' => $tmp . '/key',
+    'WGE_SVC_CLIENT' => $client,
+    'WGE_DATA' => $tmp . '/data',
+    'WGE_SITE_DIR' => $tmp . '/site',
+    'WGE_SITE_URL' => 'https://fest.example/',
+    'WGE_SITE_NAME' => '合成の祭',
+    'WGE_BLOG_TITLE' => '合成の祭ブログ',
+    'WGE_PREVIEW_URL' => 'https://preview.fest.example/',
+    'PATH' => (string) getenv('PATH'),
+];
+
+// ------------------------------------------------- the server and the command line
+
+$port = 0;
+$server = null;
+for ($try = 0; $try < 20 && $server === null; $try++) {
+    $port = random_int(20000, 45000);
+    $proc = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', '127.0.0.1:' . $port, $entry], [0 => ['pipe', 'r'], 1 => ['file', $tmp . '/server.log', 'a'], 2 => ['file', $tmp . '/server.log', 'a']], $pipes, null, $env);
+    $up = false;
+    for ($i = 0; $i < 50 && !$up; $i++) {
+        usleep(100_000);
+        $sock = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
+        if ($sock !== false) {
+            fclose($sock);
+            $up = true;
+        }
+    }
+    if ($up && proc_get_status($proc)['running']) {
+        $server = $proc;
+    } else {
+        proc_terminate($proc);
+    }
+}
+if ($server === null) {
+    fwrite(STDERR, "cannot start PHP's built-in server\n");
+    exit(1);
+}
+register_shutdown_function(static function () use (&$server, $tmp): void {
+    if ($server !== null) {
+        proc_terminate($server);
+    }
+    $rm = static function (string $dir) use (&$rm): void {
+        foreach (scandir($dir) ?: [] as $n) {
+            if ($n !== '.' && $n !== '..') {
+                is_dir("{$dir}/{$n}") && !is_link("{$dir}/{$n}") ? $rm("{$dir}/{$n}") : @unlink("{$dir}/{$n}");
+            }
+        }
+        @rmdir($dir);
+    };
+    $rm($tmp);
+});
+
+/**
+ * A request as the front sends it, signed for $signFor (the path itself unless told).
+ *
+ * @return array{0: int, 1: string, 2: array<string, mixed>|null}
+ */
+$request = static function (string $method, string $path, ?array $json = null, ?string $signFor = null, array $more = []) use ($key, $client, &$port): array {
+    $body = $json === null ? '' : json_encode($json, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $ts = (string) (int) floor(microtime(true) * 1000);
+    $nonce = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+    $actor = 'tester';
+    $headers = [
+        'x-svc-client' => $client,
+        'x-svc-timestamp' => $ts,
+        'x-svc-nonce' => $nonce,
+        'x-svc-actor' => $actor,
+        'x-svc-signature' => SvcAuth::sign($key, $client, $method, $signFor ?? $path, $ts, $nonce, $actor, $body),
+    ];
+    if ($json !== null) {
+        $headers += ['content-type' => 'application/json', 'x-wge-request' => '1'];
+    }
+    $headers = $more + $headers;
+    $lines = [];
+    foreach ($headers as $name => $value) {
+        if ($value !== null) {
+            $lines[] = $name . ': ' . $value;
+        }
+    }
+    $context = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $lines), 'content' => $body, 'ignore_errors' => true, 'timeout' => 20]]);
+    $out = @file_get_contents('http://127.0.0.1:' . $port . $path, false, $context);
+    $status = 0;
+    foreach ($http_response_header ?? [] as $line) {
+        if (preg_match('#^HTTP/\S+ (\d{3})#', $line, $m) === 1) {
+            $status = (int) $m[1];
+        }
+    }
+    $out = $out === false ? '' : $out;
+    $decoded = json_decode($out, true);
+    return [$status, $out, is_array($decoded) ? $decoded : null];
+};
+$post = static fn (string $path, array $json): array => $request('POST', $path, $json);
+$get = static fn (string $path): array => $request('GET', $path);
+
+/** @return array{0: int, 1: string, 2: string} exit code, standard output, standard error */
+$cli = static function (array $args, array $more = []) use ($entry, $env): array {
+    $proc = proc_open(array_merge([PHP_BINARY, $entry], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $more + $env);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    return [proc_close($proc), (string) $out, (string) $err];
+};
+
+/** Every file under $dir, by path, with its SHA-256: what was written, byte for byte. */
+$snapshot = static function (string $dir): array {
+    $out = [];
+    if (!is_dir($dir)) {
+        return $out;
+    }
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+    foreach ($it as $file) {
+        $out[substr($file->getPathname(), strlen($dir) + 1)] = hash_file('sha256', $file->getPathname());
+    }
+    ksort($out);
+    return $out;
+};
+
+// A page from the site's root to the other, a picture the editor put in, and a page of a post.
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+$top = static fn (string $name, string $img = ''): string => "<Section>\n  <Heading level=\"1\">{$name}</Heading>\n  <Text><Link href=\"/info/a.html\">案内</Link>・<Link href=\"/blog/\">ブログ</Link>・<Link href=\"/\">トップ</Link></Text>\n" . ($img === '' ? '' : "  <Image src=\"{$img}\" alt=\"会場\" />\n") . "</Section>\n";
+$info = "<Section>\n  <Heading level=\"1\">案内</Heading>\n  <Text><Link href=\"/index.html\">トップへ</Link>・<Link href=\"/\">トップ</Link></Text>\n</Section>\n";
+$header = "<Nav current=\"auto\">\n  <NavLink href=\"/\">トップ</NavLink>\n  <NavLink href=\"/info/a.html\">案内</NavLink>\n</Nav>\n";
+$publishPage = static function (string $prefix, string $id, string $source, array $meta) use ($post): bool {
+    [$s1] = $post($prefix . '/api/pages/' . $id . '/load', ['initialSource' => $source, 'meta' => $meta]);
+    [$s2] = $post($prefix . '/api/pages/' . $id . '/publish', ['revision' => 0]);
+    return $s1 === 200 && $s2 === 200;
+};
+$publishPart = static function (string $prefix, string $id, string $source) use ($post): bool {
+    [$s1] = $post($prefix . '/api/pages/' . $id . '/load', ['initialSource' => $source]);
+    [$s2] = $post($prefix . '/api/pages/' . $id . '/publish', ['revision' => 0]);
+    return $s1 === 200 && $s2 === 200;
+};
+
+// ------------------------------------------------- without editions: as before
+
+[$status, , $ping0] = $get('/api/ping');
+check($status === 200 && ($ping0['site'] ?? null) === true && !array_key_exists('edition', $ping0), 'without editions, ping says nothing of them');
+[$s1, $b1] = $get('/api/editions');
+[$s2, $b2] = $get('/api/no-such-way');
+check($s1 === $s2 && $b1 === $b2 && $s1 === 404, 'without editions, GET /api/editions is answered as any way the API does not have');
+[$status, $body] = $get('/e/2027/api/ping');
+check($status === 404 && $body === "not found\n", 'without editions, /e/… is not found, as before');
+check($publishPage('', 'top', $top('合成の祭'), ['title' => 'トップ', 'path' => 'index.html']), 'the live site: its first page');
+check($publishPage('', 'info', $info, ['title' => '案内', 'path' => 'info/a.html']), 'the live site: a page one folder down');
+check($publishPart('', 'part-header', $header), 'the live site: its header');
+check($publishPage('', 'hello', "<Text>こんにちは</Text>\n", ['title' => 'はじめまして', 'date' => '2026-12-01']), 'the live site: a post');
+$live0 = $snapshot($tmp . '/site');
+check(isset($live0['index.html'], $live0['info/a.html'], $live0['sitemap.xml'], $live0['blog/feed.xml']), 'the live site has its pages, its sitemap and its feed');
+check(!str_contains((string) file_get_contents($tmp . '/site/index.html'), 'name="robots"'), 'the live site says nothing to robots');
+
+// ------------------------------------------------- making an edition on the command line
+
+[$code, , $err] = $cli(['--edition-create', '2027', '--label', '2027 年のサイト']);
+check($code === 1 && str_contains($err, 'first-needed') && !is_dir($tmp . '/data/editions/2027'), 'the first time, the site as it is must be named too; nothing is made without');
+[$code, , $err] = $cli(['--edition-create', 'Bad!', '--label', 'x', '--first', '2026', '--first-label', '2026 年のサイト']);
+check($code === 1 && str_contains($err, 'edition-id'), 'a bad id is refused');
+[$code, $out] = $cli(['--edition-create', '2027', '--label', '2027 年のサイト', '--first', '2026', '--first-label', '2026 年のサイト', '--site-name', '合成の祭 2027']);
+check($code === 0 && str_contains($out, 'made the edition 2027'), 'an edition is made on the command line');
+$settings = json_decode((string) file_get_contents($tmp . '/data/editions/2027/site.json'), true);
+check($settings === ['name' => '合成の祭 2027', 'blogTitle' => '合成の祭ブログ'], "its site.json: the name given, the rest the live one's");
+check(is_file($tmp . '/data/editions/2027/wge.sqlite') && is_dir($tmp . '/data/editions/2027/site'), 'its database and the folder it is written to');
+check($snapshot($tmp . '/site') === $live0, 'making it changes nothing of the live site');
+[$code, , $err] = $cli(['--edition-create', '2027', '--label', 'again']);
+check($code === 1 && str_contains($err, 'edition-exists'), 'an id taken is refused');
+
+[$status, , $list] = $get('/api/editions');
+check($status === 200 && array_map(static fn (array $e): array => [$e['id'], $e['label'], $e['state'], $e['url']], $list['editions'] ?? []) === [['2026', '2026 年のサイト', 'live', 'https://fest.example/'], ['2027', '2027 年のサイト', 'preparing', 'https://preview.fest.example/2027/']], 'GET /api/editions lists them, the live one first, with where each is seen');
+[$status, , $ping1] = $get('/api/ping');
+$withoutEdition = $ping1;
+unset($withoutEdition['edition']);
+check($status === 200 && $ping1['edition'] === ['id' => '2026', 'label' => '2026 年のサイト', 'state' => 'live'] && $withoutEdition === $ping0, 'ping says which edition, and nothing else changes');
+[, $b1] = $get('/e/2026/api/ping');
+[, $b2] = $get('/api/ping');
+check($b1 === $b2, '/e/<the live one> is the live one');
+[$status, , $ping27] = $get('/e/2027/api/ping');
+check($status === 200 && $ping27['edition'] === ['id' => '2027', 'label' => '2027 年のサイト', 'state' => 'preparing'] && $ping27['siteName'] === '合成の祭 2027' && $ping27['siteUrl'] === 'https://preview.fest.example/2027/', "/e/2027 is the edition being prepared, with its own settings and address");
+[$status, , $pages] = $get('/e/2027/api/pages');
+check($status === 200 && $pages['pages'] === [] && $pages['sitePages'] === [], 'it starts with nothing: no page of the live one is in it');
+
+// ------------------------------------------------- publishing in it
+
+[$status, , $media] = $post('/e/2027/api/media', ['data' => base64_encode($png)]);
+check($status === 200 && str_starts_with($media['src'] ?? '', '../media/'), 'a picture is kept for it');
+$picture = substr($media['src'] ?? '', strlen('../media/'));
+check($publishPage('/e/2027', 'top', $top('合成の祭 2027', $media['src'] ?? ''), ['title' => 'トップ 2027', 'path' => 'index.html']), 'its first page is published');
+check($publishPage('/e/2027', 'info', $info, ['title' => '案内 2027', 'path' => 'info/a.html']), 'a page one folder down');
+check($publishPart('/e/2027', 'part-header', $header), 'its header');
+check($publishPage('/e/2027', 'news', "<Text>準備中</Text>\n", ['title' => 'お知らせ', 'date' => '2026-12-04']), 'a post');
+$preview = $tmp . '/data/editions/2027/site';
+$written = $snapshot($preview);
+check(isset($written['index.html'], $written['info/a.html'], $written['blog/index.html'], $written['blog/news/index.html'], $written['media/' . $picture]), 'it is written to its own folder: pages, the blog, the picture');
+check(!isset($written['sitemap.xml']) && !isset($written['blog/feed.xml']), 'no sitemap and no feed for an edition being prepared');
+foreach (['index.html', 'info/a.html', 'blog/index.html', 'blog/news/index.html'] as $page) {
+    $html = (string) file_get_contents($preview . '/' . $page);
+    check(str_contains($html, "<title>") && preg_match('#<title>[^<]*</title>\n<meta name="robots" content="noindex, nofollow">#', $html) === 1, "{$page} says noindex first");
+}
+check(!str_contains((string) file_get_contents($preview . '/blog/index.html'), 'feed.xml'), 'its blog offers no feed');
+check(str_contains((string) file_get_contents($preview . '/index.html'), '<link rel="canonical" href="https://preview.fest.example/2027/">'), 'its pages are at its own address');
+check($snapshot($tmp . '/site') === $live0, 'publishing in it changes nothing of the live site, byte for byte');
+
+// Every address a page writes reaches a file of the edition's own folder (site.md §3.1): it can be
+// written anywhere, as a past one will be under the site's folder.
+$reach = static function (string $root, string $page): array {
+    $html = (string) file_get_contents($root . '/' . $page);
+    preg_match_all('#(?:href|src)="([^"]*)"#', $html, $m);
+    $missing = [];
+    foreach ($m[1] as $ref) {
+        if ($ref === '' || preg_match('#^(?:[a-z]+:|//|\#)#i', $ref) === 1) {
+            continue;
+        }
+        $path = preg_replace('/[?#].*$/', '', $ref);
+        $dir = dirname($page) === '.' ? '' : dirname($page) . '/';
+        $full = $root . '/' . $dir . $path;
+        if (str_ends_with($path, '/') || $path === '' || is_dir($full)) {
+            $full = rtrim($full, '/') . '/index.html';
+        }
+        if (!is_file($full)) {
+            $missing[] = $ref;
+        }
+    }
+    return $missing;
+};
+foreach (['index.html', 'info/a.html', 'blog/index.html', 'blog/news/index.html'] as $page) {
+    $missing = $reach($preview, $page);
+    check($missing === [], "every address in {$page} reaches a file of the edition's folder" . ($missing === [] ? '' : ': ' . implode(' ', $missing)));
+}
+check(str_contains((string) file_get_contents($preview . '/info/a.html'), 'href="../index.html"'), 'an address from the root is written relative to the page');
+
+[$status] = $get('/e/2027/media/' . $picture);
+check($status === 200, 'its picture is served for its editor');
+[$status] = $get('/media/' . $picture);
+check($status === 404, "the live one's editor has no such picture");
+[$status, , $theme] = $get('/e/2027/source/theme.json');
+check($status === 200 && is_array($theme), 'its theme for the preview');
+[$status, $html] = $get('/e/2027/editor/index.html');
+check($status === 200 && str_contains($html, 'editor.mjs'), 'its editor is served under /e/2027/');
+$audit = (string) file_get_contents($tmp . '/data/audit.jsonl');
+check(str_contains($audit, '"path":"/e/2027/api/pages/top/publish"'), 'who changed what in it is kept with /e/2027 in the path');
+
+// ------------------------------------------------- signatures and unknown editions
+
+[$status] = $request('GET', '/e/2026/api/ping', null, '/e/2027/api/ping');
+check($status === 403, 'a request signed for one edition is refused for another');
+[$status] = $request('GET', '/e/2027/api/ping', null, '/api/ping');
+check($status === 403, 'a request signed without /e/<id> is refused with it');
+[$status, $body] = $get('/e/nope/api/ping');
+check($status === 404 && $body === "not found\n", 'an edition that is not there is not found');
+[$status] = $get('/e/2027/../api/ping');
+check($status === 404, 'no way out of an edition');
+
+// ------------------------------------------------- making one through the front
+
+[$status, , $body] = $request('POST', '/api/editions', ['id' => '2028', 'label' => 'x'], null, ['x-wge-request' => null]);
+check($status === 403, 'POST /api/editions wants the header the editor sends');
+[$status, , $body] = $post('/api/editions', ['id' => '2027', 'label' => 'x']);
+check($status === 409 && $body['reason'] === 'edition-exists', 'an id taken is refused');
+[$status, , $body] = $post('/api/editions', ['id' => 'Bad!', 'label' => 'x']);
+check($status === 422 && $body['reason'] === 'edition-id', 'a bad id is refused');
+[$status, , $body] = $post('/api/editions', ['id' => '2029', 'label' => ""]);
+check($status === 422 && $body['reason'] === 'edition-label', 'a name tag is needed');
+[$status, , $body] = $post('/api/editions', ['id' => '2029', 'label' => '2029', 'site' => ['langs' => 'ja,fr']]);
+check($status === 422 && $body['reason'] === 'site-settings' && !is_dir($tmp . '/data/editions/2029'), 'settings are checked as the environment is, and nothing is made when they are wrong');
+[$status, , $body] = $post('/api/editions', ['id' => '2029', 'label' => '2029', 'site' => ['colour' => 'red']]);
+check($status === 422 && $body['reason'] === 'site-settings', 'an unknown setting is refused');
+[$status, , $body] = $post('/api/editions', ['id' => '2029', 'label' => '2029', 'filesFrom' => 'nope']);
+check($status === 404 && $body['reason'] === 'edition-unknown', 'files from an edition that is not there');
+copy(dirname(__DIR__) . '/source/theme.default.json', $tmp . '/data/theme.json');
+[$status, , $body] = $post('/api/editions', ['id' => '2028', 'label' => '2028 年のサイト', 'filesFrom' => '2026', 'site' => ['name' => '合成の祭 2028']]);
+unlink($tmp . '/data/theme.json');
+check($status === 200 && $body['edition']['id'] === '2028' && count($body['editions']) === 3, 'an edition is made through the front');
+check(is_file($tmp . '/data/editions/2028/theme.json') && !is_file($tmp . '/data/editions/2028/types.json'), "the operator's files are copied from the edition named, those it has");
+$lines = array_filter(explode("\n", (string) file_get_contents($tmp . '/data/audit.jsonl')));
+check(str_contains((string) end($lines), '"path":"/api/editions"'), 'making one is kept in who changed what');
+
+// ------------------------------------------------- one that cannot be served stops no other
+
+[$status] = $post('/api/editions', ['id' => '2030', 'label' => '2030']);
+file_put_contents($tmp . '/data/editions/2030/site.json', '{"name": 3}');
+[$status, $body] = $get('/e/2030/api/ping');
+check($status === 503 && $body === "not configured\n", 'an edition whose settings are wrong is not served');
+[$status] = $get('/api/ping');
+[$status2] = $get('/e/2027/api/ping');
+check($status === 200 && $status2 === 200, 'the others are');
+[$code, $out, $err] = $cli(['--rebuild']);
+check($code === 1 && str_contains($out, 'edition 2026: wrote') && str_contains($out, 'edition 2027: wrote') && str_contains($out, 'edition 2028: wrote') && str_contains($err, 'edition 2030'), '--rebuild writes every edition, and says which could not be');
+check($snapshot($tmp . '/site') === $live0, 'writing the live one again gives the same bytes');
+[$code, $out] = $cli(['--rebuild', '--edition', '2027']);
+check($code === 0 && substr_count($out, 'wrote') === 1 && str_contains($out, 'edition 2027'), '--rebuild --edition writes the one named');
+[$code, , $err] = $cli(['--rebuild', '--edition', 'nope']);
+check($code === 1 && str_contains($err, 'no edition nope'), '--rebuild --edition of one that is not there');
+[$code, , $err] = $cli(['--cron']);
+check($code === 1 && str_contains($err, 'edition 2030'), '--cron says which edition could not be opened');
+$db = new PDO('sqlite:' . $tmp . '/data/wge.sqlite');
+$report = json_decode((string) $db->query('SELECT report FROM cron_runs ORDER BY started_at DESC LIMIT 1')->fetchColumn(), true);
+check(isset($report['editions']['2027'], $report['editions']['2028']) && !isset($report['editions']['2030']) && count($report['errors'] ?? []) === 1, "cron's record: each edition being prepared, and the one that could not be opened");
+check(is_dir($tmp . '/data/editions/2027/backups'), "an edition's daily backup is in its own folder");
+
+// ------------------------------------------------- a past edition is read, never written
+
+$db->exec("UPDATE editions SET state = 'past', archive_path = '2025' WHERE id = '2028'");
+[$status, , $body] = $get('/e/2028/api/ping');
+check($status === 200 && $body['edition']['state'] === 'past' && $body['siteUrl'] === 'https://fest.example/2025/', 'a past edition is seen under the site, in its folder');
+[$status, , $body] = $post('/e/2028/api/pages/top/load', ['initialSource' => '', 'meta' => ['title' => 't', 'path' => 'index.html']]);
+check($status === 409 && $body['reason'] === 'edition-past', 'nothing is written to a past edition');
+[$status] = $get('/e/2028/api/pages');
+check($status === 200, 'it is read');
+check($db->query("SELECT COUNT(*) FROM editions WHERE state = 'live'")->fetchColumn() === 1, 'one live edition');
+$twoLive = false;
+try {
+    $db->exec("UPDATE editions SET state = 'live' WHERE id = '2027'");
+} catch (\PDOException) {
+    $twoLive = true;
+}
+check($twoLive, 'the database keeps it to one live edition');
+
+$version = PHP_VERSION;
+fwrite($failures === 0 ? STDOUT : STDERR, "php {$version} (editions): {$passes} passed, {$failures} failed\n");
+exit($failures === 0 ? 0 : 1);
