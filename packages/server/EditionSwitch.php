@@ -23,6 +23,8 @@ final class EditionSwitch
     private const MEDIA_NAME = '/^[0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf)$/D';
     /** A path the operator names to copy into the past edition's folder. */
     private const COPY_PATH = '#^[A-Za-z0-9_][A-Za-z0-9._-]*(?:/[A-Za-z0-9_][A-Za-z0-9._-]*)*$#D';
+    /** The files and folders of the root not WGE's that the look lists (rootOther), at most. */
+    public const ROOT_OTHER_MAX = 200;
     /** Where a step may be made to fail (WGE_TEST_SWITCH_FAIL), for the tests only. */
     public const STEPS = ['posts', 'archive', 'root', 'live', 'preview', 'ledger'];
 
@@ -244,6 +246,8 @@ final class EditionSwitch
             'pending' => ['from' => $this->pending($a['db']), 'to' => $this->pending($b['db'])],
             'files' => ['live' => count($aLedger), 'prepared' => count($bLedger)],
         ];
+        // Everything at the root that may be named to copy or retire, pointed to or not (§9).
+        [$report['rootOther'], $report['rootOtherTruncated']] = $this->rootOther($aLedger, array_merge(Editions::ARCHIVE_RESERVED, $firsts, $archiveOk ? [explode('/', $archive)[0]] : []), array_column($outside, 'path'));
         return [200, ['report' => $report, 'from' => $from, 'to' => $to, 'archive' => $archive, 'a' => $a, 'b' => $b, 'copy' => $copy, 'retire' => $retire, 'retired' => $retired, 'stubPaths' => $stubPaths, 'moved' => $aPosts, 'kept' => array_values(array_intersect($keep, $bPosts)), 'dropped' => $dropped]];
     }
 
@@ -1151,6 +1155,54 @@ final class EditionSwitch
             $out[] = ['path' => (string) $path, 'exists' => file_exists($this->siteDir . '/' . $path), 'pages' => array_slice($pages, 0, 5)];
         }
         return $out;
+    }
+
+    /**
+     * What may be named to copy or retire (§9, rootOther): the files and folders of the root that are
+     * not WGE's, as copyProblem lets them be named. A folder with nothing of WGE's in it is one; one
+     * with files of the live one's ledger (or pages a switch put) is looked into (en/old.html). Not
+     * media/, blog/, _wge/, the past folders (and the one asked for), nor names a path cannot have
+     * (.htaccess). Each says whether a page of the live one points to it (or into it), as outside
+     * does. At most ROOT_OTHER_MAX, in the order of their paths; the second is true when more were.
+     *
+     * @param array<string, string> $ledger the live one's
+     * @param list<string> $skip first folders left out
+     * @param list<string> $pointed the paths outside lists
+     * @return array{0: list<array{path: string, kind: string, referenced: bool}>, 1: bool}
+     */
+    private function rootOther(array $ledger, array $skip, array $pointed): array
+    {
+        $stubs = array_keys($this->moved?->all() ?? []);
+        $out = [];
+        $more = false;
+        $walk = function (string $dir) use (&$walk, &$out, &$more, $ledger, $skip, $pointed, $stubs): void {
+            $names = scandir($dir === '' ? $this->siteDir : $this->siteDir . '/' . $dir) ?: [];
+            sort($names, SORT_STRING);
+            foreach ($names as $name) {
+                $path = $dir === '' ? $name : $dir . '/' . $name;
+                $full = $this->siteDir . '/' . $path;
+                if ($more || $name === '.' || $name === '..' || preg_match(self::COPY_PATH, $path) !== 1 || ($dir === '' && in_array($name, $skip, true))
+                    || is_link($full) || isset($ledger[$path]) || $this->isStubAt($path)) {
+                    continue;
+                }
+                $isDir = is_dir($full);
+                if (!$isDir && !is_file($full)) {
+                    continue;
+                }
+                $inside = static fn (string $p): bool => str_starts_with($p, $path . '/');
+                if ($isDir && (array_filter(array_keys($ledger), $inside) !== [] || array_filter($stubs, $inside) !== [])) {
+                    $walk($path);
+                    continue;
+                }
+                if (count($out) === self::ROOT_OTHER_MAX) {
+                    $more = true;
+                    return;
+                }
+                $out[] = ['path' => $path, 'kind' => $isDir ? 'dir' : 'file', 'referenced' => array_filter($pointed, static fn (string $p): bool => $p === $path || str_starts_with($p, $path . '/')) !== []];
+            }
+        };
+        $walk('');
+        return [$out, $more];
     }
 
     /** Whether the file at $path from the site's root is a page a switch put there, as it was put (§9.2). */

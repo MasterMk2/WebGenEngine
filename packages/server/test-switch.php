@@ -345,6 +345,27 @@ unlink($root . '/info/b.html');
 [$code, $r] = $cli(['--edition-switch', 'thanks', '--dry-run', '--archive-path', '2026', '--copy', 'img,map', '--keep-posts', 'thanks-note', '--drop-posts', 'trial,hello']);
 check($code === 0 && ($r['ready'] ?? null) === true && $r['problems'] === [] && ($r['archive']['url'] ?? null) === 'https://fest.example/2026/', 'with all chosen, it is ready, and says where the past one will be');
 check(($r['stubs'] ?? null) === ['count' => 1, 'sample' => ['info/a.html']] && ($r['retire'] ?? null) === [], 'the look says where pages are put for those leaving the root (none where the new one writes): ' . json_encode($r['stubs'] ?? null));
+check(($r['rootOther'] ?? null) === [['path' => 'img', 'kind' => 'dir', 'referenced' => true], ['path' => 'logo-check.html', 'kind' => 'file', 'referenced' => false], ['path' => 'map', 'kind' => 'dir', 'referenced' => true]] && ($r['rootOtherTruncated'] ?? null) === false, 'the look lists what of the root may be copied or retired, pointed to or not (not the ledger\'s files, nor media/, blog/, _wge/): ' . json_encode($r['rootOther'] ?? null));
+// A file put by hand in a folder of the live one's pages, and names a path cannot have.
+file_put_contents($root . '/en/old.html', "古い英語のページ\n");
+file_put_contents($root . '/.htaccess', "# 運営者の設定\n");
+file_put_contents($root . '/古い資料.txt', "x\n");
+[, $r] = $cli(['--edition-switch', 'thanks', '--dry-run', '--archive-path', '2026', '--keep-posts', 'thanks-note', '--drop-posts', 'trial,hello']);
+check(array_column($r['rootOther'] ?? [], 'path') === ['en/old.html', 'img', 'logo-check.html', 'map'] && ($r['rootOther'][0] ?? null) === ['path' => 'en/old.html', 'kind' => 'file', 'referenced' => false], 'a file in a folder of its pages is looked into; .htaccess and a name a path cannot have are not listed: ' . json_encode($r['rootOther'] ?? null));
+unlink($root . '/en/old.html');
+unlink($root . '/.htaccess');
+unlink($root . '/古い資料.txt');
+// More than the limit: the first 200 by path, and it says more were.
+mkdir($root . '/zz-many', 0775);
+for ($i = 0; $i < 205; $i++) {
+    file_put_contents(sprintf('%s/zz-%03d.txt', $root, $i), "x\n");
+}
+[, $r] = $cli(['--edition-switch', 'thanks', '--dry-run', '--archive-path', 'zz-many', '--keep-posts', 'thanks-note', '--drop-posts', 'trial,hello']);
+check(count($r['rootOther'] ?? []) === 200 && ($r['rootOtherTruncated'] ?? null) === true && ($r['rootOther'][3]['path'] ?? null) === 'zz-000.txt' && !in_array('zz-many', array_column($r['rootOther'] ?? [], 'path'), true), 'at most 200, in the order of their paths, and it says more were (the past folder asked for is not listed)');
+for ($i = 0; $i < 205; $i++) {
+    unlink(sprintf('%s/zz-%03d.txt', $root, $i));
+}
+rmdir($root . '/zz-many');
 [, $r] = $cli(['--edition-switch', 'thanks', '--dry-run', '--archive-path', '2026', '--copy', 'img,map', '--keep-posts', 'thanks-note', '--drop-posts', 'trial,hello', '--no-stubs']);
 check(($r['stubs']['count'] ?? null) === 0 && ($r['ready'] ?? null) === true, 'none with --no-stubs');
 $retireLook = static function (array $retire) use ($cli): array {
@@ -551,6 +572,8 @@ check($code === 0 && ($r['ready'] ?? null) === true && ($r['stubs'] ?? null) ===
 check(($r['reason'] ?? null) === 'retire-path' && ($r['path'] ?? null) === 'logo-check.html', 'a page put by a switch is not retired');
 [$code, $r] = $cli(['--edition-switch', '2027', '--archive-path', '2026-thanks', '--copy', 'logo-check.html', '--dry-run']);
 check(in_array('copy-path', array_column($r['problems'] ?? [], 'reason'), true), 'nor copied');
+[, $r] = $cli(['--edition-switch', '2027', '--archive-path', '2026-thanks', '--dry-run']);
+check(($r['rootOther'] ?? null) === [['path' => 'img', 'kind' => 'dir', 'referenced' => true], ['path' => 'map', 'kind' => 'dir', 'referenced' => false]], 'the look lists neither the pages put by switches (nor a folder for one in it) nor the past folders: ' . json_encode($r['rootOther'] ?? null));
 $third = ['--edition-switch', '2027', '--archive-path', '2026-thanks', '--copy', 'img'];
 $rootBefore = $snapshot($root);
 $movedBefore = $movedRows();
