@@ -327,14 +327,14 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .new-field { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .new-post-row label { white-space: nowrap; }
 .new-field[hidden] { display: none; }
-/* A new page's address (site.md §3.1): the site's address (or a folder chosen), the name typed and
-   .html read as one field, as the address will be. */
+/* A new page's address (site.md §6.1): "/" (or a folder chosen), the name typed and .html read as
+   one field, as the address will be; the site's own address is said in the line under it. */
 #new-path-field { flex: 1 1 20em; flex-wrap: wrap; }
 .address-box { display: inline-flex; align-items: center; flex: 1 1 12em; max-width: 100%; min-width: 0; cursor: text; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-family: var(--mono); font-size: 14px; }
 .address-box:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .address-box select { flex: 0 1 auto; width: auto; min-width: 0; max-width: 14em; text-overflow: ellipsis; min-height: 32px; padding: 0 2px 0 8px; border: 0; border-right: 1px solid var(--line); border-radius: 6px 0 0 6px; background: var(--bg); color: var(--muted); font: inherit; }
 .address-box select[hidden], .address-root[hidden], .address-ext[hidden] { display: none; }
-.address-root { flex: 0 1 auto; min-width: 0; padding-left: 8px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 14em; }
+.address-root { flex: none; padding-left: 8px; color: var(--muted); white-space: nowrap; }
 .new-post-row .address-box input { flex: 0 1 auto; width: 10ch; min-width: 4ch; max-width: 100%; padding: 6px 0; border: 0; border-radius: 0; font: inherit; outline: none; }
 .address-ext { padding-right: 8px; color: var(--muted); }
 .address-box select:not([hidden]) ~ input { padding-left: 6px; }

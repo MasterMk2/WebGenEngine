@@ -397,17 +397,7 @@ function showKind() {
   showAddress(page);
 }
 
-// ------------------------------------------------ a new page's address (site.md §3.1)
-
-// The site's address before the name, as the person reads it ("fest.example/2027/"), or "/".
-function rootWords() {
-  try {
-    const url = new URL(siteUrl);
-    return `${url.host}${url.pathname.replace(/\/?$/, '/')}`;
-  } catch {
-    return '/';
-  }
-}
+// ------------------------------------------------ a new page's address (site.md §6.1)
 
 // The address's field, for a page; a post has a date instead.
 function showAddress(on) {
@@ -418,18 +408,19 @@ function showAddress(on) {
   checkAddress();
 }
 
-// The folders the site's pages are in, to choose before the name; with none, the site's address alone.
+// The folders the site's pages are in, to choose before the name ("/", "/en/"); with none, a "/" alone.
+// The site's own address (long for an edition being prepared) is said in the line under the field,
+// so that the folder, which tells the choices apart, is never cut off here.
 function fillFolders() {
   const select = $('new-folder');
   const folders = foldersOf(sitePagesNow.map((p) => p.path));
   const chosen = select.value;
-  const root = rootWords();
-  select.replaceChildren(new Option(root, ''), ...folders.map((f) => new Option(`${root}${f}`, f)));
+  select.replaceChildren(new Option('/', ''), ...folders.map((f) => new Option(`/${f}`, f)));
   select.value = folders.includes(chosen) ? chosen : '';
   select.hidden = folders.length === 0;
   select.disabled = select.hidden || $('new-path').disabled;
   $('new-root').hidden = !select.hidden;
-  $('new-root').textContent = root;
+  $('new-root').textContent = '/';
 }
 
 // The line under the form says where the page will be seen, or what is wrong, as the name is typed.
