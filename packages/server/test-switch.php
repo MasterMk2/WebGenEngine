@@ -139,6 +139,8 @@ $request = static function (string $method, string $path, ?array $json = null) u
     return [$status, $out, is_array($decoded) ? $decoded : null];
 };
 $post = static fn (string $path, array $json): array => $request('POST', $path, $json);
+// What the server answered and what it said in its log, for a failure's message.
+$explain = static fn (int $status, string $raw): string => $status . ' ' . substr($raw, 0, 1500) . ' | log: ' . substr((string) @file_get_contents($tmp . '/server.log'), -2000);
 $get = static fn (string $path): array => $request('GET', $path);
 
 /** @return array{0: int, 1: array<string, mixed>|null, 2: string} exit code, the report, standard error */
@@ -434,8 +436,8 @@ foreach (['posts', 'preview', 'live', 'archive', 'ledger'] as $step) {
     check([$postsOf(''), $postsOf('/e/2026'), $postsOf('/e/thanks')] === $postsBefore, "taking back, failing at {$step}: the posts are where they were");
     check(array_filter(array_keys($snapshot($thanksDir)), static fn (string $p): bool => str_ends_with($p, '.html')) === [], "taking back, failing at {$step}: nothing is written where it was prepared");
 }
-[$status, , $r] = $post('/api/editions/undo-switch', []);
-check($status === 200 && ($r['ok'] ?? null) === true, 'taken back through the front: ' . json_encode($r));
+[$status, $raw, $r] = $post('/api/editions/undo-switch', []);
+check($status === 200 && ($r['ok'] ?? null) === true, 'taken back through the front: ' . $explain($status, $raw));
 [, , $list] = $get('/api/editions');
 check(array_column($list['editions'] ?? [], 'state', 'id') === ['2026' => 'live', 'thanks' => 'preparing'], 'the ledger is as before the switch');
 $undone = $snapshot($root);
@@ -450,8 +452,8 @@ check($status === 409 && $r['reason'] === 'nothing-to-undo', 'it is taken back o
 
 // ------------------------------------------------- the switch through the front, then a third edition
 
-[$status, , $r] = $post('/api/editions/thanks/switch', ['archivePath' => '2026', 'copy' => ['img', 'map'], 'keepPosts' => ['thanks-note'], 'dropPosts' => ['trial']]);
-check($status === 200 && ($r['ok'] ?? null) === true, 'the switch through the front: ' . json_encode($r));
+[$status, $raw, $r] = $post('/api/editions/thanks/switch', ['archivePath' => '2026', 'copy' => ['img', 'map'], 'keepPosts' => ['thanks-note'], 'dropPosts' => ['trial']]);
+check($status === 200 && ($r['ok'] ?? null) === true, 'the switch through the front: ' . $explain($status, $raw));
 $audit = (string) file_get_contents($data . '/audit.jsonl');
 check(str_contains($audit, '"path":"/api/editions/thanks/switch"'), 'who switched is kept in who changed what');
 [$code, , $err] = $cli(['--edition-create', '2027', '--label', '2027 年のサイト', '--site-name', '合成の祭 2027']);
@@ -476,8 +478,8 @@ check($postsOf('') === ['live' => ['hello', 'later', 'memo', 'thanks-note'], 'de
 $before = $snapshot($root);
 [$code] = $cli(['--rebuild']);
 check($code === 0 && $snapshot($root) === $before, '--rebuild with two past editions gives the same bytes');
-[$status, , $r] = $post('/api/editions/undo-switch', []);
-check($status === 200 && !is_dir($root . '/2026-thanks') && is_dir($root . '/2026') && str_contains((string) file_get_contents($root . '/index.html'), 'ご来場ありがとうございました'), 'taking the last back: the thank-you one live again, the first one still in 2026/: ' . $status . ' ' . json_encode($r, JSON_UNESCAPED_UNICODE) . ' ' . (is_dir($root . '/2026-thanks') ? json_encode(array_keys($snapshot($root . '/2026-thanks'))) : ''));
+[$status, $raw, $r] = $post('/api/editions/undo-switch', []);
+check($status === 200 && !is_dir($root . '/2026-thanks') && is_dir($root . '/2026') && str_contains((string) file_get_contents($root . '/index.html'), 'ご来場ありがとうございました'), 'taking the last back: the thank-you one live again, the first one still in 2026/: ' . $explain($status, $raw) . ' ' . (is_dir($root . '/2026-thanks') ? json_encode(array_keys($snapshot($root . '/2026-thanks'))) : ''));
 [, , $list] = $get('/api/editions');
 check(array_column($list['editions'] ?? [], 'state', 'id') === ['thanks' => 'live', '2026' => 'past', '2027' => 'preparing'], 'the ledger after it');
 
