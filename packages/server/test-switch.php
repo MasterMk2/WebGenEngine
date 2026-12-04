@@ -141,8 +141,12 @@ $request = static function (string $method, string $path, ?array $json = null) u
     return [$status, $out, is_array($decoded) ? $decoded : null];
 };
 $post = static fn (string $path, array $json): array => $request('POST', $path, $json);
-// What the server answered and what it said in its log, for a failure's message.
-$explain = static fn (int $status, string $raw): string => $status . ' ' . substr($raw, 0, 1500) . ' | log: ' . substr((string) @file_get_contents($tmp . '/server.log'), -2000);
+// What the server answered and what it said in its log, for a failure's message; with no answer,
+// how the server's process is (ended by a signal, and which).
+$explain = static function (int $status, string $raw) use ($tmp, &$server): string {
+    $process = $status === 0 && is_resource($server) ? ' | server: ' . json_encode(array_intersect_key(proc_get_status($server), array_flip(['running', 'exitcode', 'signaled', 'termsig', 'stopped']))) : '';
+    return $status . ' ' . substr($raw, 0, 1500) . $process . ' | log: ' . substr((string) @file_get_contents($tmp . '/server.log'), -2000);
+};
 $get = static fn (string $path): array => $request('GET', $path);
 
 /** @return array{0: int, 1: array<string, mixed>|null, 2: string} exit code, the report, standard error */
