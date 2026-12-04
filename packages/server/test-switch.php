@@ -392,6 +392,17 @@ check($status === 422 && ($body['reason'] ?? null) === 'retire-path' && ($body['
 [$status, , $body] = $post('/api/editions/thanks/switch/preview', ['archivePath' => '2026', 'retire' => 'logo-check.html']);
 [$status2, , $body2] = $post('/api/editions/thanks/switch/preview', ['archivePath' => '2026', 'stubs' => 'no']);
 check($status === 400 && $status2 === 400, 'retire must be a list, stubs true or false');
+// A link at the root, to a folder outside the site: never copied, retired or written through.
+mkdir($tmp . '/outside', 0775);
+file_put_contents($tmp . '/outside/x.txt', "外\n");
+symlink($tmp . '/outside', $root . '/ext');
+check(array_slice($retireLook(['ext/x.txt']), 0, 3) === [1, 'retire-path', 'ext/x.txt'] && array_slice($retireLook(['ext']), 0, 3) === [1, 'retire-path', 'ext'], 'a file through a link, or the link, is not retired');
+[, $r] = $cli(['--edition-switch', 'thanks', '--dry-run', '--archive-path', '2026', '--copy', 'ext/x.txt', '--keep-posts', 'thanks-note', '--drop-posts', 'trial,hello']);
+check(in_array('copy-path', array_column($r['problems'] ?? [], 'reason'), true), 'nor copied');
+[, $r] = $cli(['--edition-switch', 'thanks', '--dry-run', '--archive-path', 'ext/2026', '--keep-posts', 'thanks-note', '--drop-posts', 'trial,hello']);
+check(in_array('archive-taken', array_column($r['problems'] ?? [], 'reason'), true), 'nor is a past folder made through it');
+unlink($root . '/ext');
+check(is_file($tmp . '/outside/x.txt'), 'and nothing outside the site was touched');
 file_put_contents($root . '/info/b.html', "手で置いた\n");
 [$code, , , $r] = $retireLook(['info/b.html']);
 check($code === 0 && ($r['ready'] ?? null) === true && ($r['retire'] ?? null) === ['info/b.html'] && ($r['stubs']['count'] ?? null) === 1, 'a file retired frees its path for the new live one (no page is put where it writes)');

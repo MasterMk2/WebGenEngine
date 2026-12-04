@@ -145,6 +145,24 @@ $site = getenv('WGE_SITE_DIR') ?: $data . '/site';
 if (!is_dir($data)) {
     mkdir($data, 0775, true);
 }
+// Editions being prepared are written apart from the live site: never in its folder (taking one off
+// moves its folder, editions.md §8.1).
+if ($previewDir !== null) {
+    $real = static fn (string $path): string => rtrim((string) (realpath($path) ?: $path), '/');
+    if ($real($previewDir) === $real($site) || str_starts_with($real($previewDir) . '/', $real($site) . '/')) {
+        return $refuse('WGE_PREVIEW_DIR must be outside WGE_SITE_DIR');
+    }
+}
+// For the tests only: WGE_TEST_ADMIN=1 waits at a point while WGE_DATA/.test-wait-<point> is there
+// (up to 30 s), and fails it where WGE_DATA/.test-fail-<point> is (editions.md §13).
+$testHook = getenv('WGE_TEST_ADMIN') === '1' ? static function (string $point) use ($data): void {
+    for ($i = 0; $i < 300 && is_file($data . '/.test-wait-' . $point); $i++) {
+        usleep(100_000);
+    }
+    if (is_file($data . '/.test-fail-' . $point)) {
+        throw new \RuntimeException('made to fail at ' . $point . ' (WGE_TEST_ADMIN)');
+    }
+} : null;
 // One connection to each database in a run (a switch opens an edition more than once, editions.md §9).
 $openDatabase = static function (string $dir): PDO {
     static $open = [];
@@ -170,7 +188,7 @@ $cron = new Cron($db, $data, command: PHP_SAPI === 'cli' ? [] : Cron::command(PH
 // The backups in each edition's backups/ (operations.md §3); WGE_BACKUPS=0 stops the daily ones.
 $dailyBackups = !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true);
 $env = static fn (string $name): string => (string) getenv($name);
-$editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl);
+$editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl, testHook: $testHook);
 // The pages a switch put at the root for those moved to a past edition's folder (editions.md §9.2).
 $movedPages = new MovedPages($db);
 
@@ -298,7 +316,7 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
 $failAt = (string) getenv('WGE_TEST_SWITCH_FAIL');
 $switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages);
 // An edition's settings, theme and types, and taking one off, for the front (editions.md §4, §6, §8.1).
-$admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $packages . '/source', $env, $previewDir);
+$admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $packages . '/source', $env, $previewDir, $testHook);
 if ($switchRun || $undoRun) {
     if (!$editions->exist()) {
         fwrite(STDERR, "wge: this server keeps no editions\n");

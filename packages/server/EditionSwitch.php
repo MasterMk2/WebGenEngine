@@ -142,6 +142,8 @@ final class EditionSwitch
             $first = explode('/', $archive)[0];
             if (in_array($first, $firsts, true)) {
                 $problems[] = ['reason' => 'archive-taken', 'message' => $first . '/ はほかの過去のエディションの場所です'];
+            } elseif (!$this->linkFree($archive)) {
+                $problems[] = ['reason' => 'archive-taken', 'message' => $archive . '/ の道の途中にリンクがあります（サイトの外に書くことになるため）'];
             } elseif ($this->blocked($archive)) {
                 $problems[] = ['reason' => 'archive-taken', 'message' => $archive . '/ はサイトの中にもうあります（空でないフォルダかファイル）'];
             }
@@ -336,7 +338,7 @@ final class EditionSwitch
             // Where a page left the root and none is written now: a page that sends on to the past folder.
             $siteUrl = $this->editions->siteUrlOf(Editions::placed($from, 'live'));
             foreach ($plan['stubPaths'] as $path) {
-                if (file_exists($root . '/' . $path) || is_link($root . '/' . $path)) {
+                if (file_exists($root . '/' . $path) || is_link($root . '/' . $path) || !$this->linkFree($path)) {
                     continue;
                 }
                 $html = MovedPages::page($path, $archive, $from['label'], $siteUrl);
@@ -546,6 +548,8 @@ final class EditionSwitch
                 $path = (string) $path;
                 if (!is_file($store . '/' . $path)) {
                     $problems[] = ['reason' => 'retired-missing', 'path' => $path, 'message' => '根から外したファイルの控え（switch-retired/' . $last['n'] . '/）がありません'];
+                } elseif (!$this->linkFree($path)) {
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '根から外したファイルを戻す道の途中にリンクがあります'];
                 } elseif (!isset($bLedger[$path]) && !isset($aLedger[$path]) && $this->occupied($path)) {
                     $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '根から外したファイルを戻す場所に、ほかのファイルがあります'];
                 }
@@ -1092,6 +1096,9 @@ final class EditionSwitch
         if (in_array($first, Editions::ARCHIVE_RESERVED, true) || in_array($first, $firsts, true)) {
             return $first . '/ は写せません（画像は自動で写す・ブログと過去のエディションはサイトの根のまま）';
         }
+        if (!$this->linkFree($path)) {
+            return 'リンク（またはリンクを通る道）は写せません（サイトの外を指しうるため）';
+        }
         if (!file_exists($this->siteDir . '/' . $path)) {
             return 'サイトの根にありません';
         }
@@ -1203,6 +1210,28 @@ final class EditionSwitch
         };
         $walk('');
         return [$out, $more];
+    }
+
+    /**
+     * Whether $path, from the site's root, goes through no link (none of its folders, nor itself, is
+     * one) and so stays in the site: what is copied, taken off, or written there never leaves it.
+     */
+    private function linkFree(string $path): bool
+    {
+        $at = $this->siteDir;
+        foreach (explode('/', $path) as $part) {
+            if ($part === '' || $part === '.' || $part === '..') {
+                return false;
+            }
+            $at .= '/' . $part;
+            if (is_link($at)) {
+                return false;
+            }
+            if (!file_exists($at)) {
+                return true;
+            }
+        }
+        return true;
     }
 
     /** Whether the file at $path from the site's root is a page a switch put there, as it was put (§9.2). */

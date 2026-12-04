@@ -49,6 +49,8 @@ final class Editions
         private readonly ?string $previewDir = null,
         private readonly ?string $previewUrl = null,
         ?\Closure $now = null,
+        /** For the tests only (WGE_TEST_ADMIN): a hook at a point (create) that waits while the test holds it */
+        private readonly ?\Closure $testHook = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -294,6 +296,23 @@ final class Editions
      */
     public function create(mixed $input, \Closure $env): array
     {
+        // One at a time (the command line's and the front's): two made with one id never both pass
+        // the checks, and one that fails never takes away the folder another made.
+        $handle = @fopen($this->dataDir . '/.editions-create.lock', 'c');
+        if ($handle === false || !flock($handle, LOCK_EX)) {
+            return [500, ['ok' => false, 'reason' => 'storage']];
+        }
+        try {
+            return $this->createLocked($input, $env);
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    /** @return array{0: int, 1: array<string, mixed>} */
+    private function createLocked(mixed $input, \Closure $env): array
+    {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
@@ -359,13 +378,22 @@ final class Editions
             }
         }
 
+        if ($this->testHook !== null) {
+            ($this->testHook)('create');
+        }
         // The folder, the settings, the operator's files, the database; the ledger last, so a
-        // failure before leaves no edition (its folder is taken away again).
-        $made = !is_dir($dir);
-        try {
-            if ($made) {
-                mkdir($dir, 0775, true);
+        // failure before leaves no edition (its folder is taken away again, only when this made it).
+        $made = false;
+        if (!is_dir($dir)) {
+            if (!is_dir(dirname($dir))) {
+                @mkdir(dirname($dir), 0775, true);
             }
+            if (!@mkdir($dir, 0775)) {
+                return [409, ['ok' => false, 'reason' => 'edition-exists']];
+            }
+            $made = true;
+        }
+        try {
             file_put_contents($dir . '/' . self::SETTINGS_FILE, json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
             if ($from !== null) {
                 $source = $this->dataOf($from);

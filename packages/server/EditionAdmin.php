@@ -36,6 +36,13 @@ final class EditionAdmin
         private readonly \Closure $env,
         /** WGE_PREVIEW_DIR, where editions being prepared are written (each in its id's folder); null: in their data */
         private readonly ?string $previewDir,
+        /**
+         * For the tests only (WGE_TEST_ADMIN): given a point (lock, write, rebuild), waits while the
+         * test holds it, or throws where the test makes it fail. Null: nothing.
+         *
+         * @var (\Closure(string): void)|null
+         */
+        private readonly ?\Closure $testHook = null,
     ) {
     }
 
@@ -131,32 +138,33 @@ final class EditionAdmin
         if (is_string($checked)) {
             return $refuse($key, $checked);
         }
-        // The kind of site stays: its pages' paths and which pages are posts follow from it (§4). A
-        // site may be given a blog while none of its pages would become a post (a switch needs one
-        // to take the live one's posts: blog-needed, §9).
-        $file = $this->editions->dataOf($row) . '/' . Editions::SETTINGS_FILE;
-        $now = Editions::readSettings($file);
-        if (is_array($now)) {
-            foreach (['name' => 'サイトの名前', 'blogTitle' => 'ブログの名前'] as $k => $word) {
-                $was = ($now[$k] ?? '') !== '';
-                if ($was === (($settings[$k] ?? '') !== '')) {
-                    continue;
-                }
-                if ($k === 'blogTitle' && !$was && ($now['name'] ?? '') !== '' && ($settings['name'] ?? '') !== '') {
-                    if ($this->pathless($row) === 0) {
+        return $this->locked($row, function (array $row) use ($settings, $refuse): array {
+            // The kind of site stays: its pages' paths and which pages are posts follow from it (§4).
+            // A site may be given a blog while none of its pages would become a post (a switch needs
+            // one to take the live one's posts: blog-needed, §9). A site.json that cannot be read
+            // says nothing of it: the kind is taken from what is written instead.
+            $file = $this->editions->dataOf($row) . '/' . Editions::SETTINGS_FILE;
+            $now = Editions::readSettings($file);
+            if (is_string($now)) {
+                $now = $this->kindOnDisk($row);
+            }
+            if (is_array($now)) {
+                foreach (['name' => 'サイトの名前', 'blogTitle' => 'ブログの名前'] as $k => $word) {
+                    $was = ($now[$k] ?? '') !== '';
+                    if ($was === (($settings[$k] ?? '') !== '')) {
                         continue;
                     }
-                    return $refuse($k, 'ブログの名前を付けられるのは、道の無いページが無いときだけです（付けると、そのページはブログの記事になります）');
+                    if ($k === 'blogTitle' && !$was && ($now['name'] ?? '') !== '' && ($settings['name'] ?? '') !== '') {
+                        if ($this->pathless($row) === 0) {
+                            continue;
+                        }
+                        return $refuse($k, 'ブログの名前を付けられるのは、道の無いページが無いときだけです（付けると、そのページはブログの記事になります）');
+                    }
+                    return $refuse($k, $word . 'を空にする・空から付けることはできません（サイトの種類が変わるため）');
                 }
-                return $refuse($k, $word . 'を空にする・空から付けることはできません（サイトの種類が変わるため）');
             }
-        }
-        $lock = $this->editions->lockShared();
-        if ($lock === null) {
-            return self::busy();
-        }
-        try {
             $bytes = json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+            $this->hook('write');
             [$error, $rewrote, $unserved] = $this->replace($row, $file, $bytes, null);
             if ($error !== null) {
                 return $error;
@@ -166,9 +174,7 @@ final class EditionAdmin
                 $out[$k] = $settings[$k] ?? '';
             }
             return [200, ['ok' => true, 'edition' => Editions::said($row) + ['url' => $this->editions->siteUrlOf($row), 'createdAt' => $row['created_at']], 'settings' => $out, 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved])];
-        } finally {
-            $this->editions->unlock($lock);
-        }
+        });
     }
 
     // ------------------------------------------------------------ the theme (editions.md §4, rendering.md §4)
@@ -190,7 +196,6 @@ final class EditionAdmin
             return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'theme と expectedHash（読んだときの hash。無ければ null）が要ります']];
         }
         $theme = $input['theme'];
-        $file = $this->editions->dataOf($row) . '/theme.json';
         if ($theme !== null) {
             // Checked as the renderer checks the theme it is given: only numbers with units, colours
             // and names it knows, so nothing can be put into the CSS (rendering.md §4).
@@ -200,32 +205,30 @@ final class EditionAdmin
             } catch (RenderError $e) {
                 return [422, ['ok' => false, 'reason' => 'theme-invalid', 'key' => $e->key, 'message' => $e->getMessage()]];
             }
+        }
+        return $this->locked($row, function (array $row) use ($theme, $raw, $input): array {
+            $file = $this->editions->dataOf($row) . '/theme.json';
             // Where fonts are loaded from makes readers' browsers reach another server: the
             // operator's file and the design screen decide it, never this way (foundation.md §1).
-            [$now] = self::readJson($file, true);
-            $before = is_array($now) && is_array($now['font'] ?? null) ? ($now['font']['stylesheet'] ?? null) : null;
-            if (($theme['font']['stylesheet'] ?? null) !== $before) {
-                return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => '書体の読み込み先（font.stylesheet）はここでは変えられません。書体はデザインの画面で選んでください']];
+            if ($theme !== null) {
+                [$now] = self::readJson($file, true);
+                $before = is_array($now) && is_array($now['font'] ?? null) ? ($now['font']['stylesheet'] ?? null) : null;
+                if (($theme['font']['stylesheet'] ?? null) !== $before) {
+                    return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => '書体の読み込み先（font.stylesheet）はここでは変えられません。書体はデザインの画面で選んでください']];
+                }
             }
-        }
-        $lock = $this->editions->lockShared();
-        if ($lock === null) {
-            return self::busy();
-        }
-        try {
             $hash = is_file($file) ? hash_file('sha256', $file) : null;
             if ($hash !== $input['expectedHash']) {
                 return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => 'テーマがほかの人に変えられました。読み直してから直してください']];
             }
+            $this->hook('write');
             $bytes = $theme === null ? null : self::encode($raw->theme);
             [$error, $rewrote, $unserved] = $this->replace($row, $file, $bytes, 'theme');
             if ($error !== null) {
                 return $error;
             }
             return [200, ['ok' => true, 'theme' => $theme === null ? null : $raw->theme, 'hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved])];
-        } finally {
-            $this->editions->unlock($lock);
-        }
+        });
     }
 
     // ------------------------------------------------------------ the data types (editions.md §4, data.md §2)
@@ -270,8 +273,6 @@ final class EditionAdmin
             return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'types と expectedHash（読んだときの hash。無ければ null）が要ります。dryRun は真偽です']];
         }
         $types = $input['types'];
-        $dataDir = $this->editions->dataOf($row);
-        $file = $dataDir . '/types.json';
         $invalid = static fn (string $message, ?string $key = null): array => [422, ['ok' => false, 'reason' => 'types-invalid', 'message' => $message] + ($key === null ? [] : ['key' => $key])];
         // Checked as they are read (data.md §2), and with the plugins' types that are on (plugins.md
         // §3): a type of the same name as a plugin's would turn that plugin off.
@@ -285,40 +286,113 @@ final class EditionAdmin
                 return $invalid($e->getMessage(), $e->key);
             }
         }
-        [$now] = self::readJson($file, true);
-        $before = $this->pluginsOf($dataDir, is_array($now) ? $now : null);
-        $after = $this->pluginsOf($dataDir, $types);
-        if (is_string($after)) {
-            return $invalid($after);
-        }
-        $states = array_column($after['list'] ?? [], null, 'id');
-        foreach (is_array($before) ? ($before['list'] ?? []) : [] as $plugin) {
-            if ($plugin['state'] === 'on' && ($states[$plugin['id']]['state'] ?? null) === 'clash') {
-                return $invalid('プラグイン「' . $plugin['name'] . '」の型と合いません: ' . $states[$plugin['id']]['problem']['message'], 'types');
+        // What is there now (the plugins and the things), looked at under the locks when it is written.
+        $look = function (array $row) use ($types, $invalid): array {
+            $dataDir = $this->editions->dataOf($row);
+            [$now] = self::readJson($dataDir . '/types.json', true);
+            $before = $this->pluginsOf($dataDir, is_array($now) ? $now : null);
+            $after = $this->pluginsOf($dataDir, $types);
+            if (is_string($after)) {
+                return [$invalid($after), []];
             }
-        }
-        $affected = $this->affected($row, $before, $after);
+            $states = array_column($after['list'] ?? [], null, 'id');
+            foreach (is_array($before) ? ($before['list'] ?? []) : [] as $plugin) {
+                if ($plugin['state'] === 'on' && ($states[$plugin['id']]['state'] ?? null) === 'clash') {
+                    return [$invalid('プラグイン「' . $plugin['name'] . '」の型と合いません: ' . $states[$plugin['id']]['problem']['message'], 'types'), []];
+                }
+            }
+            return [null, $this->affected($row, $before, $after)];
+        };
         if ($dryRun) {
-            return [200, ['ok' => true, 'affected' => $affected]];
+            [$refused, $affected] = $look($row);
+            return $refused ?? [200, ['ok' => true, 'affected' => $affected]];
         }
-        $lock = $this->editions->lockShared();
-        if ($lock === null) {
-            return self::busy();
-        }
-        try {
+        return $this->locked($row, function (array $row) use ($look, $types, $raw, $input): array {
+            [$refused, $affected] = $look($row);
+            if ($refused !== null) {
+                return $refused;
+            }
+            $file = $this->editions->dataOf($row) . '/types.json';
             $hash = is_file($file) ? hash_file('sha256', $file) : null;
             if ($hash !== $input['expectedHash']) {
                 return [409, ['ok' => false, 'reason' => 'types-changed', 'hash' => $hash, 'message' => 'データの型がほかの人に変えられました。読み直してから直してください']];
             }
+            $this->hook('write');
             $bytes = $types === null ? null : self::encode($raw->types);
             [$error, $rewrote, $unserved] = $this->replace($row, $file, $bytes, 'types');
             if ($error !== null) {
                 return $error;
             }
             return [200, ['ok' => true, 'types' => $types === null ? null : $raw->types, 'hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote, 'affected' => $affected] + ($unserved === null ? [] : ['unserved' => $unserved])];
+        });
+    }
+
+    /**
+     * Runs $change under the server's lock, shared (no switch starts meanwhile, editors' saves go
+     * on), and the edition's own, exclusive (one change of its files at a time: a second waits, then
+     * finds the hash changed). The edition's row is read again inside: a switch or its undo may have
+     * moved it since it was first read (editions.md §6).
+     *
+     * @param \Closure(array): array{0: int, 1: array<string, mixed>} $change given the row as it is now
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function locked(array $row, \Closure $change): array
+    {
+        $this->hook('lock');
+        $lock = $this->editions->lockShared();
+        if ($lock === null) {
+            return self::busy();
+        }
+        $own = null;
+        try {
+            $now = $this->editions->find($row['id']);
+            if ($now === null) {
+                return [404, ['ok' => false, 'reason' => 'edition-unknown']];
+            }
+            if ($now['state'] === 'past') {
+                return [409, ['ok' => false, 'reason' => 'edition-past']];
+            }
+            if ($now['state'] !== $row['state'] || $now['dir'] !== $row['dir']) {
+                return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'エディションが入れ替えなどで変わりました。読み直してからもう一度']];
+            }
+            $own = @fopen($this->editions->dataOf($now) . '/.admin.lock', 'c');
+            if ($own === false || !flock($own, LOCK_EX)) {
+                throw new \RuntimeException('cannot hold the edition\'s lock');
+            }
+            return $change($now);
         } finally {
+            if (is_resource($own)) {
+                flock($own, LOCK_UN);
+                fclose($own);
+            }
             $this->editions->unlock($lock);
         }
+    }
+
+    /** The tests' hook at $point (testHook): nothing otherwise. */
+    private function hook(string $point): void
+    {
+        if ($this->testHook !== null) {
+            ($this->testHook)($point);
+        }
+    }
+
+    /**
+     * The kind of site an edition was, from what it wrote, where its site.json cannot be read: a
+     * site when its ledger has files, with a blog when its blog's folder is there. Null when it
+     * wrote nothing (anything goes). Said as site.json would say it ("x" for a name).
+     *
+     * @return array{name: string, blogTitle: string}|null
+     */
+    private function kindOnDisk(array $row): ?array
+    {
+        $db = ($this->database)($this->editions->dataOf($row));
+        $files = (int) $db->query('SELECT COUNT(*) FROM site_files')->fetchColumn();
+        $blog = is_dir($this->editions->siteDirOf($row) . '/blog');
+        if ($files === 0 && !$blog) {
+            return null;
+        }
+        return ['name' => $files > 0 ? 'x' : '', 'blogTitle' => $blog ? 'x' : ''];
     }
 
     /** 409 not-a-site for an edition that is not a site of pages (types are a site's only, data.md §2). */
@@ -522,7 +596,29 @@ final class EditionAdmin
             error_log('wge: the edition ' . $row['id'] . ' could not be opened with the new ' . basename($file) . ': ' . $edition);
             return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '書いたあと開き直せなかったので、前のファイルに戻しました: ' . $edition]], 0, null];
         }
-        return [null, count($edition['api']->rebuildSite()), null];
+        try {
+            $this->hook('rebuild');
+            return [null, count($edition['api']->rebuildSite()), null];
+        } catch (\Throwable $e) {
+            // Stopped while the pages were written again: the file before, and the pages written
+            // with it again, as far as that goes.
+            error_log('wge: writing the edition ' . $row['id'] . ' again with the new ' . basename($file) . ' failed: ' . $e->getMessage());
+            $restored = false;
+            try {
+                $put($old);
+                if ($kept !== null) {
+                    @unlink($kept);
+                }
+                $again = ($this->open)($row);
+                if (!is_string($again)) {
+                    $again['api']->rebuildSite();
+                    $restored = true;
+                }
+            } catch (\Throwable $back) {
+                error_log('wge: and putting the edition ' . $row['id'] . ' back failed: ' . $back->getMessage());
+            }
+            return [[500, ['ok' => false, 'reason' => 'storage', 'restored' => $restored, 'message' => 'ページの書き直しの途中で止まりました' . ($restored ? '。前のファイルに戻して書き直しました' : '。前のファイルに戻せませんでした（運営者に --rebuild を頼んでください）') . ': ' . $e->getMessage()]], 0, null];
+        }
     }
 
     /** Keeps a file's bytes before it is replaced: history/<kind>-<UTC>.json, the newest HISTORY of the kind. */

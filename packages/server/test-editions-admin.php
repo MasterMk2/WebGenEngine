@@ -54,6 +54,10 @@ $env = [
     'WGE_PREVIEW_DIR' => $preview,
     'WGE_PREVIEW_URL' => 'https://preview.fest.example/',
     'WGE_BACKUPS' => '0',
+    // Two workers, so that two requests run at once (the edition's lock), and the tests' hooks (the
+    // points where a request waits while WGE_DATA/.test-wait-<point> is there, or fails).
+    'PHP_CLI_SERVER_WORKERS' => '2',
+    'WGE_TEST_ADMIN' => '1',
     'PATH' => (string) getenv('PATH'),
 ];
 
@@ -136,8 +140,8 @@ $get = static fn (string $path): array => $request('GET', $path);
 $explain = static fn (int $status, string $raw): string => $status . ' ' . substr($raw, 0, 800) . ' | log: ' . substr((string) @file_get_contents($tmp . '/server.log'), -1200);
 
 /** @return array{0: int, 1: string, 2: string} */
-$cli = static function (array $args) use ($entry, $env): array {
-    $proc = proc_open(array_merge([PHP_BINARY, $entry], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+$cli = static function (array $args, array $more = []) use ($entry, $env): array {
+    $proc = proc_open(array_merge([PHP_BINARY, $entry], $args), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $more + $env);
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -151,6 +155,32 @@ $publish = static function (string $prefix, string $id, string $source, ?array $
 };
 $entryOf = static fn (array $fields): string => json_encode(['v' => 1, 'fields' => (object) $fields], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
 $sha = static fn (string $file): ?string => is_file($file) ? hash_file('sha256', $file) : null;
+// A request sent and left to run (its answer read later with $answer): for two at once, or one held at a hook.
+$send = static function (string $path, array $json) use ($key, $client, &$port) {
+    $body = json_encode($json, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $ts = (string) (int) floor(microtime(true) * 1000);
+    $nonce = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+    $sock = fsockopen('127.0.0.1', $port, $errno, $errstr, 5);
+    fwrite($sock, "POST {$path} HTTP/1.1\r\nHost: 127.0.0.1:{$port}\r\nx-svc-client: {$client}\r\nx-svc-timestamp: {$ts}\r\nx-svc-nonce: {$nonce}\r\nx-svc-actor: tester\r\nx-svc-signature: " . SvcAuth::sign($key, $client, 'POST', $path, $ts, $nonce, 'tester', $body) . "\r\ncontent-type: application/json\r\nx-wge-request: 1\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
+    return $sock;
+};
+/** @return array{0: int, 1: array<string, mixed>|null} */
+$answer = static function ($sock): array {
+    stream_set_timeout($sock, 60);
+    $raw = (string) stream_get_contents($sock);
+    fclose($sock);
+    $status = preg_match('#^HTTP/\S+ (\d{3})#', $raw, $m) === 1 ? (int) $m[1] : 0;
+    $parts = explode("\r\n\r\n", $raw, 2);
+    $decoded = json_decode($parts[1] ?? '', true);
+    return [$status, is_array($decoded) ? $decoded : null];
+};
+// Holds a hook's point (lock, write, create) while $do runs, then lets it go.
+$hold = static function (string $point) use ($data): void {
+    file_put_contents($data . '/.test-wait-' . $point, '');
+};
+$release = static function (string $point) use ($data): void {
+    @unlink($data . '/.test-wait-' . $point);
+};
 $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
 $defaultTheme = json_decode((string) file_get_contents(dirname(__DIR__) . '/source/theme.default.json'), true);
 
@@ -457,6 +487,90 @@ check($status === 200 && is_dir($data . '/' . ($body['removedTo'] ?? 'none') . '
 check(array_column($list['editions'] ?? [], 'state', 'id') === ['2026' => 'live', 'old' => 'past', 'noblog' => 'preparing', 'noblog2' => 'preparing'], 'the ledger: the others as they were');
 [$status] = $post('/api/editions', ['id' => '2027', 'label' => '2027 年のサイト（作り直し）']);
 check($status === 200 && is_file($data . '/editions/2027/wge.sqlite'), 'the id can be used again');
+
+// ------------------------------------------------- a row read before a switch is read again under the lock
+
+[$status] = $post('/api/editions', ['id' => 'next', 'label' => '次のサイト', 'site' => ['name' => '合成の祭 次']]);
+check($status === 200 && $publish('/e/next', 'top', "<Section>\n  <Heading level=\"1\">次のサイト</Heading>\n</Section>\n", ['title' => 'トップ（次）', 'path' => 'index.html']), 'an edition to switch to, with its first page');
+// A theme for the live one, held after its row is read and before the lock; meanwhile it is made past.
+$hold('lock');
+$sock = $send('/api/editions/2026/theme', ['theme' => $defaultTheme, 'expectedHash' => $sha($data . '/theme.json')]);
+usleep(500_000);
+[$code, $out, $err] = $cli(['--edition-switch', 'next', '--archive-path', '2026']);
+$release('lock');
+[$status, $body] = $answer($sock);
+check($code === 0, 'the switch ran meanwhile: ' . $out . $err);
+check($status === 409 && ($body['reason'] ?? null) === 'edition-past' && !is_file($data . '/theme.json'), 'the theme read before the switch is refused once the edition is past (read again under the lock): ' . json_encode($body));
+check(str_contains((string) file_get_contents($root . '/index.html'), '次のサイト') && is_file($root . '/2026/index.html'), 'the root is the new live one\'s, not written over with the past one');
+// Settings for the one made live, held the same way; meanwhile the switch is taken back.
+$siteNext = $sha($data . '/editions/next/site.json');
+$hold('lock');
+$sock = $send('/api/editions/next/settings', ['settings' => ['name' => '合成の祭 次 改', 'blogTitle' => '合成の祭ブログ']]);
+usleep(500_000);
+[$code, $out, $err] = $cli(['--edition-switch-undo']);
+$release('lock');
+[$status, $body] = $answer($sock);
+check($code === 0 && $status === 409 && ($body['reason'] ?? null) === 'busy' && $sha($data . '/editions/next/site.json') === $siteNext, 'settings read while it was live are refused once it is prepared again, and nothing is written: ' . json_encode($body) . $out . $err);
+
+// ------------------------------------------------- two changes at once: the second finds the hash changed
+
+$t1 = $defaultTheme;
+$t1['color']['primary'] = '#111111';
+$t2 = $defaultTheme;
+$t2['color']['primary'] = '#222222';
+$hold('write');
+$first = $send('/api/editions/next/theme', ['theme' => $t1, 'expectedHash' => null]);
+usleep(500_000);
+$second = $send('/api/editions/next/theme', ['theme' => $t2, 'expectedHash' => null]);
+usleep(500_000);
+$release('write');
+[$s1, $b1] = $answer($first);
+[$s2, $b2] = $answer($second);
+check($s1 === 200 && $s2 === 409 && ($b2['reason'] ?? null) === 'theme-changed' && str_contains((string) file_get_contents($data . '/editions/next/theme.json'), '#111111'), 'two themes sent at once on the same hash: the first is written, the second waits and is refused (theme-changed): ' . json_encode([$s1, $s2, $b2['reason'] ?? null]));
+
+// ------------------------------------------------- writing the pages again stops in the middle
+
+file_put_contents($data . '/.test-fail-rebuild', '');
+$before = (string) file_get_contents($data . '/editions/next/theme.json');
+[$status, , $body] = $post('/api/editions/next/theme', ['theme' => $t2, 'expectedHash' => $sha($data . '/editions/next/theme.json')]);
+unlink($data . '/.test-fail-rebuild');
+check($status === 500 && ($body['reason'] ?? null) === 'storage' && ($body['restored'] ?? null) === true && file_get_contents($data . '/editions/next/theme.json') === $before, 'a rewrite that stops in the middle is answered in JSON (500 storage), the theme before put back: ' . json_encode($body));
+check(str_contains((string) file_get_contents($preview . '/next/style.css'), '#111111'), 'and its pages written with it again');
+
+// ------------------------------------------------- two made with one id at once
+
+$hold('create');
+$sock = $send('/api/editions', ['id' => 'race', 'label' => '先に来た']);
+usleep(500_000);
+$other = proc_open([PHP_BINARY, $entry, '--edition-create', 'race', '--label', 'あとに来た'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $otherPipes, null, $env);
+usleep(500_000);
+$release('create');
+[$status, $body] = $answer($sock);
+$otherErr = stream_get_contents($otherPipes[2]);
+fclose($otherPipes[1]);
+fclose($otherPipes[2]);
+$otherCode = proc_close($other);
+check($status === 200 && $otherCode === 1 && str_contains((string) $otherErr, 'edition-exists'), 'two made with one id at once: the first is made, the second is refused: ' . json_encode($body) . ' ' . $otherErr);
+check(is_file($data . '/editions/race/site.json') && is_file($data . '/editions/race/wge.sqlite'), 'and the first one\'s folder is whole');
+
+// ------------------------------------------------- a site.json that cannot be read: the kind from what is written
+
+$siteFile = $data . '/editions/next/site.json';
+$goodSite = (string) file_get_contents($siteFile);
+check(is_dir($preview . '/next/blog'), 'the edition wrote its blog\'s folder');
+file_put_contents($siteFile, "{broken\n");
+[$status, , $body] = $post('/api/editions/next/settings', ['settings' => ['blogTitle' => '合成の祭ブログ']]);
+check($status === 422 && ($body['key'] ?? null) === 'name', 'the site\'s name is not taken away (its ledger has files)');
+[$status, , $body] = $post('/api/editions/next/settings', ['settings' => ['name' => '合成の祭 次']]);
+check($status === 422 && ($body['key'] ?? null) === 'blogTitle', 'nor its blog (its blog\'s folder is there)');
+[$status] = $post('/api/editions/next/settings', ['settings' => ['name' => '合成の祭 次', 'blogTitle' => '合成の祭ブログ']]);
+check($status === 200, 'settings of the same kind mend it');
+
+// ------------------------------------------------- where editions being prepared are written
+
+[$code, , $err] = $cli(['--rebuild'], ['WGE_PREVIEW_DIR' => $root . '/preview']);
+[$code2, , $err2] = $cli(['--rebuild'], ['WGE_PREVIEW_DIR' => $root]);
+check($code === 1 && str_contains($err, 'WGE_PREVIEW_DIR must be outside WGE_SITE_DIR') && $code2 === 1, 'WGE_PREVIEW_DIR in the site\'s folder, or the folder itself, is refused');
 
 $audit = (string) file_get_contents($data . '/audit.jsonl');
 check(str_contains($audit, '"path":"/api/editions/2027/theme"') && str_contains($audit, '"path":"/api/editions/2027/remove"') && str_contains($audit, '"path":"/api/editions/2027/settings"') && str_contains($audit, '"path":"/api/editions/2027/types"'), 'who changed what is kept for these ways too');
