@@ -117,6 +117,70 @@ export function addressOf(path) {
   return String(path).replace(/(^|\/)index\.html$/, '$1');
 }
 
+// ------------------------------------------------ a page's address as a person writes it (site.md §3.1)
+
+/** A name as typed, made the way a path is written: full-width letters and digits as half-width,
+ *  capitals as small, spaces and underscores as hyphens. */
+const typedName = (value) => String(value ?? '').normalize('NFKC').trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/^\/+/, '');
+
+/** What a person sees and types for a page's path: no .html, and a folder's first page as the
+ *  folder (exhibitors.html → exhibitors, en/about.html → en/about, en/index.html → en/, index.html → ''). */
+export function nameOfPath(path) {
+  return addressOf(path).replace(/\.html$/, '');
+}
+
+/** The path of a page from the folder chosen ('' or 'en/') and the name typed ("Access",
+ *  "ａｃｃｅｓｓ", "guide/map", "" for the folder's first page), or null when it cannot be one. */
+export function pathFromName(folder, name) {
+  return cleanPath(`${folder ?? ''}${typedName(name)}`);
+}
+
+/** The folders the paths are in, each ending in "/" (en/, guide/, guide/2026/), sorted. */
+export function foldersOf(paths) {
+  const folders = new Set();
+  for (const path of paths) {
+    const names = String(path).split('/');
+    for (let i = 1; i < names.length; i++) folders.add(`${names.slice(0, i).join('/')}/`);
+  }
+  return [...folders].sort();
+}
+
+/**
+ * The address a person is typing, read: its path (null when it cannot be one) and what is wrong
+ * with it in their words (null when nothing is). `pages` are the pages listed ({id, title, path}),
+ * `self` the id of the page whose address it is (its own path is not "taken"). The server checks
+ * again: a deleted page's path is not listed here (path-taken), nor a file it did not write.
+ */
+export function readAddress(folder, name, pages = [], self = null) {
+  const typed = typedName(name);
+  const path = pathFromName(folder, name);
+  if (path === null) {
+    const names = `${folder ?? ''}${typed}`.split('/').filter(Boolean);
+    let problem = '英小文字・数字・ハイフンで書きます（例: access、sponsors）。先頭にハイフンは置けません';
+    if (/[^\x00-\x7f]/.test(typed)) problem = '日本語などは使えません。英小文字・数字・ハイフンで書きます（例: access、sponsors）';
+    else if (RESERVED_FOLDERS.includes(names[0])) problem = `「${names[0]}」はサイトが使う名前です。ほかの名前にしてください`;
+    else if (names.length > 4) problem = 'フォルダは 3 段までです';
+    else if (names.some((n) => n.replace(/\.html$/, '').length > 64)) problem = '1 つの名前は 64 文字までです';
+    return { path: null, problem };
+  }
+  const other = pages.find((p) => p?.path === path && p.id !== self);
+  return { path, problem: other ? `このアドレスは「${other.title || other.path}」が使っています` : null };
+}
+
+/** The width of a name's field in ch, so that ".html" after it stands right after the name: what is
+ *  typed (the placeholder while nothing is), wide letters (日本語) as two, and one for the caret. */
+export function nameWidth(value, placeholder = '') {
+  const width = (s) => [...String(s ?? '')].reduce((n, c) => n + (/[^\x00-\xff]/.test(c) ? 2 : 1), 0);
+  return width(String(value ?? '') === '' ? placeholder : value) + 1;
+}
+
+/** Where a page is seen: under the site's address when it is known ("https://fest.example/"), else
+ *  from the site's root ("/access.html"). */
+export function addressShown(path, siteUrl = null) {
+  const root = typeof siteUrl === 'string' && /^https?:\/\//.test(siteUrl) ? siteUrl.replace(/\/?$/, '/') : '/';
+  return `${root}${addressOf(path)}`;
+}
+
 /** A link's address for a page of the site, from the site's root (site.md §3.1): publishing makes
  *  it relative to the page that links. index.html → /, en/index.html → /en/, about.html → /about.html. */
 export function pageHref(path) {

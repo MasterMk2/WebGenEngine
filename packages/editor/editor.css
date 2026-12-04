@@ -309,7 +309,13 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .new-post-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .new-post-row input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); min-width: 0; }
 #new-title { flex: 1 1 16em; }
-#page-path { width: 14em; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.page-address { flex: 0 1 auto; font-size: 13px; }
+.page-address[hidden] { display: none; }
+.page-address .address-root { padding-left: 6px; }
+.page-address .address-ext { padding-left: 0; }
+.page-meta .page-address input { width: 10ch; min-width: 4ch; max-width: 24ch; padding: 3px 0; border: 0; border-radius: 0; background: transparent; font: inherit; outline: none; }
+.page-meta .page-address input:focus-visible { outline: none; }
+.page-address .address-ext { padding-right: 6px; }
 .page-path-note { color: var(--muted); font-size: 12px; }
 .page-path-note[hidden] { display: none; }
 /* A translation's original, and whether it is newer (i18n.md §8): a line under the toolbar. */
@@ -319,8 +325,21 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .lang-stale { color: var(--warn); font-weight: 600; }
 .lang-stale[hidden] { display: none; }
 .new-field { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.new-post-row label { white-space: nowrap; }
 .new-field[hidden] { display: none; }
-#new-path { width: 16em; max-width: 100%; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+/* A new page's address (site.md §6.1): "/" (or a folder chosen), the name typed and .html read as
+   one field, as the address will be; the site's own address is said in the line under it. */
+#new-path-field { flex: 1 1 20em; flex-wrap: wrap; }
+.address-box { display: inline-flex; align-items: center; flex: 1 1 12em; max-width: 100%; min-width: 0; cursor: text; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-family: var(--mono); font-size: 14px; }
+.address-box:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.address-box select { flex: 0 1 auto; width: auto; min-width: 0; max-width: 14em; text-overflow: ellipsis; min-height: 32px; padding: 0 2px 0 8px; border: 0; border-right: 1px solid var(--line); border-radius: 6px 0 0 6px; background: var(--bg); color: var(--muted); font: inherit; }
+.address-box select[hidden], .address-root[hidden], .address-ext[hidden] { display: none; }
+.address-root { flex: none; padding-left: 8px; color: var(--muted); white-space: nowrap; }
+.new-post-row .address-box input { flex: 0 1 auto; width: 10ch; min-width: 4ch; max-width: 100%; padding: 6px 0; border: 0; border-radius: 0; font: inherit; outline: none; }
+.address-ext { padding-right: 8px; color: var(--muted); }
+.address-box select:not([hidden]) ~ input { padding-left: 6px; }
+.address-check { overflow-wrap: anywhere; }
+.address-check.problem { color: var(--danger); }
 .post-path { font-size: 13px; overflow-wrap: anywhere; }
 .new-kind { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 8px; }
 .new-kind[hidden] { display: none; }

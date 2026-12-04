@@ -54,14 +54,14 @@ export function scheduleRefusal(res) {
     'invalid-time': 'その日時はありません。日付と時刻を確かめてください。',
     stale: 'ほかの画面で下書きが保存されました。開き直して内容を確かめてから、もう一度予約してください。',
     incomplete: '公開に必須の欄が空のため、予約できません。',
-    'path-occupied': `書き出し先（${res?.path ?? ''}）に、このエディタで書いていないファイルがあるため、予約できません。書き出し先を変えるか、サイトの管理者に相談してください。`,
+    'path-occupied': `アドレス（/${res?.path ?? ''}）の場所に、このエディタで書いていないファイルがあるため、予約できません。アドレスを変えるか、サイトの管理者に相談してください。`,
     'not-scheduled': 'この予約はもうありません（公開されたか、ほかの人が取り消しました）。',
   }[res?.reason] ?? null;
 }
 
 /** Why a scheduled publish could not happen at its time, in words. */
 export const failedWords = (reason) => ({
-  'path-occupied': '書き出し先に、このエディタで書いていないファイルがありました',
+  'path-occupied': 'アドレスの場所に、このエディタで書いていないファイルがありました',
   incomplete: '公開に必須の欄が空でした',
   'not-found': 'このページはもう公開できません',
   // Behind a front, a page with a contact form is not published (forms.md §9).

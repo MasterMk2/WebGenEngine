@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { addressOf, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, FOOTER, HEADER, isPart, newPostId, PAGE_ID, pageHref, pageIdFor, partTemplate, postTemplate, today, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, nameOfPath, nameWidth, newPostId, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postTemplate, readAddress, today, youtubeEmbedFrom } from './posts-core.mjs';
 
 test('the inert preview (the site\'s header and footer) draws an embed and Html as frames, with no paths', async () => {
   const { createRenderer } = await import('../source/js/render.mjs');
@@ -142,6 +142,50 @@ test("a page's address leaves off a last index.html", () => {
   assert.equal(addressOf('en/index.html'), 'en/');
   assert.equal(addressOf('exhibitors.html'), 'exhibitors.html');
   assert.equal(addressOf('myindex.html'), 'myindex.html');
+});
+
+test("a page's address is typed as a name: no .html, a folder chosen apart, written as the server keeps it", () => {
+  assert.equal(nameOfPath('exhibitors.html'), 'exhibitors');
+  assert.equal(nameOfPath('en/about.html'), 'en/about');
+  assert.equal(nameOfPath('en/index.html'), 'en/');
+  assert.equal(nameOfPath('index.html'), '');
+  for (const path of ['exhibitors.html', 'en/about.html', 'en/index.html', 'index.html', 'a/b/c/d.html']) assert.equal(pathFromName('', nameOfPath(path)), path, path);
+  assert.equal(pathFromName('', 'Access'), 'access.html');
+  assert.equal(pathFromName('', 'ａｃｃｅｓｓ　ｍａｐ'), 'access-map.html');
+  assert.equal(pathFromName('', 'access_map.html'), 'access-map.html');
+  assert.equal(pathFromName('en/', 'about'), 'en/about.html');
+  assert.equal(pathFromName('en/', ''), 'en/index.html');
+  assert.equal(pathFromName('', '/guide/map'), 'guide/map.html');
+  assert.equal(pathFromName('', 'アクセス'), null);
+  assert.deepEqual(foldersOf(['index.html', 'en/index.html', 'en/about.html', 'guide/2026/map.html']), ['en/', 'guide/', 'guide/2026/']);
+  assert.deepEqual(foldersOf(['index.html']), []);
+});
+
+test('what is wrong with an address being typed is said in words, before the server is asked', () => {
+  const pages = [{ id: 'top', title: 'トップ', path: 'index.html' }, { id: 'access', title: 'アクセス', path: 'access.html' }];
+  assert.deepEqual(readAddress('', 'sponsors', pages), { path: 'sponsors.html', problem: null });
+  assert.match(readAddress('', 'Access', pages).problem, /「アクセス」が使っています/);
+  assert.equal(readAddress('', 'access', pages, 'access').problem, null);
+  assert.match(readAddress('', 'アクセス', pages).problem, /日本語/);
+  assert.match(readAddress('', 'media/x', pages).problem, /「media」/);
+  assert.match(readAddress('', 'a/b/c/d/e', pages).problem, /3 段/);
+  assert.match(readAddress('', 'x'.repeat(65), pages).problem, /64 文字/);
+  assert.match(readAddress('', '-x', pages).problem, /英小文字/);
+  assert.equal(readAddress('', '-x', pages).path, null);
+});
+
+test("a name's field is as wide as what is in it, wide letters as two", () => {
+  assert.equal(nameWidth('access', '例: access'), 7);
+  assert.equal(nameWidth('', '例: access'), 11);
+  assert.equal(nameWidth('sponsors-and-partners'), 22);
+  assert.equal(nameWidth('アクセス'), 9);
+});
+
+test("a page's address is shown under the site's address when it is known", () => {
+  assert.equal(addressShown('access.html', 'https://fest.example'), 'https://fest.example/access.html');
+  assert.equal(addressShown('en/index.html', 'https://preview.fest.example/2027/'), 'https://preview.fest.example/2027/en/');
+  assert.equal(addressShown('access.html', null), '/access.html');
+  assert.equal(addressShown('access.html', '../site/'), '/access.html');
 });
 
 test("a new page's id comes from its path and is never another's", () => {

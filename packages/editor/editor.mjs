@@ -9,7 +9,7 @@ import { inlineFromDom } from './inline-dom.mjs';
 import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, cleanPath, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, PAGE_ID, pageHref, partLang, partTemplate, postTemplate, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, PAGE_ID, pageHref, partLang, partTemplate, postTemplate, readAddress, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
@@ -2386,7 +2386,7 @@ function showSaveState(kind) {
   const pub = $('publish');
   pub.disabled = live;
   pub.textContent = live ? '公開済み' : '公開';
-  pub.title = live ? '公開中のページと同じ内容です' : moving ? `公開して、書き出し先を ${sitePaths.path} へ移す` : behind ? '公開し直して、元のページが新しくなった知らせを消す' : 'いまの内容を公開する';
+  pub.title = live ? '公開中のページと同じ内容です' : moving ? `公開して、アドレスを ${addressShown(sitePaths.path)} へ移す` : behind ? '公開し直して、元のページが新しくなった知らせを消す' : 'いまの内容を公開する';
 }
 
 // The save state when nothing is running: what the header shows after a no-op.
@@ -2509,10 +2509,10 @@ function showMeta(meta) {
   $('page-description').value = meta.description ?? '';
   if (siteMode && meta.kind !== 'post') {
     $('page-date').hidden = true;
-    $('page-path').hidden = false;
+    $('page-address').hidden = false;
     sitePaths.path = meta.path ?? null;
     sitePaths.livePath = meta.livePath ?? null;
-    $('page-path').value = sitePaths.path ?? '';
+    showPathName(sitePaths.path ?? '');
     showPathNote();
   }
   showDescriptionCount();
@@ -2529,7 +2529,20 @@ function siteAddress() {
 function showPathNote() {
   const moving = sitePaths.livePath !== null && sitePaths.livePath !== sitePaths.path;
   $('page-path-note').hidden = !moving;
-  $('page-path-note').textContent = moving ? `公開中は ${sitePaths.livePath}。次の公開で移ります` : '';
+  $('page-path-note').textContent = moving ? `公開中は ${addressShown(sitePaths.livePath)}。次の公開で移ります` : '';
+}
+
+// The address as a name (exhibitors.html → exhibitors, en/index.html → en/), with .html after it
+// where it is added (site.md §3.1). The top page's is empty: its address is the site's own.
+function showPathName(path) {
+  $('page-path').value = nameOfPath(path);
+  $('page-path').placeholder = path === 'index.html' ? '（トップ）' : '例: access';
+  showPathExt();
+}
+function showPathExt() {
+  const typed = $('page-path').value.trim();
+  $('page-path').style.width = `${nameWidth($('page-path').value, $('page-path').placeholder)}ch`;
+  $('page-path-ext').hidden = typed === '' || /(?:\/|\.html)$/i.test(typed);
 }
 
 // The description is one line on the server: line breaks typed here become spaces.
@@ -2543,33 +2556,37 @@ function showDescriptionCount() {
 
 async function saveSiteMeta() {
   const title = cleanTitle($('page-title').value);
-  const path = cleanPath($('page-path').value);
+  // Left empty, the address is the site's own: the top page's alone.
+  const emptied = $('page-path').value.trim() === '' && sitePaths.path !== 'index.html';
+  const { path, problem } = emptied ? { path: null, problem: '名前を入れてください（例: access）' } : readAddress('', $('page-path').value, [], pageId);
   if (!title) {
     status('題名は 1 行で、120 文字までにしてください', 'error');
     return;
   }
   if (!path) {
-    status('書き出し先は、英小文字・数字・ハイフンの名前を「/」でつないで書いてください（例: exhibitors.html、en/index.html）', 'error');
+    status(`アドレス：${problem}`, 'error');
+    $('page-path').setAttribute('aria-invalid', 'true');
     return;
   }
+  $('page-path').removeAttribute('aria-invalid');
   const res = await postJson(`../api/pages/${pageId}/meta`, { title, path, description: descriptionValue() });
   if (!res.ok) {
     const why = {
-      'path-taken': `書き出し先「${path}」は、ほかのページが使っています（削除したページを含みます）`,
-      'invalid-path': '書き出し先に使えない名前です',
+      'path-taken': `アドレス「${addressShown(path)}」は、ほかのページが使っています（削除したページを含みます）`,
+      'invalid-path': 'このアドレスは使えません。英小文字・数字・ハイフンで書いてください',
       'invalid-description': '説明文は 300 文字までにしてください',
     }[res.reason];
-    status(why ?? serverMessage(res, '題名と書き出し先を保存できませんでした'), 'error');
+    status(why ?? serverMessage(res, '題名とアドレスを保存できませんでした'), 'error');
     return;
   }
-  $('page-path').value = path;
+  showPathName(path);
   sitePaths.path = path;
   showPathNote();
   // A new path makes "公開" pressable even when the content is the one published.
   showSaveState(restingSaveState());
   document.title = `${title} – エディタ`;
   const moving = sitePaths.livePath !== null && sitePaths.livePath !== path;
-  status(moving ? `保存しました。書き出し先は、次に公開したときに ${path} へ移ります` : saving.publishedSource !== null ? '題名・書き出し先・説明文を保存しました。公開中のページにも出ています' : '題名・書き出し先・説明文を保存しました', 'ok');
+  status(moving ? `保存しました。アドレスは、次に公開したときに ${addressShown(path)} へ移ります` : saving.publishedSource !== null ? '題名・アドレス・説明文を保存しました。公開中のページにも出ています' : '題名・アドレス・説明文を保存しました', 'ok');
 }
 
 async function saveMeta() {
@@ -2594,6 +2611,13 @@ async function saveMeta() {
 $('page-title').addEventListener('change', saveMeta);
 $('page-date').addEventListener('change', saveMeta);
 $('page-path').addEventListener('change', saveMeta);
+$('page-path').addEventListener('input', showPathExt);
+$('page-address').addEventListener('mousedown', (e) => {
+  if (e.target === e.currentTarget || e.target.classList.contains('address-ext')) {
+    e.preventDefault();
+    $('page-path').focus();
+  }
+});
 $('page-description').addEventListener('input', showDescriptionCount);
 $('page-description').addEventListener('change', saveMeta);
 
@@ -2750,7 +2774,7 @@ async function publish() {
     if (res.reason === 'blocked') status(WAF_HELP, 'error');
     else if (res.reason === 'network') status('サーバーにつながらないため、公開できませんでした。つながってからもう一度押してください', 'error');
     // A file this editor did not write is never replaced (site.md §4).
-    else if (res.reason === 'path-occupied') status(`書き出し先（${res.path ?? ''}）に、このエディタで書いていないファイルがあるため公開できません。書き出し先を変えるか、サイトの管理者に相談してください`, 'error');
+    else if (res.reason === 'path-occupied') status(`アドレス（${addressShown(res.path ?? '')}）の場所に、このエディタで書いていないファイルがあるため公開できません。アドレスを変えるか、サイトの管理者に相談してください`, 'error');
     else status(serverMessage(res, '公開できませんでした。もう一度押してください'), 'error');
     if (signedOut(res)) offerSignIn();
     review?.refused(res);
