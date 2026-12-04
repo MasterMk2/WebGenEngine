@@ -93,6 +93,18 @@ final class Api
          * feed is written (a sitemap written before is taken away). False: as before.
          */
         private readonly bool $noindex = false,
+        /**
+         * A past edition (editions.md §9): written in a folder of the site without its blog, whose
+         * posts went with the live site (§9.1); it is only read. False: as before.
+         */
+        private readonly bool $past = false,
+        /**
+         * First folders the site's pages may not use: the past editions' places in the site
+         * (editions.md §5). None: as before.
+         *
+         * @var list<string>
+         */
+        private readonly array $reserved = [],
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -1750,6 +1762,38 @@ final class Api
         return !is_string($path) || $path === '';
     }
 
+    /**
+     * Every post of a site's blog, deleted ones too, by id (editions.md §9.1: a switch moves them to
+     * the edition made live). None where the site has no blog.
+     *
+     * @return list<string>
+     */
+    public function postIds(): array
+    {
+        if (!$this->withBlog()) {
+            return [];
+        }
+        $ids = [];
+        foreach ($this->db->query('SELECT id FROM pages ORDER BY id')->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            if ($this->isPost((string) $id)) {
+                $ids[] = (string) $id;
+            }
+        }
+        return $ids;
+    }
+
+    /** Whether this writes a site of pages with its blog in blog/ (site.md §9). */
+    public function hasSiteBlog(): bool
+    {
+        return $this->withBlog();
+    }
+
+    /** Whether this writes a site of pages (site.md): a switch moves sites only (editions.md §9). */
+    public function isSite(): bool
+    {
+        return $this->site !== null;
+    }
+
     // Where the blog's files are: the site folder for a blog alone, its blog/ folder in a site.
     private function blogDir(): string
     {
@@ -1782,6 +1826,9 @@ final class Api
         if ($this->site === null || $path === null) {
             return null;
         }
+        if (in_array(explode('/', $path)[0], $this->reserved, true)) {
+            return self::reply(409, ['ok' => false, 'reason' => 'path-reserved']);
+        }
         foreach ($this->db->query('SELECT id FROM pages')->fetchAll(PDO::FETCH_COLUMN) as $other) {
             if ((string) $other !== $pageId && !$this->isPart((string) $other) && !$this->isEntryId((string) $other) && !$this->isPost((string) $other) && $this->pathOf((string) $other) === $path) {
                 return self::reply(409, ['ok' => false, 'reason' => 'path-taken']);
@@ -1796,6 +1843,10 @@ final class Api
     {
         if ($this->isPart($pageId)) {
             return null;
+        }
+        // Never into a past edition's folder (editions.md §5): a path set before it was made one.
+        if (in_array(explode('/', $this->pathOf($pageId))[0], $this->reserved, true)) {
+            return self::reply(409, ['ok' => false, 'reason' => 'path-reserved', 'path' => $this->pathOf($pageId)]);
         }
         foreach ([[$this->pathOf($pageId), $pageId], ['style.css', '']] as [$path, $owner]) {
             if (!$this->mayWrite($path, $owner)) {
@@ -2453,8 +2504,11 @@ final class Api
         $this->copyScripts();
         if ($this->withBlog()) {
             $this->rewriteAll();
-            $this->rewritePosts();
-            $this->writeBlog();
+            // A past edition has no blog of its own any more: it stays the root's (editions.md §9.1).
+            if (!$this->past) {
+                $this->rewritePosts();
+                $this->writeBlog();
+            }
             $this->writeSitemap();
             return array_merge(
                 array_map('strval', $this->db->query("SELECT DISTINCT page FROM site_files WHERE page != '' ORDER BY page")->fetchAll(PDO::FETCH_COLUMN)),

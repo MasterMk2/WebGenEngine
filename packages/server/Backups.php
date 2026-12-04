@@ -42,12 +42,12 @@ final class Backups
      * ledger of the site's files, which follows the files on the disk (Api makes it agree with the
      * pages put back), and the messages the site's forms took (someone's personal data: one deleted
      * stays deleted, and those that came after the backup are not lost), and the server's ledger of
-     * editions (editions.md §3: a restore puts back one edition, never which ones there are). Tables not made yet are
+     * editions and of its switches (editions.md §3, §9: a restore puts back one edition, never which ones there are). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';
