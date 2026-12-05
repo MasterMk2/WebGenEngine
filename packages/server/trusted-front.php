@@ -36,7 +36,10 @@
 // Editions (docs/design/editions.md): WGE_DATA itself is the first one; another is made with
 //   php packages/server/trusted-front.php --edition-create <id> --label <name tag>
 //     [--first <id> --first-label <name tag>] [--site-name <name>] [--files-from <id>]
-// (--first names the site as it is, the first time), or by the front with POST /api/editions.
+//     [--copy-from <id> [--copy-items pages,parts,look,design] [--copy-entries <type,…>] [--dry-run]]
+// (--first names the site as it is, the first time; --copy-from makes it a copy of that edition: its
+// pages, header and footer as drafts, its look, its design, and the things of the types named; with
+// --dry-run it only says what would be copied), or by the front with POST /api/editions.
 // Its settings are WGE_DATA/editions/<id>/site.json; its theme, types and plugins beside it.
 // A prepared edition is made live, the live one kept as a past one in a folder of the site, with
 //   php packages/server/trusted-front.php --edition-switch <id> --archive-path <folder>
@@ -71,6 +74,7 @@ require __DIR__ . '/Design.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/EditionSwitch.php';
 require __DIR__ . '/EditionAdmin.php';
+require __DIR__ . '/EditionCopy.php';
 require __DIR__ . '/MovedPages.php';
 require __DIR__ . '/../source/php/Fonts.php';
 
@@ -80,6 +84,7 @@ use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Design;
 use WebGenEngine\Server\EditionAdmin;
+use WebGenEngine\Server\EditionCopy;
 use WebGenEngine\Server\EditionSwitch;
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Schedules;
@@ -197,26 +202,6 @@ $editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl, 
 // The pages a switch put at the root for those moved to a past edition's folder (editions.md §9.2).
 $movedPages = new MovedPages($db);
 
-if ($createRun) {
-    $input = ['id' => $option('--edition-create'), 'label' => $option('--label')];
-    if ($option('--first') !== null) {
-        $input['first'] = ['id' => $option('--first'), 'label' => $option('--first-label')];
-    }
-    if ($option('--site-name') !== null) {
-        $input['site'] = ['name' => $option('--site-name')];
-    }
-    if ($option('--files-from') !== null) {
-        $input['filesFrom'] = $option('--files-from');
-    }
-    [$status, $reply] = $editions->create($input, $env);
-    if ($status !== 200) {
-        fwrite(STDERR, 'wge: the edition was not made: ' . $reply['reason'] . (isset($reply['message']) ? ' (' . $reply['message'] . ')' : '') . "\n");
-        exit(1);
-    }
-    fwrite(STDOUT, 'wge: made the edition ' . $reply['edition']['id'] . ', being prepared; it is written to ' . $editions->siteDirOf($editions->find($reply['edition']['id'])) . "\n");
-    exit(0);
-}
-
 /**
  * Opens one edition (editions.md §3, §4): its theme, design, settings and data types, and the Api
  * over them. A string says why it cannot be served.
@@ -322,12 +307,63 @@ $failAt = (string) getenv('WGE_TEST_SWITCH_FAIL');
 $switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages);
 // An edition's settings, theme and types, and taking one off, for the front (editions.md §4, §6, §8.1).
 $admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $packages . '/source', $env, $previewDir, $testHook);
+// Made as a copy of another (editions.md §8): its pages, parts, things, design and pictures.
+$copier = new EditionCopy($editions, $openEdition, $format, testHook: $testHook);
+// A command line option's list: the words between commas, none when it is not there or empty.
+$list = static fn (?string $value): array => $value === null || trim($value) === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
+
+if ($createRun) {
+    $input = ['id' => $option('--edition-create'), 'label' => $option('--label')];
+    if ($option('--first') !== null) {
+        $input['first'] = ['id' => $option('--first'), 'label' => $option('--first-label')];
+    }
+    if ($option('--site-name') !== null) {
+        $input['site'] = ['name' => $option('--site-name')];
+    }
+    if ($option('--files-from') !== null) {
+        $input['filesFrom'] = $option('--files-from');
+    }
+    if ($option('--copy-from') !== null) {
+        $copy = ['from' => $option('--copy-from')];
+        if ($option('--copy-items') !== null) {
+            $named = $list($option('--copy-items'));
+            foreach ($named as $item) {
+                if (!in_array($item, EditionCopy::WHAT, true)) {
+                    fwrite(STDERR, 'wge: --copy-items takes ' . implode(', ', EditionCopy::WHAT) . "\n");
+                    exit(1);
+                }
+            }
+            foreach (EditionCopy::WHAT as $what) {
+                $copy[$what] = in_array($what, $named, true);
+            }
+        }
+        $copy['entries'] = $list($option('--copy-entries'));
+        $input['copy'] = $copy;
+    }
+    $dry = in_array('--dry-run', $args, true);
+    if ($dry) {
+        $input['dryRun'] = true;
+    }
+    [$status, $reply] = $editions->create($input, $env, $copier);
+    if ($status !== 200) {
+        fwrite(STDERR, 'wge: the edition was not made: ' . $reply['reason'] . (isset($reply['key']) ? ' [' . $reply['key'] . ']' : '') . (isset($reply['message']) ? ' (' . $reply['message'] . ')' : '') . "\n");
+        exit(1);
+    }
+    if ($dry) {
+        fwrite(STDOUT, json_encode($reply['plan'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+        exit(0);
+    }
+    fwrite(STDOUT, 'wge: made the edition ' . $reply['edition']['id'] . ', being prepared; it is written to ' . $editions->siteDirOf($editions->find($reply['edition']['id'])) . "\n");
+    if (isset($reply['copied'])) {
+        fwrite(STDOUT, json_encode($reply['copied'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    }
+    exit(0);
+}
 if ($switchRun || $undoRun) {
     if (!$editions->exist()) {
         fwrite(STDERR, "wge: this server keeps no editions\n");
         exit(1);
     }
-    $list = static fn (?string $value): array => $value === null || trim($value) === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
     $dry = in_array('--dry-run', $args, true);
     if ($undoRun) {
         [$status, $reply] = $switcher->undo($dry);
@@ -436,7 +472,7 @@ $front = new Front(
     // POST /api/editions makes one; GET lists them once there are any (editions.md §6, §8). The
     // switch, its look first, and taking the last one back (§9). An edition's settings, theme and
     // types, and taking one off (§4, §8.1).
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher, $admin): ?array {
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher, $admin, $copier): ?array {
         // Without editions, these ways are not here (answered as any way the API does not have).
         if ($path !== '/api/editions' && !$editions->exist()) {
             return null;
@@ -459,7 +495,7 @@ $front = new Front(
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|remove)$#D', $path, $m) === 1) {
                 return $admin->post($m[1], $m[2], $body);
             }
-            return $editions->create(json_decode($body, true), $env);
+            return $editions->create(json_decode($body, true), $env, $copier);
         }
         if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types)$#D', $path, $m) === 1) {
             return $method === 'GET' ? $admin->get($m[1], $m[2]) : [405, ['ok' => false, 'reason' => 'method']];
