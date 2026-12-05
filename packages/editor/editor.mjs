@@ -9,11 +9,12 @@ import { inlineFromDom } from './inline-dom.mjs';
 import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, PAGE_ID, pageHref, partLang, partTemplate, postTemplate, readAddress, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
+import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
 import { choicesFromText, fieldAttrShown, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, isFormClosed, textFromChoices, withOwnNames } from './forms-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 
@@ -397,6 +398,22 @@ let siteParts = { header: null, footer: null, headerLang: null, footerLang: null
 
 // The list of pages, read once when the editor opens (the parts and a translation's original).
 const siteList = () => fetch('../api/pages', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+
+// The site's pages to choose a link's address from (site.md §6.2): read when the editor opens and
+// again when the link box opens. Null until read, and for a blog alone: the address is typed then.
+let linkChoicesNow = null;
+async function loadLinkChoices() {
+  if (!siteMode || !serverMode) return;
+  const choices = linkChoices(await siteList(), siteLangs);
+  if (choices === null) return;
+  const changed = JSON.stringify(choices) !== JSON.stringify(linkChoicesNow);
+  linkChoicesNow = choices;
+  // The panel shows them at once, unless one is working in it (rebuilding it would take the field away).
+  if (changed && !$('props').contains(document.activeElement)) {
+    propsKey = null;
+    renderProps();
+  }
+}
 
 // The published source of a part in the list, or null.
 const partSource = (res, id) => {
@@ -1084,7 +1101,7 @@ function linkAround(range, el) {
 
 // Why `href` cannot be a link in the block at `path`, or null.
 function linkProblem(path, href) {
-  if (href === '') return 'リンク先を入れてください';
+  if (href === '') return linkChoicesNow ? 'リンク先のページを選ぶか、ほかのアドレスを入れてください' : 'リンク先を入れてください';
   try {
     const probe = sf.parse(state.source);
     sf.edit.setInline(probe, path, [{ type: 'Link', props: { href }, children: [{ type: 'text', value: 'x' }] }]);
@@ -1123,8 +1140,16 @@ function openLinkBox() {
     }
   }
   linkTarget = { range, anchor, path: ed.path };
-  fillLinkBox(anchor?.getAttribute('href') ?? '');
+  const startHref = anchor?.getAttribute('href') ?? '';
+  fillLinkBox(startHref);
   linkBox.hidden = false;
+  // The list read again (a page made meanwhile). Read for the first time while the box is open and
+  // nothing typed yet, the box is drawn again with it.
+  loadLinkChoices().then(() => {
+    if (linkBox.hidden || !linkTarget || linkPickerNow?.select || !linkChoicesNow || linkPickerNow.input.value.trim() !== startHref) return;
+    fillLinkBox(startHref);
+    focusLinkBox();
+  });
   // Under the chosen words, or above them when there is no room below.
   const wrap = frameWrap.getBoundingClientRect();
   const f = $('preview').getBoundingClientRect();
@@ -1135,9 +1160,19 @@ function openLinkBox() {
   if (top + h > wrap.height && f.top - wrap.top + r.top - h - 6 >= 0) top = f.top - wrap.top + r.top - h - 6;
   const left = Math.max(4, Math.min(f.left - wrap.left + r.left, wrap.width - w - 4));
   Object.assign(linkBox.style, { left: `${left}px`, top: `${Math.max(4, top)}px` });
-  const input = $('link-href');
-  input.focus();
-  input.select();
+  focusLinkBox();
+}
+
+// The page chosen, or the address typed when it is somewhere else (its words chosen to type over).
+function focusLinkBox() {
+  const p = linkPickerNow;
+  if (!p) return;
+  if (p.select && p.select.value !== OTHER) {
+    p.select.focus();
+    return;
+  }
+  p.input.focus();
+  p.input.select();
 }
 
 // `restore` puts the caret back on the chosen words, as when the box is left with Esc.
@@ -1155,24 +1190,80 @@ function closeLinkBox(restore) {
   }
 }
 
+// A link's address: one of the site's pages chosen from a list, or typed when it is somewhere else
+// (site.md §6.2). Without the list (a blog alone, or not read yet), the field to type alone, as before.
+// `optional`: no link is a choice too. `onChange` gets the address as soon as a page is chosen, and when
+// the typed one is changed. `read()` is the address chosen or typed now; `set()` shows another.
+function linkPicker({ id, value, choices, optional = false, onChange = null }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'link-picker';
+  const input = document.createElement('input');
+  Object.assign(input, { type: 'text', value: value ?? '', autocomplete: 'off', spellcheck: false });
+  input.setAttribute('inputmode', 'url');
+  if (onChange) input.addEventListener('change', () => onChange(input.value.trim()));
+  if (!Array.isArray(choices) || choices.length === 0) {
+    input.id = id;
+    wrap.append(input);
+    return { el: wrap, select: null, input, labelled: input, read: () => input.value.trim(), set: (v) => { input.value = v ?? ''; } };
+  }
+  const select = document.createElement('select');
+  select.id = id;
+  // Nothing yet (a new link): the list asks to choose, and the field to type stays hidden till asked for.
+  if (optional) select.add(new Option('（リンクしない）', ''));
+  else select.add(Object.assign(new Option('（ページを選ぶか、ほかのアドレスを入れます）', ''), { disabled: true }));
+  const group = document.createElement('optgroup');
+  group.label = 'このサイトのページ';
+  for (const c of choices) group.append(new Option(c.label, c.href));
+  select.append(group, new Option('ほかのアドレス（ほかのサイト・メール・電話）…', OTHER));
+  input.id = `${id}-other`;
+  input.placeholder = 'https://…';
+  input.setAttribute('aria-label', 'ほかのアドレス');
+  const set = (v) => {
+    const text = String(v ?? '').trim();
+    const chosen = choiceFor(choices, text);
+    select.value = chosen ? chosen.href : text === '' ? '' : OTHER;
+    input.value = chosen ? '' : text;
+    input.hidden = select.value !== OTHER;
+  };
+  set(value);
+  let last = select.value;
+  select.addEventListener('change', () => {
+    input.hidden = select.value !== OTHER;
+    if (select.value === OTHER) {
+      // From the page chosen before (a place in it: /access.html#map).
+      if (input.value === '' && last !== '' && last !== OTHER) input.value = last;
+      input.focus();
+    } else {
+      onChange?.(select.value);
+    }
+    last = select.value;
+  });
+  wrap.append(select, input);
+  return { el: wrap, select, input, labelled: select, read: () => (select.value === OTHER ? input.value.trim() : select.value), set };
+}
+
+// The box's picker, for the buttons and keys that read it.
+let linkPickerNow = null;
+
 function fillLinkBox(href) {
   const existing = Boolean(linkTarget.anchor);
+  const picker = linkPicker({ id: 'link-href', value: href, choices: siteMode ? linkChoicesNow : null });
+  linkPickerNow = picker;
   const label = document.createElement('label');
   label.htmlFor = 'link-href';
   label.textContent = 'リンク先';
-  const input = document.createElement('input');
-  Object.assign(input, { id: 'link-href', type: 'text', value: href, autocomplete: 'off', spellcheck: false });
-  input.setAttribute('inputmode', 'url');
   const hint = document.createElement('p');
   hint.className = 'note';
-  hint.textContent = siteMode ? 'https:// で始まるアドレスか、このサイトのページ（入れると候補が出ます）。メールは mailto:、電話は tel: で始めます' : 'https:// で始まるアドレス。メールは mailto:、電話は tel: で始めます';
+  hint.textContent = picker.select
+    ? 'このサイトのページは一覧から選びます。ほかのサイトは https:// で始まるアドレス、メールは mailto:、電話は tel: で始めます'
+    : siteMode ? 'https:// で始まるアドレスか、/ で始まるこのサイトのページ。メールは mailto:、電話は tel: で始めます' : 'https:// で始まるアドレス。メールは mailto:、電話は tel: で始めます';
   const problem = document.createElement('p');
   problem.className = 'problem';
   problem.setAttribute('role', 'alert');
   problem.hidden = true;
   const actions = document.createElement('div');
   actions.className = 'link-actions';
-  const ok = button(existing ? 'リンク先を変える' : 'リンクにする', () => applyLink(input.value.trim(), problem), 'primary');
+  const ok = button(existing ? 'リンク先を変える' : 'リンクにする', () => applyLink(picker.read(), problem), 'primary');
   actions.append(ok);
   if (serverMode) {
     const file = document.createElement('input');
@@ -1183,41 +1274,21 @@ function fillLinkBox(href) {
       if (!chosen) return;
       const res = await sendPdf(chosen);
       if (!res) return;
-      input.value = res.src;
+      picker.set(res.src);
       status('PDF を送りました。「' + ok.textContent + '」で付けます', 'ok');
-      input.focus();
+      picker.input.focus();
     });
     actions.append(button('PDF を選ぶ…', () => file.click()), file);
   }
   if (existing) actions.append(button('リンクを外す', removeLink));
   actions.append(button('やめる', () => closeLinkBox(true)));
-  linkBox.replaceChildren(label, input, hint, problem, actions);
-  input.addEventListener('keydown', (e) => {
+  linkBox.replaceChildren(label, picker.el, hint, problem, actions);
+  picker.input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
-      applyLink(input.value.trim(), problem);
+      applyLink(picker.read(), problem);
     }
   });
-  if (siteMode) fillPageChoices(input);
-}
-
-// The site's pages as choices for the address (the header and footer are not pages to open).
-async function fillPageChoices(input) {
-  const res = await fetch('../api/pages', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
-  const pages = Array.isArray(res?.sitePages) ? res.sitePages : res?.pages;
-  if (!res?.ok || !Array.isArray(pages) || linkBox.hidden) return;
-  const list = document.createElement('datalist');
-  list.id = 'link-pages';
-  if (Array.isArray(res.sitePages)) list.append(Object.assign(document.createElement('option'), { value: '/blog/', label: 'ブログ（記事の一覧）' }));
-  for (const p of pages) {
-    if (isPart(p.id) || typeof p.path !== 'string') continue;
-    const o = document.createElement('option');
-    o.value = pageHref(p.path);
-    o.label = p.title || p.path;
-    list.append(o);
-  }
-  linkBox.append(list);
-  input.setAttribute('list', 'link-pages');
 }
 
 function applyLink(href, problem) {
@@ -1231,7 +1302,7 @@ function applyLink(href, problem) {
   if (why) {
     problem.textContent = why;
     problem.hidden = false;
-    $('link-href').focus();
+    focusLinkBox();
     return;
   }
   const d = previewDoc();
@@ -1257,7 +1328,7 @@ function applyLink(href, problem) {
       target.range.setEnd(nodeAtPath(ed.el, to[0]), to[1]);
       problem.textContent = refused;
       problem.hidden = false;
-      $('link-href').focus();
+      focusLinkBox();
       return;
     }
   }
@@ -1993,7 +2064,8 @@ function autoList(data) {
 
 // ---------------------------------------------------------- property panel
 
-function field(labelText, attrName, control) {
+// `labelled`: the control the label names, when `control` holds more than one (a link's address).
+function field(labelText, attrName, control, labelled = control) {
   const row = document.createElement('div');
   row.className = 'field';
   const label = document.createElement('label');
@@ -2005,7 +2077,7 @@ function field(labelText, attrName, control) {
     code.textContent = attrName;
     label.append(code);
   }
-  control.id = id;
+  labelled.id = id;
   row.append(label, control);
   return row;
 }
@@ -2114,8 +2186,16 @@ function renderProps() {
   for (const attr of comp.attributes) {
     // A field shows what its kind uses (forms.md).
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
-    const control = attrControl(attr, node.props[attr.name], (value) => apply((doc) => sf.edit.setProp(doc, path, attr.name, value), path));
-    panel.append(field(ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name, attr.name, control));
+    const set = (value) => apply((doc) => sf.edit.setProp(doc, path, attr.name, value), path);
+    const words = ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
+    // A link's address (a button, a menu's item, a picture's): the site's pages to choose from (site.md §6.2).
+    if (attr.name === 'href' && attr.type === 'url' && linkChoicesNow) {
+      const picker = linkPicker({ id: `f-${attr.name}`, value: node.props[attr.name], choices: linkChoicesNow, optional: !attr.required, onChange: (v) => set(v === '' && !attr.required ? null : v) });
+      panel.append(field(words, attr.name, picker.el, picker.labelled));
+      continue;
+    }
+    const control = attrControl(attr, node.props[attr.name], set);
+    panel.append(field(words, attr.name, control));
   }
   if (node.type === 'Image' && serverMode) panel.append(uploadControl(path));
   if (node.type === 'Button' && serverMode) panel.append(documentControl(path));
@@ -3125,6 +3205,7 @@ if (readable(page.draft.source)) {
 }
 showSaveState(saving.savedSource === state.source ? 'saved' : 'pending');
 if (serverMode && hasParts && !isPart(pageId)) loadSiteParts();
+if (serverMode && siteMode) loadLinkChoices();
 if (serverMode) scheduling = await scheduleInEditor({ pageId, revision: () => saving.revision, ready: scheduleReady, status });
 // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
 // pass its files leaves the editor as it was.
