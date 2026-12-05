@@ -247,6 +247,25 @@ check(str_contains((string) file_get_contents($preview . '/2027/index.html'), '<
 [, , $body] = $get('/api/editions/2027/settings');
 check(($body['settings']['nameEn'] ?? null) === 'Synthetic fest 2027' && ($body['settings']['image'] ?? null) === '/img/ogp.png', 'read again, as sent');
 
+// The hash read (2026-12-06, the editions' screen): given back, a change made meanwhile is refused.
+$read = $body['hash'] ?? null;
+check(is_string($read) && $read === $sha($siteJson), 'the settings read say the file\'s SHA-256: ' . json_encode($read));
+[, , $first] = $get('/api/editions/2026/settings');
+check(array_key_exists('hash', $first ?? []) && $first['hash'] === null, 'the first edition\'s (the environment\'s) say none');
+$other = ['name' => '合成の祭 2027 別', 'blogTitle' => '合成の祭ブログ'];
+[$status, , $body] = $post('/api/editions/2027/settings', ['settings' => $other, 'expectedHash' => str_repeat('0', 64)]);
+check($status === 409 && ($body['reason'] ?? null) === 'settings-changed' && ($body['hash'] ?? null) === $read && $sha($siteJson) === $read, 'a hash not the file\'s: refused, the hash now said, nothing written');
+[$status] = $post('/api/editions/2027/settings', ['settings' => $other, 'expectedHash' => 'abc']);
+check($status === 400 && $sha($siteJson) === $read, 'a hash not of the form: 400, nothing written');
+[$status, $raw, $body] = $post('/api/editions/2027/settings', ['settings' => $other, 'expectedHash' => $read]);
+check($status === 200 && ($body['hash'] ?? null) === $sha($siteJson) && $body['hash'] !== $read, 'the hash read: written, and the new hash said: ' . $explain($status, $raw));
+[, , $again] = $get('/api/editions/2027/settings');
+check(($again['hash'] ?? null) === ($body['hash'] ?? false), 'the hash said is the one read next');
+[$status, , $body] = $post('/api/editions/2027/settings', ['settings' => $new, 'expectedHash' => $read]);
+check($status === 409 && ($body['reason'] ?? null) === 'settings-changed' && ($again['settings']['name'] ?? null) === '合成の祭 2027 別', 'the hash read before that write is refused');
+[$status] = $post('/api/editions/2027/settings', ['settings' => $new]);
+check($status === 200 && json_decode((string) file_get_contents($siteJson), true) === $new, 'without a hash, written as before (a front\'s older screen)');
+
 // ------------------------------------------------- the theme (editions.md §4, rendering.md §4)
 
 $themeFile = $data . '/editions/2027/theme.json';
@@ -405,7 +424,8 @@ $siteBefore = (string) file_get_contents($siteJson);
 file_put_contents($siteJson, '{"name": 3}');
 [$status, , $body] = $get('/api/editions/2027/settings');
 check($status === 200 && ($body['settings']['name'] ?? null) === '' && is_string($body['problem'] ?? null), 'broken settings: read as none, with why');
-[$status, $raw, $body] = $post('/api/editions/2027/settings', ['settings' => $new]);
+check(($body['hash'] ?? null) === hash('sha256', '{"name": 3}'), 'and the hash of the file as it is, so the screen can put it right');
+[$status, $raw, $body] = $post('/api/editions/2027/settings', ['settings' => $new, 'expectedHash' => $body['hash'] ?? null]);
 [$status2] = $get('/e/2027/api/ping');
 check($status === 200 && $status2 === 200 && json_decode((string) file_get_contents($siteJson), true) === $new, 'settings put mend them: ' . $explain($status, $raw));
 

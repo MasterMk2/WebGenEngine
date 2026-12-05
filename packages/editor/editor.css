@@ -674,3 +674,54 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .form-actions button { min-height: 40px; }
 .form-actions .posts-status a { color: var(--accent); font-weight: 600; }
+
+/* Managing the editions (editions.html, docs/design/editions.md §8.4): a row's buttons, the panel open
+   under it, what happened, and the look before a switch. */
+.edition-tools { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.edition-tools button { min-height: 32px; }
+.edition-tools .edition-remove { margin-left: auto; }
+.edition-panel button.danger:not(:disabled) { border-color: var(--danger); font-weight: 600; }
+.edition-notice { margin: 0; padding: 8px 12px; border-left: 4px solid var(--ok); background: var(--panel); overflow-wrap: anywhere; }
+.edition-notice[hidden] { display: none; }
+.edition-notice p { margin: 0; }
+.edition-notice ul { margin: 4px 0 0; padding-left: 1.2em; color: var(--muted); font-size: 13px; }
+.edition-notice.warn { border-color: var(--warn); color: var(--warn); }
+.edition-notice.error { border-color: var(--danger); color: var(--danger); }
+.edition-notice:focus-visible { outline-offset: 2px; }
+.edition-switching { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 8px; padding: 8px 12px; border-left: 4px solid var(--warn); background: var(--panel); color: var(--warn); }
+.edition-switching[hidden] { display: none; }
+.edition-switching button { min-height: 32px; }
+.edition-panel { display: grid; gap: 12px; margin-top: 4px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-width: 0; }
+.edition-panel h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.edition-panel h4 { margin: 0 0 4px; font-size: 14px; }
+.edition-panel p { margin: 0; }
+.edition-panel .form-field input:not([type]), .edition-panel .form-field select { background: var(--panel); }
+.edition-fields { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.edition-fields .form-field[hidden] { display: none; }
+.edition-fields:disabled input, .edition-fields:disabled select { color: var(--muted); }
+.edition-note { padding: 6px 10px; border-left: 4px solid var(--line); background: var(--panel); font-size: 13px; }
+.edition-note.problem { border-color: var(--danger); color: var(--danger); }
+.switch-look { display: grid; gap: 12px; min-width: 0; }
+.switch-look.loading { opacity: 0.6; }
+.switch-problems { padding: 8px 12px; border-left: 4px solid var(--danger); background: var(--panel); color: var(--danger); }
+.switch-problems ul { margin: 4px 0 0; padding-left: 1.2em; }
+.switch-part { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; }
+/* Lists inside a panel of the list of editions are not rows of it. */
+.edition-list .edition-panel li, .last-switch li { display: block; padding: 0; border-top: 0; }
+.switch-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.edition-list .switch-list > li.switch-item, .last-switch .switch-list > li.switch-item { display: grid; gap: 2px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.switch-path { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.switch-note { color: var(--muted); font-size: 13px; font-weight: 400; }
+.switch-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
+.switch-choices label { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; }
+.switch-plain { margin: 0; padding-left: 1.2em; display: grid; gap: 2px; }
+.edition-list .switch-plain > li, .last-switch .switch-plain > li { display: list-item; }
+.switch-add { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 8px; }
+.switch-add button { min-height: 36px; }
+.switch-go { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.switch-go .posts-hint { margin: 0; }
+.edition-panel details summary { cursor: pointer; min-height: 28px; }
+.last-switch { display: grid; gap: 8px; }
+.last-switch[hidden] { display: none; }
+.last-switch h2 { margin: 0; }
+.last-switch-line { margin: 0; overflow-wrap: anywhere; }
