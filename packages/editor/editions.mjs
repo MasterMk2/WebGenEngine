@@ -77,6 +77,9 @@ let lastSwitch = null;
 // The front lets this one manage the site (its GET of an edition's settings answered): only then are
 // the managing buttons and the form shown (a front passes the list to those who edit, too).
 let manage = false;
+// A write of a panel is being sent (or its outcome read again): the other buttons wait, and no panel
+// is opened or closed meanwhile (its answer would close the one open then).
+let sending = false;
 const labelOf = (id) => editions.find((e) => e.id === id)?.label ?? id;
 const liveOne = () => editions.find((e) => e.state === 'live') ?? null;
 
@@ -173,7 +176,7 @@ function tools(e) {
       'aria-expanded': String(isOpen),
       'aria-label': `「${e.label}」の${kind === 'settings' ? '設定' : kind === 'switch' ? '入れ替え（公開中にする）' : '外す'}`,
       'data-kind': kind,
-      disabled: switching && kind !== 'settings',
+      disabled: sending || (switching && kind !== 'settings'),
       text: KINDS[kind],
       onclick: () => toggle(kind, e),
     }));
@@ -184,6 +187,7 @@ function tools(e) {
 // Opens a panel (closing the one open), or closes it when it is the one open. A panel with changes not
 // saved asks first.
 function toggle(kind, e) {
+  if (sending) return;
   const same = open !== null && open.kind === kind && open.id === (e?.id ?? null);
   if (open !== null && open.dirty() && !window.confirm('直した内容がまだ保存されていません。捨てて閉じますか？')) return;
   const was = open;
@@ -220,7 +224,7 @@ function renderLastSwitch() {
   $('last-switch-line').textContent = `${at}「${labelOf(l.from)}」から「${labelOf(l.to)}」へ入れ替えました。「${labelOf(l.from)}」は過去のサイトとして、サイトの中の ${l.archivePath}/ にあります。`;
   const button = $('undo-open');
   button.setAttribute('aria-expanded', String(open?.kind === 'undo'));
-  button.disabled = switching;
+  button.disabled = switching || sending;
   $('undo-panel').replaceChildren(...(open?.kind === 'undo' ? [open.el] : []));
 }
 
@@ -254,11 +258,56 @@ function apply(list) {
     here = liveOne().id;
     history.replaceState(null, '', `${root}e/${here}/editor/editions.html`);
   }
-  renderList();
-  renderLastSwitch();
+  keepFocus(() => {
+    renderList();
+    renderLastSwitch();
+  });
   renderSwitching();
   status($('status'), '');
 }
+
+// The list drawn again moves the open panel to the new row: what had the focus in it keeps it, and
+// a field being typed in keeps its caret (the list is read again while one types: a switch running).
+function keepFocus(draw) {
+  const active = open !== null && open.el.contains(document.activeElement) ? document.activeElement : null;
+  let range = null;
+  try {
+    range = active !== null && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
+  } catch {
+    range = null;
+  }
+  draw();
+  if (active === null || !active.isConnected || document.activeElement === active) return;
+  active.focus({ preventScroll: true });
+  if (range !== null) {
+    try {
+      active.setSelectionRange(...range);
+    } catch {
+      // Not a field with a caret.
+    }
+  }
+}
+
+// While a panel's write is being sent: the rows' buttons, the last switch's and every panel's
+// "やめる" wait (set in place: drawing the list again would move the panel and its focus).
+function sendingNow(on) {
+  sending = on;
+  for (const b of document.querySelectorAll('#edition-list .edition-tools button')) b.disabled = on || (switching && b.dataset.kind !== 'settings');
+  $('undo-open').disabled = on || switching;
+  for (const b of document.querySelectorAll('.panel-cancel')) b.disabled = on;
+}
+
+/** A panel's handler that sends a write: one at a time, the other buttons waiting while it runs. */
+const sends = (fn) => async (event) => {
+  event?.preventDefault?.();
+  if (sending) return;
+  sendingNow(true);
+  try {
+    await fn(event);
+  } finally {
+    sendingNow(false);
+  }
+};
 
 /**
  * When no answer came to a write, the list is read again until it tells what happened ($check: "done",
@@ -376,7 +425,7 @@ function settingsPanel(e) {
     const done = line();
     const save = h('button', { type: 'submit', class: 'primary', text: '保存する' });
     const back = h('button', { type: 'button', text: '直す前に戻す', hidden: true });
-    const close = h('button', { type: 'button', text: '閉じる', onclick: () => toggle('settings', e) });
+    const close = h('button', { type: 'button', class: 'panel-cancel', text: '閉じる', onclick: () => toggle('settings', e) });
     const live = e.state === 'live' && !readOnly ? text('p', 'edition-note', '公開中のサイトです。保存すると、公開中のすべてのページをすぐに書き直します。') : null;
     let tried = false;
     const check = () => {
@@ -403,7 +452,7 @@ function settingsPanel(e) {
       check();
       status(done, '');
     });
-    f.addEventListener('submit', async (event) => {
+    f.addEventListener('submit', sends(async (event) => {
       event.preventDefault();
       tried = true;
       const problems = check();
@@ -462,7 +511,7 @@ function settingsPanel(e) {
       status(done, why.text, 'error');
       // Another changed them first: read again (what was typed here is let go).
       if (res.reason === 'settings-changed') done.append(' ', h('button', { type: 'button', text: '読み直す', onclick: read }));
-    });
+    }));
     body.replaceChildren(f);
     shown();
     check();
@@ -482,14 +531,14 @@ function removePanel(e) {
   const f = h('form', { class: 'edition-form', novalidate: '' },
     text('p', '', '外すと一覧から消えます。このサイトのページ・画像・設定は、消さずにサーバーの退避場所へ移します。画面からは戻せません（戻すときは運営者に頼みます）。'),
     typed.el,
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', text: 'やめる', onclick: () => toggle('remove', e) }), done));
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'やめる', onclick: () => toggle('remove', e) }), done));
   typed.input.addEventListener('input', () => {
     go.disabled = typed.input.value.trim() !== e.id;
   });
   const gone = (to) => {
     notify(`「${e.label}」を外しました。データは消さずに退避しています${to ? `（退避先: サーバーのデータのフォルダの ${to}）` : ''}。戻すときは運営者に頼んでください。`);
   };
-  f.addEventListener('submit', async (event) => {
+  f.addEventListener('submit', sends(async (event) => {
     event.preventDefault();
     if (typed.input.value.trim() !== e.id) return;
     go.disabled = true;
@@ -518,7 +567,7 @@ function removePanel(e) {
     }
     go.disabled = false;
     status(done, manageRefusal(res, '外せませんでした。もう一度試してください。'), 'error');
-  });
+  }));
   el.append(f);
   return { el, dirty: () => false };
 }
@@ -562,7 +611,7 @@ function switchPanel(e) {
     text('h4', '', '入れ替える'),
     text('p', '', `入れ替えると、公開中のサイトがすぐに「${e.label}」になります。数分かかることがあります。あとから「この入れ替えを取り消す」で戻せます。`),
     confirm.el,
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', text: 'やめる', onclick: () => toggle('switch', e) })),
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'やめる', onclick: () => toggle('switch', e) })),
     why, done));
 
   // Whether the switch may be pressed, and why not.
@@ -702,7 +751,7 @@ function switchPanel(e) {
     }
     if (p.stubs.count > 0) {
       parts.push(h('section', { class: 'switch-part' },
-        text('h4', '', `案内のページ ${p.stubs.count} 件`),
+        text('h4', '', `案内ページ ${p.stubs.count} 件`),
         text('p', 'posts-hint', '新しいサイトに無くなるページの場所には、過去のフォルダの同じページへ案内する小さなページを置きます。外から来た人や検索の結果が、行き止まりにならないためです。'),
         p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: '置く場所の例を見る' }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', s)))) : null));
     }
@@ -735,7 +784,7 @@ function switchPanel(e) {
     return li;
   }
 
-  go.addEventListener('click', async () => {
+  go.addEventListener('click', sends(async () => {
     if (go.disabled || !fresh()) return;
     const sent = JSON.parse(previewedWith);
     const before = lastSwitch;
@@ -792,7 +841,7 @@ function switchPanel(e) {
     }
     finish();
     status(done, manageRefusal(res, '入れ替えられませんでした。もう一度試してください。'), 'error');
-  });
+  }));
 
   ask(0);
   // Leaving with choices made asks first (the posts' choices take a while to make again).
@@ -811,13 +860,13 @@ function undoPanel() {
   const look = h('div', { class: 'switch-look' });
   const go = h('button', { type: 'button', class: 'danger', text: '取り消す', disabled: true });
   const done = line();
-  el.append(lookLine, look, h('div', { class: 'form-actions' }, go, h('button', { type: 'button', text: 'やめる', onclick: () => toggle('undo') }), done));
+  el.append(lookLine, look, h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'やめる', onclick: () => toggle('undo') }), done));
 
   const draw = (u) => {
     look.replaceChildren(h('ul', { class: 'switch-plain' },
       text('li', '', `ブログの記事 ${u.back} 件を「${from}」へ戻します（入れ替えのあとに書いた記事も戻ります）。`),
       u.stay > 0 ? text('li', '', `準備中のサイトから残した記事 ${u.stay} 件は、「${to}」に残ります。`) : null,
-      u.stubs > 0 ? text('li', '', `入れ替えで置いた案内のページ ${u.stubs} 件を消し、その前にあった案内のページは戻します。`) : null,
+      u.stubs > 0 ? text('li', '', `入れ替えで置いた案内ページ ${u.stubs} 件を消し、その前にあった案内ページは戻します。`) : null,
       u.retired.length > 0 ? text('li', '', `入れ替えで根から外したもの ${u.retired.length} 件（${u.retired.slice(0, 3).join('、')}${u.retired.length > 3 ? ' ほか' : ''}）を根に戻します。`) : null));
     if (u.problems.length > 0) look.append(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは取り消せません。'), h('ul', {}, u.problems.map((x) => text('li', '', problemWords(x))))));
     go.disabled = !u.ready;
@@ -836,7 +885,7 @@ function undoPanel() {
   })();
 
   const undone = `入れ替えを取り消しました。公開中は「${from}」に戻り、「${to}」は準備中に戻りました。`;
-  go.addEventListener('click', async () => {
+  go.addEventListener('click', sends(async () => {
     go.disabled = true;
     go.textContent = '取り消しています…';
     status(done, '取り消しています。数分かかることがあります。この画面を閉じても、サーバーでは最後まで続きます。');
@@ -877,7 +926,7 @@ function undoPanel() {
     }
     go.disabled = false;
     status(done, manageRefusal(res, '取り消せませんでした。もう一度試してください。'), 'error');
-  });
+  }));
   return { el, dirty: () => false };
 }
 

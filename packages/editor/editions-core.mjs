@@ -524,7 +524,7 @@ export function readUndoLook(data) {
 export function undoDetails(a, archivePath) {
   const left = strings(a?.leftInArchive);
   return [
-    count(a?.stubsRemoved) > 0 && `入れ替えで置いた案内のページ ${count(a.stubsRemoved)} 件を消しました。`,
+    count(a?.stubsRemoved) > 0 && `入れ替えで置いた案内ページ ${count(a.stubsRemoved)} 件を消しました。`,
     strings(a?.retiredBack).length > 0 && `根から外していたもの ${strings(a.retiredBack).length} 件を根に戻しました。`,
     left.length > 0 && `過去のフォルダ ${archivePath}/ に、入れ替えで書いたもの以外のファイルが残っています: ${left.join('、')}`,
   ].filter(Boolean);
