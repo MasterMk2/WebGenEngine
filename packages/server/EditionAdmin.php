@@ -98,14 +98,18 @@ final class EditionAdmin
             foreach (Editions::SETTINGS as $key => $name) {
                 $values[$key] = trim(($this->env)($name));
             }
-            return [200, ['ok' => true, 'settings' => $values, 'fromEnvironment' => true]];
+            return [200, ['ok' => true, 'settings' => $values, 'fromEnvironment' => true, 'hash' => null]];
         }
-        $read = Editions::readSettings($this->editions->dataOf($row) . '/' . Editions::SETTINGS_FILE);
+        $file = $this->editions->dataOf($row) . '/' . Editions::SETTINGS_FILE;
+        $read = Editions::readSettings($file);
         $values = [];
         foreach (array_keys(Editions::SETTINGS) as $key) {
             $values[$key] = is_array($read) ? ($read[$key] ?? '') : '';
         }
-        return [200, ['ok' => true, 'settings' => $values, 'fromEnvironment' => false] + (is_string($read) ? ['problem' => $read] : [])];
+        // The file's SHA-256 as read (null without one): sent back as expectedHash, so a change made
+        // meanwhile by another is refused, never written over (2026-12-06, the editions' screen).
+        $hash = is_file($file) ? hash_file('sha256', $file) : null;
+        return [200, ['ok' => true, 'settings' => $values, 'fromEnvironment' => false, 'hash' => $hash] + (is_string($read) ? ['problem' => $read] : [])];
     }
 
     private function putSettings(array $row, array $input): array
@@ -117,6 +121,12 @@ final class EditionAdmin
             return [409, ['ok' => false, 'reason' => 'edition-past']];
         }
         $refuse = static fn (?string $key, string $message): array => [422, ['ok' => false, 'reason' => 'site-settings', 'key' => $key, 'message' => $message]];
+        // The hash read, when one is given (the editions' screen gives it; a front's older screen may
+        // not, and is let through as before).
+        $checkHash = array_key_exists('expectedHash', $input);
+        if ($checkHash && !self::hashOrNull($input['expectedHash'])) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'expectedHash は読んだときの hash（無ければ null）です']];
+        }
         $given = $input['settings'] ?? null;
         if (!is_array($given) || ($given !== [] && array_is_list($given))) {
             return $refuse(null, 'settings はオブジェクトです');
@@ -138,12 +148,18 @@ final class EditionAdmin
         if (is_string($checked)) {
             return $refuse($key, $checked);
         }
-        return $this->locked($row, function (array $row) use ($settings, $refuse): array {
+        return $this->locked($row, function (array $row) use ($settings, $refuse, $checkHash, $input): array {
+            $file = $this->editions->dataOf($row) . '/' . Editions::SETTINGS_FILE;
+            if ($checkHash) {
+                $hash = is_file($file) ? hash_file('sha256', $file) : null;
+                if ($hash !== $input['expectedHash']) {
+                    return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイトの設定がほかの人に変えられました。読み直してから直してください']];
+                }
+            }
             // The kind of site stays: its pages' paths and which pages are posts follow from it (§4).
             // A site may be given a blog while none of its pages would become a post (a switch needs
             // one to take the live one's posts: blog-needed, §9). A site.json that cannot be read
             // says nothing of it: the kind is taken from what is written instead.
-            $file = $this->editions->dataOf($row) . '/' . Editions::SETTINGS_FILE;
             $now = Editions::readSettings($file);
             if (is_string($now)) {
                 $now = $this->kindOnDisk($row);
@@ -173,7 +189,7 @@ final class EditionAdmin
             foreach (array_keys(Editions::SETTINGS) as $k) {
                 $out[$k] = $settings[$k] ?? '';
             }
-            return [200, ['ok' => true, 'edition' => Editions::said($row) + ['url' => $this->editions->siteUrlOf($row), 'createdAt' => $row['created_at']], 'settings' => $out, 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved])];
+            return [200, ['ok' => true, 'edition' => Editions::said($row) + ['url' => $this->editions->siteUrlOf($row), 'createdAt' => $row['created_at']], 'settings' => $out, 'hash' => hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved])];
         });
     }
 
