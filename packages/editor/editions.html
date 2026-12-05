@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>年のサイト – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">年のサイト</span>
+  <div class="group end">
+    <a class="link" href="posts.html">‹ 一覧へ戻る</a>
+  </div>
+</header>
+<main class="posts">
+  <section aria-labelledby="editions-title">
+    <h1 id="editions-title">年のサイト</h1>
+    <p class="posts-hint">サイト一式を年ごとに持ちます。公開中のサイトの横で次の年のサイトを準備し、準備中のものは検索には出ない下見の場所で確かめます。</p>
+    <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+    <ul class="post-list edition-list" id="edition-list" aria-labelledby="editions-title"></ul>
+  </section>
+  <section aria-labelledby="new-title" id="new-section" hidden>
+    <h2 id="new-title">新しい年のサイトを作る</h2>
+    <form class="new-post edition-form" id="new-edition" novalidate>
+      <div class="form-field">
+        <label for="new-label">名札</label>
+        <input id="new-label" maxlength="60" autocomplete="off" aria-describedby="new-label-note">
+        <p class="posts-hint" id="new-label-note">画面に出る名前です（例: 2027 年のサイト）。</p>
+      </div>
+      <div class="form-field">
+        <label for="new-id">アドレスに使う名前</label>
+        <input id="new-id" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" aria-describedby="new-id-note">
+        <p class="posts-hint" id="new-id-note">英小文字・数字・ハイフンで書きます（例: 2027）。下見の場所と編集の画面のアドレスに入ります。あとから変えられません。</p>
+      </div>
+      <fieldset class="form-field form-choices">
+        <legend>作り方</legend>
+        <label><input type="radio" name="way" value="copy" checked> 写して作る <span class="choice-note">ページ・ヘッダーとフッター・見た目を写し、下書きにします</span></label>
+        <label><input type="radio" name="way" value="look"> 見た目だけ写す <span class="choice-note">テーマ・データの型・プラグインだけ写し、ページは白紙から作ります</span></label>
+        <label><input type="radio" name="way" value="blank"> 白紙から <span class="choice-note">何も写しません</span></label>
+      </fieldset>
+      <div class="form-field" id="from-field">
+        <label for="from">写し元</label>
+        <select id="from"></select>
+        <p class="posts-hint problem-note" id="from-note" hidden></p>
+      </div>
+      <fieldset class="form-field form-choices" id="what-field">
+        <legend>写すもの</legend>
+        <label><input type="checkbox" id="copy-pages" checked> サイトのページ（トップと対訳を含む）</label>
+        <label><input type="checkbox" id="copy-parts" checked> ヘッダーとフッター</label>
+        <label><input type="checkbox" id="copy-look" checked> 見た目（テーマ・データの型・プラグイン）</label>
+        <label><input type="checkbox" id="copy-design" checked> 書体（デザイン）</label>
+        <div class="entry-types" id="entry-types-field" hidden>
+          <p class="entry-types-title" id="entry-types-title">一覧のデータの件</p>
+          <div id="entry-types" role="group" aria-labelledby="entry-types-title"></div>
+          <p class="posts-hint" id="entry-types-note">件は年ごとに入れ替わることが多いので、はじめは写しません。要る型だけ選んでください。</p>
+        </div>
+      </fieldset>
+      <div class="edition-plan" id="plan" aria-live="polite"></div>
+      <div class="form-actions">
+        <button type="submit" class="primary" id="create">作る</button>
+        <p class="posts-status" id="create-status" role="status" aria-live="polite"></p>
+      </div>
+    </form>
+  </section>
+</main>
+<script type="module" src="editions.mjs"></script>
+</body>
+</html>

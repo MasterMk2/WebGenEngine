@@ -186,6 +186,46 @@ final class Design
         });
     }
 
+    // ------------------------------------------------------------ a copy of an edition (editions.md §8)
+
+    /**
+     * What a copy of an edition takes of its design: the live one, or where none is live the draft,
+     * as kept (JSON); null where it has neither. Read only: the tables are not made for it.
+     *
+     * @return array{live: bool, design: string}|null
+     */
+    public static function forCopy(PDO $db): ?array
+    {
+        $q = $db->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+        $q->execute([self::VERSIONS]);
+        if ($q->fetchColumn() === false) {
+            return null;
+        }
+        $live = $db->query('SELECT design FROM ' . self::VERSIONS . ' WHERE undone_at IS NULL ORDER BY n DESC LIMIT 1')->fetchColumn();
+        if ($live !== false) {
+            return ['live' => true, 'design' => (string) $live];
+        }
+        $draft = $db->query('SELECT design FROM ' . self::DRAFT . ' WHERE id = 1')->fetchColumn();
+        return $draft === false ? null : ['live' => false, 'design' => (string) $draft];
+    }
+
+    /**
+     * A new edition's design, copied (forCopy): a live one is its version 1, live; a draft is its
+     * draft. Who published or saved it is not said: no one did, there.
+     *
+     * @param array{live: bool, design: string} $copied
+     */
+    public static function startWith(PDO $db, array $copied, int $now): void
+    {
+        self::makeTables($db);
+        $design = self::encode(self::decode($copied['design']));
+        if ($copied['live']) {
+            $db->prepare('INSERT INTO ' . self::VERSIONS . " (n, design, published_at, actor) VALUES (1, ?, ?, '')")->execute([$design, $now]);
+            return;
+        }
+        $db->prepare('INSERT INTO ' . self::DRAFT . " (id, design, revision, saved_at, actor) VALUES (1, ?, 1, ?, '')")->execute([$design, $now]);
+    }
+
     // ------------------------------------------------------------ inside
 
     private function made(): bool
@@ -197,14 +237,19 @@ final class Design
 
     private function make(): void
     {
-        $this->db->exec('CREATE TABLE IF NOT EXISTS design_draft (
+        self::makeTables($this->db);
+    }
+
+    private static function makeTables(PDO $db): void
+    {
+        $db->exec('CREATE TABLE IF NOT EXISTS design_draft (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             design TEXT NOT NULL,
             revision INTEGER NOT NULL,
             saved_at INTEGER NOT NULL,
             actor TEXT NOT NULL DEFAULT \'\'
         )');
-        $this->db->exec('CREATE TABLE IF NOT EXISTS design_versions (
+        $db->exec('CREATE TABLE IF NOT EXISTS design_versions (
             n INTEGER PRIMARY KEY,
             design TEXT NOT NULL,
             published_at INTEGER NOT NULL,

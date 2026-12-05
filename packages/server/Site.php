@@ -53,14 +53,26 @@ final class Site
      */
     public function __construct(private readonly string $name, array $schema, private readonly ?array $langs = null, private readonly array $share = [], private readonly array $names = [])
     {
+        $this->urlAttributes = self::urlAttributesOf($schema);
+    }
+
+    /**
+     * The attributes that hold addresses, by component: those of type url, and an Embed's (the address
+     * of a page of this site, /map/viewer.html, is made relative too).
+     *
+     * @return array<string, list<string>>
+     */
+    public static function urlAttributesOf(array $schema): array
+    {
+        $out = [];
         foreach ($schema['components'] as $c) {
             foreach ($c['attributes'] as $a) {
-                // An Embed's address of a page of this site (/map/viewer.html) is made relative too.
                 if ($a['type'] === 'url' || $a['type'] === 'embed') {
-                    $this->urlAttributes[$c['name']][] = $a['name'];
+                    $out[$c['name']][] = $a['name'];
                 }
             }
         }
+        return $out;
     }
 
     public function name(): string

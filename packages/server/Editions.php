@@ -285,16 +285,19 @@ final class Editions
     }
 
     /**
-     * Makes an edition from nothing (editions.md §8): its folder, its site.json, its database and
-     * the folder it is written to. Without the ledger, $first names the edition that is WGE_DATA
-     * itself (live), and the ledger is made. $site sets the new edition's settings over those of the
-     * live one; $filesFrom copies theme.json, types.json and plugins/ from that edition. Returns
-     * [status, body] as the API answers.
+     * Makes an edition (editions.md §8): its folder, its site.json, its database and the folder it is
+     * written to. Without the ledger, $first names the edition that is WGE_DATA itself (live), and the
+     * ledger is made. $site sets the new edition's settings over those of the live one; $filesFrom
+     * copies theme.json, types.json and plugins/ from that edition. With $copy (and the $copier), it
+     * is made as a copy of the edition $copy.from names: its settings start from that one's, and its
+     * pages, parts, things, design and pictures are copied as $copy says (EditionCopy); with $dryRun,
+     * nothing is made, and the answer says what would be copied. Returns [status, body] as the API
+     * answers.
      *
      * @param \Closure(string): string $env the environment, by name
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function create(mixed $input, \Closure $env): array
+    public function create(mixed $input, \Closure $env, ?EditionCopy $copier = null): array
     {
         // One at a time (the command line's and the front's): two made with one id never both pass
         // the checks, and one that fails never takes away the folder another made.
@@ -303,7 +306,7 @@ final class Editions
             return [500, ['ok' => false, 'reason' => 'storage']];
         }
         try {
-            return $this->createLocked($input, $env);
+            return $this->createLocked($input, $env, $copier);
         } finally {
             flock($handle, LOCK_UN);
             fclose($handle);
@@ -311,17 +314,39 @@ final class Editions
     }
 
     /** @return array{0: int, 1: array<string, mixed>} */
-    private function createLocked(mixed $input, \Closure $env): array
+    private function createLocked(mixed $input, \Closure $env, ?EditionCopy $copier): array
     {
         if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
+        $dryRun = $input['dryRun'] ?? false;
+        if (!is_bool($dryRun)) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'dryRun は true か false です']];
+        }
+        // Made as a copy of another (editions.md §8): what to copy, read first.
+        $spec = null;
+        if (array_key_exists('copy', $input)) {
+            if ($copier === null) {
+                return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'copy', 'message' => 'ここでは写して作れません']];
+            }
+            [$spec, $refused] = EditionCopy::spec($input['copy']);
+            if ($refused !== null) {
+                return $refused;
+            }
+            if (array_key_exists('filesFrom', $input)) {
+                return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'filesFrom', 'message' => 'filesFrom と copy は一緒に使えません（見た目は copy.look で写します）']];
+            }
+        }
+        if ($dryRun && $spec === null) {
+            return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'dryRun', 'message' => 'dryRun は copy と一緒に使います']];
+        }
+        // A look at what would be copied needs no id nor name tag yet.
         $id = $input['id'] ?? null;
         $label = $input['label'] ?? null;
-        if (!self::validId($id)) {
+        if (!$dryRun && !self::validId($id)) {
             return [422, ['ok' => false, 'reason' => 'edition-id', 'message' => 'id は英小文字・数字・ハイフンで、32 文字までです（例: 2027）']];
         }
-        if (!self::validLabel($label)) {
+        if (!$dryRun && !self::validLabel($label)) {
             return [422, ['ok' => false, 'reason' => 'edition-label', 'message' => '名札は 1 行で、' . self::MAX_LABEL . ' 文字までです']];
         }
         $first = null;
@@ -330,20 +355,32 @@ final class Editions
             if (!is_array($first) || !self::validId($first['id'] ?? null) || !self::validLabel($first['label'] ?? null)) {
                 return [422, ['ok' => false, 'reason' => 'first-needed', 'message' => '今のサイトにも id と名札を付けてください（first: {id, label}）']];
             }
-            if ($first['id'] === $id) {
+            if (!$dryRun && $first['id'] === $id) {
                 return [409, ['ok' => false, 'reason' => 'edition-exists']];
             }
-        } elseif ($this->find($id) !== null) {
+        } elseif (!$dryRun && $this->find($id) !== null) {
             return [409, ['ok' => false, 'reason' => 'edition-exists']];
         }
         $dir = $this->dataDir . '/editions/' . $id;
-        if (is_dir($dir) && (scandir($dir) ?: []) !== ['.', '..']) {
+        if (!$dryRun && is_dir($dir) && (scandir($dir) ?: []) !== ['.', '..']) {
             return [409, ['ok' => false, 'reason' => 'edition-folder', 'message' => 'editions/' . $id . '/ に前のファイルがあります。運営者が片付けてから作ってください']];
         }
-        // The new edition's settings: the live one's, with those given over them, checked as the environment's are.
-        $live = $this->live() ?? ['id' => $first['id'] ?? '', 'label' => '', 'state' => 'live', 'dir' => '.', 'archive_path' => null, 'created_at' => 0, 'switched_at' => null];
-        $base = $this->settingsOf($live, $env);
+        $live = $this->live() ?? ['id' => $first['id'] ?? '', 'label' => $first['label'] ?? '', 'state' => 'live', 'dir' => '.', 'archive_path' => null, 'created_at' => 0, 'switched_at' => null];
+        // The edition copied: one of the ledger, or the site as it is when the ledger is made now.
+        $source = null;
+        if ($spec !== null) {
+            $source = $this->find($spec['from']) ?? ($first !== null && $first['id'] === $spec['from'] ? $live : null);
+            if ($source === null) {
+                return [404, ['ok' => false, 'reason' => 'edition-unknown', 'key' => 'copy.from']];
+            }
+        }
+        // The new edition's settings: the live one's (a copy's: the edition copied's), with those
+        // given over them, checked as the environment's are.
+        $base = $this->settingsOf($source ?? $live, $env);
         if (is_string($base)) {
+            if ($source !== null) {
+                return [409, ['ok' => false, 'reason' => 'copy-source', 'message' => '写し元のエディションの設定が読めません: ' . $base]];
+            }
             $base = static fn (string $key): string => '';
         }
         $given = $input['site'] ?? [];
@@ -377,12 +414,55 @@ final class Editions
                 return [404, ['ok' => false, 'reason' => 'edition-unknown']];
             }
         }
+        if ($spec === null) {
+            return $this->make($id, $label, $first, $settings, $from, null, null);
+        }
+        // A copy: under the server's lock, shared, so that no switch nor taking one off moves the
+        // edition copied meanwhile (editions.md §6); its row read again under it. A look takes none.
+        $lock = null;
+        try {
+            if (!$dryRun) {
+                $lock = $this->lockShared();
+                if ($lock === null) {
+                    return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'サイトの入れ替えなどが動いています。終わってからもう一度']];
+                }
+                if ($this->exist()) {
+                    $source = $this->find($source['id']);
+                    if ($source === null) {
+                        return [404, ['ok' => false, 'reason' => 'edition-unknown', 'key' => 'copy.from']];
+                    }
+                }
+            }
+            [$refused, $plan] = $copier->plan($source, $checked, $spec);
+            if ($refused !== null) {
+                return $refused;
+            }
+            if ($dryRun) {
+                return [200, ['ok' => true, 'dryRun' => true, 'plan' => $plan['said']]];
+            }
+            return $this->make($id, $label, $first, $settings, $spec['look'] ? $source : null, $plan, $copier);
+        } finally {
+            if ($lock !== null) {
+                $this->unlock($lock);
+            }
+        }
+    }
 
+    /**
+     * Makes the edition: the folder, the settings, the operator's files (from $from), the database,
+     * and with $plan what is copied into it (EditionCopy::apply); the ledger last, so a failure before
+     * leaves no edition (its folder is taken away again, only when this made it, and so is the folder
+     * it is written to, or else the pictures copied into it).
+     *
+     * @param array<string, string> $settings
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function make(string $id, string $label, ?array $first, array $settings, ?array $from, ?array $plan, ?EditionCopy $copier): array
+    {
+        $dir = $this->dataDir . '/editions/' . $id;
         if ($this->testHook !== null) {
             ($this->testHook)('create');
         }
-        // The folder, the settings, the operator's files, the database; the ledger last, so a
-        // failure before leaves no edition (its folder is taken away again, only when this made it).
         $made = false;
         if (!is_dir($dir)) {
             if (!is_dir(dirname($dir))) {
@@ -393,6 +473,11 @@ final class Editions
             }
             $made = true;
         }
+        $now = ($this->now)();
+        $row = ['id' => $id, 'label' => $label, 'state' => 'preparing', 'dir' => 'editions/' . $id, 'archive_path' => null, 'created_at' => $now, 'switched_at' => null];
+        $site = $this->siteDirOf($row);
+        $siteMade = false;
+        $copied = [];
         try {
             file_put_contents($dir . '/' . self::SETTINGS_FILE, json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
             if ($from !== null) {
@@ -408,7 +493,16 @@ final class Editions
             }
             $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
             unset($db);
-            $now = ($this->now)();
+            if ($plan !== null) {
+                // Its pictures are where it is written: that folder is made first (WGE_PREVIEW_DIR may be apart).
+                if (!is_dir($site)) {
+                    if (!@mkdir($site, 0775, true)) {
+                        throw new \RuntimeException('cannot make the folder it is written to');
+                    }
+                    $siteMade = true;
+                }
+                $copier->apply($plan, $row, $copied);
+            }
             $this->db->beginTransaction();
             $this->makeTable();
             if ($first !== null) {
@@ -422,18 +516,24 @@ final class Editions
             if ($this->db->inTransaction()) {
                 $this->db->rollBack();
             }
+            if ($siteMade) {
+                self::removeTree($site);
+            } else {
+                foreach (array_reverse($copied) as [$kind, $path]) {
+                    $kind === 'dir' ? @rmdir($path) : @unlink($path);
+                }
+            }
             if ($made) {
                 self::removeTree($dir);
             }
             error_log('wge: cannot make the edition ' . $id . ': ' . $e->getMessage());
-            return [500, ['ok' => false, 'reason' => 'storage']];
+            return [500, ['ok' => false, 'reason' => 'storage'] + ($plan !== null ? ['message' => '作れませんでした。何も変えていません: ' . $e->getMessage()] : [])];
         }
         $row = $this->find($id);
-        $site = $this->siteDirOf($row);
         if (!is_dir($site)) {
             mkdir($site, 0775, true);
         }
-        return [200, ['ok' => true, 'edition' => self::said($row) + ['url' => $this->siteUrlOf($row), 'createdAt' => $row['created_at']], 'editions' => $this->described()]];
+        return [200, ['ok' => true, 'edition' => self::said($row) + ['url' => $this->siteUrlOf($row), 'createdAt' => $row['created_at']], 'editions' => $this->described()] + ($plan !== null ? ['copied' => $plan['said']] : [])];
     }
 
     private function makeTable(): void

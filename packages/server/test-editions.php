@@ -182,6 +182,15 @@ $live0 = $snapshot($tmp . '/site');
 check(isset($live0['index.html'], $live0['info/a.html'], $live0['sitemap.xml'], $live0['blog/feed.xml']), 'the live site has its pages, its sitemap and its feed');
 check(!str_contains((string) file_get_contents($tmp . '/site/index.html'), 'name="robots"'), 'the live site says nothing to robots');
 
+// A look at what a copy of the site as it is would take (editions.md §8): before the ledger is made,
+// and it makes none.
+[$code, $out, $err] = $cli(['--edition-create', '2027', '--label', 'x', '--first', '2026', '--first-label', '2026 年のサイト', '--copy-from', '2026', '--dry-run']);
+$plan = json_decode($out, true);
+check($code === 0 && is_array($plan) && [$plan['from'], $plan['pages'], $plan['parts'], $plan['posts'], $plan['media']] === ['2026', 2, 1, 1, 0], 'a look at a copy of the site as it is, on the command line: ' . $out . $err);
+$noLedger = new PDO('sqlite:' . $tmp . '/data/wge.sqlite');
+check($noLedger->query("SELECT 1 FROM sqlite_master WHERE name = 'editions'")->fetchColumn() === false && !is_dir($tmp . '/data/editions') && $snapshot($tmp . '/site') === $live0, 'and it makes no ledger, no folder, and changes nothing of the site');
+unset($noLedger);
+
 // ------------------------------------------------- making an edition on the command line
 
 [$code, , $err] = $cli(['--edition-create', '2027', '--label', '2027 年のサイト']);
@@ -346,6 +355,39 @@ try {
     $twoLive = true;
 }
 check($twoLive, 'the database keeps it to one live edition');
+
+// ------------------------------------------------- a copy of the first edition (editions.md §8)
+
+// The first edition's own rows (its pages and what it wrote), apart from the server's.
+$firstRows = static function () use ($tmp): array {
+    $pdo = new PDO('sqlite:' . $tmp . '/data/wge.sqlite');
+    $out = [];
+    foreach ($pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('editions', 'svc_nonces', 'cron_runs', 'edition_switches', 'moved_pages') ORDER BY name")->fetchAll(PDO::FETCH_COLUMN) as $table) {
+        $out[$table] = $pdo->query('SELECT * FROM "' . $table . '"')->fetchAll(PDO::FETCH_ASSOC);
+    }
+    return $out;
+};
+$rowsBefore = $firstRows();
+$liveBefore = $snapshot($tmp . '/site');
+[$code, $out, $err] = $cli(['--edition-create', '2031', '--label', '2031 年のサイト', '--copy-from', '2026']);
+check($code === 0 && str_contains($out, 'made the edition 2031') && str_contains($out, '"pages": 2'), 'an edition made as a copy of the first one, on the command line: ' . $out . $err);
+check($firstRows() === $rowsBefore && $snapshot($tmp . '/site') === $liveBefore, 'the first edition is the same, row for row, and so is the live site');
+[$status, , $pages] = $get('/e/2031/api/pages');
+$ids = array_column($pages['sitePages'] ?? [], 'published', 'id');
+ksort($ids);
+check($status === 200 && $ids === ['info' => false, 'top' => false] && ($pages['pages'] ?? null) === [], 'its pages are the live one\'s, as drafts; the post stays with the live one');
+$ok = true;
+foreach (['part-header', 'top', 'info'] as $id) {
+    [$s] = $post('/e/2031/api/pages/' . $id . '/publish', ['revision' => 0]);
+    $ok = $ok && $s === 200;
+}
+$copyDir = $tmp . '/data/editions/2031/site';
+check($ok && is_file($copyDir . '/index.html') && is_file($copyDir . '/info/a.html'), 'published there, in its own folder');
+foreach (['index.html', 'info/a.html'] as $page) {
+    $missing = $reach($copyDir, $page);
+    check($missing === [], "every address in the copy's {$page} reaches a file of its folder" . ($missing === [] ? '' : ': ' . implode(' ', $missing)));
+}
+check($snapshot($tmp . '/site') === $liveBefore, 'and the live site is still the same');
 
 $version = PHP_VERSION;
 fwrite($failures === 0 ? STDOUT : STDERR, "php {$version} (editions): {$passes} passed, {$failures} failed\n");

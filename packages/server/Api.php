@@ -1788,6 +1788,49 @@ final class Api
         return $ids;
     }
 
+    /**
+     * What a copy of this edition takes, as this edition tells its pages apart (editions.md §8): each
+     * page not deleted, by id, as "page" (a site's page; a translation with its "lang" and the page it
+     * is of, "of"), "part" (a header or a footer; a language's own with its "lang"), "entry" (a thing,
+     * with its "type", null where its type is not declared now), "post" (a blog's) or "other" (a page
+     * of an edition that is no site). With the kind of site, its languages, the types declared (as
+     * the editor is given them) and the plugins that are on.
+     *
+     * @return array{pages: array<string, array{kind: string, lang?: string, of?: string, type?: string|null}>, site: bool, blog: bool, langs: list<string>|null, types: list<array<string, mixed>>, plugins: list<array{id: string, name: string}>}
+     */
+    public function forCopy(): array
+    {
+        $pages = [];
+        foreach ($this->db->query('SELECT id FROM pages WHERE id NOT IN (SELECT id FROM deleted_pages) ORDER BY id')->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            $id = (string) $id;
+            if ($this->hasParts() && $this->isPart($id)) {
+                $lang = null;
+                foreach (array_slice($this->langs() ?? [], 1) as $l) {
+                    if ($id === Site::partIn(Site::HEADER, $l) || $id === Site::partIn(Site::FOOTER, $l)) {
+                        $lang = $l;
+                    }
+                }
+                $pages[$id] = ['kind' => 'part'] + ($lang === null ? [] : ['lang' => $lang]);
+            } elseif ($this->isEntryId($id)) {
+                $pages[$id] = ['kind' => 'entry', 'type' => $this->entryOf($id)[0] ?? null];
+            } elseif ($this->site === null) {
+                $pages[$id] = ['kind' => $this->blog !== null ? 'post' : 'other'];
+            } elseif ($this->isPost($id)) {
+                $pages[$id] = ['kind' => 'post'];
+            } else {
+                $t = $this->langs() !== null ? $this->translationOf($id) : null;
+                $pages[$id] = ['kind' => 'page'] + ($t === null ? [] : ['lang' => $t['lang'], 'of' => $t['of']]);
+            }
+        }
+        $plugins = [];
+        foreach ($this->hasPlugins() ? $this->plugins->resolve()['list'] : [] as $plugin) {
+            if (($plugin['state'] ?? null) === 'on') {
+                $plugins[] = ['id' => (string) $plugin['id'], 'name' => (string) ($plugin['name'] ?? $plugin['id'])];
+            }
+        }
+        return ['pages' => $pages, 'site' => $this->site !== null, 'blog' => $this->blog !== null, 'langs' => $this->langs(), 'types' => $this->hasData() ? $this->data->forEditor() : [], 'plugins' => $plugins];
+    }
+
     /** Whether this writes a site of pages with its blog in blog/ (site.md §9). */
     public function hasSiteBlog(): bool
     {

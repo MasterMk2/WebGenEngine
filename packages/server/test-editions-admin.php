@@ -572,6 +572,298 @@ check($status === 200, 'settings of the same kind mend it');
 [$code2, , $err2] = $cli(['--rebuild'], ['WGE_PREVIEW_DIR' => $root]);
 check($code === 1 && str_contains($err, 'WGE_PREVIEW_DIR must be outside WGE_SITE_DIR') && $code2 === 1, 'WGE_PREVIEW_DIR in the site\'s folder, or the folder itself, is refused');
 
+// ------------------------------------------------- made as a copy of another (editions.md §8)
+
+/** Every file under $dir, by path, with its SHA-256. */
+$snapshot = static function (string $dir): array {
+    $out = [];
+    if (!is_dir($dir)) {
+        return $out;
+    }
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+    foreach ($it as $file) {
+        $out[substr($file->getPathname(), strlen($dir) + 1)] = hash_file('sha256', $file->getPathname());
+    }
+    ksort($out);
+    return $out;
+};
+/** An edition's every row (its own tables) and every file of its data and of where it is written. */
+$whole = static function (string $dataDir, string $siteDir) use ($snapshot): array {
+    $pdo = new PDO('sqlite:' . $dataDir . '/wge.sqlite');
+    $rows = [];
+    foreach ($pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN) as $table) {
+        $all = $pdo->query('SELECT * FROM "' . $table . '"')->fetchAll(PDO::FETCH_ASSOC);
+        $all = array_map(static fn (array $r): string => json_encode($r, JSON_UNESCAPED_UNICODE), $all);
+        sort($all);
+        $rows[$table] = $all;
+    }
+    $files = $snapshot($dataDir);
+    unset($files['wge.sqlite'], $files['wge.sqlite-journal']);
+    return ['rows' => $rows, 'data' => $files, 'site' => $snapshot($siteDir)];
+};
+/** The addresses of a written page that reach no file of the folder it is written in. */
+$reach = static function (string $root, string $page): array {
+    $html = (string) file_get_contents($root . '/' . $page);
+    preg_match_all('#(?:href|src)="([^"]*)"#', $html, $m);
+    $missing = [];
+    foreach ($m[1] as $ref) {
+        if ($ref === '' || preg_match('#^(?:[a-z]+:|//|\#)#i', $ref) === 1) {
+            continue;
+        }
+        $path = preg_replace('/[?#].*$/', '', $ref);
+        $dir = dirname($page) === '.' ? '' : dirname($page) . '/';
+        $full = $root . '/' . $dir . $path;
+        if (str_ends_with($path, '/') || $path === '' || is_dir($full)) {
+            $full = rtrim($full, '/') . '/index.html';
+        }
+        if (!is_file($full)) {
+            $missing[] = $ref;
+        }
+    }
+    return $missing;
+};
+$ledger = static function () use ($get): array {
+    [, , $list] = $get('/api/editions');
+    return array_column($list['editions'] ?? [], 'state', 'id');
+};
+
+// The edition copied: a site in two languages with a blog, its look (a theme, types, a plugin with a
+// type of its own that is on), a design, pictures, pages published and drafted, a translation, a
+// page deleted, a translation whose original was deleted, the header and footer (and the English
+// header), a post, things of three types (one deleted), a schedule and a request to publish.
+[$status, $raw] = $post('/api/editions', ['id' => 'src', 'label' => '写し元', 'site' => ['name' => '合成の祭 写し元']]);
+check($status === 200, 'an edition to copy: ' . $explain($status, $raw));
+$srcData = $data . '/editions/src';
+$srcSite = $preview . '/src';
+$srcTheme = $defaultTheme;
+$srcTheme['color']['primary'] = '#3a5f8a';
+[$s1] = $post('/api/editions/src/theme', ['theme' => $srcTheme, 'expectedHash' => null]);
+$srcTypes = ['version' => 1, 'types' => [
+    ['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text'], ['name' => 'photo', 'label' => '写真', 'type' => 'image'], ['name' => 'place', 'label' => '場所', 'type' => 'ref', 'to' => 'room'], ['name' => 'link', 'label' => '案内', 'type' => 'url']]],
+    ['id' => 'room', 'label' => '部屋', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]],
+]];
+[$s2] = $post('/api/editions/src/types', ['types' => $srcTypes, 'expectedHash' => null]);
+mkdir($srcData . '/plugins/stalls', 0775, true);
+file_put_contents($srcData . '/plugins/stalls/plugin.json', json_encode(['version' => 1, 'id' => 'stalls', 'name' => '出展の一覧', 'permissions' => ['data-types'], 'types' => [['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]], JSON_UNESCAPED_UNICODE));
+[$s3] = $post('/e/src/api/plugins/stalls/enable', ['permissions' => ['data-types']]);
+[$s4] = $post('/e/src/api/design/draft', ['design' => ['fonts' => ['heading' => 'zen-maru-gothic']], 'baseRevision' => 0]);
+[$s5] = $post('/e/src/api/design/publish', ['revision' => 1]);
+check([$s1, $s2, $s3, $s4, $s5] === [200, 200, 200, 200, 200], 'its theme, types, plugin and design: ' . json_encode([$s1, $s2, $s3, $s4, $s5]));
+$pictures = [];
+foreach (['a' => $png, 'b' => $png . "\0b", 'c' => $png . "\0c"] as $k => $bytes) {
+    [, , $m] = $post('/e/src/api/media', ['data' => base64_encode($bytes)]);
+    $pictures[$k] = substr($m['src'] ?? '', strlen('../media/'));
+}
+check(count(array_filter($pictures, static fn (string $p): bool => is_file($srcSite . '/media/' . $p))) === 3, 'three pictures of it, one used by a page, one by a thing, one by nothing');
+$srcTop = "<Section>\n  <Heading level=\"1\">写し元</Heading>\n  <Text><Link href=\"/info/a.html\">案内</Link>・<Link href=\"/blog/\">ブログ</Link>・<Link href=\"/list.html\">企画</Link></Text>\n  <Image src=\"../media/{$pictures['a']}\" alt=\"会場\" />\n</Section>\n";
+$infoLive = "<Section>\n  <Heading level=\"1\">案内（公開中）</Heading>\n  <Text><Link href=\"/\">トップ</Link></Text>\n</Section>\n";
+$made = [
+    $publish('/e/src', 'top', $srcTop, ['title' => 'トップ', 'path' => 'index.html']),
+    $publish('/e/src', 'info', $infoLive, ['title' => '案内', 'path' => 'info/a.html']),
+    $publish('/e/src', 'info-en', "<Section>\n  <Heading level=\"1\">Guide</Heading>\n  <Text><Link href=\"/\">Top</Link></Text>\n</Section>\n", ['title' => 'Guide', 'path' => 'en/info/a.html', 'lang' => 'en', 'of' => 'info']),
+    $publish('/e/src', 'list', "<Section>\n  <Collection type=\"event\" />\n</Section>\n", ['title' => '企画', 'path' => 'list.html']),
+    $publish('/e/src', 'part-header', "<Nav current=\"auto\">\n  <NavLink href=\"/\">トップ</NavLink>\n  <NavLink href=\"/info/a.html\">案内</NavLink>\n  <NavLink href=\"/list.html\">企画</NavLink>\n</Nav>\n", null),
+    $publish('/e/src', 'part-footer', "<Text>合成の祭 運営</Text>\n", null),
+    $publish('/e/src', 'part-header-en', "<Nav current=\"auto\">\n  <NavLink href=\"/en/info/a.html\">Guide</NavLink>\n</Nav>\n", null),
+    $publish('/e/src', 'news', "<Text>お知らせ</Text>\n", ['title' => 'お知らせ', 'date' => '2026-12-05']),
+];
+[$sd] = $post('/e/src/api/pages/info/draft', ['source' => "<Section>\n  <Heading level=\"1\">案内（書きかけ）</Heading>\n</Section>\n", 'baseRevision' => 0]);
+[$s6] = $post('/e/src/api/pages/draftonly/load', ['initialSource' => "<Text>まだ下書き</Text>\n", 'meta' => ['title' => '下書きだけ', 'path' => 'draft.html']]);
+[$s7] = $post('/e/src/api/pages/old/load', ['initialSource' => "<Text>古い</Text>\n", 'meta' => ['title' => '古い', 'path' => 'old.html']]);
+[$s8] = $post('/e/src/api/pages/old/delete', []);
+[$s9] = $post('/e/src/api/pages/gone/load', ['initialSource' => "<Text>消す</Text>\n", 'meta' => ['title' => '消すページ', 'path' => 'gone.html']]);
+[$s10] = $post('/e/src/api/pages/gone-en/load', ['initialSource' => "<Text>Gone</Text>\n", 'meta' => ['title' => 'Gone', 'path' => 'en/gone.html', 'lang' => 'en', 'of' => 'gone']]);
+[$s11] = $post('/e/src/api/pages/gone/delete', []);
+check(!in_array(false, $made, true) && [$sd, $s6, $s7, $s8, $s9, $s10, $s11] === [200, 200, 200, 200, 200, 200, 200], 'its pages, parts and post: ' . json_encode([$made, $sd, $s6, $s7, $s8, $s9, $s10, $s11]));
+$things = [
+    'data-event-x' => ['name' => '合成の合唱', 'photo' => '../media/' . $pictures['b'], 'place' => 'r1', 'link' => '/info/a.html'],
+    'data-event-y' => ['name' => '合成の劇'],
+    'data-event-z' => ['name' => '消した企画'],
+    'data-room-r1' => ['name' => '合成ホール'],
+    'data-stall-s' => ['name' => '合成の店'],
+];
+$ok = true;
+foreach ($things as $id => $fields) {
+    [$s] = $post('/e/src/api/pages/' . $id . '/load', ['initialSource' => $entryOf($fields), 'create' => true]);
+    $ok = $ok && $s === 200;
+}
+foreach (['data-event-x', 'data-room-r1'] as $id) {
+    [$s] = $post('/e/src/api/pages/' . $id . '/publish', ['revision' => 0]);
+    $ok = $ok && $s === 200;
+}
+[$s] = $post('/e/src/api/pages/data-event-z/delete', []);
+$at = (new DateTimeImmutable('+30 days', new DateTimeZone('Asia/Tokyo')))->format('Y-m-d\TH:i');
+[$s12, $raw12] = $post('/e/src/api/pages/draftonly/schedule', ['revision' => 0, 'at' => $at]);
+[$s13, $raw13] = $post('/e/src/api/pages/draftonly/request', ['revision' => 0, 'note' => '見てください']);
+check($ok && $s === 200 && $s12 === 200 && $s13 === 200, 'its things, a schedule and a request: ' . $raw12 . $raw13);
+check(str_contains((string) file_get_contents($srcSite . '/list.html'), '合成の合唱'), 'its list shows its thing');
+
+$srcBefore = $whole($srcData, $srcSite);
+$rootBefore = $snapshot($root);
+$ledgerBefore = $ledger();
+$nothingMade = static function (string $id) use ($data, $preview, $ledger, &$ledgerBefore): bool {
+    return !file_exists($data . '/editions/' . $id) && !file_exists($preview . '/' . $id) && $ledger() === $ledgerBefore;
+};
+
+// What would be copied: the defaults (pages, parts, look, design; no things).
+[$status, $raw, $body] = $post('/api/editions', ['copy' => ['from' => 'src'], 'dryRun' => true]);
+$plan = $body['plan'] ?? [];
+check($status === 200 && ($body['dryRun'] ?? null) === true, 'a look at what would be copied, without an id nor a name tag: ' . $explain($status, $raw));
+check([$plan['from'] ?? null, $plan['pages'] ?? null, $plan['translations'] ?? null, $plan['parts'] ?? null, $plan['posts'] ?? null] === ['src', 5, 1, 3, 1], 'by default: the pages (the translation among them), the three parts; the post is left: ' . json_encode($plan, JSON_UNESCAPED_UNICODE));
+check(($plan['entries'] ?? null) === [['type' => 'event', 'label' => '企画', 'items' => 2, 'copied' => false], ['type' => 'room', 'label' => '部屋', 'items' => 1, 'copied' => false], ['type' => 'stall', 'label' => '出展', 'items' => 1, 'copied' => false]], 'every type of it with its things (the deleted one not counted), none copied by default');
+check([$plan['media'] ?? null, $plan['mediaMissing'] ?? null] === [1, 0], 'the picture the pages use (not the thing\'s, nor the one nothing uses)');
+check(($plan['look'] ?? null) === ['theme.json', 'types.json', 'plugins/'] && ($plan['design'] ?? null) === true && ($plan['plugins'] ?? null) === [['id' => 'stalls', 'name' => '出展の一覧']], 'its look and design; the plugin that is on is named, to be turned on again');
+check(($plan['skipped'] ?? null) === [['id' => 'gone-en', 'reason' => 'original']] && ($plan['links'] ?? null) === ['count' => 0, 'sample' => []], 'the translation whose original was deleted is left; every link reaches what is copied');
+[$status, , $body] = $post('/api/editions', ['copy' => ['from' => 'src', 'entries' => ['event']], 'dryRun' => true]);
+$plan = $body['plan'] ?? [];
+check($status === 200 && ($plan['media'] ?? null) === 2 && ($plan['entries'][0]['copied'] ?? null) === true && ($plan['links'] ?? null) === ['count' => 1, 'sample' => [['from' => 'data-event-x', 'to' => 'data-room-r1']]], 'with the things of a type: their pictures too, and a thing pointing to one not copied is said: ' . json_encode($plan, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $post('/api/editions', ['copy' => ['from' => 'src', 'pages' => false, 'look' => false, 'design' => false], 'dryRun' => true]);
+$plan = $body['plan'] ?? [];
+check($status === 200 && [$plan['pages'], $plan['parts'], $plan['look'], $plan['design'], $plan['plugins'], $plan['links']['count']] === [0, 3, [], false, [], 4] && in_array(['from' => 'part-header', 'to' => '/list.html'], $plan['links']['sample'], true), 'the parts alone: their links to the pages not copied are counted: ' . json_encode($plan, JSON_UNESCAPED_UNICODE));
+check($whole($srcData, $srcSite) === $srcBefore && $ledger() === $ledgerBefore, 'a look changes nothing');
+
+// Refused, and nothing made.
+$copyRefused = static function (array $input) use ($post): array {
+    [$status, , $body] = $post('/api/editions', ['id' => 'cpx', 'label' => '断られる'] + $input);
+    return [$status, $body['reason'] ?? null, $body['key'] ?? null];
+};
+check($copyRefused(['copy' => ['from' => 'src', 'what' => true]]) === [422, 'edition-copy', 'copy.what'], 'something not known in copy is refused');
+check($copyRefused(['copy' => ['from' => 'src', 'pages' => 'yes']]) === [422, 'edition-copy', 'copy.pages'], 'what to copy is true or false');
+check($copyRefused(['copy' => ['pages' => true]]) === [422, 'edition-copy', 'copy.from'], 'the edition copied is named');
+check($copyRefused(['copy' => ['from' => 'nope']]) === [404, 'edition-unknown', 'copy.from'], 'one that is not there');
+check($copyRefused(['copy' => ['from' => 'src', 'look' => false, 'entries' => ['event']]]) === [422, 'edition-copy', 'copy.entries'], 'things without the types they are of');
+check($copyRefused(['copy' => ['from' => 'src', 'entries' => ['nope']]]) === [422, 'edition-copy', 'copy.entries'], 'things of a type it does not have');
+check($copyRefused(['copy' => ['from' => 'src', 'entries' => 'event']]) === [422, 'edition-copy', 'copy.entries'], 'the types are a list');
+check($copyRefused(['copy' => ['from' => 'src'], 'filesFrom' => 'src']) === [422, 'edition-copy', 'filesFrom'], 'filesFrom and copy together');
+check($copyRefused(['copy' => ['from' => 'src'], 'site' => ['blogTitle' => '']]) === [422, 'edition-copy', 'site'], 'another kind of site (no blog): its pages would be read otherwise');
+check($copyRefused(['copy' => ['from' => 'src'], 'site' => ['langs' => '']]) === [422, 'edition-copy', 'site'], 'another kind of site (one language)');
+check($copyRefused(['dryRun' => true]) === [422, 'edition-copy', 'dryRun'], 'a look needs copy');
+check($copyRefused(['copy' => ['from' => 'src'], 'dryRun' => 'yes'])[0] === 400, 'dryRun is true or false');
+check($copyRefused(['copy' => ['from' => 'src'], 'site' => ['name' => '合成の祭 写し元 2']])[0] === 200 && is_file($data . '/editions/cpx/wge.sqlite'), 'the settings given over the copied one\'s, of the same kind, are taken');
+[, , $cpxSettings] = $get('/api/editions/cpx/settings');
+check(($cpxSettings['settings']['name'] ?? null) === '合成の祭 写し元 2' && ($cpxSettings['settings']['nameEn'] ?? null) === 'Synthetic fest' && ($cpxSettings['settings']['langs'] ?? null) === 'ja,en', 'a copy\'s settings start from the edition copied: ' . json_encode($cpxSettings, JSON_UNESCAPED_UNICODE));
+$ledgerBefore = $ledger();
+check($nothingMade('cpy'), 'nothing else was made');
+
+// Made as a copy, with the things of two types (one a plugin's).
+[$status, $raw, $body] = $post('/api/editions', ['id' => 'cp1', 'label' => '写した版', 'copy' => ['from' => 'src', 'entries' => ['event', 'stall']]]);
+$copied = $body['copied'] ?? [];
+check($status === 200 && ($body['edition']['state'] ?? null) === 'preparing' && [$copied['pages'] ?? null, $copied['parts'] ?? null, $copied['media'] ?? null] === [5, 3, 2], 'it is made, saying what was copied: ' . $explain($status, $raw));
+[, , $cpSettings] = $get('/api/editions/cp1/settings');
+check(($cpSettings['settings']['name'] ?? null) === '合成の祭 写し元', 'its settings are those of the edition copied (not the live one\'s)');
+check($whole($srcData, $srcSite) === $srcBefore, 'the edition copied is the same, row for row and byte for byte');
+check($snapshot($root) === $rootBefore, 'and so is the live site');
+$cpData = $data . '/editions/cp1';
+$cpSite = $preview . '/cp1';
+[$status, , $pages] = $get('/e/cp1/api/pages');
+$ids = static fn (array $list): array => array_values(array_map(static fn (array $p): string => $p['id'], $list));
+$sitePages = $ids($pages['sitePages'] ?? []);
+sort($sitePages);
+check($status === 200 && $sitePages === ['draftonly', 'info', 'info-en', 'list', 'top'] && ($pages['pages'] ?? null) === [], 'its pages are the pages copied, and no post: ' . json_encode($pages, JSON_UNESCAPED_UNICODE));
+check(array_filter($pages['sitePages'] ?? [], static fn (array $p): bool => $p['published'] !== false || $p['livePath'] !== null) === [], 'each a draft, on the site nowhere yet');
+$paths = array_column($pages['sitePages'] ?? [], 'path', 'id');
+ksort($paths);
+check($paths === ['draftonly' => 'draft.html', 'info' => 'info/a.html', 'info-en' => 'en/info/a.html', 'list' => 'list.html', 'top' => 'index.html'] && (array_column($pages['sitePages'] ?? [], 'of', 'id')['info-en'] ?? null) === 'info', 'at the same addresses, the translation with its original: ' . json_encode($paths));
+$parts = $ids(array_filter($pages['parts'] ?? [], static fn (array $p): bool => $p['loaded'] === true));
+sort($parts);
+check($parts === ['part-footer', 'part-header', 'part-header-en'], 'its header and footer, the English header too: ' . json_encode($pages['parts'] ?? null));
+$entryIds = $ids($pages['entries'] ?? []);
+sort($entryIds);
+check($entryIds === ['data-event-x', 'data-event-y'], 'its things of the type declared; the deleted one is not copied, those of the plugin wait for it: ' . json_encode($pages['entries'] ?? null, JSON_UNESCAPED_UNICODE));
+[$status, , $loaded] = $post('/e/cp1/api/pages/info/load', ['initialSource' => '']);
+check($status === 200 && ($loaded['draft']['source'] ?? null) === $infoLive && ($loaded['draft']['revision'] ?? null) === 0 && array_key_exists('published', $loaded) && $loaded['published'] === null, 'a page published there: the version published, as the draft (not the draft written since)');
+[, , $loaded] = $post('/e/cp1/api/pages/draftonly/load', ['initialSource' => '']);
+check(($loaded['draft']['source'] ?? null) === "<Text>まだ下書き</Text>\n", 'a page never published: its draft');
+[, , $versions] = $get('/e/cp1/api/pages/info/versions');
+check(($versions['versions'] ?? null) === [], 'no history comes with it');
+[, , $deleted] = $get('/e/cp1/api/deleted-pages');
+check(($deleted['sitePages'] ?? null) === [] && ($deleted['entries'] ?? null) === [], 'nor what was deleted');
+$cpDb = new PDO('sqlite:' . $cpData . '/wge.sqlite');
+$tables = $cpDb->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN);
+check(!in_array('schedules', $tables, true) && !in_array('review_requests', $tables, true) && (int) $cpDb->query('SELECT COUNT(*) FROM versions')->fetchColumn() === 0 && (int) $cpDb->query('SELECT COUNT(*) FROM site_files')->fetchColumn() === 0, 'nor its schedules, its requests, its versions or the files it wrote');
+check((int) $cpDb->query("SELECT COUNT(*) FROM pages WHERE id IN ('news', 'old', 'gone', 'gone-en', 'data-event-z', 'data-room-r1')")->fetchColumn() === 0 && (int) $cpDb->query("SELECT COUNT(*) FROM pages WHERE id = 'data-stall-s'")->fetchColumn() === 1, 'the post, the deleted pages and the things of a type not chosen are not there; the plugin\'s thing is');
+foreach (['theme.json', 'types.json', 'plugins/stalls/plugin.json'] as $file) {
+    check($sha($cpData . '/' . $file) === $sha($srcData . '/' . $file), "its look: {$file} copied");
+}
+[, , $plugins] = $get('/e/cp1/api/plugins');
+check(($plugins['plugins'][0]['state'] ?? null) !== 'on', 'the plugin is not on: an admin turns it on there');
+[, , $design] = $get('/e/cp1/api/design');
+check(($design['live']['n'] ?? null) === 1 && ($design['live']['design']['fonts']['heading'] ?? null) === 'zen-maru-gothic' && ($design['history'] ?? null) !== null && count($design['history']) === 1, 'its design: the one published there, as its first version: ' . json_encode($design['live'] ?? null, JSON_UNESCAPED_UNICODE));
+$expected = ['media/' . $pictures['a'] => $sha($srcSite . '/media/' . $pictures['a']), 'media/' . $pictures['b'] => $sha($srcSite . '/media/' . $pictures['b'])];
+ksort($expected);
+check($snapshot($cpSite) === $expected, 'where it is written: the two pictures used, and nothing else yet' . ($crossDevice ? ' (copied across file systems)' : '') . ': ' . json_encode(array_keys($snapshot($cpSite))));
+[$status] = $get('/e/cp1/media/' . $pictures['a']);
+check($status === 200, 'its editor shows the picture');
+
+// Published there, every link of every page reaches a file of its own folder.
+$ok = true;
+foreach (['part-header', 'part-footer', 'part-header-en', 'top', 'info', 'info-en', 'draftonly', 'list', 'data-event-x', 'data-event-y'] as $id) {
+    [$s, $r] = $post('/e/cp1/api/pages/' . $id . '/publish', ['revision' => 0]);
+    if ($s !== 200) {
+        $ok = false;
+        fwrite(STDERR, "publish {$id}: {$r}\n");
+    }
+}
+check($ok, 'every page copied is published there as it is');
+foreach (['index.html', 'info/a.html', 'en/info/a.html', 'draft.html', 'list.html'] as $page) {
+    $missing = is_file($cpSite . '/' . $page) ? $reach($cpSite, $page) : ['(not written)'];
+    check($missing === [], "every address in {$page} reaches a file of the copy's folder" . ($missing === [] ? '' : ': ' . implode(' ', $missing)));
+}
+check(str_contains((string) file_get_contents($cpSite . '/list.html'), '合成の合唱') && str_contains((string) file_get_contents($cpSite . '/style.css'), '#3a5f8a'), 'its list shows the thing copied, with the theme copied');
+[$status] = $post('/e/cp1/api/plugins/stalls/enable', ['permissions' => ['data-types']]);
+[, , $pages] = $get('/e/cp1/api/pages');
+check($status === 200 && in_array('data-stall-s', $ids($pages['entries'] ?? []), true), 'the plugin turned on there: its thing copied shows');
+check($whole($srcData, $srcSite) === $srcBefore && $snapshot($root) === $rootBefore, 'the edition copied and the live site are still the same');
+
+// The parts alone, without the look: a header pointing to pages not there.
+[$status, $raw, $body] = $post('/api/editions', ['id' => 'cp2', 'label' => '共通の部分だけ', 'copy' => ['from' => 'src', 'pages' => false, 'look' => false, 'design' => false]]);
+[, , $pages] = $get('/e/cp2/api/pages');
+check($status === 200 && ($pages['sitePages'] ?? null) === [] && count(array_filter($pages['parts'] ?? [], static fn (array $p): bool => $p['loaded'] === true)) === 3 && !is_file($data . '/editions/cp2/theme.json') && !is_dir($data . '/editions/cp2/plugins') && ($body['copied']['links']['count'] ?? null) === 4, 'the parts alone: no page, no look, the links to the pages said: ' . json_encode([$status, $pages['sitePages'] ?? null, count($pages['parts'] ?? []), $body['copied'] ?? $body], JSON_UNESCAPED_UNICODE));
+[, , $design] = $get('/e/cp2/api/design');
+check(is_array($design) && array_key_exists('live', $design) && $design['live'] === null, 'no design');
+
+// The pages alone, without the look: a list of a type the new edition does not have.
+[$status] = $post('/api/editions', ['id' => 'cp5', 'label' => 'ページだけ', 'copy' => ['from' => 'src', 'parts' => false, 'look' => false, 'design' => false]]);
+[$s1, $r1] = $post('/e/cp5/api/pages/list/publish', ['revision' => 0]);
+$listHtml = (string) @file_get_contents($preview . '/cp5/list.html');
+check($status === 200 && $s1 === 200 && $listHtml !== '' && !str_contains($listHtml, '合成の合唱'), 'a page listing a type the edition does not have is published, its list empty: ' . $r1 . ' ' . substr($listHtml, (int) strpos($listHtml, '<main'), 400));
+
+// Stopped in the middle: nothing is left, the ledger is as it was.
+$ledgerBefore = $ledger();
+file_put_contents($data . '/.test-fail-copy', '');
+[$status, , $body] = $post('/api/editions', ['id' => 'cp3', 'label' => '止まる', 'copy' => ['from' => 'src', 'entries' => ['event']]]);
+check($status === 500 && ($body['reason'] ?? null) === 'storage' && $nothingMade('cp3'), 'a copy stopped after its pictures: 500, and nothing of it is left: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+// Where it is written was there before (WGE_PREVIEW_DIR): only what the copy wrote is taken away.
+mkdir($preview . '/cp4', 0775, true);
+file_put_contents($preview . '/cp4/keep.txt', 'the operator\'s');
+[$status] = $post('/api/editions', ['id' => 'cp4', 'label' => '止まる', 'copy' => ['from' => 'src', 'entries' => ['event']]]);
+check($status === 500 && $snapshot($preview . '/cp4') === ['keep.txt' => hash('sha256', 'the operator\'s')] && !file_exists($data . '/editions/cp4') && $ledger() === $ledgerBefore, 'a folder there before keeps what it had, and only that');
+unlink($data . '/.test-fail-copy');
+$rm($preview . '/cp4');
+check($whole($srcData, $srcSite) === $srcBefore, 'the edition copied is still the same');
+[$code, , $err] = $cli(['--edition-create', 'cp3', '--label', 'x', '--copy-from', 'src', '--copy-items', 'pages,wings']);
+check($code === 1 && str_contains($err, '--copy-items') && $nothingMade('cp3'), 'the command line refuses what it does not know');
+
+// Two copies at once: the second waits for the first; meanwhile the server's lock is held, shared.
+$hold('create');
+$sock = $send('/api/editions', ['id' => 'cpa', 'label' => '先に来た写し', 'copy' => ['from' => 'src']]);
+usleep(500_000);
+[$status, , $body] = $post('/api/editions/cp2/remove', ['confirm' => 'cp2']);
+check($status === 409 && ($body['reason'] ?? null) === 'busy', 'while a copy is made, nothing takes an edition off (nor switches): busy');
+$other = proc_open([PHP_BINARY, $entry, '--edition-create', 'cpb', '--label', 'あとに来た写し', '--copy-from', 'src', '--copy-items', 'pages'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $otherPipes, null, $env);
+usleep(700_000);
+$waiting = proc_get_status($other)['running'];
+$release('create');
+[$status, $body] = $answer($sock);
+$otherOut = stream_get_contents($otherPipes[1]);
+$otherErr = stream_get_contents($otherPipes[2]);
+fclose($otherPipes[1]);
+fclose($otherPipes[2]);
+$otherCode = proc_close($other);
+check($waiting && $status === 200 && $otherCode === 0 && str_contains((string) $otherOut, '"pages": 5'), 'two copies at once: the second waits for the first, and both are made: ' . json_encode($body) . ' ' . $otherErr);
+check(is_file($data . '/editions/cpb/wge.sqlite') && !is_file($data . '/editions/cpb/theme.json') && is_file($data . '/editions/cpa/theme.json'), 'each as it asked (the second: the pages alone)');
+check($whole($srcData, $srcSite) === $srcBefore, 'the edition copied is still the same');
+
 $audit = (string) file_get_contents($data . '/audit.jsonl');
 check(str_contains($audit, '"path":"/api/editions/2027/theme"') && str_contains($audit, '"path":"/api/editions/2027/remove"') && str_contains($audit, '"path":"/api/editions/2027/settings"') && str_contains($audit, '"path":"/api/editions/2027/types"'), 'who changed what is kept for these ways too');
 
