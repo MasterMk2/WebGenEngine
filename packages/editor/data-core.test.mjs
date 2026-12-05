@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkEntry, cleanKey, decode, decodeTr, encode, entryId, firstMissing, maxSideOf, mergeFields, randomKey, titleOf } from './data-core.mjs';
+import { checkEntry, cleanKey, decode, decodeTr, defaultGroup, encode, entryId, firstMissing, groupAfter, groupChoices, keyExample, keyMax, maxSideOf, mergeFields, randomKey, readKey, titleOf, typeChoices } from './data-core.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/data.json', import.meta.url), 'utf8'));
 const type = fixture.editor;
@@ -90,6 +90,86 @@ test('a thing’s id and the names typed for it', () => {
   assert.equal(cleanKey('コーラス'), null);
   assert.equal(cleanKey(''), null);
   assert.equal(randomKey(new Uint8Array([0, 171])), '00ab');
+});
+
+test('a name typed for a new thing is read as it is typed: full-width, capitals, spaces', () => {
+  assert.equal(cleanKey('ＳＴＡＧＥ　１'), 'stage-1');
+  assert.equal(cleanKey('Day1_Stage'), 'day1-stage');
+  assert.equal(cleanKey('-a-'), 'a');
+});
+
+test('the example of a name is made from the type, and is one not in use', () => {
+  assert.equal(keyExample('sponsor'), 'sponsor-1');
+  assert.equal(keyExample('sponsor', new Set(['data-sponsor-sponsor-1', 'data-sponsor-sponsor-3'])), 'sponsor-2');
+  // Another type's thing of the same name does not take it.
+  assert.equal(keyExample('sponsor', new Set(['data-event-sponsor-1'])), 'sponsor-1');
+  // The longest type's example still fits (a type's id is 16 characters at most).
+  const longest = 'a'.repeat(16);
+  assert.notEqual(entryId(longest, keyExample(longest)), null);
+});
+
+test('a name typed for a new thing: nothing typed, a name, and what is wrong with one', () => {
+  const taken = new Set(['data-event-stage-1']);
+  assert.deepEqual(readKey('event', '', taken), { key: null, problem: null });
+  assert.deepEqual(readKey('event', '   ', taken), { key: null, problem: null });
+  assert.deepEqual(readKey('event', ' Stage 2 ', taken), { key: 'stage-2', problem: null });
+  assert.deepEqual(readKey('event', 'ｓｔａｇｅ　２', taken), { key: 'stage-2', problem: null });
+  assert.match(readKey('event', 'コーラス', taken).problem, /^日本語などは使えません。.*（例: event-1）。$/);
+  assert.match(readKey('event', '---', taken).problem, /^英小文字・数字をハイフンでつないで書きます（例: event-1）。$/);
+  assert.match(readKey('event', 'a.b', taken).problem, /^英小文字・数字をハイフンでつないで書きます/);
+  assert.equal(readKey('event', 'Stage 1', taken).problem, '「stage-1」はもう使われています（削除したものを含みます）。別の名前にしてください。');
+  // The longest name the server takes, and one more: said with its length.
+  assert.equal(keyMax('event'), 53);
+  assert.deepEqual(readKey('event', 'x'.repeat(53)), { key: 'x'.repeat(53), problem: null });
+  assert.equal(readKey('event', 'x'.repeat(54)).problem, '53 文字までです（いま 54 文字）。');
+  // What is read is what the server takes.
+  for (const typed of [' Stage 2 ', 'ｓｔａｇｅ２', 'a_b c', 'x'.repeat(53)]) {
+    assert.notEqual(entryId('event', readKey('event', typed).key), null);
+  }
+});
+
+const types = [
+  { id: 'event', label: '企画', title: 'name', fields: [
+    { name: 'name', label: '名前', type: 'text' },
+    { name: 'kind', label: '区分', type: 'choice', values: ['a', 'b'] },
+    { name: 'day', label: '日', type: 'choice', values: ['1', '2'] },
+  ] },
+  { id: 'logo', label: '協力', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text' }, { name: 'kind', label: '区分', type: 'choice', values: ['x'] }] },
+  { id: 'note', label: 'お知らせ', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text' }] },
+];
+
+test('a list’s type is chosen from the types declared, and a value not among them is kept', () => {
+  assert.deepEqual(typeChoices(types, 'event'), [{ value: 'event', label: '企画' }, { value: 'logo', label: '協力' }, { value: 'note', label: 'お知らせ' }]);
+  assert.deepEqual(typeChoices(types, 'gone').at(-1), { value: 'gone', label: 'gone（この型はありません）', missing: true });
+  assert.equal(typeChoices(types, 'gone').length, 4);
+  assert.deepEqual(typeChoices([], 'gone'), [{ value: 'gone', label: 'gone（この型はありません）', missing: true }]);
+  // Two types of the same name are told apart by their ids.
+  const same = [{ id: 'a', label: '一覧', fields: [] }, { id: 'b', label: '一覧', fields: [] }];
+  assert.deepEqual(typeChoices(same, 'a').map((c) => c.label), ['一覧（a）', '一覧（b）']);
+});
+
+test('a list’s grouping is chosen from its type’s choice fields, and a value not among them is kept', () => {
+  assert.deepEqual(groupChoices(types[0], 'kind'), [{ value: '', label: '（分けない）' }, { value: 'kind', label: '区分' }, { value: 'day', label: '日' }]);
+  assert.deepEqual(groupChoices(types[0], undefined).length, 3);
+  // A field that is no choice, or not in the type: kept and marked.
+  assert.deepEqual(groupChoices(types[0], 'name').at(-1), { value: 'name', label: 'name（分けられない項目）', missing: true });
+  // A type without choice fields says so where "not grouped" is chosen.
+  assert.deepEqual(groupChoices(types[2], undefined), [{ value: '', label: '（分けない。この型は分けられません）' }]);
+  // A list of a type not declared: only what it has.
+  assert.deepEqual(groupChoices(null, 'kind'), [{ value: '', label: '（分けない）' }, { value: 'kind', label: 'kind（分けられない項目）', missing: true }]);
+});
+
+test('a new list is grouped by its first choice field, and changing the type keeps what it can', () => {
+  assert.equal(defaultGroup(types[0]), 'kind');
+  assert.equal(defaultGroup(types[2]), null);
+  // Not grouped stays not grouped.
+  assert.equal(groupAfter(types[1], undefined), null);
+  assert.equal(groupAfter(types[1], ''), null);
+  // The same name in the new type is kept; else the new type's first choice field, or none.
+  assert.equal(groupAfter(types[1], 'kind'), 'kind');
+  assert.equal(groupAfter(types[1], 'day'), 'kind');
+  assert.equal(groupAfter(types[2], 'kind'), null);
+  assert.equal(groupAfter(undefined, 'kind'), null);
 });
 
 test('a conflict is merged field by field: one side’s change is kept, both sides’ differing changes keep theirs', () => {

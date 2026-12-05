@@ -288,6 +288,9 @@ function rowButton(text, label, className, run) {
 // Both lists, read again after a change (another person may have changed them too).
 async function refresh() {
   const [listed, deleted] = await Promise.all([call('/pages'), call('/deleted-pages')]);
+  const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? []), ...(deleted.entries ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
+  // Before the lists are drawn: a type's list says, under its new thing's name, which are in use.
+  taken = new Set([HEADER, FOOTER, ...langParts(), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
   if (listed.ok) {
     render(listed.pages);
     if (withBlog) render(listed.sitePages ?? [], $('page-list'), WORDS.site.empty);
@@ -296,9 +299,7 @@ async function refresh() {
   } else {
     status(said(listed, `${words.list}を読み込めませんでした。`), 'error');
   }
-  const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? []), ...(deleted.entries ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
   if (deleted.ok) renderDeleted(gone);
-  taken = new Set([HEADER, FOOTER, ...langParts(), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
   if (listed.ok && siteMode) {
     sitePagesNow = [...(listed.pages ?? []), ...(listed.sitePages ?? [])].filter((p) => typeof p?.path === 'string');
     fillFolders();
