@@ -189,10 +189,97 @@ export function entryId(type, key) {
   return isKeyOf(type, key) ? `${PREFIX}${type}-${key}` : null;
 }
 
-/** A name typed for a new thing, made as the server keeps it, or null: " Event Chorus " → "event-chorus". */
+/** A name typed for a new thing, made as the server keeps it, or null: " Event Chorus " → "event-chorus".
+ *  Full-width letters and digits are read as half-width ("ＳＴＡＧＥ１" → "stage1"), as a page's address is. */
 export function cleanKey(value) {
-  const key = String(value ?? '').trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+  const key = typedKey(value).replace(/-+/g, '-').replace(/^-|-$/g, '');
   return KEY.test(key) ? key : null;
+}
+
+const typedKey = (value) => String(value ?? '').normalize('NFKC').trim().toLowerCase().replace(/[\s_]+/g, '-');
+
+/** The longest name a thing of type may have (data-<type>-<name> in 64 characters). */
+export const keyMax = (type) => MAX_ID - PREFIX.length - type.length - 1;
+
+/**
+ * An example of a name for a new thing of `type` (its id) that is not one of the ids `taken`:
+ * "<type>-1", "<type>-2", …. Made from the type, so that no site's own words are in the editor.
+ */
+export function keyExample(type, taken = new Set()) {
+  for (let n = 1; ; n++) {
+    const key = `${type}-${n}`;
+    if (!taken.has(`${PREFIX}${type}-${key}`)) return key;
+  }
+}
+
+/**
+ * The name typed for a new thing of `type` (its id), read as it is typed (data.md §5, as a page's
+ * address is in site.md §6.1): { key, problem }. Nothing typed is { key: null, problem: null }, and
+ * a name is made then (randomKey). `taken` are the ids in use, deleted ones too.
+ */
+export function readKey(type, value, taken = new Set()) {
+  const typed = typedKey(value);
+  if (typed === '') return { key: null, problem: null };
+  const example = keyExample(type, taken);
+  if (/[^\x00-\x7f]/.test(typed)) return { key: null, problem: `日本語などは使えません。英小文字・数字・ハイフンで書きます（例: ${example}）。` };
+  const key = cleanKey(value);
+  if (key === null) return { key: null, problem: `英小文字・数字をハイフンでつないで書きます（例: ${example}）。` };
+  if (key.length > keyMax(type)) return { key: null, problem: `${keyMax(type)} 文字までです（いま ${key.length} 文字）。` };
+  if (taken.has(`${PREFIX}${type}-${key}`)) return { key, problem: `「${key}」はもう使われています（削除したものを含みます）。別の名前にしてください。` };
+  return { key, problem: null };
+}
+
+// ------------------------------------------------ a list's type and grouping, chosen (data.md §4)
+
+// Choices of the same name are told apart by their value.
+function apart(choices) {
+  const labels = choices.map((c) => c.label);
+  const twice = new Set(labels.filter((l, i) => labels.indexOf(l) !== i));
+  return choices.map((c) => (twice.has(c.label) ? { ...c, label: `${c.label}（${c.value}）` } : c));
+}
+
+/**
+ * The choices for the type of a list (Collection's "type"): the declared types by their names
+ * ({ value, label }), in the order declared. A value that is no declared type stays, last and
+ * marked `missing`, so that opening a page written before never changes it.
+ */
+export function typeChoices(types, value) {
+  const choices = apart((Array.isArray(types) ? types : []).map((t) => ({ value: t.id, label: t.label })));
+  if (typeof value === 'string' && value !== '' && !choices.some((c) => c.value === value)) {
+    choices.push({ value, label: `${value}（この型はありません）`, missing: true });
+  }
+  return choices;
+}
+
+const choiceFields = (type) => (Array.isArray(type?.fields) ? type.fields.filter((f) => f.type === 'choice') : []);
+
+/**
+ * The choices for the field a list is grouped by (Collection's "group"): not grouped ('') first,
+ * then the type's choice fields by their names. A value that is none of them (a field of another
+ * type, or no choice field) stays, last and marked `missing`; the server leaves such a list empty.
+ * `type` is the declared type, or null when the list's type is not declared.
+ */
+export function groupChoices(type, value) {
+  const fields = choiceFields(type);
+  const none = type && fields.length === 0 ? '（分けない。この型は分けられません）' : '（分けない）';
+  const choices = [{ value: '', label: none }, ...apart(fields.map((f) => ({ value: f.name, label: f.label })))];
+  if (typeof value === 'string' && value !== '' && !fields.some((f) => f.name === value)) {
+    choices.push({ value, label: `${value}（分けられない項目）`, missing: true });
+  }
+  return choices;
+}
+
+/** The field a new list of `type` is grouped by: its first choice field, or null (data.md §5). */
+export const defaultGroup = (type) => choiceFields(type)[0]?.name ?? null;
+
+/**
+ * The field a list is grouped by after its type is changed to `type`: none stays none, a choice
+ * field of the same name in the new type is kept, else the new type's first choice field (as a new
+ * list has) or none.
+ */
+export function groupAfter(type, group) {
+  if (typeof group !== 'string' || group === '') return null;
+  return choiceFields(type).some((f) => f.name === group) ? group : defaultGroup(type);
 }
 
 /** A new thing's name when none is typed: four random hex digits, as a new post's id has. */

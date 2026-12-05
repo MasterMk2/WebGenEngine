@@ -15,6 +15,7 @@ import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAcco
 import { scheduleInEditor } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
+import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core.mjs';
 import { choicesFromText, fieldAttrShown, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, isFormClosed, textFromChoices, withOwnNames } from './forms-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 
@@ -1712,7 +1713,10 @@ let dataTypes = [];
 const collectionLabel = (props) => {
   const type = dataTypes.find((t) => t.id === props.type);
   const view = { table: '・表', logos: '・ロゴ' }[props.view] ?? '';
-  return type ? `データの一覧：${type.label}${view}（公開すると、公開中の${type.label}がここに並びます）` : `データの一覧：${props.type}（この型はありません。何も出ません）`;
+  if (!type) return `データの一覧：${props.type}（この型はありません。何も出ません）`;
+  // Grouped by a field that is no choice of the type: the server leaves the list empty.
+  if (props.group && groupChoices(type, props.group).some((c) => c.missing)) return `データの一覧：${type.label}${view}（分ける項目「${props.group}」では分けられません。何も出ません）`;
+  return `データの一覧：${type.label}${view}（公開すると、公開中の${type.label}がここに並びます）`;
 };
 // The language switch's frame (i18n.md §4): what it will hold, or that this site has one language.
 const langSwitchLabel = () => (siteLangs.length > 1 ? '言語の切り替え（公開すると、このページのほかの言語の版のうち公開中のものへのリンクが入ります）' : '言語の切り替え（このサイトは言語が 1 つなので、何も出ません）');
@@ -1779,7 +1783,7 @@ function insertBlock(name, dataType = null) {
   const path = [...target.parent, target.index];
   // A new row takes the shape of the table's last one. A list is of the type chosen, grouped by
   // its first choice field when it has one.
-  const group = dataType?.fields.find((f) => f.type === 'choice')?.name;
+  const group = dataType ? defaultGroup(dataType) : null;
   const node = name === 'Collection' ? { type: 'Collection', props: { type: dataType.id, ...(group ? { group } : {}) } }
     : name === 'Row' ? rowLike(nodeAt(state.doc, target.parent)) : withOwnNames(structuredClone(TEMPLATES[name]), state.doc, nodeAt(state.doc, target.parent));
   if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), path)) return;
@@ -2129,6 +2133,43 @@ function attrControl(attr, value, onChange) {
   return input;
 }
 
+// A list's type, or the field it is grouped by, chosen from the site's types (/api/ping) instead of
+// typed: the field, and under it why the list shows nothing when what is chosen is not declared. A
+// value that is not among them stays chosen, so opening a page never changes it. Changing the type
+// also changes the grouping when the new type has no choice field of that name: both in one edit,
+// so one undo takes back both.
+function collectionFields(name, props, path) {
+  const type = dataTypes.find((t) => t.id === props.type) ?? null;
+  const choices = name === 'type' ? typeChoices(dataTypes, props.type) : groupChoices(type, props.group);
+  const select = document.createElement('select');
+  for (const c of choices) select.add(new Option(sourceShown() && c.value !== '' && !c.missing ? `${c.label} (${c.value})` : c.label, c.value));
+  select.value = props[name] ?? '';
+  const row = field(name === 'type' ? '一覧にする型' : '分ける項目', name, select);
+  const nodes = [row];
+  // A type not declared says it for both (its grouping cannot be right either).
+  if (choices.some((c) => c.missing && c.value === select.value) && (name === 'type' || type !== null)) {
+    const note = document.createElement('p');
+    note.className = 'note problem';
+    note.id = `f-${name}-problem`;
+    note.textContent = name === 'type'
+      ? 'この型は、サイトの型の宣言にありません。このままでは公開しても何も出ません。一覧にする型を選び直してください。'
+      : 'この項目では分けられません（この型の選択肢の項目ではありません）。このままでは公開しても何も出ません。分ける項目を選び直してください。';
+    select.setAttribute('aria-describedby', note.id);
+    select.setAttribute('aria-invalid', 'true');
+    nodes.push(note);
+  }
+  select.addEventListener('change', () => {
+    const value = select.value === '' ? null : select.value;
+    if (name === 'group') return apply((doc) => sf.edit.setProp(doc, path, 'group', value), path);
+    const group = groupAfter(dataTypes.find((t) => t.id === value), props.group);
+    apply((doc) => {
+      sf.edit.setProp(doc, path, 'type', value);
+      if (group !== (props.group ?? null)) sf.edit.setProp(doc, path, 'group', group);
+    }, path);
+  });
+  return nodes;
+}
+
 function button(text, onClick, cls = '') {
   const b = document.createElement('button');
   b.type = 'button';
@@ -2192,6 +2233,11 @@ function renderProps() {
     if (attr.name === 'href' && attr.type === 'url' && linkChoicesNow) {
       const picker = linkPicker({ id: `f-${attr.name}`, value: node.props[attr.name], choices: linkChoicesNow, optional: !attr.required, onChange: (v) => set(v === '' && !attr.required ? null : v) });
       panel.append(field(words, attr.name, picker.el, picker.labelled));
+      continue;
+    }
+    // A list's type and the field it is grouped by: chosen from the site's types (data.md §5).
+    if (node.type === 'Collection' && (attr.name === 'type' || attr.name === 'group') && dataTypes.length > 0) {
+      panel.append(...collectionFields(attr.name, node.props, path));
       continue;
     }
     const control = attrControl(attr, node.props[attr.name], set);

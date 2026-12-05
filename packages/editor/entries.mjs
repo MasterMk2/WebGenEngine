@@ -4,7 +4,7 @@
 // rules the server checks it by (data-core.mjs). The front in front of the server passes only
 // index.html and posts.html, so the form is a view of posts.html.
 
-import { checkEntry, cleanKey, decode, decodeTr, encode, entryId, firstMissing, maxSideOf, mergeFields, randomKey } from './data-core.mjs';
+import { checkEntry, decode, decodeTr, encode, entryId, firstMissing, keyExample, maxSideOf, mergeFields, randomKey, readKey } from './data-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { LANG_NAMES, LANG_WORDS } from './posts-core.mjs';
 
@@ -66,11 +66,14 @@ export function createEntries(types, deps) {
     const hint = document.createElement('p');
     hint.className = 'posts-hint';
     hint.textContent = `1 件ずつ公開します。公開した${type.label}は、「データの一覧」を置いたページに並びます。下書きは「削除」で一覧から外せます。公開中のものは「非公開に戻す」で下書きにしてから削除します。`;
-    section.append(heading, newForm(type), list, hint);
-    return { section, heading, list };
+    const { form, showKey } = newForm(type);
+    section.append(heading, form, list, hint);
+    return { section, heading, list, showKey };
   }
 
-  function fillSection({ heading, list }, type, entries) {
+  function fillSection({ heading, list, showKey }, type, entries) {
+    // The names in use may have changed: the example and what is being typed are read again.
+    showKey();
     heading.textContent = `${type.label}（${entries.length} 件）`;
     list.replaceChildren();
     if (entries.length === 0) {
@@ -115,6 +118,8 @@ export function createEntries(types, deps) {
   const titleField = (type) => type.fields.find((f) => f.name === type.title);
 
   // A new thing: its title, and the name it is found by on the page (its anchor), or four hex digits.
+  // The line under the form says, as the name is typed, what it will be or what is wrong with it
+  // (data.md §5); its example is made from the type, so it fits every type of every site.
   function newForm(type) {
     const form = document.createElement('form');
     form.className = 'new-post new-entry';
@@ -127,18 +132,31 @@ export function createEntries(types, deps) {
     row.append(label(titleId, tf.label), input(titleId, 'text'), label(keyId, 'アドレスの名前（任意）'));
     const keyInput = input(keyId, 'text');
     keyInput.spellcheck = false;
+    keyInput.autocapitalize = 'off';
     keyInput.setAttribute('aria-describedby', hintId);
-    keyInput.placeholder = '例: event-chorus';
     const add = document.createElement('button');
     add.type = 'submit';
     add.className = 'primary';
     add.textContent = '足す';
     row.append(keyInput, add);
     const hint = document.createElement('p');
-    hint.className = 'posts-hint';
+    hint.className = 'posts-hint address-check';
     hint.id = hintId;
-    hint.textContent = 'ページの中でこの件を指す名前です（例: exhibitors.html#event-chorus）。英小文字・数字・ハイフンで書きます。空なら自動で付けます。あとからは変えられません。';
+    hint.setAttribute('aria-live', 'polite');
     form.append(row, hint);
+    const showKey = () => {
+      const taken = deps.taken();
+      const example = keyExample(type.id, taken);
+      keyInput.placeholder = `例: ${example}`;
+      const { key, problem } = readKey(type.id, keyInput.value, taken);
+      hint.classList.toggle('problem', problem !== null);
+      keyInput.setAttribute('aria-invalid', String(problem !== null));
+      if (problem !== null) hint.textContent = problem;
+      else if (key !== null) hint.textContent = `ページの中では「#${key}」でこの件を指します。あとからは変えられません。`;
+      else hint.textContent = 'ページの中でこの件を指す名前です（アドレスの「#」のあと）。空なら自動で付けます。英小文字・数字・ハイフンで書きます。あとからは変えられません。';
+    };
+    keyInput.addEventListener('input', showKey);
+    showKey();
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       add.disabled = true;
@@ -146,26 +164,27 @@ export function createEntries(types, deps) {
         await create(type, $(titleId).value, keyInput.value, keyInput);
       } finally {
         add.disabled = false;
+        showKey();
       }
     });
-    return form;
+    return { form, showKey };
   }
 
   async function create(type, titleText, keyText, keyInput) {
     const title = String(titleText ?? '').trim();
     const tf = titleField(type);
-    const typed = String(keyText ?? '').trim();
-    const key = typed === '' ? randomKey() : cleanKey(typed);
-    const id = key === null ? null : entryId(type.id, key);
+    const read = readKey(type.id, keyText, deps.taken());
+    const key = read.problem === null && read.key === null ? randomKey() : read.key;
     if (title === '') {
       deps.status(`${tf.label}を入れてください。`, 'error');
       return;
     }
-    if (id === null) {
-      deps.status('アドレスの名前は、英小文字・数字をハイフン 1 つでつないで書いてください（例: event-chorus）。', 'error');
+    if (read.problem !== null) {
+      deps.status(`アドレスの名前：${read.problem}`, 'error');
       keyInput.focus();
       return;
     }
+    const id = entryId(type.id, key);
     const source = encode(type, { [type.title]: title });
     const problem = checkEntry(type, source);
     if (problem) {
