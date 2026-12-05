@@ -178,6 +178,10 @@ button.danger { color: var(--danger); }
 .link-box[hidden] { display: none; }
 .link-box label { font-weight: 600; }
 .link-box input[type="text"] { width: 100%; }
+.link-box select { width: 100%; min-height: 32px; }
+/* A link's address: one of the site's pages chosen, or another typed (site.md §6.2). */
+.link-picker { display: grid; gap: 4px; min-width: 0; }
+.link-picker [hidden] { display: none; }
 .link-box .note { margin: 0; }
 .link-box .problem { margin: 0; color: var(--danger); font-size: 13px; }
 /* The insert menu asking for a video's address (openVideoForm, rendering.md §7.17): as the link's box. */
