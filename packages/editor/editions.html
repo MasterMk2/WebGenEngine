@@ -17,9 +17,20 @@
 <main class="posts">
   <section aria-labelledby="editions-title">
     <h1 id="editions-title">年のサイト</h1>
-    <p class="posts-hint">サイト一式を年ごとに持ちます。公開中のサイトの横で次の年のサイトを準備し、準備中のものは検索には出ない下見の場所で確かめます。</p>
+    <p class="posts-hint">サイト一式を年ごとに持ちます。公開中のサイトの横で次の年のサイトを準備し、準備中のものは検索には出ない下見の場所で確かめます。できたら、今のサイトと入れ替えます。</p>
     <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+    <div class="edition-notice" id="notice" role="status" tabindex="-1" hidden></div>
+    <p class="edition-switching" id="switching" role="status" hidden>
+      <span>今、サイトの入れ替えなどが動いています。終わるまで、年のサイトを変える操作は待ってください（終わると、この一覧が新しくなります）。</span>
+      <button type="button" id="reload">読み直す</button>
+    </p>
     <ul class="post-list edition-list" id="edition-list" aria-labelledby="editions-title"></ul>
+  </section>
+  <section aria-labelledby="last-switch-title" id="last-switch" class="last-switch" hidden>
+    <h2 id="last-switch-title">直前の入れ替え</h2>
+    <p class="last-switch-line" id="last-switch-line"></p>
+    <p class="edition-tools"><button type="button" id="undo-open" aria-expanded="false" aria-controls="undo-panel">この入れ替えを取り消す</button></p>
+    <div id="undo-panel"></div>
   </section>
   <section aria-labelledby="new-title" id="new-section" hidden>
     <h2 id="new-title">新しい年のサイトを作る</h2>
