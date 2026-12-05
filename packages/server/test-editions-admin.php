@@ -663,7 +663,7 @@ $made = [
     $publish('/e/src', 'info-en', "<Section>\n  <Heading level=\"1\">Guide</Heading>\n  <Text><Link href=\"/\">Top</Link></Text>\n</Section>\n", ['title' => 'Guide', 'path' => 'en/info/a.html', 'lang' => 'en', 'of' => 'info']),
     $publish('/e/src', 'list', "<Section>\n  <Collection type=\"event\" />\n</Section>\n", ['title' => '企画', 'path' => 'list.html']),
     $publish('/e/src', 'part-header', "<Nav current=\"auto\">\n  <NavLink href=\"/\">トップ</NavLink>\n  <NavLink href=\"/info/a.html\">案内</NavLink>\n  <NavLink href=\"/list.html\">企画</NavLink>\n</Nav>\n", null),
-    $publish('/e/src', 'part-footer', "<Text>合成の祭 実行委員</Text>\n", null),
+    $publish('/e/src', 'part-footer', "<Text>合成の祭 運営</Text>\n", null),
     $publish('/e/src', 'part-header-en', "<Nav current=\"auto\">\n  <NavLink href=\"/en/info/a.html\">Guide</NavLink>\n</Nav>\n", null),
     $publish('/e/src', 'news', "<Text>お知らせ</Text>\n", ['title' => 'お知らせ', 'date' => '2026-12-05']),
 ];
@@ -749,6 +749,8 @@ check($nothingMade('cpy'), 'nothing else was made');
 [$status, $raw, $body] = $post('/api/editions', ['id' => 'cp1', 'label' => '写した版', 'copy' => ['from' => 'src', 'entries' => ['event', 'stall']]]);
 $copied = $body['copied'] ?? [];
 check($status === 200 && ($body['edition']['state'] ?? null) === 'preparing' && [$copied['pages'] ?? null, $copied['parts'] ?? null, $copied['media'] ?? null] === [5, 3, 2], 'it is made, saying what was copied: ' . $explain($status, $raw));
+[, , $cpSettings] = $get('/api/editions/cp1/settings');
+check(($cpSettings['settings']['name'] ?? null) === '合成の祭 写し元', 'its settings are those of the edition copied (not the live one\'s)');
 check($whole($srcData, $srcSite) === $srcBefore, 'the edition copied is the same, row for row and byte for byte');
 check($snapshot($root) === $rootBefore, 'and so is the live site');
 $cpData = $data . '/editions/cp1';

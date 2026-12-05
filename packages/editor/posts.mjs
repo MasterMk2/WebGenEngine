@@ -8,6 +8,7 @@ import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, showOperations } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
+import { serverRoot } from './editions-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -506,6 +507,8 @@ if (ping.ok === false) {
   if (ping.plugins === true) showPluginsLink();
   // The site's design (design.md §7): the way in, for one who is given it (admins), as the plugins'.
   showDesignLink();
+  // The editions' own screen (editions.md §8): the way in, for one who manages the site, as the design's.
+  if (edition !== null) showEditionsLink(edition.id);
   // The messages from the site's forms (forms.md §7): where forms send (on its own, with the site's address).
   if (ping.account && typeof ping.siteUrl === 'string') showInquiriesLink(ping.account);
   // The backups and cron (operations.md): the way in, and a line while cron is not running, for admins.
@@ -551,6 +554,21 @@ async function showDesignLink() {
     const res = await fetch('../api/design', { cache: 'no-store' });
     const data = await res.json().catch(() => null);
     if (data?.wge === 1 && data.ok === true) $('design-link').hidden = false;
+  } catch {
+    // No answer: it stays hidden.
+  }
+}
+
+// The way in to the editions' own screen: shown when a way of the server's own that a front gives only
+// to those who manage the site answers (an edition's settings), as the design's (refused or no answer:
+// hidden, and nothing said). Those ways are at the server's root, not under /e/<id>/ (editions-core.mjs).
+async function showEditionsLink(id) {
+  const root = serverRoot(location.pathname);
+  if (root === null) return;
+  try {
+    const res = await fetch(`${root}api/editions/${id}/settings`, { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (data?.wge === 1 && data.ok === true) $('editions-link').hidden = false;
   } catch {
     // No answer: it stays hidden.
   }
