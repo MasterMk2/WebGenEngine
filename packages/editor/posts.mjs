@@ -8,7 +8,6 @@ import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, showOperations } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
-import { serverRoot } from './editions-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -561,11 +560,13 @@ async function showDesignLink() {
 
 // The way in to the editions' own screen: shown when a way of the server's own that a front gives only
 // to those who manage the site answers (an edition's settings), as the design's (refused or no answer:
-// hidden, and nothing said). Those ways are at the server's root, not under /e/<id>/ (editions-core.mjs).
+// hidden, and nothing said). Those ways are at the server's root, not under /e/<id>/ (editions-core.mjs),
+// loaded here only when asked, so that a front which does not pass that file leaves this list as it was.
 async function showEditionsLink(id) {
-  const root = serverRoot(location.pathname);
-  if (root === null) return;
   try {
+    const { serverRoot } = await import('./editions-core.mjs');
+    const root = serverRoot(location.pathname);
+    if (root === null) return;
     const res = await fetch(`${root}api/editions/${id}/settings`, { cache: 'no-store' });
     const data = await res.json().catch(() => null);
     if (data?.wge === 1 && data.ok === true) $('editions-link').hidden = false;
