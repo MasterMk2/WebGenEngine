@@ -534,17 +534,6 @@ check($s === 200 && ($b['swept'] ?? null) === 1 && ($b['foreign'] ?? null) === [
 check(!array_key_exists('leftPublic', (array) $editionOf('2027')) && ($editionOf('2027')['foreign'] ?? null) === 1, 'the list then: none of WGE\'s, still the foreign one');
 unlink($p27 . '/info/a.html');
 rmdir($p27 . '/info');
-// A table made before its last columns (since, written): read as it is, the columns added.
-$vdb = new PDO('sqlite:' . $data . '/wge.sqlite');
-$vdb->exec('CREATE TABLE ev_old AS SELECT id, visibility FROM edition_visibility; DROP TABLE edition_visibility; ALTER TABLE ev_old RENAME TO edition_visibility');
-$vdb = null;
-[$s, , $b] = $get('/api/editions');
-$vdb = new PDO('sqlite:' . $data . '/wge.sqlite');
-$columns = array_column($vdb->query('PRAGMA table_info(edition_visibility)')->fetchAll(PDO::FETCH_ASSOC), 'name');
-$vdb = null;
-check($s === 200 && ($editionOf('2027')['visibility'] ?? null) === 'private' && in_array('since', $columns, true) && in_array('written', $columns, true), 'a table of an earlier version: still read (no 500), its columns added');
-[$s] = $post('/api/editions/2027/visibility', ['visibility' => 'private', 'revoke' => true]);
-check($s === 200 && $sinceOf('2027') !== null, 'and revoked, it is of a time again');
 $cookie = (string) $enter('2027');
 
 // ------------------------------------------------- a private one, edited, copied, taken off
@@ -564,11 +553,13 @@ check(!in_array('2028', array_column($rowsOf(Editions::VISIBILITY_TABLE), 'id'),
 
 // ------------------------------------------------- private, then back: as it was
 
+// A file WGE left there with the bytes it wrote is its own (written over); the operator's file is not.
+file_put_contents($p27 . '/index.html', $leftBytes27);
 mkdir($p27 . '/info', 0775, true);
 file_put_contents($p27 . '/info/a.html', "the operator's\n");
 $privBefore = $snapshot($priv27);
 [$s, , $b] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
-check($s === 409 && ($b['reason'] ?? null) === 'path-occupied' && ($b['path'] ?? null) === 'info/a.html' && (string) file_get_contents($p27 . '/info/a.html') === "the operator's\n" && $snapshot($priv27) === $privBefore, 'shown again where a file not WGE\'s is at one of its paths: refused (409 path-occupied), nothing changed');
+check($s === 409 && ($b['reason'] ?? null) === 'path-occupied' && ($b['paths'] ?? null) === ['info/a.html'] && (string) file_get_contents($p27 . '/info/a.html') === "the operator's\n" && $snapshot($priv27) === $privBefore, 'shown again where a file not WGE\'s is at one of its paths: refused (409 path-occupied), nothing changed');
 unlink($p27 . '/info/a.html');
 rmdir($p27 . '/info');
 [$s, $raw] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
@@ -598,6 +589,18 @@ foreach (['visibility-written', 'visibility-cleared'] as $point) {
 
 [$s, $raw] = $post('/api/editions/2027/visibility', ['visibility' => 'private']);
 check($s === 200, '2027 private again');
+// A table made before its last columns (since, written): read as it is, the columns added.
+$vdb = new PDO('sqlite:' . $data . '/wge.sqlite');
+$vdb->exec('CREATE TABLE ev_old AS SELECT id, visibility FROM edition_visibility; DROP TABLE edition_visibility; ALTER TABLE ev_old RENAME TO edition_visibility');
+$vdb = null;
+[$s, , $b] = $get('/api/editions');
+$vdb = new PDO('sqlite:' . $data . '/wge.sqlite');
+$columns = array_column($vdb->query('PRAGMA table_info(edition_visibility)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+$vdb = null;
+check($s === 200 && ($editionOf('2027')['visibility'] ?? null) === 'private' && in_array('since', $columns, true) && in_array('written', $columns, true), 'a table of an earlier version: still read (no 500), its columns added');
+[$s] = $post('/api/editions/2027/visibility', ['visibility' => 'private', 'revoke' => true]);
+check($s === 200 && $sinceOf('2027') !== null, 'and revoked, it is of a time again');
+$cookie = (string) $enter('2027');
 $root1 = $snapshot($root);
 [$s, , $look] = $post('/api/editions/2027/switch/preview', ['archivePath' => '2026', 'keepPosts' => ['trial'], 'copy' => ['img']]);
 check($s === 200 && ($look['ready'] ?? null) === true && ($look['visibility']['to'] ?? null) === ['now' => 'private', 'after' => 'public'], 'the look says the one prepared privately becomes public');
