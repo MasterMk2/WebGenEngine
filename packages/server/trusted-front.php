@@ -59,6 +59,10 @@
 //                     entrance web server of that origin passes /_view/ alone on to this server. The
 //                     host of WGE_SITE_URL or WGE_PREVIEW_URL turns the way off (their pages' scripts
 //                     could read it); the editor goes on.
+//   WGE_VIEW_LINK     the front's address that opens a private edition to whom it lets in, with {id} for
+//                     the edition's id (https://front.example/site-editor/view/{id}): the editions' screen
+//                     links "委員に見せる" there (editions.md §8.6). The front makes the ticket and sends
+//                     the browser on to WGE_VIEW_ORIGIN/_view/<id>/_ticket/<ticket>.
 // php packages/server/trusted-front.php --edition-visibility-check ends 1 (and says what) while any
 // edition is shown other than its state's own: run it before going back to a WGE before 2026-12-07.
 // Without a usable key and client ID nothing is served: it never falls back to router.php's
@@ -163,6 +167,15 @@ if ($previewUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $previewUrl) !
 $previewDir = getenv('WGE_PREVIEW_DIR') ?: null;
 // The origin private editions are viewed on (editions.md §5.1): none, and there is no such way.
 $viewOrigin = getenv('WGE_VIEW_ORIGIN') ?: null;
+// The front's way in to view a private edition (editions.md §8.6): its address with {id} for the
+// edition's id, shown as "委員に見せる" on the editions' screen. None: the screen says why.
+$viewLink = getenv('WGE_VIEW_LINK') ?: null;
+if ($viewLink !== null && preg_match('#^https?://[^\s"<>{}]*\{id\}[^\s"<>{}]*$#D', $viewLink) !== 1) {
+    return $refuse('WGE_VIEW_LINK must be an http:// or https:// address with {id} once (where the edition\'s id goes)');
+}
+// Whether the way of viewing was asked for at all, and why it is off when it is (said in the list).
+$viewAsked = $viewOrigin !== null || $viewLink !== null;
+$viewOff = null;
 if ($viewOrigin !== null && !PrivateView::validOrigin($viewOrigin)) {
     return $refuse('WGE_VIEW_ORIGIN must be an https:// origin (a host and a port at most, no path)');
 }
@@ -230,6 +243,7 @@ if ($viewOrigin !== null) {
             $why = 'WGE_VIEW_ORIGIN is the host of ' . $name . ': the way of viewing private editions is off';
             PHP_SAPI === 'cli' ? fwrite(STDERR, 'wge: ' . $why . "\n") : PrivateView::logOnce($data . '/.view-log.json', $why, (int) floor(microtime(true) * 1000));
             $viewOrigin = null;
+            $viewOff = 'same-host';
             break;
         }
     }
@@ -348,7 +362,7 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
     try {
         // Only the one written at the root may write over the pages switches put there (§9.2): a
         // private live one is written in its data. Its pages say noindex as it is shown (§5.1).
-        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row), Editions::noindexOf($row), $outer, $outer === null ? $editions->archiveFirsts() : [], $row['state'] === 'live' && !Editions::isPrivate($row) ? $movedPages : null);
+        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row) + (Editions::visibilityOf($row) === Editions::DEFAULT_VISIBILITY[$row['state']] ? [] : ['visibility' => Editions::visibilityOf($row)]), Editions::noindexOf($row), $outer, $outer === null ? $editions->archiveFirsts() : [], $row['state'] === 'live' && !Editions::isPrivate($row) ? $movedPages : null);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }
@@ -569,7 +583,7 @@ $front = new Front(
     // POST /api/editions makes one; GET lists them once there are any (editions.md §6, §8). The
     // switch, its look first, and taking the last one back (§9). An edition's settings, theme and
     // types, and taking one off (§4, §8.1).
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher, $admin, $copier, $visibility): ?array {
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher, $admin, $copier, $visibility, $viewOrigin, $viewLink, $viewAsked, $viewOff): ?array {
         // Without editions, these ways are not here (answered as any way the API does not have).
         if ($path !== '/api/editions' && !$editions->exist()) {
             return null;
@@ -623,6 +637,15 @@ $front = new Front(
             }
             if ($foreign !== []) {
                 $listed['editions'][$i]['foreign'] = count($foreign);
+            }
+        }
+        // The way in to view a private one (editions.md §8.6): the front's address, or why there is none.
+        // Said once one is private, or the way was asked for (else the list is as before).
+        if ($viewAsked || in_array('private', array_column($listed['editions'], 'visibility'), true)) {
+            if ($viewOrigin !== null && $viewLink !== null) {
+                $listed['viewLink'] = $viewLink;
+            } else {
+                $listed['viewOff'] = $viewOff ?? ($viewOrigin === null ? 'origin-missing' : 'link-missing');
             }
         }
         return [$status, $listed];

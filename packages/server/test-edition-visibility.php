@@ -500,6 +500,13 @@ check($s === 404, 'an edition that is not private is not here');
 check($s === 403 && json_decode($body, true)['reason'] === 'forbidden', 'the editor\'s ways stay the front\'s: unsigned, refused as before');
 [$s] = $get('/api/ping');
 check($s === 200, 'signed, answered');
+// The list says the front's way in is not set (WGE_VIEW_LINK), and ping says how an edition is shown
+// when it is not its state's own (editions.md §8.6).
+[, , $b] = $get('/api/editions');
+check(($b['viewOff'] ?? null) === 'link-missing' && !array_key_exists('viewLink', $b), 'the list: the way of viewing is on, but the front\'s way in is not set (link-missing)');
+[, , $b] = $get('/e/2027/api/ping');
+[, , $b2] = $get('/api/ping');
+check(($b['edition']['visibility'] ?? null) === 'private' && ($b2['edition'] ?? null) === ['id' => '2026', 'label' => '2026 年のサイト', 'state' => 'live'], 'ping says private for the private one; nothing more for one shown as its state\'s own');
 $audit = (string) file_get_contents($data . '/audit.jsonl');
 check(str_contains($audit, '"actor":"member-1","path":"/_view/2027/_ticket","status":303'), 'the tickets taken are in the record of changes, with who');
 $log = (string) file_get_contents($tmp . '/server.log');
@@ -805,6 +812,20 @@ $port2 = $start(array_diff_key($env, ['WGE_VIEW_ORIGIN' => 1]));
 check($s1 === 403 && $s1 === $s2 && $b1 === $b2, 'without WGE_VIEW_ORIGIN, /_view/ is the front\'s, refused unsigned as any other way');
 [$s, , $b] = $request('GET', '/api/editions', null, $port2);
 check($s === 200 && ($b['editions'][0]['visibility'] ?? null) !== null, 'and the list still says how each is shown');
+check(!array_key_exists('viewLink', $b) && !array_key_exists('viewOff', $b), 'none private and the way not asked for: nothing of it in the list (as before)');
+$port4 = $start(['WGE_VIEW_ORIGIN' => 'https://preview.fest.example', 'WGE_VIEW_LINK' => 'https://front.example/site-editor/view/{id}'] + $env);
+[, , $b] = $request('GET', '/api/editions', null, $port4);
+check(($b['viewOff'] ?? null) === 'same-host' && !array_key_exists('viewLink', $b), 'the way of viewing off for the same host: the list says so (same-host), and gives no way in');
+$port5 = $start(['WGE_VIEW_LINK' => 'https://front.example/site-editor/view/{id}'] + $env);
+[, , $b] = $request('GET', '/api/editions', null, $port5);
+check(($b['viewLink'] ?? null) === 'https://front.example/site-editor/view/{id}' && !array_key_exists('viewOff', $b), 'with WGE_VIEW_LINK and the way on: the list gives the front\'s way in');
+$port6 = $start(array_diff_key(['WGE_VIEW_LINK' => 'https://front.example/site-editor/view/{id}'] + $env, ['WGE_VIEW_ORIGIN' => 1]));
+[, , $b] = $request('GET', '/api/editions', null, $port6);
+check(($b['viewOff'] ?? null) === 'origin-missing', 'WGE_VIEW_LINK without WGE_VIEW_ORIGIN: the list says the way of viewing is missing');
+foreach (['https://front.example/view/', 'https://front.example/{id}/{id}', 'javascript:{id}', 'https://front.example/ {id}'] as $bad) {
+    [$code, , $err] = $cli(['--rebuild'], ['WGE_VIEW_LINK' => $bad]);
+    check($code === 1 && str_contains($err, 'WGE_VIEW_LINK'), "a WGE_VIEW_LINK not of the form is refused: {$bad}");
+}
 [$code, , $err] = $cli(['--rebuild'], ['WGE_VIEW_ORIGIN' => 'http://view.fest.example']);
 check($code === 1 && str_contains($err, 'WGE_VIEW_ORIGIN'), 'a WGE_VIEW_ORIGIN that is not https is refused');
 

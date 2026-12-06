@@ -10,6 +10,12 @@
 // off (its id typed); under the list, taking the last switch back (its look first). One panel is open
 // at a time, and it stays open while the list is drawn again. The writes may take long: when no answer
 // comes, the list is read again until it tells what happened (§6).
+//
+// How each is shown (§8.6): a badge on each row (公開・検索避け・非公開・停止中); the panel 見せ方
+// chooses it, says what changing it does before it is sent (a live one stopped: its name tag typed),
+// and for a private one, 片付ける (what WGE left where it was served) and 見られる人を締め出す (the
+// cookies given before); a private one's row links 委員に見せる to the front's way in, in a new tab
+// (the way of viewing may not be framed), or says why there is none.
 
 import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
 import { STATE_WORDS } from './edition-core.mjs';
@@ -17,6 +23,7 @@ import {
   LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, editionPageHref, fileRows, manageRefusal, otherNameKey, pendingWords,
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
   serverRoot, settingsBody, settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
+  leftWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects, visibilityOutcome, visibilityRefusal,
 } from './editions-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -48,6 +55,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let editions = [];
 let switching = false;
 let lastSwitch = null;
+// The front's way in to view a private one, or why there is none (§8.6): { viewLink, viewOff }.
+let view = { viewLink: null, viewOff: null };
 // The front lets this one manage the site (its GET of an edition's settings answered): only then are
 // the managing buttons and the form shown (a front passes the list to those who edit, too).
 let manage = false;
@@ -87,7 +96,8 @@ function renderList() {
     li.dataset.edition = e.id;
     const head = document.createElement('div');
     head.className = 'edition-head';
-    head.append(text('h2', 'edition-name', e.label), text('span', 'edition-state', stateLine(e)));
+    head.append(text('h2', 'edition-name', e.label), h('span', { class: 'edition-status' }, text('span', 'edition-state', stateLine(e)),
+      h('span', { class: `edition-visibility v-${e.visibility}${e.state === 'live' && e.visibility === 'private' ? ' v-stopped' : ''}`, text: visibilityBadge(e), title: '見せ方' })));
     li.append(head);
     const about = [
       e.id,
@@ -111,16 +121,23 @@ function renderList() {
         actions.append(link);
       }
     }
-    if (e.url !== null) {
-      const view = text('a', '', e.state === 'preparing' ? '下見の場所を見る' : 'サイトを見る');
-      view.href = e.url;
-      view.target = '_blank';
-      view.rel = 'noopener';
-      actions.append(view);
-    } else if (e.state === 'preparing') {
+    const shown = viewLinkOf(view, e);
+    if (shown?.href) {
+      // The front's way in: it lets the member in with a ticket. A new tab (never framed, server.md §6.5).
+      actions.append(h('a', { href: shown.href, target: '_blank', rel: 'noopener', class: 'edition-view', text: '委員に見せる' }));
+    } else if (e.url !== null) {
+      const site = text('a', '', e.state === 'preparing' ? '下見の場所を見る' : 'サイトを見る');
+      site.href = e.url;
+      site.target = '_blank';
+      site.rel = 'noopener';
+      actions.append(site);
+    } else if (e.state === 'preparing' && e.visibility !== 'private') {
       actions.append(text('span', 'edition-no-url', '下見の場所のアドレスは、運営者が設定すると出ます'));
     }
     li.append(actions);
+    if (shown?.reason) li.append(text('p', 'edition-note', shown.reason));
+    // What is left where a private one was served (said to those who manage the site).
+    if (manage) for (const l of leftWords(e)) li.append(text('p', `edition-note ${l.kind}`, l.text));
     if (manage) li.append(tools(e));
     // The panel open under this row stays (what was typed and chosen in it is kept).
     if (open !== null && open.id === e.id && open.kind !== 'undo') li.append(open.el);
@@ -139,20 +156,21 @@ function renderList() {
   from.value = editions.some((e) => e.id === was) ? was : (liveOne()?.id ?? editions[0]?.id ?? '');
 }
 
-const KINDS = { settings: '設定', switch: '入れ替える', remove: '外す' };
+const KINDS = { settings: '設定', visibility: '見せ方', switch: '入れ替える', remove: '外す' };
+const KIND_WORDS = { settings: '設定', visibility: '見せ方', switch: '入れ替え（公開中にする）', remove: '外す' };
 
 // The buttons of a row: its settings (every one), and for one being prepared, the switch and taking it
 // off (apart, at the end: it takes the edition away).
 function tools(e) {
   const p = h('p', { class: 'edition-tools' });
-  const kinds = e.state === 'preparing' && liveOne() !== null ? ['settings', 'switch', 'remove'] : ['settings'];
+  const kinds = e.state === 'preparing' && liveOne() !== null ? ['settings', 'visibility', 'switch', 'remove'] : ['settings', 'visibility'];
   for (const kind of kinds) {
     const isOpen = open !== null && open.kind === kind && open.id === e.id;
     p.append(h('button', {
       type: 'button',
       class: kind === 'remove' ? 'danger edition-remove' : null,
       'aria-expanded': String(isOpen),
-      'aria-label': `「${e.label}」の${kind === 'settings' ? '設定' : kind === 'switch' ? '入れ替え（公開中にする）' : '外す'}`,
+      'aria-label': `「${e.label}」の${KIND_WORDS[kind]}`,
       'data-kind': kind,
       disabled: sending || (switching && kind !== 'settings'),
       text: KINDS[kind],
@@ -173,7 +191,7 @@ function toggle(kind, e) {
   was?.el.remove();
   if (!same) {
     clearNotice();
-    const make = { settings: settingsPanel, switch: switchPanel, remove: removePanel, undo: undoPanel }[kind];
+    const make = { settings: settingsPanel, visibility: visibilityPanel, switch: switchPanel, remove: removePanel, undo: undoPanel }[kind];
     open = { kind, id: e?.id ?? null, ...make(e) };
   }
   renderList();
@@ -230,6 +248,7 @@ function apply(list) {
   editions = list.editions;
   switching = list.switching;
   lastSwitch = list.lastSwitch;
+  view = { viewLink: list.viewLink ?? null, viewOff: list.viewOff ?? null };
   // The edition this page was opened in was taken off: the page is the live one's from now on, so going
   // back (and reloading) leads somewhere that is there.
   if (here !== null && !editions.some((e) => e.id === here) && liveOne() !== null) {
@@ -273,6 +292,7 @@ function sendingNow(on) {
   for (const b of document.querySelectorAll('#edition-list .edition-tools button')) b.disabled = on || (switching && b.dataset.kind !== 'settings');
   $('undo-open').disabled = on || switching;
   for (const b of document.querySelectorAll('.panel-cancel')) b.disabled = on;
+  for (const b of document.querySelectorAll('.edition-private-tools button')) b.disabled = on || switching;
 }
 
 /** A panel's handler that sends a write: one at a time, the other buttons waiting while it runs. */
@@ -532,6 +552,116 @@ function removePanel(e) {
   return { el, dirty: () => false };
 }
 
+// ------------------------------------------------------------ 見せ方 (editions.md §5.1, §5.2, §8.6)
+
+function visibilityPanel(e) {
+  const stopping = (to) => e.state === 'live' && to === 'private' && e.visibility !== 'private';
+  const el = panel(`「${e.label}」の見せ方`);
+  el.append(text('p', '', `今は「${visibilityBadge(e)}」です。${stateLine(e)}。`));
+  const name = newId('v');
+  const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: '見せ方を選ぶ' }));
+  for (const c of visibilityChoices(e)) {
+    choices.append(h('label', {},
+      h('input', { type: 'radio', name, value: c.value, checked: c.value === e.visibility }),
+      ` ${c.label}${c.own ? '（この状態のふつう）' : ''}${c.value === e.visibility ? '（今）' : ''} `,
+      text('span', 'choice-note', c.note)));
+  }
+  const chosen = () => choices.querySelector('input:checked')?.value ?? e.visibility;
+  const effects = h('div', { class: 'edition-plan', 'aria-live': 'polite' });
+  const typed = field(`確かめのため、公開中のサイトの名札「${e.label}」をそのまま打ってください`, h('input', { autocomplete: 'off', spellcheck: 'false' }));
+  typed.el.hidden = true;
+  const go = h('button', { type: 'submit', class: 'primary', text: '見せ方を変える', disabled: true });
+  const why = text('p', 'posts-hint', '');
+  const done = line();
+  const f = h('form', { class: 'edition-form', novalidate: '' }, choices, effects, typed.el,
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'やめる', onclick: () => toggle('visibility', e) }), done), why);
+
+  // What changing it does, said before it is sent; the button says what it does, and why it waits.
+  function gate() {
+    const to = chosen();
+    const lines = visibilityEffects(e, to, view);
+    effects.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', '変えると、こうなります。'), h('ul', {}, lines.map((x) => text('li', '', x)))]));
+    typed.el.hidden = !stopping(to);
+    go.className = stopping(to) ? 'danger' : 'primary';
+    go.textContent = stopping(to) ? '公開を停止する' : e.state === 'live' && e.visibility === 'private' && to !== 'private' ? '公開を再開する' : '見せ方を変える';
+    const reason = to === e.visibility ? '今の見せ方と同じです。ほかの見せ方を選んでください。'
+      : stopping(to) && typed.input.value.trim() !== e.label ? '名札を打つと押せます。' : '';
+    go.disabled = reason !== '' || sending || switching;
+    why.textContent = switching ? '入れ替えなどが動いています。終わるまで待ってください。' : reason;
+  }
+  choices.addEventListener('change', () => {
+    status(done, '');
+    gate();
+  });
+  typed.input.addEventListener('input', gate);
+  gate();
+
+  f.addEventListener('submit', sends(async (event) => {
+    event.preventDefault();
+    const to = chosen();
+    if (to === e.visibility || (stopping(to) && typed.input.value.trim() !== e.label)) return;
+    go.disabled = true;
+    const was = go.textContent;
+    go.textContent = '変えています…';
+    status(done, 'ページを書き直しています。ページが多いと少し時間がかかります…');
+    const res = await call(`/editions/${e.id}/visibility`, visibilityBody(to, stopping(to) ? typed.input.value.trim() : ''));
+    go.textContent = was;
+    if (res.ok === true) {
+      const said = visibilityDone(res, e, to);
+      open = null;
+      await refresh();
+      notify(said.words, 'ok', said.details);
+      return;
+    }
+    if (res.reason === 'no-answer') {
+      status(done, '答えが届きませんでした。変わったかどうかを一覧で確かめています…');
+      const outcome = await settle(async (list) => visibilityOutcome(list, e.id, to), () => status(done, '入れ替えなどが動いています。終わるのを待っています…'));
+      if (outcome === 'done') {
+        open = null;
+        renderList();
+        notify(visibilityDone({ changed: true }, e, to).words);
+        return;
+      }
+      gate();
+      status(done, outcome === 'not-done' ? '答えが届かず、見せ方は変わっていませんでした。もう一度押してください。' : '答えが届かず、変わったかどうかを確かめられませんでした。しばらくしてから一覧を読み直して確かめてください。', 'error');
+      return;
+    }
+    gate();
+    status(done, visibilityRefusal(res, e), 'error');
+  }));
+  el.append(f);
+
+  // While it is private: what WGE left where it was served, and the cookies given before (§5.1).
+  if (e.visibility === 'private') {
+    const said = line();
+    const ask = (body, okWords) => sends(async () => {
+      status(said, '送っています…');
+      const res = await call(`/editions/${e.id}/visibility`, { visibility: 'private', ...body });
+      if (res.ok === true) {
+        const out = okWords(res);
+        open = null;
+        await refresh();
+        notify(out.words, 'ok', out.details);
+        return;
+      }
+      status(said, res.reason === 'no-answer'
+        ? '答えが届きませんでした。もう一度押してください（何度押しても、消すのはこの編集サーバーが残したものだけで、締め出しも同じ形になります）。'
+        : manageRefusal(res, 'うまくいきませんでした。もう一度試してください。'), 'error');
+    });
+    el.append(h('section', { class: 'edition-private-tools' },
+      text('h4', '', '非公開のあいだ'),
+      ...leftWords(e).map((l) => text('p', `edition-note ${l.kind}`, l.text)),
+      h('div', { class: 'tool-row' },
+        h('button', { type: 'button', 'data-kind': 'sweep', text: '片付ける', disabled: sending || switching, onclick: ask({ sweep: true }, (res) => sweepDone(res, e)) }),
+        text('p', 'posts-hint', `${e.state === 'live' ? 'サイトの根' : '前に配っていた場所'}に、この編集サーバーが残したファイルを消します。消すのは、非公開にしたときにこの編集サーバーが書いていたのと同じ中身のファイルだけです。手で置かれたファイルや、書き換えられたファイルは消しません（あれば名前を知らせます）。`)),
+      h('div', { class: 'tool-row' },
+        h('button', { type: 'button', 'data-kind': 'revoke', text: '見られる人を締め出す', disabled: sending || switching, onclick: ask({ revoke: true }, (res) => ({ words: revokeDone(res, e), details: [] })) }),
+        text('p', 'posts-hint', 'これまでに「委員に見せる」で開いた人を、見られなくします（ブラウザに残った鍵を切ります）。見るには、前段から開き直します。')),
+      said));
+  }
+  return { el, dirty: () => chosen() !== e.visibility || typed.input.value.trim() !== '' };
+}
+
 // ------------------------------------------------------------ 入れ替え (editions.md §9)
 
 function switchPanel(e) {
@@ -651,6 +781,8 @@ function switchPanel(e) {
     const parts = [];
     const from = p.from?.label ?? live.label;
     parts.push(text('p', '', `「${p.to?.label ?? e.label}」を公開中にし、「${from}」を過去のフォルダ ${p.archive?.path ?? archive.input.value.trim()}/${p.archive?.url ? `（${p.archive.url}）` : ''} に残します。`));
+    // How the two are shown after it (§9.3), when either is not as its state's own.
+    if (p.visibilityNotes.length > 0) parts.push(h('div', { class: 'switch-part visibility-notes' }, text('h4', '', '見せ方'), h('ul', {}, p.visibilityNotes.map((x) => text('li', '', x)))));
     if (p.problems.length > 0) {
       parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは入れ替えられません。'), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x))))));
     } else if (p.ready) {
