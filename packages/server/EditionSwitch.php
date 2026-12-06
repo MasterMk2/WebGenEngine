@@ -171,8 +171,10 @@ final class EditionSwitch
         $retire = self::outermost($retire);
         // The new live one's files at the root: free, or the live one's own (taken away first), or
         // what is retired (taken off first too).
+        // A private live one's files are in its data: the root's files at its paths are counted too.
+        $aAtRoot = !Editions::isPrivate($from);
         foreach (array_keys($bLedger) as $path) {
-            if (isset($aLedger[$path]) || self::under($path, $retire)) {
+            if (($aAtRoot && isset($aLedger[$path])) || self::under($path, $retire)) {
                 continue;
             }
             if (in_array(explode('/', $path)[0], $firsts, true)) {
@@ -328,9 +330,12 @@ final class EditionSwitch
         // The pages put at the root before, as they are: a failure puts them back (§9.2).
         $plan['movedBefore'] = $this->moved?->snapshot($root);
         $record = ['moved' => $plan['moved'], 'kept' => $plan['kept'], 'dropped' => $plan['dropped'], 'copied' => [], 'retired' => [], 'stubs' => [], 'stubsReplaced' => [], 'backups' => $backups];
-        // The way the one made live was shown while it was prepared, for its undo (§5.1).
+        // The ways the two were shown before (§5.1), for its undo: the one made live was made public.
         if ($to['visibility_set'] !== null) {
             $record['visibilityTo'] = $to['visibility_set'];
+        }
+        if ($from['visibility_set'] !== null) {
+            $record['visibilityFrom'] = $from['visibility_set'];
         }
         $hidden = [];
         $done = ['rootMedia' => []];
@@ -639,11 +644,15 @@ final class EditionSwitch
             }
             $record = $last['record'];
             $problems = [];
-            // A private one on either side is not taken back (§5.1): its files are in its data.
+            // A private one on either side is not taken back (§5.1): its files are in its data. Nor a
+            // switch from a stopped live one: taking it back would make it live, not stopped (§9.3).
             foreach ([$from, $to] as $row) {
                 if (Editions::isPrivate($row)) {
                     $problems[] = ['reason' => 'edition-private', 'id' => $row['id'], 'message' => '「' . $row['label'] . '」は非公開です。取り消す前に、見せ方を公開か検索避けに戻してください'];
                 }
+            }
+            if (($record['visibilityFrom'] ?? null) === 'private' && !Editions::isPrivate($from)) {
+                $problems[] = ['reason' => 'edition-private', 'id' => $from['id'], 'message' => '「' . $from['label'] . '」はこの入れ替えの前、公開を停止していました（非公開）。取り消すと停止中でなく公開中に戻るため、取り消しません'];
             }
             // Back: the posts that came from the past one, and those written after the switch; those
             // that came from the prepared one (kept) and those deleted at the switch stay.
@@ -725,6 +734,7 @@ final class EditionSwitch
         }
         // Prepared again as it was shown before the switch (§5.1).
         $prepared = ['visibility_set' => is_string($last['record']['visibilityTo'] ?? null) ? $last['record']['visibilityTo'] : null] + Editions::placed($to, 'preparing');
+        $fromWay = is_string($last['record']['visibilityFrom'] ?? null) ? $last['record']['visibilityFrom'] : null;
         $previewDir = $this->editions->siteDirOf($prepared);
         // The ledgers as they are (see switchNow): the past one's in its folder, the live one's at the root.
         $ledgers = [$this->ledger($a['db']), $this->ledger($b['db'])];
@@ -783,7 +793,8 @@ final class EditionSwitch
                 }
             }
             $this->copyMedia($archiveDir, $root);
-            $live = ($this->open)(Editions::placed($from, 'live'));
+            // Live again as it was shown before the switch (§5.1): what was chosen for it as a past one goes.
+            $live = ($this->open)(['visibility_set' => $fromWay] + Editions::placed($from, 'live'));
             if (is_string($live)) {
                 throw new \RuntimeException('cannot open ' . $from['id'] . ' as live: ' . $live);
             }
@@ -812,21 +823,22 @@ final class EditionSwitch
             $left = $this->leftIn($archiveDir);
             $this->failAt('archive');
             $this->failAt('ledger');
-            $this->editions->recordUndo($last['n'], $from['id'], $to['id'], $prepared['visibility_set']);
-            // The pages put before that came back may lead to a past edition made private since: kept apart (§5.1).
-            foreach ($this->editions->all() as $row) {
-                if ($row['state'] === 'past' && Editions::isPrivate($row) && $this->moved !== null) {
-                    try {
-                        $this->moved->hide((string) $row['archive_path'], $root);
-                    } catch (\Throwable $e) {
-                        error_log('wge: the pages leading to the private ' . $row['id'] . ' are at the root: ' . $e->getMessage());
-                    }
-                }
-            }
+            $this->editions->recordUndo($last['n'], $from['id'], $to['id'], $prepared['visibility_set'], $fromWay);
         } catch (\Throwable $e) {
             error_log('wge: taking the switch back failed: ' . $e->getMessage());
             $errors = $this->putForward($done, $last, $from, $to, $a, $b, $back, $previewDir, $ledgers, $movedBefore);
             return [500, ['ok' => false, 'reason' => 'undo-failed', 'message' => $e->getMessage(), 'recovered' => $errors === [], 'errors' => $errors, 'backups' => $backups]];
+        }
+        // Taken back: the pages put before that came back may lead to a past edition made private
+        // since; they are kept apart (§5.1). The undo stands whatever this does.
+        try {
+            foreach ($this->editions->all() as $row) {
+                if ($row['state'] === 'past' && Editions::isPrivate($row) && $this->moved !== null) {
+                    $this->moved->hide((string) $row['archive_path'], $root);
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('wge: after taking the switch back, the pages leading to a private past edition are at the root: ' . $e->getMessage());
         }
         return [200, [
             'ok' => true,

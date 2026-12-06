@@ -251,6 +251,15 @@ check($publish('', 'hello', "<Text>こんにちは</Text>\n", ['title' => 'は�
 mkdir($root . '/img', 0775, true);
 file_put_contents($root . '/img/icon.png', $png . 'icon');
 file_put_contents($root . '/logo-check.html', "<!doctype html><title>check</title>\n");
+// Without editions: the new way is not here, as any way the API does not have (editions.md §2).
+[$s1, $b1] = $post('/api/editions/2027/visibility', ['visibility' => 'private']);
+[$s2, $b2] = $post('/api/no-such-way', ['visibility' => 'private']);
+check($s1 === 404 && $s1 === $s2 && $b1 === $b2, 'without editions, the way of showing is answered as any way the API does not have');
+[$code, , $err] = $cli(['--edition-visibility', '2026', '--visibility', 'private']);
+check($code === 1 && str_contains($err, 'keeps no editions'), 'and refused on the command line');
+[$s] = $browse('GET', '/_view/2026/');
+check($s === 404, 'and nothing is viewed');
+check(!in_array(Editions::VISIBILITY_TABLE, $tables(), true), 'and no table is made');
 [$code, , $err] = $cli(['--edition-create', '2027', '--label', '2027 年のサイト', '--first', '2026', '--first-label', '2026 年のサイト', '--site-name', '合成の祭 2027']);
 check($code === 0, 'the first edition named, and 2027 made: ' . $err);
 [, , $m2] = $post('/e/2027/api/media', ['data' => base64_encode($png . 'next')]);
@@ -467,15 +476,28 @@ $root1 = $snapshot($root);
 [$s, , $look] = $post('/api/editions/2027/switch/preview', ['archivePath' => '2026', 'keepPosts' => ['trial'], 'copy' => ['img']]);
 check($s === 200 && ($look['ready'] ?? null) === true && ($look['visibility']['to'] ?? null) === ['now' => 'private', 'after' => 'public'], 'the look says the one prepared privately becomes public');
 check(count($look['visibility']['notes'] ?? []) === 2, 'and that such a switch is not taken back: ' . json_encode($look['visibility'] ?? null, JSON_UNESCAPED_UNICODE));
+$priv27Prepared = $snapshot($priv27);
+$prevEmpty = $snapshot($p27);
+$tablesB = [$rowsOf('editions'), $rowsOf('moved_pages'), $rowsOf(Editions::VISIBILITY_TABLE)];
+foreach (['posts', 'archive', 'root', 'live', 'preview', 'ledger'] as $step) {
+    [$code, $r] = $cli(['--edition-switch', '2027', '--archive-path', '2026', '--keep-posts', 'trial', '--copy', 'img'], ['WGE_TEST_SWITCH_FAIL' => $step]);
+    check($code === 1 && ($r['recovered'] ?? null) === true, "the switch of one prepared privately fails at {$step}: put back");
+    check($snapshot($root) === $root1, "at {$step}: the root as it was, byte for byte (no picture of the private one left there)");
+    check($snapshot($priv27) === $priv27Prepared && $snapshot($p27) === $prevEmpty, "at {$step}: the private one where it was, nothing where it would be served");
+    check([$rowsOf('editions'), $rowsOf('moved_pages'), $rowsOf(Editions::VISIBILITY_TABLE)] === $tablesB, "at {$step}: the ledger and the tables as they were");
+}
 [$s, $raw, $b] = $post('/api/editions/2027/switch', ['archivePath' => '2026', 'keepPosts' => ['trial'], 'copy' => ['img']]);
 check($s === 200, 'switched: ' . $explain($s, $raw));
 check(($editionOf('2027')['visibility'] ?? null) === 'public' && ($editionOf('2026')['visibility'] ?? null) === 'public', 'the new live one is public; the past one public, its own way');
 check(is_file($root . '/index.html') && str_contains((string) file_get_contents($root . '/index.html'), '合成の祭 2027') && !str_contains((string) file_get_contents($root . '/index.html'), 'name="robots"') && is_file($root . '/sitemap.xml'), 'written at the root for everyone');
 check(is_file($root . '/2026/index.html') && is_file($root . '/' . $pictureFile), 'the past one in its folder, the picture at the root');
+[$s] = $post('/api/editions/2026/visibility', ['visibility' => 'noindex']);
+check($s === 200 && ($editionOf('2026')['visibility'] ?? null) === 'noindex', 'the past one shown but to search engines meanwhile');
 [$s, , $u] = $post('/api/editions/undo-switch', ['dryRun' => true]);
 check($s === 200 && ($u['ready'] ?? null) === true, 'it can be taken back (neither is private now)');
 [$s, $raw] = $post('/api/editions/undo-switch', []);
 check($s === 200, 'taken back: ' . $explain($s, $raw));
+check(($editionOf('2026')['visibility'] ?? null) === 'public' && is_file($root . '/sitemap.xml'), 'the live one again as it was shown before the switch (public, its sitemap): what was chosen for it as a past one goes');
 check(($editionOf('2027')['visibility'] ?? null) === 'private' && is_file($priv27 . '/index.html') && $snapshot($p27) === [], 'prepared again as it was shown before: private, in its data, nothing where it would be served');
 check($without($snapshot($root), ['media']) === $without($root1, ['media']), 'the live site as it was (but the pictures, copied and kept)');
 [$s] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
@@ -575,12 +597,18 @@ foreach (['visibility-written', 'visibility-cleared'] as $point) {
 // Published while stopped: into its data; the root as it is.
 check($publish('/e/2027', 'news', "<Text>お知らせ</Text>\n", ['title' => 'お知らせ', 'path' => 'news.html']), 'a page published while the site is stopped');
 check(is_file($priv27 . '/news.html') && $snapshot($root) === $rootStopped, 'goes into its data; the root does not change');
+check($publish('/e/2027', 'late', "<Text>あとで</Text>\n", ['title' => 'あとで', 'path' => 'late.html']), 'another, while stopped');
 
 // ------------------------------------------------- a switch from a stopped live one
 
 [$code, , $err] = $cli(['--edition-create', '2029', '--label', '2029 年のサイト', '--files-from', '2027']);
 check($code === 0, '2029 made: ' . $err);
 check($publish('/e/2029', 'top', "<Section>\n  <Heading level=\"1\">合成の祭 2029</Heading>\n</Section>\n", ['title' => 'トップ', 'path' => 'index.html']), '2029: its first page');
+check($publish('/e/2029', 'late', "<Text>2029 のあとで</Text>\n", ['title' => 'あとで', 'path' => 'late.html']), '2029: a page where the stopped one published one while stopped');
+file_put_contents($root . '/late.html', "the operator's\n");
+[$code, $r] = $cli(['--edition-switch', '2029', '--archive-path', '2027', '--dry-run']);
+check(in_array('late.html', array_column(array_filter($r['problems'] ?? [], static fn (array $p): bool => $p['reason'] === 'path-occupied'), 'path'), true), 'a file at the root WGE did not write, where the stopped one has a page (in its data) and the new one writes, stops it');
+unlink($root . '/late.html');
 $args = ['--edition-switch', '2029', '--archive-path', '2027'];
 [$code, $r] = $cli(array_merge($args, ['--dry-run']));
 check($code === 0 && ($r['visibility']['from'] ?? null) === ['now' => 'private', 'after' => 'private'] && str_contains(implode(' ', $r['visibility']['notes'] ?? []), '非公開'), 'the look says the stopped one stays private as a past one');
@@ -607,6 +635,8 @@ check($s === 200 && ($u['ready'] ?? null) === false && in_array('edition-private
 check($s === 200 && ($b['stubsShown'] ?? 0) >= 2, '2027 shown as a past one: ' . $explain($s, $raw));
 check(is_file($root . '/2027/index.html') && is_file($root . '/2027/news.html') && is_file($root . '/info/a.html') && str_contains((string) file_get_contents($root . '/info/a.html'), '2027/info/a.html'), 'in its folder of the site, and the stubs put');
 check(!is_dir($priv27), 'its private place is gone');
+[$s, , $u] = $post('/api/editions/undo-switch', ['dryRun' => true]);
+check($s === 200 && ($u['ready'] ?? null) === false && in_array('edition-private', array_column($u['problems'] ?? [], 'reason'), true), 'still not taken back: 2027 was stopped before that switch, and would come back live, not stopped');
 
 // ------------------------------------------------- without WGE_VIEW_ORIGIN: no such way, as before
 

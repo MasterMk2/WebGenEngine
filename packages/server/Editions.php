@@ -862,16 +862,16 @@ final class Editions
      * The ledger after taking switch $n back, in one transaction: $from is live again, $to is being
      * prepared again, and the switch is marked as taken back.
      */
-    public function recordUndo(int $n, string $from, string $to, ?string $toVisibility = null): void
+    public function recordUndo(int $n, string $from, string $to, ?string $toVisibility = null, ?string $fromVisibility = null): void
     {
         $now = ($this->now)();
         $this->db->beginTransaction();
         try {
             $this->db->prepare("UPDATE editions SET state = 'preparing', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$now, $to]);
-            // The way it was shown while it was prepared, before the switch (editions.md §5.1).
-            if ($toVisibility !== null) {
-                $this->setVisibility($to, $toVisibility);
-            }
+            // The ways they were shown before the switch (editions.md §5.1): none chosen is none kept,
+            // and without the table nothing is made.
+            $this->setVisibility($to, $toVisibility);
+            $this->setVisibility($from, $fromVisibility);
             $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'past'")->execute([$now, $from]);
             $this->db->prepare('UPDATE ' . self::SWITCHES . ' SET undone_at = ? WHERE n = ?')->execute([$now, $n]);
             if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($from))->fetchColumn() !== 'live') {
