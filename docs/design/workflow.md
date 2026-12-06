@@ -32,6 +32,7 @@
 | 用意 | テーマ・型・サイトの設定 | 道 `GET/POST /api/editions/<id>/(theme\|types\|settings)`（editions.md §4）、画面「年のサイト」（設定は行のパネル。editions.md §8.4。テーマとデータの型は行から開くページ `theme.html`・`types.html`。§8.5） | 道と画面がある（設定 2026-12-06、テーマと型 2026-12-07） |
 | 用意 | 書体・プラグインの有効化 | `design.html`・`plugins.html` | ある |
 | 確かめる | 下見の場所（検索除けつき） | 準備中の書き出し先（editions.md §5） | ある |
+| 確かめる・守り | 見せ方（公開・検索避けだけ・非公開。どの状態でも。公開中を非公開にすると「公開を停止しています」） | 道 `POST /api/editions/<id>/visibility`・`--edition-visibility`（editions.md §5.1・§5.2）、見せる道 `/_view/<id>/` と前段の切符（server.md §6.5） | 道がある（2026-12-07）。画面（「年のサイト」の設定に見せ方・「委員に見せるリンク」）はまだ |
 | 確かめる | 公開の依頼と承認 | review.md | ある（前段の形で使うかは前段の中継次第） |
 | 公開 | ページごとの公開・予約 | エディタ、operations.md §2 | ある（予約は cron が要る） |
 | 入れ替え | 下見・入れ替え・取り消し・外す | 道（editions.md §6・§8.1・§9）、画面「年のサイト」（editions.md §8.4） | 道と画面がある（2026-12-06） |
@@ -55,6 +56,7 @@
 - `GET /api/editions/<id>/settings`（`manage` の人だけ。記事の一覧の入口の見分けにも使う）
 - `POST /api/editions`（`manage` の人だけ。待ち時間 300 秒）
 - 管理の画面（2026-12-06。editions.md §8.4）: `POST /api/editions/<id>/(settings|remove|switch/preview|switch)`・`POST /api/editions/undo-switch`（どれも `manage` の人だけ。待ち時間 300 秒）。書体の画面への入口のため、`/e/<id>/editor/design.html` と design.md の道（もう通している）
+- 見せ方（2026-12-07。editions.md §5.1）: `POST /api/editions/<id>/visibility`（`manage` の人だけ。待ち時間 300 秒）。一覧の答えに `visibility`・`viewUrl` が増える。非公開の版を見せるには、前段が切符を作って試しの場所の `/_view/<id>/_ticket/<切符>` へ送る道（前段の画面）と、入口の Web サーバーが試しの場所のオリジンで `/_view/` だけを WGE へ通す設定が要る（server.md §6.5）。`/_view/` は前段の中継には足さない（前段のオリジンで見せないため）
 - テーマとデータの型の画面（2026-12-07。editions.md §8.5）: 足すものは無い。エディタのファイル（`theme.html`・`theme.mjs`・`theme-core.mjs`・`types.html`・`types.mjs`・`types-core.mjs`・`edition-page.mjs`・`admin-dom.mjs`。名前の形で通していれば済む）、`GET|POST /api/editions/<id>/(theme|types)`（段 2 の道）、`GET /e/<id>/api/(ping|pages)`
 
 ## 6. 次の順番（案）
@@ -64,6 +66,7 @@
 3. テーマ・型・サイトの設定の画面を、同じところに足す（済み。設定は 2026-12-06、テーマと型は 2026-12-07）
 4. 中継の照らし合わせ: WGE の側に版つきの「道の一覧」（方法・形・要る権限・待ち時間）を置き、前段の中継の表と試験で照らし合わせる（ずれたら CI で止まる）
 5. 件を表からまとめて入れる・書き出す、ひな形の書き出し・読み込み
+6. 見せ方の画面（「年のサイト」の設定に見せ方を足す・公開中を止めるときの名札の確かめ・「委員に見せるリンク」）。道は 2026-12-07 にできた（editions.md §5.1）
 
 ## 7. まだ決めていないこと
 

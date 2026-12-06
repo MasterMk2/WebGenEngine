@@ -5,7 +5,10 @@
 // the server's lock, with a backup of both editions before; a failure puts the files back and leaves
 // the ledger as it was. The last switch can be taken back (undo). Files of the operator's at the root
 // may be taken off it with the live one (retire), and where a page leaves the root a small page sends
-// the reader on to the past folder (stubs, §9.2). Spec: docs/design/editions.md §9.
+// the reader on to the past folder (stubs, §9.2). How each is shown goes with it (2026-12-07, §5.1):
+// one being prepared is made public by the switch; the live one keeps its way as a past one, and a
+// private (stopped) live one stays private, written in its data, its stubs kept apart. A switch with
+// a private one on either side is not taken back (it says so). Spec: docs/design/editions.md §9.
 
 declare(strict_types=1);
 
@@ -43,6 +46,8 @@ final class EditionSwitch
         private readonly ?string $failAt = null,
         /** The pages put at the root for those moved (editions.md §9.2); null puts none */
         private readonly ?MovedPages $moved = null,
+        /** The pages put at the root while the live edition is private (editions.md §5.2) */
+        private readonly ?StoppedPages $stopped = null,
     ) {
     }
 
@@ -71,7 +76,7 @@ final class EditionSwitch
     {
         $lock = $this->editions->lock();
         if ($lock === null) {
-            return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'ほかの入れ替えが動いています']];
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
         }
         try {
             [$status, $plan] = $this->plan($id, $input);
@@ -166,8 +171,10 @@ final class EditionSwitch
         $retire = self::outermost($retire);
         // The new live one's files at the root: free, or the live one's own (taken away first), or
         // what is retired (taken off first too).
+        // A private live one's files are in its data: the root's files at its paths are counted too.
+        $aAtRoot = !Editions::isPrivate($from);
         foreach (array_keys($bLedger) as $path) {
-            if (isset($aLedger[$path]) || self::under($path, $retire)) {
+            if (($aAtRoot && isset($aLedger[$path])) || self::under($path, $retire)) {
                 continue;
             }
             if (in_array(explode('/', $path)[0], $firsts, true)) {
@@ -178,7 +185,7 @@ final class EditionSwitch
         }
 
         // What the past edition's pages point to outside what it wrote, and what to copy there.
-        $outside = $this->outside($aLedger, $this->editions->siteUrlOf($from), array_merge(['blog'], $firsts));
+        $outside = $this->outside($aLedger, $this->editions->siteUrlOf($from), array_merge(['blog'], $firsts), $a['siteDir']);
         $copy = [];
         foreach ($lists['copy'] as $path) {
             $path = trim($path, '/');
@@ -248,9 +255,44 @@ final class EditionSwitch
             'pending' => ['from' => $this->pending($a['db']), 'to' => $this->pending($b['db'])],
             'files' => ['live' => count($aLedger), 'prepared' => count($bLedger)],
         ];
+        // How each is shown, when either is not as its state's own (§5.1): what the switch makes of it.
+        $seen = $this->visibilityReport($from, $to, $archiveOk ? $archive : null);
+        if ($seen !== null) {
+            $report['visibility'] = $seen;
+        }
         // Everything at the root that may be named to copy or retire, pointed to or not (§9).
         [$report['rootOther'], $report['rootOtherTruncated']] = $this->rootOther($aLedger, array_merge(Editions::ARCHIVE_RESERVED, $firsts, $archiveOk ? [explode('/', $archive)[0]] : []), array_column($outside, 'path'));
         return [200, ['report' => $report, 'from' => $from, 'to' => $to, 'archive' => $archive, 'a' => $a, 'b' => $b, 'copy' => $copy, 'retire' => $retire, 'retired' => $retired, 'stubPaths' => $stubPaths, 'moved' => $aPosts, 'kept' => array_values(array_intersect($keep, $bPosts)), 'dropped' => $dropped]];
+    }
+
+    /**
+     * What the switch makes of how the two are shown (editions.md §5.1), when either is not shown as
+     * its state's own: the live one keeps its way as a past one (a private one stays private: written
+     * in its data, not in the past folder); the one being prepared is made public. Null otherwise.
+     *
+     * @return array{from: array{now: string, after: string}, to: array{now: string, after: string}, notes: list<string>}|null
+     */
+    private function visibilityReport(array $from, array $to, ?string $archive): ?array
+    {
+        $fromNow = Editions::visibilityOf($from);
+        $toNow = Editions::visibilityOf($to);
+        if ($fromNow === Editions::DEFAULT_VISIBILITY['live'] && $toNow === Editions::DEFAULT_VISIBILITY['preparing']) {
+            return null;
+        }
+        $fromAfter = Editions::visibilityOf(Editions::placed($from, 'past', $archive));
+        $notes = [];
+        if ($fromAfter === 'private') {
+            $notes[] = '今のサイト「' . $from['label'] . '」は非公開（公開の停止）のまま過去になります。過去のフォルダ（' . ($archive ?? '…') . '/）には書かず、見せる道でだけ見られます。根の「公開を停止しています」のページは、新しく公開するサイトに置き換わります。過去のフォルダで見せるには、入れ替えのあとで見せ方を変えてください';
+        } elseif ($fromAfter === 'noindex') {
+            $notes[] = '今のサイト「' . $from['label'] . '」は検索避けのまま過去になります（過去のフォルダのページに noindex）';
+        }
+        if ($toNow !== 'public') {
+            $notes[] = '「' . $to['label'] . '」は入れ替えで公開になります（準備中のときの見せ方「' . $toNow . '」は外れます。取り消すと戻ります）';
+        }
+        if ($fromAfter === 'private' || $toNow === 'private') {
+            $notes[] = '非公開のエディションがかかわる入れ替えは、取り消せません（取り消す前に、見せ方を公開か検索避けに戻すことになります）';
+        }
+        return ['from' => ['now' => $fromNow, 'after' => $fromAfter], 'to' => ['now' => $toNow, 'after' => 'public'], 'notes' => $notes];
     }
 
     // ------------------------------------------------------------ the switch
@@ -266,6 +308,13 @@ final class EditionSwitch
         $root = $this->siteDir;
         $archiveDir = $root . '/' . $archive;
         $previewDir = $b['siteDir'];
+        // A private (stopped) live one stays private as a past one, in its data (§5.1); the root has
+        // the pages that say it is stopped. One being prepared is made public, wherever it was.
+        $aPrivate = Editions::isPrivate($from);
+        $involved = $aPrivate || Editions::isPrivate($to);
+        $plan['aPrivate'] = $aPrivate;
+        $plan['involved'] = $involved;
+        $plan['stoppedBefore'] = $aPrivate ? $this->stopped?->snapshot($root) : null;
         // The ledgers as they are: writing an edition in another place changes the rows of the files
         // it shares (a prepared one has no sitemap), so what was where is taken from these.
         $plan['ledgers'] = [$this->ledger($a['db']), $this->ledger($b['db'])];
@@ -281,7 +330,15 @@ final class EditionSwitch
         // The pages put at the root before, as they are: a failure puts them back (§9.2).
         $plan['movedBefore'] = $this->moved?->snapshot($root);
         $record = ['moved' => $plan['moved'], 'kept' => $plan['kept'], 'dropped' => $plan['dropped'], 'copied' => [], 'retired' => [], 'stubs' => [], 'stubsReplaced' => [], 'backups' => $backups];
-        $done = [];
+        // The ways the two were shown before (§5.1), for its undo: the one made live was made public.
+        if ($to['visibility_set'] !== null) {
+            $record['visibilityTo'] = $to['visibility_set'];
+        }
+        if ($from['visibility_set'] !== null) {
+            $record['visibilityFrom'] = $from['visibility_set'];
+        }
+        $hidden = [];
+        $done = ['rootMedia' => []];
         try {
             // 2. The posts into the edition made live; the prepared ones not kept are deleted there (as
             // "削除" does: listed as deleted, never published). The live one keeps its own until the
@@ -295,7 +352,10 @@ final class EditionSwitch
             // 3. The live one written again in its folder, as a past one: its pictures and the files
             // its pages point to that the operator named (to copy, or to take off the root) go with it.
             $done['archive'] = true;
-            $this->copyMedia($root, $archiveDir);
+            // A private one's pictures are in its data already, where it stays.
+            if (!$aPrivate) {
+                $this->copyMedia($root, $archiveDir);
+            }
             foreach (self::outermost(array_merge($plan['copy'], $plan['retire'])) as $path) {
                 $record['copied'] += $this->copyTree($root . '/' . $path, $archiveDir . '/' . $path, $path);
             }
@@ -304,12 +364,21 @@ final class EditionSwitch
                 throw new \RuntimeException('cannot open ' . $from['id'] . ' as a past edition: ' . $past);
             }
             $past['api']->rebuildSite();
+            if ($aPrivate) {
+                // Written where it was (its data), as a past one: without its blog, which goes with the live site.
+                self::removeTree($past['siteDir'] . '/blog');
+            }
             $this->failAt('archive');
 
             // 4. Its files taken off the root (only those its ledger lists), and the files retired:
             // their bytes kept first, so taking the switch back puts them back.
             $done['root'] = true;
-            $this->removeFiles($root, array_keys($plan['ledgers'][0]));
+            if ($aPrivate) {
+                // Its files are not at the root: the pages that said it was stopped are, and go.
+                $this->stopped?->takeAway($root);
+            } else {
+                $this->removeFiles($root, array_keys($plan['ledgers'][0]));
+            }
             if ($plan['retired'] !== []) {
                 $this->setAside($plan['store']);
                 foreach ($plan['retired'] as $path) {
@@ -323,25 +392,38 @@ final class EditionSwitch
 
             // 5. The new live one at the root: its pictures, its pages, the blog with every post. The
             // pages put before where it writes are written over (kept in the record, for its undo).
-            $this->copyMedia($previewDir, $root);
+            $done['rootMedia'] = $this->copyMedia($previewDir, $root);
             foreach ($plan['movedBefore']['rows'] ?? [] as $path => $row) {
                 if (isset($plan['ledgers'][1][$path]) && isset($plan['movedBefore']['bytes'][$path])) {
                     $record['stubsReplaced'][] = $row + ['html' => $plan['movedBefore']['bytes'][$path]];
                 }
             }
-            $live = ($this->open)(Editions::placed($to, 'live'));
+            // Made live, it is public (how it was shown while prepared goes, §5.1).
+            $live = ($this->open)(['visibility_set' => null] + Editions::placed($to, 'live'));
             if (is_string($live)) {
                 throw new \RuntimeException('cannot open ' . $to['id'] . ' as the live edition: ' . $live);
             }
             $live['api']->rebuildSite();
             $this->pruneBlog($root, $live['api'], $live['db']);
+            if ($aPrivate) {
+                // The posts' pictures go with them, from a private live one's data: only those the
+                // pages written at the root use (the posts published, the blog's contents, the new
+                // live one's pages); the others, a draft's among them, stay private (§9.3).
+                $used = $this->mediaUsed($root, array_keys($this->ledger($live['db'])));
+                array_push($done['rootMedia'], ...$this->copyMedia($a['siteDir'], $root, $used));
+            }
             // Where a page left the root and none is written now: a page that sends on to the past folder.
-            $siteUrl = $this->editions->siteUrlOf(Editions::placed($from, 'live'));
+            $siteUrl = $this->editions->siteUrlOf(['visibility_set' => null] + Editions::placed($from, 'live'));
             foreach ($plan['stubPaths'] as $path) {
                 if (file_exists($root . '/' . $path) || is_link($root . '/' . $path) || !$this->linkFree($path)) {
                     continue;
                 }
                 $html = MovedPages::page($path, $archive, $from['label'], $siteUrl);
+                if ($aPrivate) {
+                    // It leads to a private past edition: kept apart, put when it is shown (§5.1).
+                    $hidden[] = ['path' => (string) $path, 'archive_path' => $archive, 'switch_n' => $n, 'sha256' => hash('sha256', $html), 'html' => $html];
+                    continue;
+                }
                 MovedPages::write($root . '/' . $path, $html);
                 $done['stubs'][$path] = hash('sha256', $html);
                 $record['stubs'][$path] = $done['stubs'][$path];
@@ -362,7 +444,22 @@ final class EditionSwitch
             foreach ($record['stubs'] as $path => $sha) {
                 $rows[] = ['path' => (string) $path, 'archive_path' => $archive, 'switch_n' => $n, 'sha256' => $sha];
             }
-            $this->editions->recordSwitch($from['id'], $to['id'], $archive, $record, $n, $rows === [] ? null : fn () => $this->moved?->record($rows));
+            $also = [];
+            if ($rows !== []) {
+                $also[] = fn () => $this->moved?->record($rows);
+            }
+            if ($hidden !== []) {
+                $record['stubsHidden'] = array_column($hidden, 'sha256', 'path');
+                $also[] = fn () => $this->moved?->recordHidden($hidden);
+            }
+            if ($to['visibility_set'] !== null) {
+                $also[] = fn () => $this->editions->setVisibility($to['id'], null);
+            }
+            $this->editions->recordSwitch($from['id'], $to['id'], $archive, $record, $n, $also === [] ? null : static function () use ($also): void {
+                foreach ($also as $do) {
+                    $do();
+                }
+            });
         } catch (\Throwable $e) {
             error_log('wge: the switch to ' . $to['id'] . ' failed: ' . $e->getMessage());
             $errors = $this->putBack($done, $plan);
@@ -392,7 +489,7 @@ final class EditionSwitch
             'retired' => array_keys($record['retired']),
             'stubs' => ['count' => count($stubPaths), 'sample' => array_slice($stubPaths, 0, 20)],
             'backups' => $backups,
-        ] + ($left === [] ? [] : ['leftInPreview' => $left])];
+        ] + ($left === [] ? [] : ['leftInPreview' => $left]) + ($hidden === [] ? [] : ['stubsHidden' => count($hidden)])];
     }
 
     /**
@@ -444,22 +541,47 @@ final class EditionSwitch
             });
         }
         if ($done['root'] ?? false) {
-            $try('the live site', function () use ($from, $a, $b, $aLedger): void {
+            $try('the live site', function () use ($from, $a, $b, $aLedger, $plan): void {
                 // What the new one wrote at the root, then the live one written again as it was.
                 $this->removeFiles($this->siteDir, array_keys($this->ledger($b['db'])));
+                if ($plan['aPrivate'] ?? false) {
+                    // A private one's blog was not at the root: the new one's goes.
+                    self::removeTree($this->siteDir . '/blog');
+                }
                 $this->setLedger($a['db'], $aLedger);
                 $live = ($this->open)($from);
                 if (is_string($live)) {
                     throw new \RuntimeException($live);
                 }
                 $live['api']->rebuildSite();
-                $this->pruneBlog($this->siteDir, $live['api'], $live['db']);
+                $this->pruneBlog($live['siteDir'], $live['api'], $live['db']);
             });
             if ($plan['movedBefore'] !== null) {
                 $try('the pages put before', fn () => $this->moved->restore($plan['movedBefore'], $this->siteDir));
             }
+            if (($plan['aPrivate'] ?? false) && $plan['stoppedBefore'] !== null) {
+                $try('the pages that said it was stopped', fn () => $this->stopped->restore($plan['stoppedBefore'], $this->siteDir));
+            }
         } elseif ($done['archive'] ?? false) {
             $try("the live one's ledger", fn () => $this->setLedger($a['db'], $aLedger));
+            if ($plan['aPrivate'] ?? false) {
+                // Written as a past one where it is (its data): written again as the live one it is.
+                $try('the live one where it is', function () use ($from): void {
+                    $live = ($this->open)($from);
+                    if (is_string($live)) {
+                        throw new \RuntimeException($live);
+                    }
+                    $live['api']->rebuildSite();
+                });
+            }
+        }
+        if (($plan['involved'] ?? false) && ($done['rootMedia'] ?? []) !== []) {
+            // A private one's pictures copied to the root go again (they were not served there).
+            $try('the pictures copied to the root', function () use ($done): void {
+                foreach ($done['rootMedia'] as $name) {
+                    $this->removeFile($this->siteDir, 'media/' . $name);
+                }
+            });
         }
         if (($done['retired'] ?? []) !== []) {
             $try('the files retired', function () use ($done, $plan): void {
@@ -506,7 +628,7 @@ final class EditionSwitch
     {
         $lock = $dryRun ? null : $this->editions->lock();
         if (!$dryRun && $lock === null) {
-            return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'ほかの入れ替えが動いています']];
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
         }
         try {
             $last = $this->editions->lastSwitch();
@@ -524,13 +646,23 @@ final class EditionSwitch
                 return [409, ['ok' => false, 'reason' => 'edition-unserved', 'message' => is_string($a) ? $a : $b]];
             }
             $record = $last['record'];
+            $problems = [];
+            // A private one on either side is not taken back (§5.1): its files are in its data. Nor a
+            // switch from a stopped live one: taking it back would make it live, not stopped (§9.3).
+            foreach ([$from, $to] as $row) {
+                if (Editions::isPrivate($row)) {
+                    $problems[] = ['reason' => 'edition-private', 'id' => $row['id'], 'message' => '「' . $row['label'] . '」は非公開です。取り消す前に、見せ方を公開か検索避けに戻してください'];
+                }
+            }
+            if (($record['visibilityFrom'] ?? null) === 'private' && !Editions::isPrivate($from)) {
+                $problems[] = ['reason' => 'edition-private', 'id' => $from['id'], 'message' => '「' . $from['label'] . '」はこの入れ替えの前、公開を停止していました（非公開）。取り消すと停止中でなく公開中に戻るため、取り消しません'];
+            }
             // Back: the posts that came from the past one, and those written after the switch; those
             // that came from the prepared one (kept) and those deleted at the switch stay.
             $kept = array_values(array_filter($record['kept'] ?? [], 'is_string'));
             // Those removed for a moved post's id are gone: the post with that id now is the moved one.
             $dropped = array_values(array_diff(array_filter($record['dropped'] ?? [], 'is_string'), $record['removed'] ?? []));
             $back = array_values(array_diff($b['api']->postIds(), $kept, $dropped));
-            $problems = [];
             foreach (array_intersect($back, $this->pageIds($a['db'])) as $post) {
                 $problems[] = ['reason' => 'post-conflict', 'id' => $post, 'message' => '戻す記事と同じ id のページが過去のエディションにあります'];
             }
@@ -603,7 +735,9 @@ final class EditionSwitch
         if (is_array($backups) && isset($backups['reason'])) {
             return [409, ['ok' => false] + $backups];
         }
-        $prepared = Editions::placed($to, 'preparing');
+        // Prepared again as it was shown before the switch (§5.1).
+        $prepared = ['visibility_set' => is_string($last['record']['visibilityTo'] ?? null) ? $last['record']['visibilityTo'] : null] + Editions::placed($to, 'preparing');
+        $fromWay = is_string($last['record']['visibilityFrom'] ?? null) ? $last['record']['visibilityFrom'] : null;
         $previewDir = $this->editions->siteDirOf($prepared);
         // The ledgers as they are (see switchNow): the past one's in its folder, the live one's at the root.
         $ledgers = [$this->ledger($a['db']), $this->ledger($b['db'])];
@@ -662,7 +796,8 @@ final class EditionSwitch
                 }
             }
             $this->copyMedia($archiveDir, $root);
-            $live = ($this->open)(Editions::placed($from, 'live'));
+            // Live again as it was shown before the switch (§5.1): what was chosen for it as a past one goes.
+            $live = ($this->open)(['visibility_set' => $fromWay] + Editions::placed($from, 'live'));
             if (is_string($live)) {
                 throw new \RuntimeException('cannot open ' . $from['id'] . ' as live: ' . $live);
             }
@@ -691,11 +826,22 @@ final class EditionSwitch
             $left = $this->leftIn($archiveDir);
             $this->failAt('archive');
             $this->failAt('ledger');
-            $this->editions->recordUndo($last['n'], $from['id'], $to['id']);
+            $this->editions->recordUndo($last['n'], $from['id'], $to['id'], $prepared['visibility_set'], $fromWay);
         } catch (\Throwable $e) {
             error_log('wge: taking the switch back failed: ' . $e->getMessage());
             $errors = $this->putForward($done, $last, $from, $to, $a, $b, $back, $previewDir, $ledgers, $movedBefore);
             return [500, ['ok' => false, 'reason' => 'undo-failed', 'message' => $e->getMessage(), 'recovered' => $errors === [], 'errors' => $errors, 'backups' => $backups]];
+        }
+        // Taken back: the pages put before that came back may lead to a past edition made private
+        // since; they are kept apart (§5.1). The undo stands whatever this does.
+        try {
+            foreach ($this->editions->all() as $row) {
+                if ($row['state'] === 'past' && Editions::isPrivate($row) && $this->moved !== null) {
+                    $this->moved->hide((string) $row['archive_path'], $root);
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('wge: after taking the switch back, the pages leading to a private past edition are at the root: ' . $e->getMessage());
         }
         return [200, [
             'ok' => true,
@@ -946,6 +1092,25 @@ final class EditionSwitch
         return $out;
     }
 
+    /**
+     * The pictures used by the pages at $paths of $dir and by the blog's pages there (its contents and
+     * each post published). @return list<string>
+     */
+    private function mediaUsed(string $dir, array $paths): array
+    {
+        $texts = [];
+        foreach ($paths as $path) {
+            if (str_ends_with((string) $path, '.html') && is_file($dir . '/' . $path)) {
+                $texts[] = (string) file_get_contents($dir . '/' . $path);
+            }
+        }
+        foreach (array_merge(glob($dir . '/blog/index.html') ?: [], glob($dir . '/blog/*/index.html') ?: []) as $file) {
+            $texts[] = (string) file_get_contents($file);
+        }
+        preg_match_all('#media/([0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf))#', implode(PHP_EOL, $texts), $m);
+        return array_values(array_unique($m[1]));
+    }
+
     /** Takes the files at $paths (an edition's ledger's) off $dir; the ledger stays: the same paths, written elsewhere. */
     private function removeFiles(string $dir, array $paths): void
     {
@@ -986,14 +1151,20 @@ final class EditionSwitch
         }
     }
 
-    /** Copies the pictures of $from/media into $to/media that are not there yet (named by their content). */
-    private function copyMedia(string $from, string $to): void
+    /**
+     * Copies the pictures of $from/media into $to/media that are not there yet (named by their
+     * content); with $only, those named there only. @return list<string> those copied
+     *
+     * @param list<string>|null $only
+     */
+    private function copyMedia(string $from, string $to, ?array $only = null): array
     {
+        $copied = [];
         if (!is_dir($from . '/media') || realpath($from) === realpath($to)) {
-            return;
+            return [];
         }
         foreach (scandir($from . '/media') ?: [] as $name) {
-            if (preg_match(self::MEDIA_NAME, $name) !== 1 || is_file($to . '/media/' . $name)) {
+            if (preg_match(self::MEDIA_NAME, $name) !== 1 || is_file($to . '/media/' . $name) || ($only !== null && !in_array($name, $only, true))) {
                 continue;
             }
             if (!is_dir($to . '/media')) {
@@ -1002,7 +1173,9 @@ final class EditionSwitch
             if (!copy($from . '/media/' . $name, $to . '/media/' . $name)) {
                 throw new \RuntimeException('cannot copy the picture ' . $name);
             }
+            $copied[] = $name;
         }
+        return $copied;
     }
 
     /**
@@ -1121,14 +1294,16 @@ final class EditionSwitch
      * @param list<string> $outer
      * @return list<array{path: string, exists: bool, pages: list<string>}>
      */
-    private function outside(array $ledger, ?string $siteUrl, array $outer): array
+    private function outside(array $ledger, ?string $siteUrl, array $outer, ?string $dir = null): array
     {
+        // Its pages where it is written: the root, or its data while it is private (§5.1).
+        $dir ??= $this->siteDir;
         $found = [];
         foreach (array_keys($ledger) as $page) {
-            if (!str_ends_with($page, '.html') || !is_file($this->siteDir . '/' . $page)) {
+            if (!str_ends_with($page, '.html') || !is_file($dir . '/' . $page)) {
                 continue;
             }
-            $html = (string) file_get_contents($this->siteDir . '/' . $page);
+            $html = (string) file_get_contents($dir . '/' . $page);
             preg_match_all('#\s(href|src|content)="([^"]*)"#', $html, $m, PREG_SET_ORDER);
             foreach ($m as [, $attr, $ref]) {
                 $ref = html_entity_decode($ref, ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -1179,7 +1354,7 @@ final class EditionSwitch
      */
     private function rootOther(array $ledger, array $skip, array $pointed): array
     {
-        $stubs = array_keys($this->moved?->all() ?? []);
+        $stubs = array_merge(array_keys($this->moved?->all() ?? []), array_keys($this->stopped?->all() ?? []));
         $out = [];
         $more = false;
         $walk = function (string $dir) use (&$walk, &$out, &$more, $ledger, $skip, $pointed, $stubs): void {
@@ -1234,10 +1409,14 @@ final class EditionSwitch
         return true;
     }
 
-    /** Whether the file at $path from the site's root is a page a switch put there, as it was put (§9.2). */
+    /**
+     * Whether the file at $path from the site's root is a page a switch put there, as it was put (§9.2),
+     * or one put while the live edition is private (§5.2): WGE's, never the operator's.
+     */
     private function isStubAt(string $path): bool
     {
-        return $this->moved !== null && $this->moved->isStub($path, $this->siteDir . '/' . $path);
+        return ($this->moved !== null && $this->moved->isStub($path, $this->siteDir . '/' . $path))
+            || ($this->stopped !== null && $this->stopped->isStopped($path, $this->siteDir . '/' . $path));
     }
 
     /** Of paths from the root, those not in another one of them (a folder's file goes with the folder). @return list<string> */

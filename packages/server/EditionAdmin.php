@@ -523,7 +523,9 @@ final class EditionAdmin
                 return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '外せるのは準備中のエディションだけです']];
             }
             $data = $this->editions->dataOf($row);
-            $site = $this->editions->siteDirOf($row);
+            // Where it is written when it is not private: a private one's is in its data, and the
+            // operator's files may be left in its folder of WGE_PREVIEW_DIR (editions.md §5.1).
+            $site = $this->editions->previewDirOf($row);
             $stamp = gmdate('Ymd-His');
             $name = $row['id'] . '-' . $stamp;
             $base = $this->editions->dataDir() . '/editions-removed';
@@ -699,7 +701,7 @@ final class EditionAdmin
 
     private static function busy(): array
     {
-        return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'サイトの入れ替えなどが動いています。終わってからもう一度']];
+        return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
     }
 
     /** Moves a folder: renamed where it can be, else copied and taken away (another file system: WGE_PREVIEW_DIR). */

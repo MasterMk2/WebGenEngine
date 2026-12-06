@@ -51,6 +51,16 @@
 // or by the front with POST /api/editions/<id>/switch/preview, …/switch and /api/editions/undo-switch.
 // The front may also change an edition's settings, theme and types, and take one being prepared off
 // (GET|POST /api/editions/<id>/settings, …/theme, …/types; POST …/remove; editions.md §4, §6, §8.1).
+// How an edition is shown (public, noindex or private; editions.md §5.1) is changed with
+//   php packages/server/trusted-front.php --edition-visibility <id> --visibility <public|noindex|private> [--confirm <name tag>] [--revoke] [--sweep]
+// or by the front with POST /api/editions/<id>/visibility (the live one made private needs its name tag).
+//   WGE_VIEW_ORIGIN   https://host[:port]: the origin private editions are viewed on, at /_view/<id>/, with
+//                     a ticket the front signs (docs/design/server.md §6.5). Never the front's origin: the
+//                     entrance web server of that origin passes /_view/ alone on to this server. The
+//                     host of WGE_SITE_URL or WGE_PREVIEW_URL turns the way off (their pages' scripts
+//                     could read it); the editor goes on.
+// php packages/server/trusted-front.php --edition-visibility-check ends 1 (and says what) while any
+// edition is shown other than its state's own: run it before going back to a WGE before 2026-12-07.
 // Without a usable key and client ID nothing is served: it never falls back to router.php's
 // open behaviour.
 
@@ -76,6 +86,9 @@ require __DIR__ . '/EditionSwitch.php';
 require __DIR__ . '/EditionAdmin.php';
 require __DIR__ . '/EditionCopy.php';
 require __DIR__ . '/MovedPages.php';
+require __DIR__ . '/StoppedPages.php';
+require __DIR__ . '/EditionVisibility.php';
+require __DIR__ . '/PrivateView.php';
 require __DIR__ . '/../source/php/Fonts.php';
 
 use WebGenEngine\Server\Api;
@@ -86,6 +99,7 @@ use WebGenEngine\Server\Design;
 use WebGenEngine\Server\EditionAdmin;
 use WebGenEngine\Server\EditionCopy;
 use WebGenEngine\Server\EditionSwitch;
+use WebGenEngine\Server\EditionVisibility;
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Data;
@@ -93,8 +107,10 @@ use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Front;
 use WebGenEngine\Server\MovedPages;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\PrivateView;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
+use WebGenEngine\Server\StoppedPages;
 use WebGenEngine\Server\SvcAuth;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
@@ -108,13 +124,15 @@ $cronRun = in_array('--cron', $args, true);
 $createRun = in_array('--edition-create', $args, true);
 $switchRun = in_array('--edition-switch', $args, true);
 $undoRun = in_array('--edition-switch-undo', $args, true);
+$visibilityRun = in_array('--edition-visibility', $args, true);
+$visibilityCheck = in_array('--edition-visibility-check', $args, true);
 // A command line option's value: the word after it ("" when it is the last), null when it is not there.
 $option = static function (string $name) use ($args): ?string {
     $at = array_search($name, $args, true);
     return $at === false ? null : (string) ($args[$at + 1] ?? '');
 };
-$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun): bool {
-    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun) {
+$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun, $visibilityRun, $visibilityCheck): bool {
+    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun || $visibilityRun || $visibilityCheck) {
         fwrite(STDERR, 'wge: ' . $why . "\n");
         exit(1);
     }
@@ -143,6 +161,11 @@ if ($previewUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $previewUrl) !
     return $refuse('WGE_PREVIEW_URL must be an http:// or https:// address');
 }
 $previewDir = getenv('WGE_PREVIEW_DIR') ?: null;
+// The origin private editions are viewed on (editions.md §5.1): none, and there is no such way.
+$viewOrigin = getenv('WGE_VIEW_ORIGIN') ?: null;
+if ($viewOrigin !== null && !PrivateView::validOrigin($viewOrigin)) {
+    return $refuse('WGE_VIEW_ORIGIN must be an https:// origin (a host and a port at most, no path)');
+}
 
 $packages = dirname(__DIR__);
 $data = getenv('WGE_DATA') ?: __DIR__ . '/data';
@@ -198,9 +221,37 @@ $cron = new Cron($db, $data, command: PHP_SAPI === 'cli' ? [] : Cron::command(PH
 // The backups in each edition's backups/ (operations.md §3); WGE_BACKUPS=0 stops the daily ones.
 $dailyBackups = !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true);
 $env = static fn (string $name): string => (string) getenv($name);
-$editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl, testHook: $testHook);
+// Never on the host of the site nor of the place where editions are prepared (whatever the scheme):
+// their pages' scripts would read a private edition with the viewer's cookie (server.md §6.5). The way
+// is then off.
+if ($viewOrigin !== null) {
+    foreach (['WGE_SITE_URL' => $siteUrl, 'WGE_PREVIEW_URL' => $previewUrl] as $name => $url) {
+        if ($url !== null && PrivateView::hostOf($url) === PrivateView::hostOf($viewOrigin)) {
+            $why = 'WGE_VIEW_ORIGIN is the host of ' . $name . ': the way of viewing private editions is off';
+            PHP_SAPI === 'cli' ? fwrite(STDERR, 'wge: ' . $why . "\n") : PrivateView::logOnce($data . '/.view-log.json', $why, (int) floor(microtime(true) * 1000));
+            $viewOrigin = null;
+            break;
+        }
+    }
+}
+$editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl, testHook: $testHook, viewOrigin: $viewOrigin);
+// The way of viewing a private edition (server.md §6.5): on its own origin, with a ticket of the
+// front's, never with its signature; answered before the live edition is opened, so a request from
+// outside costs no more. Without WGE_VIEW_ORIGIN there is none: the front's, as before.
+if ($viewOrigin !== null && PHP_SAPI !== 'cli' && PrivateView::isFor((string) ($_SERVER['REQUEST_URI'] ?? ''))) {
+    $view = new PrivateView($editions, $key, $client, $db, $viewOrigin, $data . '/audit.jsonl', logFile: $data . '/.view-log.json');
+    [$status, $replyHeaders, $out] = $view->handle($_SERVER['REQUEST_METHOD'] ?? 'GET', (string) ($_SERVER['REQUEST_URI'] ?? '/'), array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER));
+    http_response_code($status);
+    foreach ($replyHeaders as $name => $value) {
+        header($name . ': ' . $value);
+    }
+    echo $out;
+    return true;
+}
 // The pages a switch put at the root for those moved to a past edition's folder (editions.md §9.2).
 $movedPages = new MovedPages($db);
+// The pages put at the root while the live edition is private (editions.md §5.2).
+$stoppedPages = new StoppedPages($db);
 
 /**
  * Opens one edition (editions.md §3, §4): its theme, design, settings and data types, and the Api
@@ -295,8 +346,9 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
         ? ['depth' => substr_count($row['archive_path'], '/') + 1, 'first' => array_merge(['blog'], $editions->archiveFirsts($row['id']))]
         : null;
     try {
-        // Only the one written at the root may write over the pages switches put there (§9.2).
-        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row), $row['state'] === 'preparing', $outer, $outer === null ? $editions->archiveFirsts() : [], $row['state'] === 'live' ? $movedPages : null);
+        // Only the one written at the root may write over the pages switches put there (§9.2): a
+        // private live one is written in its data. Its pages say noindex as it is shown (§5.1).
+        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row), Editions::noindexOf($row), $outer, $outer === null ? $editions->archiveFirsts() : [], $row['state'] === 'live' && !Editions::isPrivate($row) ? $movedPages : null);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }
@@ -304,11 +356,13 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
 
 // Switching (editions.md §9): on the command line, as the operator runs it; the report as JSON.
 $failAt = (string) getenv('WGE_TEST_SWITCH_FAIL');
-$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages);
+$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages);
 // An edition's settings, theme and types, and taking one off, for the front (editions.md §4, §6, §8.1).
 $admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $packages . '/source', $env, $previewDir, $testHook);
 // Made as a copy of another (editions.md §8): its pages, parts, things, design and pictures.
 $copier = new EditionCopy($editions, $openEdition, $format, testHook: $testHook);
+// How each is shown: public, noindex or private (editions.md §5.1).
+$visibility = new EditionVisibility($editions, $openEdition, $env, $site, $movedPages, $stoppedPages, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $testHook);
 // A command line option's list: the words between commas, none when it is not there or empty.
 $list = static fn (?string $value): array => $value === null || trim($value) === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
 
@@ -359,6 +413,44 @@ if ($createRun) {
     }
     exit(0);
 }
+if ($visibilityCheck) {
+    // Before going back to a WGE that does not know how editions are shown (editions.md §11): 1 while
+    // any is shown other than its state's own, or anything of it is left.
+    $report = ['editions' => [], 'stoppedPages' => count($stoppedPages->all()), 'stubsKeptApart' => count($movedPages->hidden()), 'privateFolders' => []];
+    foreach ($editions->all() as $row) {
+        if ($row['visibility_set'] !== null) {
+            $report['editions'][] = ['id' => $row['id'], 'state' => $row['state'], 'visibility' => Editions::visibilityOf($row), 'own' => Editions::DEFAULT_VISIBILITY[$row['state']]];
+        }
+    }
+    foreach (array_merge([$data], glob($data . '/editions/*', GLOB_ONLYDIR) ?: []) as $dir) {
+        if (is_dir($dir . '/' . Editions::PRIVATE_DIR)) {
+            $report['privateFolders'][] = substr($dir . '/' . Editions::PRIVATE_DIR, strlen($data) + 1);
+        }
+    }
+    $clean = $report['editions'] === [] && $report['stoppedPages'] === 0 && $report['stubsKeptApart'] === 0 && $report['privateFolders'] === [];
+    $report = ['ok' => $clean, 'message' => $clean ? 'every edition is shown as its state\'s own; nothing is kept apart' : 'set every edition back to its state\'s own way (--edition-visibility) before going back to a WGE before 2026-12-07'] + $report;
+    fwrite(STDOUT, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    exit($clean ? 0 : 1);
+}
+if ($visibilityRun) {
+    if (!$editions->exist()) {
+        fwrite(STDERR, "wge: this server keeps no editions\n");
+        exit(1);
+    }
+    $input = ['visibility' => $option('--visibility')];
+    if ($option('--confirm') !== null) {
+        $input['confirm'] = $option('--confirm');
+    }
+    // To a private one: --revoke (the cookies given before), --sweep (WGE's files left where it was served).
+    foreach (['revoke', 'sweep'] as $flag) {
+        if (in_array('--' . $flag, $args, true)) {
+            $input[$flag] = true;
+        }
+    }
+    [$status, $reply] = $visibility->change((string) $option('--edition-visibility'), $input);
+    fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    exit($status === 200 && ($reply['ok'] ?? false) === true ? 0 : 1);
+}
 if ($switchRun || $undoRun) {
     if (!$editions->exist()) {
         fwrite(STDERR, "wge: this server keeps no editions\n");
@@ -379,8 +471,13 @@ if ($switchRun || $undoRun) {
     $fine = $status === 200 && ($reply['ok'] ?? false) === true && (!$dry || ($reply['ready'] ?? false) === true);
     exit($fine ? 0 : 1);
 }
-// While a switch runs, nothing else writes (it holds the lock; editions.md §9).
-if (($rebuild || $cronRun) && $editions->switching()) {
+// While a switch runs, nothing else writes (it holds the lock; editions.md §9); and while these write,
+// none starts: they hold the same lock, shared, to their end (held until the process ends).
+$writing = null;
+if (($rebuild || $cronRun) && $editions->exist()) {
+    $writing = $editions->lockShared();
+}
+if (($rebuild || $cronRun) && ($editions->exist() ? $writing === null : $editions->switching())) {
     fwrite(STDERR, "wge: a switch of editions is running; try again when it has ended\n");
     exit($cronRun ? 0 : 1);
 }
@@ -472,7 +569,7 @@ $front = new Front(
     // POST /api/editions makes one; GET lists them once there are any (editions.md §6, §8). The
     // switch, its look first, and taking the last one back (§9). An edition's settings, theme and
     // types, and taking one off (§4, §8.1).
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher, $admin, $copier): ?array {
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher, $admin, $copier, $visibility): ?array {
         // Without editions, these ways are not here (answered as any way the API does not have).
         if ($path !== '/api/editions' && !$editions->exist()) {
             return null;
@@ -495,10 +592,16 @@ $front = new Front(
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|remove)$#D', $path, $m) === 1) {
                 return $admin->post($m[1], $m[2], $body);
             }
+            if (preg_match('#^/api/editions/(' . Editions::ID . ')/visibility$#D', $path, $m) === 1) {
+                return $visibility->change($m[1], json_decode($body, true));
+            }
             return $editions->create(json_decode($body, true), $env, $copier);
         }
         if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types)$#D', $path, $m) === 1) {
             return $method === 'GET' ? $admin->get($m[1], $m[2]) : [405, ['ok' => false, 'reason' => 'method']];
+        }
+        if (preg_match('#^/api/editions/' . Editions::ID . '/visibility$#D', $path) === 1) {
+            return [405, ['ok' => false, 'reason' => 'method']];
         }
         if ($path !== '/api/editions') {
             return [405, ['ok' => false, 'reason' => 'method']];
@@ -506,20 +609,51 @@ $front = new Front(
         if (!$editions->exist()) {
             return null;
         }
-        return $method === 'GET' ? $admin->list() : [405, ['ok' => false, 'reason' => 'method']];
+        if ($method !== 'GET') {
+            return [405, ['ok' => false, 'reason' => 'method']];
+        }
+        // What is where a private one was served, if anything (editions.md §5.1): WGE's files left
+        // there (taken off with sweep), and others' (never touched).
+        [$status, $listed] = $admin->list();
+        foreach ($listed['editions'] as $i => $said) {
+            $row = ($said['visibility'] ?? null) === 'private' ? $editions->find($said['id']) : null;
+            [$left, $foreign] = $row === null ? [[], []] : $visibility->leftPublic($row);
+            if ($left !== []) {
+                $listed['editions'][$i]['leftPublic'] = count($left);
+            }
+            if ($foreign !== []) {
+                $listed['editions'][$i]['foreign'] = count($foreign);
+            }
+        }
+        return [$status, $listed];
     },
 );
 $headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
 // While a switch runs, every write waits (editions.md §9): the answer says so, and nothing is changed.
-// An edition's settings, theme, types and taking one off go on to take the lock themselves, and say
-// "busy" (§6).
-$own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1;
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$own && $editions->switching()) {
-    http_response_code(409);
-    header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store');
-    echo json_encode(['wge' => 1, 'ok' => false, 'reason' => 'edition-switching', 'message' => 'サイトの入れ替えの最中です。終わってから保存してください'], JSON_UNESCAPED_UNICODE);
-    return true;
+// An edition's settings, theme, types, taking one off and how it is shown go on to take the lock
+// themselves, and say "busy" (§6). With editions, each other write holds the lock, shared, to its
+// end, so no switch nor change of how one is shown starts while it writes (§5.1); a switch and its
+// undo take it exclusively themselves, and are only turned away while another runs, as before.
+$uri = (string) ($_SERVER['REQUEST_URI'] ?? '');
+$own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove|visibility)$#D', $uri) === 1;
+$exclusive = preg_match('#^/api/editions/(?:' . Editions::ID . '/switch|undo-switch)$#D', $uri) === 1;
+$writing = null;
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$own) {
+    $held = !$exclusive && $editions->exist();
+    if ($held) {
+        $writing = $editions->lockShared();
+    }
+    if ($writing !== null && $testHook !== null) {
+        // For the tests only: a write held here, with the lock shared.
+        $testHook('writing');
+    }
+    if ($held ? $writing === null : $editions->switching()) {
+        http_response_code(409);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo json_encode(['wge' => 1, 'ok' => false, 'reason' => 'edition-switching', 'message' => 'サイトの入れ替えの最中です。終わってから保存してください'], JSON_UNESCAPED_UNICODE);
+        return true;
+    }
 }
 // The writes that may write every published page again (a design, a plugin, a restore, a page that
 // is a part, a thing or a post; editions.md §6): run to their end, whatever PHP's time limit (30 s in
@@ -530,6 +664,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && preg_match('#^(?:/e/' . 
     set_time_limit(0);
 }
 [$status, $replyHeaders, $out] = $front->handle($_SERVER['REQUEST_METHOD'] ?? 'GET', $_SERVER['REQUEST_URI'] ?? '/', (string) file_get_contents('php://input'), $headers);
+if ($writing !== null) {
+    $editions->unlock($writing);
+}
 http_response_code($status);
 foreach ($replyHeaders as $name => $value) {
     header($name . ': ' . $value);

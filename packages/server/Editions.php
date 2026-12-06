@@ -33,6 +33,21 @@ final class Editions
     /** The operator's files an edition may start with, copied from another (editions.md §8). */
     private const FILES = ['theme.json', 'types.json'];
     private const STATES = ['live', 'preparing', 'past'];
+    /**
+     * How an edition is shown (2026-12-07, editions.md §5.1): to everyone, to everyone but search
+     * engines, or only to those the front lets see it, through the way of viewing (PrivateView).
+     */
+    public const VISIBILITIES = ['public', 'noindex', 'private'];
+    /** Each state's own way, when none is chosen: as it always was (editions.md §5). */
+    public const DEFAULT_VISIBILITY = ['live' => 'public', 'preparing' => 'noindex', 'past' => 'public'];
+    /** The table of the ways chosen other than a state's own (a server's table, made by the first). */
+    public const VISIBILITY_TABLE = 'edition_visibility';
+    /** Where a private edition is written, in its data: no web server serves it (editions.md §5.1). */
+    public const PRIVATE_DIR = 'private-site';
+    /** The path of the way of viewing private editions, before an edition's id (server.md §6.5). */
+    public const VIEW_PATH = '/_view/';
+    /** What a refusal says while the server's lock is held (a switch, a change of how one is shown, taking one off, or a save, cron or --rebuild writing). */
+    public const BUSY = 'ほかの操作（入れ替え・見せ方の変更・外す、または保存・予約の公開・書き直し）が動いています。終わってからもう一度';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -51,6 +66,8 @@ final class Editions
         ?\Closure $now = null,
         /** For the tests only (WGE_TEST_ADMIN): a hook at a point (create) that waits while the test holds it */
         private readonly ?\Closure $testHook = null,
+        /** WGE_VIEW_ORIGIN: the origin private editions are viewed on, with a ticket of the front's (server.md §6.5); null: none */
+        private readonly ?string $viewOrigin = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -64,7 +81,14 @@ final class Editions
     /**
      * The editions, the live one first, then by when they were made. None without the ledger.
      *
-     * @return list<array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null}>
+     * visibility_set is the way it is shown when one other than its state's own was chosen (null:
+     * its state's own; editions.md §5.1). It goes with the edition when its state changes.
+     * visibility_since is when it was last made private (the cookies to view it are of that time,
+     * server.md §6.5); null when it is not. visibility_written is what WGE had written where it was
+     * served when it was made private (path => SHA-256): the files left there with those bytes are
+     * WGE's to take away (editions.md §5.1).
+     *
+     * @return list<array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null, visibility_set: string|null, visibility_since: int|null, visibility_written: array<string, string>}>
      */
     public function all(): array
     {
@@ -72,6 +96,7 @@ final class Editions
             return [];
         }
         $rows = $this->db->query("SELECT id, label, state, dir, archive_path, created_at, switched_at FROM editions ORDER BY state != 'live', created_at, id")->fetchAll(PDO::FETCH_ASSOC);
+        $set = $this->visibilitiesSet();
         return array_map(static fn (array $r): array => [
             'id' => (string) $r['id'],
             'label' => (string) $r['label'],
@@ -80,7 +105,136 @@ final class Editions
             'archive_path' => $r['archive_path'] === null ? null : (string) $r['archive_path'],
             'created_at' => (int) $r['created_at'],
             'switched_at' => $r['switched_at'] === null ? null : (int) $r['switched_at'],
+            'visibility_set' => $set[(string) $r['id']][0] ?? null,
+            'visibility_since' => $set[(string) $r['id']][1] ?? null,
+            'visibility_written' => $set[(string) $r['id']][2] ?? [],
         ], $rows);
+    }
+
+    /**
+     * The ways chosen, by edition, when each was made private and what WGE had written where it was
+     * served: none until the first is chosen (the table is made then).
+     *
+     * @return array<string, array{0: string, 1: int|null, 2: array<string, string>}>
+     */
+    private function visibilitiesSet(): array
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::VISIBILITY_TABLE . "'")->fetchColumn() === false) {
+            return [];
+        }
+        $this->columnsOfVisibility();
+        $out = [];
+        foreach ($this->db->query('SELECT id, visibility, since, written FROM ' . self::VISIBILITY_TABLE)->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if (in_array($r['visibility'], self::VISIBILITIES, true)) {
+                $written = is_string($r['written']) ? json_decode($r['written'], true) : null;
+                $out[(string) $r['id']] = [(string) $r['visibility'], $r['since'] === null ? null : (int) $r['since'], is_array($written) ? array_map('strval', $written) : []];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The table as this version writes it: one made by an earlier one (before 2026-12-07's last
+     * changes) has no since nor written; they are added (null: as an edition never made private).
+     */
+    private function columnsOfVisibility(): void
+    {
+        $columns = array_column($this->db->query('PRAGMA table_info(' . self::VISIBILITY_TABLE . ')')->fetchAll(PDO::FETCH_ASSOC), 'name');
+        foreach (['since' => 'INTEGER', 'written' => 'TEXT'] as $column => $type) {
+            if (!in_array($column, $columns, true)) {
+                $this->db->exec('ALTER TABLE ' . self::VISIBILITY_TABLE . ' ADD COLUMN ' . $column . ' ' . $type);
+            }
+        }
+    }
+
+    /** How the edition is shown in its state (editions.md §5.1): the way chosen, else its state's own. */
+    public static function visibilityOf(array $row): string
+    {
+        return $row['visibility_set'] ?? self::DEFAULT_VISIBILITY[$row['state']] ?? 'public';
+    }
+
+    /** Whether its pages say noindex and no sitemap nor feed is written: all but those shown to everyone. */
+    public static function noindexOf(array $row): bool
+    {
+        return self::visibilityOf($row) !== 'public';
+    }
+
+    /** Whether it is written where no web server serves it, seen only through the way of viewing. */
+    public static function isPrivate(array $row): bool
+    {
+        return self::visibilityOf($row) === 'private';
+    }
+
+    /**
+     * Sets the way the edition $id is shown (null: its state's own), in the caller's transaction if
+     * any. The table is made by the first way chosen, so a server that chooses none keeps its
+     * database as it was. Made private, it is of a new time: the cookies given before to view it
+     * are no longer taken (server.md §6.5); $written is what WGE had written where it was served
+     * (path => SHA-256).
+     *
+     * @param array<string, string> $written
+     */
+    public function setVisibility(string $id, ?string $visibility, array $written = []): void
+    {
+        $made = $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::VISIBILITY_TABLE . "'")->fetchColumn() !== false;
+        if ($visibility === null) {
+            if ($made) {
+                $this->db->prepare('DELETE FROM ' . self::VISIBILITY_TABLE . ' WHERE id = ?')->execute([$id]);
+            }
+            return;
+        }
+        if (!in_array($visibility, self::VISIBILITIES, true)) {
+            throw new \InvalidArgumentException('not a way of showing an edition: ' . $visibility);
+        }
+        $this->db->exec("CREATE TABLE IF NOT EXISTS edition_visibility (
+            id TEXT PRIMARY KEY,
+            visibility TEXT NOT NULL CHECK (visibility IN ('public', 'noindex', 'private')),
+            since INTEGER,
+            written TEXT
+        )");
+        $this->columnsOfVisibility();
+        $since = $visibility === 'private' ? $this->nextSince($id) : null;
+        $this->db->prepare('INSERT OR REPLACE INTO ' . self::VISIBILITY_TABLE . ' (id, visibility, since, written) VALUES (?, ?, ?, ?)')
+            ->execute([$id, $visibility, $since, $visibility === 'private' && $written !== [] ? json_encode($written, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) : null]);
+    }
+
+    /** Puts the edition's way back exactly as $row had it (its time and what WGE had written too): after a failure. */
+    public function putVisibilityBack(array $row): void
+    {
+        if ($row['visibility_set'] === null) {
+            $this->setVisibility($row['id'], null);
+            return;
+        }
+        $this->setVisibility($row['id'], $row['visibility_set'], $row['visibility_written'] ?? []);
+        $this->db->prepare('UPDATE ' . self::VISIBILITY_TABLE . ' SET since = ? WHERE id = ?')->execute([$row['visibility_since'] ?? null, $row['id']]);
+    }
+
+    /**
+     * A private edition of a new time (server.md §6.5): the cookies given before to view it are no
+     * longer taken. False when it is not private.
+     */
+    public function renewPrivate(string $id): bool
+    {
+        $row = $this->find($id);
+        if ($row === null || !self::isPrivate($row) || $row['visibility_set'] !== 'private') {
+            return false;
+        }
+        $this->db->prepare('UPDATE ' . self::VISIBILITY_TABLE . ' SET since = ? WHERE id = ?')->execute([$this->nextSince($id), $id]);
+        return true;
+    }
+
+    /** A time strictly later than the one before, even within one millisecond. */
+    private function nextSince(string $id): int
+    {
+        $q = $this->db->prepare('SELECT since FROM ' . self::VISIBILITY_TABLE . ' WHERE id = ?');
+        $q->execute([$id]);
+        return max(($this->now)(), (int) $q->fetchColumn() + 1);
+    }
+
+    /** The way to keep for a state: null where it is that state's own. */
+    public static function visibilityToKeep(string $state, string $visibility): ?string
+    {
+        return (self::DEFAULT_VISIBILITY[$state] ?? null) === $visibility ? null : $visibility;
     }
 
     /** @return array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null}|null */
@@ -117,9 +271,12 @@ final class Editions
         return self::isFirst($row) ? $this->dataDir : $this->dataDir . '/' . $row['dir'];
     }
 
-    /** Where the edition is written (editions.md §5). */
+    /** Where the edition is written (editions.md §5): a private one in its data, never served (§5.1). */
     public function siteDirOf(array $row): string
     {
+        if (self::isPrivate($row)) {
+            return $this->privateDirOf($row);
+        }
         return match ($row['state']) {
             'live' => $this->siteDir,
             'past' => $this->siteDir . '/' . $row['archive_path'],
@@ -127,9 +284,42 @@ final class Editions
         };
     }
 
-    /** Where the edition is seen (editions.md §5); null where it is not known. */
+    /** Where a private edition is written: its data's private-site/ (editions.md §5.1). */
+    public function privateDirOf(array $row): string
+    {
+        return $this->dataOf($row) . '/' . self::PRIVATE_DIR;
+    }
+
+    /** Where an edition being prepared is written when it is not private (WGE_PREVIEW_DIR/<id>/, or its data's site/). */
+    public function previewDirOf(array $row): string
+    {
+        return $this->previewDir !== null ? $this->previewDir . '/' . $row['id'] : $this->dataOf($row) . '/site';
+    }
+
+    /** Where a private edition is seen with a ticket (server.md §6.5); null without WGE_VIEW_ORIGIN. */
+    public function viewUrlOf(array $row): ?string
+    {
+        return $this->viewOrigin === null ? null : rtrim($this->viewOrigin, '/') . self::VIEW_PATH . $row['id'] . '/';
+    }
+
+    /** WGE_VIEW_ORIGIN, or null. */
+    public function viewOrigin(): ?string
+    {
+        return $this->viewOrigin;
+    }
+
+    /** WGE_SITE_DIR and WGE_PREVIEW_DIR: the folders web servers serve. @return list<string> */
+    public function servedDirs(): array
+    {
+        return array_values(array_filter([$this->siteDir, $this->previewDir], static fn (?string $d): bool => $d !== null));
+    }
+
+    /** Where the edition is seen (editions.md §5); null where it is not known. A private one: the way of viewing (§5.1). */
     public function siteUrlOf(array $row): ?string
     {
+        if (self::isPrivate($row)) {
+            return $this->viewUrlOf($row);
+        }
         return match ($row['state']) {
             'live' => $this->siteUrl,
             'past' => $this->siteUrl === null ? null : rtrim($this->siteUrl, '/') . '/' . $row['archive_path'] . '/',
@@ -143,10 +333,22 @@ final class Editions
         return ['id' => $row['id'], 'label' => $row['label'], 'state' => $row['state']];
     }
 
-    /** What GET /api/editions says of each: when it was made, and when a switch or its undo last changed its state (editions.md §6). */
+    /**
+     * What GET /api/editions says of each: when it was made, when a switch or its undo last changed its
+     * state (editions.md §6), and how it is shown (§5.1). A private one has no url: it is seen only
+     * with a ticket, at viewUrl.
+     */
     public function described(): array
     {
-        return array_map(fn (array $row): array => self::said($row) + ['url' => $this->siteUrlOf($row), 'createdAt' => $row['created_at'], 'switchedAt' => $row['switched_at']] + ($row['state'] === 'past' ? ['archivePath' => $row['archive_path']] : []), $this->all());
+        return array_map(fn (array $row): array => $this->describedOne($row), $this->all());
+    }
+
+    /** As described() says the edition. */
+    public function describedOne(array $row): array
+    {
+        $private = self::isPrivate($row);
+        return self::said($row) + ['url' => $private ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at'], 'switchedAt' => $row['switched_at']] + ($row['state'] === 'past' ? ['archivePath' => $row['archive_path']] : [])
+            + ['visibility' => self::visibilityOf($row)] + ($private ? ['viewUrl' => $this->viewUrlOf($row)] : []);
     }
 
     /**
@@ -173,9 +375,21 @@ final class Editions
      */
     public function forget(string $id): bool
     {
-        $q = $this->db->prepare("DELETE FROM editions WHERE id = ? AND state = 'preparing' AND dir != '.'");
-        $q->execute([$id]);
-        return $q->rowCount() === 1;
+        $this->db->beginTransaction();
+        try {
+            $q = $this->db->prepare("DELETE FROM editions WHERE id = ? AND state = 'preparing' AND dir != '.'");
+            $q->execute([$id]);
+            if ($q->rowCount() !== 1) {
+                $this->db->rollBack();
+                return false;
+            }
+            $this->setVisibility($id, null);
+            $this->db->commit();
+            return true;
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
     }
 
     /**
@@ -424,7 +638,7 @@ final class Editions
             if (!$dryRun) {
                 $lock = $this->lockShared();
                 if ($lock === null) {
-                    return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'サイトの入れ替えなどが動いています。終わってからもう一度']];
+                    return [409, ['ok' => false, 'reason' => 'busy', 'message' => self::BUSY]];
                 }
                 if ($this->exist()) {
                     $source = $this->find($source['id']);
@@ -440,7 +654,8 @@ final class Editions
             if ($dryRun) {
                 return [200, ['ok' => true, 'dryRun' => true, 'plan' => $plan['said']]];
             }
-            return $this->make($id, $label, $first, $settings, $spec['look'] ? $source : null, $plan, $copier);
+            // A copy of a private edition starts private: its pictures are never copied where they are served (§5.1).
+            return $this->make($id, $label, $first, $settings, $spec['look'] ? $source : null, $plan, $copier, self::isPrivate($source));
         } finally {
             if ($lock !== null) {
                 $this->unlock($lock);
@@ -457,7 +672,7 @@ final class Editions
      * @param array<string, string> $settings
      * @return array{0: int, 1: array<string, mixed>}
      */
-    private function make(string $id, string $label, ?array $first, array $settings, ?array $from, ?array $plan, ?EditionCopy $copier): array
+    private function make(string $id, string $label, ?array $first, array $settings, ?array $from, ?array $plan, ?EditionCopy $copier, bool $private = false): array
     {
         $dir = $this->dataDir . '/editions/' . $id;
         if ($this->testHook !== null) {
@@ -474,7 +689,7 @@ final class Editions
             $made = true;
         }
         $now = ($this->now)();
-        $row = ['id' => $id, 'label' => $label, 'state' => 'preparing', 'dir' => 'editions/' . $id, 'archive_path' => null, 'created_at' => $now, 'switched_at' => null];
+        $row = ['id' => $id, 'label' => $label, 'state' => 'preparing', 'dir' => 'editions/' . $id, 'archive_path' => null, 'created_at' => $now, 'switched_at' => null, 'visibility_set' => $private ? 'private' : null, 'visibility_since' => null, 'visibility_written' => []];
         $site = $this->siteDirOf($row);
         $siteMade = false;
         $copied = [];
@@ -511,6 +726,9 @@ final class Editions
             }
             $this->db->prepare("INSERT INTO editions (id, label, state, dir, archive_path, created_at, switched_at) VALUES (?, ?, 'preparing', ?, NULL, ?, NULL)")
                 ->execute([$id, $label, 'editions/' . $id, $now]);
+            if ($private) {
+                $this->setVisibility($id, 'private');
+            }
             $this->db->commit();
         } catch (\Throwable $e) {
             if ($this->db->inTransaction()) {
@@ -533,7 +751,7 @@ final class Editions
         if (!is_dir($site)) {
             mkdir($site, 0775, true);
         }
-        return [200, ['ok' => true, 'edition' => self::said($row) + ['url' => $this->siteUrlOf($row), 'createdAt' => $row['created_at']], 'editions' => $this->described()] + ($plan !== null ? ['copied' => $plan['said']] : [])];
+        return [200, ['ok' => true, 'edition' => self::said($row) + ['url' => self::isPrivate($row) ? null : $this->siteUrlOf($row), 'createdAt' => $row['created_at']] + ($private ? ['visibility' => 'private', 'viewUrl' => $this->viewUrlOf($row)] : []), 'editions' => $this->described()] + ($plan !== null ? ['copied' => $plan['said']] : [])];
     }
 
     private function makeTable(): void
@@ -715,12 +933,16 @@ final class Editions
      * The ledger after taking switch $n back, in one transaction: $from is live again, $to is being
      * prepared again, and the switch is marked as taken back.
      */
-    public function recordUndo(int $n, string $from, string $to): void
+    public function recordUndo(int $n, string $from, string $to, ?string $toVisibility = null, ?string $fromVisibility = null): void
     {
         $now = ($this->now)();
         $this->db->beginTransaction();
         try {
             $this->db->prepare("UPDATE editions SET state = 'preparing', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'live'")->execute([$now, $to]);
+            // The ways they were shown before the switch (editions.md §5.1): none chosen is none kept,
+            // and without the table nothing is made.
+            $this->setVisibility($to, $toVisibility);
+            $this->setVisibility($from, $fromVisibility);
             $this->db->prepare("UPDATE editions SET state = 'live', archive_path = NULL, switched_at = ? WHERE id = ? AND state = 'past'")->execute([$now, $from]);
             $this->db->prepare('UPDATE ' . self::SWITCHES . ' SET undone_at = ? WHERE n = ?')->execute([$now, $n]);
             if ($this->db->query("SELECT state FROM editions WHERE id = " . $this->db->quote($from))->fetchColumn() !== 'live') {

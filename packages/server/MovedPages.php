@@ -3,7 +3,9 @@
 // a past edition's folder, a small page is put in its place that sends the reader on to it. They
 // are kept in a table of the server (the first edition's database), never in an edition's ledger
 // of files, so --rebuild never touches them; the live edition may write a page over one that is
-// as it was put (its SHA-256 the same), and its row goes. Spec: docs/design/editions.md §9.2.
+// as it was put (its SHA-256 the same), and its row goes. While the past edition they lead to is
+// private (2026-12-07, editions.md §5.1), they are taken off the root, their rows and bytes kept
+// apart (moved_pages_hidden), and put back when it is shown again. Spec: docs/design/editions.md §9.2.
 
 declare(strict_types=1);
 
@@ -14,6 +16,8 @@ use PDO;
 final class MovedPages
 {
     public const TABLE = 'moved_pages';
+    /** The pages put for a past edition that is private now: off the root, kept to be put back (§5.1). */
+    public const HIDDEN = 'moved_pages_hidden';
 
     public function __construct(
         /** The first edition's database, where the server's tables are */
@@ -177,6 +181,157 @@ final class MovedPages
             @unlink($tmp);
             throw new \RuntimeException('cannot write ' . basename($file));
         }
+    }
+
+    // ------------------------------------------------------------ a private past edition's (editions.md §5.1)
+
+    /**
+     * The pages kept apart while their past edition is private, by path (with their bytes).
+     *
+     * @return array<string, array{path: string, archive_path: string, switch_n: int, sha256: string, html: string}>
+     */
+    public function hidden(): array
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::HIDDEN . "'")->fetchColumn() === false) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->query('SELECT path, archive_path, switch_n, sha256, html FROM ' . self::HIDDEN . ' ORDER BY path')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['path']] = ['path' => (string) $r['path'], 'archive_path' => (string) $r['archive_path'], 'switch_n' => (int) $r['switch_n'], 'sha256' => (string) $r['sha256'], 'html' => (string) $r['html']];
+        }
+        return $out;
+    }
+
+    /**
+     * Pages kept apart, not put at the root (a switch that makes a private live edition past, or
+     * hide()): the table is made by the first. In the caller's transaction, if any.
+     *
+     * @param iterable<array{path: string, archive_path: string, switch_n: int, sha256: string, html: string}> $rows
+     */
+    public function recordHidden(iterable $rows): void
+    {
+        $this->db->exec('CREATE TABLE IF NOT EXISTS moved_pages_hidden (
+            path TEXT PRIMARY KEY,
+            archive_path TEXT NOT NULL,
+            switch_n INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            html TEXT NOT NULL
+        )');
+        $q = $this->db->prepare('INSERT OR REPLACE INTO ' . self::HIDDEN . ' (path, archive_path, switch_n, sha256, html) VALUES (?, ?, ?, ?, ?)');
+        foreach ($rows as $r) {
+            $q->execute([$r['path'], $r['archive_path'], $r['switch_n'], $r['sha256'], $r['html']]);
+        }
+    }
+
+    /**
+     * Takes the pages put for $archivePath off the root, those as they were put (another is no
+     * longer WGE's, and stays), their rows and bytes kept apart. Returns the paths taken off.
+     *
+     * @return list<string>
+     */
+    public function hide(string $archivePath, string $root): array
+    {
+        $rows = [];
+        foreach ($this->all() as $path => $row) {
+            if ($row['archive_path'] === $archivePath && $this->isStub($path, $root . '/' . $path)) {
+                $rows[$path] = $row + ['html' => (string) file_get_contents($root . '/' . $path)];
+            }
+        }
+        if ($rows === []) {
+            return [];
+        }
+        $this->db->beginTransaction();
+        try {
+            $this->recordHidden($rows);
+            $this->forget(array_keys($rows));
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        foreach (array_keys($rows) as $path) {
+            StoppedPages::removeFile($root, (string) $path);
+        }
+        return array_map('strval', array_keys($rows));
+    }
+
+    /**
+     * Puts the pages kept apart for $archivePath back at the root where nothing is (a path a page
+     * of the live edition took meanwhile keeps that page: the one kept goes). Returns [put back,
+     * dropped].
+     *
+     * @return array{0: list<string>, 1: list<string>}
+     */
+    public function show(string $archivePath, string $root): array
+    {
+        $put = [];
+        $dropped = [];
+        foreach ($this->hidden() as $path => $row) {
+            if ($row['archive_path'] !== $archivePath) {
+                continue;
+            }
+            $file = $root . '/' . $path;
+            if (file_exists($file) || is_link($file) || !self::linkFree($root, $path)) {
+                $dropped[] = $path;
+                continue;
+            }
+            self::write($file, $row['html']);
+            $put[] = $path;
+        }
+        if ($put === [] && $dropped === []) {
+            return [[], []];
+        }
+        $hidden = $this->hidden();
+        $this->db->beginTransaction();
+        try {
+            $this->record(array_map(static fn (string $p): array => ['path' => $p, 'archive_path' => $hidden[$p]['archive_path'], 'switch_n' => $hidden[$p]['switch_n'], 'sha256' => hash('sha256', $hidden[$p]['html'])], $put));
+            $q = $this->db->prepare('DELETE FROM ' . self::HIDDEN . ' WHERE path = ?');
+            foreach (array_merge($put, $dropped) as $path) {
+                $q->execute([$path]);
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+        return [array_map('strval', $put), array_map('strval', $dropped)];
+    }
+
+    /** The pages kept apart as they are, for restoreHidden(). @return array{made: bool, rows: array<string, array<string, mixed>>} */
+    public function hiddenSnapshot(): array
+    {
+        return ['made' => $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::HIDDEN . "'")->fetchColumn() !== false, 'rows' => $this->hidden()];
+    }
+
+    /** The pages kept apart as hiddenSnapshot() said (the rows only; the files are restore()'s). */
+    public function restoreHidden(array $snapshot): void
+    {
+        if (!$snapshot['made'] && $this->hiddenSnapshot()['made'] === false) {
+            return;
+        }
+        $this->db->beginTransaction();
+        try {
+            $this->recordHidden([]);
+            $this->db->exec('DELETE FROM ' . self::HIDDEN);
+            $this->recordHidden($snapshot['rows']);
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    /** Whether no folder on the way to $root/$path is a link (a page is never written outside the site). */
+    private static function linkFree(string $root, string $path): bool
+    {
+        $at = $root;
+        foreach (explode('/', $path) as $part) {
+            $at .= '/' . $part;
+            if (is_link($at)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private function make(): void

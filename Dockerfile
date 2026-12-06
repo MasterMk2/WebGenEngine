@@ -20,6 +20,8 @@ COPY packages/source/fonts.json packages/source/
 COPY packages/server/Design.php packages/server/
 # Editions: several whole sites in one server, and switching them (docs/design/editions.md).
 COPY packages/server/Editions.php packages/server/EditionSwitch.php packages/server/EditionAdmin.php packages/server/EditionCopy.php packages/server/MovedPages.php packages/server/
+# How each edition is shown (public, noindex, private) and the way of viewing a private one (editions.md §5.1, server.md §6.5).
+COPY packages/server/EditionVisibility.php packages/server/StoppedPages.php packages/server/PrivateView.php packages/server/
 
 # The built-in server, with a few workers so that one slow request does not hold the others.
 ENV WGE_DATA=/data WGE_SITE_DIR=/site PHP_CLI_SERVER_WORKERS=4
@@ -28,4 +30,6 @@ USER www-data
 EXPOSE 8080
 # OPcache's JIT off, said here rather than left to PHP's default: with it, PHP 8.3's built-in server
 # died of SIGSEGV now and then in the middle of a switch of editions (docs/design/server.md §6.1).
-CMD ["php", "-d", "opcache.jit=disable", "-d", "opcache.jit_buffer_size=0", "-S", "0.0.0.0:8080", "packages/server/trusted-front.php"]
+# Errors go to the log, never into an answer, and without the values of the arguments: the way of
+# viewing a private edition answers requests from outside (server.md §6.5).
+CMD ["php", "-d", "opcache.jit=disable", "-d", "opcache.jit_buffer_size=0", "-d", "display_errors=0", "-d", "log_errors=1", "-d", "zend.exception_ignore_args=1", "-S", "0.0.0.0:8080", "packages/server/trusted-front.php"]

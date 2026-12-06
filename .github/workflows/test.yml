@@ -58,6 +58,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-switch.php
       - name: Editions admin tests (settings, theme, types, taking one off)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-editions-admin.php
+      - name: Edition visibility tests (public, noindex, private; the way of viewing a private one)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-edition-visibility.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php
 
