@@ -12,6 +12,7 @@
 
 import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
 import { call, callEdition, editionNote, holdWhile, settle, thisEdition } from './edition-page.mjs';
+import { MAX_SIDE } from './media-core.mjs';
 import { manageRefusal } from './editions-core.mjs';
 import {
   addField, addType, addValue, affectedWords, CARD_PLACES, changed, fieldNameTyped, fieldsFor, fieldWords, formOf, KIND_WORDS, KINDS, LIMITS, moveField, moveType, moveValue, otherLangs,
@@ -64,6 +65,24 @@ function apply(next, { draw: redraw = true, focus = null } = {}) {
 
 /** A handler of a text field: the change put into the form as it is typed. */
 const typing = (fn) => (event) => apply(fn(event.target.value), { draw: false });
+
+/**
+ * The handlers of a text that carries what names it (a choice's value, an id typed): each change made
+ * from the form as it was when the field was entered, so that a text passing through another's (the
+ * value "屋内" on the way to "屋内2") never leaves what named it behind.
+ */
+function fromEntry(fn) {
+  let was = null;
+  return {
+    onfocus: () => {
+      was = form;
+    },
+    oninput: (event) => apply(fn(was ?? form, event.target.value), { draw: false }),
+    onblur: () => {
+      was = null;
+    },
+  };
+}
 
 // ------------------------------------------------------------ drawing
 
@@ -197,7 +216,7 @@ function drawEditor(open) {
     ...langs.map(({ lang, words }) => noted(k(`word.${lang}`), `${words}での名前`, h('input', { value: t.i18n?.[lang]?.label ?? '', lang, autocomplete: 'off', 'data-k': k(`word.${lang}`), oninput: typing((v) => setWords(form, sel, ['i18n', lang, 'label'], v)) }), `${words}のページに出ます。空なら上の名前のままです。`)),
     idField(k('id'), '英字の名前', t.id, m, 'type', {
       onunlock: () => apply(stopAuto(form, sel), { focus: k('id') }),
-      ontype: (v) => typeIdTyped(form, sel, v.trim()),
+      ontype: (was, v) => typeIdTyped(was, sel, v.trim()),
     })));
   notes.set(k('words'), notes.get(k('type')));
 
@@ -277,7 +296,7 @@ function idField(key, label, value, mark, kind, { onunlock, ontype }) {
     one.lastChild.dataset.hint = one.lastChild.textContent;
     return one;
   }
-  return noted(key, label, h('input', { value, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-k': key, oninput: typing(ontype) }), `${rule}。保存したあとは変えられません。`);
+  return noted(key, label, h('input', { value, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-k': key, ...fromEntry(ontype) }), `${rule}。保存したあとは変えられません。`);
 }
 
 /** The fields chosen for a place in an order of their own (the order things are sorted by, a table's columns, the card's pairs). */
@@ -370,7 +389,7 @@ function fieldRow(t, f, j) {
   if (f.type === 'choice') body.push(valuesPart(f, j, k));
   if (f.type === 'ref') {
     const others = form.decl.types.map((x, n) => [x, n]).filter(([, n]) => n !== i);
-    const to = h('select', { 'data-k': k('to'), onchange: (e) => apply(setField(form, sel, j, { to: form.decl.types[Number(e.target.value)]?.id ?? '' })) },
+    const to = h('select', { 'data-k': k('to'), onchange: (e) => apply(setField(form, sel, j, { to: e.target.value === '' ? '' : (form.decl.types[Number(e.target.value)]?.id ?? '') })) },
       !others.some(([x]) => x.id === f.to) ? h('option', { value: '', selected: true, text: f.to ? `${f.to}（無い型）` : '選んでください' }) : null,
       others.map(([x, n]) => h('option', { value: String(n), selected: x.id === f.to, 'data-type-word': String(n) }, typeWords(x))));
     body.push(noted(k('to'), '指す型', to, others.length === 0 ? 'ほかの型がありません。先に型を足してください。' : 'この欄では、選んだ型の件を 1 つ選びます。'));
@@ -388,7 +407,7 @@ function valuesPart(f, j, k) {
   const values = Array.isArray(f.values) ? f.values : [];
   const id = newId('v');
   const list = h('ol', { class: 'type-values', 'aria-labelledby': id }, values.map((v, n) => h('li', {},
-    h('input', { value: v, autocomplete: 'off', 'aria-label': `選択肢 ${n + 1}`, 'data-k': k(`v${n}`), oninput: typing((x) => setValue(form, sel, j, n, x)) }),
+    h('input', { value: v, autocomplete: 'off', 'aria-label': `選択肢 ${n + 1}`, 'data-k': k(`v${n}`), ...fromEntry((was, x) => setValue(was, sel, j, n, x)) }),
     h('button', { type: 'button', 'data-k': k(`v${n}.up`), disabled: n === 0, 'aria-label': `選択肢 ${n + 1} を上へ`, onclick: () => apply(moveValue(form, sel, j, n, n - 1), { focus: k(`v${n - 1}`) }) }, '↑'),
     h('button', { type: 'button', 'data-k': k(`v${n}.out`), 'aria-label': `選択肢 ${n + 1} を消す`, onclick: () => apply(removeValue(form, sel, j, n), { focus: values.length > 1 ? k(`v${Math.min(n, values.length - 2)}`) : k('add-value') }) }, '×'))));
   const add = h('button', { type: 'button', 'data-k': k('add-value'), disabled: values.length >= LIMITS.values, onclick: () => apply(addValue(form, sel, j), { focus: k(`v${values.length}`) }) }, '＋ 選択肢を足す');
@@ -416,7 +435,7 @@ function moreOf(t, f, j, m, k) {
   const inside = [
     idField(k('name'), '英字の名前', f.name, m, 'field', {
       onunlock: () => apply(stopAuto(form, sel, j), { focus: k('name') }),
-      ontype: (v) => fieldNameTyped(form, sel, j, v.trim()),
+      ontype: (was, v) => fieldNameTyped(was, sel, j, v.trim()),
     }),
     ...langs.map(({ lang, words: w }) => noted(k(`word.${lang}`), `${w}での名前`, h('input', { value: fw(lang).label ?? '', lang, autocomplete: 'off', 'data-k': k(`word.${lang}`), oninput: typing((v) => setWords(form, sel, words(lang, 'label'), v)) }), `${w}のページに出ます。`)),
     noted(k('hint'), '入力欄の下に出す説明', h('input', { value: typeof f.hint === 'string' ? f.hint : '', autocomplete: 'off', 'data-k': k('hint'), oninput: typing((v) => setField(form, sel, j, { hint: v })) }), `件を入力する画面で、この欄の下に出ます（${LIMITS.hint} 文字まで）。`),
@@ -435,7 +454,7 @@ function moreOf(t, f, j, m, k) {
   }
   if (f.type === 'image') {
     inside.push(noted(k('maxSide'), '送る前に縮める長い辺（px）', h('input', { type: 'number', min: String(LIMITS.maxSide.min), max: String(LIMITS.maxSide.max), value: Number.isInteger(f.maxSide) ? String(f.maxSide) : '', 'data-k': k('maxSide'), oninput: typing((v) => setField(form, sel, j, { maxSide: v.trim() === '' ? null : Number(v) })) }),
-      `${LIMITS.maxSide.min}〜${LIMITS.maxSide.max}。空なら ${LIMITS.maxSide.default} です。ロゴのように小さく出す画像は、出す幅の 2 倍ほど（例: 600）にします。`));
+      `${LIMITS.maxSide.min}〜${LIMITS.maxSide.max}。空なら ${MAX_SIDE} です。ロゴのように小さく出す画像は、出す幅の 2 倍ほど（例: 600）にします。`));
   }
   if (f.type === 'choice' && Array.isArray(f.values) && f.values.length > 0) {
     const rows = f.values.map((v, n) => h('li', { class: 'type-value-words' },
@@ -460,6 +479,7 @@ function moreOf(t, f, j, m, k) {
 /** The type shown moved to $to, still shown, the focus on the button that moved it (or the other one at an end). */
 function moved(to) {
   const down = to > sel;
+  pageTyped.clear();
   apply(moveType(form, sel, to), { draw: false });
   const last = form.decl.types.length - 1;
   choose(to, `t${to}.${(down && to < last) || to === 0 ? 'down' : 'up'}`);
@@ -469,6 +489,7 @@ function removeThis() {
   const t = type();
   const from = pointing(form, sel).map(([x, j]) => `「${typeWords(form.decl.types[x])}」の「${fieldWords(form.decl.types[x].fields[j])}」`);
   const was = sel;
+  pageTyped.clear();
   apply(removeType(form, sel), { draw: false });
   sel = Math.max(0, Math.min(was, form.decl.types.length - 1));
   draw(form.decl.types.length > 0 ? `nav.${sel}` : 'add-type');

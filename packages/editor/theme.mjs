@@ -113,6 +113,8 @@ function sync() {
   $('save').disabled = sending;
   $('undo').disabled = sending;
   $('defaults').disabled = sending;
+  // While a save is sent, the form waits (what is typed then would not be what was sent).
+  $('groups').inert = sending;
   return { problems, other };
 }
 

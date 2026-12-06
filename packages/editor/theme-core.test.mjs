@@ -5,7 +5,7 @@ import { validateTheme } from '../source/js/render.mjs';
 import { manageRefusal } from './editions-core.mjs';
 import {
   colorForPicker, colorFromPicker, markedOptional, otherProblem, readTheme, sameJson, themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeValue,
-  withDefaults, withThemeValue,
+  WEIGHTS, withDefaults, withThemeValue,
 } from './theme-core.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
@@ -125,6 +125,12 @@ test('what the renderer refuses besides the fields', () => {
   assert.match(otherProblem(schema, { ...defaults, shade: 'x' }, fields), /この画面に無い項目.*shade/);
   assert.match(otherProblem(schema, { ...defaults, font: { body: 'x;}' } }, fields), /書体/);
   assert.equal(otherProblem(schema, withThemeValue(defaults, byKey['color.text'], 'x'), fields), null, 'a field\'s own problem is said under it');
+});
+
+test('every weight offered for the buttons is one the renderer takes', () => {
+  assert.equal(WEIGHTS.length, 9);
+  for (const [w] of WEIGHTS) assert.doesNotThrow(() => validateTheme(schema, withThemeValue(defaults, byKey['font.buttonWeight'], w)), w);
+  assert.deepEqual(byKey['font.buttonWeight'].choices, WEIGHTS);
 });
 
 test('what to write is said once for a group; "任意" where the others of the group may not be left out', () => {

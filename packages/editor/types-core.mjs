@@ -16,6 +16,7 @@
 // kept under it); one made here follows its names ("auto") until a person types it. base is the
 // declaration read, plugins the ids of the plugins' types: neither is used again by an id made here.
 
+import { MAX_SIDE_MAX, MAX_SIDE_MIN } from './media-core.mjs';
 import { addressOf, cleanPath, isPart, LANG_WORDS } from './posts-core.mjs';
 
 /** The kinds of field, in the order offered, with their words. */
@@ -41,7 +42,10 @@ export const PLACES = {
   'logo.image': { kinds: ['image'], max: 1 },
   'logo.url': { kinds: ['url'], max: 1 },
 };
-/** How many and how long (Data.php's MAX_*, the limits of max and maxSide, the kinds that may be translated). Held by declarations.json. */
+/**
+ * How many and how long (Data.php's MAX_*, the limits of max, the kinds that may be translated). Held
+ * by declarations.json. A picture's side is the editor's own (media-core.mjs, held by data.json's maxSides).
+ */
 export const LIMITS = {
   types: 20,
   fields: 30,
@@ -51,7 +55,7 @@ export const LIMITS = {
   note: 200,
   max: { text: 500, longtext: 5000 },
   maxDefault: { text: 200, longtext: 2000 },
-  maxSide: { min: 160, max: 4000, default: 1600 },
+  maxSide: { min: MAX_SIDE_MIN, max: MAX_SIDE_MAX },
   translate: ['text', 'longtext'],
 };
 /** The form of an id (Data.php's TYPE_ID and FIELD_NAME). Held by declarations.json. */

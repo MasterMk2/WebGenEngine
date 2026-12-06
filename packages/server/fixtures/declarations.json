@@ -16,7 +16,7 @@
     "logo.image": {"kinds":["image"],"max":1},
     "logo.url": {"kinds":["url"],"max":1}
   },
-  "limits": {"types":20,"fields":30,"values":50,"label":40,"hint":200,"note":200,"max":{"text":500,"longtext":5000},"maxDefault":{"text":200,"longtext":2000},"maxSide":{"min":160,"max":4000,"default":1600},"translate":["text","longtext"]},
+  "limits": {"types":20,"fields":30,"values":50,"label":40,"hint":200,"note":200,"max":{"text":500,"longtext":5000},"maxDefault":{"text":200,"longtext":2000},"maxSide":{"min":160,"max":4000},"translate":["text","longtext"]},
   "ids": {
     "type": {"ok":["a","exhibitor","type2","a234567890123456"],"refused":["","Exhibitor","2026","a_b","a-b","a2345678901234567","ｅｘ","ex "]},
     "field": {"ok":["a","name","official_site","a_","a2345678901234567890123456789012"],"refused":["","Name","_name","1st","a-b","a23456789012345678901234567890123","名前"]}

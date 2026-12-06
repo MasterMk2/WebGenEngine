@@ -77,6 +77,9 @@ export function editionNote(e, what) {
   return text('p', 'edition-note', `${STATE_WORDS.preparing}のサイトです。保存すると、下見の場所の公開したページを書き直します。`);
 }
 
+// Another edition named after # (the address changed in place): the page is opened anew for it.
+window.addEventListener('hashchange', () => location.reload());
+
 /** Leaving the page (or reloading it) with changes not saved asks first. */
 export function holdWhile(dirty) {
   window.addEventListener('beforeunload', (event) => {

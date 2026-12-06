@@ -85,6 +85,19 @@ test('a new type follows its names until its id is typed; the refs to it follow 
   assert.equal(withAutoIds(formOf(read)).decl.types[0].id, 'exhibitor', 'ids read never change');
 });
 
+test('a value typed over through another\'s: one step at a time it loses its note, from the form as entered it keeps it', () => {
+  const read = formOf(fixture.operations[0].before);
+  const notes = (f) => f.decl.types[0].fields[1].notes ?? {};
+  // "ステージ" typed over to "屋内2" passes through "屋内", another value.
+  const stepwise = OPERATIONS.setValue(OPERATIONS.setValue(read, 0, 1, 0, '屋内'), 0, 1, 0, '屋内2');
+  assert.equal(notes(stepwise)['屋内2'], undefined, 'step by step the note is left behind (the page types from the form as entered)');
+  const passing = OPERATIONS.setValue(read, 0, 1, 0, '屋内');
+  assert.equal(notes(passing)['屋内'], undefined, 'while it is another\'s, the note is not given to that one');
+  const typed = OPERATIONS.setValue(read, 0, 1, 0, '屋内2');
+  assert.equal(notes(typed)['屋内2'], '体育館で行います');
+  assert.equal(typed.decl.types[0].i18n.en.fields.category.values['屋内2'], 'Stage');
+});
+
 test('a type taken out, and the fields of others that point to it', () => {
   const form = formOf(fixture.operations[0].before);
   assert.deepEqual(pointing(form, 0), [[1, 1]]);
