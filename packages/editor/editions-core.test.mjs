@@ -4,6 +4,8 @@ import {
   answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionAbout, editionIn, editionPageHref, fileRows, manageRefusal, pendingWords, planLines, postsToChoose, problemWords,
   readEditions, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings, serverRoot, settingsBody,
   settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
+  OWN_VISIBILITY, leftWords, placeWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects,
+  visibilityOutcome, visibilityRefusal,
 } from './editions-core.mjs';
 
 test('the server\'s own ways are at its root, also from an edition\'s editor', () => {
@@ -326,4 +328,113 @@ test('taking a switch back: its look, and what it did', () => {
   assert.equal(undoDetails({ stubsRemoved: 3, retiredBack: ['check.html'], leftInArchive: ['2026/memo.txt'] }, '2026').length, 3);
   assert.match(undoDetails({ leftInArchive: ['2026/memo.txt'] }, '2026')[0], /2026\/ に/);
   assert.deepEqual(undoDetails({}, '2026'), []);
+});
+
+// ------------------------------------------------------------ how each is shown (editions.md §8.6)
+
+const listedOf = (editions, more = {}) => ({ wge: 1, ok: true, editions, switching: false, lastSwitch: null, ...more });
+const live = { id: '2027', label: '2027 年のサイト', state: 'live', url: null, createdAt: 2 };
+const prep = { id: '2028', label: '2028 年のサイト', state: 'preparing', url: 'https://preview.fest.example/2028/', createdAt: 3 };
+const past = { id: '2026', label: '2026 年のサイト', state: 'past', url: 'https://fest.example/2026/', createdAt: 1, archivePath: '2026' };
+
+test('how each is shown, as the list says it, and its state\'s own when it says nothing', () => {
+  const list = readList(listedOf([{ ...live, visibility: 'private', leftPublic: 2, foreign: 1 }, { ...prep }, { ...past, visibility: 'noindex', leftPublic: -1, foreign: 'x' }, { ...prep, id: '2029', visibility: 'hidden' }], { viewLink: 'https://front.example/site-editor/view/{id}' }));
+  assert.deepEqual(list.editions.map((e) => [e.id, e.visibility, e.leftPublic, e.foreign]), [['2027', 'private', 2, 1], ['2028', 'noindex', 0, 0], ['2026', 'noindex', 0, 0], ['2029', 'noindex', 0, 0]]);
+  assert.equal(list.viewLink, 'https://front.example/site-editor/view/{id}');
+  assert.equal(list.viewOff, null);
+  assert.equal(readList(listedOf([], { viewLink: 'javascript:{id}' })).viewLink, null, 'only an http(s) address');
+  assert.equal(readList(listedOf([], { viewLink: 'https://front.example/view/' })).viewLink, null, 'with {id}');
+  assert.equal(readList(listedOf([], { viewLink: 'https://front.example/{id}/{id}' })).viewLink, null, 'once');
+  assert.equal(readList(listedOf([], { viewOff: 'same-host' })).viewOff, 'same-host');
+  assert.equal(readList(listedOf([], { viewOff: 'other' })).viewOff, null);
+  assert.deepEqual(OWN_VISIBILITY, { live: 'public', preparing: 'noindex', past: 'public' });
+});
+
+test('the word on each row, and the line of its state', () => {
+  const at = (e, visibility) => ({ ...e, visibility });
+  assert.deepEqual([at(live, 'public'), at(live, 'noindex'), at(live, 'private'), at(prep, 'noindex'), at(prep, 'private'), at(past, 'private')].map(visibilityBadge), ['公開', '検索避け', '停止中', '検索避け', '非公開', '非公開']);
+  assert.equal(stateLine(at(live, 'private')), '公開中（公開を停止しています）');
+  assert.equal(stateLine(at(live, 'noindex')), '公開中（検索エンジンには出しません）');
+  assert.equal(stateLine(at(prep, 'private')), '準備中（非公開。委員に見せるリンクでだけ見られます）');
+  assert.equal(stateLine(at(prep, 'public')), '準備中（下見の場所に出ます。検索エンジンにも出ます）');
+  assert.equal(stateLine(at(past, 'private')), '過去（非公開。サイトの 2026/ には出していません）');
+  assert.equal(stateLine(at(prep, 'noindex')), '準備中（検索には出ない下見の場所に出ます）', 'its own: as before');
+  assert.equal(placeWords(past), '過去のフォルダ（2026/）');
+});
+
+test('the three ways offered for each state, its own said', () => {
+  const c = visibilityChoices({ ...live, visibility: 'public' });
+  assert.deepEqual(c.map((x) => [x.value, x.label, x.own]), [['public', '公開', true], ['noindex', '検索避けだけ', false], ['private', '非公開（公開を停止する）', false]]);
+  assert.match(c[2].note, /公開を停止しています/);
+  assert.deepEqual(visibilityChoices({ ...prep, visibility: 'noindex' }).map((x) => x.own), [false, true, false]);
+  assert.match(visibilityChoices({ ...past, visibility: 'public' })[2].note, /過去のフォルダ（2026\/）から外し/);
+});
+
+test('what changing it does, said before it is sent', () => {
+  const on = { viewLink: 'https://front.example/view/{id}', viewOff: null };
+  assert.deepEqual(visibilityEffects({ ...prep, visibility: 'noindex' }, 'noindex', on), [], 'the same: nothing');
+  assert.match(visibilityEffects({ ...live, visibility: 'public' }, 'noindex', on)[0], /noindex.*sitemap\.xml と RSS を消します/);
+  assert.match(visibilityEffects({ ...live, visibility: 'noindex' }, 'public', on)[0], /sitemap\.xml と RSS を書きます/);
+  const stop = visibilityEffects({ ...live, visibility: 'public' }, 'private', on);
+  assert.match(stop[0], /ただいま公開を停止しています/);
+  assert.match(stop[1], /過去のサイトのフォルダ、その案内ページ、手で置いたファイルはそのまま/);
+  assert.match(stop.at(-1), /委員に見せる/);
+  assert.match(visibilityEffects({ ...past, visibility: 'public' }, 'private', on)[1], /案内するページを外します/);
+  assert.match(visibilityEffects({ ...prep, visibility: 'noindex' }, 'private', { viewLink: null, viewOff: 'origin-missing' }).at(-1), /だれも見られません/, 'no way of viewing: said before');
+  const back = visibilityEffects({ ...live, visibility: 'private' }, 'noindex', on);
+  assert.match(back[0], /停止中のページを消し.*検索エンジンに出さない印を付けて/);
+  assert.match(back[1], /手で置かれたファイル.*何も変えずに止まります/);
+  assert.deepEqual(visibilityBody('private', '2027 年のサイト'), { visibility: 'private', confirm: '2027 年のサイト' });
+  assert.deepEqual(visibilityBody('public'), { visibility: 'public' });
+});
+
+test('the front\'s way in to show a private one, or why there is none', () => {
+  const e = { ...prep, visibility: 'private' };
+  assert.deepEqual(viewLinkOf({ viewLink: 'https://front.example/site-editor/view/{id}' }, e), { href: 'https://front.example/site-editor/view/2028' });
+  assert.equal(viewLinkOf({ viewLink: 'https://front.example/view/{id}' }, { ...e, visibility: 'noindex' }), null, 'only a private one');
+  assert.match(viewLinkOf({ viewOff: 'link-missing' }, e).reason, /WGE_VIEW_LINK/);
+  assert.match(viewLinkOf({ viewOff: 'origin-missing' }, e).reason, /WGE_VIEW_ORIGIN/);
+  assert.match(viewLinkOf({ viewOff: 'same-host' }, e).reason, /同じホスト/);
+  assert.match(viewLinkOf({}, e).reason, /運営者が設定すると出ます/, 'a server that says nothing');
+});
+
+test('a change whose answer did not come, and the refusals in words', () => {
+  const after = (v, switching = false) => readList(listedOf([{ ...prep, visibility: v }], { switching }));
+  assert.equal(visibilityOutcome(after('private'), '2028', 'private'), 'done');
+  assert.equal(visibilityOutcome(after('noindex', true), '2028', 'private'), 'running');
+  assert.equal(visibilityOutcome(after('noindex'), '2028', 'private'), 'not-done');
+  assert.equal(visibilityOutcome(null, '2028', 'private'), null);
+  const e = { ...live, visibility: 'private' };
+  assert.match(visibilityRefusal({ ok: false, reason: 'path-occupied', path: 'news.html', paths: ['news.html', 'img/a.png'] }, e), /サイトの根）に、手で置かれたファイル.*news\.html、img\/a\.png.*何も変えていません/);
+  assert.match(visibilityRefusal({ ok: false, reason: 'confirm-needed' }, e), /名札「2027 年のサイト」/);
+  assert.match(visibilityRefusal({ ok: false, reason: 'storage', restored: true }, e), /元に戻しました/);
+  assert.match(visibilityRefusal({ ok: false, reason: 'storage', restored: false, errors: ['x'] }, e), /戻しきれませんでした.*x/);
+  assert.match(visibilityRefusal({ ok: false, reason: 'busy' }, e), /動いています/);
+  assert.match(visibilityRefusal({ ok: false, reason: 'not-a-site' }, e), /ページのサイト/);
+});
+
+test('what a change did, and what is left where it was served', () => {
+  const stop = visibilityDone({ ok: true, changed: true, rewrote: 5, stopped: 6 }, { ...live, visibility: 'public' }, 'private');
+  assert.match(stop.words, /公開を停止しました/);
+  assert.deepEqual(stop.details, ['ページを 5 件書き直しました。', '「公開を停止しています」のページを 6 か所に置きました。']);
+  assert.match(visibilityDone({ ok: true, changed: true }, { ...live, visibility: 'private' }, 'noindex').words, /公開を再開しました（検索避けだけ）/);
+  assert.match(visibilityDone({ ok: true, changed: true, stubsHidden: 2, leftBehind: ['img/icon.png'] }, { ...past, visibility: 'public' }, 'private').details.join(), /案内するページ 2 件.*img\/icon\.png/);
+  assert.match(visibilityDone({ ok: true, changed: false }, { ...prep, visibility: 'noindex' }, 'noindex').words, /のままです/);
+  assert.deepEqual(leftWords({ ...prep, visibility: 'private', leftPublic: 0, foreign: 0 }), []);
+  const lw = leftWords({ ...prep, visibility: 'private', leftPublic: 2, foreign: 1 });
+  assert.deepEqual(lw.map((l) => l.kind), ['left', 'foreign']);
+  assert.match(lw[0].text, /下見の場所に、この編集サーバーが残したファイルが 2 個.*片付ける/);
+  assert.match(lw[1].text, /手で置かれたファイル.*1 個.*触りません/);
+  const swept = sweepDone({ ok: true, swept: 1, foreign: { count: 3, sample: ['index.html', 'a.html'] } }, { ...live, visibility: 'private' });
+  assert.match(swept.words, /サイトの根から.*1 個片付けました/);
+  assert.match(swept.details[0], /3 個あり、触っていません: index\.html、a\.html ほか/);
+  assert.match(sweepDone({ ok: true, swept: 0 }, { ...prep, visibility: 'private' }).words, /ありませんでした/);
+  assert.match(revokeDone({ ok: true, revoked: true }, prep), /もう見られません/);
+  assert.match(revokeDone({ ok: true, revoked: false }, prep), /締め出すものはありません/);
+});
+
+test('the switch\'s look says how the two are shown after it', () => {
+  assert.deepEqual(readPreview({ ok: true, ready: true, problems: [], visibility: { notes: ['a', 3, 'b'] } }).visibilityNotes, ['a', 'b']);
+  assert.deepEqual(readPreview({ ok: true, ready: true, problems: [] }).visibilityNotes, []);
+  assert.match(switchDetails({ stubsHidden: 2 }).join(), /案内ページ 2 件は、過去のサイトが非公開なので/);
 });

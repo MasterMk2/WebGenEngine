@@ -513,7 +513,7 @@ final class EditionAdmin
         if (($input['confirm'] ?? null) !== $row['id']) {
             return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '確かめのため、confirm に外すエディションの id を入れてください']];
         }
-        $lock = $this->editions->lock();
+        $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
             return self::busy();
         }

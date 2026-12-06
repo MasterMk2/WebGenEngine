@@ -143,6 +143,7 @@ WGE にまだログインがない間も、利用者のログインと権限を�
 | `WGE_SITE_LANGS` | サイト（`WGE_SITE_NAME`）の言語。`ja,en` か `en,ja`（1 つ目が主の言語）。対訳ページ（i18n.md、2026-11-30） |
 | `WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA` | 主でない言語でのサイトの名前（その言語のページの `og:site_name`。i18n.md §1、2026-11-30） |
 | `WGE_VIEW_ORIGIN` | 非公開のエディションを見せるオリジン（`https://` とホスト、ポートまで）。無ければ見せる道は無い（§6.5、2026-12-07） |
+| `WGE_VIEW_LINK` | 前段の「委員に見せる」入口の型。`{id}` をエディションの id に置き換える（例 `https://front.example/site-editor/view/{id}`）。http(s) のアドレスで `{id}` は 1 つ（違えば起動しない）。画面「年のサイト」が非公開の版の行にリンクを出す（editions.md §8.6、2026-12-07） |
 
 テーマは環境変数でなく `WGE_DATA/theme.json` に置く（rendering.md §4。2026-11-24）。テーマや WGE の版を変えたら、同じ環境変数で `php packages/server/trusted-front.php --rebuild` を流し、公開中のページを書き直す（blog.md §7）。
 
@@ -177,7 +178,7 @@ https://<試しの場所>/_view/<id>/…  ──(入口の Web サーバーは /
 
 **前段がすること**:
 
-- ログインした人が「委員に見せるリンク」（画面は次の PR）を開いたら、切符を作り、`303` で `WGE_VIEW_ORIGIN/_view/<id>/_ticket/<切符>` へ送る。リンクそのものは前段の URL にする（チャットに貼られても、開くにはログインが要り、切符はその場で作られて転送の中にしか出ない）
+- 入口（`WGE_VIEW_LINK` の型。例 `GET https://front.example/site-editor/view/{id}`）を作る。WGE の画面「年のサイト」は、非公開の版の行の「委員に見せる」をここへ別のタブで出す（editions.md §8.6）。ログインした人がそれを開いたら、切符を作り、`303` で `WGE_VIEW_ORIGIN/_view/<id>/_ticket/<切符>` へ送る（切符の `c` は `GET /api/editions` の `createdAt`、`o` は `viewUrl` のオリジン）。ログインしていなければ、ログインの画面へ送り、戻ってきたら同じ入口へ。リンクそのものは前段の URL にする（チャットに貼られても、開くにはログインが要り、切符はその場で作られて転送の中にしか出ない）
 - 切符: `<payload>.<署名>`。`payload` は `{"v":1,"e":"<id>","c":<そのエディションの createdAt>,"o":"<WGE_VIEW_ORIGIN>","exp":<期限・ミリ秒>,"actor":"<誰か>","nonce":"<16〜64 文字の A-Za-z0-9_->"}` の JSON を base64url（`=` なし）にしたもの。項目はこの 7 つだけ。`c`（一覧の `createdAt`）と `o`（一覧の `viewUrl` のオリジン）で、同じ id で作り直した版と、ほかのオリジンへの流用を断る（2026-12-07）。署名は HMAC-SHA256（鍵は svc-auth と同じ `WGE_SVC_KEY_FILE` の鍵）で、`"wge-view/v1\n" + クライアント ID + "\n" + payload` にかけた 16 進。先頭の文字列が svc-auth の正規文字列（`svc-auth/v1\n…`）と違うので、要求の署名と取り違えない
 - 期限は短く（例 60 秒）。WGE は今より 5 分（`PrivateView::TICKET_MS`）＋30 秒より先の期限を断る
 - 値の例は `packages/server/fixtures/view-ticket.json`（WGE のコードと、別に書いた Python の両方で作って同じになることを試験で確かめた）。前段は自分の実装をこれで確かめる

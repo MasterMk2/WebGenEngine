@@ -698,6 +698,25 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .edition-panel .form-field input:not([type]), .edition-panel .form-field select { background: var(--panel); }
 .edition-fields { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .edition-fields .form-field[hidden] { display: none; }
+/* How each edition is shown (editions.md §8.6): a word on its row and notes under it; in the panel,
+   what changing it does, and while it is private, its two tools. The word says it; the colour only adds. */
+.edition-status { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.edition-visibility { font-size: 12px; line-height: 1.7; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--panel); white-space: nowrap; }
+.edition-visibility.v-private { border-color: var(--warn); color: var(--warn); }
+.edition-visibility.v-stopped { border-color: var(--danger); color: var(--danger); font-weight: 600; }
+.edition-note { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.edition-note.left { color: var(--warn); }
+.edition-view { font-weight: 600; }
+.edition-private-tools { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.edition-private-tools .tool-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: start; }
+.edition-private-tools .tool-row button { min-height: 32px; }
+.visibility-notes ul, .edition-panel .edition-plan ul { margin: 0; padding-left: 1.2em; list-style: disc; }
+/* .post-list li (the rows) reaches these too: they are list items again. */
+.edition-list .visibility-notes li, .edition-list .edition-panel .edition-plan li { display: list-item; padding: 0; border: 0; }
+.visibility-notes li + li, .edition-panel .edition-plan li + li { margin-top: 2px; }
+@media (max-width: 520px) {
+  .edition-private-tools .tool-row { grid-template-columns: minmax(0, 1fr); }
+}
 .edition-fields:disabled input, .edition-fields:disabled select { color: var(--muted); }
 .edition-note { padding: 6px 10px; border-left: 4px solid var(--line); background: var(--panel); font-size: 13px; }
 .edition-note.problem { border-color: var(--danger); color: var(--danger); }

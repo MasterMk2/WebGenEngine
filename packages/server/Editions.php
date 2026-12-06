@@ -785,18 +785,26 @@ final class Editions
      *
      * @return resource|null
      */
-    public function lock()
+    public function lock(int $waitMs = 0)
     {
         $handle = @fopen($this->dataDir . '/' . self::LOCK, 'c');
         if ($handle === false) {
             throw new \RuntimeException('cannot open the editions\' lock file');
         }
-        if (!flock($handle, LOCK_EX | LOCK_NB)) {
-            fclose($handle);
-            return null;
+        // Tried again for a moment when asked: a list read (switching(), which holds it shared for an
+        // instant) or a short save may hold it just then.
+        for ($waited = 0; !flock($handle, LOCK_EX | LOCK_NB); $waited += 50) {
+            if ($waited >= $waitMs) {
+                fclose($handle);
+                return null;
+            }
+            usleep(50_000);
         }
         return $handle;
     }
+
+    /** How long a change asked by a person waits for the lock before it says busy (lock()). */
+    public const LOCK_WAIT_MS = 2000;
 
     /**
      * The same lock, shared (editions.md §6): held while a theme, types or settings are written and the

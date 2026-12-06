@@ -330,19 +330,7 @@ $body = json_encode(['source' => "<Section>
 $ts = (string) (int) floor(microtime(true) * 1000);
 $nn = $nonce();
 $held = fsockopen('127.0.0.1', $port, $errno, $errstr, 5);
-fwrite($held, "POST /e/2027/api/pages/top/draft HTTP/1.1
-Host: 127.0.0.1:{$port}
-x-svc-client: {$client}
-x-svc-timestamp: {$ts}
-x-svc-nonce: {$nn}
-x-svc-actor: tester
-x-svc-signature: " . SvcAuth::sign($key, $client, 'POST', '/e/2027/api/pages/top/draft', $ts, $nn, 'tester', $body) . "
-content-type: application/json
-x-wge-request: 1
-Content-Length: " . strlen($body) . "
-Connection: close
-
-" . $body);
+fwrite($held, "POST /e/2027/api/pages/top/draft HTTP/1.1\r\nHost: 127.0.0.1:{$port}\r\nx-svc-client: {$client}\r\nx-svc-timestamp: {$ts}\r\nx-svc-nonce: {$nn}\r\nx-svc-actor: tester\r\nx-svc-signature: " . SvcAuth::sign($key, $client, 'POST', '/e/2027/api/pages/top/draft', $ts, $nn, 'tester', $body) . "\r\ncontent-type: application/json\r\nx-wge-request: 1\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
 usleep(700_000);
 [$s, , $b] = $post('/api/editions/2027/visibility', ['visibility' => 'public']);
 unlink($data . '/.test-wait-writing');
@@ -351,6 +339,25 @@ $heldAnswer = (string) stream_get_contents($held);
 fclose($held);
 check($s === 409 && ($b['reason'] ?? null) === 'busy' && ($b['message'] ?? null) === Editions::BUSY && preg_match('#^HTTP/\S+ (200|409)#', $heldAnswer) === 1, 'while a save writes, the way an edition is shown is not changed (busy); the save ends');
 check(($editionOf('2027')['visibility'] ?? null) === 'noindex' && $snapshot($p27) === $prev0, 'and nothing moved');
+// Held only for a moment (a list read, a short save): a person's change waits for it, and is done.
+$lockFile = fopen($data . '/.editions.lock', 'c');
+flock($lockFile, LOCK_SH);
+$t0 = microtime(true);
+$body = json_encode(['visibility' => 'public']);
+$ts = (string) (int) floor(microtime(true) * 1000);
+$nn = $nonce();
+$sock = fsockopen('127.0.0.1', $port, $errno, $errstr, 5);
+fwrite($sock, "POST /api/editions/2027/visibility HTTP/1.1\r\nHost: 127.0.0.1:{$port}\r\nx-svc-client: {$client}\r\nx-svc-timestamp: {$ts}\r\nx-svc-nonce: {$nn}\r\nx-svc-actor: tester\r\nx-svc-signature: " . SvcAuth::sign($key, $client, 'POST', '/api/editions/2027/visibility', $ts, $nn, 'tester', $body) . "\r\ncontent-type: application/json\r\nx-wge-request: 1\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
+usleep(500_000);
+flock($lockFile, LOCK_UN);
+fclose($lockFile);
+stream_set_timeout($sock, 60);
+$waited = (string) stream_get_contents($sock);
+fclose($sock);
+clearstatcache();
+check(preg_match('#^HTTP/\S+ 200#', $waited) === 1 && microtime(true) - $t0 >= 0.4 && ($editionOf('2027')['visibility'] ?? null) === 'public', 'a lock held for half a second: the change waits for it and is done (not busy)');
+[$s] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
+check($s === 200 && $snapshot($p27) === $prev0, 'and back as it was');
 
 // ------------------------------------------------- noindex: the live one, and back
 
@@ -500,6 +507,13 @@ check($s === 404, 'an edition that is not private is not here');
 check($s === 403 && json_decode($body, true)['reason'] === 'forbidden', 'the editor\'s ways stay the front\'s: unsigned, refused as before');
 [$s] = $get('/api/ping');
 check($s === 200, 'signed, answered');
+// The list says the front's way in is not set (WGE_VIEW_LINK), and ping says how an edition is shown
+// when it is not its state's own (editions.md §8.6).
+[, , $b] = $get('/api/editions');
+check(($b['viewOff'] ?? null) === 'link-missing' && !array_key_exists('viewLink', $b), 'the list: the way of viewing is on, but the front\'s way in is not set (link-missing)');
+[, , $b] = $get('/e/2027/api/ping');
+[, , $b2] = $get('/api/ping');
+check(($b['edition']['visibility'] ?? null) === 'private' && ($b2['edition'] ?? null) === ['id' => '2026', 'label' => '2026 年のサイト', 'state' => 'live'], 'ping says private for the private one; nothing more for one shown as its state\'s own');
 $audit = (string) file_get_contents($data . '/audit.jsonl');
 check(str_contains($audit, '"actor":"member-1","path":"/_view/2027/_ticket","status":303'), 'the tickets taken are in the record of changes, with who');
 $log = (string) file_get_contents($tmp . '/server.log');
@@ -805,6 +819,20 @@ $port2 = $start(array_diff_key($env, ['WGE_VIEW_ORIGIN' => 1]));
 check($s1 === 403 && $s1 === $s2 && $b1 === $b2, 'without WGE_VIEW_ORIGIN, /_view/ is the front\'s, refused unsigned as any other way');
 [$s, , $b] = $request('GET', '/api/editions', null, $port2);
 check($s === 200 && ($b['editions'][0]['visibility'] ?? null) !== null, 'and the list still says how each is shown');
+check(!array_key_exists('viewLink', $b) && !array_key_exists('viewOff', $b), 'none private and the way not asked for: nothing of it in the list (as before)');
+$port4 = $start(['WGE_VIEW_ORIGIN' => 'https://preview.fest.example', 'WGE_VIEW_LINK' => 'https://front.example/site-editor/view/{id}'] + $env);
+[, , $b] = $request('GET', '/api/editions', null, $port4);
+check(($b['viewOff'] ?? null) === 'same-host' && !array_key_exists('viewLink', $b), 'the way of viewing off for the same host: the list says so (same-host), and gives no way in');
+$port5 = $start(['WGE_VIEW_LINK' => 'https://front.example/site-editor/view/{id}'] + $env);
+[, , $b] = $request('GET', '/api/editions', null, $port5);
+check(($b['viewLink'] ?? null) === 'https://front.example/site-editor/view/{id}' && !array_key_exists('viewOff', $b), 'with WGE_VIEW_LINK and the way on: the list gives the front\'s way in');
+$port6 = $start(array_diff_key(['WGE_VIEW_LINK' => 'https://front.example/site-editor/view/{id}'] + $env, ['WGE_VIEW_ORIGIN' => 1]));
+[, , $b] = $request('GET', '/api/editions', null, $port6);
+check(($b['viewOff'] ?? null) === 'origin-missing', 'WGE_VIEW_LINK without WGE_VIEW_ORIGIN: the list says the way of viewing is missing');
+foreach (['https://front.example/view/', 'https://front.example/{id}/{id}', 'javascript:{id}', 'https://front.example/ {id}'] as $bad) {
+    [$code, , $err] = $cli(['--rebuild'], ['WGE_VIEW_LINK' => $bad]);
+    check($code === 1 && str_contains($err, 'WGE_VIEW_LINK'), "a WGE_VIEW_LINK not of the form is refused: {$bad}");
+}
 [$code, , $err] = $cli(['--rebuild'], ['WGE_VIEW_ORIGIN' => 'http://view.fest.example']);
 check($code === 1 && str_contains($err, 'WGE_VIEW_ORIGIN'), 'a WGE_VIEW_ORIGIN that is not https is refused');
 

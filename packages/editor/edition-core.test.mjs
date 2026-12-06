@@ -35,3 +35,15 @@ test('one opened under /e/<id>, or without an edition, stays', () => {
   assert.equal(pinnedHref('https://app.example/site-editor/editor/index.html', null), null);
   assert.equal(pinnedHref('https://app.example/other/page.html', prepared), null);
 });
+
+test('ping says how it is shown when it is not its state\'s own, and the line says where publishing puts a page', () => {
+  assert.deepEqual(editionOf({ wge: 1, edition: { ...prepared, visibility: 'private' } }), { ...prepared, visibility: 'private' });
+  assert.deepEqual(editionOf({ wge: 1, edition: { ...prepared, visibility: 'other' } }), prepared, 'not a way: none said');
+  const live = { id: '2026', label: '2026 年のサイト', state: 'live' };
+  assert.equal(editionLine({ ...live, visibility: 'private' }), '2026 年のサイト（公開中・停止中）を直しています。公開すると非公開の置き場に出ます。サイトには「公開を停止しています」のページが出たままです。');
+  assert.equal(editionLine({ ...prepared, visibility: 'private' }), '2027 年のサイト（準備中）を直しています。公開すると非公開の置き場に出て、委員に見せるリンクでだけ見られます。');
+  assert.equal(editionLine({ ...live, visibility: 'noindex' }), '2026 年のサイト（公開中）を直しています。公開するとサイトに出ます（検索エンジンには出しません）。');
+  assert.equal(editionLine({ ...prepared, visibility: 'public' }), '2027 年のサイト（準備中）を直しています。公開すると、下見の場所に出ます（検索エンジンにも出ます）。');
+  assert.equal(editionLine(live), '2026 年のサイト（公開中）を直しています。', 'its own: as before');
+  assert.equal(editionLine({ id: '2025', label: '2025 年のサイト', state: 'past', visibility: 'private' }), '2025 年のサイト（過去）です。読むだけで、直せません。');
+});

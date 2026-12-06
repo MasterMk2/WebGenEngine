@@ -3,7 +3,9 @@
 // server's own (/api/editions), never an edition's: the screen, opened under /e/<id>/editor/, reaches
 // them at the server's root. Making one (§8.3), then managing them (§8.4): an edition's settings,
 // taking one being prepared off, the switch with its look first, taking the last switch back, and
-// what happened when an answer did not come (§6: the list read again).
+// what happened when an answer did not come (§6: the list read again). How each is shown (§8.6):
+// public, noindex or private (a live one private is stopped), what changing it does, the front's way
+// in to show a private one to members, and what is left where one was served.
 
 import { STATE_WORDS } from './edition-core.mjs';
 
@@ -48,13 +50,26 @@ export function readEditions(data) {
     createdAt: Number.isInteger(e.createdAt) ? e.createdAt : null,
     switchedAt: Number.isInteger(e.switchedAt) ? e.switchedAt : null,
     archivePath: typeof e.archivePath === 'string' ? e.archivePath : null,
+    // How it is shown (§5.1); a server before it says nothing: its state's own.
+    visibility: VISIBILITIES.includes(e.visibility) ? e.visibility : OWN_VISIBILITY[e.state],
+    leftPublic: Number.isInteger(e.leftPublic) && e.leftPublic > 0 ? e.leftPublic : 0,
+    foreign: Number.isInteger(e.foreign) && e.foreign > 0 ? e.foreign : 0,
   }));
 }
 
 /** A line under an edition's name: its state in words, and where a past one is kept. */
 export function stateLine(edition) {
-  if (edition.state === 'past' && edition.archivePath) return `${STATE_WORDS.past}（サイトの ${edition.archivePath}/ に残しています）`;
-  if (edition.state === 'preparing') return `${STATE_WORDS.preparing}（検索には出ない下見の場所に出ます）`;
+  const v = edition.visibility ?? OWN_VISIBILITY[edition.state];
+  if (edition.state === 'past' && edition.archivePath) {
+    return v === 'private' ? `${STATE_WORDS.past}（非公開。サイトの ${edition.archivePath}/ には出していません）` : `${STATE_WORDS.past}（サイトの ${edition.archivePath}/ に残しています）`;
+  }
+  if (edition.state === 'preparing') {
+    if (v === 'private') return `${STATE_WORDS.preparing}（非公開。委員に見せるリンクでだけ見られます）`;
+    if (v === 'public') return `${STATE_WORDS.preparing}（下見の場所に出ます。検索エンジンにも出ます）`;
+    return `${STATE_WORDS.preparing}（検索には出ない下見の場所に出ます）`;
+  }
+  if (edition.state === 'live' && v === 'private') return `${STATE_WORDS.live}（公開を停止しています）`;
+  if (edition.state === 'live' && v === 'noindex') return `${STATE_WORDS.live}（検索エンジンには出しません）`;
   return STATE_WORDS[edition.state];
 }
 
@@ -172,7 +187,10 @@ export function readList(data) {
   const lastSwitch = l !== null && typeof l === 'object' && Number.isInteger(l.n) && typeof l.from === 'string' && typeof l.to === 'string'
     ? { n: l.n, from: l.from, to: l.to, archivePath: typeof l.archivePath === 'string' ? l.archivePath : '', at: Number.isInteger(l.at) ? l.at : null, undone: l.undone === true, undoneAt: Number.isInteger(l.undoneAt) ? l.undoneAt : null }
     : null;
-  return { editions, switching: data.switching === true, lastSwitch };
+  // The front's way in to view a private one (§8.6), or why there is none.
+  const viewLink = typeof data.viewLink === 'string' && /^https?:\/\/[^\s"<>{}]*\{id\}[^\s"<>{}]*$/.test(data.viewLink) ? data.viewLink : null;
+  const viewOff = ['origin-missing', 'link-missing', 'same-host'].includes(data.viewOff) ? data.viewOff : null;
+  return { editions, switching: data.switching === true, lastSwitch, viewLink, viewOff };
 }
 
 // What the list read again says of a change whose answer did not come: "done", "running" (the
@@ -423,6 +441,8 @@ export function readPreview(data) {
     prepared: postsOf(posts.prepared),
     pending: { from: pendingOf(pending.from), to: pendingOf(pending.to) },
     stubs: { count: count(stubs.count), sample: strings(stubs.sample).slice(0, 20) },
+    // What the switch makes of how the two are shown (§9.3), said by the server when either is not its state's own.
+    visibilityNotes: strings(o.visibility?.notes),
   };
 }
 
@@ -515,6 +535,7 @@ export function switchDetails(a) {
     list('retired').length > 0 && `根から外したもの: ${list('retired').join('、')}（過去のフォルダに写してあります。取り消すと根に戻ります）`,
     stubs > 0 && `無くなったページの場所に、過去のフォルダへ案内するページを ${stubs} 件置きました。`,
     list('leftInPreview').length > 0 && `下見の場所に残ったファイル: ${list('leftInPreview').join('、')}`,
+    count(a?.stubsHidden) > 0 && `案内ページ ${count(a.stubsHidden)} 件は、過去のサイトが非公開なので根に置かず控えました（そのサイトを公開か検索避けに戻すと置きます）。`,
   ].filter(Boolean);
 }
 
@@ -539,4 +560,174 @@ export function undoDetails(a, archivePath) {
     strings(a?.retiredBack).length > 0 && `根から外していたもの ${strings(a.retiredBack).length} 件を根に戻しました。`,
     left.length > 0 && `過去のフォルダ ${archivePath}/ に、入れ替えで書いたもの以外のファイルが残っています: ${left.join('、')}`,
   ].filter(Boolean);
+}
+
+// ------------------------------------------------------------ how each is shown (§5.1, §5.2, §8.6)
+
+/** The ways an edition may be shown (Editions::VISIBILITIES), and each state's own (§5.1). */
+export const VISIBILITIES = ['public', 'noindex', 'private'];
+export const OWN_VISIBILITY = { live: 'public', preparing: 'noindex', past: 'public' };
+
+/** How an edition is shown, in a word for its row: a live one private is stopped. */
+export function visibilityBadge(e) {
+  if (e.visibility === 'private') return e.state === 'live' ? '停止中' : '非公開';
+  return e.visibility === 'noindex' ? '検索避け' : '公開';
+}
+
+/** Where an edition is served when it is not private, in words. */
+export function placeWords(e) {
+  if (e.state === 'live') return 'サイトの根';
+  if (e.state === 'past') return e.archivePath ? `過去のフォルダ（${e.archivePath}/）` : '過去のフォルダ';
+  return '下見の場所';
+}
+
+/** The three ways, as the panel offers them for the edition's state: each with what it means there, its state's own said. */
+export function visibilityChoices(e) {
+  const where = placeWords(e);
+  const notes = {
+    public: e.state === 'live' ? 'だれにでも見せ、検索エンジンにも出します。'
+      : e.state === 'preparing' ? '下見の場所をだれにでも見せ、検索エンジンにも出します。'
+        : `${where}で、だれにでも見せます。検索エンジンにも出します。`,
+    noindex: e.state === 'preparing' ? '下見の場所をだれにでも見せますが、検索エンジンには出しません。'
+      : `${where}でだれにでも見せますが、検索エンジンには出しません。`,
+    private: e.state === 'live' ? 'サイトには「ただいま公開を停止しています」のページを出します。本物のページは、委員に見せるリンクでだけ見られます。'
+      : `${where}から外し、委員に見せるリンク（前段にログインした人）でだけ見られるようにします。`,
+  };
+  return VISIBILITIES.map((value) => ({
+    value,
+    label: value === 'public' ? '公開' : value === 'noindex' ? '検索避けだけ' : e.state === 'live' ? '非公開（公開を停止する）' : '非公開',
+    note: notes[value],
+    own: OWN_VISIBILITY[e.state] === value,
+  }));
+}
+
+/**
+ * The front's way in to view a private edition (§8.6): its address (WGE_VIEW_LINK with the id), or
+ * why there is none, in words. Null for an edition that is not private.
+ */
+export function viewLinkOf(list, e) {
+  if (e.visibility !== 'private') return null;
+  if (list?.viewLink) return { href: list.viewLink.replace('{id}', encodeURIComponent(e.id)) };
+  const why = {
+    'link-missing': '委員に見せるリンクは、運営者が前段の入口（WGE_VIEW_LINK）を設定すると出ます。',
+    'origin-missing': '見せる道（WGE_VIEW_ORIGIN）が設定されていないため、今はだれも見られません。運営者に設定を頼んでください。',
+    'same-host': '見せる道が、公開中のサイトか下見の場所と同じホストに設定されているため、安全のため使えません。運営者に別のホストを頼んでください。',
+  }[list?.viewOff] ?? '委員に見せるリンクは、運営者が設定すると出ます。';
+  return { reason: why };
+}
+
+/** What changing the way an edition is shown to $to does, in lines, said before it is sent ([] when it is the same). */
+export function visibilityEffects(e, to, list = null) {
+  const from = e.visibility;
+  if (to === from) return [];
+  const lines = [];
+  const where = placeWords(e);
+  if (from !== 'private' && to !== 'private') {
+    lines.push(to === 'noindex'
+      ? `このサイトの公開したページをすべて書き直し、検索エンジンに出さない印（noindex）を付けます。sitemap.xml と RSS を消します。見られる場所（${where}）は変わりません。`
+      : `このサイトの公開したページをすべて書き直し、検索エンジンに出さない印を外します。sitemap.xml と RSS を書きます。見られる場所（${where}）は変わりません。`);
+    return lines;
+  }
+  if (to === 'private') {
+    if (e.state === 'live') {
+      lines.push('サイトの根のトップと、このサイトが書いたすべてのページ・記事・ブログの目次の場所に、「ただいま公開を停止しています」のページを置きます（英語のあるサイトでは英語の 1 行も。検索エンジンには出しません）。');
+      lines.push('sitemap.xml・RSS・見た目のファイル・画像をサイトの根から外し、本物のページと一緒に非公開の置き場へ移します。過去のサイトのフォルダ、その案内ページ、手で置いたファイルはそのままです。');
+      lines.push('止めている間に公開したページも、非公開の置き場にだけ出ます。');
+    } else if (e.state === 'preparing') {
+      lines.push('下見の場所から、この編集サーバーが書いたページ・画像を非公開の置き場へ移します。下見の場所のアドレスでは見られなくなります（手で置いたファイルは残します）。');
+      lines.push('これから公開するページも、非公開の置き場に出ます。');
+    } else {
+      lines.push(`${where}から、この編集サーバーが書いたページ・画像を非公開の置き場へ移します（入れ替えで写したファイルなど、手で置いたものは残します）。`);
+      lines.push('前の入れ替えでサイトの根に置いた、このサイトへ案内するページを外します（公開に戻すと置き直します）。');
+    }
+    const link = viewLinkOf(list, { ...e, visibility: 'private' });
+    lines.push(link?.href ? '見られるのは、「委員に見せる」リンクを前段から開いた人だけです。' : link.reason);
+    return lines;
+  }
+  // From private, back where it is served.
+  const marked = to === 'noindex' ? '（検索エンジンに出さない印を付けて）' : '';
+  if (e.state === 'live') lines.push(`停止中のページを消し、本物のページ・記事・ブログ・sitemap.xml・RSS・画像をサイトの根に戻します${marked}。`);
+  else if (e.state === 'preparing') lines.push(`非公開の置き場から下見の場所へ戻して書き直します${marked}。`);
+  else lines.push(`${where}へ戻して書き直し${marked}、外していた案内ページをサイトの根に置き直します。`);
+  lines.push(`${where}の同じ場所に、手で置かれたファイル（この編集サーバーが書いた覚えの無いファイル）があると、何も変えずに止まります。そのときはファイルの名前を出します。`);
+  lines.push('「委員に見せる」から開いた人は、見られなくなります。');
+  return lines;
+}
+
+/** The body of POST …/visibility: the way, and for a live one stopped, its name tag typed. */
+export function visibilityBody(to, confirm = '') {
+  return confirm === '' ? { visibility: to } : { visibility: to, confirm };
+}
+
+/** A change of the way whose answer did not come: done when the list says the edition is shown so. */
+export function visibilityOutcome(after, id, to) {
+  if (after === null) return null;
+  if (after.editions.find((e) => e.id === id)?.visibility === to) return 'done';
+  return after.switching ? 'running' : 'not-done';
+}
+
+/** The server's refusal of a change of the way, in the screen's words. */
+export function visibilityRefusal(res, e) {
+  switch (res?.reason) {
+    case 'path-occupied': {
+      const paths = strings(res.paths).length > 0 ? strings(res.paths) : strings([res.path]);
+      return `戻す先（${placeWords(e)}）に、手で置かれたファイル（この編集サーバーが書いた覚えの無いファイル）があります: ${paths.join('、')}。そのファイルを片付けるか別の場所へ移すよう運営者に頼んでから、もう一度押してください。何も変えていません。`;
+    }
+    case 'confirm-needed': return `確かめのために打った名札が違います。公開中のサイトの名札「${e.label}」をそのまま打ってください。何も変えていません。`;
+    case 'private-place': return '非公開の置き場が、配られるフォルダの中にあるため、非公開にできません。運営者に知らせてください。何も変えていません。';
+    case 'not-a-site': return '非公開にできるのは、ページのサイト（サイトの名前があるもの）だけです。';
+    case 'storage': return res.restored === false
+      ? `途中で止まり、元に戻しきれませんでした。運営者に知らせてください。${strings(res.errors).length > 0 ? `（${strings(res.errors).join('／')}）` : ''}`
+      : '途中で止まったので、元に戻しました（何も変わっていません）。もう一度押すか、運営者に知らせてください。';
+    default: return manageRefusal(res, '見せ方を変えられませんでした。もう一度試してください。');
+  }
+}
+
+/** What a change of the way did (its answer), in a line and the lines under it. */
+export function visibilityDone(res, e, to) {
+  const label = `「${e.label}」`;
+  if (res?.changed === false) return { words: `${label}の見せ方は「${visibilityBadge({ ...e, visibility: to })}」のままです（何も変えていません）。`, details: [] };
+  const words = to === 'private'
+    ? (e.state === 'live' ? `${label}の公開を停止しました。サイトには「公開を停止しています」のページが出ています。` : `${label}を非公開にしました。委員に見せるリンクでだけ見られます。`)
+    : e.state === 'live' && e.visibility === 'private' ? `${label}の公開を再開しました（${to === 'noindex' ? '検索避けだけ' : '公開'}）。`
+      : `${label}を${to === 'noindex' ? '検索避けだけ' : '公開'}にしました。`;
+  const n = (k) => (Number.isInteger(res?.[k]) && res[k] > 0 ? res[k] : 0);
+  const details = [
+    n('rewrote') > 0 && `ページを ${n('rewrote')} 件書き直しました。`,
+    n('stopped') > 0 && `「公開を停止しています」のページを ${n('stopped')} か所に置きました。`,
+    n('stubsHidden') > 0 && `このサイトへ案内するページ ${n('stubsHidden')} 件を、サイトの根から外しました。`,
+    n('stubsShown') > 0 && `案内ページ ${n('stubsShown')} 件を、サイトの根に置き直しました。`,
+    n('stubsDropped') > 0 && `案内ページ ${n('stubsDropped')} 件は、その場所に今のサイトのページがあるため置き直しませんでした。`,
+    strings(res?.leftBehind).length > 0 && `前の場所（${placeWords(e)}）に、手で置かれたファイルが残っています: ${strings(res.leftBehind).join('、')}（この編集サーバーは触りません）。`,
+  ].filter(Boolean);
+  return { words, details };
+}
+
+/** What is where a private edition was served (the list's leftPublic and foreign), in lines for its row. */
+export function leftWords(e) {
+  const where = placeWords(e);
+  return [
+    e.leftPublic > 0 && { kind: 'left', text: `${where}に、この編集サーバーが残したファイルが ${e.leftPublic} 個あります。「見せ方」の「片付ける」で消せます。` },
+    e.foreign > 0 && { kind: 'foreign', text: `${where}に、手で置かれたファイル（または書き換えられたファイル）が ${e.foreign} 個あります。この編集サーバーは触りません。要らなければ運営者に片付けを頼んでください。` },
+  ].filter(Boolean);
+}
+
+/** What "片付ける" (sweep) did, in lines. */
+export function sweepDone(res, e) {
+  const swept = Number.isInteger(res?.swept) ? res.swept : 0;
+  const foreign = res?.foreign !== null && typeof res?.foreign === 'object' ? res.foreign : null;
+  const words = swept > 0 ? `${placeWords(e)}から、この編集サーバーが残したファイルを ${swept} 個片付けました。` : `${placeWords(e)}に、この編集サーバーが残したファイルはありませんでした。`;
+  const details = [];
+  if (foreign !== null && count(foreign.count) > 0) {
+    const sample = strings(foreign.sample);
+    details.push(`手で置かれたファイル（または書き換えられたファイル）が ${foreign.count} 個あり、触っていません: ${sample.join('、')}${foreign.count > sample.length ? ' ほか' : ''}。`);
+  }
+  return { words, details };
+}
+
+/** What "見られる人を締め出す" (revoke) did. */
+export function revokeDone(res, e) {
+  return res?.revoked === true
+    ? `「${e.label}」を、これまでに開いた人はもう見られません。見るには「委員に見せる」から開き直します。`
+    : `「${e.label}」は非公開ではないため、締め出すものはありません。`;
 }

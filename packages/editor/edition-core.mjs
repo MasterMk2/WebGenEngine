@@ -10,12 +10,23 @@ export function editionOf(ping) {
   const e = ping?.wge === 1 ? ping.edition : null;
   if (e === null || typeof e !== 'object' || Array.isArray(e)) return null;
   if (typeof e.id !== 'string' || !ID.test(e.id) || typeof e.label !== 'string' || !Object.hasOwn(STATE_WORDS, e.state)) return null;
-  return { id: e.id, label: e.label, state: e.state };
+  // How it is shown, said only when it is not its state's own (editions.md §8.6).
+  const visibility = ['public', 'noindex', 'private'].includes(e.visibility) ? e.visibility : null;
+  return visibility === null ? { id: e.id, label: e.label, state: e.state } : { id: e.id, label: e.label, state: e.state, visibility };
 }
 
 /** The line under the toolbar: which edition, and what publishing in it does. */
 export function editionLine(edition) {
   const name = `${edition.label}（${STATE_WORDS[edition.state]}）`;
+  // Shown other than its state's own (editions.md §8.6): where publishing puts a page then.
+  const v = edition.visibility ?? null;
+  if (edition.state !== 'past' && v === 'private') {
+    return edition.state === 'live'
+      ? `${edition.label}（公開中・停止中）を直しています。公開すると非公開の置き場に出ます。サイトには「公開を停止しています」のページが出たままです。`
+      : `${name}を直しています。公開すると非公開の置き場に出て、委員に見せるリンクでだけ見られます。`;
+  }
+  if (edition.state === 'live' && v === 'noindex') return `${name}を直しています。公開するとサイトに出ます（検索エンジンには出しません）。`;
+  if (edition.state === 'preparing' && v === 'public') return `${name}を直しています。公開すると、下見の場所に出ます（検索エンジンにも出ます）。`;
   if (edition.state === 'preparing') return `${name}を直しています。公開すると、検索には出ない試しの場所に出ます。`;
   if (edition.state === 'past') return `${name}です。読むだけで、直せません。`;
   return `${name}を直しています。`;
