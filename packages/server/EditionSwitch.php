@@ -393,10 +393,6 @@ final class EditionSwitch
             // 5. The new live one at the root: its pictures, its pages, the blog with every post. The
             // pages put before where it writes are written over (kept in the record, for its undo).
             $done['rootMedia'] = $this->copyMedia($previewDir, $root);
-            if ($aPrivate) {
-                // The posts' pictures go with them: those of a private live one were in its data.
-                array_push($done['rootMedia'], ...$this->copyMedia($a['siteDir'], $root));
-            }
             foreach ($plan['movedBefore']['rows'] ?? [] as $path => $row) {
                 if (isset($plan['ledgers'][1][$path]) && isset($plan['movedBefore']['bytes'][$path])) {
                     $record['stubsReplaced'][] = $row + ['html' => $plan['movedBefore']['bytes'][$path]];
@@ -409,6 +405,12 @@ final class EditionSwitch
             }
             $live['api']->rebuildSite();
             $this->pruneBlog($root, $live['api'], $live['db']);
+            if ($aPrivate) {
+                // The posts' pictures go with them, from a private live one's data: only those the
+                // posts moved (any version) and the pages now at the root use; the others stay private.
+                $used = $this->mediaUsed($root, array_keys($this->ledger($live['db'])), $live['db'], $plan['moved']);
+                array_push($done['rootMedia'], ...$this->copyMedia($a['siteDir'], $root, $used));
+            }
             // Where a page left the root and none is written now: a page that sends on to the past folder.
             $siteUrl = $this->editions->siteUrlOf(['visibility_set' => null] + Editions::placed($from, 'live'));
             foreach ($plan['stubPaths'] as $path) {
@@ -1089,6 +1091,34 @@ final class EditionSwitch
         return $out;
     }
 
+    /**
+     * The pictures used by the posts $posts (their drafts and every version, in $db) and by the
+     * pages at $paths of $dir and the blog's pages there. @return list<string>
+     */
+    private function mediaUsed(string $dir, array $paths, PDO $db, array $posts): array
+    {
+        $texts = [];
+        foreach ($paths as $path) {
+            if (str_ends_with((string) $path, '.html') && is_file($dir . '/' . $path)) {
+                $texts[] = (string) file_get_contents($dir . '/' . $path);
+            }
+        }
+        foreach (glob($dir . '/blog/*/index.html') ?: [] as $file) {
+            $texts[] = (string) file_get_contents($file);
+        }
+        if ($posts !== []) {
+            $marks = implode(',', array_fill(0, count($posts), '?'));
+            $q = $db->prepare("SELECT draft_source FROM pages WHERE id IN ({$marks})");
+            $q->execute(array_values($posts));
+            array_push($texts, ...array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN)));
+            $q = $db->prepare("SELECT source FROM versions WHERE page IN ({$marks})");
+            $q->execute(array_values($posts));
+            array_push($texts, ...array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN)));
+        }
+        preg_match_all('#media/([0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf))#', implode(PHP_EOL, $texts), $m);
+        return array_values(array_unique($m[1]));
+    }
+
     /** Takes the files at $paths (an edition's ledger's) off $dir; the ledger stays: the same paths, written elsewhere. */
     private function removeFiles(string $dir, array $paths): void
     {
@@ -1129,15 +1159,20 @@ final class EditionSwitch
         }
     }
 
-    /** Copies the pictures of $from/media into $to/media that are not there yet (named by their content). @return list<string> those copied */
-    private function copyMedia(string $from, string $to): array
+    /**
+     * Copies the pictures of $from/media into $to/media that are not there yet (named by their
+     * content); with $only, those named there only. @return list<string> those copied
+     *
+     * @param list<string>|null $only
+     */
+    private function copyMedia(string $from, string $to, ?array $only = null): array
     {
         $copied = [];
         if (!is_dir($from . '/media') || realpath($from) === realpath($to)) {
             return [];
         }
         foreach (scandir($from . '/media') ?: [] as $name) {
-            if (preg_match(self::MEDIA_NAME, $name) !== 1 || is_file($to . '/media/' . $name)) {
+            if (preg_match(self::MEDIA_NAME, $name) !== 1 || is_file($to . '/media/' . $name) || ($only !== null && !in_array($name, $only, true))) {
                 continue;
             }
             if (!is_dir($to . '/media')) {

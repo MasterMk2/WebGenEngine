@@ -35,14 +35,18 @@ function check(bool $ok, string $what): void
 
 $fx = json_decode((string) file_get_contents(__DIR__ . '/fixtures/view-ticket.json'), true, 16, JSON_THROW_ON_ERROR);
 $fxKey = (string) hex2bin($fx['keyHex']);
-check(PrivateView::ticket($fxKey, $fx['client'], $fx['edition'], $fx['exp'], $fx['actor'], $fx['nonce']) === $fx['ticket'], 'the ticket made as the fixture says (payload, then the HMAC over wge-view/v1, the client and the payload)');
+check(PrivateView::ticket($fxKey, $fx['client'], $fx['edition'], $fx['created'], $fx['origin'], $fx['exp'], $fx['actor'], $fx['nonce']) === $fx['ticket'], 'the ticket made as the fixture says (payload, then the HMAC over wge-view/v1, the client and the payload)');
 check(explode('.', $fx['ticket'])[0] === $fx['payload'] && hash_hmac('sha256', $fx['signed'], $fxKey) === explode('.', $fx['ticket'])[1] && $fx['signed'] === "wge-view/v1\n" . $fx['client'] . "\n" . $fx['payload'], 'the fixture\'s parts agree');
 $memory = new PDO('sqlite::memory:');
-$fxView = new PrivateView(new Editions($memory, sys_get_temp_dir(), sys_get_temp_dir(), null), $fxKey, $fx['client'], $memory, 'https://view.example.org', null, static fn (): int => $fx['now']);
-check($fxView->take($fx['edition'], $fx['ticket']) === $fx['actor'], 'a ticket of the fixture is taken at its time, and says who');
-check($fxView->take($fx['edition'], $fx['ticket']) === null, 'once only');
+$fxView = new PrivateView(new Editions($memory, sys_get_temp_dir(), sys_get_temp_dir(), null), $fxKey, $fx['client'], $memory, $fx['origin'], null, static fn (): int => $fx['now']);
+$fxOther = new PrivateView(new Editions($memory, sys_get_temp_dir(), sys_get_temp_dir(), null), $fxKey, $fx['client'], new PDO('sqlite::memory:'), 'https://other.example.org', null, static fn (): int => $fx['now']);
+check($fxOther->take($fx['edition'], $fx['created'], $fx['ticket']) === null, 'not on another origin');
+check($fxView->take($fx['edition'], $fx['created'] + 1, $fx['ticket']) === null, 'nor for the edition made at another time');
+check($fxView->take($fx['edition'], $fx['created'], $fx['ticket']) === $fx['actor'], 'a ticket of the fixture is taken at its time, and says who');
+check($fxView->take($fx['edition'], $fx['created'], $fx['ticket']) === null, 'once only');
+check(PrivateView::originOf('https://Preview.Example.org:443/2027/') === 'https://preview.example.org' && PrivateView::originOf('https://example.org:8443/') === 'https://example.org:8443', 'an address\'s origin');
 $late = new PrivateView(new Editions($memory, sys_get_temp_dir(), sys_get_temp_dir(), null), $fxKey, $fx['client'], new PDO('sqlite::memory:'), 'https://view.example.org', null, static fn (): int => $fx['exp']);
-check($late->take($fx['edition'], $fx['ticket']) === null, 'not when it has ended');
+check($late->take($fx['edition'], $fx['created'], $fx['ticket']) === null, 'not when it has ended');
 check(!PrivateView::validOrigin('http://view.example.org') && !PrivateView::validOrigin('https://view.example.org/x') && PrivateView::validOrigin('https://view.example.org:8443'), 'the origin is https, a host and a port at most');
 
 // ------------------------------------------------- the server and the command line
@@ -94,7 +98,8 @@ $servers = [];
 $start = static function (array $env) use ($entry, $tmp, &$servers): int {
     for ($try = 0; $try < 20; $try++) {
         $port = random_int(20000, 45000);
-        $proc = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', '127.0.0.1:' . $port, $entry], [0 => ['pipe', 'r'], 1 => ['file', $tmp . '/server.log', 'a'], 2 => ['file', $tmp . '/server.log', 'a']], $pipes, null, $env);
+        // As the image runs it (Dockerfile): errors to the log only, without the arguments' values.
+        $proc = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'zend.exception_ignore_args=1', '-S', '127.0.0.1:' . $port, $entry], [0 => ['pipe', 'r'], 1 => ['file', $tmp . '/server.log', 'a'], 2 => ['file', $tmp . '/server.log', 'a']], $pipes, null, $env);
         for ($i = 0; $i < 50; $i++) {
             usleep(100_000);
             $sock = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
@@ -227,7 +232,16 @@ $editionOf = static function (string $id) use ($get): ?array {
 };
 $nonce = static fn (): string => rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
 $now = static fn (): int => (int) floor(microtime(true) * 1000);
-$ticketFor = static fn (string $id, ?int $exp = null, string $actor = 'member-1', ?string $k = null): string => PrivateView::ticket($k ?? $key, $client, $id, $exp ?? $now() + 60_000, $actor, $nonce());
+$createdOf = static fn (string $id): int => (int) ($editionOf($id)['createdAt'] ?? 0);
+$sinceOf = static function (string $id) use ($rowsOf): ?int {
+    foreach ($rowsOf(Editions::VISIBILITY_TABLE) as $r) {
+        if ($r['id'] === $id) {
+            return $r['since'] === null ? null : (int) $r['since'];
+        }
+    }
+    return null;
+};
+$ticketFor = static fn (string $id, ?int $exp = null, string $actor = 'member-1', ?string $k = null, ?int $created = null, ?string $origin = null): string => PrivateView::ticket($k ?? $key, $client, $id, $created ?? $createdOf($id), $origin ?? 'https://' . $viewHost, $exp ?? $now() + 60_000, $actor, $nonce());
 /** Takes a ticket for $id as a browser does: the cookie set, or null. */
 $enter = static function (string $id) use ($browse, $ticketFor): ?string {
     [$status, $headers] = $browse('GET', '/_view/' . $id . '/_ticket/' . $ticketFor($id));
@@ -260,6 +274,8 @@ check($code === 1 && str_contains($err, 'keeps no editions'), 'and refused on th
 [$s] = $browse('GET', '/_view/2026/');
 check($s === 404, 'and nothing is viewed');
 check(!in_array(Editions::VISIBILITY_TABLE, $tables(), true), 'and no table is made');
+[$code, $r] = $cli(['--edition-visibility-check']);
+check($code === 0 && ($r['ok'] ?? null) === true, 'the check before going back: nothing to say without editions');
 [$code, , $err] = $cli(['--edition-create', '2027', '--label', '2027 年のサイト', '--first', '2026', '--first-label', '2026 年のサイト', '--site-name', '合成の祭 2027']);
 check($code === 0, 'the first edition named, and 2027 made: ' . $err);
 [, , $m2] = $post('/e/2027/api/media', ['data' => base64_encode($png . 'next')]);
@@ -285,6 +301,8 @@ check(($e26['url'] ?? null) === 'https://fest.example/' && ($e27['url'] ?? null)
 [$s2, , $b2] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
 check($s1 === 200 && $s2 === 200 && ($b1['changed'] ?? null) === false && ($b2['changed'] ?? null) === false, 'choosing the way an edition is shown already changes nothing');
 check($snapshot($root) === $root0 && $snapshot($p27) === $prev0 && $tables() === $tables0 && !in_array(Editions::VISIBILITY_TABLE, $tables(), true), 'not a byte of the site nor of where it is prepared, and no table is made');
+[$code, $r] = $cli(['--edition-visibility-check']);
+check($code === 0 && ($r['ok'] ?? null) === true && ($r['editions'] ?? null) === [], 'the check: each is shown as its state\'s own (0)');
 [$s, , $b] = $post('/api/editions/2027/visibility', ['visibility' => 'hidden']);
 check($s === 400, 'a way not known is refused');
 [$s] = $post('/api/editions/nope/visibility', ['visibility' => 'public']);
@@ -293,6 +311,40 @@ check($s === 404, 'an edition not known is not found');
 check($s === 405, 'the way is changed by POST only');
 [$s] = $request('POST', '/api/editions/2027/visibility', ['visibility' => 'private'], null, true);
 check($s === 403, 'and as the other ways, a POST without the editor\'s headers is refused');
+
+// ------------------------------------------------- a write holds the lock, shared, to its end
+
+// A save held midway (the tests' hook, while WGE_DATA/.test-wait-writing is there): changing how an
+// edition is shown, which moves its files, waits for no write; it is refused meanwhile.
+file_put_contents($data . '/.test-wait-writing', '');
+$body = json_encode(['source' => "<Section>
+  <Heading level=\"1\">合成の祭</Heading>
+</Section>
+", 'baseRevision' => 999], JSON_UNESCAPED_UNICODE);
+$ts = (string) (int) floor(microtime(true) * 1000);
+$nn = $nonce();
+$held = fsockopen('127.0.0.1', $port, $errno, $errstr, 5);
+fwrite($held, "POST /e/2027/api/pages/top/draft HTTP/1.1
+Host: 127.0.0.1:{$port}
+x-svc-client: {$client}
+x-svc-timestamp: {$ts}
+x-svc-nonce: {$nn}
+x-svc-actor: tester
+x-svc-signature: " . SvcAuth::sign($key, $client, 'POST', '/e/2027/api/pages/top/draft', $ts, $nn, 'tester', $body) . "
+content-type: application/json
+x-wge-request: 1
+Content-Length: " . strlen($body) . "
+Connection: close
+
+" . $body);
+usleep(700_000);
+[$s, , $b] = $post('/api/editions/2027/visibility', ['visibility' => 'public']);
+unlink($data . '/.test-wait-writing');
+stream_set_timeout($held, 30);
+$heldAnswer = (string) stream_get_contents($held);
+fclose($held);
+check($s === 409 && ($b['reason'] ?? null) === 'busy' && preg_match('#^HTTP/\S+ (200|409)#', $heldAnswer) === 1, 'while a save writes, the way an edition is shown is not changed (busy); the save ends');
+check(($editionOf('2027')['visibility'] ?? null) === 'noindex' && $snapshot($p27) === $prev0, 'and nothing moved');
 
 // ------------------------------------------------- noindex: the live one, and back
 
@@ -348,7 +400,11 @@ check($snapshot($root) === $root0, 'the live site did not change');
 // ------------------------------------------------- the way of viewing it
 
 [$s, $hd, $body] = $browse('GET', '/_view/2027/');
-check($s === 403 && str_contains($body, 'noindex, nofollow') && str_contains($h($hd, 'x-robots-tag'), 'noindex') && str_contains($h($hd, 'cache-control'), 'no-store'), 'without a ticket: refused, with a page that says where to open it from');
+[$s2, $hd2, $body2] = $browse('GET', '/_view/nothing-here/');
+check($s === 404 && $s2 === 404 && $body === $body2 && $hd === $hd2, 'without a ticket nor a cookie: not found, the same answer as for an edition that is not there');
+check(str_contains($h($hd, 'x-robots-tag'), 'noindex') && str_contains($h($hd, 'cache-control'), 'no-store') && $h($hd, 'content-security-policy') === "frame-ancestors 'none'" && $h($hd, 'cross-origin-opener-policy') === 'same-origin' && $h($hd, 'cross-origin-resource-policy') === 'same-origin', 'every answer: not for search engines nor caches, never framed, nor read by another origin');
+[$s, $hd, $body] = $browse('GET', '/_view/2027/', ['cookie' => '__Secure-wge-view-2027=x.y']);
+check($s === 403 && str_contains($body, 'noindex, nofollow') && str_contains($body, '開き直して'), 'with a cookie that is not taken: refused, with a page that says where to open it from');
 $t = $ticketFor('2027');
 [$s, $hd] = $browse('GET', '/_view/2027/_ticket/' . $t);
 $set = $hd['set-cookie'][0] ?? '';
@@ -388,10 +444,14 @@ check($s === 403, 'one whose payload was changed');
 check($s === 403, 'one whose signature was changed');
 [$s] = $browse('GET', '/_view/2027/_ticket/' . $ticketFor('2026'));
 check($s === 403, 'one for another edition');
+[$s] = $browse('GET', '/_view/2027/_ticket/' . $ticketFor('2027', null, 'member-1', null, $createdOf('2027') + 1));
+check($s === 403, 'one for the edition made at another time');
+[$s] = $browse('GET', '/_view/2027/_ticket/' . $ticketFor('2027', null, 'member-1', null, null, 'https://preview.fest.example'));
+check($s === 403, 'one for another origin');
 [$s] = $browse('GET', '/_view/2027/', ['cookie' => '__Secure-wge-view-2027=' . substr(explode('=', $cookie, 2)[1], 0, -1) . (str_ends_with($cookie, '0') ? '1' : '0')]);
 check($s === 403, 'a cookie changed is refused');
-$cookieFor = static function (string $id, int $created, int $exp) use ($key, $client): string {
-    $payload = rtrim(strtr(base64_encode((string) json_encode(['e' => $id, 'c' => $created, 'exp' => $exp, 'actor' => 'x'], JSON_UNESCAPED_SLASHES)), '+/', '-_'), '=');
+$cookieFor = static function (string $id, int $created, int $exp, ?int $since = null) use ($key, $client, $sinceOf): string {
+    $payload = rtrim(strtr(base64_encode((string) json_encode(['e' => $id, 'c' => $created, 'g' => $since ?? $sinceOf($id), 'exp' => $exp, 'actor' => 'x'], JSON_UNESCAPED_SLASHES)), '+/', '-_'), '=');
     return PrivateView::cookieName($id) . '=' . $payload . '.' . hash_hmac('sha256', $client . "\n" . $payload, hash_hmac('sha256', PrivateView::COOKIE_VERSION, $key, true));
 };
 $created27 = (int) ($editionOf('2027')['createdAt'] ?? 0);
@@ -401,8 +461,10 @@ check($s === 200, 'a cookie made as WGE makes it is let in (the test makes them 
 check($s === 403, 'one that has ended is not');
 [$s] = $browse('GET', '/_view/2027/', ['cookie' => $cookieFor('2027', $created27 + 1, $now() + 60_000)]);
 check($s === 403, 'nor one of an edition made again with the same id');
+[$s] = $browse('GET', '/_view/2027/', ['cookie' => $cookieFor('2027', $created27, $now() + 60_000, (int) $sinceOf('2027') - 1)]);
+check($s === 403, 'nor one of an earlier time the edition was made private');
 [$s] = $browse('GET', '/_view/2027/', ['cookie' => str_replace('wge-view-2027=', 'wge-view-2026=', $cookieFor('2027', $created27, $now() + 60_000))]);
-check($s === 403, 'nor one under another edition\'s name');
+check($s === 404, 'one under another edition\'s name is not this edition\'s: as none');
 foreach (['/_view/2027/../2026/', '/_view/2027/%2e%2e/x', '/_view/2027/.hidden', '/_view/2027/info/../index.html', '/_view/2027//index.html', '/_view/2027/x.php'] as $bad) {
     [$s] = $browse('GET', $bad, ['cookie' => $cookie]);
     check($s === 404, "a path out of the way is not found: {$bad}");
@@ -427,6 +489,24 @@ check($s === 403 && json_decode($body, true)['reason'] === 'forbidden', 'the edi
 check($s === 200, 'signed, answered');
 $audit = (string) file_get_contents($data . '/audit.jsonl');
 check(str_contains($audit, '"actor":"member-1","path":"/_view/2027/_ticket","status":303'), 'the tickets taken are in the record of changes, with who');
+$log = (string) file_get_contents($tmp . '/server.log');
+check(substr_count($log, 'refused a ticket (time) (the way of viewing)') === 1 && substr_count($log, 'refused a ticket (edition) (the way of viewing)') === 1, 'a reason of refusal is logged once, however many times it comes (two of each came)');
+$counted = json_decode((string) @file_get_contents($data . '/.view-log.json'), true);
+check(($counted['refused a ticket (time) (the way of viewing)']['more'] ?? null) === 1, 'the others are counted, to be said with the next');
+[$code, $r] = $cli(['--edition-visibility-check']);
+check($code === 1 && ($r['ok'] ?? null) === false && ($r['editions'][0]['id'] ?? null) === '2027' && ($r['editions'][0]['visibility'] ?? null) === 'private' && in_array('editions/2027/' . Editions::PRIVATE_DIR, $r['privateFolders'] ?? [], true), 'the check before going back: 1, saying which is private and where its files are');
+// Made private again: the cookies given before are no longer taken (a new time).
+[$s, , $b] = $post('/api/editions/2027/visibility', ['visibility' => 'private']);
+[$s2] = $browse('GET', '/_view/2027/', ['cookie' => $cookie]);
+$fresh = $enter('2027');
+[$s3] = $browse('GET', '/_view/2027/', ['cookie' => (string) $fresh]);
+check($s === 200 && ($b['changed'] ?? null) === false && $s2 === 403 && $s3 === 200, 'made private again: the cookies given before are refused, a new ticket lets one in');
+// Left where it was served (say, by a publish begun before the lock): listed, and taken off when it is made private again.
+file_put_contents($p27 . '/index.html', "left\n");
+check(($editionOf('2027')['leftPublic'] ?? null) === 1, 'a file of it left where it was prepared is listed (leftPublic)');
+[$s, , $b] = $post('/api/editions/2027/visibility', ['visibility' => 'private']);
+check($s === 200 && ($b['swept'] ?? null) === 1 && !is_file($p27 . '/index.html') && !array_key_exists('leftPublic', (array) $editionOf('2027')) && is_file($p27 . '/keep.txt'), 'made private again, it is taken off (the operator\'s file stays)');
+$cookie = (string) $enter('2027');
 
 // ------------------------------------------------- a private one, edited, copied, taken off
 
@@ -437,7 +517,7 @@ check($s === 200 && ($b['edition']['visibility'] ?? null) === 'private', 'a copy
 check(!is_dir($preview . '/2028') && is_file($data . '/editions/2028/' . Editions::PRIVATE_DIR . '/' . $pictureFile), 'its pictures are copied into its data, never where it would be served');
 $cookie28 = $enter('2028');
 [$s] = $browse('GET', '/_view/2028/', ['cookie' => $cookie]);
-check($cookie28 !== null && $s === 403, 'the cookie of one edition does not open another');
+check($cookie28 !== null && $s === 404, 'the cookie of one edition does not open another');
 [$s, , $b] = $post('/api/editions/2028/remove', ['confirm' => '2028']);
 $removed = $data . '/' . ($b['removedTo'] ?? 'x');
 check($s === 200 && is_file($removed . '/data/' . Editions::PRIVATE_DIR . '/' . $pictureFile), 'taken off: its private place goes with its data');
@@ -445,6 +525,13 @@ check(!in_array('2028', array_column($rowsOf(Editions::VISIBILITY_TABLE), 'id'),
 
 // ------------------------------------------------- private, then back: as it was
 
+mkdir($p27 . '/info', 0775, true);
+file_put_contents($p27 . '/info/a.html', "the operator's\n");
+$privBefore = $snapshot($priv27);
+[$s, , $b] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
+check($s === 409 && ($b['reason'] ?? null) === 'path-occupied' && ($b['path'] ?? null) === 'info/a.html' && (string) file_get_contents($p27 . '/info/a.html') === "the operator's\n" && $snapshot($priv27) === $privBefore, 'shown again where a file not WGE\'s is at one of its paths: refused (409 path-occupied), nothing changed');
+unlink($p27 . '/info/a.html');
+rmdir($p27 . '/info');
 [$s, $raw] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
 check($s === 200, 'shown again but to search engines: ' . $explain($s, $raw));
 $prev2 = $snapshot($p27);
@@ -598,6 +685,19 @@ foreach (['visibility-written', 'visibility-cleared'] as $point) {
 check($publish('/e/2027', 'news', "<Text>お知らせ</Text>\n", ['title' => 'お知らせ', 'path' => 'news.html']), 'a page published while the site is stopped');
 check(is_file($priv27 . '/news.html') && $snapshot($root) === $rootStopped, 'goes into its data; the root does not change');
 check($publish('/e/2027', 'late', "<Text>あとで</Text>\n", ['title' => 'あとで', 'path' => 'late.html']), 'another, while stopped');
+file_put_contents($root . '/news.html', "the operator's\n");
+[$s, , $b] = $post('/api/editions/2027/visibility', ['visibility' => 'public']);
+check($s === 409 && ($b['reason'] ?? null) === 'path-occupied' && ($b['path'] ?? null) === 'news.html' && (string) file_get_contents($root . '/news.html') === "the operator's\n", 'shown again where the operator put a file at a page published while stopped: refused, the file not written over');
+unlink($root . '/news.html');
+check($snapshot($root) === $rootStopped, 'and the root as it was');
+file_put_contents($root . '/info/a.html', "left\n");
+check(($editionOf('2027')['leftPublic'] ?? null) === 1, 'a page left at the root while stopped is listed');
+[$s, , $b] = $post('/api/editions/2027/visibility', ['visibility' => 'private']);
+check($s === 200 && ($b['swept'] ?? null) === 1 && $snapshot($root) === $rootStopped, 'stopped again: it says it is stopped there again, as before');
+[, , $m3] = $post('/e/2027/api/media', ['data' => base64_encode($png . 'post')]);
+$postPicture = ltrim(str_replace('../', '', (string) ($m3['src'] ?? '')), '/');
+check($publish('/e/2027', 'photo', "<Image src=\"../{$postPicture}\" alt=\"写真\" />\n", ['title' => '写真', 'date' => '2026-12-05']) && is_file($priv27 . '/' . $postPicture) && !is_file($root . '/' . $postPicture), 'a post with a picture, while stopped: in its data only');
+$rootStopped = $snapshot($root);
 
 // ------------------------------------------------- a switch from a stopped live one
 
@@ -626,7 +726,8 @@ foreach (['posts', 'archive', 'root', 'live', 'preview', 'ledger'] as $step) {
 check($code === 0 && ($r['stubsHidden'] ?? 0) >= 1, 'switched from the stopped one: ' . $err);
 check(($editionOf('2027')['visibility'] ?? null) === 'private' && ($editionOf('2027')['state'] ?? null) === 'past' && ($editionOf('2029')['visibility'] ?? null) === 'public', '2027 is past and still private; 2029 is live, public');
 check(!is_dir($root . '/2027') && is_file($priv27 . '/index.html') && !is_dir($priv27 . '/blog'), '2027 is written as a past one in its data, not in a folder of the site, without the blog');
-check(str_contains((string) file_get_contents($root . '/index.html'), '合成の祭 2029') && $rowsOf('stopped_pages') === [] && is_file($root . '/blog/hello/index.html') && is_file($root . '/' . $pictureFile), 'the root: 2029, with the posts and their pictures; no page says it is stopped');
+check(str_contains((string) file_get_contents($root . '/index.html'), '合成の祭 2029') && $rowsOf('stopped_pages') === [] && is_file($root . '/blog/hello/index.html') && is_file($root . '/blog/photo/index.html'), 'the root: 2029, with the posts; no page says it is stopped');
+check(is_file($root . '/' . $postPicture) && !is_file($root . '/' . $pictureFile) && count(glob($root . '/media/*') ?: []) === 1, 'of the stopped one\'s pictures, only the one its moved post uses is copied to the root: the others stay private');
 check(!is_file($root . '/info/a.html') && !is_file($root . '/news.html') && count($rowsOf('moved_pages_hidden')) >= 2, 'the stubs leading to 2027 are kept apart, not put');
 check($snapshot($root . '/2026') === $archBefore && (string) file_get_contents($stub) === $stubBytes, 'the older past folder and its stub are not touched');
 [$s, , $u] = $post('/api/editions/undo-switch', ['dryRun' => true]);
@@ -648,6 +749,32 @@ check($s1 === 403 && $s1 === $s2 && $b1 === $b2, 'without WGE_VIEW_ORIGIN, /_vie
 check($s === 200 && ($b['editions'][0]['visibility'] ?? null) !== null, 'and the list still says how each is shown');
 [$code, , $err] = $cli(['--rebuild'], ['WGE_VIEW_ORIGIN' => 'http://view.fest.example']);
 check($code === 1 && str_contains($err, 'WGE_VIEW_ORIGIN'), 'a WGE_VIEW_ORIGIN that is not https is refused');
+
+// ------------------------------------------------- on the origin of the place being prepared: off
+
+$port3 = $start(['WGE_VIEW_ORIGIN' => 'https://preview.fest.example'] + $env);
+[$s1, , $b1] = $browse('GET', '/_view/2027/', ['host' => 'preview.fest.example'], $port3);
+[$s2, , $b2] = $browse('GET', '/api/ping', ['host' => 'preview.fest.example'], $port3);
+check($s1 === 403 && $s1 === $s2 && $b1 === $b2, 'WGE_VIEW_ORIGIN on the origin of WGE_PREVIEW_URL: the way of viewing is off (the front\'s, as without it)');
+check(str_contains((string) file_get_contents($tmp . '/server.log'), 'WGE_VIEW_ORIGIN is the origin of WGE_PREVIEW_URL'), 'and the log says why');
+[$s] = $request('GET', '/api/ping', null, $port3);
+check($s === 200, 'the editor goes on');
+[$code, , $err] = $cli(['--rebuild'], ['WGE_VIEW_ORIGIN' => 'https://fest.example']);
+check($code === 0 && str_contains($err, 'WGE_VIEW_ORIGIN is the origin of WGE_SITE_URL'), 'on the site\'s origin too: the command line says so, and goes on');
+
+// ------------------------------------------------- the way of viewing answers before the live edition is opened
+
+$liveTheme = $data . '/editions/2029/theme.json';
+file_put_contents($liveTheme, '{');
+[$s1] = $get('/api/ping');
+[$s2, , $b2] = $browse('GET', '/_view/2027/');
+[$s3] = $browse('GET', '/_view/nothing-here/');
+check($s1 === 503 && $s2 === 404 && $s3 === 404 && $b2 === "not found\n", 'with the live edition not served (a broken theme), the way of viewing still answers: it never opens the live one');
+unlink($liveTheme);
+[$s1] = $get('/api/ping');
+check($s1 === 200, 'served again');
+[$code, $r] = $cli(['--edition-visibility-check']);
+check($code === 0 && ($r['ok'] ?? null) === true && ($r['privateFolders'] ?? null) === [], 'the check at the end: every edition as its state\'s own, nothing left (0)');
 
 fwrite(STDOUT, 'php ' . PHP_VERSION . " (edition visibility): {$passes} passed, {$failures} failed\n");
 exit($failures === 0 ? 0 : 1);

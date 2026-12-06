@@ -38,6 +38,8 @@ final class EditionVisibility
         private readonly string $siteDir,
         private readonly MovedPages $moved,
         private readonly StoppedPages $stopped,
+        /** An edition's database, by its data folder (its ledger of files, read without opening it) */
+        private readonly \Closure $database,
         /**
          * For the tests only (WGE_TEST_ADMIN): given a point (visibility-written, visibility-cleared),
          * throws where the test makes it fail. Null: nothing.
@@ -89,10 +91,16 @@ final class EditionVisibility
         $before = Editions::visibilityOf($row);
         $keep = Editions::visibilityToKeep($row['state'], $to);
         if ($before === $to) {
-            if ($row['visibility_set'] !== $keep) {
+            $swept = 0;
+            if ($to === 'private') {
+                // Made private again: a new time (the cookies given before are no longer taken), and
+                // what is left of it where it was served is taken off (server.md §6.5, editions.md §5.1).
+                $this->editions->setVisibility($row['id'], 'private');
+                $swept = $this->sweep($row);
+            } elseif ($row['visibility_set'] !== $keep) {
                 $this->editions->setVisibility($row['id'], $keep);
             }
-            return [200, ['ok' => true, 'changed' => false, 'visibility' => $to, 'rewrote' => 0, 'edition' => $this->editions->describedOne($this->editions->find($row['id']))]];
+            return [200, ['ok' => true, 'changed' => false, 'visibility' => $to, 'rewrote' => 0, 'edition' => $this->editions->describedOne($this->editions->find($row['id']))] + ($swept > 0 ? ['swept' => $swept] : [])];
         }
         $live = $row['state'] === 'live';
         // Stopping the live site: its name tag typed, so it is never stopped by a slip (as §8.1).
@@ -112,6 +120,19 @@ final class EditionVisibility
             return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => '非公開にできるのは、ページのサイト（サイトの名前があるもの）だけです']];
         }
         $newDir = $this->editions->siteDirOf($new);
+        // Shown again where it is served: nothing else may be at the paths it writes there (the
+        // ledger says they are its own, and the pages would be written over the operator's file).
+        if ($before === 'private') {
+            $taken = [];
+            foreach ($this->toWrite($a, $to) as $path) {
+                if ($this->occupied($newDir, $path)) {
+                    $taken[] = $path;
+                }
+            }
+            if ($taken !== []) {
+                return [409, ['ok' => false, 'reason' => 'path-occupied', 'path' => $taken[0], 'paths' => array_slice($taken, 0, 20), 'message' => '戻す先に、WGE が書いていないファイルがあります（' . $taken[0] . (count($taken) > 1 ? ' ほか ' . (count($taken) - 1) . ' 件' : '') . '）。運営者が片付けてからもう一度']];
+            }
+        }
         if ($to === 'private') {
             foreach ($this->editions->servedDirs() as $served) {
                 if (self::within($newDir, $served)) {
@@ -181,6 +202,12 @@ final class EditionVisibility
             'hidden' => $this->moved->hiddenSnapshot(),
         ];
         $done = ['made' => false, 'media' => [], 'stopped' => [], 'hidden' => [], 'shown' => [], 'dropped' => []];
+        // What is at the paths it writes in the new place, before: a failure takes off only what this wrote.
+        $toWrite = $this->toWrite($a, $to);
+        $done['before'] = [];
+        foreach ($toWrite as $path) {
+            $done['before'][$path] = is_file($newDir . '/' . $path) && !is_link($newDir . '/' . $path) ? (string) hash_file('sha256', $newDir . '/' . $path) : null;
+        }
         $rewrote = 0;
         try {
             if (!is_dir($newDir)) {
@@ -259,7 +286,6 @@ final class EditionVisibility
                 $errors[] = $what . ': ' . $e->getMessage();
             }
         };
-        $paths = array_values(array_unique(array_merge(array_keys($ledger), array_keys($this->ledger($db)))));
         if ($done['visibility'] ?? false) {
             $try('the way it is shown', fn () => $this->editions->setVisibility($row['id'], $row['visibility_set']));
         }
@@ -268,8 +294,8 @@ final class EditionVisibility
         $try('the ledger', fn () => $this->setLedger($db, $ledger));
         if ($newDir === $root) {
             // Shown again at the root, then not: what was written there goes, the pages put come back.
-            $try('the root', function () use ($root, $paths, $snap, $done): void {
-                $this->clearPlace($root, $paths, null, true, $done['media']);
+            $try('the root', function () use ($root, $snap, $done): void {
+                $this->removeWritten($root, $done['before'], $done['media']);
                 $this->stopped->restore($snap['stopped'], $root);
             });
         }
@@ -303,15 +329,162 @@ final class EditionVisibility
             });
         }
         if ($newDir !== $root) {
-            $try('the new place', function () use ($newDir, $paths, $done): void {
+            $try('the new place', function () use ($newDir, $done): void {
                 if ($done['made']) {
                     self::removeTree($newDir);
                     return;
                 }
-                $this->clearPlace($newDir, $paths, null, true, $done['media']);
+                $this->removeWritten($newDir, $done['before'], $done['media']);
+                self::removeEmpty($newDir);
             });
         }
         return $errors;
+    }
+
+    /**
+     * The paths an edition writes where it goes, by what it wrote where it is ($a, opened there):
+     * its ledger, its blog's pages, its blog's style and feed (a feed only when shown to everyone).
+     *
+     * @return list<string>
+     */
+    private function toWrite(array $a, string $to): array
+    {
+        $paths = array_keys($this->ledger($a['db']));
+        foreach ($this->blogPages($a['siteDir']) as $page) {
+            $paths[] = $page;
+        }
+        if (is_dir($a['siteDir'] . '/blog')) {
+            $paths[] = 'blog/style.css';
+            if ($to === 'public') {
+                $paths[] = 'blog/feed.xml';
+            }
+        }
+        if ($to === 'public') {
+            $paths[] = 'sitemap.xml';
+        }
+        return array_values(array_unique(array_map('strval', $paths)));
+    }
+
+    /**
+     * Whether something not WGE's is at $dir/$path, or a file where one of its folders goes. At the
+     * site's root, the pages put while the live one was stopped and those a switch put are WGE's.
+     */
+    private function occupied(string $dir, string $path): bool
+    {
+        $file = $dir . '/' . $path;
+        if (file_exists($file) || is_link($file)) {
+            if ($dir === $this->siteDir && ($this->stopped->isStopped($path, $file) || $this->moved->isStub($path, $file))) {
+                return false;
+            }
+            // A sitemap WGE did not write is left alone when it is written (Api::writeOwned): no clash.
+            return $path !== 'sitemap.xml';
+        }
+        for ($sub = dirname($path); $sub !== '.' && $sub !== ''; $sub = dirname($sub)) {
+            if (is_link($dir . '/' . $sub) || (file_exists($dir . '/' . $sub) && !is_dir($dir . '/' . $sub))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * After a failure: takes off $dir what this wrote there, and only that: each file at a path of
+     * $before that was not there, or whose bytes changed (a WGE page written over: put back from its
+     * snapshot after), and the pictures this copied.
+     *
+     * @param array<string, string|null> $before path => SHA-256 before (null: nothing)
+     * @param list<string> $media
+     */
+    private function removeWritten(string $dir, array $before, array $media): void
+    {
+        foreach ($before as $path => $sha) {
+            $file = $dir . '/' . $path;
+            if (!is_file($file) || is_link($file)) {
+                continue;
+            }
+            if ($sha === null || hash_file('sha256', $file) !== $sha) {
+                StoppedPages::removeFile($dir, (string) $path);
+            }
+        }
+        foreach ($media as $name) {
+            StoppedPages::removeFile($dir, 'media/' . $name);
+        }
+    }
+
+    /**
+     * A private edition's leftovers where it was served (editions.md §5.1): the files at its paths
+     * there (for the live one, but the pages that say it is stopped), and its pictures there that
+     * are in its private place too. Their paths.
+     *
+     * @return list<string>
+     */
+    public function leftPublic(array $row): array
+    {
+        if (!Editions::isPrivate($row)) {
+            return [];
+        }
+        $public = $this->editions->siteDirOf(['visibility_set' => null] + $row);
+        $private = $this->editions->privateDirOf($row);
+        $db = ($this->database)($this->editions->dataOf($row));
+        $paths = array_keys($this->ledger($db));
+        foreach ($this->blogPages($private) as $page) {
+            $paths[] = $page;
+        }
+        array_push($paths, 'blog/index.html', 'blog/feed.xml', 'blog/style.css');
+        if ($public !== $this->siteDir) {
+            $paths[] = 'sitemap.xml';
+        }
+        $left = [];
+        foreach (array_unique(array_map('strval', $paths)) as $path) {
+            $file = $public . '/' . $path;
+            if (is_file($file) && !is_link($file) && !($public === $this->siteDir && $this->stopped->isStopped($path, $file))) {
+                $left[] = $path;
+            }
+        }
+        foreach (is_dir($public . '/media') && !is_link($public . '/media') ? (scandir($public . '/media') ?: []) : [] as $name) {
+            if (preg_match(self::MEDIA_NAME, $name) === 1 && is_file($private . '/media/' . $name) && hash_file('sha256', $private . '/media/' . $name) === hash_file('sha256', $public . '/media/' . $name)) {
+                $left[] = 'media/' . $name;
+            }
+        }
+        sort($left);
+        return $left;
+    }
+
+    /**
+     * Takes a private edition's leftovers off where it was served (leftPublic): at the live site's
+     * root, an HTML page becomes the page that says it is stopped, and the rest goes; elsewhere, they
+     * go. Returns how many.
+     */
+    private function sweep(array $row): int
+    {
+        $left = $this->leftPublic($row);
+        if ($left === []) {
+            return 0;
+        }
+        $public = $this->editions->siteDirOf(['visibility_set' => null] + $row);
+        $html = null;
+        if ($public === $this->siteDir) {
+            $get = $this->editions->settingsOf($row, $this->env);
+            $checked = is_string($get) ? null : Editions::checkSettings($get, static fn (string $k): string => $k);
+            $html = is_array($checked) ? StoppedPages::pageFor($checked) : null;
+        }
+        $put = [];
+        foreach ($left as $path) {
+            if ($html !== null && str_ends_with($path, '.html') && self::linkFree($public, $path)) {
+                MovedPages::write($public . '/' . $path, $html);
+                $put[$path] = hash('sha256', $html);
+            } else {
+                StoppedPages::removeFile($public, $path);
+            }
+        }
+        if ($put !== []) {
+            $this->stopped->record($put);
+        }
+        if ($public !== $this->siteDir) {
+            self::removeEmpty($public);
+        }
+        error_log('wge: the private edition ' . $row['id'] . ' had ' . count($left) . ' files left where it was served; taken off');
+        return count($left);
     }
 
     /**

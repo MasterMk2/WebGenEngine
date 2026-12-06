@@ -81,8 +81,10 @@ final class Editions
      *
      * visibility_set is the way it is shown when one other than its state's own was chosen (null:
      * its state's own; editions.md §5.1). It goes with the edition when its state changes.
+     * visibility_since is when it was last made private (the cookies to view it are of that time,
+     * server.md §6.5); null when it is not.
      *
-     * @return list<array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null, visibility_set: string|null}>
+     * @return list<array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null, visibility_set: string|null, visibility_since: int|null}>
      */
     public function all(): array
     {
@@ -99,20 +101,21 @@ final class Editions
             'archive_path' => $r['archive_path'] === null ? null : (string) $r['archive_path'],
             'created_at' => (int) $r['created_at'],
             'switched_at' => $r['switched_at'] === null ? null : (int) $r['switched_at'],
-            'visibility_set' => $set[(string) $r['id']] ?? null,
+            'visibility_set' => $set[(string) $r['id']][0] ?? null,
+            'visibility_since' => $set[(string) $r['id']][1] ?? null,
         ], $rows);
     }
 
-    /** The ways chosen, by edition: none until the first is chosen (the table is made then). @return array<string, string> */
+    /** The ways chosen, by edition, and when each was made private: none until the first is chosen (the table is made then). @return array<string, array{0: string, 1: int|null}> */
     private function visibilitiesSet(): array
     {
         if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::VISIBILITY_TABLE . "'")->fetchColumn() === false) {
             return [];
         }
         $out = [];
-        foreach ($this->db->query('SELECT id, visibility FROM ' . self::VISIBILITY_TABLE)->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        foreach ($this->db->query('SELECT id, visibility, since FROM ' . self::VISIBILITY_TABLE)->fetchAll(PDO::FETCH_ASSOC) as $r) {
             if (in_array($r['visibility'], self::VISIBILITIES, true)) {
-                $out[(string) $r['id']] = (string) $r['visibility'];
+                $out[(string) $r['id']] = [(string) $r['visibility'], $r['since'] === null ? null : (int) $r['since']];
             }
         }
         return $out;
@@ -139,7 +142,8 @@ final class Editions
     /**
      * Sets the way the edition $id is shown (null: its state's own), in the caller's transaction if
      * any. The table is made by the first way chosen, so a server that chooses none keeps its
-     * database as it was.
+     * database as it was. Made private (again), it is of a new time: the cookies given before to
+     * view it are no longer taken (server.md §6.5).
      */
     public function setVisibility(string $id, ?string $visibility): void
     {
@@ -155,9 +159,17 @@ final class Editions
         }
         $this->db->exec("CREATE TABLE IF NOT EXISTS edition_visibility (
             id TEXT PRIMARY KEY,
-            visibility TEXT NOT NULL CHECK (visibility IN ('public', 'noindex', 'private'))
+            visibility TEXT NOT NULL CHECK (visibility IN ('public', 'noindex', 'private')),
+            since INTEGER
         )");
-        $this->db->prepare('INSERT OR REPLACE INTO ' . self::VISIBILITY_TABLE . ' (id, visibility) VALUES (?, ?)')->execute([$id, $visibility]);
+        // Strictly later than the time before, even within one millisecond.
+        $since = null;
+        if ($visibility === 'private') {
+            $q = $this->db->prepare('SELECT since FROM ' . self::VISIBILITY_TABLE . ' WHERE id = ?');
+            $q->execute([$id]);
+            $since = max(($this->now)(), (int) $q->fetchColumn() + 1);
+        }
+        $this->db->prepare('INSERT OR REPLACE INTO ' . self::VISIBILITY_TABLE . ' (id, visibility, since) VALUES (?, ?, ?)')->execute([$id, $visibility, $since]);
     }
 
     /** The way to keep for a state: null where it is that state's own. */
@@ -618,7 +630,7 @@ final class Editions
             $made = true;
         }
         $now = ($this->now)();
-        $row = ['id' => $id, 'label' => $label, 'state' => 'preparing', 'dir' => 'editions/' . $id, 'archive_path' => null, 'created_at' => $now, 'switched_at' => null, 'visibility_set' => $private ? 'private' : null];
+        $row = ['id' => $id, 'label' => $label, 'state' => 'preparing', 'dir' => 'editions/' . $id, 'archive_path' => null, 'created_at' => $now, 'switched_at' => null, 'visibility_set' => $private ? 'private' : null, 'visibility_since' => null];
         $site = $this->siteDirOf($row);
         $siteMade = false;
         $copied = [];

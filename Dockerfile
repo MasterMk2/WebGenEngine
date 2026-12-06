@@ -30,4 +30,6 @@ USER www-data
 EXPOSE 8080
 # OPcache's JIT off, said here rather than left to PHP's default: with it, PHP 8.3's built-in server
 # died of SIGSEGV now and then in the middle of a switch of editions (docs/design/server.md §6.1).
-CMD ["php", "-d", "opcache.jit=disable", "-d", "opcache.jit_buffer_size=0", "-S", "0.0.0.0:8080", "packages/server/trusted-front.php"]
+# Errors go to the log, never into an answer, and without the values of the arguments: the way of
+# viewing a private edition answers requests from outside (server.md §6.5).
+CMD ["php", "-d", "opcache.jit=disable", "-d", "opcache.jit_buffer_size=0", "-d", "display_errors=0", "-d", "log_errors=1", "-d", "zend.exception_ignore_args=1", "-S", "0.0.0.0:8080", "packages/server/trusted-front.php"]

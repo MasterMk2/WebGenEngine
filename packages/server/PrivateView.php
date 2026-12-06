@@ -4,12 +4,15 @@
 // scripts), at /_view/<id>/…. Whom the front lets see it (in WGE's words: whom the front vouches
 // for) is sent with a ticket the front signs with the key it shares with WGE (svc-auth):
 //   /_view/<id>/_ticket/<ticket>   ticket = base64url(payload) "." hex(HMAC-SHA256(key, "wge-view/v1\n" client "\n" base64url(payload)))
-//   payload = {"v":1,"e":"<id>","exp":<ms>,"actor":"<who>","nonce":"<16-64 of A-Za-z0-9_->"}
-// Its time is short (at most TICKET_MS ahead), it is taken once, and only for that edition. WGE then
-// sets a cookie for that origin and that edition's path only (HttpOnly, Secure, SameSite=Lax, for
-// COOKIE_MS), and sends the browser on to /_view/<id>/; the edition's files are given with it while
-// the edition is private. No answer of this way is for search engines nor caches. handle() takes the
-// request as plain values and returns [status, headers, body], so the tests call it without a server.
+//   payload = {"v":1,"e":"<id>","c":<the edition's createdAt>,"o":"<WGE_VIEW_ORIGIN>","exp":<ms>,"actor":"<who>","nonce":"<16-64 of A-Za-z0-9_->"}
+// Its time is short (at most TICKET_MS ahead), it is taken once, and only for that edition (made
+// then) on that origin. WGE then sets a cookie for that origin and that edition's path only
+// (HttpOnly, Secure, SameSite=Lax, for COOKIE_MS), of the time the edition was made private (made
+// private again, those given before are no longer taken), and sends the browser on to /_view/<id>/;
+// the edition's files are given with it while the edition is private. Without a ticket nor a cookie,
+// the answer is the same whether there is such an edition or not. No answer of this way is for search
+// engines nor caches, nor may be framed or read from another origin. handle() takes the request as
+// plain values and returns [status, headers, body], so the tests call it without a server.
 
 declare(strict_types=1);
 
@@ -26,6 +29,8 @@ final class PrivateView
     /** How long the cookie lets one see the edition. */
     public const COOKIE_MS = 3_600_000;
     public const TICKETS = 'view_tickets';
+    /** A reason of refusal is logged once in this time, with how many more there were since. */
+    public const LOG_MS = 600_000;
     private const MAX_TICKET = 2048;
     /** The files given, by extension; never .php, never a name starting with ".". */
     private const TYPES = StaticFiles::TYPES + [
@@ -52,6 +57,8 @@ final class PrivateView
         /** One JSON line per ticket taken (time, actor, path, status); null keeps none */
         private readonly ?string $auditFile = null,
         ?\Closure $now = null,
+        /** Where the refusals are counted, so the log says each reason once in LOG_MS with how many more; null logs each */
+        private readonly ?string $logFile = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -60,6 +67,19 @@ final class PrivateView
     public static function validOrigin(string $origin): bool
     {
         return preg_match('#^https://[A-Za-z0-9.-]+(?::\d{1,5})?$#D', $origin) === 1;
+    }
+
+    /** An address's origin (scheme, host, and port when not the scheme's own), lower-case; null for none. */
+    public static function originOf(?string $url): ?string
+    {
+        $parts = $url === null ? false : parse_url($url);
+        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+            return null;
+        }
+        $scheme = strtolower($parts['scheme']);
+        $port = $parts['port'] ?? null;
+        $port = $port === null || ($scheme === 'https' && $port === 443) || ($scheme === 'http' && $port === 80) ? '' : ':' . $port;
+        return $scheme . '://' . strtolower($parts['host']) . $port;
     }
 
     /** Whether a request is for this way (the rest is the front's). */
@@ -71,9 +91,9 @@ final class PrivateView
     /**
      * Makes a ticket as the front does (for the tests and the fixtures; the front has its own).
      */
-    public static function ticket(string $key, string $client, string $id, int $exp, string $actor, string $nonce): string
+    public static function ticket(string $key, string $client, string $id, int $created, string $origin, int $exp, string $actor, string $nonce): string
     {
-        $payload = self::b64(json_encode(['v' => 1, 'e' => $id, 'exp' => $exp, 'actor' => $actor, 'nonce' => $nonce], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $payload = self::b64(json_encode(['v' => 1, 'e' => $id, 'c' => $created, 'o' => $origin, 'exp' => $exp, 'actor' => $actor, 'nonce' => $nonce], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
         return $payload . '.' . hash_hmac('sha256', self::TICKET_VERSION . "\n" . $client . "\n" . $payload, $key);
     }
 
@@ -90,14 +110,14 @@ final class PrivateView
         // Never through the front: what it relays is signed, and is never shown on its origin.
         foreach (array_keys($headers) as $name) {
             if (str_starts_with((string) $name, 'x-svc-')) {
-                error_log('wge: refused a view of an edition sent with a front\'s signature');
+                $this->note('a view sent with a front\'s signature');
                 return self::refused($method);
             }
         }
         // Only on its own origin, as the entrance passes it on (the Host as the browser sent it).
         $host = strtolower($headers['host'] ?? '');
         if ($host === '' || $host !== strtolower((string) substr($this->origin, strlen('https://')))) {
-            error_log('wge: refused a view of an edition for another host');
+            $this->note('a view for another host');
             return self::notFound($method);
         }
         [$path, $query] = array_pad(explode('?', $target, 2), 2, '');
@@ -119,7 +139,12 @@ final class PrivateView
         if (preg_match('#^_ticket/([A-Za-z0-9_.-]{1,' . self::MAX_TICKET . '})$#D', $rest, $t) === 1) {
             return $this->enter($method, $row, $t[1]);
         }
-        if (!$this->vouched($row, $headers['cookie'] ?? '')) {
+        // Neither a ticket nor its cookie: as if there were no such edition.
+        $vouched = $this->vouched($row, $headers['cookie'] ?? '');
+        if ($vouched === null) {
+            return self::notFound($method);
+        }
+        if (!$vouched) {
             return self::refused($method);
         }
         return $this->file($method, $row, $rest, $base);
@@ -128,12 +153,12 @@ final class PrivateView
     /** A ticket taken: the cookie set, and the browser sent on to the edition. */
     private function enter(string $method, array $row, string $ticket): array
     {
-        $actor = $this->take($row['id'], $ticket);
+        $actor = $this->take($row['id'], (int) $row['created_at'], $ticket);
         if ($actor === null) {
             return self::refused($method);
         }
         $exp = ($this->now)() + self::COOKIE_MS;
-        $payload = self::b64(json_encode(['e' => $row['id'], 'c' => $row['created_at'], 'exp' => $exp, 'actor' => $actor], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $payload = self::b64(json_encode(['e' => $row['id'], 'c' => $row['created_at'], 'g' => $row['visibility_since'] ?? null, 'exp' => $exp, 'actor' => $actor], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
         $value = $payload . '.' . $this->cookieMac($payload);
         $this->record($actor, Editions::VIEW_PATH . $row['id'] . '/_ticket', 303);
         return self::answer(303, [
@@ -144,35 +169,39 @@ final class PrivateView
     }
 
     /**
-     * Checks a ticket for edition $id: signed by the front, of the version, for this edition, not
-     * ended, not too far ahead, not taken before. The actor it names, or null.
+     * Checks a ticket for edition $id (made at $created): signed by the front, of the version, for
+     * this edition and this origin, not ended, not too far ahead, not taken before. The actor it
+     * names, or null.
      */
-    public function take(string $id, string $ticket): ?string
+    public function take(string $id, int $created, string $ticket): ?string
     {
         $parts = explode('.', $ticket);
         if (count($parts) !== 2 || preg_match('/^[0-9a-f]{64}$/D', $parts[1]) !== 1 || preg_match('/^[A-Za-z0-9_-]+$/D', $parts[0]) !== 1) {
-            return self::why('form');
+            return $this->why('form');
         }
         if (!hash_equals(hash_hmac('sha256', self::TICKET_VERSION . "\n" . $this->client . "\n" . $parts[0], $this->key), $parts[1])) {
-            return self::why('signature');
+            return $this->why('signature');
         }
         $json = base64_decode(strtr($parts[0], '-_', '+/'), true);
         $payload = $json === false ? null : json_decode($json, true, 4);
-        if (!is_array($payload) || array_is_list($payload) || array_diff(array_keys($payload), ['v', 'e', 'exp', 'actor', 'nonce']) !== [] || count($payload) !== 5) {
-            return self::why('payload');
+        if (!is_array($payload) || array_is_list($payload) || array_diff(array_keys($payload), ['v', 'e', 'c', 'o', 'exp', 'actor', 'nonce']) !== [] || count($payload) !== 7) {
+            return $this->why('payload');
         }
-        if ($payload['v'] !== 1 || $payload['e'] !== $id) {
-            return self::why('edition');
+        if ($payload['v'] !== 1 || $payload['e'] !== $id || $payload['c'] !== $created) {
+            return $this->why('edition');
+        }
+        if ($payload['o'] !== $this->origin) {
+            return $this->why('origin');
         }
         $now = ($this->now)();
         if (!is_int($payload['exp']) || $payload['exp'] <= $now || $payload['exp'] > $now + self::TICKET_MS + SvcAuth::MAX_SKEW_MS) {
-            return self::why('time');
+            return $this->why('time');
         }
         if (!is_string($payload['actor']) || preg_match('/^[\x21-\x7e]{1,128}$/D', $payload['actor']) !== 1) {
-            return self::why('actor');
+            return $this->why('actor');
         }
         if (!is_string($payload['nonce']) || preg_match('/^[A-Za-z0-9_-]{16,64}$/D', $payload['nonce']) !== 1) {
-            return self::why('nonce');
+            return $this->why('nonce');
         }
         // Taken once: kept until it ends (checked last, so a ticket not signed cannot use one up).
         $this->db->exec('CREATE TABLE IF NOT EXISTS view_tickets (nonce TEXT PRIMARY KEY, until INTEGER NOT NULL)');
@@ -180,31 +209,39 @@ final class PrivateView
         $q = $this->db->prepare('INSERT OR IGNORE INTO ' . self::TICKETS . ' (nonce, until) VALUES (?, ?)');
         $q->execute([$payload['nonce'], $payload['exp']]);
         if ($q->rowCount() !== 1) {
-            return self::why('replay');
+            return $this->why('replay');
         }
         return $payload['actor'];
     }
 
-    /** Whether the request carries this edition's cookie, made by WGE for it, not ended. */
-    private function vouched(array $row, string $cookies): bool
+    /**
+     * Whether the request carries this edition's cookie, made by WGE for it while it is private as it
+     * is now (of the same time), not ended. Null when it carries none.
+     */
+    private function vouched(array $row, string $cookies): ?bool
     {
         $name = self::cookieName($row['id']);
+        $seen = false;
         foreach (explode(';', $cookies) as $pair) {
             [$k, $v] = array_pad(explode('=', trim($pair), 2), 2, '');
             if ($k !== $name) {
                 continue;
             }
+            $seen = true;
             $parts = explode('.', $v);
             if (count($parts) !== 2 || preg_match('/^[A-Za-z0-9_-]+$/D', $parts[0]) !== 1 || !hash_equals($this->cookieMac($parts[0]), $parts[1])) {
                 continue;
             }
             $json = base64_decode(strtr($parts[0], '-_', '+/'), true);
             $payload = $json === false ? null : json_decode($json, true, 4);
-            if (is_array($payload) && ($payload['e'] ?? null) === $row['id'] && ($payload['c'] ?? null) === $row['created_at'] && is_int($payload['exp'] ?? null) && $payload['exp'] > ($this->now)()) {
+            if (is_array($payload) && ($payload['e'] ?? null) === $row['id'] && ($payload['c'] ?? null) === $row['created_at'] && array_key_exists('g', $payload) && $payload['g'] === ($row['visibility_since'] ?? null) && is_int($payload['exp'] ?? null) && $payload['exp'] > ($this->now)()) {
                 return true;
             }
         }
-        return false;
+        if ($seen) {
+            $this->note('a cookie not taken');
+        }
+        return $seen ? false : null;
     }
 
     /** A file of the edition's private place: never through a link, never out of it. */
@@ -258,10 +295,50 @@ final class PrivateView
     }
 
     /** Logs why a ticket was refused (the person sees only that it was), and says so with null. */
-    private static function why(string $reason): ?string
+    private function why(string $reason): ?string
     {
-        error_log('wge: refused a ticket to view an edition (' . $reason . ')');
+        $this->note('a ticket (' . $reason . ')');
         return null;
+    }
+
+    /**
+     * Logs a refusal: each reason once in LOG_MS, with how many more there were since, so requests
+     * from outside cannot fill the log (logFile counts them, under its lock).
+     */
+    private function note(string $what): void
+    {
+        self::logOnce($this->logFile, 'refused ' . $what . ' (the way of viewing)', ($this->now)());
+    }
+
+    /**
+     * Logs "wge: $line" once in LOG_MS, with how many more there were since (counted in $file, under
+     * its lock); without $file, each time.
+     */
+    public static function logOnce(?string $file, string $line, int $now): void
+    {
+        $handle = $file === null ? false : @fopen($file, 'c+');
+        if ($handle === false || !flock($handle, LOCK_EX)) {
+            error_log('wge: ' . $line);
+            return;
+        }
+        try {
+            $seen = json_decode((string) stream_get_contents($handle), true);
+            $seen = is_array($seen) ? $seen : [];
+            $was = $seen[$line] ?? null;
+            if (!is_array($was) || $now - (int) ($was['at'] ?? 0) >= self::LOG_MS) {
+                $more = is_array($was) ? (int) ($was['more'] ?? 0) : 0;
+                error_log('wge: ' . $line . ($more > 0 ? '; ' . $more . ' more of it since it was last said' : ''));
+                $seen[$line] = ['at' => $now, 'more' => 0];
+            } else {
+                $seen[$line]['more'] = (int) ($was['more'] ?? 0) + 1;
+            }
+            ftruncate($handle, 0);
+            rewind($handle);
+            fwrite($handle, (string) json_encode($seen, JSON_UNESCAPED_SLASHES));
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
     }
 
     private static function b64(string $bytes): string
@@ -277,6 +354,10 @@ final class PrivateView
             'X-Robots-Tag' => 'noindex, nofollow',
             'X-Content-Type-Options' => 'nosniff',
             'Referrer-Policy' => 'same-origin',
+            // Never framed, nor opened beside a page of another origin, nor read by one.
+            'Content-Security-Policy' => "frame-ancestors 'none'",
+            'Cross-Origin-Opener-Policy' => 'same-origin',
+            'Cross-Origin-Resource-Policy' => 'same-origin',
         ], $method === 'HEAD' ? '' : $body];
     }
 
