@@ -11,6 +11,7 @@
 // at a time, and it stays open while the list is drawn again. The writes may take long: when no answer
 // comes, the list is read again until it tells what happened (§6).
 
+import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
 import { STATE_WORDS } from './edition-core.mjs';
 import {
   LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, fileRows, manageRefusal, otherNameKey, pendingWords,
@@ -36,33 +37,6 @@ async function call(path, body) {
     code = 0;
   }
   return answerOf(code, data);
-}
-
-function status(el, text, kind = '') {
-  el.replaceChildren(text);
-  el.className = `posts-status ${kind}`;
-}
-
-const text = (tag, className, content) => {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  el.textContent = content;
-  return el;
-};
-
-// An element with its properties (booleans and value as properties, on… as listeners) and children.
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === null || v === undefined) continue;
-    if (k === 'class') el.className = v;
-    else if (k === 'text') el.textContent = v;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (typeof v === 'boolean' || k === 'value') el[k] = v;
-    else el.setAttribute(k, v);
-  }
-  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
-  return el;
 }
 
 const day = (ms) => {
@@ -127,11 +101,14 @@ function renderList() {
     const editor = text('a', '', e.state === 'past' ? '編集の画面で見る' : '編集の画面を開く');
     editor.href = `${root}e/${e.id}/editor/posts.html`;
     actions.append(editor);
-    // The fonts are chosen on the design screen (design.md); a past one is kept as it was.
+    // Its theme and data types (theme.html, types.html; §8.5) and the fonts, chosen on the design
+    // screen (design.md), each on a page of its own; a past one is kept as it was.
     if (manage && e.state !== 'past') {
-      const design = text('a', '', '書体');
-      design.href = `${root}e/${e.id}/editor/design.html`;
-      actions.append(design);
+      for (const [page, words] of [['theme', 'テーマ'], ['design', '書体'], ['types', 'データの型']]) {
+        const link = text('a', '', words);
+        link.href = `${root}e/${e.id}/editor/${page}.html`;
+        actions.append(link);
+      }
     }
     if (e.url !== null) {
       const view = text('a', '', e.state === 'preparing' ? '下見の場所を見る' : 'サイトを見る');
@@ -330,26 +307,8 @@ async function settle(check, onRunning) {
 
 // ------------------------------------------------------------ a panel's parts
 
-let made = 0;
-// A field: its label above, the input, a note under it that says its hint or what is wrong.
-function field(label, input, hint = '') {
-  const id = `f${++made}`;
-  input.id = id;
-  const note = h('p', { class: 'posts-hint', id: `${id}-note`, text: hint });
-  input.setAttribute('aria-describedby', note.id);
-  return { el: h('div', { class: 'form-field' }, h('label', { for: id, text: label }), input, note), input, note };
-}
-
-// A field's note says what is wrong with it, or its hint again.
-function fieldNote(input, note, problem) {
-  note.dataset.hint ??= note.textContent;
-  note.textContent = problem ?? note.dataset.hint;
-  note.classList.toggle('problem', problem !== null);
-  if (input) input.setAttribute('aria-invalid', String(problem !== null));
-}
-
 function panel(labelText) {
-  const id = `p${++made}`;
+  const id = newId('p');
   const el = h('div', { class: 'edition-panel', role: 'group', 'aria-labelledby': id });
   el.append(h('h3', { id, text: labelText }));
   return el;

@@ -1,0 +1,267 @@
+// An edition's theme (docs/design/editions.md §8.5; rendering.md §4): its colours, sizes, spaces,
+// widths, the looks chosen by name and the sizes of square logos, as a form. Opened from a row of the
+// editions' screen; only those a front lets manage the site get its theme (GET …/theme answers them
+// alone). The whole file is replaced on saving, so the form changes only the fields it shows: the
+// fonts, where they are loaded from and anything it does not know stay as they were read.
+
+import { field, fieldNote, h, status, text } from './admin-dom.mjs';
+import { call, editionNote, holdWhile, settle, thisEdition } from './edition-page.mjs';
+import { manageRefusal } from './editions-core.mjs';
+import {
+  colorForPicker, colorFromPicker, markedOptional, otherProblem, readTheme, sameJson, themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeValue,
+  withDefaults, withThemeValue,
+} from './theme-core.mjs';
+
+const $ = (id) => document.getElementById(id);
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+let edition = null;
+let schema = null;
+let fields = [];
+// GET …/theme as read, what it was when read (the theme, or the default one while there is none),
+// and what the form holds now.
+let loaded = null;
+let base = null;
+let draft = null;
+// Each field's parts by its key: { f, input, swatch, note, check, refused }.
+let inputs = {};
+let tried = false;
+let sending = false;
+
+const dirty = () => draft !== null && !sameJson(base, draft);
+holdWhile(dirty);
+
+// ------------------------------------------------------------ the form
+
+function fieldOf(g, f, readOnly) {
+  const value = themeValue(draft, f.path);
+  let input;
+  if (f.kind === 'choice' || f.kind === 'weight') {
+    const choices = f.optional ? [['', '既定'], ...f.choices] : f.choices;
+    input = h('select', {}, choices.map(([v, w]) => h('option', { value: v, text: w })), choices.some(([v]) => v === value) ? null : h('option', { value, text: value }));
+    input.value = value;
+  } else {
+    input = h('input', { value, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: f.optional ? '既定' : null });
+  }
+  const one = field(f.label, input, f.hint);
+  if (markedOptional(g, f)) one.el.querySelector('label').append(text('span', 'field-tag', '（任意）'));
+  one.el.dataset.key = f.key;
+  one.el.classList.add('look-field');
+  let swatch = null;
+  if (f.kind === 'color') {
+    swatch = h('input', { type: 'color', 'aria-label': `${f.label}を色で選ぶ`, disabled: readOnly });
+    const row = h('span', { class: 'color-row' });
+    input.replaceWith(row);
+    row.append(swatch, input);
+  }
+  const x = { f, input, swatch, note: one.note, check: true, refused: null };
+  input.addEventListener('input', () => {
+    x.refused = null;
+    // While a value is typed, it is checked only if it was said to be wrong (so that saying so stops
+    // as soon as it is right); once it is left, always.
+    x.check = x.check && x.note.classList.contains('problem');
+    set(x, input.value.trim());
+  });
+  input.addEventListener('change', () => {
+    x.check = true;
+    sync();
+  });
+  swatch?.addEventListener('input', () => {
+    x.refused = null;
+    input.value = colorFromPicker(swatch.value, input.value.trim());
+    set(x, input.value);
+  });
+  inputs[f.key] = x;
+  return one.el;
+}
+
+function set(x, value) {
+  draft = withThemeValue(draft, x.f, value);
+  sync();
+}
+
+/** The values of the form drawn from the draft (after it was put back, or filled with the defaults). */
+function fill() {
+  for (const x of Object.values(inputs)) {
+    x.input.value = themeValue(draft, x.f.path);
+    if (x.input.value !== themeValue(draft, x.f.path)) {
+      // A value no choice has (written in the file by hand): offered as it is.
+      x.input.append(h('option', { value: themeValue(draft, x.f.path), text: themeValue(draft, x.f.path) }));
+      x.input.value = themeValue(draft, x.f.path);
+    }
+    x.refused = null;
+  }
+  sync();
+}
+
+/** What is wrong, said under each field and for the rest of the theme; the buttons as they may be pressed. */
+function sync() {
+  const problems = themeProblems(schema, draft, loaded.defaults, fields);
+  for (const x of Object.values(inputs)) {
+    const value = themeValue(draft, x.f.path);
+    if (x.swatch !== null) {
+      const color = colorForPicker(value);
+      x.swatch.value = color ?? '#ffffff';
+      x.swatch.classList.toggle('unset', color === null);
+    }
+    fieldNote(x.input, x.note, x.refused ?? (tried || x.check ? problems[x.f.key] ?? null : null));
+  }
+  const other = otherProblem(schema, draft, fields);
+  $('other').textContent = other ?? '';
+  $('other').hidden = other === null;
+  $('undo').hidden = !dirty();
+  $('save').disabled = sending;
+  $('undo').disabled = sending;
+  $('defaults').disabled = sending;
+  return { problems, other };
+}
+
+function render() {
+  const readOnly = edition.state === 'past';
+  base = plain(loaded.theme ?? loaded.defaults);
+  draft = plain(base);
+  inputs = {};
+  tried = false;
+  const notes = [editionNote(edition, 'テーマ')];
+  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このサイトのテーマのファイルを読めません（${loaded.problem}）。既定のテーマを出しています。保存すると置き換えます。`));
+  else if (loaded.theme === null) notes.push(text('p', 'edition-note', '今は既定のテーマです。保存すると、このサイトのテーマになります。'));
+  $('notes').replaceChildren(...notes);
+  const groups = themeGroups(schema);
+  fields = themeFields(groups);
+  $('groups').replaceChildren(...groups.map((g) => h('fieldset', { class: 'look-group', disabled: readOnly },
+    h('legend', { text: g.title }),
+    g.hint ? text('p', 'posts-hint', g.hint) : null,
+    h('div', { class: 'look-grid' }, g.fields.map((f) => fieldOf(g, f, readOnly))))));
+  $('actions').hidden = readOnly;
+  status($('save-status'), '');
+  $('form').hidden = false;
+  sync();
+}
+
+async function read() {
+  status($('status'), 'テーマを読み込んでいます…');
+  const res = await call(`/editions/${edition.id}/theme`);
+  const got = readTheme(res);
+  if (got === null) {
+    status($('status'), manageRefusal(res, 'テーマを読み込めませんでした。'), 'error');
+    $('status').append(' ', h('button', { type: 'button', text: 'もう一度読み込む', onclick: read }));
+    return;
+  }
+  loaded = got;
+  status($('status'), '');
+  render();
+}
+
+// ------------------------------------------------------------ saving
+
+function saved(theme, hash, words, tone = 'ok') {
+  loaded = { ...loaded, theme, hash, problem: null };
+  base = plain(theme ?? loaded.defaults);
+  draft = plain(base);
+  tried = false;
+  for (const x of Object.values(inputs)) x.check = true;
+  if (theme !== null) $('notes').replaceChildren(editionNote(edition, 'テーマ'));
+  sync();
+  status($('save-status'), words, tone);
+}
+
+async function save(event) {
+  event.preventDefault();
+  if (sending) return;
+  tried = true;
+  const { problems, other } = sync();
+  const first = fields.find((f) => problems[f.key] !== undefined);
+  if (first !== undefined) {
+    inputs[first.key].input.focus();
+    status($('save-status'), '直すところがあります。赤字の欄を見てください。', 'error');
+    return;
+  }
+  if (other !== null) {
+    status($('save-status'), '保存できません。上の赤字を見てください。', 'error');
+    return;
+  }
+  if (!dirty()) {
+    status($('save-status'), '変えたところはありません。');
+    return;
+  }
+  const sent = plain(draft);
+  sending = true;
+  sync();
+  $('save').textContent = '保存しています…';
+  status($('save-status'), edition.state === 'live' ? '保存して、公開中のページを書き直しています…' : '保存しています…');
+  const res = await call(`/editions/${edition.id}/theme`, themeBody(sent, loaded.hash));
+  sending = false;
+  $('save').textContent = '保存する';
+  if (res.ok === true) {
+    const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開したページ ${res.rewrote} 件を書き直しました。` : '';
+    const theme = res.theme !== null && typeof res.theme === 'object' ? res.theme : sent;
+    if (typeof res.unserved === 'string') saved(theme, res.hash ?? null, `テーマを保存しましたが、このサイトのほかのファイルに誤りがあり、今は開けません（${res.unserved}）。運営者に知らせてください。`, 'warn');
+    else saved(theme, res.hash ?? null, `テーマを保存しました。${rewrote}`);
+    return;
+  }
+  if (res.reason === 'no-answer') {
+    sending = true;
+    sync();
+    status($('save-status'), '答えが届きませんでした。保存できたかどうかを確かめています…');
+    let again = null;
+    const outcome = await settle(async (list) => {
+      if (list === null) return null;
+      if (list.switching) return 'running';
+      again = readTheme(await call(`/editions/${edition.id}/theme`));
+      return again === null ? null : sameJson(again.theme, sent) ? 'done' : 'not-done';
+    }, () => status($('save-status'), 'サイトの入れ替えなどが動いています。終わるのを待って確かめます…'));
+    sending = false;
+    if (outcome === 'done') {
+      saved(again.theme, again.hash, 'テーマを保存しました（答えは届きませんでしたが、読み直して確かめました）。');
+      return;
+    }
+    sync();
+    status($('save-status'), outcome === 'not-done' ? '答えが届かず、テーマは保存されていませんでした。もう一度「保存する」を押してください。' : '答えが届かず、保存できたかどうかを確かめられませんでした。しばらくしてから開き直して確かめてください。', 'error');
+    return;
+  }
+  sync();
+  const why = themeRefusal(res, fields, manageRefusal);
+  if (why.field !== null) {
+    const x = inputs[why.field];
+    x.refused = why.text;
+    sync();
+    x.input.focus();
+    status($('save-status'), '保存できませんでした。赤字の欄を見てください。', 'error');
+    return;
+  }
+  status($('save-status'), why.text, 'error');
+  // Another changed it first: read again (what was typed here is let go).
+  if (res.reason === 'theme-changed') $('save-status').append(' ', h('button', { type: 'button', text: '読み直す', onclick: read }));
+}
+
+$('form').addEventListener('submit', save);
+$('undo').addEventListener('click', () => {
+  draft = plain(base);
+  tried = false;
+  fill();
+  status($('save-status'), '');
+});
+$('defaults').addEventListener('click', () => {
+  draft = withDefaults(draft, loaded.defaults, fields);
+  fill();
+  status($('save-status'), dirty() ? '既定の値を入れました。「保存する」で保存します。' : 'もう既定の値です。');
+});
+
+// ------------------------------------------------------------ start
+
+async function start() {
+  edition = await thisEdition($('status'), 'テーマ');
+  if (edition === null) return;
+  $('title').textContent = `「${edition.label}」のテーマ`;
+  try {
+    const res = await fetch('../source/schema.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error(String(res.status));
+    schema = await res.json();
+  } catch {
+    status($('status'), '画面の部品を読み込めませんでした。開き直してください。', 'error');
+    return;
+  }
+  await read();
+}
+
+start();
