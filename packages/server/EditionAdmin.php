@@ -701,7 +701,7 @@ final class EditionAdmin
 
     private static function busy(): array
     {
-        return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'サイトの入れ替えなどが動いています。終わってからもう一度']];
+        return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
     }
 
     /** Moves a folder: renamed where it can be, else copied and taken away (another file system: WGE_PREVIEW_DIR). */

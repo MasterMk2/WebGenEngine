@@ -46,6 +46,8 @@ final class Editions
     public const PRIVATE_DIR = 'private-site';
     /** The path of the way of viewing private editions, before an edition's id (server.md §6.5). */
     public const VIEW_PATH = '/_view/';
+    /** What a refusal says while the server's lock is held (a switch, a change of how one is shown, taking one off, or a save, cron or --rebuild writing). */
+    public const BUSY = 'ほかの操作（入れ替え・見せ方の変更・外す、または保存・予約の公開・書き直し）が動いています。終わってからもう一度';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -82,9 +84,11 @@ final class Editions
      * visibility_set is the way it is shown when one other than its state's own was chosen (null:
      * its state's own; editions.md §5.1). It goes with the edition when its state changes.
      * visibility_since is when it was last made private (the cookies to view it are of that time,
-     * server.md §6.5); null when it is not.
+     * server.md §6.5); null when it is not. visibility_written is what WGE had written where it was
+     * served when it was made private (path => SHA-256): the files left there with those bytes are
+     * WGE's to take away (editions.md §5.1).
      *
-     * @return list<array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null, visibility_set: string|null, visibility_since: int|null}>
+     * @return list<array{id: string, label: string, state: string, dir: string, archive_path: string|null, created_at: int, switched_at: int|null, visibility_set: string|null, visibility_since: int|null, visibility_written: array<string, string>}>
      */
     public function all(): array
     {
@@ -103,22 +107,44 @@ final class Editions
             'switched_at' => $r['switched_at'] === null ? null : (int) $r['switched_at'],
             'visibility_set' => $set[(string) $r['id']][0] ?? null,
             'visibility_since' => $set[(string) $r['id']][1] ?? null,
+            'visibility_written' => $set[(string) $r['id']][2] ?? [],
         ], $rows);
     }
 
-    /** The ways chosen, by edition, and when each was made private: none until the first is chosen (the table is made then). @return array<string, array{0: string, 1: int|null}> */
+    /**
+     * The ways chosen, by edition, when each was made private and what WGE had written where it was
+     * served: none until the first is chosen (the table is made then).
+     *
+     * @return array<string, array{0: string, 1: int|null, 2: array<string, string>}>
+     */
     private function visibilitiesSet(): array
     {
         if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::VISIBILITY_TABLE . "'")->fetchColumn() === false) {
             return [];
         }
+        $this->columnsOfVisibility();
         $out = [];
-        foreach ($this->db->query('SELECT id, visibility, since FROM ' . self::VISIBILITY_TABLE)->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        foreach ($this->db->query('SELECT id, visibility, since, written FROM ' . self::VISIBILITY_TABLE)->fetchAll(PDO::FETCH_ASSOC) as $r) {
             if (in_array($r['visibility'], self::VISIBILITIES, true)) {
-                $out[(string) $r['id']] = [(string) $r['visibility'], $r['since'] === null ? null : (int) $r['since']];
+                $written = is_string($r['written']) ? json_decode($r['written'], true) : null;
+                $out[(string) $r['id']] = [(string) $r['visibility'], $r['since'] === null ? null : (int) $r['since'], is_array($written) ? array_map('strval', $written) : []];
             }
         }
         return $out;
+    }
+
+    /**
+     * The table as this version writes it: one made by an earlier one (before 2026-12-07's last
+     * changes) has no since nor written; they are added (null: as an edition never made private).
+     */
+    private function columnsOfVisibility(): void
+    {
+        $columns = array_column($this->db->query('PRAGMA table_info(' . self::VISIBILITY_TABLE . ')')->fetchAll(PDO::FETCH_ASSOC), 'name');
+        foreach (['since' => 'INTEGER', 'written' => 'TEXT'] as $column => $type) {
+            if (!in_array($column, $columns, true)) {
+                $this->db->exec('ALTER TABLE ' . self::VISIBILITY_TABLE . ' ADD COLUMN ' . $column . ' ' . $type);
+            }
+        }
     }
 
     /** How the edition is shown in its state (editions.md §5.1): the way chosen, else its state's own. */
@@ -142,10 +168,13 @@ final class Editions
     /**
      * Sets the way the edition $id is shown (null: its state's own), in the caller's transaction if
      * any. The table is made by the first way chosen, so a server that chooses none keeps its
-     * database as it was. Made private (again), it is of a new time: the cookies given before to
-     * view it are no longer taken (server.md §6.5).
+     * database as it was. Made private, it is of a new time: the cookies given before to view it
+     * are no longer taken (server.md §6.5); $written is what WGE had written where it was served
+     * (path => SHA-256).
+     *
+     * @param array<string, string> $written
      */
-    public function setVisibility(string $id, ?string $visibility): void
+    public function setVisibility(string $id, ?string $visibility, array $written = []): void
     {
         $made = $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '" . self::VISIBILITY_TABLE . "'")->fetchColumn() !== false;
         if ($visibility === null) {
@@ -160,16 +189,46 @@ final class Editions
         $this->db->exec("CREATE TABLE IF NOT EXISTS edition_visibility (
             id TEXT PRIMARY KEY,
             visibility TEXT NOT NULL CHECK (visibility IN ('public', 'noindex', 'private')),
-            since INTEGER
+            since INTEGER,
+            written TEXT
         )");
-        // Strictly later than the time before, even within one millisecond.
-        $since = null;
-        if ($visibility === 'private') {
-            $q = $this->db->prepare('SELECT since FROM ' . self::VISIBILITY_TABLE . ' WHERE id = ?');
-            $q->execute([$id]);
-            $since = max(($this->now)(), (int) $q->fetchColumn() + 1);
+        $this->columnsOfVisibility();
+        $since = $visibility === 'private' ? $this->nextSince($id) : null;
+        $this->db->prepare('INSERT OR REPLACE INTO ' . self::VISIBILITY_TABLE . ' (id, visibility, since, written) VALUES (?, ?, ?, ?)')
+            ->execute([$id, $visibility, $since, $visibility === 'private' && $written !== [] ? json_encode($written, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) : null]);
+    }
+
+    /** Puts the edition's way back exactly as $row had it (its time and what WGE had written too): after a failure. */
+    public function putVisibilityBack(array $row): void
+    {
+        if ($row['visibility_set'] === null) {
+            $this->setVisibility($row['id'], null);
+            return;
         }
-        $this->db->prepare('INSERT OR REPLACE INTO ' . self::VISIBILITY_TABLE . ' (id, visibility, since) VALUES (?, ?, ?)')->execute([$id, $visibility, $since]);
+        $this->setVisibility($row['id'], $row['visibility_set'], $row['visibility_written'] ?? []);
+        $this->db->prepare('UPDATE ' . self::VISIBILITY_TABLE . ' SET since = ? WHERE id = ?')->execute([$row['visibility_since'] ?? null, $row['id']]);
+    }
+
+    /**
+     * A private edition of a new time (server.md §6.5): the cookies given before to view it are no
+     * longer taken. False when it is not private.
+     */
+    public function renewPrivate(string $id): bool
+    {
+        $row = $this->find($id);
+        if ($row === null || !self::isPrivate($row) || $row['visibility_set'] !== 'private') {
+            return false;
+        }
+        $this->db->prepare('UPDATE ' . self::VISIBILITY_TABLE . ' SET since = ? WHERE id = ?')->execute([$this->nextSince($id), $id]);
+        return true;
+    }
+
+    /** A time strictly later than the one before, even within one millisecond. */
+    private function nextSince(string $id): int
+    {
+        $q = $this->db->prepare('SELECT since FROM ' . self::VISIBILITY_TABLE . ' WHERE id = ?');
+        $q->execute([$id]);
+        return max(($this->now)(), (int) $q->fetchColumn() + 1);
     }
 
     /** The way to keep for a state: null where it is that state's own. */
@@ -579,7 +638,7 @@ final class Editions
             if (!$dryRun) {
                 $lock = $this->lockShared();
                 if ($lock === null) {
-                    return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'サイトの入れ替えなどが動いています。終わってからもう一度']];
+                    return [409, ['ok' => false, 'reason' => 'busy', 'message' => self::BUSY]];
                 }
                 if ($this->exist()) {
                     $source = $this->find($source['id']);
@@ -630,7 +689,7 @@ final class Editions
             $made = true;
         }
         $now = ($this->now)();
-        $row = ['id' => $id, 'label' => $label, 'state' => 'preparing', 'dir' => 'editions/' . $id, 'archive_path' => null, 'created_at' => $now, 'switched_at' => null, 'visibility_set' => $private ? 'private' : null, 'visibility_since' => null];
+        $row = ['id' => $id, 'label' => $label, 'state' => 'preparing', 'dir' => 'editions/' . $id, 'archive_path' => null, 'created_at' => $now, 'switched_at' => null, 'visibility_set' => $private ? 'private' : null, 'visibility_since' => null, 'visibility_written' => []];
         $site = $this->siteDirOf($row);
         $siteMade = false;
         $copied = [];

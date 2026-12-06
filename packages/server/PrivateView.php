@@ -9,8 +9,9 @@
 // then) on that origin. WGE then sets a cookie for that origin and that edition's path only
 // (HttpOnly, Secure, SameSite=Lax, for COOKIE_MS), of the time the edition was made private (made
 // private again, those given before are no longer taken), and sends the browser on to /_view/<id>/;
-// the edition's files are given with it while the edition is private. Without a ticket nor a cookie,
-// the answer is the same whether there is such an edition or not. No answer of this way is for search
+// the edition's files are given with it while the edition is private. Whatever fails (no such
+// edition, not private, a ticket or a cookie not taken, none), the answer is one and the same for any
+// id, a page that says where to open it from. No answer of this way is for search
 // engines nor caches, nor may be framed or read from another origin. handle() takes the request as
 // plain values and returns [status, headers, body], so the tests call it without a server.
 
@@ -69,17 +70,19 @@ final class PrivateView
         return preg_match('#^https://[A-Za-z0-9.-]+(?::\d{1,5})?$#D', $origin) === 1;
     }
 
-    /** An address's origin (scheme, host, and port when not the scheme's own), lower-case; null for none. */
-    public static function originOf(?string $url): ?string
+    /**
+     * An address's host and port, to tell whether two are served by the same host: lower-case, the
+     * scheme left out (http and https of one host are one host), and the port left out when it is a
+     * scheme's own (80, 443). Null for none.
+     */
+    public static function hostOf(?string $url): ?string
     {
         $parts = $url === null ? false : parse_url($url);
-        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+        if (!is_array($parts) || !isset($parts['host'])) {
             return null;
         }
-        $scheme = strtolower($parts['scheme']);
         $port = $parts['port'] ?? null;
-        $port = $port === null || ($scheme === 'https' && $port === 443) || ($scheme === 'http' && $port === 80) ? '' : ':' . $port;
-        return $scheme . '://' . strtolower($parts['host']) . $port;
+        return strtolower($parts['host']) . ($port === null || $port === 80 || $port === 443 ? '' : ':' . $port);
     }
 
     /** Whether a request is for this way (the rest is the front's). */
@@ -111,7 +114,7 @@ final class PrivateView
         foreach (array_keys($headers) as $name) {
             if (str_starts_with((string) $name, 'x-svc-')) {
                 $this->note('a view sent with a front\'s signature');
-                return self::refused($method);
+                return self::closed($method);
             }
         }
         // Only on its own origin, as the entrance passes it on (the Host as the browser sent it).
@@ -132,20 +135,19 @@ final class PrivateView
         if ($rest === null) {
             return self::answer(301, ['Location' => $base], '', $method);
         }
+        // Whatever fails here (no such edition, not private, a ticket or a cookie not taken, none),
+        // the answer is one and the same, for any id: it never tells whether there is such an edition.
         $row = $this->editions->find($id);
-        if ($row === null || !Editions::isPrivate($row)) {
-            return self::notFound($method);
-        }
+        $private = $row !== null && Editions::isPrivate($row);
         if (preg_match('#^_ticket/([A-Za-z0-9_.-]{1,' . self::MAX_TICKET . '})$#D', $rest, $t) === 1) {
+            if (!$private) {
+                $this->note('a ticket for no private edition');
+                return self::closed($method);
+            }
             return $this->enter($method, $row, $t[1]);
         }
-        // Neither a ticket nor its cookie: as if there were no such edition.
-        $vouched = $this->vouched($row, $headers['cookie'] ?? '');
-        if ($vouched === null) {
-            return self::notFound($method);
-        }
-        if (!$vouched) {
-            return self::refused($method);
+        if (!$private || $this->vouched($row, $headers['cookie'] ?? '') !== true) {
+            return self::closed($method);
         }
         return $this->file($method, $row, $rest, $base);
     }
@@ -155,7 +157,7 @@ final class PrivateView
     {
         $actor = $this->take($row['id'], (int) $row['created_at'], $ticket);
         if ($actor === null) {
-            return self::refused($method);
+            return self::closed($method);
         }
         $exp = ($this->now)() + self::COOKIE_MS;
         $payload = self::b64(json_encode(['e' => $row['id'], 'c' => $row['created_at'], 'g' => $row['visibility_since'] ?? null, 'exp' => $exp, 'actor' => $actor], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
@@ -366,14 +368,18 @@ final class PrivateView
         return self::answer(404, ['Content-Type' => 'text/plain; charset=utf-8'], "not found\n", $method);
     }
 
-    /** No ticket or cookie that lets one see it: a short page that says where to open it from. */
-    private static function refused(string $method): array
+    /**
+     * Nothing to see here without a ticket or a cookie that lets one in: one answer for every id
+     * (there or not, private or not) and every reason, a short page that says where to open a private
+     * site from (the cookie may have ended).
+     */
+    private static function closed(string $method): array
     {
         $html = "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-            . "<title>このサイトは非公開です</title>\n<meta name=\"robots\" content=\"noindex, nofollow\">\n</head>\n<body>\n"
-            . "<p>このサイトは非公開です。見るには、編集の画面（ログインしたあとの画面）のリンクから開き直してください。リンクには期限があります。</p>\n"
-            . "<p lang=\"en\">This site is private. Open it again from the link on the editing screen, after signing in.</p>\n"
+            . "<title>このページは見られません</title>\n<meta name=\"robots\" content=\"noindex, nofollow\">\n</head>\n<body>\n"
+            . "<p>このページは見られません。非公開のサイトを見るには、編集の画面（ログインしたあとの画面）のリンクから開き直してください。リンクと、開いたあとの見られる時間には期限があります。</p>\n"
+            . "<p lang=\"en\">This page cannot be seen. To see a private site, open it again from the link on the editing screen, after signing in.</p>\n"
             . "</body>\n</html>\n";
-        return self::answer(403, ['Content-Type' => 'text/html; charset=utf-8'], $html, $method);
+        return self::answer(404, ['Content-Type' => 'text/html; charset=utf-8'], $html, $method);
     }
 }

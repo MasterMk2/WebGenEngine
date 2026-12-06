@@ -52,12 +52,12 @@
 // The front may also change an edition's settings, theme and types, and take one being prepared off
 // (GET|POST /api/editions/<id>/settings, …/theme, …/types; POST …/remove; editions.md §4, §6, §8.1).
 // How an edition is shown (public, noindex or private; editions.md §5.1) is changed with
-//   php packages/server/trusted-front.php --edition-visibility <id> --visibility <public|noindex|private> [--confirm <name tag>]
+//   php packages/server/trusted-front.php --edition-visibility <id> --visibility <public|noindex|private> [--confirm <name tag>] [--revoke] [--sweep]
 // or by the front with POST /api/editions/<id>/visibility (the live one made private needs its name tag).
 //   WGE_VIEW_ORIGIN   https://host[:port]: the origin private editions are viewed on, at /_view/<id>/, with
 //                     a ticket the front signs (docs/design/server.md §6.5). Never the front's origin: the
 //                     entrance web server of that origin passes /_view/ alone on to this server. The
-//                     origin of WGE_SITE_URL or WGE_PREVIEW_URL turns the way off (their pages' scripts
+//                     host of WGE_SITE_URL or WGE_PREVIEW_URL turns the way off (their pages' scripts
 //                     could read it); the editor goes on.
 // php packages/server/trusted-front.php --edition-visibility-check ends 1 (and says what) while any
 // edition is shown other than its state's own: run it before going back to a WGE before 2026-12-07.
@@ -221,12 +221,13 @@ $cron = new Cron($db, $data, command: PHP_SAPI === 'cli' ? [] : Cron::command(PH
 // The backups in each edition's backups/ (operations.md §3); WGE_BACKUPS=0 stops the daily ones.
 $dailyBackups = !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true);
 $env = static fn (string $name): string => (string) getenv($name);
-// Never on the origin of the site nor of the place where editions are prepared: their pages' scripts
-// would read a private edition with the viewer's cookie (server.md §6.5). The way is then off.
+// Never on the host of the site nor of the place where editions are prepared (whatever the scheme):
+// their pages' scripts would read a private edition with the viewer's cookie (server.md §6.5). The way
+// is then off.
 if ($viewOrigin !== null) {
     foreach (['WGE_SITE_URL' => $siteUrl, 'WGE_PREVIEW_URL' => $previewUrl] as $name => $url) {
-        if ($url !== null && PrivateView::originOf($url) === PrivateView::originOf($viewOrigin)) {
-            $why = 'WGE_VIEW_ORIGIN is the origin of ' . $name . ': the way of viewing private editions is off';
+        if ($url !== null && PrivateView::hostOf($url) === PrivateView::hostOf($viewOrigin)) {
+            $why = 'WGE_VIEW_ORIGIN is the host of ' . $name . ': the way of viewing private editions is off';
             PHP_SAPI === 'cli' ? fwrite(STDERR, 'wge: ' . $why . "\n") : PrivateView::logOnce($data . '/.view-log.json', $why, (int) floor(microtime(true) * 1000));
             $viewOrigin = null;
             break;
@@ -440,6 +441,12 @@ if ($visibilityRun) {
     if ($option('--confirm') !== null) {
         $input['confirm'] = $option('--confirm');
     }
+    // To a private one: --revoke (the cookies given before), --sweep (WGE's files left where it was served).
+    foreach (['revoke', 'sweep'] as $flag) {
+        if (in_array('--' . $flag, $args, true)) {
+            $input[$flag] = true;
+        }
+    }
     [$status, $reply] = $visibility->change((string) $option('--edition-visibility'), $input);
     fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
     exit($status === 200 && ($reply['ok'] ?? false) === true ? 0 : 1);
@@ -605,13 +612,17 @@ $front = new Front(
         if ($method !== 'GET') {
             return [405, ['ok' => false, 'reason' => 'method']];
         }
-        // A private one's files left where it was served, if any (editions.md §5.1).
+        // What is where a private one was served, if anything (editions.md §5.1): WGE's files left
+        // there (taken off with sweep), and others' (never touched).
         [$status, $listed] = $admin->list();
         foreach ($listed['editions'] as $i => $said) {
             $row = ($said['visibility'] ?? null) === 'private' ? $editions->find($said['id']) : null;
-            $left = $row === null ? [] : $visibility->leftPublic($row);
+            [$left, $foreign] = $row === null ? [[], []] : $visibility->leftPublic($row);
             if ($left !== []) {
                 $listed['editions'][$i]['leftPublic'] = count($left);
+            }
+            if ($foreign !== []) {
+                $listed['editions'][$i]['foreign'] = count($foreign);
             }
         }
         return [$status, $listed];

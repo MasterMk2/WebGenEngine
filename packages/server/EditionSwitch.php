@@ -76,7 +76,7 @@ final class EditionSwitch
     {
         $lock = $this->editions->lock();
         if ($lock === null) {
-            return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'ほかの入れ替えが動いています']];
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
         }
         try {
             [$status, $plan] = $this->plan($id, $input);
@@ -407,8 +407,9 @@ final class EditionSwitch
             $this->pruneBlog($root, $live['api'], $live['db']);
             if ($aPrivate) {
                 // The posts' pictures go with them, from a private live one's data: only those the
-                // posts moved (any version) and the pages now at the root use; the others stay private.
-                $used = $this->mediaUsed($root, array_keys($this->ledger($live['db'])), $live['db'], $plan['moved']);
+                // pages written at the root use (the posts published, the blog's contents, the new
+                // live one's pages); the others, a draft's among them, stay private (§9.3).
+                $used = $this->mediaUsed($root, array_keys($this->ledger($live['db'])));
                 array_push($done['rootMedia'], ...$this->copyMedia($a['siteDir'], $root, $used));
             }
             // Where a page left the root and none is written now: a page that sends on to the past folder.
@@ -627,7 +628,7 @@ final class EditionSwitch
     {
         $lock = $dryRun ? null : $this->editions->lock();
         if (!$dryRun && $lock === null) {
-            return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'ほかの入れ替えが動いています']];
+            return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
         }
         try {
             $last = $this->editions->lastSwitch();
@@ -1092,10 +1093,10 @@ final class EditionSwitch
     }
 
     /**
-     * The pictures used by the posts $posts (their drafts and every version, in $db) and by the
-     * pages at $paths of $dir and the blog's pages there. @return list<string>
+     * The pictures used by the pages at $paths of $dir and by the blog's pages there (its contents and
+     * each post published). @return list<string>
      */
-    private function mediaUsed(string $dir, array $paths, PDO $db, array $posts): array
+    private function mediaUsed(string $dir, array $paths): array
     {
         $texts = [];
         foreach ($paths as $path) {
@@ -1103,17 +1104,8 @@ final class EditionSwitch
                 $texts[] = (string) file_get_contents($dir . '/' . $path);
             }
         }
-        foreach (glob($dir . '/blog/*/index.html') ?: [] as $file) {
+        foreach (array_merge(glob($dir . '/blog/index.html') ?: [], glob($dir . '/blog/*/index.html') ?: []) as $file) {
             $texts[] = (string) file_get_contents($file);
-        }
-        if ($posts !== []) {
-            $marks = implode(',', array_fill(0, count($posts), '?'));
-            $q = $db->prepare("SELECT draft_source FROM pages WHERE id IN ({$marks})");
-            $q->execute(array_values($posts));
-            array_push($texts, ...array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN)));
-            $q = $db->prepare("SELECT source FROM versions WHERE page IN ({$marks})");
-            $q->execute(array_values($posts));
-            array_push($texts, ...array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN)));
         }
         preg_match_all('#media/([0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf))#', implode(PHP_EOL, $texts), $m);
         return array_values(array_unique($m[1]));
