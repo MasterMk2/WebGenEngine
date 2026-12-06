@@ -1,6 +1,6 @@
 # サイトの一生と、WGE と前段の受け持ち（v0）
 
-- 状態: 方針を決めた（2026-12-05 夜、持ち主の決定）。最初の段（写して作る。editions.md §8.2・§8.3）を実装。次の段（「年のサイト」の設定・外す・入れ替え・取り消し。editions.md §8.4）を実装（2026-12-06）
+- 状態: 方針を決めた（2026-12-05 夜、持ち主の決定）。最初の段（写して作る。editions.md §8.2・§8.3）を実装。次の段（「年のサイト」の設定・外す・入れ替え・取り消し。editions.md §8.4）を実装（2026-12-06）。テーマとデータの型の画面（editions.md §8.5）を実装（2026-12-07）
 - 関連: editions.md（エディション）、server.md §6（前段の形）、foundation.md §1・§2（運営者が置くもの・権限）、design.md・plugins.md（前段が中継している WGE の画面）
 
 ## 1. 方針
@@ -29,7 +29,7 @@
 | 作る | ひな形から作る（別のサーバーや次の年へ持ち運ぶ） | — | まだ無い |
 | 用意 | ページ・共通の部分・件を 1 つずつ | エディタ（`index.html`・`posts.html`） | ある |
 | 用意 | 件を表からまとめて入れる・書き出す | — | まだ無い |
-| 用意 | テーマ・型・サイトの設定 | 道 `GET/POST /api/editions/<id>/(theme\|types\|settings)`（editions.md §4）、画面「年のサイト」（設定。editions.md §8.4） | 道はある。設定の画面はある（2026-12-06）。テーマと型の画面は「年のサイト」に足す |
+| 用意 | テーマ・型・サイトの設定 | 道 `GET/POST /api/editions/<id>/(theme\|types\|settings)`（editions.md §4）、画面「年のサイト」（設定は行のパネル。editions.md §8.4。テーマとデータの型は行から開くページ `theme.html`・`types.html`。§8.5） | 道と画面がある（設定 2026-12-06、テーマと型 2026-12-07） |
 | 用意 | 書体・プラグインの有効化 | `design.html`・`plugins.html` | ある |
 | 確かめる | 下見の場所（検索除けつき） | 準備中の書き出し先（editions.md §5） | ある |
 | 確かめる | 公開の依頼と承認 | review.md | ある（前段の形で使うかは前段の中継次第） |
@@ -55,12 +55,13 @@
 - `GET /api/editions/<id>/settings`（`manage` の人だけ。記事の一覧の入口の見分けにも使う）
 - `POST /api/editions`（`manage` の人だけ。待ち時間 300 秒）
 - 管理の画面（2026-12-06。editions.md §8.4）: `POST /api/editions/<id>/(settings|remove|switch/preview|switch)`・`POST /api/editions/undo-switch`（どれも `manage` の人だけ。待ち時間 300 秒）。書体の画面への入口のため、`/e/<id>/editor/design.html` と design.md の道（もう通している）
+- テーマとデータの型の画面（2026-12-07。editions.md §8.5）: 足すものは無い。エディタのファイル（`theme.html`・`theme.mjs`・`theme-core.mjs`・`types.html`・`types.mjs`・`types-core.mjs`・`edition-page.mjs`・`admin-dom.mjs`。名前の形で通していれば済む）、`GET|POST /api/editions/<id>/(theme|types)`（段 2 の道）、`GET /e/<id>/api/(ping|pages)`
 
 ## 6. 次の順番（案）
 
 1. 写して作る（済み）
 2. 「年のサイト」の画面に、設定・外す・入れ替え（下見つき）・取り消しを足す（済み。2026-12-06）
-3. テーマ・型・サイトの設定の画面を、同じところに足す
+3. テーマ・型・サイトの設定の画面を、同じところに足す（済み。設定は 2026-12-06、テーマと型は 2026-12-07）
 4. 中継の照らし合わせ: WGE の側に版つきの「道の一覧」（方法・形・要る権限・待ち時間）を置き、前段の中継の表と試験で照らし合わせる（ずれたら CI で止まる）
 5. 件を表からまとめて入れる・書き出す、ひな形の書き出し・読み込み
 

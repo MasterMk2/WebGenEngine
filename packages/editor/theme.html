@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>テーマ – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">テーマ</span>
+  <div class="group end">
+    <a class="link" href="editions.html">‹ 年のサイトへ戻る</a>
+  </div>
+</header>
+<main class="look" id="look">
+  <div class="look-head">
+    <h1 id="title">テーマ</h1>
+    <p class="posts-hint">サイト全体の色・文字の大きさ・余白・幅などです。書体（文字の形）は「書体」の画面で選びます。</p>
+  </div>
+  <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+  <form class="look-form" id="form" novalidate hidden>
+    <div class="look-notes" id="notes"></div>
+    <div class="look-groups" id="groups"></div>
+    <p class="look-other problem" id="other" role="alert" hidden></p>
+    <div class="look-actions" id="actions">
+      <button type="submit" class="primary" id="save">保存する</button>
+      <button type="button" id="undo" hidden>直す前に戻す</button>
+      <button type="button" id="defaults">既定の値にする</button>
+      <p class="posts-status" id="save-status" role="status" aria-live="polite"></p>
+    </div>
+  </form>
+</main>
+<script type="module" src="theme.mjs"></script>
+</body>
+</html>

@@ -26,6 +26,17 @@ export function editionIn(pathname) {
   return /\/e\/([a-z0-9][a-z0-9-]{0,31})\/editor\/[^/]*$/.exec(pathname)?.[1] ?? null;
 }
 
+/**
+ * The edition a page of one edition's files is about (theme.html, types.html; §8.5): the one its
+ * address's #e=<id> names, else the one it was opened in (/e/<id>/editor/), or null.
+ */
+export function editionAbout(hash, pathname) {
+  return /^#(?:.*&)?e=([a-z0-9][a-z0-9-]{0,31})(?:&|$)/.exec(hash ?? '')?.[1] ?? editionIn(pathname);
+}
+
+/** The address of a page of an edition's files from the editions' screen: beside it, the edition named after # (its own editor may not be served). */
+export const editionPageHref = (page, id) => `${page}.html#e=${id}`;
+
 /** The editions of GET /api/editions, those in the form the server writes; null when it is not that answer. */
 export function readEditions(data) {
   if (data?.wge !== 1 || data.ok !== true || !Array.isArray(data.editions)) return null;
