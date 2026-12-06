@@ -1014,6 +1014,114 @@ foreach ($dataFixture['cases'] as $c) {
     }
 }
 
+// The declaration as the form of the editions' screen changes it (fixtures/declarations.json, run by
+// the editor's types-core.test.mjs too): the form's own rules, asked of Data::fromDeclaration here.
+$decl = json_decode((string) file_get_contents(__DIR__ . '/fixtures/declarations.json'), true, 512, JSON_THROW_ON_ERROR);
+$declKey = static function (array $declaration): ?string {
+    try {
+        Data::fromDeclaration($declaration);
+        return null;
+    } catch (DataError $e) {
+        return $e->key;
+    }
+};
+// A type with a field of every kind (f_<kind>, after its title) and another type for a ref to point to.
+$declField = static fn (string $kind, string $name): array => ['name' => $name, 'label' => $name, 'type' => $kind] + ($kind === 'choice' ? ['values' => ['a']] : []) + ($kind === 'ref' ? ['to' => 'other'] : []);
+$declOf = static function (array $extra = [], array $more = [], array $field = []) use ($decl, $declField): array {
+    $fields = [['name' => 'title', 'label' => '題名', 'type' => 'text']];
+    foreach ($decl['kinds'] as $kind) {
+        $fields[] = array_merge($declField($kind, "f_{$kind}"), $kind === ($field['kind'] ?? null) ? $field['with'] : []);
+    }
+    return ['version' => 1, 'types' => [array_merge(['id' => 'one', 'label' => '一', 'title' => 'title', 'fields' => array_merge($fields, $more)], $extra), ['id' => 'other', 'label' => '他', 'title' => 'n', 'fields' => [['name' => 'n', 'label' => 'n', 'type' => 'text']]]]];
+};
+check($declKey($declOf()) === null, 'declarations.json: a type with a field of every kind is taken');
+check(array_values(array_unique($decl['kinds'])) === $decl['kinds'] && count($decl['kinds']) === 7, 'declarations.json: the kinds');
+check($declKey($declOf([], [['name' => 'x', 'label' => 'x', 'type' => 'number']])) === 'types[0].fields[8].type', 'declarations.json: no other kind');
+// Where each kind may be put: as the place says (one, or a list of up to its max).
+$declAt = static function (string $place, array $names): array {
+    $one = count($names) === 1 ? $names[0] : $names;
+    return match ($place) {
+        'title' => ['title' => $one],
+        'sort', 'table' => [$place => $names],
+        'card.meta' => ['card' => ['meta' => $names]],
+        'links.shown' => ['links' => count($names) === 1 ? [$names[0] => 'f_ref'] : $names],
+        'links.via' => ['links' => ['f_text' => $one]],
+        'logo.image' => ['logo' => ['image' => $one]],
+        'logo.url' => ['logo' => ['image' => 'f_image', 'url' => $one]],
+        default => ['card' => [substr($place, 5) => $one]],
+    };
+};
+foreach ($decl['places'] as $place => $rule) {
+    foreach ($decl['kinds'] as $kind) {
+        $key = $declKey($declOf($declAt($place, ["f_{$kind}"])));
+        $takes = in_array($kind, $rule['kinds'], true);
+        check(($key === null) === $takes, "declarations.json: {$place} " . ($takes ? 'takes' : 'refuses') . " {$kind} (" . ($key ?? 'taken') . ')');
+    }
+    // As many as its max of one kind it takes, and one more.
+    $kind = $rule['kinds'][0];
+    $more = [];
+    for ($n = 1; $n <= $rule['max'] + 1; $n++) {
+        $more[] = $declField($kind, "m{$n}");
+    }
+    $names = array_map(static fn (array $f): string => $f['name'], $more);
+    if ($rule['max'] > 1) {
+        check($declKey($declOf($declAt($place, array_slice($names, 0, $rule['max'])), $more)) === null, "declarations.json: {$place} takes {$rule['max']}");
+        check($declKey($declOf($declAt($place, $names), $more)) !== null, "declarations.json: {$place} refuses " . ($rule['max'] + 1));
+    } else {
+        check($declKey($declOf($declAt($place, array_slice($names, 0, 2)), $more)) !== null, "declarations.json: {$place} takes one, never a list");
+    }
+}
+// How many and how long.
+$limits = $decl['limits'];
+$declTypes = static fn (int $n): array => ['version' => 1, 'types' => array_map(static fn (int $i): array => ['id' => "t{$i}", 'label' => 't', 'title' => 'n', 'fields' => [['name' => 'n', 'label' => 'n', 'type' => 'text']]], range(1, $n))];
+check($declKey($declTypes($limits['types'])) === null && $declKey($declTypes($limits['types'] + 1)) === 'types', "declarations.json: {$limits['types']} types at most");
+$declFields = static fn (int $n): array => ['version' => 1, 'types' => [['id' => 't', 'label' => 't', 'title' => 'f1', 'fields' => array_map(static fn (int $i): array => ['name' => "f{$i}", 'label' => 'f', 'type' => 'text'], range(1, $n))]]];
+check($declKey($declFields($limits['fields'])) === null && $declKey($declFields($limits['fields'] + 1)) === 'types[0].fields', "declarations.json: {$limits['fields']} fields at most");
+$at = static fn (string $kind): string => 'types[0].fields[' . (array_search($kind, $decl['kinds'], true) + 1) . ']';
+$declValues = static fn (int $n): array => $declOf([], [], ['kind' => 'choice', 'with' => ['values' => array_map(static fn (int $i): string => "v{$i}", range(1, $n))]]);
+check($declKey($declValues($limits['values'])) === null && $declKey($declValues($limits['values'] + 1)) === $at('choice') . '.values', "declarations.json: {$limits['values']} values at most");
+check($declKey($declOf(['label' => str_repeat('あ', $limits['label'])])) === null && $declKey($declOf(['label' => str_repeat('あ', $limits['label'] + 1)])) === 'types[0].label', "declarations.json: a name of {$limits['label']} characters at most");
+check($declKey($declOf([], [], ['kind' => 'choice', 'with' => ['values' => [str_repeat('あ', $limits['label'])]]])) === null && $declKey($declOf([], [], ['kind' => 'choice', 'with' => ['values' => [str_repeat('あ', $limits['label'] + 1)]]])) === $at('choice') . '.values[0]', 'declarations.json: a value as long as a name');
+$declHint = static fn (int $n): array => $declOf([], [], ['kind' => 'url', 'with' => ['hint' => str_repeat('あ', $n)]]);
+check($declKey($declHint($limits['hint'])) === null && $declKey($declHint($limits['hint'] + 1)) === $at('url') . '.hint', "declarations.json: a hint of {$limits['hint']} characters at most");
+$declNote = static fn (int $n): array => $declOf([], [], ['kind' => 'choice', 'with' => ['notes' => ['a' => str_repeat('あ', $n)]]]);
+check($declKey($declNote($limits['note'])) === null && $declKey($declNote($limits['note'] + 1)) === $at('choice') . '.notes.a', "declarations.json: a note of {$limits['note']} characters at most");
+foreach ($decl['kinds'] as $kind) {
+    $max = $limits['max'][$kind] ?? null;
+    $where = $at($kind) . '.max';
+    if ($max === null) {
+        check($declKey($declOf([], [], ['kind' => $kind, 'with' => ['max' => 1]])) === $where, "declarations.json: no length for {$kind}");
+        continue;
+    }
+    check($declKey($declOf([], [], ['kind' => $kind, 'with' => ['max' => $max]])) === null && $declKey($declOf([], [], ['kind' => $kind, 'with' => ['max' => $max + 1]])) === $where, "declarations.json: a length of {$max} at most for {$kind}");
+    check($declKey($declOf([], [], ['kind' => $kind, 'with' => ['max' => 0]])) === $where, "declarations.json: a length of 1 at least for {$kind}");
+    check(Data::fromDeclaration($declOf())->type('one')['fields']["f_{$kind}"]['max'] === $limits['maxDefault'][$kind], "declarations.json: {$kind} is {$limits['maxDefault'][$kind]} long without one");
+}
+$side = $limits['maxSide'];
+$declSide = static fn (string $kind, int $n): ?string => $declKey($declOf([], [], ['kind' => $kind, 'with' => ['maxSide' => $n]]));
+check($declSide('image', $side['min']) === null && $declSide('image', $side['max']) === null, 'declarations.json: a picture\'s side within its limits');
+check($declSide('image', $side['min'] - 1) === $at('image') . '.maxSide' && $declSide('image', $side['max'] + 1) === $at('image') . '.maxSide' && $declSide('text', $side['min']) === $at('text') . '.maxSide', 'declarations.json: a side out of them, or of another kind, is refused');
+foreach ($decl['kinds'] as $kind) {
+    $key = $declKey($declOf([], [], ['kind' => $kind, 'with' => ['translate' => true]]));
+    check(($key === null) === in_array($kind, $limits['translate'], true), "declarations.json: translating {$kind} (" . ($key ?? 'taken') . ')');
+}
+// The form of an id.
+foreach (['type', 'field'] as $what) {
+    foreach (['ok' => true, 'refused' => false] as $set => $takes) {
+        foreach ($decl['ids'][$what][$set] as $id) {
+            $declaration = $what === 'type' ? $declOf(['id' => $id]) : $declOf([], [['name' => $id, 'label' => 'x', 'type' => 'text']]);
+            check(($declKey($declaration) === null) === $takes, "declarations.json: the {$what} id " . json_encode($id, JSON_UNESCAPED_UNICODE) . ($takes ? ' is taken' : ' is refused'));
+        }
+    }
+}
+foreach ($decl['refused'] as $c) {
+    check($declKey($c['declaration']) === $c['key'], "declarations.json: {$c['name']}: " . ($declKey($c['declaration']) ?? 'taken'));
+}
+foreach ($decl['operations'] as $c) {
+    check($declKey($c['before']) === null, "declarations.json: {$c['name']}: before");
+    check($c['after'] === null || $declKey($c['after']) === null, "declarations.json: {$c['name']}: after (" . ($c['after'] === null ? 'none' : ($declKey($c['after']) ?? 'taken')) . ')');
+}
+
 // The declaration (data.md §2): each mistake is refused, naming where it is.
 $okType = ['id' => 'event', 'label' => '企画', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]];
 $withType = static fn (array $change): array => ['version' => 1, 'types' => [array_merge($okType, $change)]];
