@@ -330,19 +330,7 @@ $body = json_encode(['source' => "<Section>
 $ts = (string) (int) floor(microtime(true) * 1000);
 $nn = $nonce();
 $held = fsockopen('127.0.0.1', $port, $errno, $errstr, 5);
-fwrite($held, "POST /e/2027/api/pages/top/draft HTTP/1.1
-Host: 127.0.0.1:{$port}
-x-svc-client: {$client}
-x-svc-timestamp: {$ts}
-x-svc-nonce: {$nn}
-x-svc-actor: tester
-x-svc-signature: " . SvcAuth::sign($key, $client, 'POST', '/e/2027/api/pages/top/draft', $ts, $nn, 'tester', $body) . "
-content-type: application/json
-x-wge-request: 1
-Content-Length: " . strlen($body) . "
-Connection: close
-
-" . $body);
+fwrite($held, "POST /e/2027/api/pages/top/draft HTTP/1.1\r\nHost: 127.0.0.1:{$port}\r\nx-svc-client: {$client}\r\nx-svc-timestamp: {$ts}\r\nx-svc-nonce: {$nn}\r\nx-svc-actor: tester\r\nx-svc-signature: " . SvcAuth::sign($key, $client, 'POST', '/e/2027/api/pages/top/draft', $ts, $nn, 'tester', $body) . "\r\ncontent-type: application/json\r\nx-wge-request: 1\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
 usleep(700_000);
 [$s, , $b] = $post('/api/editions/2027/visibility', ['visibility' => 'public']);
 unlink($data . '/.test-wait-writing');
@@ -351,6 +339,25 @@ $heldAnswer = (string) stream_get_contents($held);
 fclose($held);
 check($s === 409 && ($b['reason'] ?? null) === 'busy' && ($b['message'] ?? null) === Editions::BUSY && preg_match('#^HTTP/\S+ (200|409)#', $heldAnswer) === 1, 'while a save writes, the way an edition is shown is not changed (busy); the save ends');
 check(($editionOf('2027')['visibility'] ?? null) === 'noindex' && $snapshot($p27) === $prev0, 'and nothing moved');
+// Held only for a moment (a list read, a short save): a person's change waits for it, and is done.
+$lockFile = fopen($data . '/.editions.lock', 'c');
+flock($lockFile, LOCK_SH);
+$t0 = microtime(true);
+$body = json_encode(['visibility' => 'public']);
+$ts = (string) (int) floor(microtime(true) * 1000);
+$nn = $nonce();
+$sock = fsockopen('127.0.0.1', $port, $errno, $errstr, 5);
+fwrite($sock, "POST /api/editions/2027/visibility HTTP/1.1\r\nHost: 127.0.0.1:{$port}\r\nx-svc-client: {$client}\r\nx-svc-timestamp: {$ts}\r\nx-svc-nonce: {$nn}\r\nx-svc-actor: tester\r\nx-svc-signature: " . SvcAuth::sign($key, $client, 'POST', '/api/editions/2027/visibility', $ts, $nn, 'tester', $body) . "\r\ncontent-type: application/json\r\nx-wge-request: 1\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n" . $body);
+usleep(500_000);
+flock($lockFile, LOCK_UN);
+fclose($lockFile);
+stream_set_timeout($sock, 60);
+$waited = (string) stream_get_contents($sock);
+fclose($sock);
+clearstatcache();
+check(preg_match('#^HTTP/\S+ 200#', $waited) === 1 && microtime(true) - $t0 >= 0.4 && ($editionOf('2027')['visibility'] ?? null) === 'public', 'a lock held for half a second: the change waits for it and is done (not busy)');
+[$s] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
+check($s === 200 && $snapshot($p27) === $prev0, 'and back as it was');
 
 // ------------------------------------------------- noindex: the live one, and back
 

@@ -196,7 +196,8 @@ function toggle(kind, e) {
   }
   renderList();
   renderLastSwitch();
-  open?.el.querySelector('input:not([disabled]), select:not([disabled]), button:not([disabled])')?.focus();
+  // A panel may name what takes the focus (見せ方: the way it is shown now, so the arrows move from it).
+  (open?.first ?? open?.el.querySelector('input:not([disabled]), select:not([disabled]), button:not([disabled])'))?.focus();
 }
 
 function closePanel() {
@@ -557,13 +558,13 @@ function removePanel(e) {
 function visibilityPanel(e) {
   const stopping = (to) => e.state === 'live' && to === 'private' && e.visibility !== 'private';
   const el = panel(`「${e.label}」の見せ方`);
-  el.append(text('p', '', `今は「${visibilityBadge(e)}」です。${stateLine(e)}。`));
+  el.append(text('p', '', `今の見せ方は「${visibilityBadge(e)}」です。`));
   const name = newId('v');
   const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: '見せ方を選ぶ' }));
   for (const c of visibilityChoices(e)) {
     choices.append(h('label', {},
       h('input', { type: 'radio', name, value: c.value, checked: c.value === e.visibility }),
-      ` ${c.label}${c.own ? '（この状態のふつう）' : ''}${c.value === e.visibility ? '（今）' : ''} `,
+      ` ${c.label}${c.value === e.visibility || c.own ? `（${[c.value === e.visibility && '今', c.own && 'この状態のふつう'].filter(Boolean).join('・')}）` : ''} `,
       text('span', 'choice-note', c.note)));
   }
   const chosen = () => choices.querySelector('input:checked')?.value ?? e.visibility;
@@ -586,7 +587,9 @@ function visibilityPanel(e) {
     go.textContent = stopping(to) ? '公開を停止する' : e.state === 'live' && e.visibility === 'private' && to !== 'private' ? '公開を再開する' : '見せ方を変える';
     const reason = to === e.visibility ? '今の見せ方と同じです。ほかの見せ方を選んでください。'
       : stopping(to) && typed.input.value.trim() !== e.label ? '名札を打つと押せます。' : '';
-    go.disabled = reason !== '' || sending || switching;
+    // While one is sent the button is held by the send itself (sends() refuses a second one): after a
+    // refusal it is ready again at once.
+    go.disabled = reason !== '' || switching;
     why.textContent = switching ? '入れ替えなどが動いています。終わるまで待ってください。' : reason;
   }
   choices.addEventListener('change', () => {
@@ -650,7 +653,6 @@ function visibilityPanel(e) {
     });
     el.append(h('section', { class: 'edition-private-tools' },
       text('h4', '', '非公開のあいだ'),
-      ...leftWords(e).map((l) => text('p', `edition-note ${l.kind}`, l.text)),
       h('div', { class: 'tool-row' },
         h('button', { type: 'button', 'data-kind': 'sweep', text: '片付ける', disabled: sending || switching, onclick: ask({ sweep: true }, (res) => sweepDone(res, e)) }),
         text('p', 'posts-hint', `${e.state === 'live' ? 'サイトの根' : '前に配っていた場所'}に、この編集サーバーが残したファイルを消します。消すのは、非公開にしたときにこの編集サーバーが書いていたのと同じ中身のファイルだけです。手で置かれたファイルや、書き換えられたファイルは消しません（あれば名前を知らせます）。`)),
@@ -659,7 +661,7 @@ function visibilityPanel(e) {
         text('p', 'posts-hint', 'これまでに「委員に見せる」で開いた人を、見られなくします（ブラウザに残った鍵を切ります）。見るには、前段から開き直します。')),
       said));
   }
-  return { el, dirty: () => chosen() !== e.visibility || typed.input.value.trim() !== '' };
+  return { el, dirty: () => chosen() !== e.visibility || typed.input.value.trim() !== '', first: choices.querySelector('input:checked') };
 }
 
 // ------------------------------------------------------------ 入れ替え (editions.md §9)

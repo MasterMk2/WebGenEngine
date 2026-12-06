@@ -80,7 +80,7 @@ final class EditionVisibility
             return [404, ['ok' => false, 'reason' => 'edition-unknown']];
         }
         // As a switch: its files move, so nothing else writes meanwhile (editions.md §6).
-        $lock = $this->editions->lock();
+        $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
             return [409, ['ok' => false, 'reason' => 'busy', 'message' => Editions::BUSY]];
         }
