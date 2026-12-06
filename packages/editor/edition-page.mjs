@@ -1,12 +1,13 @@
 // What the pages that change one edition's files share (theme.html, types.html; docs/design/editions.md
-// §8.5): opened from a row of the editions' screen at <root>/e/<id>/editor/, they call the server's own
-// ways at its root (/api/editions/<id>/…, editions-core.mjs's serverRoot) and the edition's own ways
-// under /e/<id>/api/. A write may take long and its answer may not come (§6): then the list is read
-// again until it tells whether the server is still at it, and the page reads what it wrote.
+// §8.5): opened from a row of the editions' screen, beside it (#e=<id> names the edition: one whose
+// files are wrong cannot serve its own editor, and these pages are where they are put right), they call
+// the server's own ways at its root (/api/editions/<id>/…, editions-core.mjs's serverRoot) and read the
+// edition's own under /e/<id>/api/. A write may take long and its answer may not come (§6): then the
+// list is read again until it tells whether the server is still at it, and the page reads what it wrote.
 
 import { status, text } from './admin-dom.mjs';
 import { STATE_WORDS } from './edition-core.mjs';
-import { answerOf, editionIn, manageRefusal, readList, serverRoot } from './editions-core.mjs';
+import { answerOf, editionAbout, manageRefusal, readList, serverRoot } from './editions-core.mjs';
 
 export const root = serverRoot(location.pathname) ?? '../';
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
@@ -50,7 +51,7 @@ export async function settle(check, onRunning) {
 
 /**
  * The edition this page is about, from the list: { id, label, state }; null when it cannot be had (said
- * on $line). Opened without /e/<id>, the page moves to the live one's own address (as the editor does).
+ * on $line). The one named by #e=<id>, else the one of the page's address, else the live one.
  */
 export async function thisEdition(line, what) {
   const res = await call('/editions');
@@ -59,15 +60,8 @@ export async function thisEdition(line, what) {
     status(line, res.reason === 'not-found' ? 'この編集サーバーには、年のサイトがありません。' : manageRefusal(res, '年のサイトの一覧を読めませんでした。'), 'error');
     return null;
   }
-  const here = editionIn(location.pathname);
-  if (here === null) {
-    const live = list.editions.find((e) => e.state === 'live');
-    if (live !== undefined) {
-      location.replace(`${root}e/${live.id}/editor/${location.pathname.split('/').pop()}${location.hash}`);
-      return null;
-    }
-  }
-  const e = list.editions.find((x) => x.id === here) ?? null;
+  const id = editionAbout(location.hash, location.pathname) ?? list.editions.find((x) => x.state === 'live')?.id;
+  const e = list.editions.find((x) => x.id === id) ?? null;
   if (e === null) {
     status(line, `この年のサイトは見つかりません（外されたかもしれません）。「年のサイト」の一覧から開き直してください。`, 'error');
     return null;

@@ -510,6 +510,17 @@ function keysOf(place) {
   return [own && `t${i}.${own}`, place.part === 'card' ? `t${i}.card` : null, `t${i}.type`].filter(Boolean);
 }
 
+/** The part of the form a problem is about: its type shown, the focus on its field (or on its note's part, or the type in the list). */
+function goTo(place) {
+  if (place.type === null) return;
+  if (place.type !== sel) choose(place.type);
+  const at = noteFor(place);
+  at?.note.closest('details')?.setAttribute('open', '');
+  const target = at?.input ?? at?.note.closest('.form-field, fieldset')?.querySelector('input, select, button') ?? document.querySelector(`[data-k="nav.${place.type}"]`);
+  target?.focus();
+  target?.scrollIntoView({ block: 'center' });
+}
+
 /** Where a problem is, in words: the type, and the field. */
 function whereWords(place) {
   const t = place.type !== null ? form.decl.types[place.type] : null;
@@ -532,7 +543,7 @@ function showCheck() {
     line.classList.add('problem');
     line.append(`このままでは保存できません。${whereWords(checked.place)}: ${checked.words}`);
     if (checked.place.type !== null && checked.place.type !== sel) {
-      line.append(' ', h('button', { type: 'button', onclick: () => choose(checked.place.type, keysOf(checked.place).map((key) => document.querySelector(`[data-k="${CSS.escape(key)}"]`) ? key : null).find(Boolean) ?? `nav.${checked.place.type}`) }, 'その型を開く'));
+      line.append(' ', h('button', { type: 'button', onclick: () => goTo(checked.place) }, 'その型を開く'));
     }
     return;
   }
@@ -617,10 +628,7 @@ async function saveClicked() {
   $('save').textContent = '保存する';
   buttons();
   if (fresh.state === 'problem') {
-    if (fresh.place.type !== null && fresh.place.type !== sel) choose(fresh.place.type);
-    const at = noteFor(fresh.place);
-    const key = at?.input?.dataset?.k ?? keysOf(fresh.place).find((x) => document.querySelector(`[data-k="${CSS.escape(x)}"]`));
-    if (key) document.querySelector(`[data-k="${CSS.escape(key)}"]`)?.focus();
+    goTo(fresh.place);
     status($('save-status'), '直すところがあります。赤字のところを見てください。', 'error');
     return;
   }

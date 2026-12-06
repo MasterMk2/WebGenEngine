@@ -19,6 +19,7 @@
 
 サイトのとき（`WGE_SITE_NAME`）だけ読む。形が違えば何も配らない（503。`--rebuild` では終了コード 1）。テーマ（rendering.md §4）と同じ扱い。WGE には既定の型を入れない（型はサイトのもの）。
 
+- 注（2026-12-07）: エディタの「年のサイト」から開くデータの型の画面（`types.html`。editions.md §8.5）で、この宣言の全部の項目（`page`・`table`・`links`・`logo`・`i18n`・`translate`・`notes`・`hint`・`maxSide` を含む）を直せる。宣言の正しさは `dryRun` でこのサーバーに聞く。画面が持つ規則（どの種類の項目がどこに置けるか・数と長さ・id の形）は `fixtures/declarations.json` で `Data.php` と照らす（`test.php` と `types-core.test.mjs`）
 - 注（2026-12-05）: 前段の形では、運営者がファイルを置くほかに、`POST /api/editions/{id}/types`（前段が `manage` の人にだけ通す）でもこのファイルを置ける（editions.md §4・§6）。書く前にこの節の検査と、有効なプラグインの型との合わせ（plugins.md §3 の `clash` になるものは断る）をし、前の版を `history/` に残し、公開したページを書き直す。`dryRun` で、型が消える件・合わなくなる件の数を先に見られる。台帳（エディション）が無いサーバーには、この道は無い
 
 ```json

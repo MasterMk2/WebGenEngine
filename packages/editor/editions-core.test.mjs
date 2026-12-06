@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, fileRows, manageRefusal, pendingWords, planLines, postsToChoose, problemWords,
+  answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionAbout, editionIn, editionPageHref, fileRows, manageRefusal, pendingWords, planLines, postsToChoose, problemWords,
   readEditions, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings, serverRoot, settingsBody,
   settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
 } from './editions-core.mjs';
@@ -16,6 +16,16 @@ test('the server\'s own ways are at its root, also from an edition\'s editor', (
   assert.equal(serverRoot('/editions.html'), null);
   assert.equal(editionIn('/site-editor/e/2027/editor/editions.html'), '2027');
   assert.equal(editionIn('/site-editor/editor/editions.html'), null);
+});
+
+test('a page of the files of an edition: the edition named after #, else the one of its address', () => {
+  assert.equal(editionPageHref('types', '2027'), 'types.html#e=2027');
+  assert.equal(editionAbout('#e=2027', '/site-editor/e/2026/editor/types.html'), '2027', 'opened beside the list of another');
+  assert.equal(editionAbout('#x=1&e=2026-thanks', '/e/2026/editor/types.html'), '2026-thanks');
+  assert.equal(editionAbout('', '/site-editor/e/2026/editor/types.html'), '2026');
+  assert.equal(editionAbout('#e=Bad!', '/site-editor/e/2026/editor/types.html'), '2026', 'not an id: that of the address');
+  assert.equal(editionAbout('#e=2027x&', '/editor/types.html'), '2027x');
+  assert.equal(editionAbout('', '/site-editor/editor/types.html'), null);
 });
 
 test('the list of editions, in the form the server writes it', () => {

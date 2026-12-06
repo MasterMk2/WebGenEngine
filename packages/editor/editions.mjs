@@ -14,7 +14,7 @@
 import { field, fieldNote, h, newId, status, text } from './admin-dom.mjs';
 import { STATE_WORDS } from './edition-core.mjs';
 import {
-  LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, fileRows, manageRefusal, otherNameKey, pendingWords,
+  LANG_CHOICES, WHAT, answerOf, archivePathProblem, checkNew, createBody, createOutcome, editionIn, editionPageHref, fileRows, manageRefusal, otherNameKey, pendingWords,
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
   serverRoot, settingsBody, settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
 } from './editions-core.mjs';
@@ -101,12 +101,13 @@ function renderList() {
     const editor = text('a', '', e.state === 'past' ? '編集の画面で見る' : '編集の画面を開く');
     editor.href = `${root}e/${e.id}/editor/posts.html`;
     actions.append(editor);
-    // Its theme and data types (theme.html, types.html; §8.5) and the fonts, chosen on the design
+    // Its theme and data types (theme.html, types.html; §8.5: beside this page, the edition named after
+    // #, since one whose files are wrong cannot serve its own editor) and the fonts, chosen on the design
     // screen (design.md), each on a page of its own; a past one is kept as it was.
     if (manage && e.state !== 'past') {
       for (const [page, words] of [['theme', 'テーマ'], ['design', '書体'], ['types', 'データの型']]) {
         const link = text('a', '', words);
-        link.href = `${root}e/${e.id}/editor/${page}.html`;
+        link.href = page === 'design' ? `${root}e/${e.id}/editor/design.html` : editionPageHref(page, e.id);
         actions.append(link);
       }
     }
