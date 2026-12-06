@@ -121,6 +121,28 @@ export function readAffected(v) {
   })) : [];
 }
 
+/**
+ * What a change would do to the things, apart from what is so already: dryRun counts every thing that
+ * does not fit the declaration sent, also one that did not fit the one read. $already is dryRun's answer
+ * for the declaration read. { fresh, old }: by type and reason, the things the change would take off or
+ * leave not fitting, and those that do not fit already (unchanged by it).
+ */
+export function splitAffected(affected, already = []) {
+  const before = new Map(already.map((a) => [`${a.type}|${a.reason}`, new Set(a.ids)]));
+  const fresh = [];
+  const old = [];
+  for (const a of affected) {
+    const was = before.get(`${a.type}|${a.reason}`) ?? new Set();
+    const now = a.ids.filter((id) => !was.has(id));
+    const kept = a.ids.filter((id) => was.has(id));
+    // Without the ids (an answer that does not list them), every one counts as the change's.
+    if (a.ids.length === 0) fresh.push(a);
+    if (now.length > 0) fresh.push({ ...a, items: now.length, ids: now });
+    if (kept.length > 0) old.push({ ...a, items: kept.length, ids: kept });
+  }
+  return { fresh, old };
+}
+
 /** What a change does to the things, in words (editions.md §4: removed, invalid). */
 export function affectedWords(a) {
   return a.reason === 'removed'

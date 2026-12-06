@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   addField, addType, affectedWords, changed, declToSend, FIELD_NAME, fieldsFor, fieldWords, formOf, idFromName, KIND_WORDS, KINDS, LIMITS, OPERATIONS, otherLangs, pageAddress,
-  pageChoices, pagePathOf, placeOf, PLACES, pointing, readAffected, readTypes, refusalWords, removeType, renameType, sameDecl, setTypeKey, setWords, TYPE_ID, typeIdTyped,
+  pageChoices, pagePathOf, placeOf, PLACES, pointing, readAffected, readTypes, refusalWords, removeType, renameType, sameDecl, setTypeKey, setWords, splitAffected, TYPE_ID, typeIdTyped,
   typesBody, typeWords, uniqueId, withAutoIds,
 } from './types-core.mjs';
 
@@ -137,6 +137,17 @@ test('what a change does to the things, in words', () => {
   assert.match(affectedWords(a[0]), /「出展」の型を消すので、その件 3 件がページにも一覧にも出なくなります/);
   assert.match(affectedWords(a[1]), /「slot」の件 1 件が、新しい項目に合わなくなります/);
   assert.deepEqual(readAffected('x'), []);
+});
+
+test('what a change does to the things, apart from those that do not fit already', () => {
+  const now = readAffected([{ type: 'exhibitor', label: '出展', reason: 'invalid', items: 3, ids: ['a', 'b', 'c'] }, { type: 'slot', label: '時間', reason: 'removed', items: 1, ids: ['s'] }]);
+  const read = readAffected([{ type: 'exhibitor', label: '出展', reason: 'invalid', items: 2, ids: ['a', 'c'] }]);
+  const { fresh, old } = splitAffected(now, read);
+  assert.deepEqual(fresh.map((a) => [a.type, a.reason, a.items, a.ids]), [['exhibitor', 'invalid', 1, ['b']], ['slot', 'removed', 1, ['s']]]);
+  assert.deepEqual(old.map((a) => [a.type, a.items, a.ids]), [['exhibitor', 2, ['a', 'c']]]);
+  assert.deepEqual(splitAffected(now, []).fresh, now, 'nothing known before: all are the change\'s');
+  assert.deepEqual(splitAffected(readAffected([{ type: 'x', reason: 'invalid', items: 2, ids: [] }]), read).fresh.map((a) => a.items), [2], 'without ids, every one counts');
+  assert.deepEqual(splitAffected([], read), { fresh: [], old: [] });
 });
 
 test('the pages to list a type\'s things on: the site\'s own, no translation, no header', () => {
