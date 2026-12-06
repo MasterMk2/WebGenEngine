@@ -51,6 +51,12 @@
 // or by the front with POST /api/editions/<id>/switch/preview, …/switch and /api/editions/undo-switch.
 // The front may also change an edition's settings, theme and types, and take one being prepared off
 // (GET|POST /api/editions/<id>/settings, …/theme, …/types; POST …/remove; editions.md §4, §6, §8.1).
+// How an edition is shown (public, noindex or private; editions.md §5.1) is changed with
+//   php packages/server/trusted-front.php --edition-visibility <id> --visibility <public|noindex|private> [--confirm <name tag>]
+// or by the front with POST /api/editions/<id>/visibility (the live one made private needs its name tag).
+//   WGE_VIEW_ORIGIN   https://host[:port]: the origin private editions are viewed on, at /_view/<id>/, with
+//                     a ticket the front signs (docs/design/server.md §6.5). Never the front's origin: the
+//                     entrance web server of that origin passes /_view/ alone on to this server.
 // Without a usable key and client ID nothing is served: it never falls back to router.php's
 // open behaviour.
 
@@ -76,6 +82,9 @@ require __DIR__ . '/EditionSwitch.php';
 require __DIR__ . '/EditionAdmin.php';
 require __DIR__ . '/EditionCopy.php';
 require __DIR__ . '/MovedPages.php';
+require __DIR__ . '/StoppedPages.php';
+require __DIR__ . '/EditionVisibility.php';
+require __DIR__ . '/PrivateView.php';
 require __DIR__ . '/../source/php/Fonts.php';
 
 use WebGenEngine\Server\Api;
@@ -86,6 +95,7 @@ use WebGenEngine\Server\Design;
 use WebGenEngine\Server\EditionAdmin;
 use WebGenEngine\Server\EditionCopy;
 use WebGenEngine\Server\EditionSwitch;
+use WebGenEngine\Server\EditionVisibility;
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Data;
@@ -93,8 +103,10 @@ use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Front;
 use WebGenEngine\Server\MovedPages;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\PrivateView;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
+use WebGenEngine\Server\StoppedPages;
 use WebGenEngine\Server\SvcAuth;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
@@ -108,13 +120,14 @@ $cronRun = in_array('--cron', $args, true);
 $createRun = in_array('--edition-create', $args, true);
 $switchRun = in_array('--edition-switch', $args, true);
 $undoRun = in_array('--edition-switch-undo', $args, true);
+$visibilityRun = in_array('--edition-visibility', $args, true);
 // A command line option's value: the word after it ("" when it is the last), null when it is not there.
 $option = static function (string $name) use ($args): ?string {
     $at = array_search($name, $args, true);
     return $at === false ? null : (string) ($args[$at + 1] ?? '');
 };
-$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun): bool {
-    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun) {
+$refuse = static function (string $why) use ($rebuild, $cronRun, $createRun, $switchRun, $undoRun, $visibilityRun): bool {
+    if ($rebuild || $cronRun || $createRun || $switchRun || $undoRun || $visibilityRun) {
         fwrite(STDERR, 'wge: ' . $why . "\n");
         exit(1);
     }
@@ -143,6 +156,11 @@ if ($previewUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $previewUrl) !
     return $refuse('WGE_PREVIEW_URL must be an http:// or https:// address');
 }
 $previewDir = getenv('WGE_PREVIEW_DIR') ?: null;
+// The origin private editions are viewed on (editions.md §5.1): none, and there is no such way.
+$viewOrigin = getenv('WGE_VIEW_ORIGIN') ?: null;
+if ($viewOrigin !== null && !PrivateView::validOrigin($viewOrigin)) {
+    return $refuse('WGE_VIEW_ORIGIN must be an https:// origin (a host and a port at most, no path)');
+}
 
 $packages = dirname(__DIR__);
 $data = getenv('WGE_DATA') ?: __DIR__ . '/data';
@@ -198,9 +216,11 @@ $cron = new Cron($db, $data, command: PHP_SAPI === 'cli' ? [] : Cron::command(PH
 // The backups in each edition's backups/ (operations.md §3); WGE_BACKUPS=0 stops the daily ones.
 $dailyBackups = !in_array(strtolower(trim((string) getenv('WGE_BACKUPS'))), ['0', 'off', 'false', 'no'], true);
 $env = static fn (string $name): string => (string) getenv($name);
-$editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl, testHook: $testHook);
+$editions = new Editions($db, $data, $site, $siteUrl, $previewDir, $previewUrl, testHook: $testHook, viewOrigin: $viewOrigin);
 // The pages a switch put at the root for those moved to a past edition's folder (editions.md §9.2).
 $movedPages = new MovedPages($db);
+// The pages put at the root while the live edition is private (editions.md §5.2).
+$stoppedPages = new StoppedPages($db);
 
 /**
  * Opens one edition (editions.md §3, §4): its theme, design, settings and data types, and the Api
@@ -295,8 +315,9 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
         ? ['depth' => substr_count($row['archive_path'], '/') + 1, 'first' => array_merge(['blog'], $editions->archiveFirsts($row['id']))]
         : null;
     try {
-        // Only the one written at the root may write over the pages switches put there (§9.2).
-        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row), $row['state'] === 'preparing', $outer, $outer === null ? $editions->archiveFirsts() : [], $row['state'] === 'live' ? $movedPages : null);
+        // Only the one written at the root may write over the pages switches put there (§9.2): a
+        // private live one is written in its data. Its pages say noindex as it is shown (§5.1).
+        return $open($dataDir, $editions->siteDirOf($row), $editions->siteUrlOf($row), $get, $nameOf, $first ? $db : $openDatabase($dataDir), Editions::said($row), Editions::noindexOf($row), $outer, $outer === null ? $editions->archiveFirsts() : [], $row['state'] === 'live' && !Editions::isPrivate($row) ? $movedPages : null);
     } catch (\Throwable $e) {
         return $e->getMessage();
     }
@@ -304,11 +325,13 @@ $openEdition = static function (array $row) use ($editions, $env, $envNames, $op
 
 // Switching (editions.md §9): on the command line, as the operator runs it; the report as JSON.
 $failAt = (string) getenv('WGE_TEST_SWITCH_FAIL');
-$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages);
+$switcher = new EditionSwitch($editions, $openEdition, $site, in_array($failAt, EditionSwitch::STEPS, true) ? $failAt : null, $movedPages, $stoppedPages);
 // An edition's settings, theme and types, and taking one off, for the front (editions.md §4, §6, §8.1).
 $admin = new EditionAdmin($editions, $openEdition, static fn (string $dir): PDO => $dir === $data ? $db : $openDatabase($dir), $packages . '/source', $env, $previewDir, $testHook);
 // Made as a copy of another (editions.md §8): its pages, parts, things, design and pictures.
 $copier = new EditionCopy($editions, $openEdition, $format, testHook: $testHook);
+// How each is shown: public, noindex or private (editions.md §5.1).
+$visibility = new EditionVisibility($editions, $openEdition, $env, $site, $movedPages, $stoppedPages, $testHook);
 // A command line option's list: the words between commas, none when it is not there or empty.
 $list = static fn (?string $value): array => $value === null || trim($value) === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $value)), static fn (string $v): bool => $v !== ''));
 
@@ -358,6 +381,19 @@ if ($createRun) {
         fwrite(STDOUT, json_encode($reply['copied'], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
     }
     exit(0);
+}
+if ($visibilityRun) {
+    if (!$editions->exist()) {
+        fwrite(STDERR, "wge: this server keeps no editions\n");
+        exit(1);
+    }
+    $input = ['visibility' => $option('--visibility')];
+    if ($option('--confirm') !== null) {
+        $input['confirm'] = $option('--confirm');
+    }
+    [$status, $reply] = $visibility->change((string) $option('--edition-visibility'), $input);
+    fwrite(STDOUT, json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    exit($status === 200 && ($reply['ok'] ?? false) === true ? 0 : 1);
 }
 if ($switchRun || $undoRun) {
     if (!$editions->exist()) {
@@ -472,7 +508,7 @@ $front = new Front(
     // POST /api/editions makes one; GET lists them once there are any (editions.md §6, §8). The
     // switch, its look first, and taking the last one back (§9). An edition's settings, theme and
     // types, and taking one off (§4, §8.1).
-    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher, $admin, $copier): ?array {
+    editions: static function (string $method, string $path, string $body, array $headers) use ($editions, $env, $switcher, $admin, $copier, $visibility): ?array {
         // Without editions, these ways are not here (answered as any way the API does not have).
         if ($path !== '/api/editions' && !$editions->exist()) {
             return null;
@@ -495,10 +531,16 @@ $front = new Front(
             if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types|remove)$#D', $path, $m) === 1) {
                 return $admin->post($m[1], $m[2], $body);
             }
+            if (preg_match('#^/api/editions/(' . Editions::ID . ')/visibility$#D', $path, $m) === 1) {
+                return $visibility->change($m[1], json_decode($body, true));
+            }
             return $editions->create(json_decode($body, true), $env, $copier);
         }
         if (preg_match('#^/api/editions/(' . Editions::ID . ')/(settings|theme|types)$#D', $path, $m) === 1) {
             return $method === 'GET' ? $admin->get($m[1], $m[2]) : [405, ['ok' => false, 'reason' => 'method']];
+        }
+        if (preg_match('#^/api/editions/' . Editions::ID . '/visibility$#D', $path) === 1) {
+            return [405, ['ok' => false, 'reason' => 'method']];
         }
         if ($path !== '/api/editions') {
             return [405, ['ok' => false, 'reason' => 'method']];
@@ -510,10 +552,22 @@ $front = new Front(
     },
 );
 $headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
+// The way of viewing a private edition (server.md §6.5): on its own origin, with a ticket of the
+// front's, never with its signature. Without WGE_VIEW_ORIGIN there is none: the front's, as before.
+if ($viewOrigin !== null && PrivateView::isFor((string) ($_SERVER['REQUEST_URI'] ?? ''))) {
+    $view = new PrivateView($editions, $key, $client, $db, $viewOrigin, $data . '/audit.jsonl');
+    [$status, $replyHeaders, $out] = $view->handle($_SERVER['REQUEST_METHOD'] ?? 'GET', (string) ($_SERVER['REQUEST_URI'] ?? '/'), $headers);
+    http_response_code($status);
+    foreach ($replyHeaders as $name => $value) {
+        header($name . ': ' . $value);
+    }
+    echo $out;
+    return true;
+}
 // While a switch runs, every write waits (editions.md §9): the answer says so, and nothing is changed.
 // An edition's settings, theme, types and taking one off go on to take the lock themselves, and say
 // "busy" (§6).
-$own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1;
+$own = preg_match('#^/api/editions/' . Editions::ID . '/(?:settings|theme|types|remove|visibility)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1;
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$own && $editions->switching()) {
     http_response_code(409);
     header('Content-Type: application/json; charset=utf-8');

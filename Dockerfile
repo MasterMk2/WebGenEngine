@@ -20,6 +20,8 @@ COPY packages/source/fonts.json packages/source/
 COPY packages/server/Design.php packages/server/
 # Editions: several whole sites in one server, and switching them (docs/design/editions.md).
 COPY packages/server/Editions.php packages/server/EditionSwitch.php packages/server/EditionAdmin.php packages/server/EditionCopy.php packages/server/MovedPages.php packages/server/
+# How each edition is shown (public, noindex, private) and the way of viewing a private one (editions.md §5.1, server.md §6.5).
+COPY packages/server/EditionVisibility.php packages/server/StoppedPages.php packages/server/PrivateView.php packages/server/
 
 # The built-in server, with a few workers so that one slow request does not hold the others.
 ENV WGE_DATA=/data WGE_SITE_DIR=/site PHP_CLI_SERVER_WORKERS=4
