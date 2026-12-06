@@ -813,6 +813,16 @@ final class EditionSwitch
             $this->failAt('archive');
             $this->failAt('ledger');
             $this->editions->recordUndo($last['n'], $from['id'], $to['id'], $prepared['visibility_set']);
+            // The pages put before that came back may lead to a past edition made private since: kept apart (§5.1).
+            foreach ($this->editions->all() as $row) {
+                if ($row['state'] === 'past' && Editions::isPrivate($row) && $this->moved !== null) {
+                    try {
+                        $this->moved->hide((string) $row['archive_path'], $root);
+                    } catch (\Throwable $e) {
+                        error_log('wge: the pages leading to the private ' . $row['id'] . ' are at the root: ' . $e->getMessage());
+                    }
+                }
+            }
         } catch (\Throwable $e) {
             error_log('wge: taking the switch back failed: ' . $e->getMessage());
             $errors = $this->putForward($done, $last, $from, $to, $a, $b, $back, $previewDir, $ledgers, $movedBefore);
