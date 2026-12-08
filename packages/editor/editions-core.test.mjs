@@ -6,7 +6,7 @@ import {
   settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
   OWN_VISIBILITY, leftWords, placeWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects,
   visibilityOutcome, visibilityRefusal,
-  analyticsFrom, PASTE_PROBLEMS, searchProblem, verificationFrom,
+  analyticsFrom, PASTE_PROBLEMS, searchProblem, searchValue, verificationFrom,
 } from './editions-core.mjs';
 
 test('the server\'s own ways are at its root, also from an edition\'s editor', () => {
@@ -480,7 +480,12 @@ test('Search Console\'s token is taken out of its tag, however it was pasted', (
 
 test('Google Analytics\' measurement ID is taken out of Google\'s tag, however it was pasted', () => {
   assert.deepEqual(analyticsFrom(GA), { value: GA, picked: false, problem: null }, 'the ID alone');
-  assert.deepEqual(analyticsFrom('g-t1abc2de3f'), { value: GA, picked: true, problem: null }, 'a small g is made capital');
+  assert.deepEqual(analyticsFrom('g-t1abc2de3f'), { value: GA, picked: false, problem: null }, 'a small g is made capital (not picked: typed, the field is not written over)');
+  assert.equal(analyticsFrom('g-t').picked, false, 'nor while it is typed');
+  assert.equal(searchValue('analytics', 'g-t1abc2de3f'), GA, 'what is sent is in capitals');
+  assert.equal(searchValue('analytics', GTAG), GA);
+  assert.equal(searchValue('analytics', 'GTM-ABC1234'), 'GTM-ABC1234', 'what cannot be is sent as typed (and said on saving)');
+  assert.equal(searchValue('verification', `<meta name="google-site-verification" content="${TOKEN}">`), TOKEN);
   assert.deepEqual(analyticsFrom(GTAG), { value: GA, picked: true, problem: null }, 'Google\'s tag, its ID said twice');
   assert.deepEqual(analyticsFrom(GTAG.replace(/\n/g, '')), { value: GA, picked: true, problem: null }, 'pasted in one line (a field of one line drops its line ends)');
   assert.deepEqual(analyticsFrom(`${GTAG}\n<script>gtag('config', 'AW-123456789');</script>`), { value: GA, picked: true, problem: null }, 'with Google Ads in the same tag: the measurement ID');

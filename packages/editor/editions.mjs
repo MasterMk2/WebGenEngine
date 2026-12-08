@@ -24,7 +24,7 @@ import {
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
   serverRoot, settingsBody, settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
   leftWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects, visibilityOutcome, visibilityRefusal,
-  analyticsFrom, verificationFrom,
+  analyticsFrom, searchValue, verificationFrom,
 } from './editions-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -361,7 +361,8 @@ function settingsPanel(e) {
   el.append(body);
   let loaded = null;
   let inputs = null;
-  const draft = () => Object.fromEntries(Object.entries(inputs ?? {}).map(([k, f]) => [k, f.input.value]));
+  // Search Console's token and Google Analytics' ID as they are sent (taken out of a paste, in capitals).
+  const draft = () => Object.fromEntries(Object.entries(inputs ?? {}).map(([k, f]) => [k, k === 'verification' || k === 'analytics' ? searchValue(k, f.input.value) : f.input.value]));
   const dirty = () => loaded !== null && inputs !== null && !sameSettings(loaded.settings, draft());
 
   async function read() {
@@ -395,12 +396,16 @@ function settingsPanel(e) {
       } else {
         input = h('input', { value: loaded.settings[key], autocomplete: 'off', spellcheck: ['icon', 'image', 'verification', 'analytics'].includes(key) ? 'false' : null, inputmode: key === 'icon' || key === 'image' ? 'url' : null, lang: key === 'nameEn' ? 'en' : null });
       }
-      // A tag pasted whole: its value taken out at once (R2), before the form checks it.
+      // A tag pasted whole: its value taken out at once (R2), before the form checks it; left, the
+      // field shows what is sent (a small g typed, in capitals).
       if (key === 'verification' || key === 'analytics') {
         const at = input;
         at.addEventListener('input', () => {
           const got = key === 'verification' ? verificationFrom(at.value) : analyticsFrom(at.value);
           if (got.picked) at.value = got.value;
+        });
+        at.addEventListener('change', () => {
+          at.value = searchValue(key, at.value);
         });
       }
       inputs[key] = field(label, input, hint);

@@ -288,8 +288,9 @@ const oneLine = (value, max) => [...value].length <= max && !CONTROL.test(value)
 // Site::VERIFICATION and Site::MEASUREMENT_ID: the server takes these alone.
 const VERIFICATION = /^[A-Za-z0-9_-]{43}$/;
 const MEASUREMENT_ID = /^G-[A-Z0-9]{4,20}$/;
-// An ID standing alone in what was pasted (not the end of another word or ID).
-const ALONE = (prefix, rest) => new RegExp(`(?<![A-Za-z0-9-])${prefix}-${rest}(?![A-Za-z0-9])`, 'g');
+// An ID standing alone in what was pasted (not the end of another word or ID): the second group. The
+// character before is matched, not looked behind (browsers before Safari 16.4 cannot look behind).
+const ALONE = (prefix, rest) => new RegExp(`(^|[^A-Za-z0-9-])(${prefix}-${rest})(?![A-Za-z0-9])`, 'g');
 
 /** Why what was pasted gives no value, said where it was pasted. */
 export const PASTE_PROBLEMS = {
@@ -330,14 +331,15 @@ export function verificationFrom(text) {
 }
 
 /**
- * Google Analytics' measurement ID from what was pasted: the ID (a small g is made capital), or
- * Google's tag (gtag.js) as Google gives it, whose ID is said twice. {value, picked, problem}: problem
- * says why none can be (two IDs, or another of Google's: Tag Manager, Universal Analytics, Ads).
+ * Google Analytics' measurement ID from what was pasted: the ID (its value in capitals: a small g
+ * typed is not "picked", so the field is not written over while it is typed), or Google's tag
+ * (gtag.js) as Google gives it, whose ID is said twice (picked). {value, picked, problem}: problem says
+ * why none can be (two IDs, or another of Google's: Tag Manager, Universal Analytics, Ads).
  */
 export function analyticsFrom(text) {
   const t = String(text ?? '').trim();
-  if (/^g-[a-z0-9]+$/i.test(t)) return { value: t.toUpperCase(), picked: t !== t.toUpperCase(), problem: null };
-  const ids = new Set([...t.matchAll(ALONE('G', '[A-Z0-9]{4,20}'))].map(([id]) => id));
+  if (/^g-[a-z0-9]+$/i.test(t)) return { value: t.toUpperCase(), picked: false, problem: null };
+  const ids = new Set([...t.matchAll(ALONE('G', '[A-Z0-9]{4,20}'))].map((m) => m[2]));
   if (ids.size === 1) return { value: [...ids][0], picked: true, problem: null };
   if (ids.size > 1) return { value: t, picked: false, problem: 'several' };
   for (const [prefix, rest, problem] of [['GTM', '[A-Z0-9]+', 'gtm'], ['UA', '[0-9]+-[0-9]+', 'ua'], ['AW', '[0-9]+', 'aw']]) {
@@ -353,6 +355,12 @@ export function searchProblem(key, value) {
   const got = key === 'verification' ? verificationFrom(v) : analyticsFrom(v);
   if (got.problem !== null) return PASTE_PROBLEMS[key][got.problem];
   return (key === 'verification' ? VERIFICATION : MEASUREMENT_ID).test(got.value) ? null : PASTE_PROBLEMS[key].form;
+}
+
+/** The value the server is sent for the token or the ID: taken out of a paste, in capitals; what cannot be, as it was typed. */
+export function searchValue(key, value) {
+  const got = key === 'verification' ? verificationFrom(value) : analyticsFrom(value);
+  return got.problem === null ? got.value : String(value ?? '').trim();
 }
 
 /** GET …/settings read: every key a string ("" for none), whether they are the environment's, why the file could not be read, and its hash. */

@@ -6,6 +6,7 @@
 // (POST /api/media), never typed as paths.
 
 import { field, fieldNote, h, status, text } from './admin-dom.mjs';
+import { searchValue } from './editions-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import {
@@ -160,10 +161,16 @@ function searchField(key, label, hint, fixed) {
   });
   input.addEventListener('input', () => {
     const got = pastedValue(key, input.value);
+    // Only a value taken out of a longer paste writes the field over (typing is left as it is typed).
     if (got.picked) input.value = got.value;
     said.textContent = got.picked ? `貼り付けたものから「${got.value}」を取り出しました。` : '';
-    draft[key] = input.value.trim();
+    // What is sent: in capitals (a small g typed), or as typed when it cannot be used (said on saving).
+    draft[key] = searchValue(key, input.value);
     sync();
+  });
+  // Left: the field shows what is sent (a small g typed is shown in capitals then).
+  input.addEventListener('change', () => {
+    if (input.value.trim() !== draft[key]) input.value = draft[key];
   });
   const set = (v) => {
     input.value = v;
