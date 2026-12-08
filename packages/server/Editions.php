@@ -599,7 +599,7 @@ final class Editions
         }
         $dir = $this->dataDir . '/editions/' . $id;
         if (!$dryRun && is_dir($dir) && (scandir($dir) ?: []) !== ['.', '..']) {
-            return [409, ['ok' => false, 'reason' => 'edition-folder', 'message' => 'editions/' . $id . '/ に以前のファイルが残っています。サーバー管理者が片付けてから作成してください']];
+            return [409, ['ok' => false, 'reason' => 'edition-folder', 'message' => 'editions/' . $id . '/ に以前のファイルが残っています。サーバー管理者が残ったファイルを削除してから作成してください']];
         }
         $live = $this->live() ?? ['id' => $first['id'] ?? '', 'label' => $first['label'] ?? '', 'state' => 'live', 'dir' => '.', 'archive_path' => null, 'created_at' => 0, 'switched_at' => null];
         // The edition copied: one of the ledger, or the site as it is when the ledger is made now.

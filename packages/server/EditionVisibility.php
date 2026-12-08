@@ -149,13 +149,13 @@ final class EditionVisibility
                 }
             }
             if ($taken !== []) {
-                return [409, ['ok' => false, 'reason' => 'path-occupied', 'path' => $taken[0], 'paths' => array_slice($taken, 0, 20), 'message' => '戻す先に、WGE が作成していないファイルがあります（' . $taken[0] . (count($taken) > 1 ? ' ほか ' . (count($taken) - 1) . ' 件' : '') . '）。サーバー管理者が片付けてから、もう一度お試しください']];
+                return [409, ['ok' => false, 'reason' => 'path-occupied', 'path' => $taken[0], 'paths' => array_slice($taken, 0, 20), 'message' => '戻す先に、WGE が作成していないファイルがあります（' . $taken[0] . (count($taken) > 1 ? ' ほか ' . (count($taken) - 1) . ' 件' : '') . '）。サーバー管理者がそれらのファイルを削除してから、もう一度お試しください']];
             }
         }
         if ($to === 'private') {
             foreach ($this->editions->servedDirs() as $served) {
                 if (self::within($newDir, $served)) {
-                    return [409, ['ok' => false, 'reason' => 'private-place', 'message' => '非公開のサイトの保存先（' . Editions::PRIVATE_DIR . '/）が、公開されるフォルダ（WGE_SITE_DIR か WGE_PREVIEW_DIR）の中にあります。サーバー管理者が保存先を分けてから、もう一度お試しください']];
+                    return [409, ['ok' => false, 'reason' => 'private-place', 'message' => '非公開のサイトの保管場所（' . Editions::PRIVATE_DIR . '/）が、公開されるフォルダ（WGE_SITE_DIR か WGE_PREVIEW_DIR）の中にあります。サーバー管理者が保管場所を分けてから、もう一度お試しください']];
                 }
             }
         }
