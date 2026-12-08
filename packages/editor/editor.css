@@ -51,6 +51,8 @@ button.primary:hover:not(:disabled) { background: #0842a0; }
 .group.end { margin-left: auto; align-items: center; }
 .link { color: var(--accent); padding-inline: 6px; }
 .link[hidden] { display: none; }
+/* A narrow screen: the toolbar's links wrap onto rows of their own; each takes a finger (24px and more). */
+@media (max-width: 640px) { .group .link { display: inline-block; padding-block: 4px; } }
 .page-name { color: var(--muted); }
 .save-state { color: var(--muted); font-size: 13px; min-width: 9em; }
 .save-state.error { color: var(--danger); }
@@ -400,6 +402,8 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .starter-kind input { margin-top: 3px; }
 .starter-kind > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
 .starter-kind-hint { color: var(--muted); font-size: 13px; }
+/* On the chosen row's tinted ground the muted words were 4.4 : 1: the text colour there. */
+.starter-kind:has(input:checked) .starter-kind-hint { color: var(--text); }
 .starter-plan { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .starter-step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 12px; border-top: 1px solid var(--line); }
 .starter-step:first-child { border-top: 0; }

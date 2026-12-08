@@ -223,6 +223,6 @@ export function placeholderWords(found, what = '公開') {
   const images = found.filter((f) => f.kind === 'image').length;
   const maps = found.filter((f) => f.kind === 'map').length;
   const left = [images > 0 ? `仮の写真が ${images} 枚` : '', maps > 0 ? `場所の入っていない地図が ${maps} つ` : ''].filter(Boolean).join('と、');
-  const how = [images > 0 ? '写真は、選んで右の「画像を選ぶ…」から入れます' : '', maps > 0 ? '地図は、選んで右の「埋め込む場所」に Google マップの「地図を埋め込む」の HTML を貼ります' : ''].filter(Boolean).join('。');
+  const how = [images > 0 ? '写真は、選んで設定の欄（狭い画面ではプレビューの下）の「画像を選ぶ…」から入れます' : '', maps > 0 ? '地図は、選んで設定の欄（狭い画面ではプレビューの下）の「埋め込む場所」に Google マップの「地図を埋め込む」の HTML を貼ります' : ''].filter(Boolean).join('。');
   return `${left}残っているため、${what}できません。${how}。要らなければ削除してください。`;
 }
