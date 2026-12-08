@@ -61,7 +61,8 @@ settings "/var/www/b/cms/$home_b" http://localhost:8083/cms/ http://localhost:80
 settings "/var/www/c/$home_c" http://localhost:8085/ http://localhost:8084/ /var/www/c
 
 # The operator's passphrases, made here and never kept (B's as Notepad writes: a BOM and CRLF);
-# the plugin that comes with WebGenEngine.
+# a copy of a plugin that comes with WebGenEngine (the same bytes), and in B another's plugin with a
+# script (plugins.md §9).
 pass_a=$(php -r 'echo bin2hex(random_bytes(16));')
 pass_b=$(php -r 'echo bin2hex(random_bytes(16));')
 pass_c=$(php -r 'echo bin2hex(random_bytes(16));')
@@ -72,6 +73,9 @@ for home in "/var/www/a/$home_a" "/var/www/b/cms/$home_b" "/var/www/c/$home_c"; 
   mkdir -p "$home/data/plugins"
   cp -r "$home/packages/plugins/collection-filter" "$home/data/plugins/"
 done
+mkdir -p "/var/www/b/cms/$home_b/data/plugins/ticker"
+printf '{"version": 1, "id": "ticker", "name": "合成の流れる文字", "permissions": ["viewer-script"], "scripts": [{"file": "ticker.js", "on": "nav"}]}\n' > "/var/www/b/cms/$home_b/data/plugins/ticker/plugin.json"
+printf '// synthetic: another plugin of the operator'"'"'s\n' > "/var/www/b/cms/$home_b/data/plugins/ticker/ticker.js"
 
 # Files that print a mark when run: none of them may run, in the editor's folder, nor in the
 # WebGenEngine folder (an index.php there is granted by the editor's .htaccess unless its own

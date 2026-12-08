@@ -30,7 +30,7 @@ final class Api
 
     /** A site's map for search engines, at the site's root (site.md §4.1). */
     private const SITEMAP = 'sitemap.xml';
-    private const TITLES = ['top' => 'トップページ'];
+    private const TITLES = ['top' => 'トップページ', Site::NOT_FOUND => 'ページが見つかりません'];
     /** Rewrites a blog's parts' pictures for its contents page (relink), made when first needed. */
     private ?Site $blogLinks = null;
     /** The plugins' scripts that are on, read once (plugins.md §8); null until needed. */
@@ -189,7 +189,7 @@ final class Api
     private function translatable(mixed $pageId): bool
     {
         if (!is_string($pageId) || preg_match('#^' . self::PAGE_ID . '$#D', $pageId) !== 1 || $this->isPart($pageId) || $this->isEntryId($pageId)
-            || $this->isPost($pageId) || $this->isDeleted($pageId) || $this->translationOf($pageId) !== null) {
+            || $this->isNotFoundId($pageId) || $this->isPost($pageId) || $this->isDeleted($pageId) || $this->translationOf($pageId) !== null) {
             return false;
         }
         $q = $this->db->prepare('SELECT 1 FROM pages WHERE id = ?');
@@ -358,7 +358,7 @@ final class Api
 
     // The header or footer for a page in $lang: the language's own when it is published, else the
     // main language's (i18n.md §5).
-    private function partFor(string $part, ?string $lang, int $depth): ?Document
+    private function partFor(string $part, ?string $lang, int|string $depth): ?Document
     {
         if ($lang !== null && $lang !== $this->langs()[0]) {
             $own = $this->partOf(Site::partIn($part, $lang), $depth);
@@ -422,7 +422,8 @@ final class Api
         }
         $files = [];
         foreach ($this->hasPlugins() ? $this->plugins->resolve()['scripts'] : [] as $s) {
-            $bytes = @file_get_contents($s['path']);
+            // WGE's own come with the bytes checked against what WGE ships (plugins.md §9).
+            $bytes = $s['bytes'] ?? @file_get_contents($s['path']);
             if ($bytes === false) {
                 error_log('wge: cannot read the script ' . $s['plugin'] . '/' . $s['file']);
                 continue;
@@ -467,7 +468,7 @@ final class Api
      * data, when it has one, and those for pages with a menu that folds (Nav narrow="menu", plugins.md
      * §8.4), when it or its header or footer has one. Nothing ([]) otherwise, so a page is as before.
      */
-    private function pageScripts(Document $doc, int $depth, ?Document ...$parts): array
+    private function pageScripts(Document $doc, int|string $depth, ?Document ...$parts): array
     {
         $menu = self::has($doc, self::isMenu(...)) || array_filter($parts, static fn (?Document $p): bool => $p !== null && self::has($p, self::isMenu(...))) !== [];
         $collection = self::hasCollection($doc);
@@ -476,7 +477,7 @@ final class Api
             return [];
         }
         $this->copyScripts();
-        $up = str_repeat('../', $depth);
+        $up = Site::up($depth);
         return [
             'source' => $this->scriptSource(),
             'files' => array_map(static fn (array $f): array => ['src' => $up . $f['path'] . '?v=' . $f['v'], 'integrity' => $f['integrity']], $files),
@@ -502,7 +503,7 @@ final class Api
     }
 
     // The page at $path marked in the menus that ask for it (Nav current="auto", rendering.md §7.13).
-    private static function markCurrentIn(string $path, int $depth, ?Document ...$docs): void
+    private static function markCurrentIn(?string $path, int|string $depth, ?Document ...$docs): void
     {
         foreach ($docs as $doc) {
             if ($doc !== null) {
@@ -671,12 +672,12 @@ final class Api
     // (data.md §9.4). The published things of each type are read once for the page. A site's page in
     // $lang (with languages, i18n.md §6, §7) has the list's words in its language, and a page in
     // another language than the main one its values and links in that language where they are.
-    private function rendererAt(int $depth, ?string $path = null, ?string $lang = null): Renderer
+    private function rendererAt(int|string $depth, ?string $path = null, ?string $lang = null): Renderer
     {
         if (!$this->hasData()) {
             return $this->renderer;
         }
-        $up = str_repeat('../', $depth);
+        $up = Site::up($depth);
         $read = [];
         $published = function (string $type) use (&$read): array {
             return $read[$type] ??= $this->publishedEntries($type);
@@ -740,7 +741,7 @@ final class Api
 
     // A blog's parts are written in pages one folder down (its posts) and in its contents page;
     // only their pictures are rewritten for the contents page (Site::relink, blog.md §8).
-    private function relink(Node $doc, int $depth): void
+    private function relink(Node $doc, int|string $depth): void
     {
         if ($this->site !== null) {
             $this->site->relink($doc, $depth);
@@ -809,6 +810,8 @@ final class Api
             // The header and footer are listed apart from the pages (site.md §5, blog.md §8).
             // Things of data types too, apart from both (data.md §3.1).
             $entries = $this->hasData() ? ['entries' => $this->listEntries()] : [];
+            // The page for addresses not found too, apart from the pages, once it is made (site.md §11).
+            $entries += $this->listNotFound();
             if ($this->withBlog()) {
                 return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false, 'post'), 'sitePages' => $this->listPages(false, 'page'), 'parts' => $this->listParts()] + $entries);
             }
@@ -843,7 +846,7 @@ final class Api
         }
         // A site's or a blog's own parts are its header and footer only (and each language's, i18n.md §5).
         $isPart = $this->hasParts() && $this->isPart($pageId);
-        if ($this->hasParts() && !$isPart && str_starts_with($pageId, Site::PART_PREFIX)) {
+        if ($this->hasParts() && !$isPart && str_starts_with($pageId, Site::PART_PREFIX) && !($this->isNotFoundId($pageId) && $this->notFoundRoot() !== null)) {
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
         // With types declared, data-… are things of those types only (data.md §3).
@@ -913,10 +916,20 @@ final class Api
                 if ($isPart && $meta !== null) {
                     return self::reply(409, ['ok' => false, 'reason' => 'part']);
                 }
+                // The page for addresses not found keeps its path and the main language (site.md §11),
+                // and is made only where no other page has its path.
+                if ($this->isNotFoundId($pageId)) {
+                    if (is_array($meta) && ($this->wantsTranslation($meta) || (array_key_exists('path', $meta) && $meta['path'] !== Site::NOT_FOUND_PATH))) {
+                        return self::reply(409, ['ok' => false, 'reason' => 'not-found-page']);
+                    }
+                    if (!$this->isLoaded($pageId) && ($problem = $this->checkPathFree($pageId, Site::NOT_FOUND_PATH)) !== null) {
+                        return $problem;
+                    }
+                }
                 // A translation is a site's page, never a post (i18n.md §2).
                 $translation = $this->wantsTranslation($meta);
                 // In a site with a blog, a new page given no path is a post (site.md §9).
-                $post = !$translation && $this->withBlog() && is_array($meta) && !array_key_exists('path', $meta) && $pageId !== 'top';
+                $post = !$translation && $this->withBlog() && is_array($meta) && !array_key_exists('path', $meta) && $pageId !== 'top' && !$this->isNotFoundId($pageId);
                 if ($meta !== null && ($problem = $this->checkMeta($meta, $post)) !== null) {
                     return $problem;
                 }
@@ -963,6 +976,10 @@ final class Api
                 // A thing's title is one of its fields (data.md §3).
                 if ($entry !== null) {
                     return self::reply(409, ['ok' => false, 'reason' => 'entry']);
+                }
+                // The page for addresses not found stays at its path (site.md §11).
+                if ($this->isNotFoundId($pageId) && array_key_exists('path', $input) && $input['path'] !== Site::NOT_FOUND_PATH) {
+                    return self::reply(409, ['ok' => false, 'reason' => 'not-found-page']);
                 }
                 $post = $this->isPost($pageId);
                 if (($problem = $this->checkMeta($input, $post)) !== null) {
@@ -1047,6 +1064,10 @@ final class Api
                 }
                 if ($isPart) {
                     return self::reply(409, ['ok' => false, 'reason' => 'part']);
+                }
+                // As the header and footer, it is made once and stays (site.md §11); it can be taken off the site.
+                if ($this->isNotFoundId($pageId)) {
+                    return self::reply(409, ['ok' => false, 'reason' => 'not-found-page']);
                 }
                 // A published page is taken back first, so nothing on the site changes here.
                 return $this->result($store->delete());
@@ -1759,7 +1780,7 @@ final class Api
      */
     private function isPost(string $pageId): bool
     {
-        if (!$this->withBlog() || $pageId === 'top' || $this->isPart($pageId) || $this->isEntryId($pageId)) {
+        if (!$this->withBlog() || $pageId === 'top' || $this->isPart($pageId) || $this->isEntryId($pageId) || $this->isNotFoundId($pageId)) {
             return false;
         }
         $q = $this->db->prepare('SELECT path FROM page_meta WHERE id = ?');
@@ -1847,6 +1868,54 @@ final class Api
     private function blogDir(): string
     {
         return $this->withBlog() ? $this->siteDir . '/blog' : $this->siteDir;
+    }
+
+    // ------------------------------------------------------------ the page for addresses not found (site.md §11)
+
+    /** Whether $pageId is a site's page for addresses not found (Site::NOT_FOUND), made or not. */
+    private function isNotFoundId(string $pageId): bool
+    {
+        return $this->site !== null && $pageId === Site::NOT_FOUND;
+    }
+
+    /**
+     * The site's path from its host's root ("/" or "/fest/"), from which the page for addresses not
+     * found writes its addresses: a web server shows it at any address, however deep (site.md §11).
+     * Null where it is not made: no site address (or one whose folders are not plain names), and an
+     * edition's site (editions.md), whose folders a switch moves.
+     */
+    private function notFoundRoot(): ?string
+    {
+        return $this->site !== null && $this->edition === null && !$this->past ? Site::rootOf($this->siteUrl) : null;
+    }
+
+    /**
+     * What a web server shows for an address the site does not have, from its host's root
+     * ("/fest/404.html"), while the page for it is published; else null (standalone.md §8.2).
+     */
+    public function notFoundAddress(): ?string
+    {
+        $root = $this->notFoundRoot();
+        return $root !== null && $this->livePath(Site::NOT_FOUND) === Site::NOT_FOUND_PATH ? $root . Site::NOT_FOUND_PATH : null;
+    }
+
+    /** The list's row of the page for addresses not found, once it is made; nothing before (as before it was). */
+    private function listNotFound(): array
+    {
+        if ($this->notFoundRoot() === null || !$this->isLoaded(Site::NOT_FOUND)) {
+            return [];
+        }
+        $q = $this->db->prepare('SELECT p.published, p.draft_saved_at, m.title FROM pages p LEFT JOIN page_meta m ON m.id = p.id WHERE p.id = ?');
+        $q->execute([Site::NOT_FOUND]);
+        $r = $q->fetch(PDO::FETCH_ASSOC);
+        return ['notFound' => [
+            'id' => Site::NOT_FOUND,
+            'title' => $r['title'] !== null ? (string) $r['title'] : self::TITLES[Site::NOT_FOUND],
+            'path' => Site::NOT_FOUND_PATH,
+            'livePath' => $this->livePath(Site::NOT_FOUND),
+            'published' => $r['published'] !== null,
+            'savedAt' => $r['draft_saved_at'] !== null ? (int) $r['draft_saved_at'] : null,
+        ]];
     }
 
     // ------------------------------------------------------------ a site's paths (site.md §3, §4)
@@ -1972,7 +2041,7 @@ final class Api
             WHERE p.id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_ASSOC);
         $pages = [];
         foreach ($rows as $r) {
-            if (($this->blog !== null && $this->site === null && $r['id'] === 'top') || ($publishedOnly && $r['published'] === null) || ($this->hasParts() && $this->isPart((string) $r['id'])) || $this->isEntryId((string) $r['id'])) {
+            if (($this->blog !== null && $this->site === null && $r['id'] === 'top') || ($publishedOnly && $r['published'] === null) || ($this->hasParts() && $this->isPart((string) $r['id'])) || $this->isEntryId((string) $r['id']) || $this->isNotFoundId((string) $r['id'])) {
                 continue;
             }
             $post = $this->isPost((string) $r['id']);
@@ -2272,7 +2341,7 @@ final class Api
     }
 
     // The published version of the header or footer, for a page $depth folders down; null when none.
-    private function partOf(string $partId, int $depth): ?Document
+    private function partOf(string $partId, int|string $depth): ?Document
     {
         try {
             $source = (new PageStore($this->db, $partId, $this->now))->publishedSource();
@@ -2329,7 +2398,10 @@ final class Api
         $path = $move || $live === null ? $this->pathOf($pageId) : $live;
         $meta = $this->metaOf($pageId);
         $title = $meta['title'] ?? (self::TITLES[$pageId] ?? $pageId);
-        $depth = Site::depth($path);
+        // The page for addresses not found is shown at any address, however deep (site.md §11): its
+        // addresses are the site's path from the host's root (/fest/…), never ../ (Site::up).
+        $notFound = $this->isNotFoundId($pageId);
+        $depth = $notFound ? ($this->notFoundRoot() ?? 0) : Site::depth($path);
         // With languages (i18n.md §3–§5): the page's own language, the links to its pair's other pages
         // on the site in the head and the language switch, and its language's header and footer.
         $lang = $this->langs() === null ? null : $this->langOf($pageId);
@@ -2339,8 +2411,10 @@ final class Api
             $doc = $this->format->parse($source);
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
             $this->site->relink($doc, $depth);
-            $head = $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
-            if ($lang !== null) {
+            // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
+            $icon = $notFound ? $this->site->iconAt($depth) : null;
+            $head = $notFound ? ['robots' => 'noindex', 'description' => $meta['description'] ?? ''] + ($icon === null ? [] : ['icon' => $icon]) : $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
+            if ($lang !== null && !$notFound) {
                 $pair = $this->livePair($pageId, $path);
                 $renderer = $renderer->withLangSwitch(fn (string $indent, array $props = []): ?string => $this->langSwitch($pair, $lang, $depth, $indent, $props));
                 $head += $this->alternates($pair);
@@ -2349,8 +2423,9 @@ final class Api
             // page being written is marked in the menus that ask for it (rendering.md §7.13).
             $header = $this->partFor(Site::HEADER, $lang, $depth);
             $footer = $this->partFor(Site::FOOTER, $lang, $depth);
-            self::markCurrentIn($path, $depth, $doc, $header, $footer);
-            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', str_repeat('../', $depth) . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
+            // The page for addresses not found is no page of the menus: none is marked on it.
+            self::markCurrentIn($notFound ? null : $path, $depth, $doc, $header, $footer);
+            $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;
@@ -2377,7 +2452,10 @@ final class Api
         if ($this->siteUrl === null || preg_match('#^https?://[^\s"<>]+$#D', $this->siteUrl) !== 1) {
             return;
         }
-        $paths = $this->db->query("SELECT path FROM site_files WHERE page != '' ORDER BY path")->fetchAll(PDO::FETCH_COLUMN);
+        // Not the page for addresses not found (site.md §11).
+        $q = $this->db->prepare("SELECT path FROM site_files WHERE page != '' AND page != ? ORDER BY path");
+        $q->execute([Site::NOT_FOUND]);
+        $paths = $q->fetchAll(PDO::FETCH_COLUMN);
         $paths = array_values(array_filter(array_map('strval', $paths), static fn (string $p): bool => str_ends_with($p, '.html')));
         usort($paths, static fn (string $a, string $b): int => [$a !== 'index.html', $a] <=> [$b !== 'index.html', $b]);
         if ($this->withBlog() && is_file($this->blogDir() . '/index.html')) {

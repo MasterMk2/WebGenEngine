@@ -66,6 +66,23 @@ export const SITE_PATH = /^(?:[a-z0-9][a-z0-9-]{0,63}\/){0,3}[a-z0-9][a-z0-9-]{0
 const RESERVED_FOLDERS = ['media', 'blog'];
 export const HEADER = 'part-header';
 export const FOOTER = 'part-footer';
+/** The site's page for addresses it does not have (site.md §11): its id and its fixed address. */
+export const NOT_FOUND = 'part-404';
+export const NOT_FOUND_PATH = '404.html';
+
+/** The first source of the page for addresses not found: what happened, and the way to the top page. */
+export function notFoundTemplate() {
+  return [
+    '<Section padding="lg" width="narrow">',
+    '  <Stack gap="md">',
+    '    <Heading level="1">お探しのページは見つかりませんでした</Heading>',
+    '    <Text>アドレスが変わったか、ページが無くなったのかもしれません。トップページから探してください。</Text>',
+    '    <Button href="/" variant="primary">トップページへ</Button>',
+    '  </Stack>',
+    '</Section>',
+    '',
+  ].join('\n');
+}
 /** The header or footer; with `others` (the site's languages but the main one), each one's own too. */
 export const isPart = (id, others = []) => id === HEADER || id === FOOTER || others.some((lang) => id === `${HEADER}-${lang}` || id === `${FOOTER}-${lang}`);
 

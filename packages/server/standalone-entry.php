@@ -48,7 +48,8 @@
 //
 // Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
 // as types.json, its plugins in plugins/<id>/, and the passphrase for making the first admin from
-// the screen in first-admin.txt (§8.4). From the command line (with the same settings):
+// the screen in first-admin.txt (§8.4). The plugins that come with WebGenEngine (packages/plugins)
+// are listed without being copied there (plugins.md §9). From the command line (with the same settings):
 //   php packages/server/standalone-entry.php --add-admin <name>   the password from standard input,
 //       never an argument nor the environment, which other people on the server may see
 //   php packages/server/standalone-entry.php --rebuild   writes the published pages again (after a
@@ -189,7 +190,8 @@ if ($cli && ($args[0] ?? '') === '--add-admin') {
             default => 'the password has characters that cannot be used (such as control characters)',
         });
     }
-    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . ($secondFactor === 'required' ? "wge: after the password, {$name} sets up the second step of signing in (an authenticator app)\n" : '') . siteHtaccessNote($site, $siteHtaccess, $skip));
+    // The pages are not known here: the block keeps the page for addresses not found it has (site.md §11).
+    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . ($secondFactor === 'required' ? "wge: after the password, {$name} sets up the second step of signing in (an authenticator app)\n" : '') . siteHtaccessNote($site, $siteHtaccess, $skip, false));
     exit(0);
 }
 
@@ -287,8 +289,13 @@ if ($sitePages !== null && is_file($data . '/types.json')) {
 $forms = $origins !== null && $base !== null && $siteUrl !== null
     ? new Forms($db, $format, $renderer, $site, $siteUrl, $origins[0] . $base, $origins, $langs)
     : null;
-// The plugins, read as trusted-front.php reads them (plugins.md): only admins turn one on (Standalone::ROUTES).
-$plugins = $sitePages !== null && is_dir($data . '/plugins') ? Plugins::open($db, $data . '/plugins', $declared) : null;
+// Plugins' scripts only where the site is on an origin of its own, or where the operator said so
+// (§8.3); from the command line without the editor's address, as if it shared it (the safe side).
+$viewerScripts = ($origins !== null && Standalone::siteApart($siteUrl, $origins)) || $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1';
+// The plugins, read as trusted-front.php reads them (plugins.md), with those that come with WGE
+// (§9): only admins turn one on (Standalone::ROUTES). Where only WGE's own scripts may run, those
+// are written with the bytes checked against what WGE ships.
+$plugins = $sitePages !== null && (is_dir($data . '/plugins') || is_dir($packages . '/plugins')) ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', !$viewerScripts) : null;
 if ($plugins !== null) {
     $types = $plugins->resolve()['data'];
 }
@@ -320,7 +327,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
     }
     // A page published now gets the site's folder its block, as one published from the screen (§8.2).
     if (array_filter($report['published'] ?? [], static fn (array $p): bool => $p['ok']) !== [] && is_dir($site)) {
-        Htaccess::ensureSite($site, $siteHtaccess, $skip);
+        Htaccess::ensureSite($site, $siteHtaccess, $skip, $api->notFoundAddress());
     }
     foreach ($report['errors'] ?? [] as $error) {
         fwrite(STDERR, 'wge: ' . $error . "\n");
@@ -330,7 +337,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     $forms?->writePages();
-    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip));
+    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress()));
     exit(0);
 }
 if ($cli) {
@@ -349,7 +356,7 @@ $standalone = new Standalone(
     theme: $design->live() === null ? $theme : $design->theme(),
     base: $base,
     // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
-    viewerScripts: Standalone::siteApart($siteUrl, $origins) || $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1',
+    viewerScripts: $viewerScripts,
     passphraseFile: $data . '/' . Standalone::PASSPHRASE_FILE,
     probes: $accounts->hasUsers() ? [] : probes($data, $home ?? $packages),
     siteHtaccess: $siteHtaccess,
@@ -357,6 +364,8 @@ $standalone = new Standalone(
     forms: $forms,
     secondFactorRequired: $secondFactor === 'required',
     secondFactorResetFile: $data . '/reset-second-factor.txt',
+    // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
+    plugins: $plugins,
 );
 [$status, $replyHeaders, $out] = $standalone->handle(
     $_SERVER['REQUEST_METHOD'] ?? 'GET',
@@ -400,12 +409,13 @@ function probes(string $data, string $home): array
 
 // The site's .htaccess block, put in place from the command line too (the first admin may come from
 // --add-admin, §8.2), and what became of it; nothing while the site's folder is not there yet.
-function siteHtaccessNote(string $site, bool|string $mode, array $skip): string
+// $notFound: Api::notFoundAddress, or false to keep what the block has (site.md §11).
+function siteHtaccessNote(string $site, bool|string $mode, array $skip, string|false|null $notFound): string
 {
     if (!is_dir($site)) {
         return '';
     }
-    $r = Htaccess::ensureSite($site, $mode, $skip);
+    $r = Htaccess::ensureSite($site, $mode, $skip, $notFound);
     return match ($r['state']) {
         'written', 'kept' => "wge: the site's folder has the .htaccess block: no script runs there\n",
         'skipped' => "wge: the site's folder has scripts of its own (" . implode(', ', $r['scripts'] ?? []) . "); the .htaccess block was not written, so they keep running. siteHtaccess: true writes it anyway\n",

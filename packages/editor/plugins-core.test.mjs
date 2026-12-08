@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changedText, describePlugin } from './plugins-core.mjs';
+import { changedText, describePlugin, originText } from './plugins-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
   const d = describePlugin({ state: 'off', permissions: [{ id: 'data-types', label: '…' }] });
@@ -26,6 +26,33 @@ test('one that cannot be turned on says why and who can fix it, with no button',
     assert.match(d.note, /^types: 型「event」/);
     assert.match(d.note, /運営者/);
   }
+});
+
+test('where a plugin is from (plugins.md §9): WebGenEngine\'s own, a copy of it, one of its names with other bytes', () => {
+  assert.equal(originText({ bundled: true, from: 'wge' }), 'WebGenEngine に同梱');
+  assert.match(originText({ bundled: true }), /同梱（サイトの運営者が置いた写し）/);
+  assert.match(originText({ bundled: false }), /中身が違う/);
+  assert.match(originText({ bundled: false, from: 'wge' }), /同梱のものと中身が違う/);
+  assert.equal(originText({}), '');
+});
+
+test('where only WebGenEngine\'s own scripts run, another\'s says why, with no button that would be refused', () => {
+  for (const state of ['off', 'changed']) {
+    const d = describePlugin({ state, sameOrigin: true, approved: [] });
+    assert.equal(d.action, null);
+    assert.match(d.note, /同じアドレス（オリジン）/);
+    assert.match(d.note, /同梱のもの/);
+  }
+  assert.match(describePlugin({ state: 'off', sameOrigin: true, bundled: false }).note, /同じ名前ですが中身が違います/);
+  // Turned on before (§8.3): it stays on, and can be turned off.
+  assert.deepEqual(describePlugin({ state: 'on', sameOrigin: true }).action, { kind: 'disable', text: '無効にする', primary: false });
+});
+
+test('a copy of WebGenEngine\'s own with other bytes is held: why, and how it comes back', () => {
+  const d = describePlugin({ state: 'held', id: 'nav-menu', bundled: false, sameOrigin: true });
+  assert.match(d.state, /止めています/);
+  assert.deepEqual(d.action, { kind: 'disable', text: '無効にする', primary: false });
+  assert.match(d.note, /WGE_DATA\/plugins\/nav-menu\//);
 });
 
 test('the line after a change', () => {

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, nameOfPath, nameWidth, newPostId, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postTemplate, readAddress, today, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, nameOfPath, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, notFoundTemplate, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postTemplate, readAddress, today, youtubeEmbedFrom } from './posts-core.mjs';
 
 test('the inert preview (the site\'s header and footer) draws an embed and Html as frames, with no paths', async () => {
   const { createRenderer } = await import('../source/js/render.mjs');
@@ -210,6 +210,22 @@ test("the header's and footer's first sources read back as pages", () => {
   // A blog's header links to where the blog is seen, or to nothing (blog.md §8).
   assert.ok(partTemplate(HEADER, 'x', 'https://fest.example/blog/').includes('<Link href="https://fest.example/blog/">x</Link>'));
   assert.ok(partTemplate(HEADER, 'x', null).includes('<Text size="lg">x</Text>'));
+});
+
+test('the page for addresses not found (site.md §11): its id is no page\'s, its first source reads back, with the way to the top', () => {
+  const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
+  const sf = createSourceFormat(schema);
+  const source = notFoundTemplate();
+  assert.ok(sf.parse(source));
+  assert.match(source, /お探しのページは見つかりませんでした/);
+  assert.match(source, /<Button href="\/" variant="primary">トップページへ<\/Button>/);
+  assert.ok(PAGE_ID.test(NOT_FOUND) && !isPart(NOT_FOUND));
+  // No page made from a path takes its id, 404.html and part-404.html included.
+  assert.equal(pageIdFor('404.html'), '404');
+  assert.equal(pageIdFor('part-404.html'), 'page-part-404');
+  assert.notEqual(pageIdFor(NOT_FOUND_PATH), NOT_FOUND);
+  // A new page's address that is its own is said to be taken (posts.mjs gives it to readAddress).
+  assert.match(readAddress('', '404', [{ id: NOT_FOUND, title: '見つからないときのページ', path: NOT_FOUND_PATH }]).problem, /見つからないときのページ/);
 });
 
 test('pages in two languages: parts, default paths and the list grouped by original (i18n.md §8)', async () => {

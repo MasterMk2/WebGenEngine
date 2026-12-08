@@ -9,7 +9,7 @@ import { inlineFromDom } from './inline-dom.mjs';
 import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
@@ -2919,11 +2919,22 @@ async function publish() {
   renderHistory();
   const actions = [{ label: '公開を取り消す', run: () => undoPublish(res.version.id) }];
   if (serverMode) actions.push({ label: 'サイトを見る', run: () => window.open(SITE_URL, '_blank', 'noopener') });
-  const what = hasParts && isPart(pageId) ? '公開しました。公開中のすべてのページに入りました' : '公開しました';
+  const what = hasParts && isPart(pageId) ? '公開しました。公開中のすべてのページに入りました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
   status(`${what}（${clock.format(res.version.at)}）`, 'ok', actions);
   // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
   scheduling?.afterPublish().then((note) => note && status(`${what}（${clock.format(res.version.at)}）。${note}`, 'ok', actions));
   review?.published();
+}
+
+// What publishing the page for addresses not found did (site.md §11): whether the site's .htaccess
+// now shows it for addresses the site does not have, as the server says (standalone.md §8.2). Behind
+// a front WebGenEngine writes no .htaccess: the web server that serves the site is set up for it.
+function notFoundPublished(htaccess) {
+  const done = '公開しました（/404.html）';
+  if (!htaccess || typeof htaccess.state !== 'string') return `${done}。サイトに無いアドレスでこのページを出すには、サイトを配るウェブサーバーの設定が要ります。サイトの運営者に伝えてください`;
+  if (htaccess.notFound === 'block') return `${done}。サイトに無いアドレスを開くと、このページが出ます`;
+  if (htaccess.notFound === 'operator') return `${done}。サイトの .htaccess に運営者の ErrorDocument 404 の設定があるため、サイトに無いアドレスではそちらが出ます`;
+  return `${done}。サイトの .htaccess に設定を書いていないため、サイトに無いアドレスではまだこのページは出ません。サイトの運営者に伝えてください`;
 }
 
 // Before asking for the page to be published (review.mjs): what is written is saved first, as
@@ -3202,7 +3213,7 @@ const mainPart = hasParts && isPart(pageId) && partLang(pageId) ? partSource(awa
 const firstSource = mainPart !== null && readable(mainPart) ? mainPart
   : hasParts && isPart(pageId)
     ? (siteMode ? partTemplate(pageId.startsWith(HEADER) ? HEADER : FOOTER, siteName) : partTemplate(pageId, blogTitle || 'ブログ', SITE_ROOT.startsWith('http') ? SITE_ROOT : null))
-    : !siteMode ? sample : postTemplate(siteName || 'トップページ');
+    : !siteMode ? sample : pageId === NOT_FOUND ? notFoundTemplate() : postTemplate(siteName || 'トップページ');
 let page;
 // With the API there, the page opens from the server or not at all (server.md §6.3): this browser's
 // copy is only for the editor served without the API (serve.mjs, where ping is no answer of its).
@@ -3210,7 +3221,9 @@ if (ping?.wge === 1) {
   const opened = await openServerPage('../api', pageId, firstSource);
   if (opened.refused) {
     // Deleted from the list of posts, refused by the front (its words as they are) or not answered.
-    cannotOpen(opened.refused.reason === 'deleted' ? deletedHelp() : opened.refused.message);
+    // The page for addresses not found is not made while another page has its address (site.md §11).
+    const notFoundTaken = siteMode && pageId === NOT_FOUND && opened.refused.reason === 'path-taken';
+    cannotOpen(opened.refused.reason === 'deleted' ? deletedHelp() : notFoundTaken ? 'アドレス /404.html を、ほかのページ（削除したページを含みます）が使っているため、見つからないときのページを作れません。そのページのアドレスを変えてから開き直してください。' : opened.refused.message);
     // A session that ended (standalone.md §5): signed in again, the page opens again.
     if (signedOut(opened.refused)) offerSignIn(() => location.reload());
     await new Promise(() => {});
@@ -3225,6 +3238,13 @@ if (serverMode) {
   postInSite = siteMode && page.meta?.kind === 'post';
   if (page.meta) showMeta(page.meta);
   if (siteMode && !isPart(pageId)) siteAddress();
+  // The page for addresses not found (site.md §11): its address is fixed, and no search engine shows
+  // it, so its title alone is written here; the line under the toolbar says what it is.
+  if (siteMode && pageId === NOT_FOUND) {
+    $('page-address').hidden = true;
+    $('page-description-open').hidden = true;
+    $('not-found-bar').hidden = false;
+  }
   // A translation (i18n.md §8): its language, and a line with its original (filled once the list is
   // read) and whether the original is newer.
   if (siteLangs.length > 1 && typeof page.meta?.lang === 'string') pageLang = page.meta.lang;

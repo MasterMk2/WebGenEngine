@@ -36,11 +36,13 @@ final class Renderer
     /** One stylesheet, or a list of up to four: the operator's and a design's (design.md §3). */
     private const MAX_FONT_STYLESHEETS = 4;
     private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots'];
-    /** The site's icon (site.md §10): an http(s) address, or a path relative to the page. */
-    private const ICON = '#^(?:https?://[^\s"<>]+|(?:\.\./)*(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
+    /** The site's icon (site.md §10): an http(s) address, a path relative to the page, or (the page
+     *  shown at any address, site.md §11) one from the host's root, never from another host's (//). */
+    private const ICON = '#^(?:https?://[^\s"<>]+|(?:/|(?:\.\./)*)(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
     /** Where the plugins' scripts may come from (rendering.md §7.9): this origin, or the site's folder of them. */
     private const SCRIPT_SOURCE = '#^(?:\'self\'|https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/(?:[A-Za-z0-9._~-]+/)*)$#D';
-    private const SCRIPT_SRC = '#^(?:\.\./){0,4}_wge/plugins/[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$#D';
+    /** A plugin's script: relative to the page, or from the host's root through the site's folders (site.md §11). */
+    private const SCRIPT_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/plugins/[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$#D';
     private const INTEGRITY = '#^sha384-[A-Za-z0-9+/]{64}$#D';
     private const MAX_SCRIPTS = 10;
 

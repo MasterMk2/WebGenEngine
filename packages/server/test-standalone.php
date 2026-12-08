@@ -1106,6 +1106,147 @@ removeTree($tfSite);
 @unlink($tfReset);
 $tfSa = $opSa = $suSa = $tfApi = $tfAccounts = $tfDb = $suDb = null;
 
+// ------------------------------------------------- part 16: the plugins that come with WGE (plugins.md §9)
+
+// The hashes WGE keeps are those of the files it ships: every folder of packages/plugins, every file.
+$shipped = [];
+foreach (scandir($packages . '/plugins') ?: [] as $id) {
+    if ($id[0] === '.' || !is_dir($packages . '/plugins/' . $id)) {
+        continue;
+    }
+    foreach (scandir($packages . '/plugins/' . $id) ?: [] as $f) {
+        if ($f[0] !== '.') {
+            $shipped[$id][$f] = hash_file('sha256', $packages . '/plugins/' . $id . '/' . $f);
+        }
+    }
+    ksort($shipped[$id]);
+}
+ksort($shipped);
+$kept = Plugins::BUNDLED;
+foreach ($kept as &$files) {
+    ksort($files);
+}
+unset($files);
+ksort($kept);
+check($shipped === $kept, 'Plugins::BUNDLED is every file of packages/plugins, by its SHA-256 (change both together): ' . json_encode($shipped));
+
+$bd = $site . '-bundled';
+$copyPlugin = static function (string $from, string $to): void {
+    mkdir($to, 0775, true);
+    foreach (scandir($from) ?: [] as $f) {
+        if ($f[0] !== '.') {
+            copy($from . '/' . $f, $to . '/' . $f);
+        }
+    }
+};
+// WGE's folder, copied so that a byte of it can be changed here; the operator's, with a plugin of
+// another's whose scripts run in the visitors' browsers.
+foreach (['collection-filter', 'nav-menu'] as $id) {
+    $copyPlugin($packages . '/plugins/' . $id, $bd . '/wge/' . $id);
+}
+mkdir($bd . '/data/plugins/ticker', 0775, true);
+file_put_contents($bd . '/data/plugins/ticker/plugin.json', json_encode(['version' => 1, 'id' => 'ticker', 'name' => '合成の流れる文字', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'ticker.js', 'on' => 'nav']]], JSON_UNESCAPED_UNICODE));
+file_put_contents($bd . '/data/plugins/ticker/ticker.js', "// synthetic\n");
+$bdDb = PageStore::openDatabase('sqlite::memory:');
+$bdAccounts = new Accounts($bdDb, $now, hashOptions: $cheap);
+$bdAccounts->addUser('admin', 'admin', $pw['admin']);
+$bdSite = $bd . '/site';
+mkdir($bdSite);
+// One request: the plugins read as the entry reads them, an Api and the entry, the site on the editor's
+// origin ($apart false: only WGE's own scripts) or on its own.
+$bdOpen = static function (bool $apart) use ($bd, $bdDb, $bdAccounts, $bdSite, $format, $renderer, $now, $host, $packages, $schema): array {
+    $plugins = Plugins::open($bdDb, $bd . '/data/plugins', null, $bd . '/wge', !$apart);
+    $api = new Api($bdDb, $bdSite, $format, $renderer, $now, hosts: [$host], siteUrl: $apart ? 'https://fest.example/' : 'http://127.0.0.1:8770/', site: new Site('合成の祭', $schema), data: $plugins->resolve()['data'], plugins: $plugins);
+    $sa = new Standalone($bdAccounts, $api, $bdDb, $packages, $bdSite, ['http://127.0.0.1:8770'], null, $now, copySamples: false, viewerScripts: $apart, plugins: $plugins);
+    return [$plugins, $api, $sa];
+};
+$bdJar = null;
+$bdReq = static function (Standalone $sa, string $method, string $target, ?array $body = null) use (&$bdJar, $json, $host): array {
+    $h = ['host' => $host] + ($method === 'POST' ? $json : []) + ($bdJar !== null ? ['cookie' => 'wge-session=' . $bdJar] : []);
+    [$status, $replyHeaders, $out] = $sa->handle($method, $target, $body === null ? '' : json_encode($body), $h);
+    if (preg_match('/^wge-session=([^;]+)/', $replyHeaders['Set-Cookie'] ?? '', $m) === 1) {
+        $bdJar = $m[1];
+    }
+    return [$status, json_decode($out, true)];
+};
+$byId = static fn (array $list): array => array_column($list, null, 'id');
+$enable = ['permissions' => ['viewer-script']];
+
+[, , $sa] = $bdOpen(false);
+$bdReq($sa, 'POST', '/api/login', ['name' => 'admin', 'password' => $pw['admin']]);
+[, $ping] = $bdReq($sa, 'GET', '/api/ping');
+[$status, $body] = $bdReq($sa, 'GET', '/api/plugins');
+$rows = $byId($body['plugins'] ?? []);
+check(($ping['plugins'] ?? null) === true && array_keys($rows) === ['collection-filter', 'nav-menu', 'ticker'], 'WGE\'s own are listed beside the operator\'s, by id, without being copied: ' . json_encode(array_keys($rows)));
+check(($rows['nav-menu']['from'] ?? null) === 'wge' && ($rows['nav-menu']['bundled'] ?? null) === true && !isset($rows['nav-menu']['sameOrigin']) && !isset($rows['ticker']['bundled']) && !isset($rows['ticker']['from']) && ($rows['ticker']['sameOrigin'] ?? null) === true, 'each says where it is from; another\'s plugin with scripts says it cannot run on this origin: ' . json_encode($rows));
+[$status, $body] = $bdReq($sa, 'POST', '/api/plugins/nav-menu/enable', $enable);
+$menuJs = (string) file_get_contents($packages . '/plugins/nav-menu/menu.js');
+check($status === 200 && $byId($body['plugins'])['nav-menu']['state'] === 'on' && @file_get_contents($bdSite . '/_wge/plugins/nav-menu/menu.js') === $menuJs, 'on the editor\'s origin, WGE\'s own (its bytes) is turned on, and its script is written as WGE ships it (the owner\'s decision of 2026-12-09)');
+[$status, $body] = $bdReq($sa, 'POST', '/api/plugins/ticker/enable', $enable);
+check($status === 409 && $body['reason'] === 'same-origin' && str_contains($body['message'], 'サブドメイン'), 'another\'s plugin with scripts is refused there, as before');
+check(!is_dir($bdSite . '/_wge/plugins/ticker'), 'and nothing of it is written');
+[$status, $body] = $bdReq($sa, 'POST', '/api/plugins/collection-filter/enable', $enable);
+check($status === 200, 'the other of WGE\'s own too');
+
+// The operator's copy, the same bytes: it is used in place of WGE's, and is WGE's own all the same.
+$copyPlugin($packages . '/plugins/collection-filter', $bd . '/data/plugins/collection-filter');
+[$plugins, , $sa] = $bdOpen(false);
+$row = $byId($plugins->resolve()['list'])['collection-filter'];
+check(!isset($row['from']) && $row['bundled'] === true && $row['state'] === 'on' && $plugins->isBundled('collection-filter'), 'the operator\'s copy of the same bytes is used, and counts as WGE\'s own');
+// One byte changed: the operator's copy still wins, and is not WGE's own: turned on before, it writes nothing now.
+file_put_contents($bd . '/data/plugins/collection-filter/filter.js', (string) file_get_contents($bd . '/data/plugins/collection-filter/filter.js') . ' ');
+[$plugins, $api, $sa] = $bdOpen(false);
+$row = $byId($plugins->resolve()['list'])['collection-filter'];
+$api->rebuildSite();
+check(!isset($row['from']) && $row['bundled'] === false && $row['state'] === 'held' && ($row['sameOrigin'] ?? null) === true && !$plugins->isBundled('collection-filter'), 'a copy with one byte changed is not WGE\'s own: held where only WGE\'s own may run: ' . json_encode($row));
+check(!in_array('collection-filter', array_column($plugins->resolve()['scripts'], 'plugin'), true) && !is_dir($bdSite . '/_wge/plugins/collection-filter') && is_file($bdSite . '/_wge/plugins/nav-menu/menu.js'), 'its script is written no more (taken away when the site is written again); WGE\'s own stays');
+[$status, $body] = $bdReq($sa, 'POST', '/api/plugins/collection-filter/enable', $enable);
+check($status === 409 && $body['reason'] === 'same-origin', 'and it is not turned on again');
+[$status, $body] = $bdReq($sa, 'POST', '/api/plugins/collection-filter/disable', []);
+check($status === 200 && $byId($body['plugins'])['collection-filter']['state'] === 'off', 'it can be turned off');
+// Its plugin.json changed by a byte (a word of its description) is not WGE's own either.
+file_put_contents($bd . '/data/plugins/collection-filter/filter.js', (string) file_get_contents($packages . '/plugins/collection-filter/filter.js'));
+file_put_contents($bd . '/data/plugins/collection-filter/plugin.json', str_replace('一覧の絞り込み', '一覧の絞り込み ', (string) file_get_contents($packages . '/plugins/collection-filter/plugin.json')));
+[$plugins, , $sa] = $bdOpen(false);
+[$status] = $bdReq($sa, 'POST', '/api/plugins/collection-filter/enable', $enable);
+check(!$plugins->isBundled('collection-filter') && $status === 409, 'a plugin.json of other bytes: not WGE\'s own, refused');
+// Apart, the changed copy is any plugin of the operator's: it is turned on, as before.
+[$plugins, , $sa] = $bdOpen(true);
+[$status, $body] = $bdReq($sa, 'POST', '/api/plugins/collection-filter/enable', $enable);
+check($status === 200 && $byId($body['plugins'])['collection-filter']['state'] === 'on' && !isset($byId($body['plugins'])['collection-filter']['sameOrigin']), 'where the site is apart, the changed copy is turned on as any plugin of the operator\'s');
+[$status, $body] = $bdReq($sa, 'POST', '/api/plugins/ticker/enable', $enable);
+check($status === 200, 'and another\'s too');
+// Back on one origin: another's turned on before stays on (standalone.md §8.3, as before); the copy
+// with WGE's id and other bytes is held.
+[$plugins] = $bdOpen(false);
+$rows = $byId($plugins->resolve()['list']);
+check($rows['ticker']['state'] === 'on' && $rows['collection-filter']['state'] === 'held' && in_array('ticker', array_column($plugins->resolve()['scripts'], 'plugin'), true), 'back on one origin: another\'s plugin turned on before stays on, as §8.3 decided; a copy of WGE\'s with other bytes is held');
+removeTree($bd . '/data/plugins/collection-filter');
+$rows = $byId($bdOpen(false)[0]->resolve()['list']);
+check(($rows['collection-filter']['from'] ?? null) === 'wge' && $rows['collection-filter']['bundled'] === true && $rows['collection-filter']['state'] === 'on', 'the operator\'s copy taken away, WGE\'s own is used again, on as it was approved');
+
+// WGE's own folder changed by a byte (not as WGE ships it): not WGE's own either.
+$wgeMenu = $bd . '/wge/nav-menu/menu.js';
+file_put_contents($wgeMenu, str_replace('メニュー', 'めにゅー', $menuJs));
+[$plugins, $api] = $bdOpen(false);
+$row = $byId($plugins->resolve()['list'])['nav-menu'];
+$api->rebuildSite();
+check(($row['from'] ?? null) === 'wge' && $row['bundled'] === false && $row['state'] === 'held' && !is_dir($bdSite . '/_wge/plugins/nav-menu'), 'WGE\'s folder with a file changed: not WGE\'s own, held, its script taken away');
+// The bytes written are those checked when the plugins were read, not what the file is by then.
+file_put_contents($wgeMenu, $menuJs);
+[$plugins, $api] = $bdOpen(false);
+file_put_contents($wgeMenu, str_replace('メニュー', 'めにゅー', $menuJs));
+$api->rebuildSite();
+check(@file_get_contents($bdSite . '/_wge/plugins/nav-menu/menu.js') === $menuJs, 'the script written is the bytes checked against what WGE ships, even if the file changes after');
+file_put_contents($wgeMenu, $menuJs);
+
+// Without WGE's folder (behind a front, router.php), the list is the operator's alone, as before.
+$alone = Plugins::open($bdDb, $bd . '/data/plugins', null);
+check(array_column($alone->resolve()['list'], 'id') === ['ticker'] && !isset($alone->resolve()['list'][0]['from']), 'without WGE\'s folder, only the operator\'s, as before');
+$alone = $plugins = $api = $sa = $bdDb = $bdAccounts = null;
+removeTree($bd);
+
+
 $db = null;
 $sa = null;
 $api = null;

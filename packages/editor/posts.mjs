@@ -3,7 +3,7 @@
 // and restore it. Needs the save API (packages/server); the editor opens a page with
 // index.html#p=<id>.
 
-import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, nameWidth, newPostId, pageIdFor, pairPages, partLang, postTemplate, readAddress, today, translationPath } from './posts-core.mjs';
+import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postTemplate, readAddress, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, showOperations } from './operations-ui.mjs';
@@ -36,6 +36,10 @@ let reviews = null;
 let siteLangs = [];
 // Each other language's own header and footer (part-header-en, …), also ids no page may take.
 const langParts = () => siteLangs.slice(1).flatMap((lang) => [`${HEADER}-${lang}`, `${FOOTER}-${lang}`]);
+// The page for addresses not found (site.md §11): for a site with its address, not an edition's.
+let notFoundOn = false;
+// Its row as the list gives it, once it is made; null before.
+let notFoundNow = null;
 
 // The line under the form; `action` is a button after the text, such as 元に戻す.
 function status(text, kind = '', action = null) {
@@ -250,6 +254,39 @@ function renderParts(parts) {
   }
 }
 
+// The page for addresses not found: opened in the editor as a page, made when first opened. While
+// another page has its address, it cannot be made (the server says so too): that page is named.
+function renderNotFound(page) {
+  const list = $('not-found-list');
+  list.replaceChildren();
+  const li = document.createElement('li');
+  const other = page ? null : sitePagesNow.find((p) => p.path === NOT_FOUND_PATH);
+  const path = document.createElement('code');
+  path.className = 'post-path';
+  path.textContent = addressShown(NOT_FOUND_PATH);
+  const meta = document.createElement('span');
+  meta.className = 'post-meta';
+  // Its address and state on the right, as a page's row has them.
+  const side = document.createElement('span');
+  side.className = 'post-side';
+  side.append(path, meta);
+  if (other) {
+    const title = document.createElement('span');
+    title.className = 'post-title';
+    title.textContent = 'ページが見つかりません';
+    meta.textContent = `作れません。「${other.title}」がこのアドレスを使っています。そのページのアドレスを変えると作れます`;
+    li.append(title, side);
+  } else {
+    const a = document.createElement('a');
+    a.href = `index.html#p=${NOT_FOUND}`;
+    a.textContent = page?.title ?? 'ページが見つかりません';
+    meta.textContent = !page ? 'まだありません（開くと作ります）' : page.published ? '公開中' : '下書き（まだ出ていません）';
+    li.append(a, side);
+  }
+  if (page?.published) li.classList.add('live');
+  list.append(li);
+}
+
 function renderDeleted(pages) {
   $('trash').hidden = pages.length === 0;
   $('trash-count').textContent = String(pages.length);
@@ -290,7 +327,7 @@ async function refresh() {
   const [listed, deleted] = await Promise.all([call('/pages'), call('/deleted-pages')]);
   const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? []), ...(deleted.entries ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
   // Before the lists are drawn: a type's list says, under its new thing's name, which are in use.
-  taken = new Set([HEADER, FOOTER, ...langParts(), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
+  taken = new Set([HEADER, FOOTER, NOT_FOUND, ...langParts(), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
   if (listed.ok) {
     render(listed.pages);
     if (withBlog) render(listed.sitePages ?? [], $('page-list'), WORDS.site.empty);
@@ -302,6 +339,8 @@ async function refresh() {
   if (deleted.ok) renderDeleted(gone);
   if (listed.ok && siteMode) {
     sitePagesNow = [...(listed.pages ?? []), ...(listed.sitePages ?? [])].filter((p) => typeof p?.path === 'string');
+    notFoundNow = listed.notFound && typeof listed.notFound === 'object' ? listed.notFound : null;
+    if (notFoundOn) renderNotFound(notFoundNow);
     fillFolders();
     checkAddress();
   }
@@ -440,7 +479,9 @@ function checkAddress(submitting = false) {
   if (typed === '' && folder === '') {
     if (submitting) problem = 'アドレスの名前を入れてください（例: access）。';
   } else {
-    ({ path, problem } = readAddress(folder, name, sitePagesNow));
+    // Its address is the page for addresses not found's, made or not (site.md §11).
+    const pages = notFoundOn ? [...sitePagesNow, { id: NOT_FOUND, title: notFoundNow?.title ?? '見つからないときのページ', path: NOT_FOUND_PATH }] : sitePagesNow;
+    ({ path, problem } = readAddress(folder, name, pages));
   }
   line.classList.toggle('problem', problem !== null);
   $('new-path').setAttribute('aria-invalid', String(problem !== null));
@@ -491,6 +532,10 @@ if (ping.ok === false) {
     $('site-name').textContent = ping.blogTitle;
     document.title = `${ping.blogTitle} – 記事の一覧`;
   }
+  // The page for addresses not found (site.md §11): a site with its address, not an edition's, whose
+  // folders a switch moves.
+  notFoundOn = siteMode && siteUrl !== null && edition === null;
+  $('not-found').hidden = !notFoundOn;
   // A blog has a header and footer too (blog.md §8): in its contents page and every post.
   if (ping.parts === true && !siteMode) {
     $('parts').hidden = false;
