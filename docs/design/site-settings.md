@@ -7,7 +7,7 @@
   - `settings.php` に空でない値があれば、それが優先。画面ではその項目を読むだけにして「設定ファイルで決まっています」と出す。空は「未設定」として画面の値を使う。既存の設置は何も変わらない
   - ファイルに残す（画面では変えない）: `editorUrl`・`siteUrl`・`siteDir`・`secondFactor`・`sameOriginScripts`・`siteHtaccess`・`backups`（管理者のアカウントが奪われたときの被害の範囲が変わるため）
   - 画面に移す: `siteName`・`blogTitle`・`siteLangs`・`siteNameEn`／`siteNameJa`・`siteIcon`・`siteImage`・`sitePageType`
-  - 次の段で、この設定に Search Console の確認の文字列と Google アナリティクスの測定 ID を足す（§8。今回は足しやすい形にしておくだけ）
+  - 次の段で、この設定に Search Console の確認の文字列と Google アナリティクスの測定 ID を足す（§8。今回は足しやすい形にしておくだけ）→ 2026-12-09 に足した（analytics.md。鍵は `verification`・`analytics`、`settings.php` では `siteVerification`・`siteAnalytics`）
 
 ## 1. 何をするか・しないか
 
@@ -124,12 +124,13 @@
 
 ## 8. 次の段（Search Console・アナリティクス）を足すところ
 
-設定に項目を 1 つ足すときに触る所（今回は足していない）:
+設定に項目を 1 つ足すときに触る所（今回は足していない。2026-12-09 に、この手順で Search Console の確認の文字列と Google アナリティクスの測定 ID を足した。analytics.md）:
 
 1. `Editions::SETTINGS` に鍵と環境変数の名前（例 `'verification' => 'WGE_SITE_VERIFICATION'`）。`Editions::checkSettings` にその値の検査（文字の種類と長さ）と、答えの配列に値を足す。エディションの `site.json` もこの鍵を受けるようになる（`readSettings` は知らない鍵を断るので、足す前の版には戻せない。§2 の単独の形の読み方は読み飛ばす）
 2. `SiteAdmin::KEYS` に `settings.php` での名前（例 `'verification' => 'siteVerification'`）と、`SiteAdmin::nameOf`（断りの文）。重ね方・読むだけの扱い・`site.json` への書き方はこのままで効く
 3. 画面: `settings-core.mjs` の `FIELDS` に 1 行（鍵・名前・説明・まとまり）と、`editions-core.mjs` の `SETTING_KEYS`・`settingsProblems`。`settings.html` に新しいまとまり（例「検索とアクセス解析」）の `fieldset` を 1 つ。試験の `settings-core.test.mjs` が `SiteAdmin::KEYS` と `FIELDS` の鍵の一致を確かめる
 4. 書き出し: `Site`（`checkSettings` の答えから）に値を持たせ、`Api::siteHead` で `<meta name="google-site-verification">`、測定 ID は書き出し器の頭の部分（rendering.md §5）に足す。公開ページにスクリプトを出すことになるので、`style` 属性を出さない決まりと、前段の CSP（design.md §11）を見ること
+   - 実際には（analytics.md）: 値は `checkSettings` の答えの `google` から `Api` の引数 `verification`・`analytics` に渡し（ブログだけのサイトにも `Site` は無いため）、書き出し器の `head.verification`・`head.analytics` に足した。答え（`GET|POST /api/settings`）に `analyticsAllowed` も足した
 
 ## 9. 確かめたこと（2026-12-09）
 

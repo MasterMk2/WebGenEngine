@@ -273,8 +273,8 @@ export function manageRefusal(res, fallback = '処理できませんでした。
 
 // ------------------------------------------------------------ an edition's settings (§4)
 
-/** The settings, as GET …/settings says them (editions.md §4). */
-export const SETTING_KEYS = ['name', 'nameEn', 'nameJa', 'langs', 'icon', 'image', 'pageType', 'blogTitle'];
+/** The settings, as GET …/settings says them (editions.md §4; Search Console's token and Google Analytics' measurement ID, analytics.md). */
+export const SETTING_KEYS = ['name', 'nameEn', 'nameJa', 'langs', 'icon', 'image', 'pageType', 'blogTitle', 'verification', 'analytics'];
 /** The site's languages as the screen offers them (Site::parseLangs: ja and en, the main one first). */
 export const LANG_CHOICES = [['', '日本語だけ'], ['ja,en', '日本語と英語（日本語がメイン）'], ['en,ja', '英語と日本語（英語がメイン）']];
 const MAX_NAME = 120;
@@ -282,6 +282,86 @@ const MAX_NAME = 120;
 const SHARED = /^(?:https?:\/\/[^\s"<>]+|\/(?!\/)(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const oneLine = (value, max) => [...value].length <= max && !CONTROL.test(value);
+
+// ------------------------------------------------------------ Search Console and Google Analytics (analytics.md)
+
+// Site::VERIFICATION and Site::MEASUREMENT_ID: the server takes these alone.
+const VERIFICATION = /^[A-Za-z0-9_-]{43}$/;
+const MEASUREMENT_ID = /^G-[A-Z0-9]{4,20}$/;
+// An ID standing alone in what was pasted (not the end of another word or ID): the second group. The
+// character before is matched, not looked behind (browsers before Safari 16.4 cannot look behind).
+const ALONE = (prefix, rest) => new RegExp(`(^|[^A-Za-z0-9-])(${prefix}-${rest})(?![A-Za-z0-9])`, 'g');
+
+/** Why what was pasted gives no value, said where it was pasted. */
+export const PASTE_PROBLEMS = {
+  verification: {
+    several: '確認の文字列が 2 つ以上あります。Search Console の「HTML タグ」を 1 つだけ貼り付けてください。',
+    dns: 'これは DNS（ドメインの設定）に書く値です。ここでは使えません。Search Console で「URL プレフィックス」のプロパティを追加し、確認方法の「HTML タグ」で表示されるタグを貼り付けてください。',
+    form: 'Search Console の確認方法「HTML タグ」で表示されるタグ（<meta name="google-site-verification" …>）を、そのまま貼り付けてください。',
+  },
+  analytics: {
+    several: '測定 ID（G- で始まるもの）が 2 つ以上あります。使う 1 つだけを入力してください。',
+    gtm: 'これは Google タグ マネージャーの ID（GTM- で始まるもの）です。Google アナリティクスの「測定 ID」（G- で始まるもの）を入力してください。',
+    ua: 'これは以前のユニバーサル アナリティクスの ID（UA- で始まるもの）で、もう使えません。Google アナリティクス 4 の「測定 ID」（G- で始まるもの）を入力してください。',
+    aw: 'これは Google 広告の ID（AW- で始まるもの）です。Google アナリティクスの「測定 ID」（G- で始まるもの）を入力してください。',
+    form: '「G-」で始まる測定 ID か、Google アナリティクスの「Google タグ」のコードをそのまま貼り付けてください。',
+  },
+};
+
+/**
+ * Search Console's token from what was pasted (R2: its format is never typed by hand): the content
+ * of its google-site-verification tag, as Search Console gives it (the attributes in any order, either
+ * quote, "/>" or not), or the token alone. {value, picked, problem}: value is the token when one was
+ * found in a tag (picked), else what was pasted, trimmed; problem says why none can be.
+ */
+export function verificationFrom(text) {
+  const t = String(text ?? '').trim();
+  if (t === '' || VERIFICATION.test(t)) return { value: t, picked: false, problem: null };
+  const found = new Set();
+  for (const [tag] of t.matchAll(/<meta\b[^>]*>/gi)) {
+    if (!/\bname\s*=\s*(["']?)google-site-verification\1(?=[\s/>])/i.test(tag)) continue;
+    const c = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/i.exec(tag);
+    if (c !== null) found.add((c[1] ?? c[2] ?? c[3]).trim());
+  }
+  if (found.size === 1) return { value: [...found][0], picked: true, problem: null };
+  if (found.size > 1) return { value: t, picked: false, problem: 'several' };
+  // The DNS record of a domain's property (google-site-verification=…) is not for a page.
+  if (/^google-site-verification\s*[=:]/i.test(t)) return { value: t, picked: false, problem: 'dns' };
+  return { value: t, picked: false, problem: null };
+}
+
+/**
+ * Google Analytics' measurement ID from what was pasted: the ID (its value in capitals: a small g
+ * typed is not "picked", so the field is not written over while it is typed), or Google's tag
+ * (gtag.js) as Google gives it, whose ID is said twice (picked). {value, picked, problem}: problem says
+ * why none can be (two IDs, or another of Google's: Tag Manager, Universal Analytics, Ads).
+ */
+export function analyticsFrom(text) {
+  const t = String(text ?? '').trim();
+  if (/^g-[a-z0-9]+$/i.test(t)) return { value: t.toUpperCase(), picked: false, problem: null };
+  const ids = new Set([...t.matchAll(ALONE('G', '[A-Z0-9]{4,20}'))].map((m) => m[2]));
+  if (ids.size === 1) return { value: [...ids][0], picked: true, problem: null };
+  if (ids.size > 1) return { value: t, picked: false, problem: 'several' };
+  for (const [prefix, rest, problem] of [['GTM', '[A-Z0-9]+', 'gtm'], ['UA', '[0-9]+-[0-9]+', 'ua'], ['AW', '[0-9]+', 'aw']]) {
+    if (ALONE(prefix, rest).test(t)) return { value: t, picked: false, problem };
+  }
+  return { value: t, picked: false, problem: null };
+}
+
+/** What is wrong with the token or the ID as the server checks them: the words, or null. */
+export function searchProblem(key, value) {
+  const v = String(value ?? '').trim();
+  if (v === '') return null;
+  const got = key === 'verification' ? verificationFrom(v) : analyticsFrom(v);
+  if (got.problem !== null) return PASTE_PROBLEMS[key][got.problem];
+  return (key === 'verification' ? VERIFICATION : MEASUREMENT_ID).test(got.value) ? null : PASTE_PROBLEMS[key].form;
+}
+
+/** The value the server is sent for the token or the ID: taken out of a paste, in capitals; what cannot be, as it was typed. */
+export function searchValue(key, value) {
+  const got = key === 'verification' ? verificationFrom(value) : analyticsFrom(value);
+  return got.problem === null ? got.value : String(value ?? '').trim();
+}
 
 /** GET …/settings read: every key a string ("" for none), whether they are the environment's, why the file could not be read, and its hash. */
 export function readSettings(data) {
@@ -316,6 +396,11 @@ export function settingsProblems(s, before = null) {
   if (before !== null && before.blogTitle !== '' && s.blogTitle === '') out.blogTitle = 'ブログの名前は空にできません（サイトの種類が変わるため）。';
   else if (before !== null && before.blogTitle === '' && s.blogTitle !== '' && (before.name === '' || s.name === '')) out.blogTitle = 'サイトの名前の無いサイトには、ブログを付けられません（サイトの種類が変わるため）。';
   else if (s.blogTitle !== '' && !oneLine(s.blogTitle, MAX_NAME)) out.blogTitle = `1 行、${MAX_NAME} 文字以内にしてください。`;
+  // Search Console's token and Google Analytics: any kind of site's (analytics.md).
+  for (const k of ['verification', 'analytics']) {
+    const problem = searchProblem(k, s[k]);
+    if (problem !== null) out[k] = problem;
+  }
   // The rest is read only for a site with a name.
   if (s.name === '') return out;
   const langs = s.langs.replace(/\s/g, '');
@@ -357,6 +442,8 @@ export function settingsRefusal(res) {
     icon: 'サイト内の場所（例: /img/icon.png）か、http:// または https:// で始まるアドレスを入力してください。',
     image: 'サイト内の場所（例: /img/ogp.png）か、http:// または https:// で始まるアドレスを入力してください。',
     pageType: '「サイト」か「記事」を選んでください。',
+    verification: PASTE_PROBLEMS.verification.form,
+    analytics: PASTE_PROBLEMS.analytics.form,
   };
   return { field: key, text: key === null ? `${REFUSED['site-settings']}${message ? `（${message}）` : ''}` : words[key] };
 }

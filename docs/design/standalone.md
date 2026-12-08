@@ -50,7 +50,7 @@
 
 `theme.json`・`types.json`・`plugins/` も `trusted-front.php` と同じく `WGE_DATA` に置く。最初の管理者の合言葉は `WGE_DATA/first-admin.txt`（§8.4）。
 
-サイトの名前などの 8 つ（`WGE_SITE_NAME`・`WGE_BLOG_TITLE`・`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA`・`WGE_SITE_ICON`・`WGE_SITE_IMAGE`・`WGE_SITE_PAGE_TYPE`。`settings.php` では `siteName` など）は、空なら管理者が画面で決め、`WGE_DATA/site.json` に入る。`theme.json`・`types.json` も画面から書ける。空でない設定の値が先（2026-12-09。site-settings.md §2）。
+サイトの名前などの 8 つ（`WGE_SITE_NAME`・`WGE_BLOG_TITLE`・`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA`・`WGE_SITE_ICON`・`WGE_SITE_IMAGE`・`WGE_SITE_PAGE_TYPE`。`settings.php` では `siteName` など）は、空なら管理者が画面で決め、`WGE_DATA/site.json` に入る。2026-12-09 から `WGE_SITE_VERIFICATION`・`WGE_SITE_ANALYTICS`（`siteVerification`・`siteAnalytics`。Search Console の確認の文字列と Google アナリティクスの測定 ID、analytics.md）も同じ。測定 ID は、プラグインのスクリプトと同じく、サイトが別のオリジンにあるか `WGE_SAME_ORIGIN_SCRIPTS` のときだけ書く（§8.3）。`theme.json`・`types.json` も画面から書ける。空でない設定の値が先（2026-12-09。site-settings.md §2）。
 
 ## 3. 道と権限の表
 
@@ -280,6 +280,8 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - 上の「すでに有効なものは止めない」は、第三者のプラグインについては変えていない（止めるかは持ち主の判断を待つ。plugins.md §9.7）
 - 詳しくは plugins.md §9
 
+**Google アナリティクス（2026-12-09、analytics.md §4）**: Google のスクリプトも閲覧者のブラウザで動くので、同じ決まりにした。同じオリジンで `sameOriginScripts` が無ければ、画面から測定 ID を新しく決めると 422（`site-settings`、`key: analytics`）。前から決まっていた値（置き方が変わった、`settings.php` の値）は残すが書かない（同梱のプラグインの `held` と同じ考え方）。判断は同じ `$viewerScripts`。Search Console の確認の文字列はスクリプトではないので、どの置き方でも書く
+
 ### 8.4 画面からの最初の管理者
 
 - 運営者が WGE のデータのフォルダに `first-admin.txt` を置き、合言葉（**20 文字以上**）を 1 行で書く。WGE は読むだけで、作らない
@@ -298,6 +300,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - 入れるものは並べて決める（`Dockerfile` と同じ考え）。サーバーの PHP 11 個、ソースの部品（schema・既定のテーマ・CSS・JS 3 つ・PHP 3 つ）、エディタ（テストと `serve.mjs` を除く）、同梱のプラグインで、合わせて 55 ファイル（2026-12-02 にお問い合わせフォームの 5 つ（`Forms.php`、エディタの `forms-core.mjs`・`inquiries.html`・`inquiries.mjs`・`inquiries-core.mjs`）を足して 60。forms.md）
   - 2026-12-02：cron・予約・バックアップ（operations.md）の PHP 3 つ（`Schedules.php`・`Cron.php`・`Backups.php`）とエディタの 4 つを足した。サーバーの PHP は 14 個、一式は 65 ファイル（`README.txt` を含む。足す前の main では 58）。`settings.php` に `timeZone` と `backups`、`README.txt` に cron の登録の手順
   - 2026-12-09：サイトの設定・テーマ・型の画面（site-settings.md）のために、サーバーの PHP 3 つ（`Editions.php`・`SiteFiles.php`・`SiteAdmin.php`）を足した（エディタの `settings.html`・`settings.mjs`・`settings-core.mjs` はエディタのフォルダごと入る）。`settings.php` のひな形に「`siteName` から `sitePageType` までは空のままでよく、最初の管理者のあとに画面で決める」と書いた
+  - 2026-12-09（analytics.md）：`settings.php` のひな形に `siteVerification`・`siteAnalytics`（空のままでよく、画面で決める。測定 ID は別のオリジンか `sameOriginScripts` のときだけ書く）、`README.txt` にその 2 行。足したファイルは無い（`Site.php` などの中）ので、`$server` と `Dockerfile` は変えていない
 - **入れないもの：`router.php`（だれでも保存・公開できる開発用）、`trusted-front.php` などの前段の形、テスト、fixtures、`run-*.sh`**
 - `index.php` は最初に `display_errors` を切り、本体が無ければ素の 503 を返す（`require` の失敗の表示で、フォルダの名前やアカウントのパスが出ないように）。本体があれば `WGE_HOME` を決めて `standalone-entry.php` を読む
 - 設定は `wge-<乱数>/settings.php`（配列を返す PHP。万一配られても中身は出ない）

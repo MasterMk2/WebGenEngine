@@ -20,6 +20,10 @@
 //   WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE  with WGE_SITE_NAME, the site's icon and share
 //                     picture (/img/x.png or an http(s) address), and "article" to give pages other
 //                     than a folder's index og:type article (docs/design/site.md §10)
+//   WGE_SITE_VERIFICATION, WGE_SITE_ANALYTICS  Search Console's token (in the head of the site's top
+//                     page) and Google Analytics' measurement ID (G-…, every page): the first edition's;
+//                     the others' are in their site.json. Not written on pages that are not for
+//                     everyone (being prepared, noindex, private) (docs/design/analytics.md)
 //   WGE_PREVIEW_DIR, WGE_PREVIEW_URL  where editions being prepared are written and seen, each in a
 //                     folder of its id (docs/design/editions.md §5). Without the folder, each is
 //                     written to WGE_DATA/editions/<id>/site/; without the address, none is linked
@@ -302,7 +306,7 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     if (is_string($settings)) {
         return $settings;
     }
-    ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share] = $settings;
+    ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share, 'google' => $google] = $settings;
     // With both, the blog is the site's blog/ (site.md §9): the site's address is the site's, and the blog's is under it.
     $blogUrl = $siteName !== '' && $url !== null ? rtrim($url, '/') . '/blog/' : $url;
     $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl, noindex: $noindex);
@@ -332,7 +336,7 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     $backups = new Backups($edDb, $dataDir, $siteDir, $timeZone, daily: $dailyBackups);
     // Nothing takes what a contact form sends here (forms.md §8): a source with a form is neither saved
     // nor published, and the pages published with one before are written as forms that cannot send.
-    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved, moved: $moved);
+    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved, moved: $moved, verification: $google['verification'] ?? null, analytics: $google['analytics'] ?? null);
     return [
         'api' => $api,
         'backups' => $backups,

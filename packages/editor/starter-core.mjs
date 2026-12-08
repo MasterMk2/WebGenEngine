@@ -132,7 +132,7 @@ function serviceSections(ctx, page) {
 function accessSections(ctx, page) {
   return [
     s.pageHead({ title: page.title, lead: '来ていただくときの道順や、目印を書きます。' }),
-    s.access({ heading: 'アクセス', map: `${ctx.siteName}への地図`, rows: ACCESS_ROWS[ctx.kind] }),
+    s.access({ heading: '地図と行き方', map: `${ctx.siteName}への地図`, rows: ACCESS_ROWS[ctx.kind] }),
   ];
 }
 

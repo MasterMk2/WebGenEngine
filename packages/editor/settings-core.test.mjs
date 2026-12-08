@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SETTING_KEYS } from './editions-core.mjs';
 import {
-  CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, kindOf, MAX_SIDES, mediaSetting, previewOf, readSiteSettings, sameValues, sentValues, shownFields, siteProblems,
-  siteRefusal, siteSettingsBody, withKind,
+  ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, kindOf, MAX_SIDES, mediaSetting, pastedValue, previewOf,
+  readSiteSettings, sameValues, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, withKind,
 } from './settings-core.mjs';
 
 const empty = Object.fromEntries(SETTING_KEYS.map((k) => [k, '']));
@@ -15,7 +15,7 @@ test('every setting the server keeps has a field, in words, and the server keeps
   for (const [k, label, hint, group] of FIELDS) {
     assert.match(label, /[぀-ヿ一-鿿]/, `${k} is named in Japanese`);
     assert.ok(hint.length > 0, `${k} has a hint`);
-    assert.ok(['names', 'langs', 'share'].includes(group), `${k} is in a group of the page`);
+    assert.ok(['names', 'langs', 'share', 'search'].includes(group), `${k} is in a group of the page`);
   }
   // SiteAdmin::KEYS: what the screen may set, by the same keys (a key added there is added here too).
   const php = readFileSync(new URL('../server/SiteAdmin.php', import.meta.url), 'utf8');
@@ -57,10 +57,10 @@ test('choosing a kind lets go of what it has no use for, but never the operator\
 
 test('the fields shown follow the kind and the languages', () => {
   assert.deepEqual(shownFields('none', ''), []);
-  assert.deepEqual(shownFields('blog', ''), ['blogTitle']);
-  assert.deepEqual(shownFields('site', ''), ['name', 'langs', 'icon', 'image', 'pageType']);
-  assert.deepEqual(shownFields('site', 'ja,en'), ['name', 'langs', 'nameEn', 'icon', 'image', 'pageType']);
-  assert.deepEqual(shownFields('site-blog', 'en,ja'), ['name', 'blogTitle', 'langs', 'nameJa', 'icon', 'image', 'pageType']);
+  assert.deepEqual(shownFields('blog', ''), ['blogTitle', 'verification', 'analytics'], 'Search Console and Google Analytics: any kind of site');
+  assert.deepEqual(shownFields('site', ''), ['name', 'langs', 'icon', 'image', 'pageType', 'verification', 'analytics']);
+  assert.deepEqual(shownFields('site', 'ja,en'), ['name', 'langs', 'nameEn', 'icon', 'image', 'pageType', 'verification', 'analytics']);
+  assert.deepEqual(shownFields('site-blog', 'en,ja'), ['name', 'blogTitle', 'langs', 'nameJa', 'icon', 'image', 'pageType', 'verification', 'analytics']);
 });
 
 test('what is wrong: the kind, the names a kind needs, and each value as the server checks it', () => {
@@ -125,4 +125,31 @@ test('refusals are said on their field, in the screen\'s words', () => {
   assert.doesNotMatch(siteRefusal({ reason: 'site-settings', key: 'icon', message: 'settings.icon: …' }).text, /settings\./, 'no key of the server\'s');
   assert.equal(siteRefusal({ reason: 'forbidden' }).text, 'サイト設定を変更できるのは管理者だけです。');
   assert.equal(siteRefusal({ reason: 'settings-changed' }).field, null);
+});
+
+test('Search Console and Google Analytics: shown for any kind, kept when the kind changes, sent as they are', () => {
+  const token = 'fGBeZPfzbeHfcug7kdVRU0MRGBO8AasaTeK-bk_dH_M';
+  const site = { ...empty, name: '喫茶', icon: '/media/0123456789abcdef.png', verification: token, analytics: 'G-T1ABC2DE3F' };
+  assert.deepEqual(withKind(site, 'blog'), { ...empty, verification: token, analytics: 'G-T1ABC2DE3F' }, 'a blog alone keeps them');
+  assert.deepEqual(sentValues({ ...site, blogTitle: '日記' }, 'blog'), { ...empty, blogTitle: '日記', verification: token, analytics: 'G-T1ABC2DE3F' }, 'and sends them (what is not sent is taken away)');
+  assert.equal(sentValues(site, 'site', ['analytics']).analytics, 'G-T1ABC2DE3F', 'the operator\'s as they are');
+  assert.equal(siteSettingsBody(site, ['analytics'], null).settings.analytics, undefined, 'and not sent');
+  assert.deepEqual(Object.keys(siteProblems({ ...empty, blogTitle: '日記', analytics: 'UA-12345-1' }, 'blog')), ['analytics'], 'checked for a blog alone too');
+  assert.deepEqual(siteProblems({ ...empty, name: '喫茶', analytics: 'UA-12345-1' }, 'site', ['analytics']), {}, 'the operator\'s are not said');
+  assert.equal(pastedValue('verification', `<meta name="google-site-verification" content="${token}" />`).value, token);
+  assert.equal(pastedValue('analytics', 'g-t1abc2de3f').value, 'G-T1ABC2DE3F');
+  assert.equal(FIELDS.filter(([, , , group]) => group === 'search').length, 2);
+});
+
+test('Google Analytics where the site shares the editor\'s origin: not offered, or held', () => {
+  const read = (over) => readSiteSettings(answer({ kind: 'site', firstTime: false, ...over }));
+  assert.equal(read({ analyticsAllowed: true }).analyticsAllowed, true);
+  assert.equal(read({}).analyticsAllowed, false, 'not said: not allowed (the server refuses anyway)');
+  assert.equal(analyticsState(read({ analyticsAllowed: true, settings: { ...empty, analytics: 'G-T1ABC2DE3F' } })), 'on');
+  assert.equal(analyticsState(read({ analyticsAllowed: false })), 'blocked');
+  assert.equal(analyticsState(read({ analyticsAllowed: false, settings: { ...empty, analytics: 'G-T1ABC2DE3F' } })), 'held');
+  assert.match(ANALYTICS_BLOCKED, /同じアドレス（オリジン）/);
+  assert.match(ANALYTICS_PRIVACY, /Google に送られます/);
+  assert.match(ANALYTICS_PRIVACY, /プライバシーポリシー/);
+  assert.doesNotMatch(ANALYTICS_PRIVACY, /義務|違法|法律/, 'no legal advice');
 });

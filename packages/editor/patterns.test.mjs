@@ -116,7 +116,7 @@ test('the pictures and maps a pattern leaves are found as placeholders, and noth
 });
 
 test('the words when placeholders are left say how many, and how to fill or remove them', () => {
-  assert.equal(placeholderWords([{ kind: 'image' }, { kind: 'image' }], '公開'), '仮の写真が 2 枚残っているため、公開できません。写真は、選択して右の「画像を選択…」で置き換えます。不要な場合は削除してください。');
+  assert.equal(placeholderWords([{ kind: 'image' }, { kind: 'image' }], '公開'), '仮の写真が 2 枚残っているため、公開できません。写真は、選択して設定欄（狭い画面ではプレビューの下）の「画像を選択…」で置き換えます。不要な場合は削除してください。');
   const both = placeholderWords([{ kind: 'image' }, { kind: 'map' }], '予約');
   assert.match(both, /^仮の写真が 1 枚と、場所が設定されていない地図が 1 つ残っているため、予約できません。/);
   assert.match(both, /地図を埋め込む/);

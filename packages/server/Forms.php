@@ -113,6 +113,8 @@ final class Forms
         ?\Closure $now = null,
         array $limits = [],
         private readonly ?FormNotices $notices = null,
+        /** Google Analytics' measurement ID (docs/design/analytics.md): the result pages load it too; null: none, as before */
+        private readonly ?string $analytics = null,
     ) {
         $site = Standalone::originOf($siteUrl);
         if ($site === null || preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
@@ -565,7 +567,9 @@ final class Forms
         $source = "<Section>\n  <Stack gap=\"md\" align=\"start\">\n    <Heading level=\"1\">{$esc($title)}</Heading>\n    <Text>{$esc($text)}</Text>\n"
             . ($name === 'sent' ? '' : "    <Text>{$esc($words['back'])}</Text>\n")
             . "    <Button href=\"{$up}\" variant=\"secondary\">{$esc($words['top'])}</Button>\n  </Stack>\n</Section>\n";
-        return $this->renderer->renderPage($this->format->parse($source), $title, $lang, $up . 'style.css');
+        // Google Analytics as on the site's pages (analytics.md): a message sent is seen there as a visit to sent.html.
+        $head = $this->analytics === null ? [] : ['analytics' => Site::analyticsHead($this->analytics, $depth)];
+        return $this->renderer->renderPage($this->format->parse($source), $title, $lang, $up . 'style.css', false, $head);
     }
 
     private static function writeAtomically(string $file, string $content): void
