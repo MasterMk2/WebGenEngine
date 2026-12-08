@@ -14,8 +14,8 @@ const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 
 // The words that differ between a blog and a site of pages.
 const WORDS = {
-  blog: { page: '記事', list: '記事の一覧', empty: 'まだ記事はありません。上で題名を入れて書き始めてください。' },
-  site: { page: 'ページ', list: 'ページの一覧', empty: 'まだページはありません。上で題名とアドレスを入れて作ってください。' },
+  blog: { page: '記事', list: '記事一覧', empty: 'まだ記事はありません。上でタイトルを入力して作成してください。' },
+  site: { page: 'ページ', list: 'ページ一覧', empty: 'まだページはありません。上でタイトルとアドレスを入力して作成してください。' },
 };
 // The site's pages as listed ({id, title, path}): a new page's address is checked against them as it
 // is typed, and their folders are offered to put it in.
@@ -76,7 +76,7 @@ const said = (res, fallback) => (typeof res.message === 'string' && res.message 
 function pageState(page) {
   if (!siteMode || page.kind === 'post') return [dateLabel(page.date), page.published ? '公開中' : '下書き'].filter(Boolean).join('・');
   if (!page.published) return '下書き';
-  if (page.livePath && page.livePath !== page.path) return `公開中（${addressShown(page.livePath)}）・次の公開で移ります`;
+  if (page.livePath && page.livePath !== page.path) return `公開中（${addressShown(page.livePath)}）・次の公開でアドレスが変わります`;
   return '公開中';
 }
 
@@ -133,14 +133,14 @@ function rowSide(page, note = '') {
   if (page.stale === true) {
     const mark = document.createElement('span');
     mark.className = 'post-stale';
-    mark.textContent = '元が新しくなりました';
+    mark.textContent = '元のページが更新されました';
     side.append(mark);
   }
   // A published page is made a draft first (非公開に戻す), so deleting never changes the site.
   // A site's first page stays (the editor opens it by default).
   if (!page.published && !(siteMode && page.id === 'top')) side.append(rowButton('削除', `「${page.title}」を削除`, 'danger needs-publish', () => remove(page)));
   // A published page can be taken off the site here; its draft stays. A site's first page stays up.
-  if (page.published && !(siteMode && page.id === 'top')) side.append(rowButton('非公開に戻す', `「${page.title}」を非公開に戻す`, 'needs-publish', () => unpublish(page)));
+  if (page.published && !(siteMode && page.id === 'top')) side.append(rowButton('非公開にする', `「${page.title}」を非公開にする`, 'needs-publish', () => unpublish(page)));
   return side;
 }
 
@@ -163,7 +163,7 @@ function translationList(page, translations) {
       li.append(a, rowSide(t));
       if (t.published) li.classList.add('live');
     } else {
-      const make = rowButton(`${LANG_WORDS[lang] ?? name}版を作る`, `「${page.title}」の${LANG_WORDS[lang] ?? name}版を作る`, '', () => makeTranslation(page, lang));
+      const make = rowButton(`${LANG_WORDS[lang] ?? name}版を作成`, `「${page.title}」の${LANG_WORDS[lang] ?? name}版を作成`, '', () => makeTranslation(page, lang));
       const where = document.createElement('code');
       where.className = 'post-path';
       const at = translationPath(page.path, lang);
@@ -194,13 +194,13 @@ async function makeTranslation(page, lang) {
   const name = LANG_WORDS[lang] ?? lang;
   const path = translationPath(page.path, lang);
   if (!path) {
-    status(`「${page.title}」は 3 段のフォルダの中（${addressShown(page.path)}）にあるため、${lang}/ を付けると 4 段になって作れません。元のページのアドレスを浅くしてから押してください。`, 'error');
+    status(`「${page.title}」は 3 階層のフォルダの中（${addressShown(page.path)}）にあるため、${lang}/ を付けると 4 階層になり作成できません。元のページのアドレスの階層を浅くしてから押してください。`, 'error');
     return;
   }
   const source = await contentOf(page);
   if (source === null) {
     await refresh();
-    status(`「${page.title}」の中身を読み込めませんでした。もう一度押してください。`, 'error');
+    status(`「${page.title}」の内容を読み込めませんでした。もう一度押してください。`, 'error');
     return;
   }
   const meta = { title: page.title, path, lang, of: page.id };
@@ -219,11 +219,11 @@ async function makeTranslation(page, lang) {
   if (!res.ok) {
     await refresh();
     const why = {
-      exists: `「${page.title}」の${name}版はもうあります。一覧に無ければ、削除したものの中にあります。そこから元に戻してください。`,
-      'path-taken': `アドレス「${addressShown(path)}」は、ほかのページが使っています（削除したページを含みます）。そのページのアドレスを変えてから、もう一度押してください。`,
-      invalid: `「${page.title}」の${name}版は作れません（元のページが削除されたか、ほかの人が変えました）。一覧を読み直しました。`,
+      exists: `「${page.title}」の${name}版はすでにあります。一覧に無い場合はゴミ箱にあるので、そこから復元してください。`,
+      'path-taken': `アドレス「${addressShown(path)}」は、ほかのページ（ゴミ箱のページを含む）が使っています。そのページのアドレスを変更してから、もう一度押してください。`,
+      invalid: `「${page.title}」の${name}版は作成できません（元のページが削除されたか、ほかの人が変更しました）。一覧を再読み込みしました。`,
     }[res.reason];
-    status(why ?? said(res, `${name}版を作れませんでした。もう一度押してください。`), 'error');
+    status(why ?? said(res, `${name}版を作成できませんでした。もう一度押してください。`), 'error');
     return;
   }
   location.href = `index.html#p=${id}`;
@@ -248,8 +248,8 @@ function renderParts(parts) {
     const main = `${LANG_WORDS[siteLangs[0]] ?? ''}の${names[base] ?? ''}`;
     const pages = `${LANG_WORDS[own] ?? own}のページ`;
     meta.textContent = own
-      ? !part.loaded ? `まだありません（開くと${main}の写しで作ります。それまで${pages}には${main}が入ります）` : part.published ? '公開中' : `下書き（${pages}には${main}が入っています）`
-      : !part.loaded ? 'まだありません（開くと作ります）' : part.published ? '公開中' : '下書き（どのページにも出ていません）';
+      ? !part.loaded ? `まだありません（開くと${main}のものをコピーして作成します。それまで${pages}には${main}のものが表示されます）` : part.published ? '公開中' : `下書き（${pages}には${main}のものが表示されています）`
+      : !part.loaded ? 'まだありません（開くと作成します）' : part.published ? '公開中' : '下書き（どのページにも表示されていません）';
     li.append(a, meta);
     if (part.published) li.classList.add('live');
     list.append(li);
@@ -276,13 +276,13 @@ function renderNotFound(page) {
     const title = document.createElement('span');
     title.className = 'post-title';
     title.textContent = 'ページが見つかりません';
-    meta.textContent = `作れません。「${other.title}」がこのアドレスを使っています。そのページのアドレスを変えると作れます`;
+    meta.textContent = `作成できません。「${other.title}」がこのアドレスを使っています。そのページのアドレスを変更すると作成できます`;
     li.append(title, side);
   } else {
     const a = document.createElement('a');
     a.href = `index.html#p=${NOT_FOUND}`;
     a.textContent = page?.title ?? 'ページが見つかりません';
-    meta.textContent = !page ? 'まだありません（開くと作ります）' : page.published ? '公開中' : '下書き（まだ出ていません）';
+    meta.textContent = !page ? 'まだありません（開くと作成します）' : page.published ? '公開中' : '下書き（まだ表示されていません）';
     li.append(a, side);
   }
   if (page?.published) li.classList.add('live');
@@ -298,13 +298,13 @@ function renderDeleted(pages) {
     const li = document.createElement('li');
     const title = document.createElement('span');
     title.className = 'post-title';
-    title.textContent = page.title || '（題名なし）';
+    title.textContent = page.title || '（タイトルなし）';
     const side = document.createElement('span');
     side.className = 'post-side';
     const meta = document.createElement('span');
     meta.className = 'post-meta';
     meta.textContent = `${dateLabel(today(new Date(page.deletedAt)))}に削除`;
-    side.append(meta, rowButton('元に戻す', `「${page.title || '（題名なし）'}」を元に戻す`, 'needs-publish', () => restore(page)));
+    side.append(meta, rowButton('復元', `「${page.title || '（タイトルなし）'}」を復元`, 'needs-publish', () => restore(page)));
     li.append(title, side);
     list.append(li);
   }
@@ -362,7 +362,7 @@ async function remove(page) {
     return;
   }
   const why = {
-    published: `この${words.page}は公開中のため削除できません。「非公開に戻す」を押してから削除してください。`,
+    published: `この${words.page}は公開中のため削除できません。「非公開にする」を押してから削除してください。`,
     deleted: `この${words.page}はすでに削除されています。`,
   }[res.reason];
   await refresh();
@@ -373,25 +373,25 @@ async function remove(page) {
 // in the editor brings it back.
 async function unpublish(page) {
   const kind = page.kind === 'page' || (siteMode && !withBlog) ? WORDS.site.page : WORDS.blog.page;
-  if (!window.confirm(`「${page.title}」を非公開に戻しますか？\nサイトから外れます。書いた内容は下書きに残り、エディタでもう一度公開すれば戻ります。`)) return;
+  if (!window.confirm(`「${page.title}」を非公開にしますか？\nサイトに表示されなくなります。内容は下書きに残り、エディタでもう一度公開すれば元に戻ります。`)) return;
   const versions = await call(`/pages/${page.id}/versions`);
   const live = versions.ok ? versions.versions.find((v) => v.live) : undefined;
   if (!versions.ok || live === undefined) {
     await refresh();
-    status(versions.ok ? `この${kind}はすでに公開されていません。` : said(versions, '非公開に戻せませんでした。もう一度押してください。'), versions.ok ? '' : 'error');
+    status(versions.ok ? `この${kind}はすでに公開されていません。` : said(versions, '非公開にできませんでした。もう一度押してください。'), versions.ok ? '' : 'error');
     return;
   }
   const res = await call(`/pages/${page.id}/undo-publish`, { versionId: live.id, unpublish: true });
   await refresh();
-  if (res.ok) status(`「${page.title}」を非公開に戻しました。下書きとして一覧にあります。`);
-  else status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開に戻せませんでした。もう一度押してください。' : said(res, '非公開に戻せませんでした。もう一度押してください。'), 'error');
+  if (res.ok) status(`「${page.title}」を非公開にしました。下書きとして一覧にあります。`);
+  else status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開にできませんでした。もう一度押してください。' : said(res, '非公開にできませんでした。もう一度押してください。'), 'error');
 }
 
 async function restore(page) {
   const res = await call(`/pages/${page.id}/restore`, {});
   await refresh();
-  if (res.ok) status(`「${page.title}」を元に戻しました。下書きとして一覧にあります。`);
-  else status(res.reason === 'not-deleted' ? `この${words.page}はすでに一覧に戻っています。` : said(res, '元に戻せませんでした。もう一度押してください。'), 'error');
+  if (res.ok) status(`「${page.title}」を復元しました。下書きとして一覧にあります。`);
+  else status(res.reason === 'not-deleted' ? `この${words.page}はすでに一覧に戻っています。` : said(res, '復元できませんでした。もう一度押してください。'), 'error');
 }
 
 // A site of pages: the form takes a path instead of a date, and the header and footer are listed.
@@ -401,14 +401,14 @@ function useSiteWords(siteName) {
   $('site-name').textContent = siteName;
   document.title = `${siteName} – ${words.list}`;
   $('new-heading').textContent = '新しいページ';
-  $('create').textContent = '作る';
+  $('create').textContent = '作成';
   $('new-date-field').hidden = true;
   $('new-date').disabled = true;
   showAddress(true);
   $('list-title').textContent = 'ページ';
-  $('list-hint').textContent = '下書きのページは「削除」で一覧から外せます。公開中のページは「非公開に戻す」で下書きにしてから削除します。アドレスを変えたページは、次に公開したときに移ります。';
+  $('list-hint').textContent = '下書きのページは「削除」でゴミ箱に移せます。公開中のページは、「非公開にする」で下書きにしてから削除します。アドレスを変更したページは、次に公開したときに新しいアドレスへ移ります。';
   $('parts').hidden = false;
-  $('trash-label').textContent = '削除したページ';
+  $('trash-label').textContent = 'ゴミ箱';
 }
 
 // A site with a blog: the form makes a post or a page, the blog's posts are listed first (written
@@ -422,7 +422,7 @@ function useSiteWithBlog(siteName) {
   $('list-title').textContent = 'ブログの記事';
   $('site-pages').hidden = false;
   $('parts').hidden = false;
-  $('trash-label').textContent = '削除した記事とページ';
+  $('trash-label').textContent = 'ゴミ箱';
   for (const radio of document.querySelectorAll('input[name="kind"]')) radio.addEventListener('change', showKind);
   showKind();
 }
@@ -434,7 +434,7 @@ function showKind() {
   const page = kindChosen() === 'page';
   words = page ? WORDS.site : WORDS.blog;
   $('new-heading').textContent = page ? '新しいページ' : '新しい記事';
-  $('create').textContent = page ? '作る' : '書き始める';
+  $('create').textContent = '作成';
   $('new-date-field').hidden = page;
   $('new-date').disabled = page;
   showAddress(page);
@@ -480,7 +480,7 @@ function checkAddress(submitting = false) {
   let problem = null;
   let path = null;
   if (typed === '' && folder === '') {
-    if (submitting) problem = 'アドレスの名前を入れてください（例: access）。';
+    if (submitting) problem = 'アドレスを入力してください（例: access）。';
   } else {
     // Its address is the page for addresses not found's, made or not (site.md §11).
     const pages = notFoundOn ? [...sitePagesNow, { id: NOT_FOUND, title: notFoundNow?.title ?? '見つからないときのページ', path: NOT_FOUND_PATH }] : sitePagesNow;
@@ -489,8 +489,8 @@ function checkAddress(submitting = false) {
   line.classList.toggle('problem', problem !== null);
   $('new-path').setAttribute('aria-invalid', String(problem !== null));
   if (problem !== null) line.textContent = problem;
-  else if (path !== null) line.textContent = `公開すると ${addressShown(path, siteUrl)} に出ます。あとから変えられます。`;
-  else line.textContent = '英小文字・数字・ハイフンで書きます（例: access、sponsors）。.html は付けなくてかまいません。あとから変えられます。';
+  else if (path !== null) line.textContent = `公開すると ${addressShown(path, siteUrl)} に表示されます。あとから変更できます。`;
+  else line.textContent = '英小文字・数字・ハイフンで入力します（例: access、sponsors）。.html は不要です。あとから変更できます。';
   return problem === null ? path : null;
 }
 
@@ -508,7 +508,7 @@ const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {
-  status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
+  status(said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
 } else {
   // Which edition (editions.md §6): opened without /e/<id>, the page goes to itself under it, so that
   // it keeps saving to the edition it opened even if another is made live meanwhile.
@@ -533,7 +533,7 @@ if (ping.ok === false) {
     useSiteWords(ping.siteName);
   } else if (typeof ping.blogTitle === 'string') {
     $('site-name').textContent = ping.blogTitle;
-    document.title = `${ping.blogTitle} – 記事の一覧`;
+    document.title = `${ping.blogTitle} – 記事一覧`;
   }
   // The page for addresses not found (site.md §11): a site with its address, not an edition's, whose
   // folders a switch moves.
@@ -542,12 +542,12 @@ if (ping.ok === false) {
   // A blog has a header and footer too (blog.md §8): in its contents page and every post.
   if (ping.parts === true && !siteMode) {
     $('parts').hidden = false;
-    $('parts-hint').textContent = 'ヘッダーとフッターは、記事の一覧とすべての記事に入ります。公開すると、公開中の記事と一覧がまとめて書き直されます。';
+    $('parts-hint').textContent = 'ヘッダーとフッターは、記事一覧とすべての記事に表示されます。公開すると、公開中の記事と記事一覧に反映されます。';
   }
   // Each language has its header and footer; another language's own is on its pages once published.
   if (siteLangs.length > 1) {
     const [main, other] = [LANG_WORDS[siteLangs[0]], LANG_WORDS[siteLangs[1]]];
-    $('parts-hint').textContent = `ヘッダーとフッターは、その言語のすべてのページに入ります。${other}のものを公開するまでは、${other}のページにも${main}のものが入ります。公開すると、公開中のページがまとめて書き直されます。`;
+    $('parts-hint').textContent = `ヘッダーとフッターは、その言語のすべてのページに表示されます。${other}のものを公開するまでは、${other}のページにも${main}のものが表示されます。公開すると、公開中のページに反映されます。`;
   }
   // The site's plugins (plugins.md §4, §5), when the operator made a place for them: the way in
   // only for one who is given their list, asked beside the lists (not waited for).
@@ -570,7 +570,7 @@ if (ping.ok === false) {
   // A site's data types, each with a list of its things (data.md §5).
   if (siteMode && Array.isArray(ping.types) && ping.types.length > 0) {
     entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs });
-    $('trash-label').textContent = '削除したもの';
+    $('trash-label').textContent = 'ゴミ箱';
     window.addEventListener('hashchange', route);
   }
   // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
@@ -701,8 +701,8 @@ async function createPage(title) {
   }
   if (!res.ok) {
     const why = {
-      'path-taken': `アドレス「${addressShown(path, siteUrl)}」は、ほかのページが使っています（削除したページを含みます）。別の名前にしてください。`,
-      'invalid-path': 'このアドレスは使えません。英小文字・数字・ハイフンで書いてください。',
+      'path-taken': `アドレス「${addressShown(path, siteUrl)}」は、ほかのページ（ゴミ箱のページを含む）が使っています。別の名前にしてください。`,
+      'invalid-path': 'このアドレスは使えません。英小文字・数字・ハイフンで入力してください。',
     }[res.reason];
     if (why) {
       status('');
@@ -712,7 +712,7 @@ async function createPage(title) {
       $('new-path').focus();
       return;
     }
-    status(said(res, 'ページを作れませんでした。もう一度押してください。'), 'error');
+    status(said(res, 'ページを作成できませんでした。もう一度押してください。'), 'error');
     return;
   }
   location.href = `index.html#p=${id}`;
@@ -722,7 +722,7 @@ $('new-post').addEventListener('submit', async (event) => {
   event.preventDefault();
   const title = cleanTitle($('new-title').value);
   if (!title) {
-    status('題名は 1 行で、120 文字までにしてください。', 'error');
+    status('タイトルは 1 行、120 文字以内にしてください。', 'error');
     return;
   }
   $('create').disabled = true;
@@ -733,13 +733,13 @@ $('new-post').addEventListener('submit', async (event) => {
     }
     const date = $('new-date').value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      status('日付を入れてください。', 'error');
+      status('日付を入力してください。', 'error');
       return;
     }
     const id = newPostId(date);
     const res = await call(`/pages/${id}/load`, { initialSource: postTemplate(title), meta: { title, date } });
     if (!res.ok) {
-      status(said(res, '記事を作れませんでした。もう一度押してください。'), 'error');
+      status(said(res, '記事を作成できませんでした。もう一度押してください。'), 'error');
       return;
     }
     location.href = `index.html#p=${id}`;

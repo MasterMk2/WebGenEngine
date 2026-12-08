@@ -8,7 +8,7 @@ import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from '.
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 // Which pages a script is put in (plugins.md §8).
-const SCRIPT_ON = { collection: '「データの一覧」のあるページ', nav: '開閉するメニューのあるページ' };
+const SCRIPT_ON = { collection: '「データ一覧」のあるページ', nav: '開閉するメニューのあるページ' };
 
 // The API's answer, or a refusal in the same form (network, or a page that is not the API's).
 async function call(path, body) {
@@ -47,7 +47,7 @@ function render(plugins) {
   const list = $('plugin-list');
   list.replaceChildren();
   if (plugins.length === 0) {
-    const li = text('li', 'empty', 'プラグインはまだ置かれていません。サイトの運営者が、サーバーの WGE_DATA/plugins/ にプラグインのフォルダを置くと、ここに出ます。');
+    const li = text('li', 'empty', 'プラグインはまだありません。サーバー管理者がサーバーの WGE_DATA/plugins/ にプラグインのフォルダを置くと、ここに表示されます。');
     list.append(li);
     return;
   }
@@ -61,20 +61,20 @@ function render(plugins) {
     head.append(text('h2', 'plugin-name', p.name));
     head.append(text('span', 'plugin-state', d.state));
     li.append(head);
-    const about = [p.id, p.version ? `版 ${p.version}` : '', originText(p)].filter(Boolean).join('・');
+    const about = [p.id, p.version ? `バージョン ${p.version}` : '', originText(p)].filter(Boolean).join('・');
     li.append(text('p', 'plugin-id', about));
     if (p.description) li.append(text('p', 'plugin-description', p.description));
     if (Array.isArray(p.types) && p.types.length > 0) {
-      li.append(text('p', 'plugin-adds', `足すもの: 型 ${p.types.map((t) => `「${t.label}」`).join('')}`));
+      li.append(text('p', 'plugin-adds', `追加するもの: データの種類 ${p.types.map((t) => `「${t.label}」`).join('')}`));
     }
     if (Array.isArray(p.scripts) && p.scripts.length > 0) {
-      li.append(text('p', 'plugin-adds', `足すもの: スクリプト ${p.scripts.map((s) => `${s.file}（${SCRIPT_ON[s.on] ?? s.on}）`).join('、')}`));
+      li.append(text('p', 'plugin-adds', `追加するもの: スクリプト ${p.scripts.map((s) => `${s.file}（${SCRIPT_ON[s.on] ?? s.on}）`).join('、')}`));
     }
     if (Array.isArray(p.permissions) && p.permissions.length > 0) {
       const rights = document.createElement('div');
       rights.className = 'plugin-rights';
       const id = `rights-${p.id}`;
-      rights.append(text('h3', '', '求める権限'));
+      rights.append(text('h3', '', '必要な権限'));
       const ul = document.createElement('ul');
       ul.id = id;
       for (const r of p.permissions) {
@@ -123,7 +123,7 @@ async function change(p, kind, undo = false) {
   if (res.reason === 'permissions') {
     // It asks for other rights than those shown (a new version was put meanwhile): show them first.
     await load();
-    status(`「${p.name}」の求める権限が、表示していたものから変わりました。読み直したので、確かめてからもう一度押してください。`, 'error');
+    status(`「${p.name}」が必要とする権限が変わりました。一覧を再読み込みしたので、権限を確認してからもう一度押してください。`, 'error');
     return;
   }
   if (res.reason === 'clash' || res.reason === 'invalid') {
@@ -137,7 +137,7 @@ async function change(p, kind, undo = false) {
 async function load() {
   const res = await call('/plugins');
   if (!res.ok) {
-    status(said(res, res.reason === 'not-found' ? 'このサイトでは、プラグインを使えません。' : 'プラグインの一覧を読み込めませんでした。開き直してください。'), 'error');
+    status(said(res, res.reason === 'not-found' ? 'このサイトでは、プラグインを使えません。' : 'プラグイン一覧を読み込めませんでした。開き直してください。'), 'error');
     return false;
   }
   render(res.plugins);
@@ -148,7 +148,7 @@ const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {
-  status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
+  status(said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
 } else {
   showAccount(ping.account);
   if (typeof ping.siteName === 'string') {

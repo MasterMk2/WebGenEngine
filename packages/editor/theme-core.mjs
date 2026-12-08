@@ -17,39 +17,39 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 // The words of the names schema.json gives (rendering.md §4, §4.1). A name it gives that is not here
 // is shown as it is (a schema newer than these words).
 const COLOR_WORDS = {
-  text: '文字',
-  background: 'ページの地',
-  subtle: '薄い地（区画・表の地）',
-  primary: '主な色（ボタン・リンク）',
-  'on-primary': '主な色の上の文字',
-  inverse: '濃い地（反転の区画）',
-  'on-inverse': '濃い地の上の文字',
-  border: '線（表・カード・ヘッダーなど）',
-  muted: '控えめな文字',
-  notice: 'お知らせ枠の地',
-  'notice-border': 'お知らせ枠の線',
-  alert: '文字の色の「注意」',
-  marker: 'マーカーの地',
+  text: '文字色',
+  background: 'ページの背景色',
+  subtle: '薄い色（セクションの背景・表）',
+  primary: 'メインカラー（ボタン・リンク）',
+  'on-primary': 'メインカラーの上の文字色',
+  inverse: '濃い色（セクションの背景）',
+  'on-inverse': '濃い色の上の文字色',
+  border: '線の色（表・カード・ヘッダーなど）',
+  muted: '控えめな文字色',
+  notice: 'お知らせ枠の背景色',
+  'notice-border': 'お知らせ枠の線の色',
+  alert: '「注意」の文字色',
+  marker: 'マーカーの色',
 };
 const SIZE_WORDS = { sm: '小さい文字', md: '本文の文字', lg: '大きい文字' };
 const SPACE_WORDS = { none: 'なし', xs: 'ごく小', sm: '小', md: '中', lg: '大', xl: '特大', '2xl': '最大' };
 const WIDTH_WORDS = { narrow: '狭い本文の幅', normal: '本文の幅', wide: '広い本文の幅' };
 const LOGO_WORDS = { lg: '大', md: '中', sm: '小' };
 const DECOR_WORDS = {
-  heading2: ['見出し 2 の飾り', { plain: '飾りなし', rule: '主な色の文字と下の線' }],
+  heading2: ['見出し 2 のスタイル', { plain: 'なし', rule: 'メインカラーの文字と下の線' }],
   shadow: ['カードの影', { soft: '影あり', none: '影なし' }],
-  header: ['サイトのヘッダー', { static: 'ページと一緒に流れる', sticky: '画面の上に留める' }],
+  header: ['サイトのヘッダー', { static: 'ページと一緒にスクロール', sticky: '画面の上部に固定' }],
 };
 /** The button's weights offered: what the renderer takes (100 to 900 by 100), named where it helps. */
-export const WEIGHTS = [['100', '100'], ['200', '200'], ['300', '300'], ['400', '400（ふつう）'], ['500', '500'], ['600', '600'], ['700', '700（太字）'], ['800', '800'], ['900', '900']];
+export const WEIGHTS = [['100', '100'], ['200', '200'], ['300', '300'], ['400', '400（標準）'], ['500', '500'], ['600', '600'], ['700', '700（太字）'], ['800', '800'], ['900', '900']];
 
 // What to write in a field of each kind, said when the renderer refuses its value.
 const KIND_WORDS = {
-  color: '#rrggbb の形にしてください（#rgb・#rrggbbaa も使えます）。例: #0b57d0',
-  length: '0 か、数と単位（rem・em・px・%）にしてください。例: 1rem',
-  breakpoint: '数と単位（rem・em・px）にしてください。例: 40rem',
-  size: '数と単位（rem・em・px）にしてください。例: 6.5rem',
-  lineHeight: '1〜3.99 の数（小数は 2 桁まで）にしてください。例: 1.7',
+  color: '#rrggbb の形で入力してください（#rgb・#rrggbbaa も使えます）。例: #0b57d0',
+  length: '0 か、数値と単位（rem・em・px・%）で入力してください。例: 1rem',
+  breakpoint: '数値と単位（rem・em・px）で入力してください。例: 40rem',
+  size: '数値と単位（rem・em・px）で入力してください。例: 6.5rem',
+  lineHeight: '1〜3.99 の数値（小数点以下 2 桁まで）で入力してください。例: 1.7',
   weight: '一覧から選んでください。',
   choice: '一覧から選んでください。',
 };
@@ -66,42 +66,42 @@ export function themeGroups(schema) {
   return [
     {
       title: '色',
-      hint: '#rrggbb の形で書くか、左の四角を押して選びます。「任意」の色は、空にすると使う所ごとの既定の色になります。',
+      hint: '#rrggbb の形で入力するか、左の四角を押して選びます。「任意」の色は、空欄にすると使う場所ごとの既定の色になります。',
       fields: [
         ...list(t.color).map((k) => f(['color', k], COLOR_WORDS[k] ?? k, 'color')),
         ...list(t.colorOptional).map((k) => f(['color', k], COLOR_WORDS[k] ?? k, 'color', { optional: true })),
       ],
     },
     {
-      title: '文字の大きさと行間',
-      hint: '大きさは、数と単位（rem・em・px・%）で書きます。例: 1rem',
+      title: '文字サイズと行間',
+      hint: '文字サイズは、数値と単位（rem・em・px・%）で入力します。例: 1rem',
       fields: [
         ...list(t.fontSize).map((k) => f(['fontSize', k], SIZE_WORDS[k] ?? k, 'length')),
-        f(['font', 'lineHeight'], '本文の行間', 'lineHeight', { optional: true, hint: '単位を付けない 1〜3.99 の数です。例: 1.7。空なら既定（1.7）' }),
+        f(['font', 'lineHeight'], '本文の行間', 'lineHeight', { optional: true, hint: '単位なしの 1〜3.99 の数値です。例: 1.7。空欄なら既定値（1.7）' }),
         f(['font', 'buttonWeight'], 'ボタンの文字の太さ', 'weight', { optional: true, choices: WEIGHTS }),
       ],
     },
-    { title: '余白', hint: '0 か、数と単位（rem・em・px・%）で書きます。例: 1rem', fields: list(schema?.tokens?.space).map((k) => f(['space', k], SPACE_WORDS[k] ?? k, 'length')) },
+    { title: '余白', hint: '0 か、数値と単位（rem・em・px・%）で入力します。例: 1rem', fields: list(schema?.tokens?.space).map((k) => f(['space', k], SPACE_WORDS[k] ?? k, 'length')) },
     {
       title: '幅と角',
-      hint: '0 か、数と単位（rem・em・px・%）で書きます。例: 64rem',
+      hint: '0 か、数値と単位（rem・em・px・%）で入力します。例: 64rem',
       fields: [
         ...list(t.width).map((k) => f(['width', k], WIDTH_WORDS[k] ?? k, 'length')),
-        f(['breakpoint'], 'スマートフォンの形に変える幅', 'breakpoint', { hint: '画面がこれより狭いと、スマートフォンの形になります。0 と % は使えません。' }),
+        f(['breakpoint'], 'スマホ表示に切り替える幅', 'breakpoint', { hint: '画面幅がこれより狭いと、スマホ表示になります。0 と % は使えません。' }),
         f(['radius'], '角の丸み', 'length'),
       ],
     },
     {
-      title: '飾り',
-      hint: 'どれも任意です。「既定」は今までの見た目のままです。',
+      title: 'スタイル',
+      hint: 'どれも任意です。「既定」はこれまでの見た目のままです。',
       fields: Object.entries(isObject(t.decor) ? t.decor : {}).map(([k, values]) => {
         const [label, words] = DECOR_WORDS[k] ?? [k, {}];
         return f(['decor', k], label, 'choice', { optional: true, choices: list(values).map((v) => [v, words[v] ?? v]) });
       }),
     },
     {
-      title: 'ロゴの大きさ',
-      hint: '一覧のロゴを正方形の枠に並べるときの、枠の 1 辺です。どれも任意で、数と単位（rem・em・px）で書きます。例: 6.5rem',
+      title: 'ロゴのサイズ',
+      hint: '一覧でロゴを正方形の枠に並べるときの、枠の 1 辺の長さです。どれも任意で、数値と単位（rem・em・px）で入力します。例: 6.5rem',
       fields: list(t.logo).map((k) => f(['logo', k], LOGO_WORDS[k] ?? k, 'size', { optional: true })),
     },
   ].filter((g) => g.fields.length > 0);
@@ -165,7 +165,7 @@ export function themeProblems(schema, theme, defaults, fields) {
     const value = themeValue(theme, f.path);
     if (value === '' && f.optional) continue;
     const refused = refusalOf(schema, withThemeValue(defaults, f, value));
-    if (refused !== null && refused.key === f.key) out[f.key] = value === '' ? '値を入れてください。' : KIND_WORDS[f.kind];
+    if (refused !== null && refused.key === f.key) out[f.key] = value === '' ? '値を入力してください。' : KIND_WORDS[f.kind];
   }
   return out;
 }
@@ -178,8 +178,8 @@ export function otherProblem(schema, theme, fields) {
   const refused = refusalOf(schema, theme);
   if (refused === null || fields.some((f) => f.key === refused.key)) return null;
   const where = refused.key === '' ? '' : `（${refused.key}）`;
-  if (refused.key === 'font' || refused.key.startsWith('font.')) return `書体の指定に、使えない値があります${where}。書体は「デザイン」（年のサイトの行では「書体」）の画面で選び直すか、運営者に知らせてください。`;
-  return `この画面に無い項目に、使えない値があります${where}。運営者に知らせてください。`;
+  if (refused.key === 'font' || refused.key.startsWith('font.')) return `フォントの指定に、使えない値があります${where}。「フォント」の画面で選び直すか、サーバー管理者に連絡してください。`;
+  return `この画面に無い項目に、使えない値があります${where}。サーバー管理者に連絡してください。`;
 }
 
 /** A colour the colour chooser can show (#rrggbb), or null; a #rrggbbaa shows its colour, its alpha kept in the text. */
@@ -219,8 +219,8 @@ export function themeBody(theme, hash) {
 }
 
 const REFUSED = {
-  'theme-stylesheet': '書体の読み込み先は、この画面では変えられません。書体は「デザイン」（年のサイトの行では「書体」）の画面で選んでください。',
-  'theme-changed': 'ほかの人が先にこのサイトのテーマを変えました。「読み直す」を押してから、もう一度直してください。',
+  'theme-stylesheet': 'フォントの読み込み先は、この画面では変更できません。フォントは「フォント」の画面で選んでください。',
+  'theme-changed': 'ほかの人が先にこのサイトの色・スタイルを変更しました。「再読み込み」を押してから、もう一度変更してください。',
 };
 
 /**
@@ -232,7 +232,7 @@ export function themeRefusal(res, fields, manageRefusal) {
   if (res?.reason === 'theme-invalid') {
     const field = fields.find((f) => f.key === res.key) ?? null;
     if (field !== null) return { field: field.key, text: KIND_WORDS[field.kind] };
-    return { field: null, text: `テーマに使えない値があります${typeof res.key === 'string' && res.key !== '' ? `（${res.key}）` : ''}。` };
+    return { field: null, text: `色・スタイルに使えない値があります${typeof res.key === 'string' && res.key !== '' ? `（${res.key}）` : ''}。` };
   }
   if (Object.hasOwn(REFUSED, res?.reason)) return { field: null, text: REFUSED[res.reason] };
   return { field: null, text: manageRefusal(res, '保存できませんでした。もう一度試してください。') };

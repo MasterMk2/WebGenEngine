@@ -221,11 +221,11 @@ export function readKey(type, value, taken = new Set()) {
   const typed = typedKey(value);
   if (typed === '') return { key: null, problem: null };
   const example = keyExample(type, taken);
-  if (/[^\x00-\x7f]/.test(typed)) return { key: null, problem: `日本語などは使えません。英小文字・数字・ハイフンで書きます（例: ${example}）。` };
+  if (/[^\x00-\x7f]/.test(typed)) return { key: null, problem: `日本語などは使えません。英小文字・数字・ハイフンで入力してください（例: ${example}）。` };
   const key = cleanKey(value);
-  if (key === null) return { key: null, problem: `英小文字・数字をハイフンでつないで書きます（例: ${example}）。` };
-  if (key.length > keyMax(type)) return { key: null, problem: `${keyMax(type)} 文字までです（いま ${key.length} 文字）。` };
-  if (taken.has(`${PREFIX}${type}-${key}`)) return { key, problem: `「${key}」はもう使われています（削除したものを含みます）。別の名前にしてください。` };
+  if (key === null) return { key: null, problem: `英小文字・数字をハイフンでつないで入力してください（例: ${example}）。` };
+  if (key.length > keyMax(type)) return { key: null, problem: `${keyMax(type)} 文字以内にしてください（現在 ${key.length} 文字）。` };
+  if (taken.has(`${PREFIX}${type}-${key}`)) return { key, problem: `「${key}」はすでに使われています（ゴミ箱のデータを含む）。別の名前にしてください。` };
   return { key, problem: null };
 }
 
@@ -246,7 +246,7 @@ function apart(choices) {
 export function typeChoices(types, value) {
   const choices = apart((Array.isArray(types) ? types : []).map((t) => ({ value: t.id, label: t.label })));
   if (typeof value === 'string' && value !== '' && !choices.some((c) => c.value === value)) {
-    choices.push({ value, label: `${value}（この型はありません）`, missing: true });
+    choices.push({ value, label: `${value}（このデータの種類はありません）`, missing: true });
   }
   return choices;
 }
@@ -261,10 +261,10 @@ const choiceFields = (type) => (Array.isArray(type?.fields) ? type.fields.filter
  */
 export function groupChoices(type, value) {
   const fields = choiceFields(type);
-  const none = type && fields.length === 0 ? '（分けない。この型は分けられません）' : '（分けない）';
+  const none = type && fields.length === 0 ? '（分類しない。このデータの種類は分類できません）' : '（分類しない）';
   const choices = [{ value: '', label: none }, ...apart(fields.map((f) => ({ value: f.name, label: f.label })))];
   if (typeof value === 'string' && value !== '' && !fields.some((f) => f.name === value)) {
-    choices.push({ value, label: `${value}（分けられない項目）`, missing: true });
+    choices.push({ value, label: `${value}（分類できない項目）`, missing: true });
   }
   return choices;
 }

@@ -3,38 +3,38 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>最初の管理者 – WebGenEngine</title>
+<title>セットアップ – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
 </head>
 <body class="posts-body">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name">最初の管理者を作る</span>
+  <span class="page-name">セットアップ</span>
 </header>
 <main class="posts signin">
-  <p class="posts-status" id="setup-status" role="status" aria-live="polite">確かめています…</p>
+  <p class="posts-status" id="setup-status" role="status" aria-live="polite">確認しています…</p>
   <!-- method="post": should the script not run, nothing goes into an address. -->
   <form class="new-post signin-form" id="check-form" method="post" hidden>
-    <h1>合言葉</h1>
-    <p class="posts-hint">サイトの運営者が、サーバーの WebGenEngine のデータのフォルダに置いた first-admin.txt の合言葉を入れます。</p>
-    <label for="setup-passphrase">合言葉</label>
+    <h1>セットアップ用パスフレーズ</h1>
+    <p class="posts-hint">サーバー管理者が WebGenEngine のデータフォルダに置いた first-admin.txt に書かれているセットアップ用パスフレーズを入力します。</p>
+    <label for="setup-passphrase">セットアップ用パスフレーズ</label>
     <input id="setup-passphrase" type="password" autocomplete="off" required>
     <button type="submit" class="primary">次へ</button>
   </form>
   <form class="new-post signin-form" id="admin-form" method="post" hidden>
     <h1>管理者</h1>
     <p class="posts-hint" id="probe-note"></p>
-    <label for="setup-name">名前</label>
+    <label for="setup-name">ユーザー名</label>
     <input id="setup-name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required>
     <label for="setup-password">パスワード</label>
     <input id="setup-password" type="password" autocomplete="new-password" minlength="12" required aria-describedby="setup-rule">
-    <label for="setup-again">パスワード（もう一度）</label>
+    <label for="setup-again">パスワード（確認）</label>
     <input id="setup-again" type="password" autocomplete="new-password" minlength="12" required>
-    <p class="posts-hint" id="setup-rule">名前は英小文字・数字・ハイフン・下線で 32 文字まで。パスワードは 12 文字以上、72 バイト（全角ならおよそ 24 文字）まで。</p>
-    <button type="submit" class="primary">管理者を作る</button>
+    <p class="posts-hint" id="setup-rule">ユーザー名は英小文字・数字・ハイフン・アンダースコアで 32 文字まで。パスワードは 12 文字以上、72 バイト（全角でおよそ 24 文字）まで。</p>
+    <button type="submit" class="primary">管理者を作成</button>
   </form>
   <section class="new-post signin-form" id="done" hidden>
-    <h1>できました</h1>
+    <h1>完了しました</h1>
     <ul class="setup-done" id="done-notes"></ul>
     <a class="link" href="index.html" id="done-next">エディタを開く</a>
   </section>

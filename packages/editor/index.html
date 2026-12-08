@@ -9,25 +9,25 @@
 <body>
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <a id="posts-link" class="link posts-link" href="posts.html" hidden>記事の一覧</a>
+  <a id="posts-link" class="link posts-link" href="posts.html" hidden>記事一覧</a>
   <span class="page-name" id="page-name">トップページ</span>
   <div class="page-meta" id="page-meta" hidden>
-    <label class="sr-only" for="page-title">題名</label>
-    <input id="page-title" maxlength="120" autocomplete="off" title="題名（一覧とブラウザのタブに出ます）">
+    <label class="sr-only" for="page-title">タイトル</label>
+    <input id="page-title" maxlength="120" autocomplete="off" title="タイトル（一覧とブラウザのタブに表示されます）">
     <label class="sr-only" for="page-date">日付</label>
     <input id="page-date" type="date" title="記事の日付（一覧はこの順に並びます）">
     <!-- A site's page: its address as a name (site.md §3.1), as the list's new page has it. -->
-    <span class="address-box page-address" id="page-address" hidden title="ページのアドレス。英小文字・数字・ハイフンで書きます（.html は要りません。例: access、en/about）。変えると、次に公開したときに移ります">
+    <span class="address-box page-address" id="page-address" hidden title="ページのアドレス。英小文字・数字・ハイフンで入力します（.html は不要。例: access、en/about）。変更すると、次に公開したときに反映されます">
       <span class="address-root" aria-hidden="true">/</span>
       <label class="sr-only" for="page-path">アドレス</label>
       <input id="page-path" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
       <span class="address-ext" id="page-path-ext" aria-hidden="true">.html</span>
     </span>
     <span class="page-path-note" id="page-path-note" hidden></span>
-    <button type="button" id="page-description-open" popovertarget="page-description-pop" title="検索結果や SNS で題名の下に出る文">説明文</button>
+    <button type="button" id="page-description-open" popovertarget="page-description-pop" title="検索結果や SNS でタイトルの下に表示される文">説明文</button>
     <div popover id="page-description-pop" class="description-pop">
       <label for="page-description">説明文</label>
-      <textarea id="page-description" rows="4" maxlength="300" placeholder="記事の内容を 1〜2 文で。検索結果や SNS で題名の下に出ます"></textarea>
+      <textarea id="page-description" rows="4" maxlength="300" placeholder="内容を 1〜2 文で。検索結果や SNS でタイトルの下に表示されます"></textarea>
       <p class="description-count" id="page-description-count" aria-live="polite"></p>
     </div>
   </div>
@@ -43,14 +43,14 @@
   <div class="group end">
     <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden>サイトを見る</a>
     <button type="button" id="history-toggle" aria-pressed="false" aria-controls="history">履歴</button>
-    <button type="button" id="source-toggle" aria-pressed="false" title="ソースを出す・隠す (Ctrl+/)">ソース</button>
+    <button type="button" id="source-toggle" aria-pressed="false" title="ソースの表示・非表示 (Ctrl+/)">ソース</button>
     <button type="button" id="publish" class="primary needs-publish">公開</button>
   </div>
   <p class="edition-bar" id="edition-bar" hidden></p>
   <p class="font-bar" id="font-bar" role="status" hidden></p>
-  <p class="lang-bar" id="lang-bar" hidden><span id="lang-bar-of"></span><span class="lang-stale" id="lang-bar-stale" hidden>元のページが新しくなりました。見比べて直し、公開し直すとこの知らせは消えます</span></p>
+  <p class="lang-bar" id="lang-bar" hidden><span id="lang-bar-of"></span><span class="lang-stale" id="lang-bar-stale" hidden>元のページが更新されました。内容を見比べて修正し、公開し直すとこの表示は消えます</span></p>
   <!-- The page for addresses not found (site.md §11): what it is, in place of its address's field. -->
-  <p class="lang-bar" id="not-found-bar" hidden>見つからないときのページです。サイトに無いアドレスを開いた人に出ます。アドレスは /404.html に決まっていて、検索エンジンには載せません。リンクは、どのアドレスで出ても切れない形で書き出します。</p>
+  <p class="lang-bar" id="not-found-bar" hidden>見つからないときのページです。サイトに無いアドレスを開いた人に表示されます。アドレスは /404.html で固定され、検索エンジンには表示されません。</p>
 </header>
 <main class="workspace no-source" id="workspace">
   <section class="preview-pane" aria-label="プレビュー">
@@ -58,8 +58,8 @@
       <iframe id="preview" title="プレビュー" sandbox="allow-same-origin"></iframe>
       <div class="overlay" id="overlay" aria-hidden="true"></div>
       <div class="blockbar" id="blockbar" role="toolbar" aria-label="選んだ部品の操作" hidden></div>
-      <button type="button" class="insert-point" id="insert-point" title="ここに部品を足す" aria-label="ここに部品を足す" hidden>＋</button>
-      <div class="insert-menu" id="insert-menu" role="menu" aria-label="足す部品" hidden></div>
+      <button type="button" class="insert-point" id="insert-point" title="ここに部品を追加" aria-label="ここに部品を追加" hidden>＋</button>
+      <div class="insert-menu" id="insert-menu" role="menu" aria-label="追加する部品" hidden></div>
       <div class="link-box" id="link-box" role="dialog" aria-label="リンク" hidden></div>
       <div class="mark-menu" id="mark-menu" role="menu" aria-label="文字の色" data-keeps-editing hidden></div>
     </div>

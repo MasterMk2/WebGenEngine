@@ -4,21 +4,21 @@
 
 /** The words for a field's kinds and the like, by attribute (editor.mjs's VALUES_OF). */
 export const FORM_VALUES = {
-  type: { text: '1 行', email: 'メールアドレス', tel: '電話番号', textarea: '複数行', select: '選択', checkbox: 'チェック' },
+  type: { text: '1 行', email: 'メールアドレス', tel: '電話番号', textarea: '複数行', select: '選択', checkbox: 'チェックボックス' },
   required: { true: '必須にする' },
   autocomplete: {
     name: '氏名', 'family-name': '姓', 'given-name': '名', organization: '会社・団体の名前', email: 'メールアドレス', tel: '電話番号',
-    'postal-code': '郵便番号', 'address-level1': '都道府県', 'address-level2': '市区町村', 'address-line1': '住所（番地まで）', 'address-line2': '住所（建物の名前など）',
+    'postal-code': '郵便番号', 'address-level1': '都道府県', 'address-level2': '市区町村', 'address-line1': '住所（番地まで）', 'address-line2': '住所（建物名など）',
   },
 };
 
 /** The names of the form's blocks and their attributes (editor.mjs's NAMES and ATTRS_OF). */
 export const FORM_NAMES = { Form: 'お問い合わせフォーム', Field: '欄', Submit: '送信ボタン' };
 export const FORM_ATTRS = {
-  Form: { name: '識別名（英小文字・数字・ハイフン。受信の一覧に出ます）', 'aria-label': 'フォームの名前（読み上げ用）' },
+  Form: { name: '識別名（英小文字・数字・ハイフン。お問い合わせ一覧に表示）', 'aria-label': 'フォームの名前（読み上げ用）' },
   Field: {
     type: '欄の種類', name: '識別名（英小文字・数字・ハイフン）', label: '見出し', required: '必須', autocomplete: '自動入力の種類',
-    options: '選択肢（1 行に 1 つ）', hint: '補足の説明（見出しの下に出ます）',
+    options: '選択肢（1 行に 1 つ）', hint: '補足説明（見出しの下に表示）',
   },
 };
 
@@ -29,7 +29,7 @@ const field = (type, name, label, more = {}) => ({ type: 'Field', props: { type,
  * front, forms.md §8: 422 "form-closed"), and the words to show: the server's, else these.
  */
 export const isFormClosed = (res) => res?.reason === 'form-closed';
-export const FORM_CLOSED_WORDS = 'このサイトでは、お問い合わせフォームを使えません。フォーム（欄と送信ボタンも）を外すと保存されます。書いた内容はこの画面に残っています。';
+export const FORM_CLOSED_WORDS = 'このサイトでは、お問い合わせフォームを使えません。フォーム（欄と送信ボタンも）を削除すると保存できます。書いた内容はこの画面に残っています。';
 export function formClosedWords(res) {
   return typeof res?.message === 'string' && res.message !== '' ? res.message : FORM_CLOSED_WORDS;
 }

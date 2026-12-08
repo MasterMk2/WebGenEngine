@@ -168,7 +168,7 @@ test('what is wrong with an address being typed is said in words, before the ser
   assert.equal(readAddress('', 'access', pages, 'access').problem, null);
   assert.match(readAddress('', 'アクセス', pages).problem, /日本語/);
   assert.match(readAddress('', 'media/x', pages).problem, /「media」/);
-  assert.match(readAddress('', 'a/b/c/d/e', pages).problem, /3 段/);
+  assert.match(readAddress('', 'a/b/c/d/e', pages).problem, /3 階層/);
   assert.match(readAddress('', 'x'.repeat(65), pages).problem, /64 文字/);
   assert.match(readAddress('', '-x', pages).problem, /英小文字/);
   assert.equal(readAddress('', '-x', pages).path, null);
@@ -257,12 +257,12 @@ test('pages in two languages: parts, default paths and the list grouped by origi
 test('a deleted page is named as the list names it: a post or a page, and where it can be brought back', async () => {
   const { deletedWords } = await import('./posts-core.mjs');
   // A blog alone: as before.
-  assert.equal(deletedWords({ site: false, blog: true }), 'この記事は削除されています。記事の一覧の「削除した記事」から元に戻すと、また開いて保存できます。');
-  assert.equal(deletedWords({ site: true, blog: false, id: 'about' }), 'このページは削除されています。ページの一覧の「削除したページ」から元に戻すと、また開いて保存できます。');
-  assert.equal(deletedWords({ site: true, blog: false, id: 'about', types: true }), 'このページは削除されています。ページの一覧の「削除したもの」から元に戻すと、また開いて保存できます。');
-  assert.equal(deletedWords({ site: true, blog: true, id: 'about' }), 'このページは削除されています。一覧の「削除した記事とページ」から元に戻すと、また開いて保存できます。');
-  assert.equal(deletedWords({ site: true, blog: true, id: '20261130-a1b2' }), 'この記事は削除されています。一覧の「削除した記事とページ」から元に戻すと、また開いて保存できます。');
-  assert.equal(deletedWords({ site: true, blog: true, id: 'news', post: true }), 'この記事は削除されています。一覧の「削除した記事とページ」から元に戻すと、また開いて保存できます。');
+  assert.equal(deletedWords({ site: false, blog: true }), 'この記事は削除されています。記事一覧の「ゴミ箱」から復元すると、また開いて保存できます。');
+  assert.equal(deletedWords({ site: true, blog: false, id: 'about' }), 'このページは削除されています。ページ一覧の「ゴミ箱」から復元すると、また開いて保存できます。');
+  assert.equal(deletedWords({ site: true, blog: false, id: 'about', types: true }), 'このページは削除されています。ページ一覧の「ゴミ箱」から復元すると、また開いて保存できます。');
+  assert.equal(deletedWords({ site: true, blog: true, id: 'about' }), 'このページは削除されています。一覧の「ゴミ箱」から復元すると、また開いて保存できます。');
+  assert.equal(deletedWords({ site: true, blog: true, id: '20261130-a1b2' }), 'この記事は削除されています。一覧の「ゴミ箱」から復元すると、また開いて保存できます。');
+  assert.equal(deletedWords({ site: true, blog: true, id: 'news', post: true }), 'この記事は削除されています。一覧の「ゴミ箱」から復元すると、また開いて保存できます。');
   // A site without its blog has no posts, whatever the id.
   assert.match(deletedWords({ site: true, blog: false, id: '20261130-a1b2' }), /^このページは/);
 });

@@ -98,25 +98,25 @@ function renderList() {
     const head = document.createElement('div');
     head.className = 'edition-head';
     head.append(text('h2', 'edition-name', e.label), h('span', { class: 'edition-status' }, text('span', 'edition-state', stateLine(e)),
-      h('span', { class: `edition-visibility v-${e.visibility}${e.state === 'live' && e.visibility === 'private' ? ' v-stopped' : ''}`, text: visibilityBadge(e), title: '見せ方' })));
+      h('span', { class: `edition-visibility v-${e.visibility}${e.state === 'live' && e.visibility === 'private' ? ' v-stopped' : ''}`, text: visibilityBadge(e), title: '公開範囲' })));
     li.append(head);
     const about = [
       e.id,
-      e.createdAt === null ? '' : `作った日 ${day(e.createdAt)}`,
-      e.switchedAt === null ? '' : `入れ替えた日 ${day(e.switchedAt)}`,
-      e.id === here ? '今開いているもの' : '',
+      e.createdAt === null ? '' : `作成日 ${day(e.createdAt)}`,
+      e.switchedAt === null ? '' : `切り替え日 ${day(e.switchedAt)}`,
+      e.id === here ? '今開いているエディション' : '',
     ].filter(Boolean).join('・');
     li.append(text('p', 'edition-id', about));
     const actions = document.createElement('p');
     actions.className = 'edition-actions';
-    const editor = text('a', '', e.state === 'past' ? '編集の画面で見る' : '編集の画面を開く');
+    const editor = text('a', '', e.state === 'past' ? '編集画面で見る' : '編集画面を開く');
     editor.href = `${root}e/${e.id}/editor/posts.html`;
     actions.append(editor);
     // Its theme and data types (theme.html, types.html; §8.5: beside this page, the edition named after
     // #, since one whose files are wrong cannot serve its own editor) and the fonts, chosen on the design
     // screen (design.md), each on a page of its own; a past one is kept as it was.
     if (manage && e.state !== 'past') {
-      for (const [page, words] of [['theme', 'テーマ'], ['design', '書体'], ['types', 'データの型']]) {
+      for (const [page, words] of [['theme', '色・スタイル'], ['design', 'フォント'], ['types', 'データの種類']]) {
         const link = text('a', '', words);
         link.href = page === 'design' ? `${root}e/${e.id}/editor/design.html` : editionPageHref(page, e.id);
         actions.append(link);
@@ -125,15 +125,15 @@ function renderList() {
     const shown = viewLinkOf(view, e);
     if (shown?.href) {
       // The front's way in: it lets the member in with a ticket. A new tab (never framed, server.md §6.5).
-      actions.append(h('a', { href: shown.href, target: '_blank', rel: 'noopener', class: 'edition-view', text: '委員に見せる' }));
+      actions.append(h('a', { href: shown.href, target: '_blank', rel: 'noopener', class: 'edition-view', text: '関係者に見せる' }));
     } else if (e.url !== null) {
-      const site = text('a', '', e.state === 'preparing' ? '下見の場所を見る' : 'サイトを見る');
+      const site = text('a', '', e.state === 'preparing' ? '確認用サイトを見る' : 'サイトを見る');
       site.href = e.url;
       site.target = '_blank';
       site.rel = 'noopener';
       actions.append(site);
     } else if (e.state === 'preparing' && e.visibility !== 'private') {
-      actions.append(text('span', 'edition-no-url', '下見の場所のアドレスは、運営者が設定すると出ます'));
+      actions.append(text('span', 'edition-no-url', '確認用サイトのアドレスは、サーバー管理者が設定すると表示されます'));
     }
     li.append(actions);
     if (shown?.reason) li.append(text('p', 'edition-note', shown.reason));
@@ -157,8 +157,8 @@ function renderList() {
   from.value = editions.some((e) => e.id === was) ? was : (liveOne()?.id ?? editions[0]?.id ?? '');
 }
 
-const KINDS = { settings: '設定', visibility: '見せ方', switch: '入れ替える', remove: '外す' };
-const KIND_WORDS = { settings: '設定', visibility: '見せ方', switch: '入れ替え（公開中にする）', remove: '外す' };
+const KINDS = { settings: '設定', visibility: '公開範囲', switch: '公開を切り替え', remove: '削除' };
+const KIND_WORDS = { settings: '設定', visibility: '公開範囲', switch: '公開の切り替え', remove: '削除' };
 
 // The buttons of a row: its settings (every one), and for one being prepared, the switch and taking it
 // off (apart, at the end: it takes the edition away).
@@ -186,7 +186,7 @@ function tools(e) {
 function toggle(kind, e) {
   if (sending) return;
   const same = open !== null && open.kind === kind && open.id === (e?.id ?? null);
-  if (open !== null && open.dirty() && !window.confirm('直した内容がまだ保存されていません。捨てて閉じますか？')) return;
+  if (open !== null && open.dirty() && !window.confirm('変更が保存されていません。変更を破棄して閉じますか？')) return;
   const was = open;
   open = null;
   was?.el.remove();
@@ -219,7 +219,7 @@ function renderLastSwitch() {
     return;
   }
   const at = l.at === null ? '' : `${timeText(l.at)} に`;
-  $('last-switch-line').textContent = `${at}「${labelOf(l.from)}」から「${labelOf(l.to)}」へ入れ替えました。「${labelOf(l.from)}」は過去のサイトとして、サイトの中の ${l.archivePath}/ にあります。`;
+  $('last-switch-line').textContent = `${at}「${labelOf(l.from)}」から「${labelOf(l.to)}」へ公開を切り替えました。「${labelOf(l.from)}」は過去のエディションとして、サイト内の ${l.archivePath}/ にあります。`;
   const button = $('undo-open');
   button.setAttribute('aria-expanded', String(open?.kind === 'undo'));
   button.disabled = switching || sending;
@@ -232,7 +232,7 @@ let switchingTimer = null;
 function renderSwitching() {
   $('switching').hidden = !switching;
   // Making one waits too (the server would refuse it: edition-switching).
-  if ($('create').textContent === '作る') $('create').disabled = switching;
+  if ($('create').textContent === '作成') $('create').disabled = switching;
   clearTimeout(switchingTimer);
   if (switching) switchingTimer = setTimeout(() => refresh(), 5000);
 }
@@ -342,17 +342,17 @@ const line = (className = '') => h('p', { class: `posts-status ${className}`, ro
 // ------------------------------------------------------------ 設定 (editions.md §4)
 
 const SETTING_FIELDS = [
-  ['name', 'サイトの名前', 'ページの題名やヘッダーに出る名前です。'],
-  ['langs', '言語', '2 つの言語のときは、主な言語を先にします。'],
-  ['nameEn', '英語の名前', '英語のページに出す名前です。空なら上の名前を使います。'],
-  ['nameJa', '日本語の名前', '日本語のページに出す名前です。空なら上の名前を使います。'],
-  ['blogTitle', 'ブログの名前', '空なら、ブログはありません。'],
-  ['icon', 'アイコン', 'サイトの根からの道（例: /img/icon.png）か、https:// で始まるアドレスです。'],
-  ['image', '共有の画像', 'SNS などで共有されたときに出る画像です。書き方はアイコンと同じです。'],
-  ['pageType', 'ページの種類', 'SNS などに伝える種類です。ふつうは「サイト」のままにします。'],
+  ['name', 'サイト名', 'ページのタイトルやヘッダーに表示される名前です。'],
+  ['langs', '言語', '2 つの言語を使うときは、メインの言語を先にします。'],
+  ['nameEn', 'サイト名（英語）', '英語のページに表示する名前です。空欄の場合はサイト名を使います。'],
+  ['nameJa', 'サイト名（日本語）', '日本語のページに表示する名前です。空欄の場合はサイト名を使います。'],
+  ['blogTitle', 'ブログ名', '空欄の場合は、ブログのないサイトになります。'],
+  ['icon', 'アイコン', 'サイト内の場所（例: /img/icon.png）か、https:// で始まるアドレスを入力します。'],
+  ['image', '共有用の画像', 'SNS などで共有されたときに表示される画像です。入力方法はアイコンと同じです。'],
+  ['pageType', 'ページの種類', 'SNS などに伝えるページの種類です。通常は「サイト」のままにします。'],
   // Search Console and Google Analytics (analytics.md): pasted as Google gives them; written only while the edition is shown to everyone.
-  ['verification', 'Search Console の所有権の確認', 'Search Console の確認方法「HTML タグ」で出るタグを、そのまま貼り付けます（中の文字列だけを取り出します）。見せ方が「公開」のあいだ、トップページに書きます。'],
-  ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、「Google タグ」のコードを貼り付けます。見せ方が「公開」のあいだ、すべてのページに書きます。公開したページを開くと、閲覧者の端末が Google につながり、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることを勧めます。'],
+  ['verification', 'Search Console の所有権の確認', 'Search Console の確認方法「HTML タグ」で出るタグを、そのまま貼り付けます（中の文字列だけを取り出します）。公開範囲が「公開」のあいだ、トップページに書き込みます。'],
+  ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、「Google タグ」のコードを貼り付けます。公開範囲が「公開」のあいだ、すべてのページに書き込みます。公開したページを開くと、閲覧者の端末が Google に接続し、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。'],
 ];
 
 function settingsPanel(e) {
@@ -371,7 +371,7 @@ function settingsPanel(e) {
     loaded = readSettings(res);
     if (loaded === null) {
       inputs = null;
-      body.replaceChildren(text('p', 'posts-status error', manageRefusal(res, '設定を読み込めませんでした。')), h('p', { class: 'edition-tools' }, h('button', { type: 'button', text: 'もう一度読み込む', onclick: read })));
+      body.replaceChildren(text('p', 'posts-status error', manageRefusal(res, '設定を読み込めませんでした。')), h('p', { class: 'edition-tools' }, h('button', { type: 'button', text: '再読み込み', onclick: read })));
       return;
     }
     form();
@@ -381,15 +381,15 @@ function settingsPanel(e) {
     const readOnly = loaded.fromEnvironment || e.state === 'past';
     const before = loaded.problem === null ? loaded.settings : null;
     const notes = [];
-    if (loaded.fromEnvironment) notes.push(text('p', 'edition-note', 'この年のサイトの設定は、サーバーの設定で決まっています。画面からは変えられません（変えるときは運営者に頼みます）。'));
-    else if (e.state === 'past') notes.push(text('p', 'edition-note', '過去のサイトは直せません。'));
-    if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このサイトの設定のファイルに誤りがあり、今はこのサイトを開けません（${loaded.problem}）。直して保存すると置き換えます。`));
+    if (loaded.fromEnvironment) notes.push(text('p', 'edition-note', 'このエディションの設定はサーバー側で決められているため、画面からは変更できません。変更はサーバー管理者に依頼してください。'));
+    else if (e.state === 'past') notes.push(text('p', 'edition-note', '過去のエディションは編集できません。'));
+    if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このエディションの設定に誤りがあるため、現在このサイトを開けません（${loaded.problem}）。修正して保存すると上書きします。`));
     inputs = {};
     const fields = [];
     for (const [key, label, hint] of SETTING_FIELDS) {
       let input;
       if (key === 'langs' || key === 'pageType') {
-        const choices = key === 'langs' ? LANG_CHOICES : [['', 'サイト（website）'], ['article', '記事（article）']];
+        const choices = key === 'langs' ? LANG_CHOICES : [['', 'サイト（会社・お店の紹介など）'], ['article', '記事（読み物が中心）']];
         const value = loaded.settings[key];
         input = h('select', {}, choices.map(([v, w]) => h('option', { value: v, text: w })), choices.some(([v]) => v === value) ? null : h('option', { value, text: value }));
         input.value = value;
@@ -411,7 +411,7 @@ function settingsPanel(e) {
       inputs[key] = field(label, input, hint);
       fields.push(inputs[key].el);
     }
-    const fieldset = h('fieldset', { class: 'edition-fields', disabled: readOnly }, h('legend', { class: 'sr-only', text: 'サイトの設定' }), fields);
+    const fieldset = h('fieldset', { class: 'edition-fields', disabled: readOnly }, h('legend', { class: 'sr-only', text: 'サイト設定' }), fields);
     // What a site without a name does not use (a blog alone): not offered.
     const shown = () => {
       const langs = inputs.langs.input.value;
@@ -421,17 +421,17 @@ function settingsPanel(e) {
       inputs.nameJa.el.hidden = !named || otherNameKey(langs) !== 'nameJa';
     };
     const done = line();
-    const save = h('button', { type: 'submit', class: 'primary', text: '保存する' });
-    const back = h('button', { type: 'button', text: '直す前に戻す', hidden: true });
+    const save = h('button', { type: 'submit', class: 'primary', text: '保存' });
+    const back = h('button', { type: 'button', text: '変更を取り消す', hidden: true });
     const close = h('button', { type: 'button', class: 'panel-cancel', text: '閉じる', onclick: () => toggle('settings', e) });
-    const live = e.state === 'live' && !readOnly ? text('p', 'edition-note', '公開中のサイトです。保存すると、公開中のすべてのページをすぐに書き直します。') : null;
+    const live = e.state === 'live' && !readOnly ? text('p', 'edition-note', '公開中のエディションです。保存すると、公開中のすべてのページにすぐ反映されます。') : null;
     let tried = false;
     const check = () => {
       const problems = settingsProblems(draft(), before);
       for (const [k, f] of Object.entries(inputs)) fieldNote(f.input, f.note, tried ? problems[k] ?? null : null);
       // A blog given to a site: the server allows it only while none of its pages would become a post.
       if (before !== null && before.blogTitle === '' && inputs.blogTitle.input.value.trim() !== '' && problems.blogTitle === undefined) {
-        inputs.blogTitle.note.textContent = 'ブログを付けられるのは、アドレスの無いページ（付けると記事になるもの）が無いときだけです。あれば、保存のときに断られます。';
+        inputs.blogTitle.note.textContent = 'ブログを追加できるのは、アドレスの無いページ（ブログを追加すると記事として扱われるもの）が無いときだけです。ある場合は保存できません。';
       }
       back.hidden = !dirty();
       return problems;
@@ -457,31 +457,31 @@ function settingsPanel(e) {
       const first = Object.keys(problems)[0];
       if (first !== undefined) {
         inputs[first].input.focus();
-        status(done, '直すところがあります。各欄の下を見てください。', 'error');
+        status(done, '入力内容に誤りがあります。各欄の下を確認してください。', 'error');
         return;
       }
       if (!dirty()) {
-        status(done, '変えたところはありません。');
+        status(done, '変更はありません。');
         return;
       }
       const sent = draft();
       save.disabled = true;
       save.textContent = '保存しています…';
-      status(done, live === null ? '保存しています…' : '保存して、公開中のページを書き直しています…');
+      status(done, live === null ? '保存しています…' : '保存して、公開中のページに反映しています…');
       const res = await call(`/editions/${e.id}/settings`, settingsBody(sent, loaded.hash));
       save.disabled = false;
-      save.textContent = '保存する';
+      save.textContent = '保存';
       if (res.ok === true) {
         open = null;
         el.remove();
         renderList();
-        const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開したページ ${res.rewrote} 件を書き直しました。` : '';
-        if (typeof res.unserved === 'string') notify(`「${e.label}」の設定を保存しましたが、このサイトのほかのファイルに誤りがあり、今は開けません（${res.unserved}）。運営者に知らせてください。`, 'warn');
+        const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開済みのページ ${res.rewrote} 件を更新しました。` : '';
+        if (typeof res.unserved === 'string') notify(`「${e.label}」の設定を保存しましたが、このエディションのほかのファイルに誤りがあるため、今はエディタでこのエディションを開けません（${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
         else notify(`「${e.label}」の設定を保存しました。${rewrote}`);
         return;
       }
       if (res.reason === 'no-answer') {
-        status(done, '答えが届きませんでした。保存できたかどうかを確かめています…');
+        status(done, 'サーバーから応答がありませんでした。保存できたかどうかを確認しています…');
         const outcome = await settle(async (list) => {
           if (list === null) return null;
           if (list.switching) return 'running';
@@ -492,9 +492,9 @@ function settingsPanel(e) {
           open = null;
           el.remove();
           renderList();
-          notify(`「${e.label}」の設定を保存しました（答えは届きませんでしたが、読み直して確かめました）。`);
+          notify(`「${e.label}」の設定を保存しました（応答はありませんでしたが、再読み込みして確認しました）。`);
         } else {
-          status(done, outcome === 'not-done' ? '答えが届かず、設定は保存されていませんでした。もう一度「保存する」を押してください。' : '答えが届かず、保存できたかどうかを確かめられませんでした。しばらくしてから「設定」を開き直して確かめてください。', 'error');
+          status(done, outcome === 'not-done' ? 'サーバーから応答がなく、設定は保存されていませんでした。もう一度「保存」を押してください。' : 'サーバーから応答がなく、保存できたかどうかを確認できませんでした。しばらくしてから「設定」を開き直して確認してください。', 'error');
         }
         return;
       }
@@ -503,12 +503,12 @@ function settingsPanel(e) {
         inputs[why.field].el.hidden = false;
         fieldNote(inputs[why.field].input, inputs[why.field].note, why.text);
         inputs[why.field].input.focus();
-        status(done, '保存できませんでした。欄の下を見てください。', 'error');
+        status(done, '保存できませんでした。各欄の下を確認してください。', 'error');
         return;
       }
       status(done, why.text, 'error');
       // Another changed them first: read again (what was typed here is let go).
-      if (res.reason === 'settings-changed') done.append(' ', h('button', { type: 'button', text: '読み直す', onclick: read }));
+      if (res.reason === 'settings-changed') done.append(' ', h('button', { type: 'button', text: '再読み込み', onclick: read }));
     }));
     body.replaceChildren(f);
     shown();
@@ -522,28 +522,28 @@ function settingsPanel(e) {
 // ------------------------------------------------------------ 外す (editions.md §8.1)
 
 function removePanel(e) {
-  const el = panel(`「${e.label}」を外す`);
-  const typed = field(`確かめのため、アドレスに使う名前「${e.id}」を打ってください`, h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
-  const go = h('button', { type: 'submit', class: 'danger', text: '外す', disabled: true });
+  const el = panel(`「${e.label}」を一覧から外す`);
+  const typed = field(`確認のため、アドレスに使う名前「${e.id}」を入力してください`, h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
+  const go = h('button', { type: 'submit', class: 'danger', text: '一覧から外す', disabled: true });
   const done = line();
   const f = h('form', { class: 'edition-form', novalidate: '' },
-    text('p', '', '外すと一覧から消えます。このサイトのページ・画像・設定は、消さずにサーバーの退避場所へ移します。画面からは戻せません（戻すときは運営者に頼みます）。'),
+    text('p', '', 'このエディションを一覧から外します。ページ・画像・設定は削除せずサーバーに保管しますが、画面からは元に戻せません。戻すときはサーバー管理者に依頼してください。'),
     typed.el,
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'やめる', onclick: () => toggle('remove', e) }), done));
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('remove', e) }), done));
   typed.input.addEventListener('input', () => {
     go.disabled = typed.input.value.trim() !== e.id;
   });
   const gone = (to) => {
-    notify(`「${e.label}」を外しました。データは消さずに退避しています${to ? `（退避先: サーバーのデータのフォルダの ${to}）` : ''}。戻すときは運営者に頼んでください。`);
+    notify(`「${e.label}」を削除しました。データは消さずにサーバーに保管しています${to ? `（保管先: サーバーのデータフォルダの ${to}）` : ''}。戻すときはサーバー管理者に依頼してください。`);
   };
   f.addEventListener('submit', sends(async (event) => {
     event.preventDefault();
     if (typed.input.value.trim() !== e.id) return;
     go.disabled = true;
-    go.textContent = '外しています…';
-    status(done, '外しています…');
+    go.textContent = '削除しています…';
+    status(done, '削除しています…');
     const res = await call(`/editions/${e.id}/remove`, { confirm: e.id });
-    go.textContent = '外す';
+    go.textContent = '削除';
     if (res.ok === true) {
       open = null;
       await refresh();
@@ -551,7 +551,7 @@ function removePanel(e) {
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, '答えが届きませんでした。外せたかどうかを一覧で確かめています…');
+      status(done, 'サーバーから応答がありませんでした。削除できたかどうかを一覧で確認しています…');
       const outcome = await settle(async (list) => removeOutcome(list, e.id));
       if (outcome === 'done') {
         open = null;
@@ -560,11 +560,11 @@ function removePanel(e) {
         return;
       }
       go.disabled = false;
-      status(done, outcome === 'not-done' ? '答えが届かず、外れていませんでした。もう一度「外す」を押してください。' : '答えが届かず、外せたかどうかを確かめられませんでした。しばらくしてから一覧を読み直して確かめてください。', 'error');
+      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、削除されていませんでした。もう一度「削除」を押してください。' : 'サーバーから応答がなく、削除できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
       return;
     }
     go.disabled = false;
-    status(done, manageRefusal(res, '外せませんでした。もう一度試してください。'), 'error');
+    status(done, manageRefusal(res, '削除できませんでした。もう一度試してください。'), 'error');
   }));
   el.append(f);
   return { el, dirty: () => false };
@@ -574,40 +574,40 @@ function removePanel(e) {
 
 function visibilityPanel(e) {
   const stopping = (to) => e.state === 'live' && to === 'private' && e.visibility !== 'private';
-  const el = panel(`「${e.label}」の見せ方`);
-  el.append(text('p', '', `今の見せ方は「${visibilityBadge(e)}」です。`));
+  const el = panel(`「${e.label}」の公開範囲`);
+  el.append(text('p', '', `現在の公開範囲は「${visibilityBadge(e)}」です。`));
   const name = newId('v');
-  const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: '見せ方を選ぶ' }));
+  const choices = h('fieldset', { class: 'form-field form-choices' }, h('legend', { text: '公開範囲を選択' }));
   for (const c of visibilityChoices(e)) {
     choices.append(h('label', {},
       h('input', { type: 'radio', name, value: c.value, checked: c.value === e.visibility }),
-      ` ${c.label}${c.value === e.visibility || c.own ? `（${[c.value === e.visibility && '今', c.own && 'この状態のふつう'].filter(Boolean).join('・')}）` : ''} `,
+      ` ${c.label}${c.value === e.visibility || c.own ? `（${[c.value === e.visibility && '現在', c.own && '標準'].filter(Boolean).join('・')}）` : ''} `,
       text('span', 'choice-note', c.note)));
   }
   const chosen = () => choices.querySelector('input:checked')?.value ?? e.visibility;
   const effects = h('div', { class: 'edition-plan', 'aria-live': 'polite' });
-  const typed = field(`確かめのため、公開中のサイトの名札「${e.label}」をそのまま打ってください`, h('input', { autocomplete: 'off', spellcheck: 'false' }));
+  const typed = field(`確認のため、公開中のエディションの表示名「${e.label}」を入力してください`, h('input', { autocomplete: 'off', spellcheck: 'false' }));
   typed.el.hidden = true;
-  const go = h('button', { type: 'submit', class: 'primary', text: '見せ方を変える', disabled: true });
+  const go = h('button', { type: 'submit', class: 'primary', text: '公開範囲を変更', disabled: true });
   const why = text('p', 'posts-hint', '');
   const done = line();
   const f = h('form', { class: 'edition-form', novalidate: '' }, choices, effects, typed.el,
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'やめる', onclick: () => toggle('visibility', e) }), done), why);
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('visibility', e) }), done), why);
 
   // What changing it does, said before it is sent; the button says what it does, and why it waits.
   function gate() {
     const to = chosen();
     const lines = visibilityEffects(e, to, view);
-    effects.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', '変えると、こうなります。'), h('ul', {}, lines.map((x) => text('li', '', x)))]));
+    effects.replaceChildren(...(lines.length === 0 ? [] : [text('p', '', '変更すると、次のようになります。'), h('ul', {}, lines.map((x) => text('li', '', x)))]));
     typed.el.hidden = !stopping(to);
     go.className = stopping(to) ? 'danger' : 'primary';
-    go.textContent = stopping(to) ? '公開を停止する' : e.state === 'live' && e.visibility === 'private' && to !== 'private' ? '公開を再開する' : '見せ方を変える';
-    const reason = to === e.visibility ? '今の見せ方と同じです。ほかの見せ方を選んでください。'
-      : stopping(to) && typed.input.value.trim() !== e.label ? '名札を打つと押せます。' : '';
+    go.textContent = stopping(to) ? '公開を停止' : e.state === 'live' && e.visibility === 'private' && to !== 'private' ? '公開を再開' : '公開範囲を変更';
+    const reason = to === e.visibility ? '現在の公開範囲と同じです。別の公開範囲を選んでください。'
+      : stopping(to) && typed.input.value.trim() !== e.label ? '表示名を入力すると押せます。' : '';
     // While one is sent the button is held by the send itself (sends() refuses a second one): after a
     // refusal it is ready again at once.
     go.disabled = reason !== '' || switching;
-    why.textContent = switching ? '入れ替えなどが動いています。終わるまで待ってください。' : reason;
+    why.textContent = switching ? '公開の切り替えなどの処理中です。終わるまでお待ちください。' : reason;
   }
   choices.addEventListener('change', () => {
     status(done, '');
@@ -622,8 +622,8 @@ function visibilityPanel(e) {
     if (to === e.visibility || (stopping(to) && typed.input.value.trim() !== e.label)) return;
     go.disabled = true;
     const was = go.textContent;
-    go.textContent = '変えています…';
-    status(done, 'ページを書き直しています。ページが多いと少し時間がかかります…');
+    go.textContent = '変更しています…';
+    status(done, 'ページを更新しています。ページが多いと時間がかかることがあります…');
     const res = await call(`/editions/${e.id}/visibility`, visibilityBody(to, stopping(to) ? typed.input.value.trim() : ''));
     go.textContent = was;
     if (res.ok === true) {
@@ -634,8 +634,8 @@ function visibilityPanel(e) {
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, '答えが届きませんでした。変わったかどうかを一覧で確かめています…');
-      const outcome = await settle(async (list) => visibilityOutcome(list, e.id, to), () => status(done, '入れ替えなどが動いています。終わるのを待っています…'));
+      status(done, 'サーバーから応答がありませんでした。変更できたかどうかを一覧で確認しています…');
+      const outcome = await settle(async (list) => visibilityOutcome(list, e.id, to), () => status(done, '公開の切り替えなどの処理中です。終わるのを待っています…'));
       if (outcome === 'done') {
         open = null;
         renderList();
@@ -643,7 +643,7 @@ function visibilityPanel(e) {
         return;
       }
       gate();
-      status(done, outcome === 'not-done' ? '答えが届かず、見せ方は変わっていませんでした。もう一度押してください。' : '答えが届かず、変わったかどうかを確かめられませんでした。しばらくしてから一覧を読み直して確かめてください。', 'error');
+      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、公開範囲は変更されていませんでした。もう一度押してください。' : 'サーバーから応答がなく、変更できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
       return;
     }
     gate();
@@ -655,7 +655,7 @@ function visibilityPanel(e) {
   if (e.visibility === 'private') {
     const said = line();
     const ask = (body, okWords) => sends(async () => {
-      status(said, '送っています…');
+      status(said, '送信しています…');
       const res = await call(`/editions/${e.id}/visibility`, { visibility: 'private', ...body });
       if (res.ok === true) {
         const out = okWords(res);
@@ -665,17 +665,17 @@ function visibilityPanel(e) {
         return;
       }
       status(said, res.reason === 'no-answer'
-        ? '答えが届きませんでした。もう一度押してください（何度押しても、消すのはこの編集サーバーが残したものだけで、締め出しも同じ形になります）。'
-        : manageRefusal(res, 'うまくいきませんでした。もう一度試してください。'), 'error');
+        ? 'サーバーから応答がありませんでした。もう一度押してください（繰り返し押しても結果は変わりません）。'
+        : manageRefusal(res, '処理できませんでした。もう一度試してください。'), 'error');
     });
     el.append(h('section', { class: 'edition-private-tools' },
-      text('h4', '', '非公開のあいだ'),
+      text('h4', '', '非公開中の操作'),
       h('div', { class: 'tool-row' },
-        h('button', { type: 'button', 'data-kind': 'sweep', text: '片付ける', disabled: sending || switching, onclick: ask({ sweep: true }, (res) => sweepDone(res, e)) }),
-        text('p', 'posts-hint', `${e.state === 'live' ? 'サイトの根' : '前に配っていた場所'}に、この編集サーバーが残したファイルを消します。消すのは、非公開にしたときにこの編集サーバーが書いていたのと同じ中身のファイルだけです。手で置かれたファイルや、書き換えられたファイルは消しません（あれば名前を知らせます）。`)),
+        h('button', { type: 'button', 'data-kind': 'sweep', text: '残ったファイルを削除', disabled: sending || switching, onclick: ask({ sweep: true }, (res) => sweepDone(res, e)) }),
+        text('p', 'posts-hint', `${e.state === 'live' ? 'サイトのトップ' : '以前公開していた場所'}に残った、WebGenEngine が作成したファイルを削除します。WebGenEngine 以外で置かれたファイルや、変更されたファイルは削除しません（ある場合はファイル名を表示します）。`)),
       h('div', { class: 'tool-row' },
-        h('button', { type: 'button', 'data-kind': 'revoke', text: '見られる人を締め出す', disabled: sending || switching, onclick: ask({ revoke: true }, (res) => ({ words: revokeDone(res, e), details: [] })) }),
-        text('p', 'posts-hint', 'これまでに「委員に見せる」で開いた人を、見られなくします（ブラウザに残った鍵を切ります）。見るには、前段から開き直します。')),
+        h('button', { type: 'button', 'data-kind': 'revoke', text: '閲覧を取り消す', disabled: sending || switching, onclick: ask({ revoke: true }, (res) => ({ words: revokeDone(res, e), details: [] })) }),
+        text('p', 'posts-hint', 'これまでに「関係者に見せる」から開いた人が、見られなくなります。もう一度見るには、ポータルから開き直します。')),
       said));
   }
   return { el, dirty: () => chosen() !== e.visibility || typed.input.value.trim() !== '', first: choices.querySelector('input:checked') };
@@ -685,16 +685,16 @@ function visibilityPanel(e) {
 
 function switchPanel(e) {
   const live = liveOne();
-  const el = panel(`「${e.label}」を公開中にする（入れ替え）`);
-  el.append(text('p', '', `今の公開中「${live.label}」は過去のサイトになり、サイトの中のフォルダに残ります。まず下見で、何が起きるかと選ぶことを確かめます（下見では何も変わりません）。`));
+  const el = panel(`「${e.label}」に公開を切り替え`);
+  el.append(text('p', '', `現在公開中の「${live.label}」は過去のエディションになり、サイト内のフォルダに残ります。まず事前チェックで何が起きるかを確認し、必要な項目を選びます（事前チェックでは何も変更されません）。`));
   const taken = editions.filter((x) => x.state === 'past' && x.archivePath).map((x) => x.archivePath.split('/')[0]);
-  const archive = field('今のサイトを残すフォルダの名前', h('input', { value: live.id, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
+  const archive = field('現在のサイトを残すフォルダ名', h('input', { value: live.id, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }));
   const archiveHint = () => {
     const path = archive.input.value.trim();
-    return live.url ? `入れ替えたあと、今のサイトは ${live.url.replace(/\/?$/, '/')}${path}/ で見られます。` : `入れ替えたあと、今のサイトはサイトの中の ${path}/ で見られます。`;
+    return live.url ? `切り替え後、現在のサイトは ${live.url.replace(/\/?$/, '/')}${path}/ で見られます。` : `切り替え後、現在のサイトはサイト内の ${path}/ で見られます。`;
   };
   archive.note.textContent = archiveHint();
-  const again = h('button', { type: 'button', text: '下見し直す' });
+  const again = h('button', { type: 'button', text: '再チェック' });
   const lookLine = line();
   const look = h('div', { class: 'switch-look' });
   el.append(archive.el, h('p', { class: 'edition-tools' }, again), lookLine, look);
@@ -712,26 +712,26 @@ function switchPanel(e) {
   const fresh = () => preview !== null && previewedWith === JSON.stringify(body());
 
   // The last part: the new live one's name tag typed, then the switch.
-  const confirm = field(`確かめのため、公開する年のサイトの名札「${e.label}」を打ってください`, h('input', { autocomplete: 'off' }));
-  const go = h('button', { type: 'button', class: 'primary', text: '入れ替える', disabled: true });
+  const confirm = field(`確認のため、公開するエディションの表示名「${e.label}」を入力してください`, h('input', { autocomplete: 'off' }));
+  const go = h('button', { type: 'button', class: 'primary', text: '公開を切り替え', disabled: true });
   const why = text('p', 'posts-hint', '');
   const done = line();
   el.append(h('div', { class: 'switch-go' },
-    text('h4', '', '入れ替える'),
-    text('p', '', `入れ替えると、公開中のサイトがすぐに「${e.label}」になります。数分かかることがあります。あとから「この入れ替えを取り消す」で戻せます。`),
+    text('h4', '', '公開の切り替え'),
+    text('p', '', `切り替えると、公開中のサイトがすぐに「${e.label}」になります。数分かかることがあります。あとから「この切り替えを取り消す」で元に戻せます。`),
     confirm.el,
-    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'やめる', onclick: () => toggle('switch', e) })),
+    h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('switch', e) })),
     why, done));
 
   // Whether the switch may be pressed, and why not.
   function gate() {
     let reason = '';
     if (running) reason = '';
-    else if (archivePathProblem(archive.input.value.trim(), taken) !== null) reason = 'フォルダの名前を直すと、下見をします。';
-    else if (preview === null) reason = '下見が済むと、入れ替えられます。';
-    else if (!fresh()) reason = '選び直したので、下見を読み直しています…';
-    else if (!preview.ready) reason = '下見の問題を直すと、入れ替えられます。';
-    else if (confirm.input.value.trim() !== e.label) reason = `名札「${e.label}」を打つと押せます。`;
+    else if (archivePathProblem(archive.input.value.trim(), taken) !== null) reason = 'フォルダ名を修正すると、事前チェックをします。';
+    else if (preview === null) reason = '事前チェックが終わると、切り替えられます。';
+    else if (!fresh()) reason = '選択が変わったため、事前チェックをやり直しています…';
+    else if (!preview.ready) reason = '事前チェックで見つかった問題を解決すると、切り替えられます。';
+    else if (confirm.input.value.trim() !== e.label) reason = `表示名「${e.label}」を入力すると押せます。`;
     go.disabled = running || reason !== '';
     why.textContent = reason;
   }
@@ -758,7 +758,7 @@ function switchPanel(e) {
       const n = ++asked;
       const sent = body();
       look.classList.add('loading');
-      status(lookLine, '下見しています…');
+      status(lookLine, '事前チェックしています…');
       const res = await call(`/editions/${e.id}/switch/preview`, sent);
       if (n !== asked) return;
       look.classList.remove('loading');
@@ -766,7 +766,7 @@ function switchPanel(e) {
       if (p === null) {
         preview = null;
         look.replaceChildren();
-        status(lookLine, res.reason === 'no-answer' ? '下見の答えが届きませんでした。「下見し直す」を押してください。' : manageRefusal(res, '下見ができませんでした。'), 'error');
+        status(lookLine, res.reason === 'no-answer' ? '事前チェックの応答がありませんでした。「再チェック」を押してください。' : manageRefusal(res, '事前チェックができませんでした。'), 'error');
         gate();
         return;
       }
@@ -801,11 +801,11 @@ function switchPanel(e) {
     const from = p.from?.label ?? live.label;
     parts.push(text('p', '', `「${p.to?.label ?? e.label}」を公開中にし、「${from}」を過去のフォルダ ${p.archive?.path ?? archive.input.value.trim()}/${p.archive?.url ? `（${p.archive.url}）` : ''} に残します。`));
     // How the two are shown after it (§9.3), when either is not as its state's own.
-    if (p.visibilityNotes.length > 0) parts.push(h('div', { class: 'switch-part visibility-notes' }, text('h4', '', '見せ方'), h('ul', {}, p.visibilityNotes.map((x) => text('li', '', x)))));
+    if (p.visibilityNotes.length > 0) parts.push(h('div', { class: 'switch-part visibility-notes' }, text('h4', '', '公開範囲'), h('ul', {}, p.visibilityNotes.map((x) => text('li', '', x)))));
     if (p.problems.length > 0) {
-      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは入れ替えられません。'), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x))))));
+      parts.push(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは切り替えられません。'), h('ul', {}, p.problems.map((x) => text('li', '', problemWords(x))))));
     } else if (p.ready) {
-      parts.push(text('p', 'posts-status ok', '入れ替えられます。下の「入れ替える」で名札を打ってください。'));
+      parts.push(text('p', 'posts-status ok', '切り替えられます。下の「公開の切り替え」で表示名を入力してください。'));
     }
     if (!p.opened) return parts;
 
@@ -816,16 +816,16 @@ function switchPanel(e) {
     for (const r of rows) fileList.append(fileRow(r, false));
     for (const x of typedRows) fileList.append(fileRow({ path: x, kind: null, exists: true, referenced: null, pages: [], inside: [] }, true));
     const fileSection = h('section', { class: 'switch-part' },
-      text('h4', '', 'この編集サーバーが書いていないファイルとフォルダ'),
-      text('p', 'posts-hint', 'サイトの根にある、エディタで作っていないもの（運営者が置いた画像・地図・手で置いたページなど）と、今のサイトのページが指しているものです。ページが指しているものは、過去のフォルダへ写さないと、過去のサイトのページから届かなくなります。「根から外す」は、写したうえでサイトの根から消します（取り消すと戻ります）。'),
+      text('h4', '', 'WebGenEngine 以外で置かれたファイルとフォルダ'),
+      text('p', 'posts-hint', 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものは過去のフォルダへコピーしないと、過去のエディションのページからリンク切れになります。「トップから削除（コピー後）」は、コピーしてからサイトのトップから削除します（切り替えを取り消すと元に戻ります）。'),
       rows.length === 0 && typedRows.length === 0 ? text('p', 'posts-hint', 'ありません。') : fileList);
     if (p.rootOtherTruncated) {
-      const typed = field('ほかに写す・外すもの（サイトの根からの道）', h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), '根のファイルとフォルダが多いため、最初の一部だけを並べています。ほかは道を打って足します（例: check.html、img/map.png）。');
-      const add = h('button', { type: 'button', text: '足す', 'data-key': 'typed-add' });
+      const typed = field('ほかにコピー・削除するもの（サイト内の場所）', h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), 'ファイルとフォルダが多いため、一部だけを表示しています。ほかは場所を入力して追加します（例: check.html、img/map.png）。');
+      const add = h('button', { type: 'button', text: '追加', 'data-key': 'typed-add' });
       add.addEventListener('click', () => {
         const path = rootPathOf(typed.input.value);
         if (path === null) {
-          fieldNote(typed.input, typed.note, 'サイトの根からの道を、英数字と . _ - / で書いてください（例: check.html）。');
+          fieldNote(typed.input, typed.note, 'サイト内の場所を、英数字と . _ - / で入力してください（例: check.html）。');
           return;
         }
         if (!extra.includes(path) && !rows.some((r) => r.path === path)) extra.push(path);
@@ -842,29 +842,29 @@ function switchPanel(e) {
     const left = choose.filter((x) => posts[x.id] !== 'keep' && posts[x.id] !== 'drop').length;
     const postSection = h('section', { class: 'switch-part' },
       text('h4', '', 'ブログの記事'),
-      text('p', 'posts-hint', `今のサイトの記事 ${p.move.length} 件は、そのまま新しい公開中のサイトへ移ります（記事のアドレスは変わりません）。`));
+      text('p', 'posts-hint', `現在のサイトの記事 ${p.move.length} 件は、そのまま新しい公開中のサイトへ移ります（記事のアドレスは変わりません）。`));
     if (choose.length > 0) {
-      postSection.append(text('p', '', `「${e.label}」で書いた記事です。見た目を試しただけの記事が黙って公開されないよう、1 件ずつ「残す」（公開中のブログに入る）か「消す」かを選んでください。${left > 0 ? `あと ${left} 件です。` : ''}`));
+      postSection.append(text('p', '', `「${e.label}」で書いた記事です。テスト用の記事がそのまま公開されないよう、1 件ずつ「残す」（公開中のブログに追加）か「削除」かを選んでください。${left > 0 ? `あと ${left} 件です。` : ''}`));
       postSection.append(h('ul', { class: 'switch-list' }, choose.map((post) => h('li', { class: 'switch-item' },
-        h('span', { class: 'switch-path' }, post.title, text('span', 'switch-note', post.published ? '（下見の場所に公開中）' : '（下書き）')),
+        h('span', { class: 'switch-path' }, post.title, text('span', 'switch-note', post.published ? '（確認用サイトに公開中）' : '（下書き）')),
         h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': `記事「${post.title}」をどうするか` },
-          [['keep', '残す'], ['drop', '消す（削除したものの一覧へ）']].map(([v, w]) => h('label', {},
+          [['keep', '残す'], ['drop', '削除（ゴミ箱へ）']].map(([v, w]) => h('label', {},
             h('input', { type: 'radio', name: `post-${e.id}-${post.id}`, value: v, checked: posts[post.id] === v, onchange: () => { posts[post.id] = v; ask(); } }), ` ${w}`)))))));
     }
-    if (deleted.length > 0) postSection.append(text('p', 'posts-hint', `「${e.label}」で削除した記事 ${deleted.length} 件は、消すものとして扱います。`));
+    if (deleted.length > 0) postSection.append(text('p', 'posts-hint', `「${e.label}」で削除した記事 ${deleted.length} 件は、「削除」として扱います。`));
     parts.push(postSection);
 
     const waits = [[p.from?.label ?? live.label, pendingWords(p.pending.from)], [p.to?.label ?? e.label, pendingWords(p.pending.to)]].filter(([, w]) => w !== '');
     if (waits.length > 0) {
       parts.push(h('section', { class: 'switch-part' },
-        text('h4', '', '残っているもの（残っていても入れ替えられます）'),
+        text('h4', '', '未完了の作業（残っていても切り替えられます）'),
         h('ul', { class: 'switch-plain' }, waits.map(([label, words]) => text('li', '', `「${label}」: ${words}`)))));
     }
     if (p.stubs.count > 0) {
       parts.push(h('section', { class: 'switch-part' },
         text('h4', '', `案内ページ ${p.stubs.count} 件`),
-        text('p', 'posts-hint', '新しいサイトに無くなるページの場所には、過去のフォルダの同じページへ案内する小さなページを置きます。外から来た人や検索の結果が、行き止まりにならないためです。'),
-        p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: '置く場所の例を見る' }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', s)))) : null));
+        text('p', 'posts-hint', '新しいエディションに無いページの場所には、過去のフォルダの同じページへの案内ページを置きます。外部のリンクや検索結果から来た人が、行き止まりにならないようにするためです。'),
+        p.stubs.sample.length > 0 ? h('details', {}, h('summary', { text: '置く場所の例を表示' }), h('ul', { class: 'switch-plain' }, p.stubs.sample.map((s) => text('li', '', s)))) : null));
     }
     return parts;
   }
@@ -873,19 +873,19 @@ function switchPanel(e) {
     const notes = [];
     if (r.kind === 'dir') notes.push('（フォルダ）');
     if (!r.exists) notes.push('（サイトに無いファイル）');
-    if (r.referenced === false) notes.push('どのページも指していません');
-    if (r.pages.length > 0) notes.push(`指しているページ: ${r.pages.join('、')}`);
-    if (r.inside.length > 0) notes.push(`この中でページが指しているもの: ${r.inside.map((x) => x.path).join('、')}`);
+    if (r.referenced === false) notes.push('どのページからもリンクされていません');
+    if (r.pages.length > 0) notes.push(`リンク元のページ: ${r.pages.join('、')}`);
+    if (r.inside.length > 0) notes.push(`この中でリンクされているもの: ${r.inside.map((x) => x.path).join('、')}`);
     const li = h('li', { class: 'switch-item', 'data-path': r.path }, h('span', { class: 'switch-path' }, r.path, notes.map((n) => text('span', 'switch-note', n))));
     if (!r.exists) {
-      li.append(text('span', 'switch-note', 'サイトに無いため、写せません。'));
+      li.append(text('span', 'switch-note', 'サイトに無いため、コピーできません。'));
       return li;
     }
-    const choices = typed ? [['copy', '過去のフォルダへ写す'], ['retire', '根から外す（写してから消す）']] : [['none', '写さない'], ['copy', '過去のフォルダへ写す'], ['retire', '根から外す（写してから消す）']];
+    const choices = typed ? [['copy', '過去のフォルダへコピー'], ['retire', '過去のフォルダへ移動']] : [['none', 'コピーしない'], ['copy', '過去のフォルダへコピー'], ['retire', '過去のフォルダへ移動']];
     const group = h('span', { class: 'switch-choices', role: 'radiogroup', 'aria-label': `${r.path} をどうするか` },
       choices.map(([v, w]) => h('label', {}, h('input', { type: 'radio', name: `file-${e.id}-${r.path}`, value: v, checked: (files[r.path] ?? 'none') === v, onchange: () => { files[r.path] = v; ask(); } }), ` ${w}`)));
     if (typed) {
-      group.append(h('button', { type: 'button', text: '並びから除く', 'data-key': `drop-${r.path}`, onclick: () => {
+      group.append(h('button', { type: 'button', text: '一覧から除く', 'data-key': `drop-${r.path}`, onclick: () => {
         extra.splice(extra.indexOf(r.path), 1);
         delete files[r.path];
         ask(0);
@@ -903,13 +903,13 @@ function switchPanel(e) {
     const kept = preview.archive;
     running = true;
     gate();
-    go.textContent = '入れ替えています…';
-    status(done, '入れ替えています。サイトが大きいと数分かかることがあります。この画面を閉じても、サーバーでは最後まで続きます。');
-    const said = (a) => `入れ替えました。「${e.label}」が公開中になり、「${fromLabel}」は過去のサイトとしてフォルダ ${a?.path ?? sent.archivePath}/${a?.url ? `（${a.url}）` : ''} に残りました。`;
+    go.textContent = '切り替えています…';
+    status(done, '公開を切り替えています。サイトが大きいと数分かかることがあります。この画面を閉じても、処理は最後まで続きます。');
+    const said = (a) => `公開を切り替えました。「${e.label}」が公開中になり、「${fromLabel}」は過去のエディションとしてフォルダ ${a?.path ?? sent.archivePath}/${a?.url ? `（${a.url}）` : ''} に残りました。`;
     const res = await call(`/editions/${e.id}/switch`, sent);
     const finish = () => {
       running = false;
-      go.textContent = '入れ替える';
+      go.textContent = '公開を切り替え';
       gate();
     };
     if (res.ok === true) {
@@ -925,33 +925,33 @@ function switchPanel(e) {
       previewedWith = JSON.stringify(sent);
       drawLook();
       gate();
-      status(done, '入れ替えの準備が整っていません。下見の問題を直してください。', 'error');
+      status(done, '公開を切り替える準備ができていません。事前チェックで見つかった問題を解決してください。', 'error');
       return;
     }
     if (res.reason === 'switch-failed') {
       open = null;
       await refresh();
       notify(res.recovered === true
-        ? `入れ替えに失敗しました。途中まで変えたものは元に戻し、公開中は「${fromLabel}」のままです。運営者に知らせてください。`
-        : '入れ替えに失敗し、元の形に戻しきれていません。すぐに運営者に知らせてください。', 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
+        ? `公開の切り替えに失敗しました。途中までの変更は元に戻したため、公開中は「${fromLabel}」のままです。サーバー管理者に連絡してください。`
+        : '公開の切り替えに失敗し、元の状態に戻しきれていません。すぐにサーバー管理者に連絡してください。', 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, '答えが届きませんでした。入れ替えが終わったかを一覧で確かめています…（数分かかることがあります）');
-      const outcome = await settle((list) => switchOutcome(before, list, e.id), () => status(done, '入れ替えの最中です。終わるまで待っています。この画面を閉じても、サーバーでは最後まで続きます…'));
+      status(done, 'サーバーから応答がありませんでした。切り替えが終わったかどうかを一覧で確認しています…（数分かかることがあります）');
+      const outcome = await settle((list) => switchOutcome(before, list, e.id), () => status(done, '公開を切り替えています。終わるまで待っています。この画面を閉じても、処理は最後まで続きます…'));
       if (outcome === 'done') {
         open = null;
         el.remove();
         renderList();
-        notify(`${said(kept)}（答えは届きませんでしたが、一覧を読み直して確かめました）`);
+        notify(`${said(kept)}（応答はありませんでしたが、一覧を再読み込みして確認しました）`);
         return;
       }
       finish();
-      status(done, outcome === 'not-done' ? '答えが届かず、入れ替えは行われていませんでした。下見し直してから、もう一度試してください。' : '答えが届かず、入れ替えが終わったかを確かめられませんでした。しばらくしてから一覧を読み直して確かめてください。', 'error');
+      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、公開は切り替わっていませんでした。「再チェック」を押してから、もう一度試してください。' : 'サーバーから応答がなく、切り替えが終わったかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
       return;
     }
     finish();
-    status(done, manageRefusal(res, '入れ替えられませんでした。もう一度試してください。'), 'error');
+    status(done, manageRefusal(res, '公開を切り替えられませんでした。もう一度試してください。'), 'error');
   }));
 
   ask(0);
@@ -965,41 +965,41 @@ function undoPanel() {
   const l = lastSwitch;
   const from = labelOf(l.from);
   const to = labelOf(l.to);
-  const el = panel('入れ替えの取り消し');
-  el.append(text('p', '', `取り消すと、公開中のサイトが「${from}」に戻り、「${to}」は準備中に戻ります。過去のフォルダ ${l.archivePath}/ からは、入れ替えで書いたファイルを消します。`));
+  const el = panel('切り替えの取り消し');
+  el.append(text('p', '', `取り消すと、公開中のサイトが「${from}」に戻り、「${to}」は準備中に戻ります。過去のフォルダ ${l.archivePath}/ からは、切り替えで作成したファイルを削除します。`));
   const lookLine = line();
   const look = h('div', { class: 'switch-look' });
   const go = h('button', { type: 'button', class: 'danger', text: '取り消す', disabled: true });
   const done = line();
-  el.append(lookLine, look, h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'やめる', onclick: () => toggle('undo') }), done));
+  el.append(lookLine, look, h('div', { class: 'form-actions' }, go, h('button', { type: 'button', class: 'panel-cancel', text: 'キャンセル', onclick: () => toggle('undo') }), done));
 
   const draw = (u) => {
     look.replaceChildren(h('ul', { class: 'switch-plain' },
-      text('li', '', `ブログの記事 ${u.back} 件を「${from}」へ戻します（入れ替えのあとに書いた記事も戻ります）。`),
-      u.stay > 0 ? text('li', '', `準備中のサイトから残した記事 ${u.stay} 件は、「${to}」に残ります。`) : null,
-      u.stubs > 0 ? text('li', '', `入れ替えで置いた案内ページ ${u.stubs} 件を消し、その前にあった案内ページは戻します。`) : null,
-      u.retired.length > 0 ? text('li', '', `入れ替えで根から外したもの ${u.retired.length} 件（${u.retired.slice(0, 3).join('、')}${u.retired.length > 3 ? ' ほか' : ''}）を根に戻します。`) : null));
+      text('li', '', `ブログの記事 ${u.back} 件を「${from}」へ戻します（切り替え後に書いた記事も含みます）。`),
+      u.stay > 0 ? text('li', '', `準備中のエディションから残した記事 ${u.stay} 件は、「${to}」に残ります。`) : null,
+      u.stubs > 0 ? text('li', '', `切り替えで置いた案内ページ ${u.stubs} 件を削除し、それ以前の案内ページを元に戻します。`) : null,
+      u.retired.length > 0 ? text('li', '', `切り替えでトップから削除したもの ${u.retired.length} 件（${u.retired.slice(0, 3).join('、')}${u.retired.length > 3 ? ' ほか' : ''}）をトップに戻します。`) : null));
     if (u.problems.length > 0) look.append(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは取り消せません。'), h('ul', {}, u.problems.map((x) => text('li', '', problemWords(x))))));
     go.disabled = !u.ready;
   };
 
   (async () => {
-    status(lookLine, '取り消しの下見をしています…');
+    status(lookLine, '取り消しの事前チェックをしています…');
     const res = await call('/editions/undo-switch', { dryRun: true });
     const u = res.ok === true ? readUndoLook(res) : null;
     if (u === null) {
-      status(lookLine, res.reason === 'no-answer' ? '下見の答えが届きませんでした。閉じて開き直してください。' : manageRefusal(res, '取り消しの下見ができませんでした。'), 'error');
+      status(lookLine, res.reason === 'no-answer' ? '事前チェックの応答がありませんでした。閉じて開き直してください。' : manageRefusal(res, '取り消しの事前チェックができませんでした。'), 'error');
       return;
     }
     status(lookLine, '');
     draw(u);
   })();
 
-  const undone = `入れ替えを取り消しました。公開中は「${from}」に戻り、「${to}」は準備中に戻りました。`;
+  const undone = `公開の切り替えを取り消しました。公開中は「${from}」に戻り、「${to}」は準備中に戻りました。`;
   go.addEventListener('click', sends(async () => {
     go.disabled = true;
     go.textContent = '取り消しています…';
-    status(done, '取り消しています。数分かかることがあります。この画面を閉じても、サーバーでは最後まで続きます。');
+    status(done, '取り消しています。数分かかることがあります。この画面を閉じても、処理は最後まで続きます。');
     const res = await call('/editions/undo-switch', {});
     go.textContent = '取り消す';
     if (res.ok === true) {
@@ -1011,28 +1011,28 @@ function undoPanel() {
     if (res.reason === 'not-ready') {
       const u = readUndoLook(res);
       if (u !== null) draw(u);
-      status(done, '取り消しの準備が整っていません。下の問題を直してください。', 'error');
+      status(done, '取り消しの準備ができていません。下の問題を解決してください。', 'error');
       return;
     }
     if (res.reason === 'undo-failed') {
       open = null;
       await refresh();
       notify(res.recovered === true
-        ? `取り消しに失敗しました。途中まで変えたものは入れ替えたあとの形に戻し、公開中は「${to}」のままです。運営者に知らせてください。`
-        : '取り消しに失敗し、元の形に戻しきれていません。すぐに運営者に知らせてください。', 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
+        ? `取り消しに失敗しました。途中までの変更は切り替え後の状態に戻したため、公開中は「${to}」のままです。サーバー管理者に連絡してください。`
+        : '取り消しに失敗し、元の状態に戻しきれていません。すぐにサーバー管理者に連絡してください。', 'error', [typeof res.message === 'string' ? res.message : '', ...(Array.isArray(res.errors) ? res.errors.filter((x) => typeof x === 'string') : [])].filter(Boolean));
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, '答えが届きませんでした。取り消せたかどうかを一覧で確かめています…（数分かかることがあります）');
-      const outcome = await settle((list) => undoOutcome(l, list), () => status(done, '取り消しの最中です。終わるまで待っています…'));
+      status(done, 'サーバーから応答がありませんでした。取り消せたかどうかを一覧で確認しています…（数分かかることがあります）');
+      const outcome = await settle((list) => undoOutcome(l, list), () => status(done, '取り消しています。終わるまで待っています…'));
       if (outcome === 'done') {
         open = null;
         renderLastSwitch();
-        notify(`${undone}（答えは届きませんでしたが、一覧を読み直して確かめました）`);
+        notify(`${undone}（応答はありませんでしたが、一覧を再読み込みして確認しました）`);
         return;
       }
       go.disabled = false;
-      status(done, outcome === 'not-done' ? '答えが届かず、取り消しは行われていませんでした。もう一度試してください。' : '答えが届かず、取り消せたかどうかを確かめられませんでした。しばらくしてから一覧を読み直して確かめてください。', 'error');
+      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、取り消しは行われていませんでした。もう一度試してください。' : 'サーバーから応答がなく、取り消せたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
       return;
     }
     go.disabled = false;
@@ -1091,7 +1091,7 @@ function renderTypes(plan) {
   }
   field.hidden = plan.entries.length === 0;
   for (const input of box.querySelectorAll('input')) input.disabled = !look;
-  fieldNote(null, $('entry-types-note'), look ? null : '見た目を写さないときは、件は写せません（件の形はデータの型で決まります）。');
+  fieldNote(null, $('entry-types-note'), look ? null : '見た目をコピーしない場合、データはコピーできません（データの形はデータの種類で決まるため）。');
   $('entry-types-note').classList.remove('problem');
 }
 
@@ -1112,7 +1112,7 @@ function refreshPlan() {
     // One the front does not let manage the site cannot make one either: said here, and not offered.
     $('create').disabled = res.reason === 'forbidden' || switching;
     if (plan === null) {
-      box.replaceChildren(text('p', 'plan-line problem', `写すものの数を読めませんでした。${refusal(res).text}`));
+      box.replaceChildren(text('p', 'plan-line problem', `コピーする内容を確認できませんでした。${refusal(res).text}`));
       return;
     }
     renderTypes(plan);
@@ -1143,11 +1143,11 @@ form.addEventListener('submit', async (event) => {
   }
   const button = $('create');
   button.disabled = true;
-  button.textContent = '作っています…';
-  status(done, c.way === 'copy' ? '作っています。ページや画像が多いと、少しかかります。' : '作っています…');
+  button.textContent = '作成しています…';
+  status(done, c.way === 'copy' ? '作成しています。ページや画像が多いと、時間がかかることがあります。' : '作成しています…');
   const res = await call('/editions', createBody(c));
   const made = () => {
-    const openIt = text('a', '', '開いて直す');
+    const openIt = text('a', '', '編集画面を開く');
     openIt.href = `${root}e/${c.id}/editor/posts.html`;
     $('new-label').value = '';
     $('new-id').value = '';
@@ -1155,28 +1155,28 @@ form.addEventListener('submit', async (event) => {
   };
   if (res.ok === true) {
     button.disabled = false;
-    button.textContent = '作る';
+    button.textContent = '作成';
     await refresh();
-    status(done, `「${c.label.trim()}」を作りました（準備中）。`, 'ok');
+    status(done, `「${c.label.trim()}」を作成しました（準備中）。`, 'ok');
     done.append(' ', made());
     return;
   }
   // The answer may not have reached here while the server went on (editions.md §6): the list again.
   if (res.reason === 'no-answer') {
-    status(done, '答えが届きませんでした。作れたかどうかを一覧で確かめています…');
+    status(done, 'サーバーから応答がありませんでした。作成できたかどうかを一覧で確認しています…');
     const outcome = await settle((list) => createOutcome(list, c.id));
     button.disabled = false;
-    button.textContent = '作る';
+    button.textContent = '作成';
     if (outcome === 'done') {
-      status(done, `「${c.label.trim()}」を作りました（準備中。答えは届きませんでしたが、一覧を読み直して確かめました）。`, 'ok');
+      status(done, `「${c.label.trim()}」を作成しました（準備中。応答はありませんでしたが、一覧を再読み込みして確認しました）。`, 'ok');
       done.append(' ', made());
     } else {
-      status(done, outcome === 'not-done' ? '答えが届かず、年のサイトは作られていませんでした。もう一度「作る」を押してください。' : '答えが届かず、作れたかどうかを確かめられませんでした。しばらくしてから一覧を読み直して確かめてください。', 'error');
+      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、エディションは作成されていませんでした。もう一度「作成」を押してください。' : 'サーバーから応答がなく、作成できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
     }
     return;
   }
   button.disabled = false;
-  button.textContent = '作る';
+  button.textContent = '作成';
   const why = refusal(res);
   if (why.field === 'label' || why.field === 'id') {
     fieldNote($(`new-${why.field}`), $(`new-${why.field}-note`), why.text);
@@ -1205,8 +1205,8 @@ async function load() {
   const list = readList(res);
   if (list === null) {
     const words = res.reason === 'not-found'
-      ? 'この編集サーバーには、まだ年のサイトがありません。最初の年のサイトは、サイトの運営者が作ります。'
-      : res.reason === 'no-answer' ? 'サーバーにつながりません。しばらくしてから開き直してください。' : '年のサイトの一覧を読めませんでした。';
+      ? 'エディションはまだありません。最初のエディションはサーバー管理者が作成します。'
+      : res.reason === 'no-answer' ? 'サーバーに接続できません。しばらくしてから開き直してください。' : 'エディションの一覧を読み込めませんでした。';
     status($('status'), words, res.reason === 'not-found' ? '' : 'error');
     return;
   }
@@ -1214,7 +1214,7 @@ async function load() {
   manage = await canManage();
   apply(list);
   if (!manage) {
-    status($('status'), '年のサイトを作る・設定する・入れ替えるのは、サイトを管理する人だけです。');
+    status($('status'), 'エディションの作成・設定・公開の切り替えは、サイトの管理者だけが行えます。');
     return;
   }
   $('new-section').hidden = false;

@@ -5,7 +5,7 @@
 import { stylesheets } from '../source/js/fonts.mjs';
 
 export const SLOT_WORDS = { body: '本文', heading: '見出し' };
-export const KIND_WORDS = { system: '端末の書体', google: 'Google Fonts' };
+export const KIND_WORDS = { system: '端末のフォント', google: 'Google Fonts' };
 
 // The words of the samples, the same in the list and the preview; the list loads only their letters.
 export const SAMPLE = {
@@ -17,9 +17,9 @@ export const SAMPLE = {
 // back to the body's while the theme has none.
 export function themeFontWords(fonts, theme, slot) {
   const stack = theme.font[slot];
-  if (stack === undefined) return slot === 'body' ? 'テーマの書体' : `本文と同じ（${themeFontWords(fonts, theme, 'body')}）`;
+  if (stack === undefined) return slot === 'body' ? 'テーマのフォント' : `本文と同じ（${themeFontWords(fonts, theme, 'body')}）`;
   const f = fonts.fonts.find((c) => c.stack === stack);
-  return f ? fontWords(f) : 'テーマの書体';
+  return f ? fontWords(f) : 'テーマのフォント';
 }
 
 // A candidate's name, and where it comes from.
@@ -30,7 +30,7 @@ export function choiceWords(fonts, theme, design, slot) {
   const id = design?.fonts?.[slot];
   if (id === undefined) return `テーマのまま：${themeFontWords(fonts, theme, slot)}`;
   const f = fonts.fontOf(id);
-  return f ? fontWords(f) : `候補にない書体（${id}）。テーマの書体で出ます`;
+  return f ? fontWords(f) : `候補にないフォント（${id}）。テーマのフォントで表示されます`;
 }
 
 const same = (a, b) => (a?.fonts?.body ?? null) === (b?.fonts?.body ?? null) && (a?.fonts?.heading ?? null) === (b?.fonts?.heading ?? null);
@@ -109,7 +109,7 @@ function stylesheetLoads(href) {
   return probes.get(href);
 }
 
-export const FONTS_FAILED = 'Google などから書体を読み込めませんでした。プレビューは端末の書体で出しています。公開したページでは、閲覧者の端末が読み込みます。';
+export const FONTS_FAILED = 'Google などからフォントを読み込めませんでした。プレビューは端末のフォントで表示しています。公開したページでは、閲覧者の端末が読み込みます。';
 
 /**
  * Whether the editor may say FONTS_FAILED under its toolbar, from the answer of /api/ping. Not where
@@ -125,14 +125,14 @@ export function fontsLineWanted(ping) {
 
 /** The line after publishing or taking back. */
 export function publishedWords(kind, written) {
-  const pages = typeof written === 'number' ? `公開中のページ ${written} 件を書き直しました。` : '';
-  return kind === 'publish' ? `デザインを公開しました。${pages}` : `公開を取り消して、前のデザインに戻しました。${pages}`;
+  const pages = typeof written === 'number' ? `公開中のページ ${written} 件を更新しました。` : '';
+  return kind === 'publish' ? `フォントを公開しました。${pages}` : `公開を取り消し、前のフォントに戻しました。${pages}`;
 }
 
-/** The words of the editor's "書体" field, with the fonts the theme gives each slot now. */
+/** The words of the editor's "フォント" field, with the fonts the theme gives each slot now. */
 export function fontValueWords(fonts, theme) {
   return {
-    body: `本文の書体（${themeFontWords(fonts, theme, 'body')}）`,
-    heading: `見出しの書体（${themeFontWords(fonts, theme, 'heading')}）`,
+    body: `本文のフォント（${themeFontWords(fonts, theme, 'body')}）`,
+    heading: `見出しのフォント（${themeFontWords(fonts, theme, 'heading')}）`,
   };
 }

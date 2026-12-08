@@ -11,65 +11,65 @@
   <strong class="brand">WebGenEngine</strong>
   <span class="page-name">お問い合わせ</span>
   <div class="group end">
-    <a class="link" href="posts.html">‹ 一覧へ戻る</a>
+    <a class="link" href="posts.html">‹ 一覧に戻る</a>
   </div>
 </header>
 <main class="posts" id="list-view">
   <section aria-labelledby="inquiries-title">
     <h1 id="inquiries-title">お問い合わせ</h1>
-    <p class="posts-hint">公開サイトのフォームから届いたものです。新しい順に並びます。個人情報なので、対応が済んだものは削除してください（削除すると元に戻せません）。</p>
+    <p class="posts-hint">公開サイトのフォームから届いたお問い合わせです（新しい順）。個人情報のため、対応が済んだものは削除してください。削除すると元に戻せません。</p>
   </section>
   <!-- The e-mail notices (mail.md §4): the last one not sent, for all who see the list; how they
        are, for all; the settings, for admins only. -->
   <p class="ops-banner" id="notify-failed" role="alert" hidden></p>
   <div class="notify-line" id="notify-line" hidden>
     <span id="notify-state"></span>
-    <button type="button" class="needs-admin" id="notify-open" aria-expanded="false" aria-controls="notify-panel">通知を設定する</button>
+    <button type="button" class="needs-admin" id="notify-open" aria-expanded="false" aria-controls="notify-panel">通知の設定</button>
   </div>
   <section class="notify-panel needs-admin" id="notify-panel" aria-labelledby="notify-title" hidden>
-    <h2 id="notify-title" tabindex="-1">メールの通知</h2>
+    <h2 id="notify-title" tabindex="-1">メール通知</h2>
     <p class="ops-banner" id="notify-ready" hidden></p>
     <form class="notify-form" id="notify-form" novalidate>
-      <label class="notify-check"><input type="checkbox" id="notify-on"> お問い合わせが届いたら、メールで知らせる</label>
+      <label class="notify-check"><input type="checkbox" id="notify-on"> お問い合わせが届いたらメールで通知する</label>
       <label for="notify-to">宛先（1 行に 1 つ、5 件まで）</label>
       <textarea id="notify-to" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" inputmode="email" aria-describedby="notify-to-hint notify-to-error"></textarea>
       <p class="posts-hint" id="notify-to-hint">管理者や担当者のメールアドレス。例：info@example.jp</p>
       <p class="notify-error" id="notify-to-error"></p>
-      <label class="notify-check"><input type="checkbox" id="notify-content" aria-describedby="notify-content-hint"> メールの本文に、お問い合わせの中身（名前・メールアドレス・内容など）も載せる</label>
-      <p class="posts-hint" id="notify-content-hint">載せないとき（勧めます）は、どのフォームに・いつ・何件届いたかと、この一覧へのリンクだけです。載せると、メールを開くだけで読めて、そのまま返信もできますが、個人情報がメールで送られ、メールの置き場所（メールのサーバーやスマートフォン）にも残ります。</p>
+      <label class="notify-check"><input type="checkbox" id="notify-content" aria-describedby="notify-content-hint"> メール本文にお問い合わせの内容（名前・メールアドレスなど）を含める</label>
+      <p class="posts-hint" id="notify-content-hint">含めない場合（推奨）は、届いたフォーム・日時・件数と、この一覧へのリンクだけを送信します。含めると、メールだけで内容を読んで返信できますが、個人情報がメールで送信され、メールサーバーやスマートフォンにも残ります。</p>
       <div class="account-actions">
         <button type="submit" class="primary">保存</button>
-        <button type="button" id="notify-test">上の宛先に試しに送る</button>
+        <button type="button" id="notify-test">テストメールを送信</button>
       </div>
       <p class="posts-status" id="notify-status" role="status" aria-live="polite"></p>
     </form>
     <p class="posts-hint" id="notify-last"></p>
     <details class="notify-about">
-      <summary>送り元と、迷惑メールに入るとき</summary>
-      <p>送り元：<span id="notify-from">（決まっていません）</span>。サーバーの設定（settings.php の mailFrom）で変えられます。</p>
-      <p>受け取る側のメールサービスは、送り元のドメインの SPF（そのドメインのメールを送ってよいサーバーの一覧。ドメインの DNS に書きます）に、このサーバーが入っているかを見ます。入っていないと、迷惑メールとされたり、届かなかったりします。届かないときは、迷惑メールのフォルダを見てから、サーバーの会社の説明で SPF を確かめてください。</p>
-      <p>迷惑な送信が続いたときに通知が溢れないよう、通知は 1 時間に <span id="notify-per-hour">10</span> 通までです。超えた分は、上限が空いてから 1 通にまとめて知らせます。</p>
+      <summary>送信者と、迷惑メールに振り分けられるとき</summary>
+      <p>送信者：<span id="notify-from">（未設定）</span>。サーバーの設定（settings.php の mailFrom）で変更できます。</p>
+      <p>通知が届かないときや迷惑メールに振り分けられるときは、まず迷惑メールフォルダを確認してください。それでも届かない場合は、送信者のドメインの SPF に、このサーバーが含まれているかを、サーバー会社のマニュアルで確認してください。</p>
+      <p>迷惑な送信が続いたときに備え、通知は 1 時間に <span id="notify-per-hour">10</span> 通までです。超えた分は、あとで 1 通にまとめて通知します。</p>
     </details>
   </section>
   <p class="posts-status" id="status" role="status" aria-live="polite"></p>
   <!-- Many at once, after a flood of junk (forms.md §4). -->
   <div class="account-actions inquiry-bulk" id="bulk" hidden>
-    <button type="button" class="danger" id="delete-selected" disabled>選んだものを削除</button>
+    <button type="button" class="danger" id="delete-selected" disabled>選択した項目を削除</button>
     <button type="button" class="danger" id="delete-all">すべて削除</button>
   </div>
   <ul class="post-list inquiry-list" id="inquiry-list" aria-labelledby="inquiries-title"></ul>
   <p class="posts-hint" id="kept"></p>
 </main>
 <main class="posts entry-view" id="one-view" aria-labelledby="one-title" hidden>
-  <p class="entry-back"><a href="#" id="one-back">‹ お問い合わせの一覧へ</a></p>
+  <p class="entry-back"><a href="#" id="one-back">‹ お問い合わせ一覧に戻る</a></p>
   <div class="entry-head">
     <h1 id="one-title" tabindex="-1">読み込んでいます…</h1>
   </div>
   <p class="entry-state" id="one-state"></p>
   <dl class="inquiry-fields" id="one-fields"></dl>
   <div class="entry-actions" id="one-actions" hidden>
-    <a class="link inquiry-reply" id="one-reply" hidden>メールで返事を書く</a>
-    <button type="button" id="one-read">未読に戻す</button>
+    <a class="link inquiry-reply" id="one-reply" hidden>メールで返信</a>
+    <button type="button" id="one-read">未読にする</button>
     <button type="button" class="danger" id="one-delete">削除</button>
   </div>
   <p class="posts-status" id="one-status" role="status" aria-live="polite"></p>

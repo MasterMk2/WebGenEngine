@@ -27,7 +27,7 @@ test("a site's pages are the choices of a link, each with its translations after
 test('a site with a blog has its pages in sitePages, and the blog\'s contents after them', () => {
   const choices = linkChoices({ ok: true, pages: [{ id: '20261205-ab12', title: '記事', date: '2026-12-05' }], sitePages: [{ id: 'top', title: 'トップ', path: 'index.html' }] });
   assert.deepEqual(choices.map((c) => c.href), ['/', BLOG_HREF]);
-  assert.equal(choices.at(-1).label, 'ブログ（記事の一覧）');
+  assert.equal(choices.at(-1).label, 'ブログ（記事一覧）');
 });
 
 test('no list to choose from: no answer, a refusal, or a blog alone', () => {

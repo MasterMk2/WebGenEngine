@@ -22,14 +22,14 @@ export function editionLine(edition) {
   const v = edition.visibility ?? null;
   if (edition.state !== 'past' && v === 'private') {
     return edition.state === 'live'
-      ? `${edition.label}（公開中・停止中）を直しています。公開すると非公開の置き場に出ます。サイトには「公開を停止しています」のページが出たままです。`
-      : `${name}を直しています。公開すると非公開の置き場に出て、委員に見せるリンクでだけ見られます。`;
+      ? `${edition.label}（公開中・停止中）を編集しています。公開すると非公開の保管場所に置かれ、サイトには「公開を停止しています」のページが表示されたままです。`
+      : `${name}を編集しています。公開すると非公開の保管場所に置かれ、「関係者に見せる」からだけ見られます。`;
   }
-  if (edition.state === 'live' && v === 'noindex') return `${name}を直しています。公開するとサイトに出ます（検索エンジンには出しません）。`;
-  if (edition.state === 'preparing' && v === 'public') return `${name}を直しています。公開すると、下見の場所に出ます（検索エンジンにも出ます）。`;
-  if (edition.state === 'preparing') return `${name}を直しています。公開すると、検索には出ない試しの場所に出ます。`;
-  if (edition.state === 'past') return `${name}です。読むだけで、直せません。`;
-  return `${name}を直しています。`;
+  if (edition.state === 'live' && v === 'noindex') return `${name}を編集しています。公開するとサイトに表示されます（検索エンジンには表示されません）。`;
+  if (edition.state === 'preparing' && v === 'public') return `${name}を編集しています。公開すると確認用サイトに表示されます（検索エンジンにも表示されます）。`;
+  if (edition.state === 'preparing') return `${name}を編集しています。公開すると確認用サイトに表示されます（検索エンジンには表示されません）。`;
+  if (edition.state === 'past') return `${name}です。閲覧のみで、編集はできません。`;
+  return `${name}を編集しています。`;
 }
 
 /**

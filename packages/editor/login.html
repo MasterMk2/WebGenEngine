@@ -16,7 +16,7 @@
   <form class="new-post signin-form" id="login-form" method="post">
     <h1>ログイン</h1>
     <div class="signin-step" id="password-step">
-      <label for="login-name">名前</label>
+      <label for="login-name">ユーザー名</label>
       <input id="login-name" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required>
       <label for="login-password">パスワード</label>
       <input id="login-password" name="password" type="password" autocomplete="current-password" required>
@@ -25,13 +25,13 @@
     <div class="signin-step" id="code-step" hidden>
       <label for="login-code">確認コード</label>
       <input id="login-code" name="one-time-code" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="20" aria-describedby="code-hint">
-      <p class="posts-hint" id="code-hint">認証アプリに出ている 6 桁の数字を入れます。スマートフォンが手元に無いときは、控えておいた予備のコード（英数字 10 文字）を入れます。</p>
+      <p class="posts-hint" id="code-hint">認証アプリに表示されている 6 桁のコードを入力します。スマートフォンが手元にないときは、保存しておいたバックアップコード（英数字 10 文字）を入力します。</p>
     </div>
     <button type="submit" class="primary" id="login-submit">ログイン</button>
-    <button type="button" class="link" id="code-back" hidden>名前とパスワードから入れ直す</button>
+    <button type="button" class="link" id="code-back" hidden>最初からやり直す</button>
     <p class="posts-status" id="login-status" role="status" aria-live="polite"></p>
   </form>
-  <p class="posts-hint">パスワードを忘れたときは、サイトの管理者に再設定を頼んでください。操作しないまま 2 時間たつと、ログインし直すことになります。</p>
+  <p class="posts-hint">パスワードを忘れたときは、サイトの管理者に再設定を依頼してください。2 時間操作しないと、自動的にログアウトされます。</p>
 </main>
 <script type="module" src="login.mjs"></script>
 </body>

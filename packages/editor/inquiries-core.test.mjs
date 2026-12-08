@@ -22,7 +22,7 @@ test('when it came, in the browser\'s time', () => {
 test('values as words', () => {
   assert.equal(valueText({ type: 'checkbox', value: 'on' }), 'チェックあり');
   assert.equal(valueText({ type: 'checkbox', value: '' }), 'チェックなし');
-  assert.equal(valueText({ type: 'text', value: '' }), '（書かれていません）');
+  assert.equal(valueText({ type: 'text', value: '' }), '（未入力）');
   assert.equal(valueText({ type: 'textarea', value: '<b>a</b>\nb' }), '<b>a</b>\nb', 'as typed: the page puts it in as text');
 });
 
@@ -74,13 +74,13 @@ test('what the list says of the notices', () => {
   assert.match(notifyLine(undefined), /オフ/);
   assert.match(notifyLine({ on: false, content: true }), /オフ/);
   assert.match(notifyLine({ on: true, content: false }), /届いたことだけ/);
-  assert.match(notifyLine({ on: true, content: true }), /中身も載せて/);
+  assert.match(notifyLine({ on: true, content: true }), /内容を含めて/);
   assert.equal(failedNote(null, true), '');
   const at = new Date(2026, 11, 9, 10, 5).getTime();
-  assert.match(failedNote({ at, reason: 'mail-failed' }, true), /2026年12月9日 10:05。サーバーのメールの仕組みが受け取りませんでした.*「試しに送る」/);
-  assert.match(failedNote({ at, reason: 'not-ready' }, false), /送れない状態.*管理者に知らせて/);
-  assert.equal(failedWhy('stopped'), '送る途中で止まりました');
-  assert.equal(noticeLabel('failed'), '通知を送れませんでした');
+  assert.match(failedNote({ at, reason: 'mail-failed' }, true), /2026年12月9日 10:05。サーバーのメール送信機能が受け付けませんでした.*「テストメールを送信」/);
+  assert.match(failedNote({ at, reason: 'not-ready' }, false), /送信できない状態.*管理者に連絡して/);
+  assert.equal(failedWhy('stopped'), '送信の途中で停止しました');
+  assert.equal(noticeLabel('failed'), '通知を送信できませんでした');
   assert.match(noticeLabel('held'), /通知待ち/);
   for (const state of ['sent', 'sending', undefined]) assert.equal(noticeLabel(state), '', String(state));
 });
@@ -89,9 +89,9 @@ test('the settings say when the server cannot send, and how the last notice went
   assert.equal(mailStateNote({ ready: true, reason: null, from: 'noreply@example.jp' }), '');
   assert.match(mailStateNote({ ready: false, reason: 'no-from', from: null }), /mailFrom/);
   assert.match(mailStateNote({ ready: false, reason: 'no-sendmail-program', from: 'a@example.jp' }), /sendmail.*見つかりません/);
-  assert.match(mailStateNote({ ready: false, reason: 'something-new', from: 'a@example.jp' }), /いまメールを送れません/);
+  assert.match(mailStateNote({ ready: false, reason: 'something-new', from: 'a@example.jp' }), /現在メールを送信できません/);
   const at = new Date(2026, 11, 9, 10, 5).getTime();
-  assert.equal(lastNote(null), 'まだ通知を送っていません。');
-  assert.match(lastNote({ at, count: 2, state: 'sent', reason: null }), /10:05（2 件分）、サーバーのメールの仕組みに渡しました/);
-  assert.match(lastNote({ at, count: 1, state: 'failed', reason: 'mail-failed' }), /送れませんでした（サーバーのメールの仕組みが受け取りませんでした）/);
+  assert.equal(lastNote(null), 'まだ通知を送信していません。');
+  assert.match(lastNote({ at, count: 2, state: 'sent', reason: null }), /10:05（2 件分）、サーバーのメール送信機能に渡しました/);
+  assert.match(lastNote({ at, count: 1, state: 'failed', reason: 'mail-failed' }), /送信できませんでした（サーバーのメール送信機能が受け付けませんでした）/);
 });

@@ -64,7 +64,7 @@ const startsWith = (path, prefix) => prefix.length <= path.length && prefix.ever
 // into the arguments of edit.move, whose parent and index are counted after `from` is detached.
 // Returns { noop: true } when nothing would change, or { error } when the drop is impossible.
 export function moveArgs(from, parent, index) {
-  if (startsWith(parent, from)) return { error: '部品を自分の中には動かせません' };
+  if (startsWith(parent, from)) return { error: '部品をその部品自身の中には移動できません' };
   const depth = from.length - 1;
   const fromIndex = from[depth];
   const fromParent = from.slice(0, depth);

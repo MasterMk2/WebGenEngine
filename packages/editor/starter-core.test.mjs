@@ -167,7 +167,7 @@ test('what is made, what is put in place of a first source nobody wrote in, and 
   assert.match(written[1].reason, /「合成の紹介」/);
   assert.match(written[2].reason, /「合成の品書き」/, 'a page still published at the address holds it');
   assert.match(written[0].reason, /公開中/);
-  assert.match(written[6].reason, /書きかけ/);
+  assert.match(written[6].reason, /編集中/);
   // Every step of the plan is made in an order that knows the pages it links to.
   assert.deepEqual([...MAKE_ORDER].sort(), pagesOf('school').map((p) => p.key).sort());
   assert.equal(MAKE_ORDER[0], 'contact');

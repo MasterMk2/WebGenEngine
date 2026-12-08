@@ -28,7 +28,7 @@ function codeStep(on) {
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   $('login-submit').disabled = true;
-  status('確かめています…');
+  status('確認しています…');
   const withCode = !$('code-step').hidden;
   const res = await call('/login', { name: $('login-name').value, password: $('login-password').value, ...(withCode ? { code: $('login-code').value } : {}) });
   if (res.ok) {
@@ -39,7 +39,7 @@ form.addEventListener('submit', async (e) => {
   }
   $('login-submit').disabled = false;
   if (res.reason === 'code-needed') {
-    status(said(res, '確認コードを入れてください。'));
+    status(said(res, '確認コードを入力してください。'));
     codeStep(true);
     return;
   }
@@ -67,14 +67,14 @@ if (enrollNeeded(ping)) {
   // Signed in already, or a server without accounts (behind a front, or router.php): nothing to do here.
   location.replace(next);
 } else if (!loginNeeded(ping)) {
-  status(said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
+  status(said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
 } else {
   // Not when something is typed already (the page was quick to type into).
   if (document.activeElement === document.body) $('login-name').focus();
   // No one yet, and the operator put a passphrase on the server: the first admin is made there (§8.4).
   const setup = await call('/setup');
   if (setup.ok === true && setup.open === true) {
-    const link = Object.assign(document.createElement('a'), { className: 'link', href: 'setup.html', textContent: '最初の管理者を作る' });
+    const link = Object.assign(document.createElement('a'), { className: 'link', href: 'setup.html', textContent: '最初の管理者を作成' });
     status('まだ管理者がいません。');
     $('login-status').append(' ', link);
   }

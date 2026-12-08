@@ -21,7 +21,7 @@ import { addressOf, cleanPath, isPart, LANG_WORDS } from './posts-core.mjs';
 
 /** The kinds of field, in the order offered, with their words. */
 export const KINDS = ['text', 'longtext', 'choice', 'image', 'url', 'int', 'ref'];
-export const KIND_WORDS = { text: '1 行の文字', longtext: '長い文', choice: '選択肢', image: '画像', url: 'アドレス（URL）', int: '整数', ref: 'ほかの型の件' };
+export const KIND_WORDS = { text: '1 行テキスト', longtext: '複数行テキスト', choice: '選択肢', image: '画像', url: 'アドレス（URL）', int: '整数', ref: 'データの参照' };
 
 /**
  * Where a field may be put, with the kinds each place takes and how many it holds (Data.php: title,
@@ -65,11 +65,11 @@ export const FIELD_NAME = /^[a-z][a-z0-9_]{0,31}$/;
 /** The card's places in the order the form shows them, with their words (data.md §4.1, §9.13). */
 export const CARD_PLACES = [
   ['image', '写真'],
-  ['badge', '題名の上の札'],
-  ['sub', '題名の下の 1 行'],
-  ['meta', '見出しと値の組'],
+  ['badge', 'タイトルの上のラベル'],
+  ['sub', 'タイトルの下の 1 行'],
+  ['meta', '項目名と値の組'],
   ['text', '本文'],
-  ['button', '下の端のボタン'],
+  ['button', '下部のボタン'],
 ];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -150,8 +150,8 @@ export function splitAffected(affected, already = []) {
 /** What a change does to the things, in words (editions.md §4: removed, invalid). */
 export function affectedWords(a) {
   return a.reason === 'removed'
-    ? `「${a.label}」の型を消すので、その件 ${a.items} 件がページにも一覧にも出なくなります（件は消えず、型を戻すと戻ります）。`
-    : `「${a.label}」の件 ${a.items} 件が、新しい項目に合わなくなります。公開中のものはページに出たままですが、直すまで保存も公開もし直せません。`;
+    ? `データの種類「${a.label}」を削除するため、そのデータ ${a.items} 件がページにも一覧にも表示されなくなります（データは削除されず、データの種類を元に戻すと再び表示されます）。`
+    : `「${a.label}」のデータ ${a.items} 件が、変更後の項目に合わなくなります。公開中のものはページに表示されたままですが、修正するまで保存も再公開もできません。`;
 }
 
 /** The pages a type's things may be listed on, from GET /api/pages ({ path, label }), the translations and the header and footer left out; null when there is no list. */
@@ -657,39 +657,39 @@ export function refusalWords(place, res, form) {
   const f = t !== null && place.field !== null ? t?.fields[place.field] : null;
   const limit = f && LIMITS.max[f.type];
   const words = {
-    type: '型の書き方が正しくありません。',
-    id: '英字の名前は、英小文字で始めて英小文字・数字 16 文字までにします。ほかの型と同じ名前は使えません。',
-    label: place.field === null ? `型の名前を、1 行・${LIMITS.label} 文字までで入れてください。` : `項目の名前を、1 行・${LIMITS.label} 文字までで入れてください。`,
-    fields: `項目は 1〜${LIMITS.fields} 個にします。`,
-    field: '項目の書き方が正しくありません。',
-    name: '英字の名前は、英小文字で始めて英小文字・数字・_ 32 文字までにします。同じ型のほかの項目と同じ名前は使えません。',
-    hint: `説明は 1 行・${LIMITS.hint} 文字までにしてください。`,
-    max: limit ? `文字数の上限は 1〜${limit} の整数にしてください。` : 'この種類には文字数の上限を書けません。',
+    type: 'データの種類の設定が正しくありません。',
+    id: '識別名は、英小文字で始まる英小文字・数字の 16 文字以内にしてください。ほかのデータの種類と同じ識別名は使えません。',
+    label: place.field === null ? `データの種類の名前を、1 行・${LIMITS.label} 文字以内で入力してください。` : `項目名を、1 行・${LIMITS.label} 文字以内で入力してください。`,
+    fields: `項目は 1〜${LIMITS.fields} 個にしてください。`,
+    field: '項目の設定が正しくありません。',
+    name: '識別名は、英小文字で始まる英小文字・数字・_ の 32 文字以内にしてください。同じデータの種類のほかの項目と同じ識別名は使えません。',
+    hint: `説明は 1 行・${LIMITS.hint} 文字以内にしてください。`,
+    max: limit ? `文字数の上限は 1〜${limit} の整数にしてください。` : 'この入力形式の項目には、文字数の上限を設定できません。',
     maxSide: `${LIMITS.maxSide.min}〜${LIMITS.maxSide.max} の整数にしてください。`,
-    values: place.index !== undefined ? `選択肢は、どれも 1 行・${LIMITS.label} 文字までで入れてください。` : `選択肢を 1〜${LIMITS.values} 個、どれも違う文字で入れてください。`,
-    notes: `補足は 1 行・${LIMITS.note} 文字までにしてください。`,
-    to: '指す型を、この型のほかの型から選んでください。',
-    translate: '訳を書けるのは、1 行の文字と長い文の項目だけです。',
-    title: '題名にする項目（1 行の文字の項目）を選んでください。',
-    sort: `並べる順にできるのは、選択肢・整数・1 行の文字の項目を ${PLACES.sort.max} つまでです。`,
-    page: '並べるページのアドレスが使えない形です。ページの一覧から選び直してください。',
-    card: 'カードの置き場所に合わない項目があります。選び直してください。',
-    table: `表の列は 1〜${PLACES.table.max} 個で、同じ項目は 1 回だけにします。`,
+    values: place.index !== undefined ? `選択肢は、どれも 1 行・${LIMITS.label} 文字以内で入力してください。` : `選択肢を 1〜${LIMITS.values} 個、重複しないように入力してください。`,
+    notes: `補足は 1 行・${LIMITS.note} 文字以内にしてください。`,
+    to: '参照するデータの種類を、このデータの種類以外から選んでください。',
+    translate: '翻訳を入力できるのは、1 行テキストと複数行テキストの項目だけです。',
+    title: 'タイトルにする項目（1 行テキストの項目）を選んでください。',
+    sort: `並び順に使えるのは、選択肢・整数・1 行テキストの項目で、${PLACES.sort.max} つまでです。`,
+    page: 'データを表示するページのアドレスが正しくありません。ページ一覧から選び直してください。',
+    card: 'カードの配置に使えない項目があります。選び直してください。',
+    table: `表の列は 1〜${PLACES.table.max} 個にし、同じ項目は 1 回だけ選んでください。`,
     links: 'リンクにする項目を選び直してください。',
-    logo: 'ロゴの絵にする画像の項目を選び直してください。',
-    words: '言語ごとの名前の書き方が正しくありません。1 行・40 文字まで（補足は 200 文字まで）にしてください。',
+    logo: 'ロゴにする画像の項目を選び直してください。',
+    words: 'ほかの言語での名前が正しくありません。1 行・40 文字以内（補足は 200 文字以内）にしてください。',
   }[place.part];
   if (words !== undefined) return words;
-  if (place.part === 'unknown') return `この画面で扱えない書き方があります（${res?.key}）。運営者に知らせてください。`;
+  if (place.part === 'unknown') return `この画面で扱えない設定があります（${res?.key}）。サーバー管理者に連絡してください。`;
   const said = messageOf(res);
-  return said !== '' ? said : '型の書き方が正しくありません。';
+  return said !== '' ? said : 'データの種類の設定が正しくありません。';
 }
 
 /** The words of a field in the lists of the form: its name, or its kind while it has none. */
 export const fieldWords = (f) => (typeof f?.label === 'string' && f.label.trim() !== '' ? f.label.trim() : `（名前の無い${KIND_WORDS[f?.type] ?? ''}の項目）`);
 
-/** The words of a type: its name, or "名前の無い型" while it has none. */
-export const typeWords = (t) => (typeof t?.label === 'string' && t.label.trim() !== '' ? t.label.trim() : '（名前の無い型）');
+/** The words of a type: its name, or "名前の無いデータの種類" while it has none. */
+export const typeWords = (t) => (typeof t?.label === 'string' && t.label.trim() !== '' ? t.label.trim() : '（名前の無いデータの種類）');
 
 /** Whether two declarations say the same (what the server read back after a lost answer). */
 export const sameDecl = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
