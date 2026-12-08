@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { validateTheme } from '../source/js/render.mjs';
 import {
   COLOR_KEYS, contrast, DARK, DECOR_TICKS, decorTicked, DERIVED, failureWords, luminance, mainColorSuggestion, mix, onColor, PAIRS, paletteColors, paletteOf, PALETTES,
-  parseColor, ratioWords, readability, REQUIRED, resolveColors, toHex, withDecorTick, withLightness, withMainColor, withPalette,
+  parseColor, ratioWords, readability, REQUIRED, resolveColors, SUGGESTION_MARGIN, toHex, withDecorTick, withLightness, withMainColor, withPalette,
 } from './palette-core.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
@@ -205,7 +205,7 @@ test('the main colour\'s suggestion: the same hue, the nearest lightness, every 
       const s = mainColorSuggestion(theme);
       assert.notEqual(s, null, `${palette.id} ${hex}`);
       assert.ok(s.failing.length > 0);
-      const after = readability(s.theme.color);
+      const after = readability(s.theme.color, SUGGESTION_MARGIN);
       const left = after.failing.filter((x) => x.uses.includes('primary') || x.uses.includes('on-primary'));
       assert.deepEqual(left.map((x) => x.id), [], `${palette.id} ${hex} → ${s.color}`);
       assert.deepEqual(s.theme, withMainColor(theme, s.color));
@@ -242,9 +242,9 @@ test('the suggestion is the nearest lightness that reads (and keeps the hue)', (
     const s = mainColorSuggestion(theme);
     assert.equal(s.darker, true, hex);
     assert.equal(hsl(s.color).hueOrder, hsl(hex).hueOrder, `${hex} → ${s.color}: the same order of red, green and blue`);
-    // One step (0.5%) lighter than the suggestion does not read.
+    // One step (0.5%) lighter than the suggestion does not read (with the margin a suggestion keeps).
     const lighter = withLightness(s.color, hsl(s.color).l + 0.006);
-    const left = readability(withMainColor(theme, lighter).color).failing.filter((x) => x.uses.includes('primary') || x.uses.includes('on-primary'));
+    const left = readability(withMainColor(theme, lighter).color, SUGGESTION_MARGIN).failing.filter((x) => x.uses.includes('primary') || x.uses.includes('on-primary'));
     assert.ok(left.length > 0, `${hex}: ${lighter} would read too, so ${s.color} is not the nearest`);
   }
 });
@@ -268,6 +268,7 @@ test('many main colours on every scheme: a suggestion that reads, or none needed
     }
     suggested++;
     assert.deepEqual(mine(s.theme).map((x) => x.id), [], `${palette.id} ${hex} → ${s.color}`);
+    assert.deepEqual(readability(s.theme.color, SUGGESTION_MARGIN).failing.filter((x) => x.uses.includes('primary') || x.uses.includes('on-primary')).map((x) => x.id), [], 'with the margin');
     // On a white page every other pair of a scheme reads as well.
     assert.deepEqual(readability(s.theme.color).failing.map((x) => x.id), [], `${palette.id} ${hex} → ${s.color}`);
   }

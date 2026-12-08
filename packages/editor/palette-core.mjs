@@ -220,10 +220,10 @@ export const PAIRS = [
 
 /**
  * How readable the theme's colours are: every pair with its ratio (null when a colour it needs cannot
- * be read), the pairs below their least, and the colours of the theme that could not be read (their
- * keys: a required one missing or not a colour, an optional one written but not a colour).
+ * be read), the pairs below their least (plus $margin), and the colours of the theme that could not be
+ * read (their keys: a required one missing or not a colour, an optional one written but not a colour).
  */
-export function readability(colors) {
+export function readability(colors, margin = 0) {
   const c = resolveColors(colors);
   const given = isObject(colors) ? colors : {};
   const unread = COLOR_KEYS.filter((k) => (REQUIRED.includes(k) || Object.hasOwn(given, k)) && parseColor(given[k]) === null);
@@ -231,7 +231,7 @@ export function readability(colors) {
     const t = p.text(c);
     const g = p.ground(c);
     const ratio = t === null || g === null ? null : contrast(t, g);
-    return { ...p, ratio, ok: ratio === null ? null : ratio >= p.min };
+    return { ...p, ratio, ok: ratio === null ? null : ratio >= p.min + margin };
   });
   return { pairs, failing: pairs.filter((p) => p.ok === false), unread };
 }
@@ -355,6 +355,13 @@ export function paletteOf(theme) {
 }
 
 /**
+ * How much above its least a pair is held when another main colour is suggested: a browser mixes the
+ * colours base.css mixes without rounding each step, and measured them up to 0.01 lower than here
+ * (palettes.md §5).
+ */
+export const SUGGESTION_MARGIN = 0.05;
+
+/**
  * What makes every pair the main colour is in readable, the nearest to what the theme has: the main
  * colour as it is with the words on it chosen again (sameColor), else one of the same hue, lighter or
  * darker (what the main colour then does to the other colours is as withMainColor). { color, sameColor,
@@ -366,26 +373,27 @@ export function mainColorSuggestion(theme) {
   const p = parseColor(colors.primary);
   if (p === null) return null;
   const mine = PAIRS.filter((x) => x.uses.includes('primary') || x.uses.includes('on-primary'));
-  const failingWith = (t) => {
-    const ids = new Set(readability(t.color).failing.map((x) => x.id));
+  const failingWith = (t, margin = 0) => {
+    const ids = new Set(readability(t.color, margin).failing.map((x) => x.id));
     return mine.filter((x) => ids.has(x.id));
   };
   const now = failingWith(theme);
   if (now.length === 0) return null;
   const hex = toHex(p);
   const start = toHsl(p).l;
-  const tryWith = (color) => {
+  const tryWith = (color, margin) => {
     const t = withMainColor(theme, color);
-    return failingWith(t).length === 0 ? t : null;
+    return failingWith(t, margin).length === 0 ? t : null;
   };
-  const same = tryWith(hex);
+  // The main colour as it is needs no margin: it is the one chosen, and the browser draws it as it is.
+  const same = tryWith(hex, 0);
   if (same !== null) return { color: hex, sameColor: true, darker: false, failing: now, theme: same };
   const step = 0.005;
   for (let i = 1; i * step <= 1; i++) {
     for (const l of [start - i * step, start + i * step]) {
       if (l < 0 || l > 1) continue;
       const color = withLightness(hex, l);
-      const t = tryWith(color);
+      const t = tryWith(color, SUGGESTION_MARGIN);
       if (t !== null) return { color, sameColor: false, darker: l < start, failing: now, theme: t };
     }
   }
