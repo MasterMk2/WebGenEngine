@@ -165,7 +165,7 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
       list),
     h('div', { class: 'palette-block form-field' },
       h('h3', {}, h('label', { for: mainId, text: '主な色' })),
-      text('p', 'posts-hint', 'ボタン・リンク・見出しの線などの色です。ロゴやお店の色に合わせるときに選びます。'),
+      text('p', 'posts-hint', 'ボタン・リンク・見出しの線などの色です。ロゴやお店の色に合わせるときに選びます。左の四角を押して選ぶか、右の欄に色の番号を #rrggbb の形（# と 0〜9・a〜f の 6 文字。例: #0b57d0）で書きます。'),
       h('span', { class: 'color-row' }, mainSwatch, mainText),
       mainNote,
       suggestion),
@@ -199,7 +199,7 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
     try {
       renderer = createRenderer(schema, draft, baseCss);
     } catch {
-      frameNote.textContent = '詳しい設定の欄に直すところがあるため、見本は直す前の色のままです。';
+      frameNote.textContent = made ? '詳しい設定の欄に直すところがあるため、見本は直す前の色のままです。' : 'このテーマには書き出せない値があるため、見本を出せません。詳しい設定の赤字か、上の知らせを見てください。';
       frameNote.hidden = false;
       return;
     }
@@ -219,8 +219,10 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
   frame.addEventListener('load', () => {
     const doc = frame.contentDocument;
     if (!doc) return;
-    // A link in the sample goes nowhere: it shows how the page looks.
+    // A link in the sample goes nowhere: it shows how the page looks. Nor does the keyboard stop at
+    // each: the sample is one stop (its page scrolls with the arrow keys), then the detailed settings.
     doc.addEventListener('click', (e) => e.preventDefault());
+    for (const el of doc.querySelectorAll('a, button, input, select, textarea, summary')) el.tabIndex = -1;
     style = doc.getElementById('theme');
     if (style !== null) style.textContent = drawnCss ?? '';
   });
@@ -250,7 +252,7 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
       items.push(text('p', 'palette-bad', `読みにくい所が ${r.failing.length} か所あります。`));
       items.push(h('ul', {}, r.failing.map((p) => text('li', '', failureWords(p)))));
       if (suggested !== null) items.push(text('p', 'posts-hint', '主な色がかかわる所は、「主な色」の下の案で直せます。'));
-      else items.push(text('p', 'posts-hint', '配色の候補から選び直すと、どこも読みやすくなります。'));
+      else if (!readOnly) items.push(text('p', 'posts-hint', '配色の候補から選び直すと、どこも読みやすくなります。'));
     } else if (r.unread.length === 0) {
       items.push(text('p', 'palette-good', `どの所も目安を満たしています（${PAIRS.length} の組み合わせ）。`));
     }
