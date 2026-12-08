@@ -178,7 +178,7 @@ export function otherProblem(schema, theme, fields) {
   const refused = refusalOf(schema, theme);
   if (refused === null || fields.some((f) => f.key === refused.key)) return null;
   const where = refused.key === '' ? '' : `（${refused.key}）`;
-  if (refused.key === 'font' || refused.key.startsWith('font.')) return `書体の指定に、使えない値があります${where}。書体は「書体」の画面で選び直すか、運営者に知らせてください。`;
+  if (refused.key === 'font' || refused.key.startsWith('font.')) return `書体の指定に、使えない値があります${where}。書体は「デザイン」（年のサイトの行では「書体」）の画面で選び直すか、運営者に知らせてください。`;
   return `この画面に無い項目に、使えない値があります${where}。運営者に知らせてください。`;
 }
 
@@ -219,7 +219,7 @@ export function themeBody(theme, hash) {
 }
 
 const REFUSED = {
-  'theme-stylesheet': '書体の読み込み先は、この画面では変えられません。書体は「書体」の画面で選んでください。',
+  'theme-stylesheet': '書体の読み込み先は、この画面では変えられません。書体は「デザイン」（年のサイトの行では「書体」）の画面で選んでください。',
   'theme-changed': 'ほかの人が先にこのサイトのテーマを変えました。「読み直す」を押してから、もう一度直してください。',
 };
 

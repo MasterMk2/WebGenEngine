@@ -2322,7 +2322,7 @@ function renderProps() {
     note.textContent = node.type === 'Field'
       ? '見出しは入力欄の上（チェックは横）に出ます。必須にすると「必須」の印が付き、空のままでは送れません。識別名はフォームの中で 1 つずつにします。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを入れられます。'
       : formsOn
-        ? '送られた内容は、一覧の画面（ページや記事の一覧）の「お問い合わせ」に届きます（メールでは知らせません）。識別名は、このページの中で 1 つずつにします。欄は ＋ で足し、欄を選ぶと種類や必須を変えられます。プレビューでは送れません。'
+        ? '送られた内容は、一覧の画面（ページや記事の一覧）の「お問い合わせ」に届きます。届いたことをメールで知らせるには、管理者が「お問い合わせ」の画面の「メールの通知」で決めます。識別名は、このページの中で 1 つずつにします。欄は ＋ で足し、欄を選ぶと種類や必須を変えられます。プレビューでは送れません。'
         : 'この置き方では、フォームの送り先がありません。公開すると「このフォームは、いまは送れません」と出て、送信ボタンは押せません。送り先は、単独で動かす形で公開サイトのアドレス（siteUrl）を設定したときにできます。';
     panel.append(note);
   }
@@ -2939,6 +2939,12 @@ function stopForPlaceholders(what) {
   status(insertUi.patterns.placeholderWords(left, what), 'error', { label: left[0].kind === 'image' ? 'その写真を選ぶ' : 'その地図を選ぶ', run: () => {
     selectOnly(left[0].path);
     elementFor(left[0].path)?.scrollIntoView({ block: 'nearest' });
+    // Where it is put right in the settings (below the preview on a narrow screen): in sight, and the
+    // keyboard on it. A picture's button to choose one; a map's field to paste its HTML in.
+    const props = $('props');
+    const at = left[0].kind === 'image' ? [...props.querySelectorAll('button')].find((b) => b.textContent === '画像を選ぶ…') : props.querySelector('#f-src');
+    at?.scrollIntoView({ block: 'center' });
+    at?.focus({ preventScroll: true });
   } });
   return true;
 }
