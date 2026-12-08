@@ -24,6 +24,7 @@ import {
   planLines, postsToChoose, problemWords, readList, readPlan, readPreview, readSettings, readUndoLook, refusal, removeOutcome, rootPathOf, sameSettings,
   serverRoot, settingsBody, settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
   leftWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects, visibilityOutcome, visibilityRefusal,
+  analyticsFrom, verificationFrom,
 } from './editions-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -349,6 +350,9 @@ const SETTING_FIELDS = [
   ['icon', 'アイコン', 'サイトの根からの道（例: /img/icon.png）か、https:// で始まるアドレスです。'],
   ['image', '共有の画像', 'SNS などで共有されたときに出る画像です。書き方はアイコンと同じです。'],
   ['pageType', 'ページの種類', 'SNS などに伝える種類です。ふつうは「サイト」のままにします。'],
+  // Search Console and Google Analytics (analytics.md): pasted as Google gives them; written only while the edition is shown to everyone.
+  ['verification', 'Search Console の所有権の確認', 'Search Console の確認方法「HTML タグ」で出るタグを、そのまま貼り付けます（中の文字列だけを取り出します）。見せ方が「公開」のあいだ、トップページに書きます。'],
+  ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、「Google タグ」のコードを貼り付けます。見せ方が「公開」のあいだ、すべてのページに書きます。公開したページを開くと、閲覧者の端末が Google につながり、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることを勧めます。'],
 ];
 
 function settingsPanel(e) {
@@ -389,7 +393,15 @@ function settingsPanel(e) {
         input = h('select', {}, choices.map(([v, w]) => h('option', { value: v, text: w })), choices.some(([v]) => v === value) ? null : h('option', { value, text: value }));
         input.value = value;
       } else {
-        input = h('input', { value: loaded.settings[key], autocomplete: 'off', spellcheck: key === 'icon' || key === 'image' ? 'false' : null, inputmode: key === 'icon' || key === 'image' ? 'url' : null, lang: key === 'nameEn' ? 'en' : null });
+        input = h('input', { value: loaded.settings[key], autocomplete: 'off', spellcheck: ['icon', 'image', 'verification', 'analytics'].includes(key) ? 'false' : null, inputmode: key === 'icon' || key === 'image' ? 'url' : null, lang: key === 'nameEn' ? 'en' : null });
+      }
+      // A tag pasted whole: its value taken out at once (R2), before the form checks it.
+      if (key === 'verification' || key === 'analytics') {
+        const at = input;
+        at.addEventListener('input', () => {
+          const got = key === 'verification' ? verificationFrom(at.value) : analyticsFrom(at.value);
+          if (got.picked) at.value = got.value;
+        });
       }
       inputs[key] = field(label, input, hint);
       fields.push(inputs[key].el);
