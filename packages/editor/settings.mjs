@@ -9,7 +9,7 @@ import { field, fieldNote, h, status, text } from './admin-dom.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import {
-  ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, pastedValue, previewOf,
+  ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, ANALYTICS_WHY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, pastedValue, previewOf,
   readSiteSettings, sameValues, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, withKind,
 } from './settings-core.mjs';
 
@@ -137,25 +137,27 @@ function searchField(key, label, hint, fixed) {
   const state = key === 'analytics' ? analyticsState(loaded) : 'on';
   const input = h('input', { autocomplete: 'off', spellcheck: 'false', readOnly: fixed || state === 'held', disabled: !fixed && state === 'blocked' });
   const words = fixed
-    ? (state === 'on' ? FIXED_HINT : `${FIXED_HINT}${HELD}${ANALYTICS_BLOCKED}`)
-    : state === 'blocked' ? ANALYTICS_BLOCKED : state === 'held' ? `${HELD}${ANALYTICS_BLOCKED}` : hint;
+    ? (state === 'on' ? FIXED_HINT : `${FIXED_HINT}${HELD}${ANALYTICS_WHY}`)
+    : state === 'blocked' ? ANALYTICS_BLOCKED : state === 'held' ? `${HELD}${ANALYTICS_WHY}` : hint;
   const one = field(label, input, words);
   if (fixed || state !== 'on') one.el.classList.add('fixed');
+  // Held: taken away by the button beside it (nothing else can be typed here).
+  let clear = null;
+  if (!fixed && state === 'held') {
+    clear = h('button', { type: 'button', text: '外す' });
+    one.el.append(h('div', { class: 'entry-image-buttons' }, clear));
+  }
   // What was taken out of a paste, said apart from the hint (which says what is wrong, if anything).
   const said = h('p', { class: 'posts-hint', role: 'status', 'aria-live': 'polite' });
   one.el.append(said);
   if (key === 'analytics') one.el.append(text('p', 'posts-hint', ANALYTICS_PRIVACY));
-  if (!fixed && state === 'held') {
-    const clear = h('button', { type: 'button', text: '外す' });
-    clear.addEventListener('click', () => {
-      draft[key] = '';
-      input.value = '';
-      clear.hidden = true;
-      said.textContent = '「保存する」で、測定 ID を外します。';
-      sync();
-    });
-    one.el.append(h('div', { class: 'entry-image-buttons' }, clear));
-  }
+  clear?.addEventListener('click', () => {
+    draft[key] = '';
+    input.value = '';
+    clear.hidden = true;
+    said.textContent = '「保存する」で、測定 ID を外します。';
+    sync();
+  });
   input.addEventListener('input', () => {
     const got = pastedValue(key, input.value);
     if (got.picked) input.value = got.value;
@@ -163,7 +165,12 @@ function searchField(key, label, hint, fixed) {
     draft[key] = input.value.trim();
     sync();
   });
-  return { el: one.el, input, note: one.note, set: (v) => { input.value = v; said.textContent = ''; } };
+  const set = (v) => {
+    input.value = v;
+    said.textContent = '';
+    if (clear !== null) clear.hidden = v === '';
+  };
+  return { el: one.el, input, note: one.note, set };
 }
 
 function fieldOf(key, label, hint, readOnly) {

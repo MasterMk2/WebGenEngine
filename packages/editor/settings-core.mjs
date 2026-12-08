@@ -40,7 +40,8 @@ export const FIELDS = [
 export const ANALYTICS_PRIVACY = '公開したページを開くと、閲覧者の端末が Google につながり、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることを勧めます。';
 
 /** Why Google Analytics cannot be on here (the server's refusal says the same, SiteAdmin::ANALYTICS_REFUSED). */
-export const ANALYTICS_BLOCKED = 'この置き方では使えません。編集画面と公開サイトが同じアドレス（オリジン）にあるため、Google のスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サイトの運営者に相談してください。';
+export const ANALYTICS_WHY = '編集画面と公開サイトが同じアドレス（オリジン）にあるため、Google のスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サイトの運営者に相談してください。';
+export const ANALYTICS_BLOCKED = `この置き方では使えません。${ANALYTICS_WHY}`;
 
 /**
  * The value of Search Console's or Google Analytics' field from what was pasted or typed there:
