@@ -74,6 +74,10 @@ final class Standalone
         ['GET', '#^/api/inquiries(?:/\d{1,12}|/count)?$#D', 'publish'],
         ['POST', '#^/api/inquiries/\d{1,12}/(?:read|delete)$#D', 'publish'],
         ['POST', '#^/api/inquiries/delete$#D', 'publish'],
+        // Telling people by e-mail that a message came (mail.md §4): where someone's personal data
+        // may be sent, so admins only. The list says to editors whether it is on, without the addresses.
+        ['GET', '#^/api/inquiries/notify$#D', 'admin'],
+        ['POST', '#^/api/inquiries/notify(?:/test)?$#D', 'admin'],
         // Publishing at a set time (operations.md §2): seen by all who write, set and cancelled as
         // publishing is. Cron's state shows the server's paths, so admins only (operations.md §1).
         ['GET', '#^/api/schedules$#D', 'edit'],

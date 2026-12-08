@@ -493,6 +493,15 @@ foreach (['A' => [$a, $siteA, (string) $cookieA, "/var/www/a/{$homeA}/data"], 'B
     check($status === 200 && (json_decode($body, true)['inquiry']['fields'][2]['value'] ?? null) === "見学したいです。\n2 行目", "{$layout}: one of them as it was written, lines in LF");
     check(!str_contains((string) @file_get_contents("{$dataDir}/audit.jsonl"), '/api/forms/'), "{$layout}: nothing of the messages in the record of changes");
     refused("{$siteAt}/_wge/forms/", "{$layout}: no folder is listed");
+    // The e-mail notices through mod_php's mail() (mail.md §6): test-apache.sh points sendmail_path
+    // at catch-mail.php, which keeps each message in /tmp/wge-mail; nothing is sent.
+    [$status] = http('POST', "{$editorAt}/api/inquiries/notify", ['on' => true, 'to' => ['admin@example.jp'], 'content' => false], $as);
+    $before = glob('/tmp/wge-mail/*.eml') ?: [];
+    [, $headers] = sendForm("{$editorAt}/api/forms/contact/inquiry", ['name' => '合成 三郎'] + $message, ['Origin' => $siteAt]);
+    $new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+    $raw = $new === [] ? '' : (string) file_get_contents($new[0]);
+    $mailBody = (string) base64_decode((string) preg_replace('/\s+/', '', preg_split('/\r?\n\r?\n/', $raw, 2)[1] ?? ''), true);
+    check($status === 200 && ($headers['location'] ?? '') === "{$siteAt}/_wge/forms/sent.html" && count($new) === 1 && preg_match('/^To: admin@example\.jp\r?$/m', $raw) === 1 && str_contains($mailBody, "{$editorAt}/editor/inquiries.html#i=") && !str_contains($raw . $mailBody, '三郎'), "{$layout}: notices on, a message is told of through mail() under Apache, linking to the editor, without what was typed ({$status} " . count($new) . ')');
 }
 
 report();

@@ -53,6 +53,7 @@ return [
     'siteName' => '合成の祭',
     'blogTitle' => '',
     'sameOriginScripts' => false,
+    'mailFrom' => 'noreply@example.com',
 ];
 EOF
 }
@@ -111,6 +112,11 @@ Listen 8085
 </VirtualHost>
 EOF
 echo 'ServerName localhost' > /etc/apache2/conf-enabled/wge-test-name.conf
+# E-mail never leaves: mail() hands each message to catch-mail.php, which keeps it in /tmp/wge-mail
+# (docs/design/mail.md §6).
+mkdir -p /tmp/wge-mail
+chown www-data:www-data /tmp/wge-mail
+printf 'sendmail_path = "%s %s/packages/server/catch-mail.php /tmp/wge-mail"\n' "$(command -v php)" "$PWD" > /usr/local/etc/php/conf.d/wge-test-mail.ini
 a2enmod rewrite >/dev/null
 if [ "$1" = "--serve-here" ]; then
   exec apache2ctl -D FOREGROUND

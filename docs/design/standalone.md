@@ -32,6 +32,7 @@
 | `editor/account.html`・`account.mjs` | 自分のパスワードを変える。管理者には利用者の管理 |
 | `editor/setup.html`・`setup.mjs` | 画面からの最初の管理者（合言葉。§8.4） |
 | `Forms.php`・`test-forms.php` | お問い合わせフォームの受け口・保存・受信の一覧の API（2026-12-02。forms.md） |
+| `Mail.php`・`FormNotices.php` | メールの送り手と、お問い合わせが届いたことのメールの通知（2026-12-09。mail.md） |
 
 ### 2.1 設定（環境変数。レンタルサーバーでは `settings.php`、§8.5）
 
@@ -44,6 +45,7 @@
 | `WGE_SAME_ORIGIN_SCRIPTS` | `1` で、公開サイトが編集画面と同じオリジンでもプラグインのスクリプトを有効にできる（§8.3。既定は断る） |
 | `WGE_SITE_HTACCESS` | 公開サイトのフォルダの `.htaccess` の区画：`auto`（既定）・`always`・`never`（§8.2） |
 | `WGE_SECOND_FACTOR` | 2 段階認証：`required`（既定。全員が設定してから使う）・`optional`（各人が選ぶ）。`settings.php` では `secondFactor`（§10.3） |
+| `WGE_MAIL_FROM` | メールの送り元のアドレス（お問い合わせの通知）。無ければ `noreply@<公開サイトのドメイン>`。`settings.php` では `mailFrom`（2026-12-09。mail.md §3） |
 
 `theme.json`・`types.json`・`plugins/` も `trusted-front.php` と同じく `WGE_DATA` に置く。最初の管理者の合言葉は `WGE_DATA/first-admin.txt`（§8.4）。
 
@@ -78,6 +80,7 @@
 | POST | `/api/forms/{ページ}/{フォーム}` | だれでも。公開サイトのフォームの送り先。§4.8 の例外（2026-12-02。forms.md §3.2） |
 | GET | `/api/inquiries`、`/api/inquiries/count`、`/api/inquiries/{番号}` | `publish`（フォームに届いたもの。個人情報なので書き手には見せない。forms.md §7） |
 | POST | `/api/inquiries/{番号}/read`、`/delete`、`/api/inquiries/delete`（まとめて） | `publish` |
+| GET・POST | `/api/inquiries/notify`、POST `/api/inquiries/notify/test` | `admin`（届いたことのメールの通知の設定と、試しに送る。2026-12-09。mail.md §4.7） |
 | GET・POST | 予約（`/api/schedules`・`/api/pages/{id}/schedule`・`/unschedule`）、cron の状態（`/api/cron`）、バックアップ（`/api/backups`・`/api/backups/{id}/restore`） | operations.md §2・§3 の表（予約は `edit`／`publish`、ほかは `admin`） |
 | POST | `/api/users/{名前}/second-factor` | `admin`（その人の 2 段階認証を外す。§10.6） |
 | GET | `/api/account` | ログインしていれば（自分の 2 段階認証の状態とセッションの一覧。§10） |

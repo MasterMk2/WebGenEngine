@@ -58,6 +58,8 @@ $server[] = 'Forms.php';
 $server = [...$server, 'Schedules.php', 'Cron.php', 'Backups.php'];
 // The site's design: the fonts admins choose on the screen (docs/design/design.md).
 $server[] = 'Design.php';
+// E-mail, and the notices that a contact form took a message (docs/design/mail.md).
+$server = [...$server, 'Mail.php', 'FormNotices.php'];
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }
@@ -119,6 +121,10 @@ return [
     // Someone who lost both their phone and their recovery codes: an admin takes it off for them, or
     // put their name in data/reset-second-factor.txt.
     'secondFactor' => 'required',
+    // The address e-mail is sent from: the notices that a contact form took a message, which admins
+    // turn on in the list of messages (docs/design/mail.md). '' is noreply@ the site's domain. An
+    // address of the site's own domain is less likely to be taken for junk.
+    'mailFrom' => '',
 ];
 
 PHP);
