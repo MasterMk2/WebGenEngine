@@ -1878,7 +1878,7 @@ function openVideoForm() {
     fillInsertMenu(nodeAt(state.doc, menuTarget.parent).type);
     insertMenu.querySelector('button').focus();
   }));
-  form.append(...row('video-src', '動画のアドレス', src), hint, ...row('video-title', '動画の題名（読み上げ用）', title), problem, actions);
+  form.append(...row('video-src', '動画のアドレス', src), hint, ...row('video-title', '動画のタイトル（読み上げ用）', title), problem, actions);
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const place = embedSrcFrom(src.value);
