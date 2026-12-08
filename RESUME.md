@@ -403,7 +403,7 @@ WordPress の上位互換となる CMS「WebGenEngine」を作る。要件をほ
 
 ## 一般的なホームページを画面だけで（2026-12-09。PR #75〜#81）
 
-利用者「一般的なホームページの作成がこのソフトウェアだけで完結するように。各ユーザーがワンオフで変更を加えなくていいように」。対象は単独の形（レンタルサーバー）。前段の形は、設定しなければ答え・ファイル・表を main と同じに保った。
+利用者「一般的なホームページの作成がこのソフトウェアだけで完結するように。各ユーザーがワンオフで変更を加えなくていいように」。対象は単独の形（レンタルサーバー）。前段の形は、設定しなければファイルと表を main と同じに保った。答えは 1 か所だけ変わる：エディションの設定（`GET /api/editions/{id}/settings`）に鍵 `verification`・`analytics` が増えた（#81）。
 
 持ち主の選択（2026-12-09）：
 - 範囲は A サイトの基本設定・B 色と飾り・C ひな形・D 同梱プラグインと 404、それにフォームのメール通知・アクセス解析・Search Console の確認
@@ -421,9 +421,9 @@ WordPress の上位互換となる CMS「WebGenEngine」を作る。要件をほ
 - #80 受け入れの通しで見つかった食い違いの直し（フォームの説明の古い文、サイト名の説明、テーマ画面の案内先、狭い画面の公開の断りの案内と「その写真を選ぶ」の移動、ひな形の見出しの重なり、375px のリンクの高さと文字色）
 - #81 Search Console の確認（トップだけに meta）と GA4（`gtag.js` と `_wge/analytics.js`、CSP には決まった 2 つだけ足す）（analytics.md）。同じオリジンで `sameOriginScripts` が無ければ解析は 422
 
-受け入れの通し（2026-12-09、main db47ccf。`build-rental.php` の一式を `test-apache.sh --serve` の置き方 D で、`settings.php` は `editorUrl`・`siteUrl`・`siteDir` だけ、2 段階認証は必須）：最初の管理者 → 2 段階認証 → 形と名前 → ひな形 → 配色・アイコン → 同梱のメニューの開閉 → 仮の写真を替えて全ページと 404 を公開 → 公開サイト（375px のメニュー、`/a/b/c` の 404）→ お問い合わせの受信、をブラウザの操作だけで通した。置き方 B（同じオリジン）でも同梱のメニューの開閉と公開まで。画面の外の作業は、合言葉のファイル（`first-admin.txt`）・cron の登録・送り元のアドレス（公開サイトが localhost だったため。ドメインがあれば `noreply@<ドメイン>`。未確認）の 3 つだけ
+受け入れの通し（2026-12-09、main db47ccf。`build-rental.php` の一式を `test-apache.sh --serve` の置き方 D で、`settings.php` は `editorUrl`・`siteUrl`・`siteDir` だけ、2 段階認証は必須）：最初の管理者 → 2 段階認証 → 形と名前 → ひな形 → 配色・アイコン → 同梱のメニューの開閉 → 仮の写真を替えて全ページと 404 を公開 → 公開サイト（375px のメニュー、`/a/b/c` の 404）→ お問い合わせの受信、をブラウザの操作だけで通した。置き方 B（同じオリジン）でも同梱のメニューの開閉と公開まで。画面の外の作業は、合言葉のファイル（`first-admin.txt`）・cron の登録・送り元のアドレス（公開サイトが localhost だったため。ドメインがあれば `noreply@<ドメイン>`。未確認）の 3 つだけ。この通しは #80・#81 の前の main。#80・#81 のあとはブラウザの通しをしておらず、確かめたのは試験（Apache の一式を含む）と CI、#80 の直しの 375px の確認だけ
 
-試験（#81 の時点）：PHP 8.3.36・8.5.12 で 11 本（test 1335・standalone 655・operations 192・forms 283・design 86・editions 82・switch 257・editions admin 221・edition visibility 286・not found 78・analytics 110）、共通テストデータ 486 件（JS・PHP 8.3・8.5）、エディタ 508 件、Apache 168＋43 件。CI は各 PR で 5 つ通過
+試験（#81 の時点。担当の報告と主担当の統合での実行。CI は PHP 8.4 も）：PHP 8.3.36・8.5.12 で 11 本（test 1335・standalone 655・operations 192・forms 283・design 86・editions 82・switch 257・editions admin 221・edition visibility 286・not found 78・analytics 110）、共通テストデータ 486 件（JS・PHP 8.3・8.5）、エディタ 508 件、Apache 168＋43 件。CI は各 PR で 5 つ通過
 
 進め方で気づいたこと：
 - Git Bash から `wsl` にパスを渡すと `/mnt/c/...` が `C:/Program Files/Git/mnt/c/...` に書き換わる。WSL の Docker の試験は PowerShell から呼ぶ
