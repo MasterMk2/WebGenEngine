@@ -158,9 +158,9 @@ const stripe = (words, ground) => toward(words, ground, 0.06);
  * pairs of colours are also small words (a link, a date, a card's badge), so every pair of words is
  * held to 4.5. Not here (docs/design/palettes.md §3.3): a link inside a column heading of the main
  * colour (Table head="primary"; the link takes the main colour on the main colour, whatever the
- * colours: rendering.md §7.18.5), words in a colour of the theme on a stripe of a coloured section,
- * lines only for looks (a card's edge, a heading's line, a notice's bar) and hover tints lighter than
- * those here.
+ * colours: rendering.md §7.18.5), words in a colour of the theme on a stripe of a section of the
+ * main colour, lines only for looks (a card's edge, a heading's line, a notice's bar) and hover tints
+ * lighter than those here.
  */
 export const PAIRS = [
   // The page's own ground (and a card, a logo's frame, a form's field: the page's ground again).
@@ -202,8 +202,9 @@ export const PAIRS = [
   { id: 'text/tint14', words: 'リンクで開いた表の行の文字', text: role('text'), ground: tint('primary', 0.14), uses: ['text', 'primary', 'background'] },
   { id: 'primary/tint14', words: 'リンクで開いた表の行の中のリンク', text: role('primary'), ground: tint('primary', 0.14), uses: ['primary', 'background'] },
   // A striped table's every other row (Table stripes="true") and a disclosure's question under the
-  // pointer: the ground's own words, 6% of them over it. On a coloured section the words in a colour of
-  // the theme are left out (they do not reach 4.5 even with the default theme: docs/design/palettes.md §3.3).
+  // pointer: the ground's own words, 6% of them over it. On a section of the main colour the words in a
+  // colour of the theme are left out (they do not reach 4.5 even with the default theme:
+  // docs/design/palettes.md §3.3).
   { id: 'text/stripe', words: '縞の表の文字', text: role('text'), ground: stripe('text', 'background'), uses: ['text', 'background'] },
   { id: 'primary/stripe', words: '縞の表の中のリンク', text: role('primary'), ground: stripe('text', 'background'), uses: ['primary', 'text', 'background'] },
   { id: 'muted/stripe', words: '縞の表の中の控えめな文字', text: role('muted'), ground: stripe('text', 'background'), uses: ['muted', 'text', 'background'] },
@@ -214,6 +215,9 @@ export const PAIRS = [
   { id: 'muted-on-primary/primary-stripe', words: '主な色の区画の縞の表の中の控えめな文字', text: toward('onPrimary', 'primary', 0.85), ground: stripe('onPrimary', 'primary'), uses: ['on-primary', 'primary'] },
   { id: 'on-inverse/inverse-stripe', words: '濃い地の区画の縞の表の文字', text: role('onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['on-inverse', 'inverse'] },
   { id: 'muted-on-inverse/inverse-stripe', words: '濃い地の区画の縞の表の中の控えめな文字', text: toward('onInverse', 'inverse', 0.85), ground: stripe('onInverse', 'inverse'), uses: ['on-inverse', 'inverse'] },
+  { id: 'primary-ink/inverse-stripe', words: '濃い地の区画の縞の表の中の、色を付けた文字（主な色）', text: ink('primary', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['primary', 'on-inverse', 'inverse'] },
+  { id: 'muted-ink/inverse-stripe', words: '濃い地の区画の縞の表の中の、色を付けた文字（控えめ）', text: ink('muted', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['muted', 'text', 'background', 'on-inverse', 'inverse'] },
+  { id: 'alert-ink/inverse-stripe', words: '濃い地の区画の縞の表の中の、色を付けた文字（注意）', text: ink('alert', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['alert', 'text', 'on-inverse', 'inverse'] },
   // A form's field: its edge tells it apart from the page (1.4.11).
   { id: 'field-edge/background', words: 'お問い合わせフォームの入力欄の枠', line: true, text: toward('text', 'background', 0.6), ground: role('background'), uses: ['text', 'background'], min: 3 },
 ].map((p) => ({ min: 4.5, line: false, ...p }));
