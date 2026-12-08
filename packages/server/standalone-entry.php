@@ -16,6 +16,9 @@
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
 //   (contact forms need no setting of their own: they send to editorUrl and answer with siteUrl, forms.md)
+//   mailFrom           the address e-mail is sent from: the notices that a form took a message, which
+//                      admins turn on in the list of messages (default: noreply@ the site's domain,
+//                      siteUrl's host without "www."; docs/design/mail.md)
 //   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
 //                      too, and sets it up first; "optional": each person decides (§10)
 //   data               folder of the data (default: WGE_HOME/data)
@@ -45,6 +48,7 @@
 //   WGE_TIME_ZONE   as timeZone above
 //   WGE_BACKUPS     0 as backups: false above
 //   WGE_SECOND_FACTOR  required (default) or optional, as secondFactor above
+//   WGE_MAIL_FROM   as mailFrom above
 //
 // Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
 // as types.json, its plugins in plugins/<id>/, and the passphrase for making the first admin from
@@ -75,6 +79,8 @@ require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
+require __DIR__ . '/Mail.php';
+require __DIR__ . '/FormNotices.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
@@ -89,8 +95,10 @@ use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Design;
+use WebGenEngine\Server\FormNotices;
 use WebGenEngine\Server\Forms;
 use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Schedules;
@@ -282,10 +290,24 @@ if ($sitePages !== null && is_file($data . '/types.json')) {
         return $refuse('types.json: ' . $e->getMessage());
     }
 }
+// The site's time zone: publishing at a set time (below) and the times e-mail notices say.
+$timeZone = $setting('timeZone', 'WGE_TIME_ZONE') ?: Schedules::DEFAULT_TIME_ZONE;
+if (!Schedules::validTimeZone($timeZone)) {
+    return $refuse('the time zone (timeZone / WGE_TIME_ZONE) must be one PHP knows, such as Asia/Tokyo');
+}
+// Telling people by e-mail that a form took a message, once admins turn it on in the list of
+// messages (mail.md): sent from mailFrom, else noreply@ the site's domain.
+$mailFrom = $setting('mailFrom', 'WGE_MAIL_FROM');
+if ($mailFrom !== '' && !Mail::validAddress($mailFrom)) {
+    return $refuse('mailFrom (WGE_MAIL_FROM) must be a plain e-mail address, such as noreply@example.com');
+}
+$notices = $origins !== null && $base !== null && $siteUrl !== null
+    ? new FormNotices($db, new Mail(Mail::fromSetting($mailFrom, $siteUrl), $siteName ?: $blogTitle), $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone)
+    : null;
 // Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
 // only with the site's address; without it the forms say they cannot be sent.
 $forms = $origins !== null && $base !== null && $siteUrl !== null
-    ? new Forms($db, $format, $renderer, $site, $siteUrl, $origins[0] . $base, $origins, $langs)
+    ? new Forms($db, $format, $renderer, $site, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices)
     : null;
 // The plugins, read as trusted-front.php reads them (plugins.md): only admins turn one on (Standalone::ROUTES).
 $plugins = $sitePages !== null && is_dir($data . '/plugins') ? Plugins::open($db, $data . '/plugins', $declared) : null;
@@ -297,10 +319,6 @@ $hosts = $origins === null ? [] : array_map(Standalone::hostOf(...), $origins);
 // Publishing at a set time, in the site's time zone, and cron (docs/design/operations.md). The
 // command to register is the command line's PHP and the file the web runs first (index.php on a
 // rental server), with --cron; the screen shows it to admins.
-$timeZone = $setting('timeZone', 'WGE_TIME_ZONE') ?: Schedules::DEFAULT_TIME_ZONE;
-if (!Schedules::validTimeZone($timeZone)) {
-    return $refuse('the time zone (timeZone / WGE_TIME_ZONE) must be one PHP knows, such as Asia/Tokyo');
-}
 $schedules = new Schedules($db, $timeZone);
 $cron = new Cron($db, $data, command: $cli ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, (string) (get_included_files()[0] ?? __FILE__), $home === null));
 // The backups, in the data folder (operations.md §3): cron takes one a day unless backups: false
@@ -313,7 +331,13 @@ $backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), 
 $api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...));
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
-    $report = $cron->run($api, static fn (): array => $api->finishRestore() + $backups->cronStep());
+    $report = $cron->run($api, static function () use ($api, $backups, $notices): array {
+        $done = $api->finishRestore() + $backups->cronStep();
+        // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
+        $told = $notices?->cronStep() ?? [];
+        $errors = array_merge($done['errors'] ?? [], $told['errors'] ?? []);
+        return ($errors === [] ? [] : ['errors' => $errors]) + $done + $told;
+    });
     // Another run holds the lock: it does the work.
     if ($report === null) {
         exit(0);

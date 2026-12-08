@@ -1,0 +1,41 @@
+{
+  "about": "Addresses e-mail is sent to and from (docs/design/mail.md §2): Mail::validAddress (test-forms.php) and the list's readRecipients (inquiries-core.test.mjs) take the same ones.",
+  "valid": [
+    "a@example.com",
+    "taro.yamada+cms@example.co.jp",
+    "info-2@sub.example.jp",
+    "x@xn--eckwd4c7c.xn--zckzah",
+    "A_B@Example.COM"
+  ],
+  "invalid": [
+    "",
+    "a",
+    "a@b",
+    "a@localhost",
+    "a b@example.com",
+    "a@example.com\r\nBcc: x@evil.example",
+    "a@example.com\n",
+    "a,b@example.com",
+    "a@example.com,b@example.com",
+    "<a@example.com>",
+    "\"a\"@example.com",
+    "a@@example.com",
+    ".a@example.com",
+    "a.@example.com",
+    "a..b@example.com",
+    "a@-example.com",
+    "a@example-.com",
+    "a@example..com",
+    "a@example.com.",
+    "a@127.0.0.1",
+    "a@[127.0.0.1]",
+    "あ@example.com",
+    "a@例え.jp",
+    "a@exa_mple.com",
+    "a%b@example.com",
+    "a'b@example.com",
+    "a@example.c",
+    "a@example.123",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"
+  ]
+}

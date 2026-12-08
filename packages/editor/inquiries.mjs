@@ -2,9 +2,11 @@
 // on the same page (#i=<number>) and so marked read, marked unread again, or deleted for good. For
 // those who publish (editors and admins); the server refuses anyone else. Every word of a message
 // was typed by anyone on the published site, so it goes in as text (textContent), never as HTML.
+// Admins also turn on the e-mail notices here (docs/design/mail.md §4); all who see the list are
+// told whether they are on, and when the last one could not be sent.
 
-import { idInAddress, keptNote, listLine, replyHref, timeLabel, titleOf, valueText } from './inquiries-core.mjs';
-import { call, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { failedNote, idInAddress, keptNote, lastNote, listLine, mailStateNote, noticeLabel, notifyLine, readRecipients, replyHref, timeLabel, titleOf, valueText } from './inquiries-core.mjs';
+import { call, currentAccount, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
 const TITLE = 'お問い合わせ – WebGenEngine';
@@ -45,6 +47,7 @@ async function showList() {
     if (signedOut(res)) offerSignIn(showList);
     list.replaceChildren();
     $('kept').textContent = '';
+    showNotify(undefined);
     status('status', res.reason === 'not-found'
       ? 'この置き方では、公開サイトのフォームから送られたものを受け付けていません（送り先は、単独で動かす形で公開サイトのアドレスを設定したときにできます）。'
       : refusal(res, 'お問い合わせを読み込めませんでした。しばらくしてから開き直してください。'), 'error');
@@ -70,9 +73,12 @@ async function showList() {
     open.append(text('span', 'inquiry-who', line.who));
     li.append(open, text('span', 'post-meta', line.where));
     if (line.summary !== '') li.append(text('p', 'inquiry-summary', line.summary));
+    // Its e-mail notice, when it was not sent or waits for the hour's to have room.
+    if (noticeLabel(item.notice) !== '') li.append(text('p', `inquiry-notice ${item.notice}`, noticeLabel(item.notice)));
     list.append(li);
   }
   picked();
+  showNotify(res.notify);
   $('kept').textContent = keptNote(res.kept, res.limit);
   if (backWith) {
     status('status', backWith, 'ok');
@@ -200,4 +206,134 @@ $('delete-selected').addEventListener('click', () => {
 $('delete-all').addEventListener('click', () => {
   const n = document.querySelectorAll('.inquiry-pick').length;
   deleteMany({ all: true, upTo: shownUpTo }, `お問い合わせを、未読のものも含めてすべて（${n} 件）削除しますか？\n迷惑な送信が続いたあとなどに使います。元に戻せません。`);
+});
+
+// ------------------------------------------------------------ the e-mail notices (mail.md §4)
+
+// A declaration: the list is shown (and asks this) before the module's last lines have run.
+function isAdmin() {
+  return currentAccount()?.can?.includes('admin') === true;
+}
+
+// The line over the list (for all), and the last notice that could not be sent; none without notices here.
+function showNotify(notify) {
+  $('notify-line').hidden = notify === undefined;
+  if (notify !== undefined) $('notify-state').textContent = notifyLine(notify);
+  const failed = notify?.failed ? failedNote(notify.failed, isAdmin()) : '';
+  $('notify-failed').textContent = failed;
+  $('notify-failed').hidden = failed === '';
+}
+
+function notifyStatus(words, kind = '') {
+  const el = $('notify-status');
+  el.textContent = words;
+  el.className = `posts-status ${kind}`;
+}
+
+// A problem with the addresses, beside the box (and cleared once they are typed again).
+function toProblem(words) {
+  $('notify-to-error').textContent = words;
+  if (words === '') $('notify-to').removeAttribute('aria-invalid');
+  else $('notify-to').setAttribute('aria-invalid', 'true');
+}
+
+const TO_PROBLEMS = new Set(['too-many', 'invalid-address', 'address-twice', 'no-recipients']);
+
+// The settings as the server has them, into the panel.
+function fillNotify(res) {
+  $('notify-on').checked = res.on;
+  $('notify-to').value = res.to.join('\n');
+  $('notify-content').checked = res.content;
+  const note = mailStateNote(res.mail);
+  $('notify-ready').textContent = note;
+  $('notify-ready').hidden = note === '';
+  $('notify-from').textContent = res.mail?.from ?? '（決まっていません）';
+  $('notify-per-hour').textContent = String(res.perHour);
+  $('notify-last').textContent = lastNote(res.last);
+  toProblem('');
+}
+
+async function openNotify() {
+  const open = $('notify-panel').hidden;
+  $('notify-panel').hidden = !open;
+  $('notify-open').setAttribute('aria-expanded', String(open));
+  $('notify-open').textContent = open ? '通知の設定を閉じる' : '通知を設定する';
+  if (!open) return;
+  notifyStatus('読み込んでいます…');
+  $('notify-title').focus();
+  const res = await call('/inquiries/notify');
+  if (!res.ok) {
+    if (signedOut(res)) offerSignIn(() => { $('notify-panel').hidden = true; openNotify(); });
+    notifyStatus(said(res, '通知の設定を読み込めませんでした。開き直してください。'), 'error');
+    return;
+  }
+  fillNotify(res);
+  notifyStatus('');
+}
+
+// The addresses in the box, or null with the problem said beside it.
+function recipients(needOne) {
+  const read = readRecipients($('notify-to').value);
+  if (read.problem === null && needOne && read.to.length === 0) {
+    toProblem('宛先を 1 件以上入れてください');
+    return null;
+  }
+  toProblem(read.message);
+  if (read.problem !== null) {
+    $('notify-to').focus();
+    return null;
+  }
+  return read.to;
+}
+
+$('notify-open').addEventListener('click', openNotify);
+$('notify-to').addEventListener('input', () => toProblem(''));
+
+$('notify-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const on = $('notify-on').checked;
+  const to = recipients(on);
+  if (to === null) return;
+  const button = event.submitter ?? $('notify-form').querySelector('button[type="submit"]');
+  button.disabled = true;
+  notifyStatus('保存しています…');
+  const res = await call('/inquiries/notify', { on, to, content: $('notify-content').checked });
+  button.disabled = false;
+  if (!res.ok) {
+    if (signedOut(res)) offerSignIn();
+    if (TO_PROBLEMS.has(res.problem)) {
+      toProblem(res.message);
+      notifyStatus('');
+      $('notify-to').focus();
+    } else {
+      notifyStatus(said(res, '保存できませんでした。もう一度押してください。'), 'error');
+    }
+    return;
+  }
+  fillNotify(res);
+  $('notify-state').textContent = notifyLine(res);
+  notifyStatus(res.on
+    ? `保存しました。お問い合わせが届くと、${res.to.length} 件の宛先に${res.content ? '中身も載せて' : ''}知らせます。`
+    : '保存しました。メールの通知はオフです。', 'ok');
+});
+
+$('notify-test').addEventListener('click', async () => {
+  const to = recipients(true);
+  if (to === null) return;
+  $('notify-test').disabled = true;
+  notifyStatus('送っています…');
+  const res = await call('/inquiries/notify/test', { to });
+  $('notify-test').disabled = false;
+  if (!res.ok) {
+    if (signedOut(res)) offerSignIn();
+    if (TO_PROBLEMS.has(res.problem)) {
+      toProblem(res.message);
+      notifyStatus('');
+    } else {
+      notifyStatus(said(res, '送れませんでした。しばらくしてから、もう一度押してください。'), 'error');
+    }
+    return;
+  }
+  // Taken by the server's mail, which is not yet that it arrived (mail.md §5).
+  notifyStatus(`${res.to.join('、')} あてに送りました（サーバーのメールの仕組みが受け取りました）。数分たっても届かないときは、迷惑メールのフォルダを見てください。届いたら、宛先を保存してください。`, 'ok');
 });
