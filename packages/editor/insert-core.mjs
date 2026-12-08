@@ -7,12 +7,12 @@ export const GROUPS = [
   { id: 'basic', label: '基本' },
   { id: 'media', label: '画像・動画・地図' },
   { id: 'lists', label: '表・リスト' },
-  { id: 'patterns', label: 'パターン（まとまりで足す）' },
-  { id: 'layout', label: '並べ方・囲み' },
+  { id: 'patterns', label: 'パターン（組み合わせで追加）' },
+  { id: 'layout', label: 'レイアウト・枠' },
   { id: 'site', label: 'ヘッダー・フッター' },
   { id: 'form', label: 'フォーム' },
   { id: 'data', label: 'データ' },
-  { id: 'other', label: 'そのほか' },
+  { id: 'other', label: 'その他' },
 ];
 
 /** Each block's group by the menu's name for it; a name not here goes in 「そのほか」, so nothing added elsewhere is lost. */

@@ -33,9 +33,9 @@ test('a page\'s menu is drawn in its groups, in their order, the blocks in the o
   assert.deepEqual(sections[1].items.map((i) => i.label), ['画像', '地図・埋め込み', '動画（YouTube）']);
 });
 
-test('a block the groups do not know goes in 「そのほか」 at the end, so none is lost', () => {
+test('a block the groups do not know goes in 「その他」 at the end, so none is lost', () => {
   const { sections } = menuSections([...page(), { key: 'Sponsor', name: 'Sponsor', label: '合成の新しい部品' }]);
-  assert.deepEqual(sections.at(-1), { id: 'other', label: 'そのほか', items: [{ key: 'Sponsor', name: 'Sponsor', label: '合成の新しい部品', group: 'other', keywords: '' }] });
+  assert.deepEqual(sections.at(-1), { id: 'other', label: 'その他', items: [{ key: 'Sponsor', name: 'Sponsor', label: '合成の新しい部品', group: 'other', keywords: '' }] });
 });
 
 test('where few blocks may go (a table, a list, a form) the menu is the plain list it was, never narrowed down', () => {

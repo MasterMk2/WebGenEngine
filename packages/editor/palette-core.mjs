@@ -165,14 +165,14 @@ const stripe = (words, ground) => toward(words, ground, 0.06);
 export const PAIRS = [
   // The page's own ground (and a card, a logo's frame, a form's field: the page's ground again).
   { id: 'text/background', words: 'ページの文字', text: role('text'), ground: role('background'), uses: ['text', 'background'] },
-  { id: 'primary/background', words: 'ページの上のリンク・主な色の文字', text: role('primary'), ground: role('background'), uses: ['primary', 'background'] },
-  { id: 'muted/background', words: 'ページの上の控えめな文字', text: role('muted'), ground: role('background'), uses: ['muted', 'text', 'background'] },
-  { id: 'alert/background', words: 'ページの上の「注意」の色の文字', text: role('alert'), ground: role('background'), uses: ['alert', 'text', 'background'] },
+  { id: 'primary/background', words: 'ページ上のリンク・メインカラーの文字', text: role('primary'), ground: role('background'), uses: ['primary', 'background'] },
+  { id: 'muted/background', words: 'ページ上の控えめな文字', text: role('muted'), ground: role('background'), uses: ['muted', 'text', 'background'] },
+  { id: 'alert/background', words: 'ページ上の「注意」の色の文字', text: role('alert'), ground: role('background'), uses: ['alert', 'text', 'background'] },
   // A section of the light ground, a table's heading cells, a card's badge.
-  { id: 'text/subtle', words: '薄い地の区画・表の見出しの文字', text: role('text'), ground: role('subtle'), uses: ['text', 'subtle'] },
-  { id: 'primary/subtle', words: '薄い地の上のリンク・カードの札', text: role('primary'), ground: role('subtle'), uses: ['primary', 'subtle'] },
-  { id: 'muted/subtle', words: '薄い地の上の控えめな文字', text: role('muted'), ground: role('subtle'), uses: ['muted', 'text', 'background', 'subtle'] },
-  { id: 'alert/subtle', words: '薄い地の上の「注意」の色の文字', text: role('alert'), ground: role('subtle'), uses: ['alert', 'text', 'subtle'] },
+  { id: 'text/subtle', words: '薄い色のセクション・表の見出しの文字', text: role('text'), ground: role('subtle'), uses: ['text', 'subtle'] },
+  { id: 'primary/subtle', words: '薄い色の上のリンク・カードのラベル', text: role('primary'), ground: role('subtle'), uses: ['primary', 'subtle'] },
+  { id: 'muted/subtle', words: '薄い色の上の控えめな文字', text: role('muted'), ground: role('subtle'), uses: ['muted', 'text', 'background', 'subtle'] },
+  { id: 'alert/subtle', words: '薄い色の上の「注意」の色の文字', text: role('alert'), ground: role('subtle'), uses: ['alert', 'text', 'subtle'] },
   // A notice (surface="notice").
   { id: 'text/notice', words: 'お知らせ枠の文字', text: role('text'), ground: role('notice'), uses: ['text', 'notice', 'subtle'] },
   { id: 'primary/notice', words: 'お知らせ枠の中のリンク', text: role('primary'), ground: role('notice'), uses: ['primary', 'notice', 'subtle'] },
@@ -180,25 +180,25 @@ export const PAIRS = [
   { id: 'alert/notice', words: 'お知らせ枠の中の「注意」の色の文字', text: role('alert'), ground: role('notice'), uses: ['alert', 'text', 'notice', 'subtle'] },
   // A marker (Mark): the page's text, or the colour of the words it is in, or a link.
   { id: 'text/marker', words: 'マーカーを引いた文字', text: role('text'), ground: role('marker'), uses: ['text', 'marker', 'background'] },
-  { id: 'primary/marker', words: 'マーカーを引いたリンク・主な色の文字', text: role('primary'), ground: role('marker'), uses: ['primary', 'marker', 'background'] },
+  { id: 'primary/marker', words: 'マーカーを引いたリンク・メインカラーの文字', text: role('primary'), ground: role('marker'), uses: ['primary', 'marker', 'background'] },
   { id: 'muted/marker', words: 'マーカーを引いた控えめな文字', text: role('muted'), ground: role('marker'), uses: ['muted', 'text', 'marker', 'background'] },
   { id: 'alert/marker', words: 'マーカーを引いた「注意」の色の文字', text: role('alert'), ground: role('marker'), uses: ['alert', 'text', 'marker', 'background'] },
   // The main colour as a ground: a button, a section, the page one is on in a menu, a chosen filter, a
   // table's column headings. On a section of it, the button's colours swap (the same pair).
-  { id: 'on-primary/primary', words: '主な色の地の上の文字（ボタン・主な色の区画）', text: role('onPrimary'), ground: role('primary'), uses: ['on-primary', 'primary'] },
-  { id: 'muted-on-primary/primary', words: '主な色の区画の控えめな文字', text: toward('onPrimary', 'primary', 0.85), ground: role('primary'), uses: ['on-primary', 'primary'] },
-  { id: 'primary-ink/primary', words: '主な色の区画の中の、色を付けた文字（主な色）', text: ink('primary', 'onPrimary'), ground: role('primary'), uses: ['primary', 'on-primary'] },
-  { id: 'muted-ink/primary', words: '主な色の区画の中の、色を付けた文字（控えめ）', text: ink('muted', 'onPrimary'), ground: role('primary'), uses: ['muted', 'text', 'background', 'on-primary', 'primary'] },
-  { id: 'alert-ink/primary', words: '主な色の区画の中の、色を付けた文字（注意）', text: ink('alert', 'onPrimary'), ground: role('primary'), uses: ['alert', 'text', 'on-primary', 'primary'] },
+  { id: 'on-primary/primary', words: 'メインカラーの背景の上の文字（ボタン・メインカラーのセクション）', text: role('onPrimary'), ground: role('primary'), uses: ['on-primary', 'primary'] },
+  { id: 'muted-on-primary/primary', words: 'メインカラーのセクションの控えめな文字', text: toward('onPrimary', 'primary', 0.85), ground: role('primary'), uses: ['on-primary', 'primary'] },
+  { id: 'primary-ink/primary', words: 'メインカラーのセクションの中の、色を付けた文字（メインカラー）', text: ink('primary', 'onPrimary'), ground: role('primary'), uses: ['primary', 'on-primary'] },
+  { id: 'muted-ink/primary', words: 'メインカラーのセクションの中の、色を付けた文字（控えめ）', text: ink('muted', 'onPrimary'), ground: role('primary'), uses: ['muted', 'text', 'background', 'on-primary', 'primary'] },
+  { id: 'alert-ink/primary', words: 'メインカラーのセクションの中の、色を付けた文字（注意）', text: ink('alert', 'onPrimary'), ground: role('primary'), uses: ['alert', 'text', 'on-primary', 'primary'] },
   // The dark ground (inverse): a section, the page one is on in its menu.
-  { id: 'on-inverse/inverse', words: '濃い地の区画の文字', text: role('onInverse'), ground: role('inverse'), uses: ['on-inverse', 'inverse'] },
-  { id: 'muted-on-inverse/inverse', words: '濃い地の区画の控えめな文字', text: toward('onInverse', 'inverse', 0.85), ground: role('inverse'), uses: ['on-inverse', 'inverse'] },
-  { id: 'primary-ink/inverse', words: '濃い地の区画の中の、色を付けた文字（主な色）', text: ink('primary', 'onInverse'), ground: role('inverse'), uses: ['primary', 'on-inverse', 'inverse'] },
-  { id: 'muted-ink/inverse', words: '濃い地の区画の中の、色を付けた文字（控えめ）', text: ink('muted', 'onInverse'), ground: role('inverse'), uses: ['muted', 'text', 'background', 'on-inverse', 'inverse'] },
-  { id: 'alert-ink/inverse', words: '濃い地の区画の中の、色を付けた文字（注意）', text: ink('alert', 'onInverse'), ground: role('inverse'), uses: ['alert', 'text', 'on-inverse', 'inverse'] },
+  { id: 'on-inverse/inverse', words: '濃い色のセクションの文字', text: role('onInverse'), ground: role('inverse'), uses: ['on-inverse', 'inverse'] },
+  { id: 'muted-on-inverse/inverse', words: '濃い色のセクションの控えめな文字', text: toward('onInverse', 'inverse', 0.85), ground: role('inverse'), uses: ['on-inverse', 'inverse'] },
+  { id: 'primary-ink/inverse', words: '濃い色のセクションの中の、色を付けた文字（メインカラー）', text: ink('primary', 'onInverse'), ground: role('inverse'), uses: ['primary', 'on-inverse', 'inverse'] },
+  { id: 'muted-ink/inverse', words: '濃い色のセクションの中の、色を付けた文字（控えめ）', text: ink('muted', 'onInverse'), ground: role('inverse'), uses: ['muted', 'text', 'background', 'on-inverse', 'inverse'] },
+  { id: 'alert-ink/inverse', words: '濃い色のセクションの中の、色を付けた文字（注意）', text: ink('alert', 'onInverse'), ground: role('inverse'), uses: ['alert', 'text', 'on-inverse', 'inverse'] },
   // Tints of the main colour on the page: a table's title (and the list's links to its groups when
   // pointed at), and the row a link opened (with its links).
-  { id: 'primary/tint8', words: '表の題（主な色を薄く敷いた地の上の文字）', text: role('primary'), ground: tint('primary', 0.08), uses: ['primary', 'background'] },
+  { id: 'primary/tint8', words: '表のタイトル（メインカラーを薄く敷いた背景の上の文字）', text: role('primary'), ground: tint('primary', 0.08), uses: ['primary', 'background'] },
   { id: 'text/tint14', words: 'リンクで開いた表の行の文字', text: role('text'), ground: tint('primary', 0.14), uses: ['text', 'primary', 'background'] },
   { id: 'primary/tint14', words: 'リンクで開いた表の行の中のリンク', text: role('primary'), ground: tint('primary', 0.14), uses: ['primary', 'background'] },
   // A striped table's every other row (Table stripes="true") and a disclosure's question under the
@@ -206,17 +206,17 @@ export const PAIRS = [
   // section's quieter words (tone="muted") never stand on a stripe; words in a colour of the theme do
   // (Color), but on a section of the main colour they are left out (they do not reach 4.5 even with the
   // default theme: docs/design/palettes.md §3.3).
-  { id: 'text/stripe', words: '縞の表の文字', text: role('text'), ground: stripe('text', 'background'), uses: ['text', 'background'] },
-  { id: 'primary/stripe', words: '縞の表の中のリンク', text: role('primary'), ground: stripe('text', 'background'), uses: ['primary', 'text', 'background'] },
-  { id: 'muted/stripe', words: '縞の表の中の控えめな文字', text: role('muted'), ground: stripe('text', 'background'), uses: ['muted', 'text', 'background'] },
-  { id: 'alert/stripe', words: '縞の表の中の「注意」の色の文字', text: role('alert'), ground: stripe('text', 'background'), uses: ['alert', 'text', 'background'] },
-  { id: 'primary/subtle-stripe', words: '薄い地の区画の縞の表の中のリンク', text: role('primary'), ground: stripe('text', 'subtle'), uses: ['primary', 'text', 'subtle'] },
-  { id: 'muted/subtle-stripe', words: '薄い地の区画の縞の表の中の控えめな文字', text: role('muted'), ground: stripe('text', 'subtle'), uses: ['muted', 'text', 'background', 'subtle'] },
-  { id: 'on-primary/primary-stripe', words: '主な色の区画の縞の表の文字', text: role('onPrimary'), ground: stripe('onPrimary', 'primary'), uses: ['on-primary', 'primary'] },
-  { id: 'on-inverse/inverse-stripe', words: '濃い地の区画の縞の表の文字', text: role('onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['on-inverse', 'inverse'] },
-  { id: 'primary-ink/inverse-stripe', words: '濃い地の区画の縞の表の中の、色を付けた文字（主な色）', text: ink('primary', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['primary', 'on-inverse', 'inverse'] },
-  { id: 'muted-ink/inverse-stripe', words: '濃い地の区画の縞の表の中の、色を付けた文字（控えめ）', text: ink('muted', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['muted', 'text', 'background', 'on-inverse', 'inverse'] },
-  { id: 'alert-ink/inverse-stripe', words: '濃い地の区画の縞の表の中の、色を付けた文字（注意）', text: ink('alert', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['alert', 'text', 'on-inverse', 'inverse'] },
+  { id: 'text/stripe', words: '縞模様の表の文字', text: role('text'), ground: stripe('text', 'background'), uses: ['text', 'background'] },
+  { id: 'primary/stripe', words: '縞模様の表の中のリンク', text: role('primary'), ground: stripe('text', 'background'), uses: ['primary', 'text', 'background'] },
+  { id: 'muted/stripe', words: '縞模様の表の中の控えめな文字', text: role('muted'), ground: stripe('text', 'background'), uses: ['muted', 'text', 'background'] },
+  { id: 'alert/stripe', words: '縞模様の表の中の「注意」の色の文字', text: role('alert'), ground: stripe('text', 'background'), uses: ['alert', 'text', 'background'] },
+  { id: 'primary/subtle-stripe', words: '薄い色のセクションの縞模様の表の中のリンク', text: role('primary'), ground: stripe('text', 'subtle'), uses: ['primary', 'text', 'subtle'] },
+  { id: 'muted/subtle-stripe', words: '薄い色のセクションの縞模様の表の中の控えめな文字', text: role('muted'), ground: stripe('text', 'subtle'), uses: ['muted', 'text', 'background', 'subtle'] },
+  { id: 'on-primary/primary-stripe', words: 'メインカラーのセクションの縞模様の表の文字', text: role('onPrimary'), ground: stripe('onPrimary', 'primary'), uses: ['on-primary', 'primary'] },
+  { id: 'on-inverse/inverse-stripe', words: '濃い色のセクションの縞模様の表の文字', text: role('onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['on-inverse', 'inverse'] },
+  { id: 'primary-ink/inverse-stripe', words: '濃い色のセクションの縞模様の表の中の、色を付けた文字（メインカラー）', text: ink('primary', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['primary', 'on-inverse', 'inverse'] },
+  { id: 'muted-ink/inverse-stripe', words: '濃い色のセクションの縞模様の表の中の、色を付けた文字（控えめ）', text: ink('muted', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['muted', 'text', 'background', 'on-inverse', 'inverse'] },
+  { id: 'alert-ink/inverse-stripe', words: '濃い色のセクションの縞模様の表の中の、色を付けた文字（注意）', text: ink('alert', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['alert', 'text', 'on-inverse', 'inverse'] },
   // A form's field: its edge tells it apart from the page (1.4.11).
   { id: 'field-edge/background', words: 'お問い合わせフォームの入力欄の枠', line: true, text: toward('text', 'background', 0.6), ground: role('background'), uses: ['text', 'background'], min: 3 },
 ].map((p) => ({ min: 4.5, line: false, ...p }));
@@ -239,7 +239,7 @@ export function readability(colors, margin = 0) {
   return { pairs, failing: pairs.filter((p) => p.ok === false), unread };
 }
 
-/** A pair below its least, in words: "主な色の地の上の文字（…）が読みにくい（2.8 : 1。4.5 以上が目安）". */
+/** A pair below its least, in words: "メインカラーの背景の上の文字（…）が読みにくい（2.8 : 1。4.5 以上が目安）". */
 export function failureWords(p) {
   return `${p.words}が${p.line ? '見分けにくい' : '読みにくい'}（${ratioWords(p.ratio)} : 1。${p.min} 以上が目安）`;
 }
@@ -263,13 +263,13 @@ export const DERIVED = {
  * the theme when it is chosen (base.css then uses its own, which follow the scheme's).
  */
 export const PALETTES = [
-  { id: 'standard', name: '標準', note: '灰色の地に青', colors: { text: '#1f2328', background: '#ffffff', subtle: '#f3f4f6', primary: '#0b57d0', 'on-primary': '#ffffff', inverse: '#1f2328', 'on-inverse': '#ffffff' } },
+  { id: 'standard', name: '標準', note: '灰色と青', colors: { text: '#1f2328', background: '#ffffff', subtle: '#f3f4f6', primary: '#0b57d0', 'on-primary': '#ffffff', inverse: '#1f2328', 'on-inverse': '#ffffff' } },
   { id: 'blue', name: '青', primary: '#1559b7' },
   { id: 'navy', name: '紺', primary: '#233f7a' },
   { id: 'green', name: '緑', primary: '#17693b' },
   { id: 'brown', name: '茶', primary: '#7c4f22' },
   { id: 'red', name: '赤', primary: '#b3202f' },
-  { id: 'orange', name: '橙', primary: '#9a4000' },
+  { id: 'orange', name: 'オレンジ', primary: '#9a4000' },
   { id: 'purple', name: '紫', primary: '#653a9b' },
   { id: 'ink', name: '墨', note: '黒と灰色だけ', primary: '#33373d' },
 ];
@@ -411,9 +411,9 @@ export function mainColorSuggestion(theme) {
  * static); a tick that means the default takes the value out.
  */
 export const DECOR_TICKS = [
-  { key: 'heading2', on: 'rule', off: 'plain', fallback: 'plain', words: '見出し 2 に主な色の線を引く', hint: '大きな区切りの見出しを主な色の文字にし、下に線を引きます。' },
+  { key: 'heading2', on: 'rule', off: 'plain', fallback: 'plain', words: '見出し 2 にメインカラーの線を引く', hint: '大きな区切りの見出しをメインカラーの文字にし、下に線を引きます。' },
   { key: 'shadow', on: 'soft', off: 'none', fallback: 'soft', words: 'カードに影を付ける', hint: '枠で囲んだカードの下に、薄い影を付けます。' },
-  { key: 'header', on: 'sticky', off: 'static', fallback: 'static', words: 'サイトの上の帯（ヘッダー）を画面の上に留める', hint: 'ページを下へ読み進めても、サイトの名前とメニューが画面の上に残ります。' },
+  { key: 'header', on: 'sticky', off: 'static', fallback: 'static', words: 'ヘッダーを画面の上部に固定する', hint: 'ページをスクロールしても、サイト名とメニューが画面の上部に表示されたままになります。' },
 ];
 
 /** Whether a look is ticked in the theme. */

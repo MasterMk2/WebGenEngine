@@ -113,8 +113,8 @@ test('a picture sent is kept as a path from the site\'s root, and shown where th
 test('what the page says of the kind', () => {
   const read = (over) => readSiteSettings(answer(over));
   assert.match(kindNote(read({ kind: 'site', kinds: ['site', 'blog', 'site-blog'] })), /まだ何も公開していない/);
-  assert.match(kindNote(read({ kind: 'site', kinds: ['site'], published: true })), /変えられません/);
-  assert.match(kindNote(read({ kind: 'site', kinds: ['site', 'site-blog'], published: true })), /ブログを足すことだけ/);
+  assert.match(kindNote(read({ kind: 'site', kinds: ['site'], published: true })), /変更できません/);
+  assert.match(kindNote(read({ kind: 'site', kinds: ['site', 'site-blog'], published: true })), /ブログを追加することだけ/);
   assert.match(kindNote(read({ kind: 'site', kinds: ['site', 'site-blog'], fixed: ['name'] })), /settings\.php/);
   assert.match(kindNote(read({ kind: 'site-blog', kinds: ['site-blog'], fixed: ['name', 'blogTitle'] })), /設定ファイル/);
 });
@@ -123,7 +123,7 @@ test('refusals are said on their field, in the screen\'s words', () => {
   assert.deepEqual(siteRefusal({ reason: 'site-settings', key: 'name', message: '一度公開したサイトの形は変えられません' }), { field: 'name', text: '一度公開したサイトの形は変えられません' });
   assert.equal(siteRefusal({ reason: 'site-settings', key: 'icon', message: 'settings.icon, settings.image, settings.pageType: the site\'s icon must be …' }).field, 'icon');
   assert.doesNotMatch(siteRefusal({ reason: 'site-settings', key: 'icon', message: 'settings.icon: …' }).text, /settings\./, 'no key of the server\'s');
-  assert.equal(siteRefusal({ reason: 'forbidden' }).text, 'サイトの設定を変えられるのは管理者だけです。');
+  assert.equal(siteRefusal({ reason: 'forbidden' }).text, 'サイト設定を変更できるのは管理者だけです。');
   assert.equal(siteRefusal({ reason: 'settings-changed' }).field, null);
 });
 

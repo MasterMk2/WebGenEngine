@@ -17,9 +17,9 @@ export function newPostId(date, random = crypto.getRandomValues(new Uint8Array(2
  */
 export function deletedWords({ site, blog, post = false, id = '', types = false }) {
   const isPost = !site || (blog && (post || /^\d{8}-[0-9a-f]{4}$/.test(id)));
-  const list = !site ? '記事の一覧' : blog ? '一覧' : 'ページの一覧';
-  const trash = types ? '削除したもの' : !site ? '削除した記事' : blog ? '削除した記事とページ' : '削除したページ';
-  return `この${isPost ? '記事' : 'ページ'}は削除されています。${list}の「${trash}」から元に戻すと、また開いて保存できます。`;
+  const list = !site ? '記事一覧' : blog ? '一覧' : 'ページ一覧';
+  const trash = 'ゴミ箱';
+  return `この${isPost ? '記事' : 'ページ'}は削除されています。${list}の「${trash}」から復元すると、また開いて保存できます。`;
 }
 
 /** Today's date in the given time zone, as YYYY-MM-DD. */
@@ -173,11 +173,11 @@ export function readAddress(folder, name, pages = [], self = null) {
   const path = pathFromName(folder, name);
   if (path === null) {
     const names = `${folder ?? ''}${typed}`.split('/').filter(Boolean);
-    let problem = '英小文字・数字・ハイフンで書きます（例: access、sponsors）。先頭にハイフンは置けません';
-    if (/[^\x00-\x7f]/.test(typed)) problem = '日本語などは使えません。英小文字・数字・ハイフンで書きます（例: access、sponsors）';
-    else if (RESERVED_FOLDERS.includes(names[0])) problem = `「${names[0]}」はサイトが使う名前です。ほかの名前にしてください`;
-    else if (names.length > 4) problem = 'フォルダは 3 段までです';
-    else if (names.some((n) => n.replace(/\.html$/, '').length > 64)) problem = '1 つの名前は 64 文字までです';
+    let problem = '英小文字・数字・ハイフンで入力します（例: access、sponsors）。先頭にハイフンは使えません';
+    if (/[^\x00-\x7f]/.test(typed)) problem = '日本語などは使えません。英小文字・数字・ハイフンで入力します（例: access、sponsors）';
+    else if (RESERVED_FOLDERS.includes(names[0])) problem = `「${names[0]}」はサイトで予約されている名前です。ほかの名前にしてください`;
+    else if (names.length > 4) problem = 'フォルダは 3 階層までです';
+    else if (names.some((n) => n.replace(/\.html$/, '').length > 64)) problem = '1 つの名前は 64 文字以内です';
     return { path: null, problem };
   }
   const other = pages.find((p) => p?.path === path && p.id !== self);

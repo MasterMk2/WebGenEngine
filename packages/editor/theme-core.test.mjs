@@ -82,7 +82,7 @@ test('a value is wrong exactly when the renderer refuses it alone in the default
 test('what is said for a wrong value, and for an empty one', () => {
   const p = themeProblems(schema, withThemeValue(withThemeValue(defaults, byKey['color.primary'], 'blue'), byKey['space.md'], ''), defaults, fields);
   assert.match(p['color.primary'], /#rrggbb/);
-  assert.equal(p['space.md'], '値を入れてください。');
+  assert.equal(p['space.md'], '値を入力してください。');
   assert.equal(themeProblems(schema, withThemeValue(defaults, byKey['color.border'], ''), defaults, fields)['color.border'], undefined, 'an optional one may be empty');
   assert.match(themeProblems(schema, withThemeValue(defaults, byKey['font.lineHeight'], '5'), defaults, fields)['font.lineHeight'], /1〜3\.99/);
   assert.match(themeProblems(schema, withThemeValue(defaults, byKey['logo.md'], '0'), defaults, fields)['logo.md'], /rem・em・px/);
@@ -123,7 +123,7 @@ test('the default values: every field as the default theme has it, the fonts kep
 
 test('what the renderer refuses besides the fields', () => {
   assert.match(otherProblem(schema, { ...defaults, shade: 'x' }, fields), /この画面に無い項目.*shade/);
-  assert.match(otherProblem(schema, { ...defaults, font: { body: 'x;}' } }, fields), /書体/);
+  assert.match(otherProblem(schema, { ...defaults, font: { body: 'x;}' } }, fields), /フォント/);
   assert.equal(otherProblem(schema, withThemeValue(defaults, byKey['color.text'], 'x'), fields), null, 'a field\'s own problem is said under it');
 });
 
@@ -141,7 +141,7 @@ test('what to write is said once for a group; "任意" where the others of the g
   assert.equal(markedOptional(group('font.lineHeight'), byKey['font.lineHeight']), true);
   assert.equal(markedOptional(group('decor.header'), byKey['decor.header']), false, 'a group of optional ones says so once');
   assert.match(byKey['font.lineHeight'].hint, /1〜3\.99/);
-  assert.match(byKey.breakpoint.hint, /スマートフォン/);
+  assert.match(byKey.breakpoint.hint, /スマホ表示/);
   assert.equal(byKey['space.md'].hint, '');
 });
 
@@ -170,9 +170,9 @@ test('the theme read, in the form the server writes it', () => {
 test('the server\'s refusals, on the field they name or for the form', () => {
   assert.deepEqual(themeRefusal({ ok: false, reason: 'theme-invalid', key: 'color.primary', message: 'E_THEME color.primary: 使えない値です' }, fields, manageRefusal).field, 'color.primary');
   assert.match(themeRefusal({ ok: false, reason: 'theme-invalid', key: 'color.primary' }, fields, manageRefusal).text, /#rrggbb/);
-  assert.deepEqual(themeRefusal({ ok: false, reason: 'theme-invalid', key: 'shade' }, fields, manageRefusal), { field: null, text: 'テーマに使えない値があります（shade）。' });
-  assert.match(themeRefusal({ ok: false, reason: 'theme-stylesheet' }, fields, manageRefusal).text, /書体/);
-  assert.match(themeRefusal({ ok: false, reason: 'theme-changed' }, fields, manageRefusal).text, /読み直す/);
+  assert.deepEqual(themeRefusal({ ok: false, reason: 'theme-invalid', key: 'shade' }, fields, manageRefusal), { field: null, text: '色・スタイルに使えない値があります（shade）。' });
+  assert.match(themeRefusal({ ok: false, reason: 'theme-stylesheet' }, fields, manageRefusal).text, /フォント/);
+  assert.match(themeRefusal({ ok: false, reason: 'theme-changed' }, fields, manageRefusal).text, /再読み込み/);
   assert.match(themeRefusal({ ok: false, reason: 'busy' }, fields, manageRefusal).text, /少し待って/);
   assert.match(themeRefusal({ ok: false, reason: 'edition-past' }, fields, manageRefusal).text, /過去/);
   assert.equal(themeRefusal({ ok: false, reason: 'storage' }, fields, manageRefusal).field, null);

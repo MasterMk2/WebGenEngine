@@ -61,15 +61,15 @@ export function readEditions(data) {
 export function stateLine(edition) {
   const v = edition.visibility ?? OWN_VISIBILITY[edition.state];
   if (edition.state === 'past' && edition.archivePath) {
-    return v === 'private' ? `${STATE_WORDS.past}（非公開。サイトの ${edition.archivePath}/ には出していません）` : `${STATE_WORDS.past}（サイトの ${edition.archivePath}/ に残しています）`;
+    return v === 'private' ? `${STATE_WORDS.past}（非公開。サイトの ${edition.archivePath}/ には表示していません）` : `${STATE_WORDS.past}（サイトの ${edition.archivePath}/ に残しています）`;
   }
   if (edition.state === 'preparing') {
-    if (v === 'private') return `${STATE_WORDS.preparing}（非公開。委員に見せるリンクでだけ見られます）`;
-    if (v === 'public') return `${STATE_WORDS.preparing}（下見の場所に出ます。検索エンジンにも出ます）`;
-    return `${STATE_WORDS.preparing}（検索には出ない下見の場所に出ます）`;
+    if (v === 'private') return `${STATE_WORDS.preparing}（非公開。「関係者に見せる」からだけ見られます）`;
+    if (v === 'public') return `${STATE_WORDS.preparing}（確認用サイトに表示。検索エンジンにも表示されます）`;
+    return `${STATE_WORDS.preparing}（確認用サイトに表示。検索エンジンには表示されません）`;
   }
   if (edition.state === 'live' && v === 'private') return `${STATE_WORDS.live}（公開を停止しています）`;
-  if (edition.state === 'live' && v === 'noindex') return `${STATE_WORDS.live}（検索エンジンには出しません）`;
+  if (edition.state === 'live' && v === 'noindex') return `${STATE_WORDS.live}（検索エンジンには表示されません）`;
   return STATE_WORDS[edition.state];
 }
 
@@ -77,11 +77,11 @@ export function stateLine(edition) {
 export function checkNew(label, id, taken = []) {
   const out = { label: null, id: null };
   const tag = label.trim();
-  if (tag === '') out.label = '名札を入れてください（例: 2027 年のサイト）。';
-  else if ([...tag].length > MAX_LABEL || /[\u0000-\u001f\u007f]/.test(tag)) out.label = `名札は 1 行で、${MAX_LABEL} 文字までです。`;
-  if (id === '') out.id = 'アドレスに使う名前を入れてください（例: 2027）。';
-  else if (!ID.test(id)) out.id = '英小文字・数字・ハイフンで、32 文字までです（先頭はハイフン以外）。';
-  else if (taken.includes(id)) out.id = 'この名前はもう使われています。';
+  if (tag === '') out.label = '表示名を入力してください（例: 2027 年度）。';
+  else if ([...tag].length > MAX_LABEL || /[\u0000-\u001f\u007f]/.test(tag)) out.label = `表示名は 1 行、${MAX_LABEL} 文字以内にしてください。`;
+  if (id === '') out.id = 'アドレスに使う名前を入力してください（例: 2027）。';
+  else if (!ID.test(id)) out.id = '英小文字・数字・ハイフンで、32 文字以内にしてください（先頭にハイフンは使えません）。';
+  else if (taken.includes(id)) out.id = 'この名前はすでに使われています。';
   return out;
 }
 
@@ -116,23 +116,23 @@ export function readPlan(plan) {
 export function planLines(plan) {
   const lines = [];
   const took = [];
-  if (plan.pages > 0) took.push(plan.translations > 0 ? `ページ ${plan.pages}（対訳 ${plan.translations} を含む）` : `ページ ${plan.pages}`);
+  if (plan.pages > 0) took.push(plan.translations > 0 ? `ページ ${plan.pages}（翻訳 ${plan.translations} を含む）` : `ページ ${plan.pages}`);
   if (plan.parts > 0) took.push(`ヘッダーとフッター ${plan.parts}`);
-  for (const e of plan.entries) if (e.copied && e.items > 0) took.push(`${e.label}の件 ${e.items}`);
+  for (const e of plan.entries) if (e.copied && e.items > 0) took.push(`${e.label}のデータ ${e.items}`);
   if (plan.media > 0) took.push(`画像 ${plan.media}`);
   if (Array.isArray(plan.look) && plan.look.length > 0) took.push('見た目');
-  if (plan.design === true) took.push('書体');
-  lines.push({ kind: 'took', text: took.length === 0 ? '写すものはありません。' : `写すもの: ${took.join('・')}。ページと件はどれも下書きになります。` });
-  if (plan.posts > 0) lines.push({ kind: 'note', text: `ブログの記事 ${plan.posts} 件は写しません（ブログは年をまたいで 1 本です）。` });
+  if (plan.design === true) took.push('フォント');
+  lines.push({ kind: 'took', text: took.length === 0 ? 'コピーする内容はありません。' : `コピーする内容: ${took.join('・')}。ページとデータはすべて下書きになります。` });
+  if (plan.posts > 0) lines.push({ kind: 'note', text: `ブログの記事 ${plan.posts} 件はコピーしません（ブログはエディションをまたいで共通です）。` });
   if (Array.isArray(plan.plugins) && plan.plugins.length > 0) {
-    lines.push({ kind: 'todo', text: `プラグイン${plan.plugins.map((p) => `「${p.name}」`).join('')}は、作ったあと新しい年のサイトで有効にし直してください。` });
+    lines.push({ kind: 'todo', text: `プラグイン${plan.plugins.map((p) => `「${p.name}」`).join('')}は、作成後に新しいエディションで有効にし直してください。` });
   }
   const skipped = Array.isArray(plan.skipped) ? plan.skipped.length : 0;
-  if (skipped > 0) lines.push({ kind: 'note', text: `対訳 ${skipped} ページは写しません（元のページを削除しているため）。` });
-  if (plan.mediaMissing > 0) lines.push({ kind: 'note', text: `見つからない画像が ${plan.mediaMissing} 個あります（写さずに進みます）。` });
+  if (skipped > 0) lines.push({ kind: 'note', text: `翻訳ページ ${skipped} 件はコピーしません（元のページが削除されているため）。` });
+  if (plan.mediaMissing > 0) lines.push({ kind: 'note', text: `見つからない画像が ${plan.mediaMissing} 個あります（コピーせずに進めます）。` });
   if (plan.links?.count > 0) {
     const sample = plan.links.sample.map((l) => l.to).filter((to) => to.startsWith('/')).slice(0, 3);
-    lines.push({ kind: 'note', text: `写さないページや件を指すリンクが ${plan.links.count} 個あります${sample.length > 0 ? `（例: ${sample.join('、')}）` : ''}。そのまま残します。新しい年のサイトで同じアドレスのページを作ると、つながります。` });
+    lines.push({ kind: 'note', text: `コピーしないページやデータへのリンクが ${plan.links.count} 個あります${sample.length > 0 ? `（例: ${sample.join('、')}）` : ''}。リンクはそのまま残ります。新しいエディションで同じアドレスのページを作成すると、リンク先が表示されます。` });
   }
   return lines;
 }
@@ -141,19 +141,19 @@ export function planLines(plan) {
 export function refusal(res) {
   const field = (f, text) => ({ field: f, text });
   switch (res?.reason) {
-    case 'edition-exists': return field('id', 'この名前はもう使われています。');
-    case 'edition-id': return field('id', '英小文字・数字・ハイフンで、32 文字までです。');
-    case 'edition-label': return field('label', '名札は 1 行で、60 文字までです。');
-    case 'edition-folder': return field('id', 'この名前の前のファイルがサーバーに残っています。運営者に片付けを頼むか、別の名前にしてください。');
-    case 'edition-unknown': return field('from', '写し元の年のサイトが見つかりません。読み直してください。');
-    case 'edition-copy': return field(res.key === 'copy.entries' ? 'entries' : null, typeof res.message === 'string' ? res.message : '写すものの指定が違います。');
-    case 'copy-source': return field('from', '写し元の年のサイトを開けません。設定やファイルに誤りがないか、運営者に確かめてもらってください。');
+    case 'edition-exists': return field('id', 'この名前はすでに使われています。');
+    case 'edition-id': return field('id', '英小文字・数字・ハイフンで、32 文字以内にしてください。');
+    case 'edition-label': return field('label', '表示名は 1 行、60 文字以内にしてください。');
+    case 'edition-folder': return field('id', '以前この名前で作成したファイルがサーバーに残っています。別の名前にするか、サーバー管理者に削除を依頼してください。');
+    case 'edition-unknown': return field('from', 'コピー元のエディションが見つかりません。再読み込みしてください。');
+    case 'edition-copy': return field(res.key === 'copy.entries' ? 'entries' : null, typeof res.message === 'string' ? res.message : 'コピーする内容の指定が正しくありません。');
+    case 'copy-source': return field('from', 'コピー元のエディションを開けません。設定やファイルに誤りがないか、サーバー管理者に確認を依頼してください。');
     case 'busy':
-    case 'edition-switching': return field(null, 'サイトの入れ替えなどが動いています。終わってからもう一度押してください。');
-    case 'forbidden': return field(null, '年のサイトを作れるのは、サイトを管理する人だけです。');
-    case 'no-answer': return field(null, '答えが届きませんでした。作れたかどうかを、一覧を読み直して確かめます。');
-    case 'storage': return field(null, '作れませんでした。何も変えていません。もう一度押すか、運営者に知らせてください。');
-    default: return field(null, typeof res?.message === 'string' && res.message ? res.message : '作れませんでした。');
+    case 'edition-switching': return field(null, '公開の切り替えなどの処理中です。終わってから、もう一度押してください。');
+    case 'forbidden': return field(null, 'エディションを作成できるのは、サイトの管理者だけです。');
+    case 'no-answer': return field(null, 'サーバーから応答がありませんでした。作成できたかどうかを、一覧を再読み込みして確認します。');
+    case 'storage': return field(null, '作成できませんでした（何も変更していません）。もう一度押すか、サーバー管理者に連絡してください。');
+    default: return field(null, typeof res?.message === 'string' && res.message ? res.message : '作成できませんでした。');
   }
 }
 
@@ -236,32 +236,32 @@ export function timeText(ms) {
 // ------------------------------------------------------------ refusals of the managing ways
 
 const REFUSED = {
-  'bad-request': '送った内容の形が正しくありません。画面を開き直して、もう一度試してください。',
-  busy: 'ほかの入れ替えや保存、バックアップが動いています。少し待ってから、もう一度試してください。',
-  'edition-switching': 'サイトの入れ替えの最中です。終わってから、もう一度試してください。',
-  'edition-unknown': 'その年のサイトが見つかりません。一覧を読み直してください。',
-  'edition-first-settings': '最初の年のサイトの設定は、サーバーの設定で決まっています。画面からは変えられません（運営者が変えます）。',
-  'edition-past': '過去のサイトは直せません。',
-  'edition-not-preparing': '外せるのは、準備中の年のサイトだけです。',
-  'edition-first': '最初の年のサイトは外せません。',
-  'confirm-needed': '確かめのために打った名前が違います。外す年のサイトの「アドレスに使う名前」をそのまま打ってください。',
-  'settings-changed': 'ほかの人が先にこのサイトの設定を変えました。「読み直す」を押してから、もう一度直してください。',
-  'site-settings': 'サイトの設定に使えない値があります。',
-  'not-a-site': 'ページのサイト（サイトの名前があるもの）ではないため、この操作は使えません。',
-  'not-ready': '入れ替えの準備が整っていません。下見の問題を直してください。',
-  'nothing-to-undo': '取り消せる入れ替えがありません。',
-  'switch-changed': '入れ替えのあとに年のサイトの状態が変わったため、取り消せません。運営者に知らせてください。',
-  'edition-unserved': 'サーバーの設定に誤りがあり、年のサイトを開けません。運営者に知らせてください。',
-  'backup-failed': '入れ替えの前のバックアップを取れませんでした。何も変えていません。運営者に知らせてください。',
-  storage: 'サーバーに保存できませんでした。何も変えていません。運営者に知らせてください。',
-  forbidden: '年のサイトを管理できるのは、サイトを管理する人だけです。',
-  unauthenticated: 'ログインが切れました。ログインし直してから、もう一度試してください。',
-  blocked: 'この操作の道が、サーバーまで通っていません。運営者に知らせてください。',
-  'no-answer': '答えが届きませんでした。',
+  'bad-request': '送信した内容が正しくありません。画面を開き直して、もう一度試してください。',
+  busy: '公開の切り替え・保存・バックアップのいずれかを処理中です。少し待ってから、もう一度試してください。',
+  'edition-switching': '公開の切り替え中です。終わってから、もう一度試してください。',
+  'edition-unknown': 'そのエディションが見つかりません。一覧を再読み込みしてください。',
+  'edition-first-settings': '最初のエディションの設定はサーバー側で決められているため、画面からは変更できません。変更はサーバー管理者に依頼してください。',
+  'edition-past': '過去のエディションは編集できません。',
+  'edition-not-preparing': '一覧から外せるのは、準備中のエディションだけです。',
+  'edition-first': '最初のエディションは削除できません。',
+  'confirm-needed': '確認のために入力した名前が違います。削除するエディションの「アドレスに使う名前」をそのまま入力してください。',
+  'settings-changed': 'ほかの人が先にこのサイトの設定を変更しました。再読み込みしてから、もう一度変更してください。',
+  'site-settings': 'サイト設定に使えない値があります。',
+  'not-a-site': 'サイト名が設定されたサイトではないため、この操作は使えません。',
+  'not-ready': '公開を切り替える準備ができていません。事前チェックで見つかった問題を解決してください。',
+  'nothing-to-undo': '取り消せる公開の切り替えがありません。',
+  'switch-changed': '切り替え後にエディションの状態が変わったため、取り消せません。サーバー管理者に連絡してください。',
+  'edition-unserved': 'サーバーの設定に誤りがあるため、エディションを開けません。サーバー管理者に連絡してください。',
+  'backup-failed': '切り替え前のバックアップを作成できませんでした（何も変更していません）。サーバー管理者に連絡してください。',
+  storage: 'サーバーに保存できませんでした（何も変更していません）。サーバー管理者に連絡してください。',
+  forbidden: 'エディションを管理できるのは、サイトの管理者だけです。',
+  unauthenticated: 'ログインの期限が切れました。ログインし直してから、もう一度試してください。',
+  blocked: 'この操作がサーバーまで届きませんでした。サーバー管理者に連絡してください。',
+  'no-answer': 'サーバーから応答がありませんでした。',
 };
 
 /** A refusal of a managing way in the screen's words; the server's detail where the words name only the kind of problem. */
-export function manageRefusal(res, fallback = 'うまくいきませんでした。もう一度試してください。') {
+export function manageRefusal(res, fallback = '処理できませんでした。もう一度試してください。') {
   const reason = res?.reason;
   const message = typeof res?.message === 'string' && res.message !== '' ? res.message : null;
   if (reason === 'retire-path') return problemWords({ reason, path: res.path, message: message ?? undefined });
@@ -276,7 +276,7 @@ export function manageRefusal(res, fallback = 'うまくいきませんでした
 /** The settings, as GET …/settings says them (editions.md §4; Search Console's token and Google Analytics' measurement ID, analytics.md). */
 export const SETTING_KEYS = ['name', 'nameEn', 'nameJa', 'langs', 'icon', 'image', 'pageType', 'blogTitle', 'verification', 'analytics'];
 /** The site's languages as the screen offers them (Site::parseLangs: ja and en, the main one first). */
-export const LANG_CHOICES = [['', '日本語だけ'], ['ja,en', '日本語と英語（日本語が主）'], ['en,ja', '英語と日本語（英語が主）']];
+export const LANG_CHOICES = [['', '日本語だけ'], ['ja,en', '日本語と英語（日本語がメイン）'], ['en,ja', '英語と日本語（英語がメイン）']];
 const MAX_NAME = 120;
 // Site::SHARED: a path from the site's root, or an http(s) address.
 const SHARED = /^(?:https?:\/\/[^\s"<>]+|\/(?!\/)(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$/;
@@ -296,14 +296,14 @@ const ALONE = (prefix, rest) => new RegExp(`(^|[^A-Za-z0-9-])(${prefix}-${rest})
 export const PASTE_PROBLEMS = {
   verification: {
     several: '確認の文字列が 2 つ以上あります。Search Console の「HTML タグ」を 1 つだけ貼り付けてください。',
-    dns: 'これは DNS（ドメインの設定）に書く値です。ここでは使えません。Search Console で「URL プレフィックス」のプロパティを追加し、確認方法の「HTML タグ」で出るタグを貼り付けてください。',
-    form: 'Search Console の確認方法「HTML タグ」で出るタグ（<meta name="google-site-verification" …>）を、そのまま貼り付けてください。',
+    dns: 'これは DNS（ドメインの設定）に書く値です。ここでは使えません。Search Console で「URL プレフィックス」のプロパティを追加し、確認方法の「HTML タグ」で表示されるタグを貼り付けてください。',
+    form: 'Search Console の確認方法「HTML タグ」で表示されるタグ（<meta name="google-site-verification" …>）を、そのまま貼り付けてください。',
   },
   analytics: {
-    several: '測定 ID（G- で始まるもの）が 2 つ以上あります。使う 1 つだけを入れてください。',
-    gtm: 'これは Google タグ マネージャーの ID（GTM- で始まるもの）です。Google アナリティクスの「測定 ID」（G- で始まるもの）を入れてください。',
-    ua: 'これは以前のユニバーサル アナリティクスの ID（UA- で始まるもの）で、もう使えません。Google アナリティクス 4 の「測定 ID」（G- で始まるもの）を入れてください。',
-    aw: 'これは Google 広告の ID（AW- で始まるもの）です。Google アナリティクスの「測定 ID」（G- で始まるもの）を入れてください。',
+    several: '測定 ID（G- で始まるもの）が 2 つ以上あります。使う 1 つだけを入力してください。',
+    gtm: 'これは Google タグ マネージャーの ID（GTM- で始まるもの）です。Google アナリティクスの「測定 ID」（G- で始まるもの）を入力してください。',
+    ua: 'これは以前のユニバーサル アナリティクスの ID（UA- で始まるもの）で、もう使えません。Google アナリティクス 4 の「測定 ID」（G- で始まるもの）を入力してください。',
+    aw: 'これは Google 広告の ID（AW- で始まるもの）です。Google アナリティクスの「測定 ID」（G- で始まるもの）を入力してください。',
     form: '「G-」で始まる測定 ID か、Google アナリティクスの「Google タグ」のコードをそのまま貼り付けてください。',
   },
 };
@@ -390,12 +390,12 @@ export function otherNameKey(langs) {
  */
 export function settingsProblems(s, before = null) {
   const out = {};
-  if (before !== null && before.name === '' && s.name !== '') out.name = 'このサイトはサイトの名前の無い形（ブログだけなど）なので、名前は付けられません（サイトの種類が変わるため）。';
-  else if (before !== null && before.name !== '' && s.name === '') out.name = 'サイトの名前は空にできません（サイトの種類が変わるため）。';
-  else if (s.name !== '' && !oneLine(s.name, MAX_NAME)) out.name = `1 行で ${MAX_NAME} 文字までにしてください。`;
+  if (before !== null && before.name === '' && s.name !== '') out.name = 'このサイトはサイト名の無い種類（ブログだけ）なので、サイト名は付けられません（サイトの種類が変わるため）。';
+  else if (before !== null && before.name !== '' && s.name === '') out.name = 'サイト名は空にできません（サイトの種類が変わるため）。';
+  else if (s.name !== '' && !oneLine(s.name, MAX_NAME)) out.name = `1 行、${MAX_NAME} 文字以内にしてください。`;
   if (before !== null && before.blogTitle !== '' && s.blogTitle === '') out.blogTitle = 'ブログの名前は空にできません（サイトの種類が変わるため）。';
   else if (before !== null && before.blogTitle === '' && s.blogTitle !== '' && (before.name === '' || s.name === '')) out.blogTitle = 'サイトの名前の無いサイトには、ブログを付けられません（サイトの種類が変わるため）。';
-  else if (s.blogTitle !== '' && !oneLine(s.blogTitle, MAX_NAME)) out.blogTitle = `1 行で ${MAX_NAME} 文字までにしてください。`;
+  else if (s.blogTitle !== '' && !oneLine(s.blogTitle, MAX_NAME)) out.blogTitle = `1 行、${MAX_NAME} 文字以内にしてください。`;
   // Search Console's token and Google Analytics: any kind of site's (analytics.md).
   for (const k of ['verification', 'analytics']) {
     const problem = searchProblem(k, s[k]);
@@ -406,9 +406,9 @@ export function settingsProblems(s, before = null) {
   const langs = s.langs.replace(/\s/g, '');
   if (langs !== '' && langs !== 'ja,en' && langs !== 'en,ja') out.langs = '言語は「日本語だけ」「日本語と英語」「英語と日本語」から選んでください。';
   const other = otherNameKey(langs);
-  if (other !== null && s[other] !== '' && !oneLine(s[other], MAX_NAME)) out[other] = `1 行で ${MAX_NAME} 文字までにしてください。`;
+  if (other !== null && s[other] !== '' && !oneLine(s[other], MAX_NAME)) out[other] = `1 行、${MAX_NAME} 文字以内にしてください。`;
   for (const k of ['icon', 'image']) {
-    if (s[k] !== '' && (new TextEncoder().encode(s[k]).length > 2000 || !SHARED.test(s[k]))) out[k] = 'サイトの根からの道（/img/icon.png の形）か、http:// か https:// で始まるアドレスにしてください。';
+    if (s[k] !== '' && (new TextEncoder().encode(s[k]).length > 2000 || !SHARED.test(s[k]))) out[k] = 'サイト内の場所（例: /img/icon.png）か、http:// または https:// で始まるアドレスを入力してください。';
   }
   if (s.pageType !== '' && s.pageType !== 'website' && s.pageType !== 'article') out.pageType = '「サイト」か「記事」を選んでください。';
   return out;
@@ -434,13 +434,13 @@ export function settingsRefusal(res) {
   const message = typeof res.message === 'string' ? res.message : '';
   if (/[぀-ヿ一-鿿]/.test(message)) return { field: key, text: message };
   const words = {
-    name: `1 行で ${MAX_NAME} 文字までにしてください。`,
-    nameEn: `1 行で ${MAX_NAME} 文字までにしてください。`,
-    nameJa: `1 行で ${MAX_NAME} 文字までにしてください。`,
-    blogTitle: `1 行で ${MAX_NAME} 文字までにしてください。`,
+    name: `1 行、${MAX_NAME} 文字以内にしてください。`,
+    nameEn: `1 行、${MAX_NAME} 文字以内にしてください。`,
+    nameJa: `1 行、${MAX_NAME} 文字以内にしてください。`,
+    blogTitle: `1 行、${MAX_NAME} 文字以内にしてください。`,
     langs: '言語は「日本語だけ」「日本語と英語」「英語と日本語」から選んでください。',
-    icon: 'サイトの根からの道（/img/icon.png の形）か、http:// か https:// で始まるアドレスにしてください。',
-    image: 'サイトの根からの道（/img/ogp.png の形）か、http:// か https:// で始まるアドレスにしてください。',
+    icon: 'サイト内の場所（例: /img/icon.png）か、http:// または https:// で始まるアドレスを入力してください。',
+    image: 'サイト内の場所（例: /img/ogp.png）か、http:// または https:// で始まるアドレスを入力してください。',
     pageType: '「サイト」か「記事」を選んでください。',
     verification: PASTE_PROBLEMS.verification.form,
     analytics: PASTE_PROBLEMS.analytics.form,
@@ -458,11 +458,11 @@ const COPY_PATH = /^[A-Za-z0-9_][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)
 
 /** What is wrong with the folder the live site is kept in (null: nothing), as the server checks it; $taken: the past ones' first folders. */
 export function archivePathProblem(path, taken = []) {
-  if (path === '') return '今のサイトを残すフォルダの名前を入れてください（例: 2026）。';
+  if (path === '') return '現在のサイトを残すフォルダ名を入力してください（例: 2026）。';
   if (!ARCHIVE.test(path) || ARCHIVE_RESERVED.includes(path.split('/')[0])) {
     return '英小文字・数字・ハイフンの名前を 1 つか 2 つ（「2026」や「archive/2026」）にしてください。media・blog・_wge では始められません。';
   }
-  if (taken.includes(path.split('/')[0])) return `${path.split('/')[0]}/ はほかの過去のサイトが使っています。別の名前にしてください。`;
+  if (taken.includes(path.split('/')[0])) return `${path.split('/')[0]}/ はほかの過去のエディションが使っています。別の名前にしてください。`;
   return null;
 }
 
@@ -579,22 +579,22 @@ export function problemWords(p) {
   const path = p.path ? `「${p.path}」` : '';
   const id = p.id ? `「${p.id}」` : '';
   switch (p.reason) {
-    case 'not-preparing': return '入れ替えられるのは、準備中の年のサイトだけです。';
-    case 'archive-path': return '今のサイトを残すフォルダの名前は、英小文字・数字・ハイフンの名前を 1 つか 2 つにしてください（例: 2026）。media・blog・_wge では始められません。';
-    case 'archive-taken': return `今のサイトを残すフォルダの名前が、サイトの中でもう使われています。別の名前にしてください。${p.message ? `（${p.message}）` : ''}`;
-    case 'path-reserved': return `新しく公開するページ${path}の場所が、過去のサイトのフォルダと重なります。そのページのアドレスか、今のサイトを残すフォルダの名前を変えてください。`;
-    case 'path-occupied': return `サイトの根に、この編集サーバーが書いていないファイル${path}があり、公開するページとぶつかります。そのファイルを片付けるよう、運営者に頼んでください。`;
-    case 'copy-path': return `${path}は過去のフォルダへ写せません。${p.message ?? ''}`;
-    case 'retire-path': return `${path}は根から外せません。${p.message ?? ''}`;
-    case 'blog-needed': return '今のサイトのブログの記事を移す先に、ブログがありません。新しいサイトの「設定」で「ブログの名前」を入れてください。';
-    case 'post-unknown': return `準備中のサイトに記事${id}がありません。下見をやり直してください。`;
+    case 'not-preparing': return '公開を切り替えられるのは、準備中のエディションだけです。';
+    case 'archive-path': return '現在のサイトを残すフォルダ名は、英小文字・数字・ハイフンの名前を 1 つか 2 つにしてください（例: 2026）。media・blog・_wge では始められません。';
+    case 'archive-taken': return `現在のサイトを残すフォルダ名が、サイト内ですでに使われています。別の名前にしてください。${p.message ? `（${p.message}）` : ''}`;
+    case 'path-reserved': return `新しく公開するページ${path}の場所が、過去のエディションのフォルダと重なります。そのページのアドレスか、現在のサイトを残すフォルダ名を変更してください。`;
+    case 'path-occupied': return `サイトのトップに、WebGenEngine 以外で置かれたファイル${path}があり、公開するページと重なります。サーバー管理者にファイルの削除か移動を依頼してください。`;
+    case 'copy-path': return `${path}は過去のフォルダへコピーできません。${p.message ?? ''}`;
+    case 'retire-path': return `${path}は過去のフォルダへ移動できません。${p.message ?? ''}`;
+    case 'blog-needed': return '現在のサイトのブログ記事の移動先に、ブログがありません。新しいエディションの「設定」で「ブログ名」を入力してください。';
+    case 'post-unknown': return `準備中のエディションに記事${id}がありません。事前チェックをやり直してください。`;
     case 'post-decision':
-      if (p.ids !== undefined) return `準備中のサイトの記事が、あと ${p.ids.length} 件選ばれていません。下の「ブログの記事」で 1 件ずつ「残す」か「消す」を選んでください。`;
-      return `記事${id}が「残す」と「消す」の両方になっています。どちらか 1 つにしてください。`;
-    case 'post-conflict': return `記事${id}と同じアドレスのページが、もう一方のサイトにあります。どちらかのページを消すか、運営者に相談してください。`;
-    case 'retired-missing': return `入れ替えで根から外したファイル${path}の控えがサーバーに無いため、根に戻せません。運営者に知らせてください。`;
-    case 'edition-unserved': return 'サーバーの設定に誤りがあり、年のサイトを開けません。運営者に知らせてください。';
-    case 'not-a-site': return '入れ替えられるのは、ページのサイト（サイトの名前があるもの）どうしだけです。';
+      if (p.ids !== undefined) return `準備中のエディションの記事が、あと ${p.ids.length} 件選ばれていません。下の「ブログの記事」で 1 件ずつ「残す」か「削除」を選んでください。`;
+      return `記事${id}が「残す」と「削除」の両方になっています。どちらか 1 つにしてください。`;
+    case 'post-conflict': return `記事${id}と同じアドレスのページが、もう一方のエディションにあります。どちらかを削除するか、サーバー管理者に相談してください。`;
+    case 'retired-missing': return `切り替えで過去のフォルダへ移動したファイル${path}の控えがサーバーに無いため、元に戻せません。サーバー管理者に連絡してください。`;
+    case 'edition-unserved': return 'サーバーの設定に誤りがあるため、エディションを開けません。サーバー管理者に連絡してください。';
+    case 'not-a-site': return '公開を切り替えられるのは、サイト名が設定されたサイトどうしだけです。';
     default: return p.message ?? `問題があります（${p.reason}）。`;
   }
 }
@@ -604,9 +604,9 @@ export function pendingWords(p) {
   if (p === null) return '';
   return [
     p.schedules > 0 && `公開の予約 ${p.schedules} 件`,
-    p.requests > 0 && `開いている公開の依頼 ${p.requests} 件`,
-    p.unpublished > 0 && `公開したことのないページ ${p.unpublished} 件`,
-    p.changed > 0 && `公開のあと書き換えた下書き ${p.changed} 件`,
+    p.requests > 0 && `未対応の公開依頼 ${p.requests} 件`,
+    p.unpublished > 0 && `未公開のページ ${p.unpublished} 件`,
+    p.changed > 0 && `公開後に変更した下書き ${p.changed} 件`,
   ].filter(Boolean).join('・');
 }
 
@@ -616,13 +616,13 @@ export function switchDetails(a) {
   const stubs = count(a?.stubs?.count);
   return [
     list('moved').length > 0 && `ブログの記事 ${list('moved').length} 件を、新しい公開中のサイトへ移しました（記事のアドレスは変わりません）。`,
-    list('kept').length > 0 && `準備中のサイトで書いた記事 ${list('kept').length} 件を残しました。`,
-    list('dropped').length > 0 && `準備中のサイトで書いた記事 ${list('dropped').length} 件を消しました（削除したものの一覧から戻せます）。`,
-    list('copied').length > 0 && `過去のフォルダへ写したもの: ${list('copied').join('、')}`,
-    list('retired').length > 0 && `根から外したもの: ${list('retired').join('、')}（過去のフォルダに写してあります。取り消すと根に戻ります）`,
+    list('kept').length > 0 && `準備中のエディションで書いた記事 ${list('kept').length} 件を残しました。`,
+    list('dropped').length > 0 && `準備中のエディションで書いた記事 ${list('dropped').length} 件を削除しました（ゴミ箱から復元できます）。`,
+    list('copied').length > 0 && `過去のフォルダへコピーしたもの: ${list('copied').join('、')}`,
+    list('retired').length > 0 && `過去のフォルダへ移動したもの: ${list('retired').join('、')}（切り替えを取り消すと元の場所に戻ります）`,
     stubs > 0 && `無くなったページの場所に、過去のフォルダへ案内するページを ${stubs} 件置きました。`,
-    list('leftInPreview').length > 0 && `下見の場所に残ったファイル: ${list('leftInPreview').join('、')}`,
-    count(a?.stubsHidden) > 0 && `案内ページ ${count(a.stubsHidden)} 件は、過去のサイトが非公開なので根に置かず控えました（そのサイトを公開か検索避けに戻すと置きます）。`,
+    list('leftInPreview').length > 0 && `確認用サイトに残ったファイル: ${list('leftInPreview').join('、')}`,
+    count(a?.stubsHidden) > 0 && `案内ページ ${count(a.stubsHidden)} 件は、過去のエディションが非公開のため、サイトのトップには置いていません（公開範囲を「公開」か「検索エンジンに表示しない」に戻すと置きます）。`,
   ].filter(Boolean);
 }
 
@@ -643,9 +643,9 @@ export function readUndoLook(data) {
 export function undoDetails(a, archivePath) {
   const left = strings(a?.leftInArchive);
   return [
-    count(a?.stubsRemoved) > 0 && `入れ替えで置いた案内ページ ${count(a.stubsRemoved)} 件を消しました。`,
-    strings(a?.retiredBack).length > 0 && `根から外していたもの ${strings(a.retiredBack).length} 件を根に戻しました。`,
-    left.length > 0 && `過去のフォルダ ${archivePath}/ に、入れ替えで書いたもの以外のファイルが残っています: ${left.join('、')}`,
+    count(a?.stubsRemoved) > 0 && `切り替えで置いた案内ページ ${count(a.stubsRemoved)} 件を削除しました。`,
+    strings(a?.retiredBack).length > 0 && `過去のフォルダへ移動していたもの ${strings(a.retiredBack).length} 件を元の場所に戻しました。`,
+    left.length > 0 && `過去のフォルダ ${archivePath}/ に、切り替えで作成したもの以外のファイルが残っています: ${left.join('、')}`,
   ].filter(Boolean);
 }
 
@@ -658,31 +658,31 @@ export const OWN_VISIBILITY = { live: 'public', preparing: 'noindex', past: 'pub
 /** How an edition is shown, in a word for its row: a live one private is stopped. */
 export function visibilityBadge(e) {
   if (e.visibility === 'private') return e.state === 'live' ? '停止中' : '非公開';
-  return e.visibility === 'noindex' ? '検索避け' : '公開';
+  return e.visibility === 'noindex' ? '検索エンジン非表示' : '公開';
 }
 
 /** Where an edition is served when it is not private, in words. */
 export function placeWords(e) {
-  if (e.state === 'live') return 'サイトの根';
+  if (e.state === 'live') return 'サイトのトップ';
   if (e.state === 'past') return e.archivePath ? `過去のフォルダ（${e.archivePath}/）` : '過去のフォルダ';
-  return '下見の場所';
+  return '確認用サイト';
 }
 
 /** The three ways, as the panel offers them for the edition's state: each with what it means there, its state's own said. */
 export function visibilityChoices(e) {
   const where = placeWords(e);
   const notes = {
-    public: e.state === 'live' ? 'だれにでも見せ、検索エンジンにも出します。'
-      : e.state === 'preparing' ? '下見の場所をだれにでも見せ、検索エンジンにも出します。'
-        : `${where}で、だれにでも見せます。検索エンジンにも出します。`,
-    noindex: e.state === 'preparing' ? '下見の場所をだれにでも見せますが、検索エンジンには出しません。'
-      : `${where}でだれにでも見せますが、検索エンジンには出しません。`,
-    private: e.state === 'live' ? 'サイトには「ただいま公開を停止しています」のページを出します。本物のページは、委員に見せるリンクでだけ見られます。'
-      : `${where}から外し、委員に見せるリンク（前段にログインした人）でだけ見られるようにします。`,
+    public: e.state === 'live' ? 'だれでも見られ、検索エンジンにも表示されます。'
+      : e.state === 'preparing' ? '確認用サイトをだれでも見られ、検索エンジンにも表示されます。'
+        : `${where}で、だれでも見られます。検索エンジンにも表示されます。`,
+    noindex: e.state === 'preparing' ? '確認用サイトをだれでも見られますが、検索エンジンには表示されません。'
+      : `${where}でだれでも見られますが、検索エンジンには表示されません。`,
+    private: e.state === 'live' ? 'サイトには「ただいま公開を停止しています」のページを表示します。実際のページは「関係者に見せる」からだけ見られます。'
+      : `${where}での公開をやめ、「関係者に見せる」から（ポータルにログインした人だけが）見られるようにします。`,
   };
   return VISIBILITIES.map((value) => ({
     value,
-    label: value === 'public' ? '公開' : value === 'noindex' ? '検索避けだけ' : e.state === 'live' ? '非公開（公開を停止する）' : '非公開',
+    label: value === 'public' ? '公開' : value === 'noindex' ? '検索エンジンに表示しない' : e.state === 'live' ? '非公開（公開を停止する）' : '非公開',
     note: notes[value],
     own: OWN_VISIBILITY[e.state] === value,
   }));
@@ -696,10 +696,10 @@ export function viewLinkOf(list, e) {
   if (e.visibility !== 'private') return null;
   if (list?.viewLink) return { href: list.viewLink.replace('{id}', encodeURIComponent(e.id)) };
   const why = {
-    'link-missing': '委員に見せるリンクは、運営者が前段の入口（WGE_VIEW_LINK）を設定すると出ます。',
-    'origin-missing': '見せる道（WGE_VIEW_ORIGIN）が設定されていないため、今はだれも見られません。運営者に設定を頼んでください。',
-    'same-host': '見せる道が、公開中のサイトか下見の場所と同じホストに設定されているため、安全のため使えません。運営者に別のホストを頼んでください。',
-  }[list?.viewOff] ?? '委員に見せるリンクは、運営者が設定すると出ます。';
+    'link-missing': '「関係者に見せる」リンクは、サーバー管理者がポータルの入口（WGE_VIEW_LINK）を設定すると表示されます。',
+    'origin-missing': '関係者向けの表示先（WGE_VIEW_ORIGIN）が設定されていないため、現在はだれも見られません。サーバー管理者に設定を依頼してください。',
+    'same-host': '関係者向けの表示先が、公開中のサイトまたは確認用サイトと同じホストに設定されているため、安全上使えません。サーバー管理者に別のホストの設定を依頼してください。',
+  }[list?.viewOff] ?? '「関係者に見せる」リンクは、サーバー管理者が設定すると表示されます。';
   return { reason: why };
 }
 
@@ -711,33 +711,33 @@ export function visibilityEffects(e, to, list = null) {
   const where = placeWords(e);
   if (from !== 'private' && to !== 'private') {
     lines.push(to === 'noindex'
-      ? `このサイトの公開したページをすべて書き直し、検索エンジンに出さない印（noindex）を付けます。sitemap.xml と RSS を消します。見られる場所（${where}）は変わりません。`
-      : `このサイトの公開したページをすべて書き直し、検索エンジンに出さない印を外します。sitemap.xml と RSS を書きます。見られる場所（${where}）は変わりません。`);
+      ? `このエディションの公開済みページをすべて更新し、検索エンジンに表示しない設定にします。サイトマップと RSS は削除します。表示される場所（${where}）は変わりません。`
+      : `このエディションの公開済みページをすべて更新し、検索エンジンに表示される設定に戻します。サイトマップと RSS を作成します。表示される場所（${where}）は変わりません。`);
     return lines;
   }
   if (to === 'private') {
     if (e.state === 'live') {
-      lines.push('サイトの根のトップと、このサイトが書いたすべてのページ・記事・ブログの目次の場所に、「ただいま公開を停止しています」のページを置きます（英語のあるサイトでは英語の 1 行も。検索エンジンには出しません）。');
-      lines.push('sitemap.xml・RSS・見た目のファイル・画像をサイトの根から外し、本物のページと一緒に非公開の置き場へ移します。過去のサイトのフォルダ、その案内ページ、手で置いたファイルはそのままです。');
-      lines.push('止めている間に公開したページも、非公開の置き場にだけ出ます。');
+      lines.push('トップページと、このエディションのすべてのページ・記事・ブログ一覧の場所に、「ただいま公開を停止しています」のページを表示します（検索エンジンには表示されません）。');
+      lines.push('実際のページ・画像・サイトマップ・RSS などは、非公開の保管場所へ移します。過去のエディションのフォルダ、その案内ページ、WebGenEngine 以外で置かれたファイルはそのままです。');
+      lines.push('停止中に公開したページも、非公開の保管場所にだけ置かれます。');
     } else if (e.state === 'preparing') {
-      lines.push('下見の場所から、この編集サーバーが書いたページ・画像を非公開の置き場へ移します。下見の場所のアドレスでは見られなくなります（手で置いたファイルは残します）。');
-      lines.push('これから公開するページも、非公開の置き場に出ます。');
+      lines.push('確認用サイトのページ・画像を、非公開の保管場所へ移します。確認用サイトのアドレスでは見られなくなります（WebGenEngine 以外で置かれたファイルは残ります）。');
+      lines.push('これから公開するページも、非公開の保管場所に置かれます。');
     } else {
-      lines.push(`${where}から、この編集サーバーが書いたページ・画像を非公開の置き場へ移します（入れ替えで写したファイルなど、手で置いたものは残します）。`);
-      lines.push('前の入れ替えでサイトの根に置いた、このサイトへ案内するページを外します（公開に戻すと置き直します）。');
+      lines.push(`${where}から、WebGenEngine が作成したページ・画像を非公開の保管場所へ移します（切り替え時にコピーした手動配置のファイルなど、WebGenEngine が作成していないものは残ります）。`);
+      lines.push('以前の切り替えでサイトのトップに置いた、このエディションへの案内ページを削除します（公開に戻すと置き直します）。');
     }
     const link = viewLinkOf(list, { ...e, visibility: 'private' });
-    lines.push(link?.href ? '見られるのは、「委員に見せる」リンクを前段から開いた人だけです。' : link.reason);
+    lines.push(link?.href ? '見られるのは、ポータルから「関係者に見せる」で開いた人だけです。' : link.reason);
     return lines;
   }
   // From private, back where it is served.
-  const marked = to === 'noindex' ? '（検索エンジンに出さない印を付けて）' : '';
-  if (e.state === 'live') lines.push(`停止中のページを消し、本物のページ・記事・ブログ・sitemap.xml・RSS・画像をサイトの根に戻します${marked}。`);
-  else if (e.state === 'preparing') lines.push(`非公開の置き場から下見の場所へ戻して書き直します${marked}。`);
-  else lines.push(`${where}へ戻して書き直し${marked}、外していた案内ページをサイトの根に置き直します。`);
-  lines.push(`${where}の同じ場所に、手で置かれたファイル（この編集サーバーが書いた覚えの無いファイル）があると、何も変えずに止まります。そのときはファイルの名前を出します。`);
-  lines.push('「委員に見せる」から開いた人は、見られなくなります。');
+  const marked = to === 'noindex' ? '（検索エンジンに表示しない設定で）' : '';
+  if (e.state === 'live') lines.push(`停止中のページを削除し、実際のページ・記事・ブログ・画像などをサイトのトップに戻します${marked}。`);
+  else if (e.state === 'preparing') lines.push(`非公開の保管場所から確認用サイトへ戻します${marked}。`);
+  else lines.push(`${where}へ戻し${marked}、削除していた案内ページをサイトのトップに置き直します。`);
+  lines.push(`${where}の同じ場所に WebGenEngine 以外で置かれたファイルがあると、何も変更せずに中止し、そのファイル名を表示します。`);
+  lines.push('「関係者に見せる」から開いた人は、見られなくなります。');
   return lines;
 }
 
@@ -758,34 +758,34 @@ export function visibilityRefusal(res, e) {
   switch (res?.reason) {
     case 'path-occupied': {
       const paths = strings(res.paths).length > 0 ? strings(res.paths) : strings([res.path]);
-      return `戻す先（${placeWords(e)}）に、手で置かれたファイル（この編集サーバーが書いた覚えの無いファイル）があります: ${paths.join('、')}。そのファイルを片付けるか別の場所へ移すよう運営者に頼んでから、もう一度押してください。何も変えていません。`;
+      return `戻す先（${placeWords(e)}）に、WebGenEngine 以外で置かれたファイルがあります: ${paths.join('、')}。サーバー管理者にファイルの削除か移動を依頼してから、もう一度押してください（何も変更していません）。`;
     }
-    case 'confirm-needed': return `確かめのために打った名札が違います。公開中のサイトの名札「${e.label}」をそのまま打ってください。何も変えていません。`;
-    case 'private-place': return '非公開の置き場が、配られるフォルダの中にあるため、非公開にできません。運営者に知らせてください。何も変えていません。';
-    case 'not-a-site': return '非公開にできるのは、ページのサイト（サイトの名前があるもの）だけです。';
+    case 'confirm-needed': return `確認のために入力した表示名が違います。公開中のエディションの表示名「${e.label}」をそのまま入力してください（何も変更していません）。`;
+    case 'private-place': return '非公開の保管場所が公開されるフォルダの中にあるため、非公開にできません（何も変更していません）。サーバー管理者に連絡してください。';
+    case 'not-a-site': return '非公開にできるのは、サイト名が設定されたサイトだけです。';
     case 'storage': return res.restored === false
-      ? `途中で止まり、元に戻しきれませんでした。運営者に知らせてください。${strings(res.errors).length > 0 ? `（${strings(res.errors).join('／')}）` : ''}`
-      : '途中で止まったので、元に戻しました（何も変わっていません）。もう一度押すか、運営者に知らせてください。';
-    default: return manageRefusal(res, '見せ方を変えられませんでした。もう一度試してください。');
+      ? `途中で止まり、元に戻しきれませんでした。サーバー管理者に連絡してください。${strings(res.errors).length > 0 ? `（${strings(res.errors).join('／')}）` : ''}`
+      : '途中で止まったため、元に戻しました（何も変わっていません）。もう一度押すか、サーバー管理者に連絡してください。';
+    default: return manageRefusal(res, '公開範囲を変更できませんでした。もう一度試してください。');
   }
 }
 
 /** What a change of the way did (its answer), in a line and the lines under it. */
 export function visibilityDone(res, e, to) {
   const label = `「${e.label}」`;
-  if (res?.changed === false) return { words: `${label}の見せ方は「${visibilityBadge({ ...e, visibility: to })}」のままです（何も変えていません）。`, details: [] };
+  if (res?.changed === false) return { words: `${label}の公開範囲は「${visibilityBadge({ ...e, visibility: to })}」のままです（何も変更していません）。`, details: [] };
   const words = to === 'private'
-    ? (e.state === 'live' ? `${label}の公開を停止しました。サイトには「公開を停止しています」のページが出ています。` : `${label}を非公開にしました。委員に見せるリンクでだけ見られます。`)
-    : e.state === 'live' && e.visibility === 'private' ? `${label}の公開を再開しました（${to === 'noindex' ? '検索避けだけ' : '公開'}）。`
-      : `${label}を${to === 'noindex' ? '検索避けだけ' : '公開'}にしました。`;
+    ? (e.state === 'live' ? `${label}の公開を停止しました。サイトには「公開を停止しています」のページが表示されています。` : `${label}を非公開にしました。「関係者に見せる」からだけ見られます。`)
+    : e.state === 'live' && e.visibility === 'private' ? `${label}の公開を再開しました（公開範囲: ${to === 'noindex' ? '検索エンジンに表示しない' : '公開'}）。`
+      : `${label}の公開範囲を「${to === 'noindex' ? '検索エンジンに表示しない' : '公開'}」に変更しました。`;
   const n = (k) => (Number.isInteger(res?.[k]) && res[k] > 0 ? res[k] : 0);
   const details = [
-    n('rewrote') > 0 && `ページを ${n('rewrote')} 件書き直しました。`,
+    n('rewrote') > 0 && `ページを ${n('rewrote')} 件更新しました。`,
     n('stopped') > 0 && `「公開を停止しています」のページを ${n('stopped')} か所に置きました。`,
-    n('stubsHidden') > 0 && `このサイトへ案内するページ ${n('stubsHidden')} 件を、サイトの根から外しました。`,
-    n('stubsShown') > 0 && `案内ページ ${n('stubsShown')} 件を、サイトの根に置き直しました。`,
-    n('stubsDropped') > 0 && `案内ページ ${n('stubsDropped')} 件は、その場所に今のサイトのページがあるため置き直しませんでした。`,
-    strings(res?.leftBehind).length > 0 && `前の場所（${placeWords(e)}）に、手で置かれたファイルが残っています: ${strings(res.leftBehind).join('、')}（この編集サーバーは触りません）。`,
+    n('stubsHidden') > 0 && `このエディションへの案内ページ ${n('stubsHidden')} 件を、サイトのトップから削除しました。`,
+    n('stubsShown') > 0 && `案内ページ ${n('stubsShown')} 件を、サイトのトップに置き直しました。`,
+    n('stubsDropped') > 0 && `案内ページ ${n('stubsDropped')} 件は、その場所に現在のサイトのページがあるため、置き直しませんでした。`,
+    strings(res?.leftBehind).length > 0 && `以前の場所（${placeWords(e)}）に、WebGenEngine 以外で置かれたファイルが残っています: ${strings(res.leftBehind).join('、')}（WebGenEngine は変更しません）。`,
   ].filter(Boolean);
   return { words, details };
 }
@@ -794,8 +794,8 @@ export function visibilityDone(res, e, to) {
 export function leftWords(e) {
   const where = placeWords(e);
   return [
-    e.leftPublic > 0 && { kind: 'left', text: `${where}に、この編集サーバーが残したファイルが ${e.leftPublic} 個あります。「見せ方」の「片付ける」で消せます。` },
-    e.foreign > 0 && { kind: 'foreign', text: `${where}に、手で置かれたファイル（または書き換えられたファイル）が ${e.foreign} 個あります。この編集サーバーは触りません。要らなければ運営者に片付けを頼んでください。` },
+    e.leftPublic > 0 && { kind: 'left', text: `${where}に、WebGenEngine が作成したファイルが ${e.leftPublic} 個残っています。「公開範囲」の「残ったファイルを削除」で削除できます。` },
+    e.foreign > 0 && { kind: 'foreign', text: `${where}に、WebGenEngine 以外で置かれたファイル（または変更されたファイル）が ${e.foreign} 個あります。WebGenEngine は変更しないため、不要ならサーバー管理者に削除を依頼してください。` },
   ].filter(Boolean);
 }
 
@@ -803,11 +803,11 @@ export function leftWords(e) {
 export function sweepDone(res, e) {
   const swept = Number.isInteger(res?.swept) ? res.swept : 0;
   const foreign = res?.foreign !== null && typeof res?.foreign === 'object' ? res.foreign : null;
-  const words = swept > 0 ? `${placeWords(e)}から、この編集サーバーが残したファイルを ${swept} 個片付けました。` : `${placeWords(e)}に、この編集サーバーが残したファイルはありませんでした。`;
+  const words = swept > 0 ? `${placeWords(e)}から、WebGenEngine が作成したファイルを ${swept} 個削除しました。` : `${placeWords(e)}に、WebGenEngine が作成したファイルは残っていませんでした。`;
   const details = [];
   if (foreign !== null && count(foreign.count) > 0) {
     const sample = strings(foreign.sample);
-    details.push(`手で置かれたファイル（または書き換えられたファイル）が ${foreign.count} 個あり、触っていません: ${sample.join('、')}${foreign.count > sample.length ? ' ほか' : ''}。`);
+    details.push(`WebGenEngine 以外で置かれたファイル（または変更されたファイル）が ${foreign.count} 個あり、削除していません: ${sample.join('、')}${foreign.count > sample.length ? ' ほか' : ''}。`);
   }
   return { words, details };
 }
@@ -815,6 +815,6 @@ export function sweepDone(res, e) {
 /** What "見られる人を締め出す" (revoke) did. */
 export function revokeDone(res, e) {
   return res?.revoked === true
-    ? `「${e.label}」を、これまでに開いた人はもう見られません。見るには「委員に見せる」から開き直します。`
-    : `「${e.label}」は非公開ではないため、締め出すものはありません。`;
+    ? `「${e.label}」の閲覧を取り消しました。これまでに開いた人は、もう見られません。見るには「関係者に見せる」から開き直します。`
+    : `「${e.label}」は非公開ではないため、取り消す閲覧はありません。`;
 }

@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const SAVE_DELAY = 800;
 const INT_MAX = 1_000_000_000;
 const length = (s) => [...s].length;
-const NO_TITLE = '（題名なし）';
+const NO_TITLE = '（タイトルなし）';
 
 /**
  * @param {object} deps from posts.mjs
@@ -65,7 +65,7 @@ export function createEntries(types, deps) {
     list.className = 'post-list';
     const hint = document.createElement('p');
     hint.className = 'posts-hint';
-    hint.textContent = `1 件ずつ公開します。公開した${type.label}は、「データの一覧」を置いたページに並びます。下書きは「削除」で一覧から外せます。公開中のものは「非公開に戻す」で下書きにしてから削除します。`;
+    hint.textContent = `データは 1 件ずつ公開します。公開した${type.label}は、「データ一覧」を置いたページに表示されます。下書きは「削除」でゴミ箱に移せます。公開中のものは、「非公開にする」で下書きにしてから削除します。`;
     const { form, showKey } = newForm(type);
     section.append(heading, form, list, hint);
     return { section, heading, list, showKey };
@@ -79,7 +79,7 @@ export function createEntries(types, deps) {
     if (entries.length === 0) {
       const li = document.createElement('li');
       li.className = 'empty';
-      li.textContent = `まだ${type.label}はありません。上で${titleField(type).label}を入れて足してください。`;
+      li.textContent = `まだ${type.label}はありません。上で${titleField(type).label}を入力して追加してください。`;
       list.append(li);
     }
     for (const e of entries) list.append(entryRow(type, e));
@@ -109,7 +109,7 @@ export function createEntries(types, deps) {
     }
     const name = e.title || NO_TITLE;
     if (!e.published) side.append(deps.rowButton('削除', `「${name}」を削除`, 'danger needs-publish', () => remove(type, e)));
-    else side.append(deps.rowButton('非公開に戻す', `「${name}」を非公開に戻す`, 'needs-publish', () => unpublish(type, e)));
+    else side.append(deps.rowButton('非公開にする', `「${name}」を非公開にする`, 'needs-publish', () => unpublish(type, e)));
     li.append(a, side);
     if (e.published) li.classList.add('live');
     return li;
@@ -129,7 +129,7 @@ export function createEntries(types, deps) {
     const titleId = `new-${type.id}-title`;
     const keyId = `new-${type.id}-key`;
     const hintId = `new-${type.id}-hint`;
-    row.append(label(titleId, tf.label), input(titleId, 'text'), label(keyId, 'アドレスの名前（任意）'));
+    row.append(label(titleId, tf.label), input(titleId, 'text'), label(keyId, 'ページ内リンク名（任意）'));
     const keyInput = input(keyId, 'text');
     keyInput.spellcheck = false;
     keyInput.autocapitalize = 'off';
@@ -137,7 +137,7 @@ export function createEntries(types, deps) {
     const add = document.createElement('button');
     add.type = 'submit';
     add.className = 'primary';
-    add.textContent = '足す';
+    add.textContent = '追加';
     row.append(keyInput, add);
     const hint = document.createElement('p');
     hint.className = 'posts-hint address-check';
@@ -152,8 +152,8 @@ export function createEntries(types, deps) {
       hint.classList.toggle('problem', problem !== null);
       keyInput.setAttribute('aria-invalid', String(problem !== null));
       if (problem !== null) hint.textContent = problem;
-      else if (key !== null) hint.textContent = `ページの中では「#${key}」でこの件を指します。あとからは変えられません。`;
-      else hint.textContent = 'ページの中でこの件を指す名前です（アドレスの「#」のあと）。空なら自動で付けます。英小文字・数字・ハイフンで書きます。あとからは変えられません。';
+      else if (key !== null) hint.textContent = `ページ内では「#${key}」でこのデータを指します。あとから変更できません。`;
+      else hint.textContent = 'ページ内でこのデータへリンクするときの名前（アドレスの「#」のあとの部分）です。英小文字・数字・ハイフンで入力します。空欄のときは自動で付けます。あとから変更できません。';
     };
     keyInput.addEventListener('input', showKey);
     showKey();
@@ -176,11 +176,11 @@ export function createEntries(types, deps) {
     const read = readKey(type.id, keyText, deps.taken());
     const key = read.problem === null && read.key === null ? randomKey() : read.key;
     if (title === '') {
-      deps.status(`${tf.label}を入れてください。`, 'error');
+      deps.status(`${tf.label}を入力してください。`, 'error');
       return;
     }
     if (read.problem !== null) {
-      deps.status(`アドレスの名前：${read.problem}`, 'error');
+      deps.status(`アドレス：${read.problem}`, 'error');
       keyInput.focus();
       return;
     }
@@ -188,17 +188,17 @@ export function createEntries(types, deps) {
     const source = encode(type, { [type.title]: title });
     const problem = checkEntry(type, source);
     if (problem) {
-      deps.status(`${tf.label}は 1 行で ${tf.max} 文字までにしてください。`, 'error');
+      deps.status(`${tf.label}は 1 行、${tf.max} 文字以内にしてください。`, 'error');
       return;
     }
     if (deps.taken().has(id)) {
-      deps.status(`「${key}」はもう使われています（削除したものを含みます）。別の名前にしてください。`, 'error');
+      deps.status(`「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のアドレスにしてください。`, 'error');
       keyInput.focus();
       return;
     }
     const res = await deps.call(`/pages/${id}/load`, { initialSource: source, create: true });
     if (!res.ok) {
-      deps.status(res.reason === 'exists' ? `「${key}」はもう使われています（削除したものを含みます）。別の名前にしてください。` : deps.said(res, '作れませんでした。もう一度押してください。'), 'error');
+      deps.status(res.reason === 'exists' ? `「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のアドレスにしてください。` : deps.said(res, '作成できませんでした。もう一度押してください。'), 'error');
       return;
     }
     // Made: the form is kept across the lists' redrawing, so it is emptied here for the next one.
@@ -213,30 +213,30 @@ export function createEntries(types, deps) {
     const res = await deps.call(`/pages/${e.id}/delete`, {});
     await deps.refresh();
     if (res.ok) deps.status(`「${name}」を削除しました。`, '', { label: '元に戻す', run: () => restore(e) });
-    else deps.status(res.reason === 'published' ? `公開中の${type.label}は削除できません。「非公開に戻す」を押してから削除してください。` : deps.said(res, '削除できませんでした。もう一度押してください。'), 'error');
+    else deps.status(res.reason === 'published' ? `公開中の${type.label}は削除できません。「非公開にする」を押してから削除してください。` : deps.said(res, '削除できませんでした。もう一度押してください。'), 'error');
   }
 
   async function restore(e) {
     const res = await deps.call(`/pages/${e.id}/restore`, {});
     await deps.refresh();
-    deps.status(res.ok ? `「${e.title || NO_TITLE}」を元に戻しました。下書きとして一覧にあります。` : deps.said(res, '元に戻せませんでした。もう一度押してください。'), res.ok ? '' : 'error');
+    deps.status(res.ok ? `「${e.title || NO_TITLE}」を復元しました。下書きとして一覧にあります。` : deps.said(res, '復元できませんでした。もう一度押してください。'), res.ok ? '' : 'error');
   }
 
   // It leaves the pages at once, so it asks first. The draft stays.
   async function unpublish(type, e) {
     const name = e.title || NO_TITLE;
-    if (!window.confirm(`「${name}」を非公開に戻しますか？\n${type.label}の一覧のページから外れます。書いた内容は下書きに残り、もう一度公開すれば戻ります。`)) return false;
+    if (!window.confirm(`「${name}」を非公開にしますか？\nページの${type.label}一覧に表示されなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。`)) return false;
     const versions = await deps.call(`/pages/${e.id}/versions`);
     const live = versions.ok ? versions.versions.find((v) => v.live) : undefined;
     if (!live) {
       await deps.refresh();
-      deps.status(versions.ok ? 'すでに公開されていません。' : deps.said(versions, '非公開に戻せませんでした。もう一度押してください。'), versions.ok ? '' : 'error');
+      deps.status(versions.ok ? 'すでに公開されていません。' : deps.said(versions, '非公開にできませんでした。もう一度押してください。'), versions.ok ? '' : 'error');
       return false;
     }
     const res = await deps.call(`/pages/${e.id}/undo-publish`, { versionId: live.id, unpublish: true });
     await deps.refresh();
-    if (res.ok) deps.status(`「${name}」を非公開に戻しました。下書きとして一覧にあります。`);
-    else deps.status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開に戻せませんでした。もう一度押してください。' : deps.said(res, '非公開に戻せませんでした。もう一度押してください。'), 'error');
+    if (res.ok) deps.status(`「${name}」を非公開にしました。下書きとして一覧にあります。`);
+    else deps.status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開にできませんでした。もう一度押してください。' : deps.said(res, '非公開にできませんでした。もう一度押してください。'), 'error');
     return res.ok;
   }
 
@@ -278,10 +278,10 @@ export function createEntries(types, deps) {
   }
 
   function showState() {
-    $('entry-state').textContent = !form.live ? '下書き（まだ公開していません）' : form.changed ? '公開中（直した所はまだ公開していません）' : '公開中';
+    $('entry-state').textContent = !form.live ? '下書き（まだ公開していません）' : form.changed ? '公開中（変更はまだ公開していません）' : '公開中';
     $('entry-state').classList.toggle('live', form.live);
     $('entry-unpublish').hidden = !form.live;
-    $('entry-publish').textContent = form.live ? '直した所を公開' : '公開';
+    $('entry-publish').textContent = form.live ? '変更を公開' : '公開';
     $('entry-publish').disabled = form.live && !form.changed;
   }
 
@@ -306,8 +306,8 @@ export function createEntries(types, deps) {
     entryStatus('');
     saveState('');
     if (!of) {
-      $('entry-title').textContent = '見つかりません';
-      entryStatus('この件は見つかりません。一覧から開き直してください。', 'error');
+      $('entry-title').textContent = 'データが見つかりません';
+      entryStatus('このデータは見つかりません。一覧から開き直してください。', 'error');
       return;
     }
     $('entry-title').textContent = of.type.label;
@@ -317,8 +317,8 @@ export function createEntries(types, deps) {
     if (ticket !== opening) return;
     if (!res.ok) {
       const why = {
-        deleted: 'この件は削除されています。一覧の「削除したもの」から元に戻せます。',
-        'not-loaded': 'この件は見つかりません。一覧から開き直してください。',
+        deleted: 'このデータは削除されています。一覧の「ゴミ箱」から復元できます。',
+        'not-loaded': 'このデータは見つかりません。一覧から開き直してください。',
       }[res.reason];
       entryStatus(why ?? deps.said(res, '読み込めませんでした。開き直してください。'), 'error');
       return;
@@ -354,7 +354,7 @@ export function createEntries(types, deps) {
       const note = document.createElement('p');
       note.className = 'posts-hint';
       const main = LANG_WORDS[deps.langs[0]] ?? deps.langs[0];
-      note.textContent = others.map((l) => `「${LANG_NAMES[l] ?? l}」の欄は${LANG_WORDS[l] ?? l}のページに出ます。`).join('') + `空のときは${main}のまま出ます。`;
+      note.textContent = others.map((l) => `「${LANG_NAMES[l] ?? l}」の欄は${LANG_WORDS[l] ?? l}のページに表示されます。`).join('') + `空欄のときは${main}の内容が表示されます。`;
       box.append(note);
     }
     for (const field of form.type.fields) box.append(fieldRow(field, values[field.name], tr));
@@ -509,10 +509,10 @@ export function createEntries(types, deps) {
     const key = valueOf(field);
     const thing = (form.targets ?? []).find((e) => e.type === field.to && e.key === key);
     let words = '';
-    if (form.targets === null) words = `${label}の一覧を読み込めませんでした。開き直すと選べます。`;
-    else if (key !== '' && !thing) words = `この${label}（#${key}）は見つかりません。削除されたか、まだ作られていません。公開ページではつながりません。`;
-    else if (thing && !thing.published) words = `「${thing.title || NO_TITLE}」はまだ下書きです。公開ページでは、公開するまでつながりません。`;
-    else if (!form.targets.some((e) => e.type === field.to)) words = `まだ${label}がありません。一覧の「${label}」の欄で足してから選んでください。`;
+    if (form.targets === null) words = `${label}の一覧を読み込めませんでした。開き直すと選択できます。`;
+    else if (key !== '' && !thing) words = `この${label}（#${key}）は見つかりません。削除されたか、まだ作成されていません。公開ページではリンクになりません。`;
+    else if (thing && !thing.published) words = `「${thing.title || NO_TITLE}」はまだ下書きです。公開するまで、公開ページではリンクになりません。`;
+    else if (!form.targets.some((e) => e.type === field.to)) words = `まだ${label}がありません。一覧の「${label}」で追加してから選んでください。`;
     el.textContent = words;
     el.hidden = words === '';
   }
@@ -533,17 +533,17 @@ export function createEntries(types, deps) {
     const choose = document.createElement('button');
     choose.type = 'button';
     choose.id = fieldId(field);
-    choose.textContent = value ? '画像を替える…' : '画像を選ぶ…';
+    choose.textContent = value ? '画像を変更…' : '画像を選択…';
     const clear = document.createElement('button');
     clear.type = 'button';
-    clear.textContent = '外す';
+    clear.textContent = '削除';
     clear.hidden = value === '';
     const set = (v) => {
       wrap.dataset.value = v;
       img.hidden = v === '';
       if (v) img.src = v;
       else img.removeAttribute('src');
-      choose.textContent = v ? '画像を替える…' : '画像を選ぶ…';
+      choose.textContent = v ? '画像を変更…' : '画像を選択…';
       clear.hidden = v === '';
       changed();
     };
@@ -553,7 +553,7 @@ export function createEntries(types, deps) {
       const picked = file.files?.[0];
       file.value = '';
       if (!picked) return;
-      entryStatus('画像を送っています…');
+      entryStatus('画像をアップロードしています…');
       let blob;
       try {
         blob = await imageForUpload(picked, maxSideOf(field));
@@ -568,7 +568,7 @@ export function createEntries(types, deps) {
       const res = await deps.call('/media', { data: await base64Of(blob) });
       if (!res.ok) {
         const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。' }[res.reason];
-        entryStatus(deps.said(res, why ?? '画像を送れませんでした。もう一度選んでください。'), 'error');
+        entryStatus(deps.said(res, why ?? '画像をアップロードできませんでした。もう一度選択してください。'), 'error');
         return;
       }
       // Chosen in a form since closed (another thing opened while it was sent): nothing to set.
@@ -612,12 +612,12 @@ export function createEntries(types, deps) {
   function problemWith(field, value) {
     if (value === '') return '';
     if (field.type === 'int') {
-      if (typeof value !== 'number') return '整数で書いてください（例: 3）。';
+      if (typeof value !== 'number') return '整数で入力してください（例: 3）。';
       return Math.abs(value) <= INT_MAX ? '' : '-1000000000〜1000000000 の整数にしてください。';
     }
-    if ((field.type === 'text' || field.type === 'longtext') && length(value) > field.max) return `${field.max} 文字までです（いま ${length(value)} 文字）。`;
-    if (field.type === 'text' && /[\n\r\t]/.test(value)) return '1 行で書いてください。';
-    if (field.type === 'url') return '「https://」か「http://」で始まる URL か、「/」で始まるこのサイトの中の場所を書いてください（空白は使えません）。';
+    if ((field.type === 'text' || field.type === 'longtext') && length(value) > field.max) return `${field.max} 文字以内にしてください（現在 ${length(value)} 文字）。`;
+    if (field.type === 'text' && /[\n\r\t]/.test(value)) return '1 行で入力してください。';
+    if (field.type === 'url') return '「https://」か「http://」で始まる URL、または「/」で始まるサイト内の場所を入力してください（空白は使えません）。';
     return '使えない文字が入っています。';
   }
 
@@ -660,7 +660,7 @@ export function createEntries(types, deps) {
     $('entry-title').textContent = `${form.type.label}：${titleNow()}`;
     const source = check();
     if (source === null) {
-      saveState('直すまで保存しません', 'error');
+      saveState('修正するまで保存されません', 'error');
       return;
     }
     // Back to what is saved: nothing waits, and what was said of the change is over.
@@ -669,7 +669,7 @@ export function createEntries(types, deps) {
       saveState(...savedLine());
       return;
     }
-    saveState('書いています…');
+    saveState('未保存の変更があります');
     form.timer = setTimeout(() => queueSave(), SAVE_DELAY);
   }
 
@@ -688,7 +688,7 @@ export function createEntries(types, deps) {
     const id = form.id;
     const source = check();
     if (source === null || source === form.savedSource) return true;
-    saveState('保存しています…');
+    saveState('保存中…');
     const res = await deps.call(`/pages/${id}/draft`, { source, baseRevision: form.revision });
     // The form holds another thing now: this answer is of a thing it no longer shows.
     if (!form.ready || form.id !== id) return res.ok === true;
@@ -715,13 +715,13 @@ export function createEntries(types, deps) {
       fill(merged, mergedTr);
       saveState('');
       entryStatus(clashes.length > 0
-        ? `ほかの人が先に同じ欄（${clashes.join('、')}）を直していたため、その欄はその人の内容にしました。ほかの欄は、あなたが直した内容を残しています。`
-        : 'ほかの人が先にこの件を保存していました。その人が直した欄とあなたが直した欄を合わせて保存します。', clashes.length > 0 ? 'error' : '');
+        ? `ほかの人が先に同じ欄（${clashes.join('、')}）を編集していたため、その欄はその人の内容にしました。ほかの欄は、あなたの編集内容を残しています。`
+        : 'ほかの人が先にこのデータを保存していました。その人の編集とあなたの編集を合わせて保存します。', clashes.length > 0 ? 'error' : '');
       // What is left of ours goes on top of theirs.
       if (check() !== res.draft.source) return save();
       return false;
     }
-    saveState(res.reason === 'invalid' ? '保存できない値があります' : '保存できませんでした。書いた内容はこの画面に残っています。少しして書き直すと、もう一度保存します。', 'error');
+    saveState(res.reason === 'invalid' ? '保存できない値があります' : '保存できませんでした。入力した内容はこの画面に残っています。しばらくしてから編集すると、もう一度保存します。', 'error');
     return false;
   }
 
@@ -748,7 +748,7 @@ export function createEntries(types, deps) {
       await flush();
       if (!form.ready || form.id !== id) return;
       if (check() === null) {
-        entryStatus('直すまで公開できません。赤字の欄を直してください。', 'error');
+        entryStatus('修正するまで公開できません。赤字の欄を修正してください。', 'error');
         return;
       }
       const missing = firstMissing(form.type, form.savedSource);
@@ -761,12 +761,12 @@ export function createEntries(types, deps) {
       if (form.id !== id) return;
       if (res.ok) {
         Object.assign(form, { live: true, changed: false });
-        entryStatus(`公開しました。${form.type.label}の一覧を載せているページに出ています。`, 'ok');
+        entryStatus(`公開しました。${form.type.label}の一覧を置いたページに表示されます。`, 'ok');
       } else if (res.reason === 'incomplete') {
         missingField(res.field);
       } else if (res.reason === 'stale') {
         await open(form.id);
-        entryStatus('ほかの人がこの件を直していたため、公開しませんでした。読み込み直した内容を確かめて、もう一度押してください。', 'error');
+        entryStatus('ほかの人がこのデータを編集していたため、公開しませんでした。再読み込みした内容を確認して、もう一度押してください。', 'error');
       } else {
         entryStatus(deps.said(res, '公開できませんでした。もう一度押してください。'), 'error');
       }
@@ -777,7 +777,7 @@ export function createEntries(types, deps) {
 
   function missingField(name) {
     const field = form.type.fields.find((f) => f.name === name);
-    entryStatus(`「${field?.label ?? name}」を入れてから公開してください。下書きは保存されています。`, 'error');
+    entryStatus(`「${field?.label ?? name}」を入力してから公開してください。下書きは保存されています。`, 'error');
     $(fieldId(field ?? { name }))?.focus();
   }
 
@@ -789,7 +789,7 @@ export function createEntries(types, deps) {
     if (ok && form.id === id) {
       form.live = false;
       form.changed = true;
-      entryStatus('非公開に戻しました。ページから外れました。書いた内容は下書きに残っています。', 'ok');
+      entryStatus('非公開にしました。ページに表示されなくなりました。内容は下書きに残っています。', 'ok');
       showState();
     }
   }

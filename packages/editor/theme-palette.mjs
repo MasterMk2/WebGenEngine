@@ -60,8 +60,8 @@ const SAMPLE_PAGE = `<Section padding="lg">
 `;
 
 // The swatches of a scheme, beside its name (no words on them).
-const SWATCHES = [['primary', '主な色'], ['subtle', '薄い地'], ['inverse', '濃い地']];
-const MAIN_HINT = '選ぶと、主な色の上の文字（白か黒に近い色）を自動で決めます。配色の文字・薄い地・線・濃い地も主な色に合わせて変わります（詳しい設定で選んだ色はそのままです）。';
+const SWATCHES = [['primary', 'メインカラー'], ['subtle', '薄い色'], ['inverse', '濃い色']];
+const MAIN_HINT = '選ぶと、メインカラーの上の文字色（白か黒に近い色）が自動で決まります。文字色・薄い色・線の色・濃い色もメインカラーに合わせて変わります（詳細設定で選んだ色はそのままです）。';
 
 /** A square of a colour (its colour set through the style object, not an attribute). */
 function swatch(color, className = 'palette-swatch', title = null) {
@@ -113,7 +113,7 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
 
   // ---- the main colour
   const mainId = newId('pm');
-  const mainSwatch = h('input', { type: 'color', 'aria-label': '主な色を色で選ぶ' });
+  const mainSwatch = h('input', { type: 'color', 'aria-label': 'メインカラーを選ぶ' });
   const mainText = h('input', { id: mainId, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-describedby': `${mainId}-note` });
   const mainNote = text('p', 'posts-hint', '');
   mainNote.id = `${mainId}-note`;
@@ -130,7 +130,7 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
   });
   mainText.addEventListener('input', () => {
     const ok = chooseMain(mainText.value.trim());
-    mainNote.textContent = ok || mainText.value.trim() === '' ? MAIN_HINT : '#rrggbb の形で書きます（# と 0〜9・a〜f の 6 文字）。例: #0b57d0';
+    mainNote.textContent = ok || mainText.value.trim() === '' ? MAIN_HINT : '#rrggbb の形で入力します（# と 0〜9・a〜f の 6 文字）。例: #0b57d0';
     mainNote.classList.toggle('problem', !ok && mainText.value.trim() !== '');
   });
   mainText.addEventListener('change', () => {
@@ -150,41 +150,41 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
   });
 
   // ---- the sample and how readable it is
-  const frame = h('iframe', { class: 'palette-frame', title: '見本のページ（選んでいる色と飾り）', sandbox: 'allow-same-origin' });
+  const frame = h('iframe', { class: 'palette-frame', title: 'プレビュー（選択中の色とスタイル）', sandbox: 'allow-same-origin' });
   const frameNote = text('p', 'design-note', '');
   frameNote.hidden = true;
   const readTitle = newId('pr');
   const readList = h('div', { class: 'palette-readable', role: 'status', 'aria-live': 'polite' });
 
   const controls = h('fieldset', { class: 'palette-controls', disabled: readOnly },
-    h('legend', { class: 'sr-only', text: '配色と飾りを選ぶ' }),
+    h('legend', { class: 'sr-only', text: '配色とスタイルを選ぶ' }),
     h('div', { class: 'palette-block' },
       h('h3', { id: listTitle, text: '配色' }),
-      text('p', 'posts-hint', '色の組み合わせを選びます。どれも、文字が読みやすいことを確かめてあります。'),
+      text('p', 'posts-hint', '色の組み合わせを選びます。どれも文字が読みやすいことを確認済みです。'),
       now,
       list),
     h('div', { class: 'palette-block form-field' },
-      h('h3', {}, h('label', { for: mainId, text: '主な色' })),
-      text('p', 'posts-hint', 'ボタン・リンク・見出しの線などの色です。ロゴやお店の色に合わせるときに選びます。左の四角を押して選ぶか、右の欄に色の番号を #rrggbb の形（# と 0〜9・a〜f の 6 文字。例: #0b57d0）で書きます。'),
+      h('h3', {}, h('label', { for: mainId, text: 'メインカラー' })),
+      text('p', 'posts-hint', 'ボタン・リンク・見出しの線などの色です。左の四角を押して選ぶか、右の欄にカラーコード（例: #0b57d0）を入力します。'),
       h('span', { class: 'color-row' }, mainSwatch, mainText),
       mainNote,
       suggestion),
     h('div', { class: 'palette-block' },
-      h('h3', { text: '飾り' }),
+      h('h3', { text: 'スタイル' }),
       ticks.map((x) => x.el)));
   const check = h('section', { class: 'palette-check', 'aria-labelledby': readTitle },
     h('h3', { id: readTitle, text: '読みやすさ' }),
-    text('p', 'posts-hint', '公開ページで文字と地が重なる所ごとに、色の明るさの差（コントラスト比）を確かめています。目安は 4.5 : 1 以上（入力欄の枠は 3 : 1 以上）で、WCAG 2.2 の AA という基準です。保存はできますが、読みにくい所は直すことを勧めます。'),
+    text('p', 'posts-hint', '公開ページの文字と背景の組み合わせごとに、コントラスト比（色の明るさの差）を確認しています。目安は 4.5 : 1 以上（入力欄の枠は 3 : 1 以上）です。読みにくい箇所があっても保存できますが、修正をおすすめします。'),
     readList);
   const body = h('div', { class: 'palette-body' },
     controls,
     h('div', { class: 'palette-side' },
-      h('figure', { class: 'palette-sample' }, h('figcaption', { text: '見本（架空のページ）' }), frame, frameNote),
+      h('figure', { class: 'palette-sample' }, h('figcaption', { text: 'プレビュー（架空のページ）' }), frame, frameNote),
       check));
   host.replaceChildren(
     h('div', { class: 'palette-head' },
-      h('h2', { text: '配色と飾り' }),
-      text('p', 'posts-hint', 'ここで選ぶと、下の「詳しい設定」の値も変わります。「保存する」を押すまで、サイトのページは変わりません。')),
+      h('h2', { text: '配色とスタイル' }),
+      text('p', 'posts-hint', 'ここで選ぶと、下の「詳細設定」の値も変わります。「保存」を押すまで、サイトには反映されません。')),
     body);
   mainNote.textContent = MAIN_HINT;
 
@@ -199,7 +199,7 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
     try {
       renderer = createRenderer(schema, draft, baseCss);
     } catch {
-      frameNote.textContent = made ? '詳しい設定の欄に直すところがあるため、見本は直す前の色のままです。' : 'このテーマには書き出せない値があるため、見本を出せません。詳しい設定の赤字か、上の知らせを見てください。';
+      frameNote.textContent = made ? '詳細設定に誤りがあるため、プレビューは変更前の色のままです。' : 'このテーマには使えない値があるため、プレビューを表示できません。詳細設定の赤字か、上のメッセージを確認してください。';
       frameNote.hidden = false;
       return;
     }
@@ -228,7 +228,7 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
   });
   baseCssLoaded.then(() => {
     if (baseCss === null) {
-      frameNote.textContent = '見本を出すための部品を読み込めませんでした。色と飾りは選べます。';
+      frameNote.textContent = 'プレビューを読み込めませんでした。色とスタイルは選べます。';
       frameNote.hidden = false;
       return;
     }
@@ -247,14 +247,14 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
     if (key === saidReadable) return;
     saidReadable = key;
     const items = [];
-    if (r.unread.length > 0) items.push(text('p', 'palette-unread', `正しい形でない色があるため、その色を使う所は確かめていません: ${r.unread.map(colorWord).join('、')}`));
+    if (r.unread.length > 0) items.push(text('p', 'palette-unread', `形式が正しくない色があるため、その色を使う箇所は確認していません: ${r.unread.map(colorWord).join('、')}`));
     if (r.failing.length > 0) {
-      items.push(text('p', 'palette-bad', `読みにくい所が ${r.failing.length} か所あります。`));
+      items.push(text('p', 'palette-bad', `読みにくい箇所が ${r.failing.length} か所あります。`));
       items.push(h('ul', {}, r.failing.map((p) => text('li', '', failureWords(p)))));
-      if (suggested !== null) items.push(text('p', 'posts-hint', '主な色がかかわる所は、「主な色」の下の案で直せます。'));
-      else if (!readOnly) items.push(text('p', 'posts-hint', '配色の候補から選び直すと、どこも読みやすくなります。'));
+      if (suggested !== null) items.push(text('p', 'posts-hint', 'メインカラーが関係する箇所は、「メインカラー」の下の提案で修正できます。'));
+      else if (!readOnly) items.push(text('p', 'posts-hint', '配色の候補から選び直すと、すべて読みやすくなります。'));
     } else if (r.unread.length === 0) {
-      items.push(text('p', 'palette-good', `どの所も目安を満たしています（${PAIRS.length} の組み合わせ）。`));
+      items.push(text('p', 'palette-good', `すべての箇所が目安を満たしています（${PAIRS.length} の組み合わせ）。`));
     }
     readList.replaceChildren(...items);
     note.hidden = r.failing.length === 0;
@@ -280,13 +280,13 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
     }
     const first = s.failing[0];
     const more = s.failing.length > 1 ? `など ${s.failing.length} か所` : '';
-    const why = `この主な色では、${first.words}${more}が読みにくくなります。`;
+    const why = `このメインカラーでは、${first.words}${more}が読みにくくなります。`;
     if (s.sameColor) {
       const words = s.theme.color['on-primary'] === '#ffffff' ? '白' : '黒に近い色';
-      suggestion.replaceChildren(text('p', '', `${why}主な色の上の文字を${words}にすれば、どこも読めます。`),
-        h('button', { type: 'button', text: `主な色の上の文字を${words}にする`, onclick: () => setDraft(withMainColor(draft, s.color)) }));
+      suggestion.replaceChildren(text('p', '', `${why}メインカラーの上の文字色を${words}にすると、すべて読みやすくなります。`),
+        h('button', { type: 'button', text: `メインカラー上の文字を${words}にする`, onclick: () => setDraft(withMainColor(draft, s.color)) }));
     } else {
-      suggestion.replaceChildren(text('p', '', `${why}同じ色合いで${s.darker ? '少し濃く' : '少し明るく'}した色なら、どこも読めます。`),
+      suggestion.replaceChildren(text('p', '', `${why}同じ色合いで${s.darker ? '少し濃く' : '少し明るく'}した色なら、すべて読みやすくなります。`),
         h('div', { class: 'palette-suggest-row' },
           swatch(s.color, 'palette-swatch big'),
           h('code', { text: s.color }),
@@ -300,11 +300,11 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
     body.inert = sending;
     const of = paletteOf(draft);
     for (const { p, radio } of radios) radio.checked = of?.palette === p;
-    if (of === null) now.textContent = '今の配色: 候補にない色（詳しい設定で選んだ色）';
-    else if (!of.mainChanged) now.textContent = `今の配色: ${of.palette.name}`;
+    if (of === null) now.textContent = '現在の配色: 候補にない色（詳細設定で選んだ色）';
+    else if (!of.mainChanged) now.textContent = `現在の配色: ${of.palette.name}`;
     else {
       const named = of.from.includes(basedOn) ? basedOn : of.from.length === 1 ? of.from[0] : null;
-      now.textContent = named !== null ? `今の配色: ${named.name}（主な色を変えたもの）` : '今の配色: 候補の配色の主な色を変えたもの';
+      now.textContent = named !== null ? `現在の配色: ${named.name}（メインカラーを変更）` : '現在の配色: 候補の配色のメインカラーを変更したもの';
     }
     const primary = typeof draft?.color?.primary === 'string' ? draft.color.primary : '';
     const solid = parseColor(primary);

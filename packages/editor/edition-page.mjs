@@ -83,10 +83,10 @@ async function thisSite(line, what) {
   const back = document.querySelector('.toolbar a.link[href="editions.html"]');
   if (back !== null) {
     back.href = 'posts.html';
-    back.textContent = '‹ 一覧へ戻る';
+    back.textContent = '‹ 一覧に戻る';
   }
   if (!account.can.includes('admin')) {
-    status(line, `${what}を変えられるのは管理者だけです。`, 'error');
+    status(line, `${what}を変更できるのは管理者だけです。`, 'error');
     return null;
   }
   const label = ping.site === true && typeof ping.siteName === 'string' && ping.siteName !== '' ? ping.siteName
@@ -108,13 +108,13 @@ export async function thisEdition(line, what) {
   const res = await call('/editions');
   const list = readList(res);
   if (list === null) {
-    status(line, res.reason === 'not-found' ? 'この編集サーバーには、年のサイトがありません。' : manageRefusal(res, '年のサイトの一覧を読めませんでした。'), 'error');
+    status(line, res.reason === 'not-found' ? 'エディションがありません。' : manageRefusal(res, 'エディションの一覧を読み込めませんでした。'), 'error');
     return null;
   }
   const id = editionAbout(location.hash, location.pathname) ?? list.editions.find((x) => x.state === 'live')?.id;
   const e = list.editions.find((x) => x.id === id) ?? null;
   if (e === null) {
-    status(line, `この年のサイトは見つかりません（外されたかもしれません）。「年のサイト」の一覧から開き直してください。`, 'error');
+    status(line, `このエディションが見つかりません（削除された可能性があります）。「エディション」の一覧から開き直してください。`, 'error');
     return null;
   }
   document.title = `${e.label}の${what} – WebGenEngine`;
@@ -123,10 +123,10 @@ export async function thisEdition(line, what) {
 
 /** The line under the heading: which edition, and what saving does to it. */
 export function editionNote(e, what) {
-  if (single) return text('p', 'edition-note', '保存すると、公開しているすべてのページがすぐに書き直されます。');
-  if (e.state === 'past') return text('p', 'edition-note', `${STATE_WORDS.past}のサイトは直せません。${what}を見るだけです。`);
-  if (e.state === 'live') return text('p', 'edition-note', '公開中のサイトです。保存すると、公開中のすべてのページがすぐに書き直されます。');
-  return text('p', 'edition-note', `${STATE_WORDS.preparing}のサイトです。保存すると、下見の場所の公開したページを書き直します。`);
+  if (single) return text('p', 'edition-note', '保存すると、公開中のすべてのページにすぐ反映されます。');
+  if (e.state === 'past') return text('p', 'edition-note', `${STATE_WORDS.past}のエディションは編集できません。${what}は表示のみです。`);
+  if (e.state === 'live') return text('p', 'edition-note', '公開中のエディションです。保存すると、公開中のすべてのページにすぐ反映されます。');
+  return text('p', 'edition-note', `${STATE_WORDS.preparing}のエディションです。保存すると、確認用サイトの公開済みページに反映されます。`);
 }
 
 // Another edition named after # (the address changed in place): the page is opened anew for it.

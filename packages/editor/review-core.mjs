@@ -135,7 +135,7 @@ export function ownToSee(reviews) {
 /** What a request says in its page's row of the list: { text, tone }, or null (taken back). */
 export function markOf(review) {
   if (!review) return null;
-  if (review.state === 'open') return { text: review.changed ? '公開の依頼中（依頼のあとに書き直しあり）' : '公開の依頼中', tone: 'waiting' };
+  if (review.state === 'open') return { text: review.changed ? '公開依頼中（依頼後に変更あり）' : '公開依頼中', tone: 'waiting' };
   if (review.state === 'rejected') return { text: '差し戻し', tone: 'rejected' };
   if (review.state === 'published') return { text: '依頼は公開済み', tone: 'done' };
   return null;
@@ -155,23 +155,23 @@ export function barWords(review, { canPublish, when }) {
   if (!review) return null;
   const note = review.note ? `ひとこと：「${review.note}」` : '';
   if (review.state === 'open' && !review.mine) {
-    const next = canPublish ? '公開すると、この依頼は片付きます。差し戻すときは一覧の「確認待ち」から。' : '編集者か管理者が確認します。';
+    const next = canPublish ? '公開すると、この依頼は完了します。差し戻すときは一覧の「確認待ち」から操作します。' : '編集者か管理者が確認します。';
     return {
-      text: [`公開の依頼があります（${whoWhen(review.by, review.at, when)}）。`, note, review.changed ? '依頼のあとで書き直されています。' : '', next].filter(Boolean).join(''),
+      text: [`公開の依頼があります（${whoWhen(review.by, review.at, when)}）。`, note, review.changed ? '依頼後に変更されています。' : '', next].filter(Boolean).join(''),
       tone: 'waiting',
     };
   }
   if (review.state === 'open') {
     return {
       text: review.changed
-        ? `公開を依頼しています（${when(review.at)}）。依頼のあとで書き直しました。届いているのは依頼したときの内容です。書き直しも見てほしいときは、依頼し直してください。`
+        ? `公開を依頼しています（${when(review.at)}）。依頼後に変更しました。確認されるのは依頼したときの内容です。変更も確認してほしいときは、依頼し直してください。`
         : `公開を依頼しています（${when(review.at)}）。編集者か管理者が確認します。`,
       tone: 'waiting',
     };
   }
   if (review.state === 'rejected') {
     return {
-      text: `差し戻されました（${whoWhen(review.decidedBy, review.decidedAt, when)}）。理由：「${review.reason}」${review.mine ? '直してから、もう一度依頼してください。' : ''}`,
+      text: `差し戻されました（${whoWhen(review.decidedBy, review.decidedAt, when)}）。理由：「${review.reason}」${review.mine ? '修正してから、もう一度依頼してください。' : ''}`,
       tone: 'rejected',
     };
   }
@@ -179,7 +179,7 @@ export function barWords(review, { canPublish, when }) {
     return {
       text: review.asRequested
         ? `依頼した内容が公開されました（${whoWhen(review.decidedBy, review.decidedAt, when)}）。`
-        : `依頼のあとで、ほかの内容が公開されました（${whoWhen(review.decidedBy, review.decidedAt, when)}）。依頼は片付きました。`,
+        : `依頼後に、ほかの内容が公開されました（${whoWhen(review.decidedBy, review.decidedAt, when)}）。依頼は完了しました。`,
       tone: 'done',
     };
   }
@@ -195,12 +195,12 @@ export function askButton(review) {
 
 /** The words for a refusal of a request, a taking back, a sending back or a publish of one. */
 export const REFUSED = {
-  stale: '別の画面で保存された変更があります。読み直してから、もう一度押してください。',
-  same: '公開中の内容と同じです。書き直してから依頼してください。',
-  changed: '依頼のあとで書き直されているため、依頼された内容としては公開できません。書き手にもう一度依頼してもらうか、エディタで開いて、いまの内容を見てから公開してください。',
-  closed: 'この依頼は、もう確認待ちではありません（取り下げられたか、ほかの人が答えました）。',
+  stale: '別の画面で保存された変更があります。再読み込みしてから、もう一度押してください。',
+  same: '公開中の内容と同じです。変更してから依頼してください。',
+  changed: '依頼後に変更されているため、依頼された内容としては公開できません。書き手にもう一度依頼してもらうか、エディタで開いて今の内容を確認してから公開してください。',
+  closed: 'この依頼は、もう確認待ちではありません（取り下げられたか、ほかの人が対応しました）。',
   'not-yours': 'ほかの人の依頼は取り下げられません。',
   entry: 'この種類のものは、まだ公開を依頼できません。',
   deleted: 'このページは削除されています。',
-  'path-occupied': 'アドレスの場所に、このエディタで書いていないファイルがあるため公開できません。アドレスを変えるか、サイトの管理者に相談してください。',
+  'path-occupied': 'アドレスに、WebGenEngine 以外で置かれたファイルがあるため公開できません。アドレスを変更するか、サーバー管理者にファイルの削除か移動を依頼してください。',
 };

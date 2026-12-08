@@ -152,7 +152,7 @@ function buttons() {
   $('undo').disabled = sending;
   $('add-type').disabled = sending || readOnly || form.decl.types.length >= LIMITS.types;
   $('add-type-note').hidden = form.decl.types.length < LIMITS.types;
-  $('add-type-note').textContent = `型は ${LIMITS.types} 個までです。`;
+  $('add-type-note').textContent = `データの種類は ${LIMITS.types} 個までです。`;
 }
 
 function drawNav() {
@@ -161,7 +161,7 @@ function drawNav() {
     h('button', { type: 'button', class: 'types-item', 'aria-current': i === sel ? 'true' : null, 'data-k': `nav.${i}`, onclick: () => choose(i) },
       h('span', { class: 'types-item-name', text: typeWords(t) }),
       h('span', { class: 'types-item-id', text: t.id }),
-      i === problemIn ? text('span', 'types-item-problem', '直すところがあります') : null))));
+      i === problemIn ? text('span', 'types-item-problem', '修正が必要です') : null))));
 }
 
 function choose(i, focus = `nav.${i}`) {
@@ -201,8 +201,8 @@ function drawEditor(open) {
   if (t === null) {
     const had = loaded.types !== null && Array.isArray(loaded.types.types) && loaded.types.types.length > 0;
     box.replaceChildren(text('p', 'types-empty', had
-      ? '型をすべて消しました。保存すると、データの型をすべて外します（件は消えませんが、ページに出なくなります）。「直す前に戻す」で戻せます。'
-      : 'まだ型がありません。「＋ 型を足す」から作ります。'));
+      ? 'データの種類をすべて削除しました。保存すると、データ自体は残りますが、ページに表示されなくなります。保存前なら「変更を取り消す」で元に戻せます。'
+      : 'データの種類はまだありません。「＋ データの種類を追加」から作成します。'));
     return;
   }
   const i = sel;
@@ -212,9 +212,9 @@ function drawEditor(open) {
 
   // ------------------------------------------------ its names
   parts.push(part(k('type'), '名前', '',
-    noted(k('label'), '型の名前', h('input', { value: t.label ?? '', autocomplete: 'off', 'data-k': k('label'), oninput: typing((v) => setTypeKey(form, sel, 'label', v)) }), '例: 出展。エディタの一覧と、件を入力する画面に出ます。'),
-    ...langs.map(({ lang, words }) => noted(k(`word.${lang}`), `${words}での名前`, h('input', { value: t.i18n?.[lang]?.label ?? '', lang, autocomplete: 'off', 'data-k': k(`word.${lang}`), oninput: typing((v) => setWords(form, sel, ['i18n', lang, 'label'], v)) }), `${words}のページに出ます。空なら上の名前のままです。`)),
-    idField(k('id'), '英字の名前', t.id, m, 'type', {
+    noted(k('label'), 'データの種類の名前', h('input', { value: t.label ?? '', autocomplete: 'off', 'data-k': k('label'), oninput: typing((v) => setTypeKey(form, sel, 'label', v)) }), '例: 出展。ページ一覧と、データの入力画面に表示されます。'),
+    ...langs.map(({ lang, words }) => noted(k(`word.${lang}`), `${words}での名前`, h('input', { value: t.i18n?.[lang]?.label ?? '', lang, autocomplete: 'off', 'data-k': k(`word.${lang}`), oninput: typing((v) => setWords(form, sel, ['i18n', lang, 'label'], v)) }), `${words}のページに表示されます。空欄のときは上の名前が表示されます。`)),
+    idField(k('id'), '識別名（英字）', t.id, m, 'type', {
       onunlock: () => apply(stopAuto(form, sel), { focus: k('id') }),
       ontype: (was, v) => typeIdTyped(was, sel, v.trim()),
     })));
@@ -222,67 +222,67 @@ function drawEditor(open) {
 
   // ------------------------------------------------ its fields
   const fieldList = h('ol', { class: 'type-fields' }, t.fields.map((f, j) => fieldRow(t, f, j)));
-  const add = h('button', { type: 'button', 'data-k': k('add-field'), disabled: t.fields.length >= LIMITS.fields, onclick: () => apply(addField(form, sel), { focus: k(`f${t.fields.length}.label`) }) }, '＋ 項目を足す');
-  parts.push(part(k('fields'), '項目', '件を入力する画面の欄です。上から順に並びます。', fieldList, h('p', { class: 'edition-tools' }, add),
+  const add = h('button', { type: 'button', 'data-k': k('add-field'), disabled: t.fields.length >= LIMITS.fields, onclick: () => apply(addField(form, sel), { focus: k(`f${t.fields.length}.label`) }) }, '＋ 項目を追加');
+  parts.push(part(k('fields'), '項目', 'データの入力画面の入力欄です。上から順に表示されます。', fieldList, h('p', { class: 'edition-tools' }, add),
     t.fields.length >= LIMITS.fields ? text('p', 'posts-hint', `項目は ${LIMITS.fields} 個までです。`) : null));
 
   // ------------------------------------------------ how its list is shown
-  const title = h('select', { 'data-k': k('title'), onchange: (e) => apply(setTypeKey(form, sel, 'title', e.target.value === '' ? null : nameAt(e.target.value))) }, fieldOptions(t, 'title', t.title, '選んでください'));
-  parts.push(part(k('list'), '一覧での出し方', '',
-    noted(k('title'), '題名にする項目', title, 'カード・表・ロゴの名前になります。「1 行の文字」の項目から選びます。'),
-    ordered(k('sort'), '並べる順', t, 'sort', t.sort ?? [], (list) => setTypeKey(form, sel, 'sort', list.length > 0 ? list : null),
-      `上から順に比べます（${PLACES.sort.max} つまで）。選択肢は選択肢の順、整数は数の順、文字は文字の順です。決めないと題名の順です。`),
+  const title = h('select', { 'data-k': k('title'), onchange: (e) => apply(setTypeKey(form, sel, 'title', e.target.value === '' ? null : nameAt(e.target.value))) }, fieldOptions(t, 'title', t.title, '選択してください'));
+  parts.push(part(k('list'), '一覧での表示', '',
+    noted(k('title'), 'タイトルにする項目', title, 'カード・表・ロゴに表示する名前です。「1 行テキスト」の項目から選びます。'),
+    ordered(k('sort'), '並び順', t, 'sort', t.sort ?? [], (list) => setTypeKey(form, sel, 'sort', list.length > 0 ? list : null),
+      `上の項目から優先して並べます（${PLACES.sort.max} つまで）。選択肢は選択肢の順、整数は数の順、テキストは文字の順です。指定しないとタイトルの順です。`),
     pagePicker(t, k)));
   notes.set(k('words'), notes.get(k('type')));
 
   // ------------------------------------------------ the card
   const card = t.card ?? {};
-  parts.push(part(k('card'), 'カードで並べるとき', 'ページの一覧を「カード」で出すときの、項目の置き場所です。何も選ばないと、題名だけのカードになります。',
+  parts.push(part(k('card'), 'カードで表示するとき', 'データ一覧を「カード」で表示するときの、項目の配置です。何も選ばないと、タイトルだけのカードになります。',
     h('div', { class: 'look-grid' }, CARD_PLACES.map(([place, words]) => (place === 'meta'
-      ? ordered(k('card.meta'), words, t, 'card.meta', Array.isArray(card.meta) ? card.meta : [], (list) => setCard(form, sel, 'meta', list), '見出しと値を組にして並べます。')
-      : field(words, h('select', { 'data-k': k(`card.${place}`), onchange: (e) => apply(setCard(form, sel, place, e.target.value === '' ? '' : nameAt(e.target.value))) }, fieldOptions(t, `card.${place}`, card[place], '出さない'))).el)))));
+      ? ordered(k('card.meta'), words, t, 'card.meta', Array.isArray(card.meta) ? card.meta : [], (list) => setCard(form, sel, 'meta', list), '項目名と値を組にして表示します。')
+      : field(words, h('select', { 'data-k': k(`card.${place}`), onchange: (e) => apply(setCard(form, sel, place, e.target.value === '' ? '' : nameAt(e.target.value))) }, fieldOptions(t, `card.${place}`, card[place], '表示しない'))).el)))));
 
   // ------------------------------------------------ the table and the logo
-  parts.push(part(k('table'), '表で並べるとき', '',
+  parts.push(part(k('table'), '表で表示するとき', '',
     ordered(k('table.cols'), '表の列', t, 'table', Array.isArray(t.table) ? t.table : [], (list) => setTypeKey(form, sel, 'table', list.length > 0 ? list : null),
-      `左から順に並びます（${PLACES.table.max} 個まで）。見出しは項目の名前です。列を選ぶまで、この型は表では並べられません。`)));
+      `左から順に表示されます（${PLACES.table.max} 個まで）。列の見出しは項目名です。列を選ぶまで、このデータの種類は表で表示できません。`)));
   notes.set(k('table'), notes.get(k('table')) ?? notes.get(k('table.cols')));
   const logo = t.logo ?? {};
   const logoUrl = typeof logo.url === 'string' ? logo.url : '';
-  parts.push(part(k('logo'), 'ロゴで並べるとき', '名前は題名の項目です。絵を選ぶまで、この型はロゴでは並べられません。',
+  parts.push(part(k('logo'), 'ロゴで表示するとき', 'ロゴの名前にはタイトルの項目を使います。画像を選ぶまで、このデータの種類はロゴで表示できません。',
     h('div', { class: 'look-grid' },
-      field('絵（画像の項目）', h('select', { 'data-k': k('logo.image'), onchange: (e) => apply(setLogo(form, sel, e.target.value === '' ? '' : nameAt(e.target.value), logoUrl)) }, fieldOptions(t, 'logo.image', logo.image, '出さない'))).el,
-      field('押したときの行き先（アドレスの項目）', h('select', { 'data-k': k('logo.url'), disabled: typeof logo.image !== 'string', onchange: (e) => apply(setLogo(form, sel, logo.image, e.target.value === '' ? '' : nameAt(e.target.value))) }, fieldOptions(t, 'logo.url', logo.url, 'なし（押せないロゴ）'))).el)));
+      field('ロゴ画像（画像の項目）', h('select', { 'data-k': k('logo.image'), onchange: (e) => apply(setLogo(form, sel, e.target.value === '' ? '' : nameAt(e.target.value), logoUrl)) }, fieldOptions(t, 'logo.image', logo.image, '表示しない'))).el,
+      field('リンク先（アドレスの項目）', h('select', { 'data-k': k('logo.url'), disabled: typeof logo.image !== 'string', onchange: (e) => apply(setLogo(form, sel, logo.image, e.target.value === '' ? '' : nameAt(e.target.value))) }, fieldOptions(t, 'logo.url', logo.url, 'なし（リンクしない）'))).el)));
 
   // ------------------------------------------------ links to the things of other types
   const refs = t.fields.map((f, j) => [f, j]).filter(([f]) => f.type === 'ref');
   const shown = t.fields.map((f, j) => [f, j]).filter(([f]) => PLACES['links.shown'].kinds.includes(f.type));
   const links = t.links ?? {};
-  parts.push(part(k('links'), 'ほかの型の件へのリンク', refs.length === 0 ? '種類が「ほかの型の件」の項目があると、カードの題名や表の欄を、その件へのリンクにできます。' : 'カードの題名や表の欄を、項目が指す件へのリンクにします。',
+  parts.push(part(k('links'), 'ほかのデータへのリンク', refs.length === 0 ? '入力形式が「データの参照」の項目があると、カードのタイトルや表の列を、参照先のデータへのリンクにできます。' : 'カードのタイトルや表の列を、参照先のデータへのリンクにします。',
     ...refs.map(([r, rj]) => {
       const target = form.decl.types.find((x) => x.id === r.to);
       return h('fieldset', { class: 'form-field form-choices type-links' },
-        h('legend', {}, '「', h('span', { 'data-field-word': String(rj) }, fieldWords(r)), '」が指す件へのリンクにする項目'),
-        shown.length === 0 ? text('p', 'posts-hint', '合う項目（1 行の文字・選択肢）がありません。') : null,
+        h('legend', {}, '「', h('span', { 'data-field-word': String(rj) }, fieldWords(r)), '」の参照先へのリンクにする項目'),
+        shown.length === 0 ? text('p', 'posts-hint', '使える項目（1 行テキスト・選択肢）がありません。') : null,
         ...shown.map(([f, fj]) => h('label', {}, h('input', { type: 'checkbox', checked: links[f.name] === r.name, 'data-k': k(`link.${rj}.${fj}`), onchange: (e) => apply(setLink(form, sel, nameAt(fj), e.target.checked ? nameAt(rj) : null)) }), ' ', h('span', { 'data-field-word': String(fj) }, fieldWords(f)))),
-        target !== undefined && target.page === undefined ? text('p', 'posts-hint', `「${typeWords(target)}」の型に「並べるページ」が無いので、今はリンクにならず文字だけ出ます。`) : null);
+        target !== undefined && target.page === undefined ? text('p', 'posts-hint', `データの種類「${typeWords(target)}」に「データを表示するページ」が設定されていないため、リンクにならず文字だけが表示されます。`) : null);
     })));
 
   // ------------------------------------------------ the type itself
   const where = h('p', { class: 'edition-tools type-tools' },
-    h('button', { type: 'button', 'data-k': k('up'), disabled: i === 0, onclick: () => moved(sel - 1) }, '前へ移す'),
-    h('button', { type: 'button', 'data-k': k('down'), disabled: i === form.decl.types.length - 1, onclick: () => moved(sel + 1) }, '後ろへ移す'),
-    h('button', { type: 'button', class: 'danger type-remove', 'data-k': k('remove'), onclick: () => removeThis() }, 'この型を消す'));
+    h('button', { type: 'button', 'data-k': k('up'), disabled: i === 0, onclick: () => moved(sel - 1) }, '前へ移動'),
+    h('button', { type: 'button', 'data-k': k('down'), disabled: i === form.decl.types.length - 1, onclick: () => moved(sel + 1) }, '後ろへ移動'),
+    h('button', { type: 'button', class: 'danger type-remove', 'data-k': k('remove'), onclick: () => removeThis() }, 'このデータの種類を削除'));
   box.replaceChildren(h('h2', { class: 'type-heading' }, h('span', { 'data-type-word': String(i) }, typeWords(t))), ...parts, readOnly ? null : where);
   for (const d of box.querySelectorAll('details[data-k]')) if (open.has(d.dataset.k)) d.open = true;
 }
 
-/** A type's or a field's id: fixed once saved; one made here follows its names until "変える", then is typed. */
+/** A type's or a field's id: fixed once saved; one made here follows its names until "変更", then is typed. */
 function idField(key, label, value, mark, kind, { onunlock, ontype }) {
-  const rule = kind === 'type' ? '英小文字で始めて、英小文字・数字 16 文字まで' : '英小文字で始めて、英小文字・数字・_ 32 文字まで';
+  const rule = kind === 'type' ? '英小文字で始まる、英小文字・数字の 16 文字以内' : '英小文字で始まる、英小文字・数字・_ の 32 文字以内';
   if (!mark.isNew) {
     const code = h('code', { class: 'type-code', text: value });
-    const one = h('div', { class: 'form-field' }, text('span', 'form-label', label), code, h('p', { class: 'posts-hint', text: '件の中身がこの名前で保存されているので、変えられません。' }));
+    const one = h('div', { class: 'form-field' }, text('span', 'form-label', label), code, h('p', { class: 'posts-hint', text: 'データがこの識別名で保存されているため、変更できません。' }));
     notes.set(key, { input: null, note: one.lastChild });
     one.lastChild.dataset.hint = one.lastChild.textContent;
     return one;
@@ -290,13 +290,13 @@ function idField(key, label, value, mark, kind, { onunlock, ontype }) {
   if (mark.auto) {
     const one = h('div', { class: 'form-field' }, text('span', 'form-label', label),
       h('span', { class: 'type-id' }, h('code', { class: 'type-code', 'data-id-of': kind === 'type' ? 't' : key.replace(/^t\d+\.(f\d+)\.name$/, '$1') }, value),
-        h('button', { type: 'button', 'data-k': `${key}-change`, onclick: onunlock }, '変える')),
-      h('p', { class: 'posts-hint', text: `名前から作ります（英字の無い名前なら仮の名前のまま）。保存したあとは変えられません。` }));
+        h('button', { type: 'button', 'data-k': `${key}-change`, onclick: onunlock }, '変更')),
+      h('p', { class: 'posts-hint', text: `名前から自動で作成します（名前に英字が無いときは仮の識別名になります）。保存後は変更できません。` }));
     notes.set(key, { input: null, note: one.lastChild });
     one.lastChild.dataset.hint = one.lastChild.textContent;
     return one;
   }
-  return noted(key, label, h('input', { value, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-k': key, ...fromEntry(ontype) }), `${rule}。保存したあとは変えられません。`);
+  return noted(key, label, h('input', { value, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-k': key, ...fromEntry(ontype) }), `${rule}。保存後は変更できません。`);
 }
 
 /** The fields chosen for a place in an order of their own (the order things are sorted by, a table's columns, the card's pairs). */
@@ -309,15 +309,15 @@ function ordered(key, label, t, place, chosen, set, hint) {
     const words = j < 0 ? name : fieldWords(t.fields[j]);
     return h('li', { class: 'type-chip' },
       h('span', j < 0 ? {} : { 'data-field-word': String(j) }, words),
-      n > 0 ? h('button', { type: 'button', 'data-k': `${key}.${n}.up`, 'aria-label': `${label}で「${words}」を前へ`, onclick: () => apply(set(chosen.map((x, q) => (q === n - 1 ? chosen[n] : q === n ? chosen[n - 1] : x))), { focus: n - 1 > 0 ? `${key}.${n - 1}.up` : `${key}.${n - 1}.out` }) }, '↑') : null,
-      h('button', { type: 'button', 'data-k': `${key}.${n}.out`, 'aria-label': `${label}から「${words}」を外す`, onclick: () => apply(set(chosen.filter((_, q) => q !== n)), { focus: `${key}.add` }) }, '×'));
+      n > 0 ? h('button', { type: 'button', 'data-k': `${key}.${n}.up`, 'aria-label': `${label}で「${words}」を前へ移動`, onclick: () => apply(set(chosen.map((x, q) => (q === n - 1 ? chosen[n] : q === n ? chosen[n - 1] : x))), { focus: n - 1 > 0 ? `${key}.${n - 1}.up` : `${key}.${n - 1}.out` }) }, '↑') : null,
+      h('button', { type: 'button', 'data-k': `${key}.${n}.out`, 'aria-label': `${label}から「${words}」を削除`, onclick: () => apply(set(chosen.filter((_, q) => q !== n)), { focus: `${key}.add` }) }, '×'));
   }));
   const left = t.fields.map((f, j) => [f, j]).filter(([f]) => PLACES[place].kinds.includes(f.type) && !chosen.includes(f.name));
   const add = chosen.length < max && left.length > 0
-    ? h('select', { 'data-k': `${key}.add`, 'aria-label': `${label}に足す項目`, onchange: (e) => e.target.value !== '' && apply(set([...chosen, nameAt(e.target.value)]), { focus: `${key}.add` }) },
-      h('option', { value: '', text: '足す…' }), left.map(([f, j]) => h('option', { value: String(j), 'data-field-word': String(j) }, fieldWords(f))))
+    ? h('select', { 'data-k': `${key}.add`, 'aria-label': `${label}に追加する項目`, onchange: (e) => e.target.value !== '' && apply(set([...chosen, nameAt(e.target.value)]), { focus: `${key}.add` }) },
+      h('option', { value: '', text: '追加…' }), left.map(([f, j]) => h('option', { value: String(j), 'data-field-word': String(j) }, fieldWords(f))))
     : null;
-  const note = h('p', { class: 'posts-hint', text: chosen.length >= max ? `${hint}（もう ${max} 個です）` : left.length === 0 && chosen.length === 0 ? `${hint}（合う項目がありません）` : hint });
+  const note = h('p', { class: 'posts-hint', text: chosen.length >= max ? `${hint}上限の ${max} つに達しています。` : left.length === 0 && chosen.length === 0 ? `${hint}（使える項目がありません）` : hint });
   note.dataset.hint = note.textContent;
   notes.set(key, { input: null, note });
   return h('div', { class: 'form-field type-ordered' }, h('span', { class: 'form-label', id }, label), chosen.length > 0 ? list : null, add, note);
@@ -325,9 +325,9 @@ function ordered(key, label, t, place, chosen, set, hint) {
 
 /** What the page chosen does (null: none). */
 function pageHint(page) {
-  if (page === null) return '決めないと、ほかの型の件からこの型の件へのリンクは作らず、文字だけ出します。';
+  if (page === null) return '指定しないと、ほかのデータからの参照はリンクにならず、文字だけが表示されます。';
   const listed = Array.isArray(pages) && pages.some((p) => p.path === page);
-  return `ほかの型の件からのリンクは、このページ（${pageAddress(page)}）のその件の所へ飛びます。${Array.isArray(pages) && !listed ? 'このアドレスのページはまだありません（作ると使えます）。' : ''}`;
+  return `ほかのデータからのリンクは、このページ（${pageAddress(page)}）の該当するデータの位置に移動します。${Array.isArray(pages) && !listed ? 'このアドレスのページはまだありません（作成すると使えます）。' : ''}`;
 }
 
 /** The page the type's things are listed on: one of the edition's pages, or an address typed ("ほかのアドレス…"). */
@@ -346,11 +346,11 @@ function pagePicker(t, k) {
     pageTyped.delete(sel);
     apply(setTypeKey(form, sel, 'page', v === '' ? null : v));
   } },
-  h('option', { value: '', text: '（決めない）' }),
+  h('option', { value: '', text: '（指定しない）' }),
   ...(Array.isArray(pages) ? pages : page !== null ? [{ path: page, label: pageAddress(page) }] : []).map((p) => h('option', { value: p.path, text: p.label })),
-  h('option', { value: OTHER, text: 'ほかのアドレス…' }));
+  h('option', { value: OTHER, text: 'ほかのアドレスを入力…' }));
   select.value = other ? OTHER : page ?? '';
-  const out = [pages !== null ? noted(k('page'), 'この型の件を並べるページ', select, pages === undefined ? 'ページの一覧を読み込んでいます…' : pageHint(page)) : null];
+  const out = [pages !== null ? noted(k('page'), 'データを表示するページ', select, pages === undefined ? 'ページ一覧を読み込んでいます…' : pageHint(page)) : null];
   if (other) {
     const input = h('input', { value: typed ?? (page === null ? '' : pageAddress(page)), autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', inputmode: 'url', 'data-k': k('page-other'), oninput: (e) => {
       pageTyped.set(sel, e.target.value);
@@ -360,10 +360,10 @@ function pagePicker(t, k) {
       const at = notes.get(k('page'));
       if (at !== undefined && !at.note.classList.contains('problem')) at.note.textContent = at.note.dataset.hint = `${pages === null ? lost : ''}${pageHint(path)}`;
     } });
-    const lost = 'ページの一覧を読めなかったので、アドレスを打ってください（例: /exhibitors）。';
+    const lost = 'ページ一覧を読み込めなかったため、アドレスを入力してください（例: /exhibitors）。';
     out.push(pages === null
-      ? noted(k('page'), 'この型の件を並べるページのアドレス', input, `${lost}${pageHint(page)}`)
-      : field('アドレス（例: /exhibitors）', input, 'サイトの根からのアドレスです。まだ無いページでもかまいません。').el);
+      ? noted(k('page'), 'データを表示するページのアドレス', input, `${lost}${pageHint(page)}`)
+      : field('アドレス（例: /exhibitors）', input, '「/」から始まるサイト内の場所です。まだ作成していないページでもかまいません。').el);
   }
   return h('div', { class: 'type-page' }, ...out.filter(Boolean));
 }
@@ -377,22 +377,22 @@ function fieldRow(t, f, j) {
   const known = KINDS.includes(f.type);
   const name = fieldWords(f);
   const head = h('div', { class: 'type-field-head' },
-    noted(k('label'), '項目の名前', h('input', { value: f.label ?? '', autocomplete: 'off', 'data-k': k('label'), oninput: typing((v) => setField(form, sel, j, { label: v })) })),
-    noted(k('kind'), '種類', h('select', { 'data-k': k('kind'), disabled: !known, onchange: (e) => apply(setKind(form, sel, j, e.target.value)) },
+    noted(k('label'), '項目名', h('input', { value: f.label ?? '', autocomplete: 'off', 'data-k': k('label'), oninput: typing((v) => setField(form, sel, j, { label: v })) })),
+    noted(k('kind'), '入力形式', h('select', { 'data-k': k('kind'), disabled: !known, onchange: (e) => apply(setKind(form, sel, j, e.target.value)) },
       KINDS.map((kind) => h('option', { value: kind, selected: kind === f.type, text: KIND_WORDS[kind] })), known ? null : h('option', { value: f.type, selected: true, text: String(f.type) }))),
     h('label', { class: 'type-check' }, h('input', { type: 'checkbox', checked: f.required === true, 'data-k': k('required'), onchange: (e) => apply(setField(form, sel, j, { required: e.target.checked })) }), ' 必須'),
     h('span', { class: 'type-field-tools' },
-      h('button', { type: 'button', 'data-k': k('up'), disabled: j === 0, 'aria-label': `「${name}」を上へ`, onclick: () => apply(moveField(form, sel, j, j - 1), { focus: `t${i}.f${j - 1}.${j - 1 === 0 ? 'down' : 'up'}` }) }, '↑'),
-      h('button', { type: 'button', 'data-k': k('down'), disabled: j === t.fields.length - 1, 'aria-label': `「${name}」を下へ`, onclick: () => apply(moveField(form, sel, j, j + 1), { focus: `t${i}.f${j + 1}.${j + 1 === t.fields.length - 1 ? 'up' : 'down'}` }) }, '↓'),
-      h('button', { type: 'button', class: 'danger', 'data-k': k('remove'), 'aria-label': `「${name}」を消す`, onclick: () => apply(removeField(form, sel, j), { focus: t.fields.length > 1 ? `t${i}.f${Math.min(j, t.fields.length - 2)}.label` : `t${i}.add-field` }) }, '消す')));
+      h('button', { type: 'button', 'data-k': k('up'), disabled: j === 0, 'aria-label': `「${name}」を上へ移動`, onclick: () => apply(moveField(form, sel, j, j - 1), { focus: `t${i}.f${j - 1}.${j - 1 === 0 ? 'down' : 'up'}` }) }, '↑'),
+      h('button', { type: 'button', 'data-k': k('down'), disabled: j === t.fields.length - 1, 'aria-label': `「${name}」を下へ移動`, onclick: () => apply(moveField(form, sel, j, j + 1), { focus: `t${i}.f${j + 1}.${j + 1 === t.fields.length - 1 ? 'up' : 'down'}` }) }, '↓'),
+      h('button', { type: 'button', class: 'danger', 'data-k': k('remove'), 'aria-label': `「${name}」を削除`, onclick: () => apply(removeField(form, sel, j), { focus: t.fields.length > 1 ? `t${i}.f${Math.min(j, t.fields.length - 2)}.label` : `t${i}.add-field` }) }, '削除')));
   const body = [head];
   if (f.type === 'choice') body.push(valuesPart(f, j, k));
   if (f.type === 'ref') {
     const others = form.decl.types.map((x, n) => [x, n]).filter(([, n]) => n !== i);
     const to = h('select', { 'data-k': k('to'), onchange: (e) => apply(setField(form, sel, j, { to: e.target.value === '' ? '' : (form.decl.types[Number(e.target.value)]?.id ?? '') })) },
-      !others.some(([x]) => x.id === f.to) ? h('option', { value: '', selected: true, text: f.to ? `${f.to}（無い型）` : '選んでください' }) : null,
+      !others.some(([x]) => x.id === f.to) ? h('option', { value: '', selected: true, text: f.to ? `${f.to}（存在しないデータの種類）` : '選択してください' }) : null,
       others.map(([x, n]) => h('option', { value: String(n), selected: x.id === f.to, 'data-type-word': String(n) }, typeWords(x))));
-    body.push(noted(k('to'), '指す型', to, others.length === 0 ? 'ほかの型がありません。先に型を足してください。' : 'この欄では、選んだ型の件を 1 つ選びます。'));
+    body.push(noted(k('to'), '参照するデータの種類', to, others.length === 0 ? 'ほかのデータの種類がありません。先にデータの種類を追加してください。' : 'データの入力画面で、ここで選んだデータの種類から、データを 1 つ選べます。'));
   }
   body.push(moreOf(t, f, j, m, k));
   const note = h('p', { class: 'posts-hint type-field-note', text: '' });
@@ -408,10 +408,10 @@ function valuesPart(f, j, k) {
   const id = newId('v');
   const list = h('ol', { class: 'type-values', 'aria-labelledby': id }, values.map((v, n) => h('li', {},
     h('input', { value: v, autocomplete: 'off', 'aria-label': `選択肢 ${n + 1}`, 'data-k': k(`v${n}`), ...fromEntry((was, x) => setValue(was, sel, j, n, x)) }),
-    h('button', { type: 'button', 'data-k': k(`v${n}.up`), disabled: n === 0, 'aria-label': `選択肢 ${n + 1} を上へ`, onclick: () => apply(moveValue(form, sel, j, n, n - 1), { focus: k(`v${n - 1}`) }) }, '↑'),
-    h('button', { type: 'button', 'data-k': k(`v${n}.out`), 'aria-label': `選択肢 ${n + 1} を消す`, onclick: () => apply(removeValue(form, sel, j, n), { focus: values.length > 1 ? k(`v${Math.min(n, values.length - 2)}`) : k('add-value') }) }, '×'))));
-  const add = h('button', { type: 'button', 'data-k': k('add-value'), disabled: values.length >= LIMITS.values, onclick: () => apply(addValue(form, sel, j), { focus: k(`v${values.length}`) }) }, '＋ 選択肢を足す');
-  const note = h('p', { class: 'posts-hint', text: `この順に並びます（${LIMITS.values} 個まで）。文字を打ち直すと、その選択肢の件も合わなくなります。` });
+    h('button', { type: 'button', 'data-k': k(`v${n}.up`), disabled: n === 0, 'aria-label': `選択肢 ${n + 1} を上へ移動`, onclick: () => apply(moveValue(form, sel, j, n, n - 1), { focus: k(`v${n - 1}`) }) }, '↑'),
+    h('button', { type: 'button', 'data-k': k(`v${n}.out`), 'aria-label': `選択肢 ${n + 1} を削除`, onclick: () => apply(removeValue(form, sel, j, n), { focus: values.length > 1 ? k(`v${Math.min(n, values.length - 2)}`) : k('add-value') }) }, '×'))));
+  const add = h('button', { type: 'button', 'data-k': k('add-value'), disabled: values.length >= LIMITS.values, onclick: () => apply(addValue(form, sel, j), { focus: k(`v${values.length}`) }) }, '＋ 選択肢を追加');
+  const note = h('p', { class: 'posts-hint', text: `この順に表示されます（${LIMITS.values} 個まで）。選択肢の文字を変更すると、その選択肢を選んでいたデータは項目に合わなくなります。` });
   note.dataset.hint = note.textContent;
   notes.set(k('values'), { input: null, note });
   values.forEach((_, n) => notes.set(k(`v${n}`), { input: list.children[n]?.firstChild ?? null, note }));
@@ -424,37 +424,37 @@ function moreOf(t, f, j, m, k) {
   const fw = (lang) => t.i18n?.[lang]?.fields?.[f.name] ?? {};
   const translatable = LIMITS.translate.includes(f.type);
   const said = [
-    `英字の名前 ${f.name}`,
+    `識別名 ${f.name}`,
     ...langs.flatMap(({ lang, words: w }) => (fw(lang).label ? [`${w}あり`] : [])),
     typeof f.hint === 'string' ? '説明あり' : null,
     translatable && Number.isInteger(f.max) ? `${f.max} 文字まで` : null,
-    f.translate === true ? '訳を書ける' : null,
-    f.type === 'image' && f.maxSide !== undefined ? `長い辺 ${f.maxSide}px` : null,
+    f.translate === true ? '翻訳を入力できる' : null,
+    f.type === 'image' && f.maxSide !== undefined ? `長辺 ${f.maxSide}px` : null,
     f.type === 'choice' && f.notes && Object.keys(f.notes).length > 0 ? `補足 ${Object.keys(f.notes).length} 件` : null,
   ].filter(Boolean);
   const inside = [
-    idField(k('name'), '英字の名前', f.name, m, 'field', {
+    idField(k('name'), '識別名（英字）', f.name, m, 'field', {
       onunlock: () => apply(stopAuto(form, sel, j), { focus: k('name') }),
       ontype: (was, v) => fieldNameTyped(was, sel, j, v.trim()),
     }),
-    ...langs.map(({ lang, words: w }) => noted(k(`word.${lang}`), `${w}での名前`, h('input', { value: fw(lang).label ?? '', lang, autocomplete: 'off', 'data-k': k(`word.${lang}`), oninput: typing((v) => setWords(form, sel, words(lang, 'label'), v)) }), `${w}のページに出ます。`)),
-    noted(k('hint'), '入力欄の下に出す説明', h('input', { value: typeof f.hint === 'string' ? f.hint : '', autocomplete: 'off', 'data-k': k('hint'), oninput: typing((v) => setField(form, sel, j, { hint: v })) }), `件を入力する画面で、この欄の下に出ます（${LIMITS.hint} 文字まで）。`),
+    ...langs.map(({ lang, words: w }) => noted(k(`word.${lang}`), `${w}での名前`, h('input', { value: fw(lang).label ?? '', lang, autocomplete: 'off', 'data-k': k(`word.${lang}`), oninput: typing((v) => setWords(form, sel, words(lang, 'label'), v)) }), `${w}のページに表示されます。`)),
+    noted(k('hint'), '入力欄の説明', h('input', { value: typeof f.hint === 'string' ? f.hint : '', autocomplete: 'off', 'data-k': k('hint'), oninput: typing((v) => setField(form, sel, j, { hint: v })) }), `データの入力画面で、この欄の下に表示されます（${LIMITS.hint} 文字まで）。`),
   ];
   if (translatable) {
     inside.push(noted(k('max'), '文字数の上限', h('input', { type: 'number', min: '1', max: String(LIMITS.max[f.type]), value: Number.isInteger(f.max) ? String(f.max) : '', 'data-k': k('max'), oninput: typing((v) => setField(form, sel, j, { max: v.trim() === '' ? null : Number(v) })) }),
-      `1〜${LIMITS.max[f.type]}。空なら ${LIMITS.maxDefault[f.type]} です。`));
+      `1〜${LIMITS.max[f.type]}。空欄のときは ${LIMITS.maxDefault[f.type]} です。`));
     if (langs.length > 0 || f.translate !== undefined) {
       const box = h('input', { type: 'checkbox', checked: f.translate === true, 'data-k': k('translate'), onchange: (e) => apply(setField(form, sel, j, { translate: e.target.checked })) });
-      const one = h('div', { class: 'form-field' }, h('label', { class: 'type-check' }, box, langs.length > 0 ? ` ${langs.map((l) => l.words).join('・')}の訳も書けるようにする` : ' 訳も書けるようにする（このサイトは 1 つの言語なので、今は使われません）'),
-        h('p', { class: 'posts-hint', text: '件を入力する画面に、訳の欄が出ます。' }));
+      const one = h('div', { class: 'form-field' }, h('label', { class: 'type-check' }, box, langs.length > 0 ? ` ${langs.map((l) => l.words).join('・')}の翻訳も入力できるようにする` : ' 翻訳も入力できるようにする（このサイトは言語が 1 つなので、今は使われません）'),
+        h('p', { class: 'posts-hint', text: 'データの入力画面に、翻訳の入力欄が表示されます。' }));
       notes.set(k('translate'), { input: box, note: one.lastChild });
       one.lastChild.dataset.hint = one.lastChild.textContent;
       inside.push(one);
     }
   }
   if (f.type === 'image') {
-    inside.push(noted(k('maxSide'), '送る前に縮める長い辺（px）', h('input', { type: 'number', min: String(LIMITS.maxSide.min), max: String(LIMITS.maxSide.max), value: Number.isInteger(f.maxSide) ? String(f.maxSide) : '', 'data-k': k('maxSide'), oninput: typing((v) => setField(form, sel, j, { maxSide: v.trim() === '' ? null : Number(v) })) }),
-      `${LIMITS.maxSide.min}〜${LIMITS.maxSide.max}。空なら ${MAX_SIDE} です。ロゴのように小さく出す画像は、出す幅の 2 倍ほど（例: 600）にします。`));
+    inside.push(noted(k('maxSide'), '画像の長辺の上限（px）', h('input', { type: 'number', min: String(LIMITS.maxSide.min), max: String(LIMITS.maxSide.max), value: Number.isInteger(f.maxSide) ? String(f.maxSide) : '', 'data-k': k('maxSide'), oninput: typing((v) => setField(form, sel, j, { maxSide: v.trim() === '' ? null : Number(v) })) }),
+      `${LIMITS.maxSide.min}〜${LIMITS.maxSide.max}。空欄のときは ${MAX_SIDE} です。長辺がこれより大きい画像は、アップロード時に縮小します。ロゴのように小さく表示する画像は、表示幅の 2 倍ほど（例: 600）にします。`));
   }
   if (f.type === 'choice' && Array.isArray(f.values) && f.values.length > 0) {
     const rows = f.values.map((v, n) => h('li', { class: 'type-value-words' },
@@ -464,7 +464,7 @@ function moreOf(t, f, j, m, k) {
         h('input', { value: fw(lang).values?.[v] ?? '', lang, autocomplete: 'off', 'aria-label': `選択肢 ${n + 1} の${w}`, placeholder: w, 'data-k': k(`vword.${lang}.${n}`), oninput: typing((x) => setWords(form, sel, words(lang, 'values', form.decl.types[sel].fields[j].values[n]), x)) }),
         h('input', { value: fw(lang).notes?.[v] ?? '', lang, autocomplete: 'off', 'aria-label': `選択肢 ${n + 1} の${w}の補足`, placeholder: `${w}の補足`, 'data-k': k(`vnote.${lang}.${n}`), oninput: typing((x) => setWords(form, sel, words(lang, 'notes', form.decl.types[sel].fields[j].values[n]), x)) }),
       ])));
-    const note = h('p', { class: 'posts-hint', text: `補足は、この項目で分けた一覧で、区分の見出しの下に出ます（${LIMITS.note} 文字まで）。どれも任意です。` });
+    const note = h('p', { class: 'posts-hint', text: `補足は、この項目で分類した一覧で、分類の見出しの下に表示されます（${LIMITS.note} 文字まで）。どれも任意です。` });
     note.dataset.hint = note.textContent;
     notes.set(k('notes'), { input: null, note });
     inside.push(h('div', { class: 'form-field' }, text('span', 'form-label', langs.length > 0 ? `選択肢ごとの補足と${langs.map((l) => l.words).join('・')}` : '選択肢ごとの補足'), h('ul', { class: 'type-value-list' }, rows), note));
@@ -473,7 +473,7 @@ function moreOf(t, f, j, m, k) {
   wordsNote.dataset.hint = '';
   notes.set(k('words'), { input: null, note: wordsNote });
   inside.push(wordsNote);
-  return h('details', { class: 'type-more', 'data-k': k('more') }, h('summary', {}, 'ほかの設定', h('span', { class: 'type-more-said' }, `（${said.join('・')}）`)), h('div', { class: 'type-more-body' }, inside));
+  return h('details', { class: 'type-more', 'data-k': k('more') }, h('summary', {}, '詳細設定', h('span', { class: 'type-more-said' }, `（${said.join('・')}）`)), h('div', { class: 'type-more-body' }, inside));
 }
 
 /** The type shown moved to $to, still shown, the focus on the button that moved it (or the other one at an end). */
@@ -493,7 +493,7 @@ function removeThis() {
   apply(removeType(form, sel), { draw: false });
   sel = Math.max(0, Math.min(was, form.decl.types.length - 1));
   draw(form.decl.types.length > 0 ? `nav.${sel}` : 'add-type');
-  status($('save-status'), `「${typeWords(t)}」を消しました${from.length > 0 ? `（この型を指していた${from.join('・')}も消しました）` : ''}。保存するまでは「直す前に戻す」で戻せます。`);
+  status($('save-status'), `「${typeWords(t)}」を削除しました${from.length > 0 ? `（このデータの種類を参照していた${from.join('・')}も削除しました）` : ''}。保存前なら「変更を取り消す」で元に戻せます。`);
 }
 
 // ------------------------------------------------------------ asking the server (dryRun)
@@ -557,14 +557,14 @@ function showCheck() {
   showProblem();
   if (!dirty()) return;
   if (checked.body !== JSON.stringify(typesBody(form, loaded.hash, true)) || checked.state === 'asking') {
-    line.textContent = '確かめています…';
+    line.textContent = '確認しています…';
     return;
   }
   if (checked.state === 'problem') {
     line.classList.add('problem');
     line.append(`このままでは保存できません。${whereWords(checked.place)}: ${checked.words}`);
     if (checked.place.type !== null && checked.place.type !== sel) {
-      line.append(' ', h('button', { type: 'button', onclick: () => goTo(checked.place) }, 'その型を開く'));
+      line.append(' ', h('button', { type: 'button', onclick: () => goTo(checked.place) }, 'そのデータの種類を開く'));
     }
     return;
   }
@@ -575,17 +575,17 @@ function showCheck() {
   }
   const { fresh, old } = splitAffected(checked.affected, already);
   if (fresh.length === 0) {
-    line.textContent = `保存できます。今ある件への影響はありません。${oldWords(old)}`;
+    line.textContent = `保存できます。既存のデータへの影響はありません。${oldWords(old)}`;
     return;
   }
   line.classList.add('warn');
-  line.append('保存すると: ', h('ul', {}, fresh.map((a) => text('li', '', affectedWords(a)))), oldWords(old));
+  line.append('保存すると次のようになります: ', h('ul', {}, fresh.map((a) => text('li', '', affectedWords(a)))), oldWords(old));
 }
 
 /** The things that do not fit already (the change leaves them as they are), in words; "" for none. */
 function oldWords(old) {
   if (old.length === 0) return '';
-  return `（前から今の項目に合わない件が、${old.map((a) => `「${a.label}」に ${a.items} 件`).join('・')}あります。この保存では変わりません。）`;
+  return `（以前から項目に合っていないデータが、${old.map((a) => `「${a.label}」に ${a.items} 件`).join('・')}あります。この保存では変わりません。）`;
 }
 
 /** dryRun for the declaration read: the things that do not fit it already. */
@@ -619,7 +619,7 @@ async function ask() {
     const place = placeOf(res.key);
     checked = { body: JSON.stringify(body), state: 'problem', place, words: refusalWords(place, res, form) };
   } else {
-    checked = { body: JSON.stringify(body), state: 'refused', reason: res.reason, words: res.reason === 'no-answer' ? '確かめの答えが届きませんでした。少しあとに、もう一度直すか「保存する」を押してください。' : manageRefusal(res, '確かめられませんでした。') };
+    checked = { body: JSON.stringify(body), state: 'refused', reason: res.reason, words: res.reason === 'no-answer' ? 'サーバーから応答がありませんでした。しばらくしてから、もう一度編集するか「保存」を押してください。' : manageRefusal(res, '確認できませんでした。') };
   }
   drawNav();
   showCheck();
@@ -638,23 +638,23 @@ async function saveClicked() {
   if (sending) return;
   hideConfirm();
   if (!dirty()) {
-    status($('save-status'), '変えたところはありません。');
+    status($('save-status'), '変更はありません。');
     return;
   }
   sending = true;
   buttons();
-  $('save').textContent = '確かめています…';
+  $('save').textContent = '確認しています…';
   const fresh = checked.body === JSON.stringify(typesBody(form, loaded.hash, true)) && checked.state !== 'asking' && checked.state !== 'refused' ? checked : await ask();
   sending = false;
-  $('save').textContent = '保存する';
+  $('save').textContent = '保存';
   buttons();
   if (fresh.state === 'problem') {
     goTo(fresh.place);
-    status($('save-status'), '直すところがあります。赤字のところを見てください。', 'error');
+    status($('save-status'), '修正が必要な箇所があります。赤字の箇所を確認してください。', 'error');
     return;
   }
   if (fresh.state !== 'ok') {
-    status($('save-status'), fresh.words ?? '確かめられませんでした。', 'error');
+    status($('save-status'), fresh.words ?? '確認できませんでした。', 'error');
     return;
   }
   const { fresh: things, old } = splitAffected(fresh.affected, already);
@@ -665,11 +665,11 @@ async function saveClicked() {
   // Things would leave the pages or no longer fit: said, and saved only when asked again.
   const box = $('confirm');
   box.replaceChildren(
-    text('p', '', `保存すると、今ある件に次のことが起きます。${oldWords(old)}`),
+    text('p', '', `保存すると、既存のデータが次のようになります。${oldWords(old)}`),
     h('ul', {}, things.map((a) => h('li', {}, affectedWords(a), a.ids.length > 0 ? text('span', 'switch-note', `（${a.ids.slice(0, 5).map((x) => x.replace(/^data-[a-z0-9]+-/, '')).join('、')}${a.ids.length > 5 ? ' ほか' : ''}）`) : null))),
     h('p', { class: 'form-actions' },
-      h('button', { type: 'button', class: 'primary', id: 'confirm-save', onclick: () => save() }, 'それでも保存する'),
-      h('button', { type: 'button', onclick: () => { hideConfirm(); $('save').focus(); } }, 'やめる')));
+      h('button', { type: 'button', class: 'primary', id: 'confirm-save', onclick: () => save() }, 'それでも保存'),
+      h('button', { type: 'button', onclick: () => { hideConfirm(); $('save').focus(); } }, 'キャンセル')));
   box.hidden = false;
   buttons();
   $('confirm-save').focus();
@@ -694,36 +694,36 @@ async function save() {
   sending = true;
   buttons();
   $('save').textContent = '保存しています…';
-  status($('save-status'), edition.state === 'live' ? '保存して、公開中のページを書き直しています…' : '保存しています…');
+  status($('save-status'), edition.state === 'live' ? '保存して、公開中のページを更新しています…' : '保存しています…');
   const res = await call(`/editions/${edition.id}/types`, sent);
   sending = false;
-  $('save').textContent = '保存する';
+  $('save').textContent = '保存';
   buttons();
   if (res.ok === true) {
-    const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開したページ ${res.rewrote} 件を書き直しました。` : '';
+    const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開中のページ ${res.rewrote} 件を更新しました。` : '';
     const types = res.types !== null && typeof res.types === 'object' ? res.types : null;
-    if (typeof res.unserved === 'string') saved(types, res.hash ?? null, `データの型を保存しましたが、このサイトのほかのファイルに誤りがあり、今は開けません（${res.unserved}）。運営者に知らせてください。`, 'warn');
-    else saved(types, res.hash ?? null, `データの型を保存しました。${rewrote}`);
+    if (typeof res.unserved === 'string') saved(types, res.hash ?? null, `データの種類を保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    else saved(types, res.hash ?? null, `データの種類を保存しました。${rewrote}`);
     return;
   }
   if (res.reason === 'no-answer') {
     sending = true;
     buttons();
-    status($('save-status'), '答えが届きませんでした。保存できたかどうかを確かめています…');
+    status($('save-status'), 'サーバーから応答がありませんでした。保存されたかどうかを確認しています…');
     let again = null;
     const outcome = await settle(async (list) => {
       if (list === null) return null;
       if (list.switching) return 'running';
       again = readTypes(await call(`/editions/${edition.id}/types`));
       return again === null ? null : sameDecl(again.types, sent.types) ? 'done' : 'not-done';
-    }, () => status($('save-status'), 'サイトの入れ替えなどが動いています。終わるのを待って確かめます…'));
+    }, () => status($('save-status'), '公開の切り替えなどの処理が実行中です。終わるのを待って確認します…'));
     sending = false;
     buttons();
     if (outcome === 'done') {
-      saved(again.types, again.hash, 'データの型を保存しました（答えは届きませんでしたが、読み直して確かめました）。');
+      saved(again.types, again.hash, 'データの種類を保存しました（応答はありませんでしたが、再読み込みして確認しました）。');
       return;
     }
-    status($('save-status'), outcome === 'not-done' ? '答えが届かず、データの型は保存されていませんでした。もう一度「保存する」を押してください。' : '答えが届かず、保存できたかどうかを確かめられませんでした。しばらくしてから開き直して確かめてください。', 'error');
+    status($('save-status'), outcome === 'not-done' ? 'サーバーから応答がなく、データの種類は保存されていませんでした。もう一度「保存」を押してください。' : 'サーバーから応答がなく、保存されたかどうかを確認できませんでした。しばらくしてから開き直して確認してください。', 'error');
     return;
   }
   if (res.reason === 'types-invalid') {
@@ -731,12 +731,12 @@ async function save() {
     checked = { body: JSON.stringify(typesBody(form, loaded.hash, true)), state: 'problem', place, words: refusalWords(place, res, form) };
     drawNav();
     showCheck();
-    status($('save-status'), '保存できませんでした。赤字のところを見てください。', 'error');
+    status($('save-status'), '保存できませんでした。赤字の箇所を確認してください。', 'error');
     return;
   }
   if (res.reason === 'types-changed') {
-    status($('save-status'), 'ほかの人が先にこのサイトのデータの型を変えました。「読み直す」を押してから、もう一度直してください。', 'error');
-    $('save-status').append(' ', h('button', { type: 'button', onclick: () => read() }, '読み直す'));
+    status($('save-status'), 'ほかの人が先にこのサイトのデータの種類を変更しました。「再読み込み」を押してから、もう一度編集してください。', 'error');
+    $('save-status').append(' ', h('button', { type: 'button', onclick: () => read() }, '再読み込み'));
     return;
   }
   status($('save-status'), manageRefusal(res, '保存できませんでした。もう一度試してください。'), 'error');
@@ -750,7 +750,7 @@ $('undo').addEventListener('click', () => {
   sel = Math.min(sel, Math.max(0, form.decl.types.length - 1));
   hideConfirm();
   draw();
-  status($('save-status'), '直す前に戻しました。');
+  status($('save-status'), '変更を取り消しました。');
 });
 $('add-type').addEventListener('click', () => {
   const next = addType(form);
@@ -761,21 +761,21 @@ $('add-type').addEventListener('click', () => {
 // ------------------------------------------------------------ start
 
 function drawNotes() {
-  const list = [editionNote(edition, 'データの型')];
-  if (loaded.problem !== null) list.push(text('p', 'edition-note problem', `このサイトのデータの型のファイルに誤りがあり、今はこのサイトを開けません（${loaded.problem}）。直して保存すると置き換えます。`));
+  const list = [editionNote(edition, 'データの種類')];
+  if (loaded.problem !== null) list.push(text('p', 'edition-note problem', `このサイトのデータの種類の設定ファイルにエラーがあるため、現在このサイトを開けません（${loaded.problem}）。修正して保存すると、設定ファイルを置き換えます。`));
   $('notes').replaceChildren(...list);
   $('plugins').hidden = loaded.plugins.length === 0;
-  $('plugins').textContent = `プラグインの型（ここでは直せません）: ${loaded.plugins.map((p) => p.label).join('、')}`;
+  $('plugins').textContent = `プラグインのデータの種類（ここでは編集できません）: ${loaded.plugins.map((p) => p.label).join('、')}`;
 }
 
 async function read() {
-  status($('status'), 'データの型を読み込んでいます…');
+  status($('status'), 'データの種類を読み込んでいます…');
   const res = await call(`/editions/${edition.id}/types`);
   const got = readTypes(res);
   if (got === null) {
-    const words = res.reason === 'not-a-site' ? 'この年のサイトは、ページのサイト（サイトの名前があるもの）ではないため、データの型はありません。' : manageRefusal(res, 'データの型を読み込めませんでした。');
+    const words = res.reason === 'not-a-site' ? 'データの種類は、サイト名が設定されたサイトでのみ使えます。このエディションでは使えません。' : manageRefusal(res, 'データの種類を読み込めませんでした。');
     status($('status'), words, res.reason === 'not-a-site' ? '' : 'error');
-    if (res.reason !== 'not-a-site' && res.reason !== 'forbidden') $('status').append(' ', h('button', { type: 'button', text: 'もう一度読み込む', onclick: read }));
+    if (res.reason !== 'not-a-site' && res.reason !== 'forbidden') $('status').append(' ', h('button', { type: 'button', text: '再読み込み', onclick: read }));
     return;
   }
   loaded = got;
@@ -792,10 +792,10 @@ async function read() {
 }
 
 async function start() {
-  edition = await thisEdition($('status'), 'データの型');
+  edition = await thisEdition($('status'), 'データの種類');
   if (edition === null) return;
   readOnly = edition.state === 'past';
-  $('title').textContent = `「${edition.label}」のデータの型`;
+  $('title').textContent = `「${edition.label}」のデータの種類`;
   // The site's languages (the words in another one are asked only then) and its pages: neither stops the form.
   const [ping, list] = await Promise.all([callEdition(edition.id, '/ping'), callEdition(edition.id, '/pages')]);
   langs = otherLangs(ping);
