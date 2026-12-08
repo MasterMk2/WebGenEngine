@@ -9,7 +9,7 @@ import { field, fieldNote, h, status, text } from './admin-dom.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import {
-  CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, previewOf, readSiteSettings, sameValues, shownFields, siteProblems,
+  CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, previewOf, readSiteSettings, sameValues, sentValues, shownFields, siteProblems,
   siteRefusal, siteSettingsBody, withKind,
 } from './settings-core.mjs';
 
@@ -68,7 +68,14 @@ function pictureField(key, label, hint, readOnly) {
   const note = h('p', { class: 'posts-hint', id: `${key}-note`, text: hint });
   const el = h('div', { class: 'form-field site-image' }, text('span', 'form-label', label), h('div', { class: `site-image-box ${key}` }, img, shown), h('div', { class: 'entry-image-buttons' }, choose, clear, file), note);
   choose.setAttribute('aria-describedby', note.id);
+  let now = '';
+  // A picture that does not come (not in the site's folder yet, or another server's that is down): its path instead.
+  img.addEventListener('error', () => {
+    img.hidden = true;
+    shown.textContent = now;
+  });
   const set = (value) => {
+    now = value;
     const src = previewOf(value, siteUrl);
     if (src !== null) img.src = src;
     img.hidden = src === null;
@@ -117,8 +124,14 @@ function pictureField(key, label, hint, readOnly) {
   return { el, input: choose, note, set };
 }
 
+const FIXED_HINT = '設定ファイル（settings.php）で決まっています。画面からは変えられません。';
+
 function fieldOf(key, label, hint, readOnly) {
-  if (key === 'icon' || key === 'image') return pictureField(key, label, hint, readOnly);
+  if (key === 'icon' || key === 'image') {
+    const one = pictureField(key, label, readOnly ? FIXED_HINT : hint, readOnly);
+    if (readOnly) one.el.classList.add('fixed');
+    return one;
+  }
   let input;
   if (CHOICES[key]) {
     const value = draft[key];
@@ -126,7 +139,7 @@ function fieldOf(key, label, hint, readOnly) {
   } else {
     input = h('input', { autocomplete: 'off', maxlength: '120', readOnly, lang: key === 'nameEn' ? 'en' : null });
   }
-  const one = field(label, input, readOnly ? '設定ファイル（settings.php）で決まっています。画面からは変えられません。' : hint);
+  const one = field(label, input, readOnly ? FIXED_HINT : hint);
   if (readOnly) one.el.classList.add('fixed');
   input.addEventListener(CHOICES[key] ? 'change' : 'input', () => {
     draft[key] = input.value;
@@ -246,7 +259,7 @@ async function save(event) {
     status($('save-status'), '変えたところはありません。');
     return;
   }
-  const sent = { ...withKind(draft, kind, loaded.fixed) };
+  const sent = sentValues(draft, kind, loaded.fixed);
   sending = true;
   sync();
   status($('save-status'), loaded.published ? '保存して、公開しているページを書き直しています…' : '保存しています…');

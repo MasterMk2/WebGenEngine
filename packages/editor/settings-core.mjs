@@ -104,6 +104,17 @@ export function shownFields(kind, langs) {
 }
 
 /**
+ * The values to send for the kind: those of the fields it shows (with the languages chosen), the rest
+ * let go, so that nothing hidden (the other language's name after the languages changed, a site's
+ * pictures after a blog alone was chosen) is kept or refused unseen. The operator's are as they are.
+ */
+export function sentValues(s, kind, fixed = []) {
+  const base = withKind(s, kind, fixed);
+  const shown = shownFields(kind, base.langs);
+  return Object.fromEntries(SETTING_KEYS.map((k) => [k, fixed.includes(k) || shown.includes(k) ? (base[k] ?? '') : '']));
+}
+
+/**
  * What is wrong with the values for the kind, field by field: a name the kind needs and has not, and
  * then each value as the server checks it (editions-core.mjs). The operator's values are not said.
  */

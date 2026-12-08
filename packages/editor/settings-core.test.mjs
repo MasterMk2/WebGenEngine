@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SETTING_KEYS } from './editions-core.mjs';
 import {
-  CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, kindOf, MAX_SIDES, mediaSetting, previewOf, readSiteSettings, sameValues, shownFields, siteProblems,
+  CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, kindOf, MAX_SIDES, mediaSetting, previewOf, readSiteSettings, sameValues, sentValues, shownFields, siteProblems,
   siteRefusal, siteSettingsBody, withKind,
 } from './settings-core.mjs';
 
@@ -74,6 +74,16 @@ test('what is wrong: the kind, the names a kind needs, and each value as the ser
   assert.deepEqual(siteProblems({ ...empty, name: '喫茶', icon: 'bad path' }, 'site', ['icon']), {}, 'the operator\'s values are not said');
   assert.deepEqual(siteProblems({ ...empty, blogTitle: 'お知らせ', icon: 'bad path' }, 'blog'), {}, 'what a blog alone does not use is not said');
   assert.deepEqual(Object.keys(siteProblems({ ...empty, name: '喫茶', langs: 'ja,en', nameEn: 'x'.repeat(121) }, 'site')), ['nameEn']);
+});
+
+test('what a field no longer shows is let go before it is sent', () => {
+  const site = { ...empty, name: '喫茶', langs: 'ja,en', nameEn: 'Cafe', nameJa: 'old', icon: '/media/0123456789abcdef.png' };
+  assert.deepEqual(sentValues({ ...site, langs: '' }, 'site'), { ...empty, name: '喫茶', icon: '/media/0123456789abcdef.png' }, 'one language again: the other language\'s name goes');
+  assert.equal(sentValues(site, 'site').nameEn, 'Cafe');
+  assert.equal(sentValues(site, 'site').nameJa, '', 'a name for a language the site does not have goes');
+  assert.equal(sentValues({ ...site, langs: 'en,ja' }, 'site').nameEn, '', 'the main language changed: its name is the site\'s name');
+  assert.deepEqual(sentValues({ ...site, blogTitle: '日記' }, 'blog'), { ...empty, blogTitle: '日記' });
+  assert.equal(sentValues({ ...site, langs: '' }, 'site', ['nameEn']).nameEn, 'Cafe', 'the operator\'s stay as they are (and are not sent)');
 });
 
 test('what is sent: the screen\'s values trimmed, never the operator\'s, and the hash read', () => {
