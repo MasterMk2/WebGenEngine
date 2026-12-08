@@ -27,14 +27,14 @@ export function fillMenu(menu, items) {
   const start = menuSections(items);
   if (start.flat) {
     menu.setAttribute('role', 'menu');
-    menu.setAttribute('aria-label', '足す部品');
+    menu.setAttribute('aria-label', '追加する部品');
     menu.append(...start.sections[0].items.map((item) => itemButton(item, 'menuitem')));
     return;
   }
   menu.setAttribute('role', 'dialog');
-  menu.setAttribute('aria-label', '部品を足す');
+  menu.setAttribute('aria-label', '部品を追加');
   const filter = el('input', { type: 'search', className: 'insert-filter', placeholder: '名前で絞り込む（例：地図、料金、見出し）', autocomplete: 'off', spellcheck: false });
-  filter.setAttribute('aria-label', '足す部品を名前で絞り込む');
+  filter.setAttribute('aria-label', '追加する部品を名前で絞り込む');
   const head = el('div', { className: 'insert-head' }, [filter]);
   const list = el('div', { className: 'insert-list' });
   const empty = el('p', { className: 'insert-empty', hidden: true });
@@ -52,7 +52,7 @@ export function fillMenu(menu, items) {
       return group;
     }));
     empty.hidden = shown > 0;
-    empty.textContent = shown > 0 ? '' : `「${filter.value.trim()}」に合う部品はありません。ここに置けない部品は出ません。`;
+    empty.textContent = shown > 0 ? '' : `「${filter.value.trim()}」に合う部品はありません。ここに置けない部品は表示されません。`;
     count.textContent = filter.value.trim() === '' ? '' : `${shown} 件`;
   }
 

@@ -89,8 +89,8 @@ export function reviewList(deps) {
     const hint = el('p', {
       className: 'posts-hint',
       textContent: publisher
-        ? '書き手から公開の依頼が来ています。「確認する」で、公開中の内容との違いを見てから、公開するか差し戻します。'
-        : '確認待ちのあいだは、サイトは変わりません。差し戻されたら、直してから、エディタでもう一度依頼してください。',
+        ? '書き手から公開の依頼が届いています。「確認する」で公開中の内容との違いを見て、公開するか差し戻します。'
+        : '確認待ちのあいだ、サイトは変わりません。差し戻されたら、修正してからエディタでもう一度依頼してください。',
     });
     box.replaceChildren(heading, list, hint);
   }
@@ -133,7 +133,7 @@ export function reviewList(deps) {
     back?.setAttribute('aria-label', `「${title}」の依頼を取り下げる`);
     const side = el('span', { className: 'post-side' },
       el('span', { className: 'post-meta', textContent: `${whoOf(review.by)}・${when(review.at)}` }),
-      review.changed ? el('span', { className: 'post-stale', textContent: '依頼のあとに書き直しあり' }) : null,
+      review.changed ? el('span', { className: 'post-stale', textContent: '依頼後に変更あり' }) : null,
       look,
       back);
     const li = el('li', {}, titleLink(review, titles), side);
@@ -185,7 +185,7 @@ export function reviewList(deps) {
       review.changed ? el('p', { className: 'review-warn', textContent: REFUSED.changed }) : null,
       el('h3', { textContent: review.live === null ? 'はじめての公開です。依頼された内容' : '公開中の内容との違い' }),
       diffBox,
-      el('p', { className: 'review-open' }, el('a', { href: `index.html#p=${review.page}`, textContent: 'エディタで開いて見る' }), review.changed ? '（いまの下書きが開きます）' : ''),
+      el('p', { className: 'review-open' }, el('a', { href: `index.html#p=${review.page}`, textContent: 'エディタで開いて見る' }), review.changed ? '（今の下書きが開きます）' : ''),
       el('div', { className: 'review-answer' }, publish),
       el('div', { className: 'review-reject' }, el('label', { htmlFor: reasonId, textContent: '差し戻すときの理由（書き手に見えます）' }), reason, reject),
       problem,
@@ -249,7 +249,7 @@ export function reviewList(deps) {
   async function undoPublish(page, title, versionId) {
     const res = await deps.call(`/pages/${page}/undo-publish`, { versionId });
     await deps.refresh();
-    deps.status(res.ok ? `「${title}」の公開を取り消しました。` : said(res, 'ほかの版が公開されたため、取り消せませんでした。エディタの履歴から戻してください。'), res.ok ? '' : 'error');
+    deps.status(res.ok ? `「${title}」の公開を取り消しました。` : said(res, 'ほかの版が公開されたため、取り消せませんでした。エディタの履歴から復元してください。'), res.ok ? '' : 'error');
   }
 
   return { show };
@@ -261,12 +261,12 @@ const whoOf = (name) => (name ? name : '名前なし');
 // far from a change folded behind a button.
 function drawDiff(box, lines, whole) {
   const { del, add } = countChanges(lines);
-  const summary = el('p', { className: 'review-summary', textContent: whole ? `${add} 行` : del + add === 0 ? '違いはありません。' : `${del} 行を消し、${add} 行を足しています。` });
+  const summary = el('p', { className: 'review-summary', textContent: whole ? `${add} 行` : del + add === 0 ? '違いはありません。' : `${del} 行を削除し、${add} 行を追加しています。` });
   const body = el('div', { className: 'review-lines' });
   const line = (l) => {
     const row = el('div', { className: `review-line review-${l.kind}` });
     const sign = { same: ' ', del: '−', add: '+' }[l.kind];
-    const label = { same: '', del: '消す行', add: '足す行' }[l.kind];
+    const label = { same: '', del: '削除した行', add: '追加した行' }[l.kind];
     const mark = el('span', { className: 'review-sign', textContent: whole ? ' ' : sign });
     mark.setAttribute('aria-hidden', 'true');
     row.append(mark);
@@ -279,7 +279,7 @@ function drawDiff(box, lines, whole) {
       body.append(line(item));
       continue;
     }
-    const more = el('button', { type: 'button', className: 'review-fold', textContent: `変わっていない ${item.lines.length} 行を出す` });
+    const more = el('button', { type: 'button', className: 'review-fold', textContent: `変更のない ${item.lines.length} 行を表示` });
     more.addEventListener('click', () => {
       more.replaceWith(...item.lines.map(line));
     });
@@ -304,7 +304,7 @@ export async function editorReview(deps) {
   // neither the button nor the offer after a refused publish shows, as before requests.
   let answered = false;
   const ask = el('button', { type: 'button', className: 'primary review-ask', textContent: '公開を依頼' });
-  ask.title = '編集者か管理者に、いまの内容の公開を頼む';
+  ask.title = '編集者か管理者に、今の内容の公開を依頼';
   ask.addEventListener('click', () => openAsk());
   document.getElementById('publish')?.after(ask);
   const bar = el('p', { className: 'review-bar', hidden: true });
@@ -356,12 +356,12 @@ export async function editorReview(deps) {
     const problem = el('p', { className: 'posts-status error' });
     problem.setAttribute('role', 'status');
     const send = el('button', { type: 'submit', className: 'primary', textContent: '依頼する' });
-    const cancel = el('button', { type: 'button', textContent: 'やめる' });
+    const cancel = el('button', { type: 'button', textContent: 'キャンセル' });
     cancel.addEventListener('click', () => d.close());
     form.append(
       el('h2', { id: 'review-ask-title', textContent: '公開を依頼する' }),
-      el('p', { textContent: 'いまの内容の公開を、編集者か管理者に頼みます。公開されるまで、サイトは変わりません。依頼のあとで書き直したときは、もう一度依頼してください。' }),
-      el('label', { htmlFor: 'review-ask-note', textContent: 'ひとこと（なくてもかまいません。編集者に見えます）' }),
+      el('p', { textContent: '今の内容の公開を、編集者か管理者に依頼します。公開されるまで、サイトは変わりません。依頼後に変更したときは、もう一度依頼してください。' }),
+      el('label', { htmlFor: 'review-ask-note', textContent: 'ひとこと（任意。編集者に表示されます）' }),
       note,
       problem,
       el('div', { className: 'signin-buttons' }, send, cancel),

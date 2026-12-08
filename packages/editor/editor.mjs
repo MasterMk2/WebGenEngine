@@ -35,58 +35,60 @@ const renderer = createRenderer(schema, theme, baseCss);
 const components = new Map(schema.components.map((c) => [c.name, c]));
 
 const NAMES = {
-  Section: '区画', Stack: '並び', Grid: '格子', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '埋め込み（地図・動画）',
-  Table: '表', Row: '行', HeaderCell: '見出しのセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', Html: 'HTML', document: 'ページ',
-  Collection: 'データの一覧', LangSwitch: '言語の切り替え', SkipLink: '本文へ移動のリンク',
+  Section: 'セクション', Stack: 'グループ', Grid: 'グリッド', Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像', Embed: '埋め込み（地図・動画）',
+  Table: '表', Row: '行', HeaderCell: '見出しセル', Cell: 'セル', Nav: 'メニュー', NavLink: 'メニューの項目', Html: 'HTML', document: 'ページ',
+  Collection: 'データ一覧', LangSwitch: '言語切り替え', SkipLink: '「本文へ移動」リンク',
   ...FORM_NAMES,
   // A divider, a quotation and a disclosure (rendering.md §7.17).
   Divider: '区切り線', Quote: '引用', Details: '折りたたみ',
 };
 const ATTRS = {
-  padding: '上下の余白', background: '背景', width: '中身の幅', direction: '向き', align: '揃え', justify: '並びの配置',
-  gap: '間隔', wrap: '折り返し', columns: '列の数', level: '見出しの段階', size: '文字の大きさ', href: 'リンク先',
-  variant: '種類', src: '画像の場所', alt: '代わりの文', ratio: '縦横の比', surface: '囲み', scope: '何の見出しか',
-  'aria-label': 'メニューの名前（読み上げ用）', 'aria-current': '今いる所の印',
-  tone: '文字の色', tracking: '字間', frame: '枠', target: '開き方',
+  padding: '上下の余白', background: '背景色', width: 'コンテンツの幅', direction: '並べる向き', align: '揃え', justify: '位置揃え',
+  gap: '間隔', wrap: '折り返し', columns: '列数', level: '見出しのレベル', size: '文字サイズ', href: 'リンク先',
+  variant: 'ボタンの種類', src: '画像', alt: '代替テキスト（読み上げ用）', ratio: '縦横比', surface: '枠のスタイル', scope: '見出しの対象',
+  'aria-label': 'メニューの名前（読み上げ用）', 'aria-current': '現在地の表示',
+  tone: '文字色', tracking: '文字間隔', frame: '枠', target: 'リンクの開き方',
 };
 // Where one name means something else on a component (a picture's own size, not a layout width).
 const ATTRS_OF = {
-  Image: { width: '元の幅（px）', height: '元の高さ（px）', href: '押すと開く所（空なら開かない）', loading: '読み込み' },
-  Embed: { src: '埋め込む場所', title: '中身の説明（読み上げ用）' },
+  Image: { width: '元の幅（px）', height: '元の高さ（px）', href: 'リンク先（空ならリンクなし）', loading: '読み込みのタイミング' },
+  Embed: { src: '埋め込むアドレス', title: '説明（読み上げ用）' },
   // A list of things of a data type (data.md §4): their names, as types.json declares them.
   Collection: {
-    type: '一覧にする型（英字の名前）', group: '分ける項目（英字の名前。空なら分けない）', level: 'いちばん上の見出しの段階', view: '出し方', switch: '区分の出し方',
-    titles: '区分の見出し', frame: 'ロゴの枠', caption: '表の題（表のときだけ）',
-    narrow: '狭い画面での表の形', head: '表の列の見出しの色', stripes: '表の縞', target: 'アドレスのリンクの開き方',
+    type: '表示するデータの種類', group: 'グループ分けの項目（空ならグループ分けしない）', level: '最上位の見出しレベル', view: '表示形式', switch: 'グループの切り替え方',
+    titles: 'グループの見出し', frame: 'ロゴの枠', caption: '表のタイトル（表形式のときだけ）',
+    narrow: 'スマホ表示での表の形', head: '表の見出し行の色', stripes: '表の縞模様', target: 'リンクの開き方',
   },
-  Table: { narrow: '狭い画面での形', head: '列の見出しの色', stripes: '1 行おきの縞' },
+  Table: { narrow: 'スマホ表示での形', head: '見出し行の色', stripes: '1 行おきに色を付ける' },
   // A menu that folds on a phone, and the page being shown marked by the server (rendering.md §7.13).
-  Nav: { narrow: '狭い画面での形', current: '今いるページの印' },
+  Nav: { narrow: 'スマホ表示での形', current: '現在のページの表示' },
   // The language switch may leave out the page's own language (i18n.md §4).
-  LangSwitch: { current: '今の言語の名前' },
+  LangSwitch: { current: '現在の言語名' },
   Button: { width: 'ボタンの幅' },
   // A contact form and its fields (forms.md).
   ...FORM_ATTRS,
   Quote: { source: '出典（だれの言葉か・どこからか）', cite: '出典のアドレス（任意）' },
-  Details: { summary: '見出し（押すと開く行）', open: '初めの状態' },
+  Details: { summary: '見出し（押すと開く行）', open: '最初の状態' },
 };
 const VALUES = {
-  vertical: '縦', horizontal: '横', start: '先頭側', center: '中央', end: '末尾側', stretch: '伸ばす', between: '両端',
-  true: 'する', false: 'しない', none: 'なし', subtle: '薄い色', primary: '主な色', inverse: '反転', secondary: '控えめ',
+  vertical: '縦並び', horizontal: '横並び', start: '左・上寄せ', center: '中央', end: '右・下寄せ', stretch: '引き伸ばす', between: '両端揃え',
+  true: 'する', false: 'しない', none: 'なし', subtle: '薄い色', primary: 'メインカラー', inverse: '濃い色', secondary: '控えめ',
   narrow: '狭い', normal: '標準', wide: '広い', full: '全幅', auto: '元のまま', sm: '小', md: '中', lg: '大',
-  card: 'カード', notice: 'お知らせ枠', row: 'この行の見出し', col: 'この列の見出し', page: '今いる所として目立たせる',
+  card: 'カード', notice: 'お知らせ枠', row: 'この行の見出し', col: 'この列の見出し', page: '現在地として目立たせる',
   // How a list of data is shown, and how its groups are switched (data.md §9.2).
-  cards: 'カード', table: '表', logos: 'ロゴの格子', links: '区分の見出しへのリンク', filter: '絞り込みのボタン', tabs: 'タブ（区分を 1 つずつ）',
+  cards: 'カード', table: '表', logos: 'ロゴを並べる', links: 'グループの見出しへのリンク', filter: '絞り込みボタン', tabs: 'タブ（グループごとに表示）',
   // Looks for a site's own look (rendering.md §7.11, data.md §9.11).
-  accent: '上に線のカード', xl: '特大（表示用）', muted: '控えめ', wider: 'もっと広い', outline: '線で囲んだ札',
-  'full-narrow': '狭い画面だけ全幅', stack: '項目名の下に内容を積む', _blank: '新しいタブで開く', menu: '開閉するメニュー（プラグイン「メニューの開閉」）', list: '縦に並べる（開閉しない）', eager: 'すぐ読み込む（画面の最初に出る画像）', hidden: '出さない（読み上げには残す）', square: '正方形（大きさはテーマ）',
+  accent: '上に線のカード', xl: '特大（表示用）', muted: '控えめ', wider: 'もっと広い', outline: '枠線で囲む',
+  'full-narrow': 'スマホ表示だけ全幅', stack: '項目名の下に内容を並べる', _blank: '新しいタブで開く', menu: '開閉するメニュー（プラグイン「メニューの開閉」）', list: '縦に並べる（開閉しない）', eager: 'すぐ読み込む（画面の最初に出る画像）', hidden: '表示しない（読み上げには残す）', square: '正方形（大きさはテーマ）',
 };
+// The theme's spacing steps (schema.tokens.space), in words rather than their token names.
+const SPACE_WORDS = { none: 'なし', xs: 'ごく小さい', sm: '小', md: '中', lg: '大', xl: '特大', '2xl': '最大' };
 // Words for a value on one attribute only, where the same value means something else elsewhere.
-const VALUES_OF = { current: { auto: '公開のときに自動で付ける', hidden: '出さない（ほかの言語へのリンクだけ）' }, open: { true: '開いておく' } };
+const VALUES_OF = { current: { auto: '公開のときに自動で付ける', hidden: '表示しない（ほかの言語へのリンクだけ）' }, open: { true: '開いた状態' } };
 Object.assign(VALUES_OF, FORM_VALUES);
 // A heading's or words' font, by the theme's slot (design.md §3), named with the font the slot has now.
-ATTRS.font = '書体';
-VALUES_OF.font = { body: '本文の書体', heading: '見出しの書体' };
+ATTRS.font = 'フォント';
+VALUES_OF.font = { body: '本文のフォント', heading: '見出しのフォント' };
 // The theme's fonts in the preview and in those words (design.md §7): modules of their own, loaded so
 // that a front which passes the editor's files one by one, and not these yet, leaves it as it was.
 const fontsUi = await Promise.all([import('./design-core.mjs'), import('../source/js/fonts.mjs'), fetchText('../source/fonts.json')])
@@ -160,7 +162,7 @@ Object.assign(TEMPLATES, FORM_TEMPLATES);
 Object.assign(PRESET_NAMES, FORM_PRESET_NAMES);
 // Lists (rendering.md §7.16): offered as bullets and as numbers, each starting with one item to write.
 Object.assign(NAMES, { List: 'リスト', ListItem: 'リストの項目' });
-ATTRS_OF.List = { ordered: '行頭の印' };
+ATTRS_OF.List = { ordered: '行頭の記号' };
 VALUES_OF.ordered = { true: '番号（1. 2. 3.）' };
 // What "no value" means where that is not plain (a list without `ordered` has bullets).
 const NONE_OF = { ordered: '点（•）' };
@@ -327,7 +329,7 @@ function apply(op, select) {
   // Typing not yet read (within the debounce) goes in first, so the GUI never overwrites it.
   if (textarea.value !== state.source) flushTyping();
   if (state.sourceError) {
-    status('ソースにエラーがあります。直してから操作してください', 'error');
+    status('ソースにエラーがあります。修正してから操作してください', 'error');
     return false;
   }
   try {
@@ -377,9 +379,9 @@ function render() {
   // A page in another language is previewed in it, with that language's parts, or the main ones
   // until its own are published (i18n.md §5).
   const list = siteMode ? 'ページ' : '記事';
-  const shared = (lang) => (siteLangs.length < 2 ? `全ページ共通。${list}の一覧から直します`
-    : lang === pageLang ? `${LANG_WORDS[lang]}のページに共通。${list}の一覧から直します`
-      : `${LANG_WORDS[lang]}のもの。${LANG_WORDS[pageLang]}のものを公開するまで入ります。${list}の一覧から直します`);
+  const shared = (lang) => (siteLangs.length < 2 ? `全ページ共通。${list}一覧から編集します`
+    : lang === pageLang ? `${LANG_WORDS[lang]}のページに共通。${list}一覧から編集します`
+      : `${LANG_WORDS[lang]}のもの。${LANG_WORDS[pageLang]}のものを公開するまで表示されます。${list}一覧から編集します`);
   frame.srcdoc = [
     `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
     // The theme's fonts, as the published pages load them (design.md §7); checked once loaded.
@@ -844,11 +846,11 @@ function toggleWrap(tag) {
 
 const markMenu = $('mark-menu');
 const MARK_NAMES = { Color: '色', Mark: 'マーカー', Underline: '下線' };
-const MARK_DONE = { Mark: ['マーカーを引きました', 'マーカーを外しました'], Underline: ['下線を引きました', '下線を外しました'] };
+const MARK_DONE = { Mark: ['マーカーを引きました', 'マーカーを解除しました'], Underline: ['下線を引きました', '下線を解除しました'] };
 const MARK_REFUSED = { Color: '色を付けられません', Mark: 'マーカーを引けません', Underline: '下線を引けません' };
 // The renderer's element for each mark, to find the one the caret is in (inline-dom.mjs reads <u> too).
 const MARK_SELECTORS = { Color: '.wge-color', Mark: 'mark', Underline: '.wge-underline, u' };
-const COLOR_NAMES = { primary: '主な色', muted: '控えめ', alert: '注意' };
+const COLOR_NAMES = { primary: 'メインカラー', muted: '控えめ', alert: '注意' };
 const colorChoices = components.get('Color').attributes.find((a) => a.name === 'name').values;
 let colorMenuRange = null;
 
@@ -899,8 +901,8 @@ function linkPlaceProblem(ed, a) {
     return null;
   } catch (e) {
     if (!(e instanceof EditError)) throw e;
-    if (a.parentElement?.closest('.wge-underline, u')) return '下線の付いた文字はリンクにできません（線が重なって見分けられなくなるため）。先に下線を外してください';
-    if (a.querySelector('.wge-color, mark, .wge-underline, u')) return '色・マーカー・下線の付いた文字をまたいでリンクにはできません。色やマーカーの中の文字だけを選ぶか、先に飾りを外してください';
+    if (a.parentElement?.closest('.wge-underline, u')) return '下線の付いた文字はリンクにできません（線が重なって見分けられなくなるため）。先に下線を解除してください';
+    if (a.querySelector('.wge-color, mark, .wge-underline, u')) return '色・マーカー・下線の付いた文字をまたいでリンクにはできません。色やマーカーの中の文字だけを選ぶか、先に色・マーカー・下線を解除してください';
     return describeError(e);
   }
 }
@@ -944,7 +946,7 @@ function wordsToMark(type) {
   }
   const target = markTarget(w, type);
   if (!target) {
-    status(`${MARK_NAMES[type]}を付ける文字を選んでから押してください。${MARK_NAMES[type]}の付いた文字の中で押すと、それを${type === 'Color' ? '変えたり外したり' : '外'}できます`, 'error');
+    status(`${MARK_NAMES[type]}を付ける文字を選んでから押してください。${MARK_NAMES[type]}の付いた文字の中で押すと、${type === 'Color' ? '変更・解除' : '解除'}できます`, 'error');
     return null;
   }
   return { w, target };
@@ -1024,7 +1026,7 @@ function toggleColorMenu(anchor) {
     return b;
   });
   if (touches(w.list, target.start, target.end, 'Color')) {
-    const off = button('色を外す', () => chooseColor(null));
+    const off = button('色を解除', () => chooseColor(null));
     off.setAttribute('role', 'menuitem');
     items.push(off);
   }
@@ -1062,7 +1064,7 @@ function chooseColor(name) {
   if (!found) return;
   const { w, target } = found;
   const next = name ? putMark(w.list, target.start, target.end, { type: 'Color', props: { name } }) : takeMark(w.list, target.start, target.end, 'Color');
-  if (rewriteWords(found, next, 'Color')) status(name ? `文字の色を「${COLOR_NAMES[name] ?? name}」にしました` : '文字の色を外しました', 'ok');
+  if (rewriteWords(found, next, 'Color')) status(name ? `文字の色を「${COLOR_NAMES[name] ?? name}」にしました` : '文字の色を解除しました', 'ok');
 }
 
 markMenu.addEventListener('mousedown', (e) => e.preventDefault());
@@ -1107,7 +1109,7 @@ function linkAround(range, el) {
 
 // Why `href` cannot be a link in the block at `path`, or null.
 function linkProblem(path, href) {
-  if (href === '') return linkChoicesNow ? 'リンク先のページを選ぶか、ほかのアドレスを入れてください' : 'リンク先を入れてください';
+  if (href === '') return linkChoicesNow ? 'リンク先のページを選ぶか、ほかのアドレスを入力してください' : 'リンク先を入力してください';
   try {
     const probe = sf.parse(state.source);
     sf.edit.setInline(probe, path, [{ type: 'Link', props: { href }, children: [{ type: 'text', value: 'x' }] }]);
@@ -1128,7 +1130,7 @@ function openLinkBox() {
   const node = nodeAt(state.doc, ed.path);
   if (!linkAllowedIn(node?.type)) {
     const own = { Button: 'ボタン', NavLink: 'メニューの項目' }[node?.type];
-    status(own ? `${own}の文字の中にはリンクを置けません。${own}のリンク先は、右の「リンク先」で変えます` : 'この部品の文字にはリンクを付けられません', 'error');
+    status(own ? `${own}の文字の中にはリンクを置けません。${own}のリンク先は、右の「リンク先」で変更します` : 'この部品の文字にはリンクを付けられません', 'error');
     return;
   }
   const sel = previewDoc().getSelection();
@@ -1141,7 +1143,7 @@ function openLinkBox() {
       return;
     }
     if (range.cloneContents().querySelector('a')) {
-      status('選んだ文字に、もうリンクが入っています。そのリンクの中を選ぶと、変えたり外したりできます', 'error');
+      status('選んだ文字に、もうリンクが入っています。そのリンクの中を選ぶと、変更・解除できます', 'error');
       return;
     }
   }
@@ -1216,7 +1218,7 @@ function linkPicker({ id, value, choices, optional = false, onChange = null }) {
   select.id = id;
   // Nothing yet (a new link): the list asks to choose, and the field to type stays hidden till asked for.
   if (optional) select.add(new Option('（リンクしない）', ''));
-  else select.add(Object.assign(new Option('（ページを選ぶか、ほかのアドレスを入れます）', ''), { disabled: true }));
+  else select.add(Object.assign(new Option('（ページを選ぶか、アドレスを入力）', ''), { disabled: true }));
   const group = document.createElement('optgroup');
   group.label = 'このサイトのページ';
   for (const c of choices) group.append(new Option(c.label, c.href));
@@ -1269,7 +1271,7 @@ function fillLinkBox(href) {
   problem.hidden = true;
   const actions = document.createElement('div');
   actions.className = 'link-actions';
-  const ok = button(existing ? 'リンク先を変える' : 'リンクにする', () => applyLink(picker.read(), problem), 'primary');
+  const ok = button(existing ? 'リンク先を変更' : 'リンクにする', () => applyLink(picker.read(), problem), 'primary');
   actions.append(ok);
   if (serverMode) {
     const file = document.createElement('input');
@@ -1281,12 +1283,12 @@ function fillLinkBox(href) {
       const res = await sendPdf(chosen);
       if (!res) return;
       picker.set(res.src);
-      status('PDF を送りました。「' + ok.textContent + '」で付けます', 'ok');
+      status('PDF をアップロードしました。「' + ok.textContent + '」で設定します', 'ok');
       picker.input.focus();
     });
     actions.append(button('PDF を選ぶ…', () => file.click()), file);
   }
-  if (existing) actions.append(button('リンクを外す', removeLink));
+  if (existing) actions.append(button('リンクを解除', removeLink));
   actions.append(button('やめる', () => closeLinkBox(true)));
   linkBox.replaceChildren(label, picker.el, hint, problem, actions);
   picker.input.addEventListener('keydown', (e) => {
@@ -1345,7 +1347,7 @@ function applyLink(href, problem) {
   after.collapse(true);
   target.range = after;
   closeLinkBox(true);
-  status(target.anchor ? 'リンク先を変えました' : 'リンクを付けました', 'ok');
+  status(target.anchor ? 'リンク先を変更しました' : 'リンクを付けました', 'ok');
 }
 
 function removeLink() {
@@ -1364,7 +1366,7 @@ function removeLink() {
   target.range = range;
   markTyping();
   closeLinkBox(true);
-  status('リンクを外しました', 'ok');
+  status('リンクを解除しました', 'ok');
 }
 
 linkBox.addEventListener('keydown', (e) => {
@@ -1538,8 +1540,8 @@ function renderBlockbar() {
   blockbar.replaceChildren();
   if (!path) return;
   const handle = button('⠿', null, 'handle');
-  handle.title = 'ドラッグで動かす（Alt+↑↓ でも動かせます）';
-  handle.setAttribute('aria-label', '動かす');
+  handle.title = 'ドラッグで移動（Alt+↑↓ でも移動できます）';
+  handle.setAttribute('aria-label', '移動');
   handle.addEventListener('pointerdown', startHandleDrag);
 
   // The trail replaces "select the parent": each step selects that block. Long trails
@@ -1563,7 +1565,7 @@ function renderBlockbar() {
       if (state.selected && depth < state.selected.length) selectOnly(state.selected.slice(0, depth));
     });
     if (depth === path.length) b.setAttribute('aria-current', 'true');
-    else b.title = `外側の${name}を選ぶ`;
+    else b.title = `外側の${name}を選択`;
     crumbs.append(b);
   });
 
@@ -1580,8 +1582,8 @@ function renderBlockbar() {
   // Colour, marker and underline work on the words being written in the same way (rendering.md §7.18).
   const markTitles = {
     Color: '選んだ文字の色を、テーマの色から選ぶ',
-    Mark: '選んだ文字にマーカーを引く・外す',
-    Underline: '選んだ文字に下線を引く・外す (Ctrl+U)。リンクと見分けるため二重の線になります',
+    Mark: '選んだ文字にマーカーを引く・解除する',
+    Underline: '選んだ文字に下線を引く・解除する (Ctrl+U)。リンクと見分けるため二重の線になります',
   };
   const marks = ['Color', 'Mark', 'Underline'].filter((m) => markAllowedIn(node?.type, m)).map((m) => {
     const b = button(MARK_NAMES[m], (e) => (m === 'Color' ? toggleColorMenu(e.currentTarget) : toggleMark(m)));
@@ -1596,17 +1598,17 @@ function renderBlockbar() {
   });
   const words = link || marks.length > 0 ? [sep(), ...(link ? [link] : []), ...marks] : [];
   const up = button('↑', () => moveBy(-1));
-  up.title = '前へ (Alt+↑)';
+  up.title = '前へ移動 (Alt+↑)';
   up.setAttribute('aria-label', '前へ');
   const down = button('↓', () => moveBy(1));
-  down.title = '後ろへ (Alt+↓)';
+  down.title = '後ろへ移動 (Alt+↓)';
   down.setAttribute('aria-label', '後ろへ');
   const add = button('＋', (e) => {
     const sel = state.selected;
     if (sel) openInsertMenu({ parent: sel.slice(0, -1), index: sel.at(-1) + 1 }, e.currentTarget);
   });
-  add.title = 'この後ろに部品を足す';
-  add.setAttribute('aria-label', 'この後ろに部品を足す');
+  add.title = 'この後ろに部品を追加';
+  add.setAttribute('aria-label', 'この後ろに部品を追加');
   const dup = button('複製', duplicateSelected);
   dup.title = '複製 (Ctrl+D)';
   const del = button('削除', removeSelected, 'danger');
@@ -1718,13 +1720,13 @@ let dataTypes = [];
 const collectionLabel = (props) => {
   const type = dataTypes.find((t) => t.id === props.type);
   const view = { table: '・表', logos: '・ロゴ' }[props.view] ?? '';
-  if (!type) return `データの一覧：${props.type}（この型はありません。何も出ません）`;
+  if (!type) return `データ一覧：${props.type}（このデータの種類はありません。何も表示されません）`;
   // Grouped by a field that is no choice of the type: the server leaves the list empty.
-  if (props.group && groupChoices(type, props.group).some((c) => c.missing)) return `データの一覧：${type.label}${view}（分ける項目「${props.group}」では分けられません。何も出ません）`;
-  return `データの一覧：${type.label}${view}（公開すると、公開中の${type.label}がここに並びます）`;
+  if (props.group && groupChoices(type, props.group).some((c) => c.missing)) return `データの一覧：${type.label}${view}（項目「${props.group}」ではグループ分けできません。何も表示されません）`;
+  return `データ一覧：${type.label}${view}（公開すると、公開中の${type.label}がここに表示されます）`;
 };
 // The language switch's frame (i18n.md §4): what it will hold, or that this site has one language.
-const langSwitchLabel = () => (siteLangs.length > 1 ? '言語の切り替え（公開すると、このページのほかの言語の版のうち公開中のものへのリンクが入ります）' : '言語の切り替え（このサイトは言語が 1 つなので、何も出ません）');
+const langSwitchLabel = () => (siteLangs.length > 1 ? '言語切り替え（公開すると、このページのほかの言語の版のうち公開中のものへのリンクが入ります）' : '言語切り替え（このサイトは言語が 1 つなので、何も表示されません）');
 
 // The blocks that may go here, in the menu's order, each with what choosing it does: the menu draws
 // them in groups (insert-menu.mjs). The patterns are sections, offered where a section may stand.
@@ -1737,7 +1739,7 @@ function menuItems(parentType) {
     }
   }
   if (dataTypes.length > 0 && placeable(parentType, 'Collection')) {
-    for (const type of dataTypes) items.push({ key: `Collection:${type.id}`, name: 'Collection', label: `データの一覧（${type.label}）`, run: () => insertBlock('Collection', type) });
+    for (const type of dataTypes) items.push({ key: `Collection:${type.id}`, name: 'Collection', label: `データ一覧（${type.label}）`, run: () => insertBlock('Collection', type) });
   }
   if (siteLangs.length > 1 && placeable(parentType, 'LangSwitch')) items.push({ key: 'LangSwitch', name: 'LangSwitch', label: NAMES.LangSwitch, run: () => insertBlock('LangSwitch') });
   return items;
@@ -1752,7 +1754,7 @@ function fillInsertMenu(parentType) {
   insertMenu.replaceChildren();
   // The video's form (openVideoForm) made the menu a dialog.
   insertMenu.setAttribute('role', 'menu');
-  insertMenu.setAttribute('aria-label', '足す部品');
+  insertMenu.setAttribute('aria-label', '追加する部品');
   const groups = MENU.map((names) => names.filter((name) => placeable(parentType, TEMPLATES[name].type) && (name !== 'ContactForm' || formsOn))).filter((g) => g.length > 0);
   groups.forEach((names, i) => {
     if (i > 0) insertMenu.append(document.createElement('hr'));
@@ -1765,7 +1767,7 @@ function fillInsertMenu(parentType) {
   if (dataTypes.length > 0 && placeable(parentType, 'Collection')) {
     insertMenu.append(document.createElement('hr'));
     for (const type of dataTypes) {
-      const b = button(`データの一覧（${type.label}）`, () => insertBlock('Collection', type));
+      const b = button(`データ一覧（${type.label}）`, () => insertBlock('Collection', type));
       b.setAttribute('role', 'menuitem');
       insertMenu.append(b);
     }
@@ -1825,17 +1827,17 @@ function insertBlock(name, dataType = null) {
     : pattern ? insertUi.patterns.patternNode(sf, name, { links: { contact: insertUi.patterns.contactHref(linkChoicesNow) } })
       : name === 'Row' ? rowLike(nodeAt(state.doc, target.parent)) : withOwnNames(structuredClone(TEMPLATES[name]), state.doc, nodeAt(state.doc, target.parent));
   if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), path)) return;
-  const where = lifted ? '。パターンは区画ごと入るので、選んでいた区画の後ろに入れました' : '';
+  const where = lifted ? '。パターンはセクション単位で入るため、選んでいたセクションの後ろに追加しました' : '';
   if (pattern || lifted) afterLoad = () => elementFor(path)?.scrollIntoView({ block: 'nearest' });
-  if (name === 'Hero' && countTitles(state.doc) > 1) status(`ページの冒頭を足しました${where}。ページの題名（見出し 1）が 2 つになったので、前からある方を消すか、見出し 2 にしてください`, 'ok');
-  else if (pattern || lifted) status(`「${insertUi.patterns.PATTERNS.find((p) => p.id === name)?.name ?? PRESET_NAMES[name]}」を足しました${where}。仮の文は、押すとそのまま書き換えられます`, 'ok');
+  if (name === 'Hero' && countTitles(state.doc) > 1) status(`ページの冒頭を追加しました${where}。ページのタイトル（見出し 1）が 2 つになったため、元からある方を削除するか、見出し 2 にしてください`, 'ok');
+  else if (pattern || lifted) status(`「${insertUi.patterns.PATTERNS.find((p) => p.id === name)?.name ?? PRESET_NAMES[name]}」を追加しました${where}。仮の文はクリックしてそのまま書き換えられます`, 'ok');
   // A new heading or paragraph starts with its placeholder selected, so typing replaces it.
   if (components.get(node.type).kind === 'text') afterLoad = () => startEditing(path, null, { selectAll: true });
   else if (node.type === 'Row' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
   else if (node.type === 'List' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
 }
 
-const NOT_A_VIDEO = 'YouTube の動画 1 本のアドレスとして読めませんでした。動画のページのアドレス（watch?v=…）、共有のアドレス（youtu.be/…）、ショート（shorts/…）か、「埋め込む」の HTML を貼ってください。再生リストとチャンネルは埋め込めません。';
+const NOT_A_VIDEO = 'YouTube の動画のアドレスとして認識できませんでした。動画のページのアドレス（watch?v=…）、共有のアドレス（youtu.be/…）、ショート（shorts/…）か、「埋め込む」の HTML を貼ってください。再生リストとチャンネルは埋め込めません。';
 
 // A video is added from its address (rendering.md §7.17): the menu becomes a small form that asks for
 // it, and for its title for screen readers. An Embed's place must be one video's, and an id made up
@@ -1843,7 +1845,7 @@ const NOT_A_VIDEO = 'YouTube の動画 1 本のアドレスとして読めませ
 function openVideoForm() {
   insertMenu.replaceChildren();
   insertMenu.setAttribute('role', 'dialog');
-  insertMenu.setAttribute('aria-label', '動画（YouTube）を足す');
+  insertMenu.setAttribute('aria-label', '動画（YouTube）を追加');
   const form = document.createElement('form');
   form.className = 'video-form';
   const row = (id, words, input) => {
@@ -1858,7 +1860,7 @@ function openVideoForm() {
   const title = document.createElement('input');
   const hint = document.createElement('p');
   hint.className = 'note';
-  hint.textContent = 'YouTube の「共有」でコピーしたアドレスか、「埋め込む」の HTML を貼ります。開始の時刻（t=）は残ります。Cookie を使わない埋め込み（youtube-nocookie.com）にして載せます。';
+  hint.textContent = 'YouTube の「共有」でコピーしたアドレスか、「埋め込む」の HTML を貼り付けます。開始時刻（t=）も引き継ぎます。Cookie を使わない形（youtube-nocookie.com）で埋め込みます。';
   const problem = document.createElement('p');
   problem.className = 'problem';
   problem.setAttribute('aria-live', 'polite');
@@ -1869,7 +1871,7 @@ function openVideoForm() {
   });
   const actions = document.createElement('div');
   actions.className = 'link-actions';
-  const add = button('足す', () => {}, 'primary');
+  const add = button('追加', () => {}, 'primary');
   add.type = 'submit';
   // Back to the list, where the menu stands.
   actions.append(add, button('戻る', () => {
@@ -1891,7 +1893,7 @@ function openVideoForm() {
     const named = title.value.trim() !== '';
     const node = { type: 'Embed', props: { src: place, title: named ? title.value.trim() : TEMPLATES.Video.props.title } };
     if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), [...target.parent, target.index])) return;
-    status(named ? '動画を足しました' : '動画を足しました。右の「中身の説明」に動画の題名を書くと、読み上げで何の動画か伝わります', 'ok');
+    status(named ? '動画を追加しました' : '動画を追加しました。右の「説明（読み上げ用）」に動画のタイトルを入力すると、読み上げで何の動画か伝わります', 'ok');
   });
   insertMenu.append(form);
   // The form is wider than the list was: keep it inside the preview.
@@ -2001,7 +2003,7 @@ function onItemKey(e) {
   if (e.key === 'Tab') {
     // Lists do not nest yet, so Tab does not indent; it stays in the item rather than leaving it.
     e.preventDefault();
-    status('リストの中にリストは、まだ作れません（字下げの段は 1 つです）');
+    status('リストの中にリストはまだ作れません（字下げは 1 段だけです）');
     return true;
   }
   return false;
@@ -2152,7 +2154,7 @@ function attrControl(attr, value, onChange) {
     const select = document.createElement('select');
     if (!attr.required) select.add(new Option(NONE_OF[attr.name] ?? '（指定なし）', ''));
     for (const v of options) {
-      const label = VALUES_OF[attr.name]?.[v] ?? (VALUES[v] && attr.type !== 'space' ? VALUES[v] : v);
+      const label = VALUES_OF[attr.name]?.[v] ?? (attr.type === 'space' ? SPACE_WORDS[v] ?? v : VALUES[v] ?? v);
       select.add(new Option(sourceShown() && label !== v ? `${label} (${v})` : label, v));
     }
     select.value = value ?? '';
@@ -2185,7 +2187,7 @@ function collectionFields(name, props, path) {
   const select = document.createElement('select');
   for (const c of choices) select.add(new Option(sourceShown() && c.value !== '' && !c.missing ? `${c.label} (${c.value})` : c.label, c.value));
   select.value = props[name] ?? '';
-  const row = field(name === 'type' ? '一覧にする型' : '分ける項目', name, select);
+  const row = field(name === 'type' ? '表示するデータの種類' : 'グループ分けの項目', name, select);
   const nodes = [row];
   // A type not declared says it for both (its grouping cannot be right either).
   if (choices.some((c) => c.missing && c.value === select.value) && (name === 'type' || type !== null)) {
@@ -2193,8 +2195,8 @@ function collectionFields(name, props, path) {
     note.className = 'note problem';
     note.id = `f-${name}-problem`;
     note.textContent = name === 'type'
-      ? 'この型は、サイトの型の宣言にありません。このままでは公開しても何も出ません。一覧にする型を選び直してください。'
-      : 'この項目では分けられません（この型の選択肢の項目ではありません）。このままでは公開しても何も出ません。分ける項目を選び直してください。';
+      ? 'このデータの種類はサイトにありません。このままでは公開しても何も表示されません。データの種類を選び直してください。'
+      : 'この項目ではグループ分けできません（選択肢の項目ではありません）。このままでは公開しても何も表示されません。項目を選び直してください。';
     select.setAttribute('aria-describedby', note.id);
     select.setAttribute('aria-invalid', 'true');
     nodes.push(note);
@@ -2250,7 +2252,7 @@ function renderProps() {
   if (!node) {
     const p = document.createElement('p');
     p.className = 'empty';
-    p.textContent = 'プレビューの部品をクリックすると、ここで設定を変えられます。見出しや文章はクリックした場所からそのまま書けます。部品は、選んだときに出る ⠿ をドラッグして動かします。部品のあいだにマウスを置くと出る ＋ で、そこに部品を足せます。';
+    p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと出る ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと出る ＋ で部品を追加できます。';
     panel.append(p);
     return;
   }
@@ -2291,52 +2293,52 @@ function renderProps() {
     const actions = document.createElement('div');
     actions.className = 'table-actions';
     actions.append(
-      button('行を足す', () => tableEdit(tablePath, 'row')),
-      button('列を足す', () => tableEdit(tablePath, 'column')),
-      button('最後の列を消す', () => tableEdit(tablePath, 'drop-column')),
+      button('行を追加', () => tableEdit(tablePath, 'row')),
+      button('列を追加', () => tableEdit(tablePath, 'column')),
+      button('最後の列を削除', () => tableEdit(tablePath, 'drop-column')),
     );
     panel.append(actions);
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'セルの文字は、プレビューのセルをクリックしてそのまま書けます。行やセルを 1 つ足すときは、選んだときに出る ＋ を使います。表の中には行だけ、行の中にはセルだけを置けます。表を選んで「狭い画面での形」を「項目名の下に内容を積む」にすると、スマートフォンの幅では行ごとに見出しの下に内容を並べます（列の見出しの行がある表は、行ごとの枠にします）。';
+    note.textContent = 'セルの文字は、プレビューのセルをクリックしてそのまま入力できます。行やセルを 1 つ追加するときは、選ぶと出る ＋ を使います。表を選んで「スマホ表示での形」を「項目名の下に内容を並べる」にすると、スマートフォンでは行ごとに見出しの下に内容を表示します。';
     panel.append(note);
   }
   // What the site must have for each way a list is shown (data.md §9.2): said where it is chosen.
   if (node.type === 'Collection') {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = '出し方の「表」は型の宣言に表の列が、「ロゴの格子」はロゴの絵があるときに使えます（無ければ何も出ません）。ロゴは、区分の 1 つ目が大きく、2 つ目が中くらい、3 つ目からは小さく並びます。区分の出し方の「絞り込みのボタン」と「タブ」は、区分で分けた一覧で、プラグイン「一覧の絞り込み」を有効にしたサイトで動きます。動かないときは、区分の見出しへのリンクのままです。区分の出し方の「なし」は区分へのリンクを出しません。区分の見出しを「出さない」にすると、画面には出さず読み上げには残します。ロゴの枠の「正方形」は、テーマで決めた大きさの正方形で並べます。表の題は、出し方が「表」のときに表の上に出ます。アドレスのリンクの開き方を「新しいタブで開く」にすると、ロゴ・カードのボタン・表と見出しの組のアドレスが新しいタブで開きます（サイトの中の件へのリンクと区分へのリンクは同じタブのまま）。';
+    note.textContent = '表示形式の「表」はデータの種類に表の列があるとき、「ロゴを並べる」はロゴの画像があるときに使えます（無いと何も表示されません）。ロゴは、1 つ目のグループが大きく、2 つ目が中くらい、3 つ目からは小さく並びます。グループの切り替え方の「絞り込みボタン」と「タブ」は、プラグイン「一覧の絞り込み」を有効にしたサイトで使えます（無効のときは、グループの見出しへのリンクになります）。リンクの開き方を「新しいタブで開く」にすると、サイトの外へのリンクが新しいタブで開きます。';
     panel.append(note);
   }
   if (node.type === 'LangSwitch') {
     const note = document.createElement('p');
     note.className = 'note';
     note.textContent = siteLangs.length > 1
-      ? '公開すると、このページのほかの言語の版（公開中のもの）へのリンクと、いまの言語の名前が入ります。今の言語の名前を「出さない」にすると、リンクだけになります。ふつうはヘッダーに置きます。ほかの言語の版が無い・公開していないときは、何も出ません。プレビューでは枠だけを出します。'
-      : 'このサイトには言語の設定が無いため、公開しても何も出ません。';
+      ? '公開すると、このページのほかの言語の版（公開中のもの）へのリンクと、現在の言語名が表示されます。現在の言語名を「表示しない」にすると、リンクだけになります。ふつうはヘッダーに置きます。ほかの言語の版が無いか公開していないときは、何も表示されません。プレビューでは枠だけを表示します。'
+      : 'このサイトには言語の設定が無いため、公開しても何も表示されません。';
     panel.append(note);
   }
   if (node.type === 'Form' || node.type === 'Field') {
     const note = document.createElement('p');
     note.className = 'note';
     note.textContent = node.type === 'Field'
-      ? '見出しは入力欄の上（チェックは横）に出ます。必須にすると「必須」の印が付き、空のままでは送れません。識別名はフォームの中で 1 つずつにします。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを入れられます。'
+      ? '見出しは入力欄の上（チェックボックスは横）に表示されます。必須にすると「必須」の印が付き、空のままでは送信できません。識別名はフォームの中で重複しないようにします。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを自動で入力できます。'
       : formsOn
-        ? '送られた内容は、一覧の画面（ページや記事の一覧）の「お問い合わせ」に届きます（メールでは知らせません）。識別名は、このページの中で 1 つずつにします。欄は ＋ で足し、欄を選ぶと種類や必須を変えられます。プレビューでは送れません。'
-        : 'この置き方では、フォームの送り先がありません。公開すると「このフォームは、いまは送れません」と出て、送信ボタンは押せません。送り先は、単独で動かす形で公開サイトのアドレス（siteUrl）を設定したときにできます。';
+        ? '送信された内容は、一覧画面の「お問い合わせ」に届きます（メールでは通知しません）。識別名はこのページの中で重複しないようにします。欄は ＋ で追加し、欄を選ぶと種類や必須を変更できます。プレビューでは送信できません。'
+        : 'このサーバーの構成では、フォームの送信先がありません。公開すると「このフォームは、いまは送れません」と表示され、送信ボタンは押せません。送信先は、公開サイトのアドレス（siteUrl）をサーバー管理者が設定すると使えるようになります。';
     panel.append(note);
   }
   if (node.type === 'Embed') {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'Google マップの「共有」→「地図を埋め込む」でコピーした HTML を、そのまま「埋め込む場所」に貼れます。YouTube の動画は、動画のアドレス（共有でコピーしたもの）か「埋め込む」の HTML を貼ると、Cookie を使わない埋め込みに直します（開始の時刻は残ります）。埋め込めるのは Google マップ・YouTube の動画・このサイトのページ（/ で始まる場所）だけです。プレビューでは中身を読み込まず、枠だけを出します。';
+    note.textContent = 'Google マップの「共有」→「地図を埋め込む」でコピーした HTML を、そのまま「埋め込むアドレス」に貼り付けられます。YouTube の動画は、動画のアドレスか「埋め込む」の HTML を貼り付けると、Cookie を使わない形で埋め込みます（開始時刻も引き継ぎます）。埋め込めるのは Google マップ、YouTube の動画、このサイトのページ（/ で始まるアドレス）だけです。プレビューでは中身を読み込まず、枠だけを表示します。';
     panel.append(note);
   }
   // A divider, a quotation and a disclosure (rendering.md §7.17).
   const framedNote = {
-    Divider: '区切り線は、前後の内容の区切りを示す横の線です。並びや格子の中では間隔の中に、横の並びの中では縦の線になります。色の付いた区画の中でも見える色にします。',
-    Quote: '引用の中には文章だけを置けます（Enter で次の段落）。出典を書くと引用の下に出て、出典のアドレスも書くと、出典がそのアドレスへのリンクになります。',
-    Details: '公開したページでは、見出しの行を押すと中身が開き、もう一度押すと閉じます（キーボードでも開閉でき、スクリプトは使いません）。ここでは中身を書けるよう、いつも開いて見せます。初めから開いておくには「初めの状態」を「開いておく」にします。中には文章・ボタン・画像・埋め込み・表・引用・区切り線を置けます。',
+    Divider: '区切り線は、前後の内容を区切る横線です。横並びのグループの中では縦線になります。色の付いたセクションの中でも見える色で表示します。',
+    Quote: '引用の中には文章だけを置けます（Enter で次の段落）。出典を入力すると引用の下に表示され、出典のアドレスも入力すると出典がリンクになります。',
+    Details: '公開したページでは、見出しの行を押すと中身が開き、もう一度押すと閉じます（キーボードでも開閉できます）。編集中は中身を書けるよう、常に開いて表示します。最初から開いておくには「最初の状態」を「開いた状態」にします。中には文章・ボタン・画像・埋め込み・表・引用・区切り線を置けます。',
   }[node.type];
   if (framedNote) {
     const note = document.createElement('p');
@@ -2347,35 +2349,35 @@ function renderProps() {
   if (node.type === 'Image') {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = '元の幅と高さは、画像を選ぶと自動で入ります。読み込みの前から画像の場所を空けておくためのものです。画像そのものと違う値にすると、表示の大きさも変わります。';
+    note.textContent = '元の幅と高さは、画像を選ぶと自動で入力されます。読み込み中に表示が崩れないよう、画像の場所を先に確保するための値です。実際の画像と違う値にすると、表示の大きさも変わります。';
     panel.append(note);
   }
 
   if (node.type === 'List' || node.type === 'ListItem') {
     const note = document.createElement('p');
     note.className = 'note';
-    const writing = node.type === 'List' ? '項目はプレビューの上でそのまま書けます。Enter で次の項目です。' : '';
-    note.textContent = `${writing}空の項目で Enter を押すと、リストを抜けて文章になります。項目の頭で Backspace を押すと、前の項目とつながります（最初の項目は文章に戻ります）。行頭の印（点か番号か）は、リストを選んで変えます。リストの中にリストは置けません。文章の頭に「・」「- 」「1. 」と打つと、その文章がリストになります（すぐ Ctrl+Z で文章に戻せます）。`;
+    const writing = node.type === 'List' ? '項目はプレビューの上でそのまま入力できます。Enter で次の項目です。' : '';
+    note.textContent = `${writing}空の項目で Enter を押すと、リストを抜けて文章になります。項目の先頭で Backspace を押すと、前の項目とつながります（最初の項目は文章に戻ります）。行頭の記号（点か番号か）は、リストを選んで変更します。リストの中にリストは置けません。文章の先頭に「・」「- 」「1. 」と入力すると、その文章がリストになります（すぐ Ctrl+Z を押すと文章に戻ります）。`;
     panel.append(note);
   }
 
   if (comp.kind === 'text') {
     const note = document.createElement('p');
     note.className = 'note';
-    const linking = linkAllowedIn(node.type) ? '文字を選んで Ctrl+K（または上の帯の「リンク」）でリンクにできます。' : '';
+    const linking = linkAllowedIn(node.type) ? '文字を選んで Ctrl+K（または上のツールバーの「リンク」）でリンクにできます。' : '';
     const enter = node.type === 'ListItem' ? 'Enter で次の項目' : 'Enter で次の段落';
-    const marking = markAllowedIn(node.type, 'Color') ? '選んだ文字だけの色・マーカー・下線は、上の帯から付けます（下線は Ctrl+U でも）。' : '';
-    note.textContent = `文字はプレビューの上でそのまま書けます。Ctrl+B で太字、Ctrl+I で斜体、${enter}、Shift+Enter で改行、Esc で書き終わります。${linking}${marking}`;
+    const marking = markAllowedIn(node.type, 'Color') ? '選んだ文字の色・マーカー・下線は、上のツールバーから付けられます（下線は Ctrl+U でも）。' : '';
+    note.textContent = `文字はプレビューの上でそのまま入力できます。Ctrl+B で太字、Ctrl+I で斜体、${enter}、Shift+Enter で改行、Esc で入力を終えます。${linking}${marking}`;
     panel.append(note);
   }
   if (comp.kind === 'raw') {
     const ta = document.createElement('textarea');
     ta.value = node.raw;
     ta.addEventListener('change', () => apply((doc) => sf.edit.setRaw(doc, path, ta.value), path));
-    panel.append(field('中身', 'raw', ta));
+    panel.append(field('内容', 'raw', ta));
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'HTML の中身はプレビューでは動かしません。公開ページにはそのまま出ます（管理者だけが書ける想定。権限の仕組みは未実装）。';
+    note.textContent = 'HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。';
     panel.append(note);
   }
 }
@@ -2424,7 +2426,7 @@ function flushTyping() {
   } catch (e) {
     state.sourceError = e;
     frameWrap.classList.add('stale');
-    status(`ソースのエラー（${describeError(e)}）。プレビューは最後に読めた内容のままです`, 'error');
+    status(`ソースのエラー（${describeError(e)}）。プレビューは最後に正しく読めた内容のままです`, 'error');
     return;
   }
   commit(text);
@@ -2537,7 +2539,7 @@ function showSaveState(kind) {
     saving: '保存中…',
     saved: saving.savedAt ? `保存しました ${clock.format(saving.savedAt)}` : '',
     failed: '保存できませんでした。再試行しています',
-    blocked: 'サーバーが保存を受け付けませんでした',
+    blocked: 'サーバーに保存できませんでした',
     conflict: '別の画面で保存された変更があります',
   }[kind];
   el.textContent = text;
@@ -2553,7 +2555,7 @@ function showSaveState(kind) {
   const pub = $('publish');
   pub.disabled = live;
   pub.textContent = live ? '公開済み' : '公開';
-  pub.title = live ? '公開中のページと同じ内容です' : moving ? `公開して、アドレスを ${addressShown(sitePaths.path)} へ移す` : behind ? '公開し直して、元のページが新しくなった知らせを消す' : 'いまの内容を公開する';
+  pub.title = live ? '公開中のページと同じ内容です' : moving ? `公開して、アドレスを ${addressShown(sitePaths.path)} に変更` : behind ? '公開し直して、「元のページが更新されました」の表示を消す' : '今の内容を公開';
 }
 
 // The save state when nothing is running: what the header shows after a no-op.
@@ -2696,7 +2698,7 @@ function siteAddress() {
 function showPathNote() {
   const moving = sitePaths.livePath !== null && sitePaths.livePath !== sitePaths.path;
   $('page-path-note').hidden = !moving;
-  $('page-path-note').textContent = moving ? `公開中は ${addressShown(sitePaths.livePath)}。次の公開で移ります` : '';
+  $('page-path-note').textContent = moving ? `公開中のアドレスは ${addressShown(sitePaths.livePath)}。次に公開すると変わります` : '';
 }
 
 // The address as a name (exhibitors.html → exhibitors, en/index.html → en/), with .html after it
@@ -2717,7 +2719,7 @@ const descriptionValue = () => $('page-description').value.replace(/\s+/g, ' ').
 
 function showDescriptionCount() {
   const n = [...descriptionValue()].length;
-  $('page-description-count').textContent = n === 0 ? 'まだ書いていません（書かないと、検索結果には本文の一部が出ます）' : `${n} / 300 文字`;
+  $('page-description-count').textContent = n === 0 ? '未入力（空の場合、検索結果には本文の一部が表示されます）' : `${n} / 300 文字`;
   $('page-description-open').classList.toggle('filled', n > 0);
 }
 
@@ -2725,9 +2727,9 @@ async function saveSiteMeta() {
   const title = cleanTitle($('page-title').value);
   // Left empty, the address is the site's own: the top page's alone.
   const emptied = $('page-path').value.trim() === '' && sitePaths.path !== 'index.html';
-  const { path, problem } = emptied ? { path: null, problem: '名前を入れてください（例: access）' } : readAddress('', $('page-path').value, [], pageId);
+  const { path, problem } = emptied ? { path: null, problem: '名前を入力してください（例: access）' } : readAddress('', $('page-path').value, [], pageId);
   if (!title) {
-    status('題名は 1 行で、120 文字までにしてください', 'error');
+    status('タイトルは 1 行、120 文字以内にしてください', 'error');
     return;
   }
   if (!path) {
@@ -2739,11 +2741,11 @@ async function saveSiteMeta() {
   const res = await postJson(`../api/pages/${pageId}/meta`, { title, path, description: descriptionValue() });
   if (!res.ok) {
     const why = {
-      'path-taken': `アドレス「${addressShown(path)}」は、ほかのページが使っています（削除したページを含みます）`,
-      'invalid-path': 'このアドレスは使えません。英小文字・数字・ハイフンで書いてください',
-      'invalid-description': '説明文は 300 文字までにしてください',
+      'path-taken': `アドレス「${addressShown(path)}」は、ほかのページ（ゴミ箱のページを含む）が使っています`,
+      'invalid-path': 'このアドレスは使えません。英小文字・数字・ハイフンで入力してください',
+      'invalid-description': '説明文は 300 文字以内にしてください',
     }[res.reason];
-    status(why ?? serverMessage(res, '題名とアドレスを保存できませんでした'), 'error');
+    status(why ?? serverMessage(res, 'タイトルとアドレスを保存できませんでした'), 'error');
     return;
   }
   showPathName(path);
@@ -2753,7 +2755,7 @@ async function saveSiteMeta() {
   showSaveState(restingSaveState());
   document.title = `${title} – エディタ`;
   const moving = sitePaths.livePath !== null && sitePaths.livePath !== path;
-  status(moving ? `保存しました。アドレスは、次に公開したときに ${addressShown(path)} へ移ります` : saving.publishedSource !== null ? '題名・アドレス・説明文を保存しました。公開中のページにも出ています' : '題名・アドレス・説明文を保存しました', 'ok');
+  status(moving ? `保存しました。次に公開すると、アドレスが ${addressShown(path)} に変わります` : saving.publishedSource !== null ? 'タイトル・アドレス・説明文を保存しました。公開中のページにも反映されています' : 'タイトル・アドレス・説明文を保存しました', 'ok');
 }
 
 async function saveMeta() {
@@ -2764,16 +2766,16 @@ async function saveMeta() {
   const title = cleanTitle($('page-title').value);
   const date = $('page-date').value;
   if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    status('題名は 1 行で 120 文字まで、日付は必ず入れてください', 'error');
+    status('タイトルは 1 行・120 文字以内で、日付は必ず入力してください', 'error');
     return;
   }
   const res = await postJson(`../api/pages/${pageId}/meta`, { title, date, description: descriptionValue() });
   if (!res.ok) {
-    status(res.reason === 'invalid-description' ? '説明文は 300 文字までにしてください' : serverMessage(res, '題名と日付を保存できませんでした'), 'error');
+    status(res.reason === 'invalid-description' ? '説明文は 300 文字以内にしてください' : serverMessage(res, 'タイトルと日付を保存できませんでした'), 'error');
     return;
   }
   document.title = `${title} – エディタ`;
-  status(saving.publishedSource !== null ? '題名・日付・説明文を保存しました。公開中のページにも出ています' : '題名・日付・説明文を保存しました', 'ok');
+  status(saving.publishedSource !== null ? 'タイトル・日付・説明文を保存しました。公開中のページにも反映されています' : 'タイトル・日付・説明文を保存しました', 'ok');
 }
 $('page-title').addEventListener('change', saveMeta);
 $('page-date').addEventListener('change', saveMeta);
@@ -2801,7 +2803,7 @@ function uploadControl(path) {
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    status('画像を送っています…');
+    status('画像をアップロードしています…');
     let blob;
     try {
       blob = await imageForUpload(file);
@@ -2816,7 +2818,7 @@ function uploadControl(path) {
     const res = await postJson('../api/media', { data: await base64Of(blob) });
     if (!res.ok) {
       const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください', 'too-large': '画像が大きすぎます（2.5MB まで）' }[res.reason];
-      status(serverMessage(res, why ?? '画像を送れませんでした。もう一度選んでください'), 'error');
+      status(serverMessage(res, why ?? '画像をアップロードできませんでした。もう一度選んでください'), 'error');
       return;
     }
     // The size the server read keeps room for the picture before it loads; a size left from
@@ -2827,7 +2829,7 @@ function uploadControl(path) {
       sf.edit.setProp(doc, path, 'width', size(res.width));
       sf.edit.setProp(doc, path, 'height', size(res.height));
     }, path);
-    status('画像を入れました。説明（alt）も書いてください', 'ok');
+    status('画像を挿入しました。代替テキストも入力してください', 'ok');
   });
   wrap.append(button('画像を選ぶ…', () => input.click()), input);
   return wrap;
@@ -2839,11 +2841,11 @@ async function sendPdf(file) {
     status('PDF が大きすぎます（2.5MB まで）。ページを分けるか、小さくしてから選んでください', 'error');
     return null;
   }
-  status('PDF を送っています…');
+  status('PDF をアップロードしています…');
   const res = await postJson('../api/media', { data: await base64Of(file), kind: 'document' });
   if (!res.ok) {
     const why = { 'not-pdf': 'この形式は使えません。PDF を選んでください', 'too-large': 'PDF が大きすぎます（2.5MB まで）' }[res.reason];
-    status(serverMessage(res, why ?? 'PDF を送れませんでした。もう一度選んでください'), 'error');
+    status(serverMessage(res, why ?? 'PDF をアップロードできませんでした。もう一度選んでください'), 'error');
     return null;
   }
   return res;
@@ -2874,20 +2876,20 @@ function documentControl(path) {
       sf.edit.setProp(doc, path, 'href', res.src);
       if (plain && label) sf.edit.setInline(doc, path, [{ type: 'text', value: `${label}（PDF）` }]);
     }, path);
-    status(plain && label ? 'PDF をつなぎました。ボタンの文字は、ファイルの名前から付けています。プレビューで直せます' : 'PDF をつなぎました。ボタンを押すと、この PDF が開きます', 'ok');
+    status(plain && label ? 'PDF をリンクしました。ボタンの文字はファイル名から付けています。プレビューで編集できます' : 'PDF をリンクしました。ボタンを押すと、この PDF が開きます', 'ok');
   });
   wrap.append(button('PDF を選ぶ…', () => input.click()), input);
   // Below the row, not beside the button, so it reads as one paragraph.
   const note = document.createElement('p');
   note.className = 'note';
-  note.textContent = '申請書などの PDF を、このボタンで開けるようにします（2.5MB まで）。送った PDF は、ページを公開する前でも、アドレスを知っていれば誰でも開けます。外に出してよいものだけを選んでください。';
+  note.textContent = '申請書などの PDF を、このボタンで開けるようにします（2.5MB まで）。アップロードした PDF は、ページを公開する前でも、アドレスを知っていれば誰でも開けます。公開してよいものだけを選んでください。';
   const all = document.createDocumentFragment();
   all.append(wrap, note);
   return all;
 }
 
 // Shown when an answer did not come from the API (requirements §3.3: a WAF on rental servers).
-const WAF_HELP = 'サーバーの防御機能（WAF）が保存を止めた可能性があります。サーバーの管理画面で、この管理画面の場所を WAF の対象から外してください。書いた内容はこの画面に残っています。';
+const WAF_HELP = 'サーバーの防御機能（WAF）が保存を止めた可能性があります。サーバーの管理画面で、この管理画面のアドレスを WAF の対象から除外してください。書いた内容はこの画面に残っています。';
 // The words for this page when it was deleted from the list (posts-core.mjs).
 const deletedHelp = () => deletedWords({ site: siteMode, blog: ping?.blog === true, post: postInSite, id: pageId, types: dataTypes.length > 0 });
 
@@ -2945,7 +2947,7 @@ function stopForPlaceholders(what) {
 
 async function publish() {
   if (state.sourceError) {
-    status('ソースにエラーがあります。直してから公開してください', 'error');
+    status('ソースにエラーがあります。修正してから公開してください', 'error');
     return;
   }
   if (stopForPlaceholders('公開')) return;
@@ -2958,9 +2960,9 @@ async function publish() {
   const res = await store.publish(saving.revision);
   if (!res.ok) {
     if (res.reason === 'blocked') status(WAF_HELP, 'error');
-    else if (res.reason === 'network') status('サーバーにつながらないため、公開できませんでした。つながってからもう一度押してください', 'error');
+    else if (res.reason === 'network') status('サーバーに接続できないため、公開できませんでした。接続を確認して、もう一度押してください', 'error');
     // A file this editor did not write is never replaced (site.md §4).
-    else if (res.reason === 'path-occupied') status(`アドレス（${addressShown(res.path ?? '')}）の場所に、このエディタで書いていないファイルがあるため公開できません。アドレスを変えるか、サイトの管理者に相談してください`, 'error');
+    else if (res.reason === 'path-occupied') status(`アドレス（${addressShown(res.path ?? '')}）に、エディタ以外で置かれたファイルがあるため公開できません。アドレスを変更するか、サイトの管理者に相談してください`, 'error');
     else status(serverMessage(res, '公開できませんでした。もう一度押してください'), 'error');
     if (signedOut(res)) offerSignIn();
     review?.refused(res);
@@ -2979,7 +2981,7 @@ async function publish() {
   renderHistory();
   const actions = [{ label: '公開を取り消す', run: () => undoPublish(res.version.id) }];
   if (serverMode) actions.push({ label: 'サイトを見る', run: () => window.open(SITE_URL, '_blank', 'noopener') });
-  const what = hasParts && isPart(pageId) ? '公開しました。公開中のすべてのページに入りました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
+  const what = hasParts && isPart(pageId) ? '公開しました。公開中のすべてのページに反映しました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
   status(`${what}（${clock.format(res.version.at)}）`, 'ok', actions);
   // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
   scheduling?.afterPublish().then((note) => note && status(`${what}（${clock.format(res.version.at)}）。${note}`, 'ok', actions));
@@ -2991,10 +2993,10 @@ async function publish() {
 // a front WebGenEngine writes no .htaccess: the web server that serves the site is set up for it.
 function notFoundPublished(htaccess) {
   const done = '公開しました（/404.html）';
-  if (!htaccess || typeof htaccess.state !== 'string') return `${done}。サイトに無いアドレスでこのページを出すには、サイトを配るウェブサーバーの設定が要ります。サイトの運営者に伝えてください`;
-  if (htaccess.notFound === 'block') return `${done}。サイトに無いアドレスを開くと、このページが出ます`;
-  if (htaccess.notFound === 'operator') return `${done}。サイトの .htaccess に運営者の ErrorDocument 404 の設定があるため、サイトに無いアドレスではそちらが出ます`;
-  return `${done}。サイトの .htaccess に設定を書いていないため、サイトに無いアドレスではまだこのページは出ません。サイトの運営者に伝えてください`;
+  if (!htaccess || typeof htaccess.state !== 'string') return `${done}。サイトに無いアドレスでこのページを表示するには、ウェブサーバーの設定が必要です。サーバー管理者に伝えてください`;
+  if (htaccess.notFound === 'block') return `${done}。サイトに無いアドレスを開くと、このページが表示されます`;
+  if (htaccess.notFound === 'operator') return `${done}。サイトの .htaccess にサーバー管理者の ErrorDocument 404 の設定があるため、サイトに無いアドレスではそちらが表示されます`;
+  return `${done}。サイトの .htaccess に設定が無いため、サイトに無いアドレスではまだこのページは表示されません。サーバー管理者に伝えてください`;
 }
 
 // Before asking for the page to be published (review.mjs): what is written is saved first, as
@@ -3003,7 +3005,7 @@ async function readyToAsk() {
   // Typing in the source counts as soon as it is asked (it is read 0.3 s after the last key otherwise).
   if (textarea.value !== state.source) flushTyping();
   if (state.sourceError) {
-    status('ソースにエラーがあります。直してから依頼してください', 'error');
+    status('ソースにエラーがあります。修正してから依頼してください', 'error');
     return null;
   }
   if (stopForPlaceholders('公開を依頼')) return null;
@@ -3019,8 +3021,8 @@ async function readyToAsk() {
 async function undoPublish(versionId, unpublish = false) {
   const res = await store.undoPublish(versionId, unpublish);
   if (!res.ok) {
-    if (unpublish) status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開に戻せませんでした。履歴を開き直してから、もう一度押してください' : serverMessage(res, '非公開に戻せませんでした'), 'error');
-    else status(res.reason === 'not-live' ? 'すでに別の版が公開されているため、取り消せません。履歴から戻してください' : serverMessage(res, '公開を取り消せませんでした'), 'error');
+    if (unpublish) status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開にできませんでした。履歴を開き直して、もう一度押してください' : serverMessage(res, '非公開にできませんでした'), 'error');
+    else status(res.reason === 'not-live' ? 'すでに別の版が公開されているため、取り消せません。履歴から復元してください' : serverMessage(res, '公開を取り消せませんでした'), 'error');
     renderHistory();
     return;
   }
@@ -3032,14 +3034,14 @@ async function undoPublish(versionId, unpublish = false) {
   }
   showSaveState(restingSaveState());
   renderHistory();
-  if (unpublish) status(hasParts && isPart(pageId) ? '非公開に戻しました。どのページにも入っていません。書いた内容は下書きに残っています' : '非公開に戻しました。サイトから外れ、書いた内容は下書きに残っています。もう一度「公開」を押せば戻ります', 'ok');
-  else if (hasParts && isPart(pageId)) status(res.published ? '公開を取り消しました。すべてのページが前の内容に戻りました' : '公開を取り消しました。どのページにも入っていません', 'ok');
+  if (unpublish) status(hasParts && isPart(pageId) ? '非公開にしました。どのページにも表示されていません。内容は下書きに残っています' : '非公開にしました。サイトには表示されません。内容は下書きに残っているので、もう一度「公開」を押せば元に戻ります', 'ok');
+  else if (hasParts && isPart(pageId)) status(res.published ? '公開を取り消しました。すべてのページが前の内容に戻りました' : '公開を取り消しました。どのページにも表示されていません', 'ok');
   else status(res.published ? '公開を取り消しました。公開中のページは前の内容に戻りました' : '公開を取り消しました。このページは公開されていません', 'ok');
 }
 
 // Asked first: the page leaves the public site at once, and one click does not bring it back.
 async function unpublishPage(versionId) {
-  const what = hasParts && isPart(pageId) ? 'ヘッダー・フッターを非公開に戻しますか？\nすべてのページから外れます。' : 'このページを非公開に戻しますか？\nサイトから外れます。書いた内容は下書きに残り、もう一度公開すれば戻ります。';
+  const what = hasParts && isPart(pageId) ? 'ヘッダー・フッターを非公開にしますか？\nすべてのページから消えます。' : 'このページを非公開にしますか？\nサイトに表示されなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。';
   if (!window.confirm(what)) return;
   await undoPublish(versionId, true);
 }
@@ -3050,7 +3052,7 @@ $('publish').addEventListener('click', publish);
 // written is saved first, as for 「公開」.
 let scheduling = null;
 async function scheduleReady() {
-  if (state.sourceError) return 'ソースにエラーがあります。直してから予約してください';
+  if (state.sourceError) return 'ソースにエラーがあります。修正してから予約してください';
   if (placeholdersLeft().length > 0) return insertUi.patterns.placeholderWords(placeholdersLeft(), '予約');
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) return '保存できていないため、予約できません';
@@ -3065,7 +3067,7 @@ async function renderHistory() {
   h.textContent = '履歴';
   const note = document.createElement('p');
   note.className = 'note';
-  note.textContent = '公開した版と、10 分ごとの自動保存が残ります。戻しても、公開するまで公開中のページは変わりません。';
+  note.textContent = '公開した版と、10 分ごとの自動保存が残ります。版を復元しても、公開するまでサイトは変わりません。';
   const list = document.createElement('ol');
   // "非公開に戻す" is apart from the rows: it takes the page off the site, not back to a version.
   // A site's first page stays up, as in the list of pages.
@@ -3074,7 +3076,7 @@ async function renderHistory() {
   if (liveVersion && !(siteMode && pageId === 'top')) {
     off = document.createElement('p');
     off.className = 'live-note';
-    off.append('公開中です。', button('非公開に戻す', () => unpublishPage(liveVersion.id), 'needs-publish'));
+    off.append('公開中です。', button('非公開にする', () => unpublishPage(liveVersion.id), 'needs-publish'));
   }
   for (const v of versions) {
     const li = document.createElement('li');
@@ -3089,7 +3091,7 @@ async function renderHistory() {
     } else {
       li.append(text);
     }
-    li.append(button('この版に戻す', () => restoreVersion(v.id, label)));
+    li.append(button('この版を復元', () => restoreVersion(v.id, label)));
     list.append(li);
   }
   if (versions.length === 0) {
@@ -3106,11 +3108,11 @@ async function restoreVersion(id, label) {
   const source = await store.getVersion(id);
   if (source === null) return;
   if (source === state.source) {
-    status('いまの内容と同じです');
+    status('今の内容と同じです');
     return;
   }
   replaceSource(source);
-  status(`「${label}」の版に戻しました`, 'ok', { label: '元に戻す', run: undo });
+  status(`「${label}」の版を復元しました`, 'ok', { label: '元に戻す', run: undo });
 }
 
 $('history-toggle').addEventListener('click', () => {
@@ -3129,7 +3131,7 @@ const sourceShown = () => !workspace.classList.contains('no-source');
 
 function showSource(on) {
   if (!on && state.sourceError) {
-    status('ソースのエラーを直してから隠してください', 'error');
+    status('ソースのエラーを修正してから閉じてください', 'error');
     return;
   }
   workspace.classList.toggle('no-source', !on);
@@ -3269,7 +3271,7 @@ const siteName = siteMode && typeof ping.siteName === 'string' ? ping.siteName :
 // A site's languages (i18n.md §8): nothing of them shows without.
 if (siteMode && Array.isArray(ping.langs) && ping.langs.length > 1 && ping.langs.every((l) => typeof l === 'string')) siteLangs = ping.langs;
 pageLang = partLang(pageId) && isPart(pageId) ? partLang(pageId) : siteLangs[0] ?? 'ja';
-if (siteMode) $('posts-link').textContent = ping.blog === true ? '一覧' : 'ページの一覧';
+if (siteMode) $('posts-link').textContent = ping.blog === true ? '一覧' : 'ページ一覧';
 if (hasParts && isPart(pageId)) {
   SITE_URL = SITE_ROOT;
   const name = pageId.startsWith(HEADER) ? 'ヘッダー' : 'フッター';
@@ -3295,7 +3297,7 @@ if (ping?.wge === 1) {
     // Deleted from the list of posts, refused by the front (its words as they are) or not answered.
     // The page for addresses not found is not made while another page has its address (site.md §11).
     const notFoundTaken = siteMode && pageId === NOT_FOUND && opened.refused.reason === 'path-taken';
-    cannotOpen(opened.refused.reason === 'deleted' ? deletedHelp() : notFoundTaken ? 'アドレス /404.html を、ほかのページ（削除したページを含みます）が使っているため、見つからないときのページを作れません。そのページのアドレスを変えてから開き直してください。' : opened.refused.message);
+    cannotOpen(opened.refused.reason === 'deleted' ? deletedHelp() : notFoundTaken ? 'アドレス /404.html を、ほかのページ（ゴミ箱のページを含む）が使っているため、見つからないときのページを作成できません。そのページのアドレスを変更してから開き直してください。' : opened.refused.message);
     // A session that ended (standalone.md §5): signed in again, the page opens again.
     if (signedOut(opened.refused)) offerSignIn(() => location.reload());
     await new Promise(() => {});

@@ -45,7 +45,7 @@ test('after signing in, it goes back to one of the editor\'s own pages only', ()
 test('the words of a refusal', () => {
   assert.equal(said({ message: 'サーバーの言葉' }, '代わり'), 'サーバーの言葉');
   assert.equal(said({ reason: 'other' }, '代わり'), '代わり');
-  assert.match(said({ reason: 'network' }, '代わり'), /つながりません/);
+  assert.match(said({ reason: 'network' }, '代わり'), /接続できません/);
   assert.match(said({ reason: 'blocked' }, '代わり'), /WAF/);
 });
 

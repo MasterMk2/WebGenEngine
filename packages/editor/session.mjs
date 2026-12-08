@@ -24,8 +24,8 @@ export async function call(path, body) {
 /** The words for a refusal: the server's own, else a fallback. */
 export function said(res, fallback) {
   if (typeof res?.message === 'string' && res.message !== '') return res.message;
-  if (res?.reason === 'network') return 'サーバーにつながりませんでした。つながってから、もう一度試してください。';
-  if (res?.reason === 'blocked') return 'サーバーが受け付けませんでした。サーバーの防御機能（WAF）が止めた可能性があります。';
+  if (res?.reason === 'network') return 'サーバーに接続できませんでした。接続を確認して、もう一度試してください。';
+  if (res?.reason === 'blocked') return 'サーバーに拒否されました。サーバーの防御機能（WAF）が止めた可能性があります。';
   return fallback;
 }
 
@@ -163,7 +163,7 @@ function signInAgain() {
   const buttons = document.createElement('div');
   buttons.className = 'signin-buttons';
   const ok = Object.assign(document.createElement('button'), { type: 'submit', className: 'primary', textContent: 'ログイン' });
-  const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'やめる' });
+  const cancel = Object.assign(document.createElement('button'), { type: 'button', textContent: 'キャンセル' });
   cancel.addEventListener('click', () => d.close());
   buttons.append(ok, cancel);
   form.append(title, name, label, password, codeLabel, code, problem, buttons);
@@ -177,7 +177,7 @@ function signInAgain() {
       codeLabel.hidden = false;
       code.hidden = false;
       code.required = true;
-      problem.textContent = said(res, '確認コードを入れてください。');
+      problem.textContent = said(res, '確認コードを入力してください。');
       code.focus();
       return;
     }

@@ -39,7 +39,7 @@ export function linkChoices(res, langs = []) {
     if (choices.some((c) => c.href === href)) continue;
     choices.push({ href, label: label(p), alt: `/${p.path}` });
   }
-  if (Array.isArray(res.sitePages) && !choices.some((c) => c.href === BLOG_HREF)) choices.push({ href: BLOG_HREF, label: 'ブログ（記事の一覧）', alt: `${BLOG_HREF}index.html` });
+  if (Array.isArray(res.sitePages) && !choices.some((c) => c.href === BLOG_HREF)) choices.push({ href: BLOG_HREF, label: 'ブログ（記事一覧）', alt: `${BLOG_HREF}index.html` });
   // Two pages of the same title are told apart by their address.
   const seen = new Map();
   for (const c of choices) seen.set(c.label, (seen.get(c.label) ?? 0) + 1);

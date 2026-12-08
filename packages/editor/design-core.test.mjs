@@ -11,7 +11,7 @@ test('the theme\'s own fonts in words: the candidate whose stack it is, the body
   assert.equal(themeFontWords(fonts, theme, 'body'), 'ゴシック・端末');
   assert.equal(themeFontWords(fonts, theme, 'heading'), '本文と同じ（ゴシック・端末）');
   const own = { ...theme, font: { body: '"Own Sans", sans-serif', heading: fonts.fontOf('shippori-mincho').stack } };
-  assert.equal(themeFontWords(fonts, own, 'body'), 'テーマの書体');
+  assert.equal(themeFontWords(fonts, own, 'body'), 'テーマのフォント');
   assert.equal(themeFontWords(fonts, own, 'heading'), 'Shippori Mincho・Google');
 });
 
@@ -19,7 +19,7 @@ test('a choice in words, a font that left the list said so', () => {
   assert.equal(choiceWords(fonts, theme, { fonts: {} }, 'heading'), 'テーマのまま：本文と同じ（ゴシック・端末）');
   assert.equal(choiceWords(fonts, theme, { fonts: { heading: 'zen-maru-gothic' } }, 'heading'), 'Zen Maru Gothic・Google');
   assert.equal(choiceWords(fonts, theme, { fonts: { body: 'system-mincho' } }, 'body'), '明朝・端末');
-  assert.match(choiceWords(fonts, theme, { fonts: { body: 'gone-font' } }, 'body'), /候補にない書体（gone-font）/);
+  assert.match(choiceWords(fonts, theme, { fonts: { body: 'gone-font' } }, 'body'), /候補にないフォント（gone-font）/);
   assert.deepEqual(goneIds(fonts, { fonts: { body: 'gone-font', heading: 'zen-maru-gothic' } }), ['gone-font']);
 });
 

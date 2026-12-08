@@ -5,7 +5,7 @@
 import { stylesheets } from '../source/js/fonts.mjs';
 
 export const SLOT_WORDS = { body: '本文', heading: '見出し' };
-export const KIND_WORDS = { system: '端末の書体', google: 'Google Fonts' };
+export const KIND_WORDS = { system: '端末のフォント', google: 'Google Fonts' };
 
 // The words of the samples, the same in the list and the preview; the list loads only their letters.
 export const SAMPLE = {
@@ -17,9 +17,9 @@ export const SAMPLE = {
 // back to the body's while the theme has none.
 export function themeFontWords(fonts, theme, slot) {
   const stack = theme.font[slot];
-  if (stack === undefined) return slot === 'body' ? 'テーマの書体' : `本文と同じ（${themeFontWords(fonts, theme, 'body')}）`;
+  if (stack === undefined) return slot === 'body' ? 'テーマのフォント' : `本文と同じ（${themeFontWords(fonts, theme, 'body')}）`;
   const f = fonts.fonts.find((c) => c.stack === stack);
-  return f ? fontWords(f) : 'テーマの書体';
+  return f ? fontWords(f) : 'テーマのフォント';
 }
 
 // A candidate's name, and where it comes from.
@@ -30,7 +30,7 @@ export function choiceWords(fonts, theme, design, slot) {
   const id = design?.fonts?.[slot];
   if (id === undefined) return `テーマのまま：${themeFontWords(fonts, theme, slot)}`;
   const f = fonts.fontOf(id);
-  return f ? fontWords(f) : `候補にない書体（${id}）。テーマの書体で出ます`;
+  return f ? fontWords(f) : `候補にないフォント（${id}）。テーマのフォントで表示されます`;
 }
 
 const same = (a, b) => (a?.fonts?.body ?? null) === (b?.fonts?.body ?? null) && (a?.fonts?.heading ?? null) === (b?.fonts?.heading ?? null);
