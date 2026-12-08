@@ -1254,7 +1254,8 @@ check($body['settings']['name'] === '運営者の喫茶' && $body['fixed'] === [
 check($ping['siteName'] === '運営者の喫茶', 'and the site is served with it');
 [$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '画面の名前', 'blogTitle' => 'お知らせ', 'icon' => $icon], 'expectedHash' => $hash]);
 check($status === 422 && $body['key'] === 'name' && str_contains($body['message'], 'settings.php'), 'the screen does not change what settings.php gives');
-[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['blogTitle' => 'ニュース', 'icon' => $icon], 'expectedHash' => $hash]);
+// Sent back as it is (a read-only field's value), the operator's name is not taken as the screen's.
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '運営者の喫茶', 'blogTitle' => 'ニュース', 'icon' => $icon], 'expectedHash' => $hash]);
 $kept = json_decode((string) file_get_contents($ssDir . '/site.json'), true);
 check($status === 200 && $body['settings']['blogTitle'] === 'ニュース' && $kept === ['name' => '合成の喫茶', 'icon' => $icon, 'blogTitle' => 'ニュース'], 'the rest is changed; what the screen chose for the operator\'s name stays as it was: ' . json_encode($kept, JSON_UNESCAPED_UNICODE));
 $ssOperator = [];

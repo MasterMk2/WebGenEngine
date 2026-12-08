@@ -4,6 +4,7 @@
 - 実装: `packages/server/Accounts.php`・`Standalone.php`・`standalone-entry.php`・`Htaccess.php`、`tools/build-rental.php`、エディタの `session.mjs`・`login.html`・`account.html`・`setup.html`
 - 元にした決定: foundation.md §1・§2・§4（道と役割の表、`Api` は役割を持たない、変えないもの）、server.md §2.2（CSRF）、要件 R6・R7・§3.3・§3.4
 - §1〜§7・§9 はログインと役割（2026-11-30、PR #33）、§8 はレンタルサーバーへの置き方（2026-11-30、foundation.md の 2）、§10 は 2 段階認証とログイン中の端末（2026-12-02）
+- サイトの形・名前・言語・アイコン・共有の画像・テーマ・データの型は、`settings.php` が決めていなければ管理者が画面で決める（2026-12-09）: site-settings.md
 
 ## 1. 何をするか
 
@@ -47,6 +48,8 @@
 
 `theme.json`・`types.json`・`plugins/` も `trusted-front.php` と同じく `WGE_DATA` に置く。最初の管理者の合言葉は `WGE_DATA/first-admin.txt`（§8.4）。
 
+サイトの名前などの 8 つ（`WGE_SITE_NAME`・`WGE_BLOG_TITLE`・`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA`・`WGE_SITE_ICON`・`WGE_SITE_IMAGE`・`WGE_SITE_PAGE_TYPE`。`settings.php` では `siteName` など）は、空なら管理者が画面で決め、`WGE_DATA/site.json` に入る。`theme.json`・`types.json` も画面から書ける。空でない設定の値が先（2026-12-09。site-settings.md §2）。
+
 ## 3. 道と権限の表
 
 権限は foundation.md §2 のとおり（`edit`・`publish`・`admin`。管理者＝3 つ、編集者＝`edit`・`publish`、書き手＝`edit`）。それに「だれでも（ログイン前も）」と「ログインしていれば」を足した 5 段。**表に無い道（`HEAD`・`OPTIONS`、`/site/`、`Api` が 404・405 を返す組み合わせを含む）は 403。** 新しい道は `Standalone::ROUTES` に 1 行足すまで使えない。
@@ -85,6 +88,7 @@
 | POST | `/api/account/reauth` | ログインしていれば（パスワードと、あればコードで、重い操作を 10 分開く。§10.6） |
 | POST | `/api/account/sessions/{16 桁}/end`、`/api/account/sessions/end-others` | ログインしていれば（自分のセッションだけ。§10.5） |
 | GET・POST | サイトのデザイン（`/api/design`・`/api/design/draft`・`/publish`・`/undo-publish`） | `admin`（書体を選んで公開する。2026-12-03、design.md §5.3） |
+| GET・POST | サイトの設定・テーマ・データの型（`/api/settings`・`/api/theme`・`/api/types`） | `admin`（2026-12-09、site-settings.md §3） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
@@ -279,6 +283,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - `php tools/build-rental.php <出力先> [--inside] [--home=<公開フォルダからの道>]`。出力は `public/`（`index.php` と `.htaccess`）、`wge-<乱数>/`（`--inside` では `public/` の中）、`README.txt`。zip は作らない（拡張が要るため。フォルダのまま FTP で置ける）
 - 入れるものは並べて決める（`Dockerfile` と同じ考え）。サーバーの PHP 11 個、ソースの部品（schema・既定のテーマ・CSS・JS 3 つ・PHP 3 つ）、エディタ（テストと `serve.mjs` を除く）、同梱のプラグインで、合わせて 55 ファイル（2026-12-02 にお問い合わせフォームの 5 つ（`Forms.php`、エディタの `forms-core.mjs`・`inquiries.html`・`inquiries.mjs`・`inquiries-core.mjs`）を足して 60。forms.md）
   - 2026-12-02：cron・予約・バックアップ（operations.md）の PHP 3 つ（`Schedules.php`・`Cron.php`・`Backups.php`）とエディタの 4 つを足した。サーバーの PHP は 14 個、一式は 65 ファイル（`README.txt` を含む。足す前の main では 58）。`settings.php` に `timeZone` と `backups`、`README.txt` に cron の登録の手順
+  - 2026-12-09：サイトの設定・テーマ・型の画面（site-settings.md）のために、サーバーの PHP 3 つ（`Editions.php`・`SiteFiles.php`・`SiteAdmin.php`）を足した（エディタの `settings.html`・`settings.mjs`・`settings-core.mjs` はエディタのフォルダごと入る）。`settings.php` のひな形に「`siteName` から `sitePageType` までは空のままでよく、最初の管理者のあとに画面で決める」と書いた
 - **入れないもの：`router.php`（だれでも保存・公開できる開発用）、`trusted-front.php` などの前段の形、テスト、fixtures、`run-*.sh`**
 - `index.php` は最初に `display_errors` を切り、本体が無ければ素の 503 を返す（`require` の失敗の表示で、フォルダの名前やアカウントのパスが出ないように）。本体があれば `WGE_HOME` を決めて `standalone-entry.php` を読む
 - 設定は `wge-<乱数>/settings.php`（配列を返す PHP。万一配られても中身は出ない）

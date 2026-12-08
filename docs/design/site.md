@@ -22,6 +22,7 @@
 - `WGE_BLOG_TITLE` と一緒にすると、サイトの中にブログを持つ（§9）。
 - どちらも無ければ、前と同じ動き（`top` は `index.html`、ほかは `{id}/index.html`、台帳なし）。
 - `/api/ping` は、サイトなら `site: true`・`siteName` も返す。
+- 単独の形（standalone.md）では、`settings.php` が空にしておいた名前・ブログの名前・言語・アイコン・共有の画像・ページの種類を、管理者が画面（「サイトの設定」）で決められる（2026-12-09。site-settings.md）。`settings.php` の値があればそれが先
 
 ## 3. 書き出し先
 
@@ -188,7 +189,7 @@
 
 - サイト（`WGE_SITE_NAME`）のときだけ読む。形が違えば起動しない（`trusted-front.php`・`standalone-entry.php` は 503、`--rebuild` は終了 1、`router.php` は例外）。検査は `Site::parseShare`
 - パスに使える文字は英数字と `. _ ~ -` と `/`（`?` のあとの問い合わせも可）。空白・引用符・`//` で始まるもの・`javascript:` などは断る
-- アイコンと共有の画像は、運営者がサイトの公開のフォルダに置く（`WGE_SITE_DIR` の下の、WGE の台帳の外のファイル。§4 のとおり WGE は触らない）か、エディタで送った画像（`/media/…`）を指す
+- アイコンと共有の画像は、運営者がサイトの公開のフォルダに置く（`WGE_SITE_DIR` の下の、WGE の台帳の外のファイル。§4 のとおり WGE は触らない）か、エディタで送った画像（`/media/…`）を指す。単独の形の「サイトの設定」の画面は、画像を送ってその `/media/…` を入れる（パスは打たせない。site-settings.md §5.3）
 - 開発用の `router.php` は、`trusted-front.php` と同じく `WGE_SITE_URL` も読むようにした（127.0.0.1 だけで答えるのは変わらない）。canonical・サイトマップ・プラグインの CSP の読み込み元を開発用サーバーで試せる。`run-dev.sh` は、呼んだ側の環境にある `WGE_SITE_URL`・`WGE_SITE_ICON`・`WGE_SITE_IMAGE`・`WGE_SITE_PAGE_TYPE` をそのまま渡す（wsl 越しなら `wsl -d Ubuntu -- env WGE_SITE_URL=… sh server/run-dev.sh …`）
 - 開発用の `router.php` は、公開したサイト（`/site/…`）の `.xml`（サイトマップ・ブログのフィード）も配る（2026-11-30。§10.4）。`StaticFiles` の既定の種類は変えていない（エディタとパッケージのファイル、`Front.php`・`Standalone.php` が配るものは前のまま）
 
