@@ -101,6 +101,20 @@ test('base.css: every colour of words and of grounds is one PAIRS knows', () => 
   };
   assert.deepEqual([...found.color].sort(), Object.keys(known.color).sort());
   assert.deepEqual([...found.background].sort(), Object.keys(known.background).sort());
+  // Each pair named there is one of PAIRS (a * stands for any name).
+  const ids = PAIRS.map((p) => p.id);
+  const said = [...Object.values(known.color), ...Object.values(known.background)];
+  for (const words of said) {
+    for (const [named] of words.matchAll(/[a-z*][a-z0-9*-]*\/[a-z*][a-z0-9*-]*/g)) {
+      const re = new RegExp(`^${named.replace(/\*/g, '[a-z0-9-]+')}$`);
+      assert.ok(ids.some((id) => re.test(id)), `${named} is a pair`);
+    }
+  }
+  // And the other way: every ground of PAIRS is one base.css draws.
+  for (const id of ids) {
+    const ground = id.split('/')[1];
+    assert.ok(said.some((s) => s.includes(`/${ground}`)), `${id}: its ground is in base.css`);
+  }
   // The names base.css gives the theme's colours are the ones schema.json gives.
   const names = new Set([...css.matchAll(/--wge-color-([a-z-]+)/g)].map((m) => m[1]));
   assert.deepEqual([...names].sort(), [...COLOR_KEYS].sort());
