@@ -163,6 +163,18 @@ button.danger { color: var(--danger); }
 .insert-menu button { text-align: left; border-color: transparent; }
 .insert-menu button:hover, .insert-menu button:focus-visible { background: var(--accent-soft); }
 .insert-menu hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
+/* The menu in groups with its field (insert-menu.mjs, patterns.md §2): it scrolls in itself, the field
+   staying at its top; editor.mjs sets its height from the room beside the anchor. */
+.insert-menu { overflow: auto; overscroll-behavior: contain; }
+.insert-menu[role="dialog"]:has(.insert-filter) { width: min(22rem, calc(100% - 8px)); padding-top: 0; gap: 0; }
+.insert-head { position: sticky; top: 0; z-index: 1; padding: 6px 2px; background: var(--panel); }
+.insert-filter { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.insert-list { display: grid; gap: 8px; }
+.insert-section { display: grid; gap: 2px; }
+.insert-group { padding: 4px 8px 2px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.insert-menu .insert-item { min-height: 32px; }
+.insert-empty { margin: 4px 8px 8px; color: var(--muted); font-size: 13px; }
+.insert-empty[hidden] { display: none; }
 .link-box {
   position: absolute;
   z-index: 3;
@@ -371,6 +383,36 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .trash[hidden] { display: none; }
 .trash summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .trash .post-list { margin-top: 8px; }
+/* 「ひな形からサイトを作る」 (starter.mjs, patterns.md §3): a panel open first while the site is all but
+   empty, a closed line after the common parts otherwise. */
+/* A list item, so the open/closed marker shows (as the deleted pages' line has it). */
+.starter summary { cursor: pointer; font-weight: 600; padding: 6px 0; min-height: 32px; }
+.starter-title { font-size: 14px; }
+.starter.prominent { background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 16px 12px; }
+.starter.prominent .starter-title { font-size: 16px; }
+.starter-body { display: grid; gap: 10px; padding-top: 4px; }
+.starter-body h3 { margin: 4px 0 0; font-size: 14px; }
+.starter-body .posts-hint { margin: 0; }
+.starter-kinds { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
+.starter-kinds legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.starter-kind { display: flex; align-items: flex-start; gap: 8px; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
+.starter-kind:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.starter-kind input { margin-top: 3px; }
+.starter-kind > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.starter-kind-hint { color: var(--muted); font-size: 13px; }
+.starter-plan { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.starter-step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.starter-step:first-child { border-top: 0; }
+.starter-step-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.starter-step-name a { color: var(--accent); font-weight: 600; }
+.starter-step-title { font-weight: 600; }
+.starter-step-action { font-size: 13px; font-weight: 600; }
+.starter-step-reason { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+.starter-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.starter-actions button { min-height: 36px; }
+.starter-result[hidden] { display: none; }
+.starter-result { display: grid; gap: 8px; }
+.starter-next { margin: 0; padding-left: 1.5em; color: var(--text); font-size: 13px; display: grid; gap: 4px; }
 
 /* The site's data types (data.md §5): a list for each type, and the form of one thing. */
 .types { display: grid; gap: 16px; }
