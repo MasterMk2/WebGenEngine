@@ -4,6 +4,7 @@
 - 実装（見せ方。2026-12-07、ブランチ `feat/edition-visibility-20261207`。§5.1・§5.2）: `packages/server/EditionVisibility.php`（見せ方を変える・場所を移す・失敗したときの戻し）、`StoppedPages.php`（公開中を止めたときの「公開を停止しています」のページと表 `stopped_pages`）、`PrivateView.php`（非公開の版を見せる道と切符・server.md §6.5）、`Editions.php`（表 `edition_visibility`・置き場と URL・一覧の `visibility`）、`MovedPages.php`（非公開の過去の版の案内ページを外して控える `moved_pages_hidden`）、`EditionSwitch.php`（入れ替えとの組み合わせ）、`trusted-front.php`（`--edition-visibility`・`WGE_VIEW_ORIGIN`・見せる道の入口）。画面はまだ（「年のサイト」に足すのは次の PR）
 - 実装（見せ方の画面。2026-12-07、ブランチ `feat/edition-visibility-ui-20261207`。§8.6）: エディタの `editions.mjs`（各行の札・「委員に見せる」・残りの知らせ・パネル「見せ方」と「片付ける」「見られる人を締め出す」）・`editions-core.mjs`（読み方・選べるもの・変えると起きること・断りと結果の文）・`edition-core.mjs`（エディタの札）・`editor.css`。サーバーは `trusted-front.php`（`WGE_VIEW_LINK`・一覧の `viewLink`／`viewOff`・ping の `visibility`）と `Editions.php`（人が頼んだ変更は錠を少し待つ）
 - 実装（テーマと型の画面）: エディタの `theme.html`・`theme.mjs`・`theme-core.mjs`（テーマ。規則は書き出し器の `validateTheme` と `schema.json` を読む）、`types.html`・`types.mjs`・`types-core.mjs`（データの型）、`edition-page.mjs`（2 つのページが分け合う道と読み直し）、`admin-dom.mjs`（`editions.mjs` と分け合う DOM の小物）、`editions.mjs`（行のリンク）。共有の試験データ `packages/server/fixtures/declarations.json`（`test.php` と `types-core.test.mjs`）。サーバーは変えていない
+- 単独の形の 1 つのサイト（2026-12-09、site-settings.md）: テーマと型を書く部分（§4 の検査・履歴・`expectedHash`・書き直しと戻し）は `SiteFiles.php` に出し、`EditionAdmin.php` と単独の形の `SiteAdmin.php` が使う。`theme.html`・`types.html` は、`#e=` が無く単独の形のとき（ping がログインした人を言う）、`edition-page.mjs` が道を `/api/theme`・`/api/types` に読み替える。前段の形の答え・ファイルは変えていない
 - 実装（管理の画面）: エディタの `editions.html`・`editions.mjs`（設定・外す・入れ替え・取り消しのパネル、答えが届かないときの読み直し）・`editions-core.mjs`（答えの読み方・判定・文）、`EditionAdmin.php`（設定の `hash` と `expectedHash`。§4）
 - 実装（写して作る）: `packages/server/EditionCopy.php`（写すものの読み方・下見・写す・読み直し・つながらないリンク）、`Editions.php`（`copy` と `dryRun`、作るの順番と失敗したときの片付け）、`Api.php`（`forCopy`：このエディションがページをどう見分けるか）、`Design.php`（`forCopy`・`startWith`）、`Site.php`（`urlAttributesOf`）、`trusted-front.php`（`--copy-from`・`--copy-items`・`--copy-entries`・`--dry-run`）、エディタの `editions.html`・`editions.mjs`・`editions-core.mjs`（画面）と `posts.mjs`（入口）
 - 実装（段 2 の道）: `packages/server/EditionAdmin.php`（一覧の足し・設定・テーマ・型・外す）、`MovedPages.php`（案内ページと表 `moved_pages`）、`EditionSwitch.php`（`retire`・案内ページ・その戻し）、`Editions.php`（共有の錠・入れ替えの番号・`switchedAt`）、`Api.php`（記録のままの案内ページの上に書ける）、`Front.php`・`trusted-front.php`（道・番人の例外・時間切れ対策・`--retire`・`--no-stubs`）、`Backups.php`（`moved_pages` は復元で残す）
@@ -395,6 +396,8 @@ WGE のエディタの画面（`packages/editor/editions.html`・`editions.mjs`�
 
 テーマ（`theme.mjs`・`theme-core.mjs`）
 
+- 2026-12-09: 画面の上に初心者向けの「配色と飾り」（配色の候補・主な色・読みやすさの一覧・飾り）を足し、下の欄は「詳しい設定」として畳んだ（palettes.md）。単独の形でも同じページを 1 つのサイトに使う（site-settings.md）
+
 - 欄: 色（主な色など 7 つと任意の 6 つ。色を選ぶ四角と `#rrggbb` の欄）・文字の大きさと行間とボタンの文字の太さ・余白・幅とスマートフォンの形に変える幅と角の丸み・飾り（見出し 2・カードの影・ヘッダー）・ロゴの大きさ。どの名前があるかは `schema.json`（`tokens.space`・`theme.color`・`colorOptional`・`fontSize`・`width`・`decor`・`logo`）から作り、画面が持つのは日本語の名前だけ（`schema.json` が新しい名前を足すと、その名前のまま欄が出る）
 - 書体（`font.body`・`font.heading`・`font.stylesheet`）は出さない（書体の画面のもの。`font.stylesheet` は道でも変えられない）。読んだまま送る
 - 規則を写していない: 値が使えるかは、書き出し器の `validateTheme`（`packages/source/js/render.mjs`。PHP の `Renderer::validateTheme` と共通の試験データで同じ）に聞く。欄ごとの知らせは、既定のテーマ（GET の `default`）にその欄の値だけを入れて `validateTheme` に通し、その欄の鍵で断られたら出す。打っている間は、すでに赤字の欄だけ確かめ（直ればすぐ消える）、欄を離れたら確かめる。欄の外のもの（画面の知らない鍵・手で書いた書体）で断られるときは、欄の上に出して保存しない
@@ -580,6 +583,7 @@ php packages/server/trusted-front.php --edition-switch-undo [--dry-run]
 - ~~エディタの札（`ping` の `edition`）に見せ方を出すか~~ → 2026-12-07 決めた（実装担当の判断。主担当のレビュー待ち）: 見せ方が状態の既定と違うときだけ ping に `visibility` を足し、札の文を変える（§8.6）
 - 準備中のページに「準備中のサイトです」の帯を出すか
 - 単独の形で `/e/<id>` をどう通すか（ログインの画面・Cookie の範囲・`base` との関係。`Standalone.php`・`standalone-entry.php`・`router.php` を読んでから決める）。段 1 では単独の形の入口は台帳を読まない（台帳があっても、最初のエディションを今のまま配る）
+  - 2026-12-09: 単独の形の 1 つのサイトは、設定・テーマ・型を画面で直せるようになった（site-settings.md。`/e/<id>` は持ち込まず、道は `/api/settings`・`/api/theme`・`/api/types`）。設定はデータのフォルダの `site.json` で、このエディションの `site.json` と同じ形と検査。テーマと型を書く部分は `EditionAdmin` から `SiteFiles` に出して両方で使う（前段の答え・ファイルは前と同じ）。単独の形に `/e/<id>` を通すときは、最初のエディションの設定をこの `site.json` にできる
 - 公開中でないエディションのサイトの URL が無い（`WGE_PREVIEW_URL` が無い）とき、エディタの「サイトを見る」は前段の形の既定（`../site/`）のまま。出さないようにするかは段 2 で決める
 - **入れ替えの最中にプロセスが死んだときの、記録からの自動の戻し**（2026-12-05、持ち主の判断で今回は作らない）
   - 今: 入れ替え・取り消しは、途中の段で例外が起きれば戻す（§9）が、プロセスそのものが死ぬと（コンテナの再起動・入れ替え・電源断・組み込みサーバーのワーカーが落ちる）、止まった所から先は戻らない。コマンドラインの入れ替えも同じ

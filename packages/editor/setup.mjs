@@ -92,6 +92,12 @@ $('admin-form').addEventListener('submit', async (e) => {
     notes.push('このサイトでは、ログインに 2 段階認証が必須です。次の画面で、スマートフォンの認証アプリを設定してください。');
     $('done-next').href = 'account.html#second-factor';
     $('done-next').textContent = '2 段階認証を設定する';
+  } else if ((await call('/settings')).firstTime === true) {
+    // The kind of site and its name are chosen next, when settings.php left them to the screen (site-settings.md §5).
+    // (With the second step required, the editor sends there once it is set up.)
+    notes.push('次に、サイトの形（ホームページ・ブログ）と名前を決めます。');
+    $('done-next').href = 'settings.html';
+    $('done-next').textContent = 'サイトの形と名前を決める';
   }
   $('done-notes').replaceChildren(...notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
   $('done').hidden = false;

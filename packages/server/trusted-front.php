@@ -87,6 +87,7 @@ require __DIR__ . '/Backups.php';
 require __DIR__ . '/Design.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/EditionSwitch.php';
+require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/EditionAdmin.php';
 require __DIR__ . '/EditionCopy.php';
 require __DIR__ . '/MovedPages.php';

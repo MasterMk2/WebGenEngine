@@ -1,0 +1,528 @@
+<?php
+// The site on its own (standalone.md) as its admins set it up from the screen (2026-12-09,
+// docs/design/site-settings.md): what kind of site it is, its names, languages, icon and share
+// picture (site.json in the data folder, of an edition's form: editions.md §4), its theme and its
+// data types (theme.json and types.json, as SiteFiles changes them for an edition too). What the
+// operator wrote (settings.php, or the environment) comes first and is never changed here: a value
+// there is the value, and the screen shows it read only. Opening the site from all of these is here
+// too, for the entry (standalone-entry.php) and the tests alike.
+
+declare(strict_types=1);
+
+namespace WebGenEngine\Server;
+
+use PDO;
+use WebGenEngine\Source\RenderError;
+use WebGenEngine\Source\Renderer;
+use WebGenEngine\Source\SourceFormat;
+
+final class SiteAdmin
+{
+    /**
+     * The settings the screen may set, by their key in site.json (Editions::SETTINGS, whose values
+     * are the environment's names): the name in settings.php. A key added to both (and to the
+     * screen's list, settings-core.mjs) is read, checked and written as these are.
+     */
+    public const KEYS = [
+        'name' => 'siteName',
+        'nameEn' => 'siteNameEn',
+        'nameJa' => 'siteNameJa',
+        'langs' => 'siteLangs',
+        'icon' => 'siteIcon',
+        'image' => 'siteImage',
+        'pageType' => 'sitePageType',
+        'blogTitle' => 'blogTitle',
+    ];
+    /** Where the screen's settings are kept, in the data folder (as an edition's, editions.md §3). */
+    public const FILE = 'site.json';
+    /** The kinds of site, by whether it has a name and a blog (site.md, blog.md §1, site.md §9). */
+    public const KINDS = ['none', 'site', 'blog', 'site-blog'];
+
+    public function __construct(
+        /** The data folder: site.json, theme.json, types.json, plugins/ */
+        private readonly string $dataDir,
+        /** @var \Closure(string): string the operator's value of a key of KEYS ("" for none) */
+        private readonly \Closure $operator,
+        /**
+         * Opens the site as its files are now (open() below): a string says why it cannot be.
+         *
+         * @var \Closure(): (array{api: Api, forms: ?Forms}|string)
+         */
+        private readonly \Closure $open,
+        private readonly PDO $db,
+        /** packages/source */
+        private readonly string $source,
+        /** For the tests only: a point (lock, write, rebuild) to wait at or fail at. Null: nothing. */
+        private readonly ?\Closure $testHook = null,
+    ) {
+    }
+
+    // ------------------------------------------------------------ reading the settings
+
+    /**
+     * The screen's settings in $file: its keys of KEYS, each a string (trimmed; others are let be,
+     * so that a later version's keys do not stop this one). [] without the file; a string says what is
+     * wrong with it.
+     *
+     * @return array<string, string>|string
+     */
+    public static function readScreen(string $file): array|string
+    {
+        if (!is_file($file)) {
+            return [];
+        }
+        try {
+            $value = json_decode((string) file_get_contents($file), true, 8, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return self::FILE . ' is not JSON';
+        }
+        if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+            return self::FILE . ' is not a JSON object';
+        }
+        $out = [];
+        foreach (self::KEYS as $key => $_) {
+            if (!array_key_exists($key, $value)) {
+                continue;
+            }
+            if (!is_string($value[$key])) {
+                return self::FILE . ": {$key} must be a string";
+            }
+            if (trim($value[$key]) !== '') {
+                $out[$key] = trim($value[$key]);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The settings the site is served with: the operator's value where there is one, else the
+     * screen's. A getter by key of KEYS ("" for none).
+     *
+     * @param \Closure(string): string $operator
+     * @param array<string, string> $screen
+     * @return \Closure(string): string
+     */
+    public static function merged(\Closure $operator, array $screen): \Closure
+    {
+        return static function (string $key) use ($operator, $screen): string {
+            $given = trim($operator($key));
+            return $given !== '' ? $given : ($screen[$key] ?? '');
+        };
+    }
+
+    /** The kind of site the settings make: with a name, a site of pages; with a blog's title, a blog (in the site, or alone). */
+    public static function kindOf(\Closure $get): string
+    {
+        $named = $get('name') !== '';
+        $blog = $get('blogTitle') !== '';
+        return $named ? ($blog ? 'site-blog' : 'site') : ($blog ? 'blog' : 'none');
+    }
+
+    /**
+     * How a setting is named in what is wrong with it, as the entry always said (settings.php's name
+     * with the environment's): the same words whichever way the value came.
+     */
+    public static function nameOf(string $key): string
+    {
+        return match ($key) {
+            'blogTitle' => 'the blog\'s title',
+            'name' => 'the site\'s name',
+            'langs' => 'the site\'s languages (siteLangs / WGE_SITE_LANGS)',
+            'nameJa' => 'siteNameJa (WGE_SITE_NAME_EN, WGE_SITE_NAME_JA)',
+            'pageType' => 'sitePageType (WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE)',
+            default => self::KEYS[$key] ?? $key,
+        };
+    }
+
+    // ------------------------------------------------------------ opening the site
+
+    /**
+     * Opens the site from its files and settings, as it is served (standalone-entry.php): its
+     * theme (with the fonts chosen on the screen, design.md), its kind and names ($settings, as
+     * merged() gives them), its data types and plugins, its contact forms, and the Api over them. A
+     * string says why it cannot be served (said as the entry always said it).
+     *
+     * @param \Closure(string): string $settings
+     * @param list<string>|null $origins where the editor is opened (null: from the command line, unknown)
+     * @param list<string> $hosts the Host headers to answer
+     * @param string $mailFrom the operator's mailFrom (checked by the entry), '' for noreply@ the site's domain (mail.md)
+     * @param string $timeZone the site's time zone, for the times e-mail notices say
+     * @param bool $onlyBundled the site shares the editor's origin and the operator did not allow
+     *        scripts there: only WGE's own plugins' scripts run (plugins.md §9, standalone.md §8.3)
+     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool}|string
+     */
+    public static function open(
+        string $packages,
+        string $data,
+        string $siteDir,
+        ?string $siteUrl,
+        PDO $db,
+        SourceFormat $format,
+        \Closure $settings,
+        ?array $origins,
+        ?string $base,
+        array $hosts,
+        Schedules $schedules,
+        Cron $cron,
+        Backups $backups,
+        string $mailFrom = '',
+        string $timeZone = Schedules::DEFAULT_TIME_ZONE,
+        bool $onlyBundled = true,
+    ): array|string {
+        $theme = null;
+        if (is_file($data . '/theme.json')) {
+            $theme = json_decode((string) file_get_contents($data . '/theme.json'), true);
+            if (!is_array($theme)) {
+                return 'theme.json is not a JSON object';
+            }
+        }
+        try {
+            $renderer = Renderer::fromFiles($packages . '/source', $theme);
+        } catch (RenderError $e) {
+            return 'theme.json: ' . $e->getMessage();
+        }
+        // The fonts admins chose on the screen, over the theme (design.md): each page is written with the
+        // theme they make when it is written, so publishing a design writes every page with it at once.
+        $design = Design::open($db, $packages . '/source', $theme);
+        $renderer = $renderer->withTheme($design->theme(...));
+        // The site's style.css has the contact forms' rules while a published page has a form (forms.md §6).
+        $renderer = $renderer->withFormStyles(static fn (): bool => Forms::anyPublished($db));
+        // The site's name, languages, icon and blog, checked as they always were (site.md, i18n.md,
+        // blog.md) and as an edition's are (Editions::checkSettings).
+        $checked = Editions::checkSettings($settings, self::nameOf(...));
+        if (is_string($checked)) {
+            return $checked;
+        }
+        ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share] = $checked;
+        // With both, the blog is the site's blog/ (site.md §9).
+        $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
+        $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl);
+        $sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
+        $types = null;
+        $declared = null;
+        if ($sitePages !== null && is_file($data . '/types.json')) {
+            try {
+                $declared = json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR);
+                $types = Data::fromDeclaration($declared);
+            } catch (\JsonException) {
+                return 'types.json is not JSON';
+            } catch (DataError $e) {
+                return 'types.json: ' . $e->getMessage();
+            }
+        }
+        // Telling people by e-mail that a form took a message, once admins turn it on in the list of
+        // messages (mail.md): sent from mailFrom, else noreply@ the site's domain.
+        $notices = $origins !== null && $base !== null && $siteUrl !== null
+            ? new FormNotices($db, new Mail(Mail::fromSetting($mailFrom, $siteUrl), $siteName ?: $blogTitle), $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone)
+            : null;
+        // Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
+        // only with the site's address; without it the forms say they cannot be sent.
+        $forms = $origins !== null && $base !== null && $siteUrl !== null
+            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices)
+            : null;
+        // The plugins, read as trusted-front.php reads them (plugins.md), with those that come with WGE
+        // (§9): only admins turn one on (Standalone::ROUTES). Where only WGE's own scripts may run, those
+        // are written with the bytes checked against what WGE ships.
+        $plugins = $sitePages !== null && (is_dir($data . '/plugins') || is_dir($packages . '/plugins')) ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled) : null;
+        if ($plugins !== null) {
+            $types = $plugins->resolve()['data'];
+        }
+        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...));
+        return [
+            'api' => $api,
+            'forms' => $forms,
+            'notices' => $notices,
+            'plugins' => $plugins,
+            'design' => $design,
+            'theme' => $theme,
+            'copySamples' => $blog === null && $sitePages === null,
+        ];
+    }
+
+    // ------------------------------------------------------------ the ways (GET|POST /api/settings, /api/theme, /api/types)
+
+    /**
+     * One of the screen's ways, after Standalone let an admin in: $what is settings, theme or types.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function handle(string $method, string $what, string $body): array
+    {
+        if ($method === 'GET') {
+            return match ($what) {
+                'settings' => $this->settings(),
+                'theme' => $this->files()->theme(),
+                'types' => $this->notASite() ?? $this->files()->types(),
+            };
+        }
+        $input = json_decode($body, true);
+        // Decoded again keeping {} as objects, for what is written and said back as it was sent.
+        $raw = json_decode($body, false);
+        $raw = $raw === [] ? new \stdClass() : $raw;
+        if (!is_array($input) || ($input !== [] && array_is_list($input)) || !$raw instanceof \stdClass) {
+            return [400, ['ok' => false, 'reason' => 'bad-request']];
+        }
+        return match ($what) {
+            'settings' => $this->putSettings($input),
+            'theme' => $this->files()->checkTheme($input, $raw) ?? $this->locked(fn (): array => $this->files()->putTheme($input, $raw)),
+            'types' => $this->putTypes($input, $raw),
+        };
+    }
+
+    private function putTypes(array $input, \stdClass $raw): array
+    {
+        $refused = $this->notASite() ?? $this->files()->checkTypes($input, $raw);
+        if ($refused !== null) {
+            return $refused;
+        }
+        if ($input['dryRun'] ?? false) {
+            [$refused, $affected] = $this->files()->lookTypes($input['types']);
+            return $refused ?? [200, ['ok' => true, 'affected' => $affected]];
+        }
+        return $this->locked(fn (): array => $this->files()->putTypes($input, $raw));
+    }
+
+    // ------------------------------------------------------------ the settings (site-settings.md §3)
+
+    private function settings(): array
+    {
+        $file = $this->dataDir . '/' . self::FILE;
+        $screen = self::readScreen($file);
+        $get = self::merged($this->operator, is_array($screen) ? $screen : []);
+        return [200, ['ok' => true] + $this->said($get) + [
+            'hash' => is_file($file) ? hash_file('sha256', $file) : null,
+            // The first time (site-settings.md §5): a site of no kind yet, which no one has begun to
+            // write, and whose kind the operator left to the screen. The editor asks for its kind then.
+            'firstTime' => self::kindOf($get) === 'none' && !in_array('name', $this->fixed(), true) && !in_array('blogTitle', $this->fixed(), true)
+                && $this->neverPublished() && (int) $this->db->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0,
+        ] + (is_string($screen) ? ['problem' => $screen] : [])];
+    }
+
+    /**
+     * What GET and POST say of the settings: each value as served, those the operator fixed, the kind,
+     * the kinds it may become now, and whether anything was ever published (then the kind stays).
+     */
+    private function said(\Closure $get): array
+    {
+        $values = [];
+        foreach (array_keys(self::KEYS) as $key) {
+            $values[$key] = $get($key);
+        }
+        $kinds = [];
+        foreach (['site', 'blog', 'site-blog'] as $kind) {
+            $as = self::withKind($get, $kind, $this->fixed());
+            // A kind the operator's names do not let it be is not offered (a name fixed: never a blog alone).
+            if ($kind === self::kindOf($get) || (self::kindOf($as) === $kind && $this->kindRefusal($get, $as) === null)) {
+                $kinds[] = $kind;
+            }
+        }
+        return ['settings' => $values, 'fixed' => $this->fixed(), 'kind' => self::kindOf($get), 'kinds' => $kinds, 'published' => !$this->neverPublished()];
+    }
+
+    /** The keys the operator gave a value (settings.php, or the environment): read only here. @return list<string> */
+    private function fixed(): array
+    {
+        return array_values(array_filter(array_keys(self::KEYS), fn (string $k): bool => trim(($this->operator)($k)) !== ''));
+    }
+
+    /**
+     * The settings $get with the kind $kind: a name or a blog's title given where the kind has one
+     * and there is none ("x", for telling only), taken away where it has none (unless the operator
+     * fixed it: then the kind cannot be had, and the refusal says so).
+     */
+    private static function withKind(\Closure $get, string $kind, array $fixed): \Closure
+    {
+        $named = in_array($kind, ['site', 'site-blog'], true);
+        $blog = in_array($kind, ['blog', 'site-blog'], true);
+        return static function (string $key) use ($get, $named, $blog, $fixed): string {
+            $now = $get($key);
+            if ($key === 'name' && !in_array($key, $fixed, true)) {
+                return $named ? ($now === '' ? 'x' : $now) : '';
+            }
+            if ($key === 'blogTitle' && !in_array($key, $fixed, true)) {
+                return $blog ? ($now === '' ? 'x' : $now) : '';
+            }
+            return $now;
+        };
+    }
+
+    private function putSettings(array $input): array
+    {
+        $refuse = static fn (?string $key, string $message): array => [422, ['ok' => false, 'reason' => 'site-settings', 'key' => $key, 'message' => $message]];
+        if (!array_key_exists('expectedHash', $input) || !SiteFiles::hashOrNull($input['expectedHash'])) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'expectedHash（読んだときの hash。無ければ null）が要ります']];
+        }
+        $given = $input['settings'] ?? null;
+        if (!is_array($given) || ($given !== [] && array_is_list($given))) {
+            return $refuse(null, 'settings はオブジェクトです');
+        }
+        $fixed = $this->fixed();
+        $screen = [];
+        foreach ($given as $key => $value) {
+            $key = (string) $key;
+            if (!array_key_exists($key, self::KEYS)) {
+                return $refuse($key, "settings.{$key} は知らない項目です");
+            }
+            if (!is_string($value)) {
+                return $refuse($key, "settings.{$key} は文字列です");
+            }
+            $value = trim($value);
+            // What the operator wrote is the value: sent as it is (or not at all); what the screen had
+            // chosen for it before stays in site.json as it was (it is the value again once the
+            // operator's is taken away, rather than a kind of site no one chose).
+            if (in_array($key, $fixed, true)) {
+                if ($value !== '' && $value !== trim(($this->operator)($key))) {
+                    return $refuse($key, 'この項目は設定ファイル（settings.php）で決まっています。画面からは変えられません');
+                }
+                continue;
+            }
+            if ($value !== '') {
+                $screen[$key] = $value;
+            }
+        }
+        $after = self::merged($this->operator, $screen);
+        $key = null;
+        $checked = Editions::checkSettings($after, static fn (string $k): string => 'settings.' . $k, $key);
+        if (is_string($checked)) {
+            return $refuse($key, $checked);
+        }
+        return $this->locked(function () use ($screen, $after, $refuse, $input, $fixed): array {
+            $file = $this->dataDir . '/' . self::FILE;
+            $hash = is_file($file) ? hash_file('sha256', $file) : null;
+            if ($hash !== $input['expectedHash']) {
+                return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイトの設定がほかの人に変えられました。読み直してから直してください']];
+            }
+            $now = self::readScreen($file);
+            $before = self::merged($this->operator, is_array($now) ? $now : []);
+            $refused = $this->kindRefusal($before, $after);
+            if ($refused !== null) {
+                return $refuse(...$refused);
+            }
+            // Keys this version does not know stay as they were (a later version's), and so do those
+            // the operator's file gives now.
+            [$kept] = SiteFiles::readJson($file, true);
+            $object = is_array($kept) ? array_diff_key($kept, array_diff_key(self::KEYS, array_flip($fixed))) : [];
+            foreach (self::KEYS as $k => $_) {
+                if (isset($screen[$k])) {
+                    $object[$k] = $screen[$k];
+                }
+            }
+            $bytes = $object === [] ? null : SiteFiles::encode((object) $object);
+            $this->hook('write');
+            // Nothing ever published: nothing is written again (files() says so); the site is only opened with them.
+            [$error, $rewrote, $unserved] = $this->files()->replace($file, $bytes, null);
+            if ($error !== null) {
+                return $error;
+            }
+            return [200, ['ok' => true] + $this->said($after) + ['hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved])];
+        });
+    }
+
+    /**
+     * Why the kind of site may not go from $before's to $after's (site-settings.md §3.2): [key,
+     * message], or null when it may (it stays, or nothing was ever published). The addresses of what
+     * was published follow from the kind: a page of a site at its path, a post in blog/ or at the root.
+     * Once something was, a site may only be given a blog while none of its pages would become a post,
+     * as an edition (editions.md §4).
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function kindRefusal(\Closure $before, \Closure $after): ?array
+    {
+        $wasNamed = $before('name') !== '';
+        $isNamed = $after('name') !== '';
+        $wasBlog = $before('blogTitle') !== '';
+        $isBlog = $after('blogTitle') !== '';
+        // (A name the operator gave stays in both: merged() gives it first.)
+        if ($wasNamed === $isNamed && $wasBlog === $isBlog) {
+            return null;
+        }
+        if ($this->neverPublished()) {
+            return null;
+        }
+        if ($wasNamed && $isNamed && !$wasBlog && $isBlog) {
+            return $this->files()->pathless() === 0 ? null
+                : ['blogTitle', 'ブログを足せるのは、アドレスの無いページが無いときだけです（足すと、そのページはブログの記事になります）'];
+        }
+        return [$wasNamed !== $isNamed ? 'name' : 'blogTitle', '一度公開したサイトの形は変えられません（公開したページのアドレスが変わるため）。ホームページにブログを足すことだけはできます'];
+    }
+
+    /** Whether nothing was ever published: no page's version was, none waits for its time, and no file is in the ledger. */
+    private function neverPublished(): bool
+    {
+        if ($this->db->query("SELECT 1 FROM versions WHERE kind = 'publish' LIMIT 1")->fetchColumn() !== false) {
+            return false;
+        }
+        if ($this->db->query("SELECT 1 FROM site_files LIMIT 1")->fetchColumn() !== false) {
+            return false;
+        }
+        $schedules = $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schedules'")->fetchColumn() !== false;
+        return !$schedules || $this->db->query('SELECT 1 FROM schedules LIMIT 1')->fetchColumn() === false;
+    }
+
+    /** 409 not-a-site where the site is not one of pages (types are a site's only, data.md §2), as an edition's way says it. */
+    private function notASite(): ?array
+    {
+        $get = $this->current();
+        if (is_string($get)) {
+            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイトの設定が読めません: ' . $get]];
+        }
+        return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'データの型は、ページのサイト（サイトの名前があるもの）だけのものです']] : null;
+    }
+
+    /** The settings as served now, or what is wrong with site.json. @return (\Closure(string): string)|string */
+    private function current(): \Closure|string
+    {
+        $screen = self::readScreen($this->dataDir . '/' . self::FILE);
+        return is_string($screen) ? $screen : self::merged($this->operator, $screen);
+    }
+
+    // ------------------------------------------------------------ inside
+
+    /** The site's files as SiteFiles changes them; the pages a contact form answers with are written again with the pages. */
+    private function files(): SiteFiles
+    {
+        return new SiteFiles(
+            $this->dataDir,
+            $this->open,
+            fn (): PDO => $this->db,
+            $this->source,
+            fn (): \Closure|string => $this->current(),
+            $this->testHook,
+            rebuilt: static function (array $site): void {
+                $site['forms']?->writePages();
+            },
+            // While nothing was ever published, a change writes nothing in the site's folder (§4).
+            published: fn (): bool => !$this->neverPublished(),
+        );
+    }
+
+    /**
+     * Runs $change holding the site's own lock (the data folder's .admin.lock, as an edition's): one
+     * change of its files at a time; a second waits, then finds the hash changed.
+     *
+     * @param \Closure(): array{0: int, 1: array<string, mixed>} $change
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function locked(\Closure $change): array
+    {
+        $this->hook('lock');
+        $own = @fopen($this->dataDir . '/.admin.lock', 'c');
+        if ($own === false || !flock($own, LOCK_EX)) {
+            throw new \RuntimeException('cannot hold the site\'s lock');
+        }
+        try {
+            return $change();
+        } finally {
+            flock($own, LOCK_UN);
+            fclose($own);
+        }
+    }
+
+    private function hook(string $point): void
+    {
+        if ($this->testHook !== null) {
+            ($this->testHook)($point);
+        }
+    }
+}

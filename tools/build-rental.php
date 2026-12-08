@@ -58,6 +58,9 @@ $server[] = 'Forms.php';
 $server = [...$server, 'Schedules.php', 'Cron.php', 'Backups.php'];
 // The site's design: the fonts admins choose on the screen (docs/design/design.md).
 $server[] = 'Design.php';
+// The site's kind, names, icon, theme and data types, chosen on the screen and checked as an
+// edition's are (docs/design/site-settings.md).
+$server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
 // E-mail, and the notices that a contact form took a message (docs/design/mail.md).
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
 foreach ($server as $file) {
@@ -90,6 +93,9 @@ return [
     // The site's public folder on this server, which WebGenEngine writes the pages to, such as
     // __DIR__ . '/../public_html'.
     'siteDir' => '',
+    // The rest of these, down to 'sitePageType', may be left '': admins then choose them on the
+    // editor's screen ("サイトの設定"), right after the first admin is made. A value written here
+    // comes first, and the screen shows it without letting it be changed (site-settings.md).
     // A site of pages with a header and footer: its name ('' for none). With a blog in it, the
     // blog's title too; a blog alone: its title only.
     'siteName' => '',
@@ -168,6 +174,8 @@ WebGenEngine をレンタルサーバーに置く（docs/design/standalone.md §
    合言葉はほかで使っていないものにし、人に教えません。最初の管理者を作ると、このファイルは消えます。
 5. ブラウザで編集画面のアドレスを開き、「最初の管理者を作る」から合言葉・名前・パスワードを入れます。
    画面が、公開フォルダの中に置いた WebGenEngine のファイルがブラウザから読めないことを確かめます。
+   続けて、サイトの形（ホームページ・ブログ・両方）と名前を画面で決めます。名前・アイコン・言語・テーマ・データの型は
+   あとから「サイトの設定」などの画面で変えられるので、settings.php に書かなくてかまいません（書けば、そちらが先です）。
 6. 公開サイトのフォルダの .htaccess に、WebGenEngine が区画（そのフォルダでスクリプトを動かさない設定）を足します。
    そのフォルダにすでに PHP などのスクリプト（問い合わせフォームなど）があるときは、止めないよう区画を足さず、
    画面でそのことを知らせます。足すかどうかは settings.php の siteHtaccess で決められます。

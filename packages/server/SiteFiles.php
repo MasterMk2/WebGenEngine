@@ -1,0 +1,465 @@
+<?php
+// One site's files that the screen may change (2026-12-09): its theme (theme.json) and its data
+// types (types.json), each checked as it is read before anything is written, the file before kept
+// in history/, and the pages published written again with the new one. Shared by an edition's ways
+// for a front (EditionAdmin, editions.md §4) and by the site on its own (SiteAdmin,
+// docs/design/site-settings.md). Where it is held (the locks) and which site it is are the caller's:
+// this is given the site's data folder and how to open it. Spec: editions.md §4, site-settings.md §4.
+
+declare(strict_types=1);
+
+namespace WebGenEngine\Server;
+
+use PDO;
+use WebGenEngine\Source\RenderError;
+use WebGenEngine\Source\Renderer;
+
+final class SiteFiles
+{
+    /** The versions before of a theme or of the types kept in history/, the newest. */
+    public const HISTORY = 20;
+
+    public function __construct(
+        /** The site's data folder: theme.json, types.json, plugins/ and history/ */
+        private readonly string $dataDir,
+        /**
+         * Opens the site as its files are now: its Api (to write its pages again); a string says why
+         * it cannot be opened.
+         *
+         * @var \Closure(): (array{api: Api}|string)
+         */
+        private readonly \Closure $open,
+        /** @var \Closure(): PDO the site's database */
+        private readonly \Closure $database,
+        /** packages/source: schema.json and theme.default.json */
+        private readonly string $source,
+        /**
+         * The site's settings: a getter by key of Editions::SETTINGS ("" for none), or a string that
+         * says why they cannot be read.
+         *
+         * @var \Closure(): ((\Closure(string): string)|string)
+         */
+        private readonly \Closure $settings,
+        /**
+         * For the tests only: given a point (write, rebuild), waits while the test holds it, or throws
+         * where the test makes it fail. Null: nothing.
+         *
+         * @var (\Closure(string): void)|null
+         */
+        private readonly ?\Closure $testHook = null,
+        /**
+         * What else is written again with the pages, given the site as opened (the pages a contact
+         * form answers with, on its own: forms.md §5). Null: nothing.
+         *
+         * @var (\Closure(array): void)|null
+         */
+        private readonly ?\Closure $rebuilt = null,
+        /** How the log names the site ("the edition 2027"; "the site" on its own) */
+        private readonly string $name = 'the site',
+        /**
+         * Whether the site ever published anything: while not, the pages are not written again (a blog's
+         * would write its contents page at once, over whatever is in the site's folder; site-settings.md
+         * §4). Null: they always are (an edition's, as before).
+         *
+         * @var (\Closure(): bool)|null
+         */
+        private readonly ?\Closure $published = null,
+    ) {
+    }
+
+    // ------------------------------------------------------------ the theme (rendering.md §4)
+
+    /** GET …/theme: the theme.json (null without one), its hash, and the default theme. @return array{0: int, 1: array<string, mixed>} */
+    public function theme(): array
+    {
+        [$theme, $hash, $problem] = self::readJson($this->dataDir . '/theme.json');
+        $default = json_decode((string) file_get_contents($this->source . '/theme.default.json'), false, 64, JSON_THROW_ON_ERROR);
+        return [200, ['ok' => true, 'theme' => $theme, 'hash' => $hash, 'default' => $default] + ($problem === null ? [] : ['problem' => $problem])];
+    }
+
+    /** What is wrong with a POST …/theme before anything is held: its form, and the theme as the renderer checks it. Null: nothing. */
+    public function checkTheme(array $input, \stdClass $raw): ?array
+    {
+        if (!array_key_exists('theme', $input) || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash'])) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'theme と expectedHash（読んだときの hash。無ければ null）が要ります']];
+        }
+        $theme = $input['theme'];
+        if ($theme !== null) {
+            // Checked as the renderer checks the theme it is given: only numbers with units, colours
+            // and names it knows, so nothing can be put into the CSS (rendering.md §4).
+            $schema = json_decode((string) file_get_contents($this->source . '/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+            try {
+                Renderer::validateTheme($schema, $raw->theme instanceof \stdClass ? $theme : null);
+            } catch (RenderError $e) {
+                return [422, ['ok' => false, 'reason' => 'theme-invalid', 'key' => $e->key, 'message' => $e->getMessage()]];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * POST …/theme, checked (checkTheme), under the caller's locks: what it may not change, the hash
+     * read, then the file and the pages. @return array{0: int, 1: array<string, mixed>}
+     */
+    public function putTheme(array $input, \stdClass $raw): array
+    {
+        $theme = $input['theme'];
+        $file = $this->dataDir . '/theme.json';
+        // Where fonts are loaded from makes readers' browsers reach another server: the
+        // operator's file and the design screen decide it, never this way (foundation.md §1).
+        if ($theme !== null) {
+            [$now] = self::readJson($file, true);
+            $before = is_array($now) && is_array($now['font'] ?? null) ? ($now['font']['stylesheet'] ?? null) : null;
+            if (($theme['font']['stylesheet'] ?? null) !== $before) {
+                return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => '書体の読み込み先（font.stylesheet）はここでは変えられません。書体はデザインの画面で選んでください']];
+            }
+        }
+        $hash = is_file($file) ? hash_file('sha256', $file) : null;
+        if ($hash !== $input['expectedHash']) {
+            return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => 'テーマがほかの人に変えられました。読み直してから直してください']];
+        }
+        $this->hook('write');
+        $bytes = $theme === null ? null : self::encode($raw->theme);
+        [$error, $rewrote, $unserved] = $this->replace($file, $bytes, 'theme');
+        if ($error !== null) {
+            return $error;
+        }
+        return [200, ['ok' => true, 'theme' => $theme === null ? null : $raw->theme, 'hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved])];
+    }
+
+    // ------------------------------------------------------------ the data types (data.md §2)
+
+    /** GET …/types for a site of pages: types.json, its hash, and the plugins' types that are on. @return array{0: int, 1: array<string, mixed>} */
+    public function types(): array
+    {
+        [$types, $hash, $problem] = self::readJson($this->dataDir . '/types.json');
+        [$base] = self::readJson($this->dataDir . '/types.json', true);
+        $resolved = $this->pluginsOf(is_array($base) ? $base : null);
+        if (is_string($resolved)) {
+            // types.json is not of the form (the site is not served): said, and the plugins as without it.
+            $problem ??= 'types.json: ' . $resolved;
+            $resolved = $this->pluginsOf(null);
+        }
+        $pluginTypes = [];
+        foreach (is_array($resolved) ? ($resolved['list'] ?? []) : [] as $plugin) {
+            if ($plugin['state'] === 'on') {
+                foreach ($plugin['types'] as $t) {
+                    $pluginTypes[] = ['id' => $t['id'], 'label' => $t['label'], 'plugin' => $plugin['id']];
+                }
+            }
+        }
+        return [200, ['ok' => true, 'types' => $types, 'hash' => $hash, 'pluginTypes' => $pluginTypes] + ($problem === null ? [] : ['problem' => $problem])];
+    }
+
+    /**
+     * What is wrong with a POST …/types before anything is held: its form, and the types as they are
+     * read (data.md §2). Null: nothing.
+     */
+    public function checkTypes(array $input, \stdClass $raw): ?array
+    {
+        $dryRun = $input['dryRun'] ?? false;
+        if (!array_key_exists('types', $input) || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash']) || !is_bool($dryRun)) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'types と expectedHash（読んだときの hash。無ければ null）が要ります。dryRun は真偽です']];
+        }
+        $types = $input['types'];
+        if ($types !== null) {
+            if (!$raw->types instanceof \stdClass) {
+                return self::typesInvalid('types はオブジェクトです');
+            }
+            try {
+                Data::fromDeclaration($types);
+            } catch (DataError $e) {
+                return self::typesInvalid($e->getMessage(), $e->key);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The new types with the plugins and the things there now: a refusal (a plugin that is on would
+     * clash), else the things they leave out or no longer fit. Looked at again under the locks when
+     * they are written. @return array{0: array{0: int, 1: array<string, mixed>}|null, 1: list<array<string, mixed>>}
+     */
+    public function lookTypes(?array $types): array
+    {
+        // Checked with the plugins' types that are on (plugins.md §3): a type of the same name as a
+        // plugin's would turn that plugin off.
+        [$now] = self::readJson($this->dataDir . '/types.json', true);
+        $before = $this->pluginsOf(is_array($now) ? $now : null);
+        $after = $this->pluginsOf($types);
+        if (is_string($after)) {
+            return [self::typesInvalid($after), []];
+        }
+        $states = array_column($after['list'] ?? [], null, 'id');
+        foreach (is_array($before) ? ($before['list'] ?? []) : [] as $plugin) {
+            if ($plugin['state'] === 'on' && ($states[$plugin['id']]['state'] ?? null) === 'clash') {
+                return [self::typesInvalid('プラグイン「' . $plugin['name'] . '」の型と合いません: ' . $states[$plugin['id']]['problem']['message'], 'types'), []];
+            }
+        }
+        return [null, $this->affected($before, $after)];
+    }
+
+    /**
+     * POST …/types, checked (checkTypes), under the caller's locks: the plugins and the things, the
+     * hash read, then the file and the pages. @return array{0: int, 1: array<string, mixed>}
+     */
+    public function putTypes(array $input, \stdClass $raw): array
+    {
+        $types = $input['types'];
+        [$refused, $affected] = $this->lookTypes($types);
+        if ($refused !== null) {
+            return $refused;
+        }
+        $file = $this->dataDir . '/types.json';
+        $hash = is_file($file) ? hash_file('sha256', $file) : null;
+        if ($hash !== $input['expectedHash']) {
+            return [409, ['ok' => false, 'reason' => 'types-changed', 'hash' => $hash, 'message' => 'データの型がほかの人に変えられました。読み直してから直してください']];
+        }
+        $this->hook('write');
+        $bytes = $types === null ? null : self::encode($raw->types);
+        [$error, $rewrote, $unserved] = $this->replace($file, $bytes, 'types');
+        if ($error !== null) {
+            return $error;
+        }
+        return [200, ['ok' => true, 'types' => $types === null ? null : $raw->types, 'hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote, 'affected' => $affected] + ($unserved === null ? [] : ['unserved' => $unserved])];
+    }
+
+    private static function typesInvalid(string $message, ?string $key = null): array
+    {
+        return [422, ['ok' => false, 'reason' => 'types-invalid', 'message' => $message] + ($key === null ? [] : ['key' => $key])];
+    }
+
+    /**
+     * The site's types with those of types.json given as $base (null: none): the plugins as they
+     * would be (Plugins::resolve), or the types alone where there is no plugin. A string says what
+     * is wrong.
+     *
+     * @return array{data: ?Data, list?: list<array<string, mixed>>}|string
+     */
+    private function pluginsOf(?array $base): array|string
+    {
+        try {
+            // Checked first, as the entry checks types.json before the plugins read it.
+            $data = $base === null ? null : Data::fromDeclaration($base);
+            if (is_dir($this->dataDir . '/plugins')) {
+                return Plugins::open(($this->database)(), $this->dataDir . '/plugins', $base)->resolve();
+            }
+            return ['data' => $data];
+        } catch (DataError $e) {
+            return $e->getMessage();
+        }
+    }
+
+    /** The pages that have no path of their own: in a site given a blog, they would be its posts (site.md §9). */
+    public function pathless(): int
+    {
+        return (int) ($this->database)()->query("SELECT COUNT(*) FROM pages p LEFT JOIN page_meta m ON m.id = p.id
+            WHERE p.id != 'top' AND p.id NOT LIKE 'part-%' AND p.id NOT LIKE 'data-%' AND (m.path IS NULL OR m.path = '')")->fetchColumn();
+    }
+
+    /**
+     * The things that the new types leave out or no longer fit (editions.md §4): of each type, those
+     * not deleted. "removed": the type is gone (they are on no page, and cannot be opened); "invalid":
+     * the draft or the version published is not of the new type (it stays on the pages as published,
+     * but cannot be saved or published again as it is).
+     *
+     * @return list<array{type: string, label: string, reason: string, items: int, ids: list<string>}>
+     */
+    private function affected(array|string $before, array|string $after): array
+    {
+        $now = is_array($before) ? $before['data'] : null;
+        $next = is_array($after) ? $after['data'] : null;
+        if ($now === null) {
+            return [];
+        }
+        $get = ($this->settings)();
+        $checked = is_string($get) ? null : Editions::checkSettings($get, static fn (string $k): string => $k);
+        $langs = is_array($checked) ? array_slice($checked['langs'] ?? [], 1) : [];
+        $db = ($this->database)();
+        $rows = $db->query("SELECT p.id, p.draft_source, v.source AS live FROM pages p LEFT JOIN versions v ON v.page = p.id AND v.id = p.published
+            WHERE p.id LIKE 'data-%' AND p.id NOT IN (SELECT id FROM deleted_pages) ORDER BY p.id")->fetchAll(PDO::FETCH_ASSOC);
+        $found = [];
+        foreach ($rows as $r) {
+            $of = $now->entryOf((string) $r['id']);
+            if ($of === null) {
+                continue;
+            }
+            $type = $next?->type($of[0]);
+            if ($type === null) {
+                $found[$of[0]]['removed'][] = (string) $r['id'];
+                continue;
+            }
+            $bad = Data::checkEntry($type, (string) $r['draft_source'], $langs) !== null
+                || ($r['live'] !== null && Data::checkEntry($type, (string) $r['live'], $langs) !== null);
+            if ($bad) {
+                $found[$of[0]]['invalid'][] = (string) $r['id'];
+            }
+        }
+        $out = [];
+        foreach ($now->typeIds() as $typeId) {
+            foreach (['removed', 'invalid'] as $reason) {
+                if (isset($found[$typeId][$reason])) {
+                    $label = ($reason === 'removed' ? $now->type($typeId) : $next->type($typeId))['label'];
+                    $out[] = ['type' => $typeId, 'label' => (string) $label, 'reason' => $reason, 'items' => count($found[$typeId][$reason]), 'ids' => $found[$typeId][$reason]];
+                }
+            }
+        }
+        return $out;
+    }
+
+    // ------------------------------------------------------------ writing a file and the pages again
+
+    /**
+     * Puts $bytes in $file (null: takes it away), the file before kept in history/ when $kind says
+     * so, and writes the site's published pages again with it (editions.md §4). Returns [refusal or
+     * null, the pages written, why it cannot be opened (or null)]. While nothing was ever published
+     * ($published), the site is only opened again with it.
+     *
+     * @return array{0: array{0: int, 1: array<string, mixed>}|null, 1: int, 2: string|null}
+     */
+    public function replace(string $file, ?string $bytes, ?string $kind): array
+    {
+        $opened = !is_string(($this->open)());
+        $old = is_file($file) ? (string) file_get_contents($file) : null;
+        $kept = $kind !== null && $old !== null ? $this->keep(dirname($file), $kind, $old) : null;
+        $put = static function (?string $content) use ($file): void {
+            if ($content === null) {
+                if (is_file($file) && !unlink($file)) {
+                    throw new \RuntimeException('cannot remove ' . basename($file));
+                }
+                return;
+            }
+            $tmp = dirname($file) . '/.' . basename($file) . '.' . bin2hex(random_bytes(4));
+            if (file_put_contents($tmp, $content) === false || !rename($tmp, $file)) {
+                @unlink($tmp);
+                throw new \RuntimeException('cannot write ' . basename($file));
+            }
+        };
+        try {
+            $put($bytes);
+        } catch (\Throwable $e) {
+            if ($kept !== null) {
+                @unlink($kept);
+            }
+            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => $e->getMessage()]], 0, null];
+        }
+        $site = ($this->open)();
+        if (is_string($site)) {
+            if (!$opened) {
+                // It could not be served before either (another file of it is wrong): this one is checked, and kept.
+                return [null, 0, $site];
+            }
+            $put($old);
+            if ($kept !== null) {
+                @unlink($kept);
+            }
+            error_log('wge: ' . $this->name . ' could not be opened with the new ' . basename($file) . ': ' . $site);
+            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '書いたあと開き直せなかったので、前のファイルに戻しました: ' . $site]], 0, null];
+        }
+        if ($this->published !== null && !($this->published)()) {
+            return [null, 0, null];
+        }
+        try {
+            $this->hook('rebuild');
+            $written = count($site['api']->rebuildSite());
+            if ($this->rebuilt !== null) {
+                ($this->rebuilt)($site);
+            }
+            return [null, $written, null];
+        } catch (\Throwable $e) {
+            // Stopped while the pages were written again: the file before, and the pages written
+            // with it again, as far as that goes.
+            error_log('wge: writing ' . $this->name . ' again with the new ' . basename($file) . ' failed: ' . $e->getMessage());
+            $restored = false;
+            try {
+                $put($old);
+                if ($kept !== null) {
+                    @unlink($kept);
+                }
+                $again = ($this->open)();
+                if (!is_string($again)) {
+                    $again['api']->rebuildSite();
+                    if ($this->rebuilt !== null) {
+                        ($this->rebuilt)($again);
+                    }
+                    $restored = true;
+                }
+            } catch (\Throwable $back) {
+                error_log('wge: and putting ' . $this->name . ' back failed: ' . $back->getMessage());
+            }
+            return [[500, ['ok' => false, 'reason' => 'storage', 'restored' => $restored, 'message' => 'ページの書き直しの途中で止まりました' . ($restored ? '。前のファイルに戻して書き直しました' : '。前のファイルに戻せませんでした（運営者に --rebuild を頼んでください）') . ': ' . $e->getMessage()]], 0, null];
+        }
+    }
+
+    /** Keeps a file's bytes before it is replaced: history/<kind>-<UTC>.json, the newest HISTORY of the kind. */
+    private function keep(string $dataDir, string $kind, string $bytes): string
+    {
+        $dir = $dataDir . '/history';
+        if (!is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+        $stamp = gmdate('Ymd-His');
+        $file = $dir . '/' . $kind . '-' . $stamp . '.json';
+        for ($i = 2; file_exists($file); $i++) {
+            $file = $dir . '/' . $kind . '-' . $stamp . '-' . $i . '.json';
+        }
+        if (file_put_contents($file, $bytes) === false) {
+            throw new \RuntimeException('cannot keep the ' . $kind . ' before');
+        }
+        // Newest first: by the time, then by the number after it (none is 1).
+        $all = [];
+        foreach (glob($dir . '/' . $kind . '-*.json') ?: [] as $path) {
+            if (preg_match('/-(\d{8}-\d{6})(?:-(\d+))?\.json$/D', $path, $m) === 1) {
+                $all[$path] = [$m[1], (int) ($m[2] ?? 1)];
+            }
+        }
+        uasort($all, static fn (array $a, array $b): int => $b <=> $a);
+        foreach (array_slice(array_keys($all), self::HISTORY) as $old) {
+            @unlink($old);
+        }
+        return $file;
+    }
+
+    /** The tests' hook at $point (testHook): nothing otherwise. */
+    private function hook(string $point): void
+    {
+        if ($this->testHook !== null) {
+            ($this->testHook)($point);
+        }
+    }
+
+    // ------------------------------------------------------------ small helpers
+
+    /**
+     * A JSON file of the site: as objects (so {} stays {}), or as arrays ($assoc); its SHA-256;
+     * what is wrong with it. [null, null, null] when there is none.
+     *
+     * @return array{0: mixed, 1: string|null, 2: string|null}
+     */
+    public static function readJson(string $file, bool $assoc = false): array
+    {
+        if (!is_file($file)) {
+            return [null, null, null];
+        }
+        $bytes = (string) file_get_contents($file);
+        try {
+            $value = json_decode($bytes, $assoc, 64, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return [null, hash('sha256', $bytes), basename($file) . ' is not JSON'];
+        }
+        $object = $assoc ? is_array($value) && ($value === [] || !array_is_list($value)) : $value instanceof \stdClass;
+        return $object ? [$value, hash('sha256', $bytes), null] : [null, hash('sha256', $bytes), basename($file) . ' is not a JSON object'];
+    }
+
+    /** A file's bytes as they are written: pretty, Unicode and slashes as they are, a line end after. */
+    public static function encode(mixed $value): string
+    {
+        return json_encode($value, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+    }
+
+    /** Whether a hash sent back is one (a SHA-256 in hex) or null (there was no file). */
+    public static function hashOrNull(mixed $hash): bool
+    {
+        return $hash === null || (is_string($hash) && preg_match('/^[0-9a-f]{64}$/D', $hash) === 1);
+    }
+}

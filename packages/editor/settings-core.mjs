@@ -1,0 +1,183 @@
+// The site's settings on its own (settings.html; docs/design/site-settings.md §3, §5): what kind of
+// site it is, its names, languages, icon and share picture, as GET|POST /api/settings say them
+// (SiteAdmin.php). Apart from the page, so the tests run it without a browser. The values are those
+// of an edition's settings (editions.md §4), and their checks are the editions' screen's
+// (editions-core.mjs settingsProblems); what the operator's settings.php gives is shown, never sent.
+
+import { LANG_CHOICES, otherNameKey, settingsProblems, settingsRefusal, SETTING_KEYS } from './editions-core.mjs';
+
+/** The kinds of site, as the server names them (SiteAdmin::KINDS but none, which is no kind chosen). */
+export const KINDS = ['site', 'blog', 'site-blog'];
+
+/** Each kind in words: what it is called and what it makes. */
+export const KIND_WORDS = {
+  site: { title: 'ホームページ', hint: '会社・お店・団体の紹介のように、ページを並べたサイトです。ヘッダーとフッターをすべてのページで共通にします。' },
+  blog: { title: 'ブログ', hint: '日付のある記事を、新しい順に並べたサイトです。' },
+  'site-blog': { title: 'ホームページとブログ', hint: 'ホームページの中に、お知らせなどのブログ（/blog/）を置きます。' },
+  none: { title: '決まっていません', hint: '' },
+};
+
+/**
+ * The fields of the page, in its order: [key, label, hint, group]. The group says where it is shown
+ * ("names": by the kind; "langs" and "share": a site with a name only). A setting added to the server
+ * (SiteAdmin::KEYS) is shown by adding its row here (site-settings.md §8).
+ */
+export const FIELDS = [
+  ['name', 'サイトの名前', 'ヘッダーやブラウザのタブ、検索結果に出ます。', 'names'],
+  ['blogTitle', 'ブログの名前', '記事の一覧の見出しと、ブラウザのタブに出ます（例: お知らせ、ブログ）。', 'names'],
+  ['langs', '言語', '英語のページも作るときに選びます。主な言語のページから、もう一方の言語の訳を作れるようになります。', 'langs'],
+  ['nameEn', '英語でのサイトの名前', '英語のページのヘッダーなどに出ます。空なら、サイトの名前のままです。', 'langs'],
+  ['nameJa', '日本語でのサイトの名前', '日本語のページのヘッダーなどに出ます。空なら、サイトの名前のままです。', 'langs'],
+  ['icon', 'アイコン', 'ブラウザのタブやブックマーク、スマートフォンのホーム画面に出る小さな画像です。正方形の画像を選んでください。', 'share'],
+  ['image', '共有の画像', 'SNS やチャットでページのリンクが共有されたときに出る画像です。横長（1200×630 ピクセルほど）を勧めます。ページに画像があれば、そのページではそちらが出ます。', 'share'],
+  ['pageType', 'ページの種類（共有されたときの扱い）', 'リンクが共有されたとき、ページを何として紹介するかです。迷ったら「サイト」のままで構いません。', 'share'],
+];
+
+/** The choices of a field that is chosen, not typed: [value, words]. */
+export const CHOICES = {
+  langs: LANG_CHOICES,
+  pageType: [['', 'サイト（会社・お店の紹介など）'], ['article', '記事（読み物が中心）']],
+};
+
+/** The longer side each picture is made at most before it is sent (media.mjs imageForUpload). */
+export const MAX_SIDES = { icon: 512, image: 1200 };
+
+const named = (kind) => kind === 'site' || kind === 'site-blog';
+const blogged = (kind) => kind === 'blog' || kind === 'site-blog';
+
+/** The kind the values make: with a name, a site of pages; with a blog's name, a blog (in it, or alone). */
+export function kindOf(s) {
+  const n = (s.name ?? '').trim() !== '';
+  const b = (s.blogTitle ?? '').trim() !== '';
+  return n ? (b ? 'site-blog' : 'site') : (b ? 'blog' : 'none');
+}
+
+/**
+ * GET or POST /api/settings read: every value a string, the keys the operator's file gives, the
+ * kind and the kinds it may become now, whether the site was only just set up, the file's hash and
+ * what is wrong with it. Null when it is not that answer.
+ */
+export function readSiteSettings(data) {
+  if (data?.wge !== 1 || data.ok !== true || data.settings === null || typeof data.settings !== 'object') return null;
+  const settings = Object.fromEntries(SETTING_KEYS.map((k) => [k, typeof data.settings[k] === 'string' ? data.settings[k].trim() : '']));
+  const kind = [...KINDS, 'none'].includes(data.kind) ? data.kind : kindOf(settings);
+  const kinds = Array.isArray(data.kinds) ? KINDS.filter((k) => data.kinds.includes(k)) : [];
+  return {
+    settings,
+    fixed: Array.isArray(data.fixed) ? SETTING_KEYS.filter((k) => data.fixed.includes(k)) : [],
+    kind,
+    kinds: kind === 'none' || kinds.includes(kind) ? kinds : [kind, ...kinds],
+    firstTime: data.firstTime === true,
+    published: data.published === true,
+    hash: typeof data.hash === 'string' && /^[0-9a-f]{64}$/.test(data.hash) ? data.hash : null,
+    problem: typeof data.problem === 'string' && data.problem !== '' ? data.problem : null,
+  };
+}
+
+/**
+ * The values with the kind chosen: the name or the blog's name it has none of are let go (and what
+ * only a site with a name uses), unless the operator's file gives them; one it newly has starts
+ * empty, to be typed.
+ */
+export function withKind(s, kind, fixed = []) {
+  const out = { ...s };
+  const free = (k) => !fixed.includes(k);
+  if (!named(kind)) {
+    for (const k of ['name', 'nameEn', 'nameJa', 'langs', 'icon', 'image', 'pageType']) if (free(k)) out[k] = '';
+  }
+  if (!blogged(kind) && free('blogTitle')) out.blogTitle = '';
+  return out;
+}
+
+/**
+ * Which fields are shown for the kind and the languages: the names the kind has; the languages, the
+ * other language's name (the one the languages make) and the pictures for a site with a name.
+ */
+export function shownFields(kind, langs) {
+  const other = otherNameKey(langs ?? '');
+  return FIELDS.map(([k]) => k).filter((k) => {
+    if (k === 'name') return named(kind);
+    if (k === 'blogTitle') return blogged(kind);
+    if (k === 'nameEn' || k === 'nameJa') return named(kind) && other === k;
+    return named(kind);
+  });
+}
+
+/**
+ * The values to send for the kind: those of the fields it shows (with the languages chosen), the rest
+ * let go, so that nothing hidden (the other language's name after the languages changed, a site's
+ * pictures after a blog alone was chosen) is kept or refused unseen. The operator's are as they are.
+ */
+export function sentValues(s, kind, fixed = []) {
+  const base = withKind(s, kind, fixed);
+  const shown = shownFields(kind, base.langs);
+  return Object.fromEntries(SETTING_KEYS.map((k) => [k, fixed.includes(k) || shown.includes(k) ? (base[k] ?? '') : '']));
+}
+
+/**
+ * What is wrong with the values for the kind, field by field: a name the kind needs and has not, and
+ * then each value as the server checks it (editions-core.mjs). The operator's values are not said.
+ */
+export function siteProblems(s, kind, fixed = []) {
+  const out = {};
+  if (kind === 'none') out.kind = 'サイトの形を選んでください。';
+  if (named(kind) && (s.name ?? '').trim() === '') out.name = 'サイトの名前を入れてください。';
+  if (blogged(kind) && (s.blogTitle ?? '').trim() === '') out.blogTitle = 'ブログの名前を入れてください。';
+  for (const [k, words] of Object.entries(settingsProblems({ ...Object.fromEntries(SETTING_KEYS.map((x) => [x, ''])), ...s }, null))) {
+    if (!fixed.includes(k) && out[k] === undefined && shownFields(kind, s.langs).includes(k)) out[k] = words;
+  }
+  return out;
+}
+
+/** Whether two sets of values say the same (each trimmed, as the server keeps them). */
+export const sameValues = (a, b) => SETTING_KEYS.every((k) => (a[k] ?? '').trim() === (b[k] ?? '').trim());
+
+/** The body of POST /api/settings: the values the screen sets (trimmed; the operator's are not sent) and the hash read. */
+export function siteSettingsBody(s, fixed, hash) {
+  return { settings: Object.fromEntries(SETTING_KEYS.filter((k) => !fixed.includes(k)).map((k) => [k, (s[k] ?? '').trim()])), expectedHash: hash };
+}
+
+/** The server's refusal on the field it names (or the kind's), in the screen's words: as an edition's settings are refused. */
+export function siteRefusal(res) {
+  const why = settingsRefusal(res);
+  if (res?.reason === 'forbidden') return { field: null, text: 'サイトの設定を変えられるのは管理者だけです。' };
+  return why;
+}
+
+/**
+ * A picture sent with POST /api/media (its "src", ../media/<name>) as the setting keeps it: a path
+ * from the site's root (Site::SHARED), where the site serves it. Null when it is not one of those.
+ */
+export function mediaSetting(src) {
+  const m = /^\.\.\/media\/([0-9a-f]{16}\.(?:jpg|png|gif|webp))$/.exec(src ?? '');
+  return m === null ? null : `/media/${m[1]}`;
+}
+
+/**
+ * Where the page shows a picture of a setting: the editor's own copy of one sent here, the address of
+ * one elsewhere, or one in the site's folder seen at the site's address. Null when it cannot be seen.
+ */
+export function previewOf(value, siteUrl = null) {
+  const m = /^\/media\/([0-9a-f]{16}\.(?:jpg|png|gif|webp))$/.exec(value ?? '');
+  if (m !== null) return `../media/${m[1]}`;
+  if (/^https?:\/\/[^\s"<>]+$/.test(value ?? '')) return value;
+  if (typeof siteUrl === 'string' && /^https?:\/\//.test(siteUrl) && /^\/(?!\/)[^\s"<>]*$/.test(value ?? '')) return siteUrl.replace(/\/?$/, '') + value;
+  return null;
+}
+
+/**
+ * What the page says under the kinds: why some cannot be chosen (the operator's names, or something
+ * was published: the addresses of what was published follow from the kind), or that it may still
+ * change.
+ */
+export function kindNote(loaded) {
+  const byFile = loaded.fixed.includes('name') || loaded.fixed.includes('blogTitle');
+  if (loaded.fixed.includes('name') && loaded.fixed.includes('blogTitle')) return 'サイトの形は、設定ファイル（settings.php）で決まっています。';
+  if (loaded.published) {
+    return loaded.kinds.includes('site-blog') && loaded.kind === 'site'
+      ? '一度公開したので、ほかの形にはできません（公開したページのアドレスが変わるため）。ホームページにブログを足すことだけができます。'
+      : '一度公開したので、サイトの形は変えられません（公開したページのアドレスが変わるため）。';
+  }
+  if (byFile) return '設定ファイル（settings.php）で決まっている名前があるため、選べる形が限られます。';
+  return 'まだ何も公開していないので、形を変えられます。一度公開すると変えられなくなります。';
+}

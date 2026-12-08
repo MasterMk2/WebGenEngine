@@ -51,10 +51,15 @@
 //   WGE_SECOND_FACTOR  required (default) or optional, as secondFactor above
 //   WGE_MAIL_FROM   as mailFrom above
 //
+// Where settings.php (or the environment) leaves siteName, blogTitle, siteLangs, siteNameEn/Ja,
+// siteIcon, siteImage or sitePageType empty, admins choose them on the screen ("サイトの設定"), kept
+// in the data folder's site.json; a value written here always comes first, and the screen shows it
+// read only (docs/design/site-settings.md).
 // Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
-// as types.json, its plugins in plugins/<id>/, and the passphrase for making the first admin from
-// the screen in first-admin.txt (§8.4). The plugins that come with WebGenEngine (packages/plugins)
-// are listed without being copied there (plugins.md §9). From the command line (with the same settings):
+// as types.json (both may be changed on the screen too: "テーマ", "データの型"), its plugins in
+// plugins/<id>/, and the passphrase for making the first admin from the screen in first-admin.txt
+// (§8.4). The plugins that come with WebGenEngine (packages/plugins) are listed without being copied
+// there (plugins.md §9). From the command line (with the same settings):
 //   php packages/server/standalone-entry.php --add-admin <name>   the password from standard input,
 //       never an argument nor the environment, which other people on the server may see
 //   php packages/server/standalone-entry.php --rebuild   writes the published pages again (after a
@@ -88,26 +93,21 @@ require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
 require __DIR__ . '/Design.php';
 require __DIR__ . '/../source/php/Fonts.php';
+// The site's settings, theme and data types from the screen (site-settings.md): checked as an edition's.
+require __DIR__ . '/Editions.php';
+require __DIR__ . '/SiteFiles.php';
+require __DIR__ . '/SiteAdmin.php';
 
 use WebGenEngine\Server\Accounts;
-use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
-use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
-use WebGenEngine\Server\Data;
-use WebGenEngine\Server\DataError;
-use WebGenEngine\Server\Design;
-use WebGenEngine\Server\FormNotices;
-use WebGenEngine\Server\Forms;
+use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\PageStore;
-use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Schedules;
-use WebGenEngine\Server\Site;
+use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\Standalone;
-use WebGenEngine\Source\RenderError;
-use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
 header_remove('X-Powered-By');
@@ -235,93 +235,27 @@ if ($siteUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) 
     return $refuse('the site\'s address (siteUrl / WGE_SITE_URL) must be an http:// or https:// address');
 }
 $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
-$theme = null;
-if (is_file($data . '/theme.json')) {
-    $theme = json_decode((string) file_get_contents($data . '/theme.json'), true);
-    if (!is_array($theme)) {
-        return $refuse('theme.json is not a JSON object');
-    }
-}
-try {
-    $renderer = Renderer::fromFiles($packages . '/source', $theme);
-} catch (RenderError $e) {
-    return $refuse('theme.json: ' . $e->getMessage());
-}
-// The fonts admins chose on the screen, over the theme (design.md): each page is written with the
-// theme they make when it is written, so publishing a design writes every page with it at once.
-$design = Design::open($db, $packages . '/source', $theme);
-$renderer = $renderer->withTheme($design->theme(...));
-// The site's style.css has the contact forms' rules while a published page has a form (forms.md §6).
-$renderer = $renderer->withFormStyles(static fn (): bool => Forms::anyPublished($db));
-$blogTitle = $setting('blogTitle', 'WGE_BLOG_TITLE');
-if ($blogTitle !== '' && (mb_strlen($blogTitle) > 120 || preg_match('/[\x00-\x1f\x7f]/', $blogTitle) === 1)) {
-    return $refuse('the blog\'s title must be one line of 120 characters or fewer');
-}
-$siteName = $setting('siteName', 'WGE_SITE_NAME');
-if ($siteName !== '' && !Site::validName($siteName)) {
-    return $refuse('the site\'s name must be one line of 120 characters or fewer');
-}
-// With both, the blog is the site's blog/ (site.md §9).
-$blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
-$blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl);
-// Pages in two languages (i18n.md §1): a site's only; anything but ja and en is refused.
-$siteLangs = $siteName === '' ? '' : $setting('siteLangs', 'WGE_SITE_LANGS');
-$langs = $siteLangs === '' ? null : Site::parseLangs($siteLangs);
-if ($siteLangs !== '' && $langs === null) {
-    return $refuse('the site\'s languages (siteLangs / WGE_SITE_LANGS) must be ja,en or en,ja (the main language first)');
-}
-// The site's name in its other languages (i18n.md §1): siteNameEn / WGE_SITE_NAME_EN and the like.
-$names = Site::parseNames($langs, static fn (string $lang): string => $setting('siteName' . ucfirst($lang), 'WGE_SITE_NAME_' . strtoupper($lang)));
-if (is_string($names)) {
-    return $refuse('siteNameEn, siteNameJa (WGE_SITE_NAME_EN, WGE_SITE_NAME_JA): ' . $names);
-}
-// The site's icon, share picture and pages' type (site.md §10): a site's only.
-$share = $siteName === '' ? [] : Site::parseShare($setting('siteIcon', 'WGE_SITE_ICON'), $setting('siteImage', 'WGE_SITE_IMAGE'), $setting('sitePageType', 'WGE_SITE_PAGE_TYPE'));
-if (is_string($share)) {
-    return $refuse('siteIcon, siteImage, sitePageType (WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE): ' . $share);
-}
-$sitePages = $siteName === '' ? null : new Site($siteName, json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR), $langs, $share, $names);
-$types = null;
-$declared = null;
-if ($sitePages !== null && is_file($data . '/types.json')) {
-    try {
-        $declared = json_decode((string) file_get_contents($data . '/types.json'), true, 64, JSON_THROW_ON_ERROR);
-        $types = Data::fromDeclaration($declared);
-    } catch (\JsonException) {
-        return $refuse('types.json is not JSON');
-    } catch (DataError $e) {
-        return $refuse('types.json: ' . $e->getMessage());
-    }
+// The site's kind, names, languages, icon and share picture (site-settings.md §2): what the operator
+// wrote (settings.php, or the environment) comes first; where it says nothing, what admins chose on
+// the screen (the data folder's site.json). Nothing chosen there: as it always was.
+$operator = static fn (string $key): string => $setting(SiteAdmin::KEYS[$key], Editions::SETTINGS[$key]);
+if (is_string(SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE))) {
+    return $refuse(SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE) . ' (the site\'s settings chosen on the screen: put it right, or take it away to choose them again)');
 }
 // The site's time zone: publishing at a set time (below) and the times e-mail notices say.
 $timeZone = $setting('timeZone', 'WGE_TIME_ZONE') ?: Schedules::DEFAULT_TIME_ZONE;
 if (!Schedules::validTimeZone($timeZone)) {
     return $refuse('the time zone (timeZone / WGE_TIME_ZONE) must be one PHP knows, such as Asia/Tokyo');
 }
-// Telling people by e-mail that a form took a message, once admins turn it on in the list of
-// messages (mail.md): sent from mailFrom, else noreply@ the site's domain.
+// The address e-mail notices are sent from (mail.md): mailFrom, else noreply@ the site's domain.
 $mailFrom = $setting('mailFrom', 'WGE_MAIL_FROM');
 if ($mailFrom !== '' && !Mail::validAddress($mailFrom)) {
     return $refuse('mailFrom (WGE_MAIL_FROM) must be a plain e-mail address, such as noreply@example.com');
 }
-$notices = $origins !== null && $base !== null && $siteUrl !== null
-    ? new FormNotices($db, new Mail(Mail::fromSetting($mailFrom, $siteUrl), $siteName ?: $blogTitle), $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone)
-    : null;
-// Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
-// only with the site's address; without it the forms say they cannot be sent.
-$forms = $origins !== null && $base !== null && $siteUrl !== null
-    ? new Forms($db, $format, $renderer, $site, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices)
-    : null;
 // Plugins' scripts only where the site is on an origin of its own, or where the operator said so
 // (§8.3); from the command line without the editor's address, as if it shared it (the safe side).
+// Without either, only WGE's own plugins' scripts run (plugins.md §9).
 $viewerScripts = ($origins !== null && Standalone::siteApart($siteUrl, $origins)) || $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1';
-// The plugins, read as trusted-front.php reads them (plugins.md), with those that come with WGE
-// (§9): only admins turn one on (Standalone::ROUTES). Where only WGE's own scripts may run, those
-// are written with the bytes checked against what WGE ships.
-$plugins = $sitePages !== null && (is_dir($data . '/plugins') || is_dir($packages . '/plugins')) ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', !$viewerScripts) : null;
-if ($plugins !== null) {
-    $types = $plugins->resolve()['data'];
-}
 // The Host headers are the setting's, never the request's (DNS rebinding, server.md §2.2).
 $hosts = $origins === null ? [] : array_map(Standalone::hostOf(...), $origins);
 // Publishing at a set time, in the site's time zone, and cron (docs/design/operations.md). The
@@ -335,8 +269,19 @@ $daily = $home !== null ? ($file['backups'] ?? true) : !in_array(strtolower(trim
 if (!is_bool($daily)) {
     return $refuse('settings.php: backups must be true or false');
 }
-$backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily);
-$api = new Api($db, $site, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...));
+// site.json goes with theme.json and types.json into each backup (site-settings.md §6).
+$backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
+// The site as its files and settings make it: its theme, design, kind, data types, plugins, contact
+// forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts): array|string {
+    $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts);
+};
+$opened = $open();
+if (is_string($opened)) {
+    return $refuse($opened);
+}
+['api' => $api, 'forms' => $forms, 'notices' => $notices, 'plugins' => $plugins, 'design' => $design, 'theme' => $theme] = $opened;
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
     $report = $cron->run($api, static function () use ($api, $backups, $notices): array {
@@ -376,7 +321,7 @@ $standalone = new Standalone(
     $site,
     $origins,
     $data . '/audit.jsonl',
-    copySamples: $blog === null && $sitePages === null,
+    copySamples: $opened['copySamples'],
     // The editor's preview has the design too (design.md §7); without one, the theme as before.
     theme: $design->live() === null ? $theme : $design->theme(),
     base: $base,
@@ -389,9 +334,22 @@ $standalone = new Standalone(
     forms: $forms,
     secondFactorRequired: $secondFactor === 'required',
     secondFactorResetFile: $data . '/reset-second-factor.txt',
+    // The site's settings, theme and data types from the admins' screen (site-settings.md).
+    siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source'),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
 );
+// Changing them writes every published page again: let it finish however long it takes, and if the
+// browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
+// either off (disable_functions): then as it is.
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
+    if (function_exists('ignore_user_abort')) {
+        ignore_user_abort(true);
+    }
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(0);
+    }
+}
 [$status, $replyHeaders, $out] = $standalone->handle(
     $_SERVER['REQUEST_METHOD'] ?? 'GET',
     $_SERVER['REQUEST_URI'] ?? '/',

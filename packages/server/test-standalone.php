@@ -17,9 +17,26 @@ require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
+// The site's settings, theme and data types from the screen (part 16, site-settings.md).
+require __DIR__ . '/Forms.php';
+// SiteAdmin::open makes the e-mail notices of the forms (mail.md).
+require __DIR__ . '/Mail.php';
+require __DIR__ . '/FormNotices.php';
+require __DIR__ . '/Schedules.php';
+require __DIR__ . '/Cron.php';
+require __DIR__ . '/Backups.php';
+require __DIR__ . '/Design.php';
+require __DIR__ . '/../source/php/Fonts.php';
+require __DIR__ . '/Editions.php';
+require __DIR__ . '/SiteFiles.php';
+require __DIR__ . '/SiteAdmin.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Backups;
+use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\Schedules;
+use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
@@ -309,6 +326,13 @@ $ways = [
     ['POST', '/api/account/second-factor/remove', 'signed-in'],
     ['POST', '/api/account/sessions/0123456789abcdef/end', 'signed-in'],
     ['POST', '/api/account/sessions/end-others', 'signed-in'],
+    // The site's settings, theme and data types from the screen (site-settings.md): admins only.
+    ['GET', '/api/settings', 'admin'],
+    ['POST', '/api/settings', 'admin'],
+    ['GET', '/api/theme', 'admin'],
+    ['POST', '/api/theme', 'admin'],
+    ['GET', '/api/types', 'admin'],
+    ['POST', '/api/types', 'admin'],
 ];
 $can = ['admin' => ['edit', 'publish', 'admin'], 'editor' => ['edit', 'publish'], 'writer' => ['edit']];
 foreach ($ways as [$method, $path, $need]) {
@@ -353,6 +377,7 @@ $outside = [
     ['POST', '/api/users/Admin/role'], ['POST', '/api/users/admin/delete'],
     ['GET', '/api/account/second-factor/begin'], ['POST', '/api/account'], ['POST', '/api/account/second-factor/enable'],
     ['POST', '/api/account/sessions/0123/end'], ['POST', '/api/account/sessions/0123456789ABCDEF/end'], ['GET', '/api/account/sessions'],
+    ['GET', '/api/settings/name'], ['PUT', '/api/theme'], ['POST', '/api/site'], ['GET', '/api/editions/site/theme'], ['POST', '/api/types/dry-run'],
 ];
 foreach ($outside as [$method, $path]) {
     [$status] = $req($method, $path, $method === 'POST' ? [] : null, 'admin');
@@ -1106,7 +1131,211 @@ removeTree($tfSite);
 @unlink($tfReset);
 $tfSa = $opSa = $suSa = $tfApi = $tfAccounts = $tfDb = $suDb = null;
 
-// ------------------------------------------------- part 16: the plugins that come with WGE (plugins.md §9)
+// ------------------------------------------------- part 16: the site's settings, theme and data types from the screen (site-settings.md)
+
+// A site on its own in a folder of its own, opened from its files at each request as the entry opens it
+// (SiteAdmin::open); $ssOperator is what settings.php (or the environment) says, by key of SiteAdmin::KEYS.
+$ssOperator = [];
+$ssPng = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+$ssMake = static function (string $dir) use (&$ssOperator, $packages, $format, $now, $cheap, $pw, $json, $host): \Closure {
+    mkdir($dir . '/site', 0775, true);
+    $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
+    $accounts = new Accounts($db, $now, hashOptions: $cheap);
+    $accounts->addUser('admin', 'admin', $pw['admin']);
+    $accounts->addUser('editor', 'editor', $pw['editor']);
+    $operator = static function (string $key) use (&$ssOperator): string {
+        return $ssOperator[$key] ?? '';
+    };
+    $schedules = new Schedules($db);
+    $cron = new Cron($db, $dir);
+    $backups = new Backups($db, $dir, $dir . '/site', settingsFile: SiteAdmin::FILE);
+    $origins = ['http://127.0.0.1:8770'];
+    $open = static function () use ($packages, $dir, $db, $format, $operator, $origins, $host, $schedules, $cron, $backups): array|string {
+        $screen = SiteAdmin::readScreen($dir . '/' . SiteAdmin::FILE);
+        return is_string($screen) ? $screen : SiteAdmin::open($packages, $dir, $dir . '/site', 'http://127.0.0.1:8771/', $db, $format, SiteAdmin::merged($operator, $screen), $origins, '', [$host], $schedules, $cron, $backups);
+    };
+    $jar = [];
+    return static function (string $method, string $target, mixed $body = null, string $as = 'admin') use ($open, $accounts, $db, $packages, $dir, $origins, $operator, $now, &$jar, $json, $host, $pw): array {
+        $opened = $open();
+        if (is_string($opened)) {
+            return [503, [], $opened];
+        }
+        $sa = new Standalone($accounts, $opened['api'], $db, $packages, $dir . '/site', $origins, null, $now, copySamples: $opened['copySamples'], theme: $opened['theme'], forms: $opened['forms'], siteAdmin: new SiteAdmin($dir, $operator, $open, $db, $packages . '/source'));
+        if (!isset($jar[$as])) {
+            [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $as, 'password' => $pw[$as]]), ['host' => $host] + $json);
+            preg_match('/^wge-session=([^;]*)/', $h['Set-Cookie'] ?? '', $m);
+            $jar[$as] = $m[1] ?? '';
+        }
+        $h = ['host' => $host, 'cookie' => 'wge-session=' . $jar[$as]] + ($method === 'POST' ? $json + ['origin' => 'http://127.0.0.1:8770'] : []);
+        [$status, $headers, $out] = $sa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $h);
+        return [$status, $headers, str_starts_with($headers['Content-Type'] ?? '', 'application/json') ? json_decode($out, true) : $out];
+    };
+};
+$ssDir = $site . '-screen';
+$ssSite = $ssDir . '/site';
+$ss = $ssMake($ssDir);
+
+// Just set up: no kind, every kind may be chosen.
+[$status, , $body] = $ss('GET', '/api/settings');
+check($status === 200 && $body['kind'] === 'none' && $body['kinds'] === ['site', 'blog', 'site-blog'] && $body['fixed'] === [] && $body['hash'] === null && $body['firstTime'] === true && $body['published'] === false && $body['settings']['name'] === '' && count($body['settings']) === 8, 'a site just set up: no kind yet, any may be chosen, the first time: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ss('GET', '/api/settings', null, 'editor');
+check($status === 403 && $body['need'] === 'admin', 'an editor does not see the site\'s settings');
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶']]);
+check($status === 400 && !is_file($ssDir . '/site.json'), 'without the hash read, nothing is written');
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'color' => 'red'], 'expectedHash' => null]);
+check($status === 422 && $body['reason'] === 'site-settings' && $body['key'] === 'color', 'a key it does not know is refused');
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'icon' => 'img/icon.png'], 'expectedHash' => null]);
+check($status === 422 && $body['key'] === 'icon' && !is_file($ssDir . '/site.json'), 'a value is checked as an edition\'s is (Editions::checkSettings), and nothing is written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'langs' => 'ja,fr'], 'expectedHash' => null]);
+check($status === 422 && $body['key'] === 'langs', 'languages other than ja and en are refused');
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => ' 合成の喫茶 ', 'blogTitle' => '', 'langs' => ''], 'expectedHash' => null]);
+$written = (string) @file_get_contents($ssDir . '/site.json');
+check($status === 200 && $body['kind'] === 'site' && $body['settings']['name'] === '合成の喫茶' && $body['rewrote'] === 0 && $body['hash'] === hash('sha256', $written) && json_decode($written, true) === ['name' => '合成の喫茶'], 'a site of pages is chosen: site.json keeps the screen\'s values only: ' . $written);
+check((scandir($ssSite) ?: []) === ['.', '..'], 'choosing it writes nothing in the site\'s folder');
+[$status, , $body] = $ss('GET', '/api/ping');
+check($status === 200 && $body['site'] === true && $body['siteName'] === '合成の喫茶' && !isset($body['blog']), 'the next request serves a site of pages, with no settings.php');
+[, , $body] = $ss('GET', '/api/settings');
+check($body['firstTime'] === false && $body['kind'] === 'site' && $body['kinds'] === ['site', 'blog', 'site-blog'] && $body['published'] === false, 'nothing published yet: the kind may still change');
+$hash = $body['hash'];
+
+// The theme and the types of a site with nothing published: checked and written, nothing in the site's folder yet.
+[$status, , $body] = $ss('GET', '/api/theme');
+check($status === 200 && $body['theme'] === null && $body['hash'] === null && is_array($body['default']['color'] ?? null), 'the theme: none yet, and the default one');
+$theme = $body['default'];
+$theme['color']['primary'] = '#8a2be2';
+[$status, , $body] = $ss('POST', '/api/theme', ['theme' => $theme, 'expectedHash' => null]);
+check($status === 200 && $body['rewrote'] === 0 && is_file($ssDir . '/theme.json') && (scandir($ssSite) ?: []) === ['.', '..'], 'a theme is written; with nothing published, nothing in the site\'s folder');
+$themeHash = $body['hash'];
+$bad = $theme;
+$bad['color']['primary'] = 'url(x)';
+[$status, , $body] = $ss('POST', '/api/theme', ['theme' => $bad, 'expectedHash' => $themeHash]);
+check($status === 422 && $body['reason'] === 'theme-invalid' && $body['key'] === 'color.primary', 'a theme is checked as the renderer checks it: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+$bad = $theme;
+$bad['font']['stylesheet'] = 'https://fonts.googleapis.com/css2?family=Noto+Sans+JP&display=swap';
+[$status, , $body] = $ss('POST', '/api/theme', ['theme' => $bad, 'expectedHash' => $themeHash]);
+check($status === 422 && $body['reason'] === 'theme-stylesheet', 'where fonts are loaded from is not changed here (the design screen chooses it): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ss('POST', '/api/theme', ['theme' => $theme, 'expectedHash' => null]);
+check($status === 409 && $body['reason'] === 'theme-changed' && $body['hash'] === $themeHash, 'a theme read before another\'s change is refused');
+[$status, , $body] = $ss('GET', '/api/types');
+check($status === 200 && $body['types'] === null && $body['pluginTypes'] === [], 'the data types: none yet');
+$decl = ['version' => 1, 'types' => [['id' => 'sponsors', 'label' => '協賛', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]];
+[$status, , $body] = $ss('POST', '/api/types', ['types' => $decl, 'expectedHash' => null, 'dryRun' => true]);
+check($status === 200 && $body['affected'] === [] && !is_file($ssDir . '/types.json'), 'a dry run writes nothing');
+[$status, , $body] = $ss('POST', '/api/types', ['types' => ['version' => 2, 'types' => []], 'expectedHash' => null]);
+check($status === 422 && $body['reason'] === 'types-invalid', 'types are checked as they are read');
+[$status, , $body] = $ss('POST', '/api/types', ['types' => $decl, 'expectedHash' => null]);
+check($status === 200 && is_file($ssDir . '/types.json'), 'types are written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[, , $body] = $ss('GET', '/api/ping');
+check(($body['types'][0]['id'] ?? null) === 'sponsors', 'and the editor is told of them at the next request');
+
+// Published: the kind stays, but for a blog added to a site with no page without its path.
+$ss('POST', '/api/pages/top/load', ['initialSource' => $page]);
+[$status] = $ss('POST', '/api/pages/top/publish', ['revision' => 0]);
+$top = (string) @file_get_contents($ssSite . '/index.html');
+check($status === 200 && str_contains($top, '合成の喫茶') && str_contains((string) @file_get_contents($ssSite . '/style.css'), '#8a2be2'), 'the first page is published with the site\'s name and the theme chosen');
+[, , $body] = $ss('GET', '/api/settings');
+check($body['published'] === true && $body['kinds'] === ['site', 'site-blog'], 'once published, only a blog may be added: ' . json_encode($body['kinds']));
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['blogTitle' => 'お知らせ'], 'expectedHash' => $hash]);
+check($status === 422 && $body['key'] === 'name' && str_contains($body['message'], '一度公開した') && json_decode((string) file_get_contents($ssDir . '/site.json'), true) === ['name' => '合成の喫茶'], 'a published site does not become a blog alone (its addresses would move)');
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶'], 'expectedHash' => null]);
+check($status === 409 && $body['reason'] === 'settings-changed' && $body['hash'] === $hash, 'settings read before another\'s change are refused');
+[, , $sent] = $ss('POST', '/api/media', ['data' => base64_encode($ssPng)]);
+$icon = '/media/' . basename((string) ($sent['src'] ?? ''));
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'icon' => $icon, 'blogTitle' => 'お知らせ'], 'expectedHash' => $hash]);
+check($status === 200 && $body['kind'] === 'site-blog' && $body['rewrote'] >= 1 && str_contains((string) file_get_contents($ssSite . '/index.html'), 'href="' . substr($icon, 1) . '"') && is_file($ssSite . '/blog/index.html'), 'a blog added and an icon sent from the screen: the published pages are written again with them: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+$hash = $body['hash'];
+// Another theme, the one before kept in history/.
+$theme['color']['primary'] = '#2b6cb0';
+[$status, , $body] = $ss('POST', '/api/theme', ['theme' => $theme, 'expectedHash' => $themeHash]);
+check($status === 200 && $body['rewrote'] >= 1 && str_contains((string) file_get_contents($ssSite . '/style.css'), '#2b6cb0') && count(glob($ssDir . '/history/theme-*.json') ?: []) === 1, 'a new theme writes the published pages again, the one before kept in history/');
+
+// What settings.php gives comes first, and is shown read only.
+$ssOperator = ['name' => '運営者の喫茶'];
+[, , $body] = $ss('GET', '/api/settings');
+check($body['settings']['name'] === '運営者の喫茶' && $body['fixed'] === ['name'] && $body['kinds'] === ['site-blog'], 'the operator\'s name is the name, read only: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+[, , $ping] = $ss('GET', '/api/ping');
+check($ping['siteName'] === '運営者の喫茶', 'and the site is served with it');
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '画面の名前', 'blogTitle' => 'お知らせ', 'icon' => $icon], 'expectedHash' => $hash]);
+check($status === 422 && $body['key'] === 'name' && str_contains($body['message'], 'settings.php'), 'the screen does not change what settings.php gives');
+// Sent back as it is (a read-only field's value), the operator's name is not taken as the screen's.
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '運営者の喫茶', 'blogTitle' => 'ニュース', 'icon' => $icon], 'expectedHash' => $hash]);
+$kept = json_decode((string) file_get_contents($ssDir . '/site.json'), true);
+check($status === 200 && $body['settings']['blogTitle'] === 'ニュース' && $kept === ['name' => '合成の喫茶', 'icon' => $icon, 'blogTitle' => 'ニュース'], 'the rest is changed; what the screen chose for the operator\'s name stays as it was: ' . json_encode($kept, JSON_UNESCAPED_UNICODE));
+$ssOperator = [];
+// A later version's key stays as it was.
+file_put_contents($ssDir . '/site.json', json_encode($kept + ['laterKey' => 'x'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+[, , $body] = $ss('GET', '/api/settings');
+[$status] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'icon' => ''], 'expectedHash' => $body['hash']]);
+check($status === 200 && json_decode((string) file_get_contents($ssDir . '/site.json'), true) == ['name' => '合成の喫茶', 'blogTitle' => 'ニュース', 'laterKey' => 'x'], 'a key this version does not know is kept; an icon taken away goes');
+
+// The backups take site.json with theme.json and types.json; a restore does not put them back (site-settings.md §6).
+[$status, , $body] = $ss('POST', '/api/backups', []);
+$backupId = $body['backup']['id'] ?? '';
+check($status === 200 && is_file($ssDir . '/backups/' . $backupId . '/data/site.json') && is_file($ssDir . '/backups/' . $backupId . '/data/theme.json') && is_file($ssDir . '/backups/' . $backupId . '/data/types.json'), 'a backup has site.json, theme.json and types.json: ' . $backupId);
+[, , $body] = $ss('GET', '/api/settings');
+$ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'blogTitle' => '新しいお知らせ'], 'expectedHash' => $body['hash']]);
+[$status] = $ss('POST', '/api/backups/' . $backupId . '/restore', []);
+check($status === 200 && json_decode((string) file_get_contents($ssDir . '/site.json'), true)['blogTitle'] === '新しいお知らせ', 'a restore leaves the settings as they are now');
+[$status, , $body] = $ss('GET', '/api/types', null, 'editor');
+check($status === 403, 'nor does an editor see the types');
+
+// A blog alone, chosen while nothing is published: nothing is written in its folder until a post is.
+$ssBlog = $ssMake($site . '-screen-blog');
+file_put_contents($site . '-screen-blog/site/index.html', "<p>the site before</p>\n");
+[$status, , $body] = $ssBlog('POST', '/api/settings', ['settings' => ['blogTitle' => '合成の日記'], 'expectedHash' => null]);
+[, , $theme2] = $ssBlog('GET', '/api/theme');
+[$status2, , $after] = $ssBlog('POST', '/api/theme', ['theme' => $theme2['default'], 'expectedHash' => null]);
+check($status === 200 && $body['kind'] === 'blog' && $status2 === 200 && $after['rewrote'] === 0 && file_get_contents($site . '-screen-blog/site/index.html') === "<p>the site before</p>\n", 'a blog chosen, and a theme: the site\'s folder is as it was until a post is published');
+[$status, , $body] = $ssBlog('GET', '/api/types');
+check($status === 409 && $body['reason'] === 'not-a-site', 'a blog alone has no data types');
+[, , $body] = $ssBlog('GET', '/api/settings');
+check($body['kinds'] === ['site', 'blog', 'site-blog'] && $body['firstTime'] === false, 'a blog with nothing published may still become a site');
+
+// Published once with no kind (the sample page, then taken back): the kind stays as it is.
+$ssPlain = $ssMake($site . '-screen-plain');
+$ssPlain('POST', '/api/pages/top/load', ['initialSource' => $page]);
+$ssPlain('POST', '/api/pages/top/publish', ['revision' => 0]);
+$ssPlain('POST', '/api/pages/top/undo-publish', []);
+[, , $body] = $ssPlain('GET', '/api/settings');
+[$status, , $refused] = $ssPlain('POST', '/api/settings', ['settings' => ['name' => '合成'], 'expectedHash' => null]);
+check($body['kind'] === 'none' && $body['kinds'] === [] && $body['firstTime'] === false && $status === 422 && $refused['key'] === 'name', 'a site that published with no kind keeps it (what it wrote, style.css, is not in the ledger): ' . json_encode($body['kinds']));
+
+// A site.json that cannot be read: the site is not served (as a theme.json that cannot be).
+file_put_contents($site . '-screen-plain/site.json', '{"name": 3}');
+[$status, , $out] = $ssPlain('GET', '/api/ping');
+check($status === 503 && str_contains((string) $out, 'name must be a string'), 'a site.json written wrong by hand stops the site, saying why');
+
+// The entry (standalone-entry.php) reads site.json under what the environment says, for --rebuild and --cron too.
+$ssEntry = $site . '-screen-entry';
+mkdir($ssEntry, 0775, true);
+$runIn = static function (array $args, array $env = [], string $stdin = '') use ($ssEntry): array {
+    $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_SECOND_FACTOR' => 1]);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $ssEntry] + $env + $inherited);
+    fwrite($pipes[0], $stdin);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    return [proc_close($proc), $out, $err];
+};
+file_put_contents($ssEntry . '/site.json', json_encode(['blogTitle' => '画面のブログ'], JSON_UNESCAPED_UNICODE));
+[$code, $out] = $runIn(['--rebuild']);
+check($code === 0 && str_contains((string) @file_get_contents($ssEntry . '/site/index.html'), '画面のブログ'), '--rebuild writes the blog the screen chose (its contents page): ' . $out);
+[$code, $out] = $runIn(['--rebuild'], ['WGE_BLOG_TITLE' => '運営者のブログ']);
+check($code === 0 && str_contains((string) file_get_contents($ssEntry . '/site/index.html'), '運営者のブログ'), 'what the environment says comes first');
+[$code] = $runIn(['--cron']);
+check($code === 0, '--cron runs with it');
+file_put_contents($ssEntry . '/site.json', '{"blogTitle":');
+[$code, , $err] = $runIn(['--rebuild']);
+check($code === 1 && str_contains($err, 'site.json is not JSON'), 'a site.json that cannot be read stops it, saying so: ' . trim($err));
+[$code, $out] = $runIn(['--add-admin', 'chief'], [], "chief-password-1\n");
+check($code === 0 && str_contains($out, 'chief'), 'making an admin from the command line does not read it (an operator can still get in to put it right)');
+
+removeTree($ssDir);
+removeTree($site . '-screen-blog');
+removeTree($site . '-screen-plain');
+removeTree($ssEntry);
+$ss = $ssBlog = $ssPlain = null;
+// ------------------------------------------------- part 17: the plugins that come with WGE (plugins.md §9)
 
 // The hashes WGE keeps are those of the files it ships: every folder of packages/plugins, every file.
 $shipped = [];

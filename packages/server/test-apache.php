@@ -130,6 +130,10 @@ $b = 'http://localhost:8083';
 $wgeB = "{$b}/cms/{$homeB}";
 $siteC = 'http://localhost:8084';
 $editorC = 'http://localhost:8085';
+$homeD = (string) getenv('WGE_HOME_D');
+$d = 'http://localhost:8086';
+$siteD = 'http://localhost:8087';
+$wgeD = "{$d}/{$homeD}";
 
 /**
  * Runs index.php from the command line as the web server's user, as an operator with SSH would
@@ -172,6 +176,14 @@ if (in_array('--no-rewrite', $argv, true)) {
     check($status === 404, "without rewrite, the editor does not open ({$status})");
     [$status, , $body] = http('GET', "{$b}/index.html");
     check($status === 200 && str_contains($body, '合成の祭へようこそ'), 'the published site is still served');
+    // What D's screen kept in the data folder (site-settings.md §2): its folder's own .htaccess still refuses it.
+    $historyD = array_map('basename', glob("/var/www/d/cms/{$homeD}/data/history/*.json") ?: []);
+    check($historyD !== [], 'without rewrite, D has a theme kept in history/ to look for');
+    foreach (['data/site.json' => '画面で作った店', 'data/theme.json' => '7a3e9d', 'data/types.json' => 'sponsors', 'data/history/' => 'theme-', 'data/history/' . ($historyD[0] ?? 'none') => 'color'] as $path => $not) {
+        refused("{$wgeD}/{$path}", 'without rewrite, what D\'s screen kept', $not);
+    }
+    [$status, , $body] = http('GET', "{$siteD}/");
+    check($status === 200 && str_contains($body, '画面で作った店'), 'D\'s published site is still served');
     // The page for addresses not found needs no mod_rewrite (site.md §11).
     [$status, , $body] = http('GET', "{$b}/a/b/c");
     [$cssStatus] = http('GET', "{$b}/style.css");
@@ -428,6 +440,62 @@ check($status === 503 && trim($body) === 'not configured' && str_contains((strin
 setSetting("/var/www/c/{$homeC}/settings.php", "'siteDir' => '/var/www/c/cms',", "'siteDir' => '/var/www/c',");
 [$status] = http('GET', "{$editorC}/editor/");
 check($status === 200, "C: put right, the editor opens again ({$status})");
+
+// ------------------------------------------------- D: settings.php says where things are; the rest is chosen on the screen (site-settings.md)
+
+[$status, $headers, $body] = http('POST', "{$d}/api/setup", ['passphrase' => (string) getenv('WGE_PASS_D'), 'name' => 'chief', 'password' => 'chief-password-1']);
+check($status === 200, "D: the first admin ({$status})");
+$asD = ['Cookie' => enroll($d, $d, (string) cookieFrom($headers), 'chief-password-1', 'D'), 'Origin' => $d];
+[$status, , $body] = http('GET', "{$d}/api/ping", null, $asD);
+$ping = json_decode($body, true);
+check($status === 200 && !isset($ping['site']) && !isset($ping['blog']), "D: with no name in settings.php, no kind of site yet ({$status})");
+[$status, , $body] = http('GET', "{$d}/api/settings", null, $asD);
+$got = json_decode($body, true);
+check($status === 200 && ($got['firstTime'] ?? null) === true && ($got['kind'] ?? null) === 'none' && ($got['fixed'] ?? null) === [], "D: the screen asks for the kind, the first time: {$body}");
+[$status, , $body] = http('POST', "{$d}/api/settings", ['settings' => ['name' => '画面で作った店'], 'expectedHash' => null], $asD);
+$got = json_decode($body, true);
+check($status === 200 && ($got['kind'] ?? null) === 'site' && is_file("/var/www/d/cms/{$homeD}/data/site.json"), "D: a site of pages and its name, chosen on the screen, kept in the data folder ({$status} {$body})");
+[, , $body] = http('GET', "{$d}/api/ping", null, $asD);
+check((json_decode($body, true)['siteName'] ?? null) === '画面で作った店', 'D: and from the next request the editor is a site\'s');
+$pngD = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+[, , $body] = http('POST', "{$d}/api/media", ['data' => base64_encode($pngD)], $asD);
+$iconD = '/media/' . basename((string) (json_decode($body, true)['src'] ?? ''));
+[$status, , $body] = http('POST', "{$d}/api/settings", ['settings' => ['name' => '画面で作った店', 'icon' => $iconD], 'expectedHash' => $got['hash'] ?? null], $asD);
+check($status === 200, "D: an icon sent from the screen is the site's ({$status} {$body})");
+[, , $body] = http('GET', "{$d}/api/theme", null, $asD);
+$themeD = json_decode($body, true)['default'] ?? [];
+$themeD['color']['primary'] = '#2f4f9d';
+[$status, , $body] = http('POST', "{$d}/api/theme", ['theme' => $themeD, 'expectedHash' => null], $asD);
+$themeHash = json_decode($body, true)['hash'] ?? null;
+$themeD['color']['primary'] = '#7a3e9d';
+[$status2, , $body] = http('POST', "{$d}/api/theme", ['theme' => $themeD, 'expectedHash' => $themeHash], $asD);
+check($status === 200 && $status2 === 200, "D: a theme, and another (the one before kept) ({$status} {$status2} {$body})");
+$declD = ['version' => 1, 'types' => [['id' => 'sponsors', 'label' => '協賛', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]]];
+[$status, , $body] = http('POST', "{$d}/api/types", ['types' => $declD, 'expectedHash' => null], $asD);
+check($status === 200, "D: data types ({$status} {$body})");
+http('POST', "{$d}/api/pages/top/load", ['initialSource' => $page], $asD);
+[$status] = http('POST', "{$d}/api/pages/top/publish", ['revision' => 0], $asD);
+[$siteStatus, , $html] = http('GET', "{$siteD}/");
+[, , $css] = http('GET', "{$siteD}/style.css");
+[$iconStatus] = http('GET', $siteD . $iconD);
+check($status === 200 && $siteStatus === 200 && str_contains($html, '合成の祭へようこそ') && str_contains($html, '画面で作った店') && str_contains($html, 'href="' . substr($iconD, 1) . '"') && str_contains($css, '#7a3e9d') && $iconStatus === 200, "D: published with the name, icon and theme chosen on the screen ({$status} {$siteStatus} {$iconStatus})");
+[$status, , $body] = http('GET', "{$d}/api/settings", null, $asD);
+check((json_decode($body, true)['kinds'] ?? null) === ['site', 'site-blog'], "D: once published, the kind stays (a blog may be added): {$body}");
+// What the screen keeps is in the data folder, inside the editor's public folder here: never served.
+$historyD = array_map('basename', glob("/var/www/d/cms/{$homeD}/data/history/*.json") ?: []);
+check(count($historyD) === 1, 'D: the theme before is kept in history/');
+foreach (['data/site.json' => '画面で作った店', 'data/theme.json' => '7a3e9d', 'data/types.json' => 'sponsors', 'data/history/' => 'theme-', 'data/history/' . ($historyD[0] ?? 'none') => 'color', 'data/.admin.lock' => 'nothing-in-a-lock'] as $path => $not) {
+    refused("{$wgeD}/{$path}", 'D: what the screen keeps in the data folder', $not);
+}
+// The command line (cron, --rebuild) serves the same site: the screen's settings are read there too.
+[$code, $out] = cli(["/var/www/d/cms/index.php", '--rebuild']);
+[, , $html] = http('GET', "{$siteD}/");
+check($code === 0 && str_contains($out, 'wrote 1') && str_contains($html, '画面で作った店'), "D: index.php --rebuild writes the site the screen made: {$out}");
+[$code, $out] = cli(["/var/www/d/cms/index.php", '--cron']);
+check($code === 0, "D: and cron runs ({$code} {$out})");
+// Writers and editors are not let in (Standalone::ROUTES).
+[$status] = http('GET', "{$d}/api/settings");
+check($status === 401, "D: not before signing in ({$status})");
 
 // ------------------------------------------------- contact forms (forms.md §10), in A and B
 
