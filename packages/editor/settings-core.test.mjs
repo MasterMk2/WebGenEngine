@@ -1,0 +1,118 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { SETTING_KEYS } from './editions-core.mjs';
+import {
+  CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, kindOf, MAX_SIDES, mediaSetting, previewOf, readSiteSettings, sameValues, shownFields, siteProblems,
+  siteRefusal, siteSettingsBody, withKind,
+} from './settings-core.mjs';
+
+const empty = Object.fromEntries(SETTING_KEYS.map((k) => [k, '']));
+const answer = (over = {}) => ({ wge: 1, ok: true, settings: { ...empty }, fixed: [], kind: 'none', kinds: ['site', 'blog', 'site-blog'], published: false, firstTime: true, hash: null, ...over });
+
+test('every setting the server keeps has a field, in words, and the server keeps the same keys', () => {
+  assert.deepEqual(FIELDS.map(([k]) => k).sort(), [...SETTING_KEYS].sort());
+  for (const [k, label, hint, group] of FIELDS) {
+    assert.match(label, /[぀-ヿ一-鿿]/, `${k} is named in Japanese`);
+    assert.ok(hint.length > 0, `${k} has a hint`);
+    assert.ok(['names', 'langs', 'share'].includes(group), `${k} is in a group of the page`);
+  }
+  // SiteAdmin::KEYS: what the screen may set, by the same keys (a key added there is added here too).
+  const php = readFileSync(new URL('../server/SiteAdmin.php', import.meta.url), 'utf8');
+  const block = /public const KEYS = \[([\s\S]*?)\];/.exec(php)[1];
+  assert.deepEqual([...block.matchAll(/'([A-Za-z]+)' =>/g)].map((m) => m[1]).sort(), [...SETTING_KEYS].sort());
+  for (const k of KINDS) assert.ok(KIND_WORDS[k].title && KIND_WORDS[k].hint, `${k} is said`);
+  assert.deepEqual(CHOICES.pageType.map(([v]) => v), ['', 'article'], 'the page types Site::parseShare takes');
+  assert.ok(MAX_SIDES.icon >= 160 && MAX_SIDES.image <= 4000, 'within what media.mjs makes (MAX_SIDE_MIN to MAX_SIDE_MAX)');
+});
+
+test('the answer is read: values, the operator\'s keys, the kind and the kinds it may become', () => {
+  const got = readSiteSettings(answer({ settings: { ...empty, name: ' 合成の喫茶 ', unknown: 'x' }, fixed: ['name', 'nope'], kind: 'site', kinds: ['site', 'site-blog', 'none'], published: true, firstTime: false, hash: 'a'.repeat(64) }));
+  assert.equal(got.settings.name, '合成の喫茶');
+  assert.equal(got.settings.unknown, undefined);
+  assert.deepEqual(got.fixed, ['name']);
+  assert.equal(got.kind, 'site');
+  assert.deepEqual(got.kinds, ['site', 'site-blog']);
+  assert.equal(got.published, true);
+  assert.equal(got.firstTime, false);
+  assert.equal(got.hash, 'a'.repeat(64));
+  assert.equal(readSiteSettings({ wge: 1, ok: false, reason: 'forbidden' }), null);
+  assert.equal(readSiteSettings({ ok: true, settings: {} }), null, 'not the server\'s answer');
+  assert.equal(readSiteSettings(answer({ hash: 'nope', problem: 'site.json is not JSON' })).hash, null);
+  assert.equal(readSiteSettings(answer({ problem: 'site.json is not JSON' })).problem, 'site.json is not JSON');
+  assert.deepEqual(readSiteSettings(answer({ kind: 'blog', kinds: [] })).kinds, ['blog'], 'the kind it is stays among those it may be');
+});
+
+test('choosing a kind lets go of what it has no use for, but never the operator\'s', () => {
+  const site = { ...empty, name: '喫茶', langs: 'ja,en', nameEn: 'Cafe', icon: '/media/0123456789abcdef.png', pageType: 'article' };
+  assert.deepEqual(withKind(site, 'blog'), { ...empty }, 'a blog alone: no name, no languages, no pictures');
+  assert.deepEqual(withKind(site, 'site-blog'), site, 'a site with a blog keeps the site\'s');
+  assert.equal(withKind({ ...site, blogTitle: 'お知らせ' }, 'site').blogTitle, '');
+  assert.equal(withKind(site, 'blog', ['name']).name, '喫茶', 'a name of the operator\'s stays');
+  assert.equal(kindOf(site), 'site');
+  assert.equal(kindOf({ ...site, blogTitle: 'お知らせ' }), 'site-blog');
+  assert.equal(kindOf({ ...empty, blogTitle: 'お知らせ' }), 'blog');
+  assert.equal(kindOf(empty), 'none');
+});
+
+test('the fields shown follow the kind and the languages', () => {
+  assert.deepEqual(shownFields('none', ''), []);
+  assert.deepEqual(shownFields('blog', ''), ['blogTitle']);
+  assert.deepEqual(shownFields('site', ''), ['name', 'langs', 'icon', 'image', 'pageType']);
+  assert.deepEqual(shownFields('site', 'ja,en'), ['name', 'langs', 'nameEn', 'icon', 'image', 'pageType']);
+  assert.deepEqual(shownFields('site-blog', 'en,ja'), ['name', 'blogTitle', 'langs', 'nameJa', 'icon', 'image', 'pageType']);
+});
+
+test('what is wrong: the kind, the names a kind needs, and each value as the server checks it', () => {
+  assert.deepEqual(Object.keys(siteProblems(empty, 'none')), ['kind']);
+  assert.deepEqual(Object.keys(siteProblems(empty, 'site')), ['name']);
+  assert.deepEqual(Object.keys(siteProblems(empty, 'site-blog')), ['name', 'blogTitle']);
+  assert.deepEqual(siteProblems({ ...empty, name: '喫茶' }, 'site'), {});
+  assert.deepEqual(Object.keys(siteProblems({ ...empty, name: 'a\nb' }, 'site')), ['name'], 'one line');
+  assert.deepEqual(Object.keys(siteProblems({ ...empty, name: '喫茶', icon: 'img/icon.png' }, 'site')), ['icon'], 'a path from the site\'s root');
+  assert.deepEqual(siteProblems({ ...empty, name: '喫茶', icon: '/media/0123456789abcdef.png', image: 'https://example.com/a.png' }, 'site'), {});
+  assert.deepEqual(siteProblems({ ...empty, name: '喫茶', icon: 'bad path' }, 'site', ['icon']), {}, 'the operator\'s values are not said');
+  assert.deepEqual(siteProblems({ ...empty, blogTitle: 'お知らせ', icon: 'bad path' }, 'blog'), {}, 'what a blog alone does not use is not said');
+  assert.deepEqual(Object.keys(siteProblems({ ...empty, name: '喫茶', langs: 'ja,en', nameEn: 'x'.repeat(121) }, 'site')), ['nameEn']);
+});
+
+test('what is sent: the screen\'s values trimmed, never the operator\'s, and the hash read', () => {
+  const body = siteSettingsBody({ ...empty, name: ' 喫茶 ', blogTitle: 'お知らせ ' }, ['blogTitle'], 'b'.repeat(64));
+  assert.equal(body.expectedHash, 'b'.repeat(64));
+  assert.equal(body.settings.name, '喫茶');
+  assert.equal('blogTitle' in body.settings, false);
+  assert.equal(Object.keys(body.settings).length, SETTING_KEYS.length - 1);
+  assert.equal(siteSettingsBody(empty, [], null).expectedHash, null);
+  assert.ok(sameValues({ ...empty, name: '喫茶 ' }, { ...empty, name: '喫茶' }));
+  assert.ok(!sameValues({ ...empty, name: '喫茶' }, empty));
+});
+
+test('a picture sent is kept as a path from the site\'s root, and shown where the editor has it', () => {
+  assert.equal(mediaSetting('../media/0123456789abcdef.png'), '/media/0123456789abcdef.png');
+  assert.equal(mediaSetting('../media/0123456789abcdef.webp'), '/media/0123456789abcdef.webp');
+  assert.equal(mediaSetting('../media/0123456789abcdef.pdf'), null, 'not a picture');
+  assert.equal(mediaSetting('../media/x.png'), null);
+  assert.equal(mediaSetting(undefined), null);
+  assert.equal(previewOf('/media/0123456789abcdef.png'), '../media/0123456789abcdef.png');
+  assert.equal(previewOf('https://example.com/a.png'), 'https://example.com/a.png');
+  assert.equal(previewOf('/img/icon.png', 'https://example.com/'), 'https://example.com/img/icon.png', 'the operator\'s, in the site\'s folder');
+  assert.equal(previewOf('/img/icon.png'), null, 'without the site\'s address it cannot be seen');
+  assert.equal(previewOf(''), null);
+});
+
+test('what the page says of the kind', () => {
+  const read = (over) => readSiteSettings(answer(over));
+  assert.match(kindNote(read({ kind: 'site', kinds: ['site', 'blog', 'site-blog'] })), /まだ何も公開していない/);
+  assert.match(kindNote(read({ kind: 'site', kinds: ['site'], published: true })), /変えられません/);
+  assert.match(kindNote(read({ kind: 'site', kinds: ['site', 'site-blog'], published: true })), /ブログを足すことだけ/);
+  assert.match(kindNote(read({ kind: 'site', kinds: ['site', 'site-blog'], fixed: ['name'] })), /settings\.php/);
+  assert.match(kindNote(read({ kind: 'site-blog', kinds: ['site-blog'], fixed: ['name', 'blogTitle'] })), /設定ファイル/);
+});
+
+test('refusals are said on their field, in the screen\'s words', () => {
+  assert.deepEqual(siteRefusal({ reason: 'site-settings', key: 'name', message: '一度公開したサイトの形は変えられません' }), { field: 'name', text: '一度公開したサイトの形は変えられません' });
+  assert.equal(siteRefusal({ reason: 'site-settings', key: 'icon', message: 'settings.icon, settings.image, settings.pageType: the site\'s icon must be …' }).field, 'icon');
+  assert.doesNotMatch(siteRefusal({ reason: 'site-settings', key: 'icon', message: 'settings.icon: …' }).text, /settings\./, 'no key of the server\'s');
+  assert.equal(siteRefusal({ reason: 'forbidden' }).text, 'サイトの設定を変えられるのは管理者だけです。');
+  assert.equal(siteRefusal({ reason: 'settings-changed' }).field, null);
+});

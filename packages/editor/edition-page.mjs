@@ -4,13 +4,22 @@
 // the server's own ways at its root (/api/editions/<id>/…, editions-core.mjs's serverRoot) and read the
 // edition's own under /e/<id>/api/. A write may take long and its answer may not come (§6): then the
 // list is read again until it tells whether the server is still at it, and the page reads what it wrote.
+//
+// The site on its own (Standalone.php; docs/design/site-settings.md §4) has no editions: there the same
+// pages are about the one site, opened from the list of pages, and its ways are /api/theme and
+// /api/types (its ping and pages as they are). Ping tells which: only there does it say who is signed in.
+// #e=<id> always names an edition.
 
 import { status, text } from './admin-dom.mjs';
 import { STATE_WORDS } from './edition-core.mjs';
 import { answerOf, editionAbout, manageRefusal, readList, serverRoot } from './editions-core.mjs';
+import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 export const root = serverRoot(location.pathname) ?? '../';
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
+// Whether this is the site on its own: an edition's ways are then the site's own.
+let single = false;
+const EDITION_WAY = /^\/editions\/[a-z0-9][a-z0-9-]{0,31}(?=\/)/;
 
 async function ask(url, body) {
   let code = 0;
@@ -25,23 +34,31 @@ async function ask(url, body) {
   return answerOf(code, data);
 }
 
-/** The server's own way (<root>/api…): its answer, or a refusal in the same form ("no-answer" when none came). */
-export const call = (path, body) => ask(`${root}api${path}`, body);
+/**
+ * The server's own way (<root>/api…): its answer, or a refusal in the same form ("no-answer" when none
+ * came). On its own, an edition's way (/editions/<id>/theme) is the site's (/theme).
+ */
+export const call = (path, body) => ask(`${root}api${single ? path.replace(EDITION_WAY, '') : path}`, body);
 
-/** An edition's own way (<root>/e/<id>/api…), read only. */
-export const callEdition = (id, path) => ask(`${root}e/${id}/api${path}`);
+/** An edition's own way (<root>/e/<id>/api…), read only; the site's own, on its own. */
+export const callEdition = (id, path) => (single ? call(path) : ask(`${root}e/${id}/api${path}`));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * When no answer came to a write, the list is read again until $check tells what happened ("done",
- * "not-done", "running", or null when it could not tell); about five minutes, then "unknown".
+ * "not-done", "running", or null when it could not tell); about five minutes, then "unknown". On its
+ * own there is no list: $check reads the file again as if no switch ran.
  */
 export async function settle(check, onRunning) {
   for (let i = 0; i < 100; i++) {
-    const res = await call('/editions');
-    if (res.ok !== true && ['forbidden', 'blocked', 'unauthenticated'].includes(res.reason)) return 'unknown';
-    const outcome = await check(readList(res));
+    let list = { editions: [], switching: false, lastSwitch: null, viewLink: null, viewOff: null };
+    if (!single) {
+      const res = await call('/editions');
+      if (res.ok !== true && ['forbidden', 'blocked', 'unauthenticated'].includes(res.reason)) return 'unknown';
+      list = readList(res);
+    }
+    const outcome = await check(list);
     if (outcome === 'done' || outcome === 'not-done') return outcome;
     if (outcome === 'running') onRunning?.();
     await sleep(3000);
@@ -50,10 +67,44 @@ export async function settle(check, onRunning) {
 }
 
 /**
+ * The site on its own, when ping says it is (someone is signed in here): { id, label, state } for the
+ * pages to read as an edition's, live; null when the page cannot go on (said on $line); undefined
+ * behind a front (the editions, as before). Signed out, or the second step not set up: there first.
+ */
+async function thisSite(line, what) {
+  const ping = await ask(`${root}api/ping`);
+  if (loginNeeded(ping)) await goToLogin();
+  if (enrollNeeded(ping)) await goToEnroll();
+  const account = ping?.account;
+  if (account === null || typeof account !== 'object' || !Array.isArray(account.can)) return undefined;
+  single = true;
+  showAccount(account);
+  // Back to the list of pages, where these are opened from (not the editions' screen).
+  const back = document.querySelector('.toolbar a.link[href="editions.html"]');
+  if (back !== null) {
+    back.href = 'posts.html';
+    back.textContent = '‹ 一覧へ戻る';
+  }
+  if (!account.can.includes('admin')) {
+    status(line, `${what}を変えられるのは管理者だけです。`, 'error');
+    return null;
+  }
+  const label = ping.site === true && typeof ping.siteName === 'string' && ping.siteName !== '' ? ping.siteName
+    : typeof ping.blogTitle === 'string' && ping.blogTitle !== '' ? ping.blogTitle : 'このサイト';
+  document.title = `${label}の${what} – WebGenEngine`;
+  return { id: 'site', label, state: 'live' };
+}
+
+/**
  * The edition this page is about, from the list: { id, label, state }; null when it cannot be had (said
- * on $line). The one named by #e=<id>, else the one of the page's address, else the live one.
+ * on $line). The one named by #e=<id>, else the one of the page's address, else the live one. On its
+ * own, the one site.
  */
 export async function thisEdition(line, what) {
+  if (editionAbout(location.hash, location.pathname) === null) {
+    const site = await thisSite(line, what);
+    if (site !== undefined) return site;
+  }
   const res = await call('/editions');
   const list = readList(res);
   if (list === null) {
@@ -72,6 +123,7 @@ export async function thisEdition(line, what) {
 
 /** The line under the heading: which edition, and what saving does to it. */
 export function editionNote(e, what) {
+  if (single) return text('p', 'edition-note', '保存すると、公開しているすべてのページがすぐに書き直されます。');
   if (e.state === 'past') return text('p', 'edition-note', `${STATE_WORDS.past}のサイトは直せません。${what}を見るだけです。`);
   if (e.state === 'live') return text('p', 'edition-note', '公開中のサイトです。保存すると、公開中のすべてのページがすぐに書き直されます。');
   return text('p', 'edition-note', `${STATE_WORDS.preparing}のサイトです。保存すると、下見の場所の公開したページを書き直します。`);

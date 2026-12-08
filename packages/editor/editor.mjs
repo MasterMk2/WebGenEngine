@@ -3169,6 +3169,16 @@ if (ping?.wge === 1 && ping.blog === true && ping.site !== true && pageId === 't
   location.replace('posts.html');
   await new Promise(() => {});
 }
+// On its own, just set up (no kind of site, nothing written yet, and the operator left the kind to the
+// screen): an admin chooses what kind of site it is first (site-settings.md §5), before the first page
+// is opened here, so that it does not start as the sample.
+if (ping?.wge === 1 && ping.site !== true && ping.blog !== true && pageId === 'top' && Array.isArray(ping.account?.can) && ping.account.can.includes('admin')) {
+  const settings = await fetch('../api/settings', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  if (settings?.wge === 1 && settings.ok === true && settings.firstTime === true) {
+    location.replace('settings.html');
+    await new Promise(() => {});
+  }
+}
 // Behind a front, the published site is served on its own origin and the API says where (server.md §6).
 const SITE_ROOT = typeof ping?.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl) ? ping.siteUrl.replace(/\/?$/, '/') : '../site/';
 // A site's page is seen where it is written; its header and footer from the top page (site.md).

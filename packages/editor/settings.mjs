@@ -1,0 +1,322 @@
+// The site's settings on its own (docs/design/site-settings.md §5): what kind of site it is and its
+// names, its languages, its icon and the picture shown when a page is shared. Admins only (the server
+// refuses others). Right after the first admin is made, the editor sends them here to choose the kind
+// first: then only the kind and the names are asked, and the list of pages opens after. Values the
+// operator's settings.php gives are shown read only; pictures are sent as the editor sends them
+// (POST /api/media), never typed as paths.
+
+import { field, fieldNote, h, status, text } from './admin-dom.mjs';
+import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
+import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
+import {
+  CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, previewOf, readSiteSettings, sameValues, shownFields, siteProblems,
+  siteRefusal, siteSettingsBody, withKind,
+} from './settings-core.mjs';
+
+const $ = (id) => document.getElementById(id);
+
+let loaded = null;
+// What the form holds now, and the kind chosen.
+let draft = null;
+let kind = 'none';
+let siteUrl = null;
+// Each field's parts by its key: { el, input, note, set }.
+let inputs = {};
+let tried = false;
+let sending = false;
+let firstTime = false;
+
+const dirty = () => loaded !== null && draft !== null && (kind !== loaded.kind || !sameValues(loaded.settings, draft));
+window.addEventListener('beforeunload', (event) => {
+  if (!dirty() || sending) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
+
+// ------------------------------------------------------------ the form
+
+function kindChoices() {
+  const radios = [];
+  const box = $('kinds');
+  box.replaceChildren();
+  for (const k of KINDS) {
+    const allowed = loaded.kinds.includes(k);
+    const input = h('input', { type: 'radio', name: 'kind', value: k, disabled: !allowed || sending });
+    input.checked = k === kind;
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
+      kind = k;
+      draft = withKind(draft, k, loaded.fixed);
+      // A name the new kind has starts as it was read (choosing a kind and back loses nothing typed then).
+      for (const key of ['name', 'blogTitle']) if (draft[key] === '' && withKind(loaded.settings, k, loaded.fixed)[key] !== '') draft[key] = loaded.settings[key];
+      fill();
+    });
+    radios.push(input);
+    box.append(h('label', { class: `kind-choice${allowed ? '' : ' off'}` }, input,
+      h('span', { class: 'kind-text' }, text('span', 'kind-title', KIND_WORDS[k].title), text('span', 'posts-hint', KIND_WORDS[k].hint))));
+  }
+  return radios;
+}
+
+/** A picture's field: what it shows now, and the buttons to send one and to take it away. */
+function pictureField(key, label, hint, readOnly) {
+  const img = h('img', { alt: '', hidden: true });
+  const shown = h('span', { class: 'site-image-path' });
+  const choose = h('button', { type: 'button', text: '画像を選ぶ…', disabled: readOnly });
+  const clear = h('button', { type: 'button', text: '外す', hidden: true, disabled: readOnly });
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true, tabindex: '-1' });
+  const note = h('p', { class: 'posts-hint', id: `${key}-note`, text: hint });
+  const el = h('div', { class: 'form-field site-image' }, text('span', 'form-label', label), h('div', { class: `site-image-box ${key}` }, img, shown), h('div', { class: 'entry-image-buttons' }, choose, clear, file), note);
+  choose.setAttribute('aria-describedby', note.id);
+  const set = (value) => {
+    const src = previewOf(value, siteUrl);
+    if (src !== null) img.src = src;
+    img.hidden = src === null;
+    // A picture the page cannot show (in the site's folder, and the site's address unknown): its path.
+    shown.textContent = value !== '' && src === null ? value : '';
+    choose.textContent = value === '' ? '画像を選ぶ…' : '画像を替える…';
+    clear.hidden = value === '' || readOnly;
+  };
+  choose.addEventListener('click', () => file.click());
+  clear.addEventListener('click', () => {
+    draft[key] = '';
+    set('');
+    sync();
+    choose.focus();
+  });
+  file.addEventListener('change', async () => {
+    const picked = file.files?.[0];
+    file.value = '';
+    if (!picked) return;
+    fieldNote(null, note, null);
+    note.textContent = '画像を送っています…';
+    let blob;
+    try {
+      blob = await imageForUpload(picked, MAX_SIDES[key]);
+    } catch {
+      fieldNote(null, note, 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。');
+      return;
+    }
+    if (blob.size > IMAGE_MAX) {
+      fieldNote(null, note, '画像が大きすぎます（2.5MB まで）。小さくしてから選んでください。');
+      return;
+    }
+    const res = await call('/media', { data: await base64Of(blob) });
+    const value = res.ok === true ? mediaSetting(res.src) : null;
+    if (value === null) {
+      const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。' }[res.reason];
+      fieldNote(null, note, said(res, why ?? '画像を送れませんでした。もう一度選んでください。'));
+      return;
+    }
+    fieldNote(null, note, null);
+    note.textContent = '「保存する」で、この画像にします。';
+    draft[key] = value;
+    set(value);
+    sync();
+  });
+  return { el, input: choose, note, set };
+}
+
+function fieldOf(key, label, hint, readOnly) {
+  if (key === 'icon' || key === 'image') return pictureField(key, label, hint, readOnly);
+  let input;
+  if (CHOICES[key]) {
+    const value = draft[key];
+    input = h('select', { disabled: readOnly }, CHOICES[key].map(([v, w]) => h('option', { value: v, text: w })), CHOICES[key].some(([v]) => v === value) ? null : h('option', { value, text: value }));
+  } else {
+    input = h('input', { autocomplete: 'off', maxlength: '120', readOnly, lang: key === 'nameEn' ? 'en' : null });
+  }
+  const one = field(label, input, readOnly ? '設定ファイル（settings.php）で決まっています。画面からは変えられません。' : hint);
+  if (readOnly) one.el.classList.add('fixed');
+  input.addEventListener(CHOICES[key] ? 'change' : 'input', () => {
+    draft[key] = input.value;
+    // The languages show the other language's name, or not.
+    if (key === 'langs') fill();
+    else sync();
+  });
+  return { el: one.el, input, note: one.note, set: (v) => { input.value = v; } };
+}
+
+/** Draws the form from what was read: the kinds, then each group's fields. */
+function render() {
+  firstTime = loaded.kind === 'none' && loaded.kinds.length > 0;
+  kind = loaded.kind;
+  draft = { ...loaded.settings };
+  tried = false;
+  inputs = {};
+  $('title').textContent = firstTime ? 'サイトの形を決める' : 'サイトの設定';
+  $('lead').textContent = firstTime
+    ? 'どんなサイトにするかを選んで、名前を付けます。まだ何も公開していないあいだは、あとから「サイトの設定」で変えられます。アイコンや言語も、あとから決められます。'
+    : 'サイトの形と名前、言語、アイコン、共有されたときの画像です。色や飾りは「テーマ」で、書体は「デザイン」で決めます。';
+  document.title = `${firstTime ? 'サイトの形を決める' : 'サイトの設定'} – WebGenEngine`;
+  const notes = [];
+  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `画面で決めた設定のファイルを読めません（${loaded.problem}）。保存すると置き換えます。`));
+  if (!firstTime && loaded.published) notes.push(text('p', 'edition-note', '保存すると、公開しているすべてのページがすぐに書き直されます。'));
+  $('notes').replaceChildren(...notes);
+  $('notes').hidden = notes.length === 0;
+  kindChoices();
+  for (const id of ['names', 'langs', 'share']) $(id).replaceChildren();
+  for (const [key, label, hint, group] of FIELDS) {
+    inputs[key] = fieldOf(key, label, hint, loaded.fixed.includes(key));
+    $(group).append(inputs[key].el);
+  }
+  $('save').textContent = firstTime ? 'この形で始める' : '保存する';
+  $('form').hidden = false;
+  fill();
+}
+
+/** The values of the draft into the form, which fields are shown for the kind, and what is wrong. */
+function fill() {
+  for (const [key, x] of Object.entries(inputs)) x.set(draft[key] ?? '');
+  for (const r of $('kinds').querySelectorAll('input')) r.checked = r.value === kind;
+  sync();
+}
+
+function sync() {
+  const shown = shownFields(kind, draft.langs);
+  for (const [key, x] of Object.entries(inputs)) x.el.hidden = !shown.includes(key);
+  // On the first time, the kind and the names only: the rest is chosen later on this page.
+  $('langs-group').hidden = firstTime || !shown.includes('langs');
+  $('share-group').hidden = firstTime || !shown.includes('icon');
+  $('names-group').hidden = kind === 'none';
+  const problems = siteProblems(draft, kind, loaded.fixed);
+  for (const [key, x] of Object.entries(inputs)) {
+    if (key === 'icon' || key === 'image') continue;
+    fieldNote(x.input, x.note, tried ? problems[key] ?? null : null);
+  }
+  const note = $('kind-note');
+  note.classList.toggle('problem', tried && problems.kind !== undefined);
+  note.textContent = tried && problems.kind !== undefined ? problems.kind : firstTime ? 'あとから変えられるのは、まだ何も公開していないあいだだけです。' : kindNote(loaded);
+  $('undo').hidden = firstTime || !dirty();
+  $('save').disabled = sending;
+  $('undo').disabled = sending;
+  // While a save is sent, the form waits (what is typed then would not be what was sent).
+  for (const id of ['kind-group', 'names-group', 'langs-group', 'share-group']) $(id).inert = sending;
+  return problems;
+}
+
+// ------------------------------------------------------------ reading and saving
+
+async function read() {
+  status($('status'), 'サイトの設定を読み込んでいます…');
+  $('form').hidden = true;
+  const res = await call('/settings');
+  const got = readSiteSettings(res);
+  if (got === null) {
+    status($('status'), res.reason === 'forbidden' ? 'サイトの設定を変えられるのは管理者だけです。' : said(res, 'サイトの設定を読み込めませんでした。'), 'error');
+    if (res.reason !== 'forbidden') $('status').append(' ', h('button', { type: 'button', text: 'もう一度読み込む', onclick: read }));
+    return;
+  }
+  loaded = got;
+  status($('status'), '');
+  render();
+}
+
+function saved(res) {
+  const got = readSiteSettings(res);
+  const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開したページ ${res.rewrote} 件を書き直しました。` : '';
+  if (firstTime) {
+    // Chosen: the lists of the site's pages (and posts) open, where writing begins.
+    sending = true;
+    location.replace('posts.html');
+    return;
+  }
+  const kindWas = loaded.kind;
+  loaded = got ?? loaded;
+  render();
+  const words = typeof res.unserved === 'string'
+    ? `保存しましたが、このサイトのほかのファイルに誤りがあり、今は開けません（${res.unserved}）。運営者に知らせてください。`
+    : `サイトの設定を保存しました。${rewrote}${loaded.kind !== kindWas ? 'サイトの形が変わったので、一覧を開き直してください。' : ''}`;
+  status($('save-status'), words, typeof res.unserved === 'string' ? 'warn' : 'ok');
+  if (loaded.kind !== kindWas) $('save-status').append(' ', h('a', { href: 'posts.html', text: '一覧へ' }));
+}
+
+async function save(event) {
+  event.preventDefault();
+  if (sending) return;
+  tried = true;
+  const problems = sync();
+  const first = Object.keys(problems)[0];
+  if (first !== undefined) {
+    (first === 'kind' ? $('kinds').querySelector('input:not(:disabled)') : inputs[first]?.input)?.focus();
+    status($('save-status'), '直すところがあります。赤字のところを見てください。', 'error');
+    return;
+  }
+  if (!dirty()) {
+    status($('save-status'), '変えたところはありません。');
+    return;
+  }
+  const sent = { ...withKind(draft, kind, loaded.fixed) };
+  sending = true;
+  sync();
+  status($('save-status'), loaded.published ? '保存して、公開しているページを書き直しています…' : '保存しています…');
+  const res = await call('/settings', siteSettingsBody(sent, loaded.fixed, loaded.hash));
+  sending = false;
+  if (res.ok === true) {
+    saved(res);
+    return;
+  }
+  if (res.reason === 'network' || res.reason === 'blocked') {
+    // No answer: read again whether it was saved (the server finishes it either way).
+    sending = true;
+    sync();
+    status($('save-status'), '答えが届きませんでした。保存できたかどうかを確かめています…');
+    for (let i = 0; i < 20; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      const again = await call('/settings');
+      const got = readSiteSettings(again);
+      if (got === null) continue;
+      sending = false;
+      if (sameValues(got.settings, sent)) {
+        saved({ ...again, rewrote: null });
+        status($('save-status'), '保存しました（答えは届きませんでしたが、読み直して確かめました）。', 'ok');
+        return;
+      }
+      sync();
+      status($('save-status'), '答えが届かず、設定は保存されていませんでした。もう一度「保存する」を押してください。', 'error');
+      return;
+    }
+    sending = false;
+    sync();
+    status($('save-status'), '答えが届かず、保存できたかどうかを確かめられませんでした。しばらくしてから開き直して確かめてください。', 'error');
+    return;
+  }
+  sync();
+  if (loginNeeded(res) || res.reason === 'unauthenticated') {
+    status($('save-status'), 'ログインが切れました。ログインし直してから、もう一度「保存する」を押してください。', 'error');
+    return;
+  }
+  const why = siteRefusal(res);
+  const x = why.field !== null ? inputs[why.field] : null;
+  if (x && !x.el.hidden) {
+    fieldNote(x.input === null || x.input.tagName === 'BUTTON' ? null : x.input, x.note, why.text);
+    x.input?.focus();
+    status($('save-status'), '保存できませんでした。赤字のところを見てください。', 'error');
+    return;
+  }
+  status($('save-status'), why.text, 'error');
+  // Another changed them first: read again (what was typed here is let go).
+  if (res.reason === 'settings-changed') $('save-status').append(' ', h('button', { type: 'button', text: '読み直す', onclick: read }));
+}
+
+$('form').addEventListener('submit', save);
+$('undo').addEventListener('click', () => {
+  kind = loaded.kind;
+  draft = { ...loaded.settings };
+  tried = false;
+  fill();
+  status($('save-status'), '');
+});
+
+// ------------------------------------------------------------ start
+
+const ping = await call('/ping');
+if (loginNeeded(ping)) await goToLogin();
+if (enrollNeeded(ping)) await goToEnroll();
+if (ping.ok !== true) {
+  status($('status'), said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
+} else {
+  showAccount(ping.account);
+  if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) siteUrl = ping.siteUrl;
+  await read();
+}

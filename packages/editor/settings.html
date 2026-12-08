@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>サイトの設定 – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">サイトの設定</span>
+  <div class="group end">
+    <a class="link" href="posts.html" id="back">‹ 一覧へ戻る</a>
+  </div>
+</header>
+<main class="look" id="look">
+  <div class="look-head">
+    <h1 id="title">サイトの設定</h1>
+    <p class="posts-hint" id="lead">サイトの形と名前、言語、アイコン、共有されたときの画像です。色や飾りは「テーマ」で、書体は「デザイン」で決めます。</p>
+  </div>
+  <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+  <form class="look-form" id="form" novalidate hidden>
+    <div class="look-notes" id="notes"></div>
+    <fieldset class="look-group" id="kind-group">
+      <legend>サイトの形</legend>
+      <div class="kind-choices" id="kinds"></div>
+      <p class="posts-hint" id="kind-note"></p>
+    </fieldset>
+    <fieldset class="look-group" id="names-group">
+      <legend>名前</legend>
+      <div class="site-fields" id="names"></div>
+    </fieldset>
+    <fieldset class="look-group" id="langs-group">
+      <legend>言語</legend>
+      <div class="site-fields" id="langs"></div>
+    </fieldset>
+    <fieldset class="look-group" id="share-group">
+      <legend>アイコンと共有の画像</legend>
+      <div class="site-fields" id="share"></div>
+    </fieldset>
+    <div class="look-actions" id="actions">
+      <button type="submit" class="primary" id="save">保存する</button>
+      <button type="button" id="undo" hidden>直す前に戻す</button>
+      <p class="posts-status" id="save-status" role="status" aria-live="polite"></p>
+    </div>
+  </form>
+</main>
+<script type="module" src="settings.mjs"></script>
+</body>
+</html>

@@ -843,3 +843,29 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
   .type-field-tools { margin-left: 0; }
 }
 .type-part > .posts-hint:empty { display: none; }
+/* The site's settings on its own (settings.html, site-settings.md §5): the kinds of site as choices with
+   what each makes, the fields one under another, the pictures with what they show now. */
+.kind-choices { display: grid; gap: 8px; }
+.kind-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; }
+.kind-choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.kind-choice.off { cursor: default; color: var(--muted); }
+.kind-choice input { margin: 3px 0 0; width: 18px; height: 18px; }
+.kind-text { display: grid; gap: 2px; min-width: 0; }
+.kind-title { font-weight: 600; }
+.kind-text .posts-hint { margin: 0; }
+#kind-note.problem { color: var(--danger); }
+.site-fields { display: grid; gap: 14px; }
+.look-group[hidden] { display: none; }
+.site-fields .form-field input:not([type]), .site-fields .form-field select { width: min(32em, 100%); }
+.form-field.fixed input:not([type]), .form-field.fixed select { color: var(--muted); background: var(--bg); }
+.site-image-box { display: flex; align-items: center; gap: 8px; min-height: 0; }
+.site-image-box img { border: 1px solid var(--line); border-radius: 6px; background: var(--bg); object-fit: contain; }
+.site-image-box.icon img { width: 64px; height: 64px; }
+.site-image-box.image img { width: min(320px, 100%); aspect-ratio: 1200 / 630; object-fit: cover; }
+.site-image-path { font: 13px var(--mono); overflow-wrap: anywhere; }
+.site-image-path:empty { display: none; }
+.site-image .entry-image-buttons button { min-height: 36px; }
+.look-notes[hidden] { display: none; }
+/* The lists' and the admins' pages: their many ways in wrap onto more rows on a narrow screen, each kept whole. */
+.posts-body .toolbar .group.end { flex-wrap: wrap; row-gap: 2px; }
+.posts-body .toolbar .group.end > .link { white-space: nowrap; }
