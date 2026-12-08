@@ -114,7 +114,7 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 | `image` | `http(s)://` の絶対 URL | `og:image`。`twitter:card` を `summary_large_image` にする（無ければ `summary`） |
 | `type` | `website`（既定）か `article` | `og:type` |
 | `siteName` | 文字列（空なら書かない） | `og:site_name` |
-| `icon`（2026-11-30） | `http(s)://` の絶対 URL か、ページから見た相対のパス（`img/icon.png`・`../img/icon.png`。`?` のあとも書ける。`/` で始まるものは不可） | `<link rel="icon" href>`。`head` の行の最後（`url` が無くても書く）。サイトのアイコン（site.md §10） |
+| `icon`（2026-11-30） | `http(s)://` の絶対 URL か、ページから見た相対のパス（`img/icon.png`・`../img/icon.png`。`?` のあとも書ける）。2026-12-09 から、ホストの根からのパス（`/fest/img/icon.png`）も受け付ける（どの深さのアドレスでも出る見つからないときのページのため。site.md §11）。`//` で始まるもの（ほかのホスト）は不可 | `<link rel="icon" href>`。`head` の行の最後（`url` が無くても書く）。サイトのアイコン（site.md §10） |
 | `alternates`（2026-11-30） | `[{lang, href}]`（空なら書かない）。`lang` は言語コードか `x-default`、`href` は `http(s)://` の絶対 URL、同じ言語は 1 つ | 項目ごとに `<link rel="alternate" hreflang href>`。canonical のすぐ後ろ（`url` が無ければ説明文の後ろ）。同じページのほかの言語の版（i18n.md §3） |
 | `robots`（2026-12-04） | `noindex` だけ | `<meta name="robots" content="noindex, nofollow">`。`head` の行の最初（`<title>` のすぐ後ろ。`url` が無くても書く）。準備中のエディションのページ（editions.md §5） |
 
@@ -264,6 +264,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 
 - 読み込み元は `'self'` か、`https://ホスト[:ポート]/フォルダ/`（`/` で終わる）。`;`・`,`・空白・引用符は書けないので、ほかの指示を足せない
 - 場所は `(../)*_wge/plugins/<プラグインの id>/<名前>.js?v=<16 桁の 16 進>`（`../` は 4 つまで）。プラグインのフォルダの外や、ほかのサイトは書けない
+  - 2026-12-09 から、ホストの根からサイトのフォルダを通る形（`/_wge/…`・`/fest/_wge/…`。フォルダは 8 段まで、`.` と `..` のフォルダは不可）も受け付ける。見つからないときのページ（site.md §11）のため。`//` で始まるものは不可。共通テストデータに 4 件（受け付ける 2 件・断る 2 件）と、アイコンの 2 件（根からを受け付ける・`//` を断る）を足した。前は根からのアイコンを断る 1 件だったので、その 1 件は受け付ける形に書き換えた
 - ハッシュは `sha384-` と base64 の 64 文字（SRI）。ブラウザは中身がハッシュと違えば読み込まない
 - ファイルは 1〜10 個。`src` と `integrity` のほかの項目は断る
 

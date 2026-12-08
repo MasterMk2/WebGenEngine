@@ -16,6 +16,13 @@ final class Site
     public const FOOTER = 'part-footer';
     /** Ids starting so are the site's own parts; only the two above exist. */
     public const PART_PREFIX = 'part-';
+    /**
+     * The page shown for an address the site does not have (site.md §11): a page as the others, with
+     * an id no page of a person's can have (part-… are the site's own, and pageIdFor never makes
+     * one) and its path fixed. Not one of the parts: it has a title and a file of its own.
+     */
+    public const NOT_FOUND = 'part-404';
+    public const NOT_FOUND_PATH = '404.html';
 
     /** Lower-case names joined by "/", ending in .html; three folders at most (site.md §3). */
     private const PATH = '#^(?:[a-z0-9][a-z0-9-]{0,63}/){0,3}[a-z0-9][a-z0-9-]{0,63}\.html$#D';
@@ -184,9 +191,33 @@ final class Site
     }
 
     /** The site's icon as a page $depth folders down links it, or null without one (site.md §10). */
-    public function iconAt(int $depth): ?string
+    public function iconAt(int|string $depth): ?string
     {
-        return isset($this->share['icon']) ? self::relative($this->share['icon'], str_repeat('../', $depth)) : null;
+        return isset($this->share['icon']) ? self::relative($this->share['icon'], self::up($depth)) : null;
+    }
+
+    /**
+     * What goes before an address from the site's root on a page: "../" for each folder the page is
+     * down ($at, a number), or the site's own path from the host's root ($at, a string such as
+     * "/fest/"), for the page shown at any address (site.md §11).
+     */
+    public static function up(int|string $at): string
+    {
+        return is_string($at) ? $at : str_repeat('../', $at);
+    }
+
+    /**
+     * The path of the site's address from its host's root, "/" or "/fest/", for the page shown at any
+     * address (site.md §11); null without an address, or when a folder of it is not plain letters,
+     * digits and . _ ~ - (it is written in .htaccess too, which takes ASCII only).
+     */
+    public static function rootOf(?string $siteUrl): ?string
+    {
+        if ($siteUrl === null || preg_match('#^https?://[^/?\#\s"<>]+(/[^?\#]*)?$#D', $siteUrl, $m) !== 1) {
+            return null;
+        }
+        $path = rtrim($m[1] ?? '', '/') . '/';
+        return preg_match('#^/(?:[A-Za-z0-9._~-]+/)*$#D', $path) === 1 && preg_match('#(^|/)\.{1,2}/#', $path) !== 1 ? $path : null;
     }
 
     /** The site's share picture as written in its settings (a path from the root or an address), or null. */
@@ -205,20 +236,21 @@ final class Site
      * Marks, in place, the page being written in its menus that ask for it (Nav current="auto",
      * rendering.md §7.13): in such a menu, a link to the page at $path (as seen from it, after
      * relink) gets aria-current="page" and every other link loses one. A page of the blog (blog/…)
-     * marks a link to the blog's contents (/blog/). Other menus are left as they are.
+     * marks a link to the blog's contents (/blog/). Other menus are left as they are. A null $path
+     * is no page of the site (the page for addresses not found, §11): no link is marked.
      */
-    public static function markCurrent(Node $node, string $path, int $depth): void
+    public static function markCurrent(Node $node, ?string $path, int|string $depth): void
     {
         if ($node->type === 'Nav') {
             if (($node->props['current'] ?? null) !== 'auto') {
                 return;
             }
-            $up = str_repeat('../', $depth);
-            $here = ['/' . $path];
-            if (str_ends_with('/' . $path, '/index.html')) {
+            $up = self::up($depth);
+            $here = $path === null ? [] : ['/' . $path];
+            if ($path !== null && str_ends_with('/' . $path, '/index.html')) {
                 $here[] = '/' . substr($path, 0, -strlen('index.html'));
             }
-            if (str_starts_with($path, 'blog/')) {
+            if ($path !== null && str_starts_with($path, 'blog/')) {
                 array_push($here, '/blog/', '/blog/index.html');
             }
             $here = array_map(static fn (string $p): string => self::relative($p, $up), $here);
@@ -266,10 +298,11 @@ final class Site
         return is_string($path) && preg_match(self::PATH, $path) === 1 && !in_array(explode('/', $path)[0], self::RESERVED, true);
     }
 
-    /** Where a page goes when no path was given: as before sites (server.md §2.1). */
+    /** Where a page goes when no path was given: as before sites (server.md §2.1). The page for
+     *  addresses not found has its path fixed (§11). */
     public static function defaultPath(string $pageId): string
     {
-        return $pageId === 'top' ? 'index.html' : "{$pageId}/index.html";
+        return $pageId === 'top' ? 'index.html' : ($pageId === self::NOT_FOUND ? self::NOT_FOUND_PATH : "{$pageId}/index.html");
     }
 
     /** Folders below the site's root: index.html is 0, en/index.html is 1. */
@@ -288,20 +321,33 @@ final class Site
      * Rewrites, in place, the url attributes written from the site's root (/x) and the pictures the
      * editor puts in (../media/x) as addresses relative to a page $depth folders down (site.md §3.1).
      * A blog is a folder of a larger site, so its /x mean that site's root and stay as they are;
-     * only its pictures are rewritten there ($fromRoot false, blog.md §8).
+     * only its pictures are rewritten there ($fromRoot false, blog.md §8). $depth may be the site's
+     * path from its host's root instead ("/fest/", up()): the page shown at any address (§11).
      */
-    public function relink(Node $node, int $depth, bool $fromRoot = true): void
+    public function relink(Node $node, int|string $depth, bool $fromRoot = true): void
     {
-        $up = str_repeat('../', $depth);
+        $up = self::up($depth);
         foreach ($this->urlAttributes[$node->type] ?? [] as $attr) {
             $value = $node->props[$attr] ?? null;
             if (is_string($value) && ($fromRoot || str_starts_with($value, '../media/'))) {
-                $node->props[$attr] = $fromRoot && $this->isOuter($value) ? str_repeat('../', $depth + $this->outerDepth) . substr($value, 1) : self::relative($value, $up);
+                $node->props[$attr] = $fromRoot && $this->isOuter($value) ? $this->outerUp($depth) . substr($value, 1) : self::relative($value, $up);
             }
         }
         foreach ($node->children ?? [] as $child) {
             $this->relink($child, $depth, $fromRoot);
         }
+    }
+
+    // The site's root seen from a page of a past edition's folder: up from the page and the folder,
+    // or the edition's path from the host's root with its last folders taken off.
+    private function outerUp(int|string $depth): string
+    {
+        if (is_int($depth)) {
+            return str_repeat('../', $depth + $this->outerDepth);
+        }
+        $parts = array_values(array_filter(explode('/', $depth), static fn (string $p): bool => $p !== ''));
+        $kept = array_slice($parts, 0, max(0, count($parts) - $this->outerDepth));
+        return '/' . ($kept === [] ? '' : implode('/', $kept) . '/');
     }
 
     /** Whether $value, an address from the root, leaves a past edition's folder for the site's root. */

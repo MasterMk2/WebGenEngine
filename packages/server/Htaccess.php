@@ -18,6 +18,10 @@ final class Htaccess
     private const SCRIPT_NAME = '/\.(php[0-9]*|phtml|pht|phps|phar|cgi|pl|py|sh)$/i';
     /** Entries looked at, at most, for scripts in a site's folder; more is "do not know". */
     private const LOOK_AT = 5000;
+    /** The page for addresses not found, as ErrorDocument takes it: a path from the host's root, ASCII. */
+    private const NOT_FOUND = '#^/(?:[A-Za-z0-9._~-]+/)*404\.html$#D';
+    /** An ErrorDocument for 404 of the operator's own, outside WebGenEngine's block. */
+    private const OWN_NOT_FOUND = '/^[ \t]*ErrorDocument[ \t]+404[ \t]/mi';
 
     /**
      * WebGenEngine's own folder and its data: nothing is given out, wherever the folder is put.
@@ -63,12 +67,20 @@ final class Htaccess
         ]);
     }
 
-    /** The published site: files only. No script runs and no folder is listed. */
-    public static function site(): string
+    /**
+     * The published site: files only. No script runs and no folder is listed. With $notFound, the
+     * address from the host's root of the site's page for addresses not found ("/fest/404.html",
+     * site.md §11), which Apache then shows for them, keeping the status 404.
+     */
+    public static function site(?string $notFound = null): string
     {
+        if ($notFound !== null && preg_match(self::NOT_FOUND, $notFound) !== 1) {
+            throw new \InvalidArgumentException('the page for addresses not found must be /<folders>/404.html, in plain names');
+        }
         return self::block([
             '# The published site: pages and files only, no script runs here.',
             'Options -Indexes',
+            ...($notFound === null ? [] : ['# An address the site does not have shows its own page for that.', 'ErrorDocument 404 ' . $notFound]),
             '<FilesMatch ' . self::SCRIPTS . '>',
             'Require all denied',
             '</FilesMatch>',
@@ -122,10 +134,15 @@ final class Htaccess
      * never stopped without a word: then "skipped", with the scripts found (some of them). A block
      * that is there already is written again as it should be, whatever is in the folder.
      *
+     * $notFound (Api::notFoundAddress) puts ErrorDocument 404 in the block, unless the file has one of
+     * the operator's own outside it, which is left to win: "notFound" says which ("block" or
+     * "operator") when the block is in place. False keeps the one the block has (where the pages are
+     * not known: --add-admin); null, none.
+     *
      * @param list<string> $skip
-     * @return array{state: string, scripts?: list<string>}
+     * @return array{state: string, scripts?: list<string>, notFound?: string}
      */
-    public static function ensureSite(string $dir, bool|string $mode, array $skip = []): array
+    public static function ensureSite(string $dir, bool|string $mode, array $skip = [], string|false|null $notFound = null): array
     {
         if ($mode === false) {
             return ['state' => 'off'];
@@ -144,7 +161,38 @@ final class Htaccess
                 return ['state' => 'skipped', 'scripts' => $scripts ?? []];
             }
         }
-        return ['state' => self::write($dir, self::site())];
+        if ($notFound === false) {
+            $notFound = preg_match('/^ErrorDocument 404 (\S+)$/m', self::inside($current), $m) === 1 && preg_match(self::NOT_FOUND, $m[1]) === 1 ? $m[1] : null;
+        }
+        if ($notFound === null) {
+            return ['state' => self::write($dir, self::site())];
+        }
+        // The operator's own ErrorDocument stays theirs: the block says nothing of it then.
+        $operator = preg_match(self::OWN_NOT_FOUND, self::outside($current)) === 1;
+        $state = self::write($dir, self::site($operator ? null : $notFound));
+        return ['state' => $state] + (in_array($state, ['written', 'kept'], true) ? ['notFound' => $operator ? 'operator' : 'block'] : []);
+    }
+
+    /** A file's lines outside WebGenEngine's block. */
+    private static function outside(string $current): string
+    {
+        [$begin, $end] = self::blockAt($current);
+        return $begin === null ? $current : substr($current, 0, $begin) . substr($current, $end);
+    }
+
+    /** WebGenEngine's block in a file, "" without one. */
+    private static function inside(string $current): string
+    {
+        [$begin, $end] = self::blockAt($current);
+        return $begin === null ? '' : substr($current, $begin, $end - $begin);
+    }
+
+    /** @return array{0: ?int, 1: ?int} where the block starts and where it ends (after its last mark) */
+    private static function blockAt(string $current): array
+    {
+        $begin = strpos($current, self::BEGIN);
+        $end = $begin === false ? false : strpos($current, self::END, $begin);
+        return $begin === false || $end === false ? [null, null] : [$begin, $end + strlen(self::END)];
     }
 
     /**
