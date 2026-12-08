@@ -1,7 +1,8 @@
 <?php
 // Tests for contact forms (Forms.php, the forms' rows of Standalone::ROUTES, Api's formAction;
 // docs/design/forms.md): publishing a page with a form, taking a message from the published site,
-// the limits, and the list of messages in the editor.
+// the limits, and the list of messages in the editor; and e-mail (Mail.php) and the notices that a
+// form took a message (FormNotices.php, docs/design/mail.md), caught before they leave (catch-mail.php).
 // Usage: php packages/server/test-forms.php
 
 declare(strict_types=1);
@@ -19,11 +20,15 @@ require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
+require __DIR__ . '/Mail.php';
+require __DIR__ . '/FormNotices.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\FormNotices;
 use WebGenEngine\Server\Forms;
+use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
@@ -578,6 +583,443 @@ check($closed($ask('/api/pages/top/publish', ['revision' => 0]), '公開'), 'and
 check($ask('/api/pages/top/draft', ['source' => $fPage, 'baseRevision' => 0])[0] === 200, 'a draft without one is saved');
 proc_terminate($server);
 proc_close($server);
+
+// ------------------------------------------------- part 8: e-mail (Mail.php, mail.md §2, §3)
+
+// Encoded words as a mail program reads them back: each a whole piece of UTF-8, spaces between them only.
+$decodeWords = static function (string $header): ?string {
+    if (preg_match('/^[\x20-\x7e]*$/D', $header) !== 1) {
+        return null;
+    }
+    if (!str_contains($header, '=?')) {
+        return $header;
+    }
+    if (preg_match('/^=\?UTF-8\?B\?[A-Za-z0-9+\/=]+\?=(?: =\?UTF-8\?B\?[A-Za-z0-9+\/=]+\?=)*$/D', $header) !== 1) {
+        return null;
+    }
+    preg_match_all('/=\?UTF-8\?B\?([A-Za-z0-9+\/=]+)\?=/', $header, $m);
+    $text = '';
+    foreach ($m[1] as $word) {
+        $piece = base64_decode($word, true);
+        if ($piece === false || !mb_check_encoding($piece, 'UTF-8') || strlen('=?UTF-8?B?' . $word . '?=') > 75) {
+            return null;
+        }
+        $text .= $piece;
+    }
+    return $text;
+};
+
+// The same addresses as the list's screen checks (inquiries-core.test.mjs).
+$addresses = json_decode((string) file_get_contents(__DIR__ . '/fixtures/mail-addresses.json'), true, 8, JSON_THROW_ON_ERROR);
+foreach ($addresses['valid'] as $address) {
+    check(Mail::validAddress($address), "a plain address is taken: {$address}");
+}
+foreach ($addresses['invalid'] as $address) {
+    check(!Mail::validAddress($address), 'not a plain address: ' . json_encode($address));
+}
+check(count($addresses['valid']) >= 5 && count($addresses['invalid']) >= 29, 'the shared addresses are all there');
+check(Mail::fromSetting('', 'https://www.example.com/') === 'noreply@example.com' && Mail::fromSetting('', 'https://example.jp/site/') === 'noreply@example.jp' && Mail::fromSetting('', 'https://shop.example.co.jp:8443/') === 'noreply@shop.example.co.jp', 'the sender by default: noreply@ the site\'s host, without www.');
+check(Mail::fromSetting('', 'http://127.0.0.1:8842/') === null && Mail::fromSetting('', 'http://localhost:8842/') === null && Mail::fromSetting('', null) === null, 'none for a site at an IP address or localhost (no domain of its own)');
+check(Mail::fromSetting('info@example.org', 'https://example.com/') === 'info@example.org' && Mail::fromSetting('info', 'https://example.com/') === null, 'the setting\'s address when it is one');
+
+check(Mail::encodeWords('Example Site') === 'Example Site', 'plain ASCII words stay as they are');
+foreach (['【合成の祭】お問い合わせが届きました', 'A, B <c@example.com>', '=?UTF-8?B?QQ==?=', 'question?', str_repeat('𠮷', 140), str_repeat('あa', 70), '😀 絵文字 ① ㈱'] as $text) {
+    $encoded = Mail::encodeWords($text);
+    check($decodeWords($encoded) === $text && !str_contains($encoded, '?=?') && strlen('Subject: ' . $encoded) <= 998, 'encoded in UTF-8 words that read back as it was, no character split, one line: ' . mb_substr($text, 0, 12));
+}
+check(Mail::encodeWords('A, B') !== 'A, B' && Mail::encodeWords('a@b') !== 'a@b', 'a name with a comma or an @ is encoded (it never reads as another address)');
+
+$plainMail = new Mail('noreply@example.com', '合成の祭', static fn (): bool => true);
+[$toLine, $subjectLine, $encodedBody, $headers, $params] = $plainMail->message(['admin@example.jp', 'staff@example.com'], '【合成の祭】' . str_repeat('長', 200), "1 行目\r\n2 行目\n", ['Reply-To' => 'taro@example.com']);
+$joined = implode("\n", array_map(static fn (string $k, string $v): string => "{$k}: {$v}", array_keys($headers), $headers)) . "\n" . $subjectLine . "\n" . $toLine;
+check($toLine === 'admin@example.jp, staff@example.com' && $params === '-fnoreply@example.com', 'the recipients in one line, and the envelope\'s sender (-f) is the sender (bounces go there)');
+check(preg_match('/[\x00-\x09\x0b-\x1f\x7f]/', $joined) === 0 && mb_strlen((string) $decodeWords($subjectLine), 'UTF-8') === Mail::MAX_SUBJECT && str_ends_with((string) $decodeWords($subjectLine), '…'), 'no control character in any header; a long subject is cut to ' . Mail::MAX_SUBJECT . ' characters');
+check($headers['From'] === Mail::encodeWords('合成の祭') . ' <noreply@example.com>' && $headers['Content-Type'] === 'text/plain; charset=UTF-8' && $headers['Content-Transfer-Encoding'] === 'base64' && $headers['Auto-Submitted'] === 'auto-generated' && $headers['Reply-To'] === 'taro@example.com', 'From with the site\'s name, UTF-8 in base64, an automatic message, and the Reply-To given');
+check(base64_decode(str_replace("\r\n", '', $encodedBody), true) === "1 行目\n2 行目\n" && max(array_map(strlen(...), explode("\r\n", $encodedBody))) <= 76, 'the body in base64, lines of 76 at most, its line ends LF');
+$refusedMessage = static function (array $to, string $subject, array $extra = [], string $name = '合成の祭') : bool {
+    try {
+        (new Mail('noreply@example.com', $name, static fn (): bool => true))->message($to, $subject, 'body', $extra);
+        return false;
+    } catch (\InvalidArgumentException) {
+        return true;
+    }
+};
+check($refusedMessage(['a@example.com'], "件名\r\nBcc: evil@example.com") && $refusedMessage(['a@example.com'], "件名\n") && $refusedMessage(['a@example.com'], "件名\t"), 'a line end or a control character in the subject is refused (mail.md §2)');
+check($refusedMessage(["a@example.com\r\nBcc: evil@example.com"], '件名') && $refusedMessage([], '件名') && $refusedMessage(['a@example.com', 'b'], '件名'), 'a recipient that is not a plain address is refused, and none at all');
+check($refusedMessage(['a@example.com'], '件名', ['Reply-To' => "taro@example.com\r\nBcc: evil@example.com"]) && $refusedMessage(['a@example.com'], '件名', ['Bcc' => 'evil@example.com']) && $refusedMessage(['a@example.com'], '件名', [], "合成\r\nBcc: x@example.com"), 'nor a Reply-To that is not one, another header, or a name of two lines');
+check($refusedMessage(['a@example.com'], "\xff"), 'nor a subject that is not UTF-8');
+
+check(Mail::environment(false, '/usr/sbin/sendmail -t -i', 'Linux', '') === 'no-mail-function', 'mail() turned off (disable_functions): cannot send');
+check(Mail::environment(true, '', 'Linux', '') === 'no-sendmail' && Mail::environment(true, '/nowhere/sendmail -t -i', 'Linux', '') === 'no-sendmail-program', 'no sendmail_path, or a program that is not there: cannot send');
+check(Mail::environment(true, '/nowhere/sendmail -t -i', 'Linux', '/var/www') === null && Mail::environment(true, 'php catch-mail.php /tmp', 'Linux', '') === null && Mail::environment(true, '', 'Windows', '') === null && Mail::environment(true, PHP_BINARY . ' -n', 'Linux', '') === null, 'not looked for where PHP may not look (open_basedir), a program by its name, Windows (SMTP): taken to be there');
+$called = 0;
+$noFrom = new Mail(null, '', static function () use (&$called): bool {
+    $called++;
+    return true;
+});
+check($noFrom->state() === ['ready' => false, 'reason' => 'no-from', 'from' => null] && $noFrom->send(['a@example.com'], 's', 'b') === 'not-ready' && $called === 0, 'no sender\'s address: not ready, and nothing is handed over');
+check((new Mail('noreply@example.com', '', static fn (): bool => false))->send(['a@example.com'], 's', 'b') === 'mail-failed' && (new Mail('noreply@example.com', '', static fn (): bool => throw new \RuntimeException('down')))->send(['a@example.com'], 's', 'b') === 'mail-failed', 'the mail program refusing it, or failing: "mail-failed", never an exception');
+
+// Through PHP's mail() for real, in a PHP of its own whose sendmail_path keeps the message as a file
+// (catch-mail.php): the headers and the body as the server's mail program would get them.
+$caught = $tmp . '/caught';
+$oneMail = $tmp . '/send-one.php';
+file_put_contents($oneMail, '<?php require ' . var_export(__DIR__ . '/Mail.php', true) . ";\n"
+    . '$m = new WebGenEngine\Server\Mail("noreply@example.com", "合成の祭 (CMS)");' . "\n"
+    . '$r = $m->send(["admin@example.jp", "staff@example.com"], "【合成の祭】お問い合わせが届きました", "1 行目\n2 行目 😀\n", ["Reply-To" => "taro@example.com"]);' . "\n"
+    . 'echo json_encode([$r, $m->state()], JSON_UNESCAPED_UNICODE);' . "\n");
+$runMail = static function (string $sendmail) use ($oneMail): array {
+    // Warnings to standard error: PHP 8.5's mail() warns when the mail program fails (in the log, on a server).
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'display_errors=stderr', '-d', 'sendmail_path=' . $sendmail, $oneMail], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    return [proc_close($proc), json_decode((string) $out, true), $err];
+};
+// A message kept by catch-mail.php: its headers (lower-case names), body and the command's arguments.
+$readCaught = static function (string $dir): array {
+    $out = [];
+    foreach (glob($dir . '/*.eml') ?: [] as $file) {
+        $raw = (string) file_get_contents($file);
+        [$head, $body] = array_pad(preg_split('/\r?\n\r?\n/', $raw, 2), 2, '');
+        $headers = [];
+        foreach (preg_split('/\r?\n/', $head) as $line) {
+            [$name, $value] = array_pad(explode(': ', $line, 2), 2, '');
+            $headers[strtolower($name)] = $value;
+        }
+        $out[] = ['raw' => $raw, 'head' => $head, 'headers' => $headers, 'body' => base64_decode((string) preg_replace('/\s+/', '', $body), true), 'args' => json_decode((string) file_get_contents(substr($file, 0, -4) . '.args'), true)];
+    }
+    return $out;
+};
+[$code, $result, $err] = $runMail(PHP_BINARY . ' ' . __DIR__ . '/catch-mail.php ' . $caught);
+$got = $readCaught($caught);
+$h = $got[0]['headers'] ?? [];
+check($code === 0 && ($result[0] ?? null) === true && ($result[1]['ready'] ?? null) === true && count($got) === 1, "mail() hands the message to the server's mail program ({$code} " . json_encode($result) . " {$err})");
+check(($h['to'] ?? '') === 'admin@example.jp, staff@example.com' && $decodeWords($h['subject'] ?? '') === '【合成の祭】お問い合わせが届きました', 'the mail program gets the recipients, and the subject reads back in Japanese');
+check(preg_match('/^(=\?UTF-8\?B\?[A-Za-z0-9+\/=]+\?= ?)+ <noreply@example\.com>$/D', $h['from'] ?? '') === 1 && $decodeWords(substr($h['from'], 0, (int) strrpos($h['from'], ' <'))) === '合成の祭 (CMS)', 'From: the site\'s name encoded, and the address');
+check(($h['reply-to'] ?? '') === 'taro@example.com' && ($h['mime-version'] ?? '') === '1.0' && ($h['content-type'] ?? '') === 'text/plain; charset=UTF-8' && ($h['content-transfer-encoding'] ?? '') === 'base64' && ($h['auto-submitted'] ?? '') === 'auto-generated', 'Reply-To, MIME, UTF-8 in base64, an automatic message');
+check(($got[0]['body'] ?? null) === "1 行目\n2 行目 😀\n" && max(array_map(strlen(...), preg_split('/\r?\n/', $got[0]['head'] ?? ''))) <= 998, 'the body reads back as it was written (an emoji too); no header line is longer than 998');
+check(in_array('-fnoreply@example.com', $got[0]['args'] ?? [], true), 'the envelope\'s sender is given to the mail program (-f)');
+[$code, $result] = $runMail('/bin/false');
+check($code === 0 && ($result[0] ?? null) === 'mail-failed', 'a mail program that refuses it: mail-failed (' . json_encode($result) . ')');
+[$code, $result] = $runMail('/nowhere/sendmail -t -i');
+check($code === 0 && ($result[0] ?? null) === 'not-ready' && ($result[1]['reason'] ?? null) === 'no-sendmail-program' && count($readCaught($caught)) === 1, 'no mail program there: not ready, and nothing tried (' . json_encode($result) . ')');
+
+// ------------------------------------------------- part 9: the notices that a form took a message (FormNotices.php, mail.md §4)
+
+$outbox = [];
+$mailMode = 'ok';
+$atSend = null;
+$transport = static function (string $to, string $subject, string $body, array $headers, string $params) use (&$outbox, &$mailMode, &$atSend): bool {
+    $seen = $atSend === null ? null : $atSend();
+    $outbox[] = ['to' => $to, 'subject' => $subject, 'body' => base64_decode(str_replace("\r\n", '', $body), true), 'headers' => $headers, 'params' => $params, 'seen' => $seen];
+    if ($mailMode === 'throw') {
+        throw new \RuntimeException('the mail program died');
+    }
+    return $mailMode === 'ok';
+};
+$mDb = PageStore::openDatabase('sqlite::memory:');
+$mDir = $tmp . '/mail-site';
+$listUrl = 'https://cms.example.com/editor/inquiries.html';
+$mNotices = new FormNotices($mDb, new Mail('noreply@example.com', '合成の祭', $transport), '合成の祭', $listUrl, 'Asia/Tokyo', $now, ['perHour' => 3, 'tests' => 2]);
+$mForms = new Forms($mDb, $format, $plain, $mDir, 'https://example.com/', $editor, [$editor], null, $now, notices: $mNotices);
+$mApi = new Api($mDb, $mDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('合成の祭', $schema), formAction: $mForms->actionFor(...));
+$mAccounts = new Accounts($mDb, $now, hashOptions: $cheap);
+foreach (['admin', 'editor', 'writer'] as $role) {
+    $mAccounts->addUser($role, $role, $pw[$role]);
+}
+$mAudit = $tmp . '/mail-audit.jsonl';
+$mSa = new Standalone($mAccounts, $mApi, $mDb, $packages, $mDir, [$editor], $mAudit, $now, copySamples: false, forms: $mForms);
+$mJar = [];
+// As someone signed in; the clock moves by hours here, so a session that ran out signs in again once.
+$mReq = static function (string $method, string $target, ?array $body = null, ?string $as = null, bool $again = true) use ($mSa, &$mJar, &$mReq, $host, $editor, $pw): array {
+    $h = ['host' => $host] + ($method === 'POST' ? ['x-wge-request' => '1', 'content-type' => 'application/json', 'origin' => $editor, 'sec-fetch-site' => 'same-origin'] : []);
+    if ($as !== null && isset($mJar[$as])) {
+        $h['cookie'] = '__Host-wge-session=' . $mJar[$as];
+    }
+    [$status, $replyHeaders, $out] = $mSa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), $h);
+    if ($as !== null && preg_match('/^__Host-wge-session=([^;]*)/', $replyHeaders['Set-Cookie'] ?? '', $m) === 1) {
+        $mJar[$as] = $m[1];
+    }
+    if ($status === 401 && $as !== null && $again && isset($mJar[$as])) {
+        $mReq('POST', '/api/login', ['name' => $as, 'password' => $pw[$as]], $as, false);
+        return $mReq($method, $target, $body, $as, false);
+    }
+    return [$status, json_decode($out, true) ?? $out];
+};
+foreach (['admin', 'editor', 'writer'] as $role) {
+    $mReq('POST', '/api/login', ['name' => $role, 'password' => $pw[$role]], $role);
+}
+$mReq('POST', '/api/pages/contact/load', ['initialSource' => $contact, 'meta' => ['title' => 'お問い合わせ', 'path' => 'contact.html']], 'editor');
+[$status] = $mReq('POST', '/api/pages/contact/publish', ['revision' => 0], 'editor');
+check(count($mJar) === 3 && $status === 200, 'a site with a contact form, and its admin, editor and writer signed in');
+$mSend = static function (array $fields) use ($mSa, $host): string {
+    [, $replyHeaders] = $mSa->handle('POST', '/api/forms/contact/inquiry', http_build_query($fields), ['host' => $host, 'content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']);
+    return $replyHeaders['Location'] ?? '';
+};
+$mCount = static fn (): int => (int) $mDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn();
+$mTable = static fn (string $name): bool => $mDb->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{$name}'")->fetchColumn() !== false;
+$mList = static function () use ($mReq): array {
+    [, $body] = $mReq('GET', '/api/inquiries', null, 'editor');
+    $marks = [];
+    foreach ($body['inquiries'] ?? [] as $item) {
+        $marks[$item['id']] = $item['notice'] ?? null;
+    }
+    return [$body, $marks];
+};
+$tokyo = static fn (int $ms): string => (new DateTimeImmutable('@' . intdiv($ms, 1000)))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('Y年n月j日 G:i');
+$visitor = ['name' => '合成 太郎', 'email' => 'taro@example.com', 'message' => "見学したいです。\r\nBcc: evil@example.com\r\n3 行目"] + $good;
+
+// Off until an admin turns it on: nothing sent, nothing new in the database.
+check($mSend($visitor) === $sent && $mCount() === 1 && $outbox === [], 'by default, a message is taken and nobody is told by e-mail');
+check(!$mTable('form_notify') && !$mTable('form_notices'), 'and the database has no table for notices (a site that never turns them on keeps the one it had)');
+[$status, $body] = $mReq('GET', '/api/inquiries/notify', null, 'admin');
+check($status === 200 && $body['on'] === false && $body['to'] === [] && $body['content'] === false && $body['mail'] === ['ready' => true, 'reason' => null, 'from' => 'noreply@example.com'] && $body['perHour'] === 3 && $body['last'] === null, 'an admin sees the notices off, no recipients, without what was typed, and that the server can send (from noreply@)');
+[$listed] = $mList();
+check($listed['notify'] === ['on' => false, 'content' => false, 'failed' => null] && !isset($listed['notify']['to']), 'the list says to editors whether they are on, and nothing of the addresses');
+
+// Admins only (mail.md §4.2).
+[$s1, $b1] = $mReq('GET', '/api/inquiries/notify', null, 'editor');
+[$s2] = $mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['editor@example.com'], 'content' => true], 'editor');
+[$s3] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['editor@example.com']], 'editor');
+[$s4] = $mReq('GET', '/api/inquiries/notify', null, 'writer');
+[$s5] = $mReq('GET', '/api/inquiries/notify');
+[$s6] = $mReq('GET', '/api/inquiries/notify/test', null, 'admin');
+check([$s1, $s2, $s3, $s4, $s5, $s6] === [403, 403, 403, 403, 401, 403] && $b1['need'] === 'admin' && $outbox === [] && !$mTable('form_notify'), 'an editor may neither see nor change them, nor send a test; a writer neither; nobody signed out; no GET of the test');
+
+// What is refused, and nothing saved.
+$refusedSave = [
+    'six recipients' => [['on' => true, 'to' => ['a1@example.com', 'a2@example.com', 'a3@example.com', 'a4@example.com', 'a5@example.com', 'a6@example.com'], 'content' => false], 422, 'too-many'],
+    'not an address' => [['on' => true, 'to' => ['a@b'], 'content' => false], 422, 'invalid-address'],
+    'a header slipped in' => [['on' => true, 'to' => ["a@example.com\r\nBcc: evil@example.com"], 'content' => false], 422, 'invalid-address'],
+    'one twice' => [['on' => true, 'to' => ['a@example.com', 'A@Example.com'], 'content' => false], 422, 'address-twice'],
+    'on, to nobody' => [['on' => true, 'to' => [], 'content' => false], 422, 'no-recipients'],
+    'on as words' => [['on' => 'yes', 'to' => ['a@example.com'], 'content' => false], 400, 'bad-request'],
+    'no content said' => [['on' => true, 'to' => ['a@example.com']], 400, 'bad-request'],
+    'something more' => [['on' => true, 'to' => ['a@example.com'], 'content' => false, 'bcc' => ['x@example.com']], 400, 'bad-request'],
+    'addresses as a map' => [['on' => true, 'to' => ['x' => 'a@example.com'], 'content' => false], 400, 'bad-request'],
+];
+foreach ($refusedSave as $what => [$input, $code, $reason]) {
+    [$status, $body] = $mReq('POST', '/api/inquiries/notify', $input, 'admin');
+    check($status === $code && ($body['problem'] ?? $body['reason']) === $reason && ($code !== 422 || $body['message'] !== ''), "{$what}: refused ({$status} " . json_encode($body, JSON_UNESCAPED_UNICODE) . ')');
+}
+check(!$mTable('form_notify') && $mNotices->settings()['on'] === false, 'and nothing is saved');
+
+// On, to two, without what was typed (the default).
+[$status, $body] = $mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp', 'staff@example.com'], 'content' => false], 'admin');
+check($status === 200 && $body['on'] === true && $body['to'] === ['admin@example.jp', 'staff@example.com'] && $body['content'] === false && $outbox === [], 'an admin turns them on, to two addresses; the message that came before is not told of now');
+check(str_contains((string) file_get_contents($mAudit), '"path":"/api/inquiries/notify"'), 'the change is in the record of changes');
+$atSend = static fn (): int => $mCount();
+$clock += 1_000;
+check($mSend($visitor) === $sent && count($outbox) === 1, 'the next message: taken, and one notice sent');
+$mail = $outbox[0];
+check($mail['seen'] === 2, 'the message was kept before the notice was handed over (kept first, mail.md §4.1)');
+check($mail['to'] === 'admin@example.jp, staff@example.com' && $decodeWords($mail['subject']) === '【合成の祭】お問い合わせが届きました' && !isset($mail['headers']['Reply-To']) && $mail['params'] === '-fnoreply@example.com', 'to both, the subject with the site\'s name, no Reply-To');
+check(str_contains($mail['body'], 'ページ「お問い合わせ」のフォーム inquiry') && str_contains($mail['body'], '届いた日時：' . $tokyo($clock)) && str_contains($mail['body'], $listUrl . '#i=2'), 'the body says which form, when (in the site\'s time), and links to the message in the list');
+$typed = ['合成 太郎', 'taro@example.com', '見学したいです', 'evil@example.com', '3 行目'];
+check(array_filter($typed, static fn (string $t): bool => str_contains($mail['body'] . $mail['subject'] . json_encode($mail['headers']) . $mail['to'], $t)) === [], 'and nothing of what was typed, in the body nor in a header (by default, mail.md §4.4)');
+[$listed, $marks] = $mList();
+check($marks === [2 => 'sent', 1 => null] && $listed['notify'] === ['on' => true, 'content' => false, 'failed' => null], 'the list: the message told of is marked so; the one from before the notices has no mark');
+
+// With what was typed: the fields, and a Reply-To with the address the visitor gave.
+$mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => true], 'admin');
+$clock += 1_000;
+$mSend($visitor);
+$mail = $outbox[1] ?? ['body' => '', 'headers' => [], 'subject' => ''];
+check(count($outbox) === 2 && str_contains($mail['body'], "お名前：合成 太郎\n") && str_contains($mail['body'], "メールアドレス：taro@example.com\n") && str_contains($mail['body'], "内容：\n  見学したいです。\n  Bcc: evil@example.com\n  3 行目\n") && str_contains($mail['body'], '同意する：チェックあり') && str_contains($mail['body'], '電話番号：（書かれていません）'), 'with what was typed: each field by its label, the lines of a long one indented');
+check(($mail['headers']['Reply-To'] ?? null) === 'taro@example.com' && str_contains($mail['body'], '返信すると、お問い合わせを送った人（taro@example.com）に届きます'), 'and a Reply-To with the address the visitor gave, which the body says');
+check(!str_contains(json_encode($mail['headers']) . $mail['subject'], 'evil') && array_keys($mail['headers']) === ['From', 'MIME-Version', 'Content-Type', 'Content-Transfer-Encoding', 'Auto-Submitted', 'X-Auto-Response-Suppress', 'Reply-To'], 'a line that reads like a header stays in the body: the headers are the fixed ones and Reply-To only');
+$clock += 1_000;
+$mSend(['email' => "a.b+c!#\$%&'*/=?^_`{|}~-@sub.example.com"] + $visitor);
+check(!isset($outbox[2]['headers']['Reply-To']) && str_contains($outbox[2]['body'] ?? '', "a.b+c!#\$%&'*/=?^_`{|}~-@sub.example.com") && str_contains($outbox[2]['body'] ?? '', '返信は受け付けていません'), 'an address the form takes but too odd for a header: in the body, never a Reply-To');
+check(str_contains($outbox[2]['body'] ?? '', '上限（3 通）に達しました'), 'the third notice in the hour says the hour\'s are used up, and that the next will come together');
+
+// The hour's notices used up: messages wait, and the next notice tells of them together (mail.md §4.3).
+$clock += 1_000;
+$mSend(['name' => '次郎'] + $visitor);
+$clock += 1_000;
+$mSend(['name' => '三郎'] + $visitor);
+[, $marks] = $mList();
+check(count($outbox) === 3 && $mCount() === 6 && $marks[5] === 'held' && $marks[6] === 'held', 'past 3 in the hour: taken, not told of, and marked as waiting');
+check($mNotices->cronStep() === [] && count($outbox) === 3, 'cron within the hour sends nothing');
+$clock += 3_600_000;
+check($mNotices->cronStep() === ['notices' => 'sent'] && count($outbox) === 4, 'once the hour has room, cron sends one notice of those that waited');
+$mail = $outbox[3];
+check($decodeWords($mail['subject']) === '【合成の祭】お問い合わせが 2 件届きました' && str_contains($mail['body'], 'お問い合わせが 2 件届きました') && str_contains($mail['body'], '・ページ「お問い合わせ」のフォーム inquiry：2 件') && str_contains($mail['body'], 'まとめて知らせています'), 'how many, for each form, and why together');
+check(!str_contains($mail['body'], '次郎') && !str_contains($mail['body'], '三郎') && !isset($mail['headers']['Reply-To']), 'never what was typed in a notice of several, even with "content" on');
+[, $marks] = $mList();
+check($marks[5] === 'sent' && $marks[6] === 'sent' && $mNotices->cronStep() === [], 'they are marked told of; cron has nothing more');
+// Without cron: the next message, once the hour has room, tells of those that waited too.
+foreach (['四郎', '五郎', '六郎'] as $name) {
+    $clock += 1_000;
+    $mSend(['name' => $name] + $visitor);
+}
+check(count($outbox) === 6, 'two more notices fill the hour (with the one cron sent), and the third message waits');
+$clock += 3_600_000;
+$mSend(['name' => '七郎'] + $visitor);
+check(count($outbox) === 7 && $decodeWords($outbox[6]['subject']) === '【合成の祭】お問い合わせが 2 件届きました', 'the next message after the hour: one notice of it and the one that waited');
+
+// Two messages one inside the other's notice: the first's notice is settled under the lock and
+// handed over after it, so the second, taken while the first's is being handed over, gets its own.
+$nested = false;
+$atSend = static function () use (&$nested, $mSend, $visitor, $mCount): int {
+    if (!$nested) {
+        $nested = true;
+        $mSend(['name' => '八郎'] + $visitor);
+    }
+    return $mCount();
+};
+$clock += 3_600_000;
+$before = count($outbox);
+$mSend(['name' => '九郎'] + $visitor);
+$atSend = static fn (): int => $mCount();
+$rows = $mDb->query('SELECT count, ok FROM form_notices WHERE test = 0 ORDER BY id DESC LIMIT 2')->fetchAll(PDO::FETCH_ASSOC);
+check(count($outbox) === $before + 2 && $rows === [['count' => 1, 'ok' => 1], ['count' => 1, 'ok' => 1]], 'a message taken while another\'s notice is being handed over gets its own notice (the mail is not sent under the lock)');
+
+// Not sent: the message is kept, the visitor is told it was sent, and the list says so (mail.md §4.1).
+$clock += 3_600_000;
+$mailMode = 'false';
+$kept = $mCount();
+check($mSend(['name' => '十郎'] + $visitor) === $sent && $mCount() === $kept + 1, 'the mail program refusing the notice: the message is taken and kept all the same');
+[$listed, $marks] = $mList();
+$newest = max(array_keys($marks));
+check($marks[$newest] === 'failed' && $listed['notify']['failed']['reason'] === 'mail-failed' && $listed['notify']['failed']['at'] === $clock, 'the list marks it "could not be told of", and says when the last notice failed and why');
+$mailMode = 'throw';
+$clock += 1_000;
+check($mSend(['name' => '十一郎'] + $visitor) === $sent && $mList()[1][$newest + 1] === 'failed', 'the mail program failing: the same');
+$mailMode = 'ok';
+$clock += 1_000;
+$mSend(['name' => '十二郎'] + $visitor);
+[$listed, $marks] = $mList();
+check($marks[$newest + 2] === 'sent' && $marks[$newest] === 'failed' && $listed['notify']['failed'] === null, 'sent again: the list no longer says the last failed; the ones that were not told of keep their mark');
+[$status, $body] = $mReq('GET', '/api/inquiries/notify', null, 'admin');
+check($body['last']['state'] === 'sent' && $body['last']['count'] === 1, 'the settings say how the last notice went');
+
+// A server that cannot send (no sender's address): kept, and recorded as not sent.
+$cantDb = PageStore::openDatabase('sqlite::memory:');
+$cantNotices = new FormNotices($cantDb, new Mail(null, '', $transport), 'x', $listUrl, 'Asia/Tokyo', $now);
+$cantForms = new Forms($cantDb, $format, $plain, $tmp . '/cant', 'https://example.com/', $editor, [$editor], null, $now, notices: $cantNotices);
+$cantApi = new Api($cantDb, $tmp . '/cant', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $cantForms->actionFor(...));
+$call($cantApi, '/api/pages/top/load', ['initialSource' => $contact]);
+$call($cantApi, '/api/pages/top/publish', ['revision' => 0]);
+$cantNotices->manage('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => false]);
+$before = count($outbox);
+$location = $cantForms->receive('top', 'inquiry', http_build_query($good), ['content-type' => 'application/x-www-form-urlencoded']);
+check($location === $sent && (int) $cantDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 1 && count($outbox) === $before && $cantDb->query('SELECT error FROM form_notices')->fetchColumn() === 'not-ready', 'a server that cannot send: the message is kept, nothing is tried, and "not-ready" is recorded');
+[$status, $body] = $cantNotices->manage('POST', '/api/inquiries/notify/test', ['to' => ['admin@example.jp']]);
+check($status === 409 && $body['reason'] === 'mail-not-ready' && $body['why'] === 'no-from' && str_contains($body['message'], 'mailFrom'), 'and its test says why it cannot send (' . json_encode($body, JSON_UNESCAPED_UNICODE) . ')');
+// The notices' own table broken: the message is still kept and answered as sent, and the log says
+// so in a fixed line, without what was typed.
+$brokenDb = PageStore::openDatabase('sqlite::memory:');
+$brokenNotices = new FormNotices($brokenDb, new Mail('noreply@example.com', '', $transport), 'x', $listUrl, 'Asia/Tokyo', $now);
+$brokenForms = new Forms($brokenDb, $format, $plain, $tmp . '/broken', 'https://example.com/', $editor, [$editor], null, $now, notices: $brokenNotices);
+$brokenApi = new Api($brokenDb, $tmp . '/broken', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $brokenForms->actionFor(...));
+$call($brokenApi, '/api/pages/top/load', ['initialSource' => $contact]);
+$call($brokenApi, '/api/pages/top/publish', ['revision' => 0]);
+$brokenNotices->manage('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => true]);
+$brokenDb->exec('CREATE VIEW form_notices AS SELECT 1 AS last');
+$errors = $tmp . '/notice-errors.log';
+$logWas = ini_set('error_log', $errors);
+$location = $brokenForms->receive('top', 'inquiry', http_build_query(['name' => 'typed-name-5512'] + $good), ['content-type' => 'application/x-www-form-urlencoded']);
+ini_set('error_log', $logWas === false ? '' : $logWas);
+$logged = is_file($errors) ? (string) file_get_contents($errors) : '';
+check($location === $sent && (int) $brokenDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 1 && str_contains($logged, 'wge: a contact form notice could not be sent') && !str_contains($logged, '5512') && !str_contains($logged, 'admin@example.jp'), 'the notices failing in the database: the message is kept, the visitor told it was sent, the log a fixed line (' . trim($logged) . ')');
+
+// "試しに送る": to the addresses on the screen, saved or not; a few an hour; not a notice.
+$clock += 3_600_000;
+$before = count($outbox);
+[$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['tester@example.jp']], 'admin');
+$mail = $outbox[$before] ?? ['to' => '', 'subject' => '', 'body' => ''];
+check($status === 200 && $body['to'] === ['tester@example.jp'] && $body['from'] === 'noreply@example.com' && $mail['to'] === 'tester@example.jp' && $decodeWords($mail['subject']) === '【合成の祭】通知のテスト', 'a test goes to the address on the screen (not saved), with a subject that says so');
+check(str_contains($mail['body'], '「試しに送る」') && str_contains($mail['body'], '送り元：noreply@example.com') && str_contains($mail['body'], $listUrl) && $mNotices->settings()['to'] === ['admin@example.jp'], 'it says what it is, where it came from, and the way to the list; the settings are as they were');
+[$status] = $mReq('POST', '/api/inquiries/notify/test', [], 'admin');
+check($status === 200 && ($outbox[$before + 1]['to'] ?? '') === 'admin@example.jp', 'without addresses, to the saved ones');
+[$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['tester@example.jp']], 'admin');
+check($status === 429 && $body['reason'] === 'test-limit' && count($outbox) === $before + 2, 'past 2 in the hour (here), the test is refused');
+[$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ["x@example.jp\r\nBcc: evil@example.com"]], 'admin');
+check($status === 422 && $body['problem'] === 'invalid-address', 'an address that is not one is refused before anything');
+$clock += 1_000;
+$mSend(['name' => '十三郎'] + $visitor);
+check(count($outbox) === $before + 3, 'tests do not use up the hour\'s notices');
+$clock += 3_600_000;
+$mailMode = 'false';
+[$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['tester@example.jp']], 'admin');
+$mailMode = 'ok';
+check($status === 409 && $body['reason'] === 'mail-failed' && str_contains($body['message'], 'サーバーのメールの仕組み'), 'a test the mail program refuses: says so');
+[$listed] = $mList();
+check($listed['notify']['failed'] === null, 'a failed test is not a failed notice in the list');
+
+// Off: nothing sent, no mark. On again: from the messages after, never the ones in between.
+$mReq('POST', '/api/inquiries/notify', ['on' => false, 'to' => ['admin@example.jp'], 'content' => false], 'admin');
+$before = count($outbox);
+$clock += 1_000;
+$mSend(['name' => '十四郎'] + $visitor);
+[, $marks] = $mList();
+$offOne = max(array_keys($marks));
+check(count($outbox) === $before && $marks[$offOne] === null && $mNotices->cronStep() === [], 'off: a message is not told of, nor waits');
+[$status, $body] = $mReq('POST', '/api/inquiries/notify', ['on' => false, 'to' => [], 'content' => false], 'admin');
+check($status === 200 && $body['to'] === [], 'off, the addresses may be emptied');
+$mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => false], 'admin');
+$clock += 3_600_000;
+check($mNotices->cronStep() === [] && count($outbox) === $before, 'on again: the message that came while off is not told of later');
+$mSend(['name' => '十五郎'] + $visitor);
+check(count($outbox) === $before + 1 && $decodeWords($outbox[$before]['subject']) === '【合成の祭】お問い合わせが届きました', 'the next one is, alone');
+// Deleting messages from the list leaves the notices working.
+$mReq('POST', '/api/inquiries/delete', ['all' => true], 'editor');
+$clock += 1_000;
+$mSend(['name' => '十六郎'] + $visitor);
+[, $marks] = $mList();
+check(count($outbox) === $before + 2 && array_values($marks) === ['sent'], 'after deleting them all, a new message is told of alone');
+
+// The tables are kept by a restore, and the notices are not copied with the messages (operations.md §3).
+require_once __DIR__ . '/Backups.php';
+check(in_array('form_notify', \WebGenEngine\Server\Backups::KEPT, true) && in_array('form_notices', \WebGenEngine\Server\Backups::KEPT, true) && in_array('form_notices', \WebGenEngine\Server\Backups::NOT_COPIED, true) && !in_array('form_notify', \WebGenEngine\Server\Backups::NOT_COPIED, true), 'a restore keeps who is told and what was told; a backup holds who, not which messages');
+// Behind a front nothing is told: trusted-front.php neither loads nor makes them (forms.md §8).
+$front = (string) file_get_contents(__DIR__ . '/trusted-front.php');
+check(!str_contains($front, 'FormNotices') && !str_contains($front, 'Mail.php') && !str_contains($front, 'mail('), 'trusted-front.php sends no mail');
+
+// ------------------------------------------------- part 10: the entry (standalone-entry.php): the settings, and cron with mail() for real
+
+$cData = $tmp . '/entry-mail';
+mkdir($cData, 0775, true);
+$cDb = PageStore::openDatabase('sqlite:' . $cData . '/wge.sqlite');
+$cOutbox = [];
+$cNotices = new FormNotices($cDb, new Mail('noreply@example.com', '', static function () use (&$cOutbox): bool {
+    $cOutbox[] = 1;
+    return true;
+}), 'x', $listUrl, 'Asia/Tokyo', $now, ['perHour' => 1]);
+$cForms = new Forms($cDb, $format, $plain, $cData . '/site', 'https://www.example.com/', $editor, [$editor], null, $now, notices: $cNotices);
+$cApi = new Api($cDb, $cData . '/site', $format, $plain, $now, hosts: [$host], siteUrl: 'https://www.example.com/', site: new Site('合成の祭', $schema), formAction: $cForms->actionFor(...));
+$call($cApi, '/api/pages/contact/load', ['initialSource' => $contact, 'meta' => ['title' => 'お問い合わせ', 'path' => 'contact.html']]);
+$call($cApi, '/api/pages/contact/publish', ['revision' => 0]);
+$cNotices->manage('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => false]);
+$cForms->receive('contact', 'inquiry', http_build_query($good), ['content-type' => 'application/x-www-form-urlencoded']);
+$cForms->receive('contact', 'inquiry', http_build_query($good), ['content-type' => 'application/x-www-form-urlencoded']);
+check(count($cOutbox) === 1 && $cNotices->marks([1, 2]) === [1 => 'sent', 2 => 'held'], 'a site whose second message waits for the hour');
+$cDb = null;
+$cNotices = $cForms = $cApi = null;
+$cCaught = $tmp . '/entry-caught';
+$entry = static function (array $args, array $env = []) use ($cData, $cCaught): array {
+    $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1, 'WGE_MAIL_FROM' => 1, 'WGE_BASE' => 1]);
+    $env += ['WGE_DATA' => $cData, 'WGE_SITE_DIR' => $cData . '/site', 'WGE_ORIGIN' => 'https://cms.example.com', 'WGE_SITE_URL' => 'https://www.example.com/', 'WGE_SITE_NAME' => '合成の祭', 'WGE_BACKUPS' => '0'] + $inherited;
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'sendmail_path=' . PHP_BINARY . ' ' . __DIR__ . '/catch-mail.php ' . $cCaught, __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    return [proc_close($proc), $out, $err];
+};
+[$code, $out, $err] = $entry(['--cron']);
+$got = $readCaught($cCaught);
+$h = $got[0]['headers'] ?? [];
+check($code === 0 && $out === '' && $err === '' && count($got) === 1, "standalone-entry.php --cron tells of the message that waited, quietly, through mail() ({$code} {$out} {$err})");
+check(($h['to'] ?? '') === 'admin@example.jp' && preg_match('/ <noreply@example\.com>$/D', $h['from'] ?? '') === 1 && $decodeWords(substr($h['from'] ?? '', 0, (int) strrpos($h['from'] ?? '', ' <'))) === '合成の祭' && $decodeWords($h['subject'] ?? '') === '【合成の祭】お問い合わせが届きました', 'from noreply@ the site\'s domain (www. left off), with the site\'s name, to the saved address');
+check(str_contains((string) ($got[0]['body'] ?? ''), 'https://cms.example.com/editor/inquiries.html#i=2') && in_array('-fnoreply@example.com', $got[0]['args'] ?? [], true), 'linking to the message in the editor at its address, the envelope from the sender');
+[$code] = $entry(['--cron']);
+check($code === 0 && count($readCaught($cCaught)) === 1, 'the next run has nothing to tell');
+[$code, , $err] = $entry(['--cron'], ['WGE_MAIL_FROM' => 'not an address']);
+check($code === 1 && str_contains($err, 'mailFrom'), 'a sender\'s address that is not one is refused, naming the setting');
+[$code] = $entry(['--rebuild'], ['WGE_MAIL_FROM' => 'info@example.org']);
+check($code === 0 && count($readCaught($cCaught)) === 1, 'another sender\'s address is taken (and --rebuild sends nothing)');
 
 removeTree($tmp);
 if (is_file($audit)) {
