@@ -484,6 +484,29 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .inquiry-fields dd.inquiry-long { white-space: pre-wrap; }
 .inquiry-reply { display: inline-flex; align-items: center; min-height: 36px; }
 .inquiry-reply[hidden] { display: none; }
+/* The e-mail notices (inquiries.html; mail.md §4): a line over the list, the admins' settings below
+   it when opened, and a message's mark when its notice was not sent or waits. */
+.notify-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.notify-line[hidden] { display: none; }
+.notify-line button { min-height: 36px; }
+.notify-panel { display: grid; gap: 10px; justify-items: start; padding: 12px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.notify-panel[hidden] { display: none; }
+.notify-panel h2 { margin: 0; }
+.notify-panel p { margin: 0; }
+.notify-form { display: grid; gap: 6px; justify-items: start; justify-self: stretch; }
+.notify-form > label:not(.notify-check) { margin-top: 4px; font-weight: 600; }
+.notify-form textarea { box-sizing: border-box; width: min(28em, 100%); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); resize: vertical; }
+.notify-form textarea[aria-invalid="true"] { border-color: var(--danger); }
+.notify-form .posts-hint { margin: 0; }
+.notify-form .account-actions { margin-top: 6px; }
+.notify-check { display: flex; align-items: flex-start; gap: 8px; min-height: 32px; }
+.notify-check input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; }
+.notify-error { color: var(--danger); }
+.notify-error:empty { display: none; }
+.notify-about summary { cursor: pointer; color: var(--accent); padding: 6px 0; }
+.notify-about p { margin: 6px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.inquiry-notice { margin: 0; color: var(--warn); font-size: 13px; }
+.inquiry-notice.failed { color: var(--danger); }
 
 /* The site's plugins (plugins.md §4) */
 .plugin-list > li { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: normal; gap: 6px; padding: 14px 16px; }

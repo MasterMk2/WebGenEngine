@@ -1,7 +1,8 @@
 // node --test packages/editor/inquiries-core.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { idInAddress, keptNote, listLine, replyHref, timeLabel, titleOf, valueText } from './inquiries-core.mjs';
+import { readFileSync } from 'node:fs';
+import { failedNote, failedWhy, idInAddress, keptNote, lastNote, listLine, mailStateNote, MAX_RECIPIENTS, noticeLabel, notifyLine, readRecipients, replyHref, timeLabel, titleOf, validAddress, valueText } from './inquiries-core.mjs';
 import { nextPage } from './session.mjs';
 
 test('the address opens one message, or the list', () => {
@@ -45,4 +46,52 @@ test('how many are kept, and when it is nearly or quite full', () => {
   assert.doesNotMatch(keptNote(3, 2000), /削除/);
   assert.match(keptNote(1800, 2000), /もうすぐ/);
   assert.match(keptNote(2000, 2000), /受け付けていません/);
+});
+
+// ------------------------------------------------------------ the e-mail notices (docs/design/mail.md §4)
+
+test('the addresses notices go to are the ones the server takes', () => {
+  const shared = JSON.parse(readFileSync(new URL('../server/fixtures/mail-addresses.json', import.meta.url), 'utf8'));
+  for (const address of shared.valid) assert.equal(validAddress(address), true, address);
+  for (const address of shared.invalid) assert.equal(validAddress(address), false, JSON.stringify(address));
+  assert.ok(shared.valid.length >= 5 && shared.invalid.length >= 29);
+});
+
+test('the box of addresses: one a line, commas and spaces too, wide letters read as narrow', () => {
+  assert.deepEqual(readRecipients('admin@example.jp\n\n  staff@example.com  \n'), { to: ['admin@example.jp', 'staff@example.com'], problem: null, message: '' });
+  assert.deepEqual(readRecipients('a@example.jp, b@example.jp、c@example.jp').to, ['a@example.jp', 'b@example.jp', 'c@example.jp']);
+  assert.deepEqual(readRecipients('ｉｎｆｏ＠ｅｘａｍｐｌｅ．ｊｐ').to, ['info@example.jp']);
+  assert.deepEqual(readRecipients('').to, []);
+  assert.equal(readRecipients('a@b').problem, 'invalid-address');
+  assert.equal(readRecipients('a@b').address, 'a@b');
+  assert.match(readRecipients('a@b').message, /「a@b」は宛先にできません/);
+  assert.equal(readRecipients('a@example.jp\nA@Example.jp').problem, 'address-twice');
+  assert.equal(readRecipients(Array.from({ length: MAX_RECIPIENTS + 1 }, (_, i) => `a${i}@example.jp`).join('\n')).problem, 'too-many');
+  assert.equal(readRecipients('"a"@example.jp').problem, 'invalid-address', 'nothing that would be more than an address in a header');
+});
+
+test('what the list says of the notices', () => {
+  assert.match(notifyLine(undefined), /オフ/);
+  assert.match(notifyLine({ on: false, content: true }), /オフ/);
+  assert.match(notifyLine({ on: true, content: false }), /届いたことだけ/);
+  assert.match(notifyLine({ on: true, content: true }), /中身も載せて/);
+  assert.equal(failedNote(null, true), '');
+  const at = new Date(2026, 11, 9, 10, 5).getTime();
+  assert.match(failedNote({ at, reason: 'mail-failed' }, true), /2026年12月9日 10:05。サーバーのメールの仕組みが受け取りませんでした.*「試しに送る」/);
+  assert.match(failedNote({ at, reason: 'not-ready' }, false), /送れない状態.*管理者に知らせて/);
+  assert.equal(failedWhy('stopped'), '送る途中で止まりました');
+  assert.equal(noticeLabel('failed'), '通知を送れませんでした');
+  assert.match(noticeLabel('held'), /通知待ち/);
+  for (const state of ['sent', 'sending', undefined]) assert.equal(noticeLabel(state), '', String(state));
+});
+
+test('the settings say when the server cannot send, and how the last notice went', () => {
+  assert.equal(mailStateNote({ ready: true, reason: null, from: 'noreply@example.jp' }), '');
+  assert.match(mailStateNote({ ready: false, reason: 'no-from', from: null }), /mailFrom/);
+  assert.match(mailStateNote({ ready: false, reason: 'no-sendmail-program', from: 'a@example.jp' }), /sendmail.*見つかりません/);
+  assert.match(mailStateNote({ ready: false, reason: 'something-new', from: 'a@example.jp' }), /いまメールを送れません/);
+  const at = new Date(2026, 11, 9, 10, 5).getTime();
+  assert.equal(lastNote(null), 'まだ通知を送っていません。');
+  assert.match(lastNote({ at, count: 2, state: 'sent', reason: null }), /10:05（2 件分）、サーバーのメールの仕組みに渡しました/);
+  assert.match(lastNote({ at, count: 1, state: 'failed', reason: 'mail-failed' }), /送れませんでした（サーバーのメールの仕組みが受け取りませんでした）/);
 });
