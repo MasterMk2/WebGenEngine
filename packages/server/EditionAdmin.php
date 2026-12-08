@@ -151,7 +151,7 @@ final class EditionAdmin
             if ($checkHash) {
                 $hash = is_file($file) ? hash_file('sha256', $file) : null;
                 if ($hash !== $input['expectedHash']) {
-                    return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイトの設定がほかの人によって変更されました。再読み込みしてから編集してください']];
+                    return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイト設定がほかの人によって変更されました。再読み込みしてから編集してください']];
                 }
             }
             // The kind of site stays: its pages' paths and which pages are posts follow from it (§4).
@@ -334,7 +334,7 @@ final class EditionAdmin
     {
         $get = $this->editions->settingsOf($row, $this->env);
         if (is_string($get)) {
-            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイトの設定を読み込めません: ' . $get]];
+            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイト設定を読み込めません: ' . $get]];
         }
         return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'データの種類は、サイト名を設定したサイトでだけ使えます']] : null;
     }
@@ -344,13 +344,13 @@ final class EditionAdmin
     private function remove(array $row, array $input): array
     {
         if (Editions::isFirst($row)) {
-            return [409, ['ok' => false, 'reason' => 'edition-first', 'message' => '最初のエディションは削除できません']];
+            return [409, ['ok' => false, 'reason' => 'edition-first', 'message' => '最初のエディションは一覧から外せません']];
         }
         if ($row['state'] !== 'preparing') {
-            return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '削除できるのは準備中のエディションだけです']];
+            return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '一覧から外せるのは準備中のエディションだけです']];
         }
         if (($input['confirm'] ?? null) !== $row['id']) {
-            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '確認のため、confirm に削除するエディションの ID を入力してください']];
+            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '確認のため、confirm に一覧から外すエディションの ID を入力してください']];
         }
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
@@ -359,7 +359,7 @@ final class EditionAdmin
         try {
             $row = $this->editions->find($row['id']);
             if ($row === null || $row['state'] !== 'preparing') {
-                return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '削除できるのは準備中のエディションだけです']];
+                return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '一覧から外せるのは準備中のエディションだけです']];
             }
             $data = $this->editions->dataOf($row);
             // Where it is written when it is not private: a private one's is in its data, and the

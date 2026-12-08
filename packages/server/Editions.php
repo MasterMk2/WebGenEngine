@@ -50,7 +50,7 @@ final class Editions
     /** The path of the way of viewing private editions, before an edition's id (server.md §6.5). */
     public const VIEW_PATH = '/_view/';
     /** What a refusal says while the server's lock is held (a switch, a change of how one is shown, taking one off, or a save, cron or --rebuild writing). */
-    public const BUSY = 'ほかの操作（公開の切り替え・公開範囲の変更・エディションの削除、または保存・予約した公開・ページの更新）を実行中です。終わってから、もう一度お試しください';
+    public const BUSY = 'ほかの操作（公開の切り替え・公開範囲の変更・エディションを一覧から外す操作、または保存・予約した公開・ページの更新）を実行中です。終わってから、もう一度お試しください';
 
     /** @var \Closure(): int */
     private \Closure $now;

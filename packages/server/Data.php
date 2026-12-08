@@ -235,7 +235,7 @@ final class Data
             }
             $limit = ['text' => 500, 'longtext' => 5000][$type] ?? null;
             if (array_key_exists('max', $f) && ($limit === null || !is_int($f['max']) || $f['max'] < 1 || $f['max'] > $limit)) {
-                throw new DataError("{$here}.max", $limit === null ? 'この種類の項目には書けません' : "1〜{$limit} の整数にしてください");
+                throw new DataError("{$here}.max", $limit === null ? 'この入力形式の項目には書けません' : "1〜{$limit} の整数にしてください");
             }
             if (array_key_exists('maxSide', $f) && ($type !== 'image' || !is_int($f['maxSide']) || $f['maxSide'] < self::MIN_SIDE || $f['maxSide'] > self::MAX_SIDE)) {
                 throw new DataError("{$here}.maxSide", $type !== 'image' ? 'image のときだけ書けます' : self::MIN_SIDE . '〜' . self::MAX_SIDE . ' の整数にしてください');

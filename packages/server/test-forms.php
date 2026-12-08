@@ -936,7 +936,7 @@ $before = count($outbox);
 [$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['tester@example.jp']], 'admin');
 $mail = $outbox[$before] ?? $none;
 check($status === 200 && $body['to'] === ['tester@example.jp'] && $body['from'] === 'noreply@example.com' && $mail['to'] === 'tester@example.jp' && $decodeWords($mail['subject']) === '【合成の祭】通知のテスト', 'a test goes to the address on the screen (not saved), with a subject that says so');
-check(str_contains($mail['body'], '「試しに送る」') && str_contains($mail['body'], '送信元：noreply@example.com') && str_contains($mail['body'], $listUrl) && $mNotices->settings()['to'] === ['admin@example.jp'], 'it says what it is, where it came from, and the way to the list; the settings are as they were');
+check(str_contains($mail['body'], '「テストメールを送信」') && str_contains($mail['body'], '送信者：noreply@example.com') && str_contains($mail['body'], $listUrl) && $mNotices->settings()['to'] === ['admin@example.jp'], 'it says what it is, where it came from, and the way to the list; the settings are as they were');
 [$status] = $mReq('POST', '/api/inquiries/notify/test', [], 'admin');
 check($status === 200 && ($outbox[$before + 1]['to'] ?? '') === 'admin@example.jp', 'without addresses, to the saved ones');
 [$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['tester@example.jp']], 'admin');

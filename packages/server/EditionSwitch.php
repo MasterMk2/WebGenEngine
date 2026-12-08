@@ -180,7 +180,7 @@ final class EditionSwitch
             if (in_array(explode('/', $path)[0], $firsts, true)) {
                 $problems[] = ['reason' => 'path-reserved', 'path' => $path, 'message' => '新しく公開するページの場所が、過去のエディションのフォルダと重なります'];
             } elseif ($this->occupied($path)) {
-                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップに、WGE が作成していないファイルがあります'];
+                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップに、WebGenEngine 以外で置かれたファイルがあります'];
             }
         }
 
@@ -670,7 +670,7 @@ final class EditionSwitch
             $bLedger = $this->ledger($b['db']);
             foreach (array_keys($aLedger) as $path) {
                 if (!isset($bLedger[$path]) && $this->occupied($path)) {
-                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップに、WGE が作成していないファイルがあります'];
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップに、WebGenEngine 以外で置かれたファイルがあります'];
                 }
             }
             // The files retired go back to the root (§9): kept, and where nothing else is.
@@ -679,11 +679,11 @@ final class EditionSwitch
             foreach (array_keys($retired) as $path) {
                 $path = (string) $path;
                 if (!is_file($store . '/' . $path)) {
-                    $problems[] = ['reason' => 'retired-missing', 'path' => $path, 'message' => 'サイトのトップから移動したファイルの控え（switch-retired/' . $last['n'] . '/）がありません'];
+                    $problems[] = ['reason' => 'retired-missing', 'path' => $path, 'message' => '過去のフォルダへ移動したファイルの控え（switch-retired/' . $last['n'] . '/）がありません'];
                 } elseif (!$this->linkFree($path)) {
-                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップから移動したファイルを戻す場所の途中にリンクがあります'];
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '過去のフォルダへ移動したファイルの元の場所までの途中にリンクがあります'];
                 } elseif (!isset($bLedger[$path]) && !isset($aLedger[$path]) && $this->occupied($path)) {
-                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップから移動したファイルを戻す場所に、ほかのファイルがあります'];
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '過去のフォルダへ移動したファイルの元の場所に、ほかのファイルがあります'];
                 }
             }
             $stubs = $this->stubsOf($last);
@@ -1276,11 +1276,11 @@ final class EditionSwitch
             return 'サイトのトップにありません';
         }
         if ($this->isStubAt($path)) {
-            return '前回の切り替えで WGE が置いた案内ページです（コピーせず、サイトのトップに残ります）';
+            return '前回の切り替えで WebGenEngine が置いた案内ページです（コピーせず、サイトのトップに残ります）';
         }
         foreach (array_keys($ledger) as $written) {
             if ($written === $path || str_starts_with($written, $path . '/')) {
-                return 'WGE が作成したファイル（またはそれを含むフォルダ）です。過去のエディションには自動で書き込まれます';
+                return 'WebGenEngine が作成したファイル（またはそれを含むフォルダ）です。過去のエディションには自動で書き込まれます';
             }
         }
         return null;

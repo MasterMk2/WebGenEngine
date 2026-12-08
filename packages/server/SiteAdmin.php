@@ -407,7 +407,7 @@ final class SiteAdmin
             $file = $this->dataDir . '/' . self::FILE;
             $hash = is_file($file) ? hash_file('sha256', $file) : null;
             if ($hash !== $input['expectedHash']) {
-                return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイトの設定がほかの人によって変更されました。再読み込みしてから編集してください']];
+                return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイト設定がほかの人によって変更されました。再読み込みしてから編集してください']];
             }
             $now = self::readScreen($file);
             $before = self::merged($this->operator, is_array($now) ? $now : []);
@@ -489,7 +489,7 @@ final class SiteAdmin
     {
         $get = $this->current();
         if (is_string($get)) {
-            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイトの設定を読み込めません: ' . $get]];
+            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイト設定を読み込めません: ' . $get]];
         }
         return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'データの種類は、サイト名を設定したサイトでだけ使えます']] : null;
     }

@@ -111,12 +111,12 @@ final class SiteFiles
             [$now] = self::readJson($file, true);
             $before = is_array($now) && is_array($now['font'] ?? null) ? ($now['font']['stylesheet'] ?? null) : null;
             if (($theme['font']['stylesheet'] ?? null) !== $before) {
-                return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => 'フォントの読み込み先（font.stylesheet）はここでは変更できません。フォントはデザインの画面で選んでください']];
+                return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => 'フォントの読み込み先（font.stylesheet）はここでは変更できません。フォントは「フォント」の画面で選んでください']];
             }
         }
         $hash = is_file($file) ? hash_file('sha256', $file) : null;
         if ($hash !== $input['expectedHash']) {
-            return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => 'テーマがほかの人によって変更されました。再読み込みしてから編集してください']];
+            return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => '色・スタイルがほかの人によって変更されました。再読み込みしてから編集してください']];
         }
         $this->hook('write');
         $bytes = $theme === null ? null : self::encode($raw->theme);

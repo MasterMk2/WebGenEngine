@@ -149,7 +149,7 @@ final class EditionVisibility
                 }
             }
             if ($taken !== []) {
-                return [409, ['ok' => false, 'reason' => 'path-occupied', 'path' => $taken[0], 'paths' => array_slice($taken, 0, 20), 'message' => '戻す先に、WGE が作成していないファイルがあります（' . $taken[0] . (count($taken) > 1 ? ' ほか ' . (count($taken) - 1) . ' 件' : '') . '）。サーバー管理者がそれらのファイルを削除してから、もう一度お試しください']];
+                return [409, ['ok' => false, 'reason' => 'path-occupied', 'path' => $taken[0], 'paths' => array_slice($taken, 0, 20), 'message' => '戻す先に、WebGenEngine 以外で置かれたファイルがあります（' . $taken[0] . (count($taken) > 1 ? ' ほか ' . (count($taken) - 1) . ' 件' : '') . '）。サーバー管理者がそれらのファイルを削除してから、もう一度お試しください']];
             }
         }
         if ($to === 'private') {
