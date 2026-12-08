@@ -113,7 +113,7 @@ final class EditionAdmin
     private function putSettings(array $row, array $input): array
     {
         if (Editions::isFirst($row)) {
-            return [409, ['ok' => false, 'reason' => 'edition-first-settings', 'message' => '最初のエディションの設定は、サーバーの設定（環境変数）で決まっています']];
+            return [409, ['ok' => false, 'reason' => 'edition-first-settings', 'message' => '最初のエディションの設定は、サーバーの設定で決まっているため、画面からは変更できません']];
         }
         if ($row['state'] === 'past') {
             return [409, ['ok' => false, 'reason' => 'edition-past']];
@@ -132,7 +132,7 @@ final class EditionAdmin
         $settings = [];
         foreach ($given as $key => $value) {
             if (!array_key_exists((string) $key, Editions::SETTINGS)) {
-                return $refuse((string) $key, "settings.{$key} は知らない項目です");
+                return $refuse((string) $key, "settings.{$key} は使えない項目です");
             }
             if (!is_string($value)) {
                 return $refuse((string) $key, "settings.{$key} は文字列です");
@@ -151,7 +151,7 @@ final class EditionAdmin
             if ($checkHash) {
                 $hash = is_file($file) ? hash_file('sha256', $file) : null;
                 if ($hash !== $input['expectedHash']) {
-                    return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイトの設定がほかの人に変えられました。読み直してから直してください']];
+                    return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイトの設定がほかの人によって変更されました。再読み込みしてから編集してください']];
                 }
             }
             // The kind of site stays: its pages' paths and which pages are posts follow from it (§4).
@@ -163,7 +163,7 @@ final class EditionAdmin
                 $now = $this->kindOnDisk($row);
             }
             if (is_array($now)) {
-                foreach (['name' => 'サイトの名前', 'blogTitle' => 'ブログの名前'] as $k => $word) {
+                foreach (['name' => 'サイト名', 'blogTitle' => 'ブログ名'] as $k => $word) {
                     $was = ($now[$k] ?? '') !== '';
                     if ($was === (($settings[$k] ?? '') !== '')) {
                         continue;
@@ -172,9 +172,9 @@ final class EditionAdmin
                         if ($this->files($row)->pathless() === 0) {
                             continue;
                         }
-                        return $refuse($k, 'ブログの名前を付けられるのは、道の無いページが無いときだけです（付けると、そのページはブログの記事になります）');
+                        return $refuse($k, 'ブログ名を設定できるのは、アドレスの無いページが無いときだけです（設定すると、そのページはブログの記事になります）');
                     }
-                    return $refuse($k, $word . 'を空にする・空から付けることはできません（サイトの種類が変わるため）');
+                    return $refuse($k, $word . 'を空にしたり、空から設定したりはできません（サイトの種類が変わるため）');
                 }
             }
             $bytes = json_encode((object) $settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
@@ -287,7 +287,7 @@ final class EditionAdmin
                 return [409, ['ok' => false, 'reason' => 'edition-past']];
             }
             if ($now['state'] !== $row['state'] || $now['dir'] !== $row['dir']) {
-                return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'エディションが入れ替えなどで変わりました。読み直してからもう一度']];
+                return [409, ['ok' => false, 'reason' => 'busy', 'message' => 'エディションが公開の切り替えなどで変わりました。再読み込みしてから、もう一度お試しください']];
             }
             $own = @fopen($this->editions->dataOf($now) . '/.admin.lock', 'c');
             if ($own === false || !flock($own, LOCK_EX)) {
@@ -334,9 +334,9 @@ final class EditionAdmin
     {
         $get = $this->editions->settingsOf($row, $this->env);
         if (is_string($get)) {
-            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイトの設定が読めません: ' . $get]];
+            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイトの設定を読み込めません: ' . $get]];
         }
-        return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'データの型は、ページのサイト（サイトの名前があるもの）だけのものです']] : null;
+        return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'データの種類は、サイト名を設定したサイトでだけ使えます']] : null;
     }
 
     // ------------------------------------------------------------ taking one off (editions.md §8.1)
@@ -344,13 +344,13 @@ final class EditionAdmin
     private function remove(array $row, array $input): array
     {
         if (Editions::isFirst($row)) {
-            return [409, ['ok' => false, 'reason' => 'edition-first', 'message' => '最初のエディションは外せません']];
+            return [409, ['ok' => false, 'reason' => 'edition-first', 'message' => '最初のエディションは削除できません']];
         }
         if ($row['state'] !== 'preparing') {
-            return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '外せるのは準備中のエディションだけです']];
+            return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '削除できるのは準備中のエディションだけです']];
         }
         if (($input['confirm'] ?? null) !== $row['id']) {
-            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '確かめのため、confirm に外すエディションの id を入れてください']];
+            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '確認のため、confirm に削除するエディションの ID を入力してください']];
         }
         $lock = $this->editions->lock(Editions::LOCK_WAIT_MS);
         if ($lock === null) {
@@ -359,7 +359,7 @@ final class EditionAdmin
         try {
             $row = $this->editions->find($row['id']);
             if ($row === null || $row['state'] !== 'preparing') {
-                return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '外せるのは準備中のエディションだけです']];
+                return [409, ['ok' => false, 'reason' => 'edition-not-preparing', 'message' => '削除できるのは準備中のエディションだけです']];
             }
             $data = $this->editions->dataOf($row);
             // Where it is written when it is not private: a private one's is in its data, and the

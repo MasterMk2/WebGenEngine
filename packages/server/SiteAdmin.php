@@ -378,7 +378,7 @@ final class SiteAdmin
         foreach ($given as $key => $value) {
             $key = (string) $key;
             if (!array_key_exists($key, self::KEYS)) {
-                return $refuse($key, "settings.{$key} は知らない項目です");
+                return $refuse($key, "settings.{$key} は使えない項目です");
             }
             if (!is_string($value)) {
                 return $refuse($key, "settings.{$key} は文字列です");
@@ -389,7 +389,7 @@ final class SiteAdmin
             // operator's is taken away, rather than a kind of site no one chose).
             if (in_array($key, $fixed, true)) {
                 if ($value !== '' && $value !== trim(($this->operator)($key))) {
-                    return $refuse($key, 'この項目は設定ファイル（settings.php）で決まっています。画面からは変えられません');
+                    return $refuse($key, 'この項目は設定ファイル（settings.php）で決まっています。画面からは変更できません');
                 }
                 continue;
             }
@@ -407,7 +407,7 @@ final class SiteAdmin
             $file = $this->dataDir . '/' . self::FILE;
             $hash = is_file($file) ? hash_file('sha256', $file) : null;
             if ($hash !== $input['expectedHash']) {
-                return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイトの設定がほかの人に変えられました。読み直してから直してください']];
+                return [409, ['ok' => false, 'reason' => 'settings-changed', 'hash' => $hash, 'message' => 'サイトの設定がほかの人によって変更されました。再読み込みしてから編集してください']];
             }
             $now = self::readScreen($file);
             $before = self::merged($this->operator, is_array($now) ? $now : []);
@@ -466,9 +466,9 @@ final class SiteAdmin
         }
         if ($wasNamed && $isNamed && !$wasBlog && $isBlog) {
             return $this->files()->pathless() === 0 ? null
-                : ['blogTitle', 'ブログを足せるのは、アドレスの無いページが無いときだけです（足すと、そのページはブログの記事になります）'];
+                : ['blogTitle', 'ブログを追加できるのは、アドレスの無いページが無いときだけです（追加すると、そのページはブログの記事になります）'];
         }
-        return [$wasNamed !== $isNamed ? 'name' : 'blogTitle', '一度公開したサイトの形は変えられません（公開したページのアドレスが変わるため）。ホームページにブログを足すことだけはできます'];
+        return [$wasNamed !== $isNamed ? 'name' : 'blogTitle', '一度公開したサイトの形は変更できません（公開したページのアドレスが変わるため）。ホームページにブログを追加することだけはできます'];
     }
 
     /** Whether nothing was ever published: no page's version was, none waits for its time, and no file is in the ledger. */
@@ -489,9 +489,9 @@ final class SiteAdmin
     {
         $get = $this->current();
         if (is_string($get)) {
-            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイトの設定が読めません: ' . $get]];
+            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'サイトの設定を読み込めません: ' . $get]];
         }
-        return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'データの型は、ページのサイト（サイトの名前があるもの）だけのものです']] : null;
+        return $get('name') === '' ? [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => 'データの種類は、サイト名を設定したサイトでだけ使えます']] : null;
     }
 
     /** The settings as served now, or what is wrong with site.json. @return (\Closure(string): string)|string */

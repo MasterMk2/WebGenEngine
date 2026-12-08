@@ -159,12 +159,12 @@ final class MovedPages
             ? '<p lang="en">This page has moved to “' . $h($label) . '” (' . $h($archivePath) . '/). <a href="' . $h($relative) . '">Open the page</a></p>' . "\n"
             : '';
         return "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-            . "<title>このページは移りました</title>\n"
+            . "<title>このページは移転しました</title>\n"
             . "<meta name=\"robots\" content=\"noindex\">\n"
             . $canonical
             . '<meta http-equiv="refresh" content="0; url=' . $h($relative) . '">' . "\n"
             . "</head>\n<body>\n"
-            . '<p>このページは「' . $h($label) . '」（' . $h($archivePath) . '/）へ移りました。<a href="' . $h($relative) . '">移った先のページを開く</a></p>' . "\n"
+            . '<p>このページは「' . $h($label) . '」（' . $h($archivePath) . '/）へ移転しました。<a href="' . $h($relative) . '">移転先のページを開く</a></p>' . "\n"
             . $english
             . "</body>\n</html>\n";
     }

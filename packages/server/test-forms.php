@@ -204,7 +204,7 @@ foreach (Forms::RESULTS as $name) {
     $page = is_file($file) ? (string) file_get_contents($file) : '';
     check(str_contains($page, '<html lang="ja">') && str_contains($page, 'href="../../style.css"') && str_contains($page, '<a class="wge-button wge-variant-secondary" href="../../">トップページへ</a>'), "the page {$name} is written, in the site's look, with the way to the top");
 }
-check(str_contains((string) file_get_contents($siteDir . '/_wge/forms/error-invalid.html'), '<title>送れませんでした</title>') && str_contains((string) file_get_contents($siteDir . '/_wge/forms/sent.html'), '<h1 class="wge-heading">送りました</h1>'), 'each says what happened');
+check(str_contains((string) file_get_contents($siteDir . '/_wge/forms/error-invalid.html'), '<title>送信できませんでした</title>') && str_contains((string) file_get_contents($siteDir . '/_wge/forms/sent.html'), '<h1 class="wge-heading">送信しました</h1>'), 'each says what happened');
 check(str_contains((string) file_get_contents($siteDir . '/_wge/forms/error-busy.html'), '「戻る」'), 'and how to go back to the form without losing what was typed');
 check((int) $db->query("SELECT COUNT(*) FROM site_files WHERE path LIKE '_wge/forms/%' AND page = ''")->fetchColumn() === count(Forms::RESULTS), 'they are in the ledger as WGE\'s own files');
 $sitemapless = $db->query("SELECT COUNT(*) FROM site_files WHERE page != '' AND path LIKE '_wge/%'")->fetchColumn();
@@ -830,7 +830,7 @@ $mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp
 $clock += 1_000;
 $mSend($visitor);
 $mail = $outbox[1] ?? $none;
-check(count($outbox) === 2 && str_contains($mail['body'], "お名前：合成 太郎\n") && str_contains($mail['body'], "メールアドレス：taro@example.com\n") && str_contains($mail['body'], "内容：\n  見学したいです。\n  Bcc: evil@example.com\n  3 行目\n") && str_contains($mail['body'], '同意する：チェックあり') && str_contains($mail['body'], '電話番号：（書かれていません）'), 'with what was typed: each field by its label, the lines of a long one indented');
+check(count($outbox) === 2 && str_contains($mail['body'], "お名前：合成 太郎\n") && str_contains($mail['body'], "メールアドレス：taro@example.com\n") && str_contains($mail['body'], "内容：\n  見学したいです。\n  Bcc: evil@example.com\n  3 行目\n") && str_contains($mail['body'], '同意する：チェックあり') && str_contains($mail['body'], '電話番号：（未入力）'), 'with what was typed: each field by its label, the lines of a long one indented');
 check(($mail['headers']['Reply-To'] ?? null) === 'taro@example.com' && str_contains($mail['body'], '返信すると、お問い合わせを送った人（taro@example.com）に届きます'), 'and a Reply-To with the address the visitor gave, which the body says');
 check(!str_contains(json_encode($mail['headers']) . $mail['subject'], 'evil') && array_keys($mail['headers']) === ['From', 'MIME-Version', 'Content-Type', 'Content-Transfer-Encoding', 'Auto-Submitted', 'X-Auto-Response-Suppress', 'Reply-To'], 'a line that reads like a header stays in the body: the headers are the fixed ones and Reply-To only');
 $clock += 1_000;
@@ -849,7 +849,7 @@ check($mNotices->cronStep() === [] && count($outbox) === 3, 'cron within the hou
 $clock += 3_600_000;
 check($mNotices->cronStep() === ['notices' => 'sent'] && count($outbox) === 4, 'once the hour has room, cron sends one notice of those that waited');
 $mail = $outbox[3] ?? $none;
-check($decodeWords($mail['subject']) === '【合成の祭】お問い合わせが 2 件届きました' && str_contains($mail['body'], 'お問い合わせが 2 件届きました') && str_contains($mail['body'], '・ページ「お問い合わせ」のフォーム inquiry：2 件') && str_contains($mail['body'], 'まとめて知らせています'), 'how many, for each form, and why together');
+check($decodeWords($mail['subject']) === '【合成の祭】お問い合わせが 2 件届きました' && str_contains($mail['body'], 'お問い合わせが 2 件届きました') && str_contains($mail['body'], '・ページ「お問い合わせ」のフォーム inquiry：2 件') && str_contains($mail['body'], 'まとめてお知らせしています'), 'how many, for each form, and why together');
 check(!str_contains($mail['body'], '次郎') && !str_contains($mail['body'], '三郎') && !isset($mail['headers']['Reply-To']), 'never what was typed in a notice of several, even with "content" on');
 [, $marks] = $mList();
 check($marks[5] === 'sent' && $marks[6] === 'sent' && $mNotices->cronStep() === [], 'they are marked told of; cron has nothing more');
@@ -936,7 +936,7 @@ $before = count($outbox);
 [$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['tester@example.jp']], 'admin');
 $mail = $outbox[$before] ?? $none;
 check($status === 200 && $body['to'] === ['tester@example.jp'] && $body['from'] === 'noreply@example.com' && $mail['to'] === 'tester@example.jp' && $decodeWords($mail['subject']) === '【合成の祭】通知のテスト', 'a test goes to the address on the screen (not saved), with a subject that says so');
-check(str_contains($mail['body'], '「試しに送る」') && str_contains($mail['body'], '送り元：noreply@example.com') && str_contains($mail['body'], $listUrl) && $mNotices->settings()['to'] === ['admin@example.jp'], 'it says what it is, where it came from, and the way to the list; the settings are as they were');
+check(str_contains($mail['body'], '「試しに送る」') && str_contains($mail['body'], '送信元：noreply@example.com') && str_contains($mail['body'], $listUrl) && $mNotices->settings()['to'] === ['admin@example.jp'], 'it says what it is, where it came from, and the way to the list; the settings are as they were');
 [$status] = $mReq('POST', '/api/inquiries/notify/test', [], 'admin');
 check($status === 200 && ($outbox[$before + 1]['to'] ?? '') === 'admin@example.jp', 'without addresses, to the saved ones');
 [$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['tester@example.jp']], 'admin');
@@ -950,7 +950,7 @@ $clock += 3_600_000;
 $mailMode = 'false';
 [$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['tester@example.jp']], 'admin');
 $mailMode = 'ok';
-check($status === 409 && $body['reason'] === 'mail-failed' && str_contains($body['message'], 'サーバーのメールの仕組み'), 'a test the mail program refuses: says so');
+check($status === 409 && $body['reason'] === 'mail-failed' && str_contains($body['message'], 'サーバーのメール送信の仕組み'), 'a test the mail program refuses: says so');
 [$listed] = $mList();
 check($listed['notify']['failed'] === null, 'a failed test is not a failed notice in the list');
 

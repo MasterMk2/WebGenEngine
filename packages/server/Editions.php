@@ -50,7 +50,7 @@ final class Editions
     /** The path of the way of viewing private editions, before an edition's id (server.md §6.5). */
     public const VIEW_PATH = '/_view/';
     /** What a refusal says while the server's lock is held (a switch, a change of how one is shown, taking one off, or a save, cron or --rebuild writing). */
-    public const BUSY = 'ほかの操作（入れ替え・見せ方の変更・外す、または保存・予約の公開・書き直し）が動いています。終わってからもう一度';
+    public const BUSY = 'ほかの操作（公開の切り替え・公開範囲の変更・エディションの削除、または保存・予約した公開・ページの更新）を実行中です。終わってから、もう一度お試しください';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -563,14 +563,14 @@ final class Editions
         $spec = null;
         if (array_key_exists('copy', $input)) {
             if ($copier === null) {
-                return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'copy', 'message' => 'ここでは写して作れません']];
+                return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'copy', 'message' => 'ここではコピーして作成できません']];
             }
             [$spec, $refused] = EditionCopy::spec($input['copy']);
             if ($refused !== null) {
                 return $refused;
             }
             if (array_key_exists('filesFrom', $input)) {
-                return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'filesFrom', 'message' => 'filesFrom と copy は一緒に使えません（見た目は copy.look で写します）']];
+                return [422, ['ok' => false, 'reason' => 'edition-copy', 'key' => 'filesFrom', 'message' => 'filesFrom と copy は一緒に使えません（見た目は copy.look でコピーします）']];
             }
         }
         if ($dryRun && $spec === null) {
@@ -580,16 +580,16 @@ final class Editions
         $id = $input['id'] ?? null;
         $label = $input['label'] ?? null;
         if (!$dryRun && !self::validId($id)) {
-            return [422, ['ok' => false, 'reason' => 'edition-id', 'message' => 'id は英小文字・数字・ハイフンで、32 文字までです（例: 2027）']];
+            return [422, ['ok' => false, 'reason' => 'edition-id', 'message' => 'ID は英小文字・数字・ハイフンで、32 文字までにしてください（例: 2027）']];
         }
         if (!$dryRun && !self::validLabel($label)) {
-            return [422, ['ok' => false, 'reason' => 'edition-label', 'message' => '名札は 1 行で、' . self::MAX_LABEL . ' 文字までです']];
+            return [422, ['ok' => false, 'reason' => 'edition-label', 'message' => '表示名は 1 行で、' . self::MAX_LABEL . ' 文字までにしてください']];
         }
         $first = null;
         if (!$this->exist()) {
             $first = $input['first'] ?? null;
             if (!is_array($first) || !self::validId($first['id'] ?? null) || !self::validLabel($first['label'] ?? null)) {
-                return [422, ['ok' => false, 'reason' => 'first-needed', 'message' => '今のサイトにも id と名札を付けてください（first: {id, label}）']];
+                return [422, ['ok' => false, 'reason' => 'first-needed', 'message' => '現在のサイトにも ID と表示名を付けてください（first: {id, label}）']];
             }
             if (!$dryRun && $first['id'] === $id) {
                 return [409, ['ok' => false, 'reason' => 'edition-exists']];
@@ -599,7 +599,7 @@ final class Editions
         }
         $dir = $this->dataDir . '/editions/' . $id;
         if (!$dryRun && is_dir($dir) && (scandir($dir) ?: []) !== ['.', '..']) {
-            return [409, ['ok' => false, 'reason' => 'edition-folder', 'message' => 'editions/' . $id . '/ に前のファイルがあります。運営者が片付けてから作ってください']];
+            return [409, ['ok' => false, 'reason' => 'edition-folder', 'message' => 'editions/' . $id . '/ に以前のファイルが残っています。サーバー管理者が片付けてから作成してください']];
         }
         $live = $this->live() ?? ['id' => $first['id'] ?? '', 'label' => $first['label'] ?? '', 'state' => 'live', 'dir' => '.', 'archive_path' => null, 'created_at' => 0, 'switched_at' => null];
         // The edition copied: one of the ledger, or the site as it is when the ledger is made now.
@@ -615,7 +615,7 @@ final class Editions
         $base = $this->settingsOf($source ?? $live, $env);
         if (is_string($base)) {
             if ($source !== null) {
-                return [409, ['ok' => false, 'reason' => 'copy-source', 'message' => '写し元のエディションの設定が読めません: ' . $base]];
+                return [409, ['ok' => false, 'reason' => 'copy-source', 'message' => 'コピー元のエディションの設定を読み込めません: ' . $base]];
             }
             $base = static fn (string $key): string => '';
         }
@@ -635,7 +635,7 @@ final class Editions
         }
         foreach (array_keys($given) as $key) {
             if (!array_key_exists($key, self::SETTINGS)) {
-                return [422, ['ok' => false, 'reason' => 'site-settings', 'message' => "site.{$key} は知らない項目です"]];
+                return [422, ['ok' => false, 'reason' => 'site-settings', 'message' => "site.{$key} は使えない項目です"]];
             }
         }
         $checked = self::checkSettings(static fn (string $key): string => $settings[$key] ?? '', static fn (string $key): string => 'site.' . $key);
@@ -767,7 +767,7 @@ final class Editions
                 self::removeTree($dir);
             }
             error_log('wge: cannot make the edition ' . $id . ': ' . $e->getMessage());
-            return [500, ['ok' => false, 'reason' => 'storage'] + ($plan !== null ? ['message' => '作れませんでした。何も変えていません: ' . $e->getMessage()] : [])];
+            return [500, ['ok' => false, 'reason' => 'storage'] + ($plan !== null ? ['message' => '作成できませんでした。何も変更していません: ' . $e->getMessage()] : [])];
         }
         $row = $this->find($id);
         if (!is_dir($site)) {

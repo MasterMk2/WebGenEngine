@@ -60,15 +60,15 @@ final class EditionCopy
     {
         $refuse = static fn (string $key, string $message): array => [null, self::refusal($key, $message)];
         if (!is_array($copy) || ($copy !== [] && array_is_list($copy))) {
-            return $refuse('copy', 'copy はオブジェクトです（from に写し元のエディションの id）');
+            return $refuse('copy', 'copy はオブジェクトです（from にコピー元のエディションの id）');
         }
         foreach (array_keys($copy) as $key) {
             if (!in_array($key, [...self::WHAT, 'from', 'entries'], true)) {
-                return $refuse('copy.' . $key, "copy.{$key} は知らない項目です");
+                return $refuse('copy.' . $key, "copy.{$key} は使えない項目です");
             }
         }
         if (!Editions::validId($copy['from'] ?? null)) {
-            return $refuse('copy.from', 'copy.from に写し元のエディションの id を入れてください');
+            return $refuse('copy.from', 'copy.from にコピー元のエディションの id を入力してください');
         }
         $spec = ['from' => $copy['from']];
         foreach (self::WHAT as $what) {
@@ -80,17 +80,17 @@ final class EditionCopy
         }
         $entries = $copy['entries'] ?? [];
         if (!is_array($entries) || !array_is_list($entries)) {
-            return $refuse('copy.entries', 'copy.entries は型の id の並びです');
+            return $refuse('copy.entries', 'copy.entries はデータの種類の id の並びです');
         }
         foreach ($entries as $type) {
             if (!is_string($type) || preg_match(self::TYPE_ID, $type) !== 1) {
-                return $refuse('copy.entries', 'copy.entries は型の id の並びです');
+                return $refuse('copy.entries', 'copy.entries はデータの種類の id の並びです');
             }
         }
         $spec['entries'] = array_values(array_unique($entries));
         // A thing's fields are its type's: without the types, the things copied could not be opened.
         if ($spec['entries'] !== [] && !$spec['look']) {
-            return $refuse('copy.entries', '一覧のデータの件を写すときは、見た目（データの型）も写してください。件の形は型で決まります');
+            return $refuse('copy.entries', 'データをコピーするときは、見た目（データの種類）もコピーしてください。データの形はデータの種類で決まります');
         }
         return [$spec, null];
     }
@@ -108,7 +108,7 @@ final class EditionCopy
     {
         $source = ($this->open)($from);
         if (is_string($source)) {
-            return [[409, ['ok' => false, 'reason' => 'copy-source', 'message' => '写し元のエディションを開けません: ' . $source]], null];
+            return [[409, ['ok' => false, 'reason' => 'copy-source', 'message' => 'コピー元のエディションを開けません: ' . $source]], null];
         }
         $db = $source['db'];
         $db->beginTransaction();
@@ -137,7 +137,7 @@ final class EditionCopy
         // The same kind of site: which page is a post, a translation or a language's part follows from
         // it, so the same rows would be other pages in another kind (editions.md §8).
         if ($kinds['site'] !== ($settings['siteName'] !== '') || $kinds['blog'] !== ($settings['blogTitle'] !== '') || $kinds['langs'] !== $settings['langs']) {
-            return [self::refusal('site', '写して作るときは、サイトの種類（ページのサイトか・ブログがあるか・言語）を写し元と同じにしてください'), null];
+            return [self::refusal('site', 'コピーして作成するときは、サイトの種類（サイト名があるか・ブログがあるか・言語）をコピー元と同じにしてください'), null];
         }
         $types = [];
         foreach ($kinds['types'] as $t) {
@@ -145,7 +145,7 @@ final class EditionCopy
         }
         foreach ($spec['entries'] as $type) {
             if (!isset($types[$type])) {
-                return [self::refusal('copy.entries', "「{$type}」という型は、写し元にありません"), null];
+                return [self::refusal('copy.entries', "「{$type}」というデータの種類は、コピー元にありません"), null];
             }
         }
 

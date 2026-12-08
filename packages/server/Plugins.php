@@ -36,8 +36,8 @@ final class Plugins
      * words are WGE's, never the plugin's, so a plugin cannot describe its rights as less than they are.
      */
     public const RIGHTS = [
-        'data-types' => '独自の型のデータを足し、画面で 1 件ずつ入力して公開できるようにします。型を足すだけで、ほかのデータは読みません',
-        'viewer-script' => 'サイトを見る人のブラウザで、このプラグインのスクリプトを動かします。スクリプトはそのページの中身を読み書きでき、ログインしている人が公開ページを開いたときにも動きます。読み込めるのは、このプラグインのファイルだけです',
+        'data-types' => '独自のデータの種類を追加し、画面でデータを 1 件ずつ入力して公開できるようにします。データの種類を追加するだけで、ほかのデータは読みません',
+        'viewer-script' => 'サイトを見る人のブラウザで、このプラグインのスクリプトを動かします。スクリプトはそのページの内容を読み書きでき、ログインしている人が公開ページを開いたときにも動きます。読み込めるのは、このプラグインのファイルだけです',
     ];
 
     /**
@@ -206,11 +206,11 @@ final class Plugins
     public static function check(string $folder, mixed $m): ?array
     {
         if (!is_array($m) || array_is_list($m)) {
-            return ['plugin.json', 'JSON のオブジェクトにしてください'];
+            return ['plugin.json', '全体を { } で囲んだ形にしてください'];
         }
         foreach (array_keys($m) as $k) {
             if (!in_array($k, self::KEYS, true)) {
-                return [(string) $k, '知らない項目です'];
+                return [(string) $k, '使えない項目です'];
             }
         }
         if (($m['version'] ?? null) !== 1) {
@@ -238,7 +238,7 @@ final class Plugins
             }
         }
         if (!array_key_exists('types', $m) && !array_key_exists('scripts', $m)) {
-            return ['types', '足すもの（types か scripts）がありません'];
+            return ['types', '追加するもの（types か scripts）がありません'];
         }
         if (array_key_exists('types', $m)) {
             try {
@@ -250,16 +250,16 @@ final class Plugins
         if (array_key_exists('scripts', $m)) {
             $scripts = $m['scripts'];
             if (!is_array($scripts) || !array_is_list($scripts) || $scripts === [] || count($scripts) > self::MAX_SCRIPTS) {
-                return ['scripts', '1〜' . self::MAX_SCRIPTS . ' 個のスクリプトの並びにしてください'];
+                return ['scripts', 'スクリプトを 1〜' . self::MAX_SCRIPTS . ' 個、[ ] で囲んで並べてください'];
             }
             $files = [];
             foreach ($scripts as $i => $script) {
                 if (!is_array($script) || array_is_list($script)) {
-                    return ["scripts[{$i}]", 'オブジェクトにしてください'];
+                    return ["scripts[{$i}]", '{ } で囲んだ形にしてください'];
                 }
                 foreach (array_keys($script) as $k) {
                     if ($k !== 'file' && $k !== 'on') {
-                        return ["scripts[{$i}].{$k}", '知らない項目です'];
+                        return ["scripts[{$i}].{$k}", '使えない項目です'];
                     }
                 }
                 $file = $script['file'] ?? null;
@@ -279,7 +279,7 @@ final class Plugins
         $needs = array_merge(array_key_exists('types', $m) ? ['data-types'] : [], array_key_exists('scripts', $m) ? ['viewer-script'] : []);
         foreach ($needs as $right) {
             if (!in_array($right, $asked, true)) {
-                return ['permissions', "使うものに要る権限 {$right} がありません"];
+                return ['permissions', "使う機能に必要な権限 {$right} がありません"];
             }
         }
         foreach ($asked as $right) {
@@ -350,7 +350,7 @@ final class Plugins
             $clash = null;
             foreach ($m['types'] ?? [] as $t) {
                 if (isset($from[$t['id']])) {
-                    $clash = ['key' => 'types', 'message' => "型「{$t['id']}」は、{$from[$t['id']]} の型と同じ名前です"];
+                    $clash = ['key' => 'types', 'message' => "データの種類「{$t['id']}」は、{$from[$t['id']]} のデータの種類と同じ名前です"];
                     break;
                 }
             }
@@ -358,7 +358,7 @@ final class Plugins
                 try {
                     Data::fromDeclaration(['version' => 1, 'types' => array_merge($types, $m['types'])]);
                 } catch (DataError $e) {
-                    $clash = ['key' => 'types', 'message' => 'ほかの型と合わせると、' . $e->getMessage()];
+                    $clash = ['key' => 'types', 'message' => 'ほかのデータの種類と合わせると、' . $e->getMessage()];
                 }
             }
             if ($clash !== null) {

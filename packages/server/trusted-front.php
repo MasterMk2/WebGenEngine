@@ -679,7 +679,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !$own) {
         http_response_code(409);
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
-        echo json_encode(['wge' => 1, 'ok' => false, 'reason' => 'edition-switching', 'message' => 'サイトの入れ替えの最中です。終わってから保存してください'], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['wge' => 1, 'ok' => false, 'reason' => 'edition-switching', 'message' => '公開の切り替えの最中です。終わってから保存してください'], JSON_UNESCAPED_UNICODE);
         return true;
     }
 }

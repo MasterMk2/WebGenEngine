@@ -37,14 +37,14 @@ final class FormNotices
     private const MESSAGES = [
         'too-many' => '宛先は ' . self::MAX_RECIPIENTS . ' 件までです',
         'invalid-address' => '「%s」は宛先にできません。英数字と . _ + - の名前、@、ドメイン名（example.jp など）の形にしてください',
-        'address-twice' => '「%s」が 2 回入っています',
-        'no-recipients' => '宛先を 1 件以上入れてください',
-        'mail-failed' => 'サーバーのメールの仕組みが、メールを受け取りませんでした。サーバーの運営者に、PHP からメールを送れる設定か確かめてもらってください',
-        'test-limit' => '「試しに送る」は 1 時間に %d 回までです。しばらくしてから押してください',
-        'no-from' => 'このサーバーでは、いまメールを送れません。送り元のアドレスが決まっていません（公開サイトのアドレスがドメイン名でないため）。運営者が設定（mailFrom）で送り元のアドレスを決めてください',
-        'no-mail-function' => 'このサーバーでは、いまメールを送れません。PHP のメールを送る機能（mail 関数）が止められています。サーバーの運営者に相談してください',
-        'no-sendmail' => 'このサーバーでは、いまメールを送れません。メールを送るプログラム（sendmail）の設定がありません。サーバーの運営者に相談してください',
-        'no-sendmail-program' => 'このサーバーでは、いまメールを送れません。メールを送るプログラム（sendmail）が見つかりません。サーバーの運営者に相談してください',
+        'address-twice' => '「%s」が 2 回入力されています',
+        'no-recipients' => '宛先を 1 件以上入力してください',
+        'mail-failed' => 'サーバーのメール送信の仕組みが、メールを受け付けませんでした。サーバー管理者に、PHP からメールを送信できる設定か確認を依頼してください',
+        'test-limit' => '「試しに送る」は 1 時間に %d 回までです。しばらくしてから、もう一度押してください',
+        'no-from' => 'このサーバーでは、現在メールを送信できません。送信元のアドレスが決まっていません（公開サイトのアドレスがドメイン名でないため）。サーバー管理者が設定（mailFrom）で送信元のアドレスを決めてください',
+        'no-mail-function' => 'このサーバーでは、現在メールを送信できません。PHP のメール送信機能（mail 関数）が無効になっています。サーバー管理者に相談してください',
+        'no-sendmail' => 'このサーバーでは、現在メールを送信できません。メール送信のプログラム（sendmail）の設定がありません。サーバー管理者に相談してください',
+        'no-sendmail-program' => 'このサーバーでは、現在メールを送信できません。メール送信のプログラム（sendmail）が見つかりません。サーバー管理者に相談してください',
     ];
 
     /** @var array{perHour: int, windowMs: int, tests: int} */
@@ -324,7 +324,7 @@ final class FormNotices
             if ($s['content']) {
                 $fields = json_decode((string) $m['fields'], true);
                 $lines[] = '';
-                $lines[] = '―― お問い合わせの中身 ――';
+                $lines[] = '―― お問い合わせの内容 ――';
                 foreach (is_array($fields) ? $fields : [] as $f) {
                     $lines = [...$lines, ...self::field($f)];
                 }
@@ -334,7 +334,7 @@ final class FormNotices
                 }
             }
             $lines[] = '';
-            $lines[] = $s['content'] ? '一覧でも読めます（ログインが要ります）。' : '中身は、編集画面の「お問い合わせ」で読めます（ログインが要ります）。';
+            $lines[] = $s['content'] ? '一覧でも確認できます（ログインが必要です）。' : '内容は、編集画面の「お問い合わせ」で確認できます（ログインが必要です）。';
             $lines[] = $link;
             $subject = $this->subject('お問い合わせが届きました');
         } else {
@@ -342,7 +342,7 @@ final class FormNotices
                 WHERE m.id > ? AND m.id <= ? GROUP BY m.page, m.form ORDER BY MIN(m.id)');
             $q->execute([$from, $newest]);
             $groups = $q->fetchAll(PDO::FETCH_ASSOC);
-            $lines[] = "{$this->siteName}のお問い合わせフォームに、前の通知のあと、お問い合わせが {$count} 件届きました。";
+            $lines[] = "{$this->siteName}のお問い合わせフォームに、前回の通知のあと、お問い合わせが {$count} 件届きました。";
             $lines[] = '';
             $lines[] = 'いちばん古いもの：' . $this->time((int) min(array_column($groups, 'first')));
             $lines[] = 'いちばん新しいもの：' . $this->time((int) max(array_column($groups, 'last')));
@@ -351,22 +351,22 @@ final class FormNotices
                 $lines[] = '・' . self::where((string) $g['page'], $g['title'], (string) $g['form']) . '：' . (int) $g['n'] . ' 件';
             }
             $lines[] = '';
-            $lines[] = '通知は 1 時間に ' . $this->limits['perHour'] . ' 通までなので、まとめて知らせています。迷惑な送信が続いているかもしれません。';
+            $lines[] = '通知は 1 時間に ' . $this->limits['perHour'] . ' 通までのため、まとめてお知らせしています。迷惑な送信が続いている可能性があります。';
             $lines[] = '';
-            $lines[] = '中身は、編集画面の「お問い合わせ」で読めます（ログインが要ります）。';
+            $lines[] = '内容は、編集画面の「お問い合わせ」で確認できます（ログインが必要です）。';
             $lines[] = $this->listUrl;
             $subject = $this->subject("お問い合わせが {$count} 件届きました");
         }
         if ($lastOfHour) {
             $lines[] = '';
-            $lines[] = 'この 1 時間に送った通知が上限（' . $this->limits['perHour'] . ' 通）に達しました。このあとに届くお問い合わせは、上限が空いてから（およそ 1 時間のうちに）、1 通にまとめて知らせます。';
+            $lines[] = 'この 1 時間に送った通知が上限（' . $this->limits['perHour'] . ' 通）に達しました。このあとに届くお問い合わせは、上限が空いてから（およそ 1 時間のうちに）、1 通にまとめてお知らせします。';
         }
         $lines[] = '';
         $lines[] = '――';
         $lines[] = isset($extra['Reply-To'])
             ? 'このメールは WebGenEngine が自動で送っています。このメールに返信すると、お問い合わせを送った人（' . $extra['Reply-To'] . '）に届きます。'
             : 'このメールは WebGenEngine が自動で送っています。このメールへの返信は受け付けていません。';
-        $lines[] = '通知を止める・宛先を変えるのは、お問い合わせの一覧の「メールの通知」からです（管理者だけ）。';
+        $lines[] = '通知の停止や宛先の変更は、お問い合わせ一覧の「メールの通知」から行えます（管理者のみ）。';
         return [$subject, implode("\n", $lines) . "\n", $extra];
     }
 
@@ -375,10 +375,10 @@ final class FormNotices
         return implode("\n", [
             'これは、WebGenEngine の「メールの通知」の「試しに送る」で送ったメールです。',
             '',
-            "このメールが届いていれば、{$this->siteName}のお問い合わせフォームに届いたことを、このアドレスに知らせられます（通知をオンにして保存したとき）。",
+            "このメールが届いていれば、{$this->siteName}のお問い合わせフォームに届いたお問い合わせを、このアドレスにお知らせできます（通知をオンにして保存した場合）。",
             '',
-            '送り元：' . (string) $this->mail->from(),
-            'お問い合わせの一覧：' . $this->listUrl,
+            '送信元：' . (string) $this->mail->from(),
+            'お問い合わせ一覧：' . $this->listUrl,
             '',
             '迷惑メールのフォルダに入っていたときは、「迷惑メールではない」に移し、送り元のアドレスを連絡先に入れてください。',
             '',
@@ -416,7 +416,7 @@ final class FormNotices
             return ["{$label}：" . ($value === 'on' ? 'チェックあり' : 'チェックなし')];
         }
         if ($value === '') {
-            return ["{$label}：（書かれていません）"];
+            return ["{$label}：（未入力）"];
         }
         if (mb_strlen($value, 'UTF-8') > self::VALUE_MAX) {
             $value = mb_substr($value, 0, self::VALUE_MAX, 'UTF-8') . '…';
