@@ -212,7 +212,7 @@ check(array_column($list['editions'] ?? [], 'switchedAt', 'id') === ['2026' => n
 // ------------------------------------------------- the settings (editions.md §4)
 
 [$status, , $body] = $get('/api/editions/2026/settings');
-check($status === 200 && ($body['fromEnvironment'] ?? null) === true && $body['settings'] === ['name' => '合成の祭', 'nameEn' => 'Synthetic fest', 'nameJa' => '', 'langs' => 'ja,en', 'icon' => '', 'image' => '', 'pageType' => '', 'blogTitle' => '合成の祭ブログ'], 'the first edition: the environment\'s settings, read only: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($status === 200 && ($body['fromEnvironment'] ?? null) === true && $body['settings'] === ['name' => '合成の祭', 'nameEn' => 'Synthetic fest', 'nameJa' => '', 'langs' => 'ja,en', 'icon' => '', 'image' => '', 'pageType' => '', 'blogTitle' => '合成の祭ブログ', 'verification' => '', 'analytics' => ''], 'the first edition: the environment\'s settings, read only (Search Console\'s token and Google Analytics too, analytics.md): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, , $body] = $post('/api/editions/2026/settings', ['settings' => ['name' => 'x']]);
 check($status === 409 && ($body['reason'] ?? null) === 'edition-first-settings', 'its settings are not changed here');
 [$status, , $body] = $get('/api/editions/2027/settings');
@@ -265,6 +265,34 @@ check(($again['hash'] ?? null) === ($body['hash'] ?? false), 'the hash said is t
 check($status === 409 && ($body['reason'] ?? null) === 'settings-changed' && ($again['settings']['name'] ?? null) === '合成の祭 2027 別', 'the hash read before that write is refused');
 [$status] = $post('/api/editions/2027/settings', ['settings' => $new]);
 check($status === 200 && json_decode((string) file_get_contents($siteJson), true) === $new, 'without a hash, written as before (a front\'s older screen)');
+
+// Search Console's token and Google Analytics (2026-12-09, analytics.md): an edition's settings too,
+// written only on pages for everyone. Made-up values, never sent anywhere here.
+$token = 'fGBeZPfzbeHfcug7kdVRU0MRGBO8AasaTeK-bk_dH_M';
+$gaId = 'G-T1ABC2DE3F';
+check($refused($new + ['verification' => 'not-a-token']) === [422, 'site-settings', 'verification'], 'a token not of its form is refused, the key named');
+check($refused($new + ['analytics' => 'UA-12345-1']) === [422, 'site-settings', 'analytics'], 'a measurement ID not of its form is refused, the key named');
+[$status, $raw, $body] = $post('/api/editions/2027/settings', ['settings' => $new + ['verification' => $token, 'analytics' => $gaId]]);
+check($status === 200 && ($body['settings']['verification'] ?? null) === $token && ($body['settings']['analytics'] ?? null) === $gaId && json_decode((string) file_get_contents($siteJson), true) === $new + ['verification' => $token, 'analytics' => $gaId], 'an edition keeps both in its site.json: ' . $explain($status, $raw));
+$prepared = (string) file_get_contents($preview . '/2027/index.html');
+check(!str_contains($prepared, 'google') && !str_contains($prepared, 'analytics') && !file_exists($preview . '/2027/_wge/analytics.js'), 'being prepared (searched away from, at the preview place), neither is written');
+[$status, $raw] = $post('/api/editions/2027/visibility', ['visibility' => 'public']);
+$shown = (string) file_get_contents($preview . '/2027/index.html');
+check($status === 200 && str_contains($shown, '<meta name="google-site-verification" content="' . $token . '">') && str_contains($shown, '<script async src="https://www.googletagmanager.com/gtag/js?id=' . $gaId . '"></script>') && is_file($preview . '/2027/_wge/analytics.js'), 'shown to everyone, both are written, with the site\'s file: ' . $explain($status, $raw));
+[$status] = $post('/api/editions/2027/visibility', ['visibility' => 'noindex']);
+$prepared = (string) file_get_contents($preview . '/2027/index.html');
+check($status === 200 && !str_contains($prepared, 'google') && !file_exists($preview . '/2027/_wge/analytics.js'), 'searched away from again: both gone, and the file with them');
+// The first edition's, from the environment: what --rebuild is given.
+[$code, , $err] = $cli(['--rebuild'], ['WGE_SITE_VERIFICATION' => $token, 'WGE_SITE_ANALYTICS' => $gaId]);
+$live = (string) file_get_contents($root . '/index.html');
+check($code === 0 && str_contains($live, '<meta name="google-site-verification" content="' . $token . '">') && str_contains((string) file_get_contents($root . '/blog/index.html'), 'googletagmanager') === false && is_file($root . '/_wge/analytics.js') && str_contains($live, 'gtag/js?id=' . $gaId), 'the live edition, from the environment: both on its top page (its blog has no post yet: nothing of Google\'s there): ' . $err);
+check(!str_contains((string) file_get_contents($preview . '/2027/index.html'), 'google'), 'and the edition being prepared is still without them');
+[$code] = $cli(['--rebuild']);
+check($code === 0 && !str_contains((string) file_get_contents($root . '/index.html'), 'google') && !file_exists($root . '/_wge/analytics.js'), 'without them in the environment: taken away again');
+[$code, , $err] = $cli(['--rebuild'], ['WGE_SITE_ANALYTICS' => 'GTM-ABC1234']);
+check($code === 1 && str_contains($err, 'WGE_SITE_ANALYTICS'), 'an ID not of its form stops it, naming the variable: ' . trim($err));
+[$status] = $post('/api/editions/2027/settings', ['settings' => $new]);
+check($status === 200 && json_decode((string) file_get_contents($siteJson), true) === $new, 'and taken away from the edition again');
 
 // ------------------------------------------------- the theme (editions.md §4, rendering.md §4)
 

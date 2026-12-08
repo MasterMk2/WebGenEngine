@@ -29,6 +29,9 @@ final class Editions
         'image' => 'WGE_SITE_IMAGE',
         'pageType' => 'WGE_SITE_PAGE_TYPE',
         'blogTitle' => 'WGE_BLOG_TITLE',
+        // Search Console's token and Google Analytics' measurement ID (2026-12-09, analytics.md).
+        'verification' => 'WGE_SITE_VERIFICATION',
+        'analytics' => 'WGE_SITE_ANALYTICS',
     ];
     /** The operator's files an edition may start with, copied from another (editions.md §8). */
     private const FILES = ['theme.json', 'types.json'];
@@ -453,7 +456,7 @@ final class Editions
      * @param \Closure(string): string $get
      * @param \Closure(string): string $nameOf
      * @param string|null $key set to the key of SETTINGS that is wrong (the first one named), when one is
-     * @return array{blogTitle: string, siteName: string, langs: list<string>|null, names: array<string, string>, share: array<string, string>}|string
+     * @return array{blogTitle: string, siteName: string, langs: list<string>|null, names: array<string, string>, share: array<string, string>, google: array{verification?: string, analytics?: string}}|string
      */
     public static function checkSettings(\Closure $get, \Closure $nameOf, ?string &$key = null): array|string
     {
@@ -484,7 +487,26 @@ final class Editions
             $key = self::shareKey($get);
             return $nameOf('icon') . ', ' . $nameOf('image') . ', ' . $nameOf('pageType') . ': ' . $share;
         }
-        return ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share];
+        // Search Console's token and Google Analytics' measurement ID (analytics.md): any kind of
+        // site's, written only where the pages are for everyone (Api).
+        $google = [];
+        $verification = $get('verification');
+        if ($verification !== '') {
+            if (!Site::validVerification($verification)) {
+                $key = 'verification';
+                return $nameOf('verification') . ' must be the content of Search Console\'s google-site-verification tag: 43 letters, digits, "-" and "_"';
+            }
+            $google['verification'] = $verification;
+        }
+        $analytics = $get('analytics');
+        if ($analytics !== '') {
+            if (!Site::validMeasurementId($analytics)) {
+                $key = 'analytics';
+                return $nameOf('analytics') . ' must be a Google Analytics measurement ID: G- and 4 to 20 capital letters and digits';
+            }
+            $google['analytics'] = $analytics;
+        }
+        return ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share, 'google' => $google];
     }
 
     /** Which of the icon, the share picture and the page type is wrong: the first that fails alone. */
