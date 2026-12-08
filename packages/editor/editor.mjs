@@ -95,6 +95,11 @@ const fontsUi = await Promise.all([import('./design-core.mjs'), import('../sourc
     return ui;
   })
   .catch(() => null);
+// The insert menu in groups and the patterns (docs/design/patterns.md): modules of their own, loaded so
+// that a front which passes the editor's files one by one, and not these yet, leaves the menu as it was.
+const insertUi = await Promise.all([import('./insert-menu.mjs'), import('./patterns.mjs')])
+  .then(([menu, patterns]) => ({ menu, patterns }))
+  .catch(() => null);
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
   Stack: { type: 'Stack', props: { gap: 'md' }, children: [] },
@@ -1721,8 +1726,29 @@ const collectionLabel = (props) => {
 // The language switch's frame (i18n.md §4): what it will hold, or that this site has one language.
 const langSwitchLabel = () => (siteLangs.length > 1 ? '言語の切り替え（公開すると、このページのほかの言語の版のうち公開中のものへのリンクが入ります）' : '言語の切り替え（このサイトは言語が 1 つなので、何も出ません）');
 
+// The blocks that may go here, in the menu's order, each with what choosing it does: the menu draws
+// them in groups (insert-menu.mjs). The patterns are sections, offered where a section may stand.
+function menuItems(parentType) {
+  const items = MENU.flat().filter((name) => placeable(parentType, TEMPLATES[name].type) && (name !== 'ContactForm' || formsOn))
+    .map((name) => ({ key: name, name, label: PRESET_NAMES[name] ?? NAMES[name], run: () => insertBlock(name) }));
+  if (placeable(parentType, 'Section')) {
+    for (const p of insertUi.patterns.PATTERNS.filter((p) => p.needs !== 'blog' || (siteMode && ping?.blog === true))) {
+      items.push({ key: p.id, name: p.id, label: p.name, keywords: p.keywords, group: 'patterns', run: () => insertBlock(p.id) });
+    }
+  }
+  if (dataTypes.length > 0 && placeable(parentType, 'Collection')) {
+    for (const type of dataTypes) items.push({ key: `Collection:${type.id}`, name: 'Collection', label: `データの一覧（${type.label}）`, run: () => insertBlock('Collection', type) });
+  }
+  if (siteLangs.length > 1 && placeable(parentType, 'LangSwitch')) items.push({ key: 'LangSwitch', name: 'LangSwitch', label: NAMES.LangSwitch, run: () => insertBlock('LangSwitch') });
+  return items;
+}
+
 // Only what may stand in the target is offered (source-format.md §4.1).
 function fillInsertMenu(parentType) {
+  if (insertUi) {
+    insertUi.menu.fillMenu(insertMenu, menuItems(parentType));
+    return;
+  }
   insertMenu.replaceChildren();
   // The video's form (openVideoForm) made the menu a dialog.
   insertMenu.setAttribute('role', 'menu');
@@ -1759,13 +1785,19 @@ function openInsertMenu(target, anchor) {
   insertMenu.hidden = false;
   const wrap = frameWrap.getBoundingClientRect();
   const a = anchor.getBoundingClientRect();
+  // A long menu scrolls in itself, on the side of the anchor with more room, and stays in the preview.
+  const below = wrap.height - (a.bottom - wrap.top) - 8;
+  const above = a.top - wrap.top - 8;
+  if (insertUi) insertMenu.style.maxHeight = `${Math.max(160, below, above)}px`;
   const w = insertMenu.offsetWidth;
   const h = insertMenu.offsetHeight;
   let top = a.bottom - wrap.top + 4;
   if (top + h > wrap.height && a.top - wrap.top - h - 4 >= 0) top = a.top - wrap.top - h - 4;
+  if (insertUi) top = Math.max(4, Math.min(top, wrap.height - h - 4));
   const left = Math.max(4, Math.min(a.left - wrap.left, wrap.width - w - 4));
   Object.assign(insertMenu.style, { left: `${left}px`, top: `${top}px` });
-  insertMenu.querySelector('button').focus();
+  if (insertUi) insertUi.menu.focusStart(insertMenu);
+  else insertMenu.querySelector('button').focus();
   drawOverlay();
 }
 
@@ -1777,17 +1809,26 @@ function closeInsertMenu() {
 
 function insertBlock(name, dataType = null) {
   if (name === 'Video') return openVideoForm();
-  const target = menuTarget;
+  let target = menuTarget;
   closeInsertMenu();
   if (!target) return;
+  // A pattern is a section of its own (patterns.md §1): asked for in a section, it goes after the page's
+  // block it was asked in, not into it (a section in a section would have its room twice).
+  const pattern = insertUi?.patterns.isPattern(name) ?? false;
+  const lifted = insertUi !== null && (pattern || name === 'Hero') && target.parent.length > 0;
+  if (lifted) target = { parent: [], index: target.parent[0] + 1 };
   const path = [...target.parent, target.index];
   // A new row takes the shape of the table's last one. A list is of the type chosen, grouped by
   // its first choice field when it has one.
   const group = dataType ? defaultGroup(dataType) : null;
   const node = name === 'Collection' ? { type: 'Collection', props: { type: dataType.id, ...(group ? { group } : {}) } }
-    : name === 'Row' ? rowLike(nodeAt(state.doc, target.parent)) : withOwnNames(structuredClone(TEMPLATES[name]), state.doc, nodeAt(state.doc, target.parent));
+    : pattern ? insertUi.patterns.patternNode(sf, name, { links: { contact: insertUi.patterns.contactHref(linkChoicesNow) } })
+      : name === 'Row' ? rowLike(nodeAt(state.doc, target.parent)) : withOwnNames(structuredClone(TEMPLATES[name]), state.doc, nodeAt(state.doc, target.parent));
   if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), path)) return;
-  if (name === 'Hero' && countTitles(state.doc) > 1) status('ページの冒頭を足しました。ページの題名（見出し 1）が 2 つになったので、前からある方を消すか、見出し 2 にしてください', 'ok');
+  const where = lifted ? '。パターンは区画ごと入るので、選んでいた区画の後ろに入れました' : '';
+  if (pattern || lifted) afterLoad = () => elementFor(path)?.scrollIntoView({ block: 'nearest' });
+  if (name === 'Hero' && countTitles(state.doc) > 1) status(`ページの冒頭を足しました${where}。ページの題名（見出し 1）が 2 つになったので、前からある方を消すか、見出し 2 にしてください`, 'ok');
+  else if (pattern || lifted) status(`「${insertUi.patterns.PATTERNS.find((p) => p.id === name)?.name ?? PRESET_NAMES[name]}」を足しました${where}。仮の文は、押すとそのまま書き換えられます`, 'ok');
   // A new heading or paragraph starts with its placeholder selected, so typing replaces it.
   if (components.get(node.type).kind === 'text') afterLoad = () => startEditing(path, null, { selectAll: true });
   else if (node.type === 'Row' && node.children.length > 0) afterLoad = () => startEditing([...path, 0], null, { selectAll: true });
@@ -2884,11 +2925,30 @@ function replaceSource(source) {
   commit(source, { fromGui: true, select: null });
 }
 
+// Placeholders a pattern or the menu left (patterns.md §4): a sample picture, a map with no place. Only
+// where pages go to a site or a blog; the editor alone and its sample page keep their samples.
+function placeholdersLeft() {
+  if (!insertUi || !serverMode || !(siteMode || ping?.blog === true)) return [];
+  return insertUi.patterns.placeholdersIn(state.doc);
+}
+
+// Says why it does not go on (`what`: 公開, 予約, 公開を依頼) with a way to the first one; true when it stopped.
+function stopForPlaceholders(what) {
+  const left = placeholdersLeft();
+  if (left.length === 0) return false;
+  status(insertUi.patterns.placeholderWords(left, what), 'error', { label: left[0].kind === 'image' ? 'その写真を選ぶ' : 'その地図を選ぶ', run: () => {
+    selectOnly(left[0].path);
+    elementFor(left[0].path)?.scrollIntoView({ block: 'nearest' });
+  } });
+  return true;
+}
+
 async function publish() {
   if (state.sourceError) {
     status('ソースにエラーがあります。直してから公開してください', 'error');
     return;
   }
+  if (stopForPlaceholders('公開')) return;
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) {
     status(saving.closed ?? '保存できていないため、公開できません', 'error');
@@ -2935,6 +2995,7 @@ async function readyToAsk() {
     status('ソースにエラーがあります。直してから依頼してください', 'error');
     return null;
   }
+  if (stopForPlaceholders('公開を依頼')) return null;
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) {
     status('保存できていないため、依頼できません', 'error');
@@ -2979,6 +3040,7 @@ $('publish').addEventListener('click', publish);
 let scheduling = null;
 async function scheduleReady() {
   if (state.sourceError) return 'ソースにエラーがあります。直してから予約してください';
+  if (placeholdersLeft().length > 0) return insertUi.patterns.placeholderWords(placeholdersLeft(), '予約');
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) return '保存できていないため、予約できません';
   return null;

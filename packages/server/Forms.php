@@ -4,9 +4,10 @@
 // use, Standalone::FORM_POST), which takes only the fields the published version of that form
 // declares, keeps the message in SQLite, and answers 303 with one of the site's own static pages
 // ("sent", or why it was not). No script, no cookie: a plain HTML form works without JavaScript.
-// The editor lists the messages to those who publish (GET /api/inquiries…). Only the server on its
-// own builds this, with the site's address; behind a front there is none, and forms say they
-// cannot be sent (rendering.md §7.15).
+// The editor lists the messages to those who publish (GET /api/inquiries…), and, when admins turn
+// it on, people are told by e-mail that one came (FormNotices.php, mail.md): after it is kept, never
+// instead. Only the server on its own builds this, with the site's address; behind a front there is
+// none, and forms say they cannot be sent (rendering.md §7.15).
 
 declare(strict_types=1);
 
@@ -98,6 +99,7 @@ final class Forms
      * @param string $endpoint the editor's origin and folder, such as https://cms.example.com or https://example.com/cms
      * @param list<string> $origins the editor's origins (Standalone::origins)
      * @param list<string>|null $langs the site's languages, the main one first (i18n.md §1); null for Japanese alone
+     * @param FormNotices|null $notices the e-mail notices (mail.md §4); null: none
      */
     public function __construct(
         private readonly PDO $db,
@@ -110,6 +112,7 @@ final class Forms
         private readonly ?array $langs = null,
         ?\Closure $now = null,
         array $limits = [],
+        private readonly ?FormNotices $notices = null,
     ) {
         $site = Standalone::originOf($siteUrl);
         if ($site === null || preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
@@ -309,7 +312,17 @@ final class Forms
         if ($links > self::MAX_LINKS) {
             return $this->resultUrl('error-links', $lang);
         }
-        return $this->resultUrl($this->keep($pageId, $formName, $values) ? 'sent' : 'error-busy', $lang);
+        if (!$this->keep($pageId, $formName, $values)) {
+            return $this->resultUrl('error-busy', $lang);
+        }
+        // Kept (committed): now the notice. Whatever becomes of it, the message stays and the visitor
+        // is told it was sent (mail.md §4.1).
+        try {
+            $this->notices?->afterKept();
+        } catch (\Throwable) {
+            error_log('wge: a contact form notice could not be sent');
+        }
+        return $this->resultUrl('sent', $lang);
     }
 
     // Browsers say where a form was sent from (Origin; older ones Referer). When they do, it must be
@@ -577,7 +590,18 @@ final class Forms
     public function manage(string $method, string $target, ?array $input): array
     {
         if ($target === '/api/inquiries') {
-            return [200, ['ok' => true, 'inquiries' => $this->listed(), 'unread' => $this->unread(), 'kept' => $this->kept(), 'limit' => $this->limits['kept']]];
+            $listed = $this->listed();
+            // With notices: whether they are on, the last one that could not be sent, and each message's (mail.md §4.4).
+            if ($this->notices !== null) {
+                $marks = $this->notices->marks(array_column($listed, 'id'));
+                $listed = array_map(static fn (array $m): array => $m + (isset($marks[$m['id']]) ? ['notice' => $marks[$m['id']]] : []), $listed);
+            }
+            return [200, ['ok' => true, 'inquiries' => $listed, 'unread' => $this->unread(), 'kept' => $this->kept(), 'limit' => $this->limits['kept']]
+                + ($this->notices !== null ? ['notify' => $this->notices->summary()] : [])];
+        }
+        // The e-mail notices' settings and the test (admins only, Standalone::ROUTES).
+        if ($target === '/api/inquiries/notify' || $target === '/api/inquiries/notify/test') {
+            return $this->notices === null ? [404, ['ok' => false, 'reason' => 'not-found']] : $this->notices->manage($method, $target, $input);
         }
         // Only how many: the list of pages asks this each time it opens, without reading them all.
         if ($method === 'GET' && $target === '/api/inquiries/count') {
