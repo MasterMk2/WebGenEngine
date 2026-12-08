@@ -530,7 +530,7 @@ if (ping.ok === false) {
   // pass its files leaves this list as it was.
   reviews = await import('./review.mjs').then((m) => m.reviewList({ call, refresh, status })).catch(() => null);
   // A site made from a starting set (patterns.md §3): a module of its own, loaded as the requests' are.
-  if (siteMode) starter = await import('./starter.mjs').then((m) => m.starterPanel({ call, refresh, ping, taken: () => taken, siteUrl })).catch(() => null);
+  if (siteMode) starter = await import('./starter.mjs').then((m) => m.starterPanel({ call, refresh, ping, taken: () => taken })).catch(() => null);
   await refresh();
   // The lists were just read: only the form of one thing (#e=…) is left to open. route() would read
   // them again, and draw them a second time while one may already be typing in them.

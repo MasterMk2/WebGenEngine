@@ -392,12 +392,12 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .starter-body { display: grid; gap: 10px; padding-top: 4px; }
 .starter-body h3 { margin: 4px 0 0; font-size: 14px; }
 .starter-body .posts-hint { margin: 0; }
-.starter-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.starter-kinds { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
 .starter-kinds legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
-.starter-kind { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
+.starter-kind { display: flex; align-items: flex-start; gap: 8px; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
 .starter-kind:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .starter-kind input { margin-top: 3px; }
-.starter-kind > span { display: grid; gap: 2px; }
+.starter-kind > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
 .starter-kind-hint { color: var(--muted); font-size: 13px; }
 .starter-plan { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .starter-step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 12px; border-top: 1px solid var(--line); }
