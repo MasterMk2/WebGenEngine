@@ -718,6 +718,8 @@ $transport = static function (string $to, string $subject, string $body, array $
     }
     return $mailMode === 'ok';
 };
+// A mail not there (a notice that was not sent): the checks fail rather than stop the tests.
+$none = ['to' => '', 'subject' => '', 'body' => '', 'headers' => [], 'params' => '', 'seen' => null];
 $mDb = PageStore::openDatabase('sqlite::memory:');
 $mDir = $tmp . '/mail-site';
 $listUrl = 'https://cms.example.com/editor/inquiries.html';
@@ -812,7 +814,7 @@ check(str_contains((string) file_get_contents($mAudit), '"path":"/api/inquiries/
 $atSend = static fn (): int => $mCount();
 $clock += 1_000;
 check($mSend($visitor) === $sent && count($outbox) === 1, 'the next message: taken, and one notice sent');
-$mail = $outbox[0];
+$mail = $outbox[0] ?? $none;
 check($mail['seen'] === 2, 'the message was kept before the notice was handed over (kept first, mail.md §4.1)');
 check($mail['to'] === 'admin@example.jp, staff@example.com' && $decodeWords($mail['subject']) === '【合成の祭】お問い合わせが届きました' && !isset($mail['headers']['Reply-To']) && $mail['params'] === '-fnoreply@example.com', 'to both, the subject with the site\'s name, no Reply-To');
 check(str_contains($mail['body'], 'ページ「お問い合わせ」のフォーム inquiry') && str_contains($mail['body'], '届いた日時：' . $tokyo($clock)) && str_contains($mail['body'], $listUrl . '#i=2'), 'the body says which form, when (in the site\'s time), and links to the message in the list');
@@ -825,7 +827,7 @@ check($marks === [2 => 'sent', 1 => null] && $listed['notify'] === ['on' => true
 $mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => true], 'admin');
 $clock += 1_000;
 $mSend($visitor);
-$mail = $outbox[1] ?? ['body' => '', 'headers' => [], 'subject' => ''];
+$mail = $outbox[1] ?? $none;
 check(count($outbox) === 2 && str_contains($mail['body'], "お名前：合成 太郎\n") && str_contains($mail['body'], "メールアドレス：taro@example.com\n") && str_contains($mail['body'], "内容：\n  見学したいです。\n  Bcc: evil@example.com\n  3 行目\n") && str_contains($mail['body'], '同意する：チェックあり') && str_contains($mail['body'], '電話番号：（書かれていません）'), 'with what was typed: each field by its label, the lines of a long one indented');
 check(($mail['headers']['Reply-To'] ?? null) === 'taro@example.com' && str_contains($mail['body'], '返信すると、お問い合わせを送った人（taro@example.com）に届きます'), 'and a Reply-To with the address the visitor gave, which the body says');
 check(!str_contains(json_encode($mail['headers']) . $mail['subject'], 'evil') && array_keys($mail['headers']) === ['From', 'MIME-Version', 'Content-Type', 'Content-Transfer-Encoding', 'Auto-Submitted', 'X-Auto-Response-Suppress', 'Reply-To'], 'a line that reads like a header stays in the body: the headers are the fixed ones and Reply-To only');
@@ -844,7 +846,7 @@ check(count($outbox) === 3 && $mCount() === 6 && $marks[5] === 'held' && $marks[
 check($mNotices->cronStep() === [] && count($outbox) === 3, 'cron within the hour sends nothing');
 $clock += 3_600_000;
 check($mNotices->cronStep() === ['notices' => 'sent'] && count($outbox) === 4, 'once the hour has room, cron sends one notice of those that waited');
-$mail = $outbox[3];
+$mail = $outbox[3] ?? $none;
 check($decodeWords($mail['subject']) === '【合成の祭】お問い合わせが 2 件届きました' && str_contains($mail['body'], 'お問い合わせが 2 件届きました') && str_contains($mail['body'], '・ページ「お問い合わせ」のフォーム inquiry：2 件') && str_contains($mail['body'], 'まとめて知らせています'), 'how many, for each form, and why together');
 check(!str_contains($mail['body'], '次郎') && !str_contains($mail['body'], '三郎') && !isset($mail['headers']['Reply-To']), 'never what was typed in a notice of several, even with "content" on');
 [, $marks] = $mList();
@@ -857,7 +859,7 @@ foreach (['四郎', '五郎', '六郎'] as $name) {
 check(count($outbox) === 6, 'two more notices fill the hour (with the one cron sent), and the third message waits');
 $clock += 3_600_000;
 $mSend(['name' => '七郎'] + $visitor);
-check(count($outbox) === 7 && $decodeWords($outbox[6]['subject']) === '【合成の祭】お問い合わせが 2 件届きました', 'the next message after the hour: one notice of it and the one that waited');
+check(count($outbox) === 7 && $decodeWords(($outbox[6] ?? $none)['subject']) === '【合成の祭】お問い合わせが 2 件届きました', 'the next message after the hour: one notice of it and the one that waited');
 
 // Two messages one inside the other's notice: the first's notice is settled under the lock and
 // handed over after it, so the second, taken while the first's is being handed over, gets its own.
@@ -905,7 +907,8 @@ $call($cantApi, '/api/pages/top/publish', ['revision' => 0]);
 $cantNotices->manage('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => false]);
 $before = count($outbox);
 $location = $cantForms->receive('top', 'inquiry', http_build_query($good), ['content-type' => 'application/x-www-form-urlencoded']);
-check($location === $sent && (int) $cantDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 1 && count($outbox) === $before && $cantDb->query('SELECT error FROM form_notices')->fetchColumn() === 'not-ready', 'a server that cannot send: the message is kept, nothing is tried, and "not-ready" is recorded');
+$recorded = $cantDb->query("SELECT 1 FROM sqlite_master WHERE name = 'form_notices'")->fetchColumn() !== false ? $cantDb->query('SELECT error FROM form_notices')->fetchColumn() : null;
+check($location === $sent && (int) $cantDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 1 && count($outbox) === $before && $recorded === 'not-ready', 'a server that cannot send: the message is kept, nothing is tried, and "not-ready" is recorded');
 [$status, $body] = $cantNotices->manage('POST', '/api/inquiries/notify/test', ['to' => ['admin@example.jp']]);
 check($status === 409 && $body['reason'] === 'mail-not-ready' && $body['why'] === 'no-from' && str_contains($body['message'], 'mailFrom'), 'and its test says why it cannot send (' . json_encode($body, JSON_UNESCAPED_UNICODE) . ')');
 // The notices' own table broken: the message is still kept and answered as sent, and the log says
@@ -929,7 +932,7 @@ check($location === $sent && (int) $brokenDb->query('SELECT COUNT(*) FROM form_m
 $clock += 3_600_000;
 $before = count($outbox);
 [$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['tester@example.jp']], 'admin');
-$mail = $outbox[$before] ?? ['to' => '', 'subject' => '', 'body' => ''];
+$mail = $outbox[$before] ?? $none;
 check($status === 200 && $body['to'] === ['tester@example.jp'] && $body['from'] === 'noreply@example.com' && $mail['to'] === 'tester@example.jp' && $decodeWords($mail['subject']) === '【合成の祭】通知のテスト', 'a test goes to the address on the screen (not saved), with a subject that says so');
 check(str_contains($mail['body'], '「試しに送る」') && str_contains($mail['body'], '送り元：noreply@example.com') && str_contains($mail['body'], $listUrl) && $mNotices->settings()['to'] === ['admin@example.jp'], 'it says what it is, where it came from, and the way to the list; the settings are as they were');
 [$status] = $mReq('POST', '/api/inquiries/notify/test', [], 'admin');
@@ -963,7 +966,7 @@ $mReq('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp
 $clock += 3_600_000;
 check($mNotices->cronStep() === [] && count($outbox) === $before, 'on again: the message that came while off is not told of later');
 $mSend(['name' => '十五郎'] + $visitor);
-check(count($outbox) === $before + 1 && $decodeWords($outbox[$before]['subject']) === '【合成の祭】お問い合わせが届きました', 'the next one is, alone');
+check(count($outbox) === $before + 1 && $decodeWords(($outbox[$before] ?? $none)['subject']) === '【合成の祭】お問い合わせが届きました', 'the next one is, alone');
 // Deleting messages from the list leaves the notices working.
 $mReq('POST', '/api/inquiries/delete', ['all' => true], 'editor');
 $clock += 1_000;
