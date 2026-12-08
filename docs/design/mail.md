@@ -213,11 +213,13 @@ https://cms.example.com/editor/inquiries.html#i=12
 
 | 試験 | main（9510f32） | このブランチ |
 |---|---|---|
-| `test-forms.php` | 147 | 283 |
-| `test-standalone.php` | 552 | 554（道の表の 2 行） |
-| `test.php`・`test-operations.php`・`test-design.php`・`test-editions.php`・`test-switch.php`・`test-editions-admin.php`・`test-edition-visibility.php` | 1335・192・86・82・257・210・286 | 同じ（中身は変えていない） |
-| `test-apache.sh`（`php:8.3-apache`） | 116＋35 | 118＋35 |
-| エディタ（`node --test packages/editor/*.test.mjs`） | 442 | 446（`inquiries-core.test.mjs` に 4 件） |
+| `test-forms.php` | 147（測った） | 283 |
+| `test-standalone.php` | 552（測った） | 554（道の表の 2 行） |
+| `test.php`・`test-operations.php`・`test-design.php`・`test-editions.php`・`test-switch.php`・`test-editions-admin.php`・`test-edition-visibility.php` | main では今回回していない（このブランチで中身を変えていない試験） | 1335・192・86・82・257・210・286 |
+| `test-apache.sh`（`php:8.3-apache`） | main では今回回していない（RESUME の記録は 116＋35） | 118＋35 |
+| エディタ（`node --test packages/editor/*.test.mjs`） | 442（測った） | 446（`inquiries-core.test.mjs` に 4 件） |
+
+- PHP 8.4 は手元に無いので回していない（CI に任せる）
 
 ## 9. 確かめていないこと
 
@@ -228,6 +230,8 @@ https://cms.example.com/editor/inquiries.html#i=12
 - サーバーのメールの仕組みが遅い・止まるときに、閲覧者の「送りました」がどれだけ遅れるか
 - 実際の迷惑な送信の量での振る舞い（試験は上限を 3 通に下げて確かめた）
 - Windows の PHP（SMTP の設定）での `mail()`
+- 送れる環境の判定のうち `no-sendmail-program` は、`sendmail_path` の最初の語のファイルがあるかの推測。実際のサーバーで外れる（あるのに無いと読む）と、試しに送るも通知も、試さずに「送れない」とする。実機では確かめていない
+- ブラウザで見ていないもの：「通知待ち」の印と、まとめた通知（N 件）。どちらも PHP と JS の試験だけで確かめた
 - PHP 8.4（CI に任せる）、Chromium 以外のブラウザ、スマートフォンの実機
 
 ## 10. 持ち主の判断を待つこと
@@ -236,6 +240,7 @@ https://cms.example.com/editor/inquiries.html#i=12
 - **上限の値とまとめ方**（1 時間 10 通、溢れたら 1 通にまとめる、まとめた通知に中身を載せない）
 - **送り元の既定**（`noreply@<サイトのドメイン>`、`www.` を外す）と、`-f` をいつも付けること
 - **だれが設定を変えられるか**（いまは管理者だけ。編集者は状態だけ見る）
+- **宛先と「中身を載せる」の変更に、パスワード（とコード）の再確認を求めるか。** ログインが終わったあとも、問い合わせが外へ送られ続ける設定なので、利用者の管理と同じ 10 分以内の再確認（standalone.md §10.6）にする案がある。いまは再確認なし（管理者のセッションがあれば変えられる）
 - **「試しに送る」を保存前の宛先にも送れること**（管理者は任意のアドレスに決まった文を 1 時間 5 回まで送れる）
 - **送れなかった通知を送り直さないこと**（送り直すなら、回数と間隔を決める）
 - **SMTP（外のメールサーバー）で送る設定を作るか。** `mail()` が使えない・届きにくいサーバーのため。パスワードを設定に持つことになる

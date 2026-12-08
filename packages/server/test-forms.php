@@ -691,7 +691,9 @@ $readCaught = static function (string $dir): array {
     }
     return $out;
 };
-[$code, $result, $err] = $runMail(PHP_BINARY . ' ' . __DIR__ . '/catch-mail.php ' . $caught);
+// The shell reads sendmail_path: quoted, so a path with a space still works.
+$catchMail = static fn (string $dir): string => escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/catch-mail.php') . ' ' . escapeshellarg($dir);
+[$code, $result, $err] = $runMail($catchMail($caught));
 $got = $readCaught($caught);
 $h = $got[0]['headers'] ?? [];
 check($code === 0 && ($result[0] ?? null) === true && ($result[1]['ready'] ?? null) === true && count($got) === 1, "mail() hands the message to the server's mail program ({$code} " . json_encode($result) . " {$err})");
@@ -1002,10 +1004,10 @@ check(count($cOutbox) === 1 && $cNotices->marks([1, 2]) === [1 => 'sent', 2 => '
 $cDb = null;
 $cNotices = $cForms = $cApi = null;
 $cCaught = $tmp . '/entry-caught';
-$entry = static function (array $args, array $env = []) use ($cData, $cCaught): array {
+$entry = static function (array $args, array $env = []) use ($cData, $cCaught, $catchMail): array {
     $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1, 'WGE_MAIL_FROM' => 1, 'WGE_BASE' => 1]);
     $env += ['WGE_DATA' => $cData, 'WGE_SITE_DIR' => $cData . '/site', 'WGE_ORIGIN' => 'https://cms.example.com', 'WGE_SITE_URL' => 'https://www.example.com/', 'WGE_SITE_NAME' => '合成の祭', 'WGE_BACKUPS' => '0'] + $inherited;
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'sendmail_path=' . PHP_BINARY . ' ' . __DIR__ . '/catch-mail.php ' . $cCaught, __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'sendmail_path=' . $catchMail($cCaught), __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
