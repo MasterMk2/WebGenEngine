@@ -385,7 +385,8 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .trash .post-list { margin-top: 8px; }
 /* 「ひな形からサイトを作る」 (starter.mjs, patterns.md §3): a panel open first while the site is all but
    empty, a closed line after the common parts otherwise. */
-.starter summary { cursor: pointer; font-weight: 600; padding: 4px 0; min-height: 32px; display: flex; align-items: center; }
+/* A list item, so the open/closed marker shows (as the deleted pages' line has it). */
+.starter summary { cursor: pointer; font-weight: 600; padding: 6px 0; min-height: 32px; }
 .starter-title { font-size: 14px; }
 .starter.prominent { background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 16px 12px; }
 .starter.prominent .starter-title { font-size: 16px; }

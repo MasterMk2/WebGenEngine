@@ -47,6 +47,7 @@ export function starterPanel({ call, refresh, ping, taken }) {
     el('li', { textContent: 'ヘッダーを開いて、サイトの名前とメニューを確かめてから公開します。ヘッダーとフッターは、公開するまでどのページにも出ません。' }),
     el('li', { textContent: 'フッターも同じように確かめて公開します。' }),
     el('li', { textContent: '各ページの仮の文を書き換え、写真と地図を入れてから公開します。仮の写真や場所の入っていない地図が残っていると、公開できません。' }),
+    el('li', { textContent: 'スマートフォンでメニューを開け閉めさせるときは、管理者がプラグイン「メニューの開閉」を有効にします（無いときは、メニューの項目が縦に並んだまま出ます）。' }),
   ]);
   const result = el('div', { className: 'starter-result', hidden: true }, [resultTitle, results, el('p', { className: 'posts-hint', textContent: '次にすること' }), next]);
   const panel = el('details', { className: 'starter', id: 'starter' }, [summary, el('div', { className: 'starter-body' }, [intro, kinds, planTitle, plan, el('div', { className: 'starter-actions' }, [make]), line, result])]);
@@ -80,8 +81,9 @@ export function starterPanel({ call, refresh, ping, taken }) {
     plan.replaceChildren(...steps.map((s) => stepRow(s, ACTION_WORDS[s.action], s.reason)));
     const none = steps.every((s) => s.action === 'skip');
     make.disabled = busy || none;
-    if (none && !busy) line.textContent = 'この業種で作るものはありません（どれも、もうあります）。';
-    else if (!busy && !ran) line.textContent = '';
+    // After making, the line keeps what was made.
+    if (ran || busy) return;
+    line.textContent = none ? 'この業種で作るものはありません（どれも、もうあります）。' : '';
   }
 
   // ------------------------------------------------------------------ making
@@ -126,20 +128,30 @@ export function starterPanel({ call, refresh, ping, taken }) {
     return { outcome: 'できませんでした', reason: said(saved, 'サーバーが受け付けませんでした。もう一度押すと、残りを作ります'), failed: true };
   }
 
+  // Whatever happens on the way, the button can be pressed again afterwards (it makes what is left).
   async function run() {
     if (busy) return;
     busy = true;
     make.disabled = true;
     line.textContent = '作っています…';
+    let problem = null;
+    try {
+      problem = await making();
+    } catch {
+      problem = '途中で止まりました。もう一度押すと、残りを作ります。';
+    } finally {
+      busy = false;
+      drawPlan();
+      if (problem) line.textContent = problem;
+    }
+  }
+
+  // Makes the kind chosen; the words to show when it could not start, else null.
+  async function making() {
     const kind = kindChosen();
     // Read again: another person may have made pages since the list was drawn.
     const fresh = await call('/pages');
-    if (!fresh.ok) {
-      busy = false;
-      make.disabled = false;
-      line.textContent = said(fresh, '一覧を読み込めませんでした。もう一度押してください。');
-      return;
-    }
+    if (!fresh.ok) return said(fresh, '一覧を読み込めませんでした。もう一度押してください。');
     const steps = planStarter(kind, fresh);
     const byKey = Object.fromEntries(steps.map((s) => [s.key, s]));
     const ids = new Set(taken());
@@ -171,7 +183,6 @@ export function starterPanel({ call, refresh, ping, taken }) {
       done.push([step, r.outcome, r.reason ?? '', r.id]);
     }
     ran = true;
-    busy = false;
     // What is shown above the button now is what pressing it again would do, not what was just made.
     planTitle.textContent = 'もう一度押したときに作るもの';
     results.replaceChildren(...done.map(([step, outcome, reason, id]) => stepRow(step, outcome, reason, id)));
@@ -181,6 +192,7 @@ export function starterPanel({ call, refresh, ping, taken }) {
     line.textContent = failed ? `${made} 件を作りました。作れなかったものがあります（下の一覧）。もう一度押すと、残りを作ります。` : `${made} 件を下書きで作りました。まだ公開していません。`;
     await refresh();
     resultTitle.focus();
+    return null;
   }
 
   return {
