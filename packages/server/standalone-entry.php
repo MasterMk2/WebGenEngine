@@ -12,7 +12,8 @@
 //   siteLangs          as WGE_SITE_LANGS below
 //   siteNameEn, siteNameJa  as WGE_SITE_NAME_EN and WGE_SITE_NAME_JA below
 //   siteIcon, siteImage, sitePageType  as WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE below
-//   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3)
+//   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3);
+//                      without it, only those that come with WebGenEngine, as it ships them (plugins.md §9)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
 //   (contact forms need no setting of their own: they send to editorUrl and answer with siteUrl, forms.md)

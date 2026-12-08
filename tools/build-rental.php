@@ -68,7 +68,8 @@ foreach ($source as $file) {
     put($home . '/packages/source/' . $file, read($repo . '/packages/source/' . $file));
 }
 copyTree($repo . '/packages/editor', $home . '/packages/editor', static fn (string $f): bool => !str_ends_with($f, '.test.mjs') && $f !== 'serve.mjs');
-// The plugins that come with WebGenEngine, for the operator to copy into data/plugins/ (plugins.md §8.2).
+// The plugins that come with WebGenEngine: listed on the screen as they are, with no copy in
+// data/plugins/ (plugins.md §9).
 copyTree($repo . '/packages/plugins', $home . '/packages/plugins', static fn (string $f): bool => true);
 
 put($home . '/.htaccess', Htaccess::denyAll());
