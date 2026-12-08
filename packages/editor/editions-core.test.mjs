@@ -6,6 +6,7 @@ import {
   settingsProblems, settingsRefusal, stateLine, switchBody, switchDetails, switchOutcome, timeText, undoDetails, undoOutcome,
   OWN_VISIBILITY, leftWords, placeWords, revokeDone, sweepDone, viewLinkOf, visibilityBadge, visibilityBody, visibilityChoices, visibilityDone, visibilityEffects,
   visibilityOutcome, visibilityRefusal,
+  analyticsFrom, PASTE_PROBLEMS, searchProblem, searchValue, verificationFrom,
 } from './editions-core.mjs';
 
 test('the server\'s own ways are at its root, also from an edition\'s editor', () => {
@@ -178,7 +179,7 @@ test('the managing ways\' refusals in the screen\'s words', () => {
   assert.match(manageRefusal({ reason: 'backup-failed' }), /何も変えていません/);
 });
 
-const SETTINGS = { name: '合成の祭 2027', nameEn: 'Synthetic fest', nameJa: '', langs: 'ja,en', icon: '', image: '/img/ogp.png', pageType: '', blogTitle: '合成のブログ' };
+const SETTINGS = { name: '合成の祭 2027', nameEn: 'Synthetic fest', nameJa: '', langs: 'ja,en', icon: '', image: '/img/ogp.png', pageType: '', blogTitle: '合成のブログ', verification: '', analytics: '' };
 
 test('the settings, as read', () => {
   const read = readSettings({ wge: 1, ok: true, settings: { ...SETTINGS, name: ' 合成の祭 2027 ', extra: 'x' }, fromEnvironment: false, hash: 'a'.repeat(64) });
@@ -437,4 +438,87 @@ test('the switch\'s look says how the two are shown after it', () => {
   assert.deepEqual(readPreview({ ok: true, ready: true, problems: [], visibility: { notes: ['a', 3, 'b'] } }).visibilityNotes, ['a', 'b']);
   assert.deepEqual(readPreview({ ok: true, ready: true, problems: [] }).visibilityNotes, []);
   assert.match(switchDetails({ stubsHidden: 2 }).join(), /案内ページ 2 件は、過去のサイトが非公開なので/);
+});
+
+// ------------------------------------------------------------ Search Console and Google Analytics (analytics.md)
+
+// Made-up values of the forms Google gives.
+const TOKEN = 'fGBeZPfzbeHfcug7kdVRU0MRGBO8AasaTeK-bk_dH_M';
+const GA = 'G-T1ABC2DE3F';
+// Google's tag as Google Analytics gives it to paste (with the ID twice).
+const GTAG = `<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=${GA}"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', '${GA}');
+</script>`;
+
+test('Search Console\'s token is taken out of its tag, however it was pasted', () => {
+  assert.deepEqual(verificationFrom(TOKEN), { value: TOKEN, picked: false, problem: null }, 'the token alone');
+  assert.deepEqual(verificationFrom(` ${TOKEN}\n`), { value: TOKEN, picked: false, problem: null }, 'trimmed');
+  for (const tag of [
+    `<meta name="google-site-verification" content="${TOKEN}" />`,
+    `<meta name="google-site-verification" content="${TOKEN}">`,
+    `<meta content="${TOKEN}" name="google-site-verification"/>`,
+    `<meta name='google-site-verification' content='${TOKEN}'/>`,
+    `<META NAME="google-site-verification" CONTENT="${TOKEN}">`,
+    `<meta name=google-site-verification content=${TOKEN}>`,
+    `<head>\n<meta charset="utf-8">\n<meta name="google-site-verification" content="${TOKEN}" />\n</head>`,
+    `<meta name="google-site-verification" content="${TOKEN}" /><meta name="google-site-verification" content="${TOKEN}" />`,
+  ]) {
+    assert.deepEqual(verificationFrom(tag), { value: TOKEN, picked: true, problem: null }, tag);
+  }
+  assert.equal(verificationFrom(`<meta name="google-site-verification" content="${TOKEN}"><meta name="google-site-verification" content="${TOKEN.replace('f', 'g')}">`).problem, 'several', 'two tokens: none is chosen');
+  assert.equal(verificationFrom(`google-site-verification=${TOKEN}`).problem, 'dns', 'the record of a domain\'s property is not for a page');
+  assert.equal(verificationFrom(`<meta name="google-site-verification-x" content="${TOKEN}">`).picked, false, 'only that name');
+  assert.equal(verificationFrom(`<meta name="msvalidate.01" content="ABC">`).picked, false, 'another engine\'s');
+  assert.deepEqual(verificationFrom(''), { value: '', picked: false, problem: null });
+});
+
+test('Google Analytics\' measurement ID is taken out of Google\'s tag, however it was pasted', () => {
+  assert.deepEqual(analyticsFrom(GA), { value: GA, picked: false, problem: null }, 'the ID alone');
+  assert.deepEqual(analyticsFrom('g-t1abc2de3f'), { value: GA, picked: false, problem: null }, 'a small g is made capital (not picked: typed, the field is not written over)');
+  assert.equal(analyticsFrom('g-t').picked, false, 'nor while it is typed');
+  assert.equal(searchValue('analytics', 'g-t1abc2de3f'), GA, 'what is sent is in capitals');
+  assert.equal(searchValue('analytics', GTAG), GA);
+  assert.equal(searchValue('analytics', 'GTM-ABC1234'), 'GTM-ABC1234', 'what cannot be is sent as typed (and said on saving)');
+  assert.equal(searchValue('verification', `<meta name="google-site-verification" content="${TOKEN}">`), TOKEN);
+  assert.deepEqual(analyticsFrom(GTAG), { value: GA, picked: true, problem: null }, 'Google\'s tag, its ID said twice');
+  assert.deepEqual(analyticsFrom(GTAG.replace(/\n/g, '')), { value: GA, picked: true, problem: null }, 'pasted in one line (a field of one line drops its line ends)');
+  assert.deepEqual(analyticsFrom(`${GTAG}\n<script>gtag('config', 'AW-123456789');</script>`), { value: GA, picked: true, problem: null }, 'with Google Ads in the same tag: the measurement ID');
+  assert.equal(analyticsFrom(`${GTAG}${GTAG.replaceAll(GA, 'G-ZZZZ9999')}`).problem, 'several', 'two IDs: none is chosen');
+  assert.equal(analyticsFrom("<script>(function(w,d,s,l,i){})(window,document,'script','dataLayer','GTM-ABC1234');</script>").problem, 'gtm', 'Tag Manager\'s');
+  assert.equal(analyticsFrom('UA-12345-1').problem, 'ua', 'Universal Analytics\' (gone)');
+  assert.equal(analyticsFrom('AW-123456789').problem, 'aw', 'Google Ads\'');
+  assert.equal(analyticsFrom('IMG-1234 and SVG-ABCD').picked, false, 'not the end of another word');
+  assert.deepEqual(analyticsFrom(''), { value: '', picked: false, problem: null });
+});
+
+test('the token and the ID are checked as the server checks them, said where they were pasted', () => {
+  assert.equal(searchProblem('verification', TOKEN), null);
+  assert.equal(searchProblem('verification', ''), null);
+  assert.equal(searchProblem('verification', TOKEN.slice(0, 42)), PASTE_PROBLEMS.verification.form, 'one short');
+  assert.equal(searchProblem('verification', '+nxGUDJ4QpAZ5l9Bsjdi102tLVC21AIh5d1Nl23908vVuFHs34='), PASTE_PROBLEMS.verification.form, 'the old form');
+  assert.equal(searchProblem('verification', `google-site-verification=${TOKEN}`), PASTE_PROBLEMS.verification.dns);
+  assert.equal(searchProblem('analytics', GA), null);
+  assert.equal(searchProblem('analytics', 'G-AB'), PASTE_PROBLEMS.analytics.form, 'too short');
+  assert.equal(searchProblem('analytics', 'GTM-ABC1234'), PASTE_PROBLEMS.analytics.gtm);
+  assert.equal(searchProblem('analytics', 'UA-12345-1'), PASTE_PROBLEMS.analytics.ua);
+  for (const words of [...Object.values(PASTE_PROBLEMS.verification), ...Object.values(PASTE_PROBLEMS.analytics)]) assert.match(words, /[ぁ-ん]/, 'in Japanese');
+  // In the edition's settings: any kind of site's, a blog alone's too.
+  assert.deepEqual(settingsProblems({ ...SETTINGS, verification: TOKEN, analytics: GA }, SETTINGS), {});
+  assert.deepEqual(Object.keys(settingsProblems({ ...SETTINGS, verification: 'x', analytics: 'UA-1-1' }, SETTINGS)), ['verification', 'analytics']);
+  assert.deepEqual(Object.keys(settingsProblems({ ...SETTINGS, name: '', analytics: 'x' }, { ...SETTINGS, name: '' })), ['analytics'], 'a blog alone');
+  assert.equal(settingsBody({ ...SETTINGS, analytics: ` ${GA} ` }, null).settings.analytics, GA);
+  assert.equal(sameSettings(SETTINGS, { ...SETTINGS, analytics: GA }), false);
+});
+
+test('the server\'s refusal of the token or the ID goes on its field', () => {
+  const refused = 'アクセス解析は、ここでは有効にできません。編集画面と公開サイトが同じアドレス（オリジン）にあるため…';
+  assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'analytics', message: refused }), { field: 'analytics', text: refused }, 'its own words, where the site shares the editor\'s origin');
+  assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'analytics', message: 'settings.analytics must be a Google Analytics measurement ID' }), { field: 'analytics', text: PASTE_PROBLEMS.analytics.form });
+  assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'verification', message: 'settings.verification must be …' }), { field: 'verification', text: PASTE_PROBLEMS.verification.form });
 });

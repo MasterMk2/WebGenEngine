@@ -39,6 +39,8 @@ final class Api
     private bool $scriptsCopied = false;
     /** Where they are written in the site: never a page's path, which starts with a letter or digit. */
     private const SCRIPTS_DIR = '_wge/plugins/';
+    /** Whether the file that sets Google Analytics up was written in this request (null: not yet tried). */
+    private ?bool $analyticsWritten = null;
 
     public function __construct(
         private readonly PDO $db,
@@ -111,6 +113,17 @@ final class Api
          * may write over one that is as it was put, its row then gone. Null: as before.
          */
         private readonly ?MovedPages $moved = null,
+        /**
+         * Search Console's token (docs/design/analytics.md), for the site's top page: its head says
+         * it (google-site-verification). Null: none, as before.
+         */
+        private readonly ?string $verification = null,
+        /**
+         * Google Analytics' measurement ID (analytics.md): each page loads Google's tag and the site's
+         * file that sets it up (Site::ANALYTICS_FILE). The entry gives it only where the site's own
+         * scripts may run (standalone.md §8.3). Null: none, as before.
+         */
+        private readonly ?string $analytics = null,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -495,6 +508,80 @@ final class Api
             }
         }
         return "'self'";
+    }
+
+    // ------------------------------------------------------------ Search Console and Google Analytics (analytics.md)
+
+    /**
+     * What a page $depth folders down says of Google (rendering.md §5): Search Console's token on the
+     * site's top page ($top), and Google Analytics on every page. Neither on pages not for everyone
+     * (an edition being prepared, only searched away from, or private: editions.md §5.1), nor the
+     * token in a past edition's folder (not the site's top). [] without them: the page as before.
+     *
+     * @return array<string, mixed>
+     */
+    private function googleHead(int|string $depth, bool $top): array
+    {
+        if ($this->noindex) {
+            return [];
+        }
+        $head = [];
+        if ($top && !$this->past && $this->verification !== null) {
+            $head['verification'] = $this->verification;
+        }
+        // Only once the site's file is there: a page never loads one WGE could not write.
+        if ($this->analytics !== null && $this->writeAnalytics()) {
+            $head['analytics'] = Site::analyticsHead($this->analytics, $depth);
+        }
+        return $head;
+    }
+
+    /**
+     * Writes the file that sets Google Analytics up, once a request: in a site of pages as a file of
+     * its ledger (site.md §4: never over one WGE did not write), elsewhere (a blog alone) as its
+     * style.css is. Whether it is there.
+     */
+    private function writeAnalytics(): bool
+    {
+        if ($this->analyticsWritten !== null || $this->analytics === null) {
+            return $this->analyticsWritten ?? false;
+        }
+        $bytes = Site::analyticsScript($this->analytics);
+        if ($this->site !== null) {
+            return $this->analyticsWritten = $this->writeOwned(Site::ANALYTICS_FILE, '', $bytes);
+        }
+        $file = $this->siteDir . '/' . Site::ANALYTICS_FILE;
+        if (file_exists($file) && !str_starts_with((string) @file_get_contents($file, false, null, 0, strlen(Site::ANALYTICS_HEADER)), Site::ANALYTICS_HEADER)) {
+            error_log('wge: not writing ' . Site::ANALYTICS_FILE . ': a file WGE did not write is there');
+            return $this->analyticsWritten = false;
+        }
+        self::writeAtomically($file, $bytes);
+        return $this->analyticsWritten = true;
+    }
+
+    /**
+     * When every page is written again (rebuildSite): the file is written again with the first page
+     * that loads it (a site with nothing published gets none, and stays one whose kind may change,
+     * site-settings.md §3.2), or taken away when Google Analytics is off or the pages are not for
+     * everyone (only one WGE wrote).
+     */
+    private function syncAnalytics(): void
+    {
+        $this->analyticsWritten = null;
+        if ($this->analytics !== null && !$this->noindex) {
+            return;
+        }
+        if ($this->site !== null) {
+            $this->removeOwned(Site::ANALYTICS_FILE);
+            return;
+        }
+        $file = $this->siteDir . '/' . Site::ANALYTICS_FILE;
+        if (is_file($file) && str_starts_with((string) @file_get_contents($file, false, null, 0, strlen(Site::ANALYTICS_HEADER)), Site::ANALYTICS_HEADER)) {
+            unlink($file);
+            if ((scandir(dirname($file)) ?: []) === ['.', '..']) {
+                rmdir(dirname($file));
+            }
+        }
     }
 
     private static function hasCollection(Node $node): bool
@@ -2206,7 +2293,7 @@ final class Api
             $doc = $this->format->parse($source);
             // Only a blog has parts here: its posts are one folder down (only the published versions go in).
             $depth = $pageId === 'top' ? 0 : 1;
-            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl)), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
+            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null)), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
             // A post carries its date and the way back to the contents (blog.md §7).
             if ($this->blog !== null && $pageId !== 'top' && is_string($meta['date'] ?? null)) {
                 $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
@@ -2243,7 +2330,7 @@ final class Api
             $header = $this->partOf(Site::HEADER, 2);
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
-            $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '')), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false)), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if (is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
             }
@@ -2414,6 +2501,8 @@ final class Api
             // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
             $icon = $notFound ? $this->site->iconAt($depth) : null;
             $head = $notFound ? ['robots' => 'noindex', 'description' => $meta['description'] ?? ''] + ($icon === null ? [] : ['icon' => $icon]) : $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
+            // Search Console's token on the site's top page; Google Analytics on each (analytics.md).
+            $head += $this->googleHead($depth, !$notFound && $path === 'index.html');
             if ($lang !== null && !$notFound) {
                 $pair = $this->livePair($pageId, $path);
                 $renderer = $renderer->withLangSwitch(fn (string $indent, array $props = []): ?string => $this->langSwitch($pair, $lang, $depth, $indent, $props));
@@ -2632,6 +2721,8 @@ final class Api
         // copied again even if this request did already.
         $this->scriptsCopied = false;
         $this->copyScripts();
+        // Google Analytics' file as the settings say now: written again with the first page, or taken away.
+        $this->syncAnalytics();
         if ($this->withBlog()) {
             $this->rewriteAll();
             // A past edition has no blog of its own any more: it stays the root's (editions.md §9.1).
@@ -2686,7 +2777,10 @@ final class Api
                 $icon = $this->site->iconAt(1);
                 $scripts = $this->pageScripts($this->format->parse(''), 1, $header, $footer);
             }
-            $files = $this->blog->files($posts, $header, $footer, $icon === null ? [] : ['icon' => $icon], $scripts);
+            // A blog alone's contents page is the site's top page (analytics.md). With no post published
+            // it is written as before (it says there is none yet), and so is nothing of Google's: the site
+            // stays one where nothing was published (site-settings.md §3.2).
+            $files = $this->blog->files($posts, $header, $footer, ($icon === null ? [] : ['icon' => $icon]) + ($posts === [] ? [] : $this->googleHead($depth, !$this->withBlog())), $scripts);
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
             return;

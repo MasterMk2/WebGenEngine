@@ -32,7 +32,12 @@ final class SiteAdmin
         'image' => 'siteImage',
         'pageType' => 'sitePageType',
         'blogTitle' => 'blogTitle',
+        // Search Console's token and Google Analytics' measurement ID (docs/design/analytics.md).
+        'verification' => 'siteVerification',
+        'analytics' => 'siteAnalytics',
     ];
+    /** Why Google Analytics cannot be turned on where the site shares the editor's origin (analytics.md). */
+    public const ANALYTICS_REFUSED = 'アクセス解析は、ここでは有効にできません。編集画面と公開サイトが同じアドレス（オリジン）にあるため、Google のスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サイトの運営者に相談してください';
     /** Where the screen's settings are kept, in the data folder (as an edition's, editions.md §3). */
     public const FILE = 'site.json';
     /** The kinds of site, by whether it has a name and a blog (site.md, blog.md §1, site.md §9). */
@@ -54,6 +59,12 @@ final class SiteAdmin
         private readonly string $source,
         /** For the tests only: a point (lock, write, rebuild) to wait at or fail at. Null: nothing. */
         private readonly ?\Closure $testHook = null,
+        /**
+         * Whether the site's own scripts may run on its pages (the entry's $viewerScripts: the site is
+         * on an origin apart from the editor's, or the operator said so, standalone.md §8.3): only then
+         * is Google Analytics turned on here (analytics.md); a value kept from before is held, not written.
+         */
+        private readonly bool $scriptsAllowed = false,
     ) {
     }
 
@@ -130,6 +141,8 @@ final class SiteAdmin
             'langs' => 'the site\'s languages (siteLangs / WGE_SITE_LANGS)',
             'nameJa' => 'siteNameJa (WGE_SITE_NAME_EN, WGE_SITE_NAME_JA)',
             'pageType' => 'sitePageType (WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE)',
+            'verification' => 'siteVerification (WGE_SITE_VERIFICATION)',
+            'analytics' => 'siteAnalytics (WGE_SITE_ANALYTICS)',
             default => self::KEYS[$key] ?? $key,
         };
     }
@@ -193,7 +206,10 @@ final class SiteAdmin
         if (is_string($checked)) {
             return $checked;
         }
-        ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share] = $checked;
+        ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share, 'google' => $google] = $checked;
+        // Google Analytics only where the site's own scripts may run (analytics.md): where the site
+        // shares the editor's origin and the operator did not allow them, a value kept is held.
+        $analytics = $onlyBundled ? null : ($google['analytics'] ?? null);
         // With both, the blog is the site's blog/ (site.md §9).
         $blogUrl = $siteName !== '' && $siteUrl !== null ? rtrim($siteUrl, '/') . '/blog/' : $siteUrl;
         $blog = $blogTitle === '' ? null : new Blog($blogTitle, $format, $renderer, $blogUrl);
@@ -218,7 +234,7 @@ final class SiteAdmin
         // Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
         // only with the site's address; without it the forms say they cannot be sent.
         $forms = $origins !== null && $base !== null && $siteUrl !== null
-            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices)
+            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices, analytics: $analytics)
             : null;
         // The plugins, read as trusted-front.php reads them (plugins.md), with those that come with WGE
         // (§9): only admins turn one on (Standalone::ROUTES). Where only WGE's own scripts may run, those
@@ -227,7 +243,7 @@ final class SiteAdmin
         if ($plugins !== null) {
             $types = $plugins->resolve()['data'];
         }
-        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...));
+        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics);
         return [
             'api' => $api,
             'forms' => $forms,
@@ -316,7 +332,8 @@ final class SiteAdmin
                 $kinds[] = $kind;
             }
         }
-        return ['settings' => $values, 'fixed' => $this->fixed(), 'kind' => self::kindOf($get), 'kinds' => $kinds, 'published' => !$this->neverPublished()];
+        // Whether Google Analytics may be on here (analytics.md): the screen says why not, and that a value kept is held.
+        return ['settings' => $values, 'fixed' => $this->fixed(), 'kind' => self::kindOf($get), 'kinds' => $kinds, 'published' => !$this->neverPublished(), 'analyticsAllowed' => $this->scriptsAllowed];
     }
 
     /** The keys the operator gave a value (settings.php, or the environment): read only here. @return list<string> */
@@ -397,6 +414,13 @@ final class SiteAdmin
             $refused = $this->kindRefusal($before, $after);
             if ($refused !== null) {
                 return $refuse(...$refused);
+            }
+            // Google Analytics is turned on only where the site's own scripts may run (analytics.md):
+            // where the site shares the editor's origin, Google's script would run as the admins' screen
+            // does. A value kept from before may stay (held, not written), so the rest can be saved.
+            $analytics = $screen['analytics'] ?? '';
+            if (!$this->scriptsAllowed && $analytics !== '' && $analytics !== (is_array($now) ? ($now['analytics'] ?? '') : '')) {
+                return $refuse('analytics', self::ANALYTICS_REFUSED);
             }
             // Keys this version does not know stay as they were (a later version's), and so do those
             // the operator's file gives now.

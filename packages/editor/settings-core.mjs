@@ -4,7 +4,7 @@
 // of an edition's settings (editions.md §4), and their checks are the editions' screen's
 // (editions-core.mjs settingsProblems); what the operator's settings.php gives is shown, never sent.
 
-import { LANG_CHOICES, otherNameKey, settingsProblems, settingsRefusal, SETTING_KEYS } from './editions-core.mjs';
+import { analyticsFrom, LANG_CHOICES, otherNameKey, settingsProblems, settingsRefusal, SETTING_KEYS, verificationFrom } from './editions-core.mjs';
 
 /** The kinds of site, as the server names them (SiteAdmin::KINDS but none, which is no kind chosen). */
 export const KINDS = ['site', 'blog', 'site-blog'];
@@ -19,7 +19,8 @@ export const KIND_WORDS = {
 
 /**
  * The fields of the page, in its order: [key, label, hint, group]. The group says where it is shown
- * ("names": by the kind; "langs" and "share": a site with a name only). A setting added to the server
+ * ("names": by the kind; "langs" and "share": a site with a name only; "search": any kind of site, Search
+ * Console's token and Google Analytics, analytics.md). A setting added to the server
  * (SiteAdmin::KEYS) is shown by adding its row here (site-settings.md §8).
  */
 export const FIELDS = [
@@ -31,7 +32,31 @@ export const FIELDS = [
   ['icon', 'アイコン', 'ブラウザのタブやブックマーク、スマートフォンのホーム画面に出る小さな画像です。正方形の画像を選んでください。', 'share'],
   ['image', '共有の画像', 'SNS やチャットでページのリンクが共有されたときに出る画像です。横長（1200×630 ピクセルほど）を勧めます。ページに画像があれば、そのページではそちらが出ます。', 'share'],
   ['pageType', 'ページの種類（共有されたときの扱い）', 'リンクが共有されたとき、ページを何として紹介するかです。迷ったら「サイト」のままで構いません。', 'share'],
+  ['verification', 'Search Console の所有権の確認', 'Search Console で「URL プレフィックス」のプロパティを追加し、確認方法で「HTML タグ」を選ぶと出るタグ（<meta name="google-site-verification" …>）を、そのまま貼り付けてください。中の文字列だけを取り出して、サイトのトップページに書きます。', 'search'],
+  ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、Google アナリティクスの「Google タグ」のコードをそのまま貼り付けてください。ID だけを取り出して、公開するすべてのページに書きます。', 'search'],
 ];
+
+/** Said under Google Analytics' field, whatever its state (the owner's words; not legal advice). */
+export const ANALYTICS_PRIVACY = '公開したページを開くと、閲覧者の端末が Google につながり、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることを勧めます。';
+
+/** Why Google Analytics cannot be on here (the server's refusal says the same, SiteAdmin::ANALYTICS_REFUSED). */
+export const ANALYTICS_WHY = '編集画面と公開サイトが同じアドレス（オリジン）にあるため、Google のスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サイトの運営者に相談してください。';
+export const ANALYTICS_BLOCKED = `この置き方では使えません。${ANALYTICS_WHY}`;
+
+/**
+ * The value of Search Console's or Google Analytics' field from what was pasted or typed there:
+ * {value, picked, problem} (editions-core.mjs verificationFrom, analyticsFrom).
+ */
+export const pastedValue = (key, text) => (key === 'verification' ? verificationFrom(text) : analyticsFrom(text));
+
+/**
+ * What Google Analytics' field says of where the site is (GET /api/settings analyticsAllowed): "on"
+ * (it may be set), "blocked" (not here, and none is set), "held" (one is set but not written here).
+ */
+export function analyticsState(loaded) {
+  if (loaded.analyticsAllowed) return 'on';
+  return (loaded.settings.analytics ?? '') === '' ? 'blocked' : 'held';
+}
 
 /** The choices of a field that is chosen, not typed: [value, words]. */
 export const CHOICES = {
@@ -71,6 +96,8 @@ export function readSiteSettings(data) {
     published: data.published === true,
     hash: typeof data.hash === 'string' && /^[0-9a-f]{64}$/.test(data.hash) ? data.hash : null,
     problem: typeof data.problem === 'string' && data.problem !== '' ? data.problem : null,
+    // Whether Google Analytics may be on here (the site on an origin of its own, or the operator allowed its scripts).
+    analyticsAllowed: data.analyticsAllowed === true,
   };
 }
 
@@ -99,6 +126,8 @@ export function shownFields(kind, langs) {
     if (k === 'name') return named(kind);
     if (k === 'blogTitle') return blogged(kind);
     if (k === 'nameEn' || k === 'nameJa') return named(kind) && other === k;
+    // Search Console and Google Analytics: any kind of site's (analytics.md).
+    if (k === 'verification' || k === 'analytics') return kind !== 'none';
     return named(kind);
   });
 }

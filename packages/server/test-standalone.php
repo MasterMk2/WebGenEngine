@@ -1177,7 +1177,7 @@ $ss = $ssMake($ssDir);
 
 // Just set up: no kind, every kind may be chosen.
 [$status, , $body] = $ss('GET', '/api/settings');
-check($status === 200 && $body['kind'] === 'none' && $body['kinds'] === ['site', 'blog', 'site-blog'] && $body['fixed'] === [] && $body['hash'] === null && $body['firstTime'] === true && $body['published'] === false && $body['settings']['name'] === '' && count($body['settings']) === 8, 'a site just set up: no kind yet, any may be chosen, the first time: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+check($status === 200 && $body['kind'] === 'none' && $body['kinds'] === ['site', 'blog', 'site-blog'] && $body['fixed'] === [] && $body['hash'] === null && $body['firstTime'] === true && $body['published'] === false && $body['settings']['name'] === '' && count($body['settings']) === 10 && $body['settings']['verification'] === '' && $body['settings']['analytics'] === '' && $body['analyticsAllowed'] === false, 'a site just set up: no kind yet, any may be chosen, the first time (Search Console\'s token and Google Analytics too, analytics.md): ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, , $body] = $ss('GET', '/api/settings', null, 'editor');
 check($status === 403 && $body['need'] === 'admin', 'an editor does not see the site\'s settings');
 [$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶']]);

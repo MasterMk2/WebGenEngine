@@ -300,6 +300,11 @@ check($status === 200 && (json_decode($body, true)['backups'][0]['id'] ?? null) 
 $viewer = ['permissions' => ['viewer-script']];
 [$status, , $body] = http('POST', "{$b}/cms/api/plugins/ticker/enable", $viewer, $as);
 check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'same-origin', "B: on one origin, another's plugin with viewer scripts is refused ({$status})");
+// So is Google Analytics (docs/design/analytics.md): Google's script would run as the editor does.
+[, , $body] = http('GET', "{$b}/cms/api/settings", null, $as);
+$got = json_decode($body, true);
+[$status, , $body] = http('POST', "{$b}/cms/api/settings", ['settings' => ['analytics' => 'G-T1ABC2DE3F'], 'expectedHash' => $got['hash'] ?? null], $as);
+check(($got['analyticsAllowed'] ?? null) === false && $status === 422 && (json_decode($body, true)['key'] ?? null) === 'analytics' && str_contains($body, 'オリジン'), "B: on one origin, Google Analytics is refused too, saying why ({$status} {$body})");
 // WebGenEngine's own are not (the owner's decision of 2026-12-09, plugins.md §9): listed without being
 // copied, and the operator's copy of the same bytes is WGE's own too.
 [, , $body] = http('GET', "{$b}/cms/api/plugins", null, $as);
@@ -330,6 +335,8 @@ setSetting("/var/www/b/cms/{$homeB}/settings.php", "'sameOriginScripts' => false
 [$status, , $body] = http('POST', "{$b}/cms/api/plugins/ticker/enable", $viewer, $as);
 [$scriptStatus, , $script] = http('GET', "{$b}/_wge/plugins/ticker/ticker.js");
 check($status === 200 && $scriptStatus === 200 && str_contains($script, 'synthetic'), "B: with sameOriginScripts true, another's is turned on, and its script is served ({$status} {$scriptStatus})");
+[, , $body] = http('GET', "{$b}/cms/api/settings", null, $as);
+check((json_decode($body, true)['analyticsAllowed'] ?? null) === true, 'B: and Google Analytics may be on');
 // A page written where the editor is: it is written, but the editor's folder answers first.
 $cmsPage = "<Section>\n  <Heading level=\"1\">エディタの場所のページ</Heading>\n</Section>\n";
 http('POST', "{$b}/cms/api/pages/clash/load", ['initialSource' => $cmsPage, 'meta' => ['title' => 'ぶつかるページ', 'path' => 'cms/index.html']], $as);
@@ -493,6 +500,21 @@ foreach (['data/site.json' => '画面で作った店', 'data/theme.json' => '7a3
 check($code === 0 && str_contains($out, 'wrote 1') && str_contains($html, '画面で作った店'), "D: index.php --rebuild writes the site the screen made: {$out}");
 [$code, $out] = cli(["/var/www/d/cms/index.php", '--cron']);
 check($code === 0, "D: and cron runs ({$code} {$out})");
+// Search Console's token and Google Analytics (docs/design/analytics.md), the site on an origin of its
+// own: written, and Apache serves the site's file as the pages' hash says. Taken away again after.
+[, , $body] = http('GET', "{$d}/api/settings", null, $asD);
+$got = json_decode($body, true);
+$tokenD = 'fGBeZPfzbeHfcug7kdVRU0MRGBO8AasaTeK-bk_dH_M';
+[$status, , $body] = http('POST', "{$d}/api/settings", ['settings' => ['name' => '画面で作った店', 'icon' => $iconD, 'verification' => $tokenD, 'analytics' => 'G-T1ABC2DE3F'], 'expectedHash' => $got['hash'] ?? null], $asD);
+$saved = json_decode($body, true);
+[$siteStatus, , $html] = http('GET', "{$siteD}/");
+[$jsStatus, $jsHeaders, $js] = http('GET', "{$siteD}/_wge/analytics.js");
+check(($got['analyticsAllowed'] ?? null) === true && $status === 200 && $siteStatus === 200 && str_contains($html, '<meta name="google-site-verification" content="' . $tokenD . '">') && str_contains($html, '<script async src="https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F"></script>'), "D: Search Console's token and Google's tag on the top page ({$status} {$siteStatus})");
+check($jsStatus === 200 && str_contains($js, "gtag('config', 'G-T1ABC2DE3F');") && str_contains($jsHeaders['content-type'] ?? '', 'javascript') && preg_match('#<script src="_wge/analytics\.js\?v=[0-9a-f]{16}" integrity="(sha384-[^"]+)" defer>#', $html, $m) === 1 && $m[1] === 'sha384-' . base64_encode(hash('sha384', $js, true)), "D: the site's file is served as a script, its hash the page's (" . $jsStatus . ' ' . ($jsHeaders['content-type'] ?? '') . ')');
+[$status] = http('POST', "{$d}/api/settings", ['settings' => ['name' => '画面で作った店', 'icon' => $iconD], 'expectedHash' => $saved['hash'] ?? null], $asD);
+[, , $html] = http('GET', "{$siteD}/");
+[$jsStatus] = http('GET', "{$siteD}/_wge/analytics.js");
+check($status === 200 && !str_contains($html, 'google') && $jsStatus === 404, "D: taken away, the page says nothing of Google and the file is gone ({$status} {$jsStatus})");
 // Writers and editors are not let in (Standalone::ROUTES).
 [$status] = http('GET', "{$d}/api/settings");
 check($status === 401, "D: not before signing in ({$status})");
