@@ -337,3 +337,32 @@ test('the looks as ticks: the value each means, the default taken out', () => {
   assert.equal(decorTicked({ decor: { heading2: 'plain', shadow: 'soft' } }, shadow), true);
   assert.deepEqual(withDecorTick({ decor: { heading2: 'plain' } }, heading, false).decor, undefined);
 });
+
+// Measured in Chromium on a page the server published with the default theme (2026-12-09,
+// docs/design/palettes.md §5): the colours read from the screen, not computed by this file.
+test('the default theme\'s pairs are what the browser drew', () => {
+  const measured = {
+    'alert-ink/primary': 4.525, 'primary-ink/primary': 4.652, 'muted-on-primary/primary': 5.065, 'on-primary/primary': 6.386,
+    'alert-ink/inverse': 11.193, 'primary/marker': 5.509, 'primary/notice': 5.803, 'primary/subtle': 5.803, 'primary/background': 6.386, 'muted/stripe': 5.567,
+  };
+  const r = readability(defaults.color);
+  for (const [id, ratio] of Object.entries(measured)) {
+    const pair = r.pairs.find((p) => p.id === id);
+    assert.ok(Math.abs(pair.ratio - ratio) < 0.01, `${id}: ${pair.ratio.toFixed(3)} here, ${ratio} drawn`);
+  }
+});
+
+test('on a dark page the suggestion is a lighter main colour', () => {
+  const dark = {
+    ...defaults,
+    color: { text: '#eeeeee', background: '#121417', subtle: '#1d2025', primary: '#1a3d80', 'on-primary': '#ffffff', inverse: '#000000', 'on-inverse': '#ffffff', alert: '#ff8a80', marker: '#5c4a00' },
+  };
+  assert.ok(readability(dark.color).failing.some((p) => p.id === 'primary/background'));
+  const s = mainColorSuggestion(dark);
+  assert.equal(s.darker, false);
+  assert.equal(s.theme.color['on-primary'], DARK, 'dark words on a light main colour');
+  const left = readability(s.theme.color).failing.filter((x) => x.uses.includes('primary') || x.uses.includes('on-primary'));
+  assert.deepEqual(left.map((x) => x.id), []);
+  // The colours the theme chose by hand stay.
+  for (const k of ['text', 'background', 'subtle', 'inverse', 'alert', 'marker']) assert.equal(s.theme.color[k], dark.color[k], k);
+});
