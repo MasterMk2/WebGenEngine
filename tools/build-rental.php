@@ -58,6 +58,9 @@ $server[] = 'Forms.php';
 $server = [...$server, 'Schedules.php', 'Cron.php', 'Backups.php'];
 // The site's design: the fonts admins choose on the screen (docs/design/design.md).
 $server[] = 'Design.php';
+// The site's kind, names, icon, theme and data types, chosen on the screen and checked as an
+// edition's are (docs/design/site-settings.md).
+$server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }
@@ -87,6 +90,9 @@ return [
     // The site's public folder on this server, which WebGenEngine writes the pages to, such as
     // __DIR__ . '/../public_html'.
     'siteDir' => '',
+    // The rest of these, down to 'sitePageType', may be left '': admins then choose them on the
+    // editor's screen ("サイトの設定"), right after the first admin is made. A value written here
+    // comes first, and the screen shows it without letting it be changed (site-settings.md).
     // A site of pages with a header and footer: its name ('' for none). With a blog in it, the
     // blog's title too; a blog alone: its title only.
     'siteName' => '',

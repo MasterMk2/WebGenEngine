@@ -86,6 +86,12 @@ final class Backups
         private readonly ?string $deny = null,
         /** Whether cron takes one a day (settings: backups); taking one by hand and restoring stay */
         private readonly bool $daily = true,
+        /**
+         * The site's settings chosen on the screen, copied with theme.json and types.json (the site
+         * on its own: site.json, site-settings.md §6). Null: none, as before (an edition's site.json
+         * stays out of its backups, as it always did).
+         */
+        private readonly ?string $settingsFile = null,
     ) {
         $this->zone = new \DateTimeZone($timeZone);
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
@@ -504,12 +510,13 @@ final class Backups
         return [$counts, $journal];
     }
 
-    // theme.json, types.json and the plugins' folder: regular files only, never links, nor names
-    // starting with "." (first-admin.txt, the audit log, probe.txt and keys are not among them).
+    // theme.json, types.json (site.json, on its own) and the plugins' folder: regular files only, never
+    // links, nor names starting with "." (first-admin.txt, the audit log, probe.txt and keys are not among them).
     private function copyDataFiles(string $to): array
     {
         $copied = [];
-        foreach (self::DATA_FILES as $name) {
+        $files = $this->settingsFile === null ? self::DATA_FILES : [...self::DATA_FILES, $this->settingsFile];
+        foreach ($files as $name) {
             $from = $this->dataDir . '/' . $name;
             if (is_file($from) && !is_link($from)) {
                 self::copyAtomically($from, $to . '/' . $name);
@@ -519,7 +526,7 @@ final class Backups
         $plugins = $this->dataDir . '/' . self::PLUGINS;
         if (is_dir($plugins) && !is_link($plugins)) {
             $stack = [''];
-            while ($stack !== [] && count($copied) < self::PLUGIN_FILES + count(self::DATA_FILES)) {
+            while ($stack !== [] && count($copied) < self::PLUGIN_FILES + count($files)) {
                 $rel = array_pop($stack);
                 foreach (scandir($plugins . $rel) ?: [] as $name) {
                     $path = $plugins . $rel . '/' . $name;

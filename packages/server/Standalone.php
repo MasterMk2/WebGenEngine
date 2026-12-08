@@ -86,6 +86,10 @@ final class Standalone
         // The site's design: its fonts, seen, drafted, published and taken back by admins (design.md §5).
         ['GET', '#^/api/design$#D', 'admin'],
         ['POST', '#^/api/design/(?:draft|publish|undo-publish)$#D', 'admin'],
+        // The site's kind, names, icon and languages, its theme and its data types, seen and changed by
+        // admins (SiteAdmin, site-settings.md §2).
+        ['GET', '#^/api/(?:settings|theme|types)$#D', 'admin'],
+        ['POST', '#^/api/(?:settings|theme|types)$#D', 'admin'],
         // The second step of signing in, and one's own sessions (§10). Someone who must set the second
         // step up first may use only these, ping, signing out and their own password.
         ['GET', '#^/api/account$#D', 'signed-in'],
@@ -214,6 +218,8 @@ final class Standalone
         private readonly bool $secondFactorRequired = false,
         /** The operator's file of names whose second step is taken off (§10.6); null: none */
         private readonly ?string $secondFactorResetFile = null,
+        /** The site's settings, theme and data types from the screen (site-settings.md); null: those ways are not here */
+        private readonly ?SiteAdmin $siteAdmin = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -494,6 +500,11 @@ final class Standalone
             if ($problem !== null) {
                 return self::json(422, ['ok' => false] + $problem);
             }
+        }
+        // The site's settings, theme and data types (site-settings.md): written, and every published page again.
+        if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types)$#D', $target, $m) === 1) {
+            [$status, $reply] = $this->siteAdmin->handle($method, $m[1], $body);
+            return self::json($status, $reply);
         }
         if (str_starts_with($target, '/api/')) {
             [$status, $reply] = $this->api->handle($method, $target, $body, $headers);

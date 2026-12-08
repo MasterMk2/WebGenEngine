@@ -56,6 +56,14 @@ final class SiteFiles
         private readonly ?\Closure $rebuilt = null,
         /** How the log names the site ("the edition 2027"; "the site" on its own) */
         private readonly string $name = 'the site',
+        /**
+         * Whether the site ever published anything: while not, the pages are not written again (a blog's
+         * would write its contents page at once, over whatever is in the site's folder; site-settings.md
+         * §4). Null: they always are (an edition's, as before).
+         *
+         * @var (\Closure(): bool)|null
+         */
+        private readonly ?\Closure $published = null,
     ) {
     }
 
@@ -304,12 +312,12 @@ final class SiteFiles
     /**
      * Puts $bytes in $file (null: takes it away), the file before kept in history/ when $kind says
      * so, and writes the site's published pages again with it (editions.md §4). Returns [refusal or
-     * null, the pages written, why it cannot be opened (or null)]. Without $rebuild, the site is only
-     * opened again with it (a kind of site chosen while nothing is published, site-settings.md §3.2).
+     * null, the pages written, why it cannot be opened (or null)]. While nothing was ever published
+     * ($published), the site is only opened again with it.
      *
      * @return array{0: array{0: int, 1: array<string, mixed>}|null, 1: int, 2: string|null}
      */
-    public function replace(string $file, ?string $bytes, ?string $kind, bool $rebuild = true): array
+    public function replace(string $file, ?string $bytes, ?string $kind): array
     {
         $opened = !is_string(($this->open)());
         $old = is_file($file) ? (string) file_get_contents($file) : null;
@@ -348,7 +356,7 @@ final class SiteFiles
             error_log('wge: ' . $this->name . ' could not be opened with the new ' . basename($file) . ': ' . $site);
             return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '書いたあと開き直せなかったので、前のファイルに戻しました: ' . $site]], 0, null];
         }
-        if (!$rebuild) {
+        if ($this->published !== null && !($this->published)()) {
             return [null, 0, null];
         }
         try {
