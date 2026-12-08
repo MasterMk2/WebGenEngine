@@ -163,7 +163,7 @@ function translationList(page, translations) {
       li.append(a, rowSide(t));
       if (t.published) li.classList.add('live');
     } else {
-      const make = rowButton(`${LANG_WORDS[lang] ?? name}版を作る`, `「${page.title}」の${LANG_WORDS[lang] ?? name}版を作る`, '', () => makeTranslation(page, lang));
+      const make = rowButton(`${LANG_WORDS[lang] ?? name}版を作成`, `「${page.title}」の${LANG_WORDS[lang] ?? name}版を作成`, '', () => makeTranslation(page, lang));
       const where = document.createElement('code');
       where.className = 'post-path';
       const at = translationPath(page.path, lang);
@@ -480,7 +480,7 @@ function checkAddress(submitting = false) {
   let problem = null;
   let path = null;
   if (typed === '' && folder === '') {
-    if (submitting) problem = 'アドレスの名前を入力してください（例: access）。';
+    if (submitting) problem = 'アドレスを入力してください（例: access）。';
   } else {
     // Its address is the page for addresses not found's, made or not (site.md §11).
     const pages = notFoundOn ? [...sitePagesNow, { id: NOT_FOUND, title: notFoundNow?.title ?? '見つからないときのページ', path: NOT_FOUND_PATH }] : sitePagesNow;

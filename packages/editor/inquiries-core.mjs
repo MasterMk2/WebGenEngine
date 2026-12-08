@@ -19,7 +19,7 @@ export function timeLabel(ms) {
 /** A field's value as words: a check box's as checked or not, an empty one as such. */
 export function valueText(field) {
   if (field.type === 'checkbox') return field.value === 'on' ? 'チェックあり' : 'チェックなし';
-  return field.value === '' ? '（書かれていません）' : field.value;
+  return field.value === '' ? '（未入力）' : field.value;
 }
 
 // An e-mail address plain enough to put in a mailto: link as it is (the server took it as the
@@ -51,8 +51,8 @@ export function titleOf(fields) {
 /** What is said of how many are kept: and, near the limit, that new ones will be refused. */
 export function keptNote(kept, limit) {
   const base = `${kept} 件（未読を含む）。保存できるのは ${limit} 件までです。`;
-  if (kept >= limit) return `${base}いっぱいのため、新しいお問い合わせを受け付けていません。済んだものを削除してください。`;
-  if (kept >= limit * 0.9) return `${base}もうすぐいっぱいになります。済んだものを削除してください。`;
+  if (kept >= limit) return `${base}上限に達したため、新しいお問い合わせを受け付けていません。対応済みのものを削除してください。`;
+  if (kept >= limit * 0.9) return `${base}もうすぐ上限に達します。対応済みのものを削除してください。`;
   return base;
 }
 
@@ -89,52 +89,52 @@ export function readRecipients(text) {
 
 /** The line everyone who sees the list reads: whether people are told by e-mail, and how much. */
 export function notifyLine(notify) {
-  if (!notify?.on) return 'メールの通知：オフ（届いたことは、この一覧で確かめます）';
-  return notify.content ? 'メールの通知：オン（お問い合わせの中身も載せて知らせます）' : 'メールの通知：オン（届いたことだけを知らせます。中身はこの一覧で読みます）';
+  if (!notify?.on) return 'メール通知：オフ（お問い合わせはこの一覧で確認します）';
+  return notify.content ? 'メール通知：オン（お問い合わせの内容を含めて通知します）' : 'メール通知：オン（届いたことだけを通知します。内容はこの一覧で確認します）';
 }
 
 const FAILED_WHY = {
-  'mail-failed': 'サーバーのメールの仕組みが受け取りませんでした',
-  'not-ready': 'このサーバーは、いまメールを送れない状態です',
+  'mail-failed': 'サーバーのメール送信機能が受け付けませんでした',
+  'not-ready': 'このサーバーは現在メールを送信できない状態です',
 };
 
 /** Why a notice was not sent, in words. */
 export function failedWhy(reason) {
-  return FAILED_WHY[reason] ?? '送る途中で止まりました';
+  return FAILED_WHY[reason] ?? '送信の途中で停止しました';
 }
 
 /** The words over the list when the last notice could not be sent; admins are told where to look. */
 export function failedNote(failed, isAdmin) {
   if (!failed) return '';
-  const base = `最後のメールの通知を送れませんでした（${timeLabel(failed.at)}。${failedWhy(failed.reason)}）。届いたものは、この一覧で確かめてください。`;
-  return isAdmin ? `${base}「メールの通知」の「試しに送る」で、いまメールを送れるか確かめられます。` : `${base}続くときは管理者に知らせてください。`;
+  const base = `最後のメール通知を送信できませんでした（${timeLabel(failed.at)}。${failedWhy(failed.reason)}）。お問い合わせはこの一覧で確認してください。`;
+  return isAdmin ? `${base}「メール通知」の「テストメールを送信」で、メールを送信できるか確認できます。` : `${base}続くときは管理者に連絡してください。`;
 }
 
 /** A message's mark in the list: its notice not sent, or waiting for the hour's to have room. */
 export function noticeLabel(state) {
-  if (state === 'failed') return '通知を送れませんでした';
-  if (state === 'held') return '通知待ち（1 時間の上限のため、あとでまとめて）';
+  if (state === 'failed') return '通知を送信できませんでした';
+  if (state === 'held') return '通知待ち（1 時間の上限のため、あとでまとめて送信）';
   return '';
 }
 
 const NOT_READY = {
-  'no-from': '送り元のアドレスが決まっていません（公開サイトのアドレスがドメイン名でないため）。運営者が設定（mailFrom）で送り元を決めてください。',
-  'no-mail-function': 'このサーバーでは、PHP のメールを送る機能（mail 関数）が止められています。サーバーの運営者に相談してください。',
-  'no-sendmail': 'メールを送るプログラム（sendmail）の設定がありません。サーバーの運営者に相談してください。',
-  'no-sendmail-program': 'メールを送るプログラム（sendmail）が見つかりません。サーバーの運営者に相談してください。',
+  'no-from': '送信者のアドレスが未設定です（公開サイトのアドレスがドメイン名でないため）。サーバー管理者が設定（mailFrom）で送信者のアドレスを設定してください。',
+  'no-mail-function': 'このサーバーでは、PHP のメール送信機能（mail 関数）が無効になっています。サーバー管理者に相談してください。',
+  'no-sendmail': 'メール送信プログラム（sendmail）が設定されていません。サーバー管理者に相談してください。',
+  'no-sendmail-program': 'メール送信プログラム（sendmail）が見つかりません。サーバー管理者に相談してください。',
 };
 
 /** What the settings say when this server cannot send now, or '' when it can. */
 export function mailStateNote(mail) {
   if (!mail || mail.ready) return '';
-  return `このサーバーでは、いまメールを送れません。${NOT_READY[mail.reason] ?? NOT_READY['no-sendmail']}通知をオンにしても届きません。`;
+  return `このサーバーでは現在メールを送信できません。${NOT_READY[mail.reason] ?? NOT_READY['no-sendmail']}通知をオンにしても届きません。`;
 }
 
 /** How the last notice went, for the settings. */
 export function lastNote(last) {
-  if (!last) return 'まだ通知を送っていません。';
+  if (!last) return 'まだ通知を送信していません。';
   const what = `${timeLabel(last.at)}（${last.count} 件分）`;
-  if (last.state === 'sent') return `最後の通知：${what}、サーバーのメールの仕組みに渡しました。`;
-  if (last.state === 'sending') return `最後の通知：${what}、送っているところです。`;
-  return `最後の通知：${what}、送れませんでした（${failedWhy(last.reason)}）。`;
+  if (last.state === 'sent') return `最後の通知：${what}、サーバーのメール送信機能に渡しました。`;
+  if (last.state === 'sending') return `最後の通知：${what}、送信中です。`;
+  return `最後の通知：${what}、送信できませんでした（${failedWhy(last.reason)}）。`;
 }

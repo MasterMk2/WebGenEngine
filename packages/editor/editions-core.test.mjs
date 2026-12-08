@@ -48,20 +48,20 @@ test('the list of editions, in the form the server writes it', () => {
   assert.equal(readEditions({ wge: 1, ok: false, reason: 'not-found' }), null);
   assert.equal(readEditions({ editions: [] }), null, 'not an answer of the API');
   assert.equal(stateLine(list[2]), '過去（サイトの 2025/ に残しています）');
-  assert.equal(stateLine(list[1]), '準備中（検索には出ない下見の場所に出ます）');
+  assert.equal(stateLine(list[1]), '準備中（確認用サイトに表示。検索エンジンには表示されません）');
   assert.equal(stateLine(list[0]), '公開中');
 });
 
 test('the name tag and the id are checked as the server checks them', () => {
   assert.deepEqual(checkNew('2027 年のサイト', '2027', ['2026']), { label: null, id: null });
-  assert.match(checkNew('  ', '2027').label, /名札を入れて/);
+  assert.match(checkNew('  ', '2027').label, /表示名を入力して/);
   assert.match(checkNew('あ'.repeat(61), '2027').label, /60 文字/);
   assert.equal(checkNew('あ'.repeat(60), '2027').label, null);
-  assert.match(checkNew('x', '').id, /入れてください/);
+  assert.match(checkNew('x', '').id, /入力してください/);
   assert.match(checkNew('x', '2027!').id, /英小文字/);
   assert.match(checkNew('x', '-2027').id, /英小文字/);
   assert.match(checkNew('x', 'A2027').id, /英小文字/);
-  assert.match(checkNew('x', '2026', ['2026']).id, /もう使われて/);
+  assert.match(checkNew('x', '2026', ['2026']).id, /すでに使われて/);
 });
 
 test('the body sent for each way', () => {
@@ -90,22 +90,22 @@ test('a plan is read only in the form the server writes it', () => {
 test('a plan in words: what is copied, what is left, what to do after', () => {
   const lines = planLines(plan);
   assert.deepEqual(lines.map((l) => l.kind), ['took', 'note', 'todo', 'note', 'note', 'note']);
-  assert.equal(lines[0].text, '写すもの: ページ 16（対訳 8 を含む）・ヘッダーとフッター 4・企画の件 30・画像 23・見た目・書体。ページと件はどれも下書きになります。');
-  assert.equal(lines[1].text, 'ブログの記事 3 件は写しません（ブログは年をまたいで 1 本です）。');
-  assert.equal(lines[2].text, 'プラグイン「折りたたみメニュー」は、作ったあと新しい年のサイトで有効にし直してください。');
-  assert.match(lines[5].text, /^写さないページや件を指すリンクが 2 個あります（例: \/access\.html）。/);
+  assert.equal(lines[0].text, 'コピーする内容: ページ 16（翻訳 8 を含む）・ヘッダーとフッター 4・企画のデータ 30・画像 23・見た目・フォント。ページとデータはすべて下書きになります。');
+  assert.equal(lines[1].text, 'ブログの記事 3 件はコピーしません（ブログはエディションをまたいで共通です）。');
+  assert.equal(lines[2].text, 'プラグイン「折りたたみメニュー」は、作成後に新しいエディションで有効にし直してください。');
+  assert.match(lines[5].text, /^コピーしないページやデータへのリンクが 2 個あります（例: \/access\.html）。/);
   const nothing = planLines({ ...plan, pages: 0, translations: 0, parts: 0, entries: [], posts: 0, media: 0, mediaMissing: 0, look: [], design: false, plugins: [], skipped: [], links: { count: 0, sample: [] } });
-  assert.deepEqual(nothing, [{ kind: 'took', text: '写すものはありません。' }]);
+  assert.deepEqual(nothing, [{ kind: 'took', text: 'コピーする内容はありません。' }]);
 });
 
 test('a refusal in the screen\'s words, by the field it is about', () => {
-  assert.deepEqual(refusal({ reason: 'edition-exists' }), { field: 'id', text: 'この名前はもう使われています。' });
+  assert.deepEqual(refusal({ reason: 'edition-exists' }), { field: 'id', text: 'この名前はすでに使われています。' });
   assert.equal(refusal({ reason: 'edition-label' }).field, 'label');
   assert.deepEqual(refusal({ reason: 'edition-copy', key: 'copy.entries', message: '件を写すときは…' }), { field: 'entries', text: '件を写すときは…' });
   assert.equal(refusal({ reason: 'edition-copy', key: 'site', message: 'm' }).field, null);
   assert.equal(refusal({ reason: 'copy-source' }).field, 'from');
-  assert.match(refusal({ reason: 'busy' }).text, /入れ替え/);
-  assert.match(refusal({ reason: 'no-answer' }).text, /読み直して/);
+  assert.match(refusal({ reason: 'busy' }).text, /公開の切り替え/);
+  assert.match(refusal({ reason: 'no-answer' }).text, /再読み込みして/);
   assert.equal(refusal({ reason: 'other', message: 'なにか' }).text, 'なにか');
 });
 
@@ -169,13 +169,13 @@ test('a time in the viewer\'s own time', () => {
 test('the managing ways\' refusals in the screen\'s words', () => {
   assert.match(manageRefusal({ reason: 'busy' }), /少し待って/);
   assert.match(manageRefusal({ reason: 'confirm-needed' }), /アドレスに使う名前/);
-  assert.match(manageRefusal({ reason: 'settings-changed' }), /読み直す/);
-  assert.match(manageRefusal({ reason: 'storage', message: 'cannot write site.json' }), /運営者.*（cannot write site\.json）$/);
-  assert.match(manageRefusal({ reason: 'retire-path', path: 'blog', message: 'blog/ は写せません' }), /^「blog」は根から外せません。blog\/ は写せません$/);
+  assert.match(manageRefusal({ reason: 'settings-changed' }), /再読み込み/);
+  assert.match(manageRefusal({ reason: 'storage', message: 'cannot write site.json' }), /サーバー管理者.*（cannot write site\.json）$/);
+  assert.match(manageRefusal({ reason: 'retire-path', path: 'blog', message: 'blog/ は写せません' }), /^「blog」は過去のフォルダへ移動できません。blog\/ は写せません$/);
   assert.equal(manageRefusal({ reason: 'mystery', message: 'サーバーの言葉' }), 'サーバーの言葉');
   assert.equal(manageRefusal({ reason: 'mystery' }, '代わり'), '代わり');
-  assert.match(manageRefusal({ reason: 'switch-changed' }), /運営者/);
-  assert.match(manageRefusal({ reason: 'backup-failed' }), /何も変えていません/);
+  assert.match(manageRefusal({ reason: 'switch-changed' }), /サーバー管理者/);
+  assert.match(manageRefusal({ reason: 'backup-failed' }), /何も変更していません/);
 });
 
 const SETTINGS = { name: '合成の祭 2027', nameEn: 'Synthetic fest', nameJa: '', langs: 'ja,en', icon: '', image: '/img/ogp.png', pageType: '', blogTitle: '合成のブログ' };
@@ -205,10 +205,10 @@ test('the settings are checked as the server checks them, the kind of site kept'
   assert.match(settingsProblems({ ...SETTINGS, nameEn: 'two\nlines' }, SETTINGS).nameEn, /1 行/);
   assert.equal(settingsProblems({ ...SETTINGS, langs: 'en,ja', nameEn: 'two\nlines' }, SETTINGS).nameEn, undefined, 'the main language\'s name is not read apart');
   assert.match(settingsProblems({ ...SETTINGS, langs: 'ja,fr' }, SETTINGS).langs, /選んで/);
-  assert.match(settingsProblems({ ...SETTINGS, icon: 'javascript:alert(1)' }, SETTINGS).icon, /サイトの根からの道/);
-  assert.match(settingsProblems({ ...SETTINGS, icon: '//evil.example/x.png' }, SETTINGS).icon, /サイトの根からの道/);
+  assert.match(settingsProblems({ ...SETTINGS, icon: 'javascript:alert(1)' }, SETTINGS).icon, /サイト内の場所/);
+  assert.match(settingsProblems({ ...SETTINGS, icon: '//evil.example/x.png' }, SETTINGS).icon, /サイト内の場所/);
   assert.equal(settingsProblems({ ...SETTINGS, icon: 'https://fest.example/icon.png', image: '/img/a.png?v=2' }, SETTINGS).icon, undefined);
-  assert.match(settingsProblems({ ...SETTINGS, image: `/${'a'.repeat(2000)}` }, SETTINGS).image, /サイトの根からの道/);
+  assert.match(settingsProblems({ ...SETTINGS, image: `/${'a'.repeat(2000)}` }, SETTINGS).image, /サイト内の場所/);
   assert.match(settingsProblems({ ...SETTINGS, pageType: 'blog' }, SETTINGS).pageType, /記事/);
   assert.deepEqual(settingsProblems({ ...SETTINGS, name: '', blogTitle: 'b', icon: 'bad', langs: 'xx' }, { ...SETTINGS, name: '' }), {}, 'without a site\'s name, the rest is not read');
 });
@@ -221,19 +221,19 @@ test('the settings sent, with the hash read', () => {
 });
 
 test('the server\'s refusal of the settings goes on the field it names', () => {
-  assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'icon', message: "settings.icon, settings.image: the site's icon must be…" }), { field: 'icon', text: 'サイトの根からの道（/img/icon.png の形）か、http:// か https:// で始まるアドレスにしてください。' });
+  assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'icon', message: "settings.icon, settings.image: the site's icon must be…" }), { field: 'icon', text: 'サイト内の場所（例: /img/icon.png）か、http:// または https:// で始まるアドレスを入力してください。' });
   assert.deepEqual(settingsRefusal({ reason: 'site-settings', key: 'blogTitle', message: 'ブログの名前を付けられるのは、道の無いページが無いときだけです' }), { field: 'blogTitle', text: 'ブログの名前を付けられるのは、道の無いページが無いときだけです' }, 'its own words where it says them in Japanese');
   assert.equal(settingsRefusal({ reason: 'site-settings', key: 'colour', message: 'settings.colour は知らない項目です' }).field, null);
   assert.equal(settingsRefusal({ reason: 'settings-changed' }).field, null);
-  assert.match(settingsRefusal({ reason: 'settings-changed' }).text, /読み直す/);
+  assert.match(settingsRefusal({ reason: 'settings-changed' }).text, /再読み込み/);
 });
 
 test('the folder the live site is kept in, and a path typed', () => {
   assert.equal(archivePathProblem('2026'), null);
   assert.equal(archivePathProblem('archive/2026'), null);
-  assert.match(archivePathProblem(''), /入れて/);
+  assert.match(archivePathProblem(''), /入力して/);
   for (const bad of ['2026/', 'a/b/c', 'A2026', '-x', 'media', 'blog/2026', '_wge', '2026 ']) assert.match(archivePathProblem(bad), /英小文字/, bad);
-  assert.match(archivePathProblem('2025/x', ['2025']), /ほかの過去のサイト/);
+  assert.match(archivePathProblem('2025/x', ['2025']), /ほかの過去のエディション/);
   assert.equal(rootPathOf(' /img/map.png '), 'img/map.png');
   assert.equal(rootPathOf('docs/'), 'docs');
   for (const bad of ['', '.htaccess', 'a/../b', 'a b', 'ファイル.pdf', 'a//b', 'a'.repeat(301)]) assert.equal(rootPathOf(bad), null, bad);
@@ -295,11 +295,11 @@ test('the posts to choose, and the body of the look and of the switch', () => {
 
 test('the problems of a look, by reason, in words that say what to do', () => {
   assert.match(problemWords({ reason: 'post-decision', ids: ['a', 'b'] }), /あと 2 件/);
-  assert.match(problemWords({ reason: 'post-decision', id: 'a' }), /「a」が「残す」と「消す」の両方/);
+  assert.match(problemWords({ reason: 'post-decision', id: 'a' }), /「a」が「残す」と「削除」の両方/);
   assert.match(problemWords({ reason: 'path-occupied', path: 'access.html' }), /「access\.html」/);
-  assert.match(problemWords({ reason: 'blog-needed' }), /ブログの名前/);
+  assert.match(problemWords({ reason: 'blog-needed' }), /ブログ名/);
   assert.match(problemWords({ reason: 'archive-taken', message: '2026/ はサイトの中にもうあります' }), /（2026\/ はサイトの中にもうあります）$/);
-  assert.match(problemWords({ reason: 'copy-path', path: 'x', message: 'サイトの根にありません' }), /^「x」は過去のフォルダへ写せません。サイトの根にありません$/);
+  assert.match(problemWords({ reason: 'copy-path', path: 'x', message: 'サイトの根にありません' }), /^「x」は過去のフォルダへコピーできません。サイトの根にありません$/);
   assert.equal(problemWords({ reason: 'new-one', message: 'サーバーの言葉' }), 'サーバーの言葉');
   for (const reason of ['not-preparing', 'archive-path', 'path-reserved', 'post-unknown', 'post-conflict', 'retired-missing', 'edition-unserved', 'not-a-site']) {
     assert.doesNotMatch(problemWords({ reason }), /problem|undefined|問題があります/, reason);
@@ -307,13 +307,13 @@ test('the problems of a look, by reason, in words that say what to do', () => {
 });
 
 test('what waits, and what a switch did', () => {
-  assert.equal(pendingWords({ schedules: 1, requests: 0, unpublished: 0, changed: 2 }), '公開の予約 1 件・公開のあと書き換えた下書き 2 件');
+  assert.equal(pendingWords({ schedules: 1, requests: 0, unpublished: 0, changed: 2 }), '公開の予約 1 件・公開後に変更した下書き 2 件');
   assert.equal(pendingWords({ schedules: 0, requests: 0, unpublished: 0, changed: 0 }), '');
   assert.equal(pendingWords(null), '');
   const lines = switchDetails({ moved: ['hello'], kept: ['p2'], dropped: [], copied: ['img/map.png'], retired: ['check.html'], stubs: { count: 3, sample: [] }, leftInPreview: [] });
   assert.equal(lines.length, 5);
   assert.match(lines[0], /記事 1 件/);
-  assert.match(lines[3], /根から外したもの: check\.html/);
+  assert.match(lines[3], /過去のフォルダへ移動したもの: check\.html/);
   assert.match(lines[4], /3 件/);
   assert.deepEqual(switchDetails({}), []);
 });
@@ -352,38 +352,38 @@ test('how each is shown, as the list says it, and its state\'s own when it says 
 
 test('the word on each row, and the line of its state', () => {
   const at = (e, visibility) => ({ ...e, visibility });
-  assert.deepEqual([at(live, 'public'), at(live, 'noindex'), at(live, 'private'), at(prep, 'noindex'), at(prep, 'private'), at(past, 'private')].map(visibilityBadge), ['公開', '検索避け', '停止中', '検索避け', '非公開', '非公開']);
+  assert.deepEqual([at(live, 'public'), at(live, 'noindex'), at(live, 'private'), at(prep, 'noindex'), at(prep, 'private'), at(past, 'private')].map(visibilityBadge), ['公開', '検索エンジン非表示', '停止中', '検索エンジン非表示', '非公開', '非公開']);
   assert.equal(stateLine(at(live, 'private')), '公開中（公開を停止しています）');
-  assert.equal(stateLine(at(live, 'noindex')), '公開中（検索エンジンには出しません）');
-  assert.equal(stateLine(at(prep, 'private')), '準備中（非公開。委員に見せるリンクでだけ見られます）');
-  assert.equal(stateLine(at(prep, 'public')), '準備中（下見の場所に出ます。検索エンジンにも出ます）');
-  assert.equal(stateLine(at(past, 'private')), '過去（非公開。サイトの 2026/ には出していません）');
-  assert.equal(stateLine(at(prep, 'noindex')), '準備中（検索には出ない下見の場所に出ます）', 'its own: as before');
+  assert.equal(stateLine(at(live, 'noindex')), '公開中（検索エンジンには表示されません）');
+  assert.equal(stateLine(at(prep, 'private')), '準備中（非公開。「関係者に見せる」からだけ見られます）');
+  assert.equal(stateLine(at(prep, 'public')), '準備中（確認用サイトに表示。検索エンジンにも表示されます）');
+  assert.equal(stateLine(at(past, 'private')), '過去（非公開。サイトの 2026/ には表示していません）');
+  assert.equal(stateLine(at(prep, 'noindex')), '準備中（確認用サイトに表示。検索エンジンには表示されません）', 'its own: as before');
   assert.equal(placeWords(past), '過去のフォルダ（2026/）');
 });
 
 test('the three ways offered for each state, its own said', () => {
   const c = visibilityChoices({ ...live, visibility: 'public' });
-  assert.deepEqual(c.map((x) => [x.value, x.label, x.own]), [['public', '公開', true], ['noindex', '検索避けだけ', false], ['private', '非公開（公開を停止する）', false]]);
+  assert.deepEqual(c.map((x) => [x.value, x.label, x.own]), [['public', '公開', true], ['noindex', '検索エンジンに表示しない', false], ['private', '非公開（公開を停止する）', false]]);
   assert.match(c[2].note, /公開を停止しています/);
   assert.deepEqual(visibilityChoices({ ...prep, visibility: 'noindex' }).map((x) => x.own), [false, true, false]);
-  assert.match(visibilityChoices({ ...past, visibility: 'public' })[2].note, /過去のフォルダ（2026\/）から外し/);
+  assert.match(visibilityChoices({ ...past, visibility: 'public' })[2].note, /過去のフォルダ（2026\/）での公開をやめ/);
 });
 
 test('what changing it does, said before it is sent', () => {
   const on = { viewLink: 'https://front.example/view/{id}', viewOff: null };
   assert.deepEqual(visibilityEffects({ ...prep, visibility: 'noindex' }, 'noindex', on), [], 'the same: nothing');
-  assert.match(visibilityEffects({ ...live, visibility: 'public' }, 'noindex', on)[0], /noindex.*sitemap\.xml と RSS を消します/);
-  assert.match(visibilityEffects({ ...live, visibility: 'noindex' }, 'public', on)[0], /sitemap\.xml と RSS を書きます/);
+  assert.match(visibilityEffects({ ...live, visibility: 'public' }, 'noindex', on)[0], /検索エンジンに表示しない設定にします。サイトマップと RSS は削除します/);
+  assert.match(visibilityEffects({ ...live, visibility: 'noindex' }, 'public', on)[0], /サイトマップと RSS を作成します/);
   const stop = visibilityEffects({ ...live, visibility: 'public' }, 'private', on);
   assert.match(stop[0], /ただいま公開を停止しています/);
-  assert.match(stop[1], /過去のサイトのフォルダ、その案内ページ、手で置いたファイルはそのまま/);
-  assert.match(stop.at(-1), /委員に見せる/);
-  assert.match(visibilityEffects({ ...past, visibility: 'public' }, 'private', on)[1], /案内するページを外します/);
+  assert.match(stop[1], /過去のエディションのフォルダ、その案内ページ、WebGenEngine 以外で置かれたファイルはそのまま/);
+  assert.match(stop.at(-1), /関係者に見せる/);
+  assert.match(visibilityEffects({ ...past, visibility: 'public' }, 'private', on)[1], /案内ページを削除します/);
   assert.match(visibilityEffects({ ...prep, visibility: 'noindex' }, 'private', { viewLink: null, viewOff: 'origin-missing' }).at(-1), /だれも見られません/, 'no way of viewing: said before');
   const back = visibilityEffects({ ...live, visibility: 'private' }, 'noindex', on);
-  assert.match(back[0], /停止中のページを消し.*検索エンジンに出さない印を付けて/);
-  assert.match(back[1], /手で置かれたファイル.*何も変えずに止まります/);
+  assert.match(back[0], /停止中のページを削除し.*検索エンジンに表示しない設定で/);
+  assert.match(back[1], /WebGenEngine 以外で置かれたファイル.*何も変更せずに中止/);
   assert.deepEqual(visibilityBody('private', '2027 年のサイト'), { visibility: 'private', confirm: '2027 年のサイト' });
   assert.deepEqual(visibilityBody('public'), { visibility: 'public' });
 });
@@ -395,7 +395,7 @@ test('the front\'s way in to show a private one, or why there is none', () => {
   assert.match(viewLinkOf({ viewOff: 'link-missing' }, e).reason, /WGE_VIEW_LINK/);
   assert.match(viewLinkOf({ viewOff: 'origin-missing' }, e).reason, /WGE_VIEW_ORIGIN/);
   assert.match(viewLinkOf({ viewOff: 'same-host' }, e).reason, /同じホスト/);
-  assert.match(viewLinkOf({}, e).reason, /運営者が設定すると出ます/, 'a server that says nothing');
+  assert.match(viewLinkOf({}, e).reason, /サーバー管理者が設定すると表示されます/, 'a server that says nothing');
 });
 
 test('a change whose answer did not come, and the refusals in words', () => {
@@ -405,36 +405,36 @@ test('a change whose answer did not come, and the refusals in words', () => {
   assert.equal(visibilityOutcome(after('noindex'), '2028', 'private'), 'not-done');
   assert.equal(visibilityOutcome(null, '2028', 'private'), null);
   const e = { ...live, visibility: 'private' };
-  assert.match(visibilityRefusal({ ok: false, reason: 'path-occupied', path: 'news.html', paths: ['news.html', 'img/a.png'] }, e), /サイトの根）に、手で置かれたファイル.*news\.html、img\/a\.png.*何も変えていません/);
-  assert.match(visibilityRefusal({ ok: false, reason: 'confirm-needed' }, e), /名札「2027 年のサイト」/);
+  assert.match(visibilityRefusal({ ok: false, reason: 'path-occupied', path: 'news.html', paths: ['news.html', 'img/a.png'] }, e), /サイトのトップ）に、WebGenEngine 以外で置かれたファイル.*news\.html、img\/a\.png.*何も変更していません/);
+  assert.match(visibilityRefusal({ ok: false, reason: 'confirm-needed' }, e), /表示名「2027 年のサイト」/);
   assert.match(visibilityRefusal({ ok: false, reason: 'storage', restored: true }, e), /元に戻しました/);
   assert.match(visibilityRefusal({ ok: false, reason: 'storage', restored: false, errors: ['x'] }, e), /戻しきれませんでした.*x/);
-  assert.match(visibilityRefusal({ ok: false, reason: 'busy' }, e), /動いています/);
-  assert.match(visibilityRefusal({ ok: false, reason: 'not-a-site' }, e), /ページのサイト/);
+  assert.match(visibilityRefusal({ ok: false, reason: 'busy' }, e), /処理中です/);
+  assert.match(visibilityRefusal({ ok: false, reason: 'not-a-site' }, e), /サイト名が設定されたサイト/);
 });
 
 test('what a change did, and what is left where it was served', () => {
   const stop = visibilityDone({ ok: true, changed: true, rewrote: 5, stopped: 6 }, { ...live, visibility: 'public' }, 'private');
   assert.match(stop.words, /公開を停止しました/);
-  assert.deepEqual(stop.details, ['ページを 5 件書き直しました。', '「公開を停止しています」のページを 6 か所に置きました。']);
-  assert.match(visibilityDone({ ok: true, changed: true }, { ...live, visibility: 'private' }, 'noindex').words, /公開を再開しました（検索避けだけ）/);
-  assert.match(visibilityDone({ ok: true, changed: true, stubsHidden: 2, leftBehind: ['img/icon.png'] }, { ...past, visibility: 'public' }, 'private').details.join(), /案内するページ 2 件.*img\/icon\.png/);
+  assert.deepEqual(stop.details, ['ページを 5 件更新しました。', '「公開を停止しています」のページを 6 か所に置きました。']);
+  assert.match(visibilityDone({ ok: true, changed: true }, { ...live, visibility: 'private' }, 'noindex').words, /公開を再開しました（公開範囲: 検索エンジンに表示しない）/);
+  assert.match(visibilityDone({ ok: true, changed: true, stubsHidden: 2, leftBehind: ['img/icon.png'] }, { ...past, visibility: 'public' }, 'private').details.join(), /案内ページ 2 件.*img\/icon\.png/);
   assert.match(visibilityDone({ ok: true, changed: false }, { ...prep, visibility: 'noindex' }, 'noindex').words, /のままです/);
   assert.deepEqual(leftWords({ ...prep, visibility: 'private', leftPublic: 0, foreign: 0 }), []);
   const lw = leftWords({ ...prep, visibility: 'private', leftPublic: 2, foreign: 1 });
   assert.deepEqual(lw.map((l) => l.kind), ['left', 'foreign']);
-  assert.match(lw[0].text, /下見の場所に、この編集サーバーが残したファイルが 2 個.*片付ける/);
-  assert.match(lw[1].text, /手で置かれたファイル.*1 個.*触りません/);
+  assert.match(lw[0].text, /確認用サイトに、WebGenEngine が作成したファイルが 2 個.*残ったファイルを削除/);
+  assert.match(lw[1].text, /WebGenEngine 以外で置かれたファイル.*1 個.*WebGenEngine は変更しない/);
   const swept = sweepDone({ ok: true, swept: 1, foreign: { count: 3, sample: ['index.html', 'a.html'] } }, { ...live, visibility: 'private' });
-  assert.match(swept.words, /サイトの根から.*1 個片付けました/);
-  assert.match(swept.details[0], /3 個あり、触っていません: index\.html、a\.html ほか/);
-  assert.match(sweepDone({ ok: true, swept: 0 }, { ...prep, visibility: 'private' }).words, /ありませんでした/);
+  assert.match(swept.words, /サイトのトップから.*1 個削除しました/);
+  assert.match(swept.details[0], /3 個あり、削除していません: index\.html、a\.html ほか/);
+  assert.match(sweepDone({ ok: true, swept: 0 }, { ...prep, visibility: 'private' }).words, /残っていませんでした/);
   assert.match(revokeDone({ ok: true, revoked: true }, prep), /もう見られません/);
-  assert.match(revokeDone({ ok: true, revoked: false }, prep), /締め出すものはありません/);
+  assert.match(revokeDone({ ok: true, revoked: false }, prep), /取り消す閲覧はありません/);
 });
 
 test('the switch\'s look says how the two are shown after it', () => {
   assert.deepEqual(readPreview({ ok: true, ready: true, problems: [], visibility: { notes: ['a', 3, 'b'] } }).visibilityNotes, ['a', 'b']);
   assert.deepEqual(readPreview({ ok: true, ready: true, problems: [] }).visibilityNotes, []);
-  assert.match(switchDetails({ stubsHidden: 2 }).join(), /案内ページ 2 件は、過去のサイトが非公開なので/);
+  assert.match(switchDetails({ stubsHidden: 2 }).join(), /案内ページ 2 件は、過去のエディションが非公開のため/);
 });

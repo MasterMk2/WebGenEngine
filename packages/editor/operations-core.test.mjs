@@ -28,7 +28,7 @@ test('a field\'s value is sent without seconds; anything else is no value', () =
 
 test('how long ago, from the server\'s time', () => {
   const now = 1_000_000_000_000;
-  assert.equal(ago(now - 20_000, now), 'たったいま');
+  assert.equal(ago(now - 20_000, now), 'たった今');
   assert.equal(ago(now - 3 * 60_000, now), '3 分前');
   assert.equal(ago(now - 5 * 3_600_000, now), '5 時間前');
   assert.equal(ago(now - 3 * 86_400_000, now), '3 日前');
@@ -40,14 +40,14 @@ test('a schedule\'s words: waiting, a newer draft, published since, failed', () 
   assert.equal(scheduleWords({ ...s, newer: true }).kind, 'newer');
   assert.match(scheduleWords({ ...s, newer: true }).text, /予約した版より新しい下書き/);
   assert.equal(scheduleWords({ ...s, newer: true, superseded: true }).kind, 'superseded');
-  assert.match(scheduleWords({ ...s, failed: 'path-occupied' }).text, /書いていないファイル/);
+  assert.match(scheduleWords({ ...s, failed: 'path-occupied' }).text, /WebGenEngine 以外で置かれたファイル/);
   assert.match(scheduleWords({ ...s, failed: 'form-closed' }).text, /お問い合わせフォームがありました/);
   assert.equal(scheduleMark(s), '予約 12月3日（木）10:00');
   assert.match(scheduleMark({ ...s, failed: 'incomplete' }), /失敗/);
 });
 
 test('refusals of a schedule in words, the past with the site\'s time now', () => {
-  assert.match(scheduleRefusal({ reason: 'past', now: '2026-12-02T12:00' }), /いま 12月2日（水）12:00/);
+  assert.match(scheduleRefusal({ reason: 'past', now: '2026-12-02T12:00' }), /現在時刻：12月2日（水）12:00/);
   assert.match(scheduleRefusal({ reason: 'path-occupied', path: 'x.html' }), /x\.html/);
   assert.equal(scheduleRefusal({ reason: 'network' }), null);
   assert.equal(zoneWords('Asia/Tokyo'), '日本時間');
@@ -59,19 +59,19 @@ test('cron\'s state: never, stale, ok, with an older PHP and last time\'s proble
   assert.equal(cronWords({ state: 'never', lastRun: null, now }).kind, 'never');
   const stale = cronWords({ state: 'stale', now, staleMinutes: 15, lastRun: { at: now - 40 * 60_000, phpVersion: '8.3.1', errors: [] }, webPhpVersion: '8.3.9' });
   assert.equal(stale.kind, 'stale');
-  assert.match(stale.text, /最後に動いたのは 40 分前です/);
+  assert.match(stale.text, /最後の実行は 40 分前です/);
   assert.deepEqual(stale.notes, []);
   const old = cronWords({ state: 'ok', now, lastRun: { at: now - 60_000, phpVersion: '8.0.30', errors: ['publish: x'] }, webPhpVersion: '8.3.9' });
   assert.equal(old.kind, 'ok');
-  assert.match(old.text, /最後に動いたのは 1 分前）/);
-  assert.match(cronWords({ state: 'ok', now, lastRun: { at: now, phpVersion: '8.3.9', errors: [] }, webPhpVersion: '8.3.9' }).text, /最後に動いたのはたったいま）/);
+  assert.match(old.text, /最後の実行は 1 分前）/);
+  assert.match(cronWords({ state: 'ok', now, lastRun: { at: now, phpVersion: '8.3.9', errors: [] }, webPhpVersion: '8.3.9' }).text, /最後の実行はたった今）/);
   assert.equal(old.notes.length, 2);
   assert.match(old.notes[0], /8\.0\.30/);
 });
 
 test('notes under the command', () => {
   assert.deepEqual(commandNotes({ php: '/usr/bin/php8.3', checked: true, versioned: true, env: false }), []);
-  assert.match(commandNotes({ php: '/usr/local/bin/php', checked: true, versioned: false, env: false })[0], /版が付いていません/);
+  assert.match(commandNotes({ php: '/usr/local/bin/php', checked: true, versioned: false, env: false })[0], /バージョンが含まれていません/);
   assert.match(commandNotes({ php: '/opt/php/bin/php8.3', checked: false, versioned: true, env: false })[0], /推測/);
   assert.match(commandNotes({ php: 'x', checked: true, versioned: true, env: true })[0], /環境変数/);
   assert.deepEqual(commandNotes(undefined), []);
@@ -84,6 +84,6 @@ test('sizes, refusals of a backup and the restore question', () => {
   assert.match(backupRefusal('busy'), /少し待って/);
   assert.equal(backupRefusal('other'), null);
   const q = restoreQuestion({ local: '2026-12-01T00:00' }, 2026);
-  assert.equal(q.title, '12月1日（火）0:00 の状態に戻しますか？');
+  assert.equal(q.title, '12月1日（火）0:00 の時点に復元しますか？');
   assert.match(q.lines[0], /取り消せません/);
 });

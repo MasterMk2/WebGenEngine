@@ -43,7 +43,7 @@ const NAMES = {
   Divider: '区切り線', Quote: '引用', Details: '折りたたみ',
 };
 const ATTRS = {
-  padding: '上下の余白', background: '背景色', width: 'コンテンツの幅', direction: '並べる向き', align: '揃え', justify: '位置揃え',
+  padding: '上下の余白', background: '背景色', width: 'コンテンツの幅', direction: '並べる向き', align: '揃え', justify: '並べる位置',
   gap: '間隔', wrap: '折り返し', columns: '列数', level: '見出しのレベル', size: '文字サイズ', href: 'リンク先',
   variant: 'ボタンの種類', src: '画像', alt: '代替テキスト（読み上げ用）', ratio: '縦横比', surface: '枠のスタイル', scope: '見出しの対象',
   'aria-label': 'メニューの名前（読み上げ用）', 'aria-current': '現在地の表示',
@@ -55,9 +55,9 @@ const ATTRS_OF = {
   Embed: { src: '埋め込むアドレス', title: '説明（読み上げ用）' },
   // A list of things of a data type (data.md §4): their names, as types.json declares them.
   Collection: {
-    type: '表示するデータの種類', group: 'グループ分けの項目（空ならグループ分けしない）', level: '最上位の見出しレベル', view: '表示形式', switch: 'グループの切り替え方',
-    titles: 'グループの見出し', frame: 'ロゴの枠', caption: '表のタイトル（表形式のときだけ）',
-    narrow: 'スマホ表示での表の形', head: '表の見出し行の色', stripes: '表の縞模様', target: 'リンクの開き方',
+    type: '表示するデータの種類', group: '分類する項目（空なら分類しない）', level: '最上位の見出しレベル', view: '表示形式', switch: '分類の切り替え方',
+    titles: '分類の見出し', frame: 'ロゴの枠', caption: '表のタイトル（表形式のときだけ）',
+    narrow: 'スマホ表示での表の形', head: '表の見出し行の色', stripes: '表の縞模様', target: 'アドレス項目のリンクの開き方',
   },
   Table: { narrow: 'スマホ表示での形', head: '見出し行の色', stripes: '1 行おきに色を付ける' },
   // A menu that folds on a phone, and the page being shown marked by the server (rendering.md §7.13).
@@ -76,7 +76,7 @@ const VALUES = {
   narrow: '狭い', normal: '標準', wide: '広い', full: '全幅', auto: '元のまま', sm: '小', md: '中', lg: '大',
   card: 'カード', notice: 'お知らせ枠', row: 'この行の見出し', col: 'この列の見出し', page: '現在地として目立たせる',
   // How a list of data is shown, and how its groups are switched (data.md §9.2).
-  cards: 'カード', table: '表', logos: 'ロゴを並べる', links: 'グループの見出しへのリンク', filter: '絞り込みボタン', tabs: 'タブ（グループごとに表示）',
+  cards: 'カード', table: '表', logos: 'ロゴを並べる', links: '分類の見出しへのリンク', filter: '絞り込みボタン', tabs: 'タブ（分類ごとに表示）',
   // Looks for a site's own look (rendering.md §7.11, data.md §9.11).
   accent: '上に線のカード', xl: '特大（表示用）', muted: '控えめ', wider: 'もっと広い', outline: '枠線で囲む',
   'full-narrow': 'スマホ表示だけ全幅', stack: '項目名の下に内容を並べる', _blank: '新しいタブで開く', menu: '開閉するメニュー（プラグイン「メニューの開閉」）', list: '縦に並べる（開閉しない）', eager: 'すぐ読み込む（画面の最初に出る画像）', hidden: '表示しない（読み上げには残す）', square: '正方形（大きさはテーマ）',
@@ -1286,10 +1286,10 @@ function fillLinkBox(href) {
       status('PDF をアップロードしました。「' + ok.textContent + '」で設定します', 'ok');
       picker.input.focus();
     });
-    actions.append(button('PDF を選ぶ…', () => file.click()), file);
+    actions.append(button('PDF を選択…', () => file.click()), file);
   }
   if (existing) actions.append(button('リンクを解除', removeLink));
-  actions.append(button('やめる', () => closeLinkBox(true)));
+  actions.append(button('キャンセル', () => closeLinkBox(true)));
   linkBox.replaceChildren(label, picker.el, hint, problem, actions);
   picker.input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
@@ -1722,7 +1722,7 @@ const collectionLabel = (props) => {
   const view = { table: '・表', logos: '・ロゴ' }[props.view] ?? '';
   if (!type) return `データ一覧：${props.type}（このデータの種類はありません。何も表示されません）`;
   // Grouped by a field that is no choice of the type: the server leaves the list empty.
-  if (props.group && groupChoices(type, props.group).some((c) => c.missing)) return `データの一覧：${type.label}${view}（項目「${props.group}」ではグループ分けできません。何も表示されません）`;
+  if (props.group && groupChoices(type, props.group).some((c) => c.missing)) return `データ一覧：${type.label}${view}（項目「${props.group}」では分類できません。何も表示されません）`;
   return `データ一覧：${type.label}${view}（公開すると、公開中の${type.label}がここに表示されます）`;
 };
 // The language switch's frame (i18n.md §4): what it will hold, or that this site has one language.
@@ -2003,7 +2003,7 @@ function onItemKey(e) {
   if (e.key === 'Tab') {
     // Lists do not nest yet, so Tab does not indent; it stays in the item rather than leaving it.
     e.preventDefault();
-    status('リストの中にリストはまだ作れません（字下げは 1 段だけです）');
+    status('リストの中にリストはまだ作成できません（字下げは 1 段だけです）');
     return true;
   }
   return false;
@@ -2187,7 +2187,7 @@ function collectionFields(name, props, path) {
   const select = document.createElement('select');
   for (const c of choices) select.add(new Option(sourceShown() && c.value !== '' && !c.missing ? `${c.label} (${c.value})` : c.label, c.value));
   select.value = props[name] ?? '';
-  const row = field(name === 'type' ? '表示するデータの種類' : 'グループ分けの項目', name, select);
+  const row = field(name === 'type' ? '表示するデータの種類' : '分類する項目', name, select);
   const nodes = [row];
   // A type not declared says it for both (its grouping cannot be right either).
   if (choices.some((c) => c.missing && c.value === select.value) && (name === 'type' || type !== null)) {
@@ -2196,7 +2196,7 @@ function collectionFields(name, props, path) {
     note.id = `f-${name}-problem`;
     note.textContent = name === 'type'
       ? 'このデータの種類はサイトにありません。このままでは公開しても何も表示されません。データの種類を選び直してください。'
-      : 'この項目ではグループ分けできません（選択肢の項目ではありません）。このままでは公開しても何も表示されません。項目を選び直してください。';
+      : 'この項目では分類できません（選択肢の項目ではありません）。このままでは公開しても何も表示されません。項目を選び直してください。';
     select.setAttribute('aria-describedby', note.id);
     select.setAttribute('aria-invalid', 'true');
     nodes.push(note);
@@ -2307,7 +2307,7 @@ function renderProps() {
   if (node.type === 'Collection') {
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = '表示形式の「表」はデータの種類に表の列があるとき、「ロゴを並べる」はロゴの画像があるときに使えます（無いと何も表示されません）。ロゴは、1 つ目のグループが大きく、2 つ目が中くらい、3 つ目からは小さく並びます。グループの切り替え方の「絞り込みボタン」と「タブ」は、プラグイン「一覧の絞り込み」を有効にしたサイトで使えます（無効のときは、グループの見出しへのリンクになります）。リンクの開き方を「新しいタブで開く」にすると、サイトの外へのリンクが新しいタブで開きます。';
+    note.textContent = '表示形式の「表」はデータの種類に表の列があるとき、「ロゴを並べる」はロゴの画像があるときに使えます（無いと何も表示されません）。ロゴは、1 つ目の分類が大きく、2 つ目が中くらい、3 つ目からは小さく並びます。分類の切り替え方の「絞り込みボタン」と「タブ」は、プラグイン「一覧の絞り込み」を有効にしたサイトで使えます（無効のときは、分類の見出しへのリンクになります）。表のタイトルは、表示形式が「表」のときに表の上に表示されます。アドレス項目のリンクの開き方を「新しいタブで開く」にすると、アドレスの項目から作るリンク（ロゴ・カードのボタン・表）が新しいタブで開きます（データどうしのリンクと分類へのリンクは同じタブのまま）。';
     panel.append(note);
   }
   if (node.type === 'LangSwitch') {
@@ -2324,8 +2324,8 @@ function renderProps() {
     note.textContent = node.type === 'Field'
       ? '見出しは入力欄の上（チェックボックスは横）に表示されます。必須にすると「必須」の印が付き、空のままでは送信できません。識別名はフォームの中で重複しないようにします。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを自動で入力できます。'
       : formsOn
-        ? '送信された内容は、一覧画面の「お問い合わせ」に届きます（メールでは通知しません）。識別名はこのページの中で重複しないようにします。欄は ＋ で追加し、欄を選ぶと種類や必須を変更できます。プレビューでは送信できません。'
-        : 'このサーバーの構成では、フォームの送信先がありません。公開すると「このフォームは、いまは送れません」と表示され、送信ボタンは押せません。送信先は、公開サイトのアドレス（siteUrl）をサーバー管理者が設定すると使えるようになります。';
+        ? '送信された内容は、一覧画面の「お問い合わせ」に届きます。メールで知らせるには、お問い合わせ画面の「通知の設定」でオンにします。識別名はこのページの中で重複しないようにします。欄は ＋ で追加し、欄を選ぶと種類や必須を変更できます。プレビューでは送信できません。'
+        : 'このサーバーの構成では、フォームの送信先がありません。公開すると「このフォームは、いまは送れません」と表示され、送信ボタンは押せません。送信先は、WebGenEngine 単独で動かし、サーバー管理者が公開サイトのアドレスを設定すると使えるようになります。';
     panel.append(note);
   }
   if (node.type === 'Embed') {
@@ -2831,7 +2831,7 @@ function uploadControl(path) {
     }, path);
     status('画像を挿入しました。代替テキストも入力してください', 'ok');
   });
-  wrap.append(button('画像を選ぶ…', () => input.click()), input);
+  wrap.append(button('画像を選択…', () => input.click()), input);
   return wrap;
 }
 
@@ -2878,7 +2878,7 @@ function documentControl(path) {
     }, path);
     status(plain && label ? 'PDF をリンクしました。ボタンの文字はファイル名から付けています。プレビューで編集できます' : 'PDF をリンクしました。ボタンを押すと、この PDF が開きます', 'ok');
   });
-  wrap.append(button('PDF を選ぶ…', () => input.click()), input);
+  wrap.append(button('PDF を選択…', () => input.click()), input);
   // Below the row, not beside the button, so it reads as one paragraph.
   const note = document.createElement('p');
   note.className = 'note';
@@ -2962,7 +2962,7 @@ async function publish() {
     if (res.reason === 'blocked') status(WAF_HELP, 'error');
     else if (res.reason === 'network') status('サーバーに接続できないため、公開できませんでした。接続を確認して、もう一度押してください', 'error');
     // A file this editor did not write is never replaced (site.md §4).
-    else if (res.reason === 'path-occupied') status(`アドレス（${addressShown(res.path ?? '')}）に、エディタ以外で置かれたファイルがあるため公開できません。アドレスを変更するか、サイトの管理者に相談してください`, 'error');
+    else if (res.reason === 'path-occupied') status(`アドレス（${addressShown(res.path ?? '')}）に、WebGenEngine 以外で置かれたファイルがあるため公開できません。アドレスを変更するか、サーバー管理者にファイルの削除か移動を依頼してください`, 'error');
     else status(serverMessage(res, '公開できませんでした。もう一度押してください'), 'error');
     if (signedOut(res)) offerSignIn();
     review?.refused(res);
@@ -3041,7 +3041,7 @@ async function undoPublish(versionId, unpublish = false) {
 
 // Asked first: the page leaves the public site at once, and one click does not bring it back.
 async function unpublishPage(versionId) {
-  const what = hasParts && isPart(pageId) ? 'ヘッダー・フッターを非公開にしますか？\nすべてのページから消えます。' : 'このページを非公開にしますか？\nサイトに表示されなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。';
+  const what = hasParts && isPart(pageId) ? 'ヘッダー・フッターを非公開にしますか？\nすべてのページに表示されなくなります。' : 'このページを非公開にしますか？\nサイトに表示されなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。';
   if (!window.confirm(what)) return;
   await undoPublish(versionId, true);
 }

@@ -23,7 +23,7 @@ const SAMPLE_SOURCE = `<Section padding="lg">
   <Button href="/">くわしく見る</Button>
 </Section>
 `;
-const THEME_REFUSED = 'この組み合わせは、サーバーのテーマ（theme.json）と合わせると使えない形になるため、公開できません。片方の枠をテーマのままにせず両方を選ぶか、サイトの運営者に伝えてください';
+const THEME_REFUSED = 'この組み合わせは、サイトのテーマと合わせると使えないため、公開できません。本文と見出しの両方でフォントを選ぶか、サーバー管理者に連絡してください';
 // The previews show what is published, inert: Html and embeds as frames, nothing loaded but the fonts.
 const PREVIEW_CSS = `
 .wge-edit-raw { padding: 12px; border: 1px dashed currentColor; font: 12px ui-monospace, monospace; opacity: 0.7; }
@@ -95,8 +95,8 @@ function drawList() {
   ];
   for (const kind of ['system', 'google']) {
     const words = kind === 'system'
-      ? [KIND_WORDS.system, '読み込みはありません。端末によって形が変わります。']
-      : [`${KIND_WORDS.google}（外部から読み込みます）`, '公開したページを開くと、閲覧者の端末が Google につながり、書体を読み込みます。この画面も、見本を出すために Google から読み込みます。'];
+      ? [KIND_WORDS.system, '読み込みは不要です。端末によって見た目が変わります。']
+      : [`${KIND_WORDS.google}（外部から読み込みます）`, '公開したページを開くと、閲覧者の端末が Google からフォントを読み込みます。この画面でも、プレビューのために Google から読み込みます。'];
     const id = `group-${kind}`;
     const group = el('div', { className: `font-group font-group-${kind}`, role: 'group' }, el('h3', { id, textContent: words[0] }), el('p', { className: 'posts-hint', textContent: words[1] }));
     group.setAttribute('aria-labelledby', id);
@@ -106,7 +106,7 @@ function drawList() {
   // A font the list no longer has (a newer WGE): said, and the theme's is checked.
   const gone = draftDesign().fonts?.[slot];
   if (gone !== undefined && fonts.fontOf(gone) === null) {
-    groups.unshift(el('p', { className: 'design-note problem', textContent: `下書きの${SLOT_WORDS[slot]}の書体（${gone}）は、候補から外れました。テーマの書体で出ています。選び直してください。` }));
+    groups.unshift(el('p', { className: 'design-note problem', textContent: `下書きの${SLOT_WORDS[slot]}のフォント（${gone}）は候補から削除されたため、テーマのフォントで表示しています。選び直してください。` }));
   }
   list.replaceChildren(...groups);
 }
@@ -180,7 +180,7 @@ function drawActions() {
 function drawHistory() {
   const list = $('history-list');
   if (state.history.length === 0) {
-    list.replaceChildren(el('li', { className: 'empty', textContent: 'まだ公開していません。いまはテーマのままの書体です。' }));
+    list.replaceChildren(el('li', { className: 'empty', textContent: 'まだ公開していません。現在はテーマのフォントです。' }));
     return;
   }
   list.replaceChildren(...state.history.map((v) => {
@@ -239,7 +239,7 @@ function save() {
     if (res.reason === 'conflict') {
       state.draft = res.draft;
       drawAll();
-      status('publish-status', 'ほかの管理者が下書きを変えていたので、その下書きを読み直しました。見比べてから選び直してください。', 'error');
+      status('publish-status', 'ほかの管理者が下書きを変更していたため、その下書きを再読み込みしました。確認してから選び直してください。', 'error');
     } else if (signedOut(res)) {
       offerSignIn(() => save());
     } else {
@@ -256,20 +256,20 @@ async function publish() {
   if (unsaved) await save();
   if (unsaved) {
     drawActions();
-    status('publish-status', '下書きを保存できなかったので、公開しませんでした。つながってから、もう一度押してください。', 'error');
+    status('publish-status', '下書きを保存できなかったため、公開しませんでした。接続を確認してから、もう一度押してください。', 'error');
     return;
   }
   const res = await call('/design/publish', { revision: state.draft.revision });
   if (res.ok) {
     await load();
     const n = res.live.n;
-    status('publish-status', publishedWords('publish', res.written), 'ok', { label: '元に戻す', run: () => undo(n) });
+    status('publish-status', publishedWords('publish', res.written), 'ok', { label: '公開を取り消す', run: () => undo(n) });
     return;
   }
   if (res.reason === 'stale' || res.reason === 'same') await load();
   else drawActions();
-  status('publish-status', res.reason === 'stale' ? 'ほかの管理者が下書きを変えていました。読み直したので、見比べてからもう一度押してください。'
-    : res.reason === 'same' ? '公開中のデザインと同じなので、公開しませんでした。'
+  status('publish-status', res.reason === 'stale' ? 'ほかの管理者が下書きを変更していました。再読み込みしたので、確認してからもう一度押してください。'
+    : res.reason === 'same' ? '公開中のフォントと同じため、公開しませんでした。'
       : res.reason === 'theme' ? `${THEME_REFUSED}（${res.problem?.key ?? ''}）。`
         : said(res, '公開できませんでした。もう一度押してください。'), 'error');
 }
@@ -284,7 +284,7 @@ async function undo(n, button = null) {
   }
   if (button) button.disabled = false;
   if (res.reason === 'not-live') await load();
-  status('publish-status', res.reason === 'not-live' ? 'その版は、もう公開中ではありません。履歴を読み直しました。' : said(res, '公開を取り消せませんでした。もう一度押してください。'), 'error');
+  status('publish-status', res.reason === 'not-live' ? 'その版はすでに公開中ではありません。履歴を再読み込みしました。' : said(res, '公開を取り消せませんでした。もう一度押してください。'), 'error');
 }
 
 // ------------------------------------------------------------ what the previews show
@@ -313,7 +313,7 @@ async function showPage(id) {
     } catch {
       shown = samplePage();
       $('sample-page').value = '';
-      status('publish-status', 'そのページの公開中の版を読めませんでした。見本の文で見比べます。', 'error');
+      status('publish-status', 'そのページの公開中の版を読み込めませんでした。サンプルの文章で表示します。', 'error');
     }
   }
   drawPreview('live', liveDesign());
@@ -326,7 +326,7 @@ async function showPage(id) {
 function loadSampleFonts() {
   const hrefs = [...stylesheets(state.theme), sampleStylesheet(fonts)].filter((h) => h !== null);
   let failures = 0;
-  const say = () => note('sample-note', failures > 0 ? '見本の書体を読み込めませんでした（Google などにつながらないため）。見本は端末の書体で出しています。公開したページでは、閲覧者の端末が読み込みます。' : '');
+  const say = () => note('sample-note', failures > 0 ? 'サンプルのフォントを読み込めませんでした（Google などに接続できないため）。端末のフォントで表示しています。公開したページでは、閲覧者の端末が読み込みます。' : '');
   for (const href of hrefs) {
     const link = el('link', { rel: 'stylesheet', href });
     link.addEventListener('error', () => {
@@ -349,13 +349,13 @@ function loadSampleFonts() {
 async function load() {
   const res = await call('/design');
   if (!res.ok) {
-    status('status', said(res, res.reason === 'not-found' ? 'このサイトでは、デザインを画面から変えられません。' : 'デザインを読み込めませんでした。開き直してください。'), 'error');
+    status('status', said(res, res.reason === 'not-found' ? 'このサイトでは、画面からフォントを変更できません。' : 'フォントの設定を読み込めませんでした。開き直してください。'), 'error');
     $('design-body').hidden = true;
     return false;
   }
   state = { theme: res.theme, draft: res.draft, live: res.live, history: res.history };
   const gone = [...goneIds(fonts, liveDesign())];
-  status('status', gone.length > 0 ? `公開中のデザインの書体（${gone.join('、')}）は候補から外れたため、テーマの書体で出ています。選び直して公開してください。` : '', gone.length > 0 ? 'error' : '');
+  status('status', gone.length > 0 ? `公開中のフォント（${gone.join('、')}）は候補から削除されたため、テーマのフォントで表示されています。選び直して公開してください。` : '', gone.length > 0 ? 'error' : '');
   $('design-body').hidden = false;
   drawAll();
   return true;
@@ -375,13 +375,13 @@ const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === false) {
-  status('status', said(ping, 'サーバーにつながりません。しばらくしてから開き直してください。'), 'error');
+  status('status', said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
 } else {
   showAccount(ping.account);
   const name = ping.siteName ?? ping.blogTitle;
   if (typeof name === 'string') {
-    $('site-name').textContent = `${name} のデザイン`;
-    document.title = `${name} – デザイン`;
+    $('site-name').textContent = `${name} のフォント`;
+    document.title = `${name} – フォント`;
   }
   let list;
   [list, schema, baseCss] = await Promise.all([

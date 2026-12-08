@@ -20,9 +20,9 @@ export class StoreError extends Error {
 
 // What the editor says when a page cannot be opened from the server and the API gave no words.
 const LOAD_WORDS = {
-  network: 'サーバーにつながりませんでした。しばらくしてから開き直してください。',
+  network: 'サーバーに接続できませんでした。しばらくしてから開き直してください。',
   // An answer not of the API: a WAF's page, which stops the same request again (server.md §2.3).
-  blocked: 'サーバーの答えを読めませんでした。サーバーの防御機能（WAF）が読み込みを止めた可能性があります。サーバーの管理画面で、この管理画面の場所を WAF の対象から外してください。',
+  blocked: 'サーバーの応答を読み込めませんでした。サーバーの防御機能（WAF）が止めた可能性があります。サーバーの管理画面で、この管理画面のアドレスを WAF の対象から除外してください。',
   forbidden: 'このページを開く権限がありません。',
   unauthenticated: 'ログインの期限が切れました。ログインし直してから開き直してください。',
   unavailable: 'サーバーが一時的に使えません。しばらくしてから開き直してください。',

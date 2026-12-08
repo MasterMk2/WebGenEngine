@@ -225,15 +225,15 @@ export function planStarter(kind, listed) {
   for (const page of pagesOf(kind)) {
     const there = page.key === 'top' ? pages.find((p) => p.id === 'top') : pages.find((p) => p.path === page.path || p.livePath === page.path);
     if (!there) steps.push({ ...page, kind: 'page', action: 'create', reason: '' });
-    else if (page.key === 'top' && !there.published && there.savedAt == null) steps.push({ ...page, kind: 'page', action: 'replace', reason: '開いただけで何も書いていなければ、置き換えます（中身があれば、そのままにします）' });
-    else if (page.key === 'top') steps.push({ ...page, kind: 'page', action: 'skip', reason: there.published ? '公開中のトップページがあるので、そのままにします' : '書きかけのトップページがあるので、そのままにします' });
-    else steps.push({ ...page, kind: 'page', action: 'skip', reason: `同じアドレスに「${there.title}」があるので作りません。メニューにはそのページを入れます` });
+    else if (page.key === 'top' && !there.published && there.savedAt == null) steps.push({ ...page, kind: 'page', action: 'replace', reason: '開いただけで何も入力していなければ置き換えます（内容があれば、そのままにします）' });
+    else if (page.key === 'top') steps.push({ ...page, kind: 'page', action: 'skip', reason: there.published ? '公開中のトップページがあるため、そのままにします' : '編集中のトップページがあるため、そのままにします' });
+    else steps.push({ ...page, kind: 'page', action: 'skip', reason: `同じアドレスに「${there.title}」があるため作成しません。メニューにはそのページへのリンクを追加します` });
   }
   for (const [id, title] of [[HEADER, 'ヘッダー'], [FOOTER, 'フッター']]) {
     const part = parts.find((p) => p.id === id);
     if (!part || !part.loaded) steps.push({ key: id, kind: 'part', id, title, action: 'create', reason: '' });
-    else if (!part.published && part.savedAt == null) steps.push({ key: id, kind: 'part', id, title, action: 'replace', reason: '開いただけで何も書いていなければ、置き換えます（中身があれば、そのままにします）' });
-    else steps.push({ key: id, kind: 'part', id, title, action: 'skip', reason: part.published ? `公開中の${title}があるので、そのままにします` : `書きかけの${title}があるので、そのままにします` });
+    else if (!part.published && part.savedAt == null) steps.push({ key: id, kind: 'part', id, title, action: 'replace', reason: '開いただけで何も入力していなければ置き換えます（内容があれば、そのままにします）' });
+    else steps.push({ key: id, kind: 'part', id, title, action: 'skip', reason: part.published ? `公開中の${title}があるため、そのままにします` : `編集中の${title}があるため、そのままにします` });
   }
   return steps;
 }

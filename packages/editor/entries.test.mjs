@@ -262,12 +262,12 @@ test('back to what is saved, the line no longer says a change waits or cannot be
   await entries.open('data-event-a');
   // Not saved yet in this form: a value that cannot be saved, then the saved one again.
   typeInto('f-name', 'x'.repeat(201));
-  assert.equal(saveLine(), '直すまで保存しません');
+  assert.equal(saveLine(), '修正するまで保存されません');
   typeInto('f-name', '合成の合唱');
   assert.equal(saveLine(), '');
   // Written and taken back before the wait is over: nothing waits, nothing is sent.
   typeInto('f-name', '合成の合唱 1');
-  assert.equal(saveLine(), '書いています…');
+  assert.equal(saveLine(), '未保存の変更があります');
   typeInto('f-name', '合成の合唱');
   assert.equal(saveLine(), '');
   await sleep(900);
@@ -277,7 +277,7 @@ test('back to what is saved, the line no longer says a change waits or cannot be
   await sleep(900);
   assert.equal(saveLine(), '保存しました');
   typeInto('f-name', 'x'.repeat(201));
-  assert.equal(saveLine(), '直すまで保存しません');
+  assert.equal(saveLine(), '修正するまで保存されません');
   typeInto('f-name', '合成の合唱 2');
   assert.equal(saveLine(), '保存しました');
   assert.deepEqual(api.saves.map((s) => nameOf(s.source)), ['合成の合唱 2']);

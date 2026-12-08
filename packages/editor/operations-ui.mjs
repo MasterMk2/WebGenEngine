@@ -41,7 +41,7 @@ const yearOf = (local) => Number(String(local ?? '').slice(0, 4)) || null;
 export async function scheduleInEditor({ pageId, revision, ready, status }) {
   let info = await call('/schedules');
   if (info.ok !== true) return null;
-  const open = el('button', { type: 'button', id: 'schedule-open', className: 'needs-publish', textContent: '日時を指定して公開', title: 'いまの内容を、決めた日時に公開する' });
+  const open = el('button', { type: 'button', id: 'schedule-open', className: 'needs-publish', textContent: '日時を指定して公開', title: '今の内容を、指定した日時に公開' });
   open.addEventListener('click', () => openDialog());
   document.getElementById('publish')?.after(open);
   const bar = el('p', { className: 'schedule-bar', hidden: true });
@@ -72,7 +72,7 @@ export async function scheduleInEditor({ pageId, revision, ready, status }) {
     drawn = key;
     bar.className = `schedule-bar ${words.kind}`;
     const actions = [];
-    if (words.kind === 'newer') actions.push(button('いまの下書きで予約し直す', () => schedule(s.local), 'needs-publish'));
+    if (words.kind === 'newer') actions.push(button('今の下書きで予約し直す', () => schedule(s.local), 'needs-publish'));
     if (words.kind === 'failed') actions.push(button('日時を指定し直す', () => openDialog(), 'needs-publish'));
     actions.push(button('予約を取り消す', cancel, 'needs-publish'));
     // When it does change, a button that had the focus hands it to the new one of the same name.
@@ -99,7 +99,7 @@ export async function scheduleInEditor({ pageId, revision, ready, status }) {
       return scheduleRefusal(res) ?? said(res, '予約できませんでした。もう一度押してください');
     }
     await reload();
-    status(`${localLabel(at, yearOf(info.now))} に公開する予約をしました。それまでの書き換えは、予約した内容に入りません`, 'ok', { label: '予約を取り消す', run: cancel });
+    status(`${localLabel(at, yearOf(info.now))} に公開を予約しました。これ以降の変更は、予約した内容に含まれません`, 'ok', { label: '予約を取り消す', run: cancel });
     return null;
   }
 
@@ -116,13 +116,13 @@ export async function scheduleInEditor({ pageId, revision, ready, status }) {
     const problem = el('p', { className: 'posts-status error' });
     problem.setAttribute('role', 'status');
     const ok = el('button', { type: 'submit', className: 'primary', textContent: '予約する' });
-    const quit = el('button', { type: 'button', textContent: 'やめる' });
+    const quit = el('button', { type: 'button', textContent: 'キャンセル' });
     quit.addEventListener('click', () => d.close());
-    const notes = [el('p', { className: 'note', id: 'schedule-note', textContent: 'いまの内容（保存した下書き）を、この日時に公開します。あとで書き換えても、時刻に出るのは予約した内容です。サーバーが 5 分ごとに確かめるので、数分遅れることがあります。' })];
-    if (info.cron && info.cron !== 'ok') notes.push(el('p', { className: 'note warn', textContent: 'いまサーバーの cron（自動の処理）が動いていないため、時刻を過ぎても、だれかが編集画面を開くまで公開されません。' }));
+    const notes = [el('p', { className: 'note', id: 'schedule-note', textContent: '今の内容（保存済みの下書き）を、この日時に公開します。あとで変更しても、公開されるのは予約した内容です。公開は数分遅れることがあります。' })];
+    if (info.cron && info.cron !== 'ok') notes.push(el('p', { className: 'note warn', textContent: '現在サーバーの定期実行（cron）が停止しているため、時刻を過ぎても、だれかが編集画面を開くまで公開されません。' }));
     form.append(
       el('h2', { id: 'schedule-title', textContent: '日時を指定して公開' }),
-      el('label', { htmlFor: 'schedule-at', textContent: `公開する日時（${zoneWords(info.timeZone)}）` }),
+      el('label', { htmlFor: 'schedule-at', textContent: `公開日時（${zoneWords(info.timeZone)}）` }),
       input,
       ...notes,
       problem,
@@ -133,7 +133,7 @@ export async function scheduleInEditor({ pageId, revision, ready, status }) {
       e.preventDefault();
       const at = fieldValue(input.value);
       if (!at) {
-        problem.textContent = '日付と時刻を入れてください。';
+        problem.textContent = '日付と時刻を入力してください。';
         input.focus();
         return;
       }
@@ -172,7 +172,7 @@ export async function scheduleInEditor({ pageId, revision, ready, status }) {
         const res = await call(`/pages/${pageId}/unschedule`, {});
         await reload();
         if (res.ok) bar.hidden = true;
-        return res.ok ? `${localLabel(s.local, yearOf(info.now))} の予約は、いま公開したので取り消しました` : null;
+        return res.ok ? `${localLabel(s.local, yearOf(info.now))} の予約を、今公開したため取り消しました` : null;
       }
       return null;
     },
@@ -216,12 +216,12 @@ export async function markScheduled(refresh) {
 export async function showOperations() {
   const status = await call('/cron');
   if (status.ok !== true) return;
-  const link = el('a', { className: 'link needs-admin', href: 'operations.html', textContent: 'バックアップと cron' });
+  const link = el('a', { className: 'link needs-admin', href: 'operations.html', textContent: 'バックアップと定期実行' });
   const end = document.querySelector('.toolbar .group.end');
   if (end) end.prepend(link);
   const words = cronWords(status);
   if (words.kind === 'ok') return;
-  const line = el('p', { className: `ops-banner ${words.kind}` }, words.kind === 'never' ? '設置が終わっていません。サーバーの cron がまだ一度も動いていません。' : 'サーバーの cron が止まっています。毎日のバックアップが取られていません。', ' ', el('a', { href: 'operations.html', textContent: words.kind === 'never' ? 'cron を登録する' : 'cron の状態を見る' }));
+  const line = el('p', { className: `ops-banner ${words.kind}` }, words.kind === 'never' ? 'セットアップが完了していません。サーバーの cron がまだ一度も実行されていません。' : 'サーバーの cron が停止しています。毎日のバックアップが行われていません。', ' ', el('a', { href: 'operations.html', textContent: words.kind === 'never' ? 'cron を登録' : 'cron の状態を確認' }));
   line.setAttribute('role', 'status');
   document.querySelector('main')?.prepend(line);
 }
@@ -244,15 +244,15 @@ export async function cronPanel(box, { untilRun = false, heading = 'h3' } = {}) 
       copied.textContent = 'コピーしました。';
     } catch {
       getSelection()?.selectAllChildren(code);
-      copied.textContent = 'コピーできませんでした。選んだコマンドを Ctrl+C でコピーしてください。';
+      copied.textContent = 'コピーできませんでした。選択したコマンドを Ctrl+C でコピーしてください。';
     }
   }, '', 'コマンドをコピー');
   const copied = el('span', { className: 'posts-hint' });
   copied.setAttribute('aria-live', 'polite');
-  const check = button('動いたか確かめる', () => load());
+  const check = button('動作を確認', () => load());
   const commandBox = el('div', { className: 'ops-command-box' },
     el(heading, { textContent: '登録するコマンド' }),
-    el('p', { className: 'posts-hint', textContent: 'サーバーの管理画面の「cron」で、5 分ごと（*/5 * * * *）に次のコマンドを 1 件登録します。' }),
+    el('p', { className: 'posts-hint', textContent: 'サーバーの管理画面の「cron」で、次のコマンドを 5 分ごと（*/5 * * * *）の実行で登録してください。' }),
     el('div', { className: 'ops-command-row' }, code, copy),
     copied,
     notes,
@@ -264,14 +264,14 @@ export async function cronPanel(box, { untilRun = false, heading = 'h3' } = {}) 
     const status = await call('/cron');
     if (status.ok !== true) {
       if (signedOut(status)) offerSignIn(load);
-      state.textContent = said(status, 'cron の状態を読めませんでした。');
+      state.textContent = said(status, 'cron の状態を読み込めませんでした。');
       state.className = 'ops-state error';
       return status;
     }
     const words = cronWords(status);
-    state.textContent = untilRun && words.kind !== 'never' ? `${words.text} 設置が終わりました。` : untilRun ? '設置はまだ終わっていません。下のコマンドをサーバーの cron に登録してください。cron が最初に動いたことを、ここで確かめます（20 秒ごと）。' : words.text;
+    state.textContent = untilRun && words.kind !== 'never' ? `${words.text} セットアップが完了しました。` : untilRun ? 'セットアップはまだ完了していません。下のコマンドをサーバーの cron に登録してください。cron の初回の実行を、ここで自動的に確認します（20 秒ごと）。' : words.text;
     state.className = `ops-state ${words.kind}`;
-    code.textContent = status.command?.command ?? '（このサーバーでは分かりません）';
+    code.textContent = status.command?.command ?? '（このサーバーでは取得できません）';
     notes.replaceChildren(...[...words.notes, ...commandNotes(status.command)].map((t) => el('li', { textContent: t })));
     if (untilRun) {
       clearTimeout(timer);

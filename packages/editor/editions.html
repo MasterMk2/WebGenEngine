@@ -3,74 +3,74 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>年のサイト – WebGenEngine</title>
+<title>エディション – WebGenEngine</title>
 <link rel="stylesheet" href="editor.css">
 </head>
 <body class="posts-body">
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
-  <span class="page-name">年のサイト</span>
+  <span class="page-name">エディション</span>
   <div class="group end">
-    <a class="link" href="posts.html">‹ 一覧へ戻る</a>
+    <a class="link" href="posts.html">‹ 一覧に戻る</a>
   </div>
 </header>
 <main class="posts">
   <section aria-labelledby="editions-title">
-    <h1 id="editions-title">年のサイト</h1>
-    <p class="posts-hint">サイト一式を年ごとに持ちます。公開中のサイトの横で次の年のサイトを準備し、準備中のものは検索には出ない下見の場所で確かめます。できたら、今のサイトと入れ替えます。</p>
+    <h1 id="editions-title">エディション</h1>
+    <p class="posts-hint">サイト全体を年ごとのエディションとして管理します。次のエディションは確認用サイトで準備・確認し、できあがったら公開を切り替えます。</p>
     <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
     <div class="edition-notice" id="notice" role="status" tabindex="-1" hidden></div>
     <p class="edition-switching" id="switching" role="status" hidden>
-      <span>今、サイトの入れ替えなどが動いています。終わるまで、年のサイトを変える操作は待ってください（終わると、この一覧が新しくなります）。</span>
-      <button type="button" id="reload">読み直す</button>
+      <span>公開の切り替えなどの処理中です。終わるまで、エディションを変更する操作はお待ちください（終わると一覧が自動で更新されます）。</span>
+      <button type="button" id="reload">再読み込み</button>
     </p>
     <ul class="post-list edition-list" id="edition-list" aria-labelledby="editions-title"></ul>
   </section>
   <section aria-labelledby="last-switch-title" id="last-switch" class="last-switch" hidden>
-    <h2 id="last-switch-title">直前の入れ替え</h2>
+    <h2 id="last-switch-title">直前の切り替え</h2>
     <p class="last-switch-line" id="last-switch-line"></p>
-    <p class="edition-tools"><button type="button" id="undo-open" aria-expanded="false" aria-controls="undo-panel">この入れ替えを取り消す</button></p>
+    <p class="edition-tools"><button type="button" id="undo-open" aria-expanded="false" aria-controls="undo-panel">この切り替えを取り消す</button></p>
     <div id="undo-panel"></div>
   </section>
   <section aria-labelledby="new-title" id="new-section" hidden>
-    <h2 id="new-title">新しい年のサイトを作る</h2>
+    <h2 id="new-title">新しいエディションを作成</h2>
     <form class="new-post edition-form" id="new-edition" novalidate>
       <div class="form-field">
-        <label for="new-label">名札</label>
+        <label for="new-label">表示名</label>
         <input id="new-label" maxlength="60" autocomplete="off" aria-describedby="new-label-note">
-        <p class="posts-hint" id="new-label-note">画面に出る名前です（例: 2027 年のサイト）。</p>
+        <p class="posts-hint" id="new-label-note">管理画面に表示される名前です（例: 2027 年度）。</p>
       </div>
       <div class="form-field">
         <label for="new-id">アドレスに使う名前</label>
         <input id="new-id" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" aria-describedby="new-id-note">
-        <p class="posts-hint" id="new-id-note">英小文字・数字・ハイフンで書きます（例: 2027）。下見の場所と編集の画面のアドレスに入ります。あとから変えられません。</p>
+        <p class="posts-hint" id="new-id-note">英小文字・数字・ハイフンで入力します（例: 2027）。確認用サイトと編集画面のアドレスに使われます。あとから変更できません。</p>
       </div>
       <fieldset class="form-field form-choices">
-        <legend>作り方</legend>
-        <label><input type="radio" name="way" value="copy" checked> 写して作る <span class="choice-note">ページ・ヘッダーとフッター・見た目を写し、下書きにします</span></label>
-        <label><input type="radio" name="way" value="look"> 見た目だけ写す <span class="choice-note">テーマ・データの型・プラグインだけ写し、ページは白紙から作ります</span></label>
-        <label><input type="radio" name="way" value="blank"> 白紙から <span class="choice-note">何も写しません</span></label>
+        <legend>作成方法</legend>
+        <label><input type="radio" name="way" value="copy" checked> コピーして作成 <span class="choice-note">ページ・ヘッダーとフッター・見た目をコピーし、下書きとして作成します</span></label>
+        <label><input type="radio" name="way" value="look"> 見た目だけコピー <span class="choice-note">色・スタイル、データの種類、プラグインだけをコピーし、ページは空の状態から作成します</span></label>
+        <label><input type="radio" name="way" value="blank"> 空の状態から <span class="choice-note">何もコピーしません</span></label>
       </fieldset>
       <div class="form-field" id="from-field">
-        <label for="from">写し元</label>
+        <label for="from">コピー元</label>
         <select id="from"></select>
         <p class="posts-hint problem-note" id="from-note" hidden></p>
       </div>
       <fieldset class="form-field form-choices" id="what-field">
-        <legend>写すもの</legend>
-        <label><input type="checkbox" id="copy-pages" checked> サイトのページ（トップと対訳を含む）</label>
+        <legend>コピーする内容</legend>
+        <label><input type="checkbox" id="copy-pages" checked> サイトのページ（トップページと翻訳ページを含む）</label>
         <label><input type="checkbox" id="copy-parts" checked> ヘッダーとフッター</label>
-        <label><input type="checkbox" id="copy-look" checked> 見た目（テーマ・データの型・プラグイン）</label>
-        <label><input type="checkbox" id="copy-design" checked> 書体（デザイン）</label>
+        <label><input type="checkbox" id="copy-look" checked> 見た目（色・スタイル、データの種類、プラグイン）</label>
+        <label><input type="checkbox" id="copy-design" checked> フォント</label>
         <div class="entry-types" id="entry-types-field" hidden>
-          <p class="entry-types-title" id="entry-types-title">一覧のデータの件</p>
+          <p class="entry-types-title" id="entry-types-title">データ</p>
           <div id="entry-types" role="group" aria-labelledby="entry-types-title"></div>
-          <p class="posts-hint" id="entry-types-note">件は年ごとに入れ替わることが多いので、はじめは写しません。要る型だけ選んでください。</p>
+          <p class="posts-hint" id="entry-types-note">データは年ごとに変わることが多いため、初期状態ではコピーしません。必要なデータの種類だけ選んでください。</p>
         </div>
       </fieldset>
       <div class="edition-plan" id="plan" aria-live="polite"></div>
       <div class="form-actions">
-        <button type="submit" class="primary" id="create">作る</button>
+        <button type="submit" class="primary" id="create">作成</button>
         <p class="posts-status" id="create-status" role="status" aria-live="polite"></p>
       </div>
     </form>

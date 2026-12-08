@@ -94,7 +94,7 @@ return [
     // __DIR__ . '/../public_html'.
     'siteDir' => '',
     // The rest of these, down to 'sitePageType', may be left '': admins then choose them on the
-    // editor's screen ("サイトの設定"), right after the first admin is made. A value written here
+    // editor's screen ("サイト設定"), right after the first admin is made. A value written here
     // comes first, and the screen shows it without letting it be changed (site-settings.md).
     // A site of pages with a header and footer: its name ('' for none). With a blog in it, the
     // blog's title too; a blog alone: its title only.
@@ -170,12 +170,12 @@ WebGenEngine をレンタルサーバーに置く（docs/design/standalone.md §
 2. {$where}
    {$name} の名前は推測されにくいように乱数にしてあります。変えずに使ってください。
 3. {$name}/settings.php に、編集画面のアドレス・公開サイトのアドレス・公開サイトのフォルダを書きます。
-4. {$name}/data/first-admin.txt を作り、20 文字以上の合言葉を 1 行で書きます。
-   合言葉はほかで使っていないものにし、人に教えません。最初の管理者を作ると、このファイルは消えます。
-5. ブラウザで編集画面のアドレスを開き、「最初の管理者を作る」から合言葉・名前・パスワードを入れます。
+4. {$name}/data/first-admin.txt を作り、20 文字以上のセットアップ用パスフレーズを 1 行で書きます。
+   セットアップ用パスフレーズはほかで使っていないものにし、人に教えません。最初の管理者を作ると、このファイルは消えます。
+5. ブラウザで編集画面のアドレスを開き、「最初の管理者を作成」からセットアップ用パスフレーズ・ユーザー名・パスワードを入れます。
    画面が、公開フォルダの中に置いた WebGenEngine のファイルがブラウザから読めないことを確かめます。
-   続けて、サイトの形（ホームページ・ブログ・両方）と名前を画面で決めます。名前・アイコン・言語・テーマ・データの型は
-   あとから「サイトの設定」などの画面で変えられるので、settings.php に書かなくてかまいません（書けば、そちらが先です）。
+   続けて、サイトの種類（ホームページ・ブログ・両方）と名前を画面で決めます。名前・アイコン・言語・テーマ・データの種類は
+   あとから「サイト設定」などの画面で変えられるので、settings.php に書かなくてかまいません（書けば、そちらが先です）。
 6. 公開サイトのフォルダの .htaccess に、WebGenEngine が区画（そのフォルダでスクリプトを動かさない設定）を足します。
    そのフォルダにすでに PHP などのスクリプト（問い合わせフォームなど）があるときは、止めないよう区画を足さず、
    画面でそのことを知らせます。足すかどうかは settings.php の siteHtaccess で決められます。

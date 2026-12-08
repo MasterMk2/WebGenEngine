@@ -19,9 +19,9 @@ test('ping names the edition, in the form the server writes it', () => {
 });
 
 test('the line says which edition and what publishing does', () => {
-  assert.equal(editionLine(prepared), '2027 年のサイト（準備中）を直しています。公開すると、検索には出ない試しの場所に出ます。');
-  assert.equal(editionLine({ ...prepared, label: '2026 年のサイト', state: 'live' }), '2026 年のサイト（公開中）を直しています。');
-  assert.equal(editionLine({ ...prepared, state: 'past' }), '2027 年のサイト（過去）です。読むだけで、直せません。');
+  assert.equal(editionLine(prepared), '2027 年のサイト（準備中）を編集しています。公開すると確認用サイトに表示されます（検索エンジンには表示されません）。');
+  assert.equal(editionLine({ ...prepared, label: '2026 年のサイト', state: 'live' }), '2026 年のサイト（公開中）を編集しています。');
+  assert.equal(editionLine({ ...prepared, state: 'past' }), '2027 年のサイト（過去）です。閲覧のみで、編集はできません。');
 });
 
 test('an editor opened without /e/<id> goes to the same page under it, hash kept', () => {
@@ -40,10 +40,10 @@ test('ping says how it is shown when it is not its state\'s own, and the line sa
   assert.deepEqual(editionOf({ wge: 1, edition: { ...prepared, visibility: 'private' } }), { ...prepared, visibility: 'private' });
   assert.deepEqual(editionOf({ wge: 1, edition: { ...prepared, visibility: 'other' } }), prepared, 'not a way: none said');
   const live = { id: '2026', label: '2026 年のサイト', state: 'live' };
-  assert.equal(editionLine({ ...live, visibility: 'private' }), '2026 年のサイト（公開中・停止中）を直しています。公開すると非公開の置き場に出ます。サイトには「公開を停止しています」のページが出たままです。');
-  assert.equal(editionLine({ ...prepared, visibility: 'private' }), '2027 年のサイト（準備中）を直しています。公開すると非公開の置き場に出て、委員に見せるリンクでだけ見られます。');
-  assert.equal(editionLine({ ...live, visibility: 'noindex' }), '2026 年のサイト（公開中）を直しています。公開するとサイトに出ます（検索エンジンには出しません）。');
-  assert.equal(editionLine({ ...prepared, visibility: 'public' }), '2027 年のサイト（準備中）を直しています。公開すると、下見の場所に出ます（検索エンジンにも出ます）。');
-  assert.equal(editionLine(live), '2026 年のサイト（公開中）を直しています。', 'its own: as before');
-  assert.equal(editionLine({ id: '2025', label: '2025 年のサイト', state: 'past', visibility: 'private' }), '2025 年のサイト（過去）です。読むだけで、直せません。');
+  assert.equal(editionLine({ ...live, visibility: 'private' }), '2026 年のサイト（公開中・停止中）を編集しています。公開すると非公開の保管場所に置かれ、サイトには「公開を停止しています」のページが表示されたままです。');
+  assert.equal(editionLine({ ...prepared, visibility: 'private' }), '2027 年のサイト（準備中）を編集しています。公開すると非公開の保管場所に置かれ、「関係者に見せる」からだけ見られます。');
+  assert.equal(editionLine({ ...live, visibility: 'noindex' }), '2026 年のサイト（公開中）を編集しています。公開するとサイトに表示されます（検索エンジンには表示されません）。');
+  assert.equal(editionLine({ ...prepared, visibility: 'public' }), '2027 年のサイト（準備中）を編集しています。公開すると確認用サイトに表示されます（検索エンジンにも表示されます）。');
+  assert.equal(editionLine(live), '2026 年のサイト（公開中）を編集しています。', 'its own: as before');
+  assert.equal(editionLine({ id: '2025', label: '2025 年のサイト', state: 'past', visibility: 'private' }), '2025 年のサイト（過去）です。閲覧のみで、編集はできません。');
 });

@@ -63,10 +63,10 @@ test('the preview\'s links: none, one, or the operator\'s and Google\'s, & as a 
 });
 
 test('the words after publishing and taking back, and the editor\'s field', () => {
-  assert.equal(publishedWords('publish', 3), 'デザインを公開しました。公開中のページ 3 件を書き直しました。');
-  assert.equal(publishedWords('undo'), '公開を取り消して、前のデザインに戻しました。');
+  assert.equal(publishedWords('publish', 3), 'フォントを公開しました。公開中のページ 3 件を更新しました。');
+  assert.equal(publishedWords('undo'), '公開を取り消し、前のフォントに戻しました。');
   const designed = fonts.apply(theme, { fonts: { heading: 'zen-maru-gothic' } });
-  assert.deepEqual(fontValueWords(fonts, designed), { body: '本文の書体（ゴシック・端末）', heading: '見出しの書体（Zen Maru Gothic・Google）' });
+  assert.deepEqual(fontValueWords(fonts, designed), { body: '本文のフォント（ゴシック・端末）', heading: '見出しのフォント（Zen Maru Gothic・Google）' });
 });
 
 test('the line that the fonts could not be loaded: not where the roles are not known (behind a front)', () => {

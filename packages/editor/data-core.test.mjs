@@ -115,13 +115,13 @@ test('a name typed for a new thing: nothing typed, a name, and what is wrong wit
   assert.deepEqual(readKey('event', ' Stage 2 ', taken), { key: 'stage-2', problem: null });
   assert.deepEqual(readKey('event', 'ｓｔａｇｅ　２', taken), { key: 'stage-2', problem: null });
   assert.match(readKey('event', 'コーラス', taken).problem, /^日本語などは使えません。.*（例: event-1）。$/);
-  assert.match(readKey('event', '---', taken).problem, /^英小文字・数字をハイフンでつないで書きます（例: event-1）。$/);
-  assert.match(readKey('event', 'a.b', taken).problem, /^英小文字・数字をハイフンでつないで書きます/);
-  assert.equal(readKey('event', 'Stage 1', taken).problem, '「stage-1」はもう使われています（削除したものを含みます）。別の名前にしてください。');
+  assert.match(readKey('event', '---', taken).problem, /^英小文字・数字をハイフンでつないで入力してください（例: event-1）。$/);
+  assert.match(readKey('event', 'a.b', taken).problem, /^英小文字・数字をハイフンでつないで入力してください/);
+  assert.equal(readKey('event', 'Stage 1', taken).problem, '「stage-1」はすでに使われています（ゴミ箱のデータを含む）。別の名前にしてください。');
   // The longest name the server takes, and one more: said with its length.
   assert.equal(keyMax('event'), 53);
   assert.deepEqual(readKey('event', 'x'.repeat(53)), { key: 'x'.repeat(53), problem: null });
-  assert.equal(readKey('event', 'x'.repeat(54)).problem, '53 文字までです（いま 54 文字）。');
+  assert.equal(readKey('event', 'x'.repeat(54)).problem, '53 文字以内にしてください（現在 54 文字）。');
   // What is read is what the server takes.
   for (const typed of [' Stage 2 ', 'ｓｔａｇｅ２', 'a_b c', 'x'.repeat(53)]) {
     assert.notEqual(entryId('event', readKey('event', typed).key), null);
@@ -140,23 +140,23 @@ const types = [
 
 test('a list’s type is chosen from the types declared, and a value not among them is kept', () => {
   assert.deepEqual(typeChoices(types, 'event'), [{ value: 'event', label: '企画' }, { value: 'logo', label: '協力' }, { value: 'note', label: 'お知らせ' }]);
-  assert.deepEqual(typeChoices(types, 'gone').at(-1), { value: 'gone', label: 'gone（この型はありません）', missing: true });
+  assert.deepEqual(typeChoices(types, 'gone').at(-1), { value: 'gone', label: 'gone（このデータの種類はありません）', missing: true });
   assert.equal(typeChoices(types, 'gone').length, 4);
-  assert.deepEqual(typeChoices([], 'gone'), [{ value: 'gone', label: 'gone（この型はありません）', missing: true }]);
+  assert.deepEqual(typeChoices([], 'gone'), [{ value: 'gone', label: 'gone（このデータの種類はありません）', missing: true }]);
   // Two types of the same name are told apart by their ids.
   const same = [{ id: 'a', label: '一覧', fields: [] }, { id: 'b', label: '一覧', fields: [] }];
   assert.deepEqual(typeChoices(same, 'a').map((c) => c.label), ['一覧（a）', '一覧（b）']);
 });
 
 test('a list’s grouping is chosen from its type’s choice fields, and a value not among them is kept', () => {
-  assert.deepEqual(groupChoices(types[0], 'kind'), [{ value: '', label: '（分けない）' }, { value: 'kind', label: '区分' }, { value: 'day', label: '日' }]);
+  assert.deepEqual(groupChoices(types[0], 'kind'), [{ value: '', label: '（分類しない）' }, { value: 'kind', label: '区分' }, { value: 'day', label: '日' }]);
   assert.deepEqual(groupChoices(types[0], undefined).length, 3);
   // A field that is no choice, or not in the type: kept and marked.
-  assert.deepEqual(groupChoices(types[0], 'name').at(-1), { value: 'name', label: 'name（分けられない項目）', missing: true });
+  assert.deepEqual(groupChoices(types[0], 'name').at(-1), { value: 'name', label: 'name（分類できない項目）', missing: true });
   // A type without choice fields says so where "not grouped" is chosen.
-  assert.deepEqual(groupChoices(types[2], undefined), [{ value: '', label: '（分けない。この型は分けられません）' }]);
+  assert.deepEqual(groupChoices(types[2], undefined), [{ value: '', label: '（分類しない。このデータの種類は分類できません）' }]);
   // A list of a type not declared: only what it has.
-  assert.deepEqual(groupChoices(null, 'kind'), [{ value: '', label: '（分けない）' }, { value: 'kind', label: 'kind（分けられない項目）', missing: true }]);
+  assert.deepEqual(groupChoices(null, 'kind'), [{ value: '', label: '（分類しない）' }, { value: 'kind', label: 'kind（分類できない項目）', missing: true }]);
 });
 
 test('a new list is grouped by its first choice field, and changing the type keeps what it can', () => {

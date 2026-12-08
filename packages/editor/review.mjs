@@ -83,7 +83,7 @@ export function reviewList(deps) {
     const box = sectionFor();
     box.hidden = items.length === 0;
     if (items.length === 0) return;
-    const heading = el('h2', { id: 'reviews-title', textContent: publisher ? `確認待ち（${items.length} 件）` : 'あなたの公開の依頼' });
+    const heading = el('h2', { id: 'reviews-title', textContent: publisher ? `確認待ち（${items.length} 件）` : 'あなたの公開依頼' });
     const list = el('ul', { className: 'post-list review-list' });
     for (const review of items) list.append(publisher ? waitingRow(review, titles) : ownRow(review, titles));
     const hint = el('p', {
@@ -97,7 +97,7 @@ export function reviewList(deps) {
 
   function titlesOf(listed) {
     const titles = new Map();
-    for (const p of [...(listed?.pages ?? []), ...(listed?.sitePages ?? []), ...(listed?.entries ?? [])]) titles.set(p.id, p.title || '（題名なし）');
+    for (const p of [...(listed?.pages ?? []), ...(listed?.sitePages ?? []), ...(listed?.entries ?? [])]) titles.set(p.id, p.title || '（タイトルなし）');
     for (const p of listed?.parts ?? []) {
       const lang = /-([a-z]{2})$/.exec(p.id)?.[1];
       const base = lang ? p.id.slice(0, -3) : p.id;
@@ -170,24 +170,24 @@ export function reviewList(deps) {
     problem.setAttribute('role', 'status');
     const diffBox = el('div', { className: 'review-diff', textContent: '読み込んでいます…' });
     diffBox.setAttribute('role', 'region');
-    diffBox.setAttribute('aria-label', '変わったところ');
+    diffBox.setAttribute('aria-label', '変更箇所');
     diffBox.tabIndex = 0;
-    const publish = el('button', { type: 'button', className: 'primary', textContent: '公開する' });
+    const publish = el('button', { type: 'button', className: 'primary', textContent: '公開' });
     const reasonId = `review-reason-${review.id}`;
     const reason = el('input', { id: reasonId, maxLength: MAX_TEXT, autocomplete: 'off' });
     const reject = el('button', { type: 'button', textContent: '差し戻す' });
     const close = el('button', { type: 'button', textContent: '閉じる' });
     close.addEventListener('click', () => d.close());
     d.append(...[
-      el('h2', { id: 'review-title', textContent: `「${title}」の公開の依頼` }),
+      el('h2', { id: 'review-title', textContent: `「${title}」の公開依頼` }),
       el('p', { className: 'review-who', textContent: `${whoOf(review.by)}・${when(review.at)}に依頼` }),
       review.note ? el('p', { className: 'review-note', textContent: `ひとこと：「${review.note}」` }) : null,
       review.changed ? el('p', { className: 'review-warn', textContent: REFUSED.changed }) : null,
-      el('h3', { textContent: review.live === null ? 'はじめての公開です。依頼された内容' : '公開中の内容との違い' }),
+      el('h3', { textContent: review.live === null ? '初めての公開です。依頼された内容' : '公開中の内容との違い' }),
       diffBox,
-      el('p', { className: 'review-open' }, el('a', { href: `index.html#p=${review.page}`, textContent: 'エディタで開いて見る' }), review.changed ? '（今の下書きが開きます）' : ''),
+      el('p', { className: 'review-open' }, el('a', { href: `index.html#p=${review.page}`, textContent: 'エディタで開く' }), review.changed ? '（今の下書きが開きます）' : ''),
       el('div', { className: 'review-answer' }, publish),
-      el('div', { className: 'review-reject' }, el('label', { htmlFor: reasonId, textContent: '差し戻すときの理由（書き手に見えます）' }), reason, reject),
+      el('div', { className: 'review-reject' }, el('label', { htmlFor: reasonId, textContent: '差し戻す理由（書き手に表示されます）' }), reason, reject),
       problem,
       el('div', { className: 'signin-buttons' }, close),
     ].filter(Boolean));
@@ -211,7 +211,7 @@ export function reviewList(deps) {
     const send = async () => {
       const text = cleanText(reason.value, true);
       if (text === null) {
-        problem.textContent = `差し戻す理由を書いてください（${MAX_TEXT} 文字まで）。`;
+        problem.textContent = `差し戻す理由を入力してください（${MAX_TEXT} 文字まで）。`;
         reason.focus();
         return;
       }
@@ -225,7 +225,7 @@ export function reviewList(deps) {
       }
       d.close();
       await deps.refresh();
-      deps.status(`「${title}」を差し戻しました。書き手の一覧とエディタに、理由が出ます。`, 'ok');
+      deps.status(`「${title}」を差し戻しました。書き手の一覧とエディタに理由が表示されます。`, 'ok');
     };
     reject.addEventListener('click', send);
     reason.addEventListener('keydown', (e) => {
@@ -338,7 +338,7 @@ export async function editorReview(deps) {
     bar.className = `review-bar review-${line.tone}`;
     bar.replaceChildren(line.text);
     if (review.state === 'open' && review.mine) bar.append(' ', button('依頼を取り下げる', withdraw));
-    if (review.state === 'open' && canPublish() && !review.mine) bar.append(' ', el('a', { href: 'posts.html', textContent: '一覧で確認する' }));
+    if (review.state === 'open' && canPublish() && !review.mine) bar.append(' ', el('a', { href: 'posts.html', textContent: '一覧で確認' }));
   }
 
   async function withdraw() {

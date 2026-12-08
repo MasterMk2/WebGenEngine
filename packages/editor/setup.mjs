@@ -31,19 +31,19 @@ if (state.ok === true && state.open === true) {
   $('check-form').hidden = false;
   $('setup-passphrase').focus();
 } else if (state.reason === 'done') {
-  status('管理者はもういます。');
-  const login = Object.assign(document.createElement('a'), { className: 'link', href: 'login.html', textContent: 'ログインする' });
+  status('管理者はすでに登録されています。');
+  const login = Object.assign(document.createElement('a'), { className: 'link', href: 'login.html', textContent: 'ログイン' });
   $('setup-status').append(' ', login);
 } else {
-  status(said(state, 'このサーバーでは、画面から管理者を作れません。'), 'error');
+  status(said(state, 'このサーバーでは、画面から管理者を作成できません。'), 'error');
 }
 
 $('check-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  status('確かめています…');
+  status('確認しています…');
   const res = await call('/setup/check', { passphrase: $('setup-passphrase').value });
   if (!res.ok) {
-    status(said(res, '合言葉を確かめられませんでした。'), 'error');
+    status(said(res, 'セットアップ用パスフレーズを確認できませんでした。'), 'error');
     $('setup-passphrase').select();
     return;
   }
@@ -53,15 +53,15 @@ $('check-form').addEventListener('submit', async (e) => {
     if (await readable(path)) open.push(path);
   }
   if (open.length > 0) {
-    status(`WebGenEngine のフォルダの中身がブラウザから読めます（${open.join('、')}）。.htaccess が効いていないか、置き場所が違います。サイトの運営者が直すまで、管理者は作れません。`, 'error');
+    status(`WebGenEngine のフォルダの内容がブラウザから読み取れる状態です（${open.join('、')}）。.htaccess が有効になっていないか、配置場所が誤っています。サーバー管理者が修正するまで、管理者は作成できません。`, 'error');
     return;
   }
   passphrase = $('setup-passphrase').value;
   $('check-form').hidden = true;
   $('admin-form').hidden = false;
   $('probe-note').textContent = (res.probes ?? []).length > 0
-    ? `公開フォルダの中に置いた WebGenEngine のファイル（${res.probes.length} つ）が、ブラウザから読めないことを確かめました。`
-    : 'WebGenEngine のフォルダは、この編集画面の公開フォルダの外にあります（ほかのサイトの公開フォルダの中に置いたときは、そちらでも .htaccess が読ませないことを運営者が確かめてください）。';
+    ? `公開フォルダ内の WebGenEngine のファイル（${res.probes.length} 件）がブラウザから読み取れないことを確認しました。`
+    : 'WebGenEngine のフォルダは、この編集画面の公開フォルダの外にあります（ほかのサイトの公開フォルダ内に置いた場合は、そちらでも .htaccess で読み取りが禁止されていることをサーバー管理者が確認してください）。';
   status('');
   $('setup-name').focus();
 });
@@ -69,24 +69,24 @@ $('check-form').addEventListener('submit', async (e) => {
 $('admin-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if ($('setup-password').value !== $('setup-again').value) {
-    status('パスワードが 2 つで違います。同じものを入れてください。', 'error');
+    status('パスワードが一致しません。同じパスワードを入力してください。', 'error');
     return;
   }
   const res = await call('/setup', { passphrase, name: $('setup-name').value, password: $('setup-password').value });
   if (!res.ok) {
-    status(said(res, '管理者を作れませんでした。'), 'error');
+    status(said(res, '管理者を作成できませんでした。'), 'error');
     return;
   }
   passphrase = '';
   $('admin-form').hidden = true;
-  const notes = [`${res.account.name} を管理者にして、ログインしました。ほかの人は「アカウント」から足せます。`];
-  notes.push(res.passphraseRemoved ? '合言葉のファイルは消しました。もう使えません。' : '合言葉はもう使えませんが、ファイルを消せませんでした。サーバーの first-admin.txt を消してください。');
+  const notes = [`${res.account.name} を管理者として作成し、ログインしました。ほかのユーザーは、画面右上の自分の名前から開く「アカウント」画面で追加できます。`];
+  notes.push(res.passphraseRemoved ? 'セットアップ用パスフレーズのファイルを削除しました。このパスフレーズはもう使えません。' : 'セットアップ用パスフレーズはもう使えませんが、ファイルを削除できませんでした。サーバーの first-admin.txt を削除してください。');
   notes.push({
-    written: '公開サイトのフォルダに .htaccess の区画（スクリプトを動かさない設定）を書きました。',
-    kept: '公開サイトのフォルダの .htaccess は、すでに WebGenEngine の区画を持っていました。',
-    skipped: `公開サイトのフォルダにスクリプトがある${(res.siteScripts ?? []).length > 0 ? `（${res.siteScripts.join('、')}）` : ''}ため、止めないよう .htaccess の区画を書きませんでした。そのフォルダでは今までどおりスクリプトが動きます。区画を書くかどうかは、サイトの運営者が settings.php の siteHtaccess で決めます。`,
-    off: '公開サイトのフォルダの .htaccess は、設定（siteHtaccess）のとおり書きませんでした。',
-  }[res.siteHtaccess] ?? '公開サイトのフォルダに .htaccess を書けませんでした。サイトの運営者が、区画（docs/design/standalone.md §8.2）を置いてください。');
+    written: '公開サイトのフォルダの .htaccess に、スクリプトを実行しない設定を書き込みました。',
+    kept: '公開サイトのフォルダの .htaccess には、すでに WebGenEngine の設定がありました。',
+    skipped: `公開サイトのフォルダにスクリプトがある${(res.siteScripts ?? []).length > 0 ? `（${res.siteScripts.join('、')}）` : ''}ため、それを止めないよう .htaccess に設定を書き込みませんでした。そのフォルダでは今までどおりスクリプトが動きます。書き込むかどうかは、サーバー管理者が settings.php の siteHtaccess で設定します。`,
+    off: '設定（siteHtaccess）に従い、公開サイトのフォルダの .htaccess には書き込みませんでした。',
+  }[res.siteHtaccess] ?? '公開サイトのフォルダの .htaccess に書き込めませんでした。サーバー管理者が、設置の手順書（README.txt の 6.）に従って設定を追加してください。');
   if (res.enroll === true) {
     // Where the second step is required, it is set up before the editor opens (standalone.md §10.3).
     notes.push('このサイトでは、ログインに 2 段階認証が必須です。次の画面で、スマートフォンの認証アプリを設定してください。');
@@ -95,9 +95,9 @@ $('admin-form').addEventListener('submit', async (e) => {
   } else if ((await call('/settings')).firstTime === true) {
     // The kind of site and its name are chosen next, when settings.php left them to the screen (site-settings.md §5).
     // (With the second step required, the editor sends there once it is set up.)
-    notes.push('次に、サイトの形（ホームページ・ブログ）と名前を決めます。');
+    notes.push('次に、サイトの種類（ホームページ・ブログ）と名前を設定します。');
     $('done-next').href = 'settings.html';
-    $('done-next').textContent = 'サイトの形と名前を決める';
+    $('done-next').textContent = 'サイトの種類と名前を設定';
   }
   $('done-notes').replaceChildren(...notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })));
   $('done').hidden = false;
@@ -106,7 +106,7 @@ $('admin-form').addEventListener('submit', async (e) => {
   // check every 20 seconds until the first run is recorded.
   const cron = Object.assign(document.createElement('section'), { className: 'ops-setup' });
   cron.setAttribute('aria-labelledby', 'setup-cron-title');
-  cron.append(Object.assign(document.createElement('h2'), { id: 'setup-cron-title', textContent: '最後に：cron を登録する' }));
+  cron.append(Object.assign(document.createElement('h2'), { id: 'setup-cron-title', textContent: '最後に：定期実行（cron）を登録' }));
   $('done').querySelector('a.link')?.before(cron);
   await cronPanel(cron, { untilRun: true });
 });

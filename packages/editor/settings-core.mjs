@@ -14,7 +14,7 @@ export const KIND_WORDS = {
   site: { title: 'ホームページ', hint: '会社・お店・団体の紹介のように、ページを並べたサイトです。ヘッダーとフッターをすべてのページで共通にします。' },
   blog: { title: 'ブログ', hint: '日付のある記事を、新しい順に並べたサイトです。' },
   'site-blog': { title: 'ホームページとブログ', hint: 'ホームページの中に、お知らせなどのブログ（/blog/）を置きます。' },
-  none: { title: '決まっていません', hint: '' },
+  none: { title: '未設定', hint: '' },
 };
 
 /**
@@ -23,14 +23,14 @@ export const KIND_WORDS = {
  * (SiteAdmin::KEYS) is shown by adding its row here (site-settings.md §8).
  */
 export const FIELDS = [
-  ['name', 'サイトの名前', 'ヘッダーやブラウザのタブ、検索結果に出ます。', 'names'],
-  ['blogTitle', 'ブログの名前', '記事の一覧の見出しと、ブラウザのタブに出ます（例: お知らせ、ブログ）。', 'names'],
-  ['langs', '言語', '英語のページも作るときに選びます。主な言語のページから、もう一方の言語の訳を作れるようになります。', 'langs'],
-  ['nameEn', '英語でのサイトの名前', '英語のページのヘッダーなどに出ます。空なら、サイトの名前のままです。', 'langs'],
-  ['nameJa', '日本語でのサイトの名前', '日本語のページのヘッダーなどに出ます。空なら、サイトの名前のままです。', 'langs'],
-  ['icon', 'アイコン', 'ブラウザのタブやブックマーク、スマートフォンのホーム画面に出る小さな画像です。正方形の画像を選んでください。', 'share'],
-  ['image', '共有の画像', 'SNS やチャットでページのリンクが共有されたときに出る画像です。横長（1200×630 ピクセルほど）を勧めます。ページに画像があれば、そのページではそちらが出ます。', 'share'],
-  ['pageType', 'ページの種類（共有されたときの扱い）', 'リンクが共有されたとき、ページを何として紹介するかです。迷ったら「サイト」のままで構いません。', 'share'],
+  ['name', 'サイト名', 'ヘッダー、ブラウザのタブ、検索結果に表示されます。', 'names'],
+  ['blogTitle', 'ブログ名', '記事一覧の見出しとブラウザのタブに表示されます（例: お知らせ、ブログ）。', 'names'],
+  ['langs', '言語', '英語のページも作成するときに選びます。メインの言語のページから、もう一方の言語の翻訳を作成できるようになります。', 'langs'],
+  ['nameEn', 'サイト名（英語）', '英語のページのヘッダーなどに表示されます。空欄のときはサイト名を使います。', 'langs'],
+  ['nameJa', 'サイト名（日本語）', '日本語のページのヘッダーなどに表示されます。空欄のときはサイト名を使います。', 'langs'],
+  ['icon', 'アイコン', 'ブラウザのタブ、ブックマーク、スマートフォンのホーム画面に表示される小さな画像です。正方形の画像を選んでください。', 'share'],
+  ['image', '共有用の画像', 'SNS やチャットでページのリンクが共有されたときに表示される画像です。横長（1200×630 ピクセル程度）をおすすめします。画像のあるページでは、そのページの画像が表示されます。', 'share'],
+  ['pageType', 'ページの種類（共有されたときの扱い）', 'リンクが共有されたときに、ページを何として紹介するかを選びます。迷ったときは「サイト」のままにしてください。', 'share'],
 ];
 
 /** The choices of a field that is chosen, not typed: [value, words]. */
@@ -120,9 +120,9 @@ export function sentValues(s, kind, fixed = []) {
  */
 export function siteProblems(s, kind, fixed = []) {
   const out = {};
-  if (kind === 'none') out.kind = 'サイトの形を選んでください。';
-  if (named(kind) && (s.name ?? '').trim() === '') out.name = 'サイトの名前を入れてください。';
-  if (blogged(kind) && (s.blogTitle ?? '').trim() === '') out.blogTitle = 'ブログの名前を入れてください。';
+  if (kind === 'none') out.kind = 'サイトの種類を選んでください。';
+  if (named(kind) && (s.name ?? '').trim() === '') out.name = 'サイト名を入力してください。';
+  if (blogged(kind) && (s.blogTitle ?? '').trim() === '') out.blogTitle = 'ブログ名を入力してください。';
   for (const [k, words] of Object.entries(settingsProblems({ ...Object.fromEntries(SETTING_KEYS.map((x) => [x, ''])), ...s }, null))) {
     if (!fixed.includes(k) && out[k] === undefined && shownFields(kind, s.langs).includes(k)) out[k] = words;
   }
@@ -140,7 +140,7 @@ export function siteSettingsBody(s, fixed, hash) {
 /** The server's refusal on the field it names (or the kind's), in the screen's words: as an edition's settings are refused. */
 export function siteRefusal(res) {
   const why = settingsRefusal(res);
-  if (res?.reason === 'forbidden') return { field: null, text: 'サイトの設定を変えられるのは管理者だけです。' };
+  if (res?.reason === 'forbidden') return { field: null, text: 'サイト設定を変更できるのは管理者だけです。' };
   return why;
 }
 
@@ -172,12 +172,12 @@ export function previewOf(value, siteUrl = null) {
  */
 export function kindNote(loaded) {
   const byFile = loaded.fixed.includes('name') || loaded.fixed.includes('blogTitle');
-  if (loaded.fixed.includes('name') && loaded.fixed.includes('blogTitle')) return 'サイトの形は、設定ファイル（settings.php）で決まっています。';
+  if (loaded.fixed.includes('name') && loaded.fixed.includes('blogTitle')) return 'サイトの種類は、サーバーの設定ファイル（settings.php）で決まっています。';
   if (loaded.published) {
     return loaded.kinds.includes('site-blog') && loaded.kind === 'site'
-      ? '一度公開したので、ほかの形にはできません（公開したページのアドレスが変わるため）。ホームページにブログを足すことだけができます。'
-      : '一度公開したので、サイトの形は変えられません（公開したページのアドレスが変わるため）。';
+      ? '公開済みのため、ほかの種類には変更できません（公開したページのアドレスが変わるため）。ホームページにブログを追加することだけできます。'
+      : '公開済みのため、サイトの種類は変更できません（公開したページのアドレスが変わるため）。';
   }
-  if (byFile) return '設定ファイル（settings.php）で決まっている名前があるため、選べる形が限られます。';
-  return 'まだ何も公開していないので、形を変えられます。一度公開すると変えられなくなります。';
+  if (byFile) return 'サーバーの設定ファイル（settings.php）で決まっている名前があるため、選べる種類が限られます。';
+  return 'まだ何も公開していないため、種類を変更できます。一度公開すると変更できなくなります。';
 }

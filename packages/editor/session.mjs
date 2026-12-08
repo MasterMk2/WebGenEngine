@@ -97,7 +97,7 @@ export function showAccount(a, { beforeSignOut } = {}) {
   who.className = 'link';
   who.href = 'account.html';
   who.textContent = `${a.name}（${ROLE_NAMES[a.role] ?? a.role}）`;
-  who.title = a.can.includes('admin') ? '自分のパスワード・利用者の管理' : '自分のパスワード';
+  who.title = a.can.includes('admin') ? 'アカウント設定・ユーザー管理' : 'アカウント設定';
   const out = document.createElement('button');
   out.type = 'button';
   out.textContent = 'ログアウト';
@@ -138,7 +138,7 @@ export function offerSignIn(retry) {
   again.className = 'primary';
   again.textContent = 'ログインし直す';
   again.addEventListener('click', () => signInAgain());
-  banner.append('ログインの期限が切れました。書いた内容はこの画面に残っています。', again);
+  banner.append('ログインの期限が切れました。編集中の内容はこの画面に残っています。', again);
   document.querySelector('.toolbar')?.append(banner);
 }
 
@@ -156,7 +156,7 @@ function signInAgain() {
   const label = Object.assign(document.createElement('label'), { htmlFor: 'signin-again-password', textContent: 'パスワード' });
   const password = Object.assign(document.createElement('input'), { id: 'signin-again-password', type: 'password', autocomplete: 'current-password', required: true });
   // The second step (standalone.md §10.2): asked for once the password is right.
-  const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'signin-again-code', textContent: '確認コード（認証アプリの 6 桁、または予備のコード）', hidden: true });
+  const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'signin-again-code', textContent: '確認コード（認証アプリの 6 桁、またはバックアップコード）', hidden: true });
   const code = Object.assign(document.createElement('input'), { id: 'signin-again-code', type: 'text', inputMode: 'numeric', autocomplete: 'one-time-code', spellcheck: false, maxLength: 20, hidden: true });
   const problem = Object.assign(document.createElement('p'), { className: 'posts-status error' });
   problem.setAttribute('role', 'status');
@@ -189,7 +189,7 @@ function signInAgain() {
     }
     if (res.enroll === true) {
       // Signed in, but the second step must be set up first: on one's own page, in another tab, so this one keeps what was written.
-      problem.replaceChildren('続けるには、2 段階認証の設定が必要です。', Object.assign(document.createElement('a'), { href: 'account.html#second-factor', target: '_blank', className: 'link', textContent: 'アカウントの画面を新しいタブで開く' }), '。設定が終わったら、もう一度ログインしてください。');
+      problem.replaceChildren('続けるには、2 段階認証の設定が必要です。', Object.assign(document.createElement('a'), { href: 'account.html#second-factor', target: '_blank', className: 'link', textContent: 'アカウント画面を新しいタブで開く' }), '。設定が終わったら、もう一度ログインしてください。');
       code.hidden = true;
       codeLabel.hidden = true;
       return;
