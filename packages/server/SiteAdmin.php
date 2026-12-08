@@ -37,7 +37,7 @@ final class SiteAdmin
         'analytics' => 'siteAnalytics',
     ];
     /** Why Google Analytics cannot be turned on where the site shares the editor's origin (analytics.md). */
-    public const ANALYTICS_REFUSED = 'アクセス解析は、ここでは有効にできません。編集画面と公開サイトが同じアドレス（オリジン）にあるため、Google のスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サイトの運営者に相談してください';
+    public const ANALYTICS_REFUSED = 'アクセス解析は、ここでは有効にできません。編集画面と公開サイトが同じアドレス（オリジン）にあるため、Google のスクリプトが管理画面と同じ権限で動いてしまいます。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください';
     /** Where the screen's settings are kept, in the data folder (as an edition's, editions.md §3). */
     public const FILE = 'site.json';
     /** The kinds of site, by whether it has a name and a blog (site.md, blog.md §1, site.md §9). */
