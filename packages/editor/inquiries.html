@@ -17,7 +17,39 @@
 <main class="posts" id="list-view">
   <section aria-labelledby="inquiries-title">
     <h1 id="inquiries-title">お問い合わせ</h1>
-    <p class="posts-hint">公開サイトのフォームから届いたものです。新しい順に並びます。メールでは知らせません。個人情報なので、対応が済んだものは削除してください（削除すると元に戻せません）。</p>
+    <p class="posts-hint">公開サイトのフォームから届いたものです。新しい順に並びます。個人情報なので、対応が済んだものは削除してください（削除すると元に戻せません）。</p>
+  </section>
+  <!-- The e-mail notices (mail.md §4): the last one not sent, for all who see the list; how they
+       are, for all; the settings, for admins only. -->
+  <p class="ops-banner" id="notify-failed" role="alert" hidden></p>
+  <div class="notify-line" id="notify-line" hidden>
+    <span id="notify-state"></span>
+    <button type="button" class="needs-admin" id="notify-open" aria-expanded="false" aria-controls="notify-panel">通知を設定する</button>
+  </div>
+  <section class="notify-panel needs-admin" id="notify-panel" aria-labelledby="notify-title" hidden>
+    <h2 id="notify-title" tabindex="-1">メールの通知</h2>
+    <p class="ops-banner" id="notify-ready" hidden></p>
+    <form class="notify-form" id="notify-form" novalidate>
+      <label class="notify-check"><input type="checkbox" id="notify-on"> お問い合わせが届いたら、メールで知らせる</label>
+      <label for="notify-to">宛先（1 行に 1 つ、5 件まで）</label>
+      <textarea id="notify-to" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" inputmode="email" aria-describedby="notify-to-hint notify-to-error"></textarea>
+      <p class="posts-hint" id="notify-to-hint">管理者や担当者のメールアドレス。例：info@example.jp</p>
+      <p class="notify-error" id="notify-to-error"></p>
+      <label class="notify-check"><input type="checkbox" id="notify-content" aria-describedby="notify-content-hint"> メールの本文に、お問い合わせの中身（名前・メールアドレス・内容など）も載せる</label>
+      <p class="posts-hint" id="notify-content-hint">載せないとき（勧めます）は、どのフォームに・いつ・何件届いたかと、この一覧へのリンクだけです。載せると、メールを開くだけで読めて、そのまま返信もできますが、個人情報がメールで送られ、メールの置き場所（メールのサーバーやスマートフォン）にも残ります。</p>
+      <div class="account-actions">
+        <button type="submit" class="primary">保存</button>
+        <button type="button" id="notify-test">上の宛先に試しに送る</button>
+      </div>
+      <p class="posts-status" id="notify-status" role="status" aria-live="polite"></p>
+    </form>
+    <p class="posts-hint" id="notify-last"></p>
+    <details class="notify-about">
+      <summary>送り元と、迷惑メールに入るとき</summary>
+      <p>送り元：<span id="notify-from">（決まっていません）</span>。サーバーの設定（settings.php の mailFrom）で変えられます。</p>
+      <p>受け取る側のメールサービスは、送り元のドメインの SPF（そのドメインのメールを送ってよいサーバーの一覧。ドメインの DNS に書きます）に、このサーバーが入っているかを見ます。入っていないと、迷惑メールとされたり、届かなかったりします。届かないときは、迷惑メールのフォルダを見てから、サーバーの会社の説明で SPF を確かめてください。</p>
+      <p>迷惑な送信が続いたときに通知が溢れないよう、通知は 1 時間に <span id="notify-per-hour">10</span> 通までです。超えた分は、上限が空いてから 1 通にまとめて知らせます。</p>
+    </details>
   </section>
   <p class="posts-status" id="status" role="status" aria-live="polite"></p>
   <!-- Many at once, after a flood of junk (forms.md §4). -->

@@ -22,13 +22,18 @@
   <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
   <form class="look-form" id="form" novalidate hidden>
     <div class="look-notes" id="notes"></div>
-    <div class="look-groups" id="groups"></div>
+    <section class="look-palette" id="palette"></section>
+    <details class="look-more" id="more">
+      <summary>詳しい設定（色の値・文字の大きさ・余白・幅など）</summary>
+      <div class="look-groups" id="groups"></div>
+    </details>
     <p class="look-other problem" id="other" role="alert" hidden></p>
     <div class="look-actions" id="actions">
       <button type="submit" class="primary" id="save">保存する</button>
       <button type="button" id="undo" hidden>直す前に戻す</button>
       <button type="button" id="defaults">既定の値にする</button>
       <p class="posts-status" id="save-status" role="status" aria-live="polite"></p>
+      <p class="look-warn" id="readable-note" hidden></p>
     </div>
   </form>
 </main>

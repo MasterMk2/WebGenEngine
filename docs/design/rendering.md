@@ -73,6 +73,7 @@
 - `space` の項目は `schema.json` の `tokens.space`、`color` などの項目は `schema.json` の `theme` で決める
 - 注（2026-12-05）: 前段の形では、運営者がファイルを置くほかに、`POST /api/editions/{id}/theme`（前段が `manage` の人にだけ通す）でも `theme.json` を置ける（editions.md §4・§6）。書く前にこの節の検査をし、前の版を `history/` に残し、公開したページを書き直す。ただし `font.stylesheet` は変えられない（今のファイルの値と同じでなければ 422 `theme-stylesheet`。下の行）。台帳（エディション）が無いサーバーには、この道は無い
 - 注（2026-12-07）: エディタの「年のサイト」から開くテーマの画面（`theme.html`。editions.md §8.5）は、欄の名前を `schema.json` から作り、値が使えるかをこの節の `validateTheme`（JS）に聞く。書体の 3 つは出さず、読んだまま送る
+- 注（2026-12-09）: その画面の上に「配色と飾り」（候補の配色・主な色・飾り・見本・読みやすさ）を足した（palettes.md）。配色はこの節の色の値の組にすぎず、テーマの形と検査は変えていない。文字と地が重なる組は `base.css` から拾い、`base.css` に新しい文字の色・地の色を足すと `packages/editor/palette-core.test.mjs` が落ちる（palettes.md §3.2）
 - `font.stylesheet` は、Web フォント（例：Google Fonts の Noto Sans JP）を読むためのもの。テーマは運営者が置くファイルなので、書く人は変えられない（前段の `manage` の道でも変えられない）。閲覧者の端末がその配信元につなぐことになる。エディタのプレビューでは読まない（前段の CSP で止まりうるため。端末の書体で出る）→ 2026-12-03 からは読む。読めなければ、端末の書体で出ていることをツールバーの下に出す（design.md §7.3。役割の分からない形＝前段の後ろでは 2026-12-04 から出さない）
 - 管理者は画面（`design.html`）で、本文と見出しの書体を候補から選べる（2026-12-03、design.md）。サーバーはそれを SQLite に持ち、このテーマの `font.body`・`font.heading`・`font.stylesheet` の上に重ねてから書き出す（`Renderer::withTheme`）。画面で何も設定していなければ、テーマはこのファイルのまま
 
@@ -113,7 +114,7 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 | `image` | `http(s)://` の絶対 URL | `og:image`。`twitter:card` を `summary_large_image` にする（無ければ `summary`） |
 | `type` | `website`（既定）か `article` | `og:type` |
 | `siteName` | 文字列（空なら書かない） | `og:site_name` |
-| `icon`（2026-11-30） | `http(s)://` の絶対 URL か、ページから見た相対のパス（`img/icon.png`・`../img/icon.png`。`?` のあとも書ける。`/` で始まるものは不可） | `<link rel="icon" href>`。`head` の行の最後（`url` が無くても書く）。サイトのアイコン（site.md §10） |
+| `icon`（2026-11-30） | `http(s)://` の絶対 URL か、ページから見た相対のパス（`img/icon.png`・`../img/icon.png`。`?` のあとも書ける）。2026-12-09 から、ホストの根からのパス（`/fest/img/icon.png`）も受け付ける（どの深さのアドレスでも出る見つからないときのページのため。site.md §11）。`//` で始まるもの（ほかのホスト）は不可 | `<link rel="icon" href>`。`head` の行の最後（`url` が無くても書く）。サイトのアイコン（site.md §10） |
 | `alternates`（2026-11-30） | `[{lang, href}]`（空なら書かない）。`lang` は言語コードか `x-default`、`href` は `http(s)://` の絶対 URL、同じ言語は 1 つ | 項目ごとに `<link rel="alternate" hreflang href>`。canonical のすぐ後ろ（`url` が無ければ説明文の後ろ）。同じページのほかの言語の版（i18n.md §3） |
 | `robots`（2026-12-04） | `noindex` だけ | `<meta name="robots" content="noindex, nofollow">`。`head` の行の最初（`<title>` のすぐ後ろ。`url` が無くても書く）。準備中のエディションのページ（editions.md §5） |
 
@@ -263,6 +264,7 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 
 - 読み込み元は `'self'` か、`https://ホスト[:ポート]/フォルダ/`（`/` で終わる）。`;`・`,`・空白・引用符は書けないので、ほかの指示を足せない
 - 場所は `(../)*_wge/plugins/<プラグインの id>/<名前>.js?v=<16 桁の 16 進>`（`../` は 4 つまで）。プラグインのフォルダの外や、ほかのサイトは書けない
+  - 2026-12-09 から、ホストの根からサイトのフォルダを通る形（`/_wge/…`・`/fest/_wge/…`。フォルダは 8 段まで、`.` と `..` のフォルダは不可）も受け付ける。見つからないときのページ（site.md §11）のため。`//` で始まるものは不可。共通テストデータに 4 件（受け付ける 2 件・断る 2 件）と、アイコンの 2 件（根からを受け付ける・`//` を断る）を足した。前は根からのアイコンを断る 1 件だったので、その 1 件は受け付ける形に書き換えた
 - ハッシュは `sha384-` と base64 の 64 文字（SRI）。ブラウザは中身がハッシュと違えば読み込まない
 - ファイルは 1〜10 個。`src` と `integrity` のほかの項目は断る
 

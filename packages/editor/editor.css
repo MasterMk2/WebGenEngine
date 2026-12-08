@@ -163,6 +163,18 @@ button.danger { color: var(--danger); }
 .insert-menu button { text-align: left; border-color: transparent; }
 .insert-menu button:hover, .insert-menu button:focus-visible { background: var(--accent-soft); }
 .insert-menu hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
+/* The menu in groups with its field (insert-menu.mjs, patterns.md §2): it scrolls in itself, the field
+   staying at its top; editor.mjs sets its height from the room beside the anchor. */
+.insert-menu { overflow: auto; overscroll-behavior: contain; }
+.insert-menu[role="dialog"]:has(.insert-filter) { width: min(22rem, calc(100% - 8px)); padding-top: 0; gap: 0; }
+.insert-head { position: sticky; top: 0; z-index: 1; padding: 6px 2px; background: var(--panel); }
+.insert-filter { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.insert-list { display: grid; gap: 8px; }
+.insert-section { display: grid; gap: 2px; }
+.insert-group { padding: 4px 8px 2px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.insert-menu .insert-item { min-height: 32px; }
+.insert-empty { margin: 4px 8px 8px; color: var(--muted); font-size: 13px; }
+.insert-empty[hidden] { display: none; }
 .link-box {
   position: absolute;
   z-index: 3;
@@ -371,6 +383,36 @@ body.posts-body { grid-template-rows: auto 1fr; }
 .trash[hidden] { display: none; }
 .trash summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .trash .post-list { margin-top: 8px; }
+/* 「ひな形からサイトを作る」 (starter.mjs, patterns.md §3): a panel open first while the site is all but
+   empty, a closed line after the common parts otherwise. */
+/* A list item, so the open/closed marker shows (as the deleted pages' line has it). */
+.starter summary { cursor: pointer; font-weight: 600; padding: 6px 0; min-height: 32px; }
+.starter-title { font-size: 14px; }
+.starter.prominent { background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 16px 12px; }
+.starter.prominent .starter-title { font-size: 16px; }
+.starter-body { display: grid; gap: 10px; padding-top: 4px; }
+.starter-body h3 { margin: 4px 0 0; font-size: 14px; }
+.starter-body .posts-hint { margin: 0; }
+.starter-kinds { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
+.starter-kinds legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.starter-kind { display: flex; align-items: flex-start; gap: 8px; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
+.starter-kind:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.starter-kind input { margin-top: 3px; }
+.starter-kind > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.starter-kind-hint { color: var(--muted); font-size: 13px; }
+.starter-plan { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.starter-step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.starter-step:first-child { border-top: 0; }
+.starter-step-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.starter-step-name a { color: var(--accent); font-weight: 600; }
+.starter-step-title { font-weight: 600; }
+.starter-step-action { font-size: 13px; font-weight: 600; }
+.starter-step-reason { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+.starter-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.starter-actions button { min-height: 36px; }
+.starter-result[hidden] { display: none; }
+.starter-result { display: grid; gap: 8px; }
+.starter-next { margin: 0; padding-left: 1.5em; color: var(--text); font-size: 13px; display: grid; gap: 4px; }
 
 /* The site's data types (data.md §5): a list for each type, and the form of one thing. */
 .types { display: grid; gap: 16px; }
@@ -484,6 +526,29 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .inquiry-fields dd.inquiry-long { white-space: pre-wrap; }
 .inquiry-reply { display: inline-flex; align-items: center; min-height: 36px; }
 .inquiry-reply[hidden] { display: none; }
+/* The e-mail notices (inquiries.html; mail.md §4): a line over the list, the admins' settings below
+   it when opened, and a message's mark when its notice was not sent or waits. */
+.notify-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.notify-line[hidden] { display: none; }
+.notify-line button { min-height: 36px; }
+.notify-panel { display: grid; gap: 10px; justify-items: start; padding: 12px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.notify-panel[hidden] { display: none; }
+.notify-panel h2 { margin: 0; }
+.notify-panel p { margin: 0; }
+.notify-form { display: grid; gap: 6px; justify-items: start; justify-self: stretch; }
+.notify-form > label:not(.notify-check) { margin-top: 4px; font-weight: 600; }
+.notify-form textarea { box-sizing: border-box; width: min(28em, 100%); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); resize: vertical; }
+.notify-form textarea[aria-invalid="true"] { border-color: var(--danger); }
+.notify-form .posts-hint { margin: 0; }
+.notify-form .account-actions { margin-top: 6px; }
+.notify-check { display: flex; align-items: flex-start; gap: 8px; min-height: 32px; }
+.notify-check input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; }
+.notify-error { color: var(--danger); }
+.notify-error:empty { display: none; }
+.notify-about summary { cursor: pointer; color: var(--accent); padding: 6px 0; }
+.notify-about p { margin: 6px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.inquiry-notice { margin: 0; color: var(--warn); font-size: 13px; }
+.inquiry-notice.failed { color: var(--danger); }
 
 /* The site's plugins (plugins.md §4) */
 .plugin-list > li { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: normal; gap: 6px; padding: 14px 16px; }
@@ -775,6 +840,71 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .look-actions .posts-status.warn { color: var(--warn); }
 .look-actions .posts-status button { min-height: 32px; }
 .field-tag { margin-left: 4px; color: var(--muted); font-size: 12px; font-weight: 400; }
+/* The theme's colour schemes, main colour and looks (theme-palette.mjs; docs/design/palettes.md §4): the
+   choices on the left, the sample page and how readable it is on the right; one column on a phone. The
+   detailed fields below, folded. */
+.look-palette { display: grid; gap: 10px; padding: 12px 16px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
+.look-palette:empty { display: none; }
+.palette-head { display: grid; gap: 2px; }
+.palette-head h2 { margin: 0; font-size: 16px; }
+.palette-head .posts-hint { margin: 0; }
+.palette-body { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 16px 24px; align-items: start; }
+.palette-controls { display: grid; gap: 18px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.palette-block { display: grid; gap: 6px; min-width: 0; }
+.palette-block h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.palette-block .posts-hint { margin: 0; }
+.palette-now { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.palette-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); gap: 6px; }
+.palette-option { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; }
+.palette-option:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.palette-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.palette-option input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.palette-controls:disabled .palette-option { cursor: default; color: var(--muted); }
+.palette-swatches { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.palette-swatch { display: inline-block; width: 14px; height: 22px; }
+.palette-swatch.big { width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 6px; }
+.palette-name { display: grid; min-width: 0; font-weight: 600; }
+.palette-note { color: #4b535c; font-size: 12px; font-weight: 400; }
+.palette-block .color-row { max-width: 24em; }
+.palette-block .posts-hint.problem { color: var(--danger); }
+.palette-suggest { display: grid; gap: 6px; padding: 8px 12px; border-left: 4px solid var(--warn); background: var(--bg); }
+.palette-suggest[hidden] { display: none; }
+.palette-suggest p { margin: 0; }
+.palette-suggest button { min-height: 36px; justify-self: start; }
+.palette-suggest-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.palette-suggest-row code { font: 13px var(--mono); }
+.palette-tick { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; align-items: center; }
+.palette-tick input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.palette-tick label { display: flex; align-items: center; min-height: 32px; cursor: pointer; }
+.palette-tick .posts-hint { grid-column: 2; font-size: 12px; }
+.palette-side { display: grid; gap: 12px; min-width: 0; }
+.palette-sample { display: grid; gap: 4px; margin: 0; min-width: 0; }
+.palette-sample figcaption { color: var(--muted); font-size: 13px; font-weight: 600; }
+.palette-frame { width: 100%; height: 420px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.palette-check { display: grid; gap: 6px; min-width: 0; }
+.palette-check h3 { margin: 0; font-size: 14px; }
+.palette-check h3:focus { outline: none; }
+.palette-check h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.palette-check .posts-hint { margin: 0; font-size: 12px; }
+.palette-readable { display: grid; gap: 4px; }
+.palette-readable p { margin: 0; }
+.palette-readable ul { margin: 0; padding-left: 1.2em; }
+.palette-good { color: var(--ok); }
+.palette-bad, .palette-unread { color: var(--warn); font-weight: 600; }
+.look-more { min-width: 0; }
+.look-more > summary { display: flex; align-items: center; gap: 6px; min-height: 40px; cursor: pointer; font-weight: 600; list-style: none; }
+.look-more > summary::-webkit-details-marker { display: none; }
+.look-more > summary::before { content: "▸"; color: var(--muted); }
+.look-more[open] > summary::before { content: "▾"; }
+.look-more[open] > summary { margin-bottom: 8px; }
+.look-more > .look-groups { display: grid; gap: 16px; }
+.look-warn { flex-basis: 100%; margin: 0; color: var(--warn); font-size: 13px; }
+.look-warn[hidden] { display: none; }
+.look-warn button { min-height: 32px; }
+@media (max-width: 760px) {
+  .palette-body { grid-template-columns: 1fr; }
+  .palette-frame { height: 360px; }
+}
 /* The data types (types.html): the list of types on the left, the one chosen on the right; one column on a phone. */
 .types-layout { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 16px 20px; align-items: start; }
 .types-nav { display: grid; gap: 8px; position: sticky; top: 8px; }

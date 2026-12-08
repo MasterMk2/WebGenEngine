@@ -60,6 +60,7 @@ return [
     'siteName' => '合成の祭',
     'blogTitle' => '',
     'sameOriginScripts' => false,
+    'mailFrom' => 'noreply@example.com',
 ];
 EOF
 }
@@ -76,7 +77,8 @@ foreach (["editorUrl" => "http://localhost:8086/", "siteUrl" => "http://localhos
 file_put_contents($f, $t);'
 
 # The operator's passphrases, made here and never kept (B's as Notepad writes: a BOM and CRLF);
-# the plugin that comes with WebGenEngine.
+# a copy of a plugin that comes with WebGenEngine (the same bytes), and in B another's plugin with a
+# script (plugins.md §9).
 pass_a=$(php -r 'echo bin2hex(random_bytes(16));')
 pass_b=$(php -r 'echo bin2hex(random_bytes(16));')
 pass_c=$(php -r 'echo bin2hex(random_bytes(16));')
@@ -89,6 +91,9 @@ for home in "/var/www/a/$home_a" "/var/www/b/cms/$home_b" "/var/www/c/$home_c"; 
   mkdir -p "$home/data/plugins"
   cp -r "$home/packages/plugins/collection-filter" "$home/data/plugins/"
 done
+mkdir -p "/var/www/b/cms/$home_b/data/plugins/ticker"
+printf '{"version": 1, "id": "ticker", "name": "合成の流れる文字", "permissions": ["viewer-script"], "scripts": [{"file": "ticker.js", "on": "nav"}]}\n' > "/var/www/b/cms/$home_b/data/plugins/ticker/plugin.json"
+printf '// synthetic: another plugin of the operator'"'"'s\n' > "/var/www/b/cms/$home_b/data/plugins/ticker/ticker.js"
 
 # Files that print a mark when run: none of them may run, in the editor's folder, nor in the
 # WebGenEngine folder (an index.php there is granted by the editor's .htaccess unless its own
@@ -132,6 +137,11 @@ Listen 8087
 </VirtualHost>
 EOF
 echo 'ServerName localhost' > /etc/apache2/conf-enabled/wge-test-name.conf
+# E-mail never leaves: mail() hands each message to catch-mail.php, which keeps it in /tmp/wge-mail
+# (docs/design/mail.md §6).
+mkdir -p /tmp/wge-mail
+chown www-data:www-data /tmp/wge-mail
+printf 'sendmail_path = "%s %s/packages/server/catch-mail.php /tmp/wge-mail"\n' "$(command -v php)" "$PWD" > /usr/local/etc/php/conf.d/wge-test-mail.ini
 a2enmod rewrite >/dev/null
 if [ "$1" = "--serve-here" ]; then
   exec apache2ctl -D FOREGROUND

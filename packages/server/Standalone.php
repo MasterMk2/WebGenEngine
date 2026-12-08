@@ -74,6 +74,10 @@ final class Standalone
         ['GET', '#^/api/inquiries(?:/\d{1,12}|/count)?$#D', 'publish'],
         ['POST', '#^/api/inquiries/\d{1,12}/(?:read|delete)$#D', 'publish'],
         ['POST', '#^/api/inquiries/delete$#D', 'publish'],
+        // Telling people by e-mail that a message came (mail.md §4): where someone's personal data
+        // may be sent, so admins only. The list says to editors whether it is on, without the addresses.
+        ['GET', '#^/api/inquiries/notify$#D', 'admin'],
+        ['POST', '#^/api/inquiries/notify(?:/test)?$#D', 'admin'],
         // Publishing at a set time (operations.md §2): seen by all who write, set and cancelled as
         // publishing is. Cron's state shows the server's paths, so admins only (operations.md §1).
         ['GET', '#^/api/schedules$#D', 'edit'],
@@ -220,6 +224,11 @@ final class Standalone
         private readonly ?string $secondFactorResetFile = null,
         /** The site's settings, theme and data types from the screen (site-settings.md); null: those ways are not here */
         private readonly ?SiteAdmin $siteAdmin = null,
+        /**
+         * The site's plugins, the same Api has (plugins.md §9): those that are WGE's own (their bytes
+         * checked) are turned on where the site shares the editor's origin too (§8.3); null: none
+         */
+        private readonly ?Plugins $plugins = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -444,11 +453,12 @@ final class Standalone
             return $this->setup($method, $target, $body);
         }
         // Scripts in the visitors' browsers run with the editor's rights when the site shares its
-        // origin, so they are turned on only where the site is apart, or the operator allowed it (§8.3).
+        // origin, so they are turned on only where the site is apart, or the operator allowed it (§8.3),
+        // or they are WGE's own, its bytes as WGE ships them (the owner's decision of 2026-12-09).
         // Turning one on sends exactly the rights it declares (Plugins::enable), so the request says.
-        if (!$this->viewerScripts && preg_match('#^/api/plugins/[^/]+/enable$#D', $target) === 1) {
+        if (!$this->viewerScripts && preg_match('#^/api/plugins/([^/]+)/enable$#D', $target, $m) === 1) {
             $rights = self::input($body)['permissions'] ?? null;
-            if (is_array($rights) && in_array('viewer-script', $rights, true)) {
+            if (is_array($rights) && in_array('viewer-script', $rights, true) && !($this->plugins?->isBundled($m[1]) ?? false)) {
                 return self::failed('same-origin', 409);
             }
         }
@@ -508,14 +518,23 @@ final class Standalone
         }
         if (str_starts_with($target, '/api/')) {
             [$status, $reply] = $this->api->handle($method, $target, $body, $headers);
-            if ($status === 200 && preg_match('#^/api/pages/[a-z0-9-]+/(publish|undo-publish)$#D', $target) === 1) {
+            if ($status === 200 && preg_match('#^/api/pages/([a-z0-9-]+)/(publish|undo-publish)$#D', $target, $m) === 1) {
                 if ($this->copySamples) {
                     $this->copySampleImages();
                 }
-                // However the admin was made, the site's folder has its block once something is published (§8.2).
-                Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip);
+                // However the admin was made, the site's folder has its block once something is published
+                // (§8.2), with the page for addresses not found while it is published (site.md §11).
+                $htaccess = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
+                // That page's own answer says whether the site shows it, for the editor to say so.
+                if ($m[1] === Site::NOT_FOUND) {
+                    $reply['htaccess'] = $htaccess;
+                }
                 // The pages a form answers with, once a page has one (forms.md §5).
                 $this->forms?->writePages();
+            }
+            // Pages put back from a backup may have published the page for addresses not found, or not.
+            if ($status === 200 && preg_match('#^/api/backups/[^/]+/restore$#D', $target) === 1) {
+                Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
             }
             // A new design writes the pages a form answers with again too, in the new fonts (design.md §5).
             if ($status === 200 && preg_match('#^/api/design/(?:publish|undo-publish)$#D', $target) === 1) {
@@ -718,7 +737,7 @@ final class Standalone
         // someone now). The file goes too, and the operator is told when it could not.
         $removed = @unlink((string) $this->passphraseFile) || !is_file((string) $this->passphraseFile);
         // The published site's folder: files only, no script runs; not over a site's own scripts (§8.2).
-        $site = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip);
+        $site = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
         return self::json(200, [
             'ok' => true,
             'account' => $made['account'],

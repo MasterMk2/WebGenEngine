@@ -12,10 +12,14 @@
 //   siteLangs          as WGE_SITE_LANGS below
 //   siteNameEn, siteNameJa  as WGE_SITE_NAME_EN and WGE_SITE_NAME_JA below
 //   siteIcon, siteImage, sitePageType  as WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE below
-//   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3)
+//   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3);
+//                      without it, only those that come with WebGenEngine, as it ships them (plugins.md §9)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
 //   (contact forms need no setting of their own: they send to editorUrl and answer with siteUrl, forms.md)
+//   mailFrom           the address e-mail is sent from: the notices that a form took a message, which
+//                      admins turn on in the list of messages (default: noreply@ the site's domain,
+//                      siteUrl's host without "www."; docs/design/mail.md)
 //   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
 //                      too, and sets it up first; "optional": each person decides (§10)
 //   data               folder of the data (default: WGE_HOME/data)
@@ -45,6 +49,7 @@
 //   WGE_TIME_ZONE   as timeZone above
 //   WGE_BACKUPS     0 as backups: false above
 //   WGE_SECOND_FACTOR  required (default) or optional, as secondFactor above
+//   WGE_MAIL_FROM   as mailFrom above
 //
 // Where settings.php (or the environment) leaves siteName, blogTitle, siteLangs, siteNameEn/Ja,
 // siteIcon, siteImage or sitePageType empty, admins choose them on the screen ("サイトの設定"), kept
@@ -53,7 +58,8 @@
 // Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
 // as types.json (both may be changed on the screen too: "テーマ", "データの型"), its plugins in
 // plugins/<id>/, and the passphrase for making the first admin from the screen in first-admin.txt
-// (§8.4). From the command line (with the same settings):
+// (§8.4). The plugins that come with WebGenEngine (packages/plugins) are listed without being copied
+// there (plugins.md §9). From the command line (with the same settings):
 //   php packages/server/standalone-entry.php --add-admin <name>   the password from standard input,
 //       never an argument nor the environment, which other people on the server may see
 //   php packages/server/standalone-entry.php --rebuild   writes the published pages again (after a
@@ -80,6 +86,8 @@ require __DIR__ . '/Accounts.php';
 require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
+require __DIR__ . '/Mail.php';
+require __DIR__ . '/FormNotices.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
@@ -95,6 +103,7 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\SiteAdmin;
@@ -190,7 +199,8 @@ if ($cli && ($args[0] ?? '') === '--add-admin') {
             default => 'the password has characters that cannot be used (such as control characters)',
         });
     }
-    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . ($secondFactor === 'required' ? "wge: after the password, {$name} sets up the second step of signing in (an authenticator app)\n" : '') . siteHtaccessNote($site, $siteHtaccess, $skip));
+    // The pages are not known here: the block keeps the page for addresses not found it has (site.md §11).
+    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . ($secondFactor === 'required' ? "wge: after the password, {$name} sets up the second step of signing in (an authenticator app)\n" : '') . siteHtaccessNote($site, $siteHtaccess, $skip, false));
     exit(0);
 }
 
@@ -232,15 +242,25 @@ $operator = static fn (string $key): string => $setting(SiteAdmin::KEYS[$key], E
 if (is_string(SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE))) {
     return $refuse(SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE) . ' (the site\'s settings chosen on the screen: put it right, or take it away to choose them again)');
 }
+// The site's time zone: publishing at a set time (below) and the times e-mail notices say.
+$timeZone = $setting('timeZone', 'WGE_TIME_ZONE') ?: Schedules::DEFAULT_TIME_ZONE;
+if (!Schedules::validTimeZone($timeZone)) {
+    return $refuse('the time zone (timeZone / WGE_TIME_ZONE) must be one PHP knows, such as Asia/Tokyo');
+}
+// The address e-mail notices are sent from (mail.md): mailFrom, else noreply@ the site's domain.
+$mailFrom = $setting('mailFrom', 'WGE_MAIL_FROM');
+if ($mailFrom !== '' && !Mail::validAddress($mailFrom)) {
+    return $refuse('mailFrom (WGE_MAIL_FROM) must be a plain e-mail address, such as noreply@example.com');
+}
+// Plugins' scripts only where the site is on an origin of its own, or where the operator said so
+// (§8.3); from the command line without the editor's address, as if it shared it (the safe side).
+// Without either, only WGE's own plugins' scripts run (plugins.md §9).
+$viewerScripts = ($origins !== null && Standalone::siteApart($siteUrl, $origins)) || $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1';
 // The Host headers are the setting's, never the request's (DNS rebinding, server.md §2.2).
 $hosts = $origins === null ? [] : array_map(Standalone::hostOf(...), $origins);
 // Publishing at a set time, in the site's time zone, and cron (docs/design/operations.md). The
 // command to register is the command line's PHP and the file the web runs first (index.php on a
 // rental server), with --cron; the screen shows it to admins.
-$timeZone = $setting('timeZone', 'WGE_TIME_ZONE') ?: Schedules::DEFAULT_TIME_ZONE;
-if (!Schedules::validTimeZone($timeZone)) {
-    return $refuse('the time zone (timeZone / WGE_TIME_ZONE) must be one PHP knows, such as Asia/Tokyo');
-}
 $schedules = new Schedules($db, $timeZone);
 $cron = new Cron($db, $data, command: $cli ? [] : Cron::command(PHP_BINARY, PHP_BINDIR, PHP_VERSION, (string) (get_included_files()[0] ?? __FILE__), $home === null));
 // The backups, in the data folder (operations.md §3): cron takes one a day unless backups: false
@@ -253,25 +273,31 @@ if (!is_bool($daily)) {
 $backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
 // The site as its files and settings make it: its theme, design, kind, data types, plugins, contact
 // forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups): array|string {
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts);
 };
 $opened = $open();
 if (is_string($opened)) {
     return $refuse($opened);
 }
-['api' => $api, 'forms' => $forms, 'design' => $design, 'theme' => $theme] = $opened;
+['api' => $api, 'forms' => $forms, 'notices' => $notices, 'plugins' => $plugins, 'design' => $design, 'theme' => $theme] = $opened;
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
-    $report = $cron->run($api, static fn (): array => $api->finishRestore() + $backups->cronStep());
+    $report = $cron->run($api, static function () use ($api, $backups, $notices): array {
+        $done = $api->finishRestore() + $backups->cronStep();
+        // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
+        $told = $notices?->cronStep() ?? [];
+        $errors = array_merge($done['errors'] ?? [], $told['errors'] ?? []);
+        return ($errors === [] ? [] : ['errors' => $errors]) + $done + $told;
+    });
     // Another run holds the lock: it does the work.
     if ($report === null) {
         exit(0);
     }
     // A page published now gets the site's folder its block, as one published from the screen (§8.2).
     if (array_filter($report['published'] ?? [], static fn (array $p): bool => $p['ok']) !== [] && is_dir($site)) {
-        Htaccess::ensureSite($site, $siteHtaccess, $skip);
+        Htaccess::ensureSite($site, $siteHtaccess, $skip, $api->notFoundAddress());
     }
     foreach ($report['errors'] ?? [] as $error) {
         fwrite(STDERR, 'wge: ' . $error . "\n");
@@ -281,7 +307,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     $forms?->writePages();
-    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip));
+    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress()));
     exit(0);
 }
 if ($cli) {
@@ -300,7 +326,7 @@ $standalone = new Standalone(
     theme: $design->live() === null ? $theme : $design->theme(),
     base: $base,
     // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
-    viewerScripts: Standalone::siteApart($siteUrl, $origins) || $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1',
+    viewerScripts: $viewerScripts,
     passphraseFile: $data . '/' . Standalone::PASSPHRASE_FILE,
     probes: $accounts->hasUsers() ? [] : probes($data, $home ?? $packages),
     siteHtaccess: $siteHtaccess,
@@ -310,6 +336,8 @@ $standalone = new Standalone(
     secondFactorResetFile: $data . '/reset-second-factor.txt',
     // The site's settings, theme and data types from the admins' screen (site-settings.md).
     siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source'),
+    // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
+    plugins: $plugins,
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
@@ -364,12 +392,13 @@ function probes(string $data, string $home): array
 
 // The site's .htaccess block, put in place from the command line too (the first admin may come from
 // --add-admin, §8.2), and what became of it; nothing while the site's folder is not there yet.
-function siteHtaccessNote(string $site, bool|string $mode, array $skip): string
+// $notFound: Api::notFoundAddress, or false to keep what the block has (site.md §11).
+function siteHtaccessNote(string $site, bool|string $mode, array $skip, string|false|null $notFound): string
 {
     if (!is_dir($site)) {
         return '';
     }
-    $r = Htaccess::ensureSite($site, $mode, $skip);
+    $r = Htaccess::ensureSite($site, $mode, $skip, $notFound);
     return match ($r['state']) {
         'written', 'kept' => "wge: the site's folder has the .htaccess block: no script runs there\n",
         'skipped' => "wge: the site's folder has scripts of its own (" . implode(', ', $r['scripts'] ?? []) . "); the .htaccess block was not written, so they keep running. siteHtaccess: true writes it anyway\n",

@@ -26,9 +26,9 @@ final class Backups
      * Tables not copied: they last minutes or hours, and hold nothing to put back (session_info: the
      * sessions' own); and the messages the site's forms took, which a restore never puts back
      * either: someone's personal data, so one deleted from the list is not kept on in the backups
-     * (forms.md §6).
+     * (forms.md §6); and which of them were told of by e-mail (mail.md §4.5), which goes with them.
      */
-    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets'];
+    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices'];
     /**
      * Tables a restore puts back: the pages and what goes with them, and the site's design (its
      * fonts, design.md §6), so the site looks as it did. A backup taken before the design was first
@@ -45,12 +45,13 @@ final class Backups
      * editions and of its switches (editions.md §3, §9: a restore puts back one edition, never which ones there are),
      * and the pages switches put at the root (§9.2: they follow the files there, as site_files does), and
      * how each edition is shown, the pages put while the live one is private and those kept apart for a
-     * private past one (§5.1, §5.2: the same), and the tickets taken to view one (as the nonces). Tables not made yet are
+     * private past one (§5.1, §5.2: the same), and the tickets taken to view one (as the nonces), and
+     * who is told by e-mail of the forms' messages and which were told of (mail.md §4.5). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';

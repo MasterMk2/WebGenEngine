@@ -7,6 +7,7 @@
 import { field, fieldNote, h, status, text } from './admin-dom.mjs';
 import { call, editionNote, holdWhile, settle, thisEdition } from './edition-page.mjs';
 import { manageRefusal } from './editions-core.mjs';
+import { mountPalette } from './theme-palette.mjs';
 import {
   colorForPicker, colorFromPicker, markedOptional, otherProblem, readTheme, sameJson, themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeValue,
   withDefaults, withThemeValue,
@@ -27,6 +28,8 @@ let draft = null;
 let inputs = {};
 let tried = false;
 let sending = false;
+// The part for choosing a scheme, a main colour and the looks (theme-palette.mjs; palettes.md §4).
+let palette = null;
 
 const dirty = () => draft !== null && !sameJson(base, draft);
 holdWhile(dirty);
@@ -115,6 +118,9 @@ function sync() {
   $('defaults').disabled = sending;
   // While a save is sent, the form waits (what is typed then would not be what was sent).
   $('groups').inert = sending;
+  // A field said to be wrong is in sight (the detailed settings open), so that saving can go to it.
+  if (Object.values(inputs).some((x) => x.note.classList.contains('problem'))) $('more').open = true;
+  palette?.update(draft, { sending });
   return { problems, other };
 }
 
@@ -134,6 +140,17 @@ function render() {
     h('legend', { text: g.title }),
     g.hint ? text('p', 'posts-hint', g.hint) : null,
     h('div', { class: 'look-grid' }, g.fields.map((f) => fieldOf(g, f, readOnly))))));
+  palette = mountPalette({
+    host: $('palette'),
+    note: $('readable-note'),
+    schema,
+    readOnly,
+    setDraft: (next) => {
+      draft = next;
+      fill();
+    },
+    colorWord: (k) => fields.find((f) => f.key === `color.${k}`)?.label ?? k,
+  });
   $('actions').hidden = readOnly;
   status($('save-status'), '');
   $('form').hidden = false;

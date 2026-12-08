@@ -4,7 +4,9 @@
 // until an admin turns it on, approving those rights; when the rights it declares change, it waits
 // for a new approval. Nothing in a plugin is ever run by the server, and nothing a person uploads
 // becomes a plugin (foundation.md §1). A plugin adds data types (data.md) and scripts that run in
-// the browsers of the site's visitors (plugins.md §8), each with the right it needs.
+// the browsers of the site's visitors (plugins.md §8), each with the right it needs. On its own
+// (standalone-entry.php) the plugins that come with WGE are listed too, without being copied
+// (plugins.md §9); a plugin is WGE's own only while its bytes are those WGE ships (BUNDLED).
 
 declare(strict_types=1);
 
@@ -39,14 +41,33 @@ final class Plugins
     ];
 
     /**
-     * @param list<array{id: string, manifest: ?array<string, mixed>, problem: ?array{key: string, message: string}}> $found by id
+     * The plugins that come with WGE (packages/plugins/<id>/, plugins.md §9): the SHA-256 of each of
+     * their files as WGE ships them. A plugin with one of these ids whose plugin.json and scripts are
+     * exactly these bytes is WGE's own, read from WGE's folder or from a copy the operator put in
+     * plugins/; with one byte changed it is not. Only WGE's own may run its scripts on a site that
+     * shares the editor's origin when the operator did not allow scripts there (standalone.md §8.3).
+     * test-standalone.php checks these against the files, so a change to a file is made here too.
+     */
+    public const BUNDLED = [
+        'collection-filter' => [
+            'plugin.json' => '222aa272b02c1257e789d72eaff555da073d43dc49ecb7ec05b70b981a6b65c0',
+            'filter.js' => '18b30ada3523f64014a806e4c9f62099b00a375161b57e02caa30e13f4a6923c',
+        ],
+        'nav-menu' => [
+            'plugin.json' => '4d11a81e743233cedc9a1d5d3afaad6a33791840679034405649b727e3392743',
+            'menu.js' => 'edfa0c27881ee65cd5363871e1cd0aa6891c1311bea3f6d1d2f7b07fed8c59f2',
+        ],
+    ];
+
+    /**
+     * @param list<array{id: string, manifest: ?array<string, mixed>, problem: ?array{key: string, message: string}, dir: string, wge: bool, bundled: ?bool, bytes: array<string, string>}> $found by id
      * @param list<array<string, mixed>> $base the types of types.json, which come first and always win
      */
     private function __construct(
         private readonly PDO $db,
-        private readonly string $dir,
         private readonly array $found,
         private readonly array $base,
+        private readonly bool $onlyBundled,
     ) {
     }
 
@@ -54,8 +75,17 @@ final class Plugins
      * Reads every plugin in $dir (its plugin.json only). A plugin that cannot be read is listed with
      * why, and never turns on; the others are not affected. $base is the decoded types.json, already
      * read by Data::fromDeclaration, or null.
+     *
+     * $bundled is WGE's own folder of plugins (packages/plugins), read where WGE runs on its own: each
+     * of its plugins is listed too, unless the operator's folder has one of the same id, which is
+     * used in its place (plugins.md §9). Null: the operator's folder only, as before.
+     *
+     * $onlyBundled: the site shares the editor's origin and the operator did not allow scripts there
+     * (standalone.md §8.3). A plugin with scripts that is not WGE's own then is not turned on, and one
+     * with the id of WGE's own whose bytes are not those any more is "held": it writes nothing. WGE's
+     * own scripts are written with the very bytes checked here.
      */
-    public static function open(PDO $db, string $dir, ?array $base): self
+    public static function open(PDO $db, string $dir, ?array $base, ?string $bundled = null, bool $onlyBundled = false): self
     {
         $db->exec('CREATE TABLE IF NOT EXISTS plugin_state (
             id TEXT PRIMARY KEY,
@@ -63,23 +93,69 @@ final class Plugins
             approved_at INTEGER NOT NULL
         )');
         $found = [];
-        $names = is_dir($dir) ? (scandir($dir) ?: []) : [];
-        sort($names, SORT_STRING);
-        foreach ($names as $name) {
-            if ($name === '' || $name[0] === '.' || !is_dir($dir . '/' . $name)) {
-                continue;
-            }
+        foreach (self::folders($dir) as $name) {
             if (count($found) === self::MAX_PLUGINS) {
                 error_log('wge: more than ' . self::MAX_PLUGINS . ' plugins; the rest are left out');
                 break;
             }
-            $found[] = self::read($dir, $name);
+            $found[$name] = self::read($dir, $name, false);
         }
-        return new self($db, $dir, $found, $base['types'] ?? []);
+        foreach ($bundled === null ? [] : self::folders($bundled) as $name) {
+            $found[$name] ??= self::read($bundled, $name, true);
+        }
+        ksort($found, SORT_STRING);
+        return new self($db, array_values($found), $base['types'] ?? [], $onlyBundled);
     }
 
-    /** @return array{id: string, manifest: ?array<string, mixed>, problem: ?array{key: string, message: string}} */
-    private static function read(string $dir, string $name): array
+    /** @return list<string> the folders in $dir by name, not those whose names start with "." */
+    private static function folders(string $dir): array
+    {
+        $names = is_dir($dir) ? (scandir($dir) ?: []) : [];
+        sort($names, SORT_STRING);
+        return array_values(array_filter($names, static fn (string $n): bool => $n !== '' && $n[0] !== '.' && is_dir($dir . '/' . $n)));
+    }
+
+    /** Whether the plugin $id is WGE's own (BUNDLED): its bytes are, wherever it was read from. */
+    public function isBundled(string $id): bool
+    {
+        return ($this->find($id)['bundled'] ?? null) === true;
+    }
+
+    /**
+     * A plugin as read: its manifest or why it cannot be read, and where it is. For an id of BUNDLED,
+     * whether its files are those bytes, with its scripts' bytes kept when they are.
+     *
+     * @return array{id: string, manifest: ?array<string, mixed>, problem: ?array{key: string, message: string}, dir: string, wge: bool, bundled: ?bool, bytes: array<string, string>}
+     */
+    private static function read(string $dir, string $name, bool $wge): array
+    {
+        $read = self::readManifest($dir, $name);
+        $text = $read['text'] ?? null;
+        unset($read['text']);
+        $plugin = $read + ['dir' => $dir . '/' . $name, 'wge' => $wge, 'bundled' => null, 'bytes' => []];
+        if (!isset(self::BUNDLED[$name])) {
+            return $plugin;
+        }
+        $plugin['bundled'] = false;
+        $want = self::BUNDLED[$name];
+        $scripts = array_column($plugin['manifest']['scripts'] ?? [], 'file');
+        // The plugin.json that was read (its text, not the file again), then each script it names.
+        if ($text === null || count($scripts) + 1 !== count($want) || !hash_equals($want['plugin.json'], hash('sha256', $text))) {
+            return $plugin;
+        }
+        $bytes = [];
+        foreach ($scripts as $file) {
+            $got = isset($want[$file]) && $file !== 'plugin.json' ? @file_get_contents($dir . '/' . $name . '/' . $file) : false;
+            if ($got === false || !hash_equals($want[$file], hash('sha256', $got))) {
+                return $plugin;
+            }
+            $bytes[$file] = $got;
+        }
+        return ['bundled' => true, 'bytes' => $bytes] + $plugin;
+    }
+
+    /** @return array{id: string, manifest: ?array<string, mixed>, problem: ?array{key: string, message: string}, text?: string} the plugin.json as read, with its text */
+    private static function readManifest(string $dir, string $name): array
     {
         $broken = static fn (string $key, string $message): array => ['id' => $name, 'manifest' => null, 'problem' => ['key' => $key, 'message' => $message]];
         if (preg_match('/^' . self::ID . '$/D', $name) !== 1) {
@@ -118,7 +194,7 @@ final class Plugins
                 return $broken("scripts[{$i}].file", '256 KB までにしてください');
             }
         }
-        return ['id' => $name, 'manifest' => $manifest, 'problem' => null];
+        return ['id' => $name, 'manifest' => $manifest, 'problem' => null, 'text' => $text];
     }
 
     /**
@@ -220,7 +296,7 @@ final class Plugins
      * of one already there is left off ("clash"), and the others still count.
      *
      * @param array<string, list<string>>|null $approved by id, in place of what is saved (to try a change first)
-     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string}>}
+     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string, bytes?: string}>}
      */
     public function resolve(?array $approved = null): array
     {
@@ -234,8 +310,11 @@ final class Plugins
         $list = [];
         foreach ($this->found as $p) {
             $m = $p['manifest'];
+            // Where it was read from and whether it is WGE's own (plugins.md §9); nothing for the
+            // operator's other plugins, as before.
+            $marks = ($p['wge'] ? ['from' => 'wge'] : []) + ($p['bundled'] === null ? [] : ['bundled' => $p['bundled']]);
             if ($m === null) {
-                $list[] = ['id' => $p['id'], 'name' => $p['id'], 'state' => 'broken', 'problem' => $p['problem']];
+                $list[] = ['id' => $p['id'], 'name' => $p['id'], 'state' => 'broken', 'problem' => $p['problem']] + $marks;
                 continue;
             }
             $row = [
@@ -246,7 +325,12 @@ final class Plugins
                 'permissions' => array_map(static fn (string $r): array => ['id' => $r, 'label' => self::RIGHTS[$r]], $m['permissions']),
                 'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $m['types'] ?? []),
                 'scripts' => array_map(static fn (array $s): array => ['file' => $s['file'], 'on' => $s['on']], $m['scripts'] ?? []),
-            ];
+            ] + $marks;
+            // On a site that shares the editor's origin, only WGE's own scripts run (standalone.md §8.3).
+            $sameOrigin = $this->onlyBundled && isset($m['scripts']) && $p['bundled'] !== true;
+            if ($sameOrigin) {
+                $row['sameOrigin'] = true;
+            }
             $was = $approved[$p['id']] ?? null;
             if ($was === null) {
                 $list[] = $row + ['state' => 'off'];
@@ -254,6 +338,13 @@ final class Plugins
             }
             if (self::sameRights($was, $m['permissions']) === false) {
                 $list[] = $row + ['state' => 'changed', 'approved' => $was];
+                continue;
+            }
+            // Turned on as WGE's own, its bytes are not those now (a copy changed, an old copy after
+            // WGE was updated): nothing of it is written until it is WGE's again (plugins.md §9.3).
+            // Another plugin turned on before stays on, as standalone.md §8.3 decided.
+            if ($sameOrigin && $p['bundled'] === false) {
+                $list[] = $row + ['state' => 'held'];
                 continue;
             }
             $clash = null;
@@ -279,7 +370,8 @@ final class Plugins
             }
             $types = array_merge($types, $m['types'] ?? []);
             foreach ($m['scripts'] ?? [] as $s) {
-                $scripts[] = ['plugin' => $p['id'], 'file' => $s['file'], 'on' => $s['on'], 'path' => $this->dir . '/' . $p['id'] . '/' . $s['file']];
+                // WGE's own with the bytes checked when it was read, so those are what is written.
+                $scripts[] = ['plugin' => $p['id'], 'file' => $s['file'], 'on' => $s['on'], 'path' => $p['dir'] . '/' . $s['file']] + (isset($p['bytes'][$s['file']]) ? ['bytes' => $p['bytes'][$s['file']]] : []);
             }
             $list[] = $row + ['state' => 'on'];
         }
@@ -306,6 +398,10 @@ final class Plugins
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
         $declared = $p['manifest']['permissions'];
+        // Where only WGE's own scripts run (standalone.md §8.3): the entry says why before this.
+        if ($this->onlyBundled && isset($p['manifest']['scripts']) && $p['bundled'] !== true) {
+            return [409, ['ok' => false, 'reason' => 'same-origin']];
+        }
         if (!self::sameRights($rights, $declared)) {
             return [409, ['ok' => false, 'reason' => 'permissions', 'permissions' => array_map(static fn (string $r): array => ['id' => $r, 'label' => self::RIGHTS[$r]], $declared)]];
         }

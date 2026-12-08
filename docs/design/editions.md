@@ -396,6 +396,8 @@ WGE のエディタの画面（`packages/editor/editions.html`・`editions.mjs`�
 
 テーマ（`theme.mjs`・`theme-core.mjs`）
 
+- 2026-12-09: 画面の上に初心者向けの「配色と飾り」（配色の候補・主な色・読みやすさの一覧・飾り）を足し、下の欄は「詳しい設定」として畳んだ（palettes.md）。単独の形でも同じページを 1 つのサイトに使う（site-settings.md）
+
 - 欄: 色（主な色など 7 つと任意の 6 つ。色を選ぶ四角と `#rrggbb` の欄）・文字の大きさと行間とボタンの文字の太さ・余白・幅とスマートフォンの形に変える幅と角の丸み・飾り（見出し 2・カードの影・ヘッダー）・ロゴの大きさ。どの名前があるかは `schema.json`（`tokens.space`・`theme.color`・`colorOptional`・`fontSize`・`width`・`decor`・`logo`）から作り、画面が持つのは日本語の名前だけ（`schema.json` が新しい名前を足すと、その名前のまま欄が出る）
 - 書体（`font.body`・`font.heading`・`font.stylesheet`）は出さない（書体の画面のもの。`font.stylesheet` は道でも変えられない）。読んだまま送る
 - 規則を写していない: 値が使えるかは、書き出し器の `validateTheme`（`packages/source/js/render.mjs`。PHP の `Renderer::validateTheme` と共通の試験データで同じ）に聞く。欄ごとの知らせは、既定のテーマ（GET の `default`）にその欄の値だけを入れて `validateTheme` に通し、その欄の鍵で断られたら出す。打っている間は、すでに赤字の欄だけ確かめ（直ればすぐ消える）、欄を離れたら確かめる。欄の外のもの（画面の知らない鍵・手で書いた書体）で断られるときは、欄の上に出して保存しない

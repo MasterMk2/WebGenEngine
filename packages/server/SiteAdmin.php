@@ -145,7 +145,11 @@ final class SiteAdmin
      * @param \Closure(string): string $settings
      * @param list<string>|null $origins where the editor is opened (null: from the command line, unknown)
      * @param list<string> $hosts the Host headers to answer
-     * @return array{api: Api, forms: ?Forms, design: Design, theme: ?array, copySamples: bool}|string
+     * @param string $mailFrom the operator's mailFrom (checked by the entry), '' for noreply@ the site's domain (mail.md)
+     * @param string $timeZone the site's time zone, for the times e-mail notices say
+     * @param bool $onlyBundled the site shares the editor's origin and the operator did not allow
+     *        scripts there: only WGE's own plugins' scripts run (plugins.md §9, standalone.md §8.3)
+     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool}|string
      */
     public static function open(
         string $packages,
@@ -161,6 +165,9 @@ final class SiteAdmin
         Schedules $schedules,
         Cron $cron,
         Backups $backups,
+        string $mailFrom = '',
+        string $timeZone = Schedules::DEFAULT_TIME_ZONE,
+        bool $onlyBundled = true,
     ): array|string {
         $theme = null;
         if (is_file($data . '/theme.json')) {
@@ -203,13 +210,20 @@ final class SiteAdmin
                 return 'types.json: ' . $e->getMessage();
             }
         }
+        // Telling people by e-mail that a form took a message, once admins turn it on in the list of
+        // messages (mail.md): sent from mailFrom, else noreply@ the site's domain.
+        $notices = $origins !== null && $base !== null && $siteUrl !== null
+            ? new FormNotices($db, new Mail(Mail::fromSetting($mailFrom, $siteUrl), $siteName ?: $blogTitle), $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone)
+            : null;
         // Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
         // only with the site's address; without it the forms say they cannot be sent.
         $forms = $origins !== null && $base !== null && $siteUrl !== null
-            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs)
+            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices)
             : null;
-        // The plugins, read as trusted-front.php reads them (plugins.md): only admins turn one on (Standalone::ROUTES).
-        $plugins = $sitePages !== null && is_dir($data . '/plugins') ? Plugins::open($db, $data . '/plugins', $declared) : null;
+        // The plugins, read as trusted-front.php reads them (plugins.md), with those that come with WGE
+        // (§9): only admins turn one on (Standalone::ROUTES). Where only WGE's own scripts may run, those
+        // are written with the bytes checked against what WGE ships.
+        $plugins = $sitePages !== null && (is_dir($data . '/plugins') || is_dir($packages . '/plugins')) ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled) : null;
         if ($plugins !== null) {
             $types = $plugins->resolve()['data'];
         }
@@ -217,6 +231,8 @@ final class SiteAdmin
         return [
             'api' => $api,
             'forms' => $forms,
+            'notices' => $notices,
+            'plugins' => $plugins,
             'design' => $design,
             'theme' => $theme,
             'copySamples' => $blog === null && $sitePages === null,

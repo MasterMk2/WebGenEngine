@@ -1,14 +1,14 @@
-// The site's plugins (docs/design/plugins.md §4): those the operator put on the server, each with
-// the rights it asks for in WGE's words. An admin turns one on by allowing those rights, and off
+// The site's plugins (docs/design/plugins.md §4): those the operator put on the server and, on its
+// own, those that come with WebGenEngine (§9), each with the rights it asks for in WGE's words. An admin turns one on by allowing those rights, and off
 // again; turning off loses nothing, so it is not asked twice and can be undone from the line above.
 
-import { changedText, describePlugin } from './plugins-core.mjs';
+import { changedText, describePlugin, originText } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 // Which pages a script is put in (plugins.md §8).
-const SCRIPT_ON = { collection: '「データの一覧」のあるページ' };
+const SCRIPT_ON = { collection: '「データの一覧」のあるページ', nav: '開閉するメニューのあるページ' };
 
 // The API's answer, or a refusal in the same form (network, or a page that is not the API's).
 async function call(path, body) {
@@ -61,7 +61,7 @@ function render(plugins) {
     head.append(text('h2', 'plugin-name', p.name));
     head.append(text('span', 'plugin-state', d.state));
     li.append(head);
-    const about = [p.id, p.version ? `版 ${p.version}` : ''].filter(Boolean).join('・');
+    const about = [p.id, p.version ? `版 ${p.version}` : '', originText(p)].filter(Boolean).join('・');
     li.append(text('p', 'plugin-id', about));
     if (p.description) li.append(text('p', 'plugin-description', p.description));
     if (Array.isArray(p.types) && p.types.length > 0) {
@@ -85,7 +85,7 @@ function render(plugins) {
       rights.append(ul);
       li.append(rights);
     }
-    if (d.note) li.append(text('p', p.state === 'broken' || p.state === 'clash' ? 'plugin-note problem' : 'plugin-note', d.note));
+    if (d.note) li.append(text('p', ['broken', 'clash', 'held'].includes(p.state) || p.sameOrigin === true ? 'plugin-note problem' : 'plugin-note', d.note));
     if (d.action) {
       const button = document.createElement('button');
       button.type = 'button';

@@ -18,6 +18,7 @@ cron（5 分ごと）──▶ php <入口> --cron ──▶ Cron::run ──▶
 
 - 入口は 2 つ。単独の形は `php <公開フォルダ>/index.php --cron`（レンタルサーバー。`index.php` が `settings.php` を読む）か `php packages/server/standalone-entry.php --cron`（環境変数）。前段の形は `php packages/server/trusted-front.php --cron`（Web と同じ環境変数。鍵が無ければ `--rebuild` と同じく断る）
 - 1 回で行うこと：期限の来た予約の公開（1 回に 20 件まで。残りは次の回）、バックアップ（§3）、動作記録。予約が無ければ公開フォルダに触らない
+  - 2026-12-09：お問い合わせのメールの通知で、1 時間の上限のために待たせたものを、上限が空いていれば 1 通にまとめて送る（mail.md §4.3。単独の形だけ。待っているものが無ければ何もしない）
 - 何も起きなければ何も出力しない（cron の出力をメールで送るサーバーがあるため）。失敗だけを標準エラーに出し、終了コード 1
 - `GET /api/cron`（単独の形では `admin`）：`state`（`ok`・`stale`・`never`）、`lastRun`（時刻・終わった時刻・SAPI・プログラム・版・公開した数・失敗）、`firstRun`、`webPhpVersion`、`command`（登録するコマンド・PHP のパス・見つかったか・版付きか・環境変数の設定か）。サーバーのパスを含むので管理者だけ。`Api` に `Cron` を渡したときだけある道
 

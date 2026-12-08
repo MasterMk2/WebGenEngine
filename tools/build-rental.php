@@ -61,6 +61,8 @@ $server[] = 'Design.php';
 // The site's kind, names, icon, theme and data types, chosen on the screen and checked as an
 // edition's are (docs/design/site-settings.md).
 $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
+// E-mail, and the notices that a contact form took a message (docs/design/mail.md).
+$server = [...$server, 'Mail.php', 'FormNotices.php'];
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }
@@ -71,7 +73,8 @@ foreach ($source as $file) {
     put($home . '/packages/source/' . $file, read($repo . '/packages/source/' . $file));
 }
 copyTree($repo . '/packages/editor', $home . '/packages/editor', static fn (string $f): bool => !str_ends_with($f, '.test.mjs') && $f !== 'serve.mjs');
-// The plugins that come with WebGenEngine, for the operator to copy into data/plugins/ (plugins.md §8.2).
+// The plugins that come with WebGenEngine: listed on the screen as they are, with no copy in
+// data/plugins/ (plugins.md §9).
 copyTree($repo . '/packages/plugins', $home . '/packages/plugins', static fn (string $f): bool => true);
 
 put($home . '/.htaccess', Htaccess::denyAll());
@@ -124,6 +127,10 @@ return [
     // Someone who lost both their phone and their recovery codes: an admin takes it off for them, or
     // put their name in data/reset-second-factor.txt.
     'secondFactor' => 'required',
+    // The address e-mail is sent from: the notices that a contact form took a message, which admins
+    // turn on in the list of messages (docs/design/mail.md). '' is noreply@ the site's domain. An
+    // address of the site's own domain is less likely to be taken for junk.
+    'mailFrom' => '',
 ];
 
 PHP);

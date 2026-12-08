@@ -184,6 +184,10 @@ if (in_array('--no-rewrite', $argv, true)) {
     }
     [$status, , $body] = http('GET', "{$siteD}/");
     check($status === 200 && str_contains($body, '画面で作った店'), 'D\'s published site is still served');
+    // The page for addresses not found needs no mod_rewrite (site.md §11).
+    [$status, , $body] = http('GET', "{$b}/a/b/c");
+    [$cssStatus] = http('GET', "{$b}/style.css");
+    check($status === 404 && str_contains($body, '合成のページは見つかりません') && str_contains($body, 'href="/style.css"') && $cssStatus === 200, "without rewrite, the site's page for addresses not found is still shown, from the site's root ({$status} {$cssStatus})");
     report();
 }
 
@@ -292,14 +296,40 @@ $cron = json_decode($body, true);
 check($status === 200 && ($cron['state'] ?? null) === 'ok' && ($cron['lastRun']['sapi'] ?? null) === 'cli' && str_ends_with($cron['command']['command'] ?? '', '/var/www/b/cms/index.php --cron') && ($cron['command']['checked'] ?? null) === true, "B: an admin sees that cron ran, and the command to register: {$body}");
 [$status, , $body] = http('GET', "{$b}/cms/api/backups", null, $as);
 check($status === 200 && (json_decode($body, true)['backups'][0]['id'] ?? null) === $backupB, "B: and the backup ({$status})");
-// The same origin: a plugin whose scripts run in the visitors' browsers is refused (§8.3).
-[$status, , $body] = http('POST', "{$b}/cms/api/plugins/collection-filter/enable", ['permissions' => ['viewer-script']], $as);
-check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'same-origin', "B: on one origin, a plugin with viewer scripts is refused ({$status})");
-// Unless the operator says so in the settings (§8.3).
-setSetting("/var/www/b/cms/{$homeB}/settings.php", "'sameOriginScripts' => false", "'sameOriginScripts' => true");
-[$status, , $body] = http('POST', "{$b}/cms/api/plugins/collection-filter/enable", ['permissions' => ['viewer-script']], $as);
+// The same origin: another's plugin whose scripts run in the visitors' browsers is refused (§8.3).
+$viewer = ['permissions' => ['viewer-script']];
+[$status, , $body] = http('POST', "{$b}/cms/api/plugins/ticker/enable", $viewer, $as);
+check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'same-origin', "B: on one origin, another's plugin with viewer scripts is refused ({$status})");
+// WebGenEngine's own are not (the owner's decision of 2026-12-09, plugins.md §9): listed without being
+// copied, and the operator's copy of the same bytes is WGE's own too.
+[, , $body] = http('GET', "{$b}/cms/api/plugins", null, $as);
+$listed = array_column(json_decode($body, true)['plugins'] ?? [], null, 'id');
+check(($listed['nav-menu']['from'] ?? null) === 'wge' && ($listed['nav-menu']['bundled'] ?? null) === true && ($listed['collection-filter']['bundled'] ?? null) === true && !isset($listed['collection-filter']['from']) && ($listed['ticker']['sameOrigin'] ?? null) === true, "B: WGE's own are listed (nav-menu from its folder, collection-filter the operator's copy), another's says it cannot run here: {$body}");
+$shipped = static fn (string $file): string => (string) file_get_contents(__DIR__ . '/../plugins/' . $file);
+[$status, , $body] = http('POST', "{$b}/cms/api/plugins/collection-filter/enable", $viewer, $as);
 [$scriptStatus, , $script] = http('GET', "{$b}/_wge/plugins/collection-filter/filter.js");
-check($status === 200 && $scriptStatus === 200 && str_contains($script, 'wge-collection'), "B: with sameOriginScripts true, it is turned on, and its script is served ({$status} {$scriptStatus})");
+check($status === 200 && $scriptStatus === 200 && $script === $shipped('collection-filter/filter.js'), "B: on one origin, WGE's own (the operator's copy of the same bytes) is turned on, and its script is served as WGE ships it ({$status} {$scriptStatus})");
+// One byte changed in the operator's copy: not WGE's own, held; the script goes when the site is written again.
+$copied = "/var/www/b/cms/{$homeB}/data/plugins/collection-filter/filter.js";
+file_put_contents($copied, $shipped('collection-filter/filter.js') . ' ');
+[, , $body] = http('GET', "{$b}/cms/api/plugins", null, $as);
+$listed = array_column(json_decode($body, true)['plugins'] ?? [], null, 'id');
+[$code, $out] = cli(['/var/www/b/cms/index.php', '--rebuild']);
+[$scriptStatus] = http('GET', "{$b}/_wge/plugins/collection-filter/filter.js");
+check(($listed['collection-filter']['state'] ?? null) === 'held' && $code === 0 && $scriptStatus === 404, "B: a copy with one byte changed is held, and index.php --rebuild takes its script away ({$code} {$scriptStatus}): {$out}");
+[$status, , $body] = http('POST', "{$b}/cms/api/plugins/collection-filter/enable", $viewer, $as);
+check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'same-origin', "B: and it is refused when turned on again ({$status})");
+file_put_contents($copied, $shipped('collection-filter/filter.js'));
+// WGE's own from its folder: turned on, served as shipped, and kept by --rebuild from the command line.
+[$status] = http('POST', "{$b}/cms/api/plugins/nav-menu/enable", $viewer, $as);
+[$code] = cli(['/var/www/b/cms/index.php', '--rebuild']);
+[$scriptStatus, , $script] = http('GET', "{$b}/_wge/plugins/nav-menu/menu.js");
+check($status === 200 && $code === 0 && $scriptStatus === 200 && $script === $shipped('nav-menu/menu.js'), "B: the menu's plugin from WGE's folder is turned on on one origin, served as shipped, and --rebuild keeps it ({$status} {$code} {$scriptStatus})");
+// Another's, when the operator says so in the settings (§8.3).
+setSetting("/var/www/b/cms/{$homeB}/settings.php", "'sameOriginScripts' => false", "'sameOriginScripts' => true");
+[$status, , $body] = http('POST', "{$b}/cms/api/plugins/ticker/enable", $viewer, $as);
+[$scriptStatus, , $script] = http('GET', "{$b}/_wge/plugins/ticker/ticker.js");
+check($status === 200 && $scriptStatus === 200 && str_contains($script, 'synthetic'), "B: with sameOriginScripts true, another's is turned on, and its script is served ({$status} {$scriptStatus})");
 // A page written where the editor is: it is written, but the editor's folder answers first.
 $cmsPage = "<Section>\n  <Heading level=\"1\">エディタの場所のページ</Heading>\n</Section>\n";
 http('POST', "{$b}/cms/api/pages/clash/load", ['initialSource' => $cmsPage, 'meta' => ['title' => 'ぶつかるページ', 'path' => 'cms/index.html']], $as);
@@ -309,6 +339,71 @@ http('POST', "{$b}/cms/api/pages/clash/load", ['initialSource' => $cmsPage, 'met
 check($editorStatus === 302 && ($headers['location'] ?? '') === '/cms/editor/' && !str_contains($pageBody, 'エディタの場所のページ'), "B: a page published at cms/index.html ({$status}) does not hide the editor; the page is not seen ({$pageStatus})");
 [$status] = http('GET', "{$b}/cms/editor/");
 check($status === 200, 'B: and the editor still opens');
+
+// ------------------------------------------------- B: the page for addresses not found (site.md §11)
+
+// A header with the folding menu and a picture, a page, and the page for addresses not found with a
+// picture, links and the way to the top. Shown at a deep address, everything on it is found.
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+[, , $body] = http('POST', "{$b}/cms/api/media", ['data' => base64_encode($png)], $as);
+$picture = (string) (json_decode($body, true)['src'] ?? '');
+$header = "<Section>\n  <Nav aria-label=\"合成のメニュー\" narrow=\"menu\" current=\"auto\">\n    <NavLink href=\"/\">トップ</NavLink>\n    <NavLink href=\"/exhibitors.html\">出展</NavLink>\n  </Nav>\n  <Image src=\"{$picture}\" alt=\"合成のロゴ\" />\n</Section>\n";
+http('POST', "{$b}/cms/api/pages/part-header/load", ['initialSource' => $header], $as);
+[$status] = http('POST', "{$b}/cms/api/pages/part-header/publish", ['revision' => 0], $as);
+http('POST', "{$b}/cms/api/pages/exh/load", ['initialSource' => "<Text>合成の出展</Text>\n", 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']], $as);
+http('POST', "{$b}/cms/api/pages/exh/publish", ['revision' => 0], $as);
+$missing = "<Section>\n  <Heading level=\"1\">合成のページは見つかりません</Heading>\n  <Text><Link href=\"/exhibitors.html\">出展</Link>・<Link href=\"/#access\">アクセス</Link></Text>\n  <Image src=\"{$picture}\" alt=\"合成の絵\" />\n  <Button href=\"/\" variant=\"primary\">トップページへ</Button>\n</Section>\n";
+[$status, , $body] = http('POST', "{$b}/cms/api/pages/part-404/load", ['initialSource' => $missing], $as);
+check($status === 200 && $picture !== '', "B: the page for addresses not found is made ({$status} {$picture})");
+[$status] = http('GET', "{$b}/no/such/page");
+check($status === 404, "B: before it is published, an address the site does not have is Apache's 404 ({$status})");
+[$status, , $body] = http('POST', "{$b}/cms/api/pages/part-404/publish", ['revision' => 0], $as);
+$said = json_decode($body, true)['htaccess'] ?? null;
+check($status === 200 && $said === ['state' => 'written', 'notFound' => 'block'] && str_contains((string) file_get_contents('/var/www/b/.htaccess'), "\nErrorDocument 404 /404.html\n"), "B: published, the site's .htaccess shows it for addresses not found, and the answer says so: {$body}");
+foreach (['/a/b/c', '/nope.html', '/a/b/c/d/e/f.html', '/media/nope.png'] as $deep) {
+    [$status, $headers, $html] = http('GET', $b . $deep);
+    check($status === 404 && str_contains($html, '合成のページは見つかりません') && str_contains($html, '<meta name="robots" content="noindex, nofollow">'), "B: {$deep} is the page for addresses not found, with the status 404 ({$status})");
+    // Every address on it, read from where it is shown: all found, however deep the address.
+    preg_match_all('~\s(?:href|src)="([^"#][^"]*)"~', $html, $m);
+    $bad = [];
+    foreach (array_unique($m[1]) as $ref) {
+        if (preg_match('#^https?://#', $ref) === 1) {
+            continue;
+        }
+        $url = (string) preg_replace('/#.*$/s', '', str_starts_with($ref, '/') ? $b . $ref : $b . dirname($deep . 'x') . '/' . $ref);
+        [$got] = http('GET', $url);
+        if ($got !== 200) {
+            $bad[] = "{$ref} ({$got})";
+        }
+    }
+    check($bad === [] && count($m[1]) >= 6, "B: at {$deep}, every address on it is found (" . count($m[1]) . '): ' . json_encode($bad));
+}
+[$status, , $html] = http('GET', "{$b}/a/b/c");
+check(str_contains($html, '/_wge/plugins/nav-menu/menu.js?v=') && str_contains($html, '/style.css') && str_contains($html, $picture === '' ? 'no picture' : '/media/' . basename($picture)), 'B: among them, the menu\'s script, the stylesheet and the picture');
+[$status, , $html] = http('GET', "{$b}/404.html");
+check($status === 200 && str_contains($html, 'noindex'), "B: /404.html itself is served, noindex ({$status})");
+[, , $map] = http('GET', "{$b}/sitemap.xml");
+check(str_contains($map, '<loc>http://localhost:8083/exhibitors.html</loc>') && !str_contains($map, '404'), 'B: it is not in the sitemap');
+// The editor's own answers stay its own under the site's ErrorDocument: the API's JSON, the editor's files.
+[$status, , $body] = http('GET', "{$b}/cms/api/pages/exh/versions/999", null, $as);
+check($status === 404 && (json_decode($body, true)['reason'] ?? null) === 'not-found', "B: the API's 404 is still its JSON ({$status} {$body})");
+[$status, , $body] = http('GET', "{$b}/cms/editor/nope.html");
+check($status === 404 && !str_contains($body, '合成のページは見つかりません'), "B: and the editor's own 404 is not the site's page ({$status})");
+// Taken off the site: the line goes, and Apache's own 404 comes back.
+[, , $body] = http('GET', "{$b}/cms/api/pages/part-404/versions", null, $as);
+[$status, , $body] = http('POST', "{$b}/cms/api/pages/part-404/undo-publish", ['versionId' => json_decode($body, true)['versions'][0]['id'] ?? 0, 'unpublish' => true], $as);
+[$deepStatus, , $html] = http('GET', "{$b}/a/b/c");
+check($status === 200 && !str_contains((string) file_get_contents('/var/www/b/.htaccess'), 'ErrorDocument') && $deepStatus === 404 && !str_contains($html, '合成のページは見つかりません'), "B: taken off the site, the .htaccess line goes and Apache's 404 is back ({$status} {$deepStatus})");
+// Published again (and left so, for the checks without mod_rewrite).
+http('POST', "{$b}/cms/api/pages/part-404/publish", ['revision' => 0], $as);
+[$code] = cli(['/var/www/b/cms/index.php', '--add-admin', 'third'], "third-password-12\n");
+[$status, , $html] = http('GET', "{$b}/a/b/c");
+check($code === 0 && $status === 404 && str_contains($html, '合成のページは見つかりません'), "B: published again; index.php --add-admin keeps the .htaccess line ({$code} {$status})");
+// The header with the folding menu taken off again, so the pages after this have no script.
+[, , $body] = http('GET', "{$b}/cms/api/pages/part-header/versions", null, $as);
+[$status] = http('POST', "{$b}/cms/api/pages/part-header/undo-publish", ['versionId' => json_decode($body, true)['versions'][0]['id'] ?? 0, 'unpublish' => true], $as);
+[, , $html] = http('GET', "{$b}/a/b/c");
+check($status === 200 && !str_contains($html, '<script') && str_contains($html, '合成のページは見つかりません'), "B: the header taken off, the page for addresses not found is written again without it ({$status})");
 
 // ------------------------------------------------- C: the editor's public folder inside the site's, WebGenEngine beside it
 
@@ -466,6 +561,15 @@ foreach (['A' => [$a, $siteA, (string) $cookieA, "/var/www/a/{$homeA}/data"], 'B
     check($status === 200 && (json_decode($body, true)['inquiry']['fields'][2]['value'] ?? null) === "見学したいです。\n2 行目", "{$layout}: one of them as it was written, lines in LF");
     check(!str_contains((string) @file_get_contents("{$dataDir}/audit.jsonl"), '/api/forms/'), "{$layout}: nothing of the messages in the record of changes");
     refused("{$siteAt}/_wge/forms/", "{$layout}: no folder is listed");
+    // The e-mail notices through mod_php's mail() (mail.md §6): test-apache.sh points sendmail_path
+    // at catch-mail.php, which keeps each message in /tmp/wge-mail; nothing is sent.
+    [$status] = http('POST', "{$editorAt}/api/inquiries/notify", ['on' => true, 'to' => ['admin@example.jp'], 'content' => false], $as);
+    $before = glob('/tmp/wge-mail/*.eml') ?: [];
+    [, $headers] = sendForm("{$editorAt}/api/forms/contact/inquiry", ['name' => '合成 三郎'] + $message, ['Origin' => $siteAt]);
+    $new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+    $raw = $new === [] ? '' : (string) file_get_contents($new[0]);
+    $mailBody = (string) base64_decode((string) preg_replace('/\s+/', '', preg_split('/\r?\n\r?\n/', $raw, 2)[1] ?? ''), true);
+    check($status === 200 && ($headers['location'] ?? '') === "{$siteAt}/_wge/forms/sent.html" && count($new) === 1 && preg_match('/^To: admin@example\.jp\r?$/m', $raw) === 1 && str_contains($mailBody, "{$editorAt}/editor/inquiries.html#i=") && !str_contains($raw . $mailBody, '三郎'), "{$layout}: notices on, a message is told of through mail() under Apache, linking to the editor, without what was typed ({$status} " . count($new) . ')');
 }
 
 report();
