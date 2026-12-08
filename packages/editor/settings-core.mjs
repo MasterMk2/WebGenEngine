@@ -24,7 +24,7 @@ export const KIND_WORDS = {
  * (SiteAdmin::KEYS) is shown by adding its row here (site-settings.md §8).
  */
 export const FIELDS = [
-  ['name', 'サイトの名前', 'ヘッダーやブラウザのタブ、検索結果に出ます。', 'names'],
+  ['name', 'サイトの名前', 'SNS などで共有したときのサイト名と、ひな形で作るヘッダーに使います。ブラウザのタブには、各ページの題名が出ます。', 'names'],
   ['blogTitle', 'ブログの名前', '記事の一覧の見出しと、ブラウザのタブに出ます（例: お知らせ、ブログ）。', 'names'],
   ['langs', '言語', '英語のページも作るときに選びます。主な言語のページから、もう一方の言語の訳を作れるようになります。', 'langs'],
   ['nameEn', '英語でのサイトの名前', '英語のページのヘッダーなどに出ます。空なら、サイトの名前のままです。', 'langs'],
