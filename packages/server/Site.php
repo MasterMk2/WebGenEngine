@@ -50,6 +50,62 @@ final class Site
     private const SHARED = '#^(?:https?://[^\s"<>]+|/(?!/)(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
 
     /**
+     * Search Console's token (docs/design/analytics.md): the content of the google-site-verification
+     * tag it gives, a SHA-256 in base64url: 43 letters, digits, "-" and "_" (as the renderer's check).
+     */
+    private const VERIFICATION = '/^[A-Za-z0-9_-]{43}$/D';
+    /** Google Analytics' measurement ID (GA4): "G-" and capital letters and digits (as the renderer's check). */
+    private const MEASUREMENT_ID = '/^G-[A-Z0-9]{4,20}$/D';
+    /**
+     * The site's own file that sets Google Analytics up (analytics.md): beside the plugins' scripts,
+     * never a page's path (those start with a letter or digit). Pages load it with Google's tag.
+     */
+    public const ANALYTICS_FILE = '_wge/analytics.js';
+    /** Its first line, by which WGE knows a file it wrote where it keeps no list of them (a blog alone). */
+    public const ANALYTICS_HEADER = "// WebGenEngine: Google Analytics, from the site's settings (written by WebGenEngine; do not edit).\n";
+
+    public static function validVerification(string $token): bool
+    {
+        return preg_match(self::VERIFICATION, $token) === 1;
+    }
+
+    public static function validMeasurementId(string $id): bool
+    {
+        return preg_match(self::MEASUREMENT_ID, $id) === 1;
+    }
+
+    /**
+     * The file that sets Google Analytics up for $id: Google's own lines (a queue, dataLayer, that
+     * Google's tag reads when it comes), as a file of the site's, so that no script is written in a
+     * page (rendering.md §5). ASCII only.
+     */
+    public static function analyticsScript(string $id): string
+    {
+        return self::ANALYTICS_HEADER
+            . "window.dataLayer = window.dataLayer || [];\n"
+            . "function gtag() { dataLayer.push(arguments); }\n"
+            . "gtag('js', new Date());\n"
+            . "gtag('config', '" . $id . "');\n";
+    }
+
+    /**
+     * What the head of a page $depth folders down (or at the site's path from the host's root, up())
+     * says of Google Analytics (rendering.md §5): the ID, the site's file with its version, and its
+     * hash, so that a file changed after it was written is not run.
+     *
+     * @return array{id: string, src: string, integrity: string}
+     */
+    public static function analyticsHead(string $id, int|string $depth): array
+    {
+        $bytes = self::analyticsScript($id);
+        return [
+            'id' => $id,
+            'src' => self::up($depth) . self::ANALYTICS_FILE . '?v=' . substr(hash('sha256', $bytes), 0, 16),
+            'integrity' => 'sha384-' . base64_encode(hash('sha384', $bytes, true)),
+        ];
+    }
+
+    /**
      * @param list<string>|null $langs the site's languages, the main one first (WGE_SITE_LANGS,
      *   i18n.md); null for a site in one language, as before
      * @param array{icon?: string, image?: string, pageType?: string} $share the site's icon, its

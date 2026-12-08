@@ -35,7 +35,15 @@ final class Renderer
     private const FONT_STYLESHEET = '{^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*$}D';
     /** One stylesheet, or a list of up to four: the operator's and a design's (design.md §3). */
     private const MAX_FONT_STYLESHEETS = 4;
-    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots'];
+    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics'];
+    /** Search Console's token (rendering.md §5): the content of its google-site-verification tag, a
+     *  SHA-256 in base64url, 43 letters, digits, "-" and "_". */
+    private const VERIFICATION = '/^[A-Za-z0-9_-]{43}$/D';
+    /** Google Analytics (GA4): its measurement ID, and the site's file that sets it up (rendering.md §5). */
+    private const MEASUREMENT_ID = '/^G-[A-Z0-9]{4,20}$/D';
+    private const ANALYTICS_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/analytics\.js\?v=[0-9a-f]{16}$#D';
+    /** Where Google's tag comes from: fixed here, never given (Google's own guide for a CSP). */
+    private const GOOGLE_TAG = 'https://www.googletagmanager.com';
     /** The site's icon (site.md §10): an http(s) address, a path relative to the page, or (the page
      *  shown at any address, site.md §11) one from the host's root, never from another host's (//). */
     private const ICON = '#^(?:https?://[^\s"<>]+|(?:/|(?:\.\./)*)(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$#D';
@@ -600,7 +608,7 @@ final class Renderer
         if (preg_match(self::LANG, $lang) !== 1) {
             throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
         }
-        [$policy, $scriptTags] = self::scriptLines($scripts);
+        [$policy, $scriptTags] = self::scriptLines($scripts, isset($head['analytics']));
         // A form in the header or footer never sends: where a form sends is the page's own forms' (§7.15).
         $parts = $this->withFormAction(null);
         $part = fn (string $tag, string $class, ?Document $d): array => $d === null ? [] : ['<' . $tag . ' class="' . $class . '">', $parts->renderFragment($d, '  ', $trustRaw, $lang) . '</' . $tag . '>'];
@@ -617,6 +625,8 @@ final class Renderer
             ...array_map(static fn (string $href): string => '<link rel="stylesheet" href="' . self::escapeAttr($href) . '">', (array) ($this->theme()['font']['stylesheet'] ?? [])),
             '<link rel="stylesheet" href="' . self::escapeAttr($stylesheetHref) . '">',
             ...$scriptTags,
+            // Google Analytics (head.analytics, checked with the head above) last.
+            ...self::analyticsLines($head),
             '</head>',
             '<body>',
             ...$part('header', 'wge-site-header', $header),
@@ -638,11 +648,13 @@ final class Renderer
     /**
      * The plugins' scripts (rendering.md §7.9): a policy that lets scripts come only from $scripts['source'],
      * and each file with the hash of what it must be. None ([]) writes nothing, so pages without
-     * them are as before.
+     * them are as before. A page with Google Analytics ($analytics: head.analytics) lets in two more,
+     * fixed, never given: Google's tag, and the site's file that sets it up, beside the plugins'
+     * folder (…/_wge/analytics.js; 'self' has it).
      *
      * @return array{0: list<string>, 1: list<string>}
      */
-    private static function scriptLines(array $scripts): array
+    private static function scriptLines(array $scripts, bool $analytics = false): array
     {
         if ($scripts === []) {
             return [[], []];
@@ -678,7 +690,45 @@ final class Renderer
             }
             $tags[] = '<script src="' . self::escapeAttr($src) . '" integrity="' . $integrity . '" defer></script>';
         }
-        return [['<meta http-equiv="Content-Security-Policy" content="script-src ' . self::escapeAttr($source) . '; object-src \'none\'; base-uri \'none\'">'], $tags];
+        $sources = $source;
+        if ($analytics) {
+            if ($source !== "'self'" && !str_ends_with($source, '/_wge/plugins/')) {
+                throw new RenderError('E_SCRIPTS', 'scripts.source', 'アクセス解析のファイル（_wge/analytics.js）を読み込めない読み込み元です');
+            }
+            $sources .= ($source === "'self'" ? '' : ' ' . substr($source, 0, -strlen('plugins/')) . 'analytics.js') . ' ' . self::GOOGLE_TAG;
+        }
+        return [['<meta http-equiv="Content-Security-Policy" content="script-src ' . self::escapeAttr($sources) . '; object-src \'none\'; base-uri \'none\'">'], $tags];
+    }
+
+    /** Google Analytics (rendering.md §5): {id, src, integrity}, nothing more. */
+    private static function analyticsOk(mixed $v): bool
+    {
+        if (!is_array($v) || count($v) !== 3) {
+            return false;
+        }
+        foreach (['id' => self::MEASUREMENT_ID, 'src' => self::ANALYTICS_SRC, 'integrity' => self::INTEGRITY] as $k => $pattern) {
+            if (!is_string($v[$k] ?? null) || preg_match($pattern, $v[$k]) !== 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Google's tag, then the site's file that sets it up (no script is written in the page itself).
+     *
+     * @return list<string>
+     */
+    private static function analyticsLines(array $head): array
+    {
+        $a = $head['analytics'] ?? null;
+        if ($a === null) {
+            return [];
+        }
+        return [
+            '<script async src="' . self::GOOGLE_TAG . '/gtag/js?id=' . self::escapeAttr($a['id']) . '"></script>',
+            '<script src="' . self::escapeAttr($a['src']) . '" integrity="' . $a['integrity'] . '" defer></script>',
+        ];
     }
 
     /**
@@ -721,6 +771,8 @@ final class Renderer
                 'alternates' => self::alternatesOk($v),
                 'icon' => is_string($v) && preg_match(self::ICON, $v) === 1,
                 'robots' => $v === 'noindex',
+                'verification' => is_string($v) && preg_match(self::VERIFICATION, $v) === 1,
+                'analytics' => self::analyticsOk($v),
                 default => is_string($v),
             };
             if (!$ok) {
@@ -734,8 +786,12 @@ final class Renderer
             static fn (array $a): string => '<link rel="alternate" hreflang="' . self::escapeAttr($a['lang']) . '" href="' . self::escapeAttr($a['href']) . '">',
             $has('alternates') ? $head['alternates'] : [],
         );
-        // The site's icon comes last, with or without an address.
-        $icon = $has('icon') ? ['<link rel="icon" href="' . self::escapeAttr($head['icon']) . '">'] : [];
+        // The site's icon comes last, with or without an address; then Search Console's token (the
+        // site's top page only, which the server says).
+        $last = [
+            ...($has('icon') ? ['<link rel="icon" href="' . self::escapeAttr($head['icon']) . '">'] : []),
+            ...($has('verification') ? [$meta('name', 'google-site-verification', $head['verification'])] : []),
+        ];
         $lines = [];
         // A page not for search engines (a site being prepared, editions.md §5) says so first.
         if ($has('robots')) {
@@ -745,7 +801,7 @@ final class Renderer
             $lines[] = $meta('name', 'description', $description);
         }
         if (!$has('url')) {
-            return [...$lines, ...$alternates, ...$icon];
+            return [...$lines, ...$alternates, ...$last];
         }
         $lines[] = '<link rel="canonical" href="' . self::escapeAttr($head['url']) . '">';
         array_push($lines, ...$alternates);
@@ -762,7 +818,7 @@ final class Renderer
             $lines[] = $meta('property', 'og:image', $head['image']);
         }
         $lines[] = $meta('name', 'twitter:card', $has('image') ? 'summary_large_image' : 'summary');
-        return [...$lines, ...$icon];
+        return [...$lines, ...$last];
     }
 
     /**

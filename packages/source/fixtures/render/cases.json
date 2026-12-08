@@ -313,5 +313,804 @@
   {"name":"a form in the site's header never sends; the page's own does","source":"<Form name=\"contact\">\n  <Field type=\"email\" name=\"email\" label=\"メール\" required=\"true\" autocomplete=\"email\" />\n  <Submit>送る</Submit>\n</Form>\n","formAction":"https://cms.example.com/api/forms/contact/","page":{"title":"t","header":"<Form name=\"news\">\n  <Field type=\"email\" name=\"email\" label=\"お知らせを受け取る\" />\n  <Submit>登録</Submit>\n</Form>\n"},"pageHtml":"<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<header class=\"wge-site-header\">\n  <form class=\"wge-form\" method=\"post\">\n    <p class=\"wge-form-closed\">このフォームは、いまは送れません。</p>\n    <div class=\"wge-field\">\n      <label class=\"wge-field-label\" for=\"wge-news_email\">お知らせを受け取る</label>\n      <input class=\"wge-field-input\" type=\"email\" id=\"wge-news_email\" name=\"email\" maxlength=\"254\">\n    </div>\n    <button class=\"wge-button\" type=\"submit\" disabled=\"\">登録</button>\n  </form>\n</header>\n<main class=\"wge-page\">\n  <form class=\"wge-form\" method=\"post\" action=\"https://cms.example.com/api/forms/contact/contact\">\n    <div class=\"wge-form-trap\" aria-hidden=\"true\">\n      <label for=\"wge-contact-trap\">この欄は空のままにしてください</label>\n      <input type=\"text\" id=\"wge-contact-trap\" name=\"wge_trap\" tabindex=\"-1\" autocomplete=\"off\">\n    </div>\n    <div class=\"wge-field\">\n      <label class=\"wge-field-label\" for=\"wge-contact_email\">メール <span class=\"wge-field-required\">必須</span></label>\n      <input class=\"wge-field-input\" type=\"email\" id=\"wge-contact_email\" name=\"email\" maxlength=\"254\" required=\"\" autocomplete=\"email\">\n    </div>\n    <button class=\"wge-button\" type=\"submit\">送る</button>\n  </form>\n</main>\n</body>\n</html>\n"},
   {"name":"stylesheet of a site with a form: the forms block kept (rendering.md §7.15)","stylesheet":"forms.css","forms":true},
   {"name":"every class the schema can produce has a rule, forms too","classCoverage":true,"forms":true},
-  {"name":"a list (rendering.md §7.16): bullets in <ul>, numbers in <ol>, each item an <li> of words; a comment left out; an empty list","source":"<Section background=\"primary\">\n  <List>\n    <ListItem>開場は<Strong>10 時</Strong></ListItem>\n    <!-- メモ -->\n    <ListItem><Link href=\"/access\" target=\"_blank\">会場</Link>まで<Br />徒歩 5 分</ListItem>\n    <ListItem />\n  </List>\n  <List ordered=\"true\">\n    <ListItem>受付で名前を伝える</ListItem>\n    <ListItem><Small>（予約は不要）</Small></ListItem>\n  </List>\n</Section>\n<List />\n","html":"<section class=\"wge-section wge-bg-primary\">\n  <ul class=\"wge-list\">\n    <li>開場は<strong>10 時</strong></li>\n    <li><a href=\"/access\" target=\"_blank\" rel=\"noopener\">会場</a>まで<br>徒歩 5 分</li>\n    <li></li>\n  </ul>\n  <ol class=\"wge-list\">\n    <li>受付で名前を伝える</li>\n    <li><small>（予約は不要）</small></li>\n  </ol>\n</section>\n<ul class=\"wge-list\"></ul>\n"}
+  {"name":"a list (rendering.md §7.16): bullets in <ul>, numbers in <ol>, each item an <li> of words; a comment left out; an empty list","source":"<Section background=\"primary\">\n  <List>\n    <ListItem>開場は<Strong>10 時</Strong></ListItem>\n    <!-- メモ -->\n    <ListItem><Link href=\"/access\" target=\"_blank\">会場</Link>まで<Br />徒歩 5 分</ListItem>\n    <ListItem />\n  </List>\n  <List ordered=\"true\">\n    <ListItem>受付で名前を伝える</ListItem>\n    <ListItem><Small>（予約は不要）</Small></ListItem>\n  </List>\n</Section>\n<List />\n","html":"<section class=\"wge-section wge-bg-primary\">\n  <ul class=\"wge-list\">\n    <li>開場は<strong>10 時</strong></li>\n    <li><a href=\"/access\" target=\"_blank\" rel=\"noopener\">会場</a>まで<br>徒歩 5 分</li>\n    <li></li>\n  </ul>\n  <ol class=\"wge-list\">\n    <li>受付で名前を伝える</li>\n    <li><small>（予約は不要）</small></li>\n  </ol>\n</section>\n<ul class=\"wge-list\"></ul>\n"},
+  {
+    "name": "page head: Search Console's token without an address, after the description",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "description": "d",
+        "verification": "R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw0"
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<meta name=\"description\" content=\"d\">\n<meta name=\"google-site-verification\" content=\"R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw0\">\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Search Console's token last, after the address, the sharing and the icon",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "url": "https://fest.example/",
+        "description": "d",
+        "icon": "img/icon.png",
+        "verification": "R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw0"
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<meta name=\"description\" content=\"d\">\n<link rel=\"canonical\" href=\"https://fest.example/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"t\">\n<meta property=\"og:url\" content=\"https://fest.example/\">\n<meta property=\"og:description\" content=\"d\">\n<meta name=\"twitter:card\" content=\"summary\">\n<link rel=\"icon\" href=\"img/icon.png\">\n<meta name=\"google-site-verification\" content=\"R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw0\">\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Search Console's token null is none",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "verification": null,
+        "analytics": null
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Analytics without the plugins' policy: its tag and the site's file, last in the head",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "description": "d",
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<meta name=\"description\" content=\"d\">\n<link rel=\"stylesheet\" href=\"style.css\">\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F\"></script>\n<script src=\"_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Analytics with the plugins' policy of this origin: Google's tag let in",
+    "source": "",
+    "page": {
+      "title": "t",
+      "stylesheetHref": "../style.css",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "../_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "'self'",
+        "files": [
+          {
+            "src": "../_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self' https://www.googletagmanager.com; object-src 'none'; base-uri 'none'\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../style.css\">\n<script src=\"../_wge/plugins/nav-menu/menu.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F\"></script>\n<script src=\"../_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Analytics with the site's folder of scripts: the site's file beside it and Google's tag let in",
+    "source": "",
+    "page": {
+      "title": "t",
+      "stylesheetHref": "../style.css",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "../_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "https://site.example/fest/_wge/plugins/",
+        "files": [
+          {
+            "src": "../_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://site.example/fest/_wge/plugins/ https://site.example/fest/_wge/analytics.js https://www.googletagmanager.com; object-src 'none'; base-uri 'none'\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"../style.css\">\n<script src=\"../_wge/plugins/nav-menu/menu.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F\"></script>\n<script src=\"../_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Analytics with a site at a port",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-TEST1234",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "http://127.0.0.1:8852/_wge/plugins/",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src http://127.0.0.1:8852/_wge/plugins/ http://127.0.0.1:8852/_wge/analytics.js https://www.googletagmanager.com; object-src 'none'; base-uri 'none'\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n<script src=\"_wge/plugins/nav-menu/menu.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-TEST1234\"></script>\n<script src=\"_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Analytics from the host's root, for the page shown at any address (site.md §11)",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "robots": "noindex",
+        "icon": "/fest/img/icon.png",
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "/fest/_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "https://site.example/fest/_wge/plugins/",
+        "files": [
+          {
+            "src": "/fest/_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://site.example/fest/_wge/plugins/ https://site.example/fest/_wge/analytics.js https://www.googletagmanager.com; object-src 'none'; base-uri 'none'\">\n<title>t</title>\n<meta name=\"robots\" content=\"noindex, nofollow\">\n<link rel=\"icon\" href=\"/fest/img/icon.png\">\n<link rel=\"stylesheet\" href=\"style.css\">\n<script src=\"/fest/_wge/plugins/nav-menu/menu.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F\"></script>\n<script src=\"/fest/_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Analytics from the host's root, a site at the root",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "/_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F\"></script>\n<script src=\"/_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Google Analytics four folders down",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "../../../../_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>t</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F\"></script>\n<script src=\"../../../../_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: both, with the address, the icon and the plugins' scripts: each in its place",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "url": "https://site.example/",
+        "description": "d",
+        "icon": "img/icon.png",
+        "verification": "R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw0",
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "https://site.example/_wge/plugins/",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src https://site.example/_wge/plugins/ https://site.example/_wge/analytics.js https://www.googletagmanager.com; object-src 'none'; base-uri 'none'\">\n<title>t</title>\n<meta name=\"description\" content=\"d\">\n<link rel=\"canonical\" href=\"https://site.example/\">\n<meta property=\"og:type\" content=\"website\">\n<meta property=\"og:title\" content=\"t\">\n<meta property=\"og:url\" content=\"https://site.example/\">\n<meta property=\"og:description\" content=\"d\">\n<meta name=\"twitter:card\" content=\"summary\">\n<link rel=\"icon\" href=\"img/icon.png\">\n<meta name=\"google-site-verification\" content=\"R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw0\">\n<link rel=\"stylesheet\" href=\"style.css\">\n<script src=\"_wge/plugins/nav-menu/menu.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-T1ABC2DE3F\"></script>\n<script src=\"_wge/analytics.js?v=0123456789abcdef\" integrity=\"sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9\" defer></script>\n</head>\n<body>\n<main class=\"wge-page\">\n</main>\n</body>\n</html>\n"
+  },
+  {
+    "name": "page head: Search Console's token of 42",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "verification": "R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw"
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.verification"
+    }
+  },
+  {
+    "name": "page head: Search Console's token of 44",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "verification": "R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw0A"
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.verification"
+    }
+  },
+  {
+    "name": "page head: Search Console's token in the old form with + and =",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "verification": "+nxGUDJ4QpAZ5l9Bsjdi102tLVC21AIh5d1Nl23908vVuFHs34="
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.verification"
+    }
+  },
+  {
+    "name": "page head: Search Console's token with a quote",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "verification": "R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw\""
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.verification"
+    }
+  },
+  {
+    "name": "page head: Search Console's token empty",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "verification": ""
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.verification"
+    }
+  },
+  {
+    "name": "page head: Search Console's token as the whole tag",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "verification": "<meta name=\"google-site-verification\" content=\"R_Z7pqPBpMwQmt63k8omtACYztwnsqmoM9lIUmLcjw0\">"
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.verification"
+    }
+  },
+  {
+    "name": "page head: Search Console's token as a number",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "verification": 1
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.verification"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with a Universal Analytics ID",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "UA-12345-1",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with a Tag Manager ID",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "GTM-ABC1234",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with a lower-case ID",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-t1abc2de3f",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with an ID that closes the attribute",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-ABC\"><x",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with an ID too long",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-AAAAAAAAAAAAAAAAAAAAA",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with a file in the plugins' folder",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/plugins/x/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with a file at another host",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "//evil.example/_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with a file at an address",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "https://evil.example/_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with a file without its version",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics five folders down",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "../../../../../_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics through a dot folder",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "/./_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with a sha256 hash",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with more",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9",
+          "async": true
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with less",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics with another key for one of its three",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "hash": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics as a list",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": [
+          "G-T1ABC2DE3F",
+          "_wge/analytics.js?v=0123456789abcdef",
+          "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        ]
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics as an empty object",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {}
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics as an empty list",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": []
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Google Analytics as its ID alone",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": "G-T1ABC2DE3F"
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page head: Search Console's token is checked after noindex, before Google Analytics and unknown keys",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "zzz": 1,
+        "analytics": "x",
+        "verification": "x",
+        "robots": "noindex"
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.verification"
+    }
+  },
+  {
+    "name": "page head: and Google Analytics before unknown keys",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "zzz": 1,
+        "analytics": "x"
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page scripts: Google Analytics with a source that is not the plugins' folder",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "https://site.example/js/",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "renderError": {
+      "code": "E_SCRIPTS",
+      "key": "scripts.source"
+    }
+  },
+  {
+    "name": "page scripts: Google Analytics with a source of a folder named so elsewhere",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "https://site.example/x_wge/plugins/",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "renderError": {
+      "code": "E_SCRIPTS",
+      "key": "scripts.source"
+    }
+  },
+  {
+    "name": "page scripts: checked before the head, Google Analytics there however wrong it is",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": "x"
+      },
+      "scripts": {
+        "source": "https://site.example/js/",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "renderError": {
+      "code": "E_SCRIPTS",
+      "key": "scripts.source"
+    }
+  },
+  {
+    "name": "page scripts: a right policy, then a wrong Google Analytics in the head",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": "x"
+      },
+      "scripts": {
+        "source": "'self'",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "renderError": {
+      "code": "E_HEAD",
+      "key": "head.analytics"
+    }
+  },
+  {
+    "name": "page scripts: a wrong policy before the head, with Google Analytics or without it",
+    "source": "",
+    "page": {
+      "title": "t",
+      "head": {
+        "analytics": {
+          "id": "G-T1ABC2DE3F",
+          "src": "_wge/analytics.js?v=0123456789abcdef",
+          "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+        }
+      },
+      "scripts": {
+        "source": "'self'; script-src *",
+        "files": [
+          {
+            "src": "_wge/plugins/nav-menu/menu.js?v=0123456789abcdef",
+            "integrity": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAb+/9b+/9b+/9b+/9b+/9b+/9b+/9b+/9"
+          }
+        ]
+      }
+    },
+    "renderError": {
+      "code": "E_SCRIPTS",
+      "key": "scripts.source"
+    }
+  }
 ]

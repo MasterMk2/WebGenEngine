@@ -28,7 +28,15 @@ const FONT_STYLESHEET = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~:\/?#@!$
 const MAX_FONT_STYLESHEETS = 4;
 const fontStylesheetsOk = (v) => (typeof v === 'string' && FONT_STYLESHEET.test(v))
   || (Array.isArray(v) && v.length >= 1 && v.length <= MAX_FONT_STYLESHEETS && v.every((s) => typeof s === 'string' && FONT_STYLESHEET.test(s)));
-const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots'];
+const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics'];
+// Search Console's token (rendering.md §5): the content of its google-site-verification tag, a
+// SHA-256 in base64url, 43 letters, digits, "-" and "_".
+const VERIFICATION = /^[A-Za-z0-9_-]{43}$/;
+// Google Analytics (GA4): its measurement ID, and the site's file that sets it up (rendering.md §5).
+const MEASUREMENT_ID = /^G-[A-Z0-9]{4,20}$/;
+const ANALYTICS_SRC = /^(?:(?:\.\.\/){0,4}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/analytics\.js\?v=[0-9a-f]{16}$/;
+// Where Google's tag comes from: fixed here, never given (Google's own guide for a CSP).
+const GOOGLE_TAG = 'https://www.googletagmanager.com';
 // The site's icon (site.md §10): an http(s) address, a path relative to the page, or (the page shown
 // at any address, site.md §11) one from the host's root, never from another host's (//).
 const ICON = /^(?:https?:\/\/[^\s"<>]+|(?:\/|(?:\.\.\/)*)(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+(?:\?[A-Za-z0-9._~=&%-]*)?)$/;
@@ -40,8 +48,10 @@ const INTEGRITY = /^sha384-[A-Za-z0-9+/]{64}$/;
 const MAX_SCRIPTS = 10;
 
 // The plugins' scripts: a policy that lets scripts come only from the source, and each file with
-// the hash of what it must be. None writes nothing, so pages without them are as before.
-function scriptLines(scripts) {
+// the hash of what it must be. None writes nothing, so pages without them are as before. A page
+// with Google Analytics (head.analytics) lets in two more, fixed, never given: Google's tag, and the
+// site's file that sets it up, beside the plugins' folder (…/_wge/analytics.js; 'self' has it).
+function scriptLines(scripts, analytics = false) {
   // As PHP reads them, an empty list and an empty object are both none.
   if (scripts == null || (typeof scripts === 'object' && Object.keys(scripts).length === 0)) return [[], []];
   if (typeof scripts !== 'object' || Array.isArray(scripts)) throw new RenderError('E_SCRIPTS', 'scripts', 'オブジェクトにしてください');
@@ -58,7 +68,32 @@ function scriptLines(scripts) {
     if (Object.keys(f).length !== 2) throw new RenderError('E_SCRIPTS', `scripts.files[${i}]`, 'src と integrity だけにしてください');
     return `<script src="${escapeAttr(src)}" integrity="${f.integrity}" defer></script>`;
   });
-  return [[`<meta http-equiv="Content-Security-Policy" content="script-src ${escapeAttr(source)}; object-src 'none'; base-uri 'none'">`], tags];
+  let sources = source;
+  if (analytics) {
+    if (source !== "'self'" && !source.endsWith('/_wge/plugins/')) throw new RenderError('E_SCRIPTS', 'scripts.source', 'アクセス解析のファイル（_wge/analytics.js）を読み込めない読み込み元です');
+    sources += `${source === "'self'" ? '' : ` ${source.slice(0, -'plugins/'.length)}analytics.js`} ${GOOGLE_TAG}`;
+  }
+  return [[`<meta http-equiv="Content-Security-Policy" content="script-src ${escapeAttr(sources)}; object-src 'none'; base-uri 'none'">`], tags];
+}
+
+// Google Analytics (rendering.md §5): {id, src, integrity}, nothing more.
+function analyticsOk(v) {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  const keys = Object.keys(v);
+  if (keys.length !== 3 || !['id', 'src', 'integrity'].every((k) => keys.includes(k))) return false;
+  return typeof v.id === 'string' && MEASUREMENT_ID.test(v.id)
+    && typeof v.src === 'string' && ANALYTICS_SRC.test(v.src)
+    && typeof v.integrity === 'string' && INTEGRITY.test(v.integrity);
+}
+
+// Google's tag, then the site's file that sets it up (no script is written in the page itself).
+function analyticsLines(head) {
+  const a = head?.analytics;
+  if (a === null || a === undefined) return [];
+  return [
+    `<script async src="${GOOGLE_TAG}/gtag/js?id=${escapeAttr(a.id)}"></script>`,
+    `<script src="${escapeAttr(a.src)}" integrity="${a.integrity}" defer></script>`,
+  ];
 }
 
 // The same page in other languages (i18n.md §3): a list of {lang, href}, href absolute, each language
@@ -88,7 +123,9 @@ function headLines(title, head) {
         : k === 'alternates' ? alternatesOk(v)
           : k === 'icon' ? typeof v === 'string' && ICON.test(v)
             : k === 'robots' ? v === 'noindex'
-              : typeof v === 'string';
+              : k === 'verification' ? typeof v === 'string' && VERIFICATION.test(v)
+                : k === 'analytics' ? analyticsOk(v)
+                  : typeof v === 'string';
     if (!ok) throw new RenderError('E_HEAD', `head.${k}`, '使えない値です');
   }
   const meta = (attr, name, content) => `<meta ${attr}="${name}" content="${escapeAttr(content)}">`;
@@ -96,13 +133,17 @@ function headLines(title, head) {
   // Next to the canonical address, or after the description when the page has no address.
   const alternates = has('alternates') && Array.isArray(head.alternates)
     ? head.alternates.map((a) => `<link rel="alternate" hreflang="${escapeAttr(a.lang)}" href="${escapeAttr(a.href)}">`) : [];
-  // The site's icon comes last, with or without an address.
-  const icon = has('icon') ? [`<link rel="icon" href="${escapeAttr(head.icon)}">`] : [];
+  // The site's icon comes last, with or without an address; then Search Console's token (the site's
+  // top page only, which the server says).
+  const last = [
+    ...(has('icon') ? [`<link rel="icon" href="${escapeAttr(head.icon)}">`] : []),
+    ...(has('verification') ? [meta('name', 'google-site-verification', head.verification)] : []),
+  ];
   const lines = [];
   // A page not for search engines (a site being prepared, editions.md §5) says so first.
   if (has('robots')) lines.push(meta('name', 'robots', 'noindex, nofollow'));
   if (description !== '') lines.push(meta('name', 'description', description));
-  if (!has('url')) return [...lines, ...alternates, ...icon];
+  if (!has('url')) return [...lines, ...alternates, ...last];
   lines.push(`<link rel="canonical" href="${escapeAttr(head.url)}">`);
   lines.push(...alternates);
   lines.push(meta('property', 'og:type', has('type') ? head.type : 'website'));
@@ -112,7 +153,7 @@ function headLines(title, head) {
   if (description !== '') lines.push(meta('property', 'og:description', description));
   if (has('image')) lines.push(meta('property', 'og:image', head.image));
   lines.push(meta('name', 'twitter:card', has('image') ? 'summary_large_image' : 'summary'));
-  lines.push(...icon);
+  lines.push(...last);
   return lines;
 }
 
@@ -401,7 +442,7 @@ export function createRenderer(schema, theme, baseCss) {
   // A form in the header or footer never sends (`formAction` is the page's own forms').
   function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null }) {
     if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
-    const [policy, scriptTags] = scriptLines(scripts);
+    const [policy, scriptTags] = scriptLines(scripts, head?.analytics !== null && head?.analytics !== undefined);
     const part = (tag, cls, d) => (d == null ? [] : [`<${tag} class="${cls}">`, renderFragment(d, '  ', { trustRaw, lang }) + `</${tag}>`]);
     return [
       '<!doctype html>',
@@ -416,6 +457,8 @@ export function createRenderer(schema, theme, baseCss) {
       ...[theme.font.stylesheet ?? []].flat().map((href) => `<link rel="stylesheet" href="${escapeAttr(href)}">`),
       `<link rel="stylesheet" href="${escapeAttr(stylesheetHref)}">`,
       ...scriptTags,
+      // Google Analytics (head.analytics, checked with the head above) last.
+      ...analyticsLines(head),
       '</head>',
       '<body>',
       ...part('header', 'wge-site-header', header),

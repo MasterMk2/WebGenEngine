@@ -117,8 +117,10 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 | `icon`（2026-11-30） | `http(s)://` の絶対 URL か、ページから見た相対のパス（`img/icon.png`・`../img/icon.png`。`?` のあとも書ける）。2026-12-09 から、ホストの根からのパス（`/fest/img/icon.png`）も受け付ける（どの深さのアドレスでも出る見つからないときのページのため。site.md §11）。`//` で始まるもの（ほかのホスト）は不可 | `<link rel="icon" href>`。`head` の行の最後（`url` が無くても書く）。サイトのアイコン（site.md §10） |
 | `alternates`（2026-11-30） | `[{lang, href}]`（空なら書かない）。`lang` は言語コードか `x-default`、`href` は `http(s)://` の絶対 URL、同じ言語は 1 つ | 項目ごとに `<link rel="alternate" hreflang href>`。canonical のすぐ後ろ（`url` が無ければ説明文の後ろ）。同じページのほかの言語の版（i18n.md §3） |
 | `robots`（2026-12-04） | `noindex` だけ | `<meta name="robots" content="noindex, nofollow">`。`head` の行の最初（`<title>` のすぐ後ろ。`url` が無くても書く）。準備中のエディションのページ（editions.md §5） |
+| `verification`（2026-12-09） | 英数字と `-` `_` の 43 文字 | `<meta name="google-site-verification" content="…">`。`head` の行の最後（アイコンの後ろ。`url` が無くても書く）。Search Console の所有権の確認。サーバーはサイトのトップにだけ渡す（analytics.md §3.1） |
+| `analytics`（2026-12-09） | `{id, src, integrity}` だけ。`id` は `G-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/analytics.js?v=<16 桁の 16 進>`（`../` は 4 つまで）かホストの根からサイトのフォルダを通る形（`/fest/_wge/analytics.js?v=…`。プラグインのスクリプトと同じ決まり）、`integrity` は `sha384-` と base64 の 64 文字 | `<head>` の最後（サイトの CSS とプラグインのスクリプトの後ろ）に `<script async src="https://www.googletagmanager.com/gtag/js?id=…"></script>` と `<script src="…" integrity="…" defer></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google アナリティクス（analytics.md §3.2） |
 
-値の誤りと知らない項目は `RenderError`（`E_HEAD`、key は `head.<項目>`）。調べる順は表の順、そのあと知らない項目。`null` は渡さなかったのと同じ。
+値の誤りと知らない項目は `RenderError`（`E_HEAD`、key は `head.<項目>`）。調べる順は表の順、そのあと知らない項目。`null` は渡さなかったのと同じ。`scripts`（§7.9）は `head` より先に調べる（`head.analytics` があれば、その値が正しいかを見る前に、CSP に足せるかを見る）。
 
 サイトの共通の部分（2026-11-24、site.md §5）: PHP は `renderPage(..., $head, ?Document $header = null, ?Document $footer = null)`、JS は `renderPage(doc, { ..., header, footer })`。渡したときだけ、`<main>` の前に `<header class="wge-site-header">`、後ろに `<footer class="wge-site-footer">` を書く。中身の書き方は `<main>` と同じ（字下げ 2 つ、空なら開きと閉じのタグだけ、Html は `trustRaw` が偽なら無害化）。渡さなければ、出力は前と 1 バイトも変わらない。
 
@@ -269,6 +271,13 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
 - ファイルは 1〜10 個。`src` と `integrity` のほかの項目は断る
 
 サーバーは、有効なプラグインのスクリプトを公開のフォルダの `_wge/plugins/<id>/` に写し、それが要るページにだけ渡す（plugins.md §8）。本文（`renderFragment`）は変えないので、R4 の検査と無作為テストはそのまま。
+
+2026-12-09（analytics.md §3.4）: `head.analytics`（§5）があるページでは、CSP の `script-src` に次の 2 つを足す。どちらも書き出し器が決まった形で作り、渡された値をそのまま書かない。
+
+- `https://www.googletagmanager.com`（Google のタグのホスト）
+- 読み込み元が `…/_wge/plugins/` なら、同じ場所の `…/_wge/analytics.js`（ファイル 1 つ）。`'self'` なら足さない（`'self'` に入る）。どちらでもない読み込み元は `E_SCRIPTS`（`scripts.source`）
+
+例: `script-src https://site.example/fest/_wge/plugins/ https://site.example/fest/_wge/analytics.js https://www.googletagmanager.com; object-src 'none'; base-uri 'none'`。`head.analytics` が無ければ、CSP は前と 1 バイトも変わらない。
 
 ## 7.10 言語の切り替え（2026-11-30）
 

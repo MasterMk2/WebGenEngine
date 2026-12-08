@@ -6,11 +6,12 @@
 // (POST /api/media), never typed as paths.
 
 import { field, fieldNote, h, status, text } from './admin-dom.mjs';
+import { searchValue } from './editions-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import {
-  CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, previewOf, readSiteSettings, sameValues, sentValues, shownFields, siteProblems,
-  siteRefusal, siteSettingsBody, withKind,
+  ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, ANALYTICS_WHY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, pastedValue, previewOf,
+  readSiteSettings, sameValues, sentValues, shownFields, siteProblems, siteRefusal, siteSettingsBody, withKind,
 } from './settings-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -125,8 +126,62 @@ function pictureField(key, label, hint, readOnly) {
 }
 
 const FIXED_HINT = '設定ファイル（settings.php）で決まっています。画面からは変えられません。';
+const HELD = '設定は残っていますが、今の置き方では公開ページに書いていません。';
+
+/**
+ * Search Console's token or Google Analytics' ID (docs/design/analytics.md): pasted as Google gives it,
+ * the value taken out at once and said under the field. Google Analytics where the site shares the
+ * editor's origin (the operator did not allow its scripts): not offered, said why; one set before is
+ * shown as held, and may be taken away.
+ */
+function searchField(key, label, hint, fixed) {
+  const state = key === 'analytics' ? analyticsState(loaded) : 'on';
+  const input = h('input', { autocomplete: 'off', spellcheck: 'false', readOnly: fixed || state === 'held', disabled: !fixed && state === 'blocked' });
+  const words = fixed
+    ? (state === 'on' ? FIXED_HINT : `${FIXED_HINT}${HELD}${ANALYTICS_WHY}`)
+    : state === 'blocked' ? ANALYTICS_BLOCKED : state === 'held' ? `${HELD}${ANALYTICS_WHY}` : hint;
+  const one = field(label, input, words);
+  if (fixed || state !== 'on') one.el.classList.add('fixed');
+  // Held: taken away by the button beside it (nothing else can be typed here).
+  let clear = null;
+  if (!fixed && state === 'held') {
+    clear = h('button', { type: 'button', text: '外す' });
+    one.el.append(h('div', { class: 'entry-image-buttons' }, clear));
+  }
+  // What was taken out of a paste, said apart from the hint (which says what is wrong, if anything).
+  const said = h('p', { class: 'posts-hint', role: 'status', 'aria-live': 'polite' });
+  one.el.append(said);
+  if (key === 'analytics') one.el.append(text('p', 'posts-hint', ANALYTICS_PRIVACY));
+  clear?.addEventListener('click', () => {
+    draft[key] = '';
+    input.value = '';
+    clear.hidden = true;
+    said.textContent = '「保存する」で、測定 ID を外します。';
+    sync();
+  });
+  input.addEventListener('input', () => {
+    const got = pastedValue(key, input.value);
+    // Only a value taken out of a longer paste writes the field over (typing is left as it is typed).
+    if (got.picked) input.value = got.value;
+    said.textContent = got.picked ? `貼り付けたものから「${got.value}」を取り出しました。` : '';
+    // What is sent: in capitals (a small g typed), or as typed when it cannot be used (said on saving).
+    draft[key] = searchValue(key, input.value);
+    sync();
+  });
+  // Left: the field shows what is sent (a small g typed is shown in capitals then).
+  input.addEventListener('change', () => {
+    if (input.value.trim() !== draft[key]) input.value = draft[key];
+  });
+  const set = (v) => {
+    input.value = v;
+    said.textContent = '';
+    if (clear !== null) clear.hidden = v === '';
+  };
+  return { el: one.el, input, note: one.note, set };
+}
 
 function fieldOf(key, label, hint, readOnly) {
+  if (key === 'verification' || key === 'analytics') return searchField(key, label, hint, readOnly);
   if (key === 'icon' || key === 'image') {
     const one = pictureField(key, label, readOnly ? FIXED_HINT : hint, readOnly);
     if (readOnly) one.el.classList.add('fixed');
@@ -160,7 +215,7 @@ function render() {
   $('title').textContent = firstTime ? 'サイトの形を決める' : 'サイトの設定';
   $('lead').textContent = firstTime
     ? 'どんなサイトにするかを選んで、名前を付けます。まだ何も公開していないあいだは、あとから「サイトの設定」で変えられます。アイコンや言語も、あとから決められます。'
-    : 'サイトの形と名前、言語、アイコン、共有されたときの画像です。色や飾りは「テーマ」で、書体は「デザイン」で決めます。';
+    : 'サイトの形と名前、言語、アイコン、共有されたときの画像、検索とアクセス解析です。色や飾りは「テーマ」で、書体は「デザイン」で決めます。';
   document.title = `${firstTime ? 'サイトの形を決める' : 'サイトの設定'} – WebGenEngine`;
   const notes = [];
   if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `画面で決めた設定のファイルを読めません（${loaded.problem}）。保存すると置き換えます。`));
@@ -168,7 +223,7 @@ function render() {
   $('notes').replaceChildren(...notes);
   $('notes').hidden = notes.length === 0;
   kindChoices();
-  for (const id of ['names', 'langs', 'share']) $(id).replaceChildren();
+  for (const id of ['names', 'langs', 'share', 'search']) $(id).replaceChildren();
   for (const [key, label, hint, group] of FIELDS) {
     inputs[key] = fieldOf(key, label, hint, loaded.fixed.includes(key));
     $(group).append(inputs[key].el);
@@ -191,6 +246,7 @@ function sync() {
   // On the first time, the kind and the names only: the rest is chosen later on this page.
   $('langs-group').hidden = firstTime || !shown.includes('langs');
   $('share-group').hidden = firstTime || !shown.includes('icon');
+  $('search-group').hidden = firstTime || !shown.includes('verification');
   $('names-group').hidden = kind === 'none';
   const problems = siteProblems(draft, kind, loaded.fixed);
   for (const [key, x] of Object.entries(inputs)) {
@@ -204,7 +260,7 @@ function sync() {
   $('save').disabled = sending;
   $('undo').disabled = sending;
   // While a save is sent, the form waits (what is typed then would not be what was sent).
-  for (const id of ['kind-group', 'names-group', 'langs-group', 'share-group']) $(id).inert = sending;
+  for (const id of ['kind-group', 'names-group', 'langs-group', 'share-group', 'search-group']) $(id).inert = sending;
   return problems;
 }
 
@@ -235,11 +291,15 @@ function saved(res) {
     return;
   }
   const kindWas = loaded.kind;
+  const before = loaded.settings;
   loaded = got ?? loaded;
   render();
+  // Search Console's token and Google Analytics go in with the pages: none published yet, none written yet.
+  const searchSet = ['verification', 'analytics'].some((k) => loaded.settings[k] !== '' && loaded.settings[k] !== before[k]);
+  const later = searchSet && !loaded.published ? 'まだ公開したページが無いので、Search Console とアクセス解析のタグは、ページを公開したときに書きます（Search Console の確認には、トップページの公開が要ります）。' : '';
   const words = typeof res.unserved === 'string'
     ? `保存しましたが、このサイトのほかのファイルに誤りがあり、今は開けません（${res.unserved}）。運営者に知らせてください。`
-    : `サイトの設定を保存しました。${rewrote}${loaded.kind !== kindWas ? 'サイトの形が変わったので、一覧を開き直してください。' : ''}`;
+    : `サイトの設定を保存しました。${rewrote}${later}${loaded.kind !== kindWas ? 'サイトの形が変わったので、一覧を開き直してください。' : ''}`;
   status($('save-status'), words, typeof res.unserved === 'string' ? 'warn' : 'ok');
   if (loaded.kind !== kindWas) $('save-status').append(' ', h('a', { href: 'posts.html', text: '一覧へ' }));
 }

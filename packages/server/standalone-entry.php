@@ -12,6 +12,7 @@
 //   siteLangs          as WGE_SITE_LANGS below
 //   siteNameEn, siteNameJa  as WGE_SITE_NAME_EN and WGE_SITE_NAME_JA below
 //   siteIcon, siteImage, sitePageType  as WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE below
+//   siteVerification, siteAnalytics  as WGE_SITE_VERIFICATION and WGE_SITE_ANALYTICS below
 //   sameOriginScripts  true lets plugins' scripts run on a site that shares the editor's origin (§8.3);
 //                      without it, only those that come with WebGenEngine, as it ships them (plugins.md §9)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
@@ -44,6 +45,10 @@
 //   WGE_SITE_NAME_EN, WGE_SITE_NAME_JA  with languages, the site's name in one other than the main one
 //   WGE_SITE_ICON, WGE_SITE_IMAGE, WGE_SITE_PAGE_TYPE  with a site name, its icon and share picture
 //                   (/img/x.png or an http(s) address) and "article" for og:type (docs/design/site.md §10)
+//   WGE_SITE_VERIFICATION  Search Console's token (the content of its google-site-verification tag),
+//                   written in the head of the site's top page (docs/design/analytics.md)
+//   WGE_SITE_ANALYTICS  Google Analytics' measurement ID (G-…): every published page loads Google's tag.
+//                   Only where plugins' scripts may run (WGE_SAME_ORIGIN_SCRIPTS below, standalone.md §8.3)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
 //   WGE_TIME_ZONE   as timeZone above
@@ -52,7 +57,8 @@
 //   WGE_MAIL_FROM   as mailFrom above
 //
 // Where settings.php (or the environment) leaves siteName, blogTitle, siteLangs, siteNameEn/Ja,
-// siteIcon, siteImage or sitePageType empty, admins choose them on the screen ("サイトの設定"), kept
+// siteIcon, siteImage, sitePageType, siteVerification or siteAnalytics empty, admins choose them on
+// the screen ("サイトの設定"), kept
 // in the data folder's site.json; a value written here always comes first, and the screen shows it
 // read only (docs/design/site-settings.md).
 // Either way, a theme of the site's own goes in the data folder as theme.json, a site's data types
@@ -335,7 +341,8 @@ $standalone = new Standalone(
     secondFactorRequired: $secondFactor === 'required',
     secondFactorResetFile: $data . '/reset-second-factor.txt',
     // The site's settings, theme and data types from the admins' screen (site-settings.md).
-    siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source'),
+    // Google Analytics only where plugins' scripts may run (analytics.md).
+    siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
 );
