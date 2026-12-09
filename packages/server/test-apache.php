@@ -243,6 +243,13 @@ if (in_array('--no-rewrite', $argv, true)) {
     }
     [$status, , $body] = http('GET', "{$siteD}/");
     check($status === 200 && str_contains($body, '画面で作った店'), 'D\'s published site is still served');
+    // The list of files, the last check, and a file moved aside (security-status.md): refused too.
+    $keptD = array_map('basename', glob("/var/www/d/cms/{$homeD}/data/quarantine/*.bin") ?: []);
+    check(count($keptD) === 1, 'without rewrite, D has a file moved aside to look for');
+    foreach (['checksums.json' => 'sha256', 'data/integrity.json' => 'findings', 'data/quarantine/' => 'Index of', 'data/quarantine/' . ($keptD[0] ?? 'none') => 'RAN-', 'data/quarantine/' . str_replace('.bin', '.json', $keptD[0] ?? 'none') => 'dropped'] as $path => $not) {
+        refused("{$wgeD}/{$path}", 'without rewrite, what the security status keeps', $not);
+    }
+    refused("{$wgeB}/checksums.json", 'without rewrite, B\'s list of files', 'sha256');
     // The page for addresses not found needs no mod_rewrite (site.md §11).
     [$status, , $body] = http('GET', "{$b}/a/b/c");
     [$cssStatus] = http('GET', "{$b}/style.css");
@@ -665,6 +672,169 @@ check($status === 200 && $tagStatus === 404, "D: a tag deleted, its page is gone
 // Writers and editors are not let in (Standalone::ROUTES).
 [$status] = http('GET', "{$d}/api/settings");
 check($status === 401, "D: not before signing in ({$status})");
+
+// ------------------------------------------------- the security status and WGE's own files (security-status.md)
+
+$itemOf = static function (?array $report, string $id): array {
+    foreach ($report['items'] ?? [] as $item) {
+        if ($item['id'] === $id) {
+            return $item;
+        }
+    }
+    return [];
+};
+$homeDirD = "/var/www/d/cms/{$homeD}";
+// Cron (above) checked the files once, quietly: the kit as it was made, nothing found.
+$stateD = json_decode((string) @file_get_contents("{$homeDirD}/data/integrity.json"), true);
+check(($stateD['by'] ?? null) === 'cron' && ($stateD['findings'] ?? null) === [] && ($stateD['known'] ?? 0) > 50, 'D: cron checked the files against the kit\'s list, nothing found: ' . json_encode(array_intersect_key($stateD ?? [], ['by' => 1, 'known' => 1, 'findings' => 1])));
+[$status, $headers, $body] = http('GET', "{$d}/api/security", null, $asD);
+$sec = json_decode($body, true);
+$files = $itemOf($sec, 'files');
+check($status === 200 && ($files['level'] ?? null) === 'ok' && ($files['findings'] ?? null) === [] && ($headers['cache-control'] ?? '') === 'no-store, private', "D: the security status: the files as the kit made them ({$status}) " . json_encode($files));
+check(($itemOf($sec, 'cron')['level'] ?? null) === 'ok' && ($itemOf($sec, 'https')['site'] ?? null) === 'local' && ($itemOf($sec, 'same-origin')['state'] ?? null) === 'apart' && ($itemOf($sec, 'site-scripts')['state'] ?? null) === 'ok', 'D: cron runs, the site\'s address is this machine\'s, the site is apart, its folder runs no script');
+// What the screen fetches from the browser: WGE's own files inside the public folder, all refused.
+$probesD = $sec['probes'] ?? [];
+check(in_array("/{$homeD}/settings.php", $probesD, true) && in_array("/{$homeD}/checksums.json", $probesD, true) && in_array("/{$homeD}/packages/server/Accounts.php", $probesD, true), 'D: the screen is given the addresses to try: ' . json_encode($probesD));
+foreach ($probesD as $probe) {
+    refused($d . $probe, 'D: what the security screen tries from the browser', str_ends_with($probe, '.json') ? 'sha256' : 'WebGenEngine');
+}
+// B: the scripts this test put in its public and WebGenEngine folders are found; the same origin
+// with sameOriginScripts is a notice.
+$asB = ['Cookie' => (string) $cookieB, 'Origin' => $b];
+[$status, , $body] = http('GET', "{$b}/cms/api/security", null, $asB);
+$secB = json_decode($body, true);
+$foundB = array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . ($f['what'] ?? $f['kind']), $itemOf($secB, 'files')['findings'] ?? []);
+check($status === 200 && array_diff(['home:index.php:script', 'data:plugins/index.php:script', 'public:evil.php:script', 'public:evil.PHP:script'], $foundB) === [] && ($itemOf($secB, 'files')['level'] ?? null) === 'alert', "B: the scripts left in its folders are found ({$status}): " . json_encode($foundB));
+check(($itemOf($secB, 'same-origin')['state'] ?? null) === 'allowed' && ($itemOf($secB, 'same-origin')['level'] ?? null) === 'notice', 'B: one origin with sameOriginScripts: a notice');
+refused("{$wgeB}/checksums.json", 'B: the list of files, inside the public folder', 'sha256');
+// D: a file of the kit changed, scripts put in the WebGenEngine folder and the public folder.
+$cssD = "{$homeDirD}/packages/editor/editor.css";
+$cssBytes = (string) file_get_contents($cssD);
+file_put_contents($cssD, $cssBytes . "\n/* changed */\n");
+file_put_contents("{$homeDirD}/packages/server/dropped.php", '<?php echo "RAN-" . "SCRIPT";' . "\n");
+file_put_contents('/var/www/d/cms/dropped.phtml', '<?php echo "RAN-" . "SCRIPT";' . "\n");
+[$status, , $body] = http('GET', "{$d}/api/security", null, $asD);
+$files = $itemOf(json_decode($body, true), 'files');
+$byPath = array_column($files['findings'] ?? [], null, 'path');
+check(($files['level'] ?? null) === 'alert' && ($byPath['packages/editor/editor.css']['kind'] ?? null) === 'changed' && ($byPath['packages/server/dropped.php']['what'] ?? null) === 'script' && ($byPath['dropped.phtml']['scope'] ?? null) === 'public' && count($byPath) === 3, 'D: the changed file and the two scripts are found: ' . json_encode(array_keys($byPath)));
+refused("{$d}/dropped.phtml", 'D: the script put in the public folder');
+[$status, , $body] = http('GET', "{$d}/api/security/summary", null, $asD);
+check($status === 200 && (json_decode($body, true)['alerts'] ?? 0) >= 1, "D: the summary for the mark counts it ({$body})");
+// Moving aside asks who one is first; then the file goes where no browser reaches.
+$dropId = (string) ($byPath['packages/server/dropped.php']['id'] ?? '');
+[$status, , $body] = http('POST', "{$d}/api/security/quarantine", ['id' => $dropId], $asD);
+check($status === 403 && (json_decode($body, true)['reason'] ?? null) === 'reauth' && is_file("{$homeDirD}/packages/server/dropped.php"), "D: moving aside asks the admin to confirm who they are first ({$status})");
+[$status, , $body] = http('POST', "{$d}/api/account/reauth", ['password' => 'chief-password-1', 'current' => $GLOBALS['recoveryCodes'][0] ?? ''], $asD);
+check($status === 200, "D: confirmed with the password and a recovery code ({$status} {$body})");
+[$status, , $body] = http('POST', "{$d}/api/security/quarantine", ['id' => $dropId], $asD);
+$qidD = (string) (json_decode($body, true)['quarantined']['id'] ?? '');
+// The file was looked at above from here: PHP keeps that answer until told to forget it.
+clearstatcache();
+check($status === 200 && !is_file("{$homeDirD}/packages/server/dropped.php") && is_file("{$homeDirD}/data/quarantine/{$qidD}.bin"), "D: moved aside into the data folder ({$status} {$body})");
+foreach (['' => 'Index of', "{$qidD}.bin" => 'RAN-', "{$qidD}.json" => 'dropped', '.htaccess' => 'Require', '.lock' => 'nothing-in-a-lock'] as $name => $not) {
+    refused("{$wgeD}/data/quarantine/{$name}", 'D: the quarantine', $not);
+}
+refused("{$wgeD}/data/integrity.json", 'D: the last check', 'findings');
+[$status, , $body] = http('POST', "{$d}/api/security/quarantine/{$qidD}/restore", [], $asD);
+check($status === 200 && str_contains((string) @file_get_contents("{$homeDirD}/packages/server/dropped.php"), 'RAN-'), "D: put back where it was, the same bytes ({$status} {$body})");
+[$status] = http('POST', "{$d}/api/security/quarantine", ['id' => (string) ($byPath['dropped.phtml']['id'] ?? '')], $asD);
+clearstatcache();
+check($status === 200 && !is_file('/var/www/d/cms/dropped.phtml'), "D: the one in the public folder is moved aside too ({$status})");
+// Left as the kit made it, for what comes after (and the checks without mod_rewrite).
+unlink("{$homeDirD}/packages/server/dropped.php");
+file_put_contents($cssD, $cssBytes);
+[, , $body] = http('GET', "{$d}/api/security", null, $asD);
+$files = $itemOf(json_decode($body, true), 'files');
+check(($files['findings'] ?? null) === [] && count($files['quarantined'] ?? []) === 1, 'D: put right again: nothing found, the one moved aside listed: ' . json_encode($files));
+// The security review of 2026-12-10 (security-status.md §4.6), under Apache: each of these makes a file
+// run, and each is found; then put back as it was.
+$findingsD = static function () use ($d, $asD, $itemOf): array {
+    [, , $body] = http('GET', "{$d}/api/security", null, $asD);
+    return $itemOf(json_decode($body, true), 'files')['findings'] ?? [];
+};
+// Lines outside WebGenEngine's block of the editor's .htaccess: a picture run as PHP.
+$htD = '/var/www/d/cms/.htaccess';
+$htBytes = (string) file_get_contents($htD);
+file_put_contents($htD, "RewriteEngine On\nRewriteRule ^logo\\.jpg$ - [L]\n" . $htBytes . "\n<Files \"logo.jpg\">\nSetHandler application/x-httpd-php\nRequire all granted\n</Files>\n");
+file_put_contents('/var/www/d/cms/logo.jpg', '<?php echo "RAN-" . "SCRIPT";');
+[$status, , $body] = http('GET', "{$d}/logo.jpg");
+$outside = array_values(array_filter($findingsD(), static fn (array $f): bool => $f['kind'] === 'outside'));
+check($status === 200 && str_contains($body, 'RAN-SCRIPT') && ($outside[0]['path'] ?? null) === '.htaccess' && array_column($outside[0]['detail'] ?? [], 'what') === ['RewriteEngine', 'RewriteRule', 'SetHandler', '<Files> Require all granted'], "D: lines outside the block run a picture as PHP ({$status}), and they are found: " . json_encode($outside));
+// A second block of the marks after the real one, and a directive cut over two lines with "\": the
+// same picture runs, and the lines are found as Apache reads them. Both turn rewriting off, so the
+// editor no longer answers at all (every request went to index.php): the check that still runs is
+// cron's, from the command line as the web server's user.
+file_put_contents('/tmp/wge-check-d.php', "<?php\nrequire \$argv[1] . '/packages/server/Htaccess.php';\nrequire \$argv[1] . '/packages/server/Integrity.php';\n\$i = new WebGenEngine\\Server\\Integrity(\$argv[1], \$argv[2], \$argv[1] . '/data', \$argv[3]);\necho json_encode(\$i->check('cron')['findings'], JSON_INVALID_UTF8_SUBSTITUTE);\n");
+foreach ([
+    'a second block' => "# BEGIN WebGenEngine\nRewriteEngine Off\n<Files \"logo.jpg\">\nSetHandler application/x-httpd-php\n</Files>\n# END WebGenEngine\n",
+    'a line cut with a backslash' => "RewriteEngine Off\n<Files \"logo.jpg\">\nSet\\\nHandler application/x-httpd-php\n</Files>\n",
+] as $what => $added) {
+    file_put_contents($htD, $htBytes . $added);
+    [$status, , $body] = http('GET', "{$d}/logo.jpg");
+    [, $out] = cli(['/tmp/wge-check-d.php', $homeDirD, '/var/www/d/cms', '/var/www/d/site']);
+    $outside = array_values(array_filter(json_decode($out, true) ?? [], static fn (array $f): bool => $f['kind'] === 'outside'));
+    check($status === 200 && str_contains($body, 'RAN-SCRIPT') && array_column($outside[0]['detail'] ?? [], 'what') === ['RewriteEngine', 'SetHandler'], "D: {$what} runs the picture ({$status}), and is found: " . json_encode($outside));
+}
+file_put_contents($htD, $htBytes);
+unlink('/var/www/d/cms/logo.jpg');
+// The site's own RewriteRule giving PHP's handler to a picture: it runs, and the site's item says so.
+$siteHt = '/var/www/d/site/.htaccess';
+$siteHtBytes = (string) file_get_contents($siteHt);
+file_put_contents($siteHt, $siteHtBytes . "RewriteEngine On\nRewriteRule \\.jpg$ - [H=application/x-httpd-php]\n");
+file_put_contents('/var/www/d/site/x.jpg', '<?php echo "RAN-" . "SCRIPT";');
+[$status, , $body] = http('GET', "{$siteD}/x.jpg");
+[, , $sec] = http('GET', "{$d}/api/security", null, $asD);
+$siteItem = $itemOf(json_decode($sec, true), 'site-scripts');
+check($status === 200 && str_contains($body, 'RAN-SCRIPT') && ($siteItem['state'] ?? null) === 'outside' && array_column($siteItem['detail'] ?? [], 'what') === ['RewriteRule [H=]'], "D: the site's RewriteRule with [H=] runs a picture ({$status}), and the site's item says so: " . json_encode($siteItem));
+file_put_contents($siteHt, $siteHtBytes);
+unlink('/var/www/d/site/x.jpg');
+// A .htaccess of one's own in the quarantine, and a script there.
+$qD = "{$homeDirD}/data/quarantine";
+$qhBytes = (string) file_get_contents("{$qD}/.htaccess");
+file_put_contents("{$qD}/.htaccess", "RewriteEngine Off\nRequire all granted\n<Files \"*\">\nRequire all granted\n</Files>\n");
+file_put_contents("{$qD}/0123456789abcdef.php", '<?php echo "RAN-" . "SCRIPT";');
+[$status, , $body] = http('GET', "{$wgeD}/data/quarantine/0123456789abcdef.php");
+$got = array_map(static fn (array $f): string => $f['path'] . ':' . $f['kind'], $findingsD());
+sort($got);
+check($status === 200 && str_contains($body, 'RAN-SCRIPT') && $got === ['quarantine/.htaccess:changed', 'quarantine/0123456789abcdef.php:unknown'], "D: a script runs in the quarantine under a .htaccess of one's own ({$status}), and both are found: " . json_encode($got));
+file_put_contents("{$qD}/.htaccess", $qhBytes);
+unlink("{$qD}/0123456789abcdef.php");
+// A folder that can be entered but not listed (0111): Apache serves what is in it.
+mkdir('/var/www/d/cms/x');
+file_put_contents('/var/www/d/cms/x/.htaccess', "RewriteEngine Off\n<Files \"evil.php\">\nRequire all granted\n</Files>\n");
+file_put_contents('/var/www/d/cms/x/evil.php', '<?php echo "RAN-" . "SCRIPT";');
+chmod('/var/www/d/cms/x', 0111);
+[$status, , $body] = http('GET', "{$d}/x/evil.php");
+$got = array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'], $findingsD());
+chmod('/var/www/d/cms/x', 0755);
+check($status === 200 && str_contains($body, 'RAN-SCRIPT') && $got === ['public:x:unreadable'], "D: a script runs in a folder that cannot be listed ({$status}), and the folder is found: " . json_encode($got));
+foreach (['x/.htaccess', 'x/evil.php'] as $rel) {
+    unlink("/var/www/d/cms/{$rel}");
+}
+rmdir('/var/www/d/cms/x');
+check($findingsD() === [], 'D: as the kit made it again');
+// Cache-Control on PHP's answers through Apache: the editor's files, the API, a redirect, refusals,
+// and an error PHP answers itself (a file of the program gone: 500), and index.php's 503.
+$noStore = [];
+foreach ([['GET', "{$d}/"], ['GET', "{$d}/editor/"], ['GET', "{$d}/editor/nope.html"], ['GET', "{$d}/api/ping"], ['GET', "{$d}/api/nothing"], ['GET', "{$d}/api/pages"], ['POST', "{$d}/api/pages/top/publish"], ['GET', "{$d}/api/security", $asD]] as $ask) {
+    [$status, $headers] = http($ask[0], $ask[1], $ask[0] === 'POST' ? [] : null, $ask[2] ?? []);
+    if (($headers['cache-control'] ?? '') !== 'no-store, private') {
+        $noStore[] = "{$ask[0]} {$ask[1]} ({$status})";
+    }
+}
+check($noStore === [], 'D: every answer of PHP through Apache is never kept by a cache: missing ' . json_encode($noStore));
+rename("{$homeDirD}/packages/server/Mail.php", "{$homeDirD}/packages/server/Mail.php.away");
+sleep(3);
+[$status, $headers, $body] = http('GET', "{$d}/api/ping");
+rename("{$homeDirD}/packages/server/Mail.php.away", "{$homeDirD}/packages/server/Mail.php");
+check($status === 500 && ($headers['cache-control'] ?? '') === 'no-store, private' && !str_contains($body, '/var/www'), "D: an error nothing catches: PHP's 500, never kept by a cache, naming no path ({$status} " . ($headers['cache-control'] ?? 'none') . ')');
+rename("{$homeDirD}/packages/server/standalone-entry.php", "{$homeDirD}/packages/server/standalone-entry.php.away");
+[$status, $headers, $body] = http('GET', "{$d}/api/ping");
+rename("{$homeDirD}/packages/server/standalone-entry.php.away", "{$homeDirD}/packages/server/standalone-entry.php");
+sleep(3);
+check($status === 503 && trim($body) === 'not configured' && ($headers['cache-control'] ?? '') === 'no-store, private', "D: index.php without the program: 503, never kept by a cache ({$status})");
+[$status] = http('GET', "{$d}/api/ping");
+check($status === 401, "D: and back ({$status})");
 
 // ------------------------------------------------- contact forms (forms.md §10), in A and B
 

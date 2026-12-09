@@ -210,12 +210,13 @@ final class Htaccess
 
     /**
      * Up to five scripts in $dir and the folders below it (not $skip, nor links), by their paths
-     * from $dir; null when there are too many entries to look through.
+     * from $dir; null when there are too many entries to look through. Read by the security status
+     * too, which says why the block is not there (security-status.md §3).
      *
      * @param list<string> $skip
      * @return list<string>|null
      */
-    private static function scriptsIn(string $dir, array $skip): ?array
+    public static function scriptsIn(string $dir, array $skip): ?array
     {
         $root = realpath($dir);
         if ($root === false) {

@@ -1,0 +1,450 @@
+<?php
+// The security status of a site run on its own (docs/design/security-status.md, requirements R6):
+// cron, the backups, the second step of signing in, PHP's version, HTTPS, the site's folder and its
+// scripts, the editor's and the site's origins, and WebGenEngine's own files (Integrity.php), each
+// with a level (alert, notice, ok) and the facts; the screen (security-core.mjs) words them.
+// Settings are shown, never changed here (R6: what lowers safety is not on the usual screens).
+// Standalone answers its ways for admins; moving files aside asks the admin to confirm who they are.
+
+declare(strict_types=1);
+
+namespace WebGenEngine\Server;
+
+final class Security
+{
+    /**
+     * PHP's branches and the last days of their active support and of their security fixes, as
+     * php.net's "Supported Versions" had them when this was written (PHP_AS_OF). Never fetched.
+     */
+    public const PHP_SUPPORT = [
+        '8.1' => ['2023-11-25', '2025-12-31'],
+        '8.2' => ['2024-12-31', '2026-12-31'],
+        '8.3' => ['2025-12-31', '2027-12-31'],
+        '8.4' => ['2026-12-31', '2028-12-31'],
+        '8.5' => ['2027-12-31', '2029-12-31'],
+    ];
+    public const PHP_AS_OF = '2026-12';
+    /** A version is said to be ending this many days before its security fixes end. */
+    public const ENDING_DAYS = 180;
+    /** The newest backup is old after this, while cron takes one a day. */
+    public const BACKUP_OLD_MS = 2 * 86_400_000;
+    /** The mark on the other screens uses a check this young, else checks again. */
+    public const SUMMARY_FRESH_MS = 3_600_000;
+    /** Cron checks the files once in this long. */
+    public const CRON_EVERY_MS = 86_400_000;
+    /** Findings and names listed in an answer, at most. */
+    public const SHOW_FINDINGS = 50;
+    public const SHOW_NAMES = 5;
+
+    private const STATUS = ['no-list' => 404, 'no-finding' => 404, 'no-quarantine' => 404, 'link' => 409, 'occupied' => 409, 'no-folder' => 409, 'changed' => 409, 'busy' => 409, 'unreadable' => 409, 'move-failed' => 500];
+    /** A cron run that has not finished after this long was stopped on its way (a run takes seconds). */
+    public const RUN_STOPPED_MS = 10 * 60_000;
+
+    /** @var \Closure(): int */
+    private \Closure $now;
+
+    /**
+     * @param array{secondFactorRequired?: bool, editorOrigins?: list<string>, siteUrl?: ?string, sameOriginScripts?: bool,
+     *              siteDir?: string, siteHtaccess?: bool|string, siteSkip?: list<string>, passphraseFile?: ?string,
+     *              phpVersion?: string, documentRoot?: ?string, home?: ?string, data?: ?string} $setup
+     */
+    public function __construct(
+        private readonly Accounts $accounts,
+        private readonly Cron $cron,
+        private readonly Backups $backups,
+        /** WebGenEngine's own files; null where there is no WebGenEngine folder (php -S) */
+        private readonly ?Integrity $integrity,
+        private readonly array $setup = [],
+        ?\Closure $now = null,
+        /** The database, for the cron runs that never finished; null does not look */
+        private readonly ?\PDO $db = null,
+    ) {
+        $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+    }
+
+    /**
+     * GET /api/security (and its summary), POST …/quarantine and …/quarantine/{id}/restore.
+     * $actor is who asks, for the record of what was moved.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function handle(string $method, string $target, string $body, string $actor): array
+    {
+        if ($method === 'GET' && $target === '/api/security') {
+            return [200, ['ok' => true] + $this->report()];
+        }
+        if ($method === 'GET' && $target === '/api/security/summary') {
+            return [200, ['ok' => true] + $this->summary()];
+        }
+        if ($method !== 'POST' || $this->integrity === null || !$this->integrity->hasList()) {
+            return [404, ['ok' => false, 'reason' => $method === 'POST' ? 'no-list' : 'not-found']];
+        }
+        try {
+            if ($target === '/api/security/quarantine') {
+                $id = json_decode($body, true)['id'] ?? null;
+                if (!is_string($id) || preg_match('/^' . Integrity::ID . '$/D', $id) !== 1) {
+                    return [400, ['ok' => false, 'reason' => 'bad-request']];
+                }
+                $done = $this->integrity->quarantine($id, $actor);
+            } elseif (preg_match('#^/api/security/quarantine/(' . Integrity::ID . ')/restore$#D', $target, $m) === 1) {
+                $done = $this->integrity->restore($m[1], $actor);
+            } else {
+                return [404, ['ok' => false, 'reason' => 'not-found']];
+            }
+            if (!$done['ok']) {
+                return [self::STATUS[$done['reason']] ?? 409, $done];
+            }
+            $done['files'] = $this->filesItem($done['files']) + ['quarantined' => $this->integrity->quarantined()];
+            return [200, $done];
+        } catch (\Throwable $e) {
+            error_log('wge: security: ' . $e->getMessage());
+            return [500, ['ok' => false, 'reason' => 'move-failed']];
+        }
+    }
+
+    /**
+     * Every item, the files checked now, the files moved aside, and the addresses the screen fetches
+     * to see that WebGenEngine's own are refused.
+     *
+     * @return array<string, mixed>
+     */
+    public function report(): array
+    {
+        $items = $this->items(fn (): ?array => $this->integrity?->check('screen'));
+        foreach ($items as &$item) {
+            if ($item['id'] === 'files' && $item['state'] === 'checked' && $this->integrity !== null) {
+                $item['quarantined'] = self::guarded(fn (): array => $this->integrity->quarantined(), []);
+            }
+        }
+        unset($item);
+        return ['now' => ($this->now)(), 'items' => $items, 'probes' => self::guarded(fn (): array => $this->probes(), [])];
+    }
+
+    /**
+     * How many items need something done (alerts) and how many to look at (notices): for the mark
+     * on the other screens. The files from a check of the last hour, else a new one.
+     *
+     * @return array{alerts: int, notices: int}
+     */
+    public function summary(): array
+    {
+        $items = $this->items(fn (): ?array => $this->integrity?->recent(self::SUMMARY_FRESH_MS, 'summary'));
+        $levels = array_count_values(array_column($items, 'level'));
+        return ['alerts' => $levels['alert'] ?? 0, 'notices' => $levels['notice'] ?? 0];
+    }
+
+    /**
+     * Cron's part (operations.md §1): the files checked once a day; how many findings, for cron's
+     * record. Nothing where there is nothing to check with (no list, never one). It never throws: what
+     * went wrong is in the record (never in its errors, which cron would print every five minutes), and
+     * the run's other work (the backup, the notices) is kept.
+     *
+     * @return array<string, mixed>
+     */
+    public function cronStep(): array
+    {
+        try {
+            if ($this->integrity === null || $this->integrity->checkedWithin(self::CRON_EVERY_MS)) {
+                return [];
+            }
+            $checked = $this->integrity->check('cron');
+            return $checked['state'] === 'none' ? [] : ['integrity' => ['findings' => count($checked['findings'])]];
+        } catch (\Throwable $e) {
+            return ['integrity' => ['error' => mb_scrub($e->getMessage(), 'UTF-8')]];
+        }
+    }
+
+    // ------------------------------------------------------------ the items
+
+    /**
+     * Every item; one that cannot be made is an alert that says so (state "error"), never the whole
+     * answer's failure: a check that stops must not leave the screen and the mark silent.
+     *
+     * @param \Closure(): ?array $files the files checked, as Integrity gives them (null: none here)
+     * @return list<array<string, mixed>>
+     */
+    private function items(\Closure $files): array
+    {
+        $now = ($this->now)();
+        $items = [];
+        foreach ([
+            'cron' => fn (): array => $this->cronItem(),
+            'backups' => fn (): array => $this->backupsItem(),
+            'second-factor' => fn (): array => $this->secondFactorItem(),
+            'php' => fn (): array => self::phpItem((string) ($this->setup['phpVersion'] ?? PHP_VERSION), $now),
+            'https' => fn (): array => $this->httpsItem(),
+            'site-scripts' => fn (): array => self::siteState((string) ($this->setup['siteDir'] ?? ''), $this->setup['siteHtaccess'] ?? 'auto', $this->setup['siteSkip'] ?? []),
+            'same-origin' => fn (): array => $this->sameOriginItem(),
+        ] as $id => $make) {
+            $items[] = self::guarded($make, ['id' => $id, 'level' => 'alert', 'state' => 'error']);
+        }
+        $passphrase = $this->setup['passphraseFile'] ?? null;
+        if (is_string($passphrase) && is_file($passphrase) && self::guarded(fn (): bool => $this->accounts->hasUsers(), true)) {
+            // Made the first admin, and the file could not be taken away: it says nothing now, but
+            // it should not be left where it was.
+            $items[] = ['id' => 'passphrase', 'level' => 'alert'];
+        }
+        $items[] = self::guarded(function () use ($files): array {
+            $checked = $files();
+            return $checked === null ? ['id' => 'files', 'level' => 'notice', 'state' => 'none'] : $this->filesItem($checked);
+        }, ['id' => 'files', 'level' => 'alert', 'state' => 'error']);
+        return $items;
+    }
+
+    /** $make's value, or $instead when it throws (the reason goes to the server's error log). */
+    private static function guarded(\Closure $make, mixed $instead): mixed
+    {
+        try {
+            return $make();
+        } catch (\Throwable $e) {
+            error_log('wge: security: ' . $e->getMessage());
+            return $instead;
+        }
+    }
+
+    // A run that started long enough ago and never finished was stopped on its way (killed for memory or
+    // time): told of even while later runs start on time, since each may stop the same way.
+    private function cronItem(): array
+    {
+        $status = $this->cron->status();
+        $stopped = $this->stoppedRuns((int) $status['now']);
+        $state = $status['state'] === 'ok' && $stopped > 0 ? 'stopping' : $status['state'];
+        return ['id' => 'cron', 'level' => $state === 'ok' ? 'ok' : 'alert', 'state' => $state, 'lastRun' => $status['lastRun']['at'] ?? null, 'now' => $status['now']] + ($stopped > 0 ? ['stopped' => $stopped] : []);
+    }
+
+    /** Cron's runs of the last day that started over RUN_STOPPED_MS ago and never finished. */
+    private function stoppedRuns(int $now): int
+    {
+        if ($this->db === null) {
+            return 0;
+        }
+        $q = $this->db->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+        $q->execute([Cron::TABLE]);
+        if ($q->fetchColumn() === false) {
+            return 0;
+        }
+        $q = $this->db->prepare('SELECT COUNT(*) FROM ' . Cron::TABLE . ' WHERE finished_at IS NULL AND started_at BETWEEN ? AND ?');
+        $q->execute([$now - 86_400_000, $now - self::RUN_STOPPED_MS]);
+        return (int) $q->fetchColumn();
+    }
+
+    private function backupsItem(): array
+    {
+        $latest = null;
+        foreach ($this->backups->list() as $b) {
+            if ($b['complete']) {
+                $latest = ['at' => $b['at'], 'local' => $b['local']];
+                break;
+            }
+        }
+        $daily = $this->backups->dailyOn();
+        $state = match (true) {
+            !$daily => 'off',
+            $latest === null => 'none',
+            ($this->now)() - $latest['at'] > self::BACKUP_OLD_MS => 'old',
+            default => 'ok',
+        };
+        return ['id' => 'backups', 'level' => match ($state) { 'ok' => 'ok', 'off' => 'notice', default => 'alert' }, 'state' => $state, 'latest' => $latest];
+    }
+
+    // Those who sign in with a password alone. Where the second step is required they are asked to
+    // set it up when they next sign in, but until then whoever knows the password may (§10.9).
+    private function secondFactorItem(): array
+    {
+        $without = [];
+        foreach ($this->accounts->users() as $user) {
+            if (!$user['disabled'] && !$user['secondFactor']) {
+                $without[] = $user['name'];
+            }
+        }
+        $required = (bool) ($this->setup['secondFactorRequired'] ?? true);
+        return [
+            'id' => 'second-factor',
+            'level' => $required && $without === [] ? 'ok' : 'notice',
+            'required' => $required,
+            'without' => array_slice($without, 0, self::SHOW_NAMES),
+            'withoutCount' => count($without),
+        ];
+    }
+
+    /** PHP's version against the table: active, security (fixes only), ending, ended, or newer than the table. */
+    public static function phpItem(string $version, int $now): array
+    {
+        $parts = explode('.', $version);
+        $branch = (int) ($parts[0] ?? 0) . '.' . (int) ($parts[1] ?? 0);
+        $today = gmdate('Y-m-d', intdiv($now, 1000));
+        $item = ['id' => 'php', 'version' => $version, 'branch' => $branch, 'asOf' => self::PHP_AS_OF];
+        if (isset(self::PHP_SUPPORT[$branch])) {
+            [$active, $security] = self::PHP_SUPPORT[$branch];
+            $left = intdiv((int) strtotime($security . 'T23:59:59Z') * 1000 - $now, 86_400_000);
+            $state = match (true) {
+                $today > $security => 'ended',
+                $left < self::ENDING_DAYS => 'ending',
+                $today > $active => 'security',
+                default => 'active',
+            };
+            $item += ['activeUntil' => $active, 'securityUntil' => $security];
+        } else {
+            $state = version_compare($branch, (string) array_key_last(self::PHP_SUPPORT), '>') ? 'newer' : 'ended';
+        }
+        return $item + ['state' => $state, 'level' => match ($state) { 'ended' => 'alert', 'ending' => 'notice', default => 'ok' }];
+    }
+
+    // From the settings, not from $_SERVER: a proxy in front may end HTTPS and pass plain HTTP on.
+    private function httpsItem(): array
+    {
+        $editor = null;
+        foreach ($this->setup['editorOrigins'] ?? [] as $origin) {
+            $editor = str_starts_with($origin, 'https://') ? ($editor ?? 'https') : 'local';
+        }
+        $url = $this->setup['siteUrl'] ?? null;
+        $origin = is_string($url) ? Standalone::originOf($url) : null;
+        $site = match (true) {
+            $origin === null => 'none',
+            str_starts_with($origin, 'https://') => 'https',
+            preg_match('#^http://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$#D', $origin) === 1 => 'local',
+            default => 'http',
+        };
+        return ['id' => 'https', 'level' => $site === 'http' ? 'alert' : 'ok', 'editor' => $editor, 'site' => $site];
+    }
+
+    /**
+     * The site's folder runs no script while WebGenEngine's block is in its .htaccess (standalone.md
+     * §8.2), nothing outside the block hands a file of any name to PHP, and the block is not inside a
+     * section that may not hold (Integrity::outsideProblems; the site's redirects are its own). Read
+     * only, and only so far: the block is written when something is published.
+     *
+     * @param list<string> $skip
+     */
+    public static function siteState(string $dir, bool|string $mode, array $skip): array
+    {
+        $item = ['id' => 'site-scripts', 'mode' => $mode === true ? 'always' : ($mode === false ? 'never' : 'auto')];
+        if ($mode === false) {
+            return $item + ['level' => 'alert', 'state' => 'off'];
+        }
+        if ($dir === '' || !is_dir($dir)) {
+            return $item + ['level' => 'ok', 'state' => 'no-folder'];
+        }
+        $file = $dir . '/.htaccess';
+        $there = file_exists($file) || is_link($file);
+        $text = $there ? Integrity::readText($file) : '';
+        if ($text === null) {
+            // Not a plain file, not readable, or bigger than a .htaccess of WebGenEngine's ever is.
+            return $item + ['level' => 'alert', 'state' => 'changed'];
+        }
+        $block = Integrity::block($text);
+        if ($block !== null) {
+            if (!self::siteBlockIsOurs($block)) {
+                return $item + ['level' => 'alert', 'state' => 'changed'];
+            }
+            $outside = Integrity::outsideProblems($text, false);
+            return $item + ($outside === [] ? ['level' => 'ok', 'state' => 'ok'] : ['level' => 'alert', 'state' => 'outside', 'detail' => $outside]);
+        }
+        $scripts = $mode === true ? [] : Htaccess::scriptsIn($dir, $skip);
+        if ($scripts === []) {
+            return $item + ['level' => 'alert', 'state' => 'missing'];
+        }
+        // The names as letters (a name need not be UTF-8: the answer must still be one).
+        return $item + ['level' => 'notice', 'state' => 'skipped', 'scripts' => array_map(Integrity::shown(...), $scripts ?? []), 'many' => $scripts === null];
+    }
+
+    /** Whether the site's block is the one WebGenEngine writes, with or without its page for addresses not found. */
+    private static function siteBlockIsOurs(string $block): bool
+    {
+        $notFound = preg_match('/^ErrorDocument 404 (\S+)$/m', $block, $m) === 1 ? $m[1] : null;
+        try {
+            return $block === Integrity::block(Htaccess::site($notFound));
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+    }
+
+    // The editor and the site apart (the advised way), or on one origin; there, whether the operator let
+    // other plugins' scripts and Google Analytics run anyway (standalone.md §8.3).
+    private function sameOriginItem(): array
+    {
+        $url = $this->setup['siteUrl'] ?? null;
+        $state = match (true) {
+            !is_string($url) || Standalone::originOf($url) === null => 'no-site',
+            Standalone::siteApart($url, $this->setup['editorOrigins'] ?? []) => 'apart',
+            (bool) ($this->setup['sameOriginScripts'] ?? false) => 'allowed',
+            default => 'same',
+        };
+        return ['id' => 'same-origin', 'level' => $state === 'allowed' ? 'notice' : 'ok', 'state' => $state];
+    }
+
+    /** The files' item from a check: its level, the findings (the first SHOW_FINDINGS), and when. */
+    private function filesItem(array $checked): array
+    {
+        if (($checked['state'] ?? null) !== 'checked') {
+            return ['id' => 'files', 'level' => 'notice', 'state' => 'none'];
+        }
+        // Only a file that is neither a script, a setting nor served, and a public folder not known, are
+        // to look at; the rest needs doing (a place not looked through to its end included: what is
+        // not seen may be anything).
+        $alert = false;
+        $notice = false;
+        foreach ($checked['findings'] as $f) {
+            if ($f['kind'] === 'unchecked' || ($f['kind'] === 'unknown' && ($f['what'] ?? '') === 'other')) {
+                $notice = true;
+            } else {
+                $alert = true;
+            }
+        }
+        // Those that need something done first, then by place and path.
+        $findings = $checked['findings'];
+        usort($findings, static fn (array $a, array $b): int => [self::rank($a), $a['scope'], $a['path']] <=> [self::rank($b), $b['scope'], $b['path']]);
+        return [
+            'id' => 'files',
+            'level' => $alert ? 'alert' : ($notice ? 'notice' : 'ok'),
+            'state' => 'checked',
+            'checkedAt' => $checked['at'],
+            'made' => $checked['made'],
+            'known' => $checked['known'],
+            'findings' => array_slice($findings, 0, self::SHOW_FINDINGS),
+            'total' => count($findings),
+        ];
+    }
+
+    private static function rank(array $f): int
+    {
+        return match ($f['kind']) {
+            'list-missing', 'list-broken' => 0,
+            'changed', 'missing', 'link', 'settings', 'outside', 'special', 'unreadable', 'incomplete' => 1,
+            'unknown' => ($f['what'] ?? '') === 'other' ? 3 : 2,
+            default => 4,
+        };
+    }
+
+    /**
+     * Addresses (paths on this host) of WebGenEngine's own files when they are in the public folder
+     * (DOCUMENT_ROOT), for the screen to fetch and find refused (requirements R7, standalone.md §8.4).
+     * probe.txt only when the setup made it: nothing is written here.
+     *
+     * @return list<string>
+     */
+    private function probes(): array
+    {
+        $root = realpath((string) ($this->setup['documentRoot'] ?? ''));
+        $home = $this->setup['home'] ?? null;
+        if ($root === false || $root === '' || !is_string($home)) {
+            return [];
+        }
+        $files = [$home . '/settings.php', $home . '/packages/server/Accounts.php', $home . '/' . Integrity::LIST_FILE];
+        if (is_string($this->setup['data'] ?? null)) {
+            array_unshift($files, $this->setup['data'] . '/probe.txt');
+        }
+        $out = [];
+        foreach ($files as $file) {
+            $real = realpath($file);
+            if ($real !== false && is_file($real) && str_starts_with($real, rtrim($root, '/') . '/')) {
+                // An address the browser can ask for: a folder whose name is not UTF-8 gives none.
+                $path = str_replace(DIRECTORY_SEPARATOR, '/', substr($real, strlen(rtrim($root, '/'))));
+                if (mb_check_encoding($path, 'UTF-8')) {
+                    $out[] = $path;
+                }
+            }
+        }
+        return $out;
+    }
+}
