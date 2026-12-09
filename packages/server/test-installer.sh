@@ -12,6 +12,11 @@
 #   I  E's editor folder again where .htaccess is not read (AllowOverride None, localhost:8097)
 #   J  as Lolipop's (localhost:8098): the folder above the editor's is web/, which may be written but
 #      may be a public folder, so WebGenEngine's folder goes inside, where the browser can try it
+#   K  the folder above the editor's is root's, written by anyone (sticky), with another's public_html
+#      in it (localhost:8089): neither taken, since they are not the installer's owner's
+#   M  E's layout again (localhost:8088, its site localhost:8080), for requests that waited for the state file while
+#      "start again" or the switch ended it (the test holds the lock to put them in that order)
+#   E's editor folder is also served where PHP's errors are shown (localhost:8090), as some servers do
 # Nothing is published outside the container: the ports are its own.
 # Usage: sh packages/server/test-installer.sh            in WSL: in php:8.3-apache (--pull never), and the
 #            page for an old PHP in php:7.0-cli-alpine when that image is there
@@ -54,7 +59,8 @@ php tools/build-rental.php /tmp/kit --home=wge-installer-home >/dev/null
 # Under /srv/wge, not /var/www: a path with a public folder's name on it is never taken for outside
 # the public folders (installer.md §7.2), and "www" would be one.
 rm -rf /srv/wge
-mkdir -p /srv/wge/e/cms /srv/wge/e/public_html /srv/wge/e/ro /srv/wge/f/cms /srv/wge/g/cms /srv/wge/h/cms /srv/wge/h/site /srv/wge/j/web/cms
+mkdir -p /srv/wge/e/cms /srv/wge/e/public_html /srv/wge/e/ro /srv/wge/f/cms /srv/wge/g/cms /srv/wge/h/cms /srv/wge/h/site /srv/wge/j/web/cms \
+  /srv/wge/k/cms /srv/wge/k/public_html /srv/wge/k/other/public_html /srv/wge/m/cms /srv/wge/m/public_html
 # E: what a server puts in a new public folder by itself (a default page, a line of its own in
 # .htaccess); a link to the site's folder, and a folder PHP may not write to.
 cp /tmp/wge-install.php /srv/wge/e/cms/wge-install.php
@@ -79,9 +85,15 @@ sed 's/$/\r/' /tmp/wge-install.php > /srv/wge/h/cms/wge-install.php
 # J: as Lolipop's: the folder above the editor's is named web/ and may be written (the first domain's
 # public folder), the one above that may not.
 cp /tmp/wge-install.php /srv/wge/j/web/cms/wge-install.php
-chown -R www-data:www-data /srv/wge/e /srv/wge/f /srv/wge/g /srv/wge/h /srv/wge/j/web
-chown root:root /srv/wge /srv/wge/e/ro /srv/wge/j
-chmod 755 /srv/wge /srv/wge/e/ro /srv/wge/j
+# K: the installer's own folders in a folder of root's that anyone may write, beside another's.
+cp /tmp/wge-install.php /srv/wge/k/cms/wge-install.php
+# M: as E.
+cp /tmp/wge-install.php /srv/wge/m/cms/wge-install.php
+chown -R www-data:www-data /srv/wge/e /srv/wge/f /srv/wge/g /srv/wge/h /srv/wge/j/web /srv/wge/k/cms /srv/wge/k/public_html /srv/wge/m
+chown root:root /srv/wge /srv/wge/e/ro /srv/wge/j /srv/wge/k /srv/wge/k/other /srv/wge/k/other/public_html
+chmod 755 /srv/wge /srv/wge/e/ro /srv/wge/j /srv/wge/k/other
+chmod 1777 /srv/wge/k
+chmod 777 /srv/wge/k/other/public_html
 
 cat > /etc/apache2/sites-enabled/wge-installer.conf <<'EOF'
 Listen 8091
@@ -92,12 +104,29 @@ Listen 8095
 Listen 8096
 Listen 8097
 Listen 8098
+Listen 8080
+Listen 8088
+Listen 8089
+Listen 8090
 # As Debian's /var/www: .htaccess read, folders listed (the installer assumes a listing may be seen).
 <Directory /srv/wge>
     Options Indexes FollowSymLinks
     AllowOverride All
     Require all granted
 </Directory>
+<VirtualHost *:8088>
+    DocumentRoot /srv/wge/m/cms
+</VirtualHost>
+<VirtualHost *:8080>
+    DocumentRoot /srv/wge/m/public_html
+</VirtualHost>
+<VirtualHost *:8089>
+    DocumentRoot /srv/wge/k/cms
+</VirtualHost>
+<VirtualHost *:8090>
+    DocumentRoot /srv/wge/e/cms
+    php_admin_flag display_errors on
+</VirtualHost>
 <VirtualHost *:8098>
     DocumentRoot /srv/wge/j/web/cms
 </VirtualHost>
