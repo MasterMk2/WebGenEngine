@@ -394,13 +394,14 @@ final class Smtp
             if ($line === false || !str_ends_with($line, "\n")) {
                 return stream_get_meta_data($fp)['timed_out'] ? 'smtp-timeout' : 'smtp-protocol';
             }
-            if (preg_match('/^([2-5][0-9]{2})([ -])(.*?)\r?\n$/D', $line, $m) !== 1 || ($code !== null && $m[1] !== $code)) {
+            // The code alone ("250") is a last line too.
+            if (preg_match('/^([2-5][0-9]{2})(?:([ -])(.*?))?\r?\n$/D', $line, $m) !== 1 || ($code !== null && $m[1] !== $code)) {
                 return 'smtp-protocol';
             }
             $code = $m[1];
             $this->code = $code;
-            $lines[] = $m[3];
-            if ($m[2] === ' ') {
+            $lines[] = $m[3] ?? '';
+            if (($m[2] ?? '') !== '-') {
                 return [(int) $code, $lines];
             }
         }

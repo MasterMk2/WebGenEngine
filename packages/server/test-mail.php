@@ -287,6 +287,9 @@ heard($fake);
 $fake = fakeSmtp($dir, ['cert' => $cert('localhost'), 'greeting' => 'hello, this is not SMTP']);
 check($mailVia($smtpTo($fake[1]))->send(['hanako@example.jp'], 'x', 'y') === 'smtp-protocol', 'what is not a reply: smtp-protocol');
 heard($fake);
+$fake = fakeSmtp($dir, ['cert' => $cert('localhost'), 'auth' => ['noreply@example.jp', 'smtp-secret-1'], 'greeting' => '220']);
+check($mailVia($smtpTo($fake[1]))->send(['hanako@example.jp'], 'x', 'y') === true, 'a reply of its code alone ("220") is a reply');
+heard($fake);
 $fake = fakeSmtp($dir, ['cert' => $cert('localhost'), 'greeting' => '554 5.3.2 no service']);
 check($mailVia($smtpTo($fake[1]))->send(['hanako@example.jp'], 'x', 'y') === 'smtp-rejected', 'a server that refuses at once: smtp-rejected');
 heard($fake);
@@ -481,23 +484,23 @@ $newMail();
 // ------------------------------------------------- part 5: a sign-in from a new browser (mail.md §13)
 
 [$status, $headers] = $login('chief', 'chief@pc');
-check($status === 200 && is_array($headers['Set-Cookie']) && count($headers['Set-Cookie']) === 2 && str_starts_with($headers['Set-Cookie'][1], 'wge-device=' . $jar['chief@pc']['device'] . ';') && $newMail() === [], 'from the browser that confirmed: no notice; the mark sent again (two cookies)');
+check($status === 200 && is_array($headers['Set-Cookie']) && count($headers['Set-Cookie']) === 2 && str_starts_with($headers['Set-Cookie'][1], 'wge-device=' . ($jar['chief@pc']['device'] ?? '') . ';') && $newMail() === [], 'from the browser that confirmed: no notice; the mark sent again (two cookies)');
 [$status, $headers] = $login('chief', 'chief@phone', IPHONE_SAFARI);
 $sentMail = $newMail();
 $note = $sentMail[0] ?? ['to' => '', 'subject' => '', 'body' => ''];
 check($status === 200 && count($sentMail) === 1 && $note['to'] === 'chief@example.jp' && $note['subject'] === '【合成の祭】新しい端末からログインしました', 'from a new browser: one notice, to the address confirmed');
 check(str_contains($note['body'], 'ユーザー名：chief') && str_contains($note['body'], '端末：iPhone の Safari') && str_contains($note['body'], 'http://127.0.0.1:8770/editor/account.html') && str_contains($note['body'], 'パスワードを変更') && preg_match('/日時：\d{4}年\d{1,2}月\d{1,2}日 \d{1,2}:\d{2}/u', $note['body']) === 1, 'it says who, when, what kind of browser, and what to do if it was not them');
 check(!str_contains($note['body'], 'Mozilla') && !str_contains($note['body'], $pw['chief']) && !str_contains($note['body'], (string) ($jar['chief@phone']['session'] ?? 'x')) && !str_contains($note['body'], (string) ($jar['chief@phone']['device'] ?? 'x')), 'never the browser\'s own string, the password, the session or the mark');
-check(isset($jar['chief@phone']['device']) && $jar['chief@phone']['device'] !== $jar['chief@pc']['device'], 'that browser is given a mark of its own');
+check(isset($jar['chief@phone']['device']) && $jar['chief@phone']['device'] !== ($jar['chief@pc']['device'] ?? ''), 'that browser is given a mark of its own');
 $login('chief', 'chief@phone', IPHONE_SAFARI);
 check($newMail() === [], 'from it again: no notice');
 [$status, $headers] = $req('POST', '/api/login', ['name' => 'chief', 'password' => 'not-the-password'], 'chief@tablet');
 check($status === 401 && !isset($headers['Set-Cookie']) && $newMail() === [], 'a sign-in that fails: no notice, no mark');
 // Another person in the same browser: known to each by the same mark (a shared PC), never mixed.
-$jar['shared'] = ['device' => $jar['chief@pc']['device']];
+$jar['shared'] = ['device' => ($jar['chief@pc']['device'] ?? '')];
 [$status] = $login('ed', 'shared');
-check($status === 200 && count($newMail()) === 1 && (int) $db->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', $jar['chief@pc']['device']) . "'")->fetchColumn() === 2 && $jar['shared']['device'] === $jar['chief@pc']['device'], 'another person in a browser known to someone else: new to them, and the one mark now known to both');
-$jar['shared2'] = ['device' => $jar['chief@pc']['device']];
+check($status === 200 && count($newMail()) === 1 && (int) $db->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', ($jar['chief@pc']['device'] ?? '')) . "'")->fetchColumn() === 2 && ($jar['shared']['device'] ?? null) === ($jar['chief@pc']['device'] ?? ''), 'another person in a browser known to someone else: new to them, and the one mark now known to both');
+$jar['shared2'] = ['device' => ($jar['chief@pc']['device'] ?? '')];
 $login('chief', 'shared2');
 check($newMail() === [], 'and still known to the first');
 // The second step: no notice until the code is taken too.
