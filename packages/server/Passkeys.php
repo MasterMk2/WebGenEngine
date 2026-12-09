@@ -212,7 +212,7 @@ final class Passkeys
         if ($id === null || $clientData === null || $authData === null || $signature === null || $handle === null) {
             return self::refuse('bad-request') + ['actor' => null];
         }
-        $row = self::madeIn($this->db) ? $this->row('SELECT id, user, user_handle, rp_id, public_key, alg FROM passkeys WHERE credential = ?', [self::b64($id)]) : null;
+        $row = self::madeIn($this->db) ? $this->row('SELECT id, user, user_handle, rp_id, public_key, alg, synced FROM passkeys WHERE credential = ?', [self::b64($id)]) : null;
         $owner = $row === null ? null : (string) $row['user'];
         if ($this->accounts->attempt($owner ?? '?') === null) {
             return self::refuse('throttled') + ['actor' => null];
@@ -227,6 +227,11 @@ final class Passkeys
             return $failed;
         }
         $auth = self::authData($authData, $rpId, false);
+        // Whether it may be synced (BE) is the authenticator's for good (WebAuthn §6.1.3): one that
+        // says otherwise than at registration is not the same passkey (the review's finding 5).
+        if ($auth !== null && (($auth['flags'] & self::BE) !== 0) !== ((int) $row['synced'] === 1)) {
+            return $failed;
+        }
         // openssl_verify answers -1 on an error, which PHP takes as true: only 1 is a match.
         if ($auth === null || openssl_verify($authData . hash('sha256', $clientData, true), $signature, (string) $row['public_key'], OPENSSL_ALGO_SHA256) !== 1) {
             self::clearOpensslErrors();

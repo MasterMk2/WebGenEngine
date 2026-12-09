@@ -52,7 +52,7 @@
 - **rpId は、その要求の `Host`（設定の `WGE_ORIGIN`・`editorUrl` と照合済み）からポートを除いたもの。** 親のドメインにはしない（公開サイトのサブドメインからは使えない）。`https://cms.example.com` なら `cms.example.com`、フォルダの形 `https://example.com/cms/` なら `example.com`
 - **IP アドレス（`127.0.0.1`・`[::1]`）は rpId にできない**（WebAuthn の決まり）。その画面ではパスキーを使えないと答え（409 `passkey-address`）、画面はボタンを出さない。開発用の入口は `http://localhost:<port>` で開く
 - clientDataJSON の `origin` は、その要求の `Host` の設定のオリジンとちょうど同じであること。`type`（`webauthn.create`／`webauthn.get`）、`crossOrigin` が真でないこと、`topOrigin` が無いことも見る
-- authenticatorData の rpId のハッシュは rpId の SHA-256。UP（触れた）と UV（本人確認した）の印が必須。登録では AT（鍵が付いている）も必須、ログインでは AT があれば断る。BE が無いのに BS があれば断る
+- authenticatorData の rpId のハッシュは rpId の SHA-256。UP（触れた）と UV（本人確認した）の印が必須。登録では AT（鍵が付いている）も必須、ログインでは AT があれば断る。BE が無いのに BS があれば断る。**BE（同期されうる）は登録のときの値を持ち、ログインで違えば断る**（WebAuthn では端末ごとに変わらない値。独立レビューの指摘 5）。BS（いま同期されている）は変わってよい
 - 登録した rpId をパスキーごとに持ち、ログインのときに同じであることを確かめる。設定の `editorUrl` を変えると、前のアドレスで登録したパスキーは使えない（一覧に「別のアドレスで登録」と出る）
 
 ### 2.5 challenge

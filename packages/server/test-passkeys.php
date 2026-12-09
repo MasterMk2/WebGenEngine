@@ -525,6 +525,7 @@ $cases = [
     'no user presence (UP)' => ['flags' => TestAuthenticator::UV],
     'a key (AT) in a sign-in' => ['flags' => TestAuthenticator::UP | TestAuthenticator::UV | TestAuthenticator::AT],
     'BS without BE' => ['flags' => TestAuthenticator::UP | TestAuthenticator::UV | TestAuthenticator::BS],
+    'BE and BS set now, not at registration' => ['flags' => TestAuthenticator::UP | TestAuthenticator::UV | TestAuthenticator::BE | TestAuthenticator::BS],
     'bytes after the end' => ['tail' => "\x00"],
     'a signature of another key' => ['key' => (new TestAuthenticator(-7))->key],
     'a signature that is not one' => ['signature' => Passkeys::b64(random_bytes(70))],
@@ -584,6 +585,13 @@ check($s1 === 200 && $s2 === 200, 'a passkey whose count stays 0 signs in each t
 [$s3] = $signIn('tablet', $zero, $handles['editor'], ['count' => 5]);
 [$s4] = $signIn('tablet', $zero, $handles['editor'], ['count' => 0]);
 check($s3 === 200 && $s4 === 401, 'once it counted, 0 is going back');
+$db->exec('DELETE FROM login_attempts');
+// The review's finding 5: whether a passkey may be synced (BE) does not change after registration.
+$synced = new TestAuthenticator(-7);
+$register('editor', $synced, '同期される鍵', ['count' => 0, 'flags' => TestAuthenticator::UP | TestAuthenticator::UV | TestAuthenticator::AT | TestAuthenticator::BE | TestAuthenticator::BS]);
+[$withBe] = $signIn('tablet', $synced, $handles['editor'], ['count' => 0, 'flags' => TestAuthenticator::UP | TestAuthenticator::UV | TestAuthenticator::BE]);
+[$withoutBe] = $signIn('tablet', $synced, $handles['editor'], ['count' => 0, 'flags' => TestAuthenticator::UP | TestAuthenticator::UV]);
+check($withBe === 200 && $withoutBe === 401, 'a passkey registered as one that may be synced (BE) signs in with BE (BS may change), not without it');
 $db->exec('DELETE FROM login_attempts');
 // A passkey no one has.
 [$status, $body] = $signIn('thief', new TestAuthenticator(-7), Passkeys::b64(random_bytes(32)));
