@@ -122,7 +122,7 @@ $nameOf = static fn (string $bytes, string $ext): string => substr(hash('sha256'
 
 // ------------------------------------------------- part 1: the name an upload comes with
 
-check(Media::cleanName('logo.png') === 'logo.png' && Media::cleanName('C:\\fakepath\\写真 1.JPG') === '写真 1.JPG' && Media::cleanName('/home/x/a/b.pdf') === 'b.pdf', 'a name keeps what follows the last / or \\');
+check(Media::cleanName('logo.png') === 'logo.png' && Media::cleanName('C:\\fakepath\\写真 1.JPG') === '写真 1.JPG' && Media::cleanName('/forms/2026/b.pdf') === 'b.pdf', 'a name keeps what follows the last / or \\');
 check(Media::cleanName("  a\tb\n c  ") === 'a b c' && Media::cleanName("a\x00b\x7fc") === 'a b c', 'one line: control characters and runs of spaces are one space, trimmed');
 check(Media::cleanName(str_repeat('あ', 130)) === str_repeat('あ', 120), 'at most 120 characters (not bytes)');
 check(Media::cleanName('') === null && Media::cleanName(' / ') === null && Media::cleanName("\n") === null, 'nothing left is no name');
