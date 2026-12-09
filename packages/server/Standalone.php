@@ -294,8 +294,8 @@ final class Standalone
      * Whether the published site is on an origin apart from all of the editor's: only then do
      * scripts on its pages stay out of the editor (foundation.md §1). No site address: not apart.
      * The safe side (2026-12-09, standalone.md §8.3): an address that differs only in http or https,
-     * or in a "www." in front, is taken as the same, since one host often serves both alike, and the
-     * site's pages would then run on the editor's origin too.
+     * a "www." in front or a "." at the end of the host, is taken as the same, since one host often
+     * serves both alike, and the site's pages would then run on the editor's origin too.
      *
      * @param list<string> $origins the editor's
      */
@@ -314,10 +314,10 @@ final class Standalone
         return true;
     }
 
-    /** An origin without its scheme and a "www." in front: example.com:8080 for http://www.example.com:8080. */
+    /** An origin without its scheme, a "www." in front and a "." at the end of the host: example.com:8080 for http://www.example.com.:8080. */
     private static function looseOrigin(string $origin): string
     {
-        return (string) preg_replace(['#^https?://#', '#^www\.#'], '', $origin);
+        return (string) preg_replace(['#^https?://#', '#^www\.#', '#\.(?=:\d+$|$)#D'], '', $origin);
     }
 
     /**
