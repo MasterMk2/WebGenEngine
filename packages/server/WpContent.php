@@ -1208,10 +1208,11 @@ final class WpContent
             array_push($pictures, ...$this->picture($src === '' ? '' : (string) $this->resolve($src), self::words($attrs['alt'] ?? ''), null, 'body'));
             return '';
         }, $raw);
-        $raw = (string) preg_replace_callback('#<a href="([^"]*)"#', function (array $m): string {
+        // Every link's href, wherever it is among its attributes (a value never holds a bare ").
+        $raw = (string) preg_replace_callback('#<a\b([^>]*)>#', fn (array $a): string => '<a' . preg_replace_callback('/\shref="([^"]*)"/', function (array $m): string {
             $href = $this->href(self::unescape($m[1]));
-            return $href === null ? '<a' : '<a href="' . str_replace(['&', '"', '<', '>'], ['&amp;', '&quot;', '&lt;', '&gt;'], $href) . '"';
-        }, $raw);
+            return $href === null ? '' : ' href="' . str_replace(['&', '"', '<', '>'], ['&amp;', '&quot;', '&lt;', '&gt;'], $href) . '"';
+        }, $a[1]) . '>', $raw);
         $raw = str_replace('</Html>', '&lt;/Html&gt;', trim($raw));
         $shown = str_contains($raw, '<hr') || preg_match('/[^\s\x{00A0}\x{3000}]/u', html_entity_decode(strip_tags($raw), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === 1;
         if (!$shown) {

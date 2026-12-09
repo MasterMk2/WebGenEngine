@@ -630,12 +630,15 @@ $publishAll = static function (PDO $db, Api $api, string $dir) use ($json): arra
     $wp(3, 'post', "<!-- wp:html -->\n<p>custom</p><!---><img src=\"https://attacker.example/html2.png\">-->\n<!-- /wp:html -->"),
     $wp(4, 'post', '<pre>code<!--><img src=https://attacker.example/pre.png>--></pre>'),
     $wp(5, 'post', "<!-- wp:html -->\n<p>custom</p><!--><a href=\"https://old.example.com/?p=1\">to post 1</a>-->\n<!-- /wp:html -->"),
+    $wp(6, 'post', "<!-- wp:html -->\n<p>custom <a title=\"t\" href=\"https://old.example.com/?p=1\">titled</a> <a title=\"u\" href=\"javascript:alert(1)\">j</a></p>\n<!-- /wp:html -->"),
 ]), false), 'chief');
 $html21 = implode("\n", $publishAll($db21, $api21, $dir21));
 check($status === 200 && !str_contains($html21, 'attacker.example') && preg_match('#<img(?![^>]*sample/photo\.svg)[^>]*>#', $html21) !== 1, 'an <img> hidden in a comment libxml reads differently never comes out of an Html box (libxml ' . LIBXML_DOTTED_VERSION . '): ' . (preg_match('#<img[^>]*attacker[^>]*>#', $html21, $m) === 1 ? $m[0] : 'none'));
 $pictures21 = array_sum(array_map(static fn (array $i): int => count($i['images'] ?? []), $r21['report']['items'] ?? []));
 check($pictures21 === 4 && ($r21['report']['counts']['images'] ?? 0) === 4, 'and each such picture is a placeholder photo in the report (' . $pictures21 . ')');
 check(str_contains(implode("\n", array_column($db21->query('SELECT draft_source FROM pages')->fetchAll(PDO::FETCH_ASSOC), 'draft_source')), '<a href="/blog/' . (itemOf($r21['report'] ?? ['items' => []], 1)['id'] ?? 'none') . '/">to post 1</a>'), 'a link hidden the same way is rewritten to the new address too');
+$src21 = (string) $db21->query("SELECT draft_source FROM pages WHERE draft_source LIKE '%titled%'")->fetchColumn();
+check(str_contains($src21, '<a title="t" href="/blog/' . (itemOf($r21['report'] ?? ['items' => []], 1)['id'] ?? 'none') . '/">titled</a>') && str_contains($src21, '<a title="u">j</a>'), 'a link whose href is not its first attribute is rewritten too, a javascript: one taken away: ' . (preg_match('#<a title[^>]*>titled#', $src21, $m) === 1 ? $m[0] : $src21));
 $db21 = $api21 = null;
 
 // Medium 3: a long heading copied into every note's and picture's "near"; the report kept for ever.
