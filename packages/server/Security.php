@@ -344,7 +344,8 @@ final class Security
         if ($scripts === []) {
             return $item + ['level' => 'alert', 'state' => 'missing'];
         }
-        return $item + ['level' => 'notice', 'state' => 'skipped', 'scripts' => $scripts ?? [], 'many' => $scripts === null];
+        // The names as letters (a name need not be UTF-8: the answer must still be one).
+        return $item + ['level' => 'notice', 'state' => 'skipped', 'scripts' => array_map(Integrity::shown(...), $scripts ?? []), 'many' => $scripts === null];
     }
 
     /** Whether the site's block is the one WebGenEngine writes, with or without its page for addresses not found. */
@@ -437,7 +438,11 @@ final class Security
         foreach ($files as $file) {
             $real = realpath($file);
             if ($real !== false && is_file($real) && str_starts_with($real, rtrim($root, '/') . '/')) {
-                $out[] = str_replace(DIRECTORY_SEPARATOR, '/', substr($real, strlen(rtrim($root, '/'))));
+                // An address the browser can ask for: a folder whose name is not UTF-8 gives none.
+                $path = str_replace(DIRECTORY_SEPARATOR, '/', substr($real, strlen(rtrim($root, '/'))));
+                if (mb_check_encoding($path, 'UTF-8')) {
+                    $out[] = $path;
+                }
             }
         }
         return $out;

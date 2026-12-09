@@ -30,7 +30,9 @@ final class Integrity
     /** Entries looked at, at most, in each place (the public folder first, then the data folder, then the WebGenEngine folder). */
     public const LOOK_AT = 20_000;
     /** Names looked at, at most, in the folders whose every name has a known shape (the backups' pictures, the quarantine). */
-    public const LOOK_AT_NAMES = 200_000;
+    public const LOOK_AT_NAMES = 50_000;
+    /** Findings kept, at most, from each place; past it the place is said not to be looked through. */
+    public const MAX_FINDINGS = 1_000;
     /** What a finding and a file moved aside are called by. */
     public const ID = '[0-9a-f]{16}';
     /**
@@ -51,7 +53,7 @@ final class Integrity
     /** A file whose words are read (a .htaccess, a .user.ini, settings.php, index.php, a record): bigger is not WebGenEngine's. */
     private const READ_TEXT = 1_000_000;
     /** The list and the last check's result may be bigger. */
-    private const READ_STATE = 32_000_000;
+    private const READ_STATE = 8_000_000;
     /** The names in the quarantine: the lock, its .htaccess, a file and its record (and either being written). */
     private const QUARANTINE_NAME = '/^(?:\.lock|\.htaccess|[0-9a-f]{16}\.(?:bin|json))(?:\.wge-[0-9a-f]{8})?$/D';
     /** The names of the pictures kept for the backups (Backups::MEDIA_NAME). */
@@ -71,6 +73,8 @@ final class Integrity
     private int $names = 0;
     /** @var list<array<string, mixed>> folders that could not be listed in this check */
     private array $unreadable = [];
+    /** @var array<string, int> findings given so far in this check, by place */
+    private array $told = [];
 
     public function __construct(
         /** The WebGenEngine folder (WGE_HOME) */
@@ -198,31 +202,39 @@ final class Integrity
      * a handler or PHP setting for files of any name, CGI or server-side includes switched on, a
      * <Files> section that grants, the block itself inside a section (<IfModule>, <If>: it may never
      * apply), and with $route, anything that sends a request elsewhere than index.php (the editor's
-     * public folder, where every request goes to index.php). Each as [what, line]; the first ten.
+     * public folder, where every request goes to index.php); without it (the site's own folder, whose
+     * redirects are its own), a RewriteRule that gives a handler or a type. Each as [what, line]; the
+     * first ten. The block is the first pair of marks, as block() takes it: marks after it are outside,
+     * and so is what they hold. A line ending in "\" goes on in the next, as Apache reads it.
      *
      * @return list<array{what: string, line: int}>
      */
     public static function outsideProblems(string $text, bool $route): array
     {
+        $text = str_replace("\r\n", "\n", $text);
+        $lines = explode("\n", $text);
+        $begin = strpos($text, Htaccess::BEGIN);
+        $end = $begin === false ? false : strpos($text, Htaccess::END, $begin);
+        [$from, $to] = $begin === false || $end === false ? [-1, -2] : [substr_count($text, "\n", 0, $begin), substr_count($text, "\n", 0, $end)];
         $problems = [];
         $sections = [];
-        $inBlock = false;
-        foreach (explode("\n", str_replace("\r\n", "\n", $text)) as $i => $raw) {
-            $line = trim($raw);
-            $n = $i + 1;
-            if ($line === Htaccess::BEGIN) {
-                $inBlock = true;
+        for ($i = 0, $count = count($lines); $i < $count; $i++) {
+            if ($i >= $from && $i <= $to) {
                 // The block within a section that may not hold: none of it is sure to apply.
-                foreach ($sections as $s) {
-                    $problems[] = ['what' => '<' . $s['name'] . '>', 'line' => $s['line']];
+                if ($i === $from) {
+                    foreach ($sections as $s) {
+                        $problems[] = ['what' => '<' . $s['name'] . '>', 'line' => $s['line']];
+                    }
                 }
                 continue;
             }
-            if ($line === Htaccess::END) {
-                $inBlock = false;
-                continue;
+            $n = $i + 1;
+            $line = $lines[$i];
+            while (str_ends_with(rtrim($line), '\\') && $i + 1 < $count && $i + 1 !== $from) {
+                $line = substr(rtrim($line), 0, -1) . $lines[++$i];
             }
-            if ($inBlock || $line === '' || str_starts_with($line, '#')) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#')) {
                 continue;
             }
             if (preg_match('#^</\s*([A-Za-z]+)#', $line) === 1) {
@@ -238,6 +250,8 @@ final class Integrity
             }
             if (preg_match(self::OUTSIDE_RUN, $line, $m) === 1 || ($route && preg_match(self::OUTSIDE_ROUTE, $line, $m) === 1)) {
                 $problems[] = ['what' => $m[1], 'line' => $n];
+            } elseif (!$route && preg_match('/^RewriteRule\b.*\[([^\]]*)\]$/i', $line, $m) === 1 && preg_match('/(?:^|,)\s*(H|handler|T|type)=/i', $m[1], $flag) === 1) {
+                $problems[] = ['what' => 'RewriteRule [' . (in_array(strtolower($flag[1]), ['h', 'handler'], true) ? 'H' : 'T') . '=]', 'line' => $n];
             } elseif (preg_match('/^Options\b(.*)$/i', $line, $m) === 1 && preg_match('/(?:^|\s)\+?(?:ExecCGI|Includes|IncludesNOEXEC|All)\b/i', $m[1]) === 1) {
                 $problems[] = ['what' => 'Options', 'line' => $n];
             } elseif ($sections !== [] && preg_match('/^(?:Require\s+all\s+granted|Allow\s+from\s+all|Satisfy\s+any)\b/i', $line) === 1) {
@@ -329,25 +343,26 @@ final class Integrity
         $this->budget = ['public' => $this->lookAt, 'data' => $this->lookAt, 'home' => $this->lookAt];
         $this->names = self::LOOK_AT_NAMES;
         $this->unreadable = [];
+        $this->told = [];
         $findings = [];
         $known = 0;
         // The editor's public folder: its index.php and .htaccess by their own parts, and what is
         // outside WebGenEngine's block of the .htaccess; scripts and what changes how PHP runs there
         // are strangers (its other files are never served: every request goes to index.php).
         if ($this->public === null || !is_dir($this->public)) {
-            $findings[] = $this->finding('public', '', 'unchecked');
+            $this->add($findings, $this->finding('public', '', 'unchecked'));
         } else {
             foreach ($list['public'] as $rel => $rule) {
                 $known++;
                 $state = $this->compare($this->public . '/' . $rel, $rule['sha256'], $rule['compare']);
                 if ($state !== 'same') {
-                    $findings[] = $this->finding('public', $rel, $state);
+                    $this->add($findings, $this->finding('public', $rel, $state));
                 }
             }
             $text = self::readSmall($this->public . '/.htaccess', self::READ_TEXT);
             $outside = $text === null ? [] : self::outsideProblems($text, true);
             if ($outside !== []) {
-                $findings[] = $this->finding('public', '.htaccess', 'outside') + ['detail' => $outside];
+                $this->add($findings, $this->finding('public', '.htaccess', 'outside') + ['detail' => $outside]);
             }
             foreach ($this->walk('public', $this->public, array_filter([$this->home, $this->data, $this->site])) as [$rel, $type]) {
                 if (isset($list['public'][$rel])) {
@@ -355,7 +370,7 @@ final class Integrity
                 }
                 $kind = $type === 'file' ? $this->strangerIn($this->public . '/' . $rel, $rel, false) : 'other';
                 if ($kind !== null) {
-                    $findings[] = $this->entryFinding('public', $rel, $type, $kind);
+                    $this->add($findings, $this->entryFinding('public', $rel, $type, $kind));
                 }
             }
         }
@@ -366,14 +381,14 @@ final class Integrity
             if ($rel === '.htaccess') {
                 // On the list (the data folder in the WebGenEngine folder): compared with it above.
                 if (!$dataListed && ($type !== 'file' || !self::denies((string) self::readSmall($this->data . '/.htaccess', self::READ_TEXT)))) {
-                    $findings[] = $this->finding('data', $rel, 'changed');
+                    $this->add($findings, $this->finding('data', $rel, 'changed'));
                 }
                 continue;
             }
             if (str_starts_with($rel, self::QUARANTINE . '/')) {
                 $finding = $this->inQuarantine($rel, $type);
                 if ($finding !== null) {
-                    $findings[] = $finding;
+                    $this->add($findings, $finding);
                 }
                 continue;
             }
@@ -387,7 +402,7 @@ final class Integrity
                 default => 'other',
             };
             if ($kind !== null) {
-                $findings[] = $this->entryFinding('data', $rel, $type, $kind);
+                $this->add($findings, $this->entryFinding('data', $rel, $type, $kind));
             }
         }
         // The WebGenEngine folder: every file listed, compared; any other file is a stranger.
@@ -395,7 +410,7 @@ final class Integrity
             $known++;
             $state = $this->compare($this->home . '/' . $rel, $sha, 'file');
             if ($state !== 'same') {
-                $findings[] = $this->finding('home', $rel, $state);
+                $this->add($findings, $this->finding('home', $rel, $state));
             }
         }
         foreach ($this->walk('home', $this->home, array_filter([$this->data, $this->site])) as [$rel, $type]) {
@@ -407,7 +422,7 @@ final class Integrity
             if ($type === 'file' && !$script && (in_array($name, self::JUNK, true) || str_starts_with($name, '._'))) {
                 continue;
             }
-            $findings[] = $this->entryFinding('home', $rel, $type, $this->kindOf($rel, $script, true));
+            $this->add($findings, $this->entryFinding('home', $rel, $type, $this->kindOf($rel, $script, true)));
         }
         // settings.php: the operator's, so not compared; but it runs, so it holds values only. (Read with
         // PHP's tokenizer; a server built without it is not told of this, rather than told always.)
@@ -415,21 +430,33 @@ final class Integrity
         if ((file_exists($settings) || is_link($settings)) && function_exists('token_get_all')) {
             $code = self::readSmall($settings, self::READ_TEXT);
             if ($code === null || !self::settingsAreValues($code)) {
-                $findings[] = $this->finding('home', 'settings.php', 'settings');
+                $this->add($findings, $this->finding('home', 'settings.php', 'settings'));
             }
         }
         foreach ($this->unreadable as $f) {
-            $findings[] = $f;
+            $this->add($findings, $f);
         }
-        foreach ($this->budget as $scope => $left) {
-            if ($left < 0) {
-                $findings[] = $this->finding($scope, '', 'incomplete');
-            }
-        }
+        // A place not looked through to its end: past its limit of entries or of findings.
+        $incomplete = array_keys(array_filter($this->budget, static fn (int $left): bool => $left < 0));
         if ($this->names < 0) {
-            $findings[] = $this->finding('data', '', 'incomplete');
+            $incomplete[] = 'data';
+        }
+        foreach (array_unique($incomplete) as $scope) {
+            $findings[] = $this->finding($scope, '', 'incomplete');
         }
         return [$known, $findings];
+    }
+
+    /** A finding kept, unless its place has given MAX_FINDINGS already: then the place was not looked through. */
+    private function add(array &$findings, array $finding): void
+    {
+        $scope = $finding['scope'];
+        $this->told[$scope] = ($this->told[$scope] ?? 0) + 1;
+        if ($this->told[$scope] > self::MAX_FINDINGS) {
+            $this->budget[$scope] = min($this->budget[$scope] ?? 0, -1);
+            return;
+        }
+        $findings[] = $finding;
     }
 
     // ------------------------------------------------------------ moving aside and back (§5)
