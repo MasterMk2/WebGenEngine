@@ -303,9 +303,10 @@ $cookieB = cookieFrom($headers);
 check($status === 200 && $cookieB !== null && str_contains(implode("\n", $headers['set-cookie']), 'Path=/cms/;'), "B: the first admin, the cookie kept to /cms/ ({$status})");
 $cookieB = enroll("{$b}/cms", $b, (string) $cookieB, 'chief-password-1', 'B (in the folder)');
 // The site shares the editor's origin: no passkeys unless the operator says so (passkey.md §2.4).
-[$status, , $body] = http('POST', "{$b}/cms/api/account/passkeys/begin", ['name' => 'x', 'password' => 'chief-password-1', 'current' => (string) ($GLOBALS['recoveryCodes'][0] ?? '')], ['Cookie' => (string) $cookieB, 'Origin' => $b]);
-[$status2, , $body2] = http('POST', "{$b}/cms/api/login/passkey/begin", [], ['Origin' => $b]);
-check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'passkey-same-origin' && $status2 === 409, "B: the site shares the editor's origin, so no passkeys by default ({$status} {$status2})");
+// (Names of their own: $body still holds the setup's answer, which the next checks read.)
+[$pkStatus, , $pkBody] = http('POST', "{$b}/cms/api/account/passkeys/begin", ['name' => 'x', 'password' => 'chief-password-1', 'current' => (string) ($GLOBALS['recoveryCodes'][0] ?? '')], ['Cookie' => (string) $cookieB, 'Origin' => $b]);
+[$pkStatus2] = http('POST', "{$b}/cms/api/login/passkey/begin", [], ['Origin' => $b]);
+check($pkStatus === 409 && (json_decode($pkBody, true)['reason'] ?? null) === 'passkey-same-origin' && $pkStatus2 === 409, "B: the site shares the editor's origin, so no passkeys by default ({$pkStatus} {$pkStatus2})");
 setSetting("/var/www/b/cms/{$homeB}/settings.php", "'sameOriginScripts' => false", "'sameOriginScripts' => false,\n    'sameOriginPasskeys' => true");
 passkeyRound("{$b}/cms", $b, (string) $cookieB, 'chief-password-1', (string) ($GLOBALS['recoveryCodes'][1] ?? ''), 'B (in the folder, sameOriginPasskeys true)');
 check((json_decode($body, true)['siteHtaccess'] ?? null) === 'written' && str_contains((string) @file_get_contents('/var/www/b/.htaccess'), '# BEGIN WebGenEngine'), "B: the site's .htaccess (the parent of the editor's folder) has the block; the editor's folders are not the site's scripts");
