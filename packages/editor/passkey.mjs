@@ -79,7 +79,9 @@ export function browserProblem(error, kind) {
   if (name === 'InvalidStateError') return 'この端末のパスキーは、すでに登録されています。';
   if (name === 'SecurityError') return 'この画面のアドレスでは、パスキーを使えません。';
   if (name === 'NotSupportedError') return 'このブラウザか端末は、このサイトのパスキーに対応していません。';
-  return kind === 'add' ? 'パスキーを追加できませんでした。もう一度試してください。' : 'パスキーでログインできませんでした。もう一度試してください。';
+  // One not listed: its name for whoever helps, labelled as the other screens do (wording.md).
+  const code = /^[A-Za-z]{1,40}$/.test(name) ? `（エラーコード: ${name}）` : '';
+  return kind === 'add' ? `パスキーを追加できませんでした${code}。もう一度試してください。` : `パスキーでログインできませんでした${code}。もう一度試してください。`;
 }
 
 // Passkeys this browser has seen told of after signing in (or added itself), by number. Kept in the

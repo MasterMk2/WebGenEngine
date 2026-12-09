@@ -65,6 +65,10 @@ test('what went wrong in the browser, in words', () => {
   assert.match(browserProblem({ name: 'NotSupportedError' }, 'add'), /対応していません/);
   assert.match(browserProblem(new Error('x'), 'add'), /追加できませんでした/);
   assert.match(browserProblem(undefined, 'sign-in'), /ログインできませんでした/);
+  // One not listed: its name at the end of the sentence, labelled (wording.md); nothing else of it.
+  assert.equal(browserProblem({ name: 'UnknownError' }, 'sign-in'), 'パスキーでログインできませんでした（エラーコード: UnknownError）。もう一度試してください。');
+  assert.equal(browserProblem({ name: '<b>x</b>' }, 'add'), 'パスキーを追加できませんでした。もう一度試してください。');
+  assert.equal(browserProblem(undefined, 'add'), 'パスキーを追加できませんでした。もう一度試してください。');
 });
 
 test('passkeys added lately: told of in a browser until seen there (passkey.md §2.8)', () => {

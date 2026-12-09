@@ -50,7 +50,7 @@ final class Passkeys
     /** What the screen shows for a refusal of this file's own (Standalone has the shared ones). */
     public const MESSAGES = [
         'passkey-failed' => 'パスキーでログインできませんでした。もう一度試すか、ユーザー名とパスワードでログインしてください',
-        'passkey-unavailable' => 'このサーバーではパスキーを使えません。サーバー管理者に相談してください',
+        'passkey-unavailable' => 'このサーバーではパスキーを使えません。サーバー管理者に相談してください（詳細: PHP の openssl 拡張が読み込まれていません）',
         'passkey-address' => 'この画面のアドレス（数字だけのアドレス）では、パスキーを使えません。ドメイン名のアドレスで開き直してください',
         'passkey-needs-second-factor' => 'パスキーを追加するには、先に 2 段階認証を設定してください',
         'passkey-limit' => 'パスキーは 1 人 ' . self::PER_PERSON . ' 個まで登録できます。使っていないものを削除してから追加してください',
@@ -61,7 +61,7 @@ final class Passkeys
         'passkey-exists' => 'このパスキーはすでに登録されています',
         'no-passkey' => 'そのパスキーはすでに削除されています',
         'passkey-self' => '自分のパスキーは、「アカウント」の画面の「パスキー」から削除してください',
-        'passkey-same-origin' => 'この編集画面は公開サイトと同じアドレス（オリジン）にあるため、パスキーは使えません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください',
+        'passkey-same-origin' => 'この編集画面は公開サイトと同じアドレス（オリジン）にあるため、パスキーは使えません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください（設定名: settings.php の sameOriginPasskeys）',
     ];
     private const STATUS = [
         'passkey-failed' => 401, 'passkey-unavailable' => 409, 'passkey-address' => 409,
