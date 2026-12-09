@@ -1334,7 +1334,8 @@ final class WpContent
         // the two may read the same HTML differently ("<!-->" ends a comment for a browser and the
         // sanitizer, not for libxml 2.9), and what is published is the sanitizer's. Its output is
         // regular (lower-case names, every value in "…" with & < > " escaped, < in words escaped).
-        $given = (string) $el->ownerDocument?->saveHTML($el);
+        // The mark body() put at the end is never given (libxml 2.9 may have read it into a comment).
+        $given = str_replace('<div id="wge-end-' . $this->nonce . '"></div>', '', (string) $el->ownerDocument?->saveHTML($el));
         $this->unsafeLinks($given);
         // A CR the sanitizer writes back (from "&#13;", in an attribute too) is refused by the format,
         // which then sent the whole page to the slow way: a line end, as in the content.

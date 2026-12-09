@@ -219,7 +219,7 @@ export function termLines(terms, done = true) {
   const lines = [...counted('カテゴリー', cats, r?.category), ...counted('タグ', tags, r?.tag)];
   if (!r) return lines;
   if (given) lines.push(`記事 ${r.posts} 件に${done ? '付けました' : '付けます'}。`);
-  else if (cats.length > 0 || tags.length > 0) lines.push(`カテゴリーとタグを付ける記事が無いため、${done ? '作成していません' : '作成しません'}（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
+  else if (cats.length > 0 || tags.length > 0) lines.push(`カテゴリーとタグを付ける記事が無いため、${done ? '作成していません' : '作成しません'}（インポート済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
   if (given && r.unused > 0) lines.push(`記事に使われていないカテゴリー・タグ ${r.unused} 個は、作成${done ? 'していません' : 'しません'}。`);
   if (given && r.deepCut > 0) lines.push(`階層が 10 段を超える ${r.deepCut} 個は、一番上の階層に作成${done ? 'しました' : 'します'}。`);
   if (r.default) lines.push(`WordPress の既定のカテゴリー「未分類」は作成${done ? 'していません' : 'しません'}。`);

@@ -85,8 +85,9 @@ final class WpImport
         'no-pages' => 'このサイトはブログだけのため、ページはインポートできません',
         'too-long' => '本文が長すぎるため、インポートできません（' . Wxr::MAX_CONTENT . ' バイトまで）',
         'too-big' => '再利用ブロックやギャラリーを展開すると大きすぎるため、インポートできません（展開して約 4 MB・再利用ブロック 200 個まで）',
-        // %s: the elements one page may have at this memory_limit (WpContent::elementsFor).
-        'too-many' => '部品が多すぎるため、インポートできません（このサーバーでは 1 ページに %s 個まで。本文の要素と、作成する部品・画像の元のアドレスのコメントを、それぞれ数えます）',
+        // The elements one page may have at this memory_limit (WpContent::elementsFor), then the parts
+        // and comments the format reads (schema.json's limits): whichever stopped the page, both said.
+        'too-many' => '部品が多すぎるため、インポートできません（このサーバーでは 1 ページに、本文の要素は %s 個まで、作成する部品と画像の元のアドレスのコメントは合わせて %s 個まで）',
         'too-big-file' => 'ファイル全体で作成するページが大きすぎるため、ここから後はインポートしていません。同じファイルをもう一度インポートすると、続きを作成します（WordPress で期間を分けてエクスポートすることもできます）',
         'duplicate' => '同じ記事・ページがファイルの中に 2 つあります。最初のものだけをインポートします',
         'unconvertible' => '本文を変換できませんでした',
@@ -1436,7 +1437,7 @@ final class WpImport
     /** Why one is not made, as the report says it. */
     private function skipMessage(string $reason): string
     {
-        return $reason === 'too-many' ? sprintf(self::SKIPS['too-many'], number_format($this->elements)) : self::SKIPS[$reason];
+        return $reason === 'too-many' ? sprintf(self::SKIPS['too-many'], number_format($this->elements), number_format((int) $this->format->schema()['limits']['nodes'])) : self::SKIPS[$reason];
     }
 
     /** Why this site cannot take one in, or null. */

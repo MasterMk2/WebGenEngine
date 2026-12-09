@@ -145,7 +145,7 @@ test('categories and tags: made, given, left out, as the check and the import sa
     '公開中の記事 1 件のページと、カテゴリー・タグの一覧のページを更新しました。',
   ]);
   assert.equal(termLines(terms, true)[2], '記事 3 件に付けました。');
-  assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['カテゴリーとタグを付ける記事が無いため、作成していません（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
+  assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['カテゴリーとタグを付ける記事が無いため、作成していません（インポート済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
   // A trimmed report lists some names; the numbers are the result's.
   assert.equal(termLines({ category: [], post_tag: [{ name: 'a', slug: 'a' }, { name: 'b', slug: 'b' }], result: { ...result, tag: { count: 5000, made: 2000, found: 0 } } })[0], 'タグ 5000 個（作成 2000 個・既存 0 個）：a、b ほか 4998 個');
   assert.deepEqual(termLines({ ...terms, result: { ...result, usable: false } }), ['このサイトでは、カテゴリーとタグを付けられません。']);

@@ -749,7 +749,7 @@ $pictures25 = static fn (int $n): string => str_repeat('<p><img src="https://old
 check($code25 === 0 && json_decode($out25, true) === [[200, 'create/', 'create/'], [200, 'skip/too-many', 'create/']], '9,998 pictures (19,999 parts and comments): made; 9,999: too many; the next post made either way (at 512 MB, where a page may have 20,000 elements): ' . $code25 . ' ' . substr($out25, 0, 120));
 [$db25, $api25] = $siteWithBlog('parts-128');
 [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', $pictures25(9_998)), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
-check((string) ini_get('memory_limit') !== '128M' || ($status === 200 && (itemOf($r25['report'], 1)['reason'] ?? null) === 'too-many' && str_contains(itemOf($r25['report'], 1)['message'] ?? '', '1 ページに ' . number_format(WpContent::elementsFor('128M')) . ' 個まで')), 'at 128 MB the same post is too many by its elements, the number said: ' . (itemOf($r25['report'], 1)['message'] ?? ''));
+check((string) ini_get('memory_limit') !== '128M' || ($status === 200 && (itemOf($r25['report'], 1)['reason'] ?? null) === 'too-many' && str_contains(itemOf($r25['report'], 1)['message'] ?? '', '本文の要素は ' . number_format(WpContent::elementsFor('128M')) . ' 個まで、作成する部品と画像の元のアドレスのコメントは合わせて 20,000 個まで')), 'at 128 MB the same post is too many by its elements, both numbers said: ' . (itemOf($r25['report'], 1)['message'] ?? ''));
 foreach ([[390_000, 'create', null], [450_000, 'skip', 'too-long']] as [$n, $action, $reason]) {
     [$db25, $api25] = $siteWithBlog('bytes-' . $n);
     [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', '<p>' . str_repeat('> ', $n) . '</p>'), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
@@ -1107,6 +1107,20 @@ $db21 = $api21 = null;
 [$code, $out] = $isolated('[$s, $r] = $check($export([$item(1, str_repeat("a\n\n", 19_000)), $item(2, "<p>next</p>")])); echo json_encode([$s, $reasons($r)]);', '64M');
 check($code === 0 && json_decode($out, true) === [200, ['skip/too-many', 'create/']], '19,000 paragraphs at 64 MB: answered, said as too many: ' . $code . ' ' . substr($out, 0, 160));
 check(method_exists(WpContent::class, 'elementsFor') && WpContent::elementsFor('64M') < 19_000 && WpContent::elementsFor('128M') >= 5_000 && WpContent::elementsFor('-1') === 20_000 && WpContent::elementsFor('4G') === 20_000, 'the elements one page may have: from memory_limit, 20,000 at most');
+
+// The mark at the end of what libxml reads never reaches a page, though libxml 2.9 reads "<!-->" as a
+// comment left open (and takes the mark into it).
+[$db23, $api23] = $siteWithBlog('mark');
+(new WpImport($db23, $api23, $format, now: $now))->handle('POST', '/api/import', $send($export([
+    $wp(1, 'post', '<!-- wp:html --><p>x<!--><!-- /wp:html -->'),
+    $wp(2, 'post', '<pre>a<!-->'),
+    $wp(3, 'post', '<dl><dt>a</dt><dd>b<!--></dd>'),
+    $wp(4, 'post', '<p>a</p><table><tr><td colspan="2">b<!-->'),
+]), false), 'chief');
+$sources23 = implode("
+", array_column($db23->query('SELECT draft_source FROM pages')->fetchAll(PDO::FETCH_ASSOC), 'draft_source'));
+check(substr_count($sources23, '<Html>') === 4 && !str_contains($sources23, 'wge-end-'), 'no page holds the mark of the end of what libxml read');
+$db23 = $api23 = null;
 
 // The small point: a javascript: link hidden by "<!-->" (or not) in an Html box is said.
 [$db22, $api22] = $siteWithBlog('js-link');
