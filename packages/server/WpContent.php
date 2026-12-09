@@ -46,10 +46,24 @@ final class WpContent
      */
     private const MAX_EXPANDED = 4_000_000;
     private const MAX_EXPANSIONS = 200;
+    /**
+     * The same over all the pages of one file together (each page within its own could still add up
+     * past any memory: a block of 1 MB twice in each of 300 posts): past either, no more pages are
+     * made from the file ("too-big-file"; WpImport says the rest are left for another import).
+     */
+    private const MAX_EXPANDED_FILE = 32_000_000;
+    private const MAX_EXPANSIONS_FILE = 2_000;
+    /** Blocks a page refused together but not alone is put in one by one (time with their square) at most; more, it is not made. */
+    private const MAX_ONE_BY_ONE = 2_000;
     /** Pictures of one [gallery] at most (its ids once each). */
     private const MAX_GALLERY = 100;
-    /** HTML elements one page is read from at most: past it, the page is not made ("too-many"). */
+    /**
+     * HTML elements one page is read from at most: past it, the page is not made ("too-many"). Less
+     * where memory_limit is small (elementsFor): a page of 19,000 paragraphs ran 64 MB out.
+     */
     public const MAX_ELEMENTS = 20_000;
+    /** What one element read costs at most, in bytes (a picture, a comment and an Image; measured 2026-12-10: 5.2 KB; paragraphs 3.2 KB). */
+    private const ELEMENT_BYTES = 5 * 1024;
     /** A heading said as where a note is, in characters at most (the report keeps one per note and picture). */
     private const MAX_NEAR = 80;
     /** A picture's old address in its comment and the report, in characters at most. */
@@ -58,30 +72,31 @@ final class WpContent
     /** What each kind of note tells the person who fixes the page (the screen shows them as they are). */
     public const MESSAGES = [
         'shortcode' => 'ショートコードを文字のまま残しました。同じ働きの部品に置き換えるか、削除してください',
-        'html' => 'カスタム HTML を、エディタでは中を編集できない箱（Html）にしました。公開すると安全な部分だけが表示されます',
-        'code' => 'コード・整形済みのテキストを、エディタでは中を編集できない箱（Html）にしました',
-        'list-complex' => '入れ子のリストや、画像・表の入ったリストは、エディタでは中を編集できない箱（Html）にしました',
-        'table-complex' => '結合したセルや、セルの中のリスト・画像がある表は、エディタでは中を編集できない箱（Html）にしました',
-        'dl' => '定義リストを、エディタでは中を編集できない箱（Html）にしました',
-        'dynamic' => 'WordPress が表示のたびに作るブロック（最新の投稿・アーカイブ・検索など）は取り込めません。必要なら部品で作成してください',
-        'plugin-block' => 'プラグインのブロックは、中の文と画像だけを取り込みました。見た目は変わります',
+        'html' => 'カスタム HTML を、エディタでは中を編集できない「HTML」の部品にしました。公開すると安全な部分だけが表示されます',
+        'code' => 'コード・整形済みのテキストを、エディタでは中を編集できない「HTML」の部品にしました',
+        'list-complex' => '入れ子のリストや、画像・表の入ったリストは、エディタでは中を編集できない「HTML」の部品にしました',
+        'table-complex' => '結合したセルや、セルの中のリスト・画像がある表は、エディタでは中を編集できない「HTML」の部品にしました',
+        'dl' => '定義リストを、エディタでは中を編集できない「HTML」の部品にしました',
+        'dynamic' => 'WordPress が表示のたびに作るブロック（最新の投稿・アーカイブ・検索など）はインポートできません。必要なら部品で作成してください',
+        'plugin-block' => 'プラグインのブロックは、中の文と画像だけをインポートしました。見た目は変わります',
         'reusable' => '再利用ブロックの中身を、この場所に展開しました',
         'reusable-missing' => '再利用ブロックの中身がファイルにありませんでした',
         'nextpage' => '改ページ（nextpage）を区切り線にしました',
         'embed' => 'この埋め込みは WebGenEngine で表示できないため、リンクにしました',
-        'iframe' => '埋め込み（iframe）は取り込めませんでした。YouTube と Google マップだけを埋め込めます',
+        'iframe' => 'この埋め込みはインポートできませんでした。YouTube と Google マップだけを埋め込めます',
         'media' => '音声・動画は旧サイトのファイルへのリンクにしました。旧サイトを止めると再生できなくなります',
         'file' => 'ファイルのボタンは旧サイトのアドレスのままです。「PDF を選択…」で差し替えてください',
-        'old-link' => '旧サイトのページへのリンクです。取り込んだ記事・ページではないため、旧サイトのアドレスのままです',
+        'old-link' => '旧サイトのページへのリンクです。インポートした記事・ページではないため、旧サイトのアドレスのままです',
         'old-file' => '旧サイトのファイル（PDF など）へのリンクです。旧サイトを止めると開けなくなります',
         'unsafe-link' => '使えない形のリンクを解除し、文字だけ残しました',
-        'script' => 'スクリプト・スタイル・埋め込みのオブジェクトは取り込みませんでした',
-        'form' => 'フォームは取り込みませんでした。お問い合わせフォームの部品で作成してください',
-        'deep' => '入れ子が深すぎる部分を、文字だけの文章にしました（深すぎて HTML として読めないときは本文全体を文字だけにし、段組みやグループの入れ子が深すぎるときは外側の段組みやグループを外しました）',
+        'script' => 'スクリプト・スタイル・埋め込みのオブジェクトはインポートしませんでした',
+        'form' => 'フォームはインポートしませんでした。お問い合わせフォームの部品で作成してください',
+        'deep' => '入れ子が深すぎる部分を、文字だけの文章にしました（深すぎて読めないときは本文全体を文字だけにし、段組みやグループの入れ子が深すぎるときは外側の段組みやグループを外しました）',
         'heading1' => '本文の見出し 1 を見出し 2 にしました（見出し 1 はタイトルに使います）',
         'cover' => 'カバー（背景画像の上の文字）は、画像と文に分けました',
         'invalid' => '部品の決まりに合わなかった所を、文字だけにしました',
         'more' => 'ほかにも修正が必要な箇所があります（多すぎるため省きました）',
+        'unread-block' => 'WordPress のブロックの区切りとして読めない所があります。そこから後の文や画像が抜けているかもしれないので、WordPress の元の記事と比べてください',
     ];
 
     /** Block-editor blocks that keep no HTML and say nothing of it (§4.2). */
@@ -125,6 +140,9 @@ final class WpContent
     private int $expanded = 0;
     private int $expansions = 0;
     private int $elements = 0;
+    /** Over all the pages made with this converter (one file's): never set back. */
+    private int $fileExpanded = 0;
+    private int $fileExpansions = 0;
 
     public function __construct(
         private readonly SourceFormat $format,
@@ -139,6 +157,8 @@ final class WpContent
         private readonly array $oldHosts,
         /** The old site's address, for links written from its root */
         private readonly string $oldBase,
+        /** HTML elements one page may be read from (elementsFor) */
+        private readonly int $maxElements = self::MAX_ELEMENTS,
     ) {
         foreach ($format->schema()['components'] as $c) {
             $this->kinds[$c['name']] = $c['kind'];
@@ -147,6 +167,19 @@ final class WpContent
                 $this->children[$c['name']] = $c['children'];
             }
         }
+    }
+
+    /**
+     * The elements one page may be read from at this memory_limit: a quarter of it for one page, at
+     * ELEMENT_BYTES each; MAX_ELEMENTS at most (and without a limit), 1,000 at least.
+     */
+    public static function elementsFor(string $memoryLimit): int
+    {
+        $bytes = WpImport::iniBytes($memoryLimit);
+        if ($bytes === null || $bytes <= 0) {
+            return self::MAX_ELEMENTS;
+        }
+        return max(1_000, min(self::MAX_ELEMENTS, intdiv(intdiv($bytes, 4), self::ELEMENT_BYTES)));
     }
 
     /** The sanitizer of the schema's Html box, as the renderer makes it. */
@@ -198,15 +231,37 @@ final class WpContent
         $page = static fn (array $children): array => ['type' => 'Section', 'props' => ['padding' => 'lg', 'width' => $width], 'children' => [['type' => 'Stack', 'props' => ['gap' => 'md'], 'children' => $children]]];
         // All in one insert, checked once (inserting one by one takes time with the square of their number).
         $doc = $this->format->parse('');
+        $oneByOne = false;
         try {
             $this->format->insert($doc, [], 0, $page([$heading, ...$blocks]));
-        } catch (EditError) {
-            // Something refused: one by one, so that only what is refused becomes plain words.
-            $doc = $this->format->parse('');
-            $this->format->insert($doc, [], 0, $page([$heading]));
-            $at = 1;
+        } catch (EditError $refused) {
+            if ($refused->errorCode === 'E_TOO_MANY') {
+                throw new ContentTooBig('too-many');
+            }
+            // Something refused: each block checked alone in a page of the same shape, what is refused
+            // made to fit (a container's blocks, or its words), then all in one insert again.
+            $fitted = [];
             foreach ($blocks as $block) {
-                $this->place($doc, $block, $at);
+                array_push($fitted, ...$this->fitted($block, $page, $heading));
+            }
+            $doc = $this->format->parse('');
+            try {
+                $this->format->insert($doc, [], 0, $page([$heading, ...$fitted]));
+            } catch (EditError $again) {
+                if ($again->errorCode === 'E_TOO_MANY') {
+                    throw new ContentTooBig('too-many');
+                }
+                // Refused together, not alone (a rule over the whole page): one by one, for few blocks only.
+                if (count($blocks) > self::MAX_ONE_BY_ONE) {
+                    throw new \RuntimeException('a page refused as a whole, of too many blocks to put in one by one');
+                }
+                $oneByOne = true;
+                $doc = $this->format->parse('');
+                $this->format->insert($doc, [], 0, $page([$heading]));
+                $at = 1;
+                foreach ($blocks as $block) {
+                    $this->place($doc, $block, $at);
+                }
             }
         }
         $source = $this->format->serializeCanonical($doc);
@@ -221,7 +276,44 @@ final class WpContent
         if ($this->dropped > 0) {
             $this->notes[] = ['kind' => 'more', 'message' => self::MESSAGES['more'], 'detail' => $this->dropped . ' 件', 'near' => ''];
         }
-        return ['source' => $source, 'notes' => $this->notes, 'images' => $this->images];
+        return ['source' => $source, 'notes' => $this->notes, 'images' => $this->images, 'oneByOne' => $oneByOne];
+    }
+
+    /**
+     * $block as it may go in a page, checked alone in one of the same shape: itself; refused, a
+     * container's blocks each made to fit (deeper than the format reads, its outer level goes and
+     * it is said), or its words (said). Past the parts a page may have, the page is not made.
+     *
+     * @return list<array>
+     */
+    private function fitted(array $block, \Closure $page, array $heading): array
+    {
+        try {
+            $this->format->insert($this->format->parse(''), [], 0, $page([$heading, $block]));
+            return [$block];
+        } catch (EditError $e) {
+            if ($e->errorCode === 'E_TOO_MANY') {
+                throw new ContentTooBig('too-many');
+            }
+            $error = $e;
+        }
+        if (($this->kinds[$block['type']] ?? '') === 'container') {
+            if ($error->errorCode === 'E_TOO_DEEP' && !$this->deepSaid) {
+                $this->note('deep');
+                $this->deepSaid = true;
+            }
+            $out = [];
+            foreach ($block['children'] ?? [] as $child) {
+                if (in_array($this->kinds[$child['type']] ?? '', ['text'], true) && isset($this->children[$block['type']])) {
+                    $child = ['type' => 'Text', 'children' => $child['children'] ?? []];
+                }
+                array_push($out, ...$this->fitted($child, $page, $heading));
+            }
+            return $out;
+        }
+        $this->note('invalid', $block['type'] . '（' . $error->errorCode . '）');
+        $words = isset($block['children']) ? self::plain($block['children']) : '';
+        return $words !== '' ? [['type' => 'Text', 'children' => [['type' => 'text', 'value' => $words]]]] : [];
     }
 
     // ------------------------------------------------------------ blocks and the classic editor's text
@@ -252,6 +344,7 @@ final class WpContent
      */
     private function parseBlocks(string $doc): array
     {
+        $this->unread($doc);
         $top = [];
         $stack = [];
         $offset = 0;
@@ -305,6 +398,26 @@ final class WpContent
         return $top;
     }
 
+    /**
+     * A "<!-- wp:" or "<!-- /wp:" the delimiter does not read (its attributes hold "--" or "-->", it is
+     * cut short): what follows it may be read as a comment of HTML, and lost. Said once, with the
+     * words where it is (review 2026-12-10). The delimiter is matched as parseBlocks matches it.
+     */
+    private function unread(string $doc): void
+    {
+        if (!str_contains($doc, 'wp:') || preg_match_all('#<!--\s+/?wp:[a-z]#', $doc, $all, PREG_OFFSET_CAPTURE) === 0) {
+            return;
+        }
+        preg_match_all(self::DELIMITER, $doc, $read, PREG_OFFSET_CAPTURE);
+        $starts = array_flip(array_column($read[0], 1));
+        foreach ($all[0] as [, $at]) {
+            if (!isset($starts[$at])) {
+                $this->note('unread-block', trim((string) preg_replace('/\s+/u', ' ', mb_strcut($doc, $at, 120, 'UTF-8'))));
+                return;
+            }
+        }
+    }
+
     /** A block as HTML: what it saved, with its blocks inside, or a placeholder for what HTML cannot say. */
     private function blockHtml(array $block, int $expand): string
     {
@@ -334,6 +447,9 @@ final class WpContent
                 }
                 if (++$this->expansions > self::MAX_EXPANSIONS) {
                     throw new ContentTooBig('too-big');
+                }
+                if (++$this->fileExpansions > self::MAX_EXPANSIONS_FILE) {
+                    throw new ContentTooBig('too-big-file');
                 }
                 $this->grow(strlen($this->reusable[$ref]));
                 $this->expanding[$ref] = true;
@@ -366,7 +482,7 @@ final class WpContent
      */
     private function fewEnough(string|\DOMElement $html): void
     {
-        $many = is_string($html) ? substr_count($html, '<') > 4 * self::MAX_ELEMENTS : $html->getElementsByTagName('*')->length > self::MAX_ELEMENTS;
+        $many = is_string($html) ? substr_count($html, '<') > 4 * $this->maxElements : $html->getElementsByTagName('*')->length > $this->maxElements;
         if ($many) {
             throw new ContentTooBig('too-many');
         }
@@ -375,7 +491,7 @@ final class WpContent
     /** Counts an element read (or a paragraph of words only); past MAX_ELEMENTS the page is not made. */
     private function count(): void
     {
-        if (++$this->elements > self::MAX_ELEMENTS) {
+        if (++$this->elements > $this->maxElements) {
             throw new ContentTooBig('too-many');
         }
     }
@@ -384,8 +500,12 @@ final class WpContent
     private function grow(int $bytes): void
     {
         $this->expanded += $bytes;
+        $this->fileExpanded += $bytes;
         if ($this->expanded > self::MAX_EXPANDED) {
             throw new ContentTooBig('too-big');
+        }
+        if ($this->fileExpanded > self::MAX_EXPANDED_FILE) {
+            throw new ContentTooBig('too-big-file');
         }
     }
 
@@ -523,23 +643,30 @@ final class WpContent
     private function body(string $html): array
     {
         $doc = new \DOMDocument();
-        $errors = libxml_use_internal_errors(true);
-        libxml_clear_errors();
-        $whole = true;
         // A post is a part of a page: its own <html>, <head>, <body> or DOCTYPE (an end tag of one would
         // end the reading there, and what came after was lost) are taken out first.
         $html = preg_replace('#<!DOCTYPE[^>]*>|</?(?:html|head|body)\b[^>]*>#i', '', $html) ?? $html;
+        // libxml's complaints go by, looked at one at a time, never kept: libxml 2.9 makes one for each
+        // bare "&" or attribute said again, and PHP kept them all (450,000 "&" in a post ran 128 MB out
+        // and the answer was a 500, 2026-12-10). Whether it read to the end is told by a mark there:
+        // missing, with libxml saying it stopped (its limit of depth), the rest is not in the body. An
+        // element whose words run to the end (an unclosed <script>) takes the mark in too, read whole.
+        $mark = 'wge-end-' . $this->nonce;
+        $stopped = false;
+        $previous = libxml_use_internal_errors(false);
+        set_error_handler(static function (int $level, string $message) use (&$stopped): bool {
+            $stopped = $stopped || preg_match('/Excessive depth|Huge input lookup|Memory allocation failed/i', $message) === 1;
+            return true;
+        });
         try {
-            $doc->loadHTML('<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>' . $html . '</body></html>', LIBXML_NONET);
-            foreach (libxml_get_errors() as $error) {
-                if ($error->level === LIBXML_ERR_FATAL) {
-                    $whole = false;
-                }
-            }
+            $doc->loadHTML('<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>' . $html . '<div id="' . $mark . '"></div></body></html>', LIBXML_NONET);
         } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($errors);
+            restore_error_handler();
+            libxml_use_internal_errors($previous);
         }
+        $end = $doc->getElementById($mark);
+        $whole = $end !== null || !$stopped;
+        $end?->parentNode?->removeChild($end);
         $body = $doc->getElementsByTagName('body')->item(0);
         if (!$body instanceof \DOMElement) {
             $body = $doc->createElement('body');
@@ -1207,7 +1334,12 @@ final class WpContent
         // the two may read the same HTML differently ("<!-->" ends a comment for a browser and the
         // sanitizer, not for libxml 2.9), and what is published is the sanitizer's. Its output is
         // regular (lower-case names, every value in "…" with & < > " escaped, < in words escaped).
-        $raw = trim($this->sanitizer->sanitize((string) $el->ownerDocument?->saveHTML($el)));
+        // The mark body() put at the end is never given (libxml 2.9 may have read it into a comment).
+        $given = str_replace('<div id="wge-end-' . $this->nonce . '"></div>', '', (string) $el->ownerDocument?->saveHTML($el));
+        $this->unsafeLinks($given);
+        // A CR the sanitizer writes back (from "&#13;", in an attribute too) is refused by the format,
+        // which then sent the whole page to the slow way: a line end, as in the content.
+        $raw = str_replace(["\r\n", "\r"], "\n", trim($this->sanitizer->sanitize($given)));
         $pictures = [];
         $raw = (string) preg_replace_callback('#<img\b([^>]*)>#', function (array $m) use (&$pictures): string {
             $attrs = self::sanitizedAttributes($m[1]);
@@ -1230,6 +1362,24 @@ final class WpContent
         }
         $this->note($kind, mb_substr(self::words($el->textContent), 0, 80));
         return [['type' => 'Html', 'raw' => $raw], ...$pictures];
+    }
+
+    /**
+     * Each link in HTML given to the sanitizer, in a comment too ("<!-->" may hide one from libxml),
+     * whose scheme a link may not have: said as taken away (the sanitizer takes it out, unsaid).
+     */
+    private function unsafeLinks(string $html): void
+    {
+        if (preg_match_all('/\bhref\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/i', $html, $m, PREG_SET_ORDER) === 0) {
+            return;
+        }
+        foreach ($m as $x) {
+            $value = $x[1] !== '' ? $x[1] : (($x[2] ?? '') !== '' ? $x[2] : ($x[3] ?? ''));
+            $value = (string) preg_replace('/[\x00-\x20\x7f]+/', '', html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            if (preg_match('/^([A-Za-z][A-Za-z0-9+.-]*):/', $value, $s) === 1 && !in_array(strtolower($s[1]), ['http', 'https', 'mailto', 'tel'], true)) {
+                $this->note('unsafe-link', mb_substr($value, 0, 120));
+            }
+        }
     }
 
     /** An element's attributes as the sanitizer writes them (name="value", escaped), read. @return array<string, string> */

@@ -140,6 +140,40 @@ $siteWithBlog = static function (string $name) use ($tmp, $format, $renderer, $s
     return [$db, $api, $dir];
 };
 
+/**
+ * Runs $code in a PHP of its own at $memory (the import's classes loaded; $imp an importer of a site
+ * with a blog, $db its database, $export/$item to write a file, $check to send one), so that one
+ * running out of memory says so (exit 255) instead of stopping these tests. Returns [exit code, what
+ * it printed].
+ */
+$isolated = static function (string $code, string $memory) use ($tmp, $packages): array {
+    $file = $tmp . '/isolated-' . bin2hex(random_bytes(4)) . '.php';
+    $prelude = '<?php declare(strict_types=1); $packages = ' . var_export($packages, true) . ';' . <<<'PHP'
+
+        foreach (['source/php/SourceFormat.php', 'source/php/Renderer.php', 'server/PageStore.php', 'server/Api.php', 'server/Taxonomy.php', 'server/Blog.php', 'server/Site.php', 'server/Data.php', 'server/Plugins.php', 'server/StaticFiles.php', 'server/Accounts.php', 'server/Htaccess.php', 'server/Standalone.php', 'server/Schedules.php', 'server/Backups.php', 'server/Wxr.php', 'server/WpContent.php', 'server/WpImport.php'] as $f) {
+            require $packages . '/' . $f;
+        }
+        $format = WebGenEngine\Source\SourceFormat::fromSchemaFile($packages . '/source/schema.json');
+        $renderer = WebGenEngine\Source\Renderer::fromFiles($packages . '/source');
+        $schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true);
+        $db = WebGenEngine\Server\PageStore::openDatabase('sqlite::memory:');
+        $api = new WebGenEngine\Server\Api($db, sys_get_temp_dir() . '/wge-isolated-' . bin2hex(random_bytes(3)), $format, $renderer, null, siteUrl: 'https://new.example.com/', blog: new WebGenEngine\Server\Blog('b', $format, $renderer, 'https://new.example.com/blog/'), site: new WebGenEngine\Server\Site('s', $schema));
+        $imp = new WebGenEngine\Server\WpImport($db, $api, $format);
+        $item = static fn (int $id, string $content, string $type = 'post', string $extra = ''): string => '<item><title>t' . $id . '</title><link>https://old.example.com/?p=' . $id . '</link><guid isPermaLink="false">https://old.example.com/?p=' . $id . '</guid><content:encoded><![CDATA[' . str_replace(']]>', ']]]]><![CDATA[>', $content) . ']]></content:encoded><wp:post_id>' . $id . '</wp:post_id><wp:post_date>2024-01-02 03:04:05</wp:post_date><wp:post_name>p' . $id . '</wp:post_name><wp:status>publish</wp:status><wp:post_parent>0</wp:post_parent><wp:post_type>' . $type . '</wp:post_type>' . $extra . '</item>';
+        $export = static fn (array $items): string => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>old</title><link>https://old.example.com</link><wp:wxr_version>1.2</wp:wxr_version><wp:base_site_url>https://old.example.com</wp:base_site_url><wp:base_blog_url>https://old.example.com</wp:base_blog_url>' . implode('', $items) . '</channel></rss>';
+        $check = static function (string $xml, bool $dry = true) use ($imp): array {
+            return $imp->handle('POST', '/api/import', json_encode(['name' => 'e.xml', 'data' => base64_encode($xml), 'dryRun' => $dry]), 'chief');
+        };
+        $reasons = static fn (array $r): array => array_map(static fn (array $i): string => $i['action'] . '/' . ($i['reason'] ?? ''), $r['report']['items'] ?? []);
+
+        PHP;
+    file_put_contents($file, $prelude . $code);
+    $out = [];
+    exec(escapeshellarg(PHP_BINARY) . ' -d memory_limit=' . $memory . ' -d display_errors=1 ' . escapeshellarg($file) . ' 2>&1', $out, $code);
+    unlink($file);
+    return [$code, implode("\n", $out)];
+};
+
 // ------------------------------------------------- part 1: reading a WXR
 
 check(Wxr::available(), 'this PHP has XMLReader and DOM');
@@ -482,7 +516,7 @@ check($again11['report']['terms']['result']['posts'] === 0 && $tax11->termsOf($p
 $tax11->assign($p100, [], []);
 [, $check11b] = $imp11->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 [, $r11b] = $imp11->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
-check($r11b['report']['terms']['result']['posts'] === 1 && $r11b['report']['terms']['result']['category'] === ['count' => 2, 'made' => 0, 'found' => 2] && $r11b['report']['terms']['result']['tag']['found'] === 2 && $tax11->termsOf($p100)['categories'] === [$cats11[0]['id']], 'a post taken in before with none now is given its own, the terms found again: ' . json_encode($r11b['report']['terms']['result']));
+check($r11b['report']['terms']['result']['posts'] === 1 && $r11b['report']['terms']['result']['category'] === ['count' => 2, 'made' => 0, 'found' => 1] && $r11b['report']['terms']['result']['unused'] === 1 && $r11b['report']['terms']['result']['tag']['found'] === 2 && $tax11->termsOf($p100)['categories'] === [$cats11[0]['id']], 'a post taken in before with none now is given its own, the terms found again: ' . json_encode($r11b['report']['terms']['result']));
 check($check11b['report']['terms']['result'] === $r11b['report']['terms']['result'], 'and the check said the same');
 // Anything failing takes the terms back too, their tables with them.
 [$db11b, $api11b] = $siteWithBlog('terms-fail');
@@ -693,7 +727,7 @@ check($status === 200 && itemOf($r24['report'], 1)['reason'] === 'too-many' && i
 [$db24, $api24] = $siteWithBlog('costly');
 [$status, $r24] = (new WpImport($db24, $api24, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', str_repeat("a
 
-", 300_000)), $wp(2, 'post', str_repeat('<!-- wp:a {"x":1 ', 50_000)), $wp(3, 'post', str_repeat('[gallery x=1 ', 69_000))]), true), 'chief');
+", 300_000)), $wp(2, 'post', str_repeat('<!-- wp:a {"x":1 ', 20_000)), $wp(3, 'post', str_repeat('[gallery x=1 ', 69_000))]), true), 'chief');
 check($status === 200 && itemOf($r24['report'], 1)['reason'] === 'too-many' && itemOf($r24['report'], 2)['action'] === 'create' && itemOf($r24['report'], 3)['action'] === 'create', '300,000 paragraphs: too many, said before it is read; unclosed delimiters and galleries: read as words');
 $db24 = $api24 = null;
 
@@ -701,13 +735,21 @@ $db24 = $api24 = null;
 // 20,000 (a picture is two: its old address is a comment) with fewer elements, a source past
 // 2,000,000 bytes (">" is written "&gt;"), columns in columns past 64 levels (two levels each).
 check($schema['limits']['nodes'] === WpContent::MAX_ELEMENTS, 'too-many says one number for the elements and the parts, the same in schema.json');
+// The elements one page may have follow memory_limit (WpContent::elementsFor, 2026-12-10): where it is
+// 20,000 (512 MB), the parts are what stops a post of pictures; at 128 MB its elements do, first.
 $pictures25 = static fn (int $n): string => str_repeat('<p><img src="https://old.example.com/i.jpg" alt="a"></p>', $n);
-foreach ([[9_998, 'create', null], [9_999, 'skip', 'too-many']] as [$n, $action, $reason]) {
-    [$db25, $api25] = $siteWithBlog('parts-' . $n);
-    [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', $pictures25($n)), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
-    $item25 = itemOf($r25['report'] ?? ['items' => []], 1);
-    check($status === 200 && ($item25['action'] ?? null) === $action && ($item25['reason'] ?? null) === $reason && (itemOf($r25['report'], 2)['action'] ?? null) === 'create', "{$n} pictures, " . (3 + 2 * $n) . " parts and comments: {$action}" . ($reason === null ? '' : " ({$reason})") . ', the next post made: ' . json_encode([$item25['action'] ?? null, $item25['reason'] ?? null]));
-}
+[$code25, $out25] = $isolated(<<<'PHP'
+    $out = [];
+    foreach ([9_998, 9_999] as $n) {
+        [$s, $r] = $check($export([$item(1, str_repeat('<p><img src="https://old.example.com/i.jpg" alt="a"></p>', $n)), $item(2, '<p>隣の記事</p>')]));
+        $out[] = [$s, ...$reasons($r)];
+    }
+    echo json_encode($out);
+    PHP, '512M');
+check($code25 === 0 && json_decode($out25, true) === [[200, 'create/', 'create/'], [200, 'skip/too-many', 'create/']], '9,998 pictures (19,999 parts and comments): made; 9,999: too many; the next post made either way (at 512 MB, where a page may have 20,000 elements): ' . $code25 . ' ' . substr($out25, 0, 120));
+[$db25, $api25] = $siteWithBlog('parts-128');
+[$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', $pictures25(9_998)), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
+check((string) ini_get('memory_limit') !== '128M' || ($status === 200 && (itemOf($r25['report'], 1)['reason'] ?? null) === 'too-many' && str_contains(itemOf($r25['report'], 1)['message'] ?? '', '本文の要素は ' . number_format(WpContent::elementsFor('128M')) . ' 個まで、作成する部品と画像の元のアドレスのコメントは合わせて 20,000 個まで')), 'at 128 MB the same post is too many by its elements, both numbers said: ' . (itemOf($r25['report'], 1)['message'] ?? ''));
 foreach ([[390_000, 'create', null], [450_000, 'skip', 'too-long']] as [$n, $action, $reason]) {
     [$db25, $api25] = $siteWithBlog('bytes-' . $n);
     [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', '<p>' . str_repeat('> ', $n) . '</p>'), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
@@ -835,7 +877,8 @@ check($r['default'] === true && $r['posts'] === 0 && $termsTables($dbT) === 0 &&
 [$c, $r, , $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'uncategorized', 'お知らせ')])], [$wpCat('uncategorized', 'お知らせ')]));
 check($r['default'] === false && array_column($tax->all('category'), 'slug') === ['uncategorized'] && $r['posts'] === 1 && $c === $r, 'renamed (お知らせ), it is made and given');
 
-// A name over 80 characters is cut; a post's 25 categories and 60 tags are cut to 20 and 50.
+// A name over 80 characters is cut; a post's 25 categories and 60 tags are cut to 20 and 50, and only
+// those it is given are made (2026-12-10).
 $long = str_repeat('長', 100);
 $many = '';
 $channel = [$wpTag('long', $long)];
@@ -846,27 +889,34 @@ for ($i = 1; $i <= 25; $i++) {
 for ($i = 1; $i <= 60; $i++) {
     $many .= $on('post_tag', "t{$i}", "タグ{$i}");
 }
-[$c, $r, $rep, $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $many . $on('post_tag', 'long', $long)])], $channel));
+[$c, $r, $rep, $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('post_tag', 'long', $long) . $many])], $channel));
 $given = $tax->termsOf(itemOf($rep, 1)['id']);
 check($r['shortened'] === 1 && in_array(mb_substr($long, 0, 79) . '…', array_column($tax->all('tag'), 'name'), true), 'a name of 100 characters is made in 80 (the last one …)');
-check(count($given['categories']) === 20 && count($given['tags']) === 50 && kindsOf(itemOf($rep, 1)) === ['terms-cut'] && $r['cut'] === 1 && $r['category']['made'] === 25 && $r['tag']['made'] === 61, 'a post gets 20 categories and 50 tags, said so; all are made: ' . json_encode([count($given['categories']), count($given['tags']), $r['cut']]));
+check(count($given['categories']) === 20 && count($given['tags']) === 50 && kindsOf(itemOf($rep, 1)) === ['terms-cut'] && $r['cut'] === 1 && $r['category']['made'] === 20 && $r['tag']['made'] === 50 && $r['unused'] === 5 + 11, 'a post gets 20 categories and 50 tags, said so; only those are made: ' . json_encode([count($given['categories']), count($given['tags']), $r['cut'], $r['unused']]));
 check($c === $r, 'the check said the same');
 
-// Over 2,000 tags: the rest are left out, said by name; parents after their children, a name found
-// under the same parent, a slug of %.. read back; the check says what the import does.
+// Past 2,000 tags (1,999 here already) the rest are left out, said by name; parents after their
+// children, a name found under the same parent, a slug of %.. read back; the check says what the
+// import does.
 [$db16, $api16b] = $siteWithBlog('terms-limit');
 $api16b->taxonomy()->create('category', 'Shop');
 $shop = $api16b->taxonomy()->all('category')[0]['id'];
 $api16b->taxonomy()->create('category', 'news', $shop);
+$api16b->taxonomy()->create('tag', 'タグ0');
+$db16->exec('BEGIN');
+$addTag = $db16->prepare("INSERT INTO terms (kind, name, slug, parent, description) VALUES ('tag', ?, ?, NULL, '')");
+for ($i = 1; $i <= 1998; $i++) {
+    $addTag->execute(["既存のタグ{$i}", "here-{$i}"]);
+}
+$db16->exec('COMMIT');
 $channel = [$wpCat('child', 'Child', 'parent'), $wpCat('parent', 'Parent'), $wpCat('shop', 'Shop'), $wpCat('old-news', 'NEWS', 'shop'), $wpCat('%e5%ba%97', '店')];
-$tags = '';
 for ($i = 1; $i <= 2001; $i++) {
     $channel[] = $wpTag("tag-{$i}", "タグ{$i}");
 }
 [$c, $r, $rep, $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'child', 'Child') . $on('category', 'old-news', 'NEWS') . $on('category', '%e5%ba%97', '店') . $on('post_tag', 'tag-2001', 'タグ2001') . $on('post_tag', 'tag-1', 'タグ1')])], $channel), [$db16, $api16b]);
 $cats = array_column($tax->all('category'), null, 'slug');
 check($r['category'] === ['count' => 5, 'made' => 3, 'found' => 2] && ($cats['child']['parent'] ?? null) === ($cats['parent']['id'] ?? -1) && isset($cats[Taxonomy::slugFor('%e5%ba%97', '')]), 'a child before its parent is put under it; Shop and NEWS under it are found (by slug, by name): ' . json_encode($r['category']));
-check($r['tag'] === ['count' => 2001, 'made' => 2000, 'found' => 0] && $r['skippedCount'] === 1 && $r['skipped'] === [['kind' => 'tag', 'name' => 'タグ2001', 'reason' => 'too-many']] && count($tax->termsOf(itemOf($rep, 1)['id'])['tags']) === 1, 'past 2,000 tags the rest are left out, said by name; a post is given those made: ' . json_encode([$r['tag'], $r['skipped']]));
+check($r['tag'] === ['count' => 2001, 'made' => 1, 'found' => 0] && $r['skippedCount'] === 1 && $r['skipped'] === [['kind' => 'tag', 'name' => 'タグ2001', 'reason' => 'too-many']] && count($tax->termsOf(itemOf($rep, 1)['id'])['tags']) === 1 && count($tax->all('tag')) === 2000, 'past 2,000 tags the rest are left out, said by name; a post is given those made: ' . json_encode([$r['tag'], $r['skipped']], JSON_UNESCAPED_UNICODE));
 check(count($tax->termsOf(itemOf($rep, 1)['id'])['categories']) === 3, 'and its three categories, two of them found');
 check($c === $r, 'the check said the same: ' . json_encode(array_intersect_key($c ?? [], ['category' => 1, 'tag' => 1, 'skippedCount' => 1])));
 $db16 = $api16b = $tax = $dbT = null;
@@ -932,6 +982,178 @@ check($notes17 === $expected17, 'each frame not taken in is said in the report, 
 check(str_contains($made17[7], '合成の箱') && str_contains($made17[8], '<Text>/cms/editor/</Text>'), 'the Html box keeps its words, and the embed block\'s address is words: ' . json_encode([$made17[7], $made17[8]], JSON_UNESCAPED_UNICODE));
 check(str_contains($made17[3], '<Link href="https://big.example.com/cms/editor/">') && str_contains($made17[9], '<Link href="https://www.youtube.com/embed/../../cms/editor/">') && !str_contains($made17[1], 'cms/editor'), 'a frame with a whole address is a link to it, one without nothing (only said)');
 $db17 = $api17 = null;
+
+// ------------------------------------------------- part 17: the second review, and what the screen walk found (2026-12-10)
+
+
+// Item 2 of the coordinator: 450,000 "&" in a post (libxml 2.9 kept an error for each, PHP ran out of
+// 128 MB and the answer was a 500 without a word), and 220,000 attributes said again.
+[$code, $out] = $isolated('[$s, $r] = $check($export([$item(1, str_repeat("&", 450_000)), $item(2, "<p>next</p>"), $item(3, "<p " . str_repeat("a=1 ", 220_000) . ">x</p>")])); echo json_encode([$s, $reasons($r)]);', '128M');
+check($code === 0 && json_decode($out, true) === [200, ['skip/too-long', 'create/', 'create/']], 'a post of 450,000 "&" (and one of 220,000 attributes said again) at 128 MB: answered, that post said as too long, the next made (libxml ' . LIBXML_DOTTED_VERSION . '): ' . $code . ' ' . substr($out, 0, 160));
+
+// New medium: each post within its own limits, the file's together not: a reusable block of 0.5 MB
+// twice in each of 40 posts, and galleries of 100 pictures of 2 KB addresses, 3 in each of 40 posts.
+$fileBudget = <<<'PHP'
+    $block = $item(9999, '<!-- wp:paragraph --><p>' . str_repeat('x ', 250_000) . '</p><!-- /wp:paragraph -->', 'wp_block');
+    $posts = array_map(static fn (int $i): string => $item($i, '<!-- wp:block {"ref":9999} /--><!-- wp:block {"ref":9999} /-->'), range(1, 40));
+    [$s1, $r1] = $check($export([$block, ...$posts]), false);
+    $made1 = (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+    $bytes = (int) $db->query('SELECT SUM(LENGTH(CAST(draft_source AS BLOB))) FROM pages')->fetchColumn();
+    [$s2, $r2] = $check($export([$block, ...$posts]), false);
+    $made2 = (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+    $attachments = array_map(static fn (int $a): string => $item(10000 + $a, '', 'attachment', '<wp:attachment_url>https://old.example.com/' . str_repeat('a', 2000) . $a . '.jpg</wp:attachment_url>'), range(1, 100));
+    $ids = implode(',', range(10001, 10100));
+    $galleries = array_map(static fn (int $i): string => $item(500 + $i, str_repeat("[gallery ids=\"{$ids}\"]\n\n", 3)), range(1, 40));
+    [$s3, $r3] = $check($export([...$attachments, ...$galleries]));
+    echo json_encode([$s1, array_count_values($reasons($r1)), $made1, $bytes, WebGenEngine\Server\WpImport::sourceBudget((string) ini_get('memory_limit')), $s2, $made2, $s3, array_count_values($reasons($r3))]);
+    PHP;
+[$code, $out] = $isolated(str_replace('WebGenEngine\Server\WpImport::sourceBudget', 'method_exists(WebGenEngine\Server\WpImport::class, "sourceBudget") ? WebGenEngine\Server\WpImport::sourceBudget', str_replace('(string) ini_get(\'memory_limit\')), $s2', '(string) ini_get(\'memory_limit\')) : 0, $s2', $fileBudget)), '128M');
+[$s1, $reasons1, $made1, $bytes1, $budget1, $s2, $made2, $s3, $reasons3] = json_decode($out, true) ?? array_fill(0, 9, null);
+check($code === 0 && $s1 === 200 && $made1 > 0 && $made1 < 40 && ($reasons1['skip/too-big-file'] ?? 0) === 40 - $made1 && $bytes1 <= $budget1, 'a file whose posts together are too large: the first are made, the rest said as too large for one import (' . $code . ' ' . json_encode([$reasons1, $made1, $bytes1, $budget1]) . ')');
+check($s2 === 200 && $made2 > $made1, 'and the same file again makes the next ones (' . json_encode([$made1, $made2]) . ')');
+check($s3 === 200 && ($reasons3['skip/too-big-file'] ?? 0) > 0 && ($reasons3['create/'] ?? 0) > 0, 'galleries of long addresses the same (' . json_encode($reasons3) . ')');
+check(method_exists(WpImport::class, 'sourceBudget') && WpImport::sourceBudget('128M') === 16 * 1048576 && WpImport::sourceBudget('-1') === 256 * 1048576 && WpImport::sourceBudget('4G') === 256 * 1048576, 'the sources one import keeps: an eighth of memory_limit, 256 MiB at most');
+
+// Low 1: the report's fields fitReport did not cut (forms' titles, other taxonomies, custom fields).
+[$code, $out] = $isolated(<<<'PHP'
+    $long = static fn (int $i): string => 'x' . $i . str_repeat('y', 2048);
+    $channel = '';
+    for ($i = 0; $i < 1000; $i++) {
+        $channel .= '<wp:term><wp:term_taxonomy>' . $long($i) . '</wp:term_taxonomy><wp:term_slug>s</wp:term_slug><wp:term_name>n</wp:term_name></wp:term>';
+    }
+    $items = [$item(1, '<p>a</p>', 'post', '<wp:postmeta><wp:meta_key>' . $long(-1) . '</wp:meta_key><wp:meta_value>v</wp:meta_value></wp:postmeta>')];
+    for ($i = 0; $i < 1000; $i++) {
+        $items[] = str_replace('<title>t' . (100 + $i) . '</title>', '<title>' . $long($i) . '</title>', $item(100 + $i, '', 'wpcf7_contact_form'));
+    }
+    $xml = str_replace('<wp:base_blog_url>', $channel . '<wp:base_blog_url>', $export($items));
+    [$s, $r] = $check($xml, false);
+    echo json_encode([$s, (int) $db->query('SELECT MAX(LENGTH(CAST(report AS BLOB))) FROM wp_imports')->fetchColumn(), $r['report']['counts']['create'] ?? null, count($r['report']['others']['forms'] ?? []), mb_strlen($r['report']['others']['forms'][0] ?? '')]);
+    PHP, '256M');
+[$s, $kept, $created, $forms, $formTitle] = json_decode($out, true) ?? array_fill(0, 5, null);
+check($code === 0 && $s === 200 && $kept > 0 && $kept <= 2_000_000 && $created === 1 && $formTitle <= 200, 'a report of long names of forms, taxonomies and custom fields is kept within 2 MB, each name cut (' . $code . ' ' . json_encode([$kept, $forms, $formTitle]) . ')');
+// A slug longer than WordPress makes (200 characters) is not read: neither listed nor made.
+[$db17, $api17] = $siteWithBlog('long-slug');
+$longSlug = str_repeat('a', 1000);
+[, $r17] = (new WpImport($db17, $api17, $format, now: $now))->handle('POST', '/api/import', $send($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', $longSlug, 'Long') . $on('category', 'ok', 'OK')])], [$wpCat($longSlug, 'Long', $longSlug), $wpCat('ok', 'OK', $longSlug)]), false), 'chief');
+check(array_column($r17['report']['terms']['category'] ?? [], 'slug') === ['ok'] && array_column($r17['report']['terms']['category'], 'parent') === [''] && array_column($api17->taxonomy()->all('category'), 'slug') === ['ok'], 'a slug of 1,000 characters is not read, as a category or a parent: ' . json_encode(array_map(static fn (array $t): array => [strlen($t['slug']), strlen($t['parent'])], $r17['report']['terms']['category'] ?? [])));
+$db17 = $api17 = null;
+
+// Low 2: a lone CR the sanitizer writes back in an attribute of an Html box: refused by the format,
+// it sent the whole page to the slow way (one by one).
+$content17 = new WpContent($format, WpContent::sanitizerFor($format), [], [], static fn (string $u): ?string => null, ['old.example.com'], 'https://old.example.com');
+$made17 = $content17->page('CR', "<!-- wp:html --><p title=\"a&#13;b\">x</p><!-- /wp:html -->" . str_repeat('<hr>', 3000), 'narrow', null, 'https://old.example.com/?p=1', 1);
+check(($made17['oneByOne'] ?? null) === false && str_contains($made17['source'], 'title="a') && !in_array('invalid', array_column($made17['notes'], 'kind'), true) && substr_count($made17['source'], '<Divider />') === 3000, 'a CR in an attribute of an Html box: the page goes in at once, nothing made words (' . json_encode(['oneByOne' => $made17['oneByOne'] ?? null, 'notes' => array_column($made17['notes'], 'kind')]) . ')');
+// Columns deeper than the format reads still lose their outer columns (#99), the rest at once.
+$deepColumns = str_repeat('<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column">', 33) . '<p>deep</p>' . str_repeat('</div><!-- /wp:column --></div><!-- /wp:columns -->', 33) . str_repeat('<p>after</p>', 50);
+$madeDeep = $content17->page('deep', $deepColumns, 'narrow', null, 'https://old.example.com/?p=2', 2);
+check(str_contains($madeDeep['source'], 'deep') && substr_count($madeDeep['source'], 'after') === 50 && in_array('deep', array_column($madeDeep['notes'], 'kind'), true), 'columns past 64 levels: the outer ones taken off and said, all the words kept');
+
+// Low 3: a page taken in before, named a post with a category by another file, and linked to.
+[$db18, $api18] = $siteWithBlog('kind');
+$imp18 = new WpImport($db18, $api18, $format, now: $now);
+[, $r18] = $imp18->handle('POST', '/api/import', $send($export([$wp(5, 'page', '<p>会社案内</p>', ['link' => 'https://old.example.com/company/', 'guid' => 'https://old.example.com/?page_id=5'])]), false), 'chief');
+$page18 = itemOf($r18['report'], 5)['id'];
+[, $r18b] = $imp18->handle('POST', '/api/import', $send($export([
+    $wp(5, 'post', '<p>x</p>', ['guid' => 'https://old.example.com/?page_id=5', 'terms' => $on('category', 'evil', '悪いカテゴリー')]),
+    $wp(6, 'post', '<p><a href="https://old.example.com/?page_id=5">会社へ</a></p>', ['terms' => $on('category', 'news', 'お知らせ')]),
+]), false), 'chief');
+$source18 = (string) $db18->query("SELECT draft_source FROM pages WHERE id = '" . itemOf($r18b['report'], 6)['id'] . "'")->fetchColumn();
+check($api18->taxonomy()->termsOf($page18) === ['categories' => [], 'tags' => []] && str_contains($source18, '<Link href="/company/">会社へ</Link>') && itemOf($r18b['report'], 5)['kind'] === 'page' && itemOf($r18b['report'], 5)['address'] === '/company/', 'a page taken in before stays a page: no category given, links to it go to its address: ' . json_encode([itemOf($r18b['report'], 5)['kind'] ?? null, itemOf($r18b['report'], 5)['address'] ?? null, preg_match('#<Link[^>]*>会社へ#', $source18, $m) === 1 ? $m[0] : null], JSON_UNESCAPED_UNICODE));
+$db18 = $api18 = $imp18 = null;
+
+// Low 4: a file listing 3,000 categories in one chain and 2,000 tags, one post naming the last
+// category and one tag: only those and their parents are made, ten levels at most.
+$channel = [];
+for ($i = 0; $i < 3000; $i++) {
+    $channel[] = $wpCat("c{$i}", "カテゴリー{$i}", $i > 0 ? 'c' . ($i - 1) : '');
+}
+for ($i = 0; $i < 2000; $i++) {
+    $channel[] = $wpTag("t{$i}", "タグ{$i}");
+}
+[$c, $r, , $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'c2999', 'カテゴリー2999') . $on('post_tag', 't0', 'タグ0')])], $channel));
+$depth17 = max(array_merge([0], array_column($tax?->all('category') ?? [], 'depth')));
+check(count($tax?->all('category') ?? []) === 10 && $depth17 === 9 && count($tax->all('tag')) === 1 && ($r['category']['made'] ?? 0) === 10 && ($r['unused'] ?? 0) === 2990 + 1999 && $c === $r, 'of 3,000 categories in a chain and 2,000 tags, the post\'s category with 9 parents and its tag are made (' . json_encode([count($tax?->all('category') ?? []), $depth17, $r['unused'] ?? null]) . ')');
+// Under categories already 8 deep, a file's chain of 5 more is cut to keep 10 levels.
+[$db19, $api19] = $siteWithBlog('deep-terms');
+$tax19 = $api19->taxonomy();
+$tax19->import(array_map(static fn (int $i): array => ['name' => "既存{$i}", 'slug' => "e{$i}", 'parent' => $i > 0 ? 'e' . ($i - 1) : ''], range(0, 7)), []);
+$chain19 = array_map(static fn (int $i): string => $wpCat("n{$i}", "新{$i}", $i > 0 ? 'n' . ($i - 1) : 'e7'), range(0, 4));
+$both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'n4', '新4')])], $chain19), [$db19, $api19]);
+check(max(array_column($tax19->all('category'), 'depth')) <= 9 && count($tax19->all('category')) === 13, 'under categories 8 levels deep, a chain of 5 more is cut to keep 10 levels (' . max(array_column($tax19->all('category'), 'depth')) . ')');
+$db19 = $api19 = $tax19 = null;
+// One import makes 500 of a kind at most: 11 posts of 50 tags each.
+$posts20 = [];
+for ($p = 0; $p < 11; $p++) {
+    $tags20 = '';
+    for ($i = 0; $i < 50; $i++) {
+        $tags20 .= $on('post_tag', "p{$p}-t{$i}", "記事{$p}のタグ{$i}");
+    }
+    $posts20[] = $wp(100 + $p, 'post', '<p>a</p>', ['terms' => $tags20]);
+}
+[$c, $r, , $tax] = $both16($terms16($posts20));
+check(count($tax?->all('tag') ?? []) === 500 && ($r['tag']['made'] ?? 0) === 500 && ($r['skippedCount'] ?? 0) === 50 && ($r['skipped'][0]['reason'] ?? '') === 'too-many-at-once' && $c === $r, 'one import makes 500 tags at most; the rest are said by name (' . json_encode([count($tax?->all('tag') ?? []), $r['skippedCount'] ?? null, $r['skipped'][0] ?? null], JSON_UNESCAPED_UNICODE) . ')');
+
+// Low 5: a delimiter whose attributes hold "--" is not read, and what follows it is lost: said.
+[$db21, $api21] = $siteWithBlog('unread');
+[, $r21] = (new WpImport($db21, $api21, $format, now: $now))->handle('POST', '/api/import', $send($export([
+    $wp(1, 'post', '<!-- wp:paragraph {"x":"--<!-- wp:html -->"} --><p>p</p><img src="//evil.example/a.png"><!-- /wp:html --><!-- /wp:paragraph -->'),
+    $wp(2, 'post', '<!-- wp:paragraph --><p>ok</p><!-- /wp:paragraph -->'),
+]), true), 'chief');
+$unread = array_values(array_filter(itemOf($r21['report'], 1)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'unread-block'));
+check(count($unread) === 1 && str_contains($unread[0]['detail'], 'wp:paragraph') && kindsOf(itemOf($r21['report'], 2)) === [], 'a block delimiter not read is said, with where it is: ' . json_encode($unread[0]['detail'] ?? null, JSON_UNESCAPED_UNICODE));
+$db21 = $api21 = null;
+
+// Low 6: a post at the limit of elements ran 64 MB out: the limit follows memory_limit.
+[$code, $out] = $isolated('[$s, $r] = $check($export([$item(1, str_repeat("a\n\n", 19_000)), $item(2, "<p>next</p>")])); echo json_encode([$s, $reasons($r)]);', '64M');
+check($code === 0 && json_decode($out, true) === [200, ['skip/too-many', 'create/']], '19,000 paragraphs at 64 MB: answered, said as too many: ' . $code . ' ' . substr($out, 0, 160));
+check(method_exists(WpContent::class, 'elementsFor') && WpContent::elementsFor('64M') < 19_000 && WpContent::elementsFor('128M') >= 5_000 && WpContent::elementsFor('-1') === 20_000 && WpContent::elementsFor('4G') === 20_000, 'the elements one page may have: from memory_limit, 20,000 at most');
+
+// The mark at the end of what libxml reads never reaches a page, though libxml 2.9 reads "<!-->" as a
+// comment left open (and takes the mark into it).
+[$db23, $api23] = $siteWithBlog('mark');
+(new WpImport($db23, $api23, $format, now: $now))->handle('POST', '/api/import', $send($export([
+    $wp(1, 'post', '<!-- wp:html --><p>x<!--><!-- /wp:html -->'),
+    $wp(2, 'post', '<pre>a<!-->'),
+    $wp(3, 'post', '<dl><dt>a</dt><dd>b<!--></dd>'),
+    $wp(4, 'post', '<p>a</p><table><tr><td colspan="2">b<!-->'),
+]), false), 'chief');
+$sources23 = implode("
+", array_column($db23->query('SELECT draft_source FROM pages')->fetchAll(PDO::FETCH_ASSOC), 'draft_source'));
+check(substr_count($sources23, '<Html>') === 4 && !str_contains($sources23, 'wge-end-'), 'no page holds the mark of the end of what libxml read');
+$db23 = $api23 = null;
+
+// The small point: a javascript: link hidden by "<!-->" (or not) in an Html box is said.
+[$db22, $api22] = $siteWithBlog('js-link');
+[, $r22] = (new WpImport($db22, $api22, $format, now: $now))->handle('POST', '/api/import', $send($export([
+    $wp(1, 'post', "<!-- wp:html --><p>see</p><!--><a href=\"javascript:alert(1)\">j</a>--><!-- /wp:html -->"),
+    $wp(2, 'post', "<!-- wp:html --><p><a title=\"t\" href=\" JaVaScRiPt:alert(2)\">k</a></p><!-- /wp:html -->"),
+]), true), 'chief');
+check(in_array('unsafe-link', kindsOf(itemOf($r22['report'], 1)), true) && in_array('unsafe-link', kindsOf(itemOf($r22['report'], 2)), true), 'a javascript: link in an Html box, hidden or not, is said as taken away: ' . json_encode([kindsOf(itemOf($r22['report'], 1)), kindsOf(itemOf($r22['report'], 2))]));
+$db22 = $api22 = null;
+
+// The screen walk: the words the server says (wording.md): インポート, 確認, the details after the sentence.
+try {
+    Wxr::fromString('');
+    $said = '';
+} catch (WxrError $e) {
+    $said = $e->getMessage();
+}
+try {
+    Wxr::fromString('<?xml version="1.0"?><rss><channel>');
+    $broken = '';
+} catch (WxrError $e) {
+    $broken = $e->getMessage();
+}
+check(preg_match('/^ファイルの \d+ 行目 \d+ 文字目から先を読めませんでした。ファイルが途中で切れていないか確認してください（詳細: [^）]+）$/u', $broken) === 1, 'a broken file: where, what to do, the details after (' . $broken . ')');
+try {
+    Wxr::fromString('<?xml version="1.0"?><!DOCTYPE rss><rss/>');
+    $doctype = '';
+} catch (WxrError $e) {
+    $doctype = $e->getMessage();
+}
+check($doctype === 'このファイルは WordPress のエクスポートファイルとして読めません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: DOCTYPE があります）', 'a file with a DOCTYPE: what to do, the details after (' . $doctype . ')');
+preg_match_all("/'[^'\\n]*(?:取り込|固定ページ|箱（Html）|確かめ)[^'\\n]*'/u", implode("\n", [...array_values(WpContent::MESSAGES), ...array_values(WpImport::MESSAGES)]) . "\n" . (string) file_get_contents(__DIR__ . '/WpImport.php') . (string) file_get_contents(__DIR__ . '/Wxr.php'), $old);
+check($old[0] === [], 'the server says インポート, ページ, 「HTML」の部品 and 確認 (wording.md): ' . json_encode(array_slice($old[0], 0, 3), JSON_UNESCAPED_UNICODE));
 
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

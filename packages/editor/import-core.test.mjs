@@ -145,7 +145,7 @@ test('categories and tags: made, given, left out, as the check and the import sa
     '公開中の記事 1 件のページと、カテゴリー・タグの一覧のページを更新しました。',
   ]);
   assert.equal(termLines(terms, true)[2], '記事 3 件に付けました。');
-  assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['カテゴリーとタグを付ける記事が無いため、作成していません（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
+  assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['カテゴリーとタグを付ける記事が無いため、作成していません（インポート済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
   // A trimmed report lists some names; the numbers are the result's.
   assert.equal(termLines({ category: [], post_tag: [{ name: 'a', slug: 'a' }, { name: 'b', slug: 'b' }], result: { ...result, tag: { count: 5000, made: 2000, found: 0 } } })[0], 'タグ 5000 個（作成 2000 個・既存 0 個）：a、b ほか 4998 個');
   assert.deepEqual(termLines({ ...terms, result: { ...result, usable: false } }), ['このサイトでは、カテゴリーとタグを付けられません。']);
@@ -153,4 +153,13 @@ test('categories and tags: made, given, left out, as the check and the import sa
   const many = Array.from({ length: 35 }, (_, i) => ({ name: `t${i}`, slug: `t${i}` }));
   assert.match(termLines({ category: [], post_tag: many })[0], /^タグ 35 個：t0、.*t29 ほか 5 個$/);
   assert.deepEqual(termLines({ category: [], post_tag: [], other: [] }), []);
+});
+
+test('categories and tags only the posts use are made: the rest, levels and the limit of one import said', () => {
+  const result = { usable: true, category: { count: 3000, made: 10, found: 0 }, tag: { count: 550, made: 500, found: 0 }, skipped: [{ kind: 'tag', name: '記事10のタグ0', reason: 'too-many-at-once' }], skippedCount: 50, unused: 2990, deepCut: 1, shortened: 0, default: false, cut: 0, posts: 11, published: 0 };
+  const lines = termLines({ category: [{ name: 'c0', slug: 'c0' }], post_tag: [{ name: 't0', slug: 't0' }], result }, true);
+  assert.ok(lines.includes('記事に使われていないカテゴリー・タグ 2990 個は、作成していません。'));
+  assert.ok(lines.includes('階層が 10 段を超える 1 個は、一番上の階層に作成しました。'));
+  assert.ok(lines.includes('作成できなかったもの 50 個：記事10のタグ0（1 回のインポートで作成するのは、それぞれ 500 個まで） ほか 49 個'));
+  assert.equal(KIND_LABELS['unread-block'], 'ブロックの区切り（読めない所）');
 });
