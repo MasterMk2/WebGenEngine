@@ -102,7 +102,7 @@ test('a file larger than the server takes is not sent', () => {
 });
 
 test('the pictures\' choice says how large, and cannot be had past the limit', () => {
-  assert.deepEqual(mediaNote({ count: 0, bytes: 0 }, 100), { text: '（使っている画像はありません）', disabled: true });
+  assert.deepEqual(mediaNote({ count: 0, bytes: 0 }, 100), { text: '（使っている画像・PDF はありません）', disabled: true });
   assert.deepEqual(mediaNote({ count: 2, bytes: 1536 }, 10_000), { text: '（2 個・約 1.5 KB）', disabled: false });
   assert.equal(mediaNote({ count: 2, bytes: 20_000 }, 10_000).disabled, true);
   assert.match(mediaNote({ count: 2, bytes: 20_000 }, 10_000).text, /上限/);

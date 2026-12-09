@@ -208,7 +208,7 @@ export function skippedNote(count) {
 
 /** The line about the pictures' choice: how large they make the zip, and whether it can be. */
 export function mediaNote(media, limit) {
-  if (!media || media.count === 0) return { text: '（使っている画像はありません）', disabled: true };
+  if (!media || media.count === 0) return { text: '（使っている画像・PDF はありません）', disabled: true };
   const text = `（${media.count} 個・約 ${sizeLabel(media.bytes)}）`;
   if (Number.isFinite(limit) && media.bytes > limit) return { text: `${text}。このサーバーの上限（${sizeLabel(limit)}）を超えるため含められません`, disabled: true };
   return { text, disabled: false };
