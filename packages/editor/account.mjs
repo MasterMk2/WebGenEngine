@@ -160,7 +160,7 @@ function showCodes(codes) {
 
 const codesText = () => [
   `WebGenEngine のバックアップコード（${location.host}、${me.name}、${day(Date.now())}）`,
-  '確認コードの代わりに入力します。各コードは 1 回だけ使えます。',
+  '6 桁の確認コードの代わりに入力します。各コードは 1 回だけ使えます。',
   '',
   ...shown,
   '',

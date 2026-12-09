@@ -37,7 +37,7 @@ export function replyHref(fields) {
 export function listLine(item) {
   return {
     who: item.who !== '' ? item.who : '（名前やメールアドレスの欄なし）',
-    where: `${timeLabel(item.at)}・ページ「${item.pageTitle}」のフォーム ${item.form}`,
+    where: `${timeLabel(item.at)}・ページ「${item.pageTitle}」のフォーム「${item.form}」`,
     summary: item.summary,
   };
 }

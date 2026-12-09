@@ -10,6 +10,7 @@ desktop.ini
 node_modules/
 vendor/
 dist/
+/wge-install.php
 
 # Local settings and secrets
 .env

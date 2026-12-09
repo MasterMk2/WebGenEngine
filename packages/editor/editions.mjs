@@ -157,7 +157,6 @@ function renderList() {
   from.value = editions.some((e) => e.id === was) ? was : (liveOne()?.id ?? editions[0]?.id ?? '');
 }
 
-// Taking one off the list is "一覧から外す" (wording.md §3.4): its data is kept, unlike a "削除" to the trash.
 const KINDS = { settings: '設定', visibility: '公開範囲', switch: '公開を切り替え', remove: '一覧から外す' };
 const KIND_WORDS = { settings: '設定', visibility: '公開範囲', switch: '公開の切り替え' };
 
@@ -384,7 +383,7 @@ function settingsPanel(e) {
     const notes = [];
     if (loaded.fromEnvironment) notes.push(text('p', 'edition-note', 'このエディションの設定はサーバー側で決められているため、画面からは変更できません。変更はサーバー管理者に依頼してください。'));
     else if (e.state === 'past') notes.push(text('p', 'edition-note', '過去のエディションは編集できません。'));
-    if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このエディションの設定に誤りがあるため、現在このサイトを開けません（${loaded.problem}）。修正して保存すると上書きします。`));
+    if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このエディションの設定に誤りがあるため、現在このサイトを開けません（詳細: ${loaded.problem}）。修正して保存すると上書きします。`));
     inputs = {};
     const fields = [];
     for (const [key, label, hint] of SETTING_FIELDS) {
@@ -477,7 +476,7 @@ function settingsPanel(e) {
         el.remove();
         renderList();
         const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開済みのページ ${res.rewrote} 件を更新しました。` : '';
-        if (typeof res.unserved === 'string') notify(`「${e.label}」の設定を保存しましたが、このエディションのほかのファイルに誤りがあるため、今はエディタでこのエディションを開けません（${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+        if (typeof res.unserved === 'string') notify(`「${e.label}」の設定を保存しましたが、このエディションのほかのファイルに誤りがあるため、今はエディタでこのエディションを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
         else notify(`「${e.label}」の設定を保存しました。${rewrote}`);
         return;
       }
@@ -535,13 +534,13 @@ function removePanel(e) {
     go.disabled = typed.input.value.trim() !== e.id;
   });
   const gone = (to) => {
-    notify(`「${e.label}」を一覧から外しました。データは削除せずにサーバーに保管しています${to ? `（保管先: サーバーのデータフォルダの ${to}）` : ''}。戻すときはサーバー管理者に依頼してください。`);
+    notify(`「${e.label}」を一覧から外しました。データは削除せずサーバーに保管しています${to ? `（保管先: サーバーのデータフォルダの ${to}）` : ''}。戻すときはサーバー管理者に依頼してください。`);
   };
   f.addEventListener('submit', sends(async (event) => {
     event.preventDefault();
     if (typed.input.value.trim() !== e.id) return;
     go.disabled = true;
-    go.textContent = '一覧から外しています…';
+    go.textContent = '外しています…';
     status(done, '一覧から外しています…');
     const res = await call(`/editions/${e.id}/remove`, { confirm: e.id });
     go.textContent = '一覧から外す';
@@ -552,7 +551,7 @@ function removePanel(e) {
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, 'サーバーから応答がありませんでした。一覧から外れたかどうかを確認しています…');
+      status(done, 'サーバーから応答がありませんでした。外せたかどうかを一覧で確認しています…');
       const outcome = await settle(async (list) => removeOutcome(list, e.id));
       if (outcome === 'done') {
         open = null;
@@ -561,7 +560,7 @@ function removePanel(e) {
         return;
       }
       go.disabled = false;
-      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、一覧から外れていませんでした。もう一度「一覧から外す」を押してください。' : 'サーバーから応答がなく、一覧から外れたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、一覧から外れていませんでした。もう一度「一覧から外す」を押してください。' : 'サーバーから応答がなく、外せたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
       return;
     }
     go.disabled = false;
@@ -818,7 +817,7 @@ function switchPanel(e) {
     for (const x of typedRows) fileList.append(fileRow({ path: x, kind: null, exists: true, referenced: null, pages: [], inside: [] }, true));
     const fileSection = h('section', { class: 'switch-part' },
       text('h4', '', 'WebGenEngine 以外で置かれたファイルとフォルダ'),
-      text('p', 'posts-hint', 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものは過去のフォルダへコピーしないと、過去のエディションのページからリンク切れになります。「過去のフォルダへ移動」は、過去のフォルダへコピーしてからサイトのトップから削除します（切り替えを取り消すと元の場所に戻ります）。'),
+      text('p', 'posts-hint', 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものは過去のフォルダへコピーしないと、過去のエディションのページからリンク切れになります。「過去のフォルダへ移動」を選ぶと、過去のフォルダへコピーしてからサイトのトップから外します（切り替えを取り消すと元の場所に戻ります）。'),
       rows.length === 0 && typedRows.length === 0 ? text('p', 'posts-hint', 'ありません。') : fileList);
     if (p.rootOtherTruncated) {
       const typed = field('ほかにコピー・移動するもの（サイト内の場所）', h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), 'ファイルとフォルダが多いため、一部だけを表示しています。ほかは場所を入力して追加します（例: check.html、img/map.png）。');

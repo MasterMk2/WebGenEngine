@@ -7,7 +7,7 @@
 
 import { field, fieldNote, h, status, text } from './admin-dom.mjs';
 import { searchValue } from './editions-core.mjs';
-import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
+import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import {
   ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, ANALYTICS_WHY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, pastedValue, previewOf,
@@ -15,6 +15,9 @@ import {
 } from './settings-core.mjs';
 
 const $ = (id) => document.getElementById(id);
+// The uploaded files to choose the icon and share picture from (media.md §4.2): a module of its own,
+// loaded so that where it cannot be, the pictures are chosen by uploading only, as before.
+const mediaUi = await import('./media-library.mjs').catch(() => null);
 
 let loaded = null;
 // What the form holds now, and the kind chosen.
@@ -64,10 +67,12 @@ function pictureField(key, label, hint, readOnly) {
   const img = h('img', { alt: '', hidden: true });
   const shown = h('span', { class: 'site-image-path' });
   const choose = h('button', { type: 'button', text: '画像を選択…', disabled: readOnly });
+  // One uploaded before (media.md §4.2), where the list's module could be loaded.
+  const pick = mediaUi ? h('button', { type: 'button', text: 'メディアから選択…', disabled: readOnly }) : null;
   const clear = h('button', { type: 'button', text: '削除', hidden: true, disabled: readOnly });
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true, tabindex: '-1' });
   const note = h('p', { class: 'posts-hint', id: `${key}-note`, text: hint });
-  const el = h('div', { class: 'form-field site-image' }, text('span', 'form-label', label), h('div', { class: `site-image-box ${key}` }, img, shown), h('div', { class: 'entry-image-buttons' }, choose, clear, file), note);
+  const el = h('div', { class: 'form-field site-image' }, text('span', 'form-label', label), h('div', { class: `site-image-box ${key}` }, img, shown), h('div', { class: 'entry-image-buttons' }, choose, pick, clear, file), note);
   choose.setAttribute('aria-describedby', note.id);
   let now = '';
   // A picture that does not come (not in the site's folder yet, or another server's that is down): its path instead.
@@ -86,6 +91,15 @@ function pictureField(key, label, hint, readOnly) {
     clear.hidden = value === '' || readOnly;
   };
   choose.addEventListener('click', () => file.click());
+  pick?.addEventListener('click', async () => {
+    const chosen = await mediaUi.chooseMedia({ kind: 'image', target: 'setting', current: draft[key] ?? '', maxSide: MAX_SIDES[key], opener: pick });
+    if (!chosen) return;
+    fieldNote(null, note, null);
+    note.textContent = '「保存」を押すと、この画像に変更されます。';
+    draft[key] = chosen.value;
+    set(chosen.value);
+    sync();
+  });
   clear.addEventListener('click', () => {
     draft[key] = '';
     set('');
@@ -109,7 +123,7 @@ function pictureField(key, label, hint, readOnly) {
       fieldNote(null, note, '画像が大きすぎます（2.5MB まで）。小さくしてから選んでください。');
       return;
     }
-    const res = await call('/media', { data: await base64Of(blob) });
+    const res = await call('/media', { data: await base64Of(blob), name: uploadName(picked) });
     const value = res.ok === true ? mediaSetting(res.src) : null;
     if (value === null) {
       const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。' }[res.reason];
@@ -218,7 +232,7 @@ function render() {
     : 'サイトの種類と名前、言語、アイコン、共有用の画像、検索とアクセス解析を設定します。色とスタイル、フォントは、それぞれ「色・スタイル」「フォント」の画面で設定します。';
   document.title = `${firstTime ? 'サイトの種類を選択' : 'サイト設定'} – WebGenEngine`;
   const notes = [];
-  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `設定ファイルを読み込めません（${loaded.problem}）。保存すると上書きします。`));
+  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `設定ファイルを読み込めません（詳細: ${loaded.problem}）。保存すると上書きします。`));
   if (!firstTime && loaded.published) notes.push(text('p', 'edition-note', '保存すると、公開中のすべてのページにすぐ反映されます。'));
   $('notes').replaceChildren(...notes);
   $('notes').hidden = notes.length === 0;
@@ -298,7 +312,7 @@ function saved(res) {
   const searchSet = ['verification', 'analytics'].some((k) => loaded.settings[k] !== '' && loaded.settings[k] !== before[k]);
   const later = searchSet && !loaded.published ? 'まだ公開したページが無いため、Search Console とアクセス解析のタグは、ページを公開したときに書き込みます（Search Console の確認には、トップページの公開が必要です）。' : '';
   const words = typeof res.unserved === 'string'
-    ? `保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（${res.unserved}）。サーバー管理者に連絡してください。`
+    ? `保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`
     : `サイト設定を保存しました。${rewrote}${later}${loaded.kind !== kindWas ? 'サイトの種類が変わったため、一覧を開き直してください。' : ''}`;
   status($('save-status'), words, typeof res.unserved === 'string' ? 'warn' : 'ok');
   if (loaded.kind !== kindWas) $('save-status').append(' ', h('a', { href: 'posts.html', text: '一覧へ' }));

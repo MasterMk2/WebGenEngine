@@ -42,12 +42,12 @@
         <li>アプリに表示された 6 桁の確認コードと、現在のパスワードを入力して確認します。
           <div class="signin-step">
             <input id="enroll-name" name="username" autocomplete="username" hidden>
-            <label for="enroll-code">確認コード</label>
+            <label for="enroll-code">確認コード（認証アプリの 6 桁）</label>
             <input id="enroll-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
             <label for="enroll-password">現在のパスワード</label>
             <input id="enroll-password" type="password" autocomplete="current-password" required>
             <!-- Moving it to another phone: a code of the one in use too (standalone.md §10.4). -->
-            <label for="enroll-current" class="when-on" hidden>これまでのアプリの確認コード（スマートフォンをなくしたときはバックアップコード）</label>
+            <label for="enroll-current" class="when-on" hidden>これまでの認証アプリの確認コード（スマートフォンをなくしたときはバックアップコード）</label>
             <input id="enroll-current" class="when-on" autocomplete="off" spellcheck="false" maxlength="20" hidden>
           </div>
         </li>
@@ -61,7 +61,7 @@
 
     <section class="recovery" id="recovery" aria-labelledby="recovery-title" hidden>
       <h3 id="recovery-title">バックアップコード</h3>
-      <p>スマートフォンをなくしたり機種変更したりしたときに、確認コードの代わりに入力するコードです。各コードは 1 回だけ使えます。<strong>この画面を閉じると、二度と表示されません。</strong>紙に書き写すか、パスワード管理ソフトなどに保存してください。</p>
+      <p>スマートフォンをなくしたり機種変更したりしたときに、6 桁の確認コードの代わりに入力するコードです。各コードは 1 回だけ使えます。<strong>この画面を閉じると、二度と表示されません。</strong>紙に書き写すか、パスワード管理ソフトなどに保存してください。</p>
       <ol class="recovery-codes" id="recovery-codes"></ol>
       <div class="account-actions">
         <button type="button" id="recovery-copy">コピー</button>
