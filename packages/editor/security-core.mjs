@@ -221,21 +221,38 @@ export function restoreQuestion(q) {
   };
 }
 
-/** Why moving aside or back was refused, in words; null when the server's own words should be used. */
-export const moveRefusal = (reason) => ({
-  'no-finding': 'このファイルは、いまの確認では見つかりません（すでに隔離されたか、削除された可能性があります）。一覧を再読み込みしました。',
-  'no-quarantine': 'この隔離はすでにありません（復元済みの可能性があります）。一覧を再読み込みしました。',
-  link: 'リンク（別の場所を指すファイル）を含むため、移動できませんでした。サーバー管理者に確認してもらってください。',
-  occupied: '元の場所に同じ名前のファイルがあるため、復元できませんでした。何も変更していません。',
-  'no-folder': '元の場所のフォルダがないため、復元できませんでした。何も変更していません。',
-  changed: '隔離したファイルの内容が変わっているため、復元できませんでした。何も変更していません。',
-  'move-failed': 'ファイルを移動できませんでした。サーバーのフォルダの書き込み権限を確認してください。何も変更していません。',
-  busy: 'ほかの隔離か復元を実行中です。少し待ってから、もう一度押してください。',
-  unreadable: 'このファイルは読み取れないため、隔離できませんでした（読み取れないと元に戻せません）。サーバー管理者に、権限を確認するか削除してもらってください。',
-  'no-list': 'このサーバーでは、隔離はできません。',
-  // The window that asks who one is was closed without confirming.
-  reauth: '本人確認が完了しなかったため、何も変更していません。',
-}[reason] ?? null);
+/**
+ * Why moving aside (restoring false) or back was refused, in words, with what to do next; q (the
+ * finding, or the file moved aside) names the file and its folder. Null when the server's own words
+ * should be used.
+ */
+export function moveRefusal(reason, q = null, restoring = false) {
+  const at = q ? `（${placeWords(q)}）` : '';
+  const cut = q?.path ? q.path.lastIndexOf('/') : -1;
+  const folder = cut > 0 ? `${PLACE_WORDS[q.scope] ?? q.scope} / ${q.path.slice(0, cut)}` : null;
+  return {
+    'no-finding': 'このファイルは、いまの確認では見つかりません（すでに隔離されたか、削除された可能性があります）。一覧を再読み込みしました。',
+    'no-quarantine': 'この隔離はすでにありません（復元済みの可能性があります）。一覧を再読み込みしました。',
+    link: 'リンク（別の場所を指すファイル）を含むため、移動できませんでした。サーバー管理者に確認してもらってください。',
+    occupied: `元の場所${at}に同じ名前のファイルがあるため、復元できませんでした。何も変更していません。隔離したファイルを戻すには、いまあるファイルを先に隔離するか削除してから、もう一度「復元」を押してください。`,
+    'no-folder': restoring
+      ? `元の場所のフォルダ${folder ? `（${folder}）` : ''}がないため、復元できませんでした。何も変更していません。${folder ? 'そのフォルダを作成してから、もう一度「復元」を押してください。' : 'サーバー管理者に、WebGenEngine のフォルダの場所を確認してもらってください。'}`
+      : 'このファイルのあるフォルダが見つからないため、隔離できませんでした（移動されたか、削除された可能性があります）。一覧を再読み込みしました。',
+    changed: '隔離したあとにファイルの内容が変わっているため、復元できませんでした。何も変更していません。このファイルは復元せず、データのフォルダが書き換えられていないか、サーバー管理者に確認してもらってください。',
+    'move-failed': 'ファイルを移動できませんでした。サーバーのフォルダの書き込み権限を確認してください。何も変更していません。',
+    busy: 'ほかの隔離か復元を実行中です。少し待ってから、もう一度押してください。',
+    unreadable: 'このファイルは読み取れないため、隔離できませんでした（読み取れないと元に戻せません）。サーバー管理者に、権限を確認するか削除してもらってください。',
+    'no-list': 'このサーバーでは、隔離はできません。',
+    // The window that asks who one is was closed without confirming.
+    reauth: '本人確認が完了しなかったため、何も変更していません。',
+  }[reason] ?? null;
+}
+
+/**
+ * Whether a refusal means the list shown is out of date, so it is read again: a file in the way of
+ * one put back is listed then, to be moved aside first.
+ */
+export const refusalReloads = (reason, restoring = false) => ['no-finding', 'no-quarantine', 'occupied'].includes(reason) || (reason === 'no-folder' && !restoring);
 
 /** When a finding was first found, and a file moved aside: 「12月9日（水）18:02 に検出」. */
 export const sinceWords = (ms, thisYear = null) => `${when(ms, thisYear)} に検出`;
