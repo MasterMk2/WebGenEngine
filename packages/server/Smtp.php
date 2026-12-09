@@ -18,7 +18,10 @@ final class Smtp
     /** The ways of encrypting, and the port each has unless one is given. */
     public const SECURITY = ['starttls' => 587, 'tls' => 465];
     private const KEYS = ['host', 'port', 'security', 'user', 'password', 'timeout'];
-    /** A host name (letters, digits and hyphens, with dots): never an address, nor a scheme. */
+    /**
+     * A host name (letters, digits and hyphens, with dots): never a scheme, a port or a space. An IPv4
+     * address passes too; its certificate must then name that address (few do).
+     */
     private const HOST = '/^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/D';
     /** A line of a message at most, without its CRLF (RFC 5321 §4.5.3.1.6). */
     private const LINE = 998;
@@ -231,8 +234,8 @@ final class Smtp
             'crypto_method' => self::TLS,
         ]]);
         // TLS from the start is begun here too, after connecting: so a connection refused and a
-        // certificate not trusted are told apart.
-        $fp = @stream_socket_client('tcp://' . $this->host . ':' . $this->port, $errno, $errstr, $this->timeout, STREAM_CLIENT_CONNECT, $context);
+        // certificate not trusted are told apart. Connecting is within the whole's time too.
+        $fp = @stream_socket_client('tcp://' . $this->host . ':' . $this->port, $errno, $errstr, max(0.001, min((float) $this->timeout, $deadline - microtime(true))), STREAM_CLIENT_CONNECT, $context);
         if ($fp === false) {
             return 'smtp-connect';
         }
@@ -260,6 +263,11 @@ final class Smtp
                 $started = $this->command($fp, 'STARTTLS', [220], $deadline, 'smtp-no-starttls');
                 if (is_string($started)) {
                     return $started;
+                }
+                // Bytes already come after the 220 came in the clear: whoever is in between may have put
+                // the replies to come there, to be read as if encrypted (RFC 3207 §4.2, CVE-2011-0411).
+                if ((stream_get_meta_data($fp)['unread_bytes'] ?? 0) !== 0) {
+                    return 'smtp-protocol';
                 }
                 if (!$this->encrypt($fp, $deadline)) {
                     return 'smtp-tls';
@@ -343,21 +351,40 @@ final class Smtp
         return preg_match(self::HOST, $domain) === 1 ? $domain : 'localhost';
     }
 
-    // Begins TLS on the connection, the certificate checked (the context's ssl options).
+    // Begins TLS on the connection, the certificate checked (the context's ssl options). Without
+    // blocking, so a server sending its part a byte at a time cannot keep it past the whole's time.
     private function encrypt($fp, float $deadline): bool
     {
-        $this->waitFor($fp, $deadline);
-        return @stream_socket_enable_crypto($fp, true, self::TLS) === true;
+        stream_set_blocking($fp, false);
+        try {
+            while (true) {
+                $done = @stream_socket_enable_crypto($fp, true, self::TLS);
+                if ($done !== 0) {
+                    return $done === true;
+                }
+                $left = $deadline - microtime(true);
+                if ($left <= 0) {
+                    return false;
+                }
+                // Until there is something to read, or briefly (the handshake may want to write).
+                $read = [$fp];
+                $none = null;
+                $wait = min($left, 0.2);
+                @stream_select($read, $none, $none, (int) floor($wait), (int) (($wait - floor($wait)) * 1_000_000));
+            }
+        } finally {
+            stream_set_blocking($fp, true);
+        }
     }
 
     /**
      * Writes a line and reads the reply: its lines when the code is one of $codes, else $refused
-     * (or the reason the reply did not come).
+     * (or the reason the reply did not come). $line may be the AUTH lines: never in a trace.
      *
      * @param list<int> $codes
      * @return list<string>|string
      */
-    private function command($fp, string $line, array $codes, float $deadline, string $refused): array|string
+    private function command($fp, #[\SensitiveParameter] string $line, array $codes, float $deadline, string $refused): array|string
     {
         $out = $line . "\r\n";
         while ($out !== '') {
@@ -386,13 +413,9 @@ final class Smtp
         $lines = [];
         $code = null;
         while (count($lines) < 100) {
-            if (microtime(true) >= $deadline) {
-                return 'smtp-timeout';
-            }
-            $this->waitFor($fp, $deadline);
-            $line = fgets($fp, 2048);
-            if ($line === false || !str_ends_with($line, "\n")) {
-                return stream_get_meta_data($fp)['timed_out'] ? 'smtp-timeout' : 'smtp-protocol';
+            $line = $this->line($fp, $deadline);
+            if (!is_string($line)) {
+                return $line === null ? 'smtp-timeout' : 'smtp-protocol';
             }
             // The code alone ("250") is a last line too.
             if (preg_match('/^([2-5][0-9]{2})(?:([ -])(.*?))?\r?\n$/D', $line, $m) !== 1 || ($code !== null && $m[1] !== $code)) {
@@ -408,6 +431,32 @@ final class Smtp
         return 'smtp-protocol';
     }
 
+    /**
+     * One line, read a byte at a time so that each wait is the time left (fgets waits anew for each
+     * piece that comes, and a server sending a byte at a time would keep it past the whole's time:
+     * the safety review, 2026-12-10). The line with its end; null when the time ran out; false when
+     * the connection ended, or the line is too long to be a reply's.
+     */
+    private function line($fp, float $deadline): string|false|null
+    {
+        $line = '';
+        while (strlen($line) < 2048) {
+            if (microtime(true) >= $deadline) {
+                return null;
+            }
+            $this->waitFor($fp, $deadline);
+            $byte = @fread($fp, 1);
+            if ($byte === false || $byte === '') {
+                return stream_get_meta_data($fp)['timed_out'] ? null : false;
+            }
+            $line .= $byte;
+            if ($byte === "\n") {
+                return $line;
+            }
+        }
+        return false;
+    }
+
     // Waits at most a reply's time, and never past the whole conversation's.
     private function waitFor($fp, float $deadline): void
     {
@@ -415,12 +464,13 @@ final class Smtp
         stream_set_timeout($fp, (int) floor($left), (int) (($left - floor($left)) * 1_000_000));
     }
 
-    // QUIT, briefly: the message's fate is settled already.
+    // QUIT, briefly (2 seconds at most, however its reply comes): the message's fate is settled already.
     private function quit($fp): void
     {
-        stream_set_timeout($fp, 2);
+        $until = microtime(true) + min(2.0, (float) $this->timeout);
+        $this->waitFor($fp, $until);
         if (@fwrite($fp, "QUIT\r\n") !== false) {
-            @fgets($fp, 2048);
+            $this->line($fp, $until);
         }
     }
 }

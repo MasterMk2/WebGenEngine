@@ -12,6 +12,9 @@
 //   rejectRcpt   addresses refused at RCPT (550)
 //   dataReply    the reply after the message (default 250)
 //   silent       "greeting" (nothing said at all), "handshake" (STARTTLS taken, then nothing), "data"
+//   drip         seconds between the greeting's bytes, sent one at a time (each within a reply's time)
+//   inject       true: the reply to STARTTLS carries, in the same write, plaintext replies a man in the
+//                middle would want read as if they came encrypted (RFC 3207 §4.2, CVE-2011-0411)
 //   connections  how many to take before ending (default 1); wait: seconds to wait for each
 // Or: php fake-smtp.php --certificates <folder>, which makes the certificates the tests use there: a
 // certificate authority (self-signed, ca.pem, for PHP's openssl.cafile), and server certificates
@@ -32,6 +35,7 @@ $log = $argv[1];
 $o = (json_decode($argv[2], true) ?: []) + [
     'cert' => null, 'tls' => 'starttls', 'greeting' => '220 fake.example.com ESMTP', 'auth' => null, 'mechanisms' => 'PLAIN LOGIN',
     'rejectRcpt' => [], 'dataReply' => '250 2.0.0 queued as FAKE1', 'silent' => null, 'connections' => 1, 'wait' => 30,
+    'drip' => null, 'inject' => false,
 ];
 $context = stream_context_create(['ssl' => $o['cert'] === null ? [] : ['local_cert' => $o['cert']]]);
 $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, $context);
@@ -74,8 +78,18 @@ function serve($c, array $o, array &$t): void
         $t['ended'] = 'silent';
         return;
     }
-    $say(...(array) $o['greeting']);
-    $expect = null;
+    if ($o['drip'] !== null) {
+        $t0 = microtime(true);
+        foreach (str_split(implode("\r\n", (array) $o['greeting']) . "\r\n") as $byte) {
+            if (@fwrite($c, $byte) === false) {
+                break;
+            }
+            usleep((int) ($o['drip'] * 1_000_000));
+        }
+        $t['lines'][] = sprintf('greeting dripped over %.1f s', microtime(true) - $t0);
+    } else {
+        $say(...(array) $o['greeting']);
+    }
     while (($line = fgets($c, 8192)) !== false) {
         $line = rtrim($line, "\r\n");
         // Each line with whether it came encrypted: a password must never come "plain".
@@ -98,7 +112,8 @@ function serve($c, array $o, array &$t): void
                 $say('502 5.5.1 not here');
                 continue;
             }
-            $say('220 2.0.0 ready to start TLS');
+            // The 220 and, in the same write, the replies to EHLO, AUTH, MAIL, RCPT, DATA and the message.
+            fwrite($c, "220 2.0.0 ready to start TLS\r\n" . ($o['inject'] ? "250-injected.example\r\n250 AUTH PLAIN LOGIN\r\n235 injected\r\n250 injected\r\n250 injected\r\n354 injected\r\n250 injected\r\n" : ''));
             if ($o['silent'] === 'handshake') {
                 sleep(8);
                 $t['ended'] = 'silent';
