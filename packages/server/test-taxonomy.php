@@ -357,13 +357,18 @@ check(file_get_contents($blogDir . '/category/old/index.html') === 'a page left 
 $post('/api/pages/20261201-a001/terms', ['categories' => [], 'tags' => []]);
 check(file_get_contents($blogDir . '/category/old/index.html') === 'a page left from before' && !is_file($blogDir . '/tag/mine/index.html'), 'nor taken away');
 
-// A post may not be at a kind's folder once there are any, nor one made while such a post is there.
+// No new post is at a kind's folder once there are any. One made before (an id any client may give)
+// stays, its file beside the folders of the pages: neither takes the other's.
 [$status, $reply] = $post('/api/pages/category/load', ['initialSource' => $body('x'), 'meta' => ['title' => 'x', 'date' => '2026-12-05']]);
 check($status === 409 && $reply['reason'] === 'reserved-id', 'no new post is at category/');
-[$tagApi, , $tagPost] = $make($tmp . '/reserved');
+[, , $tagPost] = $make($tmp . '/reserved');
 $tagPost('/api/pages/tag/load', ['initialSource' => $body('x'), 'meta' => ['title' => 'x', 'date' => '2026-12-05']]);
-[$status, $reply] = $tagPost('/api/terms', ['kind' => 'tag', 'name' => 'x']);
-check($status === 409 && $reply['reason'] === 'reserved-id', 'none is made while a post is at tag/');
+[$status, $reply] = $tagPost('/api/terms', ['kind' => 'tag', 'name' => 'y']);
+$tagPost('/api/pages/tag/terms', ['categories' => [], 'tags' => [$reply['term']['id'] ?? 0]]);
+$tagPost('/api/pages/tag/publish', ['revision' => 0]);
+check($status === 200 && is_file($tmp . '/reserved/tag/index.html') && str_contains((string) @file_get_contents($tmp . '/reserved/tag/y/index.html'), 'href="../../tag/"'), 'with a post at tag/, a tag is made, and both pages are there');
+$v = $tagPost('/api/pages/tag/undo-publish', ['versionId' => 1, 'unpublish' => true]);
+check(!is_file($tmp . '/reserved/tag/index.html') && !is_dir($tmp . '/reserved/tag'), 'the post taken back, both go, and the folder');
 
 // A deleted post keeps its terms, but is in no count nor page.
 $post('/api/pages/20261203-a003/terms', ['categories' => [$foreignCat['term']['id']], 'tags' => []]);

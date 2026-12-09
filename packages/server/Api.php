@@ -3039,29 +3039,37 @@ final class Api
                 $more = $icon === null ? [] : ['icon' => $icon];
                 $scripts = $this->pageScripts($this->format->parse(''), $depth, $header, $footer);
             }
-            $more += $this->googleHead($depth, false);
-            $blogUrl = $this->blogUrl();
-            foreach ([...$now['category'], ...$now['tag']] as $t) {
-                if (($of[$t['id']] ?? []) === []) {
-                    continue;
-                }
-                $list = [];
-                foreach ($posts as $p) {
-                    if (isset($of[$t['id']][$p['id']])) {
-                        // Its picture as the contents page has it, two folders up from here.
-                        $list[] = ['image' => $p['image'] === null || preg_match('#^https?://#', $p['image']) === 1 ? $p['image'] : $up . $p['image']] + $p;
-                    }
-                }
-                $address = self::termAddress($t);
-                $head = ['description' => $t['description']];
-                if ($blogUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $blogUrl) === 1) {
-                    $head += ['url' => rtrim($blogUrl, '/') . '/' . $address, 'type' => 'website', 'siteName' => $this->blog->title()];
-                }
-                $wanted[$base . $address . 'index.html'] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head + $more), $scripts);
-            }
         } catch (SourceError | RenderError $e) {
+            // The header or footer cannot be read (a bug: drafts are checked when saved): the pages stay as they are.
             error_log('wge: cannot render the pages of categories and tags: ' . $e->getMessage());
             return;
+        }
+        $more += $this->googleHead($depth, false);
+        $blogUrl = $this->blogUrl();
+        foreach ([...$now['category'], ...$now['tag']] as $t) {
+            if (($of[$t['id']] ?? []) === []) {
+                continue;
+            }
+            $list = [];
+            foreach ($posts as $p) {
+                if (isset($of[$t['id']][$p['id']])) {
+                    // Its picture as the contents page has it, two folders up from here.
+                    $list[] = ['image' => $p['image'] === null || preg_match('#^https?://#', $p['image']) === 1 ? $p['image'] : $up . $p['image']] + $p;
+                }
+            }
+            $address = self::termAddress($t);
+            $head = ['description' => $t['description']];
+            if ($blogUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $blogUrl) === 1) {
+                $head += ['url' => rtrim($blogUrl, '/') . '/' . $address, 'type' => 'website', 'siteName' => $this->blog->title()];
+            }
+            $path = $base . $address . 'index.html';
+            try {
+                $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head + $more), $scripts);
+            } catch (SourceError | RenderError $e) {
+                // One that cannot be written (a bug) keeps the page it had; the others are written.
+                error_log('wge: cannot render ' . $path . ': ' . $e->getMessage());
+                $wanted[$path] = null;
+            }
         }
         // As writeOwned and removeOwned, but the ledger in one write for all (a blog may have hundreds
         // of these pages; a sync to the disk for each was most of the time). Rows go in before their
@@ -3071,7 +3079,7 @@ final class Api
         $write = [];
         foreach ($wanted as $path => $html) {
             $file = $this->siteDir . '/' . $path;
-            if (in_array($path, $had, true) && is_file($file) && file_get_contents($file) === $html) {
+            if ($html === null || (in_array($path, $had, true) && is_file($file) && file_get_contents($file) === $html)) {
                 continue;
             }
             if (!$this->mayWrite($path, '')) {
@@ -3080,7 +3088,7 @@ final class Api
             }
             $write[$path] = $html;
         }
-        $gone = array_values(array_filter($had, static fn (string $path): bool => !isset($wanted[$path])));
+        $gone = array_values(array_filter($had, static fn (string $path): bool => !array_key_exists($path, $wanted)));
         if ($write !== []) {
             $this->inOneWrite(function () use ($write): void {
                 $add = $this->db->prepare("INSERT OR REPLACE INTO site_files (path, page) VALUES (?, '')");
@@ -3130,17 +3138,6 @@ final class Api
         }
     }
 
-    // Whether a post has the id of a kind's folder: no category nor tag is made then (taxonomy.md §2.6).
-    private function postAtTermFolder(): bool
-    {
-        foreach (Taxonomy::FOLDERS as $id) {
-            if ($this->isLoaded($id) && $this->isBlogPost($id)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /**
      * GET /api/terms lists them; POST /api/terms makes one, POST /api/terms/{id} gives one a new name,
      * parent or description, and POST /api/terms/{id}/delete deletes one (taxonomy.md §4). Changing
@@ -3161,9 +3158,6 @@ final class Api
         }
         $taxonomy = $this->taxonomy();
         if ($id === null) {
-            if ($this->postAtTermFolder()) {
-                return self::reply(409, ['ok' => false, 'reason' => 'reserved-id']);
-            }
             $result = $taxonomy->create($input['kind'] ?? null, $input['name'] ?? null, $input['parent'] ?? null, $input['description'] ?? '');
         } elseif ($action === 'delete') {
             $result = $taxonomy->delete($id);
