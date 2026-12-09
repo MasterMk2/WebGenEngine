@@ -3278,8 +3278,17 @@ function fixFinding(key) {
   const f = currentFinding(key);
   if (!f) return;
   const name = blockName(f.node);
+  // The row goes with the fix: the focus moves on to the next finding's 修正 (or the list's button).
+  const panel = $('layout-check');
+  const focused = panel.contains(document.activeElement);
+  const at = layoutFindings().findIndex((x) => x.key === key);
   if (apply((doc) => alignUi.applyFixes(sf, doc, [f]), removesBlock(f) ? null : f.path)) {
     status(`${name}を${removesBlock(f) ? '削除' : '修正'}しました`, 'ok', { label: '元に戻す', run: undo });
+    if (focused) {
+      const rows = panel.querySelectorAll('li');
+      const next = rows[Math.min(at, rows.length - 1)]?.querySelector('button:last-of-type');
+      (next ?? $('layout-toggle')).focus();
+    }
   }
 }
 
@@ -3378,7 +3387,11 @@ function openFixAll() {
     const picked = chosen();
     dialog.close();
     if (picked.length === 0 || state.source !== source) return;
-    if (apply((doc) => alignUi.applyFixes(sf, doc, picked), null)) status(`${picked.length} 件を修正しました`, 'ok', { label: '元に戻す', run: undo });
+    if (apply((doc) => alignUi.applyFixes(sf, doc, picked), null)) {
+      status(`${picked.length} 件を修正しました`, 'ok', { label: '元に戻す', run: undo });
+      // The button that opened the window was made again with the list: the focus goes to the list.
+      ($('layout-check').querySelector('.fix-all') ?? $('layout-toggle')).focus();
+    }
   }
   for (const box of boxes) box.addEventListener('change', update);
   dialog.addEventListener('close', () => dialog.remove());
