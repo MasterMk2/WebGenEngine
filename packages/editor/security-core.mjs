@@ -86,7 +86,7 @@ export function itemWords(item, now, thisYear = null) {
       return { title: 'セットアップ用パスフレーズ', text: 'セットアップ用パスフレーズのファイル（first-admin.txt）がサーバーに残っています。もう使えませんが、サーバー管理者に削除してもらってください。' };
     case 'files': {
       const title = '本体ファイル';
-      if (item.state !== 'checked') return { title, text: 'このサーバーの置き方では、本体ファイルの確認は行いません（照らし合わせるファイルの一覧がありません）。' };
+      if (item.state !== 'checked') return { title, text: 'このサーバーでは、本体ファイルの確認は行いません（照らし合わせるファイルの一覧がありません）。' };
       const checked = item.checkedAt ? `（${when(item.checkedAt, thisYear)} に確認）` : '';
       // The kit's time is UTC ("2026-12-09T15:00:00Z"): its day as here.
       const madeAt = item.made ? new Date(item.made) : null;
@@ -195,7 +195,7 @@ export const moveRefusal = (reason) => ({
   changed: '隔離したファイルの内容が変わっているため、復元できませんでした。何も変更していません。',
   'move-failed': 'ファイルを移動できませんでした。サーバーのフォルダの書き込み権限を確認してください。何も変更していません。',
   busy: 'ほかの隔離か復元を実行中です。少し待ってから、もう一度押してください。',
-  'no-list': 'このサーバーの置き方では、隔離はできません。',
+  'no-list': 'このサーバーでは、隔離はできません。',
   // The window that asks who one is was closed without confirming.
   reauth: '本人確認が完了しなかったため、何も変更していません。',
 }[reason] ?? null);

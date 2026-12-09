@@ -220,9 +220,10 @@ final class Integrity
             }
             $findings[] = $link ? $this->finding('home', $rel, 'link') : $this->finding('home', $rel, 'unknown', $this->kindOf($rel, $script, true));
         }
-        // settings.php: the operator's, so not compared; but it runs, so it holds values only.
+        // settings.php: the operator's, so not compared; but it runs, so it holds values only. (Read with
+        // PHP's tokenizer; a server built without it is not told of this, rather than told always.)
         $settings = $this->home . '/settings.php';
-        if (is_file($settings) && !self::settingsAreValues((string) @file_get_contents($settings))) {
+        if (is_file($settings) && function_exists('token_get_all') && !self::settingsAreValues((string) @file_get_contents($settings))) {
             $findings[] = $this->finding('home', 'settings.php', 'settings');
         }
         // The editor's public folder: its index.php and .htaccess by their own parts; scripts and
