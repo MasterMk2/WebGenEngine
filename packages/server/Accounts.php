@@ -331,6 +331,23 @@ final class Accounts
         return ['ok' => true, 'token' => $this->newSession($key, $agent, $second), 'account' => self::account($key, (string) $user['role'])];
     }
 
+    /**
+     * A session for someone whose passkey was just verified (Passkeys.php, passkey.md §2.2): it
+     * counts as both steps, as a password with a code does, and the name's failures are cleared as
+     * that clears them. Null when there is no such person or they are disabled.
+     *
+     * @return array{token: string, account: array}|null
+     */
+    public function openVerified(string $name, string $agent = ''): ?array
+    {
+        $user = $this->row('SELECT role, disabled FROM users WHERE name = ?', [$name]);
+        if ($user === null || (int) $user['disabled'] === 1) {
+            return null;
+        }
+        $this->run('DELETE FROM login_attempts WHERE name = ?', [$name]);
+        return ['token' => $this->newSession($name, $agent, true), 'account' => self::account($name, (string) $user['role'])];
+    }
+
     // One's own new password needs the one in use, and ends every session of theirs; the one
     // asking gets a new session (signing in again, in effect), marked as theirs was ($token's):
     // never more than it was, so a session that did not pass the second step does not become one.

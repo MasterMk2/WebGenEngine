@@ -102,6 +102,11 @@ final class Standalone
         ['POST', '#^/api/account/second-factor/(?:begin|confirm|recovery-codes|remove)$#D', 'signed-in'],
         ['POST', '#^/api/account/sessions/(?:' . Accounts::SESSION_ID . '/end|end-others)$#D', 'signed-in'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/second-factor$#D', 'admin'],
+        // Passkeys (Passkeys.php, passkey.md §3): signing in with one, and one's own, added and deleted
+        // after confirming who one is.
+        ['POST', '#^/api/login/passkey(?:/begin)?$#D', 'open'],
+        ['GET', '#^/api/account/passkeys$#D', 'signed-in'],
+        ['POST', '#^/api/account/passkeys(?:/begin|/\d{1,9}/delete)?$#D', 'signed-in'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -229,6 +234,8 @@ final class Standalone
          * checked) are turned on where the site shares the editor's origin too (§8.3); null: none
          */
         private readonly ?Plugins $plugins = null,
+        /** Signing in with a passkey, and one's own (passkey.md); null: those ways are not here */
+        private readonly ?Passkeys $passkeys = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -495,6 +502,10 @@ final class Standalone
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);
         }
+        // Passkeys, before the other ways under /api/account/ (passkey.md). The rows say which paths.
+        if (str_starts_with($target, '/api/login/passkey') || str_starts_with($target, '/api/account/passkeys')) {
+            return $this->passkeys === null ? self::json(404, ['ok' => false, 'reason' => 'not-found']) : $this->passkey($method, $target, $body, $headers, $token, $account);
+        }
         if ($target === '/api/logout') {
             if ($token !== null) {
                 $this->accounts->signOut($token);
@@ -611,6 +622,31 @@ final class Standalone
             return self::failed($result['reason'], 422);
         }
         return self::json(200, ['ok' => true, 'account' => $result['account']], ['Set-Cookie' => $this->cookieFor($result['token'])]);
+    }
+
+    // Passkeys answers (passkey.md); here, its cookies: the session's once someone signed in with a
+    // passkey (the one the browser brought ends, as at signing in), or the one a sign-in's challenge is
+    // bound to, named and kept as the session's is. Its origin is the one this request's Host is for.
+    private function passkey(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
+    {
+        $bound = str_replace('-session', '-passkey', $this->cookie);
+        $origin = $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
+        $r = $this->passkeys->answer($method, $target, $body, $account, $token, $origin, self::cookieOf($headers['cookie'] ?? '', $bound), (string) ($headers['user-agent'] ?? ''));
+        if (array_key_exists('actor', $r)) {
+            $this->actor = $r['actor'];
+        }
+        $reason = $r['body']['reason'] ?? '';
+        $reply = $r['body'] + (($r['body']['ok'] ?? false) === false && isset(self::MESSAGES[$reason]) ? ['message' => self::MESSAGES[$reason]] : []);
+        $cookie = [];
+        if (isset($r['session'])) {
+            if ($token !== null) {
+                $this->accounts->signOut($token);
+            }
+            $cookie = ['Set-Cookie' => $this->cookieFor($r['session'])];
+        } elseif (isset($r['binding'])) {
+            $cookie = ['Set-Cookie' => $bound . '=' . $r['binding'] . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . intdiv(Passkeys::CHALLENGE_MS, 1000)];
+        }
+        return self::json($r['status'], $reply, $cookie);
     }
 
     // ------------------------------------------------------------ one's own second step and sessions (§10)

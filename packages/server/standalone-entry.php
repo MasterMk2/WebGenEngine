@@ -103,6 +103,8 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
+// Signing in with a passkey (docs/design/passkey.md).
+require __DIR__ . '/Passkeys.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
@@ -111,6 +113,7 @@ use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\Standalone;
@@ -345,6 +348,8 @@ $standalone = new Standalone(
     siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
+    // Signing in with a passkey, on top of the second step (passkey.md).
+    passkeys: new Passkeys($db, $accounts),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
