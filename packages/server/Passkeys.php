@@ -387,55 +387,77 @@ final class Passkeys
         if ($challenge === null) {
             return self::refuse('passkey-invalid');
         }
-        $taken = $this->takeChallenge($challenge, $token, $rpId, $name);
-        if ($taken === null) {
+        if (!self::madeIn($this->db)) {
             return self::refuse('passkey-expired');
-        }
-        try {
-            $at = 0;
-            $attestation = Cbor::item($object, $at);
-        } catch (CborError) {
-            return self::refuse('passkey-invalid');
-        }
-        $keys = is_array($attestation) ? array_keys($attestation) : [];
-        sort($keys);
-        if ($at !== strlen($object) || $keys !== ['attStmt', 'authData', 'fmt'] || !$attestation['authData'] instanceof CborBytes) {
-            return self::refuse('passkey-invalid');
-        }
-        // "none" only: nothing about the make of the authenticator is checked or kept (passkey.md §2.3).
-        if ($attestation['fmt'] !== 'none' || $attestation['attStmt'] !== []) {
-            return self::refuse('passkey-attestation');
-        }
-        $auth = self::authData($attestation['authData']->value, $rpId, true);
-        $key = $auth === null ? null : self::publicKey($auth['key']);
-        if ($auth === null || $key === null || !hash_equals($auth['credential'], $id)) {
-            return self::refuse('passkey-invalid');
         }
         $ways = array_values(array_unique(array_filter($transports, static fn (mixed $t): bool => in_array($t, self::TRANSPORTS, true))));
         $credential = self::b64($id);
-        $done = $this->write(function () use ($name, $credential, $taken, $rpId, $key, $auth, $label, $ways): array {
+        // The challenge taken and the passkey written under one lock (the re-review's I3): a clean-up
+        // (removeAll) goes before it, and the challenge is gone, or waits for it, and the passkey goes
+        // with the others. A refusal still uses the challenge up (it is taken once), so it is kept too.
+        $done = $this->write(function () use ($challenge, $token, $name, $object, $id, $credential, $rpId, $label, $ways): array {
+            $taken = $this->takeChallenge($challenge, $token, $rpId, $name);
+            if ($taken === null) {
+                return ['ok' => true, 'refused' => 'passkey-expired'];
+            }
+            $checked = self::attested($object, $id, $rpId);
+            if (isset($checked['refused'])) {
+                return ['ok' => true] + $checked;
+            }
+            ['auth' => $auth, 'key' => $key] = $checked;
             // Not to someone whose second step went meanwhile (passkeys sit on top of it).
             if (!$this->accounts->hasSecondFactor($name)) {
-                return ['ok' => false, 'reason' => 'passkey-needs-second-factor'];
+                return ['ok' => true, 'refused' => 'passkey-needs-second-factor'];
             }
             if ((int) $this->value('SELECT COUNT(*) FROM passkeys WHERE user = ?', [$name]) >= self::PER_PERSON) {
-                return ['ok' => false, 'reason' => 'passkey-limit'];
+                return ['ok' => true, 'refused' => 'passkey-limit'];
             }
             // One passkey is one person's: the credential is never registered twice.
             if ($this->value('SELECT 1 FROM passkeys WHERE credential = ?', [$credential]) !== null) {
-                return ['ok' => false, 'reason' => 'passkey-exists'];
+                return ['ok' => true, 'refused' => 'passkey-exists'];
             }
             $this->run('INSERT INTO passkeys (user, credential, user_handle, rp_id, public_key, alg, sign_count, name, transports, synced, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [
                 $name, $credential, (string) $taken['user_handle'], $rpId, $key['pem'], $key['alg'], $auth['count'], $label, implode(',', $ways), ($auth['flags'] & self::BE) !== 0 ? 1 : 0, ($this->now)(),
             ]);
             return ['ok' => true, 'id' => (int) $this->db->lastInsertId()];
         });
-        if (!$done['ok']) {
-            return self::refuse($done['reason']);
+        if (isset($done['refused'])) {
+            return self::refuse($done['refused']);
         }
         $made = array_values(array_filter($this->listOf($name, $rpId)['passkeys'], static fn (array $p): bool => $p['id'] === $done['id']));
         $this->told($name, $made[0]);
         return ['status' => 200, 'body' => ['ok' => true, 'passkey' => $made[0]]];
+    }
+
+    /**
+     * A registration's attestationObject, read: its authenticatorData for this site with the credential
+     * $id and the key ({auth, key}), or why not ({refused}). Reads only; nothing written.
+     *
+     * @return array{auth: array, key: array}|array{refused: string}
+     */
+    private static function attested(string $object, string $id, string $rpId): array
+    {
+        try {
+            $at = 0;
+            $attestation = Cbor::item($object, $at);
+        } catch (CborError) {
+            return ['refused' => 'passkey-invalid'];
+        }
+        $keys = is_array($attestation) ? array_keys($attestation) : [];
+        sort($keys);
+        if ($at !== strlen($object) || $keys !== ['attStmt', 'authData', 'fmt'] || !$attestation['authData'] instanceof CborBytes) {
+            return ['refused' => 'passkey-invalid'];
+        }
+        // "none" only: nothing about the make of the authenticator is checked or kept (passkey.md §2.3).
+        if ($attestation['fmt'] !== 'none' || $attestation['attStmt'] !== []) {
+            return ['refused' => 'passkey-attestation'];
+        }
+        $auth = self::authData($attestation['authData']->value, $rpId, true);
+        $key = $auth === null ? null : self::publicKey($auth['key']);
+        if ($auth === null || $key === null || !hash_equals($auth['credential'], $id)) {
+            return ['refused' => 'passkey-invalid'];
+        }
+        return ['auth' => $auth, 'key' => $key];
     }
 
     // One's own, after confirming who one is. Every other session of theirs ends, as when the password
@@ -719,26 +741,22 @@ final class Passkeys
     }
 
     // A registration's challenge row, taken away (each is answered once, whatever follows), when it is
-    // the one given to this session ($token), for this site and person, in time; else null.
+    // the one given to this session ($token), for this site and person, in time; else null. Inside the
+    // write lock the passkey is written under (register).
     private function takeChallenge(string $challenge, string $token, string $rpId, string $user): ?array
     {
-        if (!self::madeIn($this->db)) {
+        $hash = hash('sha256', $challenge);
+        $row = $this->row("SELECT challenge_hash, binding, user, user_handle, rp_id, created_at FROM passkey_challenges WHERE challenge_hash = ? AND purpose = 'register'", [$hash]);
+        if ($row === null) {
             return null;
         }
-        $hash = hash('sha256', $challenge);
-        return $this->write(function () use ($hash, $token, $rpId, $user): array {
-            $row = $this->row("SELECT challenge_hash, binding, user, user_handle, rp_id, created_at FROM passkey_challenges WHERE challenge_hash = ? AND purpose = 'register'", [$hash]);
-            if ($row === null) {
-                return ['ok' => true, 'row' => null];
-            }
-            $this->run('DELETE FROM passkey_challenges WHERE challenge_hash = ?', [$hash]);
-            $good = hash_equals((string) $row['challenge_hash'], $hash)
-                && hash_equals((string) $row['binding'], hash('sha256', $token))
-                && $row['rp_id'] === $rpId
-                && ($this->now)() - (int) $row['created_at'] < self::CHALLENGE_MS
-                && $row['user'] === $user;
-            return ['ok' => true, 'row' => $good ? $row : null];
-        })['row'];
+        $this->run('DELETE FROM passkey_challenges WHERE challenge_hash = ?', [$hash]);
+        $good = hash_equals((string) $row['challenge_hash'], $hash)
+            && hash_equals((string) $row['binding'], hash('sha256', $token))
+            && $row['rp_id'] === $rpId
+            && ($this->now)() - (int) $row['created_at'] < self::CHALLENGE_MS
+            && $row['user'] === $user;
+        return $good ? $row : null;
     }
 
     // The key sign-ins' challenges are made with (signInChallenge), made with the tables; null before.

@@ -869,6 +869,52 @@ $again = (int) $vdb->query('SELECT MAX(id) FROM passkeys')->fetchColumn();
 check($status === 200 && $last > 0 && $again > $last && ($body['newPasskeys'][0]['id'] ?? null) === $again, "the newest passkey deleted, the next one added gets a new number ({$last}, then {$again}), told of at signing in");
 $told = [];
 
+// ------------------------------------------------- part 9d: a clean-up while a registration is finished (the re-review's I3)
+
+// Wherever the clean-up (removeAll) falls while the answer to a registration is being finished, no
+// passkey is left: taking the challenge and writing the passkey are one lock, which the clean-up
+// either goes before (the challenge is gone) or waits for (the passkey is deleted with the others).
+// $beforeBegin runs before each write lock is taken on this connection.
+final class LockWatchingPdo extends PDO
+{
+    public ?\Closure $beforeBegin = null;
+
+    public function exec(string $statement): int|false
+    {
+        if ($statement === 'BEGIN IMMEDIATE' && $this->beforeBegin !== null) {
+            ($this->beforeBegin)();
+        }
+        return parent::exec($statement);
+    }
+}
+foreach ([1, 2, 3] as $at) {
+    $hdb = new LockWatchingPdo('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $hdb->exec('PRAGMA foreign_keys = ON');
+    $haccounts = new Accounts($hdb, $now, hashOptions: $cheap);
+    $haccounts->addUser('victim', 'editor', 'victim-password-1');
+    $hsecret = $enable($haccounts, 'victim', 'victim-password-1');
+    $hp = new Passkeys($hdb, $haccounts, $now);
+    $begun = $hp->answer('POST', '/api/account/passkeys/begin', (string) json_encode(['password' => 'victim-password-1', 'current' => $code($hsecret)]), ['name' => 'victim'], 'a-session', $origin, [], '');
+    $answer = (new TestAuthenticator(-7))->register($rpId, $origin, (string) ($begun['body']['publicKey']['challenge'] ?? ''));
+    // The clean-up, just before the finish's lock number $at (after the finish, where it has fewer).
+    $locks = 0;
+    $cleaned = false;
+    $hdb->beforeBegin = static function () use (&$locks, &$cleaned, $at, $hdb, $hp): void {
+        if (++$locks === $at) {
+            $hdb->beforeBegin = null;
+            $hp->removeAll('victim');
+            $cleaned = true;
+        }
+    };
+    $done = $hp->answer('POST', '/api/account/passkeys', (string) json_encode(['name' => 'ノート'] + $answer), ['name' => 'victim'], 'a-session', $origin, [], '');
+    $hdb->beforeBegin = null;
+    if (!$cleaned) {
+        $hp->removeAll('victim');
+    }
+    $left = (int) $hdb->query('SELECT COUNT(*) FROM passkeys')->fetchColumn();
+    check(($begun['status'] ?? null) === 200 && $left === 0, "a clean-up before the finish's write lock {$at} (" . ($cleaned ? 'while it is finished' : 'after it') . ") leaves no passkey ({$done['status']}, {$left} left)");
+}
+
 // ------------------------------------------------- part 10: a site where no one ever registered one
 
 [$fsa, $faccounts, $fdb] = $serve(['http://localhost:8961']);
