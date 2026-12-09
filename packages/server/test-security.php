@@ -1217,11 +1217,16 @@ $n2site = "{$tmp}/review/n2-site";
 mkdir($n2site, 0775, true);
 file_put_contents("{$n2site}/.htaccess", 'AddHandler application/x-httpd-php .jpg ' . Htaccess::site());
 $state = $try('N2 the site', static fn (): array => Security::siteState($n2site, 'auto', []));
-check(($state['level'] ?? null) === 'alert', "N2 the site's .htaccess with a directive on the mark's line: an alert: " . json_encode($state));
+check(($state['level'] ?? null) === 'alert' && ($state['state'] ?? null) === 'changed', "N2 the site's .htaccess with a directive on the mark's line: changed: " . json_encode($state));
+// A script put there too does not make it the site's own PHP (skipped, a notice): the block was here.
+file_put_contents("{$n2site}/x.php", '<?php');
+$state = $try('N2 the site with a script', static fn (): array => Security::siteState($n2site, 'auto', []));
+check(($state['level'] ?? null) === 'alert' && ($state['state'] ?? null) === 'changed', "N2 the same with a script in the folder: changed all the same: " . json_encode($state));
 Htaccess::ensureSite($n2site, 'auto');
 $written = (string) file_get_contents("{$n2site}/.htaccess");
 $state = $try('N2 the site written again', static fn (): array => Security::siteState($n2site, 'auto', []));
-check(preg_match_all('/^# BEGIN WebGenEngine$/m', $written) === 1 && str_starts_with($written, 'AddHandler application/x-httpd-php .jpg # BEGIN WebGenEngine') && ($state['state'] ?? null) === 'outside' && in_array('AddHandler', array_column($state['detail'] ?? [], 'what'), true), 'N2 writing the block again finds the marks by the same rule: a block of its own, and the line before told of: ' . json_encode($state));
+check(preg_match_all('/^# BEGIN WebGenEngine$/m', $written) === 1 && str_starts_with($written, 'AddHandler application/x-httpd-php .jpg # BEGIN WebGenEngine') && ($state['state'] ?? null) === 'outside' && in_array('AddHandler', array_column($state['detail'] ?? [], 'what'), true), 'N2 the next publish writes the block again, the script there or not, and the line before is told of: ' . json_encode($state));
+unlink("{$n2site}/x.php");
 
 // N3: a RewriteRule's flags in quotes, as Apache reads its arguments.
 $siteWith = static function (string $after) use ($n2site, $try): ?array {
@@ -1244,10 +1249,14 @@ check(($siteWith("<Files \"x.php\">\nRequire all denied\n</Files>\n")['state'] ?
 // for the folder (<Limit>, <IfModule> around it) does not win over it.
 check(($siteWith("AuthType Basic\nAuthName \"members\"\nAuthUserFile /srv/.htpasswd\n<Limit GET POST>\nRequire valid-user\n</Limit>\n<IfModule mod_authz_core.c>\nRequire all granted\n</IfModule>\n")['state'] ?? null) === 'ok', "N4 the folder's own password and grants: fine");
 
-// More ways of running a file from a .htaccess: PHP's settings by the environment, suPHP's own.
-foreach (["SetEnv PHP_VALUE \"auto_prepend_file=/srv/x.jpg\"\n", "SetEnv PHPRC /srv/x\n", "suPHP_ConfigPath /srv/x\n"] as $line) {
-    check(($siteWith($line)['state'] ?? null) === 'outside', 'running by the environment or suPHP: told of: ' . trim($line));
+// After the second review: a directive's name in quotes (Apache takes it as an argument) and a form
+// feed before it (Apache skips it as a space) run a file all the same.
+foreach (["\"AddHandler\" application/x-httpd-php .jpg\n" => 'AddHandler', "'AddHandler' application/x-httpd-php .jpg\n" => 'AddHandler', "\fAddHandler application/x-httpd-php .jpg\n" => 'AddHandler', "\"<Files\" \"x.php\">\nRequire all granted\n</Files>\n" => '<Files> Require all granted', "\"<FilesMatch\" \"^x\\.php$\">\n\"Require\" all granted\n\"</FilesMatch>\"\n" => '<FilesMatch> Require all granted'] as $line => $what) {
+    $state = $siteWith($line);
+    check(($state['state'] ?? null) === 'outside' && array_column($state['detail'] ?? [], 'what') === [$what], 'a name in quotes or after a form feed: told of: ' . json_encode($line) . ' ' . json_encode($state));
 }
+check($editorWith('', "\"RewriteEngine\" Off\n") === ['RewriteEngine'], "a name in quotes in the editor's folder: told of");
+check(($siteWith("\f# a comment\n")['state'] ?? null) === 'ok', 'a comment after a form feed is a comment');
 
 // N5: a stranger whose name has a backslash (a plain name where folders are split by "/") is moved aside and back.
 if (DIRECTORY_SEPARATOR === '/') {
