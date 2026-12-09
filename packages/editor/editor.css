@@ -1033,3 +1033,39 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* The lists' and the admins' pages: their many ways in wrap onto more rows on a narrow screen, each kept whole. */
 .posts-body .toolbar .group.end { flex-wrap: wrap; row-gap: 2px; }
 .posts-body .toolbar .group.end > .link { white-space: nowrap; }
+/* Reading a WordPress theme's theme.json into the draft (theme-import.mjs; docs/design/theme-import.md §5):
+   folded under the schemes, each change on its own rows (what, from → to, why) so a phone needs no table. */
+.look-import .import-box { display: grid; gap: 10px; margin: 0; padding: 12px 16px 16px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.import-box > .posts-hint, .import-box .import-block .posts-hint { margin: 0; }
+.import-pick input[type="file"] { max-width: 100%; min-height: 36px; }
+.import-refused { margin: 0; padding-left: 1.2em; color: var(--danger); }
+.import-refused[hidden], .import-styles[hidden], .import-result[hidden], .import-report[hidden] { display: none; }
+.import-styles { display: grid; gap: 6px; }
+.import-styles h3, .import-block h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.import-style-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 6px; }
+.import-result { display: grid; gap: 14px; min-width: 0; }
+.import-block { display: grid; gap: 6px; min-width: 0; }
+.import-changes, .import-fonts, .import-group ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.import-changes > li, .import-fonts > li, .import-group li { display: grid; gap: 2px; align-content: start; padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+/* Many changes: side by side where there is room, so the list stays short on a wide screen. */
+.import-changes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); column-gap: 20px; }
+.import-what { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; overflow-wrap: anywhere; }
+.import-values { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.import-arrow { color: var(--muted); font-family: inherit; }
+.import-why { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.import-bad { color: var(--warn); }
+.import-swatch { flex: none; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 3px; }
+.import-readable { display: grid; gap: 4px; }
+.import-readable p { margin: 0; }
+.import-readable ul { margin: 0; padding-left: 1.2em; }
+.import-apply { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.import-apply button { min-height: 40px; }
+.import-apply button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+.import-apply button[hidden] { display: none; }
+.import-apply .posts-status { flex: 1 1 16em; }
+.import-apply .posts-status.ok { color: var(--ok); }
+.import-report > summary { min-height: 36px; }
+.import-report-body { display: grid; gap: 12px; }
+.import-report-body > .posts-hint { margin: 0; }
+.import-group { display: grid; gap: 4px; }
+.import-group h4 { margin: 0; font-size: 13px; }
