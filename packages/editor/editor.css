@@ -98,6 +98,11 @@ button.danger { color: var(--danger); }
 }
 .guide { position: absolute; pointer-events: none; background: #e37400; border-radius: 2px; }
 .guide.insert { background: var(--accent); }
+/* While dragging (align.md §2): every slot of the box faintly, and the line its group aligns on, dashed. */
+.guide.slot { opacity: 0.3; }
+.guide.align { border-radius: 0; background: none; }
+.guide.align.v { background: repeating-linear-gradient(to bottom, #c2185b 0 6px, transparent 6px 10px); }
+.guide.align.h { background: repeating-linear-gradient(to right, #c2185b 0 6px, transparent 6px 10px); }
 
 /* Toolbar of the selected block, the insertion point and its menu: siblings of the overlay,
    so they keep their clicks while the overlay captures the pointer or steps aside. */
@@ -258,6 +263,31 @@ button.danger { color: var(--danger); }
 .history .note { margin: 0 0 8px; }
 .history .live { color: var(--ok); font-weight: 600; }
 .history .live-note { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+/* The layout check (align.md §3.2): a finding to a row, its words, then 選択 and 修正; the count on its button. */
+/* On a phone's width the editor's end group (with the layout button) wraps, its buttons' words kept
+   whole. The other screens' toolbars are left as they were. */
+@media (max-width: 640px) { .group.end:has(#layout-toggle) { flex-wrap: wrap; justify-content: flex-end; } .group.end:has(#layout-toggle) > button { white-space: nowrap; } }
+#layout-toggle .count:not(:empty) { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--warn); color: #fff; font-size: 12px; }
+.layout-check .empty { margin: 0; color: var(--muted); }
+.layout-check li { align-items: flex-start; }
+.layout-check li > span:first-child { overflow-wrap: anywhere; }
+.layout-check li > span .note { display: block; margin-top: 2px; }
+.layout-check li button { flex: none; min-height: 28px; }
+.layout-check .fix-all { margin-top: 10px; min-height: 32px; }
+/* "まとめて修正": the findings to choose, the page before and after, and 適用. */
+.align-dialog { width: min(60em, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; overflow: auto; }
+.align-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.align-dialog h2 { margin: 0 0 4px; font-size: 16px; }
+.align-dialog .note { margin: 0 0 8px; font-size: 13px; }
+.align-choices { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; max-height: 30vh; overflow: auto; }
+.align-choices li { display: flex; align-items: flex-start; gap: 8px; }
+.align-choices input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; }
+.align-choices label { overflow-wrap: anywhere; }
+.align-choices label .note { display: block; margin: 2px 0 0; }
+.align-dialog iframe { display: block; width: 100%; height: min(50vh, 420px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.align-diff { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.align-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.align-actions button { min-height: 36px; }
 .props h2 { margin: 0 0 8px; font-size: 15px; display: flex; align-items: baseline; gap: 8px; }
 .props h2 code { font: 12px var(--mono); color: var(--muted); }
 .props .empty { margin: 0; color: var(--muted); }
