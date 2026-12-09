@@ -1188,6 +1188,78 @@ for ($i = 0; $i < 1500; $i++) {
 $manyFound = found($try('6 many findings', static fn (): array => (new Integrity($h, $p, $d, null, $now))->check('screen')) ?? []);
 check(count($manyFound) === 1001 && in_array('data::incomplete', $manyFound, true), '6 a place gives a thousand findings at most, then says it was not looked through: ' . count($manyFound));
 
+// ------------------------------------------------- part 8: the second review of 2026-12-10 (reading a .htaccess as Apache does)
+
+// N1: Apache joins a line to the next only when its very last character is "\": after "\ " (a space
+// after it) it does not, so the next line is a directive. "\\" it joins (a server of another kind
+// may not). The check reads such lines both ways and tells of what either reading finds.
+[$h, $p, $d] = $fresh('n1');
+$n1 = new Integrity($h, $p, $d, null, $now);
+$editorWith = static function (string $before, string $after = '') use ($p, $n1, $whats, $try): array {
+    file_put_contents("{$p}/.htaccess", $before . Htaccess::editor() . $after);
+    return $whats($try('N1 a .htaccess', static fn (): array => $n1->check('screen')));
+};
+check($editorWith("# server settings \\ \nRewriteEngine On\n# server settings \\ \nRewriteRule ^logo\\.jpg$ - [L]\n", "\n# PHP version \\ \nAddHandler application/x-httpd-php .jpg\n") === ['RewriteEngine', 'RewriteRule', 'AddHandler'], 'N1a lines after a comment ending in "\\ " (a space after the backslash) are directives: told of');
+check($editorWith("# server settings \\\\\nRewriteEngine On\n", "\n# PHP version \\\\\nAddHandler application/x-httpd-php .jpg\n") === ['RewriteEngine', 'AddHandler'], 'N1b lines after a comment ending in "\\\\" (joined by Apache, maybe not by another server): told of');
+check($editorWith("# server settings \\ \n<IfModule !mod_rewrite.c>\n", "</IfModule>\n") === ['<IfModule>'], 'N1c the block inside a section opened after a "\\ " line: told of');
+check($editorWith("# a comment \\\nAddHandler application/x-httpd-php .jpg\n") === ['AddHandler'], 'N1 a line Apache joins to a comment above is told of all the same (read both ways)');
+check($editorWith('', "Set\\\nHandler application/x-httpd-php\n") === ['SetHandler'], 'N1 a directive cut over two lines is still read joined');
+
+// N2: the marks are WebGenEngine's only alone on their line: a directive before "# BEGIN WebGenEngine"
+// on the same line is outside the block (Apache runs it), and the block is then not found.
+[$h, $p, $d] = $fresh('n2');
+$n2 = new Integrity($h, $p, $d, null, $now);
+file_put_contents("{$p}/.htaccess", 'AddType application/x-httpd-php .jpg ' . Htaccess::editor());
+$checked = $try('N2 a directive on the mark\'s line', static fn (): array => $n2->check('screen'));
+check(in_array('public:.htaccess:changed', found($checked ?? []), true) && in_array('AddType', $whats($checked), true), 'N2 a directive before the mark on its line: the block is not WebGenEngine\'s, and the directive is told of: ' . json_encode([found($checked ?? []), $whats($checked)]));
+check(Integrity::block('AddType application/x-httpd-php .jpg ' . Htaccess::editor()) === null && Integrity::block("# keep\n" . Htaccess::editor()) === rtrim(Htaccess::editor(), "\n"), 'N2 block(): the marks alone on their lines only');
+$n2site = "{$tmp}/review/n2-site";
+mkdir($n2site, 0775, true);
+file_put_contents("{$n2site}/.htaccess", 'AddHandler application/x-httpd-php .jpg ' . Htaccess::site());
+$state = $try('N2 the site', static fn (): array => Security::siteState($n2site, 'auto', []));
+check(($state['level'] ?? null) === 'alert', "N2 the site's .htaccess with a directive on the mark's line: an alert: " . json_encode($state));
+Htaccess::ensureSite($n2site, 'auto');
+$written = (string) file_get_contents("{$n2site}/.htaccess");
+$state = $try('N2 the site written again', static fn (): array => Security::siteState($n2site, 'auto', []));
+check(preg_match_all('/^# BEGIN WebGenEngine$/m', $written) === 1 && str_starts_with($written, 'AddHandler application/x-httpd-php .jpg # BEGIN WebGenEngine') && ($state['state'] ?? null) === 'outside' && in_array('AddHandler', array_column($state['detail'] ?? [], 'what'), true), 'N2 writing the block again finds the marks by the same rule: a block of its own, and the line before told of: ' . json_encode($state));
+
+// N3: a RewriteRule's flags in quotes, as Apache reads its arguments.
+$siteWith = static function (string $after) use ($n2site, $try): ?array {
+    file_put_contents("{$n2site}/.htaccess", Htaccess::site() . $after);
+    return $try('a site .htaccess', static fn (): array => Security::siteState($n2site, 'auto', []));
+};
+foreach (["\"[H=application/x-httpd-php]\"", "'[H=application/x-httpd-php]'", '[handler=application/x-httpd-php]', '"[T=application/x-httpd-php]"'] as $flags) {
+    $state = $siteWith("RewriteEngine On\nRewriteRule \\.jpg$ - {$flags}\n");
+    check(($state['state'] ?? null) === 'outside', "N3 the site's RewriteRule with {$flags}: told of: " . json_encode($state));
+}
+check(($siteWith("RewriteEngine On\nRewriteRule ^old$ \"/new?type=1\" [R=301,L]\n")['state'] ?? null) === 'ok', "N3 the site's redirect is its own");
+
+// N4: a section that grants with another Require than "all granted".
+foreach (["<Files \"x.php\">\nRequire expr true\n</Files>\n", "<FilesMatch \"^x\\.php$\">\nRequire method GET POST\n</FilesMatch>\n", "<Files \"x.php\">\nRequire ip 0.0.0.0/0\n</Files>\n", "<Files \"x.php\">\n<RequireAny>\nRequire expr true\n</RequireAny>\n</Files>\n", "<If \"true\">\nRequire all granted\n</If>\n"] as $grant) {
+    $state = $siteWith($grant);
+    check(($state['state'] ?? null) === 'outside', 'N4 a section that grants (' . strtok(substr($grant, 0, strpos($grant, "\n</")), "\n") . '…): told of: ' . json_encode($state));
+}
+check(($siteWith("<Files \"x.php\">\nRequire all denied\n</Files>\n")['state'] ?? null) === 'ok', 'N4 a section that refuses: fine');
+// The block refuses in <FilesMatch>, which Apache applies after the folder's own lines: a password
+// for the folder (<Limit>, <IfModule> around it) does not win over it.
+check(($siteWith("AuthType Basic\nAuthName \"members\"\nAuthUserFile /srv/.htpasswd\n<Limit GET POST>\nRequire valid-user\n</Limit>\n<IfModule mod_authz_core.c>\nRequire all granted\n</IfModule>\n")['state'] ?? null) === 'ok', "N4 the folder's own password and grants: fine");
+
+// More ways of running a file from a .htaccess: PHP's settings by the environment, suPHP's own.
+foreach (["SetEnv PHP_VALUE \"auto_prepend_file=/srv/x.jpg\"\n", "SetEnv PHPRC /srv/x\n", "suPHP_ConfigPath /srv/x\n"] as $line) {
+    check(($siteWith($line)['state'] ?? null) === 'outside', 'running by the environment or suPHP: told of: ' . trim($line));
+}
+
+// N5: a stranger whose name has a backslash (a plain name where folders are split by "/") is moved aside and back.
+if (DIRECTORY_SEPARATOR === '/') {
+    [$h, $p, $d] = $fresh('backslash');
+    $n5 = new Integrity($h, $p, $d, null, $now);
+    put("{$p}/a\\b.php", '<?php');
+    $moved = $try('N5 moving aside', static fn (): array => $n5->quarantine((string) idOf($n5->check('screen'), 'public', 'a\\b.php'), 'chief'));
+    check(($moved['ok'] ?? false) === true && !file_exists("{$p}/a\\b.php"), 'N5 a name with a backslash is moved aside: ' . json_encode($moved['reason'] ?? null));
+    $back = $try('N5 putting back', static fn (): array => $n5->restore((string) ($moved['quarantined']['id'] ?? ''), 'chief'));
+    check(($back['ok'] ?? false) === true && is_file("{$p}/a\\b.php"), 'N5 and put back');
+}
+
 removeTree($tmp);
 
 foreach ($failures as $f) {
