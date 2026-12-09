@@ -14,21 +14,21 @@ test('where notices go, and the address waiting for its code', () => {
   assert.equal(addressLine({ address: 'hanako@example.jp' }), '通知先：hanako@example.jp（確認済み）');
   assert.equal(addressLine({ address: null }), 'メールアドレスは未登録です。');
   const until = new Date(2026, 11, 9, 10, 35).getTime();
-  assert.equal(pendingLine({ address: 'hanako@example.jp', until }), 'hanako@example.jp に確認コードを送信しました。メールに書かれた 6 桁のコードを、2026年12月9日 10:35 までに入力してください。');
+  assert.equal(pendingLine({ address: 'hanako@example.jp', until }), 'hanako@example.jp に確認コードを送信しました。メールに書かれた 6 桁の確認コードを、2026年12月9日 10:35 までに入力してください。');
   assert.equal(pendingLine(null), '');
 });
 
-test('a server that cannot send says why; one that can says nothing', () => {
+test('a server that cannot send says why, the setting\'s name after the words (wording.md §3.5); one that can says nothing', () => {
   assert.equal(notReadyNote({ ready: true }), '');
-  assert.match(notReadyNote({ ready: false, reason: 'no-from' }), /^このサーバーでは現在メールを送信できません。登録しても通知は届きません。送信者のアドレス/);
-  assert.match(notReadyNote({ ready: false, reason: 'smtp-no-tls' }), /openssl/);
-  assert.match(notReadyNote({ ready: false, reason: 'something-new' }), /管理者に連絡してください。$/);
+  assert.equal(notReadyNote({ ready: false, reason: 'no-from' }), 'このサーバーでは、現在メールを送信できません。送信者のアドレスが設定されていません（公開サイトのアドレスがドメイン名でないため）。サーバー管理者に、送信者のアドレスの設定を依頼してください（設定名: settings.php の mailFrom）。登録しても通知は届きません。');
+  assert.match(notReadyNote({ ready: false, reason: 'smtp-no-tls' }), /（詳細: PHP の openssl 拡張が無い）。登録しても通知は届きません。$/);
+  assert.match(notReadyNote({ ready: false, reason: 'something-new' }), /管理者に連絡してください。登録しても通知は届きません。$/);
 });
 
-test('how this server sends, in plain words for SMTP', () => {
-  assert.match(viaLine({ ready: true }), /^このサーバーの PHP のメール送信機能/);
+test('how this server sends, in plain words; the setting\'s name after them', () => {
+  assert.equal(viaLine({ ready: true }), 'このサーバーのメール送信機能で送信しています。外部のメールサーバー（SMTP）を経由して送信する設定は、サーバー管理者が行います（設定名: settings.php の smtp）。');
   const smtp = viaLine({ via: 'smtp', smtp: { host: 'smtp.example.jp', port: 587, security: 'starttls', auth: true } });
-  assert.equal(smtp.startsWith('SMTP（smtp.example.jp、ポート 587、STARTTLS、認証あり）で送信しています。SMTP は、外部のメールサーバーを経由して送信する方法です。'), true, smtp);
+  assert.equal(smtp, '外部のメールサーバー（SMTP）を経由して送信しています（サーバー: smtp.example.jp、ポート 587、暗号化 STARTTLS、認証あり）。設定はサーバー管理者が行います（設定名: settings.php の smtp）。');
   assert.doesNotMatch(smtp, /password|パスワード：/);
 });
 
@@ -36,7 +36,7 @@ test('the last notice not sent, and whether one went since', () => {
   const at = new Date(2026, 11, 9, 9, 0).getTime();
   assert.equal(lastLine(null, null), 'まだ通知を送信していません。');
   assert.equal(lastLine(null, at), '送信できなかった通知はありません（最後の送信：2026年12月9日 9:00）。');
-  assert.equal(lastLine({ at, kind: 'login', reason: 'smtp-auth' }, null), '最後に送信できなかった通知：2026年12月9日 9:00、ログインの通知（SMTP サーバーの認証に失敗しました（ユーザー名かパスワードが違います））。');
+  assert.equal(lastLine({ at, kind: 'login', reason: 'smtp-auth' }, null), '最後に送信できなかった通知：2026年12月9日 9:00、ログインの通知（外部のメールサーバー（SMTP）の認証に失敗しました（ユーザー名かパスワードが違います））。');
   assert.match(lastLine({ at, kind: 'form', reason: 'mail-failed' }, at + 60_000), /お問い合わせの通知.*その後の通知は送信できています（2026年12月9日 9:01）。$/);
   assert.equal(notSentWhy('limit'), '1 時間あたりの上限に達したため、送信しませんでした');
   assert.equal(notSentWhy('who-knows'), '送信の途中で停止しました');
