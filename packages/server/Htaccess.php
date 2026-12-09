@@ -170,7 +170,9 @@ final class Htaccess
             }
         }
         $current = is_file($dir . '/.htaccess') ? (string) @file_get_contents($dir . '/.htaccess') : '';
-        if ($mode !== true && !self::hasBegin($current)) {
+        // The mark anywhere, alone on its line or not (Security::siteState says "changed" then): a
+        // block of WebGenEngine's was here, so it is written again whatever is in the folder.
+        if ($mode !== true && !str_contains($current, self::BEGIN)) {
             $scripts = self::scriptsIn($dir, $skip);
             if ($scripts !== []) {
                 return ['state' => 'skipped', 'scripts' => $scripts ?? []];
@@ -217,12 +219,6 @@ final class Htaccess
             return [null, null];
         }
         return [$begin[0][1], $end[0][1] + strlen(self::END)];
-    }
-
-    /** Whether the file has a BEGIN mark alone on its line (a block of WebGenEngine's, whole or not). */
-    private static function hasBegin(string $current): bool
-    {
-        return preg_match(self::markLine(self::BEGIN), $current) === 1;
     }
 
     private static function markLine(string $mark): string

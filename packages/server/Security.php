@@ -343,6 +343,12 @@ final class Security
             $outside = Integrity::outsideProblems($text, false);
             return $item + ($outside === [] ? ['level' => 'ok', 'state' => 'ok'] : ['level' => 'alert', 'state' => 'outside', 'detail' => $outside]);
         }
+        // The mark, but not alone on its line (a directive before it, which Apache runs) or without
+        // its end: a block of WebGenEngine's was here and was changed, whatever scripts are there now.
+        // The next publish writes it again (Htaccess::ensureSite).
+        if (str_contains($text, Htaccess::BEGIN)) {
+            return $item + ['level' => 'alert', 'state' => 'changed'];
+        }
         $scripts = $mode === true ? [] : Htaccess::scriptsIn($dir, $skip);
         if ($scripts === []) {
             return $item + ['level' => 'alert', 'state' => 'missing'];

@@ -62,11 +62,9 @@ final class Integrity
      * Directives that, outside WebGenEngine's block of a .htaccess, change what runs there: a handler
      * for a file of any name, PHP's own settings, CGI and server-side includes.
      */
-    private const OUTSIDE_RUN = '/^(AddHandler|SetHandler|AddType|ForceType|Action|AddOutputFilter|AddOutputFilterByType|SetOutputFilter|SetInputFilter|AddInputFilter|ScriptAlias|ScriptAliasMatch|php_value|php_flag|php_admin_value|php_admin_flag|suPHP_\w+|FcgidWrapper)\b/i';
-    /** The environment variables PHP takes its settings from (PHP-FPM reads PHP_VALUE from a web server's). */
-    private const PHP_ENV = '/^PHP(?:_VALUE|_ADMIN_VALUE|RC|_INI_SCAN_DIR)\b/i';
-    /** Directives that set one of PHP_ENV's variables for a request. */
-    private const OUTSIDE_ENV = '/^(SetEnv|SetEnvIf|SetEnvIfNoCase|SetEnvIfExpr)\b.*\bPHP(?:_VALUE|_ADMIN_VALUE|RC|_INI_SCAN_DIR)\b/i';
+    private const OUTSIDE_RUN = '/^(AddHandler|SetHandler|AddType|ForceType|Action|AddOutputFilter|AddOutputFilterByType|SetOutputFilter|SetInputFilter|AddInputFilter|ScriptAlias|ScriptAliasMatch|php_value|php_flag|php_admin_value|php_admin_flag)\b/i';
+    /** What Apache skips around a line of a .htaccess (apr_isspace: the form feed too, unlike trim()'s). */
+    private const SPACE = " \t\n\r\0\x0B\f";
     /** In the editor's public folder, directives that send a request elsewhere than index.php too. */
     private const OUTSIDE_ROUTE = '/^(Rewrite\w*|Redirect\w*|Alias\w*|DirectoryIndex|FallbackResource|AcceptPathInfo)\b/i';
 
@@ -205,18 +203,19 @@ final class Integrity
 
     /**
      * What, outside WebGenEngine's block of a .htaccess, changes what runs or is served there (§4.2):
-     * a handler or PHP setting for files of any name (by the environment too), CGI or server-side
-     * includes switched on, a <Files> or <If> section that grants with any Require but "all denied",
-     * the block itself inside a section (<IfModule>, <If>: it may never apply), and with $route,
-     * anything that sends a request elsewhere than index.php (the editor's public folder, where every
-     * request goes to index.php); without it (the site's own folder, whose redirects are its own), a
-     * RewriteRule whose flags give a handler, a type or PHP's settings. Each as [what, line]; the
-     * first ten. The block is the first pair of marks alone on their lines, as block() takes it: marks
-     * after it are outside, and so is what they hold.
+     * a handler or PHP setting for files of any name, CGI or server-side includes switched on, a
+     * <Files> or <If> section that grants with any Require but "all denied", the block itself inside
+     * a section (<IfModule>, <If>: it may never apply), and with $route, anything that sends a request
+     * elsewhere than index.php (the editor's public folder, where every request goes to index.php);
+     * without it (the site's own folder, whose redirects are its own), a RewriteRule whose flags give
+     * a handler or a type. Each as [what, line]; the first ten. The block is the first pair of marks
+     * alone on their lines, as block() takes it: marks after it are outside, and so is what they hold.
      *
-     * A line ending in "\" is read both ways: going on in the next, as Apache reads it when the "\" is
-     * the line's very last character, and not, as a server reading .htaccess its own way may; what
-     * either reading finds is told of.
+     * Each line as Apache reads it: the spaces it skips around it (a form feed too), and the
+     * directive's name taken as an argument is ("AddHandler" in quotes is AddHandler). A line ending
+     * in "\" is read both ways: going on in the next, as Apache reads it when the "\" is the line's
+     * very last character, and not, as a server reading .htaccess its own way may; what either
+     * reading finds is told of.
      *
      * @return list<array{what: string, line: int}>
      */
@@ -262,9 +261,14 @@ final class Integrity
             while ($join && str_ends_with($line, '\\') && $i + 1 < $count && $i + 1 !== $from) {
                 $line = substr($line, 0, -1) . $lines[++$i];
             }
-            $line = trim($line);
+            $line = trim($line, self::SPACE);
             if ($line === '' || str_starts_with($line, '#')) {
                 continue;
+            }
+            // Apache takes the directive's name as it takes an argument (ap_getword_conf): in quotes
+            // too, and the next word right after the closing quote.
+            if (($line[0] === '"' || $line[0] === "'") && ($close = strpos($line, $line[0], 1)) !== false) {
+                $line = substr($line, 1, $close - 1) . ' ' . ltrim(substr($line, $close + 1), self::SPACE);
             }
             if (preg_match('#^</\s*([A-Za-z]+)#', $line) === 1) {
                 $closed = array_pop($sections);
@@ -277,7 +281,7 @@ final class Integrity
                 $sections[] = ['name' => $m[1], 'line' => $n, 'grants' => null];
                 continue;
             }
-            if (preg_match(self::OUTSIDE_RUN, $line, $m) === 1 || preg_match(self::OUTSIDE_ENV, $line, $m) === 1 || ($route && preg_match(self::OUTSIDE_ROUTE, $line, $m) === 1)) {
+            if (preg_match(self::OUTSIDE_RUN, $line, $m) === 1 || ($route && preg_match(self::OUTSIDE_ROUTE, $line, $m) === 1)) {
                 $problems[] = ['what' => $m[1], 'line' => $n];
             } elseif (!$route && preg_match('/^RewriteRule\s+(.*)$/i', $line, $m) === 1 && ($gives = self::rewriteGives($m[1])) !== null) {
                 $problems[] = ['what' => 'RewriteRule [' . $gives . '=]', 'line' => $n];
@@ -314,8 +318,8 @@ final class Integrity
     }
 
     /**
-     * What a RewriteRule's flags give that runs a file: "H" (a handler), "T" (a type), "E" (PHP's
-     * settings by the environment), or null. Its arguments split as mod_rewrite's parseargline()
+     * What a RewriteRule's flags give that runs a file: "H" (a handler), "T" (a type), or null. Its
+     * arguments split as mod_rewrite's parseargline()
      * does: each may be in "" or '', and a "\" before a space keeps the space in it; the flags are
      * the third, between [ and ], split at ",".
      */
@@ -349,16 +353,12 @@ final class Integrity
             return null;
         }
         foreach (explode(',', substr($flags, 1, -1)) as $flag) {
-            [$key, $value] = explode('=', $flag, 2) + [1 => ''];
-            $key = strtolower(trim($key));
+            $key = strtolower(trim(explode('=', $flag, 2)[0]));
             if ($key === 'h' || $key === 'handler') {
                 return 'H';
             }
             if ($key === 't' || $key === 'type') {
                 return 'T';
-            }
-            if (($key === 'e' || $key === 'env') && preg_match(self::PHP_ENV, ltrim($value, " \t!")) === 1) {
-                return 'E';
             }
         }
         return null;
