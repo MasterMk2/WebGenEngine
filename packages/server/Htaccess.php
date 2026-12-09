@@ -71,6 +71,12 @@ final class Htaccess
      * The published site: files only. No script runs and no folder is listed. With $notFound, the
      * address from the host's root of the site's page for addresses not found ("/fest/404.html",
      * site.md §11), which Apache then shows for them, keeping the status 404.
+     *
+     * Every answer says "X-Content-Type-Options: nosniff" where mod_headers is (standalone.md §8.2):
+     * a browser takes an uploaded picture or PDF for what its type says, never for a page or a script
+     * it may look like. "always" puts it on Apache's own answers too (403, the 404 page). The editor
+     * put inside the site's folder (B, C) gets it from here and from its PHP; PHP under mod_php puts
+     * its own in the other table, which the "unset" empties, so there is one, never two.
      */
     public static function site(?string $notFound = null): string
     {
@@ -87,6 +93,11 @@ final class Htaccess
             '<FilesMatch "^\.">',
             'Require all denied',
             '</FilesMatch>',
+            '# A browser takes each file for the type it is served as, never for another it may look like.',
+            '<IfModule mod_headers.c>',
+            'Header always set X-Content-Type-Options nosniff',
+            'Header unset X-Content-Type-Options',
+            '</IfModule>',
         ]);
     }
 

@@ -96,7 +96,7 @@
 | 対照 | `ok.txt`（乱数の印） | 印が読める。読めなければ、アドレスとフォルダの対応が分からないので、ほかの結果も信じない |
 | 編集画面の区画 | `editor/.htaccess`（一式の区画そのもの）と、印を返すだけの `editor/index.php` | `editor/probe` で印が返る（区画で 500 にならない・書き換えが効く・`index.php` が動く） |
 | 拒否の区画 | `deny/.htaccess`（一式の区画）と `deny/probe.txt` | 読めない（2xx でない） |
-| 公開サイトの区画 | `site/.htaccess`（`Htaccess::site()` の区画）と `site/index.html`（印） | 印が読める（`Options -Indexes` などで 500 にならない） |
+| 公開サイトの区画 | `site/.htaccess`（`Htaccess::site()` の区画）と `site/index.html`（印） | 印が読める（`Options -Indexes`、2026-12-10 からは `Header`（nosniff。`AllowOverride FileInfo` が要る。standalone.md §8.2）などで 500 にならない） |
 | 公開サイトの区画でスクリプトが止まること | 同じフォルダの `site/probe.php`（印を返す） | 読めない（要件 §3.3・調査メモ §5「書き出し先の `.php` が拒否されるか」） |
 
 `Htaccess::site()` の区画は一式のファイルには無い（WGE が書く）ので、ビルドが目録に入れておく（`siteBlock`）。

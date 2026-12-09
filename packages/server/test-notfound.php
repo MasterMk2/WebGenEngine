@@ -227,7 +227,10 @@ $i18n = null;
 
 // ------------------------------------------------- part 6: the site's .htaccess (standalone.md §8.2)
 
-check(Htaccess::site() === "# BEGIN WebGenEngine\n# The published site: pages and files only, no script runs here.\nOptions -Indexes\n<FilesMatch \"(?i)\\.(php[0-9]*|phtml|pht|phps|phar|cgi|pl|py|sh)$\">\nRequire all denied\n</FilesMatch>\n<FilesMatch \"^\\.\">\nRequire all denied\n</FilesMatch>\n# END WebGenEngine\n", 'without the page, the site\'s block is as before, byte for byte');
+// The block as it was written before 2026-12-10, without the type's header (standalone.md §8.2).
+$oldSiteBlock = "# BEGIN WebGenEngine\n# The published site: pages and files only, no script runs here.\nOptions -Indexes\n<FilesMatch \"(?i)\\.(php[0-9]*|phtml|pht|phps|phar|cgi|pl|py|sh)$\">\nRequire all denied\n</FilesMatch>\n<FilesMatch \"^\\.\">\nRequire all denied\n</FilesMatch>\n# END WebGenEngine\n";
+$nosniff = "<IfModule mod_headers.c>\nHeader always set X-Content-Type-Options nosniff\nHeader unset X-Content-Type-Options\n</IfModule>\n";
+check(Htaccess::site() === str_replace("# END WebGenEngine\n", "# A browser takes each file for the type it is served as, never for another it may look like.\n" . $nosniff . "# END WebGenEngine\n", $oldSiteBlock), 'without the page, the site\'s block is as before, byte for byte, with nosniff where mod_headers is');
 $withNf = Htaccess::site('/fest/404.html');
 check(str_contains($withNf, "\nErrorDocument 404 /fest/404.html\n") && preg_match('/[^\x0a\x20-\x7e]/', $withNf) !== 1 && !str_contains($withNf, 'php_'), 'with it, ErrorDocument 404 from the host\'s root, in ASCII');
 foreach (['404.html', '/fest/missing.html', '/fest dir/404.html', '/%E7%A5%AD/404.html', "/x\n/404.html", '//evil.example/404.html'] as $bad) {
@@ -251,6 +254,22 @@ $ht2 = $tmp . '/ht2';
 mkdir($ht2);
 file_put_contents($ht2 . '/form.php', '<?php');
 check(Htaccess::ensureSite($ht2, 'auto', [], '/404.html') === ['state' => 'skipped', 'scripts' => ['form.php']] && !is_file($ht2 . '/.htaccess'), '"auto" with a script of the site\'s own: nothing written, the page is not said to be shown');
+// A site whose block was written before nosniff (2026-12-10): the next time the block is looked at
+// (publishing, --rebuild, --add-admin, cron), it is written as it is now, the operator's lines and the
+// page for addresses not found kept, even with "auto" and a script of the site's own (§8.2: a block
+// there already is written again).
+$ht3 = $tmp . '/ht3';
+mkdir($ht3);
+file_put_contents($ht3 . '/form.php', '<?php');
+$ownLine = "# the operator's own\nAddType text/plain .log\n";
+file_put_contents($ht3 . '/.htaccess', $ownLine . "\n" . str_replace("Options -Indexes\n", "Options -Indexes\nErrorDocument 404 /404.html\n", $oldSiteBlock));
+$upgraded = Htaccess::ensureSite($ht3, 'auto', [], false);
+$htText = (string) file_get_contents($ht3 . '/.htaccess');
+check($upgraded === ['state' => 'written', 'notFound' => 'block'] && $htText === $ownLine . "\n" . Htaccess::site('/404.html') && str_contains($htText, $nosniff), 'an old block is written again with nosniff, under "auto" with the site\'s script too, its page for addresses not found and the operator\'s lines kept: ' . json_encode($upgraded));
+file_put_contents($ht3 . '/.htaccess', $oldSiteBlock);
+check(Htaccess::ensureSite($ht3, 'auto', [], null) === ['state' => 'written'] && file_get_contents($ht3 . '/.htaccess') === Htaccess::site(), 'and when publishing, the same');
+file_put_contents($ht3 . '/.htaccess', $oldSiteBlock);
+check(Htaccess::ensureSite($ht3, false, [], null) === ['state' => 'off'] && file_get_contents($ht3 . '/.htaccess') === $oldSiteBlock, 'siteHtaccess false leaves the file as it is, the old block too');
 
 // ------------------------------------------------- part 7: on its own (Standalone): publishing it writes the block
 
