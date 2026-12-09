@@ -58,6 +58,58 @@ export function slotGuide(axis, container, rects, k) {
   return { x1: x, y1: r.top, x2: x, y2: r.bottom };
 }
 
+// The lines of every slot of a container while dragging (docs/design/align.md §2): where the block may
+// go, the one it snaps to drawn over them. An empty container has its one slot.
+export function slotGuides(axis, container, rects) {
+  return Array.from({ length: rects.length + 1 }, (_, k) => slotGuide(axis, container, rects, k));
+}
+
+// Slot k as the block's place once it is there: `self` is where the dragged block is among the
+// container's blocks (-1 when it comes from elsewhere), as it is taken out of the count first.
+export function placeAfterDrop(k, self = -1) {
+  return self >= 0 && self < k ? k - 1 : k;
+}
+
+// The place (0-based, as placeAfterDrop gives it) in people's words: a grid's row and column, else the order.
+export function placeWords(type, props, place) {
+  if (type === 'Grid') {
+    const columns = Math.max(1, Number(props?.columns) || 1);
+    return `${Math.floor(place / columns) + 1} 行目・${(place % columns) + 1} 列目`;
+  }
+  return `${place + 1} 番目`;
+}
+
+const ACROSS = { start: '左揃え', center: '中央揃え', end: '右揃え', between: '両端揃え' };
+const UPDOWN = { start: '上揃え', center: '上下中央', end: '下揃え' };
+
+// The lines a group lines its blocks up on (R5's centre line and edges, align.md §2), in `box` (the
+// group's room inside its padding), with their words. A vertical group places across by `align`; a
+// horizontal one by `justify`, and up and down by `align`. None set, or stretched: no line.
+export function alignGuide(type, props = {}, box) {
+  const lines = [];
+  const words = [];
+  if (type !== 'Stack') return { lines, words };
+  const horizontal = props.direction === 'horizontal';
+  const across = horizontal ? props.justify : props.align;
+  const x = { start: box.left, center: (box.left + box.right) / 2, end: box.right }[across];
+  if (x !== undefined) lines.push({ x1: x, y1: box.top, x2: x, y2: box.bottom });
+  if (ACROSS[across] && (x !== undefined || across === 'between')) words.push(ACROSS[across]);
+  if (horizontal) {
+    const y = { start: box.top, center: (box.top + box.bottom) / 2, end: box.bottom }[props.align];
+    if (y !== undefined) {
+      lines.push({ x1: box.left, y1: y, x2: box.right, y2: y });
+      words.push(UPDOWN[props.align]);
+    }
+  }
+  return { lines, words };
+}
+
+// What the drag says (align.md §2): "ボタン → グループ（中央揃え）の 2 番目", or that it stays.
+export function dropWords({ name, container, align = [], place, stays = false }) {
+  const how = align.length > 0 ? `（${align.join('・')}）` : '';
+  return `${name} → ${container}${how}の ${place}${stays ? '（今の位置のまま）' : ''}`;
+}
+
 const startsWith = (path, prefix) => prefix.length <= path.length && prefix.every((v, i) => path[i] === v);
 
 // Converts "drop `from` into `parent` before tree index `index`" (counted in the current tree)

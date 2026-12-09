@@ -26,6 +26,8 @@ COPY packages/server/SiteFiles.php packages/server/
 COPY packages/server/EditionVisibility.php packages/server/StoppedPages.php packages/server/PrivateView.php packages/server/
 # The uploaded files listed to be chosen again (docs/design/media.md).
 COPY packages/server/Media.php packages/server/
+# A blog's categories and tags (docs/design/taxonomy.md).
+COPY packages/server/Taxonomy.php packages/server/
 
 # The built-in server, with a few workers so that one slow request does not hold the others.
 ENV WGE_DATA=/data WGE_SITE_DIR=/site PHP_CLI_SERVER_WORKERS=4
