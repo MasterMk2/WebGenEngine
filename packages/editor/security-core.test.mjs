@@ -5,7 +5,7 @@ process.env.TZ = 'Asia/Tokyo';
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserWords, findingWords, itemWords, markWords, moveRefusal, movedWords, placeWords, quarantineQuestion, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
+import { browserWords, findingWords, itemWords, markWords, moveRefusal, movedWords, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
 
 const now = Date.UTC(2026, 11, 9, 9, 0); // 18:00 in Tokyo
 const min = 60_000;
@@ -146,4 +146,25 @@ test('the windows and the refusals', () => {
   for (const reason of ['no-finding', 'no-quarantine', 'link', 'occupied', 'no-folder', 'changed', 'move-failed', 'busy', 'no-list', 'reauth']) assert.ok(moveRefusal(reason), reason);
   assert.match(moveRefusal('reauth'), /何も変更していません/);
   assert.equal(moveRefusal('forbidden'), null);
+});
+
+test('a refused restore says which file or folder, and what to do next', () => {
+  const q = { scope: 'public', path: 'sub/evil.php' };
+  const occupied = moveRefusal('occupied', q, true);
+  assert.match(occupied, /元の場所（編集画面の公開フォルダ \/ sub\/evil\.php）に同じ名前のファイルがあるため、復元できませんでした。/);
+  assert.match(occupied, /いまあるファイルを先に隔離するか削除してから、もう一度「復元」を押してください。/);
+  assert.match(moveRefusal('no-folder', q, true), /（編集画面の公開フォルダ \/ sub）がないため、復元できませんでした。.*そのフォルダを作成してから、もう一度「復元」を押してください。/);
+  assert.match(moveRefusal('no-folder', { scope: 'public', path: 'evil.php' }, true), /サーバー管理者に/);
+  assert.match(moveRefusal('changed', q, true), /復元せず、.*サーバー管理者に確認してもらってください。/);
+  // Every refusal says what to do: press again, ask, or that the list was read again.
+  for (const reason of ['no-finding', 'no-quarantine', 'link', 'occupied', 'no-folder', 'changed', 'move-failed', 'busy', 'unreadable']) {
+    for (const restoring of [false, true]) assert.match(moveRefusal(reason, q, restoring), /ください。|再読み込みしました。/, `${reason} ${restoring}`);
+  }
+  // Moving aside, a folder gone means the list is out of date: it is read again, and said so.
+  assert.match(moveRefusal('no-folder', q, false), /隔離できませんでした.*一覧を再読み込みしました。/);
+  assert.equal(refusalReloads('no-folder', false), true);
+  assert.equal(refusalReloads('no-folder', true), false);
+  // A file in the way is listed, to be moved aside first.
+  assert.equal(refusalReloads('occupied', true), true);
+  assert.equal(refusalReloads('changed', true), false);
 });
