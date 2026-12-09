@@ -144,6 +144,11 @@ echo 'ServerName localhost' > /etc/apache2/conf-enabled/wge-test-name.conf
 mkdir -p /tmp/wge-mail
 chown www-data:www-data /tmp/wge-mail
 printf 'sendmail_path = "%s %s/packages/server/catch-mail.php /tmp/wge-mail"\n' "$(command -v php)" "$PWD" > /usr/local/etc/php/conf.d/wge-test-mail.ini
+# SMTP goes to a fake server test-apache.php starts (fixtures/fake-smtp.php), its certificate made here
+# and trusted through PHP's own openssl.cafile only (docs/design/mail.md §16).
+php packages/server/fixtures/fake-smtp.php --certificates /tmp/wge-smtp
+chmod -R a+rX /tmp/wge-smtp
+printf 'openssl.cafile = "/tmp/wge-smtp/ca.pem"\n' > /usr/local/etc/php/conf.d/wge-test-smtp.ini
 # mod_headers is not on in php:*-apache: the site's block says nosniff only where it is (standalone.md §8.2).
 a2enmod rewrite headers >/dev/null
 if [ "$1" = "--serve-here" ]; then

@@ -34,6 +34,7 @@
 | `editor/setup.html`・`setup.mjs` | 画面からの最初の管理者（合言葉。§8.4） |
 | `Forms.php`・`test-forms.php` | お問い合わせフォームの受け口・保存・受信の一覧の API（2026-12-02。forms.md） |
 | `Mail.php`・`FormNotices.php` | メールの送り手と、お問い合わせが届いたことのメールの通知（2026-12-09。mail.md） |
+| `Notices.php`・`Smtp.php` | 利用者のメールアドレス、新しい端末からのログインと公開の依頼の知らせ、SMTP で送る設定（2026-12-09。mail.md §12〜§17） |
 
 ### 2.1 設定（環境変数。レンタルサーバーでは `settings.php`、§8.5）
 
@@ -47,6 +48,7 @@
 | `WGE_SITE_HTACCESS` | 公開サイトのフォルダの `.htaccess` の区画：`auto`（既定）・`always`・`never`（§8.2） |
 | `WGE_SECOND_FACTOR` | 2 段階認証：`required`（既定。全員が設定してから使う）・`optional`（各人が選ぶ）。`settings.php` では `secondFactor`（§10.3） |
 | `WGE_MAIL_FROM` | メールの送り元のアドレス（お問い合わせの通知）。無ければ `noreply@<公開サイトのドメイン>`。`settings.php` では `mailFrom`（2026-12-09。mail.md §3） |
+| `WGE_SMTP_FILE` | SMTP で送るときの設定（`settings.php` の `smtp` と同じ形の配列を返す PHP のファイル）。無ければ `mail()`。`settings.php` では `smtp`（2026-12-09。mail.md §16） |
 
 `theme.json`・`types.json`・`plugins/` も `trusted-front.php` と同じく `WGE_DATA` に置く。最初の管理者の合言葉は `WGE_DATA/first-admin.txt`（§8.4）。
 
@@ -95,6 +97,8 @@
 | GET | セキュリティの状態（`/api/security`・`/api/security/summary`） | `admin`（2026-12-10、security-status.md §6） |
 | POST | 本体ファイルの隔離と復元（`/api/security/quarantine`・`/{16 桁}/restore`） | `admin`。10 分以内の本人確認も要る（§10.6 と同じ。security-status.md §5） |
 | GET・POST | ブログのカテゴリーとタグ（GET `/api/terms` は `edit`、POST `/api/terms`・`/api/terms/{id}`・`…/delete` は `publish`、POST `/api/pages/{id}/terms` は `edit`。公開中・予約中の記事は `publish`） | 2026-12-09、taxonomy.md §2.7 |
+| GET・POST | 自分のメールアドレスと知らせ（`/api/notices`、POST `/api/notices/address`・`/confirm`・`/choices`） | `edit`（アドレスの変更などは §10.6 の再確認も。2026-12-09、mail.md §12.2） |
+| GET | メールの送り方と、人ごとの通知先（`/api/notices/mail`） | `admin`（mail.md §15.4） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
@@ -540,7 +544,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 
 - passkey（WebAuthn）
 - 実際の認証アプリ（Google Authenticator・Microsoft Authenticator など）とスマートフォンのカメラでの読み取りは未確認（OpenCV の読み取り器で確かめただけ）
-- 新しい端末からのログインを知らせること（メールの仕組みがまだ無い）
+- ~~新しい端末からのログインを知らせること（メールの仕組みがまだ無い）~~ → 2026-12-09 に入れた（メールアドレスを登録した人だけ。端末の印の Cookie で決める。mail.md §13）
 - `optional` のときに、設定していない人へ設定を勧める表示
 - 予備のコードの印刷用の画面
 - 設定する前の人は、パスワードを知る人が先に設定すると締め出される（`required` の既定で、更新の直後・取り外しの後）。管理者の一覧に「2 段階認証なし」と出るだけ。未設定のまま日数がたった人のパスワードだけのログインを止める案がある

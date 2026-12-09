@@ -316,6 +316,12 @@ $ways = [
     ['GET', '/api/plugins', 'admin'],
     ['POST', '/api/plugins/nothing/enable', 'admin'],
     ['POST', '/api/plugins/nothing/disable', 'admin'],
+    // One's own e-mail address and notices; how this server sends (mail.md §12.2).
+    ['GET', '/api/notices', 'edit'],
+    ['POST', '/api/notices/address', 'edit'],
+    ['POST', '/api/notices/confirm', 'edit'],
+    ['POST', '/api/notices/choices', 'edit'],
+    ['GET', '/api/notices/mail', 'admin'],
     ['GET', '/api/setup', 'open'],
     ['POST', '/api/setup/check', 'open'],
     ['POST', '/api/setup', 'open'],
