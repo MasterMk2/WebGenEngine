@@ -34,6 +34,7 @@ export async function start({ me, send, weighty }) {
     $('mail-remove').hidden = !s.address;
     $('mail-code-form').hidden = !s.pending;
     $('mail-pending').textContent = pendingLine(s.pending);
+    if (s.pending) sentTo = s.pending.address;
     // The choices are for an address confirmed: said so rather than left unexplained.
     // Unchecked while there is no address: none of them is sent then.
     for (const id of ['mail-login', 'mail-review']) $(id).disabled = !s.address;
