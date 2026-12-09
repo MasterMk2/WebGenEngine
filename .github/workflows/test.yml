@@ -65,7 +65,7 @@ jobs:
       - name: Search Console and Google Analytics tests (the token, the tag, where the site may run scripts)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-analytics.php
       - name: Entries parse
-        run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php
+        run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php && php -l tools/build-installer.php && php -l tools/installer.php
 
   # The files for a rental server under Apache: what is served and what is refused (standalone.md §8.6).
   apache:
@@ -75,3 +75,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rental server layout under Apache
         run: sh packages/server/test-apache.sh --here
+      - name: The installer of one file under Apache (installer.md)
+        run: sh packages/server/test-installer.sh --here
+
+  # The installer read by an old PHP: a page asking for 8.3, not a blank error (installer.md §4).
+  installer-old-php:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The installer on PHP 7.0
+        run: docker run --rm -v "$PWD":/w:ro -w /w php:7.0-cli-alpine sh packages/server/test-installer.sh --old-php
