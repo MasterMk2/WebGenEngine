@@ -76,7 +76,9 @@ final class Htaccess
      * a browser takes an uploaded picture or PDF for what its type says, never for a page or a script
      * it may look like. "always" puts it on Apache's own answers too (403, the 404 page). The editor
      * put inside the site's folder (B, C) gets it from here and from its PHP; PHP under mod_php puts
-     * its own in the other table, which the "unset" empties, so there is one, never two.
+     * its own in the other table, which the "unset" empties, so there is one, never two. Apache keeps
+     * the two tables apart, so the order of the lines does not matter there; "unset" comes first for
+     * a server that reads them as one list from the top, which then gives one as well.
      */
     public static function site(?string $notFound = null): string
     {
@@ -95,8 +97,8 @@ final class Htaccess
             '</FilesMatch>',
             '# A browser takes each file for the type it is served as, never for another it may look like.',
             '<IfModule mod_headers.c>',
-            'Header always set X-Content-Type-Options nosniff',
             'Header unset X-Content-Type-Options',
+            'Header always set X-Content-Type-Options nosniff',
             '</IfModule>',
         ]);
     }

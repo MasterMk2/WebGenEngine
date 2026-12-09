@@ -229,7 +229,7 @@ $i18n = null;
 
 // The block as it was written before 2026-12-10, without the type's header (standalone.md §8.2).
 $oldSiteBlock = "# BEGIN WebGenEngine\n# The published site: pages and files only, no script runs here.\nOptions -Indexes\n<FilesMatch \"(?i)\\.(php[0-9]*|phtml|pht|phps|phar|cgi|pl|py|sh)$\">\nRequire all denied\n</FilesMatch>\n<FilesMatch \"^\\.\">\nRequire all denied\n</FilesMatch>\n# END WebGenEngine\n";
-$nosniff = "<IfModule mod_headers.c>\nHeader always set X-Content-Type-Options nosniff\nHeader unset X-Content-Type-Options\n</IfModule>\n";
+$nosniff = "<IfModule mod_headers.c>\nHeader unset X-Content-Type-Options\nHeader always set X-Content-Type-Options nosniff\n</IfModule>\n";
 check(Htaccess::site() === str_replace("# END WebGenEngine\n", "# A browser takes each file for the type it is served as, never for another it may look like.\n" . $nosniff . "# END WebGenEngine\n", $oldSiteBlock), 'without the page, the site\'s block is as before, byte for byte, with nosniff where mod_headers is');
 $withNf = Htaccess::site('/fest/404.html');
 check(str_contains($withNf, "\nErrorDocument 404 /fest/404.html\n") && preg_match('/[^\x0a\x20-\x7e]/', $withNf) !== 1 && !str_contains($withNf, 'php_'), 'with it, ErrorDocument 404 from the host\'s root, in ASCII');

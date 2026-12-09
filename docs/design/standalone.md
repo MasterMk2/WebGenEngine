@@ -259,14 +259,15 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 
   ```
   <IfModule mod_headers.c>
-  Header always set X-Content-Type-Options nosniff
   Header unset X-Content-Type-Options
+  Header always set X-Content-Type-Options nosniff
   </IfModule>
   ```
 
   - `<IfModule>`：mod_headers の無いサーバーでは読み飛ばされ、500 にならない（Apache の試験で mod_headers を外して確かめた。§8.6）。そのときは nosniff が付かないだけで、前と同じに配る
   - `always`：Apache 自身の答え（拒否の 403、`ErrorDocument` の 404 のページ）にも付ける
-  - `Header unset`：B と C では編集画面のフォルダがサイトのフォルダの中にあり、この区画が編集画面にも効く。mod_php では PHP の見出し（`Standalone::HEADERS`）が `always` とは別の表に入るので、そのままだと `nosniff` が 2 本になる（`nosniff, nosniff` と読むブラウザの部品がある）。既定の表から PHP の分を消し、1 本にする。外すと B と C の編集画面の試験が落ちることを確かめた。CGI・FastCGI（PHP-FPM）では、Apache の説明のとおりならスクリプトの見出しは `always` の表に入り、`set` が置き換えるので 1 本になる見込み（未確認）
+  - `Header unset`：B と C では編集画面のフォルダがサイトのフォルダの中にあり、この区画が編集画面にも効く。mod_php では PHP の見出し（`Standalone::HEADERS`）が `always` とは別の表に入るので、そのままだと `nosniff` が 2 本になる（試験では `nosniff, nosniff`）。既定の表から PHP の分を消し、1 本にする。外すと B と C の編集画面の試験が落ちることを確かめた。CGI・FastCGI（PHP-FPM）では、Apache の説明のとおりならスクリプトの見出しは `always` の表に入り、`set` が置き換えるので 1 本になる見込み（未確認）
+  - 行の順序：Apache では 2 つの表は別々に処理されるので、順序は結果を変えない（入れ替えても試験は同じ結果）。`unset` を先にしたのは、2 行を上から 1 つの並びとして読むサーバー（LiteSpeed など。未確認）でも「消してから付ける」になり、1 本になるようにするため。逆の順序だと、そういうサーバーでは公開サイトに付かず、B と C では編集画面の PHP の分まで消える
   - **`Header` は `.htaccess` に `AllowOverride FileInfo` が要る。** `<IfModule>` はこれを守らないので、FileInfo が許されていないフォルダでは区画ごと 500 になる。同じ条件の `ErrorDocument`（site.md §11.5）や編集画面の `RewriteRule` が動く契約なら通る見込み。インストーラーは本物を書く前に同じ区画を使い捨てのフォルダで試すので、そこで止まる（installer.md §6、文言に `Header` を足した）。実機では未確認
   - 既にあるサイトの区画は、次に区画を確かめるとき（公開・公開の取り消し・最初の管理者・`--add-admin`・`--rebuild`・cron の公開・復元）に新しい中身に書き換わる（「区画がすでにあれば書き直す」の決まりのとおり。`'auto'` でサイトにスクリプトがあっても書き直す。運営者の行と `ErrorDocument` は残る）。それまでは古い区画のままで、nosniff は付かない
   - `'auto'` でサイトにスクリプトがあって区画を書かないとき（`skipped`）と、`siteHtaccess` が `false` のときは付かない。要るときは、運営者が区画の外に同じ 4 行を書く
