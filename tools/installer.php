@@ -121,10 +121,13 @@ function wgi_main()
     wgi_post();
 }
 
-// WebGenEngine's index.php is here, and no setting up is under way: there is nothing left to do (§11).
+// WebGenEngine's index.php is here and the editor's block is in this folder's .htaccess: the switch
+// was made, and there is nothing left to do (§11). An index.php without the block is what a setting
+// up that stopped before the switch left; starting again takes it away.
 function wgi_installed()
 {
-    return wgi_index_is_ours() && !is_file(wgi_state_file());
+    $htaccess = wgi_dir() . '/.htaccess';
+    return wgi_index_is_ours() && is_file($htaccess) && strpos((string) @file_get_contents($htaccess), '# BEGIN WebGenEngine') !== false;
 }
 
 function wgi_index_is_ours()
@@ -301,7 +304,7 @@ function wgi_check($id, $state, $title, $fix)
 
 // What this server has and lacks, in plain words; names of files and folders only for the one who
 // passed the FTP check.
-function wgi_checks($proven, $state)
+function wgi_checks($proven)
 {
     $checks = array(wgi_check('php', 'ok', 'PHP ' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, ''));
 
@@ -347,8 +350,8 @@ function wgi_checks($proven, $state)
     } else {
         $checks[] = wgi_check('writable', 'ok', 'このフォルダへの書き込み', '');
     }
-    $ours = is_array($state) && !empty($state['configured']);
-    if (is_file($dir . '/index.php') && !$ours) {
+    // WebGenEngine's index.php before the switch: left by a setting up that stopped; not in the way.
+    if (is_file($dir . '/index.php') && !wgi_index_is_ours()) {
         $checks[] = wgi_check('index', 'ng', 'このフォルダには、すでに index.php があります', 'ほかのソフトが入っているフォルダには設置できません。サブドメインの公開フォルダか、新しく作った空のフォルダ（例: cms）にインストーラーを置き直してください。');
     }
     $others = wgi_others();
@@ -465,6 +468,18 @@ function wgi_label($path)
 function wgi_public_names()
 {
     return array('public_html', 'www', 'htdocs', 'html', 'web');
+}
+
+// A folder with a public folder's name on its way may be served by some host all the same (Lolipop's
+// FTP root, web/, is the first domain's public folder): never taken for outside (§7.2).
+function wgi_publicish($path)
+{
+    foreach (explode('/', $path) as $name) {
+        if (in_array($name, wgi_public_names(), true)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // The folders the site may be in: the host's public folder (the editor in a folder of it), the one
@@ -681,7 +696,7 @@ function wgi_state_answer($token)
         $read = $end === false ? null : json_decode(substr($text, $end + 1), true);
         $state = is_array($read) ? $read : array();
     }
-    $checks = wgi_checks($proven, $state);
+    $checks = wgi_checks($proven);
     $out = array('ok' => true, 'cookie' => $token !== '', 'proven' => $proven, 'checks' => $checks, 'blocking' => wgi_blocking($checks));
     if ($token !== '') {
         $out['name'] = wgi_expected_name($token);
@@ -729,6 +744,7 @@ function wgi_probes($state)
         'editor' => $c['name'] . '/editor/probe', 'editorMark' => 'WGE-EDITOR-' . $c['mark'],
         'deny' => $c['name'] . '/deny/probe.txt',
         'site' => $c['name'] . '/site/index.html', 'siteMark' => 'WGE-SITE-' . $c['mark'],
+        'siteScript' => $c['name'] . '/site/probe.php',
         'home' => $state['home']['inside'] ? basename($state['home']['dir']) . '/data/probe.txt' : null,
         'image' => $state['siteUrl'] . $c['gif'],
     );
@@ -869,7 +885,7 @@ function wgi_fail($status, $reason, $message, $state)
 // and the throwaway folder of checks for the browser (§6, §7).
 function wgi_do_site($in, $kit, $state)
 {
-    if (wgi_blocking(wgi_checks(true, $state))) {
+    if (wgi_blocking(wgi_checks(true))) {
         return wgi_fail(409, 'checks', 'このサーバーには、まだ足りないものがあります。画面を再読み込みして、確認の結果を見てください。', $state);
     }
     $editorUrl = wgi_editor_url(isset($in['editorUrl']) ? $in['editorUrl'] : null);
@@ -919,7 +935,7 @@ function wgi_make_home($siteDir, $kit)
     $webroot = wgi_webroot();
     $places = array();
     foreach (wgi_ancestors($editor, 3) as $i => $folder) {
-        if (!wgi_inside($folder, $webroot) && !wgi_inside($folder, $siteDir)) {
+        if (!wgi_inside($folder, $webroot) && !wgi_inside($folder, $siteDir) && !wgi_publicish($folder)) {
             $places[] = array($folder, false, $i + 1);
         }
     }
@@ -958,6 +974,8 @@ function wgi_make_checks($state, $kit)
         && wgi_write($dir . '/deny/probe.txt', 'WGE-DENY-' . $mark . "\n")
         && wgi_write($dir . '/site/.htaccess', $kit['siteBlock'])
         && wgi_write($dir . '/site/index.html', 'WGE-SITE-' . $mark . "\n")
+        // A script in the site's folder: the block must keep it from running (requirements §3.3).
+        && wgi_write($dir . '/site/probe.php', "<?php\necho 'WGE-SCRIPT-' . '" . $mark . "';\n")
         && wgi_write($state['siteDir'] . '/' . $state['check']['gif'], $gif);
 }
 
@@ -984,6 +1002,9 @@ function wgi_do_checked($in, $kit, $state)
     }
     if (!$saw('site')) {
         return wgi_fail(409, 'site-block', '公開サイト用の .htaccess の設定がエラーになりました。サーバー会社に、.htaccess で Options と FilesMatch が使えるか確認してください。', $state);
+    }
+    if (!$saw('siteScript')) {
+        return wgi_fail(409, 'site-script', '公開サイト用の .htaccess で、PHP などのスクリプトを止める設定が効きませんでした。このサーバーでは、公開サイトのフォルダに置かれたスクリプトが動いてしまいます。サーバー会社に、.htaccess で FilesMatch と Require が使えるか確認してください。', $state);
     }
     if ($state['home']['inside'] && !$saw('home')) {
         return wgi_fail(409, 'home', '公開フォルダの中に置いた WebGenEngine のフォルダが、ブラウザから読み取れる状態です。このサーバーでは、WebGenEngine のデータを安全に置けません。', $state);
@@ -1579,6 +1600,7 @@ summary { cursor: pointer; color: var(--accent); }
         editor: await readsMark(q.editor, q.editorMark),
         deny: await refused(q.deny),
         site: await readsMark(q.site, q.siteMark),
+        siteScript: await refused(q.siteScript),
         home: q.home ? await refused(q.home) : true,
         image: await loads(q.image),
         siteAnyway,
