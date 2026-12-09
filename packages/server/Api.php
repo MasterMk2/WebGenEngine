@@ -41,6 +41,10 @@ final class Api
     private const SCRIPTS_DIR = '_wge/plugins/';
     /** Whether the file that sets Google Analytics up was written in this request (null: not yet tried). */
     private ?bool $analyticsWritten = null;
+    /** The blog's categories and tags (taxonomy.md), made when first needed. */
+    private ?Taxonomy $taxonomy = null;
+    /** What they are and which posts have them, read once until they change (termsNow). */
+    private ?array $termsNow = null;
 
     public function __construct(
         private readonly PDO $db,
@@ -844,6 +848,8 @@ final class Api
      */
     public function handle(string $method, string $path, string $body, array $headers): array
     {
+        // Read again for each request: another may have changed them.
+        $this->termsNow = null;
         try {
             return $this->route($method, $path, $body, $headers);
         } catch (PageDeleted) {
@@ -922,6 +928,10 @@ final class Api
             }
             [$problem, $input] = self::postInput($body, $headers);
             return $problem ?? $this->saveMedia($input);
+        }
+        // A blog's categories and tags (taxonomy.md §4). Not here where there are none (§2.2): not found, as before.
+        if ($this->taxonomy() !== null && preg_match('#^/api/terms(?:/(\d{1,9})(?:/(delete))?)?$#D', $path, $m) === 1) {
+            return $this->termsWay($method, isset($m[1]) ? (int) $m[1] : null, $m[2] ?? null, $body, $headers);
         }
         if (preg_match('#^/api/pages/(' . self::PAGE_ID . ')/([a-z-]+)(?:/(\d{1,9}))?$#D', $path, $m) !== 1) {
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
@@ -1019,6 +1029,10 @@ final class Api
                 $post = !$translation && $this->withBlog() && is_array($meta) && !array_key_exists('path', $meta) && $pageId !== 'top' && !$this->isNotFoundId($pageId);
                 if ($meta !== null && ($problem = $this->checkMeta($meta, $post)) !== null) {
                     return $problem;
+                }
+                // Once there are categories or tags, no new post is at their folders (taxonomy.md §2.6).
+                if (!$this->isLoaded($pageId) && in_array($pageId, Taxonomy::FOLDERS, true) && ($this->site === null || $post) && $this->taxonomy()?->exists() === true) {
+                    return self::reply(409, ['ok' => false, 'reason' => 'reserved-id']);
                 }
                 if ($translation) {
                     return $this->loadTranslation($store, $pageId, $source, $meta);
@@ -1160,6 +1174,33 @@ final class Api
                 return $this->result($store->delete());
             case 'restore':
                 return $this->result($store->restore());
+            // A post's categories and tags, all at once (taxonomy.md §4). Where there are none, not found as before.
+            case 'terms':
+                $taxonomy = $this->taxonomy();
+                if ($taxonomy === null) {
+                    break;
+                }
+                if (!$this->isLoaded($pageId)) {
+                    throw new PageNotLoaded("page {$pageId} is not loaded");
+                }
+                if ($this->isDeleted($pageId)) {
+                    throw new PageDeleted("page {$pageId} is deleted");
+                }
+                if (!$this->isBlogPost($pageId)) {
+                    return self::reply(409, ['ok' => false, 'reason' => 'not-post']);
+                }
+                $result = $taxonomy->assign($pageId, $input['categories'] ?? null, $input['tags'] ?? null);
+                $this->termsNow = null;
+                if (!$result['ok']) {
+                    return self::reply($result['reason'] === 'bad-request' ? 400 : 422, $result);
+                }
+                // A published post shows them, and the pages of its categories and tags list it.
+                $published = $store->publishedSource();
+                if ($published !== null) {
+                    $this->writeSite($pageId, $published);
+                    $this->writeBlog();
+                }
+                return self::reply(200, $result);
         }
         return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
     }
@@ -1411,6 +1452,7 @@ final class Api
         if ($this->schedules === null) {
             return [];
         }
+        $this->termsNow = null;
         $done = [];
         foreach ($this->schedules->due($this->nowMs(), $limit) as $s) {
             try {
@@ -1835,10 +1877,10 @@ final class Api
         }
         $meta = ['title' => (string) $row['title'], 'date' => (string) $row['date'], 'description' => (string) $row['description']];
         if ($this->site === null) {
-            return $meta;
+            return $meta + $this->termsShown($pageId);
         }
         if ($this->isPost($pageId)) {
-            return $meta + ['kind' => 'post'];
+            return $meta + ['kind' => 'post'] + $this->termsShown($pageId);
         }
         // A site's page: where it goes when next published, and where it is now (null: nowhere).
         return $meta + ['path' => $this->pathOf($pageId), 'livePath' => $this->livePath($pageId)] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($pageId);
@@ -2144,10 +2186,11 @@ final class Api
                 'savedAt' => $r['draft_saved_at'] !== null ? (int) $r['draft_saved_at'] : null,
             ];
             // A site's page: where it goes when next published, and where it is now (site.md §3).
+            // A post's categories and tags, when it has any (taxonomy.md §4).
             if ($post) {
-                $pages[] = $page + ['kind' => 'post'];
+                $pages[] = $page + ['kind' => 'post'] + $this->termsShown($page['id']);
             } else {
-                $pages[] = $this->site !== null ? $page + ['path' => $this->pathOf($page['id']), 'livePath' => $this->livePath($page['id'])] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($page['id']) : $page;
+                $pages[] = $this->site !== null ? $page + ['path' => $this->pathOf($page['id']), 'livePath' => $this->livePath($page['id'])] + ($this->withBlog() ? ['kind' => 'page'] : []) + $this->langFields($page['id']) : $page + $this->termsShown($page['id']);
             }
         }
         if ($this->site !== null && $kind !== 'post') {
@@ -2294,9 +2337,11 @@ final class Api
             // Only a blog has parts here: its posts are one folder down (only the published versions go in).
             $depth = $pageId === 'top' ? 0 : 1;
             $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null)), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
-            // A post carries its date and the way back to the contents (blog.md §7).
+            // A post carries its date and the way back to the contents (blog.md §7), and its
+            // categories and tags (taxonomy.md §5.2).
             if ($this->blog !== null && $pageId !== 'top' && is_string($meta['date'] ?? null)) {
-                $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
+                [$newer, $older] = $this->neighboursOf($pageId);
+                $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId));
             }
         } catch (SourceError | RenderError $e) {
             // Drafts are checked on save, so this is a bug; the published version stays recorded.
@@ -2332,7 +2377,8 @@ final class Api
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
             $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false)), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if (is_string($meta['date'] ?? null) && $meta['date'] !== '') {
-                $html = $this->blog->framePost($html, $meta['date'], ...$this->neighboursOf($pageId));
+                [$newer, $older] = $this->neighboursOf($pageId);
+                $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId));
             }
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
@@ -2552,6 +2598,8 @@ final class Api
             foreach ($this->listPages(true, 'post') as $post) {
                 $paths[] = 'blog/' . $post['id'] . '/index.html';
             }
+            // The pages of the categories, then the tags' (taxonomy.md §5.5): those written now.
+            array_push($paths, ...$this->termFiles('blog/'));
         }
         if ($paths === []) {
             $this->removeOwned(self::SITEMAP);
@@ -2718,7 +2766,9 @@ final class Api
     {
         // A site of pages: each page WGE wrote, again where it is, with style.css (only files in
         // the ledger are touched, site.md §4). The plugins' scripts first, as the pages load them,
-        // copied again even if this request did already.
+        // copied again even if this request did already. The categories and tags as they are now
+        // (a restore may have put others back).
+        $this->termsNow = null;
         $this->scriptsCopied = false;
         $this->copyScripts();
         // Google Analytics' file as the settings say now: written again with the first page, or taken away.
@@ -2763,6 +2813,9 @@ final class Api
             fn (array $p): array => ['id' => $p['id'], 'title' => $p['title'], 'date' => $p['date'] ?? '1970-01-01', 'description' => $p['description'], 'image' => $this->contentsImage($p['id'])],
             $this->listPages(true, $this->withBlog() ? 'post' : null),
         );
+        // The published posts of each category and tag, and the categories that have any (taxonomy.md §5.3).
+        $of = $this->termPosts(array_column($posts, 'id'));
+        $categories = $this->categoryLinks($of);
         try {
             // A blog's contents page is its folder's index (depth 0); a site's blog is one folder down.
             $depth = $this->withBlog() ? 1 : 0;
@@ -2780,7 +2833,7 @@ final class Api
             // A blog alone's contents page is the site's top page (analytics.md). With no post published
             // it is written as before (it says there is none yet), and so is nothing of Google's: the site
             // stays one where nothing was published (site-settings.md §3.2).
-            $files = $this->blog->files($posts, $header, $footer, ($icon === null ? [] : ['icon' => $icon]) + ($posts === [] ? [] : $this->googleHead($depth, !$this->withBlog())), $scripts);
+            $files = $this->blog->files($posts, $header, $footer, ($icon === null ? [] : ['icon' => $icon]) + ($posts === [] ? [] : $this->googleHead($depth, !$this->withBlog())), $scripts, $categories);
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
             return;
@@ -2796,6 +2849,368 @@ final class Api
                 self::writeAtomically($dir . '/' . $name, $content);
             }
         }
+        // Every way that writes the contents page writes these too, so all agree (taxonomy.md §2.8).
+        $this->writeTerms($posts, $of, $categories);
+    }
+
+    // ------------------------------------------------------------ a blog's categories and tags (taxonomy.md)
+
+    /**
+     * The blog's categories and tags: a blog's, alone or in a site, never an edition's, whose posts a
+     * switch moves to another database without them (taxonomy.md §2.2); null elsewhere. A WordPress
+     * import makes them with import(), gives each post its own with assign(), and then calls
+     * rebuildSite() once (§7).
+     */
+    public function taxonomy(): ?Taxonomy
+    {
+        if ($this->blog === null || $this->edition !== null || $this->past) {
+            return null;
+        }
+        return $this->taxonomy ??= new Taxonomy($this->db);
+    }
+
+    /**
+     * The categories and tags as they are now, read once until they change: each kind in its order
+     * (Taxonomy::all), every one by id, and which posts have which. All empty without them.
+     *
+     * @return array{category: list<array<string, mixed>>, tag: list<array<string, mixed>>, byId: array<int, array<string, mixed>>, posts: array<string, array{categories: list<int>, tags: list<int>}>}
+     */
+    private function termsNow(): array
+    {
+        if ($this->termsNow !== null) {
+            return $this->termsNow;
+        }
+        $now = ['category' => [], 'tag' => [], 'byId' => [], 'posts' => []];
+        $taxonomy = $this->taxonomy();
+        if ($taxonomy !== null && $taxonomy->exists()) {
+            foreach (Taxonomy::KINDS as $kind) {
+                $now[$kind] = $taxonomy->all($kind);
+                foreach ($now[$kind] as $t) {
+                    $now['byId'][$t['id']] = $t;
+                }
+            }
+            $now['posts'] = $taxonomy->assignments();
+        }
+        return $this->termsNow = $now;
+    }
+
+    /** A post's "terms" for its row and its meta, when it has any; nothing otherwise (as before). */
+    private function termsShown(string $pageId): array
+    {
+        $terms = $this->termsNow()['posts'][$pageId] ?? null;
+        return $terms === null ? [] : ['terms' => $terms];
+    }
+
+    /** Where the page of one is, from the blog's folder: category/<slug>/ or tag/<slug>/. */
+    private static function termAddress(array $term): string
+    {
+        return Taxonomy::FOLDERS[$term['kind']] . '/' . $term['slug'] . '/';
+    }
+
+    /**
+     * A post's categories and tags as links from it (../category/<slug>/) for its frame (taxonomy.md
+     * §5.2); null when it has none, so the post is written as before.
+     *
+     * @return array{categories: list<array{name: string, href: string}>, tags: list<array{name: string, href: string}>}|null
+     */
+    private function frameTerms(string $pageId): ?array
+    {
+        $now = $this->termsNow();
+        $terms = $now['posts'][$pageId] ?? null;
+        if ($terms === null) {
+            return null;
+        }
+        $link = static fn (int $id): array => ['name' => (string) $now['byId'][$id]['name'], 'href' => '../' . self::termAddress($now['byId'][$id])];
+        return ['categories' => array_map($link, $terms['categories']), 'tags' => array_map($link, $terms['tags'])];
+    }
+
+    /**
+     * Which of the published posts $live each category and tag has, by its id: a category's own and
+     * its descendants' (taxonomy.md §2.5). Those with none are not in it.
+     *
+     * @param list<string> $live
+     * @return array<int, array<string, true>>
+     */
+    private function termPosts(array $live): array
+    {
+        $now = $this->termsNow();
+        if ($now['byId'] === []) {
+            return [];
+        }
+        $live = array_flip($live);
+        $direct = [];
+        foreach ($now['posts'] as $page => $terms) {
+            if (isset($live[$page])) {
+                foreach ([...$terms['categories'], ...$terms['tags']] as $id) {
+                    $direct[$id][$page] = true;
+                }
+            }
+        }
+        $of = $direct;
+        foreach ($now['category'] as $c) {
+            // Each category's own posts go to every category above it (a loop is stopped).
+            $seen = [$c['id'] => true];
+            for ($up = $c['parent']; $up !== null && isset($now['byId'][$up]) && !isset($seen[$up]); $up = $now['byId'][$up]['parent']) {
+                $seen[$up] = true;
+                foreach ($direct[$c['id']] ?? [] as $page => $yes) {
+                    $of[$up][$page] = true;
+                }
+            }
+        }
+        return $of;
+    }
+
+    /**
+     * The categories that have a published post, in their order, as links from the blog's folder, for
+     * the contents page and the pages of categories and tags; none: as before.
+     *
+     * @param array<int, array<string, true>> $of termPosts()
+     * @return list<array{id: int, name: string, href: string}>
+     */
+    private function categoryLinks(array $of): array
+    {
+        $links = [];
+        foreach ($this->termsNow()['category'] as $c) {
+            if (($of[$c['id']] ?? []) !== []) {
+                $links[] = ['id' => $c['id'], 'name' => $c['name'], 'href' => self::termAddress($c)];
+            }
+        }
+        return $links;
+    }
+
+    /**
+     * The files WGE wrote for the pages of categories and tags, from the ledger: those under $base
+     * (the blog's folder, "blog/" in a site), the categories' then the tags', each by path; or, with
+     * $base null, those under either (a blog alone may have become a site's, or the other way).
+     *
+     * @return list<string>
+     */
+    private function termFiles(?string $base): array
+    {
+        $out = [];
+        $q = $this->db->prepare("SELECT path FROM site_files WHERE page = '' AND substr(path, 1, ?) = ? ORDER BY path");
+        foreach ($base === null ? ['', 'blog/'] : [$base] as $b) {
+            foreach (Taxonomy::FOLDERS as $folder) {
+                $prefix = $b . $folder . '/';
+                $q->execute([strlen($prefix), $prefix]);
+                foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $path) {
+                    $out[] = (string) $path;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The page of the posts of each category and tag that has a published post (taxonomy.md §5.3), in
+     * the blog's category/ and tag/, as files of the ledger: never over a file WGE did not write
+     * (site.md §4). Those WGE wrote before that no published post has now are taken away; a file that
+     * is as it would be written is left as it is. In a site, the sitemap follows when the pages change.
+     * Where none were ever made, only the ledger is read.
+     *
+     * @param list<array{id: string, title: string, date: string, description: string, image: string|null}> $posts the published posts, newest first, as the contents page lists them
+     * @param array<int, array<string, true>> $of termPosts()
+     * @param list<array{id: int, name: string, href: string}> $categories categoryLinks()
+     */
+    private function writeTerms(array $posts, array $of, array $categories): void
+    {
+        if ($this->taxonomy() === null) {
+            return;
+        }
+        $had = $this->termFiles(null);
+        $now = $this->termsNow();
+        if ($had === [] && $of === []) {
+            return;
+        }
+        $base = $this->withBlog() ? 'blog/' : '';
+        // category/<slug>/ in the blog's folder, which is the site's blog/ in a site (site.md §9).
+        $depth = $this->withBlog() ? 3 : 2;
+        $up = '../../';
+        $wanted = [];
+        try {
+            $header = $this->partOf(Site::HEADER, $depth);
+            $footer = $this->partOf(Site::FOOTER, $depth);
+            $more = [];
+            $scripts = [];
+            if ($this->withBlog()) {
+                // As the contents page: the site's menus mark the blog, with its icon and a menu's script.
+                self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $depth, $header, $footer);
+                $icon = $this->site->iconAt($depth);
+                $more = $icon === null ? [] : ['icon' => $icon];
+                $scripts = $this->pageScripts($this->format->parse(''), $depth, $header, $footer);
+            }
+        } catch (SourceError | RenderError $e) {
+            // The header or footer cannot be read (a bug: drafts are checked when saved): the pages stay as they are.
+            error_log('wge: cannot render the pages of categories and tags: ' . $e->getMessage());
+            return;
+        }
+        $more += $this->googleHead($depth, false);
+        $blogUrl = $this->blogUrl();
+        foreach ([...$now['category'], ...$now['tag']] as $t) {
+            if (($of[$t['id']] ?? []) === []) {
+                continue;
+            }
+            $list = [];
+            foreach ($posts as $p) {
+                if (isset($of[$t['id']][$p['id']])) {
+                    // Its picture as the contents page has it, two folders up from here.
+                    $list[] = ['image' => $p['image'] === null || preg_match('#^https?://#', $p['image']) === 1 ? $p['image'] : $up . $p['image']] + $p;
+                }
+            }
+            $address = self::termAddress($t);
+            $head = ['description' => $t['description']];
+            if ($blogUrl !== null && preg_match('#^https?://[^\s"<>]+$#D', $blogUrl) === 1) {
+                $head += ['url' => rtrim($blogUrl, '/') . '/' . $address, 'type' => 'website', 'siteName' => $this->blog->title()];
+            }
+            $path = $base . $address . 'index.html';
+            try {
+                $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head + $more), $scripts);
+            } catch (SourceError | RenderError $e) {
+                // One that cannot be written (a bug) keeps the page it had; the others are written.
+                error_log('wge: cannot render ' . $path . ': ' . $e->getMessage());
+                $wanted[$path] = null;
+            }
+        }
+        // As writeOwned and removeOwned, but the ledger in one write for all (a blog may have hundreds
+        // of these pages; a sync to the disk for each was most of the time). Rows go in before their
+        // files and out after them, so a server that stops a long request never leaves a file WGE
+        // wrote without its row (it would then never be written again, site.md §4): a row whose file
+        // was not written yet is written by the next run.
+        $write = [];
+        foreach ($wanted as $path => $html) {
+            $file = $this->siteDir . '/' . $path;
+            if ($html === null || (in_array($path, $had, true) && is_file($file) && file_get_contents($file) === $html)) {
+                continue;
+            }
+            if (!$this->mayWrite($path, '')) {
+                error_log('wge: not writing ' . $path . ': a file WGE did not write is there');
+                continue;
+            }
+            $write[$path] = $html;
+        }
+        $gone = array_values(array_filter($had, static fn (string $path): bool => !array_key_exists($path, $wanted)));
+        if ($write !== []) {
+            $this->inOneWrite(function () use ($write): void {
+                $add = $this->db->prepare("INSERT OR REPLACE INTO site_files (path, page) VALUES (?, '')");
+                foreach (array_keys($write) as $path) {
+                    $add->execute([$path]);
+                }
+            });
+            foreach ($write as $path => $html) {
+                self::writeAtomically($this->siteDir . '/' . $path, $html);
+            }
+        }
+        if ($gone !== []) {
+            foreach ($gone as $path) {
+                $this->removeWritten($path);
+            }
+            $this->inOneWrite(function () use ($gone): void {
+                $drop = $this->db->prepare("DELETE FROM site_files WHERE path = ? AND page = ''");
+                foreach ($gone as $path) {
+                    $drop->execute([$path]);
+                }
+            });
+        }
+        if ($this->withBlog() && $this->termFiles(null) !== $had) {
+            $this->writeSitemap();
+        }
+    }
+
+    // Runs $work in one write of the database (one sync to the disk for many rows), or as a part of
+    // the one its caller holds. (PDO's inTransaction() does not see a BEGIN sent by exec() on PHP 8.3.)
+    private function inOneWrite(\Closure $work): void
+    {
+        try {
+            $this->db->exec('BEGIN IMMEDIATE');
+        } catch (\PDOException $e) {
+            if (!str_contains($e->getMessage(), 'within a transaction')) {
+                throw $e;
+            }
+            $work();
+            return;
+        }
+        try {
+            $work();
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    /**
+     * GET /api/terms lists them; POST /api/terms makes one, POST /api/terms/{id} gives one a new name,
+     * parent or description, and POST /api/terms/{id}/delete deletes one (taxonomy.md §4). Changing
+     * and deleting write the published posts and the blog's pages again; making one writes nothing,
+     * as no post has it yet.
+     */
+    private function termsWay(string $method, ?int $id, ?string $action, string $body, array $headers): array
+    {
+        if ($id === null && $method === 'GET') {
+            return self::reply(200, ['ok' => true] + $this->termsList());
+        }
+        if ($method !== 'POST') {
+            return self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        [$problem, $input] = self::postInput($body, $headers);
+        if ($problem !== null) {
+            return $problem;
+        }
+        $taxonomy = $this->taxonomy();
+        if ($id === null) {
+            $result = $taxonomy->create($input['kind'] ?? null, $input['name'] ?? null, $input['parent'] ?? null, $input['description'] ?? '');
+        } elseif ($action === 'delete') {
+            $result = $taxonomy->delete($id);
+        } else {
+            $result = $taxonomy->update($id, $input['name'] ?? null, array_key_exists('parent', $input), $input['parent'] ?? null, array_key_exists('description', $input), $input['description'] ?? null);
+        }
+        $this->termsNow = null;
+        if (!$result['ok']) {
+            return self::reply(['bad-request' => 400, 'not-found' => 404, 'name-taken' => 409, 'too-many' => 409][$result['reason']] ?? 422, $result);
+        }
+        if ($id !== null) {
+            // Its name is in the posts that have it; its page and the list of categories change.
+            $this->rewriteBlogPosts();
+            $this->writeBlog();
+        }
+        return self::reply(200, isset($result['term']) ? ['ok' => true, 'term' => $this->termOut($result['term'])] : $result);
+    }
+
+    /** One as the API gives it: its address from the blog's folder, and $more (its counts). */
+    private function termOut(array $term, array $more = []): array
+    {
+        return ['id' => $term['id'], 'kind' => $term['kind'], 'name' => $term['name'], 'slug' => $term['slug']]
+            + ($term['kind'] === 'category' ? ['parent' => $term['parent']] : [])
+            + ['description' => $term['description'], 'address' => self::termAddress($term)] + $more;
+    }
+
+    /**
+     * Both kinds in their order, each with how many posts have it ("posts", not those in the trash) and
+     * how many of those are published; a category with its depth in the tree.
+     *
+     * @return array{categories: list<array<string, mixed>>, tags: list<array<string, mixed>>}
+     */
+    private function termsList(): array
+    {
+        $now = $this->termsNow();
+        $published = [];
+        foreach ($this->listPages(false, $this->withBlog() ? 'post' : null) as $p) {
+            $published[$p['id']] = $p['published'];
+        }
+        $count = [];
+        foreach ($now['posts'] as $page => $terms) {
+            if (!isset($published[$page])) {
+                continue;
+            }
+            foreach ([...$terms['categories'], ...$terms['tags']] as $id) {
+                $count[$id] = [($count[$id][0] ?? 0) + 1, ($count[$id][1] ?? 0) + ($published[$page] ? 1 : 0)];
+            }
+        }
+        $out = [];
+        foreach (['category' => 'categories', 'tag' => 'tags'] as $kind => $key) {
+            $out[$key] = array_map(fn (array $t): array => $this->termOut($t, ['posts' => $count[$t['id']][0] ?? 0, 'published' => $count[$t['id']][1] ?? 0] + ($kind === 'category' ? ['depth' => $t['depth']] : [])), $now[$kind]);
+        }
+        return $out;
     }
 
     private static function writeAtomically(string $file, string $content): void

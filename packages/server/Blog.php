@@ -42,14 +42,39 @@ final class Blog
      * @param list<array{id: string, title: string, date: string, description?: string, image?: string|null}> $posts
      * @param array<string, string> $more more for the head: a site's icon (site.md §10)
      * @param array<string, mixed> $scripts the plugins' scripts for it (rendering.md §7.9): a site's menu that folds
+     * @param list<array{id: int, name: string, href: string}> $categories the categories with published posts (taxonomy.md §5.3), listed under the posts; none: as before
      * @return array<string, string|null> null removes the file
      */
-    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = []): array
+    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = [], array $categories = []): array
     {
         $head = ($this->noindex ? ['robots' => 'noindex'] : []) + ($this->siteUrl === null ? [] : ['url' => rtrim($this->siteUrl, '/') . '/', 'type' => 'website', 'siteName' => $this->title]) + $more;
         // In a site (site.md §9) the contents page carries the site's header and footer, made for it.
         $html = $this->renderer->renderPage($this->format->parse($this->contentsSource()), $this->title, 'ja', 'style.css', false, $head, $header, $footer, $scripts);
-        return ['index.html' => self::insertIntoMain($html, '', $this->contentsList($posts)), 'feed.xml' => $this->feed($posts)];
+        return ['index.html' => self::insertIntoMain($html, '', $this->contentsList($posts, '', $categories)), 'feed.xml' => $this->feed($posts)];
+    }
+
+    /** What each kind is called on its pages (taxonomy.md §5). */
+    private const KIND_WORDS = ['category' => 'カテゴリー', 'tag' => 'タグ'];
+
+    /**
+     * The page of the posts of a category or a tag (taxonomy.md §5.3), $up below the blog's folder
+     * ("../../" for category/<slug>/): the way back to the contents, a band that names it as the
+     * contents page's names the blog, its posts as the contents page lists them, the blog's
+     * categories, and the way back again. Its name and description are written in the band as text.
+     *
+     * @param list<array{id: string, title: string, date: string, description?: string, image?: string|null}> $posts its published posts, newest first, their pictures as seen from this page
+     * @param list<array{id: int, name: string, href: string}> $categories the categories with published posts, each href from the blog's folder
+     * @param array<string, mixed> $head
+     * @param array<string, mixed> $scripts
+     */
+    public function archive(string $kind, int $id, string $name, string $description, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = []): string
+    {
+        $words = self::KIND_WORDS[$kind] ?? $kind;
+        $source = "<Section background=\"subtle\" padding=\"md\" width=\"narrow\">\n  <Stack>\n    <Text size=\"sm\" tone=\"muted\">" . self::text($words) . "</Text>\n    <Heading level=\"1\">" . self::text($name) . "</Heading>\n"
+            . ($description !== '' ? '    <Text>' . self::text($description) . "</Text>\n" : '') . "  </Stack>\n</Section>\n";
+        $html = $this->renderer->renderPage($this->format->parse($source), $words . '：' . $name . ' – ' . $this->title, 'ja', $up . 'style.css', false, $head, $header, $footer, $scripts);
+        $before = "<div class=\"wge-archive-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"" . self::h($up) . '">‹ ' . self::h($this->title) . "</a></p>\n  </div>\n</div>\n";
+        return self::insertIntoMain($html, $before, $this->contentsList($posts, $up, $categories, $kind === 'category' ? $id : null, true));
     }
 
     // The contents page's heading: the blog's name on a pale band (2026-11-26: the site's header
@@ -62,11 +87,15 @@ final class Blog
 
     /**
      * The list of posts under the heading: date, title, description and first picture of each.
-     * The whole row opens the post (CSS); its link is the title.
+     * The whole row opens the post (CSS); its link is the title. $up is the way to the blog's folder
+     * from the page it is on (a category's or tag's, taxonomy.md §5.3); $categories, the blog's
+     * categories with published posts, go under it ($current marked); none: as before. The page of a
+     * category or tag ($archive) ends with the way back to the contents, not the feed.
      *
      * @param list<array{id: string, title: string, date: string, description?: string, image?: string|null}> $posts
+     * @param list<array{id: int, name: string, href: string}> $categories
      */
-    public function contentsList(array $posts): string
+    public function contentsList(array $posts, string $up = '', array $categories = [], ?int $current = null, bool $archive = false): string
     {
         if ($posts === []) {
             return "<div class=\"wge-posts\">\n  <p class=\"wge-posts-empty\">まだ記事はありません。</p>\n</div>\n";
@@ -76,7 +105,7 @@ final class Blog
             $lines[] = '    <li class="wge-posts-item">';
             $lines[] = '      <div class="wge-posts-body">';
             $lines[] = '        ' . self::time('wge-posts-date', $post['date']);
-            $lines[] = '        <h2 class="wge-posts-title"><a href="' . self::h($post['id']) . '/">' . self::h($post['title']) . '</a></h2>';
+            $lines[] = '        <h2 class="wge-posts-title"><a href="' . self::h($up . $post['id']) . '/">' . self::h($post['title']) . '</a></h2>';
             if (($post['description'] ?? '') !== '') {
                 $lines[] = '        <p class="wge-posts-description">' . self::h($post['description']) . '</p>';
             }
@@ -88,7 +117,19 @@ final class Blog
             $lines[] = '    </li>';
         }
         $lines[] = '  </ol>';
-        if ($this->siteUrl !== null && !$this->noindex) {
+        if ($categories !== []) {
+            $lines[] = '  <nav class="wge-posts-categories" aria-label="カテゴリー">';
+            $lines[] = '    <h2 class="wge-posts-categories-title">カテゴリー</h2>';
+            $lines[] = '    <ul class="wge-posts-categories-list">';
+            foreach ($categories as $c) {
+                $lines[] = '      <li><a href="' . self::h($up . $c['href']) . '"' . ($c['id'] === $current ? ' aria-current="page"' : '') . '>' . self::h($c['name']) . '</a></li>';
+            }
+            $lines[] = '    </ul>';
+            $lines[] = '  </nav>';
+        }
+        if ($archive) {
+            $lines[] = '  <p class="wge-posts-back"><a class="wge-post-back" href="' . self::h($up) . '">‹ 記事の一覧へ</a></p>';
+        } elseif ($this->siteUrl !== null && !$this->noindex) {
             $lines[] = '  <p class="wge-posts-feed"><a href="feed.xml">RSS フィード（新しい記事の知らせを受け取る）</a></p>';
         }
         $lines[] = '</div>';
@@ -98,22 +139,40 @@ final class Blog
     // A published post with its frame: the way back to the contents and the date above the
     // post's own text, and a link back to the contents after it. $newer and $older are the
     // published posts on either side ({id, title}, blog.md §10); with neither, the frame is as before.
-    public function framePost(string $page, string $date, ?array $newer = null, ?array $older = null): string
+    // $terms are its categories, listed under the date, and its tags, before the posts on either side
+    // ({name, href}, the href from the post; taxonomy.md §5.2); with none, the frame is as before.
+    public function framePost(string $page, string $date, ?array $newer = null, ?array $older = null, ?array $terms = null): string
     {
         $head = "<div class=\"wge-post-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"../\">‹ " . self::h($this->title) . "</a></p>\n    "
-            . self::time('wge-post-date', $date) . "\n  </div>\n</div>\n";
+            . self::time('wge-post-date', $date) . "\n" . self::termList('wge-post-categories', 'カテゴリー', $terms['categories'] ?? []) . "  </div>\n</div>\n";
+        $tags = self::termList('wge-post-tags', 'タグ', $terms['tags'] ?? []);
         if ($newer === null && $older === null) {
-            $foot = "<div class=\"wge-post-foot\">\n  <div><a class=\"wge-post-back\" href=\"../\">‹ 記事の一覧へ</a></div>\n</div>\n";
+            $foot = $tags === ''
+                ? "<div class=\"wge-post-foot\">\n  <div><a class=\"wge-post-back\" href=\"../\">‹ 記事の一覧へ</a></div>\n</div>\n"
+                : "<div class=\"wge-post-foot\">\n  <div>\n" . $tags . "    <a class=\"wge-post-back\" href=\"../\">‹ 記事の一覧へ</a>\n  </div>\n</div>\n";
             return self::insertIntoMain($page, $head, $foot);
         }
         // Older first (on the left), as one reads back in time; each link names the post it opens.
         $link = static fn (array $post, string $class, string $rel, string $label): string => '      <a class="wge-post-pager-link ' . $class . '" href="../' . self::h($post['id']) . '/" rel="' . $rel . '">'
             . '<span class="wge-post-pager-label">' . $label . '</span><span class="wge-post-pager-title">' . self::h($post['title']) . "</span></a>\n";
-        $foot = "<div class=\"wge-post-foot\">\n  <div>\n    <nav class=\"wge-post-pager\" aria-label=\"前後の記事\">\n"
+        $foot = "<div class=\"wge-post-foot\">\n  <div>\n" . $tags . "    <nav class=\"wge-post-pager\" aria-label=\"前後の記事\">\n"
             . ($older !== null ? $link($older, 'wge-post-older', 'prev', '‹ 前の記事') : '')
             . ($newer !== null ? $link($newer, 'wge-post-newer', 'next', '次の記事 ›') : '')
             . "    </nav>\n    <a class=\"wge-post-back\" href=\"../\">‹ 記事の一覧へ</a>\n  </div>\n</div>\n";
         return self::insertIntoMain($page, $head, $foot);
+    }
+
+    /** A post's categories or tags as a list of links ({name, href}); "" with none. */
+    private static function termList(string $class, string $label, array $terms): string
+    {
+        if ($terms === []) {
+            return '';
+        }
+        $out = '    <ul class="' . $class . '" aria-label="' . $label . "\">\n";
+        foreach ($terms as $t) {
+            $out .= '      <li><a href="' . self::h($t['href']) . '">' . self::h($t['name']) . "</a></li>\n";
+        }
+        return $out . "    </ul>\n";
     }
 
     // renderPage puts the page's body in <main class="wge-page"> (rendering.md §5); $before goes
