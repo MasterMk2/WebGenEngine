@@ -10,6 +10,8 @@
 #   H  a copy with every line end turned to CRLF, as an FTP program sending it as text does
 #      (localhost:8095, its site localhost:8096)
 #   I  E's editor folder again where .htaccess is not read (AllowOverride None, localhost:8097)
+#   J  as Lolipop's (localhost:8098): the folder above the editor's is web/, which may be written but
+#      may be a public folder, so WebGenEngine's folder goes inside, where the browser can try it
 # Nothing is published outside the container: the ports are its own.
 # Usage: sh packages/server/test-installer.sh            in WSL: in php:8.3-apache (--pull never), and the
 #            page for an old PHP in php:7.0-cli-alpine when that image is there
@@ -49,32 +51,37 @@ php tools/build-installer.php /tmp/wge-install.php >/dev/null
 # The kit as build-rental makes it, to compare what the installer put in place with.
 php tools/build-rental.php /tmp/kit --home=wge-installer-home >/dev/null
 
-rm -rf /var/www/e /var/www/f /var/www/g /var/www/h
-mkdir -p /var/www/e/cms /var/www/e/public_html /var/www/e/ro /var/www/f/cms /var/www/g/cms /var/www/h/cms /var/www/h/site
+# Under /srv/wge, not /var/www: a path with a public folder's name on it is never taken for outside
+# the public folders (installer.md §7.2), and "www" would be one.
+rm -rf /srv/wge
+mkdir -p /srv/wge/e/cms /srv/wge/e/public_html /srv/wge/e/ro /srv/wge/f/cms /srv/wge/g/cms /srv/wge/h/cms /srv/wge/h/site /srv/wge/j/web/cms
 # E: what a server puts in a new public folder by itself (a default page, a line of its own in
 # .htaccess); a link to the site's folder, and a folder PHP may not write to.
-cp /tmp/wge-install.php /var/www/e/cms/wge-install.php
-printf '<p>the server default page</p>\n' > /var/www/e/cms/index.html
-printf '# a line the server put here\n' > /var/www/e/cms/.htaccess
-printf '<p>the site before</p>\n' > /var/www/e/public_html/index.html
-ln -s /var/www/e/public_html /var/www/e/linked
+cp /tmp/wge-install.php /srv/wge/e/cms/wge-install.php
+printf '<p>the server default page</p>\n' > /srv/wge/e/cms/index.html
+printf '# a line the server put here\n' > /srv/wge/e/cms/.htaccess
+printf '<p>the site before</p>\n' > /srv/wge/e/public_html/index.html
+ln -s /srv/wge/e/public_html /srv/wge/e/linked
 # F: the site's public folder with the editor's in it.
-cp /tmp/wge-install.php /var/www/f/cms/wge-install.php
-printf '<p>the site before</p>\n' > /var/www/f/index.html
+cp /tmp/wge-install.php /srv/wge/f/cms/wge-install.php
+printf '<p>the site before</p>\n' > /srv/wge/f/index.html
 # G: one character of the packed files changed (still base64), near the end: inside a packed file,
 # where only the SHA-256 of the whole tells at once; and another program's file beside it.
-WGE_FROM=/tmp/wge-install.php WGE_TO=/var/www/g/cms/wge-install.php php -r '
+WGE_FROM=/tmp/wge-install.php WGE_TO=/srv/wge/g/cms/wge-install.php php -r '
 $t = (string) file_get_contents(getenv("WGE_FROM"));
 $at = strlen($t) - 2000;
 $at -= $t[$at] === "\n" ? 1 : 0;
 $t[$at] = $t[$at] === "A" ? "B" : "A";
 file_put_contents(getenv("WGE_TO"), $t);'
-printf '<?php // another program\n' > /var/www/g/cms/old-site.php
+printf '<?php // another program\n' > /srv/wge/g/cms/old-site.php
 # H: CRLF everywhere.
-sed 's/$/\r/' /tmp/wge-install.php > /var/www/h/cms/wge-install.php
-chown -R www-data:www-data /var/www/e /var/www/f /var/www/g /var/www/h
-chown root:root /var/www /var/www/e/ro
-chmod 755 /var/www /var/www/e/ro
+sed 's/$/\r/' /tmp/wge-install.php > /srv/wge/h/cms/wge-install.php
+# J: as Lolipop's: the folder above the editor's is named web/ and may be written (the first domain's
+# public folder), the one above that may not.
+cp /tmp/wge-install.php /srv/wge/j/web/cms/wge-install.php
+chown -R www-data:www-data /srv/wge/e /srv/wge/f /srv/wge/g /srv/wge/h /srv/wge/j/web
+chown root:root /srv/wge /srv/wge/e/ro /srv/wge/j
+chmod 755 /srv/wge /srv/wge/e/ro /srv/wge/j
 
 cat > /etc/apache2/sites-enabled/wge-installer.conf <<'EOF'
 Listen 8091
@@ -84,27 +91,37 @@ Listen 8094
 Listen 8095
 Listen 8096
 Listen 8097
+Listen 8098
+# As Debian's /var/www: .htaccess read, folders listed (the installer assumes a listing may be seen).
+<Directory /srv/wge>
+    Options Indexes FollowSymLinks
+    AllowOverride All
+    Require all granted
+</Directory>
+<VirtualHost *:8098>
+    DocumentRoot /srv/wge/j/web/cms
+</VirtualHost>
 <VirtualHost *:8091>
-    DocumentRoot /var/www/e/cms
+    DocumentRoot /srv/wge/e/cms
 </VirtualHost>
 <VirtualHost *:8092>
-    DocumentRoot /var/www/e/public_html
+    DocumentRoot /srv/wge/e/public_html
 </VirtualHost>
 <VirtualHost *:8093>
-    DocumentRoot /var/www/f
+    DocumentRoot /srv/wge/f
 </VirtualHost>
 <VirtualHost *:8094>
-    DocumentRoot /var/www/g/cms
+    DocumentRoot /srv/wge/g/cms
 </VirtualHost>
 <VirtualHost *:8095>
-    DocumentRoot /var/www/h/cms
+    DocumentRoot /srv/wge/h/cms
 </VirtualHost>
 <VirtualHost *:8096>
-    DocumentRoot /var/www/h/site
+    DocumentRoot /srv/wge/h/site
 </VirtualHost>
 <VirtualHost *:8097>
-    DocumentRoot /var/www/e/cms
-    <Directory /var/www/e/cms>
+    DocumentRoot /srv/wge/e/cms
+    <Directory /srv/wge/e/cms>
         AllowOverride None
     </Directory>
 </VirtualHost>
