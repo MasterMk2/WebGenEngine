@@ -348,12 +348,17 @@ final class Security
         return $item + ['level' => 'notice', 'state' => 'skipped', 'scripts' => array_map(Integrity::shown(...), $scripts ?? []), 'many' => $scripts === null];
     }
 
-    /** Whether the site's block is the one WebGenEngine writes, with or without its page for addresses not found. */
+    /**
+     * Whether the site's block is the one WebGenEngine writes, with or without its page for addresses
+     * not found, or the one it wrote before nosniff (2026-12-10), which the next publish writes again
+     * (standalone.md §8.2): its scripts are refused all the same.
+     */
     private static function siteBlockIsOurs(string $block): bool
     {
         $notFound = preg_match('/^ErrorDocument 404 (\S+)$/m', $block, $m) === 1 ? $m[1] : null;
         try {
-            return $block === Integrity::block(Htaccess::site($notFound));
+            $ours = (string) Integrity::block(Htaccess::site($notFound));
+            return $block === $ours || $block === str_replace(Htaccess::SITE_NOSNIFF, '', $ours);
         } catch (\InvalidArgumentException) {
             return false;
         }

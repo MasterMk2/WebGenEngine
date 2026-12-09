@@ -248,7 +248,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 |---|---|---|
 | 編集画面 | 編集画面の公開フォルダ | すべての要求を `index.php` へ（mod_rewrite）。`index.php` のほかの `.php`・`.phtml`・`.phar` など（大文字小文字を問わない）と、`.` で始まるファイルは拒否。`Options -Indexes` |
 | 拒否 | WGE のフォルダと `data/` | `Require all denied`。さらに `<Files "*">` の中でも拒否 |
-| 公開サイト | 公開サイトのフォルダ | スクリプトの拡張子と `.` で始まるファイルを拒否。`Options -Indexes`。見つからないときのページを公開しているあいだは `ErrorDocument 404 <サイトのパス>/404.html`（2026-12-09、site.md §11） |
+| 公開サイト | 公開サイトのフォルダ | スクリプトの拡張子と `.` で始まるファイルを拒否。`Options -Indexes`。見つからないときのページを公開しているあいだは `ErrorDocument 404 <サイトのパス>/404.html`（2026-12-09、site.md §11）。mod_headers があれば、すべての答えに `X-Content-Type-Options: nosniff`（2026-12-10、下の項目） |
 
 - 拒否の区画の `<Files "*">`：Apache は `<Files>` を、フォルダの行より後に当てる。そのため、上のフォルダの `<Files "index.php">` の許可が、下のフォルダの素の `Require all denied` に勝ってしまう（WGE のフォルダの中に `index.php` という名前のファイルがあれば動く）。下のフォルダ自身の `<Files>` は後から読まれるので勝つ。Apache で確かめ、外すとテストが落ちることも確かめた（§8.6）
 - 公開サイトの区画は WGE が書く。同梱して手で置く方式にはしなかった（置き忘れると `.php` が動く）
@@ -262,6 +262,25 @@ B            https://example.com/       公開サイトの公開フォルダ（W
   - `siteHtaccess` が `false` のとき、`'auto'` で書かなかったとき（サイトにスクリプトがある）は書かない。404.html はあるが、Apache の 404 のまま
   - 区画の外に運営者自身の `ErrorDocument 404` があれば、それを勝たせ、WGE は書かない（公開の答えの `htaccess.notFound` が `operator`）
   - B では、サイトの `ErrorDocument` が `/cms/` にも効く。編集画面の答えは PHP が返すので、API の 404 は JSON のまま、エディタのファイルの 404 も編集画面のもの（Apache の試験で確かめた）
+- `X-Content-Type-Options: nosniff`（2026-12-10、安全性レビューの指摘）：公開サイトのファイルは Apache がそのまま配るので、WGE の PHP の見出し（§4.10）は付かない。アップロードした画像・PDF の中身の検査は先頭の印と PDF の末尾だけなので、`GIF89a<?php…<html><script>…` のような多言語のファイル（polyglot）も `media/` に置ける。PHP は動かない（拒否の区画）が、nosniff が無いと、古いブラウザや一部の場面で HTML やスクリプトとして読まれうる。区画の最後に次の 4 行を入れた
+
+  ```
+  <IfModule mod_headers.c>
+  Header unset X-Content-Type-Options
+  Header always set X-Content-Type-Options nosniff
+  </IfModule>
+  ```
+
+  - `<IfModule>`：mod_headers の無いサーバーでは読み飛ばされ、500 にならない（Apache の試験で mod_headers を外して確かめた。§8.6）。そのときは nosniff が付かないだけで、前と同じに配る
+  - `always`：Apache 自身の答え（拒否の 403、`ErrorDocument` の 404 のページ）にも付ける
+  - `Header unset`：B と C では編集画面のフォルダがサイトのフォルダの中にあり、この区画が編集画面にも効く。mod_php では PHP の見出し（`Standalone::HEADERS`）が `always` とは別の表に入るので、そのままだと `nosniff` が 2 本になる（試験では `nosniff, nosniff`）。既定の表から PHP の分を消し、1 本にする。外すと B と C の編集画面の試験が落ちることを確かめた。CGI・FastCGI（PHP-FPM）では、Apache の説明のとおりならスクリプトの見出しは `always` の表に入り、`set` が置き換えるので 1 本になる見込み（未確認）
+  - 行の順序：Apache では 2 つの表は別々に処理されるので、順序は結果を変えない（入れ替えても試験は同じ結果）。`unset` を先にしたのは、2 行を上から 1 つの並びとして読むサーバー（LiteSpeed など。未確認）でも「消してから付ける」になり、1 本になるようにするため。逆の順序だと、そういうサーバーでは公開サイトに付かず、B と C では編集画面の PHP の分まで消える
+  - **`Header` は `.htaccess` に `AllowOverride FileInfo` が要る。** `<IfModule>` はこれを守らないので、FileInfo が許されていないフォルダでは区画ごと 500 になる。同じ条件の `ErrorDocument`（site.md §11.5）や編集画面の `RewriteRule` が動く契約なら通る見込み。インストーラーは本物を書く前に同じ区画を使い捨てのフォルダで試すので、そこで止まる（installer.md §6、文言に `Header` を足した）。実機では未確認
+  - 既にあるサイトの区画は、次に区画を確かめるとき（公開・公開の取り消し・最初の管理者・`--add-admin`・`--rebuild`・cron の公開・復元）に新しい中身に書き換わる（「区画がすでにあれば書き直す」の決まりのとおり。`'auto'` でサイトにスクリプトがあっても書き直す。運営者の行と `ErrorDocument` は残る）。それまでは古い区画のままで、nosniff は付かない。セキュリティの状態（security-status.md）は、古い区画もバイトどおりなら WGE のものとして「区画がある」と読む（`Htaccess::SITE_NOSNIFF` を除いた形。一部だけ欠けた区画は「書き換えられている」）
+  - `'auto'` でサイトにスクリプトがあって区画を書かないとき（`skipped`）と、`siteHtaccess` が `false` のときは付かない。要るときは、運営者が区画の外に同じ 4 行を書く
+  - 編集画面の区画には入れていない。編集画面の答えはすべて `index.php` を通る PHP の答えで、`Standalone::HEADERS` が付ける（エディタのファイルも同じ。A の `/editor/editor.mjs` で確かめた）。mod_rewrite が無いときの Apache の 403・404 には付かないが、中身は Apache の決まった文だけ
+  - 画像・PDF の種類はサーバーの `mime.types` が拡張子で決める。`php:8.3-apache` では `jpg`・`png`・`gif`・`webp`・`pdf` のどれも拡張子どおりだった（§8.6）。`.svg` は置けない決まり（Media::FILE）
+  - 前段の形では WGE は公開サイトを配らないので、静的配信の側で付ける（server.md §6.3）
 - mod_rewrite が無いと編集画面は開かない（404）。そのときも、WGE のフォルダの中身は拒否の区画で配られない（§8.6）。対象の 6 社は `.htaccess` の書き換えが使える（調査メモ §2.2）が、実機では未確認（`tools/diagnose.php` で確かめる）
 
 ### 8.3 同じオリジンでのプラグインのスクリプト（foundation.md §5 の決定）
@@ -369,6 +388,21 @@ B            https://example.com/       公開サイトの公開フォルダ（W
   - `DOCUMENT_ROOT` が公開の道と合わない置き方（ユーザーごとのフォルダ・別名など）。試すアドレスがずれると、読めても 404 に見えうる
   - C をブラウザで開くこと、A でエディタを使うこと（設置の画面だけ開いた。ほかは HTTP の試験）
 - CI（GitHub Actions）：`apache` の段（`php:8.3-apache` のコンテナ）を含め、JS・PHP 8.3・8.4・8.5 がすべて通過（PR #35）
+- **nosniff（2026-12-10、§8.2）**：`test-apache.sh` を 3 段にした。`php:8.3-apache` は mod_headers が既定で無効なので、それまでの試験は「mod_headers なし」で回っていた
+  - 件数は main（#95 のセキュリティの状態）を取り込んだあとのもの
+  - mod_rewrite と mod_headers あり（243 件）
+    - A：区画を書かない間（サイトのフォーム）は、サイトに nosniff が付かない。`siteHtaccess` を `true` にして `--rebuild` すると、ページとフォームの拒否（403）に付く
+    - A：`media/` に直に置いた多言語のファイル 5 つ（各形式の先頭の印のあとに `<?php…?><html><script>…`）が、拡張子どおりの種類（`image/jpeg`・`image/png`・`image/gif`・`image/webp`・`application/pdf`）・nosniff で、中身のまま配られる（PHP は動かない）
+    - A：編集画面の `/editor/`・`/editor/editor.mjs`・`/api/ping` は nosniff が 1 本で、`Cache-Control: no-store, private` のまま
+    - B：サイトのページ・`style.css`・拒否した `evil.php`（403）、サイトの区画の下にある `/cms/editor/`・`/cms/editor/editor.mjs`・`/cms/api/ping` が、どれも nosniff を 1 本だけ付ける（編集画面は `no-store, private` のまま）。見つからないときのページ（404）とアップロードした画像（`image/png`）にも付く
+    - C：サイトと、その中の編集画面に 1 本
+    - D：アップロードした PDF（`application/pdf`）と画像（`image/png`）、サイトのページに付く
+    - 試験の `http()` は、同じ名前の見出しが 2 本あれば `nosniff, nosniff` と読む（それまでは後の値で上書きしていた）。区画から `Header unset` を外した複製で、B と C の編集画面の 4 件が `nosniff, nosniff` で落ちることを確かめた
+  - mod_headers を外す（mod_rewrite あり。19 件）：A〜D のサイト・`style.css`・404 のページ・多言語のファイルが 500 にならずに配られ、Apache の nosniff は無い。スクリプトは拒否のまま。編集画面（A・B・C・D）は PHP が付ける nosniff が 1 本
+  - mod_rewrite も外す（50 件）：前と同じ
+  - 区画の 2 行の順序（`unset` が先か後か）を入れ替えても、3 段の結果は同じだった
+  - `test-notfound.php`（82 件）：区画のバイト列、2026-12-10 より前の区画（`ErrorDocument` と運営者の行つき）が、`'auto'` でサイトにスクリプトがあっても書き直され、両方が残ること、`false` では古いまま。`test-standalone.php`（686 件）：`Header` の行が `<IfModule mod_headers.c>` の中にしか無いこと。`test-security.php`（200 件）：古い区画（404 のページの行の有無とも）は「区画がある」、nosniff の行が 1 つ欠けた区画は「書き換えられている」（受け入れる処理を外すと落ちることを確かめた）。`test-installer.sh`：192 件と古い PHP の 1 件が通過（PHP 8.3.36）
+  - 確かめていないこと：PHP-FPM・CGI の下で 1 本になるか、LiteSpeed の読み方、`AllowOverride` に FileInfo の無いサーバー、レンタルサーバーの実機
 
 ### 8.7 まだのこと（置き方）
 

@@ -573,6 +573,16 @@ Htaccess::ensureSite($siteDir, true);
 check($scripts()['state'] === 'ok', 'the block in place: fine');
 Htaccess::ensureSite($siteDir, true, [], '/404.html');
 check($scripts()['state'] === 'ok', 'with the page for addresses not found too');
+// The block as written before nosniff (2026-12-10) is WebGenEngine's still, until the next publish
+// writes it again (standalone.md §8.2); a part of the nosniff lines left is a change.
+$current = (string) file_get_contents("{$siteDir}/.htaccess");
+file_put_contents("{$siteDir}/.htaccess", str_replace(Htaccess::SITE_NOSNIFF, '', $current));
+$oldWithPage = $scripts()['state'];
+file_put_contents("{$siteDir}/.htaccess", "# the server's own\n" . str_replace(Htaccess::SITE_NOSNIFF, '', Htaccess::site()));
+$oldBare = $scripts()['state'];
+file_put_contents("{$siteDir}/.htaccess", str_replace("Header unset X-Content-Type-Options\n", '', $current));
+check(str_contains($current, 'X-Content-Type-Options nosniff') && $oldWithPage === 'ok' && $oldBare === 'ok' && $scripts()['state'] === 'changed', "the block written before nosniff, with or without the page for addresses not found, is fine; one with a line of it taken away is a change ({$oldWithPage} {$oldBare})");
+file_put_contents("{$siteDir}/.htaccess", $current);
 file_put_contents("{$siteDir}/.htaccess", str_replace('Require all denied', 'Require all granted', (string) file_get_contents("{$siteDir}/.htaccess")));
 check($scripts()['state'] === 'changed' && $scripts()['level'] === 'alert', 'a block changed: an alert');
 removeTree($siteDir);
