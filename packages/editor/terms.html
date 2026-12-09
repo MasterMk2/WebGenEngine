@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>カテゴリー・タグ – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name" id="site-name">カテゴリー・タグ</span>
+  <div class="group end">
+    <a class="link" href="posts.html">‹ 一覧に戻る</a>
+  </div>
+</header>
+<!-- A blog's categories and tags (docs/design/taxonomy.md §6.3): made, changed and deleted by those
+     who publish; a writer sees the lists only (.needs-publish). -->
+<main class="posts">
+  <section aria-labelledby="terms-title">
+    <h1 id="terms-title">カテゴリー・タグ</h1>
+    <p class="posts-hint">記事を分類し、カテゴリーごと・タグごとの記事一覧のページをサイトに公開します。サイトに表示されるのは、公開中の記事が 1 件以上あるものだけです。記事に付けるときは、記事の編集画面で部品を選んでいないときの右の欄を使います。</p>
+  </section>
+  <p class="posts-status" id="status" role="status" aria-live="polite"></p>
+  <section class="term-section" id="categories" aria-labelledby="cat-title" hidden>
+    <h2 id="cat-title">カテゴリー</h2>
+    <form class="new-post needs-publish" id="new-category" novalidate>
+      <div class="new-post-row">
+        <label for="cat-name">名前</label>
+        <input id="cat-name" maxlength="80" autocomplete="off" aria-describedby="cat-problem">
+        <label for="cat-parent">親カテゴリー</label>
+        <select id="cat-parent"></select>
+        <button type="submit" id="cat-add">追加</button>
+      </div>
+      <p class="posts-hint problem" id="cat-problem" aria-live="polite"></p>
+      <p class="posts-hint">アドレスは名前から自動で決まります。あとで名前を変更しても、アドレスは変わりません。</p>
+    </form>
+    <ul class="post-list term-list" id="cat-list" aria-labelledby="cat-title"></ul>
+  </section>
+  <section class="term-section" id="tags" aria-labelledby="tag-title" hidden>
+    <h2 id="tag-title">タグ</h2>
+    <form class="new-post needs-publish" id="new-tag" novalidate>
+      <div class="new-post-row">
+        <label for="tag-name">名前</label>
+        <input id="tag-name" maxlength="80" autocomplete="off" aria-describedby="tag-problem">
+        <button type="submit" id="tag-add">追加</button>
+      </div>
+      <p class="posts-hint problem" id="tag-problem" aria-live="polite"></p>
+    </form>
+    <ul class="post-list term-list" id="tag-list" aria-labelledby="tag-title"></ul>
+  </section>
+</main>
+<script type="module" src="terms.mjs"></script>
+</body>
+</html>

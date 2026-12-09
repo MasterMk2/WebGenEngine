@@ -243,8 +243,8 @@ const REFUSED = {
   'edition-first-settings': '最初のエディションの設定はサーバー側で決められているため、画面からは変更できません。変更はサーバー管理者に依頼してください。',
   'edition-past': '過去のエディションは編集できません。',
   'edition-not-preparing': '一覧から外せるのは、準備中のエディションだけです。',
-  'edition-first': '最初のエディションは削除できません。',
-  'confirm-needed': '確認のために入力した名前が違います。削除するエディションの「アドレスに使う名前」をそのまま入力してください。',
+  'edition-first': '最初のエディションは一覧から外せません。',
+  'confirm-needed': '確認のために入力した名前が違います。一覧から外すエディションの「アドレスに使う名前」をそのまま入力してください。',
   'settings-changed': 'ほかの人が先にこのサイトの設定を変更しました。再読み込みしてから、もう一度変更してください。',
   'site-settings': 'サイト設定に使えない値があります。',
   'not-a-site': 'サイト名が設定されたサイトではないため、この操作は使えません。',
@@ -267,7 +267,7 @@ export function manageRefusal(res, fallback = '処理できませんでした。
   if (reason === 'retire-path') return problemWords({ reason, path: res.path, message: message ?? undefined });
   const words = typeof reason === 'string' && Object.hasOwn(REFUSED, reason) ? REFUSED[reason] : null;
   if (words === null) return message ?? fallback;
-  if ((reason === 'storage' || reason === 'backup-failed') && message !== null) return `${words}（${message}）`;
+  if ((reason === 'storage' || reason === 'backup-failed') && message !== null) return `${words}（詳細: ${message}）`;
   return words;
 }
 
@@ -445,7 +445,7 @@ export function settingsRefusal(res) {
     verification: PASTE_PROBLEMS.verification.form,
     analytics: PASTE_PROBLEMS.analytics.form,
   };
-  return { field: key, text: key === null ? `${REFUSED['site-settings']}${message ? `（${message}）` : ''}` : words[key] };
+  return { field: key, text: key === null ? `${REFUSED['site-settings']}${message ? `（詳細: ${message}）` : ''}` : words[key] };
 }
 
 // ------------------------------------------------------------ the switch (§9)
@@ -595,7 +595,7 @@ export function problemWords(p) {
     case 'retired-missing': return `切り替えで過去のフォルダへ移動したファイル${path}の控えがサーバーに無いため、元に戻せません。サーバー管理者に連絡してください。`;
     case 'edition-unserved': return 'サーバーの設定に誤りがあるため、エディションを開けません。サーバー管理者に連絡してください。';
     case 'not-a-site': return '公開を切り替えられるのは、サイト名が設定されたサイトどうしだけです。';
-    default: return p.message ?? `問題があります（${p.reason}）。`;
+    default: return p.message ?? `問題があります（エラーコード: ${p.reason}）。`;
   }
 }
 

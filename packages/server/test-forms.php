@@ -12,6 +12,7 @@ require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
+require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
@@ -831,7 +832,7 @@ $clock += 1_000;
 $mSend($visitor);
 $mail = $outbox[1] ?? $none;
 check(count($outbox) === 2 && str_contains($mail['body'], "お名前：合成 太郎\n") && str_contains($mail['body'], "メールアドレス：taro@example.com\n") && str_contains($mail['body'], "内容：\n  見学したいです。\n  Bcc: evil@example.com\n  3 行目\n") && str_contains($mail['body'], '同意する：チェックあり') && str_contains($mail['body'], '電話番号：（未入力）'), 'with what was typed: each field by its label, the lines of a long one indented');
-check(($mail['headers']['Reply-To'] ?? null) === 'taro@example.com' && str_contains($mail['body'], '返信すると、お問い合わせを送った人（taro@example.com）に届きます'), 'and a Reply-To with the address the visitor gave, which the body says');
+check(($mail['headers']['Reply-To'] ?? null) === 'taro@example.com' && str_contains($mail['body'], '返信すると、お問い合わせを送信した人（taro@example.com）に届きます'), 'and a Reply-To with the address the visitor gave, which the body says');
 check(!str_contains(json_encode($mail['headers']) . $mail['subject'], 'evil') && array_keys($mail['headers']) === ['From', 'MIME-Version', 'Content-Type', 'Content-Transfer-Encoding', 'Auto-Submitted', 'X-Auto-Response-Suppress', 'Reply-To'], 'a line that reads like a header stays in the body: the headers are the fixed ones and Reply-To only');
 check(str_contains($mail['body'], "  3 行目\n同意する：チェックあり\n―― ここまで ――\n"), 'what was typed ends with a line that says so');
 // A label or an answer never starts a line of its own (2026-12-09): what a mail program may take for
@@ -958,7 +959,7 @@ $clock += 3_600_000;
 $mailMode = 'false';
 [$status, $body] = $mReq('POST', '/api/inquiries/notify/test', ['to' => ['tester@example.jp']], 'admin');
 $mailMode = 'ok';
-check($status === 409 && $body['reason'] === 'mail-failed' && str_contains($body['message'], 'サーバーのメール送信の仕組み'), 'a test the mail program refuses: says so');
+check($status === 409 && $body['reason'] === 'mail-failed' && str_contains($body['message'], 'サーバーのメール送信機能が、メールを受け付けませんでした'), 'a test the mail program refuses: says so');
 [$listed] = $mList();
 check($listed['notify']['failed'] === null, 'a failed test is not a failed notice in the list');
 

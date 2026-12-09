@@ -66,7 +66,8 @@ form.addEventListener('submit', async (e) => {
   }
   $('login-submit').disabled = false;
   if (res.reason === 'code-needed') {
-    status(said(res, '確認コードを入力してください。'));
+    // The field's label and the words under it say what to type; the server's words would say it twice.
+    status('');
     codeStep(true);
     return;
   }

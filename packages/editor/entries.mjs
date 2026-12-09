@@ -5,7 +5,7 @@
 // index.html and posts.html, so the form is a view of posts.html.
 
 import { checkEntry, decode, decodeTr, encode, entryId, firstMissing, keyExample, maxSideOf, mergeFields, randomKey, readKey } from './data-core.mjs';
-import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
+import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { LANG_NAMES, LANG_WORDS } from './posts-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +24,8 @@ const NO_TITLE = '（タイトルなし）';
  * @param {() => Set<string>} deps.taken the ids in use
  * @param {string[]} [deps.langs] the site's languages, the main one first (i18n.md §6); none for a
  *   site in one language, whose things have no translations
+ * @param {object|null} [deps.media] media-library.mjs, to choose a picture uploaded before (media.md);
+ *   none where it could not be loaded
  */
 export function createEntries(types, deps) {
   const byId = new Map(types.map((t) => [t.id, t]));
@@ -180,7 +182,7 @@ export function createEntries(types, deps) {
       return;
     }
     if (read.problem !== null) {
-      deps.status(`アドレス：${read.problem}`, 'error');
+      deps.status(`ページ内リンク名：${read.problem}`, 'error');
       keyInput.focus();
       return;
     }
@@ -192,13 +194,13 @@ export function createEntries(types, deps) {
       return;
     }
     if (deps.taken().has(id)) {
-      deps.status(`「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のアドレスにしてください。`, 'error');
+      deps.status(`「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のページ内リンク名にしてください。`, 'error');
       keyInput.focus();
       return;
     }
     const res = await deps.call(`/pages/${id}/load`, { initialSource: source, create: true });
     if (!res.ok) {
-      deps.status(res.reason === 'exists' ? `「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のアドレスにしてください。` : deps.said(res, '作成できませんでした。もう一度押してください。'), 'error');
+      deps.status(res.reason === 'exists' ? `「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のページ内リンク名にしてください。` : deps.said(res, '作成できませんでした。もう一度押してください。'), 'error');
       return;
     }
     // Made: the form is kept across the lists' redrawing, so it is emptied here for the next one.
@@ -565,7 +567,7 @@ export function createEntries(types, deps) {
         entryStatus('画像が大きすぎます（2.5MB まで）。小さくしてから選んでください。', 'error');
         return;
       }
-      const res = await deps.call('/media', { data: await base64Of(blob) });
+      const res = await deps.call('/media', { data: await base64Of(blob), name: uploadName(picked) });
       if (!res.ok) {
         const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。' }[res.reason];
         entryStatus(deps.said(res, why ?? '画像をアップロードできませんでした。もう一度選択してください。'), 'error');
@@ -578,7 +580,19 @@ export function createEntries(types, deps) {
     });
     const buttons = document.createElement('div');
     buttons.className = 'entry-image-buttons';
-    buttons.append(choose, clear, file);
+    buttons.append(choose);
+    // One uploaded before (media.md §4.2), where the list's module could be loaded.
+    if (deps.media) {
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.textContent = 'メディアから選択…';
+      pick.addEventListener('click', async () => {
+        const chosen = await deps.media.chooseMedia({ kind: 'image', current: wrap.dataset.value ?? '', maxSide: maxSideOf(field), opener: pick });
+        if (chosen && wrap.isConnected) set(chosen.src);
+      });
+      buttons.append(pick);
+    }
+    buttons.append(clear, file);
     wrap.append(img, buttons);
     return wrap;
   }

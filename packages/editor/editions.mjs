@@ -157,8 +157,8 @@ function renderList() {
   from.value = editions.some((e) => e.id === was) ? was : (liveOne()?.id ?? editions[0]?.id ?? '');
 }
 
-const KINDS = { settings: '設定', visibility: '公開範囲', switch: '公開を切り替え', remove: '削除' };
-const KIND_WORDS = { settings: '設定', visibility: '公開範囲', switch: '公開の切り替え', remove: '削除' };
+const KINDS = { settings: '設定', visibility: '公開範囲', switch: '公開を切り替え', remove: '一覧から外す' };
+const KIND_WORDS = { settings: '設定', visibility: '公開範囲', switch: '公開の切り替え' };
 
 // The buttons of a row: its settings (every one), and for one being prepared, the switch and taking it
 // off (apart, at the end: it takes the edition away).
@@ -171,7 +171,7 @@ function tools(e) {
       type: 'button',
       class: kind === 'remove' ? 'danger edition-remove' : null,
       'aria-expanded': String(isOpen),
-      'aria-label': `「${e.label}」の${KIND_WORDS[kind]}`,
+      'aria-label': kind === 'remove' ? `「${e.label}」を一覧から外す` : `「${e.label}」の${KIND_WORDS[kind]}`,
       'data-kind': kind,
       disabled: sending || (switching && kind !== 'settings'),
       text: KINDS[kind],
@@ -351,7 +351,7 @@ const SETTING_FIELDS = [
   ['image', '共有用の画像', 'SNS などで共有されたときに表示される画像です。入力方法はアイコンと同じです。'],
   ['pageType', 'ページの種類', 'SNS などに伝えるページの種類です。通常は「サイト」のままにします。'],
   // Search Console and Google Analytics (analytics.md): pasted as Google gives them; written only while the edition is shown to everyone.
-  ['verification', 'Search Console の所有権の確認', 'Search Console の確認方法「HTML タグ」で出るタグを、そのまま貼り付けます（中の文字列だけを取り出します）。公開範囲が「公開」のあいだ、トップページに書き込みます。'],
+  ['verification', 'Search Console の所有権の確認', 'Search Console の確認方法「HTML タグ」で表示されるタグを、そのまま貼り付けます（中の文字列だけを取り出します）。公開範囲が「公開」のあいだ、トップページに書き込みます。'],
   ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、「Google タグ」のコードを貼り付けます。公開範囲が「公開」のあいだ、すべてのページに書き込みます。公開したページを開くと、閲覧者の端末が Google に接続し、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。'],
 ];
 
@@ -383,7 +383,7 @@ function settingsPanel(e) {
     const notes = [];
     if (loaded.fromEnvironment) notes.push(text('p', 'edition-note', 'このエディションの設定はサーバー側で決められているため、画面からは変更できません。変更はサーバー管理者に依頼してください。'));
     else if (e.state === 'past') notes.push(text('p', 'edition-note', '過去のエディションは編集できません。'));
-    if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このエディションの設定に誤りがあるため、現在このサイトを開けません（${loaded.problem}）。修正して保存すると上書きします。`));
+    if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このエディションの設定に誤りがあるため、現在このサイトを開けません（詳細: ${loaded.problem}）。修正して保存すると上書きします。`));
     inputs = {};
     const fields = [];
     for (const [key, label, hint] of SETTING_FIELDS) {
@@ -476,7 +476,7 @@ function settingsPanel(e) {
         el.remove();
         renderList();
         const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開済みのページ ${res.rewrote} 件を更新しました。` : '';
-        if (typeof res.unserved === 'string') notify(`「${e.label}」の設定を保存しましたが、このエディションのほかのファイルに誤りがあるため、今はエディタでこのエディションを開けません（${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+        if (typeof res.unserved === 'string') notify(`「${e.label}」の設定を保存しましたが、このエディションのほかのファイルに誤りがあるため、今はエディタでこのエディションを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
         else notify(`「${e.label}」の設定を保存しました。${rewrote}`);
         return;
       }
@@ -534,16 +534,16 @@ function removePanel(e) {
     go.disabled = typed.input.value.trim() !== e.id;
   });
   const gone = (to) => {
-    notify(`「${e.label}」を削除しました。データは消さずにサーバーに保管しています${to ? `（保管先: サーバーのデータフォルダの ${to}）` : ''}。戻すときはサーバー管理者に依頼してください。`);
+    notify(`「${e.label}」を一覧から外しました。データは削除せずサーバーに保管しています${to ? `（保管先: サーバーのデータフォルダの ${to}）` : ''}。戻すときはサーバー管理者に依頼してください。`);
   };
   f.addEventListener('submit', sends(async (event) => {
     event.preventDefault();
     if (typed.input.value.trim() !== e.id) return;
     go.disabled = true;
-    go.textContent = '削除しています…';
-    status(done, '削除しています…');
+    go.textContent = '外しています…';
+    status(done, '一覧から外しています…');
     const res = await call(`/editions/${e.id}/remove`, { confirm: e.id });
-    go.textContent = '削除';
+    go.textContent = '一覧から外す';
     if (res.ok === true) {
       open = null;
       await refresh();
@@ -551,7 +551,7 @@ function removePanel(e) {
       return;
     }
     if (res.reason === 'no-answer') {
-      status(done, 'サーバーから応答がありませんでした。削除できたかどうかを一覧で確認しています…');
+      status(done, 'サーバーから応答がありませんでした。外せたかどうかを一覧で確認しています…');
       const outcome = await settle(async (list) => removeOutcome(list, e.id));
       if (outcome === 'done') {
         open = null;
@@ -560,11 +560,11 @@ function removePanel(e) {
         return;
       }
       go.disabled = false;
-      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、削除されていませんでした。もう一度「削除」を押してください。' : 'サーバーから応答がなく、削除できたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
+      status(done, outcome === 'not-done' ? 'サーバーから応答がなく、一覧から外れていませんでした。もう一度「一覧から外す」を押してください。' : 'サーバーから応答がなく、外せたかどうかを確認できませんでした。しばらくしてから一覧を再読み込みして確認してください。', 'error');
       return;
     }
     go.disabled = false;
-    status(done, manageRefusal(res, '削除できませんでした。もう一度試してください。'), 'error');
+    status(done, manageRefusal(res, '一覧から外せませんでした。もう一度試してください。'), 'error');
   }));
   el.append(f);
   return { el, dirty: () => false };
@@ -817,10 +817,10 @@ function switchPanel(e) {
     for (const x of typedRows) fileList.append(fileRow({ path: x, kind: null, exists: true, referenced: null, pages: [], inside: [] }, true));
     const fileSection = h('section', { class: 'switch-part' },
       text('h4', '', 'WebGenEngine 以外で置かれたファイルとフォルダ'),
-      text('p', 'posts-hint', 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものは過去のフォルダへコピーしないと、過去のエディションのページからリンク切れになります。「トップから削除（コピー後）」は、コピーしてからサイトのトップから削除します（切り替えを取り消すと元に戻ります）。'),
+      text('p', 'posts-hint', 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものは過去のフォルダへコピーしないと、過去のエディションのページからリンク切れになります。「過去のフォルダへ移動」を選ぶと、過去のフォルダへコピーしてからサイトのトップから外します（切り替えを取り消すと元の場所に戻ります）。'),
       rows.length === 0 && typedRows.length === 0 ? text('p', 'posts-hint', 'ありません。') : fileList);
     if (p.rootOtherTruncated) {
-      const typed = field('ほかにコピー・削除するもの（サイト内の場所）', h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), 'ファイルとフォルダが多いため、一部だけを表示しています。ほかは場所を入力して追加します（例: check.html、img/map.png）。');
+      const typed = field('ほかにコピー・移動するもの（サイト内の場所）', h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), 'ファイルとフォルダが多いため、一部だけを表示しています。ほかは場所を入力して追加します（例: check.html、img/map.png）。');
       const add = h('button', { type: 'button', text: '追加', 'data-key': 'typed-add' });
       add.addEventListener('click', () => {
         const path = rootPathOf(typed.input.value);
@@ -978,7 +978,7 @@ function undoPanel() {
       text('li', '', `ブログの記事 ${u.back} 件を「${from}」へ戻します（切り替え後に書いた記事も含みます）。`),
       u.stay > 0 ? text('li', '', `準備中のエディションから残した記事 ${u.stay} 件は、「${to}」に残ります。`) : null,
       u.stubs > 0 ? text('li', '', `切り替えで置いた案内ページ ${u.stubs} 件を削除し、それ以前の案内ページを元に戻します。`) : null,
-      u.retired.length > 0 ? text('li', '', `切り替えでトップから削除したもの ${u.retired.length} 件（${u.retired.slice(0, 3).join('、')}${u.retired.length > 3 ? ' ほか' : ''}）をトップに戻します。`) : null));
+      u.retired.length > 0 ? text('li', '', `切り替えで過去のフォルダへ移動したもの ${u.retired.length} 件（${u.retired.slice(0, 3).join('、')}${u.retired.length > 3 ? ' ほか' : ''}）を元の場所に戻します。`) : null));
     if (u.problems.length > 0) look.append(h('div', { class: 'switch-problems', role: 'alert' }, text('p', '', 'このままでは取り消せません。'), h('ul', {}, u.problems.map((x) => text('li', '', problemWords(x))))));
     go.disabled = !u.ready;
   };

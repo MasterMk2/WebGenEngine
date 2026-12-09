@@ -177,7 +177,7 @@ export function themeProblems(schema, theme, defaults, fields) {
 export function otherProblem(schema, theme, fields) {
   const refused = refusalOf(schema, theme);
   if (refused === null || fields.some((f) => f.key === refused.key)) return null;
-  const where = refused.key === '' ? '' : `（${refused.key}）`;
+  const where = refused.key === '' ? '' : `（設定名: ${refused.key}）`;
   if (refused.key === 'font' || refused.key.startsWith('font.')) return `フォントの指定に、使えない値があります${where}。「フォント」の画面で選び直すか、サーバー管理者に連絡してください。`;
   return `この画面に無い項目に、使えない値があります${where}。サーバー管理者に連絡してください。`;
 }
@@ -232,7 +232,7 @@ export function themeRefusal(res, fields, manageRefusal) {
   if (res?.reason === 'theme-invalid') {
     const field = fields.find((f) => f.key === res.key) ?? null;
     if (field !== null) return { field: field.key, text: KIND_WORDS[field.kind] };
-    return { field: null, text: `色・スタイルに使えない値があります${typeof res.key === 'string' && res.key !== '' ? `（${res.key}）` : ''}。` };
+    return { field: null, text: `色・スタイルに使えない値があります${typeof res.key === 'string' && res.key !== '' ? `（設定名: ${res.key}）` : ''}。` };
   }
   if (Object.hasOwn(REFUSED, res?.reason)) return { field: null, text: REFUSED[res.reason] };
   return { field: null, text: manageRefusal(res, '保存できませんでした。もう一度試してください。') };
