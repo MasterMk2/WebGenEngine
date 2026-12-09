@@ -72,6 +72,10 @@ export async function start({ me, send, weighty }) {
         problem('mail-address', 'mail-address-error', said(res, '通知先にできないアドレスです。'));
         $('mail-address').focus();
         status('');
+      } else if (res.reason === 'mail-not-ready') {
+        // Why is said once, above the form (#mail-not-ready), shown now if this page did not know yet.
+        await load();
+        status('メールアドレスの確認コードを送信できませんでした。理由は、上に表示しています。', 'error');
       } else {
         status(said(res, 'メールアドレスの確認コードを送信できませんでした。'), 'error');
       }
