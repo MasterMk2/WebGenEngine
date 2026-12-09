@@ -424,9 +424,10 @@ h3.wge-heading { font-size: 1.125rem; }
 .wge-post-pager-label { color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); font-weight: 700; }
 .wge-post-pager-title { font-weight: 700; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* A post's categories under its date, and its tags after its text (taxonomy.md §5.2); the pages of the
-   posts of one, with the blog's categories under the list (§5.3). Tall enough to touch (2.25rem). */
-.wge-post-categories { display: flex; flex-wrap: wrap; gap: 0 var(--wge-space-md); margin: 0; padding: 0; list-style: none; font-size: var(--wge-font-size-sm); }
-.wge-post-categories a { display: inline-flex; align-items: center; min-height: 2.25rem; font-weight: 700; }
+   posts of one, with the blog's categories under the list (§5.3). Tall enough to touch (2rem and more). */
+.wge-post-categories { display: flex; flex-wrap: wrap; gap: var(--wge-space-xs); margin: var(--wge-space-xs) 0 0; padding: 0; list-style: none; font-size: var(--wge-font-size-sm); }
+.wge-post-categories a { display: inline-flex; align-items: center; min-height: 2rem; padding: 0 0.75rem; border-radius: 999px; background: color-mix(in srgb, var(--wge-color-primary) 10%, var(--wge-color-background)); color: var(--wge-color-primary); font-weight: 700; text-decoration: none; }
+.wge-post-categories a:hover { background: color-mix(in srgb, var(--wge-color-primary) 18%, var(--wge-color-background)); text-decoration: underline; }
 .wge-post-tags { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--wge-space-xs) var(--wge-space-sm); margin: 0 0 var(--wge-space-sm); padding: 0; list-style: none; }
 .wge-post-tags a, .wge-posts-categories-list a { display: inline-flex; align-items: center; min-height: 2.25rem; padding: 0.25rem 0.875rem; border: 1px solid var(--wge-color-border, color-mix(in srgb, var(--wge-color-text) 18%, var(--wge-color-background))); border-radius: 999px; color: var(--wge-color-text); font-size: var(--wge-font-size-sm); text-decoration: none; }
 .wge-post-tags a::before { content: "#"; margin-inline-end: 0.125rem; color: var(--wge-color-primary); }
