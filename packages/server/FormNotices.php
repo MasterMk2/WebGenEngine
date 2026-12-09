@@ -39,14 +39,15 @@ final class FormNotices
         'invalid-address' => '「%s」は宛先にできません。英数字と . _ + - の名前、@、ドメイン名（example.jp など）の形にしてください',
         'address-twice' => '「%s」が 2 回入力されています',
         'no-recipients' => '宛先を 1 件以上入力してください',
-        // The plain words first; the setting's name, for the server's administrator, after them in
-        // brackets (wording.md §2, rule 7). The four "no-…" are the editor's NOT_READY (inquiries-core.mjs) as well.
-        'mail-failed' => 'サーバーのメール送信機能が、メールを受け付けませんでした。サーバー管理者に、メールを送信できる設定になっているか確認を依頼してください（サーバー管理者向け：PHP の mail 関数）',
+        // The plain words first; for the server's administrator, after them, the setting （設定名: …）
+        // or what PHP says （詳細: …） (wording.md, after §3.5). The four "no-…" are the editor's
+        // NOT_READY (inquiries-core.mjs) as well.
+        'mail-failed' => 'サーバーのメール送信機能が、メールを受け付けませんでした。サーバー管理者に、メールを送信できる設定になっているか確認を依頼してください（詳細: PHP の mail 関数が失敗）',
         'test-limit' => '「テストメールを送信」は 1 時間に %d 回までです。しばらくしてから、もう一度押してください',
-        'no-from' => 'このサーバーでは、現在メールを送信できません。送信者のアドレスが設定されていません（公開サイトのアドレスがドメイン名でないため）。サーバー管理者に、送信者のアドレスの設定を依頼してください（サーバー管理者向け：settings.php の mailFrom）',
-        'no-mail-function' => 'このサーバーでは、現在メールを送信できません。サーバーのメール送信機能が無効になっています。サーバー管理者に相談してください（サーバー管理者向け：PHP の mail 関数）',
-        'no-sendmail' => 'このサーバーでは、現在メールを送信できません。メール送信プログラムが設定されていません。サーバー管理者に相談してください（サーバー管理者向け：PHP の sendmail_path）',
-        'no-sendmail-program' => 'このサーバーでは、現在メールを送信できません。メール送信プログラムが見つかりません。サーバー管理者に相談してください（サーバー管理者向け：PHP の sendmail_path のプログラム）',
+        'no-from' => 'このサーバーでは、現在メールを送信できません。送信者のアドレスが設定されていません（公開サイトのアドレスがドメイン名でないため）。サーバー管理者に、送信者のアドレスの設定を依頼してください（設定名: settings.php の mailFrom）',
+        'no-mail-function' => 'このサーバーでは、現在メールを送信できません。サーバーのメール送信機能が無効になっています。サーバー管理者に相談してください（詳細: PHP の mail 関数が無効）',
+        'no-sendmail' => 'このサーバーでは、現在メールを送信できません。メール送信プログラムが設定されていません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
+        'no-sendmail-program' => 'このサーバーでは、現在メールを送信できません。メール送信プログラムが見つかりません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
     ];
 
     /** @var array{perHour: int, windowMs: int, tests: int} */
