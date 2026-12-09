@@ -88,8 +88,9 @@ test('what the list says of the notices', () => {
 test('the settings say when the server cannot send, and how the last notice went', () => {
   assert.equal(mailStateNote({ ready: true, reason: null, from: 'noreply@example.jp' }), '');
   // The server's words for the same reason (FormNotices.php), then what it means here; the setting's name after the plain words.
-  assert.equal(mailStateNote({ ready: false, reason: 'no-from', from: null }), 'このサーバーでは、現在メールを送信できません。送信者のアドレスが設定されていません（公開サイトのアドレスがドメイン名でないため）。サーバー管理者に、送信者のアドレスの設定を依頼してください（サーバー管理者向け：settings.php の mailFrom）。通知をオンにしても届きません。');
-  assert.match(mailStateNote({ ready: false, reason: 'no-sendmail-program', from: 'a@example.jp' }), /メール送信プログラムが見つかりません。.*（サーバー管理者向け：PHP の sendmail_path のプログラム）。/);
+  assert.equal(mailStateNote({ ready: false, reason: 'no-from', from: null }), 'このサーバーでは、現在メールを送信できません。送信者のアドレスが設定されていません（公開サイトのアドレスがドメイン名でないため）。サーバー管理者に、送信者のアドレスの設定を依頼してください（設定名: settings.php の mailFrom）。通知をオンにしても届きません。');
+  assert.match(mailStateNote({ ready: false, reason: 'no-sendmail-program', from: 'a@example.jp' }), /メール送信プログラムが見つかりません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）。/);
+  assert.match(mailStateNote({ ready: false, reason: 'no-mail-function', from: 'a@example.jp' }), /メール送信機能が無効になっています。サーバー管理者に相談してください（詳細: PHP の mail 関数が無効）。/);
   assert.match(mailStateNote({ ready: false, reason: 'something-new', from: 'a@example.jp' }), /現在メールを送信できません/);
   const at = new Date(2026, 11, 9, 10, 5).getTime();
   assert.equal(lastNote(null), 'まだ通知を送信していません。');
