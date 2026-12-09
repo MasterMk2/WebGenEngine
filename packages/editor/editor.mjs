@@ -2898,9 +2898,10 @@ const WAF_HELP = 'サーバーの防御機能（WAF）が保存を止めた可�
 // The words for this page when it was deleted from the list (posts-core.mjs).
 const deletedHelp = () => deletedWords({ site: siteMode, blog: ping?.blog === true, post: postInSite, id: pageId, types: dataTypes.length > 0 });
 
-function showConflict() {
+// `publishing`: "公開" was pressed; it says that nothing was published and to press it again after.
+function showConflict(publishing = false) {
   showSaveState('conflict');
-  status('このページは別の画面でも編集され、そちらが先に保存されました。どちらを残しますか', 'error', [
+  status(publishing ? '別の画面でこのページが先に保存されたため、公開しませんでした。どちらの内容を残すか選んでから、もう一度「公開」を押してください' : 'このページは別の画面でも編集され、そちらが先に保存されました。どちらを残しますか', 'error', [
     { label: 'そちらを読み込む', run: takeTheirs },
     { label: 'こちらで上書きする', run: keepMine },
   ]);
@@ -2963,7 +2964,12 @@ async function publish() {
   }
   if (stopForPlaceholders('公開')) return;
   await saveNow();
-  if (saving.conflict || state.source !== saving.savedSource) {
+  // Pressed again before choosing: the choice stays offered (not words without its buttons).
+  if (saving.conflict) {
+    showConflict(true);
+    return;
+  }
+  if (state.source !== saving.savedSource) {
     status(saving.closed ?? '保存できていないため、公開できません', 'error');
     return;
   }
@@ -2978,11 +2984,7 @@ async function publish() {
       res = await store.publish(saving.revision);
     } else {
       Object.assign(saving, { conflict: res.draft, savedSource: res.draft.source });
-      showSaveState('conflict');
-      status('別の画面でこのページが先に保存されたため、公開しませんでした。どちらの内容を残すか選んでから、もう一度「公開」を押してください', 'error', [
-        { label: 'そちらを読み込む', run: takeTheirs },
-        { label: 'こちらで上書きする', run: keepMine },
-      ]);
+      showConflict(true);
       return;
     }
   }
