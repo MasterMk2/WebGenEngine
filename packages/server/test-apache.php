@@ -197,6 +197,10 @@ if (in_array('--no-rewrite', $argv, true)) {
 check($status === 302 && ($headers['location'] ?? '') === '/editor/', "A: / goes to /editor/ ({$status})");
 [$status, $headers, $body] = http('GET', "{$a}/editor/");
 check($status === 200 && str_contains($body, 'editor.mjs') && ($headers['cache-control'] ?? '') === 'no-store, private', "A: the editor is served through index.php, never kept by a cache ({$status})");
+// The theme screen's reading of a WordPress theme.json comes with the editor (docs/design/theme-import.md §6).
+[$status, $headers, $body] = http('GET', "{$a}/editor/wp-theme-core.mjs");
+[$importStatus, $importHeaders] = http('GET', "{$a}/editor/theme-import.mjs");
+check($status === 200 && str_contains($body, 'export function convertWpTheme') && str_contains($headers['content-type'] ?? '', 'javascript') && $importStatus === 200 && str_contains($importHeaders['content-type'] ?? '', 'javascript'), "A: the theme screen's reading of WordPress themes is served ({$status} {$importStatus})");
 [$status, $headers, $body] = http('GET', "{$a}/api/ping");
 check($status === 401 && (json_decode($body, true)['login'] ?? null) === true && ($headers['cache-control'] ?? '') === 'no-store, private', "A: ping before signing in ({$status})");
 [, , $body] = http('GET', "{$a}/api/setup");
