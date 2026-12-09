@@ -1003,3 +1003,17 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* The lists' and the admins' pages: their many ways in wrap onto more rows on a narrow screen, each kept whole. */
 .posts-body .toolbar .group.end { flex-wrap: wrap; row-gap: 2px; }
 .posts-body .toolbar .group.end > .link { white-space: nowrap; }
+/* The site's source as a zip (source.html, site-export.md §7): the check's groups of files, each file
+   with its place in the zip and what is said of it. */
+.source-check { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 32px; }
+.source-report { display: grid; gap: 12px; justify-self: stretch; }
+.source-report[hidden] { display: none; }
+.source-summary { margin: 0; font-size: 15px; }
+.source-groups { display: grid; gap: 12px; }
+.source-group h4 { margin: 0 0 6px; font-size: 14px; }
+.source-group.problem h4 { color: var(--danger); }
+.source-group summary { cursor: pointer; font-weight: 600; min-height: 32px; padding: 4px 0; }
+.source-file { flex-basis: 100%; color: var(--muted); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+.source-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.source-note.problem { color: var(--danger); }
+.source-file-name { margin: 0; overflow-wrap: anywhere; }

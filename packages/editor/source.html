@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>エクスポート・インポート – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">エクスポート・インポート</span>
+  <div class="group end">
+    <a class="link" href="posts.html">‹ 一覧に戻る</a>
+  </div>
+</header>
+<main class="posts" id="source">
+  <p class="posts-status" id="page-status" role="status" aria-live="polite">読み込んでいます…</p>
+  <section class="ops-section" id="export" aria-labelledby="export-title" hidden>
+    <h1 id="export-title">エクスポート</h1>
+    <p class="posts-hint">サイトのソース一式（ページ・共通パーツ・記事・データ）を zip ファイルでダウンロードします。テキストエディタで直して、下の「インポート」で戻せます。</p>
+    <fieldset class="form-choices" id="of-choices">
+      <legend>内容</legend>
+      <label><input type="radio" name="of" value="draft" checked> 下書き（いま編集している内容）</label>
+      <label><input type="radio" name="of" value="published"> 公開中の内容 <span class="choice-note">直して戻すときは「下書き」を選んでください</span></label>
+    </fieldset>
+    <label class="source-check"><input type="checkbox" id="media"> 画像も含める <span class="choice-note" id="media-note"></span></label>
+    <div class="ops-actions">
+      <button type="button" class="primary" id="download">ダウンロード</button>
+      <p class="posts-status" id="export-status" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+  <section class="ops-section" id="import" aria-labelledby="import-title" hidden>
+    <h2 id="import-title">インポート</h2>
+    <p class="posts-hint">エクスポートして直した zip ファイルを選ぶと、何が変わるかを確認します。インポートすると、直したページは下書きになります。公開中のページは変わらず、zip から消したページも削除しません。</p>
+    <div class="ops-actions">
+      <button type="button" id="choose">ファイルを選択…</button>
+      <input type="file" id="file" accept=".zip,application/zip" hidden>
+      <span class="posts-hint source-file-name" id="file-name"></span>
+    </div>
+    <p class="posts-status" id="import-status" role="status" aria-live="polite"></p>
+    <div class="source-report" id="report" hidden>
+      <h3 class="source-summary" id="summary"></h3>
+      <div class="source-groups" id="groups"></div>
+      <div class="ops-actions" id="run-row">
+        <button type="button" class="primary" id="run">下書きとしてインポート</button>
+        <p class="posts-hint" id="run-note"></p>
+      </div>
+    </div>
+  </section>
+</main>
+<script type="module" src="source.mjs"></script>
+</body>
+</html>

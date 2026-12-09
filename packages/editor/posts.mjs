@@ -621,6 +621,8 @@ async function showSiteLinks(site) {
     $('settings-link').hidden = false;
     $('theme-link').hidden = false;
     $('types-link').hidden = !site;
+    // The site's source as a zip (site-export.md §7): the site on its own, for admins, as its settings.
+    $('source-link').hidden = false;
   } catch {
     // No answer: they stay hidden.
   }
