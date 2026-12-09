@@ -225,4 +225,5 @@ test('the words of a type and a field without a name yet', () => {
   assert.equal(typeWords({ label: ' 出展 ' }), '出展');
   assert.equal(typeWords({ label: '' }), '（名前の無いデータの種類）');
   assert.equal(fieldWords({ label: '', type: 'image' }), '（名前の無い画像の項目）');
+  assert.equal(fieldWords({ label: '', type: 'text' }), '（名前の無い 1 行テキストの項目）');
 });

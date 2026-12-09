@@ -293,7 +293,7 @@ test('readability: in words, and the colours that cannot be read are the ones th
   const theme = { ...defaults.color, primary: '#6fa8ff' };
   const r = readability(theme);
   const link = r.failing.find((p) => p.id === 'primary/background');
-  assert.match(failureWords(link), /^ページ上のリンク・メインカラーの文字が読みにくい（2\.[0-9] : 1。4\.5 以上が目安）$/);
+  assert.match(failureWords(link), /^ページ上のリンクと、色を付けた文字（メインカラー）が読みにくい（2\.[0-9] : 1。4\.5 以上が目安）$/);
   const edge = PAIRS.find((p) => p.id === 'field-edge/background');
   assert.equal(failureWords({ ...edge, ratio: 2.04 }), 'お問い合わせフォームの入力欄の枠が見分けにくい（2.0 : 1。3 以上が目安）');
   // A colour that is not one: only it, not the colours base.css would make from it.

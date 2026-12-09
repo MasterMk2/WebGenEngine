@@ -165,7 +165,7 @@ const stripe = (words, ground) => toward(words, ground, 0.06);
 export const PAIRS = [
   // The page's own ground (and a card, a logo's frame, a form's field: the page's ground again).
   { id: 'text/background', words: 'ページの文字', text: role('text'), ground: role('background'), uses: ['text', 'background'] },
-  { id: 'primary/background', words: 'ページ上のリンク・メインカラーの文字', text: role('primary'), ground: role('background'), uses: ['primary', 'background'] },
+  { id: 'primary/background', words: 'ページ上のリンクと、色を付けた文字（メインカラー）', text: role('primary'), ground: role('background'), uses: ['primary', 'background'] },
   { id: 'muted/background', words: 'ページ上の控えめな文字', text: role('muted'), ground: role('background'), uses: ['muted', 'text', 'background'] },
   { id: 'alert/background', words: 'ページ上の「注意」の色の文字', text: role('alert'), ground: role('background'), uses: ['alert', 'text', 'background'] },
   // A section of the light ground, a table's heading cells, a card's badge.
@@ -180,7 +180,7 @@ export const PAIRS = [
   { id: 'alert/notice', words: 'お知らせ枠の中の「注意」の色の文字', text: role('alert'), ground: role('notice'), uses: ['alert', 'text', 'notice', 'subtle'] },
   // A marker (Mark): the page's text, or the colour of the words it is in, or a link.
   { id: 'text/marker', words: 'マーカーを引いた文字', text: role('text'), ground: role('marker'), uses: ['text', 'marker', 'background'] },
-  { id: 'primary/marker', words: 'マーカーを引いたリンク・メインカラーの文字', text: role('primary'), ground: role('marker'), uses: ['primary', 'marker', 'background'] },
+  { id: 'primary/marker', words: 'マーカーを引いた部分のリンクと、色を付けた文字（メインカラー）', text: role('primary'), ground: role('marker'), uses: ['primary', 'marker', 'background'] },
   { id: 'muted/marker', words: 'マーカーを引いた控えめな文字', text: role('muted'), ground: role('marker'), uses: ['muted', 'text', 'marker', 'background'] },
   { id: 'alert/marker', words: 'マーカーを引いた「注意」の色の文字', text: role('alert'), ground: role('marker'), uses: ['alert', 'text', 'marker', 'background'] },
   // The main colour as a ground: a button, a section, the page one is on in a menu, a chosen filter, a
@@ -198,9 +198,9 @@ export const PAIRS = [
   { id: 'alert-ink/inverse', words: '濃い色のセクションの中の、色を付けた文字（注意）', text: ink('alert', 'onInverse'), ground: role('inverse'), uses: ['alert', 'text', 'on-inverse', 'inverse'] },
   // Tints of the main colour on the page: a table's title (and the list's links to its groups when
   // pointed at), and the row a link opened (with its links).
-  { id: 'primary/tint8', words: '表のタイトル（メインカラーを薄く敷いた背景の上の文字）', text: role('primary'), ground: tint('primary', 0.08), uses: ['primary', 'background'] },
-  { id: 'text/tint14', words: 'リンクで開いた表の行の文字', text: role('text'), ground: tint('primary', 0.14), uses: ['text', 'primary', 'background'] },
-  { id: 'primary/tint14', words: 'リンクで開いた表の行の中のリンク', text: role('primary'), ground: tint('primary', 0.14), uses: ['primary', 'background'] },
+  { id: 'primary/tint8', words: 'データの一覧の表のタイトル', text: role('primary'), ground: tint('primary', 0.08), uses: ['primary', 'background'] },
+  { id: 'text/tint14', words: 'リンクから移動したときに色が付く表の行の文字', text: role('text'), ground: tint('primary', 0.14), uses: ['text', 'primary', 'background'] },
+  { id: 'primary/tint14', words: 'リンクから移動したときに色が付く表の行の中のリンク', text: role('primary'), ground: tint('primary', 0.14), uses: ['primary', 'background'] },
   // A striped table's every other row (Table stripes="true") and a disclosure's question under the
   // pointer: the ground's own words, 6% of them over it. A cell holds words only (no Text), so a
   // section's quieter words (tone="muted") never stand on a stripe; words in a colour of the theme do
