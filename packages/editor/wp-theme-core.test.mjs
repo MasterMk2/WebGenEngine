@@ -269,7 +269,7 @@ test('the draft is kept where WordPress says nothing; the colours it has nothing
   const notice = result.changes.find((x) => x.key === 'color.notice');
   assert.equal(notice.from, '#fff8e0');
   assert.equal(notice.to, '');
-  assert.match(notice.basis, /WordPress に当たる色が無い/);
+  assert.match(notice.basis, /WordPress に対応する色が無い/);
   // The draft itself is not changed.
   assert.equal(current.color.notice, '#fff8e0');
 });

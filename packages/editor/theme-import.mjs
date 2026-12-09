@@ -95,7 +95,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
   function drawStyles() {
     const options = [...(sorted.base !== null ? [[-1, '元のテーマ（既定のスタイル）']] : []), ...sorted.styles.map((s, i) => [i, s.title])];
     styleBox.hidden = sorted.styles.length === 0;
-    styleNote.textContent = sorted.base === null ? 'テーマ本体（theme.json）が選ばれていないため、スタイルの中の値だけを読み込みます。' : 'WordPress のサイトエディターの「スタイル」で選べる見た目です。1 つ選んでください。';
+    styleNote.textContent = sorted.base === null ? 'テーマ本体（theme.json）が選ばれていないため、スタイルの中の値だけをインポートします。' : 'WordPress のサイトエディターの「スタイル」で選べる見た目です。1 つ選んでください。';
     styleList.replaceChildren(...options.map(([i, title]) => {
       const radio = h('input', { type: 'radio', name: `${styleTitle}-r`, value: String(i) });
       radio.checked = i === chosen;
@@ -158,14 +158,14 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
     apply.hidden = !isApplied && r.changes.length === 0;
     apply.textContent = isApplied ? '反映済み' : 'この内容を反映';
     apply.setAttribute('aria-disabled', String(isApplied || blocked));
-    if (blocked) status(applyLine, `読み込んだ値に、使えない値があります（${r.refusal.key}）。詳細設定で入力してください。`, 'error');
+    if (blocked) status(applyLine, `インポートした値に、使えない値があります（${r.refusal.key}）。詳細設定で入力してください。`, 'error');
     else if (isApplied) status(applyLine, '反映しました。見本と読みやすさを確認して「保存」を押してください。元に戻すには「変更を取り消す」を押します。', 'ok');
     else status(applyLine, r.changes.length > 0 ? '反映しても、「保存」を押すまでサイトは変わりません。' : '');
 
-    reportSummary.textContent = `読み込めなかったもの（${r.report.length} 件）`;
+    reportSummary.textContent = `インポートできなかった項目（${r.report.length} 件）`;
     report.hidden = r.report.length === 0;
     reportBody.replaceChildren(
-      text('p', 'posts-hint', 'WGE に当たる項目が無いか、値を読み取れなかったものです。必要なら詳細設定やほかの画面で手で直してください。'),
+      text('p', 'posts-hint', 'WebGenEngine に対応する項目が無いか、値を読み取れなかったものです。必要なら詳細設定やほかの画面で修正してください。'),
       ...REPORT_GROUPS.map((g) => {
         const items = r.report.filter((x) => x.group === g.id);
         if (items.length === 0) return null;

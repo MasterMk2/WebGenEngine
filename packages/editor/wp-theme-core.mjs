@@ -225,11 +225,11 @@ export function readColor(v) {
     }
     return { problem: `色の値（${shortName(v)}）を読み取れません` };
   }
-  if (s.startsWith('color-mix(')) return { problem: '色の混ぜ合わせ（color-mix）は読み込めません' };
-  if (/gradient\(/.test(s)) return { problem: 'グラデーションは読み込めません' };
-  if (s.startsWith('var(')) return { problem: 'ほかの値を参照しているため読み込めません' };
+  if (s.startsWith('color-mix(')) return { problem: '色の混ぜ合わせ（color-mix）はインポートできません' };
+  if (/gradient\(/.test(s)) return { problem: 'グラデーションはインポートできません' };
+  if (s.startsWith('var(')) return { problem: 'ほかの値を参照しているためインポートできません' };
   if (['currentcolor', 'transparent', 'inherit', 'initial', 'unset'].includes(s)) return { problem: `「${v.trim()}」は決まった色ではありません`, keyword: true };
-  return { problem: `色の名前（${shortName(v)}）は読み込めません。詳細設定に #rrggbb の形で入力してください` };
+  return { problem: `色の名前（${shortName(v)}）はインポートできません。詳細設定に #rrggbb の形で入力してください` };
 }
 
 // ---- lengths
@@ -323,7 +323,7 @@ function evalCss(source) {
  * approx when it follows the screen's width.
  */
 export function readLength(v) {
-  if (typeof v === 'number') return v === 0 ? { value: '0', px: 0, approx: false } : { problem: '単位の無い数は読み込めません' };
+  if (typeof v === 'number') return v === 0 ? { value: '0', px: 0, approx: false } : { problem: '単位の無い数はインポートできません' };
   if (typeof v !== 'string' || v.trim() === '') return { problem: '値がありません' };
   if (v.length > LIMITS.value) return { problem: '値が長すぎます' };
   const s = v.trim();
@@ -331,13 +331,13 @@ export function readLength(v) {
   if (m !== null) {
     const n = Number(m[1]);
     const unit = (m[2] ?? '').toLowerCase();
-    if (unit === '') return n === 0 ? { value: '0', px: 0, approx: false } : { problem: '単位の無い数は読み込めません' };
+    if (unit === '') return n === 0 ? { value: '0', px: 0, approx: false } : { problem: '単位の無い数はインポートできません' };
     const px = unit === 'px' ? n : unit === '%' ? null : n * ROOT;
     return { value: `${fmt(n)}${unit}`, px, approx: false };
   }
-  if (/var\(/i.test(s)) return { problem: 'ほかの値を参照しているため読み込めません' };
+  if (/var\(/i.test(s)) return { problem: 'ほかの値を参照しているためインポートできません' };
   const px = evalCss(s);
-  if (px === null) return { problem: `「${shortName(s)}」は、画面の幅などで変わる値のため読み込めません` };
+  if (px === null) return { problem: `「${shortName(s)}」は、画面の幅などで変わる値のためインポートできません` };
   if (px < 0) return { problem: '負の値は使えません' };
   return { value: px === 0 ? '0' : `${fmt(px / ROOT)}rem`, px, approx: /vw/i.test(s) };
 }
@@ -682,7 +682,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     if (p !== null) {
       assign('muted', entryFound(p), basis);
       taken.add(p.hex);
-    } else put('color.muted', '', 'パレットに当たる色が無いため、文字色から自動で作る色にします');
+    } else put('color.muted', '', 'パレットに対応する色が無いため、文字色から自動で作る色にします');
     p = bySlugs(BORDER_SLUGS);
     basis = p && `パレットの名前（${quoted(p)}・${p.slug}）`;
     if (p === null) {
@@ -692,15 +692,15 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     if (p !== null) {
       assign('border', entryFound(p), basis);
       taken.add(p.hex);
-    } else put('color.border', '', 'パレットに当たる色が無いため、使う場所ごとの既定の色にします');
-    for (const k of MADE_BY_BASE) put(`color.${k}`, '', 'WordPress に当たる色が無いため、新しい色から自動で作る色にします');
+    } else put('color.border', '', 'パレットに対応する色が無いため、使う場所ごとの既定の色にします');
+    for (const k of MADE_BY_BASE) put(`color.${k}`, '', 'WordPress に対応する色が無いため、新しい色から自動で作る色にします');
   } else if (palette.length > 0 || bgStyle !== null || textStyle !== null) {
     tell('color', '色の役割', 'ページの背景色と文字色を決められなかったため、色は変えていません', '詳細設定で選んでください。', []);
   }
   // The palette's colours no role took, or that could not be read.
   for (const p of palette) {
     if (used.has(key(p.path))) continue;
-    if (p.hex) tell('color', `${p.name}（${p.hex}）`, 'WGE の色の役割に当てていません', 'ページの中で使われていれば、ページの取り込み（今後の版）で扱います。', [p.path], p.hex);
+    if (p.hex) tell('color', `${p.name}（${p.hex}）`, 'WGE の色の役割に割り当てていません', 'ページの中で使われていれば、ページのインポート（今後の版）で扱います。', [p.path], p.hex);
     else tell('color', p.name, p.problem, '', [p.path]);
   }
 
@@ -844,7 +844,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
       const corners = Object.values(raw);
       raw = corners.length > 0 && corners.every((c) => c === corners[0]) ? corners[0] : null;
     }
-    const l = raw === null ? { problem: '4 隅の丸みが違うため読み込めません' } : readLength(raw);
+    const l = raw === null ? { problem: '4 隅の丸みが違うためインポートできません' } : readLength(raw);
     if (l.problem) tell('space', 'ボタンの角の丸み', l.problem, '詳細設定の「角の丸み」で入力してください。', [radiusPath]);
     else if (l.px === null) tell('space', `ボタンの角の丸み（${l.value}）`, '% の丸みは、カードなどにも効く WGE の角の丸みには使いませんでした', '', [radiusPath]);
     else if (l.px > MAX_RADIUS_PX) tell('space', `ボタンの角の丸み（${shortName(String(raw))}）`, '大きいため、カード・表などにも効く WGE の角の丸みには使いませんでした', '', [radiusPath]);
@@ -914,7 +914,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   }
   for (const f of families) {
     const face = get(data, [...f.path, 'fontFace']);
-    if (face !== undefined) tell('font', `「${f.name}」のフォントファイル`, 'テーマに同梱のフォントファイルは読み込みません', '近いフォントを「フォント」の画面で選んでください。', [[...f.path, 'fontFace']]);
+    if (face !== undefined) tell('font', `「${f.name}」のフォントファイル`, 'テーマに同梱のフォントファイルはインポートしません', '近いフォントを「フォント」の画面で選んでください。', [[...f.path, 'fontFace']]);
   }
 
   // ---- the theme: each value checked alone in the default theme, as the screen checks a field
@@ -1043,7 +1043,7 @@ function reportRest(data, used, reported, tell) {
         tell('color', `グラデーション ${count(ls, 4)} 個`, 'WGE のテーマにはグラデーションがありません', '', paths);
         break;
       case 'duotone':
-        tell('color', `デュオトーン ${count(ls, 4)} 個`, '画像の色の加工は読み込みません', '', paths);
+        tell('color', `デュオトーン ${count(ls, 4)} 個`, '画像の色の加工はインポートしません', '', paths);
         break;
       case 'family': {
         const f = get(data, ls[0].path.slice(0, 4));
@@ -1054,7 +1054,7 @@ function reportRest(data, used, reported, tell) {
         tell('other', '影の設定', 'WGE の影は、カードの影の有無だけです', '詳細設定の「カードの影」で選べます。', paths);
         break;
       case 'custom':
-        tell('other', `テーマ独自の値（custom）${count(ls, 3)} 件`, 'テーマ独自の値は読み込みません', '', paths);
+        tell('other', `テーマ独自の値（custom）${count(ls, 3)} 件`, 'テーマ独自の値はインポートしません', '', paths);
         break;
       case 'settingsBlocks':
         tell('editor', `ブロックごとの設定 ${count(ls, 3)} 件`, 'WordPress の編集画面でブロックに出す設定です。見た目には効きません', '', paths);
@@ -1064,7 +1064,7 @@ function reportRest(data, used, reported, tell) {
         break;
       case 'blocks': {
         const names = prefixes(ls, 3).map((x) => x[2]);
-        tell('block', `${names.length} 件: ${names.slice(0, 12).join('・')}${names.length > 12 ? ' など' : ''}`, 'ブロックごとの見た目は、WGE では部品ごとに決まっています', 'ページの取り込み（今後の版）で、部品の属性に当てられるものは当てます。', paths);
+        tell('block', `${names.length} 件: ${names.slice(0, 12).join('・')}${names.length > 12 ? ' など' : ''}`, 'ブロックごとの見た目は、WGE では部品ごとに決まっています', 'ページのインポート（今後の版）で、部品の設定に対応するものは変換します。', paths);
         break;
       }
       case 'element': {
@@ -1073,10 +1073,10 @@ function reportRest(data, used, reported, tell) {
         break;
       }
       case 'variations':
-        tell('block', `ブロックのスタイル ${count(ls, 3)} 件`, 'ブロックのスタイル（セクションのスタイルなど）は読み込みません', '', paths);
+        tell('block', `ブロックのスタイル ${count(ls, 3)} 件`, 'ブロックのスタイル（セクションのスタイルなど）はインポートしません', '', paths);
         break;
       case 'css':
-        tell('other', '追加 CSS', '公開ページに任意の CSS を入れないため、読み込みません', '', paths);
+        tell('other', '追加 CSS', '公開ページに任意の CSS を入れないため、インポートしません', '', paths);
         break;
       case 'styles':
         tell('element', `ページ全体: ${props(1)}`, 'WGE ではまだテーマで変えられない項目です', '', paths);
@@ -1085,7 +1085,7 @@ function reportRest(data, used, reported, tell) {
         tell('template', `${ls[0].path[0]}（${count(ls, 2)} 件）`, 'テンプレート・パターンは、次の段階でヘッダー・フッターなどの変換に使います', '', paths);
         break;
       default:
-        tell('other', `知らない項目「${shortName(String(ls[0].path[0]))}」`, '読み込みません', '', paths);
+        tell('other', `知らない項目「${shortName(String(ls[0].path[0]))}」`, 'インポートしません', '', paths);
     }
   }
 }
