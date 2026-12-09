@@ -480,7 +480,10 @@ final class Taxonomy
             $out[$list][$key] = ['id' => $found, 'slug' => (string) $this->get($found)['slug'], 'created' => false];
             return;
         }
-        $description = self::cleanDescription($item['description'] ?? '') ?? '';
+        // WordPress's descriptions may run over lines and past 300 characters: made one line and cut.
+        $description = is_string($item['description'] ?? null) && mb_check_encoding($item['description'], 'UTF-8')
+            ? mb_substr(self::trim((string) preg_replace('/[\x00-\x1f\x7f\s]+/u', ' ', $item['description'])), 0, self::MAX_DESCRIPTION)
+            : '';
         $q = $this->db->prepare('SELECT COUNT(*) FROM terms WHERE kind = ?');
         $q->execute([$kind]);
         if ((int) $q->fetchColumn() >= self::MAX_TERMS) {

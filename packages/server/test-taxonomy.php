@@ -521,7 +521,7 @@ $tax = $iApi->taxonomy();
 check($tax instanceof Taxonomy && !$tax->exists(), 'an import is given the functions, the tables not made yet');
 $wxrCats = [
     ['name' => 'イベント', 'slug' => '%e3%82%a4%e3%83%99%e3%83%b3%e3%83%88', 'parent' => 'news'],
-    ['name' => 'News', 'slug' => 'news', 'description' => 'お知らせの一覧'],
+    ['name' => 'News', 'slug' => 'news', 'description' => "お知らせの\r\n一覧\t" . str_repeat('説', 400)],
     ['name' => '', 'slug' => 'empty'],
     ['name' => 'Loop A', 'slug' => 'loop-a', 'parent' => 'loop-b'],
     ['name' => 'Loop B', 'slug' => 'loop-b', 'parent' => 'loop-a'],
@@ -530,7 +530,7 @@ $wxrCats = [
 $wxrTags = [['name' => '夏', 'slug' => '%e5%a4%8f'], ['name' => 'Food', 'slug' => 'food'], ['name' => 'food', 'slug' => 'food']];
 $map = $tax->import($wxrCats, $wxrTags);
 $cats = array_column($tax->all('category'), null, 'slug');
-check($map['categories']['news']['slug'] === 'news' && $map['categories']['news']['created'] === true && isset($cats['news']) && $cats['news']['description'] === 'お知らせの一覧', 'a category is made with its slug and description');
+check($map['categories']['news']['slug'] === 'news' && $map['categories']['news']['created'] === true && isset($cats['news']) && $cats['news']['description'] === 'お知らせの 一覧 ' . str_repeat('説', 291), 'a category is made with its slug, and its description of many lines made one line of 300 characters: ' . json_encode(mb_substr($cats['news']['description'] ?? '', 0, 12), JSON_UNESCAPED_UNICODE));
 $eventSlug = Taxonomy::slugFor('', 'イベント');
 check(($map['categories']['%e3%82%a4%e3%83%99%e3%83%b3%e3%83%88']['slug'] ?? null) === $eventSlug && $cats[$eventSlug]['parent'] === $cats['news']['id'], 'a child given before its parent is made under it; its Japanese slug is the hash of its name, keyed by the slug given');
 check($map['skipped'] === [['kind' => 'category', 'key' => 'empty', 'reason' => 'invalid-name']], 'one without a name is left out and said: ' . json_encode($map['skipped']));
