@@ -71,11 +71,53 @@ function escapeAttr(s) {
   return escapeText(s).replace(/"/g, '&quot;');
 }
 
+// Where a source stops fitting in `max` bytes of UTF-8: the index of the first code point that
+// does not fit whole, or -1 (spec §12). A lone surrogate counts as the 3 bytes of U+FFFD.
+function overflowAt(src, max) {
+  if (src.length * 3 <= max) return -1;
+  let bytes = 0;
+  for (let i = 0; i < src.length; i++) {
+    const c = src.charCodeAt(i);
+    const pair = c >= 0xd800 && c <= 0xdbff && i + 1 < src.length && (src.charCodeAt(i + 1) & 0xfc00) === 0xdc00;
+    bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : pair ? 4 : 3;
+    if (bytes > max) return i;
+    if (pair) i++;
+  }
+  return -1;
+}
+
+const thousands = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+// Elements and comments in a list of nodes and below them (text is not counted; spec §12).
+function countNodes(list) {
+  let n = 0;
+  for (const c of list) {
+    if (c.type === 'text') continue;
+    n++;
+    if (c.children) n += countNodes(c.children);
+  }
+  return n;
+}
+
+// How many levels of elements a node makes: 1 for an element without any below it, 0 for text and comments.
+function heightOf(node) {
+  if (node.type === 'text' || node.type === 'comment') return 0;
+  let h = 0;
+  for (const c of node.children ?? []) h = Math.max(h, heightOf(c));
+  return h + 1;
+}
+
 export function createSourceFormat(schema) {
   const components = new Map(schema.components.map((c) => [c.name, c]));
   const spaceTokens = new Set(schema.tokens.space);
   const urlSchemes = new Set(schema.urlSchemes);
   const embedSources = schema.embedSources ?? [];
+  // What one page may hold (spec §12): its bytes, its elements and comments, its levels of elements.
+  const limits = schema.limits;
+  if (!limits) throw new Error('schema.limits is missing');
+  const TOO_LARGE = `ページのソースが大きすぎます。${thousands(limits.bytes)} バイトまでにしてください`;
+  const TOO_MANY = `部品が多すぎます。コメントを含めて ${thousands(limits.nodes)} 個までにしてください`;
+  const TOO_DEEP = `部品の入れ子が深すぎます。${limits.depth} 段までにしてください`;
 
   // Where a block may stand (source-format.md §4.1): a container may list the children it takes
   // ("children"), and a component the parents it goes in ("parents"). The page is "document".
@@ -114,11 +156,13 @@ export function createSourceFormat(schema) {
       case 'embed':
         if (value === '' || /[\x00-\x20\x7f\\]/.test(value)) return ['E_INVALID_VALUE', `${attr.name} に空白・制御文字・\\ は使えません`];
         return embedAllowed(value) ? null : ['E_UNSAFE_URL', `${attr.name} には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます`];
+      // The length first, so the pattern never reads a long value.
       case 'ident':
-        return IDENT.test(value) && value.length <= MAX_IDENT ? null : ['E_INVALID_VALUE', `${attr.name} には、英小文字で始まる英小文字・数字・ハイフンの名前（${MAX_IDENT} 文字まで）を書いてください`];
+        return value.length <= MAX_IDENT && IDENT.test(value) ? null : ['E_INVALID_VALUE', `${attr.name} には、英小文字で始まる英小文字・数字・ハイフンの名前（${MAX_IDENT} 文字まで）を書いてください`];
       // Choices separated by "|" (a select field's): each one once, none empty, no space at either end.
+      // Split into at most one more than allowed: a value of many "|" makes no long list.
       case 'choices': {
-        const items = value.split('|');
+        const items = value.split('|', attr.max + 1);
         const ok = items.length <= attr.max && new Set(items).size === items.length
           && items.every((x) => x !== '' && !/^ | $/.test(x) && !/[\x00-\x1f\x7f]/.test(x) && [...x].length <= attr.maxLength);
         return ok ? null : ['E_INVALID_VALUE', `${attr.name} には、| で区切った選択肢（${attr.max} 個まで。各 ${attr.maxLength} 文字まで。前後に空白を置かず、同じものは 1 度だけ）を書いてください`];
@@ -168,8 +212,18 @@ export function createSourceFormat(schema) {
       throw new SourceError(code, line, column, message);
     }
 
+    // The size before anything else, so nothing reads more than the limit (spec §12).
+    const over = overflowAt(src, limits.bytes);
+    if (over >= 0) fail('E_TOO_LARGE', over, TOO_LARGE);
+
     const lone = LONE_CR.exec(src);
     if (lone) fail('E_LONE_CR', lone.index, '改行は \\n か \\r\\n で書いてください');
+
+    // Elements and comments read so far; checked at each "<" before anything else about it.
+    let nodes = 0;
+    const counted = (start) => {
+      if (++nodes > limits.nodes) fail('E_TOO_MANY', start, TOO_MANY);
+    };
 
     const nlMatch = /\r?\n/.exec(src);
     const doc = {
@@ -206,6 +260,7 @@ export function createSourceFormat(schema) {
 
     function parseComment() {
       const start = pos;
+      counted(start);
       const end = src.indexOf('-->', pos + 4);
       if (end < 0) fail('E_UNCLOSED_COMMENT', start, 'コメントが --> で閉じられていません');
       pos = end + 3;
@@ -227,7 +282,8 @@ export function createSourceFormat(schema) {
     }
 
     // Parses block children into `parent` until `</closeName>` (or EOF for the document).
-    function parseBlockChildren(parent, closeName, parentStart) {
+    // `depth` is the parent's level: 0 for the page, 1 for a part on it.
+    function parseBlockChildren(parent, closeName, parentStart, depth) {
       let index = 0;
       for (;;) {
         const wsStart = pos;
@@ -247,7 +303,7 @@ export function createSourceFormat(schema) {
         }
         let node;
         if (startsWith('<!--')) node = parseComment();
-        else if (src[pos] === '<') node = parseElement('block', new Set(), parent.type);
+        else if (src[pos] === '<') node = parseElement('block', new Set(), parent.type, depth + 1);
         else fail('E_TEXT_IN_BLOCK', pos, '文字は Text などの部品の中に書いてください');
         node.leading = leading;
         node.origIndex = index++;
@@ -255,7 +311,8 @@ export function createSourceFormat(schema) {
       }
     }
 
-    function parseInline(el, closeName, excluded) {
+    // `depth` is the level of `el`, the part the words are in.
+    function parseInline(el, closeName, excluded, depth) {
       const parts = [];
       for (;;) {
         if (pos >= src.length) fail('E_UNCLOSED_TAG', el.span[0], `<${closeName}> が閉じられていません`);
@@ -265,7 +322,7 @@ export function createSourceFormat(schema) {
         }
         if (startsWith('<!--')) fail('E_COMMENT_IN_INLINE', pos, '文の途中にはコメントを書けません');
         if (src[pos] === '<') {
-          parts.push(parseElement('inline', excluded));
+          parts.push(parseElement('inline', excluded, undefined, depth + 1));
           continue;
         }
         let value = '';
@@ -277,9 +334,12 @@ export function createSourceFormat(schema) {
       }
     }
 
-    // `parentType` is the type of the block this one stands in (blocks only).
-    function parseElement(context, excluded, parentType) {
+    // `parentType` is the type of the block this one stands in (blocks only); `depth` is this one's
+    // level. Both limits are checked at the "<", so the parser never goes deeper than the limit.
+    function parseElement(context, excluded, parentType, depth) {
       const start = pos;
+      counted(start);
+      if (depth > limits.depth) fail('E_TOO_DEEP', start, TOO_DEEP);
       pos++;
       if (!NAME_START.test(src[pos] ?? '')) fail('E_UNEXPECTED_CHAR', pos, '< の後には部品の名前を書いてください');
       const name = readName(NAME_CHAR);
@@ -345,7 +405,7 @@ export function createSourceFormat(schema) {
 
       if (!selfClosing) {
         if (kind === 'container') {
-          el.closeStart = parseBlockChildren(el, name, start);
+          el.closeStart = parseBlockChildren(el, name, start, depth);
         } else if (kind === 'raw') {
           const close = src.indexOf('</Html>', pos);
           if (close < 0) fail('E_UNCLOSED_RAW', start, '<Html> が </Html> で閉じられていません');
@@ -355,7 +415,7 @@ export function createSourceFormat(schema) {
         } else {
           const inner = new Set(excluded);
           for (const x of comp.excludes ?? []) inner.add(x);
-          const { parts, closeStart } = parseInline(el, name, inner);
+          const { parts, closeStart } = parseInline(el, name, inner, depth);
           el.children = kind === 'text' ? trimEdges(parts) : parts.filter((p) => p.type !== 'text' || p.value !== '');
           el.closeStart = closeStart;
         }
@@ -366,7 +426,9 @@ export function createSourceFormat(schema) {
       return el;
     }
 
-    parseBlockChildren(doc, null, 0);
+    parseBlockChildren(doc, null, 0, 0);
+    // Kept up to date by the edits, which hold the page to the same limit (spec §12).
+    doc.nodeCount = nodes;
     return doc;
   }
 
@@ -399,15 +461,19 @@ export function createSourceFormat(schema) {
     return doc.children.map((c) => canonicalNode(c, '', '\n') + '\n').join('');
   }
 
-  // Leading whitespace for a child that has none of its own (inserted or moved).
-  function leadingFor(parent, i, parentIndent, nl) {
+  const breaks = (c) => c !== undefined && typeof c.leading === 'string' && c.leading.includes('\n');
+
+  // Leading whitespace for a child that has none of its own (inserted or moved): a neighbour's,
+  // else the first sibling's that has a line break. `firstBreak` finds that sibling once for all
+  // the children of a parent, so a parent with many new children is written in linear time.
+  function leadingFor(parent, i, parentIndent, nl, firstBreak) {
     const isDoc = parent.type === 'document';
     if (isDoc && i === 0) return '';
     const kids = parent.children;
-    const candidates = [kids[i - 1], kids[i + 1]].concat(kids);
-    for (const c of candidates) {
-      if (c && typeof c.leading === 'string' && c.leading.includes('\n')) return c.leading;
-    }
+    if (breaks(kids[i - 1])) return kids[i - 1].leading;
+    if (breaks(kids[i + 1])) return kids[i + 1].leading;
+    const first = firstBreak();
+    if (first) return first.leading;
     return nl + (isDoc ? '' : parentIndent + '  ');
   }
 
@@ -423,13 +489,15 @@ export function createSourceFormat(schema) {
 
     function children(parent, indent) {
       const isDoc = parent.type === 'document';
+      let first;
+      const firstBreak = () => (first === undefined ? (first = parent.children.find(breaks) ?? null) : first);
       let out = '';
       parent.children.forEach((c, i) => {
         let lead = c.leading;
         if (isDoc && i === 0 && c.origIndex !== 0) {
           lead = '';
         } else if (typeof lead !== 'string' || (isDoc && i > 0 && lead === '' && c.origIndex === 0)) {
-          lead = leadingFor(parent, i, indent, nl);
+          lead = leadingFor(parent, i, indent, nl, firstBreak);
         }
         out += lead + node(c, indentOf(lead, isDoc ? '' : indent + '  '));
       });
@@ -479,8 +547,21 @@ export function createSourceFormat(schema) {
     return out;
   }
 
-  // `parentType` is the type of the block a new block goes in (blocks only).
-  function fromJSON(json, context, excluded, parentType) {
+  // The elements and comments a page holds, counted once for a page the parser did not make.
+  function total(doc) {
+    if (typeof doc.nodeCount !== 'number') doc.nodeCount = countNodes(doc.children);
+    return doc.nodeCount;
+  }
+
+  // Takes one element or comment from what an edit may still add (`budget.left`).
+  function spend(budget) {
+    if (--budget.left < 0) throw new EditError('E_TOO_MANY', TOO_MANY);
+  }
+
+  // `parentType` is the type of the block a new block goes in (blocks only). `depth` is the level
+  // the new node stands at; `budget` holds how many elements and comments may still be made. Both
+  // are checked before going down into the children, so a deep or long node is refused early.
+  function fromJSON(json, context, excluded, parentType, depth, budget) {
     if (json === null || typeof json !== 'object') throw new EditError('E_INVALID_NODE', 'ノードはオブジェクトで渡してください');
     if (json.type === 'comment') {
       if (context !== 'block') throw new EditError('E_COMMENT_IN_INLINE', '文の途中にはコメントを置けません');
@@ -489,6 +570,7 @@ export function createSourceFormat(schema) {
         throw new EditError('E_INVALID_VALUE', 'コメントに --> は含められず、- で終われません');
       }
       if (LONE_CR.test(json.value)) throw new EditError('E_LONE_CR', '改行は \\n か \\r\\n にしてください');
+      spend(budget);
       return { type: 'comment', value: json.value.replace(/\r\n/g, '\n') };
     }
     if (json.type === 'text') {
@@ -512,20 +594,23 @@ export function createSourceFormat(schema) {
     for (const attr of comp.attributes) {
       if (attr.required && !Object.prototype.hasOwnProperty.call(props, attr.name)) throw new EditError('E_MISSING_ATTRIBUTE', `${comp.name} には ${attr.name} が必要です`);
     }
+    spend(budget);
+    if (depth > limits.depth) throw new EditError('E_TOO_DEEP', TOO_DEEP);
     const node = { type: comp.name, props: orderProps(comp, props) };
     if (comp.kind === 'raw') node.raw = checkRaw(json.raw ?? '');
-    if (comp.kind === 'container') node.children = (json.children ?? []).map((c) => fromJSON(c, 'block', new Set(), comp.name));
-    if (comp.kind === 'text' || comp.kind === 'inline') node.children = inlineFromJSON(comp, json.children ?? [], excluded);
+    if (comp.kind === 'container') node.children = (json.children ?? []).map((c) => fromJSON(c, 'block', new Set(), comp.name, depth + 1, budget));
+    if (comp.kind === 'text' || comp.kind === 'inline') node.children = inlineFromJSON(comp, json.children ?? [], excluded, depth + 1, budget);
     return node;
   }
 
-  function inlineFromJSON(comp, list, excluded) {
+  // `depth` is the level the words' parts stand at (one below `comp`).
+  function inlineFromJSON(comp, list, excluded, depth, budget) {
     if (!Array.isArray(list)) throw new EditError('E_INVALID_NODE', 'children は配列で渡してください');
     const inner = new Set(excluded);
     for (const x of comp.excludes ?? []) inner.add(x);
     // Adjacent text would merge on reparse, so merge it here to keep the tree stable.
     const kids = [];
-    for (const c of list.map((x) => fromJSON(x, 'inline', inner))) {
+    for (const c of list.map((x) => fromJSON(x, 'inline', inner, undefined, depth, budget))) {
       const prev = kids[kids.length - 1];
       if (c.type === 'text' && prev && prev.type === 'text') prev.value = normalizeWhitespace(prev.value + c.value);
       else kids.push(c);
@@ -604,14 +689,21 @@ export function createSourceFormat(schema) {
       const chain = blockParent(doc, parentPath);
       const parent = chain[chain.length - 1];
       if (!Number.isInteger(index) || index < 0 || index > parent.children.length) throw new EditError('E_BAD_PATH', `位置 ${index} には入れられません`);
-      parent.children.splice(index, 0, fromJSON(json, 'block', new Set(), parent.type));
+      const budget = { left: limits.nodes - total(doc) };
+      const node = fromJSON(json, 'block', new Set(), parent.type, chain.length, budget);
+      // At the end, a push: many inserts one after another take linear time.
+      if (index === parent.children.length) parent.children.push(node);
+      else parent.children.splice(index, 0, node);
+      doc.nodeCount = limits.nodes - budget.left;
       markAncestors(chain);
     },
     remove(doc, path) {
       if (path.length === 0) throw new EditError('E_BAD_PATH', 'ページそのものは消せません');
       const chain = blockParent(doc, path.slice(0, -1));
-      walk(doc, path);
+      const gone = walk(doc, path)[path.length];
+      const count = total(doc);
       chain[chain.length - 1].children.splice(path[path.length - 1], 1);
+      doc.nodeCount = count - countNodes([gone]);
       markAncestors(chain);
     },
     move(doc, fromPath, parentPath, index) {
@@ -628,6 +720,8 @@ export function createSourceFormat(schema) {
         if (!Number.isInteger(index) || index < 0 || index > to.children.length) throw new EditError('E_BAD_PATH', `位置 ${index} には入れられません`);
         const movingComp = components.get(moving.type);
         if (movingComp && !placementOk(to.type, movingComp)) throw new EditError('E_NOT_ALLOWED_HERE', `${moving.type} は ${to.type} の中には置けません`);
+        // `to` stands at level toChain.length - 1; the moved part's deepest one goes that far below it.
+        if (toChain.length - 1 + heightOf(moving) > limits.depth) throw new EditError('E_TOO_DEEP', TOO_DEEP);
         delete moving.leading;
         to.children.splice(index, 0, moving);
       } catch (e) {
@@ -640,7 +734,10 @@ export function createSourceFormat(schema) {
     setInline(doc, path, list) {
       const { chain, n, comp } = elementAt(doc, path);
       if (comp.kind !== 'text' && comp.kind !== 'inline') throw new EditError('E_NOT_ALLOWED_HERE', `${comp.name} は文を持てません`);
-      n.children = inlineFromJSON(comp, list, inheritedExcludes(chain.slice(0, -1)));
+      // The words replaced give back what their parts took.
+      const budget = { left: limits.nodes - (total(doc) - countNodes(n.children)) };
+      n.children = inlineFromJSON(comp, list, inheritedExcludes(chain.slice(0, -1)), chain.length, budget);
+      doc.nodeCount = limits.nodes - budget.left;
       n.contentDirty = true;
       markAncestors(chain.slice(0, -1));
     },

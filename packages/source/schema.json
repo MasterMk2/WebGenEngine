@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "limits": { "bytes": 2000000, "nodes": 20000, "depth": 64 },
   "tokens": {
     "space": ["none", "xs", "sm", "md", "lg", "xl", "2xl"]
   },

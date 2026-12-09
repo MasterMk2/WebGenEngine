@@ -56,6 +56,9 @@ class Node
 
 final class Document extends Node
 {
+    /** Elements and comments on the page, kept up to date by the edits (source-format.md §12). */
+    public ?int $nodeCount = null;
+
     public function __construct(public string $source, public string $newline)
     {
         parent::__construct('document');
@@ -79,12 +82,19 @@ final class SourceFormat
     private array $urlSchemes;
     /** @var list<string> where an Embed may load from: address prefixes, and "/" for this site's pages */
     private array $embedSources;
+    /** @var array{bytes:int,nodes:int,depth:int} what one page may hold (source-format.md §12) */
+    private array $limits;
+    private string $tooLarge;
+    private string $tooMany;
+    private string $tooDeep;
 
     // Parser state.
     private string $src = '';
     private int $pos = 0;
     private int $len = 0;
     private int $bom = 0;
+    /** Elements and comments read so far; checked at each "<" before anything else about it. */
+    private int $nodes = 0;
 
     public function __construct(private readonly array $schema)
     {
@@ -94,6 +104,13 @@ final class SourceFormat
         $this->spaceTokens = $schema['tokens']['space'];
         $this->urlSchemes = $schema['urlSchemes'];
         $this->embedSources = $schema['embedSources'] ?? [];
+        if (!isset($schema['limits']['bytes'], $schema['limits']['nodes'], $schema['limits']['depth'])) {
+            throw new \InvalidArgumentException('schema.limits is missing');
+        }
+        $this->limits = $schema['limits'];
+        $this->tooLarge = 'ページのソースが大きすぎます。' . number_format($this->limits['bytes']) . ' バイトまでにしてください';
+        $this->tooMany = '部品が多すぎます。コメントを含めて ' . number_format($this->limits['nodes']) . ' 個までにしてください';
+        $this->tooDeep = '部品の入れ子が深すぎます。' . $this->limits['depth'] . ' 段までにしてください';
     }
 
     /** The schema this format was made from (its components and their attributes). */
@@ -298,12 +315,14 @@ final class SourceFormat
                     return ['E_INVALID_VALUE', "{$name} に空白・制御文字・\\ は使えません"];
                 }
                 return $this->embedAllowed($value) ? null : ['E_UNSAFE_URL', "{$name} には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます"];
+            // The length first, so the pattern never reads a long value.
             case 'ident':
-                return preg_match(self::IDENT, $value) === 1 && strlen($value) <= self::MAX_IDENT ? null
+                return strlen($value) <= self::MAX_IDENT && preg_match(self::IDENT, $value) === 1 ? null
                     : ['E_INVALID_VALUE', "{$name} には、英小文字で始まる英小文字・数字・ハイフンの名前（" . self::MAX_IDENT . ' 文字まで）を書いてください'];
             // Choices separated by "|" (a select field's): each one once, none empty, no space at either end.
+            // Split into at most one more than allowed: a value of many "|" makes no long list.
             case 'choices':
-                $items = explode('|', $value);
+                $items = explode('|', $value, $attr['max'] + 1);
                 $ok = count($items) <= $attr['max'] && count(array_unique($items)) === count($items);
                 foreach ($items as $x) {
                     $ok = $ok && $x !== '' && preg_match('/^ | $/D', $x) !== 1 && preg_match('/[\x00-\x1f\x7f]/', $x) !== 1 && mb_strlen($x, 'UTF-8') <= $attr['maxLength'];
@@ -333,7 +352,17 @@ final class SourceFormat
         $this->len = strlen($src);
         $this->bom = str_starts_with($src, "\xEF\xBB\xBF") ? 3 : 0;
         $this->pos = $this->bom;
+        $this->nodes = 0;
 
+        // The size before anything else, so nothing reads more than the limit (§12). The place is
+        // the first character that does not fit whole: back from the limit to the start of its bytes.
+        if ($this->len > $this->limits['bytes']) {
+            $at = $this->limits['bytes'];
+            while ($at > 0 && (ord($src[$at]) & 0xC0) === 0x80) {
+                $at--;
+            }
+            $this->fail('E_TOO_LARGE', $at, $this->tooLarge);
+        }
         if (preg_match('//u', $src) !== 1) {
             throw new SourceError('E_ENCODING', 1, 1, 'UTF-8 で保存してください');
         }
@@ -342,8 +371,16 @@ final class SourceFormat
         }
         $newline = preg_match('/\r?\n/', $src, $nl) === 1 ? $nl[0] : "\n";
         $doc = new Document($src, $newline);
-        $this->parseBlockChildren($doc, null, 0);
+        $this->parseBlockChildren($doc, null, 0, 0);
+        $doc->nodeCount = $this->nodes;
         return $doc;
+    }
+
+    private function counted(int $start): void
+    {
+        if (++$this->nodes > $this->limits['nodes']) {
+            $this->fail('E_TOO_MANY', $start, $this->tooMany);
+        }
     }
 
     private function fail(string $code, int $offset, string $message): never
@@ -416,6 +453,7 @@ final class SourceFormat
     private function parseComment(): Node
     {
         $start = $this->pos;
+        $this->counted($start);
         $end = strpos($this->src, '-->', $this->pos + 4);
         if ($end === false) {
             $this->fail('E_UNCLOSED_COMMENT', $start, 'コメントが --> で閉じられていません');
@@ -446,7 +484,8 @@ final class SourceFormat
         return $start;
     }
 
-    private function parseBlockChildren(Node $parent, ?string $closeName, int $parentStart): ?int
+    // $depth is the parent's level: 0 for the page, 1 for a part on it.
+    private function parseBlockChildren(Node $parent, ?string $closeName, int $parentStart, int $depth): ?int
     {
         $index = 0;
         for (;;) {
@@ -472,7 +511,7 @@ final class SourceFormat
             if ($this->startsWith('<!--')) {
                 $node = $this->parseComment();
             } elseif ($this->ch() === '<') {
-                $node = $this->parseElement('block', [], $parent->type);
+                $node = $this->parseElement('block', [], $parent->type, $depth + 1);
             } else {
                 $this->fail('E_TEXT_IN_BLOCK', $this->pos, '文字は Text などの部品の中に書いてください');
             }
@@ -482,8 +521,12 @@ final class SourceFormat
         }
     }
 
-    /** @return array{0:Node[],1:int} */
-    private function parseInline(Node $el, string $closeName, array $excluded): array
+    /**
+     * $depth is the level of $el, the part the words are in.
+     *
+     * @return array{0:Node[],1:int}
+     */
+    private function parseInline(Node $el, string $closeName, array $excluded, int $depth): array
     {
         $parts = [];
         for (;;) {
@@ -497,7 +540,7 @@ final class SourceFormat
                 $this->fail('E_COMMENT_IN_INLINE', $this->pos, '文の途中にはコメントを書けません');
             }
             if ($this->ch() === '<') {
-                $parts[] = $this->parseElement('inline', $excluded);
+                $parts[] = $this->parseElement('inline', $excluded, null, $depth + 1);
                 continue;
             }
             $value = '';
@@ -512,10 +555,15 @@ final class SourceFormat
         }
     }
 
-    // $parentType is the type of the block this one stands in (blocks only).
-    private function parseElement(string $context, array $excluded, ?string $parentType = null): Node
+    // $parentType is the type of the block this one stands in (blocks only); $depth is this one's
+    // level. Both limits are checked at the "<", so the parser never goes deeper than the limit.
+    private function parseElement(string $context, array $excluded, ?string $parentType, int $depth): Node
     {
         $start = $this->pos;
+        $this->counted($start);
+        if ($depth > $this->limits['depth']) {
+            $this->fail('E_TOO_DEEP', $start, $this->tooDeep);
+        }
         $this->pos++;
         if (preg_match('/[A-Za-z]/', $this->ch()) !== 1) {
             $this->fail('E_UNEXPECTED_CHAR', $this->pos, '< の後には部品の名前を書いてください');
@@ -620,7 +668,7 @@ final class SourceFormat
 
         if (!$selfClosing) {
             if ($kind === 'container') {
-                $el->closeStart = $this->parseBlockChildren($el, $name, $start);
+                $el->closeStart = $this->parseBlockChildren($el, $name, $start, $depth);
             } elseif ($kind === 'raw') {
                 $close = strpos($this->src, '</Html>', $this->pos);
                 if ($close === false) {
@@ -631,7 +679,7 @@ final class SourceFormat
                 $this->pos = $close + strlen('</Html>');
             } else {
                 $inner = array_values(array_unique(array_merge($excluded, $comp['excludes'] ?? [])));
-                [$parts, $closeStart] = $this->parseInline($el, $name, $inner);
+                [$parts, $closeStart] = $this->parseInline($el, $name, $inner, $depth);
                 $el->children = $kind === 'text' ? self::trimEdges($parts) : self::dropEmptyText($parts);
                 $el->closeStart = $closeStart;
             }
@@ -698,17 +746,23 @@ final class SourceFormat
         return $out;
     }
 
-    // Leading whitespace for a child that has none of its own (inserted or moved).
-    private static function leadingFor(Node $parent, int $i, string $parentIndent, string $nl): string
+    private static function breaks(?Node $c): bool
+    {
+        return $c !== null && $c->leading !== null && str_contains($c->leading, "\n");
+    }
+
+    // Leading whitespace for a child that has none of its own (inserted or moved): a neighbour's,
+    // else the first sibling's that has a line break. $firstBreak finds that sibling once for all
+    // the children of a parent, so a parent with many new children is written in linear time.
+    private static function leadingFor(Node $parent, int $i, string $parentIndent, string $nl, \Closure $firstBreak): string
     {
         $isDoc = $parent->type === 'document';
         if ($isDoc && $i === 0) {
             return '';
         }
         $kids = $parent->children;
-        $candidates = array_merge([$kids[$i - 1] ?? null, $kids[$i + 1] ?? null], $kids);
-        foreach ($candidates as $c) {
-            if ($c !== null && $c->leading !== null && str_contains($c->leading, "\n")) {
+        foreach ([$kids[$i - 1] ?? null, $kids[$i + 1] ?? null, $firstBreak()] as $c) {
+            if (self::breaks($c)) {
                 return $c->leading;
             }
         }
@@ -736,13 +790,26 @@ final class SourceFormat
     private function serializeChildren(Document $doc, Node $parent, string $indent): string
     {
         $isDoc = $parent->type === 'document';
+        $first = false;
+        $firstBreak = static function () use ($parent, &$first): ?Node {
+            if ($first === false) {
+                $first = null;
+                foreach ($parent->children as $c) {
+                    if (self::breaks($c)) {
+                        $first = $c;
+                        break;
+                    }
+                }
+            }
+            return $first;
+        };
         $out = '';
         foreach ($parent->children as $i => $c) {
             $lead = $c->leading;
             if ($isDoc && $i === 0 && $c->origIndex !== 0) {
                 $lead = '';
             } elseif ($lead === null || ($isDoc && $i > 0 && $lead === '' && $c->origIndex === 0)) {
-                $lead = self::leadingFor($parent, $i, $indent, $doc->newline);
+                $lead = self::leadingFor($parent, $i, $indent, $doc->newline, $firstBreak);
             }
             $out .= $lead . $this->serializeNode($doc, $c, self::indentOf($lead, $isDoc ? '' : $indent . '  '));
         }
@@ -807,8 +874,53 @@ final class SourceFormat
         return $out;
     }
 
-    // $parentType is the type of the block a new block goes in (blocks only).
-    private function fromJSON(mixed $json, string $context, array $excluded, ?string $parentType = null): Node
+    /** Elements and comments in a list of nodes and below them (text is not counted; §12). */
+    private static function countNodes(array $list): int
+    {
+        $n = 0;
+        foreach ($list as $c) {
+            if ($c->type === 'text') {
+                continue;
+            }
+            $n++;
+            if ($c->children !== null) {
+                $n += self::countNodes($c->children);
+            }
+        }
+        return $n;
+    }
+
+    /** How many levels of elements a node makes: 1 for an element without any below it, 0 for text and comments. */
+    private static function heightOf(Node $node): int
+    {
+        if ($node->type === 'text' || $node->type === 'comment') {
+            return 0;
+        }
+        $h = 0;
+        foreach ($node->children ?? [] as $c) {
+            $h = max($h, self::heightOf($c));
+        }
+        return $h + 1;
+    }
+
+    /** The elements and comments a page holds, counted once for a page the parser did not make. */
+    private static function total(Document $doc): int
+    {
+        return $doc->nodeCount ??= self::countNodes($doc->children);
+    }
+
+    /** Takes one element or comment from what an edit may still add ($left). */
+    private function spend(int &$left): void
+    {
+        if (--$left < 0) {
+            throw new EditError('E_TOO_MANY', $this->tooMany);
+        }
+    }
+
+    // $parentType is the type of the block a new block goes in (blocks only). $depth is the level
+    // the new node stands at; $left holds how many elements and comments may still be made. Both
+    // are checked before going down into the children, so a deep or long node is refused early.
+    private function fromJSON(mixed $json, string $context, array $excluded, ?string $parentType, int $depth, int &$left): Node
     {
         if (!is_array($json) || !isset($json['type']) || !is_string($json['type'])) {
             throw new EditError('E_INVALID_NODE', 'ノードはオブジェクトで渡してください');
@@ -825,6 +937,7 @@ final class SourceFormat
             if (preg_match(self::LONE_CR, $value) === 1) {
                 throw new EditError('E_LONE_CR', '改行は \n か \r\n にしてください');
             }
+            $this->spend($left);
             $n = new Node('comment');
             $n->value = str_replace("\r\n", "\n", $value);
             return $n;
@@ -871,16 +984,23 @@ final class SourceFormat
                 throw new EditError('E_MISSING_ATTRIBUTE', "{$comp['name']} には {$a['name']} が必要です");
             }
         }
+        $this->spend($left);
+        if ($depth > $this->limits['depth']) {
+            throw new EditError('E_TOO_DEEP', $this->tooDeep);
+        }
         $node = new Node($comp['name']);
         $node->props = self::orderProps($comp, $props);
         if ($comp['kind'] === 'raw') {
             $node->raw = self::checkRaw($json['raw'] ?? '');
         }
         if ($comp['kind'] === 'container') {
-            $node->children = array_map(fn ($c) => $this->fromJSON($c, 'block', [], $comp['name']), self::listOf($json['children'] ?? []));
+            $node->children = [];
+            foreach (self::listOf($json['children'] ?? []) as $c) {
+                $node->children[] = $this->fromJSON($c, 'block', [], $comp['name'], $depth + 1, $left);
+            }
         }
         if ($comp['kind'] === 'text' || $comp['kind'] === 'inline') {
-            $node->children = $this->inlineFromJSON($comp, $json['children'] ?? [], $excluded);
+            $node->children = $this->inlineFromJSON($comp, $json['children'] ?? [], $excluded, $depth + 1, $left);
         }
         return $node;
     }
@@ -893,13 +1013,14 @@ final class SourceFormat
         return $list;
     }
 
-    private function inlineFromJSON(array $comp, mixed $list, array $excluded): array
+    // $depth is the level the words' parts stand at (one below $comp).
+    private function inlineFromJSON(array $comp, mixed $list, array $excluded, int $depth, int &$left): array
     {
         $inner = array_values(array_unique(array_merge($excluded, $comp['excludes'] ?? [])));
         // Adjacent text would merge on reparse, so merge it here to keep the tree stable.
         $kids = [];
         foreach (self::listOf($list) as $x) {
-            $c = $this->fromJSON($x, 'inline', $inner);
+            $c = $this->fromJSON($x, 'inline', $inner, null, $depth, $left);
             $prev = $kids[count($kids) - 1] ?? null;
             if ($c->type === 'text' && $prev !== null && $prev->type === 'text') {
                 $prev->value = self::normalizeWhitespace($prev->value . $c->value);
@@ -1019,7 +1140,15 @@ final class SourceFormat
         $chain = $this->blockParent($doc, $parentPath);
         $parent = $chain[count($chain) - 1];
         self::checkIndex($index, count($parent->children));
-        array_splice($parent->children, $index, 0, [$this->fromJSON($json, 'block', [], $parent->type)]);
+        $left = $this->limits['nodes'] - self::total($doc);
+        $node = $this->fromJSON($json, 'block', [], $parent->type, count($chain), $left);
+        // At the end, an append: array_splice rebuilds the array, so many inserts would take quadratic time.
+        if ($index === count($parent->children)) {
+            $parent->children[] = $node;
+        } else {
+            array_splice($parent->children, $index, 0, [$node]);
+        }
+        $doc->nodeCount = $this->limits['nodes'] - $left;
         self::markAncestors($chain);
     }
 
@@ -1029,8 +1158,10 @@ final class SourceFormat
             throw new EditError('E_BAD_PATH', 'ページそのものは消せません');
         }
         $chain = $this->blockParent($doc, array_slice($path, 0, -1));
-        self::walk($doc, $path);
+        $gone = self::walk($doc, $path)[count($path)];
+        $count = self::total($doc);
         array_splice($chain[count($chain) - 1]->children, $path[count($path) - 1], 1);
+        $doc->nodeCount = $count - self::countNodes([$gone]);
         self::markAncestors($chain);
     }
 
@@ -1055,6 +1186,10 @@ final class SourceFormat
             if ($movingComp !== null && !$this->placementOk($to->type, $movingComp)) {
                 throw new EditError('E_NOT_ALLOWED_HERE', "{$moving->type} は {$to->type} の中には置けません");
             }
+            // $to stands at level count($toChain) - 1; the moved part's deepest one goes that far below it.
+            if (count($toChain) - 1 + self::heightOf($moving) > $this->limits['depth']) {
+                throw new EditError('E_TOO_DEEP', $this->tooDeep);
+            }
             $moving->leading = null;
             array_splice($to->children, $index, 0, [$moving]);
         } catch (EditError $e) {
@@ -1071,7 +1206,10 @@ final class SourceFormat
         if ($comp['kind'] !== 'text' && $comp['kind'] !== 'inline') {
             throw new EditError('E_NOT_ALLOWED_HERE', "{$comp['name']} は文を持てません");
         }
-        $n->children = $this->inlineFromJSON($comp, $list, $this->inheritedExcludes(array_slice($chain, 0, -1)));
+        // The words replaced give back what their parts took.
+        $left = $this->limits['nodes'] - (self::total($doc) - self::countNodes($n->children));
+        $n->children = $this->inlineFromJSON($comp, $list, $this->inheritedExcludes(array_slice($chain, 0, -1)), count($chain), $left);
+        $doc->nodeCount = $this->limits['nodes'] - $left;
         $n->contentDirty = true;
         self::markAncestors(array_slice($chain, 0, -1));
     }

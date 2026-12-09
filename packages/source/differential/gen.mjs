@@ -1,6 +1,8 @@
 // Differential test, step 1: generate random sources and edits, record the JS results.
-// Usage: node gen.mjs <out.json> [count] [seed]
+// Usage: node gen.mjs <out.json> [count] [seed] [small]
 // Step 2 (check.php) replays the same cases in PHP and reports every difference.
+// "small" lowers the limits on parts and levels (source-format.md §12) so that random pages reach
+// them often; the limits used are written with the cases, and check.php reads them from there.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +12,10 @@ import { createSanitizer } from '../js/sanitize-html.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const schema = JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8'));
+const [out, count = '2000', seedArg = '1', mode = ''] = process.argv.slice(2);
+// About one page in ten is over each (most have 0–5 parts and 0–3 levels). The size stays: a
+// canonical form read again may be longer than its source.
+if (mode === 'small') schema.limits = { ...schema.limits, nodes: 6, depth: 3 };
 const fmt = createSourceFormat(schema);
 const renderer = createRenderer(schema, JSON.parse(readFileSync(join(root, 'theme.default.json'), 'utf8')), readFileSync(join(root, 'render', 'base.css'), 'utf8'));
 // A site with a form has the forms' rules too (rendering.md §7.15): the classes are checked against all of them.
@@ -17,7 +23,6 @@ const css = renderer.stylesheet({ forms: true });
 // Where the server says a form sends, for the HTML of a published page with forms (rendering.md §7.15).
 const ACTION = 'https://cms.example.com/api/forms/p/';
 const formAction = (props) => ACTION + props.name;
-const [out, count = '2000', seedArg = '1'] = process.argv.slice(2);
 
 let seed = Number(seedArg) >>> 0;
 function rand() {
@@ -326,6 +331,8 @@ function result(source, ops) {
       }
     });
     res.output = fmt.serialize(doc);
+    // The elements and comments the page holds after the edits, as each side keeps it.
+    res.count = doc.nodeCount;
     res.htmlAfter = renderer.renderFragment(doc);
     res.htmlLiveAfter = renderer.renderFragment(doc, '', { formAction });
   }
@@ -524,8 +531,14 @@ function rawProblem(node) {
   return null;
 }
 
+// Sources written out in full only: the limits' cases build theirs from repeats (fixtures/limits.json).
 const fixtureSources = readdirSync(join(root, 'fixtures')).filter((f) => f.endsWith('.json'))
-  .flatMap((f) => JSON.parse(readFileSync(join(root, 'fixtures', f), 'utf8')).map((c) => c.source));
+  .flatMap((f) => JSON.parse(readFileSync(join(root, 'fixtures', f), 'utf8')).map((c) => c.source)).filter((s) => typeof s === 'string');
+
+// Elements and comments in a tree's JSON, counted again (the kept count must be this).
+function recount(list) {
+  return list.reduce((n, c) => (c.type === 'text' ? n : n + 1 + recount(c.children ?? [])), 0);
+}
 
 // Agreement between JS and PHP says nothing about bugs they share, so check the
 // same invariants as the fixture runners on every case. Returns a violation or null.
@@ -557,6 +570,7 @@ function invariant(source, ops) {
   if (after) return after;
   const placedAfter = excludesProblem(doc);
   if (placedAfter) return placedAfter;
+  if (doc.nodeCount !== recount(fmt.toJSON(doc).children)) return `the kept count ${doc.nodeCount} is not the parts and comments on the page`;
   const output = fmt.serialize(doc);
   try {
     if (JSON.stringify(fmt.toJSON(fmt.parse(output))) !== JSON.stringify(fmt.toJSON(doc))) return 'edited output reads back as a different tree';
@@ -582,10 +596,13 @@ for (let i = 0; i < Number(count); i++) {
   const v = ops ? invariant(source, ops) : null;
   if (v) violations.push({ i, v, source, ops });
 }
-writeFileSync(out, JSON.stringify(cases));
+writeFileSync(out, JSON.stringify({ limits: schema.limits, cases }));
 const errorsSeen = new Set(cases.filter((c) => c.js.error).map((c) => c.js.error[0]));
 const edited = cases.filter((c) => c.ops && c.js.output !== c.source).length;
 console.log(`generated ${cases.length} cases (${cases.filter((c) => c.js.error).length} parse errors, ${edited} changed by edits, codes: ${[...errorsSeen].sort().join(' ')})`);
+// How often the limits were met, reading and editing (source-format.md §12).
+const met = (code) => `${cases.filter((c) => c.js.error?.[0] === code).length} read, ${cases.filter((c) => c.js.editErrors?.includes(code)).length} edited`;
+console.log(`limits ${JSON.stringify(schema.limits)}: E_TOO_MANY ${met('E_TOO_MANY')}; E_TOO_DEEP ${met('E_TOO_DEEP')}`);
 // How many lists were read (rendering.md §7.16), so a run shows they were tried.
 const readLists = cases.filter((c) => c.js.tree).map((c) => [countOf(c.js.tree, 'List'), countOf(c.js.tree, 'ListItem')]);
 console.log(`lists: ${readLists.filter(([n]) => n > 0).length} cases read with a list, ${readLists.reduce((s, [n]) => s + n, 0)} lists, ${readLists.reduce((s, [, k]) => s + k, 0)} items`);
