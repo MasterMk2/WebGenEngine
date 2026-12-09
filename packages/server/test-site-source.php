@@ -787,6 +787,30 @@ $dFiles = unzip($dZip);
 $files = array_column($body['items'] ?? [], 'file');
 check($status === 200 && in_array('pages/a\\u{202E}.wge', $files, true) && !str_contains(json_encode($body, JSON_UNESCAPED_UNICODE), "\u{202E}"), 'a name with a direction mark is said with it as a code: ' . json_encode($files, JSON_UNESCAPED_UNICODE));
 
+// The parser's limits (source-format.md §12): a source of too many parts or nested too deep is that
+// file's error with its line and column, one past 2,000,000 bytes is not read; pages the manifest
+// names and new ones alike, and nothing is written.
+$l = makeSite($tmp . '/limits', ['name' => '合成の祭'], null);
+foreach (['top' => 'index', 'a' => 'a', 'b' => 'b'] as $id => $name) {
+    ($l['as'])('admin', 'POST', "/api/pages/{$id}/load", ['initialSource' => "<Heading level=\"1\">合成の {$name}</Heading>\n", 'meta' => ['title' => $name, 'path' => "{$name}.html"]]);
+}
+[, $lZip] = ($l['as'])('admin', 'POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$tooMany = "<Stack>\n" . str_repeat("  <Divider />\n", 20000) . "</Stack>\n";
+$tooDeep = str_repeat('<Stack>', 65) . str_repeat('</Stack>', 65) . "\n";
+$tooLarge = '<Text>' . str_repeat('a', 2_000_000) . "</Text>\n";
+$lFiles = unzip($lZip);
+check(isset($lFiles['pages/index.wge'], $lFiles['pages/a.wge'], $lFiles['pages/b.wge']), 'the three pages taken out');
+$lFiles = ['pages/index.wge' => $tooMany, 'pages/a.wge' => $tooDeep, 'pages/b.wge' => $tooLarge, 'pages/many.wge' => $tooMany, 'pages/deep.wge' => $tooDeep, 'pages/large.wge' => $tooLarge] + $lFiles;
+$lTables = tablesState($l['db']);
+[$status, $body] = ($l['as'])('admin', 'POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($lFiles))]);
+$items = byFile($body);
+$said = static fn (string $file): string => ($items[$file]['state'] ?? 'none') . ':' . ($items[$file]['error']['code'] ?? $items[$file]['reason'] ?? '') . (isset($items[$file]['error']['line']) ? " {$items[$file]['error']['line']}:{$items[$file]['error']['column']}" : '');
+foreach (['pages/index.wge' => 'error:E_TOO_MANY 20001:3', 'pages/a.wge' => 'error:E_TOO_DEEP 1:449', 'pages/b.wge' => 'unread:too-large', 'pages/many.wge' => 'error:E_TOO_MANY 20001:3', 'pages/deep.wge' => 'error:E_TOO_DEEP 1:449', 'pages/large.wge' => 'unread:too-large'] as $file => $want) {
+    check($status === 200 && $said($file) === $want, "{$file}: {$want}, that file alone (" . $said($file) . ')');
+}
+check(str_contains($items['pages/index.wge']['error']['message'] ?? '', '20,000') && str_contains($items['pages/a.wge']['error']['message'] ?? '', '64'), 'with the parser\'s words and the limit: ' . json_encode([$items['pages/index.wge']['error']['message'] ?? null, $items['pages/a.wge']['error']['message'] ?? null], JSON_UNESCAPED_UNICODE));
+[$status, $result] = ($l['as'])('admin', 'POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($lFiles)), 'plan' => $body['plan'] ?? '']);
+check(tablesState($l['db']) === $lTables, 'and putting it back writes nothing: ' . $status . ' ' . json_encode($result['results'] ?? $result, JSON_UNESCAPED_UNICODE));
 // ------------------------------------------------- part 9: a frame of the site's own (rendering.md §7.2)
 
 // A zip changed by hand so that its Embeds frame the site's own paths. What the format knows is no

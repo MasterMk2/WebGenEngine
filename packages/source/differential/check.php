@@ -12,7 +12,11 @@ use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceError;
 use WebGenEngine\Source\SourceFormat;
 
-$fmt = SourceFormat::fromSchemaFile(dirname(__DIR__) . '/schema.json');
+// The cases come with the limits gen.mjs used (lowered in its "small" mode; source-format.md §12).
+$file = json_decode((string) file_get_contents($argv[1]), false, 512, JSON_THROW_ON_ERROR);
+$schema = json_decode((string) file_get_contents(dirname(__DIR__) . '/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+$schema['limits'] = (array) $file->limits;
+$fmt = new SourceFormat($schema);
 $renderer = Renderer::fromFiles(dirname(__DIR__));
 // Where the server says a form sends, as gen.mjs gives it (rendering.md §7.15).
 $live = $renderer->withFormAction(static fn (array $props): string => 'https://cms.example.com/api/forms/p/' . $props['name']);
@@ -77,13 +81,15 @@ function result(SourceFormat $fmt, Renderer $renderer, Renderer $live, string $s
             }
         }, $ops);
         $res['output'] = $fmt->serialize($doc);
+        // The elements and comments the page holds after the edits, as each side keeps it.
+        $res['count'] = $doc->nodeCount;
         $res['htmlAfter'] = $renderer->renderFragment($doc);
         $res['htmlLiveAfter'] = $live->renderFragment($doc);
     }
     return $res;
 }
 
-$cases = json_decode((string) file_get_contents($argv[1]), false, 512, JSON_THROW_ON_ERROR);
+$cases = $file->cases;
 $diffs = 0;
 foreach ($cases as $i => $c) {
     $ops = $c->ops === null ? null : toArrays($c->ops);
@@ -98,5 +104,5 @@ foreach ($cases as $i => $c) {
         }
     }
 }
-echo 'php ' . PHP_VERSION . ': ' . count($cases) . " cases, {$diffs} differences\n";
+echo 'php ' . PHP_VERSION . ': ' . count($cases) . ' cases (limits ' . json_encode($file->limits) . "), {$diffs} differences\n";
 exit($diffs === 0 ? 0 : 1);

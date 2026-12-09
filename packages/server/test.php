@@ -138,6 +138,12 @@ check($status === 200 && $body['draft']['revision'] === 0 && $body['published'] 
 
 [$status, $body] = $post('/api/pages/top/draft', ['source' => "<Section>\n", 'baseRevision' => 0]);
 check($status === 422 && $body['code'] === 'E_UNCLOSED_TAG' && $body['line'] === 1, 'a draft that does not read back as a page is refused with its line');
+// The page's limits (source-format.md §12): a writer's draft of too many parts, or of boxes nested
+// too deep, is refused with its place, before the server holds more than the limit.
+[$status, $body] = $post('/api/pages/top/draft', ['source' => "<Stack>\n" . str_repeat("  <Divider />\n", 20000) . "</Stack>\n", 'baseRevision' => 0]);
+check($status === 422 && $body['code'] === 'E_TOO_MANY' && $body['line'] === 20001 && $body['column'] === 3, 'a draft of too many parts is refused with its place: ' . json_encode($body));
+[$status, $body] = $post('/api/pages/top/draft', ['source' => str_repeat('<Stack>', 100000), 'baseRevision' => 0]);
+check($status === 422 && $body['code'] === 'E_TOO_DEEP' && $body['line'] === 1 && $body['column'] === 449, 'a draft of boxes nested too deep is refused with its place: ' . json_encode($body));
 [$status] = $post('/api/pages/top/draft', ['source' => $page, 'baseRevision' => '0']);
 check($status === 400, 'baseRevision must be a number');
 

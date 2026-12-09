@@ -28,15 +28,27 @@ function applyOp(doc, op) {
   }
 }
 
+// A source is a string, or a list of strings and {"repeat": s, "times": n} (for the limits'
+// cases, source-format.md §12).
+function sourceOf(c) {
+  return typeof c.source === 'string' ? c.source : c.source.map((p) => (typeof p === 'string' ? p : p.repeat.repeat(p.times))).join('');
+}
+
+// Elements and comments in a tree's JSON, counted again (the kept count must be this).
+function recount(list) {
+  return list.reduce((n, c) => (c.type === 'text' ? n : n + 1 + recount(c.children ?? [])), 0);
+}
+
 function runCase(c) {
   const errors = [];
   const check = (ok, what, actual, expected) => {
     if (!ok) errors.push(`${what}\n      actual:   ${JSON.stringify(actual)}\n      expected: ${JSON.stringify(expected)}`);
   };
+  const source = sourceOf(c);
 
   let doc;
   try {
-    doc = fmt.parse(c.source);
+    doc = fmt.parse(source);
   } catch (e) {
     if (!(e instanceof SourceError)) throw e;
     if (c.error) {
@@ -50,7 +62,7 @@ function runCase(c) {
   if (c.error) return [`expected error ${canon(c.error)} but parsed`];
 
   if (c.tree) check(canon(fmt.toJSON(doc)) === canon(c.tree), 'tree', fmt.toJSON(doc), c.tree);
-  check(fmt.serialize(doc) === c.source, 'untouched serialize must return the source', fmt.serialize(doc), c.source);
+  check(fmt.serialize(doc) === source, 'untouched serialize must return the source', fmt.serialize(doc), source);
   const canonical = fmt.serializeCanonical(doc);
   if (c.canonical !== undefined) check(canonical === c.canonical, 'canonical', canonical, c.canonical);
   const again = fmt.parse(canonical);
@@ -67,6 +79,8 @@ function runCase(c) {
         if (op.expectError !== e.code) errors.push(`op ${op.op} failed: ${e.message}`);
       }
     }
+    const kept = recount(fmt.toJSON(doc).children);
+    check(doc.nodeCount === kept, 'the kept count of elements and comments', doc.nodeCount, kept);
     const out = fmt.serialize(doc);
     if (c.output !== undefined) check(out === c.output, 'output after edits', out, c.output);
     // The preserved output must read back as the edited tree.
