@@ -24,6 +24,8 @@ COPY packages/server/Editions.php packages/server/EditionSwitch.php packages/ser
 COPY packages/server/SiteFiles.php packages/server/
 # How each edition is shown (public, noindex, private) and the way of viewing a private one (editions.md §5.1, server.md §6.5).
 COPY packages/server/EditionVisibility.php packages/server/StoppedPages.php packages/server/PrivateView.php packages/server/
+# The uploaded files listed to be chosen again (docs/design/media.md).
+COPY packages/server/Media.php packages/server/
 # A blog's categories and tags (docs/design/taxonomy.md).
 COPY packages/server/Taxonomy.php packages/server/
 

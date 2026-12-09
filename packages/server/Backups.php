@@ -46,12 +46,14 @@ final class Backups
      * and the pages switches put at the root (§9.2: they follow the files there, as site_files does), and
      * how each edition is shown, the pages put while the live one is private and those kept apart for a
      * private past one (§5.1, §5.2: the same), and the tickets taken to view one (as the nonces), and
-     * who is told by e-mail of the forms' messages and which were told of (mail.md §4.5). Tables not made yet are
+     * who is told by e-mail of the forms' messages and which were told of (mail.md §4.5), and the
+     * names the uploaded files came with (media.md §2.4: it follows media/, to which a restore only
+     * adds). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';

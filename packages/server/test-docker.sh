@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs test.php, test-standalone.php, test-operations.php, test-forms.php, test-design.php, test-editions.php, test-switch.php, test-editions-admin.php, test-edition-visibility.php, test-notfound.php, test-analytics.php and test-taxonomy.php in Docker for each supported PHP version (D7).
+# Runs test.php, test-standalone.php, test-operations.php, test-forms.php, test-design.php, test-editions.php, test-switch.php, test-editions-admin.php, test-edition-visibility.php, test-notfound.php, test-analytics.php, test-taxonomy.php and test-media.php in Docker for each supported PHP version (D7).
 # Usage: sh server/test-docker.sh [image ...]   (default: php:8.3-apache php:8.5-cli-alpine)
 set -eu
 cd "$(dirname "$0")/.."
@@ -7,7 +7,7 @@ status=0
 [ $# -gt 0 ] || set -- php:8.3-apache php:8.5-cli-alpine
 # --pull never: a missing image is an error here, never a download.
 for image in "$@"; do
-  for test in test.php test-standalone.php test-operations.php test-forms.php test-design.php test-editions.php test-switch.php test-editions-admin.php test-edition-visibility.php test-notfound.php test-analytics.php test-taxonomy.php; do
+  for test in test.php test-standalone.php test-operations.php test-forms.php test-design.php test-editions.php test-switch.php test-editions-admin.php test-edition-visibility.php test-notfound.php test-analytics.php test-taxonomy.php test-media.php; do
     docker run --rm --pull never -v "$PWD":/w/packages:ro -w /w "$image" \
       php -d error_reporting=-1 -d display_errors=1 "packages/server/$test" || status=1
   done

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>メディア – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">メディア</span>
+  <div class="group end">
+    <a class="link" href="posts.html">‹ 一覧に戻る</a>
+  </div>
+</header>
+<main class="posts media-page">
+  <section aria-labelledby="media-title">
+    <h1 id="media-title">メディア</h1>
+    <p class="posts-hint">アップロードした画像と PDF です（新しい順）。ページやデータ、サイト設定の「メディアから選択…」で、ここから選べます。アップロードしたファイルは、ページを公開する前でも、アドレスを知っていれば誰でも開けます。</p>
+  </section>
+  <p class="posts-status" id="status" role="status" aria-live="polite"></p>
+  <div id="media"></div>
+</main>
+<script type="module" src="media-page.mjs"></script>
+</body>
+</html>
