@@ -4,9 +4,9 @@
 // changes nothing; the import itself decides everything first, then writes it all in one
 // transaction (nothing is left half done), and keeps its report. What was taken in is remembered by
 // WordPress's guid, so the same file taken in twice makes nothing twice. Pictures are never fetched
-// (WpContent). Categories and tags are kept as they were read, for attachTerms to give the posts
-// once the blog has them (§8). Answers the ways in of the site on its own (Standalone, admins only)
-// and the command line.
+// (WpContent). The blog's categories and tags are made from the file's and given to its posts
+// (Taxonomy, §8). Answers the ways in of the site on its own (Standalone, admins only) and the
+// command line.
 
 declare(strict_types=1);
 
@@ -70,8 +70,13 @@ final class WpImport
         'path-taken' => '同じアドレスのページがすでにあるため、別のアドレスにしました',
         'front-page' => 'WordPress ではトップページでした。このサイトにトップページがすでにあるため、ふつうのページにしました',
         'became-top' => 'WordPress のトップページを、このサイトのトップページ（/）にしました',
-        'terms-kept' => '公開中の記事なので、前に取り込んだときと別のファイルからは、カテゴリーとタグを変えていません',
+        'terms-kept' => '公開中か予約中の記事なので、前に取り込んだときと別のファイルからは、カテゴリーとタグを付けていません',
+        'terms-cut' => '1 つの記事に付けられるのはカテゴリー 20 個・タグ 50 個までのため、多い分は付けていません',
     ];
+    /** WordPress's default category, never made (a blog here has none, taxonomy.md §2.3) while it keeps its own slug and name. */
+    private const DEFAULT_CATEGORY = ['uncategorized', ['Uncategorized', '未分類']];
+    /** Categories and tags left out, said by name in the report at most (all are counted). */
+    private const TERMS_LISTED = 50;
     /** Why one is not made. */
     private const SKIPS = [
         'no-blog' => 'このサイトにはブログが無いため、記事は取り込めません。「サイト設定」でブログを追加できます',
@@ -94,14 +99,6 @@ final class WpImport
         private readonly SourceFormat $format,
         private readonly string $timeZone = 'Asia/Tokyo',
         ?\Closure $now = null,
-        /**
-         * Gives a post its categories and tags (§8), inside the import's transaction: (PDO, the page's
-         * id, [{taxonomy, slug}], the export's terms by taxonomy and slug). Called for every post of
-         * the file that is here, made now or before. Null until the blog has categories and tags.
-         *
-         * @var (\Closure(PDO, string, list<array{taxonomy: string, slug: string}>, array): void)|null
-         */
-        private readonly ?\Closure $attachTerms = null,
         /** For the tests only: called at a point of the import ("planned": before the lock; "write": all written, before COMMIT); it may throw */
         private readonly ?\Closure $testHook = null,
     ) {
@@ -236,7 +233,14 @@ final class WpImport
     /** What taking it in would make: the report, nothing written. */
     private function check(\Closure $read, array $file): array
     {
-        return $this->plan($read, $file)['report'];
+        $plan = $this->plan($read, $file);
+        $report = $plan['report'];
+        [$posts, $kept] = $this->termPosts($plan, $file['sha256']);
+        foreach ($kept as $pageId) {
+            $report = self::noteOn($report, $pageId, self::note('terms-kept'));
+        }
+        $report['terms']['result'] = $this->estimateTerms($plan['termLists'], $posts);
+        return $report;
     }
 
     /**
@@ -295,19 +299,10 @@ final class WpImport
                     throw new ImportRefused(409, 'import-busy', '取り込みの間に、ほかの画面で同じアドレスのページが作られたか、同じファイルが取り込まれました。もう一度「取り込む」を押してください');
                 }
             }
-            // A post taken in before is given its terms only from the same file, or while it is a draft:
-            // a guid is easy to guess (?p=12), and another file must not change a published post's
-            // categories. Read here, under the lock.
-            $posts = $plan['posts'];
-            $before = $this->db->prepare('SELECT i.sha256, p.published FROM ' . self::ITEMS . ' i JOIN pages p ON p.id = i.page WHERE i.source = ? AND i.page = ?');
-            foreach ($plan['existing'] as [$pageId, $key, $terms]) {
-                $before->execute([$key, $pageId]);
-                $row = $before->fetch(PDO::FETCH_ASSOC);
-                if ($row !== false && ((string) $row['sha256'] === $file['sha256'] || $row['published'] === null)) {
-                    $posts[] = [$pageId, $terms];
-                } elseif ($this->attachTerms !== null) {
-                    $report = self::noteOn($report, $pageId, self::note('terms-kept'));
-                }
+            // The posts to give their terms, read here, under the lock (termPosts).
+            [$posts, $kept] = $this->termPosts($plan, $file['sha256']);
+            foreach ($kept as $pageId) {
+                $report = self::noteOn($report, $pageId, self::note('terms-kept'));
             }
             $this->db->prepare('INSERT INTO ' . self::RUNS . ' (at, actor, file, sha256, created, already, report) VALUES (?, ?, ?, ?, ?, ?, ?)')
                 ->execute([$at, $actor, $file['name'], $file['sha256'], count($plan['writes']), $report['counts']['exists'], '{}']);
@@ -322,11 +317,7 @@ final class WpImport
                 $meta->execute([$w['id'], $w['meta']['title'], $w['meta']['date'], $w['meta']['description'], $w['meta']['path']]);
                 $item->execute([$w['key'], $w['id'], $run, $w['wp'], $w['kind'], json_encode($w['terms'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $file['sha256']]);
             }
-            if ($this->attachTerms !== null) {
-                foreach ($posts as [$pageId, $terms]) {
-                    ($this->attachTerms)($this->db, $pageId, $terms, $report['terms']);
-                }
-            }
+            $report['terms']['result'] = $this->giveTerms($plan['termLists'], $posts);
             if ($this->testHook !== null) {
                 ($this->testHook)('write');
             }
@@ -346,14 +337,337 @@ final class WpImport
             $this->db->exec('ROLLBACK');
             throw $e;
         }
+        // A published post given terms: its page, the lists of its categories and tags and the blog's
+        // contents are written again, once (taxonomy.md §7). Drafts alone change nothing published, and
+        // nothing is written. Taken in already, whatever happens here: said in the report.
+        if ($report['terms']['result']['published'] > 0) {
+            try {
+                $this->api->rebuildSite();
+                $report['terms']['result']['rebuilt'] = true;
+            } catch (\Throwable $e) {
+                error_log('wge: writing the site again after a WordPress import failed: ' . $e->getMessage());
+                $report['terms']['result']['rebuilt'] = false;
+            }
+            $this->db->prepare('UPDATE ' . self::RUNS . ' SET report = ? WHERE id = ?')->execute([json_encode($report, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $run]);
+        }
         return ['run' => $run, 'report' => $report];
+    }
+
+    // ------------------------------------------------------------ categories and tags (taxonomy.md §7)
+
+    /**
+     * The file's categories and tags as Taxonomy::import takes them, keyed by their slugs: names of
+     * one line (cut to Taxonomy::MAX_NAME, as WordPress has 200 characters), WordPress's default
+     * category left out while it has its own slug and name (one renamed is a category of the site's).
+     *
+     * @return array{category: list<array{name: string, slug: string, parent: string, description: string}>, tag: list<array{name: string, slug: string, description: string}>, shortened: int, default: ?string, cut: int}
+     */
+    private static function termLists(array $terms): array
+    {
+        $out = ['category' => [], 'tag' => [], 'shortened' => 0, 'default' => null, 'cut' => 0];
+        foreach (['category' => 'category', 'post_tag' => 'tag'] as $taxonomy => $kind) {
+            foreach ($terms[$taxonomy] ?? [] as $t) {
+                $slug = trim((string) $t['slug']);
+                $name = self::line((string) $t['name']);
+                if ($kind === 'category' && $slug === self::DEFAULT_CATEGORY[0] && in_array($name, self::DEFAULT_CATEGORY[1], true)) {
+                    $out['default'] = $slug;
+                    continue;
+                }
+                if (mb_strlen($name) > Taxonomy::MAX_NAME) {
+                    $name = mb_substr($name, 0, Taxonomy::MAX_NAME - 1) . '…';
+                    $out['shortened']++;
+                }
+                $out[$kind][] = ['name' => $name, 'slug' => $slug, 'description' => self::line((string) $t['description'])] + ($kind === 'category' ? ['parent' => trim((string) $t['parent'])] : []);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * A post's categories and tags, as termLists' keys (slugs, each once; the default category left
+     * out), and whether it has more than a post may have (the rest are not given).
+     *
+     * @param list<array{taxonomy: string, slug: string}> $terms
+     * @return array{0: array{category: list<string>, tag: list<string>}, 1: bool}
+     */
+    private static function giveOf(array $terms, array $lists): array
+    {
+        $give = ['category' => [], 'tag' => []];
+        foreach ($terms as $t) {
+            $kind = ['category' => 'category', 'post_tag' => 'tag'][$t['taxonomy']] ?? null;
+            $slug = trim((string) $t['slug']);
+            if ($kind !== null && $slug !== '' && !($kind === 'category' && $slug === $lists['default']) && !in_array($slug, $give[$kind], true)) {
+                $give[$kind][] = $slug;
+            }
+        }
+        $cut = count($give['category']) > Taxonomy::MAX_ON_POST['category'] || count($give['tag']) > Taxonomy::MAX_ON_POST['tag'];
+        return [$give, $cut];
+    }
+
+    /**
+     * The posts to give their terms: each made now that has some in the file, and each taken in
+     * before that has none now, if it came from this same file or is a draft (not published nor
+     * scheduled). A guid is easy to guess (?p=12): another file must not change the categories of
+     * what is, or will be, published (review 2026-12-10). One with terms keeps them (they may have
+     * been changed here since). Also the ids of those left as they are for being published.
+     *
+     * @return array{0: list<array{0: string, 1: array{category: list<string>, tag: list<string>}}>, 1: list<string>}
+     */
+    private function termPosts(array $plan, string $sha256): array
+    {
+        $some = static fn (array $give): bool => $give['category'] !== [] || $give['tag'] !== [];
+        $posts = array_values(array_filter($plan['posts'], static fn (array $p): bool => $some($p[1])));
+        $existing = array_filter($plan['existing'], static fn (array $p): bool => $some($p[2]));
+        $kept = [];
+        if ($existing === []) {
+            return [$posts, $kept];
+        }
+        $tables = array_flip($this->db->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN));
+        // Taken in before 2026-12-10, a record has no file: none is the same.
+        $file = in_array('sha256', array_column($this->db->query('PRAGMA table_info(' . self::ITEMS . ')')->fetchAll(PDO::FETCH_ASSOC), 'name'), true) ? 'i.sha256' : "''";
+        $before = $this->db->prepare('SELECT ' . $file . ' AS sha256, p.published FROM ' . self::ITEMS . ' i JOIN pages p ON p.id = i.page WHERE i.source = ? AND i.page = ?');
+        $scheduled = isset($tables['schedules']) ? $this->db->prepare('SELECT 1 FROM schedules WHERE page = ? AND failed IS NULL') : null;
+        $has = isset($tables['terms'], $tables['post_terms']) ? $this->db->prepare('SELECT 1 FROM post_terms pt JOIN terms t ON t.id = pt.term WHERE pt.page = ? LIMIT 1') : null;
+        foreach ($existing as [$pageId, $key, $give]) {
+            $before->execute([$key, $pageId]);
+            $row = $before->fetch(PDO::FETCH_ASSOC);
+            if ($row === false) {
+                continue;
+            }
+            $draft = $row['published'] === null;
+            if ($draft && $scheduled !== null) {
+                $scheduled->execute([$pageId]);
+                $draft = $scheduled->fetchColumn() === false;
+            }
+            if ((string) $row['sha256'] !== $sha256 && !$draft) {
+                $kept[] = $pageId;
+                continue;
+            }
+            if ($has !== null) {
+                $has->execute([$pageId]);
+                if ($has->fetchColumn() !== false) {
+                    continue;
+                }
+            }
+            $posts[] = [$pageId, $give];
+        }
+        return [$posts, $kept];
+    }
+
+    /** The report's terms.result before anything is made. */
+    private static function termResult(array $lists, bool $usable): array
+    {
+        return [
+            'usable' => $usable,
+            'category' => ['count' => count($lists['category']), 'made' => 0, 'found' => 0],
+            'tag' => ['count' => count($lists['tag']), 'made' => 0, 'found' => 0],
+            'skipped' => [],
+            'skippedCount' => 0,
+            'shortened' => $lists['shortened'],
+            'default' => $lists['default'] !== null,
+            'cut' => $lists['cut'],
+            'posts' => 0,
+            'published' => 0,
+        ];
+    }
+
+    /**
+     * Makes the file's categories and tags and gives each post its own (taxonomy.md §7), inside the
+     * import's transaction (Taxonomy works in a savepoint of it). Nothing is made when no post is
+     * given any: a blog without categories and tags keeps no tables of them (§2.1).
+     */
+    private function giveTerms(array $lists, array $posts): array
+    {
+        $tax = $this->api->taxonomy();
+        $result = self::termResult($lists, $tax !== null);
+        if ($tax === null || $posts === [] || ($lists['category'] === [] && $lists['tag'] === [])) {
+            return $result;
+        }
+        $had = $tax->exists();
+        $this->db->exec('SAVEPOINT wp_terms');
+        $map = $tax->import($lists['category'], $lists['tag']);
+        foreach (['categories' => 'category', 'tags' => 'tag'] as $list => $kind) {
+            foreach ($map[$list] as $made) {
+                $result[$kind][$made['created'] ? 'made' : 'found']++;
+            }
+        }
+        $result = self::skippedTerms($result, $lists, $map['skipped']);
+        if (!$had && $map['categories'] === [] && $map['tags'] === []) {
+            // None could be made: no tables either.
+            $this->db->exec('ROLLBACK TO wp_terms');
+            $this->db->exec('RELEASE wp_terms');
+            return $result;
+        }
+        $published = $this->db->prepare('SELECT published IS NOT NULL FROM pages WHERE id = ?');
+        foreach ($posts as [$pageId, $give]) {
+            $ids = self::idsOf($give, ['category' => $map['categories'], 'tag' => $map['tags']]);
+            if ($ids['category'] === [] && $ids['tag'] === []) {
+                continue;
+            }
+            $given = $tax->assign($pageId, $ids['category'], $ids['tag']);
+            if (!($given['ok'] ?? false)) {
+                throw new \RuntimeException('the terms of ' . $pageId . ' were refused: ' . ($given['reason'] ?? ''));
+            }
+            $result['posts']++;
+            $published->execute([$pageId]);
+            $result['published'] += (int) $published->fetchColumn();
+        }
+        $this->db->exec('RELEASE wp_terms');
+        return $result;
+    }
+
+    /**
+     * What giveTerms would do, read and never written (the check): each one found as Taxonomy::import
+     * finds it (its slug, else its name under the same parent; parents first) or made while there is
+     * room. The import says the same numbers (test-wp-import.php part 16).
+     */
+    private function estimateTerms(array $lists, array $posts): array
+    {
+        $tax = $this->api->taxonomy();
+        $result = self::termResult($lists, $tax !== null);
+        if ($tax === null || $posts === [] || ($lists['category'] === [] && $lists['tag'] === [])) {
+            return $result;
+        }
+        $nameKey = static fn (string $name, ?int $parent): string => mb_strtolower($name) . "\0" . ($parent ?? '');
+        $maps = ['category' => [], 'tag' => []];
+        $skipped = [];
+        $new = 0;
+        foreach (['category', 'tag'] as $kind) {
+            $bySlug = [];
+            $byName = [];
+            $rows = $tax->all($kind);
+            foreach ($rows as $r) {
+                $bySlug[$r['slug']] = $r['id'];
+                $byName[$nameKey($r['name'], $kind === 'tag' ? null : $r['parent'])] ??= $r['id'];
+            }
+            $count = count($rows);
+            foreach (self::inOrder($kind, $lists[$kind]) as [$t, $top]) {
+                $key = $t['slug'] !== '' ? $t['slug'] : $t['name'];
+                $parent = null;
+                if ($kind === 'category' && !$top && $t['parent'] !== '') {
+                    $parent = $maps['category'][$t['parent']]['id'] ?? $bySlug[Taxonomy::slugFor($t['parent'], '')] ?? null;
+                }
+                $name = Taxonomy::cleanName($t['name']);
+                if ($name === null) {
+                    $skipped[] = ['kind' => $kind, 'key' => $key, 'reason' => 'invalid-name'];
+                    continue;
+                }
+                $slug = Taxonomy::slugFor($t['slug'], $name);
+                $found = $bySlug[$slug] ?? $byName[$nameKey($name, $kind === 'tag' ? null : $parent)] ?? null;
+                if ($found !== null) {
+                    $maps[$kind][$key] = ['id' => $found, 'created' => false];
+                    $result[$kind]['found']++;
+                    continue;
+                }
+                if ($count >= Taxonomy::MAX_TERMS) {
+                    $skipped[] = ['kind' => $kind, 'key' => $key, 'reason' => 'too-many'];
+                    continue;
+                }
+                $id = -(++$new);
+                $bySlug[$slug] ??= $id;
+                $byName[$nameKey($name, $kind === 'tag' ? null : $parent)] ??= $id;
+                $maps[$kind][$key] = ['id' => $id, 'created' => true];
+                $result[$kind]['made']++;
+                $count++;
+            }
+        }
+        $result = self::skippedTerms($result, $lists, $skipped);
+        if (!$tax->exists() && $maps['category'] === [] && $maps['tag'] === []) {
+            return $result;
+        }
+        $published = $this->db->prepare('SELECT published IS NOT NULL FROM pages WHERE id = ?');
+        foreach ($posts as [$pageId, $give]) {
+            $ids = self::idsOf($give, $maps);
+            if ($ids['category'] !== [] || $ids['tag'] !== []) {
+                $result['posts']++;
+                $published->execute([$pageId]);
+                $result['published'] += (int) $published->fetchColumn();
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * A kind's list in the order Taxonomy::import makes it: each key once (the first), a category
+     * after its parent; one of a loop of parents at the top ($top).
+     *
+     * @return list<array{0: array, 1: bool}>
+     */
+    private static function inOrder(string $kind, array $list): array
+    {
+        $waiting = [];
+        foreach ($list as $t) {
+            $key = $t['slug'] !== '' ? $t['slug'] : $t['name'];
+            if ($key !== '' && !isset($waiting[$key])) {
+                $waiting[$key] = $t;
+            }
+        }
+        if ($kind === 'tag') {
+            return array_map(static fn (array $t): array => [$t, false], array_values($waiting));
+        }
+        $out = [];
+        while ($waiting !== []) {
+            $progress = false;
+            foreach ($waiting as $key => $t) {
+                if ($t['parent'] !== '' && $t['parent'] !== (string) $key && isset($waiting[$t['parent']])) {
+                    continue;
+                }
+                $out[] = [$t, false];
+                unset($waiting[$key]);
+                $progress = true;
+            }
+            if (!$progress) {
+                $key = array_key_first($waiting);
+                $out[] = [$waiting[$key], true];
+                unset($waiting[$key]);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * A post's keys as the ids they were made or found as, each once, as many as a post may have.
+     *
+     * @return array{category: list<int>, tag: list<int>}
+     */
+    private static function idsOf(array $give, array $maps): array
+    {
+        $ids = ['category' => [], 'tag' => []];
+        foreach ($give as $kind => $keys) {
+            foreach ($keys as $key) {
+                $id = $maps[$kind][$key]['id'] ?? null;
+                if ($id !== null && !in_array($id, $ids[$kind], true)) {
+                    $ids[$kind][] = $id;
+                }
+            }
+            $ids[$kind] = array_slice($ids[$kind], 0, Taxonomy::MAX_ON_POST[$kind]);
+        }
+        return $ids;
+    }
+
+    /** The terms left out, by name (TERMS_LISTED of them) with why, and counted. */
+    private static function skippedTerms(array $result, array $lists, array $skipped): array
+    {
+        $names = [];
+        foreach (['category', 'tag'] as $kind) {
+            foreach ($lists[$kind] as $t) {
+                $names[$kind][$t['slug'] !== '' ? $t['slug'] : $t['name']] ??= $t['name'];
+            }
+        }
+        foreach ($skipped as $s) {
+            if (count($result['skipped']) < self::TERMS_LISTED) {
+                $result['skipped'][] = ['kind' => $s['kind'], 'name' => (string) ($names[$s['kind']][$s['key']] ?? $s['key']), 'reason' => $s['reason']];
+            }
+            $result['skippedCount']++;
+        }
+        return $result;
     }
 
     /**
      * Everything an import would do, decided from the file and the site as it is now: the report, the
      * pages to write and the posts to give their terms.
      *
-     * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: list<array>}>, existing: list<array{0: string, 1: string, 2: list<array>}>}
+     * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: array}>, existing: list<array{0: string, 1: string, 2: array}>, termLists: array}
      */
     private function plan(\Closure $read, array $file): array
     {
@@ -511,18 +825,24 @@ final class WpImport
         };
 
         $content = new WpContent($this->format, WpContent::sanitizerFor($this->format), $attachments, $reusable, $linkTo, $hosts, $base);
+        $termsRead = $this->terms($wxr);
+        $lists = self::termLists($termsRead);
         $writes = [];
         $posts = [];
         $existing = [];
         foreach ($entries as $n => $e) {
             if ($e['action'] === 'exists' && $e['kind'] === 'post') {
-                $existing[] = [$e['id'], $e['key'], $e['terms']];
+                $existing[] = [$e['id'], $e['key'], self::giveOf($e['terms'], $lists)[0]];
             }
             if ($e['action'] !== 'create') {
                 continue;
             }
             $it = $wxr['items'][$e['index']];
             $notes = $e['notes'];
+            [$give, $cut] = $e['kind'] === 'post' ? self::giveOf($e['terms'], $lists) : [[], false];
+            if ($cut) {
+                $notes[] = self::note('terms-cut', 'カテゴリー ' . count($give['category']) . ' 個・タグ ' . count($give['tag']) . ' 個');
+            }
             $title = self::title($it['title'], $notes);
             $description = self::description((string) ($it['meta']['_yoast_wpseo_metadesc'] ?? ''), $it['excerpt'], $notes);
             if ($it['status'] === 'private') {
@@ -565,7 +885,8 @@ final class WpImport
                 'meta' => ['title' => $title, 'date' => $e['kind'] === 'post' ? $e['date'] : '', 'description' => $description, 'path' => $e['kind'] === 'page' ? $e['path'] : null],
             ];
             if ($e['kind'] === 'post') {
-                $posts[] = [$e['id'], $e['terms']];
+                $posts[] = [$e['id'], $give];
+                $lists['cut'] += $cut ? 1 : 0;
             }
         }
 
@@ -613,9 +934,9 @@ final class WpImport
             'noteKinds' => $kinds,
             'items' => $items,
             'others' => $others,
-            'terms' => $this->terms($wxr),
+            'terms' => $termsRead,
         ];
-        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing];
+        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists];
     }
 
     // ------------------------------------------------------------ addresses and ids

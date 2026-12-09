@@ -42,7 +42,8 @@ export const KIND_LABELS = {
   'path-taken': 'アドレスの重複',
   'front-page': 'トップページ',
   'became-top': 'トップページ',
-  'terms-kept': 'カテゴリー・タグ（変更なし）',
+  'terms-kept': 'カテゴリー・タグ（付けていない）',
+  'terms-cut': 'カテゴリー・タグ（多い分）',
 };
 
 const TYPE_WORDS = { post: '記事', page: '固定ページ' };
@@ -188,18 +189,50 @@ export function othersLines(others) {
   return lines;
 }
 
-/** Categories and tags as kept for later (wp-import.md §8), one line each kind. */
-export function termLines(terms) {
-  const lines = [];
-  if (terms.category?.length > 0) lines.push(`カテゴリ ${terms.category.length} 個：${terms.category.map((t) => t.name).join('、')}`);
-  if (terms.post_tag?.length > 0) lines.push(`タグ ${terms.post_tag.length} 個：${terms.post_tag.map((t) => t.name).join('、')}`);
+/** Why a category or tag was not made (Taxonomy's reasons). */
+const TERM_REASONS = { 'too-many': 'カテゴリー・タグはそれぞれ 2,000 個まで', 'invalid-name': '名前が空' };
+
+/** Names, 30 at most, then how many more. */
+const someNames = (names) => names.length > 30 ? `${names.slice(0, 30).join('、')} ほか ${names.length - 30} 個` : names.join('、');
+
+/**
+ * The file's categories and tags and what the import does with them (wp-import.md §8): made or
+ * there already, given to how many posts, what is left out or cut. done: said of an import made
+ * (else of the check). A report of before 2026-12-10 has no "result": the names alone.
+ */
+export function termLines(terms, done = true) {
+  const r = terms?.result;
+  const isDefault = (t) => r?.default && t.slug === 'uncategorized';
+  const cats = (terms?.category ?? []).filter((t) => !isDefault(t)).map((t) => t.name);
+  const tags = (terms?.post_tag ?? []).map((t) => t.name);
+  if (cats.length === 0 && tags.length === 0 && !r?.default) return [];
+  if (r && !r.usable) return ['このサイトでは、カテゴリーとタグを付けられません。'];
+  const given = r && r.posts > 0;
+  const counted = (label, names, n) => {
+    if (names.length === 0) return [];
+    const how = given ? `（${done ? '作成' : '新しく作成'} ${n.made} 個・既存 ${n.found} 個）` : '';
+    return [`${label} ${names.length} 個${how}：${someNames(names)}`];
+  };
+  const lines = [...counted('カテゴリー', cats, r?.category), ...counted('タグ', tags, r?.tag)];
+  if (!r) return lines;
+  if (given) lines.push(`記事 ${r.posts} 件に${done ? '付けました' : '付けます'}。`);
+  else if (cats.length > 0 || tags.length > 0) lines.push(`記事には${done ? '付けていません' : '付けません'}（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
+  if (r.default) lines.push(`WordPress の既定のカテゴリー「未分類」は作成${done ? 'していません' : 'しません'}。`);
+  if (given && r.shortened > 0) lines.push(`名前が 80 文字を超える ${r.shortened} 個は、80 文字に縮め${done ? 'ました' : 'ます'}。`);
+  if (given && r.cut > 0) lines.push(`カテゴリー 20 個・タグ 50 個を超える記事 ${r.cut} 件は、多い分を付け${done ? 'ていません' : 'ません'}。`);
+  if (r.skippedCount > 0) {
+    const named = r.skipped.map((s) => `${s.name}（${TERM_REASONS[s.reason] ?? s.reason}）`);
+    lines.push(`作成${done ? 'できなかった' : 'できない'}もの ${r.skippedCount} 個：${someNames(named)}${r.skippedCount > named.length ? ` ほか ${r.skippedCount - named.length} 個` : ''}`);
+  }
+  if (r.rebuilt === true) lines.push(`公開中の記事 ${r.published} 件のページと、カテゴリー・タグの一覧のページを書き直しました。`);
+  if (r.rebuilt === false) lines.push('公開中のページへの反映に失敗しました。カテゴリーとタグを付けた公開中の記事を開いて、もう一度公開してください。');
   return lines;
 }
 
 /** What to do next after an import, from its report. */
 export function nextSteps(report) {
   const steps = ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。'];
-  if (report.counts.images > 0) steps.push('仮の写真は、選択して右の「画像を選択…」から差し替えます（旧サイトの画像のアドレスは下の「画像の一覧」にあります）。');
+  if (report.counts.images > 0) steps.push('仮の写真は、選択して右の「画像を選択…」か「メディアから選択…」で差し替えます。旧サイトの画像を先に「メディア」の画面でまとめてアップロードしておくと、「メディアから選択…」で選べます（旧サイトの画像のアドレスは下の「画像の一覧」にあります）。');
   if (addressRows(report).some((r) => !r.same)) steps.push('アドレスが変わったページは、旧アドレスからの転送をサーバーで設定してください（「アドレスの対応表」）。');
   if (report.others?.menus > 0) steps.push('メニューは取り込んでいません。ヘッダーのメニューを作成してください。');
   return steps;

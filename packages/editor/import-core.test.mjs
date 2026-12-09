@@ -85,10 +85,10 @@ test('what was not taken in, categories and tags, and what to do next', () => {
     'WordPress のゴミ箱などにあるもの 2 件',
   ]);
   assert.deepEqual(othersLines({ comments: 0, forms: [], menus: 0, customFields: [], types: [], theme: 0, statuses: {} }), []);
-  assert.deepEqual(termLines(report.terms), ['カテゴリ 1 個：お知らせ', 'タグ 2 個：イベント、季節']);
+  assert.deepEqual(termLines(report.terms), ['カテゴリー 1 個：お知らせ', 'タグ 2 個：イベント、季節']);
   const steps = nextSteps(report);
   assert.equal(steps.length, 4);
-  assert.match(steps[1], /画像を選択…/);
+  assert.match(steps[1], /「画像を選択…」か「メディアから選択…」/);
   assert.match(steps[2], /転送/);
   assert.deepEqual(nextSteps({ counts: { images: 0 }, items: [report.items[2]], others: { menus: 0 } }), ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。']);
 });
@@ -128,5 +128,27 @@ test('pictures of a page: the report lists 50, counts all; a trimmed report says
   assert.equal(rows.length, 3);
   assert.equal(rows[2].url, 'ほか 118 枚（一覧は 1 ページ 50 枚まで）');
   assert.match(summaryLines({ ...report, trimmed: true }, true).at(-1), /一部だけを表示/);
-  assert.equal(KIND_LABELS['terms-kept'], 'カテゴリー・タグ（変更なし）');
+  assert.equal(KIND_LABELS['terms-kept'], 'カテゴリー・タグ（付けていない）');
+});
+
+test('categories and tags: made, given, left out, as the check and the import say', () => {
+  const result = { usable: true, category: { count: 1, made: 1, found: 0 }, tag: { count: 2, made: 1, found: 1 }, skipped: [{ kind: 'tag', name: 'タグ2001', reason: 'too-many' }], skippedCount: 1, shortened: 1, default: true, cut: 1, posts: 3, published: 1, rebuilt: true };
+  const terms = { category: [{ name: '未分類', slug: 'uncategorized' }, { name: 'お知らせ', slug: 'news' }], post_tag: [{ name: 'イベント', slug: 'event' }, { name: '季節', slug: '%e5' }], result };
+  assert.deepEqual(termLines(terms, false), [
+    'カテゴリー 1 個（新しく作成 1 個・既存 0 個）：お知らせ',
+    'タグ 2 個（新しく作成 1 個・既存 1 個）：イベント、季節',
+    '記事 3 件に付けます。',
+    'WordPress の既定のカテゴリー「未分類」は作成しません。',
+    '名前が 80 文字を超える 1 個は、80 文字に縮めます。',
+    'カテゴリー 20 個・タグ 50 個を超える記事 1 件は、多い分を付けません。',
+    '作成できないもの 1 個：タグ2001（カテゴリー・タグはそれぞれ 2,000 個まで）',
+    '公開中の記事 1 件のページと、カテゴリー・タグの一覧のページを書き直しました。',
+  ]);
+  assert.equal(termLines(terms, true)[2], '記事 3 件に付けました。');
+  assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['記事には付けていません（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
+  assert.deepEqual(termLines({ ...terms, result: { ...result, usable: false } }), ['このサイトでは、カテゴリーとタグを付けられません。']);
+  assert.match(termLines({ ...terms, result: { ...result, rebuilt: false } }).at(-1), /反映に失敗/);
+  const many = Array.from({ length: 35 }, (_, i) => ({ name: `t${i}`, slug: `t${i}` }));
+  assert.match(termLines({ category: [], post_tag: many })[0], /^タグ 35 個：t0、.*t29 ほか 5 個$/);
+  assert.deepEqual(termLines({ category: [], post_tag: [], other: [] }), []);
 });

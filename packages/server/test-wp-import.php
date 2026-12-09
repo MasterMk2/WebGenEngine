@@ -33,7 +33,9 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
+use WebGenEngine\Server\Taxonomy;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Server\WpContent;
 use WebGenEngine\Server\WpImport;
@@ -454,28 +456,47 @@ check($status === 200 && $rdone['report']['counts']['create'] === 12 && $count($
 check(in_array(WpImport::ITEMS, Backups::RESTORED, true) && in_array(WpImport::RUNS, Backups::KEPT, true), 'Backups: what was taken in is put back with the pages, the record kept');
 $rdb = $rapi = $backups = $rimp = null;
 
-// ------------------------------------------------- part 11: where categories and tags will be given (§8)
+// ------------------------------------------------- part 11: categories and tags given to the posts (§8, taxonomy.md §7)
 
-[$db11, $api11] = $siteWithBlog('terms');
-$given = [];
-$withTerms = new WpImport($db11, $api11, $format, now: $now, attachTerms: static function (PDO $pdo, string $page, array $terms, array $all) use (&$given): void {
-    // The page is there already, in the same transaction.
-    $given[] = [$page, $terms, count($all['category']), $pdo->query("SELECT COUNT(*) FROM pages WHERE id = '{$page}'")->fetchColumn() === 1];
-});
-$withTerms->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
-check(count($given) === 4 && $given[0][1] === [['taxonomy' => 'category', 'slug' => 'news'], ['taxonomy' => 'post_tag', 'slug' => 'event'], ['taxonomy' => 'post_tag', 'slug' => '%e5%ad%a3%e7%af%80']] && $given[0][2] === 2 && $given[0][3] === true, 'each post made is given its terms inside the transaction, with all the export\'s terms: ' . json_encode($given[0] ?? null, JSON_UNESCAPED_UNICODE));
-$given = [];
-$withTerms->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
-check(count($given) === 4, 'and again for the posts taken in before, when the same file is taken in again');
-$refusing = new WpImport($db11, $api11, $format, now: $now, attachTerms: static function (): void {
-    throw new RuntimeException('no such category (made up)');
-});
+$termsTables = static fn (PDO $db): int => (int) $db->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('terms', 'post_terms')")->fetchColumn();
+[$db11, $api11, $dir11] = $siteWithBlog('terms');
+$imp11 = new WpImport($db11, $api11, $format, now: $now);
+[, $check11] = $imp11->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+check($termsTables($db11) === 0, 'the check makes no table of categories and tags');
+[$status, $r11] = $imp11->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+$tax11 = $api11->taxonomy();
+$cats11 = $tax11->all('category');
+$tags11 = $tax11->all('tag');
+check($status === 200 && array_column($cats11, 'name') === ['お知らせ', 'メニューのお知らせ'] && array_column($cats11, 'slug') === ['news', 'menu-news'] && $cats11[1]['parent'] === $cats11[0]['id'] && $cats11[0]['description'] === 'お店からのお知らせ', 'the categories are made with their slugs, parent and description: ' . json_encode($cats11, JSON_UNESCAPED_UNICODE));
+check(array_column($tags11, 'name') === ['イベント', '季節'] && array_column($tags11, 'slug') === ['event', Taxonomy::slugFor('%e5%ad%a3%e7%af%80', '')], 'the tags too, a Japanese slug read back first: ' . json_encode(array_column($tags11, 'slug')));
+$p100 = itemOf($r11['report'], 100)['id'];
+$p101 = itemOf($r11['report'], 101)['id'];
+check($tax11->termsOf($p100) === ['categories' => [$cats11[0]['id']], 'tags' => array_column($tags11, 'id')] && $tax11->termsOf($p101) === ['categories' => [$cats11[1]['id']], 'tags' => []] && count($tax11->assignments()) === 2, 'each post is given its own, and only those with some');
+$result11 = $r11['report']['terms']['result'];
+check($result11['category'] === ['count' => 2, 'made' => 2, 'found' => 0] && $result11['tag'] === ['count' => 2, 'made' => 2, 'found' => 0] && $result11['posts'] === 2 && $result11['published'] === 0 && !isset($result11['rebuilt']), 'the report says what was made and given: ' . json_encode($result11));
+check($check11['report']['terms']['result'] === $result11, 'the check said the same: ' . json_encode($check11['report']['terms']['result']));
+check(!is_dir($dir11 . '/blog/category') && !is_dir($dir11 . '/blog/tag'), 'drafts given terms: nothing of the site is written');
+[, $again11] = $imp11->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($again11['report']['terms']['result']['posts'] === 0 && $tax11->termsOf($p100)['tags'] === array_column($tags11, 'id') && count($tax11->all('tag')) === 2, 'the same file again: the posts keep theirs, nothing is made twice');
+// A post whose terms were taken off here gets them again from the same file; the rest are found.
+$tax11->assign($p100, [], []);
+[, $check11b] = $imp11->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+[, $r11b] = $imp11->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($r11b['report']['terms']['result']['posts'] === 1 && $r11b['report']['terms']['result']['category'] === ['count' => 2, 'made' => 0, 'found' => 2] && $r11b['report']['terms']['result']['tag']['found'] === 2 && $tax11->termsOf($p100)['categories'] === [$cats11[0]['id']], 'a post taken in before with none now is given its own, the terms found again: ' . json_encode($r11b['report']['terms']['result']));
+check($check11b['report']['terms']['result'] === $r11b['report']['terms']['result'], 'and the check said the same');
+// Anything failing takes the terms back too, their tables with them.
 [$db11b, $api11b] = $siteWithBlog('terms-fail');
-$refusing = new WpImport($db11b, $api11b, $format, now: $now, attachTerms: static function (): void {
-    throw new RuntimeException('no such category (made up)');
+$refusing = new WpImport($db11b, $api11b, $format, now: $now, testHook: static function (string $at): void {
+    if ($at === 'write') {
+        throw new RuntimeException('the disk is full (made up)');
+    }
 });
 [$status] = $refusing->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
-check($status === 500 && $count($db11b, 'pages') === 0, 'a failure giving the terms takes the import back');
+check($status === 500 && $count($db11b, 'pages') === 0 && $termsTables($db11b) === 0, 'a failure after the terms were given takes them back, tables and all');
+[$db11c, $api11c] = $siteWithBlog('terms-none');
+(new WpImport($db11c, $api11c, $format, now: $now))->handle('POST', '/api/import', $send($classicXml, false), 'chief');
+check($count($db11c, 'pages') > 0 && $termsTables($db11c) === 0, 'a file without categories and tags makes no table of them (taxonomy.md §2.1)');
+$db11 = $api11 = $imp11 = $tax11 = $db11b = $api11b = $refusing = $db11c = $api11c = null;
 
 // ------------------------------------------------- part 12: on its own (Standalone): admins only
 
@@ -709,24 +730,34 @@ $src26 = (string) $db26->query('SELECT draft_source FROM pages')->fetchColumn();
 check(str_contains($src26, '<!-- WordPress の画像: https://old.example.com/a--%3Eb.jpg -->') && kindsOf(itemOf($r26['report'], 1)) === [], 'an address with "--", a line end and ">": its comment is kept, without "-->"');
 $db26 = $api26 = null;
 
-// Low 4: another file with the guid of a published post does not give it its terms.
-[$db27, $api27] = $siteWithBlog('terms-guard');
-$termsGiven = [];
-$imp27 = new WpImport($db27, $api27, $format, now: $now, attachTerms: static function (PDO $pdo, string $page) use (&$termsGiven): void {
-    $termsGiven[] = $page;
-});
-$fileA = $export([$wp(1, 'post', '<p>a</p>', ['terms' => '<category domain="category" nicename="news"><![CDATA[News]]></category>']), $wp(2, 'post', '<p>b</p>')]);
-$fileB = $export([$wp(1, 'post', '<p>other</p>', ['terms' => '<category domain="category" nicename="spam"><![CDATA[Spam]]></category>']), $wp(2, 'post', '<p>other</p>')]);
+// Low 4: another file with the guid of a published (or scheduled) post does not give it its terms.
+[$db27, , $dir27] = $siteWithBlog('terms-guard');
+$api27 = new Api($db27, $dir27, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema), schedules: new Schedules($db27));
+$imp27 = new WpImport($db27, $api27, $format, now: $now);
+$cat = static fn (string $slug, string $name): string => '<category domain="category" nicename="' . $slug . '"><![CDATA[' . $name . ']]></category>';
+$fileA = $export([$wp(1, 'post', '<p>a</p>', ['terms' => $cat('news', 'News')]), $wp(2, 'post', '<p>b</p>'), $wp(3, 'post', '<p>c</p>')]);
+$fileB = $export([$wp(1, 'post', '<p>other</p>', ['terms' => $cat('spam', 'Spam')]), $wp(2, 'post', '<p>other</p>', ['terms' => $cat('spam', 'Spam')]), $wp(3, 'post', '<p>other</p>', ['terms' => $cat('spam', 'Spam')])]);
 [, $r27] = $imp27->handle('POST', '/api/import', $send($fileA, false), 'chief');
-$published27 = itemOf($r27['report'], 1)['id'];
-$api27->handle('POST', '/api/pages/' . $published27 . '/publish', json_encode(['revision' => 0]), $json);
-$termsGiven = [];
-$imp27->handle('POST', '/api/import', $send($fileB, false), 'chief');
-check(!in_array($published27, $termsGiven, true) && in_array(itemOf($r27['report'], 2)['id'], $termsGiven, true), 'another file with a published post\'s guid does not give it terms; a draft still gets them');
-$termsGiven = [];
-$imp27->handle('POST', '/api/import', $send($fileA, false), 'chief');
-check(in_array($published27, $termsGiven, true), 'the same file again gives the published post its terms');
-$db27 = $api27 = $imp27 = null;
+[$p1, $p2, $p3] = [itemOf($r27['report'], 1)['id'], itemOf($r27['report'], 2)['id'], itemOf($r27['report'], 3)['id']];
+$tax27 = $api27->taxonomy();
+// Published without terms (taken off first), as one taken in before there were any.
+$tax27->assign($p1, [], []);
+$api27->handle('POST', '/api/pages/' . $p1 . '/publish', json_encode(['revision' => 0]), $json);
+$before27 = (string) @file_get_contents($dir27 . '/blog/' . $p1 . '/index.html');
+[$status] = $api27->handle('POST', '/api/pages/' . $p3 . '/schedule', json_encode(['revision' => 0, 'at' => '2027-01-05T10:00']), $json);
+[, $checkB] = $imp27->handle('POST', '/api/import', $send($fileB, true), 'chief');
+[, $rB] = $imp27->handle('POST', '/api/import', $send($fileB, false), 'chief');
+$spam = array_column($tax27->all('category'), 'id', 'slug')['spam'] ?? -1;
+check($status === 200 && $tax27->termsOf($p1)['categories'] === [] && $tax27->termsOf($p3)['categories'] === [] && $tax27->termsOf($p2)['categories'] === [$spam], 'another file with the guids of a published and a scheduled post gives them no terms; a draft still gets them');
+check(kindsOf(itemOf($rB['report'], 1)) === ['terms-kept'] && kindsOf(itemOf($rB['report'], 3)) === ['terms-kept'] && kindsOf(itemOf($checkB['report'], 1)) === ['terms-kept'], 'said so on each, in the check too');
+[, $rA] = $imp27->handle('POST', '/api/import', $send($fileA, false), 'chief');
+$news = array_column($tax27->all('category'), 'id', 'slug')['news'] ?? -1;
+$page27 = (string) @file_get_contents($dir27 . '/blog/' . $p1 . '/index.html');
+check($tax27->termsOf($p1)['categories'] === [$news] && $rA['report']['terms']['result']['published'] === 1 && $rA['report']['terms']['result']['rebuilt'] === true, 'the same file again gives the published post its terms, and the site is written again');
+check($before27 !== '' && !str_contains($before27, 'category/news/') && str_contains($page27, 'category/news/') && is_file($dir27 . '/blog/category/news/index.html'), 'its page links to its category now, whose list is written');
+[, $run27] = $imp27->handle('GET', '/api/import/runs/' . $rA['run'], '', 'chief');
+check(($run27['report']['terms']['result']['rebuilt'] ?? null) === true, 'the report kept says so too');
+$db27 = $api27 = $imp27 = $tax27 = null;
 
 // Medium 2: small files that grow while converting: reusable blocks referenced many times on three
 // levels, a gallery of one long address many times, a large block referenced 200 times.
@@ -742,6 +773,66 @@ foreach ($growing as $what => $items) {
     check($status === 200 && ($item['action'] ?? null) === 'skip' && ($item['reason'] ?? null) === 'too-big', "{$what}: the post is not made, said as too big when expanded (" . json_encode([$item['action'] ?? null, $item['reason'] ?? null]) . ')');
     $dbG = $apiG = null;
 }
+
+// ------------------------------------------------- part 16: categories and tags, what is left out and what is cut
+
+$terms16 = static function (array $items, array $channel = []) use ($export, $wp): string {
+    $xml = $export($items);
+    return str_replace('<wp:base_blog_url>https://old.example.com</wp:base_blog_url>', '<wp:base_blog_url>https://old.example.com</wp:base_blog_url>' . implode('', $channel), $xml);
+};
+$wpCat = static fn (string $slug, string $name, string $parent = ''): string => '<wp:category><wp:category_nicename><![CDATA[' . $slug . ']]></wp:category_nicename><wp:category_parent><![CDATA[' . $parent . ']]></wp:category_parent><wp:cat_name><![CDATA[' . $name . ']]></wp:cat_name></wp:category>';
+$wpTag = static fn (string $slug, string $name): string => '<wp:tag><wp:tag_slug><![CDATA[' . $slug . ']]></wp:tag_slug><wp:tag_name><![CDATA[' . $name . ']]></wp:tag_name></wp:tag>';
+$on = static fn (string $domain, string $slug, string $name): string => '<category domain="' . $domain . '" nicename="' . $slug . '"><![CDATA[' . $name . ']]></category>';
+/** Checks, then takes in; [check's result, import's result, report, Taxonomy]. */
+$both16 = static function (string $xml, ?array $site = null) use ($siteWithBlog, $format, $now, $send): array {
+    [$db, $api] = $site ?? $siteWithBlog('terms16');
+    $imp = new WpImport($db, $api, $format, now: $now);
+    [, $c] = $imp->handle('POST', '/api/import', $send($xml, true), 'chief');
+    [, $r] = $imp->handle('POST', '/api/import', $send($xml, false), 'chief');
+    return [$c['report']['terms']['result'] ?? null, $r['report']['terms']['result'] ?? null, $r['report'] ?? [], $api->taxonomy(), $db];
+};
+
+// WordPress's default category, as it comes: not made. Renamed, it is the site's own.
+[$c, $r, , $tax, $dbT] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'uncategorized', '未分類')])], [$wpCat('uncategorized', '未分類')]));
+check($r['default'] === true && $r['posts'] === 0 && $termsTables($dbT) === 0 && $c === $r, 'WordPress\'s default category (未分類) is not made, and no table for it');
+[$c, $r, , $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'uncategorized', 'お知らせ')])], [$wpCat('uncategorized', 'お知らせ')]));
+check($r['default'] === false && array_column($tax->all('category'), 'slug') === ['uncategorized'] && $r['posts'] === 1 && $c === $r, 'renamed (お知らせ), it is made and given');
+
+// A name over 80 characters is cut; a post's 25 categories and 60 tags are cut to 20 and 50.
+$long = str_repeat('長', 100);
+$many = '';
+$channel = [$wpTag('long', $long)];
+for ($i = 1; $i <= 25; $i++) {
+    $many .= $on('category', "c{$i}", "カテゴリー{$i}");
+    $channel[] = $wpCat("c{$i}", "カテゴリー{$i}");
+}
+for ($i = 1; $i <= 60; $i++) {
+    $many .= $on('post_tag', "t{$i}", "タグ{$i}");
+}
+[$c, $r, $rep, $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $many . $on('post_tag', 'long', $long)])], $channel));
+$given = $tax->termsOf(itemOf($rep, 1)['id']);
+check($r['shortened'] === 1 && in_array(mb_substr($long, 0, 79) . '…', array_column($tax->all('tag'), 'name'), true), 'a name of 100 characters is made in 80 (the last one …)');
+check(count($given['categories']) === 20 && count($given['tags']) === 50 && kindsOf(itemOf($rep, 1)) === ['terms-cut'] && $r['cut'] === 1 && $r['category']['made'] === 25 && $r['tag']['made'] === 61, 'a post gets 20 categories and 50 tags, said so; all are made: ' . json_encode([count($given['categories']), count($given['tags']), $r['cut']]));
+check($c === $r, 'the check said the same');
+
+// Over 2,000 tags: the rest are left out, said by name; parents after their children, a name found
+// under the same parent, a slug of %.. read back; the check says what the import does.
+[$db16, $api16b] = $siteWithBlog('terms-limit');
+$api16b->taxonomy()->create('category', 'Shop');
+$shop = $api16b->taxonomy()->all('category')[0]['id'];
+$api16b->taxonomy()->create('category', 'news', $shop);
+$channel = [$wpCat('child', 'Child', 'parent'), $wpCat('parent', 'Parent'), $wpCat('shop', 'Shop'), $wpCat('old-news', 'NEWS', 'shop'), $wpCat('%e5%ba%97', '店')];
+$tags = '';
+for ($i = 1; $i <= 2001; $i++) {
+    $channel[] = $wpTag("tag-{$i}", "タグ{$i}");
+}
+[$c, $r, $rep, $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'child', 'Child') . $on('category', 'old-news', 'NEWS') . $on('category', '%e5%ba%97', '店') . $on('post_tag', 'tag-2001', 'タグ2001') . $on('post_tag', 'tag-1', 'タグ1')])], $channel), [$db16, $api16b]);
+$cats = array_column($tax->all('category'), null, 'slug');
+check($r['category'] === ['count' => 5, 'made' => 3, 'found' => 2] && ($cats['child']['parent'] ?? null) === ($cats['parent']['id'] ?? -1) && isset($cats[Taxonomy::slugFor('%e5%ba%97', '')]), 'a child before its parent is put under it; Shop and NEWS under it are found (by slug, by name): ' . json_encode($r['category']));
+check($r['tag'] === ['count' => 2001, 'made' => 2000, 'found' => 0] && $r['skippedCount'] === 1 && $r['skipped'] === [['kind' => 'tag', 'name' => 'タグ2001', 'reason' => 'too-many']] && count($tax->termsOf(itemOf($rep, 1)['id'])['tags']) === 1, 'past 2,000 tags the rest are left out, said by name; a post is given those made: ' . json_encode([$r['tag'], $r['skipped']]));
+check(count($tax->termsOf(itemOf($rep, 1)['id'])['categories']) === 3, 'and its three categories, two of them found');
+check($c === $r, 'the check said the same: ' . json_encode(array_intersect_key($c ?? [], ['category' => 1, 'tag' => 1, 'skippedCount' => 1])));
+$db16 = $api16b = $tax = $dbT = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

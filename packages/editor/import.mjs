@@ -89,7 +89,7 @@ function noteFile(problem) {
 }
 
 function showCheck(report) {
-  $('check-summary').replaceChildren(...summaryLines(report, false).map((line) => text('li', '', line)));
+  $('check-summary').replaceChildren(...[...summaryLines(report, false), ...termLines(report.terms, false)].map((line) => text('li', '', line)));
   const work = hasWork(report);
   $('run').disabled = !work;
   $('run').textContent = '取り込む';
@@ -155,9 +155,10 @@ function showResult(report, justNow) {
   }
   const left = othersLines(report.others);
   if (left.length > 0) more.push(details('取り込まなかったもの', h('ul', { class: 'wpi-summary' }, left.map((line) => text('li', '', line)))));
-  const terms = termLines(report.terms);
+  const terms = termLines(report.terms, true);
   if (terms.length > 0) {
-    more.push(details('カテゴリとタグ', h('p', { class: 'posts-hint', text: 'カテゴリとタグは、まだ記事に付けていません。取り込みの記録に残しています。' }), h('ul', { class: 'wpi-summary' }, terms.map((line) => text('li', '', line)))));
+    more.push(details('カテゴリーとタグ', h('ul', { class: 'wpi-summary' }, terms.map((line) => text('li', '', line))),
+      h('p', { class: 'posts-hint' }, '名前の変更や削除は「', h('a', { href: 'terms.html', text: 'カテゴリー・タグを管理' }), '」でできます。')));
   }
   $('result-more').replaceChildren(...more);
   $('result').hidden = false;
