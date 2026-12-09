@@ -25,8 +25,11 @@ final class Passkeys
     public const RECENT_MS = 7 * 86_400_000;
     /** How long a challenge waits for its answer (ms); the browser is told the same. */
     public const CHALLENGE_MS = 5 * 60_000;
-    /** Cookies of the sign-in's name tried at most (a sibling subdomain may have planted some, §2.5). */
-    public const BINDINGS = 4;
+    /**
+     * Cookies of the sign-in's name tried at most: a sibling subdomain may have planted some in front
+     * (§2.5). One HMAC each, so many are cheap; one who plants more still stops the sign-in.
+     */
+    public const BINDINGS = 16;
     /** Passkeys one person may have. */
     public const PER_PERSON = 10;
     /** A passkey's name, in characters. */
