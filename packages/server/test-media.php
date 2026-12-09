@@ -13,6 +13,7 @@ require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
+require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
