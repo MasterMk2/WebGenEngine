@@ -26,8 +26,10 @@ require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
 require __DIR__ . '/Integrity.php';
 require __DIR__ . '/Security.php';
-// The table's passkey rows are asked too (passkey.md §3).
+// Security counts the second step as the gate does (Passkeys::needsMoreThanPassword), and the table's
+// passkey rows are asked too (passkey.md §3, §6).
 require __DIR__ . '/Passkeys.php';
+require __DIR__ . '/test-passkey-authenticator.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -40,6 +42,7 @@ use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Security;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\TestAuthenticator;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
@@ -532,6 +535,28 @@ foreach (['chief' => 'chief-password-1', 'writer' => 'writer-password-1'] as $na
 }
 check($item($security()->report(), 'second-factor')['level'] === 'ok', 'everyone with it: fine');
 check($item($security(['secondFactorRequired' => false])->report(), 'second-factor')['level'] === 'notice', 'optional by the operator\'s setting: a notice even when everyone has it');
+// A passkey (passkey.md §6): counted by the gate's own test. Whoever has one has the second step, so
+// is never among those without it; taking the second step off takes the passkeys with it.
+$accounts->addUser('keeper', 'editor', 'keeper-password-1');
+$begun = $accounts->beginSecondFactor('keeper');
+$keeperSecret = (string) Accounts::base32Decode($begun['secret']);
+$accounts->confirmSecondFactor('keeper', 'keeper-password-1', Accounts::totp($keeperSecret, intdiv($clock, 30_000)));
+$keeperCode = static function () use (&$clock, $keeperSecret): string {
+    // A code of the next step each time: each is taken once.
+    $clock += 30_000;
+    return Accounts::totp($keeperSecret, intdiv($clock, 30_000));
+};
+$pk = new Passkeys($db, $accounts, $now);
+$pkOrigin = 'http://localhost:8961';
+$begun = $pk->answer('POST', '/api/account/passkeys/begin', (string) json_encode(['password' => 'keeper-password-1', 'current' => $keeperCode()]), ['name' => 'keeper'], 'a-session', $pkOrigin, [], '');
+$answer = (new TestAuthenticator(-7))->register('localhost', $pkOrigin, (string) ($begun['body']['publicKey']['challenge'] ?? ''));
+$added = $pk->answer('POST', '/api/account/passkeys', (string) json_encode(['name' => '仕事のパソコン'] + $answer), ['name' => 'keeper'], 'a-session', $pkOrigin, [], '');
+$sf = $item($security()->report(), 'second-factor');
+check($added['status'] === 200 && Passkeys::holders($db) === ['keeper'] && $sf === ['id' => 'second-factor', 'level' => 'ok', 'required' => true, 'without' => [], 'withoutCount' => 0], 'someone with a passkey (on top of the second step) is not among those without it, and the item is as before: ' . json_encode($sf));
+$removed = $accounts->removeSecondFactor('keeper', 'keeper-password-1', $keeperCode());
+$sf = $item($security()->report(), 'second-factor');
+check(($removed['ok'] ?? null) === true && Passkeys::holders($db) === [] && $sf['without'] === ['keeper'] && $sf['level'] === 'notice', 'the second step taken off takes the passkey with it, and they are counted again: ' . json_encode($sf));
+$accounts->setDisabled('keeper', true);
 // PHP
 $day = static fn (string $d): int => (int) strtotime($d . 'T09:00:00Z') * 1000;
 foreach ([
@@ -584,6 +609,13 @@ check($item($security()->report(), 'same-origin') === ['id' => 'same-origin', 'l
 check($item($security(['siteUrl' => 'https://www.cms.example.com/'])->report(), 'same-origin')['state'] === 'same', 'the same origin (but for www.), without the setting: fine');
 check($item($security(['siteUrl' => 'https://cms.example.com/', 'sameOriginScripts' => true])->report(), 'same-origin') === ['id' => 'same-origin', 'level' => 'notice', 'state' => 'allowed'], 'the same origin with sameOriginScripts: a notice');
 check($item($security(['siteUrl' => null])->report(), 'same-origin')['state'] === 'no-site', 'no site address: nothing to say');
+// Passkeys let in by the operator where the site is not apart (passkey.md §2.4): a notice that says so.
+check($item($security(['sameOriginPasskeys' => true])->report(), 'same-origin') === ['id' => 'same-origin', 'level' => 'ok', 'state' => 'apart'], 'apart, with sameOriginPasskeys: as without it (passkeys are used there anyway)');
+check($item($security(['siteUrl' => 'https://cms.example.com/', 'sameOriginPasskeys' => true])->report(), 'same-origin') === ['id' => 'same-origin', 'level' => 'notice', 'state' => 'same', 'passkeys' => true], 'the same origin with sameOriginPasskeys: a notice that says so');
+check($item($security(['siteUrl' => 'https://cms.example.com/', 'sameOriginScripts' => true, 'sameOriginPasskeys' => true])->report(), 'same-origin') === ['id' => 'same-origin', 'level' => 'notice', 'state' => 'allowed', 'passkeys' => true], 'with sameOriginScripts too: one notice that says both');
+check($item($security(['siteUrl' => null, 'sameOriginPasskeys' => true])->report(), 'same-origin') === ['id' => 'same-origin', 'level' => 'notice', 'state' => 'no-site', 'passkeys' => true], 'no site address, counted as one origin as the entry counts it: the setting lets passkeys in, a notice');
+$notices = static fn (array $more): int => $security($more)->summary()['notices'];
+check($notices(['siteUrl' => 'https://cms.example.com/', 'sameOriginPasskeys' => true]) === $notices(['siteUrl' => 'https://cms.example.com/']) + 1, 'and the mark on the other screens counts it');
 // The passphrase left.
 file_put_contents("{$data}/first-admin.txt", 'a passphrase of twenty and more');
 check($item($security()->report(), 'passphrase') === ['id' => 'passphrase', 'level' => 'alert'], 'the passphrase file left after the first admin: an alert');

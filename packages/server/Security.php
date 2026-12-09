@@ -44,7 +44,7 @@ final class Security
     private \Closure $now;
 
     /**
-     * @param array{secondFactorRequired?: bool, editorOrigins?: list<string>, siteUrl?: ?string, sameOriginScripts?: bool,
+     * @param array{secondFactorRequired?: bool, editorOrigins?: list<string>, siteUrl?: ?string, sameOriginScripts?: bool, sameOriginPasskeys?: bool,
      *              siteDir?: string, siteHtaccess?: bool|string, siteSkip?: list<string>, passphraseFile?: ?string,
      *              phpVersion?: string, documentRoot?: ?string, home?: ?string, data?: ?string} $setup
      */
@@ -249,11 +249,14 @@ final class Security
 
     // Those who sign in with a password alone. Where the second step is required they are asked to
     // set it up when they next sign in, but until then whoever knows the password may (§10.9).
+    // Counted by the gate's own test (Passkeys::needsMoreThanPassword): a passkey is had only on top
+    // of the second step, and refused at signing in without it, so whoever has one is never counted
+    // here, and whoever lost the second step lost the passkeys with it (passkey.md §6).
     private function secondFactorItem(): array
     {
         $without = [];
         foreach ($this->accounts->users() as $user) {
-            if (!$user['disabled'] && !$user['secondFactor']) {
+            if (!$user['disabled'] && !Passkeys::needsMoreThanPassword($this->accounts, $user['name'])) {
                 $without[] = $user['name'];
             }
         }
@@ -360,7 +363,9 @@ final class Security
     }
 
     // The editor and the site apart (the advised way), or on one origin; there, whether the operator let
-    // other plugins' scripts and Google Analytics run anyway (standalone.md §8.3).
+    // other plugins' scripts and Google Analytics run anyway (standalone.md §8.3), and whether they let
+    // people sign in with passkeys anyway ("passkeys", only then: passkey.md §2.4; a site whose address
+    // is not given counts as on one origin, as the entry counts it).
     private function sameOriginItem(): array
     {
         $url = $this->setup['siteUrl'] ?? null;
@@ -370,7 +375,8 @@ final class Security
             (bool) ($this->setup['sameOriginScripts'] ?? false) => 'allowed',
             default => 'same',
         };
-        return ['id' => 'same-origin', 'level' => $state === 'allowed' ? 'notice' : 'ok', 'state' => $state];
+        $passkeys = $state !== 'apart' && (bool) ($this->setup['sameOriginPasskeys'] ?? false);
+        return ['id' => 'same-origin', 'level' => $state === 'allowed' || $passkeys ? 'notice' : 'ok', 'state' => $state] + ($passkeys ? ['passkeys' => true] : []);
     }
 
     /** The files' item from a check: its level, the findings (the first SHOW_FINDINGS), and when. */

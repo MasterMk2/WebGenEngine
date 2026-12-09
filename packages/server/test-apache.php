@@ -657,6 +657,8 @@ $secB = json_decode($body, true);
 $foundB = array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . ($f['what'] ?? $f['kind']), $itemOf($secB, 'files')['findings'] ?? []);
 check($status === 200 && array_diff(['home:index.php:script', 'data:plugins/index.php:script', 'public:evil.php:script', 'public:evil.PHP:script'], $foundB) === [] && ($itemOf($secB, 'files')['level'] ?? null) === 'alert', "B: the scripts left in its folders are found ({$status}): " . json_encode($foundB));
 check(($itemOf($secB, 'same-origin')['state'] ?? null) === 'allowed' && ($itemOf($secB, 'same-origin')['level'] ?? null) === 'notice', 'B: one origin with sameOriginScripts: a notice');
+// The entry hands the operator's sameOriginPasskeys (set above for B's passkeys) to the status (passkey.md §5).
+check(($itemOf($secB, 'same-origin')['passkeys'] ?? null) === true && !isset($itemOf($sec, 'same-origin')['passkeys']), 'B: and with sameOriginPasskeys, it says passkeys are let in there too (D, apart, does not)');
 refused("{$wgeB}/checksums.json", 'B: the list of files, inside the public folder', 'sha256');
 // D: a file of the kit changed, scripts put in the WebGenEngine folder and the public folder.
 $cssD = "{$homeDirD}/packages/editor/editor.css";
