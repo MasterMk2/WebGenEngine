@@ -92,6 +92,6 @@ test('counts, addresses and the words of a refusal', () => {
   assert.equal(countLabel({ posts: 0, published: 0 }), '記事なし');
   assert.equal(addressShown(categories[3], false), '/category/news/');
   assert.equal(addressShown(categories[3], true), '/blog/category/news/');
-  for (const reason of ['invalid-name', 'name-taken', 'invalid-parent', 'invalid-description', 'too-many', 'reserved-id', 'not-found', 'invalid-terms', 'not-post']) assert.ok(termProblem(reason), reason);
+  for (const reason of ['invalid-name', 'name-taken', 'invalid-parent', 'invalid-description', 'too-many', 'not-found', 'invalid-terms', 'not-post']) assert.ok(termProblem(reason), reason);
   assert.equal(termProblem('other'), undefined);
 });

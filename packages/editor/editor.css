@@ -1006,7 +1006,10 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* A blog's categories and tags (taxonomy.md §6): the editor's panel while nothing is selected, the
    filter over the list of posts, and terms.html. Each control is 32px tall or more. */
 .post-settings { display: grid; gap: 10px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.post-settings h2 { margin: 0; }
+.terms-pop { max-height: 85vh; overflow: auto; }
+.terms-pop .post-settings { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.terms-pop .term-check { display: flex; margin-bottom: 0; font-weight: 400; }
+.post-settings h2 { margin: 0; font-size: 15px; }
 .term-group { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .term-group legend { margin-bottom: 4px; padding: 0; font-weight: 600; }
 .term-checks { display: grid; max-height: 14em; overflow: auto; }

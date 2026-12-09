@@ -2252,8 +2252,9 @@ function renderProps() {
   propsKey = key;
   panel.replaceChildren();
   if (!node) {
-    // A blog post's categories and tags, while nothing is selected (taxonomy.md §6.1).
-    if (termsBox) panel.append(termsBox.element);
+    // A blog post's categories and tags, while nothing is selected (taxonomy.md §6.1), unless they
+    // are open from the toolbar (one element, in one place at a time).
+    if (termsBox && !$('page-terms-pop').matches(':popover-open')) panel.append(termsBox.element);
     const p = document.createElement('p');
     p.className = 'empty';
     p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと出る ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと出る ＋ で部品を追加できます。';
@@ -3373,6 +3374,17 @@ if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInS
     canPublish: () => !Array.isArray(currentAccount()?.can) || currentAccount().can.includes('publish'),
   })).catch(() => null);
   if (termsBox) {
+    // Also from the toolbar, beside 説明文: on a narrow screen the right panel is below the preview
+    // with little room, and while a block is selected it shows the block's settings.
+    $('page-terms-open').hidden = false;
+    $('page-terms-pop').addEventListener('toggle', (event) => {
+      if (event.newState === 'open') {
+        $('page-terms-pop').append(termsBox.element);
+      } else {
+        propsKey = null;
+        renderProps();
+      }
+    });
     propsKey = null;
     renderProps();
   }
