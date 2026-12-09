@@ -2239,6 +2239,9 @@ function moveBy(delta) {
 let propsKey = null;
 // A blog post's categories and tags in the right panel (terms-panel.mjs, taxonomy.md §6.1); null elsewhere.
 let termsBox = null;
+// Whether they are open from the toolbar instead (set by the popover's toggle: a browser without the
+// Popover API never opens it, and nothing here asks it about :popover-open).
+let termsInPopover = false;
 
 function renderProps() {
   renderBlockbar();
@@ -2254,7 +2257,7 @@ function renderProps() {
   if (!node) {
     // A blog post's categories and tags, while nothing is selected (taxonomy.md §6.1), unless they
     // are open from the toolbar (one element, in one place at a time).
-    if (termsBox && !$('page-terms-pop').matches(':popover-open')) panel.append(termsBox.element);
+    if (termsBox && !termsInPopover) panel.append(termsBox.element);
     const p = document.createElement('p');
     p.className = 'empty';
     p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと出る ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと出る ＋ で部品を追加できます。';
@@ -3378,7 +3381,8 @@ if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInS
     // with little room, and while a block is selected it shows the block's settings.
     $('page-terms-open').hidden = false;
     $('page-terms-pop').addEventListener('toggle', (event) => {
-      if (event.newState === 'open') {
+      termsInPopover = event.newState === 'open';
+      if (termsInPopover) {
         $('page-terms-pop').append(termsBox.element);
       } else {
         propsKey = null;
