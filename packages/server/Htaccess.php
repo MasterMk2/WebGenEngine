@@ -109,10 +109,9 @@ final class Htaccess
     /** $current with the block in place of the one it had, or after its own lines. */
     public static function withBlock(string $current, string $block): string
     {
-        $begin = strpos($current, self::BEGIN);
-        $end = $begin === false ? false : strpos($current, self::END, $begin);
-        if ($begin !== false && $end !== false) {
-            $after = substr($current, $end + strlen(self::END));
+        [$begin, $end] = self::blockAt($current);
+        if ($begin !== null) {
+            $after = substr($current, $end);
             return substr($current, 0, $begin) . rtrim($block, "\n") . (str_starts_with($after, "\n") ? $after : "\n" . ltrim($after, "\r\n"));
         }
         $current = rtrim($current, "\r\n");
@@ -171,7 +170,7 @@ final class Htaccess
             }
         }
         $current = is_file($dir . '/.htaccess') ? (string) @file_get_contents($dir . '/.htaccess') : '';
-        if ($mode !== true && !str_contains($current, self::BEGIN)) {
+        if ($mode !== true && !self::hasBegin($current)) {
             $scripts = self::scriptsIn($dir, $skip);
             if ($scripts !== []) {
                 return ['state' => 'skipped', 'scripts' => $scripts ?? []];
@@ -203,12 +202,32 @@ final class Htaccess
         return $begin === null ? '' : substr($current, $begin, $end - $begin);
     }
 
-    /** @return array{0: ?int, 1: ?int} where the block starts and where it ends (after its last mark) */
-    private static function blockAt(string $current): array
+    /**
+     * Where the block is: from the first BEGIN mark to the first END mark after it, each alone on its
+     * line (a CR before the line's end at most). A mark with anything before it on its line is not
+     * one: Apache reads that line as the directive it starts with, so it is the operator's line, and
+     * the check reads the marks by this same rule (Integrity::block(), security-status.md §4.2).
+     *
+     * @return array{0: ?int, 1: ?int} where the block starts and where it ends (after its last mark)
+     */
+    public static function blockAt(string $current): array
     {
-        $begin = strpos($current, self::BEGIN);
-        $end = $begin === false ? false : strpos($current, self::END, $begin);
-        return $begin === false || $end === false ? [null, null] : [$begin, $end + strlen(self::END)];
+        if (preg_match(self::markLine(self::BEGIN), $current, $begin, PREG_OFFSET_CAPTURE) !== 1
+            || preg_match(self::markLine(self::END), $current, $end, PREG_OFFSET_CAPTURE, $begin[0][1]) !== 1) {
+            return [null, null];
+        }
+        return [$begin[0][1], $end[0][1] + strlen(self::END)];
+    }
+
+    /** Whether the file has a BEGIN mark alone on its line (a block of WebGenEngine's, whole or not). */
+    private static function hasBegin(string $current): bool
+    {
+        return preg_match(self::markLine(self::BEGIN), $current) === 1;
+    }
+
+    private static function markLine(string $mark): string
+    {
+        return '/^' . preg_quote($mark, '/') . '\r?$/m';
     }
 
     /**

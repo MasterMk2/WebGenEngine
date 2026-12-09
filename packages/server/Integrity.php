@@ -62,7 +62,11 @@ final class Integrity
      * Directives that, outside WebGenEngine's block of a .htaccess, change what runs there: a handler
      * for a file of any name, PHP's own settings, CGI and server-side includes.
      */
-    private const OUTSIDE_RUN = '/^(AddHandler|SetHandler|AddType|ForceType|Action|AddOutputFilter|AddOutputFilterByType|SetOutputFilter|SetInputFilter|AddInputFilter|ScriptAlias|ScriptAliasMatch|php_value|php_flag|php_admin_value|php_admin_flag)\b/i';
+    private const OUTSIDE_RUN = '/^(AddHandler|SetHandler|AddType|ForceType|Action|AddOutputFilter|AddOutputFilterByType|SetOutputFilter|SetInputFilter|AddInputFilter|ScriptAlias|ScriptAliasMatch|php_value|php_flag|php_admin_value|php_admin_flag|suPHP_\w+|FcgidWrapper)\b/i';
+    /** The environment variables PHP takes its settings from (PHP-FPM reads PHP_VALUE from a web server's). */
+    private const PHP_ENV = '/^PHP(?:_VALUE|_ADMIN_VALUE|RC|_INI_SCAN_DIR)\b/i';
+    /** Directives that set one of PHP_ENV's variables for a request. */
+    private const OUTSIDE_ENV = '/^(SetEnv|SetEnvIf|SetEnvIfNoCase|SetEnvIfExpr)\b.*\bPHP(?:_VALUE|_ADMIN_VALUE|RC|_INI_SCAN_DIR)\b/i';
     /** In the editor's public folder, directives that send a request elsewhere than index.php too. */
     private const OUTSIDE_ROUTE = '/^(Rewrite\w*|Redirect\w*|Alias\w*|DirectoryIndex|FallbackResource|AcceptPathInfo)\b/i';
 
@@ -142,13 +146,15 @@ final class Integrity
         return json_encode($list, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
     }
 
-    /** WebGenEngine's block of a .htaccess, from its first mark to its last (no line end after), or null. */
+    /**
+     * WebGenEngine's block of a .htaccess, from its first mark to its last (no line end after), or
+     * null: the marks alone on their lines, as Htaccess::blockAt() finds them when it writes the block.
+     */
     public static function block(string $text): ?string
     {
         $text = str_replace("\r\n", "\n", $text);
-        $begin = strpos($text, Htaccess::BEGIN);
-        $end = $begin === false ? false : strpos($text, Htaccess::END, $begin);
-        return $begin === false || $end === false ? null : substr($text, $begin, $end + strlen(Htaccess::END) - $begin);
+        [$begin, $end] = Htaccess::blockAt($text);
+        return $begin === null ? null : substr($text, $begin, $end - $begin);
     }
 
     /** index.php with its one line naming the WebGenEngine folder made "$home = '';" (as it is when not one). */
@@ -199,13 +205,18 @@ final class Integrity
 
     /**
      * What, outside WebGenEngine's block of a .htaccess, changes what runs or is served there (§4.2):
-     * a handler or PHP setting for files of any name, CGI or server-side includes switched on, a
-     * <Files> section that grants, the block itself inside a section (<IfModule>, <If>: it may never
-     * apply), and with $route, anything that sends a request elsewhere than index.php (the editor's
-     * public folder, where every request goes to index.php); without it (the site's own folder, whose
-     * redirects are its own), a RewriteRule that gives a handler or a type. Each as [what, line]; the
-     * first ten. The block is the first pair of marks, as block() takes it: marks after it are outside,
-     * and so is what they hold. A line ending in "\" goes on in the next, as Apache reads it.
+     * a handler or PHP setting for files of any name (by the environment too), CGI or server-side
+     * includes switched on, a <Files> or <If> section that grants with any Require but "all denied",
+     * the block itself inside a section (<IfModule>, <If>: it may never apply), and with $route,
+     * anything that sends a request elsewhere than index.php (the editor's public folder, where every
+     * request goes to index.php); without it (the site's own folder, whose redirects are its own), a
+     * RewriteRule whose flags give a handler, a type or PHP's settings. Each as [what, line]; the
+     * first ten. The block is the first pair of marks alone on their lines, as block() takes it: marks
+     * after it are outside, and so is what they hold.
+     *
+     * A line ending in "\" is read both ways: going on in the next, as Apache reads it when the "\" is
+     * the line's very last character, and not, as a server reading .htaccess its own way may; what
+     * either reading finds is told of.
      *
      * @return list<array{what: string, line: int}>
      */
@@ -213,9 +224,27 @@ final class Integrity
     {
         $text = str_replace("\r\n", "\n", $text);
         $lines = explode("\n", $text);
-        $begin = strpos($text, Htaccess::BEGIN);
-        $end = $begin === false ? false : strpos($text, Htaccess::END, $begin);
-        [$from, $to] = $begin === false || $end === false ? [-1, -2] : [substr_count($text, "\n", 0, $begin), substr_count($text, "\n", 0, $end)];
+        [$begin, $end] = Htaccess::blockAt($text);
+        [$from, $to] = $begin === null ? [-1, -2] : [substr_count($text, "\n", 0, $begin), substr_count($text, "\n", 0, $end)];
+        $problems = self::outsideRead($lines, $from, $to, $route, true);
+        foreach (self::outsideRead($lines, $from, $to, $route, false) as $problem) {
+            if (!in_array($problem, $problems, true)) {
+                $problems[] = $problem;
+            }
+        }
+        return array_slice($problems, 0, 10);
+    }
+
+    /**
+     * outsideProblems() in one reading of the lines: $join, a line whose very last character is "\"
+     * goes on in the next without it, as Apache's ap_cfg_getline() reads it (a space after the "\"
+     * ends the line); else every line is one.
+     *
+     * @param list<string> $lines
+     * @return list<array{what: string, line: int}>
+     */
+    private static function outsideRead(array $lines, int $from, int $to, bool $route, bool $join): array
+    {
         $problems = [];
         $sections = [];
         for ($i = 0, $count = count($lines); $i < $count; $i++) {
@@ -230,8 +259,8 @@ final class Integrity
             }
             $n = $i + 1;
             $line = $lines[$i];
-            while (str_ends_with(rtrim($line), '\\') && $i + 1 < $count && $i + 1 !== $from) {
-                $line = substr(rtrim($line), 0, -1) . $lines[++$i];
+            while ($join && str_ends_with($line, '\\') && $i + 1 < $count && $i + 1 !== $from) {
+                $line = substr($line, 0, -1) . $lines[++$i];
             }
             $line = trim($line);
             if ($line === '' || str_starts_with($line, '#')) {
@@ -239,26 +268,100 @@ final class Integrity
             }
             if (preg_match('#^</\s*([A-Za-z]+)#', $line) === 1) {
                 $closed = array_pop($sections);
-                if (($closed['grants'] ?? false) === true) {
-                    $problems[] = ['what' => '<' . $closed['name'] . '> Require all granted', 'line' => $closed['line']];
+                if (isset($closed['grants'])) {
+                    $problems[] = ['what' => '<' . $closed['name'] . '> ' . $closed['grants'], 'line' => $closed['line']];
                 }
                 continue;
             }
             if (preg_match('#^<\s*([A-Za-z]+)#', $line, $m) === 1) {
-                $sections[] = ['name' => $m[1], 'line' => $n, 'grants' => false];
+                $sections[] = ['name' => $m[1], 'line' => $n, 'grants' => null];
                 continue;
             }
-            if (preg_match(self::OUTSIDE_RUN, $line, $m) === 1 || ($route && preg_match(self::OUTSIDE_ROUTE, $line, $m) === 1)) {
+            if (preg_match(self::OUTSIDE_RUN, $line, $m) === 1 || preg_match(self::OUTSIDE_ENV, $line, $m) === 1 || ($route && preg_match(self::OUTSIDE_ROUTE, $line, $m) === 1)) {
                 $problems[] = ['what' => $m[1], 'line' => $n];
-            } elseif (!$route && preg_match('/^RewriteRule\b.*\[([^\]]*)\]$/i', $line, $m) === 1 && preg_match('/(?:^|,)\s*(H|handler|T|type)=/i', $m[1], $flag) === 1) {
-                $problems[] = ['what' => 'RewriteRule [' . (in_array(strtolower($flag[1]), ['h', 'handler'], true) ? 'H' : 'T') . '=]', 'line' => $n];
+            } elseif (!$route && preg_match('/^RewriteRule\s+(.*)$/i', $line, $m) === 1 && ($gives = self::rewriteGives($m[1])) !== null) {
+                $problems[] = ['what' => 'RewriteRule [' . $gives . '=]', 'line' => $n];
             } elseif (preg_match('/^Options\b(.*)$/i', $line, $m) === 1 && preg_match('/(?:^|\s)\+?(?:ExecCGI|Includes|IncludesNOEXEC|All)\b/i', $m[1]) === 1) {
                 $problems[] = ['what' => 'Options', 'line' => $n];
-            } elseif ($sections !== [] && preg_match('/^(?:Require\s+all\s+granted|Allow\s+from\s+all|Satisfy\s+any)\b/i', $line) === 1) {
-                $sections[count($sections) - 1]['grants'] = true;
+            } elseif (($grant = self::grants($line)) !== null) {
+                // Apache applies <Files> and <If> sections after a folder's own lines, so what they
+                // allow wins over the block's refusals (<FilesMatch> ... Require all denied); a grant
+                // at any depth within one (<RequireAny>, <IfModule>) is the nearest one's. Elsewhere
+                // (the folder's own lines, <Limit>) the block's sections still refuse after it.
+                for ($k = count($sections) - 1; $k >= 0; $k--) {
+                    if (in_array(strtolower($sections[$k]['name']), ['files', 'filesmatch', 'if', 'elseif', 'else'], true)) {
+                        $sections[$k]['grants'] ??= $grant;
+                        break;
+                    }
+                }
             }
         }
-        return array_slice($problems, 0, 10);
+        return $problems;
+    }
+
+    /**
+     * Whether a line lets a file be served when the block refuses it: any Require but "all denied"
+     * (expr, method, ip, valid-user... all grant someone), Allow, Satisfy, AuthMerging; as the
+     * directive and its first two words ("Require expr true"), or null. Deny and "Require all denied"
+     * refuse.
+     */
+    private static function grants(string $line): ?string
+    {
+        if (preg_match('/^(Require|Allow|Satisfy|AuthMerging)\b((?:\s+[A-Za-z][\w-]*){0,2})/i', $line, $m) !== 1 || preg_match('/^Require\s+all\s+denied\s*$/i', $line) === 1) {
+            return null;
+        }
+        return $m[1] . preg_replace('/\s+/', ' ', $m[2]);
+    }
+
+    /**
+     * What a RewriteRule's flags give that runs a file: "H" (a handler), "T" (a type), "E" (PHP's
+     * settings by the environment), or null. Its arguments split as mod_rewrite's parseargline()
+     * does: each may be in "" or '', and a "\" before a space keeps the space in it; the flags are
+     * the third, between [ and ], split at ",".
+     */
+    private static function rewriteGives(string $args): ?string
+    {
+        $words = [];
+        $at = 0;
+        $length = strlen($args);
+        while (count($words) < 3) {
+            while ($at < $length && ctype_space($args[$at])) {
+                $at++;
+            }
+            if ($at >= $length) {
+                break;
+            }
+            $quote = $args[$at] === '"' || $args[$at] === "'" ? $args[$at++] : '';
+            $start = $at;
+            for (; $at < $length; $at++) {
+                if (($quote === '' && ctype_space($args[$at])) || $args[$at] === $quote) {
+                    break;
+                }
+                if ($args[$at] === '\\' && $at + 1 < $length && ctype_space($args[$at + 1])) {
+                    $at++;
+                }
+            }
+            $words[] = substr($args, $start, $at - $start);
+            $at++;
+        }
+        $flags = $words[2] ?? '';
+        if (strlen($flags) < 2 || $flags[0] !== '[' || $flags[-1] !== ']') {
+            return null;
+        }
+        foreach (explode(',', substr($flags, 1, -1)) as $flag) {
+            [$key, $value] = explode('=', $flag, 2) + [1 => ''];
+            $key = strtolower(trim($key));
+            if ($key === 'h' || $key === 'handler') {
+                return 'H';
+            }
+            if ($key === 't' || $key === 'type') {
+                return 'T';
+            }
+            if (($key === 'e' || $key === 'env') && preg_match(self::PHP_ENV, ltrim($value, " \t!")) === 1) {
+                return 'E';
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------ checking
@@ -914,10 +1017,14 @@ final class Integrity
         return $file;
     }
 
-    /** A relative path of plain parts: no "..", ".", empty part, backslash or NUL. */
+    /**
+     * A relative path of plain parts: no "..", ".", empty part or NUL. A backslash is a letter of a
+     * name where folders are split by "/" alone (Linux: a file may be called "a\b.php", and is moved
+     * aside like any other); where it splits them too (Windows), none.
+     */
     private static function plainPath(string $path): bool
     {
-        if ($path === '' || strlen($path) > 1024 || str_contains($path, '\\') || str_contains($path, "\0") || str_starts_with($path, '/')) {
+        if ($path === '' || strlen($path) > 1024 || (DIRECTORY_SEPARATOR === '\\' && str_contains($path, '\\')) || str_contains($path, "\0") || str_starts_with($path, '/')) {
             return false;
         }
         foreach (explode('/', $path) as $part) {
