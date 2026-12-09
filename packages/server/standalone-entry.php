@@ -19,8 +19,12 @@
 //                      own), true (always) or false (never) (§8.2)
 //   (contact forms need no setting of their own: they send to editorUrl and answer with siteUrl, forms.md)
 //   mailFrom           the address e-mail is sent from: the notices that a form took a message, which
-//                      admins turn on in the list of messages (default: noreply@ the site's domain,
-//                      siteUrl's host without "www."; docs/design/mail.md)
+//                      admins turn on in the list of messages, and those people take of a sign-in from a
+//                      new browser and of requests to publish (default: smtp's user when it is an address,
+//                      else noreply@ the site's domain, siteUrl's host without "www."; docs/design/mail.md)
+//   smtp               e-mail through an SMTP server in place of PHP's mail(): ['host' => …, 'port' => 587,
+//                      'security' => 'starttls' or 'tls', 'user' => …, 'password' => …, 'timeout' => 10]
+//                      (default: none; always encrypted, the certificate always checked; mail.md §16)
 //   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
 //                      too, and sets it up first; "optional": each person decides (§10)
 //   data               folder of the data (default: WGE_HOME/data)
@@ -55,6 +59,7 @@
 //   WGE_BACKUPS     0 as backups: false above
 //   WGE_SECOND_FACTOR  required (default) or optional, as secondFactor above
 //   WGE_MAIL_FROM   as mailFrom above
+//   WGE_SMTP_FILE   a PHP file that returns smtp above (the password is never an environment variable)
 //
 // Where settings.php (or the environment) leaves siteName, blogTitle, siteLangs, siteNameEn/Ja,
 // siteIcon, siteImage, sitePageType, siteVerification or siteAnalytics empty, admins choose them on
@@ -94,6 +99,9 @@ require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/FormNotices.php';
+// The people's own e-mail notices, and SMTP (mail.md §12–§16).
+require __DIR__ . '/Notices.php';
+require __DIR__ . '/Smtp.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
@@ -110,9 +118,11 @@ use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Mail;
+use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\SiteAdmin;
+use WebGenEngine\Server\Smtp;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\SourceFormat;
 
@@ -258,6 +268,20 @@ $mailFrom = $setting('mailFrom', 'WGE_MAIL_FROM');
 if ($mailFrom !== '' && !Mail::validAddress($mailFrom)) {
     return $refuse('mailFrom (WGE_MAIL_FROM) must be a plain e-mail address, such as noreply@example.com');
 }
+// SMTP in place of mail() where the operator named a server (mail.md §16): settings.php's smtp, or the
+// file WGE_SMTP_FILE names. The reason it is refused never has the password in it.
+$smtpFile = $home === null ? (string) getenv('WGE_SMTP_FILE') : '';
+if ($smtpFile !== '' && !is_file($smtpFile)) {
+    return $refuse('WGE_SMTP_FILE must name a PHP file that returns the smtp settings');
+}
+$smtp = Smtp::fromSettings($home !== null ? ($file['smtp'] ?? null) : ($smtpFile === '' ? null : (static fn (string $f): mixed => require $f)($smtpFile)));
+if (is_string($smtp)) {
+    return $refuse($smtp);
+}
+// Most SMTP servers take mail only from the address one signs in with: that is the sender, unless mailFrom says another.
+if ($mailFrom === '' && $smtp !== null && Mail::validAddress((string) $smtp->user())) {
+    $mailFrom = (string) $smtp->user();
+}
 // Plugins' scripts only where the site is on an origin of its own, or where the operator said so
 // (§8.3); from the command line without the editor's address, as if it shared it (the safe side).
 // Without either, only WGE's own plugins' scripts run (plugins.md §9).
@@ -279,9 +303,9 @@ if (!is_bool($daily)) {
 $backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
 // The site as its files and settings make it: its theme, design, kind, data types, plugins, contact
 // forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts): array|string {
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp);
 };
 $opened = $open();
 if (is_string($opened)) {
@@ -345,6 +369,8 @@ $standalone = new Standalone(
     siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
+    // The people's own e-mail: a sign-in from a new browser, requests to publish (mail.md §12).
+    notices: new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
@@ -365,7 +391,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settin
 );
 http_response_code($status);
 foreach ($replyHeaders as $name => $value) {
-    header($name . ': ' . $value);
+    // Several of one name (the session's cookie and the browser's mark, mail.md §13) are each sent.
+    foreach ((array) $value as $i => $one) {
+        header($name . ': ' . $one, $i === 0);
+    }
 }
 echo $out;
 return true;

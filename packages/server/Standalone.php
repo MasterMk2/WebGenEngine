@@ -102,6 +102,11 @@ final class Standalone
         ['POST', '#^/api/account/second-factor/(?:begin|confirm|recovery-codes|remove)$#D', 'signed-in'],
         ['POST', '#^/api/account/sessions/(?:' . Accounts::SESSION_ID . '/end|end-others)$#D', 'signed-in'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/second-factor$#D', 'admin'],
+        // One's own e-mail address and the notices one takes (mail.md §12): "edit", which every role
+        // has, so not before the second step where it is required; how this server sends, for admins.
+        ['GET', '#^/api/notices$#D', 'edit'],
+        ['POST', '#^/api/notices/(?:address|confirm|choices)$#D', 'edit'],
+        ['GET', '#^/api/notices/mail$#D', 'admin'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -229,6 +234,8 @@ final class Standalone
          * checked) are turned on where the site shares the editor's origin too (§8.3); null: none
          */
         private readonly ?Plugins $plugins = null,
+        /** E-mail to the people who sign in here: their addresses, a sign-in from a new browser, requests to publish (mail.md §12); null: none */
+        private readonly ?Notices $notices = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -513,6 +520,14 @@ final class Standalone
         if ($target === '/api/users' || str_starts_with($target, '/api/users/')) {
             return $this->manage($method, $target, $body, $account, (string) $token);
         }
+        // One's own e-mail address and notices, and for admins how this server sends (mail.md §12).
+        if ($target === '/api/notices' || str_starts_with($target, '/api/notices/')) {
+            if ($this->notices === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            [$status, $reply, $device] = $this->notices->manage($method, $target, self::input($body), $account, $this->accounts->identityConfirmed((string) $token), $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''));
+            return self::json($status, $reply, $device === null ? [] : ['Set-Cookie' => $this->deviceCookieFor($device)]);
+        }
         if ($target === '/api/inquiries' || str_starts_with($target, '/api/inquiries/')) {
             if ($this->forms === null) {
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
@@ -535,7 +550,10 @@ final class Standalone
             return self::json($status, $reply);
         }
         if (str_starts_with($target, '/api/')) {
+            // A request to publish, its answer, and a publishing that answers one, told by e-mail (mail.md §14).
+            $open = $this->notices?->openRequest($target, self::input($body));
             [$status, $reply] = $this->api->handle($method, $target, $body, $headers);
+            $this->notices?->afterApi($target, $status, $reply, $open, $account['name'] ?? '');
             if ($status === 200 && preg_match('#^/api/pages/([a-z0-9-]+)/(publish|undo-publish)$#D', $target, $m) === 1) {
                 if ($this->copySamples) {
                     $this->copySampleImages();
@@ -596,7 +614,10 @@ final class Standalone
         }
         $this->actor = $result['account']['name'];
         $enroll = $this->secondFactorRequired && !$this->accounts->hasSecondFactor($result['account']['name']);
-        return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []), ['Set-Cookie' => $this->cookieFor($result['token'])]);
+        $session = $this->cookieFor($result['token']);
+        // A browser not seen before is told of by e-mail, to whoever asked for it (mail.md §13).
+        $device = $this->notices?->signedIn($result['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''));
+        return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []), ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]]);
     }
 
     private function changePassword(string $body, array $account, array $headers, ?string $token): array
@@ -911,6 +932,18 @@ final class Standalone
     private function cookieFor(string $token): string
     {
         return $this->cookie . '=' . $token . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . ($token === '' ? '; Max-Age=0' : '');
+    }
+
+    // The mark of a browser someone signed in from before (mail.md §13): named and scoped as the
+    // session's cookie, but kept 400 days. Only for those who take sign-in notices.
+    private function deviceCookieFor(string $mark): string
+    {
+        return str_replace('wge-session', 'wge-device', $this->cookie) . '=' . $mark . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . Notices::DEVICE_SECONDS;
+    }
+
+    private function deviceOf(array $headers): ?string
+    {
+        return self::cookieOf($headers['cookie'] ?? '', str_replace('wge-session', 'wge-device', $this->cookie));
     }
 
     private static function input(string $body): ?array

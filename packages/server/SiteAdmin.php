@@ -162,7 +162,8 @@ final class SiteAdmin
      * @param string $timeZone the site's time zone, for the times e-mail notices say
      * @param bool $onlyBundled the site shares the editor's origin and the operator did not allow
      *        scripts there: only WGE's own plugins' scripts run (plugins.md §9, standalone.md §8.3)
-     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool}|string
+     * @param Smtp|null $smtp the SMTP server the operator named, in place of mail() (mail.md §16)
+     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string}|string
      */
     public static function open(
         string $packages,
@@ -181,6 +182,7 @@ final class SiteAdmin
         string $mailFrom = '',
         string $timeZone = Schedules::DEFAULT_TIME_ZONE,
         bool $onlyBundled = true,
+        ?Smtp $smtp = null,
     ): array|string {
         $theme = null;
         if (is_file($data . '/theme.json')) {
@@ -227,9 +229,11 @@ final class SiteAdmin
             }
         }
         // Telling people by e-mail that a form took a message, once admins turn it on in the list of
-        // messages (mail.md): sent from mailFrom, else noreply@ the site's domain.
+        // messages (mail.md): sent from mailFrom, else noreply@ the site's domain; through SMTP when
+        // the operator named a server (§16). The people's own notices send with it too (§12).
+        $mail = new Mail(Mail::fromSetting($mailFrom, $siteUrl), $siteName ?: $blogTitle, null, $smtp);
         $notices = $origins !== null && $base !== null && $siteUrl !== null
-            ? new FormNotices($db, new Mail(Mail::fromSetting($mailFrom, $siteUrl), $siteName ?: $blogTitle), $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone)
+            ? new FormNotices($db, $mail, $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone)
             : null;
         // Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
         // only with the site's address; without it the forms say they cannot be sent.
@@ -252,6 +256,8 @@ final class SiteAdmin
             'design' => $design,
             'theme' => $theme,
             'copySamples' => $blog === null && $sitePages === null,
+            'mail' => $mail,
+            'mailName' => $siteName ?: $blogTitle,
         ];
     }
 
