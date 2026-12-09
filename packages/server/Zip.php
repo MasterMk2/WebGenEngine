@@ -491,8 +491,12 @@ final class Zip
         if ($start > $directoryAt) {
             throw new ZipError('mismatch', $e['shown']);
         }
-        // The local extra field is checked as the central one is: well formed, no zip64.
-        self::nameOf($e['raw'], ($flags & self::FLAG_UTF8) !== 0, substr($zip, $at + 30 + $nameLength, $extraLength), $e['shown']);
+        // The local extra field is checked as the central one is (well formed, no zip64), and must
+        // give the same name: a Unicode Path field in one header only, or saying another name in each,
+        // would have a tool that reads the local headers open the file as another.
+        if (self::nameOf($e['raw'], ($flags & self::FLAG_UTF8) !== 0, substr($zip, $at + 30 + $nameLength, $extraLength), $e['shown']) !== $e['name']) {
+            throw new ZipError('mismatch', $e['shown']);
+        }
         $descriptor = ($flags & self::FLAG_DESCRIPTOR) !== 0;
         foreach ([[$crc, $e['crc']], [$csize, $e['csize']], [$usize, $e['usize']]] as [$here, $there]) {
             // With a data descriptor the local header may leave them 0 (they were not known yet).

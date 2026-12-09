@@ -194,6 +194,11 @@ $path7075 = static fn (int $crc): string => pack('vvCV', 0x7075, 5 + strlen('サ
 check(array_column(Zip::read(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => $path7075(crc32($sj))])])), 'name') === ['サイト/manifest.json'], 'a Shift_JIS name with its Unicode Path field is read by the field\'s UTF-8 name');
 check(array_column(Zip::read(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => $path7075(crc32($sj) ^ 1)])])), 'name') === [null], 'with a field whose CRC is not the name\'s (stale), the name is not read');
 check(refusal(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => pack('vvCV', 0x7075, 5 + 7, 1, crc32($sj)) . '../x.js'])])) === 'name', 'and the field\'s name is checked as any name is');
+// The local header must give the same name: another in its field, or a field in one header only.
+$otherPath = pack('vvCV', 0x7075, 5 + strlen('サイト/other.json'), 1, crc32($sj)) . 'サイト/other.json';
+check(refusal(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => $path7075(crc32($sj)), 'lextra' => $otherPath])])) === 'mismatch', 'a Unicode Path field saying another name in the local header: refused (mismatch)');
+check(refusal(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => $path7075(crc32($sj)), 'lextra' => ''])])) === 'mismatch', 'the field in the central directory only: refused (mismatch)');
+check(refusal(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => '', 'lextra' => $path7075(crc32($sj))])])) === 'mismatch', 'the field in the local header only: refused (mismatch)');
 // Names are said safely: control characters, and those that turn or hide text, as codes (review 2026-12-10).
 check(method_exists(Zip::class, 'display') && Zip::display("pages/a\u{061C}b\u{2028}c\u{202E}d\u{200B}e\u{2066}f.wge") === 'pages/a\\u{061C}b\\u{2028}c\\u{202E}d\\u{200B}e\\u{2066}f.wge' && Zip::display("x\x01y") === 'x\\u{0001}y' && Zip::display("\x95\x5C") === '\\x95\\', 'a name to show: U+061C, U+2028, U+202E, U+200B, U+2066 and control characters as codes; bytes not UTF-8 as \\xNN');
 // Windows and Python on Windows (made by MS-DOS): a file's attributes are not a link.
