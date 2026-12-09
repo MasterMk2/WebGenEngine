@@ -10,6 +10,8 @@ require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
+require __DIR__ . '/Taxonomy.php';
+require __DIR__ . '/Media.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
@@ -699,6 +701,8 @@ $samples = [
     ['GET', '/api/backups'], ['POST', '/api/backups'], ['POST', '/api/backups/20261201-000000-auto/restore'], ['GET', '/api/design'], ['POST', '/api/design/draft'],
     ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/account'], ['POST', '/api/account/reauth'], ['POST', '/api/account/second-factor/begin'],
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
+    // The media list (media.md) and a blog's categories and tags (taxonomy.md).
+    ['GET', '/api/media'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/terms'], ['POST', '/api/terms'], ['POST', '/api/pages/nopage/terms'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];
