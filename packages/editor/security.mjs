@@ -5,7 +5,7 @@
 // The server decides who may (admins); this page shows its answers.
 
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
-import { findingWords, itemWords, LEVEL_WORDS, movedWords, moveRefusal, PLACE_WORDS, placeWords, quarantineQuestion, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
+import { findingWords, itemWords, LEVEL_WORDS, movedWords, moveRefusal, PLACE_WORDS, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
 import { weighty } from './reauth.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -171,7 +171,7 @@ async function quarantine(f, from) {
     return;
   }
   const res = await weighty('/security/quarantine', { id: f.id });
-  await after(res, `${placeWords(f)} を隔離しました。`, '隔離できませんでした。', from);
+  await after(res, `${placeWords(f)} を隔離しました。`, '隔離できませんでした。', from, f, false);
 }
 
 async function restore(q, from) {
@@ -180,14 +180,14 @@ async function restore(q, from) {
     return;
   }
   const res = await weighty(`/security/quarantine/${q.id}/restore`, {});
-  await after(res, `${placeWords(q)} を元の場所に復元しました。`, '復元できませんでした。', from);
+  await after(res, `${placeWords(q)} を元の場所に復元しました。`, '復元できませんでした。', from, q, true);
 }
 
 // The page is read again either way; what happened is said under the files, and the focus goes there.
-async function after(res, done, fallback, from) {
+async function after(res, done, fallback, from, item, restoring) {
   if (!res.ok && signedOut(res)) offerSignIn();
-  moved = res.ok ? { text: done, kind: 'ok' } : { text: moveRefusal(res.reason) ?? said(res, fallback), kind: 'error' };
-  if (res.ok || ['no-finding', 'no-quarantine'].includes(res.reason)) await load();
+  moved = res.ok ? { text: done, kind: 'ok' } : { text: moveRefusal(res.reason, item, restoring) ?? said(res, fallback), kind: 'error' };
+  if (res.ok || refusalReloads(res.reason, restoring)) await load();
   else draw();
   const message = $('move-status');
   if (message) message.focus();

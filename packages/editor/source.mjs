@@ -33,6 +33,8 @@ $('export').hidden = false;
 $('import').hidden = false;
 showMedia();
 for (const radio of document.querySelectorAll('input[name="of"]')) radio.addEventListener('change', showMedia);
+// A choice changed: what was said of the last download is said no more.
+$('media').addEventListener('change', showMedia);
 $('download').addEventListener('click', download);
 $('choose').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', chooseFile);
@@ -94,6 +96,8 @@ async function chooseFile() {
   // The same file may be chosen again (after fixing it).
   $('file').value = '';
   if (!file) return;
+  // On to putting back: the line about the last download is put away (it said nothing of this file).
+  showMedia();
   chosen = null;
   $('report').hidden = true;
   $('file-name').textContent = `${file.name}（${sizeLabel(file.size)}）`;
@@ -215,7 +219,7 @@ async function run() {
   }
   if (res.reason === 'plan-changed') {
     showReport(res);
-    status('import-status', '確認したあとに、サイトの内容が変わりました。下の結果を見直してから、もう一度インポートしてください。', 'error');
+    status('import-status', '確認したあとに、サイトの内容が変わりました。下の結果を確認してから、もう一度インポートしてください。', 'error');
     return;
   }
   $('run').disabled = false;

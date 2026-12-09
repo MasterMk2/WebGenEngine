@@ -199,6 +199,16 @@ $otherPath = pack('vvCV', 0x7075, 5 + strlen('サイト/other.json'), 1, crc32($
 check(refusal(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => $path7075(crc32($sj)), 'lextra' => $otherPath])])) === 'mismatch', 'a Unicode Path field saying another name in the local header: refused (mismatch)');
 check(refusal(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => $path7075(crc32($sj)), 'lextra' => ''])])) === 'mismatch', 'the field in the central directory only: refused (mismatch)');
 check(refusal(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => '', 'lextra' => $path7075(crc32($sj))])])) === 'mismatch', 'the field in the local header only: refused (mismatch)');
+// Two Unicode Path fields in one header (the same two in both): tools differ on which is the name
+// (WGE and Python the last, 7-Zip and Windows' tar the first; review 2026-12-10), so it is refused.
+$pathOf = static fn (string $name): string => pack('vvCV', 0x7075, 5 + strlen($name), 1, crc32($sj)) . $name;
+$twoPaths = $pathOf('manifest.json') . $pathOf('pages/index.wge');
+check(refusal(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => $twoPaths])])) === 'name', 'two Unicode Path fields in one header: refused (name)');
+check(refusal(zipOf([entry('manifest.json', '{}', ['extra' => $pathOf('manifest.json') . $pathOf('manifest.json')])])) === 'name', 'the same Unicode Path field twice, on a name that reads: refused (name)');
+// Any other field twice in one header: refused too, as a zip no tool makes (corrupt).
+$stamp = pack('vvCV', 0x5455, 5, 1, 1_765_262_400);
+check(refusal(zipOf([entry('manifest.json', '{}', ['extra' => $stamp . $stamp])])) === 'corrupt', 'a time field twice in one header: refused (corrupt)');
+check(refusal(zipOf([entry('manifest.json', '{}', ['extra' => $stamp])])) === 'read', 'a time field once: read');
 // Names are said safely: control characters, and those that turn or hide text, as codes (review 2026-12-10).
 check(method_exists(Zip::class, 'display') && Zip::display("pages/a\u{061C}b\u{2028}c\u{202E}d\u{200B}e\u{2066}f.wge") === 'pages/a\\u{061C}b\\u{2028}c\\u{202E}d\\u{200B}e\\u{2066}f.wge' && Zip::display("x\x01y") === 'x\\u{0001}y' && Zip::display("\x95\x5C") === '\\x95\\', 'a name to show: U+061C, U+2028, U+202E, U+200B, U+2066 and control characters as codes; bytes not UTF-8 as \\xNN');
 // Windows and Python on Windows (made by MS-DOS): a file's attributes are not a link.

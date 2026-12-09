@@ -18,11 +18,11 @@
   <p class="posts-status" id="page-status" role="status" aria-live="polite">読み込んでいます…</p>
   <section class="ops-section" id="export" aria-labelledby="export-title" hidden>
     <h1 id="export-title">エクスポート</h1>
-    <p class="posts-hint">サイトのソース一式（ページ・共通パーツ・記事・データ）を zip ファイルでダウンロードします。テキストエディタで直して、下の「インポート」で戻せます。</p>
+    <p class="posts-hint">サイトのソース一式（ページ・共通パーツ・記事・データ）を zip ファイルでダウンロードします。テキストエディタで編集して、下の「インポート」で戻せます。</p>
     <fieldset class="form-choices" id="of-choices">
       <legend>内容</legend>
       <label><input type="radio" name="of" value="draft" checked> 下書き（いま編集している内容）</label>
-      <label><input type="radio" name="of" value="published"> 公開中の内容 <span class="choice-note">直して戻すときは「下書き」を選んでください</span></label>
+      <label><input type="radio" name="of" value="published"> 公開中の内容 <span class="choice-note">編集して戻すときは「下書き」を選んでください</span></label>
     </fieldset>
     <label class="source-check"><input type="checkbox" id="media"> 画像・PDF も含める <span class="choice-note" id="media-note"></span></label>
     <div class="ops-actions">
@@ -32,7 +32,7 @@
   </section>
   <section class="ops-section" id="import" aria-labelledby="import-title" hidden>
     <h2 id="import-title">インポート</h2>
-    <p class="posts-hint">エクスポートして直した zip ファイルを選ぶと、何が変わるかを事前チェックします。インポートすると、直したページは下書きになります。公開中のページは変わらず、zip から消したページも削除しません。ページで使われている画像・PDF だけは、エディタで追加したときと同じく、サイトの画像・PDF のフォルダにすぐ追加します。</p>
+    <p class="posts-hint">エクスポートして編集した zip ファイルを選ぶと、何が変わるかを事前チェックします。インポートすると、編集したページは下書きになります。公開中のページは変わらず、zip から削除したページも、サイトからは削除しません。ページで使われている画像・PDF だけは、エディタで追加したときと同じく、サイトの画像・PDF のフォルダにすぐ追加します。</p>
     <div class="ops-actions">
       <button type="button" id="choose">ファイルを選択…</button>
       <input type="file" id="file" accept=".zip,application/zip" hidden>
