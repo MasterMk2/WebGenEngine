@@ -515,6 +515,11 @@ check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'in-us
 [$status] = http('POST', "{$d}/api/media/{$pdfFileD}/delete", [], $asD);
 [$pdfStatus] = http('GET', "{$siteD}/media/{$pdfFileD}");
 check($status === 200 && $pdfStatus === 404, "D: the PDF nothing uses is taken away, and the site no more has it ({$status} {$pdfStatus})");
+// The editor's files of the list are in the set: without them the editor loads no window, and says nothing.
+foreach (['media.html', 'media-page.mjs', 'media-library.mjs', 'media-library-core.mjs'] as $file) {
+    [$status, $headers] = http('GET', "{$d}/editor/{$file}");
+    check($status === 200 && str_contains($headers['content-type'] ?? '', str_ends_with($file, '.html') ? 'text/html' : 'javascript'), "D: the editor's {$file} is in the set and served ({$status})");
+}
 // Search Console's token and Google Analytics (docs/design/analytics.md), the site on an origin of its
 // own: written, and Apache serves the site's file as the pages' hash says. Taken away again after.
 [, , $body] = http('GET', "{$d}/api/settings", null, $asD);
