@@ -42,8 +42,9 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
+          # dom and xmlreader: reading a WordPress export (test-wp-import.php), said rather than left to the default.
           # openssl: SMTP's TLS and the test's own certificates (test-mail.php).
-          extensions: mbstring, pdo_sqlite, openssl
+          extensions: mbstring, pdo_sqlite, dom, xmlreader, openssl
           coverage: none
           # setup-php turns OPcache's JIT on (opcache.jit=1235), and OPcache runs in PHP's built-in
           # server whatever opcache.enable_cli says. With it, PHP 8.3's built-in server now and then
@@ -80,6 +81,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-media.php
       - name: Categories and tags tests (a blog's, their pages, the import's functions)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-taxonomy.php
+      - name: WordPress import tests (reading a WXR, its content as drafts)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-wp-import.php
       - name: Mail tests (the people's notices, SMTP against a fake server)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-mail.php
       - name: Entries parse
