@@ -126,17 +126,21 @@ final class Notices
             $shown = mb_substr((string) preg_replace('/[\x00-\x1f\x7f]/', ' ', mb_scrub($address, 'UTF-8')), 0, 80, 'UTF-8');
             return [422, ['ok' => false, 'reason' => 'notice-invalid', 'address' => $shown, 'message' => sprintf(self::MESSAGES['notice-invalid'], $shown)], null];
         }
-        // Who may hide their own sign-in notices away is whoever confirms who they are (standalone.md §10.6).
+        $row = $this->row($name);
+        $kept = $row['address'] ?? null;
+        // Only the address waiting goes (cancelled): where notices go does not change, so nothing is asked.
+        if (($kept === null && $address === '') || ($kept !== null && strtolower((string) $kept) === strtolower($address))) {
+            if ($row !== null && $row['pending'] !== null) {
+                $this->clearPending($name);
+            }
+            return [200, ['ok' => true] + $this->own($name), null];
+        }
+        // Who may send their own sign-in notices elsewhere is whoever confirms who they are (standalone.md §10.6).
         if (!$confirmed) {
             return [403, ['ok' => false, 'reason' => 'reauth', 'message' => self::MESSAGES['reauth']], null];
         }
-        $row = $this->row($name);
         if ($address === '') {
             return $this->remove($name, $row);
-        }
-        if ($row !== null && $row['address'] !== null && strtolower((string) $row['address']) === strtolower($address)) {
-            $this->clearPending($name);
-            return [200, ['ok' => true] + $this->own($name), null];
         }
         $state = $this->mail->state();
         if (!$state['ready']) {

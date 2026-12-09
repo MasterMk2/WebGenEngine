@@ -674,7 +674,18 @@ $newMail();
 $people = array_column($body['people'] ?? [], null, 'name');
 check($status === 200 && ($people['chief']['address'] ?? null) === 'chief2@example.jp' && ($people['ed2']['review'] ?? null) === false && ($people['away']['disabled'] ?? null) === true && array_key_exists('address', $people['wr2'] ?? []) && $people['wr2']['address'] === null &&($people['wr2']['pending'] ?? null) === true, 'admins see each person\'s address, choices and whether one waits for its code: ' . json_encode($people));
 check(!str_contains(json_encode($body), 'wr2@example.jp') && !str_contains(json_encode($body), 'code_hash') && ($body['lastFailed']['kind'] ?? '') === 'review-request' && ($body['lastFailed']['reason'] ?? '') === 'mail-failed' && ($body['lastSent'] ?? 0) > 0, 'never the address waiting, nor a code; the last notice not sent, and the last sent: ' . json_encode($body['lastFailed'] ?? null));
+// The address waiting cancelled: where notices go does not change, so nothing is asked.
+$clock += 660_000;
+$login('wr2', 'wr2@pc');
+[$status, , $body] = $req('POST', '/api/notices/address', ['address' => ''], 'wr2@pc');
+check($status === 200 && $body['pending'] === null && $body['address'] === null && $newMail() === [], 'the address waiting cancelled without being asked who one is');
+$login('wr', 'wr@pc');
+[$status, , $body] = $req('POST', '/api/notices/address', ['address' => 'WR@example.jp'], 'wr@pc');
+check($status === 200 && $body['address'] === 'wr@example.jp' && $newMail() === [], 'the address confirmed given again (letter case aside): nothing asked, nothing sent');
+[$status, , $body] = $req('POST', '/api/notices/address', ['address' => ''], 'wr@pc');
+check($status === 403 && $body['reason'] === 'reauth', 'but taking the one confirmed away asks');
 // Taken away: the old one told, the browsers forgotten, nothing more sent.
+$login('chief', 'chief@pc');
 $reauth('chief', 'chief@pc');
 [$status, $headers, $body] = $req('POST', '/api/notices/address', ['address' => ''], 'chief@pc');
 $sentMail = $newMail();
