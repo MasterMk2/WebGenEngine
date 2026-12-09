@@ -308,6 +308,10 @@ $snap = snapshot($blogDir);
 $mtime = filemtime($blogDir . '/' . $news['address'] . 'index.html');
 $api->rebuildSite();
 check(snapshot($blogDir) === $snap, '--rebuild writes the same files, to the byte');
+// A row in the ledger whose file is not there (a server that stopped a request between the two): written next time.
+unlink($blogDir . '/tag/summer-fest/index.html');
+$api->rebuildSite();
+check(snapshot($blogDir) === $snap, 'a page whose file went missing is written again from its row');
 
 // A name changed: its page and the posts' links say it, at the same address.
 [$status] = $post('/api/terms/' . $event['id'], ['name' => '催し <b>&"', 'description' => '']);
@@ -537,6 +541,18 @@ $iApi->rebuildSite();
 check(is_file($tmp . '/import/category/news/index.html') && is_file($tmp . '/import/category/' . $eventSlug . '/index.html') && is_file($tmp . '/import/tag/food/index.html') && str_contains((string) file_get_contents($tmp . '/import/20251001-f001/index.html'), 'href="../tag/food/"'), 'then rebuildSite() writes the post and the pages once');
 $bad = $tax->assign('20251001-f001', [$map['tags']['food']['id']], []);
 check(!$bad['ok'] && $bad['reason'] === 'invalid-terms', 'assign() checks as the way in does');
+// Inside the import's own transaction: a part of it (a refusal undoes its own part only), and gone
+// with it when the import rolls back.
+$idb->exec('BEGIN');
+$inside = $tax->import([], [['name' => '中', 'slug' => 'inside']]);
+$taken = $tax->create('tag', 'Food');
+$assignedInside = $tax->assign('20251001-f001', [], [$inside['tags']['inside']['id']]);
+$idb->exec('COMMIT');
+check($inside['tags']['inside']['created'] && $taken['reason'] === 'name-taken' && $assignedInside['ok'] && $tax->termsOf('20251001-f001')['tags'] === [$inside['tags']['inside']['id']], 'inside a transaction of the caller\'s, they are a part of it');
+$idb->exec('BEGIN');
+$tax->import([], [['name' => '消える', 'slug' => 'gone']]);
+$idb->exec('ROLLBACK');
+check(!in_array('gone', array_column($tax->all('tag'), 'slug'), true), 'and go with it when it is rolled back');
 
 // ------------------------------------------------- part 10: the tables carry no foreign keys (a switch of editions deletes posts' rows)
 

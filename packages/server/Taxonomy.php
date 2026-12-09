@@ -515,16 +515,43 @@ final class Taxonomy
     }
 
     // Runs $work inside one write: BEGIN IMMEDIATE takes the lock first, so two makes of the same
-    // name cannot both pass the check.
+    // name cannot both pass the check. Called inside a transaction of the caller's (an import that
+    // makes everything in one), it is a part of that one, under a savepoint: a refusal or a failure
+    // undoes its own changes only. (PDO's inTransaction() does not see a BEGIN sent by exec() on
+    // PHP 8.3, so the refusal of SQLite is what tells.)
     private function locked(\Closure $work): array
     {
-        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $this->db->exec('BEGIN IMMEDIATE');
+        } catch (\PDOException $e) {
+            if (!str_contains($e->getMessage(), 'within a transaction')) {
+                throw $e;
+            }
+            return $this->nested($work);
+        }
         try {
             $result = $work();
             $this->db->exec($result['ok'] ?? true ? 'COMMIT' : 'ROLLBACK');
             return $result;
         } catch (\Throwable $e) {
             $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    private function nested(\Closure $work): array
+    {
+        $this->db->exec('SAVEPOINT taxonomy');
+        try {
+            $result = $work();
+            if (!($result['ok'] ?? true)) {
+                $this->db->exec('ROLLBACK TO taxonomy');
+            }
+            $this->db->exec('RELEASE taxonomy');
+            return $result;
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK TO taxonomy');
+            $this->db->exec('RELEASE taxonomy');
             throw $e;
         }
     }

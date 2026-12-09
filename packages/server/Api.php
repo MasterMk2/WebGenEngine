@@ -3063,20 +3063,70 @@ final class Api
             error_log('wge: cannot render the pages of categories and tags: ' . $e->getMessage());
             return;
         }
+        // As writeOwned and removeOwned, but the ledger in one write for all (a blog may have hundreds
+        // of these pages; a sync to the disk for each was most of the time). Rows go in before their
+        // files and out after them, so a server that stops a long request never leaves a file WGE
+        // wrote without its row (it would then never be written again, site.md §4): a row whose file
+        // was not written yet is written by the next run.
+        $write = [];
         foreach ($wanted as $path => $html) {
             $file = $this->siteDir . '/' . $path;
             if (in_array($path, $had, true) && is_file($file) && file_get_contents($file) === $html) {
                 continue;
             }
-            $this->writeOwned($path, '', $html);
-        }
-        foreach ($had as $path) {
-            if (!isset($wanted[$path])) {
-                $this->removeOwned($path);
+            if (!$this->mayWrite($path, '')) {
+                error_log('wge: not writing ' . $path . ': a file WGE did not write is there');
+                continue;
             }
+            $write[$path] = $html;
+        }
+        $gone = array_values(array_filter($had, static fn (string $path): bool => !isset($wanted[$path])));
+        if ($write !== []) {
+            $this->inOneWrite(function () use ($write): void {
+                $add = $this->db->prepare("INSERT OR REPLACE INTO site_files (path, page) VALUES (?, '')");
+                foreach (array_keys($write) as $path) {
+                    $add->execute([$path]);
+                }
+            });
+            foreach ($write as $path => $html) {
+                self::writeAtomically($this->siteDir . '/' . $path, $html);
+            }
+        }
+        if ($gone !== []) {
+            foreach ($gone as $path) {
+                $this->removeWritten($path);
+            }
+            $this->inOneWrite(function () use ($gone): void {
+                $drop = $this->db->prepare("DELETE FROM site_files WHERE path = ? AND page = ''");
+                foreach ($gone as $path) {
+                    $drop->execute([$path]);
+                }
+            });
         }
         if ($this->withBlog() && $this->termFiles(null) !== $had) {
             $this->writeSitemap();
+        }
+    }
+
+    // Runs $work in one write of the database (one sync to the disk for many rows), or as a part of
+    // the one its caller holds. (PDO's inTransaction() does not see a BEGIN sent by exec() on PHP 8.3.)
+    private function inOneWrite(\Closure $work): void
+    {
+        try {
+            $this->db->exec('BEGIN IMMEDIATE');
+        } catch (\PDOException $e) {
+            if (!str_contains($e->getMessage(), 'within a transaction')) {
+                throw $e;
+            }
+            $work();
+            return;
+        }
+        try {
+            $work();
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
         }
     }
 
