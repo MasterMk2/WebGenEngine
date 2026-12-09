@@ -41,6 +41,18 @@ final class Notices
     /** Marks one browser's cookie holds at most: one each for the people who sign in from it. */
     private const MARKS = 5;
     /**
+     * Marks looked at in what a browser brings, at most: more than fit in a request's headers (about
+     * 8 KB, 44 bytes a mark), so marks planted in front never hide the person's own (the review of
+     * #104, 2026-12-10), and the look-up stays one query.
+     */
+    private const MARKS_SEEN = 200;
+    /**
+     * A notice still "sending" this long was cut off before it was settled (PHP stopped while it was
+     * handed over): shown to admins as not sent, "stopped". Longer than the longest a request may
+     * send (BUDGET_S, and one message at SMTP's longest: 3 × 60 + 2 seconds).
+     */
+    private const STUCK_MS = 300_000;
+    /**
      * Seconds of sending one request may spend: past it, or once a notice found the server not
      * answering (smtp-timeout, smtp-connect), the rest of the request is recorded as "not-tried"
      * rather than each waiting in turn (the safety review, 2026-12-10). Sent after the answer, the
@@ -74,6 +86,8 @@ final class Notices
     /** Seconds spent sending in this request, and whether the server stopped answering (BUDGET_S). */
     private float $spent = 0.0;
     private bool $stalled = false;
+    /** The known browsers' table made, with its session column, in this request. */
+    private bool $devicesReady = false;
 
     /**
      * @param string $siteName in the subjects, so that people who look after several sites tell them apart
@@ -337,7 +351,10 @@ final class Notices
         $failed = [];
         $sent = [];
         if ($this->hasTable('mail_notices')) {
-            $failed[] = $this->db->query('SELECT at, kind, error AS reason FROM mail_notices WHERE ok = 0 ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC) ?: null;
+            // Not sent, or left "sending" by a PHP that stopped meanwhile: "stopped" (the review of #104).
+            $stuck = $this->db->prepare("SELECT at, kind, CASE WHEN ok IS NULL THEN 'stopped' ELSE error END AS reason FROM mail_notices WHERE ok = 0 OR (ok IS NULL AND at <= ?) ORDER BY id DESC LIMIT 1");
+            $stuck->execute([($this->now)() - self::STUCK_MS]);
+            $failed[] = $stuck->fetch(PDO::FETCH_ASSOC) ?: null;
             $sent[] = $this->db->query('SELECT MAX(at) FROM mail_notices WHERE ok = 1')->fetchColumn();
         }
         if ($this->hasTable('form_notices')) {
@@ -381,9 +398,13 @@ final class Notices
      * the browser to keep (theirs first, and the others' known marks of a shared browser), or null
      * when nothing changes (for those without an address, the answer as it was). Never throws.
      *
+     * The browser's mark is kept with the sign-in's session ($session, the SHA-256 of its token, as
+     * Accounts keeps it): ending that session alone forgets the browser too (sessionEnded).
+     *
      * @param (\Closure(): bool)|null $still whether the sign-in's session is still there
+     * @param string|null $session the SHA-256 of the sign-in's session token
      */
-    public function signedIn(string $name, ?string $device, string $agent, ?\Closure $still = null): ?string
+    public function signedIn(string $name, ?string $device, string $agent, ?\Closure $still = null, ?string $session = null): ?string
     {
         try {
             if (!$this->hasTable('user_mail')) {
@@ -396,7 +417,7 @@ final class Notices
             $marks = self::marksIn($device);
             $mine = $this->knownMark($name, $marks);
             if ($mine !== null) {
-                $this->remember($name, $mine, $agent);
+                $this->remember($name, $mine, $agent, $session);
                 return $this->cookieValue($mine, $marks);
             }
             // Known from now only once told: a notice not sent (the server's mail failing, the hour's
@@ -405,13 +426,10 @@ final class Notices
             $address = (string) $row['address'];
             $subject = $this->subject('新しい端末からログインしました');
             $body = $this->loginBody($name, $agent);
-            $this->afterAnswer(function () use ($name, $address, $subject, $body, $mine, $agent, $still): string {
+            $this->afterAnswer(function () use ($name, $address, $subject, $body, $mine, $agent, $still, $session): string {
                 $sent = $this->trySend('login', $name, $address, null, $subject, $body);
-                // And only as things still are: the address not taken away nor changed, the notices
-                // still on (taking the address away forgets the browsers, and ends no session).
-                $current = $sent === 'sent' ? $this->row($name) : null;
-                if ($current !== null && strtolower((string) $current['address']) === strtolower($address) && (int) $current['login'] === 1 && ($still === null || $still())) {
-                    $this->remember($name, $mine, $agent);
+                if ($sent === 'sent') {
+                    $this->knowIfStill($name, $address, $mine, $agent, $still, $session);
                 }
                 return $sent;
             });
@@ -420,6 +438,48 @@ final class Notices
             // A fixed line: nothing of who, nor where.
             error_log('wge: a notice could not be sent');
             return null;
+        }
+    }
+
+    /**
+     * After the notice went: the browser known only as things still are (mail.md §22.4), the address
+     * not taken away nor changed, the notices still on (taking the address away forgets the browsers,
+     * and ends no session), and the sign-in's session still there. Looked at and written under one
+     * write lock: a clean-up that ends the sessions and then forgets (Standalone does them in that
+     * order) comes wholly before it (the session gone: not known) or wholly after (forgotten again),
+     * never in between (the review of #104).
+     */
+    private function knowIfStill(string $name, string $address, string $mine, string $agent, ?\Closure $still, ?string $session): void
+    {
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $current = $this->row($name);
+            if ($current !== null && strtolower((string) $current['address']) === strtolower($address) && (int) $current['login'] === 1 && ($still === null || $still())) {
+                $this->remember($name, $mine, $agent, $session);
+            }
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    /**
+     * One of $name's sessions ended on its own ($id, the start of its token's hash, as the list of
+     * sessions names it): the browser it was signed in from is new again, and its next sign-in is
+     * told of (the review of #104, C2: someone who ends an intruder's session alone, without changing
+     * the password, would else leave that browser known). Never throws.
+     */
+    public function sessionEnded(string $name, string $id): void
+    {
+        try {
+            if (preg_match('/^[0-9a-f]{16}$/D', $id) !== 1 || !$this->hasTable('login_devices')) {
+                return;
+            }
+            $this->devicesTable();
+            $this->db->prepare('DELETE FROM login_devices WHERE user = ? AND substr(session, 1, 16) = ?')->execute([$name, $id]);
+        } catch (\Throwable) {
+            error_log('wge: the browsers known could not be forgotten');
         }
     }
 
@@ -466,7 +526,7 @@ final class Notices
                 $out[] = $mark;
             }
         }
-        return array_slice($out, 0, 2 * self::MARKS);
+        return array_slice($out, 0, self::MARKS_SEEN);
     }
 
     /** The first of $marks known for $name and used within its 400 days, or null. */
@@ -475,12 +535,31 @@ final class Notices
         if ($marks === [] || !$this->hasTable('login_devices')) {
             return null;
         }
+        $known = $this->knownOf($marks, $name);
         foreach ($marks as $mark) {
-            if ($this->one('SELECT 1 FROM login_devices WHERE token_hash = ? AND user = ? AND last_at > ?', [hash('sha256', $mark), $name, ($this->now)() - self::DEVICE_SECONDS * 1000]) !== false) {
+            if (isset($known[hash('sha256', $mark)])) {
                 return $mark;
             }
         }
         return null;
+    }
+
+    /**
+     * Which of $marks are known (to $name, or to anyone) and used within their 400 days, in one query:
+     * their hashes, as keys.
+     *
+     * @param list<string> $marks
+     * @return array<string, true>
+     */
+    private function knownOf(array $marks, ?string $name = null): array
+    {
+        if ($marks === [] || !$this->hasTable('login_devices')) {
+            return [];
+        }
+        $hashes = array_map(static fn (string $m): string => hash('sha256', $m), $marks);
+        $q = $this->db->prepare('SELECT DISTINCT token_hash FROM login_devices WHERE last_at > ?' . ($name === null ? '' : ' AND user = ?') . ' AND token_hash IN (' . implode(', ', array_fill(0, count($hashes), '?')) . ')');
+        $q->execute([($this->now)() - self::DEVICE_SECONDS * 1000, ...($name === null ? [] : [$name]), ...$hashes]);
+        return array_fill_keys($q->fetchAll(PDO::FETCH_COLUMN), true);
     }
 
     // The cookie's value: $mine first, then the marks it brought that are someone's known (a shared
@@ -488,32 +567,53 @@ final class Notices
     private function cookieValue(string $mine, array $marks): string
     {
         $kept = [$mine];
+        $known = $this->knownOf($marks);
         foreach ($marks as $mark) {
-            if (count($kept) < self::MARKS && $mark !== $mine && $this->one('SELECT 1 FROM login_devices WHERE token_hash = ? AND last_at > ?', [hash('sha256', $mark), ($this->now)() - self::DEVICE_SECONDS * 1000]) !== false) {
+            if (count($kept) < self::MARKS && $mark !== $mine && isset($known[hash('sha256', $mark)])) {
                 $kept[] = $mark;
             }
         }
         return implode('.', $kept);
     }
 
-    /** Records $token (a mark made here) as one of $name's known browsers, used now; the mark. */
-    private function remember(string $name, string $token, string $agent): string
+    /**
+     * Records $token (a mark made here) as one of $name's known browsers, used now, signed in with the
+     * session $session (its token's hash; null: none, or the one it had); the mark.
+     */
+    private function remember(string $name, string $token, string $agent, ?string $session = null): string
     {
         $now = ($this->now)();
+        $this->devicesTable();
+        $this->db->prepare('INSERT INTO login_devices (token_hash, user, first_at, last_at, kind, session) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(token_hash, user) DO UPDATE SET last_at = excluded.last_at, kind = excluded.kind, session = COALESCE(excluded.session, session)')
+            ->execute([hash('sha256', $token), $name, $now, $now, self::deviceKind($agent), $session]);
+        $this->db->prepare('DELETE FROM login_devices WHERE last_at <= ?')->execute([$now - self::DEVICE_SECONDS * 1000]);
+        $this->db->prepare('DELETE FROM login_devices WHERE user = ? AND token_hash NOT IN (SELECT token_hash FROM login_devices WHERE user = ? ORDER BY last_at DESC, first_at DESC LIMIT ' . (int) $this->limits['devices'] . ')')->execute([$name, $name]);
+        return $token;
+    }
+
+    /**
+     * The known browsers' table, with the session each was last signed in with (added 2026-12-10, the
+     * review of #104: a table made before gets the column; its rows have none until signed in again).
+     */
+    private function devicesTable(): void
+    {
+        if ($this->devicesReady) {
+            return;
+        }
         $this->db->exec('CREATE TABLE IF NOT EXISTS login_devices (
             token_hash TEXT NOT NULL,
             user TEXT NOT NULL,
             first_at INTEGER NOT NULL,
             last_at INTEGER NOT NULL,
             kind TEXT NOT NULL,
+            session TEXT,
             PRIMARY KEY (token_hash, user)
         )');
-        $this->db->prepare('INSERT INTO login_devices (token_hash, user, first_at, last_at, kind) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(token_hash, user) DO UPDATE SET last_at = excluded.last_at, kind = excluded.kind')
-            ->execute([hash('sha256', $token), $name, $now, $now, self::deviceKind($agent)]);
-        $this->db->prepare('DELETE FROM login_devices WHERE last_at <= ?')->execute([$now - self::DEVICE_SECONDS * 1000]);
-        $this->db->prepare('DELETE FROM login_devices WHERE user = ? AND token_hash NOT IN (SELECT token_hash FROM login_devices WHERE user = ? ORDER BY last_at DESC, first_at DESC LIMIT ' . (int) $this->limits['devices'] . ')')->execute([$name, $name]);
-        return $token;
+        if (!in_array('session', array_column($this->db->query('PRAGMA table_info(login_devices)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true)) {
+            $this->db->exec('ALTER TABLE login_devices ADD COLUMN session TEXT');
+        }
+        $this->devicesReady = true;
     }
 
     /** A browser's new mark: 32 random bytes in base64url (as a session's token). */
