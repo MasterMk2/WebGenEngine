@@ -4,7 +4,7 @@
 // (admins) and what each file does; this page shows its answers (source-core.mjs has the words).
 
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
-import { exportRefusal, failedWords, fileRefusal, filenameOf, groupItems, importable, itemLabel, itemNote, mediaNote, resultLine, sizeLabel, summaryLine, zipRefusal } from './source-core.mjs';
+import { exportRefusal, failedWords, fileRefusal, filenameOf, groupItems, importable, itemLabel, itemNote, mediaNote, resultLine, sizeLabel, skippedNote, sourcesTooLarge, summaryLine, zipRefusal } from './source-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 let info = null;
@@ -39,12 +39,18 @@ $('file').addEventListener('change', chooseFile);
 $('run').addEventListener('click', run);
 
 // How large the pictures make it for what is chosen; past the server's limit they cannot be had.
+// Pages larger than an export can hold are said before the button is pressed, which then cannot be.
 function showMedia() {
   const note = mediaNote(info.media?.[of()], info.limit);
   $('media-note').textContent = note.text;
   $('media').disabled = note.disabled;
   if (note.disabled) $('media').checked = false;
+  const tooLarge = sourcesTooLarge(info.bytes?.[of()], info.sourceLimit);
+  $('download').disabled = tooLarge !== null;
+  status('export-status', tooLarge ?? '', tooLarge ? 'error' : '');
 }
+
+const tooLargeNow = () => sourcesTooLarge(info.bytes?.[of()], info.sourceLimit) !== null;
 
 // ------------------------------------------------------------ taking it out
 
@@ -62,7 +68,8 @@ async function download() {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      status('export-status', `ダウンロードしました（${name}・${sizeLabel(blob.size)}）。`, 'ok');
+      const skipped = skippedNote(res.headers.get('x-wge-skipped'));
+      status('export-status', `ダウンロードしました（${name}・${sizeLabel(blob.size)}）。${skipped}`, skipped ? 'error' : 'ok');
       return;
     }
     const data = await res.json().catch(() => null);
@@ -76,7 +83,7 @@ async function download() {
   } catch {
     status('export-status', said({ reason: 'network' }, ''), 'error');
   } finally {
-    $('download').disabled = false;
+    $('download').disabled = tooLargeNow();
   }
 }
 
@@ -142,7 +149,8 @@ function showReport(res) {
   $('run').hidden = false;
   $('run').disabled = n === 0;
   $('run').textContent = n > 0 ? `下書きとしてインポート（${n} 件）` : '下書きとしてインポート';
-  $('run-note').textContent = n === 0 ? 'インポートする変更はありません。' : 'インポートしても公開はされません。公開は各ページの編集画面で行います。';
+  const pictures = (res.items ?? []).some((it) => it.kind === 'media' && it.state === 'new');
+  $('run-note').textContent = n === 0 ? 'インポートする変更はありません。' : `インポートしても公開はされません。公開は各ページの編集画面で行います。${pictures ? 'ただし、ページで使われている画像・PDF は、エディタで追加したときと同じく、すぐにサイトの画像・PDF のフォルダに追加します。' : ''}`;
   $('report').hidden = false;
 }
 

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { exportRefusal, failedWords, fileRefusal, filenameOf, groupItems, importable, itemLabel, itemNote, mediaNote, resultLine, summaryLine, zipRefusal } from './source-core.mjs';
+import { exportRefusal, failedWords, fileRefusal, filenameOf, groupItems, importable, itemLabel, itemNote, mediaNote, resultLine, skippedNote, sourcesTooLarge, summaryLine, zipRefusal } from './source-core.mjs';
 
 const server = (file) => readFileSync(new URL(`../server/${file}`, import.meta.url), 'utf8');
 
@@ -36,6 +36,9 @@ test('the check is shown in groups: what cannot be put back first, unchanged las
 
 test('each file is named as the admin knows it', () => {
   assert.equal(itemLabel({ kind: 'page', title: 'アクセス', file: 'pages/access.wge' }), 'ページ: アクセス');
+  // The server's title and address for the page written (review 2026-12-10), never the manifest's.
+  assert.equal(itemLabel({ kind: 'page', title: 'トップ', path: 'index.html', file: 'pages/news.wge' }), 'ページ: トップ（/index.html）');
+  assert.equal(itemLabel({ kind: 'media', file: 'media/0123456789abcdef.pdf' }), 'PDF: media/0123456789abcdef.pdf');
   assert.equal(itemLabel({ kind: 'page', file: 'pages/guide/map.wge' }), 'ページ: pages/guide/map.wge');
   assert.equal(itemLabel({ kind: 'part', id: 'part-header' }), '共通パーツ: ヘッダー');
   assert.equal(itemLabel({ kind: 'part', id: 'part-footer-en' }), '共通パーツ: フッター（英語）');
@@ -55,7 +58,11 @@ test('what is said of each file: the parser\'s line and column, as the editor sa
   assert.equal(itemNote({ state: 'missing', kind: 'page' }), 'zip にありません。サイトからは削除しません。');
   assert.equal(itemNote({ state: 'same' }), '');
   assert.equal(itemNote({ state: 'same', reason: 'already' }), 'インポート済みです。');
-  assert.equal(itemNote({ state: 'new', kind: 'page', path: 'company.html', missingMedia: ['0123456789abcdef.png'] }), 'アドレス /company.html。使っている画像がサイトにありません（0123456789abcdef.png）。画像は編集画面から追加してください');
+  assert.equal(itemNote({ state: 'new', kind: 'page', path: 'company.html', missingMedia: ['0123456789abcdef.png'] }), '使っている画像がサイトにありません（0123456789abcdef.png）。画像は編集画面から追加してください');
+  assert.match(itemNote({ state: 'new', kind: 'media', file: 'media/0123456789abcdef.pdf' }), /画像・PDF のフォルダに追加します/);
+  assert.equal(itemNote({ state: 'refused', reason: 'moved', kind: 'page', fileAddress: 'news.html', path: 'index.html' }).startsWith('ファイルの名前（/news.html）と、書き込み先のページのアドレス（/index.html）が違います。'), true);
+  assert.match(itemNote({ state: 'kept', reason: 'unused', kind: 'media' }), /使われていない画像・PDF/);
+  assert.match(itemNote({ state: 'refused', reason: 'too-many-new', kind: 'page' }), /もう一度同じ zip/);
   assert.equal(itemNote({ state: 'change', kind: 'page', meta: ['title', 'path'] }), 'manifest.json のタイトル・アドレスはインポートでは変更しません。編集画面で変更してください');
   assert.match(itemNote({ state: 'refused', reason: 'id', kind: 'post' }), /記事の名前/);
   assert.match(itemNote({ state: 'refused', reason: 'id', kind: 'entry' }), /データの名前/);
@@ -63,9 +70,9 @@ test('what is said of each file: the parser\'s line and column, as the editor sa
 
 test('every reason the server gives for a file has words (SiteSource.php)', () => {
   const source = server('SiteSource.php');
-  const reasons = new Set([...source.matchAll(/'state' => '(refused|unread)', 'reason' => '([a-z-]+)'/g)].map((m) => `${m[1]}:${m[2]}`));
+  const reasons = new Set([...source.matchAll(/'state' => '(refused|unread|kept)', 'reason' => '([a-z-]+)'/g)].map((m) => `${m[1]}:${m[2]}`));
   for (const m of source.matchAll(/'(not-site|path|translation|path-taken|not-blog|id|exists|part|no-type)'/g)) reasons.add(`refused:${m[1]}`);
-  assert.ok(reasons.size >= 15, [...reasons].join(' '));
+  assert.ok(reasons.size >= 18 && reasons.has('refused:moved') && reasons.has('kept:unused') && reasons.has('refused:too-many-new'), [...reasons].join(' '));
   for (const r of reasons) {
     const [state, reason] = r.split(':');
     assert.notEqual(itemNote({ state, reason, kind: 'page' }), '', r);
@@ -101,6 +108,13 @@ test('the pictures\' choice says how large, and cannot be had past the limit', (
   assert.match(mediaNote({ count: 2, bytes: 20_000 }, 10_000).text, /上限/);
   assert.match(exportRefusal({ reason: 'too-large', bytes: 20 * 1024 * 1024, limit: 16 * 1024 * 1024 }), /20\.0 MB.*16\.0 MB/);
   assert.equal(exportRefusal({ reason: 'bad-request' }), null);
+  // The drafts larger than an export can hold: said before the button, and by the server (review 2026-12-10).
+  assert.equal(sourcesTooLarge(10, 20), null);
+  assert.match(sourcesTooLarge(60 * 1024 * 1024, 34 * 1024 * 1024), /60\.0 MB.*34\.0 MB/);
+  assert.equal(exportRefusal({ reason: 'too-large', what: 'sources', bytes: 60 * 1024 * 1024, limit: 34 * 1024 * 1024 }), sourcesTooLarge(60 * 1024 * 1024, 34 * 1024 * 1024));
+  assert.match(exportRefusal({ reason: 'failed' }), /サーバーでエラー/);
+  assert.equal(skippedNote('0'), '');
+  assert.match(skippedNote('2'), /^2 件のページは/);
 });
 
 test('what putting back did', () => {
@@ -111,6 +125,7 @@ test('what putting back did', () => {
   assert.match(failedWords({ reason: 'conflict' }), /ほかの人が変更しました/);
   assert.equal(failedWords({ reason: 'invalid', error: { code: 'E_BAD_ENTITY', line: 1, column: 4, message: '& は &amp; と書いてください' } }), '1 行 4 列: & は &amp; と書いてください');
   assert.equal(failedWords({ reason: 'other' }), 'インポートできませんでした。');
+  assert.match(failedWords({ reason: 'changed' }), /zip の中身が変わりました/);
 });
 
 test('the file name the download says, or a plain one', () => {

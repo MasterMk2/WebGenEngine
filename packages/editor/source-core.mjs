@@ -45,15 +45,19 @@ export function summaryLine(items) {
   return parts.length === 0 ? 'zip にファイルがありません。' : parts.map(([w, n]) => `${w} ${n} 件`).join('・');
 }
 
-/** What a file is, as the list names it: its title where it has one, else what it is. */
+/**
+ * What a file is, as the list names it: the page it goes to as the site has it (its title, and a
+ * page's address: the server says them, never the manifest; review 2026-12-10), else what it is.
+ */
 export function itemLabel(item) {
-  const kind = KINDS[item?.kind] ?? 'ファイル';
+  const kind = item?.kind === 'media' && /\.pdf$/.test(item.file ?? '') ? 'PDF' : KINDS[item?.kind] ?? 'ファイル';
   if (item?.kind === 'part') {
     const lang = /^part-(header|footer)-([a-z]{2})$/.exec(item.id ?? '');
     const name = PARTS[item.id] ?? (lang ? `${PARTS[`part-${lang[1]}`]}（${LANGS[lang[2]] ?? lang[2]}）` : item.id ?? item.file);
     return `${kind}: ${name}`;
   }
-  if (typeof item?.title === 'string' && item.title !== '') return `${kind}: ${item.title}`;
+  const where = (item?.kind === 'page' || item?.kind === 'other') && typeof item.path === 'string' ? `（/${item.path}）` : '';
+  if (typeof item?.title === 'string' && item.title !== '') return `${kind}: ${item.title}${where}`;
   if (item?.kind === 'settings') return `${kind}: ${item.file}`;
   return item?.kind in KINDS ? `${kind}: ${item.file}` : item?.file ?? '';
 }
@@ -80,6 +84,7 @@ export function itemNote(item) {
     case 'missing':
       return item.kind === 'settings' || item.kind === 'media' ? 'zip にありません。' : 'zip にありません。サイトからは削除しません。';
     case 'kept':
+      if (reason === 'unused') return 'どのページからも使われていない画像・PDF です。インポートでは追加しません。';
       return 'インポートでは変更しません。サイト設定・色・スタイル・データの種類・フォントの画面で変更してください。';
     case 'same':
       return reason === 'already' ? 'インポート済みです。' : '';
@@ -93,8 +98,8 @@ export function itemNote(item) {
 
 function newWords(item) {
   const notes = [];
-  if (item.state === 'new' && item.kind === 'page' && item.path) notes.push(`アドレス /${item.path}`);
   if (item.state === 'new' && item.kind === 'post' && item.date) notes.push(`日付 ${item.date}`);
+  if (item.state === 'new' && item.kind === 'media') notes.push('ページで使われているため、サイトの画像・PDF のフォルダに追加します（エディタで追加したときと同じ）');
   if (Array.isArray(item.meta) && item.meta.length > 0) notes.push(metaWords(item.meta));
   if (Array.isArray(item.missingMedia) && item.missingMedia.length > 0) notes.push(`使っている画像がサイトにありません（${item.missingMedia.join('、')}）。画像は編集画面から追加してください`);
   return notes.join('。');
@@ -111,6 +116,8 @@ function refusalWords(item) {
   const forPost = item?.kind === 'post';
   return {
     deleted: 'ゴミ箱にあります。ゴミ箱から復元してからインポートしてください。',
+    moved: `ファイルの名前（/${item?.fileAddress ?? ''}）と、書き込み先のページのアドレス（/${item?.path ?? ''}）が違います。取り違えて書き込まないため、インポートしません。ファイルの名前を変えたときは元に戻し、ページのアドレスを変えたときはエクスポートし直してください。`,
+    'too-many-new': '一度に作成できる数を超えました。このインポートのあとで、もう一度同じ zip をインポートしてください。',
     gone: 'サイトにありません（エクスポートしたあとに削除されたか、別のサイトの zip です）。',
     kind: 'サイトでは別の種類です。manifest.json の内容が変わっています。',
     translation: '翻訳ページはファイルからは作成できません。日本語のページを作成したあと、ページ一覧の「英語版を作成」から作成してください。',
@@ -145,6 +152,7 @@ export function zipRefusal(res, limit) {
       files: 'manifest.json を読めません。書き換えずに使ってください。',
     }[res.problem] ?? 'manifest.json を読めません。';
   }
+  if (res?.reason === 'failed') return 'サーバーでエラーが起きたため、確認できませんでした。しばらくしてから、もう一度試してください。';
   if (res?.reason !== 'zip') return null;
   const remake = 'エクスプローラーでフォルダを右クリックし、「送る」→「圧縮 (zip 形式) フォルダー」で作り直してください。';
   const words = {
@@ -178,10 +186,24 @@ export function fileRefusal(size, limit) {
   return `ファイルが大きすぎます（${sizeLabel(size)}）。このサーバーで読み込めるのは ${sizeLabel(limit)} までです。画像を含めずにエクスポートした zip を使ってください。`;
 }
 
-/** Why the download was not made, in words. */
+/** Why the download was not made, in words (what was too large: the sources, the pictures, the zip). */
 export function exportRefusal(res) {
-  if (res?.reason === 'too-large') return `画像を含めると ${sizeLabel(res.bytes)} になり、このサーバーの上限（${sizeLabel(res.limit)}）を超えます。画像を含めずにダウンロードしてください。`;
-  return null;
+  if (res?.reason !== 'too-large') return res?.reason === 'failed' ? 'サーバーでエラーが起きたため、ダウンロードできませんでした。しばらくしてから、もう一度試してください。' : null;
+  if (res.what === 'sources') return sourcesTooLarge(res.bytes, res.limit);
+  if (res.what === 'zip') return `zip ファイルが ${sizeLabel(res.bytes)} になり、このサーバーの上限（${sizeLabel(res.limit)}）を超えます。画像を含めずにダウンロードしてください。`;
+  return `画像を含めると ${sizeLabel(res.bytes)} になり、このサーバーの上限（${sizeLabel(res.limit)}）を超えます。画像を含めずにダウンロードしてください。`;
+}
+
+/** The sources of a choice larger than an export of this server can hold: why it cannot be had, or null. */
+export function sourcesTooLarge(bytes, limit) {
+  if (!Number.isFinite(bytes) || !Number.isFinite(limit) || bytes <= limit) return null;
+  return `ページの合計が ${sizeLabel(bytes)} あり、このサーバーで一度にエクスポートできる大きさ（${sizeLabel(limit)}）を超えます。いまの版では分けてエクスポートできません。サーバー管理者に相談してください。`;
+}
+
+/** What is said after a download whose zip left pages out (two pages with one file's name). */
+export function skippedNote(count) {
+  const n = Number.parseInt(String(count ?? '0'), 10);
+  return n > 0 ? `${n} 件のページは、ほかのページとファイルの名前が重なるため入れていません（zip の manifest.json の skipped に一覧があります）。アドレスを変えてから、もう一度ダウンロードしてください。` : '';
 }
 
 /** The line about the pictures' choice: how large they make the zip, and whether it can be. */
@@ -212,6 +234,7 @@ export function failedWords(result) {
     'invalid-title': 'タイトルにできない見出しです。',
     'not-loaded': 'サイトにありません。',
     deleted: 'ゴミ箱にあります。',
+    changed: '確認のあとに zip の中身が変わりました。もう一度ファイルを選択してください。',
   }[result?.reason] ?? 'インポートできませんでした。';
 }
 
