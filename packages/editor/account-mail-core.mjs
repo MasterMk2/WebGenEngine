@@ -59,7 +59,7 @@ export function addressLine(state) {
 /** The address waiting for its code, and until when. */
 export function pendingLine(pending) {
   if (!pending) return '';
-  return `${pending.address} に確認コードを送信しました。メールに書かれた 6 桁の確認コードを、${timeLabel(pending.until)} までに入力してください。`;
+  return `${pending.address} にメールアドレスの確認コードを送信しました。メールに届いた確認コード（6 桁）を、${timeLabel(pending.until)} までに入力してください。`;
 }
 
 /** What the page says when this server cannot send now, or '' when it can. */

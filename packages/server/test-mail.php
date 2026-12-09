@@ -510,7 +510,7 @@ check(array_values(array_diff($tables(), $before)) === ['mail_notices', 'user_ma
 check(!str_contains(json_encode($db->query('SELECT * FROM user_mail')->fetchAll(PDO::FETCH_ASSOC)), (string) $code) && !str_contains(json_encode($db->query('SELECT * FROM mail_notices')->fetchAll(PDO::FETCH_ASSOC)), 'chief@example.jp'), 'the code is kept as a hash only; the record names the person, not the address');
 $wrongCode = $code === '000000' ? '111111' : '000000';
 [$status, , $body] = $req('POST', '/api/notices/confirm', ['code' => $wrongCode], 'chief@pc');
-check($status === 422 && $body['reason'] === 'code-failed' && $body['left'] === 4, 'a wrong code: 4 more tries');
+check($status === 422 && $body['reason'] === 'code-failed' && $body['left'] === 4 && $body['message'] === 'メールに届いた確認コードと違います。あと 4 回入力できます。', 'a wrong code: 4 more tries, said in a sentence that ends: ' . json_encode($body['message'] ?? null, JSON_UNESCAPED_UNICODE));
 $wide = mb_convert_kana((string) $code, 'N', 'UTF-8');
 [$status, $headers, $body] = $req('POST', '/api/notices/confirm', ['code' => mb_substr($wide, 0, 3) . ' ' . mb_substr($wide, 3)], 'chief@pc');
 check($status === 200 && $body['address'] === 'chief@example.jp' && $body['pending'] === null, 'the code (as typed: full-width digits, a space) confirms the address');
@@ -1166,6 +1166,79 @@ $rHold = false;
 $rLater->run();
 $told = $rNew();
 check($status === 200 && array_column($told, 'to') === ['wr@example.jp', 'wr@example.jp'] && $known('wr') === 0, 'the address taken away while the sign-in\'s notice waited: both notices go to it, and no browser is known after: ' . json_encode(array_column($told, 'subject'), JSON_UNESCAPED_UNICODE));
+
+// ---- the review of #104 (2026-12-10)
+$clock += 3_600_001;
+$signIn('ed', 'ed@pc');
+$signIn('chief', 'chief@pc');
+$rNew();
+// C2: ed ends the intruder's session alone (the password not changed): that browser is new again.
+$signIn('ed', 'evil7', IPHONE_SAFARI);
+$first = count($rNew());
+[, , $acc] = $q('GET', '/api/account', null, 'ed@pc');
+$intruder = array_values(array_filter($acc['sessions'] ?? [], static fn (array $x): bool => ($x['current'] ?? false) !== true && str_contains((string) ($x['agent'] ?? ''), 'iPhone')));
+$endedOne = 0;
+foreach ($intruder as $x) {
+    $endedOne += $q('POST', '/api/account/sessions/' . $x['id'] . '/end', null, 'ed@pc')[0] === 200 ? 1 : 0;
+}
+unset($rJar['evil7']['session']);
+$signIn('ed', 'evil7', IPHONE_SAFARI);
+$again = count($rNew());
+$signIn('ed', 'ed@pc');
+check($first === 1 && $endedOne >= 1 && $again === 1 && $rNew() === [], "review of #104, C2: one session ended alone forgets the browser it was signed in from ({$endedOne} ended; told again: {$again}); ed's own stays known");
+// Info 5: ten marks planted in front of the browser's own: the own one is still found (no notice).
+$chiefOwn = explode('.', (string) ($rJar['chief@pc']['device'] ?? ''))[0];
+$ten = array_map(static fn (): string => rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '='), range(1, 10));
+$signIn('chief', 'chief-planted', WINDOWS_CHROME, ['cookie' => 'wge-device=' . implode('.', $ten) . '; wge-device=' . $chiefOwn]);
+$plantedTold = count($rNew());
+$signIn('chief', 'chief-planted', WINDOWS_CHROME, ['cookie' => 'wge-device=' . implode('.', $ten) . '.' . $chiefOwn]);
+check($plantedTold === 0 && $rNew() === [], 'review of #104, info 5: ten marks planted in front of the browser\'s own (in a cookie of their own, or in the same) do not hide it: no notice');
+// Info 1: a notice left "sending" by a PHP that stopped is shown to admins as not sent ("stopped"),
+// once it is older than any request sends for; one still being sent is not.
+$rDb->prepare('INSERT INTO mail_notices (at, kind, user, page, ok, error) VALUES (?, ?, ?, NULL, NULL, NULL)')->execute([$clock - 400_000, 'changed', 'wr']);
+[, , $view] = $q('GET', '/api/notices/mail', null, 'chief@pc');
+$rDb->prepare('INSERT INTO mail_notices (at, kind, user, page, ok, error) VALUES (?, ?, ?, NULL, NULL, NULL)')->execute([$clock - 1_000, 'login', 'wr']);
+[, , $view2] = $q('GET', '/api/notices/mail', null, 'chief@pc');
+check(($view['lastFailed'] ?? null) === ['at' => $clock - 400_000, 'kind' => 'changed', 'reason' => 'stopped'] && ($view2['lastFailed'] ?? null) === $view['lastFailed'], 'review of #104, info 1: a notice left sending for five minutes is shown as stopped; one sent a moment ago is not yet: ' . json_encode([$view['lastFailed'] ?? null, $view2['lastFailed'] ?? null]));
+$rDb->exec('DELETE FROM mail_notices WHERE ok IS NULL');
+
+// Info 3: the look before a browser is known and the remembering are under one write lock, so a
+// clean-up from another request (ending the sessions, then forgetting) cannot come in between.
+$kDb = PageStore::openDatabase('sqlite:' . $dir . '/lock.sqlite');
+(new Accounts($kDb, $now, hashOptions: ['cost' => 4]))->addUser('e1', 'editor', 'limit-password-1');
+$kLater = new Outbox();
+$kNotices = new Notices($kDb, new Mail('noreply@example.com', '', static fn (): bool => true), 'x', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now, outbox: $kLater);
+$kNotices->manage('POST', '/api/notices/address', ['address' => 'e1@example.jp'], ['name' => 'e1'], true, null, '');
+$kDb->prepare('UPDATE user_mail SET address = ?, confirmed_at = 1, pending = NULL WHERE user = ?')->execute(['e1@example.jp', 'e1']);
+$other = new PDO('sqlite:' . $dir . '/lock.sqlite', null, null, [PDO::ATTR_TIMEOUT => 0, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$blocked = null;
+$kCookie = (string) $kNotices->signedIn('e1', null, WINDOWS_CHROME, static function () use ($other, &$blocked): bool {
+    try {
+        $other->exec('BEGIN IMMEDIATE');
+        $other->exec('ROLLBACK');
+        $blocked = false;
+    } catch (PDOException) {
+        $blocked = true;
+    }
+    return true;
+}, str_repeat('a', 64));
+$kLater->run();
+check($blocked === true && (int) $kDb->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', $kCookie) . "' AND session = '" . str_repeat('a', 64) . "'")->fetchColumn() === 1, 'review of #104, info 3: while it looks whether the sign-in stands, another request cannot write; then the browser is known, with its session (' . json_encode($blocked) . ')');
+$other = null;
+$kDb = $kNotices = null;
+
+// The known browsers' table made before the session column (2026-12-10): it gets the column, and a
+// browser known before is still known.
+$oDb = PageStore::openDatabase('sqlite::memory:');
+(new Accounts($oDb, $now, hashOptions: ['cost' => 4]))->addUser('e1', 'editor', 'limit-password-1');
+$oNotices = new Notices($oDb, new Mail('noreply@example.com', '', static fn (): bool => true), 'x', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now);
+$oNotices->manage('POST', '/api/notices/address', ['address' => 'e1@example.jp'], ['name' => 'e1'], true, null, '');
+$oDb->prepare('UPDATE user_mail SET address = ?, confirmed_at = 1, pending = NULL WHERE user = ?')->execute(['e1@example.jp', 'e1']);
+$oDb->exec('CREATE TABLE login_devices (token_hash TEXT NOT NULL, user TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (token_hash, user))');
+$oldMark = str_repeat('B', 43);
+$oDb->prepare('INSERT INTO login_devices VALUES (?, ?, ?, ?, ?)')->execute([hash('sha256', $oldMark), 'e1', $clock, $clock, 'x']);
+$oValue = $oNotices->signedIn('e1', $oldMark, WINDOWS_CHROME, null, str_repeat('c', 64));
+check($oValue === $oldMark && in_array('session', array_column($oDb->query('PRAGMA table_info(login_devices)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true) && $oDb->query('SELECT session FROM login_devices')->fetchColumn() === str_repeat('c', 64), 'a table of known browsers made before: it gets the session column, and the browser known stays known');
 
 // F: the site's hour shared by everyone's review notices does not hold back the sign-in notices.
 $fDb = PageStore::openDatabase('sqlite::memory:');

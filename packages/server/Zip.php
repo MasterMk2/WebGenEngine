@@ -319,14 +319,19 @@ final class Zip
     /**
      * The name to use: UTF-8 when the archive says so (and it must be), ASCII as it is; null when it
      * is neither (an old tool's code page, such as Shift_JIS: not known, so never used), unless an
-     * Info-ZIP Unicode Path field (0x7075) gives it in UTF-8 for exactly these bytes (its CRC is
-     * theirs; 7-Zip and WinRAR write one). A name that is used must pass nameProblem(). For a name
-     * that is UTF-8 or ASCII, such a field must say the same name, so that no tool reads another; a
-     * zip64 field (0x0001) is refused.
+     * Info-ZIP Unicode Path field (0x7075) gives it in UTF-8 for these bytes. Its CRC is of the
+     * bytes it was written for: it tells a field left from before the name was changed (and then not
+     * used), never that the name is right, which whoever made the zip chose as freely as the bytes.
+     * 7-Zip and WinRAR write one. A name that is used must pass nameProblem(). For a name that is
+     * UTF-8 or ASCII, such a field must say the same name, so that no tool reads another; a zip64
+     * field (0x0001) is refused. No field may be there twice: with two Unicode Path fields tools take
+     * different ones (WGE and Python the last, 7-Zip and Windows' tar the first; second review
+     * 2026-12-10), so that is a name refused; another field twice, a zip no tool makes.
      */
     private static function nameOf(string $raw, bool $utf8, string $extra, string $shown): ?string
     {
         $unicode = null;
+        $seen = [];
         for ($p = 0; $p < strlen($extra);) {
             if ($p + 4 > strlen($extra)) {
                 throw new ZipError('corrupt', $shown);
@@ -336,6 +341,10 @@ final class Zip
             if ($p + 4 + $size > strlen($extra)) {
                 throw new ZipError('corrupt', $shown);
             }
+            if (isset($seen[$id])) {
+                throw new ZipError($id === 0x7075 ? 'name' : 'corrupt', $shown);
+            }
+            $seen[$id] = true;
             if ($id === 0x0001) {
                 throw new ZipError('zip64', $shown);
             }

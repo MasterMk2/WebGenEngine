@@ -606,8 +606,14 @@ final class Standalone
         }
         // The site's source (site-export.md §6): the zip taken out is sent as the file it is.
         if ($this->siteSource !== null && preg_match('#^/api/site-source(?:/(export|check|import))?$#D', $target, $m) === 1) {
+            // Each file put back is in the record of changes as a save from the editor would be, written
+            // as soon as it is (so it is there however the put back ends).
+            $actor = $this->actor;
+            $record = $actor === null ? null : function (string $api, int $status) use ($actor): void {
+                $this->record($actor, $api, $status);
+            };
             try {
-                [$status, $reply] = $this->siteSource->handle($method, $m[1] ?? '', $body, $headers);
+                [$status, $reply] = $this->siteSource->handle($method, $m[1] ?? '', $body, $headers, $record);
             } catch (\Throwable $e) {
                 // Whatever went wrong is the log's, never the answer's (it names files and lines).
                 error_log('wge: the site\'s source: ' . get_class($e) . ': ' . $e->getMessage());
@@ -615,14 +621,6 @@ final class Standalone
             }
             if ($status === 200 && isset($reply['zip'])) {
                 return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'X-WGE-Skipped' => (string) ($reply['skipped'] ?? 0)] + self::HEADERS, $reply['zip']];
-            }
-            // Each file put back is in the record of changes, as a save from the editor would be.
-            if (($m[1] ?? '') === 'import' && $this->actor !== null) {
-                foreach ($reply['results'] ?? [] as $result) {
-                    if (isset($result['api'], $result['status'])) {
-                        $this->record($this->actor, $result['api'], $result['status']);
-                    }
-                }
             }
             return self::json($status, $reply);
         }
@@ -705,7 +703,7 @@ final class Standalone
         $session = $this->cookieFor($result['token']);
         // A browser not seen before is told of by e-mail, to whoever asked for it (mail.md §13), once
         // the answer is out; known from then only while this session stands (§22.4).
-        $device = $this->notices?->signedIn($result['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($result['token']) !== null);
+        $device = $this->notices?->signedIn($result['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($result['token']) !== null, hash('sha256', $result['token']));
         // Passkeys added lately are told of at every sign-in for a while (passkey.md §2.8); none, no key.
         $recent = $this->passkeys?->recentFor($result['account']['name']) ?? [];
         return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []) + ($recent === [] ? [] : ['newPasskeys' => $recent]), ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]]);
@@ -763,7 +761,7 @@ final class Standalone
             // mark, as at signing in with the password (mail.md §13, §21; passkey.md §6); known once
             // told, only while this session stands (mail.md §22.4).
             $passkeySession = (string) $r['session'];
-            $device = $this->notices?->signedIn((string) $r['body']['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($passkeySession) !== null);
+            $device = $this->notices?->signedIn((string) $r['body']['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($passkeySession) !== null, hash('sha256', $passkeySession));
             $cookie = ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]];
         } elseif (isset($r['binding'])) {
             $cookie = ['Set-Cookie' => $bound . '=' . $r['binding'] . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . intdiv(Passkeys::CHALLENGE_MS, 1000)];
@@ -806,12 +804,18 @@ final class Standalone
             if ((self::input($body)['all'] ?? null) !== true) {
                 return self::failed('bad-request', 400);
             }
-            // And the browsers known for the sign-in notices, but this one (mail.md §13.1).
+            // And the browsers known for the sign-in notices, but this one (mail.md §13.1): after the
+            // sessions are ended, so a notice sent meanwhile does not make one known again (§22.4).
+            $ended = $this->accounts->endOtherSessions($name, $token);
             $this->notices?->forgetDevices($name, $this->deviceOf($headers));
-            return self::json(200, $this->accounts->endOtherSessions($name, $token));
+            return self::json(200, $ended);
         }
         if (preg_match('#^/api/account/sessions/(' . Accounts::SESSION_ID . ')/end$#D', $target, $m) === 1) {
             $ended = $this->accounts->endSession($name, $m[1], $token);
+            // The browser that session was signed in from is new again (mail.md §13.1).
+            if ($ended['ok']) {
+                $this->notices?->sessionEnded($name, $m[1]);
+            }
             return $ended['ok'] ? self::json(200, $ended) : self::failed($ended['reason'], 409);
         }
         // The rest change one's second step: the password, and a code of the one in use if there is one.
@@ -886,8 +890,12 @@ final class Standalone
         if (!$this->accounts->identityConfirmed($token)) {
             return self::failed('reauth', 403);
         }
-        $this->notices?->forgetDevices($name);
-        return self::result($this->accounts->resetSecondFactor($name));
+        // The sessions ended first, then the browsers forgotten (mail.md §22.4).
+        $done = $this->accounts->resetSecondFactor($name);
+        if ($done['ok']) {
+            $this->notices?->forgetDevices($name);
+        }
+        return self::result($done);
     }
 
     // ------------------------------------------------------------ the first admin (§8.4)

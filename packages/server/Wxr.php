@@ -38,6 +38,8 @@ final class Wxr
     public const MAX_TERMS = 5000;
     /** A term's name and description at most, in characters (WordPress's names are 200 at most). */
     private const MAX_TERM_NAME = 200;
+    /** A term's slug at most, in bytes: WordPress makes them of 200 (its %xx included); a longer one is not read, nor a parent named by one. */
+    private const MAX_SLUG = 400;
     private const MAX_TERM_DESCRIPTION = 600;
 
     private const NS_CONTENT = 'http://purl.org/rss/1.0/modules/content/';
@@ -46,6 +48,10 @@ final class Wxr
     private const NS_WP = 'http://wordpress.org/export/1.';
     /** The post meta that is read; a key without "_" is a custom field, only counted. */
     private const META = ['_yoast_wpseo_metadesc', '_thumbnail_id', '_wp_attachment_image_alt'];
+
+    /** What a file that is not a WordPress export is told (wording.md §3.5: what to do, then the details). */
+    private const NOT_EXPORT = 'WordPress のエクスポートファイルではありません。WordPress の「ツール → エクスポート」でエクスポートした .xml ファイルを選択してください';
+    private const DOCTYPE = 'このファイルは WordPress のエクスポートファイルとして読めません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: DOCTYPE があります）';
 
     /** Whether this PHP can read a WXR and the HTML in it (XMLReader and DOM). */
     public static function available(): bool
@@ -100,7 +106,7 @@ final class Wxr
                 $end = strpos($bytes, '?>', $i + 2);
                 $i = $end === false ? $len : $end + 2;
             } elseif (substr($bytes, $i, 2) === '<!') {
-                throw new WxrError('doctype', 'ファイルに DOCTYPE（文書型の宣言）があるため読みません。WordPress の書き出しファイルには DOCTYPE はありません');
+                throw new WxrError('doctype', self::DOCTYPE);
             } else {
                 return;
             }
@@ -153,7 +159,7 @@ final class Wxr
             $errors = libxml_get_errors();
             foreach ($errors as $error) {
                 if ($error->level >= LIBXML_ERR_ERROR) {
-                    throw new WxrError('broken', sprintf('ファイルの %d 行目 %d 文字目で XML として読めなくなりました（%s）。ファイルが途中で切れていないか確かめてください', $error->line, $error->column, trim($error->message)));
+                    throw new WxrError('broken', sprintf('ファイルの %d 行目 %d 文字目から先を読めませんでした。ファイルが途中で切れていないか確認してください（詳細: %s）', $error->line, $error->column, trim($error->message)));
                 }
             }
             if ($errors !== []) {
@@ -164,18 +170,18 @@ final class Wxr
             }
             $type = $r->nodeType;
             if ($type === \XMLReader::DOC_TYPE) {
-                throw new WxrError('doctype', 'ファイルに DOCTYPE（文書型の宣言）があるため読みません。WordPress の書き出しファイルには DOCTYPE はありません');
+                throw new WxrError('doctype', self::DOCTYPE);
             }
             if ($type === \XMLReader::ELEMENT) {
                 if ($r->depth >= self::MAX_DEPTH) {
-                    throw new WxrError('deep', 'XML の入れ子が深すぎます（' . self::MAX_DEPTH . ' 段まで）。WordPress の書き出しファイルではないようです');
+                    throw new WxrError('deep', 'WordPress のエクスポートファイルではないようです。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: 入れ子が ' . self::MAX_DEPTH . ' 段を超えています）');
                 }
                 $key = self::key($r);
                 $depth = $r->depth;
                 $parent = $stack[$depth - 1] ?? null;
                 if ($depth === 0) {
                     if ($key !== 'rss') {
-                        throw new WxrError('not-wxr', 'WordPress の書き出しファイル（WXR）ではありません。WordPress の「ツール → エクスポート」で書き出した .xml ファイルを選択してください');
+                        throw new WxrError('not-wxr', self::NOT_EXPORT);
                     }
                     $sawRss = true;
                 } elseif ($depth === 1 && $key === 'channel') {
@@ -183,7 +189,7 @@ final class Wxr
                 } elseif ($depth === 2 && $parent === 'channel') {
                     if ($key === 'item') {
                         if (count($items) >= self::MAX_ITEMS) {
-                            throw new WxrError('too-many', 'ファイルの項目が多すぎます（' . self::MAX_ITEMS . ' 件まで）。WordPress の書き出しで、期間や種類を分けて書き出してください');
+                            throw new WxrError('too-many', 'ファイルの項目が多すぎます（' . self::MAX_ITEMS . ' 件まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください');
                         }
                         $item = ['id' => 0, 'type' => '', 'status' => '', 'title' => '', 'link' => '', 'guid' => '', 'creator' => '', 'date' => '', 'name' => '', 'parent' => 0, 'protected' => false,
                             'content' => '', 'excerpt' => '', 'terms' => [], 'moreTerms' => 0, 'meta' => [], 'customFields' => [], 'comments' => 0, 'attachmentUrl' => '', 'tooLong' => false];
@@ -237,10 +243,10 @@ final class Wxr
             }
         }
         if (!$sawRss || !$sawChannel) {
-            throw new WxrError('not-wxr', 'WordPress の書き出しファイル（WXR）ではありません。WordPress の「ツール → エクスポート」で書き出した .xml ファイルを選択してください');
+            throw new WxrError('not-wxr', self::NOT_EXPORT);
         }
         if ($site['version'] === '' && array_filter($items, static fn (array $i): bool => $i['type'] !== '') === []) {
-            throw new WxrError('not-wxr', 'WordPress の書き出しファイル（WXR）ではありません。RSS のフィードは取り込めません。WordPress の「ツール → エクスポート」で書き出したファイルを選択してください');
+            throw new WxrError('not-wxr', 'WordPress のエクスポートファイルではありません。RSS のフィードはインポートできません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください');
         }
         return ['site' => $site, 'authors' => $authors, 'terms' => $terms, 'items' => $items];
     }
@@ -291,7 +297,9 @@ final class Wxr
                     $meta = null;
                     return;
                 case 'category':
-                    if ($category !== null && $category['taxonomy'] !== '' && count($item['terms']) < self::MAX_ITEM_TERMS) {
+                    if ($category !== null && strlen($category['slug']) > self::MAX_SLUG) {
+                        $item['moreTerms']++;
+                    } elseif ($category !== null && $category['taxonomy'] !== '' && count($item['terms']) < self::MAX_ITEM_TERMS) {
                         $item['terms'][] = $category + ['name' => mb_substr(trim($text), 0, self::MAX_TERM_NAME)];
                     } elseif ($category !== null && $category['taxonomy'] !== '') {
                         $item['moreTerms']++;
@@ -347,8 +355,8 @@ final class Wxr
             'wp:tag' => ['post_tag', $get('wp:tag_slug'), $get('wp:tag_name'), '', $get('wp:tag_description')],
             default => [$get('wp:term_taxonomy'), $get('wp:term_slug'), $get('wp:term_name'), $get('wp:term_parent'), $get('wp:term_description')],
         };
-        if ($taxonomy !== '' && $slug !== '' && (isset($terms[$taxonomy][$slug]) || count($terms[$taxonomy] ?? []) < self::MAX_TERMS)) {
-            $terms[$taxonomy][$slug] = ['name' => mb_substr($name !== '' ? $name : $slug, 0, self::MAX_TERM_NAME), 'slug' => $slug, 'parent' => $parent, 'description' => mb_substr($description, 0, self::MAX_TERM_DESCRIPTION)];
+        if ($taxonomy !== '' && $slug !== '' && strlen($slug) <= self::MAX_SLUG && (isset($terms[$taxonomy][$slug]) || count($terms[$taxonomy] ?? []) < self::MAX_TERMS)) {
+            $terms[$taxonomy][$slug] = ['name' => mb_substr($name !== '' ? $name : $slug, 0, self::MAX_TERM_NAME), 'slug' => $slug, 'parent' => strlen($parent) <= self::MAX_SLUG ? $parent : '', 'description' => mb_substr($description, 0, self::MAX_TERM_DESCRIPTION)];
         }
     }
 

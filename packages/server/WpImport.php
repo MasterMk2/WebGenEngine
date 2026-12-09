@@ -62,7 +62,7 @@ final class WpImport
         'title-long' => 'タイトルが 120 文字を超えていたため、切りました',
         'description-long' => '説明文（抜粋・Yoast SEO）が 300 文字を超えていたため、切りました',
         'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、修正してください',
-        'date-missing' => 'WordPress に日付が無かったため、取り込んだ日にしました',
+        'date-missing' => 'WordPress に日付が無かったため、インポートした日にしました',
         'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます',
         'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます',
         'was-future' => 'WordPress では予約投稿でした。「日時を指定して公開」で予約できます',
@@ -70,7 +70,7 @@ final class WpImport
         'path-taken' => '同じアドレスのページがすでにあるため、別のアドレスにしました',
         'front-page' => 'WordPress ではトップページでした。このサイトにトップページがすでにあるため、ふつうのページにしました',
         'became-top' => 'WordPress のトップページを、このサイトのトップページ（/）にしました',
-        'terms-kept' => '公開中か予約中の記事なので、前に取り込んだときと別のファイルからは、カテゴリーとタグを付けていません',
+        'terms-kept' => '公開中か予約中の記事なので、前にインポートしたときと別のファイルからは、カテゴリーとタグを付けていません',
         'terms-cut' => '1 つの記事に付けられるのはカテゴリー 20 個・タグ 50 個までのため、多い分は付けていません',
     ];
     /** WordPress's default category, never made (a blog here has none, taxonomy.md §2.3) while it keeps its own slug and name. */
@@ -81,19 +81,30 @@ final class WpImport
     private const TERMS_KEPT = 200;
     /** Why one is not made. */
     private const SKIPS = [
-        'no-blog' => 'このサイトにはブログが無いため、記事は取り込めません。「サイト設定」でブログを追加できます',
-        'no-pages' => 'このサイトはブログだけのため、固定ページは取り込めません',
-        'too-long' => '本文が長すぎるため取り込めません（' . Wxr::MAX_CONTENT . ' バイトまで）',
-        'too-big' => '再利用ブロックやギャラリーを展開すると大きすぎるため、取り込めません（展開して約 4 MB・再利用ブロック 200 個まで）',
-        'too-many' => '部品が多すぎるため、取り込めません（1 ページに ' . WpContent::MAX_ELEMENTS . ' 個まで。HTML の要素と、作る部品・画像の元のアドレスのコメントを、それぞれ数えます）',
-        'duplicate' => '同じ記事・ページがファイルの中に 2 つあります。最初のものだけを取り込みます',
+        'no-blog' => 'このサイトにはブログが無いため、記事はインポートできません。「サイト設定」でブログを追加できます',
+        'no-pages' => 'このサイトはブログだけのため、ページはインポートできません',
+        'too-long' => '本文が長すぎるため、インポートできません（' . Wxr::MAX_CONTENT . ' バイトまで）',
+        'too-big' => '再利用ブロックやギャラリーを展開すると大きすぎるため、インポートできません（展開して約 4 MB・再利用ブロック 200 個まで）',
+        // The elements one page may have at this memory_limit (WpContent::elementsFor), then the parts
+        // and comments the format reads (schema.json's limits): whichever stopped the page, both said.
+        'too-many' => '部品が多すぎるため、インポートできません（このサーバーでは 1 ページに、本文の要素は %s 個まで、作成する部品と画像の元のアドレスのコメントは合わせて %s 個まで）',
+        'too-big-file' => 'ファイル全体で作成するページが大きすぎるため、ここから後はインポートしていません。同じファイルをもう一度インポートすると、続きを作成します（WordPress で期間を分けてエクスポートすることもできます）',
+        'duplicate' => '同じ記事・ページがファイルの中に 2 つあります。最初のものだけをインポートします',
         'unconvertible' => '本文を変換できませんでした',
-        'exists' => '前に取り込み済みです',
-        'exists-trash' => '前に取り込み済みです（ゴミ箱にあります）',
+        'exists' => '前にインポート済みです',
+        'exists-trash' => '前にインポート済みです（ゴミ箱にあります）',
     ];
+    /** The sources one import keeps at most, of memory_limit (sourceBudget); without a limit, SOURCES_CEILING. */
+    private const SOURCES_SHARE = 8;
+    private const SOURCES_CEILING = 256 * 1024 * 1024;
+    /** Categories (or tags) one import makes at most, and the levels of categories it makes. */
+    private const MAX_MADE = 500;
+    private const MAX_LEVELS = 10;
 
     /** @var \Closure(): int */
     private \Closure $now;
+    /** The elements one page may have at this memory_limit (set by plan, said in "too-many"). */
+    private int $elements = WpContent::MAX_ELEMENTS;
 
     public function __construct(
         private readonly PDO $db,
@@ -130,7 +141,7 @@ final class WpImport
             return [405, ['ok' => false, 'reason' => 'method']];
         }
         if (!Wxr::available()) {
-            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には XML を読む機能（XMLReader と DOM）が無いため、取り込めません。サーバー管理者に相談してください')];
+            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、エクスポートファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 XMLReader と DOM）')];
         }
         $limit = self::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'));
         // A body over the server's post_max_size arrives empty.
@@ -176,7 +187,7 @@ final class WpImport
         $size = (int) filesize($path);
         $limit = self::commandLineLimit((string) ini_get('memory_limit'));
         if ($size > $limit) {
-            return [413, self::refusal('import-too-large', 'ファイルが大きすぎます（' . self::megabytes($limit) . ' まで。memory_limit の 1/' . self::MEMORY_FACTOR . '、最大 ' . self::megabytes(self::MAX_BYTES_CLI) . '）。php -d memory_limit=… で増やすか、WordPress の書き出しで期間や種類を分けて書き出してください')];
+            return [413, self::refusal('import-too-large', 'ファイルが大きすぎます（' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください（詳細: memory_limit の 1/' . self::MEMORY_FACTOR . '、最大 ' . self::megabytes(self::MAX_BYTES_CLI) . '。php -d memory_limit=… で増やせます）')];
         }
         $file = ['name' => self::fileName(basename($path)), 'bytes' => $size, 'sha256' => (string) hash_file('sha256', $path)];
         try {
@@ -298,7 +309,7 @@ final class WpImport
             foreach ($plan['writes'] as $w) {
                 $taken->execute([$w['key']]);
                 if (isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']])) || $taken->fetchColumn() !== false) {
-                    throw new ImportRefused(409, 'import-busy', '取り込みの間に、ほかの画面で同じアドレスのページが作られたか、同じファイルが取り込まれました。もう一度「取り込む」を押してください');
+                    throw new ImportRefused(409, 'import-busy', 'インポートの間に、ほかの画面で同じアドレスのページが作成されたか、同じファイルがインポートされました。もう一度インポートしてください');
                 }
             }
             // The posts to give their terms, read here, under the lock (termPosts).
@@ -375,11 +386,12 @@ final class WpImport
                     $out['default'] = $slug;
                     continue;
                 }
-                if (mb_strlen($name) > Taxonomy::MAX_NAME) {
+                $short = mb_strlen($name) > Taxonomy::MAX_NAME;
+                if ($short) {
                     $name = mb_substr($name, 0, Taxonomy::MAX_NAME - 1) . '…';
                     $out['shortened']++;
                 }
-                $out[$kind][] = ['name' => $name, 'slug' => $slug, 'description' => self::line((string) $t['description'])] + ($kind === 'category' ? ['parent' => trim((string) $t['parent'])] : []);
+                $out[$kind][] = ['name' => $name, 'slug' => $slug, 'description' => self::line((string) $t['description']), 'short' => $short] + ($kind === 'category' ? ['parent' => trim((string) $t['parent'])] : []);
             }
         }
         return $out;
@@ -403,6 +415,9 @@ final class WpImport
             }
         }
         $cut = count($give['category']) > Taxonomy::MAX_ON_POST['category'] || count($give['tag']) > Taxonomy::MAX_ON_POST['tag'];
+        foreach (Taxonomy::MAX_ON_POST as $kind => $max) {
+            $give[$kind] = array_slice($give[$kind], 0, $max);
+        }
         return [$give, $cut];
     }
 
@@ -433,7 +448,8 @@ final class WpImport
         $tables = array_flip($this->db->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN));
         // Taken in before 2026-12-10, a record has no file: none is the same.
         $file = in_array('sha256', array_column($this->db->query('PRAGMA table_info(' . self::ITEMS . ')')->fetchAll(PDO::FETCH_ASSOC), 'name'), true) ? 'i.sha256' : "''";
-        $before = $this->db->prepare('SELECT ' . $file . ' AS sha256, p.published FROM ' . self::ITEMS . ' i JOIN pages p ON p.id = i.page WHERE i.source = ? AND i.page = ?');
+        // A post only, as it was taken in and as it is (a page has a path): never a page another file names a post.
+        $before = $this->db->prepare('SELECT ' . $file . ' AS sha256, p.published FROM ' . self::ITEMS . ' i JOIN pages p ON p.id = i.page JOIN page_meta m ON m.id = i.page WHERE i.source = ? AND i.page = ? AND i.kind = \'post\' AND m.path IS NULL');
         $scheduled = isset($tables['schedules']) ? $this->db->prepare('SELECT 1 FROM schedules WHERE page = ? AND failed IS NULL') : null;
         $has = isset($tables['terms'], $tables['post_terms']) ? $this->db->prepare('SELECT 1 FROM post_terms pt JOIN terms t ON t.id = pt.term WHERE pt.page = ? LIMIT 1') : null;
         foreach ($existing as [$pageId, $key, $give]) {
@@ -471,12 +487,111 @@ final class WpImport
             'tag' => ['count' => count($lists['tag']), 'made' => 0, 'found' => 0],
             'skipped' => [],
             'skippedCount' => 0,
-            'shortened' => $lists['shortened'],
+            'unused' => 0,
+            'deepCut' => 0,
+            'shortened' => 0,
             'default' => $lists['default'] !== null,
             'cut' => $lists['cut'],
             'posts' => 0,
             'published' => 0,
         ];
+    }
+
+    /**
+     * Of the file's categories and tags, those to make (review 2026-12-10: a file of 2,000 of each,
+     * one of them given, made them all, kept the write lock 8.5 s and left no room for another; a
+     * chain of 1,999 categories wrote 2,000 pages when its last was published): those the posts are
+     * given, with their parents in the file, MAX_LEVELS levels at most counting those already here
+     * (one deeper is put at the top), MAX_MADE new ones of a kind at most (the rest are said as
+     * "too-many-at-once", in the order Taxonomy::import makes them). The import and the check make
+     * the same choice. "unused": how many of the file's the posts do not use.
+     *
+     * @return array{category: list<array>, tag: list<array>, unused: int, deepCut: int, shortened: int, atOnce: list<array{kind: string, key: string, reason: string}>}
+     */
+    private function usedLists(array $lists, array $posts, Taxonomy $tax): array
+    {
+        $keyOf = static fn (array $t): string => $t['slug'] !== '' ? $t['slug'] : $t['name'];
+        $byKey = ['category' => [], 'tag' => []];
+        foreach (['category', 'tag'] as $kind) {
+            foreach ($lists[$kind] as $t) {
+                $byKey[$kind][$keyOf($t)] ??= $t;
+            }
+        }
+        $used = ['category' => [], 'tag' => []];
+        foreach ($posts as [, $give]) {
+            foreach ($give as $kind => $keys) {
+                foreach ($keys as $key) {
+                    if (isset($byKey[$kind][$key])) {
+                        $used[$kind][$key] = true;
+                    }
+                }
+            }
+        }
+        foreach (array_keys($used['category']) as $key) {
+            $t = $byKey['category'][(string) $key];
+            $seen = [(string) $key => true];
+            for ($n = 1; $n < self::MAX_LEVELS; $n++) {
+                $parent = $t['parent'];
+                if ($parent === '' || !isset($byKey['category'][$parent]) || isset($seen[$parent])) {
+                    break;
+                }
+                $seen[$parent] = true;
+                $used['category'][$parent] = true;
+                $t = $byKey['category'][$parent];
+            }
+        }
+        $here = ['category' => [], 'tag' => []];
+        $depth = [];
+        if ($tax->exists()) {
+            foreach (['category', 'tag'] as $kind) {
+                foreach ($tax->all($kind) as $r) {
+                    $here[$kind][$r['slug']] = true;
+                    $depth[$r['slug']] = $r['depth'];
+                }
+            }
+        }
+        $out = ['unused' => 0, 'deepCut' => 0, 'shortened' => 0, 'atOnce' => []];
+        $kept = ['category' => [], 'tag' => []];
+        $levels = [];
+        foreach (['category', 'tag'] as $kind) {
+            $new = 0;
+            $chosen = array_values(array_filter($lists[$kind], static fn (array $t): bool => isset($used[$kind][$keyOf($t)])));
+            $out['unused'] += count($lists[$kind]) - count($chosen);
+            foreach (self::inOrder($kind, $chosen) as [$t, $top]) {
+                $key = $keyOf($t);
+                $slug = Taxonomy::slugFor($t['slug'], $t['name']);
+                if (isset($here[$kind][$slug])) {
+                    $levels[$key] = $depth[$slug] ?? 0;
+                    $kept[$kind][$key] = $t;
+                    continue;
+                }
+                if ($new >= self::MAX_MADE) {
+                    $out['atOnce'][] = ['kind' => $kind, 'key' => $key, 'reason' => 'too-many-at-once'];
+                    continue;
+                }
+                if ($kind === 'category') {
+                    $parent = $top ? '' : $t['parent'];
+                    $parentSlug = Taxonomy::slugFor($parent, '');
+                    $level = $parent === '' ? 0 : (isset($levels[$parent]) ? $levels[$parent] + 1 : (isset($depth[$parentSlug]) ? $depth[$parentSlug] + 1 : 0));
+                    if ($level >= self::MAX_LEVELS) {
+                        $t['parent'] = '';
+                        $level = 0;
+                        $out['deepCut']++;
+                    }
+                    $levels[$key] = $level;
+                }
+                $new++;
+                $kept[$kind][$key] = $t;
+            }
+            $out[$kind] = [];
+            foreach ($chosen as $t) {
+                if (isset($kept[$kind][$keyOf($t)])) {
+                    $out[$kind][] = $kept[$kind][$keyOf($t)];
+                    $out['shortened'] += $t['short'] ?? false ? 1 : 0;
+                }
+            }
+        }
+        return $out;
     }
 
     /**
@@ -491,15 +606,20 @@ final class WpImport
         if ($tax === null || $posts === [] || ($lists['category'] === [] && $lists['tag'] === [])) {
             return $result;
         }
+        $used = $this->usedLists($lists, $posts, $tax);
+        $result = ['unused' => $used['unused'], 'deepCut' => $used['deepCut'], 'shortened' => $used['shortened']] + $result;
+        if ($used['category'] === [] && $used['tag'] === []) {
+            return self::skippedTerms($result, $lists, $used['atOnce']);
+        }
         $had = $tax->exists();
         $this->db->exec('SAVEPOINT wp_terms');
-        $map = $tax->import($lists['category'], $lists['tag']);
+        $map = $tax->import($used['category'], $used['tag']);
         foreach (['categories' => 'category', 'tags' => 'tag'] as $list => $kind) {
             foreach ($map[$list] as $made) {
                 $result[$kind][$made['created'] ? 'made' : 'found']++;
             }
         }
-        $result = self::skippedTerms($result, $lists, $map['skipped']);
+        $result = self::skippedTerms($result, $lists, [...$used['atOnce'], ...$map['skipped']]);
         if (!$had && $map['categories'] === [] && $map['tags'] === []) {
             // None could be made: no tables either.
             $this->db->exec('ROLLBACK TO wp_terms');
@@ -536,9 +656,11 @@ final class WpImport
         if ($tax === null || $posts === [] || ($lists['category'] === [] && $lists['tag'] === [])) {
             return $result;
         }
+        $used = $this->usedLists($lists, $posts, $tax);
+        $result = ['unused' => $used['unused'], 'deepCut' => $used['deepCut'], 'shortened' => $used['shortened']] + $result;
         $nameKey = static fn (string $name, ?int $parent): string => mb_strtolower($name) . "\0" . ($parent ?? '');
         $maps = ['category' => [], 'tag' => []];
-        $skipped = [];
+        $skipped = $used['atOnce'];
         $new = 0;
         foreach (['category', 'tag'] as $kind) {
             $bySlug = [];
@@ -549,7 +671,7 @@ final class WpImport
                 $byName[$nameKey($r['name'], $kind === 'tag' ? null : $r['parent'])] ??= $r['id'];
             }
             $count = count($rows);
-            foreach (self::inOrder($kind, $lists[$kind]) as [$t, $top]) {
+            foreach (self::inOrder($kind, $used[$kind]) as [$t, $top]) {
                 $key = $t['slug'] !== '' ? $t['slug'] : $t['name'];
                 $parent = null;
                 if ($kind === 'category' && !$top && $t['parent'] !== '') {
@@ -716,10 +838,13 @@ final class WpImport
             }
         }
 
+        // What was taken in before, and as what: a page stays a page whatever another file names it.
         $known = [];
+        $knownKind = [];
         if ($this->hasTable(self::ITEMS)) {
-            foreach ($this->db->query('SELECT source, page FROM ' . self::ITEMS)->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            foreach ($this->db->query('SELECT source, page, kind FROM ' . self::ITEMS)->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $known[(string) $r['source']] = (string) $r['page'];
+                $knownKind[(string) $r['source']] = (string) $r['kind'];
             }
         }
         $ids = array_fill_keys($site['ids'], true);
@@ -738,19 +863,20 @@ final class WpImport
                     $type === 'attachment' => $others['attachments']++,
                     $type === 'nav_menu_item' => $others['menus']++,
                     $type === 'wp_block' => $others['reusable']++,
-                    $type === 'wpcf7_contact_form' => $others['forms'][] = self::line($it['title']),
+                    $type === 'wpcf7_contact_form' => $others['forms'][] = mb_substr(self::line($it['title']), 0, 200),
                     in_array($type, self::THEME, true) => $others['theme']++,
-                    default => $others['types'][$type] = ($others['types'][$type] ?? 0) + 1,
+                    default => $others['types'][mb_substr($type, 0, 200)] = ($others['types'][mb_substr($type, 0, 200)] ?? 0) + 1,
                 };
                 continue;
             }
             if (in_array($it['status'], self::LEFT, true)) {
-                $others['statuses'][$it['status']] = ($others['statuses'][$it['status']] ?? 0) + 1;
+                $others['statuses'][mb_substr($it['status'], 0, 50)] = ($others['statuses'][mb_substr($it['status'], 0, 50)] ?? 0) + 1;
                 continue;
             }
             $others['comments'] += $it['comments'];
-            foreach ($it['customFields'] as $key) {
-                $others['customFields'][$key] = ($others['customFields'][$key] ?? 0) + 1;
+            foreach ($it['customFields'] as $field) {
+                $field = mb_substr((string) $field, 0, 200);
+                $others['customFields'][$field] = ($others['customFields'][$field] ?? 0) + 1;
             }
             $key = $it['guid'] !== '' ? $it['guid'] : $base . '/?p=' . $it['id'];
             $entry = [
@@ -774,7 +900,8 @@ final class WpImport
             if (isset($known[$key]) && isset($ids[$known[$key]])) {
                 $id = $known[$key];
                 $reason = isset($trash[$id]) ? 'exists-trash' : 'exists';
-                $entries[] = ['action' => 'exists', 'reason' => $reason, 'message' => self::SKIPS[$reason], 'id' => $id, 'kind' => $type, 'key' => $key, 'address' => $type === 'post' ? $this->postHref($id, $site) : self::pageHref($pathOf[$id] ?? Site::defaultPath($id))] + $entry;
+                $kind = $knownKind[$key] ?? $type;
+                $entries[] = ['action' => 'exists', 'reason' => $reason, 'message' => self::SKIPS[$reason], 'id' => $id, 'kind' => $kind, 'key' => $key, 'address' => $kind === 'post' ? $this->postHref($id, $site) : self::pageHref($pathOf[$id] ?? Site::defaultPath($id))] + $entry;
                 continue;
             }
             $skip = match (true) {
@@ -812,8 +939,9 @@ final class WpImport
                 continue;
             }
             // From a post of a blog on its own (one deep, never rewritten: blog.md §8), another is one up.
-            $to = $e['type'] === 'post' && !$site['site'] ? '..' . $e['address'] : $e['address'];
-            foreach ([$e['oldUrl'], $e['key'] ?? '', $base . '/?p=' . $e['wp'], ...($e['type'] === 'page' ? [$base . '/?page_id=' . $e['wp']] : [])] as $url) {
+            $kind = $e['kind'] ?? $e['type'];
+            $to = $kind === 'post' && !$site['site'] ? '..' . $e['address'] : $e['address'];
+            foreach ([$e['oldUrl'], $e['key'] ?? '', $base . '/?p=' . $e['wp'], ...($e['type'] === 'page' || $kind === 'page' ? [$base . '/?page_id=' . $e['wp']] : [])] as $url) {
                 $k = self::urlKey($url);
                 if ($k !== null) {
                     $map[$k] = $to;
@@ -832,7 +960,14 @@ final class WpImport
             return $map[$k] . ($fragment !== '' && preg_match('/^[A-Za-z0-9._~%-]+$/D', $fragment) === 1 ? '#' . $fragment : '');
         };
 
-        $content = new WpContent($this->format, WpContent::sanitizerFor($this->format), $attachments, $reusable, $linkTo, $hosts, $base);
+        $memory = (string) ini_get('memory_limit');
+        $this->elements = WpContent::elementsFor($memory);
+        $content = new WpContent($this->format, WpContent::sanitizerFor($this->format), $attachments, $reusable, $linkTo, $hosts, $base, $this->elements);
+        // The sources of the pages to write, kept until the transaction: past sourceBudget (or the
+        // converter's budget for the file's expanding), the rest wait for another import, not converted.
+        $budget = self::sourceBudget($memory);
+        $kept = 0;
+        $full = false;
         $termsRead = $this->terms($wxr);
         $lists = self::termLists($termsRead);
         $writes = [];
@@ -866,10 +1001,15 @@ final class WpImport
             $thumb = (int) ($it['meta']['_thumbnail_id'] ?? 0);
             $featured = isset($attachments[$thumb]) ? ['url' => $attachments[$thumb]['url'], 'alt' => $attachments[$thumb]['alt']] : null;
             unset($entries[$n]['index']);
+            if ($full) {
+                $entries[$n] = ['action' => 'skip', 'reason' => 'too-big-file', 'message' => $this->skipMessage('too-big-file')] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                continue;
+            }
             try {
                 $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id']);
             } catch (ContentTooBig $tooBig) {
-                $entries[$n] = ['action' => 'skip', 'reason' => $tooBig->reason, 'message' => self::SKIPS[$tooBig->reason]] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                $full = $tooBig->reason === 'too-big-file';
+                $entries[$n] = ['action' => 'skip', 'reason' => $tooBig->reason, 'message' => $this->skipMessage($tooBig->reason)] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
                 continue;
             } catch (\Throwable) {
                 $entries[$n] = ['action' => 'skip', 'reason' => 'unconvertible', 'message' => self::SKIPS['unconvertible']] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
@@ -879,6 +1019,12 @@ final class WpImport
                 $entries[$n] = ['action' => 'skip', 'reason' => 'too-long', 'message' => self::SKIPS['too-long']] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
                 continue;
             }
+            if ($kept + strlen($made['source']) > $budget) {
+                $full = true;
+                $entries[$n] = ['action' => 'skip', 'reason' => 'too-big-file', 'message' => $this->skipMessage('too-big-file')] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                continue;
+            }
+            $kept += strlen($made['source']);
             $entries[$n]['title'] = $title;
             $entries[$n]['notes'] = [...$notes, ...$made['notes']];
             // The pictures listed are the first IMAGES_LISTED; all are counted.
@@ -1230,6 +1376,17 @@ final class WpImport
             $report['items'] = array_slice($report['items'], 0, intdiv(count($report['items']), 2));
             $report['itemsTrimmed'] = true;
         }
+        if (!$fits($report)) {
+            // Still: the lists of names go (each was cut where it was read, yet thousands of them add
+            // up); their numbers stay in the counts and in terms.result.
+            $report['terms']['category'] = [];
+            $report['terms']['post_tag'] = [];
+            $report['terms']['other'] = [];
+            foreach (['forms', 'customFields', 'types', 'statuses'] as $list) {
+                $report['others'][$list] = [];
+            }
+            $report['listsDropped'] = true;
+        }
         return $report;
     }
 
@@ -1271,20 +1428,26 @@ final class WpImport
         $out = ['category' => array_values($terms['category'] ?? []), 'post_tag' => array_values($terms['post_tag'] ?? []), 'other' => []];
         foreach ($terms as $taxonomy => $list) {
             if ($taxonomy !== 'category' && $taxonomy !== 'post_tag') {
-                $out['other'][] = ['taxonomy' => (string) $taxonomy, 'count' => count($list)];
+                $out['other'][] = ['taxonomy' => mb_substr((string) $taxonomy, 0, 200), 'count' => count($list)];
             }
         }
         return $out;
+    }
+
+    /** Why one is not made, as the report says it. */
+    private function skipMessage(string $reason): string
+    {
+        return $reason === 'too-many' ? sprintf(self::SKIPS['too-many'], number_format($this->elements), number_format((int) $this->format->schema()['limits']['nodes'])) : self::SKIPS[$reason];
     }
 
     /** Why this site cannot take one in, or null. */
     private function usable(array $site): ?string
     {
         if ($site['edition']) {
-            return 'エディションのあるサイトには、まだ取り込めません';
+            return 'エディションのあるサイトには、まだインポートできません';
         }
         if (!$site['site'] && !$site['blog']) {
-            return 'サイトの種類が決まっていません。「サイト設定」でサイトの種類（ページ・ブログ）を決めてから取り込んでください';
+            return 'サイトの種類が決まっていません。「サイト設定」でサイトの種類（ページ・ブログ）を決めてからインポートしてください';
         }
         return null;
     }
@@ -1313,8 +1476,20 @@ final class WpImport
         return $memory === null ? self::MAX_BYTES_CLI : min(self::MAX_BYTES_CLI, intdiv($memory, self::MEMORY_FACTOR));
     }
 
+    /**
+     * The sources one import keeps (all the pages it writes, made before the transaction): an eighth of
+     * memory_limit, SOURCES_CEILING at most. Ordinary posts make sources of about 0.9 times the file
+     * (measured 2026-12-10), and a file is a twentieth of memory_limit at most: this is past them only
+     * for pages that grow (reusable blocks, galleries). Past it, the rest wait for another import.
+     */
+    public static function sourceBudget(string $memoryLimit): int
+    {
+        $memory = self::iniBytes($memoryLimit);
+        return $memory === null ? self::SOURCES_CEILING : min(self::SOURCES_CEILING, intdiv($memory, self::SOURCES_SHARE));
+    }
+
     /** A setting of php.ini in bytes ("8M", "512K", "1G", "1048576"); null for none ("0", "-1") or one not read. */
-    private static function iniBytes(string $value): ?int
+    public static function iniBytes(string $value): ?int
     {
         if (preg_match('/^\s*([0-9]+)\s*([KMG]?)\s*$/i', $value, $m) !== 1 || (int) $m[1] === 0) {
             return null;
@@ -1330,7 +1505,7 @@ final class WpImport
 
     private static function tooLarge(int $limit): string
     {
-        return 'ファイルが大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けて書き出してください。大きなファイルは、サーバー管理者がコマンドライン（--import-wxr）で取り込めます';
+        return 'ファイルが大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください。大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）';
     }
 
     /**
@@ -1342,7 +1517,7 @@ final class WpImport
     private static function failed(\Throwable $e): array
     {
         error_log('wge: WordPress import failed: ' . get_class($e) . ': ' . $e->getMessage());
-        return [500, self::refusal('import-failed', '取り込みの途中でサーバーのエラーが起きたため、取り込めませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください')];
+        return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください')];
     }
 
     private static function refusal(string $reason, string $message): array

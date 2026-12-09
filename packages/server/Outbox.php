@@ -72,9 +72,10 @@ final class Outbox
         if ($method === 'HEAD' || $status < 200 || $status === 204 || $status === 304 || headers_sent()) {
             return [];
         }
-        // mod_deflate takes the length away and sends the rest when PHP ends; PHP's own the same.
+        // mod_deflate and mod_brotli take the length away and send the rest when PHP ends; PHP's own the same.
         if (function_exists('apache_setenv')) {
             @apache_setenv('no-gzip', '1');
+            @apache_setenv('no-brotli', '1');
         }
         @ini_set('zlib.output_compression', '0');
         foreach (ob_get_status(true) as $buffer) {

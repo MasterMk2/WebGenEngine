@@ -133,6 +133,11 @@ Listen 8087
 </VirtualHost>
 <VirtualHost *:8086>
     DocumentRoot /var/www/d/cms
+    # Brotli for the browsers that ask for it, as some servers have it: the answers ended before the
+    # notices are sent must not be compressed on the way (docs/design/mail.md §22.3).
+    <IfModule mod_brotli.c>
+        AddOutputFilterByType BROTLI_COMPRESS application/json text/html
+    </IfModule>
 </VirtualHost>
 <VirtualHost *:8087>
     DocumentRoot /var/www/d/site
@@ -150,7 +155,8 @@ php packages/server/fixtures/fake-smtp.php --certificates /tmp/wge-smtp
 chmod -R a+rX /tmp/wge-smtp
 printf 'openssl.cafile = "/tmp/wge-smtp/ca.pem"\n' > /usr/local/etc/php/conf.d/wge-test-smtp.ini
 # mod_headers is not on in php:*-apache: the site's block says nosniff only where it is (standalone.md §8.2).
-a2enmod rewrite headers >/dev/null
+# mod_brotli, for D's editor (above).
+a2enmod rewrite headers brotli >/dev/null
 if [ "$1" = "--serve-here" ]; then
   exec apache2ctl -D FOREGROUND
 fi

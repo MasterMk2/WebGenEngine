@@ -874,6 +874,56 @@ $siteItem = $itemOf(json_decode($sec, true), 'site-scripts');
 check($status === 200 && str_contains($body, 'RAN-SCRIPT') && ($siteItem['state'] ?? null) === 'outside' && array_column($siteItem['detail'] ?? [], 'what') === ['RewriteRule [H=]'], "D: the site's RewriteRule with [H=] runs a picture ({$status}), and the site's item says so: " . json_encode($siteItem));
 file_put_contents($siteHt, $siteHtBytes);
 unlink('/var/www/d/site/x.jpg');
+// The second review of 2026-12-10: four ways Apache read a .htaccess otherwise than the check did.
+// Each runs a file under Apache, and each is found now.
+// N1: comments ending in "\ " (a space after the "\"): Apache does not join the next line to them.
+file_put_contents('/var/www/d/cms/logo.jpg', '<?php echo "RAN-" . "SCRIPT";');
+file_put_contents($htD, "# server settings \\ \nRewriteEngine On\n# server settings \\ \nRewriteRule ^logo\\.jpg$ - [L]\n" . $htBytes . "\n# PHP version \\ \nAddHandler application/x-httpd-php .jpg\n");
+[$status, , $body] = http('GET', "{$d}/logo.jpg");
+$outside = array_values(array_filter($findingsD(), static fn (array $f): bool => $f['kind'] === 'outside'));
+check($status === 200 && str_contains($body, 'RAN-SCRIPT') && array_column($outside[0]['detail'] ?? [], 'what') === ['RewriteEngine', 'RewriteRule', 'AddHandler'], "D: N1 lines after comments ending in \"\\ \" run a picture ({$status}), and are found: " . json_encode($outside));
+unlink('/var/www/d/cms/logo.jpg');
+// N1: the block inside <IfModule !mod_rewrite.c> opened after such a comment: the block never
+// applies (and the editor no longer answers: cron's check, from the command line).
+file_put_contents($htD, "# server settings \\ \n<IfModule !mod_rewrite.c>\n" . $htBytes . "\n</IfModule>\n");
+file_put_contents('/var/www/d/cms/x.php', '<?php echo "RAN-" . "SCRIPT";');
+[$status, , $body] = http('GET', "{$d}/x.php");
+[, $out] = cli(['/tmp/wge-check-d.php', $homeDirD, '/var/www/d/cms', '/var/www/d/site']);
+$got = json_decode($out, true) ?? [];
+$outside = array_values(array_filter($got, static fn (array $f): bool => $f['kind'] === 'outside'));
+check($status === 200 && str_contains($body, 'RAN-SCRIPT') && array_column($outside[0]['detail'] ?? [], 'what') === ['<IfModule>'] && in_array('x.php', array_column($got, 'path'), true), "D: N1 the block switched off after a comment ending in \"\\ \" lets a script run ({$status}), and it is found: " . json_encode($outside));
+unlink('/var/www/d/cms/x.php');
+file_put_contents($htD, $htBytes);
+// N2-N4, the site's folder: a directive before the mark on its line; a RewriteRule's flags in
+// quotes; a section that grants with another Require than "all granted"; a directive's name in
+// quotes, or after a form feed. N2: the mark is not alone on its line, so the item says the block
+// was changed, a script in the folder or not (the block's own lines still refuse that script).
+foreach ([
+    'N2 a directive before the mark' => ['AddHandler application/x-httpd-php .jpg ' . $siteHtBytes, 'x.jpg', null],
+    'N2 a directive before the mark, a script there too' => ['AddHandler application/x-httpd-php .jpg ' . $siteHtBytes, 'x.jpg', null, 'x.php'],
+    'a name in quotes' => [$siteHtBytes . "\"AddHandler\" application/x-httpd-php .jpg\n", 'x.jpg', ['AddHandler']],
+    'a form feed before a name' => [$siteHtBytes . "\fAddHandler application/x-httpd-php .jpg\n", 'x.jpg', ['AddHandler']],
+    'a section in quotes' => [$siteHtBytes . "\"<Files\" \"x.php\">\nRequire all granted\n</Files>\n", 'x.php', ['<Files> Require all granted']],
+    'N3 flags in quotes' => [$siteHtBytes . "RewriteEngine On\nRewriteRule \\.jpg$ - \"[H=application/x-httpd-php]\"\n", 'x.jpg', ['RewriteRule [H=]']],
+    'N3 flags in single quotes' => [$siteHtBytes . "RewriteEngine On\nRewriteRule \\.jpg$ - '[H=application/x-httpd-php]'\n", 'x.jpg', ['RewriteRule [H=]']],
+    'N4 Require expr true' => [$siteHtBytes . "<FilesMatch \"^x\\.php$\">\nRequire expr true\n</FilesMatch>\n", 'x.php', ['<FilesMatch> Require expr true']],
+    'N4 Require method' => [$siteHtBytes . "<Files \"x.php\">\nRequire method GET POST\n</Files>\n", 'x.php', ['<Files> Require method GET']],
+] as $what => $case) {
+    [$text, $file, $whats, $also] = $case + [3 => null];
+    file_put_contents($siteHt, $text);
+    foreach (array_filter([$file, $also]) as $placed) {
+        file_put_contents("/var/www/d/site/{$placed}", '<?php echo "RAN-" . "SCRIPT";');
+    }
+    [$status, , $body] = http('GET', "{$siteD}/{$file}");
+    [, , $sec] = http('GET', "{$d}/api/security", null, $asD);
+    $siteItem = $itemOf(json_decode($sec, true), 'site-scripts');
+    $told = $whats === null ? ($siteItem['level'] ?? null) === 'alert' && ($siteItem['state'] ?? null) === 'changed' : ($siteItem['state'] ?? null) === 'outside' && array_column($siteItem['detail'] ?? [], 'what') === $whats;
+    check($status === 200 && str_contains($body, 'RAN-SCRIPT') && $told, "D: {$what} in the site's .htaccess runs {$file} ({$status}), and the site's item says so: " . json_encode($siteItem));
+    foreach (array_filter([$file, $also]) as $placed) {
+        unlink("/var/www/d/site/{$placed}");
+    }
+}
+file_put_contents($siteHt, $siteHtBytes);
 // A .htaccess of one's own in the quarantine, and a script there.
 $qD = "{$homeDirD}/data/quarantine";
 $qhBytes = (string) file_get_contents("{$qD}/.htaccess");

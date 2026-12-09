@@ -17,6 +17,8 @@
 #   M  E's layout again (localhost:8088, its site localhost:8080), for requests that waited for the state file while
 #      "start again" or the switch ended it (the test holds the lock to put them in that order)
 #   E's editor folder is also served where PHP's errors are shown (localhost:8090), as some servers do
+#   N  as K, run alone afterwards with fileowner among disable_functions (localhost:8079): whose a
+#      folder is cannot be told, so WebGenEngine's folder goes inside and the checks say so
 # Nothing is published outside the container: the ports are its own.
 # Usage: sh packages/server/test-installer.sh            in WSL: in php:8.3-apache (--pull never), and the
 #            page for an old PHP in php:7.0-cli-alpine when that image is there
@@ -60,7 +62,8 @@ php tools/build-rental.php /tmp/kit --home=wge-installer-home >/dev/null
 # the public folders (installer.md §7.2), and "www" would be one.
 rm -rf /srv/wge
 mkdir -p /srv/wge/e/cms /srv/wge/e/public_html /srv/wge/e/ro /srv/wge/f/cms /srv/wge/g/cms /srv/wge/h/cms /srv/wge/h/site /srv/wge/j/web/cms \
-  /srv/wge/k/cms /srv/wge/k/public_html /srv/wge/k/other/public_html /srv/wge/m/cms /srv/wge/m/public_html
+  /srv/wge/k/cms /srv/wge/k/public_html /srv/wge/k/other/public_html /srv/wge/m/cms /srv/wge/m/public_html \
+  /srv/wge/n/cms /srv/wge/n/public_html
 # E: what a server puts in a new public folder by itself (a default page, a line of its own in
 # .htaccess); a link to the site's folder, and a folder PHP may not write to.
 cp /tmp/wge-install.php /srv/wge/e/cms/wge-install.php
@@ -89,10 +92,12 @@ cp /tmp/wge-install.php /srv/wge/j/web/cms/wge-install.php
 cp /tmp/wge-install.php /srv/wge/k/cms/wge-install.php
 # M: as E.
 cp /tmp/wge-install.php /srv/wge/m/cms/wge-install.php
-chown -R www-data:www-data /srv/wge/e /srv/wge/f /srv/wge/g /srv/wge/h /srv/wge/j/web /srv/wge/k/cms /srv/wge/k/public_html /srv/wge/m
+# N: as K (the folder above is root's, anyone may write it), for the part run with fileowner disabled.
+cp /tmp/wge-install.php /srv/wge/n/cms/wge-install.php
+chown -R www-data:www-data /srv/wge/e /srv/wge/f /srv/wge/g /srv/wge/h /srv/wge/j/web /srv/wge/k/cms /srv/wge/k/public_html /srv/wge/m /srv/wge/n/cms /srv/wge/n/public_html
 chown root:root /srv/wge /srv/wge/e/ro /srv/wge/j /srv/wge/k /srv/wge/k/other /srv/wge/k/other/public_html
 chmod 755 /srv/wge /srv/wge/e/ro /srv/wge/j /srv/wge/k/other
-chmod 1777 /srv/wge/k
+chmod 1777 /srv/wge/k /srv/wge/n
 chmod 777 /srv/wge/k/other/public_html
 
 cat > /etc/apache2/sites-enabled/wge-installer.conf <<'EOF'
@@ -105,6 +110,7 @@ Listen 8096
 Listen 8097
 Listen 8098
 Listen 8080
+Listen 8079
 Listen 8088
 Listen 8089
 Listen 8090
@@ -116,6 +122,9 @@ Listen 8090
 </Directory>
 <VirtualHost *:8088>
     DocumentRoot /srv/wge/m/cms
+</VirtualHost>
+<VirtualHost *:8079>
+    DocumentRoot /srv/wge/n/cms
 </VirtualHost>
 <VirtualHost *:8080>
     DocumentRoot /srv/wge/m/public_html
@@ -167,5 +176,17 @@ done
 
 status=0
 php -d error_reporting=-1 -d display_errors=1 packages/server/test-installer.php || status=1
+
+# N alone, once more, with fileowner among disable_functions (as a rental server may have it).
+printf 'disable_functions = fileowner\n' > /usr/local/etc/php/conf.d/wge-test-no-fileowner.ini
+apache2ctl restart
+for i in $(seq 1 30); do
+  if curl -s -o /dev/null http://localhost:8079/; then
+    break
+  fi
+  sleep 1
+done
+php -d error_reporting=-1 -d display_errors=1 packages/server/test-installer.php --no-fileowner || status=1
+rm -f /usr/local/etc/php/conf.d/wge-test-no-fileowner.ini
 apache2ctl stop
 exit $status
