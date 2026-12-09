@@ -6,9 +6,9 @@
 // passes an image field's own longer side (data.md §9.14).
 
 import { fitWithin } from './posts-core.mjs';
-import { halvings, IMAGE_MAX, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, uploadPlan } from './media-core.mjs';
+import { halvings, IMAGE_MAX, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, uploadName, uploadPlan } from './media-core.mjs';
 
-export { IMAGE_MAX };
+export { IMAGE_MAX, uploadName };
 
 /** The picture to send for `file`: the file itself, or a smaller PNG or JPEG of it (a Blob). */
 export async function imageForUpload(file, maxSide = MAX_SIDE) {

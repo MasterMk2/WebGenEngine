@@ -7,7 +7,7 @@
 
 import { field, fieldNote, h, status, text } from './admin-dom.mjs';
 import { searchValue } from './editions-core.mjs';
-import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
+import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, said, showAccount } from './session.mjs';
 import {
   ANALYTICS_BLOCKED, ANALYTICS_PRIVACY, ANALYTICS_WHY, analyticsState, CHOICES, FIELDS, KIND_WORDS, KINDS, kindNote, MAX_SIDES, mediaSetting, pastedValue, previewOf,
@@ -15,6 +15,9 @@ import {
 } from './settings-core.mjs';
 
 const $ = (id) => document.getElementById(id);
+// The uploaded files to choose the icon and share picture from (media.md §4.2): a module of its own,
+// loaded so that where it cannot be, the pictures are chosen by uploading only, as before.
+const mediaUi = await import('./media-library.mjs').catch(() => null);
 
 let loaded = null;
 // What the form holds now, and the kind chosen.
@@ -64,10 +67,12 @@ function pictureField(key, label, hint, readOnly) {
   const img = h('img', { alt: '', hidden: true });
   const shown = h('span', { class: 'site-image-path' });
   const choose = h('button', { type: 'button', text: '画像を選択…', disabled: readOnly });
+  // One uploaded before (media.md §4.2), where the list's module could be loaded.
+  const pick = mediaUi ? h('button', { type: 'button', text: 'メディアから選択…', disabled: readOnly }) : null;
   const clear = h('button', { type: 'button', text: '削除', hidden: true, disabled: readOnly });
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true, tabindex: '-1' });
   const note = h('p', { class: 'posts-hint', id: `${key}-note`, text: hint });
-  const el = h('div', { class: 'form-field site-image' }, text('span', 'form-label', label), h('div', { class: `site-image-box ${key}` }, img, shown), h('div', { class: 'entry-image-buttons' }, choose, clear, file), note);
+  const el = h('div', { class: 'form-field site-image' }, text('span', 'form-label', label), h('div', { class: `site-image-box ${key}` }, img, shown), h('div', { class: 'entry-image-buttons' }, choose, pick, clear, file), note);
   choose.setAttribute('aria-describedby', note.id);
   let now = '';
   // A picture that does not come (not in the site's folder yet, or another server's that is down): its path instead.
@@ -86,6 +91,15 @@ function pictureField(key, label, hint, readOnly) {
     clear.hidden = value === '' || readOnly;
   };
   choose.addEventListener('click', () => file.click());
+  pick?.addEventListener('click', async () => {
+    const chosen = await mediaUi.chooseMedia({ kind: 'image', target: 'setting', current: draft[key] ?? '', maxSide: MAX_SIDES[key], opener: pick });
+    if (!chosen) return;
+    fieldNote(null, note, null);
+    note.textContent = '「保存」を押すと、この画像に変更されます。';
+    draft[key] = chosen.value;
+    set(chosen.value);
+    sync();
+  });
   clear.addEventListener('click', () => {
     draft[key] = '';
     set('');
@@ -109,7 +123,7 @@ function pictureField(key, label, hint, readOnly) {
       fieldNote(null, note, '画像が大きすぎます（2.5MB まで）。小さくしてから選んでください。');
       return;
     }
-    const res = await call('/media', { data: await base64Of(blob) });
+    const res = await call('/media', { data: await base64Of(blob), name: uploadName(picked) });
     const value = res.ok === true ? mediaSetting(res.src) : null;
     if (value === null) {
       const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。', 'too-large': '画像が大きすぎます（2.5MB まで）。' }[res.reason];

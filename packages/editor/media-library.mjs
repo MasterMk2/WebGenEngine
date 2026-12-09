@@ -1,0 +1,341 @@
+// The uploaded pictures and PDFs (docs/design/media.md §4): the window to choose one again from the
+// fields that take one (「メディアから選択…」), and the media page (media.html) to see where each is
+// used and delete those nothing uses. What is shown is decided in media-library-core.mjs.
+// Loaded with import() by the editor, the list of pages and the site's settings, so that a front which
+// passes the editor's files one by one, and not this one yet, leaves them as they were (no button).
+
+import { h, status, text } from './admin-dom.mjs';
+import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
+import {
+  cannotDelete, chosenValue, countWords, dateWords, deleteQuestion, deleteRefusal, dimensionWords, emptyWords, filterFiles, isValueOf,
+  listRefusal, PAGE_SIZE, readFiles, shownName, sizeWords, tileLabel, uploadRefusal, usageLines, usageSummary,
+} from './media-library-core.mjs';
+
+const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
+
+/** The save API's answer, or a refusal in its form (network, or a page that is not the API's). */
+export async function call(path, body) {
+  try {
+    const res = await fetch(`../api${path}`, body === undefined ? { cache: 'no-store' } : { method: 'POST', cache: 'no-store', headers, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => null);
+    return data?.wge === 1 ? data : { ok: false, reason: 'blocked' };
+  } catch {
+    return { ok: false, reason: 'network' };
+  }
+}
+
+const IMAGE_TYPES = 'image/jpeg,image/png,image/webp,image/gif';
+const PDF_TYPES = 'application/pdf,.pdf';
+const isPdf = (file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+
+/**
+ * Uploads `file` as the fields do: a picture made smaller first (blog.md §11, to `maxSide`), a PDF as it
+ * is, each with its own name (media.md §2.2). The server's answer, or { ok: false, words } saying why not.
+ */
+export async function upload(file, { kind = isPdf(file) ? 'document' : 'image', maxSide } = {}) {
+  let blob = file;
+  if (kind === 'document') {
+    if (!isPdf(file)) return { ok: false, words: 'この形式は使えません。PDF を選んでください。' };
+    if (file.size > IMAGE_MAX) return { ok: false, words: 'PDF が大きすぎます（2.5MB まで）。ページを分けるか、小さくしてから選んでください。' };
+  } else {
+    try {
+      blob = await imageForUpload(file, maxSide);
+    } catch {
+      return { ok: false, words: 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください。' };
+    }
+    if (blob.size > IMAGE_MAX) return { ok: false, words: '画像が大きすぎます（2.5MB まで）。小さくしてから選んでください。' };
+  }
+  const res = await call('/media', { data: await base64Of(blob), ...(kind === 'document' ? { kind } : {}), name: uploadName(file) });
+  if (res.ok === true && typeof res.src === 'string') return res;
+  const words = typeof res.message === 'string' && res.message !== '' ? res.message : uploadRefusal(res, kind) ?? (res.reason === 'network' ? 'サーバーに接続できませんでした。接続を確認して、もう一度選んでください。' : 'アップロードできませんでした。もう一度選んでください。');
+  return { ...res, ok: false, words };
+}
+
+// ------------------------------------------------------------ the tiles
+
+/** A tile: the picture as it is, shown small (no smaller copies are made, media.md §2.5), or a PDF's mark; its name. */
+function tile(f, current, onPick) {
+  const thumb = f.kind === 'image'
+    ? h('img', { src: f.src, alt: '', loading: 'lazy', decoding: 'async', ...(f.width && f.height ? { width: String(f.width), height: String(f.height) } : {}) })
+    : text('span', 'media-pdf', 'PDF');
+  const button = h('button', { type: 'button', class: 'media-tile', title: shownName(f), onclick: () => onPick(f) },
+    h('span', { class: 'media-thumb' }, thumb),
+    text('span', 'media-name', shownName(f)),
+    text('span', 'media-meta', f.kind === 'document' ? sizeWords(f.bytes) : dimensionWords(f) || sizeWords(f.bytes)));
+  button.setAttribute('aria-label', tileLabel(f, current));
+  if (isValueOf(current, f)) {
+    button.setAttribute('aria-current', 'true');
+    button.prepend(text('span', 'media-current', '選択中'));
+  }
+  return h('li', {}, button);
+}
+
+/**
+ * A grid of tiles PAGE_SIZE at a time, with 「さらに表示」, the count and what is said when none is
+ * shown; draw() again with new files or words keeps nothing of before.
+ */
+function grid({ onPick, current = '' }) {
+  const count = h('p', { class: 'media-count', 'aria-live': 'polite' });
+  const list = h('ul', { class: 'media-grid' });
+  const empty = h('p', { class: 'media-empty', hidden: true });
+  const more = h('button', { type: 'button', class: 'media-more', hidden: true });
+  let shown = [];
+  let upTo = PAGE_SIZE;
+  const fill = () => {
+    list.replaceChildren(...shown.slice(0, upTo).map((f) => tile(f, current, onPick)));
+    const left = shown.length - Math.min(upTo, shown.length);
+    more.hidden = left <= 0;
+    more.textContent = `さらに表示（残り ${left} 件）`;
+  };
+  more.addEventListener('click', () => {
+    const first = upTo;
+    upTo += PAGE_SIZE;
+    fill();
+    // The keyboard goes on to the first tile added.
+    list.children[first]?.querySelector('button')?.focus();
+  });
+  return {
+    el: h('div', { class: 'media-list' }, count, list, empty, more),
+    draw(files, { query, kind, all }) {
+      shown = files;
+      upTo = PAGE_SIZE;
+      count.textContent = all === 0 ? '' : countWords(files.length, all);
+      empty.hidden = files.length > 0;
+      empty.textContent = files.length > 0 ? '' : emptyWords({ all, query, kind });
+      fill();
+    },
+    firstTile: () => list.querySelector('button'),
+  };
+}
+
+// ------------------------------------------------------------ the window to choose one
+
+/**
+ * Opens the window to choose an uploaded picture (`kind` 'image') or PDF ('document'), or to upload a
+ * new one there (to `maxSide`). `current` is the field's value now, marked 「選択中」. Resolves with what
+ * was chosen ({ file, src, width?, height?, name } as an upload's answer, media-library-core.mjs
+ * chosenValue) or null when closed; the keyboard goes back to `opener`.
+ */
+export function chooseMedia({ kind = 'image', current = '', maxSide, opener = document.activeElement, target = kind } = {}) {
+  return new Promise((resolve) => {
+    // Latin letters with a space either side, as the screens write 「PDF を選択…」.
+    const what = kind === 'document' ? 'PDF ' : '画像';
+    const titleId = `media-title-${Math.random().toString(36).slice(2)}`;
+    const title = h('h2', { id: titleId, tabindex: '-1', text: `メディアから${kind === 'document' ? ' PDF ' : '画像'}を選択` });
+    const filter = h('input', { type: 'search', autocomplete: 'off', spellcheck: 'false' });
+    const filterId = `${titleId}-filter`;
+    filter.id = filterId;
+    const file = h('input', { type: 'file', accept: kind === 'document' ? PDF_TYPES : IMAGE_TYPES, hidden: true, tabindex: '-1' });
+    const add = h('button', { type: 'button', text: '新しくアップロード…', onclick: () => file.click() });
+    const line = h('p', { class: 'posts-status', role: 'status', 'aria-live': 'polite' });
+    const cancel = h('button', { type: 'button', text: 'キャンセル', onclick: () => close(null) });
+    let files = [];
+    let done = false;
+    const close = (value) => {
+      if (done) return;
+      done = true;
+      dialog.close();
+      dialog.remove();
+      opener?.focus?.();
+      resolve(value);
+    };
+    const pick = (f) => close(chosenValue(f, target));
+    const tiles = grid({ onPick: pick, current });
+    const draw = () => {
+      const all = files.filter((f) => f.kind === kind);
+      tiles.draw(filterFiles(all, { query: filter.value, kind }), { query: filter.value, kind, all: all.length });
+    };
+    // data-keeps-editing: in the editor, a click here leaves the link box open and the words being edited (editor.mjs).
+    const dialog = h('dialog', { class: 'media-dialog', 'aria-labelledby': titleId, 'data-keeps-editing': '' },
+      h('div', { class: 'media-dialog-head' }, title, cancel),
+      h('div', { class: 'media-tools' },
+        h('div', { class: 'media-filter' }, h('label', { for: filterId, text: 'ファイル名で絞り込み' }), filter),
+        h('div', { class: 'media-add' }, add, file)),
+      line,
+      tiles.el);
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      close(null);
+    });
+    filter.addEventListener('input', draw);
+    file.addEventListener('change', async () => {
+      const chosen = file.files?.[0];
+      file.value = '';
+      if (!chosen) return;
+      add.disabled = true;
+      status(line, `${what}をアップロードしています…`);
+      const res = await upload(chosen, { kind, maxSide });
+      add.disabled = false;
+      if (!res.ok) {
+        status(line, res.words, 'error');
+        return;
+      }
+      // Uploaded here, it is what was chosen (as 「画像を選択…」 does).
+      const uploaded = readFiles({ ok: true, files: [{ file: res.src.slice('../media/'.length), src: res.src, name: uploadName(chosen), width: res.width, height: res.height }] })?.[0];
+      if (uploaded) pick(uploaded);
+      else status(line, 'アップロードできませんでした。もう一度選んでください。', 'error');
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    // The keyboard in the words to look for, but where a finger types (the screen's keyboard would cover the tiles).
+    if (matchMedia('(pointer: fine)').matches) filter.focus();
+    else title.focus();
+    status(line, '読み込んでいます…');
+    call('/media').then((res) => {
+      if (done) return;
+      const read = readFiles(res);
+      if (read === null) {
+        status(line, listRefusal(res), 'error');
+        tiles.draw([], { query: '', kind, all: 0 });
+        return;
+      }
+      files = read;
+      status(line, '');
+      draw();
+    });
+  });
+}
+
+// ------------------------------------------------------------ the media page (media.html)
+
+/**
+ * The media page: every uploaded file, to look for by name and kind, upload more, and see one's
+ * details, where it is used, and delete it when nothing uses it (editors and admins; media.md §4.3).
+ * `canDelete` says whether the one signed in may (null: no accounts here, the server decides).
+ */
+export async function mediaPage({ root, line, canDelete = null }) {
+  let files = [];
+  let deletable = true;
+  const filter = h('input', { type: 'search', id: 'media-filter', autocomplete: 'off', spellcheck: 'false' });
+  const kind = h('select', { id: 'media-kind' }, h('option', { value: 'all', text: 'すべて' }), h('option', { value: 'image', text: '画像' }), h('option', { value: 'document', text: 'PDF' }));
+  const file = h('input', { type: 'file', accept: `${IMAGE_TYPES},${PDF_TYPES}`, multiple: true, hidden: true, tabindex: '-1' });
+  const add = h('button', { type: 'button', class: 'primary', text: '新しくアップロード…', onclick: () => file.click() });
+  const tiles = grid({ onPick: (f) => details(f) });
+  const draw = () => tiles.draw(filterFiles(files, { query: filter.value, kind: kind.value }), { query: filter.value, kind: kind.value, all: files.filter((f) => kind.value === 'all' || f.kind === kind.value).length });
+  root.replaceChildren(
+    h('div', { class: 'media-tools' },
+      h('div', { class: 'media-filter' }, h('label', { for: 'media-filter', text: 'ファイル名で絞り込み' }), filter),
+      h('div', { class: 'media-kind' }, h('label', { for: 'media-kind', text: '種類' }), kind),
+      h('div', { class: 'media-add' }, add, file)),
+    tiles.el);
+  filter.addEventListener('input', draw);
+  kind.addEventListener('change', draw);
+
+  async function load() {
+    const res = await call('/media');
+    const read = readFiles(res);
+    if (read === null) {
+      status(line, listRefusal(res), 'error');
+      return false;
+    }
+    files = read;
+    deletable = res.deletable !== false;
+    draw();
+    return true;
+  }
+
+  file.addEventListener('change', async () => {
+    const chosen = [...(file.files ?? [])];
+    file.value = '';
+    if (chosen.length === 0) return;
+    add.disabled = true;
+    const failed = [];
+    for (const [i, one] of chosen.entries()) {
+      status(line, chosen.length === 1 ? `「${uploadName(one)}」をアップロードしています…` : `${chosen.length} 件中 ${i + 1} 件目をアップロードしています…`);
+      const res = await upload(one);
+      if (!res.ok) failed.push(`「${uploadName(one)}」：${res.words}`);
+    }
+    add.disabled = false;
+    await load();
+    const ok = chosen.length - failed.length;
+    if (failed.length === 0) status(line, `${ok} 件をアップロードしました。`, 'ok');
+    else status(line, `${ok > 0 ? `${ok} 件をアップロードしました。` : ''}${failed.length} 件はアップロードできませんでした。${failed.join(' ')}`, 'error');
+  });
+
+  // One file's details in a window: what it is, where it is used, and deleting it.
+  function details(f) {
+    const opener = document.activeElement;
+    const titleId = 'media-detail-title';
+    const preview = f.kind === 'image' ? h('img', { src: f.src, alt: '', ...(f.width && f.height ? { width: String(f.width), height: String(f.height) } : {}) }) : text('span', 'media-pdf', 'PDF');
+    const facts = h('dl', { class: 'media-facts' },
+      ...[
+        ['ファイル名', shownName(f)],
+        ['種類', f.kind === 'document' ? 'PDF' : '画像'],
+        ['大きさ', sizeWords(f.bytes)],
+        ...(dimensionWords(f) ? [['幅と高さ', `${dimensionWords(f)} ピクセル`]] : []),
+        ['アップロード日', dateWords(f.at)],
+        ['使用状況', usageSummary(f)],
+      ].map(([k, v]) => h('div', {}, text('dt', '', k), text('dd', '', v))));
+    const lines = usageLines(f);
+    const uses = lines.length > 0 ? h('ul', { class: 'media-uses' }, ...lines.map((l) => text('li', '', l))) : null;
+    const said = h('p', { class: 'posts-status', role: 'status', 'aria-live': 'polite' });
+    const close = h('button', { type: 'button', text: '閉じる' });
+    const actions = h('div', { class: 'media-actions' });
+    const why = cannotDelete(f);
+    const mayDelete = deletable && canDelete !== false;
+    const remove = h('button', { type: 'button', class: 'danger needs-publish', text: '完全に削除', disabled: why !== null });
+    if (why !== null) remove.setAttribute('aria-describedby', 'media-cannot');
+    if (mayDelete) actions.append(remove);
+    actions.append(close);
+    const dialog = h('dialog', { class: 'media-dialog media-detail', 'aria-labelledby': titleId },
+      h('h2', { id: titleId, text: shownName(f) }),
+      h('div', { class: 'media-preview' }, preview),
+      facts,
+      uses,
+      mayDelete && why !== null ? h('p', { class: 'posts-hint', id: 'media-cannot', text: why }) : null,
+      said,
+      actions);
+    const shut = () => {
+      dialog.close();
+      dialog.remove();
+      opener?.focus?.();
+    };
+    close.addEventListener('click', shut);
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      shut();
+    });
+    // Asked in place (no second window): the question, then 「削除」 or 「キャンセル」.
+    remove.addEventListener('click', () => {
+      const yes = h('button', { type: 'button', class: 'danger', text: '削除' });
+      const no = h('button', { type: 'button', text: 'キャンセル' });
+      const question = text('p', 'media-question', deleteQuestion(f));
+      actions.replaceChildren(yes, no);
+      actions.before(question);
+      no.addEventListener('click', () => {
+        question.remove();
+        actions.replaceChildren(remove, close);
+        remove.focus();
+      });
+      yes.addEventListener('click', async () => {
+        yes.disabled = true;
+        no.disabled = true;
+        const res = await call(`/media/${f.file}/delete`, {});
+        if (res.ok === true) {
+          shut();
+          await load();
+          status(line, `「${shownName(f)}」を削除しました。`, 'ok');
+          tiles.firstTile()?.focus();
+          return;
+        }
+        const words = deleteRefusal(res);
+        if (words !== null) {
+          shut();
+          await load();
+          status(line, words, 'error');
+          return;
+        }
+        yes.disabled = false;
+        no.disabled = false;
+        status(said, typeof res.message === 'string' && res.message !== '' ? res.message : '削除できませんでした。もう一度試してください。', 'error');
+      });
+      no.focus();
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    close.focus();
+  }
+
+  status(line, '読み込んでいます…');
+  if (await load()) status(line, '');
+}
