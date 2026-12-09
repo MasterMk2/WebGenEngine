@@ -8,6 +8,7 @@ import { field, fieldNote, h, status, text } from './admin-dom.mjs';
 import { call, editionNote, holdWhile, settle, thisEdition } from './edition-page.mjs';
 import { manageRefusal } from './editions-core.mjs';
 import { mountPalette } from './theme-palette.mjs';
+import { mountImport } from './theme-import.mjs';
 import {
   colorForPicker, colorFromPicker, markedOptional, otherProblem, readTheme, sameJson, themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeValue,
   withDefaults, withThemeValue,
@@ -30,6 +31,8 @@ let tried = false;
 let sending = false;
 // The part for choosing a scheme, a main colour and the looks (theme-palette.mjs; palettes.md §4).
 let palette = null;
+// The part that reads a WordPress theme's theme.json into the draft (theme-import.mjs; theme-import.md §5).
+let importer = null;
 
 const dirty = () => draft !== null && !sameJson(base, draft);
 holdWhile(dirty);
@@ -121,6 +124,7 @@ function sync() {
   // A field said to be wrong is in sight (the detailed settings open), so that saving can go to it.
   if (Object.values(inputs).some((x) => x.note.classList.contains('problem'))) $('more').open = true;
   palette?.update(draft, { sending });
+  importer?.update(draft, { sending });
   return { problems, other };
 }
 
@@ -150,6 +154,18 @@ function render() {
       fill();
     },
     colorWord: (k) => fields.find((f) => f.key === `color.${k}`)?.label ?? k,
+  });
+  importer = mountImport({
+    host: $('import-body'),
+    schema,
+    defaults: loaded.defaults,
+    readOnly,
+    getDraft: () => draft,
+    setDraft: (next) => {
+      draft = next;
+      fill();
+    },
+    fieldWords: (k) => fields.find((f) => f.key === k)?.label ?? k,
   });
   $('actions').hidden = readOnly;
   status($('save-status'), '');
