@@ -836,7 +836,7 @@ function wgi_progress($state)
     if (empty($state['home'])) {
         return array('stage' => 'site');
     }
-    $p = array('siteUrl' => $state['siteUrl'], 'site' => $state['siteLabel'], 'inside' => $state['home']['inside'], 'siteHttp' => wgi_site_http($state['siteUrl']));
+    $p = array('siteUrl' => $state['siteUrl'], 'site' => $state['siteLabel'], 'inside' => $state['home']['inside']);
     if (empty($state['checked'])) {
         $p['stage'] = 'check';
         $p['probes'] = wgi_probes($state);
@@ -881,14 +881,14 @@ function wgi_editor_url($value)
     return $m[1] . '://' . $host . $m[3];
 }
 
-// The site's address: http(s)://host[:port]/[folders/], plain names. http:// is taken (a site whose
-// SSL is not on yet is still set up); the screen advises https:// then (wgi_site_http). Never the
-// editor's own address nor one under it: the editor answers everything there (its .htaccess sends
-// every request to index.php), so the site would never be seen. An address, or why not:
-// [reason, message], the message saying what is taken here.
+// The site's address: http(s)://host[:port]/[folders/], plain names; http:// only for a local host.
+// Never the editor's own address nor one under it: the editor answers everything there (its
+// .htaccess sends every request to index.php), so the site would never be seen. An address, or
+// why not: [reason, message], the message saying what is taken here.
 function wgi_site_url($value, $editorUrl)
 {
-    $form = '公開サイトのアドレスは「https://」か「http://」で始まる形で入力してください（例: https://example.com/）。';
+    $form = '公開サイトのアドレスは「https://」で始まる形で入力してください（例: https://example.com/）。'
+        . (wgi_local(wgi_host()) ? 'このパソコンの中で試すときは「http://localhost」なども使えます。' : '');
     if (!is_string($value) || strlen($value) > 300) {
         return array('site-url', $form);
     }
@@ -898,6 +898,9 @@ function wgi_site_url($value, $editorUrl)
     }
     $scheme = strtolower($m[1]);
     $host = strtolower($m[2]);
+    if ($scheme === 'http' && !wgi_local($host)) {
+        return array('site-url-http', '公開サイトのアドレスに「http://」は使えません。「https://」で始まるアドレスを入力してください（サーバーの管理画面で、そのドメインの SSL を有効にします）。');
+    }
     $path = isset($m[4]) && $m[4] !== '' ? $m[4] : '/';
     if (substr($path, -1) !== '/') {
         $path .= '/';
@@ -913,13 +916,6 @@ function wgi_site_url($value, $editorUrl)
         return array('site-url-editor', '公開サイトのアドレスに、編集画面のアドレス（' . $editorUrl . '）やその下は使えません。そこは編集画面が使うため、公開サイトが表示されません。公開サイトのアドレス（例: https://example.com/）を入力してください。');
     }
     return $url;
-}
-
-// A site's address of http:// on a host of the net (not this computer): taken, with the advice to
-// turn SSL on (§7.1).
-function wgi_site_http($url)
-{
-    return preg_match('#^http://([^/:]+|\[[^\]]+\])#i', $url, $m) === 1 && !wgi_local(strtolower($m[1]));
 }
 
 // Where an address points, whatever the scheme says: host, a port other than the scheme's own, path.
@@ -1151,8 +1147,7 @@ function wgi_do_checked($in, $kit, $state)
         return wgi_fail(409, 'home', '公開フォルダの中に置いた WebGenEngine のフォルダが、ブラウザから読み取れる状態です。このサーバーでは、WebGenEngine のデータを安全に置けません。', $state);
     }
     if (!$saw('image') && !$saw('siteAnyway')) {
-        return wgi_fail(409, 'site-image', '公開サイトのアドレス（' . $state['siteUrl'] . '）で、選んだフォルダのファイルを表示できませんでした。アドレスかフォルダが違う可能性があります。新しいドメインで、まだ表示の準備ができていない場合は、このまま進めます。'
-            . (wgi_site_http($state['siteUrl']) ? 'なお、http:// のアドレスは、https:// で開いたこの画面からは確かめられないことがあります（ブラウザが読み込みを止めるため）。' : ''), $state);
+        return wgi_fail(409, 'site-image', '公開サイトのアドレス（' . $state['siteUrl'] . '）で、選んだフォルダのファイルを表示できませんでした。アドレスかフォルダが違う可能性があります。新しいドメインで、まだ表示の準備ができていない場合は、このまま進めます。', $state);
     }
     wgi_remove_tree(wgi_dir() . '/' . $state['check']['name']);
     @unlink($state['siteDir'] . '/' . $state['check']['gif']);
@@ -1506,7 +1501,6 @@ summary { cursor: pointer; color: var(--accent); }
   <section id="s-install" hidden aria-labelledby="h-install">
     <h1 id="h-install" tabindex="-1">設置</h1>
     <p id="install-where" class="hint"></p>
-    <p class="problem notice" id="install-http" hidden>公開サイトのアドレスが http:// のままです。http:// のページは通信が暗号化されず、ブラウザに「保護されていない通信」などと表示されます。サーバーの管理画面でこのドメインの SSL を有効にし、https:// にすることをおすすめします。設置はこのまま進められます。あとから https:// にするときは、WebGenEngine のフォルダの settings.php の siteUrl を書き換えます。</p>
     <ol class="tasks">
       <li id="t-check">サーバーの設定を確認</li>
       <li id="t-extract">ファイルを展開して照合 <span id="extract-count"></span><progress id="extract-progress" max="1" value="0" hidden></progress></li>
@@ -1777,7 +1771,6 @@ summary { cursor: pointer; color: var(--accent); }
     if (busy) return;
     setBusy(true);
     $('install-problem').hidden = true;
-    $('install-http').hidden = !p.siteHttp;
     $('install-where').textContent = `公開サイト: ${p.siteUrl}（${p.site}）。WebGenEngine のフォルダは${p.inside ? 'この編集画面のフォルダの中に置き、ブラウザから読み取れないことを確認します。' : '公開フォルダの外に置きます（ほかのサイトの公開フォルダの中に当たる場合も、.htaccess で読み取りを禁止しています）。'}`;
     try { await steps(p); } finally { setBusy(false); }
   }
