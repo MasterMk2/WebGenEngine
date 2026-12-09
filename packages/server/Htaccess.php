@@ -22,6 +22,13 @@ final class Htaccess
     private const NOT_FOUND = '#^/(?:[A-Za-z0-9._~-]+/)*404\.html$#D';
     /** An ErrorDocument for 404 of the operator's own, outside WebGenEngine's block. */
     private const OWN_NOT_FOUND = '/^[ \t]*ErrorDocument[ \t]+404[ \t]/mi';
+    /**
+     * The lines at the end of the site's block since 2026-12-10 (site()). A block that is all the rest
+     * of site() is the one written before: the security status takes it as WebGenEngine's still, and
+     * the next publish writes it again (standalone.md §8.2).
+     */
+    public const SITE_NOSNIFF = "# A browser takes each file for the type it is served as, never for another it may look like.\n"
+        . "<IfModule mod_headers.c>\nHeader unset X-Content-Type-Options\nHeader always set X-Content-Type-Options nosniff\n</IfModule>\n";
 
     /**
      * WebGenEngine's own folder and its data: nothing is given out, wherever the folder is put.
@@ -95,11 +102,7 @@ final class Htaccess
             '<FilesMatch "^\.">',
             'Require all denied',
             '</FilesMatch>',
-            '# A browser takes each file for the type it is served as, never for another it may look like.',
-            '<IfModule mod_headers.c>',
-            'Header unset X-Content-Type-Options',
-            'Header always set X-Content-Type-Options nosniff',
-            '</IfModule>',
+            ...explode("\n", rtrim(self::SITE_NOSNIFF, "\n")),
         ]);
     }
 
