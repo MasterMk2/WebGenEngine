@@ -4,7 +4,7 @@
 // Spec: docs/design/editor.md.
 import { createSourceFormat, SourceError, EditError } from '../source/js/source-format.mjs';
 import { createRenderer } from '../source/js/render.mjs';
-import { slotIndex, slotGuide, nearEdge, moveArgs } from './slots.mjs';
+import { slotIndex, slotGuide, nearEdge, moveArgs, slotGuides, placeAfterDrop, placeWords, alignGuide, dropWords } from './slots.mjs';
 import { inlineFromDom } from './inline-dom.mjs';
 import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
@@ -102,6 +102,9 @@ const fontsUi = await Promise.all([import('./design-core.mjs'), import('../sourc
 const insertUi = await Promise.all([import('./insert-menu.mjs'), import('./patterns.mjs')])
   .then(([menu, patterns]) => ({ menu, patterns }))
   .catch(() => null);
+// The layout check (docs/design/align.md §3): a module of its own, loaded the same way; without it the
+// toolbar's button stays hidden.
+const alignUi = await import('./align-core.mjs').catch(() => null);
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
   Stack: { type: 'Stack', props: { gap: 'md' }, children: [] },
@@ -396,6 +399,7 @@ function render() {
   ].join('\n');
   renderProps();
   renderBackdrop();
+  renderLayoutCheck();
   $('undo').disabled = state.undo.length === 0;
   $('redo').disabled = state.redo.length === 0;
 }
@@ -518,8 +522,8 @@ function addBox(cls, rect, text) {
 
 function addGuide(g, cls = '') {
   const line = document.createElement('div');
-  line.className = `guide ${cls}`;
   const vertical = g.x1 === g.x2;
+  line.className = `guide ${cls} ${vertical ? 'v' : 'h'}`;
   Object.assign(line.style, vertical
     ? { left: `${g.x1 - 1.5}px`, top: `${g.y1}px`, width: '3px', height: `${g.y2 - g.y1}px` }
     : { left: `${g.x1}px`, top: `${g.y1 - 1.5}px`, width: `${g.x2 - g.x1}px`, height: '3px' });
@@ -533,13 +537,19 @@ function drawOverlay(drag = null) {
   if (drag) {
     if (drag.target) {
       addBox('target', drag.target.rect);
+      // Every slot faintly and the group's alignment dashed, under the slot it snaps to (align.md §2).
+      for (const g of drag.hints?.slots ?? []) addGuide(g, 'slot');
+      for (const g of drag.hints?.lines ?? []) addGuide(g, 'align');
       addGuide(drag.target.guide);
     }
     const ghost = document.createElement('div');
     ghost.className = 'ghost';
-    ghost.textContent = drag.target ? `${NAMES[drag.type]} → ${NAMES[drag.target.type]}の ${drag.target.slot + 1} 番目` : `${NAMES[drag.type]}（ここには置けません）`;
+    ghost.textContent = drag.target ? drag.hints?.words ?? `${NAMES[drag.type]} → ${NAMES[drag.target.type]}の ${drag.target.slot + 1} 番目` : `${NAMES[drag.type]}（ここには置けません）`;
     Object.assign(ghost.style, { left: `${drag.point.x}px`, top: `${drag.point.y}px` });
     overlay.append(ghost);
+    // The words stay in the preview: near its right edge they go to the pointer's left.
+    const over = drag.point.x + 12 + ghost.offsetWidth - (overlay.clientWidth - 4);
+    if (over > 0) ghost.style.left = `${Math.max(-8, drag.point.x - over)}px`;
     return;
   }
   if (state.hover && !samePath(state.hover, state.selected)) {
@@ -586,7 +596,45 @@ function dropTarget(from, point) {
   // that shows where, when it has none yet.
   const head = containerEl.querySelector(':scope > .wge-details-summary')?.getBoundingClientRect();
   const area = head ? { left: rect.left, right: rect.right, top: head.bottom, bottom: rect.bottom } : rect;
-  return { parent, index, slot: k, type: node.type, rect, guide: slotGuide(axis, area, rects, k) };
+  return { parent, index, slot: k, type: node.type, rect, guide: slotGuide(axis, area, rects, k), el: containerEl, kids, rects, axis, area };
+}
+
+// What a drag shows besides the box and the line (align.md §2): every slot of the box, the line its
+// group lines blocks up on, and where the block will be, in words.
+function dragHints(from, t) {
+  const node = nodeAt(state.doc, t.parent);
+  const props = node.props ?? {};
+  const cs = t.el.ownerDocument.defaultView.getComputedStyle(t.el);
+  const px = (v) => parseFloat(v) || 0;
+  const room = {
+    left: t.rect.left + px(cs.borderLeftWidth) + px(cs.paddingLeft),
+    right: t.rect.right - px(cs.borderRightWidth) - px(cs.paddingRight),
+    top: t.rect.top + px(cs.borderTopWidth) + px(cs.paddingTop),
+    bottom: t.rect.bottom - px(cs.borderBottomWidth) - px(cs.paddingBottom),
+  };
+  const align = alignGuide(node.type, props, room);
+  const self = t.kids.findIndex((el) => el.dataset.wgePath === pathKey(from));
+  // A grid's rows and columns as shown: one column on a phone's width, whatever its own number.
+  const shown = node.type === 'Grid' ? { columns: String(cs.gridTemplateColumns.split(' ').filter(Boolean).length || props.columns) } : props;
+  const words = dropWords({
+    name: blockName(nodeAt(state.doc, from)),
+    container: blockName(node),
+    align: align.words,
+    place: placeWords(node.type, shown, placeAfterDrop(t.slot, self)),
+    stays: Boolean(moveArgs(from, t.parent, t.index).noop),
+  });
+  return { slots: slotGuides(t.axis, t.area, t.rects), lines: align.lines, words };
+}
+
+// A block as the drag and the layout check name it: a card or a notice by its look, a row by its direction.
+function blockName(node) {
+  if (!node) return '';
+  if (node.type === 'Stack') {
+    if (node.props?.surface === 'card' || node.props?.surface === 'accent') return PRESET_NAMES.Card;
+    if (node.props?.surface === 'notice') return PRESET_NAMES.Notice;
+    if (node.props?.direction === 'horizontal') return '横並びのグループ';
+  }
+  return NAMES[node.type] ?? node.type;
 }
 
 let pointer = null;
@@ -648,7 +696,7 @@ overlay.addEventListener('pointermove', (e) => {
   }
   const type = nodeAt(state.doc, pointer.drag).type;
   pointer.target = dropTarget(pointer.drag, point);
-  drawOverlay({ type, point, target: pointer.target });
+  drawOverlay({ type, point, target: pointer.target, hints: dragHints(pointer.drag, pointer.target) });
 });
 
 overlay.addEventListener('pointerup', (e) => {
@@ -2427,6 +2475,7 @@ function flushTyping() {
     state.sourceError = e;
     frameWrap.classList.add('stale');
     status(`ソースのエラー（${describeError(e)}）。プレビューは最後に正しく読めた内容のままです`, 'error');
+    renderLayoutCheck();
     return;
   }
   commit(text);
@@ -3127,6 +3176,227 @@ $('history-toggle').addEventListener('click', () => {
   $('history-toggle').setAttribute('aria-pressed', String(!panel.hidden));
   renderHistory();
 });
+
+// ------------------------------------------------------------ layout check
+// The page's layout drift (docs/design/align.md §3, R5), in a list by the history: each finding with
+// a button that selects its block and one that fixes it, and a window that fixes many after showing
+// the page before and after. Every fix is one edit, so one undo takes it back. The list is made
+// again whenever the source changes; a button finds its finding again in the page as it is then.
+
+// A value in the screen's words; null is none set.
+function alignValueWords(type, attr, value) {
+  if (value === null) return '指定なし';
+  if (attr === 'columns') return `${value} 列`;
+  const def = components.get(type)?.attributes.find((a) => a.name === attr);
+  return VALUES_OF[attr]?.[value] ?? (def?.type === 'space' ? SPACE_WORDS[value] ?? value : VALUES[value] ?? value);
+}
+const ALIGN_WORDS = {
+  name: (type, node) => blockName(node ?? { type }),
+  attr: (type, attr) => ATTRS_OF[type]?.[attr] ?? ATTRS[attr] ?? attr,
+  value: alignValueWords,
+};
+
+let layoutKey = null;
+const layoutFindings = () => (alignUi && !state.sourceError && state.doc ? alignUi.findDrifts(schema, state.doc) : []);
+
+function renderLayoutCheck() {
+  const toggle = $('layout-toggle');
+  if (!alignUi || !toggle) return;
+  const found = layoutFindings();
+  toggle.querySelector('.count').textContent = found.length > 0 ? String(found.length) : '';
+  toggle.setAttribute('aria-label', found.length > 0 ? `レイアウトのチェック（${found.length} 件）` : 'レイアウトのチェック');
+  const panel = $('layout-check');
+  if (panel.hidden) {
+    layoutKey = null;
+    return;
+  }
+  // Rebuilt only when what it shows changes: ending a text edit renders on pointerdown, before the click lands.
+  const key = JSON.stringify([Boolean(state.sourceError), found.map((f) => [f.key, f.value, f.to, f.excerpt])]);
+  if (key === layoutKey) return;
+  layoutKey = key;
+  const h = document.createElement('h2');
+  h.textContent = 'レイアウトのチェック';
+  const note = document.createElement('p');
+  note.className = 'note';
+  note.textContent = '公開ページで揃わない所や、余分な空白になる所を一覧にします。修正は揃え方・間隔の指定か削除で行い、元に戻す（Ctrl+Z）で戻せます。';
+  const empty = (words) => Object.assign(document.createElement('p'), { className: 'empty', textContent: words });
+  if (state.sourceError) {
+    panel.replaceChildren(h, empty('ソースのエラーを修正すると、チェックできます。'));
+    return;
+  }
+  if (found.length === 0) {
+    panel.replaceChildren(h, note, empty('配置のずれは見つかりませんでした。'));
+    return;
+  }
+  const list = document.createElement('ol');
+  for (const f of found) {
+    const li = document.createElement('li');
+    const words = alignUi.driftWords(f, ALIGN_WORDS);
+    const text = document.createElement('span');
+    const fix = document.createElement('span');
+    fix.className = 'note';
+    fix.textContent = words.fix;
+    text.append(words.what, fix);
+    // Pointing at a finding outlines its block in the preview.
+    const show = (on) => {
+      state.hover = on ? f.path : null;
+      drawOverlay();
+    };
+    li.addEventListener('pointerenter', () => show(true));
+    li.addEventListener('pointerleave', () => show(false));
+    li.addEventListener('focusin', () => show(true));
+    li.addEventListener('focusout', () => show(false));
+    li.append(text, button('選択', () => selectFinding(f.key)), button('修正', () => fixFinding(f.key)));
+    list.append(li);
+  }
+  const all = button('まとめて修正…', openFixAll);
+  all.className = 'fix-all';
+  panel.replaceChildren(h, note, list, all);
+}
+
+// The finding of `key` in the page as it is now, or null with the list made again.
+function currentFinding(key) {
+  const f = alignUi.findingOf(layoutFindings(), key);
+  if (!f) {
+    layoutKey = null;
+    renderLayoutCheck();
+    status('ページが変わったため、一覧を更新しました');
+  }
+  return f;
+}
+
+function selectFinding(key) {
+  const f = currentFinding(key);
+  if (!f) return;
+  selectOnly(f.path);
+  elementFor(f.path)?.scrollIntoView({ block: 'center' });
+}
+
+const removesBlock = (f) => f.kind === 'empty-box' || f.kind === 'empty-text';
+
+function fixFinding(key) {
+  const f = currentFinding(key);
+  if (!f) return;
+  const name = blockName(f.node);
+  if (apply((doc) => alignUi.applyFixes(sf, doc, [f]), removesBlock(f) ? null : f.path)) {
+    status(`${name}を${removesBlock(f) ? '削除' : '修正'}しました`, 'ok', { label: '元に戻す', run: undo });
+  }
+}
+
+// The page as it is or would be after the fixes, for the window: drawn as the preview draws it, with
+// the blocks that change outlined (blue) and those that go (red, dashed). Nothing in it can be pressed.
+function fixPreviewHtml(doc, changed, removed) {
+  const mark = (paths, rule) => paths.map((p) => `[data-wge-path="${pathKey(p)}"] { ${rule} }`).join('\n');
+  return [
+    `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
+    fontsUi?.fontLinks(theme) ?? '',
+    `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}`,
+    'body { padding-top: 16px; } [data-wge-path] { cursor: default; } a, button, input, select, textarea, summary { pointer-events: none; }',
+    mark(changed, 'outline: 3px solid #0b57d0; outline-offset: 2px;'),
+    mark(removed, 'outline: 3px dashed #b3261e; outline-offset: 2px;'),
+    '</style></head><body><main class="wge-page" data-wge-path="">',
+    renderer.renderFragment(doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel }),
+    '</main></body></html>',
+  ].join('\n');
+}
+
+// "まとめて修正" (align.md §3.3): what will be fixed, chosen in a list, and the page before and after,
+// before anything changes. The page is not touched until 適用, which is one edit.
+function openFixAll() {
+  const found = layoutFindings();
+  if (found.length === 0) return;
+  const source = state.source;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'align-dialog';
+  dialog.setAttribute('aria-labelledby', 'align-dialog-title');
+  const h = Object.assign(document.createElement('h2'), { id: 'align-dialog-title', textContent: 'まとめて修正' });
+  const note = Object.assign(document.createElement('p'), { className: 'note', textContent: '修正する項目を選び、修正前と修正後のページを見比べてから適用します。ほかの部品に揃える修正は、多い方に合わせる推定なので、選んだときだけ行います。適用したあとも、元に戻す（Ctrl+Z）1 回で戻せます。' });
+  const list = document.createElement('ul');
+  list.className = 'align-choices';
+  const boxes = found.map((f, i) => {
+    const words = alignUi.driftWords(f, ALIGN_WORDS);
+    const li = document.createElement('li');
+    const label = document.createElement('label');
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: alignUi.chosenAtFirst(f), id: `align-choice-${i}` });
+    label.htmlFor = box.id;
+    const fix = Object.assign(document.createElement('span'), { className: 'note', textContent: words.fix });
+    label.append(words.what, fix);
+    li.append(box, label);
+    list.append(li);
+    return box;
+  });
+  const views = document.createElement('div');
+  views.className = 'group';
+  views.setAttribute('role', 'group');
+  views.setAttribute('aria-label', 'プレビュー');
+  const before = button('修正前', () => show('before'));
+  const after = button('修正後', () => show('after'));
+  views.append(before, after);
+  const frameEl = Object.assign(document.createElement('iframe'), { title: 'まとめて修正のプレビュー' });
+  frameEl.setAttribute('sandbox', 'allow-same-origin');
+  const diff = Object.assign(document.createElement('p'), { className: 'align-diff' });
+  diff.setAttribute('aria-live', 'polite');
+  const actions = document.createElement('div');
+  actions.className = 'align-actions';
+  const go = button('適用', () => applyChosen(), 'primary');
+  actions.append(go, button('キャンセル', () => dialog.close()));
+  dialog.append(h, note, list, views, frameEl, diff, actions);
+
+  let view = 'after';
+  let plan = null;
+  const chosen = () => found.filter((_, i) => boxes[i].checked);
+  function show(which) {
+    view = which;
+    before.setAttribute('aria-pressed', String(which === 'before'));
+    after.setAttribute('aria-pressed', String(which === 'after'));
+    const keep = chosen().filter((f) => !removesBlock(f)).map((f) => f.path);
+    frameEl.srcdoc = which === 'after' ? fixPreviewHtml(plan.doc, plan.changed, []) : fixPreviewHtml(sf.parse(source), keep, plan.removed);
+  }
+  function update() {
+    const doc = sf.parse(source);
+    const done = alignUi.applyFixes(sf, doc, chosen());
+    plan = { doc, ...done, source: sf.serialize(doc) };
+    const n = chosen().length;
+    go.disabled = n === 0;
+    const d = changedLines(source, plan.source);
+    diff.textContent = n === 0 ? '修正する項目を選んでください。' : `${n} 件を修正します。ソースの変更: −${d.removed} 行 +${d.added} 行`;
+    show(view);
+  }
+  // The first block that changes, in sight (the empty frame's own load, on being put in, comes first).
+  frameEl.addEventListener('load', () => {
+    if (!plan) return;
+    const paths = view === 'after' ? plan.changed : [...plan.removed, ...chosen().filter((f) => !removesBlock(f)).map((f) => f.path)].sort(alignUi.comparePaths);
+    const el = paths.length > 0 ? frameEl.contentDocument?.querySelector(`[data-wge-path="${pathKey(paths[0])}"]`) : null;
+    // Scrolled in the frame alone: scrollIntoView would scroll the window and the editor too.
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const win = frameEl.contentWindow;
+      win.scrollTo(0, Math.max(0, win.scrollY + r.top - (win.innerHeight - Math.min(r.height, win.innerHeight)) / 2));
+    }
+  });
+  function applyChosen() {
+    const picked = chosen();
+    dialog.close();
+    if (picked.length === 0 || state.source !== source) return;
+    if (apply((doc) => alignUi.applyFixes(sf, doc, picked), null)) status(`${picked.length} 件を修正しました`, 'ok', { label: '元に戻す', run: undo });
+  }
+  for (const box of boxes) box.addEventListener('change', update);
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  update();
+  dialog.showModal();
+  boxes[0].focus();
+}
+
+if (alignUi && $('layout-toggle')) {
+  $('layout-toggle').hidden = false;
+  $('layout-toggle').addEventListener('click', () => {
+    const panel = $('layout-check');
+    panel.hidden = !panel.hidden;
+    $('layout-toggle').setAttribute('aria-pressed', String(!panel.hidden));
+    renderLayoutCheck();
+  });
+}
 
 // ---------------------------------------------------------------- toolbar
 

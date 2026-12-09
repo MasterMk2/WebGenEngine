@@ -42,6 +42,7 @@
   <span class="save-state" id="save-state" role="status" aria-live="polite"></span>
   <div class="group end">
     <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden>サイトを見る</a>
+    <button type="button" id="layout-toggle" aria-pressed="false" aria-controls="layout-check" title="レイアウトのチェック（揃わない所・余分な空白の一覧）" hidden>レイアウト<span class="count"></span></button>
     <button type="button" id="history-toggle" aria-pressed="false" aria-controls="history">履歴</button>
     <button type="button" id="source-toggle" aria-pressed="false" title="ソースの表示・非表示 (Ctrl+/)">ソース</button>
     <button type="button" id="publish" class="primary needs-publish">公開</button>
@@ -66,6 +67,7 @@
   </section>
   <aside class="side">
     <section class="history" id="history" aria-label="履歴" hidden></section>
+    <section class="history layout-check" id="layout-check" aria-label="レイアウトのチェック" hidden></section>
     <section class="props" id="props" aria-label="選んだ部品"></section>
     <section class="source-pane" aria-label="ソース">
       <div class="pane-head">
