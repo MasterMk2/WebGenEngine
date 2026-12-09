@@ -1,9 +1,18 @@
 name: test
 
+# No test reads a .md file (the docs, RESUME.md, README.md): a change of only those runs nothing.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md']
   pull_request:
+    paths-ignore: ['**.md']
+
+# A new push to a pull request stops its run still going: only the newest commit is tested.
+# Each push to main keeps its own run, the one test of what was merged.
+concurrency:
+  group: test-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

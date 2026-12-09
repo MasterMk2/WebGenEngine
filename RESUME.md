@@ -78,6 +78,13 @@ WordPress の上位互換となる CMS「WebGenEngine」を作る。要件をほ
 
 - この PC の Windows 側には PHP も Docker もない。WSL の Ubuntu にある Docker と、そこの `php:8.3-apache`、`php:8.5-cli-alpine` のイメージを使う
 - PHP の検証: `wsl -d Ubuntu -- sh <packages/source の WSL パス>/php/run-docker.sh php:8.3-apache php:8.5-cli-alpine`
+- テストの回し方（2026-12-10 に決めた）：手元では、変えたところに関係するテストのファイルだけを `php:8.3-apache` の 1 版で回す。全テスト、全 PHP 版（8.3・8.4・8.5）、Apache、インストーラーは CI で確かめる（PR を出すと回る。1 回 1.5〜2 分）
+  - 1 本だけ回すとき：`wsl -d Ubuntu -- docker run --rm --pull never -v "<WSL パス>/packages:/w/packages:ro" -w /w php:8.3-apache php -d error_reporting=-1 -d display_errors=1 packages/server/test-switch.php`
+  - `test-docker.sh` の一式（サーバーのテスト 15 本 × 2 版）は手元では回さない。手元では 1 回 5 分前後かかり、CI と同じことを確かめるだけになる。main を取り込んだあとの回し直しも CI に任せる
+  - 手元の Docker のテストは、同時に 1 本までにする。何本も同時に回すと WSL の Docker を取り合い、1 回が 3 分を超えて打ち切られる
+  - サブエージェントに作業を任せるときは、依頼文にもこの決まりを書く
+  - `.md` だけを変えた PR では CI が回らない（`paths-ignore`）。チェックがないまま、マージしてよい
+  - 同じ PR に続けて push すると、前の CI は取り消され、最新のコミットだけを確かめる
 - WSL 側には node がないので、無作為テストのケースは Windows の node で作り、Docker の PHP で照合する（手順は docs/design/source-format.md の冒頭）
 
 ## 残っていること

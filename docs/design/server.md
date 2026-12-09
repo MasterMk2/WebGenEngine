@@ -81,6 +81,8 @@ wsl -d Ubuntu -- sh packages/server/test-docker.sh
 node --test packages/editor/store.test.mjs packages/editor/http-store.test.mjs
 ```
 
+- 手元では、変えたところに関係するテストのファイルだけを `php:8.3-apache` の 1 版で回す。`test-docker.sh` の一式と全 PHP 版は CI（`.github/workflows/test.yml`）で確かめる（2026-12-10。RESUME.md の「検証環境のメモ」）
+
 ## 4. 確かめたこと（2026-10-29）
 
 - `test.php`: PHP 8.3.36 と 8.5.12 で 45 件が通過。内訳は、共通の筋書き 7 つの中の検査 21 件と、API の検査 24 件（`Host` の検査 3 件を含む）
