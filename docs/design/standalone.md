@@ -92,6 +92,8 @@
 | POST | `/api/account/sessions/{16 桁}/end`、`/api/account/sessions/end-others` | ログインしていれば（自分のセッションだけ。§10.5） |
 | GET・POST | サイトのデザイン（`/api/design`・`/api/design/draft`・`/publish`・`/undo-publish`） | `admin`（書体を選んで公開する。2026-12-03、design.md §5.3） |
 | GET・POST | サイトの設定・テーマ・データの型（`/api/settings`・`/api/theme`・`/api/types`） | `admin`（2026-12-09、site-settings.md §3） |
+| POST | パスキーでのログイン（`/api/login/passkey/begin`・`/api/login/passkey`） | だれでも（2026-12-09、passkey.md §3） |
+| GET・POST | 自分のパスキー（`/api/account/passkeys`・`…/begin`・`…/{番号}/delete`） | ログインしていれば（追加と削除は本人確認も要る。passkey.md §3） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
