@@ -509,7 +509,9 @@ final class Passkeys
             }
             $modulus = ltrim($n->value, "\0");
             $exponent = ltrim($e->value, "\0");
-            if (strlen($modulus) < 256 || strlen($modulus) > 512 || $exponent === '' || strlen($exponent) > 8 || (ord($exponent[-1]) & 1) === 0) {
+            // The exponent is 65537, as authenticators make it: with e = 1 a "signature" is made
+            // with no private key at all (the independent review's PoC). The modulus is odd.
+            if (strlen($modulus) < 256 || strlen($modulus) > 512 || (ord($modulus[-1]) & 1) === 0 || $exponent !== "\x01\x00\x01") {
                 return null;
             }
             // SEQUENCE { SEQUENCE { rsaEncryption, NULL }, BIT STRING { SEQUENCE { n, e } } }

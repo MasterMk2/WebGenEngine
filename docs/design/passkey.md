@@ -42,7 +42,7 @@
   - 個人・中小の CMS で、使える機種を絞る理由が無い。同期されるパスキー（iCloud キーチェーン・Google パスワードマネージャー）はもともと `none` を返す
   - 主なブラウザは `none` を求めると機種の情報を落として返す
   - 代わりに負うもの：`none` を求めても別の形式を返す端末があれば、登録できない（「この種類のパスキーには対応していません」）。未確認（§8）
-- 署名の方式は **ES256（P-256）と RS256（2048〜4096 ビット）**。COSE の鍵を SubjectPublicKeyInfo の DER に組み立て、`openssl_pkey_get_public` で読み、`openssl_verify` の答えが `=== 1` のときだけ通す（`-1` は誤り）。P-256 の点が曲線に乗らない鍵は OpenSSL が読まない
+- 署名の方式は **ES256（P-256）と RS256（2048〜4096 ビット、公開指数は 65537 だけ、法は奇数）**。指数を 65537 に固定するのは、e = 1 の鍵を受けると秘密鍵なしに「署名」が作れるため（独立レビューの指摘 3。PoC で登録 200・偽の署名でログイン 200 だった）。COSE の鍵を SubjectPublicKeyInfo の DER に組み立て、`openssl_pkey_get_public` で読み、`openssl_verify` の答えが `=== 1` のときだけ通す（`-1` は誤り）。P-256 の点が曲線に乗らない鍵は OpenSSL が読まない
 - CBOR は要る範囲だけ読む：整数・バイト列・文字列・配列・マップ・true/false/null。**不定長・タグ・浮動小数・重複キー・数字だけの文字列のキー・末尾の余りは断る。** 深さは 6、1 つの配列・マップは 32 項目まで。読んだ長さを返す（公開鍵のあとに拡張が続くため）
 - 大きさの上限（信頼できない入力）：要求の本文 64 KiB、clientDataJSON 4 KiB、attestationObject 8 KiB、authenticatorData 1 KiB、署名 1 KiB、credential ID 16〜1023 バイト、userHandle 64 バイト。JSON の深さも絞る
 - 比べるのはすべて `hash_equals`（challenge のハッシュ、rpId のハッシュ、userHandle）

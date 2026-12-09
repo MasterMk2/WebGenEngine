@@ -192,6 +192,15 @@ $c = $rsa;
 $c[-1] = new CborBytes("\xc1" . random_bytes(512));
 check(Passkeys::publicKey($c) === null, 'an RSA modulus past 4096 bits is refused');
 check(Passkeys::publicKey([1 => 2]) === null && Passkeys::publicKey([]) === null, 'a key with no algorithm is refused');
+// The review's finding 3: with e = 1 the "signature" is the padded hash itself, made with no key.
+$oddModulus = "\xc1" . random_bytes(254) . "\x01";
+foreach (["\x01" => 'e = 1', "\x03" => 'e = 3', "\x00\x01\x00\x01" => 'e = 65537 with a 0 in front', "\x01\x00\x00\x01" => 'e = 16777217'] as $exp => $what) {
+    check(Passkeys::publicKey([1 => 3, 3 => -257, -1 => new CborBytes($oddModulus), -2 => new CborBytes($exp)]) === ($what === 'e = 65537 with a 0 in front' ? Passkeys::publicKey([1 => 3, 3 => -257, -1 => new CborBytes($oddModulus), -2 => new CborBytes("\x01\x00\x01")]) : null), "an RSA key with {$what}: only 65537 is taken");
+}
+$c = $rsa;
+$c[-1] = new CborBytes(substr($c[-1]->value, 0, -1) . chr(ord($c[-1]->value[-1]) & 0xfe));
+check(Passkeys::publicKey($c) === null, 'an even RSA modulus is refused');
+check(Passkeys::publicKey($rsa) !== null && (Passkeys::publicKey($rsa)['der'] ?? '') !== '', 'a real RSA key (65537) is still read');
 
 // ------------------------------------------------- the server, through Standalone
 
@@ -404,6 +413,7 @@ $spoilt = [
     'extensions without ED' => [['tail' => TestAuthenticator::cbor(['credProtect' => 2])], 422, 'passkey-invalid'],
     'a key of EdDSA' => [['cose' => [1 => 1, 3 => -8, -1 => 6, -2 => new CborBytes(str_repeat("\x01", 32))]], 422, 'passkey-invalid'],
     'a point off the curve' => [['cose' => [1 => 2, 3 => -7, -1 => 1, -2 => new CborBytes(str_repeat("\x01", 32)), -3 => new CborBytes(str_repeat("\x02", 32))]], 422, 'passkey-invalid'],
+    'an RSA key with e = 1 (signed with no key at all)' => [['cose' => [1 => 3, 3 => -257, -1 => new CborBytes("\xc1" . random_bytes(254) . "\x01"), -2 => new CborBytes("\x01")]], 422, 'passkey-invalid'],
     'an id of 8 bytes' => [['body' => ['id' => Passkeys::b64(random_bytes(8))]], 400, 'bad-request'],
     'an attestation object past 8 KiB' => [['body' => ['attestationObject' => Passkeys::b64(random_bytes(8193))]], 400, 'bad-request'],
     'transports that are not a list' => [['body' => ['transports' => 'usb']], 400, 'bad-request'],
