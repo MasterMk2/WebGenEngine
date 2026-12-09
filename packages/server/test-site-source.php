@@ -335,6 +335,13 @@ foreach ($files as $name => $bytes) {
 }
 [$status, $body] = $check(zipOf($wrapped));
 check($status === 200 && array_unique(array_column($body['items'], 'state')) === ['same'] && isset(byFile($body)['pages/index.wge']), 'zipped again with its folder: the folder is taken off');
+// The folder renamed in Japanese and zipped by Explorer: its name in Shift_JIS without the UTF-8 mark
+// ("ソース", 83 5C 81 5B 83 58, the same length as XXXXXX: the names are put in after, the CRCs are the contents').
+$sjis = str_replace('XXXXXX/', "\x83\x5C\x81\x5B\x83\x58/", zipOf(array_combine(array_map(static fn (string $n): string => 'XXXXXX/' . $n, array_keys($files)), array_values($files))));
+[$status, $body] = $check($sjis);
+check($status === 200 && array_unique(array_column($body['items'], 'state')) === ['same'] && isset(byFile($body)['pages/index.wge']), 'zipped again by Explorer with a Japanese name for the folder: the folder is taken off too');
+[$status, $body] = $check(str_replace('XXXXXX.wge', "\x83\x5C\x81\x5B\x83\x58.wge", zipOf(['pages/XXXXXX.wge' => "<Text>x</Text>\n", 'XXXXXX.wge' => "<Text>x</Text>\n"])));
+check($status === 422 && $body['reason'] === 'manifest' && $body['problem'] === 'names', 'a zip whose names cannot be read and no manifest found: said so, not "no manifest"');
 
 // ------------------------------------------------- part 4: changed by hand
 

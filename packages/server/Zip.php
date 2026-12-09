@@ -129,12 +129,15 @@ final class Zip
      * The files of archive $zip, once all of it is found sound (site-export.md §5.2): each with its
      * name (null where the name cannot be read: neither marked UTF-8 nor ASCII, so its encoding is
      * not known; such a file is never to be used by its name), the name shown (safe to print),
-     * whether it is a folder, and where its data is for extract(). Every file is opened in memory,
-     * one at a time, and its CRC checked; what is opened is let go. Throws ZipError.
+     * whether it is a folder, and where its data is for extract(). A name that cannot be read whose
+     * first part alone is not ASCII (Explorer's zip of a folder with a Japanese name, in Shift_JIS
+     * without the mark) has that part as "folder" (its bytes in hex) and the rest as "tail", checked
+     * as names are; else both are null. Every file is opened in memory, one at a time, and its CRC
+     * checked; what is opened is let go. Throws ZipError.
      *
      * @param array{bytes?: int, entries?: int, entryBytes?: int, totalBytes?: int} $limits lower than LIMITS
      * @param bool|null $zlib whether deflated files can be opened (null: whether this PHP can)
-     * @return list<array{name: string|null, shown: string, dir: bool, method: int, flags: int, crc: int, csize: int, usize: int, start: int}>
+     * @return list<array{name: string|null, folder: string|null, tail: string|null, shown: string, dir: bool, method: int, flags: int, crc: int, csize: int, usize: int, start: int}>
      */
     public static function read(string $zip, array $limits = [], ?bool $zlib = null): array
     {
@@ -210,8 +213,9 @@ final class Zip
                 throw new ZipError('multi-disk', $shown);
             }
             $name = self::nameOf($raw, ($flags & self::FLAG_UTF8) !== 0, substr($zip, $pos + 46 + $nameLength, $extraLength), $shown);
+            [$folder, $tail] = $name === null ? self::tailOf($raw) : [null, null];
             self::refuseSpecial($made >> 8, $attributes, $shown);
-            $dir = $name !== null && str_ends_with($name, '/');
+            $dir = $name !== null ? str_ends_with($name, '/') : $tail === '' || ($tail !== null && str_ends_with($tail, '/'));
             if ($method === 0 && $csize !== $usize) {
                 throw new ZipError('mismatch', $shown);
             }
@@ -228,7 +232,7 @@ final class Zip
             if ($method === 8 && !$zlib && !($csize === 0 && $usize === 0)) {
                 throw new ZipError('no-zlib', $shown);
             }
-            $entries[] = ['name' => $name, 'shown' => $shown, 'dir' => $dir, 'method' => $method, 'flags' => $flags, 'crc' => $crc, 'csize' => $csize, 'usize' => $usize, 'at' => $at, 'raw' => $raw];
+            $entries[] = ['name' => $name, 'folder' => $folder, 'tail' => $tail, 'shown' => $shown, 'dir' => $dir, 'method' => $method, 'flags' => $flags, 'crc' => $crc, 'csize' => $csize, 'usize' => $usize, 'at' => $at, 'raw' => $raw];
             $pos = $next;
         }
         if ($pos !== $end) {
@@ -335,6 +339,26 @@ final class Zip
     }
 
     /**
+     * A name that cannot be read (nameOf gave null): [its first part's bytes in hex, the rest] when the
+     * rest is ASCII and a name read() accepts ("" for the folder itself), else [null, null]. Shift_JIS
+     * never has a "/" (0x2F) in a character, so the first "/" ends the first part.
+     *
+     * @return array{0: string|null, 1: string|null}
+     */
+    private static function tailOf(string $raw): array
+    {
+        $slash = strpos($raw, '/');
+        if ($slash === false || $slash === 0 || preg_match('/[\x00-\x1f\x7f]/', substr($raw, 0, $slash)) === 1) {
+            return [null, null];
+        }
+        $tail = substr($raw, $slash + 1);
+        if ($tail !== '' && (preg_match('/[^\x20-\x7e]/', $tail) === 1 || self::nameProblem($tail) !== null)) {
+            return [null, null];
+        }
+        return [bin2hex(substr($raw, 0, $slash)), $tail];
+    }
+
+    /**
      * What is wrong with a name (as a path in the archive), or null. A folder's name ends in "/". No
      * root, no drive, no "\", no ":", no control character, no "." nor ".." nor empty part, no part
      * ending in "." or a space (Windows drops those, so two names would be one), not too long or deep.
@@ -383,10 +407,12 @@ final class Zip
         $files = [];
         $folders = [];
         foreach ($entries as $e) {
-            if ($e['name'] === null) {
+            // A name not read is compared by its first part's bytes and its rest (never with a name read).
+            $name = $e['name'] ?? ($e['tail'] === null ? null : "\0" . $e['folder'] . '/' . $e['tail']);
+            if ($name === null) {
                 continue;
             }
-            $key = strtolower(rtrim($e['name'], '/'));
+            $key = strtolower(rtrim($name, '/'));
             if (isset($files[$key]) || ($e['dir'] && isset($folders[$key]) && $folders[$key] === 'entry')) {
                 throw new ZipError('duplicate', $e['shown']);
             }

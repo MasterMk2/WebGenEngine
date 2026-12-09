@@ -138,6 +138,7 @@ export function zipRefusal(res, limit) {
   if (res?.reason === 'manifest') {
     return {
       missing: 'manifest.json がありません。WebGenEngine でエクスポートした zip を、ファイルを減らさずに使ってください。',
+      names: 'zip の中のファイル名を読めません（日本語などの名前を、文字コードを記録せずに圧縮した zip です）。フォルダやファイルの名前を英数字に戻してから、圧縮し直してください。',
       json: 'manifest.json を読めません。書き換えずに使ってください。',
       format: 'WebGenEngine でエクスポートした zip ではありません。',
       version: '新しい版の WebGenEngine でエクスポートした zip です。この版では読み込めません。',

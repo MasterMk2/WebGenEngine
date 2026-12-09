@@ -473,16 +473,36 @@ final class SiteSource
         $items = [];
         // Files by name; those whose names cannot be read are said so, and not looked into.
         $byName = [];
+        $wrapped = [];
+        $unread = [];
         foreach ($entries as $e) {
-            if ($e['name'] === null) {
-                $items[] = ['file' => $e['shown'], 'state' => 'unread', 'reason' => 'name'];
-            } elseif (!$e['dir']) {
-                $byName[$e['name']] = $e;
+            if ($e['dir']) {
+                continue;
             }
+            if ($e['name'] !== null) {
+                $byName[$e['name']] = $e;
+            } elseif ($e['tail'] !== null) {
+                $wrapped[$e['folder']][$e['tail']] = $e;
+            } else {
+                $unread[] = $e;
+            }
+        }
+        // Explorer's zip of the folder taken out, given a Japanese name (Shift_JIS without the mark,
+        // measured 2026-12-10): only that folder's name cannot be read, and it is taken off.
+        if ($byName === [] && count($wrapped) === 1 && isset(reset($wrapped)[self::MANIFEST])) {
+            $byName = reset($wrapped);
+            $wrapped = [];
+        }
+        foreach ($wrapped as $files) {
+            array_push($unread, ...array_values($files));
+        }
+        foreach ($unread as $e) {
+            $items[] = ['file' => $e['shown'], 'state' => 'unread', 'reason' => 'name'];
         }
         $byName = self::unwrap($byName);
         if (!isset($byName[self::MANIFEST])) {
-            return [[422, ['ok' => false, 'reason' => 'manifest', 'problem' => 'missing']], null];
+            // Whose names could not be read is said apart: there may be a manifest among them.
+            return [[422, ['ok' => false, 'reason' => 'manifest', 'problem' => $unread === [] ? 'missing' : 'names']], null];
         }
         $read = static fn (string $name): string => Zip::extract($zip, $byName[$name]);
         if ($byName[self::MANIFEST]['usize'] > self::MAX_MANIFEST) {
@@ -682,7 +702,7 @@ final class SiteSource
         if ($draft['source'] === $text) {
             return $out + ['state' => 'same', 'reason' => 'already'] + $this->metaNote($item, $id, $kind, $server);
         }
-        $problem = $this->problemOf($kind, $type, $text);
+        $problem = $this->problemOf($kind, $type, $text, $server['copy']['langs']);
         if ($problem !== null) {
             return $out + ['state' => 'error', 'error' => $problem];
         }
@@ -712,7 +732,7 @@ final class SiteSource
     }
 
     /** What is wrong with a source of $kind (a page's, read by the parser; a thing's, by its type), or null. */
-    private function problemOf(string $kind, string $type, string $text): ?array
+    private function problemOf(string $kind, string $type, string $text, ?array $langs): ?array
     {
         if (strlen($text) > self::MAX_SOURCE) {
             return ['code' => 'too-large'];
@@ -722,7 +742,7 @@ final class SiteSource
             if ($declared === null) {
                 return ['code' => 'no-type', 'field' => $type];
             }
-            return Data::checkEntry($declared, $text, array_slice($this->api->forCopy()['langs'] ?? [], 1));
+            return Data::checkEntry($declared, $text, array_slice($langs ?? [], 1));
         }
         try {
             $this->format->parse($text);
@@ -779,7 +799,7 @@ final class SiteSource
             $there = $what[0] === 'page' ? $server['paths'][$what[1]] : $what[1];
             return ($server['drafts'][$there]['source'] ?? null) === $text ? $out + ['state' => 'same', 'reason' => 'already', 'id' => $there] : $out + ['state' => 'refused', 'reason' => $why];
         }
-        $problem = $this->problemOf($what[0], $what[2] ?? '', $text);
+        $problem = $this->problemOf($what[0], $what[2] ?? '', $text, $copy['langs']);
         if ($problem !== null) {
             return $out + ['state' => 'error', 'error' => $problem];
         }

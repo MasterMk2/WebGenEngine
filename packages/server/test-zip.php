@@ -121,14 +121,24 @@ foreach ($fixtures['zips'] as $sample) {
         continue;
     }
     $got = [];
+    $folders = [];
     foreach (Zip::read($zip) as $e) {
-        if (!$e['dir']) {
+        if (isset($sample['sjisFolder'])) {
+            // A folder whose name cannot be read: each file by the rest of its name, the folder's bytes kept.
+            $folders[] = $e['folder'];
+            if ($e['name'] === null && !$e['dir']) {
+                $got[$e['tail']] = Zip::extract($zip, $e);
+            }
+        } elseif (!$e['dir']) {
             $got[$e['name']] = Zip::extract($zip, $e);
         }
     }
+    if (isset($sample['sjisFolder'])) {
+        check(array_unique($folders) === [$sample['sjisFolder']], "{$sample['name']}: every name's first part is the folder's bytes");
+    }
     $want = [];
     foreach ($fixtures['files'] as $name => $bytes) {
-        $want[$sample['folder'] . $name] = $bytes;
+        $want[($sample['folder'] ?? '') . $name] = $bytes;
     }
     ksort($got);
     ksort($want);
@@ -158,7 +168,14 @@ check(Zip::read($zip)[0]['name'] === 'pages/日本語.wge', 'a name marked UTF-8
 // Shift_JIS without the mark ("表" is 95 5C: its second byte is "\" in ASCII): not read by name, not refused.
 $zip = zipOf([entry("pages/\x95\x5C.wge", 'x', ['made' => 20, 'attributes' => 0x20])]);
 $e = Zip::read($zip)[0];
-check($e['name'] === null && $e['shown'] === 'pages/\\x95\\.wge' && Zip::extract($zip, $e) === 'x', 'a name neither UTF-8 nor ASCII is not used, nor taken for a "\\", and is shown safely: ' . $e['shown']);
+check($e['name'] === null && $e['shown'] === 'pages/\\x95\\.wge' && Zip::extract($zip, $e) === 'x' && $e['tail'] === null && $e['folder'] === null, 'a name neither UTF-8 nor ASCII is not used, nor taken for a "\\", and is shown safely: ' . $e['shown']);
+// A folder named in Shift_JIS ("ソース": 83 5C 81 5B 83 58) without the mark, as Explorer zips one: the rest of each name.
+$sjis = "\x83\x5C\x81\x5B\x83\x58";
+$zip = zipOf([entry("{$sjis}/", '', ['made' => 20, 'attributes' => 0x10]), entry("{$sjis}/manifest.json", '{}', ['made' => 20, 'attributes' => 0x20]), entry("{$sjis}/pages/index.wge", 'x', ['made' => 20, 'attributes' => 0x20])]);
+$read = Zip::read($zip);
+check(array_column($read, 'tail') === ['', 'manifest.json', 'pages/index.wge'] && array_column($read, 'folder') === array_fill(0, 3, bin2hex($sjis)) && array_column($read, 'dir') === [true, false, false] && array_column($read, 'name') === [null, null, null], 'a folder whose name cannot be read: its bytes, and the rest of each name, read as names are: ' . json_encode(array_column($read, 'tail')));
+$tails = static fn (string $zip): array => array_column(Zip::read($zip), 'tail');
+check($tails(zipOf([entry("{$sjis}/../x.wge", 'x', ['made' => 20])])) === [null] && $tails(zipOf([entry("{$sjis}/pages/\x95.wge", 'x', ['made' => 20])])) === [null] && $tails(zipOf([entry("{$sjis}/a\\b", 'x', ['made' => 20])])) === [null] && $tails(zipOf([entry("/{$sjis}", 'x', ['made' => 20])])) === [null], 'the rest is no name unless a name read() accepts, in ASCII (no "..", no other bytes, no "\\", not from the root)');
 // Windows and Python on Windows (made by MS-DOS): a file's attributes are not a link.
 check(refusal(zipOf([entry('a.txt', 'x', ['made' => 20, 'attributes' => 0x20]), entry('b.txt', 'y', ['made' => 20, 'attributes' => 0x81b60000])])) === 'read', 'MS-DOS\'s attributes of plain files are read');
 
@@ -216,6 +233,7 @@ $cases['duplicate: the case only'] = [zipOf([entry('pages/X.wge', 'a'), entry('p
 $cases['duplicate: a file and a folder'] = [zipOf([entry('pages', 'a'), entry('pages/x.wge', 'b')])];
 $cases['duplicate: a file and a folder\'s entry'] = [zipOf([entry('pages/', ''), entry('Pages', 'b')])];
 $cases['duplicate: a folder\'s entry twice'] = [zipOf([entry('pages/', ''), entry('pages/', '')])];
+$cases['duplicate: under a folder whose name cannot be read'] = [zipOf([entry("\x83\x58/pages/A.wge", 'a', ['made' => 20]), entry("\x83\x58/pages/a.wge", 'b', ['made' => 20])])];
 $cases['entry-too-large: as said'] = [zipOf([entry('a.txt', str_repeat('a', 2000), ['method' => 8])]), ['entryBytes' => 1000]];
 $cases['total-too-large'] = [zipOf([entry('a.txt', str_repeat('a', 600), ['method' => 8]), entry('b.txt', str_repeat('b', 600), ['method' => 8])]), ['entryBytes' => 1000, 'totalBytes' => 1000]];
 // A zip bomb that says what it opens to: refused before anything is opened.
