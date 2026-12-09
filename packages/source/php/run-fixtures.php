@@ -61,6 +61,28 @@ function applyOp(SourceFormat $fmt, $doc, array $op): void
     };
 }
 
+// A source is a string, or a list of strings and {"repeat": s, "times": n} (for the limits'
+// cases, source-format.md §12).
+function sourceOf(stdClass $c): string
+{
+    if (is_string($c->source)) {
+        return $c->source;
+    }
+    return implode('', array_map(static fn ($p): string => is_string($p) ? $p : str_repeat($p->repeat, $p->times), $c->source));
+}
+
+// Elements and comments in a tree's JSON, counted again (the kept count must be this).
+function recount(array $list): int
+{
+    $n = 0;
+    foreach ($list as $c) {
+        if ($c['type'] !== 'text') {
+            $n += 1 + recount($c['children'] ?? []);
+        }
+    }
+    return $n;
+}
+
 function runCase(SourceFormat $fmt, stdClass $c): array
 {
     $errors = [];
@@ -69,9 +91,10 @@ function runCase(SourceFormat $fmt, stdClass $c): array
             $errors[] = $what . "\n      actual:   " . canon($actual) . "\n      expected: " . canon($expected);
         }
     };
+    $source = sourceOf($c);
 
     try {
-        $doc = $fmt->parse($c->source);
+        $doc = $fmt->parse($source);
     } catch (SourceError $e) {
         if (isset($c->error)) {
             $got = (object) ['code' => $e->errorCode, 'line' => $e->sourceLine, 'column' => $e->sourceColumn];
@@ -88,7 +111,7 @@ function runCase(SourceFormat $fmt, stdClass $c): array
     if (isset($c->tree)) {
         $check(canon($fmt->toJSON($doc)) === canon($c->tree), 'tree', $fmt->toJSON($doc), $c->tree);
     }
-    $check($fmt->serialize($doc) === $c->source, 'untouched serialize must return the source', $fmt->serialize($doc), $c->source);
+    $check($fmt->serialize($doc) === $source, 'untouched serialize must return the source', $fmt->serialize($doc), $source);
     $canonical = $fmt->serializeCanonical($doc);
     if (isset($c->canonical)) {
         $check($canonical === $c->canonical, 'canonical', $canonical, $c->canonical);
@@ -111,6 +134,8 @@ function runCase(SourceFormat $fmt, stdClass $c): array
                 }
             }
         }
+        $kept = recount($fmt->toJSON($doc)['children']);
+        $check($doc->nodeCount === $kept, 'the kept count of elements and comments', $doc->nodeCount, $kept);
         $out = $fmt->serialize($doc);
         if (isset($c->output)) {
             $check($out === $c->output, 'output after edits', $out, $c->output);
