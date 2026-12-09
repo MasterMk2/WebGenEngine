@@ -28,6 +28,17 @@ final class Wxr
     private const MAX_TEXT = 65_536;
     /** Elements this deep at most (a WXR is about 6 deep: rss, channel, item, wp:comment, wp:commentmeta, wp:meta_key). */
     public const MAX_DEPTH = 16;
+    /**
+     * Categories, tags and other terms one item names at most (a post is given 20 and 50 at most,
+     * taxonomy.md §2.3); the rest are counted ("moreTerms"). Without it, a file of 2.8 MB naming
+     * 30,000 tags in one post ran PHP out of 128 MB.
+     */
+    public const MAX_ITEM_TERMS = 100;
+    /** Terms of one taxonomy the file lists at most (a blog keeps 2,000 of each kind); the rest are not read. */
+    public const MAX_TERMS = 5000;
+    /** A term's name and description at most, in characters (WordPress's names are 200 at most). */
+    private const MAX_TERM_NAME = 200;
+    private const MAX_TERM_DESCRIPTION = 600;
 
     private const NS_CONTENT = 'http://purl.org/rss/1.0/modules/content/';
     private const NS_DC = 'http://purl.org/dc/elements/1.1/';
@@ -175,7 +186,7 @@ final class Wxr
                             throw new WxrError('too-many', 'ファイルの項目が多すぎます（' . self::MAX_ITEMS . ' 件まで）。WordPress の書き出しで、期間や種類を分けて書き出してください');
                         }
                         $item = ['id' => 0, 'type' => '', 'status' => '', 'title' => '', 'link' => '', 'guid' => '', 'creator' => '', 'date' => '', 'name' => '', 'parent' => 0, 'protected' => false,
-                            'content' => '', 'excerpt' => '', 'terms' => [], 'meta' => [], 'customFields' => [], 'comments' => 0, 'attachmentUrl' => '', 'tooLong' => false];
+                            'content' => '', 'excerpt' => '', 'terms' => [], 'moreTerms' => 0, 'meta' => [], 'customFields' => [], 'comments' => 0, 'attachmentUrl' => '', 'tooLong' => false];
                     } elseif (in_array($key, ['wp:author', 'wp:category', 'wp:tag', 'wp:term'], true)) {
                         $group = [];
                     }
@@ -280,8 +291,10 @@ final class Wxr
                     $meta = null;
                     return;
                 case 'category':
-                    if ($category !== null && $category['taxonomy'] !== '') {
-                        $item['terms'][] = $category + ['name' => trim($text)];
+                    if ($category !== null && $category['taxonomy'] !== '' && count($item['terms']) < self::MAX_ITEM_TERMS) {
+                        $item['terms'][] = $category + ['name' => mb_substr(trim($text), 0, self::MAX_TERM_NAME)];
+                    } elseif ($category !== null && $category['taxonomy'] !== '') {
+                        $item['moreTerms']++;
                     }
                     $category = null;
                     return;
@@ -334,8 +347,8 @@ final class Wxr
             'wp:tag' => ['post_tag', $get('wp:tag_slug'), $get('wp:tag_name'), '', $get('wp:tag_description')],
             default => [$get('wp:term_taxonomy'), $get('wp:term_slug'), $get('wp:term_name'), $get('wp:term_parent'), $get('wp:term_description')],
         };
-        if ($taxonomy !== '' && $slug !== '') {
-            $terms[$taxonomy][$slug] = ['name' => $name !== '' ? $name : $slug, 'slug' => $slug, 'parent' => $parent, 'description' => $description];
+        if ($taxonomy !== '' && $slug !== '' && (isset($terms[$taxonomy][$slug]) || count($terms[$taxonomy] ?? []) < self::MAX_TERMS)) {
+            $terms[$taxonomy][$slug] = ['name' => mb_substr($name !== '' ? $name : $slug, 0, self::MAX_TERM_NAME), 'slug' => $slug, 'parent' => $parent, 'description' => mb_substr($description, 0, self::MAX_TERM_DESCRIPTION)];
         }
     }
 

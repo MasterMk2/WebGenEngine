@@ -77,6 +77,8 @@ final class WpImport
     private const DEFAULT_CATEGORY = ['uncategorized', ['Uncategorized', '未分類']];
     /** Categories and tags left out, said by name in the report at most (all are counted). */
     private const TERMS_LISTED = 50;
+    /** The file's categories and tags listed in a report too large (fitReport) at most, of each kind. */
+    private const TERMS_KEPT = 200;
     /** Why one is not made. */
     private const SKIPS = [
         'no-blog' => 'このサイトにはブログが無いため、記事は取り込めません。「サイト設定」でブログを追加できます',
@@ -402,6 +404,12 @@ final class WpImport
         }
         $cut = count($give['category']) > Taxonomy::MAX_ON_POST['category'] || count($give['tag']) > Taxonomy::MAX_ON_POST['tag'];
         return [$give, $cut];
+    }
+
+    /** Whether an item named more terms than were read (Wxr::MAX_ITEM_TERMS). */
+    private static function moreTerms(array $it): bool
+    {
+        return ($it['moreTerms'] ?? 0) > 0;
     }
 
     /**
@@ -840,6 +848,7 @@ final class WpImport
             $it = $wxr['items'][$e['index']];
             $notes = $e['notes'];
             [$give, $cut] = $e['kind'] === 'post' ? self::giveOf($e['terms'], $lists) : [[], false];
+            $cut = $cut || ($e['kind'] === 'post' && self::moreTerms($it));
             if ($cut) {
                 $notes[] = self::note('terms-cut', 'カテゴリー ' . count($give['category']) . ' 個・タグ ' . count($give['tag']) . ' 個');
             }
@@ -894,7 +903,7 @@ final class WpImport
         $kinds = [];
         $images = 0;
         foreach ($entries as $e) {
-            unset($e['index'], $e['key']);
+            unset($e['index'], $e['key'], $e['terms']);
             if ($e['type'] === 'page' && isset($e['address'])) {
                 $e['same'] = self::oldPath($e['oldUrl'], $basePath) === $e['address'];
             }
@@ -1189,13 +1198,17 @@ final class WpImport
     }
 
     /**
-     * The report within MAX_REPORT as JSON: past it, each page lists 20 notes and pictures, then none
-     * ("trimmed"); the counts stay whole. Without it a heading copied into every note made one of 24 MB.
+     * The report within MAX_REPORT as JSON ("trimmed" when cut; the counts stay whole): past it, each
+     * page lists 20 notes and pictures, then none; then the file's categories and tags are listed
+     * without their descriptions, TERMS_KEPT of each, and its custom fields and other types 100 of
+     * each; at last, the pages listed are halved until it fits. A heading copied into every note
+     * made one of 24 MB; a file naming thousands of terms, one past 2 MB.
      */
     private static function fitReport(array $report): array
     {
+        $fits = static fn (array $r): bool => strlen((string) json_encode($r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)) <= self::MAX_REPORT - 100_000;
         foreach ([20, 0] as $keep) {
-            if (strlen((string) json_encode($report, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)) <= self::MAX_REPORT) {
+            if ($fits($report)) {
                 return $report;
             }
             foreach ($report['items'] as &$item) {
@@ -1204,6 +1217,18 @@ final class WpImport
             }
             unset($item);
             $report['trimmed'] = true;
+        }
+        if ($fits($report)) {
+            return $report;
+        }
+        foreach (['category', 'post_tag'] as $taxonomy) {
+            $report['terms'][$taxonomy] = array_map(static fn (array $t): array => ['description' => ''] + $t, array_slice($report['terms'][$taxonomy], 0, self::TERMS_KEPT));
+        }
+        $report['others']['customFields'] = array_slice($report['others']['customFields'], 0, 100);
+        $report['others']['types'] = array_slice($report['others']['types'], 0, 100);
+        while (!$fits($report) && $report['items'] !== []) {
+            $report['items'] = array_slice($report['items'], 0, intdiv(count($report['items']), 2));
+            $report['itemsTrimmed'] = true;
         }
         return $report;
     }
@@ -1238,7 +1263,7 @@ final class WpImport
         $terms = $wxr['terms'];
         foreach ($wxr['items'] as $it) {
             foreach ($it['terms'] as $t) {
-                if ($t['slug'] !== '' && !isset($terms[$t['taxonomy']][$t['slug']])) {
+                if ($t['slug'] !== '' && !isset($terms[$t['taxonomy']][$t['slug']]) && count($terms[$t['taxonomy']] ?? []) < Wxr::MAX_TERMS) {
                     $terms[$t['taxonomy']][$t['slug']] = ['name' => self::line($t['name']), 'slug' => $t['slug'], 'parent' => '', 'description' => ''];
                 }
             }

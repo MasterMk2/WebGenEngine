@@ -139,13 +139,15 @@ test('categories and tags: made, given, left out, as the check and the import sa
     'タグ 2 個（新しく作成 1 個・既存 1 個）：イベント、季節',
     '記事 3 件に付けます。',
     'WordPress の既定のカテゴリー「未分類」は作成しません。',
-    '名前が 80 文字を超える 1 個は、80 文字に縮めます。',
+    '名前が 80 文字を超える 1 個は、80 文字で切ります。',
     'カテゴリー 20 個・タグ 50 個を超える記事 1 件は、多い分を付けません。',
     '作成できないもの 1 個：タグ2001（カテゴリー・タグはそれぞれ 2,000 個まで）',
-    '公開中の記事 1 件のページと、カテゴリー・タグの一覧のページを書き直しました。',
+    '公開中の記事 1 件のページと、カテゴリー・タグの一覧のページを更新しました。',
   ]);
   assert.equal(termLines(terms, true)[2], '記事 3 件に付けました。');
-  assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['記事には付けていません（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
+  assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['カテゴリーとタグを付ける記事が無いため、作成していません（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
+  // A trimmed report lists some names; the numbers are the result's.
+  assert.equal(termLines({ category: [], post_tag: [{ name: 'a', slug: 'a' }, { name: 'b', slug: 'b' }], result: { ...result, tag: { count: 5000, made: 2000, found: 0 } } })[0], 'タグ 5000 個（作成 2000 個・既存 0 個）：a、b ほか 4998 個');
   assert.deepEqual(termLines({ ...terms, result: { ...result, usable: false } }), ['このサイトでは、カテゴリーとタグを付けられません。']);
   assert.match(termLines({ ...terms, result: { ...result, rebuilt: false } }).at(-1), /反映に失敗/);
   const many = Array.from({ length: 35 }, (_, i) => ({ name: `t${i}`, slug: `t${i}` }));

@@ -91,7 +91,8 @@ export function summaryLines(report, done) {
   if (c.skip > 0) lines.push(`取り込めないもの ${c.skip} 件があります（理由は下の一覧）。`);
   if (c.images > 0) lines.push(`画像 ${c.images} 枚は仮の写真で入ります。仮の写真のままでは公開できないので、ページごとに差し替えてください。`);
   if (c.notes > 0) lines.push(`修正が必要な箇所が ${c.notes} か所あります。`);
-  if (report.trimmed) lines.push('報告が大きいため、ページごとの修正が必要な箇所と画像は、一部だけを表示しています（件数はすべて数えています）。');
+  if (report.trimmed) lines.push('報告が大きいため、ページごとの修正が必要な箇所と画像、カテゴリーとタグの名前は、一部だけを表示しています（件数はすべて数えています）。');
+  if (report.itemsTrimmed) lines.push('報告が大きいため、下の一覧には一部のページだけを表示しています。');
   return lines;
 }
 
@@ -192,8 +193,8 @@ export function othersLines(others) {
 /** Why a category or tag was not made (Taxonomy's reasons). */
 const TERM_REASONS = { 'too-many': 'カテゴリー・タグはそれぞれ 2,000 個まで', 'invalid-name': '名前が空' };
 
-/** Names, 30 at most, then how many more. */
-const someNames = (names) => names.length > 30 ? `${names.slice(0, 30).join('、')} ほか ${names.length - 30} 個` : names.join('、');
+/** Names, 30 at most, then how many more (of total, when the report lists only some). */
+const someNames = (names, total = names.length) => total > Math.min(30, names.length) ? `${names.slice(0, 30).join('、')} ほか ${total - Math.min(30, names.length)} 個` : names.join('、');
 
 /**
  * The file's categories and tags and what the import does with them (wp-import.md §8): made or
@@ -210,21 +211,22 @@ export function termLines(terms, done = true) {
   const given = r && r.posts > 0;
   const counted = (label, names, n) => {
     if (names.length === 0) return [];
+    const total = n?.count ?? names.length;
     const how = given ? `（${done ? '作成' : '新しく作成'} ${n.made} 個・既存 ${n.found} 個）` : '';
-    return [`${label} ${names.length} 個${how}：${someNames(names)}`];
+    return [`${label} ${total} 個${how}：${someNames(names, total)}`];
   };
   const lines = [...counted('カテゴリー', cats, r?.category), ...counted('タグ', tags, r?.tag)];
   if (!r) return lines;
   if (given) lines.push(`記事 ${r.posts} 件に${done ? '付けました' : '付けます'}。`);
-  else if (cats.length > 0 || tags.length > 0) lines.push(`記事には${done ? '付けていません' : '付けません'}（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
+  else if (cats.length > 0 || tags.length > 0) lines.push(`カテゴリーとタグを付ける記事が無いため、${done ? '作成していません' : '作成しません'}（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
   if (r.default) lines.push(`WordPress の既定のカテゴリー「未分類」は作成${done ? 'していません' : 'しません'}。`);
-  if (given && r.shortened > 0) lines.push(`名前が 80 文字を超える ${r.shortened} 個は、80 文字に縮め${done ? 'ました' : 'ます'}。`);
+  if (given && r.shortened > 0) lines.push(`名前が 80 文字を超える ${r.shortened} 個は、80 文字で切り${done ? 'ました' : 'ます'}。`);
   if (given && r.cut > 0) lines.push(`カテゴリー 20 個・タグ 50 個を超える記事 ${r.cut} 件は、多い分を付け${done ? 'ていません' : 'ません'}。`);
   if (r.skippedCount > 0) {
     const named = r.skipped.map((s) => `${s.name}（${TERM_REASONS[s.reason] ?? s.reason}）`);
     lines.push(`作成${done ? 'できなかった' : 'できない'}もの ${r.skippedCount} 個：${someNames(named)}${r.skippedCount > named.length ? ` ほか ${r.skippedCount - named.length} 個` : ''}`);
   }
-  if (r.rebuilt === true) lines.push(`公開中の記事 ${r.published} 件のページと、カテゴリー・タグの一覧のページを書き直しました。`);
+  if (r.rebuilt === true) lines.push(`公開中の記事 ${r.published} 件のページと、カテゴリー・タグの一覧のページを更新しました。`);
   if (r.rebuilt === false) lines.push('公開中のページへの反映に失敗しました。カテゴリーとタグを付けた公開中の記事を開いて、もう一度公開してください。');
   return lines;
 }

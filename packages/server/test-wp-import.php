@@ -834,6 +834,24 @@ check(count($tax->termsOf(itemOf($rep, 1)['id'])['categories']) === 3, 'and its 
 check($c === $r, 'the check said the same: ' . json_encode(array_intersect_key($c ?? [], ['category' => 1, 'tag' => 1, 'skippedCount' => 1])));
 $db16 = $api16b = $tax = $dbT = null;
 
+// The report kept stays within 2 MB, whatever the file is made of: here 1,500 categories with
+// long descriptions, and a post naming 5,000 tags (one of 2.8 MB naming 30,000 ran PHP out of 128 MB).
+$refs = '';
+for ($i = 1; $i <= 5_000; $i++) {
+    $refs .= $on('post_tag', "tag-{$i}", "タグ{$i}");
+}
+$channel = [];
+for ($i = 1; $i <= 1_500; $i++) {
+    $channel[] = str_replace('</wp:category>', '<wp:category_description><![CDATA[' . str_repeat('説', 1000) . ']]></wp:category_description></wp:category>', $wpCat("c{$i}", "カテゴリー{$i}"));
+}
+[$db16, $api16b] = $siteWithBlog('terms-report');
+[$status, $big16] = (new WpImport($db16, $api16b, $format, now: $now))->handle('POST', '/api/import', $send($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $refs])], $channel), false), 'chief');
+$kept16 = (int) $db16->query('SELECT MAX(LENGTH(CAST(report AS BLOB))) FROM wp_imports')->fetchColumn();
+$res16 = $big16['report']['terms']['result'] ?? [];
+check($status === 200 && $kept16 > 0 && $kept16 <= 2_000_000 && ($big16['report']['trimmed'] ?? false) === true && ($res16['category']['count'] ?? 0) === 1_500 && count($big16['report']['terms']['category']) === 200, 'a report of a file heavy in categories is kept within 2 MB, the names listed in part, the numbers whole (' . $kept16 . ' bytes)');
+check(($big16['report']['counts']['create'] ?? 0) === 1 && ($res16['tag']['count'] ?? 0) === Wxr::MAX_ITEM_TERMS && ($res16['cut'] ?? 0) === 1 && count($api16b->taxonomy()->termsOf(itemOf($big16['report'], 1)['id'])['tags']) === 50, 'a post naming 5,000 tags: 100 are read, 50 given, counted as cut (its note is left out of a report this large)');
+$db16 = $api16b = null;
+
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);
