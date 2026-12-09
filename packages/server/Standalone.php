@@ -710,9 +710,23 @@ final class Standalone
             if ($token !== null) {
                 $this->accounts->signOut($token);
             }
-            $cookie = ['Set-Cookie' => $this->cookieFor($r['session'])];
+            $session = $this->cookieFor($r['session']);
+            // Signed in with a passkey: a browser not seen before is told of by e-mail, and gets its
+            // mark, as at signing in with the password (mail.md §13, §21; passkey.md §6).
+            $device = $this->notices?->signedIn((string) $r['body']['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''));
+            $cookie = ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]];
         } elseif (isset($r['binding'])) {
             $cookie = ['Set-Cookie' => $bound . '=' . $r['binding'] . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . intdiv(Passkeys::CHALLENGE_MS, 1000)];
+        }
+        if ($r['status'] === 200 && $method === 'POST') {
+            // A passkey deleted ends one's other sessions, as a new password does: the browsers known
+            // for the sign-in notices, but this one, are new again. An admin taking someone's passkeys
+            // off forgets all of theirs, as an admin's new password does (mail.md §13.1; passkey.md §6).
+            if (preg_match('#^/api/account/passkeys/\d{1,9}/delete$#D', $target) === 1) {
+                $this->notices?->forgetDevices((string) $account['name'], $this->deviceOf($headers));
+            } elseif (preg_match('#^/api/users/(' . Accounts::NAME . ')/passkeys$#D', $target, $m) === 1) {
+                $this->notices?->forgetDevices($m[1]);
+            }
         }
         return self::json($r['status'], $reply, $cookie);
     }

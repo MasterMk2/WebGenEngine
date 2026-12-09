@@ -391,7 +391,7 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
 if ($cli) {
     $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild or --cron');
 }
-// The people's own e-mail notices (mail.md §12).
+// The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added.
 $people = new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone);
 $standalone = new Standalone(
     $accounts,
@@ -423,8 +423,9 @@ $standalone = new Standalone(
     // The people's own e-mail: a sign-in from a new browser, requests to publish (mail.md §12).
     notices: $people,
     // Signing in with a passkey, on top of the second step (passkey.md); where the site shares the
-    // editor's origin, only when the operator said so (§2.4).
-    passkeys: new Passkeys($db, $accounts, allowed: $passkeysAllowed),
+    // editor's origin, only when the operator said so (§2.4). A passkey added is told of to the person
+    // by e-mail, in fixed words, where they confirmed an address (mail.md §14.1, passkey.md §6).
+    passkeys: new Passkeys($db, $accounts, onAdded: Passkeys::noticeBy($people), allowed: $passkeysAllowed),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned

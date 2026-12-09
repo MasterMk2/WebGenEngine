@@ -981,6 +981,25 @@ $new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
 $text = $new === [] ? '' : $caughtText((string) file_get_contents($new[0]));
 check($status === 200 && count($headers['set-cookie']) === 2 && cookieFrom($headers) !== null && preg_grep('/^wge-device=/', $headers['set-cookie']) !== [], 'D: a sign-in from a new browser: the session and the mark, each its own Set-Cookie line through Apache');
 check(count($new) === 1 && str_contains($text, '新しい端末からログインがありました') && str_contains($text, '端末：Windows の Chrome') && str_contains($text, "{$d}/editor/account.html"), 'D: and its notice through mail()');
+// Passkeys, as the entry wires them to the notices (passkey.md §6): a passkey added is told of to
+// chief, whose address is confirmed, in fixed words without its name; signing in with it from a
+// browser not seen before is told of too, and the browser gets its mark.
+$asD = ['Cookie' => (string) cookieFrom($headers), 'Origin' => $d];
+$before = glob('/tmp/wge-mail/*.eml') ?: [];
+[$begun, , $body] = http('POST', "{$d}/api/account/passkeys/begin", ['password' => 'chief-password-1', 'current' => $codesD[4] ?? ''], $asD);
+$optionsD = json_decode($body, true)['publicKey'] ?? [];
+$authD = new \WebGenEngine\Server\TestAuthenticator(-7);
+[$made] = http('POST', "{$d}/api/account/passkeys", ['name' => 'D の鍵'] + $authD->register('localhost', $d, (string) ($optionsD['challenge'] ?? '')), $asD);
+$new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+$text = $new === [] ? '' : $caughtText((string) file_get_contents($new[0]));
+check($begun === 200 && $made === 200 && count($new) === 1 && str_contains($text, 'このアカウントにパスキーが追加されました') && !str_contains($text, 'D の鍵'), "D: a passkey added is told of through mail(), in fixed words without its name ({$begun} {$made} " . count($new) . ')');
+[, $headers, $body] = http('POST', "{$d}/api/login/passkey/begin", [], ['Origin' => $d]);
+$boundD = (string) (preg_replace('/;.*$/s', '', (string) (array_values(preg_grep('/^wge-passkey=/', $headers['set-cookie']))[0] ?? '')));
+$before = glob('/tmp/wge-mail/*.eml') ?: [];
+[$status, $headers] = http('POST', "{$d}/api/login/passkey", $authD->signIn('localhost', $d, (string) (json_decode($body, true)['publicKey']['challenge'] ?? ''), (string) ($optionsD['user']['id'] ?? '')), ['Cookie' => $boundD, 'Origin' => $d, 'User-Agent' => $iphone]);
+$new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+$text = $new === [] ? '' : $caughtText((string) file_get_contents($new[0]));
+check($status === 200 && count($headers['set-cookie']) === 2 && cookieFrom($headers) !== null && preg_grep('/^wge-device=/', $headers['set-cookie']) !== [] && count($new) === 1 && str_contains($text, '新しい端末からログインがありました') && str_contains($text, '端末：iPhone の Safari'), "D: signing in with the passkey from a browser not seen before: told of through mail(), the session and the mark each its own Set-Cookie line ({$status} " . count($new) . ')');
 // The operator writes smtp in settings.php: the next notice goes through it, encrypted and signed into.
 $fakeLog = '/tmp/wge-smtp/heard.jsonl';
 $fake = proc_open([PHP_BINARY, __DIR__ . '/fixtures/fake-smtp.php', $fakeLog, (string) json_encode(['cert' => '/tmp/wge-smtp/localhost.pem', 'auth' => ['noreply@example.jp', 'smtp-secret-1'], 'connections' => 1, 'wait' => 60])], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $fakePipes);

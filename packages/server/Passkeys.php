@@ -114,6 +114,28 @@ final class Passkeys
     }
 
     /**
+     * The words of the e-mail telling someone a passkey was added to their account (mail.md §14.1):
+     * fixed, never the name it was given (whoever added it named it). Notices adds when, what to do if
+     * it was not them, and the way to the account page.
+     */
+    public const ADDED_NOTICE = [
+        'このアカウントにパスキーが追加されました。パスキーがあると、パスワードと確認コードを入力せずに、その端末の指紋認証・顔認証・PIN だけでログインできます。',
+        '登録されているパスキーは、編集画面の「アカウント」の「パスキー」で確認・削除できます。',
+    ];
+
+    /**
+     * The onAdded that tells the person by e-mail that a passkey was added (Notices::toOwner, kind
+     * "passkey-added"), as standalone-entry.php hands it: only to an address they confirmed, else
+     * nothing is sent ("none"). It never throws (toOwner does not).
+     */
+    public static function noticeBy(Notices $notices): \Closure
+    {
+        return static function (string $name, array $passkey) use ($notices): void {
+            $notices->toOwner($name, 'passkey-added', 'パスキーが追加されました', self::ADDED_NOTICE);
+        };
+    }
+
+    /**
      * Whether a password alone does not sign this person in to everything: the gate's own test
      * (Standalone's "enroll", Accounts::hasSecondFactor). A passkey is had only on top of the second
      * step, so whoever has one is never counted among those without it (for the screen of the site's
