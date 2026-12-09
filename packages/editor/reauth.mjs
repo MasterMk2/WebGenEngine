@@ -22,14 +22,15 @@ async function confirmWho(refusal) {
     const form = document.createElement('form');
     form.method = 'dialog';
     const title = Object.assign(document.createElement('h2'), { id: 'reauth-title', textContent: '本人確認' });
-    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: `${said(refusal, 'この操作の前に、パスワードをもう一度入力してください。')} 確認後 10 分間は、再入力せずに続けられます。` });
+    // The words of account.mjs's own window: the server's sentence ends without "。", so one is put between.
+    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: `${said(refusal, 'この操作の前に、パスワードをもう一度入力してください。').replace(/。?$/, '。')}確認後 10 分間は、再入力せずに続けられます。` });
     const name = Object.assign(document.createElement('input'), { type: 'text', autocomplete: 'username', value: currentAccount()?.name ?? '', hidden: true });
-    const label = Object.assign(document.createElement('label'), { htmlFor: 'reauth-password', textContent: 'あなたのパスワード' });
+    const label = Object.assign(document.createElement('label'), { htmlFor: 'reauth-password', textContent: 'あなたの現在のパスワード' });
     const password = Object.assign(document.createElement('input'), { id: 'reauth-password', type: 'password', autocomplete: 'current-password', required: true });
     const parts = [title, note, name, label, password];
     let code = null;
     if (withCode) {
-      const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'reauth-code', textContent: '2 段階認証のコード（アプリの 6 桁、またはバックアップコード）' });
+      const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'reauth-code', textContent: '確認コード（認証アプリの 6 桁、またはバックアップコード）' });
       code = Object.assign(document.createElement('input'), { id: 'reauth-code', inputMode: 'numeric', autocomplete: 'one-time-code', spellcheck: false, maxLength: 20, required: true });
       parts.push(codeLabel, code);
     }
