@@ -14,7 +14,7 @@ test('where notices go, and the address waiting for its code', () => {
   assert.equal(addressLine({ address: 'hanako@example.jp' }), '通知先：hanako@example.jp（確認済み）');
   assert.equal(addressLine({ address: null }), 'メールアドレスは未登録です。');
   const until = new Date(2026, 11, 9, 10, 35).getTime();
-  assert.equal(pendingLine({ address: 'hanako@example.jp', until }), 'hanako@example.jp に確認コードを送信しました。メールに書かれた 6 桁の確認コードを、2026年12月9日 10:35 までに入力してください。');
+  assert.equal(pendingLine({ address: 'hanako@example.jp', until }), 'hanako@example.jp にメールアドレスの確認コードを送信しました。メールに届いた確認コード（6 桁）を、2026年12月9日 10:35 までに入力してください。');
   assert.equal(pendingLine(null), '');
 });
 
@@ -71,4 +71,21 @@ test('the page has the section, and account.mjs starts it but while the second s
   assert.match(html, /<label for="mail-code">/);
   const js = readFileSync(new URL('./account.mjs', import.meta.url), 'utf8');
   assert.match(js, /if \(!enrolling\) import\('\.\/account-mail\.mjs'\)/);
+});
+
+test('the code sent to an address is never called "確認コード" alone: that name is the second step\'s (wording.md)', () => {
+  const html = readFileSync(new URL('./account.html', import.meta.url), 'utf8');
+  const section = html.slice(html.indexOf('id="mail-notices"'), html.indexOf('id="mail-admin"'));
+  const texts = {
+    'account.html (the mail section)': section,
+    'account-mail.mjs': readFileSync(new URL('./account-mail.mjs', import.meta.url), 'utf8'),
+    'account-mail-core.mjs': readFileSync(new URL('./account-mail-core.mjs', import.meta.url), 'utf8'),
+  };
+  assert.ok(section.length > 500);
+  for (const [where, text] of Object.entries(texts)) {
+    const bare = [...text.matchAll(/確認コード/g)].filter((m) => !/(メールアドレスの|メールに届いた)$/.test(text.slice(Math.max(0, m.index - 10), m.index)));
+    assert.deepEqual(bare.map((m) => text.slice(Math.max(0, m.index - 12), m.index + 5)), [], where);
+  }
+  assert.match(section, />メールアドレスの確認コードを送信</);
+  assert.match(section, /<label for="mail-code">メールに届いた確認コード（6 桁）<\/label>/);
 });
