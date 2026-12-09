@@ -110,3 +110,17 @@ $('admin-form').addEventListener('submit', async (e) => {
   $('done').querySelector('a.link')?.before(cron);
   await cronPanel(cron, { untilRun: true });
 });
+
+// The passphrase the installer made, handed over in this tab only (docs/design/installer.md §10):
+// put in, and on to the check of WebGenEngine's files, as if typed.
+let handed = null;
+try {
+  handed = sessionStorage.getItem('wge-setup-passphrase');
+  sessionStorage.removeItem('wge-setup-passphrase');
+} catch {
+  handed = null;
+}
+if (handed && !$('check-form').hidden) {
+  $('setup-passphrase').value = handed;
+  $('check-form').requestSubmit();
+}
