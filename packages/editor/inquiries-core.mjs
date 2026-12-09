@@ -96,6 +96,15 @@ export function notifyLine(notify) {
 const FAILED_WHY = {
   'mail-failed': 'サーバーのメール送信機能が受け付けませんでした',
   'not-ready': 'このサーバーは現在メールを送信できない状態です',
+  // Through SMTP (docs/design/mail.md §16.4).
+  'smtp-connect': '外部のメールサーバー（SMTP）に接続できませんでした',
+  'smtp-no-starttls': '外部のメールサーバー（SMTP）が暗号化に対応していません',
+  'smtp-tls': '外部のメールサーバー（SMTP）との暗号化に失敗しました（証明書を確認できません）',
+  'smtp-auth': '外部のメールサーバー（SMTP）の認証に失敗しました',
+  'smtp-rejected': '外部のメールサーバー（SMTP）がメールを受け付けませんでした',
+  'smtp-timeout': '外部のメールサーバー（SMTP）から応答がありませんでした',
+  'smtp-protocol': '外部のメールサーバー（SMTP）との通信が途中で切れました',
+  'smtp-message': 'メールの形式が正しくありませんでした',
 };
 
 /** Why a notice was not sent, in words. */
@@ -125,6 +134,8 @@ const NOT_READY = {
   'no-mail-function': 'このサーバーでは、現在メールを送信できません。サーバーのメール送信機能が無効になっています。サーバー管理者に相談してください（詳細: PHP の mail 関数が無効）',
   'no-sendmail': 'このサーバーでは、現在メールを送信できません。メール送信プログラムが設定されていません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
   'no-sendmail-program': 'このサーバーでは、現在メールを送信できません。メール送信プログラムが見つかりません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
+  'smtp-no-tls': 'このサーバーでは、現在メールを送信できません。外部のメールサーバー（SMTP）への送信に必要なサーバーの機能がありません。サーバー管理者に相談してください（詳細: PHP の openssl 拡張が無い）',
+  'smtp-no-socket': 'このサーバーでは、現在メールを送信できません。外部のメールサーバー（SMTP）への接続が、このサーバーで無効になっています。サーバー管理者に相談してください（詳細: PHP の stream_socket_client が無効）',
 };
 
 /** What the settings say when this server cannot send now, or '' when it can. */
