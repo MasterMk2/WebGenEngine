@@ -22,11 +22,13 @@ require __DIR__ . '/Plugins.php';
 require __DIR__ . '/StaticFiles.php';
 require __DIR__ . '/Design.php';
 require __DIR__ . '/../source/php/Fonts.php';
+require __DIR__ . '/Media.php';
 
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\Design;
+use WebGenEngine\Server\Media;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Plugins;
 use WebGenEngine\Server\Site;
@@ -97,6 +99,8 @@ if (str_starts_with($path, '/api/')) {
         data: $types,
         plugins: $plugins,
         design: $design,
+        // The uploaded files to choose again (media.md), with the icon and share picture of the environment.
+        media: new Media($db, $site, static fn (): array => ['icon' => (string) getenv('WGE_SITE_ICON'), 'image' => (string) getenv('WGE_SITE_IMAGE')]),
     );
     $headers = array_change_key_case(function_exists('getallheaders') ? getallheaders() : [], CASE_LOWER);
     [$status, $body] = $api->handle($_SERVER['REQUEST_METHOD'], $path, (string) file_get_contents('php://input'), $headers);
