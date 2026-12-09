@@ -845,8 +845,9 @@ $cli = static function (array $args, string $stdin = '', array $env = []) use ($
 };
 [$code, $out] = $cli(['--add-admin', 'chief'], $pw['chief'] . "\n");
 check($code === 0, "the first admin, from the command line ({$code} {$out})");
-// The built-in server, trusting the authority made here as this PHP does (openssl.cafile is PHP's own setting).
-$server = proc_open([PHP_BINARY, '-d', 'openssl.cafile=' . $dir . '/ca.pem', '-d', 'error_log=' . $dir . '/entry.log', '-d', 'log_errors=1', '-S', "127.0.0.1:{$ePort}", __DIR__ . '/standalone-entry.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $eEnv);
+// The built-in server, trusting the authority made here as this PHP does (openssl.cafile is PHP's own
+// setting), with PHP's output buffer on as rental servers have it (php.ini-production's 4096).
+$server = proc_open([PHP_BINARY, '-d', 'openssl.cafile=' . $dir . '/ca.pem', '-d', 'error_log=' . $dir . '/entry.log', '-d', 'log_errors=1', '-d', 'output_buffering=4096', '-S', "127.0.0.1:{$ePort}", __DIR__ . '/standalone-entry.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $eEnv);
 for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $ePort, $errno, $errstr, 0.1)) === false; $i++) {
     usleep(50_000);
 }
@@ -899,6 +900,14 @@ check(count($talks) === 2 && words($h['subject'] ?? '') === '【合成の祭】�
 [$status, , $body] = $http('GET', '/api/notices/mail', null, $eSession);
 $bodyText = json_encode($body);
 check($status === 200 && ($body['mail']['via'] ?? '') === 'smtp' && ($body['mail']['smtp'] ?? null) === ['host' => 'localhost', 'port' => $fake[1], 'security' => 'starttls', 'auth' => true] && ($body['mail']['from'] ?? '') === 'noreply@example.jp' && !str_contains($bodyText, 'smtp-secret-1'), 'admins see that it sends through SMTP, where and from what, never the password');
+// The length the answer is said to have is its own only (mail.md §22.3): not with bytes written before
+// it still in a buffer (a settings.php saved with a BOM), nor without a body.
+ob_start();
+$clean = Outbox::closing('POST', 200, '{"ok":true}');
+echo "\u{FEFF}";
+$stray = Outbox::closing('POST', 200, '{"ok":true}');
+ob_end_clean();
+check($clean === ['Content-Length' => '11', 'Connection' => 'close'] && $stray === [] && Outbox::closing('HEAD', 200, 'x') === [] && Outbox::closing('POST', 304, '') === [], 'the answer\'s length is said only when it is the answer\'s alone: ' . json_encode([$clean, $stray]));
 // An SMTP server that takes the connection and says nothing (mail.md §22): the sign-in's answer ends
 // before the notice is given up, read as a browser reads it; the notice is tried after, and fails.
 $silent = fakeSmtp($dir, ['silent' => 'greeting', 'connections' => 1, 'wait' => 30]);
@@ -1146,6 +1155,17 @@ check($s1 === 200 && ($b1['address'] ?? '') === 'ed2-new@example.jp', 'review: a
 check($s2 === 409 && ($b2['reason'] ?? '') === 'mail-failed' && ($b2['pending'] ?? null) === null, 'review: a code that cannot be recorded is said not sent (409), nothing waits: ' . json_encode($b2));
 check($s3 === 200 && array_key_exists('address', $b3) && $b3['address'] === null && str_contains($logText, 'wge: a notice could not be sent') && !str_contains($logText, 'example.jp'), 'review: a removal still answers 200; the log has the fixed line: ' . json_encode($b3) . ' ' . json_encode($logText));
 $rNew();
+// After the answer (mail.md §22.4): wr signs in from a new browser, and before its notice has gone, wr
+// takes the address away (which forgets the browsers, and ends no session). The notice goes to the
+// address it was for; the browser is not known after it.
+$rHold = true;
+[$status] = $signIn('wr', 'wr@cafe', IPHONE_SAFARI);
+$confirmWho('wr', 'wr@pc');
+$q('POST', '/api/notices/address', ['address' => ''], 'wr@pc');
+$rHold = false;
+$rLater->run();
+$told = $rNew();
+check($status === 200 && array_column($told, 'to') === ['wr@example.jp', 'wr@example.jp'] && $known('wr') === 0, 'the address taken away while the sign-in\'s notice waited: both notices go to it, and no browser is known after: ' . json_encode(array_column($told, 'subject'), JSON_UNESCAPED_UNICODE));
 
 // F: the site's hour shared by everyone's review notices does not hold back the sign-in notices.
 $fDb = PageStore::openDatabase('sqlite::memory:');

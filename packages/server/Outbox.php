@@ -58,8 +58,9 @@ final class Outbox
      * its body does (its length, and the connection closed after it), with the answer not
      * compressed on the way (which would take its length away, and the browser would wait for the
      * end). [] where PHP ends the answer itself (PHP-FPM, LiteSpeed), where there is no body (HEAD,
-     * 204, 304), where an output handler other than PHP's own buffer would change the bytes (their
-     * length is not known), or once headers are out.
+     * 204, 304), where an output handler other than PHP's own buffer would change the bytes, where
+     * a buffer already holds bytes written before the answer (a settings.php saved with a BOM, say:
+     * the length would leave the answer's end out), or once headers are out.
      *
      * @return array<string, string>
      */
@@ -76,8 +77,8 @@ final class Outbox
             @apache_setenv('no-gzip', '1');
         }
         @ini_set('zlib.output_compression', '0');
-        foreach (ob_list_handlers() as $handler) {
-            if ($handler !== 'default output handler') {
+        foreach (ob_get_status(true) as $buffer) {
+            if (($buffer['name'] ?? '') !== 'default output handler' || (int) ($buffer['buffer_used'] ?? 0) > 0) {
                 return [];
             }
         }

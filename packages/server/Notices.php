@@ -374,11 +374,12 @@ final class Notices
      * among theirs. None of theirs: they are told by e-mail, and the browser is given a mark of their
      * own, made here (a mark the browser brought is never taken as theirs: one planted in it must not
      * make the planter's sign-in unseen; review B). That mark is known only once the notice was sent,
-     * after the answer (mail.md §22.4), and only while $still says the sign-in stands (its session not
-     * ended since: by a password changed, the others signed out, an admin): else a browser forgotten
-     * meanwhile would be known again (review C). Answers the cookie's value for the browser to keep
-     * (theirs first, and the others' known marks of a shared browser), or null when nothing changes
-     * (for those without an address, the answer as it was). Never throws.
+     * after the answer (mail.md §22.4), and only while the address it went to and the sign-in notices
+     * are still theirs, and $still says the sign-in stands (its session not ended since: by a password
+     * changed, the others signed out, an admin): else a browser forgotten meanwhile would be known
+     * again (review C). Callers pass $still (a passkey's sign-in too). Answers the cookie's value for
+     * the browser to keep (theirs first, and the others' known marks of a shared browser), or null
+     * when nothing changes (for those without an address, the answer as it was). Never throws.
      *
      * @param (\Closure(): bool)|null $still whether the sign-in's session is still there
      */
@@ -406,7 +407,10 @@ final class Notices
             $body = $this->loginBody($name, $agent);
             $this->afterAnswer(function () use ($name, $address, $subject, $body, $mine, $agent, $still): string {
                 $sent = $this->trySend('login', $name, $address, null, $subject, $body);
-                if ($sent === 'sent' && ($still === null || $still())) {
+                // And only as things still are: the address not taken away nor changed, the notices
+                // still on (taking the address away forgets the browsers, and ends no session).
+                $current = $sent === 'sent' ? $this->row($name) : null;
+                if ($current !== null && strtolower((string) $current['address']) === strtolower($address) && (int) $current['login'] === 1 && ($still === null || $still())) {
                     $this->remember($name, $mine, $agent);
                 }
                 return $sent;
