@@ -3,7 +3,7 @@
 // users: add someone, change a role, set a new password, disable or enable, take off someone's
 // second step. The server decides; this page shows its answers, its words included.
 
-import { attestationBody, browserProblem, creationOptions, markSeen, passkeysHere } from './passkey.mjs';
+import { attestationBody, browserProblem, creationOptions, markSeen, passkeysHere, unseenPasskeys } from './passkey.mjs';
 import { qrCode } from './qr.mjs';
 import { call, deviceName, enrollNeeded, goToLogin, loginNeeded, offerSignIn, ROLE_NAMES, said, showAccount, signedOut } from './session.mjs';
 
@@ -262,9 +262,14 @@ async function loadPasskeys() {
   }
   const list = res.passkeys;
   myPasskeys = list;
-  $('passkey-list').replaceChildren(...list.map(passkeyRow));
+  // Added within 7 days (passkey.md §2.8): the alert is for those this browser has not seen, as the
+  // sign-in's notice is (one added here a moment ago is no news; one another browser added stays told
+  // of here until the 7 days pass). Those seen here keep their mark, said plainly.
+  const unseen = new Set(unseenPasskeys(list.filter((p) => p.recent)).map((p) => p.id));
+  $('passkey-list').replaceChildren(...list.map((p) => passkeyRow(p, unseen.has(p.id))));
   $('passkey-list').hidden = list.length === 0;
-  $('passkeys-recent').hidden = !list.some((p) => p.recent);
+  $('passkeys-recent').hidden = unseen.size === 0;
+  $('passkeys-recent-here').hidden = unseen.size > 0 || !list.some((p) => p.recent);
   // What the new password and another phone do to them (passkey.md §2.8): listed by name; both take
   // them unless kept, and only those listed here are offered to be kept.
   const names = list.map((p) => `「${p.name}」`).join('');
@@ -288,14 +293,14 @@ async function loadPasskeys() {
   if (canAdd && $('passkey-name').value === '') $('passkey-name').value = deviceName(navigator.userAgent) || 'この端末';
 }
 
-function passkeyRow(p) {
+function passkeyRow(p, unseen = true) {
   const li = document.createElement('li');
   const head = document.createElement('span');
   head.className = 'post-side';
   const used = p.usedAt === null ? '未使用' : `最終使用 ${time(p.usedAt)}`;
   head.append(Object.assign(document.createElement('span'), { className: 'post-title', textContent: p.name }));
-  // Added within 7 days: someone else may have added it (passkey.md §2.8).
-  if (p.recent) head.append(Object.assign(document.createElement('span'), { className: 'passkey-recent', textContent: '最近追加' }));
+  // Added within 7 days: someone else may have added it (passkey.md §2.8); in red unless seen here.
+  if (p.recent) head.append(Object.assign(document.createElement('span'), { className: `passkey-recent${unseen ? '' : ' seen'}`, textContent: '最近追加' }));
   head.append(Object.assign(document.createElement('span'), { className: 'post-meta', textContent: `追加 ${time(p.createdAt)}・${used}${p.here ? '' : '・このアドレスでは使えません'}` }));
   const side = document.createElement('span');
   side.className = 'post-side';
