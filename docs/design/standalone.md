@@ -385,7 +385,8 @@ B            https://example.com/       公開サイトの公開フォルダ（W
   - C をブラウザで開くこと、A でエディタを使うこと（設置の画面だけ開いた。ほかは HTTP の試験）
 - CI（GitHub Actions）：`apache` の段（`php:8.3-apache` のコンテナ）を含め、JS・PHP 8.3・8.4・8.5 がすべて通過（PR #35）
 - **nosniff（2026-12-10、§8.2）**：`test-apache.sh` を 3 段にした。`php:8.3-apache` は mod_headers が既定で無効なので、それまでの試験は「mod_headers なし」で回っていた
-  - mod_rewrite と mod_headers あり（206 件）
+  - 件数は main（#95 のセキュリティの状態）を取り込んだあとのもの
+  - mod_rewrite と mod_headers あり（243 件）
     - A：区画を書かない間（サイトのフォーム）は、サイトに nosniff が付かない。`siteHtaccess` を `true` にして `--rebuild` すると、ページとフォームの拒否（403）に付く
     - A：`media/` に直に置いた多言語のファイル 5 つ（各形式の先頭の印のあとに `<?php…?><html><script>…`）が、拡張子どおりの種類（`image/jpeg`・`image/png`・`image/gif`・`image/webp`・`application/pdf`）・nosniff で、中身のまま配られる（PHP は動かない）
     - A：編集画面の `/editor/`・`/editor/editor.mjs`・`/api/ping` は nosniff が 1 本で、`Cache-Control: no-store, private` のまま
@@ -394,8 +395,9 @@ B            https://example.com/       公開サイトの公開フォルダ（W
     - D：アップロードした PDF（`application/pdf`）と画像（`image/png`）、サイトのページに付く
     - 試験の `http()` は、同じ名前の見出しが 2 本あれば `nosniff, nosniff` と読む（それまでは後の値で上書きしていた）。区画から `Header unset` を外した複製で、B と C の編集画面の 4 件が `nosniff, nosniff` で落ちることを確かめた
   - mod_headers を外す（mod_rewrite あり。19 件）：A〜D のサイト・`style.css`・404 のページ・多言語のファイルが 500 にならずに配られ、Apache の nosniff は無い。スクリプトは拒否のまま。編集画面（A・B・C・D）は PHP が付ける nosniff が 1 本
-  - mod_rewrite も外す（43 件）：前と同じ
-  - `test-notfound.php`（82 件）：区画のバイト列、2026-12-10 より前の区画（`ErrorDocument` と運営者の行つき）が、`'auto'` でサイトにスクリプトがあっても書き直され、両方が残ること、`false` では古いまま。`test-standalone.php`（684 件）：`Header` の行が `<IfModule mod_headers.c>` の中にしか無いこと。`test-installer.sh`：191 件と古い PHP の 1 件が通過（PHP 8.3.36）
+  - mod_rewrite も外す（50 件）：前と同じ
+  - 区画の 2 行の順序（`unset` が先か後か）を入れ替えても、3 段の結果は同じだった
+  - `test-notfound.php`（82 件）：区画のバイト列、2026-12-10 より前の区画（`ErrorDocument` と運営者の行つき）が、`'auto'` でサイトにスクリプトがあっても書き直され、両方が残ること、`false` では古いまま。`test-standalone.php`（686 件）：`Header` の行が `<IfModule mod_headers.c>` の中にしか無いこと。`test-security.php`（200 件）：古い区画（404 のページの行の有無とも）は「区画がある」、nosniff の行が 1 つ欠けた区画は「書き換えられている」（受け入れる処理を外すと落ちることを確かめた）。`test-installer.sh`：192 件と古い PHP の 1 件が通過（PHP 8.3.36）
   - 確かめていないこと：PHP-FPM・CGI の下で 1 本になるか、LiteSpeed の読み方、`AllowOverride` に FileInfo の無いサーバー、レンタルサーバーの実機
 
 ### 8.7 まだのこと（置き方）
