@@ -1,0 +1,47 @@
+{
+  "$schema": "https://schemas.wp.org/wp/6.7/theme.json",
+  "version": 3,
+  "title": "Dusk",
+  "settings": {
+    "color": {
+      "palette": [
+        { "color": "#1C1B22", "name": "Base", "slug": "base" },
+        { "color": "#F3F1EA", "name": "Contrast", "slug": "contrast" },
+        { "color": "#F0B44C", "name": "Accent 1", "slug": "accent-1" },
+        { "color": "#2A2933", "name": "Accent 2", "slug": "accent-2" },
+        { "color": "#A79BE8", "name": "Accent 3", "slug": "accent-3" },
+        { "color": "#B9B6AC", "name": "Accent 4", "slug": "accent-4" },
+        { "color": "#24232B", "name": "Accent 5", "slug": "accent-5" },
+        { "color": "color-mix(in srgb, currentColor 25%, transparent)", "name": "Accent 6", "slug": "accent-6" }
+      ]
+    },
+    "typography": {
+      "fontFamilies": [
+        {
+          "name": "Sample Serif",
+          "slug": "sample-serif",
+          "fontFamily": "\"Sample Serif\", Georgia, serif",
+          "fontFace": [
+            { "fontFamily": "Sample Serif", "fontStyle": "normal", "fontWeight": "400 700", "src": ["file:./assets/fonts/sample-serif/SampleSerif-Variable.woff2"] }
+          ]
+        }
+      ]
+    }
+  },
+  "styles": {
+    "typography": {
+      "fontFamily": "var:preset|font-family|sample-serif"
+    },
+    "elements": {
+      "button": {
+        "color": {
+          "background": "var:preset|color|accent-1",
+          "text": "var:preset|color|base"
+        }
+      },
+      "heading": {
+        "typography": { "fontFamily": "var:preset|font-family|sample-serif", "fontWeight": "500" }
+      }
+    }
+  }
+}

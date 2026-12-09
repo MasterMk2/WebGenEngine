@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schemas.wp.org/wp/6.7/theme.json",
+  "version": 3,
+  "title": "Japanese type",
+  "settings": {
+    "typography": {
+      "fontFamilies": [
+        { "name": "Noto Sans JP", "slug": "noto-sans-jp", "fontFamily": "\"Noto Sans JP\", sans-serif" },
+        { "name": "Noto Serif JP", "slug": "noto-serif-jp", "fontFamily": "\"Noto Serif JP\", serif" }
+      ]
+    }
+  },
+  "styles": {
+    "typography": {
+      "fontFamily": "var:preset|font-family|noto-sans-jp",
+      "letterSpacing": "0.02em",
+      "lineHeight": "1.8"
+    },
+    "elements": {
+      "heading": {
+        "typography": { "fontFamily": "var:preset|font-family|noto-serif-jp" }
+      }
+    }
+  }
+}

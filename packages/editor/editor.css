@@ -98,6 +98,11 @@ button.danger { color: var(--danger); }
 }
 .guide { position: absolute; pointer-events: none; background: #e37400; border-radius: 2px; }
 .guide.insert { background: var(--accent); }
+/* While dragging (align.md §2): every slot of the box faintly, and the line its group aligns on, dashed. */
+.guide.slot { opacity: 0.3; }
+.guide.align { border-radius: 0; background: none; }
+.guide.align.v { background: repeating-linear-gradient(to bottom, #c2185b 0 6px, transparent 6px 10px); }
+.guide.align.h { background: repeating-linear-gradient(to right, #c2185b 0 6px, transparent 6px 10px); }
 
 /* Toolbar of the selected block, the insertion point and its menu: siblings of the overlay,
    so they keep their clicks while the overlay captures the pointer or steps aside. */
@@ -258,6 +263,31 @@ button.danger { color: var(--danger); }
 .history .note { margin: 0 0 8px; }
 .history .live { color: var(--ok); font-weight: 600; }
 .history .live-note { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+/* The layout check (align.md §3.2): a finding to a row, its words, then 選択 and 修正; the count on its button. */
+/* On a phone's width the editor's end group (with the layout button) wraps, its buttons' words kept
+   whole. The other screens' toolbars are left as they were. */
+@media (max-width: 640px) { .group.end:has(#layout-toggle) { flex-wrap: wrap; justify-content: flex-end; } .group.end:has(#layout-toggle) > button { white-space: nowrap; } }
+#layout-toggle .count:not(:empty) { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--warn); color: #fff; font-size: 12px; }
+.layout-check .empty { margin: 0; color: var(--muted); }
+.layout-check li { align-items: flex-start; }
+.layout-check li > span:first-child { overflow-wrap: anywhere; }
+.layout-check li > span .note { display: block; margin-top: 2px; }
+.layout-check li button { flex: none; min-height: 28px; }
+.layout-check .fix-all { margin-top: 10px; min-height: 32px; }
+/* "まとめて修正": the findings to choose, the page before and after, and 適用. */
+.align-dialog { width: min(60em, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; overflow: auto; }
+.align-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.align-dialog h2 { margin: 0 0 4px; font-size: 16px; }
+.align-dialog .note { margin: 0 0 8px; font-size: 13px; }
+.align-choices { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; max-height: 30vh; overflow: auto; }
+.align-choices li { display: flex; align-items: flex-start; gap: 8px; }
+.align-choices input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; }
+.align-choices label { overflow-wrap: anywhere; }
+.align-choices label .note { display: block; margin: 2px 0 0; }
+.align-dialog iframe { display: block; width: 100%; height: min(50vh, 420px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.align-diff { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.align-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.align-actions button { min-height: 36px; }
 .props h2 { margin: 0 0 8px; font-size: 15px; display: flex; align-items: baseline; gap: 8px; }
 .props h2 code { font: 12px var(--mono); color: var(--muted); }
 .props .empty { margin: 0; color: var(--muted); }
@@ -1047,3 +1077,39 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 @media (max-width: 520px) {
   .term-edit { grid-template-columns: minmax(0, 1fr); }
 }
+/* Reading a WordPress theme's theme.json into the draft (theme-import.mjs; docs/design/theme-import.md §5):
+   folded under the schemes, each change on its own rows (what, from → to, why) so a phone needs no table. */
+.look-import .import-box { display: grid; gap: 10px; margin: 0; padding: 12px 16px 16px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.import-box > .posts-hint, .import-box .import-block .posts-hint { margin: 0; }
+.import-pick input[type="file"] { max-width: 100%; min-height: 36px; }
+.import-refused { margin: 0; padding-left: 1.2em; color: var(--danger); }
+.import-refused[hidden], .import-styles[hidden], .import-result[hidden], .import-report[hidden] { display: none; }
+.import-styles { display: grid; gap: 6px; }
+.import-styles h3, .import-block h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.import-style-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 6px; }
+.import-result { display: grid; gap: 14px; min-width: 0; }
+.import-block { display: grid; gap: 6px; min-width: 0; }
+.import-changes, .import-fonts, .import-group ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.import-changes > li, .import-fonts > li, .import-group li { display: grid; gap: 2px; align-content: start; padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+/* Many changes: side by side where there is room, so the list stays short on a wide screen. */
+.import-changes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); column-gap: 20px; }
+.import-what { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; overflow-wrap: anywhere; }
+.import-values { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.import-arrow { color: var(--muted); font-family: inherit; }
+.import-why { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.import-bad { color: var(--warn); }
+.import-swatch { flex: none; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 3px; }
+.import-readable { display: grid; gap: 4px; }
+.import-readable p { margin: 0; }
+.import-readable ul { margin: 0; padding-left: 1.2em; }
+.import-apply { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.import-apply button { min-height: 40px; }
+.import-apply button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+.import-apply button[hidden] { display: none; }
+.import-apply .posts-status { flex: 1 1 16em; }
+.import-apply .posts-status.ok { color: var(--ok); }
+.import-report > summary { min-height: 36px; }
+.import-report-body { display: grid; gap: 12px; }
+.import-report-body > .posts-hint { margin: 0; }
+.import-group { display: grid; gap: 4px; }
+.import-group h4 { margin: 0; font-size: 13px; }
