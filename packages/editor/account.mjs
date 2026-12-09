@@ -246,6 +246,11 @@ $('remove-form').addEventListener('submit', async (e) => {
 
 // ------------------------------------------------------------ passkeys (docs/design/passkey.md §5)
 
+// An admin's list of users shows how many passkeys each has, oneself too: drawn again when one's own change.
+async function refreshUsers() {
+  if (me.can.includes('admin') && !enrolling) await listUsers();
+}
+
 async function loadPasskeys() {
   const res = await send('/account/passkeys', undefined, loadPasskeys);
   if (!res.ok) {
@@ -296,8 +301,11 @@ function passkeyRow(p) {
     if (!window.confirm(`パスキー「${p.name}」を削除しますか？\nこのパスキーではログインできなくなり、ほかの画面や端末はログアウトされます。`)) return;
     const res = await weighty(`/account/passkeys/${p.id}/delete`, {});
     status('passkeys-status', res.ok ? `「${p.name}」を削除しました。端末やパスワード管理ソフトに残ったパスキーも、その設定から削除してください。` : said(res, '削除できませんでした。'), res.ok ? 'ok' : 'error');
-    // The other sessions ended: the list of sessions changes too.
-    if (res.ok) await load();
+    // The other sessions ended: the list of sessions changes too (and an admin's own row in the users).
+    if (res.ok) {
+      await load();
+      await refreshUsers();
+    }
   });
   side.append(remove);
   li.append(head, side);
@@ -341,6 +349,7 @@ $('passkey-form').addEventListener('submit', async (e) => {
     if (Number.isInteger(res.passkey?.id)) markSeen([res.passkey.id]);
     status('passkeys-status', `「${res.passkey?.name ?? name}」を追加しました。次からは、ログイン画面の「パスキーでログイン」でログインできます。`, 'ok');
     await loadPasskeys();
+    await refreshUsers();
   } finally {
     $('passkey-add').disabled = false;
   }
