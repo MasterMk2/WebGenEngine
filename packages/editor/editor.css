@@ -1033,6 +1033,50 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* The lists' and the admins' pages: their many ways in wrap onto more rows on a narrow screen, each kept whole. */
 .posts-body .toolbar .group.end { flex-wrap: wrap; row-gap: 2px; }
 .posts-body .toolbar .group.end > .link { white-space: nowrap; }
+/* A blog's categories and tags (taxonomy.md §6): the editor's panel while nothing is selected, the
+   filter over the list of posts, and terms.html. Each control is 32px tall or more. */
+.post-settings { display: grid; gap: 10px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.terms-pop { max-height: 85vh; overflow: auto; }
+.terms-pop .post-settings { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.terms-pop .term-check { display: flex; margin-bottom: 0; font-weight: 400; }
+.post-settings h2 { margin: 0; font-size: 15px; }
+.term-group { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.term-group legend { margin-bottom: 4px; padding: 0; font-weight: 600; }
+.term-checks { display: grid; max-height: 14em; overflow: auto; }
+.term-check { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; overflow-wrap: anywhere; }
+.term-check input { flex: none; width: 18px; height: 18px; margin: 0; }
+.term-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.term-chip { display: inline-flex; align-items: center; gap: 2px; padding-inline-start: 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); overflow-wrap: anywhere; }
+.term-chip-off { min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); }
+.term-chip-none { color: var(--muted); font-size: 13px; }
+.term-add { display: flex; gap: 6px; }
+.term-add input { flex: 1 1 auto; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.term-add button, .term-suggest button { min-height: 32px; }
+.term-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
+.term-suggest[hidden] { display: none; }
+.term-suggest button { border-style: dashed; }
+.term-note, .term-manage-line { margin: 0; }
+.term-manage { display: inline-block; padding-block: 4px; }
+.post-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 8px; }
+.post-filter[hidden], .post-filter-pick[hidden] { display: none; }
+.post-filter-pick { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.post-filter select, .new-post-row select { min-width: 0; max-width: 100%; min-height: 32px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.post-filter .link { display: inline-block; padding-block: 4px; }
+.post-cats { overflow-wrap: anywhere; }
+.term-section .posts-hint.problem { color: var(--danger); }
+.term-section .posts-hint.problem:empty { display: none; }
+.term-list .term-name { font-weight: 600; overflow-wrap: anywhere; }
+.term-list .term-description { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.term-list a.post-path { font-weight: 400; }
+.term-edit { flex: 1 1 100%; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px 10px; }
+.term-edit input, .term-edit select { min-width: 0; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.term-edit-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
+.term-edit-actions button { min-height: 32px; }
+.term-edit .problem { grid-column: 1 / -1; margin: 0; color: var(--danger); }
+.term-edit .problem:empty { display: none; }
+@media (max-width: 520px) {
+  .term-edit { grid-template-columns: minmax(0, 1fr); }
+}
 /* Reading a WordPress theme's theme.json into the draft (theme-import.mjs; docs/design/theme-import.md §5):
    folded under the schemes, each change on its own rows (what, from → to, why) so a phone needs no table. */
 .look-import .import-box { display: grid; gap: 10px; margin: 0; padding: 12px 16px 16px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }

@@ -63,6 +63,8 @@ $server[] = 'Design.php';
 $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
 // E-mail, and the notices that a contact form took a message (docs/design/mail.md).
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
+// A blog's categories and tags (docs/design/taxonomy.md).
+$server[] = 'Taxonomy.php';
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }

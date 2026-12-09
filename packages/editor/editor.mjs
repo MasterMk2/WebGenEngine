@@ -11,7 +11,7 @@ import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
 import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
-import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
@@ -2285,6 +2285,11 @@ function moveBy(delta) {
 }
 
 let propsKey = null;
+// A blog post's categories and tags in the right panel (terms-panel.mjs, taxonomy.md §6.1); null elsewhere.
+let termsBox = null;
+// Whether they are open from the toolbar instead (set by the popover's toggle: a browser without the
+// Popover API never opens it, and nothing here asks it about :popover-open).
+let termsInPopover = false;
 
 function renderProps() {
   renderBlockbar();
@@ -2298,6 +2303,9 @@ function renderProps() {
   propsKey = key;
   panel.replaceChildren();
   if (!node) {
+    // A blog post's categories and tags, while nothing is selected (taxonomy.md §6.1), unless they
+    // are open from the toolbar (one element, in one place at a time).
+    if (termsBox && !termsInPopover) panel.append(termsBox.element);
     const p = document.createElement('p');
     p.className = 'empty';
     p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと出る ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと出る ＋ で部品を追加できます。';
@@ -2594,6 +2602,8 @@ function showSaveState(kind) {
   el.textContent = text;
   el.className = `save-state ${kind === 'failed' || kind === 'blocked' || kind === 'conflict' ? 'error' : ''}`;
   $('view-site').hidden = !serverMode || saving.publishedSource === null;
+  // Published or taken back: who may change the post's categories and tags, and what it says.
+  termsBox?.update();
   // Text being written counts as a change, so "公開" can be pressed without leaving it first;
   // the press saves the text and then publishes it.
   // A site's page with a new path is published again to move it, even with the same content (site.md §3).
@@ -3657,3 +3667,30 @@ if (serverMode) scheduling = await scheduleInEditor({ pageId, revision: () => sa
 // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
 // pass its files leaves the editor as it was.
 if (serverMode) review = await import('./review.mjs').then((m) => m.editorReview({ pageId, status, ready: readyToAsk, source: () => state.source })).catch(() => null);
+// A blog post's categories and tags (taxonomy.md §6.1), as the requests' module: none where the server
+// (or a front) does not answer their list. A writer may change a published post's no more than its title.
+if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInSite)) {
+  termsBox = await import('./terms-panel.mjs').then((m) => m.termsPanel({
+    pageId,
+    initial: page.meta?.terms,
+    status,
+    published: () => saving.publishedSource !== null,
+    canPublish: () => !Array.isArray(currentAccount()?.can) || currentAccount().can.includes('publish'),
+  })).catch(() => null);
+  if (termsBox) {
+    // Also from the toolbar, beside 説明文: on a narrow screen the right panel is below the preview
+    // with little room, and while a block is selected it shows the block's settings.
+    $('page-terms-open').hidden = false;
+    $('page-terms-pop').addEventListener('toggle', (event) => {
+      termsInPopover = event.newState === 'open';
+      if (termsInPopover) {
+        $('page-terms-pop').append(termsBox.element);
+      } else {
+        propsKey = null;
+        renderProps();
+      }
+    });
+    propsKey = null;
+    renderProps();
+  }
+}
