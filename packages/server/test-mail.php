@@ -497,11 +497,12 @@ $login('chief', 'chief@phone', IPHONE_SAFARI);
 check($newMail() === [], 'from it again: no notice');
 [$status, $headers] = $req('POST', '/api/login', ['name' => 'chief', 'password' => 'not-the-password'], 'chief@tablet');
 check($status === 401 && !isset($headers['Set-Cookie']) && $newMail() === [], 'a sign-in that fails: no notice, no mark');
-// Another person in the same browser: known to each by the same mark (a shared PC), never mixed.
+// Another person in the same browser (a shared PC): new to them, given a mark of their own beside the
+// first person's (never the first's: a mark is taken only by whom it was given to, review B).
 $jar['shared'] = ['device' => ($jar['chief@pc']['device'] ?? '')];
 [$status] = $login('ed', 'shared');
-check($status === 200 && count($newMail()) === 1 && (int) $db->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', ($jar['chief@pc']['device'] ?? '')) . "'")->fetchColumn() === 2 && ($jar['shared']['device'] ?? null) === ($jar['chief@pc']['device'] ?? ''), 'another person in a browser known to someone else: new to them, and the one mark now known to both');
-$jar['shared2'] = ['device' => ($jar['chief@pc']['device'] ?? '')];
+check($status === 200 && count($newMail()) === 1 && (int) $db->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', ($jar['chief@pc']['device'] ?? '')) . "'")->fetchColumn() === 1 && str_ends_with((string) ($jar['shared']['device'] ?? ''), '.' . ($jar['chief@pc']['device'] ?? '')), 'another person in a browser known to someone else: new to them, with a mark of their own beside the first\'s');
+$jar['shared2'] = ['device' => ($jar['shared']['device'] ?? '')];
 $login('chief', 'shared2');
 check($newMail() === [], 'and still known to the first');
 // The second step: no notice until the code is taken too.
@@ -525,12 +526,12 @@ check($counts === [1, 1, 1, 1, 0] && (int) $db->query("SELECT COUNT(*) FROM mail
 $clock += 3_600_001;
 $login('chief', 'chief@cafe6');
 check(count($newMail()) === 1, 'an hour later, again');
-check((int) $db->query("SELECT COUNT(*) FROM login_devices WHERE user = 'chief' AND token_hash = '" . hash('sha256', (string) ($jar['chief@cafe5']['device'] ?? '')) . "'")->fetchColumn() === 0, 'the browser whose notice the hour\'s limit held back has a mark, but is not known');
+check(!isset($jar['chief@cafe5']['device']), 'the browser whose notice the hour\'s limit held back is given no mark: it is not known');
 // A notice the server's mail did not take: that browser is not known yet, and its next sign-in is told.
 $failNext = true;
 [$status] = $login('chief', 'chief@tablet2');
 $failNext = false;
-check($status === 200 && isset($jar['chief@tablet2']['device']) && $newMail() === [] && (int) $db->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', (string) ($jar['chief@tablet2']['device'] ?? '')) . "'")->fetchColumn() === 0, 'a notice not sent: the sign-in goes on; the browser has a mark, not known');
+check($status === 200 && !isset($jar['chief@tablet2']['device']) && $newMail() === [], 'a notice not sent: the sign-in goes on; the browser is given no mark (none known)');
 $login('chief', 'chief@tablet2');
 check(count($newMail()) === 1, 'so the next sign-in from it is told');
 $login('chief', 'chief@tablet2');
@@ -543,6 +544,7 @@ check($status === 403 && $body['reason'] === 'reauth', 'turning the sign-in noti
 $reauth('chief', 'chief@pc');
 [$status, , $body] = $req('POST', '/api/notices/choices', ['login' => false, 'review' => true], 'chief@pc');
 check($status === 200 && $body['login'] === false && $body['review'] === true, 'once confirmed, off');
+check(count($newMail()) === 1, 'and the address is told they were turned off (part 9)');
 [$status, $headers] = $login('chief', 'chief@library');
 check($status === 200 && is_string($headers['Set-Cookie']) && $newMail() === [], 'off: no notice, and no mark (the answer as without an address)');
 $clock += 660_000;
@@ -572,7 +574,7 @@ $toWhom = array_column($sentMail, 'to');
 sort($toWhom);
 check($status === 200 && $toWhom === ['chief@example.jp', 'ed@example.jp'], 'a request tells the admin and the editor, each in a message of their own: not the writer, the disabled, nor one who chose not to: ' . json_encode($toWhom));
 $note = $sentMail[0] ?? ['subject' => '', 'body' => ''];
-check($note['subject'] === '【合成の祭】公開の依頼が届きました' && str_contains($note['body'], 'wr さんから公開の依頼が届きました') && str_contains($note['body'], 'ページ：お知らせ 偽の行gnp.exe') && str_contains($note['body'], 'http://127.0.0.1:8770/editor/posts.html'), 'who asked, the page\'s title on one plain line, and the way to the list');
+check($note['subject'] === '【合成の祭】公開の依頼が届きました' && str_contains($note['body'], 'wr さんから公開の依頼が届きました') && str_contains($note['body'], 'ページ：「お知らせ 偽の行gnp.exe」') && str_contains($note['body'], 'http://127.0.0.1:8770/editor/posts.html'), 'who asked, the page\'s title on one plain line, and the way to the list');
 check(!str_contains($note['body'], '秘密のひとこと') && !str_contains($note['body'], '合成の喫茶') && preg_match('/[\x{2028}\x{202E}]/u', $note['body']) === 0, 'never the note nor the page\'s contents');
 $req('POST', '/api/pages/news/draft', ['source' => str_replace('合成の喫茶', '合成の喫茶 新店', $page), 'baseRevision' => 0], 'wr@pc');
 $asked = $req('POST', '/api/pages/news/request', ['revision' => 1, 'note' => ''], 'wr@pc');
@@ -838,6 +840,269 @@ check($code === 1 && str_contains($err, 'without encryption'), 'no way without e
 check($code === 1 && str_contains($err, 'WGE_SMTP_FILE'), 'WGE_SMTP_FILE naming no file: it does not start');
 [$code] = $cli(['--rebuild'], '', ['WGE_SMTP_FILE' => '']);
 check($code === 0, 'without it, as before');
+
+// ------------------------------------------------- part 9: what the safety review found (2026-12-10)
+
+// D: replies a man in the middle adds to STARTTLS's 220, in the clear, must not be read as if they came
+// encrypted (RFC 3207 §4.2, CVE-2011-0411): the message would be "sent" without reaching the server.
+$fake = fakeSmtp($dir, ['cert' => $cert('localhost'), 'auth' => ['noreply@example.jp', 'smtp-secret-1'], 'inject' => true]);
+$sent = $mailVia($smtpTo($fake[1]))->send(['hanako@example.jp'], 'x', 'y');
+$talk = heard($fake)[0] ?? [];
+check($sent === 'smtp-protocol' && preg_grep('/^tls /', $talk['lines'] ?? []) === [], 'review D: replies carried in the clear with STARTTLS\'s 220 are refused, nothing said after (' . json_encode($sent) . ' ' . json_encode($talk['lines'] ?? []) . ')');
+$logged();
+
+// E: a server answering one byte at a time, each within a reply's time, still gets no more than the whole's time.
+$fake = fakeSmtp($dir, ['cert' => $cert('localhost'), 'drip' => 0.3, 'greeting' => '220 ' . str_repeat('x', 40)]);
+$t0 = microtime(true);
+$sent = $mailVia($smtpTo($fake[1], ['timeout' => 1]))->send(['hanako@example.jp'], 'x', 'y');
+$took = microtime(true) - $t0;
+heard($fake, 0.1);
+check($sent === 'smtp-timeout' && $took < 6.0, sprintf('review E: a reply dripped a byte at a time is given up at the whole\'s time (%.1f s, %s)', $took, json_encode($sent)));
+$logged();
+
+// The people of this part: an admin, two editors, a writer; their addresses as Notices makes the table.
+$rDb = PageStore::openDatabase('sqlite::memory:');
+$rAccounts = new Accounts($rDb, $now, hashOptions: ['cost' => 4]);
+$rPw = ['chief' => 'chief-password-1', 'ed' => 'editor-password-1', 'ed2' => 'editor-password-2', 'wr' => 'writer-password-1'];
+foreach (['chief' => 'admin', 'ed' => 'editor', 'ed2' => 'editor', 'wr' => 'writer'] as $name => $role) {
+    $rAccounts->addUser($name, $role, $rPw[$name]);
+}
+$rOutbox = [];
+$rMail = new Mail('noreply@example.com', '合成の祭', static function (string $to, string $subject, string $body) use (&$rOutbox): bool {
+    $rOutbox[] = ['to' => $to, 'subject' => words($subject), 'body' => (string) base64_decode(str_replace("\r\n", '', $body), true)];
+    return true;
+});
+$rNew = static function () use (&$rOutbox): array {
+    $got = $rOutbox;
+    $rOutbox = [];
+    return $got;
+};
+$rNotices = new Notices($rDb, $rMail, '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now);
+$rSite = $dir . '/review-site';
+mkdir($rSite, 0775, true);
+$rApi = new Api($rDb, $rSite, $format, $renderer, $now, hosts: ['127.0.0.1:8770']);
+$rSa = new Standalone($rAccounts, $rApi, $rDb, $packages, $rSite, ['http://127.0.0.1:8770'], null, $now, notices: $rNotices);
+$rJar = [];
+// As $req above; a "cookie" header given is sent as it is.
+$q = static function (string $method, string $target, ?array $body = null, ?string $as = null, array $headers = []) use ($rSa, &$rJar): array {
+    $h = $headers + ['host' => '127.0.0.1:8770'] + ($method === 'POST' ? ['x-wge-request' => '1', 'content-type' => 'application/json', 'origin' => 'http://127.0.0.1:8770'] : []);
+    if (!isset($headers['cookie'])) {
+        $cookies = [];
+        foreach (['session', 'device'] as $kind) {
+            if ($as !== null && isset($rJar[$as][$kind])) {
+                $cookies[] = "wge-{$kind}=" . $rJar[$as][$kind];
+            }
+        }
+        if ($cookies !== []) {
+            $h['cookie'] = implode('; ', $cookies);
+        }
+    }
+    [$status, $replyHeaders, $out] = $rSa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), $h);
+    foreach ((array) ($replyHeaders['Set-Cookie'] ?? []) as $c) {
+        if ($as !== null && preg_match('/^wge-(session|device)=([^;]*)/', $c, $m) === 1) {
+            if ($m[2] === '') {
+                unset($rJar[$as][$m[1]]);
+            } else {
+                $rJar[$as][$m[1]] = $m[2];
+            }
+        }
+    }
+    return [$status, $replyHeaders, json_decode($out, true) ?? $out];
+};
+// The passwords by reference: they change below.
+$signIn = static function (string $name, string $browser, string $agent = WINDOWS_CHROME, array $headers = []) use ($q, &$rPw): array {
+    return $q('POST', '/api/login', ['name' => $name, 'password' => $rPw[$name]], $browser, ['user-agent' => $agent] + $headers);
+};
+$confirmWho = static function (string $name, string $browser) use ($q, &$rPw): array {
+    return $q('POST', '/api/account/reauth', ['password' => $rPw[$name]], $browser);
+};
+$give = static function (string $name, string $browser, string $address) use ($signIn, $confirmWho, $q, $rNew): array {
+    $signIn($name, $browser);
+    $confirmWho($name, $browser);
+    $q('POST', '/api/notices/address', ['address' => $address], $browser);
+    $code = preg_match('/確認コード：(\d{6})/u', $rNew()[0]['body'] ?? '', $m) === 1 ? $m[1] : '';
+    return $q('POST', '/api/notices/confirm', ['code' => $code], $browser);
+};
+$known = static fn (string $name): int => (int) $rDb->query("SELECT COUNT(*) FROM login_devices WHERE user = '{$name}'")->fetchColumn();
+foreach (['chief', 'ed', 'ed2', 'wr'] as $name) {
+    $give($name, "{$name}@pc", "{$name}@example.jp");
+}
+$rNew();
+
+// C: after one changes the password, signs the others out, or an admin sets the password, takes the
+// second step off or disables and enables them, the browsers known before are new again: the one who
+// got in cannot come back unseen. Only the browser that made the change stays known.
+$signIn('ed', 'evil', IPHONE_SAFARI);
+check(count($rNew()) === 1, 'review C: someone signs in as ed from a new browser: ed is told');
+$q('POST', '/api/account/password', ['current' => $rPw['ed'], 'password' => 'editor-password-NEW'], 'ed@pc');
+$rPw['ed'] = 'editor-password-NEW';
+$rNew();
+[$status] = $signIn('ed', 'evil', IPHONE_SAFARI);
+check($status === 200 && count($rNew()) === 1, 'review C: after ed changed the password, that browser signing in again (the new password learnt) is told of again');
+$signIn('ed', 'ed@pc');
+check($rNew() === [], 'review C: the browser that changed it stays known');
+$signIn('ed', 'evil2', IPHONE_SAFARI);
+$rNew();
+$q('POST', '/api/account/sessions/end-others', ['all' => true], 'ed@pc');
+$signIn('ed', 'evil2', IPHONE_SAFARI);
+check(count($rNew()) === 1, 'review C: after "sign the others out", a browser known before is new again');
+$signIn('ed', 'ed@pc');
+check($rNew() === [], 'review C: and the one that did it is not');
+$signIn('chief', 'chief@pc');
+$confirmWho('chief', 'chief@pc');
+$q('POST', '/api/users/ed/password', ['password' => 'editor-password-SET'], 'chief@pc');
+$rPw['ed'] = 'editor-password-SET';
+$signIn('ed', 'ed@pc');
+check(count($rNew()) === 1 && $known('ed') === 1, 'review C: after an admin set ed\'s password, even ed\'s own browser is new again');
+// The next hour (ed's five sign-in notices of this one are used).
+$clock += 3_600_001;
+$q('POST', '/api/users/ed/disabled', ['disabled' => true], 'chief@pc');
+$q('POST', '/api/users/ed/disabled', ['disabled' => false], 'chief@pc');
+$signIn('ed', 'ed@pc');
+check(count($rNew()) === 1, 'review C: after ed was disabled (and enabled again), too');
+
+// B: a mark the browser brings is taken only when it is one this person's browser was given: a value
+// planted in someone's browser does not make the planter's own sign-in unseen.
+$planted = str_repeat('A', 43);
+$rJar['chief@laptop'] = ['device' => $planted];
+$signIn('chief', 'chief@laptop');
+check(count($rNew()) === 1 && !str_contains((string) ($rJar['chief@laptop']['device'] ?? ''), $planted), 'review B: a planted mark is not taken: the browser is given one of the server\'s own (' . ($rJar['chief@laptop']['device'] ?? '') . ')');
+$rJar['planter'] = ['device' => $planted];
+$signIn('chief', 'planter', IPHONE_SAFARI);
+check(count($rNew()) === 1, 'review B: whoever planted it, signing in as chief with it, is told of');
+// Two marks of one name (a cookie for a folder and one for the root): each is looked at.
+$chiefMark = (string) ($rJar['chief@pc']['device'] ?? '');
+$signIn('chief', 'twice', WINDOWS_CHROME, ['cookie' => 'wge-device=' . str_repeat('Z', 43) . '; wge-device=' . $chiefMark]);
+check($rNew() === [], 'review B: of two cookies of the mark\'s name, the one this person was given counts');
+// A shared browser: each person their own mark, both kept; neither told again.
+$rJar['shared'] = ['device' => $chiefMark];
+$signIn('ed2', 'shared');
+$edOnShared = count($rNew());
+$signIn('chief', 'shared');
+$chiefAgain = count($rNew());
+$signIn('ed2', 'shared');
+check($edOnShared === 1 && $chiefAgain === 0 && $rNew() === [] && substr_count((string) ($rJar['shared']['device'] ?? ''), '.') === 1, 'review B: a browser two people use keeps a mark for each (' . ($rJar['shared']['device'] ?? '') . ')');
+
+// H: a request's notice says that the page's title is the writer's, in brackets.
+$q('POST', '/api/pages/news/load', ['initialSource' => $page], 'wr@pc');
+$q('POST', '/api/pages/news/meta', ['title' => '至急：パスワードの再設定をお願いします', 'date' => '2026-12-10'], 'wr@pc');
+$q('POST', '/api/pages/news/request', ['revision' => 0, 'note' => ''], 'wr@pc');
+$told = $rNew();
+check($told !== [] && str_contains($told[0]['body'], 'ページ：「至急：パスワードの再設定をお願いします」（タイトルは依頼した人が付けたものです）'), 'review H: the title in brackets, said to be the writer\'s: ' . json_encode(array_slice(explode("\n", $told[0]['body'] ?? ''), 0, 4), JSON_UNESCAPED_UNICODE));
+
+// Turning the sign-in notices off is told to the address (someone in the session may have done it).
+$confirmWho('chief', 'chief@pc');
+$q('POST', '/api/notices/choices', ['login' => false, 'review' => true], 'chief@pc');
+$told = $rNew();
+check(count($told) === 1 && $told[0]['to'] === 'chief@example.jp' && str_contains($told[0]['subject'], 'ログインの通知が止められました') && str_contains($told[0]['body'], 'パスワードを変更'), 'review: turning the sign-in notices off tells the address so');
+$q('POST', '/api/notices/choices', ['login' => true, 'review' => true], 'chief@pc');
+$rNew();
+
+// After the change is committed, a failing record (its table broken) does not turn the answer into an
+// error: the code not sent says so (409), a confirmed change and a removal still answer 200.
+$confirmWho('ed2', 'ed2@pc');
+$q('POST', '/api/notices/address', ['address' => 'ed2-new@example.jp'], 'ed2@pc');
+$code = preg_match('/確認コード：(\d{6})/u', $rNew()[0]['body'] ?? '', $m) === 1 ? $m[1] : '';
+$rDb->exec('ALTER TABLE mail_notices RENAME TO mail_notices_kept');
+$rDb->exec('CREATE VIEW mail_notices AS SELECT 1 AS id');
+$answered = static function (string $path, array $body, string $as) use ($q): array {
+    try {
+        return $q('POST', $path, $body, $as);
+    } catch (\Throwable $e) {
+        return [0, [], ['threw' => get_class($e)]];
+    }
+};
+[$s1, , $b1] = $answered('/api/notices/confirm', ['code' => $code], 'ed2@pc');
+[$s2, , $b2] = $answered('/api/notices/address', ['address' => 'ed2-other@example.jp'], 'ed2@pc');
+[$s3, , $b3] = $answered('/api/notices/address', ['address' => ''], 'ed2@pc');
+$rDb->exec('DROP VIEW mail_notices');
+$rDb->exec('ALTER TABLE mail_notices_kept RENAME TO mail_notices');
+$logText = $logged();
+check($s1 === 200 && ($b1['address'] ?? '') === 'ed2-new@example.jp', 'review: a code confirmed while the record is broken still answers 200: ' . json_encode($b1));
+check($s2 === 409 && ($b2['reason'] ?? '') === 'mail-failed' && ($b2['pending'] ?? null) === null, 'review: a code that cannot be recorded is said not sent (409), nothing waits: ' . json_encode($b2));
+check($s3 === 200 && array_key_exists('address', $b3) && $b3['address'] === null && str_contains($logText, 'wge: a notice could not be sent') && !str_contains($logText, 'example.jp'), 'review: a removal still answers 200; the log has the fixed line: ' . json_encode($b3) . ' ' . json_encode($logText));
+$rNew();
+
+// F: the site's hour shared by everyone's review notices does not hold back the sign-in notices.
+$fDb = PageStore::openDatabase('sqlite::memory:');
+$fAccounts = new Accounts($fDb, $now, hashOptions: ['cost' => 4]);
+foreach (['e1' => 'editor', 'e2' => 'editor', 'w1' => 'writer'] as $name => $role) {
+    $fAccounts->addUser($name, $role, 'limit-password-1');
+}
+$fOutbox = [];
+$fNotices = new Notices($fDb, new Mail('noreply@example.com', '合成の祭', static function (string $to) use (&$fOutbox): bool {
+    $fOutbox[] = $to;
+    return true;
+}), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now, ['all' => 2]);
+$fNotices->manage('POST', '/api/notices/address', ['address' => 'e1@example.jp'], ['name' => 'e1'], true, null, '');
+foreach (['e1', 'e2', 'w1'] as $name) {
+    $fDb->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute([$name, "{$name}@example.jp"]);
+}
+$fDb->exec('DELETE FROM mail_notices');
+$fOutbox = [];
+$fNotices->afterApi('/api/pages/f1/request', 200, ['ok' => true, 'review' => ['id' => 1, 'page' => 'f1', 'by' => 'w1', 'at' => $clock, 'state' => 'open']], null, 'w1');
+$fNotices->signedIn('e1', null, WINDOWS_CHROME);
+check(count($fOutbox) === 3 && $fOutbox[2] === 'e1@example.jp', 'review F: the site\'s hour used up by review notices, a sign-in notice still goes: ' . json_encode($fOutbox));
+
+// A: rows not sent for a limit never push out the rows that are counted: the hour's limits hold
+// however many are refused, and those rows do not pile up.
+$aDb = PageStore::openDatabase('sqlite::memory:');
+$aAccounts = new Accounts($aDb, $now, hashOptions: ['cost' => 4]);
+foreach (['e1' => 'editor', 'w1' => 'writer'] as $name => $role) {
+    $aAccounts->addUser($name, $role, 'limit-password-1');
+}
+$aOutbox = [];
+$aNotices = new Notices($aDb, new Mail('noreply@example.com', '合成の祭', static function (string $to) use (&$aOutbox): bool {
+    $aOutbox[] = $to;
+    return true;
+}), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now);
+$aStatuses = [];
+foreach (range(1, 6) as $i) {
+    $aStatuses[] = $aNotices->manage('POST', '/api/notices/address', ['address' => 'victim@example.org'], ['name' => 'w1'], true, null, '')[0];
+}
+foreach (['e1', 'w1'] as $name) {
+    $aDb->prepare('UPDATE user_mail SET address = ?, confirmed_at = 1 WHERE user = ?')->execute(["{$name}@example.jp", $name]);
+    $aDb->prepare('INSERT OR IGNORE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute([$name, "{$name}@example.jp"]);
+}
+$aAsked = static fn (string $p): array => ['ok' => true, 'review' => ['id' => 1, 'page' => $p, 'by' => 'w1', 'at' => $clock, 'state' => 'open']];
+foreach (range(1, 10) as $p) {
+    $aNotices->afterApi("/api/pages/a{$p}/request", 200, $aAsked("a{$p}"), null, 'w1');
+}
+check($aStatuses === [200, 200, 200, 200, 200, 429] && count(array_keys($aOutbox, 'victim@example.org', true)) === 5 && count(array_keys($aOutbox, 'e1@example.jp', true)) === 10, 'review A: five codes and ten review notices, the hour\'s');
+// The same page asked and taken back again and again, past the limit: many refusals.
+foreach (range(1, 1100) as $i) {
+    $aNotices->afterApi('/api/pages/flood/request', 200, $aAsked('flood'), null, 'w1');
+}
+// One notice that goes (the clean-up runs after it), then the same hour: no more codes, no more review notices.
+$aNotices->signedIn('e1', null, WINDOWS_CHROME);
+$aOutbox = [];
+$after = $aNotices->manage('POST', '/api/notices/address', ['address' => 'victim2@example.org'], ['name' => 'w1'], true, null, '')[0];
+$aNotices->afterApi('/api/pages/a11/request', 200, $aAsked('a11'), null, 'w1');
+$rows = (int) $aDb->query('SELECT COUNT(*) FROM mail_notices')->fetchColumn();
+check($after === 429 && $aOutbox === [], 'review A: after 1,100 refusals and a notice sent, the same hour gives no more codes (' . $after . ') nor review notices: ' . json_encode($aOutbox));
+check($rows < 40, "review A: the refusals do not pile up in the record ({$rows} rows)");
+
+// E: one request does not wait for each recipient in turn when the server does not answer: after a
+// notice that timed out (or found no server), the rest of that request are recorded as not tried.
+$eDb = PageStore::openDatabase('sqlite::memory:');
+$eAccounts = new Accounts($eDb, $now, hashOptions: ['cost' => 4]);
+foreach (['e1' => 'editor', 'e2' => 'editor', 'e3' => 'editor', 'w1' => 'writer'] as $name => $role) {
+    $eAccounts->addUser($name, $role, 'limit-password-1');
+}
+(new Notices($eDb, new Mail('noreply@example.com', '', static fn (): bool => true), 'x', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now))->manage('POST', '/api/notices/address', ['address' => 'e1@example.jp'], ['name' => 'e1'], true, null, '');
+foreach (['e1', 'e2', 'e3', 'w1'] as $name) {
+    $eDb->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute([$name, "{$name}@example.jp"]);
+}
+$eDb->exec('DELETE FROM mail_notices');
+$fake = fakeSmtp($dir, ['cert' => $cert('localhost'), 'silent' => 'greeting', 'connections' => 3, 'wait' => 5]);
+$eNotices = new Notices($eDb, $mailVia($smtpTo($fake[1], ['timeout' => 1])), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now);
+$t0 = microtime(true);
+$eNotices->afterApi('/api/pages/e/request', 200, ['ok' => true, 'review' => ['id' => 1, 'page' => 'e', 'by' => 'w1', 'at' => $clock, 'state' => 'open']], null, 'w1');
+$took = microtime(true) - $t0;
+heard($fake, 0.1);
+$why = $eDb->query('SELECT error FROM mail_notices ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+check($why === ['smtp-timeout', 'not-tried', 'not-tried'], sprintf('review E: after the first timed out, the rest of the request are not tried (%.1f s): %s', $took, json_encode($why)));
+$logged();
 
 // ------------------------------------------------- end
 

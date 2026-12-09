@@ -18,6 +18,7 @@ const NOT_READY = {
 /** Why a notice was not sent (mail.md §15.3, §16.4). */
 const NOT_SENT = {
   limit: '1 時間あたりの上限に達したため、送信しませんでした',
+  'not-tried': '直前の送信でメールサーバーが応答しなかったため、送信を見送りました',
   'not-ready': 'このサーバーは現在メールを送信できない状態です',
   'mail-failed': 'サーバーのメール送信機能が受け付けませんでした',
   error: '送信の途中で停止しました',
@@ -35,6 +36,7 @@ const NOT_SENT = {
 const KINDS = {
   confirm: '確認コード',
   changed: '通知先の変更のお知らせ',
+  'login-off': 'ログインの通知の停止のお知らせ',
   login: 'ログインの通知',
   'review-request': '公開の依頼の通知',
   'review-rejected': '差し戻しの通知',

@@ -228,6 +228,8 @@ if ($cli && ($args[0] ?? '') === '--reset-2fa') {
     if (!$accounts->resetSecondFactor($name)['ok']) {
         $refuse("{$name} is no one here");
     }
+    // The browsers known for the sign-in notices are new again too (mail.md §13.1).
+    Notices::forget($db, $name);
     file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/users/' . $name . '/second-factor', 'status' => 200], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
     fwrite(STDOUT, "wge: {$name}'s second step is taken off, and their sessions ended" . ($secondFactor === 'required' ? "; they set it up again after signing in with their password\n" : "\n"));
     exit(0);

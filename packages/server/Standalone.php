@@ -406,6 +406,7 @@ final class Standalone
         // The operator's file, for someone who lost both their phone and their recovery codes (§10.6).
         if ($this->secondFactorResetFile !== null) {
             foreach ($this->accounts->resetFromFile($this->secondFactorResetFile) as $name) {
+                $this->notices?->forgetDevices($name);
                 $this->record('#operator', '/api/users/' . $name . '/second-factor', 200);
             }
         }
@@ -631,6 +632,8 @@ final class Standalone
         if (!$result['ok']) {
             return self::failed($result['reason'], 422);
         }
+        // The browsers known for the sign-in notices, but this one, are new again (mail.md §13.1).
+        $this->notices?->forgetDevices($account['name'], $this->deviceOf($headers));
         return self::json(200, ['ok' => true, 'account' => $result['account']], ['Set-Cookie' => $this->cookieFor($result['token'])]);
     }
 
@@ -659,6 +662,8 @@ final class Standalone
             if ((self::input($body)['all'] ?? null) !== true) {
                 return self::failed('bad-request', 400);
             }
+            // And the browsers known for the sign-in notices, but this one (mail.md §13.1).
+            $this->notices?->forgetDevices($name, $this->deviceOf($headers));
             return self::json(200, $this->accounts->endOtherSessions($name, $token));
         }
         if (preg_match('#^/api/account/sessions/(' . Accounts::SESSION_ID . ')/end$#D', $target, $m) === 1) {
@@ -680,7 +685,8 @@ final class Standalone
                 return self::failed($done['reason'], 422);
             }
             // Every other session of theirs ended (opened without it); this page goes on with a new one.
-            return self::json(200, ['ok' => true, 'account' => $done['account'], 'codes' => $done['codes']], ['Set-Cookie' => $this->cookieFor($done['token'])]);
+            $this->notices?->forgetDevices($name, $this->deviceOf($headers));
+            return self::json(200,['ok' => true, 'account' => $done['account'], 'codes' => $done['codes']], ['Set-Cookie' => $this->cookieFor($done['token'])]);
         }
         if ($target === '/api/account/reauth') {
             $confirmed = $this->accounts->confirmIdentity($name, $token, $input['password'], $current);
@@ -733,6 +739,7 @@ final class Standalone
         if (!$this->accounts->identityConfirmed($token)) {
             return self::failed('reauth', 403);
         }
+        $this->notices?->forgetDevices($name);
         return self::result($this->accounts->resetSecondFactor($name));
     }
 
@@ -850,11 +857,16 @@ final class Standalone
         if (($what === 'password' || ($what === 'role' && $value === 'admin')) && !$this->accounts->identityConfirmed($token)) {
             return self::failed('reauth', 403);
         }
-        return self::result(match ($what) {
+        $done = match ($what) {
             'role' => $this->accounts->setRole($name, $value),
             'password' => $this->accounts->setPassword($name, $value),
             'disabled' => $this->accounts->setDisabled($name, $value),
-        });
+        };
+        // A password set by an admin, or an account disabled: its browsers known are all new again (mail.md §13.1).
+        if ($done['ok'] && ($what === 'password' || $value === true)) {
+            $this->notices?->forgetDevices($name);
+        }
+        return self::result($done);
     }
 
     // ------------------------------------------------------------ helpers
@@ -941,9 +953,19 @@ final class Standalone
         return str_replace('wge-session', 'wge-device', $this->cookie) . '=' . $mark . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . Notices::DEVICE_SECONDS;
     }
 
+    // Every cookie of the mark's name the browser sent (a folder's and the root's may both come),
+    // joined: Notices takes only marks it gave this person, whichever comes first (review B).
     private function deviceOf(array $headers): ?string
     {
-        return self::cookieOf($headers['cookie'] ?? '', str_replace('wge-session', 'wge-device', $this->cookie));
+        $name = str_replace('wge-session', 'wge-device', $this->cookie);
+        $values = [];
+        foreach (explode(';', $headers['cookie'] ?? '') as $part) {
+            $pair = explode('=', trim($part), 2);
+            if ($pair[0] === $name && ($pair[1] ?? '') !== '') {
+                $values[] = $pair[1];
+            }
+        }
+        return $values === [] ? null : implode('.', $values);
     }
 
     private static function input(string $body): ?array
