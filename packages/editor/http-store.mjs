@@ -40,7 +40,7 @@ export async function openServerPage(base, pageId, initialSource, { fetch = glob
     return { store, page: await store.load(initialSource) };
   } catch (e) {
     const reason = e instanceof StoreError ? e.reason : 'network';
-    const message = (e instanceof StoreError && e.serverMessage) || LOAD_WORDS[reason] || `サーバーの保存先を開けませんでした（${reason}）。開き直してください。`;
+    const message = (e instanceof StoreError && e.serverMessage) || LOAD_WORDS[reason] || `サーバーの保存先を開けませんでした（エラーコード: ${reason}）。開き直してください。`;
     return { refused: { reason, message } };
   }
 }

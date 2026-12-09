@@ -267,7 +267,7 @@ export function manageRefusal(res, fallback = '処理できませんでした。
   if (reason === 'retire-path') return problemWords({ reason, path: res.path, message: message ?? undefined });
   const words = typeof reason === 'string' && Object.hasOwn(REFUSED, reason) ? REFUSED[reason] : null;
   if (words === null) return message ?? fallback;
-  if ((reason === 'storage' || reason === 'backup-failed') && message !== null) return `${words}（${message}）`;
+  if ((reason === 'storage' || reason === 'backup-failed') && message !== null) return `${words}（詳細: ${message}）`;
   return words;
 }
 
@@ -445,7 +445,7 @@ export function settingsRefusal(res) {
     verification: PASTE_PROBLEMS.verification.form,
     analytics: PASTE_PROBLEMS.analytics.form,
   };
-  return { field: key, text: key === null ? `${REFUSED['site-settings']}${message ? `（${message}）` : ''}` : words[key] };
+  return { field: key, text: key === null ? `${REFUSED['site-settings']}${message ? `（詳細: ${message}）` : ''}` : words[key] };
 }
 
 // ------------------------------------------------------------ the switch (§9)
@@ -595,7 +595,7 @@ export function problemWords(p) {
     case 'retired-missing': return `切り替えで過去のフォルダへ移動したファイル${path}の控えがサーバーに無いため、元に戻せません。サーバー管理者に連絡してください。`;
     case 'edition-unserved': return 'サーバーの設定に誤りがあるため、エディションを開けません。サーバー管理者に連絡してください。';
     case 'not-a-site': return '公開を切り替えられるのは、サイト名が設定されたサイトどうしだけです。';
-    default: return p.message ?? `問題があります（${p.reason}）。`;
+    default: return p.message ?? `問題があります（エラーコード: ${p.reason}）。`;
   }
 }
 

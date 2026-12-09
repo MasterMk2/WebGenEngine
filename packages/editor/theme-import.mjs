@@ -158,7 +158,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
     apply.hidden = !isApplied && r.changes.length === 0;
     apply.textContent = isApplied ? '反映済み' : 'この内容を反映';
     apply.setAttribute('aria-disabled', String(isApplied || blocked));
-    if (blocked) status(applyLine, `インポートした値に、使えない値があります（${r.refusal.key}）。詳細設定で入力してください。`, 'error');
+    if (blocked) status(applyLine, `インポートした値に、使えない値があります（設定名: ${r.refusal.key}）。詳細設定で入力してください。`, 'error');
     else if (isApplied) status(applyLine, '反映しました。見本と読みやすさを確認して「保存」を押してください。元に戻すには「変更を取り消す」を押します。', 'ok');
     else status(applyLine, r.changes.length > 0 ? '反映しても、「保存」を押すまでサイトは変わりません。' : '');
 
