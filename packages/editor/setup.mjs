@@ -5,6 +5,7 @@
 
 import { call, said } from './session.mjs';
 import { cronPanel } from './operations-ui.mjs';
+import { HAND_OVER_KEY, handedPassphrase } from './setup-handoff.mjs';
 
 const $ = (id) => document.getElementById(id);
 let passphrase = '';
@@ -111,12 +112,12 @@ $('admin-form').addEventListener('submit', async (e) => {
   await cronPanel(cron, { untilRun: true });
 });
 
-// The passphrase the installer made, handed over in this tab only (docs/design/installer.md §10):
-// put in, and on to the check of WebGenEngine's files, as if typed.
+// The passphrase the installer made, handed over in this tab only and within minutes
+// (docs/design/installer.md §10): put in, and on to the check of WebGenEngine's files, as if typed.
 let handed = null;
 try {
-  handed = sessionStorage.getItem('wge-setup-passphrase');
-  sessionStorage.removeItem('wge-setup-passphrase');
+  handed = handedPassphrase(sessionStorage.getItem(HAND_OVER_KEY), Date.now());
+  sessionStorage.removeItem(HAND_OVER_KEY);
 } catch {
   handed = null;
 }
