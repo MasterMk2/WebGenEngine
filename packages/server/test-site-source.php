@@ -783,6 +783,50 @@ $dFiles = unzip($dZip);
 $files = array_column($body['items'] ?? [], 'file');
 check($status === 200 && in_array('pages/a\\u{202E}.wge', $files, true) && !str_contains(json_encode($body, JSON_UNESCAPED_UNICODE), "\u{202E}"), 'a name with a direction mark is said with it as a code: ' . json_encode($files, JSON_UNESCAPED_UNICODE));
 
+// ------------------------------------------------- part 9: a frame of the site's own (rendering.md §7.2)
+
+// A zip changed by hand so that its Embeds frame the site's own paths. What the format knows is no
+// page of the site (a "." or ".." segment, the reserved folder _wge) is refused at the check with its
+// line, and never put back. The editor's folder (/cms/ where it shares the site's origin, §8.1 B of
+// standalone.md) is the operator's to choose, so the format cannot know it and such an Embed is put
+// back as a draft: there the guard is the editor's answers, which no page may frame (X-Frame-Options:
+// DENY, frame-ancestors 'none'; test-standalone.php, and test-apache.php in a browser's place).
+$e = makeSite($tmp . '/frames', ['name' => '合成の祭'], null);
+$eAdmin = static fn (string $m, string $t, mixed $b = null): array => ($e['as'])('admin', $m, $t, $b);
+$eAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[$status, $eZip, $eHeaders] = $eAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+check($status === 200 && ($eHeaders['X-Frame-Options'] ?? null) === 'DENY' && ($eHeaders['Content-Security-Policy'] ?? null) === "frame-ancestors 'none'", 'the zip taken out is an answer no page may frame either: ' . json_encode($eHeaders));
+$framing = [
+    'pages/index.wge' => "<Heading level=\"1\">合成のトップ</Heading>\n<Embed src=\"/../cms/editor/index.html\" title=\"合成の枠\" />\n",
+    'pages/frame-dots.wge' => "<Embed src=\"/map/%2e%2E/cms/editor/\" title=\"合成の枠\" />\n",
+    'pages/frame-reserved.wge' => "<Embed src=\"/_wge/analytics.js\" title=\"合成の枠\" />\n",
+    'parts/header.wge' => "<Embed src=\"/./cms/api/ping\" title=\"合成の枠\" />\n",
+    'pages/frame-cms.wge' => "<Embed src=\"/cms/editor/login.html\" title=\"合成の枠\" />\n",
+    'pages/frame-editor.wge' => "<Embed src=\"/editor/\" title=\"合成の枠\" />\n",
+];
+$eHand = zipOf(array_replace(unzip($eZip), $framing));
+[$status, $body] = $eAdmin('POST', '/api/site-source/check', ['zip' => base64_encode($eHand)]);
+$items = byFile($body);
+$said = array_map(static fn (string $file): array => [$items[$file]['state'] ?? null, $items[$file]['error']['code'] ?? null, $items[$file]['error']['line'] ?? null, $items[$file]['error']['column'] ?? null], array_combine(array_keys($framing), array_keys($framing)));
+check($status === 200 && $said === [
+    'pages/index.wge' => ['error', 'E_UNSAFE_URL', 2, 12],
+    'pages/frame-dots.wge' => ['error', 'E_UNSAFE_URL', 1, 12],
+    'pages/frame-reserved.wge' => ['error', 'E_UNSAFE_URL', 1, 12],
+    'parts/header.wge' => ['error', 'E_UNSAFE_URL', 1, 12],
+    'pages/frame-cms.wge' => ['new', null, null, null],
+    'pages/frame-editor.wge' => ['new', null, null, null],
+], 'the check: a dot segment or the reserved folder refused with its line and column, a page or a part; the editor\'s folder not known to the format: ' . json_encode($said));
+check(str_contains($items['pages/index.wge']['error']['message'] ?? '', '「.」「..」の階層') && str_contains($items['pages/frame-reserved.wge']['error']['message'] ?? '', '_wge'), 'with the parser\'s words, for someone to fix: ' . json_encode($items['pages/index.wge']['error']['message'] ?? null, JSON_UNESCAPED_UNICODE));
+[$status, $result] = $eAdmin('POST', '/api/site-source/import', ['zip' => base64_encode($eHand), 'plan' => $body['plan']]);
+$done = [];
+foreach ($result['results'] ?? [] as $r) {
+    $done[$r['file']] = $r['state'];
+}
+$eDrafts = $e['db']->query('SELECT id, draft_source FROM pages')->fetchAll(PDO::FETCH_KEY_PAIR);
+check($status === 200 && $done === ['pages/frame-cms.wge' => 'done', 'pages/frame-editor.wge' => 'done'], 'put back: only the two the format let be (drafts; the editor\'s answers are the guard there): ' . json_encode($result, JSON_UNESCAPED_UNICODE));
+check($eDrafts['top'] === "<Heading level=\"1\">合成のトップ</Heading>\n" && !isset($eDrafts['frame-dots']) && !isset($eDrafts['frame-reserved']) && !isset($eDrafts['part-header']) && array_filter($eDrafts, static fn (string $s): bool => str_contains($s, '..') || str_contains($s, '_wge') || str_contains($s, '/./')) === [], 'what was refused is nowhere: the top page as it was, no page or part made of it');
+$e = $eAdmin = null;
+
 echo 'php ' . PHP_VERSION . ' (site source): ' . $passed . ' passed, ' . count($failures) . " failed\n";
 foreach ($failures as $f) {
     echo "  FAIL: {$f}\n";

@@ -853,6 +853,50 @@ check($status === 200 && $kept16 > 0 && $kept16 <= 2_000_000 && ($big16['report'
 check(($big16['report']['counts']['create'] ?? 0) === 1 && ($res16['tag']['count'] ?? 0) === Wxr::MAX_ITEM_TERMS && ($res16['cut'] ?? 0) === 1 && count($api16b->taxonomy()->termsOf(itemOf($big16['report'], 1)['id'])['tags']) === 50, 'a post naming 5,000 tags: 100 are read, 50 given, counted as cut (its note is left out of a report this large)');
 $db16 = $api16b = null;
 
+// ------------------------------------------------- part 17: a frame of the site's own (rendering.md §7.2)
+
+// An export whose frames point at the site's own paths, the editor's among them (where the site shares
+// its origin, §8.1 B of standalone.md, a published Embed of /cms/editor/ framed the editor). The
+// import embeds only YouTube and Google maps: these become no Embed, and each is said.
+$frames = [
+    1 => '<iframe src="/cms/editor/login.html" title="合成の枠"></iframe>',
+    2 => '<p>前</p><iframe src="/../cms/editor/index.html"></iframe><p>後</p>',
+    3 => '<iframe src="//big.example.com/cms/editor/"></iframe>',
+    4 => '<iframe src="/editor/"></iframe>',
+    5 => '[embed]/cms/editor/login.html[/embed]',
+    6 => "<!-- wp:html -->\n<iframe src=\"/cms/api/ping\"></iframe>\n<!-- /wp:html -->",
+    7 => "<!-- wp:html -->\n<div><iframe src=\"/_wge/analytics.js\"></iframe><p>合成の箱</p></div>\n<!-- /wp:html -->",
+    8 => "<!-- wp:embed {\"url\":\"/cms/editor/\"} -->\n<figure class=\"wp-block-embed\"><div class=\"wp-block-embed__wrapper\">\n/cms/editor/\n</div></figure>\n<!-- /wp:embed -->",
+    9 => '<iframe src="https://www.youtube.com/embed/../../cms/editor/"></iframe>',
+    10 => '<embed src="/cms/editor/index.html"><object data="/cms/editor/index.html"></object>',
+    11 => '<iframe src="https://www.youtube.com/embed/abcdefghijk"></iframe><iframe src="https://www.google.com/maps/embed?pb=!1m2"></iframe>',
+];
+$framesXml = $head . implode('', array_map(static fn (int $id): string => $one($id, $frames[$id]), array_keys($frames))) . '</channel></rss>';
+[$db17, $api17] = $siteWithBlog('frames');
+[$status, $done17] = (new WpImport($db17, $api17, $format, now: $now))->handle('POST', '/api/import', $send($framesXml, false), 'chief');
+$drafts17 = $db17->query('SELECT id, draft_source FROM pages')->fetchAll(PDO::FETCH_KEY_PAIR);
+$made17 = [];
+$embeds17 = [];
+foreach (array_keys($frames) as $id) {
+    $source = (string) ($drafts17[itemOf($done17['report'] ?? ['items' => []], $id)['id'] ?? ''] ?? '');
+    $made17[$id] = $source;
+    preg_match_all('/<Embed src="([^"]*)"/', $source, $m);
+    $embeds17[$id] = $m[1];
+}
+check($status === 200 && ($done17['report']['counts']['create'] ?? 0) === count($frames) && !in_array('', $made17, true), 'an export of frames of the site\'s own: each post taken in as a draft');
+$stray = array_filter(array_merge(...array_values($embeds17)), static fn (string $src): bool => !str_starts_with($src, 'https://www.youtube-nocookie.com/embed/') && !str_starts_with($src, 'https://www.google.com/maps/embed?') && !str_starts_with($src, 'https://maps.google.com/maps?'));
+check($stray === [] && array_sum(array_map('count', array_slice($embeds17, 0, 10, true))) === 0, 'no frame of the site\'s own becomes an Embed (only YouTube and Google maps are embedded): ' . json_encode($stray));
+check($embeds17[11] === ['https://www.youtube-nocookie.com/embed/abcdefghijk', 'https://www.google.com/maps/embed?pb=!1m2'], 'a video and a map in the same export are still embedded: ' . json_encode($embeds17[11]));
+check(array_filter($made17, static fn (string $s): bool => str_contains($s, '<iframe') || str_contains($s, '_wge')) === [], 'nor does any stay as an <iframe> in an Html box, nor the reserved folder in any source');
+$notes17 = array_map(static fn (int $id): array => kindsOf(itemOf($done17['report'] ?? ['items' => []], $id)), array_combine(array_keys($frames), array_keys($frames)));
+// 6: custom HTML of a frame alone, left out as a script; 7: with words, an Html box, the frame dropped
+// by its sanitizer; 8: an embed block reads only a whole address, so this one is words.
+$expected17 = [1 => ['iframe'], 2 => ['iframe'], 3 => ['iframe'], 4 => ['iframe'], 5 => ['embed'], 6 => ['script'], 7 => ['html'], 8 => [], 9 => ['iframe'], 10 => ['script'], 11 => []];
+check($notes17 === $expected17, 'each frame not taken in is said in the report, for someone to fix: ' . json_encode($notes17));
+check(str_contains($made17[7], '合成の箱') && str_contains($made17[8], '<Text>/cms/editor/</Text>'), 'the Html box keeps its words, and the embed block\'s address is words: ' . json_encode([$made17[7], $made17[8]], JSON_UNESCAPED_UNICODE));
+check(str_contains($made17[3], '<Link href="https://big.example.com/cms/editor/">') && str_contains($made17[9], '<Link href="https://www.youtube.com/embed/../../cms/editor/">') && !str_contains($made17[1], 'cms/editor'), 'a frame with a whole address is a link to it, one without nothing (only said)');
+$db17 = $api17 = null;
+
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);

@@ -199,6 +199,11 @@ JS の `renderFragment(doc, indent, { annotate: true })` は、エディタの�
   - 試験：共通テストデータに断るもの 11 件と書けるもの 1 件（5 つの枠）。無作為テストの生成器に断るもの・書けるものを足し、不変条件の確かめ（書き出した `<iframe>` の `src`）も同じ規則にした（形式とは別に書いた）。`test-standalone.php` はいろいろな答え（エディタのページとファイル、`/` の転送、ログイン前後の ping、権限の足りない API、404、表に無い道の 403、ログインの 400）の見出しを見る。`test-apache.sh` の B で、`/cms/editor/login.html` を埋め込んだページを公開し、`/cms/editor/…`・`/cms/api/…`・`/cms/` の答えが、ログインの前もあとも枠を断ること
   - 結果：無作為テスト（種 7・11・23 で各 2 万件）で JS と PHP の食い違い 0 件（PHP 8.3.36・8.5.12）、不変条件の違反 0 件。壊した複製では、見出しを `SAMEORIGIN` に戻して CSP を外すと `test-standalone.php` が 1 件・Apache の試験が 14 件落ち、PHP の `%2e` の扱いを外すと共通テストデータが 4 件落ちて無作為テスト（2,000 件）に食い違い 25 件、JS の `_wge` の扱いを外すと共通テストデータが 3 件落ちて不変条件の違反 14 件
   - エディタ：「埋め込むアドレス」の欄に `/../cms/editor/` か `/_wge/analytics.js` を入れると、「「埋め込むアドレス」に「.」「..」の階層と、_wge のフォルダは使えません。…」と出る。`/map/viewer.html` に戻すと消える（Chromium）
+  - ほかの入口（2026-12-10。main の WordPress の取り込み（#101）とサイト一式の zip（#102）を取り込んだあと）
+    - WordPress の取り込み（`WpContent.php`）は、`Embed` を YouTube と Google マップからしか作らない。作るアドレスは `https://www.youtube-nocookie.com/embed/…` か、`https://www.google.com/maps/embed?`・`https://maps.google.com/maps?` で始まるものだけ。`<iframe>`・クラシックの `[embed]`・カスタム HTML・埋め込みのブロック・`<embed>`・`<object>` がサイトの道（`/cms/editor/…`・`/../cms/…`・`/editor/`・`/cms/api/ping`・`/_wge/…`）を指しても `Embed` にならない。カスタム HTML の箱に入った `<iframe>` はサニタイザーが落とす。どれも結果の直す所に出る（`iframe`・`embed`・`script`・`html`）。ただし埋め込みのブロックは `http(s)://` のアドレスしか読まないので、`/cms/editor/` はただの文字として残り、注記は出ない。`test-wp-import.php` の part 17（7 件）
+    - サイト一式の zip（`SiteSource.php`）は、ページ・記事・部品のソースを形式で読む。`.`・`..` の階層と `_wge` は、事前チェックで「インポートできないもの」になり（行と列とパーサーの言葉つき。トップのページでもヘッダーの部品でも）、取り込んでも書かれない。`/cms/editor/…`・`/editor/` は形式が知らないので、下書きとして入る（守りは見出し）。書き出した zip の答えにも枠の見出しが付く。`test-site-source.php` の part 9（5 件）
+    - データの `url` の欄はリンク（`<a href>`）にしかならず、枠にはならない（`Data.php` を読んだ）
+    - 壊した複製（PHP 8.3.36）：形式（PHP）の階層と `_wge` の扱いを外し、取り込みが `<iframe>` のアドレスをそのまま埋め込むようにすると、`test-site-source.php` が 4 件、`test-wp-import.php` が 4 件落ちる
   - 確かめていないこと：Firefox と Safari（WebKit）。手元の Playwright に合う版が無い（取得はしていない）。前段の形（`Front.php`・`trusted-front.php`）のエディタのファイルには枠の見出しが無い（前段がサイトを別のオリジンに置く前提。この変更では触っていない）
 
 ## 7.3 表（2026-11-25）
