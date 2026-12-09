@@ -703,6 +703,8 @@ $samples = [
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
     // The media list (media.md) and a blog's categories and tags (taxonomy.md).
     ['GET', '/api/media'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/terms'], ['POST', '/api/terms'], ['POST', '/api/pages/nopage/terms'],
+    // One's own e-mail notices, and how this server sends (mail.md §12.2).
+    ['GET', '/api/notices'], ['POST', '/api/notices/address'], ['GET', '/api/notices/mail'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];
