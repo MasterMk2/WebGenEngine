@@ -316,6 +316,20 @@ $ways = [
     ['GET', '/api/plugins', 'admin'],
     ['POST', '/api/plugins/nothing/enable', 'admin'],
     ['POST', '/api/plugins/nothing/disable', 'admin'],
+    // One's own e-mail address and notices; how this server sends (mail.md §12.2).
+    ['GET', '/api/notices', 'edit'],
+    ['POST', '/api/notices/address', 'edit'],
+    ['POST', '/api/notices/confirm', 'edit'],
+    ['POST', '/api/notices/choices', 'edit'],
+    ['GET', '/api/notices/mail', 'admin'],
+    // Passkeys (passkey.md §3): signing in with one, one's own, and an admin taking someone's off.
+    ['POST', '/api/login/passkey/begin', 'open'],
+    ['POST', '/api/login/passkey', 'open'],
+    ['GET', '/api/account/passkeys', 'signed-in'],
+    ['POST', '/api/account/passkeys/begin', 'signed-in'],
+    ['POST', '/api/account/passkeys', 'signed-in'],
+    ['POST', '/api/account/passkeys/1/delete', 'signed-in'],
+    ['POST', '/api/users/nobody/passkeys', 'admin'],
     ['GET', '/api/setup', 'open'],
     ['POST', '/api/setup/check', 'open'],
     ['POST', '/api/setup', 'open'],
@@ -384,6 +398,8 @@ $outside = [
     ['GET', '/api/account/second-factor/begin'], ['POST', '/api/account'], ['POST', '/api/account/second-factor/enable'],
     ['POST', '/api/account/sessions/0123/end'], ['POST', '/api/account/sessions/0123456789ABCDEF/end'], ['GET', '/api/account/sessions'],
     ['GET', '/api/settings/name'], ['PUT', '/api/theme'], ['POST', '/api/site'], ['GET', '/api/editions/site/theme'], ['POST', '/api/types/dry-run'],
+    // Passkeys: no GET of the sign-in, no number that is not one, no name that is not one, no list of another's.
+    ['GET', '/api/login/passkey'], ['POST', '/api/account/passkeys/x/delete'], ['POST', '/api/users/Admin/passkeys'], ['GET', '/api/users/nobody/passkeys'],
 ];
 foreach ($outside as [$method, $path]) {
     [$status] = $req($method, $path, $method === 'POST' ? [] : null, 'admin');
@@ -623,7 +639,11 @@ check(Standalone::headersFrom(['HTTP_HOST' => 'from-server'], ['Host' => 'cms.ex
 foreach (['denyAll' => Htaccess::denyAll(), 'editor' => Htaccess::editor(), 'site' => Htaccess::site()] as $what => $block) {
     preg_match_all('/^\s*Options\s+(.*)$/m', $block, $options);
     check(preg_match('/^[\x0a\x20-\x7e]*$/D', $block) === 1 && !preg_match('/php_(value|flag)|Order |Deny from|Allow from/i', $block) && array_diff($options[1], ['-Indexes']) === [] && str_starts_with($block, Htaccess::BEGIN . "\n") && str_ends_with($block, Htaccess::END . "\n"), "the {$what} block keeps to the rules for .htaccess");
+    // A server without mod_headers must not answer 500: every Header line is inside its <IfModule>.
+    $outside = (string) preg_replace('#^<IfModule mod_headers\.c>\n(?:Header [^\n]*\n)+</IfModule>\n#m', '', $block);
+    check(preg_match('/^\s*Header\s/mi', $outside) !== 1, "the {$what} block says Header only where mod_headers is");
 }
+check(str_contains(Htaccess::site(), "<IfModule mod_headers.c>\nHeader unset X-Content-Type-Options\nHeader always set X-Content-Type-Options nosniff\n</IfModule>\n") && str_contains(Htaccess::site('/404.html'), 'Header always set X-Content-Type-Options nosniff'), 'the site\'s block says nosniff, with the page for addresses not found too (§8.2)');
 check(str_contains(Htaccess::denyAll(), "Require all denied\n") && str_contains(Htaccess::site(), '(?i)\.(php[0-9]*|phtml') && str_contains(Htaccess::editor(), "RewriteRule ^ index.php [L]") && str_contains(Htaccess::editor(), "<Files \"index.php\">\nRequire all granted"), 'what each block says');
 check(Htaccess::withBlock('', "B\n") === "B\n", 'a new file is the block');
 $theirs = "# the server's own line\nAddHandler x-php .php\n";

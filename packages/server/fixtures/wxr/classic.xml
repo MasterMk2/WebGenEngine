@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- A synthetic WordPress export written by hand for test-wp-import.php (docs/design/wp-import.md):
+     the classic editor's text (no blocks), its shortcodes, and an export of WXR 1.1 in a folder. Not a real export. -->
+<rss version="2.0"
+	xmlns:excerpt="http://wordpress.org/export/1.1/excerpt/"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:wp="http://wordpress.org/export/1.1/"
+>
+<channel>
+	<title>合成の教室</title>
+	<link>https://www.classic.example.com/wp</link>
+	<language>ja</language>
+	<wp:wxr_version>1.1</wp:wxr_version>
+	<wp:base_site_url>https://www.classic.example.com/wp</wp:base_site_url>
+	<wp:base_blog_url>https://www.classic.example.com/wp</wp:base_blog_url>
+	<wp:author><wp:author_login><![CDATA[sensei]]></wp:author_login><wp:author_display_name><![CDATA[合成 先生]]></wp:author_display_name></wp:author>
+
+	<item>
+		<title><![CDATA[class-room]]></title>
+		<link>https://www.classic.example.com/wp/room/</link>
+		<guid isPermaLink="false">https://www.classic.example.com/wp/wp-content/uploads/2019/04/room.jpg</guid>
+		<content:encoded><![CDATA[]]></content:encoded>
+		<wp:post_id>21</wp:post_id>
+		<wp:post_date><![CDATA[2019-04-01 09:00:00]]></wp:post_date>
+		<wp:post_name><![CDATA[room]]></wp:post_name>
+		<wp:status><![CDATA[inherit]]></wp:status>
+		<wp:post_parent>31</wp:post_parent>
+		<wp:post_type><![CDATA[attachment]]></wp:post_type>
+		<wp:attachment_url><![CDATA[https://www.classic.example.com/wp/wp-content/uploads/2019/04/room.jpg]]></wp:attachment_url>
+		<wp:postmeta><wp:meta_key><![CDATA[_wp_attachment_image_alt]]></wp:meta_key><wp:meta_value><![CDATA[教室の様子]]></wp:meta_value></wp:postmeta>
+	</item>
+	<item>
+		<title><![CDATA[desk]]></title>
+		<link>https://www.classic.example.com/wp/desk/</link>
+		<guid isPermaLink="false">https://www.classic.example.com/wp/wp-content/uploads/2019/04/desk.jpg</guid>
+		<content:encoded><![CDATA[]]></content:encoded>
+		<wp:post_id>22</wp:post_id>
+		<wp:post_date><![CDATA[2019-04-01 09:00:00]]></wp:post_date>
+		<wp:post_name><![CDATA[desk]]></wp:post_name>
+		<wp:status><![CDATA[inherit]]></wp:status>
+		<wp:post_parent>31</wp:post_parent>
+		<wp:post_type><![CDATA[attachment]]></wp:post_type>
+		<wp:attachment_url><![CDATA[https://www.classic.example.com/wp/wp-content/uploads/2019/04/desk.jpg]]></wp:attachment_url>
+	</item>
+
+	<item>
+		<title><![CDATA[旧エディタの記事]]></title>
+		<link>https://www.classic.example.com/wp/archives/31</link>
+		<dc:creator><![CDATA[sensei]]></dc:creator>
+		<guid isPermaLink="false">https://www.classic.example.com/wp/?p=31</guid>
+		<content:encoded><![CDATA[春の教室が始まります。
+今年は<strong>土曜日</strong>も開きます。
+
+申し込みは<a href="https://www.classic.example.com/wp/contact/">お問い合わせ</a>から。<a href="https://www.classic.example.com/wp/archives/32">次の記事</a>も読んでください。
+
+[caption id="attachment_21" align="aligncenter" width="300"]<a href="https://www.classic.example.com/wp/wp-content/uploads/2019/04/room.jpg"><img class="size-medium wp-image-21" src="https://www.classic.example.com/wp/wp-content/uploads/2019/04/room-300x200.jpg" alt="" width="300" height="200" /></a> 教室の様子[/caption]
+
+[gallery ids="21,22"]
+
+[[gallery]] は、ギャラリーの書き方の例です。
+
+https://youtu.be/abcdefghijk?t=1m30s
+
+https://twitter.com/example/status/2
+
+<!--more-->
+
+<ul>
+	<li>持ち物：筆記用具</li>
+	<li>持ち物：<a href="/wp/guide/">案内</a>
+<ul>
+	<li>上履き</li>
+</ul>
+</li>
+</ul>
+<h3>時間割</h3>
+<table>
+<tbody>
+<tr>
+<th>月</th>
+<td>算数</td>
+</tr>
+<tr>
+<th>火</th>
+<td>国語<br />
+（作文）</td>
+</tr>
+</tbody>
+</table>
+<blockquote>教えることは二度学ぶこと。</blockquote>
+<iframe src="https://www.google.com/maps/embed?pb=!1m14" width="600" height="450" frameborder="0" style="border:0" allowfullscreen></iframe>
+
+<iframe src="https://player.example.net/video/1"></iframe>
+
+<script type="text/javascript">document.write("x")</script>
+<pre>  整形済み
+    の文</pre>
+[su_button url="https://example.org/"]詳しく[/su_button]
+
+<!--nextpage-->
+
+2 ページ目です。<a href="mailto:info@example.com">メール</a>]]></content:encoded>
+		<excerpt:encoded><![CDATA[<p>春の<strong>教室</strong>の
+お知らせ。</p>]]></excerpt:encoded>
+		<wp:post_id>31</wp:post_id>
+		<wp:post_date><![CDATA[2019-04-01 09:00:00]]></wp:post_date>
+		<wp:post_name><![CDATA[spring]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[post]]></wp:post_type>
+		<wp:postmeta><wp:meta_key><![CDATA[_thumbnail_id]]></wp:meta_key><wp:meta_value><![CDATA[999]]></wp:meta_value></wp:postmeta>
+	</item>
+	<item>
+		<title><![CDATA[次の記事]]></title>
+		<link>https://www.classic.example.com/wp/archives/32</link>
+		<dc:creator><![CDATA[sensei]]></dc:creator>
+		<guid isPermaLink="false">https://www.classic.example.com/wp/?p=32</guid>
+		<content:encoded><![CDATA[短い記事。]]></content:encoded>
+		<wp:post_id>32</wp:post_id>
+		<wp:post_date><![CDATA[2019-04-02 09:00:00]]></wp:post_date>
+		<wp:post_name><![CDATA[next]]></wp:post_name>
+		<wp:status><![CDATA[pending]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[post]]></wp:post_type>
+	</item>
+	<item>
+		<title><![CDATA[案内]]></title>
+		<link>https://www.classic.example.com/wp/?page_id=41</link>
+		<dc:creator><![CDATA[sensei]]></dc:creator>
+		<guid isPermaLink="false">https://www.classic.example.com/wp/?page_id=41</guid>
+		<content:encoded><![CDATA[教室の案内です。]]></content:encoded>
+		<wp:post_id>41</wp:post_id>
+		<wp:post_date><![CDATA[2019-04-01 09:00:00]]></wp:post_date>
+		<wp:post_name><![CDATA[guide]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[page]]></wp:post_type>
+	</item>
+</channel>
+</rss>

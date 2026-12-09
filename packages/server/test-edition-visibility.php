@@ -183,6 +183,15 @@ $browse = static function (string $method, string $path, array $headers = [], ?i
     return [$status, $out, $body];
 };
 $h = static fn (array $headers, string $name): string => implode(', ', $headers[$name] ?? []);
+
+// Every answer of the entry says nosniff once: the editor's files and the API's, signed or not (server.md §6.3).
+foreach (['/editor/', '/editor/editor.mjs', '/api/ping'] as $path) {
+    $ts = (string) (int) floor(microtime(true) * 1000);
+    $nonce = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+    [$signedStatus, $signedHeaders] = $browse('GET', $path, ['host' => '127.0.0.1', 'x-svc-client' => $client, 'x-svc-timestamp' => $ts, 'x-svc-nonce' => $nonce, 'x-svc-actor' => 'tester', 'x-svc-signature' => SvcAuth::sign($key, $client, 'GET', $path, $ts, $nonce, 'tester', '')]);
+    [$bareStatus, $bareHeaders] = $browse('GET', $path, ['host' => '127.0.0.1']);
+    check($signedStatus === 200 && $h($signedHeaders, 'x-content-type-options') === 'nosniff' && $bareStatus === 403 && $h($bareHeaders, 'x-content-type-options') === 'nosniff', "{$path} says nosniff once, signed ({$signedStatus}) and not ({$bareStatus})");
+}
 // An answer's headers but its date (it changes each second).
 $headersOf = static fn (array $headers): array => array_diff_key($headers, ['date' => 1]);
 /** @return array{0: int, 1: array<string, mixed>|null, 2: string} */

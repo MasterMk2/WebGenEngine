@@ -10,7 +10,9 @@
 #   D  the editor (localhost:8086) with the WebGenEngine folder inside its public folder, the site on
 #      another origin (localhost:8087); settings.php says only where things are (editorUrl, siteUrl,
 #      siteDir): the kind of site, its name, theme and types are chosen on the screen (site-settings.md)
-# Then once more with mod_rewrite off: the editor stops, and nothing of WebGenEngine is given out.
+# mod_rewrite and mod_headers on first. Then with mod_headers off: everything is served as before,
+# without Apache's nosniff (never a 500). Then with mod_rewrite off too: the editor stops, and
+# nothing of WebGenEngine is given out.
 # Usage: sh packages/server/test-apache.sh          in WSL: runs it in php:8.3-apache (--pull never)
 #        sh packages/server/test-apache.sh --here   inside a php:*-apache container (CI)
 #        sh packages/server/test-apache.sh --serve  lays it out and leaves Apache running in the
@@ -142,7 +144,13 @@ echo 'ServerName localhost' > /etc/apache2/conf-enabled/wge-test-name.conf
 mkdir -p /tmp/wge-mail
 chown www-data:www-data /tmp/wge-mail
 printf 'sendmail_path = "%s %s/packages/server/catch-mail.php /tmp/wge-mail"\n' "$(command -v php)" "$PWD" > /usr/local/etc/php/conf.d/wge-test-mail.ini
-a2enmod rewrite >/dev/null
+# SMTP goes to a fake server test-apache.php starts (fixtures/fake-smtp.php), its certificate made here
+# and trusted through PHP's own openssl.cafile only (docs/design/mail.md §16).
+php packages/server/fixtures/fake-smtp.php --certificates /tmp/wge-smtp
+chmod -R a+rX /tmp/wge-smtp
+printf 'openssl.cafile = "/tmp/wge-smtp/ca.pem"\n' > /usr/local/etc/php/conf.d/wge-test-smtp.ini
+# mod_headers is not on in php:*-apache: the site's block says nosniff only where it is (standalone.md §8.2).
+a2enmod rewrite headers >/dev/null
 if [ "$1" = "--serve-here" ]; then
   exec apache2ctl -D FOREGROUND
 fi
@@ -164,6 +172,13 @@ ready
 status=0
 WGE_HOME_A="$home_a" WGE_HOME_B="$home_b" WGE_HOME_C="$home_c" WGE_HOME_D="$home_d" WGE_PASS_A="$pass_a" WGE_PASS_B="$pass_b" WGE_PASS_C="$pass_c" WGE_PASS_D="$pass_d" \
   php -d error_reporting=-1 -d display_errors=1 packages/server/test-apache.php || status=1
+
+a2dismod headers >/dev/null
+apache2ctl graceful
+sleep 2
+ready
+WGE_HOME_A="$home_a" WGE_HOME_B="$home_b" WGE_HOME_C="$home_c" WGE_HOME_D="$home_d" \
+  php -d error_reporting=-1 -d display_errors=1 packages/server/test-apache.php --no-headers || status=1
 
 a2dismod rewrite >/dev/null
 apache2ctl graceful

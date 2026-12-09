@@ -628,6 +628,8 @@ if (ping.ok === false) {
   showDesignLink();
   // The site's settings, theme and data types, on its own (site-settings.md §5): for admins, as the design's.
   if (ping.account) showSiteLinks(ping.site === true);
+  // Taking a WordPress export in (wp-import.md §7): for admins on its own, as the design's.
+  if (ping.account) showImportLink();
   // The editions' own screen (editions.md §8): the way in, for one who manages the site, as the design's.
   if (edition !== null) showEditionsLink(edition.id);
   // The messages from the site's forms (forms.md §7): where forms send (on its own, with the site's address).
@@ -688,6 +690,18 @@ async function showDesignLink() {
   }
 }
 
+// The way in to taking a WordPress export in: shown when it is given (admins on their own; refused or
+// no answer: hidden, and nothing said, as the design's).
+async function showImportLink() {
+  try {
+    const res = await fetch('../api/import', { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (data?.wge === 1 && data.ok === true) $('import-link').hidden = false;
+  } catch {
+    // No answer: it stays hidden.
+  }
+}
+
 // The ways in to the site's settings, its theme and (a site of pages') data types, on its own: shown
 // when its settings are given, as they are to admins alone (refused or no answer: hidden, and nothing
 // said). Behind a front there is no account in ping, and these are not asked for.
@@ -699,6 +713,8 @@ async function showSiteLinks(site) {
     $('settings-link').hidden = false;
     $('theme-link').hidden = false;
     $('types-link').hidden = !site;
+    // The site's source as a zip (site-export.md §7): the site on its own, for admins, as its settings.
+    $('source-link').hidden = false;
   } catch {
     // No answer: they stay hidden.
   }

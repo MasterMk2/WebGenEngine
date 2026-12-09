@@ -1,11 +1,14 @@
 // The sign-in page (docs/design/standalone.md §5). It comes back to the page that sent people here
 // (#next=), one of the editor's own pages only.
 
+import { addedWords, markSeen, passkeysHere, signInWithPasskey, unseenPasskeys } from './passkey.mjs';
 import { call, enrollNeeded, loginNeeded, nextPage, said } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
 const next = nextPage(location.hash);
 const form = $('login-form');
+// Shown once ping says this server signs people in, where this browser and address can use passkeys.
+let passkeys = false;
 
 function status(text, kind = '') {
   $('login-status').textContent = text;
@@ -17,10 +20,34 @@ function codeStep(on) {
   $('password-step').hidden = on;
   $('code-step').hidden = !on;
   $('code-back').hidden = !on;
+  $('passkey-step').hidden = on || !passkeys;
   $('login-code').required = on;
   for (const id of ['login-name', 'login-password']) $(id).required = !on;
   if (!on) $('login-code').value = '';
   (on ? $('login-code') : $('login-password')).focus();
+}
+
+// Signed in: where to go, after telling of passkeys added lately that this browser has not seen
+// (passkey.md §2.8). They are told of at every sign-in for 7 days, until seen in this browser: one
+// added by someone else cannot be hidden by their signing in first.
+function signedIn(res) {
+  status('ログインしました', 'ok');
+  const to = res.enroll === true ? 'account.html#second-factor' : next;
+  const unseen = unseenPasskeys(res.newPasskeys);
+  if (unseen.length === 0) {
+    location.replace(to);
+    return;
+  }
+  $('passkey-notice-list').replaceChildren(...unseen.map((p) => Object.assign(document.createElement('li'), { textContent: addedWords(p) })));
+  form.hidden = true;
+  $('passkey-notice').hidden = false;
+  const go = (where) => {
+    markSeen(unseen);
+    location.replace(where);
+  };
+  $('notice-continue').addEventListener('click', () => go(to));
+  $('notice-account').addEventListener('click', () => go('account.html#passkeys'));
+  $('notice-continue').focus();
 }
 
 // Listened to before anything is asked of the server: a form sent while the page was still
@@ -32,9 +59,8 @@ form.addEventListener('submit', async (e) => {
   const withCode = !$('code-step').hidden;
   const res = await call('/login', { name: $('login-name').value, password: $('login-password').value, ...(withCode ? { code: $('login-code').value } : {}) });
   if (res.ok) {
-    status('ログインしました', 'ok');
     // Where the second step is required and not set up yet, that comes first.
-    location.replace(res.enroll === true ? 'account.html#second-factor' : next);
+    signedIn(res);
     return;
   }
   $('login-submit').disabled = false;
@@ -60,6 +86,19 @@ $('code-back').addEventListener('click', () => {
   codeStep(false);
 });
 
+// A passkey instead of the name, the password and the code (passkey.md §5).
+$('passkey-signin').addEventListener('click', async () => {
+  $('passkey-signin').disabled = true;
+  status('パスキーを確認しています…');
+  const res = await signInWithPasskey(call);
+  $('passkey-signin').disabled = false;
+  if (res.ok) {
+    signedIn(res);
+    return;
+  }
+  status(said(res, 'パスキーでログインできませんでした。ユーザー名とパスワードでログインしてください。'), 'error');
+});
+
 const ping = await call('/ping');
 if (enrollNeeded(ping)) {
   // Signed in already, but the second step must be set up first.
@@ -70,6 +109,8 @@ if (enrollNeeded(ping)) {
 } else if (!loginNeeded(ping)) {
   status(said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
 } else {
+  passkeys = passkeysHere();
+  $('passkey-step').hidden = !passkeys || !$('code-step').hidden;
   // Not when something is typed already (the page was quick to type into).
   if (document.activeElement === document.body) $('login-name').focus();
   // No one yet, and the operator put a passphrase on the server: the first admin is made there (§8.4).

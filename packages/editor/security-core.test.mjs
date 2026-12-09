@@ -58,6 +58,17 @@ test('HTTPS, the site\'s folder, the origins, the passphrase', () => {
   for (const state of ['off', 'missing', 'changed', 'no-folder', 'ok']) assert.notEqual(itemWords({ id: 'site-scripts', state }, now).text, '');
   assert.match(itemWords({ id: 'same-origin', state: 'allowed' }, now).text, /sameOriginScripts: true/);
   assert.match(itemWords({ id: 'same-origin', state: 'apart' }, now).text, /おすすめ/);
+  // Passkeys on one origin (passkey.md §2.4): said only where the operator let them in, its setting's name at the end.
+  assert.match(itemWords({ id: 'same-origin', state: 'same' }, now).text, /パスキーでのログインは使えません。$/);
+  for (const state of ['same', 'allowed', 'no-site']) {
+    const text = itemWords({ id: 'same-origin', state, passkeys: true }, now).text;
+    assert.match(text, /パスキーでログインできるようになっています（設定名: settings\.php の sameOriginPasskeys）。/, state);
+    assert.match(text, /持ち出すおそれがあります。/, state);
+    assert.doesNotMatch(text, /使えません。$/, state);
+  }
+  assert.match(itemWords({ id: 'same-origin', state: 'allowed', passkeys: true }, now).text, /sameOriginScripts: true.*sameOriginPasskeys.*分けることをおすすめします。$/);
+  assert.doesNotMatch(itemWords({ id: 'same-origin', state: 'allowed' }, now).text, /パスキー/);
+  assert.doesNotMatch(itemWords({ id: 'same-origin', state: 'apart', passkeys: true }, now).text, /パスキー/);
   assert.match(itemWords({ id: 'passphrase' }, now).text, /first-admin\.txt/);
 });
 

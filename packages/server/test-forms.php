@@ -23,6 +23,7 @@ require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/FormNotices.php';
+require __DIR__ . '/Outbox.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -30,6 +31,7 @@ use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\FormNotices;
 use WebGenEngine\Server\Forms;
 use WebGenEngine\Server\Mail;
+use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
@@ -726,7 +728,11 @@ $none = ['to' => '', 'subject' => '', 'body' => '', 'headers' => [], 'params' =>
 $mDb = PageStore::openDatabase('sqlite::memory:');
 $mDir = $tmp . '/mail-site';
 $listUrl = 'https://cms.example.com/editor/inquiries.html';
-$mNotices = new FormNotices($mDb, new Mail('noreply@example.com', '合成の祭', $transport), '合成の祭', $listUrl, 'Asia/Tokyo', $now, ['perHour' => 3, 'tests' => 2]);
+// A message's notice waits for the visitor's answer, as the entry has it wait (mail.md §22): $mSend
+// sends what waits once it has the answer, and says in $mAtAnswer what waited then and what was sent.
+$mLater = new Outbox();
+$mAtAnswer = ['queued' => 0, 'sent' => 0];
+$mNotices = new FormNotices($mDb, new Mail('noreply@example.com', '合成の祭', $transport), '合成の祭', $listUrl, 'Asia/Tokyo', $now, ['perHour' => 3, 'tests' => 2], $mLater);
 $mForms = new Forms($mDb, $format, $plain, $mDir, 'https://example.com/', $editor, [$editor], null, $now, notices: $mNotices);
 $mApi = new Api($mDb, $mDir, $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('合成の祭', $schema), formAction: $mForms->actionFor(...));
 $mAccounts = new Accounts($mDb, $now, hashOptions: $cheap);
@@ -758,8 +764,11 @@ foreach (['admin', 'editor', 'writer'] as $role) {
 $mReq('POST', '/api/pages/contact/load', ['initialSource' => $contact, 'meta' => ['title' => 'お問い合わせ', 'path' => 'contact.html']], 'editor');
 [$status] = $mReq('POST', '/api/pages/contact/publish', ['revision' => 0], 'editor');
 check(count($mJar) === 3 && $status === 200, 'a site with a contact form, and its admin, editor and writer signed in');
-$mSend = static function (array $fields) use ($mSa, $host): string {
+$mSend = static function (array $fields) use ($mSa, $host, $mLater, &$mAtAnswer, &$outbox): string {
+    $sentBefore = count($outbox);
     [, $replyHeaders] = $mSa->handle('POST', '/api/forms/contact/inquiry', http_build_query($fields), ['host' => $host, 'content-type' => 'application/x-www-form-urlencoded', 'origin' => 'https://example.com']);
+    $mAtAnswer = ['queued' => $mLater->count(), 'sent' => count($outbox) - $sentBefore];
+    $mLater->run();
     return $replyHeaders['Location'] ?? '';
 };
 $mCount = static fn (): int => (int) $mDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn();
@@ -817,6 +826,7 @@ check(str_contains((string) file_get_contents($mAudit), '"path":"/api/inquiries/
 $atSend = static fn (): int => $mCount();
 $clock += 1_000;
 check($mSend($visitor) === $sent && count($outbox) === 1, 'the next message: taken, and one notice sent');
+check($mAtAnswer === ['queued' => 1, 'sent' => 0], 'the visitor is answered before the notice goes: at the answer it waits, nothing sent (mail.md §22): ' . json_encode($mAtAnswer));
 $mail = $outbox[0] ?? $none;
 check($mail['seen'] === 2, 'the message was kept before the notice was handed over (kept first, mail.md §4.1)');
 check($mail['to'] === 'admin@example.jp, staff@example.com' && $decodeWords($mail['subject']) === '【合成の祭】お問い合わせが届きました' && !isset($mail['headers']['Reply-To']) && $mail['params'] === '-fnoreply@example.com', 'to both, the subject with the site\'s name, no Reply-To');
@@ -910,7 +920,8 @@ check($body['last']['state'] === 'sent' && $body['last']['count'] === 1, 'the se
 
 // A server that cannot send (no sender's address): kept, and recorded as not sent.
 $cantDb = PageStore::openDatabase('sqlite::memory:');
-$cantNotices = new FormNotices($cantDb, new Mail(null, '', $transport), 'x', $listUrl, 'Asia/Tokyo', $now);
+$cantLater = new Outbox();
+$cantNotices = new FormNotices($cantDb, new Mail(null, '', $transport), 'x', $listUrl, 'Asia/Tokyo', $now, outbox: $cantLater);
 $cantForms = new Forms($cantDb, $format, $plain, $tmp . '/cant', 'https://example.com/', $editor, [$editor], null, $now, notices: $cantNotices);
 $cantApi = new Api($cantDb, $tmp . '/cant', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $cantForms->actionFor(...));
 $call($cantApi, '/api/pages/top/load', ['initialSource' => $contact]);
@@ -918,6 +929,7 @@ $call($cantApi, '/api/pages/top/publish', ['revision' => 0]);
 $cantNotices->manage('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => false]);
 $before = count($outbox);
 $location = $cantForms->receive('top', 'inquiry', http_build_query($good), ['content-type' => 'application/x-www-form-urlencoded']);
+$cantLater->run();
 $recorded = $cantDb->query("SELECT 1 FROM sqlite_master WHERE name = 'form_notices'")->fetchColumn() !== false ? $cantDb->query('SELECT error FROM form_notices')->fetchColumn() : null;
 check($location === $sent && (int) $cantDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 1 && count($outbox) === $before && $recorded === 'not-ready', 'a server that cannot send: the message is kept, nothing is tried, and "not-ready" is recorded');
 [$status, $body] = $cantNotices->manage('POST', '/api/inquiries/notify/test', ['to' => ['admin@example.jp']]);
@@ -925,7 +937,8 @@ check($status === 409 && $body['reason'] === 'mail-not-ready' && $body['why'] ==
 // The notices' own table broken: the message is still kept and answered as sent, and the log says
 // so in a fixed line, without what was typed.
 $brokenDb = PageStore::openDatabase('sqlite::memory:');
-$brokenNotices = new FormNotices($brokenDb, new Mail('noreply@example.com', '', $transport), 'x', $listUrl, 'Asia/Tokyo', $now);
+$brokenLater = new Outbox();
+$brokenNotices = new FormNotices($brokenDb, new Mail('noreply@example.com', '', $transport), 'x', $listUrl, 'Asia/Tokyo', $now, outbox: $brokenLater);
 $brokenForms = new Forms($brokenDb, $format, $plain, $tmp . '/broken', 'https://example.com/', $editor, [$editor], null, $now, notices: $brokenNotices);
 $brokenApi = new Api($brokenDb, $tmp . '/broken', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('x', $schema), formAction: $brokenForms->actionFor(...));
 $call($brokenApi, '/api/pages/top/load', ['initialSource' => $contact]);
@@ -935,6 +948,7 @@ $brokenDb->exec('CREATE VIEW form_notices AS SELECT 1 AS last');
 $errors = $tmp . '/notice-errors.log';
 $logWas = ini_set('error_log', $errors);
 $location = $brokenForms->receive('top', 'inquiry', http_build_query(['name' => 'typed-name-5512'] + $good), ['content-type' => 'application/x-www-form-urlencoded']);
+$brokenLater->run();
 ini_set('error_log', $logWas === false ? '' : $logWas);
 $logged = is_file($errors) ? (string) file_get_contents($errors) : '';
 check($location === $sent && (int) $brokenDb->query('SELECT COUNT(*) FROM form_messages')->fetchColumn() === 1 && str_contains($logged, 'wge: a contact form notice could not be sent') && !str_contains($logged, '5512') && !str_contains($logged, 'admin@example.jp'), 'the notices failing in the database: the message is kept, the visitor told it was sent, the log a fixed line (' . trim($logged) . ')');
@@ -1001,14 +1015,16 @@ $cOutbox = [];
 $cNotices = new FormNotices($cDb, new Mail('noreply@example.com', '', static function () use (&$cOutbox): bool {
     $cOutbox[] = 1;
     return true;
-}), 'x', $listUrl, 'Asia/Tokyo', $now, ['perHour' => 1]);
+}), 'x', $listUrl, 'Asia/Tokyo', $now, ['perHour' => 1], $cLater = new Outbox());
 $cForms = new Forms($cDb, $format, $plain, $cData . '/site', 'https://www.example.com/', $editor, [$editor], null, $now, notices: $cNotices);
 $cApi = new Api($cDb, $cData . '/site', $format, $plain, $now, hosts: [$host], siteUrl: 'https://www.example.com/', site: new Site('合成の祭', $schema), formAction: $cForms->actionFor(...));
 $call($cApi, '/api/pages/contact/load', ['initialSource' => $contact, 'meta' => ['title' => 'お問い合わせ', 'path' => 'contact.html']]);
 $call($cApi, '/api/pages/contact/publish', ['revision' => 0]);
 $cNotices->manage('POST', '/api/inquiries/notify', ['on' => true, 'to' => ['admin@example.jp'], 'content' => false]);
 $cForms->receive('contact', 'inquiry', http_build_query($good), ['content-type' => 'application/x-www-form-urlencoded']);
+$cLater->run();
 $cForms->receive('contact', 'inquiry', http_build_query($good), ['content-type' => 'application/x-www-form-urlencoded']);
+$cLater->run();
 check(count($cOutbox) === 1 && $cNotices->marks([1, 2]) === [1 => 'sent', 2 => 'held'], 'a site whose second message waits for the hour');
 $cDb = null;
 $cNotices = $cForms = $cApi = null;

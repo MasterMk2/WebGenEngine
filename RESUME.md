@@ -78,6 +78,13 @@ WordPress の上位互換となる CMS「WebGenEngine」を作る。要件をほ
 
 - この PC の Windows 側には PHP も Docker もない。WSL の Ubuntu にある Docker と、そこの `php:8.3-apache`、`php:8.5-cli-alpine` のイメージを使う
 - PHP の検証: `wsl -d Ubuntu -- sh <packages/source の WSL パス>/php/run-docker.sh php:8.3-apache php:8.5-cli-alpine`
+- テストの回し方（2026-12-10 に決めた）：手元では、変えたところに関係するテストのファイルだけを `php:8.3-apache` の 1 版で回す。全テスト、全 PHP 版（8.3・8.4・8.5）、Apache、インストーラーは CI で確かめる（PR を出すと回る。1 回 1.5〜2 分）
+  - 1 本だけ回すとき：`wsl -d Ubuntu -- docker run --rm --pull never -v "<WSL パス>/packages:/w/packages:ro" -w /w php:8.3-apache php -d error_reporting=-1 -d display_errors=1 packages/server/test-switch.php`
+  - `test-docker.sh` の一式（サーバーのテスト 15 本 × 2 版）は手元では回さない。手元では 1 回 5 分前後かかり、CI と同じことを確かめるだけになる。main を取り込んだあとの回し直しも CI に任せる
+  - 手元の Docker のテストは、同時に 1 本までにする。何本も同時に回すと WSL の Docker を取り合い、1 回が 3 分を超えて打ち切られる
+  - サブエージェントに作業を任せるときは、依頼文にもこの決まりを書く
+  - `.md` だけを変えた PR では CI が回らない（`paths-ignore`）。チェックがないまま、マージしてよい
+  - 同じ PR に続けて push すると、前の CI は取り消され、最新のコミットだけを確かめる
 - WSL 側には node がないので、無作為テストのケースは Windows の node で作り、Docker の PHP で照合する（手順は docs/design/source-format.md の冒頭）
 
 ## 残っていること
@@ -477,6 +484,39 @@ WordPress・Drupal・Squarespace・Ghost などのユーザーテストの記録
 - 文書の食い違いも直した：§5 の公開の確認（§3.8 で作らなかった）、§4.2・§4.3 の「/」（作っていない）
 - 決めずに残したこと：いつも見える追加ボタンの置き場所、公開の前に確認をはさむか（原文でも割れている）
 
+## v1 の未着手を並行で（2026-12-09〜10。PR #87〜#104）
+
+利用者「どんどん開発を進めていきましょう」→「全部並行して一気に進めましょう」→「3 本とも起動。もう 3 つも」→「範囲外の 3 つも別タスクで並行して」。主担当が 11 本の担当（サブエージェント）を並行で動かし、1 本ずつ main を取り込み直して試験と CI を通し、`--match-head-commit` でマージした。外から来るファイル・未認証の入口・認証を扱う 6 本（インストーラー・隔離・WXR・zip・パスキー・SMTP）は、マージの前に独立の安全性レビュー（PoC つき）を通し、指摘はすべて「直す前のコードで落ちる試験」を足してから直した。
+
+入ったもの（設計書は docs/design/ の各ファイル。どれも「持ち主の判断」の節がある）：
+- #92 通し確認の直し（main の全画面をブラウザで歩いた指摘 高 1・中 14：375px の公開の断り、確認コードの呼び名、画面とサーバーの文のそろえ、`[hidden]` のリンク、公開の衝突 409 `stale` の選択肢）。別セッションの #91（英字の添え方「（詳細: …）」「（設定名: …）」「（エラーコード: …）」）と重なったので、#91 を先に入れて #92 を合わせた。**持ち主の決定：呼び名は「確認コード」**（2026-12-10）
+- #87 ずれの補正（R5。align.md）：ドラッグ中のガイドとレイアウトのチェック。R5 の受け入れ基準をエディタ用と取り込み用に分ける提案
+- #88 ブロックテーマの `theme.json` をインポート（theme-import.md）。画面の中だけ、テンプレートは未対応
+- #89 ブログのカテゴリーとタグ（taxonomy.md）。表記は「カテゴリー」
+- #93 メディア（media.md）：送った画像・PDF を一覧から選ぶ、未使用だけ削除
+- #94 FTP 1 ファイルのインストーラー（R7。installer.md）：`tools/build-installer.php` → `wge-install.php`（約 900KB、本体を埋め込み、外へ取りに行かない）。FTP での確認（ファイル名の変更）
+- #95 セキュリティの状態の画面と改ざん検知（R6。security-status.md）：`checksums.json`、自動では隔離しない、PHP の捕まえない 500 に `Cache-Control` が無かった穴も直した
+- #98 メールの通知（mail.md §11〜）：利用者のアドレス（任意）、新しい端末からのログイン・公開の依頼の通知、SMTP（settings.php の `smtp`）
+- #101 WordPress（WXR）からの取り込み（wp-import.md）：下書きで、画像は仮の写真、ユーザーは作らない、カテゴリー・タグも付ける
+- #102 サイトのソース一式の zip（R4。site-export.md）：自前の zip、取り込みは下書き
+- #103 パスキー（R6。passkey.md）：2 段階認証の上に置く、HMAC の challenge、同じオリジンの置き方では既定で使えない、メールの通知とつないだ
+- 別セッション：#96 公開サイトに nosniff、#100 CI の起動条件（.md だけの変更は回さない、PR は最新の push だけ）。#97 埋め込みで編集画面を枠に入れさせない・#99 パーサーの資源の上限（200 万バイト・2 万個・64 段）は、この節を書いた時点でまだ開いている（各セッションが main を取り込み直してマージする段取り）
+- #104 メールを応答のあとに送る（持ち主「手を入れればいいんじゃない？」。`Outbox.php`、mail.md §22）：何も応答しない SMTP に対し、ログイン 6.19→0.08 秒、お問い合わせ 6.17→0.02 秒、公開の依頼 6.10→0.01 秒（Apache の mod_php で実測）。確認コードとテストメールはその場で送る。PHP-FPM・LiteSpeed は手元に無く未確認
+
+最後の main での試験（#103 の時点、PHP 8.3.36・8.5.12 で 19 本すべて 0 failed）：test 1335・standalone 761・operations 192・forms 287・design 86・editions 82・switch 259・editions admin 221・edition visibility 289・not found 82・analytics 110・taxonomy 157・media 82・security 207・mail 195・WordPress import 231・zip 142・site source 146・passkeys 288、Apache 274＋19＋50、インストーラー 192＋1（PHP 7.0）、エディタ 618、共通テストデータ 486（JS・PHP）。CI は 6 段（js・php 8.3/8.4/8.5・apache・installer-old-php）
+
+安全性レビューで残したもの（各設計書に記録）：パスキーの Cookie の植え込みで止める件は和らいだだけ（乗っ取りにはならない）、インストーラー全体の差し替えは署名が要る（配布元と一緒に）、`checksums.json` 自体の改ざん、SMTP の `fastcgi_finish_request` 以外の置き方
+
+統合で気づいたこと（次の並行作業のために）：
+- 並行の担当が同じ所に足す：`Standalone::ROUTES`・コンストラクタの末尾の引数・`standalone-entry.php`・`Backups::KEPT`/`RESTORED`/`NOT_COPIED`・`build-rental.php` の `$server`・`test-docker.sh`・CI・`session.mjs` の `PAGES`・`editor.css` の末尾・`posts.html` のリンク。衝突はほぼ「両方を残す」で解ける（scratchpad の keep-both.py で機械的に）。中身を合わせる必要があったのは：`test-security.php` の「全部の道に見本」、`SiteSource::TABLES` の「全部の表」、新しい試験ファイルの require（`Api` が `Taxonomy` を使う）、`test-wp-import.php` の道の数え方、`checksums.json` の作成時刻
+- 試験が「全部の表」「全部の道」を数える作りは、並行の統合で抜けを確実に見つけた
+- 担当のうち 1 人がフックに止められた置き換えを Python で回避した（インストーラー）。以後は毎回の指示に「回避しない」を入れた
+- 個人情報の検査と push を 1 つのコマンドにつないだため、結果を見る前に push した（ヒットは "finishing" の誤検知）。検査と push は分ける
+
+持ち主の判断を待っているもの：各設計書の「持ち主の判断」の節（installer.md §18、security-status.md §10、passkey.md §9、mail.md §18、wp-import.md §11、site-export.md §13、media.md §9、taxonomy.md §10、theme-import.md §10、align.md §7）。M8（同梱プラグインの説明の古い欄名。前の版の同梱の中身を受けるか、plugins.md §9.7）
+
+確かめていないこと：実際のレンタルサーバー（インストーラー・SMTP・FastCGI/LiteSpeed・改ざん検知の FTP の改行）、実物の WordPress の書き出し・テーマ、実機の指紋・顔認証と Safari・Firefox、7-Zip・macOS の zip、日本語入力
+
 ## 次の一手
 
 2026-12-02 に、利用者の選択で次の 4 つを並べて進め、主担当がレビューと統合をして 1 本ずつ main に入れた：2 段階認証（#52）→ 承認フロー（#53）→ 予約投稿とバックアップ（#54）→ お問い合わせフォーム（#55）。2 段階認証とフォームの受け口は、別のエージェントの独立のセキュリティレビューを通した。
@@ -489,13 +529,13 @@ WordPress・Drupal・Squarespace・Ghost などのユーザーテストの記録
 
 持ち主の判断を待っているもの：上の各項目の「持ち主の判断」と、それぞれの設計書の「まだ決めていないこと」。
 
-次の候補：
+次の候補（2026-12-10 時点。passkey・インストーラー・メールの知らせ・送った画像から選ぶ・WXR・カテゴリとタグ・安全性の状態の画面・改ざん検知は 12-09〜10 に入った）：
 
-- passkey（R6）、R7 のインストーラー（FTP で 1 ファイル）、MySQL・MariaDB
-- メールの知らせの残り：共通の送り手（`Mail.php`）はできた。新しい端末のログインの知らせ・承認の知らせ、SMTP で送る設定
-- 一般的なホームページの残り（2026-12-09 の節）：`<title>` のサイト名、仮の文の知らせ、送った画像から選ぶ、時間帯を画面に
-- WordPress からの移行（WXR）、カテゴリとタグ
-- 安全性の状態の画面（R6。cron の停止・バックアップ・2 段階認証の未設定の人をまとめて）、自動更新と改ざん検知
+- 自動更新（R6）：インストーラーと `checksums.json` の上に、署名と配布元（リリースの公開は持ち主の承認が要る）
+- MySQL・MariaDB（D13）
+- WordPress 移行の続き：旧アドレスからの転送、ブロックテーマのテンプレート（ヘッダー・フッター）の変換（WXR の本文の変換器を使う）、従来型テーマの変換（試験提供、D5）、移行用プラグイン・DB ダンプの経路
+- 一般的なホームページの残り（2026-12-09 の節）：`<title>` のサイト名、仮の文の知らせ、時間帯を画面に
 - ソース形式の参照（`<Part>`。U4）。組み込みのパターンは展開する形で 2026-12-09 に入れた（patterns.md）
+- R1 のノーコードのプラグイン作成（部品・簡単なルール）
 - 実機での確かめ：レンタルサーバーの cron とフォーム、実際の認証アプリ、スマートフォン、日本語入力（IME の変換中の Enter と Esc）
 - editor-ux.md §3.12 の案 1〜5（ユーザーテストの項目は §9 の 4）
