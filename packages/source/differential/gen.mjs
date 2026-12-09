@@ -69,6 +69,10 @@ function attrValue(attr) {
       'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_', 'https://www.youtube-nocookie.com/embed/a-b_c-D9xyZ?start=90',
       'https://www.youtube-nocookie.com/embed/', 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj', 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?autoplay=1',
       'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?start=0', 'https://www.youtube-nocookie.com/embed/../../x/AbCdEfGhIj_', 'https://www.youtube.com/embed/AbCdEfGhIj_',
+      // A page of this site (rendering.md §7.2): dot segments, written or escaped, and WebGenEngine's
+      // folder are refused; dots in a name, or after the path, and lookalike folders are not.
+      '/../cms/editor/', '/map/../../cms/', '/./x', '/map/..', '/map/..?v=1', '/%2e%2E/x', '/.%2e/x', '/%2E./x', '/map/%2e', '/_wge/analytics.js', '/_WGE/x', '/_wge',
+      '/map/.../x.html', '/map/viewer.html?from=../x', '/x#/../y', '/_wge-map/x.html', '/map/_wge/x', '/.map/x', '/%2e%2e%2e/x', '/x?%2e%2e',
     ]);
     // Names of forms and fields (few, so they repeat), and names a form must refuse.
     case 'ident': return pick(['contact', 'name', 'email', 'message', 'a', 'kind-2', 'x1', 'tel', 'agree', 'note', 'Contact', 'a_b']);
@@ -230,7 +234,7 @@ function randomNode() {
     { type: 'Text', props: { size: 'lg' }, children: [{ type: 'text', value: '追加 の\n文' }] },
     { type: 'Stack', props: { gap: 'sm' }, children: [{ type: 'Heading', props: { level: '2' }, children: [] }] },
     { type: 'Image', props: { src: '/n.png', alt: '<新>' } },
-    { type: 'Embed', props: { src: pick(['/map/viewer.html?v=1', '//evil.example/x', 'https://www.google.com/maps/embed?pb=1']), title: '地図' } },
+    { type: 'Embed', props: { src: pick(['/map/viewer.html?v=1', '//evil.example/x', 'https://www.google.com/maps/embed?pb=1', '/../cms/editor/', '/_wge/x.js']), title: '地図' } },
     { type: 'Row', props: {}, children: [{ type: 'Cell', props: {}, children: [{ type: 'text', value: 'セル' }] }] },
     { type: 'Cell', props: {}, children: [{ type: 'text', value: '新しいセル' }] },
     { type: 'HeaderCell', props: { scope: 'row' }, children: [] },
@@ -365,7 +369,16 @@ const RULE_ATTRS = new Set(Object.values(EMBED_RULES).flatMap((r) => r.attrs.map
 for (const rule of Object.values(EMBED_RULES)) for (const [k, v] of rule.attrs) (FIXED_VALUES[k] ??= []).push(v);
 const decodeAttr = (v) => v.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const restOk = (s, src) => !EMBED_RULES[s] || new RegExp(`^(?:${EMBED_RULES[s].rest})$`).test(src.slice(s.length));
-const embedPlaceOk = (src) => !/[\x00-\x20\x7f\\]/.test(src) && EMBED_SOURCES.some((s) => (s === '/' ? src.startsWith('/') && !src.startsWith('//') : src.startsWith(s) && restOk(s, src)));
+// A page of this site: no segment of its path that a browser reads as "." or "..", and not in a
+// folder the schema keeps for WebGenEngine (rendering.md §7.2). Written apart from the format's.
+const EMBED_RESERVED = schema.embedReserved ?? [];
+const sitePageOk = (src) => {
+  if (!src.startsWith('/') || src.startsWith('//')) return false;
+  const path = src.slice(1).replace(/[?#][\s\S]*$/, '');
+  const segments = path.split('/').map((s) => s.replace(/%2e/gi, '.'));
+  return !segments.some((s) => s === '.' || s === '..') && !EMBED_RESERVED.some((r) => segments[0].toLowerCase() === r && /^[\x21-\x7e]*$/.test(segments[0]));
+};
+const embedPlaceOk = (src) => !/[\x00-\x20\x7f\\]/.test(src) && EMBED_SOURCES.some((s) => (s === '/' ? sitePageOk(src) : src.startsWith(s) && restOk(s, src)));
 const ruleAttrsOf = (src) => Object.entries(EMBED_RULES).find(([s]) => src.startsWith(s))?.[1].attrs ?? [];
 // The url rule (source-format.md §5), for a quotation's address.
 const urlOk = (v) => {

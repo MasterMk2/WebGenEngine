@@ -6,6 +6,7 @@
   },
   "urlSchemes": ["http", "https", "mailto", "tel"],
   "embedSources": ["https://www.google.com/maps/embed?", "https://maps.google.com/maps?", "/", "https://www.youtube-nocookie.com/embed/"],
+  "embedReserved": ["_wge"],
   "embedRules": {
     "https://www.youtube-nocookie.com/embed/": {
       "rest": "[A-Za-z0-9_-]{11}(?:\\?start=[1-9][0-9]{0,5})?",

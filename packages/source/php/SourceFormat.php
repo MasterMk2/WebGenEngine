@@ -87,6 +87,8 @@ final class SourceFormat
     private string $tooLarge;
     private string $tooMany;
     private string $tooDeep;
+    /** @var list<string> the first folders of this site's pages an Embed may not load from (lower case) */
+    private array $embedReserved;
 
     // Parser state.
     private string $src = '';
@@ -111,6 +113,7 @@ final class SourceFormat
         $this->tooLarge = 'ページのソースが大きすぎます。' . number_format($this->limits['bytes']) . ' バイトまでにしてください';
         $this->tooMany = '部品が多すぎます。コメントを含めて ' . number_format($this->limits['nodes']) . ' 個までにしてください';
         $this->tooDeep = '部品の入れ子が深すぎます。' . $this->limits['depth'] . ' 段までにしてください';
+        $this->embedReserved = $schema['embedReserved'] ?? [];
     }
 
     /** The schema this format was made from (its components and their attributes). */
@@ -137,11 +140,35 @@ final class SourceFormat
     private function embedAllowed(string $value): bool
     {
         foreach ($this->embedSources as $source) {
-            if ($source === '/' ? str_starts_with($value, '/') && !str_starts_with($value, '//') : str_starts_with($value, $source) && $this->embedRestOk($source, substr($value, strlen($source)))) {
+            if ($source === '/' ? $this->sitePageOk($value) : str_starts_with($value, $source) && $this->embedRestOk($source, substr($value, strlen($source)))) {
                 return true;
             }
         }
         return false;
+    }
+
+    // A page of this site (rendering.md §7.2): its path, up to "?" or "#", has no "." or ".." segment,
+    // written or escaped ("%2e"), which the browser would resolve to leave the site's folder (the site
+    // makes the address relative to the page, site.md §3.1); nor does it start with a folder kept for
+    // WebGenEngine (embedReserved, such as _wge), in any case of its ASCII letters.
+    private function sitePageOk(string $value): bool
+    {
+        if (!str_starts_with($value, '/') || str_starts_with($value, '//')) {
+            return false;
+        }
+        $segments = explode('/', preg_split('/[?#]/', substr($value, 1), 2)[0]);
+        foreach ($segments as $segment) {
+            if (preg_match('/^(?:\.|%2e){1,2}$/iD', $segment) === 1) {
+                return false;
+            }
+        }
+        // strtolower: ASCII letters only (PHP 8.2 and later), as the JS.
+        return !in_array(strtolower($segments[0]), $this->embedReserved, true);
+    }
+
+    private function sitePageForm(string $value): bool
+    {
+        return in_array('/', $this->embedSources, true) && str_starts_with($value, '/') && !str_starts_with($value, '//');
     }
 
     private function embedRestOk(string $source, string $rest): bool
@@ -314,7 +341,11 @@ final class SourceFormat
                 if ($value === '' || preg_match('/[\x00-\x20\x7f\\\\]/', $value) === 1) {
                     return ['E_INVALID_VALUE', "{$name} に空白・制御文字・\\ は使えません"];
                 }
-                return $this->embedAllowed($value) ? null : ['E_UNSAFE_URL', "{$name} には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます"];
+                if ($this->embedAllowed($value)) {
+                    return null;
+                }
+                return ['E_UNSAFE_URL', $this->sitePageForm($value) ? "{$name} に「.」「..」の階層と、" . implode('・', $this->embedReserved) . ' のフォルダは使えません。埋め込むページのアドレスを、/ からフォルダ名で順に書いてください'
+                    : "{$name} には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます"];
             // The length first, so the pattern never reads a long value.
             case 'ident':
                 return strlen($value) <= self::MAX_IDENT && preg_match(self::IDENT, $value) === 1 ? null

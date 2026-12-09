@@ -132,8 +132,20 @@ export function createSourceFormat(schema) {
   // A prefix with a rule (embedRules) takes only the rest its pattern names, whole: a video's id
   // and its start, nothing else (rendering.md §7.17).
   const embedRests = new Map(Object.entries(schema.embedRules ?? {}).map(([s, rule]) => [s, new RegExp(`^(?:${rule.rest})$`)]));
-  const embedAllowed = (value) => embedSources.some((s) => (s === '/' ? value.startsWith('/') && !value.startsWith('//')
+  const embedAllowed = (value) => embedSources.some((s) => (s === '/' ? sitePageOk(value)
     : value.startsWith(s) && (!embedRests.has(s) || embedRests.get(s).test(value.slice(s.length)))));
+  // A page of this site (rendering.md §7.2): its path, up to "?" or "#", has no "." or ".." segment,
+  // written or escaped ("%2e"), which the browser would resolve to leave the site's folder (the site
+  // makes the address relative to the page, site.md §3.1); nor does it start with a folder kept for
+  // WebGenEngine (embedReserved, such as _wge), in any case of its ASCII letters.
+  const embedReserved = schema.embedReserved ?? [];
+  const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  function sitePageOk(value) {
+    if (!value.startsWith('/') || value.startsWith('//')) return false;
+    const segments = value.slice(1).split(/[?#]/, 1)[0].split('/');
+    return !segments.some((s) => /^(?:\.|%2e){1,2}$/i.test(s)) && !embedReserved.includes(asciiLower(segments[0]));
+  }
+  const sitePageForm = (value) => embedSources.includes('/') && value.startsWith('/') && !value.startsWith('//');
 
   // Returns null when valid, otherwise [code, message].
   function checkValue(attr, value) {
@@ -155,7 +167,9 @@ export function createSourceFormat(schema) {
       }
       case 'embed':
         if (value === '' || /[\x00-\x20\x7f\\]/.test(value)) return ['E_INVALID_VALUE', `${attr.name} に空白・制御文字・\\ は使えません`];
-        return embedAllowed(value) ? null : ['E_UNSAFE_URL', `${attr.name} には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます`];
+        if (embedAllowed(value)) return null;
+        return ['E_UNSAFE_URL', sitePageForm(value) ? `${attr.name} に「.」「..」の階層と、${embedReserved.join('・')} のフォルダは使えません。埋め込むページのアドレスを、/ からフォルダ名で順に書いてください`
+          : `${attr.name} には、決まった地図・動画のサービスか、このサイトのページだけを埋め込めます`];
       // The length first, so the pattern never reads a long value.
       case 'ident':
         return value.length <= MAX_IDENT && IDENT.test(value) ? null : ['E_INVALID_VALUE', `${attr.name} には、英小文字で始まる英小文字・数字・ハイフンの名前（${MAX_IDENT} 文字まで）を書いてください`];
