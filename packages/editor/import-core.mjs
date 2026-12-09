@@ -1,4 +1,4 @@
-// What the screen 「WordPress から取り込み」 says of an export's check and of an import (docs/design/
+// What the screen 「WordPress からインポート」 says of an export's check and of an import (docs/design/
 // wp-import.md §7), without the DOM: the summary's lines, each page's places to fix grouped by kind,
 // the pictures, the old and new addresses, what was not taken in. The server's report is the source;
 // these only put it in words (the notes' sentences are the server's own).
@@ -67,7 +67,7 @@ export function fileProblem(file, limit) {
   if (!file) return 'ファイルを選択してください。';
   if (file.size === 0) return 'ファイルが空です。WordPress でもう一度書き出してください。';
   if (Number.isFinite(limit) && file.size > limit) {
-    return `ファイルが大きすぎます（${sizeLabel(file.size)}。画面からは ${sizeLabel(limit)} まで）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けて書き出してください。大きなファイルは、サーバー管理者がコマンドライン（--import-wxr）で取り込めます。`;
+    return `ファイルが大きすぎます（${sizeLabel(file.size)}。画面からは ${sizeLabel(limit)} まで）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けて書き出してください。大きなファイルは、サーバー管理者がコマンドライン（--import-wxr）でインポートできます。`;
   }
   return null;
 }
@@ -87,8 +87,8 @@ export function summaryLines(report, done) {
   lines.push(made.length === 0
     ? (done ? '作成したものはありません。' : '作成するものはありません。')
     : `${made.join('と')}を下書きで${done ? '作成しました' : '作成します'}（公開はしません）。`);
-  if (c.exists > 0) lines.push(`前に取り込み済みのもの ${c.exists} 件は${done ? '作成していません' : '作成しません'}。`);
-  if (c.skip > 0) lines.push(`取り込めないもの ${c.skip} 件があります（理由は下の一覧）。`);
+  if (c.exists > 0) lines.push(`前にインポート済みのもの ${c.exists} 件は${done ? '作成していません' : '作成しません'}。`);
+  if (c.skip > 0) lines.push(`インポートできないもの ${c.skip} 件があります（理由は下の一覧）。`);
   if (c.images > 0) lines.push(`画像 ${c.images} 枚は仮の写真で入ります。仮の写真のままでは公開できないので、ページごとに差し替えてください。`);
   if (c.notes > 0) lines.push(`修正が必要な箇所が ${c.notes} か所あります。`);
   if (report.trimmed) lines.push('報告が大きいため、ページごとの修正が必要な箇所と画像、カテゴリーとタグの名前は、一部だけを表示しています（件数はすべて数えています）。');
@@ -96,7 +96,7 @@ export function summaryLines(report, done) {
   return lines;
 }
 
-/** Whether the check found anything to make (「取り込む」 can be pressed). */
+/** Whether the check found anything to make (「下書きとしてインポート」 can be pressed). */
 export const hasWork = (report) => report.counts.create > 0;
 
 /**
@@ -218,7 +218,7 @@ export function termLines(terms, done = true) {
   const lines = [...counted('カテゴリー', cats, r?.category), ...counted('タグ', tags, r?.tag)];
   if (!r) return lines;
   if (given) lines.push(`記事 ${r.posts} 件に${done ? '付けました' : '付けます'}。`);
-  else if (cats.length > 0 || tags.length > 0) lines.push(`カテゴリーとタグを付ける記事が無いため、${done ? '作成していません' : '作成しません'}（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
+  else if (cats.length > 0 || tags.length > 0) lines.push(`カテゴリーとタグを付ける記事が無いため、${done ? '作成していません' : '作成しません'}（インポート済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
   if (r.default) lines.push(`WordPress の既定のカテゴリー「未分類」は作成${done ? 'していません' : 'しません'}。`);
   if (given && r.shortened > 0) lines.push(`名前が 80 文字を超える ${r.shortened} 個は、80 文字で切り${done ? 'ました' : 'ます'}。`);
   if (given && r.cut > 0) lines.push(`カテゴリー 20 個・タグ 50 個を超える記事 ${r.cut} 件は、多い分を付け${done ? 'ていません' : 'ません'}。`);
@@ -236,7 +236,7 @@ export function nextSteps(report) {
   const steps = ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。'];
   if (report.counts.images > 0) steps.push('仮の写真は、選択して右の「画像を選択…」か「メディアから選択…」で差し替えます。旧サイトの画像を先に「メディア」の画面でまとめてアップロードしておくと、「メディアから選択…」で選べます（旧サイトの画像のアドレスは下の「画像の一覧」にあります）。');
   if (addressRows(report).some((r) => !r.same)) steps.push('アドレスが変わったページは、旧アドレスからの転送をサーバーで設定してください（「アドレスの対応表」）。');
-  if (report.others?.menus > 0) steps.push('メニューは取り込んでいません。ヘッダーのメニューを作成してください。');
+  if (report.others?.menus > 0) steps.push('メニューはインポートしていません。ヘッダーのメニューを作成してください。');
   return steps;
 }
 
@@ -246,7 +246,7 @@ export function runLabel(run, now = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
   const day = d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}月${d.getDate()}日` : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
   const who = run.by === '#command-line' ? 'コマンドライン' : run.by;
-  return `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}　${run.file}（${who}・作成 ${run.created} 件${run.already > 0 ? `・取り込み済み ${run.already} 件` : ''}）`;
+  return `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}　${run.file}（${who}・作成 ${run.created} 件${run.already > 0 ? `・インポート済み ${run.already} 件` : ''}）`;
 }
 
 /** The words for the server's refusal of a check or an import. */
@@ -255,5 +255,5 @@ export function refusalWords(res) {
   if (res?.reason === 'forbidden') return 'この画面は管理者だけが利用できます。';
   if (res?.reason === 'network') return 'サーバーに接続できませんでした。接続を確認して、もう一度試してください。ファイルは選択したままです。';
   if (res?.reason === 'blocked') return 'サーバーに拒否されました。サーバーの防御機能（WAF）が止めたか、ファイルが大きすぎた可能性があります。';
-  return '取り込めませんでした。もう一度試してください。';
+  return 'インポートできませんでした。もう一度試してください。';
 }
