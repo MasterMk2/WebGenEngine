@@ -33,9 +33,11 @@ final class Backups
     /**
      * Tables a restore puts back: the pages and what goes with them, and the site's design (its
      * fonts, design.md §6), so the site looks as it did. A backup taken before the design was first
-     * saved has none of it: the site goes back to the operator's theme as it is.
+     * saved has none of it: the site goes back to the operator's theme as it is. And which pages were
+     * taken in from WordPress (wp-import.md §6.3): put back with the pages, so that one taken away by
+     * the restore is taken in again next time, not passed over as taken in.
      */
-    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms'];
+    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms', 'wp_import_items'];
     /**
      * Tables a restore keeps as they are now. The people and how they sign in (putting them back
      * would bring back someone who was disabled, or a password that was changed because it leaked),
@@ -49,13 +51,15 @@ final class Backups
      * private past one (§5.1, §5.2: the same), and the tickets taken to view one (as the nonces), and
      * who is told by e-mail of the forms' messages and which were told of (mail.md §4.5), and the
      * names the uploaded files came with (media.md §2.4: it follows media/, to which a restore only
-     * adds), and the people's own addresses, the browsers they signed in from and the notices sent
+     * adds), and the record of each import from WordPress and its report (wp-import.md §6.3: what
+     * was done, as cron's),
+     * and the people's own addresses, the browsers they signed in from and the notices sent
      * to them (mail.md §15.1). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- A synthetic RSS feed, not a WordPress export (test-wp-import.php): refused as not a WXR. -->
+<rss version="2.0">
+<channel>
+	<title>ふつうのフィード</title>
+	<link>https://feed.example.com/</link>
+	<item>
+		<title>記事</title>
+		<link>https://feed.example.com/1</link>
+		<description>本文</description>
+	</item>
+</channel>
+</rss>

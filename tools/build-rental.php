@@ -71,6 +71,8 @@ $server = [...$server, 'Integrity.php', 'Security.php'];
 $server[] = 'Media.php';
 // A blog's categories and tags (docs/design/taxonomy.md).
 $server[] = 'Taxonomy.php';
+// Taking a WordPress export in (docs/design/wp-import.md).
+$server = [...$server, 'Wxr.php', 'WpContent.php', 'WpImport.php'];
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
 $server = [...$server, 'Notices.php', 'Smtp.php'];
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
