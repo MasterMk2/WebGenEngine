@@ -108,6 +108,17 @@ export function tagSuggestions(tags, typed, chosen, max = 8) {
   return [...hits.filter((t) => t.name.toLowerCase().startsWith(q)), ...hits.filter((t) => !t.name.toLowerCase().startsWith(q))].slice(0, max);
 }
 
+/**
+ * Why the tag field gave no name to add (splitTagNames gave none): one longer than a name may be, or
+ * nothing typed. Said by its reason, not "入力してください" for a name that is there but too long.
+ */
+export function tagNamesProblem(text) {
+  const parts = String(text ?? '').split(/[,、，\n]/).map((p) => p.replace(/^[\s　]*[#＃]+/, '').replace(EDGES, '')).filter((p) => p !== '');
+  const long = parts.find((p) => [...p].length > MAX_NAME);
+  if (long !== undefined) return `タグの名前は 1 つ ${MAX_NAME} 文字以内にしてください（${[...long].length} 文字の名前があります）。`;
+  return 'タグの名前を入力してください（, で区切ると一度に複数追加できます）。';
+}
+
 /** How many posts have it, as the list says it. */
 export const countLabel = (t) => ((t.posts ?? 0) === 0 ? '記事なし' : `記事 ${t.posts} 件（公開中 ${t.published ?? 0} 件）`);
 

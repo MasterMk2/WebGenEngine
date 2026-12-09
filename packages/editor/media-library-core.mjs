@@ -106,8 +106,9 @@ export function usageLines(f) {
 export function cannotDelete(f) {
   if (f.usedBy.length === 0 && f.settings.length === 0) return null;
   const onlyPast = f.settings.length === 0 && f.usedBy.every((u) => !u.deleted && Array.isArray(u.how) && u.how.length > 0 && u.how.every((h) => h === 'history'));
-  if (onlyPast) return 'ページの履歴に残っているため、削除できません。履歴から版を復元したときに表示できるよう残しています。';
-  return '使用中のため、削除できません。使っているページやサイト設定から外すと削除できます（履歴やゴミ箱に残っている間も使用中です）。';
+  // 「完全に削除」, the button's own words: no trash to take it back from (wording.md rule 5).
+  if (onlyPast) return 'ページの履歴に残っているため、完全に削除できません。履歴から版を復元したときに表示できるよう残しています。';
+  return '使用中のため、完全に削除できません。使っているページやサイト設定で別のファイルに変えるか取り除くと、完全に削除できます（履歴やゴミ箱に残っている間も使用中です）。';
 }
 
 /** The question before deleting (media.md §4.3). */

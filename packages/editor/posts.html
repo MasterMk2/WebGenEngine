@@ -10,7 +10,9 @@
 <header class="toolbar">
   <strong class="brand">WebGenEngine</strong>
   <span class="page-name" id="site-name">記事一覧</span>
-  <div class="group end">
+  <!-- On a phone the ways in below fold under this button (editor.css); elsewhere it is not shown. -->
+  <button type="button" class="tools-toggle" id="tools-toggle" aria-expanded="false" aria-controls="tools-links">メニュー</button>
+  <div class="group end" id="tools-links">
     <a id="media-link" class="link" href="media.html" hidden>メディア</a>
     <a id="settings-link" class="link needs-admin" href="settings.html" hidden>サイト設定</a>
     <a id="theme-link" class="link needs-admin" href="theme.html" hidden>色・スタイル</a>
@@ -19,7 +21,7 @@
     <a id="design-link" class="link needs-admin" href="design.html" hidden>フォント</a>
     <a id="editions-link" class="link needs-admin" href="editions.html" hidden>エディション</a>
     <a id="source-link" class="link needs-admin" href="source.html" hidden>エクスポート・インポート</a>
-    <a id="import-link" class="link needs-admin" href="import.html" hidden>WordPress から取り込み</a>
+    <a id="import-link" class="link needs-admin" href="import.html" hidden>WordPress からインポート</a>
     <a id="inquiries-link" class="link needs-publish" href="inquiries.html" hidden>お問い合わせ</a>
     <a id="view-site" class="link" href="../site/" target="_blank" rel="noopener" hidden>サイトを見る</a>
   </div>

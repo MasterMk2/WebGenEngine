@@ -558,6 +558,11 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .account-section[hidden], #sessions[hidden] { display: none; }
 #user-list select, #user-list input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); min-width: 0; }
 #user-list input { width: 11em; }
+/* Adding a user on a phone: each field under its own label (the row wrapped 「役割」 away from its choice). */
+@media (max-width: 640px) {
+  #add-user .new-post-row { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 4px; }
+  #add-user .new-post-row input, #add-user .new-post-row select { width: 100%; }
+}
 /* One's e-mail notices (account.html, mail.md §17) */
 .mail-choices { margin: 0; padding: 0; border: 0; display: grid; gap: 2px; min-width: 0; }
 .mail-choices legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
@@ -1067,6 +1072,19 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* The lists' and the admins' pages: their many ways in wrap onto more rows on a narrow screen, each kept whole. */
 .posts-body .toolbar .group.end { flex-wrap: wrap; row-gap: 2px; }
 .posts-body .toolbar .group.end > .link { white-space: nowrap; }
+/* The list's ways in on a phone (posts.html, posts.mjs): folded under 「メニュー」, so the toolbar is a few
+   rows, not five; opened, each is a full row of 40px to press. The site's link and a security mark that
+   needs something done stay out of the fold. */
+.tools-toggle { display: none; }
+@media (max-width: 640px) {
+  .posts-body .toolbar .tools-toggle { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; margin-left: auto; }
+  .posts-body .toolbar .tools-toggle::after { content: "▾"; color: var(--muted); }
+  .posts-body .toolbar .tools-toggle[aria-expanded="true"]::after { content: "▴"; }
+  .posts-body #tools-links:not(.open) > .link:not(#view-site):not(.security-mark.alert) { display: none; }
+  .posts-body #tools-links.open { flex-basis: 100%; flex-direction: column; align-items: stretch; margin-left: 0; border-top: 1px solid var(--line); padding-top: 4px; }
+  .posts-body #tools-links.open > .link:not([hidden]) { display: flex; align-items: center; min-height: 40px; padding-inline: 4px; border-bottom: 1px solid var(--line); }
+  .posts-body #tools-links.open > .link.security-mark.alert { align-self: flex-start; min-height: 32px; border-bottom: 0; margin-block: 4px; }
+}
 /* The security status (security.html, docs/design/security-status.md): items by what they need, the level in words. */
 .sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .sec-head h1 { margin: 0; font-size: 20px; }
@@ -1182,6 +1200,13 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .term-list .term-name { font-weight: 600; overflow-wrap: anywhere; }
 .term-list .term-description { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .term-list a.post-path { font-weight: 400; }
+/* A category under another: the whole row in by its depth, with a line, so the tree reads in the list. */
+.term-list .term-row.term-child { padding-inline-start: calc(16px + var(--depth, 1) * 1.25em); background: linear-gradient(to right, transparent calc(4px + var(--depth, 1) * 1.25em), var(--line) 0, var(--line) calc(6px + var(--depth, 1) * 1.25em), transparent 0) no-repeat; }
+.term-actions { display: inline-flex; gap: 6px; }
+@media (max-width: 640px) {
+  /* Each row's buttons on a line of their own, so they stand in the same place in every row. */
+  .term-list .term-actions { flex-basis: 100%; }
+}
 .term-edit { flex: 1 1 100%; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px 10px; }
 .term-edit input, .term-edit select { min-width: 0; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .term-edit-actions { grid-column: 1 / -1; display: flex; gap: 8px; }

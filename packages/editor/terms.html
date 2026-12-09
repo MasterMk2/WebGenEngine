@@ -20,6 +20,7 @@
   <section aria-labelledby="terms-title">
     <h1 id="terms-title">カテゴリー・タグ</h1>
     <p class="posts-hint">記事を分類し、カテゴリーごと・タグごとの記事一覧のページをサイトに公開します。サイトに表示されるのは、公開中の記事が 1 件以上あるものだけです。記事に付けるときは、記事の編集画面で部品を選んでいないときの右の欄を使います。</p>
+    <p class="posts-hint" id="read-only" hidden>カテゴリーとタグの追加・編集・削除は、編集者と管理者が行います。この画面では一覧を見られます。記事に付けるのは、記事の編集画面でできます。</p>
   </section>
   <p class="posts-status" id="status" role="status" aria-live="polite"></p>
   <section class="term-section" id="categories" aria-labelledby="cat-title" hidden>
@@ -33,7 +34,7 @@
         <button type="submit" id="cat-add">追加</button>
       </div>
       <p class="posts-hint problem" id="cat-problem" aria-live="polite"></p>
-      <p class="posts-hint">アドレスは名前から自動で決まります。あとで名前を変更しても、アドレスは変わりません。</p>
+      <p class="posts-hint">アドレスは名前から自動で決まります。英数字だけの名前はそのまま（例: news）、日本語などを含む名前は英数字 8 文字（例: 54e6e9cc）になります。あとで名前を変更しても、アドレスは変わりません。</p>
     </form>
     <ul class="post-list term-list" id="cat-list" aria-labelledby="cat-title"></ul>
   </section>
@@ -46,6 +47,7 @@
         <button type="submit" id="tag-add">追加</button>
       </div>
       <p class="posts-hint problem" id="tag-problem" aria-live="polite"></p>
+      <p class="posts-hint">アドレスは、カテゴリーと同じく名前から自動で決まります。</p>
     </form>
     <ul class="post-list term-list" id="tag-list" aria-labelledby="tag-title"></ul>
   </section>

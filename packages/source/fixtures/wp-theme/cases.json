@@ -25,7 +25,7 @@
       },
       "same": ["color.background", "color.on-primary", "color.on-inverse", "color.border", "color.notice", "color.notice-border", "color.alert", "color.marker", "fontSize.sm"],
       "fonts": { "body": "system-gothic", "heading": "system-gothic" },
-      "report": ["Accent 1（#f2e35a）", "Accent 2（#efd2ec）", "Accent 3（#4b3b9e）", "Accent 6", "グラデーション 2 個", "使わなかった文字サイズ", "使わなかった余白の段階", "サイトの左右の余白", "ボタンの角の丸み（9999px）", "「Sample Grotesk」のフォントファイル", "使わなかったフォント「Sample Code」", "影の設定", "ページ全体: 文字の太さ（300）", "core/code", "見出し 1: 文字サイズ（「xx-large」）", "リンク: 文字色（currentColor）", "追加 CSS", "customTemplates", "templateParts", "appearanceTools"],
+      "report": ["Accent 1（#f2e35a）", "Accent 2（#efd2ec）", "Accent 3（#4b3b9e）", "Accent 6", "グラデーション 2 個", "使わなかった文字サイズ", "使わなかった余白の段階", "サイトの左右の余白", "ボタンの角の丸み（9999px）", "「Sample Grotesk」のフォントファイル", "使わなかったフォント「Sample Code」", "影の設定", "ページ全体: 文字の太さ（300）", "core/code", "見出し 1: 文字サイズ（設定名: xx-large）", "リンク: 文字色（currentColor）", "追加 CSS", "customTemplates", "templateParts", "appearanceTools"],
       "roles": { "base": ["background", "on-primary"], "contrast": ["text", "primary"], "accent-5": ["subtle"], "accent-4": ["muted"] },
       "sizes": { "large": "md", "small": "sm", "x-large": "lg" },
       "spaces": { "20": "xs", "30": "sm", "50": "lg", "60": "xl", "70": "2xl" }
@@ -49,7 +49,7 @@
       },
       "same": ["color.notice", "color.marker", "fontSize.sm"],
       "fonts": { "body": "system-mincho", "heading": "system-mincho" },
-      "report": ["Accent 3（#a79be8）", "Accent 6", "「Sample Serif」のフォントファイル", "core/code", "見出し（全体）: 文字色（「contrast」）・文字の太さ（500）"],
+      "report": ["Accent 3（#a79be8）", "Accent 6", "「Sample Serif」のフォントファイル", "core/code", "見出し（全体）: 文字色（設定名: contrast）・文字の太さ（500）"],
       "roles": { "base": ["background", "on-primary"], "contrast": ["text"], "accent-1": ["primary"], "accent-5": ["subtle"], "accent-4": ["muted"], "accent-2": ["border"] }
     },
     {
@@ -107,7 +107,7 @@
       },
       "same": ["color.notice", "color.notice-border", "color.alert", "color.marker"],
       "fonts": { "body": "system-gothic", "heading": "system-mincho" },
-      "report": ["Secondary（#9fd1b9）", "Highlight（#ffcc00）", "Overlay（#0000004d）", "Shade", "Echo of primary（#206f4a）", "使わなかった文字サイズ: 「Tiny」・「Extra Large」", "デュオトーン 1 個", "テーマ独自の値（custom）", "ブロックごとの設定 1 件", "見出し 1: 文字サイズ（「x-large」）・行間（1.2）", "core/pullquote", "patterns", "「Sample Old Style」のフォントファイル"],
+      "report": ["Secondary（#9fd1b9）", "Highlight（#ffcc00）", "Overlay（#0000004d）", "Shade", "Echo of primary（#206f4a）", "使わなかった文字サイズ: 「Tiny」・「Extra Large」", "デュオトーン 1 個", "テーマ独自の値 2 件（設定名: custom）", "ブロックごとの設定 1 件", "見出し 1: 文字サイズ（設定名: x-large）・行間（1.2）", "core/pullquote", "patterns", "「Sample Old Style」のフォントファイル"],
       "roles": { "base": ["background", "on-primary"], "contrast": ["text"], "primary": ["primary"], "tertiary": ["subtle"], "contrast-2": ["muted"], "contrast-3": ["border"] },
       "sizes": { "medium": "md", "small": "sm", "large": "lg" },
       "spaces": { "20": "xs", "30": "sm", "50": "lg", "60": "xl", "70": "2xl" }
