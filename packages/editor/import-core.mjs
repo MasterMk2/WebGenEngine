@@ -42,6 +42,7 @@ export const KIND_LABELS = {
   'path-taken': 'アドレスの重複',
   'front-page': 'トップページ',
   'became-top': 'トップページ',
+  'terms-kept': 'カテゴリー・タグ（変更なし）',
 };
 
 const TYPE_WORDS = { post: '記事', page: '固定ページ' };
@@ -89,6 +90,7 @@ export function summaryLines(report, done) {
   if (c.skip > 0) lines.push(`取り込めないもの ${c.skip} 件があります（理由は下の一覧）。`);
   if (c.images > 0) lines.push(`画像 ${c.images} 枚は仮の写真で入ります。仮の写真のままでは公開できないので、ページごとに差し替えてください。`);
   if (c.notes > 0) lines.push(`修正が必要な箇所が ${c.notes} か所あります。`);
+  if (report.trimmed) lines.push('報告が大きいため、ページごとの修正が必要な箇所と画像は、一部だけを表示しています（件数はすべて数えています）。');
   return lines;
 }
 
@@ -120,9 +122,12 @@ export function detailLine(note) {
 /** The pages made (or to be made), with what to fix on each first and those with nothing after. */
 export function madeItems(report) {
   const made = report.items.filter((i) => i.action === 'create');
-  const work = (i) => i.notes.length + i.images.length;
+  const work = (i) => i.notes.length + imagesOf(i);
   return [...made.filter((i) => work(i) > 0), ...made.filter((i) => work(i) === 0)];
 }
+
+/** How many pictures a page has (the report lists the first 50 of them). */
+export const imagesOf = (item) => item.imageCount ?? item.images?.length ?? 0;
 
 /** The items not made, with why (taken in before, or not taken in). */
 export const otherItems = (report) => report.items.filter((i) => i.action !== 'create');
@@ -163,6 +168,8 @@ export function imageRows(report) {
     for (const img of i.images ?? []) {
       rows.push({ page: i.title, id: i.id, url: img.url, alt: img.alt, where: img.where === 'featured' ? 'アイキャッチ' : (img.near ? `見出し「${img.near}」の下` : '本文') });
     }
+    const more = imagesOf(i) - (i.images?.length ?? 0);
+    if (more > 0) rows.push({ page: i.title, id: i.id, url: `ほか ${more} 枚（一覧は 1 ページ 50 枚まで）`, alt: '', where: '' });
   }
   return rows;
 }

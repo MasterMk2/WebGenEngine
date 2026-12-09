@@ -17,6 +17,15 @@ use WebGenEngine\Source\EditError;
 use WebGenEngine\Source\HtmlSanitizer;
 use WebGenEngine\Source\SourceFormat;
 
+/** A page that cannot be made: it grows too much when expanded ("too-big") or has too many elements ("too-many"). */
+final class ContentTooBig extends \RuntimeException
+{
+    public function __construct(public readonly string $reason)
+    {
+        parent::__construct($reason);
+    }
+}
+
 final class WpContent
 {
     /** The editor's placeholder photo (patterns.md §4): a page with one is not published from the editor. */
@@ -27,6 +36,21 @@ final class WpContent
     private const MAX_EXPAND = 3;
     /** Notes about one page at most (the rest are counted). */
     private const MAX_NOTES = 200;
+    /**
+     * What expanding a page's reusable blocks and galleries may add, in bytes, and how many reusable
+     * blocks it expands: past either, the page is not made ("too-big"). Without them a file of a few
+     * kilobytes grew past any memory (a block referenced n times on three levels is n³ blocks).
+     */
+    private const MAX_EXPANDED = 4_000_000;
+    private const MAX_EXPANSIONS = 200;
+    /** Pictures of one [gallery] at most (its ids once each). */
+    private const MAX_GALLERY = 100;
+    /** HTML elements one page is read from at most: past it, the page is not made ("too-many"). */
+    public const MAX_ELEMENTS = 20_000;
+    /** A heading said as where a note is, in characters at most (the report keeps one per note and picture). */
+    private const MAX_NEAR = 80;
+    /** A picture's old address in its comment and the report, in characters at most. */
+    private const MAX_URL = 2048;
 
     /** What each kind of note tells the person who fixes the page (the screen shows them as they are). */
     public const MESSAGES = [
@@ -65,8 +89,13 @@ final class WpContent
     private const INLINE = ['a', 'abbr', 'b', 'bdi', 'bdo', 'big', 'br', 'cite', 'code', 'data', 'del', 'dfn', 'em', 'font', 'i', 'img', 'ins', 'kbd', 'label', 'mark', 'q', 's', 'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'time', 'tt', 'u', 'var', 'wbr', 'input', 'select', 'textarea'];
     /** Hosts whose bare address WordPress shows as an embed (a classic post's line of its own); said in the notes. */
     private const OEMBED = ['twitter.com', 'x.com', 'instagram.com', 'facebook.com', 'vimeo.com', 'tiktok.com', 'open.spotify.com', 'soundcloud.com', 'flickr.com', 'speakerdeck.com', 'slideshare.net', 'pinterest.com', 'reddit.com', 'tumblr.com', 'nicovideo.jp', 'www.nicovideo.jp'];
-    /** WordPress's block delimiter, as its default parser reads it (block-serialization-default-parser). */
-    private const DELIMITER = '/<!--\s+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)\s+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}\s+\/?-->).)*+)?}\s+)?(?P<void>\/)?-->/s';
+    /**
+     * WordPress's block delimiter, as its default parser reads it (block-serialization-default-parser),
+     * except that its attributes never hold "--": WordPress writes "--" in them as --, and
+     * without it an attempt that finds no end read on to the end of the content each time (a post of
+     * unclosed delimiters took seconds).
+     */
+    private const DELIMITER = '/<!--\s+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)\s+(?P<attrs>{(?:(?:[^}-]+|-(?!-)|}+(?=})|(?!}\s+\/?-->)(?!--).)*+)?}\s+)?(?P<void>\/)?-->/s';
     /** The block-level tags of WordPress's wpautop. */
     private const AUTOP_BLOCKS = '(?:table|thead|tfoot|caption|col|colgroup|tbody|tr|td|th|div|dl|dd|dt|ul|ol|li|pre|form|map|area|blockquote|address|math|style|p|h[1-6]|hr|fieldset|legend|section|article|aside|hgroup|header|footer|nav|figure|figcaption|details|menu|summary)';
 
@@ -90,6 +119,9 @@ final class WpContent
     /** @var array<int, true> the reusable blocks being expanded now (one never expands itself) */
     private array $expanding = [];
     private bool $deepSaid = false;
+    private int $expanded = 0;
+    private int $expansions = 0;
+    private int $elements = 0;
 
     public function __construct(
         private readonly SourceFormat $format,
@@ -142,6 +174,9 @@ final class WpContent
         $this->side = [];
         $this->expanding = [];
         $this->deepSaid = false;
+        $this->expanded = 0;
+        $this->expansions = 0;
+        $this->elements = 0;
         $this->nonce = bin2hex(random_bytes(6));
         $this->pageUrl = $pageUrl;
         $this->itemId = $itemId;
@@ -156,15 +191,20 @@ final class WpContent
             array_push($blocks, ...$this->convert($html));
         }
 
+        $heading = ['type' => 'Heading', 'props' => ['level' => '1'], 'children' => [['type' => 'text', 'value' => $title]]];
+        $page = static fn (array $children): array => ['type' => 'Section', 'props' => ['padding' => 'lg', 'width' => $width], 'children' => [['type' => 'Stack', 'props' => ['gap' => 'md'], 'children' => $children]]];
+        // All in one insert, checked once (inserting one by one takes time with the square of their number).
         $doc = $this->format->parse('');
-        $this->format->insert($doc, [], 0, ['type' => 'Section', 'props' => ['padding' => 'lg', 'width' => $width], 'children' => [
-            ['type' => 'Stack', 'props' => ['gap' => 'md'], 'children' => [
-                ['type' => 'Heading', 'props' => ['level' => '1'], 'children' => [['type' => 'text', 'value' => $title]]],
-            ]],
-        ]]);
-        $at = 1;
-        foreach ($blocks as $block) {
-            $this->place($doc, $block, $at);
+        try {
+            $this->format->insert($doc, [], 0, $page([$heading, ...$blocks]));
+        } catch (EditError) {
+            // Something refused: one by one, so that only what is refused becomes plain words.
+            $doc = $this->format->parse('');
+            $this->format->insert($doc, [], 0, $page([$heading]));
+            $at = 1;
+            foreach ($blocks as $block) {
+                $this->place($doc, $block, $at);
+            }
         }
         $source = $this->format->serializeCanonical($doc);
         // A page Api could not open (checkSource): never made.
@@ -285,6 +325,10 @@ final class WpContent
                 if (!isset($this->reusable[$ref]) || isset($this->expanding[$ref]) || $expand >= self::MAX_EXPAND) {
                     return $this->placeholder('note', 'reusable-missing', '#' . $ref);
                 }
+                if (++$this->expansions > self::MAX_EXPANSIONS) {
+                    throw new ContentTooBig('too-big');
+                }
+                $this->grow(strlen($this->reusable[$ref]));
                 $this->expanding[$ref] = true;
                 $html = $this->placeholder('note', 'reusable', '#' . $ref);
                 foreach ($this->parseBlocks(str_replace(["\r\n", "\r"], "\n", $this->reusable[$ref])) as $b) {
@@ -308,6 +352,36 @@ final class WpContent
         return $html;
     }
 
+    /**
+     * Whether HTML has few enough elements to be read (else the page is not made, "too-many"): before
+     * libxml reads it, from its "<" (an element has one or two; a tree of many elements is costly to
+     * make), and after, the elements it made.
+     */
+    private function fewEnough(string|\DOMElement $html): void
+    {
+        $many = is_string($html) ? substr_count($html, '<') > 4 * self::MAX_ELEMENTS : $html->getElementsByTagName('*')->length > self::MAX_ELEMENTS;
+        if ($many) {
+            throw new ContentTooBig('too-many');
+        }
+    }
+
+    /** Counts an element read (or a paragraph of words only); past MAX_ELEMENTS the page is not made. */
+    private function count(): void
+    {
+        if (++$this->elements > self::MAX_ELEMENTS) {
+            throw new ContentTooBig('too-many');
+        }
+    }
+
+    /** Counts what expanding adds to the page; past MAX_EXPANDED the page is not made. */
+    private function grow(int $bytes): void
+    {
+        $this->expanded += $bytes;
+        if ($this->expanded > self::MAX_EXPANDED) {
+            throw new ContentTooBig('too-big');
+        }
+    }
+
     /** A placeholder element for later (the walk finds it by this conversion's own attribute). */
     private function placeholder(string $kind, string $value, string $detail = '', ?string $wrapped = null): string
     {
@@ -323,7 +397,8 @@ final class WpContent
             return $text;
         }
         $text = preg_replace_callback('/\[caption([^\]]*)\](.*?)\[\/caption\]/s', fn (array $m): string => $this->captionHtml($m[1], $m[2]), $text) ?? $text;
-        $text = preg_replace_callback('/(?<!\[)\[gallery((?:\s[^\]]*)?)\](?!\])/', fn (array $m): string => $this->galleryHtml($m[0], $m[1]), $text) ?? $text;
+        // Its attributes end at the next "[" too: one never closed would be read to the end each time.
+        $text = preg_replace_callback('/(?<!\[)\[gallery((?:\s[^\[\]]*)?)\](?!\])/', fn (array $m): string => $this->galleryHtml($m[0], $m[1]), $text) ?? $text;
         return preg_replace_callback('/\[embed[^\]]*\](.*?)\[\/embed\]/s', fn (array $m): string => $this->placeholder('embed', trim(strip_tags($m[1]))), $text) ?? $text;
     }
 
@@ -340,6 +415,8 @@ final class WpContent
     {
         $a = self::attrs($attrs);
         $ids = isset($a['ids']) ? array_map('intval', preg_split('/\s*,\s*/', trim($a['ids'])) ?: []) : array_keys(array_filter($this->attachments, fn (array $x): bool => $x['parent'] === $this->itemId && $this->itemId !== 0));
+        // Each picture once, MAX_GALLERY at most; what they add counts against the page's expansion.
+        $ids = array_slice(array_values(array_unique($ids)), 0, self::MAX_GALLERY);
         $figures = '';
         foreach ($ids as $id) {
             if (isset($this->attachments[$id])) {
@@ -349,6 +426,7 @@ final class WpContent
         if ($figures === '') {
             return $whole;
         }
+        $this->grow(strlen($figures));
         $columns = isset($a['columns']) && ctype_digit($a['columns']) ? (int) $a['columns'] : 3;
         return "\n\n<figure class=\"wp-block-gallery columns-{$columns}\">{$figures}</figure>\n\n";
     }
@@ -422,7 +500,9 @@ final class WpContent
     /** @return list<array> */
     private function convert(string $html): array
     {
+        $this->fewEnough($html);
         [$body, $whole] = $this->body($html);
+        $this->fewEnough($body);
         return $whole ? $this->blocks($body, 0) : $this->wordsOnly($html);
     }
 
@@ -439,6 +519,9 @@ final class WpContent
         $errors = libxml_use_internal_errors(true);
         libxml_clear_errors();
         $whole = true;
+        // A post is a part of a page: its own <html>, <head>, <body> or DOCTYPE (an end tag of one would
+        // end the reading there, and what came after was lost) are taken out first.
+        $html = preg_replace('#<!DOCTYPE[^>]*>|</?(?:html|head|body)\b[^>]*>#i', '', $html) ?? $html;
         try {
             $doc->loadHTML('<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>' . $html . '</body></html>', LIBXML_NONET);
             foreach (libxml_get_errors() as $error) {
@@ -479,6 +562,7 @@ final class WpContent
         $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $out = [];
         foreach (preg_split('/\n\s*\n/', $text) ?: [] as $part) {
+            $this->count();
             $words = [];
             foreach (explode("\n", trim($part)) as $i => $line) {
                 if ($i > 0) {
@@ -511,6 +595,7 @@ final class WpContent
             if (!$n instanceof \DOMElement) {
                 continue;
             }
+            $this->count();
             $tag = strtolower($n->tagName);
             if (!$this->isPlaceholder($n) && in_array($tag, self::INLINE, true) && !$this->hasBlocks($n)) {
                 array_push($inline, ...$this->inline($n, [], $depth + 1, null));
@@ -617,7 +702,8 @@ final class WpContent
                 $this->note('heading1');
                 $level = 2;
             }
-            $this->near = self::plain($words);
+            $near = self::plain($words);
+            $this->near = mb_strlen($near) > self::MAX_NEAR ? mb_substr($near, 0, self::MAX_NEAR - 1) . '…' : $near;
             $out[] = ['type' => 'Heading', 'props' => ['level' => (string) $level], 'children' => $words];
         }
         return [...$out, ...$after];
@@ -970,13 +1056,18 @@ final class WpContent
     /** @return list<array> the comment and the placeholder photo */
     private function picture(string $url, string $alt, ?string $link, string $where): array
     {
+        $url = self::utf8($url);
+        if (mb_strlen($url) > self::MAX_URL) {
+            $url = mb_substr($url, 0, self::MAX_URL - 1) . '…';
+        }
         $this->images[] = ['url' => $url, 'alt' => $alt, 'where' => $where, 'near' => $this->near];
         $props = ['src' => self::PLACEHOLDER, 'alt' => $alt];
         $href = $link === null ? null : $this->imageLink($link);
         if ($href !== null) {
             $props['href'] = $href;
         }
-        $said = $url === '' ? '（アドレスなし）' : preg_replace('/[\x00-\x1f\x7f]/', '', str_replace('-->', '--%3E', $url));
+        // Control characters out first: taking a line end out of "--\n>" afterwards would make the "-->" a comment cannot hold.
+        $said = $url === '' ? '（アドレスなし）' : str_replace('-->', '--%3E', (string) preg_replace('/[\x00-\x1f\x7f]/', '', $url));
         return [
             ['type' => 'comment', 'value' => ' WordPress の画像' . ($where === 'featured' ? '（アイキャッチ）' : '') . ': ' . $said . ' '],
             ['type' => 'Image', 'props' => $props],
@@ -1105,23 +1196,23 @@ final class WpContent
      */
     private function htmlBox(\DOMElement $el, string $kind, ?string $emptyKind = null): array
     {
-        $clone = $el->cloneNode(true);
+        // The pictures and links are taken from what the sanitizer gives, never from libxml's tree:
+        // the two may read the same HTML differently ("<!-->" ends a comment for a browser and the
+        // sanitizer, not for libxml 2.9), and what is published is the sanitizer's. Its output is
+        // regular (lower-case names, every value in "…" with & < > " escaped, < in words escaped).
+        $raw = trim($this->sanitizer->sanitize((string) $el->ownerDocument?->saveHTML($el)));
         $pictures = [];
-        foreach (iterator_to_array($clone->getElementsByTagName('img')) as $img) {
-            array_push($pictures, ...$this->image($img, self::linkAround($img)));
-            $img->parentNode?->removeChild($img);
-        }
-        foreach (iterator_to_array($clone->getElementsByTagName('a')) as $a) {
-            $raw = $a->getAttribute('href');
-            $href = $raw === '' ? null : $this->href($raw);
-            if ($href === null) {
-                $a->removeAttribute('href');
-            } else {
-                $a->setAttribute('href', $href);
-            }
-        }
-        $raw = trim($this->sanitizer->sanitize((string) $el->ownerDocument?->saveHTML($clone)));
-        $raw = str_replace('</Html>', '&lt;/Html&gt;', $raw);
+        $raw = (string) preg_replace_callback('#<img\b([^>]*)>#', function (array $m) use (&$pictures): string {
+            $attrs = self::sanitizedAttributes($m[1]);
+            $src = trim($attrs['src'] ?? '');
+            array_push($pictures, ...$this->picture($src === '' ? '' : (string) $this->resolve($src), self::words($attrs['alt'] ?? ''), null, 'body'));
+            return '';
+        }, $raw);
+        $raw = (string) preg_replace_callback('#<a href="([^"]*)"#', function (array $m): string {
+            $href = $this->href(self::unescape($m[1]));
+            return $href === null ? '<a' : '<a href="' . str_replace(['&', '"', '<', '>'], ['&amp;', '&quot;', '&lt;', '&gt;'], $href) . '"';
+        }, $raw);
+        $raw = str_replace('</Html>', '&lt;/Html&gt;', trim($raw));
         $shown = str_contains($raw, '<hr') || preg_match('/[^\s\x{00A0}\x{3000}]/u', html_entity_decode(strip_tags($raw), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === 1;
         if (!$shown) {
             if ($emptyKind !== null) {
@@ -1129,8 +1220,25 @@ final class WpContent
             }
             return $pictures;
         }
-        $this->note($kind, mb_substr(self::words($clone->textContent), 0, 80));
+        $this->note($kind, mb_substr(self::words($el->textContent), 0, 80));
         return [['type' => 'Html', 'raw' => $raw], ...$pictures];
+    }
+
+    /** An element's attributes as the sanitizer writes them (name="value", escaped), read. @return array<string, string> */
+    private static function sanitizedAttributes(string $attrs): array
+    {
+        preg_match_all('/\s([a-z][a-z0-9-]*)="([^"]*)"/', $attrs, $m, PREG_SET_ORDER);
+        $out = [];
+        foreach ($m as $x) {
+            $out[$x[1]] ??= self::unescape($x[2]);
+        }
+        return $out;
+    }
+
+    /** A value as the sanitizer escapes it, read back (&amp; last, so "&amp;lt;" stays "&lt;"). */
+    private static function unescape(string $value): string
+    {
+        return strtr($value, ['&lt;' => '<', '&gt;' => '>', '&quot;' => '"', '&amp;' => '&']);
     }
 
     private function isPlaceholder(\DOMElement $el): bool
@@ -1146,7 +1254,9 @@ final class WpContent
         }
         switch ($side['kind']) {
             case 'html':
+                $this->fewEnough($side['value']);
                 [$body, $whole] = $this->body($side['value']);
+                $this->fewEnough($body);
                 if (!$whole) {
                     return $this->wordsOnly($side['value']);
                 }
@@ -1244,6 +1354,7 @@ final class WpContent
         if (!$n instanceof \DOMElement) {
             return [];
         }
+        $this->count();
         if ($depth > self::MAX_DEPTH) {
             if (!$this->deepSaid) {
                 $this->note('deep');

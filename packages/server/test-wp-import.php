@@ -100,6 +100,19 @@ function kindsOf(?array $item): array
     return array_values(array_unique(array_column($item['notes'] ?? [], 'kind')));
 }
 
+// A fatal error (memory) stops the run: what failed until then is still said.
+register_shutdown_function(static function (): void {
+    $error = error_get_last();
+    if ($error !== null && $error['type'] === E_ERROR) {
+        foreach ($GLOBALS['failures'] as $f) {
+            echo "FAIL {$f}
+";
+        }
+        echo 'php ' . PHP_VERSION . " (WordPress import): stopped by a fatal error after {$GLOBALS['passed']} passed, " . count($GLOBALS['failures']) . " failed
+";
+    }
+});
+
 $packages = dirname(__DIR__);
 $fixtures = __DIR__ . '/fixtures/wxr';
 $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
@@ -585,6 +598,146 @@ $imp15->handle('GET', '/api/import/runs/1', '', 'chief');
 $imp15->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 check(tablesOf($db15) === $tables15, 'a site that never takes one in (only looks, and checks) has the tables it had');
 check(!in_array('wp_imports', $tables15, true) && !in_array('wp_import_items', $tables15, true), 'and none of the import\'s');
+
+// ------------------------------------------------- part 15: the security review's findings (2026-12-10)
+
+/** One item of a made-up export, as the review's PoCs write them. */
+$wp = static function (int $id, string $type, string $content, array $o = []): string {
+    $cdata = static fn (string $s): string => '<![CDATA[' . str_replace(']]>', ']]]]><![CDATA[>', $s) . ']]>';
+    return '<item><title>' . $cdata($o['title'] ?? "item {$id}") . '</title><link>' . htmlspecialchars($o['link'] ?? "https://old.example.com/?p={$id}", ENT_XML1) . '</link><guid isPermaLink="false">' . htmlspecialchars($o['guid'] ?? "https://old.example.com/?p={$id}", ENT_XML1) . '</guid>'
+        . '<content:encoded>' . $cdata($content) . '</content:encoded>'
+        . "<wp:post_id>{$id}</wp:post_id><wp:post_date>" . ($o['date'] ?? '2024-01-02 03:04:05') . '</wp:post_date><wp:post_name>' . htmlspecialchars($o['name'] ?? "item-{$id}", ENT_XML1) . '</wp:post_name><wp:status>' . ($o['status'] ?? 'publish') . '</wp:status>'
+        . '<wp:post_parent>' . ($o['parent'] ?? 0) . "</wp:post_parent><wp:post_type>{$type}</wp:post_type>" . ($o['extra'] ?? '') . ($o['terms'] ?? '') . '</item>';
+};
+$export = static fn (array $items): string => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>old</title><link>https://old.example.com</link><wp:wxr_version>1.2</wp:wxr_version><wp:base_site_url>https://old.example.com</wp:base_site_url><wp:base_blog_url>https://old.example.com</wp:base_blog_url>' . implode('', $items) . '</channel></rss>';
+/** Every page made, published; [id => the HTML written]. */
+$publishAll = static function (PDO $db, Api $api, string $dir) use ($json): array {
+    $out = [];
+    foreach ($db->query('SELECT p.id, m.path FROM pages p JOIN page_meta m ON m.id = p.id')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $api->handle('POST', '/api/pages/' . $r['id'] . '/publish', json_encode(['revision' => 0]), $json);
+        $out[$r['id']] = (string) @file_get_contents($r['path'] !== null && $r['path'] !== '' ? $dir . '/' . $r['path'] : $dir . '/blog/' . $r['id'] . '/index.html');
+    }
+    return $out;
+};
+
+// Medium 1: "<!-->" ends a comment for a browser (and HtmlSanitizer) but not for libxml 2.9: a picture
+// hidden from the DOM came out of an Html box as a real <img> of another site, not counted, not stopped.
+[$db21, $api21, $dir21] = $siteWithBlog('hidden-img');
+[$status, $r21] = (new WpImport($db21, $api21, $format, now: $now))->handle('POST', '/api/import', $send($export([
+    $wp(1, 'post', "<!-- wp:html -->\n<p>custom</p><!--><img src=\"https://attacker.example/html.png\" alt=\"x\">-->\n<!-- /wp:html -->"),
+    $wp(2, 'post', '<dl><dt>a</dt><dd>b</dd><!--><img src=//attacker.example/dl.png>--></dl>'),
+    $wp(3, 'post', "<!-- wp:html -->\n<p>custom</p><!---><img src=\"https://attacker.example/html2.png\">-->\n<!-- /wp:html -->"),
+    $wp(4, 'post', '<pre>code<!--><img src=https://attacker.example/pre.png>--></pre>'),
+    $wp(5, 'post', "<!-- wp:html -->\n<p>custom</p><!--><a href=\"https://old.example.com/?p=1\">to post 1</a>-->\n<!-- /wp:html -->"),
+]), false), 'chief');
+$html21 = implode("\n", $publishAll($db21, $api21, $dir21));
+check($status === 200 && !str_contains($html21, 'attacker.example') && preg_match('#<img(?![^>]*sample/photo\.svg)[^>]*>#', $html21) !== 1, 'an <img> hidden in a comment libxml reads differently never comes out of an Html box (libxml ' . LIBXML_DOTTED_VERSION . '): ' . (preg_match('#<img[^>]*attacker[^>]*>#', $html21, $m) === 1 ? $m[0] : 'none'));
+$pictures21 = array_sum(array_map(static fn (array $i): int => count($i['images'] ?? []), $r21['report']['items'] ?? []));
+check($pictures21 === 4 && ($r21['report']['counts']['images'] ?? 0) === 4, 'and each such picture is a placeholder photo in the report (' . $pictures21 . ')');
+check(str_contains(implode("\n", array_column($db21->query('SELECT draft_source FROM pages')->fetchAll(PDO::FETCH_ASSOC), 'draft_source')), '<a href="/blog/' . (itemOf($r21['report'] ?? ['items' => []], 1)['id'] ?? 'none') . '/">to post 1</a>'), 'a link hidden the same way is rewritten to the new address too');
+$db21 = $api21 = null;
+
+// Medium 3: a long heading copied into every note's and picture's "near"; the report kept for ever.
+[$db23, $api23] = $siteWithBlog('report');
+$imp23 = new WpImport($db23, $api23, $format, now: $now);
+$longHeading = '<h2>' . str_repeat('見', 10_000) . '</h2>' . str_repeat('<p>[a]</p>', 200) . str_repeat('<img src="https://old.example.com/i.jpg">', 300);
+[$status, $r23] = $imp23->handle('POST', '/api/import', $send($export([$wp(1, 'post', $longHeading), $wp(2, 'post', $longHeading)]), false), 'chief');
+$kept = (int) $db23->query('SELECT MAX(LENGTH(report)) FROM wp_imports')->fetchColumn();
+$nears = [];
+foreach ($r23['report']['items'] ?? [] as $i) {
+    foreach ([...$i['notes'], ...$i['images']] as $n) {
+        $nears[] = mb_strlen($n['near']);
+    }
+}
+check($status === 200 && $nears !== [] && max($nears) <= 81, 'a heading is said in a note in 80 characters at most (' . ($nears === [] ? '-' : max($nears)) . ')');
+check($kept < 600_000, 'the report kept is not made of copies of it (' . $kept . ' bytes)');
+check(count(itemOf($r23['report'], 1)['images']) <= 50 && (itemOf($r23['report'], 1)['imageCount'] ?? null) === 300 && $r23['report']['counts']['images'] === 600, 'a page\'s pictures in the report: 50 listed, all counted');
+for ($i = 0; $i < 22; $i++) {
+    $imp23->handle('POST', '/api/import', $send($export([$wp(100 + $i, 'post', '<p>x</p>')]), false), 'chief');
+}
+check((int) $db23->query('SELECT COUNT(*) FROM wp_imports')->fetchColumn() === 20, 'only the latest 20 imports\' reports are kept (' . $db23->query('SELECT COUNT(*) FROM wp_imports')->fetchColumn() . ')');
+$db23 = $api23 = $imp23 = null;
+
+// Low–medium 4: blocks without end in one post (time grew with their square).
+[$db24, $api24] = $siteWithBlog('blocks');
+[$status, $r24] = (new WpImport($db24, $api24, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', str_repeat('<hr>', 40_000)), $wp(2, 'post', str_repeat('<hr>', 2_000))]), true), 'chief');
+check($status === 200 && itemOf($r24['report'], 1)['reason'] === 'too-many' && itemOf($r24['report'], 2)['action'] === 'create', 'a post of 40,000 blocks is not made (too many), one of 2,000 is');
+// Shapes that cost time or memory before the elements were counted (each about 900 KB in one post):
+// 300,000 paragraphs, unclosed block delimiters, an unclosed [gallery … repeated.
+[$db24, $api24] = $siteWithBlog('costly');
+[$status, $r24] = (new WpImport($db24, $api24, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', str_repeat("a
+
+", 300_000)), $wp(2, 'post', str_repeat('<!-- wp:a {"x":1 ', 50_000)), $wp(3, 'post', str_repeat('[gallery x=1 ', 69_000))]), true), 'chief');
+check($status === 200 && itemOf($r24['report'], 1)['reason'] === 'too-many' && itemOf($r24['report'], 2)['action'] === 'create' && itemOf($r24['report'], 3)['action'] === 'create', '300,000 paragraphs: too many, said before it is read; unclosed delimiters and galleries: read as words');
+$db24 = $api24 = null;
+check(!str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), 'settings|theme|types|import'), 'the check and the import keep the server\'s time limit (only the writing lifts it)');
+
+// Low 1: words after </html> or </body> in a post.
+foreach (['top </html>' => '<p>BEFORE</p></html><p>AFTER</p>', 'top </body></html>' => '<p>BEFORE</p></body></html><p>AFTER</p>', 'custom HTML </html>' => "<!-- wp:html -->\n<p>BEFORE</p></html><p>AFTER</p>\n<!-- /wp:html -->", 'classic </body>' => "BEFORE\n\n</body>\n\nAFTER"] as $what => $content) {
+    [$dbL, $apiL] = $siteWithBlog('after-html');
+    [$status, $rL] = (new WpImport($dbL, $apiL, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', $content)]), false), 'chief');
+    $srcL = (string) $dbL->query('SELECT draft_source FROM pages')->fetchColumn();
+    check(str_contains($srcL, 'BEFORE') && str_contains($srcL, 'AFTER'), "{$what}: what comes after it is kept");
+    $dbL = $apiL = null;
+}
+
+// Low 2: /404.html, /index.html and /top.html in WordPress.
+[$db25, $api25] = $siteWithBlog('special');
+[$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([
+    $wp(7, 'page', '<p>x</p>', ['link' => 'https://old.example.com/404.html']),
+    $wp(8, 'page', '<p>y</p>', ['link' => 'https://old.example.com/top.html']),
+    $wp(9, 'page', '<p>z</p>', ['link' => 'https://old.example.com/index.html']),
+]), false), 'chief');
+check(itemOf($r25['report'], 7)['path'] === 'page-7/index.html' && kindsOf(itemOf($r25['report'], 7)) === ['path-changed'], '/404.html (the page for addresses not found): another address, said');
+check(itemOf($r25['report'], 8)['id'] !== 'top' && itemOf($r25['report'], 8)['path'] === 'top.html', '/top.html never takes the top page\'s id');
+check(itemOf($r25['report'], 9)['id'] === 'top' && kindsOf(itemOf($r25['report'], 9)) === ['became-top'], '/index.html becomes the top page, said so');
+[$status, $made404] = $api25->handle('POST', '/api/pages/part-404/load', json_encode(['initialSource' => "<Text>見つかりません</Text>\n", 'meta' => ['title' => 'ページが見つかりません', 'path' => '404.html']]), $json);
+check($status === 200, 'the site\'s page for addresses not found can be made after (' . $status . ' ' . json_encode($made404['reason'] ?? null) . ')');
+$db25 = $api25 = null;
+
+// Low 3: a picture's old address with "--", a line end and ">".
+[$db26, $api26] = $siteWithBlog('comment');
+[$status, $r26] = (new WpImport($db26, $api26, $format, now: $now))->handle('POST', '/api/import', $send($export([
+    $wp(10, 'attachment', '', ['extra' => "<wp:attachment_url>https://old.example.com/a--\n>b.jpg</wp:attachment_url>"]),
+    $wp(1, 'post', '<!-- wp:image --><figure class="wp-block-image"><img class="wp-image-10" src="x" alt="a"></figure><!-- /wp:image -->'),
+]), false), 'chief');
+$src26 = (string) $db26->query('SELECT draft_source FROM pages')->fetchColumn();
+check(str_contains($src26, '<!-- WordPress の画像: https://old.example.com/a--%3Eb.jpg -->') && kindsOf(itemOf($r26['report'], 1)) === [], 'an address with "--", a line end and ">": its comment is kept, without "-->"');
+$db26 = $api26 = null;
+
+// Low 4: another file with the guid of a published post does not give it its terms.
+[$db27, $api27] = $siteWithBlog('terms-guard');
+$termsGiven = [];
+$imp27 = new WpImport($db27, $api27, $format, now: $now, attachTerms: static function (PDO $pdo, string $page) use (&$termsGiven): void {
+    $termsGiven[] = $page;
+});
+$fileA = $export([$wp(1, 'post', '<p>a</p>', ['terms' => '<category domain="category" nicename="news"><![CDATA[News]]></category>']), $wp(2, 'post', '<p>b</p>')]);
+$fileB = $export([$wp(1, 'post', '<p>other</p>', ['terms' => '<category domain="category" nicename="spam"><![CDATA[Spam]]></category>']), $wp(2, 'post', '<p>other</p>')]);
+[, $r27] = $imp27->handle('POST', '/api/import', $send($fileA, false), 'chief');
+$published27 = itemOf($r27['report'], 1)['id'];
+$api27->handle('POST', '/api/pages/' . $published27 . '/publish', json_encode(['revision' => 0]), $json);
+$termsGiven = [];
+$imp27->handle('POST', '/api/import', $send($fileB, false), 'chief');
+check(!in_array($published27, $termsGiven, true) && in_array(itemOf($r27['report'], 2)['id'], $termsGiven, true), 'another file with a published post\'s guid does not give it terms; a draft still gets them');
+$termsGiven = [];
+$imp27->handle('POST', '/api/import', $send($fileA, false), 'chief');
+check(in_array($published27, $termsGiven, true), 'the same file again gives the published post its terms');
+$db27 = $api27 = $imp27 = null;
+
+// Medium 2: small files that grow while converting: reusable blocks referenced many times on three
+// levels, a gallery of one long address many times, a large block referenced 200 times.
+$growing = [
+    'reusable blocks n³' => [$wp(11, 'wp_block', '<!-- wp:paragraph --><p>' . str_repeat('x', 1000) . '</p><!-- /wp:paragraph -->'), $wp(12, 'wp_block', str_repeat('<!-- wp:block {"ref":11} /-->', 60)), $wp(13, 'wp_block', str_repeat('<!-- wp:block {"ref":12} /-->', 60)), $wp(1, 'post', str_repeat('<!-- wp:block {"ref":13} /-->', 60))],
+    'a gallery of one address' => [$wp(10, 'attachment', '', ['extra' => '<wp:attachment_url>https://old.example.com/' . str_repeat('a', 60_000) . '.jpg</wp:attachment_url>']), $wp(1, 'post', '[gallery ids="' . implode(',', array_fill(0, 2000, 10)) . '"]' . str_repeat('[gallery ids="10"]', 2000))],
+    'a large block 200 times' => [$wp(11, 'wp_block', '<!-- wp:paragraph --><p>' . str_repeat('x ', 490_000) . '</p><!-- /wp:paragraph -->'), $wp(1, 'post', str_repeat('<!-- wp:block {"ref":11} /-->', 200))],
+];
+foreach ($growing as $what => $items) {
+    [$dbG, $apiG] = $siteWithBlog('grow');
+    [$status, $rG] = (new WpImport($dbG, $apiG, $format, now: $now))->handle('POST', '/api/import', $send($export($items), true), 'chief');
+    $item = itemOf($rG['report'] ?? ['items' => []], 1);
+    check($status === 200 && ($item['action'] ?? null) === 'skip' && ($item['reason'] ?? null) === 'too-big', "{$what}: the post is not made, said as too big when expanded (" . json_encode([$item['action'] ?? null, $item['reason'] ?? null]) . ')');
+    $dbG = $apiG = null;
+}
 
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

@@ -49,6 +49,12 @@ final class WpImport
     private const THEME = ['wp_template', 'wp_template_part', 'wp_global_styles', 'wp_navigation', 'wp_font_family', 'wp_font_face', 'custom_css', 'customize_changeset', 'oembed_cache', 'user_request', 'revision'];
     /** Past imports listed at most. */
     private const RUNS_LISTED = 20;
+    /** Imports whose records (and reports) are kept: older ones go when a new one is taken in. */
+    public const RUNS_KEPT = 20;
+    /** A page's pictures listed in the report at most (all are counted: imageCount). */
+    private const IMAGES_LISTED = 50;
+    /** A report as JSON at most, in bytes: past it, the pages' notes and pictures are listed in part. */
+    private const MAX_REPORT = 2_000_000;
 
     /** What a page's line in the report says, by kind (WpContent's kinds are its own). */
     public const MESSAGES = [
@@ -64,12 +70,15 @@ final class WpImport
         'path-taken' => '同じアドレスのページがすでにあるため、別のアドレスにしました',
         'front-page' => 'WordPress ではトップページでした。このサイトにトップページがすでにあるため、ふつうのページにしました',
         'became-top' => 'WordPress のトップページを、このサイトのトップページ（/）にしました',
+        'terms-kept' => '公開中の記事なので、前に取り込んだときと別のファイルからは、カテゴリーとタグを変えていません',
     ];
     /** Why one is not made. */
     private const SKIPS = [
         'no-blog' => 'このサイトにはブログが無いため、記事は取り込めません。「サイト設定」でブログを追加できます',
         'no-pages' => 'このサイトはブログだけのため、固定ページは取り込めません',
         'too-long' => '本文が長すぎるため取り込めません（' . Wxr::MAX_CONTENT . ' バイトまで）',
+        'too-big' => '再利用ブロックやギャラリーを展開すると大きすぎるため、取り込めません（展開して約 4 MB・再利用ブロック 200 個まで）',
+        'too-many' => '部品（HTML の要素）が多すぎるため、取り込めません（1 ページに ' . WpContent::MAX_ELEMENTS . ' 個まで）',
         'duplicate' => '同じ記事・ページがファイルの中に 2 つあります。最初のものだけを取り込みます',
         'unconvertible' => '本文を変換できませんでした',
         'exists' => '前に取り込み済みです',
@@ -245,8 +254,13 @@ final class WpImport
             run INTEGER NOT NULL,
             wp_id INTEGER NOT NULL,
             kind TEXT NOT NULL,
-            terms TEXT NOT NULL DEFAULT \'[]\'
+            terms TEXT NOT NULL DEFAULT \'[]\',
+            sha256 TEXT NOT NULL DEFAULT \'\'
         )');
+        // The file each was taken in from (2026-12-10): a table made before has the column added.
+        if (!in_array('sha256', array_column($this->db->query('PRAGMA table_info(wp_import_items)')->fetchAll(PDO::FETCH_ASSOC), 'name'), true)) {
+            $this->db->exec("ALTER TABLE wp_import_items ADD COLUMN sha256 TEXT NOT NULL DEFAULT ''");
+        }
         $this->db->exec('CREATE TABLE IF NOT EXISTS wp_imports (
             id INTEGER PRIMARY KEY,
             at INTEGER NOT NULL,
@@ -261,29 +275,55 @@ final class WpImport
         if ($this->testHook !== null) {
             ($this->testHook)('planned');
         }
+        // Writing many pages may take longer than the server lets a request run, and should not stop
+        // when the browser goes; the check before it keeps the server's limit (it writes nothing).
+        if (function_exists('ignore_user_abort')) {
+            ignore_user_abort(true);
+        }
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(0);
+        }
         $this->db->exec('BEGIN IMMEDIATE');
         try {
             // Counted again under the write lock: another screen may have made a page meanwhile.
             $site = $this->api->forImport();
             $ids = array_fill_keys($site['ids'], true);
+            $taken = $this->db->prepare('SELECT 1 FROM ' . self::ITEMS . ' i JOIN pages p ON p.id = i.page WHERE i.source = ?');
             foreach ($plan['writes'] as $w) {
-                if (isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']]))) {
-                    throw new ImportRefused(409, 'import-busy', '取り込みの間に、ほかの画面で同じアドレスのページが作られました。もう一度「取り込む」を押してください');
+                $taken->execute([$w['key']]);
+                if (isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']])) || $taken->fetchColumn() !== false) {
+                    throw new ImportRefused(409, 'import-busy', '取り込みの間に、ほかの画面で同じアドレスのページが作られたか、同じファイルが取り込まれました。もう一度「取り込む」を押してください');
+                }
+            }
+            // A post taken in before is given its terms only from the same file, or while it is a draft:
+            // a guid is easy to guess (?p=12), and another file must not change a published post's
+            // categories. Read here, under the lock.
+            $posts = $plan['posts'];
+            $before = $this->db->prepare('SELECT i.sha256, p.published FROM ' . self::ITEMS . ' i JOIN pages p ON p.id = i.page WHERE i.source = ? AND i.page = ?');
+            foreach ($plan['existing'] as [$pageId, $key, $terms]) {
+                $before->execute([$key, $pageId]);
+                $row = $before->fetch(PDO::FETCH_ASSOC);
+                if ($row !== false && ((string) $row['sha256'] === $file['sha256'] || $row['published'] === null)) {
+                    $posts[] = [$pageId, $terms];
+                } elseif ($this->attachTerms !== null) {
+                    $report = self::noteOn($report, $pageId, self::note('terms-kept'));
                 }
             }
             $this->db->prepare('INSERT INTO ' . self::RUNS . ' (at, actor, file, sha256, created, already, report) VALUES (?, ?, ?, ?, ?, ?, ?)')
                 ->execute([$at, $actor, $file['name'], $file['sha256'], count($plan['writes']), $report['counts']['exists'], '{}']);
             $run = (int) $this->db->lastInsertId();
+            // The records of the latest RUNS_KEPT imports are kept (each holds its report).
+            $this->db->exec('DELETE FROM ' . self::RUNS . ' WHERE id NOT IN (SELECT id FROM ' . self::RUNS . ' ORDER BY id DESC LIMIT ' . self::RUNS_KEPT . ')');
             $meta = $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path) VALUES (?, ?, ?, ?, ?)');
-            $item = $this->db->prepare('INSERT OR REPLACE INTO ' . self::ITEMS . ' (source, page, run, wp_id, kind, terms) VALUES (?, ?, ?, ?, ?, ?)');
+            $item = $this->db->prepare('INSERT OR REPLACE INTO ' . self::ITEMS . ' (source, page, run, wp_id, kind, terms, sha256) VALUES (?, ?, ?, ?, ?, ?, ?)');
             foreach ($plan['writes'] as $w) {
                 // As a page is made from the editor: revision 0, no versions, not published.
                 (new PageStore($this->db, $w['id']))->load($w['source']);
                 $meta->execute([$w['id'], $w['meta']['title'], $w['meta']['date'], $w['meta']['description'], $w['meta']['path']]);
-                $item->execute([$w['key'], $w['id'], $run, $w['wp'], $w['kind'], json_encode($w['terms'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+                $item->execute([$w['key'], $w['id'], $run, $w['wp'], $w['kind'], json_encode($w['terms'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $file['sha256']]);
             }
             if ($this->attachTerms !== null) {
-                foreach ($plan['posts'] as [$pageId, $terms]) {
+                foreach ($posts as [$pageId, $terms]) {
                     ($this->attachTerms)($this->db, $pageId, $terms, $report['terms']);
                 }
             }
@@ -313,7 +353,7 @@ final class WpImport
      * Everything an import would do, decided from the file and the site as it is now: the report, the
      * pages to write and the posts to give their terms.
      *
-     * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: list<array>}>}
+     * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: list<array>}>, existing: list<array{0: string, 1: string, 2: list<array>}>}
      */
     private function plan(\Closure $read, array $file): array
     {
@@ -428,7 +468,8 @@ final class WpImport
             $notes = [];
             if ($type === 'page') {
                 [$path, $notes] = $this->pagePath($it, $byId, $basePath, $hosts, $ids, $paths);
-                $id = self::pageIdFor($path, $ids);
+                // "top" is the page at index.html only (top.html would otherwise take it).
+                $id = self::pageIdFor($path, $path === 'index.html' ? $ids : $ids + ['top' => true]);
                 $paths[$path] = $id;
                 $entry += ['path' => $path, 'address' => self::pageHref($path)];
             } else {
@@ -472,9 +513,10 @@ final class WpImport
         $content = new WpContent($this->format, WpContent::sanitizerFor($this->format), $attachments, $reusable, $linkTo, $hosts, $base);
         $writes = [];
         $posts = [];
+        $existing = [];
         foreach ($entries as $n => $e) {
             if ($e['action'] === 'exists' && $e['kind'] === 'post') {
-                $posts[] = [$e['id'], $e['terms']];
+                $existing[] = [$e['id'], $e['key'], $e['terms']];
             }
             if ($e['action'] !== 'create') {
                 continue;
@@ -497,6 +539,9 @@ final class WpImport
             unset($entries[$n]['index']);
             try {
                 $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id']);
+            } catch (ContentTooBig $tooBig) {
+                $entries[$n] = ['action' => 'skip', 'reason' => $tooBig->reason, 'message' => self::SKIPS[$tooBig->reason]] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                continue;
             } catch (\Throwable) {
                 $entries[$n] = ['action' => 'skip', 'reason' => 'unconvertible', 'message' => self::SKIPS['unconvertible']] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
                 continue;
@@ -507,7 +552,9 @@ final class WpImport
             }
             $entries[$n]['title'] = $title;
             $entries[$n]['notes'] = [...$notes, ...$made['notes']];
-            $entries[$n]['images'] = $made['images'];
+            // The pictures listed are the first IMAGES_LISTED; all are counted.
+            $entries[$n]['images'] = array_slice($made['images'], 0, self::IMAGES_LISTED);
+            $entries[$n]['imageCount'] = count($made['images']);
             $writes[] = [
                 'id' => $e['id'],
                 'kind' => $e['kind'],
@@ -536,7 +583,7 @@ final class WpImport
             foreach ($e['notes'] as $note) {
                 $kinds[$note['kind']] = ($kinds[$note['kind']] ?? 0) + 1;
             }
-            $images += count($e['images']);
+            $images += $e['imageCount'] ?? count($e['images']);
             $items[] = $e;
         }
         arsort($kinds);
@@ -568,7 +615,7 @@ final class WpImport
             'others' => $others,
             'terms' => $this->terms($wxr),
         ];
-        return ['report' => self::utf8Deep($report), 'writes' => $writes, 'posts' => $posts];
+        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing];
     }
 
     // ------------------------------------------------------------ addresses and ids
@@ -630,6 +677,19 @@ final class WpImport
         }
         $path = $file !== null ? implode('/', $clean) . '.html' : implode('/', $clean) . '/index.html';
         if (!$ok || $clean === [] || !Site::validPath($path)) {
+            $path = 'page-' . $it['id'] . '/index.html';
+            $changed = true;
+        }
+        // The two paths the site gives a meaning of its own: the top page's (/index.html in WordPress
+        // is its front page) and the page for addresses not found (site.md §11).
+        if ($path === 'index.html') {
+            if (!isset($ids['top']) && !isset($paths['index.html'])) {
+                $notes[] = self::note('became-top');
+                return ['index.html', $notes];
+            }
+            $notes[] = self::note('front-page');
+            $path = 'page-' . $it['id'] . '/index.html';
+        } elseif ($path === Site::NOT_FOUND_PATH) {
             $path = 'page-' . $it['id'] . '/index.html';
             $changed = true;
         }
@@ -791,6 +851,40 @@ final class WpImport
         $text = mb_check_encoding($text, 'UTF-8') ? $text : mb_convert_encoding($text, 'UTF-8', 'UTF-8');
         $text = (string) preg_replace('/(?<=[^\x00-\x7F])[ \t]*[\r\n][\s]*|[\s]*[\r\n][ \t]*(?=[^\x00-\x7F])/u', '', $text);
         return trim((string) preg_replace('/[\s\x{00A0}\x00-\x1f\x7f]+/u', ' ', $text));
+    }
+
+    /** The report with a note added to the item of page $pageId (and counted). */
+    private static function noteOn(array $report, string $pageId, array $note): array
+    {
+        foreach ($report['items'] as &$item) {
+            if (($item['id'] ?? null) === $pageId) {
+                $item['notes'][] = $note;
+                $report['counts']['notes']++;
+                $report['noteKinds'][$note['kind']] = ($report['noteKinds'][$note['kind']] ?? 0) + 1;
+            }
+        }
+        unset($item);
+        return $report;
+    }
+
+    /**
+     * The report within MAX_REPORT as JSON: past it, each page lists 20 notes and pictures, then none
+     * ("trimmed"); the counts stay whole. Without it a heading copied into every note made one of 24 MB.
+     */
+    private static function fitReport(array $report): array
+    {
+        foreach ([20, 0] as $keep) {
+            if (strlen((string) json_encode($report, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)) <= self::MAX_REPORT) {
+                return $report;
+            }
+            foreach ($report['items'] as &$item) {
+                $item['notes'] = array_slice($item['notes'], 0, $keep);
+                $item['images'] = array_slice($item['images'], 0, $keep);
+            }
+            unset($item);
+            $report['trimmed'] = true;
+        }
+        return $report;
     }
 
     /** Every string in it as UTF-8 (a stray byte replaced). */

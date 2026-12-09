@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  KIND_LABELS, addressRows, detailLine, editorHref, fileProblem, groupNotes, hasWork, imageRows, itemMeta, madeItems, nextSteps, otherItems,
+  KIND_LABELS, addressRows, detailLine, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, otherItems,
   othersLines, refusalWords, runLabel, sizeLabel, statusWord, summaryLines, termLines, typeWord,
 } from './import-core.mjs';
 
@@ -118,4 +118,15 @@ test('words: kinds, statuses, past imports, refusals', () => {
 
 test('every kind has a label', () => {
   for (const kind of ['shortcode', 'html', 'old-link', 'path-changed', 'was-private', 'became-top']) assert.ok(KIND_LABELS[kind], kind);
+});
+
+test('pictures of a page: the report lists 50, counts all; a trimmed report says so', () => {
+  const big = { ...report.items[0], images: report.items[0].images, imageCount: 120 };
+  assert.equal(imagesOf(big), 120);
+  assert.equal(imagesOf(report.items[1]), 0);
+  const rows = imageRows({ items: [big] });
+  assert.equal(rows.length, 3);
+  assert.equal(rows[2].url, 'ほか 118 枚（一覧は 1 ページ 50 枚まで）');
+  assert.match(summaryLines({ ...report, trimmed: true }, true).at(-1), /一部だけを表示/);
+  assert.equal(KIND_LABELS['terms-kept'], 'カテゴリー・タグ（変更なし）');
 });
