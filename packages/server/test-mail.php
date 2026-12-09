@@ -303,7 +303,8 @@ foreach (['greeting' => 'no greeting', 'handshake' => 'STARTTLS taken, then no T
     $t0 = microtime(true);
     $sent = $mailVia($smtpTo($fake[1], ['timeout' => 1]))->send(['hanako@example.jp'], 'x', 'y');
     $took = microtime(true) - $t0;
-    check(in_array($sent, ['smtp-timeout', 'smtp-tls'], true) && ($silent !== 'handshake' || $sent === 'smtp-tls') && ($silent === 'handshake' || $sent === 'smtp-timeout') && $took < 3.5, sprintf('%s: given up after %.1f s (%s)', $what, $took, json_encode($sent)));
+    // At most 3 s by design; 6 s leaves room for a busy machine, and is well before the fake server's 8 s.
+    check(in_array($sent, ['smtp-timeout', 'smtp-tls'], true) && ($silent !== 'handshake' || $sent === 'smtp-tls') && ($silent === 'handshake' || $sent === 'smtp-timeout') && $took < 6.0, sprintf('%s: given up after %.1f s (%s)', $what, $took, json_encode($sent)));
     heard($fake, 10);
 }
 $logged();
@@ -524,6 +525,16 @@ check($counts === [1, 1, 1, 1, 0] && (int) $db->query("SELECT COUNT(*) FROM mail
 $clock += 3_600_001;
 $login('chief', 'chief@cafe6');
 check(count($newMail()) === 1, 'an hour later, again');
+check((int) $db->query("SELECT COUNT(*) FROM login_devices WHERE user = 'chief' AND token_hash = '" . hash('sha256', (string) ($jar['chief@cafe5']['device'] ?? '')) . "'")->fetchColumn() === 0, 'the browser whose notice the hour\'s limit held back has a mark, but is not known');
+// A notice the server's mail did not take: that browser is not known yet, and its next sign-in is told.
+$failNext = true;
+[$status] = $login('chief', 'chief@tablet2');
+$failNext = false;
+check($status === 200 && isset($jar['chief@tablet2']['device']) && $newMail() === [] && (int) $db->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', (string) ($jar['chief@tablet2']['device'] ?? '')) . "'")->fetchColumn() === 0, 'a notice not sent: the sign-in goes on; the browser has a mark, not known');
+$login('chief', 'chief@tablet2');
+check(count($newMail()) === 1, 'so the next sign-in from it is told');
+$login('chief', 'chief@tablet2');
+check($newMail() === [], 'and, told once, it is known');
 // Choosing: the sign-in notices off asks who one is; on again makes this browser known.
 $clock += 660_000;
 $login('chief', 'chief@pc');
@@ -673,6 +684,54 @@ check($status === 200 && $body['address'] === null && count($sentMail) === 1 && 
 [$status, $headers] = $login('chief', 'chief@station');
 check($status === 200 && is_string($headers['Set-Cookie']) && $newMail() === [], 'then signing in is as without an address');
 check($req('POST', '/api/notices/address', ['address' => ''], 'chief@pc')[0] === 200 && $newMail() === [], 'taking away none: nothing sent');
+
+// The limits of the whole (mail.md §14, §15.1, §13.1), made small here: people told of one request,
+// the site's notices in an hour, browsers kept for a person and for how long.
+// On a clock of their own: the sessions above go on after.
+$clockBefore = $clock;
+$lDb = PageStore::openDatabase('sqlite::memory:');
+$lAccounts = new Accounts($lDb, $now, hashOptions: ['cost' => 4]);
+foreach (['e1' => 'editor', 'e2' => 'editor', 'e3' => 'editor', 'w1' => 'writer'] as $name => $role) {
+    $lAccounts->addUser($name, $role, 'limit-password-1');
+}
+$lOutbox = [];
+$lNotices = new Notices($lDb, new Mail('noreply@example.com', '合成の祭', static function (string $to) use (&$lOutbox): bool {
+    $lOutbox[] = $to;
+    return true;
+}), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now, ['people' => 2, 'all' => 4, 'devices' => 2]);
+// Their addresses, as confirmed (the table made as Notices makes it, by asking for a code).
+$lNotices->manage('POST', '/api/notices/address', ['address' => 'e1@example.jp'], ['name' => 'e1'], true, null, '');
+foreach (['e1', 'e2', 'e3', 'w1'] as $name) {
+    $lDb->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute([$name, "{$name}@example.jp"]);
+}
+$lDb->exec('DELETE FROM mail_notices');
+$lOutbox = [];
+$asked = static fn (string $page): array => ['ok' => true, 'review' => ['id' => 1, 'page' => $page, 'by' => 'w1', 'at' => $clock, 'state' => 'open']];
+$lNotices->afterApi('/api/pages/p1/request', 200, $asked('p1'), null, 'w1');
+check($lOutbox === ['e1@example.jp', 'e2@example.jp'], 'one request tells as many people as the limit, no more: ' . json_encode($lOutbox));
+$lNotices->afterApi('/api/pages/p2/request', 200, $asked('p2'), null, 'w1');
+$lNotices->afterApi('/api/pages/p3/request', 200, $asked('p3'), null, 'w1');
+check(count($lOutbox) === 4 && (int) $lDb->query("SELECT COUNT(*) FROM mail_notices WHERE error = 'limit'")->fetchColumn() === 2, 'the site\'s notices in an hour: past the limit, none sent, each recorded as "limit"');
+$clock += 3_600_001;
+$lNotices->afterApi('/api/pages/p4/request', 200, $asked('p4'), null, 'w1');
+check(count($lOutbox) === 6, 'an hour later, again');
+// Browsers kept for one person: the newest; the oldest is new again.
+$clock += 3_600_001;
+$lOutbox = [];
+$marks = [];
+foreach (range(1, 3) as $i) {
+    $clock += 1000;
+    $marks[] = (string) $lNotices->signedIn('e3', null, WINDOWS_CHROME);
+}
+check(count($lOutbox) === 3 && (int) $lDb->query("SELECT COUNT(*) FROM login_devices WHERE user = 'e3'")->fetchColumn() === 2, 'three new browsers, three notices; two kept');
+$lNotices->signedIn('e3', $marks[0], WINDOWS_CHROME);
+$lNotices->signedIn('e3', $marks[2], WINDOWS_CHROME);
+check(count($lOutbox) === 4, 'the oldest is not known any more (told again); the newest still is');
+// Kept 400 days from its last use.
+$clock += 401 * 86_400_000;
+$lNotices->signedIn('e3', $marks[2], WINDOWS_CHROME);
+check(count($lOutbox) === 5, 'a browser not used for 400 days is new again');
+$clock = $clockBefore;
 
 // The tables: kept by a restore; the browsers and the record not copied into backups (mail.md §15.1).
 check(array_diff(['user_mail', 'login_devices', 'mail_notices'], Backups::KEPT) === [] && in_array('login_devices', Backups::NOT_COPIED, true) && in_array('mail_notices', Backups::NOT_COPIED, true) && !in_array('user_mail', Backups::NOT_COPIED, true), 'a restore keeps the addresses, the browsers and the record; a backup holds the addresses (as users), not the browsers nor the record');

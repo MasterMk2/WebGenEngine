@@ -293,8 +293,9 @@ final class Notices
     /**
      * After someone signed in (their session committed): for those with an address confirmed and the
      * sign-in notices on, the browser's mark ($device, from its cookie) is looked up among theirs;
-     * unknown, they are told by e-mail and it becomes one known. Answers the mark for the browser to
-     * keep (its time made new), or null for everyone else, whose answer stays as it was. Never throws.
+     * unknown, they are told by e-mail, and it becomes one known once that was sent. Answers the mark
+     * for the browser to keep (its time made new), or null for everyone else, whose answer stays as
+     * it was. Never throws.
      */
     public function signedIn(string $name, ?string $device, string $agent): ?string
     {
@@ -306,13 +307,15 @@ final class Notices
             if ($row === null || $row['address'] === null || (int) $row['login'] !== 1) {
                 return null;
             }
-            $known = $device !== null && preg_match(self::TOKEN, $device) === 1 && $this->hasTable('login_devices')
-                && $this->one('SELECT 1 FROM login_devices WHERE token_hash = ? AND user = ?', [hash('sha256', $device), $name]) !== false;
-            $token = $this->remember($name, $device, $agent);
-            if (!$known) {
-                $this->send('login', $name, (string) $row['address'], null, $this->subject('新しい端末からログインしました'), $this->loginBody($name, $agent));
+            $mark = $device !== null && preg_match(self::TOKEN, $device) === 1 ? $device : self::newMark();
+            $known = $mark === $device && $this->hasTable('login_devices')
+                && $this->one('SELECT 1 FROM login_devices WHERE token_hash = ? AND user = ? AND last_at > ?', [hash('sha256', $mark), $name, ($this->now)() - self::DEVICE_SECONDS * 1000]) !== false;
+            // Known from now only once told: a notice not sent (the server's mail failing, the hour's
+            // used up) is tried again at the next sign-in from this browser (mail.md §13.1).
+            if ($known || $this->send('login', $name, (string) $row['address'], null, $this->subject('新しい端末からログインしました'), $this->loginBody($name, $agent)) === 'sent') {
+                $this->remember($name, $mark, $agent);
             }
-            return $token;
+            return $mark;
         } catch (\Throwable) {
             // A fixed line: nothing of who, nor where.
             error_log('wge: a notice could not be sent');
@@ -323,7 +326,7 @@ final class Notices
     /** The browser's mark among $name's known ones (a new mark when it brought none): the mark to keep. */
     private function remember(string $name, ?string $device, string $agent): string
     {
-        $token = $device !== null && preg_match(self::TOKEN, $device) === 1 ? $device : rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $token = $device !== null && preg_match(self::TOKEN, $device) === 1 ? $device : self::newMark();
         $now = ($this->now)();
         $this->db->exec('CREATE TABLE IF NOT EXISTS login_devices (
             token_hash TEXT NOT NULL,
@@ -339,6 +342,12 @@ final class Notices
         $this->db->prepare('DELETE FROM login_devices WHERE last_at <= ?')->execute([$now - self::DEVICE_SECONDS * 1000]);
         $this->db->prepare('DELETE FROM login_devices WHERE user = ? AND token_hash NOT IN (SELECT token_hash FROM login_devices WHERE user = ? ORDER BY last_at DESC, first_at DESC LIMIT ' . (int) $this->limits['devices'] . ')')->execute([$name, $name]);
         return $token;
+    }
+
+    /** A browser's new mark: 32 random bytes in base64url (as a session's token). */
+    private static function newMark(): string
+    {
+        return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
     }
 
     /** What browser on what, as session.mjs's deviceName says it ("Windows の Chrome"); never the string itself. */
