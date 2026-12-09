@@ -826,10 +826,11 @@ foreach (['A' => [$a, $siteA, (string) $cookieA, "/var/www/a/{$homeA}/data"], 'B
 // ------------------------------------------------- the people's e-mail notices, then SMTP (mail.md §12–§16), in D
 
 // D's settings.php is the kit's as it comes: its site is localhost, so a sender of a domain is written,
-// as an operator would; later, its smtp. The admin signs in with recovery codes (one each).
+// as an operator would; later, its smtp. The admin signs in with recovery codes (one each): those
+// after the first, which the security status's section above used.
 $settingsD = "/var/www/d/cms/{$homeD}/settings.php";
 setSetting($settingsD, "'mailFrom' => '',", "'mailFrom' => 'noreply@example.com',");
-$codesD = $GLOBALS['recoveryCodes'] ?? [];
+$codesD = array_slice($GLOBALS['recoveryCodes'] ?? [], 1);
 $windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 $iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1';
 $caughtText = static fn (string $raw): string => (string) base64_decode((string) preg_replace('/\s+/', '', preg_split('/\r?\n\r?\n/', $raw, 2)[1] ?? ''), true);
