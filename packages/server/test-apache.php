@@ -74,20 +74,19 @@ require __DIR__ . '/Passkeys.php';
 require __DIR__ . '/test-passkey-authenticator.php';
 
 /**
- * A passkey registered by the one whose cookie this is (after confirming who they are with the
- * password and a recovery code), then a sign-in with it alone, from a browser with no session, as
- * the kit runs under Apache (passkey.md). $editor is where the editor is (with its folder).
+ * A passkey registered by the one whose cookie this is (with the password and a recovery code, given
+ * with the begin), then a sign-in with it alone, from a browser with no session, as the kit runs under
+ * Apache (passkey.md). $editor is where the editor is (with its folder).
  */
 function passkeyRound(string $editor, string $origin, string $cookie, string $password, string $recovery, string $what): void
 {
     $as = ['Cookie' => $cookie, 'Origin' => $origin];
-    [$status] = http('POST', "{$editor}/api/account/reauth", ['password' => $password, 'current' => $recovery], $as);
-    [$begun, , $body] = http('POST', "{$editor}/api/account/passkeys/begin", ['name' => 'Apache の鍵'], $as);
+    [$begun, , $body] = http('POST', "{$editor}/api/account/passkeys/begin", ['name' => 'Apache の鍵', 'password' => $password, 'current' => $recovery], $as);
     $options = json_decode($body, true)['publicKey'] ?? [];
     $rpId = (string) ($options['rp']['id'] ?? '');
     $auth = new \WebGenEngine\Server\TestAuthenticator(-7);
     [$made, , $body] = http('POST', "{$editor}/api/account/passkeys", ['name' => 'Apache の鍵'] + $auth->register($rpId, $origin, (string) ($options['challenge'] ?? '')), $as);
-    check($status === 200 && $begun === 200 && $made === 200 && $rpId === 'localhost', "{$what}: a passkey is registered after confirming who one is ({$status} {$begun} {$made} {$body})");
+    check($begun === 200 && $made === 200 && $rpId === 'localhost', "{$what}: a passkey is registered with the password and a code ({$begun} {$made} {$body})");
     [$status, $headers, $body] = http('POST', "{$editor}/api/login/passkey/begin", [], ['Origin' => $origin]);
     $bound = null;
     foreach ($headers['set-cookie'] as $c) {

@@ -107,6 +107,8 @@ final class Standalone
         ['POST', '#^/api/login/passkey(?:/begin)?$#D', 'open'],
         ['GET', '#^/api/account/passkeys$#D', 'signed-in'],
         ['POST', '#^/api/account/passkeys(?:/begin|/\d{1,9}/delete)?$#D', 'signed-in'],
+        // An admin takes someone's passkeys off, the second step staying (passkey.md §2.8).
+        ['POST', '#^/api/users/' . Accounts::NAME . '/passkeys$#D', 'admin'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -503,7 +505,7 @@ final class Standalone
             return $this->login($body, $token, $headers);
         }
         // Passkeys, before the other ways under /api/account/ (passkey.md). The rows say which paths.
-        if (str_starts_with($target, '/api/login/passkey') || str_starts_with($target, '/api/account/passkeys')) {
+        if (str_starts_with($target, '/api/login/passkey') || str_starts_with($target, '/api/account/passkeys') || preg_match('#^/api/users/[^/]+/passkeys$#D', $target) === 1) {
             return $this->passkeys === null ? self::json(404, ['ok' => false, 'reason' => 'not-found']) : $this->passkey($method, $target, $body, $headers, $token, $account);
         }
         if ($target === '/api/logout') {
@@ -607,7 +609,9 @@ final class Standalone
         }
         $this->actor = $result['account']['name'];
         $enroll = $this->secondFactorRequired && !$this->accounts->hasSecondFactor($result['account']['name']);
-        return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []), ['Set-Cookie' => $this->cookieFor($result['token'])]);
+        // Passkeys added lately are told of at every sign-in for a while (passkey.md §2.8); none, no key.
+        $recent = $this->passkeys?->recentFor($result['account']['name']) ?? [];
+        return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []) + ($recent === [] ? [] : ['newPasskeys' => $recent]), ['Set-Cookie' => $this->cookieFor($result['token'])]);
     }
 
     private function changePassword(string $body, array $account, array $headers, ?string $token): array
@@ -621,7 +625,9 @@ final class Standalone
         if (!$result['ok']) {
             return self::failed($result['reason'], 422);
         }
-        return self::json(200, ['ok' => true, 'account' => $result['account']], ['Set-Cookie' => $this->cookieFor($result['token'])]);
+        // With "removePasskeys": true, one's passkeys go too (the page lists them beside the form; passkey.md §2.8).
+        $removed = ($input['removePasskeys'] ?? null) === true ? ($this->passkeys?->removeAll($account['name']) ?? 0) : 0;
+        return self::json(200, ['ok' => true, 'account' => $result['account']] + ($removed > 0 ? ['passkeysRemoved' => $removed] : []), ['Set-Cookie' => $this->cookieFor($result['token'])]);
     }
 
     // Passkeys answers (passkey.md); here, its cookies: the session's once someone signed in with a
@@ -699,12 +705,15 @@ final class Standalone
             if (!is_string($input['code'] ?? null) || strlen($input['code']) > 64) {
                 return self::failed('bad-request', 400);
             }
+            $had = $this->accounts->hasSecondFactor($name);
             $done = $this->accounts->confirmSecondFactor($name, $input['password'], $input['code'], (string) ($headers['user-agent'] ?? ''), $current);
             if (!$done['ok']) {
                 return self::failed($done['reason'], 422);
             }
+            // Moved to another phone: the passkeys go too, unless kept in so many words (passkey.md §2.8).
+            $removed = $had && ($input['keepPasskeys'] ?? null) !== true ? ($this->passkeys?->removeAll($name) ?? 0) : 0;
             // Every other session of theirs ended (opened without it); this page goes on with a new one.
-            return self::json(200, ['ok' => true, 'account' => $done['account'], 'codes' => $done['codes']], ['Set-Cookie' => $this->cookieFor($done['token'])]);
+            return self::json(200, ['ok' => true, 'account' => $done['account'], 'codes' => $done['codes']] + ($removed > 0 ? ['passkeysRemoved' => $removed] : []), ['Set-Cookie' => $this->cookieFor($done['token'])]);
         }
         if ($target === '/api/account/reauth') {
             $confirmed = $this->accounts->confirmIdentity($name, $token, $input['password'], $current);
@@ -846,7 +855,9 @@ final class Standalone
     private function manage(string $method, string $target, string $body, array $account, string $token): array
     {
         if ($method === 'GET') {
-            return self::json(200, ['ok' => true, 'users' => $this->accounts->users()]);
+            // How many passkeys each has, for those who have any (passkey.md §2.8): the others' rows are as they were.
+            $counts = $this->passkeys?->counts() ?? [];
+            return self::json(200, ['ok' => true, 'users' => array_map(static fn (array $u): array => $u + (isset($counts[$u['name']]) ? ['passkeys' => $counts[$u['name']]] : []), $this->accounts->users())]);
         }
         $input = self::input($body);
         if ($input === null) {
@@ -874,11 +885,15 @@ final class Standalone
         if (($what === 'password' || ($what === 'role' && $value === 'admin')) && !$this->accounts->identityConfirmed($token)) {
             return self::failed('reauth', 403);
         }
-        return self::result(match ($what) {
+        $result = match ($what) {
             'role' => $this->accounts->setRole($name, $value),
             'password' => $this->accounts->setPassword($name, $value),
             'disabled' => $this->accounts->setDisabled($name, $value),
-        });
+        };
+        // A password set by an admin and a disabled account take the person's passkeys too: one added by
+        // whoever had the account must not outlive this clean-up (passkey.md §2.8).
+        $removed = $result['ok'] && ($what === 'password' || ($what === 'disabled' && $value === true)) ? ($this->passkeys?->removeAll($name) ?? 0) : 0;
+        return self::result($result + ($removed > 0 ? ['passkeysRemoved' => $removed] : []));
     }
 
     // ------------------------------------------------------------ helpers

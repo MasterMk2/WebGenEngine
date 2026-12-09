@@ -1,7 +1,7 @@
 // The sign-in page (docs/design/standalone.md §5). It comes back to the page that sent people here
 // (#next=), one of the editor's own pages only.
 
-import { passkeysHere, signInWithPasskey } from './passkey.mjs';
+import { markSeen, passkeysHere, signInWithPasskey, unseenPasskeys } from './passkey.mjs';
 import { call, enrollNeeded, loginNeeded, nextPage, said } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +27,30 @@ function codeStep(on) {
   (on ? $('login-code') : $('login-password')).focus();
 }
 
+// Signed in: where to go, after telling of passkeys added lately that this browser has not seen
+// (passkey.md §2.8). They are told of at every sign-in for 7 days, until seen in this browser: one
+// added by someone else cannot be hidden by their signing in first.
+function signedIn(res) {
+  status('ログインしました', 'ok');
+  const to = res.enroll === true ? 'account.html#second-factor' : next;
+  const unseen = unseenPasskeys(res.newPasskeys);
+  if (unseen.length === 0) {
+    location.replace(to);
+    return;
+  }
+  const when = (ms) => new Date(ms).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
+  $('passkey-notice-list').replaceChildren(...unseen.map((p) => Object.assign(document.createElement('li'), { textContent: `「${p.name}」（${when(p.createdAt)} に追加）` })));
+  form.hidden = true;
+  $('passkey-notice').hidden = false;
+  const go = (where) => {
+    markSeen(unseen.map((p) => p.id));
+    location.replace(where);
+  };
+  $('notice-continue').addEventListener('click', () => go(to));
+  $('notice-account').addEventListener('click', () => go('account.html#passkeys'));
+  $('notice-continue').focus();
+}
+
 // Listened to before anything is asked of the server: a form sent while the page was still
 // starting (a quick Enter, a password manager) would otherwise go to the page itself and be refused.
 form.addEventListener('submit', async (e) => {
@@ -36,9 +60,8 @@ form.addEventListener('submit', async (e) => {
   const withCode = !$('code-step').hidden;
   const res = await call('/login', { name: $('login-name').value, password: $('login-password').value, ...(withCode ? { code: $('login-code').value } : {}) });
   if (res.ok) {
-    status('ログインしました', 'ok');
     // Where the second step is required and not set up yet, that comes first.
-    location.replace(res.enroll === true ? 'account.html#second-factor' : next);
+    signedIn(res);
     return;
   }
   $('login-submit').disabled = false;
@@ -70,8 +93,7 @@ $('passkey-signin').addEventListener('click', async () => {
   const res = await signInWithPasskey(call);
   $('passkey-signin').disabled = false;
   if (res.ok) {
-    status('ログインしました', 'ok');
-    location.replace(res.enroll === true ? 'account.html#second-factor' : next);
+    signedIn(res);
     return;
   }
   status(said(res, 'パスキーでログインできませんでした。ユーザー名とパスワードでログインしてください。'), 'error');

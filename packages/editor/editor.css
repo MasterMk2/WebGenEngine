@@ -487,6 +487,12 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .signin-passkey[hidden] { display: none; }
 .signin-passkey .signin-or { margin: 0; color: var(--muted); font-size: 13px; }
 .signin-passkey button { margin-top: 0; }
+/* Passkeys added lately, and what the new password and another phone do to one's passkeys (passkey.md §2.8). */
+.passkey-recent { padding: 1px 8px; border-radius: 999px; background: #fdecea; color: var(--danger); font-size: 12px; font-weight: 600; }
+.passkeys-choice { align-items: flex-start; max-width: 40em; }
+.passkeys-choice[hidden] { display: none; }
+.passkeys-choice input { margin-top: 3px; }
+.passkey-notice-list { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; font-weight: 600; overflow-wrap: anywhere; }
 .enroll-note { margin: 0; padding: 10px 14px; border-radius: 8px; background: #fdecea; color: var(--danger); font-weight: 600; }
 .enroll-note[hidden] { display: none; }
 .account-section { display: grid; gap: 10px; }

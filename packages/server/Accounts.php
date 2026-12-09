@@ -427,6 +427,16 @@ final class Accounts
         return ['ok' => true, 'until' => ($this->now)() + self::REAUTH_MS];
     }
 
+    /**
+     * One's password, and a code of one's second step if one has it, checked and counted as signing
+     * in is, without opening the window confirmIdentity opens: for one weighty change at a time
+     * (adding a passkey, passkey.md §2.8). Answers ok, or why not.
+     */
+    public function checkOwn(string $name, string $password, ?string $current = null): array
+    {
+        return $this->checkOwnPassword($name, $password, $current);
+    }
+
     /** Whether the session with this token confirmed who it is within REAUTH_MS. */
     public function identityConfirmed(string $token): bool
     {

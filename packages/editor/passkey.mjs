@@ -82,6 +82,36 @@ export function browserProblem(error, kind) {
   return kind === 'add' ? 'パスキーを追加できませんでした。もう一度試してください。' : 'パスキーでログインできませんでした。もう一度試してください。';
 }
 
+// Passkeys this browser has seen told of after signing in (or added itself), by number. Kept in the
+// browser: someone else signed in elsewhere cannot mark them seen here (passkey.md §2.8).
+const SEEN = 'wge-passkeys-seen';
+
+function seenIn(storage) {
+  try {
+    const list = JSON.parse(storage?.getItem(SEEN) ?? '[]');
+    return Array.isArray(list) ? list.filter((n) => Number.isInteger(n)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Of the passkeys the server says were added lately (newPasskeys), those this browser has not seen. */
+export function unseenPasskeys(list, storage = globalThis.localStorage) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set(seenIn(storage));
+  return list.filter((p) => Number.isInteger(p?.id) && typeof p.name === 'string' && !seen.has(p.id));
+}
+
+/** Marks passkeys seen in this browser (the last 50 kept). */
+export function markSeen(ids, storage = globalThis.localStorage) {
+  try {
+    const all = [...new Set([...seenIn(storage), ...ids.filter((n) => Number.isInteger(n))])].slice(-50);
+    storage?.setItem(SEEN, JSON.stringify(all));
+  } catch {
+    // A browser that keeps nothing: told again next time.
+  }
+}
+
 /**
  * Signs in with a passkey: the server's challenge, the device, then the server's check. `call` is
  * session.mjs's. Answers the server's answer, or { ok: false, reason: 'browser', message }.

@@ -223,12 +223,12 @@ mkdir($tmp . '/site', 0775, true);
  *
  * @return array{0: Standalone, 1: Accounts, 2: \PDO, 3: string}
  */
-$serve = static function (array $origins, bool $required = true, string $base = '', ?string $resetFile = null, bool $passkeys = true) use ($now, $cheap, $tmp, $format, $renderer, $packages): array {
+$serve = static function (array $origins, bool $required = true, string $base = '', ?string $resetFile = null, bool $passkeys = true, ?\Closure $onAdded = null) use ($now, $cheap, $tmp, $format, $renderer, $packages): array {
     $db = PageStore::openDatabase('sqlite::memory:');
     $accounts = new Accounts($db, $now, nameLimit: 5, allLimit: 1000, hashOptions: $cheap);
     $audit = $tmp . '/audit-' . bin2hex(random_bytes(4)) . '.jsonl';
     $api = new Api($db, $tmp . '/site', $format, $renderer, $now, hosts: array_map(Standalone::hostOf(...), $origins));
-    $sa = new Standalone($accounts, $api, $db, $packages, $tmp . '/site', $origins, $audit, $now, copySamples: false, base: $base, secondFactorRequired: $required, secondFactorResetFile: $resetFile, passkeys: $passkeys ? new Passkeys($db, $accounts, $now) : null);
+    $sa = new Standalone($accounts, $api, $db, $packages, $tmp . '/site', $origins, $audit, $now, copySamples: false, base: $base, secondFactorRequired: $required, secondFactorResetFile: $resetFile, passkeys: $passkeys ? new Passkeys($db, $accounts, $now, $onAdded) : null);
     return [$sa, $accounts, $db, $audit];
 };
 
@@ -271,9 +271,8 @@ $accounts->addUser('chief', 'admin', 'chief-password-1');
 $chiefSecret = $enable($accounts, 'chief', 'chief-password-1');
 [$status] = $req($sa, $host, 'POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $code($chiefSecret)], 'chief');
 check($status === 200 && isset($jar['chief']['wge-session']), 'chief signs in with a password and a code');
-$req($sa, $host, 'POST', '/api/account/reauth', ['password' => 'chief-password-1', 'current' => $code($chiefSecret)], 'chief');
 foreach (['-7' => 'ES256', '-257' => 'RS256'] as $alg => $label) {
-    [$status, , $begun] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'chief');
+    [$status, , $begun] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', ['password' => 'chief-password-1', 'current' => $code($chiefSecret)], 'chief');
     check($status === 200 && $begun['publicKey']['rp']['id'] === 'localhost', "{$label}: registration begins");
     // The challenge and handle the fixture was made with, for this session (as begin would keep them).
     $db->exec('DELETE FROM passkey_challenges');
@@ -289,6 +288,8 @@ foreach (['-7' => 'ES256', '-257' => 'RS256'] as $alg => $label) {
     // fixtures signed the same challenge: the ES256 one's use is forgotten before the RS256 one.
     $db->prepare("UPDATE passkey_secrets SET value = ? WHERE name = 'sign-in'")->execute([bin2hex($fx['signInKey'])]);
     $db->exec("DELETE FROM passkey_challenges WHERE purpose = 'used'");
+    // (The clock goes back for this, and forward again after: codes of the app only go forward.)
+    $later = $clock;
     $clock = $fx['signInIssued'] + 1000;
     $jar['visitor'] = ['wge-passkey' => $fx['signInNonce']];
     $s = $fx[$alg]['signIn'];
@@ -299,6 +300,7 @@ foreach (['-7' => 'ES256', '-257' => 'RS256'] as $alg => $label) {
     check($status === 200, "{$label}: and the session works ({$status})");
     [$status, , $again] = $req($sa, $host, 'POST', '/api/login/passkey', $signed, 'visitor');
     check($status === 401 && $again['reason'] === 'passkey-failed', "{$label}: the same answer sent again is refused (the challenge was used)");
+    $clock = $later + 1000;
 }
 
 // ------------------------------------------------- part 5: the ways in, by who asks
@@ -347,25 +349,40 @@ check($db->query("SELECT 1 FROM sqlite_master WHERE name = 'passkeys'")->fetchCo
 
 $rpId = 'localhost';
 $origin = 'http://localhost:8961';
-[$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
-check($status === 403 && $body['reason'] === 'reauth' && $body['message'] !== '', 'adding a passkey needs one to confirm who one is first (403 reauth, the shared words)');
 [$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', ['name' => str_repeat('名', 41)], 'writer');
 [$status2, , $body2] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', ['name' => 5], 'writer');
 check($status === 422 && $body['reason'] === 'passkey-name' && $status2 === 422, 'a name sent to begin is checked before the device is asked (and before who one is)');
 $reauth = static function (string $who) use ($req, &$sa, $host, $code, &$secrets): int {
     return $req($sa, $host, 'POST', '/api/account/reauth', ['password' => "{$who}-password-1", 'current' => $code($secrets[$who])], $who)[0];
 };
-check($reauth('writer') === 200, 'writer confirms who they are');
-[$status, , $begun] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
+// One's password and a code of one's second step, here and now (as begin asks for them). $pw holds
+// passwords changed on the way.
+$pw = [];
+$own = static function (string $who) use ($code, &$secrets, &$pw): array {
+    return ['password' => $pw[$who] ?? "{$who}-password-1", 'current' => $code($secrets[$who])];
+};
+// The review's finding 1: the ten minutes confirming who one is opens (for any change) are not enough.
+check($reauth('writer') === 200, 'writer confirms who they are (the ten minutes for weighty changes)');
+[$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
+check($status === 400 && $body['reason'] === 'bad-request', 'yet adding a passkey asks for the password and a code again, here and now (400 without them)');
+[$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', ['password' => 'not-the-password', 'current' => $code($secrets['writer'])], 'writer');
+check($status === 409 && $body['reason'] === 'wrong-password' && $body['message'] !== '' && (int) $db->query("SELECT COUNT(*) FROM login_attempts WHERE name = 'writer'")->fetchColumn() === 1, 'a wrong password: 409, the shared words, counted as signing in is');
+[$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', ['password' => 'writer-password-1', 'current' => '000000'], 'writer');
+check($status === 409 && $body['reason'] === 'current-code-failed', 'a wrong code: 409 current-code-failed');
+$db->exec('DELETE FROM login_attempts');
+$req($sa, $host, 'POST', '/api/login', ['name' => 'writer', 'password' => 'writer-password-1', 'code' => $code($secrets['writer'])], 'writer-new');
+[$status] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own('writer'), 'writer-new');
+check($status === 200 && !$accounts->identityConfirmed($jar['writer-new']['wge-session']), 'with them it begins, in a session that did not confirm who it is, and opens no window for other changes');
+[$status, , $begun] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own('writer'), 'writer');
 $pk = $begun['publicKey'] ?? [];
 check($status === 200 && $pk['rp'] === ['id' => 'localhost', 'name' => 'WebGenEngine'] && $pk['user']['name'] === 'writer' && $pk['user']['displayName'] === 'writer' && strlen((string) Passkeys::bytes($pk['user']['id'], 1, 64)) === 32, 'begin: the site, and the person with a random handle of 32 bytes');
 check(array_column($pk['pubKeyCredParams'], 'alg') === [-7, -257] && $pk['attestation'] === 'none' && $pk['authenticatorSelection'] === ['residentKey' => 'required', 'requireResidentKey' => true, 'userVerification' => 'required'] && $pk['excludeCredentials'] === [] && $pk['timeout'] === 300_000 && preg_match('/^[A-Za-z0-9_-]{43}$/D', $pk['challenge']) === 1, 'begin: ES256 then RS256, none, a passkey kept on the device, verified, 5 minutes, a challenge of 32 bytes');
-check($db->query("SELECT COUNT(*) FROM passkey_challenges WHERE purpose = 'register'")->fetchColumn() == 1 && $db->query('SELECT challenge_hash FROM passkey_challenges')->fetchColumn() === hash('sha256', $pk['challenge']), 'only the challenge\'s hash is kept');
+check($db->query("SELECT challenge_hash FROM passkey_challenges WHERE purpose = 'register' AND binding = " . $db->quote(hash('sha256', $jar['writer']['wge-session'])))->fetchAll(PDO::FETCH_COLUMN) === [hash('sha256', $pk['challenge'])], 'only the challenge\'s hash is kept, one for the session');
 $handles = ['writer' => $pk['user']['id']];
 $key1 = new TestAuthenticator(-7);
 // Registers $auth for $who: begin, then the answer (spoilt by $o); [status, body].
-$register = static function (string $who, TestAuthenticator $auth, string $name = '仕事のパソコン', array $o = [], ?string $as = null) use ($req, &$sa, $host, $rpId, $origin, &$handles): array {
-    [$status, , $begun] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], $who);
+$register = static function (string $who, TestAuthenticator $auth, string $name = '仕事のパソコン', array $o = [], ?string $as = null) use ($req, &$sa, $host, $rpId, $origin, &$handles, $own): array {
+    [$status, , $begun] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own($who), $who);
     if ($status !== 200) {
         return [$status, $begun];
     }
@@ -380,7 +397,7 @@ check($status === 200 && $body['passkey']['name'] === '仕事のパソコン' &&
 check($db->query("SELECT transports FROM passkeys WHERE user = 'writer'")->fetchColumn() === 'internal,hybrid', 'transports: known words only, once each');
 [$status, , $list] = $req($sa, $host, 'GET', '/api/account/passkeys', null, 'writer');
 check($status === 200 && count($list['passkeys']) === 1 && $list['passkeys'][0]['name'] === '仕事のパソコン' && $list['secondFactor'] === true, 'it is in one\'s list');
-[$status, , $begun] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
+[$status, , $begun] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own('writer'), 'writer');
 check($begun['publicKey']['user']['id'] === $handles['writer'] && $begun['publicKey']['excludeCredentials'] === [['type' => 'public-key', 'id' => Passkeys::b64($key1->credential), 'transports' => ['internal', 'hybrid']]], 'the next begin: the same handle, and the passkey there is excluded');
 [$status, $body] = $register('writer', new TestAuthenticator(-257), 'スマートフォン', ['flags' => TestAuthenticator::UP | TestAuthenticator::UV | TestAuthenticator::AT | TestAuthenticator::BE | TestAuthenticator::BS]);
 check($status === 200 && $body['passkey']['synced'] === true, 'an RSA passkey that may be synced (BE, BS) is registered, and says so');
@@ -425,7 +442,7 @@ $spoilt = [
 ];
 foreach ($spoilt as $what => [$o, $wantStatus, $wantReason]) {
     if (isset($o['clientData'])) {
-        [, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
+        [, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own('writer'), 'writer');
         $o['clientData'] = sprintf($o['clientData'], $b['publicKey']['challenge']);
         $o['challenge'] = $b['publicKey']['challenge'];
         $answer = (new TestAuthenticator(-7))->register($rpId, $origin, $o['challenge'], $o);
@@ -437,19 +454,19 @@ foreach ($spoilt as $what => [$o, $wantStatus, $wantReason]) {
 }
 check($count() === $before, 'none of those was kept');
 // The challenge: once, in time, from the session that began.
-[, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
+[, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own('writer'), 'writer');
 $auth = new TestAuthenticator(-7);
 $answer = ['name' => '二度'] + $auth->register($rpId, $origin, $b['publicKey']['challenge']);
 [$first] = $req($sa, $host, 'POST', '/api/account/passkeys', $answer, 'writer');
 [$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys', $answer, 'writer');
 check($first === 200 && $status === 409 && $body['reason'] === 'passkey-expired', 'a registration\'s challenge is taken once');
-[, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
+[, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own('writer'), 'writer');
 $clock += Passkeys::CHALLENGE_MS;
 [$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys', ['name' => '遅い'] + (new TestAuthenticator(-7))->register($rpId, $origin, $b['publicKey']['challenge']), 'writer');
 check($status === 409 && $body['reason'] === 'passkey-expired', 'a registration\'s challenge lasts 5 minutes');
 check($reauth('writer') === 200, 'writer confirms who they are again (the 10 minutes went by)');
-[, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
-[, , $b2] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
+[, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own('writer'), 'writer');
+[, , $b2] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own('writer'), 'writer');
 [$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys', ['name' => '前の'] + (new TestAuthenticator(-7))->register($rpId, $origin, $b['publicKey']['challenge']), 'writer');
 check($status === 409 && $body['reason'] === 'passkey-expired', 'beginning again drops the challenge before (one registration at a time for a session)');
 // Another session of the same person: its challenge is its own.
@@ -457,7 +474,7 @@ $req($sa, $host, 'POST', '/api/login', ['name' => 'writer', 'password' => 'write
 [$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys', ['name' => '別の画面'] + (new TestAuthenticator(-7))->register($rpId, $origin, $b2['publicKey']['challenge']), 'writer-2');
 check($status === 409 && $body['reason'] === 'passkey-expired', 'another session cannot finish this session\'s registration');
 // Another person: the challenge is bound to the session and the person.
-[, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
+[, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own('writer'), 'writer');
 check($reauth('editor') === 200, 'editor confirms who they are');
 [$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys', ['name' => '他人の'] + (new TestAuthenticator(-7))->register($rpId, $origin, $b['publicKey']['challenge']), 'editor');
 check($status === 409 && $body['reason'] === 'passkey-expired', 'another person cannot finish it either');
@@ -728,6 +745,114 @@ touch($reset, time() - 10);
 $req($sa, $host, 'GET', '/api/ping', null, null);
 check(Passkeys::holders($odb) === [] && !is_file($reset), 'the operator\'s file (reset-second-factor.txt) takes them too');
 
+// ------------------------------------------------- part 9b: a passkey added by someone else does not outlive the clean-up (the review's finding 1)
+
+$told = [];
+[$vsa, $vaccounts, $vdb] = $serve(['http://localhost:8961'], onAdded: static function (string $name, array $passkey) use (&$told): void {
+    $told[] = [$name, $passkey['name']];
+});
+$sa = $vsa;
+$vaccounts->addUser('boss', 'admin', 'boss-password-1');
+$vaccounts->addUser('victim', 'editor', 'victim-password-1');
+$secrets['boss'] = $enable($vaccounts, 'boss', 'boss-password-1');
+$secrets['victim'] = $enable($vaccounts, 'victim', 'victim-password-1');
+$in = static function (string $who, string $as) use ($req, &$sa, $host, $code, &$secrets, &$pw): array {
+    return $req($sa, $host, 'POST', '/api/login', ['name' => $who, 'password' => $pw[$who] ?? "{$who}-password-1", 'code' => $code($secrets[$who])], $as);
+};
+// Adds $a to $who's passkeys from the browser $as (begin and finish there); the finish's status.
+$add = static function (string $as, string $who, TestAuthenticator $a, string $name = 'Windows の Chrome') use ($req, &$sa, $host, $rpId, $origin, $own, &$handles): int {
+    [, , $b] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', $own($who), $as);
+    if (!isset($b['publicKey'])) {
+        return 0;
+    }
+    $handles[$who] = $b['publicKey']['user']['id'];
+    return $req($sa, $host, 'POST', '/api/account/passkeys', ['name' => $name] + $a->register($rpId, $origin, $b['publicKey']['challenge']), $as)[0];
+};
+$evil = new TestAuthenticator(-7);
+$evilIn = static function () use ($signIn, $evil, &$handles, &$jar): int {
+    $jar['evil-browser'] = [];
+    return $signIn('evil-browser', $evil, $handles['victim'])[0];
+};
+$victimKeys = static fn (): int => (int) $vdb->query("SELECT COUNT(*) FROM passkeys WHERE user = 'victim'")->fetchColumn();
+$in('boss', 'boss');
+$in('victim', 'victim');
+// Whoever has victim's password and two codes (a relaying phishing page) adds a passkey named like a device.
+$in('victim', 'attacker');
+check($add('attacker', 'victim', $evil) === 200 && $evilIn() === 200, 'with victim\'s password and two codes, someone else adds a passkey and signs in with it');
+check($told === [['victim', 'Windows の Chrome']], 'the one place a passkey added is told of (onAdded, for the e-mail notices) heard of it');
+// Victim is told: at every sign-in for 7 days, and on the account page.
+[$status, , $body] = $in('victim', 'victim');
+check($status === 200 && count($body['newPasskeys'] ?? []) === 1 && $body['newPasskeys'][0]['name'] === 'Windows の Chrome' && isset($body['newPasskeys'][0]['id'], $body['newPasskeys'][0]['createdAt']), 'victim\'s next sign-in with the password says a passkey was added lately');
+[, , $body] = $req($sa, $host, 'GET', '/api/account/passkeys', null, 'victim');
+check(($body['passkeys'][0]['recent'] ?? null) === true, 'and the account page marks it as added lately');
+[, , $body] = $in('boss', 'boss');
+check(!array_key_exists('newPasskeys', $body), 'someone with no passkey added lately is told nothing (the answer as before)');
+// The admins' list says who has passkeys, and how many; the others' rows are as they were.
+[, , $body] = $req($sa, $host, 'GET', '/api/users', null, 'boss');
+$rows = array_column($body['users'], null, 'name');
+check(($rows['victim']['passkeys'] ?? null) === 1 && !array_key_exists('passkeys', $rows['boss']), 'the admins\' list of users: victim has 1 passkey; boss\'s row has no such field (as before)');
+// 1. Victim changes the password: without saying so, the passkeys stay (the page lists them); saying so takes them.
+$pw['victim'] = 'victim-password-2';
+[$status, , $body] = $req($sa, $host, 'POST', '/api/account/password', ['current' => 'victim-password-1', 'password' => 'victim-password-2', 'code' => $code($secrets['victim'])], 'victim');
+check($status === 200 && !isset($body['passkeysRemoved']) && $victimKeys() === 1, 'a new password alone keeps the passkeys');
+$pw['victim'] = 'victim-password-3';
+[$status, , $body] = $req($sa, $host, 'POST', '/api/account/password', ['current' => 'victim-password-2', 'password' => 'victim-password-3', 'code' => $code($secrets['victim']), 'removePasskeys' => true], 'victim');
+check($status === 200 && ($body['passkeysRemoved'] ?? null) === 1 && $victimKeys() === 0 && $evilIn() === 401, 'a new password with "removePasskeys": the passkey goes, and no longer signs in');
+// 2. An admin sets a new password for victim.
+$add('victim', 'victim', $evil);
+$reauth('boss');
+$pw['victim'] = 'victim-password-4';
+[$status, , $body] = $req($sa, $host, 'POST', '/api/users/victim/password', ['password' => 'victim-password-4'], 'boss');
+check($status === 200 && ($body['passkeysRemoved'] ?? null) === 1 && $victimKeys() === 0 && $evilIn() === 401, 'an admin\'s new password for victim takes the passkeys too');
+// 3. An admin disables victim, and enables them again.
+$in('victim', 'victim');
+$add('victim', 'victim', $evil);
+[$status, , $body] = $req($sa, $host, 'POST', '/api/users/victim/disabled', ['disabled' => true], 'boss');
+[$status2] = $req($sa, $host, 'POST', '/api/users/victim/disabled', ['disabled' => false], 'boss');
+check($status === 200 && $status2 === 200 && ($body['passkeysRemoved'] ?? null) === 1 && $victimKeys() === 0 && $evilIn() === 401, 'disabling victim takes the passkeys; enabling again does not bring them back');
+// 4. Victim moves the second step to another phone: the passkeys go unless kept in so many words.
+$in('victim', 'victim');
+$add('victim', 'victim', $evil);
+$moveTo = static function (bool $keep) use ($req, &$sa, $host, $code, &$secrets, &$pw, &$clock): array {
+    [, , $begun] = $req($sa, $host, 'POST', '/api/account/second-factor/begin', [], 'victim');
+    $new = (string) $begun['secret'];
+    $current = $code($secrets['victim']);
+    $answer = $req($sa, $host, 'POST', '/api/account/second-factor/confirm', ['password' => $pw['victim'], 'code' => Accounts::totp((string) Accounts::base32Decode($new), intdiv($clock, 30_000)), 'current' => $current] + ($keep ? ['keepPasskeys' => true] : []), 'victim');
+    $secrets['victim'] = $new;
+    $clock += 31_000;
+    return $answer;
+};
+[$status, , $body] = $moveTo(true);
+check($status === 200 && !isset($body['passkeysRemoved']) && $victimKeys() === 1, 'another phone, with "keepPasskeys": the passkeys stay');
+[$status, , $body] = $moveTo(false);
+check($status === 200 && ($body['passkeysRemoved'] ?? null) === 1 && $victimKeys() === 0 && $evilIn() === 401, 'another phone without it: the passkeys go (before, the update kept them)');
+// 5. An admin takes victim's passkeys off, the second step staying.
+$add('victim', 'victim', $evil);
+$add('victim', 'victim', new TestAuthenticator(-7), 'スマートフォン');
+[$status, , $body] = $req($sa, $host, 'POST', '/api/users/victim/passkeys', ['remove' => true], 'victim');
+check($status === 403 && $body['reason'] === 'forbidden' && $body['need'] === 'admin', 'only admins take someone\'s passkeys off (403 for an editor)');
+$clock += 11 * 60_000;
+[$status, , $body] = $req($sa, $host, 'POST', '/api/users/victim/passkeys', ['remove' => true], 'boss');
+check($status === 403 && $body['reason'] === 'reauth', 'an admin confirms who they are first (403 reauth)');
+$reauth('boss');
+[$status] = $req($sa, $host, 'POST', '/api/users/victim/passkeys', [], 'boss');
+[$status2, , $body2] = $req($sa, $host, 'POST', '/api/users/boss/passkeys', ['remove' => true], 'boss');
+[$status3, , $body3] = $req($sa, $host, 'POST', '/api/users/nobody/passkeys', ['remove' => true], 'boss');
+check($status === 400 && $status2 === 409 && $body2['reason'] === 'passkey-self' && $status3 === 404 && $body3['reason'] === 'no-user', 'in so many words ("remove": true), never one\'s own (409), nor no one (404)');
+$victimSession = $jar['victim']['wge-session'];
+[$status, , $body] = $req($sa, $host, 'POST', '/api/users/victim/passkeys', ['remove' => true], 'boss');
+check($status === 200 && $body['removed'] === 2 && $victimKeys() === 0 && $vaccounts->hasSecondFactor('victim') && $vaccounts->session($victimSession) === null && $evilIn() === 401, 'an admin takes both off: the second step stays, victim\'s sessions end, the passkey no longer signs in');
+[, , $body] = $req($sa, $host, 'GET', '/api/users', null, 'boss');
+check(!array_key_exists('passkeys', array_column($body['users'], null, 'name')['victim']), 'and the list no longer says victim has passkeys');
+// After 7 days a passkey is no longer told of at signing in.
+$in('victim', 'victim');
+$add('victim', 'victim', $evil);
+$clock += Passkeys::RECENT_MS;
+[, , $body] = $in('victim', 'victim');
+[, , $list] = $req($sa, $host, 'GET', '/api/account/passkeys', null, 'victim');
+check(!array_key_exists('newPasskeys', $body) && ($list['passkeys'][0]['recent'] ?? null) === false, 'after 7 days it is no longer told of, nor marked as added lately');
+$told = [];
+
 // ------------------------------------------------- part 10: a site where no one ever registered one
 
 [$fsa, $faccounts, $fdb] = $serve(['http://localhost:8961']);
@@ -793,7 +918,7 @@ $cs = $enable($caccounts, 'chief', 'chief-password-1');
 $creq = static fn (string $method, string $target, ?array $body, ?string $as) => $req($csa, 'example.com', $method, '/cms' . $target, $body, $as, [], 'https');
 $creq('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $code($cs)], 'cms');
 $creq('POST', '/api/account/reauth', ['password' => 'chief-password-1', 'current' => $code($cs)], 'cms');
-[, , $b] = $creq('POST', '/api/account/passkeys/begin', [], 'cms');
+[, , $b] = $creq('POST', '/api/account/passkeys/begin', ['password' => 'chief-password-1', 'current' => $code($cs)], 'cms');
 $ck = new TestAuthenticator(-257);
 [$status] = $creq('POST', '/api/account/passkeys', ['name' => 'フォルダ'] + $ck->register('example.com', 'https://example.com', $b['publicKey']['challenge']), 'cms');
 [, , $b] = $creq('POST', '/api/login/passkey/begin', [], 'cms-phone');

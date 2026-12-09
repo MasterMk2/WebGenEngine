@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assertionBody, attestationBody, browserProblem, creationOptions, fromB64, isIpHost, passkeysHere, requestOptions, signInWithPasskey, toB64 } from './passkey.mjs';
+import { assertionBody, attestationBody, browserProblem, creationOptions, fromB64, isIpHost, markSeen, passkeysHere, requestOptions, signInWithPasskey, toB64, unseenPasskeys } from './passkey.mjs';
 
 // What Chromium's virtual authenticator sent (the server's tests read the same file).
 const fx = JSON.parse(readFileSync(new URL('../server/fixtures/passkeys-chromium.json', import.meta.url), 'utf8'));
@@ -65,6 +65,27 @@ test('what went wrong in the browser, in words', () => {
   assert.match(browserProblem({ name: 'NotSupportedError' }, 'add'), /対応していません/);
   assert.match(browserProblem(new Error('x'), 'add'), /追加できませんでした/);
   assert.match(browserProblem(undefined, 'sign-in'), /ログインできませんでした/);
+});
+
+test('passkeys added lately: told of in a browser until seen there (passkey.md §2.8)', () => {
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const told = [{ id: 7, name: 'Windows の Chrome', createdAt: 1 }, { id: 9, name: 'スマートフォン', createdAt: 2 }];
+  assert.deepEqual(unseenPasskeys(told, storage).map((p) => p.id), [7, 9]);
+  markSeen([7], storage);
+  assert.deepEqual(unseenPasskeys(told, storage).map((p) => p.id), [9]);
+  markSeen([9, 9, 'x'], storage);
+  assert.deepEqual(unseenPasskeys(told, storage), []);
+  assert.deepEqual(JSON.parse(store.get('wge-passkeys-seen')), [7, 9]);
+  // Another browser (another storage) has seen none of them.
+  assert.equal(unseenPasskeys(told, { getItem: () => null, setItem() {} }).length, 2);
+  // What is not a list, and a broken store, tell nothing or everything, never throw.
+  assert.deepEqual(unseenPasskeys(undefined, storage), []);
+  assert.equal(unseenPasskeys(told, { getItem: () => '{broken', setItem() {} }).length, 2);
+  assert.equal(unseenPasskeys(told, { getItem() { throw new Error('no storage'); } }).length, 2);
+  assert.doesNotThrow(() => markSeen([1], { getItem: () => null, setItem() { throw new Error('full'); } }));
+  for (let i = 0; i < 60; i++) markSeen([100 + i], storage);
+  assert.equal(JSON.parse(store.get('wge-passkeys-seen')).length, 50);
 });
 
 test('signing in: the server\'s challenge, the device, the server\'s check', async () => {

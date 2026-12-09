@@ -20,7 +20,9 @@ use PDO;
 final class Passkeys
 {
     /** The ways in answered here; Standalone::ROUTES has their rows. */
-    public const WAYS = '#^/api/(?:login/passkey(?:/begin)?|account/passkeys(?:/begin|/\d{1,9}/delete)?)$#D';
+    public const WAYS = '#^/api/(?:login/passkey(?:/begin)?|account/passkeys(?:/begin|/\d{1,9}/delete)?|users/' . Accounts::NAME . '/passkeys)$#D';
+    /** A passkey added this recently is shown as such, and told of at signing in (passkey.md §2.8). */
+    public const RECENT_MS = 7 * 86_400_000;
     /** How long a challenge waits for its answer (ms); the browser is told the same. */
     public const CHALLENGE_MS = 5 * 60_000;
     /** Cookies of the sign-in's name tried at most (a sibling subdomain may have planted some, §2.5). */
@@ -55,12 +57,15 @@ final class Passkeys
         'passkey-attestation' => 'この種類のパスキーには対応していません。別の端末かブラウザで試してください',
         'passkey-exists' => 'このパスキーはすでに登録されています',
         'no-passkey' => 'そのパスキーはすでに削除されています',
+        'passkey-self' => '自分のパスキーは、「アカウント」の画面の「パスキー」から削除してください',
     ];
     private const STATUS = [
         'passkey-failed' => 401, 'passkey-unavailable' => 409, 'passkey-address' => 409,
         'passkey-needs-second-factor' => 409, 'passkey-limit' => 409, 'passkey-name' => 422, 'passkey-expired' => 409,
         'passkey-invalid' => 422, 'passkey-attestation' => 422, 'passkey-exists' => 409, 'no-passkey' => 404,
-        'reauth' => 403, 'throttled' => 429, 'bad-request' => 400,
+        'reauth' => 403, 'throttled' => 429, 'bad-request' => 400, 'passkey-self' => 409, 'no-user' => 404,
+        // As Standalone answers them for one's own second step.
+        'wrong-password' => 409, 'current-code-failed' => 409, 'code-locked' => 423,
     ];
 
     /** @var \Closure(): int */
@@ -70,6 +75,11 @@ final class Passkeys
         private readonly PDO $db,
         private readonly Accounts $accounts,
         ?\Closure $now = null,
+        /**
+         * Told of every passkey added, with the person's name and the passkey as one's list shows it
+         * (told()): the one place an e-mail notice is to be hung from (passkey.md §6); null: none
+         */
+        private readonly ?\Closure $onAdded = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -143,6 +153,9 @@ final class Passkeys
         if (preg_match('#^/api/account/passkeys/(\d{1,9})/delete$#D', $target, $m) === 1) {
             return $this->delete((string) $account['name'], (int) $m[1], (string) $token);
         }
+        if (preg_match('#^/api/users/(' . Accounts::NAME . ')/passkeys$#D', $target, $m) === 1) {
+            return $this->removeFor($m[1], $input, (string) $account['name'], (string) $token);
+        }
         // The rest read and check signatures.
         if (!self::available()) {
             return self::refuse('passkey-unavailable') + $quiet;
@@ -153,7 +166,7 @@ final class Passkeys
         return match ($target) {
             '/api/login/passkey/begin' => $this->beginSignIn($rpId),
             '/api/login/passkey' => $this->signIn($input, $rpId, $origin, array_slice($bindings, 0, self::BINDINGS), $agent),
-            '/api/account/passkeys/begin' => $this->beginRegistration((string) $account['name'], (string) $token, $rpId, $input['name'] ?? null),
+            '/api/account/passkeys/begin' => $this->beginRegistration((string) $account['name'], (string) $token, $rpId, $input),
             default => $this->register($input, (string) $account['name'], (string) $token, $rpId, $origin),
         };
     }
@@ -248,7 +261,8 @@ final class Passkeys
         if ($opened === null) {
             return $failed();
         }
-        return ['status' => 200, 'body' => ['ok' => true, 'account' => $opened['account']], 'session' => $opened['token'], 'actor' => $owner];
+        $recent = $this->recentFor((string) $owner);
+        return ['status' => 200, 'body' => ['ok' => true, 'account' => $opened['account']] + ($recent === [] ? [] : ['newPasskeys' => $recent]), 'session' => $opened['token'], 'actor' => $owner];
     }
 
     // ------------------------------------------------------------ one's own passkeys
@@ -262,6 +276,7 @@ final class Passkeys
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         }
         $problem = !self::available() ? 'passkey-unavailable' : ($rpId === null ? 'passkey-address' : null);
+        $since = ($this->now)() - self::RECENT_MS;
         return [
             'ok' => true,
             'passkeys' => array_map(static fn (array $r): array => [
@@ -273,6 +288,8 @@ final class Passkeys
                 'synced' => (int) $r['synced'] === 1,
                 // Registered at another address of the editor: not usable here.
                 'here' => $r['rp_id'] === $rpId,
+                // Added within RECENT_MS: one added by someone else is to be noticed (passkey.md §2.8).
+                'recent' => (int) $r['created_at'] > $since,
             ], $rows),
             'secondFactor' => $this->accounts->hasSecondFactor($name),
             'limit' => self::PER_PERSON,
@@ -280,19 +297,28 @@ final class Passkeys
         ] + ($problem === null ? [] : ['reason' => $problem, 'message' => self::MESSAGES[$problem]]);
     }
 
-    // Asked by someone with the second step who confirmed who they are within REAUTH_MS (as an admin's
-    // weighty changes are, standalone.md §10.6): a screen left open does not add someone else's passkey.
-    // A name sent here is checked before the device is asked for anything (and again at the end).
-    private function beginRegistration(string $name, string $token, string $rpId, mixed $label = null): array
+    // Asked by someone with the second step, with their password and a code of it given here and now,
+    // counted as signing in is (Accounts::checkOwn). Not the ten minutes that confirming who one is
+    // opens for anything (reauth): a session that confirmed it for another change, or a page left open
+    // after it, does not add a passkey that outlives the clean-up (the review's finding 1). A name sent
+    // here is checked before the device is asked for anything (and again at the end).
+    private function beginRegistration(string $name, string $token, string $rpId, array $input): array
     {
         if (!$this->accounts->hasSecondFactor($name)) {
             return self::refuse('passkey-needs-second-factor');
         }
+        $label = $input['name'] ?? null;
         if ($label !== null && (!is_string($label) || self::nameProblem(trim($label)))) {
             return self::refuse('passkey-name');
         }
-        if (!$this->accounts->identityConfirmed($token)) {
-            return self::refuse('reauth');
+        $password = $input['password'] ?? null;
+        $current = $input['current'] ?? null;
+        if (!is_string($password) || !is_string($current) || strlen($current) > 64) {
+            return self::refuse('bad-request');
+        }
+        $checked = $this->accounts->checkOwn($name, $password, $current);
+        if (!$checked['ok']) {
+            return self::refuse((string) $checked['reason']);
         }
         $this->tables();
         $stmt = $this->db->prepare('SELECT credential, user_handle, transports FROM passkeys WHERE user = ? ORDER BY id');
@@ -393,7 +419,8 @@ final class Passkeys
             return self::refuse($done['reason']);
         }
         $made = array_values(array_filter($this->listOf($name, $rpId)['passkeys'], static fn (array $p): bool => $p['id'] === $done['id']));
-        return ['status' => 200, 'body' => ['ok' => true, 'passkey' => $made[0] ?? null]];
+        $this->told($name, $made[0]);
+        return ['status' => 200, 'body' => ['ok' => true, 'passkey' => $made[0]]];
     }
 
     // One's own, after confirming who one is. Every other session of theirs ends, as when the password
@@ -412,6 +439,85 @@ final class Passkeys
             return self::refuse('no-passkey');
         }
         return ['status' => 200, 'body' => ['ok' => true, 'ended' => $this->accounts->endOtherSessions($name, $token)['ended']]];
+    }
+
+    // An admin takes someone's passkeys off, the second step staying (the review's finding 1: one added
+    // by someone else is gone without moving the person's app to a new phone). As taking off the second
+    // step: in so many words ("remove": true), never one's own, after confirming who one is. Every
+    // session of theirs ends, those opened with a passkey too.
+    private function removeFor(string $name, array $input, string $admin, string $token): array
+    {
+        if (($input['remove'] ?? null) !== true) {
+            return self::refuse('bad-request');
+        }
+        if ($name === $admin) {
+            return self::refuse('passkey-self');
+        }
+        if (!$this->accounts->identityConfirmed($token)) {
+            return self::refuse('reauth');
+        }
+        if (!in_array($name, array_column($this->accounts->users(), 'name'), true)) {
+            return self::refuse('no-user');
+        }
+        $removed = $this->removeAll($name);
+        $this->accounts->endOtherSessions($name, '');
+        return ['status' => 200, 'body' => ['ok' => true, 'removed' => $removed]];
+    }
+
+    /**
+     * Takes off all of someone's passkeys, and their registrations under way: when an admin sets their
+     * password or disables them, when they move the second step to another phone, when they change their
+     * password and say so, and when an admin takes them off (passkey.md §2.8). The number taken off.
+     */
+    public function removeAll(string $name): int
+    {
+        if (!self::madeIn($this->db)) {
+            return 0;
+        }
+        return $this->write(function () use ($name): array {
+            $this->run("DELETE FROM passkey_challenges WHERE purpose = 'register' AND user = ?", [$name]);
+            $stmt = $this->db->prepare('DELETE FROM passkeys WHERE user = ?');
+            $stmt->execute([$name]);
+            return ['ok' => true, 'removed' => $stmt->rowCount()];
+        })['removed'];
+    }
+
+    /**
+     * How many passkeys each person has, for those who have any (the admins' list of users).
+     *
+     * @return array<string, int>
+     */
+    public function counts(): array
+    {
+        if (!self::madeIn($this->db)) {
+            return [];
+        }
+        return array_map('intval', $this->db->query('SELECT user, COUNT(*) FROM passkeys GROUP BY user')->fetchAll(PDO::FETCH_KEY_PAIR));
+    }
+
+    /**
+     * Someone's passkeys added within RECENT_MS, told of at every sign-in for that long: not once and
+     * then forgotten, since someone who added one may sign in first and see it (passkey.md §2.8).
+     *
+     * @return list<array{id: int, name: string, createdAt: int}>
+     */
+    public function recentFor(string $name): array
+    {
+        if (!self::madeIn($this->db)) {
+            return [];
+        }
+        $stmt = $this->db->prepare('SELECT id, name, created_at FROM passkeys WHERE user = ? AND created_at > ? ORDER BY created_at, id');
+        $stmt->execute([$name, ($this->now)() - self::RECENT_MS]);
+        return array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'name' => (string) $r['name'], 'createdAt' => (int) $r['created_at']], $stmt->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    // A passkey was added: the one place it is told of beyond the person's own screens (an e-mail, once
+    // the notices are joined in; passkey.md §6).
+    private function told(string $name, array $passkey): void
+    {
+        if ($this->onAdded !== null) {
+            ($this->onAdded)($name, $passkey);
+        }
     }
 
     // ------------------------------------------------------------ checks
