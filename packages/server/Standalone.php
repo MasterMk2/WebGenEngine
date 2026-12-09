@@ -293,13 +293,31 @@ final class Standalone
     /**
      * Whether the published site is on an origin apart from all of the editor's: only then do
      * scripts on its pages stay out of the editor (foundation.md §1). No site address: not apart.
+     * The safe side (2026-12-09, standalone.md §8.3): an address that differs only in http or https,
+     * or in a "www." in front, is taken as the same, since one host often serves both alike, and the
+     * site's pages would then run on the editor's origin too.
      *
      * @param list<string> $origins the editor's
      */
     public static function siteApart(?string $siteUrl, array $origins): bool
     {
         $site = $siteUrl === null ? null : self::originOf($siteUrl);
-        return $site !== null && !in_array($site, $origins, true);
+        if ($site === null) {
+            return false;
+        }
+        foreach ($origins as $origin) {
+            $editor = self::originOf($origin);
+            if ($editor === null || self::looseOrigin($editor) === self::looseOrigin($site)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** An origin without its scheme and a "www." in front: example.com:8080 for http://www.example.com:8080. */
+    private static function looseOrigin(string $origin): string
+    {
+        return (string) preg_replace(['#^https?://#', '#^www\.#'], '', $origin);
     }
 
     /**
@@ -525,9 +543,11 @@ final class Standalone
                 // However the admin was made, the site's folder has its block once something is published
                 // (§8.2), with the page for addresses not found while it is published (site.md §11).
                 $htaccess = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
-                // That page's own answer says whether the site shows it, for the editor to say so.
+                // That page's own answer says whether the site shows it, for the editor to say so: the
+                // state only, never the names of the scripts found in the site's folder (an editor may
+                // publish it, and those are the operator's to see, standalone.md §8.2).
                 if ($m[1] === Site::NOT_FOUND) {
-                    $reply['htaccess'] = $htaccess;
+                    $reply['htaccess'] = array_intersect_key($htaccess, ['state' => true, 'notFound' => true]);
                 }
                 // The pages a form answers with, once a page has one (forms.md §5).
                 $this->forms?->writePages();

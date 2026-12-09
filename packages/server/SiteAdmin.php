@@ -399,7 +399,9 @@ final class SiteAdmin
         }
         $after = self::merged($this->operator, $screen);
         $key = null;
-        $checked = Editions::checkSettings($after, static fn (string $k): string => 'settings.' . $k, $key);
+        // Those the kind does not use now too: the operator's file may give a name later, and a site
+        // whose settings are wrong is not served (site-settings.md §3).
+        $checked = Editions::checkSettings($after, static fn (string $k): string => 'settings.' . $k, $key, true);
         if (is_string($checked)) {
             return $refuse($key, $checked);
         }
