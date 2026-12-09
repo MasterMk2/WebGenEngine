@@ -75,6 +75,8 @@ $server[] = 'Taxonomy.php';
 $server = [...$server, 'Wxr.php', 'WpContent.php', 'WpImport.php'];
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
 $server = [...$server, 'Notices.php', 'Smtp.php'];
+// Signing in with a passkey (docs/design/passkey.md).
+$server[] = 'Passkeys.php';
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
 $server = [...$server, 'Zip.php', 'SiteSource.php'];
 foreach ($server as $file) {
@@ -147,6 +149,10 @@ return [
     // Someone who lost both their phone and their recovery codes: an admin takes it off for them, or
     // put their name in data/reset-second-factor.txt.
     'secondFactor' => 'required',
+    // Passkeys (docs/design/passkey.md) when the editor and the site share one origin (the editor in a
+    // folder of the site): a script on a page of the site could have an admin's device sign in and take
+    // the session elsewhere. Leave it false unless the site runs no script but WebGenEngine's own.
+    'sameOriginPasskeys' => false,
     // The address e-mail is sent from: the notices that a contact form took a message, which admins
     // turn on in the list of messages, and those people take on their own account page (a sign-in
     // from a new browser, requests to publish) (docs/design/mail.md). '' is smtp's user below when it

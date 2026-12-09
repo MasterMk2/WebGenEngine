@@ -43,7 +43,8 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           # dom and xmlreader: reading a WordPress export (test-wp-import.php), said rather than left to the default.
-          # openssl: SMTP's TLS and the test's own certificates (test-mail.php).
+          # openssl: SMTP's TLS and the test's own certificates (test-mail.php); passkeys check
+          # signatures with it (docs/design/passkey.md).
           extensions: mbstring, pdo_sqlite, dom, xmlreader, openssl
           coverage: none
           # setup-php turns OPcache's JIT on (opcache.jit=1235), and OPcache runs in PHP's built-in
@@ -75,6 +76,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-notfound.php
       - name: Search Console and Google Analytics tests (the token, the tag, where the site may run scripts)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-analytics.php
+      - name: Passkey tests (CBOR, COSE keys, a real browser's answers, signing in with one)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-passkeys.php
       - name: Security status tests (WGE's own files checked, moved aside and back; Cache-Control everywhere)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-security.php
       - name: Media tests (the uploaded files listed, where each is used, taking away the unused)

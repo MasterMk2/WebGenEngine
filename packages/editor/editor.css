@@ -520,6 +520,18 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .signin-step input { width: min(22em, 100%); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .signin-step p, .account-section p { margin: 0; }
 .signin-form > button.link { margin-top: 0; padding-inline: 0; background: none; border: 0; text-decoration: underline; cursor: pointer; }
+/* Signing in with a passkey instead (login.html; docs/design/passkey.md §5). */
+.signin-passkey { display: grid; gap: 4px; justify-items: start; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); width: min(22em, 100%); }
+.signin-passkey[hidden] { display: none; }
+.signin-passkey .signin-or { margin: 0; color: var(--muted); font-size: 13px; }
+.signin-passkey button { margin-top: 0; }
+/* Passkeys added lately, and what the new password and another phone do to one's passkeys (passkey.md §2.8). */
+.passkey-recent { padding: 1px 8px; border-radius: 999px; background: #fdecea; color: var(--danger); font-size: 12px; font-weight: 600; }
+.passkeys-choice { align-items: flex-start; max-width: 40em; }
+.passkeys-choice[hidden] { display: none; }
+/* Not the width the forms give their text fields: the box sits beside its words. */
+.passkeys-choice input[type="checkbox"] { flex: none; width: auto; margin: 3px 0 0; padding: 0; }
+.passkey-notice-list { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; font-weight: 600; overflow-wrap: anywhere; }
 .enroll-note { margin: 0; padding: 10px 14px; border-radius: 8px; background: #fdecea; color: var(--danger); font-weight: 600; }
 .enroll-note[hidden] { display: none; }
 .account-section { display: grid; gap: 10px; }
@@ -542,6 +554,8 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .recovery-kept { display: flex; align-items: center; gap: 6px; }
 .password-ask { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 #sessions { display: grid; gap: 8px; }
+/* Where the server keeps no accounts (behind a front, router.php), account.mjs hides these: their display above would keep them shown. */
+.account-section[hidden], #sessions[hidden] { display: none; }
 #user-list select, #user-list input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); min-width: 0; }
 #user-list input { width: 11em; }
 /* One's e-mail notices (account.html, mail.md §17) */

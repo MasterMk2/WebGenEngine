@@ -45,6 +45,7 @@
 | `WGE_DATA` | `wge.sqlite` と `audit.jsonl` の置き場所 |
 | `WGE_SITE_DIR`・`WGE_SITE_URL`・`WGE_BLOG_TITLE`・`WGE_SITE_NAME`・`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA` | `trusted-front.php` と同じ（server.md §6.2。`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA` は i18n.md §1） |
 | `WGE_SAME_ORIGIN_SCRIPTS` | `1` で、公開サイトが編集画面と同じオリジンでもプラグインのスクリプトを有効にできる（§8.3。既定は断る） |
+| `WGE_SAME_ORIGIN_PASSKEYS` | `1` で、公開サイトが編集画面と同じオリジンでもパスキーを使える（既定は使えない。2026-12-10、passkey.md §2.4）。`settings.php` では `sameOriginPasskeys` |
 | `WGE_SITE_HTACCESS` | 公開サイトのフォルダの `.htaccess` の区画：`auto`（既定）・`always`・`never`（§8.2） |
 | `WGE_SECOND_FACTOR` | 2 段階認証：`required`（既定。全員が設定してから使う）・`optional`（各人が選ぶ）。`settings.php` では `secondFactor`（§10.3） |
 | `WGE_MAIL_FROM` | メールの送り元のアドレス（お問い合わせの通知）。無ければ `noreply@<公開サイトのドメイン>`。`settings.php` では `mailFrom`（2026-12-09。mail.md §3） |
@@ -99,6 +100,9 @@
 | GET・POST | ブログのカテゴリーとタグ（GET `/api/terms` は `edit`、POST `/api/terms`・`/api/terms/{id}`・`…/delete` は `publish`、POST `/api/pages/{id}/terms` は `edit`。公開中・予約中の記事は `publish`） | 2026-12-09、taxonomy.md §2.7 |
 | GET・POST | 自分のメールアドレスと知らせ（`/api/notices`、POST `/api/notices/address`・`/confirm`・`/choices`） | `edit`（アドレスの変更などは §10.6 の再確認も。2026-12-09、mail.md §12.2） |
 | GET | メールの送り方と、人ごとの通知先（`/api/notices/mail`） | `admin`（mail.md §15.4） |
+| POST | パスキーでのログイン（`/api/login/passkey/begin`・`/api/login/passkey`） | だれでも（2026-12-09、passkey.md §3） |
+| GET・POST | 自分のパスキー（`/api/account/passkeys`・`…/begin`・`…/{番号}/delete`） | ログインしていれば（追加はパスワードとコード、削除は本人確認も要る。passkey.md §3） |
+| POST | `/api/users/{名前}/passkeys` | `admin`（その人のパスキーだけを外す。本人確認が要る。2026-12-10、passkey.md §2.8） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
@@ -206,7 +210,7 @@ wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standal
 
 - 置き方（公開サイトの配り方、画面からの最初の管理者、Apache の下の入口、フォルダに置く場合）は §8 で入れた。残りは §8.7。入口は今も `/site/` を配らない（公開サイトは Web サーバーがフォルダをそのまま配る）。`WGE_SITE_URL`（`siteUrl`）が無いと、エディタの「サイトを見る」は `../site/` を指して 403 になる
 - **生の Html（`trustRaw`）。** この PR では入れていない。公開はいまのとおり全員分を無害化する。入れるときは foundation.md §2 のとおり「その Html を保存した人の権限」で決め、版ごとに保存した人を残す（`versions` の横に表を足すことになる。`Api`・`Renderer` に波及するので別の PR にした）
-- **passkey**（R6）。2 段階認証（認証アプリ）は §10 で入れた
+- ~~**passkey**（R6）。2 段階認証（認証アプリ）は §10 で入れた~~ → 2026-12-09 にパスキーを入れた（passkey.md。2 段階認証の上に置く）
 - ~~書き手の下書きを公開に回す流れ（承認。foundation.md §5）。いまは編集者か管理者が開いて公開する~~ → 2026-12-02 に公開の依頼を入れた（review.md）。知らせは画面の印だけ
 - 書き手が公開中のページの題名や日付を変えると、打ったあとで断られる（欄を前もって止めてはいない）
 - §4.7 の短い窓（公開中かを確かめてから題名を書くまで）
@@ -233,6 +237,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - A を勧める理由：公開ページで動くもの（プラグインのスクリプト、無害化をすり抜けた何か）が、編集画面のオリジンに届かない（foundation.md §1）。Cookie はそのホストだけのもの（`__Host-`）で、公開サイトのページからの要求には付かない。CSRF の検査（§4.8）は、同じサイトの別のサブドメインからの POST も断る。サブドメインを足せる契約はこちら
 - サブドメインの公開フォルダが、本体の公開フォルダの下にできる契約もある（`example.com/cms/` という道でも同じファイルが開ける）。そのときも、編集画面は `Host` を設定の値で確かめ、Cookie はホストだけのものなので、その道からは使えない（403）
 - B は 1 契約 1 ドメインで分けられないとき。編集画面は `/cms` の下の道だけを読み、前置きを外してから表（§3）を引く。`/cms` と `/cms/` は `/cms/editor/` へ送る
+- B ではパスキーを既定で使えない（2026-12-10、passkey.md §2.4）。公開サイトのページで動くスクリプトが、管理者の端末にパスキーで署名させ、セッションを別のブラウザに持ち出せるため。運営者が `sameOriginPasskeys` で許したときだけ使える。B では兄弟のサブドメインが `__Secure-wge-passkey` を植えられる。同じ名前の Cookie は 16 個まで照らすので、15 個までなら本人のログインは止まらないが、16 個以上植えられると止められる（乗っ取りにはならない。passkey.md §2.5）。A なら名前が `__Host-` で、どちらも起きない
 - フォルダに置くときの Cookie は `Path=/cms/` で、名前は `__Secure-wge-session`（`__Host-` は `Path=/` が条件のため）。根に置くときは今までどおり `__Host-wge-session`
 - **Cookie の Path は守りの境界ではない。** 同じオリジンのページは、`iframe` などを使えば Path の違う Cookie の付く要求も出せる。B で守りになるのは、公開ページでスクリプトを動かさないこと（§8.3）と、無害化（rendering.md §7）
 - `siteDir` を編集画面の公開フォルダ（または WGE のフォルダ）と同じにすると、起動しない（503。理由はエラーログ）。公開サイトの区画が編集画面の区画に置き換わり、`index.php` が拒否されて画面から直せなくなるため。1 ドメインの契約で編集画面を根に置き、`siteDir` も同じ `public_html` にする間違いを止める
@@ -300,6 +305,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - 判定は入口（`Standalone`）が、`POST /api/plugins/{id}/enable` の本文の `permissions` で行う。`Plugins::enable` は宣言とちょうど同じ権限を求めるので、`viewer-script` を持つプラグインを有効にする要求は、必ずそれを含む。断るときは 409 `same-origin` と理由。`Api` と `Plugins` は変えていない。無効にする道は断らない
 - **すでに有効なものが、設定の変更で同じオリジンになった場合は止めない**（有効にする瞬間だけを見る）。運営者が設定を変えるときは、管理者がプラグインの画面で無効にする。ページを書き直すときにスクリプトを外す形は、`Api`・`Plugins` に手を入れることになるので見送った（§8.7）
 - 前段の形（server.md §6）は公開サイトを別のオリジンで配る前提なので、この決まりは単独の形の入口だけにある
+- パスキーも同じ考えで、同じオリジンでは運営者が `sameOriginPasskeys` で許したときだけ使える（2026-12-10、passkey.md §2.4。判断は同じ `siteApart`）
 
 **2026-12-09 の持ち主の決定**：同じオリジンの形でも、WGE に同梱され、中身のハッシュが同梱のものと一致するプラグインだけは有効にできる。第三者のプラグインは上のまま。
 
@@ -542,7 +548,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 
 ### 10.9 まだのこと
 
-- passkey（WebAuthn）
+- ~~passkey（WebAuthn）~~ → 2026-12-09 に入れた（passkey.md）。パスキーは 2 段階認証を設定した人だけが登録でき、2 段階認証を外すと一緒に消える（管理者・`--reset-2fa`・`reset-second-factor.txt` も同じ）
 - 実際の認証アプリ（Google Authenticator・Microsoft Authenticator など）とスマートフォンのカメラでの読み取りは未確認（OpenCV の読み取り器で確かめただけ）
 - ~~新しい端末からのログインを知らせること（メールの仕組みがまだ無い）~~ → 2026-12-09 に入れた（メールアドレスを登録した人だけ。端末の印の Cookie で決める。mail.md §13）
 - `optional` のときに、設定していない人へ設定を勧める表示

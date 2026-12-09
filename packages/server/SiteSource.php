@@ -88,6 +88,11 @@ final class SiteSource
         // §6.3): what was done here, not the site's source. The pages themselves go out as pages.
         'wp_import_items' => 'left',
         'wp_imports' => 'left',
+        // The people's passkeys, the challenges in flight and their key (passkey.md §4): how they sign
+        // in, as their passwords are, never the site's source.
+        'passkeys' => 'left',
+        'passkey_challenges' => 'left',
+        'passkey_secrets' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */

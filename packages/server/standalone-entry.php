@@ -17,6 +17,8 @@
 //                      without it, only those that come with WebGenEngine, as it ships them (plugins.md §9)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
+//   sameOriginPasskeys true lets people sign in with passkeys where the site shares the editor's origin
+//                      (default: only where the site is apart; docs/design/passkey.md §2.4)
 //   (contact forms need no setting of their own: they send to editorUrl and answer with siteUrl, forms.md)
 //   mailFrom           the address e-mail is sent from: the notices that a form took a message, which
 //                      admins turn on in the list of messages, and those people take of a sign-in from a
@@ -54,6 +56,7 @@
 //   WGE_SITE_ANALYTICS  Google Analytics' measurement ID (G-…): every published page loads Google's tag.
 //                   Only where plugins' scripts may run (WGE_SAME_ORIGIN_SCRIPTS below, standalone.md §8.3)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
+//   WGE_SAME_ORIGIN_PASSKEYS  "1" as sameOriginPasskeys above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
 //   WGE_TIME_ZONE   as timeZone above
 //   WGE_BACKUPS     0 as backups: false above
@@ -126,6 +129,8 @@ require __DIR__ . '/Integrity.php';
 require __DIR__ . '/Security.php';
 // The uploaded files listed to be chosen again (media.md).
 require __DIR__ . '/Media.php';
+// Signing in with a passkey (docs/design/passkey.md).
+require __DIR__ . '/Passkeys.php';
 // The site's source as a zip, taken out and put back as drafts (site-export.md).
 require __DIR__ . '/Zip.php';
 require __DIR__ . '/SiteSource.php';
@@ -143,6 +148,7 @@ use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Security;
 use WebGenEngine\Server\SiteAdmin;
@@ -346,11 +352,16 @@ if (is_string($opened)) {
 // The database remembers that a list was checked with, and signs the records of the files moved aside.
 $script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIPT_FILENAME']) : false;
 $integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site, db: $db) : null;
+// Passkeys where the site is apart, or where the operator said so (passkey.md §2.4): the security
+// status says when they are on although the site shares the editor's origin.
+$sameOriginPasskeys = $setting('sameOriginPasskeys', 'WGE_SAME_ORIGIN_PASSKEYS') === '1';
+$passkeysAllowed = ($origins !== null && Standalone::siteApart($siteUrl, $origins)) || $sameOriginPasskeys;
 $security = new Security($accounts, $cron, $backups, $integrity, [
     'secondFactorRequired' => $secondFactor === 'required',
     'editorOrigins' => $origins ?? [],
     'siteUrl' => $siteUrl,
     'sameOriginScripts' => $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1',
+    'sameOriginPasskeys' => $sameOriginPasskeys,
     'siteDir' => $site,
     'siteHtaccess' => $siteHtaccess,
     'siteSkip' => $skip,
@@ -412,6 +423,8 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
 if ($cli) {
     $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron or --import-wxr <file>');
 }
+// The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added.
+$people = new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone);
 $standalone = new Standalone(
     $accounts,
     $api,
@@ -442,7 +455,11 @@ $standalone = new Standalone(
     wpImport: $wpImport,
     security: $security,
     // The people's own e-mail: a sign-in from a new browser, requests to publish (mail.md §12).
-    notices: new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone),
+    notices: $people,
+    // Signing in with a passkey, on top of the second step (passkey.md); where the site shares the
+    // editor's origin, only when the operator said so (§2.4). A passkey added is told of to the person
+    // by e-mail, in fixed words, where they confirmed an address (mail.md §14.1, passkey.md §6).
+    passkeys: new Passkeys($db, $accounts, onAdded: Passkeys::noticeBy($people), allowed: $passkeysAllowed),
     // The site's source as a zip (site-export.md): its settings as served, as site.json says them.
     siteSource: new SiteSource($api, $db, $format, $opened['data'], $site, $data, SiteAdmin::merged($operator, SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE)), $siteUrl, $timeZone),
 );

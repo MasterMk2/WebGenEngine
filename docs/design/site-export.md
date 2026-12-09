@@ -110,6 +110,7 @@ media/<16 桁>.<拡張子>        画像・PDF（含めると選んだときだ�
   - `integrity_state`（安全の状態が隔離したファイルの記録、security-status.md。`KEPT`）: サーバーのもので、サイトの中身でない
 - 2 回目に main を取り込んだとき（2026-12-10、473c594。作業のあいだに main が進んだ）に足した表も `left`: `user_mail`・`login_devices`・`mail_notices`（利用者のメールアドレス・ログインしたブラウザ・送った知らせ、mail.md §12。本人のもので、お問い合わせの受信と同じく書き出さない。`KEPT`）
 - 3 回目に main を取り込んだとき（2026-12-10、WordPress の取り込み #101 のあと）に足した表も `left`: `wp_import_items`（WordPress のどの項目がどのページになったか。`RESTORED`）・`wp_imports`（取り込みごとの記録と報告。`KEPT`）。どちらも「ここで行った取り込みの記録」で、サイトのソースではない。取り込んで作ったページそのものは、ページとして書き出す
+- パスキー（passkey.md）と合わせたときに足した表も `left`: `passkeys`・`passkey_challenges`・`passkey_secrets`（ログインの手段とその鍵。パスワードと同じく書き出さない。`KEPT`）
 - `Backups::RESTORED`（復元で戻す表＝ページ系）との関係: 戻す表はサイトの中身なので、書き出しが読むかどうかを必ず決める（試験は、`RESTORED` の表がすべて `read` か、理由を書いた `left` にあることも確かめる）。`KEPT`（戻さない表＝利用者・ログイン・サーバーの記録）は、どれも書き出さない（`left`）
 - 新しい表を足す人の手順（例：カテゴリとタグ）
   1. `Backups::RESTORED` か `KEPT` に 1 行（operations.md §3.2。今までどおり）

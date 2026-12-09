@@ -110,6 +110,37 @@ function refused(string $url, string $what, string $not = 'RAN-SCRIPT'): void
 }
 
 require __DIR__ . '/Accounts.php';
+// A software authenticator, for a passkey registered and used through Apache (passkey.md).
+require __DIR__ . '/Passkeys.php';
+require __DIR__ . '/test-passkey-authenticator.php';
+
+/**
+ * A passkey registered by the one whose cookie this is (with the password and a recovery code, given
+ * with the begin), then a sign-in with it alone, from a browser with no session, as the kit runs under
+ * Apache (passkey.md). $editor is where the editor is (with its folder).
+ */
+function passkeyRound(string $editor, string $origin, string $cookie, string $password, string $recovery, string $what): void
+{
+    $as = ['Cookie' => $cookie, 'Origin' => $origin];
+    [$begun, , $body] = http('POST', "{$editor}/api/account/passkeys/begin", ['name' => 'Apache の鍵', 'password' => $password, 'current' => $recovery], $as);
+    $options = json_decode($body, true)['publicKey'] ?? [];
+    $rpId = (string) ($options['rp']['id'] ?? '');
+    $auth = new \WebGenEngine\Server\TestAuthenticator(-7);
+    [$made, , $body] = http('POST', "{$editor}/api/account/passkeys", ['name' => 'Apache の鍵'] + $auth->register($rpId, $origin, (string) ($options['challenge'] ?? '')), $as);
+    check($begun === 200 && $made === 200 && $rpId === 'localhost', "{$what}: a passkey is registered with the password and a code ({$begun} {$made} {$body})");
+    [$status, $headers, $body] = http('POST', "{$editor}/api/login/passkey/begin", [], ['Origin' => $origin]);
+    $bound = null;
+    foreach ($headers['set-cookie'] as $c) {
+        if (preg_match('/^(wge-passkey=[A-Za-z0-9_-]{43})/', $c, $m) === 1) {
+            $bound = $m[1];
+        }
+    }
+    $challenge = (string) (json_decode($body, true)['publicKey']['challenge'] ?? '');
+    [$status, $headers, $body] = http('POST', "{$editor}/api/login/passkey", $auth->signIn($rpId, $origin, $challenge, (string) ($options['user']['id'] ?? '')), ['Cookie' => (string) $bound, 'Origin' => $origin]);
+    $session = cookieFrom($headers);
+    [$ping] = http('GET', "{$editor}/api/ping", null, ['Cookie' => (string) $session]);
+    check($bound !== null && $status === 200 && $session !== null && $ping === 200, "{$what}: and signs in alone, through index.php ({$status} {$ping} {$body})");
+}
 
 /**
  * Sets up the second step of signing in for the one whose cookie this is (required unless the
@@ -291,6 +322,7 @@ $cookieA = enroll($a, $a, (string) $cookieA, 'chief-password-1', 'A');
 check($status === 401 && (json_decode($body, true)['reason'] ?? null) === 'code-needed', "A: from then on, the password asks for the code ({$status})");
 [$status, $headers] = http('POST', "{$a}/api/login", ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $GLOBALS['recoveryCodes'][0] ?? ''], ['Origin' => $a]);
 check($status === 200 && cookieFrom($headers) !== null, "A: and the password with a code signs in (a recovery code here) ({$status})");
+passkeyRound($a, $a, (string) $cookieA, 'chief-password-1', (string) ($GLOBALS['recoveryCodes'][1] ?? ''), 'A');
 [$status, , $body] = http('GET', "{$siteA}/contact.php");
 check($status === 200 && str_contains($body, 'FORM-RAN'), "A: the site's own form keeps running ({$status})");
 check(str_contains(implode("\n", $headers['set-cookie']), 'Path=/; HttpOnly; SameSite=Strict'), 'A: the cookie is the root\'s');
@@ -352,6 +384,13 @@ foreach ($probes as $probe) {
 $cookieB = cookieFrom($headers);
 check($status === 200 && $cookieB !== null && str_contains(implode("\n", $headers['set-cookie']), 'Path=/cms/;'), "B: the first admin, the cookie kept to /cms/ ({$status})");
 $cookieB = enroll("{$b}/cms", $b, (string) $cookieB, 'chief-password-1', 'B (in the folder)');
+// The site shares the editor's origin: no passkeys unless the operator says so (passkey.md §2.4).
+// (Names of their own: $body still holds the setup's answer, which the next checks read.)
+[$pkStatus, , $pkBody] = http('POST', "{$b}/cms/api/account/passkeys/begin", ['name' => 'x', 'password' => 'chief-password-1', 'current' => (string) ($GLOBALS['recoveryCodes'][0] ?? '')], ['Cookie' => (string) $cookieB, 'Origin' => $b]);
+[$pkStatus2] = http('POST', "{$b}/cms/api/login/passkey/begin", [], ['Origin' => $b]);
+check($pkStatus === 409 && (json_decode($pkBody, true)['reason'] ?? null) === 'passkey-same-origin' && $pkStatus2 === 409, "B: the site shares the editor's origin, so no passkeys by default ({$pkStatus} {$pkStatus2})");
+setSetting("/var/www/b/cms/{$homeB}/settings.php", "'sameOriginScripts' => false", "'sameOriginScripts' => false,\n    'sameOriginPasskeys' => true");
+passkeyRound("{$b}/cms", $b, (string) $cookieB, 'chief-password-1', (string) ($GLOBALS['recoveryCodes'][1] ?? ''), 'B (in the folder, sameOriginPasskeys true)');
 check((json_decode($body, true)['siteHtaccess'] ?? null) === 'written' && str_contains((string) @file_get_contents('/var/www/b/.htaccess'), '# BEGIN WebGenEngine'), "B: the site's .htaccess (the parent of the editor's folder) has the block; the editor's folders are not the site's scripts");
 // Scripts put in the site's folder afterwards (by mistake, or by someone who could write there).
 foreach (['evil.php', 'evil.phtml'] as $name) {
@@ -737,6 +776,8 @@ $secB = json_decode($body, true);
 $foundB = array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . ($f['what'] ?? $f['kind']), $itemOf($secB, 'files')['findings'] ?? []);
 check($status === 200 && array_diff(['home:index.php:script', 'data:plugins/index.php:script', 'public:evil.php:script', 'public:evil.PHP:script'], $foundB) === [] && ($itemOf($secB, 'files')['level'] ?? null) === 'alert', "B: the scripts left in its folders are found ({$status}): " . json_encode($foundB));
 check(($itemOf($secB, 'same-origin')['state'] ?? null) === 'allowed' && ($itemOf($secB, 'same-origin')['level'] ?? null) === 'notice', 'B: one origin with sameOriginScripts: a notice');
+// The entry hands the operator's sameOriginPasskeys (set above for B's passkeys) to the status (passkey.md §5).
+check(($itemOf($secB, 'same-origin')['passkeys'] ?? null) === true && !isset($itemOf($sec, 'same-origin')['passkeys']), 'B: and with sameOriginPasskeys, it says passkeys are let in there too (D, apart, does not)');
 refused("{$wgeB}/checksums.json", 'B: the list of files, inside the public folder', 'sha256');
 // D: a file of the kit changed, scripts put in the WebGenEngine folder and the public folder.
 $cssD = "{$homeDirD}/packages/editor/editor.css";
@@ -995,6 +1036,25 @@ $new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
 $text = $new === [] ? '' : $caughtText((string) file_get_contents($new[0]));
 check($status === 200 && count($headers['set-cookie']) === 2 && cookieFrom($headers) !== null && preg_grep('/^wge-device=/', $headers['set-cookie']) !== [], 'D: a sign-in from a new browser: the session and the mark, each its own Set-Cookie line through Apache');
 check(count($new) === 1 && str_contains($text, '新しい端末からログインがありました') && str_contains($text, '端末：Windows の Chrome') && str_contains($text, "{$d}/editor/account.html"), 'D: and its notice through mail()');
+// Passkeys, as the entry wires them to the notices (passkey.md §6): a passkey added is told of to
+// chief, whose address is confirmed, in fixed words without its name; signing in with it from a
+// browser not seen before is told of too, and the browser gets its mark.
+$asD = ['Cookie' => (string) cookieFrom($headers), 'Origin' => $d];
+$before = glob('/tmp/wge-mail/*.eml') ?: [];
+[$begun, , $body] = http('POST', "{$d}/api/account/passkeys/begin", ['password' => 'chief-password-1', 'current' => $codesD[4] ?? ''], $asD);
+$optionsD = json_decode($body, true)['publicKey'] ?? [];
+$authD = new \WebGenEngine\Server\TestAuthenticator(-7);
+[$made] = http('POST', "{$d}/api/account/passkeys", ['name' => 'D の鍵'] + $authD->register('localhost', $d, (string) ($optionsD['challenge'] ?? '')), $asD);
+$new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+$text = $new === [] ? '' : $caughtText((string) file_get_contents($new[0]));
+check($begun === 200 && $made === 200 && count($new) === 1 && str_contains($text, 'このアカウントにパスキーが追加されました') && !str_contains($text, 'D の鍵'), "D: a passkey added is told of through mail(), in fixed words without its name ({$begun} {$made} " . count($new) . ')');
+[, $headers, $body] = http('POST', "{$d}/api/login/passkey/begin", [], ['Origin' => $d]);
+$boundD = (string) (preg_replace('/;.*$/s', '', (string) (array_values(preg_grep('/^wge-passkey=/', $headers['set-cookie']))[0] ?? '')));
+$before = glob('/tmp/wge-mail/*.eml') ?: [];
+[$status, $headers] = http('POST', "{$d}/api/login/passkey", $authD->signIn('localhost', $d, (string) (json_decode($body, true)['publicKey']['challenge'] ?? ''), (string) ($optionsD['user']['id'] ?? '')), ['Cookie' => $boundD, 'Origin' => $d, 'User-Agent' => $iphone]);
+$new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+$text = $new === [] ? '' : $caughtText((string) file_get_contents($new[0]));
+check($status === 200 && count($headers['set-cookie']) === 2 && cookieFrom($headers) !== null && preg_grep('/^wge-device=/', $headers['set-cookie']) !== [] && count($new) === 1 && str_contains($text, '新しい端末からログインがありました') && str_contains($text, '端末：iPhone の Safari'), "D: signing in with the passkey from a browser not seen before: told of through mail(), the session and the mark each its own Set-Cookie line ({$status} " . count($new) . ')');
 // The operator writes smtp in settings.php: the next notice goes through it, encrypted and signed into.
 $fakeLog = '/tmp/wge-smtp/heard.jsonl';
 $fake = proc_open([PHP_BINARY, __DIR__ . '/fixtures/fake-smtp.php', $fakeLog, (string) json_encode(['cert' => '/tmp/wge-smtp/localhost.pem', 'auth' => ['noreply@example.jp', 'smtp-secret-1'], 'connections' => 1, 'wait' => 60])], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $fakePipes);

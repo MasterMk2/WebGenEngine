@@ -331,6 +331,23 @@ final class Accounts
         return ['ok' => true, 'token' => $this->newSession($key, $agent, $second), 'account' => self::account($key, (string) $user['role'])];
     }
 
+    /**
+     * A session for someone whose passkey was just verified (Passkeys.php, passkey.md §2.2): it
+     * counts as both steps, as a password with a code does, and the name's failures are cleared as
+     * that clears them. Null when there is no such person or they are disabled.
+     *
+     * @return array{token: string, account: array}|null
+     */
+    public function openVerified(string $name, string $agent = ''): ?array
+    {
+        $user = $this->row('SELECT role, disabled FROM users WHERE name = ?', [$name]);
+        if ($user === null || (int) $user['disabled'] === 1) {
+            return null;
+        }
+        $this->run('DELETE FROM login_attempts WHERE name = ?', [$name]);
+        return ['token' => $this->newSession($name, $agent, true), 'account' => self::account($name, (string) $user['role'])];
+    }
+
     // One's own new password needs the one in use, and ends every session of theirs; the one
     // asking gets a new session (signing in again, in effect), marked as theirs was ($token's):
     // never more than it was, so a session that did not pass the second step does not become one.
@@ -408,6 +425,16 @@ final class Accounts
         $this->run('INSERT OR IGNORE INTO session_info (token_hash, agent, second) VALUES (?, \'\', 0)', [$hash]);
         $this->run('UPDATE session_info SET confirmed_at = ? WHERE token_hash = ?', [($this->now)(), $hash]);
         return ['ok' => true, 'until' => ($this->now)() + self::REAUTH_MS];
+    }
+
+    /**
+     * One's password, and a code of one's second step if one has it, checked and counted as signing
+     * in is, without opening the window confirmIdentity opens: for one weighty change at a time
+     * (adding a passkey, passkey.md §2.8). Answers ok, or why not.
+     */
+    public function checkOwn(string $name, string $password, ?string $current = null): array
+    {
+        return $this->checkOwnPassword($name, $password, $current);
     }
 
     /** Whether the session with this token confirmed who it is within REAUTH_MS. */

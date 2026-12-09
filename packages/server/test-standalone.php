@@ -322,6 +322,14 @@ $ways = [
     ['POST', '/api/notices/confirm', 'edit'],
     ['POST', '/api/notices/choices', 'edit'],
     ['GET', '/api/notices/mail', 'admin'],
+    // Passkeys (passkey.md §3): signing in with one, one's own, and an admin taking someone's off.
+    ['POST', '/api/login/passkey/begin', 'open'],
+    ['POST', '/api/login/passkey', 'open'],
+    ['GET', '/api/account/passkeys', 'signed-in'],
+    ['POST', '/api/account/passkeys/begin', 'signed-in'],
+    ['POST', '/api/account/passkeys', 'signed-in'],
+    ['POST', '/api/account/passkeys/1/delete', 'signed-in'],
+    ['POST', '/api/users/nobody/passkeys', 'admin'],
     ['GET', '/api/setup', 'open'],
     ['POST', '/api/setup/check', 'open'],
     ['POST', '/api/setup', 'open'],
@@ -390,6 +398,8 @@ $outside = [
     ['GET', '/api/account/second-factor/begin'], ['POST', '/api/account'], ['POST', '/api/account/second-factor/enable'],
     ['POST', '/api/account/sessions/0123/end'], ['POST', '/api/account/sessions/0123456789ABCDEF/end'], ['GET', '/api/account/sessions'],
     ['GET', '/api/settings/name'], ['PUT', '/api/theme'], ['POST', '/api/site'], ['GET', '/api/editions/site/theme'], ['POST', '/api/types/dry-run'],
+    // Passkeys: no GET of the sign-in, no number that is not one, no name that is not one, no list of another's.
+    ['GET', '/api/login/passkey'], ['POST', '/api/account/passkeys/x/delete'], ['POST', '/api/users/Admin/passkeys'], ['GET', '/api/users/nobody/passkeys'],
 ];
 foreach ($outside as [$method, $path]) {
     [$status] = $req($method, $path, $method === 'POST' ? [] : null, 'admin');
