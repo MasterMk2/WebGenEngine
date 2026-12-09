@@ -64,7 +64,8 @@ function removeTree(string $dir): void
     }
     if (is_dir($dir)) {
         rmdir($dir);
-    } elseif (is_file($dir)) {
+    } elseif (file_exists($dir)) {
+        // A file, or a named pipe the review's cases make.
         unlink($dir);
     }
 }
@@ -298,7 +299,7 @@ file_put_contents("{$home}/settings.php", $settingsPhp);
 
 // The public folder: its own two by their parts, then scripts and what changes how PHP runs.
 file_put_contents("{$public}/index.php", $indexPhp('../../elsewhere/wge-0123456789abcdef'));
-file_put_contents("{$public}/.htaccess", "# the server's own\nAddHandler x-httpd-php83 .php\n\n" . Htaccess::editor());
+file_put_contents("{$public}/.htaccess", "# the server's own\nOptions +FollowSymLinks\nHeader always set X-Robots-Tag noindex\n\n" . Htaccess::editor());
 put("{$public}/favicon.ico", 'icon');
 put("{$public}/index.html", 'the server\'s first page');
 put("{$public}/.user.ini", "memory_limit = 256M\n");
@@ -329,7 +330,7 @@ put("{$data}/quarantine/old.php", '<?php');
 put("{$data}/.user.ini", "auto_append_file=\"/tmp/y\"\n");
 file_put_contents("{$data}/.htaccess", "Require all granted\n");
 $checked = $integrity->check('screen');
-check(found($checked) === ['data:.user.ini:unknown:config', 'data:plugins/p/.htaccess:unknown:config', 'data:x.php:unknown:script', 'home:data/.htaccess:changed'], 'the data folder: a script, a .htaccess that is not WebGenEngine\'s refusal, a .user.ini; its own .htaccess changed (on the list); not the backups\' .htaccess, pictures, nor the quarantine: ' . json_encode(found($checked)));
+check(found($checked) === ['data:.user.ini:unknown:config', 'data:plugins/p/.htaccess:unknown:config', 'data:quarantine/old.php:unknown:quarantine', 'data:x.php:unknown:script', 'home:data/.htaccess:changed'], 'the data folder: a script, a .htaccess that is not WebGenEngine\'s refusal, a .user.ini, a stranger in the quarantine; its own .htaccess changed (on the list); not the backups\' .htaccess nor pictures: ' . json_encode(found($checked)));
 foreach (['x.php', 'backups/.htaccess', 'plugins/p/.htaccess', 'plugins/p/plugin.json', 'media/a.jpg', 'quarantine/old.php', '.user.ini'] as $rel) {
     unlink("{$data}/{$rel}");
 }
@@ -814,6 +815,295 @@ $stop = serve(8925, "{$kitPublic}/index.php", []);
 $stop();
 check($status === 401 && $status2 === 401 && $status3 === 200 && ($headers['cache-control'] ?? null) === 'no-store, private' && ($headers2['cache-control'] ?? null) === 'no-store, private' && ($headers3['cache-control'] ?? null) === 'no-store, private', "through the kit's index.php: ping, the security status and the editor, never kept by a cache ({$status} {$status2} {$status3})");
 removeTree("{$kitHome}/packages/server/dropped.php");
+
+// ------------------------------------------------- part 7: the security review of 2026-12-10 (§4.6)
+
+// Each case on the code before the review failed (throwing, dying, hanging, or finding nothing): what
+// throws is caught here as a failure, and what dies or hangs runs in a child process with a limit of
+// memory and time. What depends on file permissions runs as an unprivileged user (root reads anything).
+$try = static function (string $what, \Closure $run): mixed {
+    try {
+        return $run();
+    } catch (\Throwable $e) {
+        check(false, "{$what}: threw " . $e::class . ': ' . $e->getMessage());
+        return null;
+    }
+};
+$fresh = static fn (string $name): array => makeKit("{$tmp}/review/{$name}", $packages, $indexPhp, $settingsPhp);
+file_put_contents("{$tmp}/child.php", <<<'PHP'
+<?php
+// A check in a process of its own (test-security.php part 7): args: server folder, home, public ("-"),
+// data, site ("-"), and what to do: "check", "quarantine=<path>" or "site".
+declare(strict_types=1);
+[, $server, $home, $public, $data, $site, $do] = $argv;
+foreach (['Htaccess', 'Integrity', 'Accounts', 'Cron', 'Backups', 'Security'] as $class) {
+    require "{$server}/{$class}.php";
+}
+use WebGenEngine\Server\Integrity;
+use WebGenEngine\Server\Security;
+$in = new Integrity($home, $public === '-' ? null : $public, $data, $site === '-' ? null : $site);
+$flags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
+if ($do === 'check') {
+    $c = $in->check('child');
+    echo json_encode(array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'] . (isset($f['what']) ? ':' . $f['what'] : ''), $c['findings'] ?? []), $flags), "\n";
+} elseif (str_starts_with($do, 'quarantine=')) {
+    $path = substr($do, 11);
+    foreach ($in->check('child')['findings'] as $f) {
+        if ($f['path'] === $path) {
+            echo json_encode(@$in->quarantine($f['id'], 'child'), $flags), "\n";
+        }
+    }
+} else {
+    // The site's folder, read as the security status reads it (before the review: a private method).
+    $site = $site === '-' ? '' : $site;
+    if (method_exists(Security::class, 'siteState')) {
+        $state = Security::siteState($site, 'auto', []);
+    } else {
+        $db = new PDO('sqlite::memory:');
+        $s = new Security(new WebGenEngine\Server\Accounts($db), new WebGenEngine\Server\Cron($db, $data), new WebGenEngine\Server\Backups($db, $data, $site), $in, ['siteDir' => $site, 'siteHtaccess' => 'auto']);
+        $state = (new ReflectionMethod(Security::class, 'siteScriptsItem'))->invoke($s);
+    }
+    echo json_encode($state, $flags), "\n";
+}
+PHP);
+/** The child's [exit code, what it printed (decoded), what it said on stderr]; as "nobody" when asked and run as root. */
+$child = static function (array $kit, string $do = 'check', ?string $site = null, bool $unprivileged = false, int $seconds = 20) use ($tmp): array {
+    $cmd = ['timeout', (string) $seconds, PHP_BINARY, '-d', 'memory_limit=128M', '-d', 'display_errors=stderr', "{$tmp}/child.php", __DIR__, $kit[0], $kit[1] ?? '-', $kit[2], $site ?? '-', $do];
+    if ($unprivileged && function_exists('posix_geteuid') && posix_geteuid() === 0) {
+        $cmd = ['su', '-s', '/bin/sh', 'nobody', '-c', implode(' ', array_map('escapeshellarg', $cmd))];
+    }
+    $p = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', ['PATH' => (string) getenv('PATH')]);
+    fclose($pipes[0]);
+    $out = (string) stream_get_contents($pipes[1]);
+    $err = (string) stream_get_contents($pipes[2]);
+    return [proc_close($p), json_decode(trim($out), true), trim($err)];
+};
+$readable = static function (string $dir): void {
+    // So that "nobody" can read and write where the case needs it (the kits are root's here).
+    exec('chmod -R a+rwX ' . escapeshellarg($dir));
+};
+
+// 1-A: a file name that is not UTF-8 (Shift_JIS 「メモ.txt」, and an attacker's "\xff.php"): the check
+// goes on, the names are shown escaped and the files can be moved aside and back by their bytes.
+[$h, $p, $d] = $fresh('names');
+$named = new Integrity($h, $p, $d, null, $now);
+put("{$h}/\x83\x81\x83\x82.txt", 'memo');
+put("{$p}/\xff.php", '<?php echo 1;');
+$checked = $try('1-A a name that is not UTF-8', static fn (): array => $named->check('screen'));
+check(found($checked ?? []) === ['home:\x83\x81\x83\x82.txt:unknown:other', 'public:\xFF.php:unknown:script'], '1-A names that are not UTF-8 are found, shown with \xNN: ' . json_encode(found($checked ?? []), JSON_INVALID_UTF8_SUBSTITUTE));
+$state = json_decode((string) @file_get_contents("{$d}/integrity.json"), true);
+check(is_array($state) && in_array(bin2hex("\xff.php"), array_column($state['findings'] ?? [], 'pathHex'), true), '1-A the last result is kept, with the bytes of the name');
+$moved = $try('1-A moving aside a file whose name is not UTF-8', static fn (): array => $named->quarantine((string) idOf($checked ?? [], 'public', '\xFF.php'), 'chief'));
+check(($moved['ok'] ?? false) === true && !file_exists("{$p}/\xff.php"), '1-A it is moved aside by its id');
+$back = $try('1-A putting it back', static fn (): array => $named->restore((string) ($moved['quarantined']['id'] ?? ''), 'chief'));
+check(($back['ok'] ?? false) === true && is_file("{$p}/\xff.php"), '1-A and put back under its own bytes');
+// Through the way in: the status and the summary answer (before: 500), the name in letters.
+put("{$home}/\xfe-review.txt", 'x');
+[, $h2] = $gate->handle('POST', '/api/login', json_encode(['name' => 'admin', 'password' => 'admin-password-1']), $json);
+preg_match('/^wge-session=([^;]*)/', $h2['Set-Cookie'] ?? '', $m);
+$cookies['admin'] = $m[1] ?? '';
+[$status, $reply] = $try('1-A the status through the way in', static fn (): array => $as('admin', 'GET', '/api/security')) ?? [0, null];
+[$status2, $reply2] = $try('1-A the summary through the way in', static fn (): array => $as('admin', 'GET', '/api/security/summary')) ?? [0, null];
+check($status === 200 && is_array($reply) && str_contains(json_encode($reply), '\\\\xFE-review.txt') && $status2 === 200 && ($reply2['alerts'] ?? 0) >= 1, "1-A the status and the summary answer with such a name ({$status} {$status2})");
+unlink("{$home}/\xfe-review.txt");
+// A check that stops anyhow: the screen, the mark and cron still say something (the files item an
+// alert that says so), and cron keeps the rest of its run. (Why it stopped goes to the error log.)
+ini_set('error_log', "{$tmp}/error.log");
+$stopping = new Integrity($h, $p, $d, null, $now);
+(new ReflectionProperty(Integrity::class, 'now'))->setValue($stopping, static function (): int {
+    throw new RuntimeException('the check stopped');
+});
+$sec = new Security($accounts, $cron, $backups, $stopping, $setup, $now);
+$report = $try('1-A the status while the check stops', static fn (): array => $sec->report());
+$filesItem = $report === null ? null : $item($report, 'files');
+check(($filesItem['level'] ?? null) === 'alert' && ($filesItem['state'] ?? null) === 'error', '1-A the files item says the check could not be made, as an alert: ' . json_encode($filesItem));
+$summary = $try('1-A the summary while the check stops', static fn (): array => $sec->summary());
+check(($summary['alerts'] ?? 0) >= 1, '1-A the mark counts it');
+$step = $try('1-A cron while the check stops', static fn (): array => $sec->cronStep());
+check(($step['integrity']['error'] ?? null) === 'the check stopped' && !isset($step['errors']), '1-A cron records why, among what it did, not as an error it prints: ' . json_encode($step));
+// The entry's --cron with such a name: quiet, exit 0, the count in its record (before: exit 1 every run, the record lost).
+put("{$kitHome}/\x83\x81\x83\x82.txt", 'memo');
+@unlink("{$kitData}/integrity.json");
+[$code, $out, $err] = $run(["{$kitPublic}/index.php", '--cron']);
+$report = json_decode((string) $kdb->query('SELECT report FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetchColumn(), true);
+check($code === 0 && $out === '' && $err === '' && ($report['integrity'] ?? null) === ['findings' => 1] && !isset($report['errors']), "1-A index.php --cron with a name that is not UTF-8: quiet, the count in its record ({$code} {$out}{$err}) " . json_encode($report));
+unlink("{$kitHome}/\x83\x81\x83\x82.txt");
+
+// 1-S: files read without a limit (300 MB, empty): the check reads none of them through, and tells of them.
+[$h, $p, $d] = $big = $fresh('big');
+foreach (["{$d}/sub/.htaccess", "{$p}/sub/.user.ini", "{$h}/settings.php"] as $file) {
+    if (!is_dir(dirname($file))) {
+        mkdir(dirname($file), 0775, true);
+    }
+    $f = fopen($file, 'w');
+    ftruncate($f, 300 * 1024 * 1024);
+    fclose($f);
+}
+[$code, $got, $err] = $child($big);
+check($code === 0 && is_array($got) && array_diff(['data:sub/.htaccess:unknown:config', 'public:sub/.user.ini:unknown:config', 'home:settings.php:settings'], $got) === [], "1-S files of 300 MB, under 128 MB of memory: the check ends and tells of them ({$code}) " . json_encode($got) . ' ' . substr($err, 0, 160));
+mkdir("{$tmp}/review/big-site", 0775, true);
+$f = fopen("{$tmp}/review/big-site/.htaccess", 'w');
+ftruncate($f, 300 * 1024 * 1024);
+fclose($f);
+[$code, $got, $err] = $child($big, 'site', "{$tmp}/review/big-site");
+check($code === 0 && ($got['state'] ?? null) === 'changed' && ($got['level'] ?? null) === 'alert', "1-S the site's .htaccess of 300 MB: read no further than a .htaccess ever is, told of ({$code}) " . json_encode($got) . ' ' . substr($err, 0, 160));
+removeTree("{$tmp}/review/big");
+removeTree("{$tmp}/review/big-site");
+
+// 1-H: a named pipe where a .user.ini or a .htaccess is looked for: never opened (it would wait forever).
+if (function_exists('posix_mkfifo')) {
+    [$h, $p, $d] = $pipes = $fresh('fifo');
+    mkdir("{$p}/sub", 0775, true);
+    mkdir("{$d}/sub", 0775, true);
+    posix_mkfifo("{$p}/sub/.user.ini", 0644);
+    posix_mkfifo("{$d}/sub/.htaccess", 0644);
+    $t = microtime(true);
+    [$code, $got] = $child($pipes, 'check', null, false, 10);
+    check($code === 0 && microtime(true) - $t < 9 && is_array($got) && array_diff(['public:sub/.user.ini:special', 'data:sub/.htaccess:special'], $got) === [], sprintf('1-H named pipes are told of, never read (%d after %.1fs) %s', $code, microtime(true) - $t, json_encode($got)));
+    removeTree("{$tmp}/review/fifo");
+}
+
+// 2: lines outside WebGenEngine's block of the editor's .htaccess that make another file run, or the
+// block not apply; the site's own redirects are fine, a handler outside its block is not.
+[$h, $p, $d] = $fresh('outside');
+$out2 = new Integrity($h, $p, $d, null, $now);
+$whats = static function (?array $checked): array {
+    foreach ($checked['findings'] ?? [] as $f) {
+        if ($f['kind'] === 'outside') {
+            return array_column($f['detail'] ?? [], 'what');
+        }
+    }
+    return [];
+};
+file_put_contents("{$p}/.htaccess", "RewriteEngine On\nRewriteRule ^logo\\.jpg$ - [L]\n" . Htaccess::editor() . "\n<Files \"logo.jpg\">\nSetHandler application/x-httpd-php\nRequire all granted\n</Files>\nphp_value auto_prepend_file /srv/site/logo.jpg\nOptions +ExecCGI\n");
+$checked = $try('2 lines outside the block', static fn (): array => $out2->check('screen'));
+check($whats($checked) === ['RewriteEngine', 'RewriteRule', 'SetHandler', '<Files> Require all granted', 'php_value', 'Options'], '2 handlers, rewriting, a <Files> that grants, PHP settings and CGI outside the block are told of: ' . json_encode($whats($checked)));
+file_put_contents("{$p}/.htaccess", "<IfModule mod_nothing.c>\n" . Htaccess::editor() . "</IfModule>\n");
+check($whats($try('2 the block in a section', static fn (): array => $out2->check('screen'))) === ['<IfModule>'], '2 the block inside a section that may not hold is told of');
+file_put_contents("{$p}/.htaccess", Htaccess::editor() . "RewriteEngine Off\n");
+check($whats($try('2 rewriting off after the block', static fn (): array => $out2->check('screen'))) === ['RewriteEngine'], '2 rewriting turned off after the block is told of');
+file_put_contents("{$p}/.htaccess", "# the server's\nOptions -ExecCGI +FollowSymLinks\nHeader set X-A b\n" . Htaccess::editor());
+check(($try('2 harmless lines', static fn (): array => $out2->check('screen'))['findings'] ?? null) === [], '2 harmless lines outside the block: nothing');
+mkdir("{$tmp}/review/outside-site", 0775, true);
+file_put_contents("{$tmp}/review/outside-site/.htaccess", "RewriteEngine On\nRewriteRule ^old$ /new [R=301,L]\n" . Htaccess::site());
+[, $redirects] = $child([$h, $p, $d], 'site', "{$tmp}/review/outside-site");
+file_put_contents("{$tmp}/review/outside-site/.htaccess", Htaccess::site() . "AddHandler application/x-httpd-php .jpg\n");
+[, $handler] = $child([$h, $p, $d], 'site', "{$tmp}/review/outside-site");
+check(($redirects['state'] ?? null) === 'ok' && ($handler['state'] ?? null) === 'outside' && ($handler['level'] ?? null) === 'alert' && array_column($handler['detail'] ?? [], 'what') === ['AddHandler'], "2 the site's redirects are its own; a handler outside its block is told of: " . json_encode([$redirects, $handler]));
+
+// 3: the quarantine holds what WebGenEngine puts there, nothing else; its .htaccess is written again.
+[$h, $p, $d] = $fresh('quarantine');
+$q3 = new Integrity($h, $p, $d, null, $now);
+mkdir("{$d}/quarantine/sub", 0775, true);
+file_put_contents("{$d}/quarantine/.htaccess", "RewriteEngine Off\nRequire all granted\n");
+foreach (['0123456789abcdef.bin', '0123456789abcdef.json', '.lock', '0123456789abcdef.json.wge-01234567', 'x.php', 'sub/y.txt'] as $name) {
+    file_put_contents("{$d}/quarantine/{$name}", 'x');
+}
+$checked = $try('3 the quarantine', static fn (): array => $q3->check('screen'));
+check(found($checked ?? []) === ['data:quarantine/.htaccess:changed', 'data:quarantine/sub/y.txt:unknown:quarantine', 'data:quarantine/x.php:unknown:quarantine'], '3 in the quarantine, a .htaccess that grants and files WebGenEngine did not put there are told of: ' . json_encode(found($checked ?? [])));
+check(($try('3 moving aside', static fn (): array => $q3->quarantine((string) idOf($checked ?? [], 'data', 'quarantine/x.php'), 'chief'))['ok'] ?? false) === true && file_get_contents("{$d}/quarantine/.htaccess") === Htaccess::denyAll(), '3 a move writes its .htaccess again');
+
+// 4: a folder that can be entered but not listed (0111): told of (Apache still serves what is in it).
+[$h, $p, $d] = $dark = $fresh('unlisted');
+mkdir("{$p}/x", 0755);
+file_put_contents("{$p}/x/evil.php", '<?php');
+mkdir("{$d}/y", 0755);
+chmod("{$p}/x", 0111);
+chmod("{$d}/y", 0111);
+[$code, $got, $err] = $child($dark, 'check', null, true);
+chmod("{$p}/x", 0755);
+chmod("{$d}/y", 0755);
+check($code === 0 && is_array($got) && array_diff(['public:x:unreadable', 'data:y:unreadable'], $got) === [], "4 folders that cannot be listed are told of ({$code}) " . json_encode($got) . ' ' . substr($err, 0, 160));
+
+// 5: a .user.ini read as PHP reads it: a value in quotes that starts with a space, one past the end of
+// what is read (9 MB of comments first), one that does not parse; none for one that adds nothing.
+[$h, $p, $d] = $fresh('ini');
+$q5 = new Integrity($h, $p, $d, null, $now);
+$ini = static function (string $text) use ($p, $q5, $try): array {
+    file_put_contents("{$p}/.user.ini", $text);
+    return found($try('5 a .user.ini', static fn (): array => $q5->check('screen')) ?? []);
+};
+$config = ['public:.user.ini:unknown:config'];
+check($ini("auto_prepend_file = \" x.png\"\n") === $config, '5 a value in quotes that starts with a space adds a file');
+check($ini(str_repeat(';' . str_repeat('x', 98) . "\n", 92000) . "auto_prepend_file = x.png\n") === $config, '5 one past 9 MB of comments is told of (not read through: taken as one that adds)');
+check($ini("AUTO_APPEND_FILE=y\n") === $config && $ini("a = {\n[x\n") === $config, '5 in capitals, and one that does not parse, are told of');
+check($ini("memory_limit = 256M\nauto_prepend_file = \"\"\n") === [], '5 one that adds nothing: nothing');
+
+// 6: a limit for each place, the most exposed first: what fills the WebGenEngine folder does not hide
+// the public folder, the backups' pictures do not count, and a place not looked through is an alert.
+[$h, $p, $d] = $fresh('budget');
+for ($i = 0; $i < 30; $i++) {
+    touch(sprintf('%s/._%05d', $h, $i));
+    put(sprintf('%s/backups/media/%016x.jpg', $d, $i), 'p');
+}
+put("{$d}/backups/media/x.php", '<?php');
+put("{$p}/sub/evil.php", '<?php');
+$q6 = new Integrity($h, $p, $d, null, $now, lookAt: 10);
+$checked = $try('6 limits', static fn (): array => $q6->check('screen'));
+$got = found($checked ?? []);
+check(in_array('public:sub/evil.php:unknown:script', $got, true) && in_array('data:backups/media/x.php:unknown:script', $got, true) && in_array('home::incomplete', $got, true) && !in_array('data::incomplete', $got, true), '6 the public folder and the backups\' pictures looked through though the WebGenEngine folder is full: ' . json_encode($got));
+$level = $try('6 the level', static fn (): array => (new Security($accounts, $cron, $backups, $q6, $setup, $now))->report());
+check(($level === null ? null : $item($level, 'files')['level']) === 'alert', '6 a place not looked through to its end is an alert');
+
+// 7: the list and the last result both taken away, or the last result made empty: still told of.
+[$h, $p, $d] = $fresh('gone');
+$q7 = $try('7 with the database', static fn (): Integrity => new Integrity($h, $p, $d, null, $now, db: PageStore::openDatabase('sqlite::memory:')));
+if ($q7 instanceof Integrity) {
+    $q7->check('screen');
+    $listText = (string) file_get_contents("{$h}/checksums.json");
+    unlink("{$h}/checksums.json");
+    unlink("{$d}/integrity.json");
+    check(found($q7->check('screen')) === ['home:checksums.json:list-missing'], '7 both taken away: the database remembers a list was checked with');
+    file_put_contents("{$h}/checksums.json", $listText);
+}
+$q7b = new Integrity($h, $p, $d, null, $now);
+$q7b->check('screen');
+unlink("{$h}/checksums.json");
+file_put_contents("{$d}/integrity.json", '{}');
+check(found($try('7 an empty last result', static fn (): array => $q7b->check('screen')) ?? []) === ['home:checksums.json:list-missing'], '7 a last result that does not read is taken as one checked with a list');
+
+// 8: a last result dated after now is not taken (it would hold the next check off).
+[$h, $p, $d] = $fresh('future');
+$q8 = new Integrity($h, $p, $d, null, $now);
+$q8->check('screen');
+$st = json_decode((string) file_get_contents("{$d}/integrity.json"), true);
+$st['at'] = $clock + 10 * 365 * 86_400_000;
+file_put_contents("{$d}/integrity.json", json_encode($st));
+put("{$p}/sub/evil.php", '<?php');
+check(in_array('public:sub/evil.php:unknown:script', found($try('8 the summary', static fn (): array => $q8->recent(3_600_000, 'summary')) ?? []), true), '8 the summary checks again');
+file_put_contents("{$d}/integrity.json", json_encode($st));
+check(($try('8 cron', static fn (): array => (new Security($accounts, $cron, $backups, $q8, $setup, $now))->cronStep())['integrity']['findings'] ?? 0) === 1, '8 cron checks again');
+
+// 9: a record written into the quarantine by hand (not signed by this server) is neither listed nor put back.
+[$h, $p, $d] = $fresh('forged');
+$q9 = $try('9 with the database', static fn (): Integrity => new Integrity($h, $p, $d, null, $now, db: PageStore::openDatabase('sqlite::memory:')));
+if ($q9 instanceof Integrity) {
+    $q9->check('screen');
+    put("{$d}/quarantine/aaaaaaaaaaaaaaaa.bin", "auto_prepend_file = x.png\n");
+    file_put_contents("{$d}/quarantine/aaaaaaaaaaaaaaaa.json", json_encode(['v' => 1, 'id' => 'aaaaaaaaaaaaaaaa', 'scope' => 'public', 'path' => '.user.ini', 'sha256' => hash('sha256', "auto_prepend_file = x.png\n"), 'bytes' => 26, 'at' => $clock, 'by' => 'admin']));
+    check($q9->quarantined() === [] && $q9->restore('aaaaaaaaaaaaaaaa', 'admin') === ['ok' => false, 'reason' => 'no-quarantine'] && !file_exists("{$p}/.user.ini"), '9 a record written by hand is neither listed nor put back');
+    put("{$p}/own.php", '<?php');
+    $done = $q9->quarantine((string) idOf($q9->check('screen'), 'public', 'own.php'), 'chief');
+    check(count($q9->quarantined()) === 1 && ($q9->restore((string) ($done['quarantined']['id'] ?? ''), 'chief')['ok'] ?? false) === true, '9 one moved aside here is listed and put back');
+}
+
+// 10: a stranger PHP cannot read is not moved aside (it could never be put back).
+[$h, $p, $d] = $locked = $fresh('unreadable');
+put("{$p}/sub/evil.php", '<?php');
+$readable("{$tmp}/review/unreadable");
+chmod("{$p}/sub/evil.php", 0);
+[$code, $got, $err] = $child($locked, 'quarantine=sub/evil.php', null, true);
+check(($got['reason'] ?? null) === 'unreadable' && file_exists("{$p}/sub/evil.php"), "10 a file that cannot be read is left where it is ({$code}) " . json_encode($got) . ' ' . substr($err, 0, 160));
+chmod("{$p}/sub/evil.php", 0644);
+
+// 12: a public folder that cannot be found is said so (not passed over in silence).
+[$h, , $d] = $fresh('nopublic');
+check(found($try('12 no public folder', static fn (): array => (new Integrity($h, null, $d, null, $now))->check('screen')) ?? []) === ['public::unchecked'], '12 a public folder not known: told of');
+
+// Cron's runs that started long ago and never finished (each killed on its way): the cron item says so.
+$db->exec("INSERT INTO cron_runs (started_at, finished_at, sapi, php, php_version, report) VALUES ({$clock} - 1200000, NULL, 'cli', 'php', '8.3', '{}'), ({$clock} - 60000, {$clock} - 59000, 'cli', 'php', '8.3', '{}')");
+$cronItem = $try('cron runs stopped', static fn (): array => $item((new Security($accounts, $cron, $backups, null, $setup, $now, db: $db))->report(), 'cron'));
+check(($cronItem['state'] ?? null) === 'stopping' && ($cronItem['level'] ?? null) === 'alert' && ($cronItem['stopped'] ?? null) === 1, 'a run that never finished is told of, though cron runs: ' . json_encode($cronItem));
 
 removeTree($tmp);
 
