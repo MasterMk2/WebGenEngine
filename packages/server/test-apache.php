@@ -515,6 +515,41 @@ check($jsStatus === 200 && str_contains($js, "gtag('config', 'G-T1ABC2DE3F');") 
 [, , $html] = http('GET', "{$siteD}/");
 [$jsStatus] = http('GET', "{$siteD}/_wge/analytics.js");
 check($status === 200 && !str_contains($html, 'google') && $jsStatus === 404, "D: taken away, the page says nothing of Google and the file is gone ({$status} {$jsStatus})");
+// A blog added to it, with a category and a tag on a post (docs/design/taxonomy.md): the kit has
+// Taxonomy.php and the screens' files, and Apache serves the pages of each from blog/, as --rebuild
+// writes them again.
+foreach (['terms.html' => 'カテゴリー・タグ', 'terms.mjs' => 'termProblem', 'terms-core.mjs' => 'export function splitTagNames', 'terms-panel.mjs' => 'export async function termsPanel'] as $file => $mark) {
+    [$status, , $body] = http('GET', "{$d}/editor/{$file}");
+    check($status === 200 && str_contains($body, $mark), "D: the editor's {$file} is in the kit ({$status})");
+}
+[, , $body] = http('GET', "{$d}/api/settings", null, $asD);
+[$status, , $body] = http('POST', "{$d}/api/settings", ['settings' => ['name' => '画面で作った店', 'icon' => $iconD, 'blogTitle' => '店のブログ'], 'expectedHash' => json_decode($body, true)['hash'] ?? null], $asD);
+check($status === 200 && (json_decode($body, true)['kind'] ?? null) === 'site-blog', "D: a blog is added to the site ({$status} {$body})");
+[$status, , $body] = http('POST', "{$d}/api/terms", ['kind' => 'category', 'name' => 'お知らせ'], $asD);
+$catD = json_decode($body, true)['term'] ?? [];
+[$status2, , $body] = http('POST', "{$d}/api/terms", ['kind' => 'tag', 'name' => 'Sale'], $asD);
+$tagD = json_decode($body, true)['term'] ?? [];
+check($status === 200 && $status2 === 200 && ($tagD['address'] ?? null) === 'tag/sale/', "D: a category and a tag are made ({$status} {$status2})");
+http('POST', "{$d}/api/pages/20261201-d001/load", ['initialSource' => $page, 'meta' => ['title' => '店の記事', 'date' => '2026-12-01']], $asD);
+[$status] = http('POST', "{$d}/api/pages/20261201-d001/terms", ['categories' => [$catD['id'] ?? 0], 'tags' => [$tagD['id'] ?? 0]], $asD);
+[$status2] = http('POST', "{$d}/api/pages/20261201-d001/publish", ['revision' => 0], $asD);
+[$postStatus, , $postHtml] = http('GET', "{$siteD}/blog/20261201-d001/");
+[$catStatus, , $catHtml] = http('GET', "{$siteD}/blog/" . ($catD['address'] ?? 'none/'));
+[$tagStatus, , $tagHtml] = http('GET', "{$siteD}/blog/tag/sale/");
+[$cssStatus, , $css] = http('GET', "{$siteD}/blog/style.css");
+check($status === 200 && $status2 === 200 && $postStatus === 200 && str_contains($postHtml, 'href="../' . ($catD['address'] ?? 'x') . '"') && str_contains($postHtml, 'href="../tag/sale/"'), "D: the published post links to its category and tag ({$status} {$status2} {$postStatus})");
+check($catStatus === 200 && $tagStatus === 200 && str_contains($catHtml, 'href="../../20261201-d001/"') && str_contains($tagHtml, '<title>タグ：Sale – 店のブログ</title>') && $cssStatus === 200 && str_contains($css, '.wge-posts-categories-list'), "D: Apache serves the pages of the category and the tag, with the blog's style.css ({$catStatus} {$tagStatus} {$cssStatus})");
+[, , $sitemap] = http('GET', "{$siteD}/sitemap.xml");
+check(str_contains($sitemap, '<loc>http://localhost:8087/blog/tag/sale/</loc>'), 'D: and lists them in the sitemap');
+$before = [$catHtml, $tagHtml, $postHtml];
+[$code, $out] = cli(["/var/www/d/cms/index.php", '--rebuild']);
+[, , $catHtml] = http('GET', "{$siteD}/blog/" . ($catD['address'] ?? 'none/'));
+[, , $tagHtml] = http('GET', "{$siteD}/blog/tag/sale/");
+[, , $postHtml] = http('GET', "{$siteD}/blog/20261201-d001/");
+check($code === 0 && [$catHtml, $tagHtml, $postHtml] === $before, "D: index.php --rebuild writes them the same ({$code} {$out})");
+[$status] = http('POST', "{$d}/api/terms/" . ($tagD['id'] ?? 0) . '/delete', [], $asD);
+[$tagStatus] = http('GET', "{$siteD}/blog/tag/sale/");
+check($status === 200 && $tagStatus === 404, "D: a tag deleted, its page is gone ({$status} {$tagStatus})");
 // Writers and editors are not let in (Standalone::ROUTES).
 [$status] = http('GET', "{$d}/api/settings");
 check($status === 401, "D: not before signing in ({$status})");
