@@ -430,6 +430,21 @@ h3.wge-heading { font-size: 1.125rem; }
 .wge-post-pager-link:hover { border-color: var(--wge-color-primary); background: color-mix(in srgb, var(--wge-color-primary) 6%, var(--wge-color-background)); }
 .wge-post-pager-label { color: var(--wge-color-primary); font-size: var(--wge-font-size-sm); font-weight: 700; }
 .wge-post-pager-title { font-weight: 700; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* A post's categories under its date, and its tags after its text (taxonomy.md §5.2); the pages of the
+   posts of one, with the blog's categories under the list (§5.3). Tall enough to touch (2.25rem). */
+.wge-post-categories { display: flex; flex-wrap: wrap; gap: 0 var(--wge-space-md); margin: 0; padding: 0; list-style: none; font-size: var(--wge-font-size-sm); }
+.wge-post-categories a { display: inline-flex; align-items: center; min-height: 2.25rem; font-weight: 700; }
+.wge-post-tags { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--wge-space-xs) var(--wge-space-sm); margin: 0 0 var(--wge-space-sm); padding: 0; list-style: none; }
+.wge-post-tags a, .wge-posts-categories-list a { display: inline-flex; align-items: center; min-height: 2.25rem; padding: 0.25rem 0.875rem; border: 1px solid var(--wge-color-border, color-mix(in srgb, var(--wge-color-text) 18%, var(--wge-color-background))); border-radius: 999px; color: var(--wge-color-text); font-size: var(--wge-font-size-sm); text-decoration: none; }
+.wge-post-tags a::before { content: "#"; margin-inline-end: 0.125rem; color: var(--wge-color-primary); }
+.wge-post-tags a:hover, .wge-posts-categories-list a:hover { border-color: var(--wge-color-primary); background: color-mix(in srgb, var(--wge-color-primary) 6%, var(--wge-color-background)); }
+.wge-posts-categories-list a[aria-current="page"] { border-color: var(--wge-color-primary); background: var(--wge-color-primary); color: var(--wge-color-on-primary); }
+.wge-archive-head { padding: var(--wge-space-md) var(--wge-space-md) 0; }
+.wge-archive-head > * { max-width: min(100%, var(--wge-width-narrow)); margin-inline: auto; }
+.wge-posts-categories { margin-block: var(--wge-space-xl) 0; }
+.wge-posts-categories-title { margin: 0 0 var(--wge-space-sm); font-size: 1rem; }
+.wge-posts-categories-list { display: flex; flex-wrap: wrap; gap: var(--wge-space-xs) var(--wge-space-sm); margin: 0; padding: 0; list-style: none; }
+.wge-posts-back { margin-block: var(--wge-space-lg) 0; }
 
 @media (min-width: 40rem) {
   .wge-post-pager { grid-template-columns: repeat(2, minmax(0, 1fr)); }
