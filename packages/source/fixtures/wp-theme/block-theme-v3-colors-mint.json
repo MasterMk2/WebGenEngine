@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schemas.wp.org/wp/6.7/theme.json",
+  "version": 3,
+  "title": "Mint",
+  "settings": {
+    "color": {
+      "palette": [
+        { "color": "#F7FBF8", "name": "Base", "slug": "base" },
+        { "color": "#13201A", "name": "Contrast", "slug": "contrast" },
+        { "color": "#2E7D5B", "name": "Accent 1", "slug": "accent-1" },
+        { "color": "#D9EFE3", "name": "Accent 2", "slug": "accent-2" },
+        { "color": "#1F5A8C", "name": "Accent 3", "slug": "accent-3" },
+        { "color": "#5E6B65", "name": "Accent 4", "slug": "accent-4" },
+        { "color": "#FFFFFF", "name": "Accent 5", "slug": "accent-5" },
+        { "color": "color-mix(in srgb, currentColor 20%, transparent)", "name": "Accent 6", "slug": "accent-6" }
+      ]
+    }
+  }
+}

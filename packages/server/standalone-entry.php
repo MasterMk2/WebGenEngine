@@ -84,11 +84,18 @@
 
 declare(strict_types=1);
 
+// No answer from here is kept by a cache in front (requirements R6), not even PHP's own 500 for an
+// error nothing catches: said before anything that could fail. The answers below say it again.
+if (PHP_SAPI !== 'cli') {
+    header('Cache-Control: no-store, private');
+}
+
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
+require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
@@ -111,16 +118,23 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
+// The security status, and WebGenEngine's own files checked against the kit's list (security-status.md).
+require __DIR__ . '/Integrity.php';
+require __DIR__ . '/Security.php';
+// The uploaded files listed to be chosen again (media.md).
+require __DIR__ . '/Media.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
+use WebGenEngine\Server\Security;
 use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\Smtp;
 use WebGenEngine\Server\Standalone;
@@ -314,14 +328,35 @@ if (is_string($opened)) {
     return $refuse($opened);
 }
 ['api' => $api, 'forms' => $forms, 'notices' => $notices, 'plugins' => $plugins, 'design' => $design, 'theme' => $theme] = $opened;
+// The security status (security-status.md). WebGenEngine's own files are checked only in a rental
+// server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
+// nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
+// The database remembers that a list was checked with, and signs the records of the files moved aside.
+$script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIPT_FILENAME']) : false;
+$integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site, db: $db) : null;
+$security = new Security($accounts, $cron, $backups, $integrity, [
+    'secondFactorRequired' => $secondFactor === 'required',
+    'editorOrigins' => $origins ?? [],
+    'siteUrl' => $siteUrl,
+    'sameOriginScripts' => $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1',
+    'siteDir' => $site,
+    'siteHtaccess' => $siteHtaccess,
+    'siteSkip' => $skip,
+    'passphraseFile' => $data . '/' . Standalone::PASSPHRASE_FILE,
+    'documentRoot' => $_SERVER['DOCUMENT_ROOT'] ?? null,
+    'home' => $home ?? $packages,
+    'data' => $data,
+], db: $db);
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
-    $report = $cron->run($api, static function () use ($api, $backups, $notices): array {
+    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security): array {
         $done = $api->finishRestore() + $backups->cronStep();
         // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
         $told = $notices?->cronStep() ?? [];
         $errors = array_merge($done['errors'] ?? [], $told['errors'] ?? []);
-        return ($errors === [] ? [] : ['errors' => $errors]) + $done + $told;
+        // WebGenEngine's own files, once a day: how many findings (or what stopped the check), in the
+        // record only (no output). It never throws, so the backup and the notices above are recorded.
+        return ($errors === [] ? [] : ['errors' => $errors]) + $done + $told + $security->cronStep();
     });
     // Another run holds the lock: it does the work.
     if ($report === null) {
@@ -371,6 +406,7 @@ $standalone = new Standalone(
     siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
+    security: $security,
     // The people's own e-mail: a sign-in from a new browser, requests to publish (mail.md §12).
     notices: new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone),
 );

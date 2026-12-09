@@ -170,7 +170,7 @@ test('the theme read, in the form the server writes it', () => {
 test('the server\'s refusals, on the field they name or for the form', () => {
   assert.deepEqual(themeRefusal({ ok: false, reason: 'theme-invalid', key: 'color.primary', message: 'E_THEME color.primary: 使えない値です' }, fields, manageRefusal).field, 'color.primary');
   assert.match(themeRefusal({ ok: false, reason: 'theme-invalid', key: 'color.primary' }, fields, manageRefusal).text, /#rrggbb/);
-  assert.deepEqual(themeRefusal({ ok: false, reason: 'theme-invalid', key: 'shade' }, fields, manageRefusal), { field: null, text: '色・スタイルに使えない値があります（shade）。' });
+  assert.deepEqual(themeRefusal({ ok: false, reason: 'theme-invalid', key: 'shade' }, fields, manageRefusal), { field: null, text: '色・スタイルに使えない値があります（設定名: shade）。' });
   assert.match(themeRefusal({ ok: false, reason: 'theme-stylesheet' }, fields, manageRefusal).text, /フォント/);
   assert.match(themeRefusal({ ok: false, reason: 'theme-changed' }, fields, manageRefusal).text, /再読み込み/);
   assert.match(themeRefusal({ ok: false, reason: 'busy' }, fields, manageRefusal).text, /少し待って/);

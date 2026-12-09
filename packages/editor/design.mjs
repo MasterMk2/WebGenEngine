@@ -145,7 +145,7 @@ function drawPreview(which, design) {
   } catch (e) {
     // With the operator's theme it is no theme (theme.json loads four stylesheets already): said in
     // the frame, and publishing it is refused by the server too.
-    html = `<!doctype html><html lang="ja"><body style="font: 14px/1.6 system-ui, sans-serif; padding: 12px">${THEME_REFUSED}（${String(e.key ?? e.message).replace(/[<&]/g, '')}）</body></html>`;
+    html = `<!doctype html><html lang="ja"><body style="font: 14px/1.6 system-ui, sans-serif; padding: 12px">${THEME_REFUSED}（詳細: ${String(e.key ?? e.message).replace(/[<&]/g, '')}）</body></html>`;
   }
   if (drawn[which] === html) return;
   drawn[which] = html;
@@ -270,7 +270,7 @@ async function publish() {
   else drawActions();
   status('publish-status', res.reason === 'stale' ? 'ほかの管理者が下書きを変更していました。再読み込みしたので、確認してからもう一度押してください。'
     : res.reason === 'same' ? '公開中のフォントと同じため、公開しませんでした。'
-      : res.reason === 'theme' ? `${THEME_REFUSED}（${res.problem?.key ?? ''}）。`
+      : res.reason === 'theme' ? `${THEME_REFUSED}${res.problem?.key ? `（設定名: ${res.problem.key}）` : ''}。`
         : said(res, '公開できませんでした。もう一度押してください。'), 'error');
 }
 

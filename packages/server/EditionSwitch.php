@@ -1358,7 +1358,10 @@ final class EditionSwitch
         $out = [];
         $more = false;
         $walk = function (string $dir) use (&$walk, &$out, &$more, $ledger, $skip, $pointed, $stubs): void {
-            $names = scandir($dir === '' ? $this->siteDir : $this->siteDir . '/' . $dir) ?: [];
+            // The site's folder is not there before anything is published: nothing in it, and no warning
+            // (shown, it broke the front's answer to the look).
+            $at = $dir === '' ? $this->siteDir : $this->siteDir . '/' . $dir;
+            $names = is_dir($at) ? (scandir($at) ?: []) : [];
             sort($names, SORT_STRING);
             foreach ($names as $name) {
                 $path = $dir === '' ? $name : $dir . '/' . $name;

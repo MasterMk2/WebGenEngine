@@ -680,13 +680,14 @@ export function refusalWords(place, res, form) {
     words: 'ほかの言語での名前が正しくありません。1 行・40 文字以内（補足は 200 文字以内）にしてください。',
   }[place.part];
   if (words !== undefined) return words;
-  if (place.part === 'unknown') return `この画面で扱えない設定があります（${res?.key}）。サーバー管理者に連絡してください。`;
+  if (place.part === 'unknown') return `この画面で扱えない設定があります（設定名: ${res?.key}）。サーバー管理者に連絡してください。`;
   const said = messageOf(res);
   return said !== '' ? said : 'データの種類の設定が正しくありません。';
 }
 
 /** The words of a field in the lists of the form: its name, or its kind while it has none. */
-export const fieldWords = (f) => (typeof f?.label === 'string' && f.label.trim() !== '' ? f.label.trim() : `（名前の無い${KIND_WORDS[f?.type] ?? ''}の項目）`);
+// A space before a kind's words that start with a digit ("1 行テキスト"), as the screens write digits.
+export const fieldWords = (f) => (typeof f?.label === 'string' && f.label.trim() !== '' ? f.label.trim() : `（名前の無い${/^[0-9]/.test(KIND_WORDS[f?.type] ?? '') ? ' ' : ''}${KIND_WORDS[f?.type] ?? ''}の項目）`);
 
 /** The words of a type: its name, or "名前の無いデータの種類" while it has none. */
 export const typeWords = (t) => (typeof t?.label === 'string' && t.label.trim() !== '' ? t.label.trim() : '（名前の無いデータの種類）');

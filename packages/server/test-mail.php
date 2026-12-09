@@ -15,6 +15,8 @@ require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
+// Api reads a blog's categories and tags (taxonomy.md).
+require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
@@ -30,6 +32,8 @@ require __DIR__ . '/Smtp.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
+// As the other tests load it: the uploaded files' list (media.md).
+require __DIR__ . '/Media.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -313,7 +317,7 @@ $fake = fakeSmtp($dir, ['cert' => $cert('localhost'), 'auth' => ['noreply@exampl
 $fnDb = PageStore::openDatabase('sqlite::memory:');
 [$fnStatus, $fnReply] = (new FormNotices($fnDb, $mailVia($smtpTo($fake[1])), '合成の祭', 'https://cms.example.com/editor/inquiries.html'))->manage('POST', '/api/inquiries/notify/test', ['to' => ['admin@example.jp']]);
 heard($fake);
-check($fnStatus === 409 && $fnReply['reason'] === 'mail-failed' && $fnReply['why'] === 'smtp-auth' && str_contains($fnReply['message'], 'SMTP サーバーの認証に失敗しました'), 'the form notices\' test mail through SMTP says the server did not take the password: ' . json_encode($fnReply, JSON_UNESCAPED_UNICODE));
+check($fnStatus === 409 && $fnReply['reason'] === 'mail-failed' && $fnReply['why'] === 'smtp-auth' && str_contains($fnReply['message'], '外部のメールサーバー（SMTP）の認証に失敗しました') && str_contains($fnReply['message'], '（設定名: settings.php の smtp の user と password）'),'the form notices\' test mail through SMTP says the server did not take the password: ' . json_encode($fnReply, JSON_UNESCAPED_UNICODE));
 check((new Mail('noreply@example.com', '', static fn (): bool => false))->send(['a@example.jp'], 'x', 'y') === 'mail-failed' && (new Mail('noreply@example.com', '', static fn (): string => 'anything'))->send(['a@example.jp'], 'x', 'y') === 'mail-failed', 'without SMTP, a failure is mail-failed as before (only smtp- reasons pass)');
 $logged();
 

@@ -30,6 +30,8 @@ let tried = false;
 let sending = false;
 // The part for choosing a scheme, a main colour and the looks (theme-palette.mjs; palettes.md §4).
 let palette = null;
+// The part that imports a WordPress theme's theme.json into the draft (theme-import.mjs; theme-import.md §5).
+let importer = null;
 
 const dirty = () => draft !== null && !sameJson(base, draft);
 holdWhile(dirty);
@@ -121,6 +123,7 @@ function sync() {
   // A field said to be wrong is in sight (the detailed settings open), so that saving can go to it.
   if (Object.values(inputs).some((x) => x.note.classList.contains('problem'))) $('more').open = true;
   palette?.update(draft, { sending });
+  importer?.update(draft, { sending });
   return { problems, other };
 }
 
@@ -131,7 +134,7 @@ function render() {
   inputs = {};
   tried = false;
   const notes = [editionNote(edition, '色・スタイル')];
-  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このサイトの色・スタイルを読み込めませんでした（${loaded.problem}）。既定の色・スタイルを表示しています。保存すると、この画面の内容で置き換えます。`));
+  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このサイトの色・スタイルを読み込めませんでした（詳細: ${loaded.problem}）。既定の色・スタイルを表示しています。保存すると、この画面の内容で置き換えます。`));
   else if (loaded.theme === null) notes.push(text('p', 'edition-note', '現在は既定の色・スタイルです。保存すると、このサイトの色・スタイルになります。'));
   $('notes').replaceChildren(...notes);
   const groups = themeGroups(schema);
@@ -151,10 +154,36 @@ function render() {
     },
     colorWord: (k) => fields.find((f) => f.key === `color.${k}`)?.label ?? k,
   });
+  mountImporter(readOnly);
   $('actions').hidden = readOnly;
   status($('save-status'), '');
   $('form').hidden = false;
   sync();
+}
+
+/**
+ * The part that imports a WordPress theme, read with import(): a front that passes the editor's files
+ * on one by one without it leaves the part out and the rest of the screen as before (theme-import.md §6).
+ */
+function mountImporter(readOnly) {
+  importer = null;
+  $('import').hidden = true;
+  import('./theme-import.mjs').then(({ mountImport }) => {
+    importer = mountImport({
+      host: $('import-body'),
+      schema,
+      defaults: loaded.defaults,
+      readOnly,
+      getDraft: () => draft,
+      setDraft: (next) => {
+        draft = next;
+        fill();
+      },
+      fieldWords: (k) => fields.find((f) => f.key === k)?.label ?? k,
+    });
+    $('import').hidden = false;
+    importer.update(draft, { sending });
+  }, () => {});
 }
 
 async function read() {
@@ -214,7 +243,7 @@ async function save(event) {
   if (res.ok === true) {
     const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開中のページ ${res.rewrote} 件を更新しました。` : '';
     const theme = res.theme !== null && typeof res.theme === 'object' ? res.theme : sent;
-    if (typeof res.unserved === 'string') saved(theme, res.hash ?? null, `色・スタイルを保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    if (typeof res.unserved === 'string') saved(theme, res.hash ?? null, `色・スタイルを保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
     else saved(theme, res.hash ?? null, `色・スタイルを保存しました。${rewrote}`);
     return;
   }

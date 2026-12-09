@@ -19,7 +19,7 @@
   <!-- The second step of signing in (docs/design/standalone.md §10). -->
   <section class="new-post account-section" id="second-factor" aria-labelledby="second-factor-title">
     <h2 id="second-factor-title">2 段階認証</h2>
-    <p class="posts-hint">ログイン時に、パスワードに加えて、スマートフォンの認証アプリ（Google Authenticator、Microsoft Authenticator など）に表示される 6 桁のコードを入力します。パスワードが知られても、そのスマートフォンがなければログインできません。</p>
+    <p class="posts-hint">ログイン時に、パスワードに加えて、スマートフォンの認証アプリ（Google Authenticator、Microsoft Authenticator など）に表示される 6 桁の確認コードを入力します。パスワードが知られても、そのスマートフォンがなければログインできません。</p>
     <p class="second-factor-state" id="second-factor-state"></p>
     <div class="account-actions" id="second-factor-actions">
       <button type="button" class="primary" id="second-factor-begin">設定する</button>
@@ -39,15 +39,15 @@
             <p>この画面をスマートフォンで開いているときは、<a class="link" id="enroll-open" href="#">認証アプリで開く</a>こともできます。</p>
           </details>
         </li>
-        <li>アプリに表示された 6 桁のコードと、現在のパスワードを入力して確認します。
+        <li>アプリに表示された 6 桁の確認コードと、現在のパスワードを入力して確認します。
           <div class="signin-step">
             <input id="enroll-name" name="username" autocomplete="username" hidden>
-            <label for="enroll-code">アプリの 6 桁のコード</label>
+            <label for="enroll-code">確認コード（認証アプリの 6 桁）</label>
             <input id="enroll-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required>
             <label for="enroll-password">現在のパスワード</label>
             <input id="enroll-password" type="password" autocomplete="current-password" required>
             <!-- Moving it to another phone: a code of the one in use too (standalone.md §10.4). -->
-            <label for="enroll-current" class="when-on" hidden>これまでのアプリの 6 桁のコード（スマートフォンをなくしたときはバックアップコード）</label>
+            <label for="enroll-current" class="when-on" hidden>これまでの認証アプリの確認コード（スマートフォンをなくしたときはバックアップコード）</label>
             <input id="enroll-current" class="when-on" autocomplete="off" spellcheck="false" maxlength="20" hidden>
           </div>
         </li>
@@ -61,7 +61,7 @@
 
     <section class="recovery" id="recovery" aria-labelledby="recovery-title" hidden>
       <h3 id="recovery-title">バックアップコード</h3>
-      <p>スマートフォンをなくしたり機種変更したりしたときに、6 桁のコードの代わりに入力するコードです。各コードは 1 回だけ使えます。<strong>この画面を閉じると、二度と表示されません。</strong>紙に書き写すか、パスワード管理ソフトなどに保存してください。</p>
+      <p>スマートフォンをなくしたり機種変更したりしたときに、6 桁の確認コードの代わりに入力するコードです。各コードは 1 回だけ使えます。<strong>この画面を閉じると、二度と表示されません。</strong>紙に書き写すか、パスワード管理ソフトなどに保存してください。</p>
       <ol class="recovery-codes" id="recovery-codes"></ol>
       <div class="account-actions">
         <button type="button" id="recovery-copy">コピー</button>
@@ -77,7 +77,7 @@
       <p>現在のバックアップコードはすべて無効になり、新しいコードを 10 個表示します。</p>
       <label for="codes-password">現在のパスワード</label>
       <input id="codes-password" type="password" autocomplete="current-password" required>
-      <label for="codes-current">アプリの 6 桁のコード（またはバックアップコード）</label>
+      <label for="codes-current">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
       <input id="codes-current" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" required>
       <div class="account-actions">
         <button type="submit" class="primary">再発行</button>
@@ -88,7 +88,7 @@
       <p>無効にすると、パスワードだけでログインできるようになります。</p>
       <label for="remove-password">現在のパスワード</label>
       <input id="remove-password" type="password" autocomplete="current-password" required>
-      <label for="remove-current">アプリの 6 桁のコード（またはバックアップコード）</label>
+      <label for="remove-current">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
       <input id="remove-current" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" required>
       <div class="account-actions">
         <button type="submit" class="danger">無効にする</button>
@@ -107,7 +107,7 @@
     <input id="own-new" type="password" autocomplete="new-password" minlength="12" required aria-describedby="password-rule">
     <label for="own-again">新しいパスワード（確認）</label>
     <input id="own-again" type="password" autocomplete="new-password" minlength="12" required>
-    <label for="own-code" class="when-on" hidden>2 段階認証のコード（アプリの 6 桁、またはバックアップコード）</label>
+    <label for="own-code" class="when-on" hidden>確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
     <input id="own-code" class="when-on" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" hidden>
     <button type="submit" class="primary">変更</button>
     <p class="posts-hint" id="password-rule">12 文字以上、72 バイト（半角 72 文字、全角でおよそ 24 文字）まで。変更すると、ほかの画面や端末はログアウトされます。</p>

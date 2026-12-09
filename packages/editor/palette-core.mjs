@@ -185,17 +185,17 @@ export const PAIRS = [
   { id: 'alert/marker', words: 'マーカーを引いた「注意」の色の文字', text: role('alert'), ground: role('marker'), uses: ['alert', 'text', 'marker', 'background'] },
   // The main colour as a ground: a button, a section, the page one is on in a menu, a chosen filter, a
   // table's column headings. On a section of it, the button's colours swap (the same pair).
-  { id: 'on-primary/primary', words: 'メインカラーの背景の上の文字（ボタン・メインカラーのセクション）', text: role('onPrimary'), ground: role('primary'), uses: ['on-primary', 'primary'] },
+  { id: 'on-primary/primary', words: 'メインカラーの上の文字（ボタンやセクション）', text: role('onPrimary'), ground: role('primary'), uses: ['on-primary', 'primary'] },
   { id: 'muted-on-primary/primary', words: 'メインカラーのセクションの控えめな文字', text: toward('onPrimary', 'primary', 0.85), ground: role('primary'), uses: ['on-primary', 'primary'] },
-  { id: 'primary-ink/primary', words: 'メインカラーのセクションの中の、色を付けた文字（メインカラー）', text: ink('primary', 'onPrimary'), ground: role('primary'), uses: ['primary', 'on-primary'] },
-  { id: 'muted-ink/primary', words: 'メインカラーのセクションの中の、色を付けた文字（控えめ）', text: ink('muted', 'onPrimary'), ground: role('primary'), uses: ['muted', 'text', 'background', 'on-primary', 'primary'] },
-  { id: 'alert-ink/primary', words: 'メインカラーのセクションの中の、色を付けた文字（注意）', text: ink('alert', 'onPrimary'), ground: role('primary'), uses: ['alert', 'text', 'on-primary', 'primary'] },
+  { id: 'primary-ink/primary', words: 'メインカラーのセクション内の色付き文字（メインカラー）', text: ink('primary', 'onPrimary'), ground: role('primary'), uses: ['primary', 'on-primary'] },
+  { id: 'muted-ink/primary', words: 'メインカラーのセクション内の色付き文字（控えめ）', text: ink('muted', 'onPrimary'), ground: role('primary'), uses: ['muted', 'text', 'background', 'on-primary', 'primary'] },
+  { id: 'alert-ink/primary', words: 'メインカラーのセクション内の色付き文字（注意）', text: ink('alert', 'onPrimary'), ground: role('primary'), uses: ['alert', 'text', 'on-primary', 'primary'] },
   // The dark ground (inverse): a section, the page one is on in its menu.
   { id: 'on-inverse/inverse', words: '濃い色のセクションの文字', text: role('onInverse'), ground: role('inverse'), uses: ['on-inverse', 'inverse'] },
   { id: 'muted-on-inverse/inverse', words: '濃い色のセクションの控えめな文字', text: toward('onInverse', 'inverse', 0.85), ground: role('inverse'), uses: ['on-inverse', 'inverse'] },
-  { id: 'primary-ink/inverse', words: '濃い色のセクションの中の、色を付けた文字（メインカラー）', text: ink('primary', 'onInverse'), ground: role('inverse'), uses: ['primary', 'on-inverse', 'inverse'] },
-  { id: 'muted-ink/inverse', words: '濃い色のセクションの中の、色を付けた文字（控えめ）', text: ink('muted', 'onInverse'), ground: role('inverse'), uses: ['muted', 'text', 'background', 'on-inverse', 'inverse'] },
-  { id: 'alert-ink/inverse', words: '濃い色のセクションの中の、色を付けた文字（注意）', text: ink('alert', 'onInverse'), ground: role('inverse'), uses: ['alert', 'text', 'on-inverse', 'inverse'] },
+  { id: 'primary-ink/inverse', words: '濃い色のセクション内の色付き文字（メインカラー）', text: ink('primary', 'onInverse'), ground: role('inverse'), uses: ['primary', 'on-inverse', 'inverse'] },
+  { id: 'muted-ink/inverse', words: '濃い色のセクション内の色付き文字（控えめ）', text: ink('muted', 'onInverse'), ground: role('inverse'), uses: ['muted', 'text', 'background', 'on-inverse', 'inverse'] },
+  { id: 'alert-ink/inverse', words: '濃い色のセクション内の色付き文字（注意）', text: ink('alert', 'onInverse'), ground: role('inverse'), uses: ['alert', 'text', 'on-inverse', 'inverse'] },
   // Tints of the main colour on the page: a table's title (and the list's links to its groups when
   // pointed at), and the row a link opened (with its links).
   { id: 'primary/tint8', words: '表のタイトル（メインカラーを薄く敷いた背景の上の文字）', text: role('primary'), ground: tint('primary', 0.08), uses: ['primary', 'background'] },
@@ -214,9 +214,9 @@ export const PAIRS = [
   { id: 'muted/subtle-stripe', words: '薄い色のセクションの縞模様の表の中の控えめな文字', text: role('muted'), ground: stripe('text', 'subtle'), uses: ['muted', 'text', 'background', 'subtle'] },
   { id: 'on-primary/primary-stripe', words: 'メインカラーのセクションの縞模様の表の文字', text: role('onPrimary'), ground: stripe('onPrimary', 'primary'), uses: ['on-primary', 'primary'] },
   { id: 'on-inverse/inverse-stripe', words: '濃い色のセクションの縞模様の表の文字', text: role('onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['on-inverse', 'inverse'] },
-  { id: 'primary-ink/inverse-stripe', words: '濃い色のセクションの縞模様の表の中の、色を付けた文字（メインカラー）', text: ink('primary', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['primary', 'on-inverse', 'inverse'] },
-  { id: 'muted-ink/inverse-stripe', words: '濃い色のセクションの縞模様の表の中の、色を付けた文字（控えめ）', text: ink('muted', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['muted', 'text', 'background', 'on-inverse', 'inverse'] },
-  { id: 'alert-ink/inverse-stripe', words: '濃い色のセクションの縞模様の表の中の、色を付けた文字（注意）', text: ink('alert', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['alert', 'text', 'on-inverse', 'inverse'] },
+  { id: 'primary-ink/inverse-stripe', words: '濃い色のセクションの縞模様の表内の色付き文字（メインカラー）', text: ink('primary', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['primary', 'on-inverse', 'inverse'] },
+  { id: 'muted-ink/inverse-stripe', words: '濃い色のセクションの縞模様の表内の色付き文字（控えめ）', text: ink('muted', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['muted', 'text', 'background', 'on-inverse', 'inverse'] },
+  { id: 'alert-ink/inverse-stripe', words: '濃い色のセクションの縞模様の表内の色付き文字（注意）', text: ink('alert', 'onInverse'), ground: stripe('onInverse', 'inverse'), uses: ['alert', 'text', 'on-inverse', 'inverse'] },
   // A form's field: its edge tells it apart from the page (1.4.11).
   { id: 'field-edge/background', words: 'お問い合わせフォームの入力欄の枠', line: true, text: toward('text', 'background', 0.6), ground: role('background'), uses: ['text', 'background'], min: 3 },
 ].map((p) => ({ min: 4.5, line: false, ...p }));
