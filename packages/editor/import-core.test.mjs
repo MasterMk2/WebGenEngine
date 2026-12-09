@@ -25,14 +25,14 @@ const report = {
 test('the summary says what is made, what was before, what is not, the pictures and the places to fix', () => {
   assert.deepEqual(summaryLines(report, false), [
     '記事 2 件と固定ページ 2 件を下書きで作成します（公開はしません）。',
-    '前にインポート済みのもの 1 件は作成しません。',
-    'インポートできないもの 1 件があります（理由は下の一覧）。',
+    '前に取り込み済みのもの 1 件は作成しません。',
+    '取り込めないもの 1 件があります（理由は下の一覧）。',
     '画像 3 枚は仮の写真で入ります。仮の写真のままでは公開できないので、ページごとに差し替えてください。',
     '修正が必要な箇所が 5 か所あります。',
   ]);
   assert.equal(summaryLines(report, true)[0], '記事 2 件と固定ページ 2 件を下書きで作成しました（公開はしません）。');
   const none = { counts: { posts: 1, pages: 0, create: 0, exists: 1, skip: 0, images: 0, notes: 0 }, items: [report.items[4]] };
-  assert.deepEqual(summaryLines(none, false), ['作成するものはありません。', '前にインポート済みのもの 1 件は作成しません。']);
+  assert.deepEqual(summaryLines(none, false), ['作成するものはありません。', '前に取り込み済みのもの 1 件は作成しません。']);
   assert.equal(hasWork(report), true);
   assert.equal(hasWork(none), false);
 });
@@ -110,7 +110,7 @@ test('words: kinds, statuses, past imports, refusals', () => {
   assert.equal(statusWord('odd'), 'odd');
   const at = new Date(2026, 11, 10, 9, 5).getTime();
   assert.equal(runLabel({ at, by: 'chief', file: 'export.xml', created: 12, already: 0 }, new Date(2026, 11, 11)), '12月10日 09:05　export.xml（chief・作成 12 件）');
-  assert.equal(runLabel({ at, by: '#command-line', file: 'a.xml', created: 0, already: 12 }, new Date(2027, 0, 1)), '2026年12月10日 09:05　a.xml（コマンドライン・作成 0 件・インポート済み 12 件）');
+  assert.equal(runLabel({ at, by: '#command-line', file: 'a.xml', created: 0, already: 12 }, new Date(2027, 0, 1)), '2026年12月10日 09:05　a.xml（コマンドライン・作成 0 件・取り込み済み 12 件）');
   assert.equal(refusalWords({ ok: false, reason: 'import-invalid', message: '壊れています' }), '壊れています');
   assert.match(refusalWords({ ok: false, reason: 'network' }), /接続/);
   assert.match(refusalWords({ ok: false, reason: 'forbidden' }), /管理者/);
@@ -145,7 +145,7 @@ test('categories and tags: made, given, left out, as the check and the import sa
     '公開中の記事 1 件のページと、カテゴリー・タグの一覧のページを更新しました。',
   ]);
   assert.equal(termLines(terms, true)[2], '記事 3 件に付けました。');
-  assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['カテゴリーとタグを付ける記事が無いため、作成していません（インポート済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
+  assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['カテゴリーとタグを付ける記事が無いため、作成していません（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
   // A trimmed report lists some names; the numbers are the result's.
   assert.equal(termLines({ category: [], post_tag: [{ name: 'a', slug: 'a' }, { name: 'b', slug: 'b' }], result: { ...result, tag: { count: 5000, made: 2000, found: 0 } } })[0], 'タグ 5000 個（作成 2000 個・既存 0 個）：a、b ほか 4998 個');
   assert.deepEqual(termLines({ ...terms, result: { ...result, usable: false } }), ['このサイトでは、カテゴリーとタグを付けられません。']);
