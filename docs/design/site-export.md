@@ -108,6 +108,7 @@ media/<16 桁>.<拡張子>        画像・PDF（含めると選んだときだ�
   - `terms`・`post_terms`（ブログのカテゴリとタグ、taxonomy.md。`RESTORED`）: 記事のソースの外にあり、記事のタイトルや日付と同じく、専用の画面（`terms.html`）とエディタの欄で決めるもの。v0 では書き出さず、取り込まない（§4.4）。zip から作った記事には付かない。書き出すなら manifest の記事の項目に名前を足す形（§13）
   - `media`（アップロードしたファイルの名前の台帳、media.md。`KEPT`）: 公開フォルダの `media/` が正で、台帳はアップロードのときの名前だけ。取り込みで足した画像は、台帳でなくフォルダから一覧に出る（§4.3）
   - `integrity_state`（安全の状態が隔離したファイルの記録、security-status.md。`KEPT`）: サーバーのもので、サイトの中身でない
+- 2 回目に main を取り込んだとき（2026-12-10、473c594。作業のあいだに main が進んだ）に足した表も `left`: `user_mail`・`login_devices`・`mail_notices`（利用者のメールアドレス・ログインしたブラウザ・送った知らせ、mail.md §12。本人のもので、お問い合わせの受信と同じく書き出さない。`KEPT`）
 - `Backups::RESTORED`（復元で戻す表＝ページ系）との関係: 戻す表はサイトの中身なので、書き出しが読むかどうかを必ず決める（試験は、`RESTORED` の表がすべて `read` か、理由を書いた `left` にあることも確かめる）。`KEPT`（戻さない表＝利用者・ログイン・サーバーの記録）は、どれも書き出さない（`left`）
 - 新しい表を足す人の手順（例：カテゴリとタグ）
   1. `Backups::RESTORED` か `KEPT` に 1 行（operations.md §3.2。今までどおり）
@@ -331,8 +332,8 @@ zip 拡張（ZipArchive）はイメージにも多くのレンタルサーバー
 
 - 前段の形には道を足していない。前段の形のイメージ（`Dockerfile`）は `trusted-front.php` が `Zip.php`・`SiteSource.php` を読まないので変えていない（同梱したのはレンタルサーバーの一式 `tools/build-rental.php` だけ）
 - 前段の形が main と同じであることの根拠（筋書きでは比べていない。§10 の比べは単独の形）
-  - main を取り込んだあと（main 4c49d3d）、`git diff origin/main -- packages/server/Api.php packages/server/Front.php packages/server/trusted-front.php packages/server/SvcAuth.php packages/server/router.php Dockerfile` が空
-  - 前段の形の試験（`test.php` 1335・`test-editions.php` 82・`test-switch.php` 257・`test-editions-admin.php` 221・`test-edition-visibility.php` 286 件）が、このブランチでも中身を変えずに通る
+  - main を取り込んだあと（main 4c49d3d、2 回目は 473c594）、`git diff origin/main -- packages/server/Api.php packages/server/Front.php packages/server/trusted-front.php packages/server/SvcAuth.php packages/server/router.php Dockerfile` が空
+  - 前段の形の試験（`test.php` 1335・`test-editions.php` 82・`test-switch.php` 257（main の取り込みのあと 259）・`test-editions-admin.php` 221・`test-edition-visibility.php` 286 件）が、このブランチでも中身を変えずに通る
   - ただし前段のイメージは `packages/editor` をフォルダごと入れるので、配られるエディタのファイルは変わる: 4 つ変わり（`posts.html`・`posts.mjs`・`session.mjs`・`editor.css`）、4 つ増える（`source.html`・`source.mjs`・`source-core.mjs`・試験の `source-core.test.mjs`）。`posts.mjs` の入口は単独の形（ping にアカウントがあるとき）だけ出るので、前段の後ろの一覧の見た目は変わらない見込み（前段の後ろでは描いて確かめていない）
 - 扱うなら要るもの: エディションごとの道（`/api/editions/{id}/source/…`。エディションの管理の道と同じく `manage` の人だけ）、前段の中継（JSON でない答えを通す）、エディションのデータのフォルダの `site.json`・`theme.json`・`types.json`、`Front.php` で zip の答えを返す形。エディションを切り替える前後で、同じ id のページが別のエディションにあること（id はエディションの中で一意）
 - 写して作る（editions.md §8）と役目が重なる部分があるので、エディションで扱うときに合わせて決める
@@ -340,7 +341,7 @@ zip 拡張（ZipArchive）はイメージにも多くのレンタルサーバー
 ## 10. 使わないときに main と同じであること
 
 - 新しい表は作らない。新しい道は単独の形の管理者だけ。ほかの道の答え・公開フォルダ・データのフォルダ・表は変わらない
-- 比べ方: main（最初は 25bdb9a、main を取り込んだあとは 4c49d3d）とこのブランチの `packages` をそれぞれ別のフォルダに置き、同じ筋書き（§11）を同じ時計で流して、答え・ファイルのハッシュ・表の形と行を比べる
+- 比べ方: main（最初は 25bdb9a、main を取り込んだあとは 4c49d3d と 473c594）とこのブランチの `packages` をそれぞれ別のフォルダに置き、同じ筋書き（§11）を同じ時計で流して、答え・ファイルのハッシュ・表の形と行を比べる
 
 ## 11. 確かめたこと（2026-12-09〜10）
 
@@ -369,8 +370,8 @@ zip 拡張（ZipArchive）はイメージにも多くのレンタルサーバー
 
 ### 11.3 ほかの試験
 
-- 画面の言葉（`source-core.test.mjs` 9 件）: 判定の組み分けと順番・件数の 1 行・名前の付け方・パーサーの行と列・`SiteSource.php` と `Zip.php` が返す理由のコードのすべてに言葉があること（ファイルを読んで確かめる）・送る前の大きさの断り・画像の欄・結果の文・ファイル名
-- Apache（`test-apache.sh`、`php:8.3-apache`）: 置き方 D で、上限が `post_max_size` から求まること・書き出しが `application/zip` の添付で返ること・そのまま戻すと全部「変更なし」・`post_max_size` を超えた本文（§5.4 の測ったこと）・ログイン前は断ること・上限に近い zip（1.9MB のページ 4 つ。上限 6,290,688 バイトの 8 割を超える）の書き出し・事前チェック・取り込みがこの PHP の既定の `post_max_size` 8M・`memory_limit` 128M で通ること。書き換えあり 176 件（前は 168）・なし 43 件
+- 画面の言葉（`source-core.test.mjs` 9 件。エディタの試験全体は main の取り込みのあと 599 件）: 判定の組み分けと順番・件数の 1 行・名前の付け方・パーサーの行と列・`SiteSource.php` と `Zip.php` が返す理由のコードのすべてに言葉があること（ファイルを読んで確かめる）・送る前の大きさの断り・画像の欄・結果の文・ファイル名
+- Apache（`test-apache.sh`、`php:8.3-apache`）: 置き方 D で、上限が `post_max_size` から求まること・書き出しが `application/zip` の添付で返ること・そのまま戻すと全部「変更なし」・`post_max_size` を超えた本文（§5.4 の測ったこと）・ログイン前は断ること・上限に近い zip（1.9MB のページ 4 つ。上限 6,290,688 バイトの 8 割を超える）の書き出し・事前チェック・取り込みがこの PHP の既定の `post_max_size` 8M・`memory_limit` 128M で通ること。書き換えあり 176 件（前は 168）・なし 43 件。見直しと 2 回の main の取り込みのあと（2026-12-10）は書き換えあり 241 件・なし 50 件（main 473c594 で置き方 D がブログのあるサイトになったので、形の検めを「サイト」か「サイトとブログ」にした）
 
 ### 11.4 Windows・Python との行き来（2026-12-09〜10、Windows 11 Home 26300）
 
@@ -394,8 +395,10 @@ zip 拡張（ZipArchive）はイメージにも多くのレンタルサーバー
 
 ### 11.6 main と同じであること（§10）
 
+- 見直しと main の取り込みのあと（2026-12-10、main 473c594）の試験全体: `test-docker.sh` は PHP 8.3.36・8.5.12 とも全部通る（`test.php` 1335・`test-standalone.php` 712・`test-operations.php` 192・`test-forms.php` 287・`test-design.php` 86・`test-editions.php` 82・`test-switch.php` 259・`test-editions-admin.php` 221・`test-edition-visibility.php` 286・`test-notfound.php` 79・`test-analytics.php` 110・`test-taxonomy.php` 157・`test-media.php` 82・`test-security.php` 199・`test-mail.php` 195・`test-zip.php` 142・`test-site-source.php` 146）。共通テストデータ 486 件
+
 - main（25bdb9a。main を取り込んだあと 4c49d3d でもう一度）の `packages` を `git archive` で取り出し、このブランチと同じ筋書き（4 つのサイトの形 × ログイン・ping・設定・一覧・画像・作成と公開・共通パーツ・データ・翻訳・記事・フォントの下書き・テーマ・ゴミ箱・バックアップの一覧と取る・予約・編集者・無い道）を、入口と同じ組み立て（このブランチは `SiteSource` を渡す）で流して比べた（PHP 8.3.36・8.5.12）
-- 時刻（`Api` と `Design` は実時間で、筋書きの時計を使わない）とパスワードのハッシュの塩を除いて、答え 82 件・ファイル・表の形と行はすべて同じ。違ったのは、予約の一覧の `now`（実時間の分）1 か所と、新しい道（管理者の `GET /api/site-source` が main では 403、このブランチでは 200。編集者はどちらも 403）だけ。4c49d3d との比べ（2026-12-10）も同じ結果（`php:8.3-apache` では予約の `now` が 3 つのサイトの形で違い、`php:8.5-cli-alpine` では違いなし。どちらも新しい道のほかは同じ）
+- 時刻（`Api` と `Design` は実時間で、筋書きの時計を使わない）とパスワードのハッシュの塩を除いて、答え 82 件・ファイル・表の形と行はすべて同じ。違ったのは、予約の一覧の `now`（実時間の分）1 か所と、新しい道（管理者の `GET /api/site-source` が main では 403、このブランチでは 200。編集者はどちらも 403）だけ。4c49d3d・473c594 との比べ（2026-12-10）も同じ結果（違うのは、実時間の分が変わる境をまたいだときの予約の `now` と、新しい道だけ）
 
 ## 12. 確かめていないこと
 
