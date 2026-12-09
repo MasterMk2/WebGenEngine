@@ -182,7 +182,7 @@ export function createEntries(types, deps) {
       return;
     }
     if (read.problem !== null) {
-      deps.status(`アドレス：${read.problem}`, 'error');
+      deps.status(`ページ内リンク名：${read.problem}`, 'error');
       keyInput.focus();
       return;
     }
@@ -194,13 +194,13 @@ export function createEntries(types, deps) {
       return;
     }
     if (deps.taken().has(id)) {
-      deps.status(`「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のアドレスにしてください。`, 'error');
+      deps.status(`「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のページ内リンク名にしてください。`, 'error');
       keyInput.focus();
       return;
     }
     const res = await deps.call(`/pages/${id}/load`, { initialSource: source, create: true });
     if (!res.ok) {
-      deps.status(res.reason === 'exists' ? `「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のアドレスにしてください。` : deps.said(res, '作成できませんでした。もう一度押してください。'), 'error');
+      deps.status(res.reason === 'exists' ? `「${key}」はすでに使われています（ゴミ箱のデータを含む）。別のページ内リンク名にしてください。` : deps.said(res, '作成できませんでした。もう一度押してください。'), 'error');
       return;
     }
     // Made: the form is kept across the lists' redrawing, so it is emptied here for the next one.

@@ -351,7 +351,7 @@ const SETTING_FIELDS = [
   ['image', '共有用の画像', 'SNS などで共有されたときに表示される画像です。入力方法はアイコンと同じです。'],
   ['pageType', 'ページの種類', 'SNS などに伝えるページの種類です。通常は「サイト」のままにします。'],
   // Search Console and Google Analytics (analytics.md): pasted as Google gives them; written only while the edition is shown to everyone.
-  ['verification', 'Search Console の所有権の確認', 'Search Console の確認方法「HTML タグ」で出るタグを、そのまま貼り付けます（中の文字列だけを取り出します）。公開範囲が「公開」のあいだ、トップページに書き込みます。'],
+  ['verification', 'Search Console の所有権の確認', 'Search Console の確認方法「HTML タグ」で表示されるタグを、そのまま貼り付けます（中の文字列だけを取り出します）。公開範囲が「公開」のあいだ、トップページに書き込みます。'],
   ['analytics', 'Google アナリティクスの測定 ID', '「G-」で始まる測定 ID か、「Google タグ」のコードを貼り付けます。公開範囲が「公開」のあいだ、すべてのページに書き込みます。公開したページを開くと、閲覧者の端末が Google に接続し、閲覧の記録が Google に送られます。プライバシーポリシーなどで、サイトを見る人に知らせることをおすすめします。'],
 ];
 
@@ -820,7 +820,7 @@ function switchPanel(e) {
       text('p', 'posts-hint', 'サイトのトップにある、WebGenEngine 以外で置かれたもの（画像・地図・ページなど）と、現在のページからリンクされているものです。リンクされているものは過去のフォルダへコピーしないと、過去のエディションのページからリンク切れになります。「過去のフォルダへ移動」を選ぶと、過去のフォルダへコピーしてからサイトのトップから外します（切り替えを取り消すと元の場所に戻ります）。'),
       rows.length === 0 && typedRows.length === 0 ? text('p', 'posts-hint', 'ありません。') : fileList);
     if (p.rootOtherTruncated) {
-      const typed = field('ほかにコピー・削除するもの（サイト内の場所）', h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), 'ファイルとフォルダが多いため、一部だけを表示しています。ほかは場所を入力して追加します（例: check.html、img/map.png）。');
+      const typed = field('ほかにコピー・移動するもの（サイト内の場所）', h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'data-key': 'typed-path' }), 'ファイルとフォルダが多いため、一部だけを表示しています。ほかは場所を入力して追加します（例: check.html、img/map.png）。');
       const add = h('button', { type: 'button', text: '追加', 'data-key': 'typed-add' });
       add.addEventListener('click', () => {
         const path = rootPathOf(typed.input.value);
