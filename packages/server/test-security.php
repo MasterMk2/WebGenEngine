@@ -1105,6 +1105,32 @@ $db->exec("INSERT INTO cron_runs (started_at, finished_at, sapi, php, php_versio
 $cronItem = $try('cron runs stopped', static fn (): array => $item((new Security($accounts, $cron, $backups, null, $setup, $now, db: $db))->report(), 'cron'));
 check(($cronItem['state'] ?? null) === 'stopping' && ($cronItem['level'] ?? null) === 'alert' && ($cronItem['stopped'] ?? null) === 1, 'a run that never finished is told of, though cron runs: ' . json_encode($cronItem));
 
+// After the review's fixes (a second look): a second block of WebGenEngine's marks put after the real
+// one, a directive cut over two lines with "\", the site's RewriteRule giving a handler; the site's own
+// scripts with names that are not UTF-8 through the way in; and how many findings a place may have.
+[$h, $p, $d] = $fresh('second');
+$q2b = new Integrity($h, $p, $d, null, $now);
+file_put_contents("{$p}/.htaccess", Htaccess::editor() . "# BEGIN WebGenEngine\n<Files \"logo.jpg\">\nSetHandler application/x-httpd-php\n</Files>\n# END WebGenEngine\n");
+check($whats($try('2 a second block', static fn (): array => $q2b->check('screen'))) === ['SetHandler'], '2 lines in a second block of the marks, after the real one, are outside it: ' . json_encode($whats($q2b->check('screen'))));
+file_put_contents("{$p}/.htaccess", Htaccess::editor() . "Set\\\nHandler application/x-httpd-php\n");
+check($whats($try('2 a line cut with a backslash', static fn (): array => $q2b->check('screen'))) === ['SetHandler'], '2 a directive cut over two lines with a backslash is read as Apache reads it');
+file_put_contents("{$tmp}/review/outside-site/.htaccess", Htaccess::site() . "RewriteEngine On\nRewriteRule \\.jpg$ - [H=application/x-httpd-php]\nRewriteRule ^old$ /new [R=301,L]\n");
+[, $handler] = $child([$h, $p, $d], 'site', "{$tmp}/review/outside-site");
+check(($handler['state'] ?? null) === 'outside' && array_column($handler['detail'] ?? [], 'what') === ['RewriteRule [H=]'], "2 the site's RewriteRule that gives a handler is told of (its redirects are not): " . json_encode($handler));
+mkdir($siteDir, 0775, true);
+put("{$siteDir}/\xff-form.php", '<?php');
+[$status, $reply] = $try('1-A the site\'s script named in bytes through the way in', static fn (): array => $as('admin', 'GET', '/api/security')) ?? [0, null];
+$siteItem = is_array($reply) ? $item($reply, 'site-scripts') : null;
+check($status === 200 && ($siteItem['scripts'] ?? null) === ['\xFF-form.php'], "1-A the site's own script whose name is not UTF-8: the status answers, the name in letters ({$status}) " . json_encode($siteItem));
+removeTree($siteDir);
+[$h, $p, $d] = $fresh('many');
+mkdir("{$d}/quarantine", 0775, true);
+for ($i = 0; $i < 1500; $i++) {
+    touch("{$d}/quarantine/stray-{$i}");
+}
+$manyFound = found($try('6 many findings', static fn (): array => (new Integrity($h, $p, $d, null, $now))->check('screen')) ?? []);
+check(count($manyFound) === 1001 && in_array('data::incomplete', $manyFound, true), '6 a place gives a thousand findings at most, then says it was not looked through: ' . count($manyFound));
+
 removeTree($tmp);
 
 foreach ($failures as $f) {

@@ -613,8 +613,30 @@ file_put_contents('/var/www/d/cms/logo.jpg', '<?php echo "RAN-" . "SCRIPT";');
 [$status, , $body] = http('GET', "{$d}/logo.jpg");
 $outside = array_values(array_filter($findingsD(), static fn (array $f): bool => $f['kind'] === 'outside'));
 check($status === 200 && str_contains($body, 'RAN-SCRIPT') && ($outside[0]['path'] ?? null) === '.htaccess' && array_column($outside[0]['detail'] ?? [], 'what') === ['RewriteEngine', 'RewriteRule', 'SetHandler', '<Files> Require all granted'], "D: lines outside the block run a picture as PHP ({$status}), and they are found: " . json_encode($outside));
+// A second block of the marks after the real one, and a directive cut over two lines with "\": the
+// same picture runs, and the lines are found as Apache reads them.
+foreach ([
+    'a second block' => "# BEGIN WebGenEngine\nRewriteEngine Off\n<Files \"logo.jpg\">\nSetHandler application/x-httpd-php\n</Files>\n# END WebGenEngine\n",
+    'a line cut with a backslash' => "RewriteEngine Off\n<Files \"logo.jpg\">\nSet\\\nHandler application/x-httpd-php\n</Files>\n",
+] as $what => $added) {
+    file_put_contents($htD, $htBytes . $added);
+    [$status, , $body] = http('GET', "{$d}/logo.jpg");
+    $outside = array_values(array_filter($findingsD(), static fn (array $f): bool => $f['kind'] === 'outside'));
+    check($status === 200 && str_contains($body, 'RAN-SCRIPT') && array_column($outside[0]['detail'] ?? [], 'what') === ['RewriteEngine', 'SetHandler'], "D: {$what} runs the picture ({$status}), and is found: " . json_encode($outside));
+}
 file_put_contents($htD, $htBytes);
 unlink('/var/www/d/cms/logo.jpg');
+// The site's own RewriteRule giving PHP's handler to a picture: it runs, and the site's item says so.
+$siteHt = '/var/www/d/site/.htaccess';
+$siteHtBytes = (string) file_get_contents($siteHt);
+file_put_contents($siteHt, $siteHtBytes . "RewriteEngine On\nRewriteRule \\.jpg$ - [H=application/x-httpd-php]\n");
+file_put_contents('/var/www/d/site/x.jpg', '<?php echo "RAN-" . "SCRIPT";');
+[$status, , $body] = http('GET', "{$siteD}/x.jpg");
+[, , $sec] = http('GET', "{$d}/api/security", null, $asD);
+$siteItem = $itemOf(json_decode($sec, true), 'site-scripts');
+check($status === 200 && str_contains($body, 'RAN-SCRIPT') && ($siteItem['state'] ?? null) === 'outside' && array_column($siteItem['detail'] ?? [], 'what') === ['RewriteRule [H=]'], "D: the site's RewriteRule with [H=] runs a picture ({$status}), and the site's item says so: " . json_encode($siteItem));
+file_put_contents($siteHt, $siteHtBytes);
+unlink('/var/www/d/site/x.jpg');
 // A .htaccess of one's own in the quarantine, and a script there.
 $qD = "{$homeDirD}/data/quarantine";
 $qhBytes = (string) file_get_contents("{$qD}/.htaccess");
