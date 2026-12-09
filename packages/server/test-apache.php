@@ -594,6 +594,59 @@ foreach (['A' => [$a, $siteA, (string) $cookieA, "/var/www/a/{$homeA}/data"], 'B
     check($status === 200 && ($headers['location'] ?? '') === "{$siteAt}/_wge/forms/sent.html" && count($new) === 1 && preg_match('/^To: admin@example\.jp\r?$/m', $raw) === 1 && str_contains($mailBody, "{$editorAt}/editor/inquiries.html#i=") && !str_contains($raw . $mailBody, '三郎'), "{$layout}: notices on, a message is told of through mail() under Apache, linking to the editor, without what was typed ({$status} " . count($new) . ')');
 }
 
+// ------------------------------------------------- the people's e-mail notices, then SMTP (mail.md §12–§16), in D
+
+// D's settings.php is the kit's as it comes: its site is localhost, so a sender of a domain is written,
+// as an operator would; later, its smtp. The admin signs in with recovery codes (one each).
+$settingsD = "/var/www/d/cms/{$homeD}/settings.php";
+setSetting($settingsD, "'mailFrom' => '',", "'mailFrom' => 'noreply@example.com',");
+$codesD = $GLOBALS['recoveryCodes'] ?? [];
+$windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1';
+$caughtText = static fn (string $raw): string => (string) base64_decode((string) preg_replace('/\s+/', '', preg_split('/\r?\n\r?\n/', $raw, 2)[1] ?? ''), true);
+[$status, $headers] = http('POST', "{$d}/api/login", ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $codesD[0] ?? ''], ['Origin' => $d, 'User-Agent' => $windows]);
+$asMail = ['Cookie' => (string) cookieFrom($headers), 'Origin' => $d];
+check($status === 200 && count($headers['set-cookie']) === 1, "D: signed in, one cookie while no address is given ({$status})");
+http('POST', "{$d}/api/account/reauth", ['password' => 'chief-password-1', 'current' => $codesD[1] ?? ''], $asMail);
+$before = glob('/tmp/wge-mail/*.eml') ?: [];
+[$status] = http('POST', "{$d}/api/notices/address", ['address' => 'chief@example.jp'], $asMail);
+$new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+$raw = $new === [] ? '' : (string) file_get_contents($new[0]);
+$codeD = preg_match('/確認コード：(\d{6})/u', $caughtText($raw), $m) === 1 ? $m[1] : '';
+check($status === 200 && count($new) === 1 && preg_match('/^To: chief@example\.jp\r?$/m', $raw) === 1 && $codeD !== '', "D: an address given; its code through mod_php's mail() ({$status})");
+[$status, $headers] = http('POST', "{$d}/api/notices/confirm", ['code' => $codeD], $asMail);
+check($status === 200 && preg_grep('/^wge-device=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=34560000$/', $headers['set-cookie']) !== [], "D: confirmed, this browser's mark set ({$status})");
+$before = glob('/tmp/wge-mail/*.eml') ?: [];
+[$status, $headers] = http('POST', "{$d}/api/login", ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $codesD[2] ?? ''], ['Origin' => $d, 'User-Agent' => $windows]);
+$new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+$text = $new === [] ? '' : $caughtText((string) file_get_contents($new[0]));
+check($status === 200 && count($headers['set-cookie']) === 2 && cookieFrom($headers) !== null && preg_grep('/^wge-device=/', $headers['set-cookie']) !== [], 'D: a sign-in from a new browser: the session and the mark, each its own Set-Cookie line through Apache');
+check(count($new) === 1 && str_contains($text, '新しい端末からログインがありました') && str_contains($text, '端末：Windows の Chrome') && str_contains($text, "{$d}/editor/account.html"), 'D: and its notice through mail()');
+// The operator writes smtp in settings.php: the next notice goes through it, encrypted and signed into.
+$fakeLog = '/tmp/wge-smtp/heard.jsonl';
+$fake = proc_open([PHP_BINARY, __DIR__ . '/fixtures/fake-smtp.php', $fakeLog, (string) json_encode(['cert' => '/tmp/wge-smtp/localhost.pem', 'auth' => ['noreply@example.jp', 'smtp-secret-1'], 'connections' => 1, 'wait' => 60])], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $fakePipes);
+$fakePort = (int) trim((string) fgets($fakePipes[1]));
+setSetting($settingsD, "'smtp' => null,", "'smtp' => ['host' => 'localhost', 'port' => {$fakePort}, 'security' => 'starttls', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1'],");
+$before = glob('/tmp/wge-mail/*.eml') ?: [];
+[$status] = http('POST', "{$d}/api/login", ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $codesD[3] ?? ''], ['Origin' => $d, 'User-Agent' => $iphone]);
+for ($i = 0; $i < 200 && proc_get_status($fake)['running']; $i++) {
+    usleep(100_000);
+}
+if (proc_get_status($fake)['running']) {
+    proc_terminate($fake);
+}
+proc_close($fake);
+$heard = json_decode((string) (file($fakeLog)[0] ?? 'null'), true) ?? [];
+[$head, $smtpBody] = array_pad(explode("\r\n\r\n", (string) ($heard['data'] ?? ''), 2), 2, '');
+$smtpText = (string) base64_decode((string) preg_replace('/\s+/', '', $smtpBody), true);
+check($status === 200 && ($heard['tls'] ?? false) && ($heard['auth']['tls'] ?? false) && in_array('tls MAIL FROM:<noreply@example.com>', $heard['lines'] ?? [], true) && in_array('tls RCPT TO:<chief@example.jp>', $heard['lines'] ?? [], true) && ($heard['ended'] ?? '') === 'quit', "D: with smtp in settings.php, the sign-in notice goes through the SMTP server under mod_php, encrypted and signed into ({$status})");
+check(str_contains($smtpText, '端末：iPhone の Safari') && (glob('/tmp/wge-mail/*.eml') ?: []) === $before, 'D: the notice as written, and nothing through mail() any more');
+[$status, , $body] = http('GET', "{$d}/api/notices/mail", null, $asMail);
+$overview = json_decode($body, true) ?? [];
+check($status === 200 && ($overview['mail']['via'] ?? '') === 'smtp' && ($overview['mail']['smtp']['port'] ?? 0) === $fakePort && !str_contains($body, 'smtp-secret-1'), "D: admins see that it sends through SMTP, never the password ({$status})");
+refused("{$wgeD}/settings.php", 'D: the settings with the SMTP password', 'smtp-secret-1');
+setSetting($settingsD, "'smtp' => ['host' => 'localhost', 'port' => {$fakePort}, 'security' => 'starttls', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1'],", "'smtp' => null,");
+
 report();
 
 function report(): never

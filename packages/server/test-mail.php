@@ -68,35 +68,6 @@ function removeTree(string $dir): void
     }
 }
 
-// A certificate authority (self-signed), a server's certificate for "localhost" it signed, one for
-// another name it signed, and one for "localhost" signed by an authority no one trusts.
-function makeCertificates(string $dir): void
-{
-    $cnf = $dir . '/openssl.cnf';
-    file_put_contents($cnf, "[req]\ndistinguished_name = dn\n[dn]\n"
-        . "[ca]\nbasicConstraints = critical, CA:true\nkeyUsage = critical, keyCertSign, cRLSign\n"
-        . "[localhost]\nbasicConstraints = critical, CA:false\nextendedKeyUsage = serverAuth\nsubjectAltName = DNS:localhost\n"
-        . "[other]\nbasicConstraints = critical, CA:false\nextendedKeyUsage = serverAuth\nsubjectAltName = DNS:mail.example.jp\n");
-    $opt = ['config' => $cnf, 'digest_alg' => 'sha256', 'private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048];
-    $authority = static function (string $name) use ($opt): array {
-        $key = openssl_pkey_new($opt);
-        $cert = openssl_csr_sign(openssl_csr_new(['commonName' => $name], $key, $opt), null, $key, 2, $opt + ['x509_extensions' => 'ca'], random_int(1, PHP_INT_MAX));
-        return [$cert, $key];
-    };
-    $leaf = static function (string $file, string $name, string $section, array $by) use ($opt): void {
-        $key = openssl_pkey_new($opt);
-        $cert = openssl_csr_sign(openssl_csr_new(['commonName' => $name], $key, $opt), $by[0], $by[1], 2, $opt + ['x509_extensions' => $section], random_int(1, PHP_INT_MAX));
-        openssl_x509_export($cert, $pem);
-        openssl_pkey_export($key, $keyPem, null, $opt);
-        file_put_contents($file, $pem . $keyPem);
-    };
-    $trusted = $authority('WGE test authority');
-    openssl_x509_export_to_file($trusted[0], $dir . '/ca.pem');
-    $leaf($dir . '/localhost.pem', 'localhost', 'localhost', $trusted);
-    $leaf($dir . '/other-name.pem', 'mail.example.jp', 'other', $trusted);
-    $leaf($dir . '/untrusted.pem', 'localhost', 'localhost', $authority('Someone else'));
-}
-
 // The tests run in a PHP that trusts the authority made here (openssl.cafile is read at start only).
 if (getenv('WGE_TEST_MAIL_DIR') === false) {
     if (!extension_loaded('openssl')) {
@@ -105,7 +76,13 @@ if (getenv('WGE_TEST_MAIL_DIR') === false) {
     }
     $dir = sys_get_temp_dir() . '/wge-test-mail-' . bin2hex(random_bytes(4));
     mkdir($dir, 0775, true);
-    makeCertificates($dir);
+    // A certificate authority (self-signed) and the servers' certificates (fixtures/fake-smtp.php).
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/fixtures/fake-smtp.php') . ' --certificates ' . escapeshellarg($dir), $made, $madeCode);
+    if ($madeCode !== 0 || !is_file($dir . '/ca.pem')) {
+        fwrite(STDERR, "test-mail.php could not make the test certificates
+");
+        exit(1);
+    }
     $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=' . ini_get('error_reporting'), '-d', 'display_errors=' . ini_get('display_errors'), '-d', 'openssl.cafile=' . $dir . '/ca.pem', __FILE__], [0 => ['file', '/dev/null', 'r'], 1 => STDOUT, 2 => STDERR], $pipes, null, ['WGE_TEST_MAIL_DIR' => $dir] + getenv());
     $code = proc_close($proc);
     removeTree($dir);

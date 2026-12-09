@@ -13,11 +13,19 @@
 //   dataReply    the reply after the message (default 250)
 //   silent       "greeting" (nothing said at all), "handshake" (STARTTLS taken, then nothing), "data"
 //   connections  how many to take before ending (default 1); wait: seconds to wait for each
+// Or: php fake-smtp.php --certificates <folder>, which makes the certificates the tests use there: a
+// certificate authority (self-signed, ca.pem, for PHP's openssl.cafile), and server certificates
+// with their keys: localhost.pem (by it, for "localhost"), other-name.pem (by it, for another name)
+// and untrusted.pem (for "localhost", by an authority no one trusts).
 
 declare(strict_types=1);
 
+if (PHP_SAPI === 'cli' && count($argv) === 3 && $argv[1] === '--certificates') {
+    makeCertificates($argv[2]);
+    exit(0);
+}
 if (PHP_SAPI !== 'cli' || count($argv) !== 3) {
-    fwrite(STDERR, "usage: php fake-smtp.php <log> '<options as JSON>'\n");
+    fwrite(STDERR, "usage: php fake-smtp.php <log> '<options as JSON>', or --certificates <folder>\n");
     exit(64);
 }
 $log = $argv[1];
@@ -145,4 +153,35 @@ function serve($c, array $o, array &$t): void
             $say('502 5.5.2 not understood');
         }
     }
+}
+
+function makeCertificates(string $dir): void
+{
+    if (!is_dir($dir)) {
+        mkdir($dir, 0775, true);
+    }
+    $cnf = $dir . '/openssl.cnf';
+    file_put_contents($cnf, "[req]\ndistinguished_name = dn\n[dn]\n"
+        . "[ca]\nbasicConstraints = critical, CA:true\nkeyUsage = critical, keyCertSign, cRLSign\n"
+        . "[localhost]\nbasicConstraints = critical, CA:false\nextendedKeyUsage = serverAuth\nsubjectAltName = DNS:localhost\n"
+        . "[other]\nbasicConstraints = critical, CA:false\nextendedKeyUsage = serverAuth\nsubjectAltName = DNS:mail.example.jp\n");
+    // RSA: PHP 8.3 with OpenSSL 3.5 did not make EC keys from these options.
+    $opt = ['config' => $cnf, 'digest_alg' => 'sha256', 'private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048];
+    $authority = static function (string $name) use ($opt): array {
+        $key = openssl_pkey_new($opt);
+        $cert = openssl_csr_sign(openssl_csr_new(['commonName' => $name], $key, $opt), null, $key, 2, $opt + ['x509_extensions' => 'ca'], random_int(1, PHP_INT_MAX));
+        return [$cert, $key];
+    };
+    $leaf = static function (string $file, string $name, string $section, array $by) use ($opt): void {
+        $key = openssl_pkey_new($opt);
+        $cert = openssl_csr_sign(openssl_csr_new(['commonName' => $name], $key, $opt), $by[0], $by[1], 2, $opt + ['x509_extensions' => $section], random_int(1, PHP_INT_MAX));
+        openssl_x509_export($cert, $pem);
+        openssl_pkey_export($key, $keyPem, null, $opt);
+        file_put_contents($file, $pem . $keyPem);
+    };
+    $trusted = $authority('WGE test authority');
+    openssl_x509_export_to_file($trusted[0], $dir . '/ca.pem');
+    $leaf($dir . '/localhost.pem', 'localhost', 'localhost', $trusted);
+    $leaf($dir . '/other-name.pem', 'mail.example.jp', 'other', $trusted);
+    $leaf($dir . '/untrusted.pem', 'localhost', 'localhost', $authority('Someone else'));
 }
