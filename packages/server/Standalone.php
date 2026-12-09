@@ -626,12 +626,21 @@ final class Standalone
 
     // Passkeys answers (passkey.md); here, its cookies: the session's once someone signed in with a
     // passkey (the one the browser brought ends, as at signing in), or the one a sign-in's challenge is
-    // bound to, named and kept as the session's is. Its origin is the one this request's Host is for.
+    // bound to, named and kept as the session's is; every value of that name is handed on, since a
+    // sibling subdomain may have planted one in front (passkey.md §2.5). Its origin is the one this
+    // request's Host is for.
     private function passkey(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
     {
         $bound = str_replace('-session', '-passkey', $this->cookie);
+        $bindings = [];
+        foreach (explode(';', $headers['cookie'] ?? '') as $part) {
+            $pair = explode('=', trim($part), 2);
+            if ($pair[0] === $bound && ($pair[1] ?? '') !== '' && count($bindings) < Passkeys::BINDINGS) {
+                $bindings[] = $pair[1];
+            }
+        }
         $origin = $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
-        $r = $this->passkeys->answer($method, $target, $body, $account, $token, $origin, self::cookieOf($headers['cookie'] ?? '', $bound), (string) ($headers['user-agent'] ?? ''));
+        $r = $this->passkeys->answer($method, $target, $body, $account, $token, $origin, $bindings, (string) ($headers['user-agent'] ?? ''));
         if (array_key_exists('actor', $r)) {
             $this->actor = $r['actor'];
         }

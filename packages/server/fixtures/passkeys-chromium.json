@@ -1,43 +1,47 @@
 {
-  "about": "A registration and a sign-in as Chromium 151's virtual authenticator (CDP WebAuthn, ctap2, internal, resident key, user verified) made them at http://localhost:8961 for rpId localhost, with the fixed challenges below (32 bytes, as the server gives them); one for ES256 (-7), one for RS256 (-257). publicKey is the browser's own getPublicKey() (SubjectPublicKeyInfo), to check the server's reading of the COSE key against. Used by test-passkeys.php (passkey.md).",
+  "about": "A registration and a sign-in as Chromium 151's virtual authenticator (CDP WebAuthn, ctap2, internal, resident key, user verified) made them at http://localhost:8961 for rpId localhost; one for ES256 (-7), one for RS256 (-257). The registration's challenge is 32 fixed bytes, as the server gives them; the sign-in's was made as Passkeys::signInChallenge makes one (computed apart, in Python) from signInKey, signInRandom, signInIssued (ms), signInNonce (the cookie) and the site. publicKey is the browser's own getPublicKey() (SubjectPublicKeyInfo), to check the server's reading of the COSE key against. Used by test-passkeys.php and passkey.test.mjs (passkey.md).",
   "origin": "http://localhost:8961",
   "rpId": "localhost",
   "registerChallenge": "cmVnaXN0ZXItY2hhbGxlbmdlLWZvci10ZXN0cy0wMDE",
-  "signInChallenge": "c2lnbi1pbi1jaGFsbGVuZ2UtZm9yLXRlc3RzLTAwMDE",
+  "signInChallenge": "cmFuZG9tLWZvci10ZXN0cwAAAaMYXFAAqFOgzAJhSi7dFh6ky4jVlA",
+  "signInKey": "fixed-key-for-the-passkey-tests!",
+  "signInRandom": "random-for-tests",
+  "signInIssued": 1800000000000,
+  "signInNonce": "bm9uY2Utb2YtdGhlLXNpZ24taW4tZm9yLXRlc3RzLTE",
   "userHandle": "dXNlci1oYW5kbGUtZm9yLXRlc3Q",
   "-7": {
     "register": {
-      "id": "QjNCsKnP_SznKQlZuwBJeu7QPz2zrL1VDgDpw4t72Hg",
+      "id": "F05-zjhzhSzB5TmZhcJO5C9fDFmEBnUNRXbZ3BF_gTw",
       "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiY21WbmFYTjBaWEl0WTJoaGJHeGxibWRsTFdadmNpMTBaWE4wY3kwd01ERSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODk2MSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
-      "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVikSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAQECAwQFBgcIAQIDBAUGBwgAIEIzQrCpz_0s5ykJWbsASXru0D89s6y9VQ4A6cOLe9h4pQECAyYgASFYIFFa72Cgl7AspmPnfJJPAAyzsXQmFlGf7XISpYvV7i2dIlggdDFatotItoWI3hobLQXB59YTR5jtkZ6mSnoqQVjb1gc",
+      "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVikSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAQECAwQFBgcIAQIDBAUGBwgAIBdOfs44c4UsweU5mYXCTuQvXwxZhAZ1DUV22dwRf4E8pQECAyYgASFYIEztvRFybc6QH9EJhFub6jLeodQU_ScfHpq5ZqXrG1lbIlggT732WJbIq2fUreI1MSejdqIGfKjMSq2KoMuiQ2rL-Cs",
       "transports": [
         "internal"
       ],
-      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEUVrvYKCXsCymY-d8kk8ADLOxdCYWUZ_tchKli9XuLZ10MVq2i0i2hYjeGhstBcHn1hNHmO2RnqZKeipBWNvWBw"
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETO29EXJtzpAf0QmEW5vqMt6h1BT9Jx8emrlmpesbWVtPvfZYlsirZ9St4jUxJ6N2ogZ8qMxKrYqgy6JDasv4Kw"
     },
     "signIn": {
-      "id": "QjNCsKnP_SznKQlZuwBJeu7QPz2zrL1VDgDpw4t72Hg",
-      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiYzJsbmJpMXBiaTFqYUdGc2JHVnVaMlV0Wm05eUxYUmxjM1J6TFRBd01ERSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODk2MSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+      "id": "F05-zjhzhSzB5TmZhcJO5C9fDFmEBnUNRXbZ3BF_gTw",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiY21GdVpHOXRMV1p2Y2kxMFpYTjBjd0FBQWFNWVhGQUFxRk9nekFKaFNpN2RGaDZreTRqVmxBIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo4OTYxIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
       "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAg",
-      "signature": "MEUCIQDU_O4Xe0SG8l_rfLCY7W3nzLpyoVPN5uQrb97kf3EF_gIgSk6s4c61VfGpklJUd5_JX4FVdv1oBuWaCtsnbakR_KU",
+      "signature": "MEUCIQCMzVAdktoP07djPCMxZWTvNy2KK998-k4tS-PlPvxVIQIgCkNTA43F8mMQg_813MFmqBKyG5Hen3YzHMgWeBvDZBo",
       "userHandle": "dXNlci1oYW5kbGUtZm9yLXRlc3Q"
     }
   },
   "-257": {
     "register": {
-      "id": "hj38OsdKcqSsbLt-svRGm8eEczoXz7yOCtPe406-D_Y",
+      "id": "-qidfao2cMaYt1RnXYUsHTR3BZrhIfq4dPp2bNLNsGQ",
       "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiY21WbmFYTjBaWEl0WTJoaGJHeGxibWRsTFdadmNpMTBaWE4wY3kwd01ERSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODk2MSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
-      "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVkBZ0mWDeWIDoxodDQXD2R2YFuP5K65ooYyx5lc87qDHZdjRQAAAAEBAgMEBQYHCAECAwQFBgcIACCGPfw6x0pypKxsu36y9Eabx4RzOhfPvI4K097jTr4P9qQBAwM5AQAgWQEAzBL_ngHJ5ICexXwuhLSJ4x1FN_OHWNdPGYFhlyHlVUBvlSGnBtRaYAlHr-JSd_TOuq3sgro7RFBZ2JTKlKktxGP6QeawrtUkU2BMwqjYFWFahLenYPvWOifY1GzNHuPfNwPUSbfKjZ1pKtIrKfi9vcX5MY1Ty0Ewlv8mvMbpuYr4X92a1qNmGb15v0WY31yYdvz81iSSKzOUgJqfMN-fVsH6vb7Wx-nhu4Q8z8i57acdheLuozmqvm4l3N7m-u6YgiOgn6nMz78JfsiP0Bank77PwpYJR8G7tHSJgbzJwaO9MAkU8WHvAvV6z-IXi5IVmpYFghJntY1lu8WjgFdkSSFDAQAB",
+      "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVkBZ0mWDeWIDoxodDQXD2R2YFuP5K65ooYyx5lc87qDHZdjRQAAAAEBAgMEBQYHCAECAwQFBgcIACD6qJ19qjZwxpi3VGddhSwdNHcFmuEh-rh0-nZs0s2wZKQBAwM5AQAgWQEAziBnkQ4_fKariebMsKsa_7jV9W4ZmW196qxt_hXfnkegPLYSeE9TXEJY_y2ctCJyETQHUrgR-3tBoxHHo-u40LmqswaP6bZcX_g_A0_NC9LQCXSru5B2FZd5P63yqn0qYAcLBFjaYHMAiA5F408_DVRzBlNrQpgzWZgu60CVaGaxozRL_sEIntEByItTVrTNVNns34KkYMEFS1naZTicEys1uuAvB2hSQPy-8lsiSCzeqOa-21S4sf-F7f_Ku1FkDfpljOKbrM9h0FQzXvdbyXv0nlE0Sm5mjMrrnObpw7tqhVGxlFh3URWKiJYyw-_TiMBGxsogNHyKYqjkVhemLSFDAQAB",
       "transports": [
         "internal"
       ],
-      "publicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzBL_ngHJ5ICexXwuhLSJ4x1FN_OHWNdPGYFhlyHlVUBvlSGnBtRaYAlHr-JSd_TOuq3sgro7RFBZ2JTKlKktxGP6QeawrtUkU2BMwqjYFWFahLenYPvWOifY1GzNHuPfNwPUSbfKjZ1pKtIrKfi9vcX5MY1Ty0Ewlv8mvMbpuYr4X92a1qNmGb15v0WY31yYdvz81iSSKzOUgJqfMN-fVsH6vb7Wx-nhu4Q8z8i57acdheLuozmqvm4l3N7m-u6YgiOgn6nMz78JfsiP0Bank77PwpYJR8G7tHSJgbzJwaO9MAkU8WHvAvV6z-IXi5IVmpYFghJntY1lu8WjgFdkSQIDAQAB"
+      "publicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAziBnkQ4_fKariebMsKsa_7jV9W4ZmW196qxt_hXfnkegPLYSeE9TXEJY_y2ctCJyETQHUrgR-3tBoxHHo-u40LmqswaP6bZcX_g_A0_NC9LQCXSru5B2FZd5P63yqn0qYAcLBFjaYHMAiA5F408_DVRzBlNrQpgzWZgu60CVaGaxozRL_sEIntEByItTVrTNVNns34KkYMEFS1naZTicEys1uuAvB2hSQPy-8lsiSCzeqOa-21S4sf-F7f_Ku1FkDfpljOKbrM9h0FQzXvdbyXv0nlE0Sm5mjMrrnObpw7tqhVGxlFh3URWKiJYyw-_TiMBGxsogNHyKYqjkVhemLQIDAQAB"
     },
     "signIn": {
-      "id": "hj38OsdKcqSsbLt-svRGm8eEczoXz7yOCtPe406-D_Y",
-      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiYzJsbmJpMXBiaTFqYUdGc2JHVnVaMlV0Wm05eUxYUmxjM1J6TFRBd01ERSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODk2MSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+      "id": "-qidfao2cMaYt1RnXYUsHTR3BZrhIfq4dPp2bNLNsGQ",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiY21GdVpHOXRMV1p2Y2kxMFpYTjBjd0FBQWFNWVhGQUFxRk9nekFKaFNpN2RGaDZreTRqVmxBIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo4OTYxIiwiY3Jvc3NPcmlnaW4iOmZhbHNlfQ",
       "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAg",
-      "signature": "rWSsr5vyyWH9dcb8aWfqgyWDVTMPrFxqLw4yJub6IHbc6Lu1Cv3WxXmrmfabaQKLKmdPoI2qx4Um1xyZ7STplQC76BVDFF-PXbQclwXvu9l6ZXBwsPZnETV3dfF77g-cFBNfEP1_g2I6jB1z5E8RsbxewTkzvOtpQ2c90PCDEy4vKXwAfuzDcj2FIZRKA2-sWQW32MpYL_QmJdvF3JnRGcIsVYaNtdI4vi1fBSNk2FQkGSRE-WINkdP0ZZecAJSmdcPBEhL091jo8u7m4pZEZoUX88U3DqDRTKTyI-8OcoHVOZPOhEuzTteNQgzH447o5qUbEn39JeSHX4kxML1paA",
+      "signature": "kFxL4JbGuseUn8rfF-RA2a1iE6aWe3AyWIulpGoqTaqdFbXb0LiyV0eXr-Y0XCwB_55WfVfZIPA0lUpkrtrpB4kbCyrsw9h9d0jJAbENGnXfcEh7TVxLDuohcdniwCVwXTxT21ZVT8YoNdKUbL_bHnp0uI1WExdxYXC0AurRkPB4JYNQDiO6N9FwWx0WxoOeOx4ohu3UHUDrLryqss5p4Wc347RtbWr8LEFk8JwIeAth8OWHijpnTDUrzMTehkr_cSHUT-BQfl1wkeq-2diSqaZT_8W5BGgXqJYY_oI3Hbg9DKF3SQ9WQne7O8oW6YcGQFcFbP8cXmU7lb2zfZuceg",
       "userHandle": "dXNlci1oYW5kbGUtZm9yLXRlc3Q"
     }
   }

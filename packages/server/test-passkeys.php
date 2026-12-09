@@ -163,6 +163,9 @@ foreach (['-7' => 'ES256', '-257' => 'RS256'] as $alg => $label) {
     check($key !== null && openssl_verify($sAuth . hash('sha256', $sData, true), (string) Passkeys::bytes($sig['signature'], 1, 1024), $key['pem'], OPENSSL_ALGO_SHA256) === 1, "{$label}: the browser's signature verifies with the key read from COSE");
     check(Passkeys::clientData($sData, 'webauthn.get', $fx['origin']) === $fx['signInChallenge'] && Passkeys::clientData($sData, 'webauthn.create', $fx['origin']) === null && Passkeys::clientData($sData, 'webauthn.get', 'http://localhost:8962') === null, "{$label}: clientDataJSON names its challenge only for its type and origin");
 }
+// The sign-in's challenge was made apart (in Python) from fixed values: the PHP makes the same one.
+check(Passkeys::signInChallenge($fx['signInKey'], $fx['signInRandom'], $fx['signInIssued'], $fx['signInNonce'], 'localhost') === $fx['signInChallenge'] && strlen($fx['signInChallenge']) === 54, 'a sign-in\'s challenge (random, time, HMAC over the cookie and the site) is the one made apart from the same values');
+check(Passkeys::signInChallenge($fx['signInKey'], $fx['signInRandom'], $fx['signInIssued'], $fx['signInNonce'] . 'x', 'localhost') !== $fx['signInChallenge'] && Passkeys::signInChallenge($fx['signInKey'], $fx['signInRandom'], $fx['signInIssued'], $fx['signInNonce'], 'example.com') !== $fx['signInChallenge'] && Passkeys::signInChallenge($fx['signInKey'], $fx['signInRandom'], $fx['signInIssued'] + 1, $fx['signInNonce'], 'localhost') !== $fx['signInChallenge'], 'another cookie, site or time makes another challenge');
 
 // COSE keys that are not taken.
 $ec = (new TestAuthenticator(-7))->cose();
@@ -281,12 +284,13 @@ foreach (['-7' => 'ES256', '-257' => 'RS256'] as $alg => $label) {
     check($status === 200 && ($made['passkey']['name'] ?? null) === 'Chromium の仮想の認証器', "{$label}: the browser's registration is taken ({$status} " . json_encode($made, JSON_UNESCAPED_UNICODE) . ')');
     $row = $db->query('SELECT alg, sign_count, rp_id, user_handle, transports FROM passkeys WHERE credential = ' . $db->quote($r['id']))->fetch(PDO::FETCH_ASSOC);
     check($row !== false && (int) $row['alg'] === (int) $alg && (int) $row['sign_count'] === 1 && $row['rp_id'] === 'localhost' && $row['user_handle'] === $fx['userHandle'] && $row['transports'] === 'internal', "{$label}: kept with its algorithm, count, site, handle and transports");
-    // Signing in, in a browser with no session: the challenge the fixture signed, bound to its cookie.
-    $jar['visitor'] = [];
-    [$status] = $req($sa, $host, 'POST', '/api/login/passkey/begin', [], 'visitor');
-    $db->exec("DELETE FROM passkey_challenges WHERE purpose = 'sign-in'");
-    $db->prepare("INSERT INTO passkey_challenges (challenge_hash, purpose, binding, rp_id, created_at) VALUES (?, 'sign-in', ?, 'localhost', ?)")
-        ->execute([hash('sha256', $fx['signInChallenge']), hash('sha256', $jar['visitor']['wge-passkey']), $clock]);
+    // Signing in, in a browser with no session: the server's key, the clock and the cookie are those
+    // the fixture's challenge was made with, so the server reads that challenge as one it gave. Both
+    // fixtures signed the same challenge: the ES256 one's use is forgotten before the RS256 one.
+    $db->prepare("UPDATE passkey_secrets SET value = ? WHERE name = 'sign-in'")->execute([bin2hex($fx['signInKey'])]);
+    $db->exec("DELETE FROM passkey_challenges WHERE purpose = 'used'");
+    $clock = $fx['signInIssued'] + 1000;
+    $jar['visitor'] = ['wge-passkey' => $fx['signInNonce']];
     $s = $fx[$alg]['signIn'];
     $signed = ['id' => $s['id'], 'clientDataJSON' => $s['clientDataJSON'], 'authenticatorData' => $s['authenticatorData'], 'signature' => $s['signature'], 'userHandle' => $s['userHandle']];
     [$status, , $in] = $req($sa, $host, 'POST', '/api/login/passkey', $signed, 'visitor');
@@ -494,7 +498,7 @@ $signIn = static function (string $who, TestAuthenticator $auth, string $handle,
 };
 $jar['phone'] = [];
 [$status, $headers, $begun] = $req($sa, $host, 'POST', '/api/login/passkey/begin', [], 'phone');
-check($status === 200 && $begun['publicKey'] === ['challenge' => $begun['publicKey']['challenge'], 'rpId' => 'localhost', 'timeout' => 300_000, 'userVerification' => 'required', 'allowCredentials' => []], 'sign-in begins: this site, verified, any passkey the device has for it');
+check($status === 200 && $begun['publicKey'] === ['challenge' => $begun['publicKey']['challenge'], 'rpId' => 'localhost', 'timeout' => 300_000, 'userVerification' => 'required', 'allowCredentials' => []] && strlen($begun['publicKey']['challenge']) === 54, 'sign-in begins: this site, verified, any passkey the device has for it, a challenge of 40 bytes');
 check(preg_match('/^wge-passkey=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=300$/D', $headers['Set-Cookie'] ?? '') === 1, 'and binds its challenge to a cookie of its own: HttpOnly, Strict, 5 minutes');
 $jar['phone'] = [];
 $clock += 1000;
@@ -614,13 +618,23 @@ for ($i = 0; $i < 5; $i++) {
     $signIn('thief', $key1, $handles['writer'], ['origin' => 'http://evil.example']);
 }
 check((int) $db->query("SELECT COUNT(*) FROM login_attempts WHERE name = 'writer'")->fetchColumn() === 5, 'failures with writer\'s passkey are counted under writer');
-[$status, $body] = $signIn('phone', $key1, $handles['writer']);
-check($status === 429 && $body['reason'] === 'throttled' && $body['message'] !== '', 'after five, writer\'s right passkey is refused too (429, the shared words)');
 [$status, , $body] = $req($sa, $host, 'POST', '/api/login', ['name' => 'writer', 'password' => 'writer-password-1', 'code' => $code($secrets['writer'])], 'phone');
-check($status === 429, 'and so is writer\'s password: one count for both ways (passkey.md §2.7)');
-$clock += 15 * 60_000;
-[$status] = $signIn('phone', $key1, $handles['writer']);
-check($status === 200, 'once the window has passed, the passkey signs in');
+check($status === 429, 'after five, writer\'s password is refused: one count for both ways (passkey.md §2.7)');
+[$status, $body] = $signIn('thief', $key1, $handles['writer'], ['origin' => 'http://evil.example']);
+check($status === 429 && $body['reason'] === 'throttled' && $body['message'] !== '' && (int) $db->query("SELECT COUNT(*) FROM login_attempts WHERE name = 'writer'")->fetchColumn() === 5, 'a sixth failure: 429 (the shared words), and nothing more is written');
+// The review's finding 2: a signature that checks out cannot be guessed, so others' failures do not stop it.
+[$status, $body] = $signIn('phone', $key1, $handles['writer']);
+check($status === 200 && $body['account']['name'] === 'writer', 'writer\'s right passkey still signs in past the limit (only failures are counted)');
+// With 100 failures in all (the whole server's limit), it still does.
+$db->exec('DELETE FROM login_attempts');
+$insert = $db->prepare("INSERT INTO login_attempts (name, at) VALUES ('?', ?)");
+for ($i = 0; $i < 1000; $i++) {
+    $insert->execute([$clock]);
+}
+[$status] = $req($sa, $host, 'POST', '/api/login', ['name' => 'editor', 'password' => 'editor-password-1', 'code' => $code($secrets['editor'])], 'editor-pw');
+[$status2] = $signIn('phone', $key1, $handles['writer']);
+check($status === 429 && $status2 === 200, 'past the whole server\'s limit: passwords wait, a passkey still signs in');
+$db->exec('DELETE FROM login_attempts');
 for ($i = 0; $i < 3; $i++) {
     $req($sa, $host, 'POST', '/api/login', ['name' => 'writer', 'password' => 'wrong-password-1'], 'thief');
 }
@@ -722,32 +736,47 @@ $tables = static fn (\PDO $db): array => $db->query("SELECT name FROM sqlite_mas
 $before = $tables($fdb);
 $jar['nobody'] = [];
 [$status, $headers, $begun] = $req($sa, $host, 'POST', '/api/login/passkey/begin', [], 'nobody');
-check($status === 200 && isset($begun['publicKey']['challenge']) && isset($jar['nobody']['wge-passkey']) && $tables($fdb) === $before, 'begin answers where no one has a passkey, and makes no table, keeps nothing');
+check($status === 200 && strlen($begun['publicKey']['challenge'] ?? '') === 54 && isset($jar['nobody']['wge-passkey']) && $tables($fdb) === $before, 'begin answers where no one has a passkey (a challenge of the same length), and makes no table, keeps nothing');
 [$status, , $body] = $req($sa, $host, 'POST', '/api/login/passkey', (new TestAuthenticator(-7))->signIn($rpId, $origin, $begun['publicKey']['challenge'], Passkeys::b64(random_bytes(32))), 'nobody');
 check($status === 401 && $body['reason'] === 'passkey-failed' && $tables($fdb) === $before, 'and the answer fails as any other, still with no table');
 check(!in_array('passkeys', $before, true) && !in_array('passkey_challenges', $before, true), 'a server with passkeys makes no table of theirs at the start');
 
-// Challenges for signing in waiting at once: 200 at most (anyone may ask before signing in).
+// The review's finding 2: beginning a sign-in writes nothing, so anyone may ask as often as they
+// like and stop no one (before, 200 begins with no cookie stopped every passkey's sign-in).
 $faccounts->addUser('only', 'admin', 'only-password-1');
 $secrets['only'] = $enable($faccounts, 'only', 'only-password-1');
 $req($sa, $host, 'POST', '/api/login', ['name' => 'only', 'password' => 'only-password-1', 'code' => $code($secrets['only'])], 'only');
 $reauth('only');
-$register('only', new TestAuthenticator(-7), '鍵');
-$waiting = static fn (): int => (int) $fdb->query("SELECT COUNT(*) FROM passkey_challenges WHERE purpose = 'sign-in'")->fetchColumn();
-for ($i = 0; $i < Passkeys::SIGN_IN_WAITING; $i++) {
+$onlyKey = new TestAuthenticator(-7);
+$register('only', $onlyKey, '鍵');
+$written = static fn (): int => (int) $fdb->query('SELECT total_changes()')->fetchColumn();
+$rows = static fn (): int => (int) $fdb->query('SELECT COUNT(*) FROM passkey_challenges')->fetchColumn();
+[$changes, $kept] = [$written(), $rows()];
+for ($i = 0; $i < 300; $i++) {
     $req($sa, $host, 'POST', '/api/login/passkey/begin', [], null);
 }
-[$status, , $body] = $req($sa, $host, 'POST', '/api/login/passkey/begin', [], null);
-check($waiting() === 200 && $status === 429 && $body['reason'] === 'passkey-busy', 'past 200 waiting challenges: 429 passkey-busy');
-$jar['again'] = [];
-$req($sa, $host, 'POST', '/api/login/passkey/begin', [], 'again');
+check($written() === $changes && $rows() === $kept, '300 begins with no cookie write nothing to the database');
+$jar['only-phone'] = [];
+[$status, $body] = $signIn('only-phone', $onlyKey, $handles['only']);
+check($status === 200 && $body['account']['name'] === 'only', 'and the passkey signs in meanwhile');
+check((int) $fdb->query("SELECT COUNT(*) FROM passkey_challenges WHERE purpose = 'used'")->fetchColumn() === 1, 'only the challenge a signature checked out over is written (used)');
 $clock += Passkeys::CHALLENGE_MS;
-[$status] = $req($sa, $host, 'POST', '/api/login/passkey/begin', [], 'again');
-check($status === 200 && $waiting() === 1, 'once they are past their time they go, and one can begin again');
-for ($i = 0; $i < 3; $i++) {
-    $req($sa, $host, 'POST', '/api/login/passkey/begin', [], 'again');
-}
-check($waiting() === 1, 'one browser beginning again and again keeps one challenge');
+$signIn('only-phone', $onlyKey, $handles['only']);
+check((int) $fdb->query("SELECT COUNT(*) FROM passkey_challenges WHERE purpose = 'used'")->fetchColumn() === 1, 'the used marks go once their challenge has run out');
+// The review's finding 6: a sibling subdomain may plant a cookie of the same name in front of one's own.
+[, , $b] = $req($sa, $host, 'POST', '/api/login/passkey/begin', [], 'planter');
+$planted = $jar['planter']['wge-passkey'];
+[, $h, $b] = $req($sa, $host, 'POST', '/api/login/passkey/begin', [], null);
+preg_match('/^wge-passkey=([^;]+)/', $h['Set-Cookie'], $m);
+$answer = $onlyKey->signIn($rpId, $origin, $b['publicKey']['challenge'], $handles['only']);
+[$status] = $req($sa, $host, 'POST', '/api/login/passkey', $answer, null, ['cookie' => "wge-passkey={$planted}; wge-passkey={$m[1]}"]);
+check($status === 200, 'a planted cookie in front of one\'s own: every cookie of the name is tried, and one\'s own signs in');
+[, $h, $b] = $req($sa, $host, 'POST', '/api/login/passkey/begin', [], null);
+preg_match('/^wge-passkey=([^;]+)/', $h['Set-Cookie'], $m);
+$answer = $onlyKey->signIn($rpId, $origin, $b['publicKey']['challenge'], $handles['only']);
+[$status] = $req($sa, $host, 'POST', '/api/login/passkey', $answer, null, ['cookie' => str_repeat("wge-passkey={$planted}; ", Passkeys::BINDINGS) . "wge-passkey={$m[1]}"]);
+check($status === 401, 'but no more than ' . Passkeys::BINDINGS . ' of them');
+$fdb->exec('DELETE FROM login_attempts');
 
 // ------------------------------------------------- part 11: https, and an editor in a folder
 
@@ -780,6 +809,7 @@ check($status === 404 && $body['reason'] === 'not-found', 'a server given no pas
 // ------------------------------------------------- part 12: what a backup and a restore do with them
 
 check(in_array('passkeys', Backups::KEPT, true) && in_array('passkey_challenges', Backups::KEPT, true) && in_array('passkey_challenges', Backups::NOT_COPIED, true) && !in_array('passkeys', Backups::NOT_COPIED, true), 'a restore keeps the passkeys as they are; a backup holds them (as the second step\'s), never the challenges');
+check(in_array('passkey_secrets', Backups::KEPT, true) && in_array('passkey_secrets', Backups::NOT_COPIED, true), 'the key of the sign-ins\' challenges is neither copied nor put back');
 
 $sa = $osa = $fsa = $hsa = $csa = $nsa = $rsa2 = null;
 $db = $odb = $fdb = $cdb = $rdb = null;

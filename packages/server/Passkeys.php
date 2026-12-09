@@ -23,8 +23,8 @@ final class Passkeys
     public const WAYS = '#^/api/(?:login/passkey(?:/begin)?|account/passkeys(?:/begin|/\d{1,9}/delete)?)$#D';
     /** How long a challenge waits for its answer (ms); the browser is told the same. */
     public const CHALLENGE_MS = 5 * 60_000;
-    /** Challenges for signing in that may wait at once: anyone may ask for one before signing in. */
-    public const SIGN_IN_WAITING = 200;
+    /** Cookies of the sign-in's name tried at most (a sibling subdomain may have planted some, §2.5). */
+    public const BINDINGS = 4;
     /** Passkeys one person may have. */
     public const PER_PERSON = 10;
     /** A passkey's name, in characters. */
@@ -47,7 +47,6 @@ final class Passkeys
         'passkey-failed' => 'パスキーでログインできませんでした。もう一度試すか、ユーザー名とパスワードでログインしてください',
         'passkey-unavailable' => 'このサーバーではパスキーを使えません。サーバー管理者に相談してください',
         'passkey-address' => 'この画面のアドレス（数字だけのアドレス）では、パスキーを使えません。ドメイン名のアドレスで開き直してください',
-        'passkey-busy' => 'パスキーでのログインの要求が多すぎるため、しばらく受け付けません。少し待ってから試すか、ユーザー名とパスワードでログインしてください',
         'passkey-needs-second-factor' => 'パスキーを追加するには、先に 2 段階認証を設定してください',
         'passkey-limit' => 'パスキーは 1 人 ' . self::PER_PERSON . ' 個まで登録できます。使っていないものを削除してから追加してください',
         'passkey-name' => 'パスキーの名前は 1〜' . self::NAME_LENGTH . ' 文字で入力してください（改行などは使えません）',
@@ -58,7 +57,7 @@ final class Passkeys
         'no-passkey' => 'そのパスキーはすでに削除されています',
     ];
     private const STATUS = [
-        'passkey-failed' => 401, 'passkey-unavailable' => 409, 'passkey-address' => 409, 'passkey-busy' => 429,
+        'passkey-failed' => 401, 'passkey-unavailable' => 409, 'passkey-address' => 409,
         'passkey-needs-second-factor' => 409, 'passkey-limit' => 409, 'passkey-name' => 422, 'passkey-expired' => 409,
         'passkey-invalid' => 422, 'passkey-attestation' => 422, 'passkey-exists' => 409, 'no-passkey' => 404,
         'reauth' => 403, 'throttled' => 429, 'bad-request' => 400,
@@ -120,8 +119,8 @@ final class Passkeys
 
     /**
      * Answers one of WAYS, behind Standalone's gate (its row says who may). $origin is the editor's
-     * origin the request came through (its Host's), $binding the value of the cookie a sign-in's
-     * challenge is bound to, $token the session's.
+     * origin the request came through (its Host's), $bindings the values of the cookies (of one name)
+     * a sign-in's challenge may be bound to, at most BINDINGS, $token the session's.
      *
      * The answer: status and body; "session" (a new session's token) or "binding" (the cookie's new
      * value) for Standalone to send as cookies; "actor", when present, whom the change is recorded
@@ -129,7 +128,7 @@ final class Passkeys
      *
      * @return array{status: int, body: array, session?: string, binding?: string, actor?: ?string}
      */
-    public function answer(string $method, string $target, string $body, ?array $account, ?string $token, string $origin, ?string $binding, string $agent): array
+    public function answer(string $method, string $target, string $body, ?array $account, ?string $token, string $origin, array $bindings, string $agent): array
     {
         $rpId = self::rpIdOf(Standalone::hostOf($origin));
         // Before signing in, refusals ahead of the checks are not recorded (anyone could fill the record).
@@ -152,8 +151,8 @@ final class Passkeys
             return self::refuse('passkey-address') + $quiet;
         }
         return match ($target) {
-            '/api/login/passkey/begin' => $this->beginSignIn($rpId, $binding),
-            '/api/login/passkey' => $this->signIn($input, $rpId, $origin, $binding, $agent),
+            '/api/login/passkey/begin' => $this->beginSignIn($rpId),
+            '/api/login/passkey' => $this->signIn($input, $rpId, $origin, array_slice($bindings, 0, self::BINDINGS), $agent),
             '/api/account/passkeys/begin' => $this->beginRegistration((string) $account['name'], (string) $token, $rpId, $input['name'] ?? null),
             default => $this->register($input, (string) $account['name'], (string) $token, $rpId, $origin),
         };
@@ -161,30 +160,16 @@ final class Passkeys
 
     // ------------------------------------------------------------ signing in
 
-    // A challenge bound to a cookie of its own (the browser has no session yet). Where no one ever
-    // registered a passkey nothing is kept: no table is made, and whatever comes back fails.
-    private function beginSignIn(string $rpId, ?string $binding): array
+    // A challenge bound to a cookie of its own (the browser has no session yet), and nothing written:
+    // it carries when it was given and an HMAC over it, the cookie and the site (signInChallenge), so
+    // anyone may ask for as many as they like and keep no one else from signing in (the review's
+    // finding 2). Where no one ever registered a passkey there is no key: a challenge of the same
+    // length that nothing answers.
+    private function beginSignIn(string $rpId): array
     {
-        $challenge = self::b64(random_bytes(32));
         $nonce = self::b64(random_bytes(32));
-        if (self::madeIn($this->db)) {
-            $kept = $this->write(function () use ($challenge, $nonce, $binding, $rpId): array {
-                $now = ($this->now)();
-                $this->run('DELETE FROM passkey_challenges WHERE created_at <= ?', [$now - self::CHALLENGE_MS]);
-                // The same browser starting again: its earlier challenge goes.
-                if ($binding !== null) {
-                    $this->run("DELETE FROM passkey_challenges WHERE purpose = 'sign-in' AND binding = ?", [hash('sha256', $binding)]);
-                }
-                if ((int) $this->value("SELECT COUNT(*) FROM passkey_challenges WHERE purpose = 'sign-in'", []) >= self::SIGN_IN_WAITING) {
-                    return ['ok' => false];
-                }
-                $this->run("INSERT INTO passkey_challenges (challenge_hash, purpose, binding, rp_id, created_at) VALUES (?, 'sign-in', ?, ?, ?)", [hash('sha256', $challenge), hash('sha256', $nonce), $rpId, $now]);
-                return ['ok' => true];
-            });
-            if (!$kept['ok']) {
-                return self::refuse('passkey-busy') + ['actor' => null];
-            }
-        }
+        $key = $this->secret();
+        $challenge = $key === null ? self::b64(random_bytes(40)) : self::signInChallenge($key, random_bytes(16), ($this->now)(), $nonce, $rpId);
         return [
             'status' => 200,
             'body' => ['ok' => true, 'publicKey' => [
@@ -200,9 +185,12 @@ final class Passkeys
         ];
     }
 
-    // Every failure answers the same. Tries are counted as signing in counts them (standalone.md §4.4):
-    // under the passkey's owner when it is someone's, else under "?", the key of names no one can have.
-    private function signIn(array $input, string $rpId, string $origin, ?string $binding, string $agent): array
+    // Every failure answers the same, and only failures are counted, as signing in counts them
+    // (standalone.md §4.4): under the passkey's owner when it is someone's, else under "?", the key of
+    // names no one can have. Past the limits a failure is answered 429 and nothing more is written. A
+    // signature that checks out is never refused for the failures of others (it cannot be guessed; the
+    // review's finding 2, passkey.md §2.7).
+    private function signIn(array $input, string $rpId, string $origin, array $nonces, string $agent): array
     {
         $id = self::bytes($input['id'] ?? null, 16, 1023);
         $clientData = self::bytes($input['clientDataJSON'] ?? null, 1, 4096);
@@ -214,31 +202,38 @@ final class Passkeys
         }
         $row = self::madeIn($this->db) ? $this->row('SELECT id, user, user_handle, rp_id, public_key, alg, synced FROM passkeys WHERE credential = ?', [self::b64($id)]) : null;
         $owner = $row === null ? null : (string) $row['user'];
-        if ($this->accounts->attempt($owner ?? '?') === null) {
-            return self::refuse('throttled') + ['actor' => null];
-        }
-        $failed = self::refuse('passkey-failed') + ['actor' => $owner ?? ''];
-        // The challenge goes first, whatever follows: each is answered once.
+        $failed = fn (): array => $this->accounts->attempt($owner ?? '?') === null
+            ? self::refuse('throttled') + ['actor' => null]
+            : self::refuse('passkey-failed') + ['actor' => $owner ?? ''];
         $challenge = self::clientData($clientData, 'webauthn.get', $origin);
-        if ($challenge === null || $this->takeChallenge($challenge, 'sign-in', $binding, $rpId) === null || $row === null) {
-            return $failed;
+        $issued = $challenge === null ? null : $this->issuedAt($challenge, $nonces, $rpId);
+        if ($issued === null || $row === null) {
+            return $failed();
         }
         if (!hash_equals((string) $row['user_handle'], self::b64($handle)) || $row['rp_id'] !== $rpId) {
-            return $failed;
+            return $failed();
         }
         $auth = self::authData($authData, $rpId, false);
         // Whether it may be synced (BE) is the authenticator's for good (WebAuthn §6.1.3): one that
         // says otherwise than at registration is not the same passkey (the review's finding 5).
         if ($auth !== null && (($auth['flags'] & self::BE) !== 0) !== ((int) $row['synced'] === 1)) {
-            return $failed;
+            return $failed();
         }
         // openssl_verify answers -1 on an error, which PHP takes as true: only 1 is a match.
         if ($auth === null || openssl_verify($authData . hash('sha256', $clientData, true), $signature, (string) $row['public_key'], OPENSSL_ALGO_SHA256) !== 1) {
             self::clearOpensslErrors();
-            return $failed;
+            return $failed();
         }
-        // The count and the owner's second step, under the write lock: two uses at once are one.
-        $counted = $this->write(function () use ($row, $owner, $auth): array {
+        // The challenge marked used, the count and the owner's second step, under one write lock: one
+        // answer sent twice at once signs in once. Only a signature that checked out writes the mark,
+        // so no one can fill the table before signing in; marks go once their challenge has run out.
+        $counted = $this->write(function () use ($row, $owner, $auth, $challenge, $issued, $rpId): array {
+            $this->run("DELETE FROM passkey_challenges WHERE purpose = 'used' AND created_at <= ?", [($this->now)() - self::CHALLENGE_MS]);
+            $mark = $this->db->prepare("INSERT OR IGNORE INTO passkey_challenges (challenge_hash, purpose, binding, rp_id, created_at) VALUES (?, 'used', '', ?, ?)");
+            $mark->execute([hash('sha256', $challenge), $rpId, $issued]);
+            if ($mark->rowCount() !== 1) {
+                return ['ok' => true, 'fine' => false];
+            }
             $stored = $this->value('SELECT sign_count FROM passkeys WHERE id = ?', [$row['id']]);
             // Both 0: a passkey that does not count (synced ones). Otherwise it only goes up; one that
             // went back or stood still may be a copy of the authenticator (passkey.md §2.6).
@@ -251,7 +246,7 @@ final class Passkeys
         });
         $opened = $counted['fine'] ? $this->accounts->openVerified((string) $owner, $agent) : null;
         if ($opened === null) {
-            return $failed;
+            return $failed();
         }
         return ['status' => 200, 'body' => ['ok' => true, 'account' => $opened['account']], 'session' => $opened['token'], 'actor' => $owner];
     }
@@ -351,7 +346,7 @@ final class Passkeys
         if ($challenge === null) {
             return self::refuse('passkey-invalid');
         }
-        $taken = $this->takeChallenge($challenge, 'register', $token, $rpId, $name);
+        $taken = $this->takeChallenge($challenge, $token, $rpId, $name);
         if ($taken === null) {
             return self::refuse('passkey-expired');
         }
@@ -434,8 +429,24 @@ final class Passkeys
         if (($data['crossOrigin'] ?? false) !== false || array_key_exists('topOrigin', $data)) {
             return null;
         }
+        // A registration's is 32 random bytes (43 characters), a sign-in's 40 (54, signInChallenge).
         $challenge = $data['challenge'] ?? null;
-        return is_string($challenge) && preg_match('/^[A-Za-z0-9_-]{43}$/D', $challenge) === 1 ? $challenge : null;
+        return is_string($challenge) && preg_match('/^(?:[A-Za-z0-9_-]{43}|[A-Za-z0-9_-]{54})$/D', $challenge) === 1 ? $challenge : null;
+    }
+
+    /**
+     * A challenge for signing in (base64url): 16 random bytes, when it was given (ms), and an HMAC of
+     * the server's key over them, the cookie's value and the site, cut to 16 bytes. Nothing of it is
+     * kept until a signature over it checks out (passkey.md §2.5).
+     */
+    public static function signInChallenge(string $key, string $random, int $issued, string $nonce, string $rpId): string
+    {
+        if (strlen($random) !== 16) {
+            throw new \InvalidArgumentException('16 random bytes');
+        }
+        $head = $random . pack('J', $issued);
+        $mac = hash_hmac('sha256', "wge-passkey-sign-in\x00" . $head . hash('sha256', $nonce, true) . hash('sha256', $rpId, true), $key, true);
+        return self::b64($head . substr($mac, 0, 16));
     }
 
     /**
@@ -562,29 +573,61 @@ final class Passkeys
         return $bytes === false || strlen($bytes) < $min || strlen($bytes) > $max ? null : $bytes;
     }
 
-    // The challenge's row, taken away (each is answered once, whatever follows), when it is the one
-    // given for this purpose, to this browser or session ($binding), for this site, in time (and,
-    // registering, for this person); else null.
-    private function takeChallenge(string $challenge, string $purpose, ?string $binding, string $rpId, ?string $user = null): ?array
+    // When a sign-in's challenge was given (ms), if this server gave it, to a browser holding one of
+    // these cookies ($nonces: several of one name are tried, as a sibling subdomain may have planted
+    // one, the review's finding 6), for this site, and it has not run out; else null.
+    private function issuedAt(string $challenge, array $nonces, string $rpId): ?int
     {
-        if ($binding === null || !self::madeIn($this->db)) {
+        $bytes = self::bytes($challenge, 40, 40);
+        $key = $this->secret();
+        if ($bytes === null || $key === null) {
+            return null;
+        }
+        $issued = (int) unpack('J', substr($bytes, 16, 8))[1];
+        $age = ($this->now)() - $issued;
+        if ($age < 0 || $age >= self::CHALLENGE_MS) {
+            return null;
+        }
+        $found = null;
+        foreach ($nonces as $nonce) {
+            if (is_string($nonce) && hash_equals(self::signInChallenge($key, substr($bytes, 0, 16), $issued, $nonce, $rpId), $challenge)) {
+                $found = $issued;
+            }
+        }
+        return $found;
+    }
+
+    // A registration's challenge row, taken away (each is answered once, whatever follows), when it is
+    // the one given to this session ($token), for this site and person, in time; else null.
+    private function takeChallenge(string $challenge, string $token, string $rpId, string $user): ?array
+    {
+        if (!self::madeIn($this->db)) {
             return null;
         }
         $hash = hash('sha256', $challenge);
-        return $this->write(function () use ($hash, $purpose, $binding, $rpId, $user): array {
-            $row = $this->row('SELECT challenge_hash, purpose, binding, user, user_handle, rp_id, created_at FROM passkey_challenges WHERE challenge_hash = ?', [$hash]);
+        return $this->write(function () use ($hash, $token, $rpId, $user): array {
+            $row = $this->row("SELECT challenge_hash, binding, user, user_handle, rp_id, created_at FROM passkey_challenges WHERE challenge_hash = ? AND purpose = 'register'", [$hash]);
             if ($row === null) {
                 return ['ok' => true, 'row' => null];
             }
             $this->run('DELETE FROM passkey_challenges WHERE challenge_hash = ?', [$hash]);
             $good = hash_equals((string) $row['challenge_hash'], $hash)
-                && $row['purpose'] === $purpose
-                && hash_equals((string) $row['binding'], hash('sha256', $binding))
+                && hash_equals((string) $row['binding'], hash('sha256', $token))
                 && $row['rp_id'] === $rpId
                 && ($this->now)() - (int) $row['created_at'] < self::CHALLENGE_MS
-                && ($user === null || $row['user'] === $user);
+                && $row['user'] === $user;
             return ['ok' => true, 'row' => $good ? $row : null];
         })['row'];
+    }
+
+    // The key sign-ins' challenges are made with (signInChallenge), made with the tables; null before.
+    private function secret(): ?string
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'passkey_secrets'")->fetchColumn() === false) {
+            return null;
+        }
+        $hex = $this->value("SELECT value FROM passkey_secrets WHERE name = 'sign-in'", []);
+        return is_string($hex) && preg_match('/^[0-9a-f]{64}$/D', $hex) === 1 ? (string) hex2bin($hex) : null;
     }
 
     // ------------------------------------------------------------ helpers
@@ -609,17 +652,24 @@ final class Passkeys
             used_at INTEGER
         )');
         $this->db->exec('CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys (user)');
-        // Only each challenge's hash, and the hash of what it is bound to (a session's token, or the
-        // cookie of a sign-in).
+        // Only each challenge's hash: a registration's, with the hash of the session it is bound to,
+        // and a sign-in's once a signature over it checked out ("used", until it runs out).
         $this->db->exec('CREATE TABLE IF NOT EXISTS passkey_challenges (
             challenge_hash TEXT PRIMARY KEY,
-            purpose TEXT NOT NULL CHECK (purpose IN (\'register\', \'sign-in\')),
+            purpose TEXT NOT NULL CHECK (purpose IN (\'register\', \'used\')),
             binding TEXT NOT NULL,
             user TEXT,
             user_handle TEXT,
             rp_id TEXT NOT NULL,
             created_at INTEGER NOT NULL
         )');
+        // The key of the sign-ins' challenges (signInChallenge). Not secret in the way a password is:
+        // with it one makes challenges, which anyone may ask for anyway.
+        $this->db->exec('CREATE TABLE IF NOT EXISTS passkey_secrets (
+            name TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )');
+        $this->db->prepare("INSERT OR IGNORE INTO passkey_secrets (name, value) VALUES ('sign-in', ?)")->execute([bin2hex(random_bytes(32))]);
     }
 
     private static function madeIn(PDO $db): bool
