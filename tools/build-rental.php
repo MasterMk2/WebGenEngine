@@ -75,6 +75,8 @@ $server[] = 'Taxonomy.php';
 $server = [...$server, 'Wxr.php', 'WpContent.php', 'WpImport.php'];
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
 $server = [...$server, 'Notices.php', 'Smtp.php'];
+// The notices sent once the answer is out (mail.md §22).
+$server[] = 'Outbox.php';
 // Signing in with a passkey (docs/design/passkey.md).
 $server[] = 'Passkeys.php';
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).

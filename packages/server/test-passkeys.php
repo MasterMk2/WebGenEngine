@@ -27,6 +27,7 @@ require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
 // The people's e-mail notices, which a passkey's sign-in and a passkey added are told through (mail.md §13, §14.1).
 require __DIR__ . '/Notices.php';
+require __DIR__ . '/Outbox.php';
 require __DIR__ . '/Passkeys.php';
 require __DIR__ . '/test-passkey-authenticator.php';
 
@@ -39,6 +40,7 @@ use WebGenEngine\Server\CborError;
 use WebGenEngine\Server\CborList;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\Notices;
+use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Standalone;
@@ -229,26 +231,39 @@ mkdir($tmp . '/site', 0775, true);
  *
  * @return array{0: Standalone, 1: Accounts, 2: \PDO, 3: string, 4: ?Notices}
  */
-$serve = static function (array $origins, bool $required = true, string $base = '', ?string $resetFile = null, bool $passkeys = true, ?\Closure $onAdded = null, bool $allowed = true, ?Mail $mail = null) use ($now, $cheap, $tmp, $format, $renderer, $packages): array {
+// With the notices, they wait for the answer as the entry has them wait (mail.md §22): $req sends what
+// waits once it has the answer, and says in $queuedAtAnswer how many waited then.
+$laters = [];
+$queuedAtAnswer = 0;
+// True: what waits is left waiting (sent below by the test itself).
+$holdQueue = false;
+$serve = static function (array $origins, bool $required = true, string $base = '', ?string $resetFile = null, bool $passkeys = true, ?\Closure $onAdded = null, bool $allowed = true, ?Mail $mail = null) use ($now, $cheap, $tmp, $format, $renderer, $packages, &$laters): array {
     $db = PageStore::openDatabase('sqlite::memory:');
     $accounts = new Accounts($db, $now, nameLimit: 5, allLimit: 1000, hashOptions: $cheap);
     $audit = $tmp . '/audit-' . bin2hex(random_bytes(4)) . '.jsonl';
     $api = new Api($db, $tmp . '/site', $format, $renderer, $now, hosts: array_map(Standalone::hostOf(...), $origins));
-    $notices = $mail === null ? null : new Notices($db, $mail, '合成の祭', $origins[0], 'Asia/Tokyo', $now);
+    $later = $mail === null ? null : new Outbox();
+    $notices = $mail === null ? null : new Notices($db, $mail, '合成の祭', $origins[0], 'Asia/Tokyo', $now, outbox: $later);
     $onAdded ??= $notices === null ? null : Passkeys::noticeBy($notices);
     $sa = new Standalone($accounts, $api, $db, $packages, $tmp . '/site', $origins, $audit, $now, copySamples: false, base: $base, secondFactorRequired: $required, secondFactorResetFile: $resetFile, notices: $notices, passkeys: $passkeys ? new Passkeys($db, $accounts, $now, $onAdded, $allowed) : null);
+    $laters[spl_object_id($sa)] = $later;
     return [$sa, $accounts, $db, $audit, $notices];
 };
 
 // The cookies each browser holds, by name.
 $jar = [];
 /** One request as a browser on $host sends it; [status, headers, body (decoded JSON)]. */
-$req = static function (Standalone $sa, string $host, string $method, string $target, ?array $body = null, ?string $as = null, array $headers = [], string $scheme = 'http') use (&$jar): array {
+$req = static function (Standalone $sa, string $host, string $method, string $target, ?array $body = null, ?string $as = null, array $headers = [], string $scheme = 'http') use (&$jar, &$laters, &$queuedAtAnswer, &$holdQueue): array {
     $h = $headers + ['host' => $host] + ($method === 'POST' ? ['x-wge-request' => '1', 'content-type' => 'application/json', 'origin' => $scheme . '://' . $host, 'sec-fetch-site' => 'same-origin'] : []);
     if ($as !== null && ($jar[$as] ?? []) !== []) {
         $h += ['cookie' => implode('; ', array_map(static fn (string $k, string $v): string => "{$k}={$v}", array_keys($jar[$as]), $jar[$as]))];
     }
     [$status, $replyHeaders, $out] = $sa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $h);
+    $later = $laters[spl_object_id($sa)] ?? null;
+    $queuedAtAnswer = $later?->count() ?? 0;
+    if (!$holdQueue) {
+        $later?->run();
+    }
     // One cookie, or the session's and the browser's mark for the sign-in notices (mail.md §13.1).
     foreach ((array) ($replyHeaders['Set-Cookie'] ?? []) as $setCookie) {
         if ($as !== null && preg_match('/^([^=]+)=([^;]*)/', $setCookie, $m) === 1) {
@@ -962,15 +977,19 @@ check($status === 200 && count($mail()) === 1 && isset($jar['victim']['wge-devic
 $named = '名付け-7Q';
 $nkey = new TestAuthenticator(-7);
 $status = $add('victim', 'victim', $nkey, $named);
+$waited = $queuedAtAnswer;
 $sent = $mail();
 check($status === 200 && count($sent) === 1 && $sent[0]['to'] === 'victim@example.jp' && str_contains($sent[0]['subject'], 'パスキーが追加されました') && str_contains($sent[0]['body'], Passkeys::ADDED_NOTICE[0]) && str_contains($sent[0]['body'], 'victim') && !str_contains($sent[0]['body'], $named), 'a passkey added: victim is told by e-mail, in fixed words, never the name it was given: ' . json_encode(array_column($sent, 'subject'), JSON_UNESCAPED_UNICODE));
+check($waited === 1, 'and that notice waited for the answer, sent once it was out (mail.md §22)');
 check($ndb->query("SELECT kind FROM mail_notices WHERE user = 'victim' ORDER BY id DESC LIMIT 1")->fetchColumn() === 'passkey-added', 'recorded as a notice of kind passkey-added (mail.md §14.1)');
 // Signing in with the passkey from a browser not seen before: told of, and the browser gets its mark.
 $jar['victim-phone'] = [];
 [$status, , $headers] = $signIn('victim-phone', $nkey, $handles['victim']);
+$waited = $queuedAtAnswer;
 $sent = $mail();
 $cookies = (array) ($headers['Set-Cookie'] ?? []);
 check($status === 200 && count($sent) === 1 && $sent[0]['to'] === 'victim@example.jp' && str_contains($sent[0]['subject'], '新しい端末') && count($cookies) === 2 && str_starts_with($cookies[1], 'wge-device=') && isset($jar['victim-phone']['wge-device']), 'signing in with the passkey from a browser not seen before: told of as the password\'s sign-in is, and the browser gets its mark: ' . json_encode(array_map(static fn (string $c): string => strstr($c, '=', true), $cookies)));
+check($waited === 1 && (int) $ndb->query("SELECT COUNT(*) FROM login_devices WHERE user = 'victim' AND token_hash = '" . hash('sha256', explode('.', (string) ($jar['victim-phone']['wge-device'] ?? ''))[0]) . "'")->fetchColumn() === 1, 'that notice waited for the answer; once sent, the browser is one known (its session still there, mail.md §22.4)');
 [$status] = $signIn('victim-phone', $nkey, $handles['victim']);
 check($status === 200 && $mail() === [], 'again with the passkey from that browser: known, nothing sent');
 // Someone with no address confirmed: nothing is sent, nor is a mark given.
@@ -1001,6 +1020,23 @@ $there = count($mail());
 [$status3] = $in('victim', 'victim');
 $here = count($mail());
 check($status === 200 && $status2 === 200 && $status3 === 200 && $there === 1 && $here === 0, "victim deleting a passkey forgets the other browsers ({$there} notice from the other), not this one ({$here})");
+// The passkey's sign-in from a new browser, its notice still waiting after the answer, and the session
+// it opened ended meanwhile (victim signs the others out): the notice goes, and that browser is not
+// known after it (mail.md §22.4). In the next hour (victim's five sign-in notices of this one are used).
+$clock += 3_600_001;
+$in('victim', 'victim');
+$laterKey = new TestAuthenticator(-7);
+$add('victim', 'victim', $laterKey, 'ノート PC');
+$mail();
+$holdQueue = true;
+$jar['victim-laptop'] = [];
+[$status] = $signIn('victim-laptop', $laterKey, $handles['victim']);
+$waited = $queuedAtAnswer;
+[$status2] = $req($sa, $host, 'POST', '/api/account/sessions/end-others', ['all' => true], 'victim');
+$holdQueue = false;
+$laters[spl_object_id($sa)]->run();
+$laptopMark = explode('.', (string) ($jar['victim-laptop']['wge-device'] ?? ''))[0];
+check($status === 200 && $status2 === 200 && $waited === 1 && count($mail()) === 1 && $laptopMark !== '' && (int) $ndb->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', $laptopMark) . "'")->fetchColumn() === 0, 'a passkey sign-in whose session ended while its notice waited: told of, and that browser is not known after');
 
 // ------------------------------------------------- part 10: a site where no one ever registered one
 

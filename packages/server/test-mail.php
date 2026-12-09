@@ -29,6 +29,7 @@ require __DIR__ . '/Mail.php';
 require __DIR__ . '/FormNotices.php';
 require __DIR__ . '/Notices.php';
 require __DIR__ . '/Smtp.php';
+require __DIR__ . '/Outbox.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
@@ -41,6 +42,7 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\FormNotices;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\Notices;
+use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Smtp;
 use WebGenEngine\Server\Standalone;
@@ -148,6 +150,63 @@ function parsed(?string $data): array
         }
     }
     return [$headers, (string) base64_decode((string) preg_replace('/\s+/', '', $body), true)];
+}
+
+/**
+ * One request as a browser makes it (HTTP/1.1, asking for gzip), read only as far as the answer says
+ * it goes (its Content-Length, or its last chunk), as a browser does: not until the connection
+ * closes, as PHP's own http:// does. [status, headers by lower-case name, body, seconds to the answer's end].
+ *
+ * @param list<string> $headers
+ * @return array{0: int, 1: array<string, string>, 2: string, 3: float}
+ */
+function asBrowser(string $host, int $port, string $method, string $path, array $headers = [], string $body = ''): array
+{
+    $t0 = microtime(true);
+    $fp = @stream_socket_client("tcp://{$host}:{$port}", $errno, $errstr, 10);
+    if ($fp === false) {
+        return [0, [], '', microtime(true) - $t0];
+    }
+    stream_set_timeout($fp, 60);
+    $lines = ["{$method} {$path} HTTP/1.1", "Host: {$host}:{$port}", 'Accept-Encoding: gzip, deflate, br', 'Connection: keep-alive', ...$headers];
+    if ($body !== '') {
+        $lines[] = 'Content-Length: ' . strlen($body);
+    }
+    fwrite($fp, implode("\r\n", $lines) . "\r\n\r\n" . $body);
+    $head = '';
+    while (!str_contains($head, "\r\n\r\n") && !feof($fp)) {
+        $head .= (string) fgets($fp);
+    }
+    $status = preg_match('#^HTTP/\S+ (\d{3})#', $head, $m) === 1 ? (int) $m[1] : 0;
+    $got = [];
+    foreach (array_slice(explode("\r\n", trim($head)), 1) as $line) {
+        if (str_contains($line, ':')) {
+            [$name, $value] = array_map('trim', explode(':', $line, 2));
+            $got[strtolower($name)] = $value;
+        }
+    }
+    $out = '';
+    if (isset($got['content-length'])) {
+        $want = (int) $got['content-length'];
+        while (strlen($out) < $want && !feof($fp)) {
+            $out .= (string) fread($fp, $want - strlen($out));
+        }
+    } elseif (str_contains(strtolower($got['transfer-encoding'] ?? ''), 'chunked')) {
+        while (!feof($fp)) {
+            $size = hexdec(trim((string) fgets($fp)));
+            if ($size === 0) {
+                fgets($fp);
+                break;
+            }
+            $out .= (string) fread($fp, (int) $size);
+            fgets($fp);
+        }
+    } else {
+        $out = (string) stream_get_contents($fp);
+    }
+    $took = microtime(true) - $t0;
+    fclose($fp);
+    return [$status, $got, $out, $took];
 }
 
 /** The encoded words of a header, read back as a mail program does (RFC 2047, base64). */
@@ -351,11 +410,16 @@ $mail = new Mail('noreply@example.com', '合成の祭', static function (string 
     $outbox[] = ['to' => $to, 'subject' => words($subject), 'body' => (string) base64_decode(str_replace("\r\n", '', $body), true), 'headers' => $headers];
     return true;
 });
-$notices = new Notices($db, $mail, '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now);
+// The notices wait for the answer as the entry has them wait (mail.md §22): $req sends them once it
+// has the answer, and says in $atAnswer what waited then and what had been sent before it.
+$later = new Outbox();
+$atAnswer = ['queued' => 0, 'sent' => 0];
+$notices = new Notices($db, $mail, '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now, outbox: $later);
 $sa = new Standalone($accounts, $api, $db, $packages, $site, ['http://127.0.0.1:8770'], null, $now, notices: $notices);
 // Each browser's cookies: the session's and the browser's mark. $as names the browser ("chief@pc").
 $jar = [];
-$req = static function (string $method, string $target, ?array $body = null, ?string $as = null, array $headers = []) use ($sa, &$jar): array {
+$req = static function (string $method, string $target, ?array $body = null, ?string $as = null, array $headers = []) use ($sa, &$jar, $later, &$atAnswer, &$outbox): array {
+    $sentBefore = count($outbox);
     $h = $headers + ['host' => '127.0.0.1:8770'] + ($method === 'POST' ? ['x-wge-request' => '1', 'content-type' => 'application/json', 'origin' => 'http://127.0.0.1:8770'] : []);
     $cookies = [];
     foreach (['session', 'device'] as $kind) {
@@ -367,6 +431,8 @@ $req = static function (string $method, string $target, ?array $body = null, ?st
         $h['cookie'] = implode('; ', $cookies);
     }
     [$status, $replyHeaders, $out] = $sa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), $h);
+    $atAnswer = ['queued' => $later->count(), 'sent' => count($outbox) - $sentBefore];
+    $later->run();
     foreach ((array) ($replyHeaders['Set-Cookie'] ?? []) as $c) {
         if ($as !== null && preg_match('/^wge-(session|device)=([^;]*)/', $c, $m) === 1) {
             if ($m[2] === '') {
@@ -377,6 +443,10 @@ $req = static function (string $method, string $target, ?array $body = null, ?st
         }
     }
     return [$status, $replyHeaders, json_decode($out, true) ?? $out];
+};
+// Whether the browser's own mark (the first of its cookie) is one the server knows.
+$knownMark = static function (string $browser) use (&$jar, $db): bool {
+    return isset($jar[$browser]['device']) && (int) $db->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', explode('.', $jar[$browser]['device'])[0]) . "'")->fetchColumn() === 1;
 };
 const WINDOWS_CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const IPHONE_SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1';
@@ -431,6 +501,7 @@ foreach (['not an address', 'a@b', 'chief@example', "chief@example.jp\r\nBcc: x@
 }
 check($tables() === $before && $newMail() === [], 'nothing made for those');
 [$status, , $body] = $req('POST', '/api/notices/address', ['address' => ' chief@example.jp '], 'chief@pc');
+check($atAnswer === ['queued' => 0, 'sent' => 1], 'the code is sent before the answer, which says whether it went (mail.md §22.1): ' . json_encode($atAnswer));
 $sentMail = $newMail();
 $code = $codeIn($sentMail[0] ?? ['body' => '']);
 check($status === 200 && $body['sent'] === 'chief@example.jp' && $body['address'] === null && $body['pending'] === ['address' => 'chief@example.jp', 'until' => $clock + 1_800_000], 'a new address waits for its code, 30 minutes');
@@ -491,12 +562,13 @@ $newMail();
 [$status, $headers] = $login('chief', 'chief@pc');
 check($status === 200 && is_array($headers['Set-Cookie']) && count($headers['Set-Cookie']) === 2 && str_starts_with($headers['Set-Cookie'][1], 'wge-device=' . ($jar['chief@pc']['device'] ?? '') . ';') && $newMail() === [], 'from the browser that confirmed: no notice; the mark sent again (two cookies)');
 [$status, $headers] = $login('chief', 'chief@phone', IPHONE_SAFARI);
+check($atAnswer === ['queued' => 1, 'sent' => 0], 'from a new browser: the notice waits for the answer, nothing sent before it (mail.md §22): ' . json_encode($atAnswer));
 $sentMail = $newMail();
 $note = $sentMail[0] ?? ['to' => '', 'subject' => '', 'body' => ''];
 check($status === 200 && count($sentMail) === 1 && $note['to'] === 'chief@example.jp' && $note['subject'] === '【合成の祭】新しい端末からログインしました', 'from a new browser: one notice, to the address confirmed');
 check(str_contains($note['body'], 'ユーザー名：chief') && str_contains($note['body'], '端末：iPhone の Safari') && str_contains($note['body'], 'http://127.0.0.1:8770/editor/account.html') && str_contains($note['body'], 'パスワードを変更') && preg_match('/日時：\d{4}年\d{1,2}月\d{1,2}日 \d{1,2}:\d{2}/u', $note['body']) === 1, 'it says who, when, what kind of browser, and what to do if it was not them');
 check(!str_contains($note['body'], 'Mozilla') && !str_contains($note['body'], $pw['chief']) && !str_contains($note['body'], (string) ($jar['chief@phone']['session'] ?? 'x')) && !str_contains($note['body'], (string) ($jar['chief@phone']['device'] ?? 'x')), 'never the browser\'s own string, the password, the session or the mark');
-check(isset($jar['chief@phone']['device']) && $jar['chief@phone']['device'] !== ($jar['chief@pc']['device'] ?? ''), 'that browser is given a mark of its own');
+check(isset($jar['chief@phone']['device']) && $jar['chief@phone']['device'] !== ($jar['chief@pc']['device'] ?? '') && $knownMark('chief@phone'), 'that browser is given a mark of its own, known once the notice was sent');
 $login('chief', 'chief@phone', IPHONE_SAFARI);
 check($newMail() === [], 'from it again: no notice');
 [$status, $headers] = $req('POST', '/api/login', ['name' => 'chief', 'password' => 'not-the-password'], 'chief@tablet');
@@ -530,12 +602,12 @@ check($counts === [1, 1, 1, 1, 0] && (int) $db->query("SELECT COUNT(*) FROM mail
 $clock += 3_600_001;
 $login('chief', 'chief@cafe6');
 check(count($newMail()) === 1, 'an hour later, again');
-check(!isset($jar['chief@cafe5']['device']), 'the browser whose notice the hour\'s limit held back is given no mark: it is not known');
+check(isset($jar['chief@cafe5']['device']) && !$knownMark('chief@cafe5') && $knownMark('chief@cafe4'), 'the browser whose notice the hour\'s limit held back is not known (its mark, given with the answer, is no one\'s)');
 // A notice the server's mail did not take: that browser is not known yet, and its next sign-in is told.
 $failNext = true;
 [$status] = $login('chief', 'chief@tablet2');
 $failNext = false;
-check($status === 200 && !isset($jar['chief@tablet2']['device']) && $newMail() === [], 'a notice not sent: the sign-in goes on; the browser is given no mark (none known)');
+check($status === 200 && !$knownMark('chief@tablet2') && $newMail() === [], 'a notice not sent: the sign-in goes on; the browser\'s mark is not known');
 $login('chief', 'chief@tablet2');
 check(count($newMail()) === 1, 'so the next sign-in from it is told');
 $login('chief', 'chief@tablet2');
@@ -573,6 +645,7 @@ $req('POST', '/api/pages/news/load', ['initialSource' => $page], 'wr@pc');
 // A title someone wrote: a line separator and a mark that turns the text round, made one plain line.
 $req('POST', '/api/pages/news/meta', ['title' => "お知らせ\u{2028}偽の行\u{202E}gnp.exe", 'date' => '2026-12-09'], 'wr@pc');
 [$status, , $body] = $req('POST', '/api/pages/news/request', ['revision' => 0, 'note' => '秘密のひとこと'], 'wr@pc');
+check($atAnswer === ['queued' => 1, 'sent' => 0], 'a request\'s notices wait for its answer (mail.md §22): ' . json_encode($atAnswer));
 $sentMail = $newMail();
 $toWhom = array_column($sentMail, 'to');
 sort($toWhom);
@@ -654,7 +727,7 @@ foreach (['chief', 'ed', 'wr', 'wr2'] as $name) {
     $login($name, "{$name}@pc");
 }
 $newMail();
-check($giveAddress('chief', 'chief@pc', 'chief2@example.jp')[2]['address'] === 'chief2@example.jp', 'a new address, confirmed');
+check($giveAddress('chief', 'chief@pc', 'chief2@example.jp')[2]['address'] === 'chief2@example.jp' && $atAnswer === ['queued' => 1, 'sent' => 0], 'a new address, confirmed; the old one\'s notice waits for the answer');
 $sentMail = $newMail();
 check(count($sentMail) === 1 && $sentMail[0]['to'] === 'chief@example.jp' && $sentMail[0]['subject'] === '【合成の祭】通知先のメールアドレスが変更されました' && !str_contains($sentMail[0]['body'], 'chief2') && str_contains($sentMail[0]['body'], 'パスワードを変更'), 'the old address is told it changed (not to what), and what to do if it was not them');
 $login('chief', 'chief@airport');
@@ -692,7 +765,8 @@ check($status === 200 && is_string($headers['Set-Cookie']) && $newMail() === [],
 check($req('POST', '/api/notices/address', ['address' => ''], 'chief@pc')[0] === 200 && $newMail() === [], 'taking away none: nothing sent');
 
 // The limits of the whole (mail.md §14, §15.1, §13.1), made small here: people told of one request,
-// the site's notices in an hour, browsers kept for a person and for how long.
+// the site's notices in an hour, browsers kept for a person and for how long. This Notices has no
+// Outbox, as on the command line: each is sent at once (mail.md §22.2).
 // On a clock of their own: the sessions above go on after.
 $clockBefore = $clock;
 $lDb = PageStore::openDatabase('sqlite::memory:');
@@ -771,8 +845,9 @@ $cli = static function (array $args, string $stdin = '', array $env = []) use ($
 };
 [$code, $out] = $cli(['--add-admin', 'chief'], $pw['chief'] . "\n");
 check($code === 0, "the first admin, from the command line ({$code} {$out})");
-// The built-in server, trusting the authority made here as this PHP does (openssl.cafile is PHP's own setting).
-$server = proc_open([PHP_BINARY, '-d', 'openssl.cafile=' . $dir . '/ca.pem', '-d', 'error_log=' . $dir . '/entry.log', '-d', 'log_errors=1', '-S', "127.0.0.1:{$ePort}", __DIR__ . '/standalone-entry.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $eEnv);
+// The built-in server, trusting the authority made here as this PHP does (openssl.cafile is PHP's own
+// setting), with PHP's output buffer on as rental servers have it (php.ini-production's 4096).
+$server = proc_open([PHP_BINARY, '-d', 'openssl.cafile=' . $dir . '/ca.pem', '-d', 'error_log=' . $dir . '/entry.log', '-d', 'log_errors=1', '-d', 'output_buffering=4096', '-S', "127.0.0.1:{$ePort}", __DIR__ . '/standalone-entry.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $eEnv);
 for ($i = 0; $i < 100 && ($sock = @fsockopen('127.0.0.1', $ePort, $errno, $errstr, 0.1)) === false; $i++) {
     usleep(50_000);
 }
@@ -825,6 +900,34 @@ check(count($talks) === 2 && words($h['subject'] ?? '') === '【合成の祭】�
 [$status, , $body] = $http('GET', '/api/notices/mail', null, $eSession);
 $bodyText = json_encode($body);
 check($status === 200 && ($body['mail']['via'] ?? '') === 'smtp' && ($body['mail']['smtp'] ?? null) === ['host' => 'localhost', 'port' => $fake[1], 'security' => 'starttls', 'auth' => true] && ($body['mail']['from'] ?? '') === 'noreply@example.jp' && !str_contains($bodyText, 'smtp-secret-1'), 'admins see that it sends through SMTP, where and from what, never the password');
+// The length the answer is said to have is its own only (mail.md §22.3): not with bytes written before
+// it still in a buffer (a settings.php saved with a BOM), nor without a body.
+ob_start();
+$clean = Outbox::closing('POST', 200, '{"ok":true}');
+echo "\u{FEFF}";
+$stray = Outbox::closing('POST', 200, '{"ok":true}');
+ob_end_clean();
+check($clean === ['Content-Length' => '11', 'Connection' => 'close'] && $stray === [] && Outbox::closing('HEAD', 200, 'x') === [] && Outbox::closing('POST', 304, '') === [], 'the answer\'s length is said only when it is the answer\'s alone: ' . json_encode([$clean, $stray]));
+// An SMTP server that takes the connection and says nothing (mail.md §22): the sign-in's answer ends
+// before the notice is given up, read as a browser reads it; the notice is tried after, and fails.
+$silent = fakeSmtp($dir, ['silent' => 'greeting', 'connections' => 1, 'wait' => 30]);
+$writeSmtp(['host' => 'localhost', 'port' => $silent[1], 'security' => 'starttls', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1', 'timeout' => 3]);
+// Until the server reads the file again (PHP's opcache may keep the one before for a moment).
+$smtpPort = static fn (): int => (int) ($http('GET', '/api/notices/mail', null, $eSession)[2]['mail']['smtp']['port'] ?? 0);
+for ($i = 0; $i < 40 && $smtpPort() !== $silent[1]; $i++) {
+    usleep(250_000);
+}
+[$status, $got, , $took] = asBrowser('127.0.0.1', $ePort, 'POST', '/api/login', ["Origin: {$eOrigin}", 'User-Agent: ' . IPHONE_SAFARI, 'Content-Type: application/json', 'X-WGE-Request: 1'], (string) json_encode(['name' => 'chief', 'password' => $pw['chief']]));
+check($status === 200 && $took < 1.5, sprintf('an SMTP server saying nothing (its timeout 3 s): the sign-in is answered without waiting for it (%.2f s)', $took));
+check(($got['connection'] ?? '') === 'close' && isset($got['content-length']), 'the answer says its length and that the connection closes (PHP\'s own server cannot end it otherwise): ' . json_encode($got));
+// The built-in server answers one at a time: this waits until the notice was tried.
+[, , $body] = $http('GET', '/api/notices/mail', null, $eSession);
+heard($silent, 1);
+check(($body['lastFailed']['reason'] ?? '') === 'smtp-timeout' && ($body['lastFailed']['kind'] ?? '') === 'login', 'and the notice, tried after the answer, is recorded as not sent: ' . json_encode($body['lastFailed'] ?? null));
+$writeSmtp(['host' => 'localhost', 'port' => $fake[1], 'security' => 'starttls', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1', 'timeout' => 5]);
+for ($i = 0; $i < 40 && $smtpPort() !== $fake[1]; $i++) {
+    usleep(250_000);
+}
 // The SMTP server gone: the sign-in goes on; admins see why the notice was not sent; the log, why, without who.
 [$status] = $http('POST', '/api/login', ['name' => 'chief', 'password' => $pw['chief']], '', IPHONE_SAFARI);
 [, , $body] = $http('GET', '/api/notices/mail', null, $eSession);
@@ -881,14 +984,17 @@ $rNew = static function () use (&$rOutbox): array {
     $rOutbox = [];
     return $got;
 };
-$rNotices = new Notices($rDb, $rMail, '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now);
+// The notices wait for the answer (mail.md §22); $q sends them after it, unless $rHold keeps them waiting.
+$rLater = new Outbox();
+$rHold = false;
+$rNotices = new Notices($rDb, $rMail, '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now, outbox: $rLater);
 $rSite = $dir . '/review-site';
 mkdir($rSite, 0775, true);
 $rApi = new Api($rDb, $rSite, $format, $renderer, $now, hosts: ['127.0.0.1:8770']);
 $rSa = new Standalone($rAccounts, $rApi, $rDb, $packages, $rSite, ['http://127.0.0.1:8770'], null, $now, notices: $rNotices);
 $rJar = [];
 // As $req above; a "cookie" header given is sent as it is.
-$q = static function (string $method, string $target, ?array $body = null, ?string $as = null, array $headers = []) use ($rSa, &$rJar): array {
+$q = static function (string $method, string $target, ?array $body = null, ?string $as = null, array $headers = []) use ($rSa, &$rJar, $rLater, &$rHold): array {
     $h = $headers + ['host' => '127.0.0.1:8770'] + ($method === 'POST' ? ['x-wge-request' => '1', 'content-type' => 'application/json', 'origin' => 'http://127.0.0.1:8770'] : []);
     if (!isset($headers['cookie'])) {
         $cookies = [];
@@ -902,6 +1008,9 @@ $q = static function (string $method, string $target, ?array $body = null, ?stri
         }
     }
     [$status, $replyHeaders, $out] = $rSa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR), $h);
+    if (!$rHold) {
+        $rLater->run();
+    }
     foreach ((array) ($replyHeaders['Set-Cookie'] ?? []) as $c) {
         if ($as !== null && preg_match('/^wge-(session|device)=([^;]*)/', $c, $m) === 1) {
             if ($m[2] === '') {
@@ -964,6 +1073,20 @@ $q('POST', '/api/users/ed/disabled', ['disabled' => true], 'chief@pc');
 $q('POST', '/api/users/ed/disabled', ['disabled' => false], 'chief@pc');
 $signIn('ed', 'ed@pc');
 check(count($rNew()) === 1, 'review C: after ed was disabled (and enabled again), too');
+// C, with the notice sent after the answer (mail.md §22.4): someone signs in as ed from a new browser,
+// and before its notice has gone, ed changes the password (which ends that session). The notice goes;
+// the browser is not known after it, and its next sign-in is told of again.
+$rHold = true;
+[$status] = $signIn('ed', 'evil3', IPHONE_SAFARI);
+$waiting = $rLater->count();
+$q('POST', '/api/account/password', ['current' => $rPw['ed'], 'password' => 'editor-password-NEW2'], 'ed@pc');
+$rPw['ed'] = 'editor-password-NEW2';
+$rHold = false;
+$rLater->run();
+$evilMark = explode('.', (string) ($rJar['evil3']['device'] ?? ''))[0];
+check($status === 200 && $waiting === 1 && count($rNew()) === 1 && (int) $rDb->query("SELECT COUNT(*) FROM login_devices WHERE token_hash = '" . hash('sha256', $evilMark) . "'")->fetchColumn() === 0, 'review C after the answer: the password changed while the notice waited; it is sent, and that browser is not known');
+$signIn('ed', 'evil3', IPHONE_SAFARI);
+check(count($rNew()) === 1, 'review C after the answer: so its next sign-in is told of');
 
 // B: a mark the browser brings is taken only when it is one this person's browser was given: a value
 // planted in someone's browser does not make the planter's own sign-in unseen.
@@ -1001,6 +1124,12 @@ $told = $rNew();
 check(count($told) === 1 && $told[0]['to'] === 'chief@example.jp' && str_contains($told[0]['subject'], 'ログインの通知が止められました') && str_contains($told[0]['body'], 'パスワードを変更'), 'review: turning the sign-in notices off tells the address so');
 $q('POST', '/api/notices/choices', ['login' => true, 'review' => true], 'chief@pc');
 $rNew();
+// toOwner (for a passkey added, say): "queued", sent once the answer is out; "none" without an address.
+$owned = $rNotices->toOwner('chief', 'passkey-added', 'パスキーが追加されました', ['パスキーが追加されました。']);
+$ownedSent = count($rOutbox);
+$rLater->run();
+$told = $rNew();
+check($owned === 'queued' && $ownedSent === 0 && count($told) === 1 && str_contains($told[0]['subject'], 'パスキーが追加されました') && $rNotices->toOwner('nobody', 'passkey-added', 'x', ['x']) === 'none' && $rLater->count() === 0, 'toOwner: "queued", and sent once the queue is: ' . json_encode([$owned, $ownedSent, count($told)]));
 
 // After the change is committed, a failing record (its table broken) does not turn the answer into an
 // error: the code not sent says so (409), a confirmed change and a removal still answer 200.
@@ -1026,6 +1155,17 @@ check($s1 === 200 && ($b1['address'] ?? '') === 'ed2-new@example.jp', 'review: a
 check($s2 === 409 && ($b2['reason'] ?? '') === 'mail-failed' && ($b2['pending'] ?? null) === null, 'review: a code that cannot be recorded is said not sent (409), nothing waits: ' . json_encode($b2));
 check($s3 === 200 && array_key_exists('address', $b3) && $b3['address'] === null && str_contains($logText, 'wge: a notice could not be sent') && !str_contains($logText, 'example.jp'), 'review: a removal still answers 200; the log has the fixed line: ' . json_encode($b3) . ' ' . json_encode($logText));
 $rNew();
+// After the answer (mail.md §22.4): wr signs in from a new browser, and before its notice has gone, wr
+// takes the address away (which forgets the browsers, and ends no session). The notice goes to the
+// address it was for; the browser is not known after it.
+$rHold = true;
+[$status] = $signIn('wr', 'wr@cafe', IPHONE_SAFARI);
+$confirmWho('wr', 'wr@pc');
+$q('POST', '/api/notices/address', ['address' => ''], 'wr@pc');
+$rHold = false;
+$rLater->run();
+$told = $rNew();
+check($status === 200 && array_column($told, 'to') === ['wr@example.jp', 'wr@example.jp'] && $known('wr') === 0, 'the address taken away while the sign-in\'s notice waited: both notices go to it, and no browser is known after: ' . json_encode(array_column($told, 'subject'), JSON_UNESCAPED_UNICODE));
 
 // F: the site's hour shared by everyone's review notices does not hold back the sign-in notices.
 $fDb = PageStore::openDatabase('sqlite::memory:');
@@ -1037,7 +1177,7 @@ $fOutbox = [];
 $fNotices = new Notices($fDb, new Mail('noreply@example.com', '合成の祭', static function (string $to) use (&$fOutbox): bool {
     $fOutbox[] = $to;
     return true;
-}), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now, ['all' => 2]);
+}), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now, ['all' => 2], $fLater = new Outbox());
 $fNotices->manage('POST', '/api/notices/address', ['address' => 'e1@example.jp'], ['name' => 'e1'], true, null, '');
 foreach (['e1', 'e2', 'w1'] as $name) {
     $fDb->prepare('INSERT OR REPLACE INTO user_mail (user, address, confirmed_at, login, review, changed_at) VALUES (?, ?, 1, 1, 1, 1)')->execute([$name, "{$name}@example.jp"]);
@@ -1046,6 +1186,7 @@ $fDb->exec('DELETE FROM mail_notices');
 $fOutbox = [];
 $fNotices->afterApi('/api/pages/f1/request', 200, ['ok' => true, 'review' => ['id' => 1, 'page' => 'f1', 'by' => 'w1', 'at' => $clock, 'state' => 'open']], null, 'w1');
 $fNotices->signedIn('e1', null, WINDOWS_CHROME);
+$fLater->run();
 check(count($fOutbox) === 3 && $fOutbox[2] === 'e1@example.jp', 'review F: the site\'s hour used up by review notices, a sign-in notice still goes: ' . json_encode($fOutbox));
 
 // A: rows not sent for a limit never push out the rows that are counted: the hour's limits hold
@@ -1059,7 +1200,7 @@ $aOutbox = [];
 $aNotices = new Notices($aDb, new Mail('noreply@example.com', '合成の祭', static function (string $to) use (&$aOutbox): bool {
     $aOutbox[] = $to;
     return true;
-}), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now);
+}), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now, outbox: $aLater = new Outbox());
 $aStatuses = [];
 foreach (range(1, 6) as $i) {
     $aStatuses[] = $aNotices->manage('POST', '/api/notices/address', ['address' => 'victim@example.org'], ['name' => 'w1'], true, null, '')[0];
@@ -1071,17 +1212,21 @@ foreach (['e1', 'w1'] as $name) {
 $aAsked = static fn (string $p): array => ['ok' => true, 'review' => ['id' => 1, 'page' => $p, 'by' => 'w1', 'at' => $clock, 'state' => 'open']];
 foreach (range(1, 10) as $p) {
     $aNotices->afterApi("/api/pages/a{$p}/request", 200, $aAsked("a{$p}"), null, 'w1');
+    $aLater->run();
 }
 check($aStatuses === [200, 200, 200, 200, 200, 429] && count(array_keys($aOutbox, 'victim@example.org', true)) === 5 && count(array_keys($aOutbox, 'e1@example.jp', true)) === 10, 'review A: five codes and ten review notices, the hour\'s');
 // The same page asked and taken back again and again, past the limit: many refusals.
 foreach (range(1, 1100) as $i) {
     $aNotices->afterApi('/api/pages/flood/request', 200, $aAsked('flood'), null, 'w1');
+    $aLater->run();
 }
 // One notice that goes (the clean-up runs after it), then the same hour: no more codes, no more review notices.
 $aNotices->signedIn('e1', null, WINDOWS_CHROME);
+$aLater->run();
 $aOutbox = [];
 $after = $aNotices->manage('POST', '/api/notices/address', ['address' => 'victim2@example.org'], ['name' => 'w1'], true, null, '')[0];
 $aNotices->afterApi('/api/pages/a11/request', 200, $aAsked('a11'), null, 'w1');
+$aLater->run();
 $rows = (int) $aDb->query('SELECT COUNT(*) FROM mail_notices')->fetchColumn();
 check($after === 429 && $aOutbox === [], 'review A: after 1,100 refusals and a notice sent, the same hour gives no more codes (' . $after . ') nor review notices: ' . json_encode($aOutbox));
 check($rows < 40, "review A: the refusals do not pile up in the record ({$rows} rows)");
@@ -1099,13 +1244,17 @@ foreach (['e1', 'e2', 'e3', 'w1'] as $name) {
 }
 $eDb->exec('DELETE FROM mail_notices');
 $fake = fakeSmtp($dir, ['cert' => $cert('localhost'), 'silent' => 'greeting', 'connections' => 3, 'wait' => 5]);
-$eNotices = new Notices($eDb, $mailVia($smtpTo($fake[1], ['timeout' => 1])), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now);
+$eLater = new Outbox();
+$eNotices = new Notices($eDb, $mailVia($smtpTo($fake[1], ['timeout' => 1])), '合成の祭', 'http://127.0.0.1:8770', 'Asia/Tokyo', $now, outbox: $eLater);
 $t0 = microtime(true);
 $eNotices->afterApi('/api/pages/e/request', 200, ['ok' => true, 'review' => ['id' => 1, 'page' => 'e', 'by' => 'w1', 'at' => $clock, 'state' => 'open']], null, 'w1');
+$eAnswered = microtime(true) - $t0;
+$t0 = microtime(true);
+$eLater->run();
 $took = microtime(true) - $t0;
 heard($fake, 0.1);
 $why = $eDb->query('SELECT error FROM mail_notices ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
-check($why === ['smtp-timeout', 'not-tried', 'not-tried'], sprintf('review E: after the first timed out, the rest of the request are not tried (%.1f s): %s', $took, json_encode($why)));
+check($eAnswered < 0.5 && $why === ['smtp-timeout', 'not-tried', 'not-tried'], sprintf('review E, after the answer: the request answered at once (%.2f s); after the first timed out, the rest are not tried (%.1f s): %s', $eAnswered, $took, json_encode($why)));
 $logged();
 
 // ------------------------------------------------- end
