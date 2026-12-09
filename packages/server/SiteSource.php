@@ -84,6 +84,10 @@ final class SiteSource
         'user_mail' => 'left',
         'login_devices' => 'left',
         'mail_notices' => 'left',
+        // Which WordPress items became which pages, and each import's record and report (wp-import.md
+        // §6.3): what was done here, not the site's source. The pages themselves go out as pages.
+        'wp_import_items' => 'left',
+        'wp_imports' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */
