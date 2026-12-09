@@ -903,6 +903,11 @@ check($status === 200 && ($body['mail']['via'] ?? '') === 'smtp' && ($body['mail
 // before the notice is given up, read as a browser reads it; the notice is tried after, and fails.
 $silent = fakeSmtp($dir, ['silent' => 'greeting', 'connections' => 1, 'wait' => 30]);
 $writeSmtp(['host' => 'localhost', 'port' => $silent[1], 'security' => 'starttls', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1', 'timeout' => 3]);
+// Until the server reads the file again (PHP's opcache may keep the one before for a moment).
+$smtpPort = static fn (): int => (int) ($http('GET', '/api/notices/mail', null, $eSession)[2]['mail']['smtp']['port'] ?? 0);
+for ($i = 0; $i < 40 && $smtpPort() !== $silent[1]; $i++) {
+    usleep(250_000);
+}
 [$status, $got, , $took] = asBrowser('127.0.0.1', $ePort, 'POST', '/api/login', ["Origin: {$eOrigin}", 'User-Agent: ' . IPHONE_SAFARI, 'Content-Type: application/json', 'X-WGE-Request: 1'], (string) json_encode(['name' => 'chief', 'password' => $pw['chief']]));
 check($status === 200 && $took < 1.5, sprintf('an SMTP server saying nothing (its timeout 3 s): the sign-in is answered without waiting for it (%.2f s)', $took));
 check(($got['connection'] ?? '') === 'close' && isset($got['content-length']), 'the answer says its length and that the connection closes (PHP\'s own server cannot end it otherwise): ' . json_encode($got));
@@ -911,6 +916,9 @@ check(($got['connection'] ?? '') === 'close' && isset($got['content-length']), '
 heard($silent, 1);
 check(($body['lastFailed']['reason'] ?? '') === 'smtp-timeout' && ($body['lastFailed']['kind'] ?? '') === 'login', 'and the notice, tried after the answer, is recorded as not sent: ' . json_encode($body['lastFailed'] ?? null));
 $writeSmtp(['host' => 'localhost', 'port' => $fake[1], 'security' => 'starttls', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1', 'timeout' => 5]);
+for ($i = 0; $i < 40 && $smtpPort() !== $fake[1]; $i++) {
+    usleep(250_000);
+}
 // The SMTP server gone: the sign-in goes on; admins see why the notice was not sent; the log, why, without who.
 [$status] = $http('POST', '/api/login', ['name' => 'chief', 'password' => $pw['chief']], '', IPHONE_SAFARI);
 [, , $body] = $http('GET', '/api/notices/mail', null, $eSession);
