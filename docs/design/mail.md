@@ -651,6 +651,7 @@ https://cms.example.com/editor/account.html
 - `Standalone.php`：`ROUTES` の末尾に 3 行、コンストラクタの末尾の引数 `notices`、`answer()` の `/api/notices` の分け（`/api/inquiries` の前）、`api->handle()` の前後に 1 行ずつ（`openRequest`・`afterApi`）、`login()` の最後（`signedIn` と `Set-Cookie` を 2 つにする所）、`input()` の前に `deviceCookieFor`・`deviceOf`
   - **passkey など、別のログインの道を足すときは、成功したところで同じく `$this->notices?->signedIn(…)` を呼び、答えの `Set-Cookie` に端末の印を足す**（呼ばないと、その道のログインは新しい端末として知らされない）
     - 2026-12-10 から（§22.4）：**4 つ目の引数に、そのログインのセッションがまだ有効かを答える関数を渡す**（`login()` と同じく `fn (): bool => $this->accounts->session($token) !== null`）。渡さないと、知らせを流すあいだにパスワードの変更などで忘れたブラウザを、あとから知っている端末にしてしまう
+    - パスキー（#103、passkey.md §6）を取り込んだとき（2026-12-10）：`Standalone::passkey()` の `signedIn` に、`openVerified` が開いたセッションのトークンで同じ関数を渡した。入口は `$people`（`Notices`）を 1 回だけ作り、`outbox` を渡して `Standalone` と `Passkeys::noticeBy` の両方に使う
   - 本人のアカウントが変わったことを知らせるとき（パスキーの追加など）は `$this->notices?->toOwner(名前, 'passkey-added', 'パスキーが追加されました', ['…'])`（§14.1）。2026-12-10 から答えのあとで送るので、答えは `queued`（積んだ）か `none`（アドレスが無い）。送れたかは答えに出ない（§22.6）
   - main を取り込んだあと（2026-12-10、#87〜#95）：コンストラクタは `security`（セキュリティの状態）と `notices` の両方、`ROUTES` はセキュリティの状態の行の次に知らせの 3 行。`test-security.php` の「すべての行に見本がある」の見本に知らせの 3 行を足した。`test-mail.php` は、`Api` が読むので `Taxonomy.php` と、ほかの試験と同じく `Media.php` を読む
   - 安全性レビューのあと（2026-12-10）：`changePassword()` の成功、`own()` のほかの端末のログアウトと 2 段階認証の設定、`resetFor()`、`manage()` のパスワードの設定と無効化、`handle()` の運営者のファイルに、`forgetDevices` を 1 行ずつ。`deviceOf()` は同じ名前の Cookie をすべて読む。`standalone-entry.php` の `--reset-2fa` に `Notices::forget` を 1 行
@@ -760,3 +761,5 @@ https://cms.example.com/editor/account.html
 | `test-docker.sh` のほかの 13 本 | — | 1335・710・192・86・82・259・221・286・79・110・157・82・199（変わらない） |
 | `test-installer.sh` | — | 1＋192 |
 | エディタ・共通テストデータ（JS） | — | 590・486（変えていない） |
+
+- **main（#96・#100〜#103）を取り込んだあと**（2026-12-10、64a8b8a。パスキーとつないだ）：`test-docker.sh` 19 本 × 2 版、すべて 0 failed（`test.php` 1335・`test-standalone.php` 761・`test-operations.php` 192・`test-forms.php` 288・`test-design.php` 86・`test-editions.php` 82・`test-switch.php` 259・`test-editions-admin.php` 221・`test-edition-visibility.php` 289・`test-notfound.php` 82・`test-analytics.php` 110・`test-taxonomy.php` 157・`test-media.php` 82・`test-security.php` 207・`test-mail.php` 206・WordPress の取り込み 231・zip 142・サイト一式 146・`test-passkeys.php` 291（main 288 から：パスキーの知らせが答えを待ったこと 2 件と、知らせを待つあいだにセッションが終わったパスキーのログインのブラウザを知っている端末にしないこと 1 件。最後の 1 件は `passkey()` が 4 つ目の引数を渡さない写しで落ちる））。`test-apache.sh` 283＋19＋50（答えまで 0.10・0.04・0.02 秒）、`test-installer.sh` 1＋192、エディタ 618、共通テストデータ 486

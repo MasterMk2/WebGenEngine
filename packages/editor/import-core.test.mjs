@@ -1,0 +1,156 @@
+// node --test packages/editor/import-core.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  KIND_LABELS, addressRows, detailLine, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, otherItems,
+  othersLines, refusalWords, runLabel, sizeLabel, statusWord, summaryLines, termLines, typeWord,
+} from './import-core.mjs';
+
+// A report in the server's shape (WpImport.php, wp-import.md §5), made up.
+const note = (kind, detail = '', near = '') => ({ kind, message: `${kind} の説明`, detail, near });
+const report = {
+  counts: { posts: 3, pages: 3, create: 4, exists: 1, skip: 1, images: 3, notes: 5 },
+  items: [
+    { wp: 1, type: 'post', kind: 'post', status: 'publish', title: '記事 1', author: '合成 店長', action: 'create', id: '20240510-ab12', address: '/blog/20240510-ab12/', oldUrl: 'https://old.example.com/2024/05/10/one/', oldPath: '/2024/05/10/one/', notes: [note('shortcode', '[gallery]', '見出し'), note('shortcode', '[box]', '見出し'), note('old-link', 'https://old.example.com/x/')], images: [{ url: 'https://old.example.com/a.jpg', alt: 'a', where: 'featured', near: '' }, { url: 'https://old.example.com/b.jpg', alt: '', where: 'body', near: '見出し' }] },
+    { wp: 2, type: 'post', kind: 'post', status: 'draft', title: '記事 2', author: '', action: 'create', id: '20240511-cd34', address: '/blog/20240511-cd34/', oldUrl: 'https://old.example.com/?p=2', oldPath: '/?p=2', notes: [], images: [] },
+    { wp: 3, type: 'page', kind: 'page', status: 'publish', title: '会社案内', action: 'create', id: 'company-index', address: '/company/', oldUrl: 'https://old.example.com/company/', oldPath: '/company/', same: true, notes: [], images: [] },
+    { wp: 4, type: 'page', kind: 'page', status: 'private', title: '会社概要', action: 'create', id: 'page-4-index', address: '/page-4/', oldUrl: 'https://old.example.com/%e4%bc%9a/', oldPath: '/%e4%bc%9a/', same: false, notes: [note('path-changed', '/%e4%bc%9a/'), note('was-private')], images: [{ url: 'https://old.example.com/c.jpg', alt: 'c', where: 'body', near: '' }] },
+    { wp: 5, type: 'page', kind: 'page', status: 'publish', title: '前から', action: 'exists', reason: 'exists', message: '前に取り込み済みです', id: 'about-index', address: '/about/', oldUrl: 'https://old.example.com/about/', oldPath: '/about/', same: true, notes: [], images: [] },
+    { wp: 6, type: 'post', status: 'publish', title: '重複', action: 'skip', reason: 'duplicate', message: '同じ記事・ページがファイルの中に 2 つあります', oldUrl: 'https://old.example.com/six/', notes: [], images: [] },
+  ],
+  others: { comments: 2, attachments: 3, reusable: 0, menus: 4, theme: 1, forms: ['お問い合わせ'], customFields: [{ key: 'price', count: 2 }], types: [{ type: 'event', count: 1 }], statuses: { trash: 2 } },
+  terms: { category: [{ name: 'お知らせ', slug: 'news', parent: '', description: '' }], post_tag: [{ name: 'イベント', slug: 'event', parent: '', description: '' }, { name: '季節', slug: '%e5%ad%a3', parent: '', description: '' }], other: [] },
+};
+
+test('the summary says what is made, what was before, what is not, the pictures and the places to fix', () => {
+  assert.deepEqual(summaryLines(report, false), [
+    '記事 2 件と固定ページ 2 件を下書きで作成します（公開はしません）。',
+    '前に取り込み済みのもの 1 件は作成しません。',
+    '取り込めないもの 1 件があります（理由は下の一覧）。',
+    '画像 3 枚は仮の写真で入ります。仮の写真のままでは公開できないので、ページごとに差し替えてください。',
+    '修正が必要な箇所が 5 か所あります。',
+  ]);
+  assert.equal(summaryLines(report, true)[0], '記事 2 件と固定ページ 2 件を下書きで作成しました（公開はしません）。');
+  const none = { counts: { posts: 1, pages: 0, create: 0, exists: 1, skip: 0, images: 0, notes: 0 }, items: [report.items[4]] };
+  assert.deepEqual(summaryLines(none, false), ['作成するものはありません。', '前に取り込み済みのもの 1 件は作成しません。']);
+  assert.equal(hasWork(report), true);
+  assert.equal(hasWork(none), false);
+});
+
+test('a page\'s notes are grouped by kind, with how many and where', () => {
+  const groups = groupNotes(report.items[0].notes);
+  assert.deepEqual(groups.map((g) => [g.kind, g.label, g.count]), [['shortcode', 'ショートコード', 2], ['old-link', '旧サイトへのリンク', 1]]);
+  assert.deepEqual(groups[0].details, ['[gallery]（見出し「見出し」の下）', '[box]（見出し「見出し」の下）']);
+  assert.equal(groups[0].message, 'shortcode の説明');
+  assert.equal(groupNotes([note('a', 'x'), note('a', 'y'), note('a', 'z')], 2)[0].details.length, 2);
+  assert.equal(detailLine(note('x', '', '見出し')), '見出し「見出し」の下');
+  assert.equal(detailLine(note('x')), '');
+});
+
+test('the pages made list those with something to fix first', () => {
+  assert.deepEqual(madeItems(report).map((i) => i.wp), [1, 4, 2, 3]);
+  assert.deepEqual(otherItems(report).map((i) => i.wp), [5, 6]);
+  assert.equal(editorHref(report.items[0]), 'index.html#p=20240510-ab12');
+  assert.equal(itemMeta(report.items[0]), '記事・WordPress では公開・作成者：合成 店長・/blog/20240510-ab12/');
+  assert.equal(itemMeta(report.items[3]), '固定ページ・WordPress では非公開・/page-4/');
+});
+
+test('addresses: the changed ones first, those taken in before too, not the ones left out', () => {
+  const rows = addressRows(report);
+  assert.deepEqual(rows.map((r) => [r.old, r.address, r.same]), [
+    ['/2024/05/10/one/', '/blog/20240510-ab12/', false],
+    ['/?p=2', '/blog/20240511-cd34/', false],
+    ['/会/', '/page-4/', false],
+    ['/company/', '/company/', true],
+    ['/about/', '/about/', true],
+  ]);
+});
+
+test('the pictures with their page and where they are', () => {
+  assert.deepEqual(imageRows(report).map((r) => [r.page, r.url, r.where]), [
+    ['記事 1', 'https://old.example.com/a.jpg', 'アイキャッチ'],
+    ['記事 1', 'https://old.example.com/b.jpg', '見出し「見出し」の下'],
+    ['会社概要', 'https://old.example.com/c.jpg', '本文'],
+  ]);
+});
+
+test('what was not taken in, categories and tags, and what to do next', () => {
+  assert.deepEqual(othersLines(report.others), [
+    'コメント 2 件（WebGenEngine にはまだコメントの機能がありません）',
+    'Contact Form 7 のフォーム 1 個（お問い合わせ）。お問い合わせフォームの部品で作成してください',
+    'メニューの項目 4 個。ヘッダーのメニューで作成してください',
+    'カスタムフィールド：price（2 件）',
+    'ほかの投稿タイプ：event（1 件）',
+    'テーマ・設定のデータ 1 件',
+    'WordPress のゴミ箱などにあるもの 2 件',
+  ]);
+  assert.deepEqual(othersLines({ comments: 0, forms: [], menus: 0, customFields: [], types: [], theme: 0, statuses: {} }), []);
+  assert.deepEqual(termLines(report.terms), ['カテゴリー 1 個：お知らせ', 'タグ 2 個：イベント、季節']);
+  const steps = nextSteps(report);
+  assert.equal(steps.length, 4);
+  assert.match(steps[1], /「画像を選択…」か「メディアから選択…」/);
+  assert.match(steps[2], /転送/);
+  assert.deepEqual(nextSteps({ counts: { images: 0 }, items: [report.items[2]], others: { menus: 0 } }), ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。']);
+});
+
+test('a chosen file: too big or empty is said before it is sent', () => {
+  assert.equal(fileProblem({ size: 100 }, 1000), null);
+  assert.match(fileProblem({ size: 9 * 1024 * 1024 }, 8 * 1024 * 1024), /^ファイルが大きすぎます（9 MB。画面からは 8 MB まで）/);
+  assert.match(fileProblem({ size: 0 }, 1000), /空/);
+  assert.match(fileProblem(null, 1000), /選択/);
+  assert.equal(sizeLabel(512), '512 バイト');
+  assert.equal(sizeLabel(320 * 1024), '320 KB');
+  assert.equal(sizeLabel(1.5 * 1024 * 1024), '1.5 MB');
+});
+
+test('words: kinds, statuses, past imports, refusals', () => {
+  assert.equal(typeWord('post'), '記事');
+  assert.equal(typeWord('page'), '固定ページ');
+  assert.equal(statusWord('future'), '予約');
+  assert.equal(statusWord('odd'), 'odd');
+  const at = new Date(2026, 11, 10, 9, 5).getTime();
+  assert.equal(runLabel({ at, by: 'chief', file: 'export.xml', created: 12, already: 0 }, new Date(2026, 11, 11)), '12月10日 09:05　export.xml（chief・作成 12 件）');
+  assert.equal(runLabel({ at, by: '#command-line', file: 'a.xml', created: 0, already: 12 }, new Date(2027, 0, 1)), '2026年12月10日 09:05　a.xml（コマンドライン・作成 0 件・取り込み済み 12 件）');
+  assert.equal(refusalWords({ ok: false, reason: 'import-invalid', message: '壊れています' }), '壊れています');
+  assert.match(refusalWords({ ok: false, reason: 'network' }), /接続/);
+  assert.match(refusalWords({ ok: false, reason: 'forbidden' }), /管理者/);
+});
+
+test('every kind has a label', () => {
+  for (const kind of ['shortcode', 'html', 'old-link', 'path-changed', 'was-private', 'became-top']) assert.ok(KIND_LABELS[kind], kind);
+});
+
+test('pictures of a page: the report lists 50, counts all; a trimmed report says so', () => {
+  const big = { ...report.items[0], images: report.items[0].images, imageCount: 120 };
+  assert.equal(imagesOf(big), 120);
+  assert.equal(imagesOf(report.items[1]), 0);
+  const rows = imageRows({ items: [big] });
+  assert.equal(rows.length, 3);
+  assert.equal(rows[2].url, 'ほか 118 枚（一覧は 1 ページ 50 枚まで）');
+  assert.match(summaryLines({ ...report, trimmed: true }, true).at(-1), /一部だけを表示/);
+  assert.equal(KIND_LABELS['terms-kept'], 'カテゴリー・タグ（付けていない）');
+});
+
+test('categories and tags: made, given, left out, as the check and the import say', () => {
+  const result = { usable: true, category: { count: 1, made: 1, found: 0 }, tag: { count: 2, made: 1, found: 1 }, skipped: [{ kind: 'tag', name: 'タグ2001', reason: 'too-many' }], skippedCount: 1, shortened: 1, default: true, cut: 1, posts: 3, published: 1, rebuilt: true };
+  const terms = { category: [{ name: '未分類', slug: 'uncategorized' }, { name: 'お知らせ', slug: 'news' }], post_tag: [{ name: 'イベント', slug: 'event' }, { name: '季節', slug: '%e5' }], result };
+  assert.deepEqual(termLines(terms, false), [
+    'カテゴリー 1 個（新しく作成 1 個・既存 0 個）：お知らせ',
+    'タグ 2 個（新しく作成 1 個・既存 1 個）：イベント、季節',
+    '記事 3 件に付けます。',
+    'WordPress の既定のカテゴリー「未分類」は作成しません。',
+    '名前が 80 文字を超える 1 個は、80 文字で切ります。',
+    'カテゴリー 20 個・タグ 50 個を超える記事 1 件は、多い分を付けません。',
+    '作成できないもの 1 個：タグ2001（カテゴリー・タグはそれぞれ 2,000 個まで）',
+    '公開中の記事 1 件のページと、カテゴリー・タグの一覧のページを更新しました。',
+  ]);
+  assert.equal(termLines(terms, true)[2], '記事 3 件に付けました。');
+  assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['カテゴリーとタグを付ける記事が無いため、作成していません（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
+  // A trimmed report lists some names; the numbers are the result's.
+  assert.equal(termLines({ category: [], post_tag: [{ name: 'a', slug: 'a' }, { name: 'b', slug: 'b' }], result: { ...result, tag: { count: 5000, made: 2000, found: 0 } } })[0], 'タグ 5000 個（作成 2000 個・既存 0 個）：a、b ほか 4998 個');
+  assert.deepEqual(termLines({ ...terms, result: { ...result, usable: false } }), ['このサイトでは、カテゴリーとタグを付けられません。']);
+  assert.match(termLines({ ...terms, result: { ...result, rebuilt: false } }).at(-1), /反映に失敗/);
+  const many = Array.from({ length: 35 }, (_, i) => ({ name: `t${i}`, slug: `t${i}` }));
+  assert.match(termLines({ category: [], post_tag: many })[0], /^タグ 35 個：t0、.*t29 ほか 5 個$/);
+  assert.deepEqual(termLines({ category: [], post_tag: [], other: [] }), []);
+});

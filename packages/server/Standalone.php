@@ -104,6 +104,10 @@ final class Standalone
         // admins (SiteAdmin, site-settings.md §2).
         ['GET', '#^/api/(?:settings|theme|types)$#D', 'admin'],
         ['POST', '#^/api/(?:settings|theme|types)$#D', 'admin'],
+        // The site's source as a zip, taken out and put back as drafts (SiteSource, site-export.md §6):
+        // every draft and the site's settings at once, so admins only.
+        ['GET', '#^/api/site-source$#D', 'admin'],
+        ['POST', '#^/api/site-source/(?:export|check|import)$#D', 'admin'],
         // The second step of signing in, and one's own sessions (§10). Someone who must set the second
         // step up first may use only these, ping, signing out and their own password.
         ['GET', '#^/api/account$#D', 'signed-in'],
@@ -112,6 +116,9 @@ final class Standalone
         ['POST', '#^/api/account/second-factor/(?:begin|confirm|recovery-codes|remove)$#D', 'signed-in'],
         ['POST', '#^/api/account/sessions/(?:' . Accounts::SESSION_ID . '/end|end-others)$#D', 'signed-in'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/second-factor$#D', 'admin'],
+        // Taking a WordPress export in (WpImport, wp-import.md §6): many pages made from someone else's file, so admins only.
+        ['GET', '#^/api/import(?:/runs/[0-9]{1,9})?$#D', 'admin'],
+        ['POST', '#^/api/import$#D', 'admin'],
         // The security status and WebGenEngine's own files (Security.php, security-status.md): admins
         // only. Moving a file aside and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/security(?:/summary)?$#D', 'admin'],
@@ -121,6 +128,13 @@ final class Standalone
         ['GET', '#^/api/notices$#D', 'edit'],
         ['POST', '#^/api/notices/(?:address|confirm|choices)$#D', 'edit'],
         ['GET', '#^/api/notices/mail$#D', 'admin'],
+        // Passkeys (Passkeys.php, passkey.md §3): signing in with one, and one's own, added and deleted
+        // after confirming who one is.
+        ['POST', '#^/api/login/passkey(?:/begin)?$#D', 'open'],
+        ['GET', '#^/api/account/passkeys$#D', 'signed-in'],
+        ['POST', '#^/api/account/passkeys(?:/begin|/\d{1,9}/delete)?$#D', 'signed-in'],
+        // An admin takes someone's passkeys off, the second step staying (passkey.md §2.8).
+        ['POST', '#^/api/users/' . Accounts::NAME . '/passkeys$#D', 'admin'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -248,10 +262,16 @@ final class Standalone
          * checked) are turned on where the site shares the editor's origin too (§8.3); null: none
          */
         private readonly ?Plugins $plugins = null,
+        /** The site's source as a zip, taken out and put back (site-export.md); null: those ways are not here */
+        private readonly ?SiteSource $siteSource = null,
+        /** Taking a WordPress export in (wp-import.md); null: those ways answer 404 */
+        private readonly ?WpImport $wpImport = null,
         /** The security status (security-status.md); null: those ways answer 404 */
         private readonly ?Security $security = null,
         /** E-mail to the people who sign in here: their addresses, a sign-in from a new browser, requests to publish (mail.md §12); null: none */
         private readonly ?Notices $notices = null,
+        /** Signing in with a passkey, and one's own (passkey.md); null: those ways are not here */
+        private readonly ?Passkeys $passkeys = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -519,6 +539,10 @@ final class Standalone
         if ($target === '/api/login') {
             return $this->login($body, $token, $headers);
         }
+        // Passkeys, before the other ways under /api/account/ (passkey.md). The rows say which paths.
+        if (str_starts_with($target, '/api/login/passkey') || str_starts_with($target, '/api/account/passkeys') || preg_match('#^/api/users/[^/]+/passkeys$#D', $target) === 1) {
+            return $this->passkeys === null ? self::json(404, ['ok' => false, 'reason' => 'not-found']) : $this->passkey($method, $target, $body, $headers, $token, $account);
+        }
         if ($target === '/api/logout') {
             if ($token !== null) {
                 $this->accounts->signOut($token);
@@ -561,9 +585,39 @@ final class Standalone
                 return self::json(422, ['ok' => false] + $problem);
             }
         }
+        // A WordPress export: checked, or taken in as drafts (wp-import.md §6).
+        if ($target === '/api/import' || str_starts_with($target, '/api/import/')) {
+            if ($this->wpImport === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            [$status, $reply] = $this->wpImport->handle($method, $target, $body, $account['name'] ?? '');
+            return self::json($status, $reply);
+        }
         // The site's settings, theme and data types (site-settings.md): written, and every published page again.
         if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types)$#D', $target, $m) === 1) {
             [$status, $reply] = $this->siteAdmin->handle($method, $m[1], $body);
+            return self::json($status, $reply);
+        }
+        // The site's source (site-export.md §6): the zip taken out is sent as the file it is.
+        if ($this->siteSource !== null && preg_match('#^/api/site-source(?:/(export|check|import))?$#D', $target, $m) === 1) {
+            try {
+                [$status, $reply] = $this->siteSource->handle($method, $m[1] ?? '', $body, $headers);
+            } catch (\Throwable $e) {
+                // Whatever went wrong is the log's, never the answer's (it names files and lines).
+                error_log('wge: the site\'s source: ' . get_class($e) . ': ' . $e->getMessage());
+                return self::json(500, ['ok' => false, 'reason' => 'failed']);
+            }
+            if ($status === 200 && isset($reply['zip'])) {
+                return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'X-WGE-Skipped' => (string) ($reply['skipped'] ?? 0)] + self::HEADERS, $reply['zip']];
+            }
+            // Each file put back is in the record of changes, as a save from the editor would be.
+            if (($m[1] ?? '') === 'import' && $this->actor !== null) {
+                foreach ($reply['results'] ?? [] as $result) {
+                    if (isset($result['api'], $result['status'])) {
+                        $this->record($this->actor, $result['api'], $result['status']);
+                    }
+                }
+            }
             return self::json($status, $reply);
         }
         // The security status (security-status.md): moving a file aside or back is weighty (§10.6).
@@ -646,7 +700,9 @@ final class Standalone
         // A browser not seen before is told of by e-mail, to whoever asked for it (mail.md §13), once
         // the answer is out; known from then only while this session stands (§22.4).
         $device = $this->notices?->signedIn($result['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($result['token']) !== null);
-        return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []), ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]]);
+        // Passkeys added lately are told of at every sign-in for a while (passkey.md §2.8); none, no key.
+        $recent = $this->passkeys?->recentFor($result['account']['name']) ?? [];
+        return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []) + ($recent === [] ? [] : ['newPasskeys' => $recent]), ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]]);
     }
 
     private function changePassword(string $body, array $account, array $headers, ?string $token): array
@@ -662,7 +718,61 @@ final class Standalone
         }
         // The browsers known for the sign-in notices, but this one, are new again (mail.md §13.1).
         $this->notices?->forgetDevices($account['name'], $this->deviceOf($headers));
-        return self::json(200, ['ok' => true, 'account' => $result['account']], ['Set-Cookie' => $this->cookieFor($result['token'])]);
+        // One's passkeys go too, unless kept in so many words ("keepPasskeys": true), as when moving the
+        // second step to another phone: a page opened before one was added sends nothing (passkey.md §2.8,
+        // the re-review's N2).
+        $removed = ($input['keepPasskeys'] ?? null) !== true ? ($this->passkeys?->removeAll($account['name']) ?? 0) : 0;
+        return self::json(200, ['ok' => true, 'account' => $result['account']] + ($removed > 0 ? ['passkeysRemoved' => $removed] : []), ['Set-Cookie' => $this->cookieFor($result['token'])]);
+    }
+
+    // Passkeys answers (passkey.md); here, its cookies: the session's once someone signed in with a
+    // passkey (the one the browser brought ends, as at signing in), or the one a sign-in's challenge is
+    // bound to, named and kept as the session's is; every value of that name is handed on, since a
+    // sibling subdomain may have planted one in front (passkey.md §2.5). Its origin is the one this
+    // request's Host is for.
+    private function passkey(string $method, string $target, string $body, array $headers, ?string $token, ?array $account): array
+    {
+        $bound = str_replace('-session', '-passkey', $this->cookie);
+        $bindings = [];
+        foreach (explode(';', $headers['cookie'] ?? '') as $part) {
+            $pair = explode('=', trim($part), 2);
+            if ($pair[0] === $bound && ($pair[1] ?? '') !== '' && count($bindings) < Passkeys::BINDINGS) {
+                $bindings[] = $pair[1];
+            }
+        }
+        $origin = $this->origins[(int) array_search(strtolower($headers['host'] ?? ''), $this->hosts, true)];
+        $r = $this->passkeys->answer($method, $target, $body, $account, $token, $origin, $bindings, (string) ($headers['user-agent'] ?? ''));
+        if (array_key_exists('actor', $r)) {
+            $this->actor = $r['actor'];
+        }
+        $reason = $r['body']['reason'] ?? '';
+        $reply = $r['body'] + (($r['body']['ok'] ?? false) === false && isset(self::MESSAGES[$reason]) ? ['message' => self::MESSAGES[$reason]] : []);
+        $cookie = [];
+        if (isset($r['session'])) {
+            if ($token !== null) {
+                $this->accounts->signOut($token);
+            }
+            $session = $this->cookieFor($r['session']);
+            // Signed in with a passkey: a browser not seen before is told of by e-mail, and gets its
+            // mark, as at signing in with the password (mail.md §13, §21; passkey.md §6); known once
+            // told, only while this session stands (mail.md §22.4).
+            $passkeySession = (string) $r['session'];
+            $device = $this->notices?->signedIn((string) $r['body']['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($passkeySession) !== null);
+            $cookie = ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]];
+        } elseif (isset($r['binding'])) {
+            $cookie = ['Set-Cookie' => $bound . '=' . $r['binding'] . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . intdiv(Passkeys::CHALLENGE_MS, 1000)];
+        }
+        if ($r['status'] === 200 && $method === 'POST') {
+            // A passkey deleted ends one's other sessions, as a new password does: the browsers known
+            // for the sign-in notices, but this one, are new again. An admin taking someone's passkeys
+            // off forgets all of theirs, as an admin's new password does (mail.md §13.1; passkey.md §6).
+            if (preg_match('#^/api/account/passkeys/\d{1,9}/delete$#D', $target) === 1) {
+                $this->notices?->forgetDevices((string) $account['name'], $this->deviceOf($headers));
+            } elseif (preg_match('#^/api/users/(' . Accounts::NAME . ')/passkeys$#D', $target, $m) === 1) {
+                $this->notices?->forgetDevices($m[1]);
+            }
+        }
+        return self::json($r['status'], $reply, $cookie);
     }
 
     // ------------------------------------------------------------ one's own second step and sessions (§10)
@@ -708,13 +818,16 @@ final class Standalone
             if (!is_string($input['code'] ?? null) || strlen($input['code']) > 64) {
                 return self::failed('bad-request', 400);
             }
+            $had = $this->accounts->hasSecondFactor($name);
             $done = $this->accounts->confirmSecondFactor($name, $input['password'], $input['code'], (string) ($headers['user-agent'] ?? ''), $current);
             if (!$done['ok']) {
                 return self::failed($done['reason'], 422);
             }
+            // Moved to another phone: the passkeys go too, unless kept in so many words (passkey.md §2.8).
+            $removed = $had && ($input['keepPasskeys'] ?? null) !== true ? ($this->passkeys?->removeAll($name) ?? 0) : 0;
             // Every other session of theirs ended (opened without it); this page goes on with a new one.
             $this->notices?->forgetDevices($name, $this->deviceOf($headers));
-            return self::json(200,['ok' => true, 'account' => $done['account'], 'codes' => $done['codes']], ['Set-Cookie' => $this->cookieFor($done['token'])]);
+            return self::json(200, ['ok' => true, 'account' => $done['account'], 'codes' => $done['codes']] + ($removed > 0 ? ['passkeysRemoved' => $removed] : []), ['Set-Cookie' => $this->cookieFor($done['token'])]);
         }
         if ($target === '/api/account/reauth') {
             $confirmed = $this->accounts->confirmIdentity($name, $token, $input['password'], $current);
@@ -857,7 +970,9 @@ final class Standalone
     private function manage(string $method, string $target, string $body, array $account, string $token): array
     {
         if ($method === 'GET') {
-            return self::json(200, ['ok' => true, 'users' => $this->accounts->users()]);
+            // How many passkeys each has, for those who have any (passkey.md §2.8): the others' rows are as they were.
+            $counts = $this->passkeys?->counts() ?? [];
+            return self::json(200, ['ok' => true, 'users' => array_map(static fn (array $u): array => $u + (isset($counts[$u['name']]) ? ['passkeys' => $counts[$u['name']]] : []), $this->accounts->users())]);
         }
         $input = self::input($body);
         if ($input === null) {
@@ -894,7 +1009,10 @@ final class Standalone
         if ($done['ok'] && ($what === 'password' || $value === true)) {
             $this->notices?->forgetDevices($name);
         }
-        return self::result($done);
+        // And they take the person's passkeys too: one added by whoever had the account must not
+        // outlive this clean-up (passkey.md §2.8).
+        $removed = $done['ok'] && ($what === 'password' || ($what === 'disabled' && $value === true)) ? ($this->passkeys?->removeAll($name) ?? 0) : 0;
+        return self::result($done + ($removed > 0 ? ['passkeysRemoved' => $removed] : []));
     }
 
     // ------------------------------------------------------------ helpers

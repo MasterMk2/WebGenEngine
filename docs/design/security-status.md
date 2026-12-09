@@ -51,11 +51,11 @@
 |---|---|---|---|---|
 | `cron` | `Cron::stateOf`（最後の実行が 15 分より前なら停止）、この 1 日に始まって 10 分たっても終わっていない実行（`stopping`。2026-12-10） | 一度も動いていない・停止している・途中で止まった実行がある | — | 動いている |
 | `backups` | いちばん新しい完了したバックアップの時刻、`backups` の設定 | 毎日のバックアップが有効なのに、1 つも無い・最新が 2 日より前 | 設定（`backups: false`）で毎日のバックアップが止まっている | — |
-| `second-factor` | `secondFactor` の設定、有効なユーザーの 2 段階認証（`Accounts::users()` の `secondFactor`。並行の passkey の担当の分は、統合のときに主担当が合わせる） | — | 任意（`optional`）になっている／設定していないユーザーがいる（名前を 5 人まで） | 必須で、全員が設定済み |
+| `second-factor` | `secondFactor` の設定、有効なユーザーの 2 段階認証（門と同じ `Passkeys::needsMoreThanPassword`。パスキーは 2 段階認証の上にしか無いので、パスキーを持つ人は未設定に数えない。2026-12-10、passkey.md §6） | — | 任意（`optional`）になっている／設定していないユーザーがいる（名前を 5 人まで） | 必須で、全員が設定済み |
 | `php` | Web の `PHP_VERSION` と、埋め込んだサポート期限の表（§3.1） | セキュリティ更新が終わった版 | 終わりまで 180 日以内 | それ以外（表より新しい版も） |
 | `https` | 設定の `editorUrl`（`WGE_ORIGIN`）と `siteUrl` の scheme。`$_SERVER` は見ない（前段のプロキシで食い違うため） | 公開サイトのアドレスが `http://`（この PC の中のアドレスを除く） | — | https、またはこの PC の中だけのアドレス、公開サイトのアドレスが未設定 |
-| `site-scripts` | 公開サイトのフォルダの `.htaccess` の WGE の区画（standalone.md §8.2）。読むだけで書かない | 設定（`siteHtaccess: false`）で無い・区画が無い（スクリプトも無いのに）・区画が書き換えられている・読めない（1 MB 超・ふつうのファイルでない）・区画の外に、ファイルを PHP などとして実行させる行がある（`outside`。サイトのリダイレクトは数えない。§4.6） | `'auto'` で、サイトに前からあるスクリプトのため書いていない（名前を 5 つまで。standalone.md §8.7 の「設置のあとにも知らせる道」） | 区画がある、フォルダがまだ無い |
-| `same-origin` | `siteUrl` が編集画面と別のオリジンか（standalone.md §8.3 の判定）、`sameOriginScripts` | — | 同じオリジンで、`sameOriginScripts` が許している | 分かれている、または同じオリジンで許していない |
+| `site-scripts` | 公開サイトのフォルダの `.htaccess` の WGE の区画（standalone.md §8.2）。読むだけで書かない。nosniff の行（2026-12-10）より前の区画も WGE のものとして読む（スクリプトの拒否は同じで、次の公開で書き直されるため） | 設定（`siteHtaccess: false`）で無い・区画が無い（スクリプトも無いのに）・区画が書き換えられている・読めない（1 MB 超・ふつうのファイルでない）・区画の外に、ファイルを PHP などとして実行させる行がある（`outside`。サイトのリダイレクトは数えない。§4.6） | `'auto'` で、サイトに前からあるスクリプトのため書いていない（名前を 5 つまで。standalone.md §8.7 の「設置のあとにも知らせる道」） | 区画がある、フォルダがまだ無い |
+| `same-origin` | `siteUrl` が編集画面と別のオリジンか（standalone.md §8.3 の判定）、`sameOriginScripts`、`sameOriginPasskeys`（分かれていないときだけ `passkeys: true`。passkey.md §2.4・§5） | — | 同じオリジンで、`sameOriginScripts` が許している。分かれていない（公開サイトのアドレスが無いときも）のに、`sameOriginPasskeys` がパスキーを許している | 分かれている、または同じオリジンでどちらも許していない |
 | `passphrase` | 管理者がいるのに `first-admin.txt` が残っている（消せなかったとき） | 残っている | — | （無いときは項目を出さない） |
 | `files` | 本体ファイルの照合（§4〜§6） | 変わった・消えた・見覚えのないスクリプトなど（§4.3）、一覧が消えた・読めない、`settings.php` に設定のほかの処理、走査の上限に当たった、照合が途中で止まった（`error`） | 一覧の無い置き方、`packages/` の外の見覚えのないファイル、公開フォルダが分からない | 変化なし |
 
@@ -346,6 +346,7 @@
 
 - **`test-security.php` の「表の全行に見本が届く」検査：** 並行の担当（passkey など）が `Standalone::ROUTES` に行を足すと、統合のときにこの検査が落ちる。落ちたら、その行に当たる道を `$samples` に 1 つ足せば通る（足した行も 4 つの立場で `Cache-Control` を見る）
 - **2 段階認証を設定していない人の数え方：** `Accounts::users()` の `secondFactor` だけを見ている。passkey を持つ人の扱いは、統合のときに `Security::secondFactorItem` で合わせる
+  - 2026-12-10：passkey のブランチに main を取り込んだときに合わせた（門と同じ `Passkeys::needsMoreThanPassword` で数える。数は変わらない）。passkey の 4 行も `$samples` に足した（passkey.md §5・§6）
 - **インストーラーの担当へ（ハッシュ一覧を使う側）**
   - 一覧の形と比べ方は §4.1。`made` が入るので、`checksums.json` はビルドのたびに変わる
   - `index.php` のひな形が変わった（先頭で `Cache-Control` を送る。`tools/build-rental.php`）。インストーラーが `index.php` を自分で書くなら、`$home` の行のほかを新しいひな形と同じにしないと「変わった」と出る

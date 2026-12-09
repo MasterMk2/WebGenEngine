@@ -1,0 +1,864 @@
+<?php
+// Tests for taking a WordPress export in (docs/design/wp-import.md): reading the WXR (and refusing
+// what is not one, broken, or declares entities), turning the block editor's and the classic
+// editor's content into the source format, the drafts written in one transaction, the same file
+// twice, the kinds of site, a restore, the ways in of the site on its own and the command line.
+// The exports are synthetic, written by hand (fixtures/wxr/); none is a real one.
+// Usage: php packages/server/test-wp-import.php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../source/php/SourceFormat.php';
+require __DIR__ . '/../source/php/Renderer.php';
+require __DIR__ . '/PageStore.php';
+require __DIR__ . '/Api.php';
+require __DIR__ . '/Taxonomy.php';
+require __DIR__ . '/Blog.php';
+require __DIR__ . '/Site.php';
+require __DIR__ . '/Data.php';
+require __DIR__ . '/Plugins.php';
+require __DIR__ . '/StaticFiles.php';
+require __DIR__ . '/Accounts.php';
+require __DIR__ . '/Htaccess.php';
+require __DIR__ . '/Standalone.php';
+require __DIR__ . '/Schedules.php';
+require __DIR__ . '/Backups.php';
+require __DIR__ . '/Wxr.php';
+require __DIR__ . '/WpContent.php';
+require __DIR__ . '/WpImport.php';
+
+use WebGenEngine\Server\Accounts;
+use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Backups;
+use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Schedules;
+use WebGenEngine\Server\Site;
+use WebGenEngine\Server\Taxonomy;
+use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\WpContent;
+use WebGenEngine\Server\WpImport;
+use WebGenEngine\Server\Wxr;
+use WebGenEngine\Server\WxrError;
+use WebGenEngine\Source\Renderer;
+use WebGenEngine\Source\SourceFormat;
+
+$failures = [];
+$passed = 0;
+
+function check(bool $ok, string $what): void
+{
+    global $failures, $passed;
+    if ($ok) {
+        $passed++;
+    } else {
+        $failures[] = $what;
+    }
+}
+
+function removeTree(string $dir): void
+{
+    foreach (is_dir($dir) ? scandir($dir) : [] as $name) {
+        if ($name !== '.' && $name !== '..') {
+            is_dir("{$dir}/{$name}") && !is_link("{$dir}/{$name}") ? removeTree("{$dir}/{$name}") : unlink("{$dir}/{$name}");
+        }
+    }
+    if (is_dir($dir)) {
+        rmdir($dir);
+    }
+}
+
+/** The WxrError's code a read gives, or "none". */
+function readCode(\Closure $read): string
+{
+    try {
+        $read();
+        return 'none';
+    } catch (WxrError $e) {
+        return $e->errorCode;
+    }
+}
+
+/** Every table of a database, by name. @return list<string> */
+function tablesOf(PDO $db): array
+{
+    return array_map('strval', $db->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN));
+}
+
+/** The item of a report for WordPress's id. */
+function itemOf(array $report, int $wp): ?array
+{
+    foreach ($report['items'] as $item) {
+        if ($item['wp'] === $wp) {
+            return $item;
+        }
+    }
+    return null;
+}
+
+/** The kinds of the notes of a report's item. @return list<string> */
+function kindsOf(?array $item): array
+{
+    return array_values(array_unique(array_column($item['notes'] ?? [], 'kind')));
+}
+
+// A fatal error (memory) stops the run: what failed until then is still said.
+register_shutdown_function(static function (): void {
+    $error = error_get_last();
+    if ($error !== null && $error['type'] === E_ERROR) {
+        foreach ($GLOBALS['failures'] as $f) {
+            echo "FAIL {$f}
+";
+        }
+        echo 'php ' . PHP_VERSION . " (WordPress import): stopped by a fatal error after {$GLOBALS['passed']} passed, " . count($GLOBALS['failures']) . " failed
+";
+    }
+});
+
+$packages = dirname(__DIR__);
+$fixtures = __DIR__ . '/fixtures/wxr';
+$format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
+$renderer = Renderer::fromFiles($packages . '/source');
+$schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+$json = ['x-wge-request' => '1', 'content-type' => 'application/json'];
+$tmp = sys_get_temp_dir() . '/wge-test-wp-import-' . bin2hex(random_bytes(4));
+mkdir($tmp, 0775, true);
+// Noon of 2026-12-10, Tokyo.
+$clock = 1_796_871_600_000;
+$now = static function () use (&$clock): int {
+    return $clock;
+};
+$blocksXml = (string) file_get_contents($fixtures . '/blocks.xml');
+$classicXml = (string) file_get_contents($fixtures . '/classic.xml');
+
+/** A site of pages with a blog (both, as site.md §9), its database in memory. */
+$siteWithBlog = static function (string $name) use ($tmp, $format, $renderer, $schema, $now): array {
+    $db = PageStore::openDatabase('sqlite::memory:');
+    $dir = $tmp . '/' . $name;
+    $api = new Api($db, $dir, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
+    return [$db, $api, $dir];
+};
+
+// ------------------------------------------------- part 1: reading a WXR
+
+check(Wxr::available(), 'this PHP has XMLReader and DOM');
+$loaderBefore = libxml_get_external_entity_loader();
+$wxr = Wxr::fromString($blocksXml);
+check(libxml_get_external_entity_loader() === $loaderBefore, 'the external entity loader is as it was after reading');
+check($wxr['site'] === ['title' => '合成の喫茶店', 'link' => 'https://old.example.com', 'language' => 'ja', 'version' => '1.2', 'baseSiteUrl' => 'https://old.example.com', 'baseBlogUrl' => 'https://old.example.com'], 'the channel: title, link, language, version and the base addresses: ' . json_encode($wxr['site'], JSON_UNESCAPED_UNICODE));
+check($wxr['authors'] === ['tenchou' => '合成 店長'], 'the authors: login and display name only');
+check(!str_contains(json_encode($wxr, JSON_UNESCAPED_UNICODE), 'tenchou@example.com'), 'no author\'s e-mail address is kept');
+check(($wxr['terms']['category']['menu-news'] ?? null) === ['name' => 'メニューのお知らせ', 'slug' => 'menu-news', 'parent' => 'news', 'description' => ''] && ($wxr['terms']['category']['news']['description'] ?? null) === 'お店からのお知らせ', 'categories with their parent and description');
+check(isset($wxr['terms']['post_tag']['event']) && isset($wxr['terms']['nav_menu']['main']), 'tags, and other terms by their taxonomy');
+check(count($wxr['items']) === 21, 'every item with a type is read: ' . count($wxr['items']));
+$byId = array_column($wxr['items'], null, 'id');
+$post = $byId[100];
+check($post['type'] === 'post' && $post['status'] === 'publish' && $post['name'] === 'block-sample' && $post['date'] === '2024-05-10 09:00:00' && $post['guid'] === 'https://old.example.com/?p=100' && $post['creator'] === 'tenchou', 'a post\'s fields');
+check(str_starts_with($post['content'], '<!-- wp:paragraph -->') && $post['excerpt'] === '抜粋の文。', 'its content and excerpt, from CDATA');
+check($post['meta'] === ['_thumbnail_id' => '10', '_yoast_wpseo_metadesc' => '季節のメニューのお知らせです。'] && $post['customFields'] === ['price'], 'the post meta used, and custom fields by name only');
+check($post['comments'] === 2 && !str_contains(json_encode($post, JSON_UNESCAPED_UNICODE), 'おいしかった'), 'comments are counted, their words not kept');
+check(count($post['terms']) === 3 && $post['terms'][0] === ['taxonomy' => 'category', 'slug' => 'news', 'name' => 'お知らせ'], 'the terms the post has');
+check($byId[102]['protected'] === true && $byId[100]['protected'] === false && !str_contains(json_encode($wxr), 'not-kept-anywhere'), 'a password is said to be there, never kept');
+check($byId[10]['attachmentUrl'] === 'https://old.example.com/wp-content/uploads/2024/05/cafe.jpg' && $byId[10]['meta'] === ['_wp_attachment_image_alt' => '店の外観'] && $byId[10]['parent'] === 100, 'an attachment: its address, alternative text and parent');
+$classic = Wxr::fromString($classicXml);
+check($classic['site']['version'] === '1.1' && count($classic['items']) === 5 && str_contains($classic['items'][2]['excerpt'], '春の'), 'an export of WXR 1.1 (its own namespaces) is read too');
+check(Wxr::fromFile($fixtures . '/blocks.xml') === $wxr, 'read from a file as it goes, the same as from the bytes');
+
+// ------------------------------------------------- part 2: what is refused
+
+check(readCode(static fn () => Wxr::fromFile($fixtures . '/broken.xml')) === 'broken', 'a file cut off in the middle is refused whole');
+try {
+    Wxr::fromFile($fixtures . '/broken.xml');
+} catch (WxrError $e) {
+    check(str_contains($e->getMessage(), '行目') && str_contains($e->getMessage(), '文字目'), 'and the refusal says where: ' . $e->getMessage());
+}
+check(readCode(static fn () => Wxr::fromFile($fixtures . '/entity-external.xml')) === 'doctype', 'external entities (a DOCTYPE) are refused before anything is read');
+check(readCode(static fn () => Wxr::fromFile($fixtures . '/entity-internal.xml')) === 'doctype', 'entities that grow when expanded are refused (a DOCTYPE after a comment too)');
+check(readCode(static fn () => Wxr::fromString((string) file_get_contents($fixtures . '/entity-external.xml'))) === 'doctype', 'from the bytes as well');
+// In UTF-16 the first check of the bytes does not see the DOCTYPE: the reader refuses it.
+$utf16 = "\xFF\xFE" . mb_convert_encoding(str_replace('encoding="UTF-8"', 'encoding="UTF-16"', (string) file_get_contents($fixtures . '/entity-external.xml')), 'UTF-16LE', 'UTF-8');
+check(readCode(static fn () => Wxr::fromString($utf16)) === 'doctype', 'a DOCTYPE the first check cannot see (UTF-16) is refused by the reader');
+check(libxml_get_external_entity_loader() === $loaderBefore, 'and the loader is put back after a refusal');
+check(readCode(static fn () => Wxr::fromFile($fixtures . '/feed.xml')) === 'not-wxr', 'an RSS feed is not a WordPress export');
+check(readCode(static fn () => Wxr::fromString('<html><body><p>x</p></body></html>')) === 'not-wxr', 'nor is an HTML page');
+check(readCode(static fn () => Wxr::fromString('')) === 'empty' && readCode(static fn () => Wxr::fromString("  \n")) === 'empty', 'an empty file');
+check(readCode(static fn () => Wxr::fromString('<rss><channel><title>x</title></channel></rss>trailing<')) === 'broken', 'something after the root');
+$head = '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><wp:wxr_version>1.2</wp:wxr_version><wp:base_blog_url>https://big.example.com</wp:base_blog_url>';
+$one = static fn (int $id, string $content = 'x'): string => "<item><title>記事 {$id}</title><link>https://big.example.com/p{$id}/</link><guid>https://big.example.com/?p={$id}</guid><content:encoded><![CDATA[{$content}]]></content:encoded><wp:post_id>{$id}</wp:post_id><wp:post_date>2024-01-01 00:00:00</wp:post_date><wp:status>publish</wp:status><wp:post_type>post</wp:post_type></item>";
+$many = $head . implode('', array_map($one, range(1, Wxr::MAX_ITEMS + 1))) . '</channel></rss>';
+check(readCode(static fn () => Wxr::fromString($many)) === 'too-many', 'more than ' . Wxr::MAX_ITEMS . ' items are refused');
+$deep = $head . '<item>' . str_repeat('<x>', 20) . str_repeat('</x>', 20) . '</item></channel></rss>';
+check(readCode(static fn () => Wxr::fromString($deep)) === 'deep', 'elements deeper than ' . Wxr::MAX_DEPTH . ' are refused');
+$long = Wxr::fromString($head . $one(1, str_repeat('あ', intdiv(Wxr::MAX_CONTENT, 3) + 1)) . $one(2) . '</channel></rss>');
+check($long['items'][0]['tooLong'] === true && $long['items'][0]['content'] === '' && $long['items'][1]['tooLong'] === false, 'a post longer than ' . Wxr::MAX_CONTENT . ' bytes is marked and its content not kept; the next one is read');
+$bigTitle = Wxr::fromString($head . str_replace('<title>記事 1</title>', '<title>' . str_repeat('a', 70_000) . '</title>', $one(1)) . '</channel></rss>');
+check($bigTitle['items'][0]['title'] === '' && $bigTitle['items'][0]['content'] === 'x', 'a title longer than any is dropped, the rest read');
+
+// ------------------------------------------------- part 3: pieces of the conversion
+
+check(WpContent::youtube('https://www.youtube.com/watch?v=abcdefghijk&t=90') === 'https://www.youtube-nocookie.com/embed/abcdefghijk?start=90', 'YouTube: watch?v= with t=');
+check(WpContent::youtube('https://youtu.be/abcdefghijk?t=1m30s') === 'https://www.youtube-nocookie.com/embed/abcdefghijk?start=90', 'YouTube: youtu.be with 1m30s');
+check(WpContent::youtube('https://www.youtube.com/embed/abcdefghijk?start=5') === 'https://www.youtube-nocookie.com/embed/abcdefghijk?start=5' && WpContent::youtube('https://www.youtube.com/shorts/abcdefghijk') === 'https://www.youtube-nocookie.com/embed/abcdefghijk', 'YouTube: embed/ and shorts/');
+check(WpContent::youtube('https://www.youtube.com/watch?v=short') === null && WpContent::youtube('https://notyoutube.com/watch?v=abcdefghijk') === null && WpContent::youtube('javascript:alert(1)') === null, 'not a video of YouTube: null');
+check(WpContent::map('https://www.google.com/maps/embed?pb=!1m1') === 'https://www.google.com/maps/embed?pb=!1m1' && WpContent::map('http://maps.google.com/maps?q=x&output=embed') === 'https://maps.google.com/maps?q=x&output=embed' && WpContent::map('https://www.google.com/maps/place/x') === null, 'Google maps: the embedded addresses only');
+check(WpContent::autop("一行目\n二行目\n\n次の段落") === "<p>一行目<br />\n二行目</p>\n<p>次の段落</p>\n", 'the classic text: a blank line is a paragraph, a line end a line break');
+check(WpContent::autop("<ul>\n<li>a</li>\n</ul>\n本文") === "<ul>\n<li>a</li>\n</ul>\n<p>本文</p>\n", 'block-level elements are not wrapped: ' . json_encode(WpContent::autop("<ul>\n<li>a</li>\n</ul>\n本文")));
+check(str_contains(WpContent::autop("<pre>a\n\nb</pre>\n\n文"), "<pre>a\n\nb</pre>"), 'what is in <pre> is left alone');
+// The screen names every kind of note the server says (import-core.mjs KIND_LABELS).
+$core = (string) file_get_contents($packages . '/editor/import-core.mjs');
+preg_match('/export const KIND_LABELS = \{(.*?)\n\};/s', $core, $m);
+preg_match_all("/^\s*'?([a-z0-9-]+)'?:/m", $m[1] ?? '', $labelled);
+$unlabelled = array_diff([...array_keys(WpContent::MESSAGES), ...array_keys(WpImport::MESSAGES)], $labelled[1]);
+check(($m[1] ?? '') !== '' && $unlabelled === [], 'every kind of note has a label on the screen: missing ' . json_encode(array_values($unlabelled)));
+check(WpImport::pageIdFor('company/history/index.html', []) === 'company-history-index' && WpImport::pageIdFor('index.html', []) === 'top' && WpImport::pageIdFor('part-x/index.html', []) === 'page-part-x-index' && WpImport::pageIdFor('about.html', ['about' => true, 'about-2' => true]) === 'about-3', 'page ids as the editor\'s pageIdFor makes them');
+
+// ------------------------------------------------- part 4: the check, then the import, into a site with a blog
+
+[$db, $api, $siteDir] = $siteWithBlog('both');
+$tablesBefore = tablesOf($db);
+$importer = new WpImport($db, $api, $format, now: $now);
+[$status, $state] = $importer->handle('GET', '/api/import', '', 'chief');
+check($status === 200 && $state['available'] === true && $state['site'] === ['pages' => true, 'blog' => true] && $state['runs'] === [] && !isset($state['refused']) && $state['limits']['bytes'] === WpImport::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')) && $state['limits']['bytes'] <= WpImport::MAX_BYTES, 'GET: it can take one in here, none taken yet, the limit of the screen as post_max_size lets it (' . ini_get('post_max_size') . ')');
+$send = static fn (string $xml, bool $dryRun, string $name = 'export.xml'): string => json_encode(['name' => $name, 'data' => base64_encode($xml), 'dryRun' => $dryRun]);
+[$status, $dry] = $importer->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+$report = $dry['report'] ?? [];
+check($status === 200 && $dry['dryRun'] === true && $report['counts'] === ['posts' => 5, 'pages' => 8, 'create' => 12, 'exists' => 0, 'skip' => 1, 'images' => 8, 'notes' => $report['counts']['notes']], 'the check: 5 posts and 8 pages, 12 to make, 1 left out, 8 pictures: ' . json_encode($report['counts'] ?? null));
+check(tablesOf($db) === $tablesBefore && (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0, 'the check writes nothing, not even its tables');
+check(!is_dir($siteDir), 'nor anything of the site');
+check($report['file'] === ['name' => 'export.xml', 'bytes' => strlen($blocksXml), 'sha256' => hash('sha256', $blocksXml)] && $report['source']['title'] === '合成の喫茶店' && $report['source']['url'] === 'https://old.example.com', 'the report says which file and which site');
+check(itemOf($report, 105)['action'] === 'skip' && itemOf($report, 105)['reason'] === 'duplicate', 'the same guid twice: the second is not made');
+check(itemOf($report, 104) === null && $report['others']['statuses'] === ['trash' => 1], 'what is in WordPress\'s trash is counted, not listed');
+check($report['others']['comments'] === 2 && $report['others']['forms'] === ['お問い合わせフォーム'] && $report['others']['menus'] === 1 && $report['others']['customFields'] === [['key' => 'price', 'count' => 1]] && $report['others']['types'] === [['type' => 'event', 'count' => 1]] && $report['others']['theme'] === 1 && $report['others']['reusable'] === 1 && $report['others']['attachments'] === 2, 'what is not taken in: comments, the forms, menus, custom fields, other types, the theme\'s data: ' . json_encode($report['others'], JSON_UNESCAPED_UNICODE));
+check(array_column($report['terms']['category'], 'slug') === ['news', 'menu-news'] && array_column($report['terms']['post_tag'], 'slug') === ['event', '%e5%ad%a3%e7%af%80'] && $report['terms']['other'] === [['taxonomy' => 'nav_menu', 'count' => 1]], 'categories and tags in the intermediate form, a tag only named on a post too');
+check(itemOf($report, 100)['author'] === '合成 店長' && itemOf($report, 103)['author'] === 'someone-else', 'who wrote each: the display name, or the login when the export has no author for it');
+
+[$status, $done] = $importer->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+$report = $done['report'] ?? [];
+check($status === 200 && $done['run'] === 1 && $report['counts']['create'] === 12 && $report['run'] === 1 && $report['by'] === 'chief', 'taken in: 12 drafts, import 1: ' . json_encode($done['reason'] ?? null) . ' ' . json_encode($done['message'] ?? null));
+check(in_array(WpImport::ITEMS, tablesOf($db), true) && in_array(WpImport::RUNS, tablesOf($db), true), 'its tables are made when it first takes one in');
+$rows = $db->query('SELECT p.id, p.draft_source, p.draft_revision, p.published, m.title, m.date, m.description, m.path FROM pages p JOIN page_meta m ON m.id = p.id ORDER BY p.id')->fetchAll(PDO::FETCH_ASSOC);
+$pages = array_column($rows, null, 'id');
+check(count($rows) === 12 && array_filter($rows, static fn (array $r): bool => $r['published'] !== null || (int) $r['draft_revision'] !== 0) === [] && (int) $db->query('SELECT COUNT(*) FROM versions')->fetchColumn() === 0, 'all drafts: revision 0, never published, no versions');
+check(!is_dir($siteDir), 'nothing of the site is written');
+$readBack = true;
+foreach ($rows as $r) {
+    $readBack = $readBack && $format->serializeCanonical($format->parse($r['draft_source'])) === $r['draft_source'] && str_contains($r['draft_source'], '<Heading level="1">');
+}
+check($readBack, 'every page\'s source reads back as written (canonical), with its title as the first heading');
+$byWp = [];
+foreach ($report['items'] as $item) {
+    if (isset($item['id'])) {
+        $byWp[$item['wp']] = $item['id'];
+    }
+}
+$postId = $byWp[100];
+check(preg_match('/^20240510-[0-9a-f]{4}$/D', $postId) === 1 && $pages[$postId]['title'] === 'ブロックの見本 & お知らせ' && $pages[$postId]['date'] === '2024-05-10' && $pages[$postId]['description'] === '季節のメニューのお知らせです。' && $pages[$postId]['path'] === null, 'the post: its id from its date, title (references read), date, Yoast\'s description, no path');
+$src = $pages[$postId]['draft_source'];
+$has = static fn (string $line): bool => str_contains($src, $line);
+check($has("<Section padding=\"lg\" width=\"narrow\">\n  <Stack gap=\"md\">\n    <Heading level=\"1\">ブロックの見本 &amp; お知らせ</Heading>\n    <!-- WordPress の画像（アイキャッチ）: https://old.example.com/wp-content/uploads/2024/05/cafe.jpg -->\n    <Image src=\"sample/photo.svg\" alt=\"店の外観\" />"), 'the title, then the featured picture as the placeholder photo with its old address above it');
+check($has('<Text>新しい<Strong>季節のメニュー</Strong>が<Em>始まりました</Em>。<Link href="/company/">会社案内</Link>と<Link href="/blog/' . $byWp[101] . '/">下書きの記事</Link>、<Link href="https://old.example.com/category/news/">お知らせの一覧</Link>、<Link href="https://example.org/" target="_blank">よそのサイト</Link>。</Text>'), 'a paragraph: bold, italic, links to what was taken in rewritten, the old site\'s other pages and other sites kept');
+check($has("<List>\n      <ListItem>ラテ</ListItem>\n      <ListItem><Strong>抹茶</Strong>のケーキ</ListItem>\n    </List>") && $has("<List ordered=\"true\">\n      <ListItem>注文する</ListItem>"), 'lists (list-item blocks too) and an ordered list');
+check($has('<Html><ul><li>飲み物<ul><li>コーヒー</li></ul></li></ul></Html>'), 'a nested list: an Html box');
+check($has("<Quote source=\"常連のお客様\">\n      <Text>毎朝ここで一杯。</Text>\n    </Quote>") && $has('<Quote source="店長">'), 'a quote with its source; a pullquote');
+check($has("<!-- WordPress の画像: https://old.example.com/wp-content/uploads/2024/05/latte.jpg -->\n    <Image src=\"sample/photo.svg\" alt=\"ラテアート\" />\n    <Text size=\"sm\" tone=\"muted\">ラテアートの見本</Text>"), 'an image: the attachment\'s full address and alternative text, not linked to its own file, its caption under it');
+check($has("<Grid columns=\"2\" gap=\"sm\">\n      <!-- WordPress の画像: https://old.example.com/wp-content/uploads/2024/05/cafe.jpg -->") && $has('<!-- WordPress の画像: https://old.example.com/wp-content/uploads/2024/05/table.jpg -->'), 'a gallery: a grid of placeholder photos (an address from the root read as the old site\'s)');
+check($has("<Row>\n        <HeaderCell scope=\"col\">品名</HeaderCell>") && $has('<Cell>500 円</Cell>') && $has('<Text size="sm" tone="muted">税込みの値段</Text>'), 'a table: column headers from <thead>, cells, its caption');
+check($has('<Html><table><tbody><tr><td colspan="2">貸し切りのご相談</td></tr></tbody></table></Html>'), 'a table with a joined cell: an Html box');
+check($has("<Divider />\n    <Stack direction=\"horizontal\" gap=\"sm\">\n      <Button href=\"/access.html\">アクセス</Button>\n      <Button href=\"tel:0000000000\" variant=\"secondary\">電話する</Button>"), 'a separator (the spacer left out), buttons in a row (the outline one secondary)');
+check($has("<Grid columns=\"2\">\n      <Stack gap=\"md\">\n        <Heading level=\"3\">平日</Heading>") && $has('<Embed src="https://www.google.com/maps/embed?pb=!1m18!1m12" title="店の場所" />'), 'columns: a grid of groups; a map pasted as custom HTML is embedded');
+check($has('<Text>グループの中の文。</Text>') && !$has('pale-cyan'), 'a group: what is in it, without its colours');
+check($has("<Details summary=\"駐車場はありますか？\">\n      <Text><Strong>駐車場</Strong></Text>\n      <Text>店の裏に 3 台あります。</Text>\n    </Details>"), 'details: its summary, a heading inside as bold words');
+check($has('<Embed src="https://www.youtube-nocookie.com/embed/abcdefghijk?start=90" title="YouTube の動画" />') && $has('<Text><Link href="https://twitter.com/example/status/1">https://twitter.com/example/status/1</Link></Text>'), 'a YouTube embed without cookies (its start kept); another embed as a link');
+check($has('<Html><div>手書きの <b>HTML</b> の箱 </div></Html>') && !$has('onclick') && !$has('alert(') && $has('<!-- WordPress の画像: https://old.example.com/wp-content/uploads/2024/05/sign.png -->'), 'custom HTML sanitized into an Html box, its picture taken out after it; a script not kept');
+check($has('<Text>[contact-form-7 id="400" title="お問い合わせフォーム"]</Text>') && $has('<Text>営業時間は 10 時から 18 時です。</Text>') && $has('<Text>プラグインのお知らせ</Text>'), 'a shortcode kept as words; a reusable block expanded; a plugin\'s block\'s words');
+check($has('<Html><pre><code>&lt;p&gt;コード&lt;/p&gt;</code></pre></Html>') && $has('<Text>一行目<Br />二行目</Text>'), 'code in an Html box; verse with its line breaks');
+check($has('<Button href="https://old.example.com/wp-content/uploads/2024/05/menu.pdf">メニュー表</Button>') && $has('<Link href="https://old.example.com/wp-content/uploads/2024/05/bgm.mp3">音声：bgm.mp3</Link>'), 'a file as a button and audio as a link, to the old site');
+check($has('<Heading level="2">本文の見出し 1</Heading>') && $has('<Text>危ないリンクと、<Link href="https://old.example.com/wp-content/uploads/2024/05/menu.pdf">旧サイトの PDF</Link>。</Text>') && !$has('javascript:'), 'a heading 1 in the content becomes 2; a javascript: link loses its link');
+check($has("<Text>文の中の</Text>\n    <!-- WordPress の画像: https://old.example.com/wp-content/uploads/2024/05/icon.png -->\n    <Image src=\"sample/photo.svg\" alt=\"印\" />\n    <Text>画像。</Text>"), 'a picture inside a paragraph splits it');
+check(!str_contains($src, '<Text />') && preg_match('#<Text>[\s\x{00A0}]*</Text>#u', $src) !== 1 && !str_contains($src, "\u{00A0}"), 'empty paragraphs (and one of a no-break space) are left out');
+preg_match_all('#<Image src="([^"]*)"#', $src, $m);
+check(count($m[1]) === 8 && array_unique($m[1]) === ['sample/photo.svg'], 'every picture is the placeholder photo: no address of the old site in a src');
+$notes = kindsOf(itemOf($report, 100));
+sort($notes);
+$expected = ['code', 'cover', 'dynamic', 'embed', 'file', 'heading1', 'html', 'list-complex', 'media', 'nextpage', 'old-file', 'old-link', 'plugin-block', 'reusable', 'reusable-missing', 'script', 'shortcode', 'table-complex', 'unsafe-link'];
+check($notes === $expected, 'every place to fix by hand is said: ' . json_encode($notes));
+$dynamic = array_values(array_filter(itemOf($report, 100)['notes'], static fn (array $n): bool => $n['kind'] === 'dynamic'));
+check(array_column($dynamic, 'detail') === ['core/latest-posts', 'snow-monkey-blocks/recent-posts'] && $dynamic[0]['near'] === '駐車場' && $dynamic[0]['message'] === WpContent::MESSAGES['dynamic'], 'a note says what (the block\'s name), why, and the heading it is under');
+check(count(itemOf($report, 100)['images']) === 8 && itemOf($report, 100)['images'][0] === ['url' => 'https://old.example.com/wp-content/uploads/2024/05/cafe.jpg', 'alt' => '店の外観', 'where' => 'featured', 'near' => ''], 'the pictures, each with its old address, in the report');
+
+$draftId = $byWp[101];
+check(str_starts_with($draftId, '20261210-') && $pages[$draftId]['date'] === '2026-12-10' && kindsOf(itemOf($report, 101)) === ['date-missing'], 'a draft without a date: today\'s, said');
+check(str_contains($pages[$draftId]['draft_source'], '<Link href="/blog/' . $postId . '/#menu">見本へ</Link>'), 'a link to a post taken in, with its place in the page kept');
+check($pages[$byWp[102]]['title'] === '（タイトルなし）' && kindsOf(itemOf($report, 102)) === ['title-empty', 'description-long', 'was-private', 'was-protected'] && mb_strlen($pages[$byWp[102]]['description']) === 300, 'no title, a long excerpt, private and protected: all said: ' . json_encode(kindsOf(itemOf($report, 102))));
+check(mb_strlen($pages[$byWp[103]]['title']) === 120 && str_ends_with($pages[$byWp[103]]['title'], '…') && kindsOf(itemOf($report, 103)) === ['title-long', 'yoast-variables', 'was-future'], 'a title over 120 characters is cut; Yoast\'s variables and a scheduled post are said');
+
+$address = static fn (int $wp): array => [itemOf($report, $wp)['id'] ?? null, $pages[itemOf($report, $wp)['id'] ?? '']['path'] ?? null, itemOf($report, $wp)['address'] ?? null];
+check($address(200) === ['company-index', 'company/index.html', '/company/'] && itemOf($report, 200)['same'] === true, 'a page keeps its address: /company/ → company/index.html');
+check($address(201) === ['company-history-index', 'company/history/index.html', '/company/history/'] && itemOf($report, 201)['same'] === true, 'a child page under its parent\'s folder');
+check($address(207) === ['access', 'access.html', '/access.html'] && itemOf($report, 207)['same'] === true, 'an address ending in .html stays one');
+check($address(202) === ['top', 'index.html', '/'] && kindsOf(itemOf($report, 202)) === ['became-top'], 'WordPress\'s front page becomes the top page when there is none');
+check($address(203)[1] === 'page-203/index.html' && $address(204)[1] === 'contact-us/index.html' && $address(205)[1] === 'page-205/index.html' && $address(206)[1] === 'page-206/index.html', 'a Japanese slug, four folders deep and "blog" cannot be addresses here: page-<id>; "_" becomes "-"');
+check(kindsOf(itemOf($report, 203)) === ['path-changed'] && itemOf($report, 204)['same'] === false && kindsOf(itemOf($report, 206)) === ['path-changed'], 'and each change of address is said');
+check(str_contains($pages['company-index']['draft_source'], '<Link href="/company/history/">沿革</Link>と<Link href="/access.html">アクセス</Link>') && str_contains($pages['company-index']['draft_source'], 'width="normal"'), 'links from the root and by ?page_id= (on www.) go to the new addresses; a page\'s section is of normal width');
+$terms = json_decode((string) $db->query("SELECT terms FROM wp_import_items WHERE page = '{$postId}'")->fetchColumn(), true);
+check($terms === [['taxonomy' => 'category', 'slug' => 'news'], ['taxonomy' => 'post_tag', 'slug' => 'event'], ['taxonomy' => 'post_tag', 'slug' => '%e5%ad%a3%e7%af%80']], 'each post\'s terms are kept for later (§8)');
+check((int) $db->query('SELECT COUNT(*) FROM wp_import_items')->fetchColumn() === 12 && $db->query("SELECT source FROM wp_import_items WHERE page = 'company-index'")->fetchColumn() === 'https://old.example.com/?page_id=200', 'what was taken in is remembered by its guid');
+$runRow = $db->query('SELECT at, actor, file, sha256, created, already, report FROM wp_imports')->fetch(PDO::FETCH_ASSOC);
+check((int) $runRow['at'] === $clock && $runRow['actor'] === 'chief' && $runRow['file'] === 'export.xml' && $runRow['sha256'] === hash('sha256', $blocksXml) && (int) $runRow['created'] === 12 && (int) $runRow['already'] === 0 && json_decode($runRow['report'], true) === $report, 'the import is recorded with its report');
+check(!str_contains($runRow['report'], 'not-kept-anywhere') && !str_contains($runRow['report'], 'tenchou@example.com'), 'no password nor e-mail address in the record');
+
+// The pages as the site and the editor have them.
+[$status, $list] = $api->handle('GET', '/api/pages', '', []);
+check($status === 200 && count($list['pages']) === 4 && count($list['sitePages']) === 8 && array_column($list['sitePages'], 'path') === ['index.html', 'access.html', 'company/history/index.html', 'company/index.html', 'contact-us/index.html', 'page-203/index.html', 'page-205/index.html', 'page-206/index.html'], 'the list: 4 posts and 8 pages, at their addresses: ' . json_encode(array_column($list['sitePages'] ?? [], 'path')));
+[$status, $loaded] = $api->handle('POST', '/api/pages/' . $postId . '/load', json_encode(['initialSource' => "<Text>開いただけ</Text>\n"]), $json);
+check($status === 200 && $loaded['draft']['source'] === $pages[$postId]['draft_source'] && $loaded['meta']['kind'] === 'post', 'the editor opens a post taken in as it was made');
+[$status, $saved] = $api->handle('POST', '/api/pages/' . $postId . '/draft', json_encode(['source' => $pages[$postId]['draft_source'], 'baseRevision' => 0]), $json);
+check($status === 200 && $saved['revision'] === 1, 'and saves it (Api checks its source)');
+[$status] = $api->handle('POST', '/api/pages/' . $postId . '/publish', json_encode(['revision' => 1]), $json);
+$html = (string) @file_get_contents($siteDir . '/blog/' . $postId . '/index.html');
+check($status === 200 && str_contains($html, 'youtube-nocookie.com/embed/abcdefghijk?start=90') && !str_contains($html, '<script') && !str_contains($html, 'onclick') && str_contains($html, '<div>手書きの <b>HTML</b> の箱 </div>'), 'published (the server does not stop the placeholder photos; the editor does), it is written without a script');
+[$status] = $api->handle('POST', '/api/pages/company-index/publish', json_encode(['revision' => 0]), $json);
+check($status === 200 && str_contains((string) @file_get_contents($siteDir . '/company/index.html'), 'href="../company/history/"'), 'a page taken in, published at its address, its links relative from there');
+[$status, $run] = $importer->handle('GET', '/api/import/runs/1', '', 'chief');
+check($status === 200 && $run['report']['counts']['create'] === 12 && itemOf($run['report'], 100)['here'] === true && itemOf($run['report'], 100)['trash'] === false, 'the import\'s report, each page said to be here');
+[$status, $state] = $importer->handle('GET', '/api/import', '', 'chief');
+check($state['runs'] === [['run' => 1, 'at' => $clock, 'by' => 'chief', 'file' => 'export.xml', 'created' => 12, 'already' => 0]], 'GET lists the import');
+check($importer->handle('GET', '/api/import/runs/9', '', 'chief')[0] === 404 && $importer->handle('POST', '/api/import/runs/1', '', 'chief')[0] === 405 && $importer->handle('DELETE', '/api/import', '', 'chief')[0] === 405, 'no such import: 404; other methods: 405');
+
+// ------------------------------------------------- part 5: the same file again
+
+[$status, $api2del] = $api->handle('POST', '/api/pages/page-206-index/delete', '{}', $json);
+$clock += 60_000;
+[$status, $again] = $importer->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 200 && $again['run'] === 2 && $again['report']['counts']['create'] === 0 && $again['report']['counts']['exists'] === 12 && (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 12, 'the same file again makes nothing: all 12 taken in before');
+check(itemOf($again['report'], 206)['reason'] === 'exists-trash' && itemOf($again['report'], 200)['reason'] === 'exists' && itemOf($again['report'], 200)['address'] === '/company/', 'one in the trash is said so; the others where they are');
+check((int) $db->query('SELECT already FROM wp_imports WHERE id = 2')->fetchColumn() === 12, 'the second import is recorded too');
+[$status, $classicDone] = $importer->handle('POST', '/api/import', $send($classicXml, false, 'classic.xml'), 'chief');
+check($status === 200 && $classicDone['report']['counts']['create'] === 3, 'another site\'s export goes beside it');
+
+// ------------------------------------------------- part 6: the classic editor
+
+$cpages = [];
+foreach ($classicDone['report']['items'] as $item) {
+    $cpages[$item['wp']] = $db->query("SELECT draft_source FROM pages WHERE id = '{$item['id']}'")->fetchColumn();
+}
+$c = (string) $cpages[31];
+$nextId = itemOf($classicDone['report'], 32)['id'];
+check(str_contains($c, '<Text>春の教室が始まります。<Br />今年は<Strong>土曜日</Strong>も開きます。</Text>'), 'a blank line is a new paragraph, a line end a line break');
+check(str_contains($c, '<Link href="/blog/' . $nextId . '/">次の記事</Link>') && str_contains($c, '<Link href="https://www.classic.example.com/wp/contact/">お問い合わせ</Link>'), 'a post taken in is linked by its new address (WordPress in a folder, its host with www.); others are kept');
+check(str_contains($c, "<!-- WordPress の画像: https://www.classic.example.com/wp/wp-content/uploads/2019/04/room.jpg -->\n    <Image src=\"sample/photo.svg\" alt=\"教室の様子\" />\n    <Text size=\"sm\" tone=\"muted\">教室の様子</Text>"), '[caption]: the picture and its caption');
+check(str_contains($c, '<Grid columns="3" gap="sm">') && substr_count($c, 'sample/photo.svg') === 3, '[gallery ids=…]: the attachments\' placeholder photos');
+check(str_contains($c, '<Text>[gallery] は、ギャラリーの書き方の例です。</Text>'), '[[gallery]] is the words [gallery], as WordPress shows it, and not said');
+check(str_contains($c, '<Embed src="https://www.youtube-nocookie.com/embed/abcdefghijk?start=90" title="YouTube の動画" />') && str_contains($c, '<Embed src="https://www.google.com/maps/embed?pb=!1m14" title="地図" />'), 'an address of YouTube alone on a line, and a map\'s frame, are embedded');
+check(str_contains($c, "<Row>\n        <HeaderCell scope=\"row\">月</HeaderCell>\n        <Cell>算数</Cell>") && str_contains($c, '<Cell>国語<Br />（作文）</Cell>'), 'a table: header cells at the start of rows, a line break in a cell');
+check(str_contains($c, "<Html><pre>  整形済み\n    の文</pre></Html>") && str_contains($c, '<Text>[su_button url="https://example.org/"]詳しく[/su_button]</Text>') && str_contains($c, "<Divider />\n    <Text>2 ページ目です。<Link href=\"mailto:info@example.com\">メール</Link></Text>"), '<pre> as it was; an unknown shortcode kept; <!--nextpage--> a separator; mailto kept');
+$ckinds = kindsOf(itemOf($classicDone['report'], 31));
+sort($ckinds);
+check($ckinds === ['code', 'embed', 'iframe', 'list-complex', 'nextpage', 'old-link', 'script', 'shortcode'], 'the classic post\'s places to fix: ' . json_encode($ckinds));
+check($db->query("SELECT description FROM page_meta WHERE id = '" . itemOf($classicDone['report'], 31)['id'] . "'")->fetchColumn() === '春の教室のお知らせ。', 'the excerpt as one line, a line end between Japanese words read as none');
+check(itemOf($classicDone['report'], 41)['address'] === '/guide/' && kindsOf(itemOf($classicDone['report'], 41)) === [], 'a page with a plain address (?page_id=) gets its slug\'s');
+
+// ------------------------------------------------- part 7: addresses and ids already taken
+
+[$db7, $api7] = $siteWithBlog('taken');
+$api7->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
+$api7->handle('POST', '/api/pages/kaisha/load', json_encode(['initialSource' => "<Text>前からのページ</Text>\n", 'meta' => ['title' => '前から', 'path' => 'company/index.html']]), $json);
+$api7->handle('POST', '/api/pages/company-history-index/load', json_encode(['initialSource' => "<Text>id だけ同じ</Text>\n", 'meta' => ['title' => 'id', 'path' => 'other.html']]), $json);
+$api7->handle('POST', '/api/pages/' . $postId . '/load', json_encode(['initialSource' => "<Text>同じ id の記事</Text>\n", 'meta' => ['title' => '同じ id', 'date' => '2024-05-10']]), $json);
+$api7->handle('POST', '/api/pages/kaisha/delete', '{}', $json);
+$imp7 = new WpImport($db7, $api7, $format, now: $now);
+[$status, $r7] = $imp7->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+$r7 = $r7['report'] ?? [];
+check($status === 200 && itemOf($r7, 200)['address'] === '/company-2/' && kindsOf(itemOf($r7, 200)) === ['path-taken'], 'an address another page has (one in the trash too) is never taken: /company-2/, said');
+check(itemOf($r7, 201)['id'] === 'company-history-index-2' && itemOf($r7, 201)['address'] === '/company/history/', 'an id taken: the next one');
+check(itemOf($r7, 202)['id'] !== 'top' && itemOf($r7, 202)['address'] === '/home/' && kindsOf(itemOf($r7, 202)) === ['front-page'], 'the top page is never replaced: the front page at its slug, said');
+check(itemOf($r7, 100)['id'] !== $postId && str_starts_with(itemOf($r7, 100)['id'], '20240510-'), 'a post id taken: the next one of that day');
+check($db7->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === "<Text>トップ</Text>\n" && $db7->query("SELECT draft_source FROM pages WHERE id = '{$postId}'")->fetchColumn() === "<Text>同じ id の記事</Text>\n", 'the pages there before are as they were');
+
+// ------------------------------------------------- part 8: nothing half done
+
+[$db8, $api8] = $siteWithBlog('fail');
+$count = static fn (PDO $db, string $table): int => in_array($table, tablesOf($db), true) ? (int) $db->query("SELECT COUNT(*) FROM {$table}")->fetchColumn() : 0;
+$failing = new WpImport($db8, $api8, $format, now: $now, testHook: static function (string $at): void {
+    if ($at === 'write') {
+        throw new RuntimeException('the disk is full (made up)');
+    }
+});
+[$status, $failed] = $failing->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 500 && $failed['reason'] === 'import-failed' && str_contains($failed['message'], '何も作成していません') && !str_contains($failed['message'], 'disk'), 'the answer says nothing was made, without what failed (that goes to the log)');
+check($count($db8, 'pages') === 0 && $count($db8, 'page_meta') === 0 && $count($db8, 'wp_import_items') === 0 && $count($db8, 'wp_imports') === 0, 'a failure after everything was written takes it all back: not one row');
+$db8->exec('BEGIN IMMEDIATE');
+$db8->exec('ROLLBACK');
+check(true, 'and no transaction is left open (a new one begins)');
+$racing = new WpImport($db8, $api8, $format, now: $now, testHook: static function (string $at) use ($api8, $json): void {
+    if ($at === 'planned') {
+        $api8->handle('POST', '/api/pages/kaisha/load', json_encode(['initialSource' => "<Text>あいだに</Text>\n", 'meta' => ['title' => 'あいだに', 'path' => 'company/index.html']]), $json);
+    }
+});
+[$status, $busy] = $racing->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 409 && $busy['reason'] === 'import-busy' && $count($db8, 'pages') === 1, 'an address taken between the check and the write: refused (409), nothing written');
+[$status, $ok8] = (new WpImport($db8, $api8, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 200 && itemOf($ok8['report'], 200)['address'] === '/company-2/', 'taken in again, it goes around the page made meanwhile');
+
+// ------------------------------------------------- part 9: the kinds of site
+
+$blogOnlyDb = PageStore::openDatabase('sqlite::memory:');
+$blogOnly = new Api($blogOnlyDb, $tmp . '/blog-only', $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/'));
+[$status, $r9] = (new WpImport($blogOnlyDb, $blogOnly, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+$r9 = $r9['report'] ?? [];
+check($status === 200 && $r9['counts']['create'] === 4 && itemOf($r9, 200)['reason'] === 'no-pages' && itemOf($r9, 200)['action'] === 'skip', 'a blog alone: the posts are taken in, the pages are said not to be');
+$blogPost = $blogOnlyDb->query("SELECT draft_source FROM pages WHERE id = '" . itemOf($r9, 101)['id'] . "'")->fetchColumn();
+check(str_contains((string) $blogPost, '<Link href="../' . itemOf($r9, 100)['id'] . '/#menu">') && itemOf($r9, 100)['address'] === '/' . itemOf($r9, 100)['id'] . '/', 'in a blog alone, a post links to another one up (posts are one deep)');
+[, $list9] = $blogOnly->handle('GET', '/api/pages', '', []);
+check(count($list9['pages']) === 4, 'and they are the blog\'s posts');
+$siteOnlyDb = PageStore::openDatabase('sqlite::memory:');
+$siteOnly = new Api($siteOnlyDb, $tmp . '/site-only', $format, $renderer, $now, siteUrl: 'https://new.example.com/', site: new Site('合成', $schema));
+[$status, $r9] = (new WpImport($siteOnlyDb, $siteOnly, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+$r9 = $r9['report'] ?? [];
+check($status === 200 && $r9['counts']['create'] === 8 && itemOf($r9, 100)['reason'] === 'no-blog', 'a site without a blog: the pages are taken in, the posts are said not to be');
+check(str_contains((string) $siteOnlyDb->query("SELECT draft_source FROM pages WHERE id = 'company-index'")->fetchColumn(), '<Link href="/company/history/">'), 'and its pages link to each other');
+$plainDb = PageStore::openDatabase('sqlite::memory:');
+$plain = new Api($plainDb, $tmp . '/plain', $format, $renderer, $now);
+$plainImporter = new WpImport($plainDb, $plain, $format, now: $now);
+[$status, $refused] = $plainImporter->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+check($status === 409 && $refused['reason'] === 'import-site' && str_contains($refused['message'], 'サイト設定') && isset($plainImporter->state()['refused']), 'neither a site nor a blog: refused, and GET says why');
+$edDb = PageStore::openDatabase('sqlite::memory:');
+$edition = new Api($edDb, $tmp . '/edition', $format, $renderer, $now, siteUrl: 'https://new.example.com/', site: new Site('合成', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
+[$status, $refused] = (new WpImport($edDb, $edition, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+check($status === 409 && $refused['reason'] === 'import-site', 'an edition: refused');
+[$status, $refused] = $importer->handle('POST', '/api/import', $send((string) file_get_contents($fixtures . '/entity-external.xml'), true), 'chief');
+check($status === 422 && $refused['reason'] === 'import-invalid' && $refused['code'] === 'doctype', 'a file that declares entities: 422 with its code');
+[$status, $refused] = $importer->handle('POST', '/api/import', $send((string) file_get_contents($fixtures . '/broken.xml'), false), 'chief');
+check($status === 422 && $refused['code'] === 'broken' && (int) $db->query('SELECT COUNT(*) FROM wp_imports')->fetchColumn() === 3, 'a broken file: 422, nothing recorded');
+
+// ------------------------------------------------- part 10: a restore takes the pages back, then they are taken in again
+
+$rData = $tmp . '/restore-data';
+$rSite = $tmp . '/restore-site';
+mkdir($rData, 0775, true);
+$rdb = PageStore::openDatabase('sqlite:' . $rData . '/wge.sqlite');
+$rapi = new Api($rdb, $rSite, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
+$backups = new Backups($rdb, $rData, $rSite, now: $now, deny: Htaccess::denyAll());
+$rapi->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>前から</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
+$lock = $backups->lock();
+$before = $backups->take('manual');
+$backups->unlock($lock);
+$rimp = new WpImport($rdb, $rapi, $format, now: $now);
+$rimp->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($count($rdb, 'pages') === 13 && $count($rdb, 'wp_import_items') === 12, 'taken in after the backup');
+$backups->restoreDatabase($before['id']);
+check($count($rdb, 'pages') === 1 && $count($rdb, 'wp_import_items') === 0 && $count($rdb, 'wp_imports') === 1, 'a restore to before it takes the pages and what was taken in back; the record of the import stays');
+[$status, $rrun] = $rimp->handle('GET', '/api/import/runs/1', '', 'chief');
+check($status === 200 && itemOf($rrun['report'], 100)['here'] === false, 'the record says its pages are not here any more');
+[$status, $rdone] = $rimp->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 200 && $rdone['report']['counts']['create'] === 12 && $count($rdb, 'pages') === 13, 'taken in again, all of it is made again');
+check(in_array(WpImport::ITEMS, Backups::RESTORED, true) && in_array(WpImport::RUNS, Backups::KEPT, true), 'Backups: what was taken in is put back with the pages, the record kept');
+$rdb = $rapi = $backups = $rimp = null;
+
+// ------------------------------------------------- part 11: categories and tags given to the posts (§8, taxonomy.md §7)
+
+$termsTables = static fn (PDO $db): int => (int) $db->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('terms', 'post_terms')")->fetchColumn();
+[$db11, $api11, $dir11] = $siteWithBlog('terms');
+$imp11 = new WpImport($db11, $api11, $format, now: $now);
+[, $check11] = $imp11->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+check($termsTables($db11) === 0, 'the check makes no table of categories and tags');
+[$status, $r11] = $imp11->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+$tax11 = $api11->taxonomy();
+$cats11 = $tax11->all('category');
+$tags11 = $tax11->all('tag');
+check($status === 200 && array_column($cats11, 'name') === ['お知らせ', 'メニューのお知らせ'] && array_column($cats11, 'slug') === ['news', 'menu-news'] && $cats11[1]['parent'] === $cats11[0]['id'] && $cats11[0]['description'] === 'お店からのお知らせ', 'the categories are made with their slugs, parent and description: ' . json_encode($cats11, JSON_UNESCAPED_UNICODE));
+check(array_column($tags11, 'name') === ['イベント', '季節'] && array_column($tags11, 'slug') === ['event', Taxonomy::slugFor('%e5%ad%a3%e7%af%80', '')], 'the tags too, a Japanese slug read back first: ' . json_encode(array_column($tags11, 'slug')));
+$p100 = itemOf($r11['report'], 100)['id'];
+$p101 = itemOf($r11['report'], 101)['id'];
+check($tax11->termsOf($p100) === ['categories' => [$cats11[0]['id']], 'tags' => array_column($tags11, 'id')] && $tax11->termsOf($p101) === ['categories' => [$cats11[1]['id']], 'tags' => []] && count($tax11->assignments()) === 2, 'each post is given its own, and only those with some');
+$result11 = $r11['report']['terms']['result'];
+check($result11['category'] === ['count' => 2, 'made' => 2, 'found' => 0] && $result11['tag'] === ['count' => 2, 'made' => 2, 'found' => 0] && $result11['posts'] === 2 && $result11['published'] === 0 && !isset($result11['rebuilt']), 'the report says what was made and given: ' . json_encode($result11));
+check($check11['report']['terms']['result'] === $result11, 'the check said the same: ' . json_encode($check11['report']['terms']['result']));
+check(!is_dir($dir11 . '/blog/category') && !is_dir($dir11 . '/blog/tag'), 'drafts given terms: nothing of the site is written');
+[, $again11] = $imp11->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($again11['report']['terms']['result']['posts'] === 0 && $tax11->termsOf($p100)['tags'] === array_column($tags11, 'id') && count($tax11->all('tag')) === 2, 'the same file again: the posts keep theirs, nothing is made twice');
+// A post whose terms were taken off here gets them again from the same file; the rest are found.
+$tax11->assign($p100, [], []);
+[, $check11b] = $imp11->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+[, $r11b] = $imp11->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($r11b['report']['terms']['result']['posts'] === 1 && $r11b['report']['terms']['result']['category'] === ['count' => 2, 'made' => 0, 'found' => 2] && $r11b['report']['terms']['result']['tag']['found'] === 2 && $tax11->termsOf($p100)['categories'] === [$cats11[0]['id']], 'a post taken in before with none now is given its own, the terms found again: ' . json_encode($r11b['report']['terms']['result']));
+check($check11b['report']['terms']['result'] === $r11b['report']['terms']['result'], 'and the check said the same');
+// Anything failing takes the terms back too, their tables with them.
+[$db11b, $api11b] = $siteWithBlog('terms-fail');
+$refusing = new WpImport($db11b, $api11b, $format, now: $now, testHook: static function (string $at): void {
+    if ($at === 'write') {
+        throw new RuntimeException('the disk is full (made up)');
+    }
+});
+[$status] = $refusing->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 500 && $count($db11b, 'pages') === 0 && $termsTables($db11b) === 0, 'a failure after the terms were given takes them back, tables and all');
+[$db11c, $api11c] = $siteWithBlog('terms-none');
+(new WpImport($db11c, $api11c, $format, now: $now))->handle('POST', '/api/import', $send($classicXml, false), 'chief');
+check($count($db11c, 'pages') > 0 && $termsTables($db11c) === 0, 'a file without categories and tags makes no table of them (taxonomy.md §2.1)');
+$db11 = $api11 = $imp11 = $tax11 = $db11b = $api11b = $refusing = $db11c = $api11c = null;
+
+// ------------------------------------------------- part 12: on its own (Standalone): admins only
+
+$cheap = ['cost' => 4];
+$host = '127.0.0.1:8770';
+[$sdb, $sapi, $sSite] = $siteWithBlog('standalone');
+$accounts = new Accounts($sdb, null, hashOptions: $cheap);
+$accounts->addUser('chief', 'admin', 'chief-password-1');
+$accounts->addUser('ed', 'editor', 'editor-password-1');
+$sa = new Standalone($accounts, $sapi, $sdb, $packages, $sSite, ['http://127.0.0.1:8770'], null, null, copySamples: false, wpImport: new WpImport($sdb, $sapi, $format, now: $now));
+$signIn = static function (string $name, string $password) use ($sa, $host, $json): array {
+    [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $name, 'password' => $password]), ['host' => $host] + $json);
+    preg_match('/^wge-session=([^;]+)/', $h['Set-Cookie'] ?? '', $m);
+    return ['host' => $host, 'cookie' => 'wge-session=' . ($m[1] ?? '')] + $json;
+};
+$as = $signIn('chief', 'chief-password-1');
+$asEditor = $signIn('ed', 'editor-password-1');
+[$status, , $out] = $sa->handle('GET', '/api/import', '', $as);
+check($status === 200 && json_decode($out, true)['available'] === true, 'an admin is told it can take one in');
+[$status, , $out] = $sa->handle('GET', '/api/import', '', $asEditor);
+check($status === 403 && json_decode($out, true)['need'] === 'admin', 'an editor is refused (403)');
+[$status, , $out] = $sa->handle('POST', '/api/import', $send($blocksXml, false), $asEditor);
+check($status === 403 && $count($sdb, 'pages') === 0, 'an editor cannot take one in');
+[$status] = $sa->handle('GET', '/api/import', '', ['host' => $host]);
+check($status === 401, 'nor anyone signed out (401)');
+[$status, , $out] = $sa->handle('POST', '/api/import', $send($blocksXml, true), $as);
+check($status === 200 && json_decode($out, true)['report']['counts']['create'] === 12 && $count($sdb, 'pages') === 0, 'an admin\'s check');
+[$status, , $out] = $sa->handle('POST', '/api/import', $send($blocksXml, false), $as);
+check($status === 200 && json_decode($out, true)['report']['by'] === 'chief' && $count($sdb, 'pages') === 12, 'an admin\'s import, recorded as theirs');
+[$status, , $out] = $sa->handle('GET', '/api/import/runs/1', '', $as);
+check($status === 200 && json_decode($out, true)['run'] === 1, 'the import\'s report');
+[$status, , $out] = $sa->handle('POST', '/api/import', '', $as);
+check($status === 413 && json_decode($out, true)['reason'] === 'import-too-large' && str_contains(json_decode($out, true)['message'], '期間や種類'), 'an empty body (over the server\'s post_max_size): 413 with what to do');
+$tooBig = json_encode(['name' => 'big.xml', 'data' => str_repeat('A', intdiv(WpImport::MAX_BYTES + 2, 3) * 4 + 4), 'dryRun' => true]);
+[$status, , $out] = $sa->handle('POST', '/api/import', $tooBig, $as);
+check($status === 413 && json_decode($out, true)['reason'] === 'import-too-large', 'over ' . WpImport::MAX_BYTES . ' bytes: 413, before it is decoded');
+[$status] = $sa->handle('POST', '/api/import', json_encode(['data' => '%%%', 'dryRun' => true]), $as);
+check($status === 400, 'not base64: 400');
+[$status] = $sa->handle('POST', '/api/import', json_encode(['data' => base64_encode('x'), 'dryRun' => 'yes']), $as);
+check($status === 400, 'dryRun not a boolean: 400');
+[$status] = $sa->handle('POST', '/api/import', $send($blocksXml, true), ['host' => $host, 'cookie' => $as['cookie']]);
+check($status === 403, 'a POST without the editor\'s own headers (CSRF): 403');
+$audit = $tmp . '/audit-standalone.jsonl';
+$plainSa = new Standalone($accounts, $sapi, $sdb, $packages, $sSite, ['http://127.0.0.1:8770'], $audit, null, copySamples: false);
+[$status] = $plainSa->handle('GET', '/api/import', '', $as);
+check($status === 404, 'without the importer, the way answers 404');
+// The WordPress import's own ways (the site source has an import of its own, site-export.md).
+$rows = array_filter(Standalone::ROUTES, static fn (array $r): bool => str_starts_with($r[1], '#^/api/import'));
+check(count($rows) === 2 && array_column(array_values($rows), 2) === ['admin', 'admin'], 'the ways in are in the table, for admins');
+$sa = $plainSa = $accounts = null;
+
+// ------------------------------------------------- part 13: the command line
+
+$entryData = $tmp . '/entry-data';
+mkdir($entryData, 0775, true);
+$runEntry = static function (array $args) use ($entryData, $tmp): array {
+    $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1]);
+    $env = ['WGE_DATA' => $entryData, 'WGE_SITE_NAME' => '合成の喫茶店', 'WGE_BLOG_TITLE' => '合成のブログ', 'WGE_SITE_DIR' => $tmp . '/entry-site', 'WGE_SITE_URL' => 'https://new.example.com/'] + $inherited;
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    $err = stream_get_contents($pipes[2]);
+    return [proc_close($proc), $out, $err];
+};
+[$code, $out, $err] = $runEntry(['--import-wxr', $fixtures . '/blocks.xml', '--dry-run']);
+$edb = PageStore::openDatabase('sqlite:' . $entryData . '/wge.sqlite');
+check($code === 0 && str_contains($out, 'would make 12 drafts') && (int) $edb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0 && !in_array('wp_imports', tablesOf($edb), true), '--import-wxr --dry-run says what it would make, writes nothing (' . $code . ' ' . $out . $err . ')');
+[$code, $out, $err] = $runEntry(['--import-wxr', $fixtures . '/blocks.xml']);
+check($code === 0 && str_contains($out, 'made 12 drafts') && str_contains($out, 'import 1') && (int) $edb->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 12, '--import-wxr takes it in (' . $code . ' ' . $out . $err . ')');
+check($edb->query('SELECT actor FROM wp_imports')->fetchColumn() === '#command-line' && str_contains((string) file_get_contents($entryData . '/audit.jsonl'), '"actor":"#command-line","path":"/api/import"'), 'recorded as the command line\'s, in the record of changes too');
+[$code, , $err] = $runEntry(['--import-wxr', $fixtures . '/entity-external.xml']);
+check($code === 1 && str_contains($err, 'DOCTYPE'), 'a refused file: exit 1 and why');
+[$code, , $err] = $runEntry(['--import-wxr', $tmp . '/no-such.xml']);
+check($code === 1 && str_contains($err, 'ファイルがありません'), 'no such file: exit 1');
+[$code, , $err] = $runEntry(['--import-wxr']);
+check($code === 1 && str_contains($err, 'usage'), 'no file named: the usage');
+[$code, , $err] = $runEntry(['--import-wxr', $fixtures . '/blocks.xml', '--now']);
+check($code === 1 && str_contains($err, 'usage'), 'an unknown option: the usage');
+$edb = null;
+
+// ------------------------------------------------- part 14: many posts, and sites that take nothing in
+
+$manyPosts = $head . implode('', array_map(static fn (int $i): string => $one($i, "<!-- wp:paragraph -->\n<p>本文 {$i} の<strong>文</strong>。<a href=\"https://big.example.com/p" . ($i + 1) . "/\">次へ</a></p>\n<!-- /wp:paragraph -->"), range(1, 300))) . '</channel></rss>';
+[$db14, $api14] = $siteWithBlog('many');
+[$status, $r14] = (new WpImport($db14, $api14, $format, now: $now))->handle('POST', '/api/import', $send($manyPosts, false), 'chief');
+check($status === 200 && $r14['report']['counts']['create'] === 300 && $count($db14, 'pages') === 300, '300 posts in one import');
+$second = itemOf($r14['report'], 2)['id'];
+check(str_contains((string) $db14->query("SELECT draft_source FROM pages WHERE id = '" . itemOf($r14['report'], 1)['id'] . "'")->fetchColumn(), '<Link href="/blog/' . $second . '/">次へ</Link>'), 'each linking to the next at its new address');
+// A lone carriage return (written &#13;, which XML keeps) and </Html> in custom HTML: the source still reads back.
+$odd = $head . str_replace('<content:encoded><![CDATA[x]]></content:encoded>', '<content:encoded>一行目&#13;二行目&#13;&#13;次の段落&lt;!-- wp:html --&gt;&lt;p&gt;箱の中 &amp;lt;/Html&amp;gt; &lt;/Html&gt; の文字&lt;/p&gt;&lt;!-- /wp:html --&gt;</content:encoded>', $one(1)) . '</channel></rss>';
+[$db16, $api16] = $siteWithBlog('odd');
+[$status, $r16] = (new WpImport($db16, $api16, $format, now: $now))->handle('POST', '/api/import', $send($odd, false), 'chief');
+$src16 = (string) $db16->query("SELECT draft_source FROM pages WHERE id = '" . (itemOf($r16['report'] ?? ['items' => []], 1)['id'] ?? '') . "'")->fetchColumn();
+check($status === 200 && $src16 !== '' && !str_contains($src16, "\r") && $format->serializeCanonical($format->parse($src16)) === $src16 && substr_count($src16, '</Html>') === 1, 'a lone carriage return and "</Html>" in custom HTML: the source has neither and reads back: ' . json_encode($src16, JSON_UNESCAPED_UNICODE));
+// An old site's names in EUC-JP or Shift_JIS (%a4%a2…): never into the report or a source as bytes that are not UTF-8.
+$eucItem = str_replace(['<link>https://big.example.com/p1/</link>', '<wp:post_type>post</wp:post_type>', '<content:encoded><![CDATA[x]]></content:encoded>'], ['<link>https://big.example.com/%a4%a2%a4%a4/</link><wp:post_name>%a4%a2%a4%a4</wp:post_name>', '<wp:post_type>page</wp:post_type>', '<content:encoded><![CDATA[<audio src="https://big.example.com/wp-content/uploads/%83e%83X.mp3"></audio><a href="https://big.example.com/f/%b0%ec.pdf">表</a>]]></content:encoded>'], $one(1));
+[$db17, $api17] = $siteWithBlog('euc');
+[$status, $r17] = (new WpImport($db17, $api17, $format, now: $now))->handle('POST', '/api/import', $send($head . $eucItem . '</channel></rss>', false), 'chief');
+$encoded = json_encode($r17, JSON_UNESCAPED_UNICODE);
+$src17 = (string) $db17->query("SELECT draft_source FROM pages WHERE id = 'page-1-index'")->fetchColumn();
+check($status === 200 && $encoded !== false && mb_check_encoding($src17, 'UTF-8') && $src17 !== '' && itemOf($r17['report'], 1)['address'] === '/page-1/', 'names that are not UTF-8 once decoded: the page is made at page-<id>, report and source UTF-8: ' . substr((string) $encoded, 0, 120));
+check(in_array('/%a4%a2%a4%a4/', array_column(itemOf($r17['report'], 1)['notes'], 'detail'), true) && str_contains($src17, '音声：%83e%83X.mp3'), 'and such a name is shown as it was written (%xx), not as broken words');
+// Deeper than WGE reads (40): the words of that part; deeper than libxml reads (256): the words of all of it.
+foreach ([100, 300, 3000] as $depth) {
+    $deepXml = $head . str_replace('<content:encoded><![CDATA[x]]></content:encoded>', '<content:encoded><![CDATA[<p>前の文</p>' . str_repeat('<div><strong>', $depth) . '深い所の文' . str_repeat('</strong></div>', $depth) . '<p>後ろの文</p>]]></content:encoded>', $one(1)) . '</channel></rss>';
+    [$dbD, $apiD] = $siteWithBlog('deep-' . $depth);
+    [$status, $rD] = (new WpImport($dbD, $apiD, $format, now: $now))->handle('POST', '/api/import', $send($deepXml, false), 'chief');
+    $srcD = (string) $dbD->query("SELECT draft_source FROM pages WHERE id = '" . (itemOf($rD['report'] ?? ['items' => []], 1)['id'] ?? '') . "'")->fetchColumn();
+    check($status === 200 && str_contains($srcD, '前の文') && str_contains($srcD, '深い所の文') && str_contains($srcD, '後ろの文') && kindsOf(itemOf($rD['report'], 1)) === ['deep'], "HTML {$depth} deep: nothing is lost, and it is said (" . json_encode(kindsOf(itemOf($rD['report'] ?? ['items' => []], 1))) . ')');
+}
+$dbD = $apiD = $db17 = $api17 = null;
+// The screen's limit follows the server's post_max_size (base64 in JSON is a third bigger).
+check(WpImport::screenLimit('8M') === intdiv((8 * 1024 * 1024 - 4096) * 3, 4) && WpImport::screenLimit('512K') === intdiv((512 * 1024 - 4096) * 3, 4), 'post_max_size 8M or 512K: the screen sends less than the server takes');
+check(WpImport::screenLimit('128M') === WpImport::MAX_BYTES && WpImport::screenLimit('1G') === WpImport::MAX_BYTES && WpImport::screenLimit('0') === WpImport::MAX_BYTES && WpImport::screenLimit('') === WpImport::MAX_BYTES && WpImport::screenLimit('lots') === WpImport::MAX_BYTES, 'a larger one, none (0) or one not read: ' . WpImport::MAX_BYTES . ' bytes');
+check(WpImport::screenLimit('128M', '128M') === intdiv(128 * 1024 * 1024, 20) && WpImport::screenLimit('128M', '512M') === WpImport::MAX_BYTES && WpImport::screenLimit('128M', '-1') === WpImport::MAX_BYTES, 'memory_limit 128M: a twentieth of it (an export of 7.8 MiB ran out of it); 512M or none: ' . WpImport::MAX_BYTES);
+check(WpImport::commandLineLimit('-1') === WpImport::MAX_BYTES_CLI && WpImport::commandLineLimit('256M') === intdiv(256 * 1024 * 1024, 20) && WpImport::commandLineLimit('4G') === WpImport::MAX_BYTES_CLI, 'the command line: ' . WpImport::MAX_BYTES_CLI . ' bytes, or a twentieth of memory_limit');
+[$db15, $api15] = $siteWithBlog('untouched');
+$tables15 = tablesOf($db15);
+$imp15 = new WpImport($db15, $api15, $format, now: $now);
+$imp15->state();
+$imp15->handle('GET', '/api/import/runs/1', '', 'chief');
+$imp15->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+check(tablesOf($db15) === $tables15, 'a site that never takes one in (only looks, and checks) has the tables it had');
+check(!in_array('wp_imports', $tables15, true) && !in_array('wp_import_items', $tables15, true), 'and none of the import\'s');
+
+// ------------------------------------------------- part 15: the security review's findings (2026-12-10)
+
+/** One item of a made-up export, as the review's PoCs write them. */
+$wp = static function (int $id, string $type, string $content, array $o = []): string {
+    $cdata = static fn (string $s): string => '<![CDATA[' . str_replace(']]>', ']]]]><![CDATA[>', $s) . ']]>';
+    return '<item><title>' . $cdata($o['title'] ?? "item {$id}") . '</title><link>' . htmlspecialchars($o['link'] ?? "https://old.example.com/?p={$id}", ENT_XML1) . '</link><guid isPermaLink="false">' . htmlspecialchars($o['guid'] ?? "https://old.example.com/?p={$id}", ENT_XML1) . '</guid>'
+        . '<content:encoded>' . $cdata($content) . '</content:encoded>'
+        . "<wp:post_id>{$id}</wp:post_id><wp:post_date>" . ($o['date'] ?? '2024-01-02 03:04:05') . '</wp:post_date><wp:post_name>' . htmlspecialchars($o['name'] ?? "item-{$id}", ENT_XML1) . '</wp:post_name><wp:status>' . ($o['status'] ?? 'publish') . '</wp:status>'
+        . '<wp:post_parent>' . ($o['parent'] ?? 0) . "</wp:post_parent><wp:post_type>{$type}</wp:post_type>" . ($o['extra'] ?? '') . ($o['terms'] ?? '') . '</item>';
+};
+$export = static fn (array $items): string => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>old</title><link>https://old.example.com</link><wp:wxr_version>1.2</wp:wxr_version><wp:base_site_url>https://old.example.com</wp:base_site_url><wp:base_blog_url>https://old.example.com</wp:base_blog_url>' . implode('', $items) . '</channel></rss>';
+/** Every page made, published; [id => the HTML written]. */
+$publishAll = static function (PDO $db, Api $api, string $dir) use ($json): array {
+    $out = [];
+    foreach ($db->query('SELECT p.id, m.path FROM pages p JOIN page_meta m ON m.id = p.id')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $api->handle('POST', '/api/pages/' . $r['id'] . '/publish', json_encode(['revision' => 0]), $json);
+        $out[$r['id']] = (string) @file_get_contents($r['path'] !== null && $r['path'] !== '' ? $dir . '/' . $r['path'] : $dir . '/blog/' . $r['id'] . '/index.html');
+    }
+    return $out;
+};
+
+// Medium 1: "<!-->" ends a comment for a browser (and HtmlSanitizer) but not for libxml 2.9: a picture
+// hidden from the DOM came out of an Html box as a real <img> of another site, not counted, not stopped.
+[$db21, $api21, $dir21] = $siteWithBlog('hidden-img');
+[$status, $r21] = (new WpImport($db21, $api21, $format, now: $now))->handle('POST', '/api/import', $send($export([
+    $wp(1, 'post', "<!-- wp:html -->\n<p>custom</p><!--><img src=\"https://attacker.example/html.png\" alt=\"x\">-->\n<!-- /wp:html -->"),
+    $wp(2, 'post', '<dl><dt>a</dt><dd>b</dd><!--><img src=//attacker.example/dl.png>--></dl>'),
+    $wp(3, 'post', "<!-- wp:html -->\n<p>custom</p><!---><img src=\"https://attacker.example/html2.png\">-->\n<!-- /wp:html -->"),
+    $wp(4, 'post', '<pre>code<!--><img src=https://attacker.example/pre.png>--></pre>'),
+    $wp(5, 'post', "<!-- wp:html -->\n<p>custom</p><!--><a href=\"https://old.example.com/?p=1\">to post 1</a>-->\n<!-- /wp:html -->"),
+    $wp(6, 'post', "<!-- wp:html -->\n<p>custom <a title=\"t\" href=\"https://old.example.com/?p=1\">titled</a> <a title=\"u\" href=\"javascript:alert(1)\">j</a></p>\n<!-- /wp:html -->"),
+]), false), 'chief');
+$html21 = implode("\n", $publishAll($db21, $api21, $dir21));
+check($status === 200 && !str_contains($html21, 'attacker.example') && preg_match('#<img(?![^>]*sample/photo\.svg)[^>]*>#', $html21) !== 1, 'an <img> hidden in a comment libxml reads differently never comes out of an Html box (libxml ' . LIBXML_DOTTED_VERSION . '): ' . (preg_match('#<img[^>]*attacker[^>]*>#', $html21, $m) === 1 ? $m[0] : 'none'));
+$pictures21 = array_sum(array_map(static fn (array $i): int => count($i['images'] ?? []), $r21['report']['items'] ?? []));
+check($pictures21 === 4 && ($r21['report']['counts']['images'] ?? 0) === 4, 'and each such picture is a placeholder photo in the report (' . $pictures21 . ')');
+check(str_contains(implode("\n", array_column($db21->query('SELECT draft_source FROM pages')->fetchAll(PDO::FETCH_ASSOC), 'draft_source')), '<a href="/blog/' . (itemOf($r21['report'] ?? ['items' => []], 1)['id'] ?? 'none') . '/">to post 1</a>'), 'a link hidden the same way is rewritten to the new address too');
+$src21 = (string) $db21->query("SELECT draft_source FROM pages WHERE draft_source LIKE '%titled%'")->fetchColumn();
+check(str_contains($src21, '<a title="t" href="/blog/' . (itemOf($r21['report'] ?? ['items' => []], 1)['id'] ?? 'none') . '/">titled</a>') && str_contains($src21, '<a title="u">j</a>'), 'a link whose href is not its first attribute is rewritten too, a javascript: one taken away: ' . (preg_match('#<a title[^>]*>titled#', $src21, $m) === 1 ? $m[0] : $src21));
+$db21 = $api21 = null;
+
+// Medium 3: a long heading copied into every note's and picture's "near"; the report kept for ever.
+[$db23, $api23] = $siteWithBlog('report');
+$imp23 = new WpImport($db23, $api23, $format, now: $now);
+$longHeading = '<h2>' . str_repeat('見', 10_000) . '</h2>' . str_repeat('<p>[a]</p>', 200) . str_repeat('<img src="https://old.example.com/i.jpg">', 300);
+[$status, $r23] = $imp23->handle('POST', '/api/import', $send($export([$wp(1, 'post', $longHeading), $wp(2, 'post', $longHeading)]), false), 'chief');
+$kept = (int) $db23->query('SELECT MAX(LENGTH(report)) FROM wp_imports')->fetchColumn();
+$nears = [];
+foreach ($r23['report']['items'] ?? [] as $i) {
+    foreach ([...$i['notes'], ...$i['images']] as $n) {
+        $nears[] = mb_strlen($n['near']);
+    }
+}
+check($status === 200 && $nears !== [] && max($nears) <= 81, 'a heading is said in a note in 80 characters at most (' . ($nears === [] ? '-' : max($nears)) . ')');
+check($kept < 600_000, 'the report kept is not made of copies of it (' . $kept . ' bytes)');
+check(count(itemOf($r23['report'], 1)['images']) <= 50 && (itemOf($r23['report'], 1)['imageCount'] ?? null) === 300 && $r23['report']['counts']['images'] === 600, 'a page\'s pictures in the report: 50 listed, all counted');
+for ($i = 0; $i < 22; $i++) {
+    $imp23->handle('POST', '/api/import', $send($export([$wp(100 + $i, 'post', '<p>x</p>')]), false), 'chief');
+}
+check((int) $db23->query('SELECT COUNT(*) FROM wp_imports')->fetchColumn() === 20, 'only the latest 20 imports\' reports are kept (' . $db23->query('SELECT COUNT(*) FROM wp_imports')->fetchColumn() . ')');
+$db23 = $api23 = $imp23 = null;
+
+// Low–medium 4: blocks without end in one post (time grew with their square).
+[$db24, $api24] = $siteWithBlog('blocks');
+[$status, $r24] = (new WpImport($db24, $api24, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', str_repeat('<hr>', 40_000)), $wp(2, 'post', str_repeat('<hr>', 2_000))]), true), 'chief');
+check($status === 200 && itemOf($r24['report'], 1)['reason'] === 'too-many' && itemOf($r24['report'], 2)['action'] === 'create', 'a post of 40,000 blocks is not made (too many), one of 2,000 is');
+// Shapes that cost time or memory before the elements were counted (each about 900 KB in one post):
+// 300,000 paragraphs, unclosed block delimiters, an unclosed [gallery … repeated.
+[$db24, $api24] = $siteWithBlog('costly');
+[$status, $r24] = (new WpImport($db24, $api24, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', str_repeat("a
+
+", 300_000)), $wp(2, 'post', str_repeat('<!-- wp:a {"x":1 ', 50_000)), $wp(3, 'post', str_repeat('[gallery x=1 ', 69_000))]), true), 'chief');
+check($status === 200 && itemOf($r24['report'], 1)['reason'] === 'too-many' && itemOf($r24['report'], 2)['action'] === 'create' && itemOf($r24['report'], 3)['action'] === 'create', '300,000 paragraphs: too many, said before it is read; unclosed delimiters and galleries: read as words');
+$db24 = $api24 = null;
+check(!str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), 'settings|theme|types|import'), 'the check and the import keep the server\'s time limit (only the writing lifts it)');
+
+// Low 1: words after </html> or </body> in a post.
+foreach (['top </html>' => '<p>BEFORE</p></html><p>AFTER</p>', 'top </body></html>' => '<p>BEFORE</p></body></html><p>AFTER</p>', 'custom HTML </html>' => "<!-- wp:html -->\n<p>BEFORE</p></html><p>AFTER</p>\n<!-- /wp:html -->", 'classic </body>' => "BEFORE\n\n</body>\n\nAFTER"] as $what => $content) {
+    [$dbL, $apiL] = $siteWithBlog('after-html');
+    [$status, $rL] = (new WpImport($dbL, $apiL, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', $content)]), false), 'chief');
+    $srcL = (string) $dbL->query('SELECT draft_source FROM pages')->fetchColumn();
+    check(str_contains($srcL, 'BEFORE') && str_contains($srcL, 'AFTER'), "{$what}: what comes after it is kept");
+    $dbL = $apiL = null;
+}
+
+// Low 2: /404.html, /index.html and /top.html in WordPress.
+[$db25, $api25] = $siteWithBlog('special');
+[$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([
+    $wp(7, 'page', '<p>x</p>', ['link' => 'https://old.example.com/404.html']),
+    $wp(8, 'page', '<p>y</p>', ['link' => 'https://old.example.com/top.html']),
+    $wp(9, 'page', '<p>z</p>', ['link' => 'https://old.example.com/index.html']),
+]), false), 'chief');
+check(itemOf($r25['report'], 7)['path'] === 'page-7/index.html' && kindsOf(itemOf($r25['report'], 7)) === ['path-changed'], '/404.html (the page for addresses not found): another address, said');
+check(itemOf($r25['report'], 8)['id'] !== 'top' && itemOf($r25['report'], 8)['path'] === 'top.html', '/top.html never takes the top page\'s id');
+check(itemOf($r25['report'], 9)['id'] === 'top' && kindsOf(itemOf($r25['report'], 9)) === ['became-top'], '/index.html becomes the top page, said so');
+[$status, $made404] = $api25->handle('POST', '/api/pages/part-404/load', json_encode(['initialSource' => "<Text>見つかりません</Text>\n", 'meta' => ['title' => 'ページが見つかりません', 'path' => '404.html']]), $json);
+check($status === 200, 'the site\'s page for addresses not found can be made after (' . $status . ' ' . json_encode($made404['reason'] ?? null) . ')');
+$db25 = $api25 = null;
+
+// Low 3: a picture's old address with "--", a line end and ">".
+[$db26, $api26] = $siteWithBlog('comment');
+[$status, $r26] = (new WpImport($db26, $api26, $format, now: $now))->handle('POST', '/api/import', $send($export([
+    $wp(10, 'attachment', '', ['extra' => "<wp:attachment_url>https://old.example.com/a--\n>b.jpg</wp:attachment_url>"]),
+    $wp(1, 'post', '<!-- wp:image --><figure class="wp-block-image"><img class="wp-image-10" src="x" alt="a"></figure><!-- /wp:image -->'),
+]), false), 'chief');
+$src26 = (string) $db26->query('SELECT draft_source FROM pages')->fetchColumn();
+check(str_contains($src26, '<!-- WordPress の画像: https://old.example.com/a--%3Eb.jpg -->') && kindsOf(itemOf($r26['report'], 1)) === [], 'an address with "--", a line end and ">": its comment is kept, without "-->"');
+$db26 = $api26 = null;
+
+// Low 4: another file with the guid of a published (or scheduled) post does not give it its terms.
+[$db27, , $dir27] = $siteWithBlog('terms-guard');
+$api27 = new Api($db27, $dir27, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema), schedules: new Schedules($db27));
+$imp27 = new WpImport($db27, $api27, $format, now: $now);
+$cat = static fn (string $slug, string $name): string => '<category domain="category" nicename="' . $slug . '"><![CDATA[' . $name . ']]></category>';
+$fileA = $export([$wp(1, 'post', '<p>a</p>', ['terms' => $cat('news', 'News')]), $wp(2, 'post', '<p>b</p>'), $wp(3, 'post', '<p>c</p>')]);
+$fileB = $export([$wp(1, 'post', '<p>other</p>', ['terms' => $cat('spam', 'Spam')]), $wp(2, 'post', '<p>other</p>', ['terms' => $cat('spam', 'Spam')]), $wp(3, 'post', '<p>other</p>', ['terms' => $cat('spam', 'Spam')])]);
+[, $r27] = $imp27->handle('POST', '/api/import', $send($fileA, false), 'chief');
+[$p1, $p2, $p3] = [itemOf($r27['report'], 1)['id'], itemOf($r27['report'], 2)['id'], itemOf($r27['report'], 3)['id']];
+$tax27 = $api27->taxonomy();
+// Published without terms (taken off first), as one taken in before there were any.
+$tax27->assign($p1, [], []);
+$api27->handle('POST', '/api/pages/' . $p1 . '/publish', json_encode(['revision' => 0]), $json);
+$before27 = (string) @file_get_contents($dir27 . '/blog/' . $p1 . '/index.html');
+[$status] = $api27->handle('POST', '/api/pages/' . $p3 . '/schedule', json_encode(['revision' => 0, 'at' => '2027-01-05T10:00']), $json);
+[, $checkB] = $imp27->handle('POST', '/api/import', $send($fileB, true), 'chief');
+[, $rB] = $imp27->handle('POST', '/api/import', $send($fileB, false), 'chief');
+$spam = array_column($tax27->all('category'), 'id', 'slug')['spam'] ?? -1;
+check($status === 200 && $tax27->termsOf($p1)['categories'] === [] && $tax27->termsOf($p3)['categories'] === [] && $tax27->termsOf($p2)['categories'] === [$spam], 'another file with the guids of a published and a scheduled post gives them no terms; a draft still gets them');
+check(kindsOf(itemOf($rB['report'], 1)) === ['terms-kept'] && kindsOf(itemOf($rB['report'], 3)) === ['terms-kept'] && kindsOf(itemOf($checkB['report'], 1)) === ['terms-kept'], 'said so on each, in the check too');
+[, $rA] = $imp27->handle('POST', '/api/import', $send($fileA, false), 'chief');
+$news = array_column($tax27->all('category'), 'id', 'slug')['news'] ?? -1;
+$page27 = (string) @file_get_contents($dir27 . '/blog/' . $p1 . '/index.html');
+check($tax27->termsOf($p1)['categories'] === [$news] && $rA['report']['terms']['result']['published'] === 1 && $rA['report']['terms']['result']['rebuilt'] === true, 'the same file again gives the published post its terms, and the site is written again');
+check($before27 !== '' && !str_contains($before27, 'category/news/') && str_contains($page27, 'category/news/') && is_file($dir27 . '/blog/category/news/index.html'), 'its page links to its category now, whose list is written');
+[, $run27] = $imp27->handle('GET', '/api/import/runs/' . $rA['run'], '', 'chief');
+check(($run27['report']['terms']['result']['rebuilt'] ?? null) === true, 'the report kept says so too');
+$db27 = $api27 = $imp27 = $tax27 = null;
+
+// Medium 2: small files that grow while converting: reusable blocks referenced many times on three
+// levels, a gallery of one long address many times, a large block referenced 200 times.
+$growing = [
+    'reusable blocks n³' => [$wp(11, 'wp_block', '<!-- wp:paragraph --><p>' . str_repeat('x', 1000) . '</p><!-- /wp:paragraph -->'), $wp(12, 'wp_block', str_repeat('<!-- wp:block {"ref":11} /-->', 60)), $wp(13, 'wp_block', str_repeat('<!-- wp:block {"ref":12} /-->', 60)), $wp(1, 'post', str_repeat('<!-- wp:block {"ref":13} /-->', 60))],
+    'a gallery of one address' => [$wp(10, 'attachment', '', ['extra' => '<wp:attachment_url>https://old.example.com/' . str_repeat('a', 60_000) . '.jpg</wp:attachment_url>']), $wp(1, 'post', '[gallery ids="' . implode(',', array_fill(0, 2000, 10)) . '"]' . str_repeat('[gallery ids="10"]', 2000))],
+    'a large block 200 times' => [$wp(11, 'wp_block', '<!-- wp:paragraph --><p>' . str_repeat('x ', 490_000) . '</p><!-- /wp:paragraph -->'), $wp(1, 'post', str_repeat('<!-- wp:block {"ref":11} /-->', 200))],
+];
+foreach ($growing as $what => $items) {
+    [$dbG, $apiG] = $siteWithBlog('grow');
+    [$status, $rG] = (new WpImport($dbG, $apiG, $format, now: $now))->handle('POST', '/api/import', $send($export($items), true), 'chief');
+    $item = itemOf($rG['report'] ?? ['items' => []], 1);
+    check($status === 200 && ($item['action'] ?? null) === 'skip' && ($item['reason'] ?? null) === 'too-big', "{$what}: the post is not made, said as too big when expanded (" . json_encode([$item['action'] ?? null, $item['reason'] ?? null]) . ')');
+    $dbG = $apiG = null;
+}
+
+// ------------------------------------------------- part 16: categories and tags, what is left out and what is cut
+
+$terms16 = static function (array $items, array $channel = []) use ($export, $wp): string {
+    $xml = $export($items);
+    return str_replace('<wp:base_blog_url>https://old.example.com</wp:base_blog_url>', '<wp:base_blog_url>https://old.example.com</wp:base_blog_url>' . implode('', $channel), $xml);
+};
+$wpCat = static fn (string $slug, string $name, string $parent = ''): string => '<wp:category><wp:category_nicename><![CDATA[' . $slug . ']]></wp:category_nicename><wp:category_parent><![CDATA[' . $parent . ']]></wp:category_parent><wp:cat_name><![CDATA[' . $name . ']]></wp:cat_name></wp:category>';
+$wpTag = static fn (string $slug, string $name): string => '<wp:tag><wp:tag_slug><![CDATA[' . $slug . ']]></wp:tag_slug><wp:tag_name><![CDATA[' . $name . ']]></wp:tag_name></wp:tag>';
+$on = static fn (string $domain, string $slug, string $name): string => '<category domain="' . $domain . '" nicename="' . $slug . '"><![CDATA[' . $name . ']]></category>';
+/** Checks, then takes in; [check's result, import's result, report, Taxonomy]. */
+$both16 = static function (string $xml, ?array $site = null) use ($siteWithBlog, $format, $now, $send): array {
+    [$db, $api] = $site ?? $siteWithBlog('terms16');
+    $imp = new WpImport($db, $api, $format, now: $now);
+    [, $c] = $imp->handle('POST', '/api/import', $send($xml, true), 'chief');
+    [, $r] = $imp->handle('POST', '/api/import', $send($xml, false), 'chief');
+    return [$c['report']['terms']['result'] ?? null, $r['report']['terms']['result'] ?? null, $r['report'] ?? [], $api->taxonomy(), $db];
+};
+
+// WordPress's default category, as it comes: not made. Renamed, it is the site's own.
+[$c, $r, , $tax, $dbT] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'uncategorized', '未分類')])], [$wpCat('uncategorized', '未分類')]));
+check($r['default'] === true && $r['posts'] === 0 && $termsTables($dbT) === 0 && $c === $r, 'WordPress\'s default category (未分類) is not made, and no table for it');
+[$c, $r, , $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'uncategorized', 'お知らせ')])], [$wpCat('uncategorized', 'お知らせ')]));
+check($r['default'] === false && array_column($tax->all('category'), 'slug') === ['uncategorized'] && $r['posts'] === 1 && $c === $r, 'renamed (お知らせ), it is made and given');
+
+// A name over 80 characters is cut; a post's 25 categories and 60 tags are cut to 20 and 50.
+$long = str_repeat('長', 100);
+$many = '';
+$channel = [$wpTag('long', $long)];
+for ($i = 1; $i <= 25; $i++) {
+    $many .= $on('category', "c{$i}", "カテゴリー{$i}");
+    $channel[] = $wpCat("c{$i}", "カテゴリー{$i}");
+}
+for ($i = 1; $i <= 60; $i++) {
+    $many .= $on('post_tag', "t{$i}", "タグ{$i}");
+}
+[$c, $r, $rep, $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $many . $on('post_tag', 'long', $long)])], $channel));
+$given = $tax->termsOf(itemOf($rep, 1)['id']);
+check($r['shortened'] === 1 && in_array(mb_substr($long, 0, 79) . '…', array_column($tax->all('tag'), 'name'), true), 'a name of 100 characters is made in 80 (the last one …)');
+check(count($given['categories']) === 20 && count($given['tags']) === 50 && kindsOf(itemOf($rep, 1)) === ['terms-cut'] && $r['cut'] === 1 && $r['category']['made'] === 25 && $r['tag']['made'] === 61, 'a post gets 20 categories and 50 tags, said so; all are made: ' . json_encode([count($given['categories']), count($given['tags']), $r['cut']]));
+check($c === $r, 'the check said the same');
+
+// Over 2,000 tags: the rest are left out, said by name; parents after their children, a name found
+// under the same parent, a slug of %.. read back; the check says what the import does.
+[$db16, $api16b] = $siteWithBlog('terms-limit');
+$api16b->taxonomy()->create('category', 'Shop');
+$shop = $api16b->taxonomy()->all('category')[0]['id'];
+$api16b->taxonomy()->create('category', 'news', $shop);
+$channel = [$wpCat('child', 'Child', 'parent'), $wpCat('parent', 'Parent'), $wpCat('shop', 'Shop'), $wpCat('old-news', 'NEWS', 'shop'), $wpCat('%e5%ba%97', '店')];
+$tags = '';
+for ($i = 1; $i <= 2001; $i++) {
+    $channel[] = $wpTag("tag-{$i}", "タグ{$i}");
+}
+[$c, $r, $rep, $tax] = $both16($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'child', 'Child') . $on('category', 'old-news', 'NEWS') . $on('category', '%e5%ba%97', '店') . $on('post_tag', 'tag-2001', 'タグ2001') . $on('post_tag', 'tag-1', 'タグ1')])], $channel), [$db16, $api16b]);
+$cats = array_column($tax->all('category'), null, 'slug');
+check($r['category'] === ['count' => 5, 'made' => 3, 'found' => 2] && ($cats['child']['parent'] ?? null) === ($cats['parent']['id'] ?? -1) && isset($cats[Taxonomy::slugFor('%e5%ba%97', '')]), 'a child before its parent is put under it; Shop and NEWS under it are found (by slug, by name): ' . json_encode($r['category']));
+check($r['tag'] === ['count' => 2001, 'made' => 2000, 'found' => 0] && $r['skippedCount'] === 1 && $r['skipped'] === [['kind' => 'tag', 'name' => 'タグ2001', 'reason' => 'too-many']] && count($tax->termsOf(itemOf($rep, 1)['id'])['tags']) === 1, 'past 2,000 tags the rest are left out, said by name; a post is given those made: ' . json_encode([$r['tag'], $r['skipped']]));
+check(count($tax->termsOf(itemOf($rep, 1)['id'])['categories']) === 3, 'and its three categories, two of them found');
+check($c === $r, 'the check said the same: ' . json_encode(array_intersect_key($c ?? [], ['category' => 1, 'tag' => 1, 'skippedCount' => 1])));
+$db16 = $api16b = $tax = $dbT = null;
+
+// The report kept stays within 2 MB, whatever the file is made of: here 1,500 categories with
+// long descriptions, and a post naming 5,000 tags (one of 2.8 MB naming 30,000 ran PHP out of 128 MB).
+$refs = '';
+for ($i = 1; $i <= 5_000; $i++) {
+    $refs .= $on('post_tag', "tag-{$i}", "タグ{$i}");
+}
+$channel = [];
+for ($i = 1; $i <= 1_500; $i++) {
+    $channel[] = str_replace('</wp:category>', '<wp:category_description><![CDATA[' . str_repeat('説', 1000) . ']]></wp:category_description></wp:category>', $wpCat("c{$i}", "カテゴリー{$i}"));
+}
+[$db16, $api16b] = $siteWithBlog('terms-report');
+[$status, $big16] = (new WpImport($db16, $api16b, $format, now: $now))->handle('POST', '/api/import', $send($terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $refs])], $channel), false), 'chief');
+$kept16 = (int) $db16->query('SELECT MAX(LENGTH(CAST(report AS BLOB))) FROM wp_imports')->fetchColumn();
+$res16 = $big16['report']['terms']['result'] ?? [];
+check($status === 200 && $kept16 > 0 && $kept16 <= 2_000_000 && ($big16['report']['trimmed'] ?? false) === true && ($res16['category']['count'] ?? 0) === 1_500 && count($big16['report']['terms']['category']) === 200, 'a report of a file heavy in categories is kept within 2 MB, the names listed in part, the numbers whole (' . $kept16 . ' bytes)');
+check(($big16['report']['counts']['create'] ?? 0) === 1 && ($res16['tag']['count'] ?? 0) === Wxr::MAX_ITEM_TERMS && ($res16['cut'] ?? 0) === 1 && count($api16b->taxonomy()->termsOf(itemOf($big16['report'], 1)['id'])['tags']) === 50, 'a post naming 5,000 tags: 100 are read, 50 given, counted as cut (its note is left out of a report this large)');
+$db16 = $api16b = null;
+
+$db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
+$blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
+removeTree($tmp);
+
+foreach ($failures as $f) {
+    echo "FAIL {$f}\n";
+}
+echo 'php ' . PHP_VERSION . " (WordPress import): {$passed} passed, " . count($failures) . " failed\n";
+exit($failures === [] ? 0 : 1);

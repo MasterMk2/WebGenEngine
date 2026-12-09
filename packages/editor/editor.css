@@ -520,6 +520,18 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .signin-step input { width: min(22em, 100%); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .signin-step p, .account-section p { margin: 0; }
 .signin-form > button.link { margin-top: 0; padding-inline: 0; background: none; border: 0; text-decoration: underline; cursor: pointer; }
+/* Signing in with a passkey instead (login.html; docs/design/passkey.md §5). */
+.signin-passkey { display: grid; gap: 4px; justify-items: start; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); width: min(22em, 100%); }
+.signin-passkey[hidden] { display: none; }
+.signin-passkey .signin-or { margin: 0; color: var(--muted); font-size: 13px; }
+.signin-passkey button { margin-top: 0; }
+/* Passkeys added lately, and what the new password and another phone do to one's passkeys (passkey.md §2.8). */
+.passkey-recent { padding: 1px 8px; border-radius: 999px; background: #fdecea; color: var(--danger); font-size: 12px; font-weight: 600; }
+.passkeys-choice { align-items: flex-start; max-width: 40em; }
+.passkeys-choice[hidden] { display: none; }
+/* Not the width the forms give their text fields: the box sits beside its words. */
+.passkeys-choice input[type="checkbox"] { flex: none; width: auto; margin: 3px 0 0; padding: 0; }
+.passkey-notice-list { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; font-weight: 600; overflow-wrap: anywhere; }
 .enroll-note { margin: 0; padding: 10px 14px; border-radius: 8px; background: #fdecea; color: var(--danger); font-weight: 600; }
 .enroll-note[hidden] { display: none; }
 .account-section { display: grid; gap: 10px; }
@@ -542,6 +554,8 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .recovery-kept { display: flex; align-items: center; gap: 6px; }
 .password-ask { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 #sessions { display: grid; gap: 8px; }
+/* Where the server keeps no accounts (behind a front, router.php), account.mjs hides these: their display above would keep them shown. */
+.account-section[hidden], #sessions[hidden] { display: none; }
 #user-list select, #user-list input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); min-width: 0; }
 #user-list input { width: 11em; }
 /* One's e-mail notices (account.html, mail.md §17) */
@@ -1213,3 +1227,57 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .import-report-body > .posts-hint { margin: 0; }
 .import-group { display: grid; gap: 4px; }
 .import-group h4 { margin: 0; font-size: 13px; }
+/* The site's source as a zip (source.html, site-export.md §7): the check's groups of files, each file
+   with its place in the zip and what is said of it. */
+.source-check { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 32px; }
+.source-report { display: grid; gap: 12px; justify-self: stretch; }
+.source-report[hidden] { display: none; }
+.source-summary { margin: 0; font-size: 15px; }
+.source-count { margin: -8px 0 0; font-weight: 600; }
+.source-groups { display: grid; gap: 12px; }
+.source-group h4 { margin: 0 0 6px; font-size: 14px; }
+.source-group.problem h4 { color: var(--danger); }
+.source-group summary { cursor: pointer; font-weight: 600; min-height: 32px; padding: 4px 0; }
+.source-file { flex-basis: 100%; color: var(--muted); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+.source-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.source-note.problem { color: var(--danger); }
+.source-file-name { margin: 0; overflow-wrap: anywhere; }
+
+/* WordPress から取り込み (import.html, docs/design/wp-import.md §7) */
+.wpi-section { display: grid; gap: 8px; min-width: 0; }
+.wpi-section[hidden] { display: none; }
+.wpi-section h2:focus { outline: none; }
+.wpi-section h2:focus-visible { outline: 2px solid var(--accent); }
+.wpi-sub { margin: 8px 0 0; font-size: 14px; }
+.wpi-summary { margin: 0; padding-left: 1.4em; display: grid; gap: 2px; }
+.wpi-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wpi-actions button { min-height: 36px; }
+.wpi-section input[type="file"] { min-height: 36px; max-width: 100%; }
+.wpi-pages > li { display: grid; gap: 4px; justify-content: normal; }
+.wpi-page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; }
+.wpi-meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.wpi-notes { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.post-list .wpi-notes li { display: list-item; padding: 0; border: 0; overflow-wrap: anywhere; }
+.wpi-detail { display: block; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.wpi-detail.problem { color: var(--danger); }
+.wpi-more summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.wpi-more > * + * { margin-top: 8px; }
+.wpi-scroll { overflow-x: auto; }
+.wpi-table { width: 100%; table-layout: fixed; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
+.wpi-table th, .wpi-table td { padding: 6px 8px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.wpi-table thead th { border-top: 0; color: var(--muted); font-weight: 600; }
+.wpi-images th:nth-child(1) { width: 22%; }
+.wpi-images th:nth-child(2) { width: 44%; }
+.wpi-addresses th:nth-child(1) { width: 30%; }
+.wpi-addresses th:nth-child(4) { width: 5em; }
+/* A narrow screen: each row of a table as a block, each value after its column's name. */
+@media (max-width: 640px) {
+  .wpi-table, .wpi-table tbody, .wpi-table tr, .wpi-table td { display: block; width: auto; }
+  .wpi-table thead { display: none; }
+  .wpi-table tr { border-top: 1px solid var(--line); padding: 6px 0; }
+  .wpi-table tr:first-child { border-top: 0; }
+  .wpi-table td { border-top: 0; padding: 2px 8px; }
+  .wpi-table td::before { content: attr(data-label) "："; color: var(--muted); }
+}
+#runs li { align-items: center; }
+#runs button { min-height: 32px; }

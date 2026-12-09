@@ -1,9 +1,18 @@
 name: test
 
+# No test reads a .md file (the docs, RESUME.md, README.md): a change of only those runs nothing.
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md']
   pull_request:
+    paths-ignore: ['**.md']
+
+# A new push to a pull request stops its run still going: only the newest commit is tested.
+# Each push to main keeps its own run, the one test of what was merged.
+concurrency:
+  group: test-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -33,8 +42,10 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          # openssl: SMTP's TLS and the test's own certificates (test-mail.php).
-          extensions: mbstring, pdo_sqlite, openssl
+          # dom and xmlreader: reading a WordPress export (test-wp-import.php), said rather than left to the default.
+          # openssl: SMTP's TLS and the test's own certificates (test-mail.php); passkeys check
+          # signatures with it (docs/design/passkey.md).
+          extensions: mbstring, pdo_sqlite, dom, xmlreader, openssl
           coverage: none
           # setup-php turns OPcache's JIT on (opcache.jit=1235), and OPcache runs in PHP's built-in
           # server whatever opcache.enable_cli says. With it, PHP 8.3's built-in server now and then
@@ -65,14 +76,22 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-notfound.php
       - name: Search Console and Google Analytics tests (the token, the tag, where the site may run scripts)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-analytics.php
+      - name: Passkey tests (CBOR, COSE keys, a real browser's answers, signing in with one)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-passkeys.php
       - name: Security status tests (WGE's own files checked, moved aside and back; Cache-Control everywhere)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-security.php
       - name: Media tests (the uploaded files listed, where each is used, taking away the unused)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-media.php
       - name: Categories and tags tests (a blog's, their pages, the import's functions)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-taxonomy.php
+      - name: WordPress import tests (reading a WXR, its content as drafts)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-wp-import.php
       - name: Mail tests (the people's notices, SMTP against a fake server)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-mail.php
+      - name: Zip tests (read and written by PHP alone; archives refused for their reasons)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-zip.php
+      - name: Site source tests (the source taken out as a zip and put back as drafts)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-site-source.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php && php -l tools/build-installer.php && php -l tools/installer.php
 
