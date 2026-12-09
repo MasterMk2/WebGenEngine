@@ -599,6 +599,47 @@ file_put_contents($cssD, $cssBytes);
 [, , $body] = http('GET', "{$d}/api/security", null, $asD);
 $files = $itemOf(json_decode($body, true), 'files');
 check(($files['findings'] ?? null) === [] && count($files['quarantined'] ?? []) === 1, 'D: put right again: nothing found, the one moved aside listed: ' . json_encode($files));
+// The security review of 2026-12-10 (security-status.md §4.6), under Apache: each of these makes a file
+// run, and each is found; then put back as it was.
+$findingsD = static function () use ($d, $asD, $itemOf): array {
+    [, , $body] = http('GET', "{$d}/api/security", null, $asD);
+    return $itemOf(json_decode($body, true), 'files')['findings'] ?? [];
+};
+// Lines outside WebGenEngine's block of the editor's .htaccess: a picture run as PHP.
+$htD = '/var/www/d/cms/.htaccess';
+$htBytes = (string) file_get_contents($htD);
+file_put_contents($htD, "RewriteEngine On\nRewriteRule ^logo\\.jpg$ - [L]\n" . $htBytes . "\n<Files \"logo.jpg\">\nSetHandler application/x-httpd-php\nRequire all granted\n</Files>\n");
+file_put_contents('/var/www/d/cms/logo.jpg', '<?php echo "RAN-" . "SCRIPT";');
+[$status, , $body] = http('GET', "{$d}/logo.jpg");
+$outside = array_values(array_filter($findingsD(), static fn (array $f): bool => $f['kind'] === 'outside'));
+check($status === 200 && str_contains($body, 'RAN-SCRIPT') && ($outside[0]['path'] ?? null) === '.htaccess' && array_column($outside[0]['detail'] ?? [], 'what') === ['RewriteEngine', 'RewriteRule', 'SetHandler', '<Files> Require all granted'], "D: lines outside the block run a picture as PHP ({$status}), and they are found: " . json_encode($outside));
+file_put_contents($htD, $htBytes);
+unlink('/var/www/d/cms/logo.jpg');
+// A .htaccess of one's own in the quarantine, and a script there.
+$qD = "{$homeDirD}/data/quarantine";
+$qhBytes = (string) file_get_contents("{$qD}/.htaccess");
+file_put_contents("{$qD}/.htaccess", "RewriteEngine Off\nRequire all granted\n<Files \"*\">\nRequire all granted\n</Files>\n");
+file_put_contents("{$qD}/0123456789abcdef.php", '<?php echo "RAN-" . "SCRIPT";');
+[$status, , $body] = http('GET', "{$wgeD}/data/quarantine/0123456789abcdef.php");
+$got = array_map(static fn (array $f): string => $f['path'] . ':' . $f['kind'], $findingsD());
+sort($got);
+check($status === 200 && str_contains($body, 'RAN-SCRIPT') && $got === ['quarantine/.htaccess:changed', 'quarantine/0123456789abcdef.php:unknown'], "D: a script runs in the quarantine under a .htaccess of one's own ({$status}), and both are found: " . json_encode($got));
+file_put_contents("{$qD}/.htaccess", $qhBytes);
+unlink("{$qD}/0123456789abcdef.php");
+// A folder that can be entered but not listed (0111): Apache serves what is in it.
+mkdir('/var/www/d/cms/x');
+file_put_contents('/var/www/d/cms/x/.htaccess', "RewriteEngine Off\n<Files \"evil.php\">\nRequire all granted\n</Files>\n");
+file_put_contents('/var/www/d/cms/x/evil.php', '<?php echo "RAN-" . "SCRIPT";');
+chmod('/var/www/d/cms/x', 0111);
+[$status, , $body] = http('GET', "{$d}/x/evil.php");
+$got = array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'], $findingsD());
+chmod('/var/www/d/cms/x', 0755);
+check($status === 200 && str_contains($body, 'RAN-SCRIPT') && $got === ['public:x:unreadable'], "D: a script runs in a folder that cannot be listed ({$status}), and the folder is found: " . json_encode($got));
+foreach (['x/.htaccess', 'x/evil.php'] as $rel) {
+    unlink("/var/www/d/cms/{$rel}");
+}
+rmdir('/var/www/d/cms/x');
+check($findingsD() === [], 'D: as the kit made it again');
 // Cache-Control on PHP's answers through Apache: the editor's files, the API, a redirect, refusals,
 // and an error PHP answers itself (a file of the program gone: 500), and index.php's 503.
 $noStore = [];
