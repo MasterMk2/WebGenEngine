@@ -79,6 +79,12 @@
 
 declare(strict_types=1);
 
+// No answer from here is kept by a cache in front (requirements R6), not even PHP's own 500 for an
+// error nothing catches: said before anything that could fail. The answers below say it again.
+if (PHP_SAPI !== 'cli') {
+    header('Cache-Control: no-store, private');
+}
+
 require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
@@ -103,15 +109,20 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
+// The security status, and WebGenEngine's own files checked against the kit's list (security-status.md).
+require __DIR__ . '/Integrity.php';
+require __DIR__ . '/Security.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
+use WebGenEngine\Server\Security;
 use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\SourceFormat;
@@ -288,14 +299,33 @@ if (is_string($opened)) {
     return $refuse($opened);
 }
 ['api' => $api, 'forms' => $forms, 'notices' => $notices, 'plugins' => $plugins, 'design' => $design, 'theme' => $theme] = $opened;
+// The security status (security-status.md). WebGenEngine's own files are checked only in a rental
+// server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
+// nothing is checked and nothing written.
+$script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIPT_FILENAME']) : false;
+$integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site) : null;
+$security = new Security($accounts, $cron, $backups, $integrity, [
+    'secondFactorRequired' => $secondFactor === 'required',
+    'editorOrigins' => $origins ?? [],
+    'siteUrl' => $siteUrl,
+    'sameOriginScripts' => $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1',
+    'siteDir' => $site,
+    'siteHtaccess' => $siteHtaccess,
+    'siteSkip' => $skip,
+    'passphraseFile' => $data . '/' . Standalone::PASSPHRASE_FILE,
+    'documentRoot' => $_SERVER['DOCUMENT_ROOT'] ?? null,
+    'home' => $home ?? $packages,
+    'data' => $data,
+]);
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
-    $report = $cron->run($api, static function () use ($api, $backups, $notices): array {
+    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security): array {
         $done = $api->finishRestore() + $backups->cronStep();
         // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
         $told = $notices?->cronStep() ?? [];
         $errors = array_merge($done['errors'] ?? [], $told['errors'] ?? []);
-        return ($errors === [] ? [] : ['errors' => $errors]) + $done + $told;
+        // WebGenEngine's own files, once a day: how many findings, in the record only (no output).
+        return ($errors === [] ? [] : ['errors' => $errors]) + $done + $told + $security->cronStep();
     });
     // Another run holds the lock: it does the work.
     if ($report === null) {
@@ -345,6 +375,7 @@ $standalone = new Standalone(
     siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
+    security: $security,
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
