@@ -505,7 +505,8 @@ function wgi_site_choices()
         if ($real === false || isset($out[$real]) || wgi_inside($real, $editor) || !is_writable($real) || wgi_state_home_of($real)) {
             continue;
         }
-        $out[$real] = array('id' => substr(hash('sha256', $real), 0, 12), 'path' => $real, 'label' => wgi_label($real));
+        $note = $real === $webroot ? 'このアドレスのトップのフォルダ' : ($up !== array() && $real === $up[0] ? '編集画面のフォルダの 1 つ上' : '');
+        $out[$real] = array('id' => substr(hash('sha256', $real), 0, 12), 'path' => $real, 'label' => wgi_label($real), 'note' => $note);
         if (count($out) >= 12) {
             break;
         }
@@ -691,7 +692,7 @@ function wgi_state_answer($token)
     $choices = wgi_site_choices();
     $out['sites'] = array();
     foreach ($choices as $c) {
-        $out['sites'][] = array('id' => $c['id'], 'label' => $c['label']);
+        $out['sites'][] = array('id' => $c['id'], 'label' => $c['label'], 'note' => $c['note']);
     }
     $out['siteDefault'] = wgi_default_site($choices);
     $out['siteInFolder'] = wgi_webroot() !== wgi_dir();
@@ -1188,7 +1189,7 @@ function wgi_page()
     }
     $nonce = base64_encode(random_bytes(16));
     header('Content-Type: text/html; charset=utf-8');
-    header("Content-Security-Policy: default-src 'none'; script-src 'nonce-" . $nonce . "'; style-src 'nonce-" . $nonce . "'; connect-src 'self'; img-src 'self' https: http://localhost:* http://127.0.0.1:* http://[::1]:*; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
+    header("Content-Security-Policy: default-src 'none'; script-src 'nonce-" . $nonce . "'; style-src 'nonce-" . $nonce . "'; connect-src 'self'; img-src 'self' https: http://localhost:* http://127.0.0.1:*; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
     $page = <<<'HTML'
 <!doctype html>
 <html lang="ja">
@@ -1265,6 +1266,9 @@ summary { cursor: pointer; color: var(--accent); }
   section { padding: 16px; }
   .checks .fix { margin-left: 0; }
   .actions .button, .actions button.primary { width: 100%; justify-content: center; }
+  .choice { min-height: 44px; align-items: center; margin: 0; }
+  .choice input { margin-top: 0; }
+  button.link { min-height: 44px; }
 }
 </style>
 </head>
@@ -1496,7 +1500,7 @@ summary { cursor: pointer; color: var(--accent); }
     for (const s of state.sites) {
       const label = Object.assign(document.createElement('label'), { className: 'choice' });
       const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'site', value: s.id, checked: s.id === state.siteDefault });
-      label.append(input, Object.assign(document.createElement('span'), { textContent: s.label }));
+      label.append(input, Object.assign(document.createElement('span'), { textContent: s.note ? `${s.label}（${s.note}）` : s.label }));
       box.append(label);
     }
     if (!state.siteDefault) $('site-other').checked = state.sites.length === 0;
@@ -1538,13 +1542,20 @@ summary { cursor: pointer; color: var(--accent); }
   });
 
   function task(id, value) { $('t-' + id).dataset.state = value; }
+  // A failure: try again from where it stopped. A notice (the site's address): most often a typo,
+  // so choosing again comes first; going on anyway is there too.
   function problem(message, kind) {
+    const notice = kind === 'notice';
+    const first = notice ? $('install-resite') : $('install-retry');
     $('install-message').textContent = message;
-    $('install-problem').className = 'problem' + (kind === 'notice' ? ' notice' : '');
-    $('install-anyway').hidden = kind !== 'notice';
+    $('install-problem').className = 'problem' + (notice ? ' notice' : '');
+    $('install-retry').textContent = notice ? 'もう一度確認' : '続きから試す';
+    $('install-anyway').hidden = !notice;
+    for (const b of [$('install-retry'), $('install-resite')]) b.classList.toggle('primary', b === first);
+    first.parentElement.prepend(first);
     $('install-problem').hidden = false;
     status('');
-    $('install-retry').focus();
+    first.focus();
   }
 
   async function install(p) {
@@ -1573,13 +1584,16 @@ summary { cursor: pointer; color: var(--accent); }
         siteAnyway,
       };
       const res = await post(Object.assign({ do: 'checked' }, seen));
-      if (!res.ok) { task('check', 'failed'); problem(res.message, res.reason === 'site-image' ? 'notice' : ''); return; }
+      if (!res.ok) { task('check', res.reason === 'site-image' ? '' : 'failed'); problem(res.message, res.reason === 'site-image' ? 'notice' : ''); return; }
       task('check', 'done');
     }
     if (['check', 'extract'].includes(p.stage)) {
       task('extract', 'doing');
       status('ファイルを展開しています…');
       $('extract-progress').hidden = false;
+      // Never asking for ever: five answers in a row with no more files in place stop here.
+      let last = -1;
+      let still = 0;
       for (;;) {
         const res = await post({ do: 'extract' });
         if (!res.ok) { task('extract', 'failed'); problem(res.message); return; }
@@ -1587,6 +1601,13 @@ summary { cursor: pointer; color: var(--accent); }
         $('extract-progress').value = res.have;
         $('extract-count').textContent = `（${res.have} / ${res.total}）`;
         if (res.done) break;
+        still = res.have > last ? 0 : still + 1;
+        last = Math.max(last, res.have);
+        if (still >= 5) {
+          task('extract', 'failed');
+          problem('ファイルの展開が進みません。書き込んだファイルが、サーバーで書き換えられている可能性があります。「続きから試す」で再開するか、サーバー会社に確認してください。');
+          return;
+        }
       }
       task('extract', 'done');
     }
