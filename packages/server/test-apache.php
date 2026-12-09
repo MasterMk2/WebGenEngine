@@ -69,6 +69,38 @@ function refused(string $url, string $what, string $not = 'RAN-SCRIPT'): void
 }
 
 require __DIR__ . '/Accounts.php';
+// A software authenticator, for a passkey registered and used through Apache (passkey.md).
+require __DIR__ . '/Passkeys.php';
+require __DIR__ . '/test-passkey-authenticator.php';
+
+/**
+ * A passkey registered by the one whose cookie this is (after confirming who they are with the
+ * password and a recovery code), then a sign-in with it alone, from a browser with no session, as
+ * the kit runs under Apache (passkey.md). $editor is where the editor is (with its folder).
+ */
+function passkeyRound(string $editor, string $origin, string $cookie, string $password, string $recovery, string $what): void
+{
+    $as = ['Cookie' => $cookie, 'Origin' => $origin];
+    [$status] = http('POST', "{$editor}/api/account/reauth", ['password' => $password, 'current' => $recovery], $as);
+    [$begun, , $body] = http('POST', "{$editor}/api/account/passkeys/begin", ['name' => 'Apache の鍵'], $as);
+    $options = json_decode($body, true)['publicKey'] ?? [];
+    $rpId = (string) ($options['rp']['id'] ?? '');
+    $auth = new \WebGenEngine\Server\TestAuthenticator(-7);
+    [$made, , $body] = http('POST', "{$editor}/api/account/passkeys", ['name' => 'Apache の鍵'] + $auth->register($rpId, $origin, (string) ($options['challenge'] ?? '')), $as);
+    check($status === 200 && $begun === 200 && $made === 200 && $rpId === 'localhost', "{$what}: a passkey is registered after confirming who one is ({$status} {$begun} {$made} {$body})");
+    [$status, $headers, $body] = http('POST', "{$editor}/api/login/passkey/begin", [], ['Origin' => $origin]);
+    $bound = null;
+    foreach ($headers['set-cookie'] as $c) {
+        if (preg_match('/^(wge-passkey=[A-Za-z0-9_-]{43})/', $c, $m) === 1) {
+            $bound = $m[1];
+        }
+    }
+    $challenge = (string) (json_decode($body, true)['publicKey']['challenge'] ?? '');
+    [$status, $headers, $body] = http('POST', "{$editor}/api/login/passkey", $auth->signIn($rpId, $origin, $challenge, (string) ($options['user']['id'] ?? '')), ['Cookie' => (string) $bound, 'Origin' => $origin]);
+    $session = cookieFrom($headers);
+    [$ping] = http('GET', "{$editor}/api/ping", null, ['Cookie' => (string) $session]);
+    check($bound !== null && $status === 200 && $session !== null && $ping === 200, "{$what}: and signs in alone, through index.php ({$status} {$ping} {$body})");
+}
 
 /**
  * Sets up the second step of signing in for the one whose cookie this is (required unless the
@@ -216,6 +248,7 @@ $cookieA = enroll($a, $a, (string) $cookieA, 'chief-password-1', 'A');
 check($status === 401 && (json_decode($body, true)['reason'] ?? null) === 'code-needed', "A: from then on, the password asks for the code ({$status})");
 [$status, $headers] = http('POST', "{$a}/api/login", ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $GLOBALS['recoveryCodes'][0] ?? ''], ['Origin' => $a]);
 check($status === 200 && cookieFrom($headers) !== null, "A: and the password with a code signs in (a recovery code here) ({$status})");
+passkeyRound($a, $a, (string) $cookieA, 'chief-password-1', (string) ($GLOBALS['recoveryCodes'][1] ?? ''), 'A');
 [$status, , $body] = http('GET', "{$siteA}/contact.php");
 check($status === 200 && str_contains($body, 'FORM-RAN'), "A: the site's own form keeps running ({$status})");
 check(str_contains(implode("\n", $headers['set-cookie']), 'Path=/; HttpOnly; SameSite=Strict'), 'A: the cookie is the root\'s');
@@ -270,6 +303,7 @@ foreach ($probes as $probe) {
 $cookieB = cookieFrom($headers);
 check($status === 200 && $cookieB !== null && str_contains(implode("\n", $headers['set-cookie']), 'Path=/cms/;'), "B: the first admin, the cookie kept to /cms/ ({$status})");
 $cookieB = enroll("{$b}/cms", $b, (string) $cookieB, 'chief-password-1', 'B (in the folder)');
+passkeyRound("{$b}/cms", $b, (string) $cookieB, 'chief-password-1', (string) ($GLOBALS['recoveryCodes'][0] ?? ''), 'B (in the folder)');
 check((json_decode($body, true)['siteHtaccess'] ?? null) === 'written' && str_contains((string) @file_get_contents('/var/www/b/.htaccess'), '# BEGIN WebGenEngine'), "B: the site's .htaccess (the parent of the editor's folder) has the block; the editor's folders are not the site's scripts");
 // Scripts put in the site's folder afterwards (by mistake, or by someone who could write there).
 foreach (['evil.php', 'evil.phtml'] as $name) {
