@@ -882,19 +882,24 @@ function wgi_editor_url($value)
 }
 
 // The site's address: http(s)://host[:port]/[folders/], plain names; http:// only for a local host.
-function wgi_site_url($value)
+// Never the editor's own address nor one under it: the editor answers everything there (its
+// .htaccess sends every request to index.php), so the site would never be seen. An address, or
+// why not: [reason, message], the message saying what is taken here.
+function wgi_site_url($value, $editorUrl)
 {
+    $form = '公開サイトのアドレスは「https://」で始まる形で入力してください（例: https://example.com/）。'
+        . (wgi_local(wgi_host()) ? 'このパソコンの中で試すときは「http://localhost」なども使えます。' : '');
     if (!is_string($value) || strlen($value) > 300) {
-        return null;
+        return array('site-url', $form);
     }
     $value = trim($value);
     if (preg_match('#^(https?)://([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?(/(?:[A-Za-z0-9._~-]+/?)*)?$#iD', $value, $m) !== 1) {
-        return null;
+        return array('site-url', $form);
     }
     $scheme = strtolower($m[1]);
     $host = strtolower($m[2]);
     if ($scheme === 'http' && !wgi_local($host)) {
-        return null;
+        return array('site-url-http', '公開サイトのアドレスに「http://」は使えません。「https://」で始まるアドレスを入力してください（サーバーの管理画面で、そのドメインの SSL を有効にします）。');
     }
     $path = isset($m[4]) && $m[4] !== '' ? $m[4] : '/';
     if (substr($path, -1) !== '/') {
@@ -902,10 +907,25 @@ function wgi_site_url($value)
     }
     foreach (explode('/', $path) as $name) {
         if ($name === '.' || $name === '..') {
-            return null;
+            return array('site-url', $form);
         }
     }
-    return $scheme . '://' . $host . (isset($m[3]) ? $m[3] : '') . $path;
+    $url = $scheme . '://' . $host . (isset($m[3]) ? $m[3] : '') . $path;
+    $editor = wgi_url_place($editorUrl);
+    if (strncmp(wgi_url_place($url), $editor, strlen($editor)) === 0) {
+        return array('site-url-editor', '公開サイトのアドレスに、編集画面のアドレス（' . $editorUrl . '）やその下は使えません。そこは編集画面が使うため、公開サイトが表示されません。公開サイトのアドレス（例: https://example.com/）を入力してください。');
+    }
+    return $url;
+}
+
+// Where an address points, whatever the scheme says: host, a port other than the scheme's own, path.
+function wgi_url_place($url)
+{
+    if (preg_match('#^(https?)://([^/:]+|\[[^\]]+\])(?::([0-9]+))?(/.*)?$#iD', $url, $m) !== 1) {
+        return $url;
+    }
+    $port = isset($m[3]) && $m[3] !== '' && $m[3] !== (strtolower($m[1]) === 'https' ? '443' : '80') ? ':' . $m[3] : '';
+    return strtolower($m[2]) . $port . (isset($m[4]) && $m[4] !== '' ? $m[4] : '/');
 }
 
 // The site's folder, from the choices or from the base: a path, or why not.
@@ -1010,9 +1030,9 @@ function wgi_do_site($in, $kit, $state)
     if ($editorUrl === null) {
         return wgi_fail(400, 'editor-url', 'このページは https:// で始まるアドレスで開いてください（サーバーの管理画面で SSL を有効にします）。', $state);
     }
-    $siteUrl = wgi_site_url(isset($in['siteUrl']) ? $in['siteUrl'] : null);
-    if ($siteUrl === null) {
-        return wgi_fail(400, 'site-url', '公開サイトのアドレスは、https:// で始まる形（例: https://example.com/）で入力してください。', $state);
+    $siteUrl = wgi_site_url(isset($in['siteUrl']) ? $in['siteUrl'] : null, $editorUrl);
+    if (is_array($siteUrl)) {
+        return wgi_fail(400, $siteUrl[0], $siteUrl[1], $state);
     }
     $siteDir = wgi_site_dir(isset($in['site']) ? $in['site'] : null);
     if (is_array($siteDir)) {
@@ -1381,9 +1401,10 @@ button.link { border: none; background: none; color: var(--accent); padding: 4px
 label { display: block; font-weight: 600; margin-top: 18px; }
 fieldset { border: none; padding: 0; margin: 18px 0 0; min-width: 0; }
 legend { font-weight: 600; padding: 0; }
-.choice { display: flex; gap: 10px; align-items: flex-start; font-weight: normal; margin: 6px 0 0; }
-.choice input { margin-top: 6px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; font-weight: normal; margin: 6px 0 0; cursor: pointer; }
+.choice input { margin-top: 3px; width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
 .choice span { word-break: break-all; }
+.sub-label { font-weight: 600; margin-top: 10px; }
 input[type="text"], input[type="url"] { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid #8c939c; border-radius: 6px; margin-top: 4px; }
 .hint { color: var(--muted); font-size: 14px; }
 .field-error { color: var(--ng); font-size: 14px; }
@@ -1411,7 +1432,7 @@ summary { cursor: pointer; color: var(--accent); }
   .checks .fix { margin-left: 0; }
   .actions .button, .actions button.primary { width: 100%; justify-content: center; }
   .choice { min-height: 44px; align-items: center; margin: 0; }
-  .choice input { margin-top: 0; }
+  .choice input { margin-top: 0; width: 24px; height: 24px; }
   button.link { min-height: 44px; }
 }
 </style>
@@ -1465,7 +1486,8 @@ summary { cursor: pointer; color: var(--accent); }
         <p class="hint" id="site-base"></p>
         <div id="site-choices"></div>
         <label class="choice"><input type="radio" name="site" value="other" id="site-other"><span>そのほかのフォルダ（場所を入力）</span></label>
-        <input type="text" id="site-path" aria-label="そのほかのフォルダの場所" aria-describedby="site-path-hint" autocomplete="off" spellcheck="false" hidden>
+        <label for="site-path" class="sub-label" id="site-path-label" hidden>フォルダの場所</label>
+        <input type="text" id="site-path" aria-describedby="site-path-hint" autocomplete="off" spellcheck="false" hidden>
         <p class="hint" id="site-path-hint" hidden>基準のフォルダからの場所を入力します（例: example.com/public_html）。</p>
       </fieldset>
       <label for="site-url">公開サイトのアドレス</label>
@@ -1696,6 +1718,7 @@ summary { cursor: pointer; color: var(--accent); }
   }
   function togglePath() {
     const other = $('site-other').checked;
+    $('site-path-label').hidden = !other;
     $('site-path').hidden = !other;
     $('site-path-hint').hidden = !other;
   }
@@ -1715,7 +1738,12 @@ summary { cursor: pointer; color: var(--accent); }
     const res = await post({ do: 'site', editorUrl: location.origin + folder, siteUrl: $('site-url').value.trim(), site });
     setBusy(false);
     $('site-go').disabled = false;
-    if (!res.ok) { status(''); $('site-error').textContent = res.message || '始められませんでした。'; return; }
+    if (!res.ok) {
+      status('');
+      $('site-error').textContent = res.message || '始められませんでした。';
+      if (String(res.reason || '').startsWith('site-url')) $('site-url').focus();
+      return;
+    }
     status('');
     siteAnyway = false;
     show('install');
