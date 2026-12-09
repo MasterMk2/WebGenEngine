@@ -593,6 +593,8 @@ check(Standalone::editorAt('https://Example.com/cms/') === ['https://example.com
 check(Standalone::editorAt('http://example.com/cms/') === null && Standalone::editorAt('https://example.com/cms/?a=1') === null && Standalone::editorAt('') === null, 'not over http elsewhere than this machine, nor with a query');
 check(Standalone::originOf('https://Example.com:443/blog/') === 'https://example.com' && Standalone::originOf('http://example.com:8080') === 'http://example.com:8080' && Standalone::originOf('example.com') === null, 'the origin of an address');
 check(Standalone::siteApart('https://example.com/', ['https://cms.example.com']) && !Standalone::siteApart('https://example.com/', ['https://example.com']) && !Standalone::siteApart('https://EXAMPLE.com:443/x/', ['https://example.com']) && !Standalone::siteApart(null, ['https://cms.example.com']), 'the site is apart only on another origin; with no address, it is not');
+check(!Standalone::siteApart('https://www.example.com/', ['https://example.com']) && !Standalone::siteApart('https://example.com/', ['https://www.example.com']) && !Standalone::siteApart('http://example.com/', ['https://example.com']) && !Standalone::siteApart('http://WWW.example.com/', ['https://example.com']) && !Standalone::siteApart('https://example.com/', ['https://cms.example.com', 'https://www.example.com']) && !Standalone::siteApart('https://example.com./', ['https://example.com']) && !Standalone::siteApart('https://www.example.com.:8443/', ['https://example.com:8443']), 'the safe side: only http or https, a "www." in front or a "." at the end of the host apart is taken as the same (one host often serves both)');
+check(Standalone::siteApart('https://www.example.com/', ['https://cms.example.com']) && Standalone::siteApart('https://example.com/', ['https://example.com:8443']) && Standalone::siteApart('https://example.org/', ['https://example.com']) && Standalone::siteApart('https://wwwexample.com/', ['https://example.com']), 'another subdomain, port or domain is still apart');
 
 // Headers from $_SERVER, for servers without getallheaders() (CGI, FastCGI).
 $fromServer = Standalone::headersFrom(['HTTP_HOST' => 'cms.example.com', 'HTTP_X_WGE_REQUEST' => '1', 'HTTP_COOKIE' => 'a=b', 'CONTENT_TYPE' => 'application/json', 'CONTENT_LENGTH' => '2', 'REQUEST_URI' => '/x', 'HTTP_SEC_FETCH_SITE' => 'same-origin'], null);
@@ -1188,6 +1190,14 @@ check($status === 422 && $body['reason'] === 'site-settings' && $body['key'] ===
 check($status === 422 && $body['key'] === 'icon' && !is_file($ssDir . '/site.json'), 'a value is checked as an edition\'s is (Editions::checkSettings), and nothing is written: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 [$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'langs' => 'ja,fr'], 'expectedHash' => null]);
 check($status === 422 && $body['key'] === 'langs', 'languages other than ja and en are refused');
+// Values the kind does not use now are checked too (2026-12-09): the operator's file may give a name
+// or languages later, and a site whose settings are wrong is not served then.
+foreach (['langs' => 'ja,fr', 'nameEn' => "a\nb", 'nameJa' => str_repeat('長', 121), 'icon' => 'javascript:alert(1)', 'image' => 'img/x.png', 'pageType' => 'video'] as $k => $v) {
+    [$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['blogTitle' => '合成の日記', $k => $v], 'expectedHash' => null]);
+    check($status === 422 && $body['key'] === $k && !is_file($ssDir . '/site.json'), "a blog alone: {$k}, which it does not use, is checked too, and nothing is written (" . json_encode($body, JSON_UNESCAPED_UNICODE) . ')');
+}
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '合成の喫茶', 'nameJa' => "x\ny"], 'expectedHash' => null]);
+check($status === 422 && $body['key'] === 'nameJa' && !is_file($ssDir . '/site.json'), 'a site in one language: a name in another is checked too');
 [$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => ' 合成の喫茶 ', 'blogTitle' => '', 'langs' => ''], 'expectedHash' => null]);
 $written = (string) @file_get_contents($ssDir . '/site.json');
 check($status === 200 && $body['kind'] === 'site' && $body['settings']['name'] === '合成の喫茶' && $body['rewrote'] === 0 && $body['hash'] === hash('sha256', $written) && json_decode($written, true) === ['name' => '合成の喫茶'], 'a site of pages is chosen: site.json keeps the screen\'s values only: ' . $written);
@@ -1261,6 +1271,10 @@ check($status === 422 && $body['key'] === 'name' && str_contains($body['message'
 [$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '運営者の喫茶', 'blogTitle' => 'ニュース', 'icon' => $icon], 'expectedHash' => $hash]);
 $kept = json_decode((string) file_get_contents($ssDir . '/site.json'), true);
 check($status === 200 && $body['settings']['blogTitle'] === 'ニュース' && $kept === ['name' => '合成の喫茶', 'icon' => $icon, 'blogTitle' => 'ニュース'], 'the rest is changed; what the screen chose for the operator\'s name stays as it was: ' . json_encode($kept, JSON_UNESCAPED_UNICODE));
+// A value of settings.php the kind does not use is not the screen's to check: it cannot change it.
+$ssOperator = ['name' => '運営者の喫茶', 'nameEn' => "a\nb"];
+[$status, , $body] = $ss('POST', '/api/settings', ['settings' => ['name' => '運営者の喫茶', 'blogTitle' => 'ニュース', 'icon' => $icon], 'expectedHash' => $body['hash']]);
+check($status === 200 && json_decode((string) file_get_contents($ssDir . '/site.json'), true) === $kept, 'the operator\'s name in a language the site does not have does not stop the screen from saving: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
 $ssOperator = [];
 // A later version's key stays as it was.
 file_put_contents($ssDir . '/site.json', json_encode($kept + ['laterKey' => 'x'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));

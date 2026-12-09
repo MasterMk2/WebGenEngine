@@ -456,9 +456,13 @@ final class Editions
      * @param \Closure(string): string $get
      * @param \Closure(string): string $nameOf
      * @param string|null $key set to the key of SETTINGS that is wrong (the first one named), when one is
+     * @param bool $unused whether the values the kind of site does not use now are checked too (where
+     *  the screen writes them, site-settings.md §3): the languages, the names in each and the share
+     *  without a name. They are used as soon as the operator gives a name or languages, and a site
+     *  whose settings are wrong is not served then.
      * @return array{blogTitle: string, siteName: string, langs: list<string>|null, names: array<string, string>, share: array<string, string>, google: array{verification?: string, analytics?: string}}|string
      */
-    public static function checkSettings(\Closure $get, \Closure $nameOf, ?string &$key = null): array|string
+    public static function checkSettings(\Closure $get, \Closure $nameOf, ?string &$key = null, bool $unused = false): array|string
     {
         $blogTitle = $get('blogTitle');
         if ($blogTitle !== '' && (mb_strlen($blogTitle) > 120 || preg_match('/[\x00-\x1f\x7f]/', $blogTitle) === 1)) {
@@ -469,6 +473,12 @@ final class Editions
         if ($siteName !== '' && !Site::validName($siteName)) {
             $key = 'name';
             return $nameOf('name') . ' must be one line of 120 characters or fewer';
+        }
+        if ($unused) {
+            $refused = self::unusedRefusal($get, $nameOf, $key);
+            if ($refused !== null) {
+                return $refused;
+            }
         }
         // Pages in two languages (i18n.md §1): a site's only; anything but ja and en is refused.
         $siteLangs = $siteName === '' ? '' : $get('langs');
@@ -507,6 +517,32 @@ final class Editions
             $google['analytics'] = $analytics;
         }
         return ['blogTitle' => $blogTitle, 'siteName' => $siteName, 'langs' => $langs, 'names' => $names, 'share' => $share, 'google' => $google];
+    }
+
+    /**
+     * What is wrong with a value the kind of site may not use now (checkSettings' $unused): the
+     * languages, a name in either language (the main one's too: the languages may change), and the
+     * share. Null when nothing is.
+     */
+    private static function unusedRefusal(\Closure $get, \Closure $nameOf, ?string &$key): ?string
+    {
+        $siteLangs = $get('langs');
+        if ($siteLangs !== '' && Site::parseLangs($siteLangs) === null) {
+            $key = 'langs';
+            return $nameOf('langs') . ' must be ja,en or en,ja (the main language first)';
+        }
+        foreach (['nameEn', 'nameJa'] as $k) {
+            if ($get($k) !== '' && !Site::validName($get($k))) {
+                $key = $k;
+                return $nameOf($k) . ' must be one line of 120 characters or fewer';
+            }
+        }
+        $share = Site::parseShare($get('icon'), $get('image'), $get('pageType'));
+        if (is_string($share)) {
+            $key = self::shareKey($get);
+            return $nameOf('icon') . ', ' . $nameOf('image') . ', ' . $nameOf('pageType') . ': ' . $share;
+        }
+        return null;
     }
 
     /** Which of the icon, the share picture and the page type is wrong: the first that fails alone. */

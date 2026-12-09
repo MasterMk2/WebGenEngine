@@ -399,7 +399,15 @@ final class SiteAdmin
         }
         $after = self::merged($this->operator, $screen);
         $key = null;
-        $checked = Editions::checkSettings($after, static fn (string $k): string => 'settings.' . $k, $key);
+        $nameOf = static fn (string $k): string => 'settings.' . $k;
+        // Each value the screen writes, those the kind does not use now too: the operator's file may
+        // give a name or languages later, and a site whose settings are wrong is not served then
+        // (site-settings.md §3). The operator's own values are not the screen's to check: it cannot
+        // change them. Then all of them together, as the site is served.
+        $checked = Editions::checkSettings(static fn (string $k): string => $screen[$k] ?? '', $nameOf, $key, true);
+        if (!is_string($checked)) {
+            $checked = Editions::checkSettings($after, $nameOf, $key);
+        }
         if (is_string($checked)) {
             return $refuse($key, $checked);
         }

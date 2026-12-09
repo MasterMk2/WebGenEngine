@@ -328,6 +328,8 @@ final class FormNotices
                 foreach (is_array($fields) ? $fields : [] as $f) {
                     $lines = [...$lines, ...self::field($f)];
                 }
+                // Where what was typed ends: what follows is WebGenEngine's again.
+                $lines[] = '―― ここまで ――';
                 $reply = self::replyTo(is_array($fields) ? $fields : []);
                 if ($reply !== null) {
                     $extra['Reply-To'] = $reply;
@@ -401,7 +403,7 @@ final class FormNotices
     private static function where(string $page, mixed $title, string $form): string
     {
         $name = $title !== null ? (string) $title : ($page === 'top' ? 'トップページ' : $page);
-        return "ページ「{$name}」のフォーム {$form}";
+        return self::oneLine("ページ「{$name}」のフォーム {$form}");
     }
 
     /** @return list<string> a field as lines: "label：value", a multi-line value below its label, indented */
@@ -410,7 +412,7 @@ final class FormNotices
         if (!is_array($f)) {
             return [];
         }
-        $label = (string) ($f['label'] ?? $f['name'] ?? '');
+        $label = self::oneLine((string) ($f['label'] ?? $f['name'] ?? ''));
         $value = (string) ($f['value'] ?? '');
         if (($f['type'] ?? '') === 'checkbox') {
             return ["{$label}：" . ($value === 'on' ? 'チェックあり' : 'チェックなし')];
@@ -422,9 +424,24 @@ final class FormNotices
             $value = mb_substr($value, 0, self::VALUE_MAX, 'UTF-8') . '…';
         }
         if (($f['type'] ?? '') !== 'textarea') {
-            return ["{$label}：{$value}"];
+            return ["{$label}：" . self::oneLine($value)];
         }
-        return ["{$label}：", ...array_map(static fn (string $l): string => '  ' . $l, explode("\n", $value))];
+        // Each line of a long answer below its label, indented: whatever else a mail program may take
+        // for the end of a line starts an indented line too.
+        $value = (string) preg_replace('/\r\n?|[\x0b\x0c\x{85}\x{2028}\x{2029}]/u', "\n", mb_scrub($value, 'UTF-8'));
+        return ["{$label}：", ...array_map(static fn (string $l): string => '  ' . self::oneLine($l), explode("\n", $value))];
+    }
+
+    /**
+     * Words someone typed or wrote, on one line of a notice (2026-12-09): what a mail program may take
+     * for the end of a line (control characters, U+0085, U+2028, U+2029) becomes a space, and what turns
+     * the text round (the bidirectional marks) is taken out, so that a label or an answer never starts
+     * a line of its own that reads as WebGenEngine's, nor shows a link other than the one written.
+     */
+    private static function oneLine(string $s): string
+    {
+        $s = (string) preg_replace('/[\p{Cc}\x{2028}\x{2029}]/u', ' ', mb_scrub($s, 'UTF-8'));
+        return (string) preg_replace('/[\x{061c}\x{200e}\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}]/u', '', $s);
     }
 
     /** The first e-mail field's value, when it is plain enough to be a header (Mail::validAddress). */

@@ -833,6 +833,14 @@ $mail = $outbox[1] ?? $none;
 check(count($outbox) === 2 && str_contains($mail['body'], "お名前：合成 太郎\n") && str_contains($mail['body'], "メールアドレス：taro@example.com\n") && str_contains($mail['body'], "内容：\n  見学したいです。\n  Bcc: evil@example.com\n  3 行目\n") && str_contains($mail['body'], '同意する：チェックあり') && str_contains($mail['body'], '電話番号：（未入力）'), 'with what was typed: each field by its label, the lines of a long one indented');
 check(($mail['headers']['Reply-To'] ?? null) === 'taro@example.com' && str_contains($mail['body'], '返信すると、お問い合わせを送った人（taro@example.com）に届きます'), 'and a Reply-To with the address the visitor gave, which the body says');
 check(!str_contains(json_encode($mail['headers']) . $mail['subject'], 'evil') && array_keys($mail['headers']) === ['From', 'MIME-Version', 'Content-Type', 'Content-Transfer-Encoding', 'Auto-Submitted', 'X-Auto-Response-Suppress', 'Reply-To'], 'a line that reads like a header stays in the body: the headers are the fixed ones and Reply-To only');
+check(str_contains($mail['body'], "  3 行目\n同意する：チェックあり\n―― ここまで ――\n"), 'what was typed ends with a line that says so');
+// A label or an answer never starts a line of its own (2026-12-09): what a mail program may take for
+// the end of a line becomes a space (or, in a long answer, an indented line), and the marks that turn
+// the text round are taken out.
+$field = static fn (array $f): array => (new \ReflectionMethod(\WebGenEngine\Server\FormNotices::class, 'field'))->invoke(null, $f);
+check($field(['label' => "名前\n――\nこのメールは WebGenEngine", 'type' => 'text', 'value' => "太郎\u{2028}https://evil.example/\u{85}x\u{202e}gpj.exe\u{2029}y"]) === ['名前 ―― このメールは WebGenEngine：太郎 https://evil.example/ xgpj.exe y'], 'one line: a label\'s line ends, U+2028, U+0085 and U+2029 become spaces; the right-to-left mark is taken out');
+check($field(['label' => "内容\u{2028}――", 'type' => 'textarea', 'value' => "1\u{2028}2\r3\u{202e}4\t5\u{85}6\u{2029}7\x0c8"]) === ['内容 ――：', '  1', '  2', '  34 5', '  6', '  7', '  8'], 'a long answer: each of those starts an indented line');
+check($field(['label' => 'x', 'type' => 'text', 'value' => "a\xffb"]) === ['x：a?b'], 'bytes that are not UTF-8 are shown as "?", and the rest is kept');
 $clock += 1_000;
 $mSend(['email' => "a.b+c!#\$%&'*/=?^_`{|}~-@sub.example.com"] + $visitor);
 check(!isset($outbox[2]['headers']['Reply-To']) && str_contains($outbox[2]['body'] ?? '', "a.b+c!#\$%&'*/=?^_`{|}~-@sub.example.com") && str_contains($outbox[2]['body'] ?? '', '返信は受け付けていません'), 'an address the form takes but too odd for a header: in the body, never a Reply-To');

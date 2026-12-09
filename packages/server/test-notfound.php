@@ -268,6 +268,12 @@ check(!array_key_exists('htaccess', json_decode($out, true)) && str_contains((st
 [, $versions] = $api->handle('GET', '/api/pages/part-404/versions', '', []);
 [$status, , $out] = $sa->handle('POST', '/api/pages/part-404/undo-publish', json_encode(['versionId' => $versions['versions'][0]['id'], 'unpublish' => true]), $as);
 check($status === 200 && !str_contains((string) file_get_contents($siteDir . '/.htaccess'), 'ErrorDocument') && str_contains((string) file_get_contents($siteDir . '/.htaccess'), '# BEGIN WebGenEngine'), 'taken off the site, the block loses it');
+// A site's folder with a script of its own ("auto"): the answer says nothing was written, never the
+// scripts' names (an editor may publish the page; they are the operator's to see).
+$sa2 = new Standalone($accounts, $api, $db, $packages, $ht2, ['http://127.0.0.1:8770'], null, null, copySamples: false, siteHtaccess: 'auto');
+[$status, , $out] = $sa2->handle('POST', '/api/pages/part-404/publish', json_encode(['revision' => 0]), $as);
+check($status === 200 && (json_decode($out, true)['htaccess'] ?? null) === ['state' => 'skipped'] && !str_contains($out, 'form.php') && !is_file($ht2 . '/.htaccess'), 'with a script of the site\'s own, the answer says only that nothing was written: ' . $out);
+$sa2 = null;
 
 $sa = $api = $db = $accounts = $plugins = null;
 removeTree($tmp);
