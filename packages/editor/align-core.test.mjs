@@ -134,6 +134,17 @@ test('repeat: no majority, two of a kind, other shapes, looks and words under on
   assert.deepEqual(kinds(CARDS('xs', 'md', 'xs').replace('        <Stack gap="md">', '        <!-- メモ -->\n        <Stack gap="md">')), ['repeat 0.0.2 gap→xs']);
 });
 
+test('repeat: blocks of one shape one under another are the page\'s flow, not a repeat', () => {
+  // A page's title section over two sections of a heading and words: one shape, the title meant to differ.
+  const section = (pad, gap, level, words) => `<Section padding="${pad}">\n  <Stack gap="${gap}">\n    <Heading level="${level}">${words}</Heading>\n    <Text>本文</Text>\n  </Stack>\n</Section>\n`;
+  assert.deepEqual(kinds(section('lg', 'sm', 1, '会社案内') + section('xl', 'md', 2, '沿革') + section('xl', 'md', 2, '理念')), []);
+  // Cards one under another in a column: not compared either (align.md §7).
+  const card = (gap) => `  <Stack gap="${gap}" surface="card">\n    <Heading level="3">t</Heading>\n    <Text>b</Text>\n  </Stack>\n`;
+  assert.deepEqual(kinds(`<Stack gap="md">\n${card('sm')}${card('sm')}${card('md')}</Stack>\n`), []);
+  // The same cards side by side are.
+  assert.deepEqual(kinds(`<Stack direction="horizontal" gap="md">\n${card('sm')}${card('sm')}${card('md')}</Stack>\n`), ['repeat 0.2 gap→sm']);
+});
+
 test('repeat: a block both an outer and an inner group compare is listed once', () => {
   const row = (w) => `<Stack direction="horizontal" gap="sm">\n      <Button href="/a">a</Button>\n      <Button href="/b"${w}>b</Button>\n      <Button href="/c">c</Button>\n    </Stack>`;
   const card = (w) => `  <Stack gap="xs">\n    <Heading level="3">t</Heading>\n    ${row(w)}\n  </Stack>`;
@@ -253,6 +264,13 @@ test('a finding is found again by its key in the same page, and not once the pag
   // A fix whose block is no longer of its type, or has the value already, does nothing.
   assert.deepEqual(applyFixes(sf, sf.parse('<Text>a</Text>\n'), [{ ...a[0], path: [0] }]), { changed: [], removed: [] });
   assert.deepEqual(applyFixes(sf, sf.parse('<Stack gap="xs" />\n'), [{ ...a[0], path: [0] }]), { changed: [], removed: [] });
+  // A box or a paragraph that is no longer empty is not taken away (a path from before the page changed).
+  const [box] = drifts('<Stack gap="sm" />\n');
+  const [para] = drifts('<Text></Text>\n');
+  const full = sf.parse('<Stack gap="sm">\n  <Text>a</Text>\n</Stack>\n');
+  assert.deepEqual(applyFixes(sf, full, [box]), { changed: [], removed: [] });
+  assert.deepEqual(applyFixes(sf, sf.parse('<Text>a</Text>\n'), [para]), { changed: [], removed: [] });
+  assert.equal(sf.serialize(full), '<Stack gap="sm">\n  <Text>a</Text>\n</Stack>\n');
 });
 
 test('only attributes the schema has are compared, each a token or a value of its own (no number to type)', () => {

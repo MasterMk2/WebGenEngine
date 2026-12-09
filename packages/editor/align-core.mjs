@@ -154,15 +154,14 @@ export function findDrifts(schema, doc) {
   return out.sort((a, b) => comparePaths(a.path, b.path) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || (a.attr ?? '').localeCompare(b.attr ?? ''));
 }
 
-// Blocks of one shape side by side in `container` whose placing differs from most of them.
+// Blocks of one shape side by side in `container` whose placing differs from most of them. Only side
+// by side, in a row or a grid (align.md §3.1): one under another, blocks are the page's flow, not a
+// repeat. Sections of a heading and words under the page's title section are of one shape, and their
+// title is meant to differ (a level 1 among level 2s).
 function repeats(container, path, kinds, add) {
-  const flow = isFlow(container);
+  if (!isFlow(container)) return;
   const groups = new Map();
   for (const [c, i] of blocksOf(container)) {
-    // A box with blocks in it (a card) repeats wherever it stands; a single block (a picture, a
-    // paragraph) only side by side, in a row or a grid: one under another, words are not a repeat.
-    const boxed = kinds.get(c.type) === 'container' && blocksOf(c).length > 0;
-    if (!boxed && !flow) continue;
     const shape = shapeOf(c, kinds);
     if (!groups.has(shape)) groups.set(shape, []);
     groups.get(shape).push({ node: c, index: i });
@@ -253,6 +252,8 @@ function fixOne(sf, doc, f) {
       return { changed: [node], removed: false };
     case 'empty-box':
     case 'empty-text':
+      // Only a block that is still empty is taken away.
+      if (f.kind === 'empty-box' ? (node.children ?? []).length > 0 : hasWords(node.children)) return { changed: [], removed: false };
       sf.edit.remove(doc, f.path);
       return { changed: [], removed: true };
     case 'edge-break': {

@@ -3254,8 +3254,10 @@ function renderLayoutCheck() {
   panel.replaceChildren(h, note, list, all);
 }
 
-// The finding of `key` in the page as it is now, or null with the list made again.
+// The finding of `key` in the page as it is now, or null with the list made again. Source typed and
+// not read yet (within the debounce) is read first, so the finding is of the source that will be edited.
 function currentFinding(key) {
+  if (textarea.value !== state.source) flushTyping();
   const f = alignUi.findingOf(layoutFindings(), key);
   if (!f) {
     layoutKey = null;
@@ -3274,6 +3276,15 @@ function selectFinding(key) {
 
 const removesBlock = (f) => f.kind === 'empty-box' || f.kind === 'empty-text';
 
+// Fixes the findings of `keys` in the tree being edited, found again in it: never by a path from
+// another version of the page. All or none: one not there any more stops the edit.
+function fixInDoc(doc, keys) {
+  const now = alignUi.findDrifts(schema, doc);
+  const picked = keys.map((k) => alignUi.findingOf(now, k));
+  if (picked.some((f) => !f)) throw new Error('ページが変わったため、修正しませんでした。一覧を確認してから、もう一度押してください');
+  alignUi.applyFixes(sf, doc, picked);
+}
+
 function fixFinding(key) {
   const f = currentFinding(key);
   if (!f) return;
@@ -3282,7 +3293,7 @@ function fixFinding(key) {
   const panel = $('layout-check');
   const focused = panel.contains(document.activeElement);
   const at = layoutFindings().findIndex((x) => x.key === key);
-  if (apply((doc) => alignUi.applyFixes(sf, doc, [f]), removesBlock(f) ? null : f.path)) {
+  if (apply((doc) => fixInDoc(doc, [key]), removesBlock(f) ? null : f.path)) {
     status(`${name}を${removesBlock(f) ? '削除' : '修正'}しました`, 'ok', { label: '元に戻す', run: undo });
     if (focused) {
       const rows = panel.querySelectorAll('li');
@@ -3312,6 +3323,7 @@ function fixPreviewHtml(doc, changed, removed) {
 // "まとめて修正" (align.md §3.3): what will be fixed, chosen in a list, and the page before and after,
 // before anything changes. The page is not touched until 適用, which is one edit.
 function openFixAll() {
+  if (textarea.value !== state.source) flushTyping();
   const found = layoutFindings();
   if (found.length === 0) return;
   const source = state.source;
@@ -3386,8 +3398,14 @@ function openFixAll() {
   function applyChosen() {
     const picked = chosen();
     dialog.close();
-    if (picked.length === 0 || state.source !== source) return;
-    if (apply((doc) => alignUi.applyFixes(sf, doc, picked), null)) {
+    if (picked.length === 0) return;
+    if (textarea.value !== state.source) flushTyping();
+    // What was previewed is what is applied: not over a page changed since.
+    if (state.source !== source) {
+      status('ページが変わったため、適用しませんでした。もう一度「まとめて修正…」を開いてください', 'error');
+      return;
+    }
+    if (apply((doc) => fixInDoc(doc, picked.map((f) => f.key)), null)) {
       status(`${picked.length} 件を修正しました`, 'ok', { label: '元に戻す', run: undo });
       // The button that opened the window was made again with the list: the focus goes to the list.
       ($('layout-check').querySelector('.fix-all') ?? $('layout-toggle')).focus();

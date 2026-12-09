@@ -264,8 +264,9 @@ button.danger { color: var(--danger); }
 .history .live { color: var(--ok); font-weight: 600; }
 .history .live-note { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 /* The layout check (align.md §3.2): a finding to a row, its words, then 選択 and 修正; the count on its button. */
-/* On a phone's width the end group takes a row of its own and wraps there, its buttons' words kept whole. */
-@media (max-width: 640px) { .group.end { flex-wrap: wrap; justify-content: flex-end; } .group.end > button { white-space: nowrap; } }
+/* On a phone's width the editor's end group (with the layout button) wraps, its buttons' words kept
+   whole. The other screens' toolbars are left as they were. */
+@media (max-width: 640px) { .group.end:has(#layout-toggle) { flex-wrap: wrap; justify-content: flex-end; } .group.end:has(#layout-toggle) > button { white-space: nowrap; } }
 #layout-toggle .count:not(:empty) { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--warn); color: #fff; font-size: 12px; }
 .layout-check .empty { margin: 0; color: var(--muted); }
 .layout-check li { align-items: flex-start; }
