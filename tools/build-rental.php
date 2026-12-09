@@ -13,8 +13,10 @@
 declare(strict_types=1);
 
 require __DIR__ . '/../packages/server/Htaccess.php';
+require __DIR__ . '/../packages/server/Integrity.php';
 
 use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\Integrity;
 
 $args = array_slice($argv, 1);
 $out = null;
@@ -63,6 +65,8 @@ $server[] = 'Design.php';
 $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
 // E-mail, and the notices that a contact form took a message (docs/design/mail.md).
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
+// The security status, and the check of these files against the list written below (security-status.md).
+$server = [...$server, 'Integrity.php', 'Security.php'];
 // The uploaded files listed to be chosen again (docs/design/media.md).
 $server[] = 'Media.php';
 // A blog's categories and tags (docs/design/taxonomy.md).
@@ -153,11 +157,12 @@ put($public . '/index.php', <<<PHP
 // WebGenEngine: the only PHP file the web server runs here (docs/design/standalone.md §8). The
 // rest of WebGenEngine is in the folder named below, which no browser can open.
 ini_set('display_errors', '0');
+// No answer is kept by a cache in front, not even PHP's own for an error (requirements R6).
+header('Cache-Control: no-store, private');
 \$home = __DIR__ . '/{$homeFromPublic}';
 if (!is_file(\$home . '/packages/server/standalone-entry.php')) {
     http_response_code(503);
     header('Content-Type: text/plain; charset=utf-8');
-    header('Cache-Control: no-store, private');
     echo "not configured\\n";
     return;
 }
@@ -165,6 +170,10 @@ define('WGE_HOME', \$home);
 require WGE_HOME . '/packages/server/standalone-entry.php';
 
 PHP);
+
+// Last, once every file is written: the SHA-256 of each, which the security status checks them with,
+// and an installer may check what it unpacked with (security-status.md §4.1).
+put($home . '/' . Integrity::LIST_FILE, Integrity::listJson(Integrity::listFor($home, $public)));
 
 $where = $inside
     ? "public の中にある {$name} は、public と一緒にそのまま置きます（このフォルダは .htaccess でブラウザからの取得をすべて断ります）。"
@@ -181,6 +190,8 @@ WebGenEngine をレンタルサーバーに置く（docs/design/standalone.md §
    # END WebGenEngine までの区画をその末尾に足します（サーバーが自動で入れた行を消さないため）。
 2. {$where}
    {$name} の名前は推測されにくいように乱数にしてあります。変えずに使ってください。
+   {$name}/checksums.json は、配布したファイルの一覧です。消したり書き換えたりしないでください
+   （管理画面の「セキュリティ」が、これと照らしてファイルの書き換えや見覚えのないファイルを確かめます）。
 3. {$name}/settings.php に、編集画面のアドレス・公開サイトのアドレス・公開サイトのフォルダを書きます。
 4. {$name}/data/first-admin.txt を作り、20 文字以上のセットアップ用パスフレーズを 1 行で書きます。
    セットアップ用パスフレーズはほかで使っていないものにし、人に教えません。最初の管理者を作ると、このファイルは消えます。

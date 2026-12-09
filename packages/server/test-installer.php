@@ -444,21 +444,44 @@ check(str_starts_with($htaccessE, "# a line the server put here\n") && str_conta
 check(tree('/srv/wge/e/public_html') === ['index.html'], 'E: nothing left in the site\'s folder');
 
 // What the installer put in place is build-rental's kit: the same bytes, but settings.php's three
-// values, index.php's way to the folder, and the folder's name.
+// values, index.php's way to the folder, and the folder's name. The kit here and the one in the
+// installer are built a moment apart, so the list of checksums (security-status.md §3) differs in
+// when it was made, and in nothing else.
 $kitHome = (glob('/tmp/kit/wge-*') ?: ['/nowhere'])[0];
-$same = true;
+$differ = [];
+$withoutMade = static function (string $json): string {
+    $list = json_decode($json, true);
+    if (!is_array($list)) {
+        return $json;
+    }
+    unset($list['made']);
+    return json_encode($list);
+};
 foreach (tree($kitHome) as $rel) {
     if (is_dir("{$kitHome}/{$rel}")) {
         continue;
     }
     $want = (string) file_get_contents("{$kitHome}/{$rel}");
+    $got = is_file("{$homeE}/{$rel}") ? (string) file_get_contents("{$homeE}/{$rel}") : null;
     if ($rel === 'settings.php') {
         $want = str_replace(["'editorUrl' => '',", "'siteUrl' => '',", "'siteDir' => '',"], ["'editorUrl' => 'http://localhost:8091/',", "'siteUrl' => 'http://localhost:8092/',", "'siteDir' => '/srv/wge/e/public_html',"], $want);
     }
-    $same = $same && is_file("{$homeE}/{$rel}") && (string) file_get_contents("{$homeE}/{$rel}") === $want;
+    if ($rel === 'checksums.json' && $got !== null) {
+        [$want, $got] = [$withoutMade($want), $withoutMade($got)];
+    }
+    if ($got !== $want) {
+        $differ[] = $rel;
+    }
 }
 $extra = array_values(array_filter(array_diff(tree($homeE), tree($kitHome)), static fn (string $r): bool => !str_starts_with($r, 'data/')));
-check($same && $extra === [], 'E: the folder put in place is build-rental\'s, but settings.php\'s three values' . ($extra === [] ? '' : ': more ' . json_encode($extra)));
+check($differ === [] && $extra === [], 'E: the folder put in place is build-rental\'s, but settings.php\'s three values' . ($differ === [] ? '' : ': differ ' . json_encode($differ)) . ($extra === [] ? '' : ': more ' . json_encode($extra)));
+// The security status (security-status.md) finds nothing in what the installer put: cron, as the
+// operator registers it (the web server's user), checks the files against the kit's list.
+$cronE = proc_open(['runuser', '-u', 'www-data', '--', PHP_BINARY, '/srv/wge/e/cms/index.php', '--cron'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipesE);
+$cronOutE = stream_get_contents($pipesE[1]) . stream_get_contents($pipesE[2]);
+$cronCodeE = proc_close($cronE);
+$stateE = json_decode((string) @file_get_contents("{$homeE}/data/integrity.json"), true);
+check($cronCodeE === 0 && ($stateE['findings'] ?? null) === [] && ($stateE['known'] ?? 0) > 50, 'E: cron checks what the installer put against the kit\'s list, and finds nothing: ' . json_encode([$cronCodeE, $cronOutE, array_intersect_key($stateE ?? [], ['by' => 1, 'known' => 1, 'findings' => 1])]));
 $index = str_replace("'/wge-installer-home'", "'/../" . basename($homeE) . "'", (string) file_get_contents('/tmp/kit/public/index.php'));
 check((string) file_get_contents('/srv/wge/e/cms/index.php') === $index, 'E: index.php is build-rental\'s, with the way to the folder');
 check(is_file("{$homeE}/data/first-admin.txt") && trim((string) file_get_contents("{$homeE}/data/first-admin.txt")) === $doneE['passphrase'], 'E: the passphrase handed over is the one in first-admin.txt');

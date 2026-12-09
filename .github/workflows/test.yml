@@ -65,6 +65,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-notfound.php
       - name: Search Console and Google Analytics tests (the token, the tag, where the site may run scripts)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-analytics.php
+      - name: Security status tests (WGE's own files checked, moved aside and back; Cache-Control everywhere)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-security.php
       - name: Media tests (the uploaded files listed, where each is used, taking away the unused)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-media.php
       - name: Categories and tags tests (a blog's, their pages, the import's functions)

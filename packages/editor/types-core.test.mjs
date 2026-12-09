@@ -217,7 +217,7 @@ test('a refusal said on its part in the form\'s words; the server\'s own where t
     assert.doesNotMatch(words, /\b(?:text|longtext|choice|image|url|int|ref|values|i18n|types?)\b/, `${c.key}: ${words}`);
   }
   assert.equal(refusalWords(placeOf('types'), { reason: 'types-invalid', key: 'types', message: 'types: 型「stall」は、出店 の型と同じ名前です' }, form), '型「stall」は、出店 の型と同じ名前です');
-  assert.match(said('types[0].color'), /扱えない設定があります（types\[0\]\.color）/);
+  assert.match(said('types[0].color'), /扱えない設定があります（設定名: types\[0\]\.color）/);
   assert.equal(refusalWords(placeOf(undefined), { reason: 'types-invalid', message: 'types はオブジェクトです' }, form), 'types はオブジェクトです');
 });
 
@@ -225,4 +225,5 @@ test('the words of a type and a field without a name yet', () => {
   assert.equal(typeWords({ label: ' 出展 ' }), '出展');
   assert.equal(typeWords({ label: '' }), '（名前の無いデータの種類）');
   assert.equal(fieldWords({ label: '', type: 'image' }), '（名前の無い画像の項目）');
+  assert.equal(fieldWords({ label: '', type: 'text' }), '（名前の無い 1 行テキストの項目）');
 });
