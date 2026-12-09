@@ -106,6 +106,8 @@ final class SiteSource
      */
     private const MEDIA_IN_SOURCE = '#\.\.\\\\?/media\\\\?/([0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf))#';
     private const MEDIA_FILE = '#^media/([0-9a-f]{16})\.(jpg|png|gif|webp|pdf)$#D';
+    /** An attribute's or a field's whole value naming a picture or a PDF the editor sent. */
+    private const MEDIA_REF = '#^\.\./media/([0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf))$#D';
     /** The files of settings, put in for reading; never put back (site-export.md §4.4). */
     private const SETTINGS = ['site.json', 'theme.json', 'types.json', 'design.json'];
     private const README = 'README.txt';
@@ -116,6 +118,8 @@ final class SiteSource
 
     /** @var \Closure(): int */
     private \Closure $now;
+    /** @var array<string, list<string>>|null the attributes that link (of type url or embed), by component */
+    private ?array $linkAttrs = null;
 
     public function __construct(
         private readonly Api $api,
@@ -151,13 +155,16 @@ final class SiteSource
     /**
      * One of the ways, after Standalone let an admin in: $what is "" (what the screen needs to know),
      * export, check or import. An export that is made answers [200, {zip, filename, skipped}], which
-     * Standalone sends as the file; every other answer is JSON. Put back, the answer's results say for
-     * each file the way of Api it went through and its status ("api", "status"), for the record.
+     * Standalone sends as the file; every other answer is JSON. Put back, $record is told of each
+     * file as soon as it is written (the way of Api it went through and its status), so the record
+     * of changes has it however the put back ends (review 2026-12-10); the answer's results say them
+     * too ("api", "status").
      *
      * @param array<string, string> $headers the request's, lower-case names (host and x-svc-actor are passed on to Api)
+     * @param (\Closure(string, int): void)|null $record
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function handle(string $method, string $what, string $body, array $headers): array
+    public function handle(string $method, string $what, string $body, array $headers, ?\Closure $record = null): array
     {
         if ($what === '') {
             return $method === 'GET' ? [200, $this->info()] : [405, ['ok' => false, 'reason' => 'method']];
@@ -205,7 +212,7 @@ final class SiteSource
         if (!hash_equals($plan['hash'], $expected)) {
             return [409, ['ok' => false, 'reason' => 'plan-changed'] + self::said($plan)];
         }
-        return [200, ['ok' => true] + $this->apply($plan, $headers)];
+        return [200, ['ok' => true] + $this->apply($plan, $headers, $record)];
     }
 
     /**
@@ -690,13 +697,17 @@ final class SiteSource
             }
             $items[] = $judged;
         }
-        // A picture or PDF is added only when a file put back or a page of the site uses it (review
-        // 2026-12-10: never a file nothing links to, which would sit in the site's folder unseen).
+        // A picture or PDF is added only when a file put back or a page of the site links to it, as
+        // the parser reads it (review 2026-12-10: never a file nothing links to, which would sit in
+        // the site's folder unseen; a name in a text or a comment is no link). Which files put back
+        // use each is kept: put back, it is added only once one of them is written (apply).
         $used = $server['media'];
+        $by = [];
         foreach ($items as $it) {
             if (in_array($it['state'], ['change', 'new'], true)) {
                 foreach ($it['_refs'] ?? [] as $name) {
                     $used[$name] = true;
+                    $by[$name][] = $it['_file'];
                 }
             }
         }
@@ -706,7 +717,9 @@ final class SiteSource
                 : ($item !== null && !(is_string($item['sha256'] ?? null) && preg_match(self::MEDIA_FILE, $file) === 1) ? ['file' => $file, 'kind' => 'media', 'state' => 'unread', 'reason' => 'manifest-item']
                 : (preg_match(self::MEDIA_FILE, $file) === 1 ? $this->judgeMedia($file, $byName[$file], $read, $used) : ['file' => $file, 'state' => 'unread', 'reason' => 'unknown']));
             if ($judged['state'] === 'new') {
-                $adding[substr($file, strlen('media/'))] = true;
+                $name = substr($file, strlen('media/'));
+                $adding[$name] = true;
+                $judged += ['_by' => $by[$name] ?? [], '_server' => isset($server['media'][$name])];
             }
             $items[] = $judged;
         }
@@ -772,22 +785,22 @@ final class SiteSource
                 $entry = $this->data?->entryOf($id);
                 $drafts[$id] = ['sha' => hash('sha256', $source), 'revision' => (int) $r['draft_revision'], 'bom' => str_starts_with($source, self::BOM), 'cr' => str_contains($source, "\r")]
                     + ($entry !== null ? ['title' => Data::titleOf($this->data->type($entry[0]), $source)] : []);
-                foreach (self::mediaIn($source) as $name) {
+                foreach ($this->refsIn($id, $source) as $name) {
                     $media[$name] = true;
                 }
             }
             // What is published and what will be at its time (Media::uses reads them too, with the
             // versions of before: a file only those use is not added back).
-            $q = $this->db->query('SELECT v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published');
-            while (($source = $q->fetchColumn()) !== false) {
-                foreach (self::mediaIn((string) $source) as $name) {
+            $q = $this->db->query('SELECT p.id, v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published');
+            while (($r = $q->fetch(PDO::FETCH_NUM)) !== false) {
+                foreach ($this->refsIn((string) $r[0], (string) $r[1]) as $name) {
                     $media[$name] = true;
                 }
             }
             if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schedules'")->fetchColumn() !== false) {
-                $q = $this->db->query('SELECT source FROM schedules');
-                while (($source = $q->fetchColumn()) !== false) {
-                    foreach (self::mediaIn((string) $source) as $name) {
+                $q = $this->db->query('SELECT page, source FROM schedules');
+                while (($r = $q->fetch(PDO::FETCH_NUM)) !== false) {
+                    foreach ($this->refsIn((string) $r[0], (string) $r[1]) as $name) {
                         $media[$name] = true;
                     }
                 }
@@ -932,7 +945,7 @@ final class SiteSource
         if (!hash_equals($sha, $draft['sha'])) {
             return $out + ['state' => 'conflict'];
         }
-        return $out + ['state' => 'change', '_file' => $file, '_norm' => $norm, '_sha' => $textSha, '_revision' => $draft['revision'], '_refs' => self::mediaIn($text)] + $this->metaNote($item, $id, $kind, $server);
+        return $out + ['state' => 'change', '_file' => $file, '_norm' => $norm, '_sha' => $textSha, '_revision' => $draft['revision'], '_refs' => $this->refsIn($id, $text)] + $this->metaNote($item, $id, $kind, $server);
     }
 
     /**
@@ -1024,7 +1037,7 @@ final class SiteSource
         if ($problem !== null) {
             return $out + ['state' => 'error', 'error' => $problem];
         }
-        $made = ['state' => 'new', '_file' => $file, '_norm' => [false, false], '_sha' => $textSha, '_refs' => self::mediaIn($text)];
+        $made = ['state' => 'new', '_file' => $file, '_norm' => [false, false], '_sha' => $textSha];
         if ($what[0] === 'page') {
             $id = self::pageIdFor($what[1], $taken);
             $made += ['id' => $id, 'path' => $what[1], 'title' => $this->titleIn($text, basename($what[1], '.html'))];
@@ -1036,7 +1049,7 @@ final class SiteSource
             $made += ['id' => $what[1]];
         }
         $taken[$made['id']] = true;
-        return $out + $made;
+        return $out + $made + ['_refs' => $this->refsIn($made['id'], $text)];
     }
 
     /** The parts a site may have: its header and footer, each other language's, and the page for addresses not found where there is one. */
@@ -1054,7 +1067,7 @@ final class SiteSource
 
     /**
      * A picture or a PDF: there already; or new when something uses it ($used: what a file put back
-     * or a page of the site names) and it is named by its content, as the editor's are
+     * or a page of the site links to, refsIn) and it is named by its content, as the editor's are
      * (Api::saveMedia). One nothing uses is not added (review 2026-12-10).
      */
     private function judgeMedia(string $file, array $entry, \Closure $read, array $used): array
@@ -1076,6 +1089,63 @@ final class SiteSource
             return $out + ['state' => 'unread', 'reason' => 'media'];
         }
         return $out + ['state' => 'new', '_file' => $file, '_sha' => hash('sha256', $bytes)];
+    }
+
+    /**
+     * The pictures and PDFs a source links to, as the parser reads it (second review 2026-12-10): in
+     * a page's, part's or post's source, the attributes of type url or embed (an Image's src and
+     * href, a Link's, Button's, NavLink's and Quote's, an Embed's src) whose whole value is
+     * ../media/<name>; in a thing's, its fields of type image. A name in a text, a heading, a comment
+     * or any other attribute links nothing; nor does a source that does not read (as Api would not
+     * take it). $id tells a thing (data-<type>-<name>) from the rest.
+     *
+     * @return list<string>
+     */
+    private function refsIn(string $id, string $source): array
+    {
+        $names = [];
+        $entry = $this->data?->entryOf($id);
+        if ($entry !== null) {
+            $type = $this->data->type($entry[0]);
+            $doc = json_decode($source, true);
+            $fields = is_array($doc) && is_array($doc['fields'] ?? null) ? $doc['fields'] : [];
+            foreach ($type['fields'] ?? [] as $name => $field) {
+                if (($field['type'] ?? null) === 'image' && is_string($fields[$name] ?? null) && preg_match(self::MEDIA_REF, $fields[$name], $m) === 1) {
+                    $names[$m[1]] = true;
+                }
+            }
+            return array_map('strval', array_keys($names));
+        }
+        try {
+            $doc = $this->format->parse($source);
+        } catch (SourceError) {
+            return [];
+        }
+        $this->linksIn($doc, $names);
+        return array_map('strval', array_keys($names));
+    }
+
+    /** @param array<string, true> $names the pictures and PDFs $node and those in it link to, added */
+    private function linksIn(\WebGenEngine\Source\Node $node, array &$names): void
+    {
+        if ($this->linkAttrs === null) {
+            $this->linkAttrs = [];
+            foreach ($this->format->schema()['components'] ?? [] as $component) {
+                foreach ($component['attributes'] ?? [] as $attribute) {
+                    if (in_array($attribute['type'] ?? null, ['url', 'embed'], true)) {
+                        $this->linkAttrs[$component['name']][] = $attribute['name'];
+                    }
+                }
+            }
+        }
+        foreach ($this->linkAttrs[$node->type] ?? [] as $attribute) {
+            if (is_string($node->props[$attribute] ?? null) && preg_match(self::MEDIA_REF, $node->props[$attribute], $m) === 1) {
+                $names[$m[1]] = true;
+            }
+        }
+        foreach ($node->children ?? [] as $child) {
+            $this->linksIn($child, $names);
+        }
     }
 
     /** A new page's id from its path, as the editor makes one (posts-core.mjs pageIdFor). */
@@ -1161,24 +1231,34 @@ final class SiteSource
     // ------------------------------------------------------------ putting it back (site-export.md §4.1)
 
     /**
-     * Writes what $plan says, one file at a time through Api, as the editor saves: pictures first,
-     * then things, parts, pages and posts. Each file is opened from the zip again and must be what the
-     * check judged. Each is done whole or not at all; one refused is said with why, and the rest go
-     * on (all of it is drafts: nothing on the site changes but the pictures added).
+     * Writes what $plan says, one file at a time through Api, as the editor saves: things, parts,
+     * pages and posts, then the pictures and PDFs. Each file is opened from the zip again and must be
+     * what the check judged. Each is done whole or not at all; one refused is said with why, and the
+     * rest go on (all of it is drafts: nothing on the site changes but the pictures added). A picture
+     * is added only when a file put back that uses it was written, or a page of the site uses it
+     * (second review 2026-12-10: one only a refused file used would sit in the site's folder unseen).
+     * $record is told of each file Api was asked to write, as soon as it answers.
+     *
+     * @param (\Closure(string, int): void)|null $record
      */
-    private function apply(array $plan, array $headers): array
+    private function apply(array $plan, array $headers, ?\Closure $record = null): array
     {
         $headers = ['x-wge-request' => '1', 'content-type' => 'application/json', 'host' => $headers['host'] ?? '', 'x-svc-actor' => $headers['x-svc-actor'] ?? ''];
         $call = function (string $path, array $body) use ($headers): array {
             return $this->api->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $headers);
         };
         $read = $plan['read'];
-        $order = ['media', 'entry', 'part', 'page', 'other', 'post'];
+        $order = ['entry', 'part', 'page', 'other', 'post', 'media'];
         $todo = array_values(array_filter($plan['items'], static fn (array $it): bool => in_array($it['state'], ['change', 'new'], true)));
         usort($todo, static fn (array $a, array $b): int => [array_search($a['kind'], $order, true), $a['file']] <=> [array_search($b['kind'], $order, true), $b['file']]);
         $results = [];
+        $written = [];
         foreach ($todo as $it) {
             $result = ['file' => Zip::display((string) $it['file']), 'kind' => $it['kind']] + array_intersect_key($it, ['id' => true, 'title' => true, 'path' => true]);
+            if ($it['kind'] === 'media' && !$it['_server'] && array_filter($it['_by'], static fn (string $f): bool => isset($written[$f])) === []) {
+                $results[] = $result + ['state' => 'failed', 'reason' => 'not-used'];
+                continue;
+            }
             $bytes = $read($it['_file']);
             $text = $it['kind'] === 'media' ? $bytes : self::normalize($bytes, ...$it['_norm']);
             $bytes = null;
@@ -1207,8 +1287,14 @@ final class SiteSource
                 $ok = $status === 200 && ($body['draft']['source'] ?? null) === $text && ($body['draft']['revision'] ?? null) === 0;
             }
             $text = null;
-            // The way of Api and its status, for the record of changes (Standalone writes one line each).
+            // The way of Api and its status, for the record of changes: told now, before the next file.
             $result += ['api' => $api, 'status' => $ok ? 200 : ($status === 200 ? 409 : $status)];
+            if ($record !== null) {
+                $record($api, $result['status']);
+            }
+            if ($ok) {
+                $written[$it['_file']] = true;
+            }
             $results[] = $result + ($ok ? ['state' => 'done'] : ['state' => 'failed', 'reason' => is_string($body['reason'] ?? null) ? $body['reason'] : 'failed'] + (isset($body['code']) ? ['error' => array_intersect_key($body, ['code' => true, 'line' => true, 'column' => true, 'field' => true])] : []));
         }
         $done = count(array_filter($results, static fn (array $r): bool => $r['state'] === 'done'));

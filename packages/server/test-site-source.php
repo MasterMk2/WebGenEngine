@@ -216,7 +216,10 @@ function makeSite(string $dir, array $screen, ?array $types, string $siteUrl = '
         [$status, $headers, $out] = $sa->handle($method, $target, is_string($body) ? $body : ($body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)), $h);
         return [$status, str_starts_with($headers['Content-Type'] ?? '', 'application/json') ? json_decode($out, true) : $out, $headers];
     };
-    return ['db' => $db, 'dir' => $dir, 'as' => $as, 'source' => static fn (): ?SiteSource => $source];
+    // The SiteSource of the last request (by reference: an arrow function would keep the null of now).
+    return ['db' => $db, 'dir' => $dir, 'as' => $as, 'source' => static function () use (&$source): ?SiteSource {
+        return $source;
+    }];
 }
 
 // ------------------------------------------------- part 1: every table is read or left out
@@ -826,6 +829,95 @@ $eDrafts = $e['db']->query('SELECT id, draft_source FROM pages')->fetchAll(PDO::
 check($status === 200 && $done === ['pages/frame-cms.wge' => 'done', 'pages/frame-editor.wge' => 'done'], 'put back: only the two the format let be (drafts; the editor\'s answers are the guard there): ' . json_encode($result, JSON_UNESCAPED_UNICODE));
 check($eDrafts['top'] === "<Heading level=\"1\">合成のトップ</Heading>\n" && !isset($eDrafts['frame-dots']) && !isset($eDrafts['frame-reserved']) && !isset($eDrafts['part-header']) && array_filter($eDrafts, static fn (string $s): bool => str_contains($s, '..') || str_contains($s, '_wge') || str_contains($s, '/./')) === [], 'what was refused is nowhere: the top page as it was, no page or part made of it');
 $e = $eAdmin = null;
+
+// ------------------------------------------------- part 10: what the second review found (2026-12-10)
+
+// Mid-3, the rest: a picture or PDF is used when the parser reads it in an attribute that links (an
+// Image's src, a Link's href, ...) or in a thing's image field; words in a text or a comment are no use.
+$u = makeSite($tmp . '/linked', ['name' => '合成の祭', 'blogTitle' => '合成のブログ'], null);
+$uAdmin = static fn (string $method, string $t, mixed $b = null): array => ($u['as'])('admin', $method, $t, $b);
+$uAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[, $uZip] = $uAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$file = static fn (string $bytes, string $ext): string => substr(hash('sha256', $bytes), 0, 16) . '.' . $ext;
+$inText = "%PDF-1.4\n合成 1: named in a text\n%%EOF\n";
+$inComment = "%PDF-1.4\n合成 2: named in a comment\n%%EOF\n";
+$inHeading = "%PDF-1.4\n合成 3: named in a part's heading\n%%EOF\n";
+$linked = "%PDF-1.4\n合成 4: a link's href\n%%EOF\n";
+$pictured = $png . '合成 5';
+$uFiles = unzip($uZip) + [
+    'media/' . $file($inText, 'pdf') => $inText, 'media/' . $file($inComment, 'pdf') => $inComment, 'media/' . $file($inHeading, 'pdf') => $inHeading,
+    'media/' . $file($linked, 'pdf') => $linked, 'media/' . $file($pictured, 'png') => $pictured,
+    'pages/notes.wge' => "<Heading level=\"1\">メモ</Heading>\n<Text>../media/" . $file($inText, 'pdf') . "</Text>\n<!-- ../media/" . $file($inComment, 'pdf') . " -->\n",
+    'parts/footer.wge' => "<Heading level=\"2\">../media/" . $file($inHeading, 'pdf') . "</Heading>\n",
+    'pages/papers.wge' => "<Heading level=\"1\">資料</Heading>\n<Text><Link href=\"../media/" . $file($linked, 'pdf') . "\">資料</Link></Text>\n<Image src=\"../media/" . $file($pictured, 'png') . "\" alt=\"合成\" />\n",
+];
+[$status, $body] = $uAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($uFiles))]);
+$ui = byFile($body);
+$mediaStates = [];
+foreach ([$file($inText, 'pdf') => 'text', $file($inComment, 'pdf') => 'comment', $file($inHeading, 'pdf') => 'heading', $file($linked, 'pdf') => 'link', $file($pictured, 'png') => 'image'] as $name => $how) {
+    $mediaStates[$how] = ($ui['media/' . $name]['state'] ?? '?') . ':' . ($ui['media/' . $name]['reason'] ?? '');
+}
+check($mediaStates === ['text' => 'kept:unused', 'comment' => 'kept:unused', 'heading' => 'kept:unused', 'link' => 'new:', 'image' => 'new:'], 'a file named in a text, a comment or a heading is not used; a Link\'s href and an Image\'s src are: ' . json_encode($mediaStates));
+[$status, $res] = $uAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($uFiles)), 'plan' => $body['plan'] ?? '']);
+$uWritten = array_map('basename', glob($u['dir'] . '/site/media/*') ?: []);
+sort($uWritten);
+$uWant = [$file($linked, 'pdf'), $file($pictured, 'png')];
+sort($uWant);
+check($uWritten === $uWant, 'put back: only the linked PDF and the picture are in the site\'s media/: ' . json_encode($uWritten));
+// A thing's image field uses its picture; its text field does not.
+$ut = makeSite($tmp . '/linked-data', ['name' => '合成の祭'], ['version' => 1, 'types' => [['id' => 'exhibitor', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text'], ['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image']]]]]);
+($ut['as'])('admin', 'POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[, $utZip] = ($ut['as'])('admin', 'POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$logo = $png . '合成のロゴ';
+$named2 = $png . '合成の名前に書いただけ';
+$utFiles = unzip($utZip) + ['media/' . $file($logo, 'png') => $logo, 'media/' . $file($named2, 'png') => $named2,
+    'data/exhibitor/chorus.json' => json_encode(['v' => 1, 'fields' => ['name' => '../media/' . $file($named2, 'png'), 'logo' => '../media/' . $file($logo, 'png')]], JSON_PRETTY_PRINT) . "\n"];
+[, $body] = ($ut['as'])('admin', 'POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($utFiles))]);
+$uti = byFile($body);
+check(($uti['data/exhibitor/chorus.json']['state'] ?? null) === 'new' && ($uti['media/' . $file($logo, 'png')]['state'] ?? null) === 'new' && ($uti['media/' . $file($named2, 'png')]['reason'] ?? null) === 'unused', 'a thing: its image field\'s picture is used, a picture named in its text field is not: ' . json_encode(array_map(static fn ($i) => [$i['state'], $i['reason'] ?? $i['error'] ?? null], $uti), JSON_UNESCAPED_UNICODE));
+
+// The picture is added after what uses it, and only when that was written: a post Api refuses when
+// written (a blog's folder for categories, once there are some; the check cannot tell) adds nothing.
+$uAdmin('POST', '/api/terms', ['kind' => 'category', 'name' => '合成のお知らせ']);
+$refusedPic = $png . '合成 6: only a refused post uses it';
+$keptPic = $png . '合成 7: a written post uses it';
+$uFiles2 = unzip($uZip) + ['media/' . $file($refusedPic, 'png') => $refusedPic, 'media/' . $file($keptPic, 'png') => $keptPic,
+    'posts/category.wge' => "<Heading level=\"1\">カテゴリの記事</Heading>\n<Image src=\"../media/" . $file($refusedPic, 'png') . "\" alt=\"合成\" />\n",
+    'posts/hello.wge' => "<Heading level=\"1\">こんにちは</Heading>\n<Image src=\"../media/" . $file($keptPic, 'png') . "\" alt=\"合成\" />\n"];
+[, $body] = $uAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($uFiles2))]);
+$ui2 = byFile($body);
+check(($ui2['posts/category.wge']['state'] ?? null) === 'new' && ($ui2['media/' . $file($refusedPic, 'png')]['state'] ?? null) === 'new', 'the check: the post at the categories\' folder and its picture look new (Api refuses it only when written)');
+$auditBefore = count(file($u['dir'] . '/audit.jsonl') ?: []);
+[$status, $res] = $uAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($uFiles2)), 'plan' => $body['plan'] ?? '']);
+$byResult = [];
+foreach ($res['results'] ?? [] as $r) {
+    $byResult[$r['file']] = $r['state'] . ':' . ($r['reason'] ?? '');
+}
+check(($byResult['posts/category.wge'] ?? null) === 'failed:reserved-id' && ($byResult['media/' . $file($refusedPic, 'png')] ?? null) === 'failed:not-used' && ($byResult['media/' . $file($keptPic, 'png')] ?? null) === 'done:' && !is_file($u['dir'] . '/site/media/' . $file($refusedPic, 'png')) && is_file($u['dir'] . '/site/media/' . $file($keptPic, 'png')), 'put back: the refused post\'s picture is not added (not-used); the written post\'s is: ' . json_encode($byResult));
+$newLines = array_map(static fn (string $l): string => (string) (json_decode($l, true)['path'] ?? ''), array_slice(file($u['dir'] . '/audit.jsonl', FILE_IGNORE_NEW_LINES) ?: [], $auditBefore));
+check(array_search('/api/pages/hello/load', $newLines, true) < array_search('/api/media', $newLines, true), 'the record says the post was written before its picture: ' . json_encode($newLines));
+
+// Low-5, the rest: each file put back is in the record as it is written, not when all are done, so
+// what was written is there however the put back ends.
+$w = makeSite($tmp . '/recorded', ['name' => '合成の祭'], null);
+$wAdmin = static fn (string $method, string $t, mixed $b = null): array => ($w['as'])('admin', $method, $t, $b);
+$wAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[, $wZip] = $wAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$wFiles = unzip($wZip) + ['pages/one.wge' => "<Heading level=\"1\">一</Heading>\n", 'pages/two.wge' => "<Heading level=\"1\">二</Heading>\n"];
+[, $body] = $wAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($wFiles))]);
+$lines = [];
+$crashed = null;
+try {
+    // A record that stops the put back once it has noted the first file (as a crash would).
+    ($w['source'])()->handle('POST', 'import', json_encode(['zip' => base64_encode(zipOf($wFiles)), 'plan' => $body['plan'] ?? '']), ['host' => $host, 'x-svc-actor' => ''], static function (string $api, int $status) use (&$lines): void {
+        $lines[] = [$api, $status];
+        throw new \RuntimeException('stopped after the first file');
+    });
+} catch (\RuntimeException $e) {
+    $crashed = $e->getMessage();
+}
+$written = $w['db']->query("SELECT id FROM pages WHERE id IN ('one', 'two') ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+check($crashed === 'stopped after the first file' && $lines === [['/api/pages/one/load', 200]] && $written === ['one'], 'the record is told of each file as it is written: stopped after the first, that one is in it: ' . json_encode([$crashed, $lines, $written]));
 
 echo 'php ' . PHP_VERSION . ' (site source): ' . $passed . ' passed, ' . count($failures) . " failed\n";
 foreach ($failures as $f) {
