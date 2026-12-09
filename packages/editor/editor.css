@@ -1045,6 +1045,38 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* The lists' and the admins' pages: their many ways in wrap onto more rows on a narrow screen, each kept whole. */
 .posts-body .toolbar .group.end { flex-wrap: wrap; row-gap: 2px; }
 .posts-body .toolbar .group.end > .link { white-space: nowrap; }
+/* The security status (security.html, docs/design/security-status.md): items by what they need, the level in words. */
+.sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.sec-head h1 { margin: 0; font-size: 20px; }
+.sec-head button[hidden] { display: none; }
+.sec-summary { font-weight: 600; color: var(--text); }
+.sec-summary.alert { color: var(--danger); }
+.sec-group { display: grid; gap: 8px; }
+.sec-group[hidden] { display: none; }
+.sec-group h2 { margin: 0; font-size: 16px; }
+.sec-list { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.sec-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.sec-item:first-child { border-top: 0; }
+.sec-level { align-self: start; min-width: 4em; padding: 1px 8px; border: 1px solid currentColor; border-radius: 999px; font-size: 12px; font-weight: 700; text-align: center; white-space: nowrap; }
+.sec-item.alert .sec-level { color: var(--danger); background: #fdecea; }
+.sec-item.notice .sec-level { color: var(--warn); background: #fff4e5; }
+.sec-item.ok .sec-level { color: var(--ok); background: #e8f5ec; }
+.sec-body { min-width: 0; display: grid; gap: 4px; }
+.sec-body h3 { margin: 0; font-size: 14px; }
+.sec-body h4 { margin: 8px 0 0; font-size: 13px; }
+.sec-body p { margin: 0; }
+.sec-findings { list-style: none; margin: 4px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; }
+.sec-findings li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.sec-findings li:first-child { border-top: 0; }
+.sec-finding { display: grid; gap: 2px; min-width: 0; flex: 1 1 16em; }
+.sec-where { overflow-wrap: anywhere; }
+.sec-path { font-family: var(--mono); font-size: 13px; }
+.sec-what { font-weight: 600; }
+.sec-findings button { min-height: 32px; }
+.sec-findings button.danger { border-color: var(--danger); }
+.sec-move-status:empty { display: none; }
+.sec-move-status:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toolbar .security-mark.alert { padding: 2px 8px; border-radius: 999px; background: #fdecea; color: var(--danger); font-weight: 700; }
 /* The uploaded files (media.md §4): the window to choose one and the media page. Tiles are squares of
    104px and more (a finger's), the picture whole inside (a logo's edges are not cut), its box kept
    before it loads; the name in two lines at most. */

@@ -4,7 +4,7 @@
 
 export const ROLE_NAMES = { admin: '管理者', editor: '編集者', writer: '書き手' };
 // Where the sign-in page may go after: the editor's own pages only, never another site.
-const PAGES = /^(?:index|posts|account|operations|inquiries|design|settings|theme|types|terms|media)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
+const PAGES = /^(?:index|posts|account|operations|inquiries|design|settings|theme|types|terms|media|security)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 
 // The account signed in, once ping has said who (null: no accounts here, or not yet known).
@@ -109,6 +109,8 @@ export function showAccount(a, { beforeSignOut } = {}) {
   });
   box.append(who, out);
   document.querySelector('.toolbar')?.append(box);
+  // The way to the security status, with a mark while something needs doing (security-status.md §2).
+  if (a.can.includes('admin')) import('./security-ui.mjs').then((m) => m.securityMark()).catch(() => {});
 }
 
 /** The account signed in, or null. */

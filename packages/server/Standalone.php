@@ -112,6 +112,10 @@ final class Standalone
         ['POST', '#^/api/account/second-factor/(?:begin|confirm|recovery-codes|remove)$#D', 'signed-in'],
         ['POST', '#^/api/account/sessions/(?:' . Accounts::SESSION_ID . '/end|end-others)$#D', 'signed-in'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/second-factor$#D', 'admin'],
+        // The security status and WebGenEngine's own files (Security.php, security-status.md): admins
+        // only. Moving a file aside and back asks the admin to confirm who they are, as §10.6.
+        ['GET', '#^/api/security(?:/summary)?$#D', 'admin'],
+        ['POST', '#^/api/security/quarantine(?:/[0-9a-f]{16}/restore)?$#D', 'admin'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -239,6 +243,8 @@ final class Standalone
          * checked) are turned on where the site shares the editor's origin too (§8.3); null: none
          */
         private readonly ?Plugins $plugins = null,
+        /** The security status (security-status.md); null: those ways answer 404 */
+        private readonly ?Security $security = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -542,6 +548,17 @@ final class Standalone
         // The site's settings, theme and data types (site-settings.md): written, and every published page again.
         if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types)$#D', $target, $m) === 1) {
             [$status, $reply] = $this->siteAdmin->handle($method, $m[1], $body);
+            return self::json($status, $reply);
+        }
+        // The security status (security-status.md): moving a file aside or back is weighty (§10.6).
+        if ($target === '/api/security' || str_starts_with($target, '/api/security/')) {
+            if ($this->security === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            if ($method === 'POST' && !$this->accounts->identityConfirmed((string) $token)) {
+                return self::failed('reauth', 403);
+            }
+            [$status, $reply] = $this->security->handle($method, $target, $body, (string) $account['name']);
             return self::json($status, $reply);
         }
         if (str_starts_with($target, '/api/')) {
