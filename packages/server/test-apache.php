@@ -350,6 +350,20 @@ http('POST', "{$b}/cms/api/pages/clash/load", ['initialSource' => $cmsPage, 'met
 check($editorStatus === 302 && ($headers['location'] ?? '') === '/cms/editor/' && !str_contains($pageBody, 'エディタの場所のページ'), "B: a page published at cms/index.html ({$status}) does not hide the editor; the page is not seen ({$pageStatus})");
 [$status] = http('GET', "{$b}/cms/editor/");
 check($status === 200, 'B: and the editor still opens');
+// A page's Embed may name the editor's folder (the format does not know where the editor is), but the
+// editor is put in no frame, not even by the site's pages on its origin: every answer says so, signed
+// in or not (rendering.md §7.2, standalone.md §4.10).
+$embedPage = "<Section>\n  <Embed src=\"/cms/editor/login.html\" title=\"合成の埋め込み\" />\n</Section>\n";
+http('POST', "{$b}/cms/api/pages/embeds/load", ['initialSource' => $embedPage, 'meta' => ['title' => '埋め込み', 'path' => 'embeds.html']], $as);
+[$status, , $body] = http('POST', "{$b}/cms/api/pages/embeds/publish", ['revision' => 0], $as);
+[$pageStatus, , $pageBody] = http('GET', "{$b}/embeds.html");
+check($status === 200 && $pageStatus === 200 && str_contains($pageBody, '<iframe class="wge-embed" src="cms/editor/login.html" title="合成の埋め込み" loading="lazy"></iframe>'), "B: a page with an Embed of the editor's folder is published ({$status} {$pageStatus} {$body})");
+foreach (['/cms/editor/index.html', '/cms/editor/login.html', '/cms/editor/editor.mjs', '/cms/api/ping', '/cms/', '/cms/editor/none.html', '/cms/api/none'] as $path) {
+    foreach ([[], ['Cookie' => (string) $cookieB]] as $signedIn) {
+        [$status, $headers] = http('GET', $b . $path, null, $signedIn);
+        check(($headers['x-frame-options'] ?? null) === 'DENY' && ($headers['content-security-policy'] ?? null) === "frame-ancestors 'none'", "B: {$path} is put in no frame" . ($signedIn === [] ? '' : ', signed in') . " ({$status} " . ($headers['x-frame-options'] ?? '-') . ' / ' . ($headers['content-security-policy'] ?? '-') . ')');
+    }
+}
 
 // ------------------------------------------------- B: the page for addresses not found (site.md §11)
 

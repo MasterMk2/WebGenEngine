@@ -114,11 +114,17 @@ final class Standalone
         ['POST', '#^/api/users/' . Accounts::NAME . '/second-factor$#D', 'admin'],
     ];
 
-    /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
+    /**
+     * On every answer. PHP's answers are never kept by a cache in front (requirements R6). None is
+     * put in a frame, not even by a page of the editor's own origin: where the site shares it (§8.1
+     * B), a published page's Embed could otherwise show the editor, signed in, inside the page
+     * (rendering.md §7.2). The editor's own previews are srcdoc frames, which these do not stop.
+     */
     private const HEADERS = [
         'Cache-Control' => 'no-store, private',
         'X-Content-Type-Options' => 'nosniff',
-        'X-Frame-Options' => 'SAMEORIGIN',
+        'X-Frame-Options' => 'DENY',
+        'Content-Security-Policy' => "frame-ancestors 'none'",
         'Referrer-Policy' => 'same-origin',
     ];
 

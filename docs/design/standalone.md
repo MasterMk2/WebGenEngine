@@ -162,7 +162,8 @@ server.md §2.2 の `X-WGE-Request: 1` と `application/json` を、`Api` の道
 
 ### 4.10 そのほか
 
-- すべての答えに `Cache-Control: no-store, private`（R6）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy: same-origin`
+- すべての答えに `Cache-Control: no-store, private`（R6）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Content-Security-Policy: frame-ancestors 'none'`、`Referrer-Policy: same-origin`
+  - 枠は 2026-12-10 まで `SAMEORIGIN` だった。同じオリジンの置き方（§8.1 の B）では、公開ページの `Embed`（`/cms/editor/…`）が、ログイン中の人の編集画面を枠に入れて見せられたため、同じオリジンのページからも断る（rendering.md §7.2）。エディタが使う枠（プレビューなど）はどれも `srcdoc` なので、この見出しでは止まらない（Chromium で確かめた）
 - 入口は PHP のエラーを答えに出さない（`display_errors=0`。ファイルの場所や設定が出るため）
 - 利用者の名前は英小文字・数字・`-`・`_` の 32 文字まで。打つときの大文字は小文字にする
 - 管理者は自分を無効にできず、自分のパスワードを管理者の道で変えられない（いまのパスワードが要る道を使う）。**有効な管理者が 0 人になる変更は断る**（役割の変更も無効化も。数えることと書くことを 1 つの書き込みの錠の中で行う）
@@ -205,7 +206,7 @@ wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standal
 - §4.7 の短い窓（公開中かを確かめてから題名を書くまで）
 - ~~自分のセッションの一覧と「ほかの端末をすべてログアウト」~~ → §10.5 で入れた
 - 利用者を消すこと（いまは無効にするだけ）
-- エディタの画面の CSP（いまは `frame-ancestors` 相当の `X-Frame-Options` だけ）
+- エディタの画面の CSP（いまは `frame-ancestors 'none'` と `X-Frame-Options: DENY` だけ。2026-12-10）
 - 全体の制限が、だれでも全員を締め出せる手段になること（§4.4）。IP を信じられる置き方が決まれば、IP ごとの制限を足せる
 
 ## 8. レンタルサーバーに置く（2026-11-30）
@@ -228,6 +229,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - B は 1 契約 1 ドメインで分けられないとき。編集画面は `/cms` の下の道だけを読み、前置きを外してから表（§3）を引く。`/cms` と `/cms/` は `/cms/editor/` へ送る
 - フォルダに置くときの Cookie は `Path=/cms/` で、名前は `__Secure-wge-session`（`__Host-` は `Path=/` が条件のため）。根に置くときは今までどおり `__Host-wge-session`
 - **Cookie の Path は守りの境界ではない。** 同じオリジンのページは、`iframe` などを使えば Path の違う Cookie の付く要求も出せる。B で守りになるのは、公開ページでスクリプトを動かさないこと（§8.3）と、無害化（rendering.md §7）
+- **B では、公開ページの枠に編集画面を入れさせない（2026-12-10）。** `Embed` の「このサイトのページ」は `/cms/editor/…` も書ける（形式は編集画面の場所を知らない）。編集画面のすべての答えが、同じオリジンのページの枠にも入らないと言う（§4.10）。形式は `.`・`..` の階層と `_wge` を断り、サイトがサブフォルダにあっても埋め込みがサイトの外へ出ないようにした（rendering.md §7.2）
 - `siteDir` を編集画面の公開フォルダ（または WGE のフォルダ）と同じにすると、起動しない（503。理由はエラーログ）。公開サイトの区画が編集画面の区画に置き換わり、`index.php` が拒否されて画面から直せなくなるため。1 ドメインの契約で編集画面を根に置き、`siteDir` も同じ `public_html` にする間違いを止める
 - WGE のフォルダ（本体・設定・データ）は、公開フォルダの外を既定にする。**名前は外に置くときも乱数（`wge-` と 16 桁）にし、フォルダと `data/` の両方に `.htaccess` の拒否を必ず入れる**（R7：置き場所にかかわらず。ロリポップでは外が別のドメインの公開領域になりうる）
 - 外に置けない契約では、`--inside` で作った一式で WGE のフォルダを編集画面の公開フォルダの中に置く。そのときも中身は配られない（§8.2、§8.6）
@@ -330,6 +332,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
     - 根で公開ページが取れる。プラグインのスクリプトは 409 `same-origin`。運営者が `sameOriginScripts` を `true` にすると有効にでき、スクリプトが配られる
     - 設置のあとに公開サイトの根に置かれた `.php`・`.phtml` は動かない（設置のときは、編集画面のフォルダを除けばスクリプトが無かったので区画を書いた）
     - `cms/index.html` を書き出し先にしたページを公開しても、`/cms/` は編集画面へ送り、ページは見えない
+    - （2026-12-10）`/cms/editor/login.html` を埋め込んだページを公開でき、`<iframe src="cms/editor/login.html">` が書き出される。`/cms/editor/…`・`/cms/api/…`・`/cms/` の答えは、ログインの前もあとも `X-Frame-Options: DENY` と `frame-ancestors 'none'`。同じ形（ポート 8651、2 段階認証は任意）を Playwright の Chromium で開き、直す前はログイン中の管理者の編集画面と ping の答えが枠に出ること、直したあとは 4 つの枠がどれも断られて空になること（コンソールに `frame-ancestors` の違反）を見た
   - **C**（編集画面 `localhost:8085` の公開フォルダが、公開サイト `localhost:8084` の公開フォルダの中の `cms/`。WGE のフォルダはその隣＝サイトの公開フォルダの中。サブドメインがこうなる契約の形）
     - サイトのアドレスから WGE のフォルダ（sqlite・合言葉・設定・PHP・フォルダそのもの）は 403 か 404。そこに置いた `index.php` も動かない
     - サイトのアドレスで `/cms/`・`/cms/editor/`・`/cms/api/ping` を開いても、編集画面としては答えない（`Host` が違う）
