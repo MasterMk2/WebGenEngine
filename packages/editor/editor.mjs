@@ -258,9 +258,14 @@ function status(message, tone = '', actions = []) {
   })));
 }
 
-function describeError(e) {
+// `field` ({ name, words }): a value refused from a field of the settings is said by the field's name on
+// the screen, not by the source's attribute ("src には…" → "「埋め込むアドレス」には…").
+function describeError(e, field = null) {
   if (e instanceof SourceError) return `${e.line} 行 ${e.column} 列: ${e.message.replace(/^\S+ \(\d+:\d+\) /, '')}`;
-  if (e instanceof EditError) return e.message.replace(/^E_\w+ /, '');
+  if (e instanceof EditError) {
+    const words = e.message.replace(/^E_\w+ /, '');
+    return field && words.startsWith(`${field.name} `) ? `「${field.words}」${words.slice(field.name.length + 1)}` : words;
+  }
   return String(e?.message ?? e);
 }
 
@@ -324,8 +329,8 @@ function setSource(source, { fromGui = true, select } = {}) {
   render();
 }
 
-// Runs one edit operation on a fresh parse of the current source.
-function apply(op, select) {
+// Runs one edit operation on a fresh parse of the current source. `field`: see describeError.
+function apply(op, select, field = null) {
   // Typing not yet read (within the debounce) goes in first, so the GUI never overwrites it.
   if (textarea.value !== state.source) flushTyping();
   if (state.sourceError) {
@@ -343,7 +348,7 @@ function apply(op, select) {
     status('');
     return true;
   } catch (e) {
-    status(describeError(e), 'error');
+    status(describeError(e, field), 'error');
     return false;
   }
 }
@@ -2252,7 +2257,7 @@ function renderProps() {
   if (!node) {
     const p = document.createElement('p');
     p.className = 'empty';
-    p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと出る ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと出る ＋ で部品を追加できます。';
+    p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと表示される ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと表示される ＋ で部品を追加できます。';
     panel.append(p);
     return;
   }
@@ -2270,8 +2275,8 @@ function renderProps() {
   for (const attr of comp.attributes) {
     // A field shows what its kind uses (forms.md).
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
-    const set = (value) => apply((doc) => sf.edit.setProp(doc, path, attr.name, value), path);
     const words = ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
+    const set = (value) => apply((doc) => sf.edit.setProp(doc, path, attr.name, value), path, { name: attr.name, words });
     // A link's address (a button, a menu's item, a picture's): the site's pages to choose from (site.md §6.2).
     if (attr.name === 'href' && attr.type === 'url' && linkChoicesNow) {
       const picker = linkPicker({ id: `f-${attr.name}`, value: node.props[attr.name], choices: linkChoicesNow, optional: !attr.required, onChange: (v) => set(v === '' && !attr.required ? null : v) });
@@ -2300,7 +2305,7 @@ function renderProps() {
     panel.append(actions);
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'セルの文字は、プレビューのセルをクリックしてそのまま入力できます。行やセルを 1 つ追加するときは、選ぶと出る ＋ を使います。表を選んで「スマホ表示での形」を「項目名の下に内容を並べる」にすると、スマートフォンでは行ごとに見出しの下に内容を表示します。';
+    note.textContent = 'セルの文字は、プレビューのセルをクリックしてそのまま入力できます。行やセルを 1 つ追加するときは、選ぶと表示される ＋ を使います。表を選んで「スマホ表示での形」を「項目名の下に内容を並べる」にすると、スマートフォンでは行ごとに見出しの下に内容を表示します。';
     panel.append(note);
   }
   // What the site must have for each way a list is shown (data.md §9.2): said where it is chosen.
@@ -2963,7 +2968,24 @@ async function publish() {
     return;
   }
   const source = state.source;
-  const res = await store.publish(saving.revision);
+  let res = await store.publish(saving.revision);
+  // Saved in another tab since this one last saved (409 stale, with the draft there). The same text is
+  // published at its revision. Other text is chosen first, as when saving: the draft here then counts
+  // as not saved, so that keeping it sends it, and the next press publishes what is shown.
+  if (!res.ok && res.reason === 'stale' && typeof res.draft?.source === 'string' && Number.isInteger(res.draft.revision)) {
+    if (res.draft.source === source) {
+      Object.assign(saving, { revision: res.draft.revision, savedSource: source, savedAt: res.draft.savedAt ?? saving.savedAt });
+      res = await store.publish(saving.revision);
+    } else {
+      Object.assign(saving, { conflict: res.draft, savedSource: res.draft.source });
+      showSaveState('conflict');
+      status('別の画面でこのページが先に保存されたため、公開しませんでした。どちらの内容を残すか選んでから、もう一度「公開」を押してください', 'error', [
+        { label: 'そちらを読み込む', run: takeTheirs },
+        { label: 'こちらで上書きする', run: keepMine },
+      ]);
+      return;
+    }
+  }
   if (!res.ok) {
     if (res.reason === 'blocked') status(WAF_HELP, 'error');
     else if (res.reason === 'network') status('サーバーに接続できないため、公開できませんでした。接続を確認して、もう一度押してください', 'error');
