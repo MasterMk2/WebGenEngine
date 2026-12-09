@@ -1097,7 +1097,7 @@ function wgi_do_checked($in, $kit, $state)
         return wgi_fail(409, 'deny', '.htaccess でファイルを読み取れないようにする設定が効きませんでした。このサーバーでは、WebGenEngine のデータを安全に置けません。サーバー会社に、.htaccess が使えるか確認してください。', $state);
     }
     if (!$saw('site')) {
-        return wgi_fail(409, 'site-block', '公開サイト用の .htaccess の設定がエラーになりました。サーバー会社に、.htaccess で Options と FilesMatch が使えるか確認してください。', $state);
+        return wgi_fail(409, 'site-block', '公開サイト用の .htaccess の設定がエラーになりました。サーバー会社に、.htaccess で Options・FilesMatch・Header が使えるか確認してください。', $state);
     }
     if (!$saw('siteScript')) {
         return wgi_fail(409, 'site-script', '公開サイト用の .htaccess で、PHP などのスクリプトを止める設定が効きませんでした。このサーバーでは、公開サイトのフォルダに置かれたスクリプトが動いてしまいます。サーバー会社に、.htaccess で FilesMatch と Require が使えるか確認してください。', $state);
