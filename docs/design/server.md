@@ -152,6 +152,7 @@ WGE にまだログインがない間も、利用者のログインと権限を�
 ### 6.3 決めたこと
 
 - **公開サイトを前段のオリジンで配らない。** 利用者が書いた HTML が、前段の画面（ログインやほかの機能）と同じオリジンに載らないようにするため。公開サイトは別のオリジンの静的配信が配り、エディタはその URL を `/api/ping` で知る
+- **`X-Content-Type-Options: nosniff`（2026-12-10）。** 公開サイトは WGE が配らないので、静的配信の側で付ける（Caddy は `header X-Content-Type-Options nosniff`、nginx は `add_header X-Content-Type-Options nosniff always;`、Apache は単独の形の区画と同じ行。standalone.md §8.2）。アップロードした画像・PDF（`media/`）は中身の検査が先頭の印と PDF の末尾だけなので、HTML やスクリプトとして読まれないようにするため。WGE の入口（`trusted-front.php`）は、エディタのファイル・ソースの部品・API の JSON・署名の無い要求への断りを含め、すべての答えに付ける（それまでは `/media/` の画像と、非公開の版を見せる道だけ。見せる道の答えは自分でも付け、`header()` が置き換えるので 1 本。`test-edition-visibility.php` で確かめた）
 - **権限は前段が決める。** 前段は、編集（`load`・`draft`・版の読み出し）と公開（`publish`・`undo-publish`）を分けて許す。WGE は署名を確かめるだけで、役割は持たない
 - **断られたときの表示。** 前段が断るときは `wge: 1` と `ok: false`・`reason`（`forbidden`・`unauthenticated`・`unavailable` など）・`message` を返す。エディタは `message` をそのまま出し、`forbidden`・`unauthenticated` では保存を再試行しない。起動時の `/api/ping` が `ok: false` なら、ブラウザの中への保存に切り替えずに止まる
   - ページのエディタ（2026-11-30 に直した）: 起動時の `load` が断られたとき（前段の `forbidden`・`unauthenticated`・`unavailable` など、削除済み、答えが無い・WGE の形でない答え）も、ブラウザの中への保存に切り替えずに止まる。`message` があればそのまま、無ければエディタの文を出し、ページとソースを出さず（書けない）、ボタンを押せなくし、一覧へのリンクだけを残す。それまでは削除済みのとき以外「サーバーの保存先を開けなかったため、このブラウザの中に保存します（forbidden）」に切り替わり、断られた人が書けて、保存されたように見えていた。ブラウザの中への保存は、API の無いとき（`serve.mjs` で開いた、`/api/ping` が API の答えでない）だけ。保存が `unavailable` などで断られたときも `message` を出す（再試行は今までどおり続ける）

@@ -152,6 +152,56 @@
     <p class="posts-status" id="sessions-status" role="status" aria-live="polite"></p>
   </section>
 
+  <!-- One's e-mail notices (docs/design/mail.md §17); account-mail.mjs. -->
+  <section class="new-post account-section" id="mail-notices" aria-labelledby="mail-notices-title" hidden>
+    <h2 id="mail-notices-title">メール通知</h2>
+    <p class="posts-hint">新しい端末からのログインや公開の依頼を、メールでお知らせします。登録は任意です。</p>
+    <div class="mail-current">
+      <p id="mail-address-line"></p>
+      <button type="button" class="danger" id="mail-remove" hidden>メールアドレスを削除</button>
+    </div>
+    <p class="ops-banner" id="mail-not-ready" hidden></p>
+    <form class="signin-step" id="mail-address-form" novalidate>
+      <label for="mail-address" id="mail-address-label">メールアドレス</label>
+      <input id="mail-address" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" aria-describedby="mail-address-hint mail-address-error">
+      <p class="notify-error" id="mail-address-error"></p>
+      <div class="account-actions">
+        <button type="submit" class="primary">確認コードを送信</button>
+      </div>
+      <p class="posts-hint" id="mail-address-hint">入力したアドレスに確認コードを送信します。コードを入力すると、そのアドレスに通知が届くようになります。送信の前に、パスワードをもう一度確認します。</p>
+    </form>
+    <form class="signin-step password-ask" id="mail-code-form" novalidate hidden>
+      <p id="mail-pending"></p>
+      <label for="mail-code">メールに届いた確認コード（6 桁）</label>
+      <input id="mail-code" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" aria-describedby="mail-code-error">
+      <p class="notify-error" id="mail-code-error"></p>
+      <div class="account-actions">
+        <button type="submit" class="primary">確認</button>
+        <button type="button" id="mail-code-cancel">キャンセル</button>
+      </div>
+      <p class="posts-hint">メールが届かないときは、迷惑メールのフォルダを確認してください。キャンセルして、もう一度送信することもできます。</p>
+    </form>
+    <fieldset class="mail-choices" id="mail-choices" aria-describedby="mail-choices-hint">
+      <legend>通知するとき</legend>
+      <label class="notify-check"><input type="checkbox" id="mail-login"> 新しい端末からログインしたとき</label>
+      <label class="notify-check"><input type="checkbox" id="mail-review"> <span id="mail-review-label">公開の依頼</span></label>
+      <p class="posts-hint" id="mail-choices-hint"></p>
+    </fieldset>
+    <p class="posts-status" id="mail-status" role="status" aria-live="polite"></p>
+    <details class="notify-about">
+      <summary>メールが迷惑メールのフォルダに入るとき</summary>
+      <p>送信者のアドレス（<span id="mail-from">未設定</span>）を連絡先に登録するか、「迷惑メールではない」に移してください。</p>
+    </details>
+    <section class="mail-admin" id="mail-admin" aria-labelledby="mail-admin-title" hidden>
+      <h3 id="mail-admin-title">メールの送信（管理者のみ）</h3>
+      <p id="mail-via"></p>
+      <p id="mail-last"></p>
+      <h3>ユーザーの通知先</h3>
+      <ul class="post-list" id="mail-people"></ul>
+      <p class="posts-hint">通知先のメールアドレスは、本人だけが変更できます。</p>
+    </section>
+  </section>
+
   <section id="users" aria-labelledby="users-title" hidden>
     <h2 id="users-title">ユーザー管理</h2>
     <ul class="post-list" id="user-list"></ul>

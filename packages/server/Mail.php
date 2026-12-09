@@ -1,8 +1,9 @@
 <?php
 // Sending e-mail from the server (docs/design/mail.md): PHP's mail(), which Japan's rental servers
-// let a site use, handing the message to the server's own mail program (sendmail). One sender for
-// what WebGenEngine tells people: a contact form's message has come (FormNotices.php); later the
-// notices of a new device signing in and of a page asked to be published may use it too.
+// let a site use, handing the message to the server's own mail program (sendmail), or an SMTP server
+// the operator named (Smtp.php, mail.md §16). One sender for what WebGenEngine tells people: a contact
+// form's message has come (FormNotices.php), a sign-in from a new browser and a page asked to be
+// published (Notices.php).
 //
 // Everything is encoded here rather than by mb_send_mail(), whose encoding follows the server's
 // mbstring.language (ISO-2022-JP where it is "Japanese", which loses characters outside JIS):
@@ -31,17 +32,19 @@ final class Mail
      * @param string|null $from the sender's address (Mail::fromSetting); null: none could be made
      * @param string $name the sender's name as people see it (the site's name)
      * @param \Closure|null $transport what hands a message over, as mail() takes it (tests catch it here)
+     * @param Smtp|null $smtp the SMTP server the operator named, in place of mail() (mail.md §16)
      */
     public function __construct(
         private readonly ?string $from,
         private readonly string $name = '',
         ?\Closure $transport = null,
+        private readonly ?Smtp $smtp = null,
     ) {
         if ($from !== null && !self::validAddress($from)) {
             throw new \InvalidArgumentException('the sender\'s address must be a plain address');
         }
-        $this->own = $transport === null;
-        $this->transport = $transport ?? static fn (string $to, string $subject, string $body, array $headers, string $params): bool => mail($to, $subject, $body, $headers, $params);
+        $this->own = $transport === null && $smtp === null;
+        $this->transport = $transport ?? $smtp?->transport() ?? static fn (string $to, string $subject, string $body, array $headers, string $params): bool => mail($to, $subject, $body, $headers, $params);
     }
 
     /** Whether $address is one this sends to or from: ASCII, no quotes, no spaces, a domain with a dot. */
@@ -83,13 +86,16 @@ final class Mail
      * (no open_basedir): elsewhere it is taken to be there. Ready says the server takes messages,
      * not that they arrive (mail.md §5).
      *
-     * @return array{ready: bool, reason: string|null, from: string|null}
+     * Through SMTP (mail.md §16.3), also "via" and where it sends ("smtp"), and the reasons of
+     * Smtp::problem; without it, the answer is as it always was.
+     *
+     * @return array{ready: bool, reason: string|null, from: string|null, via?: string, smtp?: array}
      */
     public function state(): array
     {
         $reason = $this->from === null ? 'no-from'
-            : ($this->own ? self::environment(function_exists('mail'), (string) ini_get('sendmail_path'), PHP_OS_FAMILY, (string) ini_get('open_basedir')) : null);
-        return ['ready' => $reason === null, 'reason' => $reason, 'from' => $this->from];
+            : ($this->own ? self::environment(function_exists('mail'), (string) ini_get('sendmail_path'), PHP_OS_FAMILY, (string) ini_get('open_basedir')) : $this->smtp?->problem());
+        return ['ready' => $reason === null, 'reason' => $reason, 'from' => $this->from] + ($this->smtp === null ? [] : ['via' => 'smtp', 'smtp' => $this->smtp->shown()]);
     }
 
     /**
@@ -118,8 +124,9 @@ final class Mail
 
     /**
      * Hands a message to the server's mail program: true when it took it (which is not that it
-     * arrived), else the reason, "not-ready" or "mail-failed". The subject and the name are one line
-     * each, and the extra headers only Reply-To with a plain address; anything else is refused.
+     * arrived), else the reason, "not-ready" or "mail-failed" (through SMTP, its own "smtp-…",
+     * mail.md §16.4). The subject and the name are one line each, and the extra headers only
+     * Reply-To with a plain address; anything else is refused.
      *
      * @param list<string> $to
      * @param array{Reply-To?: string} $extra
@@ -131,7 +138,8 @@ final class Mail
         }
         [$toLine, $subjectLine, $encoded, $headers, $params] = $this->message($to, $subject, $body, $extra);
         try {
-            return ($this->transport)($toLine, $subjectLine, $encoded, $headers, $params) === true ? true : 'mail-failed';
+            $sent = ($this->transport)($toLine, $subjectLine, $encoded, $headers, $params);
+            return $sent === true ? true : (is_string($sent) && str_starts_with($sent, 'smtp-') ? $sent : 'mail-failed');
         } catch (\Throwable) {
             return 'mail-failed';
         }

@@ -129,6 +129,9 @@ use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
 header_remove('X-Powered-By');
+// Every answer is taken for the type it says, never for another it may look like (server.md §6.3).
+// An answer that says it again (the way of viewing, PrivateView) replaces it: one, never two.
+header('X-Content-Type-Options: nosniff');
 
 $args = PHP_SAPI === 'cli' ? array_slice($argv ?? [], 1) : [];
 $rebuild = in_array('--rebuild', $args, true);

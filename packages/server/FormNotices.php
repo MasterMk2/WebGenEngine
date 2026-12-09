@@ -48,6 +48,17 @@ final class FormNotices
         'no-mail-function' => 'このサーバーでは、現在メールを送信できません。サーバーのメール送信機能が無効になっています。サーバー管理者に相談してください（詳細: PHP の mail 関数が無効）',
         'no-sendmail' => 'このサーバーでは、現在メールを送信できません。メール送信プログラムが設定されていません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
         'no-sendmail-program' => 'このサーバーでは、現在メールを送信できません。メール送信プログラムが見つかりません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
+        // Through SMTP (mail.md §16.4): this server cannot speak it, or the SMTP server did not take the message.
+        'smtp-no-tls' => 'このサーバーでは、現在メールを送信できません。外部のメールサーバー（SMTP）への送信に必要なサーバーの機能がありません。サーバー管理者に相談してください（詳細: PHP の openssl 拡張が無い）',
+        'smtp-no-socket' => 'このサーバーでは、現在メールを送信できません。外部のメールサーバー（SMTP）への接続が、このサーバーで無効になっています。サーバー管理者に相談してください（詳細: PHP の stream_socket_client が無効）',
+        'smtp-connect' => '外部のメールサーバー（SMTP）に接続できませんでした。サーバー管理者に、ホスト名とポートの確認を依頼してください（設定名: settings.php の smtp）',
+        'smtp-no-starttls' => '外部のメールサーバー（SMTP）が暗号化に対応していません。サーバー管理者に、暗号化の方式とポートの確認を依頼してください（設定名: settings.php の smtp の security と port）',
+        'smtp-tls' => '外部のメールサーバー（SMTP）との暗号化に失敗しました。サーバーの証明書を確認できません。サーバー管理者に、ホスト名が証明書の名前と合っているか確認を依頼してください（設定名: settings.php の smtp の host）',
+        'smtp-auth' => '外部のメールサーバー（SMTP）の認証に失敗しました。サーバー管理者に、ユーザー名とパスワードの確認を依頼してください（設定名: settings.php の smtp の user と password）',
+        'smtp-rejected' => '外部のメールサーバー（SMTP）が、メールを受け付けませんでした（送信者か宛先のアドレスが断られました）。サーバー管理者に相談してください',
+        'smtp-timeout' => '外部のメールサーバー（SMTP）から応答がありませんでした。しばらくしてからもう一度試し、続くときはサーバー管理者に相談してください',
+        'smtp-protocol' => '外部のメールサーバー（SMTP）との通信が途中で切れました。続くときはサーバー管理者に相談してください',
+        'smtp-message' => 'メールの形式が正しくないため、送信できませんでした',
     ];
 
     /** @var array{perHour: int, windowMs: int, tests: int} */
@@ -218,7 +229,9 @@ final class FormNotices
         }
         $this->settle($id, $result);
         if ($result !== true) {
-            return [409, ['ok' => false, 'reason' => 'mail-failed', 'message' => self::MESSAGES['mail-failed']]];
+            // Through SMTP, why it did not go (mail.md §16.4); else as it always was.
+            $smtp = is_string($result) && str_starts_with($result, 'smtp-') && isset(self::MESSAGES[$result]);
+            return [409, ['ok' => false, 'reason' => 'mail-failed', 'message' => self::MESSAGES[$smtp ? $result : 'mail-failed']] + ($smtp ? ['why' => $result] : [])];
         }
         return [200, ['ok' => true, 'to' => $to, 'from' => $state['from']]];
     }

@@ -27,10 +27,11 @@ final class Backups
      * sessions' own); and the messages the site's forms took, which a restore never puts back
      * either: someone's personal data, so one deleted from the list is not kept on in the backups
      * (forms.md §6); and which of them were told of by e-mail (mail.md §4.5), which goes with them;
+     * the browsers people signed in from and the notices sent to them (mail.md §15.1), as the sessions;
      * and the challenges of passkeys, which last minutes, and the key their sign-ins' challenges are
      * made with (passkey.md §4).
      */
-    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'passkey_challenges', 'passkey_secrets'];
+    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets'];
     /**
      * Tables a restore puts back: the pages and what goes with them, and the site's design (its
      * fonts, design.md §6), so the site looks as it did. A backup taken before the design was first
@@ -50,13 +51,14 @@ final class Backups
      * private past one (§5.1, §5.2: the same), and the tickets taken to view one (as the nonces), and
      * who is told by e-mail of the forms' messages and which were told of (mail.md §4.5), and the
      * names the uploaded files came with (media.md §2.4: it follows media/, to which a restore only
-     * adds), and the people's passkeys, their challenges and the challenges' key (passkey.md §4: how
-     * they sign in). Tables not made yet are
+     * adds), and the people's own addresses, the browsers they signed in from and the notices sent
+     * to them (mail.md §15.1), and the people's passkeys, their challenges and the challenges' key
+     * (passkey.md §4: how they sign in). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'passkeys', 'passkey_challenges', 'passkey_secrets'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'passkeys', 'passkey_challenges', 'passkey_secrets'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';

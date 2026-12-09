@@ -1,7 +1,8 @@
 <?php
 // Fetches from Apache what test-apache.sh laid out (docs/design/standalone.md §8.6), as a browser
 // would: what must be served, and what must be refused (403 or 404, never the file).
-// Usage: run by test-apache.sh; with --no-rewrite, the checks for mod_rewrite turned off.
+// Usage: run by test-apache.sh; with --no-headers, the checks for mod_headers turned off; with
+// --no-rewrite, those for mod_rewrite turned off too.
 
 declare(strict_types=1);
 
@@ -54,11 +55,51 @@ function http(string $method, string $url, ?array $body = null, array $headers =
             if ($name === 'set-cookie') {
                 $got['set-cookie'][] = $value;
             } else {
-                $got[$name] = $value;
+                // A header said twice is read as a browser reads it, the values joined.
+                $got[$name] = isset($got[$name]) ? $got[$name] . ', ' . $value : $value;
             }
         }
     }
     return [$status, $got, $out === false ? '' : $out];
+}
+
+/** Whether an answer says nosniff, once ("nosniff, nosniff" when it is said twice). */
+function nosniff(array $headers): bool
+{
+    return ($headers['x-content-type-options'] ?? null) === 'nosniff';
+}
+
+/**
+ * A file of each kind a site's media/ may have (Media::FILE) written straight into $dir, as an
+ * uploaded polyglot would be: the kind's first bytes, then a page with a script (and PHP, which
+ * never runs there). [name => the type Apache must serve it as].
+ */
+function polyglots(string $dir): array
+{
+    $page = '<?php echo "RAN-" . "SCRIPT"; ?><html><body><script>document.title = "SNIFFED"</script></body></html>' . "\n";
+    $kinds = ['jpg' => ["\xFF\xD8\xFF\xE0", 'image/jpeg'], 'png' => ["\x89PNG\r\n\x1a\n", 'image/png'], 'gif' => ['GIF89a', 'image/gif'], 'webp' => ['RIFF0000WEBPVP8 ', 'image/webp'], 'pdf' => ["%PDF-1.4\n", 'application/pdf']];
+    if (!is_dir($dir)) {
+        mkdir($dir, 0755, true);
+        chown($dir, 'www-data');
+    }
+    $types = [];
+    foreach ($kinds as $ext => [$first, $type]) {
+        $name = 'a0b1c2d3e4f5a6b7.' . $ext;
+        file_put_contents("{$dir}/{$name}", $first . $page . ($ext === 'pdf' ? "%%EOF\n" : ''));
+        chown("{$dir}/{$name}", 'www-data');
+        $types[$name] = $type;
+    }
+    return $types;
+}
+
+/** Each of polyglots() from the site: its type by its name, served as it is, nosniff or not. */
+function servedAs(string $site, array $types, bool $nosniff, string $what): void
+{
+    foreach ($types as $name => $type) {
+        [$status, $headers, $body] = http('GET', "{$site}/media/{$name}");
+        $said = $headers['x-content-type-options'] ?? 'none';
+        check($status === 200 && ($headers['content-type'] ?? '') === $type && ($nosniff ? nosniff($headers) : $said === 'none') && str_contains($body, 'SNIFFED') && !str_contains($body, 'RAN-SCRIPT'), "{$what}: media/{$name} is served as it is, as {$type}, nosniff " . ($nosniff ? 'said' : 'not said') . " ({$status} " . ($headers['content-type'] ?? 'none') . " {$said})");
+    }
 }
 
 // Refused: 403 or 404, and not the file's content (a mark, or what the file says).
@@ -189,6 +230,24 @@ function setSetting(string $file, string $from, string $to): void
 }
 $page = "<Section>\n  <Heading level=\"1\">合成の祭へようこそ</Heading>\n</Section>\n";
 
+if (in_array('--no-headers', $argv, true)) {
+    // Without mod_headers the site's block skips its <IfModule> (standalone.md §8.2): everything is
+    // served as before, never a 500, only without nosniff from Apache. The editor's PHP says it itself.
+    foreach (["{$siteA}/", "{$b}/", "{$b}/style.css", "{$siteC}/", "{$siteD}/"] as $url) {
+        [$status, $headers] = http('GET', $url);
+        check($status === 200 && !isset($headers['x-content-type-options']), "without mod_headers, the site's {$url} is served, without nosniff ({$status})");
+    }
+    [$status, , $body] = http('GET', "{$b}/a/b/c");
+    check($status === 404 && str_contains($body, '合成のページは見つかりません'), "without mod_headers, B's page for addresses not found is still shown ({$status})");
+    refused("{$b}/evil.php", 'without mod_headers, a script left in the site\'s folder');
+    servedAs($siteA, polyglots('/var/www/a/site/media'), false, 'without mod_headers, A');
+    foreach (["{$a}/editor/", "{$a}/api/ping", "{$b}/cms/editor/", "{$b}/cms/editor/editor.mjs", "{$b}/cms/api/ping", "{$editorC}/editor/", "{$d}/editor/"] as $url) {
+        [$status, $headers] = http('GET', $url);
+        check(in_array($status, [200, 401], true) && nosniff($headers) && ($headers['cache-control'] ?? '') === 'no-store, private', "without mod_headers, the editor's {$url} says nosniff itself, never kept by a cache ({$status} " . ($headers['x-content-type-options'] ?? 'none') . ')');
+    }
+    report();
+}
+
 if (in_array('--no-rewrite', $argv, true)) {
     // Without mod_rewrite the editor does not open; the folders' own .htaccess still refuse everything in them.
     foreach (['data/wge.sqlite', 'data/audit.jsonl', 'data/probe.txt', 'data/first-admin.txt', 'data/plugins/collection-filter/plugin.json', 'data/', 'settings.php', 'packages/server/Accounts.php', 'packages/server/standalone-entry.php', 'packages/editor/index.html', '', '.htaccess'] as $path) {
@@ -241,6 +300,11 @@ check($status === 200 && str_contains($body, 'editor.mjs') && ($headers['cache-c
 check($status === 200 && str_contains($body, 'export function convertWpTheme') && str_contains($headers['content-type'] ?? '', 'javascript') && $importStatus === 200 && str_contains($importHeaders['content-type'] ?? '', 'javascript'), "A: the theme screen's reading of WordPress themes is served ({$status} {$importStatus})");
 [$status, $headers, $body] = http('GET', "{$a}/api/ping");
 check($status === 401 && (json_decode($body, true)['login'] ?? null) === true && ($headers['cache-control'] ?? '') === 'no-store, private', "A: ping before signing in ({$status})");
+// The editor's answers are PHP's, each saying nosniff once (Standalone::HEADERS): its page, its files, the API.
+foreach (['/editor/', '/editor/editor.mjs', '/api/ping'] as $path) {
+    [$status, $headers] = http('GET', $a . $path);
+    check(nosniff($headers) && ($headers['cache-control'] ?? '') === 'no-store, private', "A: the editor's {$path} says nosniff once, never kept by a cache ({$status} " . ($headers['x-content-type-options'] ?? 'none') . ')');
+}
 [, , $body] = http('GET', "{$a}/api/setup");
 check((json_decode($body, true)['open'] ?? null) === true, 'A: the first admin can be made from the screen');
 [$status, , $body] = http('POST', "{$a}/api/setup/check", ['passphrase' => (string) getenv('WGE_PASS_A')]);
@@ -266,8 +330,9 @@ $as = ['Cookie' => (string) $cookieA, 'Origin' => $a];
 http('POST', "{$a}/api/pages/top/load", ['initialSource' => $page], $as);
 [$status, , $body] = http('POST', "{$a}/api/pages/top/publish", ['revision' => 0], $as);
 check($status === 200, "A: the top page is published ({$status} {$body})");
-[$status, , $body] = http('GET', "{$siteA}/");
+[$status, $headers, $body] = http('GET', "{$siteA}/");
 check($status === 200 && str_contains($body, '合成の祭へようこそ'), "A: and served from the site's own origin ({$status})");
+check(!isset($headers['x-content-type-options']), 'A: while the block is not written (the site\'s own form), Apache says no nosniff either (standalone.md §8.2)');
 [$status, , $body] = http('GET', "{$siteA}/contact.php");
 check($status === 200 && str_contains($body, 'FORM-RAN'), "A: publishing does not stop it either ({$status})");
 // The operator decides to stop the site's scripts, and puts the block in place from the command line.
@@ -275,6 +340,12 @@ setSetting("/var/www/a/{$homeA}/settings.php", "'sameOriginScripts' => false,", 
 [$code, $out] = cli(['/var/www/a/cms/index.php', '--rebuild']);
 check($code === 0 && str_contains($out, 'published pages again') && str_contains($out, 'no script runs there'), "A: index.php --rebuild from the command line, with the block: {$out}");
 refused("{$siteA}/contact.php", 'A: with siteHtaccess true, the site\'s own form', 'FORM-RAN');
+// With the block, every file of the site says nosniff, Apache's own refusal too ("always").
+[$status, $headers] = http('GET', "{$siteA}/");
+[$formStatus, $formHeaders] = http('GET', "{$siteA}/contact.php");
+check($status === 200 && nosniff($headers) && str_starts_with($headers['content-type'] ?? '', 'text/html') && $formStatus === 403 && nosniff($formHeaders), "A: with the block, the site's page says nosniff, and so does the refusal of its form ({$status} {$formStatus})");
+// An uploaded file that is a page with a script too (a polyglot): served as its name's type, nosniff.
+servedAs($siteA, polyglots('/var/www/a/site/media'), true, 'A');
 [$code, $out] = cli(['/var/www/a/cms/index.php', '--add-admin', 'second'], "second-password-1\n");
 [$status] = http('POST', "{$a}/api/login", ['name' => 'second', 'password' => 'second-password-1'], ['Origin' => $a]);
 check($code === 0 && str_contains($out, 'second can sign in now') && $status === 200, "A: index.php --add-admin from the command line, and the admin signs in ({$code} {$status})");
@@ -335,6 +406,13 @@ http('POST', "{$b}/cms/api/pages/top/load", ['initialSource' => $page], $as);
 [$status] = http('POST', "{$b}/cms/api/pages/top/publish", ['revision' => 0], $as);
 [$siteStatus, , $body] = http('GET', "{$b}/");
 check($status === 200 && $siteStatus === 200 && str_contains($body, '合成の祭へようこそ'), "B: published, and served at the root of the same origin ({$status} {$siteStatus})");
+// The site's block says nosniff on the site's files and on the editor in its folder below, where
+// PHP says it too: once, not twice, and the editor's Cache-Control as it was (requirements R6).
+foreach (["{$b}/" => 'text/html', "{$b}/style.css" => 'text/css', "{$b}/evil.php" => 'text/html', "{$b}/cms/editor/" => 'text/html', "{$b}/cms/editor/editor.mjs" => 'javascript', "{$b}/cms/api/ping" => 'application/json'] as $url => $type) {
+    [$status, $headers] = http('GET', $url);
+    $editor = str_contains($url, '/cms/');
+    check(nosniff($headers) && str_contains($headers['content-type'] ?? '', $type) && (!$editor || ($headers['cache-control'] ?? '') === 'no-store, private'), "B: {$url} says nosniff once, as {$type}" . ($editor ? ', never kept by a cache' : '') . " ({$status} " . ($headers['x-content-type-options'] ?? 'none') . ' ' . ($headers['cache-control'] ?? '') . ')');
+}
 // Cron, as registered (the web server's user), takes the day's backup in the data folder; nothing of
 // it is served (docs/design/operations.md §3).
 [$code, $out] = cli(['/var/www/b/cms/index.php', '--cron']);
@@ -435,8 +513,10 @@ foreach (['/a/b/c', '/nope.html', '/a/b/c/d/e/f.html', '/media/nope.png'] as $de
     }
     check($bad === [] && count($m[1]) >= 6, "B: at {$deep}, every address on it is found (" . count($m[1]) . '): ' . json_encode($bad));
 }
-[$status, , $html] = http('GET', "{$b}/a/b/c");
+[$status, $headers, $html] = http('GET', "{$b}/a/b/c");
 check(str_contains($html, '/_wge/plugins/nav-menu/menu.js?v=') && str_contains($html, '/style.css') && str_contains($html, $picture === '' ? 'no picture' : '/media/' . basename($picture)), 'B: among them, the menu\'s script, the stylesheet and the picture');
+[$pictureStatus, $pictureHeaders] = http('GET', "{$b}/media/" . basename($picture));
+check($status === 404 && nosniff($headers) && $pictureStatus === 200 && ($pictureHeaders['content-type'] ?? '') === 'image/png' && nosniff($pictureHeaders), "B: the page for addresses not found (404) and the uploaded picture (image/png) say nosniff ({$status} {$pictureStatus})");
 [$status, , $html] = http('GET', "{$b}/404.html");
 check($status === 200 && str_contains($html, 'noindex'), "B: /404.html itself is served, noindex ({$status})");
 [, , $map] = http('GET', "{$b}/sitemap.xml");
@@ -484,6 +564,10 @@ http('POST', "{$editorC}/api/pages/top/load", ['initialSource' => $page], $as);
 [$status] = http('POST', "{$editorC}/api/pages/top/publish", ['revision' => 0], $as);
 [$siteStatus, , $body] = http('GET', "{$siteC}/");
 check($status === 200 && $siteStatus === 200 && str_contains($body, '合成の祭へようこそ'), "C: published and served ({$status} {$siteStatus})");
+// The editor's public folder is inside the site's, under its block: nosniff once there too.
+[$siteStatus, $siteHeaders] = http('GET', "{$siteC}/");
+[$status, $headers] = http('GET', "{$editorC}/editor/");
+check(nosniff($siteHeaders) && nosniff($headers) && ($headers['cache-control'] ?? '') === 'no-store, private', "C: the site and the editor in its folder say nosniff once ({$siteStatus} {$status} " . ($headers['x-content-type-options'] ?? 'none') . ')');
 refused("{$siteC}/{$homeC}/data/wge.sqlite", 'C: the database, after publishing', 'SQLite format');
 [$code] = cli(['/var/www/c/cms/index.php', '--cron']);
 $backupC = backupsIn("/var/www/c/{$homeC}/data/backups")[0] ?? 'none';
@@ -559,6 +643,10 @@ $pdfFileD = basename((string) (json_decode($body, true)['src'] ?? ''));
 [$listStatus, , $body] = http('GET', "{$d}/api/media", null, $asD);
 $listedD = array_column(json_decode($body, true)['files'] ?? [], null, 'file');
 check($status === 200 && $pdfStatus === 200 && $listStatus === 200 && ($listedD[$pdfFileD]['name'] ?? null) === '申込書.pdf' && ($listedD[basename($iconD)]['settings'] ?? null) === ['icon'], "D: the uploaded files are listed with their names, the icon as the settings' ({$status} {$pdfStatus} {$listStatus})");
+[, $pdfHeaders] = http('GET', "{$siteD}/media/{$pdfFileD}");
+[, $iconHeaders] = http('GET', $siteD . $iconD);
+[, $siteHeaders] = http('GET', "{$siteD}/");
+check(($pdfHeaders['content-type'] ?? '') === 'application/pdf' && nosniff($pdfHeaders) && ($iconHeaders['content-type'] ?? '') === 'image/png' && nosniff($iconHeaders) && nosniff($siteHeaders), 'D: the uploaded PDF and picture are served as their types, and they and the site say nosniff (' . ($pdfHeaders['content-type'] ?? 'none') . ' ' . ($iconHeaders['content-type'] ?? 'none') . ')');
 [$status, , $body] = http('POST', "{$d}/api/media/" . basename($iconD) . '/delete', [], $asD);
 [$iconStatus] = http('GET', $siteD . $iconD);
 check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'in-use' && $iconStatus === 200, "D: the icon in use is not taken away ({$status} {$iconStatus})");
@@ -864,6 +952,60 @@ foreach (['A' => [$a, $siteA, (string) $cookieA, "/var/www/a/{$homeA}/data"], 'B
     check($status === 200 && ($headers['location'] ?? '') === "{$siteAt}/_wge/forms/sent.html" && count($new) === 1 && preg_match('/^To: admin@example\.jp\r?$/m', $raw) === 1 && str_contains($mailBody, "{$editorAt}/editor/inquiries.html#i=") && !str_contains($raw . $mailBody, '三郎'), "{$layout}: notices on, a message is told of through mail() under Apache, linking to the editor, without what was typed ({$status} " . count($new) . ')');
 }
 
+// ------------------------------------------------- the people's e-mail notices, then SMTP (mail.md §12–§16), in D
+
+// D's settings.php is the kit's as it comes: its site is localhost, so a sender of a domain is written,
+// as an operator would; later, its smtp. The admin signs in with recovery codes (one each): those
+// after the first, which the security status's section above used.
+$settingsD = "/var/www/d/cms/{$homeD}/settings.php";
+setSetting($settingsD, "'mailFrom' => '',", "'mailFrom' => 'noreply@example.com',");
+$codesD = array_slice($GLOBALS['recoveryCodes'] ?? [], 1);
+$windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+$iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1';
+$caughtText = static fn (string $raw): string => (string) base64_decode((string) preg_replace('/\s+/', '', preg_split('/\r?\n\r?\n/', $raw, 2)[1] ?? ''), true);
+[$status, $headers] = http('POST', "{$d}/api/login", ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $codesD[0] ?? ''], ['Origin' => $d, 'User-Agent' => $windows]);
+$asMail = ['Cookie' => (string) cookieFrom($headers), 'Origin' => $d];
+check($status === 200 && count($headers['set-cookie']) === 1, "D: signed in, one cookie while no address is given ({$status})");
+http('POST', "{$d}/api/account/reauth", ['password' => 'chief-password-1', 'current' => $codesD[1] ?? ''], $asMail);
+$before = glob('/tmp/wge-mail/*.eml') ?: [];
+[$status] = http('POST', "{$d}/api/notices/address", ['address' => 'chief@example.jp'], $asMail);
+$new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+$raw = $new === [] ? '' : (string) file_get_contents($new[0]);
+$codeD = preg_match('/確認コード：(\d{6})/u', $caughtText($raw), $m) === 1 ? $m[1] : '';
+check($status === 200 && count($new) === 1 && preg_match('/^To: chief@example\.jp\r?$/m', $raw) === 1 && $codeD !== '', "D: an address given; its code through mod_php's mail() ({$status})");
+[$status, $headers] = http('POST', "{$d}/api/notices/confirm", ['code' => $codeD], $asMail);
+check($status === 200 && preg_grep('/^wge-device=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=34560000$/', $headers['set-cookie']) !== [], "D: confirmed, this browser's mark set ({$status})");
+$before = glob('/tmp/wge-mail/*.eml') ?: [];
+[$status, $headers] = http('POST', "{$d}/api/login", ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $codesD[2] ?? ''], ['Origin' => $d, 'User-Agent' => $windows]);
+$new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+$text = $new === [] ? '' : $caughtText((string) file_get_contents($new[0]));
+check($status === 200 && count($headers['set-cookie']) === 2 && cookieFrom($headers) !== null && preg_grep('/^wge-device=/', $headers['set-cookie']) !== [], 'D: a sign-in from a new browser: the session and the mark, each its own Set-Cookie line through Apache');
+check(count($new) === 1 && str_contains($text, '新しい端末からログインがありました') && str_contains($text, '端末：Windows の Chrome') && str_contains($text, "{$d}/editor/account.html"), 'D: and its notice through mail()');
+// The operator writes smtp in settings.php: the next notice goes through it, encrypted and signed into.
+$fakeLog = '/tmp/wge-smtp/heard.jsonl';
+$fake = proc_open([PHP_BINARY, __DIR__ . '/fixtures/fake-smtp.php', $fakeLog, (string) json_encode(['cert' => '/tmp/wge-smtp/localhost.pem', 'auth' => ['noreply@example.jp', 'smtp-secret-1'], 'connections' => 1, 'wait' => 60])], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $fakePipes);
+$fakePort = (int) trim((string) fgets($fakePipes[1]));
+setSetting($settingsD, "'smtp' => null,", "'smtp' => ['host' => 'localhost', 'port' => {$fakePort}, 'security' => 'starttls', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1'],");
+$before = glob('/tmp/wge-mail/*.eml') ?: [];
+[$status] = http('POST', "{$d}/api/login", ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $codesD[3] ?? ''], ['Origin' => $d, 'User-Agent' => $iphone]);
+for ($i = 0; $i < 200 && proc_get_status($fake)['running']; $i++) {
+    usleep(100_000);
+}
+if (proc_get_status($fake)['running']) {
+    proc_terminate($fake);
+}
+proc_close($fake);
+$heard = json_decode((string) (file($fakeLog)[0] ?? 'null'), true) ?? [];
+[$head, $smtpBody] = array_pad(explode("\r\n\r\n", (string) ($heard['data'] ?? ''), 2), 2, '');
+$smtpText = (string) base64_decode((string) preg_replace('/\s+/', '', $smtpBody), true);
+check($status === 200 && ($heard['tls'] ?? false) && ($heard['auth']['tls'] ?? false) && in_array('tls MAIL FROM:<noreply@example.com>', $heard['lines'] ?? [], true) && in_array('tls RCPT TO:<chief@example.jp>', $heard['lines'] ?? [], true) && ($heard['ended'] ?? '') === 'quit', "D: with smtp in settings.php, the sign-in notice goes through the SMTP server under mod_php, encrypted and signed into ({$status})");
+check(str_contains($smtpText, '端末：iPhone の Safari') && (glob('/tmp/wge-mail/*.eml') ?: []) === $before, 'D: the notice as written, and nothing through mail() any more');
+[$status, , $body] = http('GET', "{$d}/api/notices/mail", null, $asMail);
+$overview = json_decode($body, true) ?? [];
+check($status === 200 && ($overview['mail']['via'] ?? '') === 'smtp' && ($overview['mail']['smtp']['port'] ?? 0) === $fakePort && !str_contains($body, 'smtp-secret-1'), "D: admins see that it sends through SMTP, never the password ({$status})");
+refused("{$wgeD}/settings.php", 'D: the settings with the SMTP password', 'smtp-secret-1');
+setSetting($settingsD, "'smtp' => ['host' => 'localhost', 'port' => {$fakePort}, 'security' => 'starttls', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1'],", "'smtp' => null,");
+
 report();
 
 function report(): never
@@ -872,6 +1014,7 @@ function report(): never
     foreach ($failures as $f) {
         echo "FAIL {$f}\n";
     }
-    echo 'apache (' . (in_array('--no-rewrite', $GLOBALS['argv'], true) ? 'no rewrite' : 'rewrite') . ', php ' . PHP_VERSION . "): {$passed} passed, " . count($failures) . " failed\n";
+    $mode = in_array('--no-rewrite', $GLOBALS['argv'], true) ? 'no rewrite, no headers' : (in_array('--no-headers', $GLOBALS['argv'], true) ? 'rewrite, no headers' : 'rewrite, headers');
+    echo "apache ({$mode}, php " . PHP_VERSION . "): {$passed} passed, " . count($failures) . " failed\n";
     exit($failures === [] ? 0 : 1);
 }

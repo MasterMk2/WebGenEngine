@@ -399,6 +399,8 @@ $('sessions-end-others').addEventListener('click', async () => {
 });
 
 await load();
+// One's e-mail notices (docs/design/mail.md §17): a module of their own, given this page's ways.
+if (!enrolling) import('./account-mail.mjs').then((m) => m.start({ me, send, weighty }));
 
 // ------------------------------------------------------------ one's password
 
