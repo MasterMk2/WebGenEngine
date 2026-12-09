@@ -8,7 +8,6 @@ import { field, fieldNote, h, status, text } from './admin-dom.mjs';
 import { call, editionNote, holdWhile, settle, thisEdition } from './edition-page.mjs';
 import { manageRefusal } from './editions-core.mjs';
 import { mountPalette } from './theme-palette.mjs';
-import { mountImport } from './theme-import.mjs';
 import {
   colorForPicker, colorFromPicker, markedOptional, otherProblem, readTheme, sameJson, themeBody, themeFields, themeGroups, themeProblems, themeRefusal, themeValue,
   withDefaults, withThemeValue,
@@ -31,7 +30,7 @@ let tried = false;
 let sending = false;
 // The part for choosing a scheme, a main colour and the looks (theme-palette.mjs; palettes.md §4).
 let palette = null;
-// The part that reads a WordPress theme's theme.json into the draft (theme-import.mjs; theme-import.md §5).
+// The part that imports a WordPress theme's theme.json into the draft (theme-import.mjs; theme-import.md §5).
 let importer = null;
 
 const dirty = () => draft !== null && !sameJson(base, draft);
@@ -155,22 +154,36 @@ function render() {
     },
     colorWord: (k) => fields.find((f) => f.key === `color.${k}`)?.label ?? k,
   });
-  importer = mountImport({
-    host: $('import-body'),
-    schema,
-    defaults: loaded.defaults,
-    readOnly,
-    getDraft: () => draft,
-    setDraft: (next) => {
-      draft = next;
-      fill();
-    },
-    fieldWords: (k) => fields.find((f) => f.key === k)?.label ?? k,
-  });
+  mountImporter(readOnly);
   $('actions').hidden = readOnly;
   status($('save-status'), '');
   $('form').hidden = false;
   sync();
+}
+
+/**
+ * The part that imports a WordPress theme, read with import(): a front that passes the editor's files
+ * on one by one without it leaves the part out and the rest of the screen as before (theme-import.md §6).
+ */
+function mountImporter(readOnly) {
+  importer = null;
+  $('import').hidden = true;
+  import('./theme-import.mjs').then(({ mountImport }) => {
+    importer = mountImport({
+      host: $('import-body'),
+      schema,
+      defaults: loaded.defaults,
+      readOnly,
+      getDraft: () => draft,
+      setDraft: (next) => {
+        draft = next;
+        fill();
+      },
+      fieldWords: (k) => fields.find((f) => f.key === k)?.label ?? k,
+    });
+    $('import').hidden = false;
+    importer.update(draft, { sending });
+  }, () => {});
 }
 
 async function read() {
