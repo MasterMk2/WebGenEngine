@@ -179,10 +179,10 @@
 
 ### 8.1 試験の件数
 
-- `test-docker.sh`（PHP 8.3.36・8.5.12、12 本）：`test-passkeys.php` 236 件、`test.php` 1335、`test-standalone.php` 668、`test-operations.php` 192、`test-forms.php` 287、`test-design.php` 86、`test-editions.php` 82、`test-switch.php` 257、`test-editions-admin.php` 221、`test-edition-visibility.php` 286、`test-notfound.php` 79、`test-analytics.php` 110。どれも 0 件の失敗
-  - 前からの試験ファイルは中身を変えていない。`test-standalone.php` は main の 665 から 668（表の行ごとの検査が、足した 3 行の分だけ増えた）、`test-operations.php` は main と同じ 192（すべての表が `RESTORED` か `KEPT` にあることの検査は、`Passkeys.php` の 2 つの表も読んで通る）
-- `test-apache.sh`（`build-rental.php` の一式を `php:8.3-apache` に置く）：rewrite ありで 172 件、なしで 43 件。置き方 A（編集画面が自分のオリジン）と B（`/cms` のフォルダ）で、本人確認（パスワードと予備のコード）→ パスキーの登録 → セッションの無いブラウザからパスキーだけでログイン → ping、を `index.php` 越しに通した（試験で作った鍵）
-- エディタ 514 件（`passkey.test.mjs` 6 件を含む）、共通テストデータ 486 件
+- `test-docker.sh`（PHP 8.3.36・8.5.12、12 本。レビューの直しのあと、2026-12-10）：`test-passkeys.php` 276 件、`test.php` 1335、`test-standalone.php` 669、`test-operations.php` 192、`test-forms.php` 287、`test-design.php` 86、`test-editions.php` 82、`test-switch.php` 257、`test-editions-admin.php` 221、`test-edition-visibility.php` 286、`test-notfound.php` 79、`test-analytics.php` 110。どれも 0 件の失敗（最初の版では `test-passkeys.php` 236、`test-standalone.php` 668）
+  - 前からの試験ファイルは中身を変えていない。`test-standalone.php` は main の 665 から 669（表の行ごとの検査が、足した 4 行の分だけ増えた）、`test-operations.php` は main と同じ 192（すべての表が `RESTORED` か `KEPT` にあることの検査は、`Passkeys.php` の 3 つの表も読んで通る）
+- `test-apache.sh`（`build-rental.php` の一式を `php:8.3-apache` に置く）：rewrite ありで 173 件、なしで 43 件（最初の版では 172 と 43）。置き方 A（編集画面が自分のオリジン）で、パスワードと予備のコードを添えた登録 → セッションの無いブラウザからパスキーだけでログイン → ping、を `index.php` 越しに通した（試験で作った鍵）。B（`/cms` のフォルダ、同じオリジン）では既定で断られ（409 `passkey-same-origin`）、`settings.php` に `sameOriginPasskeys` を足すと同じ一周が通る
+- エディタ 515 件（`passkey.test.mjs` 7 件を含む）、共通テストデータ 486 件
 
 ### 8.2 main（25bdb9a）との比べ方
 
