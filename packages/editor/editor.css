@@ -527,7 +527,6 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .signin-passkey button { margin-top: 0; }
 /* Passkeys added lately, and what the new password and another phone do to one's passkeys (passkey.md §2.8). */
 .passkey-recent { padding: 1px 8px; border-radius: 999px; background: #fdecea; color: var(--danger); font-size: 12px; font-weight: 600; }
-.passkey-recent.seen { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
 .passkeys-choice { align-items: flex-start; max-width: 40em; }
 .passkeys-choice[hidden] { display: none; }
 /* Not the width the forms give their text fields: the box sits beside its words. */
