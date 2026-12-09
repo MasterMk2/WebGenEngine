@@ -49,7 +49,10 @@ async function load() {
   $('recheck').disabled = false;
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(load);
-    status(res.reason === 'forbidden' ? 'この画面は管理者だけが利用できます。' : said(res, 'このサーバーでは、この画面を利用できません。'), 'error');
+    // An answer that is not the server's (an error page): say so, not only that a WAF may have stopped it.
+    status(res.reason === 'forbidden' ? 'この画面は管理者だけが利用できます。'
+      : res.reason === 'blocked' ? 'セキュリティの状態を確認できませんでした。サーバーが正しい応答を返しませんでした（サーバー内のエラーか、サーバーの防御機能（WAF）が止めた可能性があります）。サーバー管理者に、サーバーのエラーログを確認してもらってください。'
+        : said(res, 'このサーバーでは、この画面を利用できません。'), 'error');
     return;
   }
   report = res;

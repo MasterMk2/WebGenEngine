@@ -99,6 +99,31 @@ test('the summary line, the mark, the browser\'s check', () => {
   assert.match(browserWords({ probes: 3, open: ['/wge-x/settings.php'] }).text, /読み取れる状態です（\/wge-x\/settings\.php）/);
 });
 
+test('the security review of 2026-12-10: a check that stops, what is told of besides, the mark when the server cannot say', () => {
+  // An item the server could not make is an alert that says so (the files, and any other).
+  assert.match(itemWords({ id: 'files', level: 'alert', state: 'error' }, now).text, /確認できませんでした.*エラーログ/);
+  assert.equal(itemWords({ id: 'backups', level: 'alert', state: 'error' }, now).title, 'バックアップ');
+  assert.match(itemWords({ id: 'backups', level: 'alert', state: 'error' }, now).text, /この項目を確認できませんでした/);
+  assert.match(itemWords({ id: 'cron', state: 'stopping', stopped: 2, lastRun: now - min, now }, now).text, /途中で止まった実行があります（この 1 日で 2 回）/);
+  // Lines outside WebGenEngine's block, in the site's folder and the editor's public folder.
+  const detail = [{ what: 'SetHandler', line: 4 }, { what: 'php_value', line: 7 }];
+  assert.match(itemWords({ id: 'site-scripts', state: 'outside', detail }, now).text, /実行させる行があります（SetHandler（4 行目）、php_value（7 行目））/);
+  assert.match(findingWords({ kind: 'outside', detail }).what, /SetHandler（4 行目）、php_value（7 行目）/);
+  assert.match(findingWords({ kind: 'special' }).what, /名前付きパイプ/);
+  assert.match(findingWords({ kind: 'unreadable' }).what, /読み取れません/);
+  assert.match(findingWords({ kind: 'unchecked' }).what, /公開フォルダを確認できません/);
+  assert.match(findingWords({ kind: 'unknown', what: 'quarantine' }).what, /隔離用のフォルダ/);
+  assert.match(findingWords({ kind: 'incomplete' }).todo, /確認できていない部分/);
+  // The mark when the server could not say: shown everywhere.
+  assert.equal(markWords(null, false), 'セキュリティ（確認できません）');
+  assert.equal(markWords(null, true), 'セキュリティ（確認できません）');
+  // Putting back a file that changes how PHP or the server works is asked more plainly.
+  assert.ok(restoreQuestion({ scope: 'public', path: 'sub/.user.ini' }).lines.some((l) => /設定ファイル.*サーバー管理者が置いたもの/.test(l)));
+  assert.ok(restoreQuestion({ scope: 'public', path: '.htaccess' }).lines.some((l) => /設定ファイル/.test(l)));
+  assert.ok(!restoreQuestion({ scope: 'public', path: 'evil.php' }).lines.some((l) => /設定ファイル/.test(l)));
+  assert.match(moveRefusal('unreadable'), /読み取れないため、隔離できませんでした/);
+});
+
 test('the windows and the refusals', () => {
   const q = quarantineQuestion({ scope: 'home', path: 'packages/server/x.php' });
   assert.equal(q.title, 'このファイルを隔離しますか？');

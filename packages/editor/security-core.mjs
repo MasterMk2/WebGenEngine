@@ -28,13 +28,28 @@ const agoWords = (at, now) => {
   return /^\d/.test(words) ? ` ${words}` : words;
 };
 
+const TITLES = {
+  cron: '定期実行（cron）', backups: 'バックアップ', 'second-factor': '2 段階認証', php: 'PHP のバージョン', https: 'HTTPS',
+  'site-scripts': '公開サイトのフォルダ', 'same-origin': '編集画面と公開サイトのアドレス', passphrase: 'セットアップ用パスフレーズ', files: '本体ファイル',
+};
+
+/** The lines of a .htaccess told of: 「SetHandler（4 行目）、php_value（7 行目）」. */
+export const detailWords = (detail) => (detail ?? []).map((d) => `${d.what}（${d.line} 行目）`).join('、');
+
 /**
  * One item in words: { title, text, link?: { href, text } }. `now` is the server's time (ms);
  * `thisYear` leaves the year out of dates in it.
  */
 export function itemWords(item, now, thisYear = null) {
+  // An item the server could not make (the check stopped): an alert that says so, whatever it is.
+  if (item.state === 'error') {
+    return { title: TITLES[item.id] ?? item.id, text: item.id === 'files'
+      ? '本体ファイルを確認できませんでした（確認の途中で止まりました）。サーバー管理者に、サーバーのエラーログを確認してもらってください。'
+      : 'この項目を確認できませんでした。サーバー管理者に、サーバーのエラーログを確認してもらってください。' };
+  }
   switch (item.id) {
     case 'cron': {
+      if (item.state === 'stopping') return { title: '定期実行（cron）', text: `cron は動いていますが、途中で止まった実行があります（この 1 日で ${item.stopped} 回）。止まった回の作業（バックアップなど）は終わっていない可能性があります。サーバー管理者に、cron の出力やエラーログを確認してもらってください。`, link: { href: 'operations.html', text: 'cron の状態を確認' } };
       if (item.state === 'never') return { title: '定期実行（cron）', text: 'cron がまだ一度も実行されていません。実行されるまで、毎日のバックアップは行われず、予約公開はだれかが編集画面を開いたときに行われます。', link: { href: 'operations.html', text: 'cron を登録' } };
       if (item.state === 'stale') return { title: '定期実行（cron）', text: `cron が停止しています（最後の実行は${agoWords(item.lastRun, item.now ?? now)}）。毎日のバックアップが行われていません。サーバーの cron の設定を確認してください。`, link: { href: 'operations.html', text: 'cron の状態を確認' } };
       return { title: '定期実行（cron）', text: `cron は動作しています（最後の実行は${agoWords(item.lastRun, item.now ?? now)}）。` };
@@ -70,7 +85,8 @@ export function itemWords(item, now, thisYear = null) {
       const title = '公開サイトのフォルダ';
       if (item.state === 'off') return { title, text: 'サーバー管理者の設定（settings.php の siteHtaccess: false）で、公開サイトのフォルダの .htaccess に、スクリプトを実行しない設定を書き込んでいません。そのフォルダに置かれた PHP などは実行されます。' };
       if (item.state === 'missing') return { title, text: '公開サイトのフォルダの .htaccess に、スクリプトを実行しない設定がありません。次に何かを公開すると書き込まれます。' };
-      if (item.state === 'changed') return { title, text: '公開サイトのフォルダの .htaccess にある WebGenEngine の設定が書き換えられています。次に何かを公開すると元に戻ります。心当たりが無ければ、サーバー管理者に確認してください。' };
+      if (item.state === 'changed') return { title, text: '公開サイトのフォルダの .htaccess にある WebGenEngine の設定が書き換えられているか、読み取れません。次に何かを公開すると書き直されます。心当たりが無ければ、サーバー管理者に確認してください。' };
+      if (item.state === 'outside') return { title, text: `公開サイトのフォルダの .htaccess に、WebGenEngine の設定の外で、ファイルを PHP などとして実行させる行があります（${detailWords(item.detail)}）。そのフォルダに置かれたファイルが実行されるおそれがあります。心当たりが無ければ、サーバー管理者に削除してもらってください。` };
       if (item.state === 'skipped') return { title, text: `公開サイトのフォルダにスクリプト${item.scripts?.length > 0 ? `（${item.scripts.join('、')}${item.many ? ' など' : ''}）` : '（多数）'}があるため、それを止めないよう、スクリプトを実行しない設定を書き込んでいません。そのフォルダでは PHP などが実行されます。不要なスクリプトなら、サーバー管理者に削除してもらってください。` };
       if (item.state === 'no-folder') return { title, text: '公開サイトのフォルダはまだありません（最初の公開で作成されます）。' };
       return { title, text: '公開サイトのフォルダでは、PHP などのスクリプトが実行されない設定（.htaccess）になっています。' };
@@ -125,11 +141,20 @@ export function findingWords(f) {
           script: '見覚えのないスクリプト',
           config: '見覚えのない設定ファイル（PHP やサーバーの動きを変えます）',
           served: '見覚えのないファイル（編集画面のアドレスから表示されることがあります）',
+          quarantine: '隔離用のフォルダにある見覚えのないファイル',
         }[f.what] ?? '見覚えのないファイル',
         todo: '心当たりが無ければ「隔離」してください。サーバー管理者が置いたものなら、そのままでかまいません。',
       };
     case 'link':
       return { what: 'リンク（別の場所を指すファイル）', todo: 'この画面からは隔離できません。心当たりが無ければ、サーバー管理者に削除してもらってください。' };
+    case 'special':
+      return { what: 'ふつうのファイルではないもの（名前付きパイプなど）', todo: 'この画面からは隔離できません。心当たりが無ければ、サーバー管理者に削除してもらってください。' };
+    case 'unreadable':
+      return { what: '読み取れません（権限が変えられています）', todo: 'このフォルダやファイルの中は確認できていません。サーバー管理者に、権限を元に戻すか、心当たりが無ければ削除してもらってください。' };
+    case 'outside':
+      return { what: `WebGenEngine の設定の外に、ほかのファイルを実行させたり、設定を効かなくしたりする行があります（${detailWords(f.detail)}）`, todo: 'サーバーの管理画面で PHP の設定を変えたときに書かれることもあります。心当たりが無ければ、サーバー管理者にその行を削除してもらってください。' };
+    case 'unchecked':
+      return { what: '編集画面の公開フォルダを確認できません', todo: 'このサーバーでは、編集画面の公開フォルダの場所が分かりませんでした。そのフォルダの確認は行っていません。' };
     case 'settings':
       return { what: '設定の値のほかに処理が書かれています', todo: 'サーバー管理者が書いたものでなければ、配布時の settings.php の形に戻してもらってください。' };
     case 'list-missing':
@@ -137,7 +162,7 @@ export function findingWords(f) {
     case 'list-broken':
       return { what: 'ファイルの一覧が読み取れません', todo: '配布された一式の checksums.json をアップロードし直してください。' };
     case 'incomplete':
-      return { what: 'ファイルが多すぎるため、一部を確認できませんでした', todo: '' };
+      return { what: 'ファイルが多すぎるため、一部を確認できませんでした', todo: '確認できていない部分に何があるかは分かりません。不要なファイルが大量に置かれていないか、サーバー管理者に確認してもらってください。' };
     default:
       return { what: f.kind, todo: '' };
   }
@@ -155,8 +180,12 @@ export function summaryWords(levels) {
   return '問題は見つかりませんでした。';
 }
 
-/** The mark on the other screens' toolbars, or null when it is not shown there. */
+/**
+ * The mark on the other screens' toolbars, or null when it is not shown there. `summary` null: the
+ * server could not say (an error, no answer): shown everywhere, as something to look at.
+ */
 export function markWords(summary, hub) {
+  if (summary === null) return 'セキュリティ（確認できません）';
   if (summary.alerts > 0) return `セキュリティ（要対応 ${summary.alerts}）`;
   return hub ? 'セキュリティ' : null;
 }
@@ -174,12 +203,16 @@ export function quarantineQuestion(f) {
   };
 }
 
+/** Whether a file's name is one that changes how PHP or the web server works there. */
+const settingName = (path) => /(?:^|\/)(?:\.htaccess|\.user\.ini|php\.ini)$/i.test(path ?? '');
+
 export function restoreQuestion(q) {
   return {
     title: 'このファイルを元の場所に戻しますか？',
     lines: [
       placeWords(q),
       '元の場所に戻します。スクリプトなら、また実行できる状態になります。',
+      ...(settingName(q.path) ? ['このファイルは、PHP やサーバーの動きを変える設定ファイルです。戻すと、そのフォルダのファイルが実行されたり、見えたりするようになることがあります。サーバー管理者が置いたものだと確かめてから戻してください。'] : []),
       '戻したファイルは、次の確認でも見覚えのないファイルとして表示されます。',
     ],
   };
@@ -195,6 +228,7 @@ export const moveRefusal = (reason) => ({
   changed: '隔離したファイルの内容が変わっているため、復元できませんでした。何も変更していません。',
   'move-failed': 'ファイルを移動できませんでした。サーバーのフォルダの書き込み権限を確認してください。何も変更していません。',
   busy: 'ほかの隔離か復元を実行中です。少し待ってから、もう一度押してください。',
+  unreadable: 'このファイルは読み取れないため、隔離できませんでした（読み取れないと元に戻せません）。サーバー管理者に、権限を確認するか削除してもらってください。',
   'no-list': 'このサーバーでは、隔離はできません。',
   // The window that asks who one is was closed without confirming.
   reauth: '本人確認が完了しなかったため、何も変更していません。',

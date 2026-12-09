@@ -1,8 +1,9 @@
 // The way to the security status from the other screens (docs/design/security-status.md §2), for
 // admins: in the list of pages, among the admins' links, always (「セキュリティ」, with how many need
-// something done); elsewhere, before one's name in the toolbar, only while something needs it.
-// session.mjs loads this for admins. Asked without call(), so that a refusal or no answer (behind a
-// front, an older server) shows nothing and says nothing.
+// something done); elsewhere, before one's name in the toolbar, only while something needs it. When
+// the server cannot say (an error, no answer), 「セキュリティ（確認できません）」 everywhere: a check
+// that stops must not take the mark away. session.mjs loads this for admins. Asked without call(), so
+// that signing in again is not offered from here.
 
 import { markWords } from './security-core.mjs';
 
@@ -13,14 +14,16 @@ export async function securityMark() {
     const res = await fetch('../api/security/summary', { cache: 'no-store' });
     summary = await res.json().catch(() => null);
   } catch {
-    return;
+    summary = null;
   }
-  if (summary?.wge !== 1 || summary.ok !== true) return;
+  // Not for this person (no longer signed in, not an admin, the second step to set up): nothing.
+  if (summary?.wge === 1 && summary.ok !== true && ['unauthenticated', 'forbidden', 'enroll'].includes(summary.reason)) return;
+  const failed = summary?.wge !== 1 || summary.ok !== true;
   // The list of pages has the admins' links; there it always shows, before 「サイトを見る」.
   const hub = document.getElementById('settings-link')?.parentElement ?? null;
-  const words = markWords(summary, hub !== null);
+  const words = markWords(failed ? null : summary, hub !== null);
   if (words === null || document.querySelector('.security-mark')) return;
-  const link = Object.assign(document.createElement('a'), { className: `link needs-admin security-mark${summary.alerts > 0 ? ' alert' : ''}`, href: 'security.html', textContent: words });
+  const link = Object.assign(document.createElement('a'), { className: `link needs-admin security-mark${failed || summary.alerts > 0 ? ' alert' : ''}`, href: 'security.html', textContent: words });
   if (hub) {
     const last = hub.querySelector('#view-site');
     if (last) last.before(link);
