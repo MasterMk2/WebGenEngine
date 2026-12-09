@@ -17,7 +17,10 @@ use WebGenEngine\Source\EditError;
 use WebGenEngine\Source\HtmlSanitizer;
 use WebGenEngine\Source\SourceFormat;
 
-/** A page that cannot be made: it grows too much when expanded ("too-big") or has too many elements ("too-many"). */
+/**
+ * A page that cannot be made: it grows too much when expanded ("too-big"), has too many elements or
+ * parts ("too-many"), or its source is longer than a page's may be ("too-long").
+ */
 final class ContentTooBig extends \RuntimeException
 {
     public function __construct(public readonly string $reason)
@@ -74,7 +77,7 @@ final class WpContent
         'unsafe-link' => '使えない形のリンクを解除し、文字だけ残しました',
         'script' => 'スクリプト・スタイル・埋め込みのオブジェクトは取り込みませんでした',
         'form' => 'フォームは取り込みませんでした。お問い合わせフォームの部品で作成してください',
-        'deep' => '入れ子が深すぎる部分を、文字だけの文章にしました（深すぎて HTML として読めないときは、本文全体を文字だけにしました）',
+        'deep' => '入れ子が深すぎる部分を、文字だけの文章にしました（深すぎて HTML として読めないときは本文全体を文字だけにし、段組みやグループの入れ子が深すぎるときは外側の段組みやグループを外しました）',
         'heading1' => '本文の見出し 1 を見出し 2 にしました（見出し 1 はタイトルに使います）',
         'cover' => 'カバー（背景画像の上の文字）は、画像と文に分けました',
         'invalid' => '部品の決まりに合わなかった所を、文字だけにしました',
@@ -207,6 +210,10 @@ final class WpContent
             }
         }
         $source = $this->format->serializeCanonical($doc);
+        // Longer than the parser reads (schema.json's limits, Api's MAX_SOURCE): not made, said as too long.
+        if (strlen($source) > $this->format->schema()['limits']['bytes']) {
+            throw new ContentTooBig('too-long');
+        }
         // A page Api could not open (checkSource): never made.
         if (!mb_check_encoding($source, 'UTF-8') || $this->format->serializeCanonical($this->format->parse($source)) !== $source) {
             throw new \RuntimeException('the page made does not read back as it was written');
@@ -1636,6 +1643,8 @@ final class WpContent
     /**
      * Puts $block in the page's Stack at $at, as SourceFormat checks it. Refused, a container's
      * blocks go in one by one, and words that could not go in their component become plain words.
+     * Past the parts a page may have (schema.json's limits), the page is not made ("too-many"):
+     * what is left would be lost, not made words.
      */
     private function place(Document $doc, array $block, int &$at): void
     {
@@ -1644,10 +1653,19 @@ final class WpContent
             $at++;
             return;
         } catch (EditError $e) {
+            if ($e->errorCode === 'E_TOO_MANY') {
+                throw new ContentTooBig('too-many');
+            }
             $error = $e;
         }
         $kind = $this->kinds[$block['type']] ?? '';
         if ($kind === 'container') {
+            // Deeper than the parser reads (columns in columns make two levels each): the outer
+            // container goes, its blocks stay, and it is said.
+            if ($error->errorCode === 'E_TOO_DEEP' && !$this->deepSaid) {
+                $this->note('deep');
+                $this->deepSaid = true;
+            }
             foreach ($block['children'] ?? [] as $child) {
                 if (in_array($this->kinds[$child['type']] ?? '', ['text'], true) && isset($this->children[$block['type']])) {
                     $child = ['type' => 'Text', 'children' => $child['children'] ?? []];
@@ -1662,7 +1680,10 @@ final class WpContent
             try {
                 $this->format->insert($doc, [0, 0], $at, ['type' => 'Text', 'children' => [['type' => 'text', 'value' => $words]]]);
                 $at++;
-            } catch (EditError) {
+            } catch (EditError $e) {
+                if ($e->errorCode === 'E_TOO_MANY') {
+                    throw new ContentTooBig('too-many');
+                }
                 // Not even as words: left out (said above).
             }
         }

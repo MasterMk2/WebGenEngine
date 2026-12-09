@@ -696,6 +696,42 @@ check($status === 200 && itemOf($r24['report'], 1)['reason'] === 'too-many' && i
 ", 300_000)), $wp(2, 'post', str_repeat('<!-- wp:a {"x":1 ', 50_000)), $wp(3, 'post', str_repeat('[gallery x=1 ', 69_000))]), true), 'chief');
 check($status === 200 && itemOf($r24['report'], 1)['reason'] === 'too-many' && itemOf($r24['report'], 2)['action'] === 'create' && itemOf($r24['report'], 3)['action'] === 'create', '300,000 paragraphs: too many, said before it is read; unclosed delimiters and galleries: read as words');
 $db24 = $api24 = null;
+
+// The parser's limits (source-format.md §12), each said of its own post: parts and comments past
+// 20,000 (a picture is two: its old address is a comment) with fewer elements, a source past
+// 2,000,000 bytes (">" is written "&gt;"), columns in columns past 64 levels (two levels each).
+check($schema['limits']['nodes'] === WpContent::MAX_ELEMENTS, 'too-many says one number for the elements and the parts, the same in schema.json');
+$pictures25 = static fn (int $n): string => str_repeat('<p><img src="https://old.example.com/i.jpg" alt="a"></p>', $n);
+foreach ([[9_998, 'create', null], [9_999, 'skip', 'too-many']] as [$n, $action, $reason]) {
+    [$db25, $api25] = $siteWithBlog('parts-' . $n);
+    [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', $pictures25($n)), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
+    $item25 = itemOf($r25['report'] ?? ['items' => []], 1);
+    check($status === 200 && ($item25['action'] ?? null) === $action && ($item25['reason'] ?? null) === $reason && (itemOf($r25['report'], 2)['action'] ?? null) === 'create', "{$n} pictures, " . (3 + 2 * $n) . " parts and comments: {$action}" . ($reason === null ? '' : " ({$reason})") . ', the next post made: ' . json_encode([$item25['action'] ?? null, $item25['reason'] ?? null]));
+}
+foreach ([[390_000, 'create', null], [450_000, 'skip', 'too-long']] as [$n, $action, $reason]) {
+    [$db25, $api25] = $siteWithBlog('bytes-' . $n);
+    [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', '<p>' . str_repeat('> ', $n) . '</p>'), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
+    $item25 = itemOf($r25['report'] ?? ['items' => []], 1);
+    check($status === 200 && ($item25['action'] ?? null) === $action && ($item25['reason'] ?? null) === $reason && (itemOf($r25['report'], 2)['action'] ?? null) === 'create', "{$n} \">\" (a source of about " . round(5 * $n / 1e6, 2) . " MB): {$action}" . ($reason === null ? '' : " ({$reason}, as before the parser's limit, not unconvertible)") . ': ' . json_encode([$item25['action'] ?? null, $item25['reason'] ?? null]));
+}
+$columns25 = static fn (int $n): string => '<p>前の文</p>' . str_repeat('<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column">', $n) . '<p>深い所の文</p>' . str_repeat('</div><!-- /wp:column --></div><!-- /wp:columns -->', $n) . '<p>後ろの文</p>';
+$height25 = static function (array $list) use (&$height25): int {
+    $m = 0;
+    foreach ($list as $node) {
+        if ($node->type !== 'text' && $node->type !== 'comment') {
+            $m = max($m, 1 + $height25($node->children ?? []));
+        }
+    }
+    return $m;
+};
+foreach ([[30, 63, []], [31, 64, ['deep']]] as [$n, $levels, $kinds]) {
+    [$db25, $api25] = $siteWithBlog('levels-' . $n);
+    [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', $columns25($n))]), false), 'chief');
+    $src25 = (string) $db25->query('SELECT draft_source FROM pages')->fetchColumn();
+    $got25 = $src25 === '' ? 0 : $height25($format->parse($src25)->children);
+    check($status === 200 && (itemOf($r25['report'] ?? ['items' => []], 1)['action'] ?? null) === 'create' && $got25 === $levels && str_contains($src25, '前の文') && str_contains($src25, '深い所の文') && str_contains($src25, '後ろの文') && kindsOf(itemOf($r25['report'], 1)) === $kinds, "{$n} columns in columns: made, {$levels} levels, no words lost" . ($kinds === [] ? '' : ', the outer columns taken off and said as deep') . ': ' . json_encode([$got25, kindsOf(itemOf($r25['report'] ?? ['items' => []], 1))]));
+}
+$db25 = $api25 = $r25 = null;
 check(!str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php'), 'settings|theme|types|import'), 'the check and the import keep the server\'s time limit (only the writing lifts it)');
 
 // Low 1: words after </html> or </body> in a post.
