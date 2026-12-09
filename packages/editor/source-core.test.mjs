@@ -126,6 +126,7 @@ test('what putting back did', () => {
   assert.equal(failedWords({ reason: 'invalid', error: { code: 'E_BAD_ENTITY', line: 1, column: 4, message: '& は &amp; と書いてください' } }), '1 行 4 列: & は &amp; と書いてください');
   assert.equal(failedWords({ reason: 'other' }), 'インポートできませんでした。');
   assert.match(failedWords({ reason: 'changed' }), /zip の中身が変わりました/);
+  assert.match(failedWords({ reason: 'not-used' }), /使っているページをインポートできなかった/);
 });
 
 test('the file name the download says, or a plain one', () => {

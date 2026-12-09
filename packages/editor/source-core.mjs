@@ -84,7 +84,7 @@ export function itemNote(item) {
     case 'missing':
       return item.kind === 'settings' || item.kind === 'media' ? 'zip にありません。' : 'zip にありません。サイトからは削除しません。';
     case 'kept':
-      if (reason === 'unused') return 'どのページからも使われていない画像・PDF です。インポートでは追加しません。';
+      if (reason === 'unused') return 'どのページからも、画像やリンクとして使われていない画像・PDF です（本文や注釈にファイル名を書いただけでは、使っていることになりません）。インポートでは追加しません。';
       return 'インポートでは変更しません。サイト設定・色・スタイル・データの種類・フォントの画面で変更してください。';
     case 'same':
       return reason === 'already' ? 'インポート済みです。' : '';
@@ -99,7 +99,7 @@ export function itemNote(item) {
 function newWords(item) {
   const notes = [];
   if (item.state === 'new' && item.kind === 'post' && item.date) notes.push(`日付 ${item.date}`);
-  if (item.state === 'new' && item.kind === 'media') notes.push('ページで使われているため、サイトの画像・PDF のフォルダに追加します（エディタで追加したときと同じ）');
+  if (item.state === 'new' && item.kind === 'media') notes.push('ページで画像やリンクとして使われているため、そのページをインポートできたら、サイトの画像・PDF のフォルダに追加します（エディタで追加したときと同じ）');
   if (Array.isArray(item.meta) && item.meta.length > 0) notes.push(metaWords(item.meta));
   if (Array.isArray(item.missingMedia) && item.missingMedia.length > 0) notes.push(`使っている画像がサイトにありません（${item.missingMedia.join('、')}）。画像は編集画面から追加してください`);
   return notes.join('。');
@@ -235,6 +235,7 @@ export function failedWords(result) {
     'not-loaded': 'サイトにありません。',
     deleted: 'ゴミ箱にあります。',
     changed: '確認のあとに zip の中身が変わりました。もう一度ファイルを選択してください。',
+    'not-used': '使っているページをインポートできなかったため、追加しませんでした。',
   }[result?.reason] ?? 'インポートできませんでした。';
 }
 
