@@ -51,8 +51,13 @@ button.primary:hover:not(:disabled) { background: #0842a0; }
 .group.end { margin-left: auto; align-items: center; }
 .link { color: var(--accent); padding-inline: 6px; }
 .link[hidden] { display: none; }
-/* A narrow screen: the toolbar's links wrap onto rows of their own; each takes a finger (24px and more). */
-@media (max-width: 640px) { .group .link { display: inline-block; padding-block: 4px; } }
+/* A narrow screen: the toolbar's links wrap onto rows of their own; each takes a finger (24px and more).
+   Not a hidden one: this rule weighs as much as .link[hidden] and comes after it. */
+@media (max-width: 640px) { .group .link:not([hidden]) { display: inline-block; padding-block: 4px; } }
+/* A button's words stay on one line (Japanese would otherwise break after any character, one to a row
+   on a phone); the groups wrap instead. */
+.toolbar button { white-space: nowrap; }
+.toolbar .group { flex-wrap: wrap; row-gap: 4px; }
 .page-name { color: var(--muted); }
 .save-state { color: var(--muted); font-size: 13px; min-width: 9em; }
 .save-state.error { color: var(--danger); }
@@ -328,10 +333,13 @@ button.danger { color: var(--danger); }
 .code textarea { background: transparent; resize: none; outline: none; }
 .code textarea:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 
-.statusbar { display: flex; align-items: center; gap: 8px; padding: 4px 12px; min-height: 2em; border-top: 1px solid var(--line); background: var(--panel); font-size: 13px; }
+.statusbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 12px; min-height: 2em; border-top: 1px solid var(--line); background: var(--panel); font-size: 13px; }
 .statusbar button { padding: 1px 8px; }
 .status { color: var(--muted); }
-.status-actions { display: flex; gap: 6px; }
+/* A long message takes its own row and the buttons the next, each kept whole (not squeezed a
+   character wide beside the words). */
+.status-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.status-actions button { white-space: nowrap; }
 .status.error { color: var(--danger); }
 .status.ok { color: var(--ok); }
 
@@ -538,9 +546,13 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 #user-list input { width: 11em; }
 
 @media (max-width: 900px) {
-  .workspace { grid-template-columns: 1fr; grid-template-rows: 60vh auto; }
+  /* The preview with the settings under it scroll between the toolbar and the status line, which stay
+     in sight (a refusal and its button there are never covered). The preview takes the room there less
+     a strip where the settings begin: a finger on the preview does not scroll (.overlay), one there does. */
+  .workspace { grid-template-columns: 1fr; grid-template-rows: max(240px, calc(100% - 4.5em)) max-content; overflow: auto; }
   .side { border-left: 0; border-top: 1px solid var(--line); }
   .source-pane { flex: none; height: 50vh; }
+  .status-actions button { min-height: 32px; }
 }
 
 /* The messages from the site's forms (inquiries.html; forms.md §7). An unread one in bold with its
