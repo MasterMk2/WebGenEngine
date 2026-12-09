@@ -754,6 +754,8 @@ $samples = [
     ['GET', '/api/notices'], ['POST', '/api/notices/address'], ['GET', '/api/notices/mail'],
     // Passkeys (passkey.md §3): signing in with one, one's own, and an admin taking someone's off.
     ['POST', '/api/login/passkey/begin'], ['GET', '/api/account/passkeys'], ['POST', '/api/account/passkeys/begin'], ['POST', '/api/users/nobody/passkeys'],
+    // The site's source as a zip (site-export.md).
+    ['GET', '/api/site-source'], ['POST', '/api/site-source/check'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];

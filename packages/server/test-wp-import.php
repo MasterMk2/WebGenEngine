@@ -543,7 +543,8 @@ $audit = $tmp . '/audit-standalone.jsonl';
 $plainSa = new Standalone($accounts, $sapi, $sdb, $packages, $sSite, ['http://127.0.0.1:8770'], $audit, null, copySamples: false);
 [$status] = $plainSa->handle('GET', '/api/import', '', $as);
 check($status === 404, 'without the importer, the way answers 404');
-$rows = array_filter(Standalone::ROUTES, static fn (array $r): bool => str_contains($r[1], 'import'));
+// The WordPress import's own ways (the site source has an import of its own, site-export.md).
+$rows = array_filter(Standalone::ROUTES, static fn (array $r): bool => str_starts_with($r[1], '#^/api/import'));
 check(count($rows) === 2 && array_column(array_values($rows), 2) === ['admin', 'admin'], 'the ways in are in the table, for admins');
 $sa = $plainSa = $accounts = null;
 

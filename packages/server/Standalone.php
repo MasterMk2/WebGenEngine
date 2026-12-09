@@ -104,6 +104,10 @@ final class Standalone
         // admins (SiteAdmin, site-settings.md §2).
         ['GET', '#^/api/(?:settings|theme|types)$#D', 'admin'],
         ['POST', '#^/api/(?:settings|theme|types)$#D', 'admin'],
+        // The site's source as a zip, taken out and put back as drafts (SiteSource, site-export.md §6):
+        // every draft and the site's settings at once, so admins only.
+        ['GET', '#^/api/site-source$#D', 'admin'],
+        ['POST', '#^/api/site-source/(?:export|check|import)$#D', 'admin'],
         // The second step of signing in, and one's own sessions (§10). Someone who must set the second
         // step up first may use only these, ping, signing out and their own password.
         ['GET', '#^/api/account$#D', 'signed-in'],
@@ -258,6 +262,8 @@ final class Standalone
          * checked) are turned on where the site shares the editor's origin too (§8.3); null: none
          */
         private readonly ?Plugins $plugins = null,
+        /** The site's source as a zip, taken out and put back (site-export.md); null: those ways are not here */
+        private readonly ?SiteSource $siteSource = null,
         /** Taking a WordPress export in (wp-import.md); null: those ways answer 404 */
         private readonly ?WpImport $wpImport = null,
         /** The security status (security-status.md); null: those ways answer 404 */
@@ -590,6 +596,28 @@ final class Standalone
         // The site's settings, theme and data types (site-settings.md): written, and every published page again.
         if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types)$#D', $target, $m) === 1) {
             [$status, $reply] = $this->siteAdmin->handle($method, $m[1], $body);
+            return self::json($status, $reply);
+        }
+        // The site's source (site-export.md §6): the zip taken out is sent as the file it is.
+        if ($this->siteSource !== null && preg_match('#^/api/site-source(?:/(export|check|import))?$#D', $target, $m) === 1) {
+            try {
+                [$status, $reply] = $this->siteSource->handle($method, $m[1] ?? '', $body, $headers);
+            } catch (\Throwable $e) {
+                // Whatever went wrong is the log's, never the answer's (it names files and lines).
+                error_log('wge: the site\'s source: ' . get_class($e) . ': ' . $e->getMessage());
+                return self::json(500, ['ok' => false, 'reason' => 'failed']);
+            }
+            if ($status === 200 && isset($reply['zip'])) {
+                return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'X-WGE-Skipped' => (string) ($reply['skipped'] ?? 0)] + self::HEADERS, $reply['zip']];
+            }
+            // Each file put back is in the record of changes, as a save from the editor would be.
+            if (($m[1] ?? '') === 'import' && $this->actor !== null) {
+                foreach ($reply['results'] ?? [] as $result) {
+                    if (isset($result['api'], $result['status'])) {
+                        $this->record($this->actor, $result['api'], $result['status']);
+                    }
+                }
+            }
             return self::json($status, $reply);
         }
         // The security status (security-status.md): moving a file aside or back is weighty (§10.6).
