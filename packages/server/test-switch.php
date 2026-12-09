@@ -657,6 +657,16 @@ file_put_contents($root . '/info/a.html', "手で直した\n", FILE_APPEND);
 [$s2, , $body] = $post('/api/pages/again/publish', ['revision' => 0]);
 check($s1 === 200 && $s2 === 409 && ($body['reason'] ?? null) === 'path-occupied', 'a page put and changed by hand is no longer WGE\'s: nothing is written over it');
 
+// Before anything is published the site's folder may not be there yet: the look says what a switch
+// would do, with no warning (one shown went before the answer, and the front read none).
+$fresh = $tmp . '/fresh';
+mkdir($fresh . '/data', 0775, true);
+$freshEnv = ['WGE_DATA' => $fresh . '/data', 'WGE_SITE_DIR' => $fresh . '/site'];
+[$code, , $err] = $cli(['--edition-create', 'next', '--label', '次', '--first', 'now', '--first-label', '今'], $freshEnv);
+check($code === 0 && !is_dir($fresh . '/site'), 'a second edition beside a site not published yet: ' . substr($err, 0, 300));
+[$code, $r, $err] = $cli(['--edition-switch', 'next', '--archive-path', 'old', '--dry-run'], $freshEnv);
+check($code === 0 && ($r['ok'] ?? null) === true && ($r['rootOther'] ?? null) === [] && !str_contains($err, 'Warning'), 'its look with no folder of the site: nothing in it, no warning: ' . substr($err, 0, 300));
+
 $version = PHP_VERSION;
 fwrite($failures === 0 ? STDOUT : STDERR, "php {$version} (switch): {$passes} passed, {$failures} failed\n");
 exit($failures === 0 ? 0 : 1);
