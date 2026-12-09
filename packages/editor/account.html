@@ -49,6 +49,8 @@
             <!-- Moving it to another phone: a code of the one in use too (standalone.md §10.4). -->
             <label for="enroll-current" class="when-on" hidden>これまでの認証アプリの確認コード（スマートフォンをなくしたときはバックアップコード）</label>
             <input id="enroll-current" class="when-on" autocomplete="off" spellcheck="false" maxlength="20" hidden>
+            <!-- Moving it to another phone takes the passkeys too, unless kept (passkey.md §2.8). -->
+            <label class="recovery-kept passkeys-choice" id="enroll-passkeys-row" hidden><input type="checkbox" id="enroll-keep-passkeys"> <span id="enroll-passkeys-text"></span></label>
           </div>
         </li>
       </ol>
@@ -85,7 +87,7 @@
       </div>
     </form>
     <form class="signin-step password-ask" id="remove-form" method="post" hidden>
-      <p>無効にすると、パスワードだけでログインできるようになります。</p>
+      <p>無効にすると、パスワードだけでログインできるようになります。登録したパスキーも削除されます。</p>
       <label for="remove-password">現在のパスワード</label>
       <input id="remove-password" type="password" autocomplete="current-password" required>
       <label for="remove-current">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
@@ -96,6 +98,30 @@
       </div>
     </form>
     <p class="posts-status" id="second-factor-status" role="status" aria-live="polite"></p>
+  </section>
+
+  <!-- Passkeys, on top of the second step (docs/design/passkey.md §5). -->
+  <section class="new-post account-section" id="passkeys" aria-labelledby="passkeys-title">
+    <h2 id="passkeys-title">パスキー</h2>
+    <p class="posts-hint">パスキーを追加すると、次からはこの端末の指紋認証・顔認証・PIN だけでログインできます（ユーザー名・パスワード・確認コードの入力は不要です）。パスキーは端末やパスワード管理ソフトに保存され、このサイトのログインにだけ使われます。パスワードと確認コードでのログインも、これまでどおり使えます。</p>
+    <p class="second-factor-state" id="passkeys-state"></p>
+    <!-- Added within 7 days: someone else may have added it (passkey.md §2.8). -->
+    <p class="enroll-note" id="passkeys-recent" role="alert" hidden>最近 7 日以内に追加されたパスキーがあります（「最近追加」）。心当たりがなければ削除して、パスワードを変更してください。</p>
+    <ul class="post-list" id="passkey-list" hidden></ul>
+    <form class="signin-step" id="passkey-form" method="post" hidden>
+      <label for="passkey-name">名前（どの端末のパスキーか分かるように）</label>
+      <input id="passkey-name" maxlength="40" autocomplete="off" required>
+      <input id="passkey-user" name="username" autocomplete="username" hidden>
+      <label for="passkey-password">現在のパスワード</label>
+      <input id="passkey-password" type="password" autocomplete="current-password" required>
+      <label for="passkey-current">確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
+      <input id="passkey-current" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" required>
+      <div class="account-actions">
+        <button type="submit" id="passkey-add">パスキーを追加</button>
+      </div>
+      <p class="posts-hint">追加するたびに、パスワードと確認コードを入力します。</p>
+    </form>
+    <p class="posts-status" id="passkeys-status" role="status" aria-live="polite"></p>
   </section>
 
   <form class="new-post signin-form" id="password-form" method="post">
@@ -109,6 +135,8 @@
     <input id="own-again" type="password" autocomplete="new-password" minlength="12" required>
     <label for="own-code" class="when-on" hidden>確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
     <input id="own-code" class="when-on" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" hidden>
+    <!-- One's passkeys, listed, and taken off with the new password unless kept (passkey.md §2.8). -->
+    <label class="recovery-kept passkeys-choice" id="own-passkeys-row" hidden><input type="checkbox" id="own-keep-passkeys"> <span id="own-passkeys-text"></span></label>
     <button type="submit" class="primary">変更</button>
     <p class="posts-hint" id="password-rule">12 文字以上、72 バイト（半角 72 文字、全角でおよそ 24 文字）まで。変更すると、ほかの画面や端末はログアウトされます。</p>
     <p class="posts-status" id="password-status" role="status" aria-live="polite"></p>
@@ -124,10 +152,60 @@
     <p class="posts-status" id="sessions-status" role="status" aria-live="polite"></p>
   </section>
 
+  <!-- One's e-mail notices (docs/design/mail.md §17); account-mail.mjs. -->
+  <section class="new-post account-section" id="mail-notices" aria-labelledby="mail-notices-title" hidden>
+    <h2 id="mail-notices-title">メール通知</h2>
+    <p class="posts-hint">新しい端末からのログインや公開の依頼を、メールでお知らせします。登録は任意です。</p>
+    <div class="mail-current">
+      <p id="mail-address-line"></p>
+      <button type="button" class="danger" id="mail-remove" hidden>メールアドレスを削除</button>
+    </div>
+    <p class="ops-banner" id="mail-not-ready" hidden></p>
+    <form class="signin-step" id="mail-address-form" novalidate>
+      <label for="mail-address" id="mail-address-label">メールアドレス</label>
+      <input id="mail-address" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" aria-describedby="mail-address-hint mail-address-error">
+      <p class="notify-error" id="mail-address-error"></p>
+      <div class="account-actions">
+        <button type="submit" class="primary">確認コードを送信</button>
+      </div>
+      <p class="posts-hint" id="mail-address-hint">入力したアドレスに確認コードを送信します。コードを入力すると、そのアドレスに通知が届くようになります。送信の前に、パスワードをもう一度確認します。</p>
+    </form>
+    <form class="signin-step password-ask" id="mail-code-form" novalidate hidden>
+      <p id="mail-pending"></p>
+      <label for="mail-code">メールに届いた確認コード（6 桁）</label>
+      <input id="mail-code" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" aria-describedby="mail-code-error">
+      <p class="notify-error" id="mail-code-error"></p>
+      <div class="account-actions">
+        <button type="submit" class="primary">確認</button>
+        <button type="button" id="mail-code-cancel">キャンセル</button>
+      </div>
+      <p class="posts-hint">メールが届かないときは、迷惑メールのフォルダを確認してください。キャンセルして、もう一度送信することもできます。</p>
+    </form>
+    <fieldset class="mail-choices" id="mail-choices" aria-describedby="mail-choices-hint">
+      <legend>通知するとき</legend>
+      <label class="notify-check"><input type="checkbox" id="mail-login"> 新しい端末からログインしたとき</label>
+      <label class="notify-check"><input type="checkbox" id="mail-review"> <span id="mail-review-label">公開の依頼</span></label>
+      <p class="posts-hint" id="mail-choices-hint"></p>
+    </fieldset>
+    <p class="posts-status" id="mail-status" role="status" aria-live="polite"></p>
+    <details class="notify-about">
+      <summary>メールが迷惑メールのフォルダに入るとき</summary>
+      <p>送信者のアドレス（<span id="mail-from">未設定</span>）を連絡先に登録するか、「迷惑メールではない」に移してください。</p>
+    </details>
+    <section class="mail-admin" id="mail-admin" aria-labelledby="mail-admin-title" hidden>
+      <h3 id="mail-admin-title">メールの送信（管理者のみ）</h3>
+      <p id="mail-via"></p>
+      <p id="mail-last"></p>
+      <h3>ユーザーの通知先</h3>
+      <ul class="post-list" id="mail-people"></ul>
+      <p class="posts-hint">通知先のメールアドレスは、本人だけが変更できます。</p>
+    </section>
+  </section>
+
   <section id="users" aria-labelledby="users-title" hidden>
     <h2 id="users-title">ユーザー管理</h2>
     <ul class="post-list" id="user-list"></ul>
-    <p class="posts-hint">管理者：編集・公開・ユーザー管理。編集者：編集・公開。書き手：編集のみ（公開・非公開にする・削除は、編集者か管理者が行います）。役割の変更はすぐに反映されます。パスワードを再設定するか無効にすると、そのユーザーはログアウトされます。スマートフォンとバックアップコードを両方なくしたユーザーは、管理者がその行の「2 段階認証を無効にする」を押すと、次のログイン時に設定し直せます。</p>
+    <p class="posts-hint">管理者：編集・公開・ユーザー管理。編集者：編集・公開。書き手：編集のみ（公開・非公開にする・削除は、編集者か管理者が行います）。役割の変更はすぐに反映されます。パスワードを再設定するか無効にすると、そのユーザーはログアウトされ、登録したパスキーも削除されます。スマートフォンとバックアップコードを両方なくしたユーザーは、管理者がその行の「2 段階認証を無効にする」を押すと、次のログイン時に設定し直せます（登録したパスキーも削除されます）。心当たりのないパスキーがあるユーザーは、その行の「パスキーを削除」で、2 段階認証を残したままパスキーだけを削除できます。</p>
     <p class="posts-status" id="users-status" role="status" aria-live="polite"></p>
     <form class="new-post" id="add-user" method="post">
       <h2>ユーザーの追加</h2>

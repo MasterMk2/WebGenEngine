@@ -44,7 +44,7 @@ final class Security
     private \Closure $now;
 
     /**
-     * @param array{secondFactorRequired?: bool, editorOrigins?: list<string>, siteUrl?: ?string, sameOriginScripts?: bool,
+     * @param array{secondFactorRequired?: bool, editorOrigins?: list<string>, siteUrl?: ?string, sameOriginScripts?: bool, sameOriginPasskeys?: bool,
      *              siteDir?: string, siteHtaccess?: bool|string, siteSkip?: list<string>, passphraseFile?: ?string,
      *              phpVersion?: string, documentRoot?: ?string, home?: ?string, data?: ?string} $setup
      */
@@ -249,11 +249,14 @@ final class Security
 
     // Those who sign in with a password alone. Where the second step is required they are asked to
     // set it up when they next sign in, but until then whoever knows the password may (§10.9).
+    // Counted by the gate's own test (Passkeys::needsMoreThanPassword): a passkey is had only on top
+    // of the second step, and refused at signing in without it, so whoever has one is never counted
+    // here, and whoever lost the second step lost the passkeys with it (passkey.md §6).
     private function secondFactorItem(): array
     {
         $without = [];
         foreach ($this->accounts->users() as $user) {
-            if (!$user['disabled'] && !$user['secondFactor']) {
+            if (!$user['disabled'] && !Passkeys::needsMoreThanPassword($this->accounts, $user['name'])) {
                 $without[] = $user['name'];
             }
         }
@@ -348,19 +351,26 @@ final class Security
         return $item + ['level' => 'notice', 'state' => 'skipped', 'scripts' => array_map(Integrity::shown(...), $scripts ?? []), 'many' => $scripts === null];
     }
 
-    /** Whether the site's block is the one WebGenEngine writes, with or without its page for addresses not found. */
+    /**
+     * Whether the site's block is the one WebGenEngine writes, with or without its page for addresses
+     * not found, or the one it wrote before nosniff (2026-12-10), which the next publish writes again
+     * (standalone.md §8.2): its scripts are refused all the same.
+     */
     private static function siteBlockIsOurs(string $block): bool
     {
         $notFound = preg_match('/^ErrorDocument 404 (\S+)$/m', $block, $m) === 1 ? $m[1] : null;
         try {
-            return $block === Integrity::block(Htaccess::site($notFound));
+            $ours = (string) Integrity::block(Htaccess::site($notFound));
+            return $block === $ours || $block === str_replace(Htaccess::SITE_NOSNIFF, '', $ours);
         } catch (\InvalidArgumentException) {
             return false;
         }
     }
 
     // The editor and the site apart (the advised way), or on one origin; there, whether the operator let
-    // other plugins' scripts and Google Analytics run anyway (standalone.md §8.3).
+    // other plugins' scripts and Google Analytics run anyway (standalone.md §8.3), and whether they let
+    // people sign in with passkeys anyway ("passkeys", only then: passkey.md §2.4; a site whose address
+    // is not given counts as on one origin, as the entry counts it).
     private function sameOriginItem(): array
     {
         $url = $this->setup['siteUrl'] ?? null;
@@ -370,7 +380,8 @@ final class Security
             (bool) ($this->setup['sameOriginScripts'] ?? false) => 'allowed',
             default => 'same',
         };
-        return ['id' => 'same-origin', 'level' => $state === 'allowed' ? 'notice' : 'ok', 'state' => $state];
+        $passkeys = $state !== 'apart' && (bool) ($this->setup['sameOriginPasskeys'] ?? false);
+        return ['id' => 'same-origin', 'level' => $state === 'allowed' || $passkeys ? 'notice' : 'ok', 'state' => $state] + ($passkeys ? ['passkeys' => true] : []);
     }
 
     /** The files' item from a check: its level, the findings (the first SHOW_FINDINGS), and when. */

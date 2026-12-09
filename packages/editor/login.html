@@ -29,8 +29,25 @@
     </div>
     <button type="submit" class="primary" id="login-submit">ログイン</button>
     <button type="button" class="link" id="code-back" hidden>最初からやり直す</button>
+    <!-- Or a passkey (docs/design/passkey.md): shown where the browser has them and the address is a name. -->
+    <div class="signin-passkey" id="passkey-step" hidden>
+      <p class="signin-or">または</p>
+      <button type="button" id="passkey-signin">パスキーでログイン</button>
+      <p class="posts-hint">登録した端末の指紋認証・顔認証・PIN でログインします。</p>
+    </div>
     <p class="posts-status" id="login-status" role="status" aria-live="polite"></p>
   </form>
+  <!-- After signing in: passkeys added lately that this browser has not seen told of (passkey.md §2.8). -->
+  <section class="new-post signin-form" id="passkey-notice" aria-labelledby="passkey-notice-title" hidden>
+    <h1 id="passkey-notice-title">最近追加されたパスキー</h1>
+    <p>このアカウントに、最近 7 日以内に次のパスキーが追加されました。</p>
+    <ul class="passkey-notice-list" id="passkey-notice-list"></ul>
+    <p class="enroll-note">心当たりがなければ、アカウントの画面でそのパスキーを削除し、パスワードを変更してください。</p>
+    <div class="account-actions">
+      <button type="button" class="primary" id="notice-continue">続ける</button>
+      <button type="button" id="notice-account">アカウントの画面で確認</button>
+    </div>
+  </section>
   <p class="posts-hint">パスワードを忘れたときは、サイトの管理者に再設定を依頼してください。2 時間操作しないと、自動的にログアウトされます。</p>
 </main>
 <script type="module" src="login.mjs"></script>

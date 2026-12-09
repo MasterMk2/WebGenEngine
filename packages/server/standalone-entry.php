@@ -17,10 +17,16 @@
 //                      without it, only those that come with WebGenEngine, as it ships them (plugins.md §9)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
+//   sameOriginPasskeys true lets people sign in with passkeys where the site shares the editor's origin
+//                      (default: only where the site is apart; docs/design/passkey.md §2.4)
 //   (contact forms need no setting of their own: they send to editorUrl and answer with siteUrl, forms.md)
 //   mailFrom           the address e-mail is sent from: the notices that a form took a message, which
-//                      admins turn on in the list of messages (default: noreply@ the site's domain,
-//                      siteUrl's host without "www."; docs/design/mail.md)
+//                      admins turn on in the list of messages, and those people take of a sign-in from a
+//                      new browser and of requests to publish (default: smtp's user when it is an address,
+//                      else noreply@ the site's domain, siteUrl's host without "www."; docs/design/mail.md)
+//   smtp               e-mail through an SMTP server in place of PHP's mail(): ['host' => …, 'port' => 587,
+//                      'security' => 'starttls' or 'tls', 'user' => …, 'password' => …, 'timeout' => 10]
+//                      (default: none; always encrypted, the certificate always checked; mail.md §16)
 //   secondFactor       "required" (default): everyone signs in with a code from an authenticator app
 //                      too, and sets it up first; "optional": each person decides (§10)
 //   data               folder of the data (default: WGE_HOME/data)
@@ -50,11 +56,13 @@
 //   WGE_SITE_ANALYTICS  Google Analytics' measurement ID (G-…): every published page loads Google's tag.
 //                   Only where plugins' scripts may run (WGE_SAME_ORIGIN_SCRIPTS below, standalone.md §8.3)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
+//   WGE_SAME_ORIGIN_PASSKEYS  "1" as sameOriginPasskeys above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
 //   WGE_TIME_ZONE   as timeZone above
 //   WGE_BACKUPS     0 as backups: false above
 //   WGE_SECOND_FACTOR  required (default) or optional, as secondFactor above
 //   WGE_MAIL_FROM   as mailFrom above
+//   WGE_SMTP_FILE   a PHP file that returns smtp above (the password is never an environment variable)
 //
 // Where settings.php (or the environment) leaves siteName, blogTitle, siteLangs, siteNameEn/Ja,
 // siteIcon, siteImage, sitePageType, siteVerification or siteAnalytics empty, admins choose them on
@@ -76,6 +84,9 @@
 //   php packages/server/standalone-entry.php --reset-2fa <name>   takes off someone's second step of
 //       signing in (they lost their phone and their recovery codes); they set it up again (§10.6).
 //       Without a command line: put the name in the data folder's reset-second-factor.txt
+//   php packages/server/standalone-entry.php --import-wxr <file> [--dry-run]   takes a WordPress
+//       export in: its posts and pages as drafts (docs/design/wp-import.md); --dry-run only says what
+//       it would make. The report is on the screen "WordPress から取り込み"
 
 declare(strict_types=1);
 
@@ -101,6 +112,11 @@ require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/FormNotices.php';
+// The people's own e-mail notices, and SMTP (mail.md §12–§16).
+require __DIR__ . '/Notices.php';
+require __DIR__ . '/Smtp.php';
+// The notices sent once the answer is out (mail.md §22).
+require __DIR__ . '/Outbox.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
@@ -115,6 +131,15 @@ require __DIR__ . '/Integrity.php';
 require __DIR__ . '/Security.php';
 // The uploaded files listed to be chosen again (media.md).
 require __DIR__ . '/Media.php';
+// Signing in with a passkey (docs/design/passkey.md).
+require __DIR__ . '/Passkeys.php';
+// The site's source as a zip, taken out and put back as drafts (site-export.md).
+require __DIR__ . '/Zip.php';
+require __DIR__ . '/SiteSource.php';
+// Taking a WordPress export in (wp-import.md).
+require __DIR__ . '/Wxr.php';
+require __DIR__ . '/WpContent.php';
+require __DIR__ . '/WpImport.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
@@ -123,11 +148,17 @@ use WebGenEngine\Server\Editions;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Mail;
+use WebGenEngine\Server\Notices;
+use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Security;
 use WebGenEngine\Server\SiteAdmin;
+use WebGenEngine\Server\SiteSource;
+use WebGenEngine\Server\Smtp;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\WpImport;
 use WebGenEngine\Source\SourceFormat;
 
 header_remove('X-Powered-By');
@@ -232,6 +263,8 @@ if ($cli && ($args[0] ?? '') === '--reset-2fa') {
     if (!$accounts->resetSecondFactor($name)['ok']) {
         $refuse("{$name} is no one here");
     }
+    // The browsers known for the sign-in notices are new again too (mail.md §13.1).
+    Notices::forget($db, $name);
     file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/users/' . $name . '/second-factor', 'status' => 200], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
     fwrite(STDOUT, "wge: {$name}'s second step is taken off, and their sessions ended" . ($secondFactor === 'required' ? "; they set it up again after signing in with their password\n" : "\n"));
     exit(0);
@@ -272,6 +305,20 @@ $mailFrom = $setting('mailFrom', 'WGE_MAIL_FROM');
 if ($mailFrom !== '' && !Mail::validAddress($mailFrom)) {
     return $refuse('mailFrom (WGE_MAIL_FROM) must be a plain e-mail address, such as noreply@example.com');
 }
+// SMTP in place of mail() where the operator named a server (mail.md §16): settings.php's smtp, or the
+// file WGE_SMTP_FILE names. The reason it is refused never has the password in it.
+$smtpFile = $home === null ? (string) getenv('WGE_SMTP_FILE') : '';
+if ($smtpFile !== '' && !is_file($smtpFile)) {
+    return $refuse('WGE_SMTP_FILE must name a PHP file that returns the smtp settings');
+}
+$smtp = Smtp::fromSettings($home !== null ? ($file['smtp'] ?? null) : ($smtpFile === '' ? null : (static fn (string $f): mixed => require $f)($smtpFile)));
+if (is_string($smtp)) {
+    return $refuse($smtp);
+}
+// Most SMTP servers take mail only from the address one signs in with: that is the sender, unless mailFrom says another.
+if ($mailFrom === '' && $smtp !== null && Mail::validAddress((string) $smtp->user())) {
+    $mailFrom = (string) $smtp->user();
+}
 // Plugins' scripts only where the site is on an origin of its own, or where the operator said so
 // (§8.3); from the command line without the editor's address, as if it shared it (the safe side).
 // Without either, only WGE's own plugins' scripts run (plugins.md §9).
@@ -291,11 +338,15 @@ if (!is_bool($daily)) {
 }
 // site.json goes with theme.json and types.json into each backup (site-settings.md §6).
 $backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
+// The e-mail notices wait here until the answer is out, and are sent then (mail.md §22): a visitor's
+// message, a sign-in or a request to publish is answered without waiting for the mail server. The
+// command line has no one waiting for an answer: there, they are sent at once.
+$outbox = $cli ? null : new Outbox();
 // The site as its files and settings make it: its theme, design, kind, data types, plugins, contact
 // forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts): array|string {
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp, $outbox): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp, $outbox);
 };
 $opened = $open();
 if (is_string($opened)) {
@@ -308,11 +359,16 @@ if (is_string($opened)) {
 // The database remembers that a list was checked with, and signs the records of the files moved aside.
 $script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIPT_FILENAME']) : false;
 $integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site, db: $db) : null;
+// Passkeys where the site is apart, or where the operator said so (passkey.md §2.4): the security
+// status says when they are on although the site shares the editor's origin.
+$sameOriginPasskeys = $setting('sameOriginPasskeys', 'WGE_SAME_ORIGIN_PASSKEYS') === '1';
+$passkeysAllowed = ($origins !== null && Standalone::siteApart($siteUrl, $origins)) || $sameOriginPasskeys;
 $security = new Security($accounts, $cron, $backups, $integrity, [
     'secondFactorRequired' => $secondFactor === 'required',
     'editorOrigins' => $origins ?? [],
     'siteUrl' => $siteUrl,
     'sameOriginScripts' => $setting('sameOriginScripts', 'WGE_SAME_ORIGIN_SCRIPTS') === '1',
+    'sameOriginPasskeys' => $sameOriginPasskeys,
     'siteDir' => $site,
     'siteHtaccess' => $siteHtaccess,
     'siteSkip' => $skip,
@@ -345,6 +401,26 @@ if ($cli && ($args[0] ?? '') === '--cron') {
     }
     exit(($report['errors'] ?? []) === [] ? 0 : 1);
 }
+// The site's posts and pages from a WordPress export, as drafts (wp-import.md).
+$wpImport = new WpImport($db, $api, $format, $timeZone);
+if ($cli && ($args[0] ?? '') === '--import-wxr') {
+    $dryRun = ($args[2] ?? null) === '--dry-run';
+    if (($args[1] ?? '') === '' || count($args) > 3 || (count($args) === 3 && !$dryRun)) {
+        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--dry-run]');
+    }
+    [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line');
+    if ($status !== 200) {
+        $refuse((string) ($out['message'] ?? $out['reason'] ?? 'refused'));
+    }
+    $c = $out['report']['counts'];
+    if (!$dryRun) {
+        file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/import', 'status' => 200], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    }
+    fwrite(STDOUT, sprintf("wge: %s %d drafts (%d posts and pages in the file), %d taken in before, %d left out; %d pictures as placeholder photos, %d places to fix by hand\n", $dryRun ? 'would make' : 'made', $c['create'], $c['posts'] + $c['pages'], $c['exists'], $c['skip'], $c['images'], $c['notes'])
+        . (($t = $out['report']['terms']['result'] ?? null) !== null && $t['posts'] > 0 ? sprintf("wge: %s %d posts their categories and tags (%d categories and %d tags %s, %d there already, %d left out)\n", $dryRun ? 'would give' : 'gave', $t['posts'], $t['category']['made'], $t['tag']['made'], $dryRun ? 'to make' : 'made', $t['category']['found'] + $t['tag']['found'], $t['skippedCount']) : '')
+        . ($dryRun ? '' : 'wge: the report is on the screen "WordPress から取り込み" (import ' . $out['run'] . ")\n"));
+    exit(0);
+}
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     $forms?->writePages();
@@ -352,8 +428,11 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild or --cron');
+    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron or --import-wxr <file>');
 }
+// The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added, sent once
+// the answer is out (§22).
+$people = new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone, outbox: $outbox);
 $standalone = new Standalone(
     $accounts,
     $api,
@@ -380,12 +459,22 @@ $standalone = new Standalone(
     siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
+    // Taking a WordPress export in, admins only (wp-import.md §6).
+    wpImport: $wpImport,
     security: $security,
+    // The people's own e-mail: a sign-in from a new browser, requests to publish (mail.md §12).
+    notices: $people,
+    // Signing in with a passkey, on top of the second step (passkey.md); where the site shares the
+    // editor's origin, only when the operator said so (§2.4). A passkey added is told of to the person
+    // by e-mail, in fixed words, where they confirmed an address (mail.md §14.1, passkey.md §6).
+    passkeys: new Passkeys($db, $accounts, onAdded: Passkeys::noticeBy($people), allowed: $passkeysAllowed),
+    // The site's source as a zip (site-export.md): its settings as served, as site.json says them.
+    siteSource: new SiteSource($api, $db, $format, $opened['data'], $site, $data, SiteAdmin::merged($operator, SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE)), $siteUrl, $timeZone),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
 // either off (disable_functions): then as it is.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types|site-source/import)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
     if (function_exists('ignore_user_abort')) {
         ignore_user_abort(true);
     }
@@ -399,11 +488,32 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settin
     (string) file_get_contents('php://input'),
     Standalone::headersFrom($_SERVER, function_exists('getallheaders') ? getallheaders() : null),
 );
+// Notices waiting (mail.md §22.3): the answer goes on to the end even if the browser goes first, and,
+// where PHP cannot end it itself, it says its length and that the connection closes after it.
+// Without any, the answer as it always was.
+$waiting = $outbox !== null && $outbox->count() > 0;
+if ($waiting) {
+    if (function_exists('ignore_user_abort')) {
+        ignore_user_abort(true);
+    }
+    $replyHeaders = Outbox::closing((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), $status, $out) + $replyHeaders;
+}
 http_response_code($status);
 foreach ($replyHeaders as $name => $value) {
-    header($name . ': ' . $value);
+    // Several of one name (the session's cookie and the browser's mark, mail.md §13) are each sent.
+    foreach ((array) $value as $i => $one) {
+        header($name . ': ' . $one, $i === 0);
+    }
 }
 echo $out;
+if ($waiting) {
+    // The answer ended (PHP-FPM, LiteSpeed, or flushed), the time to send counted afresh, then sent.
+    Outbox::endAnswer();
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(Outbox::seconds($smtp));
+    }
+    $outbox->run();
+}
 return true;
 
 /**

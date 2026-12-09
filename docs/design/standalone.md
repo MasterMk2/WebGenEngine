@@ -34,6 +34,8 @@
 | `editor/setup.html`・`setup.mjs` | 画面からの最初の管理者（合言葉。§8.4） |
 | `Forms.php`・`test-forms.php` | お問い合わせフォームの受け口・保存・受信の一覧の API（2026-12-02。forms.md） |
 | `Mail.php`・`FormNotices.php` | メールの送り手と、お問い合わせが届いたことのメールの通知（2026-12-09。mail.md） |
+| `Notices.php`・`Smtp.php` | 利用者のメールアドレス、新しい端末からのログインと公開の依頼の知らせ、SMTP で送る設定（2026-12-09。mail.md §12〜§17） |
+| `Outbox.php` | 知らせを答えのあとで送る列と、答えを先に終える手順（2026-12-10。mail.md §22） |
 
 ### 2.1 設定（環境変数。レンタルサーバーでは `settings.php`、§8.5）
 
@@ -44,9 +46,11 @@
 | `WGE_DATA` | `wge.sqlite` と `audit.jsonl` の置き場所 |
 | `WGE_SITE_DIR`・`WGE_SITE_URL`・`WGE_BLOG_TITLE`・`WGE_SITE_NAME`・`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA` | `trusted-front.php` と同じ（server.md §6.2。`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA` は i18n.md §1） |
 | `WGE_SAME_ORIGIN_SCRIPTS` | `1` で、公開サイトが編集画面と同じオリジンでもプラグインのスクリプトを有効にできる（§8.3。既定は断る） |
+| `WGE_SAME_ORIGIN_PASSKEYS` | `1` で、公開サイトが編集画面と同じオリジンでもパスキーを使える（既定は使えない。2026-12-10、passkey.md §2.4）。`settings.php` では `sameOriginPasskeys` |
 | `WGE_SITE_HTACCESS` | 公開サイトのフォルダの `.htaccess` の区画：`auto`（既定）・`always`・`never`（§8.2） |
 | `WGE_SECOND_FACTOR` | 2 段階認証：`required`（既定。全員が設定してから使う）・`optional`（各人が選ぶ）。`settings.php` では `secondFactor`（§10.3） |
 | `WGE_MAIL_FROM` | メールの送り元のアドレス（お問い合わせの通知）。無ければ `noreply@<公開サイトのドメイン>`。`settings.php` では `mailFrom`（2026-12-09。mail.md §3） |
+| `WGE_SMTP_FILE` | SMTP で送るときの設定（`settings.php` の `smtp` と同じ形の配列を返す PHP のファイル）。無ければ `mail()`。`settings.php` では `smtp`（2026-12-09。mail.md §16） |
 
 `theme.json`・`types.json`・`plugins/` も `trusted-front.php` と同じく `WGE_DATA` に置く。最初の管理者の合言葉は `WGE_DATA/first-admin.txt`（§8.4）。
 
@@ -95,6 +99,11 @@
 | GET | セキュリティの状態（`/api/security`・`/api/security/summary`） | `admin`（2026-12-10、security-status.md §6） |
 | POST | 本体ファイルの隔離と復元（`/api/security/quarantine`・`/{16 桁}/restore`） | `admin`。10 分以内の本人確認も要る（§10.6 と同じ。security-status.md §5） |
 | GET・POST | ブログのカテゴリーとタグ（GET `/api/terms` は `edit`、POST `/api/terms`・`/api/terms/{id}`・`…/delete` は `publish`、POST `/api/pages/{id}/terms` は `edit`。公開中・予約中の記事は `publish`） | 2026-12-09、taxonomy.md §2.7 |
+| GET・POST | 自分のメールアドレスと知らせ（`/api/notices`、POST `/api/notices/address`・`/confirm`・`/choices`） | `edit`（アドレスの変更などは §10.6 の再確認も。2026-12-09、mail.md §12.2） |
+| GET | メールの送り方と、人ごとの通知先（`/api/notices/mail`） | `admin`（mail.md §15.4） |
+| POST | パスキーでのログイン（`/api/login/passkey/begin`・`/api/login/passkey`） | だれでも（2026-12-09、passkey.md §3） |
+| GET・POST | 自分のパスキー（`/api/account/passkeys`・`…/begin`・`…/{番号}/delete`） | ログインしていれば（追加はパスワードとコード、削除は本人確認も要る。passkey.md §3） |
+| POST | `/api/users/{名前}/passkeys` | `admin`（その人のパスキーだけを外す。本人確認が要る。2026-12-10、passkey.md §2.8） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
@@ -202,7 +211,7 @@ wsl -d Ubuntu -- docker exec -it wge-standalone-8770 php packages/server/standal
 
 - 置き方（公開サイトの配り方、画面からの最初の管理者、Apache の下の入口、フォルダに置く場合）は §8 で入れた。残りは §8.7。入口は今も `/site/` を配らない（公開サイトは Web サーバーがフォルダをそのまま配る）。`WGE_SITE_URL`（`siteUrl`）が無いと、エディタの「サイトを見る」は `../site/` を指して 403 になる
 - **生の Html（`trustRaw`）。** この PR では入れていない。公開はいまのとおり全員分を無害化する。入れるときは foundation.md §2 のとおり「その Html を保存した人の権限」で決め、版ごとに保存した人を残す（`versions` の横に表を足すことになる。`Api`・`Renderer` に波及するので別の PR にした）
-- **passkey**（R6）。2 段階認証（認証アプリ）は §10 で入れた
+- ~~**passkey**（R6）。2 段階認証（認証アプリ）は §10 で入れた~~ → 2026-12-09 にパスキーを入れた（passkey.md。2 段階認証の上に置く）
 - ~~書き手の下書きを公開に回す流れ（承認。foundation.md §5）。いまは編集者か管理者が開いて公開する~~ → 2026-12-02 に公開の依頼を入れた（review.md）。知らせは画面の印だけ
 - 書き手が公開中のページの題名や日付を変えると、打ったあとで断られる（欄を前もって止めてはいない）
 - §4.7 の短い窓（公開中かを確かめてから題名を書くまで）
@@ -229,6 +238,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - A を勧める理由：公開ページで動くもの（プラグインのスクリプト、無害化をすり抜けた何か）が、編集画面のオリジンに届かない（foundation.md §1）。Cookie はそのホストだけのもの（`__Host-`）で、公開サイトのページからの要求には付かない。CSRF の検査（§4.8）は、同じサイトの別のサブドメインからの POST も断る。サブドメインを足せる契約はこちら
 - サブドメインの公開フォルダが、本体の公開フォルダの下にできる契約もある（`example.com/cms/` という道でも同じファイルが開ける）。そのときも、編集画面は `Host` を設定の値で確かめ、Cookie はホストだけのものなので、その道からは使えない（403）
 - B は 1 契約 1 ドメインで分けられないとき。編集画面は `/cms` の下の道だけを読み、前置きを外してから表（§3）を引く。`/cms` と `/cms/` は `/cms/editor/` へ送る
+- B ではパスキーを既定で使えない（2026-12-10、passkey.md §2.4）。公開サイトのページで動くスクリプトが、管理者の端末にパスキーで署名させ、セッションを別のブラウザに持ち出せるため。運営者が `sameOriginPasskeys` で許したときだけ使える。B では兄弟のサブドメインが `__Secure-wge-passkey` を植えられる。同じ名前の Cookie は 16 個まで照らすので、15 個までなら本人のログインは止まらないが、16 個以上植えられると止められる（乗っ取りにはならない。passkey.md §2.5）。A なら名前が `__Host-` で、どちらも起きない
 - フォルダに置くときの Cookie は `Path=/cms/` で、名前は `__Secure-wge-session`（`__Host-` は `Path=/` が条件のため）。根に置くときは今までどおり `__Host-wge-session`
 - **Cookie の Path は守りの境界ではない。** 同じオリジンのページは、`iframe` などを使えば Path の違う Cookie の付く要求も出せる。B で守りになるのは、公開ページでスクリプトを動かさないこと（§8.3）と、無害化（rendering.md §7）
 - `siteDir` を編集画面の公開フォルダ（または WGE のフォルダ）と同じにすると、起動しない（503。理由はエラーログ）。公開サイトの区画が編集画面の区画に置き換わり、`index.php` が拒否されて画面から直せなくなるため。1 ドメインの契約で編集画面を根に置き、`siteDir` も同じ `public_html` にする間違いを止める
@@ -244,7 +254,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 |---|---|---|
 | 編集画面 | 編集画面の公開フォルダ | すべての要求を `index.php` へ（mod_rewrite）。`index.php` のほかの `.php`・`.phtml`・`.phar` など（大文字小文字を問わない）と、`.` で始まるファイルは拒否。`Options -Indexes` |
 | 拒否 | WGE のフォルダと `data/` | `Require all denied`。さらに `<Files "*">` の中でも拒否 |
-| 公開サイト | 公開サイトのフォルダ | スクリプトの拡張子と `.` で始まるファイルを拒否。`Options -Indexes`。見つからないときのページを公開しているあいだは `ErrorDocument 404 <サイトのパス>/404.html`（2026-12-09、site.md §11） |
+| 公開サイト | 公開サイトのフォルダ | スクリプトの拡張子と `.` で始まるファイルを拒否。`Options -Indexes`。見つからないときのページを公開しているあいだは `ErrorDocument 404 <サイトのパス>/404.html`（2026-12-09、site.md §11）。mod_headers があれば、すべての答えに `X-Content-Type-Options: nosniff`（2026-12-10、下の項目） |
 
 - 拒否の区画の `<Files "*">`：Apache は `<Files>` を、フォルダの行より後に当てる。そのため、上のフォルダの `<Files "index.php">` の許可が、下のフォルダの素の `Require all denied` に勝ってしまう（WGE のフォルダの中に `index.php` という名前のファイルがあれば動く）。下のフォルダ自身の `<Files>` は後から読まれるので勝つ。Apache で確かめ、外すとテストが落ちることも確かめた（§8.6）
 - 公開サイトの区画は WGE が書く。同梱して手で置く方式にはしなかった（置き忘れると `.php` が動く）
@@ -258,6 +268,25 @@ B            https://example.com/       公開サイトの公開フォルダ（W
   - `siteHtaccess` が `false` のとき、`'auto'` で書かなかったとき（サイトにスクリプトがある）は書かない。404.html はあるが、Apache の 404 のまま
   - 区画の外に運営者自身の `ErrorDocument 404` があれば、それを勝たせ、WGE は書かない（公開の答えの `htaccess.notFound` が `operator`）
   - B では、サイトの `ErrorDocument` が `/cms/` にも効く。編集画面の答えは PHP が返すので、API の 404 は JSON のまま、エディタのファイルの 404 も編集画面のもの（Apache の試験で確かめた）
+- `X-Content-Type-Options: nosniff`（2026-12-10、安全性レビューの指摘）：公開サイトのファイルは Apache がそのまま配るので、WGE の PHP の見出し（§4.10）は付かない。アップロードした画像・PDF の中身の検査は先頭の印と PDF の末尾だけなので、`GIF89a<?php…<html><script>…` のような多言語のファイル（polyglot）も `media/` に置ける。PHP は動かない（拒否の区画）が、nosniff が無いと、古いブラウザや一部の場面で HTML やスクリプトとして読まれうる。区画の最後に次の 4 行を入れた
+
+  ```
+  <IfModule mod_headers.c>
+  Header unset X-Content-Type-Options
+  Header always set X-Content-Type-Options nosniff
+  </IfModule>
+  ```
+
+  - `<IfModule>`：mod_headers の無いサーバーでは読み飛ばされ、500 にならない（Apache の試験で mod_headers を外して確かめた。§8.6）。そのときは nosniff が付かないだけで、前と同じに配る
+  - `always`：Apache 自身の答え（拒否の 403、`ErrorDocument` の 404 のページ）にも付ける
+  - `Header unset`：B と C では編集画面のフォルダがサイトのフォルダの中にあり、この区画が編集画面にも効く。mod_php では PHP の見出し（`Standalone::HEADERS`）が `always` とは別の表に入るので、そのままだと `nosniff` が 2 本になる（試験では `nosniff, nosniff`）。既定の表から PHP の分を消し、1 本にする。外すと B と C の編集画面の試験が落ちることを確かめた。CGI・FastCGI（PHP-FPM）では、Apache の説明のとおりならスクリプトの見出しは `always` の表に入り、`set` が置き換えるので 1 本になる見込み（未確認）
+  - 行の順序：Apache では 2 つの表は別々に処理されるので、順序は結果を変えない（入れ替えても試験は同じ結果）。`unset` を先にしたのは、2 行を上から 1 つの並びとして読むサーバー（LiteSpeed など。未確認）でも「消してから付ける」になり、1 本になるようにするため。逆の順序だと、そういうサーバーでは公開サイトに付かず、B と C では編集画面の PHP の分まで消える
+  - **`Header` は `.htaccess` に `AllowOverride FileInfo` が要る。** `<IfModule>` はこれを守らないので、FileInfo が許されていないフォルダでは区画ごと 500 になる。同じ条件の `ErrorDocument`（site.md §11.5）や編集画面の `RewriteRule` が動く契約なら通る見込み。インストーラーは本物を書く前に同じ区画を使い捨てのフォルダで試すので、そこで止まる（installer.md §6、文言に `Header` を足した）。実機では未確認
+  - 既にあるサイトの区画は、次に区画を確かめるとき（公開・公開の取り消し・最初の管理者・`--add-admin`・`--rebuild`・cron の公開・復元）に新しい中身に書き換わる（「区画がすでにあれば書き直す」の決まりのとおり。`'auto'` でサイトにスクリプトがあっても書き直す。運営者の行と `ErrorDocument` は残る）。それまでは古い区画のままで、nosniff は付かない。セキュリティの状態（security-status.md）は、古い区画もバイトどおりなら WGE のものとして「区画がある」と読む（`Htaccess::SITE_NOSNIFF` を除いた形。一部だけ欠けた区画は「書き換えられている」）
+  - `'auto'` でサイトにスクリプトがあって区画を書かないとき（`skipped`）と、`siteHtaccess` が `false` のときは付かない。要るときは、運営者が区画の外に同じ 4 行を書く
+  - 編集画面の区画には入れていない。編集画面の答えはすべて `index.php` を通る PHP の答えで、`Standalone::HEADERS` が付ける（エディタのファイルも同じ。A の `/editor/editor.mjs` で確かめた）。mod_rewrite が無いときの Apache の 403・404 には付かないが、中身は Apache の決まった文だけ
+  - 画像・PDF の種類はサーバーの `mime.types` が拡張子で決める。`php:8.3-apache` では `jpg`・`png`・`gif`・`webp`・`pdf` のどれも拡張子どおりだった（§8.6）。`.svg` は置けない決まり（Media::FILE）
+  - 前段の形では WGE は公開サイトを配らないので、静的配信の側で付ける（server.md §6.3）
 - mod_rewrite が無いと編集画面は開かない（404）。そのときも、WGE のフォルダの中身は拒否の区画で配られない（§8.6）。対象の 6 社は `.htaccess` の書き換えが使える（調査メモ §2.2）が、実機では未確認（`tools/diagnose.php` で確かめる）
 
 ### 8.3 同じオリジンでのプラグインのスクリプト（foundation.md §5 の決定）
@@ -277,6 +306,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - 判定は入口（`Standalone`）が、`POST /api/plugins/{id}/enable` の本文の `permissions` で行う。`Plugins::enable` は宣言とちょうど同じ権限を求めるので、`viewer-script` を持つプラグインを有効にする要求は、必ずそれを含む。断るときは 409 `same-origin` と理由。`Api` と `Plugins` は変えていない。無効にする道は断らない
 - **すでに有効なものが、設定の変更で同じオリジンになった場合は止めない**（有効にする瞬間だけを見る）。運営者が設定を変えるときは、管理者がプラグインの画面で無効にする。ページを書き直すときにスクリプトを外す形は、`Api`・`Plugins` に手を入れることになるので見送った（§8.7）
 - 前段の形（server.md §6）は公開サイトを別のオリジンで配る前提なので、この決まりは単独の形の入口だけにある
+- パスキーも同じ考えで、同じオリジンでは運営者が `sameOriginPasskeys` で許したときだけ使える（2026-12-10、passkey.md §2.4。判断は同じ `siteApart`）
 
 **2026-12-09 の持ち主の決定**：同じオリジンの形でも、WGE に同梱され、中身のハッシュが同梱のものと一致するプラグインだけは有効にできる。第三者のプラグインは上のまま。
 
@@ -365,6 +395,21 @@ B            https://example.com/       公開サイトの公開フォルダ（W
   - `DOCUMENT_ROOT` が公開の道と合わない置き方（ユーザーごとのフォルダ・別名など）。試すアドレスがずれると、読めても 404 に見えうる
   - C をブラウザで開くこと、A でエディタを使うこと（設置の画面だけ開いた。ほかは HTTP の試験）
 - CI（GitHub Actions）：`apache` の段（`php:8.3-apache` のコンテナ）を含め、JS・PHP 8.3・8.4・8.5 がすべて通過（PR #35）
+- **nosniff（2026-12-10、§8.2）**：`test-apache.sh` を 3 段にした。`php:8.3-apache` は mod_headers が既定で無効なので、それまでの試験は「mod_headers なし」で回っていた
+  - 件数は main（#95 のセキュリティの状態）を取り込んだあとのもの
+  - mod_rewrite と mod_headers あり（243 件）
+    - A：区画を書かない間（サイトのフォーム）は、サイトに nosniff が付かない。`siteHtaccess` を `true` にして `--rebuild` すると、ページとフォームの拒否（403）に付く
+    - A：`media/` に直に置いた多言語のファイル 5 つ（各形式の先頭の印のあとに `<?php…?><html><script>…`）が、拡張子どおりの種類（`image/jpeg`・`image/png`・`image/gif`・`image/webp`・`application/pdf`）・nosniff で、中身のまま配られる（PHP は動かない）
+    - A：編集画面の `/editor/`・`/editor/editor.mjs`・`/api/ping` は nosniff が 1 本で、`Cache-Control: no-store, private` のまま
+    - B：サイトのページ・`style.css`・拒否した `evil.php`（403）、サイトの区画の下にある `/cms/editor/`・`/cms/editor/editor.mjs`・`/cms/api/ping` が、どれも nosniff を 1 本だけ付ける（編集画面は `no-store, private` のまま）。見つからないときのページ（404）とアップロードした画像（`image/png`）にも付く
+    - C：サイトと、その中の編集画面に 1 本
+    - D：アップロードした PDF（`application/pdf`）と画像（`image/png`）、サイトのページに付く
+    - 試験の `http()` は、同じ名前の見出しが 2 本あれば `nosniff, nosniff` と読む（それまでは後の値で上書きしていた）。区画から `Header unset` を外した複製で、B と C の編集画面の 4 件が `nosniff, nosniff` で落ちることを確かめた
+  - mod_headers を外す（mod_rewrite あり。19 件）：A〜D のサイト・`style.css`・404 のページ・多言語のファイルが 500 にならずに配られ、Apache の nosniff は無い。スクリプトは拒否のまま。編集画面（A・B・C・D）は PHP が付ける nosniff が 1 本
+  - mod_rewrite も外す（50 件）：前と同じ
+  - 区画の 2 行の順序（`unset` が先か後か）を入れ替えても、3 段の結果は同じだった
+  - `test-notfound.php`（82 件）：区画のバイト列、2026-12-10 より前の区画（`ErrorDocument` と運営者の行つき）が、`'auto'` でサイトにスクリプトがあっても書き直され、両方が残ること、`false` では古いまま。`test-standalone.php`（686 件）：`Header` の行が `<IfModule mod_headers.c>` の中にしか無いこと。`test-security.php`（200 件）：古い区画（404 のページの行の有無とも）は「区画がある」、nosniff の行が 1 つ欠けた区画は「書き換えられている」（受け入れる処理を外すと落ちることを確かめた）。`test-installer.sh`：192 件と古い PHP の 1 件が通過（PHP 8.3.36）
+  - 確かめていないこと：PHP-FPM・CGI の下で 1 本になるか、LiteSpeed の読み方、`AllowOverride` に FileInfo の無いサーバー、レンタルサーバーの実機
 
 ### 8.7 まだのこと（置き方）
 
@@ -504,9 +549,9 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 
 ### 10.9 まだのこと
 
-- passkey（WebAuthn）
+- ~~passkey（WebAuthn）~~ → 2026-12-09 に入れた（passkey.md）。パスキーは 2 段階認証を設定した人だけが登録でき、2 段階認証を外すと一緒に消える（管理者・`--reset-2fa`・`reset-second-factor.txt` も同じ）
 - 実際の認証アプリ（Google Authenticator・Microsoft Authenticator など）とスマートフォンのカメラでの読み取りは未確認（OpenCV の読み取り器で確かめただけ）
-- 新しい端末からのログインを知らせること（メールの仕組みがまだ無い）
+- ~~新しい端末からのログインを知らせること（メールの仕組みがまだ無い）~~ → 2026-12-09 に入れた（メールアドレスを登録した人だけ。端末の印の Cookie で決める。mail.md §13）
 - `optional` のときに、設定していない人へ設定を勧める表示
 - 予備のコードの印刷用の画面
 - 設定する前の人は、パスワードを知る人が先に設定すると締め出される（`required` の既定で、更新の直後・取り外しの後）。管理者の一覧に「2 段階認証なし」と出るだけ。未設定のまま日数がたった人のパスワードだけのログインを止める案がある

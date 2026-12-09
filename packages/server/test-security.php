@@ -26,6 +26,10 @@ require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
 require __DIR__ . '/Integrity.php';
 require __DIR__ . '/Security.php';
+// Security counts the second step as the gate does (Passkeys::needsMoreThanPassword), and the table's
+// passkey rows are asked too (passkey.md §3, §6).
+require __DIR__ . '/Passkeys.php';
+require __DIR__ . '/test-passkey-authenticator.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -35,8 +39,10 @@ use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Security;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\TestAuthenticator;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceFormat;
 
@@ -529,6 +535,28 @@ foreach (['chief' => 'chief-password-1', 'writer' => 'writer-password-1'] as $na
 }
 check($item($security()->report(), 'second-factor')['level'] === 'ok', 'everyone with it: fine');
 check($item($security(['secondFactorRequired' => false])->report(), 'second-factor')['level'] === 'notice', 'optional by the operator\'s setting: a notice even when everyone has it');
+// A passkey (passkey.md §6): counted by the gate's own test. Whoever has one has the second step, so
+// is never among those without it; taking the second step off takes the passkeys with it.
+$accounts->addUser('keeper', 'editor', 'keeper-password-1');
+$begun = $accounts->beginSecondFactor('keeper');
+$keeperSecret = (string) Accounts::base32Decode($begun['secret']);
+$accounts->confirmSecondFactor('keeper', 'keeper-password-1', Accounts::totp($keeperSecret, intdiv($clock, 30_000)));
+$keeperCode = static function () use (&$clock, $keeperSecret): string {
+    // A code of the next step each time: each is taken once.
+    $clock += 30_000;
+    return Accounts::totp($keeperSecret, intdiv($clock, 30_000));
+};
+$pk = new Passkeys($db, $accounts, $now);
+$pkOrigin = 'http://localhost:8961';
+$begun = $pk->answer('POST', '/api/account/passkeys/begin', (string) json_encode(['password' => 'keeper-password-1', 'current' => $keeperCode()]), ['name' => 'keeper'], 'a-session', $pkOrigin, [], '');
+$answer = (new TestAuthenticator(-7))->register('localhost', $pkOrigin, (string) ($begun['body']['publicKey']['challenge'] ?? ''));
+$added = $pk->answer('POST', '/api/account/passkeys', (string) json_encode(['name' => '仕事のパソコン'] + $answer), ['name' => 'keeper'], 'a-session', $pkOrigin, [], '');
+$sf = $item($security()->report(), 'second-factor');
+check($added['status'] === 200 && Passkeys::holders($db) === ['keeper'] && $sf === ['id' => 'second-factor', 'level' => 'ok', 'required' => true, 'without' => [], 'withoutCount' => 0], 'someone with a passkey (on top of the second step) is not among those without it, and the item is as before: ' . json_encode($sf));
+$removed = $accounts->removeSecondFactor('keeper', 'keeper-password-1', $keeperCode());
+$sf = $item($security()->report(), 'second-factor');
+check(($removed['ok'] ?? null) === true && Passkeys::holders($db) === [] && $sf['without'] === ['keeper'] && $sf['level'] === 'notice', 'the second step taken off takes the passkey with it, and they are counted again: ' . json_encode($sf));
+$accounts->setDisabled('keeper', true);
 // PHP
 $day = static fn (string $d): int => (int) strtotime($d . 'T09:00:00Z') * 1000;
 foreach ([
@@ -573,6 +601,16 @@ Htaccess::ensureSite($siteDir, true);
 check($scripts()['state'] === 'ok', 'the block in place: fine');
 Htaccess::ensureSite($siteDir, true, [], '/404.html');
 check($scripts()['state'] === 'ok', 'with the page for addresses not found too');
+// The block as written before nosniff (2026-12-10) is WebGenEngine's still, until the next publish
+// writes it again (standalone.md §8.2); a part of the nosniff lines left is a change.
+$current = (string) file_get_contents("{$siteDir}/.htaccess");
+file_put_contents("{$siteDir}/.htaccess", str_replace(Htaccess::SITE_NOSNIFF, '', $current));
+$oldWithPage = $scripts()['state'];
+file_put_contents("{$siteDir}/.htaccess", "# the server's own\n" . str_replace(Htaccess::SITE_NOSNIFF, '', Htaccess::site()));
+$oldBare = $scripts()['state'];
+file_put_contents("{$siteDir}/.htaccess", str_replace("Header unset X-Content-Type-Options\n", '', $current));
+check(str_contains($current, 'X-Content-Type-Options nosniff') && $oldWithPage === 'ok' && $oldBare === 'ok' && $scripts()['state'] === 'changed', "the block written before nosniff, with or without the page for addresses not found, is fine; one with a line of it taken away is a change ({$oldWithPage} {$oldBare})");
+file_put_contents("{$siteDir}/.htaccess", $current);
 file_put_contents("{$siteDir}/.htaccess", str_replace('Require all denied', 'Require all granted', (string) file_get_contents("{$siteDir}/.htaccess")));
 check($scripts()['state'] === 'changed' && $scripts()['level'] === 'alert', 'a block changed: an alert');
 removeTree($siteDir);
@@ -581,6 +619,13 @@ check($item($security()->report(), 'same-origin') === ['id' => 'same-origin', 'l
 check($item($security(['siteUrl' => 'https://www.cms.example.com/'])->report(), 'same-origin')['state'] === 'same', 'the same origin (but for www.), without the setting: fine');
 check($item($security(['siteUrl' => 'https://cms.example.com/', 'sameOriginScripts' => true])->report(), 'same-origin') === ['id' => 'same-origin', 'level' => 'notice', 'state' => 'allowed'], 'the same origin with sameOriginScripts: a notice');
 check($item($security(['siteUrl' => null])->report(), 'same-origin')['state'] === 'no-site', 'no site address: nothing to say');
+// Passkeys let in by the operator where the site is not apart (passkey.md §2.4): a notice that says so.
+check($item($security(['sameOriginPasskeys' => true])->report(), 'same-origin') === ['id' => 'same-origin', 'level' => 'ok', 'state' => 'apart'], 'apart, with sameOriginPasskeys: as without it (passkeys are used there anyway)');
+check($item($security(['siteUrl' => 'https://cms.example.com/', 'sameOriginPasskeys' => true])->report(), 'same-origin') === ['id' => 'same-origin', 'level' => 'notice', 'state' => 'same', 'passkeys' => true], 'the same origin with sameOriginPasskeys: a notice that says so');
+check($item($security(['siteUrl' => 'https://cms.example.com/', 'sameOriginScripts' => true, 'sameOriginPasskeys' => true])->report(), 'same-origin') === ['id' => 'same-origin', 'level' => 'notice', 'state' => 'allowed', 'passkeys' => true], 'with sameOriginScripts too: one notice that says both');
+check($item($security(['siteUrl' => null, 'sameOriginPasskeys' => true])->report(), 'same-origin') === ['id' => 'same-origin', 'level' => 'notice', 'state' => 'no-site', 'passkeys' => true], 'no site address, counted as one origin as the entry counts it: the setting lets passkeys in, a notice');
+$notices = static fn (array $more): int => $security($more)->summary()['notices'];
+check($notices(['siteUrl' => 'https://cms.example.com/', 'sameOriginPasskeys' => true]) === $notices(['siteUrl' => 'https://cms.example.com/']) + 1, 'and the mark on the other screens counts it');
 // The passphrase left.
 file_put_contents("{$data}/first-admin.txt", 'a passphrase of twenty and more');
 check($item($security()->report(), 'passphrase') === ['id' => 'passphrase', 'level' => 'alert'], 'the passphrase file left after the first admin: an alert');
@@ -639,7 +684,7 @@ $gCron = new Cron($gdb, $data, $now);
 $gBackups = new Backups($gdb, $data, $gSite, now: $now);
 $gApi = new Api($gdb, $gSite, $format, $renderer, $now, hosts: ['127.0.0.1:8770'], blog: new Blog('合成', $format, $renderer), cron: $gCron, backups: $gBackups);
 $gSecurity = new Security($gAccounts, $gCron, $gBackups, $integrity, ['editorOrigins' => ['http://127.0.0.1:8770']] + $setup, $now);
-$gate = new Standalone($gAccounts, $gApi, $gdb, $packages, $gSite, ['http://127.0.0.1:8770'], null, $now, security: $gSecurity);
+$gate = new Standalone($gAccounts, $gApi, $gdb, $packages, $gSite, ['http://127.0.0.1:8770'], null, $now, security: $gSecurity, passkeys: new Passkeys($gdb, $gAccounts, $now));
 $json = ['content-type' => 'application/json', 'x-wge-request' => '1', 'host' => '127.0.0.1:8770'];
 $cookies = [];
 foreach (['admin', 'editor', 'writer'] as $role) {
@@ -703,6 +748,14 @@ $samples = [
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
     // The media list (media.md) and a blog's categories and tags (taxonomy.md).
     ['GET', '/api/media'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/terms'], ['POST', '/api/terms'], ['POST', '/api/pages/nopage/terms'],
+    // Taking a WordPress export in (wp-import.md).
+    ['GET', '/api/import'], ['POST', '/api/import'],
+    // One's own e-mail notices, and how this server sends (mail.md §12.2).
+    ['GET', '/api/notices'], ['POST', '/api/notices/address'], ['GET', '/api/notices/mail'],
+    // Passkeys (passkey.md §3): signing in with one, one's own, and an admin taking someone's off.
+    ['POST', '/api/login/passkey/begin'], ['GET', '/api/account/passkeys'], ['POST', '/api/account/passkeys/begin'], ['POST', '/api/users/nobody/passkeys'],
+    // The site's source as a zip (site-export.md).
+    ['GET', '/api/site-source'], ['POST', '/api/site-source/check'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];

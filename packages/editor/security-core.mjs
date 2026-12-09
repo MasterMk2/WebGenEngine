@@ -93,9 +93,12 @@ export function itemWords(item, now, thisYear = null) {
     }
     case 'same-origin': {
       const title = '編集画面と公開サイトのアドレス';
-      if (item.state === 'allowed') return { title, text: '編集画面と公開サイトが同じアドレスにあり、サーバー管理者の設定（settings.php の sameOriginScripts: true）で、プラグインのスクリプトとアクセス解析を使えるようになっています。公開サイトで動くスクリプトが、編集画面と同じ権限で動きます。公開サイトを別のサブドメインに分けることをおすすめします。' };
-      if (item.state === 'same') return { title, text: '編集画面と公開サイトが同じアドレスにあります。安全のため、WebGenEngine 以外のプラグインのスクリプトとアクセス解析は使えません。' };
-      if (item.state === 'no-site') return { title, text: '公開サイトのアドレスが設定されていません。' };
+      // Passkeys let in anyway by the operator where the site is not apart (passkey.md §2.4).
+      const passkeys = item.passkeys ? 'サーバー管理者の設定で、同じアドレスでもパスキーでログインできるようになっています（設定名: settings.php の sameOriginPasskeys）。公開サイトで動くスクリプトが、ログインする人のブラウザにパスキーの確認を出させてログインし、そのログインを別の場所に持ち出すおそれがあります。' : '';
+      const apart = '公開サイトを別のサブドメインに分けることをおすすめします。';
+      if (item.state === 'allowed') return { title, text: `編集画面と公開サイトが同じアドレスにあり、サーバー管理者の設定（settings.php の sameOriginScripts: true）で、プラグインのスクリプトとアクセス解析を使えるようになっています。公開サイトで動くスクリプトが、編集画面と同じ権限で動きます。${passkeys}${apart}` };
+      if (item.state === 'same') return { title, text: item.passkeys ? `編集画面と公開サイトが同じアドレスにあります。安全のため、WebGenEngine 以外のプラグインのスクリプトとアクセス解析は使えません。${passkeys}${apart}` : '編集画面と公開サイトが同じアドレスにあります。安全のため、WebGenEngine 以外のプラグインのスクリプトとアクセス解析、パスキーでのログインは使えません。' };
+      if (item.state === 'no-site') return { title, text: item.passkeys ? `公開サイトのアドレスが設定されていないため、編集画面と同じアドレスにあるものとして扱います。${passkeys}` : '公開サイトのアドレスが設定されていません。' };
       return { title, text: '編集画面と公開サイトは別のアドレスです（おすすめの置き方です）。' };
     }
     case 'passphrase':
