@@ -187,7 +187,7 @@ export const PAIRS = [
   // table's column headings. On a section of it, the button's colours swap (the same pair).
   { id: 'on-primary/primary', words: 'メインカラーの上の文字（ボタンやセクション）', text: role('onPrimary'), ground: role('primary'), uses: ['on-primary', 'primary'] },
   { id: 'muted-on-primary/primary', words: 'メインカラーのセクションの控えめな文字', text: toward('onPrimary', 'primary', 0.85), ground: role('primary'), uses: ['on-primary', 'primary'] },
-  { id: 'primary-ink/primary', words: 'メインカラーのセクション内の色付き文字（メインカラー）', text: ink('primary', 'onPrimary'), ground: role('primary'), uses: ['primary', 'on-primary'] },
+  { id: 'primary-ink/primary', words: 'メインカラーのセクション内で、文字の色もメインカラーにした文字', text: ink('primary', 'onPrimary'), ground: role('primary'), uses: ['primary', 'on-primary'] },
   { id: 'muted-ink/primary', words: 'メインカラーのセクション内の色付き文字（控えめ）', text: ink('muted', 'onPrimary'), ground: role('primary'), uses: ['muted', 'text', 'background', 'on-primary', 'primary'] },
   { id: 'alert-ink/primary', words: 'メインカラーのセクション内の色付き文字（注意）', text: ink('alert', 'onPrimary'), ground: role('primary'), uses: ['alert', 'text', 'on-primary', 'primary'] },
   // The dark ground (inverse): a section, the page one is on in its menu.

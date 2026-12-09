@@ -174,7 +174,8 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
           h('ul', {}, items.map((x) => h('li', {},
             h('span', { class: 'import-what' }, x.swatch ? swatch(x.swatch) : null, text('span', '', x.title)),
             text('span', 'import-why', x.next ? `${x.why}。${x.next}` : `${x.why}。`)))));
-      }));
+      // A group with nothing in it is left out (replaceChildren would write a null as the word "null").
+      }).filter((group) => group !== null));
     result.hidden = false;
   }
 
