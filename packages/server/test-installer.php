@@ -426,20 +426,29 @@ foreach ($bad as $reason => $pick) {
     [$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => "{$e}/", 'siteUrl' => "{$siteE}/", 'site' => $pick], $browserE);
     check($status === 400 && ($got['reason'] ?? '') === trim($reason), "E: the site's folder " . json_encode($pick) . " is refused ({$status} " . ($got['reason'] ?? '') . ')');
 }
-// The site's addresses refused, each with words that say what is taken: the form (and, on this
-// computer, http://localhost too), http:// for a host on the net, the editor's own address or one under it.
+// The site's addresses refused, each with words that say what is taken: the form (https:// or
+// http://), not the editor's own address nor one under it.
 $refusedUrls = [
     'javascript:alert(1)' => 'site-url', 'ftp://example.com/' => 'site-url', 'https://example.com/a b/' => 'site-url', 'https://example.com/../x/' => 'site-url', '' => 'site-url',
-    'http://example.com/' => 'site-url-http',
     "{$e}/" => 'site-url-editor', "{$e}/blog/" => 'site-url-editor', 'https://localhost:8091/' => 'site-url-editor', 'HTTP://LOCALHOST:8091/news' => 'site-url-editor',
 ];
 foreach ($refusedUrls as $url => $reason) {
     [$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => "{$e}/", 'siteUrl' => $url, 'site' => ['id' => $siteChoice]], $browserE);
     $said = (string) ($got['message'] ?? '');
-    $words = ['site-url' => str_contains($said, 'https://') && str_contains($said, 'http://localhost'), 'site-url-http' => str_contains($said, 'SSL'), 'site-url-editor' => str_contains($said, "{$e}/")][$reason];
+    $words = ['site-url' => str_contains($said, '「https://」か「http://」で始まる形'), 'site-url-editor' => str_contains($said, "{$e}/")][$reason];
     check($status === 400 && ($got['reason'] ?? '') === $reason && $words, "E: the site's address " . json_encode($url) . " is refused, saying what is taken ({$status} " . ($got['reason'] ?? '') . ": {$said})");
 }
 check(glob('/srv/wge/e/wge-*') === [], 'E: nothing made for the site\'s addresses refused');
+// http:// on a host of the net (SSL not on yet) is taken, with the advice to turn SSL on; the check of
+// the site's address that cannot be made from here says why.
+[$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => "{$e}/", 'siteUrl' => 'http://example.com/', 'site' => ['id' => $siteChoice]], $browserE);
+check($status === 200 && ($got['progress']['siteHttp'] ?? null) === true && ($got['progress']['siteUrl'] ?? '') === 'http://example.com/', "E: a site's address of http:// on the net is taken, with the advice to turn SSL on ({$status} " . ($got['reason'] ?? '') . ')');
+[$status, $got] = step($urlE, ['do' => 'checked', 'control' => true, 'editor' => true, 'deny' => true, 'site' => true, 'siteScript' => true, 'home' => true, 'image' => false], $browserE);
+check($status === 409 && ($got['reason'] ?? '') === 'site-image' && str_contains((string) ($got['message'] ?? ''), 'http:// のアドレスは'), 'E: and when its picture is not seen, the notice says an http:// address may not be checked from here: ' . ($got['message'] ?? ''));
+[$status] = step($urlE, ['do' => 'reset'], $browserE);
+check($status === 200 && glob('/srv/wge/e/wge-*') === [], "E: started again from it, nothing left ({$status})");
+[, $got] = step($urlE, ['do' => 'state'], $browserE);
+check(($got['progress']['stage'] ?? '') === 'site', 'E: and back to the site\'s place');
 foreach (['http://evil.example/', "{$e}/cms/", 'http://localhost:8092/'] as $url) {
     [$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => $url, 'siteUrl' => "{$siteE}/", 'site' => ['id' => $siteChoice]], $browserE);
     check($status === 400 && ($got['reason'] ?? '') === 'editor-url', "E: an editor's address not this one ({$url}) is refused ({$status})");
