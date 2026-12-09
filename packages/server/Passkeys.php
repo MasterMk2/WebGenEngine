@@ -154,7 +154,7 @@ final class Passkeys
         return match ($target) {
             '/api/login/passkey/begin' => $this->beginSignIn($rpId, $binding),
             '/api/login/passkey' => $this->signIn($input, $rpId, $origin, $binding, $agent),
-            '/api/account/passkeys/begin' => $this->beginRegistration((string) $account['name'], (string) $token, $rpId),
+            '/api/account/passkeys/begin' => $this->beginRegistration((string) $account['name'], (string) $token, $rpId, $input['name'] ?? null),
             default => $this->register($input, (string) $account['name'], (string) $token, $rpId, $origin),
         };
     }
@@ -282,10 +282,14 @@ final class Passkeys
 
     // Asked by someone with the second step who confirmed who they are within REAUTH_MS (as an admin's
     // weighty changes are, standalone.md §10.6): a screen left open does not add someone else's passkey.
-    private function beginRegistration(string $name, string $token, string $rpId): array
+    // A name sent here is checked before the device is asked for anything (and again at the end).
+    private function beginRegistration(string $name, string $token, string $rpId, mixed $label = null): array
     {
         if (!$this->accounts->hasSecondFactor($name)) {
             return self::refuse('passkey-needs-second-factor');
+        }
+        if ($label !== null && (!is_string($label) || self::nameProblem(trim($label)))) {
+            return self::refuse('passkey-name');
         }
         if (!$this->accounts->identityConfirmed($token)) {
             return self::refuse('reauth');

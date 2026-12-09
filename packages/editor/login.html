@@ -29,6 +29,12 @@
     </div>
     <button type="submit" class="primary" id="login-submit">ログイン</button>
     <button type="button" class="link" id="code-back" hidden>最初からやり直す</button>
+    <!-- Or a passkey (docs/design/passkey.md): shown where the browser has them and the address is a name. -->
+    <div class="signin-passkey" id="passkey-step" hidden>
+      <p class="signin-or">または</p>
+      <button type="button" id="passkey-signin">パスキーでログイン</button>
+      <p class="posts-hint">登録した端末の指紋認証・顔認証・PIN でログインします。</p>
+    </div>
     <p class="posts-status" id="login-status" role="status" aria-live="polite"></p>
   </form>
   <p class="posts-hint">パスワードを忘れたときは、サイトの管理者に再設定を依頼してください。2 時間操作しないと、自動的にログアウトされます。</p>

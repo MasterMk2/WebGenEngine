@@ -336,6 +336,9 @@ $rpId = 'localhost';
 $origin = 'http://localhost:8961';
 [$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', [], 'writer');
 check($status === 403 && $body['reason'] === 'reauth' && $body['message'] !== '', 'adding a passkey needs one to confirm who one is first (403 reauth, the shared words)');
+[$status, , $body] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', ['name' => str_repeat('名', 41)], 'writer');
+[$status2, , $body2] = $req($sa, $host, 'POST', '/api/account/passkeys/begin', ['name' => 5], 'writer');
+check($status === 422 && $body['reason'] === 'passkey-name' && $status2 === 422, 'a name sent to begin is checked before the device is asked (and before who one is)');
 $reauth = static function (string $who) use ($req, &$sa, $host, $code, &$secrets): int {
     return $req($sa, $host, 'POST', '/api/account/reauth', ['password' => "{$who}-password-1", 'current' => $code($secrets[$who])], $who)[0];
 };

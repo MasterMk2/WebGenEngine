@@ -1,0 +1,99 @@
+// Passkeys in the browser (docs/design/passkey.md): the server's options turned into what
+// navigator.credentials takes, the browser's answer into what the server reads (base64url text),
+// and the words for what went wrong in the browser. No DOM here; login.mjs and account.mjs use it.
+
+/** base64url (no padding) to bytes. */
+export function fromB64(text) {
+  const plain = text.replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(atob(plain + '='.repeat((4 - (plain.length % 4)) % 4)), (c) => c.charCodeAt(0));
+}
+
+/** Bytes (an ArrayBuffer or a view of one) to base64url without padding. */
+export function toB64(bytes) {
+  const view = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let binary = '';
+  for (const b of view) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Whether a host is an IP address, which cannot be a passkey's site (WebAuthn). */
+export function isIpHost(host) {
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.startsWith('[') || host.includes(':');
+}
+
+/** Whether passkeys can be used on this page: the browser has them, and the address is a name. */
+export function passkeysHere(win = globalThis) {
+  return typeof win.PublicKeyCredential === 'function' && !isIpHost(win.location?.hostname ?? '');
+}
+
+/** The server's options for signing in, as navigator.credentials.get takes them. */
+export function requestOptions(o) {
+  return { ...o, challenge: fromB64(o.challenge), allowCredentials: (o.allowCredentials ?? []).map((c) => ({ ...c, id: fromB64(c.id) })) };
+}
+
+/** The server's options for registering, as navigator.credentials.create takes them. */
+export function creationOptions(o) {
+  return {
+    ...o,
+    challenge: fromB64(o.challenge),
+    user: { ...o.user, id: fromB64(o.user.id) },
+    excludeCredentials: (o.excludeCredentials ?? []).map((c) => ({ ...c, id: fromB64(c.id) })),
+  };
+}
+
+/** What the server reads to sign in, from navigator.credentials.get's answer. */
+export function assertionBody(credential) {
+  const r = credential.response;
+  return {
+    id: toB64(credential.rawId),
+    clientDataJSON: toB64(r.clientDataJSON),
+    authenticatorData: toB64(r.authenticatorData),
+    signature: toB64(r.signature),
+    userHandle: r.userHandle ? toB64(r.userHandle) : null,
+  };
+}
+
+/** What the server reads to register, from navigator.credentials.create's answer, with the passkey's name. */
+export function attestationBody(credential, name) {
+  const r = credential.response;
+  return {
+    name,
+    id: toB64(credential.rawId),
+    clientDataJSON: toB64(r.clientDataJSON),
+    attestationObject: toB64(r.attestationObject),
+    transports: typeof r.getTransports === 'function' ? r.getTransports() : [],
+  };
+}
+
+/**
+ * The words for an error the browser raised while asking the device (`kind`: 'sign-in' or 'add').
+ * NotAllowedError is both "cancelled" and "timed out", and also "no passkey for this site here".
+ */
+export function browserProblem(error, kind) {
+  const name = error?.name ?? '';
+  if (name === 'NotAllowedError' || name === 'AbortError') {
+    return kind === 'add'
+      ? 'パスキーの追加がキャンセルされたか、時間切れになりました。もう一度「パスキーを追加」を押してください。'
+      : 'パスキーでのログインがキャンセルされたか、時間切れになりました。この端末にパスキーがないときは、ユーザー名とパスワードでログインしてください。';
+  }
+  if (name === 'InvalidStateError') return 'この端末のパスキーは、すでに登録されています。';
+  if (name === 'SecurityError') return 'この画面のアドレスでは、パスキーを使えません。';
+  if (name === 'NotSupportedError') return 'このブラウザか端末は、このサイトのパスキーに対応していません。';
+  return kind === 'add' ? 'パスキーを追加できませんでした。もう一度試してください。' : 'パスキーでログインできませんでした。もう一度試してください。';
+}
+
+/**
+ * Signs in with a passkey: the server's challenge, the device, then the server's check. `call` is
+ * session.mjs's. Answers the server's answer, or { ok: false, reason: 'browser', message }.
+ */
+export async function signInWithPasskey(call, credentials = globalThis.navigator?.credentials) {
+  const begun = await call('/login/passkey/begin', {});
+  if (begun.ok !== true) return begun;
+  let credential;
+  try {
+    credential = await credentials.get({ publicKey: requestOptions(begun.publicKey) });
+  } catch (error) {
+    return { ok: false, reason: 'browser', message: browserProblem(error, 'sign-in') };
+  }
+  return call('/login/passkey', assertionBody(credential));
+}

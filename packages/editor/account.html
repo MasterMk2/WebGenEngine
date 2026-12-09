@@ -85,7 +85,7 @@
       </div>
     </form>
     <form class="signin-step password-ask" id="remove-form" method="post" hidden>
-      <p>無効にすると、パスワードだけでログインできるようになります。</p>
+      <p>無効にすると、パスワードだけでログインできるようになります。登録したパスキーも削除されます。</p>
       <label for="remove-password">現在のパスワード</label>
       <input id="remove-password" type="password" autocomplete="current-password" required>
       <label for="remove-current">アプリの 6 桁のコード（またはバックアップコード）</label>
@@ -96,6 +96,22 @@
       </div>
     </form>
     <p class="posts-status" id="second-factor-status" role="status" aria-live="polite"></p>
+  </section>
+
+  <!-- Passkeys, on top of the second step (docs/design/passkey.md §5). -->
+  <section class="new-post account-section" id="passkeys" aria-labelledby="passkeys-title">
+    <h2 id="passkeys-title">パスキー</h2>
+    <p class="posts-hint">パスキーを追加すると、次からはこの端末の指紋認証・顔認証・PIN だけでログインできます（ユーザー名・パスワード・確認コードの入力は不要です）。パスキーは端末やパスワード管理ソフトに保存され、このサイトのログインにだけ使われます。パスワードと確認コードでのログインも、これまでどおり使えます。</p>
+    <p class="second-factor-state" id="passkeys-state"></p>
+    <ul class="post-list" id="passkey-list" hidden></ul>
+    <form class="signin-step" id="passkey-form" method="post" hidden>
+      <label for="passkey-name">名前（どの端末のパスキーか分かるように）</label>
+      <input id="passkey-name" maxlength="40" autocomplete="off" required>
+      <div class="account-actions">
+        <button type="submit" id="passkey-add">パスキーを追加</button>
+      </div>
+    </form>
+    <p class="posts-status" id="passkeys-status" role="status" aria-live="polite"></p>
   </section>
 
   <form class="new-post signin-form" id="password-form" method="post">
@@ -127,7 +143,7 @@
   <section id="users" aria-labelledby="users-title" hidden>
     <h2 id="users-title">ユーザー管理</h2>
     <ul class="post-list" id="user-list"></ul>
-    <p class="posts-hint">管理者：編集・公開・ユーザー管理。編集者：編集・公開。書き手：編集のみ（公開・非公開にする・削除は、編集者か管理者が行います）。役割の変更はすぐに反映されます。パスワードを再設定するか無効にすると、そのユーザーはログアウトされます。スマートフォンとバックアップコードを両方なくしたユーザーは、管理者がその行の「2 段階認証を無効にする」を押すと、次のログイン時に設定し直せます。</p>
+    <p class="posts-hint">管理者：編集・公開・ユーザー管理。編集者：編集・公開。書き手：編集のみ（公開・非公開にする・削除は、編集者か管理者が行います）。役割の変更はすぐに反映されます。パスワードを再設定するか無効にすると、そのユーザーはログアウトされます。スマートフォンとバックアップコードを両方なくしたユーザーは、管理者がその行の「2 段階認証を無効にする」を押すと、次のログイン時に設定し直せます（登録したパスキーも削除されます）。</p>
     <p class="posts-status" id="users-status" role="status" aria-live="polite"></p>
     <form class="new-post" id="add-user" method="post">
       <h2>ユーザーの追加</h2>

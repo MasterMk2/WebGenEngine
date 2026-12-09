@@ -1,11 +1,14 @@
 // The sign-in page (docs/design/standalone.md §5). It comes back to the page that sent people here
 // (#next=), one of the editor's own pages only.
 
+import { passkeysHere, signInWithPasskey } from './passkey.mjs';
 import { call, enrollNeeded, loginNeeded, nextPage, said } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
 const next = nextPage(location.hash);
 const form = $('login-form');
+// Shown once ping says this server signs people in, where this browser and address can use passkeys.
+let passkeys = false;
 
 function status(text, kind = '') {
   $('login-status').textContent = text;
@@ -17,6 +20,7 @@ function codeStep(on) {
   $('password-step').hidden = on;
   $('code-step').hidden = !on;
   $('code-back').hidden = !on;
+  $('passkey-step').hidden = on || !passkeys;
   $('login-code').required = on;
   for (const id of ['login-name', 'login-password']) $(id).required = !on;
   if (!on) $('login-code').value = '';
@@ -59,6 +63,20 @@ $('code-back').addEventListener('click', () => {
   codeStep(false);
 });
 
+// A passkey instead of the name, the password and the code (passkey.md §5).
+$('passkey-signin').addEventListener('click', async () => {
+  $('passkey-signin').disabled = true;
+  status('パスキーを確認しています…');
+  const res = await signInWithPasskey(call);
+  $('passkey-signin').disabled = false;
+  if (res.ok) {
+    status('ログインしました', 'ok');
+    location.replace(res.enroll === true ? 'account.html#second-factor' : next);
+    return;
+  }
+  status(said(res, 'パスキーでログインできませんでした。ユーザー名とパスワードでログインしてください。'), 'error');
+});
+
 const ping = await call('/ping');
 if (enrollNeeded(ping)) {
   // Signed in already, but the second step must be set up first.
@@ -69,6 +87,8 @@ if (enrollNeeded(ping)) {
 } else if (!loginNeeded(ping)) {
   status(said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
 } else {
+  passkeys = passkeysHere();
+  $('passkey-step').hidden = !passkeys || !$('code-step').hidden;
   // Not when something is typed already (the page was quick to type into).
   if (document.activeElement === document.body) $('login-name').focus();
   // No one yet, and the operator put a passphrase on the server: the first admin is made there (§8.4).
