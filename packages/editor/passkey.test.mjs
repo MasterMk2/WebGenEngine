@@ -76,19 +76,26 @@ test('passkeys added lately: told of in a browser until seen there (passkey.md �
   const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
   const told = [{ id: 7, name: 'Windows の Chrome', createdAt: 1 }, { id: 9, name: 'スマートフォン', createdAt: 2 }];
   assert.deepEqual(unseenPasskeys(told, storage).map((p) => p.id), [7, 9]);
-  markSeen([7], storage);
+  markSeen([told[0]], storage);
   assert.deepEqual(unseenPasskeys(told, storage).map((p) => p.id), [9]);
-  markSeen([9, 9, 'x'], storage);
+  markSeen([told[1], told[1], { id: 'x', createdAt: 3 }, 5], storage);
   assert.deepEqual(unseenPasskeys(told, storage), []);
-  assert.deepEqual(JSON.parse(store.get('wge-passkeys-seen')), [7, 9]);
+  assert.deepEqual(JSON.parse(store.get('wge-passkeys-seen')), ['7:1', '9:2']);
+  // The re-review's N1: a passkey seen here is named by its number and when it was added. Another with
+  // the same number (one deleted, then another added; or another person's on a shared browser) is told of.
+  assert.deepEqual(unseenPasskeys([{ id: 7, name: 'Windows の Chrome', createdAt: 5 }], storage).map((p) => p.createdAt), [5]);
+  // Marks of the earlier shape (numbers alone) hide nothing.
+  assert.equal(unseenPasskeys(told, { getItem: () => '[7,9]', setItem() {} }).length, 2);
   // Another browser (another storage) has seen none of them.
   assert.equal(unseenPasskeys(told, { getItem: () => null, setItem() {} }).length, 2);
   // What is not a list, and a broken store, tell nothing or everything, never throw.
   assert.deepEqual(unseenPasskeys(undefined, storage), []);
+  assert.deepEqual(unseenPasskeys([{ id: 1, name: 'n' }], storage), []);
   assert.equal(unseenPasskeys(told, { getItem: () => '{broken', setItem() {} }).length, 2);
   assert.equal(unseenPasskeys(told, { getItem() { throw new Error('no storage'); } }).length, 2);
-  assert.doesNotThrow(() => markSeen([1], { getItem: () => null, setItem() { throw new Error('full'); } }));
-  for (let i = 0; i < 60; i++) markSeen([100 + i], storage);
+  assert.doesNotThrow(() => markSeen([told[0]], { getItem: () => null, setItem() { throw new Error('full'); } }));
+  assert.doesNotThrow(() => markSeen(undefined, storage));
+  for (let i = 0; i < 60; i++) markSeen([{ id: 100 + i, createdAt: 10 + i }], storage);
   assert.equal(JSON.parse(store.get('wge-passkeys-seen')).length, 50);
 });
 

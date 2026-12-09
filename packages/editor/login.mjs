@@ -43,7 +43,7 @@ function signedIn(res) {
   form.hidden = true;
   $('passkey-notice').hidden = false;
   const go = (where) => {
-    markSeen(unseen.map((p) => p.id));
+    markSeen(unseen);
     location.replace(where);
   };
   $('notice-continue').addEventListener('click', () => go(to));

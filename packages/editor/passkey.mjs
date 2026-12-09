@@ -84,14 +84,18 @@ export function browserProblem(error, kind) {
   return kind === 'add' ? `パスキーを追加できませんでした${code}。もう一度試してください。` : `パスキーでログインできませんでした${code}。もう一度試してください。`;
 }
 
-// Passkeys this browser has seen told of after signing in (or added itself), by number. Kept in the
-// browser: someone else signed in elsewhere cannot mark them seen here (passkey.md §2.8).
+// Passkeys this browser has seen told of after signing in (or added itself). Kept in the browser:
+// someone else signed in elsewhere cannot mark them seen here (passkey.md §2.8). Each is named by its
+// number and when it was added, never the number alone: another passkey given the same number (one
+// deleted, then another added; another person's on a shared browser) is told of (the re-review's N1).
 const SEEN = 'wge-passkeys-seen';
+
+const seenKey = (p) => (Number.isInteger(p?.id) && Number.isInteger(p?.createdAt) ? `${p.id}:${p.createdAt}` : null);
 
 function seenIn(storage) {
   try {
     const list = JSON.parse(storage?.getItem(SEEN) ?? '[]');
-    return Array.isArray(list) ? list.filter((n) => Number.isInteger(n)) : [];
+    return Array.isArray(list) ? list.filter((k) => typeof k === 'string' && /^\d+:\d+$/.test(k)) : [];
   } catch {
     return [];
   }
@@ -101,13 +105,13 @@ function seenIn(storage) {
 export function unseenPasskeys(list, storage = globalThis.localStorage) {
   if (!Array.isArray(list)) return [];
   const seen = new Set(seenIn(storage));
-  return list.filter((p) => Number.isInteger(p?.id) && typeof p.name === 'string' && !seen.has(p.id));
+  return list.filter((p) => seenKey(p) !== null && typeof p.name === 'string' && !seen.has(seenKey(p)));
 }
 
-/** Marks passkeys seen in this browser (the last 50 kept). */
-export function markSeen(ids, storage = globalThis.localStorage) {
+/** Marks passkeys ({id, createdAt}, as the server gives them) seen in this browser (the last 50 kept). */
+export function markSeen(passkeys, storage = globalThis.localStorage) {
   try {
-    const all = [...new Set([...seenIn(storage), ...ids.filter((n) => Number.isInteger(n))])].slice(-50);
+    const all = [...new Set([...seenIn(storage), ...(Array.isArray(passkeys) ? passkeys : []).map(seenKey).filter((k) => k !== null)])].slice(-50);
     storage?.setItem(SEEN, JSON.stringify(all));
   } catch {
     // A browser that keeps nothing: told again next time.

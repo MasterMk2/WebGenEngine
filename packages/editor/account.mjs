@@ -350,7 +350,7 @@ $('passkey-form').addEventListener('submit', async (e) => {
     }
     $('passkey-name').value = '';
     // Added from this browser: not told of again here at signing in.
-    if (Number.isInteger(res.passkey?.id)) markSeen([res.passkey.id]);
+    markSeen([res.passkey]);
     status('passkeys-status', `「${res.passkey?.name ?? name}」を追加しました。次からは、ログイン画面の「パスキーでログイン」でログインできます。`, 'ok');
     await loadPasskeys();
     await refreshUsers();

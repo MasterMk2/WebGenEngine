@@ -754,11 +754,13 @@ final class Passkeys
     // ------------------------------------------------------------ helpers
 
     // Made when first used (passkey.md §4). A passkey's owner is a row of second_factors: when the
-    // second step is taken off, its passkeys go with it (SQLite's foreign keys are on, PageStore).
+    // second step is taken off, its passkeys go with it (SQLite's foreign keys are on, PageStore). A
+    // number is never given twice (AUTOINCREMENT), even after the newest is deleted: the browser's marks
+    // of passkeys told of name them by it (the re-review's N1).
     private function tables(): void
     {
         $this->db->exec('CREATE TABLE IF NOT EXISTS passkeys (
-            id INTEGER PRIMARY KEY,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             user TEXT NOT NULL REFERENCES second_factors(user) ON DELETE CASCADE,
             credential TEXT NOT NULL UNIQUE,
             user_handle TEXT NOT NULL,

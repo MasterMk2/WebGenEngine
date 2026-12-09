@@ -854,6 +854,21 @@ $clock += Passkeys::RECENT_MS;
 check(!array_key_exists('newPasskeys', $body) && ($list['passkeys'][0]['recent'] ?? null) === false, 'after 7 days it is no longer told of, nor marked as added lately');
 $told = [];
 
+// ------------------------------------------------- part 9c: a passkey's number is never given again (the re-review's N1)
+
+// The browser marks the passkeys it has told of by number and time; the table never gives a number
+// twice either: the newest passkey deleted, the next one added (by whoever) has a number of its own.
+$in('boss', 'boss');
+$reauth('boss');
+$last = (int) $vdb->query('SELECT MAX(id) FROM passkeys')->fetchColumn();
+[$status] = $req($sa, $host, 'POST', '/api/users/victim/passkeys', ['remove' => true], 'boss');
+$in('victim', 'attacker');
+$add('attacker', 'victim', new TestAuthenticator(-7), 'Mac の Safari');
+$again = (int) $vdb->query('SELECT MAX(id) FROM passkeys')->fetchColumn();
+[, , $body] = $in('victim', 'victim');
+check($status === 200 && $last > 0 && $again > $last && ($body['newPasskeys'][0]['id'] ?? null) === $again, "the newest passkey deleted, the next one added gets a new number ({$last}, then {$again}), told of at signing in");
+$told = [];
+
 // ------------------------------------------------- part 10: a site where no one ever registered one
 
 [$fsa, $faccounts, $fdb] = $serve(['http://localhost:8961']);
