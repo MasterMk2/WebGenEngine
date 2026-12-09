@@ -37,7 +37,10 @@ test('the check is shown in groups: what cannot be put back first, unchanged las
 test('each file is named as the admin knows it', () => {
   assert.equal(itemLabel({ kind: 'page', title: 'アクセス', file: 'pages/access.wge' }), 'ページ: アクセス');
   // The server's title and address for the page written (review 2026-12-10), never the manifest's.
-  assert.equal(itemLabel({ kind: 'page', title: 'トップ', path: 'index.html', file: 'pages/news.wge' }), 'ページ: トップ（/index.html）');
+  assert.equal(itemLabel({ kind: 'page', title: 'トップ', path: 'index.html', file: 'pages/news.wge' }), 'ページ: トップ（/）');
+  // The address as the list of pages writes it: a last index.html left off.
+  assert.equal(itemLabel({ kind: 'page', title: '料金', path: 'price/index.html', file: 'pages/price/index.wge' }), 'ページ: 料金（/price/）');
+  assert.equal(itemLabel({ kind: 'page', title: 'アクセス', path: 'access.html', file: 'pages/access.wge' }), 'ページ: アクセス（/access.html）');
   assert.equal(itemLabel({ kind: 'media', file: 'media/0123456789abcdef.pdf' }), 'PDF: media/0123456789abcdef.pdf');
   assert.equal(itemLabel({ kind: 'page', file: 'pages/guide/map.wge' }), 'ページ: pages/guide/map.wge');
   assert.equal(itemLabel({ kind: 'part', id: 'part-header' }), '共通パーツ: ヘッダー');
@@ -60,7 +63,8 @@ test('what is said of each file: the parser\'s line and column, as the editor sa
   assert.equal(itemNote({ state: 'same', reason: 'already' }), 'インポート済みです。');
   assert.equal(itemNote({ state: 'new', kind: 'page', path: 'company.html', missingMedia: ['0123456789abcdef.png'] }), '使っている画像がサイトにありません（0123456789abcdef.png）。画像は編集画面から追加してください');
   assert.match(itemNote({ state: 'new', kind: 'media', file: 'media/0123456789abcdef.pdf' }), /画像・PDF のフォルダに追加します/);
-  assert.equal(itemNote({ state: 'refused', reason: 'moved', kind: 'page', fileAddress: 'news.html', path: 'index.html' }).startsWith('ファイルの名前（/news.html）と、書き込み先のページのアドレス（/index.html）が違います。'), true);
+  assert.equal(itemNote({ state: 'refused', reason: 'moved', kind: 'page', fileAddress: 'news.html', path: 'index.html' }).startsWith('ファイルの名前（/news.html）と、書き込み先のページのアドレス（/）が違います。'), true);
+  assert.equal(itemNote({ state: 'refused', reason: 'moved', kind: 'page', fileAddress: 'price/index.html', path: 'fees/index.html' }).startsWith('ファイルの名前（/price/）と、書き込み先のページのアドレス（/fees/）が違います。'), true);
   assert.match(itemNote({ state: 'kept', reason: 'unused', kind: 'media' }), /使われていない画像・PDF/);
   assert.match(itemNote({ state: 'refused', reason: 'too-many-new', kind: 'page' }), /もう一度同じ zip/);
   assert.equal(itemNote({ state: 'change', kind: 'page', meta: ['title', 'path'] }), 'manifest.json のタイトル・アドレスはインポートでは変更しません。編集画面で変更してください');
@@ -90,6 +94,8 @@ test('every reason a zip is refused for has words (Zip.php), naming the file in 
   }
   assert.equal(zipRefusal({ reason: 'zip', zip: 'symlink', entry: 'pages/x.wge' }, 1), 'zip の中の「pages/x.wge」: 安全のため読み込めません。リンクなど、通常のファイルでないものが入っています。');
   assert.match(zipRefusal({ reason: 'zip', zip: 'backslash' }, 1), /PowerShell 5\.1/);
+  // What to do next is said, not only what is wrong.
+  assert.equal(zipRefusal({ reason: 'zip', zip: 'not-zip' }, 1), 'zip ファイルとして読めません。この画面でエクスポートした zip ファイル（編集したあと、もう一度圧縮したものを含む）を選択してください。');
   assert.match(zipRefusal({ reason: 'manifest', problem: 'version' }, 1), /新しい版/);
   assert.match(zipRefusal({ reason: 'too-large', limit: 6 * 1024 * 1024 }, 1), /6\.0 MB/);
   assert.equal(zipRefusal({ reason: 'forbidden' }, 1), null);
@@ -126,6 +132,7 @@ test('what putting back did', () => {
   assert.equal(failedWords({ reason: 'invalid', error: { code: 'E_BAD_ENTITY', line: 1, column: 4, message: '& は &amp; と書いてください' } }), '1 行 4 列: & は &amp; と書いてください');
   assert.equal(failedWords({ reason: 'other' }), 'インポートできませんでした。');
   assert.match(failedWords({ reason: 'changed' }), /zip の中身が変わりました/);
+  assert.match(failedWords({ reason: 'not-used' }), /使っているページをインポートできなかった/);
 });
 
 test('the file name the download says, or a plain one', () => {

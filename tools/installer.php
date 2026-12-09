@@ -385,6 +385,9 @@ function wgi_checks($proven)
             $checks[] = wgi_check('space', 'warn', 'サーバーの空き容量が少ない可能性があります', 'WebGenEngine の本体だけで約 2MB、サイトの写真などでさらに使います。サーバーの管理画面で容量を確認してください。');
         }
     }
+    if (!wgi_owner_known()) {
+        $checks[] = wgi_check('owner', 'warn', 'フォルダの持ち主を確かめられません', 'このサーバーでは、ファイルの持ち主を調べる機能（fileowner）が無効です。安全のため、WebGenEngine のフォルダは編集画面のフォルダの中に置き、ブラウザから読み取れないことを確かめます。公開サイトのフォルダは、自分のアカウントのものを選んでください。');
+    }
     return $checks;
 }
 
@@ -599,15 +602,23 @@ function wgi_private()
 {
     static $private = null;
     if ($private === null) {
-        $private = function_exists('posix_geteuid') && @fileowner(__FILE__) === posix_geteuid();
+        $private = function_exists('posix_geteuid') && wgi_owner_known() && @fileowner(__FILE__) === posix_geteuid();
     }
     return $private;
 }
 
+// Whether this server tells whose a file is (fileowner may be among disable_functions).
+function wgi_owner_known()
+{
+    return function_exists('fileowner') && @fileowner(__FILE__) !== false;
+}
+
 // A folder of the one who put the installer (never another account's, nor a shared one of root's).
+// Where whose it is cannot be told: the site's folder the owner picks is taken as before (the checks
+// say so), WebGenEngine's folder is never put outside (wgi_make_home).
 function wgi_ours($path)
 {
-    return !function_exists('fileowner') || @fileowner($path) === @fileowner(__FILE__);
+    return !wgi_owner_known() || @fileowner($path) === @fileowner(__FILE__);
 }
 
 // The folders from $base (which must be there) down to $dir, one at a time: never $base itself again,
@@ -711,10 +722,15 @@ function wgi_post()
         // this file already. One someone else put there (a script of the same origin, with a value it
         // knows) is never taken for the browser's (§5). Not in the page's GET: a cache in front that
         // kept the page would hand one cookie to many.
-        if (!empty($in['fresh']) && !wgi_proven($token)) {
+        // The name to rename this file to is in this answer only: it is made from a cookie the installer
+        // gave (or one that proves the file already). A later state may carry a cookie a script of the
+        // same origin put in place of that one (it cannot read or overwrite an HttpOnly cookie, but it
+        // can crowd it out of the browser's jar), and a name made from that is never shown.
+        $fresh = !empty($in['fresh']);
+        if ($fresh && !wgi_proven($token)) {
             $token = wgi_new_token();
         }
-        wgi_answer(200, wgi_state_answer($token));
+        wgi_answer(200, wgi_state_answer($token, $fresh));
         return;
     }
     if (!wgi_proven($token)) {
@@ -747,9 +763,14 @@ function wgi_post()
     $held = fstat($lock);
     $state = wgi_read_state($lock);
     if ($now === false || $held === false || $now['ino'] !== $held['ino'] || $now['dev'] !== $held['dev'] || !empty($state['over']) || wgi_installed()) {
+        // Ended, but still at its name: the request that ended it could not delete it. Deleted now if
+        // it can be (the next request starts afresh); if not, the screen names the file to delete by FTP.
+        $left = $now !== false && $held !== false && $now['ino'] === $held['ino'] && !empty($state['over']) && !@unlink($file);
         flock($lock, LOCK_UN);
         fclose($lock);
-        wgi_refuse(409, 'stale', 'ほかの画面での操作で、設置の状態が変わりました。画面を再読み込みしてください。');
+        wgi_refuse(409, 'stale', $left
+            ? '前回の設置の状態を記録したファイル（' . basename($file) . '）を削除できませんでした。FTP でこのファイルを削除してから、画面を再読み込みしてください。'
+            : 'ほかの画面での操作で、設置の状態が変わりました。画面を再読み込みしてください。');
         return;
     }
     if (function_exists('set_time_limit')) {
@@ -780,7 +801,7 @@ function wgi_read_state($handle)
     return is_array($state) ? $state : array();
 }
 
-function wgi_state_answer($token)
+function wgi_state_answer($token, $withName)
 {
     $proven = wgi_proven($token);
     $state = array();
@@ -792,7 +813,7 @@ function wgi_state_answer($token)
     }
     $checks = wgi_checks($proven);
     $out = array('ok' => true, 'cookie' => $token !== '', 'proven' => $proven, 'checks' => $checks, 'blocking' => wgi_blocking($checks));
-    if ($token !== '') {
+    if ($withName && $token !== '') {
         $out['name'] = wgi_expected_name($token);
     }
     if (!$proven) {
@@ -861,19 +882,24 @@ function wgi_editor_url($value)
 }
 
 // The site's address: http(s)://host[:port]/[folders/], plain names; http:// only for a local host.
-function wgi_site_url($value)
+// Never the editor's own address nor one under it: the editor answers everything there (its
+// .htaccess sends every request to index.php), so the site would never be seen. An address, or
+// why not: [reason, message], the message saying what is taken here.
+function wgi_site_url($value, $editorUrl)
 {
+    $form = '公開サイトのアドレスは「https://」で始まる形で入力してください（例: https://example.com/）。'
+        . (wgi_local(wgi_host()) ? 'このパソコンの中で試すときは「http://localhost」なども使えます。' : '');
     if (!is_string($value) || strlen($value) > 300) {
-        return null;
+        return array('site-url', $form);
     }
     $value = trim($value);
     if (preg_match('#^(https?)://([a-z0-9.-]+|\[[0-9a-f:.]+\])(:[0-9]{1,5})?(/(?:[A-Za-z0-9._~-]+/?)*)?$#iD', $value, $m) !== 1) {
-        return null;
+        return array('site-url', $form);
     }
     $scheme = strtolower($m[1]);
     $host = strtolower($m[2]);
     if ($scheme === 'http' && !wgi_local($host)) {
-        return null;
+        return array('site-url-http', '公開サイトのアドレスに「http://」は使えません。「https://」で始まるアドレスを入力してください（サーバーの管理画面で、そのドメインの SSL を有効にします）。');
     }
     $path = isset($m[4]) && $m[4] !== '' ? $m[4] : '/';
     if (substr($path, -1) !== '/') {
@@ -881,10 +907,25 @@ function wgi_site_url($value)
     }
     foreach (explode('/', $path) as $name) {
         if ($name === '.' || $name === '..') {
-            return null;
+            return array('site-url', $form);
         }
     }
-    return $scheme . '://' . $host . (isset($m[3]) ? $m[3] : '') . $path;
+    $url = $scheme . '://' . $host . (isset($m[3]) ? $m[3] : '') . $path;
+    $editor = wgi_url_place($editorUrl);
+    if (strncmp(wgi_url_place($url), $editor, strlen($editor)) === 0) {
+        return array('site-url-editor', '公開サイトのアドレスに、編集画面のアドレス（' . $editorUrl . '）やその下は使えません。そこは編集画面が使うため、公開サイトが表示されません。公開サイトのアドレス（例: https://example.com/）を入力してください。');
+    }
+    return $url;
+}
+
+// Where an address points, whatever the scheme says: host, a port other than the scheme's own, path.
+function wgi_url_place($url)
+{
+    if (preg_match('#^(https?)://([^/:]+|\[[^\]]+\])(?::([0-9]+))?(/.*)?$#iD', $url, $m) !== 1) {
+        return $url;
+    }
+    $port = isset($m[3]) && $m[3] !== '' && $m[3] !== (strtolower($m[1]) === 'https' ? '443' : '80') ? ':' . $m[3] : '';
+    return strtolower($m[2]) . $port . (isset($m[4]) && $m[4] !== '' ? $m[4] : '/');
 }
 
 // The site's folder, from the choices or from the base: a path, or why not.
@@ -989,9 +1030,9 @@ function wgi_do_site($in, $kit, $state)
     if ($editorUrl === null) {
         return wgi_fail(400, 'editor-url', 'このページは https:// で始まるアドレスで開いてください（サーバーの管理画面で SSL を有効にします）。', $state);
     }
-    $siteUrl = wgi_site_url(isset($in['siteUrl']) ? $in['siteUrl'] : null);
-    if ($siteUrl === null) {
-        return wgi_fail(400, 'site-url', '公開サイトのアドレスは、https:// で始まる形（例: https://example.com/）で入力してください。', $state);
+    $siteUrl = wgi_site_url(isset($in['siteUrl']) ? $in['siteUrl'] : null, $editorUrl);
+    if (is_array($siteUrl)) {
+        return wgi_fail(400, $siteUrl[0], $siteUrl[1], $state);
     }
     $siteDir = wgi_site_dir(isset($in['site']) ? $in['site'] : null);
     if (is_array($siteDir)) {
@@ -1032,7 +1073,7 @@ function wgi_make_home($siteDir, $kit)
     $webroot = wgi_webroot();
     $places = array();
     foreach (wgi_ancestors($editor, 3) as $i => $folder) {
-        if (!wgi_inside($folder, $webroot) && !wgi_inside($folder, $siteDir) && !wgi_publicish($folder) && wgi_ours($folder)) {
+        if (!wgi_inside($folder, $webroot) && !wgi_inside($folder, $siteDir) && !wgi_publicish($folder) && wgi_owner_known() && wgi_ours($folder)) {
             $places[] = array($folder, false, $i + 1);
         }
     }
@@ -1360,9 +1401,10 @@ button.link { border: none; background: none; color: var(--accent); padding: 4px
 label { display: block; font-weight: 600; margin-top: 18px; }
 fieldset { border: none; padding: 0; margin: 18px 0 0; min-width: 0; }
 legend { font-weight: 600; padding: 0; }
-.choice { display: flex; gap: 10px; align-items: flex-start; font-weight: normal; margin: 6px 0 0; }
-.choice input { margin-top: 6px; }
+.choice { display: flex; gap: 10px; align-items: flex-start; font-weight: normal; margin: 6px 0 0; cursor: pointer; }
+.choice input { margin-top: 3px; width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
 .choice span { word-break: break-all; }
+.sub-label { font-weight: 600; margin-top: 10px; }
 input[type="text"], input[type="url"] { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid #8c939c; border-radius: 6px; margin-top: 4px; }
 .hint { color: var(--muted); font-size: 14px; }
 .field-error { color: var(--ng); font-size: 14px; }
@@ -1390,7 +1432,7 @@ summary { cursor: pointer; color: var(--accent); }
   .checks .fix { margin-left: 0; }
   .actions .button, .actions button.primary { width: 100%; justify-content: center; }
   .choice { min-height: 44px; align-items: center; margin: 0; }
-  .choice input { margin-top: 0; }
+  .choice input { margin-top: 0; width: 24px; height: 24px; }
   button.link { min-height: 44px; }
 }
 </style>
@@ -1436,6 +1478,7 @@ summary { cursor: pointer; color: var(--accent); }
   <section id="s-site" hidden aria-labelledby="h-site">
     <h1 id="h-site" tabindex="-1">公開サイトの場所</h1>
     <p>WebGenEngine で作ったページを書き出す、公開サイトのフォルダとアドレスを選びます。</p>
+    <div class="problem notice" id="site-warnings" hidden></div>
     <p class="problem notice" id="same-origin" hidden>編集画面を、公開サイトと同じアドレスの中（例: /cms）に置いています。できれば、編集画面は別のサブドメイン（例: cms.example.com）に置いてください。公開ページで動くスクリプトが、編集画面に届かなくなります。サブドメインに置き直す場合は、このファイルを削除し、そのサブドメインの公開フォルダに置き直してください。</p>
     <form id="site-form" novalidate>
       <fieldset>
@@ -1443,7 +1486,8 @@ summary { cursor: pointer; color: var(--accent); }
         <p class="hint" id="site-base"></p>
         <div id="site-choices"></div>
         <label class="choice"><input type="radio" name="site" value="other" id="site-other"><span>そのほかのフォルダ（場所を入力）</span></label>
-        <input type="text" id="site-path" aria-label="そのほかのフォルダの場所" aria-describedby="site-path-hint" autocomplete="off" spellcheck="false" hidden>
+        <label for="site-path" class="sub-label" id="site-path-label" hidden>フォルダの場所</label>
+        <input type="text" id="site-path" aria-describedby="site-path-hint" autocomplete="off" spellcheck="false" hidden>
         <p class="hint" id="site-path-hint" hidden>基準のフォルダからの場所を入力します（例: example.com/public_html）。</p>
       </fieldset>
       <label for="site-url">公開サイトのアドレス</label>
@@ -1501,6 +1545,7 @@ summary { cursor: pointer; color: var(--accent); }
   let siteAnyway = false;
   let busy = false;
   let opened = false;
+  let issuedName = '';
   let toSetup = false;
   const handOver = 'wge-setup-passphrase';
 
@@ -1589,9 +1634,11 @@ summary { cursor: pointer; color: var(--accent); }
     status('確認しています…');
     // The first state as the page opens gives this browser its cookie (or keeps the one that renamed
     // the file); a second one finds whether the browser kept it.
+    // The name to rename to comes from that first answer only (made from the installer's own cookie);
+    // later answers carry none, whatever cookie the browser holds by then (installer.md §5).
     if (!opened) {
       opened = true;
-      await post({ do: 'state', fresh: true });
+      issuedName = (await post({ do: 'state', fresh: true })).name || '';
     }
     state = await post({ do: 'state' });
     if (!state.ok) { status(state.message || '確認できませんでした。再読み込みしてください。', 'error'); return; }
@@ -1604,8 +1651,12 @@ summary { cursor: pointer; color: var(--accent); }
     const blocked = renderChecks(state.checks);
     if (blocked) { show('check'); return; }
     if (!state.proven) {
+      if (!issuedName) {
+        status('変更後の名前を受け取れませんでした。このページを再読み込みしてください。', 'error');
+        return;
+      }
       $('current-name').textContent = decodeURIComponent(here.split('/').pop());
-      $('new-name').textContent = state.name;
+      $('new-name').textContent = issuedName;
       show('ftp');
       return;
     }
@@ -1618,19 +1669,19 @@ summary { cursor: pointer; color: var(--accent); }
   $('recheck').addEventListener('click', load);
 
   $('copy-name').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(state.name); status('名前をコピーしました。'); }
+    try { await navigator.clipboard.writeText(issuedName); status('名前をコピーしました。'); }
     catch (e) { const r = document.createRange(); r.selectNodeContents($('new-name')); getSelection().removeAllRanges(); getSelection().addRange(r); status('名前を選択しました。コピーしてください。'); }
   });
 
   $('open-new').addEventListener('click', async () => {
-    const next = folder + state.name;
+    const next = folder + issuedName;
     const res = await post({ do: 'state' }, next);
     if (res.httpStatus === 404 || !res.ok) {
-      status(`まだ名前が変更されていないようです。FTP でファイル名を「${state.name}」に変更してから、もう一度押してください。`, 'error');
+      status(`まだ名前が変更されていないようです。FTP でファイル名を「${issuedName}」に変更してから、もう一度押してください。`, 'error');
       return;
     }
     if (!res.proven) {
-      status('このブラウザの別のタブなどでインストーラーを開き直したため、変更後の名前が変わりました。このページを再読み込みし、表示される名前に変更し直してください。', 'error');
+      status('このブラウザで受け取った確認用の情報（Cookie）が変わったため、続けられません。別のタブなどでインストーラーを開き直した可能性があります。このページを再読み込みし、表示される名前に変更し直してください。', 'error');
       return;
     }
     location.href = next;
@@ -1640,6 +1691,14 @@ summary { cursor: pointer; color: var(--accent); }
     const box = $('site-choices');
     box.replaceChildren();
     $('site-base').textContent = `基準のフォルダ: ${state.base}`;
+    // What the checks had to say without stopping (the step of checks is passed over when nothing stops).
+    const warnings = state.checks.filter((c) => c.state === 'warn');
+    $('site-warnings').replaceChildren(...warnings.map((c) => {
+      const p = document.createElement('p');
+      p.append(Object.assign(document.createElement('strong'), { textContent: c.title }), document.createTextNode(`　${c.fix}`));
+      return p;
+    }));
+    $('site-warnings').hidden = warnings.length === 0;
     $('same-origin').hidden = !state.siteInFolder;
     for (const s of state.sites) {
       const label = Object.assign(document.createElement('label'), { className: 'choice' });
@@ -1659,6 +1718,7 @@ summary { cursor: pointer; color: var(--accent); }
   }
   function togglePath() {
     const other = $('site-other').checked;
+    $('site-path-label').hidden = !other;
     $('site-path').hidden = !other;
     $('site-path-hint').hidden = !other;
   }
@@ -1678,7 +1738,12 @@ summary { cursor: pointer; color: var(--accent); }
     const res = await post({ do: 'site', editorUrl: location.origin + folder, siteUrl: $('site-url').value.trim(), site });
     setBusy(false);
     $('site-go').disabled = false;
-    if (!res.ok) { status(''); $('site-error').textContent = res.message || '始められませんでした。'; return; }
+    if (!res.ok) {
+      status('');
+      $('site-error').textContent = res.message || '始められませんでした。';
+      if (String(res.reason || '').startsWith('site-url')) $('site-url').focus();
+      return;
+    }
     status('');
     siteAnyway = false;
     show('install');
@@ -1777,7 +1842,11 @@ summary { cursor: pointer; color: var(--accent); }
     // For setup.html in this tab, with the time: it takes it only within minutes, and it goes when this
     // page is left for anything but setup.html (installer.md §10).
     try { sessionStorage.setItem(handOver, JSON.stringify({ passphrase: res.passphrase, at: Date.now() })); } catch (e) { /* shown below instead */ }
-    $('to-setup').addEventListener('click', () => { toSetup = true; });
+    // Only a plain click leaves this tab for setup.html; with Ctrl, Shift, ⌘ or Alt the link opens
+    // elsewhere and this tab, left later, keeps nothing.
+    $('to-setup').addEventListener('click', (e) => {
+      toSetup = e.button === 0 && !e.ctrlKey && !e.shiftKey && !e.metaKey && !e.altKey;
+    });
     addEventListener('pagehide', () => {
       if (!toSetup) {
         try { sessionStorage.removeItem(handOver); } catch (e) { /* nothing kept */ }

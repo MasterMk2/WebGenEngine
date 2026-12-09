@@ -92,12 +92,21 @@ function browser(string $url, string $origin, string $what): array
     check($status === 200 && $headers['set-cookie'] === [] && ($headers['cache-control'] ?? '') === 'no-store, private'
         && str_contains($headers['content-security-policy'] ?? '', "script-src 'nonce-") && str_contains($body, 'FTP でファイル名を変更'), "{$what}: the installer's page, with no cookie in it ({$status})");
     $fromPage = cookieNamed($headers, 'wge-install');
-    [$status, $headers] = http('POST', $url, ['do' => 'state', 'fresh' => true], ['Origin' => $origin]);
+    [$status, $headers, $out] = http('POST', $url, ['do' => 'state', 'fresh' => true], ['Origin' => $origin]);
     $cookie = cookieNamed($headers, 'wge-install');
     $line = implode("\n", $headers['set-cookie']);
     check($status === 200 && $cookie !== null && str_contains($line, 'HttpOnly') && str_contains($line, 'SameSite=Strict') && ($headers['cache-control'] ?? '') === 'no-store, private', "{$what}: the page's first state gives this browser its cookie ({$status})");
     // (Before the cookie moved to the state, the page gave it: still taken, so the rest says what else is wrong.)
-    return ['Cookie' => (string) ($cookie ?? $fromPage), 'Origin' => $origin];
+    $browser = ['Cookie' => (string) ($cookie ?? $fromPage), 'Origin' => $origin];
+    check((json_decode($out, true)['name'] ?? '') === nameOf($browser), "{$what}: and the name to rename to, made from that cookie");
+    return $browser;
+}
+
+/** The name the installer is to be renamed to for a browser: made from its cookie, as the installer does (§5). */
+function nameOf(array $browser): string
+{
+    $token = (string) substr((string) strstr($browser['Cookie'] ?? '', '='), 1);
+    return 'wge-install-' . substr(hash('sha256', "wge-install|{$token}"), 0, 20) . '.php';
 }
 
 /**
@@ -282,7 +291,36 @@ function refused(string $url, string $what, string $not): void
     check(in_array($status, [403, 404], true) && !str_contains($body, $not), "{$what}: {$url} is refused ({$status})");
 }
 
+function finish(string $what): never
+{
+    global $passed, $failures;
+    $apache = trim((string) shell_exec('apache2 -v 2>/dev/null | head -n 1'));
+    fwrite(STDOUT, sprintf("installer%s (%s, php %s): %d passed, %d failed\n", $what, $apache === '' ? 'apache' : $apache, PHP_VERSION, $passed, count($failures)));
+    foreach ($failures as $f) {
+        fwrite(STDOUT, "  FAIL: {$f}\n");
+    }
+    exit($failures === [] ? 0 : 1);
+}
+
 $installer = (string) file_get_contents('/tmp/wge-install.php');
+
+// ------------------------------------------------- N: a server where whose a file is cannot be told
+// (fileowner among disable_functions; test-installer.sh runs this part alone, so set). The folder
+// above the editor's is root's and anyone may write it, as K's: with no owner to go by,
+// WebGenEngine's folder goes inside, and the checks say why.
+if (in_array('--no-fileowner', $argv, true)) {
+    $n = 'http://localhost:8079';
+    $browserN = browser("{$n}/wge-install.php", $n, 'N');
+    $nameN = nameOf($browserN);
+    rename('/srv/wge/n/cms/wge-install.php', "/srv/wge/n/cms/{$nameN}");
+    [$status, $got] = step("{$n}/{$nameN}", ['do' => 'state'], $browserN);
+    $owner = array_values(array_filter($got['checks'] ?? [], static fn (array $c): bool => $c['id'] === 'owner'));
+    check($status === 200 && ($got['proven'] ?? null) === true && ($owner[0]['state'] ?? '') === 'warn' && ($got['blocking'] ?? null) === false, "N: the checks say whose a folder is cannot be told, and go on ({$status}): " . json_encode(array_column($got['checks'] ?? [], 'state', 'id')));
+    // (The site's address only needs to be another place than the editor's: nothing here fetches it.)
+    [$status, $got] = step("{$n}/{$nameN}", ['do' => 'site', 'editorUrl' => "{$n}/", 'siteUrl' => 'http://127.0.0.1:8079/', 'site' => ['path' => 'n/public_html']], $browserN);
+    check($status === 200 && ($got['progress']['inside'] ?? null) === true && glob('/srv/wge/n/wge-*') === [] && count(glob('/srv/wge/n/cms/wge-*/.wge-installing') ?: []) === 1, "N: WebGenEngine's folder goes inside, not in the folder of root's anyone may write ({$status} " . ($got['reason'] ?? '') . ')');
+    finish(' (fileowner disabled)');
+}
 
 // ------------------------------------------------- E: the editor on an origin of its own
 $e = 'http://localhost:8091';
@@ -291,18 +329,21 @@ $urlE = "{$e}/wge-install.php";
 $before = tree('/srv/wge/e');
 $browserE = browser($urlE, $e, 'E');
 [$status, $got] = step($urlE, ['do' => 'state'], $browserE);
-$nameE = (string) ($got['name'] ?? '');
-check($status === 200 && ($got['proven'] ?? null) === false && ($got['blocking'] ?? null) === false && preg_match('/^wge-install-[0-9a-f]{20}\.php$/D', $nameE) === 1, "E: before the FTP check: the checks pass, the name to rename to ({$status})");
+$nameE = nameOf($browserE);
+check($status === 200 && ($got['proven'] ?? null) === false && ($got['blocking'] ?? null) === false && ($got['cookie'] ?? null) === true, "E: before the FTP check: the checks pass, the cookie is kept ({$status})");
 check(!str_contains(json_encode($got), '/srv/wge') && !isset($got['sites']) && !isset($got['progress']), 'E: before the FTP check, no folder of the server is named');
 [$status, $headers] = http('POST', $urlE, ['do' => 'state'], $browserE);
 check(($headers['cache-control'] ?? '') === 'no-store, private' && str_starts_with($headers['content-type'] ?? '', 'application/json') && ($headers['x-frame-options'] ?? '') === 'DENY', 'E: the answers to the page are never kept by a cache');
-[$status, $got2] = step($urlE, ['do' => 'state'], ['Cookie' => 'wge-install=' . str_repeat('a', 43), 'Origin' => $e]);
-check(($got2['name'] ?? '') !== $nameE, 'E: another cookie, another name');
+// A cookie a script of the same origin put in place of the installer's (crowding the HttpOnly one out
+// of the browser's jar, then setting its own, as the second review saw in Chromium): a state without
+// "fresh" gives no name made from it, so the page never shows one the script can make.
+$known = str_repeat('K', 43);
+[$status, $got2] = step($urlE, ['do' => 'state'], ['Cookie' => "wge-install={$known}", 'Origin' => $e]);
+check($status === 200 && ($got2['cookie'] ?? null) === true && !isset($got2['name']) && !str_contains(json_encode($got2), nameOf(['Cookie' => "wge-install={$known}"])), 'E: a state without "fresh" gives no name, whatever cookie came: ' . json_encode(array_keys($got2)));
 // A cookie the installer did not give (a script of the same origin put it first, with a value it
 // knows): the page's first state gives a new one of its own, HttpOnly, so the name is not one the
 // script can make.
-$known = str_repeat('K', 43);
-$planted = ['Host' => 'cms.example.com', 'Origin' => 'http://cms.example.com', 'Cookie' => "__Host-wge-install={$known}"];
+$planted =['Host' => 'cms.example.com', 'Origin' => 'http://cms.example.com', 'Cookie' => "__Host-wge-install={$known}"];
 [$status, $headers, $out] = http('POST', $urlE, ['do' => 'state', 'fresh' => true], $planted);
 check(($headers['set-cookie'] ?? []) !== [] && (json_decode($out, true)['name'] ?? '') !== 'wge-install-' . substr(hash('sha256', "wge-install|{$known}"), 0, 20) . '.php', "E: a cookie put there by someone else is replaced when the page opens ({$status})");
 // Names PHP reads as the cookie's but a browser does not take for __Host- (another subdomain could put
@@ -341,7 +382,7 @@ $urlE = "{$e}/{$nameE}";
 // Another browser at the new address (one who saw the name in a listing): not through.
 $otherE = browser($urlE, $e, 'E (another browser)');
 [$status, $got] = step($urlE, ['do' => 'state'], $otherE);
-check(($got['proven'] ?? null) === false && ($got['name'] ?? '') !== $nameE, 'E: another browser at the renamed file is not through the FTP check');
+check(($got['proven'] ?? null) === false && nameOf($otherE) !== $nameE, 'E: another browser at the renamed file is not through the FTP check');
 [$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => "{$e}/", 'siteUrl' => "{$siteE}/", 'site' => ['path' => 'e/public_html']], $otherE);
 check($status === 403 && ($got['reason'] ?? '') === 'not-proven', "E: nor may it choose the site ({$status})");
 
@@ -385,10 +426,20 @@ foreach ($bad as $reason => $pick) {
     [$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => "{$e}/", 'siteUrl' => "{$siteE}/", 'site' => $pick], $browserE);
     check($status === 400 && ($got['reason'] ?? '') === trim($reason), "E: the site's folder " . json_encode($pick) . " is refused ({$status} " . ($got['reason'] ?? '') . ')');
 }
-foreach (['http://example.com/', 'javascript:alert(1)', 'https://example.com/a b/', 'https://example.com/../x/', ''] as $url) {
+// The site's addresses refused, each with words that say what is taken: the form (and, on this
+// computer, http://localhost too), http:// for a host on the net, the editor's own address or one under it.
+$refusedUrls = [
+    'javascript:alert(1)' => 'site-url', 'ftp://example.com/' => 'site-url', 'https://example.com/a b/' => 'site-url', 'https://example.com/../x/' => 'site-url', '' => 'site-url',
+    'http://example.com/' => 'site-url-http',
+    "{$e}/" => 'site-url-editor', "{$e}/blog/" => 'site-url-editor', 'https://localhost:8091/' => 'site-url-editor', 'HTTP://LOCALHOST:8091/news' => 'site-url-editor',
+];
+foreach ($refusedUrls as $url => $reason) {
     [$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => "{$e}/", 'siteUrl' => $url, 'site' => ['id' => $siteChoice]], $browserE);
-    check($status === 400 && ($got['reason'] ?? '') === 'site-url', "E: the site's address {$url} is refused ({$status})");
+    $said = (string) ($got['message'] ?? '');
+    $words = ['site-url' => str_contains($said, 'https://') && str_contains($said, 'http://localhost'), 'site-url-http' => str_contains($said, 'SSL'), 'site-url-editor' => str_contains($said, "{$e}/")][$reason];
+    check($status === 400 && ($got['reason'] ?? '') === $reason && $words, "E: the site's address " . json_encode($url) . " is refused, saying what is taken ({$status} " . ($got['reason'] ?? '') . ": {$said})");
 }
+check(glob('/srv/wge/e/wge-*') === [], 'E: nothing made for the site\'s addresses refused');
 foreach (['http://evil.example/', "{$e}/cms/", 'http://localhost:8092/'] as $url) {
     [$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => $url, 'siteUrl' => "{$siteE}/", 'site' => ['id' => $siteChoice]], $browserE);
     check($status === 400 && ($got['reason'] ?? '') === 'editor-url', "E: an editor's address not this one ({$url}) is refused ({$status})");
@@ -516,7 +567,7 @@ $f = 'http://localhost:8093';
 $urlF = "{$f}/cms/wge-install.php";
 $browserF = browser($urlF, $f, 'F');
 [, $got] = step($urlF, ['do' => 'state'], $browserF);
-$nameF = (string) ($got['name'] ?? '');
+$nameF = nameOf($browserF);
 rename('/srv/wge/f/cms/wge-install.php', "/srv/wge/f/cms/{$nameF}");
 $urlF = "{$f}/cms/{$nameF}";
 [$status, $got] = step($urlF, ['do' => 'state'], $browserF);
@@ -553,7 +604,7 @@ $ids = array_column($got['checks'] ?? [], 'state', 'id');
 check(($got['blocking'] ?? null) === true && ($ids['kit'] ?? '') === 'ng' && ($ids['others'] ?? '') === 'ng', 'G: the changed file and the other program are both told: ' . json_encode($ids));
 $othersG = array_values(array_filter($got['checks'] ?? [], static fn (array $c): bool => $c['id'] === 'others'))[0]['title'] ?? '';
 check(str_contains($othersG, '1 件') && !str_contains($othersG, 'old-site.php'), "G: before the FTP check, how many other files, not their names: {$othersG}");
-$nameG = (string) ($got['name'] ?? '');
+$nameG = nameOf($browserG);
 rename('/srv/wge/g/cms/wge-install.php', "/srv/wge/g/cms/{$nameG}");
 [$status, $got] = step("{$g}/{$nameG}", ['do' => 'state'], $browserG);
 $othersG = array_values(array_filter($got['checks'] ?? [], static fn (array $c): bool => $c['id'] === 'others'))[0]['title'] ?? '';
@@ -570,7 +621,7 @@ $browserH = browser("{$h}/wge-install.php", $h, 'H');
 [$status, $got] = step("{$h}/wge-install.php", ['do' => 'state'], $browserH);
 $ids = array_column($got['checks'] ?? [], 'state', 'id');
 check(($got['blocking'] ?? null) === false && ($ids['kit'] ?? '') === 'ok', 'H: with CRLF line ends, the packed files are whole: ' . json_encode($ids));
-$nameH = (string) ($got['name'] ?? '');
+$nameH = nameOf($browserH);
 rename('/srv/wge/h/cms/wge-install.php', "/srv/wge/h/cms/{$nameH}");
 // Stopped after the settings are written, before the switch (the browser closed, its cookie gone).
 prepare("{$h}/{$nameH}", "{$h}/", $browserH, ['editorUrl' => "{$h}/", 'siteUrl' => 'http://localhost:8096/', 'site' => ['path' => 'h/site']], 'H (stopped before the switch)');
@@ -579,8 +630,8 @@ check(is_file('/srv/wge/h/cms/index.php') && !is_file('/srv/wge/h/cms/.htaccess'
 // Another browser: the installer is not taken for done, and the setting up starts again from it.
 $browserH2 = browser("{$h}/{$nameH}", $h, 'H (another browser after the stop)');
 [$status, $got] = step("{$h}/{$nameH}", ['do' => 'state'], $browserH2);
-check(($got['blocking'] ?? null) === false && ($got['name'] ?? '') !== $nameH, 'H: the index.php left before the switch is not in the way: ' . json_encode(array_column($got['checks'] ?? [], 'state', 'id')));
-$nameH2 = (string) ($got['name'] ?? '');
+check(($got['blocking'] ?? null) === false && nameOf($browserH2) !== $nameH, 'H: the index.php left before the switch is not in the way: ' . json_encode(array_column($got['checks'] ?? [], 'state', 'id')));
+$nameH2 = nameOf($browserH2);
 rename("/srv/wge/h/cms/{$nameH}", "/srv/wge/h/cms/{$nameH2}");
 $doneH = install("{$h}/{$nameH2}", "{$h}/", $browserH2, ['editorUrl' => "{$h}/", 'siteUrl' => 'http://localhost:8096/', 'site' => ['path' => 'h/site']], 'H');
 $homesH = glob('/srv/wge/h/wge-*') ?: [];
@@ -593,11 +644,12 @@ firstAdmin($h, 'http://localhost:8096', (string) ($doneH['passphrase'] ?? ''), '
 $j = 'http://localhost:8098';
 $browserJ = browser("{$j}/wge-install.php", $j, 'J');
 [, $got] = step("{$j}/wge-install.php", ['do' => 'state'], $browserJ);
-$nameJ = (string) ($got['name'] ?? '');
+$nameJ = nameOf($browserJ);
 rename('/srv/wge/j/web/cms/wge-install.php', "/srv/wge/j/web/cms/{$nameJ}");
 mkdir('/srv/wge/j/web/site');
 chown('/srv/wge/j/web/site', 'www-data');
-[$status, $got] = step("{$j}/{$nameJ}", ['do' => 'site', 'editorUrl' => "{$j}/", 'siteUrl' => "{$j}/site/", 'site' => ['path' => 'j/web/site']], $browserJ);
+// (The site's address only needs to be another place than the editor's: nothing here fetches it.)
+[$status, $got] = step("{$j}/{$nameJ}", ['do' => 'site', 'editorUrl' => "{$j}/", 'siteUrl' => 'http://127.0.0.1:8098/site/', 'site' => ['path' => 'j/web/site']], $browserJ);
 check($status === 200 && ($got['progress']['inside'] ?? null) === true && count(glob('/srv/wge/j/web/cms/wge-*/.wge-installing') ?: []) === 1 && glob('/srv/wge/j/web/wge-*') === [],
     "J: web/ may be written, but is a public folder's name: WebGenEngine's folder goes inside, where the browser tries it ({$status})");
 check(is_string($got['progress']['probes']['home'] ?? null), 'J: and the browser is asked to try it');
@@ -608,26 +660,43 @@ check($status === 200 && glob('/srv/wge/j/web/cms/wge-*', GLOB_ONLYDIR) === [] &
 $k = 'http://localhost:8089';
 $browserK = browser("{$k}/wge-install.php", $k, 'K');
 [, $got] = step("{$k}/wge-install.php", ['do' => 'state'], $browserK);
-$nameK = (string) ($got['name'] ?? '');
+$nameK = nameOf($browserK);
 rename('/srv/wge/k/cms/wge-install.php', "/srv/wge/k/cms/{$nameK}");
 [$status, $got] = step("{$k}/{$nameK}", ['do' => 'state'], $browserK);
 $labelsK = array_column($got['sites'] ?? [], 'label');
 check(in_array('k/public_html', $labelsK, true) && !in_array('k/other/public_html', $labelsK, true), 'K: another\'s public folder is not offered, even where PHP may write: ' . json_encode($labelsK));
-[$status, $got] = step("{$k}/{$nameK}", ['do' => 'site', 'editorUrl' => "{$k}/", 'siteUrl' => "{$k}/", 'site' => ['path' => 'k/other/public_html']], $browserK);
+[$status, $got] = step("{$k}/{$nameK}", ['do' => 'site', 'editorUrl' => "{$k}/", 'siteUrl' => 'http://127.0.0.1:8089/', 'site' => ['path' => 'k/other/public_html']], $browserK);
 check($status === 400 && ($got['reason'] ?? '') === 'site-owner', "K: nor taken when given ({$status} " . ($got['reason'] ?? '') . ')');
 $siteK = null;
 foreach (step("{$k}/{$nameK}", ['do' => 'state'], $browserK)[1]['sites'] ?? [] as $s) {
     $siteK = $s['label'] === 'k/public_html' ? $s['id'] : $siteK;
 }
-[$status, $got] = step("{$k}/{$nameK}", ['do' => 'site', 'editorUrl' => "{$k}/", 'siteUrl' => "{$k}/", 'site' => ['id' => $siteK]], $browserK);
+[$status, $got] = step("{$k}/{$nameK}", ['do' => 'site', 'editorUrl' => "{$k}/", 'siteUrl' => 'http://127.0.0.1:8089/', 'site' => ['id' => $siteK]], $browserK);
 check($status === 200 && ($got['progress']['inside'] ?? null) === true && glob('/srv/wge/k/wge-*') === [], "K: the folder above is root's, though anyone may write it: WebGenEngine's folder goes inside ({$status})");
 step("{$k}/{$nameK}", ['do' => 'reset'], $browserK);
+// A state file marked over that its request could not delete (left at its name): the next request
+// deletes it and asks for a reload; where it cannot be deleted either, the screen names the file.
+$stateK = '/srv/wge/k/cms/' . basename($nameK, '.php') . '.state.php';
+$over = "<?php http_response_code(404); exit; __halt_compiler();\n{\"over\":true}\n";
+file_put_contents($stateK, $over);
+chown($stateK, 'www-data');
+[$status, $got] = step("{$k}/{$nameK}", ['do' => 'reset'], $browserK);
+check($status === 409 && ($got['reason'] ?? '') === 'stale' && !is_file($stateK), "K: a state file left marked over is deleted, and a reload asked ({$status} " . ($got['reason'] ?? '') . ')');
+[$status] = step("{$k}/{$nameK}", ['do' => 'reset'], $browserK);
+check($status === 200, "K: then the setting up goes on ({$status})");
+file_put_contents($stateK, $over);
+chown($stateK, 'www-data');
+chmod('/srv/wge/k/cms', 0555);
+[$status, $got] = step("{$k}/{$nameK}", ['do' => 'reset'], $browserK);
+chmod('/srv/wge/k/cms', 0755);
+check($status === 409 && str_contains((string) ($got['message'] ?? ''), basename($stateK)) && str_contains((string) ($got['message'] ?? ''), 'FTP'), 'K: where it cannot be deleted, the screen names the file to delete by FTP: ' . ($got['message'] ?? ''));
+@unlink($stateK);
 
 // ------------------------------------------------- M: requests that waited while the state file was ended
 $m = 'http://localhost:8088';
 $browserM = browser("{$m}/wge-install.php", $m, 'M');
 [, $got] = step("{$m}/wge-install.php", ['do' => 'state'], $browserM);
-$nameM = (string) ($got['name'] ?? '');
+$nameM = nameOf($browserM);
 rename('/srv/wge/m/cms/wge-install.php', "/srv/wge/m/cms/{$nameM}");
 $urlM = "{$m}/{$nameM}";
 $stateM = '/srv/wge/m/cms/' . basename($nameM, '.php') . '.state.php';
@@ -668,9 +737,4 @@ check(is_file('/srv/wge/m/cms/index.php') && is_file("{$homeM}/settings.php"), "
 [$status, , $body] = http('GET', "{$m}/api/setup");
 check($status === 200 && (json_decode($body, true)['open'] ?? null) === true, "M: and the editor answers ({$status})");
 
-$apache = trim((string) shell_exec('apache2 -v 2>/dev/null | head -n 1'));
-fwrite(STDOUT, sprintf("installer (%s, php %s): %d passed, %d failed\n", $apache === '' ? 'apache' : $apache, PHP_VERSION, $passed, count($failures)));
-foreach ($failures as $f) {
-    fwrite(STDOUT, "  FAIL: {$f}\n");
-}
-exit($failures === [] ? 0 : 1);
+finish('');
