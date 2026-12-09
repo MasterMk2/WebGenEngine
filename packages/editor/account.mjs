@@ -157,7 +157,7 @@ function showCodes(codes) {
 
 const codesText = () => [
   `WebGenEngine のバックアップコード（${location.host}、${me.name}、${day(Date.now())}）`,
-  '6 桁のコードの代わりに入力します。各コードは 1 回だけ使えます。',
+  '6 桁の確認コードの代わりに入力します。各コードは 1 回だけ使えます。',
   '',
   ...shown,
   '',
@@ -321,7 +321,7 @@ function reauth(refusal) {
     const parts = [title, note, name, label, password];
     let code = null;
     if (state?.on) {
-      const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'reauth-code', textContent: '2 段階認証のコード（アプリの 6 桁、またはバックアップコード）' });
+      const codeLabel = Object.assign(document.createElement('label'), { htmlFor: 'reauth-code', textContent: '確認コード（認証アプリの 6 桁、またはバックアップコード）' });
       code = Object.assign(document.createElement('input'), { id: 'reauth-code', inputMode: 'numeric', autocomplete: 'one-time-code', spellcheck: false, maxLength: 20, required: true });
       parts.push(codeLabel, code);
     }

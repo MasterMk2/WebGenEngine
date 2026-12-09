@@ -1,0 +1,176 @@
+<?php
+// Makes the installer (docs/design/installer.md): one file to put by FTP in the public folder the
+// editor is to be opened from, and open in a browser. It is tools/installer.php with every file
+// tools/build-rental.php makes packed after its __halt_compiler() (README.txt aside, which is for
+// putting the files by hand). Nothing is listed again here: what build-rental puts in, goes in.
+//
+//   php tools/build-installer.php [<out file>]          (default: wge-install.php)
+//
+// The packed bytes: "WGEKIT1\n", a manifest of one JSON line, "\n", then each file gzdeflate'd.
+// In the file they are base64 in lines of 76, so an FTP program sending it as text (changing the
+// line ends) breaks nothing. Their SHA-256 goes in the code; each file's in the manifest.
+
+declare(strict_types=1);
+
+require __DIR__ . '/../packages/server/Htaccess.php';
+
+use WebGenEngine\Server\Htaccess;
+
+// What build-rental is given for the way from index.php to WebGenEngine's folder; the installer
+// writes the real one in its place on each server (§3: nothing differs from server to server here).
+const HOME_MARK = 'wge-installer-home';
+const SHA_LINE = "define('WGE_PAYLOAD_SHA256', '');";
+
+$args = array_slice($argv, 1);
+if (count($args) > 1 || str_starts_with($args[0] ?? '', '--')) {
+    fail('usage: php tools/build-installer.php [<out file>]');
+}
+$out = $args[0] ?? 'wge-install.php';
+if (file_exists($out)) {
+    fail("{$out} is there already; nothing was written");
+}
+$template = read(__DIR__ . '/installer.php');
+if (substr_count($template, SHA_LINE) !== 1 || !str_ends_with(rtrim($template), '__halt_compiler();')) {
+    fail('tools/installer.php must have one empty WGE_PAYLOAD_SHA256 and end with __halt_compiler();');
+}
+
+$tmp = sys_get_temp_dir() . '/wge-build-installer-' . bin2hex(random_bytes(6));
+try {
+    $files = kit($tmp . '/kit');
+} finally {
+    removeTree($tmp);
+}
+
+// The rows the installer changes on each server, each exactly once (as it checks again).
+if (substr_count($files['public/index.php'] ?? '', "'/" . HOME_MARK . "'") !== 1) {
+    fail('public/index.php does not name ' . HOME_MARK . ' exactly once');
+}
+foreach (['editorUrl', 'siteUrl', 'siteDir'] as $key) {
+    if (substr_count($files['home/settings.php'] ?? '', "'{$key}' => '',") !== 1) {
+        fail("settings.php does not have '{$key}' => '', exactly once");
+    }
+}
+foreach (['home/.htaccess', 'home/data/.htaccess', 'public/.htaccess', 'home/packages/server/Htaccess.php', 'home/packages/server/Standalone.php'] as $need) {
+    if (!isset($files[$need])) {
+        fail("the kit has no {$need}");
+    }
+}
+
+ksort($files, SORT_STRING);
+$manifest = ['format' => 1, 'homeMark' => HOME_MARK, 'siteBlock' => Htaccess::site(), 'files' => []];
+$blob = '';
+foreach ($files as $path => $content) {
+    $packed = gzdeflate($content, 9);
+    $manifest['files'][] = ['path' => $path, 'size' => strlen($content), 'sha256' => hash('sha256', $content), 'offset' => strlen($blob), 'length' => strlen($packed)];
+    $blob .= $packed;
+}
+$bytes = "WGEKIT1\n" . json_encode($manifest, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n" . $blob;
+$code = str_replace(SHA_LINE, "define('WGE_PAYLOAD_SHA256', '" . hash('sha256', $bytes) . "');", rtrim($template));
+$installer = $code . "\n" . chunk_split(base64_encode($bytes), 76, "\n");
+
+$part = $out . '.part-' . bin2hex(random_bytes(4));
+if (file_put_contents($part, $installer) !== strlen($installer) || !rename($part, $out)) {
+    @unlink($part);
+    fail("cannot write {$out}");
+}
+fwrite(STDOUT, sprintf("wge: wrote %s (%d files, %d bytes)\n", $out, count($files), strlen($installer)));
+exit(0);
+
+/**
+ * Every file build-rental makes, by its path in the kit: "home/…" in WebGenEngine's folder,
+ * "public/…" in the editor's public folder.
+ *
+ * @return array<string, string>
+ */
+function kit(string $dir): array
+{
+    $run = proc_open([PHP_BINARY, __DIR__ . '/build-rental.php', $dir, '--home=' . HOME_MARK], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($run)) {
+        fail('cannot run tools/build-rental.php');
+    }
+    $said = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    if (proc_close($run) !== 0) {
+        fail('tools/build-rental.php failed: ' . trim($said));
+    }
+    $files = [];
+    $home = null;
+    foreach (scandir($dir) ?: [] as $name) {
+        if ($name === '.' || $name === '..' || $name === 'README.txt') {
+            continue;
+        }
+        if ($name === 'public') {
+            $where = 'public';
+        } elseif ($home === null && preg_match('/^wge-[0-9a-f]{16}$/D', $name) === 1) {
+            $where = 'home';
+            $home = $name;
+        } else {
+            fail("tools/build-rental.php made {$name}, which the installer does not know where to put");
+        }
+        foreach (filesUnder($dir . '/' . $name) as $rel) {
+            $path = $where . '/' . $rel;
+            if (preg_match('#^(?:home|public)(?:/(?!\.\.?(?:/|$))[A-Za-z0-9._-]+)+$#D', $path) !== 1) {
+                fail("{$path}: a name the installer would refuse");
+            }
+            $files[$path] = read($dir . '/' . $name . '/' . $rel);
+        }
+    }
+    if ($home === null) {
+        fail('tools/build-rental.php made no WebGenEngine folder');
+    }
+    return $files;
+}
+
+/** @return list<string> the files under $dir (hidden ones too), by their paths from it */
+function filesUnder(string $dir, string $prefix = ''): array
+{
+    $out = [];
+    foreach (scandir($dir) ?: [] as $name) {
+        if ($name === '.' || $name === '..') {
+            continue;
+        }
+        $path = $dir . '/' . $name;
+        if (is_link($path)) {
+            fail("{$path} is a link");
+        }
+        if (is_dir($path)) {
+            $out = [...$out, ...filesUnder($path, $prefix . $name . '/')];
+        } else {
+            $out[] = $prefix . $name;
+        }
+    }
+    return $out;
+}
+
+function read(string $file): string
+{
+    $text = file_get_contents($file);
+    if ($text === false) {
+        fail("cannot read {$file}");
+    }
+    return $text;
+}
+
+function removeTree(string $path): void
+{
+    if (is_link($path) || is_file($path)) {
+        unlink($path);
+        return;
+    }
+    if (!is_dir($path)) {
+        return;
+    }
+    foreach (scandir($path) ?: [] as $name) {
+        if ($name !== '.' && $name !== '..') {
+            removeTree($path . '/' . $name);
+        }
+    }
+    rmdir($path);
+}
+
+function fail(string $why): never
+{
+    fwrite(STDERR, 'wge: ' . $why . "\n");
+    exit(1);
+}

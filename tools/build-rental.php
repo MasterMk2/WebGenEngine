@@ -67,6 +67,10 @@ $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
 // The security status, and the check of these files against the list written below (security-status.md).
 $server = [...$server, 'Integrity.php', 'Security.php'];
+// The uploaded files listed to be chosen again (docs/design/media.md).
+$server[] = 'Media.php';
+// A blog's categories and tags (docs/design/taxonomy.md).
+$server[] = 'Taxonomy.php';
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }

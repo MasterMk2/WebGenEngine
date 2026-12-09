@@ -30,6 +30,10 @@
       <textarea id="page-description" rows="4" maxlength="300" placeholder="内容を 1〜2 文で。検索結果や SNS でタイトルの下に表示されます"></textarea>
       <p class="description-count" id="page-description-count" aria-live="polite"></p>
     </div>
+    <!-- A blog post's categories and tags (taxonomy.md §6.1): the right panel's, opened here too, for a
+         narrow screen (where the panel is below the preview) and while a block is selected. -->
+    <button type="button" id="page-terms-open" popovertarget="page-terms-pop" title="記事のカテゴリーとタグ" hidden>カテゴリー・タグ</button>
+    <div popover id="page-terms-pop" class="description-pop terms-pop" aria-label="カテゴリー・タグ"></div>
   </div>
   <div class="group" role="group" aria-label="操作の履歴">
     <button type="button" id="undo" title="元に戻す (Ctrl+Z)">元に戻す</button>

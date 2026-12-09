@@ -90,6 +90,7 @@ require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
+require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
@@ -112,6 +113,8 @@ require __DIR__ . '/SiteAdmin.php';
 // The security status, and WebGenEngine's own files checked against the kit's list (security-status.md).
 require __DIR__ . '/Integrity.php';
 require __DIR__ . '/Security.php';
+// The uploaded files listed to be chosen again (media.md).
+require __DIR__ . '/Media.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;

@@ -680,7 +680,7 @@ export function refusalWords(place, res, form) {
     words: 'ほかの言語での名前が正しくありません。1 行・40 文字以内（補足は 200 文字以内）にしてください。',
   }[place.part];
   if (words !== undefined) return words;
-  if (place.part === 'unknown') return `この画面で扱えない設定があります（${res?.key}）。サーバー管理者に連絡してください。`;
+  if (place.part === 'unknown') return `この画面で扱えない設定があります（設定名: ${res?.key}）。サーバー管理者に連絡してください。`;
   const said = messageOf(res);
   return said !== '' ? said : 'データの種類の設定が正しくありません。';
 }

@@ -171,7 +171,7 @@ test('the managing ways\' refusals in the screen\'s words', () => {
   assert.match(manageRefusal({ reason: 'busy' }), /少し待って/);
   assert.match(manageRefusal({ reason: 'confirm-needed' }), /アドレスに使う名前/);
   assert.match(manageRefusal({ reason: 'settings-changed' }), /再読み込み/);
-  assert.match(manageRefusal({ reason: 'storage', message: 'cannot write site.json' }), /サーバー管理者.*（cannot write site\.json）$/);
+  assert.match(manageRefusal({ reason: 'storage', message: 'cannot write site.json' }), /サーバー管理者.*（詳細: cannot write site\.json）$/);
   assert.match(manageRefusal({ reason: 'retire-path', path: 'blog', message: 'blog/ は写せません' }), /^「blog」は過去のフォルダへ移動できません。blog\/ は写せません$/);
   assert.equal(manageRefusal({ reason: 'mystery', message: 'サーバーの言葉' }), 'サーバーの言葉');
   assert.equal(manageRefusal({ reason: 'mystery' }, '代わり'), '代わり');

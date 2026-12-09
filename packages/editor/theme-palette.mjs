@@ -280,7 +280,7 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
     }
     const first = s.failing[0];
     const more = s.failing.length > 1 ? `など ${s.failing.length} か所` : '';
-    const why = `このメインカラーでは、${first.words}${more}が読みにくくなります。`;
+    const why = `この色では、${first.words}${more}が読みにくくなります。`;
     if (s.sameColor) {
       const words = s.theme.color['on-primary'] === '#ffffff' ? '白' : '黒に近い色';
       suggestion.replaceChildren(text('p', '', `${why}メインカラーの上の文字色を${words}にすると、すべて読みやすくなります。`),
