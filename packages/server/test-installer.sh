@@ -44,6 +44,7 @@ case "${1:-}" in
     exit $status ;;
 esac
 
+rm -rf /tmp/wge-install.php /tmp/kit
 php tools/build-installer.php /tmp/wge-install.php >/dev/null
 # The kit as build-rental makes it, to compare what the installer put in place with.
 php tools/build-rental.php /tmp/kit --home=wge-installer-home >/dev/null
@@ -60,10 +61,12 @@ ln -s /var/www/e/public_html /var/www/e/linked
 # F: the site's public folder with the editor's in it.
 cp /tmp/wge-install.php /var/www/f/cms/wge-install.php
 printf '<p>the site before</p>\n' > /var/www/f/index.html
-# G: one character of the packed files changed (still base64), and another program's file.
+# G: one character of the packed files changed (still base64), near the end: inside a packed file,
+# where only the SHA-256 of the whole tells at once; and another program's file beside it.
 WGE_FROM=/tmp/wge-install.php WGE_TO=/var/www/g/cms/wge-install.php php -r '
 $t = (string) file_get_contents(getenv("WGE_FROM"));
-$at = strpos($t, "__halt_compiler();") + 5000;
+$at = strlen($t) - 2000;
+$at -= $t[$at] === "\n" ? 1 : 0;
 $t[$at] = $t[$at] === "A" ? "B" : "A";
 file_put_contents(getenv("WGE_TO"), $t);'
 printf '<?php // another program\n' > /var/www/g/cms/old-site.php

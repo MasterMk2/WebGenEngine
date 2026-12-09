@@ -169,7 +169,8 @@ function install(string $url, string $folder, array $browser, array $site, strin
     check($seenStatus >= 400 && $seenStatus < 500, "{$what}: before the switch, index.php answers without an error of its own ({$seenStatus})");
     [$status, $got] = step($url, ['do' => 'activate', 'preflight' => $seenStatus], $browser);
     check($status === 200 && ($got['done'] ?? null) === true && preg_match('/^[0-9a-f]{32}$/D', (string) ($got['passphrase'] ?? '')) === 1 && ($got['selfDeleted'] ?? null) === true, "{$what}: switched to the editor, the installer deleted ({$status})");
-    return $got;
+    // A broken installer fails the checks above; what follows still runs and says what else broke.
+    return ['passphrase' => is_string($got['passphrase'] ?? null) ? $got['passphrase'] : ''] + $got;
 }
 
 require __DIR__ . '/Accounts.php';
