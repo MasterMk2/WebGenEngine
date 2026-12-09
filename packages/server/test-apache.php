@@ -184,6 +184,13 @@ if (in_array('--no-rewrite', $argv, true)) {
     }
     [$status, , $body] = http('GET', "{$siteD}/");
     check($status === 200 && str_contains($body, '画面で作った店'), 'D\'s published site is still served');
+    // The list of files, the last check, and a file moved aside (security-status.md): refused too.
+    $keptD = array_map('basename', glob("/var/www/d/cms/{$homeD}/data/quarantine/*.bin") ?: []);
+    check(count($keptD) === 1, 'without rewrite, D has a file moved aside to look for');
+    foreach (['checksums.json' => 'sha256', 'data/integrity.json' => 'findings', 'data/quarantine/' => 'Index of', 'data/quarantine/' . ($keptD[0] ?? 'none') => 'RAN-', 'data/quarantine/' . str_replace('.bin', '.json', $keptD[0] ?? 'none') => 'dropped'] as $path => $not) {
+        refused("{$wgeD}/{$path}", 'without rewrite, what the security status keeps', $not);
+    }
+    refused("{$wgeB}/checksums.json", 'without rewrite, B\'s list of files', 'sha256');
     // The page for addresses not found needs no mod_rewrite (site.md §11).
     [$status, , $body] = http('GET', "{$b}/a/b/c");
     [$cssStatus] = http('GET', "{$b}/style.css");
@@ -518,6 +525,99 @@ check($status === 200 && !str_contains($html, 'google') && $jsStatus === 404, "D
 // Writers and editors are not let in (Standalone::ROUTES).
 [$status] = http('GET', "{$d}/api/settings");
 check($status === 401, "D: not before signing in ({$status})");
+
+// ------------------------------------------------- the security status and WGE's own files (security-status.md)
+
+$itemOf = static function (?array $report, string $id): array {
+    foreach ($report['items'] ?? [] as $item) {
+        if ($item['id'] === $id) {
+            return $item;
+        }
+    }
+    return [];
+};
+$homeDirD = "/var/www/d/cms/{$homeD}";
+// Cron (above) checked the files once, quietly: the kit as it was made, nothing found.
+$stateD = json_decode((string) @file_get_contents("{$homeDirD}/data/integrity.json"), true);
+check(($stateD['by'] ?? null) === 'cron' && ($stateD['findings'] ?? null) === [] && ($stateD['known'] ?? 0) > 50, 'D: cron checked the files against the kit\'s list, nothing found: ' . json_encode(array_intersect_key($stateD ?? [], ['by' => 1, 'known' => 1, 'findings' => 1])));
+[$status, $headers, $body] = http('GET', "{$d}/api/security", null, $asD);
+$sec = json_decode($body, true);
+$files = $itemOf($sec, 'files');
+check($status === 200 && ($files['level'] ?? null) === 'ok' && ($files['findings'] ?? null) === [] && ($headers['cache-control'] ?? '') === 'no-store, private', "D: the security status: the files as the kit made them ({$status}) " . json_encode($files));
+check(($itemOf($sec, 'cron')['level'] ?? null) === 'ok' && ($itemOf($sec, 'https')['site'] ?? null) === 'local' && ($itemOf($sec, 'same-origin')['state'] ?? null) === 'apart' && ($itemOf($sec, 'site-scripts')['state'] ?? null) === 'ok', 'D: cron runs, the site\'s address is this machine\'s, the site is apart, its folder runs no script');
+// What the screen fetches from the browser: WGE's own files inside the public folder, all refused.
+$probesD = $sec['probes'] ?? [];
+check(in_array("/{$homeD}/settings.php", $probesD, true) && in_array("/{$homeD}/checksums.json", $probesD, true) && in_array("/{$homeD}/packages/server/Accounts.php", $probesD, true), 'D: the screen is given the addresses to try: ' . json_encode($probesD));
+foreach ($probesD as $probe) {
+    refused($d . $probe, 'D: what the security screen tries from the browser', str_ends_with($probe, '.json') ? 'sha256' : 'WebGenEngine');
+}
+// B: the scripts this test put in its public and WebGenEngine folders are found; the same origin
+// with sameOriginScripts is a notice.
+$asB = ['Cookie' => (string) $cookieB, 'Origin' => $b];
+[$status, , $body] = http('GET', "{$b}/cms/api/security", null, $asB);
+$secB = json_decode($body, true);
+$foundB = array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . ($f['what'] ?? $f['kind']), $itemOf($secB, 'files')['findings'] ?? []);
+check($status === 200 && array_diff(['home:index.php:script', 'data:plugins/index.php:script', 'public:evil.php:script', 'public:evil.PHP:script'], $foundB) === [] && ($itemOf($secB, 'files')['level'] ?? null) === 'alert', "B: the scripts left in its folders are found ({$status}): " . json_encode($foundB));
+check(($itemOf($secB, 'same-origin')['state'] ?? null) === 'allowed' && ($itemOf($secB, 'same-origin')['level'] ?? null) === 'notice', 'B: one origin with sameOriginScripts: a notice');
+refused("{$wgeB}/checksums.json", 'B: the list of files, inside the public folder', 'sha256');
+// D: a file of the kit changed, scripts put in the WebGenEngine folder and the public folder.
+$cssD = "{$homeDirD}/packages/editor/editor.css";
+$cssBytes = (string) file_get_contents($cssD);
+file_put_contents($cssD, $cssBytes . "\n/* changed */\n");
+file_put_contents("{$homeDirD}/packages/server/dropped.php", '<?php echo "RAN-" . "SCRIPT";' . "\n");
+file_put_contents('/var/www/d/cms/dropped.phtml', '<?php echo "RAN-" . "SCRIPT";' . "\n");
+[$status, , $body] = http('GET', "{$d}/api/security", null, $asD);
+$files = $itemOf(json_decode($body, true), 'files');
+$byPath = array_column($files['findings'] ?? [], null, 'path');
+check(($files['level'] ?? null) === 'alert' && ($byPath['packages/editor/editor.css']['kind'] ?? null) === 'changed' && ($byPath['packages/server/dropped.php']['what'] ?? null) === 'script' && ($byPath['dropped.phtml']['scope'] ?? null) === 'public' && count($byPath) === 3, 'D: the changed file and the two scripts are found: ' . json_encode(array_keys($byPath)));
+refused("{$d}/dropped.phtml", 'D: the script put in the public folder');
+[$status, , $body] = http('GET', "{$d}/api/security/summary", null, $asD);
+check($status === 200 && (json_decode($body, true)['alerts'] ?? 0) >= 1, "D: the summary for the mark counts it ({$body})");
+// Moving aside asks who one is first; then the file goes where no browser reaches.
+$dropId = (string) ($byPath['packages/server/dropped.php']['id'] ?? '');
+[$status, , $body] = http('POST', "{$d}/api/security/quarantine", ['id' => $dropId], $asD);
+check($status === 403 && (json_decode($body, true)['reason'] ?? null) === 'reauth' && is_file("{$homeDirD}/packages/server/dropped.php"), "D: moving aside asks the admin to confirm who they are first ({$status})");
+[$status, , $body] = http('POST', "{$d}/api/account/reauth", ['password' => 'chief-password-1', 'current' => $GLOBALS['recoveryCodes'][0] ?? ''], $asD);
+check($status === 200, "D: confirmed with the password and a recovery code ({$status} {$body})");
+[$status, , $body] = http('POST', "{$d}/api/security/quarantine", ['id' => $dropId], $asD);
+$qidD = (string) (json_decode($body, true)['quarantined']['id'] ?? '');
+check($status === 200 && !is_file("{$homeDirD}/packages/server/dropped.php") && is_file("{$homeDirD}/data/quarantine/{$qidD}.bin"), "D: moved aside into the data folder ({$status} {$body})");
+foreach (['' => 'Index of', "{$qidD}.bin" => 'RAN-', "{$qidD}.json" => 'dropped', '.htaccess' => 'Require', '.lock' => 'nothing-in-a-lock'] as $name => $not) {
+    refused("{$wgeD}/data/quarantine/{$name}", 'D: the quarantine', $not);
+}
+refused("{$wgeD}/data/integrity.json", 'D: the last check', 'findings');
+[$status, , $body] = http('POST', "{$d}/api/security/quarantine/{$qidD}/restore", [], $asD);
+check($status === 200 && str_contains((string) @file_get_contents("{$homeDirD}/packages/server/dropped.php"), 'RAN-'), "D: put back where it was, the same bytes ({$status} {$body})");
+[$status] = http('POST', "{$d}/api/security/quarantine", ['id' => (string) ($byPath['dropped.phtml']['id'] ?? '')], $asD);
+check($status === 200 && !is_file('/var/www/d/cms/dropped.phtml'), "D: the one in the public folder is moved aside too ({$status})");
+// Left as the kit made it, for what comes after (and the checks without mod_rewrite).
+unlink("{$homeDirD}/packages/server/dropped.php");
+file_put_contents($cssD, $cssBytes);
+[, , $body] = http('GET', "{$d}/api/security", null, $asD);
+$files = $itemOf(json_decode($body, true), 'files');
+check(($files['findings'] ?? null) === [] && count($files['quarantined'] ?? []) === 1, 'D: put right again: nothing found, the one moved aside listed: ' . json_encode($files));
+// Cache-Control on PHP's answers through Apache: the editor's files, the API, a redirect, refusals,
+// and an error PHP answers itself (a file of the program gone: 500), and index.php's 503.
+$noStore = [];
+foreach ([['GET', "{$d}/"], ['GET', "{$d}/editor/"], ['GET', "{$d}/editor/nope.html"], ['GET', "{$d}/api/ping"], ['GET', "{$d}/api/nothing"], ['GET', "{$d}/api/pages"], ['POST', "{$d}/api/pages/top/publish"], ['GET', "{$d}/api/security", $asD]] as $ask) {
+    [$status, $headers] = http($ask[0], $ask[1], $ask[0] === 'POST' ? [] : null, $ask[2] ?? []);
+    if (($headers['cache-control'] ?? '') !== 'no-store, private') {
+        $noStore[] = "{$ask[0]} {$ask[1]} ({$status})";
+    }
+}
+check($noStore === [], 'D: every answer of PHP through Apache is never kept by a cache: missing ' . json_encode($noStore));
+rename("{$homeDirD}/packages/server/Mail.php", "{$homeDirD}/packages/server/Mail.php.away");
+sleep(3);
+[$status, $headers, $body] = http('GET', "{$d}/api/ping");
+rename("{$homeDirD}/packages/server/Mail.php.away", "{$homeDirD}/packages/server/Mail.php");
+check($status === 500 && ($headers['cache-control'] ?? '') === 'no-store, private' && !str_contains($body, '/var/www'), "D: an error nothing catches: PHP's 500, never kept by a cache, naming no path ({$status} " . ($headers['cache-control'] ?? 'none') . ')');
+rename("{$homeDirD}/packages/server/standalone-entry.php", "{$homeDirD}/packages/server/standalone-entry.php.away");
+[$status, $headers, $body] = http('GET', "{$d}/api/ping");
+rename("{$homeDirD}/packages/server/standalone-entry.php.away", "{$homeDirD}/packages/server/standalone-entry.php");
+sleep(3);
+check($status === 503 && trim($body) === 'not configured' && ($headers['cache-control'] ?? '') === 'no-store, private', "D: index.php without the program: 503, never kept by a cache ({$status})");
+[$status] = http('GET', "{$d}/api/ping");
+check($status === 401, "D: and back ({$status})");
 
 // ------------------------------------------------- contact forms (forms.md §10), in A and B
 
