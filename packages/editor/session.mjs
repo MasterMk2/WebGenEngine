@@ -177,7 +177,8 @@ function signInAgain() {
       codeLabel.hidden = false;
       code.hidden = false;
       code.required = true;
-      problem.textContent = said(res, '確認コードを入力してください。');
+      // The field's name says what to type; the server's words in red under it would say it again, as a mistake.
+      problem.textContent = '';
       code.focus();
       return;
     }
