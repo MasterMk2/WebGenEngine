@@ -1047,7 +1047,7 @@ function reportRest(data, used, reported, tell) {
         break;
       case 'family': {
         const f = get(data, ls[0].path.slice(0, 4));
-        tell('font', `使わなかったフォント「${shortName(str(f?.name) || str(f?.slug))}」`, '本文と見出しのどちらにも使われていません', 'ブロックごとに使われていれば、そのブロックのスタイルとして下に出ます。', paths);
+        tell('font', `使わなかったフォント「${shortName(str(f?.name) || str(f?.slug))}」`, '本文と見出しのどちらにも使われていません', 'ブロックごとに使われていれば、そのブロックのスタイルとして下に表示されます。', paths);
         break;
       }
       case 'shadow':

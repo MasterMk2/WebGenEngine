@@ -218,7 +218,7 @@ function render() {
     : 'サイトの種類と名前、言語、アイコン、共有用の画像、検索とアクセス解析を設定します。色とスタイル、フォントは、それぞれ「色・スタイル」「フォント」の画面で設定します。';
   document.title = `${firstTime ? 'サイトの種類を選択' : 'サイト設定'} – WebGenEngine`;
   const notes = [];
-  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `設定ファイルを読み込めません（${loaded.problem}）。保存すると上書きします。`));
+  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `設定ファイルを読み込めません（詳細: ${loaded.problem}）。保存すると上書きします。`));
   if (!firstTime && loaded.published) notes.push(text('p', 'edition-note', '保存すると、公開中のすべてのページにすぐ反映されます。'));
   $('notes').replaceChildren(...notes);
   $('notes').hidden = notes.length === 0;
@@ -298,7 +298,7 @@ function saved(res) {
   const searchSet = ['verification', 'analytics'].some((k) => loaded.settings[k] !== '' && loaded.settings[k] !== before[k]);
   const later = searchSet && !loaded.published ? 'まだ公開したページが無いため、Search Console とアクセス解析のタグは、ページを公開したときに書き込みます（Search Console の確認には、トップページの公開が必要です）。' : '';
   const words = typeof res.unserved === 'string'
-    ? `保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（${res.unserved}）。サーバー管理者に連絡してください。`
+    ? `保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`
     : `サイト設定を保存しました。${rewrote}${later}${loaded.kind !== kindWas ? 'サイトの種類が変わったため、一覧を開き直してください。' : ''}`;
   status($('save-status'), words, typeof res.unserved === 'string' ? 'warn' : 'ok');
   if (loaded.kind !== kindWas) $('save-status').append(' ', h('a', { href: 'posts.html', text: '一覧へ' }));

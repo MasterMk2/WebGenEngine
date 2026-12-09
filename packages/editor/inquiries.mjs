@@ -112,7 +112,7 @@ async function showOne(id) {
   $('one-title').textContent = title;
   // Not the sender's name or address: the title stays in the browser's history.
   document.title = `#${m.id} – ${TITLE}`;
-  $('one-state').textContent = `${timeLabel(m.at)} に、ページ「${m.pageTitle}」のフォーム ${m.form} から届きました。`;
+  $('one-state').textContent = `${timeLabel(m.at)} に、ページ「${m.pageTitle}」のフォーム「${m.form}」から届きました。`;
   for (const f of m.fields) {
     $('one-fields').append(text('dt', '', f.label), text('dd', f.type === 'textarea' ? 'inquiry-long' : '', valueText(f)));
   }

@@ -383,7 +383,7 @@ function settingsPanel(e) {
     const notes = [];
     if (loaded.fromEnvironment) notes.push(text('p', 'edition-note', 'このエディションの設定はサーバー側で決められているため、画面からは変更できません。変更はサーバー管理者に依頼してください。'));
     else if (e.state === 'past') notes.push(text('p', 'edition-note', '過去のエディションは編集できません。'));
-    if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このエディションの設定に誤りがあるため、現在このサイトを開けません（${loaded.problem}）。修正して保存すると上書きします。`));
+    if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このエディションの設定に誤りがあるため、現在このサイトを開けません（詳細: ${loaded.problem}）。修正して保存すると上書きします。`));
     inputs = {};
     const fields = [];
     for (const [key, label, hint] of SETTING_FIELDS) {
@@ -476,7 +476,7 @@ function settingsPanel(e) {
         el.remove();
         renderList();
         const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開済みのページ ${res.rewrote} 件を更新しました。` : '';
-        if (typeof res.unserved === 'string') notify(`「${e.label}」の設定を保存しましたが、このエディションのほかのファイルに誤りがあるため、今はエディタでこのエディションを開けません（${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+        if (typeof res.unserved === 'string') notify(`「${e.label}」の設定を保存しましたが、このエディションのほかのファイルに誤りがあるため、今はエディタでこのエディションを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
         else notify(`「${e.label}」の設定を保存しました。${rewrote}`);
         return;
       }
