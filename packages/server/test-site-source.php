@@ -201,7 +201,9 @@ function makeSite(string $dir, array $screen, ?array $types, string $siteUrl = '
         if (is_string($opened)) {
             return [503, $opened, []];
         }
-        $source = new SiteSource($opened['api'], $db, SourceFormat::fromSchemaFile($packages . '/source/schema.json'), $opened['data'], $dir . '/site', $dir, SiteAdmin::merged($operator, SiteAdmin::readScreen($dir . '/' . SiteAdmin::FILE)), $siteUrl, 'Asia/Tokyo', $now, $limit, ...$options);
+        // options: SiteSource's own named arguments, and "settings" for its settings (a closure).
+        $settings = $options['settings'] ?? SiteAdmin::merged($operator, SiteAdmin::readScreen($dir . '/' . SiteAdmin::FILE));
+        $source = new SiteSource($opened['api'], $db, SourceFormat::fromSchemaFile($packages . '/source/schema.json'), $opened['data'], $dir . '/site', $dir, $settings, $siteUrl, 'Asia/Tokyo', $now, $limit, ...array_diff_key($options, ['settings' => true]));
         $sa = new Standalone($accounts, $opened['api'], $db, $packages, $dir . '/site', $origins, $dir . '/audit.jsonl', $now, copySamples: $opened['copySamples'], theme: $opened['theme'], forms: $opened['forms'], siteAdmin: new SiteAdmin($dir, $operator, $open, $db, $packages . '/source'), plugins: $opened['plugins'], siteSource: $source);
         if ($who !== null && !isset($cookies[$who])) {
             [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $who, 'password' => $pw[$who]]), ['host' => $host] + $json);
@@ -607,6 +609,28 @@ check(($got[0] ?? null) === 200 && (byFile($got[1] ?? [])['1']['state'] ?? null)
 ($n['as'])('editor', 'POST', '/api/pages/2024/delete', []);
 $got = $safely('check with 2024 in the bin', static fn () => $nAdmin('POST', '/api/site-source/check', ['zip' => base64_encode($nZip)]));
 check(($got[0] ?? null) === 200, 'with the post named 2024 in the bin, checked too');
+
+// Names of digits only in the zip, on a site with no such id (plan() and unwrap() on their own).
+$n0 = makeSite($tmp . '/digits-zip', ['name' => '合成の祭', 'blogTitle' => '合成のブログ'], null);
+($n0['as'])('admin', 'POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[, $n0Zip] = ($n0['as'])('admin', 'POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$n0Files = unzip($n0Zip);
+$got = $safely('check of 1 and posts/7 where no id is digits', static fn () => ($n0['as'])('admin', 'POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($n0Files + ['1' => 'x', 'posts/7.wge' => "<Text>合成の 7</Text>\n"]))]));
+$items = byFile($got[1] ?? []);
+check(($got[0] ?? null) === 200 && ($items['1']['state'] ?? null) === 'unread' && ($items['posts/7.wge']['id'] ?? null) === '7', 'a site with no id of digits: a file named 1 and a post named 7 in the zip are judged');
+$wrapped0 = [];
+foreach ($n0Files + ['2' => 'x'] as $name => $bytes) {
+    $wrapped0['src/' . $name] = $bytes;
+}
+$got = $safely('check of src/2 where no id is digits', static fn () => ($n0['as'])('admin', 'POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($wrapped0))]));
+check(($got[0] ?? null) === 200 && (byFile($got[1] ?? [])['2']['state'] ?? null) === 'unread', 'and under the folder taken off, src/2');
+
+// Anything SiteSource throws is a 500 that says nothing of where.
+$th = makeSite($tmp . '/throws', ['name' => '合成の祭'], null, options: ['settings' => static function (string $key): string {
+    throw new \RuntimeException('secret detail at /srv/site/data/settings.php');
+}]);
+$got = $safely('a SiteSource that throws', static fn () => ($th['as'])('admin', 'GET', '/api/site-source'));
+check(($got[0] ?? null) === 500 && ($got[1]['reason'] ?? null) === 'failed' && !str_contains(json_encode($got[1] ?? null), 'secret') && !str_contains(json_encode($got[1] ?? null), '/srv/'), 'a SiteSource that throws: 500 failed, the message and the place not said: ' . json_encode($got[1] ?? null));
 
 // Mid-2: what a change writes is said as the server knows it, never as the manifest says it.
 $r = makeSite($tmp . '/relabel', ['name' => '合成の祭'], null);
