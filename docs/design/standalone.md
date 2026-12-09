@@ -365,6 +365,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 
 - 実機での確かめ（`tools/diagnose.php` の結果と合わせる）。LiteSpeed の `.htaccess` の読み方
 - R7 のインストーラー（FTP でファイルを 1 つ置き、画面の指示に従う。本体の取得と診断）。いまは一式を FTP で置き、`settings.php` を書き、合言葉を置く
+  - 2026-12-09：`tools/build-installer.php` が、この一式を埋め込んだ 1 ファイル `wge-install.php` を作る（installer.md）。FTP での確認（名前の変更）・診断・置き場所・ブラウザからの確かめ・展開と照合・`settings.php` と `first-admin.txt` を書き、§8.4 の画面に渡す。一式を FTP で置くこの節の手順は、インストーラーが使えないときの代わりの手順として残す
 - cron（予約投稿・自動更新・自動バックアップ）。MySQL・MariaDB（SQLite が使えない契約）
   - 2026-12-02：cron（`index.php --cron`）・予約投稿・自動バックアップと復元を入れた（operations.md）。残りは自動更新
 - 設定の変更で同じオリジンになったとき、有効なスクリプトを止めること（§8.3）。2026-12-09 に、同梱の id で中身が違うものだけは止めるようにした（`held`、plugins.md §9）。第三者のものは持ち主の判断を待つ
