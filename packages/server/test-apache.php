@@ -952,6 +952,30 @@ foreach (['A' => [$a, $siteA, (string) $cookieA, "/var/www/a/{$homeA}/data"], 'B
     check($status === 200 && ($headers['location'] ?? '') === "{$siteAt}/_wge/forms/sent.html" && count($new) === 1 && preg_match('/^To: admin@example\.jp\r?$/m', $raw) === 1 && str_contains($mailBody, "{$editorAt}/editor/inquiries.html#i=") && !str_contains($raw . $mailBody, '三郎'), "{$layout}: notices on, a message is told of through mail() under Apache, linking to the editor, without what was typed ({$status} " . count($new) . ')');
 }
 
+// ------------------------------------------------- A: a WordPress export taken in (wp-import.md), through index.php
+
+// A synthetic export: a page and a post (A is a site without a blog: the post is said not to be taken in).
+$wxr = '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wp="http://wordpress.org/export/1.2/"><channel><title>合成</title><wp:wxr_version>1.2</wp:wxr_version><wp:base_blog_url>https://old.example.com</wp:base_blog_url>'
+    . '<item><title>合成の会社案内</title><link>https://old.example.com/company/</link><guid>https://old.example.com/?page_id=2</guid><content:encoded><![CDATA[<!-- wp:paragraph --><p>会社の<strong>案内</strong>。</p><!-- /wp:paragraph --><!-- wp:image --><figure class="wp-block-image"><img src="https://old.example.com/wp-content/uploads/a.jpg" alt="外観"/></figure><!-- /wp:image -->]]></content:encoded><wp:post_id>2</wp:post_id><wp:post_date>2024-01-01 00:00:00</wp:post_date><wp:post_name>company</wp:post_name><wp:status>publish</wp:status><wp:post_parent>0</wp:post_parent><wp:post_type>page</wp:post_type></item>'
+    . '<item><title>合成の記事</title><link>https://old.example.com/2024/01/01/a/</link><guid>https://old.example.com/?p=3</guid><content:encoded><![CDATA[本文]]></content:encoded><wp:post_id>3</wp:post_id><wp:post_date>2024-01-01 00:00:00</wp:post_date><wp:status>publish</wp:status><wp:post_type>post</wp:post_type></item>'
+    . '</channel></rss>';
+$asA = ['Cookie' => (string) $cookieA, 'Origin' => $a];
+[$status, , $body] = http('GET', "{$a}/api/import", null, $asA);
+check($status === 200 && (json_decode($body, true)['available'] ?? null) === true, "A: the import's way in answers through index.php, XMLReader and DOM there ({$status} {$body})");
+[$status, , $body] = http('POST', "{$a}/api/import", ['name' => 'export.xml', 'data' => base64_encode($wxr), 'dryRun' => true], $asA);
+$counts = json_decode($body, true)['report']['counts'] ?? [];
+check($status === 200 && ($counts['create'] ?? null) === 1 && ($counts['skip'] ?? null) === 1 && ($counts['images'] ?? null) === 1, "A: the check: one page to make, the post not, one picture ({$status})");
+[$status, , $body] = http('POST', "{$a}/api/import", ['name' => 'export.xml', 'data' => base64_encode($wxr), 'dryRun' => false], $asA);
+check($status === 200 && (json_decode($body, true)['run'] ?? null) === 1, "A: taken in ({$status} " . substr($body, 0, 200) . ')');
+[, , $body] = http('GET', "{$a}/api/pages", null, $asA);
+$made = array_values(array_filter(json_decode($body, true)['pages'] ?? [], static fn (array $p): bool => ($p['path'] ?? '') === 'company/index.html'));
+check(count($made) === 1 && $made[0]['published'] === false && $made[0]['title'] === '合成の会社案内', 'A: the page is a draft at its WordPress address');
+[$status] = http('GET', "{$siteA}/company/");
+check($status === 404, "A: and nothing of it is on the site ({$status})");
+file_put_contents('/tmp/wge-export.xml', $wxr);
+chmod('/tmp/wge-export.xml', 0644);
+[$code, $out] = cli(['/var/www/a/cms/index.php', '--import-wxr', '/tmp/wge-export.xml', '--dry-run']);
+check($code === 0 && str_contains($out, 'would make 0 drafts') && str_contains($out, '1 taken in before'), "A: index.php --import-wxr from the command line: the same file again makes nothing: {$out}");
 // ------------------------------------------------- the people's e-mail notices, then SMTP (mail.md §12–§16), in D
 
 // D's settings.php is the kit's as it comes: its site is localhost, so a sender of a domain is written,
