@@ -73,6 +73,8 @@ $server[] = 'Media.php';
 $server[] = 'Taxonomy.php';
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
 $server = [...$server, 'Notices.php', 'Smtp.php'];
+// The notices sent once the answer is out (mail.md §22).
+$server[] = 'Outbox.php';
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }

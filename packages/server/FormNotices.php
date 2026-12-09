@@ -1,9 +1,10 @@
 <?php
 // Telling people by e-mail that the site's contact forms took messages (docs/design/mail.md §4).
 // Admins turn it on in the list of messages (inquiries.html) with one to five addresses; off until
-// then. A message is kept first (Forms::keep) and told of after, outside the database's lock: a
-// notice that cannot be sent never loses the message, nor changes what the visitor is answered.
-// What could not be sent is recorded, and the list says so.
+// then. A message is kept first (Forms::keep) and told of after, outside the database's lock, and
+// with the entry's Outbox once the visitor has been answered (mail.md §22): a notice that cannot be
+// sent never loses the message, nor changes or holds up what the visitor is answered. What could
+// not be sent is recorded, and the list says so.
 //
 // By default a notice says only which form, when and how many, with the way to the list: what was
 // typed is someone's personal data, and stays in the editor unless an admin chooses to put it in
@@ -70,6 +71,8 @@ final class FormNotices
      * @param string $siteName in the subject, so that people who look after several sites tell them apart
      * @param string $listUrl the editor's list of messages (https://cms.example.com/editor/inquiries.html)
      * @param string $timeZone the site's (Schedules), for the times a notice says
+     * @param Outbox|null $outbox where a message's notice waits for the visitor's answer to be out (the
+     *     entry's); null: sent at once. The test and cron send at once either way.
      */
     public function __construct(
         private readonly PDO $db,
@@ -79,6 +82,7 @@ final class FormNotices
         private readonly string $timeZone = 'Asia/Tokyo',
         ?\Closure $now = null,
         array $limits = [],
+        private readonly ?Outbox $outbox = null,
     ) {
         $this->limits = $limits + self::LIMITS;
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
@@ -241,15 +245,24 @@ final class FormNotices
     /**
      * After a message is kept (its write committed): a notice of it, and of any that waited, unless
      * the hour's notices are used up (then it waits too). Never throws: the message is kept whatever
-     * becomes of its notice, and the visitor's answer is the same.
+     * becomes of its notice, and the visitor's answer is the same. With an Outbox, all of it (which
+     * messages, the record, the mail) once the visitor is answered: if PHP is stopped before, no row
+     * claims the message, and the next notice or cron tells of it (mail.md §22.2).
      */
     public function afterKept(): void
     {
-        try {
-            $this->notify();
-        } catch (\Throwable) {
-            // A fixed line: nothing of the message, nor of the recipients (forms.md §3.3).
-            error_log('wge: a contact form notice could not be sent');
+        $notify = function (): void {
+            try {
+                $this->notify();
+            } catch (\Throwable) {
+                // A fixed line: nothing of the message, nor of the recipients (forms.md §3.3).
+                error_log('wge: a contact form notice could not be sent');
+            }
+        };
+        if ($this->outbox === null) {
+            $notify();
+        } else {
+            $this->outbox->add($notify);
         }
     }
 

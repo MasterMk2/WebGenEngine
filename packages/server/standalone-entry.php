@@ -109,6 +109,8 @@ require __DIR__ . '/FormNotices.php';
 // The people's own e-mail notices, and SMTP (mail.md §12–§16).
 require __DIR__ . '/Notices.php';
 require __DIR__ . '/Smtp.php';
+// The notices sent once the answer is out (mail.md §22).
+require __DIR__ . '/Outbox.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
@@ -132,6 +134,7 @@ use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\Notices;
+use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Security;
@@ -317,11 +320,15 @@ if (!is_bool($daily)) {
 }
 // site.json goes with theme.json and types.json into each backup (site-settings.md §6).
 $backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
+// The e-mail notices wait here until the answer is out, and are sent then (mail.md §22): a visitor's
+// message, a sign-in or a request to publish is answered without waiting for the mail server. The
+// command line has no one waiting for an answer: there, they are sent at once.
+$outbox = $cli ? null : new Outbox();
 // The site as its files and settings make it: its theme, design, kind, data types, plugins, contact
 // forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp): array|string {
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp, $outbox): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp, $outbox);
 };
 $opened = $open();
 if (is_string($opened)) {
@@ -408,7 +415,7 @@ $standalone = new Standalone(
     plugins: $plugins,
     security: $security,
     // The people's own e-mail: a sign-in from a new browser, requests to publish (mail.md §12).
-    notices: new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone),
+    notices: new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone, outbox: $outbox),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
@@ -427,6 +434,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settin
     (string) file_get_contents('php://input'),
     Standalone::headersFrom($_SERVER, function_exists('getallheaders') ? getallheaders() : null),
 );
+// Notices waiting (mail.md §22.3): the answer goes on to the end even if the browser goes first, and,
+// where PHP cannot end it itself, it says its length and that the connection closes after it.
+// Without any, the answer as it always was.
+$waiting = $outbox !== null && $outbox->count() > 0;
+if ($waiting) {
+    if (function_exists('ignore_user_abort')) {
+        ignore_user_abort(true);
+    }
+    $replyHeaders = Outbox::closing((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), $status, $out) + $replyHeaders;
+}
 http_response_code($status);
 foreach ($replyHeaders as $name => $value) {
     // Several of one name (the session's cookie and the browser's mark, mail.md §13) are each sent.
@@ -435,6 +452,14 @@ foreach ($replyHeaders as $name => $value) {
     }
 }
 echo $out;
+if ($waiting) {
+    // The answer ended (PHP-FPM, LiteSpeed, or flushed), the time to send counted afresh, then sent.
+    Outbox::endAnswer();
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(Outbox::seconds($smtp));
+    }
+    $outbox->run();
+}
 return true;
 
 /**

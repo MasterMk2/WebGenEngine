@@ -643,8 +643,9 @@ final class Standalone
         $this->actor = $result['account']['name'];
         $enroll = $this->secondFactorRequired && !$this->accounts->hasSecondFactor($result['account']['name']);
         $session = $this->cookieFor($result['token']);
-        // A browser not seen before is told of by e-mail, to whoever asked for it (mail.md §13).
-        $device = $this->notices?->signedIn($result['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''));
+        // A browser not seen before is told of by e-mail, to whoever asked for it (mail.md §13), once
+        // the answer is out; known from then only while this session stands (§22.4).
+        $device = $this->notices?->signedIn($result['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($result['token']) !== null);
         return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []), ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]]);
     }
 
