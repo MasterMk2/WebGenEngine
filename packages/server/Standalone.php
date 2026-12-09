@@ -57,6 +57,11 @@ final class Standalone
         ['POST', '#^/api/pages/' . self::PAGE . '/meta$#D', 'edit', 'publish'],
         ['GET', '#^/api/pages/' . self::PAGE . '/versions(?:/\d{1,9})?$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
+        // A blog's categories and tags (taxonomy.md §2.7): seen by all who write and put on a post as its
+        // title is; made, changed and deleted by those who publish (a change writes the published posts).
+        ['GET', '#^/api/terms$#D', 'edit'],
+        ['POST', '#^/api/terms(?:/\d{1,9}(?:/delete)?)?$#D', 'publish'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/terms$#D', 'edit', 'publish'],
         // The site's plugins, listed and turned on or off by admins (plugins.md §5).
         ['GET', '#^/api/plugins$#D', 'admin'],
         ['POST', '#^/api/plugins/' . Plugins::ID . '/(?:enable|disable)$#D', 'admin'],

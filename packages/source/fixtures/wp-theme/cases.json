@@ -1,0 +1,137 @@
+{
+  "about": "Hand-made theme.json shapes (no WordPress theme was downloaded or copied; names, colours and numbers are made up) and what reading them over the default theme should give (docs/design/theme-import.md). 'changes' are the values the theme gets (\"\" takes one out), 'same' the values read that the theme already has, 'report' words each report's titles must hold. Lengths that follow the screen are at 1280px wide.",
+  "cases": [
+    {
+      "name": "v3 theme, its colours named by the styles, fluid sizes, clamp() spaces",
+      "theme": "block-theme-v3.json",
+      "style": null,
+      "changes": {
+        "color.text": "#141414",
+        "color.primary": "#141414",
+        "color.subtle": "#faf8f1",
+        "color.inverse": "#141414",
+        "color.muted": "#6a6a6a",
+        "fontSize.md": "1.365rem",
+        "fontSize.lg": "1.99rem",
+        "space.md": "1.2rem",
+        "space.xs": "10px",
+        "space.sm": "20px",
+        "space.lg": "3.125rem",
+        "space.xl": "4.375rem",
+        "space.2xl": "5.6rem",
+        "width.normal": "640px",
+        "width.wide": "1320px",
+        "font.lineHeight": "1.4"
+      },
+      "same": ["color.background", "color.on-primary", "color.on-inverse", "color.border", "color.notice", "color.notice-border", "color.alert", "color.marker", "fontSize.sm"],
+      "fonts": { "body": "system-gothic", "heading": "system-gothic" },
+      "report": ["Accent 1（#f2e35a）", "Accent 2（#efd2ec）", "Accent 3（#4b3b9e）", "Accent 6", "グラデーション 2 個", "使わなかった文字サイズ", "使わなかった余白の段階", "サイトの左右の余白", "ボタンの角の丸み（9999px）", "「Sample Grotesk」のフォントファイル", "使わなかったフォント「Sample Code」", "影の設定", "ページ全体: 文字の太さ（300）", "core/code", "見出し 1: 文字サイズ（「xx-large」）", "リンク: 文字色（currentColor）", "追加 CSS", "customTemplates", "templateParts", "appearanceTools"],
+      "roles": { "base": ["background", "on-primary"], "contrast": ["text", "primary"], "accent-5": ["subtle"], "accent-4": ["muted"] },
+      "sizes": { "large": "md", "small": "sm", "x-large": "lg" },
+      "spaces": { "20": "xs", "30": "sm", "50": "lg", "60": "xl", "70": "2xl" }
+    },
+    {
+      "name": "v3 theme with a dark style: the palette and the fonts replaced whole",
+      "theme": "block-theme-v3.json",
+      "style": "block-theme-v3-dusk.json",
+      "changes": {
+        "color.background": "#1c1b22",
+        "color.text": "#f3f1ea",
+        "color.primary": "#f0b44c",
+        "color.on-primary": "#1c1b22",
+        "color.subtle": "#24232b",
+        "color.inverse": "#f3f1ea",
+        "color.on-inverse": "#1c1b22",
+        "color.muted": "#b9b6ac",
+        "color.border": "#2a2933",
+        "fontSize.md": "1.365rem",
+        "width.normal": "640px"
+      },
+      "same": ["color.notice", "color.marker", "fontSize.sm"],
+      "fonts": { "body": "system-mincho", "heading": "system-mincho" },
+      "report": ["Accent 3（#a79be8）", "Accent 6", "「Sample Serif」のフォントファイル", "core/code", "見出し（全体）: 文字色（「contrast」）・文字の太さ（500）"],
+      "roles": { "base": ["background", "on-primary"], "contrast": ["text"], "accent-1": ["primary"], "accent-5": ["subtle"], "accent-4": ["muted"], "accent-2": ["border"] }
+    },
+    {
+      "name": "v3 theme with a colours-only style: the button stays the words' colour",
+      "theme": "block-theme-v3.json",
+      "style": "block-theme-v3-colors-mint.json",
+      "changes": {
+        "color.background": "#f7fbf8",
+        "color.text": "#13201a",
+        "color.primary": "#13201a",
+        "color.on-primary": "#f7fbf8",
+        "color.subtle": "#ffffff",
+        "color.muted": "#5e6b65",
+        "color.border": "#d9efe3"
+      },
+      "fonts": { "body": "system-gothic", "heading": "system-gothic" },
+      "report": ["Accent 1（#2e7d5b）", "Accent 3（#1f5a8c）"]
+    },
+    {
+      "name": "v3 theme with a typography-only style: fonts named as candidates",
+      "theme": "block-theme-v3.json",
+      "style": "block-theme-v3-typography-jp.json",
+      "changes": { "font.lineHeight": "1.8", "color.primary": "#141414" },
+      "fonts": { "body": "noto-sans-jp", "heading": "noto-serif-jp" },
+      "report": ["ページ全体: 文字の太さ（300）・文字間隔（0.02em）"]
+    },
+    {
+      "name": "v2 theme: var(--wp--preset--…), rgb()/hsl()/#rgb/names, a spacing scale, computed fluid sizes, calc()",
+      "theme": "block-theme-v2.json",
+      "style": null,
+      "changes": {
+        "color.background": "#fffcf6",
+        "color.text": "#1c1e21",
+        "color.primary": "#206f4a",
+        "color.on-primary": "#fffcf6",
+        "color.subtle": "#f1ece2",
+        "color.inverse": "#1c1e21",
+        "color.on-inverse": "#fffcf6",
+        "color.muted": "#505255",
+        "color.border": "#b4b2ac",
+        "fontSize.md": "1.025rem",
+        "fontSize.sm": "0.8964rem",
+        "fontSize.lg": "1.85rem",
+        "space.md": "1.5rem",
+        "space.xs": "0.44rem",
+        "space.sm": "0.67rem",
+        "space.lg": "1.5rem",
+        "space.xl": "2.25rem",
+        "space.2xl": "3.38rem",
+        "width.normal": "680px",
+        "width.wide": "58.5rem",
+        "radius": "6px",
+        "font.lineHeight": "1.55",
+        "font.buttonWeight": "600"
+      },
+      "same": ["color.notice", "color.notice-border", "color.alert", "color.marker"],
+      "fonts": { "body": "system-gothic", "heading": "system-mincho" },
+      "report": ["Secondary（#9fd1b9）", "Highlight（#ffcc00）", "Overlay（#0000004d）", "Shade", "Echo of primary（#206f4a）", "使わなかった文字サイズ: 「Tiny」・「Extra Large」", "デュオトーン 1 個", "テーマ独自の値（custom）", "ブロックごとの設定 1 件", "見出し 1: 文字サイズ（「x-large」）・行間（1.2）", "core/pullquote", "patterns", "「Sample Old Style」のフォントファイル"],
+      "roles": { "base": ["background", "on-primary"], "contrast": ["text"], "primary": ["primary"], "tertiary": ["subtle"], "contrast-2": ["muted"], "contrast-3": ["border"] },
+      "sizes": { "medium": "md", "small": "sm", "large": "lg" },
+      "spaces": { "20": "xs", "30": "sm", "50": "lg", "60": "xl", "70": "2xl" }
+    },
+    {
+      "name": "a palette alone: roles from lightness, contrast and vividness",
+      "theme": "palette-only.json",
+      "style": null,
+      "changes": {
+        "color.background": "#fdfdfd",
+        "color.text": "#1a1a1a",
+        "color.primary": "#2f7fd0",
+        "color.on-primary": "#14171c",
+        "color.subtle": "#eceff1",
+        "color.inverse": "#1a1a1a",
+        "color.on-inverse": "#fdfdfd",
+        "color.muted": "#4d555c",
+        "color.border": "#9aa0a6",
+        "width.normal": "720px"
+      },
+      "same": ["color.notice", "color.notice-border", "color.alert", "color.marker"],
+      "fonts": {},
+      "report": ["Ocean（#1d5fa8）", "Sun（#ffd23f）", "Rose（#e85d75）"],
+      "roles": { "paper": ["background"], "ink": ["text"], "sky": ["primary"], "fog": ["subtle"], "slate": ["muted"], "stone": ["border"] }
+    }
+  ]
+}
