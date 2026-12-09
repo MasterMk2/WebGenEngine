@@ -45,7 +45,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
   const styleTitle = newId('ws');
   const styleList = h('div', { class: 'import-style-list', role: 'radiogroup', 'aria-labelledby': styleTitle });
   const styleNote = text('p', 'posts-hint', '');
-  const styleBox = h('div', { class: 'import-styles', hidden: true }, h('h3', { id: styleTitle, text: 'スタイル' }), styleNote, styleList);
+  const styleBox = h('div', { class: 'import-styles', hidden: true }, h('h3', { id: styleTitle, text: 'WordPress のスタイル' }), styleNote, styleList);
 
   const changesHead = text('h3', '', '');
   const changesList = h('ul', { class: 'import-changes' });
@@ -95,7 +95,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
   function drawStyles() {
     const options = [...(sorted.base !== null ? [[-1, '元のテーマ（既定のスタイル）']] : []), ...sorted.styles.map((s, i) => [i, s.title])];
     styleBox.hidden = sorted.styles.length === 0;
-    styleNote.textContent = sorted.base === null ? 'テーマ本体（theme.json）が選ばれていないため、スタイルの中の値だけを読み込みます。' : 'WordPress の「スタイル」で選べる見た目です。1 つ選んでください。';
+    styleNote.textContent = sorted.base === null ? 'テーマ本体（theme.json）が選ばれていないため、スタイルの中の値だけを読み込みます。' : 'WordPress のサイトエディターの「スタイル」で選べる見た目です。1 つ選んでください。';
     styleList.replaceChildren(...options.map(([i, title]) => {
       const radio = h('input', { type: 'radio', name: `${styleTitle}-r`, value: String(i) });
       radio.checked = i === chosen;

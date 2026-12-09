@@ -566,7 +566,6 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     if (to !== undefined) {
       p.hex = to.hex;
       p.problem = undefined;
-      p.via = to.name;
     }
   }
   const bySlug = (slug) => palette.find((p) => p.slug === slug) ?? null;
