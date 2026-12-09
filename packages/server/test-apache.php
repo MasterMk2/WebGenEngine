@@ -614,14 +614,18 @@ file_put_contents('/var/www/d/cms/logo.jpg', '<?php echo "RAN-" . "SCRIPT";');
 $outside = array_values(array_filter($findingsD(), static fn (array $f): bool => $f['kind'] === 'outside'));
 check($status === 200 && str_contains($body, 'RAN-SCRIPT') && ($outside[0]['path'] ?? null) === '.htaccess' && array_column($outside[0]['detail'] ?? [], 'what') === ['RewriteEngine', 'RewriteRule', 'SetHandler', '<Files> Require all granted'], "D: lines outside the block run a picture as PHP ({$status}), and they are found: " . json_encode($outside));
 // A second block of the marks after the real one, and a directive cut over two lines with "\": the
-// same picture runs, and the lines are found as Apache reads them.
+// same picture runs, and the lines are found as Apache reads them. Both turn rewriting off, so the
+// editor no longer answers at all (every request went to index.php): the check that still runs is
+// cron's, from the command line as the web server's user.
+file_put_contents('/tmp/wge-check-d.php', "<?php\nrequire \$argv[1] . '/packages/server/Htaccess.php';\nrequire \$argv[1] . '/packages/server/Integrity.php';\n\$i = new WebGenEngine\\Server\\Integrity(\$argv[1], \$argv[2], \$argv[1] . '/data', \$argv[3]);\necho json_encode(\$i->check('cron')['findings'], JSON_INVALID_UTF8_SUBSTITUTE);\n");
 foreach ([
     'a second block' => "# BEGIN WebGenEngine\nRewriteEngine Off\n<Files \"logo.jpg\">\nSetHandler application/x-httpd-php\n</Files>\n# END WebGenEngine\n",
     'a line cut with a backslash' => "RewriteEngine Off\n<Files \"logo.jpg\">\nSet\\\nHandler application/x-httpd-php\n</Files>\n",
 ] as $what => $added) {
     file_put_contents($htD, $htBytes . $added);
     [$status, , $body] = http('GET', "{$d}/logo.jpg");
-    $outside = array_values(array_filter($findingsD(), static fn (array $f): bool => $f['kind'] === 'outside'));
+    [, $out] = cli(['/tmp/wge-check-d.php', $homeDirD, '/var/www/d/cms', '/var/www/d/site']);
+    $outside = array_values(array_filter(json_decode($out, true) ?? [], static fn (array $f): bool => $f['kind'] === 'outside'));
     check($status === 200 && str_contains($body, 'RAN-SCRIPT') && array_column($outside[0]['detail'] ?? [], 'what') === ['RewriteEngine', 'SetHandler'], "D: {$what} runs the picture ({$status}), and is found: " . json_encode($outside));
 }
 file_put_contents($htD, $htBytes);
