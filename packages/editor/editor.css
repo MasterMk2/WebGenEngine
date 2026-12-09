@@ -1213,6 +1213,21 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .import-report-body > .posts-hint { margin: 0; }
 .import-group { display: grid; gap: 4px; }
 .import-group h4 { margin: 0; font-size: 13px; }
+/* The site's source as a zip (source.html, site-export.md §7): the check's groups of files, each file
+   with its place in the zip and what is said of it. */
+.source-check { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 32px; }
+.source-report { display: grid; gap: 12px; justify-self: stretch; }
+.source-report[hidden] { display: none; }
+.source-summary { margin: 0; font-size: 15px; }
+.source-count { margin: -8px 0 0; font-weight: 600; }
+.source-groups { display: grid; gap: 12px; }
+.source-group h4 { margin: 0 0 6px; font-size: 14px; }
+.source-group.problem h4 { color: var(--danger); }
+.source-group summary { cursor: pointer; font-weight: 600; min-height: 32px; padding: 4px 0; }
+.source-file { flex-basis: 100%; color: var(--muted); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+.source-note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.source-note.problem { color: var(--danger); }
+.source-file-name { margin: 0; overflow-wrap: anywhere; }
 
 /* WordPress から取り込み (import.html, docs/design/wp-import.md §7) */
 .wpi-section { display: grid; gap: 8px; min-width: 0; }

@@ -75,6 +75,8 @@ $server[] = 'Taxonomy.php';
 $server = [...$server, 'Wxr.php', 'WpContent.php', 'WpImport.php'];
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
 $server = [...$server, 'Notices.php', 'Smtp.php'];
+// The site's source as a zip, taken out and put back (docs/design/site-export.md).
+$server = [...$server, 'Zip.php', 'SiteSource.php'];
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }

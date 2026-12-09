@@ -717,6 +717,8 @@ $samples = [
     ['GET', '/api/import'], ['POST', '/api/import'],
     // One's own e-mail notices, and how this server sends (mail.md §12.2).
     ['GET', '/api/notices'], ['POST', '/api/notices/address'], ['GET', '/api/notices/mail'],
+    // The site's source as a zip (site-export.md).
+    ['GET', '/api/site-source'], ['POST', '/api/site-source/check'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];

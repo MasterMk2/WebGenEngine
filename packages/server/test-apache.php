@@ -672,6 +672,37 @@ check($status === 200 && $tagStatus === 404, "D: a tag deleted, its page is gone
 // Writers and editors are not let in (Standalone::ROUTES).
 [$status] = http('GET', "{$d}/api/settings");
 check($status === 401, "D: not before signing in ({$status})");
+// The site's source as a zip (docs/design/site-export.md): its limit from this PHP's post_max_size,
+// taken out as a file, put back untouched as nothing, and a body larger than PHP takes said so.
+[$status, , $body] = http('GET', "{$d}/api/site-source", null, $asD);
+$info = json_decode($body, true);
+check($status === 200 && is_int($info['limit'] ?? null) && $info['limit'] > 1_000_000 && $info['limit'] <= 16_777_216 && in_array($info['kind'] ?? null, ['site', 'site-blog'], true), "D: the source's limit, from post_max_size here (" . ini_get('post_max_size') . "): {$body}");
+[$status, $headers, $zipD] = http('POST', "{$d}/api/site-source/export", ['of' => 'draft', 'media' => false], $asD);
+check($status === 200 && ($headers['content-type'] ?? '') === 'application/zip' && str_starts_with($headers['content-disposition'] ?? '', 'attachment; filename="webgenengine-draft-') && str_starts_with($zipD, "PK\x03\x04") && str_contains($zipD, 'pages/index.wge'), "D: the source taken out as a zip ({$status} " . ($headers['content-type'] ?? '') . ')');
+[$status, , $body] = http('POST', "{$d}/api/site-source/check", ['zip' => base64_encode($zipD)], $asD);
+$checked = json_decode($body, true);
+check($status === 200 && array_unique(array_column($checked['items'] ?? [], 'state')) === ['same'], "D: put back untouched, every file the same ({$status})");
+// PHP throws such a body away before index.php runs; where display_errors is on (this image has no
+// php.ini), its warning is written first, so the status can no longer be set and stays 200 (measured
+// 2026-12-10). The answer still ends with the refusal. The screen never sends one: it refuses first.
+[$status, , $body] = http('POST', "{$d}/api/site-source/check", ['zip' => str_repeat('A', 9 * 1024 * 1024)], $asD);
+$said = json_decode((string) preg_replace('/^.*?(?=\{"wge")/s', '', $body), true);
+check(($said['reason'] ?? null) === 'too-large' && ($status === 413 || ($status === 200 && str_contains($body, 'POST Content-Length of') && ini_get('display_errors') !== '0')), "D: a body larger than post_max_size, which PHP throws away: too large ({$status} " . substr($body, 0, 80) . ')');
+[$status] = http('POST', "{$d}/api/site-source/export", ['of' => 'draft']);
+check($status === 403 || $status === 401, "D: not taken out before signing in ({$status})");
+// Near the limit (about 6 MB here): four pages of 1.9 MB that deflate little, taken out, checked and
+// put back untouched, within this PHP's own post_max_size and memory_limit.
+for ($n = 1; $n <= 4; $n++) {
+    http('POST', "{$d}/api/pages/big{$n}/load", ['initialSource' => '<Text>' . substr(base64_encode(random_bytes(1_425_000)), 0, 1_900_000) . "</Text>\n", 'meta' => ['title' => "big{$n}", 'path' => "big{$n}.html"]], $asD);
+}
+[$status, $headers, $bigZip] = http('POST', "{$d}/api/site-source/export", ['of' => 'draft', 'media' => false], $asD);
+$limitD = (int) ($info['limit'] ?? 0);
+check($status === 200 && strlen($bigZip) > $limitD * 0.8 && strlen($bigZip) <= $limitD, 'D: a zip near the limit is taken out (' . strlen($bigZip) . " of {$limitD} bytes, {$status})");
+[$status, , $body] = http('POST', "{$d}/api/site-source/check", ['zip' => base64_encode($bigZip)], $asD);
+$checked = json_decode($body, true);
+check($status === 200 && array_unique(array_column($checked['items'] ?? [], 'state')) === ['same'], "D: and checked, every file the same ({$status} " . substr($body, 0, 100) . ')');
+[$status, , $body] = http('POST', "{$d}/api/site-source/import", ['zip' => base64_encode($bigZip), 'plan' => $checked['plan'] ?? ''], $asD);
+check($status === 200 && (json_decode($body, true)['done'] ?? null) === 0, "D: and put back, writing nothing ({$status})");
 
 // ------------------------------------------------- the security status and WGE's own files (security-status.md)
 

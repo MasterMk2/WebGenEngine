@@ -126,6 +126,9 @@ require __DIR__ . '/Integrity.php';
 require __DIR__ . '/Security.php';
 // The uploaded files listed to be chosen again (media.md).
 require __DIR__ . '/Media.php';
+// The site's source as a zip, taken out and put back as drafts (site-export.md).
+require __DIR__ . '/Zip.php';
+require __DIR__ . '/SiteSource.php';
 // Taking a WordPress export in (wp-import.md).
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
@@ -143,6 +146,7 @@ use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Security;
 use WebGenEngine\Server\SiteAdmin;
+use WebGenEngine\Server\SiteSource;
 use WebGenEngine\Server\Smtp;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Server\WpImport;
@@ -439,11 +443,13 @@ $standalone = new Standalone(
     security: $security,
     // The people's own e-mail: a sign-in from a new browser, requests to publish (mail.md §12).
     notices: new Notices($db, $opened['mail'], $opened['mailName'] ?: Standalone::hostOf($origins[0]), $origins[0] . $base, $timeZone),
+    // The site's source as a zip (site-export.md): its settings as served, as site.json says them.
+    siteSource: new SiteSource($api, $db, $format, $opened['data'], $site, $data, SiteAdmin::merged($operator, SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE)), $siteUrl, $timeZone),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
 // either off (disable_functions): then as it is.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types|site-source/import)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
     if (function_exists('ignore_user_abort')) {
         ignore_user_abort(true);
     }

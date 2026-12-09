@@ -163,7 +163,7 @@ final class SiteAdmin
      * @param bool $onlyBundled the site shares the editor's origin and the operator did not allow
      *        scripts there: only WGE's own plugins' scripts run (plugins.md §9, standalone.md §8.3)
      * @param Smtp|null $smtp the SMTP server the operator named, in place of mail() (mail.md §16)
-     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string}|string
+     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data}|string
      */
     public static function open(
         string $packages,
@@ -261,6 +261,8 @@ final class SiteAdmin
             'copySamples' => $blog === null && $sitePages === null,
             'mail' => $mail,
             'mailName' => $siteName ?: $blogTitle,
+            // The data types as Api has them, for taking the site's source out and back (site-export.md).
+            'data' => $types,
         ];
     }
 
