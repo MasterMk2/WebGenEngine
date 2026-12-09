@@ -154,3 +154,12 @@ test('categories and tags: made, given, left out, as the check and the import sa
   assert.match(termLines({ category: [], post_tag: many })[0], /^タグ 35 個：t0、.*t29 ほか 5 個$/);
   assert.deepEqual(termLines({ category: [], post_tag: [], other: [] }), []);
 });
+
+test('categories and tags only the posts use are made: the rest, levels and the limit of one import said', () => {
+  const result = { usable: true, category: { count: 3000, made: 10, found: 0 }, tag: { count: 550, made: 500, found: 0 }, skipped: [{ kind: 'tag', name: '記事10のタグ0', reason: 'too-many-at-once' }], skippedCount: 50, unused: 2990, deepCut: 1, shortened: 0, default: false, cut: 0, posts: 11, published: 0 };
+  const lines = termLines({ category: [{ name: 'c0', slug: 'c0' }], post_tag: [{ name: 't0', slug: 't0' }], result }, true);
+  assert.ok(lines.includes('記事に使われていないカテゴリー・タグ 2990 個は、作成していません。'));
+  assert.ok(lines.includes('階層が 10 段を超える 1 個は、一番上の階層に作成しました。'));
+  assert.ok(lines.includes('作成できなかったもの 50 個：記事10のタグ0（1 回のインポートで作成するのは、それぞれ 500 個まで） ほか 49 個'));
+  assert.equal(KIND_LABELS['unread-block'], 'ブロックの区切り（読めない所）');
+});

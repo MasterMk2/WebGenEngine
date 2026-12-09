@@ -44,6 +44,7 @@ export const KIND_LABELS = {
   'became-top': 'トップページ',
   'terms-kept': 'カテゴリー・タグ（付けていない）',
   'terms-cut': 'カテゴリー・タグ（多い分）',
+  'unread-block': 'ブロックの区切り（読めない所）',
 };
 
 const TYPE_WORDS = { post: '記事', page: '固定ページ' };
@@ -191,7 +192,7 @@ export function othersLines(others) {
 }
 
 /** Why a category or tag was not made (Taxonomy's reasons). */
-const TERM_REASONS = { 'too-many': 'カテゴリー・タグはそれぞれ 2,000 個まで', 'invalid-name': '名前が空' };
+const TERM_REASONS = { 'too-many': 'カテゴリー・タグはそれぞれ 2,000 個まで', 'too-many-at-once': '1 回のインポートで作成するのは、それぞれ 500 個まで', 'invalid-name': '名前が空' };
 
 /** Names, 30 at most, then how many more (of total, when the report lists only some). */
 const someNames = (names, total = names.length) => total > Math.min(30, names.length) ? `${names.slice(0, 30).join('、')} ほか ${total - Math.min(30, names.length)} 個` : names.join('、');
@@ -219,6 +220,8 @@ export function termLines(terms, done = true) {
   if (!r) return lines;
   if (given) lines.push(`記事 ${r.posts} 件に${done ? '付けました' : '付けます'}。`);
   else if (cats.length > 0 || tags.length > 0) lines.push(`カテゴリーとタグを付ける記事が無いため、${done ? '作成していません' : '作成しません'}（取り込み済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
+  if (given && r.unused > 0) lines.push(`記事に使われていないカテゴリー・タグ ${r.unused} 個は、作成${done ? 'していません' : 'しません'}。`);
+  if (given && r.deepCut > 0) lines.push(`階層が 10 段を超える ${r.deepCut} 個は、一番上の階層に作成${done ? 'しました' : 'します'}。`);
   if (r.default) lines.push(`WordPress の既定のカテゴリー「未分類」は作成${done ? 'していません' : 'しません'}。`);
   if (given && r.shortened > 0) lines.push(`名前が 80 文字を超える ${r.shortened} 個は、80 文字で切り${done ? 'ました' : 'ます'}。`);
   if (given && r.cut > 0) lines.push(`カテゴリー 20 個・タグ 50 個を超える記事 ${r.cut} 件は、多い分を付け${done ? 'ていません' : 'ません'}。`);
