@@ -98,6 +98,11 @@ button.danger { color: var(--danger); }
 }
 .guide { position: absolute; pointer-events: none; background: #e37400; border-radius: 2px; }
 .guide.insert { background: var(--accent); }
+/* While dragging (align.md §2): every slot of the box faintly, and the line its group aligns on, dashed. */
+.guide.slot { opacity: 0.3; }
+.guide.align { border-radius: 0; background: none; }
+.guide.align.v { background: repeating-linear-gradient(to bottom, #c2185b 0 6px, transparent 6px 10px); }
+.guide.align.h { background: repeating-linear-gradient(to right, #c2185b 0 6px, transparent 6px 10px); }
 
 /* Toolbar of the selected block, the insertion point and its menu: siblings of the overlay,
    so they keep their clicks while the overlay captures the pointer or steps aside. */
@@ -258,6 +263,31 @@ button.danger { color: var(--danger); }
 .history .note { margin: 0 0 8px; }
 .history .live { color: var(--ok); font-weight: 600; }
 .history .live-note { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+/* The layout check (align.md §3.2): a finding to a row, its words, then 選択 and 修正; the count on its button. */
+/* On a phone's width the editor's end group (with the layout button) wraps, its buttons' words kept
+   whole. The other screens' toolbars are left as they were. */
+@media (max-width: 640px) { .group.end:has(#layout-toggle) { flex-wrap: wrap; justify-content: flex-end; } .group.end:has(#layout-toggle) > button { white-space: nowrap; } }
+#layout-toggle .count:not(:empty) { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--warn); color: #fff; font-size: 12px; }
+.layout-check .empty { margin: 0; color: var(--muted); }
+.layout-check li { align-items: flex-start; }
+.layout-check li > span:first-child { overflow-wrap: anywhere; }
+.layout-check li > span .note { display: block; margin-top: 2px; }
+.layout-check li button { flex: none; min-height: 28px; }
+.layout-check .fix-all { margin-top: 10px; min-height: 32px; }
+/* "まとめて修正": the findings to choose, the page before and after, and 適用. */
+.align-dialog { width: min(60em, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; overflow: auto; }
+.align-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.align-dialog h2 { margin: 0 0 4px; font-size: 16px; }
+.align-dialog .note { margin: 0 0 8px; font-size: 13px; }
+.align-choices { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; max-height: 30vh; overflow: auto; }
+.align-choices li { display: flex; align-items: flex-start; gap: 8px; }
+.align-choices input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; }
+.align-choices label { overflow-wrap: anywhere; }
+.align-choices label .note { display: block; margin: 2px 0 0; }
+.align-dialog iframe { display: block; width: 100%; height: min(50vh, 420px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.align-diff { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.align-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.align-actions button { min-height: 36px; }
 .props h2 { margin: 0 0 8px; font-size: 15px; display: flex; align-items: baseline; gap: 8px; }
 .props h2 code { font: 12px var(--mono); color: var(--muted); }
 .props .empty { margin: 0; color: var(--muted); }
@@ -1003,42 +1033,170 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* The lists' and the admins' pages: their many ways in wrap onto more rows on a narrow screen, each kept whole. */
 .posts-body .toolbar .group.end { flex-wrap: wrap; row-gap: 2px; }
 .posts-body .toolbar .group.end > .link { white-space: nowrap; }
+/* The uploaded files (media.md §4): the window to choose one and the media page. Tiles are squares of
+   104px and more (a finger's), the picture whole inside (a logo's edges are not cut), its box kept
+   before it loads; the name in two lines at most. */
+.media-dialog { width: min(56rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; }
+.media-dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+.media-dialog[open] { display: flex; flex-direction: column; }
+.media-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px 0; }
+.media-dialog h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.media-dialog > .media-tools, .media-dialog > .posts-status { padding-inline: 16px; }
+.media-dialog > .media-list { padding: 0 16px 16px; overflow: auto; min-height: 0; flex: 1 1 auto; }
+.media-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; padding-block: 12px 4px; }
+.media-filter, .media-kind { display: grid; gap: 2px; }
+.media-filter { flex: 1 1 14rem; }
+.media-filter input, .media-kind select { min-height: 36px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.media-filter input { width: 100%; }
+.media-add { display: flex; }
+.media-add button, .media-dialog-head button, .media-actions button, .media-more { min-height: 36px; }
+.media-count { margin: 0 0 6px; color: var(--muted); font-size: 13px; }
+.media-count:empty { display: none; }
+.media-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.media-tile { position: relative; display: grid; gap: 2px; width: 100%; height: 100%; padding: 4px; text-align: left; align-content: start; }
+.media-tile[aria-current="true"] { border: 2px solid var(--accent); padding: 3px; }
+.media-thumb { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border-radius: 4px; background: var(--bg); }
+.media-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.media-pdf { display: grid; place-items: center; width: 56%; aspect-ratio: 3 / 4; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: var(--danger); font-weight: 700; letter-spacing: 0.05em; }
+.media-name { font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.media-meta { font-size: 12px; color: var(--muted); }
+.media-current { position: absolute; top: 6px; left: 6px; z-index: 1; padding: 0 6px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; }
+.media-empty { margin: 8px 0; color: var(--muted); }
+.media-more { margin-top: 12px; }
+.media-page { width: min(1100px, 100%); }
+.media-page .media-tools { padding-top: 0; }
+.media-detail { width: min(40rem, calc(100vw - 16px)); padding: 16px; gap: 10px; overflow: auto; }
+.media-preview { display: grid; place-items: center; max-height: 40vh; border-radius: 6px; background: var(--bg); }
+.media-preview img { max-width: 100%; max-height: 40vh; width: auto; height: auto; object-fit: contain; }
+.media-preview .media-pdf { width: 6rem; margin: 16px; }
+.media-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; margin: 0; }
+.media-facts div { display: contents; }
+.media-facts dt { color: var(--muted); }
+.media-facts dd { margin: 0; overflow-wrap: anywhere; }
+.media-uses { margin: 0; padding-left: 1.4em; }
+.media-question { margin: 0; font-weight: 600; }
+.media-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.media-actions button.danger:not(:disabled) { border-color: var(--danger); font-weight: 600; }
+.media-detail .posts-hint { margin: 0; }
+.media-detail .posts-status:empty { display: none; }
+/* The button beside 「画像を選択…」 and 「PDF を選択…」 in the editor's settings. */
+.field.upload { display: flex; flex-wrap: wrap; gap: 6px; }
+/* A blog's categories and tags (taxonomy.md §6): the editor's panel while nothing is selected, the
+   filter over the list of posts, and terms.html. Each control is 32px tall or more. */
+.post-settings { display: grid; gap: 10px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.terms-pop { max-height: 85vh; overflow: auto; }
+.terms-pop .post-settings { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.terms-pop .term-check { display: flex; margin-bottom: 0; font-weight: 400; }
+.post-settings h2 { margin: 0; font-size: 15px; }
+.term-group { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.term-group legend { margin-bottom: 4px; padding: 0; font-weight: 600; }
+.term-checks { display: grid; max-height: 14em; overflow: auto; }
+.term-check { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; overflow-wrap: anywhere; }
+.term-check input { flex: none; width: 18px; height: 18px; margin: 0; }
+.term-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.term-chip { display: inline-flex; align-items: center; gap: 2px; padding-inline-start: 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); overflow-wrap: anywhere; }
+.term-chip-off { min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); }
+.term-chip-none { color: var(--muted); font-size: 13px; }
+.term-add { display: flex; gap: 6px; }
+.term-add input { flex: 1 1 auto; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.term-add button, .term-suggest button { min-height: 32px; }
+.term-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
+.term-suggest[hidden] { display: none; }
+.term-suggest button { border-style: dashed; }
+.term-note, .term-manage-line { margin: 0; }
+.term-manage { display: inline-block; padding-block: 4px; }
+.post-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 8px; }
+.post-filter[hidden], .post-filter-pick[hidden] { display: none; }
+.post-filter-pick { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.post-filter select, .new-post-row select { min-width: 0; max-width: 100%; min-height: 32px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.post-filter .link { display: inline-block; padding-block: 4px; }
+.post-cats { overflow-wrap: anywhere; }
+.term-section .posts-hint.problem { color: var(--danger); }
+.term-section .posts-hint.problem:empty { display: none; }
+.term-list .term-name { font-weight: 600; overflow-wrap: anywhere; }
+.term-list .term-description { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.term-list a.post-path { font-weight: 400; }
+.term-edit { flex: 1 1 100%; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px 10px; }
+.term-edit input, .term-edit select { min-width: 0; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.term-edit-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
+.term-edit-actions button { min-height: 32px; }
+.term-edit .problem { grid-column: 1 / -1; margin: 0; color: var(--danger); }
+.term-edit .problem:empty { display: none; }
+@media (max-width: 520px) {
+  .term-edit { grid-template-columns: minmax(0, 1fr); }
+}
+/* Reading a WordPress theme's theme.json into the draft (theme-import.mjs; docs/design/theme-import.md §5):
+   folded under the schemes, each change on its own rows (what, from → to, why) so a phone needs no table. */
+.look-import .import-box { display: grid; gap: 10px; margin: 0; padding: 12px 16px 16px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.import-box > .posts-hint, .import-box .import-block .posts-hint { margin: 0; }
+.import-pick input[type="file"] { max-width: 100%; min-height: 36px; }
+.import-refused { margin: 0; padding-left: 1.2em; color: var(--danger); }
+.import-refused[hidden], .import-styles[hidden], .import-result[hidden], .import-report[hidden] { display: none; }
+.import-styles { display: grid; gap: 6px; }
+.import-styles h3, .import-block h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.import-style-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 6px; }
+.import-result { display: grid; gap: 14px; min-width: 0; }
+.import-block { display: grid; gap: 6px; min-width: 0; }
+.import-changes, .import-fonts, .import-group ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.import-changes > li, .import-fonts > li, .import-group li { display: grid; gap: 2px; align-content: start; padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+/* Many changes: side by side where there is room, so the list stays short on a wide screen. */
+.import-changes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); column-gap: 20px; }
+.import-what { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; overflow-wrap: anywhere; }
+.import-values { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.import-arrow { color: var(--muted); font-family: inherit; }
+.import-why { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.import-bad { color: var(--warn); }
+.import-swatch { flex: none; width: 16px; height: 16px; border: 1px solid var(--line); border-radius: 3px; }
+.import-readable { display: grid; gap: 4px; }
+.import-readable p { margin: 0; }
+.import-readable ul { margin: 0; padding-left: 1.2em; }
+.import-apply { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.import-apply button { min-height: 40px; }
+.import-apply button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+.import-apply button[hidden] { display: none; }
+.import-apply .posts-status { flex: 1 1 16em; }
+.import-apply .posts-status.ok { color: var(--ok); }
+.import-report > summary { min-height: 36px; }
+.import-report-body { display: grid; gap: 12px; }
+.import-report-body > .posts-hint { margin: 0; }
+.import-group { display: grid; gap: 4px; }
+.import-group h4 { margin: 0; font-size: 13px; }
 
 /* WordPress から取り込み (import.html, docs/design/wp-import.md §7) */
-.import-section { display: grid; gap: 8px; min-width: 0; }
-.import-section[hidden] { display: none; }
-.import-section h2:focus { outline: none; }
-.import-section h2:focus-visible { outline: 2px solid var(--accent); }
-.import-sub { margin: 8px 0 0; font-size: 14px; }
-.import-summary { margin: 0; padding-left: 1.4em; display: grid; gap: 2px; }
-.import-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.import-actions button { min-height: 36px; }
-.import-section input[type="file"] { min-height: 36px; max-width: 100%; }
-.import-pages > li { display: grid; gap: 4px; justify-content: normal; }
-.import-page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; }
-.import-meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.import-notes { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
-.post-list .import-notes li { display: list-item; padding: 0; border: 0; overflow-wrap: anywhere; }
-.import-detail { display: block; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.import-detail.problem { color: var(--danger); }
-.import-more summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
-.import-more > * + * { margin-top: 8px; }
-.import-scroll { overflow-x: auto; }
-.import-table { width: 100%; table-layout: fixed; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
-.import-table th, .import-table td { padding: 6px 8px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
-.import-table thead th { border-top: 0; color: var(--muted); font-weight: 600; }
-.import-images th:nth-child(1) { width: 22%; }
-.import-images th:nth-child(2) { width: 44%; }
-.import-addresses th:nth-child(1) { width: 30%; }
-.import-addresses th:nth-child(4) { width: 5em; }
+.wpi-section { display: grid; gap: 8px; min-width: 0; }
+.wpi-section[hidden] { display: none; }
+.wpi-section h2:focus { outline: none; }
+.wpi-section h2:focus-visible { outline: 2px solid var(--accent); }
+.wpi-sub { margin: 8px 0 0; font-size: 14px; }
+.wpi-summary { margin: 0; padding-left: 1.4em; display: grid; gap: 2px; }
+.wpi-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wpi-actions button { min-height: 36px; }
+.wpi-section input[type="file"] { min-height: 36px; max-width: 100%; }
+.wpi-pages > li { display: grid; gap: 4px; justify-content: normal; }
+.wpi-page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; }
+.wpi-meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.wpi-notes { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.post-list .wpi-notes li { display: list-item; padding: 0; border: 0; overflow-wrap: anywhere; }
+.wpi-detail { display: block; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.wpi-detail.problem { color: var(--danger); }
+.wpi-more summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.wpi-more > * + * { margin-top: 8px; }
+.wpi-scroll { overflow-x: auto; }
+.wpi-table { width: 100%; table-layout: fixed; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
+.wpi-table th, .wpi-table td { padding: 6px 8px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.wpi-table thead th { border-top: 0; color: var(--muted); font-weight: 600; }
+.wpi-images th:nth-child(1) { width: 22%; }
+.wpi-images th:nth-child(2) { width: 44%; }
+.wpi-addresses th:nth-child(1) { width: 30%; }
+.wpi-addresses th:nth-child(4) { width: 5em; }
 /* A narrow screen: each row of a table as a block, each value after its column's name. */
 @media (max-width: 640px) {
-  .import-table, .import-table tbody, .import-table tr, .import-table td { display: block; width: auto; }
-  .import-table thead { display: none; }
-  .import-table tr { border-top: 1px solid var(--line); padding: 6px 0; }
-  .import-table tr:first-child { border-top: 0; }
-  .import-table td { border-top: 0; padding: 2px 8px; }
-  .import-table td::before { content: attr(data-label) "："; color: var(--muted); }
+  .wpi-table, .wpi-table tbody, .wpi-table tr, .wpi-table td { display: block; width: auto; }
+  .wpi-table thead { display: none; }
+  .wpi-table tr { border-top: 1px solid var(--line); padding: 6px 0; }
+  .wpi-table tr:first-child { border-top: 0; }
+  .wpi-table td { border-top: 0; padding: 2px 8px; }
+  .wpi-table td::before { content: attr(data-label) "："; color: var(--muted); }
 }
 #runs li { align-items: center; }
 #runs button { min-height: 32px; }

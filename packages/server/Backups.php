@@ -36,7 +36,7 @@ final class Backups
      * taken in from WordPress (wp-import.md §6.3): put back with the pages, so that one taken away by
      * the restore is taken in again next time, not passed over as taken in.
      */
-    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'wp_import_items'];
+    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms', 'wp_import_items'];
     /**
      * Tables a restore keeps as they are now. The people and how they sign in (putting them back
      * would bring back someone who was disabled, or a password that was changed because it leaked),
@@ -48,13 +48,15 @@ final class Backups
      * and the pages switches put at the root (§9.2: they follow the files there, as site_files does), and
      * how each edition is shown, the pages put while the live one is private and those kept apart for a
      * private past one (§5.1, §5.2: the same), and the tickets taken to view one (as the nonces), and
-     * who is told by e-mail of the forms' messages and which were told of (mail.md §4.5), and the record of
-     * each import from WordPress and its report (wp-import.md §6.3: what was done, as cron's). Tables not made yet are
+     * who is told by e-mail of the forms' messages and which were told of (mail.md §4.5), and the
+     * names the uploaded files came with (media.md §2.4: it follows media/, to which a restore only
+     * adds), and the record of each import from WordPress and its report (wp-import.md §6.3: what
+     * was done, as cron's). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'wp_imports'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'wp_imports'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';

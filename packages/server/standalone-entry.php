@@ -87,6 +87,7 @@ require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
+require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
@@ -106,6 +107,8 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
+// The uploaded files listed to be chosen again (media.md).
+require __DIR__ . '/Media.php';
 // Taking a WordPress export in (wp-import.md).
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';

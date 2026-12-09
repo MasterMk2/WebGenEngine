@@ -63,6 +63,10 @@ $server[] = 'Design.php';
 $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
 // E-mail, and the notices that a contact form took a message (docs/design/mail.md).
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
+// The uploaded files listed to be chosen again (docs/design/media.md).
+$server[] = 'Media.php';
+// A blog's categories and tags (docs/design/taxonomy.md).
+$server[] = 'Taxonomy.php';
 // Taking a WordPress export in (docs/design/wp-import.md).
 $server = [...$server, 'Wxr.php', 'WpContent.php', 'WpImport.php'];
 foreach ($server as $file) {

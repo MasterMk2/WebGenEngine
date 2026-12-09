@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "settings": {
+    "color": {
+      "palette": [
+        { "slug": "ink", "color": "#1A1A1A", "name": "Ink" },
+        { "slug": "paper", "color": "#FDFDFD", "name": "Paper" },
+        { "slug": "fog", "color": "#ECEFF1", "name": "Fog" },
+        { "slug": "stone", "color": "#9AA0A6", "name": "Stone" },
+        { "slug": "slate", "color": "#4D555C", "name": "Slate" },
+        { "slug": "sky", "color": "#2F7FD0", "name": "Sky" },
+        { "slug": "ocean", "color": "#1D5FA8", "name": "Ocean" },
+        { "slug": "sun", "color": "#FFD23F", "name": "Sun" },
+        { "slug": "rose", "color": "#E85D75", "name": "Rose" }
+      ]
+    },
+    "layout": {
+      "contentSize": "720px"
+    }
+  }
+}

@@ -53,10 +53,20 @@ final class Standalone
         ['GET', '#^/api/pages$#D', 'edit'],
         ['GET', '#^/api/deleted-pages$#D', 'edit'],
         ['POST', '#^/api/media$#D', 'edit'],
+        // The uploaded files, listed to be chosen again; one nothing uses taken away by those who
+        // publish, as it goes from the site at once for good (media.md §2.7). The file's name is
+        // Media::FILE written out, so that the table is read without Media.php.
+        ['GET', '#^/api/media$#D', 'edit'],
+        ['POST', '#^/api/media/[0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf)/delete$#D', 'publish'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:load|draft)$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/meta$#D', 'edit', 'publish'],
         ['GET', '#^/api/pages/' . self::PAGE . '/versions(?:/\d{1,9})?$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
+        // A blog's categories and tags (taxonomy.md §2.7): seen by all who write and put on a post as its
+        // title is; made, changed and deleted by those who publish (a change writes the published posts).
+        ['GET', '#^/api/terms$#D', 'edit'],
+        ['POST', '#^/api/terms(?:/\d{1,9}(?:/delete)?)?$#D', 'publish'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/terms$#D', 'edit', 'publish'],
         // The site's plugins, listed and turned on or off by admins (plugins.md §5).
         ['GET', '#^/api/plugins$#D', 'admin'],
         ['POST', '#^/api/plugins/' . Plugins::ID . '/(?:enable|disable)$#D', 'admin'],

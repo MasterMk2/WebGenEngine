@@ -15,13 +15,13 @@
   </div>
 </header>
 <main class="posts" id="import">
-  <section class="import-section" aria-labelledby="import-title">
+  <section class="wpi-section" aria-labelledby="import-title">
     <h1 id="import-title">WordPress から取り込み</h1>
     <p class="posts-hint">WordPress の「ツール → エクスポート」で「すべてのコンテンツ」を選んで書き出したファイル（.xml）から、記事と固定ページを下書きとして作成します。公開はしません。画像は仮の写真で入るので、取り込んだあとで差し替えてください。</p>
   </section>
   <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
 
-  <section class="import-section" id="choose" aria-labelledby="choose-title" hidden>
+  <section class="wpi-section" id="choose" aria-labelledby="choose-title" hidden>
     <h2 id="choose-title">1. ファイルを選択</h2>
     <div class="form-field">
       <label for="file">WordPress の書き出しファイル（.xml）</label>
@@ -30,30 +30,30 @@
     </div>
   </section>
 
-  <section class="import-section" id="check" aria-labelledby="check-title" hidden>
+  <section class="wpi-section" id="check" aria-labelledby="check-title" hidden>
     <h2 id="check-title" tabindex="-1">2. 事前チェック</h2>
-    <ul class="import-summary" id="check-summary"></ul>
-    <div class="import-actions">
+    <ul class="wpi-summary" id="check-summary"></ul>
+    <div class="wpi-actions">
       <button type="button" class="primary" id="run">取り込む</button>
       <p class="posts-status" id="run-status" role="status" aria-live="polite"></p>
     </div>
-    <details class="import-more" id="check-more">
+    <details class="wpi-more" id="check-more">
       <summary id="check-more-label">作成するものの一覧</summary>
-      <ul class="post-list import-pages" id="check-items"></ul>
+      <ul class="post-list wpi-pages" id="check-items"></ul>
     </details>
   </section>
 
-  <section class="import-section" id="result" aria-labelledby="result-title" hidden>
+  <section class="wpi-section" id="result" aria-labelledby="result-title" hidden>
     <h2 id="result-title" tabindex="-1">取り込みの結果</h2>
-    <ul class="import-summary" id="result-summary"></ul>
-    <h3 class="import-sub">次にすること</h3>
-    <ol class="import-summary" id="result-next"></ol>
-    <h3 class="import-sub" id="result-pages-title">作成したページと修正が必要な箇所</h3>
-    <ul class="post-list import-pages" id="result-pages" aria-labelledby="result-pages-title"></ul>
+    <ul class="wpi-summary" id="result-summary"></ul>
+    <h3 class="wpi-sub">次にすること</h3>
+    <ol class="wpi-summary" id="result-next"></ol>
+    <h3 class="wpi-sub" id="result-pages-title">作成したページと修正が必要な箇所</h3>
+    <ul class="post-list wpi-pages" id="result-pages" aria-labelledby="result-pages-title"></ul>
     <div id="result-more"></div>
   </section>
 
-  <section class="import-section" id="history" aria-labelledby="history-title" hidden>
+  <section class="wpi-section" id="history" aria-labelledby="history-title" hidden>
     <h2 id="history-title">過去の取り込み</h2>
     <ul class="post-list" id="runs" aria-labelledby="history-title"></ul>
   </section>

@@ -42,6 +42,13 @@ const langParts = () => siteLangs.slice(1).flatMap((lang) => [`${HEADER}-${lang}
 let notFoundOn = false;
 // Its row as the list gives it, once it is made; null before.
 let notFoundNow = null;
+// A blog's categories (taxonomy.md §6.2): the list of them and its module (terms-core.mjs), once the
+// server answers; null where it does not (no blog, or a front that does not pass the way or the file).
+let termsNow = null;
+let termsCore = null;
+// The blog's posts as last listed, shown through the filter.
+let postsNow = [];
+const FILTER_KEY = 'wge-posts-category';
 
 // The line under the form; `action` is a button after the text, such as 元に戻す.
 function status(text, kind = '', action = null) {
@@ -129,6 +136,14 @@ function rowSide(page, note = '') {
   meta.className = 'post-meta';
   meta.textContent = [pageState(page), note].filter(Boolean).join('・');
   side.append(meta);
+  // A post's categories, when it has any (taxonomy.md §6.2).
+  const cats = termsNow && termsCore ? termsCore.categoryNames(page, termsNow.categories) : [];
+  if (cats.length > 0) {
+    const line = document.createElement('span');
+    line.className = 'post-meta post-cats';
+    line.textContent = `カテゴリー：${cats.join('、')}`;
+    side.append(line);
+  }
   // A translation behind its original, said in words and not by colour alone (i18n.md §2).
   if (page.stale === true) {
     const mark = document.createElement('span');
@@ -324,14 +339,71 @@ function rowButton(text, label, className, run) {
   return button;
 }
 
+// ------------------------------------------------ a blog's categories (taxonomy.md §6.2)
+
+// Their list, asked without call(), so that a refusal (no blog, a front that does not pass it) or no
+// answer leaves the list of posts as it was and says nothing.
+async function readTerms() {
+  try {
+    const data = await (await fetch('../api/terms', { cache: 'no-store' })).json();
+    return data?.wge === 1 && data.ok === true && Array.isArray(data.categories) && Array.isArray(data.tags) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+// The filter over the posts: shown with the categories there are; what was chosen is kept in the tab.
+function fillFilter() {
+  $('post-filter').hidden = termsNow === null;
+  if (termsNow === null) return;
+  const pick = $('filter-pick');
+  pick.hidden = termsNow.categories.length === 0;
+  const select = $('category-filter');
+  let chosen = sessionStorage.getItem(FILTER_KEY) ?? '';
+  if (!termsCore.filterKnown(chosen, termsNow.categories)) chosen = '';
+  select.replaceChildren(...termsCore.filterChoices(termsNow.categories).map((c) => new Option(c.label, c.value)));
+  select.value = pick.hidden ? '' : chosen;
+}
+
+// The blog's posts, through the filter. None for the category chosen: said, with the way out.
+function renderPosts() {
+  const choice = termsNow && !$('filter-pick').hidden ? $('category-filter').value : '';
+  const shown = choice === '' ? postsNow : termsCore.filterPosts(postsNow, choice, termsNow.categories);
+  $('filter-count').textContent = choice === '' ? '' : `${shown.length} 件`;
+  if (shown.length > 0 || postsNow.length === 0) {
+    render(shown);
+    return;
+  }
+  const list = $('post-list');
+  const li = document.createElement('li');
+  li.className = 'empty';
+  li.append(choice === 'none' ? 'カテゴリーの無い記事はありません。' : 'このカテゴリーの記事はありません。', ' ', rowButton('絞り込みを解除', '絞り込みを解除して、すべての記事を表示', '', async () => {
+    $('category-filter').value = '';
+    sessionStorage.removeItem(FILTER_KEY);
+    renderPosts();
+    $('category-filter').focus();
+  }));
+  list.replaceChildren(li);
+}
+
+$('category-filter').addEventListener('change', () => {
+  sessionStorage.setItem(FILTER_KEY, $('category-filter').value);
+  renderPosts();
+});
+
 // Both lists, read again after a change (another person may have changed them too).
 async function refresh() {
-  const [listed, deleted] = await Promise.all([call('/pages'), call('/deleted-pages')]);
+  const [listed, deleted, terms] = await Promise.all([call('/pages'), call('/deleted-pages'), termsCore ? readTerms() : null]);
   const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? []), ...(deleted.entries ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
   // Before the lists are drawn: a type's list says, under its new thing's name, which are in use.
   taken = new Set([HEADER, FOOTER, NOT_FOUND, ...langParts(), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
+  if (termsCore) {
+    termsNow = terms;
+    fillFilter();
+  }
   if (listed.ok) {
-    render(listed.pages);
+    postsNow = listed.pages;
+    renderPosts();
     if (withBlog) render(listed.sitePages ?? [], $('page-list'), WORDS.site.empty);
     if (Array.isArray(listed.parts)) renderParts(listed.parts);
     if (entries && Array.isArray(listed.entries)) entries.renderLists(listed.entries);
@@ -569,9 +641,13 @@ if (ping.ok === false) {
     $('view-site').hidden = false;
   }
   $('new-date').value = today();
+  // The uploaded files (media.md §4): the way in, and the window to choose one in the things' forms. A
+  // module of its own, loaded so that a front which does not pass its files leaves this list as it was.
+  const mediaUi = await import('./media-library.mjs').catch(() => null);
+  $('media-link').hidden = mediaUi === null;
   // A site's data types, each with a list of its things (data.md §5).
   if (siteMode && Array.isArray(ping.types) && ping.types.length > 0) {
-    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs });
+    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi });
     $('trash-label').textContent = 'ゴミ箱';
     window.addEventListener('hashchange', route);
   }
@@ -580,6 +656,8 @@ if (ping.ok === false) {
   reviews = await import('./review.mjs').then((m) => m.reviewList({ call, refresh, status })).catch(() => null);
   // A site made from a starting set (patterns.md §3): a module of its own, loaded as the requests' are.
   if (siteMode) starter = await import('./starter.mjs').then((m) => m.starterPanel({ call, refresh, ping, taken: () => taken })).catch(() => null);
+  // A blog's categories (taxonomy.md §6.2): a module of its own, loaded as the requests' are.
+  if (ping.blog === true) termsCore = await import('./terms-core.mjs').catch(() => null);
   await refresh();
   // The lists were just read: only the form of one thing (#e=…) is left to open. route() would read
   // them again, and draw them a second time while one may already be typing in them.

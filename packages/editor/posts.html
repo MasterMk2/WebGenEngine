@@ -11,6 +11,7 @@
   <strong class="brand">WebGenEngine</strong>
   <span class="page-name" id="site-name">記事一覧</span>
   <div class="group end">
+    <a id="media-link" class="link" href="media.html" hidden>メディア</a>
     <a id="settings-link" class="link needs-admin" href="settings.html" hidden>サイト設定</a>
     <a id="theme-link" class="link needs-admin" href="theme.html" hidden>色・スタイル</a>
     <a id="types-link" class="link needs-admin" href="types.html" hidden>データの種類</a>
@@ -57,6 +58,15 @@
   <p class="posts-status" id="status" role="status" aria-live="polite"></p>
   <section aria-labelledby="list-title">
     <h2 id="list-title">記事</h2>
+    <!-- A blog's categories (taxonomy.md §6.2): shown once the server answers their list. -->
+    <div class="post-filter" id="post-filter" hidden>
+      <span class="post-filter-pick" id="filter-pick" hidden>
+        <label for="category-filter">カテゴリー</label>
+        <select id="category-filter"></select>
+        <span class="post-meta" id="filter-count" aria-live="polite"></span>
+      </span>
+      <a class="link needs-publish" id="terms-link" href="terms.html">カテゴリー・タグを管理</a>
+    </div>
     <ul class="post-list" id="post-list"></ul>
     <p class="posts-hint" id="list-hint">下書きの記事は「削除」でゴミ箱に移せます。公開中の記事は、「非公開にする」で下書きにしてから削除します。</p>
   </section>

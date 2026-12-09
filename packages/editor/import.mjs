@@ -140,24 +140,24 @@ function showResult(report, justNow) {
   const more = [];
   const others = otherItems(report);
   if (others.length > 0) {
-    more.push(details(`作成しなかったもの（${others.length} 件）`, h('ul', { class: 'post-list import-pages' }, others.map(otherLine))));
+    more.push(details(`作成しなかったもの（${others.length} 件）`, h('ul', { class: 'post-list wpi-pages' }, others.map(otherLine))));
   }
   const images = imageRows(report);
   if (images.length > 0) {
     more.push(details(`画像の一覧（${images.length} 枚）`, h('p', { class: 'posts-hint', text: '旧サイトの画像のアドレスです。WebGenEngine は旧サイトから画像を取得しません。旧サイトやお手元から画像を用意して、各ページの仮の写真を差し替えてください。' }),
-      table(['ページ', '旧サイトの画像', '代替テキスト', '場所'], images.map((r) => [r.page, r.url || '（アドレスなし）', r.alt || '（なし）', r.where]), 'import-images')));
+      table(['ページ', '旧サイトの画像', '代替テキスト', '場所'], images.map((r) => [r.page, r.url || '（アドレスなし）', r.alt || '（なし）', r.where]), 'wpi-images')));
   }
   const addresses = addressRows(report);
   if (addresses.length > 0) {
     const changed = addresses.filter((r) => !r.same).length;
     more.push(details(`アドレスの対応表（変わるもの ${changed} 件）`, h('p', { class: 'posts-hint', text: '同じドメインで WebGenEngine に切り替えるとき、アドレスが変わるページは旧アドレスからの転送をサーバーで設定してください。WebGenEngine はまだ転送を設定しません。' }),
-      table(['ページ', 'WordPress のアドレス', '新しいアドレス', '変更'], addresses.map((r) => [r.title, r.old, r.address, r.same ? '同じ' : '変わる']), 'import-addresses')));
+      table(['ページ', 'WordPress のアドレス', '新しいアドレス', '変更'], addresses.map((r) => [r.title, r.old, r.address, r.same ? '同じ' : '変わる']), 'wpi-addresses')));
   }
   const left = othersLines(report.others);
-  if (left.length > 0) more.push(details('取り込まなかったもの', h('ul', { class: 'import-summary' }, left.map((line) => text('li', '', line)))));
+  if (left.length > 0) more.push(details('取り込まなかったもの', h('ul', { class: 'wpi-summary' }, left.map((line) => text('li', '', line)))));
   const terms = termLines(report.terms);
   if (terms.length > 0) {
-    more.push(details('カテゴリとタグ', h('p', { class: 'posts-hint', text: 'カテゴリとタグは、まだ記事に付けていません。取り込みの記録に残しています。' }), h('ul', { class: 'import-summary' }, terms.map((line) => text('li', '', line)))));
+    more.push(details('カテゴリとタグ', h('p', { class: 'posts-hint', text: 'カテゴリとタグは、まだ記事に付けていません。取り込みの記録に残しています。' }), h('ul', { class: 'wpi-summary' }, terms.map((line) => text('li', '', line)))));
   }
   $('result-more').replaceChildren(...more);
   $('result').hidden = false;
@@ -168,28 +168,28 @@ function showResult(report, justNow) {
 function pageLine(item, made) {
   const gone = made && item.here === false;
   const title = made && !gone ? h('a', { href: editorHref(item), text: item.title }) : text('strong', '', item.title);
-  const head = h('div', { class: 'import-page-head' }, title, text('span', 'import-meta', itemMeta(item)));
+  const head = h('div', { class: 'wpi-page-head' }, title, text('span', 'wpi-meta', itemMeta(item)));
   const fixes = groupNotes(item.notes).map((g) => h('li', {},
     text('strong', '', g.label), `（${g.count} か所）：${g.message}`,
-    ...(g.details.length > 0 ? [text('span', 'import-detail', g.details.join(' ／ '))] : [])));
+    ...(g.details.length > 0 ? [text('span', 'wpi-detail', g.details.join(' ／ '))] : [])));
   if (imagesOf(item) > 0) fixes.unshift(h('li', {}, text('strong', '', '仮の写真'), `（${imagesOf(item)} 枚）：公開する前に、本物の写真に差し替えてください`));
-  const body = fixes.length > 0 ? h('ul', { class: 'import-notes' }, fixes) : text('p', 'import-detail', '修正が必要な箇所はありません（公開する前に内容を確認してください）。');
-  const state = gone ? text('p', 'import-detail problem', 'このページは今はありません（バックアップから復元したなど）。') : (made && item.trash ? text('p', 'import-detail', 'ゴミ箱にあります。') : null);
+  const body = fixes.length > 0 ? h('ul', { class: 'wpi-notes' }, fixes) : text('p', 'wpi-detail', '修正が必要な箇所はありません（公開する前に内容を確認してください）。');
+  const state = gone ? text('p', 'wpi-detail problem', 'このページは今はありません（バックアップから復元したなど）。') : (made && item.trash ? text('p', 'wpi-detail', 'ゴミ箱にあります。') : null);
   return h('li', {}, head, state, body);
 }
 
 /** One not made: its title and why. */
 function otherLine(item) {
-  return h('li', {}, h('div', { class: 'import-page-head' }, text('strong', '', item.title), text('span', 'import-meta', itemMeta(item))), text('p', 'import-detail', item.message ?? ''));
+  return h('li', {}, h('div', { class: 'wpi-page-head' }, text('strong', '', item.title), text('span', 'wpi-meta', itemMeta(item))), text('p', 'wpi-detail', item.message ?? ''));
 }
 
 function details(label, ...children) {
-  return h('details', { class: 'import-more' }, text('summary', '', label), ...children);
+  return h('details', { class: 'wpi-more' }, text('summary', '', label), ...children);
 }
 
 /** A table (on a narrow screen each row stands as a block, each value after its column's name: editor.css). */
 function table(heads, rows, kind) {
-  return h('div', { class: 'import-scroll' }, h('table', { class: `import-table ${kind}` },
+  return h('div', { class: 'wpi-scroll' }, h('table', { class: `wpi-table ${kind}` },
     h('thead', {}, h('tr', {}, heads.map((t) => h('th', { scope: 'col', text: t })))),
     h('tbody', {}, rows.map((row) => h('tr', {}, row.map((cell, i) => h('td', { 'data-label': heads[i], text: cell })))))));
 }
