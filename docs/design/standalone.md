@@ -92,6 +92,8 @@
 | POST | `/api/account/sessions/{16 桁}/end`、`/api/account/sessions/end-others` | ログインしていれば（自分のセッションだけ。§10.5） |
 | GET・POST | サイトのデザイン（`/api/design`・`/api/design/draft`・`/publish`・`/undo-publish`） | `admin`（書体を選んで公開する。2026-12-03、design.md §5.3） |
 | GET・POST | サイトの設定・テーマ・データの型（`/api/settings`・`/api/theme`・`/api/types`） | `admin`（2026-12-09、site-settings.md §3） |
+| GET | セキュリティの状態（`/api/security`・`/api/security/summary`） | `admin`（2026-12-10、security-status.md §6） |
+| POST | 本体ファイルの隔離と復元（`/api/security/quarantine`・`/{16 桁}/restore`） | `admin`。10 分以内の本人確認も要る（§10.6 と同じ。security-status.md §5） |
 
 - 道の形は先に `Front.php` と同じ規則で弾く（クエリ・`%`・`..`・`//` は 404）
 - 断るときの答え：ログインしていない＝401 `unauthenticated`。権限が足りない＝403 `forbidden` に `need`（足りない権限）と `message`。エディタは `message` をそのまま出す（server.md §6.3 と同じ扱い）
@@ -162,6 +164,7 @@ server.md §2.2 の `X-WGE-Request: 1` と `application/json` を、`Api` の道
 ### 4.10 そのほか
 
 - すべての答えに `Cache-Control: no-store, private`（R6）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy: same-origin`
+  - 2026-12-10：PHP が自分で返す 500（何も捕まえない誤り）には付いていなかった。入口の先頭と一式の `index.php` で、何かが失敗しうる前に `Cache-Control` を送るようにした（security-status.md §7）
 - 入口は PHP のエラーを答えに出さない（`display_errors=0`。ファイルの場所や設定が出るため）
 - 利用者の名前は英小文字・数字・`-`・`_` の 32 文字まで。打つときの大文字は小文字にする
 - 管理者は自分を無効にできず、自分のパスワードを管理者の道で変えられない（いまのパスワードが要る道を使う）。**有効な管理者が 0 人になる変更は断る**（役割の変更も無効化も。数えることと書くことを 1 つの書き込みの錠の中で行う）
@@ -302,6 +305,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
   - 2026-12-02：cron・予約・バックアップ（operations.md）の PHP 3 つ（`Schedules.php`・`Cron.php`・`Backups.php`）とエディタの 4 つを足した。サーバーの PHP は 14 個、一式は 65 ファイル（`README.txt` を含む。足す前の main では 58）。`settings.php` に `timeZone` と `backups`、`README.txt` に cron の登録の手順
   - 2026-12-09：サイトの設定・テーマ・型の画面（site-settings.md）のために、サーバーの PHP 3 つ（`Editions.php`・`SiteFiles.php`・`SiteAdmin.php`）を足した（エディタの `settings.html`・`settings.mjs`・`settings-core.mjs` はエディタのフォルダごと入る）。`settings.php` のひな形に「`siteName` から `sitePageType` までは空のままでよく、最初の管理者のあとに画面で決める」と書いた
   - 2026-12-09（analytics.md）：`settings.php` のひな形に `siteVerification`・`siteAnalytics`（空のままでよく、画面で決める。測定 ID は別のオリジンか `sameOriginScripts` のときだけ書く）、`README.txt` にその 2 行。足したファイルは無い（`Site.php` などの中）ので、`$server` と `Dockerfile` は変えていない
+  - 2026-12-10（security-status.md）：サーバーの PHP 2 つ（`Integrity.php`・`Security.php`）を足した。一式を書き終えたあとで、WGE のフォルダに配ったファイルの SHA-256 の一覧 `checksums.json` を書く（形は security-status.md §4.1。インストーラーもこれを使う）。`README.txt` にその説明。`index.php` は最初に `Cache-Control` を送る。前段の形は使わないので `Dockerfile` は変えていない
 - **入れないもの：`router.php`（だれでも保存・公開できる開発用）、`trusted-front.php` などの前段の形、テスト、fixtures、`run-*.sh`**
 - `index.php` は最初に `display_errors` を切り、本体が無ければ素の 503 を返す（`require` の失敗の表示で、フォルダの名前やアカウントのパスが出ないように）。本体があれば `WGE_HOME` を決めて `standalone-entry.php` を読む
 - 設定は `wge-<乱数>/settings.php`（配列を返す PHP。万一配られても中身は出ない）
@@ -370,7 +374,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - 設定の変更で同じオリジンになったとき、有効なスクリプトを止めること（§8.3）。2026-12-09 に、同梱の id で中身が違うものだけは止めるようにした（`held`、plugins.md §9）。第三者のものは持ち主の判断を待つ
 - `settings.php` を画面から書くこと（いまは運営者がファイルを書く）
 - ブラウザからの取得の確かめ（§8.4）は、WGE のフォルダが編集画面の公開フォルダの中にあるときだけ働く。入れ子の契約で既定の `../wge-…` が本体の `public_html` の中に入るとき（C）は試すアドレスが無く、守りは拒否の区画だけ（Apache の試験の C で確かめた）
-- `'auto'` で区画を書かなかったことを、設置のあとにも画面で知らせる道（いまは設置の画面と CLI の出力だけ。公開のたびに確かめるが、黙って書かない）
+- ~~`'auto'` で区画を書かなかったことを、設置のあとにも画面で知らせる道~~ → 2026-12-10 に管理者の画面「セキュリティ」の項目にした（security-status.md §3 の `site-scripts`）
 
 ## 9. 確かめたこと（ログインと役割、2026-11-30）
 

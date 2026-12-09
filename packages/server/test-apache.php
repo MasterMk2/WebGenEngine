@@ -581,6 +581,8 @@ check($status === 403 && (json_decode($body, true)['reason'] ?? null) === 'reaut
 check($status === 200, "D: confirmed with the password and a recovery code ({$status} {$body})");
 [$status, , $body] = http('POST', "{$d}/api/security/quarantine", ['id' => $dropId], $asD);
 $qidD = (string) (json_decode($body, true)['quarantined']['id'] ?? '');
+// The file was looked at above from here: PHP keeps that answer until told to forget it.
+clearstatcache();
 check($status === 200 && !is_file("{$homeDirD}/packages/server/dropped.php") && is_file("{$homeDirD}/data/quarantine/{$qidD}.bin"), "D: moved aside into the data folder ({$status} {$body})");
 foreach (['' => 'Index of', "{$qidD}.bin" => 'RAN-', "{$qidD}.json" => 'dropped', '.htaccess' => 'Require', '.lock' => 'nothing-in-a-lock'] as $name => $not) {
     refused("{$wgeD}/data/quarantine/{$name}", 'D: the quarantine', $not);
@@ -589,6 +591,7 @@ refused("{$wgeD}/data/integrity.json", 'D: the last check', 'findings');
 [$status, , $body] = http('POST', "{$d}/api/security/quarantine/{$qidD}/restore", [], $asD);
 check($status === 200 && str_contains((string) @file_get_contents("{$homeDirD}/packages/server/dropped.php"), 'RAN-'), "D: put back where it was, the same bytes ({$status} {$body})");
 [$status] = http('POST', "{$d}/api/security/quarantine", ['id' => (string) ($byPath['dropped.phtml']['id'] ?? '')], $asD);
+clearstatcache();
 check($status === 200 && !is_file('/var/www/d/cms/dropped.phtml'), "D: the one in the public folder is moved aside too ({$status})");
 // Left as the kit made it, for what comes after (and the checks without mod_rewrite).
 unlink("{$homeDirD}/packages/server/dropped.php");
