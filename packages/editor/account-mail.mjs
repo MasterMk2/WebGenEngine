@@ -73,14 +73,14 @@ export async function start({ me, send, weighty }) {
         $('mail-address').focus();
         status('');
       } else {
-        status(said(res, '確認コードを送信できませんでした。'), 'error');
+        status(said(res, 'メールアドレスの確認コードを送信できませんでした。'), 'error');
       }
       return;
     }
     sentTo = res.sent;
     $('mail-address').value = '';
     show(res);
-    status('確認コードを送信しました。', 'ok');
+    status('メールアドレスの確認コードを送信しました。', 'ok');
     $('mail-code').value = '';
     $('mail-code').focus();
   });
@@ -89,19 +89,19 @@ export async function start({ me, send, weighty }) {
     e.preventDefault();
     const code = plainCode($('mail-code').value);
     if (!/^\d{6}$/.test(code)) {
-      problem('mail-code', 'mail-code-error', 'メールに書かれた 6 桁の数字を入力してください。');
+      problem('mail-code', 'mail-code-error', 'メールに届いた確認コード（6 桁の数字）を入力してください。');
       $('mail-code').focus();
       return;
     }
     const res = await send('/notices/confirm', { code });
     if (!res.ok) {
       if (res.reason === 'code-failed' && res.left > 0) {
-        problem('mail-code', 'mail-code-error', said(res, '確認コードが違います。'));
+        problem('mail-code', 'mail-code-error', said(res, 'メールに届いた確認コードと違います。'));
         $('mail-code').select();
       } else {
         // Gone (too many wrong codes, or past its time): back to the address, which is kept on the page.
         problem('mail-code', 'mail-code-error', '');
-        status(said(res, 'もう一度、確認コードを送信してください。'), 'error');
+        status(said(res, 'もう一度、メールアドレスの確認コードを送信してください。'), 'error');
         await load();
         $('mail-address').value = sentTo;
         $('mail-address').focus();
@@ -154,9 +154,9 @@ export async function start({ me, send, weighty }) {
     if (!res.ok) return;
     $('mail-admin').hidden = false;
     $('mail-via').textContent = viaLine(res.mail);
-    const note = notReadyNote(res.mail);
-    $('mail-last').textContent = note || lastLine(res.lastFailed, res.lastSent);
-    $('mail-last').className = note || (res.lastFailed && !(res.lastSent > res.lastFailed.at)) ? 'notify-error' : '';
+    // That the server cannot send now is said once, above the form (#mail-not-ready), to admins too.
+    $('mail-last').textContent = lastLine(res.lastFailed, res.lastSent);
+    $('mail-last').className = res.lastFailed && !(res.lastSent > res.lastFailed.at) ? 'notify-error' : '';
     $('mail-people').replaceChildren(...res.people.map((p) => {
       const li = document.createElement('li');
       const head = Object.assign(document.createElement('span'), { className: 'post-side' });

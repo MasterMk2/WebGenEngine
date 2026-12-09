@@ -510,7 +510,7 @@ check(array_values(array_diff($tables(), $before)) === ['mail_notices', 'user_ma
 check(!str_contains(json_encode($db->query('SELECT * FROM user_mail')->fetchAll(PDO::FETCH_ASSOC)), (string) $code) && !str_contains(json_encode($db->query('SELECT * FROM mail_notices')->fetchAll(PDO::FETCH_ASSOC)), 'chief@example.jp'), 'the code is kept as a hash only; the record names the person, not the address');
 $wrongCode = $code === '000000' ? '111111' : '000000';
 [$status, , $body] = $req('POST', '/api/notices/confirm', ['code' => $wrongCode], 'chief@pc');
-check($status === 422 && $body['reason'] === 'code-failed' && $body['left'] === 4, 'a wrong code: 4 more tries');
+check($status === 422 && $body['reason'] === 'code-failed' && $body['left'] === 4 && $body['message'] === 'メールに届いた確認コードと違います。あと 4 回入力できます。', 'a wrong code: 4 more tries, said in a sentence that ends: ' . json_encode($body['message'] ?? null, JSON_UNESCAPED_UNICODE));
 $wide = mb_convert_kana((string) $code, 'N', 'UTF-8');
 [$status, $headers, $body] = $req('POST', '/api/notices/confirm', ['code' => mb_substr($wide, 0, 3) . ' ' . mb_substr($wide, 3)], 'chief@pc');
 check($status === 200 && $body['address'] === 'chief@example.jp' && $body['pending'] === null, 'the code (as typed: full-width digits, a space) confirms the address');
