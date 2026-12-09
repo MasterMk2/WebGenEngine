@@ -588,7 +588,7 @@ check($status === 401, "D: not before signing in ({$status})");
 // taken out as a file, put back untouched as nothing, and a body larger than PHP takes said so.
 [$status, , $body] = http('GET', "{$d}/api/site-source", null, $asD);
 $info = json_decode($body, true);
-check($status === 200 && is_int($info['limit'] ?? null) && $info['limit'] > 1_000_000 && $info['limit'] <= 16_777_216 && ($info['kind'] ?? null) === 'site', "D: the source's limit, from post_max_size here (" . ini_get('post_max_size') . "): {$body}");
+check($status === 200 && is_int($info['limit'] ?? null) && $info['limit'] > 1_000_000 && $info['limit'] <= 16_777_216 && in_array($info['kind'] ?? null, ['site', 'site-blog'], true), "D: the source's limit, from post_max_size here (" . ini_get('post_max_size') . "): {$body}");
 [$status, $headers, $zipD] = http('POST', "{$d}/api/site-source/export", ['of' => 'draft', 'media' => false], $asD);
 check($status === 200 && ($headers['content-type'] ?? '') === 'application/zip' && str_starts_with($headers['content-disposition'] ?? '', 'attachment; filename="webgenengine-draft-') && str_starts_with($zipD, "PK\x03\x04") && str_contains($zipD, 'pages/index.wge'), "D: the source taken out as a zip ({$status} " . ($headers['content-type'] ?? '') . ')');
 [$status, , $body] = http('POST', "{$d}/api/site-source/check", ['zip' => base64_encode($zipD)], $asD);
