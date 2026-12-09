@@ -1,7 +1,7 @@
 // The sign-in page (docs/design/standalone.md §5). It comes back to the page that sent people here
 // (#next=), one of the editor's own pages only.
 
-import { markSeen, passkeysHere, signInWithPasskey, unseenPasskeys } from './passkey.mjs';
+import { addedWords, markSeen, passkeysHere, signInWithPasskey, unseenPasskeys } from './passkey.mjs';
 import { call, enrollNeeded, loginNeeded, nextPage, said } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -38,8 +38,7 @@ function signedIn(res) {
     location.replace(to);
     return;
   }
-  const when = (ms) => new Date(ms).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
-  $('passkey-notice-list').replaceChildren(...unseen.map((p) => Object.assign(document.createElement('li'), { textContent: `「${p.name}」（${when(p.createdAt)} に追加）` })));
+  $('passkey-notice-list').replaceChildren(...unseen.map((p) => Object.assign(document.createElement('li'), { textContent: addedWords(p) })));
   form.hidden = true;
   $('passkey-notice').hidden = false;
   const go = (where) => {

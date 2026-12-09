@@ -1,7 +1,8 @@
 // node --test packages/editor/session.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceName, enrollNeeded, loginNeeded, nextPage, said, signedOut } from './session.mjs';
+import { deviceName, enrollNeeded, loginNeeded, nextPage, offerSignIn, said, showAccount, signedOut } from './session.mjs';
+import { unseenPasskeys } from './passkey.mjs';
 
 test('the second step comes first only where ping says so (standalone.md §10.3)', () => {
   assert.equal(enrollNeeded({ wge: 1, ok: false, reason: 'enroll', enroll: true, account: { name: 'a' } }), true);
@@ -52,4 +53,72 @@ test('the words of a refusal', () => {
 test('without an account shown, no refusal is taken as signed out', () => {
   // Behind a front, "unauthenticated" is the front's to handle (server.md §6): no offer to sign in here.
   assert.equal(signedOut({ reason: 'unauthenticated' }), false);
+});
+
+// A page of just enough elements for the window that signs in again: what it holds, its listeners.
+function fakePage() {
+  class El {
+    constructor(tag) {
+      Object.assign(this, { tagName: tag.toUpperCase(), children: [], listeners: {}, dataset: {}, hidden: false, textContent: '', open: false });
+    }
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = [...nodes]; }
+    setAttribute(name, value) { this[`@${name}`] = value; }
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+    dispatch(type, event = {}) { return (this.listeners[type] ?? []).map((fn) => fn(event)); }
+    showModal() { this.open = true; }
+    close() { this.open = false; this.dispatch('close'); }
+    remove() {}
+    focus() {}
+    select() {}
+    get text() { return [this.textContent, ...this.children.map((c) => (typeof c === 'string' ? c : c.hidden ? '' : c.text))].join(''); }
+    find(test) {
+      if (test(this)) return this;
+      for (const c of this.children) {
+        const found = typeof c === 'string' ? null : c.find(test);
+        if (found) return found;
+      }
+      return null;
+    }
+  }
+  const toolbar = new El('div');
+  const body = new El('body');
+  return { toolbar, body, document: { body, createElement: (tag) => new El(tag), querySelector: (s) => (s === '.toolbar' ? toolbar : null) } };
+}
+
+test('signing in again tells of passkeys added lately that this browser has not seen (passkey.md §2.8, the re-review\'s I1)', async () => {
+  const { toolbar, body, document } = fakePage();
+  const store = new Map();
+  Object.assign(globalThis, { document, localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) } });
+  const added = { id: 3, name: 'Windows の Chrome', createdAt: 1_800_000_000_000 };
+  globalThis.fetch = async () => ({ json: async () => ({ wge: 1, ok: true, account: { name: 'writer' }, newPasskeys: [added] }) });
+  showAccount({ name: 'writer', role: 'writer', can: ['edit'] });
+  const signInAgain = async () => {
+    let retried = 0;
+    offerSignIn(() => { retried++; });
+    toolbar.find((e) => e.textContent === 'ログインし直す').dispatch('click');
+    const dialog = body.children.at(-1);
+    dialog.find((e) => e.id === 'signin-again-password').value = 'writer-password-1';
+    await Promise.all(dialog.find((e) => e.tagName === 'FORM').dispatch('submit', { preventDefault() {} }));
+    return { dialog, retried };
+  };
+  const { dialog, retried } = await signInAgain();
+  // Signed in: what waited goes on at once; the window stays, telling of the passkey, until 続ける.
+  assert.equal(retried, 1);
+  assert.equal(dialog.open, true);
+  assert.match(dialog.text, /最近追加されたパスキー/);
+  assert.match(dialog.text, /「Windows の Chrome」（.+ に追加）/);
+  assert.match(dialog.text, /心当たりがなければ、アカウントの画面でそのパスキーを削除し、パスワードを変更してください。/);
+  assert.equal(dialog.find((e) => e.tagName === 'A')?.href, 'account.html#passkeys');
+  assert.equal(unseenPasskeys([added]).length, 1);
+  dialog.find((e) => e.textContent === '続ける').dispatch('click');
+  assert.equal(dialog.open, false);
+  assert.deepEqual(unseenPasskeys([added]), []);
+  // Seen in this browser: the next time, the window closes as before.
+  const later = await signInAgain();
+  assert.equal(later.retried, 1);
+  assert.equal(later.dialog.open, false);
+  delete globalThis.document;
+  delete globalThis.localStorage;
+  delete globalThis.fetch;
 });

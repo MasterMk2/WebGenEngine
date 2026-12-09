@@ -108,6 +108,12 @@ export function unseenPasskeys(list, storage = globalThis.localStorage) {
   return list.filter((p) => seenKey(p) !== null && typeof p.name === 'string' && !seen.has(seenKey(p)));
 }
 
+/** One passkey told of after signing in, in words: 「名前」（いつ に追加）. */
+export function addedWords(p) {
+  const when = new Date(p.createdAt).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' });
+  return `「${p.name}」（${when} に追加）`;
+}
+
 /** Marks passkeys ({id, createdAt}, as the server gives them) seen in this browser (the last 50 kept). */
 export function markSeen(passkeys, storage = globalThis.localStorage) {
   try {

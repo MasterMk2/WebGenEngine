@@ -2,6 +2,8 @@
 // docs/design/standalone.md §5). Behind a front, or with router.php, /api/ping says nothing of
 // this and none of it shows: the pages work as before.
 
+import { addedWords, markSeen, unseenPasskeys } from './passkey.mjs';
+
 export const ROLE_NAMES = { admin: '管理者', editor: '編集者', writer: '書き手' };
 // Where the sign-in page may go after: the editor's own pages only, never another site.
 const PAGES = /^(?:index|posts|account|operations|inquiries|design|settings|theme|types|terms|media|security)\.html(?:#[A-Za-z0-9=._%-]*)?$/;
@@ -197,12 +199,40 @@ function signInAgain() {
       codeLabel.hidden = true;
       return;
     }
-    d.close();
     banner?.remove();
     banner = null;
     const retries = [...waiting];
     waiting.clear();
     for (const retry of retries) retry();
+    // Passkeys added lately that this browser has not seen are told of here too, as on the sign-in
+    // page, until 続ける (passkey.md §2.8, the re-review's I1). The account page opens in another tab,
+    // so this one keeps what was written.
+    const unseen = unseenPasskeys(res.newPasskeys);
+    if (unseen.length === 0) {
+      d.close();
+      return;
+    }
+    title.textContent = '最近追加されたパスキー';
+    const list = Object.assign(document.createElement('ul'), { className: 'passkey-notice-list' });
+    list.append(...unseen.map((p) => Object.assign(document.createElement('li'), { textContent: addedWords(p) })));
+    const go = Object.assign(document.createElement('button'), { type: 'button', className: 'primary', textContent: '続ける' });
+    const look = Object.assign(document.createElement('a'), { href: 'account.html#passkeys', target: '_blank', className: 'link', textContent: 'アカウントの画面を新しいタブで開く' });
+    go.addEventListener('click', () => {
+      markSeen(unseen);
+      d.close();
+    });
+    look.addEventListener('click', () => markSeen(unseen));
+    const notice = document.createElement('div');
+    notice.className = 'signin-buttons';
+    notice.append(go, look);
+    form.replaceChildren(
+      title,
+      Object.assign(document.createElement('p'), { textContent: 'このアカウントに、最近 7 日以内に次のパスキーが追加されました。' }),
+      list,
+      Object.assign(document.createElement('p'), { className: 'enroll-note', textContent: '心当たりがなければ、アカウントの画面でそのパスキーを削除し、パスワードを変更してください。' }),
+      notice,
+    );
+    go.focus();
   });
   d.addEventListener('close', () => d.remove());
   document.body.append(d);
