@@ -63,6 +63,8 @@ $server[] = 'Design.php';
 $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
 // E-mail, and the notices that a contact form took a message (docs/design/mail.md).
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
+// The site's source as a zip, taken out and put back (docs/design/site-export.md).
+$server = [...$server, 'Zip.php', 'SiteSource.php'];
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }

@@ -103,6 +103,9 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
+// The site's source as a zip, taken out and put back as drafts (site-export.md).
+require __DIR__ . '/Zip.php';
+require __DIR__ . '/SiteSource.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
@@ -113,6 +116,7 @@ use WebGenEngine\Server\Mail;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\SiteAdmin;
+use WebGenEngine\Server\SiteSource;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Source\SourceFormat;
 
@@ -345,11 +349,13 @@ $standalone = new Standalone(
     siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
+    // The site's source as a zip (site-export.md): its settings as served, as site.json says them.
+    siteSource: new SiteSource($api, $db, $format, $opened['data'], $site, $data, SiteAdmin::merged($operator, SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE)), $siteUrl, $timeZone),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
 // either off (disable_functions): then as it is.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types|site-source/import)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
     if (function_exists('ignore_user_abort')) {
         ignore_user_abort(true);
     }

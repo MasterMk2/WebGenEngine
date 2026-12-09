@@ -94,6 +94,10 @@ final class Standalone
         // admins (SiteAdmin, site-settings.md §2).
         ['GET', '#^/api/(?:settings|theme|types)$#D', 'admin'],
         ['POST', '#^/api/(?:settings|theme|types)$#D', 'admin'],
+        // The site's source as a zip, taken out and put back as drafts (SiteSource, site-export.md §6):
+        // every draft and the site's settings at once, so admins only.
+        ['GET', '#^/api/site-source$#D', 'admin'],
+        ['POST', '#^/api/site-source/(?:export|check|import)$#D', 'admin'],
         // The second step of signing in, and one's own sessions (§10). Someone who must set the second
         // step up first may use only these, ping, signing out and their own password.
         ['GET', '#^/api/account$#D', 'signed-in'],
@@ -229,6 +233,8 @@ final class Standalone
          * checked) are turned on where the site shares the editor's origin too (§8.3); null: none
          */
         private readonly ?Plugins $plugins = null,
+        /** The site's source as a zip, taken out and put back (site-export.md); null: those ways are not here */
+        private readonly ?SiteSource $siteSource = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -532,6 +538,14 @@ final class Standalone
         // The site's settings, theme and data types (site-settings.md): written, and every published page again.
         if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types)$#D', $target, $m) === 1) {
             [$status, $reply] = $this->siteAdmin->handle($method, $m[1], $body);
+            return self::json($status, $reply);
+        }
+        // The site's source (site-export.md §6): the zip taken out is sent as the file it is.
+        if ($this->siteSource !== null && preg_match('#^/api/site-source(?:/(export|check|import))?$#D', $target, $m) === 1) {
+            [$status, $reply] = $this->siteSource->handle($method, $m[1] ?? '', $body, $headers);
+            if ($status === 200 && isset($reply['zip'])) {
+                return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"'] + self::HEADERS, $reply['zip']];
+            }
             return self::json($status, $reply);
         }
         if (str_starts_with($target, '/api/')) {

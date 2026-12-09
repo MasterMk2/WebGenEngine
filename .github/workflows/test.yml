@@ -66,6 +66,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-analytics.php
       - name: Zip tests (read and written by PHP alone; archives refused for their reasons)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-zip.php
+      - name: Site source tests (the source taken out as a zip and put back as drafts)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-site-source.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php
 

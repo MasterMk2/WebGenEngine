@@ -1,0 +1,552 @@
+<?php
+// Tests for taking a site's source out as a zip and putting it back (SiteSource.php,
+// docs/design/site-export.md): every table WebGenEngine makes is said to be read or left out; the zip
+// holds each page, part, post and thing as it is kept, the settings for reading, and nothing of the
+// people, the forms' messages or the server's paths; taken out and put back untouched it writes
+// nothing; changed by hand it writes drafts only (the site's folder, the settings and what is
+// published stay as they were), refuses what it must with its reason, and deletes nothing; admins
+// only, through Standalone as the entry wires it. Usage: php packages/server/test-site-source.php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../source/php/SourceFormat.php';
+require __DIR__ . '/../source/php/Renderer.php';
+require __DIR__ . '/PageStore.php';
+require __DIR__ . '/Api.php';
+require __DIR__ . '/Blog.php';
+require __DIR__ . '/Site.php';
+require __DIR__ . '/Data.php';
+require __DIR__ . '/Plugins.php';
+require __DIR__ . '/StaticFiles.php';
+require __DIR__ . '/Accounts.php';
+require __DIR__ . '/Htaccess.php';
+require __DIR__ . '/Standalone.php';
+require __DIR__ . '/Forms.php';
+require __DIR__ . '/Mail.php';
+require __DIR__ . '/FormNotices.php';
+require __DIR__ . '/Schedules.php';
+require __DIR__ . '/Cron.php';
+require __DIR__ . '/Backups.php';
+require __DIR__ . '/Design.php';
+require __DIR__ . '/../source/php/Fonts.php';
+require __DIR__ . '/Editions.php';
+require __DIR__ . '/SiteFiles.php';
+require __DIR__ . '/SiteAdmin.php';
+require __DIR__ . '/Zip.php';
+require __DIR__ . '/SiteSource.php';
+
+use WebGenEngine\Server\Accounts;
+use WebGenEngine\Server\Backups;
+use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Schedules;
+use WebGenEngine\Server\SiteAdmin;
+use WebGenEngine\Server\SiteSource;
+use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Zip;
+use WebGenEngine\Source\SourceFormat;
+
+$failures = [];
+$passed = 0;
+
+function check(bool $ok, string $what): void
+{
+    global $failures, $passed;
+    if ($ok) {
+        $passed++;
+    } else {
+        $failures[] = $what;
+    }
+}
+
+function removeTree(string $dir): void
+{
+    foreach (is_dir($dir) ? scandir($dir) : [] as $name) {
+        if ($name !== '.' && $name !== '..') {
+            is_dir("{$dir}/{$name}") && !is_link("{$dir}/{$name}") ? removeTree("{$dir}/{$name}") : unlink("{$dir}/{$name}");
+        }
+    }
+    if (is_dir($dir)) {
+        rmdir($dir);
+    }
+}
+
+/** Every file under $dir with its bytes' hash and its time, by path. @return array<string, string> */
+function folderState(string $dir): array
+{
+    $out = [];
+    $walk = static function (string $at) use (&$walk, &$out, $dir): void {
+        foreach (is_dir($at) ? scandir($at) : [] as $name) {
+            if ($name === '.' || $name === '..') {
+                continue;
+            }
+            $path = $at . '/' . $name;
+            if (is_dir($path)) {
+                $walk($path);
+            } else {
+                clearstatcache(true, $path);
+                $out[substr($path, strlen($dir) + 1)] = hash_file('sha256', $path) . ' ' . filemtime($path);
+            }
+        }
+    };
+    $walk($dir);
+    ksort($out);
+    return $out;
+}
+
+/**
+ * Every table's rows, in order: what a check must leave as it was. The sessions are left out (signing
+ * in, and a session's time of use, written once a minute of the test's clock).
+ */
+function tablesState(PDO $db): array
+{
+    $out = [];
+    foreach ($db->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('sessions', 'session_info', 'login_attempts') ORDER BY name")->fetchAll(PDO::FETCH_COLUMN) as $table) {
+        $out[$table] = $db->query('SELECT * FROM "' . $table . '" ORDER BY 1, 2')->fetchAll(PDO::FETCH_ASSOC);
+    }
+    return $out;
+}
+
+/** The files of a zip, by name. @return array<string, string> */
+function unzip(string $zip): array
+{
+    $out = [];
+    foreach (Zip::read($zip) as $e) {
+        if (!$e['dir']) {
+            $out[$e['name']] = Zip::extract($zip, $e);
+        }
+    }
+    return $out;
+}
+
+/** A zip of $files ([name => bytes]), as a person might make one again (no manifest of WGE's own needed). */
+function zipOf(array $files): string
+{
+    $list = [];
+    foreach ($files as $name => $bytes) {
+        $list[] = [$name, $bytes];
+    }
+    return Zip::build($list, 1_765_262_400, 'Asia/Tokyo');
+}
+
+/** The check's items by file. */
+function byFile(array $body): array
+{
+    $out = [];
+    foreach ($body['items'] ?? [] as $item) {
+        $out[$item['file']] = $item;
+    }
+    return $out;
+}
+
+$packages = dirname(__DIR__);
+$format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
+$json = ['x-wge-request' => '1', 'content-type' => 'application/json'];
+$tmp = sys_get_temp_dir() . '/wge-test-site-source-' . bin2hex(random_bytes(4));
+mkdir($tmp, 0775, true);
+$clock = 1_765_262_400_000;
+$now = static function () use (&$clock): int {
+    return $clock += 1000;
+};
+$png = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', true);
+$host = '127.0.0.1:8770';
+$pw = ['admin' => 'admin-password-1', 'editor' => 'editor-password-1', 'writer' => 'writer-password-1'];
+
+/**
+ * A site on its own, wired as standalone-entry.php wires it: its data folder with site.json (and
+ * theme.json, types.json when given), and a way to send a request as one of its people.
+ */
+function makeSite(string $dir, array $screen, ?array $types, string $siteUrl = 'http://127.0.0.1:8771/', ?int $limit = null): array
+{
+    global $packages, $format, $now, $host, $pw, $json;
+    mkdir($dir . '/site', 0775, true);
+    file_put_contents($dir . '/' . SiteAdmin::FILE, json_encode($screen, JSON_UNESCAPED_UNICODE));
+    if ($types !== null) {
+        file_put_contents($dir . '/types.json', json_encode($types, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+        copy($packages . '/source/theme.default.json', $dir . '/theme.json');
+    }
+    $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
+    $accounts = new Accounts($db, $now, hashOptions: ['cost' => 4]);
+    foreach (['admin', 'editor', 'writer'] as $role) {
+        $accounts->addUser($role, $role, $pw[$role]);
+    }
+    $operator = static fn (string $key): string => '';
+    $schedules = new Schedules($db);
+    $cron = new Cron($db, $dir);
+    $backups = new Backups($db, $dir, $dir . '/site', settingsFile: SiteAdmin::FILE);
+    $origins = ['http://127.0.0.1:8770'];
+    $open = static function () use ($packages, $dir, $db, $format, $operator, $origins, $host, $schedules, $cron, $backups, $siteUrl): array|string {
+        $screen = SiteAdmin::readScreen($dir . '/' . SiteAdmin::FILE);
+        return is_string($screen) ? $screen : SiteAdmin::open($packages, $dir, $dir . '/site', $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, '', [$host], $schedules, $cron, $backups);
+    };
+    $cookies = [];
+    $source = null;
+    $as = static function (?string $who, string $method, string $target, mixed $body = null, array $extra = []) use ($open, $accounts, $db, $packages, $dir, $origins, $operator, $now, &$cookies, $json, $host, $pw, $siteUrl, $limit, &$source): array {
+        $opened = $open();
+        if (is_string($opened)) {
+            return [503, $opened, []];
+        }
+        $source = new SiteSource($opened['api'], $db, $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json'), $opened['data'], $dir . '/site', $dir, SiteAdmin::merged($operator, SiteAdmin::readScreen($dir . '/' . SiteAdmin::FILE)), $siteUrl, 'Asia/Tokyo', $now, $limit);
+        $sa = new Standalone($accounts, $opened['api'], $db, $packages, $dir . '/site', $origins, $dir . '/audit.jsonl', $now, copySamples: $opened['copySamples'], theme: $opened['theme'], forms: $opened['forms'], siteAdmin: new SiteAdmin($dir, $operator, $open, $db, $packages . '/source'), plugins: $opened['plugins'], siteSource: $source);
+        if ($who !== null && !isset($cookies[$who])) {
+            [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $who, 'password' => $pw[$who]]), ['host' => $host] + $json);
+            preg_match('/^wge-session=([^;]*)/', $h['Set-Cookie'] ?? '', $m);
+            $cookies[$who] = $m[1] ?? '';
+        }
+        $h = ['host' => $host] + ($who === null ? [] : ['cookie' => 'wge-session=' . $cookies[$who]]) + ($method === 'POST' ? $json + ['origin' => 'http://127.0.0.1:8770'] : []) + $extra;
+        [$status, $headers, $out] = $sa->handle($method, $target, is_string($body) ? $body : ($body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)), $h);
+        return [$status, str_starts_with($headers['Content-Type'] ?? '', 'application/json') ? json_decode($out, true) : $out, $headers];
+    };
+    return ['db' => $db, 'dir' => $dir, 'as' => $as, 'source' => static fn (): ?SiteSource => $source];
+}
+
+// ------------------------------------------------- part 1: every table is read or left out
+
+$made = [];
+foreach (glob(__DIR__ . '/*.php') ?: [] as $file) {
+    if (!str_starts_with(basename($file), 'test')) {
+        preg_match_all('/CREATE TABLE IF NOT EXISTS ([a-z_]+)/', (string) file_get_contents($file), $m);
+        $made = array_merge($made, $m[1]);
+    }
+}
+$made = array_values(array_unique($made));
+check(count($made) >= 20 && array_diff($made, array_keys(SiteSource::TABLES)) === [], 'every table WebGenEngine makes is said to be read or left out by the export: not said ' . json_encode(array_values(array_diff($made, array_keys(SiteSource::TABLES)))));
+check(array_diff(array_unique(array_values(SiteSource::TABLES)), ['read', 'left']) === [], 'each is "read" or "left"');
+check(array_diff(Backups::RESTORED, array_keys(SiteSource::TABLES)) === [] && array_diff(Backups::KEPT, array_keys(SiteSource::TABLES)) === [], 'the tables a restore puts back or keeps are each said here too (a table added to one is added here)');
+check(array_filter(Backups::KEPT, static fn (string $t): bool => SiteSource::TABLES[$t] !== 'left') === [], 'none of the tables a restore keeps (people, sign-in, the server\'s own records) is read');
+check(array_diff(['pages', 'versions', 'page_meta', 'page_lang', 'design_draft', 'design_versions'], array_keys(array_filter(SiteSource::TABLES, static fn (string $v): bool => $v === 'read'))) === [], 'the pages, their versions, titles, languages and fonts are read');
+foreach (['form_messages', 'users', 'second_factors', 'recovery_codes', 'sessions', 'plugin_state', 'form_notify'] as $table) {
+    check((SiteSource::TABLES[$table] ?? null) === 'left', "{$table} is left out");
+}
+check(SiteSource::iniBytes('8M') === 8_388_608 && SiteSource::iniBytes('128m') === 134_217_728 && SiteSource::iniBytes('1G') === 1_073_741_824 && SiteSource::iniBytes('512K') === 524_288 && SiteSource::iniBytes('-1') === -1 && SiteSource::iniBytes('0') === 0 && SiteSource::iniBytes('x') === 0, 'php.ini sizes are read');
+check(SiteSource::pageIdFor('index.html', []) === 'top' && SiteSource::pageIdFor('en/about.html', []) === 'en-about' && SiteSource::pageIdFor('part-x.html', []) === 'page-part-x' && SiteSource::pageIdFor('data-x.html', []) === 'page-data-x' && SiteSource::pageIdFor('a.html', ['a' => true, 'a-2' => true]) === 'a-3', 'a new page\'s id is made as the editor makes it (posts-core.mjs pageIdFor)');
+
+// ------------------------------------------------- part 2: a site with a blog and two languages, taken out
+
+$types = ['version' => 1, 'types' => [[
+    'id' => 'exhibitor', 'label' => '出展', 'title' => 'name',
+    'fields' => [['name' => 'name', 'label' => '企画名', 'type' => 'text', 'required' => true], ['name' => 'about', 'label' => '紹介', 'type' => 'longtext']],
+]]];
+$s = makeSite($tmp . '/full', ['name' => '合成の祭', 'nameEn' => 'Synthetic Fest', 'langs' => 'ja,en', 'blogTitle' => '合成のブログ', 'analytics' => '', 'verification' => str_repeat('a', 43)], $types);
+$as = $s['as'];
+$db = $s['db'];
+$entry = static fn (array $fields): string => json_encode(['v' => 1, 'fields' => $fields], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+$admin = static fn (string $method, string $target, mixed $body = null, array $extra = []): array => $as('admin', $method, $target, $body, $extra);
+[, $media] = $admin('POST', '/api/media', ['data' => base64_encode($png)]);
+$picture = substr($media['src'], strlen('../media/'));
+$top = "<Section>\n  <Heading level=\"1\">合成のトップ</Heading>\n  <Image src=\"../media/{$picture}\" alt=\"合成の絵\" />\n</Section>\n";
+$admin('POST', '/api/pages/top/load', ['initialSource' => $top, 'meta' => ['title' => '合成のトップ', 'path' => 'index.html']]);
+$admin('POST', '/api/pages/top/publish', ['revision' => 0]);
+$admin('POST', '/api/pages/access/load', ['initialSource' => "<Text>合成のアクセス</Text>\n", 'meta' => ['title' => 'アクセス', 'path' => 'access.html', 'description' => '合成の説明']]);
+$admin('POST', '/api/pages/en-top/load', ['initialSource' => "<Text>Synthetic top</Text>\n", 'meta' => ['title' => 'Top', 'path' => 'en/index.html', 'lang' => 'en', 'of' => 'top']]);
+$admin('POST', '/api/pages/en-top/publish', ['revision' => 0]);
+$admin('POST', '/api/pages/part-header/load', ['initialSource' => "<Section padding=\"sm\">\n  <Text>合成の祭</Text>\n</Section>\n"]);
+$admin('POST', '/api/pages/part-header/publish', ['revision' => 0]);
+$admin('POST', '/api/pages/part-header-en/load', ['initialSource' => "<Text>Synthetic Fest</Text>\n"]);
+$admin('POST', '/api/pages/part-404/load', ['initialSource' => "<Heading level=\"1\">合成の 404</Heading>\n"]);
+$admin('POST', '/api/pages/hello/load', ['initialSource' => "<Text>合成の記事</Text>\n", 'meta' => ['title' => '合成の記事', 'date' => '2026-12-01']]);
+$admin('POST', '/api/pages/hello/publish', ['revision' => 0]);
+$admin('POST', '/api/pages/data-exhibitor-chorus/load', ['initialSource' => $entry(['name' => '合成のコーラス']), 'create' => true]);
+$admin('POST', '/api/pages/data-exhibitor-chorus/publish', ['revision' => 0]);
+[, $saved] = $admin('POST', '/api/pages/data-exhibitor-chorus/draft', ['source' => $entry(['name' => '合成のコーラス', 'about' => '下書きだけの紹介']), 'baseRevision' => 0]);
+$admin('POST', '/api/pages/old/load', ['initialSource' => "<Text>合成の古いページ</Text>\n", 'meta' => ['title' => '古い', 'path' => 'old.html']]);
+$admin('POST', '/api/pages/old/delete', []);
+[$status] = $admin('POST', '/api/design/draft', ['design' => ['fonts' => ['body' => 'noto-sans-jp']], 'baseRevision' => 0]);
+check($status === 200 && ($saved['ok'] ?? false), 'the synthetic site is made');
+
+[$status, $info] = $admin('GET', '/api/site-source');
+check($status === 200 && $info['kind'] === 'site-blog' && $info['zlib'] === true && $info['limit'] > 1_000_000 && $info['media']['draft'] === ['count' => 1, 'bytes' => strlen($png)] && $info['media']['published'] === ['count' => 1, 'bytes' => strlen($png)], 'what the screen is told first: the kind, zlib, the limit and the pictures: ' . json_encode($info));
+
+$tablesBefore = tablesState($db);
+$siteBefore = folderState($s['dir'] . '/site');
+[$status, $zip, $headers] = $admin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+check($status === 200 && $headers['Content-Type'] === 'application/zip' && preg_match('/^attachment; filename="webgenengine-draft-\d{8}-\d{4}\.zip"$/D', $headers['Content-Disposition']) === 1 && ($headers['Cache-Control'] ?? '') === 'no-store, private', 'taken out: a zip, named by the time, never kept by a cache: ' . json_encode($headers));
+$files = unzip($zip);
+check(array_keys($files) === ['manifest.json', 'README.txt', 'site.json', 'theme.json', 'types.json', 'design.json', 'pages/access.wge', 'pages/en/index.wge', 'pages/index.wge', 'parts/404.wge', 'parts/header-en.wge', 'parts/header.wge', 'posts/hello.wge', 'data/exhibitor/chorus.json'], 'the files, in the order the design says (the page in the bin left out, no pictures): ' . json_encode(array_keys($files)));
+$drafts = $db->query('SELECT id, draft_source FROM pages')->fetchAll(PDO::FETCH_KEY_PAIR);
+check($files['pages/index.wge'] === $drafts['top'] && $files['pages/access.wge'] === $drafts['access'] && $files['pages/en/index.wge'] === $drafts['en-top'] && $files['parts/header.wge'] === $drafts['part-header'] && $files['parts/404.wge'] === $drafts['part-404'] && $files['posts/hello.wge'] === $drafts['hello'] && $files['data/exhibitor/chorus.json'] === $drafts['data-exhibitor-chorus'], 'each is the draft as it is kept, byte for byte');
+check(str_contains($files['data/exhibitor/chorus.json'], '下書きだけの紹介'), 'a thing\'s draft, not its live version');
+$manifest = json_decode($files['manifest.json'], true);
+check($manifest['format'] === 'webgenengine-site-source' && $manifest['version'] === 1 && $manifest['of'] === 'draft' && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+09:00$/D', $manifest['exported']) === 1 && $manifest['site'] === ['kind' => 'site-blog', 'name' => '合成の祭', 'langs' => ['ja', 'en']], 'the manifest says the form, its version, what and when (in the site\'s time zone), and the site: ' . json_encode(array_diff_key($manifest, ['files' => 1]), JSON_UNESCAPED_UNICODE));
+$listed = [];
+foreach ($manifest['files'] as $item) {
+    $listed[$item['file']] = $item;
+}
+check(array_keys($listed) === array_slice(array_keys($files), 2), 'every file but the manifest and README is listed');
+$hashes = true;
+foreach ($listed as $file => $item) {
+    $hashes = $hashes && $item['sha256'] === hash('sha256', $files[$file]);
+}
+check($hashes, 'each with its bytes\' hash');
+check($listed['pages/index.wge'] === ['file' => 'pages/index.wge', 'kind' => 'page', 'id' => 'top', 'title' => '合成のトップ', 'path' => 'index.html', 'description' => '', 'lang' => 'ja', 'published' => true, 'sha256' => hash('sha256', $files['pages/index.wge'])], 'a page: its id, title, path, description, language, whether published: ' . json_encode($listed['pages/index.wge'], JSON_UNESCAPED_UNICODE));
+check($listed['pages/en/index.wge']['lang'] === 'en' && $listed['pages/en/index.wge']['of'] === 'top' && $listed['pages/access.wge']['published'] === false && $listed['pages/access.wge']['description'] === '合成の説明', 'a translation says what it translates');
+check($listed['parts/header.wge']['kind'] === 'part' && $listed['parts/header-en.wge']['lang'] === 'en' && $listed['parts/404.wge']['kind'] === 'part' && $listed['parts/404.wge']['id'] === 'part-404', 'the parts, a language\'s and the page for addresses not found among them');
+check($listed['posts/hello.wge']['date'] === '2026-12-01' && $listed['data/exhibitor/chorus.json']['type'] === 'exhibitor' && $listed['data/exhibitor/chorus.json']['title'] === '合成のコーラス', 'a post has its date, a thing its type and title');
+$siteJson = json_decode($files['site.json'], true);
+check($siteJson === ['name' => '合成の祭', 'nameEn' => 'Synthetic Fest', 'langs' => 'ja,en', 'blogTitle' => '合成のブログ', 'verification' => str_repeat('a', 43)], 'site.json: the settings as served, the empty ones left out: ' . json_encode($siteJson, JSON_UNESCAPED_UNICODE));
+check(json_decode($files['design.json'], true) === ['fonts' => ['body' => 'noto-sans-jp']] && $files['theme.json'] === file_get_contents($s['dir'] . '/theme.json') && $files['types.json'] === file_get_contents($s['dir'] . '/types.json'), 'the fonts\' draft, theme.json and types.json as they are');
+check(!str_contains($zip, $tmp) && !str_contains(implode('', $files), $tmp) && !str_contains($zip, 'admin-password') && !str_contains($zip, 'wge-session'), 'nothing of the server\'s folders nor of the people is in it');
+check(str_contains($files['README.txt'], 'manifest.json') && str_contains($files['README.txt'], '下書き'), 'README.txt says what it is');
+check(tablesState($db) === $tablesBefore && folderState($s['dir'] . '/site') === $siteBefore, 'taking it out changes no table and no file of the site');
+check(str_contains((string) file_get_contents($s['dir'] . '/audit.jsonl'), '"actor":"admin","path":"/api/site-source/export","status":200'), 'who took it out, and when, is recorded');
+
+[$status, $published] = $admin('POST', '/api/site-source/export', ['of' => 'published', 'media' => false]);
+$pfiles = unzip($published);
+check($status === 200 && !isset($pfiles['pages/access.wge']) && !isset($pfiles['parts/404.wge']) && isset($pfiles['pages/index.wge'], $pfiles['posts/hello.wge']) && !str_contains($pfiles['data/exhibitor/chorus.json'], '下書きだけの紹介') && json_decode($pfiles['manifest.json'], true)['of'] === 'published' && !isset($pfiles['design.json']), 'the published versions: only what is published, as it is published (no fonts are published yet)');
+[$status, $withMedia] = $admin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => true]);
+$mfiles = unzip($withMedia);
+check($status === 200 && ($mfiles['media/' . $picture] ?? null) === $png && json_decode($mfiles['manifest.json'], true)['files'][count($mfiles) - 3]['kind'] === 'media', 'with the pictures: the one a page uses, listed');
+foreach ([['of' => 'all'], ['of' => 'draft', 'media' => 'yes'], [1, 2], 'x'] as $body) {
+    [$status] = $admin('POST', '/api/site-source/export', $body);
+    check($status === 400, 'a choice not known is refused: ' . json_encode($body));
+}
+foreach ([['editor', 'GET', '/api/site-source'], ['editor', 'POST', '/api/site-source/export'], ['writer', 'POST', '/api/site-source/check'], ['editor', 'POST', '/api/site-source/import']] as [$who, $method, $target]) {
+    [$status, $body] = $as($who, $method, $target, $method === 'POST' ? ['of' => 'draft'] : null);
+    check($status === 403 && $body['need'] === 'admin', "{$who} may not {$method} {$target}");
+}
+[$status, $body] = $as(null, 'POST', '/api/site-source/export', ['of' => 'draft']);
+check($status === 401, 'nor anyone not signed in');
+
+// ------------------------------------------------- part 3: put back untouched, nothing is written
+
+$check = static fn (string $zip): array => $admin('POST', '/api/site-source/check', ['zip' => base64_encode($zip)]);
+$import = static fn (string $zip, string $plan): array => $admin('POST', '/api/site-source/import', ['zip' => base64_encode($zip), 'plan' => $plan]);
+$tablesBefore = tablesState($db);
+[$status, $body] = $check($zip);
+check($status === 200 && array_unique(array_column($body['items'], 'state')) === ['same'] && count($body['items']) === 12 && $body['of'] === 'draft', 'the zip as it was taken out: every file the same: ' . json_encode(array_count_values(array_column($body['items'], 'state'))));
+check(!str_contains(json_encode($body), '"source"') && !str_contains(json_encode($body), '"revision"'), 'the check says what it would do, not the sources');
+[$status, $result] = $import($zip, $body['plan']);
+check($status === 200 && $result['results'] === [] && $result['done'] === 0, 'put back: nothing to do');
+[$status, $body] = $check($published);
+check($status === 200 && array_unique(array_column($body['items'], 'state')) === ['same'], 'the published versions taken out and put back untouched: the same too (their drafts are not touched)');
+[$status, $body] = $check($withMedia);
+check($status === 200 && byFile($body)['media/' . $picture]['state'] === 'same', 'a picture the site has: the same');
+check(tablesState($db) === $tablesBefore && folderState($s['dir'] . '/site') === $siteBefore, 'checking and putting back untouched change no table (no revision, no version) and no file');
+// Opened and saved again by an editor that writes Windows' line ends and a BOM: still the same.
+$crlf = $files;
+$crlf['pages/index.wge'] = "\xEF\xBB\xBF" . str_replace("\n", "\r\n", $files['pages/index.wge']);
+$crlf['site.json'] = str_replace("\n", "\r\n", $files['site.json']);
+[$status, $body] = $check(zipOf($crlf));
+check($status === 200 && array_unique(array_column($body['items'], 'state')) === ['same'], 'a BOM and CRLF line ends alone are no change (§4.5)');
+// Zipped again with the folder it was taken out to, with entries for the folders.
+$wrapped = [];
+foreach ($files as $name => $bytes) {
+    $wrapped['webgenengine-draft/' . $name] = $bytes;
+}
+[$status, $body] = $check(zipOf($wrapped));
+check($status === 200 && array_unique(array_column($body['items'], 'state')) === ['same'] && isset(byFile($body)['pages/index.wge']), 'zipped again with its folder: the folder is taken off');
+
+// ------------------------------------------------- part 4: changed by hand
+
+$hand = $files;
+$hand['pages/access.wge'] = "<Text>合成のアクセス（直した）</Text>\n";
+$hand['pages/index.wge'] = str_replace('<Heading level="1">', "<Heading level=\"1\">\n<Txt>", $files['pages/index.wge']);
+$hand['pages/company.wge'] = "<Section>\n  <Heading level=\"1\">合成の  会社\n  概要</Heading>\n  <Image src=\"../media/0123456789abcdef.png\" alt=\"無い絵\" />\n</Section>\n";
+$hand['pages/guide/map.wge'] = "<Text>見出しのない合成のページ</Text>\r\n";
+$hand['pages/en/about.wge'] = "<Text>Synthetic about</Text>\n";
+$hand['pages/BAD NAME.wge'] = "<Text>x</Text>\n";
+$hand['pages/old.wge'] = "<Text>合成の古いページを作り直す</Text>\n";
+$hand['posts/new-post.wge'] = "<Heading level=\"2\">合成の新しい記事</Heading>\n";
+$hand['posts/top.wge'] = "<Text>x</Text>\n";
+$hand['data/exhibitor/chorus.json'] = $entry(['name' => '合成のコーラス（直した）']);
+$hand['data/exhibitor/band.json'] = "{\n  \"v\": 1,\n  \"fields\": {\n    \"name\": \"合成のバンド\"\n  }\n}\n";
+$hand['data/exhibitor/bad.json'] = $entry(['nope' => 'x']);
+$hand['data/sponsor/a.json'] = $entry(['name' => 'x']);
+$hand['parts/footer.wge'] = "<Text>合成のフッター</Text>\n";
+$hand['parts/sidebar.wge'] = "<Text>x</Text>\n";
+$hand['site.json'] = str_replace('合成の祭', '合成の祭り', $files['site.json']);
+$hand['notes.txt'] = "合成のメモ\n";
+$hand['__MACOSX/pages/._index.wge'] = "\0\0";
+$hand['media/0000000000000000.png'] = $png;
+unset($hand['posts/hello.wge']);
+$m = json_decode($hand['manifest.json'], true);
+foreach ($m['files'] as $k => $item) {
+    if ($item['file'] === 'pages/access.wge') {
+        $m['files'][$k]['title'] = 'アクセス（manifest で直した）';
+    }
+}
+$hand['manifest.json'] = json_encode($m, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$handZip = zipOf($hand);
+$tablesBefore = tablesState($db);
+[$status, $body] = $check($handZip);
+$items = byFile($body);
+$state = static fn (string $file): string => ($items[$file]['state'] ?? 'none') . (isset($items[$file]['reason']) ? ':' . $items[$file]['reason'] : '');
+check($status === 200, 'checked');
+check($state('pages/access.wge') === 'change' && $items['pages/access.wge']['meta'] === ['title'], 'a page changed by hand: changed; its title in the manifest is said, never put back: ' . json_encode($items['pages/access.wge'] ?? null, JSON_UNESCAPED_UNICODE));
+check($state('pages/index.wge') === 'error' && $items['pages/index.wge']['error']['code'] === 'E_UNKNOWN_COMPONENT' && $items['pages/index.wge']['error']['line'] === 3 && $items['pages/index.wge']['error']['column'] === 1 && str_contains($items['pages/index.wge']['error']['message'], 'Txt'), 'a page with a mistake: not put back, with its line, column and the parser\'s words: ' . json_encode($items['pages/index.wge'] ?? null, JSON_UNESCAPED_UNICODE));
+check($state('pages/company.wge') === 'new' && $items['pages/company.wge']['id'] === 'company' && $items['pages/company.wge']['path'] === 'company.html' && $items['pages/company.wge']['title'] === '合成の 会社概要' && $items['pages/company.wge']['missingMedia'] === ['0123456789abcdef.png'], 'a new page: its id and path from its name, its title from its first heading, a picture no one has said: ' . json_encode($items['pages/company.wge'] ?? null, JSON_UNESCAPED_UNICODE));
+check($state('pages/guide/map.wge') === 'new' && $items['pages/guide/map.wge']['id'] === 'guide-map' && $items['pages/guide/map.wge']['title'] === 'map', 'one in a folder, without a heading: titled by its name');
+check($state('pages/en/about.wge') === 'refused:translation', 'a new page in the other language\'s folder: not made (translations are made on the screen)');
+check($state('pages/BAD NAME.wge') === 'refused:path', 'a name that is no address: refused');
+check($state('pages/old.wge') === 'refused:path-taken', 'the address of a page in the bin: refused (it may be restored)');
+check($state('posts/new-post.wge') === 'new' && $items['posts/new-post.wge']['title'] === '合成の新しい記事' && $items['posts/new-post.wge']['date'] === '2025-12-09', 'a new post: titled by its heading, dated today in the site\'s time zone: ' . json_encode($items['posts/new-post.wge'] ?? null, JSON_UNESCAPED_UNICODE));
+check($state('posts/top.wge') === 'refused:id', 'a post may not be called top');
+check($state('data/exhibitor/chorus.json') === 'change' && $state('data/exhibitor/band.json') === 'new' && $items['data/exhibitor/band.json']['title'] === '合成のバンド', 'a thing changed and a new one');
+check($state('data/exhibitor/bad.json') === 'error' && $items['data/exhibitor/bad.json']['error'] === ['code' => 'E_DATA_FIELD', 'field' => 'nope'], 'a thing that is not its type\'s: the field named');
+check($state('data/sponsor/a.json') === 'refused:no-type', 'a type not declared: refused');
+check($state('parts/footer.wge') === 'new' && $items['parts/footer.wge']['id'] === 'part-footer' && $state('parts/sidebar.wge') === 'refused:part', 'a footer the site lacked is made; a part no site has is not');
+check($state('posts/hello.wge') === 'missing', 'a file taken away: said, never deleted');
+check($state('site.json') === 'kept:settings' && $state('theme.json') === 'same', 'the settings changed by hand: said, never put back');
+check($state('notes.txt') === 'unread:unknown' && $state('__MACOSX/pages/._index.wge') === 'unread:unknown' && $state('media/0000000000000000.png') === 'unread:media', 'what WGE never wrote: said, not read (a picture not named by its content too)');
+check(tablesState($db) === $tablesBefore && folderState($s['dir'] . '/site') === $siteBefore, 'the check writes nothing');
+
+// Something changes after the check: the put back is refused, nothing written, the new check said.
+$admin('POST', '/api/pages/access/draft', ['source' => "<Text>合成のアクセス（画面で）</Text>\n", 'baseRevision' => 0]);
+[$status, $refused] = $import($handZip, $body['plan']);
+check($status === 409 && $refused['reason'] === 'plan-changed' && byFile($refused)['pages/access.wge']['state'] === 'conflict', 'changed on the screen after the check: refused, the new check says the page is in conflict');
+check(json_decode((string) json_encode(array_map(static fn ($r) => $r, tablesState($db)['pages'] ?? [])), true) !== [] && $db->query("SELECT draft_source FROM pages WHERE id = 'company'")->fetchColumn() === false, 'and nothing is made');
+[$status, $body] = $check($handZip);
+check($state('pages/access.wge') === 'change' && byFile($body)['pages/access.wge']['state'] === 'conflict', 'a page changed on the screen after it was taken out is not written over (§4.2)');
+
+$drafts = $db->query('SELECT id, draft_revision FROM pages')->fetchAll(PDO::FETCH_KEY_PAIR);
+$published0 = (int) $db->query("SELECT COUNT(*) FROM versions WHERE kind = 'publish'")->fetchColumn();
+$live0 = $db->query('SELECT id, published FROM pages WHERE published IS NOT NULL ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR);
+$theme = (string) file_get_contents($s['dir'] . '/theme.json');
+$screenFile = (string) file_get_contents($s['dir'] . '/site.json');
+[$status, $result] = $import($handZip, $body['plan']);
+$done = [];
+foreach ($result['results'] as $r) {
+    $done[$r['file']] = $r['state'];
+}
+check($status === 200 && $result['failed'] === 0 && $done === ['data/exhibitor/band.json' => 'done', 'data/exhibitor/chorus.json' => 'done', 'parts/footer.wge' => 'done', 'pages/company.wge' => 'done', 'pages/guide/map.wge' => 'done', 'posts/new-post.wge' => 'done'], 'put back: the things, the part, the pages and the post, each done: ' . json_encode($result, JSON_UNESCAPED_UNICODE));
+$after = $db->query('SELECT id, draft_source, draft_revision, published FROM pages')->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+check($after['data-exhibitor-chorus']['draft_source'] === $hand['data/exhibitor/chorus.json'] && (int) $after['data-exhibitor-chorus']['draft_revision'] === $drafts['data-exhibitor-chorus'] + 1, 'a changed thing: its draft, one revision on');
+check($after['company']['draft_source'] === $hand['pages/company.wge'] && $after['company']['published'] === null && $after['guide-map']['draft_source'] === "<Text>見出しのない合成のページ</Text>\n", 'new pages: drafts, never published; Windows\' line ends made LF');
+$meta = $db->query('SELECT id, title, path, date FROM page_meta')->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+check($meta['company']['title'] === '合成の 会社概要' && $meta['company']['path'] === 'company.html' && $meta['new-post']['date'] === '2025-12-09' && ($meta['new-post']['path'] ?? '') === '', 'with their titles and paths; the post with its date and no path');
+check($meta['access']['title'] === 'アクセス' && $after['access']['draft_source'] === "<Text>合成のアクセス（画面で）</Text>\n" && $after['top']['draft_source'] === $files['pages/index.wge'] && isset($after['hello']), 'what was refused or not listed is as it was: the title, the page in conflict, the page with a mistake, the post taken away');
+check((int) $db->query("SELECT COUNT(*) FROM versions WHERE kind = 'publish'")->fetchColumn() === $published0 && $db->query('SELECT id, published FROM pages WHERE published IS NOT NULL ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR) === $live0, 'nothing is published: no version published is added, the live one of each page is as it was');
+check(folderState($s['dir'] . '/site') === $siteBefore && (string) file_get_contents($s['dir'] . '/theme.json') === $theme && (string) file_get_contents($s['dir'] . '/site.json') === $screenFile, 'the site\'s folder (the published pages, the pictures) and the settings are as they were');
+[$status, $body] = $check($handZip);
+$again = byFile($body);
+check($again['pages/company.wge']['state'] === 'same' && $again['pages/company.wge']['reason'] === 'already' && $again['data/exhibitor/chorus.json']['state'] === 'same' && $again['posts/new-post.wge']['state'] === 'same', 'the same zip checked again: what was put back is the same now');
+[$status, $result] = $import($handZip, $body['plan']);
+check($status === 200 && $result['done'] === 0, 'and putting it back again writes nothing');
+check(str_contains((string) file_get_contents($s['dir'] . '/audit.jsonl'), '"path":"/api/site-source/import","status":200'), 'putting back is recorded');
+
+// ------------------------------------------------- part 5: published versions, the bin, the manifest not trusted
+
+// The published version of a page whose draft differs: putting a change back would lose the draft.
+$pub = unzip($published);
+$pub['data/exhibitor/chorus.json'] = $entry(['name' => '合成のコーラス（公開版を直した）']);
+[$status, $body] = $check(zipOf($pub));
+check(byFile($body)['data/exhibitor/chorus.json']['state'] === 'conflict', 'the published version changed by hand where the draft is ahead: not written over the draft');
+$pub = unzip($published);
+$pub['posts/hello.wge'] = "<Text>合成の記事（公開版を直した）</Text>\n";
+[$status, $body] = $check(zipOf($pub));
+check(byFile($body)['posts/hello.wge']['state'] === 'change', 'one whose draft is what is published: changed');
+// A page put in the bin after it was taken out.
+$admin('POST', '/api/pages/guide-map/delete', []);
+[, $z2] = $admin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$admin('POST', '/api/pages/guide-map/restore', []);
+[, $z3] = $admin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$admin('POST', '/api/pages/guide-map/delete', []);
+$f3 = unzip($z3);
+$f3['pages/guide/map.wge'] = "<Text>直した</Text>\n";
+[$status, $body] = $check(zipOf($f3));
+check(!isset(unzip($z2)['pages/guide/map.wge']) && byFile($body)['pages/guide/map.wge']['state'] === 'refused' && byFile($body)['pages/guide/map.wge']['reason'] === 'deleted', 'a page in the bin is not taken out, and one put there since is not written: restore it first');
+$admin('POST', '/api/pages/guide-map/restore', []);
+// The manifest is not trusted: a file moved to another kind's place, an id twice, a hash not of its form.
+$bad = $files;
+$bm = json_decode($bad['manifest.json'], true);
+foreach ($bm['files'] as $k => $item) {
+    if ($item['file'] === 'pages/access.wge') {
+        $bm['files'][$k]['kind'] = 'part';
+    }
+    if ($item['file'] === 'posts/hello.wge') {
+        $bm['files'][$k]['id'] = 'top';
+        $bm['files'][$k]['file'] = 'posts/top.wge';
+    }
+    if ($item['file'] === 'pages/en/index.wge') {
+        $bm['files'][$k]['sha256'] = 'x';
+    }
+}
+$bm['files'][] = ['file' => 'pages/index.wge', 'kind' => 'page', 'id' => 'access', 'sha256' => str_repeat('0', 64)];
+$bad['manifest.json'] = json_encode($bm);
+$bad['posts/top.wge'] = "<Text>x</Text>\n";
+[$status, $body] = $check(zipOf($bad));
+$bi = $body['items'];
+// A post's id said to be a page's, the file moved to where a page's would be: the server's kind decides.
+$moved = $files;
+$mm = json_decode($moved['manifest.json'], true);
+foreach ($mm['files'] as $k => $item) {
+    if ($item['file'] === 'posts/hello.wge') {
+        $mm['files'][$k] = ['file' => 'pages/hello.wge', 'kind' => 'page'] + $item;
+    }
+}
+$moved['manifest.json'] = json_encode($mm);
+$moved['pages/hello.wge'] = "<Text>合成の記事をページとして</Text>\n";
+unset($moved['posts/hello.wge']);
+[$status, $mb] = $check(zipOf($moved));
+check(byFile($mb)['pages/hello.wge']['state'] === 'refused' && byFile($mb)['pages/hello.wge']['reason'] === 'kind', 'a post\'s id said to be a page\'s: refused, the server\'s kind is the kind');
+$second = array_values(array_filter($bi, static fn (array $i): bool => $i['file'] === 'pages/index.wge'));
+check($status === 200 && byFile($body)['pages/access.wge']['state'] === 'unread' && byFile($body)['pages/en/index.wge']['reason'] === 'manifest-item' && byFile($body)['posts/top.wge']['reason'] === 'manifest-item' && count($second) === 2 && $second[1]['reason'] === 'manifest-item' && byFile($body)['posts/hello.wge']['reason'] === 'already', 'the manifest is not trusted: a kind not of its place, a hash not of its form, an id twice and a file named twice are not read; a file it no longer names is judged as a new one: ' . json_encode(array_map(static fn ($i) => [$i['file'], $i['state'], $i['reason'] ?? null], $bi), JSON_UNESCAPED_UNICODE));
+
+// ------------------------------------------------- part 6: the zip refused as a whole
+
+$refusals = [
+    ['not a zip', ['zip' => base64_encode('not a zip at all')], 422, 'zip', 'not-zip'],
+    ['no manifest', ['zip' => base64_encode(zipOf(['pages/index.wge' => 'x']))], 422, 'manifest', 'missing'],
+    ['a manifest not JSON', ['zip' => base64_encode(zipOf(['manifest.json' => '{']))], 422, 'manifest', 'json'],
+    ['another format', ['zip' => base64_encode(zipOf(['manifest.json' => '{"format": "other", "version": 1, "files": []}']))], 422, 'manifest', 'format'],
+    ['a later version', ['zip' => base64_encode(zipOf(['manifest.json' => '{"format": "webgenengine-site-source", "version": 2, "files": []}']))], 422, 'manifest', 'version'],
+    ['files not a list', ['zip' => base64_encode(zipOf(['manifest.json' => '{"format": "webgenengine-site-source", "version": 1, "files": "x"}']))], 422, 'manifest', 'files'],
+    ['not base64', ['zip' => '***'], 400, 'bad-request', null],
+    ['no zip', ['plan' => 'x'], 400, 'bad-request', null],
+    ['a symlink in it', ['zip' => base64_encode(str_replace(pack('V', 0o100644 << 16), pack('V', 0o120777 << 16), zipOf(['manifest.json' => '{}'])))], 422, 'zip', 'symlink'],
+];
+foreach ($refusals as [$what, $body, $code, $reason, $detail]) {
+    [$status, $answer] = $admin('POST', '/api/site-source/check', $body);
+    check($status === $code && $answer['reason'] === $reason && ($detail === null || ($answer['zip'] ?? $answer['problem'] ?? null) === $detail), "refused ({$what}): {$status} " . json_encode($answer));
+}
+[$status, $answer] = $admin('POST', '/api/site-source/check', '', ['content-length' => '20000000']);
+check($status === 413 && $answer['reason'] === 'too-large' && is_int($answer['limit']), 'a body PHP threw away for its size: too large, with the limit');
+[$status, $answer] = $admin('POST', '/api/site-source/import', ['zip' => base64_encode($zip)]);
+check($status === 400, 'putting back without the check\'s plan is refused');
+$small = makeSite($tmp . '/small', ['name' => '合成の小さなサイト'], null, limit: 3000);
+[$status, $answer] = ($small['as'])('admin', 'POST', '/api/site-source/check', ['zip' => base64_encode(str_repeat('x', 5000))]);
+check($status === 413 && $answer['limit'] === 3000, 'larger than the limit: refused before it is read');
+[, $m2] = ($small['as'])('admin', 'POST', '/api/media', ['data' => base64_encode($png . str_repeat("\0", 4000))]);
+($small['as'])('admin', 'POST', '/api/pages/top/load', ['initialSource' => "<Image src=\"{$m2['src']}\" alt=\"\" />\n", 'meta' => ['title' => 't', 'path' => 'index.html']]);
+[$status, $answer] = ($small['as'])('admin', 'GET', '/api/site-source');
+check($status === 200 && $answer['limit'] === 3000 && $answer['media']['draft'] === ['count' => 1, 'bytes' => strlen($png) + 4000], 'the screen is told the limit and how large the pictures are');
+[$status, $answer] = ($small['as'])('admin', 'POST', '/api/site-source/export', ['of' => 'draft', 'media' => true]);
+check($status === 413 && $answer['reason'] === 'too-large' && $answer['limit'] === 3000 && $answer['bytes'] > 4000, 'with pictures larger than the limit: not made, saying how large: ' . json_encode($answer));
+[$status] = ($small['as'])('admin', 'POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+check($status === 200, 'without them it is');
+
+// ------------------------------------------------- part 7: pictures put back, other kinds of site, nothing made when unused
+
+unlink($s['dir'] . '/site/media/' . $picture);
+[$status, $body] = $check($withMedia);
+check(byFile($body)['media/' . $picture]['state'] === 'new', 'a picture the site lost: put back');
+[$status, $result] = $import($withMedia, $body['plan']);
+check($status === 200 && $result['done'] === 1 && (string) file_get_contents($s['dir'] . '/site/media/' . $picture) === $png, 'as the editor sends one (named by its content)');
+
+foreach ([['blog', ['blogTitle' => '合成のブログだけ']], ['none', []], ['site', ['name' => '合成のサイトだけ']]] as [$kind, $screen]) {
+    $k = makeSite($tmp . '/kind-' . $kind, $screen, null);
+    // Opened once as the entry opens it on any request (the plugins' table is made then), then asked.
+    ($k['as'])('admin', 'GET', '/api/ping');
+    $tablesBefore = tablesState($k['db']);
+    [$status, $info] = ($k['as'])('admin', 'GET', '/api/site-source');
+    check($status === 200 && $info['kind'] === $kind && tablesState($k['db']) === $tablesBefore, "a site of kind {$kind}: told, and no table made");
+    if ($kind === 'blog') {
+        ($k['as'])('admin', 'POST', '/api/pages/a1/load', ['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => '合成', 'date' => '2026-12-01']]);
+    } else {
+        ($k['as'])('admin', 'POST', '/api/pages/top/load', ['initialSource' => "<Text>合成</Text>\n"] + ($kind === 'site' ? ['meta' => ['title' => '合成', 'path' => 'index.html']] : []));
+    }
+    [$status, $kz] = ($k['as'])('admin', 'POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+    $kf = unzip($kz);
+    check($status === 200 && isset($kf[$kind === 'blog' ? 'posts/a1.wge' : 'pages/index.wge']), "{$kind}: its page in the zip: " . json_encode(array_keys($kf)));
+    $kf['pages/more.wge'] = "<Text>x</Text>\n";
+    [$status, $body] = ($k['as'])('admin', 'POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($kf))]);
+    $ki = byFile($body);
+    check(array_unique(array_column(array_filter($body['items'], static fn ($i) => $i['file'] !== 'pages/more.wge'), 'state')) === ['same'] && $ki['pages/more.wge']['state'] === ($kind === 'site' ? 'new' : 'refused'), "{$kind}: put back untouched it is the same; a new page is made only on a site of pages: " . json_encode($ki['pages/more.wge']));
+}
+
+echo 'php ' . PHP_VERSION . ' (site source): ' . $passed . ' passed, ' . count($failures) . " failed\n";
+foreach ($failures as $f) {
+    echo "  FAIL: {$f}\n";
+}
+removeTree($tmp);
+exit($failures === [] ? 0 : 1);

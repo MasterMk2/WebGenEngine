@@ -162,7 +162,7 @@ final class SiteAdmin
      * @param string $timeZone the site's time zone, for the times e-mail notices say
      * @param bool $onlyBundled the site shares the editor's origin and the operator did not allow
      *        scripts there: only WGE's own plugins' scripts run (plugins.md §9, standalone.md §8.3)
-     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool}|string
+     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, data: ?Data}|string
      */
     public static function open(
         string $packages,
@@ -252,6 +252,8 @@ final class SiteAdmin
             'design' => $design,
             'theme' => $theme,
             'copySamples' => $blog === null && $sitePages === null,
+            // The data types as Api has them, for taking the site's source out and back (site-export.md).
+            'data' => $types,
         ];
     }
 
