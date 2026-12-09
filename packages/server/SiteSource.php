@@ -79,8 +79,12 @@ final class SiteSource
         'media' => 'left',
         // What the security status moved aside (security-status.md): the server's, not the site's.
         'integrity_state' => 'left',
+        // The people's own e-mail addresses, the browsers they signed in from, and the notices sent to
+        // them (mail.md §12): someone's personal data, as the forms' messages are.
+        'user_mail' => 'left',
+        'login_devices' => 'left',
+        'mail_notices' => 'left',
     ];
-
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */
     private const MAX_SOURCE = 2_000_000;

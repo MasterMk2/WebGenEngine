@@ -71,6 +71,8 @@ $server = [...$server, 'Integrity.php', 'Security.php'];
 $server[] = 'Media.php';
 // A blog's categories and tags (docs/design/taxonomy.md).
 $server[] = 'Taxonomy.php';
+// The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
+$server = [...$server, 'Notices.php', 'Smtp.php'];
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
 $server = [...$server, 'Zip.php', 'SiteSource.php'];
 foreach ($server as $file) {
@@ -144,9 +146,18 @@ return [
     // put their name in data/reset-second-factor.txt.
     'secondFactor' => 'required',
     // The address e-mail is sent from: the notices that a contact form took a message, which admins
-    // turn on in the list of messages (docs/design/mail.md). '' is noreply@ the site's domain. An
-    // address of the site's own domain is less likely to be taken for junk.
+    // turn on in the list of messages, and those people take on their own account page (a sign-in
+    // from a new browser, requests to publish) (docs/design/mail.md). '' is smtp's user below when it
+    // is an address, else noreply@ the site's domain. An address of the site's own domain is less
+    // likely to be taken for junk.
     'mailFrom' => '',
+    // Leave it null to send with this server's own mail (PHP's mail()). Where that does not arrive,
+    // the server company's (or another) SMTP server may send instead (mail.md §16):
+    //   'smtp' => ['host' => 'smtp.example.jp', 'port' => 587, 'security' => 'starttls',
+    //              'user' => 'noreply@example.jp', 'password' => '…'],
+    // 'security' is 'starttls' (port 587) or 'tls' (port 465): it is always encrypted, and the
+    // server's certificate always checked. The password stays in this file only.
+    'smtp' => null,
 ];
 
 PHP);
@@ -207,6 +218,9 @@ WebGenEngine をレンタルサーバーに置く（docs/design/standalone.md §
 7. サーバーの管理画面で cron を 1 件、5 分ごとに登録します（docs/design/operations.md）。登録するコマンドは、
    管理者を作ったあとの画面に出ます（版の付いた PHP のパスと、public に置いた index.php のパスに --cron）。
    cron が最初に動いたことを画面が確かめるまで、設置は終わっていません。予約した公開と毎日のバックアップは cron が行います。
+
+メールは、このサーバーのメール送信機能（PHP の mail 関数）で送信します。届かないときは、settings.php の smtp に
+サーバー会社の SMTP サーバー（ホスト名・ポート・ユーザー名・パスワード）を書くと、そこから送信します（暗号化した接続だけ）。
 
 HTTPS を有効にしてから開いてください（http:// の編集画面は動きません）。
 mod_rewrite が使えないサーバーでは、編集画面が開きません。
