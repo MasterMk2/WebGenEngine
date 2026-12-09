@@ -10,6 +10,14 @@ import { markScheduled, showOperations } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 
 const $ = (id) => document.getElementById(id);
+
+// On a phone the toolbar's many ways in fold under 「メニュー」 (editor.css, 640px and less): opened,
+// they are a list of full rows to press; elsewhere the button is not shown and they stay in a line.
+$('tools-toggle').addEventListener('click', () => {
+  const open = $('tools-toggle').getAttribute('aria-expanded') !== 'true';
+  $('tools-toggle').setAttribute('aria-expanded', String(open));
+  $('tools-links').classList.toggle('open', open);
+});
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 
 // The words that differ between a blog and a site of pages.

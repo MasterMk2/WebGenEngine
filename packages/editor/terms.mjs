@@ -73,7 +73,11 @@ function row(kind, t) {
   const li = el('li', { className: 'term-row' });
   li.dataset.id = String(t.id);
   const name = el('span', { className: 'term-name', textContent: t.name });
-  if (kind === 'category') name.style.paddingInlineStart = `${Math.min(t.depth ?? 0, 6) * 1.25}em`;
+  // A category under another: the whole row in by its depth, its address and buttons too (editor.css).
+  if (kind === 'category' && (t.depth ?? 0) > 0) {
+    li.classList.add('term-child');
+    li.style.setProperty('--depth', String(Math.min(t.depth, 6)));
+  }
   const address = addressShown(t, inSite);
   const where = t.published > 0 && siteUrl
     ? el('a', { className: 'post-path', href: new URL(address.slice(1), siteUrl).href, target: '_blank', rel: 'noopener', textContent: address })
@@ -86,7 +90,8 @@ function row(kind, t) {
   const remove = el('button', { type: 'button', className: 'danger needs-publish', textContent: '削除' });
   remove.setAttribute('aria-label', `${KIND[kind].word}「${t.name}」を削除`);
   remove.addEventListener('click', () => removeTerm(kind, t, remove));
-  side.append(edit, remove);
+  // Together, so that on a phone they keep a line of their own in every row.
+  side.append(el('span', { className: 'term-actions' }, edit, remove));
   li.append(name, side);
   if (t.description) li.append(el('p', { className: 'term-description', textContent: t.description }));
   return li;
@@ -137,6 +142,7 @@ function openEdit(kind, t, li) {
     const res = await call(`/terms/${t.id}`, { name: n, description: d, ...(parent ? { parent: parent.value === '' ? null : Number(parent.value) } : {}) });
     save.disabled = false;
     if (!res.ok) {
+      status('');
       problem.textContent = said(res, '保存できませんでした。もう一度押してください。');
       if (res.reason === 'not-found') await load();
       return;
@@ -149,14 +155,43 @@ function openEdit(kind, t, li) {
   name.focus();
 }
 
+// Asks in a window of the page's own, as the other screens do (not the browser's confirm()): what
+// changes, then 「削除」 or 「キャンセル」, the latter first under the keyboard. True when 削除 was pressed.
+function askDelete(title, lines) {
+  return new Promise((resolve) => {
+    const d = el('dialog', { className: 'signin-dialog' });
+    d.setAttribute('aria-labelledby', 'term-delete-title');
+    const yes = el('button', { type: 'button', className: 'danger', textContent: '削除' });
+    const no = el('button', { type: 'button', textContent: 'キャンセル' });
+    d.append(el('h2', { id: 'term-delete-title', textContent: title }), ...lines.map((l) => el('p', { textContent: l })), el('div', { className: 'signin-buttons' }, yes, no));
+    let answer = false;
+    yes.addEventListener('click', () => {
+      answer = true;
+      d.close();
+    });
+    no.addEventListener('click', () => d.close());
+    d.addEventListener('close', () => {
+      d.remove();
+      resolve(answer);
+    });
+    document.body.append(d);
+    d.showModal();
+    no.focus();
+  });
+}
+
 // Deleting cannot be undone (no trash): it says what changes, and asks first.
 async function removeTerm(kind, t, button) {
   const children = kind === 'category' && lists.categories.some((c) => c.parent === t.id);
-  const lines = [`${KIND[kind].word}「${t.name}」を削除しますか？`];
+  const lines = [];
   if (t.posts > 0) lines.push(`記事 ${t.posts} 件に付いている、この${KIND[kind].word}も解除されます。`);
   if (children) lines.push('この下のカテゴリーは、1 つ上の階層に移ります。');
   lines.push('削除は元に戻せません。');
-  if (!window.confirm(lines.join('\n'))) return;
+  const sure = await askDelete(`${KIND[kind].word}「${t.name}」を削除しますか？`, lines);
+  if (!sure) {
+    button.focus();
+    return;
+  }
   button.disabled = true;
   const res = await call(`/terms/${t.id}/delete`, {});
   await load();
@@ -180,6 +215,7 @@ function maker(kind, form, input, problem, extra) {
     const res = await call('/terms', { kind, name, ...extra() });
     button.disabled = false;
     if (!res.ok) {
+      status('');
       problem.textContent = said(res, '追加できませんでした。もう一度押してください。');
       input.setAttribute('aria-invalid', 'true');
       input.focus();
@@ -208,6 +244,8 @@ if (ping.ok === false) {
   status(said(ping, 'サーバーに接続できません。しばらくしてから開き直してください。'), 'error');
 } else {
   showAccount(ping.account);
+  // A writer sees the lists only (.needs-publish): said why, so the missing buttons are not looked for.
+  $('read-only').hidden = !(Array.isArray(ping.account?.can) && !ping.account.can.includes('publish'));
   inSite = ping.site === true;
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) siteUrl = ping.siteUrl.replace(/\/?$/, '/');
   const name = typeof ping.blogTitle === 'string' ? ping.blogTitle : '';

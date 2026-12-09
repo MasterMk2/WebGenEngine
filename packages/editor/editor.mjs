@@ -2915,12 +2915,19 @@ function uploadControl(path) {
 // it loads; a size left from the picture this one replaces would be wrong, so it goes when none comes.
 function putImage(path, res) {
   const size = (v) => (Number.isInteger(v) && v >= 1 && v <= 20000 ? String(v) : null);
-  apply((doc) => {
+  // What it says goes by what was there: a picture (a sample too) is replaced, and alt text already
+  // typed is to be checked against the new one rather than asked for again.
+  const before = nodeAt(state.doc, path)?.props ?? {};
+  const replaced = typeof before.src === 'string' && before.src !== '';
+  const hasAlt = typeof before.alt === 'string' && before.alt.trim() !== '';
+  const done = apply((doc) => {
     sf.edit.setProp(doc, path, 'src', res.src);
     sf.edit.setProp(doc, path, 'width', size(res.width));
     sf.edit.setProp(doc, path, 'height', size(res.height));
   }, path);
-  status('画像を挿入しました。代替テキストも入力してください', 'ok');
+  if (!done) return;
+  const what = replaced ? '画像を置き換えました' : '画像を挿入しました';
+  status(!hasAlt ? `${what}。代替テキストも入力してください` : replaced ? `${what}。代替テキストが新しい画像に合っているか確認してください` : what, 'ok');
 }
 
 // Sends a PDF; its answer ({ src }), or null after saying why it was not taken.

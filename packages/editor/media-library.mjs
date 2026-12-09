@@ -283,6 +283,8 @@ export async function mediaPage({ root, line, canDelete = null }) {
       facts,
       uses,
       mayDelete && why !== null ? h('p', { class: 'posts-hint', id: 'media-cannot', text: why }) : null,
+      // A writer sees no button: said why, so it is not looked for.
+      deletable && canDelete === false ? h('p', { class: 'posts-hint', text: 'ファイルを完全に削除できるのは、編集者と管理者です。' }) : null,
       said,
       actions);
     const shut = () => {
@@ -295,9 +297,9 @@ export async function mediaPage({ root, line, canDelete = null }) {
       e.preventDefault();
       shut();
     });
-    // Asked in place (no second window): the question, then 「削除」 or 「キャンセル」.
+    // Asked in place (no second window): the question, then 「完全に削除」 or 「キャンセル」.
     remove.addEventListener('click', () => {
-      const yes = h('button', { type: 'button', class: 'danger', text: '削除' });
+      const yes = h('button', { type: 'button', class: 'danger', text: '完全に削除' });
       const no = h('button', { type: 'button', text: 'キャンセル' });
       const question = text('p', 'media-question', deleteQuestion(f));
       actions.replaceChildren(yes, no);
@@ -314,7 +316,7 @@ export async function mediaPage({ root, line, canDelete = null }) {
         if (res.ok === true) {
           shut();
           await load();
-          status(line, `「${shownName(f)}」を削除しました。`, 'ok');
+          status(line, `「${shownName(f)}」を完全に削除しました。`, 'ok');
           tiles.firstTile()?.focus();
           return;
         }
@@ -327,7 +329,7 @@ export async function mediaPage({ root, line, canDelete = null }) {
         }
         yes.disabled = false;
         no.disabled = false;
-        status(said, typeof res.message === 'string' && res.message !== '' ? res.message : '削除できませんでした。もう一度試してください。', 'error');
+        status(said, typeof res.message === 'string' && res.message !== '' ? res.message : '完全に削除できませんでした。もう一度試してください。', 'error');
       });
       no.focus();
     });

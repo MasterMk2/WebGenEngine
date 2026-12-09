@@ -3,7 +3,7 @@
 // is. Loaded by editor.mjs only for a post, and only when the server answers /api/terms: a front that
 // does not pass this file or that way leaves the editor as it was.
 
-import { MAX_ON_POST, splitTagNames, tagNamed, tagSuggestions, termProblem } from './terms-core.mjs';
+import { MAX_ON_POST, splitTagNames, tagNamed, tagNamesProblem, tagSuggestions, termProblem } from './terms-core.mjs';
 
 const headers = { 'content-type': 'application/json', 'x-wge-request': '1' };
 
@@ -163,7 +163,9 @@ export async function termsPanel({ pageId, initial, status, published, canPublis
     const names = splitTagNames(input.value);
     hint.textContent = '';
     if (names.length === 0) {
-      hint.textContent = 'タグの名前を入力してください（1 行・80 文字以内。, で区切ると一度に複数）。';
+      // The status line's last words (「…を保存しました」) are not about this: they go.
+      status('');
+      hint.textContent = tagNamesProblem(input.value);
       return;
     }
     const ids = [...chosen.tags];

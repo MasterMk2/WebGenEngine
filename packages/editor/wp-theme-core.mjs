@@ -79,6 +79,9 @@ function shapeProblem(root) {
   return null;
 }
 
+// What to do instead, after a file that is not one to read.
+const PICK_AGAIN = 'テーマのフォルダにある theme.json か、styles フォルダの .json を選んでください。';
+
 /**
  * One file's text read: { name, kind, title, data } where kind is "theme" (theme.json), "style" (a
  * style variation: it has a title) or "block-style" (a style for some blocks only: blockTypes), or
@@ -90,12 +93,12 @@ export function readFile(name, text) {
   try {
     data = JSON.parse(text);
   } catch {
-    return { name: shown, why: `${shown} は JSON の形式ではありません。` };
+    return { name: shown, why: `${shown} は JSON の形式ではありません。${PICK_AGAIN}` };
   }
-  if (!isObject(data)) return { name: shown, why: `${shown} は WordPress のテーマのファイルではありません。` };
+  if (!isObject(data)) return { name: shown, why: `${shown} は WordPress のテーマのファイルではありません。${PICK_AGAIN}` };
   const problem = shapeProblem(data);
   if (problem !== null) return { name: shown, why: `${shown} ${problem}` };
-  if (!isObject(data.settings) && !isObject(data.styles)) return { name: shown, why: `${shown} は WordPress のテーマのファイルではありません。` };
+  if (!isObject(data.settings) && !isObject(data.styles)) return { name: shown, why: `${shown} は WordPress のテーマのファイルではありません。${PICK_AGAIN}` };
   const title = typeof data.title === 'string' && data.title.trim() !== '' ? shortName(data.title.trim()) : null;
   const kind = data.blockTypes !== undefined ? 'block-style' : title !== null ? 'style' : 'theme';
   return { name: shown, kind, title, data };
@@ -502,7 +505,8 @@ function propWords(rest) {
 function valueWords(v) {
   if (v === undefined || v === null || typeof v === 'object') return '';
   const ref = presetRef(v);
-  if (ref !== null) return `「${ref.slug}」`;
+  // WordPress's own name of the preset, labelled as the screens label such names (wording.md, after §3.5).
+  if (ref !== null) return `設定名: ${ref.slug}`;
   const s = String(v);
   return s.length > 20 ? '' : s;
 }
@@ -700,7 +704,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   // The palette's colours no role took, or that could not be read.
   for (const p of palette) {
     if (used.has(key(p.path))) continue;
-    if (p.hex) tell('color', `${p.name}（${p.hex}）`, 'WGE の色の役割に割り当てていません', 'ページの中で使われていれば、ページのインポート（今後の版）で扱います。', [p.path], p.hex);
+    if (p.hex) tell('color', `${p.name}（${p.hex}）`, 'WebGenEngine の色の役割に割り当てていません', 'ページの中で使われていれば、ページのインポート（今後の版）で扱います。', [p.path], p.hex);
     else tell('color', p.name, p.problem, '', [p.path]);
   }
 
@@ -762,7 +766,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   }
   const unusedSizes = sizePresets.filter((x) => !used.has(key(x.path)));
   if (unusedSizes.length > 0) {
-    tell('size', `使わなかった文字サイズ: ${unusedSizes.map((x) => `「${x.name}」`).join('・')}`, 'WGE の文字サイズは 3 段階（小さい文字・本文の文字・大きい文字）です', '見出しの大きさは、まだテーマで変えられません。', unusedSizes.map((x) => x.path));
+    tell('size', `使わなかった文字サイズ: ${unusedSizes.map((x) => `「${x.name}」`).join('・')}`, 'WebGenEngine の文字サイズは 3 段階（小さい文字・本文の文字・大きい文字）です', '見出しの大きさは、まだテーマで変えられません。', unusedSizes.map((x) => x.path));
   }
 
   // ---- spaces
@@ -813,9 +817,9 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     put(`space.${k}`, x.value, `WordPress の余白の段階「${x.name}」${x.generated ? '（余白の比率から作った値）' : ''}${approxWords(x)}`, [x.path], x.approx);
   }
   const unusedSteps = steps.filter((x) => !x.generated && !used.has(key(x.path)) && !reported.has(key(x.path)));
-  if (unusedSteps.length > 0) tell('space', `使わなかった余白の段階: ${unusedSteps.map((x) => `「${x.name}」`).join('・')}`, 'WGE の余白は 6 段階（ごく小〜最大）です', '', unusedSteps.map((x) => x.path));
+  if (unusedSteps.length > 0) tell('space', `使わなかった余白の段階: ${unusedSteps.map((x) => `「${x.name}」`).join('・')}`, 'WebGenEngine の余白は 6 段階（ごく小〜最大）です', '', unusedSteps.map((x) => x.path));
   const pad = get(data, ['styles', 'spacing', 'padding']);
-  if (pad !== undefined) tell('space', 'サイトの左右の余白', 'WGE では、セクションの左右の余白が余白「中」と共通です', '必要なら詳細設定で余白「中」を調整してください。', [['styles', 'spacing', 'padding']]);
+  if (pad !== undefined) tell('space', 'サイトの左右の余白', 'WebGenEngine では、セクションの左右の余白が余白「中」と共通です', '必要なら詳細設定で余白「中」を調整してください。', [['styles', 'spacing', 'padding']]);
 
   // ---- widths
   let normal = null;
@@ -846,8 +850,8 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     }
     const l = raw === null ? { problem: '4 隅の丸みが違うためインポートできません' } : readLength(raw);
     if (l.problem) tell('space', 'ボタンの角の丸み', l.problem, '詳細設定の「角の丸み」で入力してください。', [radiusPath]);
-    else if (l.px === null) tell('space', `ボタンの角の丸み（${l.value}）`, '% の丸みは、カードなどにも効く WGE の角の丸みには使いませんでした', '', [radiusPath]);
-    else if (l.px > MAX_RADIUS_PX) tell('space', `ボタンの角の丸み（${shortName(String(raw))}）`, '大きいため、カード・表などにも効く WGE の角の丸みには使いませんでした', '', [radiusPath]);
+    else if (l.px === null) tell('space', `ボタンの角の丸み（${l.value}）`, '% の丸みは、カードなどにも効く WebGenEngine の角の丸みには使いませんでした', '', [radiusPath]);
+    else if (l.px > MAX_RADIUS_PX) tell('space', `ボタンの角の丸み（${shortName(String(raw))}）`, '大きいため、カード・表などにも効く WebGenEngine の角の丸みには使いませんでした', '', [radiusPath]);
     else {
       use(radiusPath);
       put('radius', l.value, `WordPress のボタンの角の丸み${approxWords(l)}`, [radiusPath], l.approx);
@@ -861,7 +865,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     if (Number.isFinite(r) && r >= 1 && r < 4) {
       use(lhPath);
       put('font.lineHeight', fmt(r), 'WordPress の本文の行間', [lhPath]);
-    } else tell('element', `本文の行間（${valueWords(lh)}）`, 'WGE の行間は、単位の無い 1〜3.99 の数です', '詳細設定の「本文の行間」で入力してください。', [lhPath]);
+    } else tell('element', `本文の行間（${valueWords(lh)}）`, 'WebGenEngine の行間は、単位の無い 1〜3.99 の数です', '詳細設定の「本文の行間」で入力してください。', [lhPath]);
   }
   const weightPath = get(data, [...BUTTON, 'typography', 'fontWeight']) !== undefined ? [...BUTTON, 'typography', 'fontWeight'] : get(data, [...BLOCK_BUTTON, 'typography', 'fontWeight']) !== undefined ? [...BLOCK_BUTTON, 'typography', 'fontWeight'] : null;
   if (weightPath !== null) {
@@ -870,7 +874,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
     if (value !== null) {
       use(weightPath);
       put('font.buttonWeight', value, 'WordPress のボタンの文字の太さ', [weightPath]);
-    } else tell('element', `ボタンの文字の太さ（${valueWords(get(data, weightPath))}）`, 'WGE の太さは 100〜900 の 100 刻みです', '詳細設定の「ボタンの文字の太さ」で選んでください。', [weightPath]);
+    } else tell('element', `ボタンの文字の太さ（${valueWords(get(data, weightPath))}）`, 'WebGenEngine の太さは 100〜900 の 100 刻みです', '詳細設定の「ボタンの文字の太さ」で選んでください。', [weightPath]);
   }
 
   // ---- fonts: said, not written (theme-import.md §3.5)
@@ -950,7 +954,7 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   for (const s of sets) {
     if (s.value !== '' && refused(s.key, s.value)) {
       s.paths.forEach((p) => used.delete(key(p)));
-      tell('other', `${s.key}（${s.value}）`, 'WGE のテーマの値の形にできませんでした', '詳細設定で入力してください。', s.paths);
+      tell('other', `${s.value}（設定名: ${s.key}）`, 'WebGenEngine のテーマの値の形にできませんでした', '詳細設定で入力してください。', s.paths);
       continue;
     }
     // A colour WordPress has nothing for, that the draft does not have either: nothing changes.
@@ -1040,7 +1044,7 @@ function reportRest(data, used, reported, tell) {
     };
     switch (make) {
       case 'gradients':
-        tell('color', `グラデーション ${count(ls, 4)} 個`, 'WGE のテーマにはグラデーションがありません', '', paths);
+        tell('color', `グラデーション ${count(ls, 4)} 個`, 'WebGenEngine のテーマにはグラデーションがありません', '', paths);
         break;
       case 'duotone':
         tell('color', `デュオトーン ${count(ls, 4)} 個`, '画像の色の加工はインポートしません', '', paths);
@@ -1051,25 +1055,25 @@ function reportRest(data, used, reported, tell) {
         break;
       }
       case 'shadow':
-        tell('other', '影の設定', 'WGE の影は、カードの影の有無だけです', '詳細設定の「カードの影」で選べます。', paths);
+        tell('other', '影の設定', 'WebGenEngine の影は、カードの影の有無だけです', '詳細設定の「カードの影」で選べます。', paths);
         break;
       case 'custom':
-        tell('other', `テーマ独自の値（custom）${count(ls, 3)} 件`, 'テーマ独自の値はインポートしません', '', paths);
+        tell('other', `テーマ独自の値 ${count(ls, 3)} 件（設定名: custom）`, 'テーマ独自の値はインポートしません', '', paths);
         break;
       case 'settingsBlocks':
         tell('editor', `ブロックごとの設定 ${count(ls, 3)} 件`, 'WordPress の編集画面でブロックに出す設定です。見た目には効きません', '', paths);
         break;
       case 'editor':
-        tell('editor', [...new Set(ls.map((l) => l.path.slice(1, 3).join('.')))].slice(0, 12).join('・'), 'WordPress の編集画面の動きを決める設定です。見た目には効きません', '', paths);
+        tell('editor', `編集画面の設定（設定名: ${[...new Set(ls.map((l) => l.path.slice(1, 3).join('.')))].slice(0, 12).join('・')}）`, 'WordPress の編集画面の動きを決める設定です。見た目には効きません', '', paths);
         break;
       case 'blocks': {
         const names = prefixes(ls, 3).map((x) => x[2]);
-        tell('block', `${names.length} 件: ${names.slice(0, 12).join('・')}${names.length > 12 ? ' など' : ''}`, 'ブロックごとの見た目は、WGE では部品ごとに決まっています', 'ページのインポート（今後の版）で、部品の設定に対応するものは変換します。', paths);
+        tell('block', `ブロック ${names.length} 種類（設定名: ${names.slice(0, 12).join('・')}${names.length > 12 ? ' など' : ''}）`, 'ブロックごとの見た目は、WebGenEngine では部品ごとに決まっています', 'ページのインポート（今後の版）で、部品の設定に対応するものは変換します。', paths);
         break;
       }
       case 'element': {
         const el = ls[0].path[2];
-        tell('element', `${ELEMENT_WORDS[el] ?? el}: ${props(3)}`, 'WGE ではまだテーマで変えられない項目です', '', paths);
+        tell('element', `${ELEMENT_WORDS[el] ?? el}: ${props(3)}`, 'WebGenEngine ではまだテーマで変えられない項目です', '', paths);
         break;
       }
       case 'variations':
@@ -1079,13 +1083,13 @@ function reportRest(data, used, reported, tell) {
         tell('other', '追加 CSS', '公開ページに任意の CSS を入れないため、インポートしません', '', paths);
         break;
       case 'styles':
-        tell('element', `ページ全体: ${props(1)}`, 'WGE ではまだテーマで変えられない項目です', '', paths);
+        tell('element', `ページ全体: ${props(1)}`, 'WebGenEngine ではまだテーマで変えられない項目です', '', paths);
         break;
       case 'template':
-        tell('template', `${ls[0].path[0]}（${count(ls, 2)} 件）`, 'テンプレート・パターンは、次の段階でヘッダー・フッターなどの変換に使います', '', paths);
+        tell('template', `テンプレート・パターン ${count(ls, 2)} 件（設定名: ${ls[0].path[0]}）`, 'テンプレート・パターンは、次の段階でヘッダー・フッターなどの変換に使います', '', paths);
         break;
       default:
-        tell('other', `知らない項目「${shortName(String(ls[0].path[0]))}」`, 'インポートしません', '', paths);
+        tell('other', `知らない項目（設定名: ${shortName(String(ls[0].path[0]))}）`, 'インポートしません', '', paths);
     }
   }
 }
