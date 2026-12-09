@@ -316,7 +316,8 @@ if (in_array('--no-fileowner', $argv, true)) {
     [$status, $got] = step("{$n}/{$nameN}", ['do' => 'state'], $browserN);
     $owner = array_values(array_filter($got['checks'] ?? [], static fn (array $c): bool => $c['id'] === 'owner'));
     check($status === 200 && ($got['proven'] ?? null) === true && ($owner[0]['state'] ?? '') === 'warn' && ($got['blocking'] ?? null) === false, "N: the checks say whose a folder is cannot be told, and go on ({$status}): " . json_encode(array_column($got['checks'] ?? [], 'state', 'id')));
-    [$status, $got] = step("{$n}/{$nameN}", ['do' => 'site', 'editorUrl' => "{$n}/", 'siteUrl' => "{$n}/", 'site' => ['path' => 'n/public_html']], $browserN);
+    // (The site's address only needs to be another place than the editor's: nothing here fetches it.)
+    [$status, $got] = step("{$n}/{$nameN}", ['do' => 'site', 'editorUrl' => "{$n}/", 'siteUrl' => 'http://127.0.0.1:8079/', 'site' => ['path' => 'n/public_html']], $browserN);
     check($status === 200 && ($got['progress']['inside'] ?? null) === true && glob('/srv/wge/n/wge-*') === [] && count(glob('/srv/wge/n/cms/wge-*/.wge-installing') ?: []) === 1, "N: WebGenEngine's folder goes inside, not in the folder of root's anyone may write ({$status} " . ($got['reason'] ?? '') . ')');
     finish(' (fileowner disabled)');
 }
@@ -425,10 +426,20 @@ foreach ($bad as $reason => $pick) {
     [$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => "{$e}/", 'siteUrl' => "{$siteE}/", 'site' => $pick], $browserE);
     check($status === 400 && ($got['reason'] ?? '') === trim($reason), "E: the site's folder " . json_encode($pick) . " is refused ({$status} " . ($got['reason'] ?? '') . ')');
 }
-foreach (['http://example.com/', 'javascript:alert(1)', 'https://example.com/a b/', 'https://example.com/../x/', ''] as $url) {
+// The site's addresses refused, each with words that say what is taken: the form (and, on this
+// computer, http://localhost too), http:// for a host on the net, the editor's own address or one under it.
+$refusedUrls = [
+    'javascript:alert(1)' => 'site-url', 'ftp://example.com/' => 'site-url', 'https://example.com/a b/' => 'site-url', 'https://example.com/../x/' => 'site-url', '' => 'site-url',
+    'http://example.com/' => 'site-url-http',
+    "{$e}/" => 'site-url-editor', "{$e}/blog/" => 'site-url-editor', 'https://localhost:8091/' => 'site-url-editor', 'HTTP://LOCALHOST:8091/news' => 'site-url-editor',
+];
+foreach ($refusedUrls as $url => $reason) {
     [$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => "{$e}/", 'siteUrl' => $url, 'site' => ['id' => $siteChoice]], $browserE);
-    check($status === 400 && ($got['reason'] ?? '') === 'site-url', "E: the site's address {$url} is refused ({$status})");
+    $said = (string) ($got['message'] ?? '');
+    $words = ['site-url' => str_contains($said, 'https://') && str_contains($said, 'http://localhost'), 'site-url-http' => str_contains($said, 'SSL'), 'site-url-editor' => str_contains($said, "{$e}/")][$reason];
+    check($status === 400 && ($got['reason'] ?? '') === $reason && $words, "E: the site's address " . json_encode($url) . " is refused, saying what is taken ({$status} " . ($got['reason'] ?? '') . ": {$said})");
 }
+check(glob('/srv/wge/e/wge-*') === [], 'E: nothing made for the site\'s addresses refused');
 foreach (['http://evil.example/', "{$e}/cms/", 'http://localhost:8092/'] as $url) {
     [$status, $got] = step($urlE, ['do' => 'site', 'editorUrl' => $url, 'siteUrl' => "{$siteE}/", 'site' => ['id' => $siteChoice]], $browserE);
     check($status === 400 && ($got['reason'] ?? '') === 'editor-url', "E: an editor's address not this one ({$url}) is refused ({$status})");
@@ -637,7 +648,8 @@ $nameJ = nameOf($browserJ);
 rename('/srv/wge/j/web/cms/wge-install.php', "/srv/wge/j/web/cms/{$nameJ}");
 mkdir('/srv/wge/j/web/site');
 chown('/srv/wge/j/web/site', 'www-data');
-[$status, $got] = step("{$j}/{$nameJ}", ['do' => 'site', 'editorUrl' => "{$j}/", 'siteUrl' => "{$j}/site/", 'site' => ['path' => 'j/web/site']], $browserJ);
+// (The site's address only needs to be another place than the editor's: nothing here fetches it.)
+[$status, $got] = step("{$j}/{$nameJ}", ['do' => 'site', 'editorUrl' => "{$j}/", 'siteUrl' => 'http://127.0.0.1:8098/site/', 'site' => ['path' => 'j/web/site']], $browserJ);
 check($status === 200 && ($got['progress']['inside'] ?? null) === true && count(glob('/srv/wge/j/web/cms/wge-*/.wge-installing') ?: []) === 1 && glob('/srv/wge/j/web/wge-*') === [],
     "J: web/ may be written, but is a public folder's name: WebGenEngine's folder goes inside, where the browser tries it ({$status})");
 check(is_string($got['progress']['probes']['home'] ?? null), 'J: and the browser is asked to try it');
@@ -653,13 +665,13 @@ rename('/srv/wge/k/cms/wge-install.php', "/srv/wge/k/cms/{$nameK}");
 [$status, $got] = step("{$k}/{$nameK}", ['do' => 'state'], $browserK);
 $labelsK = array_column($got['sites'] ?? [], 'label');
 check(in_array('k/public_html', $labelsK, true) && !in_array('k/other/public_html', $labelsK, true), 'K: another\'s public folder is not offered, even where PHP may write: ' . json_encode($labelsK));
-[$status, $got] = step("{$k}/{$nameK}", ['do' => 'site', 'editorUrl' => "{$k}/", 'siteUrl' => "{$k}/", 'site' => ['path' => 'k/other/public_html']], $browserK);
+[$status, $got] = step("{$k}/{$nameK}", ['do' => 'site', 'editorUrl' => "{$k}/", 'siteUrl' => 'http://127.0.0.1:8089/', 'site' => ['path' => 'k/other/public_html']], $browserK);
 check($status === 400 && ($got['reason'] ?? '') === 'site-owner', "K: nor taken when given ({$status} " . ($got['reason'] ?? '') . ')');
 $siteK = null;
 foreach (step("{$k}/{$nameK}", ['do' => 'state'], $browserK)[1]['sites'] ?? [] as $s) {
     $siteK = $s['label'] === 'k/public_html' ? $s['id'] : $siteK;
 }
-[$status, $got] = step("{$k}/{$nameK}", ['do' => 'site', 'editorUrl' => "{$k}/", 'siteUrl' => "{$k}/", 'site' => ['id' => $siteK]], $browserK);
+[$status, $got] = step("{$k}/{$nameK}", ['do' => 'site', 'editorUrl' => "{$k}/", 'siteUrl' => 'http://127.0.0.1:8089/', 'site' => ['id' => $siteK]], $browserK);
 check($status === 200 && ($got['progress']['inside'] ?? null) === true && glob('/srv/wge/k/wge-*') === [], "K: the folder above is root's, though anyone may write it: WebGenEngine's folder goes inside ({$status})");
 step("{$k}/{$nameK}", ['do' => 'reset'], $browserK);
 // A state file marked over that its request could not delete (left at its name): the next request
