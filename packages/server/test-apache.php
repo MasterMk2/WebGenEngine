@@ -500,6 +500,21 @@ foreach (['data/site.json' => '画面で作った店', 'data/theme.json' => '7a3
 check($code === 0 && str_contains($out, 'wrote 1') && str_contains($html, '画面で作った店'), "D: index.php --rebuild writes the site the screen made: {$out}");
 [$code, $out] = cli(["/var/www/d/cms/index.php", '--cron']);
 check($code === 0, "D: and cron runs ({$code} {$out})");
+// The uploaded files listed (docs/design/media.md), in the files for a rental server: a PDF uploaded with
+// its name, listed with where each is used; one nothing uses taken away, from the site at once; the icon not.
+$pdfD = "%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n";
+[$status, , $body] = http('POST', "{$d}/api/media", ['data' => base64_encode($pdfD), 'kind' => 'document', 'name' => '申込書.pdf'], $asD);
+$pdfFileD = basename((string) (json_decode($body, true)['src'] ?? ''));
+[$pdfStatus] = http('GET', "{$siteD}/media/{$pdfFileD}");
+[$listStatus, , $body] = http('GET', "{$d}/api/media", null, $asD);
+$listedD = array_column(json_decode($body, true)['files'] ?? [], null, 'file');
+check($status === 200 && $pdfStatus === 200 && $listStatus === 200 && ($listedD[$pdfFileD]['name'] ?? null) === '申込書.pdf' && ($listedD[basename($iconD)]['settings'] ?? null) === ['icon'], "D: the uploaded files are listed with their names, the icon as the settings' ({$status} {$pdfStatus} {$listStatus})");
+[$status, , $body] = http('POST', "{$d}/api/media/" . basename($iconD) . '/delete', [], $asD);
+[$iconStatus] = http('GET', $siteD . $iconD);
+check($status === 409 && (json_decode($body, true)['reason'] ?? null) === 'in-use' && $iconStatus === 200, "D: the icon in use is not taken away ({$status} {$iconStatus})");
+[$status] = http('POST', "{$d}/api/media/{$pdfFileD}/delete", [], $asD);
+[$pdfStatus] = http('GET', "{$siteD}/media/{$pdfFileD}");
+check($status === 200 && $pdfStatus === 404, "D: the PDF nothing uses is taken away, and the site no more has it ({$status} {$pdfStatus})");
 // Search Console's token and Google Analytics (docs/design/analytics.md), the site on an origin of its
 // own: written, and Apache serves the site's file as the pages' hash says. Taken away again after.
 [, , $body] = http('GET', "{$d}/api/settings", null, $asD);
