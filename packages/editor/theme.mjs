@@ -134,7 +134,7 @@ function render() {
   inputs = {};
   tried = false;
   const notes = [editionNote(edition, '色・スタイル')];
-  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このサイトの色・スタイルを読み込めませんでした（${loaded.problem}）。既定の色・スタイルを表示しています。保存すると、この画面の内容で置き換えます。`));
+  if (loaded.problem !== null) notes.push(text('p', 'edition-note problem', `このサイトの色・スタイルを読み込めませんでした（詳細: ${loaded.problem}）。既定の色・スタイルを表示しています。保存すると、この画面の内容で置き換えます。`));
   else if (loaded.theme === null) notes.push(text('p', 'edition-note', '現在は既定の色・スタイルです。保存すると、このサイトの色・スタイルになります。'));
   $('notes').replaceChildren(...notes);
   const groups = themeGroups(schema);
@@ -243,7 +243,7 @@ async function save(event) {
   if (res.ok === true) {
     const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開中のページ ${res.rewrote} 件を更新しました。` : '';
     const theme = res.theme !== null && typeof res.theme === 'object' ? res.theme : sent;
-    if (typeof res.unserved === 'string') saved(theme, res.hash ?? null, `色・スタイルを保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    if (typeof res.unserved === 'string') saved(theme, res.hash ?? null, `色・スタイルを保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
     else saved(theme, res.hash ?? null, `色・スタイルを保存しました。${rewrote}`);
     return;
   }

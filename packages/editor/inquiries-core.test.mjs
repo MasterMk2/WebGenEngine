@@ -36,7 +36,7 @@ test('a reply link only to a plain e-mail address', () => {
 test('the line in the list and the title of one', () => {
   const line = listLine({ who: '', pageTitle: 'お問い合わせ', form: 'inquiry', at: new Date(2026, 0, 1, 10, 0).getTime(), summary: '内容' });
   assert.equal(line.who, '（名前やメールアドレスの欄なし）');
-  assert.equal(line.where, '2026年1月1日 10:00・ページ「お問い合わせ」のフォーム inquiry');
+  assert.equal(line.where, '2026年1月1日 10:00・ページ「お問い合わせ」のフォーム「inquiry」');
   assert.equal(titleOf([{ type: 'select', value: '見学' }, { type: 'email', value: 'a@example.com' }]), 'a@example.com');
   assert.equal(titleOf([{ type: 'text', value: '' }]), 'お問い合わせ');
 });

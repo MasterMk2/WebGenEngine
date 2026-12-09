@@ -104,6 +104,8 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
+// The uploaded files listed to be chosen again (media.md).
+require __DIR__ . '/Media.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;

@@ -702,7 +702,7 @@ async function save() {
   if (res.ok === true) {
     const rewrote = Number.isInteger(res.rewrote) && res.rewrote > 0 ? `公開中のページ ${res.rewrote} 件を更新しました。` : '';
     const types = res.types !== null && typeof res.types === 'object' ? res.types : null;
-    if (typeof res.unserved === 'string') saved(types, res.hash ?? null, `データの種類を保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
+    if (typeof res.unserved === 'string') saved(types, res.hash ?? null, `データの種類を保存しましたが、このサイトのほかのファイルに誤りがあるため、今はエディタでこのサイトを開けません（詳細: ${res.unserved}）。サーバー管理者に連絡してください。`, 'warn');
     else saved(types, res.hash ?? null, `データの種類を保存しました。${rewrote}`);
     return;
   }
@@ -762,7 +762,7 @@ $('add-type').addEventListener('click', () => {
 
 function drawNotes() {
   const list = [editionNote(edition, 'データの種類')];
-  if (loaded.problem !== null) list.push(text('p', 'edition-note problem', `このサイトのデータの種類の設定ファイルにエラーがあるため、現在このサイトを開けません（${loaded.problem}）。修正して保存すると、設定ファイルを置き換えます。`));
+  if (loaded.problem !== null) list.push(text('p', 'edition-note problem', `このサイトのデータの種類の設定ファイルにエラーがあるため、現在このサイトを開けません（詳細: ${loaded.problem}）。修正して保存すると、設定ファイルを置き換えます。`));
   $('notes').replaceChildren(...list);
   $('plugins').hidden = loaded.plugins.length === 0;
   $('plugins').textContent = `プラグインのデータの種類（ここでは編集できません）: ${loaded.plugins.map((p) => p.label).join('、')}`;

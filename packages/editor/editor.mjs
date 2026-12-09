@@ -10,7 +10,7 @@ import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
 import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, youtubeEmbedFrom } from './posts-core.mjs';
-import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
+import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
@@ -102,6 +102,9 @@ const fontsUi = await Promise.all([import('./design-core.mjs'), import('../sourc
 const insertUi = await Promise.all([import('./insert-menu.mjs'), import('./patterns.mjs')])
   .then(([menu, patterns]) => ({ menu, patterns }))
   .catch(() => null);
+// The uploaded files to choose again (docs/design/media.md): a module of its own, loaded so that a front
+// which passes the editor's files one by one, and not this one yet, leaves the fields as they were.
+const mediaUi = await import('./media-library.mjs').catch(() => null);
 // The layout check (docs/design/align.md §3): a module of its own, loaded the same way; without it the
 // toolbar's button stays hidden.
 const alignUi = await import('./align-core.mjs').catch(() => null);
@@ -1335,6 +1338,16 @@ function fillLinkBox(href) {
       picker.input.focus();
     });
     actions.append(button('PDF を選択…', () => file.click()), file);
+    // A PDF uploaded before (media.md §4.2): put in the box, set with the box's own button as one sent now.
+    if (mediaUi) {
+      actions.append(button('メディアから選択…', async (e) => {
+        const chosen = await mediaUi.chooseMedia({ kind: 'document', current: picker.read(), opener: e.currentTarget });
+        if (!chosen) return;
+        picker.set(chosen.src);
+        status('PDF を選択しました。「' + ok.textContent + '」で設定します', 'ok');
+        picker.input.focus();
+      }));
+    }
   }
   if (existing) actions.append(button('リンクを解除', removeLink));
   actions.append(button('キャンセル', () => closeLinkBox(true)));
@@ -2874,24 +2887,35 @@ function uploadControl(path) {
       status('画像が大きすぎます（2.5MB まで）。小さくしてから選んでください', 'error');
       return;
     }
-    const res = await postJson('../api/media', { data: await base64Of(blob) });
+    const res = await postJson('../api/media', { data: await base64Of(blob), name: uploadName(file) });
     if (!res.ok) {
       const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください', 'too-large': '画像が大きすぎます（2.5MB まで）' }[res.reason];
       status(serverMessage(res, why ?? '画像をアップロードできませんでした。もう一度選んでください'), 'error');
       return;
     }
-    // The size the server read keeps room for the picture before it loads; a size left from
-    // the picture this one replaces would be wrong, so it goes when none comes back.
-    const size = (v) => (Number.isInteger(v) && v >= 1 && v <= 20000 ? String(v) : null);
-    apply((doc) => {
-      sf.edit.setProp(doc, path, 'src', res.src);
-      sf.edit.setProp(doc, path, 'width', size(res.width));
-      sf.edit.setProp(doc, path, 'height', size(res.height));
-    }, path);
-    status('画像を挿入しました。代替テキストも入力してください', 'ok');
+    putImage(path, res);
   });
   wrap.append(button('画像を選択…', () => input.click()), input);
+  // One uploaded before (media.md §4.2): chosen as an upload's answer, its size with it.
+  if (mediaUi) {
+    wrap.append(button('メディアから選択…', async (e) => {
+      const chosen = await mediaUi.chooseMedia({ kind: 'image', current: nodeAt(state.doc, path)?.props?.src ?? '', opener: e.currentTarget });
+      if (chosen) putImage(path, chosen);
+    }));
+  }
   return wrap;
+}
+
+// An uploaded picture into an Image block. The size the server read keeps room for the picture before
+// it loads; a size left from the picture this one replaces would be wrong, so it goes when none comes.
+function putImage(path, res) {
+  const size = (v) => (Number.isInteger(v) && v >= 1 && v <= 20000 ? String(v) : null);
+  apply((doc) => {
+    sf.edit.setProp(doc, path, 'src', res.src);
+    sf.edit.setProp(doc, path, 'width', size(res.width));
+    sf.edit.setProp(doc, path, 'height', size(res.height));
+  }, path);
+  status('画像を挿入しました。代替テキストも入力してください', 'ok');
 }
 
 // Sends a PDF; its answer ({ src }), or null after saying why it was not taken.
@@ -2901,7 +2925,7 @@ async function sendPdf(file) {
     return null;
   }
   status('PDF をアップロードしています…');
-  const res = await postJson('../api/media', { data: await base64Of(file), kind: 'document' });
+  const res = await postJson('../api/media', { data: await base64Of(file), kind: 'document', name: uploadName(file) });
   if (!res.ok) {
     const why = { 'not-pdf': 'この形式は使えません。PDF を選んでください', 'too-large': 'PDF が大きすぎます（2.5MB まで）' }[res.reason];
     status(serverMessage(res, why ?? 'PDF をアップロードできませんでした。もう一度選んでください'), 'error');
@@ -2926,18 +2950,16 @@ function documentControl(path) {
     if (!file) return;
     const res = await sendPdf(file);
     if (!res) return;
-    // Read now: the panel is not rebuilt when only the words change, so a node kept from
-    // when it was built could still say "ボタン" after the writer has retyped them.
-    const node = nodeAt(state.doc, path);
-    const plain = node?.type === 'Button' && node.children?.length === 1 && node.children[0].type === 'text' && node.children[0].value === 'ボタン';
-    const label = file.name.replace(/\.pdf$/i, '').trim();
-    apply((doc) => {
-      sf.edit.setProp(doc, path, 'href', res.src);
-      if (plain && label) sf.edit.setInline(doc, path, [{ type: 'text', value: `${label}（PDF）` }]);
-    }, path);
-    status(plain && label ? 'PDF をリンクしました。ボタンの文字はファイル名から付けています。プレビューで編集できます' : 'PDF をリンクしました。ボタンを押すと、この PDF が開きます', 'ok');
+    putPdf(path, res.src, file.name);
   });
   wrap.append(button('PDF を選択…', () => input.click()), input);
+  // One uploaded before (media.md §4.2), named after the name it was uploaded with, as one sent now.
+  if (mediaUi) {
+    wrap.append(button('メディアから選択…', async (e) => {
+      const chosen = await mediaUi.chooseMedia({ kind: 'document', current: nodeAt(state.doc, path)?.props?.href ?? '', opener: e.currentTarget });
+      if (chosen) putPdf(path, chosen.src, chosen.name ?? '');
+    }));
+  }
   // Below the row, not beside the button, so it reads as one paragraph.
   const note = document.createElement('p');
   note.className = 'note';
@@ -2945,6 +2967,20 @@ function documentControl(path) {
   const all = document.createDocumentFragment();
   all.append(wrap, note);
   return all;
+}
+
+// A PDF into a Button: its href, and a button still saying the template's "ボタン" named after the file.
+function putPdf(path, src, fileName) {
+  // Read now: the panel is not rebuilt when only the words change, so a node kept from
+  // when it was built could still say "ボタン" after the writer has retyped them.
+  const node = nodeAt(state.doc, path);
+  const plain = node?.type === 'Button' && node.children?.length === 1 && node.children[0].type === 'text' && node.children[0].value === 'ボタン';
+  const label = fileName.replace(/\.pdf$/i, '').trim();
+  apply((doc) => {
+    sf.edit.setProp(doc, path, 'href', src);
+    if (plain && label) sf.edit.setInline(doc, path, [{ type: 'text', value: `${label}（PDF）` }]);
+  }, path);
+  status(plain && label ? 'PDF をリンクしました。ボタンの文字はファイル名から付けています。プレビューで編集できます' : 'PDF をリンクしました。ボタンを押すと、この PDF が開きます', 'ok');
 }
 
 // Shown when an answer did not come from the API (requirements §3.3: a WAF on rental servers).

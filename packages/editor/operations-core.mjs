@@ -66,7 +66,7 @@ export const failedWords = (reason) => ({
   'not-found': 'このページはもう公開できません',
   // Behind a front, a page with a contact form is not published (forms.md §9).
   'form-closed': 'お問い合わせフォームがありました（このサイトでは使えません）',
-}[reason] ?? `公開できませんでした（${reason}）`);
+}[reason] ?? `公開できませんでした（エラーコード: ${reason}）`);
 
 /**
  * One schedule as the editor's line and the list say it. `kind`: wait, newer (the draft moved on

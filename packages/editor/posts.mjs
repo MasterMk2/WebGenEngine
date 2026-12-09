@@ -639,9 +639,13 @@ if (ping.ok === false) {
     $('view-site').hidden = false;
   }
   $('new-date').value = today();
+  // The uploaded files (media.md §4): the way in, and the window to choose one in the things' forms. A
+  // module of its own, loaded so that a front which does not pass its files leaves this list as it was.
+  const mediaUi = await import('./media-library.mjs').catch(() => null);
+  $('media-link').hidden = mediaUi === null;
   // A site's data types, each with a list of its things (data.md §5).
   if (siteMode && Array.isArray(ping.types) && ping.types.length > 0) {
-    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs });
+    entries = createEntries(ping.types, { call, said, rowButton, refresh, status, taken: () => taken, langs: siteLangs, media: mediaUi });
     $('trash-label').textContent = 'ゴミ箱';
     window.addEventListener('hashchange', route);
   }

@@ -128,6 +128,12 @@ final class Api
          * scripts may run (standalone.md §8.3). Null: none, as before.
          */
         private readonly ?string $analytics = null,
+        /**
+         * The uploaded files listed to be chosen again, and taken away when unused (media.md): GET
+         * /api/media and POST /api/media/<file>/delete, and the uploads' own names noted. Null: no
+         * such ways (GET /api/media is 405), and an upload's name is not read, as before.
+         */
+        private readonly ?Media $media = null,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -923,11 +929,30 @@ final class Api
             return self::reply(200, ['ok' => true, 'reviews' => (new Reviews($this->db, $this->now))->list(self::actorOf($headers))]);
         }
         if ($path === '/api/media') {
+            // The uploaded files, newest first, with where each is used (media.md §3).
+            if ($method === 'GET' && $this->media !== null) {
+                return self::reply(200, ['ok' => true, 'files' => $this->media->list($this->describeForMedia(...)), 'deletable' => $this->edition === null]);
+            }
             if ($method !== 'POST') {
                 return self::reply(405, ['ok' => false, 'reason' => 'method']);
             }
             [$problem, $input] = self::postInput($body, $headers);
             return $problem ?? $this->saveMedia($input);
+        }
+        // An uploaded file nothing uses, taken away (media.md §2.4). Never where the server keeps
+        // editions: their folders share and copy the files, which one edition's data cannot see.
+        if ($this->media !== null && preg_match('#^/api/media/(' . Media::FILE . ')/delete$#D', $path, $m) === 1) {
+            if ($method !== 'POST') {
+                return self::reply(405, ['ok' => false, 'reason' => 'method']);
+            }
+            [$problem] = self::postInput($body, $headers);
+            if ($problem !== null) {
+                return $problem;
+            }
+            if ($this->edition !== null) {
+                return self::reply(409, ['ok' => false, 'reason' => 'edition']);
+            }
+            return self::reply(...$this->media->delete($m[1], $this->describeForMedia(...)));
         }
         // A blog's categories and tags (taxonomy.md §4). Not here where there are none (§2.2): not found, as before.
         if ($this->taxonomy() !== null && preg_match('#^/api/terms(?:/(\d{1,9})(?:/(delete))?)?$#D', $path, $m) === 1) {
@@ -2224,6 +2249,30 @@ final class Api
         return $row['title'] !== null ? (string) $row['title'] : (self::TITLES[$row['id']] ?? (string) $row['id']);
     }
 
+    /**
+     * A page using an uploaded file, as the list of files says it (media.md §3): its title and
+     * kind (page, post, entry: a thing of a data type, part: a header or footer).
+     *
+     * @return array{title: string, kind: string}
+     */
+    private function describeForMedia(string $pageId): array
+    {
+        if (preg_match('/^part-(header|footer)(?:-([a-z]{2}))?$/D', $pageId, $m) === 1) {
+            $lang = ['ja' => '日本語', 'en' => '英語'][$m[2] ?? ''] ?? ($m[2] ?? '');
+            return ['title' => ($m[1] === 'header' ? 'ヘッダー' : 'フッター') . ($lang === '' ? '' : '（' . $lang . '）'), 'kind' => 'part'];
+        }
+        $q = $this->db->prepare('SELECT p.draft_source, m.title FROM pages p LEFT JOIN page_meta m ON m.id = p.id WHERE p.id = ?');
+        $q->execute([$pageId]);
+        $row = $q->fetch(PDO::FETCH_ASSOC) ?: ['draft_source' => '', 'title' => null];
+        if (Data::reserved($pageId) && $this->isEntryId($pageId)) {
+            $of = $this->hasData() ? $this->data->entryOf($pageId) : null;
+            $type = $of === null ? null : $this->data->type($of[0]);
+            $title = $type === null ? '' : Data::titleOf($type, (string) $row['draft_source']);
+            return ['title' => $type === null ? $pageId : $type['label'] . '：' . ($title !== '' ? $title : '（タイトルなし）'), 'kind' => 'entry'];
+        }
+        return ['title' => $this->titleOf(['id' => $pageId, 'title' => $row['title']]), 'kind' => $this->isPost($pageId) || ($this->blog !== null && $this->site === null && $pageId !== 'top') ? 'post' : 'page'];
+    }
+
     private function isDeleted(string $pageId): bool
     {
         $q = $this->db->prepare('SELECT 1 FROM deleted_pages WHERE id = ?');
@@ -2239,6 +2288,12 @@ final class Api
     {
         $kind = $input['kind'] ?? 'image';
         if ($kind !== 'image' && $kind !== 'document') {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        // The file's own name, for the list of uploaded files (media.md §2.2); read only where there is one.
+        $named = $this->media !== null && array_key_exists('name', $input);
+        $given = $named ? Media::cleanName($input['name']) : null;
+        if ($given === false) {
             return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
         }
         $data = $input['data'] ?? null;
@@ -2262,6 +2317,7 @@ final class Api
             self::writeAtomically($file, $bytes);
         }
         if ($ext === 'pdf') {
+            $this->media?->noteUpload($name, $given, $named, strlen($bytes), null, null);
             return self::reply(200, ['ok' => true, 'src' => '../media/' . $name]);
         }
         // The size, so the page keeps room for the picture before it loads (rendering.md §8 → schema).
@@ -2269,6 +2325,7 @@ final class Api
         $size = @getimagesizefromstring($bytes);
         $dims = is_array($size) && $size[0] >= 1 && $size[1] >= 1 && $size[0] <= 20000 && $size[1] <= 20000
             ? ['width' => (int) $size[0], 'height' => (int) $size[1]] : [];
+        $this->media?->noteUpload($name, $given, $named, strlen($bytes), $dims['width'] ?? null, $dims['height'] ?? null);
         return self::reply(200, ['ok' => true, 'src' => '../media/' . $name] + $dims);
     }
 
