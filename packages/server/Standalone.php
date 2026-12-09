@@ -542,9 +542,23 @@ final class Standalone
         }
         // The site's source (site-export.md §6): the zip taken out is sent as the file it is.
         if ($this->siteSource !== null && preg_match('#^/api/site-source(?:/(export|check|import))?$#D', $target, $m) === 1) {
-            [$status, $reply] = $this->siteSource->handle($method, $m[1] ?? '', $body, $headers);
+            try {
+                [$status, $reply] = $this->siteSource->handle($method, $m[1] ?? '', $body, $headers);
+            } catch (\Throwable $e) {
+                // Whatever went wrong is the log's, never the answer's (it names files and lines).
+                error_log('wge: the site\'s source: ' . get_class($e) . ': ' . $e->getMessage());
+                return self::json(500, ['ok' => false, 'reason' => 'failed']);
+            }
             if ($status === 200 && isset($reply['zip'])) {
-                return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"'] + self::HEADERS, $reply['zip']];
+                return [200, ['Content-Type' => 'application/zip', 'Content-Disposition' => 'attachment; filename="' . $reply['filename'] . '"', 'X-WGE-Skipped' => (string) ($reply['skipped'] ?? 0)] + self::HEADERS, $reply['zip']];
+            }
+            // Each file put back is in the record of changes, as a save from the editor would be.
+            if (($m[1] ?? '') === 'import' && $this->actor !== null) {
+                foreach ($reply['results'] ?? [] as $result) {
+                    if (isset($result['api'], $result['status'])) {
+                        $this->record($this->actor, $result['api'], $result['status']);
+                    }
+                }
             }
             return self::json($status, $reply);
         }

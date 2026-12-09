@@ -124,9 +124,24 @@ function zipOf(array $files): string
 {
     $list = [];
     foreach ($files as $name => $bytes) {
-        $list[] = [$name, $bytes];
+        // A name of digits only is an integer key here.
+        $list[] = [(string) $name, $bytes];
     }
     return Zip::build($list, 1_765_262_400, 'Asia/Tokyo');
+}
+
+/** A zip of $files stored, every name marked UTF-8, built by hand (Zip::build writes ASCII names only). */
+function zipUtf8(array $files): string
+{
+    $local = '';
+    $central = '';
+    foreach ($files as $name => $bytes) {
+        $name = (string) $name;
+        $common = pack('vvvvvVVVv', 10, 0x0800, 0, 0, 0x5821, crc32($bytes), strlen($bytes), strlen($bytes), strlen($name));
+        $central .= "PK\x01\x02" . pack('v', 20) . $common . pack('vvvvVV', 0, 0, 0, 0, 0, strlen($local)) . $name;
+        $local .= "PK\x03\x04" . $common . pack('v', 0) . $name . $bytes;
+    }
+    return $local . $central . "PK\x05\x06" . pack('vvvvVVv', 0, 0, count($files), count($files), strlen($central), strlen($local), 0);
 }
 
 /** The check's items by file. */
@@ -156,7 +171,7 @@ $pw = ['admin' => 'admin-password-1', 'editor' => 'editor-password-1', 'writer' 
  * A site on its own, wired as standalone-entry.php wires it: its data folder with site.json (and
  * theme.json, types.json when given), and a way to send a request as one of its people.
  */
-function makeSite(string $dir, array $screen, ?array $types, string $siteUrl = 'http://127.0.0.1:8771/', ?int $limit = null): array
+function makeSite(string $dir, array $screen, ?array $types, string $siteUrl = 'http://127.0.0.1:8771/', ?int $limit = null, array $options = []): array
 {
     global $packages, $format, $now, $host, $pw, $json;
     mkdir($dir . '/site', 0775, true);
@@ -181,12 +196,12 @@ function makeSite(string $dir, array $screen, ?array $types, string $siteUrl = '
     };
     $cookies = [];
     $source = null;
-    $as = static function (?string $who, string $method, string $target, mixed $body = null, array $extra = []) use ($open, $accounts, $db, $packages, $dir, $origins, $operator, $now, &$cookies, $json, $host, $pw, $siteUrl, $limit, &$source): array {
+    $as = static function (?string $who, string $method, string $target, mixed $body = null, array $extra = []) use ($open, $accounts, $db, $packages, $dir, $origins, $operator, $now, &$cookies, $json, $host, $pw, $siteUrl, $limit, &$source, $options): array {
         $opened = $open();
         if (is_string($opened)) {
             return [503, $opened, []];
         }
-        $source = new SiteSource($opened['api'], $db, $format = SourceFormat::fromSchemaFile($packages . '/source/schema.json'), $opened['data'], $dir . '/site', $dir, SiteAdmin::merged($operator, SiteAdmin::readScreen($dir . '/' . SiteAdmin::FILE)), $siteUrl, 'Asia/Tokyo', $now, $limit);
+        $source = new SiteSource($opened['api'], $db, SourceFormat::fromSchemaFile($packages . '/source/schema.json'), $opened['data'], $dir . '/site', $dir, SiteAdmin::merged($operator, SiteAdmin::readScreen($dir . '/' . SiteAdmin::FILE)), $siteUrl, 'Asia/Tokyo', $now, $limit, ...$options);
         $sa = new Standalone($accounts, $opened['api'], $db, $packages, $dir . '/site', $origins, $dir . '/audit.jsonl', $now, copySamples: $opened['copySamples'], theme: $opened['theme'], forms: $opened['forms'], siteAdmin: new SiteAdmin($dir, $operator, $open, $db, $packages . '/source'), plugins: $opened['plugins'], siteSource: $source);
         if ($who !== null && !isset($cookies[$who])) {
             [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $who, 'password' => $pw[$who]]), ['host' => $host] + $json);
@@ -365,6 +380,7 @@ $hand['site.json'] = str_replace('合成の祭', '合成の祭り', $files['site
 $hand['notes.txt'] = "合成のメモ\n";
 $hand['__MACOSX/pages/._index.wge'] = "\0\0";
 $hand['media/0000000000000000.png'] = $png;
+$hand['media/0123456789abcdef.png'] = $png;
 unset($hand['posts/hello.wge']);
 $m = json_decode($hand['manifest.json'], true);
 foreach ($m['files'] as $k => $item) {
@@ -394,7 +410,7 @@ check($state('data/sponsor/a.json') === 'refused:no-type', 'a type not declared:
 check($state('parts/footer.wge') === 'new' && $items['parts/footer.wge']['id'] === 'part-footer' && $state('parts/sidebar.wge') === 'refused:part', 'a footer the site lacked is made; a part no site has is not');
 check($state('posts/hello.wge') === 'missing', 'a file taken away: said, never deleted');
 check($state('site.json') === 'kept:settings' && $state('theme.json') === 'same', 'the settings changed by hand: said, never put back');
-check($state('notes.txt') === 'unread:unknown' && $state('__MACOSX/pages/._index.wge') === 'unread:unknown' && $state('media/0000000000000000.png') === 'unread:media', 'what WGE never wrote: said, not read (a picture not named by its content too)');
+check($state('notes.txt') === 'unread:unknown' && $state('__MACOSX/pages/._index.wge') === 'unread:unknown' && $state('media/0000000000000000.png') === 'kept:unused' && $state('media/0123456789abcdef.png') === 'unread:media', 'what WGE never wrote: said, not read (a picture nothing uses; one a new page uses but not named by its content)');
 check(tablesState($db) === $tablesBefore && folderState($s['dir'] . '/site') === $siteBefore, 'the check writes nothing');
 
 // Something changes after the check: the put back is refused, nothing written, the new check said.
@@ -550,6 +566,182 @@ foreach ([['blog', ['blogTitle' => '合成のブログだけ']], ['none', []], [
     $ki = byFile($body);
     check(array_unique(array_column(array_filter($body['items'], static fn ($i) => $i['file'] !== 'pages/more.wge'), 'state')) === ['same'] && $ki['pages/more.wge']['state'] === ($kind === 'site' ? 'new' : 'refused'), "{$kind}: put back untouched it is the same; a new page is made only on a site of pages: " . json_encode($ki['pages/more.wge']));
 }
+
+// ------------------------------------------------- part 8: what the security review found (2026-12-10)
+
+/** $f run; anything it throws is a failure named $what (a 500 the server let out). */
+$safely = static function (string $what, \Closure $f): mixed {
+    try {
+        return $f();
+    } catch (\Throwable $e) {
+        check(false, "{$what}: threw " . get_class($e) . ': ' . substr($e->getMessage(), 0, 160));
+        return null;
+    }
+};
+
+// Mid-1: ids and names of digits only are array keys PHP makes integers.
+$n = makeSite($tmp . '/digits', ['name' => '合成の祭', 'blogTitle' => '合成のブログ'], null);
+$nAdmin = static fn (string $m, string $t, mixed $b = null): array => ($n['as'])('admin', $m, $t, $b);
+$nAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[, $nZip] = $nAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+[$status] = ($n['as'])('editor', 'POST', '/api/pages/2024/load', ['initialSource' => "<Text>合成の 2024 年</Text>\n", 'meta' => ['title' => '2024 年', 'date' => '2026-12-01']]);
+check($status === 200, 'an editor writes a post named 2024');
+$got = $safely('info with a post named 2024', static fn () => $nAdmin('GET', '/api/site-source'));
+check(($got[0] ?? null) === 200, 'what the screen is told, with a post named only by digits: ' . json_encode($got[0] ?? null));
+$got = $safely('export with a post named 2024', static fn () => $nAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]));
+check(($got[0] ?? null) === 200 && is_string($got[1] ?? null) && isset(unzip($got[1])['posts/2024.wge']), 'taken out, the post named 2024 in it');
+$got = $safely('check with a post named 2024', static fn () => $nAdmin('POST', '/api/site-source/check', ['zip' => base64_encode($nZip)]));
+check(($got[0] ?? null) === 200 && array_unique(array_column($got[1]['items'] ?? [], 'state')) === ['same'], 'the zip from before checked, the post named 2024 on the server');
+$nFiles = unzip($nZip);
+$got = $safely('check with posts/2025.wge', static fn () => $nAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($nFiles + ['posts/2025.wge' => "<Heading level=\"1\">合成の 2025 年</Heading>\n", '1' => 'x']))]));
+$items = byFile($got[1] ?? []);
+check(($got[0] ?? null) === 200 && ($items['posts/2025.wge']['state'] ?? null) === 'new' && ($items['posts/2025.wge']['id'] ?? null) === '2025' && ($items['1']['state'] ?? null) === 'unread', 'a new post named 2025 and a file named 1: judged, the id a string: ' . json_encode(array_values(array_intersect_key($items, ['posts/2025.wge' => 1, '1' => 1])), JSON_UNESCAPED_UNICODE));
+$got = $safely('import of posts/2025.wge', static fn () => $nAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($nFiles + ['posts/2025.wge' => "<Heading level=\"1\">合成の 2025 年</Heading>\n", '1' => 'x'])), 'plan' => $got[1]['plan'] ?? '']));
+check(($got[0] ?? null) === 200 && ($got[1]['done'] ?? null) === 1, 'put back: the post named 2025 is made');
+$wrappedDigits = [];
+foreach ($nFiles as $name => $bytes) {
+    $wrappedDigits['src/' . $name] = $bytes;
+}
+$got = $safely('check of src/1', static fn () => $nAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($wrappedDigits + ['src/1' => 'x']))]));
+check(($got[0] ?? null) === 200 && (byFile($got[1] ?? [])['1']['state'] ?? null) === 'unread', 'a file named 1 under the folder taken off: not read, no error');
+($n['as'])('editor', 'POST', '/api/pages/2024/delete', []);
+$got = $safely('check with 2024 in the bin', static fn () => $nAdmin('POST', '/api/site-source/check', ['zip' => base64_encode($nZip)]));
+check(($got[0] ?? null) === 200, 'with the post named 2024 in the bin, checked too');
+
+// Mid-2: what a change writes is said as the server knows it, never as the manifest says it.
+$r = makeSite($tmp . '/relabel', ['name' => '合成の祭'], null);
+$rAdmin = static fn (string $m, string $t, mixed $b = null): array => ($r['as'])('admin', $m, $t, $b);
+$rAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+$rAdmin('POST', '/api/pages/news/load', ['initialSource' => "<Text>合成のお知らせ</Text>\n", 'meta' => ['title' => 'お知らせ', 'path' => 'news.html']]);
+[, $rZip] = $rAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$rFiles = unzip($rZip);
+$rm = json_decode($rFiles['manifest.json'], true);
+foreach ($rm['files'] as &$item) {
+    if ($item['file'] === 'pages/news.wge') {
+        [$item['id'], $item['sha256']] = ['top', hash('sha256', $rFiles['pages/index.wge'])];
+    } elseif ($item['file'] === 'pages/index.wge') {
+        [$item['id'], $item['sha256'], $item['title']] = ['news', hash('sha256', $rFiles['pages/news.wge']), 'トップ'];
+    }
+}
+unset($item);
+$relabel = $rFiles;
+$relabel['manifest.json'] = json_encode($rm, JSON_UNESCAPED_UNICODE);
+$relabel['pages/news.wge'] = "<Heading level=\"1\">合成の書き換え</Heading>\n";
+[$status, $body] = $rAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($relabel))]);
+$ri = byFile($body);
+check(($ri['pages/news.wge']['state'] ?? null) === 'refused' && ($ri['pages/news.wge']['reason'] ?? null) === 'moved' && ($ri['pages/news.wge']['title'] ?? null) === 'トップ' && ($ri['pages/news.wge']['path'] ?? null) === 'index.html', 'a file whose name is not the address of the page the manifest points it at: refused, the page said as the server has it: ' . json_encode($ri['pages/news.wge'] ?? null, JSON_UNESCAPED_UNICODE));
+[$status, $res] = $rAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($relabel)), 'plan' => $body['plan'] ?? '']);
+check($r['db']->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === $rFiles['pages/index.wge'], 'and the top page is not written');
+$titled = $rFiles;
+$tm = json_decode($titled['manifest.json'], true);
+foreach ($tm['files'] as &$item) {
+    if ($item['file'] === 'pages/news.wge') {
+        $item['title'] = '別の題名';
+    }
+}
+unset($item);
+$titled['manifest.json'] = json_encode($tm, JSON_UNESCAPED_UNICODE);
+$titled['pages/news.wge'] = "<Text>合成のお知らせ（直した）</Text>\n";
+[$status, $body] = $rAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($titled))]);
+$ti = byFile($body)['pages/news.wge'] ?? [];
+check(($ti['state'] ?? null) === 'change' && ($ti['title'] ?? null) === 'お知らせ' && ($ti['path'] ?? null) === 'news.html' && ($ti['meta'] ?? null) === ['title'], 'a change says the title and address the server has; the manifest\'s other title is said as not put back: ' . json_encode($ti, JSON_UNESCAPED_UNICODE));
+[$status, $res] = $rAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($titled)), 'plan' => $body['plan'] ?? '']);
+check(($res['results'][0]['title'] ?? null) === 'お知らせ' && ($res['results'][0]['path'] ?? null) === 'news.html', 'and so does what was put back');
+
+// Mid-3: a picture or PDF no source uses is not added to the site; one a source uses is.
+$m = makeSite($tmp . '/unused', ['name' => '合成の祭'], null);
+$mAdmin = static fn (string $method, string $t, mixed $b = null): array => ($m['as'])('admin', $method, $t, $b);
+$mAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[, $mZip] = $mAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$named = static fn (string $bytes, string $ext): string => 'media/' . substr(hash('sha256', $bytes), 0, 16) . '.' . $ext;
+$pdf = "%PDF-1.4\n<html><script>alert(1)</script></html>\n%%EOF\n";
+$gif = "GIF89a<?php echo 'x'; ?>";
+$used = $png . 'used';
+$mFiles = unzip($mZip) + [$named($pdf, 'pdf') => $pdf, $named($gif, 'gif') => $gif, $named($used, 'png') => $used];
+$mFiles['pages/pic.wge'] = "<Image src=\"../" . $named($used, 'png') . "\" alt=\"合成\" />\n";
+[$status, $body] = $mAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($mFiles))]);
+$mi = byFile($body);
+check(($mi[$named($pdf, 'pdf')]['state'] ?? null) === 'kept' && ($mi[$named($pdf, 'pdf')]['reason'] ?? null) === 'unused' && ($mi[$named($gif, 'gif')]['reason'] ?? null) === 'unused' && ($mi[$named($used, 'png')]['state'] ?? null) === 'new', 'files no source uses are not added (said why); the one a new page uses is: ' . json_encode(array_map(static fn ($i) => [$i['state'], $i['reason'] ?? null], array_intersect_key($mi, [$named($pdf, 'pdf') => 1, $named($gif, 'gif') => 1, $named($used, 'png') => 1]))));
+[$status, $res] = $mAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($mFiles)), 'plan' => $body['plan'] ?? '']);
+$written = array_map('basename', glob($m['dir'] . '/site/media/*') ?: []);
+check($written === [basename($named($used, 'png'))], 'put back: only the used one is in the site\'s media/: ' . json_encode($written));
+
+// Low-4: a page at a long address the editor allows, and two pages one file would hold, never stop the export.
+$l = makeSite($tmp . '/long', ['name' => '合成の祭', 'blogTitle' => '合成のブログ'], null);
+$lAdmin = static fn (string $method, string $t, mixed $b = null): array => ($l['as'])('admin', $method, $t, $b);
+$long = implode('/', [str_repeat('a', 64), str_repeat('b', 64), str_repeat('c', 64), str_repeat('d', 64)]) . '.html';
+[$status] = ($l['as'])('editor', 'POST', '/api/pages/longpage/load', ['initialSource' => "<Text>合成の長いアドレス</Text>\n", 'meta' => ['title' => '長い', 'path' => $long]]);
+$lAdmin('POST', '/api/pages/news/load', ['initialSource' => "<Text>合成の記事</Text>\n", 'meta' => ['title' => '記事', 'date' => '2026-12-01']]);
+$lAdmin('POST', '/api/pages/news2/load', ['initialSource' => "<Text>合成のページ</Text>\n", 'meta' => ['title' => 'ページ', 'path' => 'news/index.html']]);
+check($status === 200, 'an editor makes a page at a long address');
+$got = $safely('export with a long address', static fn () => $lAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]));
+check(($got[0] ?? null) === 200 && isset(unzip((string) $got[1])['pages/' . substr($long, 0, -5) . '.wge']), 'taken out, with the page at the long address');
+[$status, $body] = $lAdmin('POST', '/api/site-source/check', ['zip' => base64_encode((string) ($got[1] ?? ''))]);
+check($status === 200 && array_unique(array_column($body['items'] ?? [], 'state')) === ['same'], 'and put back untouched as the same');
+// The blog taken away while nothing was published: the post "news" is now a page at news/index.html, as "news2" is.
+file_put_contents($l['dir'] . '/site.json', json_encode(['name' => '合成の祭'], JSON_UNESCAPED_UNICODE));
+$got = $safely('export with two pages for one file', static fn () => $lAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]));
+$lm = is_string($got[1] ?? null) ? json_decode(unzip($got[1])['manifest.json'], true) : [];
+check(($got[0] ?? null) === 200 && count($lm['skipped'] ?? []) === 1 && in_array($lm['skipped'][0]['id'] ?? null, ['news', 'news2'], true) && ($lm['skipped'][0]['reason'] ?? null) === 'same-file', 'two pages for one file: taken out without the second, which the manifest names: ' . json_encode($lm['skipped'] ?? null));
+
+// Low-5: each file put back is in the record of changes, as a save from the editor is.
+$auditLines = (string) file_get_contents($m['dir'] . '/audit.jsonl');
+check(str_contains($auditLines, '"path":"/api/pages/pic/load","status":200') && str_contains($auditLines, '"path":"/api/media","status":200'), 'putting back records each page and picture it wrote');
+
+// Low-6: new files at most maxNew in one put back; the check holds one file at a time; the export
+// says it is too large before it reads the drafts.
+$c = makeSite($tmp . '/capped', ['name' => '合成の祭'], null, options: ['maxNew' => 3]);
+$cAdmin = static fn (string $method, string $t, mixed $b = null): array => ($c['as'])('admin', $method, $t, $b);
+$got = $safely('a site with maxNew', static function () use ($cAdmin): array {
+    $cAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    [, $z] = $cAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+    $f = unzip((string) $z);
+    for ($i = 1; $i <= 5; $i++) {
+        $f["pages/p{$i}.wge"] = "<Text>合成 {$i}</Text>\n";
+    }
+    return [...$cAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($f))]), zipOf($f)];
+});
+$newStates = static fn (array $body): array => array_count_values(array_map(static fn ($i) => $i['state'] . ':' . ($i['reason'] ?? ''), array_filter($body['items'] ?? [], static fn ($i) => str_starts_with($i['file'], 'pages/p'))));
+$states = $newStates($got[1] ?? []);
+check($states === ['new:' => 3, 'refused:too-many-new' => 2], 'at most maxNew new files in one put back; the rest said so: ' . json_encode($states));
+if (isset($got[3])) {
+    // The same zip put back again goes on where the first stopped (as after a put back cut off).
+    [, $res] = $cAdmin('POST', '/api/site-source/import', ['zip' => base64_encode($got[3]), 'plan' => $got[1]['plan']]);
+    [, $again] = $cAdmin('POST', '/api/site-source/check', ['zip' => base64_encode($got[3])]);
+    check(($res['done'] ?? null) === 3 && $newStates($again) === ['same:already' => 3, 'new:' => 2], 'and the same zip again makes the rest, those made said as put back already: ' . json_encode($newStates($again)));
+}
+$g = makeSite($tmp . '/memory', ['name' => '合成の祭'], null);
+$gAdmin = static fn (string $method, string $t, mixed $b = null): array => ($g['as'])('admin', $method, $t, $b);
+$gAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[, $gZip] = $gAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$gFiles = unzip($gZip);
+$big = "<Text>" . str_repeat('あ', 600_000) . "</Text>\n";
+for ($i = 1; $i <= 20; $i++) {
+    $gFiles["pages/big{$i}.wge"] = $big;
+}
+$gBody = ['zip' => base64_encode(zipOf($gFiles))];
+$gFiles = $big = null;
+gc_collect_cycles();
+memory_reset_peak_usage();
+$before = memory_get_usage();
+[$status, $body] = $gAdmin('POST', '/api/site-source/check', $gBody);
+$grew = memory_get_peak_usage() - $before;
+check($status === 200 && count(array_filter($body['items'] ?? [], static fn ($i) => $i['state'] === 'new')) === 20 && $grew < 20_000_000, 'a check of 20 new pages of 1.8 MB (36 MB opened) holds about one at a time: ' . round($grew / 1048576, 1) . ' MB');
+$x = makeSite($tmp . '/rawcap', ['name' => '合成の祭'], null, limit: 3000);
+($x['as'])('admin', 'POST', '/api/pages/top/load', ['initialSource' => '<Text>' . str_repeat('合成', 4000) . "</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[$status, $answer] = ($x['as'])('admin', 'GET', '/api/site-source');
+check($status === 200 && ($answer['bytes']['draft'] ?? 0) > 20_000, 'the screen is told how large the drafts are: ' . json_encode($answer['bytes'] ?? null));
+[$status, $answer] = ($x['as'])('admin', 'POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+check($status === 413 && ($answer['reason'] ?? null) === 'too-large' && ($answer['bytes'] ?? 0) > 20_000, 'drafts larger than the export can hold: 413 before they are read, saying how large: ' . json_encode($answer));
+
+// Info-7: names are said safely, whichever way they came.
+$d = makeSite($tmp . '/shown', ['name' => '合成の祭'], null);
+($d['as'])('admin', 'POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[, $dZip] = ($d['as'])('admin', 'POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$dFiles = unzip($dZip);
+[$status, $body] = ($d['as'])('admin', 'POST', '/api/site-source/check', ['zip' => base64_encode(zipUtf8($dFiles + ["pages/a\u{202E}.wge" => "<Text>x</Text>\n"]))]);
+$files = array_column($body['items'] ?? [], 'file');
+check($status === 200 && in_array('pages/a\\u{202E}.wge', $files, true) && !str_contains(json_encode($body, JSON_UNESCAPED_UNICODE), "\u{202E}"), 'a name with a direction mark is said with it as a code: ' . json_encode($files, JSON_UNESCAPED_UNICODE));
 
 echo 'php ' . PHP_VERSION . ' (site source): ' . $passed . ' passed, ' . count($failures) . " failed\n";
 foreach ($failures as $f) {
