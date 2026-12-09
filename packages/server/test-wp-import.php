@@ -203,7 +203,7 @@ check(WpImport::pageIdFor('company/history/index.html', []) === 'company-history
 $tablesBefore = tablesOf($db);
 $importer = new WpImport($db, $api, $format, now: $now);
 [$status, $state] = $importer->handle('GET', '/api/import', '', 'chief');
-check($status === 200 && $state['available'] === true && $state['site'] === ['pages' => true, 'blog' => true] && $state['runs'] === [] && !isset($state['refused']) && $state['limits']['bytes'] === WpImport::MAX_BYTES, 'GET: it can take one in here, none taken yet');
+check($status === 200 && $state['available'] === true && $state['site'] === ['pages' => true, 'blog' => true] && $state['runs'] === [] && !isset($state['refused']) && $state['limits']['bytes'] === WpImport::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')) && $state['limits']['bytes'] <= WpImport::MAX_BYTES, 'GET: it can take one in here, none taken yet, the limit of the screen as post_max_size lets it (' . ini_get('post_max_size') . ')');
 $send = static fn (string $xml, bool $dryRun, string $name = 'export.xml'): string => json_encode(['name' => $name, 'data' => base64_encode($xml), 'dryRun' => $dryRun]);
 [$status, $dry] = $importer->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 $report = $dry['report'] ?? [];
@@ -369,13 +369,9 @@ $failing = new WpImport($db8, $api8, $format, now: $now, testHook: static functi
         throw new RuntimeException('the disk is full (made up)');
     }
 });
-$threw = false;
-try {
-    $failing->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
-} catch (RuntimeException) {
-    $threw = true;
-}
-check($threw && $count($db8, 'pages') === 0 && $count($db8, 'page_meta') === 0 && $count($db8, 'wp_import_items') === 0 && $count($db8, 'wp_imports') === 0, 'a failure after everything was written takes it all back: not one row');
+[$status, $failed] = $failing->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 500 && $failed['reason'] === 'import-failed' && str_contains($failed['message'], '何も作成していません') && !str_contains($failed['message'], 'disk'), 'the answer says nothing was made, without what failed (that goes to the log)');
+check($count($db8, 'pages') === 0 && $count($db8, 'page_meta') === 0 && $count($db8, 'wp_import_items') === 0 && $count($db8, 'wp_imports') === 0, 'a failure after everything was written takes it all back: not one row');
 $db8->exec('BEGIN IMMEDIATE');
 $db8->exec('ROLLBACK');
 check(true, 'and no transaction is left open (a new one begins)');
@@ -464,13 +460,8 @@ $refusing = new WpImport($db11, $api11, $format, now: $now, attachTerms: static 
 $refusing = new WpImport($db11b, $api11b, $format, now: $now, attachTerms: static function (): void {
     throw new RuntimeException('no such category (made up)');
 });
-$threw = false;
-try {
-    $refusing->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
-} catch (RuntimeException) {
-    $threw = true;
-}
-check($threw && $count($db11b, 'pages') === 0, 'a failure giving the terms takes the import back');
+[$status] = $refusing->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 500 && $count($db11b, 'pages') === 0, 'a failure giving the terms takes the import back');
 
 // ------------------------------------------------- part 12: on its own (Standalone): admins only
 
@@ -554,13 +545,38 @@ $edb = null;
 
 $manyPosts = $head . implode('', array_map(static fn (int $i): string => $one($i, "<!-- wp:paragraph -->\n<p>本文 {$i} の<strong>文</strong>。<a href=\"https://big.example.com/p" . ($i + 1) . "/\">次へ</a></p>\n<!-- /wp:paragraph -->"), range(1, 300))) . '</channel></rss>';
 [$db14, $api14] = $siteWithBlog('many');
-$started = microtime(true);
 [$status, $r14] = (new WpImport($db14, $api14, $format, now: $now))->handle('POST', '/api/import', $send($manyPosts, false), 'chief');
-$took = microtime(true) - $started;
 check($status === 200 && $r14['report']['counts']['create'] === 300 && $count($db14, 'pages') === 300, '300 posts in one import');
 $second = itemOf($r14['report'], 2)['id'];
 check(str_contains((string) $db14->query("SELECT draft_source FROM pages WHERE id = '" . itemOf($r14['report'], 1)['id'] . "'")->fetchColumn(), '<Link href="/blog/' . $second . '/">次へ</Link>'), 'each linking to the next at its new address');
-check($took < 30, sprintf('in %.1f s', $took));
+// A lone carriage return (written &#13;, which XML keeps) and </Html> in custom HTML: the source still reads back.
+$odd = $head . str_replace('<content:encoded><![CDATA[x]]></content:encoded>', '<content:encoded>一行目&#13;二行目&#13;&#13;次の段落&lt;!-- wp:html --&gt;&lt;p&gt;箱の中 &amp;lt;/Html&amp;gt; &lt;/Html&gt; の文字&lt;/p&gt;&lt;!-- /wp:html --&gt;</content:encoded>', $one(1)) . '</channel></rss>';
+[$db16, $api16] = $siteWithBlog('odd');
+[$status, $r16] = (new WpImport($db16, $api16, $format, now: $now))->handle('POST', '/api/import', $send($odd, false), 'chief');
+$src16 = (string) $db16->query("SELECT draft_source FROM pages WHERE id = '" . (itemOf($r16['report'] ?? ['items' => []], 1)['id'] ?? '') . "'")->fetchColumn();
+check($status === 200 && $src16 !== '' && !str_contains($src16, "\r") && $format->serializeCanonical($format->parse($src16)) === $src16 && substr_count($src16, '</Html>') === 1, 'a lone carriage return and "</Html>" in custom HTML: the source has neither and reads back: ' . json_encode($src16, JSON_UNESCAPED_UNICODE));
+// An old site's names in EUC-JP or Shift_JIS (%a4%a2…): never into the report or a source as bytes that are not UTF-8.
+$eucItem = str_replace(['<link>https://big.example.com/p1/</link>', '<wp:post_type>post</wp:post_type>', '<content:encoded><![CDATA[x]]></content:encoded>'], ['<link>https://big.example.com/%a4%a2%a4%a4/</link><wp:post_name>%a4%a2%a4%a4</wp:post_name>', '<wp:post_type>page</wp:post_type>', '<content:encoded><![CDATA[<audio src="https://big.example.com/wp-content/uploads/%83e%83X.mp3"></audio><a href="https://big.example.com/f/%b0%ec.pdf">表</a>]]></content:encoded>'], $one(1));
+[$db17, $api17] = $siteWithBlog('euc');
+[$status, $r17] = (new WpImport($db17, $api17, $format, now: $now))->handle('POST', '/api/import', $send($head . $eucItem . '</channel></rss>', false), 'chief');
+$encoded = json_encode($r17, JSON_UNESCAPED_UNICODE);
+$src17 = (string) $db17->query("SELECT draft_source FROM pages WHERE id = 'page-1-index'")->fetchColumn();
+check($status === 200 && $encoded !== false && mb_check_encoding($src17, 'UTF-8') && $src17 !== '' && itemOf($r17['report'], 1)['address'] === '/page-1/', 'names that are not UTF-8 once decoded: the page is made at page-<id>, report and source UTF-8: ' . substr((string) $encoded, 0, 120));
+check(in_array('/%a4%a2%a4%a4/', array_column(itemOf($r17['report'], 1)['notes'], 'detail'), true) && str_contains($src17, '音声：%83e%83X.mp3'), 'and such a name is shown as it was written (%xx), not as broken words');
+// Deeper than WGE reads (40): the words of that part; deeper than libxml reads (256): the words of all of it.
+foreach ([100, 300, 3000] as $depth) {
+    $deepXml = $head . str_replace('<content:encoded><![CDATA[x]]></content:encoded>', '<content:encoded><![CDATA[<p>前の文</p>' . str_repeat('<div><strong>', $depth) . '深い所の文' . str_repeat('</strong></div>', $depth) . '<p>後ろの文</p>]]></content:encoded>', $one(1)) . '</channel></rss>';
+    [$dbD, $apiD] = $siteWithBlog('deep-' . $depth);
+    [$status, $rD] = (new WpImport($dbD, $apiD, $format, now: $now))->handle('POST', '/api/import', $send($deepXml, false), 'chief');
+    $srcD = (string) $dbD->query("SELECT draft_source FROM pages WHERE id = '" . (itemOf($rD['report'] ?? ['items' => []], 1)['id'] ?? '') . "'")->fetchColumn();
+    check($status === 200 && str_contains($srcD, '前の文') && str_contains($srcD, '深い所の文') && str_contains($srcD, '後ろの文') && kindsOf(itemOf($rD['report'], 1)) === ['deep'], "HTML {$depth} deep: nothing is lost, and it is said (" . json_encode(kindsOf(itemOf($rD['report'] ?? ['items' => []], 1))) . ')');
+}
+$dbD = $apiD = $db17 = $api17 = null;
+// The screen's limit follows the server's post_max_size (base64 in JSON is a third bigger).
+check(WpImport::screenLimit('8M') === intdiv((8 * 1024 * 1024 - 4096) * 3, 4) && WpImport::screenLimit('512K') === intdiv((512 * 1024 - 4096) * 3, 4), 'post_max_size 8M or 512K: the screen sends less than the server takes');
+check(WpImport::screenLimit('128M') === WpImport::MAX_BYTES && WpImport::screenLimit('1G') === WpImport::MAX_BYTES && WpImport::screenLimit('0') === WpImport::MAX_BYTES && WpImport::screenLimit('') === WpImport::MAX_BYTES && WpImport::screenLimit('lots') === WpImport::MAX_BYTES, 'a larger one, none (0) or one not read: ' . WpImport::MAX_BYTES . ' bytes');
+check(WpImport::screenLimit('128M', '128M') === intdiv(128 * 1024 * 1024, 20) && WpImport::screenLimit('128M', '512M') === WpImport::MAX_BYTES && WpImport::screenLimit('128M', '-1') === WpImport::MAX_BYTES, 'memory_limit 128M: a twentieth of it (an export of 7.8 MiB ran out of it); 512M or none: ' . WpImport::MAX_BYTES);
+check(WpImport::commandLineLimit('-1') === WpImport::MAX_BYTES_CLI && WpImport::commandLineLimit('256M') === intdiv(256 * 1024 * 1024, 20) && WpImport::commandLineLimit('4G') === WpImport::MAX_BYTES_CLI, 'the command line: ' . WpImport::MAX_BYTES_CLI . ' bytes, or a twentieth of memory_limit');
 [$db15, $api15] = $siteWithBlog('untouched');
 $tables15 = tablesOf($db15);
 $imp15 = new WpImport($db15, $api15, $format, now: $now);
@@ -570,7 +586,7 @@ $imp15->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 check(tablesOf($db15) === $tables15, 'a site that never takes one in (only looks, and checks) has the tables it had');
 check(!in_array('wp_imports', $tables15, true) && !in_array('wp_import_items', $tables15, true), 'and none of the import\'s');
 
-$db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
+$db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);
 

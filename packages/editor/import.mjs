@@ -173,7 +173,7 @@ function pageLine(item, made) {
     text('strong', '', g.label), `（${g.count} か所）：${g.message}`,
     ...(g.details.length > 0 ? [text('span', 'import-detail', g.details.join(' ／ '))] : [])));
   if (item.images.length > 0) fixes.unshift(h('li', {}, text('strong', '', '仮の写真'), `（${item.images.length} 枚）：公開する前に、本物の写真に差し替えてください`));
-  const body = fixes.length > 0 ? h('ul', { class: 'import-notes' }, fixes) : text('p', 'import-detail', '直す所はありません（公開する前に内容を確認してください）。');
+  const body = fixes.length > 0 ? h('ul', { class: 'import-notes' }, fixes) : text('p', 'import-detail', '修正が必要な箇所はありません（公開する前に内容を確認してください）。');
   const state = gone ? text('p', 'import-detail problem', 'このページは今はありません（バックアップから復元したなど）。') : (made && item.trash ? text('p', 'import-detail', 'ゴミ箱にあります。') : null);
   return h('li', {}, head, state, body);
 }

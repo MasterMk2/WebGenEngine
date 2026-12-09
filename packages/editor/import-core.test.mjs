@@ -28,7 +28,7 @@ test('the summary says what is made, what was before, what is not, the pictures 
     '前に取り込み済みのもの 1 件は作成しません。',
     '取り込めないもの 1 件があります（理由は下の一覧）。',
     '画像 3 枚は仮の写真で入ります。仮の写真のままでは公開できないので、ページごとに差し替えてください。',
-    '手で直す所が 5 か所あります。',
+    '修正が必要な箇所が 5 か所あります。',
   ]);
   assert.equal(summaryLines(report, true)[0], '記事 2 件と固定ページ 2 件を下書きで作成しました（公開はしません）。');
   const none = { counts: { posts: 1, pages: 0, create: 0, exists: 1, skip: 0, images: 0, notes: 0 }, items: [report.items[4]] };
@@ -77,8 +77,8 @@ test('the pictures with their page and where they are', () => {
 test('what was not taken in, categories and tags, and what to do next', () => {
   assert.deepEqual(othersLines(report.others), [
     'コメント 2 件（WebGenEngine にはまだコメントの機能がありません）',
-    'Contact Form 7 のフォーム 1 個（お問い合わせ）。お問い合わせフォームの部品で作り直してください',
-    'メニューの項目 4 個。ヘッダーのメニューで作り直してください',
+    'Contact Form 7 のフォーム 1 個（お問い合わせ）。お問い合わせフォームの部品で作成してください',
+    'メニューの項目 4 個。ヘッダーのメニューで作成してください',
     'カスタムフィールド：price（2 件）',
     'ほかの投稿タイプ：event（1 件）',
     'テーマ・設定のデータ 1 件',
@@ -90,7 +90,7 @@ test('what was not taken in, categories and tags, and what to do next', () => {
   assert.equal(steps.length, 4);
   assert.match(steps[1], /画像を選択…/);
   assert.match(steps[2], /転送/);
-  assert.deepEqual(nextSteps({ counts: { images: 0 }, items: [report.items[2]], others: { menus: 0 } }), ['下の一覧から各ページを開き、直す所を確認してから公開してください。']);
+  assert.deepEqual(nextSteps({ counts: { images: 0 }, items: [report.items[2]], others: { menus: 0 } }), ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。']);
 });
 
 test('a chosen file: too big or empty is said before it is sent', () => {

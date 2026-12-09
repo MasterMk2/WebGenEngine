@@ -29,6 +29,12 @@ final class WpImport
     public const MAX_BYTES = 8 * 1024 * 1024;
     /** A file named on the command line at most. */
     public const MAX_BYTES_CLI = 64 * 1024 * 1024;
+    /**
+     * memory_limit over this is the largest file taken in: an export of 7.8 MiB (1,706 posts) peaked at
+     * 116 MiB sent as the screen sends it (PHP 8.3; 2026-12-10, wp-import.md §10), about 15 times, and
+     * ran out under 128M. A file past it would stop PHP in the middle (nothing written, but no answer).
+     */
+    private const MEMORY_FACTOR = 20;
     /** What was taken in: WordPress's item → the page made (put back with the pages by a restore). */
     public const ITEMS = 'wp_import_items';
     /** Each import and its report (kept by a restore, as the record of what was done). */
@@ -49,7 +55,7 @@ final class WpImport
         'title-empty' => 'WordPress ではタイトルが空でした。「（タイトルなし）」にしました',
         'title-long' => 'タイトルが 120 文字を超えていたため、切りました',
         'description-long' => '説明文（抜粋・Yoast SEO）が 300 文字を超えていたため、切りました',
-        'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、書き直してください',
+        'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、修正してください',
         'date-missing' => 'WordPress に日付が無かったため、取り込んだ日にしました',
         'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます',
         'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます',
@@ -118,20 +124,21 @@ final class WpImport
         if (!Wxr::available()) {
             return [503, self::refusal('import-unavailable', 'このサーバーの PHP には XML を読む機能（XMLReader と DOM）が無いため、取り込めません。サーバー管理者に相談してください')];
         }
+        $limit = self::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'));
         // A body over the server's post_max_size arrives empty.
         if ($body === '') {
-            return [413, self::refusal('import-too-large', self::tooLarge())];
+            return [413, self::refusal('import-too-large', self::tooLarge($limit))];
         }
         $input = json_decode($body, true);
         if (!is_array($input) || !is_string($input['data'] ?? null) || !is_bool($input['dryRun'] ?? false)) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
-        if (strlen($input['data']) > intdiv(self::MAX_BYTES + 2, 3) * 4) {
-            return [413, self::refusal('import-too-large', self::tooLarge())];
+        if (strlen($input['data']) > intdiv($limit + 2, 3) * 4) {
+            return [413, self::refusal('import-too-large', self::tooLarge($limit))];
         }
         $bytes = base64_decode($input['data'], true);
-        if (!is_string($bytes) || strlen($bytes) > self::MAX_BYTES) {
-            return is_string($bytes) ? [413, self::refusal('import-too-large', self::tooLarge())] : [400, ['ok' => false, 'reason' => 'bad-request']];
+        if (!is_string($bytes) || strlen($bytes) > $limit) {
+            return is_string($bytes) ? [413, self::refusal('import-too-large', self::tooLarge($limit))] : [400, ['ok' => false, 'reason' => 'bad-request']];
         }
         unset($input['data']);
         $file = ['name' => self::fileName($input['name'] ?? ''), 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
@@ -140,6 +147,8 @@ final class WpImport
             return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file)] : $this->import($read, $file, $actor))];
         } catch (ImportRefused $e) {
             return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
+        } catch (\Throwable $e) {
+            return self::failed($e);
         }
     }
 
@@ -157,8 +166,9 @@ final class WpImport
             return [404, self::refusal('import-invalid', 'ファイルがありません: ' . $path)];
         }
         $size = (int) filesize($path);
-        if ($size > self::MAX_BYTES_CLI) {
-            return [413, self::refusal('import-too-large', 'ファイルが大きすぎます（' . intdiv(self::MAX_BYTES_CLI, 1024 * 1024) . ' MiB まで）。WordPress の書き出しで、期間や種類を分けて書き出してください')];
+        $limit = self::commandLineLimit((string) ini_get('memory_limit'));
+        if ($size > $limit) {
+            return [413, self::refusal('import-too-large', 'ファイルが大きすぎます（' . self::megabytes($limit) . ' まで。memory_limit の 1/' . self::MEMORY_FACTOR . '、最大 ' . self::megabytes(self::MAX_BYTES_CLI) . '）。php -d memory_limit=… で増やすか、WordPress の書き出しで期間や種類を分けて書き出してください')];
         }
         $file = ['name' => self::fileName(basename($path)), 'bytes' => $size, 'sha256' => (string) hash_file('sha256', $path)];
         try {
@@ -166,6 +176,8 @@ final class WpImport
             return [200, ['ok' => true] + ($dryRun ? ['dryRun' => true, 'report' => $this->check($read, $file)] : $this->import($read, $file, $actor))];
         } catch (ImportRefused $e) {
             return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
+        } catch (\Throwable $e) {
+            return self::failed($e);
         }
     }
 
@@ -183,7 +195,7 @@ final class WpImport
         }
         return ['ok' => true, 'available' => Wxr::available(), 'site' => ['pages' => $site['site'], 'blog' => $site['blog']]]
             + ($usable === null ? [] : ['refused' => $usable])
-            + ['limits' => ['bytes' => self::MAX_BYTES, 'items' => Wxr::MAX_ITEMS], 'runs' => $runs];
+            + ['limits' => ['bytes' => self::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')), 'items' => Wxr::MAX_ITEMS], 'runs' => $runs];
     }
 
     /** One import's report, each page said to be here or not (a restore may have taken it away). */
@@ -385,7 +397,7 @@ final class WpImport
                 'status' => $it['status'],
                 'title' => self::line($it['title']),
                 'author' => $wxr['authors'][$it['creator']] ?? $it['creator'],
-                'date' => substr($it['date'], 0, 10),
+                'date' => preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}/', $it['date'], $d) === 1 ? $d[0] : '',
                 'oldUrl' => $it['link'],
                 'action' => 'skip',
                 'notes' => [],
@@ -416,7 +428,7 @@ final class WpImport
             $notes = [];
             if ($type === 'page') {
                 [$path, $notes] = $this->pagePath($it, $byId, $basePath, $hosts, $ids, $paths);
-                $id = $path === 'index.html' ? 'top' : self::pageIdFor($path, $ids);
+                $id = self::pageIdFor($path, $ids);
                 $paths[$path] = $id;
                 $entry += ['path' => $path, 'address' => self::pageHref($path)];
             } else {
@@ -556,7 +568,7 @@ final class WpImport
             'others' => $others,
             'terms' => $this->terms($wxr),
         ];
-        return ['report' => $report, 'writes' => $writes, 'posts' => $posts];
+        return ['report' => self::utf8Deep($report), 'writes' => $writes, 'posts' => $posts];
     }
 
     // ------------------------------------------------------------ addresses and ids
@@ -622,7 +634,7 @@ final class WpImport
             $changed = true;
         }
         if ($changed) {
-            $notes[] = self::note('path-changed', rawurldecode('/' . ltrim(self::oldPath($it['link'], $basePath), '/')));
+            $notes[] = self::note('path-changed', WpContent::decoded('/' . ltrim(self::oldPath($it['link'], $basePath), '/')));
         }
         if (isset($paths[$path])) {
             for ($n = 2; isset($paths[self::bump($path, $n)]); $n++) {
@@ -781,6 +793,22 @@ final class WpImport
         return trim((string) preg_replace('/[\s\x{00A0}\x00-\x1f\x7f]+/u', ' ', $text));
     }
 
+    /** Every string in it as UTF-8 (a stray byte replaced). */
+    private static function utf8Deep(mixed $value): mixed
+    {
+        if (is_string($value)) {
+            return mb_check_encoding($value, 'UTF-8') ? $value : mb_convert_encoding($value, 'UTF-8', 'UTF-8');
+        }
+        if (is_array($value)) {
+            $out = [];
+            foreach ($value as $k => $v) {
+                $out[is_string($k) ? self::utf8Deep($k) : $k] = self::utf8Deep($v);
+            }
+            return $out;
+        }
+        return $value;
+    }
+
     private static function note(string $kind, string $detail = ''): array
     {
         return ['kind' => $kind, 'message' => self::MESSAGES[$kind], 'detail' => mb_substr($detail, 0, 200), 'near' => ''];
@@ -821,9 +849,60 @@ final class WpImport
         return null;
     }
 
-    private static function tooLarge(): string
+    /**
+     * A file the screen may send at most: MAX_BYTES, or less where the server's post_max_size takes
+     * less (the file goes as base64 in JSON, a third bigger), or where its memory_limit would run out
+     * (MEMORY_FACTOR). No limit ("0", "-1") and what cannot be read leave the other ones.
+     */
+    public static function screenLimit(string $postMaxSize, string $memoryLimit = '-1'): int
     {
-        return 'ファイルが大きすぎます（画面からは ' . intdiv(self::MAX_BYTES, 1024 * 1024) . ' MiB まで。サーバーの設定でもっと小さい上限になっていることがあります）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けて書き出してください。大きなファイルは、サーバー管理者がコマンドライン（--import-wxr）で取り込めます';
+        $limit = self::MAX_BYTES;
+        $post = self::iniBytes($postMaxSize);
+        if ($post !== null) {
+            // Room for the JSON around it (the name, the keys).
+            $limit = min($limit, intdiv(max(0, $post - 4096) * 3, 4));
+        }
+        $memory = self::iniBytes($memoryLimit);
+        return $memory === null ? $limit : min($limit, intdiv($memory, self::MEMORY_FACTOR));
+    }
+
+    /** A file the command line takes at most: MAX_BYTES_CLI, or less where memory_limit would run out. */
+    public static function commandLineLimit(string $memoryLimit): int
+    {
+        $memory = self::iniBytes($memoryLimit);
+        return $memory === null ? self::MAX_BYTES_CLI : min(self::MAX_BYTES_CLI, intdiv($memory, self::MEMORY_FACTOR));
+    }
+
+    /** A setting of php.ini in bytes ("8M", "512K", "1G", "1048576"); null for none ("0", "-1") or one not read. */
+    private static function iniBytes(string $value): ?int
+    {
+        if (preg_match('/^\s*([0-9]+)\s*([KMG]?)\s*$/i', $value, $m) !== 1 || (int) $m[1] === 0) {
+            return null;
+        }
+        return (int) $m[1] * match (strtoupper($m[2])) { 'K' => 1024, 'M' => 1024 * 1024, 'G' => 1024 * 1024 * 1024, default => 1 };
+    }
+
+    /** Bytes as the screen says them (「6.3 MB」). */
+    private static function megabytes(int $bytes): string
+    {
+        return rtrim(rtrim(number_format($bytes / (1024 * 1024), 1, '.', ''), '0'), '.') . ' MB';
+    }
+
+    private static function tooLarge(int $limit): string
+    {
+        return 'ファイルが大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けて書き出してください。大きなファイルは、サーバー管理者がコマンドライン（--import-wxr）で取り込めます';
+    }
+
+    /**
+     * Anything else that failed (the disk, the database): nothing was made (the transaction went
+     * back), said so; what happened goes to the server's log, never into the answer.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private static function failed(\Throwable $e): array
+    {
+        error_log('wge: WordPress import failed: ' . get_class($e) . ': ' . $e->getMessage());
+        return [500, self::refusal('import-failed', '取り込みの途中でサーバーのエラーが起きたため、取り込めませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください')];
     }
 
     private static function refusal(string $reason, string $message): array

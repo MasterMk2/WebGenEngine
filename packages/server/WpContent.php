@@ -36,7 +36,7 @@ final class WpContent
         'list-complex' => '入れ子のリストや、画像・表の入ったリストは、エディタでは中を編集できない箱（Html）にしました',
         'table-complex' => '結合したセルや、セルの中のリスト・画像がある表は、エディタでは中を編集できない箱（Html）にしました',
         'dl' => '定義リストを、エディタでは中を編集できない箱（Html）にしました',
-        'dynamic' => 'WordPress が表示のたびに作るブロック（最新の投稿・アーカイブ・検索など）は取り込めません。必要なら部品で作り直してください',
+        'dynamic' => 'WordPress が表示のたびに作るブロック（最新の投稿・アーカイブ・検索など）は取り込めません。必要なら部品で作成してください',
         'plugin-block' => 'プラグインのブロックは、中の文と画像だけを取り込みました。見た目は変わります',
         'reusable' => '再利用ブロックの中身を、この場所に展開しました',
         'reusable-missing' => '再利用ブロックの中身がファイルにありませんでした',
@@ -44,17 +44,17 @@ final class WpContent
         'embed' => 'この埋め込みは WebGenEngine で表示できないため、リンクにしました',
         'iframe' => '埋め込み（iframe）は取り込めませんでした。YouTube と Google マップだけを埋め込めます',
         'media' => '音声・動画は旧サイトのファイルへのリンクにしました。旧サイトを止めると再生できなくなります',
-        'file' => 'ファイルのボタンは旧サイトのアドレスのままです。「PDF を選択…」で置き直してください',
+        'file' => 'ファイルのボタンは旧サイトのアドレスのままです。「PDF を選択…」で差し替えてください',
         'old-link' => '旧サイトのページへのリンクです。取り込んだ記事・ページではないため、旧サイトのアドレスのままです',
         'old-file' => '旧サイトのファイル（PDF など）へのリンクです。旧サイトを止めると開けなくなります',
-        'unsafe-link' => '使えない形のリンクを外し、文字だけ残しました',
+        'unsafe-link' => '使えない形のリンクを解除し、文字だけ残しました',
         'script' => 'スクリプト・スタイル・埋め込みのオブジェクトは取り込みませんでした',
-        'form' => 'フォームは取り込みませんでした。お問い合わせフォームの部品で作り直してください',
-        'deep' => '入れ子が深すぎる部分を、文字だけの文章にしました',
+        'form' => 'フォームは取り込みませんでした。お問い合わせフォームの部品で作成してください',
+        'deep' => '入れ子が深すぎる部分を、文字だけの文章にしました（深すぎて HTML として読めないときは、本文全体を文字だけにしました）',
         'heading1' => '本文の見出し 1 を見出し 2 にしました（見出し 1 はタイトルに使います）',
         'cover' => 'カバー（背景画像の上の文字）は、画像と文に分けました',
         'invalid' => '部品の決まりに合わなかった所を、文字だけにしました',
-        'more' => 'ほかにも直す所があります（多すぎるため省きました）',
+        'more' => 'ほかにも修正が必要な箇所があります（多すぎるため省きました）',
     ];
 
     /** Block-editor blocks that keep no HTML and say nothing of it (§4.2). */
@@ -167,7 +167,8 @@ final class WpContent
             $this->place($doc, $block, $at);
         }
         $source = $this->format->serializeCanonical($doc);
-        if ($this->format->serializeCanonical($this->format->parse($source)) !== $source) {
+        // A page Api could not open (checkSource): never made.
+        if (!mb_check_encoding($source, 'UTF-8') || $this->format->serializeCanonical($this->format->parse($source)) !== $source) {
             throw new \RuntimeException('the page made does not read back as it was written');
         }
         if ($this->dropped > 0) {
@@ -421,16 +422,30 @@ final class WpContent
     /** @return list<array> */
     private function convert(string $html): array
     {
-        return $this->blocks($this->body($html), 0);
+        [$body, $whole] = $this->body($html);
+        return $whole ? $this->blocks($body, 0) : $this->wordsOnly($html);
     }
 
-    /** HTML read as a page's body (UTF-8; nothing from outside; errors kept quiet). */
-    private function body(string $html): \DOMElement
+    /**
+     * HTML read as a page's body (UTF-8; nothing from outside), and whether it was read whole: libxml
+     * stops at its own limit of depth (256) with a fatal error, and nothing after that point is in
+     * the body. Its other errors (tags HTML 4 does not know, stray end tags) are kept quiet.
+     *
+     * @return array{0: \DOMElement, 1: bool}
+     */
+    private function body(string $html): array
     {
         $doc = new \DOMDocument();
         $errors = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        $whole = true;
         try {
-            $doc->loadHTML('<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>' . $html . '</body></html>', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+            $doc->loadHTML('<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>' . $html . '</body></html>', LIBXML_NONET);
+            foreach (libxml_get_errors() as $error) {
+                if ($error->level === LIBXML_ERR_FATAL) {
+                    $whole = false;
+                }
+            }
         } finally {
             libxml_clear_errors();
             libxml_use_internal_errors($errors);
@@ -444,7 +459,38 @@ final class WpContent
             $next = $n->nextSibling;
             $body->appendChild($n);
         }
-        return $body;
+        return [$body, $whole];
+    }
+
+    /**
+     * HTML too deep to be read as HTML: all its words, a paragraph for each block-level element
+     * and a line break for each <br>, so that nothing is lost without a word (said as "deep").
+     *
+     * @return list<array>
+     */
+    private function wordsOnly(string $html): array
+    {
+        if (!$this->deepSaid) {
+            $this->note('deep');
+            $this->deepSaid = true;
+        }
+        $html = preg_replace('#<br\b[^>]*>#i', "\n", $html) ?? $html;
+        $html = preg_replace('#</?(?:p|div|h[1-6]|li|tr|td|th|blockquote|section|article|aside|figure|figcaption|table|ul|ol|dl|dt|dd|pre|details|summary|header|footer|nav)\b[^>]*>#i', "\n\n", $html) ?? $html;
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $out = [];
+        foreach (preg_split('/\n\s*\n/', $text) ?: [] as $part) {
+            $words = [];
+            foreach (explode("\n", trim($part)) as $i => $line) {
+                if ($i > 0) {
+                    $words[] = ['type' => 'Br'];
+                }
+                $words[] = $this->text($line);
+            }
+            if ($this->visible($words)) {
+                $out[] = ['type' => 'Text', 'children' => $words];
+            }
+        }
+        return $out;
     }
 
     /**
@@ -869,7 +915,7 @@ final class WpContent
         $this->note('file', (string) $abs);
         $href = $abs === null ? null : self::cleanUrl($abs);
         if ($label === '') {
-            $label = $abs !== null ? rawurldecode(basename((string) parse_url($abs, PHP_URL_PATH))) : '';
+            $label = $abs !== null ? self::decoded(basename((string) parse_url($abs, PHP_URL_PATH))) : '';
         }
         if ($label === '') {
             return [];
@@ -999,7 +1045,7 @@ final class WpContent
         if ($href === null) {
             return [];
         }
-        $label = rawurldecode(basename((string) parse_url($href, PHP_URL_PATH)));
+        $label = self::decoded(basename((string) parse_url($href, PHP_URL_PATH)));
         $label = (strtolower($el->tagName) === 'audio' ? '音声' : '動画') . ($label !== '' ? '：' . $label : '');
         return [['type' => 'Text', 'children' => [['type' => 'Link', 'props' => ['href' => $href], 'children' => [$this->text($label)]]]]];
     }
@@ -1100,7 +1146,10 @@ final class WpContent
         }
         switch ($side['kind']) {
             case 'html':
-                $body = $this->body($side['value']);
+                [$body, $whole] = $this->body($side['value']);
+                if (!$whole) {
+                    return $this->wordsOnly($side['value']);
+                }
                 $elements = array_values(array_filter(iterator_to_array($body->childNodes), static fn (\DOMNode $n): bool => $n instanceof \DOMElement || trim($n->textContent) !== ''));
                 // A map or a video pasted as custom HTML is what WGE embeds.
                 if (count($elements) === 1 && $elements[0] instanceof \DOMElement && strtolower($elements[0]->tagName) === 'iframe') {
@@ -1552,7 +1601,20 @@ final class WpContent
             $this->dropped++;
             return;
         }
-        $this->notes[] = ['kind' => $kind, 'message' => self::MESSAGES[$kind] ?? $kind, 'detail' => mb_substr($detail, 0, 200), 'near' => $this->near];
+        $this->notes[] = ['kind' => $kind, 'message' => self::MESSAGES[$kind] ?? $kind, 'detail' => mb_substr(self::utf8($detail), 0, 200), 'near' => $this->near];
+    }
+
+    /** A part of an address with its %xx read, when that is UTF-8 (an old site may have EUC-JP or Shift_JIS there); else as it was. */
+    public static function decoded(string $part): string
+    {
+        $text = rawurldecode($part);
+        return mb_check_encoding($text, 'UTF-8') ? $text : $part;
+    }
+
+    /** Words as UTF-8, a stray byte replaced (what goes in a note or the source is always UTF-8). */
+    private static function utf8(string $text): string
+    {
+        return mb_check_encoding($text, 'UTF-8') ? $text : mb_convert_encoding($text, 'UTF-8', 'UTF-8');
     }
 
     /** Words of an attribute or an element as one line. */

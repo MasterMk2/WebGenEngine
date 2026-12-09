@@ -29,7 +29,7 @@ export const KIND_LABELS = {
   heading1: '見出し 1',
   cover: 'カバー',
   invalid: '変換できなかった部品',
-  more: 'ほかの直す所',
+  more: 'ほかの修正箇所',
   'title-empty': 'タイトルなし',
   'title-long': '長いタイトル',
   'description-long': '長い説明文',
@@ -63,7 +63,7 @@ export function sizeLabel(bytes) {
 /** Why a chosen file is not sent (too big, empty), or null. `limit` is the server's limits.bytes. */
 export function fileProblem(file, limit) {
   if (!file) return 'ファイルを選択してください。';
-  if (file.size === 0) return 'ファイルが空です。WordPress で書き出し直してください。';
+  if (file.size === 0) return 'ファイルが空です。WordPress でもう一度書き出してください。';
   if (Number.isFinite(limit) && file.size > limit) {
     return `ファイルが大きすぎます（${sizeLabel(file.size)}。画面からは ${sizeLabel(limit)} まで）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けて書き出してください。大きなファイルは、サーバー管理者がコマンドライン（--import-wxr）で取り込めます。`;
   }
@@ -88,7 +88,7 @@ export function summaryLines(report, done) {
   if (c.exists > 0) lines.push(`前に取り込み済みのもの ${c.exists} 件は${done ? '作成していません' : '作成しません'}。`);
   if (c.skip > 0) lines.push(`取り込めないもの ${c.skip} 件があります（理由は下の一覧）。`);
   if (c.images > 0) lines.push(`画像 ${c.images} 枚は仮の写真で入ります。仮の写真のままでは公開できないので、ページごとに差し替えてください。`);
-  if (c.notes > 0) lines.push(`手で直す所が ${c.notes} か所あります。`);
+  if (c.notes > 0) lines.push(`修正が必要な箇所が ${c.notes} か所あります。`);
   return lines;
 }
 
@@ -171,8 +171,8 @@ export function imageRows(report) {
 export function othersLines(others) {
   const lines = [];
   if (others.comments > 0) lines.push(`コメント ${others.comments} 件（WebGenEngine にはまだコメントの機能がありません）`);
-  if (others.forms?.length > 0) lines.push(`Contact Form 7 のフォーム ${others.forms.length} 個（${others.forms.join('、')}）。お問い合わせフォームの部品で作り直してください`);
-  if (others.menus > 0) lines.push(`メニューの項目 ${others.menus} 個。ヘッダーのメニューで作り直してください`);
+  if (others.forms?.length > 0) lines.push(`Contact Form 7 のフォーム ${others.forms.length} 個（${others.forms.join('、')}）。お問い合わせフォームの部品で作成してください`);
+  if (others.menus > 0) lines.push(`メニューの項目 ${others.menus} 個。ヘッダーのメニューで作成してください`);
   if (others.customFields?.length > 0) lines.push(`カスタムフィールド：${others.customFields.map((f) => `${f.key}（${f.count} 件）`).join('、')}`);
   if (others.types?.length > 0) lines.push(`ほかの投稿タイプ：${others.types.map((t) => `${t.type}（${t.count} 件）`).join('、')}`);
   if (others.theme > 0) lines.push(`テーマ・設定のデータ ${others.theme} 件`);
@@ -191,10 +191,10 @@ export function termLines(terms) {
 
 /** What to do next after an import, from its report. */
 export function nextSteps(report) {
-  const steps = ['下の一覧から各ページを開き、直す所を確認してから公開してください。'];
+  const steps = ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。'];
   if (report.counts.images > 0) steps.push('仮の写真は、選択して右の「画像を選択…」から差し替えます（旧サイトの画像のアドレスは下の「画像の一覧」にあります）。');
   if (addressRows(report).some((r) => !r.same)) steps.push('アドレスが変わったページは、旧アドレスからの転送をサーバーで設定してください（「アドレスの対応表」）。');
-  if (report.others?.menus > 0) steps.push('メニューは取り込んでいません。ヘッダーのメニューを作り直してください。');
+  if (report.others?.menus > 0) steps.push('メニューは取り込んでいません。ヘッダーのメニューを作成してください。');
   return steps;
 }
 
