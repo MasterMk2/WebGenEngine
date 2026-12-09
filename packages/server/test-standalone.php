@@ -411,7 +411,19 @@ foreach (['/editor/../server/Api.php', '/api/pages?x=1', '/editor/%2e%2e/server/
 }
 
 [$status, $headers, $out] = $req('GET', '/editor/');
-check($status === 200 && str_contains($out, '<script type="module" src="editor.mjs">') && $headers['Cache-Control'] === 'no-store, private' && $headers['X-Frame-Options'] === 'SAMEORIGIN' && $headers['X-Content-Type-Options'] === 'nosniff', 'the editor is served before signing in, never kept by a cache, framed only by itself');
+check($status === 200 && str_contains($out, '<script type="module" src="editor.mjs">') && $headers['Cache-Control'] === 'no-store, private' && $headers['X-Content-Type-Options'] === 'nosniff', 'the editor is served before signing in, never kept by a cache');
+// Never in a frame, not even a page of its own origin (a published page's Embed where the site shares
+// it, rendering.md §7.2): every kind of answer, the editor's pages and files, the API's, refusals and ways on.
+$framed = [];
+foreach ([['GET', '/editor/', null, null], ['GET', '/editor/login.html', null, null], ['GET', '/editor/editor.mjs', null, null], ['GET', '/', null, null],
+    ['GET', '/api/ping', null, null], ['GET', '/api/ping', null, 'admin'], ['GET', '/api/pages', null, 'writer'], ['GET', '/api/users', null, 'writer'],
+    ['GET', '/editor/none.html', null, null], ['GET', '/site/index.html', null, null], ['POST', '/api/login', [], null]] as [$method, $path, $body, $who]) {
+    [$status, $headers] = $req($method, $path, $body, $who);
+    if (($headers['X-Frame-Options'] ?? null) !== 'DENY' || ($headers['Content-Security-Policy'] ?? null) !== "frame-ancestors 'none'") {
+        $framed[] = "{$method} {$path} ({$status})";
+    }
+}
+check($framed === [], 'no answer may be put in a frame, by any page: ' . implode(', ', $framed));
 [$status, $headers] = $req('GET', '/');
 check($status === 302 && $headers['Location'] === '/editor/', '/ goes to the editor');
 [$status, , $theme] = $req('GET', '/source/theme.json', null, 'writer');
