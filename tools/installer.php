@@ -26,6 +26,9 @@ define('WGE_EXTRACT_SECONDS', 3.0);
 define('WGE_MARK_FILE', '.wge-installing');
 // What a server puts in a new domain's public folder by itself: the editor may go where these are (§7.3).
 define('WGE_SERVER_FILES', 'index.html index.htm .htaccess .user.ini php.ini .well-known cgi-bin favicon.ico robots.txt');
+// The first line of the state file (§12): fetched over HTTP it answers an empty 404, and PHP reads no
+// further (the JSON below it is never parsed as PHP, so no error with the file's path either).
+define('WGE_STATE_HEAD', "<?php http_response_code(404); exit; __halt_compiler();\n");
 
 wgi_headers();
 if (PHP_SAPI === 'cli') {
@@ -190,11 +193,27 @@ function wgi_cookie_name()
     return wgi_local(wgi_host()) ? 'wge-install' : '__Host-wge-install';
 }
 
+// The browser's cookie, by its exact name read from the header (PHP's $_COOKIE may take other names
+// for it, ones a browser would not hold to __Host-'s rules); none when there are two.
 function wgi_token()
 {
     $name = wgi_cookie_name();
-    $value = isset($_COOKIE[$name]) && is_string($_COOKIE[$name]) ? $_COOKIE[$name] : '';
-    return preg_match('/^[A-Za-z0-9_-]{43}$/D', $value) === 1 ? $value : '';
+    $found = array();
+    foreach (explode(';', isset($_SERVER['HTTP_COOKIE']) ? (string) $_SERVER['HTTP_COOKIE'] : '') as $pair) {
+        $equals = strpos($pair, '=');
+        if ($equals !== false && trim(substr($pair, 0, $equals)) === $name) {
+            $found[] = trim(substr($pair, $equals + 1));
+        }
+    }
+    return count($found) === 1 && preg_match('/^[A-Za-z0-9_-]{43}$/D', $found[0]) === 1 ? $found[0] : '';
+}
+
+// A cookie of the installer's own: HttpOnly, so no script can read it or put another in its place.
+function wgi_new_token()
+{
+    $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+    wgi_set_cookie($token, false);
+    return $token;
 }
 
 function wgi_set_cookie($value, $clear)
@@ -517,7 +536,7 @@ function wgi_site_choices()
     $out = array();
     foreach ($found as $path) {
         $real = realpath($path);
-        if ($real === false || isset($out[$real]) || wgi_inside($real, $editor) || !is_writable($real) || wgi_state_home_of($real)) {
+        if ($real === false || isset($out[$real]) || wgi_inside($real, $editor) || !is_writable($real) || !wgi_ours($real) || wgi_state_home_of($real)) {
             continue;
         }
         $note = $real === $webroot ? 'このアドレスのトップのフォルダ' : ($up !== array() && $real === $up[0] ? '編集画面のフォルダの 1 つ上' : '');
@@ -573,23 +592,70 @@ function wgi_remove_tree($path)
     return @rmdir($path);
 }
 
-function wgi_write($file, $content)
+// PHP runs as the one who put the installer (suEXEC, FastCGI, LSAPI: the rental servers' way): then
+// what is in WebGenEngine's folder is theirs alone (folders 0700, files 0600). Where PHP is another
+// user (mod_php), as before, so the account's own cron and FTP still read it.
+function wgi_private()
 {
-    $dir = dirname($file);
-    if (!is_dir($dir) && !@mkdir($dir, 0755, true)) {
+    static $private = null;
+    if ($private === null) {
+        $private = function_exists('posix_geteuid') && @fileowner(__FILE__) === posix_geteuid();
+    }
+    return $private;
+}
+
+// A folder of the one who put the installer (never another account's, nor a shared one of root's).
+function wgi_ours($path)
+{
+    return !function_exists('fileowner') || @fileowner($path) === @fileowner(__FILE__);
+}
+
+// The folders from $base (which must be there) down to $dir, one at a time: never $base itself again,
+// nor anything above it, nor through a link.
+function wgi_folders_below($base, $dir, $private)
+{
+    if (!is_dir($base) || is_link($base)) {
+        return false;
+    }
+    if ($dir === $base) {
+        return true;
+    }
+    if (strncmp($dir, $base . '/', strlen($base) + 1) !== 0) {
+        return false;
+    }
+    $at = $base;
+    foreach (explode('/', substr($dir, strlen($base) + 1)) as $name) {
+        $at .= '/' . $name;
+        if (is_link($at) || (!is_dir($at) && !@mkdir($at, $private ? 0700 : 0755))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// A file somewhere below $base; $private: its owner's alone where wgi_private() says so.
+function wgi_write($base, $file, $content, $private = false)
+{
+    $private = $private && wgi_private();
+    if (!wgi_folders_below($base, dirname($file), $private)) {
         return false;
     }
     if (is_link($file)) {
         @unlink($file);
     }
-    return @file_put_contents($file, $content) === strlen($content);
+    if (@file_put_contents($file, $content) !== strlen($content)) {
+        return false;
+    }
+    return !$private || @chmod($file, 0600);
 }
 
-// Written aside and renamed: a reader never finds half of it.
-function wgi_write_whole($file, $content)
+// Written aside and renamed: a reader never finds half of it. Aside under a name starting ".ht", which
+// web servers give no one (not "index.php.wge-…", which one would serve as it is).
+function wgi_write_whole($file, $content, $private = false)
 {
-    $tmp = $file . '.wge-' . bin2hex(random_bytes(4));
-    if (@file_put_contents($tmp, $content) !== strlen($content) || !@rename($tmp, $file)) {
+    $private = $private && wgi_private();
+    $tmp = dirname($file) . '/.ht-wge-' . bin2hex(random_bytes(6));
+    if (@file_put_contents($tmp, $content) !== strlen($content) || ($private && !@chmod($tmp, 0600)) || !@rename($tmp, $file)) {
         @unlink($tmp);
         return false;
     }
@@ -597,6 +663,13 @@ function wgi_write_whole($file, $content)
         @opcache_invalidate($file, true);
     }
     return true;
+}
+
+// WebGenEngine's folder as the installer made it: its .htaccess that refuses everything and the mark
+// still there. Nothing is written into it otherwise (a "start again" took it away meanwhile).
+function wgi_home_ready($home)
+{
+    return is_dir($home) && !is_link($home) && is_file($home . '/.htaccess') && is_file($home . '/' . WGE_MARK_FILE);
 }
 
 function wgi_same($file, $entry)
@@ -634,6 +707,13 @@ function wgi_post()
     }
     $token = wgi_token();
     if ($in['do'] === 'state') {
+        // The page's first state as it opens: a cookie of the installer's own, unless the one sent proves
+        // this file already. One someone else put there (a script of the same origin, with a value it
+        // knows) is never taken for the browser's (§5). Not in the page's GET: a cache in front that
+        // kept the page would hand one cookie to many.
+        if (!empty($in['fresh']) && !wgi_proven($token)) {
+            $token = wgi_new_token();
+        }
         wgi_answer(200, wgi_state_answer($token));
         return;
     }
@@ -653,28 +733,42 @@ function wgi_post()
         return;
     }
     // One at a time: two tabs never write the same files together.
-    $lock = @fopen(wgi_state_file(), 'c+');
+    $file = wgi_state_file();
+    $lock = @fopen($file, 'c+');
     if ($lock === false || !flock($lock, LOCK_EX)) {
         wgi_refuse(500, 'unwritable', 'このフォルダにファイルを書き込めません。FTP でフォルダの権限（パーミッション）を確認してください。');
         return;
     }
+    // While this request waited for the lock, another may have ended the setting up ("start again", the
+    // switch): then the file this one holds is no longer the one at that name, or says it is over, and
+    // what it read is old. Nothing is done on it.
+    clearstatcache();
+    $now = @stat($file);
+    $held = fstat($lock);
     $state = wgi_read_state($lock);
+    if ($now === false || $held === false || $now['ino'] !== $held['ino'] || $now['dev'] !== $held['dev'] || !empty($state['over']) || wgi_installed()) {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+        wgi_refuse(409, 'stale', 'ほかの画面での操作で、設置の状態が変わりました。画面を再読み込みしてください。');
+        return;
+    }
     if (function_exists('set_time_limit')) {
         @set_time_limit(60);
     }
     $result = call_user_func($actions[$in['do']], $in, $kit, $state);
+    ftruncate($lock, 0);
+    rewind($lock);
     if ($result[2] === null) {
-        flock($lock, LOCK_UN);
-        fclose($lock);
-        @unlink(wgi_state_file());
-    } else {
-        ftruncate($lock, 0);
-        rewind($lock);
-        fwrite($lock, "<?php http_response_code(404); exit;\n" . json_encode($result[2], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+        // Over: said in the file, and the file taken away, before the lock is let go.
+        fwrite($lock, WGE_STATE_HEAD . json_encode(array('over' => true)) . "\n");
         fflush($lock);
-        flock($lock, LOCK_UN);
-        fclose($lock);
+        @unlink($file);
+    } else {
+        fwrite($lock, WGE_STATE_HEAD . json_encode($result[2], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+        fflush($lock);
     }
+    flock($lock, LOCK_UN);
+    fclose($lock);
     wgi_answer($result[0], $result[1]);
 }
 
@@ -836,6 +930,9 @@ function wgi_site_dir($pick)
     if (!is_writable($dir)) {
         return array('site-unwritable', 'そのフォルダには書き込めません。FTP でフォルダの権限（パーミッション）を確認してください。');
     }
+    if (!wgi_ours($dir)) {
+        return array('site-owner', 'そのフォルダは、このインストーラーを置いたアカウントのものではありません。自分のアカウントの公開フォルダを選んでください。');
+    }
     return $dir;
 }
 
@@ -935,22 +1032,21 @@ function wgi_make_home($siteDir, $kit)
     $webroot = wgi_webroot();
     $places = array();
     foreach (wgi_ancestors($editor, 3) as $i => $folder) {
-        if (!wgi_inside($folder, $webroot) && !wgi_inside($folder, $siteDir) && !wgi_publicish($folder)) {
+        if (!wgi_inside($folder, $webroot) && !wgi_inside($folder, $siteDir) && !wgi_publicish($folder) && wgi_ours($folder)) {
             $places[] = array($folder, false, $i + 1);
         }
     }
     $places[] = array($editor, true, 0);
     foreach ($places as $place) {
         $dir = $place[0] . '/' . $name;
-        if (!@mkdir($dir, 0755)) {
+        if (!@mkdir($dir, wgi_private() ? 0700 : 0755)) {
             continue;
         }
         $data = $dir . '/data';
-        if (wgi_write($dir . '/.htaccess', (string) wgi_kit_file($kit, 'home/.htaccess'))
-            && wgi_write($dir . '/' . WGE_MARK_FILE, "WebGenEngine's installer is putting this folder in place; starting again deletes it.\n")
-            && @mkdir($data, 0755)
-            && wgi_write($data . '/.htaccess', (string) wgi_kit_file($kit, 'home/data/.htaccess'))
-            && wgi_write($data . '/probe.txt', "WebGenEngine: this file must not be readable from a browser\n")) {
+        if (wgi_write($dir, $dir . '/.htaccess', (string) wgi_kit_file($kit, 'home/.htaccess'), true)
+            && wgi_write($dir, $dir . '/' . WGE_MARK_FILE, "WebGenEngine's installer is putting this folder in place; starting again deletes it.\n", true)
+            && wgi_write($dir, $data . '/.htaccess', (string) wgi_kit_file($kit, 'home/data/.htaccess'), true)
+            && wgi_write($dir, $data . '/probe.txt', "WebGenEngine: this file must not be readable from a browser\n", true)) {
             return array('dir' => $dir, 'inside' => $place[1], 'up' => $place[2]);
         }
         wgi_remove_tree($dir);
@@ -966,17 +1062,17 @@ function wgi_make_checks($state, $kit)
     // A 1x1 GIF, for the browser to load from the site's address.
     $gif = (string) base64_decode('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==');
     return @mkdir($dir, 0755)
-        && wgi_write($dir . '/ok.txt', 'WGE-CHECK-' . $mark . "\n")
-        && wgi_write($dir . '/editor/.htaccess', (string) wgi_kit_file($kit, 'public/.htaccess'))
+        && wgi_write($dir, $dir . '/ok.txt', 'WGE-CHECK-' . $mark . "\n")
+        && wgi_write($dir, $dir . '/editor/.htaccess', (string) wgi_kit_file($kit, 'public/.htaccess'))
         // The mark only in the answer, never as it is in the file: a file given out as it is shows no mark.
-        && wgi_write($dir . '/editor/index.php', "<?php\nheader('Cache-Control: no-store, private');\nheader('Content-Type: text/plain; charset=utf-8');\necho 'WGE-EDITOR-' . '" . $mark . "';\n")
-        && wgi_write($dir . '/deny/.htaccess', (string) wgi_kit_file($kit, 'home/.htaccess'))
-        && wgi_write($dir . '/deny/probe.txt', 'WGE-DENY-' . $mark . "\n")
-        && wgi_write($dir . '/site/.htaccess', $kit['siteBlock'])
-        && wgi_write($dir . '/site/index.html', 'WGE-SITE-' . $mark . "\n")
+        && wgi_write($dir, $dir . '/editor/index.php', "<?php\nheader('Cache-Control: no-store, private');\nheader('Content-Type: text/plain; charset=utf-8');\necho 'WGE-EDITOR-' . '" . $mark . "';\n")
+        && wgi_write($dir, $dir . '/deny/.htaccess', (string) wgi_kit_file($kit, 'home/.htaccess'))
+        && wgi_write($dir, $dir . '/deny/probe.txt', 'WGE-DENY-' . $mark . "\n")
+        && wgi_write($dir, $dir . '/site/.htaccess', $kit['siteBlock'])
+        && wgi_write($dir, $dir . '/site/index.html', 'WGE-SITE-' . $mark . "\n")
         // A script in the site's folder: the block must keep it from running (requirements §3.3).
-        && wgi_write($dir . '/site/probe.php', "<?php\necho 'WGE-SCRIPT-' . '" . $mark . "';\n")
-        && wgi_write($state['siteDir'] . '/' . $state['check']['gif'], $gif);
+        && wgi_write($dir, $dir . '/site/probe.php', "<?php\necho 'WGE-SCRIPT-' . '" . $mark . "';\n")
+        && wgi_write($state['siteDir'], $state['siteDir'] . '/' . $state['check']['gif'], $gif);
 }
 
 // What the browser saw (§6). It is believed: only the one who passed the FTP check reports.
@@ -1044,6 +1140,9 @@ function wgi_do_extract($in, $kit, $state)
     if (!empty($state['extracted'])) {
         return array(200, array('ok' => true, 'done' => true, 'have' => $total, 'total' => $total), $state);
     }
+    if (!wgi_home_ready($home)) {
+        return wgi_fail(409, 'home-gone', 'WebGenEngine のフォルダが見つかりません（ほかの画面で「最初からやり直す」を押した可能性があります）。「最初からやり直す」で始め直してください。', $state);
+    }
     // Renamed before the state said so (the request was stopped): kept if every file is right.
     if (is_dir($final)) {
         $right = true;
@@ -1072,7 +1171,7 @@ function wgi_do_extract($in, $kit, $state)
         if ($content === null) {
             return wgi_fail(409, 'kit', wgi_kit_message('broken'), $state);
         }
-        if (!wgi_write($target, $content)) {
+        if (!wgi_write($home, $target, $content, true)) {
             return wgi_fail(507, 'write', 'ファイルを書き込めませんでした。容量が足りないか、書き込みが許されていない可能性があります。容量を空けてから「続きから試す」を押してください。', $state);
         }
         $written++;
@@ -1101,6 +1200,9 @@ function wgi_do_configure($in, $kit, $state)
         return wgi_fail(409, 'not-extracted', 'ファイルの展開が終わっていません。', $state);
     }
     $home = $state['home']['dir'];
+    if (!wgi_home_ready($home)) {
+        return wgi_fail(409, 'home-gone', 'WebGenEngine のフォルダが見つかりません（ほかの画面で「最初からやり直す」を押した可能性があります）。「最初からやり直す」で始め直してください。', $state);
+    }
     foreach (wgi_packages($kit) as $rel => $entry) {
         if (!wgi_same($home . '/packages/' . $rel, $entry)) {
             $state['extracted'] = false;
@@ -1124,17 +1226,19 @@ function wgi_do_configure($in, $kit, $state)
     $rest = array();
     foreach ($kit['files'] as $path => $entry) {
         if (strncmp($path, 'home/packages/', 14) !== 0 && !in_array($path, array('home/.htaccess', 'home/data/.htaccess', 'home/settings.php', 'public/index.php', 'public/.htaccess'), true)) {
-            $rest[$path] = (strncmp($path, 'home/', 5) === 0 ? $home : wgi_dir()) . '/' . substr($path, strpos($path, '/') + 1);
+            $base = strncmp($path, 'home/', 5) === 0 ? $home : wgi_dir();
+            $rest[$path] = array($base, $base . '/' . substr($path, strpos($path, '/') + 1));
         }
     }
-    foreach ($rest as $path => $file) {
+    foreach ($rest as $path => $where) {
         $content = wgi_kit_file($kit, $path);
-        if ($content === null || !wgi_write_whole($file, $content)) {
+        $private = $where[0] === $home;
+        if ($content === null || !wgi_folders_below($where[0], dirname($where[1]), $private && wgi_private()) || !wgi_write_whole($where[1], $content, $private)) {
             return wgi_fail(507, 'write', 'ファイルを書き込めませんでした。「続きから試す」を押してください。', $state);
         }
     }
     $passphrase = bin2hex(random_bytes(16));
-    if (!wgi_write_whole($home . '/settings.php', $settings) || !wgi_write_whole($home . '/data/first-admin.txt', $passphrase . "\n")
+    if (!wgi_write_whole($home . '/settings.php', $settings, true) || !wgi_write_whole($home . '/data/first-admin.txt', $passphrase . "\n", true)
         || !wgi_write_whole(wgi_dir() . '/index.php', $index)) {
         return wgi_fail(507, 'write', '設定のファイルを書き込めませんでした。「続きから試す」を押してください。', $state);
     }
@@ -1203,11 +1307,9 @@ function wgi_do_reset($in, $kit, $state)
 
 /* ---------- The page ---------- */
 
+// The page: the same for everyone, with no cookie (the page's first "state" gives it, wgi_post).
 function wgi_page()
 {
-    if (wgi_token() === '') {
-        wgi_set_cookie(rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '='), false);
-    }
     $nonce = base64_encode(random_bytes(16));
     header('Content-Type: text/html; charset=utf-8');
     header("Content-Security-Policy: default-src 'none'; script-src 'nonce-" . $nonce . "'; style-src 'nonce-" . $nonce . "'; connect-src 'self'; img-src 'self' https: http://localhost:* http://127.0.0.1:*; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
@@ -1334,6 +1436,7 @@ summary { cursor: pointer; color: var(--accent); }
   <section id="s-site" hidden aria-labelledby="h-site">
     <h1 id="h-site" tabindex="-1">公開サイトの場所</h1>
     <p>WebGenEngine で作ったページを書き出す、公開サイトのフォルダとアドレスを選びます。</p>
+    <p class="problem notice" id="same-origin" hidden>編集画面を、公開サイトと同じアドレスの中（例: /cms）に置いています。できれば、編集画面は別のサブドメイン（例: cms.example.com）に置いてください。公開ページで動くスクリプトが、編集画面に届かなくなります。サブドメインに置き直す場合は、このファイルを削除し、そのサブドメインの公開フォルダに置き直してください。</p>
     <form id="site-form" novalidate>
       <fieldset>
         <legend>公開サイトのフォルダ</legend>
@@ -1397,6 +1500,15 @@ summary { cursor: pointer; color: var(--accent); }
   let state = null;
   let siteAnyway = false;
   let busy = false;
+  let opened = false;
+  let toSetup = false;
+  const handOver = 'wge-setup-passphrase';
+
+  // While a step is under way, "start again" waits: it would take away what the step is writing.
+  function setBusy(value) {
+    busy = value;
+    $('restart').disabled = value;
+  }
 
   function status(text, kind) {
     $('status').textContent = text || '';
@@ -1475,6 +1587,12 @@ summary { cursor: pointer; color: var(--accent); }
 
   async function load() {
     status('確認しています…');
+    // The first state as the page opens gives this browser its cookie (or keeps the one that renamed
+    // the file); a second one finds whether the browser kept it.
+    if (!opened) {
+      opened = true;
+      await post({ do: 'state', fresh: true });
+    }
     state = await post({ do: 'state' });
     if (!state.ok) { status(state.message || '確認できませんでした。再読み込みしてください。', 'error'); return; }
     // Over http:// the cookie (Secure) never comes back: the checks say why first.
@@ -1511,6 +1629,10 @@ summary { cursor: pointer; color: var(--accent); }
       status(`まだ名前が変更されていないようです。FTP でファイル名を「${state.name}」に変更してから、もう一度押してください。`, 'error');
       return;
     }
+    if (!res.proven) {
+      status('このブラウザの別のタブなどでインストーラーを開き直したため、変更後の名前が変わりました。このページを再読み込みし、表示される名前に変更し直してください。', 'error');
+      return;
+    }
     location.href = next;
   });
 
@@ -1518,6 +1640,7 @@ summary { cursor: pointer; color: var(--accent); }
     const box = $('site-choices');
     box.replaceChildren();
     $('site-base').textContent = `基準のフォルダ: ${state.base}`;
+    $('same-origin').hidden = !state.siteInFolder;
     for (const s of state.sites) {
       const label = Object.assign(document.createElement('label'), { className: 'choice' });
       const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'site', value: s.id, checked: s.id === state.siteDefault });
@@ -1548,12 +1671,12 @@ summary { cursor: pointer; color: var(--accent); }
     $('site-error').textContent = '';
     if (!picked) { $('site-error').textContent = '公開サイトのフォルダを選んでください。'; return; }
     if (!$('site-url').value.trim()) { $('site-error').textContent = '公開サイトのアドレスを入力してください。'; $('site-url').focus(); return; }
-    busy = true;
+    setBusy(true);
     $('site-go').disabled = true;
     status('準備しています…');
     const site = picked.value === 'other' ? { path: $('site-path').value.trim() } : { id: picked.value };
     const res = await post({ do: 'site', editorUrl: location.origin + folder, siteUrl: $('site-url').value.trim(), site });
-    busy = false;
+    setBusy(false);
     $('site-go').disabled = false;
     if (!res.ok) { status(''); $('site-error').textContent = res.message || '始められませんでした。'; return; }
     status('');
@@ -1581,10 +1704,10 @@ summary { cursor: pointer; color: var(--accent); }
 
   async function install(p) {
     if (busy) return;
-    busy = true;
+    setBusy(true);
     $('install-problem').hidden = true;
     $('install-where').textContent = `公開サイト: ${p.siteUrl}（${p.site}）。WebGenEngine のフォルダは${p.inside ? 'この編集画面のフォルダの中に置き、ブラウザから読み取れないことを確認します。' : '公開フォルダの外に置きます（ほかのサイトの公開フォルダの中に当たる場合も、.htaccess で読み取りを禁止しています）。'}`;
-    try { await steps(p); } finally { busy = false; }
+    try { await steps(p); } finally { setBusy(false); }
   }
 
   async function steps(p) {
@@ -1651,7 +1774,15 @@ summary { cursor: pointer; color: var(--accent); }
   }
 
   async function done(res) {
-    try { sessionStorage.setItem('wge-setup-passphrase', res.passphrase); } catch (e) { /* shown below instead */ }
+    // For setup.html in this tab, with the time: it takes it only within minutes, and it goes when this
+    // page is left for anything but setup.html (installer.md §10).
+    try { sessionStorage.setItem(handOver, JSON.stringify({ passphrase: res.passphrase, at: Date.now() })); } catch (e) { /* shown below instead */ }
+    $('to-setup').addEventListener('click', () => { toSetup = true; });
+    addEventListener('pagehide', () => {
+      if (!toSetup) {
+        try { sessionStorage.removeItem(handOver); } catch (e) { /* nothing kept */ }
+      }
+    });
     $('passphrase').textContent = res.passphrase;
     $('to-setup').href = folder + res.setup;
     const notes = [];
@@ -1673,6 +1804,8 @@ summary { cursor: pointer; color: var(--accent); }
     const res = await post({ do: 'state' });
     if (!res.ok || !res.proven) { load(); return; }
     state = res;
+    // Started again from another tab meanwhile: back to the site's place.
+    if (res.progress.stage === 'site') { renderSites(); show('site'); return; }
     install(res.progress);
   });
   $('install-anyway').addEventListener('click', () => { siteAnyway = true; $('install-retry').click(); });
@@ -1681,7 +1814,7 @@ summary { cursor: pointer; color: var(--accent); }
     show('site');
   });
   $('restart').addEventListener('click', async () => {
-    if (!confirm('途中まで設置したファイルを削除して、最初からやり直しますか？')) return;
+    if (busy || !confirm('途中まで設置したファイルを削除して、最初からやり直しますか？')) return;
     const res = await post({ do: 'reset' });
     if (!res.ok) { status(res.message || 'やり直せませんでした。', 'error'); return; }
     $('site-url').value = '';
