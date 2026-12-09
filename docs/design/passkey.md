@@ -263,7 +263,18 @@ main（4c49d3d：#87〜#95。セキュリティの状態・メディア・カテ
 - エディタ 589（main 581 から、`passkey.test.mjs` 7・`session.test.mjs` 1）、共通テストデータ 486（JS・PHP）
 - main（4c49d3d）との比較（§8.2 と同じ 32 の要求）：バックアップの一覧の答えにある、その場の時刻の表記（`local`、分の境目で 02:32 と 02:33）のほかはすべて一致した。比べる仕掛けがこの値を置き換えていないため
 
-取り込んだあとに main へ入った #98（メールの通知と SMTP、473c594）はまだ取り込んでいない。試しに合わせると 8 ファイルがぶつかる（CI・standalone.md・`Backups`・`Standalone`・入口・`test-docker.sh`・`test-security.php`・`build-rental.php`）。`onAdded` への配線は統合のときに主担当が合わせる（§6）
+取り込んだあとに main へ入った #98（メールの通知と SMTP、473c594）は、§8.7 で取り込んだ
+
+### 8.7 #98（メールの通知と SMTP）・#96（公開サイトの nosniff）の取り込みと、メールの通知とのつなぎ（2026-12-10）
+
+main（90235bc）を merge で取り込んだ。ぶつかった 9 ファイルは両方を残した：表の行（知らせの 3 行のあとにパスキーの 4 行）、`Standalone` の最後の引数（`security`・`notices`・`passkeys`）、パスワードのログインの答え（端末の印の `Set-Cookie` と `newPasskeys` の両方）、本人のパスワードの変更・機種変更（端末を忘れることとパスキーを消すことの両方）、管理者のパスワードの設定・無効化（同じく両方）、入口（知らせを `$people` として 1 回だけ作る）、`Backups` の 2 つの表、`build-rental.php`・`test-docker.sh`・CI（`test-mail.php` と `test-passkeys.php`、CI の openssl の説明）、standalone.md §3 と security-status.md の表、`test-security.php` の見本。`test-standalone.php` の道の表にパスキーの 7 つの道と、表に無い 4 つの道を足した。メールの通知とのつなぎは §2.8・§6
+
+試験の件数（どれも 0 件の失敗）
+
+- `test-docker.sh`（PHP 8.3.36・8.5.12、16 本）：`test.php` 1335、`test-standalone.php` 757、`test-operations.php` 192、`test-forms.php` 287、`test-design.php` 86、`test-editions.php` 82、`test-switch.php` 259、`test-editions-admin.php` 221、`test-edition-visibility.php` 289、`test-notfound.php` 82、`test-analytics.php` 110、`test-taxonomy.php` 157、`test-media.php` 82、`test-security.php` 207、`test-mail.php` 195、`test-passkeys.php` 288（part 9e の 8 件を足した）
+- `test-apache.sh`：rewrite と見出しありで 260、rewrite ありで見出しなし 19、どちらもなし 50（D にパスキーとメールの通知の 2 件を足した）
+- `test-installer.sh`：Apache（PHP 8.3.36）で 192、PHP 7.0.33 の案内で 1。一式の `checksums.json` に `Passkeys.php` があり、サーバーの PHP ファイルで一覧に無いものは 0
+- エディタ 598、共通テストデータ 486（JS・PHP）
 
 ## 9. まだ決めていないこと（持ち主の判断）
 
