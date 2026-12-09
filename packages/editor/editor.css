@@ -1003,3 +1003,42 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 /* The lists' and the admins' pages: their many ways in wrap onto more rows on a narrow screen, each kept whole. */
 .posts-body .toolbar .group.end { flex-wrap: wrap; row-gap: 2px; }
 .posts-body .toolbar .group.end > .link { white-space: nowrap; }
+
+/* WordPress から取り込み (import.html, docs/design/wp-import.md §7) */
+.import-section { display: grid; gap: 8px; min-width: 0; }
+.import-section[hidden] { display: none; }
+.import-section h2:focus { outline: none; }
+.import-section h2:focus-visible { outline: 2px solid var(--accent); }
+.import-sub { margin: 8px 0 0; font-size: 14px; }
+.import-summary { margin: 0; padding-left: 1.4em; display: grid; gap: 2px; }
+.import-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.import-actions button { min-height: 36px; }
+.import-section input[type="file"] { min-height: 36px; max-width: 100%; }
+.import-pages > li { display: grid; gap: 4px; justify-content: normal; }
+.import-page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; }
+.import-meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.import-notes { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.post-list .import-notes li { display: list-item; padding: 0; border: 0; overflow-wrap: anywhere; }
+.import-detail { display: block; margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.import-detail.problem { color: var(--danger); }
+.import-more summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.import-more > * + * { margin-top: 8px; }
+.import-scroll { overflow-x: auto; }
+.import-table { width: 100%; table-layout: fixed; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
+.import-table th, .import-table td { padding: 6px 8px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.import-table thead th { border-top: 0; color: var(--muted); font-weight: 600; }
+.import-images th:nth-child(1) { width: 22%; }
+.import-images th:nth-child(2) { width: 44%; }
+.import-addresses th:nth-child(1) { width: 30%; }
+.import-addresses th:nth-child(4) { width: 5em; }
+/* A narrow screen: each row of a table as a block, each value after its column's name. */
+@media (max-width: 640px) {
+  .import-table, .import-table tbody, .import-table tr, .import-table td { display: block; width: auto; }
+  .import-table thead { display: none; }
+  .import-table tr { border-top: 1px solid var(--line); padding: 6px 0; }
+  .import-table tr:first-child { border-top: 0; }
+  .import-table td { border-top: 0; padding: 2px 8px; }
+  .import-table td::before { content: attr(data-label) "："; color: var(--muted); }
+}
+#runs li { align-items: center; }
+#runs button { min-height: 32px; }

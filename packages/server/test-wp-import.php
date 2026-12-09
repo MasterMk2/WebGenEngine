@@ -189,6 +189,12 @@ check(WpContent::map('https://www.google.com/maps/embed?pb=!1m1') === 'https://w
 check(WpContent::autop("一行目\n二行目\n\n次の段落") === "<p>一行目<br />\n二行目</p>\n<p>次の段落</p>\n", 'the classic text: a blank line is a paragraph, a line end a line break');
 check(WpContent::autop("<ul>\n<li>a</li>\n</ul>\n本文") === "<ul>\n<li>a</li>\n</ul>\n<p>本文</p>\n", 'block-level elements are not wrapped: ' . json_encode(WpContent::autop("<ul>\n<li>a</li>\n</ul>\n本文")));
 check(str_contains(WpContent::autop("<pre>a\n\nb</pre>\n\n文"), "<pre>a\n\nb</pre>"), 'what is in <pre> is left alone');
+// The screen names every kind of note the server says (import-core.mjs KIND_LABELS).
+$core = (string) file_get_contents($packages . '/editor/import-core.mjs');
+preg_match('/export const KIND_LABELS = \{(.*?)\n\};/s', $core, $m);
+preg_match_all("/^\s*'?([a-z0-9-]+)'?:/m", $m[1] ?? '', $labelled);
+$unlabelled = array_diff([...array_keys(WpContent::MESSAGES), ...array_keys(WpImport::MESSAGES)], $labelled[1]);
+check(($m[1] ?? '') !== '' && $unlabelled === [], 'every kind of note has a label on the screen: missing ' . json_encode(array_values($unlabelled)));
 check(WpImport::pageIdFor('company/history/index.html', []) === 'company-history-index' && WpImport::pageIdFor('index.html', []) === 'top' && WpImport::pageIdFor('part-x/index.html', []) === 'page-part-x-index' && WpImport::pageIdFor('about.html', ['about' => true, 'about-2' => true]) === 'about-3', 'page ids as the editor\'s pageIdFor makes them');
 
 // ------------------------------------------------- part 4: the check, then the import, into a site with a blog

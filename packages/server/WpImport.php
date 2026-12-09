@@ -622,7 +622,7 @@ final class WpImport
             $changed = true;
         }
         if ($changed) {
-            $notes[] = self::note('path-changed', '/' . ltrim(self::oldPath($it['link'], $basePath), '/'));
+            $notes[] = self::note('path-changed', rawurldecode('/' . ltrim(self::oldPath($it['link'], $basePath), '/')));
         }
         if (isset($paths[$path])) {
             for ($n = 2; isset($paths[self::bump($path, $n)]); $n++) {
