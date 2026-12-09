@@ -309,6 +309,7 @@ check($siteJson === ['name' => '合成の祭', 'nameEn' => 'Synthetic Fest', 'la
 check(json_decode($files['design.json'], true) === ['fonts' => ['body' => 'noto-sans-jp']] && $files['theme.json'] === file_get_contents($s['dir'] . '/theme.json') && $files['types.json'] === file_get_contents($s['dir'] . '/types.json'), 'the fonts\' draft, theme.json and types.json as they are');
 check(!str_contains($zip, $tmp) && !str_contains(implode('', $files), $tmp) && !str_contains($zip, 'admin-password') && !str_contains($zip, 'wge-session'), 'nothing of the server\'s folders nor of the people is in it');
 check(str_contains($files['README.txt'], 'manifest.json') && str_contains($files['README.txt'], '下書き'), 'README.txt says what it is');
+check(str_contains($files['README.txt'], '・新しいページは pages/ に .wge のファイルを追加すると作成できます') && str_contains($files['README.txt'], 'テキストエディタで編集してください') && preg_match('/足す|足すと|直し|消し|作れ/u', $files['README.txt']) !== 1, 'README.txt in the words of the screens (wording.md: 追加, 編集, 削除, 作成)');
 check(tablesState($db) === $tablesBefore && folderState($s['dir'] . '/site') === $siteBefore, 'taking it out changes no table and no file of the site');
 check(str_contains((string) file_get_contents($s['dir'] . '/audit.jsonl'), '"actor":"admin","path":"/api/site-source/export","status":200'), 'who took it out, and when, is recorded');
 

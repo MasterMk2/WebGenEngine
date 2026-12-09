@@ -3,6 +3,7 @@
 // and why a zip or a download was refused. No DOM here, so node tests it (source-core.test.mjs).
 
 import { sizeLabel } from './operations-core.mjs';
+import { addressShown } from './posts-core.mjs';
 
 export { sizeLabel };
 
@@ -56,7 +57,7 @@ export function itemLabel(item) {
     const name = PARTS[item.id] ?? (lang ? `${PARTS[`part-${lang[1]}`]}（${LANGS[lang[2]] ?? lang[2]}）` : item.id ?? item.file);
     return `${kind}: ${name}`;
   }
-  const where = (item?.kind === 'page' || item?.kind === 'other') && typeof item.path === 'string' ? `（/${item.path}）` : '';
+  const where = (item?.kind === 'page' || item?.kind === 'other') && typeof item.path === 'string' ? `（${addressShown(item.path)}）` : '';
   if (typeof item?.title === 'string' && item.title !== '') return `${kind}: ${item.title}${where}`;
   if (item?.kind === 'settings') return `${kind}: ${item.file}`;
   return item?.kind in KINDS ? `${kind}: ${item.file}` : item?.file ?? '';
@@ -80,7 +81,7 @@ export function itemNote(item) {
     case 'error':
       return sourceWords(item.error);
     case 'conflict':
-      return 'エクスポートしたあとに編集画面で変更されています。上書きしないため、インポートしません。もう一度エクスポートしてから直してください。';
+      return 'エクスポートしたあとに編集画面で変更されています。上書きしないため、インポートしません。もう一度エクスポートしてから編集してください。';
     case 'missing':
       return item.kind === 'settings' || item.kind === 'media' ? 'zip にありません。' : 'zip にありません。サイトからは削除しません。';
     case 'kept':
@@ -116,7 +117,7 @@ function refusalWords(item) {
   const forPost = item?.kind === 'post';
   return {
     deleted: 'ゴミ箱にあります。ゴミ箱から復元してからインポートしてください。',
-    moved: `ファイルの名前（/${item?.fileAddress ?? ''}）と、書き込み先のページのアドレス（/${item?.path ?? ''}）が違います。取り違えて書き込まないため、インポートしません。ファイルの名前を変えたときは元に戻し、ページのアドレスを変えたときはエクスポートし直してください。`,
+    moved: `ファイルの名前（${addressShown(item?.fileAddress ?? '')}）と、書き込み先のページのアドレス（${addressShown(item?.path ?? '')}）が違います。取り違えて書き込まないため、インポートしません。ファイルの名前を変えたときは元に戻し、ページのアドレスを変えたときはエクスポートし直してください。`,
     'too-many-new': '一度に作成できる数を超えました。このインポートのあとで、もう一度同じ zip をインポートしてください。',
     gone: 'サイトにありません（エクスポートしたあとに削除されたか、別のサイトの zip です）。',
     kind: 'サイトでは別の種類です。manifest.json の内容が変わっています。',
@@ -154,14 +155,14 @@ export function zipRefusal(res, limit) {
   }
   if (res?.reason === 'failed') return 'サーバーでエラーが起きたため、確認できませんでした。しばらくしてから、もう一度試してください。';
   if (res?.reason !== 'zip') return null;
-  const remake = 'エクスプローラーでフォルダを右クリックし、「送る」→「圧縮 (zip 形式) フォルダー」で作り直してください。';
+  const remake = 'エクスプローラーでフォルダを右クリックし、「送る」→「圧縮 (zip 形式) フォルダー」でもう一度作成してください。';
   const words = {
     'too-large': `ファイルが大きすぎます。このサーバーで読み込めるのは ${sizeLabel(limit)} までです。`,
-    'not-zip': 'zip ファイルとして読めません。',
+    'not-zip': 'zip ファイルとして読めません。この画面でエクスポートした zip ファイル（編集したあと、もう一度圧縮したものを含む）を選択してください。',
     backslash: `フォルダの区切りに「\\」を使った zip です（Windows PowerShell 5.1 の Compress-Archive が作る形）。${remake}`,
     zip64: `この形式の zip（大きなファイル用の形式）は読み込めません。${remake}`,
     'multi-disk': `分割された zip は読み込めません。${remake}`,
-    encrypted: 'パスワード付きの zip は読み込めません。パスワードを付けずに作り直してください。',
+    encrypted: 'パスワード付きの zip は読み込めません。パスワードを付けずに、もう一度作成してください。',
     flags: `この形式の zip は読み込めません。${remake}`,
     method: `この圧縮方式の zip は読み込めません。${remake}`,
     'no-zlib': 'このサーバーでは圧縮された zip を読み込めません。サーバー管理者に相談してください。',
@@ -174,8 +175,8 @@ export function zipRefusal(res, limit) {
     layout: `zip ファイルが壊れているか、読み込めない形です。${remake}`,
     mismatch: `zip ファイルが壊れているか、読み込めない形です。${remake}`,
     overlap: '安全のため読み込めません。中のファイルが重なり合っています。',
-    corrupt: 'zip ファイルが壊れています。作り直してください。',
-    crc: 'zip ファイルが壊れています（中身が合いません）。作り直してください。',
+    corrupt: 'zip ファイルが壊れています。もう一度作成してください。',
+    crc: 'zip ファイルが壊れています（中身が合いません）。もう一度作成してください。',
   };
   return which + (words[res.zip] ?? 'zip ファイルを読み込めません。');
 }
@@ -203,7 +204,7 @@ export function sourcesTooLarge(bytes, limit) {
 /** What is said after a download whose zip left pages out (two pages with one file's name). */
 export function skippedNote(count) {
   const n = Number.parseInt(String(count ?? '0'), 10);
-  return n > 0 ? `${n} 件のページは、ほかのページとファイルの名前が重なるため入れていません（zip の manifest.json の skipped に一覧があります）。アドレスを変えてから、もう一度ダウンロードしてください。` : '';
+  return n > 0 ? `${n} 件のページは、ほかのページとファイルの名前が重なるため含めていません（zip の manifest.json の skipped に一覧があります）。アドレスを変えてから、もう一度ダウンロードしてください。` : '';
 }
 
 /** The line about the pictures' choice: how large they make the zip, and whether it can be. */
@@ -226,7 +227,7 @@ export function resultLine(res) {
 /** Why one file failed while being put back. */
 export function failedWords(result) {
   return {
-    conflict: '保存の直前に、ほかの人が変更しました。もう一度エクスポートしてから直してください。',
+    conflict: '保存の直前に、ほかの人が変更しました。もう一度エクスポートしてから編集してください。',
     'path-taken': 'このアドレスは、ほかのページが使っています。',
     exists: 'この名前はすでに使われています。',
     invalid: result?.error ? sourceWords(result.error) : 'ソースに誤りがあります。',
