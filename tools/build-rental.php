@@ -135,6 +135,10 @@ return [
     // Someone who lost both their phone and their recovery codes: an admin takes it off for them, or
     // put their name in data/reset-second-factor.txt.
     'secondFactor' => 'required',
+    // Passkeys (docs/design/passkey.md) when the editor and the site share one origin (the editor in a
+    // folder of the site): a script on a page of the site could have an admin's device sign in and take
+    // the session elsewhere. Leave it false unless the site runs no script but WebGenEngine's own.
+    'sameOriginPasskeys' => false,
     // The address e-mail is sent from: the notices that a contact form took a message, which admins
     // turn on in the list of messages (docs/design/mail.md). '' is noreply@ the site's domain. An
     // address of the site's own domain is less likely to be taken for junk.

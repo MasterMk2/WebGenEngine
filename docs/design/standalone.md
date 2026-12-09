@@ -44,6 +44,7 @@
 | `WGE_DATA` | `wge.sqlite` と `audit.jsonl` の置き場所 |
 | `WGE_SITE_DIR`・`WGE_SITE_URL`・`WGE_BLOG_TITLE`・`WGE_SITE_NAME`・`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA` | `trusted-front.php` と同じ（server.md §6.2。`WGE_SITE_LANGS`・`WGE_SITE_NAME_EN`・`WGE_SITE_NAME_JA` は i18n.md §1） |
 | `WGE_SAME_ORIGIN_SCRIPTS` | `1` で、公開サイトが編集画面と同じオリジンでもプラグインのスクリプトを有効にできる（§8.3。既定は断る） |
+| `WGE_SAME_ORIGIN_PASSKEYS` | `1` で、公開サイトが編集画面と同じオリジンでもパスキーを使える（既定は使えない。2026-12-10、passkey.md §2.4）。`settings.php` では `sameOriginPasskeys` |
 | `WGE_SITE_HTACCESS` | 公開サイトのフォルダの `.htaccess` の区画：`auto`（既定）・`always`・`never`（§8.2） |
 | `WGE_SECOND_FACTOR` | 2 段階認証：`required`（既定。全員が設定してから使う）・`optional`（各人が選ぶ）。`settings.php` では `secondFactor`（§10.3） |
 | `WGE_MAIL_FROM` | メールの送り元のアドレス（お問い合わせの通知）。無ければ `noreply@<公開サイトのドメイン>`。`settings.php` では `mailFrom`（2026-12-09。mail.md §3） |
@@ -228,6 +229,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - A を勧める理由：公開ページで動くもの（プラグインのスクリプト、無害化をすり抜けた何か）が、編集画面のオリジンに届かない（foundation.md §1）。Cookie はそのホストだけのもの（`__Host-`）で、公開サイトのページからの要求には付かない。CSRF の検査（§4.8）は、同じサイトの別のサブドメインからの POST も断る。サブドメインを足せる契約はこちら
 - サブドメインの公開フォルダが、本体の公開フォルダの下にできる契約もある（`example.com/cms/` という道でも同じファイルが開ける）。そのときも、編集画面は `Host` を設定の値で確かめ、Cookie はホストだけのものなので、その道からは使えない（403）
 - B は 1 契約 1 ドメインで分けられないとき。編集画面は `/cms` の下の道だけを読み、前置きを外してから表（§3）を引く。`/cms` と `/cms/` は `/cms/editor/` へ送る
+- B ではパスキーを既定で使えない（2026-12-10、passkey.md §2.4）。公開サイトのページで動くスクリプトが、管理者の端末にパスキーで署名させ、セッションを別のブラウザに持ち出せるため。運営者が `sameOriginPasskeys` で許したときだけ使える。B では兄弟のサブドメインが `__Secure-wge-passkey` を植えられるが、同じ名前の Cookie はすべて照らすので、ログインは止まらない（passkey.md §2.5）。A なら名前が `__Host-` で、どちらも起きない
 - フォルダに置くときの Cookie は `Path=/cms/` で、名前は `__Secure-wge-session`（`__Host-` は `Path=/` が条件のため）。根に置くときは今までどおり `__Host-wge-session`
 - **Cookie の Path は守りの境界ではない。** 同じオリジンのページは、`iframe` などを使えば Path の違う Cookie の付く要求も出せる。B で守りになるのは、公開ページでスクリプトを動かさないこと（§8.3）と、無害化（rendering.md §7）
 - `siteDir` を編集画面の公開フォルダ（または WGE のフォルダ）と同じにすると、起動しない（503。理由はエラーログ）。公開サイトの区画が編集画面の区画に置き換わり、`index.php` が拒否されて画面から直せなくなるため。1 ドメインの契約で編集画面を根に置き、`siteDir` も同じ `public_html` にする間違いを止める
@@ -276,6 +278,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 - 判定は入口（`Standalone`）が、`POST /api/plugins/{id}/enable` の本文の `permissions` で行う。`Plugins::enable` は宣言とちょうど同じ権限を求めるので、`viewer-script` を持つプラグインを有効にする要求は、必ずそれを含む。断るときは 409 `same-origin` と理由。`Api` と `Plugins` は変えていない。無効にする道は断らない
 - **すでに有効なものが、設定の変更で同じオリジンになった場合は止めない**（有効にする瞬間だけを見る）。運営者が設定を変えるときは、管理者がプラグインの画面で無効にする。ページを書き直すときにスクリプトを外す形は、`Api`・`Plugins` に手を入れることになるので見送った（§8.7）
 - 前段の形（server.md §6）は公開サイトを別のオリジンで配る前提なので、この決まりは単独の形の入口だけにある
+- パスキーも同じ考えで、同じオリジンでは運営者が `sameOriginPasskeys` で許したときだけ使える（2026-12-10、passkey.md §2.4。判断は同じ `siteApart`）
 
 **2026-12-09 の持ち主の決定**：同じオリジンの形でも、WGE に同梱され、中身のハッシュが同梱のものと一致するプラグインだけは有効にできる。第三者のプラグインは上のまま。
 

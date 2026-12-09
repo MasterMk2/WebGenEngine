@@ -54,6 +54,9 @@
 - clientDataJSON の `origin` は、その要求の `Host` の設定のオリジンとちょうど同じであること。`type`（`webauthn.create`／`webauthn.get`）、`crossOrigin` が真でないこと、`topOrigin` が無いことも見る
 - authenticatorData の rpId のハッシュは rpId の SHA-256。UP（触れた）と UV（本人確認した）の印が必須。登録では AT（鍵が付いている）も必須、ログインでは AT があれば断る。BE が無いのに BS があれば断る。**BE（同期されうる）は登録のときの値を持ち、ログインで違えば断る**（WebAuthn では端末ごとに変わらない値。独立レビューの指摘 5）。BS（いま同期されている）は変わってよい
 - 登録した rpId をパスキーごとに持ち、ログインのときに同じであることを確かめる。設定の `editorUrl` を変えると、前のアドレスで登録したパスキーは使えない（一覧に「別のアドレスで登録」と出る）
+- **公開サイトが編集画面と同じオリジンにある置き方（standalone.md §8.1 の B、`https://example.com/cms/`）では、既定でパスキーを使えない**（2026-12-10、独立レビューの指摘 4）。運営者が `settings.php` の `sameOriginPasskeys`（環境変数 `WGE_SAME_ORIGIN_PASSKEYS=1`）で許したときだけ使える。判断は入口が `Standalone::siteApart` で行い（`sameOriginScripts` と同じ。`siteUrl` が無ければ分かれていないとして扱う）、`Passkeys` の `allowed` に渡す。使えないときは、追加・ログインの `begin` と仕上げが 409 `passkey-same-origin`、一覧は「使えない」と理由を出す。自分のパスキーの削除と管理者の削除はできる
+  - 理由：B では rpId がホスト全体（`example.com`）になり、公開サイトの同じオリジンのページで動くスクリプトが、管理者のブラウザに `navigator.credentials.get` を出させ、その応答を自分の `begin` と Cookie で仕上げて、**画面を閉じたあとも残るセッションを別のブラウザに持ち出せる**。同じオリジンのスクリプトは、今でも管理者の画面が開いているあいだは API を呼べる（foundation.md §1）が、パスキーで増えるのはこの「持ち出せて残る」ところ
+  - 開発用の入口（`run-dev-standalone.sh`）は `WGE_SITE_URL` が空だと分かれていないとして扱うので、パスキーを試すときは `WGE_SITE_URL` に別のオリジン（別のポート）を渡す
 
 ### 2.5 challenge
 

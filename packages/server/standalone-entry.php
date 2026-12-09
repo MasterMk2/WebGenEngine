@@ -17,6 +17,8 @@
 //                      without it, only those that come with WebGenEngine, as it ships them (plugins.md §9)
 //   siteHtaccess       the site's .htaccess block: "auto" (default: not over scripts the site has of its
 //                      own), true (always) or false (never) (§8.2)
+//   sameOriginPasskeys true lets people sign in with passkeys where the site shares the editor's origin
+//                      (default: only where the site is apart; docs/design/passkey.md §2.4)
 //   (contact forms need no setting of their own: they send to editorUrl and answer with siteUrl, forms.md)
 //   mailFrom           the address e-mail is sent from: the notices that a form took a message, which
 //                      admins turn on in the list of messages (default: noreply@ the site's domain,
@@ -50,6 +52,7 @@
 //   WGE_SITE_ANALYTICS  Google Analytics' measurement ID (G-…): every published page loads Google's tag.
 //                   Only where plugins' scripts may run (WGE_SAME_ORIGIN_SCRIPTS below, standalone.md §8.3)
 //   WGE_SAME_ORIGIN_SCRIPTS  "1" as sameOriginScripts above
+//   WGE_SAME_ORIGIN_PASSKEYS  "1" as sameOriginPasskeys above
 //   WGE_SITE_HTACCESS  auto, always or never, as siteHtaccess above
 //   WGE_TIME_ZONE   as timeZone above
 //   WGE_BACKUPS     0 as backups: false above
@@ -348,8 +351,9 @@ $standalone = new Standalone(
     siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
-    // Signing in with a passkey, on top of the second step (passkey.md).
-    passkeys: new Passkeys($db, $accounts),
+    // Signing in with a passkey, on top of the second step (passkey.md); where the site shares the
+    // editor's origin, only when the operator said so (§2.4).
+    passkeys: new Passkeys($db, $accounts, allowed: ($origins !== null && Standalone::siteApart($siteUrl, $origins)) || $setting('sameOriginPasskeys', 'WGE_SAME_ORIGIN_PASSKEYS') === '1'),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned

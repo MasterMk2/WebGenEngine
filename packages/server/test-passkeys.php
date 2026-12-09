@@ -223,12 +223,12 @@ mkdir($tmp . '/site', 0775, true);
  *
  * @return array{0: Standalone, 1: Accounts, 2: \PDO, 3: string}
  */
-$serve = static function (array $origins, bool $required = true, string $base = '', ?string $resetFile = null, bool $passkeys = true, ?\Closure $onAdded = null) use ($now, $cheap, $tmp, $format, $renderer, $packages): array {
+$serve = static function (array $origins, bool $required = true, string $base = '', ?string $resetFile = null, bool $passkeys = true, ?\Closure $onAdded = null, bool $allowed = true) use ($now, $cheap, $tmp, $format, $renderer, $packages): array {
     $db = PageStore::openDatabase('sqlite::memory:');
     $accounts = new Accounts($db, $now, nameLimit: 5, allLimit: 1000, hashOptions: $cheap);
     $audit = $tmp . '/audit-' . bin2hex(random_bytes(4)) . '.jsonl';
     $api = new Api($db, $tmp . '/site', $format, $renderer, $now, hosts: array_map(Standalone::hostOf(...), $origins));
-    $sa = new Standalone($accounts, $api, $db, $packages, $tmp . '/site', $origins, $audit, $now, copySamples: false, base: $base, secondFactorRequired: $required, secondFactorResetFile: $resetFile, passkeys: $passkeys ? new Passkeys($db, $accounts, $now, $onAdded) : null);
+    $sa = new Standalone($accounts, $api, $db, $packages, $tmp . '/site', $origins, $audit, $now, copySamples: false, base: $base, secondFactorRequired: $required, secondFactorResetFile: $resetFile, passkeys: $passkeys ? new Passkeys($db, $accounts, $now, $onAdded, $allowed) : null);
     return [$sa, $accounts, $db, $audit];
 };
 
@@ -925,6 +925,22 @@ $ck = new TestAuthenticator(-257);
 check($b['publicKey']['rpId'] === 'example.com', 'in a folder, the site is the host (example.com)');
 [$status2, , $body] = $creq('POST', '/api/login/passkey', $ck->signIn('example.com', 'https://example.com', $b['publicKey']['challenge'], (string) $cdb->query('SELECT user_handle FROM passkeys')->fetchColumn()), 'cms-phone');
 check($status === 200 && $status2 === 200 && $body['account']['name'] === 'chief' && isset($jar['cms-phone']['__Secure-wge-session']), 'in a folder (/cms) over https: registered and signed in with RS256, the session cookie as before');
+
+// The review's finding 4: where the site shares the editor's origin (the editor in a folder of the
+// site), a script on a page of the site could have an admin's device sign a challenge and take the
+// session elsewhere: passkeys are not there unless the operator said so (the entry decides, allowed).
+[$xsa, $xaccounts, $xdb] = $serve(['https://example.com'], base: '/cms', allowed: false);
+$xaccounts->addUser('chief', 'admin', 'chief-password-1');
+$xs = $enable($xaccounts, 'chief', 'chief-password-1');
+$xreq = static fn (string $method, string $target, ?array $body, ?string $as) => $req($xsa, 'example.com', $method, '/cms' . $target, $body, $as, [], 'https');
+$xreq('POST', '/api/login', ['name' => 'chief', 'password' => 'chief-password-1', 'code' => $code($xs)], 'shared');
+[$status, , $body] = $xreq('POST', '/api/account/passkeys/begin', ['password' => 'chief-password-1', 'current' => $code($xs)], 'shared');
+[$status2, , $body2] = $xreq('POST', '/api/login/passkey/begin', [], 'shared-phone');
+[$status3, , $body3] = $xreq('POST', '/api/login/passkey', (new TestAuthenticator(-7))->signIn('example.com', 'https://example.com', Passkeys::b64(random_bytes(40)), Passkeys::b64(random_bytes(32))), 'shared-phone');
+check($status === 409 && $body['reason'] === 'passkey-same-origin' && $body['message'] === Passkeys::MESSAGES['passkey-same-origin'] && $status2 === 409 && $status3 === 409 && !isset($jar['shared-phone']), 'where the site shares the editor\'s origin: no adding, beginning nor finishing a sign-in (409 passkey-same-origin)');
+[$status, , $body] = $xreq('GET', '/api/account/passkeys', null, 'shared');
+check($status === 200 && $body['available'] === false && $body['reason'] === 'passkey-same-origin', 'one\'s list says so');
+check((int) $xdb->query('SELECT COUNT(*) FROM login_attempts')->fetchColumn() === 0 && $xdb->query("SELECT 1 FROM sqlite_master WHERE name = 'passkeys'")->fetchColumn() === false, 'and nothing was counted or made');
 
 // Without passkeys (none given to Standalone), their ways answer nothing.
 $nsa = $serve(['http://localhost:8961'], passkeys: false)[0];

@@ -58,12 +58,13 @@ final class Passkeys
         'passkey-exists' => 'このパスキーはすでに登録されています',
         'no-passkey' => 'そのパスキーはすでに削除されています',
         'passkey-self' => '自分のパスキーは、「アカウント」の画面の「パスキー」から削除してください',
+        'passkey-same-origin' => 'この編集画面は公開サイトと同じアドレス（オリジン）にあるため、パスキーは使えません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください',
     ];
     private const STATUS = [
         'passkey-failed' => 401, 'passkey-unavailable' => 409, 'passkey-address' => 409,
         'passkey-needs-second-factor' => 409, 'passkey-limit' => 409, 'passkey-name' => 422, 'passkey-expired' => 409,
         'passkey-invalid' => 422, 'passkey-attestation' => 422, 'passkey-exists' => 409, 'no-passkey' => 404,
-        'reauth' => 403, 'throttled' => 429, 'bad-request' => 400, 'passkey-self' => 409, 'no-user' => 404,
+        'reauth' => 403, 'throttled' => 429, 'bad-request' => 400, 'passkey-self' => 409, 'no-user' => 404, 'passkey-same-origin' => 409,
         // As Standalone answers them for one's own second step.
         'wrong-password' => 409, 'current-code-failed' => 409, 'code-locked' => 423,
     ];
@@ -80,6 +81,12 @@ final class Passkeys
          * (told()): the one place an e-mail notice is to be hung from (passkey.md §6); null: none
          */
         private readonly ?\Closure $onAdded = null,
+        /**
+         * Whether passkeys may be added and signed in with: false where the published site shares the
+         * editor's origin and the operator has not said so (sameOriginPasskeys; passkey.md §2.4, the
+         * review's finding 4). Listing and deleting one's own stay
+         */
+        private readonly bool $allowed = true,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -159,6 +166,11 @@ final class Passkeys
         // The rest read and check signatures.
         if (!self::available()) {
             return self::refuse('passkey-unavailable') + $quiet;
+        }
+        // A script on a page of the site, on the editor's origin, could have an admin's device sign
+        // a challenge and take the session elsewhere (the review's finding 4): not there by default.
+        if (!$this->allowed) {
+            return self::refuse('passkey-same-origin') + $quiet;
         }
         if ($rpId === null) {
             return self::refuse('passkey-address') + $quiet;
@@ -275,7 +287,7 @@ final class Passkeys
             $stmt->execute([$name]);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         }
-        $problem = !self::available() ? 'passkey-unavailable' : ($rpId === null ? 'passkey-address' : null);
+        $problem = !self::available() ? 'passkey-unavailable' : (!$this->allowed ? 'passkey-same-origin' : ($rpId === null ? 'passkey-address' : null));
         $since = ($this->now)() - self::RECENT_MS;
         return [
             'ok' => true,
