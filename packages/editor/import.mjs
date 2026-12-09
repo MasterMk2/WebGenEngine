@@ -1,4 +1,4 @@
-// The admins' page 「WordPress から取り込み」 (docs/design/wp-import.md §7): a WordPress export is
+// The admins' page 「WordPress からインポート」 (docs/design/wp-import.md §7): a WordPress export is
 // chosen, checked at once (nothing written), then taken in as drafts; the report says, page by page,
 // what to fix by hand, with the pictures' old addresses, the old and new addresses, and what was not
 // taken in. Past imports' reports open again. The server decides who may (admins) and writes; words
@@ -26,11 +26,11 @@ if (ping.ok === true) showAccount(ping.account);
 const state = await call('/import');
 if (!state.ok) {
   if (signedOut(state)) offerSignIn(() => location.reload());
-  status($('status'), state.reason === 'forbidden' ? 'この画面は管理者だけが利用できます。' : said(state, 'このサーバーでは、WordPress からの取り込みを利用できません。'), 'error');
+  status($('status'), state.reason === 'forbidden' ? 'この画面は管理者だけが利用できます。' : said(state, 'このサーバーでは、WordPress からのインポートを利用できません。'), 'error');
   await new Promise(() => {});
 }
 if (!state.available) {
-  status($('status'), 'このサーバーの PHP には XML を読む機能（XMLReader と DOM）が無いため、取り込めません。サーバー管理者に相談してください。', 'error');
+  status($('status'), 'このサーバーの PHP には XML を読む機能（XMLReader と DOM）が無いため、インポートできません。サーバー管理者に相談してください。', 'error');
 } else if (state.refused) {
   $('status').replaceChildren(state.refused, ' ', h('a', { class: 'link', href: 'settings.html', text: 'サイト設定を開く' }));
   $('status').className = 'posts-status error';
@@ -92,8 +92,8 @@ function showCheck(report) {
   $('check-summary').replaceChildren(...[...summaryLines(report, false), ...termLines(report.terms, false)].map((line) => text('li', '', line)));
   const work = hasWork(report);
   $('run').disabled = !work;
-  $('run').textContent = '取り込む';
-  status($('run-status'), work ? '' : '作成するものが無いため、取り込めません。');
+  $('run').textContent = '下書きとしてインポート';
+  status($('run-status'), work ? '' : '作成するものが無いため、インポートできません。');
   const made = madeItems(report);
   $('check-more-label').textContent = `作成するものの一覧（${made.length} 件）${otherItems(report).length > 0 ? `・作成しないもの（${otherItems(report).length} 件）` : ''}`;
   $('check-items').replaceChildren(...made.map((item) => pageLine(item, false)), ...otherItems(report).map(otherLine));
@@ -108,14 +108,14 @@ async function run() {
   busy = true;
   $('run').disabled = true;
   $('file').disabled = true;
-  $('run').textContent = '取り込んでいます…';
+  $('run').textContent = 'インポートしています…';
   status($('run-status'), '');
   const res = await call('/import', { name: checked.name, data: checked.data, dryRun: false });
   busy = false;
   $('file').disabled = false;
   if (!res.ok) {
     $('run').disabled = false;
-    $('run').textContent = '取り込む';
+    $('run').textContent = '下書きとしてインポート';
     if (signedOut(res)) offerSignIn(run);
     status($('run-status'), refusalWords(res), 'error');
     return;
@@ -132,7 +132,7 @@ async function run() {
 // ------------------------------------------------------------ the report
 
 function showResult(report, justNow) {
-  $('result-title').textContent = justNow ? '取り込みの結果' : `取り込みの結果（${runLabel({ at: report.at, by: report.by, file: report.file.name, created: report.counts.create, already: report.counts.exists })}）`;
+  $('result-title').textContent = justNow ? 'インポートの結果' : `インポートの結果（${runLabel({ at: report.at, by: report.by, file: report.file.name, created: report.counts.create, already: report.counts.exists })}）`;
   $('result-summary').replaceChildren(...summaryLines(report, true).map((line) => text('li', '', line)));
   $('result-next').replaceChildren(...nextSteps(report).map((line) => text('li', '', line)));
   const made = madeItems(report);
@@ -154,7 +154,7 @@ function showResult(report, justNow) {
       table(['ページ', 'WordPress のアドレス', '新しいアドレス', '変更'], addresses.map((r) => [r.title, r.old, r.address, r.same ? '同じ' : '変わる']), 'wpi-addresses')));
   }
   const left = othersLines(report.others);
-  if (left.length > 0) more.push(details('取り込まなかったもの', h('ul', { class: 'wpi-summary' }, left.map((line) => text('li', '', line)))));
+  if (left.length > 0) more.push(details('インポートしなかったもの', h('ul', { class: 'wpi-summary' }, left.map((line) => text('li', '', line)))));
   const terms = termLines(report.terms, true);
   if (terms.length > 0) {
     more.push(details('カテゴリーとタグ', h('ul', { class: 'wpi-summary' }, terms.map((line) => text('li', '', line))),
@@ -215,7 +215,7 @@ async function openRun(n, button) {
   button.disabled = false;
   if (!res.ok) {
     if (signedOut(res)) offerSignIn(() => openRun(n, button));
-    status($('status'), said(res, 'この取り込みの結果を読み込めませんでした。'), 'error');
+    status($('status'), said(res, 'このインポートの結果を読み込めませんでした。'), 'error');
     return;
   }
   $('check').hidden = true;

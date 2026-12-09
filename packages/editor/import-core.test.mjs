@@ -15,7 +15,7 @@ const report = {
     { wp: 2, type: 'post', kind: 'post', status: 'draft', title: '記事 2', author: '', action: 'create', id: '20240511-cd34', address: '/blog/20240511-cd34/', oldUrl: 'https://old.example.com/?p=2', oldPath: '/?p=2', notes: [], images: [] },
     { wp: 3, type: 'page', kind: 'page', status: 'publish', title: '会社案内', action: 'create', id: 'company-index', address: '/company/', oldUrl: 'https://old.example.com/company/', oldPath: '/company/', same: true, notes: [], images: [] },
     { wp: 4, type: 'page', kind: 'page', status: 'private', title: '会社概要', action: 'create', id: 'page-4-index', address: '/page-4/', oldUrl: 'https://old.example.com/%e4%bc%9a/', oldPath: '/%e4%bc%9a/', same: false, notes: [note('path-changed', '/%e4%bc%9a/'), note('was-private')], images: [{ url: 'https://old.example.com/c.jpg', alt: 'c', where: 'body', near: '' }] },
-    { wp: 5, type: 'page', kind: 'page', status: 'publish', title: '前から', action: 'exists', reason: 'exists', message: '前に取り込み済みです', id: 'about-index', address: '/about/', oldUrl: 'https://old.example.com/about/', oldPath: '/about/', same: true, notes: [], images: [] },
+    { wp: 5, type: 'page', kind: 'page', status: 'publish', title: '前から', action: 'exists', reason: 'exists', message: '前にインポート済みです', id: 'about-index', address: '/about/', oldUrl: 'https://old.example.com/about/', oldPath: '/about/', same: true, notes: [], images: [] },
     { wp: 6, type: 'post', status: 'publish', title: '重複', action: 'skip', reason: 'duplicate', message: '同じ記事・ページがファイルの中に 2 つあります', oldUrl: 'https://old.example.com/six/', notes: [], images: [] },
   ],
   others: { comments: 2, attachments: 3, reusable: 0, menus: 4, theme: 1, forms: ['お問い合わせ'], customFields: [{ key: 'price', count: 2 }], types: [{ type: 'event', count: 1 }], statuses: { trash: 2 } },
@@ -24,15 +24,17 @@ const report = {
 
 test('the summary says what is made, what was before, what is not, the pictures and the places to fix', () => {
   assert.deepEqual(summaryLines(report, false), [
-    '記事 2 件と固定ページ 2 件を下書きで作成します（公開はしません）。',
-    '前に取り込み済みのもの 1 件は作成しません。',
-    '取り込めないもの 1 件があります（理由は下の一覧）。',
+    '記事 2 件とページ 2 件を下書きで作成します（公開はしません）。',
+    '前にインポート済みのもの 1 件は作成しません。',
+    'インポートできないもの 1 件があります（理由は下の一覧）。',
     '画像 3 枚は仮の写真で入ります。仮の写真のままでは公開できないので、ページごとに差し替えてください。',
     '修正が必要な箇所が 5 か所あります。',
   ]);
-  assert.equal(summaryLines(report, true)[0], '記事 2 件と固定ページ 2 件を下書きで作成しました（公開はしません）。');
+  assert.equal(summaryLines(report, true)[0], '記事 2 件とページ 2 件を下書きで作成しました（公開はしません）。');
+  // After the import, what became of the pictures is said as done.
+  assert.equal(summaryLines(report, true)[3], '画像 3 枚は仮の写真にしました。仮の写真のままでは公開できないので、ページごとに差し替えてください。');
   const none = { counts: { posts: 1, pages: 0, create: 0, exists: 1, skip: 0, images: 0, notes: 0 }, items: [report.items[4]] };
-  assert.deepEqual(summaryLines(none, false), ['作成するものはありません。', '前に取り込み済みのもの 1 件は作成しません。']);
+  assert.deepEqual(summaryLines(none, false), ['作成するものはありません。', '前にインポート済みのもの 1 件は作成しません。']);
   assert.equal(hasWork(report), true);
   assert.equal(hasWork(none), false);
 });
@@ -52,7 +54,7 @@ test('the pages made list those with something to fix first', () => {
   assert.deepEqual(otherItems(report).map((i) => i.wp), [5, 6]);
   assert.equal(editorHref(report.items[0]), 'index.html#p=20240510-ab12');
   assert.equal(itemMeta(report.items[0]), '記事・WordPress では公開・作成者：合成 店長・/blog/20240510-ab12/');
-  assert.equal(itemMeta(report.items[3]), '固定ページ・WordPress では非公開・/page-4/');
+  assert.equal(itemMeta(report.items[3]), 'ページ・WordPress では非公開・/page-4/');
 });
 
 test('addresses: the changed ones first, those taken in before too, not the ones left out', () => {
@@ -88,7 +90,7 @@ test('what was not taken in, categories and tags, and what to do next', () => {
   assert.deepEqual(termLines(report.terms), ['カテゴリー 1 個：お知らせ', 'タグ 2 個：イベント、季節']);
   const steps = nextSteps(report);
   assert.equal(steps.length, 4);
-  assert.match(steps[1], /「画像を選択…」か「メディアから選択…」/);
+  assert.match(steps[1], /^仮の写真は、選択して設定欄の「画像を選択…」か「メディアから選択…」で差し替えます。/);
   assert.match(steps[2], /転送/);
   assert.deepEqual(nextSteps({ counts: { images: 0 }, items: [report.items[2]], others: { menus: 0 } }), ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。']);
 });
@@ -105,12 +107,12 @@ test('a chosen file: too big or empty is said before it is sent', () => {
 
 test('words: kinds, statuses, past imports, refusals', () => {
   assert.equal(typeWord('post'), '記事');
-  assert.equal(typeWord('page'), '固定ページ');
+  assert.equal(typeWord('page'), 'ページ');
   assert.equal(statusWord('future'), '予約');
   assert.equal(statusWord('odd'), 'odd');
   const at = new Date(2026, 11, 10, 9, 5).getTime();
   assert.equal(runLabel({ at, by: 'chief', file: 'export.xml', created: 12, already: 0 }, new Date(2026, 11, 11)), '12月10日 09:05　export.xml（chief・作成 12 件）');
-  assert.equal(runLabel({ at, by: '#command-line', file: 'a.xml', created: 0, already: 12 }, new Date(2027, 0, 1)), '2026年12月10日 09:05　a.xml（コマンドライン・作成 0 件・取り込み済み 12 件）');
+  assert.equal(runLabel({ at, by: '#command-line', file: 'a.xml', created: 0, already: 12 }, new Date(2027, 0, 1)), '2026年12月10日 09:05　a.xml（コマンドライン・作成 0 件・インポート済み 12 件）');
   assert.equal(refusalWords({ ok: false, reason: 'import-invalid', message: '壊れています' }), '壊れています');
   assert.match(refusalWords({ ok: false, reason: 'network' }), /接続/);
   assert.match(refusalWords({ ok: false, reason: 'forbidden' }), /管理者/);
