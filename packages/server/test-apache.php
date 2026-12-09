@@ -536,6 +536,19 @@ $said = json_decode((string) preg_replace('/^.*?(?=\{"wge")/s', '', $body), true
 check(($said['reason'] ?? null) === 'too-large' && ($status === 413 || ($status === 200 && str_contains($body, 'POST Content-Length of') && ini_get('display_errors') !== '0')), "D: a body larger than post_max_size, which PHP throws away: too large ({$status} " . substr($body, 0, 80) . ')');
 [$status] = http('POST', "{$d}/api/site-source/export", ['of' => 'draft']);
 check($status === 403 || $status === 401, "D: not taken out before signing in ({$status})");
+// Near the limit (about 6 MB here): four pages of 1.9 MB that deflate little, taken out, checked and
+// put back untouched, within this PHP's own post_max_size and memory_limit.
+for ($n = 1; $n <= 4; $n++) {
+    http('POST', "{$d}/api/pages/big{$n}/load", ['initialSource' => '<Text>' . substr(base64_encode(random_bytes(1_425_000)), 0, 1_900_000) . "</Text>\n", 'meta' => ['title' => "big{$n}", 'path' => "big{$n}.html"]], $asD);
+}
+[$status, $headers, $bigZip] = http('POST', "{$d}/api/site-source/export", ['of' => 'draft', 'media' => false], $asD);
+$limitD = (int) ($info['limit'] ?? 0);
+check($status === 200 && strlen($bigZip) > $limitD * 0.8 && strlen($bigZip) <= $limitD, 'D: a zip near the limit is taken out (' . strlen($bigZip) . " of {$limitD} bytes, {$status})");
+[$status, , $body] = http('POST', "{$d}/api/site-source/check", ['zip' => base64_encode($bigZip)], $asD);
+$checked = json_decode($body, true);
+check($status === 200 && array_unique(array_column($checked['items'] ?? [], 'state')) === ['same'], "D: and checked, every file the same ({$status} " . substr($body, 0, 100) . ')');
+[$status, , $body] = http('POST', "{$d}/api/site-source/import", ['zip' => base64_encode($bigZip), 'plan' => $checked['plan'] ?? ''], $asD);
+check($status === 200 && (json_decode($body, true)['done'] ?? null) === 0, "D: and put back, writing nothing ({$status})");
 
 // ------------------------------------------------- contact forms (forms.md §10), in A and B
 

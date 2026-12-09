@@ -95,7 +95,7 @@ async function chooseFile() {
     status('import-status', tooLarge, 'error');
     return;
   }
-  status('import-status', '内容を確認しています…');
+  status('import-status', '事前チェックをしています…');
   $('choose').disabled = true;
   try {
     const zip = await base64Of(file);
@@ -135,6 +135,7 @@ function base64Of(file) {
 
 function showReport(res) {
   chosen.plan = res.plan;
+  $('report-title').textContent = '事前チェックの結果';
   $('summary').textContent = summaryLine(res.items);
   $('groups').replaceChildren(...groupItems(res.items).map(groupBlock));
   const n = importable(res.items);
@@ -220,6 +221,7 @@ async function run() {
 
 function showResult(res) {
   chosen = null;
+  $('report-title').textContent = 'インポートの結果';
   $('summary').textContent = resultLine(res);
   const failed = (res.results ?? []).filter((r) => r.state === 'failed');
   const done = (res.results ?? []).filter((r) => r.state === 'done');

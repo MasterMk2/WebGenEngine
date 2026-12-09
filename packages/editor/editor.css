@@ -1009,6 +1009,7 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .source-report { display: grid; gap: 12px; justify-self: stretch; }
 .source-report[hidden] { display: none; }
 .source-summary { margin: 0; font-size: 15px; }
+.source-count { margin: -8px 0 0; font-weight: 600; }
 .source-groups { display: grid; gap: 12px; }
 .source-group h4 { margin: 0 0 6px; font-size: 14px; }
 .source-group.problem h4 { color: var(--danger); }

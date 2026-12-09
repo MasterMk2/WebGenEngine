@@ -32,7 +32,7 @@
   </section>
   <section class="ops-section" id="import" aria-labelledby="import-title" hidden>
     <h2 id="import-title">インポート</h2>
-    <p class="posts-hint">エクスポートして直した zip ファイルを選ぶと、何が変わるかを確認します。インポートすると、直したページは下書きになります。公開中のページは変わらず、zip から消したページも削除しません。</p>
+    <p class="posts-hint">エクスポートして直した zip ファイルを選ぶと、何が変わるかを事前チェックします。インポートすると、直したページは下書きになります。公開中のページは変わらず、zip から消したページも削除しません。</p>
     <div class="ops-actions">
       <button type="button" id="choose">ファイルを選択…</button>
       <input type="file" id="file" accept=".zip,application/zip" hidden>
@@ -40,7 +40,8 @@
     </div>
     <p class="posts-status" id="import-status" role="status" aria-live="polite"></p>
     <div class="source-report" id="report" hidden>
-      <h3 class="source-summary" id="summary"></h3>
+      <h3 class="source-summary" id="report-title">事前チェックの結果</h3>
+      <p class="source-count" id="summary"></p>
       <div class="source-groups" id="groups"></div>
       <div class="ops-actions" id="run-row">
         <button type="button" class="primary" id="run">下書きとしてインポート</button>
