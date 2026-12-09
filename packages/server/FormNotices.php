@@ -45,6 +45,17 @@ final class FormNotices
         'no-mail-function' => 'このサーバーでは、現在メールを送信できません。PHP のメール送信機能（mail 関数）が無効になっています。サーバー管理者に相談してください',
         'no-sendmail' => 'このサーバーでは、現在メールを送信できません。メール送信のプログラム（sendmail）の設定がありません。サーバー管理者に相談してください',
         'no-sendmail-program' => 'このサーバーでは、現在メールを送信できません。メール送信のプログラム（sendmail）が見つかりません。サーバー管理者に相談してください',
+        // Through SMTP (mail.md §16.4): this server cannot speak it, or the SMTP server did not take the message.
+        'smtp-no-tls' => 'このサーバーでは、現在メールを送信できません。SMTP での送信に必要な PHP の機能（openssl）がありません。サーバー管理者に相談してください',
+        'smtp-no-socket' => 'このサーバーでは、現在メールを送信できません。SMTP での送信に必要な PHP の機能（ネットワーク接続）が無効になっています。サーバー管理者に相談してください',
+        'smtp-connect' => 'SMTP サーバーに接続できませんでした。サーバー管理者に、SMTP の設定（ホスト名とポート）を確認するよう依頼してください',
+        'smtp-no-starttls' => 'SMTP サーバーが暗号化（STARTTLS）に対応していません。サーバー管理者に、SMTP の設定（暗号化の方式とポート）を確認するよう依頼してください',
+        'smtp-tls' => 'SMTP サーバーとの暗号化に失敗しました（サーバーの証明書を確認できません）。サーバー管理者に、SMTP のホスト名が証明書の名前と合っているか確認するよう依頼してください',
+        'smtp-auth' => 'SMTP サーバーの認証に失敗しました。サーバー管理者に、SMTP の設定（ユーザー名とパスワード）を確認するよう依頼してください',
+        'smtp-rejected' => 'SMTP サーバーがメールを受け付けませんでした（送信者か宛先のアドレスを断られました）。サーバー管理者に相談してください',
+        'smtp-timeout' => 'SMTP サーバーから応答がありませんでした。しばらくしてからもう一度試し、続くときはサーバー管理者に相談してください',
+        'smtp-protocol' => 'SMTP サーバーとの通信が途中で切れました。続くときはサーバー管理者に相談してください',
+        'smtp-message' => 'メールの形が正しくないため、送信できませんでした',
     ];
 
     /** @var array{perHour: int, windowMs: int, tests: int} */
@@ -215,7 +226,9 @@ final class FormNotices
         }
         $this->settle($id, $result);
         if ($result !== true) {
-            return [409, ['ok' => false, 'reason' => 'mail-failed', 'message' => self::MESSAGES['mail-failed']]];
+            // Through SMTP, why it did not go (mail.md §16.4); else as it always was.
+            $smtp = is_string($result) && str_starts_with($result, 'smtp-') && isset(self::MESSAGES[$result]);
+            return [409, ['ok' => false, 'reason' => 'mail-failed', 'message' => self::MESSAGES[$smtp ? $result : 'mail-failed']] + ($smtp ? ['why' => $result] : [])];
         }
         return [200, ['ok' => true, 'to' => $to, 'from' => $state['from']]];
     }

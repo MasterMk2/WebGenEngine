@@ -96,6 +96,15 @@ export function notifyLine(notify) {
 const FAILED_WHY = {
   'mail-failed': 'サーバーのメール送信機能が受け付けませんでした',
   'not-ready': 'このサーバーは現在メールを送信できない状態です',
+  // Through SMTP (docs/design/mail.md §16.4).
+  'smtp-connect': 'SMTP サーバーに接続できませんでした',
+  'smtp-no-starttls': 'SMTP サーバーが暗号化（STARTTLS）に対応していません',
+  'smtp-tls': 'SMTP サーバーとの暗号化に失敗しました（証明書を確認できません）',
+  'smtp-auth': 'SMTP サーバーの認証に失敗しました',
+  'smtp-rejected': 'SMTP サーバーがメールを受け付けませんでした',
+  'smtp-timeout': 'SMTP サーバーから応答がありませんでした',
+  'smtp-protocol': 'SMTP サーバーとの通信が途中で切れました',
+  'smtp-message': 'メールの形が正しくありませんでした',
 };
 
 /** Why a notice was not sent, in words. */
@@ -122,6 +131,8 @@ const NOT_READY = {
   'no-mail-function': 'このサーバーでは、PHP のメール送信機能（mail 関数）が無効になっています。サーバー管理者に相談してください。',
   'no-sendmail': 'メール送信プログラム（sendmail）が設定されていません。サーバー管理者に相談してください。',
   'no-sendmail-program': 'メール送信プログラム（sendmail）が見つかりません。サーバー管理者に相談してください。',
+  'smtp-no-tls': 'SMTP での送信に必要な PHP の機能（openssl）がありません。サーバー管理者に相談してください。',
+  'smtp-no-socket': 'SMTP での送信に必要な PHP の機能（ネットワーク接続）が無効になっています。サーバー管理者に相談してください。',
 };
 
 /** What the settings say when this server cannot send now, or '' when it can. */
