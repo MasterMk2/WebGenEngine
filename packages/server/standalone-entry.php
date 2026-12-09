@@ -301,9 +301,10 @@ if (is_string($opened)) {
 ['api' => $api, 'forms' => $forms, 'notices' => $notices, 'plugins' => $plugins, 'design' => $design, 'theme' => $theme] = $opened;
 // The security status (security-status.md). WebGenEngine's own files are checked only in a rental
 // server's kit (WGE_HOME), against its list; the public folder is index.php's. Without the list,
-// nothing is checked and nothing written.
+// nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
+// The database remembers that a list was checked with, and signs the records of the files moved aside.
 $script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIPT_FILENAME']) : false;
-$integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site) : null;
+$integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site, db: $db) : null;
 $security = new Security($accounts, $cron, $backups, $integrity, [
     'secondFactorRequired' => $secondFactor === 'required',
     'editorOrigins' => $origins ?? [],
@@ -316,7 +317,7 @@ $security = new Security($accounts, $cron, $backups, $integrity, [
     'documentRoot' => $_SERVER['DOCUMENT_ROOT'] ?? null,
     'home' => $home ?? $packages,
     'data' => $data,
-]);
+], db: $db);
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
     $report = $cron->run($api, static function () use ($api, $backups, $notices, $security): array {
@@ -324,7 +325,8 @@ if ($cli && ($args[0] ?? '') === '--cron') {
         // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
         $told = $notices?->cronStep() ?? [];
         $errors = array_merge($done['errors'] ?? [], $told['errors'] ?? []);
-        // WebGenEngine's own files, once a day: how many findings, in the record only (no output).
+        // WebGenEngine's own files, once a day: how many findings (or what stopped the check), in the
+        // record only (no output). It never throws, so the backup and the notices above are recorded.
         return ($errors === [] ? [] : ['errors' => $errors]) + $done + $told + $security->cronStep();
     });
     // Another run holds the lock: it does the work.

@@ -36,7 +36,9 @@ final class Security
     public const SHOW_FINDINGS = 50;
     public const SHOW_NAMES = 5;
 
-    private const STATUS = ['no-list' => 404, 'no-finding' => 404, 'no-quarantine' => 404, 'link' => 409, 'occupied' => 409, 'no-folder' => 409, 'changed' => 409, 'busy' => 409, 'move-failed' => 500];
+    private const STATUS = ['no-list' => 404, 'no-finding' => 404, 'no-quarantine' => 404, 'link' => 409, 'occupied' => 409, 'no-folder' => 409, 'changed' => 409, 'busy' => 409, 'unreadable' => 409, 'move-failed' => 500];
+    /** A cron run that has not finished after this long was stopped on its way (a run takes seconds). */
+    public const RUN_STOPPED_MS = 10 * 60_000;
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -54,6 +56,8 @@ final class Security
         private readonly ?Integrity $integrity,
         private readonly array $setup = [],
         ?\Closure $now = null,
+        /** The database, for the cron runs that never finished; null does not look */
+        private readonly ?\PDO $db = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -75,22 +79,27 @@ final class Security
         if ($method !== 'POST' || $this->integrity === null || !$this->integrity->hasList()) {
             return [404, ['ok' => false, 'reason' => $method === 'POST' ? 'no-list' : 'not-found']];
         }
-        if ($target === '/api/security/quarantine') {
-            $id = json_decode($body, true)['id'] ?? null;
-            if (!is_string($id) || preg_match('/^' . Integrity::ID . '$/D', $id) !== 1) {
-                return [400, ['ok' => false, 'reason' => 'bad-request']];
+        try {
+            if ($target === '/api/security/quarantine') {
+                $id = json_decode($body, true)['id'] ?? null;
+                if (!is_string($id) || preg_match('/^' . Integrity::ID . '$/D', $id) !== 1) {
+                    return [400, ['ok' => false, 'reason' => 'bad-request']];
+                }
+                $done = $this->integrity->quarantine($id, $actor);
+            } elseif (preg_match('#^/api/security/quarantine/(' . Integrity::ID . ')/restore$#D', $target, $m) === 1) {
+                $done = $this->integrity->restore($m[1], $actor);
+            } else {
+                return [404, ['ok' => false, 'reason' => 'not-found']];
             }
-            $done = $this->integrity->quarantine($id, $actor);
-        } elseif (preg_match('#^/api/security/quarantine/(' . Integrity::ID . ')/restore$#D', $target, $m) === 1) {
-            $done = $this->integrity->restore($m[1], $actor);
-        } else {
-            return [404, ['ok' => false, 'reason' => 'not-found']];
+            if (!$done['ok']) {
+                return [self::STATUS[$done['reason']] ?? 409, $done];
+            }
+            $done['files'] = $this->filesItem($done['files']) + ['quarantined' => $this->integrity->quarantined()];
+            return [200, $done];
+        } catch (\Throwable $e) {
+            error_log('wge: security: ' . $e->getMessage());
+            return [500, ['ok' => false, 'reason' => 'move-failed']];
         }
-        if (!$done['ok']) {
-            return [self::STATUS[$done['reason']] ?? 409, $done];
-        }
-        $done['files'] = $this->filesItem($done['files']) + ['quarantined' => $this->integrity->quarantined()];
-        return [200, $done];
     }
 
     /**
@@ -101,14 +110,14 @@ final class Security
      */
     public function report(): array
     {
-        $items = $this->items($this->integrity?->check('screen'));
+        $items = $this->items(fn (): ?array => $this->integrity?->check('screen'));
         foreach ($items as &$item) {
             if ($item['id'] === 'files' && $item['state'] === 'checked' && $this->integrity !== null) {
-                $item['quarantined'] = $this->integrity->quarantined();
+                $item['quarantined'] = self::guarded(fn (): array => $this->integrity->quarantined(), []);
             }
         }
         unset($item);
-        return ['now' => ($this->now)(), 'items' => $items, 'probes' => $this->probes()];
+        return ['now' => ($this->now)(), 'items' => $items, 'probes' => self::guarded(fn (): array => $this->probes(), [])];
     }
 
     /**
@@ -119,53 +128,104 @@ final class Security
      */
     public function summary(): array
     {
-        $items = $this->items($this->integrity?->recent(self::SUMMARY_FRESH_MS, 'summary'));
+        $items = $this->items(fn (): ?array => $this->integrity?->recent(self::SUMMARY_FRESH_MS, 'summary'));
         $levels = array_count_values(array_column($items, 'level'));
         return ['alerts' => $levels['alert'] ?? 0, 'notices' => $levels['notice'] ?? 0];
     }
 
     /**
      * Cron's part (operations.md §1): the files checked once a day; how many findings, for cron's
-     * record. Nothing where there is nothing to check with (no list, never one).
+     * record. Nothing where there is nothing to check with (no list, never one). It never throws: what
+     * went wrong is in the record (never in its errors, which cron would print every five minutes), and
+     * the run's other work (the backup, the notices) is kept.
      *
      * @return array<string, mixed>
      */
     public function cronStep(): array
     {
-        if ($this->integrity === null) {
-            return [];
+        try {
+            if ($this->integrity === null || $this->integrity->checkedWithin(self::CRON_EVERY_MS)) {
+                return [];
+            }
+            $checked = $this->integrity->check('cron');
+            return $checked['state'] === 'none' ? [] : ['integrity' => ['findings' => count($checked['findings'])]];
+        } catch (\Throwable $e) {
+            return ['integrity' => ['error' => mb_scrub($e->getMessage(), 'UTF-8')]];
         }
-        $latest = $this->integrity->latest();
-        if ($latest !== null && ($this->now)() - (int) $latest['at'] < self::CRON_EVERY_MS) {
-            return [];
-        }
-        if ($latest === null && !$this->integrity->hasList()) {
-            return [];
-        }
-        $checked = $this->integrity->check('cron');
-        return $checked['state'] === 'none' ? [] : ['integrity' => ['findings' => count($checked['findings'])]];
     }
 
     // ------------------------------------------------------------ the items
 
-    /** @return list<array<string, mixed>> */
-    private function items(?array $files): array
+    /**
+     * Every item; one that cannot be made is an alert that says so (state "error"), never the whole
+     * answer's failure: a check that stops must not leave the screen and the mark silent.
+     *
+     * @param \Closure(): ?array $files the files checked, as Integrity gives them (null: none here)
+     * @return list<array<string, mixed>>
+     */
+    private function items(\Closure $files): array
     {
-        $items = [$this->cronItem(), $this->backupsItem(), $this->secondFactorItem(), self::phpItem((string) ($this->setup['phpVersion'] ?? PHP_VERSION), ($this->now)()), $this->httpsItem(), $this->siteScriptsItem(), $this->sameOriginItem()];
+        $now = ($this->now)();
+        $items = [];
+        foreach ([
+            'cron' => fn (): array => $this->cronItem(),
+            'backups' => fn (): array => $this->backupsItem(),
+            'second-factor' => fn (): array => $this->secondFactorItem(),
+            'php' => fn (): array => self::phpItem((string) ($this->setup['phpVersion'] ?? PHP_VERSION), $now),
+            'https' => fn (): array => $this->httpsItem(),
+            'site-scripts' => fn (): array => self::siteState((string) ($this->setup['siteDir'] ?? ''), $this->setup['siteHtaccess'] ?? 'auto', $this->setup['siteSkip'] ?? []),
+            'same-origin' => fn (): array => $this->sameOriginItem(),
+        ] as $id => $make) {
+            $items[] = self::guarded($make, ['id' => $id, 'level' => 'alert', 'state' => 'error']);
+        }
         $passphrase = $this->setup['passphraseFile'] ?? null;
-        if (is_string($passphrase) && is_file($passphrase) && $this->accounts->hasUsers()) {
+        if (is_string($passphrase) && is_file($passphrase) && self::guarded(fn (): bool => $this->accounts->hasUsers(), true)) {
             // Made the first admin, and the file could not be taken away: it says nothing now, but
             // it should not be left where it was.
             $items[] = ['id' => 'passphrase', 'level' => 'alert'];
         }
-        $items[] = $files === null ? ['id' => 'files', 'level' => 'notice', 'state' => 'none'] : $this->filesItem($files);
+        $items[] = self::guarded(function () use ($files): array {
+            $checked = $files();
+            return $checked === null ? ['id' => 'files', 'level' => 'notice', 'state' => 'none'] : $this->filesItem($checked);
+        }, ['id' => 'files', 'level' => 'alert', 'state' => 'error']);
         return $items;
     }
 
+    /** $make's value, or $instead when it throws (the reason goes to the server's error log). */
+    private static function guarded(\Closure $make, mixed $instead): mixed
+    {
+        try {
+            return $make();
+        } catch (\Throwable $e) {
+            error_log('wge: security: ' . $e->getMessage());
+            return $instead;
+        }
+    }
+
+    // A run that started long enough ago and never finished was stopped on its way (killed for memory or
+    // time): told of even while later runs start on time, since each may stop the same way.
     private function cronItem(): array
     {
         $status = $this->cron->status();
-        return ['id' => 'cron', 'level' => $status['state'] === 'ok' ? 'ok' : 'alert', 'state' => $status['state'], 'lastRun' => $status['lastRun']['at'] ?? null, 'now' => $status['now']];
+        $stopped = $this->stoppedRuns((int) $status['now']);
+        $state = $status['state'] === 'ok' && $stopped > 0 ? 'stopping' : $status['state'];
+        return ['id' => 'cron', 'level' => $state === 'ok' ? 'ok' : 'alert', 'state' => $state, 'lastRun' => $status['lastRun']['at'] ?? null, 'now' => $status['now']] + ($stopped > 0 ? ['stopped' => $stopped] : []);
+    }
+
+    /** Cron's runs of the last day that started over RUN_STOPPED_MS ago and never finished. */
+    private function stoppedRuns(int $now): int
+    {
+        if ($this->db === null) {
+            return 0;
+        }
+        $q = $this->db->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+        $q->execute([Cron::TABLE]);
+        if ($q->fetchColumn() === false) {
+            return 0;
+        }
+        $q = $this->db->prepare('SELECT COUNT(*) FROM ' . Cron::TABLE . ' WHERE finished_at IS NULL AND started_at BETWEEN ? AND ?');
+        $q->execute([$now - 86_400_000, $now - self::RUN_STOPPED_MS]);
+        return (int) $q->fetchColumn();
     }
 
     private function backupsItem(): array
@@ -248,12 +308,16 @@ final class Security
         return ['id' => 'https', 'level' => $site === 'http' ? 'alert' : 'ok', 'editor' => $editor, 'site' => $site];
     }
 
-    // The site's folder runs no script while WebGenEngine's block is in its .htaccess (standalone.md
-    // §8.2). Read only: the block is written when something is published.
-    private function siteScriptsItem(): array
+    /**
+     * The site's folder runs no script while WebGenEngine's block is in its .htaccess (standalone.md
+     * §8.2), nothing outside the block hands a file of any name to PHP, and the block is not inside a
+     * section that may not hold (Integrity::outsideProblems; the site's redirects are its own). Read
+     * only, and only so far: the block is written when something is published.
+     *
+     * @param list<string> $skip
+     */
+    public static function siteState(string $dir, bool|string $mode, array $skip): array
     {
-        $mode = $this->setup['siteHtaccess'] ?? 'auto';
-        $dir = (string) ($this->setup['siteDir'] ?? '');
         $item = ['id' => 'site-scripts', 'mode' => $mode === true ? 'always' : ($mode === false ? 'never' : 'auto')];
         if ($mode === false) {
             return $item + ['level' => 'alert', 'state' => 'off'];
@@ -261,11 +325,22 @@ final class Security
         if ($dir === '' || !is_dir($dir)) {
             return $item + ['level' => 'ok', 'state' => 'no-folder'];
         }
-        $block = Integrity::block(is_file($dir . '/.htaccess') ? (string) @file_get_contents($dir . '/.htaccess') : '');
-        if ($block !== null) {
-            return $item + (self::siteBlockIsOurs($block) ? ['level' => 'ok', 'state' => 'ok'] : ['level' => 'alert', 'state' => 'changed']);
+        $file = $dir . '/.htaccess';
+        $there = file_exists($file) || is_link($file);
+        $text = $there ? Integrity::readText($file) : '';
+        if ($text === null) {
+            // Not a plain file, not readable, or bigger than a .htaccess of WebGenEngine's ever is.
+            return $item + ['level' => 'alert', 'state' => 'changed'];
         }
-        $scripts = $mode === true ? [] : Htaccess::scriptsIn($dir, $this->setup['siteSkip'] ?? []);
+        $block = Integrity::block($text);
+        if ($block !== null) {
+            if (!self::siteBlockIsOurs($block)) {
+                return $item + ['level' => 'alert', 'state' => 'changed'];
+            }
+            $outside = Integrity::outsideProblems($text, false);
+            return $item + ($outside === [] ? ['level' => 'ok', 'state' => 'ok'] : ['level' => 'alert', 'state' => 'outside', 'detail' => $outside]);
+        }
+        $scripts = $mode === true ? [] : Htaccess::scriptsIn($dir, $skip);
         if ($scripts === []) {
             return $item + ['level' => 'alert', 'state' => 'missing'];
         }
@@ -303,10 +378,13 @@ final class Security
         if (($checked['state'] ?? null) !== 'checked') {
             return ['id' => 'files', 'level' => 'notice', 'state' => 'none'];
         }
+        // Only a file that is neither a script, a setting nor served, and a public folder not known, are
+        // to look at; the rest needs doing (a place not looked through to its end included: what is
+        // not seen may be anything).
         $alert = false;
         $notice = false;
         foreach ($checked['findings'] as $f) {
-            if ($f['kind'] === 'incomplete' || ($f['kind'] === 'unknown' && ($f['what'] ?? '') === 'other')) {
+            if ($f['kind'] === 'unchecked' || ($f['kind'] === 'unknown' && ($f['what'] ?? '') === 'other')) {
                 $notice = true;
             } else {
                 $alert = true;
@@ -331,7 +409,7 @@ final class Security
     {
         return match ($f['kind']) {
             'list-missing', 'list-broken' => 0,
-            'changed', 'missing', 'link', 'settings' => 1,
+            'changed', 'missing', 'link', 'settings', 'outside', 'special', 'unreadable', 'incomplete' => 1,
             'unknown' => ($f['what'] ?? '') === 'other' ? 3 : 2,
             default => 4,
         };

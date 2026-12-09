@@ -2,11 +2,16 @@
 // WebGenEngine's own files on a rental server, checked against the list the kit was made with
 // (docs/design/security-status.md §4, requirements R6). tools/build-rental.php writes the list
 // (checksums.json, listFor()) into the WebGenEngine folder; check() compares the files with it and
-// looks for files that are not WebGenEngine's in its folders: the WebGenEngine folder ("home"),
-// the public folder the editor is opened from ("public") and the data folder ("data"). Nothing is
-// moved on its own: an admin moves a file found aside (quarantine()) and back (restore()). Where
-// there is no list (php -S, the image behind a front, a kit made before the list), nothing is
-// checked, and nothing is written.
+// looks for files that are not WebGenEngine's in its folders: the public folder the editor is opened
+// from ("public"), the data folder ("data") and the WebGenEngine folder ("home"). Nothing is moved on
+// its own: an admin moves a file found aside (quarantine()) and back (restore()). Where there is no
+// list (php -S, the image behind a front, a kit made before the list), nothing is checked, and
+// nothing is written.
+//
+// The check must not be stopped by what it looks at (the security review of 2026-12-10, §4.6):
+// file names need not be UTF-8 (they are kept as bytes, shown escaped), a file is read only when it
+// is a plain file and only so far, a folder that cannot be listed is told of, and each place has a
+// limit of its own, the most exposed looked at first.
 
 declare(strict_types=1);
 
@@ -22,10 +27,18 @@ final class Integrity
     public const QUARANTINE = 'quarantine';
     /** Files of the WebGenEngine folder the operator writes: neither compared nor taken for strangers. */
     public const OPERATOR = ['settings.php'];
-    /** Entries looked at, at most, in the three places together. */
+    /** Entries looked at, at most, in each place (the public folder first, then the data folder, then the WebGenEngine folder). */
     public const LOOK_AT = 20_000;
+    /** Names looked at, at most, in the folders whose every name has a known shape (the backups' pictures, the quarantine). */
+    public const LOOK_AT_NAMES = 200_000;
     /** What a finding and a file moved aside are called by. */
     public const ID = '[0-9a-f]{16}';
+    /**
+     * Beside the files, in the database: that a list was checked with (so that taking away both the
+     * list and the last result does not stop the checks), and the key the records of the files moved
+     * aside are signed with. Made by the first check with a list only.
+     */
+    public const TABLE = 'integrity_state';
 
     /** Names a web server may run, the extension anywhere in the name (Apache's AddHandler runs x.php.jpg). */
     private const SCRIPT = '/\.(?:php[0-9]*|phtml|pht|phps|phar|cgi|pl|py|sh)(?:\.|$)/i';
@@ -35,10 +48,29 @@ final class Integrity
     private const HOME_LINE = '/^\$home = (?:__DIR__ \. )?\'[A-Za-z0-9._\/~-]*\';$/m';
     /** Files bigger than this are compared by their bytes only (no line ends put right). */
     private const READ_AT_MOST = 8_000_000;
+    /** A file whose words are read (a .htaccess, a .user.ini, settings.php, index.php, a record): bigger is not WebGenEngine's. */
+    private const READ_TEXT = 1_000_000;
+    /** The list and the last check's result may be bigger. */
+    private const READ_STATE = 32_000_000;
+    /** The names in the quarantine: the lock, its .htaccess, a file and its record (and either being written). */
+    private const QUARANTINE_NAME = '/^(?:\.lock|\.htaccess|[0-9a-f]{16}\.(?:bin|json))(?:\.wge-[0-9a-f]{8})?$/D';
+    /** The names of the pictures kept for the backups (Backups::MEDIA_NAME). */
+    private const MEDIA_NAME = '/^[0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf)$/D';
+    /**
+     * Directives that, outside WebGenEngine's block of a .htaccess, change what runs there: a handler
+     * for a file of any name, PHP's own settings, CGI and server-side includes.
+     */
+    private const OUTSIDE_RUN = '/^(AddHandler|SetHandler|AddType|ForceType|Action|AddOutputFilter|AddOutputFilterByType|SetOutputFilter|SetInputFilter|AddInputFilter|ScriptAlias|ScriptAliasMatch|php_value|php_flag|php_admin_value|php_admin_flag)\b/i';
+    /** In the editor's public folder, directives that send a request elsewhere than index.php too. */
+    private const OUTSIDE_ROUTE = '/^(Rewrite\w*|Redirect\w*|Alias\w*|DirectoryIndex|FallbackResource|AcceptPathInfo)\b/i';
 
     /** @var \Closure(): int */
     private \Closure $now;
-    private int $budget = 0;
+    /** @var array<string, int> entries still to be looked at, by place */
+    private array $budget = [];
+    private int $names = 0;
+    /** @var list<array<string, mixed>> folders that could not be listed in this check */
+    private array $unreadable = [];
 
     public function __construct(
         /** The WebGenEngine folder (WGE_HOME) */
@@ -50,8 +82,10 @@ final class Integrity
         /** The published site's folder: never looked into here (it may have scripts of its own) */
         private readonly ?string $site = null,
         ?\Closure $now = null,
-        /** Entries looked at, at most (LOOK_AT; the tests give fewer) */
+        /** Entries looked at, at most, in each place (LOOK_AT; the tests give fewer) */
         private readonly int $lookAt = self::LOOK_AT,
+        /** The database (TABLE); null keeps nothing there (the tests of the files alone) */
+        private readonly ?\PDO $db = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -159,6 +193,60 @@ final class Integrity
         return true;
     }
 
+    /**
+     * What, outside WebGenEngine's block of a .htaccess, changes what runs or is served there (§4.2):
+     * a handler or PHP setting for files of any name, CGI or server-side includes switched on, a
+     * <Files> section that grants, the block itself inside a section (<IfModule>, <If>: it may never
+     * apply), and with $route, anything that sends a request elsewhere than index.php (the editor's
+     * public folder, where every request goes to index.php). Each as [what, line]; the first ten.
+     *
+     * @return list<array{what: string, line: int}>
+     */
+    public static function outsideProblems(string $text, bool $route): array
+    {
+        $problems = [];
+        $sections = [];
+        $inBlock = false;
+        foreach (explode("\n", str_replace("\r\n", "\n", $text)) as $i => $raw) {
+            $line = trim($raw);
+            $n = $i + 1;
+            if ($line === Htaccess::BEGIN) {
+                $inBlock = true;
+                // The block within a section that may not hold: none of it is sure to apply.
+                foreach ($sections as $s) {
+                    $problems[] = ['what' => '<' . $s['name'] . '>', 'line' => $s['line']];
+                }
+                continue;
+            }
+            if ($line === Htaccess::END) {
+                $inBlock = false;
+                continue;
+            }
+            if ($inBlock || $line === '' || str_starts_with($line, '#')) {
+                continue;
+            }
+            if (preg_match('#^</\s*([A-Za-z]+)#', $line) === 1) {
+                $closed = array_pop($sections);
+                if (($closed['grants'] ?? false) === true) {
+                    $problems[] = ['what' => '<' . $closed['name'] . '> Require all granted', 'line' => $closed['line']];
+                }
+                continue;
+            }
+            if (preg_match('#^<\s*([A-Za-z]+)#', $line, $m) === 1) {
+                $sections[] = ['name' => $m[1], 'line' => $n, 'grants' => false];
+                continue;
+            }
+            if (preg_match(self::OUTSIDE_RUN, $line, $m) === 1 || ($route && preg_match(self::OUTSIDE_ROUTE, $line, $m) === 1)) {
+                $problems[] = ['what' => $m[1], 'line' => $n];
+            } elseif (preg_match('/^Options\b(.*)$/i', $line, $m) === 1 && preg_match('/(?:^|\s)\+?(?:ExecCGI|Includes|IncludesNOEXEC|All)\b/i', $m[1]) === 1) {
+                $problems[] = ['what' => 'Options', 'line' => $n];
+            } elseif ($sections !== [] && preg_match('/^(?:Require\s+all\s+granted|Allow\s+from\s+all|Satisfy\s+any)\b/i', $line) === 1) {
+                $sections[count($sections) - 1]['grants'] = true;
+            }
+        }
+        return array_slice($problems, 0, 10);
+    }
+
     // ------------------------------------------------------------ checking
 
     /** Whether this place has a list to check with. */
@@ -167,12 +255,12 @@ final class Integrity
         return is_file($this->home . '/' . self::LIST_FILE);
     }
 
-    /** The last check's result as kept, or null. */
+    /** The last check's result as kept, or null (none, or one that cannot be read). */
     public function latest(): ?array
     {
-        $file = $this->data . '/' . self::STATE_FILE;
-        $state = is_file($file) ? json_decode((string) @file_get_contents($file), true) : null;
-        return is_array($state) && ($state['v'] ?? null) === 1 && is_array($state['findings'] ?? null) ? $state : null;
+        $text = self::readSmall($this->data . '/' . self::STATE_FILE, self::READ_STATE);
+        $state = $text === null ? null : json_decode($text, true);
+        return is_array($state) && ($state['v'] ?? null) === 1 && is_int($state['at'] ?? null) && is_array($state['findings'] ?? null) ? $state : null;
     }
 
     /**
@@ -184,22 +272,124 @@ final class Integrity
     public function check(string $by): array
     {
         $before = $this->latest();
-        $text = $this->hasList() ? @file_get_contents($this->home . '/' . self::LIST_FILE) : null;
-        $list = is_string($text) ? self::readList($text) : null;
-        if ($text === null || $text === false) {
-            // A list that was checked with before and is gone now: taking it away must not stop the checks.
-            if ($before === null || ($before['list'] ?? null) === null) {
+        $listFile = $this->home . '/' . self::LIST_FILE;
+        if (!file_exists($listFile) && !is_link($listFile)) {
+            // A list that was checked with before and is gone now: taking it away must not stop the
+            // checks, nor taking away the last result with it (the database remembers too).
+            $seen = $before['list'] ?? $this->remembered();
+            if ($seen === null && !file_exists($this->data . '/' . self::STATE_FILE)) {
                 return ['state' => 'none'];
             }
-            return $this->keep($by, $before, $before['list'], null, 0, false, [$this->finding('home', self::LIST_FILE, 'list-missing')]);
+            return $this->keep($by, $before, $seen ?? '', null, 0, [$this->finding('home', self::LIST_FILE, 'list-missing')]);
         }
-        $listHash = hash('sha256', $text);
+        $text = self::readSmall($listFile, self::READ_STATE);
+        $list = $text === null ? null : self::readList($text);
         if ($list === null) {
-            return $this->keep($by, $before, $listHash, null, 0, false, [$this->finding('home', self::LIST_FILE, 'list-broken')]);
+            return $this->keep($by, $before, $text === null ? '' : hash('sha256', $text), null, 0, [$this->finding('home', self::LIST_FILE, 'list-broken')]);
         }
-        $this->budget = $this->lookAt;
+        $listHash = hash('sha256', (string) $text);
+        $this->remember($listHash);
+        return $this->keep($by, $before, $listHash, $list['made'], ...$this->scan($list));
+    }
+
+    /**
+     * The last check if it is younger than $maxAgeMs and made with the list there now, else a new one.
+     * A last check dated after now is not taken (it would hold the next one off).
+     *
+     * @return array<string, mixed>
+     */
+    public function recent(int $maxAgeMs, string $by): array
+    {
+        $latest = $this->latest();
+        $text = $this->hasList() ? self::readSmall($this->home . '/' . self::LIST_FILE, self::READ_STATE) : null;
+        $now = ($this->now)();
+        if ($latest !== null && $text !== null && ($latest['list'] ?? null) === hash('sha256', $text) && $latest['at'] <= $now && $now - $latest['at'] < $maxAgeMs) {
+            return ['state' => 'checked'] + $latest;
+        }
+        return $this->check($by);
+    }
+
+    /** Whether the last check is younger than $ms (and not dated after now). */
+    public function checkedWithin(int $ms): bool
+    {
+        $latest = $this->latest();
+        $now = ($this->now)();
+        return $latest !== null && $latest['at'] <= $now && $now - $latest['at'] < $ms;
+    }
+
+    /**
+     * The places looked through with the list: [known files compared, findings with their paths as
+     * bytes]. The public folder first, then the data folder, then the WebGenEngine folder, each with
+     * its own limit, so that what fills one place does not hide another.
+     *
+     * @return array{0: int, 1: list<array<string, mixed>>}
+     */
+    private function scan(array $list): array
+    {
+        $this->budget = ['public' => $this->lookAt, 'data' => $this->lookAt, 'home' => $this->lookAt];
+        $this->names = self::LOOK_AT_NAMES;
+        $this->unreadable = [];
         $findings = [];
         $known = 0;
+        // The editor's public folder: its index.php and .htaccess by their own parts, and what is
+        // outside WebGenEngine's block of the .htaccess; scripts and what changes how PHP runs there
+        // are strangers (its other files are never served: every request goes to index.php).
+        if ($this->public === null || !is_dir($this->public)) {
+            $findings[] = $this->finding('public', '', 'unchecked');
+        } else {
+            foreach ($list['public'] as $rel => $rule) {
+                $known++;
+                $state = $this->compare($this->public . '/' . $rel, $rule['sha256'], $rule['compare']);
+                if ($state !== 'same') {
+                    $findings[] = $this->finding('public', $rel, $state);
+                }
+            }
+            $text = self::readSmall($this->public . '/.htaccess', self::READ_TEXT);
+            $outside = $text === null ? [] : self::outsideProblems($text, true);
+            if ($outside !== []) {
+                $findings[] = $this->finding('public', '.htaccess', 'outside') + ['detail' => $outside];
+            }
+            foreach ($this->walk('public', $this->public, array_filter([$this->home, $this->data, $this->site])) as [$rel, $type]) {
+                if (isset($list['public'][$rel])) {
+                    continue;
+                }
+                $kind = $type === 'file' ? $this->strangerIn($this->public . '/' . $rel, $rel, false) : 'other';
+                if ($kind !== null) {
+                    $findings[] = $this->entryFinding('public', $rel, $type, $kind);
+                }
+            }
+        }
+        // The data folder: the people's files are not looked at; only what could run, or change what
+        // is refused there. The quarantine and the backups' pictures have names of a known shape.
+        $dataListed = $this->inside($this->data, $this->home) && isset($list['home'][$this->relative($this->home, $this->data) . '/.htaccess']);
+        foreach ($this->walk('data', $this->data, array_filter([$this->site]), [self::QUARANTINE, 'backups/media']) as [$rel, $type]) {
+            if ($rel === '.htaccess') {
+                // On the list (the data folder in the WebGenEngine folder): compared with it above.
+                if (!$dataListed && ($type !== 'file' || !self::denies((string) self::readSmall($this->data . '/.htaccess', self::READ_TEXT)))) {
+                    $findings[] = $this->finding('data', $rel, 'changed');
+                }
+                continue;
+            }
+            if (str_starts_with($rel, self::QUARANTINE . '/')) {
+                $finding = $this->inQuarantine($rel, $type);
+                if ($finding !== null) {
+                    $findings[] = $finding;
+                }
+                continue;
+            }
+            if ($type === 'file' && str_starts_with($rel, 'backups/media/') && substr_count($rel, '/') === 2 && preg_match(self::MEDIA_NAME, basename($rel)) === 1) {
+                continue;
+            }
+            // A link is told of when its name could run or change what runs (the people's files may be links).
+            $kind = match ($type) {
+                'file' => $this->strangerIn($this->data . '/' . $rel, $rel, true),
+                'link' => self::riskyName(basename($rel)) ? 'other' : null,
+                default => 'other',
+            };
+            if ($kind !== null) {
+                $findings[] = $this->entryFinding('data', $rel, $type, $kind);
+            }
+        }
         // The WebGenEngine folder: every file listed, compared; any other file is a stranger.
         foreach ($list['home'] as $rel => $sha) {
             $known++;
@@ -208,81 +398,38 @@ final class Integrity
                 $findings[] = $this->finding('home', $rel, $state);
             }
         }
-        $homeSkip = array_filter([$this->data, $this->site]);
-        foreach ($this->walk($this->home, $homeSkip) as [$rel, $link]) {
+        foreach ($this->walk('home', $this->home, array_filter([$this->data, $this->site])) as [$rel, $type]) {
             if (isset($list['home'][$rel]) || $rel === self::LIST_FILE || in_array($rel, self::OPERATOR, true)) {
                 continue;
             }
             $name = basename($rel);
             $script = preg_match(self::SCRIPT, $name) === 1;
-            if (!$script && (in_array($name, self::JUNK, true) || str_starts_with($name, '._'))) {
+            if ($type === 'file' && !$script && (in_array($name, self::JUNK, true) || str_starts_with($name, '._'))) {
                 continue;
             }
-            $findings[] = $link ? $this->finding('home', $rel, 'link') : $this->finding('home', $rel, 'unknown', $this->kindOf($rel, $script, true));
+            $findings[] = $this->entryFinding('home', $rel, $type, $this->kindOf($rel, $script, true));
         }
         // settings.php: the operator's, so not compared; but it runs, so it holds values only. (Read with
         // PHP's tokenizer; a server built without it is not told of this, rather than told always.)
         $settings = $this->home . '/settings.php';
-        if (is_file($settings) && function_exists('token_get_all') && !self::settingsAreValues((string) @file_get_contents($settings))) {
-            $findings[] = $this->finding('home', 'settings.php', 'settings');
-        }
-        // The editor's public folder: its index.php and .htaccess by their own parts; scripts and
-        // what changes how PHP runs there are strangers (its other files are never served).
-        if ($this->public !== null && is_dir($this->public)) {
-            foreach ($list['public'] as $rel => $rule) {
-                $known++;
-                $state = $this->compare($this->public . '/' . $rel, $rule['sha256'], $rule['compare']);
-                if ($state !== 'same') {
-                    $findings[] = $this->finding('public', $rel, $state);
-                }
-            }
-            foreach ($this->walk($this->public, array_filter([$this->home, $this->data, $this->site])) as [$rel, $link]) {
-                if (isset($list['public'][$rel])) {
-                    continue;
-                }
-                $kind = $this->strangerIn($this->public . '/' . $rel, $rel, false);
-                if ($kind !== null) {
-                    $findings[] = $link ? $this->finding('public', $rel, 'link') : $this->finding('public', $rel, 'unknown', $kind);
-                }
+        if ((file_exists($settings) || is_link($settings)) && function_exists('token_get_all')) {
+            $code = self::readSmall($settings, self::READ_TEXT);
+            if ($code === null || !self::settingsAreValues($code)) {
+                $findings[] = $this->finding('home', 'settings.php', 'settings');
             }
         }
-        // The data folder: the people's files are not looked at; only what could run, or change
-        // what is refused there.
-        $dataSkip = array_filter([$this->data . '/' . self::QUARANTINE, $this->site]);
-        $dataListed = $this->inside($this->data, $this->home) && isset($list['home'][$this->relative($this->home, $this->data) . '/.htaccess']);
-        foreach ($this->walk($this->data, $dataSkip) as [$rel, $link]) {
-            if ($rel === '.htaccess') {
-                if (!$dataListed && !$link && !self::denies((string) @file_get_contents($this->data . '/.htaccess'))) {
-                    $findings[] = $this->finding('data', $rel, 'changed');
-                }
-                continue;
-            }
-            $kind = $this->strangerIn($this->data . '/' . $rel, $rel, true);
-            if ($kind !== null) {
-                $findings[] = $link ? $this->finding('data', $rel, 'link') : $this->finding('data', $rel, 'unknown', $kind);
+        foreach ($this->unreadable as $f) {
+            $findings[] = $f;
+        }
+        foreach ($this->budget as $scope => $left) {
+            if ($left < 0) {
+                $findings[] = $this->finding($scope, '', 'incomplete');
             }
         }
-        $incomplete = $this->budget < 0;
-        if ($incomplete) {
-            $findings[] = $this->finding('home', '', 'incomplete');
+        if ($this->names < 0) {
+            $findings[] = $this->finding('data', '', 'incomplete');
         }
-        return $this->keep($by, $before, $listHash, $list['made'], $known, $incomplete, $findings);
-    }
-
-    /**
-     * The last check if it is younger than $maxAgeMs and made with the list there now, else a new one.
-     *
-     * @return array<string, mixed>
-     */
-    public function recent(int $maxAgeMs, string $by): array
-    {
-        $latest = $this->latest();
-        $text = $this->hasList() ? @file_get_contents($this->home . '/' . self::LIST_FILE) : false;
-        $listHash = is_string($text) ? hash('sha256', $text) : null;
-        if ($latest !== null && $listHash !== null && ($latest['list'] ?? null) === $listHash && ($this->now)() - (int) $latest['at'] < $maxAgeMs) {
-            return ['state' => 'checked'] + $latest;
-        }
-        return $this->check($by);
+        return [$known, $findings];
     }
 
     // ------------------------------------------------------------ moving aside and back (§5)
@@ -300,9 +447,10 @@ final class Integrity
             return ['ok' => false, 'reason' => 'no-list'];
         }
         return $this->locked(function () use ($id, $actor): array {
-            $now = $this->check('quarantine');
+            $text = self::readSmall($this->home . '/' . self::LIST_FILE, self::READ_STATE);
+            $list = $text === null ? null : self::readList($text);
             $found = null;
-            foreach ($now['findings'] ?? [] as $f) {
+            foreach ($list === null ? [] : $this->scan($list)[1] as $f) {
                 if ($f['id'] === $id && $f['kind'] === 'unknown') {
                     $found = $f;
                 }
@@ -317,35 +465,51 @@ final class Integrity
             if (!is_file($file) || is_link($file)) {
                 return ['ok' => false, 'reason' => 'link'];
             }
+            if (!is_readable($file) || hash_file('sha256', $file) === false) {
+                // Not read, so not kept for certain, nor put back: left where it is.
+                return ['ok' => false, 'reason' => 'unreadable'];
+            }
             $dir = $this->quarantineDir();
             if ($dir === null) {
                 return ['ok' => false, 'reason' => 'move-failed'];
             }
             $qid = bin2hex(random_bytes(8));
+            $kept = $dir . '/' . $qid . '.bin';
+            if (!self::move($file, $kept)) {
+                return ['ok' => false, 'reason' => 'move-failed'];
+            }
+            clearstatcache();
+            // What was moved is what is recorded: a file put in its place since the check is moved as
+            // it is; a link put there is not kept.
+            $sha = is_link($kept) ? false : hash_file('sha256', $kept);
+            if ($sha === false) {
+                self::moveBack($kept, $file);
+                return ['ok' => false, 'reason' => 'link'];
+            }
             $record = [
                 'v' => 1,
                 'id' => $qid,
                 'scope' => $found['scope'],
-                'path' => $found['path'],
-                'sha256' => (string) hash_file('sha256', $file),
-                'bytes' => (int) filesize($file),
+                'path' => self::shown($found['path']),
+                'pathHex' => bin2hex($found['path']),
+                'sha256' => $sha,
+                'bytes' => (int) filesize($kept),
                 'at' => ($this->now)(),
                 'by' => $actor,
             ];
-            if (!self::writeFile($dir . '/' . $qid . '.json', json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n")) {
+            $record += $this->mac($record);
+            if (!self::writeFile($dir . '/' . $qid . '.json', self::json($record) . "\n")) {
+                self::moveBack($kept, $file);
                 return ['ok' => false, 'reason' => 'move-failed'];
             }
-            if (!self::move($file, $dir . '/' . $qid . '.bin')) {
-                @unlink($dir . '/' . $qid . '.json');
-                return ['ok' => false, 'reason' => 'move-failed'];
-            }
-            return ['ok' => true, 'quarantined' => self::shown($record), 'files' => $this->check('quarantine')];
+            return ['ok' => true, 'quarantined' => self::visible($record), 'files' => $this->check('quarantine')];
         });
     }
 
     /**
-     * Puts a file moved aside back where it was, only while nothing is there, its folder still is,
-     * no link is on the way, and its bytes are those moved.
+     * Puts a file moved aside back where it was, only while nothing is there (made so, never written
+     * over), its folder still is, no link is on the way, its bytes are those moved, and its record is
+     * one this server signed.
      *
      * @return array<string, mixed>
      */
@@ -357,7 +521,7 @@ final class Integrity
         }
         return $this->locked(function () use ($qid, $actor): array {
             $dir = $this->data . '/' . self::QUARANTINE;
-            $record = self::readRecord($dir . '/' . $qid . '.json');
+            $record = $this->readRecord($dir . '/' . $qid . '.json');
             $kept = $dir . '/' . $qid . '.bin';
             if ($record === null || isset($record['restored']) || !is_file($kept) || is_link($kept)) {
                 return ['ok' => false, 'reason' => 'no-quarantine'];
@@ -365,24 +529,26 @@ final class Integrity
             if (hash_file('sha256', $kept) !== $record['sha256']) {
                 return ['ok' => false, 'reason' => 'changed'];
             }
-            $to = $this->inPlace($record['scope'], $record['path'], true);
+            $to = $this->inPlace($record['scope'], $record['raw'], true);
             if (!is_string($to)) {
                 return ['ok' => false, 'reason' => $to['reason']];
             }
             if (file_exists($to) || is_link($to)) {
                 return ['ok' => false, 'reason' => 'occupied'];
             }
-            if (!self::move($kept, $to)) {
-                return ['ok' => false, 'reason' => 'move-failed'];
+            $put = self::putBack($kept, $to);
+            if ($put !== 'ok') {
+                return ['ok' => false, 'reason' => $put];
             }
+            unset($record['raw']);
             $record['restored'] = ['at' => ($this->now)(), 'by' => $actor];
-            self::writeFile($dir . '/' . $qid . '.json', json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
-            return ['ok' => true, 'restored' => self::shown($record), 'files' => $this->check('restore')];
+            self::writeFile($dir . '/' . $qid . '.json', self::json($record) . "\n");
+            return ['ok' => true, 'restored' => self::visible($record), 'files' => $this->check('restore')];
         });
     }
 
     /**
-     * The files moved aside and not put back, the newest first.
+     * The files moved aside and not put back, the newest first (records this server signed only).
      *
      * @return list<array<string, mixed>>
      */
@@ -390,9 +556,9 @@ final class Integrity
     {
         $out = [];
         foreach (glob($this->data . '/' . self::QUARANTINE . '/*.json') ?: [] as $file) {
-            $record = self::readRecord($file);
+            $record = $this->readRecord($file);
             if ($record !== null && !isset($record['restored']) && basename($file) === $record['id'] . '.json') {
-                $out[] = self::shown($record);
+                $out[] = self::visible($record);
             }
         }
         usort($out, static fn (array $a, array $b): int => [$b['at'], $b['id']] <=> [$a['at'], $a['id']]);
@@ -421,35 +587,62 @@ final class Integrity
         return $list + ['made' => null];
     }
 
-    /** "same", "changed", "missing" or "link", by the rule: the whole file, its block, or index.php without its home line. */
+    /** A .htaccess or another small file of words, read as the check reads them (readSmall), or null. */
+    public static function readText(string $file): ?string
+    {
+        return self::readSmall($file, self::READ_TEXT);
+    }
+
+    /**
+     * A plain file's bytes, at most $max of them, or null: not there, not a plain file (a link, a
+     * folder, a named pipe that would never end), not readable, or bigger.
+     */
+    private static function readSmall(string $file, int $max): ?string
+    {
+        if (is_link($file) || !is_file($file) || !is_readable($file) || filesize($file) > $max) {
+            return null;
+        }
+        $text = @file_get_contents($file, false, null, 0, $max + 1);
+        return is_string($text) && strlen($text) <= $max ? $text : null;
+    }
+
+    /** "same", "changed", "missing", "link" or "unreadable", by the rule: the whole file, its block, or index.php without its home line. */
     private function compare(string $file, string $sha, string $rule): string
     {
         if (is_link($file)) {
             return 'link';
         }
-        if (!is_file($file)) {
+        if (!file_exists($file)) {
             return 'missing';
         }
+        if (!is_file($file)) {
+            return 'changed';
+        }
+        if (!is_readable($file)) {
+            return 'unreadable';
+        }
         if ($rule === 'file') {
-            if (hash_file('sha256', $file) === $sha) {
+            $hash = hash_file('sha256', $file);
+            if ($hash === false) {
+                return 'unreadable';
+            }
+            if ($hash === $sha) {
                 return 'same';
             }
             // A file's line ends turned to CRLF (an FTP client's text mode) are still the file.
-            if (filesize($file) > self::READ_AT_MOST) {
-                return 'changed';
-            }
-            $text = (string) @file_get_contents($file);
-            return str_contains($text, "\r\n") && hash('sha256', str_replace("\r\n", "\n", $text)) === $sha ? 'same' : 'changed';
+            $text = self::readSmall($file, self::READ_AT_MOST);
+            return $text !== null && str_contains($text, "\r\n") && hash('sha256', str_replace("\r\n", "\n", $text)) === $sha ? 'same' : 'changed';
         }
-        $text = (string) @file_get_contents($file);
-        $part = $rule === 'block' ? self::block($text) : self::homeLine($text);
+        $text = self::readSmall($file, self::READ_TEXT);
+        $part = $text === null ? null : ($rule === 'block' ? self::block($text) : self::homeLine($text));
         return $part !== null && hash('sha256', $part) === $sha ? 'same' : 'changed';
     }
 
     /**
-     * What a file not in the list is, in the public folder or the data folder, or null when it is
-     * nothing to tell: a script, a .htaccess below the top (one that refuses everything, in the data
-     * folder, is WebGenEngine's own), or a PHP setting that adds a file to every script.
+     * What a plain file not in the list is, in the public folder or the data folder, or null when it
+     * is nothing to tell: a script, a .htaccess below the top (one that refuses everything, in the data
+     * folder, is WebGenEngine's own), or a PHP setting that adds a file to every script. One that
+     * cannot be read through is taken for what it could be.
      */
     private function strangerIn(string $file, string $rel, bool $inData): ?string
     {
@@ -458,12 +651,39 @@ final class Integrity
             return 'script';
         }
         if ($name === '.htaccess') {
-            return $inData && !is_link($file) && self::denies((string) @file_get_contents($file)) ? null : 'config';
+            $text = $inData ? self::readSmall($file, self::READ_TEXT) : null;
+            return $text !== null && self::denies($text) ? null : 'config';
         }
-        if (in_array(strtolower($name), ['.user.ini', 'php.ini'], true) && !is_link($file) && filesize($file) <= self::READ_AT_MOST) {
-            return preg_match('/^\s*auto_(?:prepend|append)_file\s*=\s*["\']?[^\s"\';]/mi', (string) @file_get_contents($file)) === 1 ? 'config' : null;
+        if (in_array(strtolower($name), ['.user.ini', 'php.ini'], true)) {
+            return self::addsFiles($file) ? 'config' : null;
         }
         return null;
+    }
+
+    /**
+     * Whether a .user.ini or php.ini has PHP add a file to every script (auto_prepend_file,
+     * auto_append_file not empty), read as PHP reads it; one that cannot be read so is taken as one.
+     */
+    private static function addsFiles(string $file): bool
+    {
+        $text = self::readSmall($file, self::READ_TEXT);
+        $ini = $text === null ? false : @parse_ini_string($text, true, INI_SCANNER_RAW);
+        if (!is_array($ini)) {
+            return true;
+        }
+        $found = false;
+        array_walk_recursive($ini, static function (mixed $value, int|string $key) use (&$found): void {
+            if (preg_match('/^auto_(?:prepend|append)_file$/i', (string) $key) === 1 && (string) $value !== '') {
+                $found = true;
+            }
+        });
+        return $found;
+    }
+
+    /** Whether a name could run (a script's) or change what runs (.htaccess, .user.ini, php.ini). */
+    private static function riskyName(string $name): bool
+    {
+        return preg_match(self::SCRIPT, $name) === 1 || in_array(strtolower($name), ['.htaccess', '.user.ini', 'php.ini'], true);
     }
 
     /** A stranger in the WebGenEngine folder: a script, a setting, one served from the editor's address (packages/), or other. */
@@ -478,6 +698,36 @@ final class Integrity
         };
     }
 
+    /** A finding for an entry the walk gave: a link, something that is not a plain file, or a stranger. */
+    private function entryFinding(string $scope, string $rel, string $type, string $kind): array
+    {
+        return match ($type) {
+            'link' => $this->finding($scope, $rel, 'link'),
+            'special' => $this->finding($scope, $rel, 'special'),
+            default => $this->finding($scope, $rel, 'unknown', $kind),
+        };
+    }
+
+    /**
+     * In the quarantine, only what WebGenEngine puts there: its .htaccess (WebGenEngine's refusal),
+     * its lock, the files moved aside and their records. Anything else is a stranger there, told as one
+     * that needs doing.
+     */
+    private function inQuarantine(string $rel, string $type): ?array
+    {
+        $name = substr($rel, strlen(self::QUARANTINE) + 1);
+        if ($type === 'file' && preg_match(self::QUARANTINE_NAME, $name) === 1) {
+            if ($name === '.htaccess' && !self::denies((string) self::readSmall($this->data . '/' . $rel, self::READ_TEXT))) {
+                return $this->finding('data', $rel, 'changed');
+            }
+            return null;
+        }
+        if ($type !== 'file') {
+            return $this->entryFinding('data', $rel, $type, 'quarantine');
+        }
+        return $this->finding('data', $rel, 'unknown', 'quarantine');
+    }
+
     /** Whether a .htaccess is WebGenEngine's that refuses everything (line ends aside). */
     private static function denies(string $text): bool
     {
@@ -485,13 +735,16 @@ final class Integrity
     }
 
     /**
-     * Files and links under $root, by their paths from it ([path, is a link]), not into $skip nor
-     * links; counted against the budget, which goes below 0 when there were more.
+     * Files, links and what is neither (named pipes, sockets, devices) under $root, by their paths from
+     * it as bytes ([path, "file"|"link"|"special"]), not into $skip nor links. Each entry is counted
+     * against the place's limit, but those right in a folder of $cheap (names of a known shape) against
+     * the names' limit. A folder that cannot be listed is told of (unreadable), never passed in silence.
      *
      * @param list<string> $skip
-     * @return list<array{0: string, 1: bool}>
+     * @param list<string> $cheap paths from $root
+     * @return list<array{0: string, 1: string}>
      */
-    private function walk(string $root, array $skip): array
+    private function walk(string $scope, string $root, array $skip, array $cheap = []): array
     {
         $out = [];
         $real = realpath($root);
@@ -502,31 +755,41 @@ final class Integrity
         $stack = [''];
         while ($stack !== []) {
             $folder = array_pop($stack);
-            $names = scandir($real . ($folder === '' ? '' : '/' . $folder)) ?: [];
+            $names = @scandir($real . ($folder === '' ? '' : '/' . $folder));
+            if ($names === false) {
+                $this->unreadable[] = $this->finding($scope, $folder, 'unreadable');
+                continue;
+            }
             sort($names, SORT_STRING);
+            $isCheap = in_array($folder, $cheap, true);
             foreach ($names as $name) {
                 if ($name === '.' || $name === '..') {
                     continue;
                 }
-                if (--$this->budget < 0) {
+                if ($isCheap ? --$this->names < 0 : --$this->budget[$scope] < 0) {
                     return $out;
                 }
                 $rel = $folder === '' ? $name : $folder . '/' . $name;
                 $path = $real . '/' . $rel;
                 if (is_link($path)) {
-                    $out[] = [$rel, true];
+                    $out[] = [$rel, 'link'];
                 } elseif (is_dir($path)) {
                     if (!in_array($path, $skip, true)) {
                         $stack[] = $rel;
                     }
                 } else {
-                    $out[] = [$rel, false];
+                    $out[] = [$rel, is_file($path) ? 'file' : 'special'];
                 }
             }
         }
         return $out;
     }
 
+    /**
+     * A finding: its id from the place, the path's bytes and the kind; the path shown in letters
+     * (bytes that are not UTF-8, and control characters, as \xNN). Kept with the bytes while the
+     * check runs ("path"), shown when it is kept (keep()).
+     */
     private function finding(string $scope, string $path, string $kind, ?string $what = null): array
     {
         $root = $this->rootOf($scope);
@@ -536,26 +799,46 @@ final class Integrity
             'scope' => $scope,
             'path' => $path,
             'kind' => $kind,
-        ] + ($what === null ? [] : ['what' => $what]) + ($file !== null && is_file($file) && !is_link($file) ? ['bytes' => (int) filesize($file)] : []);
+        ] + ($what === null ? [] : ['what' => $what]) + ($file !== null && !is_link($file) && is_file($file) ? ['bytes' => (int) filesize($file)] : []);
+    }
+
+    /** A path's bytes in letters: as they are when UTF-8 without control characters, else with those bytes as \xNN. */
+    public static function shown(string $path): string
+    {
+        $escape = static fn (array $m): string => sprintf('\\x%02X', ord($m[0]));
+        if (mb_check_encoding($path, 'UTF-8')) {
+            return (string) preg_replace_callback('/[\x00-\x1f\x7f]/', $escape, $path);
+        }
+        return (string) preg_replace_callback('/[\x00-\x1f\x7f-\xff]/', $escape, $path);
     }
 
     /** The check kept as the last one, each finding with when it was first found (carried from before). */
-    private function keep(string $by, ?array $before, ?string $listHash, ?string $made, int $known, bool $incomplete, array $findings): array
+    private function keep(string $by, ?array $before, string $listHash, ?string $made, int $known, array $findings): array
     {
         $at = ($this->now)();
         $since = [];
         foreach ($before['findings'] ?? [] as $f) {
-            if (is_array($f) && isset($f['id'], $f['since'])) {
+            if (is_array($f) && isset($f['id'], $f['since']) && is_string($f['id'])) {
                 $since[$f['id']] = (int) $f['since'];
             }
         }
         foreach ($findings as &$f) {
             $f['since'] = $since[$f['id']] ?? $at;
+            if (!mb_check_encoding($f['path'], 'UTF-8') || preg_match('/[\x00-\x1f\x7f]/', $f['path']) === 1) {
+                $f['pathHex'] = bin2hex($f['path']);
+            }
+            $f['path'] = self::shown($f['path']);
         }
         unset($f);
-        $state = ['v' => 1, 'at' => $at, 'by' => $by, 'list' => $listHash, 'made' => $made, 'known' => $known, 'incomplete' => $incomplete, 'findings' => $findings];
-        self::writeFile($this->data . '/' . self::STATE_FILE, json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
+        $state = ['v' => 1, 'at' => $at, 'by' => $by, 'list' => $listHash, 'made' => $made, 'known' => $known, 'incomplete' => in_array('incomplete', array_column($findings, 'kind'), true), 'findings' => $findings];
+        self::writeFile($this->data . '/' . self::STATE_FILE, self::json($state) . "\n");
         return ['state' => 'checked'] + $state;
+    }
+
+    /** JSON that never fails on what a file system may hold. */
+    private static function json(array $value): string
+    {
+        return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '{}';
     }
 
     private function rootOf(string $scope): ?string
@@ -630,14 +913,17 @@ final class Integrity
         return substr((string) realpath($folder), strlen((string) realpath($root)) + 1);
     }
 
-    /** The quarantine folder, made with its .htaccess that refuses everything; null when it cannot be. */
+    /**
+     * The quarantine folder, with its .htaccess that refuses everything (written again when it says
+     * anything else); null when it cannot be.
+     */
     private function quarantineDir(): ?string
     {
         $dir = $this->data . '/' . self::QUARANTINE;
-        if (!is_dir($dir) && !@mkdir($dir, 0775, true)) {
+        if (is_link($dir) || (!is_dir($dir) && !@mkdir($dir, 0775, true))) {
             return null;
         }
-        if (!is_file($dir . '/.htaccess') && !self::writeFile($dir . '/.htaccess', Htaccess::denyAll())) {
+        if (!self::denies((string) self::readSmall($dir . '/.htaccess', self::READ_TEXT)) && !self::writeFile($dir . '/.htaccess', Htaccess::denyAll())) {
             return null;
         }
         return $dir;
@@ -666,14 +952,14 @@ final class Integrity
         }
     }
 
-    /** rename, else a copy checked by its hash and the original taken away (another file system). */
+    /** rename, else a copy made new (never over a name taken, nor through a link) checked by its hash, and the original taken away. */
     private static function move(string $from, string $to): bool
     {
         if (@rename($from, $to)) {
             return true;
         }
         $sha = hash_file('sha256', $from);
-        if (!@copy($from, $to) || hash_file('sha256', $to) !== $sha) {
+        if ($sha === false || !self::copyNew($from, $to) || hash_file('sha256', $to) !== $sha) {
             @unlink($to);
             return false;
         }
@@ -682,6 +968,61 @@ final class Integrity
             return false;
         }
         return true;
+    }
+
+    /** Back where it was after a move that went wrong, only where nothing has been put meanwhile. */
+    private static function moveBack(string $kept, string $file): void
+    {
+        if (!file_exists($file) && !is_link($file)) {
+            @rename($kept, $file);
+        }
+    }
+
+    /**
+     * A file moved aside, put back at a name nothing holds: a hard link made there (which fails when the
+     * name is taken, even by a link put there a moment ago), else a file made new and copied into.
+     * "ok", "occupied" or "move-failed".
+     */
+    private static function putBack(string $kept, string $to): string
+    {
+        if (@link($kept, $to)) {
+            @unlink($kept);
+            return 'ok';
+        }
+        clearstatcache();
+        if (file_exists($to) || is_link($to)) {
+            return 'occupied';
+        }
+        $sha = hash_file('sha256', $kept);
+        if (!self::copyNew($kept, $to)) {
+            return file_exists($to) || is_link($to) ? 'occupied' : 'move-failed';
+        }
+        if (hash_file('sha256', $to) !== $sha) {
+            @unlink($to);
+            return 'move-failed';
+        }
+        @unlink($kept);
+        return 'ok';
+    }
+
+    /** A copy into a file made new ("x": never over a name taken, nor through a link there). */
+    private static function copyNew(string $from, string $to): bool
+    {
+        $in = @fopen($from, 'rb');
+        $out = @fopen($to, 'xb');
+        $ok = $in !== false && $out !== false && stream_copy_to_stream($in, $out) !== false;
+        if ($in !== false) {
+            fclose($in);
+        }
+        if ($out !== false) {
+            fclose($out);
+        } else {
+            return false;
+        }
+        if (!$ok) {
+            @unlink($to);
+        }
+        return $ok;
     }
 
     /** Written aside and renamed, so a reader never sees half of it. */
@@ -695,19 +1036,106 @@ final class Integrity
         return true;
     }
 
-    private static function readRecord(string $file): ?array
+    /**
+     * A record of a file moved aside, with its path as bytes ("raw"), or null: not one, or (with the
+     * database) not signed by this server, so that one written into the data folder by hand is never
+     * put back.
+     */
+    private function readRecord(string $file): ?array
     {
-        $record = is_file($file) ? json_decode((string) @file_get_contents($file), true) : null;
+        $text = self::readSmall($file, self::READ_TEXT);
+        $record = $text === null ? null : json_decode($text, true);
         if (!is_array($record) || ($record['v'] ?? null) !== 1 || !is_string($record['id'] ?? null) || preg_match('/^' . self::ID . '$/D', $record['id']) !== 1
-            || !in_array($record['scope'] ?? null, ['home', 'public', 'data'], true) || !is_string($record['path'] ?? null) || !self::plainPath($record['path'])
+            || !in_array($record['scope'] ?? null, ['home', 'public', 'data'], true) || !is_string($record['path'] ?? null)
             || !is_string($record['sha256'] ?? null) || !is_int($record['at'] ?? null)) {
             return null;
         }
-        return $record;
+        $raw = isset($record['pathHex']) && is_string($record['pathHex']) && preg_match('/^(?:[0-9a-f]{2})+$/D', $record['pathHex']) === 1 ? (string) hex2bin($record['pathHex']) : $record['path'];
+        if (!self::plainPath($raw)) {
+            return null;
+        }
+        if ($this->db !== null) {
+            $mac = $this->mac($record)['mac'] ?? null;
+            if ($mac === null || !is_string($record['mac'] ?? null) || !hash_equals($mac, $record['mac'])) {
+                return null;
+            }
+        }
+        return $record + ['raw' => $raw];
+    }
+
+    /** The signature of a record (its fields but whether it was put back), with the database's key; [] without a database. */
+    private function mac(array $record): array
+    {
+        $key = $this->key();
+        if ($key === null) {
+            return [];
+        }
+        $signed = array_intersect_key($record, array_flip(['v', 'id', 'scope', 'path', 'pathHex', 'sha256', 'bytes', 'at', 'by']));
+        ksort($signed);
+        return ['mac' => hash_hmac('sha256', self::json($signed), $key)];
+    }
+
+    /** The key the records are signed with, made once in the database; null without one. */
+    private function key(): ?string
+    {
+        if ($this->db === null) {
+            return null;
+        }
+        $this->makeTable();
+        $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
+        $q->execute(['key']);
+        $key = $q->fetchColumn();
+        if (!is_string($key) || strlen($key) !== 64) {
+            $this->db->prepare('INSERT OR IGNORE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['key', bin2hex(random_bytes(32))]);
+            $q->execute(['key']);
+            $key = $q->fetchColumn();
+        }
+        return is_string($key) ? $key : null;
+    }
+
+    /** That a list was checked with (the list's hash), in the database beside the last result. */
+    private function remember(string $listHash): void
+    {
+        if ($this->db === null) {
+            return;
+        }
+        try {
+            $this->makeTable();
+            $this->db->prepare('INSERT OR REPLACE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['seen', $listHash]);
+        } catch (\Throwable) {
+            // The database busy or read only: the last result still says it.
+        }
+    }
+
+    /** The hash of the list last checked with, as the database remembers it, or null (never, or no table). */
+    private function remembered(): ?string
+    {
+        if ($this->db === null) {
+            return null;
+        }
+        try {
+            $q = $this->db->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+            $q->execute([self::TABLE]);
+            if ($q->fetchColumn() === false) {
+                return null;
+            }
+            $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
+            $q->execute(['seen']);
+            $seen = $q->fetchColumn();
+            return is_string($seen) ? $seen : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    // Written out (not with TABLE) so that the operations' test finds it among the tables (Backups::KEPT).
+    private function makeTable(): void
+    {
+        $this->db?->exec('CREATE TABLE IF NOT EXISTS integrity_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
     }
 
     /** What the screen shows of a file moved aside. */
-    private static function shown(array $record): array
+    private static function visible(array $record): array
     {
         return array_intersect_key($record, array_flip(['id', 'scope', 'path', 'bytes', 'at', 'by', 'restored']));
     }
