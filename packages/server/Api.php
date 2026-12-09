@@ -1939,6 +1939,32 @@ final class Api
         return ['pages' => $pages, 'site' => $this->site !== null, 'blog' => $this->blog !== null, 'langs' => $this->langs(), 'types' => $this->hasData() ? $this->data->forEditor() : [], 'plugins' => $plugins];
     }
 
+    /**
+     * What taking a WordPress export in needs of this site (wp-import.md §2): its kind, every page's
+     * id and the deleted ones', and the paths the site's pages take, counted as checkPathFree counts
+     * them (deleted ones too), so that what is made never takes an id or a path in use.
+     *
+     * @return array{site: bool, blog: bool, edition: bool, ids: list<string>, deleted: list<string>, paths: array<string, string>}
+     */
+    public function forImport(): array
+    {
+        $ids = array_map('strval', $this->db->query('SELECT id FROM pages ORDER BY id')->fetchAll(PDO::FETCH_COLUMN));
+        $paths = [];
+        foreach ($ids as $id) {
+            if ($this->site !== null && !$this->isPart($id) && !$this->isEntryId($id) && !$this->isPost($id)) {
+                $paths[$this->pathOf($id)] = $id;
+            }
+        }
+        return [
+            'site' => $this->site !== null,
+            'blog' => $this->blog !== null,
+            'edition' => $this->edition !== null || $this->past || $this->reserved !== [],
+            'ids' => $ids,
+            'deleted' => array_map('strval', $this->db->query('SELECT id FROM deleted_pages ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)),
+            'paths' => $paths,
+        ];
+    }
+
     /** Whether this writes a site of pages with its blog in blog/ (site.md §9). */
     public function hasSiteBlog(): bool
     {

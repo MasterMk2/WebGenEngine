@@ -102,6 +102,9 @@ final class Standalone
         ['POST', '#^/api/account/second-factor/(?:begin|confirm|recovery-codes|remove)$#D', 'signed-in'],
         ['POST', '#^/api/account/sessions/(?:' . Accounts::SESSION_ID . '/end|end-others)$#D', 'signed-in'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/second-factor$#D', 'admin'],
+        // Taking a WordPress export in (WpImport, wp-import.md §6): many pages made from someone else's file, so admins only.
+        ['GET', '#^/api/import(?:/runs/[0-9]{1,9})?$#D', 'admin'],
+        ['POST', '#^/api/import$#D', 'admin'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -229,6 +232,8 @@ final class Standalone
          * checked) are turned on where the site shares the editor's origin too (§8.3); null: none
          */
         private readonly ?Plugins $plugins = null,
+        /** Taking a WordPress export in (wp-import.md); null: those ways answer 404 */
+        private readonly ?WpImport $wpImport = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -528,6 +533,14 @@ final class Standalone
             if ($problem !== null) {
                 return self::json(422, ['ok' => false] + $problem);
             }
+        }
+        // A WordPress export: checked, or taken in as drafts (wp-import.md §6).
+        if ($target === '/api/import' || str_starts_with($target, '/api/import/')) {
+            if ($this->wpImport === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            [$status, $reply] = $this->wpImport->handle($method, $target, $body, $account['name'] ?? '');
+            return self::json($status, $reply);
         }
         // The site's settings, theme and data types (site-settings.md): written, and every published page again.
         if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types)$#D', $target, $m) === 1) {

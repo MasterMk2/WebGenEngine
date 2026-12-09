@@ -1,0 +1,847 @@
+<?php
+// Taking a WordPress export in (docs/design/wp-import.md): its posts become the blog's drafts and
+// its pages the site's, never published. A check first says what would be made and what not, and
+// changes nothing; the import itself decides everything first, then writes it all in one
+// transaction (nothing is left half done), and keeps its report. What was taken in is remembered by
+// WordPress's guid, so the same file taken in twice makes nothing twice. Pictures are never fetched
+// (WpContent). Categories and tags are kept as they were read, for attachTerms to give the posts
+// once the blog has them (§8). Answers the ways in of the site on its own (Standalone, admins only)
+// and the command line.
+
+declare(strict_types=1);
+
+namespace WebGenEngine\Server;
+
+use PDO;
+use WebGenEngine\Source\SourceFormat;
+
+final class ImportRefused extends \RuntimeException
+{
+    public function __construct(public readonly int $status, public readonly string $reason, string $message, public readonly array $extra = [])
+    {
+        parent::__construct($message);
+    }
+}
+
+final class WpImport
+{
+    /** A file sent from the screen at most (base64 in JSON: about 11 MB on the way). */
+    public const MAX_BYTES = 8 * 1024 * 1024;
+    /** A file named on the command line at most. */
+    public const MAX_BYTES_CLI = 64 * 1024 * 1024;
+    /** What was taken in: WordPress's item → the page made (put back with the pages by a restore). */
+    public const ITEMS = 'wp_import_items';
+    /** Each import and its report (kept by a restore, as the record of what was done). */
+    public const RUNS = 'wp_imports';
+    /** As Api's checks of a page's title, description and source. */
+    private const MAX_TITLE = 120;
+    private const MAX_DESCRIPTION = 300;
+    private const MAX_SOURCE = 2_000_000;
+    /** Statuses never taken in (counted). */
+    private const LEFT = ['trash', 'auto-draft', 'inherit'];
+    /** A theme's and WordPress's own data: counted together. */
+    private const THEME = ['wp_template', 'wp_template_part', 'wp_global_styles', 'wp_navigation', 'wp_font_family', 'wp_font_face', 'custom_css', 'customize_changeset', 'oembed_cache', 'user_request', 'revision'];
+    /** Past imports listed at most. */
+    private const RUNS_LISTED = 20;
+
+    /** What a page's line in the report says, by kind (WpContent's kinds are its own). */
+    public const MESSAGES = [
+        'title-empty' => 'WordPress ではタイトルが空でした。「（タイトルなし）」にしました',
+        'title-long' => 'タイトルが 120 文字を超えていたため、切りました',
+        'description-long' => '説明文（抜粋・Yoast SEO）が 300 文字を超えていたため、切りました',
+        'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、書き直してください',
+        'date-missing' => 'WordPress に日付が無かったため、取り込んだ日にしました',
+        'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます',
+        'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます',
+        'was-future' => 'WordPress では予約投稿でした。「日時を指定して公開」で予約できます',
+        'path-changed' => 'WordPress のアドレスの形が WebGenEngine で使えないため、アドレスが変わります',
+        'path-taken' => '同じアドレスのページがすでにあるため、別のアドレスにしました',
+        'front-page' => 'WordPress ではトップページでした。このサイトにトップページがすでにあるため、ふつうのページにしました',
+        'became-top' => 'WordPress のトップページを、このサイトのトップページ（/）にしました',
+    ];
+    /** Why one is not made. */
+    private const SKIPS = [
+        'no-blog' => 'このサイトにはブログが無いため、記事は取り込めません。「サイト設定」でブログを追加できます',
+        'no-pages' => 'このサイトはブログだけのため、固定ページは取り込めません',
+        'too-long' => '本文が長すぎるため取り込めません（' . Wxr::MAX_CONTENT . ' バイトまで）',
+        'duplicate' => '同じ記事・ページがファイルの中に 2 つあります。最初のものだけを取り込みます',
+        'unconvertible' => '本文を変換できませんでした',
+        'exists' => '前に取り込み済みです',
+        'exists-trash' => '前に取り込み済みです（ゴミ箱にあります）',
+    ];
+
+    /** @var \Closure(): int */
+    private \Closure $now;
+
+    public function __construct(
+        private readonly PDO $db,
+        private readonly Api $api,
+        private readonly SourceFormat $format,
+        private readonly string $timeZone = 'Asia/Tokyo',
+        ?\Closure $now = null,
+        /**
+         * Gives a post its categories and tags (§8), inside the import's transaction: (PDO, the page's
+         * id, [{taxonomy, slug}], the export's terms by taxonomy and slug). Called for every post of
+         * the file that is here, made now or before. Null until the blog has categories and tags.
+         *
+         * @var (\Closure(PDO, string, list<array{taxonomy: string, slug: string}>, array): void)|null
+         */
+        private readonly ?\Closure $attachTerms = null,
+        /** For the tests only: called at a point of the import ("planned": before the lock; "write": all written, before COMMIT); it may throw */
+        private readonly ?\Closure $testHook = null,
+    ) {
+        $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+    }
+
+    // ------------------------------------------------------------ the ways in
+
+    /**
+     * GET /api/import (whether one can be made here, and the past ones), GET /api/import/runs/{n}
+     * (one's report), POST /api/import ({name, data: base64, dryRun}).
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function handle(string $method, string $target, string $body, string $actor): array
+    {
+        if ($target === '/api/import' && $method === 'GET') {
+            return [200, $this->state()];
+        }
+        if (preg_match('#^/api/import/runs/([0-9]{1,9})$#D', $target, $m) === 1) {
+            return $method === 'GET' ? $this->runReport((int) $m[1]) : [405, ['ok' => false, 'reason' => 'method']];
+        }
+        if ($target !== '/api/import') {
+            return [404, ['ok' => false, 'reason' => 'not-found']];
+        }
+        if ($method !== 'POST') {
+            return [405, ['ok' => false, 'reason' => 'method']];
+        }
+        if (!Wxr::available()) {
+            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には XML を読む機能（XMLReader と DOM）が無いため、取り込めません。サーバー管理者に相談してください')];
+        }
+        // A body over the server's post_max_size arrives empty.
+        if ($body === '') {
+            return [413, self::refusal('import-too-large', self::tooLarge())];
+        }
+        $input = json_decode($body, true);
+        if (!is_array($input) || !is_string($input['data'] ?? null) || !is_bool($input['dryRun'] ?? false)) {
+            return [400, ['ok' => false, 'reason' => 'bad-request']];
+        }
+        if (strlen($input['data']) > intdiv(self::MAX_BYTES + 2, 3) * 4) {
+            return [413, self::refusal('import-too-large', self::tooLarge())];
+        }
+        $bytes = base64_decode($input['data'], true);
+        if (!is_string($bytes) || strlen($bytes) > self::MAX_BYTES) {
+            return is_string($bytes) ? [413, self::refusal('import-too-large', self::tooLarge())] : [400, ['ok' => false, 'reason' => 'bad-request']];
+        }
+        unset($input['data']);
+        $file = ['name' => self::fileName($input['name'] ?? ''), 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+        try {
+            $read = static fn (): array => Wxr::fromString($bytes);
+            return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file)] : $this->import($read, $file, $actor))];
+        } catch (ImportRefused $e) {
+            return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
+        }
+    }
+
+    /**
+     * The command line (--import-wxr): the file read as it goes. The answer as handle's POST gives it.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function fromFile(string $path, bool $dryRun, string $actor): array
+    {
+        if (!Wxr::available()) {
+            return [503, self::refusal('import-unavailable', 'this PHP has no XMLReader or DOM')];
+        }
+        if (!is_file($path) || !is_readable($path)) {
+            return [404, self::refusal('import-invalid', 'ファイルがありません: ' . $path)];
+        }
+        $size = (int) filesize($path);
+        if ($size > self::MAX_BYTES_CLI) {
+            return [413, self::refusal('import-too-large', 'ファイルが大きすぎます（' . intdiv(self::MAX_BYTES_CLI, 1024 * 1024) . ' MiB まで）。WordPress の書き出しで、期間や種類を分けて書き出してください')];
+        }
+        $file = ['name' => self::fileName(basename($path)), 'bytes' => $size, 'sha256' => (string) hash_file('sha256', $path)];
+        try {
+            $read = static fn (): array => Wxr::fromFile($path);
+            return [200, ['ok' => true] + ($dryRun ? ['dryRun' => true, 'report' => $this->check($read, $file)] : $this->import($read, $file, $actor))];
+        } catch (ImportRefused $e) {
+            return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
+        }
+    }
+
+    /** What the screen is told first: whether this site can take one in, and the past imports. */
+    public function state(): array
+    {
+        $site = $this->api->forImport();
+        $usable = $this->usable($site);
+        $runs = [];
+        if ($this->hasTable(self::RUNS)) {
+            $q = $this->db->query('SELECT id, at, actor, file, created, already FROM ' . self::RUNS . ' ORDER BY id DESC LIMIT ' . self::RUNS_LISTED);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $runs[] = ['run' => (int) $r['id'], 'at' => (int) $r['at'], 'by' => (string) $r['actor'], 'file' => (string) $r['file'], 'created' => (int) $r['created'], 'already' => (int) $r['already']];
+            }
+        }
+        return ['ok' => true, 'available' => Wxr::available(), 'site' => ['pages' => $site['site'], 'blog' => $site['blog']]]
+            + ($usable === null ? [] : ['refused' => $usable])
+            + ['limits' => ['bytes' => self::MAX_BYTES, 'items' => Wxr::MAX_ITEMS], 'runs' => $runs];
+    }
+
+    /** One import's report, each page said to be here or not (a restore may have taken it away). */
+    private function runReport(int $run): array
+    {
+        if (!$this->hasTable(self::RUNS)) {
+            return [404, ['ok' => false, 'reason' => 'not-found']];
+        }
+        $q = $this->db->prepare('SELECT report FROM ' . self::RUNS . ' WHERE id = ?');
+        $q->execute([$run]);
+        $report = json_decode((string) $q->fetchColumn(), true);
+        if (!is_array($report)) {
+            return [404, ['ok' => false, 'reason' => 'not-found']];
+        }
+        $here = array_fill_keys(array_map('strval', $this->db->query('SELECT id FROM pages')->fetchAll(PDO::FETCH_COLUMN)), true);
+        $trash = array_fill_keys(array_map('strval', $this->db->query('SELECT id FROM deleted_pages')->fetchAll(PDO::FETCH_COLUMN)), true);
+        foreach ($report['items'] as &$item) {
+            if (isset($item['id'])) {
+                $item['here'] = isset($here[$item['id']]);
+                $item['trash'] = isset($trash[$item['id']]);
+            }
+        }
+        unset($item);
+        return [200, ['ok' => true, 'run' => $run, 'report' => $report]];
+    }
+
+    // ------------------------------------------------------------ the check and the import
+
+    /** What taking it in would make: the report, nothing written. */
+    private function check(\Closure $read, array $file): array
+    {
+        return $this->plan($read, $file)['report'];
+    }
+
+    /**
+     * Takes it in: everything decided first (plan), then written in one transaction, in which the
+     * addresses and ids are counted again. Anything failing takes it all back.
+     */
+    private function import(\Closure $read, array $file, string $actor): array
+    {
+        $plan = $this->plan($read, $file);
+        $report = $plan['report'];
+        // Written out (not self::ITEMS): test-operations.php reads every CREATE TABLE for Backups' lists.
+        $this->db->exec('CREATE TABLE IF NOT EXISTS wp_import_items (
+            source TEXT PRIMARY KEY,
+            page TEXT NOT NULL,
+            run INTEGER NOT NULL,
+            wp_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            terms TEXT NOT NULL DEFAULT \'[]\'
+        )');
+        $this->db->exec('CREATE TABLE IF NOT EXISTS wp_imports (
+            id INTEGER PRIMARY KEY,
+            at INTEGER NOT NULL,
+            actor TEXT NOT NULL,
+            file TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            created INTEGER NOT NULL,
+            already INTEGER NOT NULL,
+            report TEXT NOT NULL
+        )');
+        $at = ($this->now)();
+        if ($this->testHook !== null) {
+            ($this->testHook)('planned');
+        }
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            // Counted again under the write lock: another screen may have made a page meanwhile.
+            $site = $this->api->forImport();
+            $ids = array_fill_keys($site['ids'], true);
+            foreach ($plan['writes'] as $w) {
+                if (isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']]))) {
+                    throw new ImportRefused(409, 'import-busy', '取り込みの間に、ほかの画面で同じアドレスのページが作られました。もう一度「取り込む」を押してください');
+                }
+            }
+            $this->db->prepare('INSERT INTO ' . self::RUNS . ' (at, actor, file, sha256, created, already, report) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$at, $actor, $file['name'], $file['sha256'], count($plan['writes']), $report['counts']['exists'], '{}']);
+            $run = (int) $this->db->lastInsertId();
+            $meta = $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path) VALUES (?, ?, ?, ?, ?)');
+            $item = $this->db->prepare('INSERT OR REPLACE INTO ' . self::ITEMS . ' (source, page, run, wp_id, kind, terms) VALUES (?, ?, ?, ?, ?, ?)');
+            foreach ($plan['writes'] as $w) {
+                // As a page is made from the editor: revision 0, no versions, not published.
+                (new PageStore($this->db, $w['id']))->load($w['source']);
+                $meta->execute([$w['id'], $w['meta']['title'], $w['meta']['date'], $w['meta']['description'], $w['meta']['path']]);
+                $item->execute([$w['key'], $w['id'], $run, $w['wp'], $w['kind'], json_encode($w['terms'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+            }
+            if ($this->attachTerms !== null) {
+                foreach ($plan['posts'] as [$pageId, $terms]) {
+                    ($this->attachTerms)($this->db, $pageId, $terms, $report['terms']);
+                }
+            }
+            if ($this->testHook !== null) {
+                ($this->testHook)('write');
+            }
+            // Read back as the site tells its pages apart: each one is the kind it was made as.
+            $kinds = $this->api->forCopy()['pages'];
+            foreach ($plan['writes'] as $w) {
+                if (($kinds[$w['id']]['kind'] ?? null) !== $w['kind']) {
+                    throw new \RuntimeException('the page ' . $w['id'] . ' is not read back as a ' . $w['kind']);
+                }
+            }
+            $report['run'] = $run;
+            $report['at'] = $at;
+            $report['by'] = $actor;
+            $this->db->prepare('UPDATE ' . self::RUNS . ' SET report = ? WHERE id = ?')->execute([json_encode($report, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $run]);
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+        return ['run' => $run, 'report' => $report];
+    }
+
+    /**
+     * Everything an import would do, decided from the file and the site as it is now: the report, the
+     * pages to write and the posts to give their terms.
+     *
+     * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: list<array>}>}
+     */
+    private function plan(\Closure $read, array $file): array
+    {
+        $site = $this->api->forImport();
+        $usable = $this->usable($site);
+        if ($usable !== null) {
+            throw new ImportRefused(409, 'import-site', $usable);
+        }
+        try {
+            $wxr = $read();
+        } catch (WxrError $e) {
+            throw new ImportRefused(422, 'import-invalid', $e->getMessage(), ['code' => $e->errorCode]);
+        }
+
+        $source = $wxr['site'];
+        $base = rtrim($source['baseBlogUrl'] !== '' ? $source['baseBlogUrl'] : ($source['link'] !== '' ? $source['link'] : $source['baseSiteUrl']), '/');
+        $basePath = rtrim((string) parse_url($base, PHP_URL_PATH), '/');
+        $hosts = [];
+        foreach ([$source['baseBlogUrl'], $source['baseSiteUrl'], $source['link']] as $url) {
+            $host = self::host($url);
+            if ($host !== '') {
+                $hosts[$host] = true;
+            }
+        }
+        $hosts = array_keys($hosts);
+
+        // The export's pictures, reusable blocks and pages, by WordPress's id.
+        $attachments = [];
+        $reusable = [];
+        $byId = [];
+        foreach ($wxr['items'] as $it) {
+            if ($it['type'] === 'attachment') {
+                $attachments[$it['id']] = ['url' => $it['attachmentUrl'] !== '' ? $it['attachmentUrl'] : $it['guid'], 'alt' => (string) ($it['meta']['_wp_attachment_image_alt'] ?? ''), 'parent' => $it['parent']];
+            } elseif ($it['type'] === 'wp_block') {
+                $reusable[$it['id']] = $it['content'];
+            } elseif ($it['type'] === 'page') {
+                $byId[$it['id']] = $it;
+            }
+        }
+
+        $known = [];
+        if ($this->hasTable(self::ITEMS)) {
+            foreach ($this->db->query('SELECT source, page FROM ' . self::ITEMS)->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $known[(string) $r['source']] = (string) $r['page'];
+            }
+        }
+        $ids = array_fill_keys($site['ids'], true);
+        $trash = array_fill_keys($site['deleted'], true);
+        $paths = $site['paths'];
+        $pathOf = array_flip($paths);
+
+        $others = ['comments' => 0, 'attachments' => 0, 'reusable' => 0, 'menus' => 0, 'theme' => 0, 'forms' => [], 'customFields' => [], 'types' => [], 'statuses' => []];
+        $entries = [];
+        $seen = [];
+        // First the addresses (pages need theirs to say where links go), then the contents.
+        foreach ($wxr['items'] as $index => $it) {
+            $type = $it['type'];
+            if ($type !== 'post' && $type !== 'page') {
+                match (true) {
+                    $type === 'attachment' => $others['attachments']++,
+                    $type === 'nav_menu_item' => $others['menus']++,
+                    $type === 'wp_block' => $others['reusable']++,
+                    $type === 'wpcf7_contact_form' => $others['forms'][] = self::line($it['title']),
+                    in_array($type, self::THEME, true) => $others['theme']++,
+                    default => $others['types'][$type] = ($others['types'][$type] ?? 0) + 1,
+                };
+                continue;
+            }
+            if (in_array($it['status'], self::LEFT, true)) {
+                $others['statuses'][$it['status']] = ($others['statuses'][$it['status']] ?? 0) + 1;
+                continue;
+            }
+            $others['comments'] += $it['comments'];
+            foreach ($it['customFields'] as $key) {
+                $others['customFields'][$key] = ($others['customFields'][$key] ?? 0) + 1;
+            }
+            $key = $it['guid'] !== '' ? $it['guid'] : $base . '/?p=' . $it['id'];
+            $entry = [
+                'wp' => $it['id'],
+                'type' => $type,
+                'status' => $it['status'],
+                'title' => self::line($it['title']),
+                'author' => $wxr['authors'][$it['creator']] ?? $it['creator'],
+                'date' => substr($it['date'], 0, 10),
+                'oldUrl' => $it['link'],
+                'action' => 'skip',
+                'notes' => [],
+                'images' => [],
+                'terms' => array_map(static fn (array $t): array => ['taxonomy' => $t['taxonomy'], 'slug' => $t['slug']], $it['terms']),
+            ];
+            if (isset($seen[$key])) {
+                $entries[] = $entry + ['reason' => 'duplicate', 'message' => self::SKIPS['duplicate']];
+                continue;
+            }
+            $seen[$key] = true;
+            if (isset($known[$key]) && isset($ids[$known[$key]])) {
+                $id = $known[$key];
+                $reason = isset($trash[$id]) ? 'exists-trash' : 'exists';
+                $entries[] = ['action' => 'exists', 'reason' => $reason, 'message' => self::SKIPS[$reason], 'id' => $id, 'kind' => $type, 'key' => $key, 'address' => $type === 'post' ? $this->postHref($id, $site) : self::pageHref($pathOf[$id] ?? Site::defaultPath($id))] + $entry;
+                continue;
+            }
+            $skip = match (true) {
+                $type === 'post' && !$site['blog'] => 'no-blog',
+                $type === 'page' && !$site['site'] => 'no-pages',
+                $it['tooLong'] => 'too-long',
+                default => null,
+            };
+            if ($skip !== null) {
+                $entries[] = $entry + ['reason' => $skip, 'message' => self::SKIPS[$skip]];
+                continue;
+            }
+            $notes = [];
+            if ($type === 'page') {
+                [$path, $notes] = $this->pagePath($it, $byId, $basePath, $hosts, $ids, $paths);
+                $id = $path === 'index.html' ? 'top' : self::pageIdFor($path, $ids);
+                $paths[$path] = $id;
+                $entry += ['path' => $path, 'address' => self::pageHref($path)];
+            } else {
+                $date = $this->dateOf($it['date'], $notes);
+                $id = self::postIdFor($date, $key, $ids);
+                $entry['date'] = $date;
+                $entry += ['address' => $this->postHref($id, $site)];
+            }
+            $ids[$id] = true;
+            $entry['notes'] = $notes;
+            $entries[] = ['action' => 'create', 'id' => $id, 'kind' => $type, 'key' => $key, 'index' => $index] + $entry;
+        }
+
+        // Where an old address goes now: the pages and posts made, and those taken in before.
+        $map = [];
+        foreach ($entries as $e) {
+            if ($e['action'] === 'skip') {
+                continue;
+            }
+            // From a post of a blog on its own (one deep, never rewritten: blog.md §8), another is one up.
+            $to = $e['type'] === 'post' && !$site['site'] ? '..' . $e['address'] : $e['address'];
+            foreach ([$e['oldUrl'], $e['key'] ?? '', $base . '/?p=' . $e['wp'], ...($e['type'] === 'page' ? [$base . '/?page_id=' . $e['wp']] : [])] as $url) {
+                $k = self::urlKey($url);
+                if ($k !== null) {
+                    $map[$k] = $to;
+                }
+            }
+        }
+        $linkTo = static function (string $abs) use ($map, $hosts): ?string {
+            if (!in_array(self::host($abs), $hosts, true)) {
+                return null;
+            }
+            $k = self::urlKey($abs);
+            if ($k === null || !isset($map[$k])) {
+                return null;
+            }
+            $fragment = (string) parse_url($abs, PHP_URL_FRAGMENT);
+            return $map[$k] . ($fragment !== '' && preg_match('/^[A-Za-z0-9._~%-]+$/D', $fragment) === 1 ? '#' . $fragment : '');
+        };
+
+        $content = new WpContent($this->format, WpContent::sanitizerFor($this->format), $attachments, $reusable, $linkTo, $hosts, $base);
+        $writes = [];
+        $posts = [];
+        foreach ($entries as $n => $e) {
+            if ($e['action'] === 'exists' && $e['kind'] === 'post') {
+                $posts[] = [$e['id'], $e['terms']];
+            }
+            if ($e['action'] !== 'create') {
+                continue;
+            }
+            $it = $wxr['items'][$e['index']];
+            $notes = $e['notes'];
+            $title = self::title($it['title'], $notes);
+            $description = self::description((string) ($it['meta']['_yoast_wpseo_metadesc'] ?? ''), $it['excerpt'], $notes);
+            if ($it['status'] === 'private') {
+                $notes[] = self::note('was-private');
+            }
+            if ($it['protected']) {
+                $notes[] = self::note('was-protected');
+            }
+            if ($it['status'] === 'future') {
+                $notes[] = self::note('was-future', $it['date']);
+            }
+            $thumb = (int) ($it['meta']['_thumbnail_id'] ?? 0);
+            $featured = isset($attachments[$thumb]) ? ['url' => $attachments[$thumb]['url'], 'alt' => $attachments[$thumb]['alt']] : null;
+            unset($entries[$n]['index']);
+            try {
+                $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id']);
+            } catch (\Throwable) {
+                $entries[$n] = ['action' => 'skip', 'reason' => 'unconvertible', 'message' => self::SKIPS['unconvertible']] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                continue;
+            }
+            if (strlen($made['source']) > self::MAX_SOURCE) {
+                $entries[$n] = ['action' => 'skip', 'reason' => 'too-long', 'message' => self::SKIPS['too-long']] + array_diff_key($e, array_flip(['id', 'kind', 'address', 'path', 'index']));
+                continue;
+            }
+            $entries[$n]['title'] = $title;
+            $entries[$n]['notes'] = [...$notes, ...$made['notes']];
+            $entries[$n]['images'] = $made['images'];
+            $writes[] = [
+                'id' => $e['id'],
+                'kind' => $e['kind'],
+                'key' => $e['key'],
+                'wp' => $e['wp'],
+                'terms' => $e['kind'] === 'post' ? $e['terms'] : [],
+                'source' => $made['source'],
+                'meta' => ['title' => $title, 'date' => $e['kind'] === 'post' ? $e['date'] : '', 'description' => $description, 'path' => $e['kind'] === 'page' ? $e['path'] : null],
+            ];
+            if ($e['kind'] === 'post') {
+                $posts[] = [$e['id'], $e['terms']];
+            }
+        }
+
+        $items = [];
+        $kinds = [];
+        $images = 0;
+        foreach ($entries as $e) {
+            unset($e['index'], $e['key']);
+            if ($e['type'] === 'page' && isset($e['address'])) {
+                $e['same'] = self::oldPath($e['oldUrl'], $basePath) === $e['address'];
+            }
+            if (isset($e['address'])) {
+                $e['oldPath'] = self::oldPath($e['oldUrl'], $basePath);
+            }
+            foreach ($e['notes'] as $note) {
+                $kinds[$note['kind']] = ($kinds[$note['kind']] ?? 0) + 1;
+            }
+            $images += count($e['images']);
+            $items[] = $e;
+        }
+        arsort($kinds);
+        $customFields = [];
+        foreach ($others['customFields'] as $key => $count) {
+            $customFields[] = ['key' => (string) $key, 'count' => $count];
+        }
+        $types = [];
+        foreach ($others['types'] as $type => $count) {
+            $types[] = ['type' => (string) $type, 'count' => $count];
+        }
+        $others['customFields'] = $customFields;
+        $others['types'] = $types;
+        $report = [
+            'file' => $file,
+            'source' => ['title' => self::line($source['title']), 'url' => $base, 'version' => $source['version'], 'language' => $source['language']],
+            'site' => ['pages' => $site['site'], 'blog' => $site['blog']],
+            'counts' => [
+                'posts' => count(array_filter($items, static fn (array $i): bool => $i['type'] === 'post')),
+                'pages' => count(array_filter($items, static fn (array $i): bool => $i['type'] === 'page')),
+                'create' => count($writes),
+                'exists' => count(array_filter($items, static fn (array $i): bool => $i['action'] === 'exists')),
+                'skip' => count(array_filter($items, static fn (array $i): bool => $i['action'] === 'skip')),
+                'images' => $images,
+                'notes' => array_sum($kinds),
+            ],
+            'noteKinds' => $kinds,
+            'items' => $items,
+            'others' => $others,
+            'terms' => $this->terms($wxr),
+        ];
+        return ['report' => $report, 'writes' => $writes, 'posts' => $posts];
+    }
+
+    // ------------------------------------------------------------ addresses and ids
+
+    /**
+     * A page's path: its old address's (so it stays the same on the same domain), else its slug and
+     * its parents'. Changed where WGE cannot have it (§2.2), and moved aside from one taken.
+     *
+     * @return array{0: string, 1: list<array>}
+     */
+    private function pagePath(array $it, array $byId, string $basePath, array $hosts, array $ids, array $paths): array
+    {
+        $notes = [];
+        $parts = parse_url($it['link']);
+        $segments = null;
+        if (is_array($parts) && in_array(self::host($it['link']), $hosts, true) && ($parts['query'] ?? '') === '') {
+            $path = (string) ($parts['path'] ?? '/');
+            if ($basePath !== '' && str_starts_with($path, $basePath . '/')) {
+                $path = substr($path, strlen($basePath));
+            }
+            $segments = array_values(array_filter(explode('/', $path), static fn (string $s): bool => $s !== ''));
+            if ($segments === []) {
+                // WordPress gives its front page the site's own address.
+                if (!isset($ids['top']) && !isset($paths['index.html'])) {
+                    $notes[] = self::note('became-top');
+                    return ['index.html', $notes];
+                }
+                $notes[] = self::note('front-page');
+                $segments = null;
+            }
+        }
+        if ($segments === null) {
+            $segments = [];
+            for ($p = $it, $guard = 0; $p !== null && $guard < 16; $guard++) {
+                array_unshift($segments, $p['name'] !== '' ? $p['name'] : (string) $p['id']);
+                $p = $p['parent'] !== 0 && $p['parent'] !== $p['id'] ? ($byId[$p['parent']] ?? null) : null;
+            }
+        }
+        $file = null;
+        $last = end($segments);
+        if (is_string($last) && str_ends_with(strtolower($last), '.html')) {
+            $file = substr(array_pop($segments), 0, -5);
+        }
+        $changed = false;
+        $ok = true;
+        $clean = [];
+        foreach ([...$segments, ...($file !== null ? [$file] : [])] as $s) {
+            $name = strtolower(rawurldecode($s));
+            if (preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D', $name) !== 1) {
+                $fixed = trim(str_replace('_', '-', $name), '-');
+                if (preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D', $fixed) !== 1) {
+                    $ok = false;
+                    break;
+                }
+                $changed = true;
+                $name = $fixed;
+            }
+            $clean[] = $name;
+        }
+        $path = $file !== null ? implode('/', $clean) . '.html' : implode('/', $clean) . '/index.html';
+        if (!$ok || $clean === [] || !Site::validPath($path)) {
+            $path = 'page-' . $it['id'] . '/index.html';
+            $changed = true;
+        }
+        if ($changed) {
+            $notes[] = self::note('path-changed', '/' . ltrim(self::oldPath($it['link'], $basePath), '/'));
+        }
+        if (isset($paths[$path])) {
+            for ($n = 2; isset($paths[self::bump($path, $n)]); $n++) {
+            }
+            $path = self::bump($path, $n);
+            $notes[] = self::note('path-taken', self::pageHref($path));
+        }
+        return [$path, $notes];
+    }
+
+    /** The path with -n after its last name ("about/index.html" → "about-2/index.html", "x.html" → "x-2.html"). */
+    private static function bump(string $path, int $n): string
+    {
+        $index = str_ends_with($path, '/index.html');
+        $stem = $index ? substr($path, 0, -11) : substr($path, 0, -5);
+        $slash = strrpos($stem, '/');
+        $head = $slash === false ? '' : substr($stem, 0, $slash + 1);
+        $name = substr($slash === false ? $stem : substr($stem, $slash + 1), 0, 64 - strlen('-' . $n));
+        return $head . rtrim($name, '-') . '-' . $n . ($index ? '/index.html' : '.html');
+    }
+
+    /** A page's id from its path, as the editor's pageIdFor (posts-core.mjs). */
+    public static function pageIdFor(string $path, array $taken): string
+    {
+        $base = rtrim(substr(str_replace('/', '-', (string) preg_replace('/\.html$/D', '', $path)), 0, 56), '-');
+        if ($base === 'index') {
+            $base = 'top';
+        }
+        if (str_starts_with($base, 'part-') || str_starts_with($base, 'data-')) {
+            $base = substr('page-' . $base, 0, 56);
+        }
+        $id = $base;
+        for ($n = 2; isset($taken[$id]); $n++) {
+            $id = $base . '-' . $n;
+        }
+        return $id;
+    }
+
+    /** A post's id: its date and four hexadecimal digits from what it is in WordPress, the next ones where taken. */
+    private static function postIdFor(string $date, string $key, array $taken): string
+    {
+        $day = str_replace('-', '', $date);
+        $n = crc32($key) & 0xffff;
+        for ($i = 0; $i < 0x10000; $i++) {
+            $id = $day . '-' . sprintf('%04x', ($n + $i) & 0xffff);
+            if (!isset($taken[$id])) {
+                return $id;
+            }
+        }
+        throw new \RuntimeException('no post id is left for ' . $date);
+    }
+
+    /** A post's date: WordPress's (the site's time), else today here (said). */
+    private function dateOf(string $wpDate, array &$notes): string
+    {
+        if (preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})/', $wpDate, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1]) && (int) $m[1] >= 1) {
+            return $m[1] . '-' . $m[2] . '-' . $m[3];
+        }
+        $notes[] = self::note('date-missing');
+        return (new \DateTimeImmutable('@' . intdiv(($this->now)(), 1000)))->setTimezone(new \DateTimeZone($this->timeZone))->format('Y-m-d');
+    }
+
+    /** Where a post is, from the site's root: the blog in the site's /blog/, else a blog on its own. */
+    private function postHref(string $id, array $site): string
+    {
+        return $site['site'] ? '/blog/' . $id . '/' : '/' . $id . '/';
+    }
+
+    /** Where a page is, written from the site's root (Site::relink makes it relative when published). */
+    private static function pageHref(string $path): string
+    {
+        if ($path === 'index.html') {
+            return '/';
+        }
+        return str_ends_with($path, '/index.html') ? '/' . substr($path, 0, -10) : '/' . $path;
+    }
+
+    /** The old address's path from the old site's folder (with its last "/"), or the address when it is not the site's. */
+    private static function oldPath(string $url, string $basePath): string
+    {
+        $path = (string) parse_url($url, PHP_URL_PATH);
+        $query = (string) parse_url($url, PHP_URL_QUERY);
+        if ($basePath !== '' && str_starts_with($path, $basePath . '/')) {
+            $path = substr($path, strlen($basePath));
+        }
+        return ($path === '' ? '/' : $path) . ($query !== '' ? '?' . $query : '');
+    }
+
+    /**
+     * An old address as a key that finds it however it is written: host without "www.", path
+     * decoded without its last "/", and only WordPress's own ids of the query (?p=, ?page_id=).
+     */
+    private static function urlKey(string $url): ?string
+    {
+        $parts = parse_url($url);
+        if (!is_array($parts) || !isset($parts['host'])) {
+            return null;
+        }
+        $path = rtrim(strtolower(rawurldecode($parts['path'] ?? '')), '/');
+        parse_str($parts['query'] ?? '', $query);
+        $keep = [];
+        foreach (['p', 'page_id'] as $k) {
+            if (is_string($query[$k] ?? null) && ctype_digit($query[$k])) {
+                $keep[] = $k . '=' . (int) $query[$k];
+            }
+        }
+        return self::host($url) . $path . ($keep === [] ? '' : '?' . implode('&', $keep));
+    }
+
+    private static function host(string $url): string
+    {
+        return (string) preg_replace('/^www\./', '', strtolower((string) parse_url($url, PHP_URL_HOST)));
+    }
+
+    // ------------------------------------------------------------ words
+
+    /** The title as WGE keeps it: one line, 1–120 characters (Api's check). */
+    private static function title(string $raw, array &$notes): string
+    {
+        $title = self::line($raw);
+        if ($title === '') {
+            $notes[] = self::note('title-empty');
+            return '（タイトルなし）';
+        }
+        if (mb_strlen($title) > self::MAX_TITLE) {
+            $notes[] = self::note('title-long', $title);
+            return mb_substr($title, 0, self::MAX_TITLE - 1) . '…';
+        }
+        return $title;
+    }
+
+    /** The description: Yoast SEO's, else the excerpt; one line, 300 characters at most. */
+    private static function description(string $yoast, string $excerpt, array &$notes): string
+    {
+        $text = self::line($yoast !== '' ? $yoast : $excerpt);
+        if (str_contains($text, '%%')) {
+            $notes[] = self::note('yoast-variables', $text);
+        }
+        if (mb_strlen($text) > self::MAX_DESCRIPTION) {
+            $notes[] = self::note('description-long');
+            return mb_substr($text, 0, self::MAX_DESCRIPTION - 1) . '…';
+        }
+        return $text;
+    }
+
+    /**
+     * Words as one line: tags off, character references read, every space and control character one
+     * space; a line end next to a wide character (Japanese) none, as the source format reads one
+     * (source-format.md §6).
+     */
+    private static function line(string $raw): string
+    {
+        $text = html_entity_decode(strip_tags($raw), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = mb_check_encoding($text, 'UTF-8') ? $text : mb_convert_encoding($text, 'UTF-8', 'UTF-8');
+        $text = (string) preg_replace('/(?<=[^\x00-\x7F])[ \t]*[\r\n][\s]*|[\s]*[\r\n][ \t]*(?=[^\x00-\x7F])/u', '', $text);
+        return trim((string) preg_replace('/[\s\x{00A0}\x00-\x1f\x7f]+/u', ' ', $text));
+    }
+
+    private static function note(string $kind, string $detail = ''): array
+    {
+        return ['kind' => $kind, 'message' => self::MESSAGES[$kind], 'detail' => mb_substr($detail, 0, 200), 'near' => ''];
+    }
+
+    /**
+     * The export's categories, tags and other terms, as read (the intermediate form, §8): each with its
+     * name, slug, parent's slug and description; terms only named on a post are added as they are.
+     */
+    private function terms(array $wxr): array
+    {
+        $terms = $wxr['terms'];
+        foreach ($wxr['items'] as $it) {
+            foreach ($it['terms'] as $t) {
+                if ($t['slug'] !== '' && !isset($terms[$t['taxonomy']][$t['slug']])) {
+                    $terms[$t['taxonomy']][$t['slug']] = ['name' => self::line($t['name']), 'slug' => $t['slug'], 'parent' => '', 'description' => ''];
+                }
+            }
+        }
+        $out = ['category' => array_values($terms['category'] ?? []), 'post_tag' => array_values($terms['post_tag'] ?? []), 'other' => []];
+        foreach ($terms as $taxonomy => $list) {
+            if ($taxonomy !== 'category' && $taxonomy !== 'post_tag') {
+                $out['other'][] = ['taxonomy' => (string) $taxonomy, 'count' => count($list)];
+            }
+        }
+        return $out;
+    }
+
+    /** Why this site cannot take one in, or null. */
+    private function usable(array $site): ?string
+    {
+        if ($site['edition']) {
+            return 'エディションのあるサイトには、まだ取り込めません';
+        }
+        if (!$site['site'] && !$site['blog']) {
+            return 'サイトの種類が決まっていません。「サイト設定」でサイトの種類（ページ・ブログ）を決めてから取り込んでください';
+        }
+        return null;
+    }
+
+    private static function tooLarge(): string
+    {
+        return 'ファイルが大きすぎます（画面からは ' . intdiv(self::MAX_BYTES, 1024 * 1024) . ' MiB まで。サーバーの設定でもっと小さい上限になっていることがあります）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けて書き出してください。大きなファイルは、サーバー管理者がコマンドライン（--import-wxr）で取り込めます';
+    }
+
+    private static function refusal(string $reason, string $message): array
+    {
+        return ['ok' => false, 'reason' => $reason, 'message' => $message];
+    }
+
+    /** The file's name as said in the report: one line, 200 characters at most. */
+    private static function fileName(mixed $name): string
+    {
+        $name = is_string($name) ? self::line($name) : '';
+        return $name === '' ? '（名前なし）' : mb_substr($name, 0, 200);
+    }
+
+    private function hasTable(string $table): bool
+    {
+        $q = $this->db->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+        $q->execute([$table]);
+        return $q->fetchColumn() !== false;
+    }
+}

@@ -76,6 +76,9 @@
 //   php packages/server/standalone-entry.php --reset-2fa <name>   takes off someone's second step of
 //       signing in (they lost their phone and their recovery codes); they set it up again (§10.6).
 //       Without a command line: put the name in the data folder's reset-second-factor.txt
+//   php packages/server/standalone-entry.php --import-wxr <file> [--dry-run]   takes a WordPress
+//       export in: its posts and pages as drafts (docs/design/wp-import.md); --dry-run only says what
+//       it would make. The report is on the screen "WordPress から取り込み"
 
 declare(strict_types=1);
 
@@ -103,6 +106,10 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
+// Taking a WordPress export in (wp-import.md).
+require __DIR__ . '/Wxr.php';
+require __DIR__ . '/WpContent.php';
+require __DIR__ . '/WpImport.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
@@ -114,6 +121,7 @@ use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\WpImport;
 use WebGenEngine\Source\SourceFormat;
 
 header_remove('X-Powered-By');
@@ -310,6 +318,25 @@ if ($cli && ($args[0] ?? '') === '--cron') {
     }
     exit(($report['errors'] ?? []) === [] ? 0 : 1);
 }
+// The site's posts and pages from a WordPress export, as drafts (wp-import.md).
+$wpImport = new WpImport($db, $api, $format, $timeZone);
+if ($cli && ($args[0] ?? '') === '--import-wxr') {
+    $dryRun = ($args[2] ?? null) === '--dry-run';
+    if (($args[1] ?? '') === '' || count($args) > 3 || (count($args) === 3 && !$dryRun)) {
+        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--dry-run]');
+    }
+    [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line');
+    if ($status !== 200) {
+        $refuse((string) ($out['message'] ?? $out['reason'] ?? 'refused'));
+    }
+    $c = $out['report']['counts'];
+    if (!$dryRun) {
+        file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/import', 'status' => 200], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    }
+    fwrite(STDOUT, sprintf("wge: %s %d drafts (%d posts and pages in the file), %d taken in before, %d left out; %d pictures as placeholder photos, %d places to fix by hand\n", $dryRun ? 'would make' : 'made', $c['create'], $c['posts'] + $c['pages'], $c['exists'], $c['skip'], $c['images'], $c['notes'])
+        . ($dryRun ? '' : 'wge: the report is on the screen "WordPress から取り込み" (import ' . $out['run'] . ")\n"));
+    exit(0);
+}
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     $forms?->writePages();
@@ -317,7 +344,7 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild or --cron');
+    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron or --import-wxr <file>');
 }
 $standalone = new Standalone(
     $accounts,
@@ -345,11 +372,13 @@ $standalone = new Standalone(
     siteAdmin: new SiteAdmin($data, $operator, $open, $db, $packages . '/source', scriptsAllowed: $viewerScripts),
     // The same plugins as Api's: WGE's own are told by the bytes read once, here (plugins.md §9).
     plugins: $plugins,
+    // Taking a WordPress export in, admins only (wp-import.md §6).
+    wpImport: $wpImport,
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
 // either off (disable_functions): then as it is.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types|import)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
     if (function_exists('ignore_user_abort')) {
         ignore_user_abort(true);
     }
