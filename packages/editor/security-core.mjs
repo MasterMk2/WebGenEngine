@@ -1,0 +1,205 @@
+// What the security screen says (docs/design/security-status.md §3, §4.3, §5), without the DOM, so
+// that node can test it (security-core.test.mjs). The server gives each item's level and facts;
+// the words are made here. Times come as the site's local time ("2026-12-09T03:00") or as
+// milliseconds with the server's "now", so the words do not depend on the browser's clock.
+
+import { ago, localLabel } from './operations-core.mjs';
+
+export const LEVEL_WORDS = { alert: '要対応', notice: '確認', ok: 'OK' };
+export const PLACE_WORDS = { home: 'WebGenEngine のフォルダ', public: '編集画面の公開フォルダ', data: 'データのフォルダ' };
+
+const list = (names, count) => `${names.join('、')}${count > names.length ? ` ほか ${count - names.length} 人` : ''}`;
+const day = (ymd) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd ?? '');
+  return m ? `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日` : '';
+};
+const asOf = (ym) => {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym ?? '');
+  return m ? `${Number(m[1])}年${Number(m[2])}月時点の情報` : '';
+};
+// Milliseconds as the browser's local time (the screen is opened where the admin is).
+const when = (ms, thisYear) => {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return localLabel(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`, thisYear);
+};
+const agoWords = (at, now) => {
+  const words = ago(at, now);
+  return /^\d/.test(words) ? ` ${words}` : words;
+};
+
+/**
+ * One item in words: { title, text, link?: { href, text } }. `now` is the server's time (ms);
+ * `thisYear` leaves the year out of dates in it.
+ */
+export function itemWords(item, now, thisYear = null) {
+  switch (item.id) {
+    case 'cron': {
+      if (item.state === 'never') return { title: '定期実行（cron）', text: 'cron がまだ一度も実行されていません。実行されるまで、毎日のバックアップは行われず、予約公開はだれかが編集画面を開いたときに行われます。', link: { href: 'operations.html', text: 'cron を登録' } };
+      if (item.state === 'stale') return { title: '定期実行（cron）', text: `cron が停止しています（最後の実行は${agoWords(item.lastRun, item.now ?? now)}）。毎日のバックアップが行われていません。サーバーの cron の設定を確認してください。`, link: { href: 'operations.html', text: 'cron の状態を確認' } };
+      return { title: '定期実行（cron）', text: `cron は動作しています（最後の実行は${agoWords(item.lastRun, item.now ?? now)}）。` };
+    }
+    case 'backups': {
+      const latest = item.latest ? `最後のバックアップは ${localLabel(item.latest.local, thisYear)} です。` : '';
+      if (item.state === 'none') return { title: 'バックアップ', text: 'バックアップがまだありません。cron が動いていれば毎日 1 回自動でバックアップします。今すぐバックアップすることもできます。', link: { href: 'operations.html', text: 'バックアップを開く' } };
+      if (item.state === 'old') return { title: 'バックアップ', text: `${latest}2 日以上、新しいバックアップがありません。cron が動いているか確認してください。`, link: { href: 'operations.html', text: 'バックアップを開く' } };
+      if (item.state === 'off') return { title: 'バックアップ', text: `サーバー管理者の設定（settings.php の backups: false）で、毎日の自動バックアップが止まっています。${latest || 'バックアップはまだありません。'}手動のバックアップはできます。`, link: { href: 'operations.html', text: 'バックアップを開く' } };
+      return { title: 'バックアップ', text: `毎日自動でバックアップしています。${latest}` };
+    }
+    case 'second-factor': {
+      const who = item.withoutCount > 0 ? list(item.without, item.withoutCount) : '';
+      const link = { href: 'account.html', text: 'ユーザー管理を開く' };
+      if (item.required && item.withoutCount === 0) return { title: '2 段階認証', text: 'ログインには 2 段階認証が必須です。有効なユーザー全員が設定済みです。' };
+      if (item.required) return { title: '2 段階認証', text: `ログインには 2 段階認証が必須ですが、まだ設定していないユーザーがいます：${who}。次のログインで設定を求められます。パスワードを知っている人が先に設定してしまうおそれがあるため、早めに設定するよう伝えてください。`, link };
+      return { title: '2 段階認証', text: `サーバー管理者の設定（settings.php の secondFactor: optional）で、2 段階認証は任意になっています。${item.withoutCount > 0 ? `設定していないユーザー：${who}。` : '有効なユーザーは全員が設定済みです。'}`, link };
+    }
+    case 'php': {
+      const note = asOf(item.asOf);
+      if (item.state === 'ended') return { title: 'PHP のバージョン', text: `PHP ${item.version} のセキュリティ更新は${item.securityUntil ? ` ${day(item.securityUntil)}で` : ''}終了しています。サーバーの管理画面で、新しいバージョンの PHP に切り替えてください（${note}）。` };
+      if (item.state === 'ending') return { title: 'PHP のバージョン', text: `PHP ${item.version} のセキュリティ更新は ${day(item.securityUntil)}で終了します。それまでに、サーバーの管理画面で新しいバージョンの PHP に切り替えてください（${note}）。` };
+      if (item.state === 'newer') return { title: 'PHP のバージョン', text: `PHP ${item.version} です（この画面が持っているサポート期限の表より新しいバージョンです。${note}）。` };
+      return { title: 'PHP のバージョン', text: `PHP ${item.version} です。セキュリティ更新は ${day(item.securityUntil)}まで提供されます（${note}）。` };
+    }
+    case 'https': {
+      if (item.site === 'http') return { title: 'HTTPS', text: '公開サイトのアドレスが http:// です（HTTPS が無効です）。サーバーの管理画面で無料 SSL を有効にしてから、サーバー管理者に settings.php の siteUrl を https:// に変更してもらってください。' };
+      if (item.editor === 'local' || item.site === 'local') return { title: 'HTTPS', text: 'この PC の中だけで使うアドレス（http://127.0.0.1 など）です。インターネットに公開するときは HTTPS のアドレスにしてください。' };
+      if (item.site === 'none') return { title: 'HTTPS', text: '編集画面のアドレスは HTTPS です。公開サイトのアドレスは設定されていません。' };
+      return { title: 'HTTPS', text: '編集画面と公開サイトのアドレスは HTTPS（https://）です。' };
+    }
+    case 'site-scripts': {
+      const title = '公開サイトのフォルダ';
+      if (item.state === 'off') return { title, text: 'サーバー管理者の設定（settings.php の siteHtaccess: false）で、公開サイトのフォルダの .htaccess に、スクリプトを実行しない設定を書き込んでいません。そのフォルダに置かれた PHP などは実行されます。' };
+      if (item.state === 'missing') return { title, text: '公開サイトのフォルダの .htaccess に、スクリプトを実行しない設定がありません。次に何かを公開すると書き込まれます。' };
+      if (item.state === 'changed') return { title, text: '公開サイトのフォルダの .htaccess にある WebGenEngine の設定が書き換えられています。次に何かを公開すると元に戻ります。心当たりが無ければ、サーバー管理者に確認してください。' };
+      if (item.state === 'skipped') return { title, text: `公開サイトのフォルダにスクリプト${item.scripts?.length > 0 ? `（${item.scripts.join('、')}${item.many ? ' など' : ''}）` : '（多数）'}があるため、それを止めないよう、スクリプトを実行しない設定を書き込んでいません。そのフォルダでは PHP などが実行されます。不要なスクリプトなら、サーバー管理者に削除してもらってください。` };
+      if (item.state === 'no-folder') return { title, text: '公開サイトのフォルダはまだありません（最初の公開で作成されます）。' };
+      return { title, text: '公開サイトのフォルダでは、PHP などのスクリプトが実行されない設定（.htaccess）になっています。' };
+    }
+    case 'same-origin': {
+      const title = '編集画面と公開サイトのアドレス';
+      if (item.state === 'allowed') return { title, text: '編集画面と公開サイトが同じアドレスにあり、サーバー管理者の設定（settings.php の sameOriginScripts: true）で、プラグインのスクリプトとアクセス解析を使えるようになっています。公開サイトで動くスクリプトが、編集画面と同じ権限で動きます。公開サイトを別のサブドメインに分けることをおすすめします。' };
+      if (item.state === 'same') return { title, text: '編集画面と公開サイトが同じアドレスにあります。安全のため、WebGenEngine 以外のプラグインのスクリプトとアクセス解析は使えません。' };
+      if (item.state === 'no-site') return { title, text: '公開サイトのアドレスが設定されていません。' };
+      return { title, text: '編集画面と公開サイトは別のアドレスです（おすすめの置き方です）。' };
+    }
+    case 'passphrase':
+      return { title: 'セットアップ用パスフレーズ', text: 'セットアップ用パスフレーズのファイル（first-admin.txt）がサーバーに残っています。もう使えませんが、サーバー管理者に削除してもらってください。' };
+    case 'files': {
+      const title = '本体ファイル';
+      if (item.state !== 'checked') return { title, text: 'このサーバーの置き方では、本体ファイルの確認は行いません（照らし合わせるファイルの一覧がありません）。' };
+      const checked = item.checkedAt ? `（${when(item.checkedAt, thisYear)} に確認）` : '';
+      // The kit's time is UTC ("2026-12-09T15:00:00Z"): its day as here.
+      const madeAt = item.made ? new Date(item.made) : null;
+      const made = madeAt && !Number.isNaN(madeAt.getTime()) ? `この WebGenEngine の一式は ${madeAt.getFullYear()}年${madeAt.getMonth() + 1}月${madeAt.getDate()}日に作成されたものです。` : '';
+      if (item.total === 0) return { title, text: `本体ファイル ${item.known} 個に、書き換えや見覚えのないファイルはありません${checked}。${made}` };
+      return { title, text: `本体ファイルに、書き換えられたファイルや見覚えのないファイルが ${item.total} 件あります${checked}。下の一覧を確認してください。` };
+    }
+    case 'browser':
+      return browserWords(item);
+    default:
+      return { title: item.id, text: '' };
+  }
+}
+
+/**
+ * The browser's own check (§3): WebGenEngine's files in the public folder fetched from here.
+ * `item`: { probes: number tried, open: list of those read }.
+ */
+export function browserWords(item) {
+  const title = 'ブラウザからの確認';
+  if (item.open.length > 0) return { title, text: `WebGenEngine のファイルがブラウザから読み取れる状態です（${item.open.join('、')}）。.htaccess が有効になっていないおそれがあります。すぐにサーバー管理者に連絡してください。` };
+  return { title, text: `公開フォルダ内の WebGenEngine のファイル（${item.probes} 件）が、ブラウザから読み取れないことを確認しました。` };
+}
+
+/** One finding of the files: { what, todo } (what it is, and what to do). */
+export function findingWords(f) {
+  const reupload = '配布された一式から、同じファイルをアップロードし直してください。';
+  switch (f.kind) {
+    case 'changed':
+      return { what: '内容が配布時と違います', todo: f.scope === 'public' && f.path === 'index.php' ? '配布された一式の index.php をアップロードし直し、WebGenEngine のフォルダの場所の行を元のとおりに直してください。' : reupload };
+    case 'missing':
+      return { what: 'ファイルがありません', todo: reupload };
+    case 'unknown':
+      return {
+        what: {
+          script: '見覚えのないスクリプト',
+          config: '見覚えのない設定ファイル（PHP やサーバーの動きを変えます）',
+          served: '見覚えのないファイル（編集画面のアドレスから表示されることがあります）',
+        }[f.what] ?? '見覚えのないファイル',
+        todo: '心当たりが無ければ「隔離」してください。サーバー管理者が置いたものなら、そのままでかまいません。',
+      };
+    case 'link':
+      return { what: 'リンク（別の場所を指すファイル）', todo: 'この画面からは隔離できません。心当たりが無ければ、サーバー管理者に削除してもらってください。' };
+    case 'settings':
+      return { what: '設定の値のほかに処理が書かれています', todo: 'サーバー管理者が書いたものでなければ、配布時の settings.php の形に戻してもらってください。' };
+    case 'list-missing':
+      return { what: 'ファイルの一覧がありません', todo: '一覧が無いと確認できません。配布された一式の checksums.json をアップロードし直してください。' };
+    case 'list-broken':
+      return { what: 'ファイルの一覧が読み取れません', todo: '配布された一式の checksums.json をアップロードし直してください。' };
+    case 'incomplete':
+      return { what: 'ファイルが多すぎるため、一部を確認できませんでした', todo: '' };
+    default:
+      return { what: f.kind, todo: '' };
+  }
+}
+
+/** Where a finding or a file moved aside is: 「WebGenEngine のフォルダ / packages/server/x.php」. */
+export function placeWords(f) {
+  return f.path ? `${PLACE_WORDS[f.scope] ?? f.scope} / ${f.path}` : PLACE_WORDS[f.scope] ?? f.scope;
+}
+
+/** The line at the top: how many need something done, how many to look at. */
+export function summaryWords(levels) {
+  if (levels.alert > 0) return `対応が必要な項目が ${levels.alert} 件あります。${levels.notice > 0 ? `確認をおすすめする項目も ${levels.notice} 件あります。` : ''}`;
+  if (levels.notice > 0) return `対応が必要な項目はありません。確認をおすすめする項目が ${levels.notice} 件あります。`;
+  return '問題は見つかりませんでした。';
+}
+
+/** The mark on the other screens' toolbars, or null when it is not shown there. */
+export function markWords(summary, hub) {
+  if (summary.alerts > 0) return `セキュリティ（要対応 ${summary.alerts}）`;
+  return hub ? 'セキュリティ' : null;
+}
+
+/** What the windows ask before moving a file aside and putting it back. */
+export function quarantineQuestion(f) {
+  return {
+    title: 'このファイルを隔離しますか？',
+    lines: [
+      placeWords(f),
+      'ファイルを、ブラウザから開けないデータのフォルダ内に移します。スクリプトは実行されなくなります。',
+      'このファイルを使っているプログラムがあれば、動かなくなります。',
+      '隔離したファイルは、この画面の「復元」で元の場所に戻せます。',
+    ],
+  };
+}
+
+export function restoreQuestion(q) {
+  return {
+    title: 'このファイルを元の場所に戻しますか？',
+    lines: [
+      placeWords(q),
+      '元の場所に戻します。スクリプトなら、また実行できる状態になります。',
+      '戻したファイルは、次の確認でも見覚えのないファイルとして表示されます。',
+    ],
+  };
+}
+
+/** Why moving aside or back was refused, in words; null when the server's own words should be used. */
+export const moveRefusal = (reason) => ({
+  'no-finding': 'このファイルは、いまの確認では見つかりません（すでに隔離されたか、削除された可能性があります）。一覧を再読み込みしました。',
+  'no-quarantine': 'この隔離はすでにありません（復元済みの可能性があります）。一覧を再読み込みしました。',
+  link: 'リンク（別の場所を指すファイル）を含むため、移動できませんでした。サーバー管理者に確認してもらってください。',
+  occupied: '元の場所に同じ名前のファイルがあるため、復元できませんでした。何も変更していません。',
+  'no-folder': '元の場所のフォルダがないため、復元できませんでした。何も変更していません。',
+  changed: '隔離したファイルの内容が変わっているため、復元できませんでした。何も変更していません。',
+  'move-failed': 'ファイルを移動できませんでした。サーバーのフォルダの書き込み権限を確認してください。何も変更していません。',
+  busy: 'ほかの隔離か復元を実行中です。少し待ってから、もう一度押してください。',
+  'no-list': 'このサーバーの置き方では、隔離はできません。',
+  // The window that asks who one is was closed without confirming.
+  reauth: '本人確認が完了しなかったため、何も変更していません。',
+}[reason] ?? null);
+
+/** When a finding was first found, and a file moved aside: 「12月9日（水）18:02 に検出」. */
+export const sinceWords = (ms, thisYear = null) => `${when(ms, thisYear)} に検出`;
+export const movedWords = (q, thisYear = null) => `${when(q.at, thisYear)} に ${q.by} が隔離`;

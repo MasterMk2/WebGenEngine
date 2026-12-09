@@ -1,0 +1,113 @@
+// What the security screen says (security-core.mjs, docs/design/security-status.md).
+// Run: node --test packages/editor/security-core.test.mjs
+
+process.env.TZ = 'Asia/Tokyo';
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { browserWords, findingWords, itemWords, markWords, moveRefusal, movedWords, placeWords, quarantineQuestion, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
+
+const now = Date.UTC(2026, 11, 9, 9, 0); // 18:00 in Tokyo
+const min = 60_000;
+
+test('cron: never, stopped, running', () => {
+  assert.match(itemWords({ id: 'cron', state: 'never', lastRun: null, now }, now).text, /まだ一度も実行されていません/);
+  assert.equal(itemWords({ id: 'cron', state: 'never', lastRun: null, now }, now).link.href, 'operations.html');
+  const stale = itemWords({ id: 'cron', state: 'stale', lastRun: now - 3 * 24 * 60 * min, now }, now);
+  assert.match(stale.text, /停止しています（最後の実行は 3 日前）/);
+  assert.equal(stale.link.text, 'cron の状態を確認');
+  const ok = itemWords({ id: 'cron', state: 'ok', lastRun: now - 2 * min, now }, now);
+  assert.match(ok.text, /動作しています（最後の実行は 2 分前）/);
+  assert.equal(ok.link, undefined);
+});
+
+test('backups: none, old, off, fine', () => {
+  assert.match(itemWords({ id: 'backups', state: 'none', latest: null }, now).text, /まだありません/);
+  const latest = { at: now - 3 * 24 * 60 * min, local: '2026-12-06T03:00' };
+  assert.match(itemWords({ id: 'backups', state: 'old', latest }, now, 2026).text, /^最後のバックアップは 12月6日（日）3:00 です。2 日以上/);
+  const off = itemWords({ id: 'backups', state: 'off', latest: null }, now).text;
+  assert.match(off, /backups: false/);
+  assert.match(off, /バックアップはまだありません/);
+  assert.match(itemWords({ id: 'backups', state: 'ok', latest: { at: now, local: '2026-12-09T03:00' } }, now, 2026).text, /12月9日（水）3:00/);
+});
+
+test('the second step: names, at most five and how many more', () => {
+  assert.match(itemWords({ id: 'second-factor', required: true, without: [], withoutCount: 0 }, now).text, /全員が設定済み/);
+  const some = itemWords({ id: 'second-factor', required: true, without: ['a', 'b', 'c', 'd', 'e'], withoutCount: 7 }, now);
+  assert.match(some.text, /まだ設定していないユーザーがいます：a、b、c、d、e ほか 2 人/);
+  assert.equal(some.link.href, 'account.html');
+  assert.match(itemWords({ id: 'second-factor', required: false, without: ['writer'], withoutCount: 1 }, now).text, /secondFactor: optional.*設定していないユーザー：writer。/);
+  assert.match(itemWords({ id: 'second-factor', required: false, without: [], withoutCount: 0 }, now).text, /任意.*全員が設定済み/);
+});
+
+test('PHP: its version, the day its fixes end, and when the table was written', () => {
+  assert.equal(itemWords({ id: 'php', state: 'security', version: '8.3.36', securityUntil: '2027-12-31', asOf: '2026-12' }, now).text, 'PHP 8.3.36 です。セキュリティ更新は 2027年12月31日まで提供されます（2026年12月時点の情報）。');
+  assert.match(itemWords({ id: 'php', state: 'ending', version: '8.2.30', securityUntil: '2026-12-31', asOf: '2026-12' }, now).text, /2026年12月31日で終了します。それまでに/);
+  assert.match(itemWords({ id: 'php', state: 'ended', version: '8.1.33', securityUntil: '2025-12-31', asOf: '2026-12' }, now).text, /2025年12月31日で終了しています/);
+  assert.match(itemWords({ id: 'php', state: 'ended', version: '8.0.30', asOf: '2026-12' }, now).text, /8\.0\.30 のセキュリティ更新は終了しています/);
+  assert.match(itemWords({ id: 'php', state: 'newer', version: '8.6.0', asOf: '2026-12' }, now).text, /表より新しい/);
+});
+
+test('HTTPS, the site\'s folder, the origins, the passphrase', () => {
+  assert.match(itemWords({ id: 'https', editor: 'https', site: 'http' }, now).text, /http:\/\/ です（HTTPS が無効です）/);
+  assert.match(itemWords({ id: 'https', editor: 'local', site: 'local' }, now).text, /この PC の中だけ/);
+  assert.match(itemWords({ id: 'https', editor: 'https', site: 'none' }, now).text, /設定されていません/);
+  assert.match(itemWords({ id: 'https', editor: 'https', site: 'https' }, now).text, /HTTPS（https:\/\/）です/);
+  assert.match(itemWords({ id: 'site-scripts', state: 'skipped', scripts: ['contact.php'], many: false }, now).text, /スクリプト（contact\.php）がある/);
+  assert.match(itemWords({ id: 'site-scripts', state: 'skipped', scripts: [], many: true }, now).text, /スクリプト（多数）/);
+  for (const state of ['off', 'missing', 'changed', 'no-folder', 'ok']) assert.notEqual(itemWords({ id: 'site-scripts', state }, now).text, '');
+  assert.match(itemWords({ id: 'same-origin', state: 'allowed' }, now).text, /sameOriginScripts: true/);
+  assert.match(itemWords({ id: 'same-origin', state: 'apart' }, now).text, /おすすめ/);
+  assert.match(itemWords({ id: 'passphrase' }, now).text, /first-admin\.txt/);
+});
+
+test('the files: not checked, fine, found', () => {
+  assert.match(itemWords({ id: 'files', state: 'none' }, now).text, /確認は行いません/);
+  const fine = itemWords({ id: 'files', state: 'checked', known: 132, total: 0, checkedAt: now, made: '2026-12-09T08:00:00Z' }, now, 2026);
+  assert.equal(fine.text, '本体ファイル 132 個に、書き換えや見覚えのないファイルはありません（12月9日（水）18:00 に確認）。この WebGenEngine の一式は 2026年12月9日に作成されたものです。');
+  assert.match(itemWords({ id: 'files', state: 'checked', known: 1, total: 0, checkedAt: now, made: '2026-12-09T16:00:00Z' }, now).text, /2026年12月10日に作成/, 'the kit\'s day as in Japan, not UTC\'s');
+  assert.doesNotMatch(itemWords({ id: 'files', state: 'checked', known: 1, total: 0, checkedAt: now, made: 'not a time' }, now).text, /作成/);
+  assert.equal(itemWords({ id: 'files', state: 'checked', known: 132, total: 3, checkedAt: now }, now, 2026).text, '本体ファイルに、書き換えられたファイルや見覚えのないファイルが 3 件あります（12月9日（水）18:00 に確認）。下の一覧を確認してください。');
+});
+
+test('findings: what each is and what to do', () => {
+  assert.deepEqual(findingWords({ kind: 'unknown', what: 'script' }).what, '見覚えのないスクリプト');
+  assert.match(findingWords({ kind: 'unknown', what: 'script' }).todo, /「隔離」/);
+  assert.match(findingWords({ kind: 'unknown', what: 'served' }).what, /編集画面のアドレスから表示/);
+  assert.match(findingWords({ kind: 'unknown', what: 'config' }).what, /設定ファイル/);
+  assert.equal(findingWords({ kind: 'unknown', what: 'other' }).what, '見覚えのないファイル');
+  assert.match(findingWords({ kind: 'changed', scope: 'home', path: 'packages/server/Api.php' }).todo, /アップロードし直して/);
+  assert.match(findingWords({ kind: 'changed', scope: 'public', path: 'index.php' }).todo, /場所の行/);
+  assert.match(findingWords({ kind: 'link' }).todo, /隔離できません/);
+  for (const kind of ['missing', 'settings', 'list-missing', 'list-broken', 'incomplete']) assert.notEqual(findingWords({ kind }).what, kind);
+  assert.equal(placeWords({ scope: 'home', path: 'packages/server/x.php' }), 'WebGenEngine のフォルダ / packages/server/x.php');
+  assert.equal(placeWords({ scope: 'public', path: 'evil.php' }), '編集画面の公開フォルダ / evil.php');
+  assert.equal(placeWords({ scope: 'home', path: '' }), 'WebGenEngine のフォルダ');
+  assert.equal(sinceWords(now, 2026), '12月9日（水）18:00 に検出');
+  assert.equal(movedWords({ at: now, by: 'chief' }, 2026), '12月9日（水）18:00 に chief が隔離');
+});
+
+test('the summary line, the mark, the browser\'s check', () => {
+  assert.equal(summaryWords({ alert: 2, notice: 0 }), '対応が必要な項目が 2 件あります。');
+  assert.equal(summaryWords({ alert: 1, notice: 3 }), '対応が必要な項目が 1 件あります。確認をおすすめする項目も 3 件あります。');
+  assert.equal(summaryWords({ alert: 0, notice: 1 }), '対応が必要な項目はありません。確認をおすすめする項目が 1 件あります。');
+  assert.equal(summaryWords({ alert: 0, notice: 0 }), '問題は見つかりませんでした。');
+  assert.equal(markWords({ alerts: 2, notices: 1 }, false), 'セキュリティ（要対応 2）');
+  assert.equal(markWords({ alerts: 0, notices: 1 }, true), 'セキュリティ');
+  assert.equal(markWords({ alerts: 0, notices: 1 }, false), null);
+  assert.match(browserWords({ probes: 3, open: [] }).text, /（3 件）が、ブラウザから読み取れない/);
+  assert.match(browserWords({ probes: 3, open: ['/wge-x/settings.php'] }).text, /読み取れる状態です（\/wge-x\/settings\.php）/);
+});
+
+test('the windows and the refusals', () => {
+  const q = quarantineQuestion({ scope: 'home', path: 'packages/server/x.php' });
+  assert.equal(q.title, 'このファイルを隔離しますか？');
+  assert.equal(q.lines[0], 'WebGenEngine のフォルダ / packages/server/x.php');
+  assert.ok(q.lines.some((l) => /「復元」で元の場所に戻せます/.test(l)));
+  const r = restoreQuestion({ scope: 'data', path: 'plugins/x.php' });
+  assert.equal(r.lines[0], 'データのフォルダ / plugins/x.php');
+  assert.ok(r.lines.some((l) => /また実行できる状態/.test(l)));
+  for (const reason of ['no-finding', 'no-quarantine', 'link', 'occupied', 'no-folder', 'changed', 'move-failed', 'busy', 'no-list', 'reauth']) assert.ok(moveRefusal(reason), reason);
+  assert.match(moveRefusal('reauth'), /何も変更していません/);
+  assert.equal(moveRefusal('forbidden'), null);
+});
