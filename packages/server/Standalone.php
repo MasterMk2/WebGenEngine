@@ -652,8 +652,10 @@ final class Standalone
         if (!$result['ok']) {
             return self::failed($result['reason'], 422);
         }
-        // With "removePasskeys": true, one's passkeys go too (the page lists them beside the form; passkey.md §2.8).
-        $removed = ($input['removePasskeys'] ?? null) === true ? ($this->passkeys?->removeAll($account['name']) ?? 0) : 0;
+        // One's passkeys go too, unless kept in so many words ("keepPasskeys": true), as when moving the
+        // second step to another phone: a page opened before one was added sends nothing (passkey.md §2.8,
+        // the re-review's N2).
+        $removed = ($input['keepPasskeys'] ?? null) !== true ? ($this->passkeys?->removeAll($account['name']) ?? 0) : 0;
         return self::json(200, ['ok' => true, 'account' => $result['account']] + ($removed > 0 ? ['passkeysRemoved' => $removed] : []), ['Set-Cookie' => $this->cookieFor($result['token'])]);
     }
 

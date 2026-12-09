@@ -265,10 +265,11 @@ async function loadPasskeys() {
   $('passkey-list').replaceChildren(...list.map(passkeyRow));
   $('passkey-list').hidden = list.length === 0;
   $('passkeys-recent').hidden = !list.some((p) => p.recent);
-  // What the new password and another phone do to them (passkey.md §2.8): listed by name.
+  // What the new password and another phone do to them (passkey.md §2.8): listed by name; both take
+  // them unless kept, and only those listed here are offered to be kept.
   const names = list.map((p) => `「${p.name}」`).join('');
   $('own-passkeys-row').hidden = list.length === 0;
-  $('own-passkeys-text').textContent = `登録済みのパスキー（${list.length} 個：${names}）もすべて削除する`;
+  $('own-passkeys-text').textContent = `登録済みのパスキー（${list.length} 個：${names}）を残す（残さなければ、パスワードの変更と同時に削除されます）`;
   $('enroll-passkeys-row').hidden = list.length === 0;
   $('enroll-passkeys-text').textContent = `登録済みのパスキー（${list.length} 個：${names}）を残す（残さなければ、再設定と同時に削除されます）`;
   let note = '';
@@ -407,9 +408,10 @@ $('password-form').addEventListener('submit', async (e) => {
     status('password-status', '新しいパスワードが一致しません。同じパスワードを入力してください。', 'error');
     return;
   }
-  // One's passkeys go with it when chosen (listed beside the button; passkey.md §2.8).
-  const removePasskeys = !$('own-passkeys-row').hidden && $('own-remove-passkeys').checked;
-  const res = await send('/account/password', { current: $('own-current').value, password: $('own-new').value, ...(state?.on ? { code: $('own-code').value } : {}), ...(removePasskeys ? { removePasskeys: true } : {}) });
+  // One's passkeys go with it unless kept (listed beside the button; passkey.md §2.8). A page opened
+  // before one was added sends nothing, and the server takes them all.
+  const keepPasskeys = !$('own-passkeys-row').hidden && $('own-keep-passkeys').checked;
+  const res = await send('/account/password', { current: $('own-current').value, password: $('own-new').value, ...(state?.on ? { code: $('own-code').value } : {}), ...(keepPasskeys ? { keepPasskeys: true } : {}) });
   if (!res.ok) {
     status('password-status', said(res, '変更できませんでした。もう一度試してください。'), 'error');
     return;

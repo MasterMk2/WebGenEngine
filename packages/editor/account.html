@@ -135,8 +135,8 @@
     <input id="own-again" type="password" autocomplete="new-password" minlength="12" required>
     <label for="own-code" class="when-on" hidden>確認コード（認証アプリの 6 桁、またはバックアップコード）</label>
     <input id="own-code" class="when-on" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="20" hidden>
-    <!-- One's passkeys, listed, and taken off with the new password if chosen (passkey.md §2.8). -->
-    <label class="recovery-kept passkeys-choice" id="own-passkeys-row" hidden><input type="checkbox" id="own-remove-passkeys" checked> <span id="own-passkeys-text"></span></label>
+    <!-- One's passkeys, listed, and taken off with the new password unless kept (passkey.md §2.8). -->
+    <label class="recovery-kept passkeys-choice" id="own-passkeys-row" hidden><input type="checkbox" id="own-keep-passkeys"> <span id="own-passkeys-text"></span></label>
     <button type="submit" class="primary">変更</button>
     <p class="posts-hint" id="password-rule">12 文字以上、72 バイト（半角 72 文字、全角でおよそ 24 文字）まで。変更すると、ほかの画面や端末はログアウトされます。</p>
     <p class="posts-status" id="password-status" role="status" aria-live="polite"></p>

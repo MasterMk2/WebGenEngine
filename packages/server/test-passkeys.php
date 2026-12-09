@@ -791,13 +791,14 @@ check(!array_key_exists('newPasskeys', $body), 'someone with no passkey added la
 [, , $body] = $req($sa, $host, 'GET', '/api/users', null, 'boss');
 $rows = array_column($body['users'], null, 'name');
 check(($rows['victim']['passkeys'] ?? null) === 1 && !array_key_exists('passkeys', $rows['boss']), 'the admins\' list of users: victim has 1 passkey; boss\'s row has no such field (as before)');
-// 1. Victim changes the password: without saying so, the passkeys stay (the page lists them); saying so takes them.
+// 1. Victim changes the password: the passkeys go unless kept in so many words ("keepPasskeys": true),
+// as when moving to another phone (the re-review's N2: a page opened before one was added sends nothing).
 $pw['victim'] = 'victim-password-2';
-[$status, , $body] = $req($sa, $host, 'POST', '/api/account/password', ['current' => 'victim-password-1', 'password' => 'victim-password-2', 'code' => $code($secrets['victim'])], 'victim');
-check($status === 200 && !isset($body['passkeysRemoved']) && $victimKeys() === 1, 'a new password alone keeps the passkeys');
+[$status, , $body] = $req($sa, $host, 'POST', '/api/account/password', ['current' => 'victim-password-1', 'password' => 'victim-password-2', 'code' => $code($secrets['victim']), 'keepPasskeys' => true], 'victim');
+check($status === 200 && !isset($body['passkeysRemoved']) && $victimKeys() === 1, 'a new password with "keepPasskeys": the passkeys stay');
 $pw['victim'] = 'victim-password-3';
-[$status, , $body] = $req($sa, $host, 'POST', '/api/account/password', ['current' => 'victim-password-2', 'password' => 'victim-password-3', 'code' => $code($secrets['victim']), 'removePasskeys' => true], 'victim');
-check($status === 200 && ($body['passkeysRemoved'] ?? null) === 1 && $victimKeys() === 0 && $evilIn() === 401, 'a new password with "removePasskeys": the passkey goes, and no longer signs in');
+[$status, , $body] = $req($sa, $host, 'POST', '/api/account/password', ['current' => 'victim-password-2', 'password' => 'victim-password-3', 'code' => $code($secrets['victim'])], 'victim');
+check($status === 200 && ($body['passkeysRemoved'] ?? null) === 1 && $victimKeys() === 0 && $evilIn() === 401, 'a new password alone takes them (it kept them before): the passkey goes, and no longer signs in');
 // 2. An admin sets a new password for victim.
 $add('victim', 'victim', $evil);
 $reauth('boss');
