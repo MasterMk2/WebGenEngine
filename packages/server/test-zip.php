@@ -275,7 +275,7 @@ $before = memory_get_usage();
 refusal($lying);
 check(memory_get_peak_usage() - $before < 8_000_000, 'the lying bomb never grows past a few MB: ' . (memory_get_peak_usage() - $before));
 
-echo $passed . ' passed, ' . count($failures) . " failed\n";
+echo 'php ' . PHP_VERSION . ' (zip): ' . $passed . ' passed, ' . count($failures) . " failed\n";
 foreach ($failures as $f) {
     echo "  FAIL: {$f}\n";
 }

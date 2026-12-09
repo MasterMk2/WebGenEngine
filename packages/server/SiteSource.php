@@ -435,7 +435,7 @@ final class SiteSource
     {
         $what = $of === 'draft' ? '下書き（編集画面でいま編集している内容）' : '公開中の内容';
         return <<<TEXT
-            WebGenEngine のサイトのソース一式です（{$what}）。
+            WebGenEngine のサイトのソース一式です。内容は{$what}です。
 
             ・pages/   ページ（ファイル名は公開するアドレス。pages/access.wge は /access.html）
             ・parts/   共通パーツ（header.wge はヘッダー、footer.wge はフッター、404.wge は見つからないときのページ）
@@ -495,9 +495,12 @@ final class SiteSource
         if (($manifest['version'] ?? null) !== self::VERSION) {
             return [[422, ['ok' => false, 'reason' => 'manifest', 'problem' => 'version']], null];
         }
-        if (!is_array($manifest['files'] ?? null) || !array_is_list($manifest['files'])) {
+        if (!is_array($manifest['files'] ?? null) || !array_is_list($manifest['files']) || count($manifest['files']) > Zip::LIMITS['entries']) {
             return [[422, ['ok' => false, 'reason' => 'manifest', 'problem' => 'files']], null];
         }
+        // Said back as they are only when they are what an export writes.
+        $of = in_array($manifest['of'] ?? null, ['draft', 'published'], true) ? $manifest['of'] : null;
+        $exported = is_string($manifest['exported'] ?? null) && preg_match('/^[0-9T:+-]{19,25}$/D', $manifest['exported']) === 1 ? $manifest['exported'] : null;
         $server = $this->server();
         $claimed = [self::MANIFEST => true, self::README => true];
         $ids = [];
@@ -539,7 +542,7 @@ final class SiteSource
                 $actions[] = [$it['file'], $it['state'], $it['id'] ?? null, $it['path'] ?? null, hash('sha256', $it['source'] ?? $it['bytes'] ?? '')];
             }
         }
-        return [null, ['hash' => hash('sha256', json_encode([$manifest['of'] ?? null, $actions], JSON_THROW_ON_ERROR)), 'of' => $manifest['of'] ?? null, 'exported' => $manifest['exported'] ?? null, 'items' => $items]];
+        return [null, ['hash' => hash('sha256', json_encode([$of, $actions], JSON_THROW_ON_ERROR)), 'of' => $of, 'exported' => $exported, 'items' => $items]];
     }
 
     /**
@@ -648,7 +651,7 @@ final class SiteSource
         $ids[$id] = true;
         $out['id'] = $id;
         if (is_string($item['title'] ?? null)) {
-            $out['title'] = $item['title'];
+            $out['title'] = mb_substr($item['title'], 0, 120);
         }
         if (!isset($byName[$file])) {
             return $out + ['state' => 'missing'];
