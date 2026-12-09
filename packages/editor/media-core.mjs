@@ -17,6 +17,13 @@ export const JPEG_QUALITY = 0.85;
 const STEP = 0.75;
 const STEPS = 4;
 
+/**
+ * The name a file is uploaded with ("name" of POST /api/media, media.md §2.2): its own name as the
+ * computer gave it, composed (a Mac gives "が" as two characters), so that the list finds it by the
+ * name typed. The server keeps what follows the last / or \, in one line.
+ */
+export const uploadName = (file) => String(file?.name ?? '').normalize('NFC');
+
 /** A GIF goes as it is, so that one that moves keeps moving (and over the limit, is refused). */
 export const keptAsItIs = (type) => type === 'image/gif';
 

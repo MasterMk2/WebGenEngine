@@ -13,6 +13,7 @@ require __DIR__ . '/../source/php/SourceFormat.php';
 require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
+require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Blog.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
@@ -32,6 +33,7 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
+require __DIR__ . '/Media.php';
 require __DIR__ . '/Zip.php';
 require __DIR__ . '/SiteSource.php';
 
@@ -689,6 +691,20 @@ check(($mi[$named($pdf, 'pdf')]['state'] ?? null) === 'kept' && ($mi[$named($pdf
 [$status, $res] = $mAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($mFiles)), 'plan' => $body['plan'] ?? '']);
 $written = array_map('basename', glob($m['dir'] . '/site/media/*') ?: []);
 check($written === [basename($named($used, 'png'))], 'put back: only the used one is in the site\'s media/: ' . json_encode($written));
+// The list of uploaded files (media.md): putting back sends no file's own name, so a site whose list
+// has no table keeps its database as it was; where there is one, the file is listed with its use.
+check($m['db']->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media'")->fetchColumn() === false, 'a site that never named an upload: putting a picture back makes no table "media"');
+$mm = makeSite($tmp . '/listed', ['name' => '合成の祭'], null);
+$mmAdmin = static fn (string $method, string $t, mixed $b = null): array => ($mm['as'])('admin', $method, $t, $b);
+$mmAdmin('POST', '/api/media', ['data' => base64_encode($png), 'name' => '合成のロゴ.png']);
+$mmAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[, $mmZip] = $mmAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$mmFiles = unzip($mmZip) + [$named($used, 'png') => $used, 'pages/pic.wge' => "<Image src=\"../" . $named($used, 'png') . "\" alt=\"合成\" />\n"];
+[, $body] = $mmAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($mmFiles))]);
+[, $res] = $mmAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($mmFiles)), 'plan' => $body['plan'] ?? '']);
+[$status, $list] = $mmAdmin('GET', '/api/media');
+$listed = array_values(array_filter($list['files'] ?? [], static fn ($f) => $f['file'] === basename($named($used, 'png'))));
+check($status === 200 && ($res['done'] ?? null) === 2 && count($listed) === 1 && $listed[0]['name'] === null && $listed[0]['pages'] === 1 && str_contains(json_encode($listed[0]['usedBy']), 'draft'), 'a site with the list: the picture put back is listed, without a name, used by the new page\'s draft: ' . json_encode($listed[0] ?? null, JSON_UNESCAPED_UNICODE));
 
 // Low-4: a page at a long address the editor allows, and two pages one file would hold, never stop the export.
 $l = makeSite($tmp . '/long', ['name' => '合成の祭', 'blogTitle' => '合成のブログ'], null);

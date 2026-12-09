@@ -10,6 +10,7 @@ require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
+require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
@@ -30,6 +31,8 @@ require __DIR__ . '/../source/php/Fonts.php';
 require __DIR__ . '/Editions.php';
 require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
+// SiteAdmin::open gives Api the uploaded files' list (media.md).
+require __DIR__ . '/Media.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -297,6 +300,9 @@ $ways = [
     ['GET', '/api/pages', 'edit'],
     ['GET', '/api/deleted-pages', 'edit'],
     ['POST', '/api/media', 'edit'],
+    // The uploaded files' list, and taking one nothing uses away (media.md §2.7).
+    ['GET', '/api/media', 'edit'],
+    ['POST', '/api/media/0123456789abcdef.png/delete', 'publish'],
     ['POST', '/api/pages/nopage/load', 'edit'],
     ['POST', '/api/pages/nopage/draft', 'edit'],
     ['POST', '/api/pages/draft-only/meta', 'edit'],

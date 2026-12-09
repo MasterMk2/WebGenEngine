@@ -53,10 +53,20 @@ final class Standalone
         ['GET', '#^/api/pages$#D', 'edit'],
         ['GET', '#^/api/deleted-pages$#D', 'edit'],
         ['POST', '#^/api/media$#D', 'edit'],
+        // The uploaded files, listed to be chosen again; one nothing uses taken away by those who
+        // publish, as it goes from the site at once for good (media.md §2.7). The file's name is
+        // Media::FILE written out, so that the table is read without Media.php.
+        ['GET', '#^/api/media$#D', 'edit'],
+        ['POST', '#^/api/media/[0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf)/delete$#D', 'publish'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:load|draft)$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/meta$#D', 'edit', 'publish'],
         ['GET', '#^/api/pages/' . self::PAGE . '/versions(?:/\d{1,9})?$#D', 'edit'],
         ['POST', '#^/api/pages/' . self::PAGE . '/(?:publish|undo-publish|delete|restore)$#D', 'publish'],
+        // A blog's categories and tags (taxonomy.md §2.7): seen by all who write and put on a post as its
+        // title is; made, changed and deleted by those who publish (a change writes the published posts).
+        ['GET', '#^/api/terms$#D', 'edit'],
+        ['POST', '#^/api/terms(?:/\d{1,9}(?:/delete)?)?$#D', 'publish'],
+        ['POST', '#^/api/pages/' . self::PAGE . '/terms$#D', 'edit', 'publish'],
         // The site's plugins, listed and turned on or off by admins (plugins.md §5).
         ['GET', '#^/api/plugins$#D', 'admin'],
         ['POST', '#^/api/plugins/' . Plugins::ID . '/(?:enable|disable)$#D', 'admin'],
@@ -106,6 +116,10 @@ final class Standalone
         ['POST', '#^/api/account/second-factor/(?:begin|confirm|recovery-codes|remove)$#D', 'signed-in'],
         ['POST', '#^/api/account/sessions/(?:' . Accounts::SESSION_ID . '/end|end-others)$#D', 'signed-in'],
         ['POST', '#^/api/users/' . Accounts::NAME . '/second-factor$#D', 'admin'],
+        // The security status and WebGenEngine's own files (Security.php, security-status.md): admins
+        // only. Moving a file aside and back asks the admin to confirm who they are, as §10.6.
+        ['GET', '#^/api/security(?:/summary)?$#D', 'admin'],
+        ['POST', '#^/api/security/quarantine(?:/[0-9a-f]{16}/restore)?$#D', 'admin'],
     ];
 
     /** On every answer. PHP's answers are never kept by a cache in front (requirements R6). */
@@ -125,7 +139,7 @@ final class Standalone
         'login-failed' => 'ユーザー名かパスワードが違います',
         'throttled' => 'ログインの失敗が続いたため、しばらく受け付けません。15 分ほど待ってから、もう一度試してください',
         'wrong-password' => '現在のパスワードが違います',
-        'invalid-name' => 'ユーザー名は、英小文字・数字・ハイフン・下線で 32 文字までにしてください（先頭は英小文字か数字）',
+        'invalid-name' => 'ユーザー名は、英小文字・数字・ハイフン・アンダースコアで 32 文字までにしてください（先頭は英小文字か数字）',
         'invalid-role' => '役割は、管理者・編集者・書き手から選んでください',
         'exists' => 'そのユーザー名はすでに使われています',
         'no-user' => 'そのユーザーはいません',
@@ -140,17 +154,17 @@ final class Standalone
         'no-passphrase' => 'サーバーにセットアップ用パスフレーズのファイルがありません。サーバー管理者が、WebGenEngine のデータのフォルダに first-admin.txt を置いてください',
         'passphrase-short' => 'セットアップ用パスフレーズが短すぎます（' . self::MIN_PASSPHRASE . ' 文字以上）。サーバー管理者がファイルを書き直してください',
         'wrong-passphrase' => 'セットアップ用パスフレーズが違います',
-        'code-needed' => '認証アプリに表示されている 6 桁の数字を入力してください。スマートフォンが手元に無いときは、バックアップコードを入力します',
-        'code-failed' => 'コードが違います。アプリの数字は 30 秒ごとに変わるので、いま表示されている数字を入力してください。バックアップコードは 1 つにつき 1 回しか使えません',
+        'code-needed' => '認証アプリに表示されている 6 桁の確認コードを入力してください。スマートフォンが手元にないときは、バックアップコードを入力します',
+        'code-failed' => '確認コードが違います。確認コードは 30 秒ごとに変わるため、いま表示されている確認コードを入力してください。バックアップコードは 1 つにつき 1 回しか使えません',
         'enroll' => 'このサイトでは 2 段階認証が必須です。続けるには、「アカウント」の画面で 2 段階認証を設定してください',
         'no-pending' => '設定の途中の情報がありません。はじめからやり直してください',
         'no-second-factor' => '2 段階認証を設定していません',
         'second-factor-required' => 'このサイトでは 2 段階認証が必須のため、無効にできません。機種変更のときは「再設定」を使ってください',
         'no-session' => 'そのログインはすでに終了しています',
         'current-session' => 'いま使っているこの画面のログインは、「ログアウト」で終了してください',
-        'code-locked' => 'コードの間違いが続いたため、認証アプリの数字は受け付けていません。バックアップコードを入力してください（無ければ管理者に 2 段階認証を無効にしてもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変更してください',
-        'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、そのコードも）をもう一度確認します',
-        'current-code-failed' => '現在の 2 段階認証のコード（認証アプリの 6 桁、またはバックアップコード）を入力してください。違っているか、入力されていません',
+        'code-locked' => '確認コードの間違いが続いたため、認証アプリの確認コードは受け付けていません。バックアップコードを入力してください（無ければ管理者に 2 段階認証を無効にしてもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変更してください',
+        'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、確認コードも）をもう一度確認します',
+        'current-code-failed' => '確認コードが違うか、入力されていません。認証アプリの 6 桁の確認コードか、バックアップコードを入力してください',
     ];
     private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403];
 
@@ -235,6 +249,8 @@ final class Standalone
         private readonly ?Plugins $plugins = null,
         /** The site's source as a zip, taken out and put back (site-export.md); null: those ways are not here */
         private readonly ?SiteSource $siteSource = null,
+        /** The security status (security-status.md); null: those ways answer 404 */
+        private readonly ?Security $security = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -560,6 +576,17 @@ final class Standalone
                     }
                 }
             }
+            return self::json($status, $reply);
+        }
+        // The security status (security-status.md): moving a file aside or back is weighty (§10.6).
+        if ($target === '/api/security' || str_starts_with($target, '/api/security/')) {
+            if ($this->security === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            if ($method === 'POST' && !$this->accounts->identityConfirmed((string) $token)) {
+                return self::failed('reauth', 403);
+            }
+            [$status, $reply] = $this->security->handle($method, $target, $body, (string) $account['name']);
             return self::json($status, $reply);
         }
         if (str_starts_with($target, '/api/')) {

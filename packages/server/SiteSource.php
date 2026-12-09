@@ -68,6 +68,17 @@ final class SiteSource
         'edition_visibility' => 'left',
         'stopped_pages' => 'left',
         'view_tickets' => 'left',
+        // A blog's categories and tags and which posts have them (taxonomy.md): not in a post's source,
+        // and set on their own screen (terms.html) and the editor's panel, as a post's title and date
+        // are; v0 neither writes them out nor puts them back (site-export.md §4.4, §13). A post made
+        // from a zip has none.
+        'terms' => 'left',
+        'post_terms' => 'left',
+        // The uploaded files' own names (media.md): the site's media/ folder is what there is, and a
+        // file put back is listed from it (site-export.md §4.3).
+        'media' => 'left',
+        // What the security status moved aside (security-status.md): the server's, not the site's.
+        'integrity_state' => 'left',
     ];
 
 
@@ -752,10 +763,20 @@ final class SiteSource
                     $media[$name] = true;
                 }
             }
+            // What is published and what will be at its time (Media::uses reads them too, with the
+            // versions of before: a file only those use is not added back).
             $q = $this->db->query('SELECT v.source FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published');
             while (($source = $q->fetchColumn()) !== false) {
                 foreach (self::mediaIn((string) $source) as $name) {
                     $media[$name] = true;
+                }
+            }
+            if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schedules'")->fetchColumn() !== false) {
+                $q = $this->db->query('SELECT source FROM schedules');
+                while (($source = $q->fetchColumn()) !== false) {
+                    foreach (self::mediaIn((string) $source) as $name) {
+                        $media[$name] = true;
+                    }
                 }
             }
             $deleted = [];

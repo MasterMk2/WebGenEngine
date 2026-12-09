@@ -4,14 +4,14 @@
 // Spec: docs/design/editor.md.
 import { createSourceFormat, SourceError, EditError } from '../source/js/source-format.mjs';
 import { createRenderer } from '../source/js/render.mjs';
-import { slotIndex, slotGuide, nearEdge, moveArgs } from './slots.mjs';
+import { slotIndex, slotGuide, nearEdge, moveArgs, slotGuides, placeAfterDrop, placeWords, alignGuide, dropWords } from './slots.mjs';
 import { inlineFromDom } from './inline-dom.mjs';
 import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
 import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, youtubeEmbedFrom } from './posts-core.mjs';
-import { base64Of, IMAGE_MAX, imageForUpload } from './media.mjs';
-import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
+import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
+import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
@@ -102,6 +102,12 @@ const fontsUi = await Promise.all([import('./design-core.mjs'), import('../sourc
 const insertUi = await Promise.all([import('./insert-menu.mjs'), import('./patterns.mjs')])
   .then(([menu, patterns]) => ({ menu, patterns }))
   .catch(() => null);
+// The uploaded files to choose again (docs/design/media.md): a module of its own, loaded so that a front
+// which passes the editor's files one by one, and not this one yet, leaves the fields as they were.
+const mediaUi = await import('./media-library.mjs').catch(() => null);
+// The layout check (docs/design/align.md §3): a module of its own, loaded the same way; without it the
+// toolbar's button stays hidden.
+const alignUi = await import('./align-core.mjs').catch(() => null);
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
   Stack: { type: 'Stack', props: { gap: 'md' }, children: [] },
@@ -258,9 +264,14 @@ function status(message, tone = '', actions = []) {
   })));
 }
 
-function describeError(e) {
+// `field` ({ name, words }): a value refused from a field of the settings is said by the field's name on
+// the screen, not by the source's attribute ("src には…" → "「埋め込むアドレス」には…").
+function describeError(e, field = null) {
   if (e instanceof SourceError) return `${e.line} 行 ${e.column} 列: ${e.message.replace(/^\S+ \(\d+:\d+\) /, '')}`;
-  if (e instanceof EditError) return e.message.replace(/^E_\w+ /, '');
+  if (e instanceof EditError) {
+    const words = e.message.replace(/^E_\w+ /, '');
+    return field && words.startsWith(`${field.name} `) ? `「${field.words}」${words.slice(field.name.length + 1)}` : words;
+  }
   return String(e?.message ?? e);
 }
 
@@ -324,8 +335,8 @@ function setSource(source, { fromGui = true, select } = {}) {
   render();
 }
 
-// Runs one edit operation on a fresh parse of the current source.
-function apply(op, select) {
+// Runs one edit operation on a fresh parse of the current source. `field`: see describeError.
+function apply(op, select, field = null) {
   // Typing not yet read (within the debounce) goes in first, so the GUI never overwrites it.
   if (textarea.value !== state.source) flushTyping();
   if (state.sourceError) {
@@ -343,7 +354,7 @@ function apply(op, select) {
     status('');
     return true;
   } catch (e) {
-    status(describeError(e), 'error');
+    status(describeError(e, field), 'error');
     return false;
   }
 }
@@ -396,6 +407,7 @@ function render() {
   ].join('\n');
   renderProps();
   renderBackdrop();
+  renderLayoutCheck();
   $('undo').disabled = state.undo.length === 0;
   $('redo').disabled = state.redo.length === 0;
 }
@@ -518,8 +530,8 @@ function addBox(cls, rect, text) {
 
 function addGuide(g, cls = '') {
   const line = document.createElement('div');
-  line.className = `guide ${cls}`;
   const vertical = g.x1 === g.x2;
+  line.className = `guide ${cls} ${vertical ? 'v' : 'h'}`;
   Object.assign(line.style, vertical
     ? { left: `${g.x1 - 1.5}px`, top: `${g.y1}px`, width: '3px', height: `${g.y2 - g.y1}px` }
     : { left: `${g.x1}px`, top: `${g.y1 - 1.5}px`, width: `${g.x2 - g.x1}px`, height: '3px' });
@@ -533,13 +545,19 @@ function drawOverlay(drag = null) {
   if (drag) {
     if (drag.target) {
       addBox('target', drag.target.rect);
+      // Every slot faintly and the group's alignment dashed, under the slot it snaps to (align.md §2).
+      for (const g of drag.hints?.slots ?? []) addGuide(g, 'slot');
+      for (const g of drag.hints?.lines ?? []) addGuide(g, 'align');
       addGuide(drag.target.guide);
     }
     const ghost = document.createElement('div');
     ghost.className = 'ghost';
-    ghost.textContent = drag.target ? `${NAMES[drag.type]} → ${NAMES[drag.target.type]}の ${drag.target.slot + 1} 番目` : `${NAMES[drag.type]}（ここには置けません）`;
+    ghost.textContent = drag.target ? drag.hints?.words ?? `${NAMES[drag.type]} → ${NAMES[drag.target.type]}の ${drag.target.slot + 1} 番目` : `${NAMES[drag.type]}（ここには置けません）`;
     Object.assign(ghost.style, { left: `${drag.point.x}px`, top: `${drag.point.y}px` });
     overlay.append(ghost);
+    // The words stay in the preview: near its right edge they go to the pointer's left.
+    const over = drag.point.x + 12 + ghost.offsetWidth - (overlay.clientWidth - 4);
+    if (over > 0) ghost.style.left = `${Math.max(-8, drag.point.x - over)}px`;
     return;
   }
   if (state.hover && !samePath(state.hover, state.selected)) {
@@ -586,7 +604,45 @@ function dropTarget(from, point) {
   // that shows where, when it has none yet.
   const head = containerEl.querySelector(':scope > .wge-details-summary')?.getBoundingClientRect();
   const area = head ? { left: rect.left, right: rect.right, top: head.bottom, bottom: rect.bottom } : rect;
-  return { parent, index, slot: k, type: node.type, rect, guide: slotGuide(axis, area, rects, k) };
+  return { parent, index, slot: k, type: node.type, rect, guide: slotGuide(axis, area, rects, k), el: containerEl, kids, rects, axis, area };
+}
+
+// What a drag shows besides the box and the line (align.md §2): every slot of the box, the line its
+// group lines blocks up on, and where the block will be, in words.
+function dragHints(from, t) {
+  const node = nodeAt(state.doc, t.parent);
+  const props = node.props ?? {};
+  const cs = t.el.ownerDocument.defaultView.getComputedStyle(t.el);
+  const px = (v) => parseFloat(v) || 0;
+  const room = {
+    left: t.rect.left + px(cs.borderLeftWidth) + px(cs.paddingLeft),
+    right: t.rect.right - px(cs.borderRightWidth) - px(cs.paddingRight),
+    top: t.rect.top + px(cs.borderTopWidth) + px(cs.paddingTop),
+    bottom: t.rect.bottom - px(cs.borderBottomWidth) - px(cs.paddingBottom),
+  };
+  const align = alignGuide(node.type, props, room);
+  const self = t.kids.findIndex((el) => el.dataset.wgePath === pathKey(from));
+  // A grid's rows and columns as shown: one column on a phone's width, whatever its own number.
+  const shown = node.type === 'Grid' ? { columns: String(cs.gridTemplateColumns.split(' ').filter(Boolean).length || props.columns) } : props;
+  const words = dropWords({
+    name: blockName(nodeAt(state.doc, from)),
+    container: blockName(node),
+    align: align.words,
+    place: placeWords(node.type, shown, placeAfterDrop(t.slot, self)),
+    stays: Boolean(moveArgs(from, t.parent, t.index).noop),
+  });
+  return { slots: slotGuides(t.axis, t.area, t.rects), lines: align.lines, words };
+}
+
+// A block as the drag and the layout check name it: a card or a notice by its look, a row by its direction.
+function blockName(node) {
+  if (!node) return '';
+  if (node.type === 'Stack') {
+    if (node.props?.surface === 'card' || node.props?.surface === 'accent') return PRESET_NAMES.Card;
+    if (node.props?.surface === 'notice') return PRESET_NAMES.Notice;
+    if (node.props?.direction === 'horizontal') return '横並びのグループ';
+  }
+  return NAMES[node.type] ?? node.type;
 }
 
 let pointer = null;
@@ -648,7 +704,7 @@ overlay.addEventListener('pointermove', (e) => {
   }
   const type = nodeAt(state.doc, pointer.drag).type;
   pointer.target = dropTarget(pointer.drag, point);
-  drawOverlay({ type, point, target: pointer.target });
+  drawOverlay({ type, point, target: pointer.target, hints: dragHints(pointer.drag, pointer.target) });
 });
 
 overlay.addEventListener('pointerup', (e) => {
@@ -1287,6 +1343,16 @@ function fillLinkBox(href) {
       picker.input.focus();
     });
     actions.append(button('PDF を選択…', () => file.click()), file);
+    // A PDF uploaded before (media.md §4.2): put in the box, set with the box's own button as one sent now.
+    if (mediaUi) {
+      actions.append(button('メディアから選択…', async (e) => {
+        const chosen = await mediaUi.chooseMedia({ kind: 'document', current: picker.read(), opener: e.currentTarget });
+        if (!chosen) return;
+        picker.set(chosen.src);
+        status('PDF を選択しました。「' + ok.textContent + '」で設定します', 'ok');
+        picker.input.focus();
+      }));
+    }
   }
   if (existing) actions.append(button('リンクを解除', removeLink));
   actions.append(button('キャンセル', () => closeLinkBox(true)));
@@ -2237,6 +2303,11 @@ function moveBy(delta) {
 }
 
 let propsKey = null;
+// A blog post's categories and tags in the right panel (terms-panel.mjs, taxonomy.md §6.1); null elsewhere.
+let termsBox = null;
+// Whether they are open from the toolbar instead (set by the popover's toggle: a browser without the
+// Popover API never opens it, and nothing here asks it about :popover-open).
+let termsInPopover = false;
 
 function renderProps() {
   renderBlockbar();
@@ -2250,9 +2321,12 @@ function renderProps() {
   propsKey = key;
   panel.replaceChildren();
   if (!node) {
+    // A blog post's categories and tags, while nothing is selected (taxonomy.md §6.1), unless they
+    // are open from the toolbar (one element, in one place at a time).
+    if (termsBox && !termsInPopover) panel.append(termsBox.element);
     const p = document.createElement('p');
     p.className = 'empty';
-    p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと出る ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと出る ＋ で部品を追加できます。';
+    p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと表示される ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと表示される ＋ で部品を追加できます。';
     panel.append(p);
     return;
   }
@@ -2270,8 +2344,8 @@ function renderProps() {
   for (const attr of comp.attributes) {
     // A field shows what its kind uses (forms.md).
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
-    const set = (value) => apply((doc) => sf.edit.setProp(doc, path, attr.name, value), path);
     const words = ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
+    const set = (value) => apply((doc) => sf.edit.setProp(doc, path, attr.name, value), path, { name: attr.name, words });
     // A link's address (a button, a menu's item, a picture's): the site's pages to choose from (site.md §6.2).
     if (attr.name === 'href' && attr.type === 'url' && linkChoicesNow) {
       const picker = linkPicker({ id: `f-${attr.name}`, value: node.props[attr.name], choices: linkChoicesNow, optional: !attr.required, onChange: (v) => set(v === '' && !attr.required ? null : v) });
@@ -2300,7 +2374,7 @@ function renderProps() {
     panel.append(actions);
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'セルの文字は、プレビューのセルをクリックしてそのまま入力できます。行やセルを 1 つ追加するときは、選ぶと出る ＋ を使います。表を選んで「スマホ表示での形」を「項目名の下に内容を並べる」にすると、スマートフォンでは行ごとに見出しの下に内容を表示します。';
+    note.textContent = 'セルの文字は、プレビューのセルをクリックしてそのまま入力できます。行やセルを 1 つ追加するときは、選ぶと表示される ＋ を使います。表を選んで「スマホ表示での形」を「項目名の下に内容を並べる」にすると、スマートフォンでは行ごとに見出しの下に内容を表示します。';
     panel.append(note);
   }
   // What the site must have for each way a list is shown (data.md §9.2): said where it is chosen.
@@ -2427,6 +2501,7 @@ function flushTyping() {
     state.sourceError = e;
     frameWrap.classList.add('stale');
     status(`ソースのエラー（${describeError(e)}）。プレビューは最後に正しく読めた内容のままです`, 'error');
+    renderLayoutCheck();
     return;
   }
   commit(text);
@@ -2545,6 +2620,8 @@ function showSaveState(kind) {
   el.textContent = text;
   el.className = `save-state ${kind === 'failed' || kind === 'blocked' || kind === 'conflict' ? 'error' : ''}`;
   $('view-site').hidden = !serverMode || saving.publishedSource === null;
+  // Published or taken back: who may change the post's categories and tags, and what it says.
+  termsBox?.update();
   // Text being written counts as a change, so "公開" can be pressed without leaving it first;
   // the press saves the text and then publishes it.
   // A site's page with a new path is published again to move it, even with the same content (site.md §3).
@@ -2815,24 +2892,35 @@ function uploadControl(path) {
       status('画像が大きすぎます（2.5MB まで）。小さくしてから選んでください', 'error');
       return;
     }
-    const res = await postJson('../api/media', { data: await base64Of(blob) });
+    const res = await postJson('../api/media', { data: await base64Of(blob), name: uploadName(file) });
     if (!res.ok) {
       const why = { 'not-image': 'この画像は使えません。JPEG・PNG・WebP・GIF の画像を選んでください', 'too-large': '画像が大きすぎます（2.5MB まで）' }[res.reason];
       status(serverMessage(res, why ?? '画像をアップロードできませんでした。もう一度選んでください'), 'error');
       return;
     }
-    // The size the server read keeps room for the picture before it loads; a size left from
-    // the picture this one replaces would be wrong, so it goes when none comes back.
-    const size = (v) => (Number.isInteger(v) && v >= 1 && v <= 20000 ? String(v) : null);
-    apply((doc) => {
-      sf.edit.setProp(doc, path, 'src', res.src);
-      sf.edit.setProp(doc, path, 'width', size(res.width));
-      sf.edit.setProp(doc, path, 'height', size(res.height));
-    }, path);
-    status('画像を挿入しました。代替テキストも入力してください', 'ok');
+    putImage(path, res);
   });
   wrap.append(button('画像を選択…', () => input.click()), input);
+  // One uploaded before (media.md §4.2): chosen as an upload's answer, its size with it.
+  if (mediaUi) {
+    wrap.append(button('メディアから選択…', async (e) => {
+      const chosen = await mediaUi.chooseMedia({ kind: 'image', current: nodeAt(state.doc, path)?.props?.src ?? '', opener: e.currentTarget });
+      if (chosen) putImage(path, chosen);
+    }));
+  }
   return wrap;
+}
+
+// An uploaded picture into an Image block. The size the server read keeps room for the picture before
+// it loads; a size left from the picture this one replaces would be wrong, so it goes when none comes.
+function putImage(path, res) {
+  const size = (v) => (Number.isInteger(v) && v >= 1 && v <= 20000 ? String(v) : null);
+  apply((doc) => {
+    sf.edit.setProp(doc, path, 'src', res.src);
+    sf.edit.setProp(doc, path, 'width', size(res.width));
+    sf.edit.setProp(doc, path, 'height', size(res.height));
+  }, path);
+  status('画像を挿入しました。代替テキストも入力してください', 'ok');
 }
 
 // Sends a PDF; its answer ({ src }), or null after saying why it was not taken.
@@ -2842,7 +2930,7 @@ async function sendPdf(file) {
     return null;
   }
   status('PDF をアップロードしています…');
-  const res = await postJson('../api/media', { data: await base64Of(file), kind: 'document' });
+  const res = await postJson('../api/media', { data: await base64Of(file), kind: 'document', name: uploadName(file) });
   if (!res.ok) {
     const why = { 'not-pdf': 'この形式は使えません。PDF を選んでください', 'too-large': 'PDF が大きすぎます（2.5MB まで）' }[res.reason];
     status(serverMessage(res, why ?? 'PDF をアップロードできませんでした。もう一度選んでください'), 'error');
@@ -2867,18 +2955,16 @@ function documentControl(path) {
     if (!file) return;
     const res = await sendPdf(file);
     if (!res) return;
-    // Read now: the panel is not rebuilt when only the words change, so a node kept from
-    // when it was built could still say "ボタン" after the writer has retyped them.
-    const node = nodeAt(state.doc, path);
-    const plain = node?.type === 'Button' && node.children?.length === 1 && node.children[0].type === 'text' && node.children[0].value === 'ボタン';
-    const label = file.name.replace(/\.pdf$/i, '').trim();
-    apply((doc) => {
-      sf.edit.setProp(doc, path, 'href', res.src);
-      if (plain && label) sf.edit.setInline(doc, path, [{ type: 'text', value: `${label}（PDF）` }]);
-    }, path);
-    status(plain && label ? 'PDF をリンクしました。ボタンの文字はファイル名から付けています。プレビューで編集できます' : 'PDF をリンクしました。ボタンを押すと、この PDF が開きます', 'ok');
+    putPdf(path, res.src, file.name);
   });
   wrap.append(button('PDF を選択…', () => input.click()), input);
+  // One uploaded before (media.md §4.2), named after the name it was uploaded with, as one sent now.
+  if (mediaUi) {
+    wrap.append(button('メディアから選択…', async (e) => {
+      const chosen = await mediaUi.chooseMedia({ kind: 'document', current: nodeAt(state.doc, path)?.props?.href ?? '', opener: e.currentTarget });
+      if (chosen) putPdf(path, chosen.src, chosen.name ?? '');
+    }));
+  }
   // Below the row, not beside the button, so it reads as one paragraph.
   const note = document.createElement('p');
   note.className = 'note';
@@ -2888,14 +2974,29 @@ function documentControl(path) {
   return all;
 }
 
+// A PDF into a Button: its href, and a button still saying the template's "ボタン" named after the file.
+function putPdf(path, src, fileName) {
+  // Read now: the panel is not rebuilt when only the words change, so a node kept from
+  // when it was built could still say "ボタン" after the writer has retyped them.
+  const node = nodeAt(state.doc, path);
+  const plain = node?.type === 'Button' && node.children?.length === 1 && node.children[0].type === 'text' && node.children[0].value === 'ボタン';
+  const label = fileName.replace(/\.pdf$/i, '').trim();
+  apply((doc) => {
+    sf.edit.setProp(doc, path, 'href', src);
+    if (plain && label) sf.edit.setInline(doc, path, [{ type: 'text', value: `${label}（PDF）` }]);
+  }, path);
+  status(plain && label ? 'PDF をリンクしました。ボタンの文字はファイル名から付けています。プレビューで編集できます' : 'PDF をリンクしました。ボタンを押すと、この PDF が開きます', 'ok');
+}
+
 // Shown when an answer did not come from the API (requirements §3.3: a WAF on rental servers).
 const WAF_HELP = 'サーバーの防御機能（WAF）が保存を止めた可能性があります。サーバーの管理画面で、この管理画面のアドレスを WAF の対象から除外してください。書いた内容はこの画面に残っています。';
 // The words for this page when it was deleted from the list (posts-core.mjs).
 const deletedHelp = () => deletedWords({ site: siteMode, blog: ping?.blog === true, post: postInSite, id: pageId, types: dataTypes.length > 0 });
 
-function showConflict() {
+// `publishing`: "公開" was pressed; it says that nothing was published and to press it again after.
+function showConflict(publishing = false) {
   showSaveState('conflict');
-  status('このページは別の画面でも編集され、そちらが先に保存されました。どちらを残しますか', 'error', [
+  status(publishing ? '別の画面でこのページが先に保存されたため、公開しませんでした。どちらの内容を残すか選んでから、もう一度「公開」を押してください' : 'このページは別の画面でも編集され、そちらが先に保存されました。どちらを残しますか', 'error', [
     { label: 'そちらを読み込む', run: takeTheirs },
     { label: 'こちらで上書きする', run: keepMine },
   ]);
@@ -2958,12 +3059,30 @@ async function publish() {
   }
   if (stopForPlaceholders('公開')) return;
   await saveNow();
-  if (saving.conflict || state.source !== saving.savedSource) {
+  // Pressed again before choosing: the choice stays offered (not words without its buttons).
+  if (saving.conflict) {
+    showConflict(true);
+    return;
+  }
+  if (state.source !== saving.savedSource) {
     status(saving.closed ?? '保存できていないため、公開できません', 'error');
     return;
   }
   const source = state.source;
-  const res = await store.publish(saving.revision);
+  let res = await store.publish(saving.revision);
+  // Saved in another tab since this one last saved (409 stale, with the draft there). The same text is
+  // published at its revision. Other text is chosen first, as when saving: the draft here then counts
+  // as not saved, so that keeping it sends it, and the next press publishes what is shown.
+  if (!res.ok && res.reason === 'stale' && typeof res.draft?.source === 'string' && Number.isInteger(res.draft.revision)) {
+    if (res.draft.source === source) {
+      Object.assign(saving, { revision: res.draft.revision, savedSource: source, savedAt: res.draft.savedAt ?? saving.savedAt });
+      res = await store.publish(saving.revision);
+    } else {
+      Object.assign(saving, { conflict: res.draft, savedSource: res.draft.source });
+      showConflict(true);
+      return;
+    }
+  }
   if (!res.ok) {
     if (res.reason === 'blocked') status(WAF_HELP, 'error');
     else if (res.reason === 'network') status('サーバーに接続できないため、公開できませんでした。接続を確認して、もう一度押してください', 'error');
@@ -3127,6 +3246,258 @@ $('history-toggle').addEventListener('click', () => {
   $('history-toggle').setAttribute('aria-pressed', String(!panel.hidden));
   renderHistory();
 });
+
+// ------------------------------------------------------------ layout check
+// The page's layout drift (docs/design/align.md §3, R5), in a list by the history: each finding with
+// a button that selects its block and one that fixes it, and a window that fixes many after showing
+// the page before and after. Every fix is one edit, so one undo takes it back. The list is made
+// again whenever the source changes; a button finds its finding again in the page as it is then.
+
+// A value in the screen's words; null is none set.
+function alignValueWords(type, attr, value) {
+  if (value === null) return '指定なし';
+  if (attr === 'columns') return `${value} 列`;
+  const def = components.get(type)?.attributes.find((a) => a.name === attr);
+  return VALUES_OF[attr]?.[value] ?? (def?.type === 'space' ? SPACE_WORDS[value] ?? value : VALUES[value] ?? value);
+}
+const ALIGN_WORDS = {
+  name: (type, node) => blockName(node ?? { type }),
+  attr: (type, attr) => ATTRS_OF[type]?.[attr] ?? ATTRS[attr] ?? attr,
+  value: alignValueWords,
+};
+
+let layoutKey = null;
+const layoutFindings = () => (alignUi && !state.sourceError && state.doc ? alignUi.findDrifts(schema, state.doc) : []);
+
+function renderLayoutCheck() {
+  const toggle = $('layout-toggle');
+  if (!alignUi || !toggle) return;
+  const found = layoutFindings();
+  toggle.querySelector('.count').textContent = found.length > 0 ? String(found.length) : '';
+  toggle.setAttribute('aria-label', found.length > 0 ? `レイアウトのチェック（${found.length} 件）` : 'レイアウトのチェック');
+  const panel = $('layout-check');
+  if (panel.hidden) {
+    layoutKey = null;
+    return;
+  }
+  // Rebuilt only when what it shows changes: ending a text edit renders on pointerdown, before the click lands.
+  const key = JSON.stringify([Boolean(state.sourceError), found.map((f) => [f.key, f.value, f.to, f.excerpt])]);
+  if (key === layoutKey) return;
+  layoutKey = key;
+  const h = document.createElement('h2');
+  h.textContent = 'レイアウトのチェック';
+  const note = document.createElement('p');
+  note.className = 'note';
+  note.textContent = '公開ページで揃わない所や、余分な空白になる所を一覧にします。修正は揃え方・間隔の指定か削除で行い、元に戻す（Ctrl+Z）で戻せます。';
+  const empty = (words) => Object.assign(document.createElement('p'), { className: 'empty', textContent: words });
+  if (state.sourceError) {
+    panel.replaceChildren(h, empty('ソースのエラーを修正すると、チェックできます。'));
+    return;
+  }
+  if (found.length === 0) {
+    panel.replaceChildren(h, note, empty('配置のずれは見つかりませんでした。'));
+    return;
+  }
+  const list = document.createElement('ol');
+  for (const f of found) {
+    const li = document.createElement('li');
+    const words = alignUi.driftWords(f, ALIGN_WORDS);
+    const text = document.createElement('span');
+    const fix = document.createElement('span');
+    fix.className = 'note';
+    fix.textContent = words.fix;
+    text.append(words.what, fix);
+    // Pointing at a finding outlines its block in the preview.
+    const show = (on) => {
+      state.hover = on ? f.path : null;
+      drawOverlay();
+    };
+    li.addEventListener('pointerenter', () => show(true));
+    li.addEventListener('pointerleave', () => show(false));
+    li.addEventListener('focusin', () => show(true));
+    li.addEventListener('focusout', () => show(false));
+    li.append(text, button('選択', () => selectFinding(f.key)), button('修正', () => fixFinding(f.key)));
+    list.append(li);
+  }
+  const all = button('まとめて修正…', openFixAll);
+  all.className = 'fix-all';
+  panel.replaceChildren(h, note, list, all);
+}
+
+// The finding of `key` in the page as it is now, or null with the list made again. Source typed and
+// not read yet (within the debounce) is read first, so the finding is of the source that will be edited.
+function currentFinding(key) {
+  if (textarea.value !== state.source) flushTyping();
+  const f = alignUi.findingOf(layoutFindings(), key);
+  if (!f) {
+    layoutKey = null;
+    renderLayoutCheck();
+    status('ページが変わったため、一覧を更新しました');
+  }
+  return f;
+}
+
+function selectFinding(key) {
+  const f = currentFinding(key);
+  if (!f) return;
+  selectOnly(f.path);
+  elementFor(f.path)?.scrollIntoView({ block: 'center' });
+}
+
+const removesBlock = (f) => f.kind === 'empty-box' || f.kind === 'empty-text';
+
+// Fixes the findings of `keys` in the tree being edited, found again in it: never by a path from
+// another version of the page. All or none: one not there any more stops the edit.
+function fixInDoc(doc, keys) {
+  const now = alignUi.findDrifts(schema, doc);
+  const picked = keys.map((k) => alignUi.findingOf(now, k));
+  if (picked.some((f) => !f)) throw new Error('ページが変わったため、修正しませんでした。一覧を確認してから、もう一度押してください');
+  alignUi.applyFixes(sf, doc, picked);
+}
+
+function fixFinding(key) {
+  const f = currentFinding(key);
+  if (!f) return;
+  const name = blockName(f.node);
+  // The row goes with the fix: the focus moves on to the next finding's 修正 (or the list's button).
+  const panel = $('layout-check');
+  const focused = panel.contains(document.activeElement);
+  const at = layoutFindings().findIndex((x) => x.key === key);
+  if (apply((doc) => fixInDoc(doc, [key]), removesBlock(f) ? null : f.path)) {
+    status(`${name}を${removesBlock(f) ? '削除' : '修正'}しました`, 'ok', { label: '元に戻す', run: undo });
+    if (focused) {
+      const rows = panel.querySelectorAll('li');
+      const next = rows[Math.min(at, rows.length - 1)]?.querySelector('button:last-of-type');
+      (next ?? $('layout-toggle')).focus();
+    }
+  }
+}
+
+// The page as it is or would be after the fixes, for the window: drawn as the preview draws it, with
+// the blocks that change outlined (blue) and those that go (red, dashed). Nothing in it can be pressed.
+function fixPreviewHtml(doc, changed, removed) {
+  const mark = (paths, rule) => paths.map((p) => `[data-wge-path="${pathKey(p)}"] { ${rule} }`).join('\n');
+  return [
+    `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
+    fontsUi?.fontLinks(theme) ?? '',
+    `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}`,
+    'body { padding-top: 16px; } [data-wge-path] { cursor: default; } a, button, input, select, textarea, summary { pointer-events: none; }',
+    mark(changed, 'outline: 3px solid #0b57d0; outline-offset: 2px;'),
+    mark(removed, 'outline: 3px dashed #b3261e; outline-offset: 2px;'),
+    '</style></head><body><main class="wge-page" data-wge-path="">',
+    renderer.renderFragment(doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel }),
+    '</main></body></html>',
+  ].join('\n');
+}
+
+// "まとめて修正" (align.md §3.3): what will be fixed, chosen in a list, and the page before and after,
+// before anything changes. The page is not touched until 適用, which is one edit.
+function openFixAll() {
+  if (textarea.value !== state.source) flushTyping();
+  const found = layoutFindings();
+  if (found.length === 0) return;
+  const source = state.source;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'align-dialog';
+  dialog.setAttribute('aria-labelledby', 'align-dialog-title');
+  const h = Object.assign(document.createElement('h2'), { id: 'align-dialog-title', textContent: 'まとめて修正' });
+  const note = Object.assign(document.createElement('p'), { className: 'note', textContent: '修正する項目を選び、修正前と修正後のページを見比べてから適用します。ほかの部品に揃える修正は、多い方に合わせる推定なので、選んだときだけ行います。適用したあとも、元に戻す（Ctrl+Z）1 回で戻せます。' });
+  const list = document.createElement('ul');
+  list.className = 'align-choices';
+  const boxes = found.map((f, i) => {
+    const words = alignUi.driftWords(f, ALIGN_WORDS);
+    const li = document.createElement('li');
+    const label = document.createElement('label');
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: alignUi.chosenAtFirst(f), id: `align-choice-${i}` });
+    label.htmlFor = box.id;
+    const fix = Object.assign(document.createElement('span'), { className: 'note', textContent: words.fix });
+    label.append(words.what, fix);
+    li.append(box, label);
+    list.append(li);
+    return box;
+  });
+  const views = document.createElement('div');
+  views.className = 'group';
+  views.setAttribute('role', 'group');
+  views.setAttribute('aria-label', 'プレビュー');
+  const before = button('修正前', () => show('before'));
+  const after = button('修正後', () => show('after'));
+  views.append(before, after);
+  const frameEl = Object.assign(document.createElement('iframe'), { title: 'まとめて修正のプレビュー' });
+  frameEl.setAttribute('sandbox', 'allow-same-origin');
+  const diff = Object.assign(document.createElement('p'), { className: 'align-diff' });
+  diff.setAttribute('aria-live', 'polite');
+  const actions = document.createElement('div');
+  actions.className = 'align-actions';
+  const go = button('適用', () => applyChosen(), 'primary');
+  actions.append(go, button('キャンセル', () => dialog.close()));
+  dialog.append(h, note, list, views, frameEl, diff, actions);
+
+  let view = 'after';
+  let plan = null;
+  const chosen = () => found.filter((_, i) => boxes[i].checked);
+  function show(which) {
+    view = which;
+    before.setAttribute('aria-pressed', String(which === 'before'));
+    after.setAttribute('aria-pressed', String(which === 'after'));
+    const keep = chosen().filter((f) => !removesBlock(f)).map((f) => f.path);
+    frameEl.srcdoc = which === 'after' ? fixPreviewHtml(plan.doc, plan.changed, []) : fixPreviewHtml(sf.parse(source), keep, plan.removed);
+  }
+  function update() {
+    const doc = sf.parse(source);
+    const done = alignUi.applyFixes(sf, doc, chosen());
+    plan = { doc, ...done, source: sf.serialize(doc) };
+    const n = chosen().length;
+    go.disabled = n === 0;
+    const d = changedLines(source, plan.source);
+    diff.textContent = n === 0 ? '修正する項目を選んでください。' : `${n} 件を修正します。ソースの変更: −${d.removed} 行 +${d.added} 行`;
+    show(view);
+  }
+  // The first block that changes, in sight (the empty frame's own load, on being put in, comes first).
+  frameEl.addEventListener('load', () => {
+    if (!plan) return;
+    const paths = view === 'after' ? plan.changed : [...plan.removed, ...chosen().filter((f) => !removesBlock(f)).map((f) => f.path)].sort(alignUi.comparePaths);
+    const el = paths.length > 0 ? frameEl.contentDocument?.querySelector(`[data-wge-path="${pathKey(paths[0])}"]`) : null;
+    // Scrolled in the frame alone: scrollIntoView would scroll the window and the editor too.
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const win = frameEl.contentWindow;
+      win.scrollTo(0, Math.max(0, win.scrollY + r.top - (win.innerHeight - Math.min(r.height, win.innerHeight)) / 2));
+    }
+  });
+  function applyChosen() {
+    const picked = chosen();
+    dialog.close();
+    if (picked.length === 0) return;
+    if (textarea.value !== state.source) flushTyping();
+    // What was previewed is what is applied: not over a page changed since.
+    if (state.source !== source) {
+      status('ページが変わったため、適用しませんでした。もう一度「まとめて修正…」を開いてください', 'error');
+      return;
+    }
+    if (apply((doc) => fixInDoc(doc, picked.map((f) => f.key)), null)) {
+      status(`${picked.length} 件を修正しました`, 'ok', { label: '元に戻す', run: undo });
+      // The button that opened the window was made again with the list: the focus goes to the list.
+      ($('layout-check').querySelector('.fix-all') ?? $('layout-toggle')).focus();
+    }
+  }
+  for (const box of boxes) box.addEventListener('change', update);
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  update();
+  dialog.showModal();
+  boxes[0].focus();
+}
+
+if (alignUi && $('layout-toggle')) {
+  $('layout-toggle').hidden = false;
+  $('layout-toggle').addEventListener('click', () => {
+    const panel = $('layout-check');
+    panel.hidden = !panel.hidden;
+    $('layout-toggle').setAttribute('aria-pressed', String(!panel.hidden));
+    renderLayoutCheck();
+  });
+}
 
 // ---------------------------------------------------------------- toolbar
 
@@ -3356,3 +3727,30 @@ if (serverMode) scheduling = await scheduleInEditor({ pageId, revision: () => sa
 // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
 // pass its files leaves the editor as it was.
 if (serverMode) review = await import('./review.mjs').then((m) => m.editorReview({ pageId, status, ready: readyToAsk, source: () => state.source })).catch(() => null);
+// A blog post's categories and tags (taxonomy.md §6.1), as the requests' module: none where the server
+// (or a front) does not answer their list. A writer may change a published post's no more than its title.
+if (serverMode && ping.blog === true && !isPart(pageId) && (!siteMode || postInSite)) {
+  termsBox = await import('./terms-panel.mjs').then((m) => m.termsPanel({
+    pageId,
+    initial: page.meta?.terms,
+    status,
+    published: () => saving.publishedSource !== null,
+    canPublish: () => !Array.isArray(currentAccount()?.can) || currentAccount().can.includes('publish'),
+  })).catch(() => null);
+  if (termsBox) {
+    // Also from the toolbar, beside 説明文: on a narrow screen the right panel is below the preview
+    // with little room, and while a block is selected it shows the block's settings.
+    $('page-terms-open').hidden = false;
+    $('page-terms-pop').addEventListener('toggle', (event) => {
+      termsInPopover = event.newState === 'open';
+      if (termsInPopover) {
+        $('page-terms-pop').append(termsBox.element);
+      } else {
+        propsKey = null;
+        renderProps();
+      }
+    });
+    propsKey = null;
+    renderProps();
+  }
+}

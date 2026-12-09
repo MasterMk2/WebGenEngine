@@ -79,6 +79,7 @@ require __DIR__ . '/../source/php/Renderer.php';
 require __DIR__ . '/PageStore.php';
 require __DIR__ . '/Api.php';
 require __DIR__ . '/Blog.php';
+require __DIR__ . '/Taxonomy.php';
 require __DIR__ . '/Site.php';
 require __DIR__ . '/Data.php';
 require __DIR__ . '/Plugins.php';
@@ -99,6 +100,8 @@ require __DIR__ . '/StoppedPages.php';
 require __DIR__ . '/EditionVisibility.php';
 require __DIR__ . '/PrivateView.php';
 require __DIR__ . '/../source/php/Fonts.php';
+// The uploaded files listed to be chosen again, once the front passes their ways (media.md §6).
+require __DIR__ . '/Media.php';
 
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
@@ -336,7 +339,7 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     $backups = new Backups($edDb, $dataDir, $siteDir, $timeZone, daily: $dailyBackups);
     // Nothing takes what a contact form sends here (forms.md §8): a source with a form is neither saved
     // nor published, and the pages published with one before are written as forms that cannot send.
-    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved, moved: $moved, verification: $google['verification'] ?? null, analytics: $google['analytics'] ?? null);
+    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved, moved: $moved, verification: $google['verification'] ?? null, analytics: $google['analytics'] ?? null, media: new \WebGenEngine\Server\Media($edDb, $siteDir, static fn (): array => ['icon' => $get('icon'), 'image' => $get('image')]));
     return [
         'api' => $api,
         'backups' => $backups,

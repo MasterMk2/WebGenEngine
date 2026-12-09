@@ -99,7 +99,7 @@ test('a page refused or not answered is not opened, with the front’s words or 
   assert.deepEqual(opened.unavailable, { refused: { reason: 'unavailable', message: '保守のため止めています。' } });
   assert.deepEqual(opened.unavailableBare, { refused: { reason: 'unavailable', message: 'サーバーが一時的に使えません。しばらくしてから開き直してください。' } });
   assert.equal(opened.deleted.refused.reason, 'deleted');
-  assert.deepEqual(opened.storage, { refused: { reason: 'storage', message: 'サーバーの保存先を開けませんでした（storage）。開き直してください。' } });
+  assert.deepEqual(opened.storage, { refused: { reason: 'storage', message: 'サーバーの保存先を開けませんでした（エラーコード: storage）。開き直してください。' } });
   assert.deepEqual(opened.waf, { refused: { reason: 'blocked', message: 'サーバーの応答を読み込めませんでした。サーバーの防御機能（WAF）が止めた可能性があります。サーバーの管理画面で、この管理画面のアドレスを WAF の対象から除外してください。' } });
   assert.deepEqual(opened.network, { refused: { reason: 'network', message: 'サーバーに接続できませんでした。しばらくしてから開き直してください。' } });
   for (const o of Object.values(opened)) assert.equal(o.store, undefined);

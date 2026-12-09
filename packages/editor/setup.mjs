@@ -5,6 +5,7 @@
 
 import { call, said } from './session.mjs';
 import { cronPanel } from './operations-ui.mjs';
+import { HAND_OVER_KEY, handedPassphrase } from './setup-handoff.mjs';
 
 const $ = (id) => document.getElementById(id);
 let passphrase = '';
@@ -108,5 +109,25 @@ $('admin-form').addEventListener('submit', async (e) => {
   cron.setAttribute('aria-labelledby', 'setup-cron-title');
   cron.append(Object.assign(document.createElement('h2'), { id: 'setup-cron-title', textContent: '最後に：定期実行（cron）を登録' }));
   $('done').querySelector('a.link')?.before(cron);
+  if (res.enroll === true) {
+    // Until the second step is set up, the server answers nothing else (403 enroll): cron's state and
+    // command are read after it, on the admins' page and in the lists' line (operations-ui.mjs).
+    cron.append(Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: '2 段階認証を設定したあとに登録します。登録するコマンドは「バックアップと定期実行」の画面に表示されます（登録するまでは、一覧の画面の上にも案内が表示されます）。' }));
+    return;
+  }
   await cronPanel(cron, { untilRun: true });
 });
+
+// The passphrase the installer made, handed over in this tab only and within minutes
+// (docs/design/installer.md §10): put in, and on to the check of WebGenEngine's files, as if typed.
+let handed = null;
+try {
+  handed = handedPassphrase(sessionStorage.getItem(HAND_OVER_KEY), Date.now());
+  sessionStorage.removeItem(HAND_OVER_KEY);
+} catch {
+  handed = null;
+}
+if (handed && !$('check-form').hidden) {
+  $('setup-passphrase').value = handed;
+  $('check-form').requestSubmit();
+}
