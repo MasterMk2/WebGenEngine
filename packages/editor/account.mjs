@@ -59,7 +59,7 @@ async function load() {
     ? `設定済みです（${day(s.since)} から）。バックアップコードの残りは ${s.codesLeft} 個です。${s.codesLeft <= 3 ? '残りが少ないため、再発行してください。' : ''}`
     : s.required ? '未設定です。このサイトでは必須です。' : '未設定です。';
   // Wrong codes before the last right one: someone may know the password.
-  if (s.on && s.missed > 0) status('second-factor-status', `前回のログインまでに、誤ったコードの入力が ${s.missed} 回ありました。心当たりがなければ、パスワードを変更してください。`, 'error');
+  if (s.on && s.missed > 0) status('second-factor-status', `前回のログインまでに、誤った確認コードの入力が ${s.missed} 回ありました。心当たりがなければ、パスワードを変更してください。`, 'error');
   $('second-factor-begin').textContent = s.on ? '再設定（機種変更したとき）' : '設定する';
   $('codes-open').hidden = !s.on;
   $('remove-open').hidden = !s.on || s.required;
@@ -130,13 +130,16 @@ $('enroll-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const res = await send('/account/second-factor/confirm', { password: $('enroll-password').value, code: $('enroll-code').value, ...(state?.on ? { current: $('enroll-current').value } : {}) });
   if (!res.ok) {
-    status('second-factor-status', said(res, '有効にできませんでした。もう一度試してください。'), 'error');
+    // The new app's code: the server's words for a wrong code speak of backup codes too, which are made only after this.
+    status('second-factor-status', res.reason === 'code-failed' ? '確認コードが違います。確認コードは 30 秒ごとに変わるため、アプリにいま表示されている確認コードを入力してください。' : said(res, '有効にできませんでした。もう一度試してください。'), 'error');
     if (res.reason === 'wrong-password') $('enroll-password').select();
     else if (res.reason === 'current-code-failed' || res.reason === 'code-locked') $('enroll-current').select();
     else $('enroll-code').select();
     return;
   }
   closeForms();
+  // Set up: the line asking for it at the top goes.
+  $('enroll-note').hidden = true;
   status('second-factor-status', '2 段階認証を有効にしました。ほかの画面や端末はログアウトされました。', 'ok');
   showCodes(res.codes);
   await load();
@@ -314,9 +317,11 @@ function reauth(refusal) {
     const form = document.createElement('form');
     form.method = 'dialog';
     const title = Object.assign(document.createElement('h2'), { id: 'reauth-title', textContent: '本人確認' });
-    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: said(refusal, 'この操作の前に、パスワードをもう一度入力してください。') + ' 確認後 10 分間は、再入力せずに続けられます。' });
+    // The server's words end without "。" (as all its messages): one is put between the two sentences.
+    const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: `${said(refusal, 'この操作の前に、パスワードをもう一度入力してください。').replace(/。?$/, '。')}確認後 10 分間は、再入力せずに続けられます。` });
     const name = Object.assign(document.createElement('input'), { type: 'text', autocomplete: 'username', value: me.name, hidden: true });
-    const label = Object.assign(document.createElement('label'), { htmlFor: 'reauth-password', textContent: 'あなたのパスワード' });
+    // "現在のパスワード" as the server says when it is wrong; "あなたの" as it is not the other person's.
+    const label = Object.assign(document.createElement('label'), { htmlFor: 'reauth-password', textContent: 'あなたの現在のパスワード' });
     const password = Object.assign(document.createElement('input'), { id: 'reauth-password', type: 'password', autocomplete: 'current-password', required: true });
     const parts = [title, note, name, label, password];
     let code = null;

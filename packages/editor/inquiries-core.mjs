@@ -117,17 +117,20 @@ export function noticeLabel(state) {
   return '';
 }
 
+// The server's own words for the same reasons (FormNotices.php's MESSAGES), which the test button
+// shows in the same panel: the plain words, then for the server's administrator the setting
+// （設定名: …） or what PHP says （詳細: …） (wording.md, after §3.5).
 const NOT_READY = {
-  'no-from': '送信者のアドレスが未設定です（公開サイトのアドレスがドメイン名でないため）。サーバー管理者が設定（mailFrom）で送信者のアドレスを設定してください。',
-  'no-mail-function': 'このサーバーでは、PHP のメール送信機能（mail 関数）が無効になっています。サーバー管理者に相談してください。',
-  'no-sendmail': 'メール送信プログラム（sendmail）が設定されていません。サーバー管理者に相談してください。',
-  'no-sendmail-program': 'メール送信プログラム（sendmail）が見つかりません。サーバー管理者に相談してください。',
+  'no-from': 'このサーバーでは、現在メールを送信できません。送信者のアドレスが設定されていません（公開サイトのアドレスがドメイン名でないため）。サーバー管理者に、送信者のアドレスの設定を依頼してください（設定名: settings.php の mailFrom）',
+  'no-mail-function': 'このサーバーでは、現在メールを送信できません。サーバーのメール送信機能が無効になっています。サーバー管理者に相談してください（詳細: PHP の mail 関数が無効）',
+  'no-sendmail': 'このサーバーでは、現在メールを送信できません。メール送信プログラムが設定されていません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
+  'no-sendmail-program': 'このサーバーでは、現在メールを送信できません。メール送信プログラムが見つかりません。サーバー管理者に相談してください（設定名: PHP の sendmail_path）',
 };
 
 /** What the settings say when this server cannot send now, or '' when it can. */
 export function mailStateNote(mail) {
   if (!mail || mail.ready) return '';
-  return `このサーバーでは現在メールを送信できません。${NOT_READY[mail.reason] ?? NOT_READY['no-sendmail']}通知をオンにしても届きません。`;
+  return `${NOT_READY[mail.reason] ?? NOT_READY['no-sendmail']}。通知をオンにしても届きません。`;
 }
 
 /** How the last notice went, for the settings. */
