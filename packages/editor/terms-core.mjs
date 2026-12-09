@@ -1,0 +1,130 @@
+// A blog's categories and tags on the screens (docs/design/taxonomy.md §6): what the editor's panel,
+// the list of posts and terms.html decide without the DOM, tested by terms-core.test.mjs. The server
+// checks the same (Taxonomy.php); these say it before a request is sent.
+
+export const MAX_NAME = 80;
+export const MAX_DESCRIPTION = 300;
+export const MAX_ON_POST = { category: 20, tag: 50 };
+
+const CONTROL = /[\u0000-\u001f\u007f]/;
+const EDGES = /^[\s　]+|[\s　]+$/g;
+
+/** A name as the server takes it (Taxonomy::cleanName): one line, 1–80 characters, its spaces at either end taken off; null otherwise. */
+export function cleanName(text) {
+  if (typeof text !== 'string' || CONTROL.test(text)) return null;
+  const name = text.replace(EDGES, '');
+  return name === '' || [...name].length > MAX_NAME ? null : name;
+}
+
+/** A description as the server takes it: one line of 300 characters at most ("" is none); line ends typed become spaces. */
+export function cleanDescription(text) {
+  const one = String(text ?? '').replace(/[\r\n]+/g, ' ').replace(EDGES, '');
+  return CONTROL.test(one) || [...one].length > MAX_DESCRIPTION ? null : one;
+}
+
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * The tag names typed in one field: split at commas (, 、 ，) and line ends, a "#" in front taken off,
+ * those that are no name and repeated ones (in any case) left out.
+ */
+export function splitTagNames(text) {
+  const out = [];
+  for (const part of String(text ?? '').split(/[,、，\n]/)) {
+    const name = cleanName(part.replace(/^[\s　]*[#＃]+/, ''));
+    if (name !== null && !out.some((n) => same(n, name))) out.push(name);
+  }
+  return out;
+}
+
+/** The tag named `name` (in any case, as the server compares), or undefined. */
+export const tagNamed = (tags, name) => tags.find((t) => same(t.name, name));
+
+/** The category `id` and every category under it. */
+export function withDescendants(categories, id) {
+  const out = [id];
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const c of categories) {
+      if (c.parent != null && out.includes(c.parent) && !out.includes(c.id)) {
+        out.push(c.id);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
+/** How deep a category is drawn: the server's depth, as the list gives it in tree order. */
+const indent = (c) => '　'.repeat(Math.min(c.depth ?? 0, 6));
+
+/** The choices of the list's filter: all, each category (indented under its parent), and none. */
+export function filterChoices(categories) {
+  return [
+    { value: '', label: 'すべて' },
+    ...categories.map((c) => ({ value: String(c.id), label: `${indent(c)}${c.name}` })),
+    { value: 'none', label: 'カテゴリーなし' },
+  ];
+}
+
+/**
+ * The posts the list shows for a filter: "" all; "none" those with no category; a category's id
+ * those with it or one under it, as its page on the site lists them. A category no longer there
+ * shows all (the filter is then put back to all by the screen).
+ */
+export function filterPosts(posts, choice, categories) {
+  if (choice === '' || choice == null) return posts;
+  if (choice === 'none') return posts.filter((p) => (p.terms?.categories ?? []).length === 0);
+  const id = Number(choice);
+  if (!categories.some((c) => c.id === id)) return posts;
+  const ids = withDescendants(categories, id);
+  return posts.filter((p) => (p.terms?.categories ?? []).some((c) => ids.includes(c)));
+}
+
+/** Whether a filter still names something there ("" and "none" always do). */
+export const filterKnown = (choice, categories) => choice === '' || choice === 'none' || categories.some((c) => String(c.id) === choice);
+
+/** The names of a post's categories, in the order the list has them. */
+export function categoryNames(post, categories) {
+  const mine = post.terms?.categories ?? [];
+  return categories.filter((c) => mine.includes(c.id)).map((c) => c.name);
+}
+
+/** The parents a category may be given: none, or any other but those under it (and itself). */
+export function parentChoices(categories, id = null) {
+  const out = id === null ? [] : withDescendants(categories, id);
+  return [{ value: '', label: 'なし（一番上）' }, ...categories.filter((c) => !out.includes(c.id)).map((c) => ({ value: String(c.id), label: `${indent(c)}${c.name}` }))];
+}
+
+/**
+ * The tags offered under the tag field, never one the post has: those whose name has what is typed
+ * (any case), the start first; with nothing typed, the most used. At most `max`.
+ */
+export function tagSuggestions(tags, typed, chosen, max = 8) {
+  const free = tags.filter((t) => !chosen.includes(t.id));
+  const q = String(typed ?? '').replace(/^[\s　]*[#＃]+/, '').replace(EDGES, '').toLowerCase();
+  if (q === '') return [...free].sort((a, b) => (b.posts ?? 0) - (a.posts ?? 0)).slice(0, max);
+  const hits = free.filter((t) => t.name.toLowerCase().includes(q));
+  return [...hits.filter((t) => t.name.toLowerCase().startsWith(q)), ...hits.filter((t) => !t.name.toLowerCase().startsWith(q))].slice(0, max);
+}
+
+/** How many posts have it, as the list says it. */
+export const countLabel = (t) => ((t.posts ?? 0) === 0 ? '記事なし' : `記事 ${t.posts} 件（公開中 ${t.published ?? 0} 件）`);
+
+/** Where its page is on the site, from its root: /category/news/, or /blog/category/news/ in a site's blog. */
+export const addressShown = (term, inSite) => `/${inSite ? 'blog/' : ''}${term.address}`;
+
+/** The words for a refusal of the server, by its reason; undefined for one not of these. */
+export function termProblem(reason) {
+  return {
+    'invalid-name': '名前は 1 行・80 文字以内で入力してください。',
+    'name-taken': 'その名前はすでに使われています。カテゴリーは、同じ親カテゴリーの中で同じ名前にできません。',
+    'invalid-parent': 'その親カテゴリーは選べません。自分自身や、その下のカテゴリーは選べません。',
+    'invalid-description': '説明は 1 行・300 文字以内にしてください。',
+    'too-many': '作成できる数の上限（2,000）に達しました。使っていないものを削除してください。',
+    'reserved-id': 'アドレスが /category/ か /tag/ の記事があるため、カテゴリーとタグを作成できません。',
+    'not-found': 'すでに削除されています。',
+    'invalid-terms': '選んだカテゴリーかタグが削除されたか、数が上限（カテゴリー 20・タグ 50）を超えています。',
+    'not-post': 'カテゴリーとタグは、ブログの記事にだけ付けられます。',
+  }[reason];
+}
