@@ -5,10 +5,11 @@
 // no cookie, no answer changed.
 //
 // A notice is sent after what it tells of is committed (a sign-in, a request, a publishing), and
-// never takes that back: one that cannot be sent is recorded, not sent again. One person, one
-// message (no one sees another's address). What a notice says is fixed text, the site's name, a
-// page's title made one line, names and times: never a page's contents, a note or a reason, a
-// password, a code, a session.
+// never takes that back: one that cannot be sent is recorded, not sent again. With the entry's
+// Outbox it is sent once the answer is out (mail.md §22): only the code to confirm an address is
+// sent at once, since whether it went is the answer. One person, one message (no one sees
+// another's address). What a notice says is fixed text, the site's name, a page's title made one
+// line, names and times: never a page's contents, a note or a reason, a password, a code, a session.
 
 declare(strict_types=1);
 
@@ -42,9 +43,10 @@ final class Notices
     /**
      * Seconds of sending one request may spend: past it, or once a notice found the server not
      * answering (smtp-timeout, smtp-connect), the rest of the request is recorded as "not-tried"
-     * rather than each waiting in turn (the safety review, 2026-12-10).
+     * rather than each waiting in turn (the safety review, 2026-12-10). Sent after the answer, the
+     * same (mail.md §22.2).
      */
-    private const BUDGET_S = 15.0;
+    public const BUDGET_S = 15.0;
     /** Kinds of a notice about one's own account (toOwner): letters, digits and hyphens. */
     private const KIND = '/^[a-z][a-z0-9-]{0,31}$/D';
     private const PAGE = '[a-z0-9][a-z0-9-]{0,63}';
@@ -77,6 +79,8 @@ final class Notices
      * @param string $siteName in the subjects, so that people who look after several sites tell them apart
      * @param string $editorUrl where the editor is: its origin and folder, such as https://cms.example.com or https://example.com/cms
      * @param string $timeZone the site's (Schedules), for the times a notice says
+     * @param Outbox|null $outbox where the notices wait for the answer to be out (the entry's); null:
+     *     sent at once (the command line, and whatever has no one to send them after)
      */
     public function __construct(
         private readonly PDO $db,
@@ -86,6 +90,7 @@ final class Notices
         private readonly string $timeZone = 'Asia/Tokyo',
         ?\Closure $now = null,
         array $limits = [],
+        private readonly ?Outbox $outbox = null,
     ) {
         $this->limits = $limits + self::LIMITS;
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
@@ -200,7 +205,10 @@ final class Notices
             $this->db->prepare('DELETE FROM login_devices WHERE user = ?')->execute([$name]);
         }
         if ($row['address'] !== null) {
-            $this->trySend('changed', $name, (string) $row['address'], null, $this->subject('通知先のメールアドレスが削除されました'), $this->changedBody($name, false));
+            $address = (string) $row['address'];
+            $subject = $this->subject('通知先のメールアドレスが削除されました');
+            $body = $this->changedBody($name, false);
+            $this->afterAnswer(fn (): string => $this->trySend('changed', $name, $address, null, $subject, $body));
         }
         return [200, ['ok' => true] + $this->own($name), null];
     }
@@ -243,7 +251,10 @@ final class Notices
         // Else the next sign-in from here would be "new" (mail.md §12.1).
         $token = (int) $row['login'] === 1 ? $this->register($name, $device, $agent) : null;
         if ($row['address'] !== null && strtolower((string) $row['address']) !== strtolower((string) $row['pending'])) {
-            $this->trySend('changed', $name, (string) $row['address'], null, $this->subject('通知先のメールアドレスが変更されました'), $this->changedBody($name, true));
+            $address = (string) $row['address'];
+            $subject = $this->subject('通知先のメールアドレスが変更されました');
+            $body = $this->changedBody($name, true);
+            $this->afterAnswer(fn (): string => $this->trySend('changed', $name, $address, null, $subject, $body));
         }
         return [200, ['ok' => true] + $this->own($name), $token];
     }
@@ -279,8 +290,9 @@ final class Notices
      * turned off; for a passkey added, say, kind "passkey-added"): to the address they confirmed, with
      * what to do if it was not them and the way to the account page. $subject and $lines are fixed
      * words of the caller's (nothing someone typed). Counted as "changed" is (5 an hour a person, never
-     * held back by the site's hour). Call it once the change is committed: it never throws. Answers
-     * "sent", "failed", "limit", or "none" (no address confirmed, or no such person).
+     * held back by the site's hour). Call it once the change is committed: it never throws. It is
+     * sent once the answer is out (mail.md §22): answers "queued", or "none" (no address confirmed,
+     * or no such person). Without an Outbox, sent at once: "sent", "failed", "limit" or "not-tried".
      *
      * @param list<string> $lines
      */
@@ -295,7 +307,9 @@ final class Notices
             if ($row === null || $row['address'] === null || $disabled === false || (int) $disabled === 1) {
                 return 'none';
             }
-            return $this->send($kind, $name, (string) $row['address'], null, $this->subject($subject), $this->body([
+            $address = (string) $row['address'];
+            $subject = $this->subject($subject);
+            $body = $this->body([
                 "{$this->siteName}の編集画面で、ユーザー名 {$name} のアカウントについてのお知らせです。",
                 '',
                 ...$lines,
@@ -303,7 +317,8 @@ final class Notices
                 '',
                 '心当たりがなければ、アカウントが第三者に使われているおそれがあります。すぐに編集画面の「アカウント」でパスワードを変更し、「ログイン中の端末」で心当たりのない端末をログアウトしてください。ログインできないときは、管理者に連絡してください。',
                 $this->editorUrl . '/editor/account.html',
-            ], true));
+            ], true);
+            return $this->afterAnswer(fn (): string => $this->trySend($kind, $name, $address, null, $subject, $body));
         } catch (\Throwable) {
             error_log('wge: a notice could not be sent');
             return 'failed';
@@ -356,13 +371,19 @@ final class Notices
     /**
      * After someone signed in (their session committed): for those with an address confirmed and the
      * sign-in notices on, the marks the browser brought ($device, its cookie's value) are looked up
-     * among theirs. None of theirs: they are told by e-mail and, once that was sent, given a mark of
-     * their own, made here (a mark the browser brought is never taken as theirs: one planted in it
-     * must not make the planter's sign-in unseen; review B). Answers the cookie's value for the
-     * browser to keep (theirs first, and the others' known marks of a shared browser), or null when
-     * nothing changes (for those without an address, the answer as it was). Never throws.
+     * among theirs. None of theirs: they are told by e-mail, and the browser is given a mark of their
+     * own, made here (a mark the browser brought is never taken as theirs: one planted in it must not
+     * make the planter's sign-in unseen; review B). That mark is known only once the notice was sent,
+     * after the answer (mail.md §22.4), and only while the address it went to and the sign-in notices
+     * are still theirs, and $still says the sign-in stands (its session not ended since: by a password
+     * changed, the others signed out, an admin): else a browser forgotten meanwhile would be known
+     * again (review C). Callers pass $still (a passkey's sign-in too). Answers the cookie's value for
+     * the browser to keep (theirs first, and the others' known marks of a shared browser), or null
+     * when nothing changes (for those without an address, the answer as it was). Never throws.
+     *
+     * @param (\Closure(): bool)|null $still whether the sign-in's session is still there
      */
-    public function signedIn(string $name, ?string $device, string $agent): ?string
+    public function signedIn(string $name, ?string $device, string $agent, ?\Closure $still = null): ?string
     {
         try {
             if (!$this->hasTable('user_mail')) {
@@ -380,11 +401,20 @@ final class Notices
             }
             // Known from now only once told: a notice not sent (the server's mail failing, the hour's
             // used up) is tried again at the next sign-in from this browser (mail.md §13.1).
-            if ($this->send('login', $name, (string) $row['address'], null, $this->subject('新しい端末からログインしました'), $this->loginBody($name, $agent)) !== 'sent') {
-                return null;
-            }
             $mine = self::newMark();
-            $this->remember($name, $mine, $agent);
+            $address = (string) $row['address'];
+            $subject = $this->subject('新しい端末からログインしました');
+            $body = $this->loginBody($name, $agent);
+            $this->afterAnswer(function () use ($name, $address, $subject, $body, $mine, $agent, $still): string {
+                $sent = $this->trySend('login', $name, $address, null, $subject, $body);
+                // And only as things still are: the address not taken away nor changed, the notices
+                // still on (taking the address away forgets the browsers, and ends no session).
+                $current = $sent === 'sent' ? $this->row($name) : null;
+                if ($current !== null && strtolower((string) $current['address']) === strtolower($address) && (int) $current['login'] === 1 && ($still === null || $still())) {
+                    $this->remember($name, $mine, $agent);
+                }
+                return $sent;
+            });
             return $this->cookieValue($mine, $marks);
         } catch (\Throwable) {
             // A fixed line: nothing of who, nor where.
@@ -536,7 +566,9 @@ final class Notices
     /**
      * After Api answered: a request made tells those who publish; one sent back, or published (named,
      * or answered by publishing the page, $open), tells whoever asked. $actor is who did it, never
-     * told of their own doing. Never throws.
+     * told of their own doing. Who and what are settled now; the messages go once the answer is out,
+     * one after the other (mail.md §22): the record failing stops the rest, said in one fixed line.
+     * Never throws.
      */
     public function afterApi(string $target, int $status, array $reply, ?array $open, string $actor): void
     {
@@ -546,25 +578,38 @@ final class Notices
             }
             [, $page, $what] = $m;
             $review = is_array($reply['review'] ?? null) ? $reply['review'] : null;
+            $letters = [];
             if ($what === 'request' && $review !== null && $review['state'] === 'open') {
-                $this->toPublishers($page, $review, $actor);
+                $letters = $this->toPublishers($page, $review, $actor);
             } elseif ($what === 'reject' && $review !== null && $review['state'] === 'rejected') {
-                $this->toAsker('review-rejected', $page, $review, $actor);
+                $letters = $this->toAsker('review-rejected', $page, $review, $actor);
             } elseif ($what === 'publish' && $review !== null && $review['state'] === 'published') {
-                $this->toAsker('review-published', $page, $review, $actor);
+                $letters = $this->toAsker('review-published', $page, $review, $actor);
             } elseif ($what === 'publish' && $open !== null && $open['page'] === $page) {
                 $now = (new Reviews($this->db, $this->now))->of($page, '');
                 if ($now !== null && (int) $now['id'] === $open['id'] && $now['state'] === 'published') {
-                    $this->toAsker('review-published', $page, $now, $actor);
+                    $letters = $this->toAsker('review-published', $page, $now, $actor);
                 }
+            }
+            if ($letters !== []) {
+                $this->afterAnswer(function () use ($letters): string {
+                    foreach ($letters as $letter) {
+                        $this->send(...$letter);
+                    }
+                    return 'sent';
+                });
             }
         } catch (\Throwable) {
             error_log('wge: a notice could not be sent');
         }
     }
 
-    // The editors and admins who take review notices, not the one asking: one message each.
-    private function toPublishers(string $page, array $review, string $actor): void
+    /**
+     * The editors and admins who take review notices, not the one asking: one message each.
+     *
+     * @return list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}> what send() takes, a message each
+     */
+    private function toPublishers(string $page, array $review, string $actor): array
     {
         $by = (string) ($review['by'] ?? '');
         $q = $this->db->prepare("SELECT u.name, m.address FROM users u JOIN user_mail m ON m.user = u.name
@@ -573,8 +618,9 @@ final class Notices
         $q->execute([$by, $actor]);
         $title = $this->titleOf($page);
         $at = $this->time((int) ($review['at'] ?? ($this->now)()));
+        $letters = [];
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $p) {
-            $this->send('review-request', (string) $p['name'], (string) $p['address'], $page, $this->subject('公開の依頼が届きました'), $this->body([
+            $letters[] = ['review-request', (string) $p['name'], (string) $p['address'], $page, $this->subject('公開の依頼が届きました'), $this->body([
                 "{$this->siteName}の編集画面で、" . self::name($by) . ' さんから公開の依頼が届きました。',
                 '',
                 // In brackets, said to be the writer's: it comes from the site's own sender (review H).
@@ -583,22 +629,27 @@ final class Notices
                 '',
                 '内容の確認と、公開・差し戻しは、一覧の「確認待ち」から行います（ログインが必要です）。',
                 $this->editorUrl . '/editor/posts.html',
-            ], true));
+            ], true)];
         }
+        return $letters;
     }
 
-    // Whoever asked, when they gave an address and take review notices (and did not answer it themselves).
-    private function toAsker(string $kind, string $page, array $review, string $actor): void
+    /**
+     * Whoever asked, when they gave an address and take review notices (and did not answer it themselves).
+     *
+     * @return list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}>
+     */
+    private function toAsker(string $kind, string $page, array $review, string $actor): array
     {
         $by = (string) ($review['by'] ?? '');
         if ($by === '' || $by === $actor) {
-            return;
+            return [];
         }
         $q = $this->db->prepare('SELECT m.address FROM users u JOIN user_mail m ON m.user = u.name WHERE u.name = ? AND u.disabled = 0 AND m.address IS NOT NULL AND m.review = 1');
         $q->execute([$by]);
         $address = $q->fetchColumn();
         if ($address === false) {
-            return;
+            return [];
         }
         $who = self::name((string) ($review['decidedBy'] ?? $actor) ?: $actor);
         $at = $this->time((int) ($review['decidedAt'] ?? ($this->now)()));
@@ -613,7 +664,7 @@ final class Notices
                 : "{$this->siteName}の編集画面で、あなたが依頼したページが公開されました。", '', 'ページ：' . $title, '公開した人：' . $who, '日時：' . $at];
         }
         $lines[] = $this->editorUrl . '/editor/index.html#p=' . $page;
-        $this->send($kind, $by, (string) $address, $page, $this->subject($subject), $this->body($lines, true));
+        return [[$kind, $by, (string) $address, $page, $this->subject($subject), $this->body($lines, true)]];
     }
 
     // A page's title as the list shows it, on one line: someone wrote it (as mail.md §4.4 does with labels).
@@ -713,8 +764,24 @@ final class Notices
     // ------------------------------------------------------------ sending and the record
 
     /**
+     * $send once the answer is out (mail.md §22): "queued". Without an Outbox (the command line,
+     * whatever has no one to send after), at once: what $send answers.
+     *
+     * @param \Closure(): string $send
+     */
+    private function afterAnswer(\Closure $send): string
+    {
+        if ($this->outbox === null) {
+            return $send();
+        }
+        $this->outbox->add($send);
+        return 'queued';
+    }
+
+    /**
      * As send(), for the notices sent once a change is committed (a code, "the address changed"):
-     * a failing record (its table broken) never turns the change's answer into an error. "failed".
+     * a failing record (its table broken) never turns the change's answer into an error, nor stops
+     * the others sent after the answer. "failed".
      */
     private function trySend(string $kind, string $user, string $address, ?string $page, string $subject, string $body): string
     {

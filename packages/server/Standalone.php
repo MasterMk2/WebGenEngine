@@ -697,8 +697,9 @@ final class Standalone
         $this->actor = $result['account']['name'];
         $enroll = $this->secondFactorRequired && !$this->accounts->hasSecondFactor($result['account']['name']);
         $session = $this->cookieFor($result['token']);
-        // A browser not seen before is told of by e-mail, to whoever asked for it (mail.md §13).
-        $device = $this->notices?->signedIn($result['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''));
+        // A browser not seen before is told of by e-mail, to whoever asked for it (mail.md §13), once
+        // the answer is out; known from then only while this session stands (§22.4).
+        $device = $this->notices?->signedIn($result['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($result['token']) !== null);
         // Passkeys added lately are told of at every sign-in for a while (passkey.md §2.8); none, no key.
         $recent = $this->passkeys?->recentFor($result['account']['name']) ?? [];
         return self::json(200, ['ok' => true, 'account' => $result['account']] + ($enroll ? ['enroll' => true] : []) + ($recent === [] ? [] : ['newPasskeys' => $recent]), ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]]);
@@ -753,8 +754,10 @@ final class Standalone
             }
             $session = $this->cookieFor($r['session']);
             // Signed in with a passkey: a browser not seen before is told of by e-mail, and gets its
-            // mark, as at signing in with the password (mail.md §13, §21; passkey.md §6).
-            $device = $this->notices?->signedIn((string) $r['body']['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''));
+            // mark, as at signing in with the password (mail.md §13, §21; passkey.md §6); known once
+            // told, only while this session stands (mail.md §22.4).
+            $passkeySession = (string) $r['session'];
+            $device = $this->notices?->signedIn((string) $r['body']['account']['name'], $this->deviceOf($headers), (string) ($headers['user-agent'] ?? ''), fn (): bool => $this->accounts->session($passkeySession) !== null);
             $cookie = ['Set-Cookie' => $device === null ? $session : [$session, $this->deviceCookieFor($device)]];
         } elseif (isset($r['binding'])) {
             $cookie = ['Set-Cookie' => $bound . '=' . $r['binding'] . '; Path=' . $this->base . '/; HttpOnly; SameSite=Strict' . ($this->secure ? '; Secure' : '') . '; Max-Age=' . intdiv(Passkeys::CHALLENGE_MS, 1000)];

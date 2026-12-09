@@ -110,6 +110,12 @@ final class Smtp
         return ['host' => $this->host, 'port' => $this->port, 'security' => $this->security, 'auth' => $this->user !== null];
     }
 
+    /** Seconds one message may take at most: the conversation's deadline, and QUIT's 2 (mail.md §22.3). */
+    public function longest(): float
+    {
+        return 3 * $this->timeout + min(2.0, (float) $this->timeout);
+    }
+
     /** As shown(): what var_dump and print_r see, never the password. */
     public function __debugInfo(): array
     {

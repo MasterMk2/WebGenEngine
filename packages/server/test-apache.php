@@ -1045,14 +1045,14 @@ $before = glob('/tmp/wge-mail/*.eml') ?: [];
 $optionsD = json_decode($body, true)['publicKey'] ?? [];
 $authD = new \WebGenEngine\Server\TestAuthenticator(-7);
 [$made] = http('POST', "{$d}/api/account/passkeys", ['name' => 'D の鍵'] + $authD->register('localhost', $d, (string) ($optionsD['challenge'] ?? '')), $asD);
-$new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+$new = caughtSince($before);
 $text = $new === [] ? '' : $caughtText((string) file_get_contents($new[0]));
 check($begun === 200 && $made === 200 && count($new) === 1 && str_contains($text, 'このアカウントにパスキーが追加されました') && !str_contains($text, 'D の鍵'), "D: a passkey added is told of through mail(), in fixed words without its name ({$begun} {$made} " . count($new) . ')');
 [, $headers, $body] = http('POST', "{$d}/api/login/passkey/begin", [], ['Origin' => $d]);
 $boundD = (string) (preg_replace('/;.*$/s', '', (string) (array_values(preg_grep('/^wge-passkey=/', $headers['set-cookie']))[0] ?? '')));
 $before = glob('/tmp/wge-mail/*.eml') ?: [];
 [$status, $headers] = http('POST', "{$d}/api/login/passkey", $authD->signIn('localhost', $d, (string) (json_decode($body, true)['publicKey']['challenge'] ?? ''), (string) ($optionsD['user']['id'] ?? '')), ['Cookie' => $boundD, 'Origin' => $d, 'User-Agent' => $iphone]);
-$new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+$new = caughtSince($before);
 $text = $new === [] ? '' : $caughtText((string) file_get_contents($new[0]));
 check($status === 200 && count($headers['set-cookie']) === 2 && cookieFrom($headers) !== null && preg_grep('/^wge-device=/', $headers['set-cookie']) !== [] && count($new) === 1 && str_contains($text, '新しい端末からログインがありました') && str_contains($text, '端末：iPhone の Safari'), "D: signing in with the passkey from a browser not seen before: told of through mail(), the session and the mark each its own Set-Cookie line ({$status} " . count($new) . ')');
 // The operator writes smtp in settings.php: the next notice goes through it, encrypted and signed into.
@@ -1079,6 +1079,144 @@ $overview = json_decode($body, true) ?? [];
 check($status === 200 && ($overview['mail']['via'] ?? '') === 'smtp' && ($overview['mail']['smtp']['port'] ?? 0) === $fakePort && !str_contains($body, 'smtp-secret-1'), "D: admins see that it sends through SMTP, never the password ({$status})");
 refused("{$wgeD}/settings.php", 'D: the settings with the SMTP password', 'smtp-secret-1');
 setSetting($settingsD, "'smtp' => ['host' => 'localhost', 'port' => {$fakePort}, 'security' => 'starttls', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1'],", "'smtp' => null,");
+
+// ------------------------------------------------- answered before the notices are sent (mail.md §22), in D
+
+/**
+ * One request as a browser makes it (HTTP/1.1, keep-alive, asking for gzip), read only as far as the
+ * answer says it goes (its Content-Length, or its last chunk), as a browser does: not until the
+ * connection closes, as PHP's own http:// does (that waits for PHP to end). [status, headers by
+ * lower-case name, body, seconds to the answer's end].
+ *
+ * @param list<string> $headers
+ * @return array{0: int, 1: array<string, string>, 2: string, 3: float}
+ */
+function asBrowser(string $method, string $url, array $headers = [], string $body = ''): array
+{
+    $u = parse_url($url);
+    $t0 = microtime(true);
+    $fp = @stream_socket_client('tcp://' . $u['host'] . ':' . ($u['port'] ?? 80), $errno, $errstr, 10);
+    if ($fp === false) {
+        return [0, [], '', microtime(true) - $t0];
+    }
+    stream_set_timeout($fp, 60);
+    $lines = ["{$method} " . ($u['path'] ?? '/') . ' HTTP/1.1', 'Host: ' . $u['host'] . ':' . ($u['port'] ?? 80), 'Accept-Encoding: gzip, deflate, br', 'Connection: keep-alive', ...$headers];
+    if ($body !== '') {
+        $lines[] = 'Content-Length: ' . strlen($body);
+    }
+    fwrite($fp, implode("\r\n", $lines) . "\r\n\r\n" . $body);
+    $head = '';
+    while (!str_contains($head, "\r\n\r\n") && !feof($fp)) {
+        $head .= (string) fgets($fp);
+    }
+    $status = preg_match('#^HTTP/\S+ (\d{3})#', $head, $m) === 1 ? (int) $m[1] : 0;
+    $got = [];
+    foreach (array_slice(explode("\r\n", trim($head)), 1) as $line) {
+        if (str_contains($line, ':')) {
+            [$name, $value] = array_map('trim', explode(':', $line, 2));
+            $got[strtolower($name)] = $value;
+        }
+    }
+    $out = '';
+    if (isset($got['content-length'])) {
+        $want = (int) $got['content-length'];
+        while (strlen($out) < $want && !feof($fp)) {
+            $out .= (string) fread($fp, $want - strlen($out));
+        }
+    } elseif (str_contains(strtolower($got['transfer-encoding'] ?? ''), 'chunked')) {
+        while (!feof($fp)) {
+            $size = hexdec(trim((string) fgets($fp)));
+            if ($size === 0) {
+                fgets($fp);
+                break;
+            }
+            $out .= (string) fread($fp, (int) $size);
+            fgets($fp);
+        }
+    } else {
+        $out = (string) stream_get_contents($fp);
+    }
+    $took = microtime(true) - $t0;
+    fclose($fp);
+    return [$status, $got, $out, $took];
+}
+
+/**
+ * The messages mail() kept since $before (catch-mail.php's files), once there are any: the notices are
+ * sent after the answer (mail.md §22), so they are waited for, up to 10 seconds. http() reads until the
+ * connection closes, which is after them already; this does not count on it.
+ *
+ * @param list<string> $before
+ * @return list<string>
+ */
+function caughtSince(array $before): array
+{
+    $new = [];
+    waitFor(static function () use ($before, &$new): bool {
+        $new = array_values(array_diff(glob('/tmp/wge-mail/*.eml') ?: [], $before));
+        return $new !== [];
+    }, 10);
+    return $new;
+}
+
+/** Asks $ask() again until it says yes, for $seconds at most. */
+function waitFor(callable $ask, float $seconds): bool
+{
+    $until = microtime(true) + $seconds;
+    do {
+        if ($ask()) {
+            return true;
+        }
+        usleep(250_000);
+    } while (microtime(true) < $until);
+    return false;
+}
+
+// What it needs: a writer (who sets up the second step, as D requires), a contact page with the
+// notices on, and the admin's address confirmed (above). The admin's recovery codes are kept aside.
+$codesKept = $GLOBALS['recoveryCodes'] ?? [];
+http('POST', "{$d}/api/account/reauth", ['password' => 'chief-password-1', 'current' => $codesD[5] ?? ''], $asMail);
+[$status] = http('POST', "{$d}/api/users", ['name' => 'wd', 'role' => 'writer', 'password' => 'writer-password-d1'], $asMail);
+[, $headers] = http('POST', "{$d}/api/login", ['name' => 'wd', 'password' => 'writer-password-d1'], ['Origin' => $d]);
+$asWriter = ['Cookie' => enroll($d, $d, (string) cookieFrom($headers), 'writer-password-d1', 'D: the writer'), 'Origin' => $d];
+$GLOBALS['recoveryCodes'] = $codesKept;
+http('POST', "{$d}/api/pages/asked/load", ['initialSource' => "<Section>\n  <Heading level=\"1\">依頼のページ</Heading>\n</Section>\n", 'meta' => ['title' => '依頼のページ', 'path' => 'asked.html']], $asWriter);
+http('POST', "{$d}/api/pages/contact/load", ['initialSource' => $contact, 'meta' => ['title' => 'お問い合わせ', 'path' => 'contact.html']], $asMail);
+[$publishStatus] = http('POST', "{$d}/api/pages/contact/publish", ['revision' => 0], $asMail);
+[$notifyStatus] = http('POST', "{$d}/api/inquiries/notify", ['on' => true, 'to' => ['admin@example.jp'], 'content' => false], $asMail);
+check($status === 200 && $publishStatus === 200 && $notifyStatus === 200, "D: a writer, a contact page and its notices on ({$status} {$publishStatus} {$notifyStatus})");
+// An SMTP server that takes the connection and says nothing; settings.php gives it 6 seconds.
+$silentLog = '/tmp/wge-smtp/silent.jsonl';
+$silent = proc_open([PHP_BINARY, __DIR__ . '/fixtures/fake-smtp.php', $silentLog, (string) json_encode(['silent' => 'greeting', 'connections' => 3, 'wait' => 90])], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $silentPipes);
+$silentPort = (int) trim((string) fgets($silentPipes[1]));
+$silentSmtp = "'smtp' => ['host' => 'localhost', 'port' => {$silentPort}, 'security' => 'starttls', 'user' => 'noreply@example.jp', 'password' => 'smtp-secret-1', 'timeout' => 6],";
+setSetting($settingsD, "'smtp' => null,", $silentSmtp);
+$lastFailed = static function (string $kind) use ($d, $asMail): bool {
+    [, , $body] = http('GET', "{$d}/api/notices/mail", null, $asMail);
+    $last = json_decode($body, true)['lastFailed'] ?? [];
+    return ($last['kind'] ?? '') === $kind && ($last['reason'] ?? '') === 'smtp-timeout';
+};
+$times = [];
+// A sign-in from a new browser.
+[$status, $got, , $times['login']] = asBrowser('POST', "{$d}/api/login", ["Origin: {$d}", 'User-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0', 'Content-Type: application/json', 'X-WGE-Request: 1'], (string) json_encode(['name' => 'chief', 'password' => 'chief-password-1', 'code' => $codesD[6] ?? '']));
+check($status === 200 && $times['login'] < 2.0, sprintf("D: an SMTP server saying nothing (its timeout 6 s): a sign-in from a new browser is answered without waiting for it, under mod_php (%.2f s, {$status})", $times['login']));
+check(($got['connection'] ?? '') === 'close' && isset($got['content-length']) && !isset($got['content-encoding']), 'D: that answer says its length and that the connection closes, uncompressed though gzip was asked: ' . json_encode(array_intersect_key($got, array_flip(['connection', 'content-length', 'content-encoding', 'transfer-encoding']))));
+check(waitFor(static fn (): bool => $lastFailed('login'), 25), 'D: then the notice is tried after the answer, and recorded as not sent (smtp-timeout), as admins see');
+// A visitor's message from the site's page.
+[$status, $got, , $times['form']] = asBrowser('POST', "{$d}/api/forms/contact/inquiry", ["Origin: {$siteD}", 'Content-Type: application/x-www-form-urlencoded'], http_build_query(['name' => '合成 四郎'] + $message));
+check($status === 303 && ($got['location'] ?? '') === "{$siteD}/_wge/forms/sent.html" && $times['form'] < 2.0, sprintf("D: a visitor's message is answered (303) without waiting for the SMTP server (%.2f s, {$status})", $times['form']));
+check(waitFor(static function () use ($d, $asMail): bool {
+    [, , $body] = http('GET', "{$d}/api/inquiries", null, $asMail);
+    return (json_decode($body, true)['notify']['failed']['reason'] ?? '') === 'smtp-timeout';
+}, 25), 'D: then its notice is tried after the answer, and the list says it was not sent (smtp-timeout)');
+// A writer's request to publish, which tells the admin.
+[$status, , , $times['request']] = asBrowser('POST', "{$d}/api/pages/asked/request", ["Origin: {$d}", 'Cookie: ' . $asWriter['Cookie'], 'Content-Type: application/json', 'X-WGE-Request: 1'], (string) json_encode(['revision' => 0, 'note' => '']));
+check($status === 200 && $times['request'] < 2.0, sprintf("D: a request to publish is answered without waiting for the SMTP server (%.2f s, {$status})", $times['request']));
+check(waitFor(static fn (): bool => $lastFailed('review-request'), 25), 'D: then its notice is tried after the answer, and recorded as not sent (smtp-timeout)');
+echo sprintf("D: seconds to the answer with an SMTP server saying nothing (timeout 6 s): sign-in %.2f, contact form %.2f, request to publish %.2f\n", $times['login'], $times['form'], $times['request']);
+setSetting($settingsD, $silentSmtp, "'smtp' => null,");
+proc_terminate($silent);
+proc_close($silent);
 
 report();
 
