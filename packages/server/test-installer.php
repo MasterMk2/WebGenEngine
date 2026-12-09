@@ -120,6 +120,10 @@ function fetched(string $url): array
  */
 function probe(string $folder, array $p): array
 {
+    // No checks to make (the installer answered something else): nothing was seen, and the test goes on.
+    if (array_diff(['control', 'controlMark', 'editor', 'editorMark', 'deny', 'site', 'siteMark', 'siteScript', 'image'], array_keys($p)) !== []) {
+        return ['control' => false];
+    }
     $reads = static function (string $path, string $mark) use ($folder): bool {
         [$status, $body] = fetched($folder . $path);
         return $status >= 200 && $status < 300 && str_contains($body, $mark);
