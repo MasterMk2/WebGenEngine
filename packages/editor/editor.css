@@ -509,6 +509,8 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .recovery-kept { display: flex; align-items: center; gap: 6px; }
 .password-ask { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 #sessions { display: grid; gap: 8px; }
+/* Where the server keeps no accounts (behind a front, router.php), account.mjs hides these: their display above would keep them shown. */
+.account-section[hidden], #sessions[hidden] { display: none; }
 #user-list select, #user-list input { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); min-width: 0; }
 #user-list input { width: 11em; }
 

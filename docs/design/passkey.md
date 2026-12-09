@@ -57,7 +57,7 @@
 
 ### 2.5 challenge
 
-- 32 バイトの乱数（base64url で 43 文字）。表 `passkey_challenges` には SHA-256 だけを持つ。**期限は 5 分、1 回きり。** 照合の前に、書き込みの 1 文（`DELETE … WHERE challenge_hash = ? AND binding = ? AND …`）で消し、消せたときだけ先へ進む。照合に失敗しても challenge は戻らない
+- 32 バイトの乱数（base64url で 43 文字）。表 `passkey_challenges` には SHA-256 だけを持つ。**期限は 5 分、1 回きり。** 照合の前に、書き込みの錠の中で、送られた challenge のハッシュの行を読んで**消し**、そのあとで用途・結び先・rpId・期限（登録では持ち主も）を `hash_equals` などで比べ、すべて合ったときだけ先へ進む。結び先などが違っても行は消える（別のブラウザから送られた challenge は、本来のブラウザでも使えなくなる。安全側）。照合に失敗しても challenge は戻らない
 - **登録はセッションに結ぶ**（セッションのトークンの SHA-256）。1 つのセッションに 1 つ（始め直すと前のものは消える）
 - **ログインは、ログイン前なので専用の Cookie に結ぶ。** `begin` が `wge-passkey`（https では `__Host-wge-passkey`、フォルダでは `__Secure-wge-passkey`）に乱数を入れて返し（`HttpOnly`・`SameSite=Strict`・`Max-Age=300`、Path はセッションの Cookie と同じ）、表にはその SHA-256 を持つ。同じブラウザが始め直すと前のものは消える
 - ログイン前のだれでも行を増やせるので、**期限内のログインの challenge は全体で 200 まで**。超えたら 429 `passkey-busy`（パスワードの道は使える）。期限切れは `begin` のたびに消す
@@ -127,7 +127,8 @@
 ## 7. main と同じであること
 
 - パスキーを登録していない人：ログイン・2 段階認証・アカウントの画面の答え、書き出すファイル、データベースの表は main と同じ。パスキーの表は、だれかが登録を始めるまで作らない
-- 前段の形（`trusted-front.php`）・`router.php`：変えていない。エディタのログイン画面は前段の後ろでは使わない。アカウントの画面は ping に `account` が無ければ今までどおり「WebGenEngine の外で管理」とだけ出す
+- 前段の形（`trusted-front.php`）・`router.php`：PHP は変えていない（差分なし。前段の形のサーバーは動かしていない）。エディタのログイン画面は前段の後ろでは使わない
+- アカウントの画面は、ping に `account` が無ければ「WebGenEngine の外で管理」とだけ出す。**main ではここで「2 段階認証」と「ログイン中の端末」の区画が隠れずに出ていた**（`hidden` を付けても `.account-section`・`#sessions` の `display` が勝っていた）。パスキーの区画も同じ形なので、`editor.css` に `[hidden]` の 1 行を足して 3 つとも隠した。`router.php`（`run-dev.sh`）で 1280px・375px を開き、「ユーザー管理」の区画と知らせだけが出ることを確かめた
 
 ## 8. 確かめたこと（2026-12-10）
 
@@ -172,6 +173,9 @@
 - 実際の HTTPS の下（`__Host-`・`__Secure-` と `Secure` は試験で属性を見ただけ）、レンタルサーバーの実機の openssl
 - CI（GitHub Actions）の PHP に openssl があること（`extensions:` に足した。push していないので CI は回していない）
 - 同じ challenge・同じパスキーを同時に送ったときに 1 つだけ通ること（書き込みの錠で作ったが、PHP の試験は順に呼ぶため同時には送っていない）
+- 画面で描画していないもの：IP のアドレスで開いたアカウントの画面（サーバーの答えは試験で確かめた）、上限 10 個のときの表示、同じ端末の二重登録（`InvalidStateError`）の言葉、キーボードだけの操作（Tab の順・Enter）
+- 本人確認の窓を挟んだあとの `navigator.credentials.create()` を、Safari が利用者の操作として受けるか（Chromium では通った）
+- Apache の件数を main と比べていない（増えた 4 件は、足した 2 つの置き方 × 2 件の検査の分と見ている）
 
 ## 9. まだ決めていないこと（持ち主の判断）
 
