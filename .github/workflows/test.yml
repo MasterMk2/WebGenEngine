@@ -64,6 +64,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-notfound.php
       - name: Search Console and Google Analytics tests (the token, the tag, where the site may run scripts)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-analytics.php
+      - name: Categories and tags tests (a blog's, their pages, the import's functions)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-taxonomy.php
       - name: Entries parse
         run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php
 

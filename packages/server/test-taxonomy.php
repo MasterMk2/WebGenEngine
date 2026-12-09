@@ -1,0 +1,558 @@
+<?php
+// Tests for a blog's categories and tags (docs/design/taxonomy.md): names and slugs, the ways in,
+// the posts' links and the pages of each (a blog alone and a site's blog), the ledger, publishing at
+// a set time, --rebuild, a restore, the roles on its own (Standalone), the import's functions, and
+// that a site which uses none stays as it was.
+// Usage: php packages/server/test-taxonomy.php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../source/php/SourceFormat.php';
+require __DIR__ . '/../source/php/Renderer.php';
+require __DIR__ . '/PageStore.php';
+require __DIR__ . '/Api.php';
+require __DIR__ . '/Blog.php';
+require __DIR__ . '/Taxonomy.php';
+require __DIR__ . '/Site.php';
+require __DIR__ . '/Data.php';
+require __DIR__ . '/Plugins.php';
+require __DIR__ . '/StaticFiles.php';
+require __DIR__ . '/Accounts.php';
+require __DIR__ . '/Htaccess.php';
+require __DIR__ . '/Standalone.php';
+require __DIR__ . '/Schedules.php';
+require __DIR__ . '/Backups.php';
+
+use WebGenEngine\Server\Accounts;
+use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Backups;
+use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Plugins;
+use WebGenEngine\Server\Schedules;
+use WebGenEngine\Server\Site;
+use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Taxonomy;
+use WebGenEngine\Source\Renderer;
+use WebGenEngine\Source\SourceFormat;
+
+$failures = [];
+$passed = 0;
+
+function check(bool $ok, string $what): void
+{
+    global $failures, $passed;
+    if ($ok) {
+        $passed++;
+    } else {
+        $failures[] = $what;
+    }
+}
+
+function removeTree(string $dir): void
+{
+    foreach (is_dir($dir) ? scandir($dir) : [] as $name) {
+        if ($name !== '.' && $name !== '..') {
+            is_dir("{$dir}/{$name}") ? removeTree("{$dir}/{$name}") : unlink("{$dir}/{$name}");
+        }
+    }
+    if (is_dir($dir)) {
+        rmdir($dir);
+    }
+}
+
+/** Every file under $dir by its path from there, with its bytes. @return array<string, string> */
+function snapshot(string $dir): array
+{
+    $out = [];
+    $walk = static function (string $at) use (&$walk, &$out, $dir): void {
+        foreach (is_dir($at) ? scandir($at) : [] as $name) {
+            if ($name === '.' || $name === '..') {
+                continue;
+            }
+            $path = "{$at}/{$name}";
+            if (is_dir($path)) {
+                $walk($path);
+            } else {
+                $out[substr($path, strlen($dir) + 1)] = (string) file_get_contents($path);
+            }
+        }
+    };
+    $walk($dir);
+    ksort($out);
+    return $out;
+}
+
+function tables(PDO $db): array
+{
+    return $db->query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
+}
+
+$packages = dirname(__DIR__);
+$format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
+$renderer = Renderer::fromFiles($packages . '/source');
+$schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+$json = ['x-wge-request' => '1', 'content-type' => 'application/json'];
+$tmp = sys_get_temp_dir() . '/wge-test-taxonomy-' . bin2hex(random_bytes(4));
+mkdir($tmp, 0775, true);
+$body = static fn (string $title): string => "<Section>\n  <Heading level=\"1\">{$title}</Heading>\n  <Text>合成の本文</Text>\n</Section>\n";
+
+/** A blog alone ($siteDir) or a site with its blog, with its own clock; [api, db, post(), get()]. */
+$make = static function (string $dir, bool $inSite = false, array $more = []) use ($format, $renderer, $schema, $json): array {
+    mkdir($dir, 0775, true);
+    $db = PageStore::openDatabase('sqlite::memory:');
+    $clock = 1_764_000_000_000;
+    $now = static function () use (&$clock): int {
+        return $clock += 1000;
+    };
+    $url = $inSite ? 'https://fest.example/' : 'https://blog.example/';
+    $api = new Api(...['db' => $db, 'siteDir' => $dir, 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => $url, 'blog' => new Blog('合成のブログ', $format, $renderer, $inSite ? 'https://fest.example/blog/' : $url)]
+        + ($inSite ? ['site' => new Site('合成の祭', $schema, null, Site::parseShare('/img/icon.png', '', ''))] : []) + $more);
+    $post = static fn (string $path, array $b = []): array => $api->handle('POST', $path, json_encode($b, JSON_UNESCAPED_UNICODE), $json);
+    $get = static fn (string $path): array => $api->handle('GET', $path, '', []);
+    return [$api, $db, $post, $get, &$clock];
+};
+
+// ------------------------------------------------- part 1: names and slugs
+
+check(Taxonomy::slugFor('', 'News & Events') === 'news-events', 'a name in ASCII: lower case, joined by hyphens');
+check(Taxonomy::slugFor('', 'ＮＥＷＳ　２０２６') === 'news-2026', 'full-width letters, digits and spaces are read as half-width');
+check(Taxonomy::slugFor('', 'お知らせ') === substr(hash('sha256', 'お知らせ'), 0, 8), 'a name with Japanese: the first 8 hex digits of its SHA-256: ' . Taxonomy::slugFor('', 'お知らせ'));
+check(Taxonomy::slugFor('', '夏祭り2026') === substr(hash('sha256', '夏祭り2026'), 0, 8), 'Japanese with digits is never cut down to its digits');
+check(Taxonomy::slugFor('%e3%81%8a%e7%9f%a5%e3%82%89%e3%81%9b', 'x') === Taxonomy::slugFor('', 'お知らせ'), 'a WordPress slug written with % is read back first: the same as its name gives');
+check(Taxonomy::slugFor('Summer_Fest', 'x') === 'summer-fest' && Taxonomy::slugFor('news', 'お知らせ') === 'news', 'a slug given (an import\'s) is used before the name');
+check(Taxonomy::slugFor('', '!!!') === substr(hash('sha256', '!!!'), 0, 8) && strlen(Taxonomy::slugFor('', str_repeat('ab ', 40))) <= 64, 'no letters: the hash; never longer than 64');
+check(Taxonomy::slugFor('%ff%fe', 'x') === substr(hash('sha256', "\xff\xfe"), 0, 8), 'a slug that is not UTF-8 once read back: its hash');
+foreach (['news', 'news-2026', 'a', str_repeat('a', 64)] as $s) {
+    check(Taxonomy::validSlug($s), "a slug: {$s}");
+}
+foreach (['', 'News', '-a', 'a-', 'a--b', 'a_b', str_repeat('a', 65), 'お知らせ'] as $s) {
+    check(!Taxonomy::validSlug($s), 'not a slug: ' . json_encode($s));
+}
+check(Taxonomy::cleanName('  お知らせ　') === 'お知らせ' && Taxonomy::cleanName(str_repeat('あ', 80)) === str_repeat('あ', 80), 'a name: its spaces at either end (full-width too) taken off; 80 characters');
+foreach (['', '   ', str_repeat('あ', 81), "a\nb", "a\tb", "\xff", 3, null] as $bad) {
+    check(Taxonomy::cleanName($bad) === null, 'not a name: ' . json_encode($bad, JSON_INVALID_UTF8_SUBSTITUTE));
+}
+check(Taxonomy::cleanDescription('') === '' && Taxonomy::cleanDescription(str_repeat('説', 300)) !== null && Taxonomy::cleanDescription(str_repeat('説', 301)) === null && Taxonomy::cleanDescription("a\nb") === null, 'a description: one line of 300 characters at most, or none');
+
+// ------------------------------------------------- part 2: where there are none
+
+[$noneApi, $noneDb, $nonePost, $noneGet] = $make($tmp . '/none');
+$before = tables($noneDb);
+[$status, $reply] = $noneGet('/api/terms');
+check($status === 200 && $reply['categories'] === [] && $reply['tags'] === [], 'a blog with none lists none: ' . json_encode($reply));
+$nonePost('/api/pages/20261201-aaaa/load', ['initialSource' => $body('合成の記事'), 'meta' => ['title' => '合成の記事', 'date' => '2026-12-01']]);
+[$status, $reply] = $nonePost('/api/pages/20261201-aaaa/terms', ['categories' => [], 'tags' => []]);
+check($status === 200 && $reply['terms'] === ['categories' => [], 'tags' => []], 'giving a post nothing is fine');
+[$status, $reply] = $nonePost('/api/pages/20261201-aaaa/terms', ['categories' => [1], 'tags' => []]);
+check($status === 422 && $reply['reason'] === 'invalid-terms', 'giving one that is not there is refused');
+[$status, $reply] = $nonePost('/api/terms', ['kind' => 'category', 'name' => '']);
+check($status === 422 && $reply['reason'] === 'invalid-name', 'a category without a name is refused');
+[$status, $reply] = $nonePost('/api/terms', ['kind' => 'section', 'name' => 'x']);
+check($status === 400 && $reply['reason'] === 'bad-request', 'a kind that is neither is refused');
+check(tables($noneDb) === $before && !in_array('terms', $before, true), 'reading, giving nothing and refused changes make no table: ' . json_encode(tables($noneDb)));
+[, $listed] = $noneGet('/api/pages');
+[, $loaded] = $nonePost('/api/pages/20261201-aaaa/load', ['initialSource' => '']);
+check(!array_key_exists('terms', $listed['pages'][0]) && !array_key_exists('terms', $loaded['meta']), 'the list and the meta say nothing of them, as before');
+[$status, $reply] = $noneGet('/api/terms/1');
+check($status === 405 && $reply['reason'] === 'method', 'one is not read by itself (the list has them all)');
+// A site with no blog, and an edition's: no such ways (as before: not found), and no table.
+$siteOnly = new Api(PageStore::openDatabase('sqlite::memory:'), $tmp . '/site-only', $format, $renderer, site: new Site('合成の祭', $schema));
+$edition = new Api($edDb = PageStore::openDatabase('sqlite::memory:'), $tmp . '/edition', $format, $renderer, blog: new Blog('合成のブログ', $format, $renderer), site: new Site('合成の祭', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
+foreach ([$siteOnly, $edition] as $i => $other) {
+    [$status, $reply] = $other->handle('GET', '/api/terms', '', []);
+    [$status2, $reply2] = $other->handle('POST', '/api/terms', json_encode(['kind' => 'tag', 'name' => 'x']), $json);
+    check($status === 404 && $reply['reason'] === 'not-found' && $status2 === 404, ['a site without a blog', 'an edition\'s site'][$i] . ' has no categories nor tags (not found, as before)');
+    check($other->taxonomy() === null, 'and none for an import there');
+}
+$edition->handle('POST', '/api/pages/20261201-bbbb/load', json_encode(['initialSource' => $body('x'), 'meta' => ['title' => 'x', 'date' => '2026-12-01']]), $json);
+[$status, $reply] = $edition->handle('POST', '/api/pages/20261201-bbbb/terms', json_encode(['categories' => [], 'tags' => []]), $json);
+check($status === 404 && $reply['reason'] === 'not-found' && !in_array('terms', tables($edDb), true), 'nor a post\'s there (not found, as before)');
+
+// Categories on a draft only: the site is written as one with none, to the byte (a blog alone and a site's).
+foreach ([false, true] as $inSite) {
+    [, , $withPost] = $make($tmp . '/twin-with-' . (int) $inSite, $inSite);
+    [, , $plainPost] = $make($tmp . '/twin-plain-' . (int) $inSite, $inSite);
+    [, $made] = $withPost('/api/terms', ['kind' => 'category', 'name' => '下書きだけ']);
+    foreach ([$withPost, $plainPost] as $p) {
+        $p('/api/pages/20261201-aaaa/load', ['initialSource' => $body('公開'), 'meta' => ['title' => '合成の公開', 'date' => '2026-12-01']]);
+        $p('/api/pages/20261202-bbbb/load', ['initialSource' => $body('下書き'), 'meta' => ['title' => '合成の下書き', 'date' => '2026-12-02']]);
+    }
+    $withPost('/api/pages/20261202-bbbb/terms', ['categories' => [$made['term']['id']], 'tags' => []]);
+    foreach ([$withPost, $plainPost] as $p) {
+        $p('/api/pages/20261201-aaaa/publish', ['revision' => 0]);
+    }
+    check(snapshot($tmp . '/twin-with-' . (int) $inSite) === snapshot($tmp . '/twin-plain-' . (int) $inSite), ($inSite ? 'a site\'s blog' : 'a blog alone') . ' with a category on a draft only writes what one with none writes');
+}
+
+// ------------------------------------------------- part 3: making, changing, deleting (a blog alone)
+
+$blogDir = $tmp . '/blog';
+[$api, $db, $post, $get] = $make($blogDir);
+[$status, $reply] = $post('/api/terms', ['kind' => 'category', 'name' => '  お知らせ ', 'description' => '祭のお知らせ']);
+$news = $reply['term'] ?? [];
+check($status === 200 && $news['name'] === 'お知らせ' && $news['slug'] === Taxonomy::slugFor('', 'お知らせ') && $news['address'] === 'category/' . $news['slug'] . '/' && $news['parent'] === null && $news['description'] === '祭のお知らせ', 'a category is made, its slug from its name: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+check(in_array('terms', tables($db), true) && in_array('post_terms', tables($db), true), 'the tables are made with the first one');
+[$status, $reply] = $post('/api/terms', ['kind' => 'category', 'name' => 'イベント', 'parent' => $news['id']]);
+$event = $reply['term'] ?? [];
+check($status === 200 && $event['parent'] === $news['id'], 'a category under another');
+[, $reply] = $post('/api/terms', ['kind' => 'tag', 'name' => 'Summer Fest']);
+$summer = $reply['term'] ?? [];
+check(($summer['slug'] ?? null) === 'summer-fest' && !array_key_exists('parent', $summer) && $summer['address'] === 'tag/summer-fest/', 'a tag, with no parent: ' . json_encode($summer));
+[$status, $reply] = $post('/api/terms', ['kind' => 'tag', 'name' => 'summer fest']);
+check($status === 409 && $reply['reason'] === 'name-taken' && $reply['id'] === $summer['id'], 'a name is one tag\'s, in any case');
+[$status, $reply] = $post('/api/terms', ['kind' => 'tag', 'name' => 'Summer-Fest']);
+check($status === 200 && $reply['term']['slug'] === 'summer-fest-2', 'another name with the same slug gets -2');
+$post('/api/terms/' . $reply['term']['id'] . '/delete');
+[$status, $reply] = $post('/api/terms', ['kind' => 'category', 'name' => 'お知らせ']);
+check($status === 409 && $reply['reason'] === 'name-taken', 'a name is one category\'s among the same parent\'s');
+[$status, $reply] = $post('/api/terms', ['kind' => 'category', 'name' => 'お知らせ', 'parent' => $event['id']]);
+check($status === 200, 'the same name under another parent is fine');
+$deep = $reply['term'];
+[$status, $reply] = $post('/api/terms', ['kind' => 'tag', 'name' => 'x', 'parent' => $news['id']]);
+check($status === 422 && $reply['reason'] === 'invalid-parent', 'a tag has no parent');
+[$status, $reply] = $post('/api/terms', ['kind' => 'category', 'name' => 'y', 'parent' => $summer['id']]);
+check($status === 422 && $reply['reason'] === 'invalid-parent', 'a category\'s parent is a category');
+[$status, $reply] = $post('/api/terms', ['kind' => 'category', 'name' => 'y', 'parent' => 9999]);
+check($status === 422 && $reply['reason'] === 'invalid-parent', 'one that is there');
+[$status] = $post('/api/terms', ['kind' => 'category', 'name' => 'y', 'parent' => (string) $news['id']]);
+check($status === 400, 'an id is a number');
+foreach ([["a\nb", 'invalid-name'], [str_repeat('名', 81), 'invalid-name']] as [$name, $why]) {
+    [$status, $reply] = $post('/api/terms', ['kind' => 'tag', 'name' => $name]);
+    check($status === 422 && $reply['reason'] === $why, "refused: {$why}");
+}
+[$status, $reply] = $post('/api/terms', ['kind' => 'tag', 'name' => 'z', 'description' => str_repeat('説', 301)]);
+check($status === 422 && $reply['reason'] === 'invalid-description', 'a description of 301 characters is refused');
+[$status, $reply] = $post('/api/terms/' . $news['id'], ['name' => 'お知らせ', 'parent' => $deep['id']]);
+check($status === 422 && $reply['reason'] === 'invalid-parent', 'a category never goes under its own descendant');
+[$status, $reply] = $post('/api/terms/' . $news['id'], ['name' => 'お知らせ', 'parent' => $news['id']]);
+check($status === 422 && $reply['reason'] === 'invalid-parent', 'nor under itself');
+[$status, $reply] = $post('/api/terms/9999', ['name' => 'x']);
+[$status2, $reply2] = $post('/api/terms/9999/delete');
+check($status === 404 && $status2 === 404 && $reply['reason'] === 'not-found', 'changing or deleting one that is not there: not found');
+[$status, $reply] = $post('/api/terms/' . $deep['id'], ['name' => 'お知らせ']);
+check($status === 200 && $reply['term']['parent'] === $event['id'], 'a change that leaves out the parent keeps it');
+[, $reply] = $get('/api/terms');
+check(array_column($reply['categories'], 'name') === ['お知らせ', 'イベント', 'お知らせ'] && array_column($reply['categories'], 'depth') === [0, 1, 2], 'categories are listed as a tree, with their depth: ' . json_encode(array_column($reply['categories'], 'name'), JSON_UNESCAPED_UNICODE));
+$post('/api/terms/' . $deep['id'] . '/delete');
+
+// ------------------------------------------------- part 4: posts with them, published (a blog alone)
+
+$page = static function (callable $post, string $id, string $title, string $date): void {
+    global $body;
+    $post("/api/pages/{$id}/load", ['initialSource' => $body($title), 'meta' => ['title' => $title, 'date' => $date]]);
+};
+$page($post, '20261201-a001', '合成の一つ目', '2026-12-01');
+$page($post, '20261202-a002', '合成の二つ目', '2026-12-02');
+$page($post, '20261203-a003', '合成の下書き', '2026-12-03');
+$page($post, '20261204-a004', '合成の分類なし', '2026-12-04');
+[$status, $reply] = $post('/api/pages/20261201-a001/terms', ['categories' => [$event['id']], 'tags' => [$summer['id']]]);
+check($status === 200 && $reply['terms'] === ['categories' => [$event['id']], 'tags' => [$summer['id']]], 'a post is given a category and a tag');
+$post('/api/pages/20261202-a002/terms', ['categories' => [$news['id']], 'tags' => []]);
+$post('/api/pages/20261203-a003/terms', ['categories' => [$news['id']], 'tags' => [$summer['id']]]);
+check(!is_dir($blogDir . '/category') && !is_dir($blogDir . '/tag'), 'nothing is written while no published post has one');
+foreach ([[['categories' => [9999], 'tags' => []], 422, 'invalid-terms'], [['categories' => [$summer['id']], 'tags' => []], 422, 'invalid-terms'], [['categories' => [], 'tags' => [$news['id']]], 422, 'invalid-terms'], [['categories' => [], 'tags' => ['1']], 400, 'bad-request'], [['categories' => []], 400, 'bad-request'], [['categories' => range(1, 21), 'tags' => []], 422, 'invalid-terms']] as [$b, $want, $why]) {
+    [$status, $reply] = $post('/api/pages/20261204-a004/terms', $b);
+    check($status === $want && $reply['reason'] === $why, "refused ({$why}): " . json_encode($b));
+}
+[$status, $reply] = $post('/api/pages/nopage/terms', ['categories' => [], 'tags' => []]);
+check($status === 404 && $reply['reason'] === 'not-loaded', 'a page that is not there: not loaded');
+$post('/api/pages/part-header/load', ['initialSource' => "<Section>\n  <Text>合成のヘッダー</Text>\n  <Image src=\"../media/0123456789abcdef.png\" alt=\"合成のロゴ\" />\n</Section>\n"]);
+[$status, $reply] = $post('/api/pages/part-header/terms', ['categories' => [], 'tags' => []]);
+check($status === 409 && $reply['reason'] === 'not-post', 'the header is no post');
+foreach (['20261201-a001', '20261202-a002', '20261204-a004'] as $id) {
+    $post("/api/pages/{$id}/publish", ['revision' => 0]);
+}
+$one = (string) file_get_contents($blogDir . '/20261201-a001/index.html');
+$two = (string) file_get_contents($blogDir . '/20261202-a002/index.html');
+$four = (string) file_get_contents($blogDir . '/20261204-a004/index.html');
+check(str_contains($one, "<ul class=\"wge-post-categories\" aria-label=\"カテゴリー\">\n      <li><a href=\"../" . $event['address'] . "\">イベント</a></li>\n    </ul>") && strpos($one, 'wge-post-categories') > strpos($one, 'wge-post-date'), 'a post lists its category under its date');
+check(str_contains($one, "<ul class=\"wge-post-tags\" aria-label=\"タグ\">\n      <li><a href=\"../tag/summer-fest/\">Summer Fest</a></li>\n    </ul>") && strpos($one, 'wge-post-tags') < strpos($one, 'wge-post-pager'), 'and its tag after its text, before the posts on either side');
+check(!str_contains($four, 'wge-post-categories') && !str_contains($four, 'wge-post-tags'), 'a post with none has neither');
+$frame = static fn (Blog $b, ?array $terms): string => $b->framePost("<main class=\"wge-page\">\n  <p>x</p>\n</main>\n", '2026-12-01', null, null, $terms);
+$plain = new Blog('合成のブログ', $format, $renderer);
+check($frame($plain, null) === $plain->framePost("<main class=\"wge-page\">\n  <p>x</p>\n</main>\n", '2026-12-01') && $frame($plain, ['categories' => [], 'tags' => []]) === $frame($plain, null), 'a post with none is framed as before, to the byte');
+$newsPage = (string) @file_get_contents($blogDir . '/' . $news['address'] . 'index.html');
+$eventPage = (string) @file_get_contents($blogDir . '/' . $event['address'] . 'index.html');
+$tagPage = (string) @file_get_contents($blogDir . '/tag/summer-fest/index.html');
+check($newsPage !== '' && $eventPage !== '' && $tagPage !== '', 'each category and tag with a published post has its page');
+check(str_contains($newsPage, 'href="../../20261202-a002/"') && str_contains($newsPage, 'href="../../20261201-a001/"') && strpos($newsPage, '20261202-a002') < strpos($newsPage, '20261201-a001'), 'a category\'s page lists its posts and its children\'s, newest first');
+check(!str_contains($newsPage, '20261203-a003') && !str_contains($newsPage, '20261204-a004'), 'never a draft, nor a post without it');
+check(str_contains($eventPage, '20261201-a001') && !str_contains($eventPage, 'href="../../20261202-a002/"'), 'a child\'s page lists its own');
+check(str_contains($tagPage, '20261201-a001') && str_contains($tagPage, '<title>タグ：Summer Fest – 合成のブログ</title>'), 'a tag\'s page');
+check(str_contains($newsPage, '<title>カテゴリー：お知らせ – 合成のブログ</title>') && str_contains($newsPage, '<h1 class="wge-heading">お知らせ</h1>') && str_contains($newsPage, '<p class="wge-text">祭のお知らせ</p>') && str_contains($newsPage, '<p class="wge-text wge-size-sm wge-tone-muted">カテゴリー</p>'), 'its band says what it is, its name and description');
+check(str_contains($newsPage, 'href="../../style.css"') && str_contains($newsPage, "<p class=\"wge-post-crumb\"><a href=\"../../\">‹ 合成のブログ</a></p>") && str_contains($newsPage, '<a class="wge-post-back" href="../../">‹ 記事の一覧へ</a>') && !str_contains($newsPage, 'feed.xml'), 'the way back to the contents, before and after; no feed link');
+check(str_contains($newsPage, '<link rel="canonical" href="https://blog.example/' . $news['address'] . '">') && str_contains($newsPage, '<meta name="description" content="祭のお知らせ">'), 'its address and description in its head');
+check(str_contains($newsPage, '<a href="../../' . $news['address'] . '" aria-current="page">お知らせ</a>') && str_contains($newsPage, '<a href="../../' . $event['address'] . '">イベント</a>'), 'the blog\'s categories under the list, its own marked');
+$contents = (string) file_get_contents($blogDir . '/index.html');
+check(str_contains($contents, "<nav class=\"wge-posts-categories\" aria-label=\"カテゴリー\">") && str_contains($contents, '<a href="' . $news['address'] . '">お知らせ</a>') && strpos($contents, 'wge-posts-categories') < strpos($contents, 'feed.xml'), 'the contents page lists the categories with published posts, before the feed');
+[, $listed] = $get('/api/terms');
+$byName = array_column($listed['categories'], null, 'name');
+check($byName['お知らせ']['posts'] === 2 && $byName['お知らせ']['published'] === 1 && $byName['イベント']['posts'] === 1 && $listed['tags'][0]['posts'] === 2 && $listed['tags'][0]['published'] === 1, 'the list counts each one\'s posts and those published: ' . json_encode($listed, JSON_UNESCAPED_UNICODE));
+[, $pages] = $get('/api/pages');
+$rows = array_column($pages['pages'], null, 'id');
+check($rows['20261201-a001']['terms'] === ['categories' => [$event['id']], 'tags' => [$summer['id']]] && !array_key_exists('terms', $rows['20261204-a004']), 'a post\'s row has its terms when it has any');
+[, $loaded] = $post('/api/pages/20261201-a001/load', ['initialSource' => '']);
+check(($loaded['meta']['terms'] ?? null) === ['categories' => [$event['id']], 'tags' => [$summer['id']]], 'and its meta');
+
+// The header goes into each page, its picture two folders up; the pages are in the ledger.
+$post('/api/pages/part-header/publish', ['revision' => 0]);
+$newsPage = (string) file_get_contents($blogDir . '/' . $news['address'] . 'index.html');
+check(str_contains($newsPage, '<header class="wge-site-header">') && str_contains($newsPage, 'src="../../media/0123456789abcdef.png"'), 'the published header is in each page, its picture as seen from it');
+$ledger = $db->query("SELECT path FROM site_files WHERE page = '' ORDER BY path")->fetchAll(PDO::FETCH_COLUMN);
+check($ledger === [$event['address'] . 'index.html', $news['address'] . 'index.html', 'tag/summer-fest/index.html'] || $ledger === [$news['address'] . 'index.html', $event['address'] . 'index.html', 'tag/summer-fest/index.html'], 'they are in the ledger: ' . json_encode($ledger));
+
+// Rebuilding writes the same bytes; a file as it would be written is left alone.
+$snap = snapshot($blogDir);
+$mtime = filemtime($blogDir . '/' . $news['address'] . 'index.html');
+$api->rebuildSite();
+check(snapshot($blogDir) === $snap, '--rebuild writes the same files, to the byte');
+
+// A name changed: its page and the posts' links say it, at the same address.
+[$status] = $post('/api/terms/' . $event['id'], ['name' => '催し <b>&"', 'description' => '']);
+$one = (string) file_get_contents($blogDir . '/20261201-a001/index.html');
+$eventPage = (string) file_get_contents($blogDir . '/' . $event['address'] . 'index.html');
+check($status === 200 && str_contains($one, '>催し &lt;b&gt;&amp;&quot;</a>') && str_contains($eventPage, '<title>カテゴリー：催し &lt;b&gt;&amp;') && !str_contains($eventPage . $one, '<b>&'), 'a new name is in the post and its page, as text');
+check(!str_contains($eventPage, '<meta name="description" content="">'), 'an emptied description is not written');
+// Moved to the top: the parent's page no longer lists the child's post.
+$post('/api/terms/' . $event['id'], ['name' => 'イベント', 'parent' => null]);
+$newsPage = (string) file_get_contents($blogDir . '/' . $news['address'] . 'index.html');
+check(!str_contains($newsPage, '20261201-a001') && str_contains($newsPage, '20261202-a002'), 'moved to the top, a child\'s posts leave its old parent\'s page');
+// The last published post of a category taken back: its page goes, its folder too.
+$versions = $get('/api/pages/20261202-a002/versions')[1]['versions'];
+$post('/api/pages/20261202-a002/undo-publish', ['versionId' => $versions[0]['id'], 'unpublish' => true]);
+check(!is_file($blogDir . '/' . $news['address'] . 'index.html') && !is_dir($blogDir . '/' . $news['address']) && is_file($blogDir . '/' . $event['address'] . 'index.html'), 'a category with no published post has no page, nor folder');
+check(!str_contains((string) file_get_contents($blogDir . '/index.html'), '>お知らせ</a>'), 'nor is it in the contents page\'s list');
+// A title changed: the pages list it so.
+$post('/api/pages/20261201-a001/meta', ['title' => '合成の一つ目（改）', 'date' => '2026-12-01']);
+check(str_contains((string) file_get_contents($blogDir . '/tag/summer-fest/index.html'), '合成の一つ目（改）'), 'a published post\'s new title is in its pages');
+// Its terms changed while published: the post and the pages follow.
+$post('/api/pages/20261201-a001/terms', ['categories' => [$news['id']], 'tags' => []]);
+$one = (string) file_get_contents($blogDir . '/20261201-a001/index.html');
+check(!str_contains($one, 'wge-post-tags') && str_contains($one, '>お知らせ</a>') && !is_file($blogDir . '/tag/summer-fest/index.html') && !is_file($blogDir . '/' . $event['address'] . 'index.html') && is_file($blogDir . '/' . $news['address'] . 'index.html'), 'a published post given other terms is written again, and so are the pages');
+// Deleted: its posts lose it, its page goes, a category's children go to its parent.
+$post('/api/pages/20261201-a001/terms', ['categories' => [$news['id']], 'tags' => [$summer['id']]]);
+[, $child] = $post('/api/terms', ['kind' => 'category', 'name' => '子', 'parent' => $news['id']]);
+[$status, $reply] = $post('/api/terms/' . $summer['id'] . '/delete');
+$one = (string) file_get_contents($blogDir . '/20261201-a001/index.html');
+check($status === 200 && $reply['posts'] === 2 && !str_contains($one, 'wge-post-tags') && !is_dir($blogDir . '/tag'), 'a tag deleted: off its posts (it said how many), its page and folder gone');
+[$status, $reply] = $post('/api/terms/' . $news['id'] . '/delete');
+$left = array_column($get('/api/terms')[1]['categories'], null, 'name');
+check($status === 200 && $reply['posts'] === 3 && array_key_exists('parent', $left['子'] ?? []) && $left['子']['parent'] === null && !is_dir($blogDir . '/category/' . $news['slug']), 'a category deleted: off its three posts, its child goes to the top: ' . json_encode($reply));
+check((int) $db->query('SELECT COUNT(*) FROM post_terms')->fetchColumn() === 0, 'and nothing has the deleted ones');
+$post('/api/terms/' . $child['term']['id'] . '/delete');
+
+// A file WGE did not write is never written over; the others are.
+[, $foreignCat] = $post('/api/terms', ['kind' => 'category', 'name' => 'Old']);
+[, $mine] = $post('/api/terms', ['kind' => 'tag', 'name' => 'Mine']);
+mkdir($blogDir . '/category/old', 0775, true);
+file_put_contents($blogDir . '/category/old/index.html', 'a page left from before');
+$post('/api/pages/20261201-a001/terms', ['categories' => [$foreignCat['term']['id']], 'tags' => [$mine['term']['id']]]);
+check(file_get_contents($blogDir . '/category/old/index.html') === 'a page left from before' && is_file($blogDir . '/tag/mine/index.html'), 'a page left from before is not written over; the others are');
+$post('/api/pages/20261201-a001/terms', ['categories' => [], 'tags' => []]);
+check(file_get_contents($blogDir . '/category/old/index.html') === 'a page left from before' && !is_file($blogDir . '/tag/mine/index.html'), 'nor taken away');
+
+// A post may not be at a kind's folder once there are any, nor one made while such a post is there.
+[$status, $reply] = $post('/api/pages/category/load', ['initialSource' => $body('x'), 'meta' => ['title' => 'x', 'date' => '2026-12-05']]);
+check($status === 409 && $reply['reason'] === 'reserved-id', 'no new post is at category/');
+[$tagApi, , $tagPost] = $make($tmp . '/reserved');
+$tagPost('/api/pages/tag/load', ['initialSource' => $body('x'), 'meta' => ['title' => 'x', 'date' => '2026-12-05']]);
+[$status, $reply] = $tagPost('/api/terms', ['kind' => 'tag', 'name' => 'x']);
+check($status === 409 && $reply['reason'] === 'reserved-id', 'none is made while a post is at tag/');
+
+// A deleted post keeps its terms, but is in no count nor page.
+$post('/api/pages/20261203-a003/terms', ['categories' => [$foreignCat['term']['id']], 'tags' => []]);
+$post('/api/pages/20261203-a003/delete');
+[$status, $reply] = $post('/api/pages/20261203-a003/terms', ['categories' => [], 'tags' => []]);
+check($status === 404 && $reply['reason'] === 'deleted', 'a deleted post\'s are not changed');
+check(($get('/api/terms')[1]['categories'][0]['posts'] ?? null) === 0, 'and it is not counted');
+$post('/api/pages/20261203-a003/restore');
+check(($post('/api/pages/20261203-a003/load', ['initialSource' => ''])[1]['meta']['terms'] ?? null) === ['categories' => [$foreignCat['term']['id']], 'tags' => []], 'restored, it has them again');
+
+// ------------------------------------------------- part 5: a site's blog
+
+$siteDir = $tmp . '/site';
+[$sApi, $sDb, $sPost, $sGet] = $make($siteDir, true);
+$sPost('/api/pages/part-header/load', ['initialSource' => "<Section>\n  <Nav aria-label=\"合成のメニュー\" current=\"auto\">\n    <NavLink href=\"/\">トップ</NavLink>\n    <NavLink href=\"/blog/\">ブログ</NavLink>\n  </Nav>\n</Section>\n"]);
+$sPost('/api/pages/part-header/publish', ['revision' => 0]);
+$sPost('/api/pages/top/load', ['initialSource' => "<Text>合成のトップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+$sPost('/api/pages/top/publish', ['revision' => 0]);
+[, $c] = $sPost('/api/terms', ['kind' => 'category', 'name' => 'News']);
+[, $t] = $sPost('/api/terms', ['kind' => 'tag', 'name' => '屋台']);
+$page($sPost, '20261201-b001', '合成の祭の記事', '2026-12-01');
+$sPost('/api/pages/20261201-b001/terms', ['categories' => [$c['term']['id']], 'tags' => [$t['term']['id']]]);
+$sPost('/api/pages/20261201-b001/publish', ['revision' => 0]);
+$sNews = (string) @file_get_contents($siteDir . '/blog/category/news/index.html');
+$sTag = (string) @file_get_contents($siteDir . '/blog/tag/' . $t['term']['slug'] . '/index.html');
+$sPostPage = (string) file_get_contents($siteDir . '/blog/20261201-b001/index.html');
+check($sNews !== '' && $sTag !== '' && !is_dir($siteDir . '/category'), 'a site\'s blog writes them in blog/');
+check(str_contains($sPostPage, 'href="../category/news/"') && str_contains($sPostPage, 'href="../tag/' . $t['term']['slug'] . '/"'), 'its post links to them');
+check(str_contains($sNews, 'href="../../20261201-b001/"') && str_contains($sNews, 'href="../../style.css"') && str_contains($sNews, '<link rel="canonical" href="https://fest.example/blog/category/news/">'), 'its page: the post, the blog\'s style.css, its address under blog/');
+check(str_contains($sNews, '<a class="wge-nav-link" href="../../../">トップ</a>') && str_contains($sNews, 'href="../../../blog/" aria-current="page"') && str_contains($sNews, 'href="../../../img/icon.png"'), 'the site\'s header from three folders down, the blog marked in its menu, the site\'s icon');
+$sitemap = (string) file_get_contents($siteDir . '/sitemap.xml');
+$locs = preg_match_all('#<loc>([^<]+)</loc>#', $sitemap, $m) ? $m[1] : [];
+check($locs === ['https://fest.example/', 'https://fest.example/blog/', 'https://fest.example/blog/20261201-b001/', 'https://fest.example/blog/category/news/', 'https://fest.example/blog/tag/' . $t['term']['slug'] . '/'], 'the sitemap: the pages, the blog, its posts, then the categories and tags: ' . json_encode($locs));
+$sSnap = snapshot($siteDir);
+$sApi->rebuildSite();
+check(snapshot($siteDir) === $sSnap, '--rebuild writes the same files, to the byte');
+$v = $sGet('/api/pages/20261201-b001/versions')[1]['versions'];
+$sPost('/api/pages/20261201-b001/undo-publish', ['versionId' => $v[0]['id'], 'unpublish' => true]);
+check(!is_dir($siteDir . '/blog/category') && !is_dir($siteDir . '/blog/tag') && !str_contains((string) file_get_contents($siteDir . '/sitemap.xml'), 'category'), 'taken back: the pages go, and leave the sitemap');
+check($sDb->query("SELECT COUNT(*) FROM site_files WHERE path LIKE 'blog/%'")->fetchColumn() === 0, 'and the ledger');
+
+// ------------------------------------------------- part 6: published at a set time
+
+$schedDir = $tmp . '/scheduled';
+$sdb = PageStore::openDatabase('sqlite::memory:');
+$sclock = 1_764_633_600_000; // 2025-12-02T00:00:00Z
+$snow = static function () use (&$sclock): int {
+    return $sclock;
+};
+mkdir($schedDir);
+$schedApi = new Api($sdb, $schedDir, $format, $renderer, $snow, siteUrl: 'https://blog.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://blog.example/'), schedules: new Schedules($sdb));
+$sp = static fn (string $path, array $b = []): array => $schedApi->handle('POST', $path, json_encode($b, JSON_UNESCAPED_UNICODE), $json);
+[, $sc] = $sp('/api/terms', ['kind' => 'category', 'name' => 'Later']);
+$sp('/api/pages/20251202-c001/load', ['initialSource' => $body('予約'), 'meta' => ['title' => '合成の予約', 'date' => '2025-12-02']]);
+$sp('/api/pages/20251202-c001/terms', ['categories' => [$sc['term']['id']], 'tags' => []]);
+[$status] = $sp('/api/pages/20251202-c001/schedule', ['revision' => 0, 'at' => '2025-12-02T10:00']);
+check($status === 200 && !is_dir($schedDir . '/category'), 'scheduled: nothing yet');
+$sclock += 3 * 3_600_000;
+$done = $schedApi->publishDue(5);
+$later = (string) @file_get_contents($schedDir . '/category/later/index.html');
+check(($done[0]['ok'] ?? false) === true && str_contains($later, '20251202-c001') && str_contains((string) file_get_contents($schedDir . '/20251202-c001/index.html'), 'href="../category/later/"'), 'published at its time (cron): its post links to its category, whose page lists it');
+$snap = snapshot($schedDir);
+$schedApi->rebuildSite();
+check(snapshot($schedDir) === $snap, 'as a publish or --rebuild writes it');
+
+// ------------------------------------------------- part 7: a backup put back
+
+$data = $tmp . '/backup-data';
+$bsite = $tmp . '/backup-site';
+mkdir($data);
+mkdir($bsite);
+$bdb = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
+$bclock = 1_764_633_600_000;
+$bnow = static function () use (&$bclock): int {
+    return $bclock += 1000;
+};
+$backups = new Backups($bdb, $data, $bsite, now: $bnow, deny: Htaccess::denyAll());
+$bApi = new Api($bdb, $bsite, $format, $renderer, $bnow, siteUrl: 'https://blog.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://blog.example/'), backups: $backups);
+$bp = static fn (string $path, array $b = []): array => $bApi->handle('POST', $path, json_encode($b, JSON_UNESCAPED_UNICODE), $json);
+$bp('/api/pages/20261201-d001/load', ['initialSource' => $body('復元'), 'meta' => ['title' => '合成の復元', 'date' => '2026-12-01']]);
+$bp('/api/pages/20261201-d001/publish', ['revision' => 0]);
+[, $taken] = $bp('/api/backups');
+$plainFiles = snapshot($bsite);
+[, $bc] = $bp('/api/terms', ['kind' => 'category', 'name' => 'Back']);
+$bp('/api/pages/20261201-d001/terms', ['categories' => [$bc['term']['id']], 'tags' => []]);
+check(is_file($bsite . '/category/back/index.html'), 'before the restore, its page is there');
+$withTerms = snapshot($bsite);
+[, $second] = $bp('/api/backups');
+$bclock += 86_400_000;
+[$status, $reply] = $bp('/api/backups/' . $taken['backup']['id'] . '/restore');
+check($status === 200 && !is_dir($bsite . '/category') && snapshot($bsite) === $plainFiles, 'put back to before there were any: the page goes, and the site is as it was then: ' . json_encode($reply));
+check((int) $bdb->query('SELECT COUNT(*) FROM terms')->fetchColumn() === 0 && $bdb->query("SELECT COUNT(*) FROM site_files WHERE path LIKE 'category/%'")->fetchColumn() === 0, 'its rows are gone (the tables are put back), and so is its line in the ledger');
+[$status] = $bp('/api/backups/' . $second['backup']['id'] . '/restore');
+check($status === 200 && snapshot($bsite) === $withTerms, 'put back to after: the category, its post\'s link and its page are back');
+$bApi = $bdb = $backups = null;
+
+// ------------------------------------------------- part 8: on its own, who may do what (Standalone)
+
+$rows = [['GET', '/api/terms', 'edit', null], ['POST', '/api/terms', 'publish', null], ['POST', '/api/terms/12', 'publish', null], ['POST', '/api/terms/12/delete', 'publish', null], ['POST', '/api/pages/20261201-a001/terms', 'edit', 'publish']];
+foreach ($rows as [$method, $path, $need, $live]) {
+    $route = Standalone::routeOf($method, $path);
+    check($route !== null && $route[2] === $need && ($route[3] ?? null) === $live, "{$method} {$path} needs {$need}" . ($live ? ", {$live} when published" : ''));
+}
+check(Standalone::routeOf('GET', '/api/terms/12') === null && Standalone::routeOf('POST', '/api/terms/12/rename') === null, 'other ways are not in the table');
+$adb = PageStore::openDatabase('sqlite::memory:');
+$aclock = 1_000_000_000_000;
+$anow = static function () use (&$aclock): int {
+    return $aclock += 1000;
+};
+$accounts = new Accounts($adb, $anow, hashOptions: ['cost' => 4]);
+$accounts->addUser('editor', 'editor', 'editor-password-1');
+$accounts->addUser('writer', 'writer', 'writer-password-1');
+$alone = $tmp . '/alone';
+mkdir($alone);
+$aApi = new Api($adb, $alone, $format, $renderer, $anow, hosts: ['127.0.0.1:8901'], siteUrl: 'https://blog.example/', blog: new Blog('合成のブログ', $format, $renderer, 'https://blog.example/'));
+$sa = new Standalone($accounts, $aApi, $adb, $packages, $alone, ['http://127.0.0.1:8901'], null, $anow, copySamples: false);
+$jar = [];
+$req = static function (string $method, string $target, ?array $b, string $as) use ($sa, &$jar, $json): array {
+    $h = ['host' => '127.0.0.1:8901'] + ($method === 'POST' ? $json + ['origin' => 'http://127.0.0.1:8901', 'sec-fetch-site' => 'same-origin'] : []) + (isset($jar[$as]) ? ['cookie' => 'wge-session=' . $jar[$as]] : []);
+    [$status, $headers, $out] = $sa->handle($method, $target, $b === null ? '' : json_encode($b, JSON_UNESCAPED_UNICODE), $h);
+    if (preg_match('/^wge-session=([^;]+)/', $headers['Set-Cookie'] ?? '', $m) === 1) {
+        $jar[$as] = $m[1];
+    }
+    return [$status, json_decode($out, true)];
+};
+$req('POST', '/api/login', ['name' => 'editor', 'password' => 'editor-password-1'], 'editor');
+$req('POST', '/api/login', ['name' => 'writer', 'password' => 'writer-password-1'], 'writer');
+[$status, $reply] = $req('POST', '/api/terms', ['kind' => 'tag', 'name' => '書き手のタグ'], 'writer');
+check($status === 403 && $reply['need'] === 'publish' && str_contains($reply['message'], '編集者か管理者'), 'a writer makes none (403, and says who may)');
+[$status, $reply] = $req('POST', '/api/terms', ['kind' => 'tag', 'name' => '編集者のタグ'], 'editor');
+$aTag = $reply['term']['id'] ?? 0;
+check($status === 200, 'an editor makes one');
+[$status, $reply] = $req('GET', '/api/terms', null, 'writer');
+check($status === 200 && count($reply['tags']) === 1, 'a writer sees them');
+[$status] = $req('POST', '/api/pages/20261201-e001/load', ['initialSource' => $body('書き手'), 'meta' => ['title' => '合成の書き手', 'date' => '2026-12-01']], 'writer');
+[$status, $reply] = $req('POST', '/api/pages/20261201-e001/terms', ['categories' => [], 'tags' => [$aTag]], 'writer');
+check($status === 200, 'a writer gives a draft post one');
+$req('POST', '/api/pages/20261201-e001/publish', ['revision' => 0], 'editor');
+[$status, $reply] = $req('POST', '/api/pages/20261201-e001/terms', ['categories' => [], 'tags' => []], 'writer');
+check($status === 403 && $reply['need'] === 'publish', 'but not a published post\'s (it would change the site)');
+[$status] = $req('POST', '/api/pages/20261201-e001/terms', ['categories' => [], 'tags' => []], 'editor');
+[$status2] = $req('POST', '/api/terms/' . $aTag . '/delete', [], 'writer');
+check($status === 200 && $status2 === 403, 'an editor may; a writer deletes none');
+check(Standalone::routeOf('GET', '/api/terms') !== null && str_contains((string) file_get_contents(__DIR__ . '/Standalone.php'), "#^/api/terms\$#D"), 'the table names the way Api reads by its pattern');
+
+// ------------------------------------------------- part 9: many at once, for a WordPress import
+
+[$iApi, $idb] = $make($tmp . '/import');
+$tax = $iApi->taxonomy();
+check($tax instanceof Taxonomy && !$tax->exists(), 'an import is given the functions, the tables not made yet');
+$wxrCats = [
+    ['name' => 'イベント', 'slug' => '%e3%82%a4%e3%83%99%e3%83%b3%e3%83%88', 'parent' => 'news'],
+    ['name' => 'News', 'slug' => 'news', 'description' => 'お知らせの一覧'],
+    ['name' => '', 'slug' => 'empty'],
+    ['name' => 'Loop A', 'slug' => 'loop-a', 'parent' => 'loop-b'],
+    ['name' => 'Loop B', 'slug' => 'loop-b', 'parent' => 'loop-a'],
+    ['name' => 'Orphan', 'slug' => 'orphan', 'parent' => 'gone'],
+];
+$wxrTags = [['name' => '夏', 'slug' => '%e5%a4%8f'], ['name' => 'Food', 'slug' => 'food'], ['name' => 'food', 'slug' => 'food']];
+$map = $tax->import($wxrCats, $wxrTags);
+$cats = array_column($tax->all('category'), null, 'slug');
+check($map['categories']['news']['slug'] === 'news' && $map['categories']['news']['created'] === true && isset($cats['news']) && $cats['news']['description'] === 'お知らせの一覧', 'a category is made with its slug and description');
+$eventSlug = Taxonomy::slugFor('', 'イベント');
+check(($map['categories']['%e3%82%a4%e3%83%99%e3%83%b3%e3%83%88']['slug'] ?? null) === $eventSlug && $cats[$eventSlug]['parent'] === $cats['news']['id'], 'a child given before its parent is made under it; its Japanese slug is the hash of its name, keyed by the slug given');
+check($map['skipped'] === [['kind' => 'category', 'key' => 'empty', 'reason' => 'invalid-name']], 'one without a name is left out and said: ' . json_encode($map['skipped']));
+check($cats['orphan']['parent'] === null && ($cats['loop-a']['parent'] === null) !== ($cats['loop-b']['parent'] === null), 'a parent not given puts it at the top; a loop is broken once');
+check(count($map['tags']) === 2 && $map['tags']['food']['id'] === $map['tags']['%e5%a4%8f']['id'] + 1 && $map['tags']['%e5%a4%8f']['slug'] === Taxonomy::slugFor('', '夏'), 'tags: the same slug twice is one tag');
+$again = $tax->import($wxrCats, $wxrTags);
+check(count($tax->all('category')) === 5 && count($tax->all('tag')) === 2 && array_column($again['categories'], 'id') === array_column($map['categories'], 'id') && array_column($again['categories'], 'created') === array_fill(0, 5, false), 'run again, it finds the same ones and makes none');
+$page(static fn (string $p, array $b = []): array => $iApi->handle('POST', $p, json_encode($b, JSON_UNESCAPED_UNICODE), $json), '20251001-f001', '取り込んだ記事', '2025-10-01');
+$iApi->handle('POST', '/api/pages/20251001-f001/publish', json_encode(['revision' => 0]), $json);
+$assigned = $tax->assign('20251001-f001', [$map['categories']['%e3%82%a4%e3%83%99%e3%83%b3%e3%83%88']['id']], [$map['tags']['food']['id']]);
+check($assigned['ok'] && !is_dir($tmp . '/import/category'), 'assign() gives a post its terms and writes nothing');
+$iApi->rebuildSite();
+check(is_file($tmp . '/import/category/news/index.html') && is_file($tmp . '/import/category/' . $eventSlug . '/index.html') && is_file($tmp . '/import/tag/food/index.html') && str_contains((string) file_get_contents($tmp . '/import/20251001-f001/index.html'), 'href="../tag/food/"'), 'then rebuildSite() writes the post and the pages once');
+$bad = $tax->assign('20251001-f001', [$map['tags']['food']['id']], []);
+check(!$bad['ok'] && $bad['reason'] === 'invalid-terms', 'assign() checks as the way in does');
+
+// ------------------------------------------------- part 10: the tables carry no foreign keys (a switch of editions deletes posts' rows)
+
+$sql = implode("\n", $idb->query("SELECT sql FROM sqlite_master WHERE name IN ('terms', 'post_terms')")->fetchAll(PDO::FETCH_COLUMN));
+check(!str_contains(strtoupper($sql), 'REFERENCES') && str_contains($sql, 'UNIQUE (kind, slug)'), 'no foreign keys; one slug for each kind');
+$idb->exec('PRAGMA foreign_keys = ON');
+// In the order EditionSwitch::deleteRows takes them (its own tables first, pages last).
+foreach (['page_meta' => 'id', 'versions' => 'page', 'pages' => 'id'] as $table => $key) {
+    $idb->exec("DELETE FROM {$table} WHERE {$key} = '20251001-f001'");
+}
+check((int) $idb->query("SELECT COUNT(*) FROM pages WHERE id = '20251001-f001'")->fetchColumn() === 0, 'a post\'s row is deleted with its terms on it (as a switch deletes it)');
+check(in_array('terms', Backups::RESTORED, true) && in_array('post_terms', Backups::RESTORED, true), 'a restore puts both back');
+
+removeTree($tmp);
+if ($failures !== []) {
+    fwrite(STDERR, "FAILED:\n  - " . implode("\n  - ", $failures) . "\n");
+}
+echo 'php ' . PHP_VERSION . " (taxonomy): {$passed} passed, " . count($failures) . " failed\n";
+exit($failures === [] ? 0 : 1);
