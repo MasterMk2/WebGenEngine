@@ -83,11 +83,12 @@ test('where a file is used, and why it cannot be deleted', () => {
   assert.equal(usageSummary({ usedBy: [{ id: 'a' }, { id: 'b' }], settings: ['image'] }), '2 ページとサイト設定で使用中');
   assert.deepEqual(usageLines(logo), ['ヘッダー（公開中・下書き）']);
   assert.deepEqual(usageLines(photo), ['サイト設定（アイコン）']);
-  assert.deepEqual(usageLines({ usedBy: [{ id: 'old', title: '古いページ', how: ['draft'], deleted: true }, { id: 'x', title: '', how: ['scheduled', 'history'] }], settings: ['image', 'site'] }), ['古いページ（下書き・ゴミ箱）', 'x（予約・過去の版）', 'サイト設定（共有用の画像・保存済みの値）']);
+  assert.deepEqual(usageLines({ usedBy: [{ id: 'old', title: '古いページ', how: ['draft'], deleted: true }, { id: 'x', title: '', how: ['scheduled', 'history'] }], settings: ['image'] }), ['古いページ（下書き・ゴミ箱）', 'x（予約・履歴）', 'サイト設定（共有用の画像）']);
+  assert.deepEqual(usageLines({ usedBy: [], settings: ['site'] }), ['サイト設定で保存した画像（今は設定ファイルの値が使われています）']);
   assert.equal(cannotDelete(pdf), null);
   assert.match(cannotDelete(logo), /^使用中のため/);
   assert.match(cannotDelete(photo), /^使用中のため/);
-  assert.match(cannotDelete({ usedBy: [{ id: 'news', how: ['history'] }], settings: [] }), /^過去の版に残っている/);
+  assert.match(cannotDelete({ usedBy: [{ id: 'news', how: ['history'] }], settings: [] }), /^ページの履歴に残っている/);
   assert.match(cannotDelete({ usedBy: [{ id: 'news', how: ['history'], deleted: true }], settings: [] }), /^使用中のため/);
   assert.match(deleteQuestion(pdf), /^「申込書 2026\.pdf」を完全に削除しますか。.*元に戻せません。.*バックアップ/);
   assert.match(deleteRefusal({ reason: 'in-use' }), /使用中/);

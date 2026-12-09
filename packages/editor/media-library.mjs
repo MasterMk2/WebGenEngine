@@ -261,7 +261,7 @@ export async function mediaPage({ root, line, canDelete = null }) {
       ...[
         ['ファイル名', shownName(f)],
         ['種類', f.kind === 'document' ? 'PDF' : '画像'],
-        ['大きさ', sizeWords(f.bytes)],
+        ['ファイルサイズ', sizeWords(f.bytes)],
         ...(dimensionWords(f) ? [['幅と高さ', `${dimensionWords(f)} ピクセル`]] : []),
         ['アップロード日', dateWords(f.at)],
         ['使用状況', usageSummary(f)],

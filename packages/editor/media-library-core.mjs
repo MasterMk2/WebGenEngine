@@ -6,10 +6,12 @@
 export const PAGE_SIZE = 60;
 /** A file's name in media/, as the server gives it (Media::FILE). */
 const FILE = /^[0-9a-f]{16}\.(?:jpg|png|gif|webp|pdf)$/;
-const HOW_WORDS = { published: '公開中', scheduled: '予約', draft: '下書き', history: '過去の版' };
-// As the site's settings name their fields (settings-core.mjs); "site": a value kept in site.json that the
-// server's settings file hides, used again if it is taken out of that file.
-const SETTING_WORDS = { icon: 'アイコン', image: '共有用の画像', site: '保存済みの値' };
+// "history": the versions kept, which the editor's 「履歴」 lists and restores (editor.mjs).
+const HOW_WORDS = { published: '公開中', scheduled: '予約', draft: '下書き', history: '履歴' };
+// As the site's settings name their fields (settings-core.mjs).
+const SETTING_WORDS = { icon: 'アイコン', image: '共有用の画像' };
+// "site": a value kept in site.json that the server's settings file hides, used again if it is taken out of that file.
+const SETTING_HIDDEN = 'サイト設定で保存した画像（今は設定ファイルの値が使われています）';
 
 /**
  * The files of the list's answer, each as the server says it, those not as it says them left out
@@ -84,7 +86,7 @@ export function usageSummary(f) {
   return settings ? `${pages} ページとサイト設定で使用中` : `${pages} ページで使用中`;
 }
 
-/** The lines of where a file is used: 「トップ（公開中・下書き）」「古いページ（下書き・ゴミ箱）」「サイト設定（サイトのアイコン）」. */
+/** The lines of where a file is used: 「トップ（公開中・下書き）」「古いページ（下書き・ゴミ箱）」「サイト設定（アイコン）」. */
 export function usageLines(f) {
   const lines = f.usedBy.map((u) => {
     const how = (Array.isArray(u.how) ? u.how : []).map((h) => HOW_WORDS[h]).filter(Boolean);
@@ -93,6 +95,7 @@ export function usageLines(f) {
   });
   const settings = f.settings.map((s) => SETTING_WORDS[s]).filter(Boolean);
   if (settings.length > 0) lines.push(`サイト設定（${settings.join('・')}）`);
+  if (f.settings.includes('site')) lines.push(SETTING_HIDDEN);
   return lines;
 }
 
@@ -103,8 +106,8 @@ export function usageLines(f) {
 export function cannotDelete(f) {
   if (f.usedBy.length === 0 && f.settings.length === 0) return null;
   const onlyPast = f.settings.length === 0 && f.usedBy.every((u) => !u.deleted && Array.isArray(u.how) && u.how.length > 0 && u.how.every((h) => h === 'history'));
-  if (onlyPast) return '過去の版に残っているため、削除できません。版の履歴から復元したときに表示できるよう残しています。';
-  return '使用中のため、削除できません。使っているページやサイト設定から外すと削除できます（過去の版やゴミ箱に残っている間も使用中です）。';
+  if (onlyPast) return 'ページの履歴に残っているため、削除できません。履歴から版を復元したときに表示できるよう残しています。';
+  return '使用中のため、削除できません。使っているページやサイト設定から外すと削除できます（履歴やゴミ箱に残っている間も使用中です）。';
 }
 
 /** The question before deleting (media.md §4.3). */
