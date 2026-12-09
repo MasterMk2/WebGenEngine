@@ -111,12 +111,12 @@ final class SiteFiles
             [$now] = self::readJson($file, true);
             $before = is_array($now) && is_array($now['font'] ?? null) ? ($now['font']['stylesheet'] ?? null) : null;
             if (($theme['font']['stylesheet'] ?? null) !== $before) {
-                return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => '書体の読み込み先（font.stylesheet）はここでは変えられません。書体はデザインの画面で選んでください']];
+                return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => 'フォントの読み込み先（font.stylesheet）はここでは変更できません。フォントは「フォント」の画面で選んでください']];
             }
         }
         $hash = is_file($file) ? hash_file('sha256', $file) : null;
         if ($hash !== $input['expectedHash']) {
-            return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => 'テーマがほかの人に変えられました。読み直してから直してください']];
+            return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => '色・スタイルがほかの人によって変更されました。再読み込みしてから編集してください']];
         }
         $this->hook('write');
         $bytes = $theme === null ? null : self::encode($raw->theme);
@@ -193,7 +193,7 @@ final class SiteFiles
         $states = array_column($after['list'] ?? [], null, 'id');
         foreach (is_array($before) ? ($before['list'] ?? []) : [] as $plugin) {
             if ($plugin['state'] === 'on' && ($states[$plugin['id']]['state'] ?? null) === 'clash') {
-                return [self::typesInvalid('プラグイン「' . $plugin['name'] . '」の型と合いません: ' . $states[$plugin['id']]['problem']['message'], 'types'), []];
+                return [self::typesInvalid('プラグイン「' . $plugin['name'] . '」のデータの種類と合いません: ' . $states[$plugin['id']]['problem']['message'], 'types'), []];
             }
         }
         return [null, $this->affected($before, $after)];
@@ -213,7 +213,7 @@ final class SiteFiles
         $file = $this->dataDir . '/types.json';
         $hash = is_file($file) ? hash_file('sha256', $file) : null;
         if ($hash !== $input['expectedHash']) {
-            return [409, ['ok' => false, 'reason' => 'types-changed', 'hash' => $hash, 'message' => 'データの型がほかの人に変えられました。読み直してから直してください']];
+            return [409, ['ok' => false, 'reason' => 'types-changed', 'hash' => $hash, 'message' => 'データの種類がほかの人によって変更されました。再読み込みしてから編集してください']];
         }
         $this->hook('write');
         $bytes = $types === null ? null : self::encode($raw->types);
@@ -354,7 +354,7 @@ final class SiteFiles
                 @unlink($kept);
             }
             error_log('wge: ' . $this->name . ' could not be opened with the new ' . basename($file) . ': ' . $site);
-            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '書いたあと開き直せなかったので、前のファイルに戻しました: ' . $site]], 0, null];
+            return [[500, ['ok' => false, 'reason' => 'storage', 'message' => '保存したあとにファイルを開けなかったため、元のファイルに戻しました: ' . $site]], 0, null];
         }
         if ($this->published !== null && !($this->published)()) {
             return [null, 0, null];
@@ -387,7 +387,7 @@ final class SiteFiles
             } catch (\Throwable $back) {
                 error_log('wge: and putting ' . $this->name . ' back failed: ' . $back->getMessage());
             }
-            return [[500, ['ok' => false, 'reason' => 'storage', 'restored' => $restored, 'message' => 'ページの書き直しの途中で止まりました' . ($restored ? '。前のファイルに戻して書き直しました' : '。前のファイルに戻せませんでした（運営者に --rebuild を頼んでください）') . ': ' . $e->getMessage()]], 0, null];
+            return [[500, ['ok' => false, 'reason' => 'storage', 'restored' => $restored, 'message' => 'ページの更新の途中で止まりました' . ($restored ? '。元のファイルに戻して更新し直しました' : '。元のファイルに戻せませんでした（サーバー管理者に --rebuild の実行を依頼してください）') . ': ' . $e->getMessage()]], 0, null];
         }
     }
 

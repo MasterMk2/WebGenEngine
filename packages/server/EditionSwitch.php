@@ -108,12 +108,12 @@ final class EditionSwitch
         }
         $problems = [];
         if ($to['state'] !== 'preparing') {
-            $problems[] = ['reason' => 'not-preparing', 'message' => '入れ替えられるのは準備中のエディションだけです'];
+            $problems[] = ['reason' => 'not-preparing', 'message' => '公開に切り替えられるのは準備中のエディションだけです'];
         }
         $archive = $input['archivePath'] ?? null;
         $archiveOk = Editions::validArchivePath($archive);
         if (!$archiveOk) {
-            $problems[] = ['reason' => 'archive-path', 'message' => '今のサイトを残すフォルダ（archivePath）は、英小文字・数字・ハイフンの名前 1 つか 2 つです（例: 2026）。media・blog・_wge は使えません'];
+            $problems[] = ['reason' => 'archive-path', 'message' => '現在のサイトを残すフォルダ（archivePath）は、英小文字・数字・ハイフンの名前 1 つか 2 つにしてください（例: 2026）。media・blog・_wge は使えません'];
         }
         $lists = [];
         foreach (['copy', 'retire', 'keepPosts', 'dropPosts'] as $key) {
@@ -136,7 +136,7 @@ final class EditionSwitch
             return [200, ['report' => ['ok' => true, 'ready' => false, 'from' => $from['id'], 'to' => $to['id'], 'problems' => $problems]]];
         }
         if (!$a['api']->isSite() || !$b['api']->isSite()) {
-            $problems[] = ['reason' => 'not-a-site', 'message' => '入れ替えられるのは、ページのサイト（サイトの名前があるもの）どうしだけです'];
+            $problems[] = ['reason' => 'not-a-site', 'message' => '公開を切り替えられるのは、サイト名を設定したサイトどうしだけです'];
         }
         $aLedger = $this->ledger($a['db']);
         $bLedger = $this->ledger($b['db']);
@@ -146,15 +146,15 @@ final class EditionSwitch
         if ($archiveOk) {
             $first = explode('/', $archive)[0];
             if (in_array($first, $firsts, true)) {
-                $problems[] = ['reason' => 'archive-taken', 'message' => $first . '/ はほかの過去のエディションの場所です'];
+                $problems[] = ['reason' => 'archive-taken', 'message' => $first . '/ はほかの過去のエディションが使っています'];
             } elseif (!$this->linkFree($archive)) {
-                $problems[] = ['reason' => 'archive-taken', 'message' => $archive . '/ の道の途中にリンクがあります（サイトの外に書くことになるため）'];
+                $problems[] = ['reason' => 'archive-taken', 'message' => $archive . '/ までの途中にリンクがあります（サイトの外に書き込むことになるため）'];
             } elseif ($this->blocked($archive)) {
-                $problems[] = ['reason' => 'archive-taken', 'message' => $archive . '/ はサイトの中にもうあります（空でないフォルダかファイル）'];
+                $problems[] = ['reason' => 'archive-taken', 'message' => $archive . '/ はサイトの中にすでにあります（空でないフォルダかファイル）'];
             }
             foreach (array_keys($bLedger) as $path) {
                 if (explode('/', $path)[0] === $first) {
-                    $problems[] = ['reason' => 'path-reserved', 'path' => $path, 'message' => '新しく公開するページの場所が、今のサイトを残すフォルダと重なります'];
+                    $problems[] = ['reason' => 'path-reserved', 'path' => $path, 'message' => '新しく公開するページの場所が、現在のサイトを残すフォルダと重なります'];
                 }
             }
         }
@@ -180,7 +180,7 @@ final class EditionSwitch
             if (in_array(explode('/', $path)[0], $firsts, true)) {
                 $problems[] = ['reason' => 'path-reserved', 'path' => $path, 'message' => '新しく公開するページの場所が、過去のエディションのフォルダと重なります'];
             } elseif ($this->occupied($path)) {
-                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトの根に、WGE が書いていないファイルがあります'];
+                $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップに、WebGenEngine 以外で置かれたファイルがあります'];
             }
         }
 
@@ -201,7 +201,7 @@ final class EditionSwitch
         $aPosts = $a['api']->postIds();
         $bPosts = $b['api']->postIds();
         if ($aPosts !== [] && !$b['api']->hasSiteBlog()) {
-            $problems[] = ['reason' => 'blog-needed', 'message' => '今のサイトのブログの記事を移す先にブログがありません（site.json の blogTitle）'];
+            $problems[] = ['reason' => 'blog-needed', 'message' => '現在のサイトのブログ記事の移動先にブログがありません。公開するエディションの設定で、ブログ名を設定してください'];
         }
         $bDeleted = $this->deletedIds($b['db']);
         $keep = $lists['keepPosts'];
@@ -212,7 +212,7 @@ final class EditionSwitch
             }
         }
         foreach (array_intersect($keep, $drop) as $post) {
-            $problems[] = ['reason' => 'post-decision', 'id' => $post, 'message' => '残すと消すの両方に挙がっています'];
+            $problems[] = ['reason' => 'post-decision', 'id' => $post, 'message' => '残す記事と削除する記事の両方に指定されています'];
         }
         $undecided = [];
         foreach ($bPosts as $post) {
@@ -221,13 +221,13 @@ final class EditionSwitch
             }
         }
         if ($undecided !== []) {
-            $problems[] = ['reason' => 'post-decision', 'ids' => $undecided, 'message' => '準備中のエディションの記事を、1 件ずつ残す（keepPosts）か消す（dropPosts）か選んでください'];
+            $problems[] = ['reason' => 'post-decision', 'ids' => $undecided, 'message' => '準備中のエディションの記事を、1 件ずつ残す（keepPosts）か削除する（dropPosts）か選んでください'];
         }
         // Deleted posts of the prepared one go too: never put back on the live site by a switch.
         $dropped = array_values(array_unique(array_merge(array_intersect($drop, $bPosts), array_values(array_diff(array_intersect($bDeleted, $bPosts), $keep)))));
         $remaining = array_diff($this->pageIds($b['db']), $dropped);
         foreach (array_intersect($aPosts, $remaining) as $post) {
-            $problems[] = ['reason' => 'post-conflict', 'id' => $post, 'message' => '移す記事と同じ id のページが新しく公開するエディションにあります'];
+            $problems[] = ['reason' => 'post-conflict', 'id' => $post, 'message' => '移動する記事と同じ ID のページが、新しく公開するエディションにあります'];
         }
 
         // Where a page leaves the root and the new live one writes nothing (§9.2).
@@ -282,15 +282,15 @@ final class EditionSwitch
         $fromAfter = Editions::visibilityOf(Editions::placed($from, 'past', $archive));
         $notes = [];
         if ($fromAfter === 'private') {
-            $notes[] = '今のサイト「' . $from['label'] . '」は非公開（公開の停止）のまま過去になります。過去のフォルダ（' . ($archive ?? '…') . '/）には書かず、見せる道でだけ見られます。根の「公開を停止しています」のページは、新しく公開するサイトに置き換わります。過去のフォルダで見せるには、入れ替えのあとで見せ方を変えてください';
+            $notes[] = '現在のサイト「' . $from['label'] . '」は非公開（公開の停止）のまま過去のエディションになります。過去のフォルダ（' . ($archive ?? '…') . '/）には書き込まず、関係者に見せるリンクからだけ見られます。サイトのトップの「公開を停止しています」のページは、新しく公開するサイトに置き換わります。過去のフォルダで公開するには、切り替えのあとで公開範囲を変更してください';
         } elseif ($fromAfter === 'noindex') {
-            $notes[] = '今のサイト「' . $from['label'] . '」は検索避けのまま過去になります（過去のフォルダのページに noindex）';
+            $notes[] = '現在のサイト「' . $from['label'] . '」は、公開範囲が「検索エンジンに表示しない」のまま過去のエディションになります';
         }
         if ($toNow !== 'public') {
-            $notes[] = '「' . $to['label'] . '」は入れ替えで公開になります（準備中のときの見せ方「' . $toNow . '」は外れます。取り消すと戻ります）';
+            $notes[] = '「' . $to['label'] . '」は切り替えで公開になります（準備中のときの公開範囲は解除されます。切り替えを取り消すと元に戻ります）';
         }
         if ($fromAfter === 'private' || $toNow === 'private') {
-            $notes[] = '非公開のエディションがかかわる入れ替えは、取り消せません（取り消す前に、見せ方を公開か検索避けに戻すことになります）';
+            $notes[] = '非公開のエディションが関わる切り替えは、そのままでは取り消せません（取り消す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更する必要があります）';
         }
         return ['from' => ['now' => $fromNow, 'after' => $fromAfter], 'to' => ['now' => $toNow, 'after' => 'public'], 'notes' => $notes];
     }
@@ -633,12 +633,12 @@ final class EditionSwitch
         try {
             $last = $this->editions->lastSwitch();
             if ($last === null || $last['undone_at'] !== null) {
-                return [409, ['ok' => false, 'reason' => 'nothing-to-undo', 'message' => '取り消せる入れ替えがありません']];
+                return [409, ['ok' => false, 'reason' => 'nothing-to-undo', 'message' => '取り消せる切り替えがありません']];
             }
             $from = $this->editions->find($last['from']);
             $to = $this->editions->find($last['to']);
             if ($from === null || $to === null || $from['state'] !== 'past' || $from['archive_path'] !== $last['archive_path'] || $to['state'] !== 'live') {
-                return [409, ['ok' => false, 'reason' => 'switch-changed', 'message' => 'エディションの状態が入れ替えのときと違います']];
+                return [409, ['ok' => false, 'reason' => 'switch-changed', 'message' => 'エディションの状態が、切り替えたときから変わっています']];
             }
             $b = ($this->open)($to);
             $a = ($this->open)($from);
@@ -651,11 +651,11 @@ final class EditionSwitch
             // switch from a stopped live one: taking it back would make it live, not stopped (§9.3).
             foreach ([$from, $to] as $row) {
                 if (Editions::isPrivate($row)) {
-                    $problems[] = ['reason' => 'edition-private', 'id' => $row['id'], 'message' => '「' . $row['label'] . '」は非公開です。取り消す前に、見せ方を公開か検索避けに戻してください'];
+                    $problems[] = ['reason' => 'edition-private', 'id' => $row['id'], 'message' => '「' . $row['label'] . '」は非公開です。取り消す前に、公開範囲を「公開」か「検索エンジンに表示しない」に変更してください'];
                 }
             }
             if (($record['visibilityFrom'] ?? null) === 'private' && !Editions::isPrivate($from)) {
-                $problems[] = ['reason' => 'edition-private', 'id' => $from['id'], 'message' => '「' . $from['label'] . '」はこの入れ替えの前、公開を停止していました（非公開）。取り消すと停止中でなく公開中に戻るため、取り消しません'];
+                $problems[] = ['reason' => 'edition-private', 'id' => $from['id'], 'message' => '「' . $from['label'] . '」はこの切り替えの前、公開を停止していました（非公開）。取り消すと停止中ではなく公開中に戻るため、取り消せません'];
             }
             // Back: the posts that came from the past one, and those written after the switch; those
             // that came from the prepared one (kept) and those deleted at the switch stay.
@@ -664,13 +664,13 @@ final class EditionSwitch
             $dropped = array_values(array_diff(array_filter($record['dropped'] ?? [], 'is_string'), $record['removed'] ?? []));
             $back = array_values(array_diff($b['api']->postIds(), $kept, $dropped));
             foreach (array_intersect($back, $this->pageIds($a['db'])) as $post) {
-                $problems[] = ['reason' => 'post-conflict', 'id' => $post, 'message' => '戻す記事と同じ id のページが過去のエディションにあります'];
+                $problems[] = ['reason' => 'post-conflict', 'id' => $post, 'message' => '戻す記事と同じ ID のページが、過去のエディションにあります'];
             }
             $aLedger = $this->ledger($a['db']);
             $bLedger = $this->ledger($b['db']);
             foreach (array_keys($aLedger) as $path) {
                 if (!isset($bLedger[$path]) && $this->occupied($path)) {
-                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトの根に、WGE が書いていないファイルがあります'];
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => 'サイトのトップに、WebGenEngine 以外で置かれたファイルがあります'];
                 }
             }
             // The files retired go back to the root (§9): kept, and where nothing else is.
@@ -679,11 +679,11 @@ final class EditionSwitch
             foreach (array_keys($retired) as $path) {
                 $path = (string) $path;
                 if (!is_file($store . '/' . $path)) {
-                    $problems[] = ['reason' => 'retired-missing', 'path' => $path, 'message' => '根から外したファイルの控え（switch-retired/' . $last['n'] . '/）がありません'];
+                    $problems[] = ['reason' => 'retired-missing', 'path' => $path, 'message' => '過去のフォルダへ移動したファイルの控え（switch-retired/' . $last['n'] . '/）がありません'];
                 } elseif (!$this->linkFree($path)) {
-                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '根から外したファイルを戻す道の途中にリンクがあります'];
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '過去のフォルダへ移動したファイルの元の場所までの途中にリンクがあります'];
                 } elseif (!isset($bLedger[$path]) && !isset($aLedger[$path]) && $this->occupied($path)) {
-                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '根から外したファイルを戻す場所に、ほかのファイルがあります'];
+                    $problems[] = ['reason' => 'path-occupied', 'path' => $path, 'message' => '過去のフォルダへ移動したファイルの元の場所に、ほかのファイルがあります'];
                 }
             }
             $stubs = $this->stubsOf($last);
@@ -1263,24 +1263,24 @@ final class EditionSwitch
     private function copyProblem(string $path, array $ledger, array $firsts): ?string
     {
         if (preg_match(self::COPY_PATH, $path) !== 1 || in_array('..', explode('/', $path), true)) {
-            return '写すものは、サイトの根からの道で書きます（例: img/icon.png、map）';
+            return 'コピーするものは、サイト内の場所で指定してください（例: img/icon.png、map）';
         }
         $first = explode('/', $path)[0];
         if (in_array($first, Editions::ARCHIVE_RESERVED, true) || in_array($first, $firsts, true)) {
-            return $first . '/ は写せません（画像は自動で写す・ブログと過去のエディションはサイトの根のまま）';
+            return $first . '/ はコピーできません（画像は自動でコピーします。ブログと過去のエディションはサイトのトップに残ります）';
         }
         if (!$this->linkFree($path)) {
-            return 'リンク（またはリンクを通る道）は写せません（サイトの外を指しうるため）';
+            return 'リンク（またはリンクを経由する場所）はコピーできません（サイトの外を指すことがあるため）';
         }
         if (!file_exists($this->siteDir . '/' . $path)) {
-            return 'サイトの根にありません';
+            return 'サイトのトップにありません';
         }
         if ($this->isStubAt($path)) {
-            return '前の入れ替えで WGE が置いた案内ページです（写さず、根に残ります）';
+            return '前回の切り替えで WebGenEngine が置いた案内ページです（コピーせず、サイトのトップに残ります）';
         }
         foreach (array_keys($ledger) as $written) {
             if ($written === $path || str_starts_with($written, $path . '/')) {
-                return 'WGE が書いたファイル（またはそれを含むフォルダ）です。過去のエディションには自動で書かれます';
+                return 'WebGenEngine が作成したファイル（またはそれを含むフォルダ）です。過去のエディションには自動で書き込まれます';
             }
         }
         return null;
@@ -1569,12 +1569,12 @@ final class EditionSwitch
         foreach ($all as $id => $backups) {
             $lock = $backups->lock();
             if ($lock === null) {
-                return ['reason' => 'busy', 'message' => 'エディション ' . $id . ' のバックアップが取られている最中です。少し待ってから'];
+                return ['reason' => 'busy', 'message' => 'エディション ' . $id . ' のバックアップを作成中です。少し待ってから、もう一度お試しください'];
             }
             try {
                 $ids[$id] = $backups->take('manual')['id'];
             } catch (\Throwable $e) {
-                return ['reason' => 'backup-failed', 'message' => 'エディション ' . $id . ' のバックアップを取れませんでした: ' . $e->getMessage()];
+                return ['reason' => 'backup-failed', 'message' => 'エディション ' . $id . ' のバックアップを作成できませんでした: ' . $e->getMessage()];
             } finally {
                 $backups->unlock($lock);
             }

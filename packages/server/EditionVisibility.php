@@ -124,7 +124,7 @@ final class EditionVisibility
         $live = $row['state'] === 'live';
         // Stopping the live site: its name tag typed, so it is never stopped by a slip (as §8.1).
         if ($live && $to === 'private' && ($input['confirm'] ?? null) !== $row['label']) {
-            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '公開中のサイトを止めます。確かめのため、confirm に公開中のエディションの名札（' . $row['label'] . '）を入れてください']];
+            return [422, ['ok' => false, 'reason' => 'confirm-needed', 'message' => '公開中のサイトを停止します。確認のため、confirm に公開中のエディションの表示名（' . $row['label'] . '）を入力してください']];
         }
         $new = ['visibility_set' => $keep] + $row;
         $a = ($this->open)($row);
@@ -136,7 +136,7 @@ final class EditionVisibility
         }
         // What is moved is known by the ledger of files: a site of pages only.
         if (!$a['api']->isSite()) {
-            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => '非公開にできるのは、ページのサイト（サイトの名前があるもの）だけです']];
+            return [409, ['ok' => false, 'reason' => 'not-a-site', 'message' => '非公開にできるのは、サイト名を設定したサイトだけです']];
         }
         $newDir = $this->editions->siteDirOf($new);
         // Shown again where it is served: nothing else may be at the paths it writes there (the
@@ -149,13 +149,13 @@ final class EditionVisibility
                 }
             }
             if ($taken !== []) {
-                return [409, ['ok' => false, 'reason' => 'path-occupied', 'path' => $taken[0], 'paths' => array_slice($taken, 0, 20), 'message' => '戻す先に、WGE が書いた覚えの無いファイルがあります（' . $taken[0] . (count($taken) > 1 ? ' ほか ' . (count($taken) - 1) . ' 件' : '') . '）。運営者が片付けてからもう一度']];
+                return [409, ['ok' => false, 'reason' => 'path-occupied', 'path' => $taken[0], 'paths' => array_slice($taken, 0, 20), 'message' => '戻す先に、WebGenEngine 以外で置かれたファイルがあります（' . $taken[0] . (count($taken) > 1 ? ' ほか ' . (count($taken) - 1) . ' 件' : '') . '）。サーバー管理者がそれらのファイルを削除してから、もう一度お試しください']];
             }
         }
         if ($to === 'private') {
             foreach ($this->editions->servedDirs() as $served) {
                 if (self::within($newDir, $served)) {
-                    return [409, ['ok' => false, 'reason' => 'private-place', 'message' => '非公開の置き場（' . Editions::PRIVATE_DIR . '/）が、配られるフォルダ（WGE_SITE_DIR か WGE_PREVIEW_DIR）の中にあります。運営者が置き場を分けてから']];
+                    return [409, ['ok' => false, 'reason' => 'private-place', 'message' => '非公開のサイトの保管場所（' . Editions::PRIVATE_DIR . '/）が、公開されるフォルダ（WGE_SITE_DIR か WGE_PREVIEW_DIR）の中にあります。サーバー管理者が保管場所を分けてから、もう一度お試しください']];
                 }
             }
         }

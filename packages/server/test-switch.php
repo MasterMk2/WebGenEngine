@@ -459,7 +459,7 @@ $after = $snapshot($root);
 check(str_contains((string) file_get_contents($root . '/index.html'), 'ご来場ありがとうございました') && isset($after['info/b.html'], $after['en/index.html']), 'the root is the thank-you site');
 check($isStub('info/a.html', '../2026/info/a.html') && !isset($after['blog/trial/index.html']), 'the first one\'s pages are off the root (where none is written now, a page sends on to 2026/); the dropped post is not published');
 $stub = (string) file_get_contents($root . '/info/a.html');
-check(str_contains($stub, '<link rel="canonical" href="https://fest.example/2026/info/a.html">') && str_contains($stub, '「2026 年のサイト」（2026/）へ移りました') && !str_contains($stub, 'lang="en"'), 'that page: its address in 2026/ as canonical, the name tag of the past one, no English line outside en/');
+check(str_contains($stub, '<link rel="canonical" href="https://fest.example/2026/info/a.html">') && str_contains($stub, '「2026 年のサイト」（2026/）へ移転しました') && !str_contains($stub, 'lang="en"'), 'that page: its address in 2026/ as canonical, the name tag of the past one, no English line outside en/');
 check(($r['stubs'] ?? null) === ['count' => 1, 'sample' => ['info/a.html']] && $movedRows() === ['info/a.html' => ['2026', 1, hash('sha256', $stub)]], 'the switch says so, and the server\'s table keeps it (path, folder, switch, hash)');
 check($reach($root, 'info/a.html') === [], 'it reaches the page in 2026/');
 [, , $list] = $get('/api/editions');

@@ -376,8 +376,8 @@ final class PrivateView
     private static function closed(string $method): array
     {
         $html = "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-            . "<title>このページは見られません</title>\n<meta name=\"robots\" content=\"noindex, nofollow\">\n</head>\n<body>\n"
-            . "<p>このページは見られません。非公開のサイトを見るには、編集の画面（ログインしたあとの画面）のリンクから開き直してください。リンクと、開いたあとの見られる時間には期限があります。</p>\n"
+            . "<title>このページは表示できません</title>\n<meta name=\"robots\" content=\"noindex, nofollow\">\n</head>\n<body>\n"
+            . "<p>このページは表示できません。非公開のサイトを見るには、編集画面（ログインしたあとの画面）のリンクから開き直してください。リンクと、開いたあとに閲覧できる時間には期限があります。</p>\n"
             . "<p lang=\"en\">This page cannot be seen. To see a private site, open it again from the link on the editing screen, after signing in.</p>\n"
             . "</body>\n</html>\n";
         return self::answer(404, ['Content-Type' => 'text/html; charset=utf-8'], $html, $method);

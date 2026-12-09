@@ -83,7 +83,7 @@ final class Data
     public static function fromDeclaration(mixed $decl): self
     {
         if (!self::isMap($decl)) {
-            throw new DataError('types.json', 'JSON のオブジェクトにしてください');
+            throw new DataError('types.json', '全体を { } で囲んだ形にしてください');
         }
         self::onlyKeys($decl, ['version', 'types'], '');
         if (($decl['version'] ?? null) !== 1) {
@@ -91,7 +91,7 @@ final class Data
         }
         $list = $decl['types'] ?? null;
         if (!is_array($list) || !array_is_list($list) || $list === [] || count($list) > self::MAX_TYPES) {
-            throw new DataError('types', '1〜' . self::MAX_TYPES . ' 個の型の並びにしてください');
+            throw new DataError('types', 'データの種類を 1〜' . self::MAX_TYPES . ' 個、[ ] で囲んで並べてください');
         }
         $types = [];
         // The types each ref points to, checked once every type is read (one may point to a later one).
@@ -99,7 +99,7 @@ final class Data
         foreach ($list as $i => $type) {
             $at = "types[{$i}]";
             if (!self::isMap($type)) {
-                throw new DataError($at, 'オブジェクトにしてください');
+                throw new DataError($at, '{ } で囲んだ形にしてください');
             }
             self::onlyKeys($type, ['id', 'label', 'title', 'fields', 'sort', 'card', 'page', 'links', 'table', 'logo', 'i18n'], $at);
             $id = $type['id'] ?? null;
@@ -113,7 +113,7 @@ final class Data
             $fields = self::checkFields($type['fields'] ?? null, "{$at}.fields");
             $title = $type['title'] ?? null;
             if (!is_string($title) || ($fields[$title]['type'] ?? null) !== 'text') {
-                throw new DataError("{$at}.title", '題名にする text の項目の名前にしてください');
+                throw new DataError("{$at}.title", 'タイトルにする text の項目の名前にしてください');
             }
             $sort = $type['sort'] ?? [];
             if (!is_array($sort) || !array_is_list($sort) || count($sort) > 5) {
@@ -126,7 +126,7 @@ final class Data
             }
             $card = $type['card'] ?? [];
             if (!self::isMap($card) && $card !== []) {
-                throw new DataError("{$at}.card", 'オブジェクトにしてください');
+                throw new DataError("{$at}.card", '{ } で囲んだ形にしてください');
             }
             self::onlyKeys($card, array_keys(self::CARD), "{$at}.card");
             foreach ($card as $place => $names) {
@@ -143,11 +143,11 @@ final class Data
             // Where its things are listed: the other end of a link to one of them (data.md §9.1).
             $page = $type['page'] ?? null;
             if (array_key_exists('page', $type) && !Site::validPath($page)) {
-                throw new DataError("{$at}.page", 'この型の件を並べるページの書き出し先（例: exhibitors.html）にしてください');
+                throw new DataError("{$at}.page", 'このデータの種類の一覧ページの場所（例: exhibitors.html）にしてください');
             }
             $links = $type['links'] ?? [];
             if (!self::isMap($links)) {
-                throw new DataError("{$at}.links", 'オブジェクトにしてください');
+                throw new DataError("{$at}.links", '{ } で囲んだ形にしてください');
             }
             foreach ($links as $shown => $via) {
                 $shown = (string) $shown;
@@ -155,7 +155,7 @@ final class Data
                     throw new DataError("{$at}.links.{$shown}", 'リンクにする項目は text・choice の項目の名前にしてください');
                 }
                 if (!is_string($via) || ($fields[$via]['type'] ?? null) !== 'ref') {
-                    throw new DataError("{$at}.links.{$shown}", '同じ型の ref の項目の名前にしてください');
+                    throw new DataError("{$at}.links.{$shown}", '同じデータの種類の ref の項目の名前にしてください');
                 }
             }
             $table = $type['table'] ?? [];
@@ -174,14 +174,14 @@ final class Data
             $logo = $type['logo'] ?? null;
             if (array_key_exists('logo', $type)) {
                 if (!self::isMap($logo)) {
-                    throw new DataError("{$at}.logo", 'オブジェクトにしてください');
+                    throw new DataError("{$at}.logo", '{ } で囲んだ形にしてください');
                 }
                 self::onlyKeys($logo, ['image', 'url'], "{$at}.logo");
                 if (!is_string($logo['image'] ?? null) || ($fields[$logo['image']]['type'] ?? null) !== 'image') {
-                    throw new DataError("{$at}.logo.image", '絵にする image の項目の名前にしてください');
+                    throw new DataError("{$at}.logo.image", 'ロゴにする image の項目の名前にしてください');
                 }
                 if (array_key_exists('url', $logo) && (!is_string($logo['url']) || ($fields[$logo['url']]['type'] ?? null) !== 'url')) {
-                    throw new DataError("{$at}.logo.url", '行き先にする url の項目の名前にしてください');
+                    throw new DataError("{$at}.logo.url", 'リンク先にする url の項目の名前にしてください');
                 }
             }
             foreach (array_values($fields) as $j => $field) {
@@ -196,7 +196,7 @@ final class Data
         // plugin's to its own: each is read alone first), never to its own type (data.md §9.1).
         foreach ($refs as [$where, $to, $from]) {
             if (!isset($types[$to]) || $to === $from) {
-                throw new DataError($where, '同じ宣言の中の、ほかの型の id にしてください');
+                throw new DataError($where, '同じファイルの中の、ほかのデータの種類の id にしてください');
             }
         }
         return new self($types);
@@ -206,13 +206,13 @@ final class Data
     private static function checkFields(mixed $list, string $at): array
     {
         if (!is_array($list) || !array_is_list($list) || $list === [] || count($list) > self::MAX_FIELDS) {
-            throw new DataError($at, '1〜' . self::MAX_FIELDS . ' 個の項目の並びにしてください');
+            throw new DataError($at, '項目を 1〜' . self::MAX_FIELDS . ' 個、[ ] で囲んで並べてください');
         }
         $fields = [];
         foreach ($list as $i => $f) {
             $here = "{$at}[{$i}]";
             if (!self::isMap($f)) {
-                throw new DataError($here, 'オブジェクトにしてください');
+                throw new DataError($here, '{ } で囲んだ形にしてください');
             }
             self::onlyKeys($f, ['name', 'label', 'type', 'required', 'hint', 'max', 'maxSide', 'values', 'to', 'notes', 'translate'], $here);
             $name = $f['name'] ?? null;
@@ -235,18 +235,18 @@ final class Data
             }
             $limit = ['text' => 500, 'longtext' => 5000][$type] ?? null;
             if (array_key_exists('max', $f) && ($limit === null || !is_int($f['max']) || $f['max'] < 1 || $f['max'] > $limit)) {
-                throw new DataError("{$here}.max", $limit === null ? 'この型には書けません' : "1〜{$limit} の整数にしてください");
+                throw new DataError("{$here}.max", $limit === null ? 'この入力形式の項目には書けません' : "1〜{$limit} の整数にしてください");
             }
             if (array_key_exists('maxSide', $f) && ($type !== 'image' || !is_int($f['maxSide']) || $f['maxSide'] < self::MIN_SIDE || $f['maxSide'] > self::MAX_SIDE)) {
                 throw new DataError("{$here}.maxSide", $type !== 'image' ? 'image のときだけ書けます' : self::MIN_SIDE . '〜' . self::MAX_SIDE . ' の整数にしてください');
             }
             if (array_key_exists('values', $f) !== ($type === 'choice')) {
-                throw new DataError("{$here}.values", $type === 'choice' ? 'choice には values が要ります' : 'choice のときだけ書けます');
+                throw new DataError("{$here}.values", $type === 'choice' ? 'choice には values が必要です' : 'choice のときだけ書けます');
             }
             $values = $f['values'] ?? [];
             if ($type === 'choice') {
                 if (!is_array($values) || !array_is_list($values) || $values === [] || count($values) > self::MAX_VALUES) {
-                    throw new DataError("{$here}.values", '1〜' . self::MAX_VALUES . ' 個の文字列の並びにしてください');
+                    throw new DataError("{$here}.values", '文字列を 1〜' . self::MAX_VALUES . ' 個、[ ] で囲んで並べてください');
                 }
                 foreach ($values as $j => $v) {
                     self::checkLabel($v, "{$here}.values[{$j}]", self::MAX_LABEL);
@@ -262,7 +262,7 @@ final class Data
                     throw new DataError("{$here}.notes", 'choice のときだけ書けます');
                 }
                 if (!self::isMap($f['notes'])) {
-                    throw new DataError("{$here}.notes", '値から補足へのオブジェクトにしてください');
+                    throw new DataError("{$here}.notes", '値ごとの補足を { } で囲んだ形にしてください');
                 }
                 foreach ($f['notes'] as $value => $note) {
                     $value = (string) $value;
@@ -275,10 +275,10 @@ final class Data
             }
             // The type a ref points to; that it is one of the declaration is checked once all are read.
             if (array_key_exists('to', $f) !== ($type === 'ref')) {
-                throw new DataError("{$here}.to", $type === 'ref' ? 'ref には指す先の型（to）が要ります' : 'ref のときだけ書けます');
+                throw new DataError("{$here}.to", $type === 'ref' ? 'ref には参照先のデータの種類（to）が必要です' : 'ref のときだけ書けます');
             }
             if ($type === 'ref' && (!is_string($f['to']) || preg_match(self::TYPE_ID, $f['to']) !== 1)) {
-                throw new DataError("{$here}.to", '指す先の型の id にしてください');
+                throw new DataError("{$here}.to", '参照先のデータの種類の id にしてください');
             }
             $field = ['name' => $name, 'label' => $f['label'], 'type' => $type, 'required' => $f['required'] ?? false];
             if ($type === 'text' || $type === 'longtext') {
@@ -326,7 +326,7 @@ final class Data
             return [];
         }
         if (!self::isMap($type['i18n'])) {
-            throw new DataError("{$at}.i18n", '言語ごとのオブジェクトにしてください');
+            throw new DataError("{$at}.i18n", '言語ごとに { } で囲んだ形にしてください');
         }
         $i18n = [];
         foreach ($type['i18n'] as $lang => $words) {
@@ -336,7 +336,7 @@ final class Data
                 throw new DataError($here, implode('・', array_keys(Site::LANG_NAMES)) . ' のどれかにしてください');
             }
             if (!self::isMap($words)) {
-                throw new DataError($here, 'オブジェクトにしてください');
+                throw new DataError($here, '{ } で囲んだ形にしてください');
             }
             self::onlyKeys($words, ['label', 'fields'], $here);
             $out = ['fields' => []];
@@ -346,16 +346,16 @@ final class Data
             }
             $fieldWords = $words['fields'] ?? [];
             if (!self::isMap($fieldWords)) {
-                throw new DataError("{$here}.fields", '項目の名前ごとのオブジェクトにしてください');
+                throw new DataError("{$here}.fields", '項目の名前ごとに { } で囲んだ形にしてください');
             }
             foreach ($fieldWords as $name => $w) {
                 $name = (string) $name;
                 $where = "{$here}.fields.{$name}";
                 if (!isset($fields[$name])) {
-                    throw new DataError($where, '型に無い項目です');
+                    throw new DataError($where, 'このデータの種類に無い項目です');
                 }
                 if (!self::isMap($w)) {
-                    throw new DataError($where, 'オブジェクトにしてください');
+                    throw new DataError($where, '{ } で囲んだ形にしてください');
                 }
                 self::onlyKeys($w, ['label', 'values', 'notes'], $where);
                 $field = ['values' => [], 'notes' => []];
@@ -368,7 +368,7 @@ final class Data
                         throw new DataError("{$where}.values", 'choice のときだけ書けます');
                     }
                     if (!self::isMap($w['values'])) {
-                        throw new DataError("{$where}.values", '値から訳へのオブジェクトにしてください');
+                        throw new DataError("{$where}.values", '値ごとの訳を { } で囲んだ形にしてください');
                     }
                     foreach ($w['values'] as $value => $word) {
                         $value = (string) $value;
@@ -385,7 +385,7 @@ final class Data
                         throw new DataError("{$where}.notes", 'choice のときだけ書けます');
                     }
                     if (!self::isMap($w['notes'])) {
-                        throw new DataError("{$where}.notes", '値から補足へのオブジェクトにしてください');
+                        throw new DataError("{$where}.notes", '値ごとの補足を { } で囲んだ形にしてください');
                     }
                     foreach ($w['notes'] as $value => $note) {
                         $value = (string) $value;
@@ -420,7 +420,7 @@ final class Data
     {
         foreach (array_keys($map) as $k) {
             if (!in_array((string) $k, $known, true)) {
-                throw new DataError($at === '' ? (string) $k : "{$at}.{$k}", '知らない項目です');
+                throw new DataError($at === '' ? (string) $k : "{$at}.{$k}", '使えない項目です');
             }
         }
     }

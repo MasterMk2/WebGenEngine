@@ -561,13 +561,13 @@ foreach (['A' => [$a, $siteA, (string) $cookieA, "/var/www/a/{$homeA}/data"], 'B
     check($status === 200 && $pageStatus === 200 && str_contains($page, "<form class=\"wge-form\" method=\"post\" action=\"{$editorAt}/api/forms/contact/inquiry\">") && !str_contains($page, 'wge-form-closed') && !str_contains($page, '<script'), "{$layout}: the published page's form sends to the editor's address, with no script ({$status} {$pageStatus} {$body})");
     [, , $css] = http('GET', "{$siteAt}/style.css");
     [$sentStatus, , $sentPage] = http('GET', "{$siteAt}/_wge/forms/sent.html");
-    check(str_contains($css, '.wge-form {') && $sentStatus === 200 && str_contains($sentPage, '送りました'), "{$layout}: the site's style.css has the forms' rules, and the page that says it was sent is served ({$sentStatus})");
+    check(str_contains($css, '.wge-form {') && $sentStatus === 200 && str_contains($sentPage, '送信しました'), "{$layout}: the site's style.css has the forms' rules, and the page that says it was sent is served ({$sentStatus})");
     // A visitor's browser: no cookie of the site's, the site's page as where it comes from.
     [$status, $headers] = sendForm("{$editorAt}/api/forms/contact/inquiry", $message, ['Origin' => $siteAt]);
     $location = $headers['location'] ?? '';
     check($status === 303 && $location === "{$siteAt}/_wge/forms/sent.html" && $headers['set-cookie'] === [] && ($headers['cache-control'] ?? '') === 'no-store, private', "{$layout}: a message from the site's page, without a cookie or a script: 303 to the site's page ({$status} {$location})");
     [$status, , $landed] = http('GET', $location);
-    check($status === 200 && str_contains($landed, '<title>送りました</title>'), "{$layout}: which the site serves ({$status})");
+    check($status === 200 && str_contains($landed, '<title>送信しました</title>'), "{$layout}: which the site serves ({$status})");
     // In B a signed-in person's browser sends the editor's cookie with it: it is not read, nor set.
     [$status, $headers] = sendForm("{$editorAt}/api/forms/contact/inquiry", ['name' => '合成 次郎'] + $message, ['Origin' => $siteAt, 'Cookie' => $cookie]);
     check($status === 303 && ($headers['location'] ?? '') === "{$siteAt}/_wge/forms/sent.html" && $headers['set-cookie'] === [], "{$layout}: with the editor's cookie too, the same, and no cookie in the answer ({$status})");
