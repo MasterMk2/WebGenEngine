@@ -52,13 +52,15 @@ function entry(string $name, string $bytes, array $o = []): array
 /**
  * An archive of $files as entry() describes them, its end record as $o says otherwise: count, onDisk,
  * disk, directoryDisk, size, at, comment; "before" and "after" are bytes around the whole, "between"
- * between the central directory and the end record.
+ * between the central directory and the end record; "pad" bytes before the first file that the
+ * offsets count (as a self-extracting stub), and a file's "gap" bytes before its header, counted too.
  */
 function zipOf(array $files, array $o = []): string
 {
-    $local = '';
+    $local = $o['pad'] ?? '';
     $central = '';
     foreach ($files as $f) {
+        $local .= $f['gap'] ?? '';
         $at = $f['at'] ?? strlen($local);
         $lname = $f['lname'] ?? $f['name'];
         $lextra = $f['lextra'] ?? $f['extra'];
@@ -92,6 +94,15 @@ foreach ([true, false] as $deflate) {
 $zip = Zip::build([['a.txt', 'x']], 1_765_262_400, 'Asia/Tokyo');
 check(unpack('v2', $zip, 10) === [1 => (15 << 11) | (40 << 5), 2 => ((2025 - 1980) << 9) | (12 << 5) | 9], 'the time is written in the site\'s time zone');
 check(Zip::read(Zip::build([], 0)) === [], 'an archive of nothing is read as nothing');
+// The longest address a page may have (4 folders of 64 characters), under a folder too (review 2026-12-10).
+$longest = 'webgenengine-draft-20261210-1200/pages/' . implode('/', [str_repeat('a', 64), str_repeat('b', 64), str_repeat('c', 64), str_repeat('d', 64)]) . '.wge';
+check((static function () use ($longest): bool {
+    try {
+        return array_column(Zip::read(Zip::build([[$longest, 'x']], 0)), 'name') === [$longest];
+    } catch (\Throwable) {
+        return false;
+    }
+})(), 'a page at the longest address, under a folder (' . strlen($longest) . ' bytes), is written and read');
 foreach (['../x', '/x', 'a\\b', 'a:b', 'x.', 'a//b', '', 'a/', "a\nb", 'ü.txt'] as $bad) {
     try {
         Zip::build([[$bad, 'x']], 0);
@@ -176,6 +187,15 @@ $read = Zip::read($zip);
 check(array_column($read, 'tail') === ['', 'manifest.json', 'pages/index.wge'] && array_column($read, 'folder') === array_fill(0, 3, bin2hex($sjis)) && array_column($read, 'dir') === [true, false, false] && array_column($read, 'name') === [null, null, null], 'a folder whose name cannot be read: its bytes, and the rest of each name, read as names are: ' . json_encode(array_column($read, 'tail')));
 $tails = static fn (string $zip): array => array_column(Zip::read($zip), 'tail');
 check($tails(zipOf([entry("{$sjis}/../x.wge", 'x', ['made' => 20])])) === [null] && $tails(zipOf([entry("{$sjis}/pages/\x95.wge", 'x', ['made' => 20])])) === [null] && $tails(zipOf([entry("{$sjis}/a\\b", 'x', ['made' => 20])])) === [null] && $tails(zipOf([entry("/{$sjis}", 'x', ['made' => 20])])) === [null], 'the rest is no name unless a name read() accepts, in ASCII (no "..", no other bytes, no "\\", not from the root)');
+// A Shift_JIS name with an Info-ZIP Unicode Path field (0x7075) for it, as 7-Zip and WinRAR write:
+// the field's UTF-8 name is the name when its CRC is the Shift_JIS name's; a stale one is passed over.
+$sj = mb_convert_encoding('サイト/manifest.json', 'SJIS-win', 'UTF-8');
+$path7075 = static fn (int $crc): string => pack('vvCV', 0x7075, 5 + strlen('サイト/manifest.json'), 1, $crc) . 'サイト/manifest.json';
+check(array_column(Zip::read(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => $path7075(crc32($sj))])])), 'name') === ['サイト/manifest.json'], 'a Shift_JIS name with its Unicode Path field is read by the field\'s UTF-8 name');
+check(array_column(Zip::read(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => $path7075(crc32($sj) ^ 1)])])), 'name') === [null], 'with a field whose CRC is not the name\'s (stale), the name is not read');
+check(refusal(zipOf([entry($sj, '{}', ['made' => 20, 'extra' => pack('vvCV', 0x7075, 5 + 7, 1, crc32($sj)) . '../x.js'])])) === 'name', 'and the field\'s name is checked as any name is');
+// Names are said safely: control characters, and those that turn or hide text, as codes (review 2026-12-10).
+check(method_exists(Zip::class, 'display') && Zip::display("pages/a\u{061C}b\u{2028}c\u{202E}d\u{200B}e\u{2066}f.wge") === 'pages/a\\u{061C}b\\u{2028}c\\u{202E}d\\u{200B}e\\u{2066}f.wge' && Zip::display("x\x01y") === 'x\\u{0001}y' && Zip::display("\x95\x5C") === '\\x95\\', 'a name to show: U+061C, U+2028, U+202E, U+200B, U+2066 and control characters as codes; bytes not UTF-8 as \\xNN');
 // Windows and Python on Windows (made by MS-DOS): a file's attributes are not a link.
 check(refusal(zipOf([entry('a.txt', 'x', ['made' => 20, 'attributes' => 0x20]), entry('b.txt', 'y', ['made' => 20, 'attributes' => 0x81b60000])])) === 'read', 'MS-DOS\'s attributes of plain files are read');
 
@@ -193,6 +213,11 @@ $cases['layout: the count says more than there are'] = [zipOf($sound, ['count' =
 $cases['layout: the directory\'s size is wrong'] = [zipOf($sound, ['size' => 10])];
 $inner = "PK\x05\x06" . pack('vvvvVVv', 0, 0, 0, 0, 0, 0, 0);
 $cases['layout: a second end record in the comment'] = [zipOf($sound, ['comment' => 'x' . $inner])];
+// Bytes pointed at from nowhere, the offsets counting them (a self-extracting stub, a polyglot; review 2026-12-10).
+$cases['layout: bytes before the first file, the offsets past them'] = [zipOf($sound, ['pad' => "%PDF-1.4\n" . str_repeat('X', 100) . "\n%%EOF\n"])];
+$hidden = "PK\x03\x04" . pack('vvvvvVVVvv', 10, 0, 0, 0, 0x21, crc32('hidden'), 6, 6, 16, 0) . 'pages/hidden.wge' . 'hidden';
+$cases['layout: bytes between two files (another header in them)'] = [zipOf([entry('manifest.json', '{}'), entry('README.txt', 'hi', ['gap' => $hidden])])];
+$cases['corrupt: a folder\'s entry with data that is no deflate'] = [zipOf([entry('manifest.json', '{}'), entry('x/', '', ['method' => 8, 'data' => str_repeat("\xff", 64), 'crc' => 0x12345678])])];
 $cases['zip64: the count'] = [zipOf($sound, ['count' => 0xFFFF, 'onDisk' => 0xFFFF])];
 $cases['zip64: a size'] = [zipOf([entry('a.txt', 'x', ['usize' => 0xFFFFFFFF])])];
 $cases['zip64: its field'] = [zipOf([entry('a.txt', 'x', ['extra' => pack('vv', 1, 8) . pack('P', 1)])])];
@@ -211,7 +236,7 @@ foreach ([12 => 'bzip2', 14 => 'LZMA', 93 => 'Zstandard', 99 => 'AES'] as $metho
 $names = [
     'climbs out' => '../x.wge', 'climbs out inside' => 'pages/../../x.wge', 'from the root' => '/etc/x', 'a drive' => 'C:/x.wge', 'a colon' => 'pages/a:b.wge',
     'a dot part' => 'pages/./x.wge', 'an empty part' => 'pages//x.wge', 'a part ending in a dot' => 'pages/x.', 'a part ending in a space' => 'pages /x.wge',
-    'a control character' => "pages/x\x01.wge", 'NUL' => "pages/x\x00.wge", 'a line end' => "pages/x\n.wge", 'too long' => 'pages/' . str_repeat('a', 250) . '.wge',
+    'a control character' => "pages/x\x01.wge", 'NUL' => "pages/x\x00.wge", 'a line end' => "pages/x\n.wge", 'too long' => 'pages/' . str_repeat('a', 510) . '.wge',
     'too deep' => implode('/', array_fill(0, 9, 'a')) . '.wge', 'empty' => '',
 ];
 foreach ($names as $what => $name) {

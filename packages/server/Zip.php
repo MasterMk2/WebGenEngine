@@ -48,7 +48,11 @@ final class Zip
     private const FLAGS_ENCRYPTED = 0x2041;
     private const FLAG_DESCRIPTOR = 0x0008;
     private const FLAG_UTF8 = 0x0800;
-    private const MAX_NAME = 255;
+    /**
+     * A name's bytes at most: a page's address may be 4 folders of 64 characters (site.md §3), 269
+     * bytes as pages/….wge, and more under a folder it is zipped in (review 2026-12-10).
+     */
+    private const MAX_NAME = 512;
     private const MAX_DEPTH = 8;
     /** Deflated data is opened this many bytes at a time, so one step never makes more than about 4 MB. */
     private const CHUNK = 4096;
@@ -214,6 +218,8 @@ final class Zip
             }
             $name = self::nameOf($raw, ($flags & self::FLAG_UTF8) !== 0, substr($zip, $pos + 46 + $nameLength, $extraLength), $shown);
             [$folder, $tail] = $name === null ? self::tailOf($raw) : [null, null];
+            // A name read from a Unicode Path field is shown as it reads.
+            $shown = $name === null ? $shown : self::display($name);
             self::refuseSpecial($made >> 8, $attributes, $shown);
             $dir = $name !== null ? str_ends_with($name, '/') : $tail === '' || ($tail !== null && str_ends_with($tail, '/'));
             if ($method === 0 && $csize !== $usize) {
@@ -253,12 +259,23 @@ final class Zip
                 throw new ZipError('overlap', $ranges[$k][2]);
             }
         }
-        // Every file opened and its CRC checked, one at a time, and let go.
+        // And nothing pointed at from nowhere: the files take every byte from the first to the central
+        // directory (no stub before them, no bytes between them; review 2026-12-10).
+        $covered = 0;
+        foreach ($ranges as [$from, $to]) {
+            if ($from !== $covered) {
+                throw new ZipError('layout');
+            }
+            $covered = $to;
+        }
+        if ($covered !== $directoryAt) {
+            throw new ZipError('layout');
+        }
+        // Every file opened and its CRC checked, one at a time, and let go; folders too, which must
+        // open to nothing.
         $out = [];
         foreach ($entries as $e) {
-            if (!$e['dir']) {
-                self::open($zip, $e);
-            }
+            self::open($zip, $e);
             unset($e['at'], $e['raw']);
             $out[] = $e;
         }
@@ -301,12 +318,15 @@ final class Zip
 
     /**
      * The name to use: UTF-8 when the archive says so (and it must be), ASCII as it is; null when it
-     * is neither (an old tool's code page, such as Shift_JIS: not known, so never used). A name that
-     * is used must pass nameProblem(). An Info-ZIP Unicode Path field (0x7075) must say the same name,
-     * so that no tool reads another; a zip64 field (0x0001) is refused.
+     * is neither (an old tool's code page, such as Shift_JIS: not known, so never used), unless an
+     * Info-ZIP Unicode Path field (0x7075) gives it in UTF-8 for exactly these bytes (its CRC is
+     * theirs; 7-Zip and WinRAR write one). A name that is used must pass nameProblem(). For a name
+     * that is UTF-8 or ASCII, such a field must say the same name, so that no tool reads another; a
+     * zip64 field (0x0001) is refused.
      */
     private static function nameOf(string $raw, bool $utf8, string $extra, string $shown): ?string
     {
+        $unicode = null;
         for ($p = 0; $p < strlen($extra);) {
             if ($p + 4 > strlen($extra)) {
                 throw new ZipError('corrupt', $shown);
@@ -319,16 +339,28 @@ final class Zip
             if ($id === 0x0001) {
                 throw new ZipError('zip64', $shown);
             }
-            if ($id === 0x7075 && ($size < 5 || substr($extra, $p + 9, $size - 5) !== $raw)) {
-                throw new ZipError('name', $shown);
+            if ($id === 0x7075) {
+                if ($size < 5) {
+                    throw new ZipError('name', $shown);
+                }
+                $unicode = ['version' => ord($extra[$p + 4]), 'crc' => self::u32($extra, $p + 5), 'name' => substr($extra, $p + 9, $size - 5)];
             }
             $p += 4 + $size;
         }
         if ($utf8 && !mb_check_encoding($raw, 'UTF-8')) {
             throw new ZipError('name', $shown);
         }
-        if (!$utf8 && preg_match('/[\x80-\xff]/', $raw) === 1) {
-            return null;
+        $readable = $utf8 || preg_match('/[\x80-\xff]/', $raw) !== 1;
+        if ($unicode !== null && $readable && $unicode['name'] !== $raw) {
+            throw new ZipError('name', $shown);
+        }
+        if (!$readable) {
+            // A stale field (another name's CRC) or one not UTF-8 is passed over, as the format says.
+            if ($unicode === null || $unicode['version'] !== 1 || $unicode['crc'] !== crc32($raw) || !mb_check_encoding($unicode['name'], 'UTF-8')) {
+                return null;
+            }
+            $raw = $unicode['name'];
+            $shown = self::display($raw);
         }
         if (self::nameProblem($raw) !== null) {
             // Windows PowerShell 5.1's Compress-Archive writes its folders with "\" (seen 2026-12-09):
@@ -535,15 +567,22 @@ final class Zip
         return $out;
     }
 
+    /** A name as it may be printed (shown()): for whoever shows a name that came in a zip. */
+    public static function display(string $name): string
+    {
+        return self::shown($name);
+    }
+
     /**
-     * A name as it may be printed: UTF-8 as it is but for control characters and those that turn the
-     * direction of text (as \u{…}); other bytes outside printable ASCII as \xNN. At most 200 characters.
+     * A name as it may be printed: UTF-8 as it is but for control characters, line and paragraph
+     * separators, and the characters that turn the direction of text or hide (as \u{…}); other bytes
+     * outside printable ASCII as \xNN. At most 200 characters.
      */
     private static function shown(string $raw): string
     {
         if (mb_check_encoding($raw, 'UTF-8')) {
             $cut = mb_substr($raw, 0, 200);
-            $shown = (string) preg_replace_callback('/[\x00-\x1f\x7f\x{80}-\x{9f}\x{200e}\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}\x{feff}]/u', static fn (array $m): string => sprintf('\\u{%04X}', mb_ord($m[0])), $cut);
+            $shown = (string) preg_replace_callback('/[\x00-\x1f\x7f\x{80}-\x{9f}\x{061c}\x{180e}\x{200b}-\x{200f}\x{2028}-\x{202e}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{feff}\x{fff9}-\x{fffb}]/u', static fn (array $m): string => sprintf('\\u{%04X}', mb_ord($m[0])), $cut);
         } else {
             $cut = substr($raw, 0, 200);
             $shown = (string) preg_replace_callback('/[^\x20-\x7e]/', static fn (array $m): string => sprintf('\\x%02X', ord($m[0])), $cut);
