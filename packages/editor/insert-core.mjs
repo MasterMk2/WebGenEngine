@@ -8,7 +8,7 @@ export const GROUPS = [
   { id: 'media', label: '画像・動画・地図' },
   { id: 'lists', label: '表・リスト' },
   { id: 'patterns', label: 'パターン（組み合わせで追加）' },
-  { id: 'layout', label: 'レイアウト・枠' },
+  { id: 'layout', label: '並べ方・枠' },
   { id: 'site', label: 'ヘッダー・フッター' },
   { id: 'form', label: 'フォーム' },
   { id: 'data', label: 'データ' },

@@ -3615,7 +3615,7 @@ function renderLayoutCheck() {
   if (!alignUi || !toggle) return;
   const found = layoutFindings();
   toggle.querySelector('.count').textContent = found.length > 0 ? String(found.length) : '';
-  toggle.setAttribute('aria-label', found.length > 0 ? `レイアウトのチェック（${found.length} 件）` : 'レイアウトのチェック');
+  toggle.setAttribute('aria-label', found.length > 0 ? `配置のチェック（${found.length} 件）` : '配置のチェック');
   const panel = $('layout-check');
   if (panel.hidden) {
     layoutKey = null;
@@ -3626,7 +3626,7 @@ function renderLayoutCheck() {
   if (key === layoutKey) return;
   layoutKey = key;
   const h = document.createElement('h2');
-  h.textContent = 'レイアウトのチェック';
+  h.textContent = '配置のチェック';
   const note = document.createElement('p');
   note.className = 'note';
   note.textContent = '公開ページで揃わない所や、余分な空白になる所を一覧にします。修正は揃え方・間隔の指定か削除で行い、元に戻す（Ctrl+Z）で戻せます。';
