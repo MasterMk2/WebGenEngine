@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { blockProblem, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partNode, partRefusalWords, partsOffered, partStateWords, publishImpactWords, slotCandidates, slotLabels, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
+import { blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partNode, partRefusalWords, partsOffered, partStateWords, publishImpactWords, slotCandidates, slotLabels, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { createParts } from '../source/js/parts.mjs';
 
@@ -65,17 +65,20 @@ test('the candidates for slots, in the order of the source, with what each says 
 
 test('names a source writes, from what people read', () => {
   const taken = new Set(['staff-card']);
-  assert.equal(nameFor('Staff card', new Set(), 'part'), 'staff-card');
-  assert.equal(nameFor('Staff card', taken, 'part'), 'staff-card-2');
-  assert.equal(nameFor('スタッフ紹介のカード', new Set(), 'part'), 'part-1');
-  assert.equal(nameFor('スタッフ紹介のカード', new Set(['part-1']), 'part'), 'part-2');
-  // A reserved name is never made: "Page" gives page-2; "Header" (whose numbers are a language's) a numbered one.
-  assert.equal(nameFor('Page', new Set(), 'part'), 'page-2');
-  assert.equal(nameFor('Header', new Set(), 'part'), 'part-1');
-  assert.equal(nameFor('Footer en', new Set(), 'part'), 'part-1');
-  assert.equal(nameFor('写真', new Set(), 'item'), 'item-1');
-  assert.equal(nameFor('Photo', new Set(['photo']), 'item'), 'photo-2');
-  assert.equal(nameFor('A very long English name that goes on and on and on', new Set(), 'part').length <= 32, true);
+  const part = { part: true };
+  assert.equal(nameFor('Staff card', new Set(), 'card', part), 'staff-card');
+  assert.equal(nameFor('Staff card', taken, 'card', part), 'staff-card-2');
+  // Japanese alone: the English word for what the block is (blockWord), numbered when taken.
+  assert.equal(nameFor('スタッフ紹介のカード', new Set(), blockWord(card), part), 'card');
+  assert.equal(nameFor('スタッフ紹介のカード', new Set(['card']), blockWord(card), part), 'card-2');
+  assert.equal(blockWord({ type: 'Stack', props: {} }), 'group');
+  assert.equal(blockWord({ type: 'Section', props: {} }), 'section');
+  // A reserved name is never made: "Page" gives page-2; "Header" (whose numbers are a language's) the block's word.
+  assert.equal(nameFor('Page', new Set(), 'card', part), 'page-2');
+  assert.equal(nameFor('Header', new Set(), 'card', part), 'card');
+  assert.equal(nameFor('Footer en', new Set(), 'section', part), 'section');
+  assert.equal(nameFor('heading', new Set(['heading']), 'item'), 'heading-2');
+  assert.equal(nameFor('A very long English name that goes on and on and on', new Set(), 'card', part).length <= 32, true);
   assert.equal(nameOk('staff-card'), true);
   assert.equal(nameOk('Staff'), false);
   assert.equal(labelOk('スタッフ'), true);

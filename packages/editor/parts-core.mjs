@@ -123,28 +123,38 @@ export function slotLabels(candidates) {
   });
 }
 
-// The n-th name of a base: base, base-2…; with no base, fallback-1, fallback-2…; cut to fit NAME_MAX.
-function numbered(base, fallback, n) {
-  if (base !== null && n === 1) return base;
+// The n-th name of a base: base, base-2, base-3…, cut to fit NAME_MAX.
+function numbered(base, n) {
+  if (n === 1) return base;
   const tail = `-${n}`;
-  return `${(base ?? fallback).slice(0, NAME_MAX - tail.length).replace(/-+$/, '')}${tail}`;
+  return `${base.slice(0, NAME_MAX - tail.length).replace(/-+$/, '')}${tail}`;
 }
 
 /**
  * A name a source writes, made from words people read (their Latin letters and digits, as a form's
- * field's name, forms.md §2.1), not in $taken: "Staff card" → staff-card; Japanese alone gives
- * $fallback-1, $fallback-2… (no reading of kanji here). A part's name never takes a reserved one.
+ * field's name, forms.md §2.1), not in $taken: "Staff card" → staff-card, then staff-card-2. Words with
+ * none (Japanese: no reading of kanji here) give $fallback, $fallback-2… (an English word for what it
+ * is: card, heading). A part's name (`part`) never takes a reserved one, nor header… or footer….
  */
-export function nameFor(words, taken, fallback) {
+export function nameFor(words, taken, fallback, { part = false } = {}) {
   const from = nameFromWords(words);
-  let base = from !== null && IDENT.test(from) ? from : null;
+  let base = from !== null && IDENT.test(from) ? from : fallback;
   // header…, footer… (each language's) are the site's own: none of their numbers is a name either.
-  if (fallback === 'part' && base !== null && /^(?:header|footer)(?:-|$)/.test(base)) base = null;
-  const busy = (name) => taken.has(name) || (fallback === 'part' && !isUserPartId(partIdOf(name)));
+  if (part && /^(?:header|footer)(?:-|$)/.test(base)) base = fallback;
+  const busy = (name) => taken.has(name) || (part && !isUserPartId(partIdOf(name)));
   for (let n = 1; ; n++) {
-    const name = numbered(base, fallback, n);
+    const name = numbered(base, n);
     if (!busy(name)) return name;
   }
+}
+
+/** The English word a part made from a block is named with when its name has no Latin letters. */
+export function blockWord(node) {
+  if (node?.type === 'Stack') {
+    const surface = node.props?.surface;
+    return surface === 'card' || surface === 'accent' ? 'card' : surface === 'notice' ? 'notice' : 'group';
+  }
+  return { Section: 'section', Grid: 'grid', Heading: 'heading', Text: 'text', Button: 'button', Image: 'image', Table: 'table', Nav: 'menu', List: 'list', Quote: 'quote', Details: 'details', Embed: 'embed' }[node?.type] ?? 'block';
 }
 
 /** Whether $name is one a source writes (an ident of 32 characters at most). */
