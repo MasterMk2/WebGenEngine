@@ -119,14 +119,14 @@ function linesDetail(lines, scope, thisYear) {
 }
 
 // The site's other .htaccess, .user.ini and php.ini that changed: each file with its lines.
-function configsDetail(configs, thisYear) {
-  const w = configsWords(configs, thisYear);
+function configsDetail(configs, scope, thisYear) {
+  const w = configsWords(configs, scope, thisYear);
   const parts = [el('span', { className: 'posts-hint', textContent: w.against })];
   for (const [title, list] of [[w.added, configs.added], [w.changed, configs.changed], [w.removed, configs.removed]]) {
     if (!title) continue;
     parts.push(el('span', { className: 'sec-what', textContent: title }));
     for (const file of list) {
-      parts.push(where({ scope: 'site', path: file.path }));
+      parts.push(where({ scope: file.scope ?? 'site', path: file.path }));
       if (file.lines) parts.push(lineList(file.lines.map((text) => [null, text])));
       else if (file.state) parts.push(el('span', { className: 'posts-hint', textContent: w.state(file.state) }));
     }
@@ -167,10 +167,11 @@ function filesDetail(item, thisYear) {
         b.addEventListener('click', () => quarantine(f, b));
         li.append(b);
       }
-      const change = f.kind === 'outside-changed' ? f.lines : f.kind === 'configs-changed' ? f.configs : null;
+      const sets = { 'configs-changed': 'site-configs', 'above-changed': 'above' };
+      const change = f.kind === 'outside-changed' ? f.lines : sets[f.kind] ? f.configs : null;
       if (change) {
-        const scope = f.kind === 'configs-changed' ? 'site-configs' : f.scope;
-        text.append(...(f.kind === 'configs-changed' ? configsDetail(change, thisYear) : linesDetail(change, scope, thisYear)));
+        const scope = sets[f.kind] ?? f.scope;
+        text.append(...(sets[f.kind] ? configsDetail(change, scope, thisYear) : linesDetail(change, scope, thisYear)));
         if (change.acceptable) li.append(acceptButton(f, change, scope));
       }
       return li;
