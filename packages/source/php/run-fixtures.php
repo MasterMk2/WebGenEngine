@@ -678,5 +678,25 @@ foreach (json_decode((string) file_get_contents($root . '/fixtures/templates.jso
     }
 }
 
+// The blog's boxes filled by the server (PHP only; rendering.md §7.21): what withBlog gives for a box's
+// type and attributes goes inside it as lines; a box it gives nothing for (null or "") stays empty.
+$filled = $partsRenderer->withBlog(static function (string $type, array $props, string $indent): ?string {
+    return match ($type) {
+        'PostDate' => $indent . '  <time class="wge-post-date" datetime="2026-12-11">2026年12月11日</time>' . "\n",
+        'PostTerms' => ($props['kind'] ?? null) === 'tags' ? null : $indent . '  <ul class="wge-post-categories" aria-label="カテゴリー"><li><a href="../category/news/">お知らせ</a></li></ul>' . "\n",
+        default => '',
+    };
+});
+$got = $filled->renderFragment($fmt->parse("<Stack>\n  <PostDate />\n  <PostTerms kind=\"categories\" />\n  <PostTerms kind=\"tags\" />\n  <PostPager />\n</Stack>\n"));
+$want = "<div class=\"wge-stack\">\n  <div class=\"wge-blog-post-date\">\n    <time class=\"wge-post-date\" datetime=\"2026-12-11\">2026年12月11日</time>\n  </div>\n"
+    . "  <div class=\"wge-blog-post-terms\">\n    <ul class=\"wge-post-categories\" aria-label=\"カテゴリー\"><li><a href=\"../category/news/\">お知らせ</a></li></ul>\n  </div>\n"
+    . "  <div class=\"wge-blog-post-terms\"></div>\n  <div class=\"wge-blog-post-pager\"></div>\n</div>\n";
+if ($got === $want) {
+    $passed++;
+} else {
+    $failed++;
+    echo "FAIL templates (the blog's boxes filled by the server)\n      actual:   " . json_encode($got, JSON_UNESCAPED_UNICODE) . "\n      expected: " . json_encode($want, JSON_UNESCAPED_UNICODE) . "\n";
+}
+
 echo 'php ' . PHP_VERSION . ": {$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);

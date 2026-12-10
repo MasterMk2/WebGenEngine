@@ -18,7 +18,7 @@ node js/run-fixtures.mjs
 sh php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
 ```
 
-食い違いの検査は、`node differential/gen.mjs <出力.json> <件数> <乱数の種>` でケースを作り、`php differential/check.php <出力.json>` で照合する。Docker と node が同じ環境にあれば `sh differential/run.sh` で両方を続けて実行できる。4 つ目の引数に `small` を付けると、部品の数と入れ子の上限（§12）を 6 個・3 段に下げてケースを作る。無作為のページは小さく実際の上限には届かないので、上限に当たったときの JS と PHP の一致はこちらで見る（共通パーツの展開の上限も同じ値になる。§13.4）。使った上限と共通パーツの定義（§13.7）はケースのファイルに書き、check.php はそれを読む。ケースのファイルは、1 行目が上限と定義、2 行目から 1 行に 1 件の JSON（2026-12-11 から。check.php が 1 件ずつ読むので、2 万件でも PHP の `memory_limit` 128M に収まる。前の 1 つの JSON の形は、共通パーツの結果を足すと 2 万件・約 17MB を 128M で読めなかった）。
+食い違いの検査は、`node differential/gen.mjs <出力.json> <件数> <乱数の種>` でケースを作り、`php differential/check.php <出力.json>` で照合する。Docker と node が同じ環境にあれば `sh differential/run.sh` で両方を続けて実行できる。4 つ目の引数に `small` を付けると、部品の数と入れ子の上限（§12）を 6 個・3 段に下げてケースを作る。無作為のページは小さく実際の上限には届かないので、上限に当たったときの JS と PHP の一致はこちらで見る（共通パーツの展開の上限も同じ値になる。§13.4）。使った上限と共通パーツの定義（§13.7）、レイアウトとブログへのリンクの行き先（§14.7）はケースのファイルに書き、check.php はそれを読む。ケースのファイルは、1 行目が上限と定義、2 行目から 1 行に 1 件の JSON（2026-12-11 から。check.php が 1 件ずつ読むので、2 万件でも PHP の `memory_limit` 128M に収まる。前の 1 つの JSON の形は、共通パーツの結果を足すと 2 万件・約 17MB を 128M で読めなかった）。
 
 ## 1. 例
 
@@ -50,11 +50,11 @@ sh php/run-docker.sh php:8.3-apache php:8.5-cli-alpine
 
 | 種類 | 部品 | 中身 |
 |---|---|---|
-| `container` | Section、Stack、Grid、Table、Row、Nav、Form、List、Quote、Details、Part | ブロックの部品とコメント。空白以外の文字は書けない（`E_TEXT_IN_BLOCK`）。Part は共通パーツの参照（§13） |
+| `container` | Section、Stack、Grid、Table、Row、Nav、Form、List、Quote、Details、Part、Aside | ブロックの部品とコメント。空白以外の文字は書けない（`E_TEXT_IN_BLOCK`）。Part は共通パーツの参照（§13）、Aside はサイドバー（§14） |
 | `text` | Heading、Text、Button、HeaderCell、Cell、NavLink、SkipLink、Submit、ListItem、Fill | 文（文字とインラインの部品）。Fill は共通パーツの差し込み口に入れる内容（§13） |
-| `void` | Image、Embed、Collection、LangSwitch、Field、Divider | なし。必ず `/>` で閉じる（`E_VOID_NOT_SELF_CLOSED`）。Collection は一覧のデータ（data.md §4）、LangSwitch は言語の切り替え（属性なし。i18n.md §4）、Field はフォームの欄（rendering.md §7.15）、Divider は区切り線（属性なし。rendering.md §7.17） |
+| `void` | Image、Embed、Collection、LangSwitch、Field、Divider、Content、PostTitle、PostDate、PostTerms、PostPager、ListTitle、PostList、RecentPosts、TermList | なし。必ず `/>` で閉じる（`E_VOID_NOT_SELF_CLOSED`）。Collection は一覧のデータ（data.md §4）、LangSwitch は言語の切り替え（属性なし。i18n.md §4）、Field はフォームの欄（rendering.md §7.15）、Divider は区切り線（属性なし。rendering.md §7.17）。Content からあとはレイアウトの部品（§14） |
 | `raw` | Html | `</Html>` までの文字をそのまま持つ。中身は解釈しない（R4 の「GUI では中身を編集しない箱」）。スキーマで `trusted` を付けてあり、将来は管理者だけが書けるようにする（§3.4） |
-| `inline` | Link、Strong、Em、Small、Color、Mark、Underline | 文。Color は文字の色、Mark はマーカー、Underline は下線（§4.2、rendering.md §7.18） |
+| `inline` | Link、Strong、Em、Small、Color、Mark、Underline、BlogLink | 文。Color は文字の色、Mark はマーカー、Underline は下線（§4.2、rendering.md §7.18）、BlogLink はブログのトップかフィードへのリンク（§14） |
 | `inline-void` | Br | なし |
 
 - ページの最上位は `container` と同じ規則で、ブロックの部品を並べる
@@ -453,3 +453,124 @@ rendering.md §7.20。`parts` を渡したときだけ展開してから書く�
   - 行と列は、読んだ直後の文書でしか出ない。位置つきで断るときは、読んですぐ `expandParts` を呼ぶ
   - 書き出し器は知らせ（`notices`）を返さない。知らせと、展開したあとのツリーでの仮の写真の確認（nocode-plugins.md §2.4）は `expandParts` を別に呼んで取る（そのとき展開を持ったまま書き出すとメモリが 2 倍。§13.4）
   - `renderPage` の `PartError` は、本文・ヘッダー・フッターのどれのものかを言わない（本文 → ヘッダー → フッターの順に展開する）。分けたければ、サーバーが先にそれぞれ展開する
+
+## 14. レイアウト（`Content`・ブログの部品・`Aside`・`Grid` の `sizes`。2026-12-11）
+
+記事・記事一覧・ページ・トップの枠（classic-theme-import.md §3.7 の「テンプレート」。画面の名前は「レイアウト」、持ち主の決定 2026-12-11）を、ソース形式の部品で書く。T1（classic-theme-import.md §7）。サーバー（予約の行 `part-post`・`part-posts`・`part-page`・`part-front`、ページの種類ごとの当て方、空の箱の中身、書き直し。T2）と画面（T3）はまだ変えていない。この節では「レイアウト」と書く。
+
+### 14.1 部品
+
+| 部品 | 種類 | 置ける所（§14.2） | 属性（正規形の順） |
+|---|---|---|---|
+| `Content`（本文） | `void` | 記事・ページ・トップのレイアウトにちょうど 1 つ | なし |
+| `PostTitle`（記事のタイトル） | `void` | 記事のレイアウトにちょうど 1 つ | なし |
+| `PostDate`（日付） | `void` | 記事のレイアウト | なし |
+| `PostTerms`（カテゴリー・タグ） | `void` | 記事のレイアウト | `kind`（`categories`・`tags`、必須） |
+| `PostPager`（前後の記事） | `void` | 記事のレイアウト | なし |
+| `ListTitle`（一覧の見出し） | `void` | 記事一覧のレイアウト | なし |
+| `PostList`（記事一覧） | `void` | 記事一覧のレイアウトにちょうど 1 つ | `view`（`rows`・`cards`）・`columns`（`int` 2〜3）・`thumb`（`start`・`end`・`top`・`none`） |
+| `RecentPosts`（最近の記事） | `void` | どこでも | `view`（`titles`・`rows`・`cards`）・`columns`（2〜3）・`thumb`・`count`（`int` 1〜20） |
+| `TermList`（カテゴリーの一覧） | `void` | どこでも | `kind`（必須） |
+| `BlogLink`（ブログへのリンク） | `inline` | 文の中（`excludes` は Link と同じ。下） | `to`（`index`・`feed`） |
+| `Aside`（サイドバー） | `container` | ブロックを置ける所ならどこでも | `aria-label`（`string`） |
+| `Grid` の `sizes` | 属性 | — | `sizes`（`2-1`・`1-2`・`3-1`・`1-3`）。`Grid` の属性の最後 |
+
+- 部品はスキーマの `Fill` の後ろ、`BlogLink` は `Link` の後ろに足した。`sizes` を書かない `Grid` の正規形と HTML は変わらない
+- `BlogLink` はリンクと同じ扱いにした：`BlogLink` の中には Link・BlogLink・文字の飾り（Color・Mark・Underline）を置けない。Link・Button・NavLink・SkipLink・Submit・Underline の `excludes` に `BlogLink` を足した（リンクの中のリンク、ボタンの中のリンクになるため）。Color・Mark・Strong の中には置ける（Link と同じ）
+- 記事の題名を部品 `PostTitle` にした（持ち主の決定。classic-theme-import.md §8.3 の 2）。`PostTitle` は記事のレイアウトにちょうど 1 つ（記事のページの見出し 1 はこれだけになるため。下の「持ち主の判断を待つこと」）。記事の本文の見出し 1 を移す（T2）までは、レイアウトを使う記事に題名が 2 回出うる
+
+### 14.2 置ける所の決まり
+
+スキーマで書ける所（パーサーが断る。`E_NOT_ALLOWED_HERE` など）と、保存のときにサーバーが確かめる所に分けた（nocode-plugins.md §2.4 の `slot` と同じ考え。パーサーは、今読んでいるのがレイアウトかを知らない）。
+
+- スキーマ：種類（`void`・`inline`・`container`）、属性の型、`excludes`（上）。`children` を決めた箱（表・行・メニュー・フォーム・リスト・引用・折りたたみ・Part）には、どれも置けない（`Aside` もレイアウトの部品も、それらの `children` に無いため）。`Grid` の `sizes` は `enum`
+- 保存の検査：`templateProblem(doc, kind)`（JS は `createTemplates(schema)`、PHP は `new Templates(SourceFormat)`）。`kind` はレイアウトの種類（スキーマの `layouts`：`post`・`posts`・`page`・`front`）、レイアウトでないソース（ページ・記事・ヘッダー・フッター・パーツの定義・404）は `null`。ソースの順で最初の問題を `{code, line, column, message}` で返す。無ければ null
+- どの部品がどの種類のレイアウトに置けるか、ちょうど 1 つかは、スキーマの部品の `layout`（`{"kinds": [...], "once": true}`）に書いた。`layout` の無い部品はどこにでも置ける。T3 の挿入の一覧も同じ所を読める
+
+| 決まり | コード | 位置 |
+|---|---|---|
+| レイアウトでないソースに、レイアウトの部品（`layout` のある部品） | `template-only` | その部品 |
+| レイアウトに、ほかの種類のレイアウトの部品（記事のレイアウトに `PostList` など） | `template-kind` | その部品 |
+| `once` の部品が 2 つ目 | `template-twice` | 2 つ目 |
+| `once` の部品が無い（記事に `Content`・`PostTitle`、ページ・トップに `Content`、記事一覧に `PostList`。スキーマの順で最初のもの） | `template-missing` | 1 行 1 列 |
+| レイアウトに見出し 1（一覧の見出し・記事のタイトルは部品で書く） | `template-heading1` | その部品 |
+| レイアウトに `Form`・`Field`・`Submit` | `template-form` | その部品 |
+| レイアウトに部品が無い（空・コメントだけ） | `template-empty` | 1 行 1 列 |
+
+- 文（メッセージ）は日本語で、JS と PHP で同じ。「レイアウト」と書く（例：「「日付」は記事のレイアウトの中だけで使えます」）。パーツの文（§13.5）と同じく句点で終えない
+- `RecentPosts`・`TermList`・`Aside`・`BlogLink`・`sizes` はどこでも置ける（どのソースでも断らない）。`BlogLink` を「ブログのあるサイトだけ」にするのはサーバー（T2）
+- パーツの定義の中のレイアウトの部品も、`templateProblem(def, null)` で `template-only` になる。パーツの保存の検査（`definitionProblem`）には足していない。サーバーが両方を呼ぶ（T2）
+
+### 14.3 展開（`expandTemplate`）
+
+`expandTemplate(template, page)`（PHP は `expandTemplate(Document $template, ?Document $page)`）は、ページをレイアウトに入れた新しい文書を返す。
+
+- レイアウトの部品とコメントを写し、`Content` を、ページの最上位の部品とコメントの写しに置き換える（包む要素も印も残さない）。一覧のレイアウトのようにページが無いときは `null` を渡す（`Content` は何にもならない）。`Content` の無いレイアウトに渡したページは使わない
+- ページの中に書かれた `Content` は、もう一度展開しない（そのまま残り、何も書かない）
+- 渡したレイアウトとページは変えない。展開した文書は読んだソースを持たないので、`serialize` は正規形を書く。部品の数（`nodeCount`）を持つ
+- 展開でも、種類に関わらない決まりを確かめて断る（`TemplateError`。位置はレイアウトの中）：`template-empty`・`template-twice`（`once` の部品が 2 つ。`Content` が 2 つあるとページが 2 回写るため）・`template-heading1`・`template-form`。種類ごとの決まり（`template-kind`・`template-missing`）は保存のときだけ（展開は種類を知らない）
+- 展開のあとにパーツを展開する（`expandParts`、§13.3）。レイアウトにもページにも `Part` を書ける
+- `TemplateError` は `code`・`line`・`column`（PHP は `errorCode`・`sourceLine`・`sourceColumn`）。展開した文書を `expandParts` に渡すと、そのあとの `PartError` の行と列は null になる（読んだソースを持たないため）。位置つきで断るときは、サーバーがページとレイアウトをそれぞれ読んだ直後に確かめる（T2 への引き継ぎ）
+
+### 14.4 上限
+
+展開したページにも §12 の値を当てる（パーツと同じ数え方。§13.4）。レイアウトの自分の部品（`Content` を除く）を先に数え、`Content` の所でページの分を足す。ページは `Content` の段に立つ（`Content` の段 − 1 ＋ ページの段の数）。超えたら `template-too-large`（位置はレイアウトの `Content`）。ページ自身が上限の中でも、レイアウトの分で超えうる。
+
+### 14.5 書き出し
+
+rendering.md §7.21。`template` を渡したときだけ、本文をレイアウトに入れてから、パーツを展開して書く。
+
+### 14.6 パーサーは変えていない
+
+`js/source-format.mjs`・`php/SourceFormat.php` は 1 行も変えていない。新しい部品・属性・`excludes` は、スキーマの今の仕組みで書けた。変えたもの：`schema.json`、新しい `js/templates.mjs`・`php/Templates.php`、書き出し器、`base.css`、`tools/build-rental.php` のファイルの一覧、エディタの `inline-dom.mjs`（その場で直した文から `BlogLink` を読み戻す）。
+
+### 14.7 試験
+
+- 共通テストデータ：JS（Node 22.19.0）・PHP 8.3.36・PHP 8.5.12 のどれも 753 件が通る（前は 626 件。今までの 626 件は期待値を変えずに通る。`default.css`・`forms.css`・`looks.css` も 1 バイトも変わらない）。753 件の内訳は JS と PHP で 1 件ずつ違う：JS だけの確かめ（エディタのプレビューの枠と `BlogLink`）と、PHP だけの確かめ（`withBlog` で空の箱に中身を入れる）
+  - `render/cases.json` 22 件：見出しの飾り 7 件（`headings-band.css`・`headings-bar.css`、`heading3` を `plain` と名前で選ぶと `default.css`、誤り 4 件）、`layout.css`（`@layout` の塊だけが増える）、クラスの網羅 2 件（`layout`、`forms` と `layout`）、新しい部品の HTML（空の箱・`Content` は何も書かない・`Aside`・`sizes`・3 列の格子の `sizes`）、`BlogLink` 3 件（行き先・フィードが無いとき・ヘッダーの中）、`E_BLOG_HREF` 8 件
+  - `errors.json` 23 件：必須の属性・値の誤り（`kind`・`columns`・`count` の 0 と 21・`sizes`・`to`）、`/>` で閉じない・属性の無い部品の属性、ブロックの場所の `BlogLink`、`excludes` 9 件（ボタン・リンク・下線・メニューの項目・本文へ移動・送信ボタンの中の `BlogLink`、`BlogLink` の中のリンク・`BlogLink`・色）、表・リスト・折りたたみの中
+  - `parse.json` 1 件：新しい部品のツリーと正規形（属性の順、`sizes` が最後）
+  - `templates.json` 40 件（新しい。ほかのファイルと同じ読み取りの試験も通る）：置ける所の決まり 24 件（記事・記事一覧・ページ・トップのレイアウトとして・レイアウトでないソースとして、`template-only`・`-kind`・`-twice`・`-missing`・`-heading1`・`-form`・`-empty`、ソースの順）、展開 16 件（記事をレイアウトとパーツとヘッダー・フッターと行き先つきで `renderPage`、ページの無い一覧、`Content` の無いレイアウト、ページに書いた `Content`、ページの `Part`、展開での断り 4 件、ほかの種類の部品は展開では断らない、上限ちょうどと 1 つ超え（数・深さ・文字の量））
+  - どのケースでも、展開が正規形で書けて読み直すと同じツリーになること、持っている数、「レイアウトを渡して書いた HTML ＝ 展開を書いた HTML」、渡したレイアウト・ページ・パーツが変わらないこと、書き出し器も同じコードで断ることを確かめる
+- 前の版の無作為テストのケース（main 700315f の `gen.mjs` で作った種 7・2 万件）を、今の JS と PHP 8.3.36・8.5.12 で計算し直した：読み取り・正規形・HTML（フォームの送り先つきも）・編集・パーツの展開のどれも、食い違い 0 件（3 つとも）。新しい部品を書かないページは 1 バイトも変わらない
+- 無作為テスト（`differential/`）：生成器に新しい部品（スキーマから出る。編集で足す部品にも、文の飾りに `BlogLink` も）を出させた。決まったレイアウトを 4 つ（記事・記事一覧・ページ（パーツ入り）・`Content` が 2 つで断られるもの）と行き先をケースのファイルに書く。読めたページごとに、5 つの文脈（レイアウトでない・4 種類）の `templateProblem`、4 つのレイアウトでの展開（正規形・数・断り）とパーツと行き先つきの HTML、行き先つきの HTML を、編集の前と後で JS と PHP で比べる
+  - 足した不変条件：空の箱は空の箱だけを書く（属性に関わらず）、`Content` は何も書かない、行き先が無いとき `BlogLink` は文だけ・あるときは名指した行き先への `<a>`、展開にレイアウトの `Content` が残らない（ページに書いた `Content` は残る）、持っている数、上限の中、正規形で書けて読み直すと同じ、HTML が今の決まりのまま、「レイアウトを渡して書いた HTML ＝ 展開を書いた HTML」（パーツつきも）、渡したページとレイアウトが変わらない、上限で断ったものは上限を大きくすると上限を超えている、レイアウトでないページが断られるのはレイアウトの部品があるときだけ。HTML のクラスは `forms` と `layout` つきの CSS と照らす
+  - 種 7・11・23 で各 2 万件：JS の不変条件の違反 0 件。PHP 8.3.36 と 8.5.12 の食い違い 0 件（6 回とも）。読めたページ 10,489・10,660・10,556 件、レイアウトに入れた 31,467・31,980・31,668 回、レイアウトの部品のあるページ 2,451・2,509・2,536 件、`BlogLink` のあるページ 198・198・186 件、空の箱のあるページ 2,600・2,644・2,633 件
+  - 通常の上限では `template-too-large` は起きない。`small`（6 個・3 段）でも種 101・202・303 で各 2 万件：記事のレイアウトで 3,889・3,828・3,810 件、ページのレイアウトで 1,351・1,260・1,307 件が `template-too-large`（読んだページ）。JS の不変条件の違反 0 件、PHP 8.3.36 と 8.5.12 の食い違い 0 件（6 回とも）
+- 壊した複製（作業コピーの中の Git の外のフォルダに写して）：JS で `BlogLink` の `to="feed"` を `blogHref` に向けると、無作為テスト（種 1、2,000 件）で不変条件の違反 1,039 件・共通テストデータの 5 件の失敗。展開でページのコメントを落とすと、違反 96 件・1 件の失敗。PHP で見出し 1 の決まりを見出し 2 に変えると、同じ 2,000 件で JS との食い違い 28 件。どれも元のコードには入れていない
+- エディタの試験（`node --test packages/editor/*.test.mjs`）670 件（前は 667 件）：`inline-dom`（`BlogLink` を読み戻す）、`palette-core`（見出しの飾りの選択の欄）
+- 画面と描画（Playwright・Chromium・一時のプロファイル）：classic-theme-import.md §3.7.9 の「確かめたこと」。書き出し器で書いた、レイアウトに入れた記事（2 列 2:1・サイドバー・`@layout` の CSS）は、1280px で列が 650.656px と 325.344px（2:1）、サイドバーが本文と同じ高さから始まり、375px で 1 列（サイドバーが本文の下）、横のはみ出しなし、空の箱は場所を取らない（`display: none`）
+
+### 14.8 確かめていないこと・持ち主の判断を待つこと・T2 への引き継ぎ
+
+**確かめていないこと**
+
+- サーバー（T2）が無いので、予約の行・ページの種類ごとの当て方・空の箱の中身・`withLayoutStyles`・書き直しは、どれも試していない。PHP の `withBlog` は PHP だけの確かめ 1 件（§14.7.1）だけ
+- 記事の本文の区画（`Section`）をレイアウトの列（`Grid` の中の `Stack`）に入れたときの見た目。区画の上下・左右の余白が列の中でも付く（Playwright の画像で、本文の上下に大きな余白が出るのを見た）。classic-theme-import.md §4.5 の未確認の項目。ひな形（T3）で決める
+- エディタ（T3）：挿入の一覧には出ない（一覧は `editor.mjs` の `MENU` の名前だけを出す）。右の欄は部品の属性をスキーマから並べるので、新しい部品を選ぶと属性の欄が出るはず（画面では見ていない）。プレビューの枠の文字（`layoutLabel`）は渡していない
+- PHP 8.4（CI）。Chromium 以外のブラウザ。前段の形（レイアウトは単独の形だけ。§8.3 の 8 の決定）
+- エディタの書き出し器（`render.mjs`）が新しいファイル `templates.mjs` を読むようになった。このリポジトリの配り方（`Standalone.php`・`Front.php` の `/source/…`、`Dockerfile` の `js/`）はどれもフォルダごとなので足すものは無く、`tools/build-rental.php` の一覧には足した。前段のアプリ（別のリポジトリ）が `source/js/` のファイルを名前の一覧で中継しているなら、`templates.mjs` を足さないとエディタが読み込めない（見ていない）
+
+**持ち主の判断を待つこと**（どれも推奨の側で作った）
+
+1. `PostTitle` を「記事のレイアウトにちょうど 1 つ」にした。記事の題名は本文から外す（§8.3 の 2）ので、無いと記事のページに題名が出ず、2 つあると見出し 1 が 2 つになるため。題名を出さない記事のレイアウト（大きな画像に題名を重ねるなど）を許すなら「1 つまで」にできる（スキーマの `once` を外し、`expandTemplate` の 2 つ目の断りだけを残す）
+2. 新しい部品の CSS を `@layout` の塊にした（レイアウトを使わないサイトの `style.css` を 1 バイトも変えないため。§7.19 のブログの部品は、使わないサイトにも規則を足した前例がある）。代わりにサーバーが「使っているか」を答える（T2）。常に入れる形に変えるのは、塊の印を消すだけ（共通テストデータの `default.css` などを作り直す）
+3. 断りの文は、パーツ（§13.5）と同じく句点で終えていない。wording.md §3.6 はサーバーの断りを句点で終える決まり。サーバーで付けるか、ここで付けるか（パーツの文と一緒に）
+4. `BlogLink` の行き先が無いとき（ブログの無いサイト・フィードの無いサイト）は文だけを書く（設計どおり）。ブログの無いサイトで保存を断るかはサーバー（T2）
+5. PHP の渡し方を `renderPage` の引数ではなく `withTemplate`・`withBlogLinks` にした（依頼と §3.7.3 は「`renderPage` の `template`・`blogHref`・`feedHref`」。`withParts` の前例に合わせた実装側の判断。rendering.md §7.21）
+6. `BlogLink` の HTML にクラス（`wge-blog-link`・`-index`・`-feed`）を付けた（エディタでその場で直した文から読み戻すため。クラスが無いと `Link` として読まれる）。クラスには CSS の規則が要る（R4 の検査）ので、`text-underline-offset: 0.15em` を当てた。同じ文の `Link` と下線の位置がわずかに違う。クラスを付けずに、エディタのプレビューだけに印を付ける形もある
+
+**T2（サーバー）への引き継ぎ**
+
+- レイアウトの行（予約の `part-post`・`part-posts`・`part-page`・`part-front`）の公開中の版を、ページの種類ごとに `withTemplate` で渡す（classic-theme-import.md §3.7.4 の表。トップは `part-front`、無ければ `part-page`）。一覧のページ（ブログのトップ・カテゴリー・タグ）には、本文の無い文書（`parse('')`）を渡す（一覧のレイアウトに `Content` は無い）
+- 保存の断り：レイアウトの行は `templateProblem(doc, 種類)`、ほかのソース（ページ・記事・ヘッダー・フッター・パーツの定義・404）は `templateProblem(doc, null)`。`once` の決まりは公開のときにも要る（下書きでは `Content` の無いレイアウトを保存させるか、は T2 で決める）。展開の断り（`TemplateError`）は公開・書き直しのとき
+- 位置：`TemplateError` の行と列はレイアウトのソースの中。展開した文書は読んだソースを持たないので、そのあと `expandParts` が断ると `PartError` の行と列は null。位置つきで断るなら、ページとレイアウトをそれぞれ読んだ直後に `expandParts` で確かめる（パーツの ② と同じ）
+- ページのアドレスの書き換え（`Site::relink`）を、レイアウトにも同じ深さで当ててから渡す（パーツの定義と同じ。`Api::expandIn`）
+- 空の箱：`withBlog(fn(string $type, array $props, string $indent): ?string)` は箱の中の行を返す（`withCollection` と同じ。各行は `$indent` より 2 つ深い字下げと改行で終える）。今の `Blog.php` の印（`<time class="wge-post-date">`・`termList`・`<nav class="wge-post-pager">`・`contentsList` の中身など）をそのまま中に書ける。`PostTitle` の中は見出し 1（例 `<h1 class="wge-heading">題名</h1>`）。値はすべて文字参照。null か空を返せば空の箱のまま（CSS で場所を取らない）
+- 行き先：`withBlogLinks($blogHref, $feedHref)`。ページの深さからの相対の場所（記事は `../`、カテゴリー・タグは `../../`、ブログのトップは `./`）。フィードが無いとき（サイトのアドレスが無い・検索エンジンに表示しない）は `$feedHref` を null。ブログの無いサイトは両方 null。ヘッダー・フッターの `BlogLink` も同じ行き先になる
+- `withLayoutStyles(fn(): bool)`：公開中のレイアウトがある、または公開中のページ・共通パーツが `Aside`・`RecentPosts`・`TermList`・`BlogLink`・`Grid` の `sizes` を使うときに真（`Forms::anyPublished` と同じ数え方なら `instr(source, '<Aside')`・`'<RecentPosts'`・`'<TermList'`・`'<BlogLink'`・`'sizes="'`）。偽の間は `style.css` が今のまま
+- `RecentPosts`・`TermList` を含むページ（レイアウトとパーツを展開したあとで数える）は、記事の公開・取り消し・題名や日付・カテゴリーの変更ですぐ書き直す（§8.3 の 6 の決定）
+- パーツを使うページの数え方（`Api::partUsers`）に、レイアウトが使うパーツを足す（classic-theme-import.md §3.7.4）
+- 記事の本文の先頭の見出し 1 を `PostTitle` に移す（§8.3 の 2）。それまでは、レイアウトを使う記事に題名が 2 回出うる（`PostTitle` の箱と本文の見出し 1）
+- **今のサーバーは、手書きの `<PostDate />`・`<Content />` などを含むページを保存・公開できる**（パーサーが通すため）。公開すると空の箱が出る（`Content` は何も出ない）。T2 が `templateProblem` を入れるまでの間、① の `part-closed` のように止めるかは主担当の判断
+- バックアップと復元・サイト一式の zip にレイアウトの行を入れる（パーツの行と同じ）
