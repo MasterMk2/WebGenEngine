@@ -36,7 +36,7 @@ final class Security
     public const SHOW_FINDINGS = 50;
     public const SHOW_NAMES = 5;
 
-    private const STATUS = ['no-list' => 404, 'no-finding' => 404, 'no-quarantine' => 404, 'link' => 409, 'occupied' => 409, 'no-folder' => 409, 'changed' => 409, 'busy' => 409, 'unreadable' => 409, 'stale' => 409, 'move-failed' => 500, 'save-failed' => 500];
+    private const STATUS = ['no-list' => 404, 'no-finding' => 404, 'no-quarantine' => 404, 'link' => 409, 'occupied' => 409, 'no-folder' => 409, 'changed' => 409, 'busy' => 409, 'unreadable' => 409, 'stale' => 409, 'not-shown' => 409, 'move-failed' => 500, 'save-failed' => 500];
     /** A cron run that has not finished after this long was stopped on its way (a run takes seconds). */
     public const RUN_STOPPED_MS = 10 * 60_000;
 
@@ -82,14 +82,16 @@ final class Security
         }
         try {
             if ($target === '/api/security/htaccess/accept') {
-                // The hash of the lines the screen showed, never the lines: the server reads them again.
+                // The hashes of what the screen showed and of what it was compared with, never the
+                // lines: the server reads them again, and takes only a change shown whole (§4.8).
                 $in = json_decode($body, true);
                 $scope = is_array($in) ? ($in['scope'] ?? null) : null;
                 $sha = is_array($in) ? ($in['sha256'] ?? null) : null;
-                if (!in_array($scope, ['public', 'site'], true) || !is_string($sha) || preg_match('/^[0-9a-f]{64}$/D', $sha) !== 1) {
+                $base = is_array($in) ? ($in['base'] ?? null) : null;
+                if (!in_array($scope, ['public', 'site', 'site-configs'], true) || !is_string($sha) || preg_match('/^[0-9a-f]{64}$/D', $sha) !== 1 || !is_string($base) || preg_match('/^(?:[0-9a-f]{64})?$/D', $base) !== 1) {
                     return [400, ['ok' => false, 'reason' => 'bad-request']];
                 }
-                $done = $this->integrity->acceptOutside($scope, $sha, $actor);
+                $done = $this->integrity->acceptOutside($scope, $sha, $base, $actor);
                 return [$done['ok'] ? 200 : (self::STATUS[$done['reason']] ?? 409), $done];
             }
             if ($target === '/api/security/quarantine') {
@@ -324,21 +326,29 @@ final class Security
     }
 
     /**
-     * The site's folder (siteState()), and, where WebGenEngine's own files are checked against a list,
-     * the lines outside the block of its .htaccess against those the admin accepted (§4.8): changed,
-     * they are an alert of their own (the item's "lines"), whatever the directives' check says. Nothing
-     * of it where the operator keeps the block out (siteHtaccess: false): that .htaccess is theirs.
+     * The site's folder (siteState()). Its block gone where it was once (the check of the files keeps
+     * that), it was taken away: an alert ("removed"), never the site's own scripts that kept it out
+     * ("skipped", a notice), and the next publish writes it again (§4.8, the review of 2026-12-11). The
+     * lines outside the block are compared by the check of the files, cron's too.
      */
     private function siteItem(): array
     {
         $mode = $this->setup['siteHtaccess'] ?? 'auto';
         $item = self::siteState((string) ($this->setup['siteDir'] ?? ''), $mode, $this->setup['siteSkip'] ?? []);
-        $lines = $mode === false ? null : $this->integrity?->outsideChange('site');
-        if ($lines !== null && $lines !== []) {
+        if ($mode !== false && in_array($item['state'], ['skipped', 'missing'], true) && $this->siteHadBlock()) {
             $item['level'] = 'alert';
-            $item['lines'] = $lines;
+            $item['state'] = 'removed';
         }
         return $item;
+    }
+
+    /**
+     * Whether the site's folder had WebGenEngine's block once (Integrity::hadBlock()): a publish then
+     * writes it again whatever scripts are there (Htaccess::ensureSite()'s $hadBlock).
+     */
+    public function siteHadBlock(): bool
+    {
+        return self::guarded(fn (): bool => $this->integrity?->hadBlock('site') ?? false, false);
     }
 
     /**
@@ -457,7 +467,7 @@ final class Security
     {
         return match ($f['kind']) {
             'list-missing', 'list-broken' => 0,
-            'changed', 'missing', 'link', 'settings', 'outside', 'outside-changed', 'special', 'unreadable', 'incomplete' => 1,
+            'changed', 'missing', 'link', 'settings', 'outside', 'outside-changed', 'outside-unchecked', 'configs-changed', 'site-missing', 'special', 'unreadable', 'incomplete' => 1,
             'unknown' => ($f['what'] ?? '') === 'other' ? 3 : 2,
             default => 4,
         };

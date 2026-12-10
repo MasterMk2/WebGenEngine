@@ -154,10 +154,14 @@ final class Htaccess
      * "operator") when the block is in place. False keeps the one the block has (where the pages are
      * not known: --add-admin); null, none.
      *
+     * $hadBlock: the block was there once and was taken away (Security::siteHadBlock(); security-status.md
+     * §4.8): written again whatever scripts are there now, as when its mark is left (§4.7 N2). Callers
+     * pass it by name.
+     *
      * @param list<string> $skip
      * @return array{state: string, scripts?: list<string>, notFound?: string}
      */
-    public static function ensureSite(string $dir, bool|string $mode, array $skip = [], string|false|null $notFound = null): array
+    public static function ensureSite(string $dir, bool|string $mode, array $skip = [], string|false|null $notFound = null, bool $hadBlock = false): array
     {
         if ($mode === false) {
             return ['state' => 'off'];
@@ -170,16 +174,18 @@ final class Htaccess
             }
         }
         $current = is_file($dir . '/.htaccess') ? (string) @file_get_contents($dir . '/.htaccess') : '';
-        // The mark anywhere, alone on its line or not (Security::siteState says "changed" then): a
-        // block of WebGenEngine's was here, so it is written again whatever is in the folder.
-        if ($mode !== true && !str_contains($current, self::BEGIN)) {
+        // The mark anywhere, alone on its line or not (Security::siteState says "changed" then), or the
+        // block known to have been here: a block of WebGenEngine's was here, so it is written again
+        // whatever is in the folder.
+        if ($mode !== true && !$hadBlock && !str_contains($current, self::BEGIN)) {
             $scripts = self::scriptsIn($dir, $skip);
             if ($scripts !== []) {
                 return ['state' => 'skipped', 'scripts' => $scripts ?? []];
             }
         }
         if ($notFound === false) {
-            $notFound = preg_match('/^ErrorDocument 404 (\S+)$/m', self::inside($current), $m) === 1 && preg_match(self::NOT_FOUND, $m[1]) === 1 ? $m[1] : null;
+            // The block's lines with CRLF as LF: an FTP client's text mode must not lose the page.
+            $notFound = preg_match('/^ErrorDocument 404 (\S+)$/m', str_replace("\r\n", "\n", self::inside($current)), $m) === 1 && preg_match(self::NOT_FOUND, $m[1]) === 1 ? $m[1] : null;
         }
         if ($notFound === null) {
             return ['state' => self::write($dir, self::site())];

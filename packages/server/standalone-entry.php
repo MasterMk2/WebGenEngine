@@ -87,6 +87,10 @@
 //   php packages/server/standalone-entry.php --import-wxr <file> [--dry-run]   takes a WordPress
 //       export in: its posts and pages as drafts (docs/design/wp-import.md); --dry-run only says what
 //       it would make. The report is on the screen "WordPress から取り込み"
+//   php index.php --accept-htaccess public|site|site-configs   on a rental server's kit: what
+//       changed outside WebGenEngine's block of the editor's or the site's .htaccess, or in the
+//       .htaccess, .user.ini and php.ini below the site's folder, accepted as it is now (what the
+//       security screen cannot show whole; docs/design/security-status.md §4.8)
 
 declare(strict_types=1);
 
@@ -358,7 +362,7 @@ if (is_string($opened)) {
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
 // The database remembers that a list was checked with, and signs the records of the files moved aside.
 $script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIPT_FILENAME']) : false;
-$integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site, db: $db) : null;
+$integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site, db: $db, siteCompared: $siteHtaccess !== false) : null;
 // Passkeys where the site is apart, or where the operator said so (passkey.md §2.4): the security
 // status says when they are on although the site shares the editor's origin.
 $sameOriginPasskeys = $setting('sameOriginPasskeys', 'WGE_SAME_ORIGIN_PASSKEYS') === '1';
@@ -394,7 +398,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
     }
     // A page published now gets the site's folder its block, as one published from the screen (§8.2).
     if (array_filter($report['published'] ?? [], static fn (array $p): bool => $p['ok']) !== [] && is_dir($site)) {
-        Htaccess::ensureSite($site, $siteHtaccess, $skip, $api->notFoundAddress());
+        Htaccess::ensureSite($site, $siteHtaccess, $skip, $api->notFoundAddress(), hadBlock: $security->siteHadBlock());
     }
     foreach ($report['errors'] ?? [] as $error) {
         fwrite(STDERR, 'wge: ' . $error . "\n");
@@ -424,11 +428,31 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     $forms?->writePages();
-    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress()));
+    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $security->siteHadBlock()));
+    exit(0);
+}
+// What changed outside WebGenEngine's block of a .htaccess, or in the site's other .htaccess, .user.ini
+// and php.ini, accepted as it is now by the operator (security-status.md §4.8): what the screen cannot
+// show whole (too many lines, a line too long, a link) is accepted only here.
+if ($cli && ($args[0] ?? '') === '--accept-htaccess') {
+    $what = $args[1] ?? '';
+    if ($integrity === null || count($args) !== 2 || !in_array($what, ['public', 'site', 'site-configs'], true)) {
+        $refuse('usage: php index.php --accept-htaccess public|site|site-configs (the editor\'s .htaccess, the site\'s, or the .htaccess, .user.ini and php.ini below the site\'s folder: what changed in them, accepted as it is now)');
+    }
+    $change = $what === 'site-configs' ? $integrity->configsChange() : $integrity->outsideChange($what);
+    $done = $integrity->acceptAsItIs($what, '#command-line');
+    if (!$done['ok']) {
+        $refuse('not accepted: ' . $done['reason']);
+    }
+    file_put_contents($data . '/audit.jsonl', json_encode(['at' => gmdate('Y-m-d\TH:i:s\Z'), 'actor' => '#command-line', 'path' => '/api/security/htaccess/accept', 'status' => 200], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+    $counts = $change === null || $change === [] || isset($change['unchecked']) ? 'nothing had changed' : (isset($change['many'])
+        ? "{$change['lineCount']} lines now, {$change['acceptedLineCount']} before"
+        : implode(', ', array_map(static fn (string $k): string => ($change[$k . 'Count'] ?? 0) . " {$k}", array_values(array_filter(['added', 'changed', 'removed'], static fn (string $k): bool => isset($change[$k . 'Count']))))));
+    fwrite(STDOUT, "wge: accepted {$what} as it is now ({$counts})\n");
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron or --import-wxr <file>');
+    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file> or --accept-htaccess public|site|site-configs');
 }
 // The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added, sent once
 // the answer is out (§22).
@@ -546,12 +570,12 @@ function probes(string $data, string $home): array
 // The site's .htaccess block, put in place from the command line too (the first admin may come from
 // --add-admin, §8.2), and what became of it; nothing while the site's folder is not there yet.
 // $notFound: Api::notFoundAddress, or false to keep what the block has (site.md §11).
-function siteHtaccessNote(string $site, bool|string $mode, array $skip, string|false|null $notFound): string
+function siteHtaccessNote(string $site, bool|string $mode, array $skip, string|false|null $notFound, bool $hadBlock = false): string
 {
     if (!is_dir($site)) {
         return '';
     }
-    $r = Htaccess::ensureSite($site, $mode, $skip, $notFound);
+    $r = Htaccess::ensureSite($site, $mode, $skip, $notFound, hadBlock: $hadBlock);
     return match ($r['state']) {
         'written', 'kept' => "wge: the site's folder has the .htaccess block: no script runs there\n",
         'skipped' => "wge: the site's folder has scripts of its own (" . implode(', ', $r['scripts'] ?? []) . "); the .htaccess block was not written, so they keep running. siteHtaccess: true writes it anyway\n",

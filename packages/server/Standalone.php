@@ -650,7 +650,7 @@ final class Standalone
                 }
                 // However the admin was made, the site's folder has its block once something is published
                 // (§8.2), with the page for addresses not found while it is published (site.md §11).
-                $htaccess = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
+                $htaccess = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), hadBlock: $this->security?->siteHadBlock() ?? false);
                 // That page's own answer says whether the site shows it, for the editor to say so: the
                 // state only, never the names of the scripts found in the site's folder (an editor may
                 // publish it, and those are the operator's to see, standalone.md §8.2).
@@ -662,7 +662,7 @@ final class Standalone
             }
             // Pages put back from a backup may have published the page for addresses not found, or not.
             if ($status === 200 && preg_match('#^/api/backups/[^/]+/restore$#D', $target) === 1) {
-                Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
+                Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), hadBlock: $this->security?->siteHadBlock() ?? false);
             }
             // A new design writes the pages a form answers with again too, in the new fonts (design.md §5).
             if ($status === 200 && preg_match('#^/api/design/(?:publish|undo-publish)$#D', $target) === 1) {
@@ -944,7 +944,7 @@ final class Standalone
         // someone now). The file goes too, and the operator is told when it could not.
         $removed = @unlink((string) $this->passphraseFile) || !is_file((string) $this->passphraseFile);
         // The published site's folder: files only, no script runs; not over a site's own scripts (§8.2).
-        $site = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
+        $site = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), hadBlock: $this->security?->siteHadBlock() ?? false);
         return self::json(200, [
             'ok' => true,
             'account' => $made['account'],

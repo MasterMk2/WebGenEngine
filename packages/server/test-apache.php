@@ -848,8 +848,8 @@ $outside = array_values(array_filter($findingsD(), static fn (array $f): bool =>
 check($status === 200 && str_contains($body, 'RAN-SCRIPT') && ($outside[0]['path'] ?? null) === '.htaccess' && array_column($outside[0]['detail'] ?? [], 'what') === ['RewriteEngine', 'RewriteRule', 'SetHandler', '<Files> Require all granted'], "D: lines outside the block run a picture as PHP ({$status}), and they are found: " . json_encode($outside));
 // And, the lines outside the block having been kept by cron's first check (security-status.md §4.8),
 // the same lines are told of as added, by their bytes, whatever the directives' list says.
-$changedD = array_values(array_filter($findingsD(), static fn (array $f): bool => $f['kind'] === 'outside-changed'));
-check(($changedD[0]['lines']['addedCount'] ?? null) === 6 && in_array('SetHandler application/x-httpd-php', $changedD[0]['lines']['added'] ?? [], true) && ($changedD[0]['lines']['accepted']['by'] ?? null) === '', 'D: the lines added outside the block since the first check are told of too: ' . json_encode($changedD));
+$changedD = array_values(array_filter($findingsD(), static fn (array $f): bool => $f['kind'] === 'outside-changed' && $f['scope'] === 'public'));
+check(($changedD[0]['lines']['addedCount'] ?? null) === 6 && in_array('SetHandler application/x-httpd-php', array_column($changedD[0]['lines']['added'] ?? [], 'text'), true) && ($changedD[0]['lines']['accepted']['by'] ?? null) === '', 'D: the lines added outside the block since the first check are told of too: ' . json_encode($changedD));
 // A second block of the marks after the real one, and a directive cut over two lines with "\": the
 // same picture runs, and the lines are found as Apache reads them. Both turn rewriting off, so the
 // editor no longer answers at all (every request went to index.php): the check that still runs is
@@ -876,7 +876,8 @@ file_put_contents('/var/www/d/site/x.jpg', '<?php echo "RAN-" . "SCRIPT";');
 [, , $sec] = http('GET', "{$d}/api/security", null, $asD);
 $siteItem = $itemOf(json_decode($sec, true), 'site-scripts');
 check($status === 200 && str_contains($body, 'RAN-SCRIPT') && ($siteItem['state'] ?? null) === 'outside' && array_column($siteItem['detail'] ?? [], 'what') === ['RewriteRule [H=]'], "D: the site's RewriteRule with [H=] runs a picture ({$status}), and the site's item says so: " . json_encode($siteItem));
-check(in_array('RewriteRule \\.jpg$ - [H=application/x-httpd-php]', $siteItem['lines']['added'] ?? [], true), "D: and the site's item tells of the lines added outside its block (security-status.md §4.8): " . json_encode($siteItem['lines'] ?? null));
+$siteChangedD = array_values(array_filter($itemOf(json_decode($sec, true), 'files')['findings'] ?? [], static fn (array $f): bool => $f['kind'] === 'outside-changed' && $f['scope'] === 'site'));
+check(in_array('RewriteRule \\.jpg$ - [H=application/x-httpd-php]', array_column($siteChangedD[0]['lines']['added'] ?? [], 'text'), true), "D: and the check of the files tells of the lines added outside the site's block (security-status.md §4.8): " . json_encode($siteChangedD));
 file_put_contents($siteHt, $siteHtBytes);
 unlink('/var/www/d/site/x.jpg');
 // The second review of 2026-12-10: four ways Apache read a .htaccess otherwise than the check did.
