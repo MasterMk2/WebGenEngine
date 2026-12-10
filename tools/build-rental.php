@@ -218,6 +218,54 @@ return [
 PHP);
 
 put($public . '/.htaccess', Htaccess::editor());
+// The guard of a version on trial (docs/design/updates.md §6), as it is in index.php.
+$guard = <<<'PHP'
+// A new version on trial (docs/design/updates.md §6): if it stops on an error of its own before cron
+// keeps it, this file is put back as it was before the update, and the version before runs again.
+// Only for a version folder (versions/<version>-<random>) the data folder's state names as on trial,
+// and only back to what its before.json holds when that names the folder before in its one line and
+// is that folder's own index.php (its list's SHA-256, but for the line): else nothing is written (the
+// security review of 2026-12-11, updates.md §13.1). The server's limits of memory or time are not the version's errors.
+if (is_file($home . '/trial.json')) {
+    register_shutdown_function(static function () use ($home): void {
+        $e = error_get_last();
+        if ($e === null || ($e['type'] & (E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR)) === 0
+            || preg_match('/^(?:Allowed memory size|Maximum execution time|Out of memory)/', (string) $e['message']) === 1) {
+            return;
+        }
+        $version = '/^\d{1,4}\.\d{1,4}\.\d{1,4}-[0-9a-f]{8}$/D';
+        $self = realpath($home);
+        if ($self === false || basename(dirname($self)) !== 'versions' || preg_match($version, basename($self)) !== 1 || !is_file($self . '/trial.json')) {
+            return;
+        }
+        $kit = dirname($self, 2);
+        $settings = is_file($kit . '/settings.php') ? (static fn (string $f): mixed => include $f)($kit . '/settings.php') : null;
+        $data = is_array($settings) && is_string($settings['data'] ?? null) && trim($settings['data']) !== '' ? trim($settings['data']) : $kit . '/data';
+        $state = json_decode((string) @file_get_contents($data . '/updates/state.json'), true);
+        $before = json_decode((string) @file_get_contents($self . '/before.json'), true);
+        $index = is_array($before) && is_string($before['index'] ?? null) ? str_replace("\r\n", "\n", $before['index']) : '';
+        $line = '/^\$home = (__DIR__ \. )?\'([A-Za-z0-9._\/~-]*)\';$/m';
+        $back = preg_match_all($line, $index, $m) === 1 ? realpath(($m[1][0] !== '' ? __DIR__ : '') . $m[2][0]) : false;
+        $list = $back === false ? null : json_decode((string) @file_get_contents($back . '/checksums.json'), true);
+        if (!is_array($state) || ($state['trial']['dir'] ?? null) !== $self || $back === false
+            || ($back !== $kit && (dirname($back) !== $kit . '/versions' || preg_match($version, basename($back)) !== 1))
+            || !hash_equals((string) ($list['public']['index.php']['sha256'] ?? '-'), hash('sha256', (string) preg_replace($line, "\$home = '';", $index)))) {
+            error_log('wge: the new version stopped on an error while on trial; the version before was not put back (not on trial as the state says, or what to put back is not as the update wrote it)');
+            return;
+        }
+        $part = __DIR__ . '/.wge-index-' . bin2hex(random_bytes(6));
+        if (@file_put_contents($part, $index) === strlen($index) && @rename($part, __FILE__)) {
+            @file_put_contents($self . '/failed.json', json_encode(['at' => time(), 'type' => $e['type'], 'message' => substr((string) $e['message'], 0, 500), 'file' => basename((string) $e['file']), 'line' => $e['line']]));
+            @unlink($self . '/trial.json');
+            if (function_exists('opcache_invalidate')) {
+                @opcache_invalidate(__FILE__, true);
+            }
+            error_log('wge: the new version stopped on an error while on trial (' . substr((string) $e['message'], 0, 300) . '); the version before is back');
+        }
+        @unlink($part);
+    });
+}
+PHP;
 put($public . '/index.php', <<<PHP
 <?php
 // WebGenEngine: the only PHP file the web server runs here (docs/design/standalone.md §8). The
@@ -233,28 +281,7 @@ if (!is_file(\$home . '/packages/server/standalone-entry.php')) {
     return;
 }
 define('WGE_HOME', \$home);
-// A new version on trial (docs/design/updates.md §6): if it stops on an error of its own before cron
-// keeps it, this file is put back as it was before the update, and the version before runs again.
-if (is_file(\$home . '/trial.json')) {
-    register_shutdown_function(static function () use (\$home): void {
-        \$e = error_get_last();
-        if (\$e === null || (\$e['type'] & (E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR)) === 0
-            || preg_match('/^(?:Allowed memory size|Maximum execution time)/', (string) \$e['message']) === 1 || !is_file(\$home . '/trial.json')) {
-            return;
-        }
-        \$before = json_decode((string) @file_get_contents(\$home . '/before.json'), true);
-        \$part = __DIR__ . '/.wge-index-' . bin2hex(random_bytes(6));
-        if (is_array(\$before) && is_string(\$before['index'] ?? null) && @file_put_contents(\$part, \$before['index']) === strlen(\$before['index']) && @rename(\$part, __FILE__)) {
-            @file_put_contents(\$home . '/failed.json', json_encode(['at' => time(), 'type' => \$e['type'], 'message' => substr((string) \$e['message'], 0, 500), 'file' => basename((string) \$e['file']), 'line' => \$e['line']]));
-            @unlink(\$home . '/trial.json');
-            if (function_exists('opcache_invalidate')) {
-                @opcache_invalidate(__FILE__, true);
-            }
-            error_log('wge: the new version stopped on an error while on trial (' . substr((string) \$e['message'], 0, 300) . '); the version before is back');
-        }
-        @unlink(\$part);
-    });
-}
+{$guard}
 require WGE_HOME . '/packages/server/standalone-entry.php';
 
 PHP);

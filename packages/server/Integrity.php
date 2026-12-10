@@ -57,6 +57,8 @@ final class Integrity
     private const JUNK = ['.DS_Store', 'Thumbs.db', 'desktop.ini'];
     /** index.php's one line that says where the WebGenEngine folder is (README tells to change it). */
     private const HOME_LINE = '/^\$home = (?:__DIR__ \. )?\'[A-Za-z0-9._\/~-]*\';$/m';
+    /** The same line, its "__DIR__ . " and its path taken apart (before.json's index.php, beforeProblem()). */
+    private const HOME_LINE_PARTS = '/^\$home = (__DIR__ \. )?\'([A-Za-z0-9._\/~-]*)\';$/m';
     /** Files bigger than this are compared by their bytes only (no line ends put right). */
     private const READ_AT_MOST = 8_000_000;
     /** A file whose words are read (a .htaccess, a .user.ini, settings.php, index.php, a record): bigger is not WebGenEngine's. */
@@ -514,9 +516,26 @@ final class Integrity
             }
         }
         // Every program folder of the WebGenEngine folder, each by its own list (updates.md §7).
-        [$homeList, $listsBroken] = $this->homeList($list);
+        [$homeList, $listsBroken, $listsTaken] = $this->homeList($list);
         foreach ($listsBroken as [$rel, $what]) {
             $this->add($findings, $this->finding('home', $rel, 'list-broken', $what));
+        }
+        // And what each version folder taken would put back as index.php (its before.json): as the
+        // folder it names says (the security review of 2026-12-11, updates.md §13.1).
+        foreach ($this->public === null ? [] : array_keys($listsTaken) as $rel) {
+            $beforeFile = $this->home . '/' . $rel . 'before.json';
+            if ($rel === '' || (!file_exists($beforeFile) && !is_link($beforeFile))) {
+                continue;
+            }
+            $text = self::readSmall($beforeFile, self::READ_TEXT);
+            $listOf = function (string $dir) use ($listsTaken): ?array {
+                $home = realpath($this->home);
+                $rel = $dir === $home ? '' : ($home !== false && str_starts_with($dir, $home . '/') ? substr($dir, strlen($home) + 1) . '/' : null);
+                return $rel === null ? null : ($listsTaken[$rel] ?? null);
+            };
+            if ($text === null || self::beforeProblem($text, $this->home, $this->public . '/index.php', $listOf) !== null) {
+                $this->add($findings, $this->finding('home', $rel . 'before.json', 'changed', 'before'));
+            }
         }
         // The data folder: the people's files are not looked at; only what could run, or change what
         // is refused there. The quarantine and the backups' pictures have names of a known shape.
@@ -782,33 +801,39 @@ final class Integrity
     }
 
     /**
-     * Every program file of the WebGenEngine folder by its path from it, and the lists not taken
-     * ([path, why]): the running program's by $list; the others kept there, each by its own list: the
-     * folder as made, by its checksums.json; each version folder, by its own, only when the folder has
-     * a version's name and a signed manifest that names that list (else anyone could put a folder
-     * there with a list that names their own files). A list not taken is said so, and the folder's
-     * files are strangers.
+     * Every program file of the WebGenEngine folder by its path from it, the lists not taken ([path,
+     * why]), and the lists taken by their folders' paths ("" for the folder as made). In this order,
+     * the first that names a path being the one it is compared with: the running program's ($list);
+     * each other version folder's, only when the folder has a version's name and a signed manifest
+     * that names that list (else anyone could put a folder there with a list that names their own
+     * files); last the folder as made's own checksums.json. That list is never signed, so it vouches
+     * for nothing under versions/ (its lines there are not taken: the security review of 2026-12-11,
+     * updates.md §13.1). A list not taken is said so, and the folder's files are strangers.
      *
-     * @return array{0: array<string, string>, 1: list<array{0: string, 1: string|null}>}
+     * @return array{0: array<string, string>, 1: list<array{0: string, 1: string|null}>, 2: array<string, array<string, mixed>>}
      */
     private function homeList(array $list): array
     {
         $prefix = $this->programPrefix();
         $files = [];
         foreach ($list['home'] as $rel => $sha) {
+            if ($prefix === '' && self::underVersions($rel)) {
+                continue;
+            }
             $files[$prefix . $rel] = $sha;
         }
+        $lists = [$prefix => $list];
         $broken = [];
         $others = [];
-        if ($prefix !== '') {
-            $others[''] = $this->home . '/' . self::LIST_FILE;
-        }
         $versions = $this->home . '/' . self::VERSIONS;
         foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {
             $rel = self::VERSIONS . '/' . $name . '/';
             if (preg_match(self::VERSION_FOLDER, $name) === 1 && $rel !== $prefix && !is_link($versions . '/' . $name) && is_dir($versions . '/' . $name)) {
                 $others[$rel] = $versions . '/' . $name . '/' . self::LIST_FILE;
             }
+        }
+        if ($prefix !== '') {
+            $others[''] = $this->home . '/' . self::LIST_FILE;
         }
         foreach ($others as $rel => $file) {
             if ($rel === '' && !file_exists($file) && !is_link($file)) {
@@ -825,11 +850,55 @@ final class Integrity
                 $broken[] = [$rel . self::LIST_FILE, 'signature'];
                 continue;
             }
+            $lists[$rel] = $other;
             foreach ($other['home'] as $path => $sha) {
+                if ($rel === '' && self::underVersions($path)) {
+                    continue;
+                }
                 $files[$rel . $path] ??= $sha;
             }
         }
-        return [$files, $broken];
+        return [$files, $broken, $lists];
+    }
+
+    /** Whether a path of the WebGenEngine folder is under versions/. */
+    private static function underVersions(string $rel): bool
+    {
+        return str_starts_with($rel, self::VERSIONS . '/');
+    }
+
+    /**
+     * What is wrong with a version folder's before.json, or null: the index.php to put back when going
+     * back from that version (Updates::rollback, the trial's failure, the guard in index.php). It must
+     * name, in its one line, the folder before.json says (WebGenEngine's folder, or a folder of its
+     * versions/ by a version's name), and be that folder's index.php but for the line, as that
+     * folder's list says ($listOf: the list taken for a folder, by its real path; for a version folder
+     * only its signed one). Else going back would write whatever before.json holds as index.php.
+     *
+     * @param \Closure(string): ?array $listOf
+     */
+    public static function beforeProblem(string $text, string $kit, string $index, \Closure $listOf): ?string
+    {
+        $before = json_decode($text, true);
+        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null)) {
+            return 'form';
+        }
+        $content = str_replace("\r\n", "\n", $before['index']);
+        if (preg_match_all(self::HOME_LINE_PARTS, $content, $m) !== 1) {
+            return 'line';
+        }
+        $named = realpath(($m[1][0] !== '' ? dirname($index) : '') . $m[2][0]);
+        $dir = realpath($before['dir']);
+        $kitReal = realpath($kit);
+        if ($named === false || $named !== $dir || $kitReal === false
+            || ($dir !== $kitReal && (dirname($dir) !== $kitReal . '/' . self::VERSIONS || preg_match(self::VERSION_FOLDER, basename($dir)) !== 1))) {
+            return 'dir';
+        }
+        $list = $listOf($dir);
+        if (!is_array($list) || !hash_equals((string) ($list['public']['index.php']['sha256'] ?? ''), hash('sha256', self::homeLine($content)))) {
+            return 'index';
+        }
+        return null;
     }
 
     /** Whether a path of the WebGenEngine folder is one of a version folder's own files (VERSION_FILES), the folder named as a version's. */

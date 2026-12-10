@@ -63,8 +63,16 @@ final class Updates
     /** The pure PHP Ed25519 (sodium_compat's), in the order they need each other. */
     private const COMPAT = ['SodiumException.php', 'Compat.php', 'Core/Util.php', 'Core/Curve25519/Fe.php', 'Core/Curve25519/Ge/P1p1.php', 'Core/Curve25519/Ge/P2.php',
         'Core/Curve25519/Ge/P3.php', 'Core/Curve25519/Ge/Precomp.php', 'Core/Curve25519/Ge/Cached.php', 'Core/Curve25519/H.php', 'Core/Curve25519.php', 'Core/Ed25519.php'];
-    /** Why an update stopped, when it may pass by itself: tried again later. Any other reason marks the version failed. */
-    private const PASSING = ['network', 'http', 'no-http', 'busy', 'write', 'backup', 'disk'];
+    /**
+     * Why an update stopped, when it may pass by itself: tried again later. Any other reason marks the
+     * version failed. "transfer": the package came other than the manifest names it (cut short, a bad
+     * mirror); "resources": its self-check was stopped by the server's limits of memory or time.
+     */
+    private const PASSING = ['network', 'http', 'no-http', 'busy', 'write', 'backup', 'disk', 'transfer', 'resources'];
+    /** A time in the state later than now by more than this is not one (state.json is the data folder's: anyone who writes there wrote it). */
+    private const FUTURE_MS = 5 * 60_000;
+    /** What a self-check's output says when the server's limits stopped it, not the version (PHP's words). */
+    private const LIMITS = '/(?:Allowed memory size of|Maximum execution time of|Out of memory|wge: the self-check took too long)/';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -97,6 +105,8 @@ final class Updates
         private readonly ?string $http = null,
         /** The web's PHP version, when known (the screen notes it): a version needing more is not switched to */
         private readonly ?string $webPhp = null,
+        /** How long one fetch may take at most, from its start to its last byte (the tests give less) */
+        private readonly int $fetchSeconds = 120,
     ) {
         if (!in_array($policy, self::POLICIES, true)) {
             throw new \InvalidArgumentException('policy: ' . $policy);
@@ -280,13 +290,47 @@ final class Updates
 
     // ------------------------------------------------------------ the state
 
-    /** @return array<string, mixed> */
+    /**
+     * The state as kept in the data folder, each value of the shape this writes or none: anyone who
+     * can write the data folder could have written it (the security review of 2026-12-11). A time
+     * after now (beyond FUTURE_MS) is no time; a trial's start after now is now; a trial's backup is
+     * a backup's name that is there, and its folder a version folder of WebGenEngine's folder.
+     *
+     * @return array<string, mixed>
+     */
     private function state(): array
     {
         $text = Integrity::readText($this->dir() . '/' . self::STATE);
         $s = $text === null ? null : json_decode($text, true);
-        $s = is_array($s) && ($s['v'] ?? null) === 1 ? $s : [];
-        return $s + ['v' => 1, 'checkedAt' => null, 'okAt' => null, 'error' => null, 'latest' => null, 'seen' => null, 'requested' => null, 'trial' => null, 'tried' => null, 'failed' => [], 'history' => [], 'webPhp' => null];
+        $s = (is_array($s) && ($s['v'] ?? null) === 1 ? $s : []) + ['v' => 1, 'checkedAt' => null, 'okAt' => null, 'error' => null, 'latest' => null, 'seen' => null, 'requested' => null, 'trial' => null, 'tried' => null, 'failed' => [], 'history' => [], 'webPhp' => null];
+        $now = ($this->now)();
+        $time = static fn (mixed $t): ?int => is_int($t) && $t >= 0 && $t <= $now + self::FUTURE_MS ? $t : null;
+        $s['checkedAt'] = $time($s['checkedAt']);
+        $s['okAt'] = $time($s['okAt']);
+        $s['tried'] = is_array($s['tried']) && $time($s['tried']['at'] ?? null) !== null && is_string($s['tried']['version'] ?? null) ? $s['tried'] : null;
+        $s['seen'] = is_string($s['seen']) && self::validVersion($s['seen']) ? $s['seen'] : null;
+        $s['latest'] = is_array($s['latest']) && is_string($s['latest']['version'] ?? null) && self::validVersion($s['latest']['version']) ? $s['latest'] + ['security' => false] : null;
+        $s['requested'] = is_array($s['requested']) && is_string($s['requested']['version'] ?? null) ? $s['requested'] : null;
+        $s['failed'] = is_array($s['failed']) ? array_filter($s['failed'], 'is_array') : [];
+        $s['history'] = is_array($s['history']) ? array_values(array_filter($s['history'], static fn (mixed $h): bool => is_array($h) && is_int($h['at'] ?? null) && is_string($h['event'] ?? null))) : [];
+        if (is_array($s['trial'])) {
+            $t = $s['trial'];
+            $since = is_int($t['since'] ?? null) && $t['since'] >= 0 ? min($t['since'], $now) : $now;
+            $backup = is_string($t['backup'] ?? null) && class_exists(Backups::class, false) && preg_match('/^' . Backups::ID . '$/D', $t['backup']) === 1 && $this->backups !== null
+                && (is_dir($this->backups->dir() . '/' . $t['backup']) || is_dir($this->backups->dir() . '/' . $t['backup'] . '.partial')) ? $t['backup'] : null;
+            $s['trial'] = array_merge($t, ['since' => $since, 'backup' => $backup, 'dir' => $this->versionDir($t['dir'] ?? null)]);
+        } else {
+            $s['trial'] = null;
+        }
+        return $s;
+    }
+
+    /** $dir's real path when it is a version folder of WebGenEngine's folder (versions/<a version's name>), else null. */
+    private function versionDir(mixed $dir): ?string
+    {
+        $real = is_string($dir) ? realpath($dir) : false;
+        $kit = realpath($this->kit);
+        return $real !== false && $kit !== false && dirname($real) === $kit . '/' . Integrity::VERSIONS && preg_match(self::FOLDER, basename($real)) === 1 ? $real : null;
     }
 
     private function save(array $state): void
@@ -419,19 +463,79 @@ final class Updates
         return $a[0] === $b[0] && $a[1] === $b[1];
     }
 
-    /** The version before the one running, while its folder is there: [version, dir, index], or null. */
+    /** The version before the one running, while its folder is there and before.json is as it should be: [version, dir, index], or null. */
     private function previous(): ?array
     {
-        if ($this->programIsKit()) {
-            return null;
+        return $this->previousOr()[0];
+    }
+
+    /**
+     * [the version before, or null; why it may not be gone back to, or null when there is none]:
+     * "previous-changed" when before.json is not one the switch wrote (Integrity::beforeProblem: its
+     * index.php is the folder it names' own, by that folder's list, a version's only when signed), or
+     * with $files, when the files of that folder are not as its list says.
+     *
+     * @return array{0: array<string, string>|null, 1: string|null}
+     */
+    private function previousOr(bool $files = false): array
+    {
+        if ($this->programIsKit() || $this->index === null) {
+            return [null, null];
         }
         $text = Integrity::readText($this->program . '/before.json');
         $before = $text === null ? null : json_decode($text, true);
-        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null)
-            || !is_file($before['dir'] . '/packages/server/standalone-entry.php')) {
+        if (!is_array($before) || !is_string($before['dir'] ?? null) || !is_file($before['dir'] . '/packages/server/standalone-entry.php')) {
+            return [null, $text === null ? null : 'previous-changed'];
+        }
+        if (Integrity::beforeProblem((string) $text, $this->kit, $this->index, $this->listFor(...)) !== null) {
+            return [null, 'previous-changed'];
+        }
+        $dir = (string) realpath($before['dir']);
+        if ($files && !$this->asListed($dir)) {
+            return [null, 'previous-changed'];
+        }
+        return [['version' => (string) $before['version'], 'dir' => $dir, 'index' => (string) $before['index']], null];
+    }
+
+    /**
+     * The list a program folder is checked with, by its real path: WebGenEngine's folder's own (never
+     * signed: the kit as made), or a version folder's when its signed manifest names it; else null.
+     */
+    private function listFor(string $dir): ?array
+    {
+        $text = Integrity::readText($dir . '/' . Integrity::LIST_FILE);
+        $list = $text === null ? null : Integrity::listOf($text);
+        if ($list === null) {
             return null;
         }
-        return ['version' => $before['version'], 'dir' => $before['dir'], 'index' => $before['index']];
+        if ($dir === realpath($this->kit)) {
+            return $list;
+        }
+        return $this->versionDir($dir) === $dir && self::listSigned($dir, (string) $text, $this->keys, $this->native) === true ? $list : null;
+    }
+
+    /** Whether every file a program folder's list names is there as it says (before that folder is run again). */
+    private function asListed(string $dir): bool
+    {
+        $list = $this->listFor($dir);
+        if ($list === null) {
+            return false;
+        }
+        foreach ($list['home'] as $rel => $sha) {
+            // The kit's own list names the data folder's .htaccess, and (by no one's doing) nothing under versions/ to run.
+            if (str_starts_with($rel, Integrity::VERSIONS . '/')) {
+                continue;
+            }
+            $file = $dir . '/' . $rel;
+            if (is_link($file) || !is_file($file)) {
+                return false;
+            }
+            // As the check of the files reads them: the bytes, or the bytes with CRLF made LF (FTP's text mode).
+            if (hash_file('sha256', $file) !== $sha && hash('sha256', str_replace("\r\n", "\n", (string) @file_get_contents($file))) !== $sha) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ------------------------------------------------------------ the admins' screen
@@ -468,7 +572,7 @@ final class Updates
         if (!$done['ok']) {
             $status = match ($done['reason']) {
                 'bad-request' => 400,
-                'busy', 'not-ready', 'off', 'up-to-date', 'changed', 'no-previous', 'trial' => 409,
+                'busy', 'not-ready', 'off', 'up-to-date', 'changed', 'no-previous', 'previous-changed', 'trial' => 409,
                 default => 502,
             };
             return [$status, $done + $this->status()];
@@ -540,7 +644,11 @@ final class Updates
             if ($version !== $this->version) {
                 return ['ok' => false, 'reason' => 'changed'];
             }
-            $previous = $this->previous();
+            // Only to an index.php the switch wrote, and a version before whose files are as its list says.
+            [$previous, $problem] = $this->previousOr(true);
+            if ($problem !== null) {
+                return ['ok' => false, 'reason' => $problem];
+            }
             if ($previous === null || $this->index === null) {
                 return ['ok' => false, 'reason' => 'no-previous'];
             }
@@ -584,10 +692,11 @@ final class Updates
             $state['checkedAt'] = $now;
             [$signed, $why, $fromInbox] = $this->manifestBytes();
             [$manifest, $why] = $signed === null ? [null, $why] : self::open($signed, $this->keys, $this->native);
-            // A release left in the inbox that is not newer than the version running (switched to
-            // already, or an old one) does not hold the releases off: taken away, and they are looked at.
-            if ($fromInbox && $manifest !== null && version_compare($manifest['version'], $this->version, '<=')) {
-                $this->clearInbox($manifest['package']);
+            // A release left in the inbox that is not one (unreadable, not signed) or not newer than the
+            // version running (switched to already, or an old one) does not hold the releases off:
+            // taken away, and they are looked at.
+            if ($fromInbox && ($manifest === null || version_compare($manifest['version'], $this->version, '<='))) {
+                $this->clearInbox($manifest['package'] ?? null);
                 [$signed, $why] = $this->get(rtrim($this->source, '/') . '/latest/download/' . self::MANIFEST, self::MANIFEST_BYTES);
                 [$manifest, $why] = $signed === null ? [null, $why] : self::open($signed, $this->keys, $this->native);
             }
@@ -620,17 +729,17 @@ final class Updates
     private function manifestBytes(): array
     {
         $inbox = $this->dir() . '/' . self::INBOX . '/' . self::MANIFEST;
-        if (file_exists($inbox)) {
+        if (file_exists($inbox) || is_link($inbox)) {
             $text = Integrity::readText($inbox);
             return $text === null || strlen($text) > self::MANIFEST_BYTES ? [null, 'manifest-broken', true] : [$text, null, true];
         }
         return [...$this->get(rtrim($this->source, '/') . '/latest/download/' . self::MANIFEST, self::MANIFEST_BYTES), false];
     }
 
-    /** The inbox's release taken away: its manifest, and its package (by its name). */
-    private function clearInbox(string $package): void
+    /** The inbox's release taken away: its manifest, and its package (by its name, when known). */
+    private function clearInbox(?string $package): void
     {
-        foreach ([self::MANIFEST, $package] as $name) {
+        foreach (array_filter([self::MANIFEST, $package]) as $name) {
             $file = $this->dir() . '/' . self::INBOX . '/' . $name;
             if (is_file($file) || is_link($file)) {
                 @unlink($file);
@@ -638,20 +747,26 @@ final class Updates
         }
     }
 
-    /** @return array{0: string|null, 1: string|null} the package's bytes (the inbox's first), or why not */
+    /**
+     * The package's bytes, or why not: the inbox's first, when it is the one the manifest names (else
+     * it is taken away and the releases used: a file left there must not stop the updates for good).
+     * Bytes other than the manifest's (more, fewer, others: a transfer cut short, a bad mirror) are
+     * "transfer", tried again later (the security review of 2026-12-11).
+     *
+     * @return array{0: string|null, 1: string|null}
+     */
     private function packageBytes(array $manifest): array
     {
         $inbox = $this->dir() . '/' . self::INBOX . '/' . $manifest['package'];
-        if (file_exists($inbox)) {
-            if (is_link($inbox) || !is_file($inbox) || filesize($inbox) !== $manifest['bytes']) {
-                return [null, 'package-hash'];
+        if (file_exists($inbox) || is_link($inbox)) {
+            $bytes = !is_link($inbox) && is_file($inbox) && filesize($inbox) === $manifest['bytes'] ? @file_get_contents($inbox) : false;
+            if (is_string($bytes) && hash_equals($manifest['sha256'], hash('sha256', $bytes))) {
+                return [$bytes, null];
             }
-            $bytes = @file_get_contents($inbox);
-            return is_string($bytes) ? [$bytes, null] : [null, 'package-hash'];
+            @unlink($inbox);
         }
         [$bytes, $why] = $this->get(rtrim($this->source, '/') . '/download/v' . $manifest['version'] . '/' . $manifest['package'], $manifest['bytes']);
-        // More bytes than the manifest names: not its package.
-        return [$bytes, $why === 'too-large' ? 'package-hash' : $why];
+        return [$bytes, $why === 'too-large' ? 'transfer' : $why];
     }
 
     /**
@@ -679,8 +794,8 @@ final class Updates
                 CURLOPT_MAXREDIRS => 5,
                 CURLOPT_PROTOCOLS => $protocols,
                 CURLOPT_REDIR_PROTOCOLS => $protocols,
-                CURLOPT_CONNECTTIMEOUT => 15,
-                CURLOPT_TIMEOUT => 120,
+                CURLOPT_CONNECTTIMEOUT => min(15, $this->fetchSeconds),
+                CURLOPT_TIMEOUT => $this->fetchSeconds,
                 CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_SSL_VERIFYHOST => 2,
                 CURLOPT_USERAGENT => $agent,
@@ -709,15 +824,32 @@ final class Updates
         if (!filter_var(ini_get('allow_url_fopen'), FILTER_VALIDATE_BOOLEAN)) {
             return [null, 'no-http'];
         }
+        // The whole fetch has fetchSeconds (the stream's own timeout is for each read only): read in
+        // pieces, given up once the time is past (the security review of 2026-12-11).
+        $until = microtime(true) + $this->fetchSeconds;
         $context = stream_context_create([
-            'http' => ['follow_location' => 1, 'max_redirects' => 6, 'timeout' => 60, 'user_agent' => $agent, 'ignore_errors' => true],
+            'http' => ['follow_location' => 1, 'max_redirects' => 6, 'timeout' => min(60, $this->fetchSeconds), 'user_agent' => $agent, 'ignore_errors' => true],
             'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
         ]);
         $stream = @fopen($url, 'rb', false, $context);
         if ($stream === false) {
             return [null, 'network'];
         }
-        $body = (string) stream_get_contents($stream, $max + 1);
+        $body = '';
+        while (!feof($stream) && strlen($body) <= $max) {
+            $left = $until - microtime(true);
+            if ($left <= 0) {
+                fclose($stream);
+                return [null, 'network'];
+            }
+            stream_set_timeout($stream, max(1, (int) ceil($left)));
+            $piece = fread($stream, 65_536);
+            if ($piece === false || ($piece === '' && (stream_get_meta_data($stream)['timed_out'] ?? false))) {
+                fclose($stream);
+                return [null, 'network'];
+            }
+            $body .= $piece;
+        }
         $meta = stream_get_meta_data($stream);
         fclose($stream);
         // The last answer's status line (each redirect adds its own).
@@ -747,7 +879,15 @@ final class Updates
     {
         try {
             if (is_file($this->program . '/trial.json')) {
-                return ['update' => $this->trialStep()];
+                $report = $this->trialStep();
+                // A trial does not hold the daily look off (a trial that never ends must not stop the
+                // updates being looked for: the security review of 2026-12-11); nothing is switched to meanwhile.
+                $state = $this->state();
+                if ($this->keys !== [] && $this->policy !== 'off' && ($state['checkedAt'] === null || ($this->now)() - (int) $state['checkedAt'] >= self::CHECK_EVERY_MS)) {
+                    $checked = $this->check('cron');
+                    $report['checked'] = $checked['ok'] ? 'ok' : $checked['reason'];
+                }
+                return ['update' => $report];
             }
             $report = [];
             $settled = $this->settle();
@@ -887,8 +1027,9 @@ final class Updates
         if ($bytes === null) {
             return $refuse($why, $version);
         }
+        // Other bytes than the manifest names: a transfer cut short or a bad mirror, tried again later.
         if (strlen($bytes) !== $manifest['bytes'] || !hash_equals($manifest['sha256'], hash('sha256', $bytes))) {
-            return $refuse('package-hash', $version);
+            return $refuse('transfer', $version);
         }
         [$files, $template, $why] = self::unpackable($bytes, $manifest);
         if ($files === null) {
@@ -924,14 +1065,21 @@ final class Updates
             self::removeTree($folder);
             return $refuse('self-check', $version, ['output' => $tried['output']]);
         }
-        // A check that should be possible here but could not be made ready: not switched to untried; again later.
-        if ($tried['ok'] === null && ($tried['why'] ?? null) === 'prepare' && $backupId !== null) {
+        // A check that should be possible here but could not be made ready, or that the server's limits
+        // stopped: not switched to untried; again later.
+        if ($tried['ok'] === null && in_array($tried['why'] ?? null, ['prepare', 'resources'], true) && $backupId !== null) {
             self::removeTree($folder);
-            return $refuse('write', $version);
+            return $refuse($tried['why'] === 'resources' ? 'resources' : 'write', $version);
         }
-        // The switch: what to put back first (index.php as it is now), the trial, then index.php.
+        // The switch: what to put back first (index.php as it is now, only when it is the running
+        // program's own as its list says: what is put back is checked the same way), the trial, then index.php.
         $now = ($this->now)();
-        if (!self::put($folder . '/before.json', json_encode(['index' => $index, 'dir' => (string) realpath($this->program), 'version' => $this->version, 'at' => $now], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n")
+        $beforeJson = json_encode(['index' => $index, 'dir' => (string) realpath($this->program), 'version' => $this->version, 'at' => $now], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+        if (Integrity::beforeProblem($beforeJson, $this->kit, $this->index, $this->listFor(...)) !== null) {
+            self::removeTree($folder);
+            return $refuse('index', $version);
+        }
+        if (!self::put($folder . '/before.json', $beforeJson)
             || !self::put($folder . '/trial.json', json_encode(['version' => $version, 'since' => $now], JSON_THROW_ON_ERROR) . "\n")
             || !self::writeIndex($this->index, $next)) {
             self::removeTree($folder);
@@ -1164,7 +1312,12 @@ final class Updates
         fclose($pipes[2]);
         $code = proc_close($process);
         $ok = $code === 0 && str_contains($out, 'wge: self-check ok ' . $version . ' ');
-        return ['ok' => $ok, 'output' => self::shown(substr($out, -2000))];
+        $shown = self::shown(substr($out, -2000));
+        // Stopped by the server's limits of memory or time: not the version's failure (tried again later).
+        if (!$ok && preg_match(self::LIMITS, $out) === 1) {
+            return ['ok' => null, 'output' => $shown, 'why' => 'resources'];
+        }
+        return ['ok' => $ok, 'output' => $shown];
     }
 
     // ------------------------------------------------------------ the trial
@@ -1175,7 +1328,11 @@ final class Updates
     {
         $done = $this->locked(function (): array {
             $state = $this->state();
-            $trial = is_array($state['trial']) ? $state['trial'] : ['version' => $this->version, 'since' => ($this->now)(), 'backup' => null, 'checked' => 'skipped'];
+            // The trial as the state says it, of this folder; else (a trial.json the state does not
+            // name) one that starts now, checked as any.
+            $trial = is_array($state['trial']) && ($state['trial']['dir'] ?? null) === realpath($this->program)
+                ? $state['trial']
+                : ['version' => $this->version, 'dir' => (string) realpath($this->program), 'since' => ($this->now)(), 'backup' => null, 'checked' => 'skipped'];
             if (empty($trial['tried']) && $this->index !== null) {
                 // index.php as it is now, naming this program by its whole path (the check runs it from elsewhere).
                 $live = Integrity::readText($this->index);
@@ -1184,29 +1341,40 @@ final class Updates
                 if ($tried['ok'] === false) {
                     return $this->wentBack($state, 'self-check', ['output' => $tried['output']]);
                 }
-                // Not tried (no copy to try it on): not the version's failure; its trial goes on without.
+                // Not tried (no copy to try it on, the server's limits): not the version's failure; its trial goes on without.
                 $trial['checked'] = $tried['ok'] === true ? 'after' : 'skipped';
                 $trial['tried'] = true;
-                $state['trial'] = $trial;
-                $this->save($state);
             }
+            // Its start kept as read (one after now was made now: a trial must end).
+            $state['trial'] = $trial;
             if (($this->now)() - (int) $trial['since'] < self::TRIAL_MS) {
+                $this->save($state);
                 return ['ok' => true, 'trial' => $this->version];
             }
-            @unlink($this->program . '/trial.json');
+            // Kept: said in the state first, then trial.json taken away, so the guard in index.php (which
+            // acts only while the state names this trial) never puts the version before back after it.
             $state['trial'] = null;
             $this->event($state, 'kept', ['version' => $this->version, 'from' => (string) ($trial['from'] ?? '')]);
             $this->save($state);
+            @unlink($this->program . '/trial.json');
             return ['ok' => true, 'kept' => $this->version, 'pruned' => $this->prune()];
         });
         return $done;
     }
 
-    // The version on trial gives way: index.php as it was before the switch.
+    // The version on trial gives way: index.php as it was before the switch, checked as an admin's
+    // going back is (before.json the switch's own, the version before as its list says). When it may
+    // not be gone back to, it stays, said in the history.
     private function wentBack(array $state, string $why, array $more): array
     {
-        $previous = $this->previous();
-        if ($previous === null || $this->index === null || ($this->namesProgram() && !self::writeIndex($this->index, $previous['index']))) {
+        [$previous, $problem] = $this->previousOr(true);
+        if ($previous === null || $this->index === null) {
+            $state['trial'] = array_merge(is_array($state['trial']) ? $state['trial'] : [], ['tried' => true, 'checked' => 'failed']);
+            $this->event($state, 'stuck', ['version' => $this->version, 'reason' => $problem ?? 'no-previous'] + $more);
+            $this->save($state);
+            return ['ok' => false, 'reason' => $problem ?? 'no-previous'];
+        }
+        if ($this->namesProgram() && !self::writeIndex($this->index, $previous['index'])) {
             return ['ok' => false, 'reason' => 'write'];
         }
         @unlink($this->program . '/trial.json');
@@ -1253,10 +1421,15 @@ final class Updates
         return isset($done['settled']) ? $done : null;
     }
 
-    /** The version folders that are neither the program running nor the one before it, taken away. */
+    /**
+     * The version folders that are neither the program running nor the one its before.json names (as
+     * it names it: one found changed is kept all the same, for an admin to look at), taken away.
+     */
     private function prune(): array
     {
-        $keep = array_filter([realpath($this->program), realpath((string) ($this->previous()['dir'] ?? ''))]);
+        $text = $this->programIsKit() ? null : Integrity::readText($this->program . '/before.json');
+        $named = $text === null ? null : (json_decode($text, true)['dir'] ?? null);
+        $keep = array_filter([realpath($this->program), is_string($named) ? realpath($named) : false]);
         $versions = $this->kit . '/' . Integrity::VERSIONS;
         $gone = [];
         foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {

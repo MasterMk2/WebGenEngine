@@ -166,6 +166,8 @@ export function findingWords(f) {
   const reupload = '配布された一式から、同じファイルをアップロードし直してください。';
   switch (f.kind) {
     case 'changed':
+      // A version's before.json not as the update wrote it (updates.md §7): going back from that version is refused.
+      if (f.what === 'before') return { what: '前のバージョンに戻すための情報が、更新したときと違います', todo: 'このバージョンからは前のバージョンに戻せません。書き換えられたおそれがあるため、サーバー管理者に確認してもらってください。' };
       return { what: '内容が配布時と違います', todo: f.scope === 'public' && f.path === 'index.php' ? '配布された一式の index.php をアップロードし直し、WebGenEngine のフォルダの場所の行を元のとおりに直してください。' : reupload };
     case 'missing':
       return { what: 'ファイルがありません', todo: reupload };

@@ -19,6 +19,9 @@ export function reasonWords(reason, more = {}) {
     'manifest-broken': '配布元の更新情報を読み取れませんでした。',
     older: '以前に確認したものより古いバージョンが配布元から届いたため、更新しませんでした。',
     'package-hash': '更新ファイルが配布元の情報と一致しなかったため、更新しませんでした。',
+    transfer: '更新ファイルを正しく受け取れませんでした（途中で切れたなど）。1 時間後にもう一度試します。',
+    resources: '新しいバージョンの動作確認が、サーバーの上限（メモリや時間）で止まりました。1 時間後にもう一度試します。',
+    'previous-changed': '前のバージョンのファイルか、戻すための情報が書き換えられているため、戻せません。サーバー管理者に確認してもらってください。',
     'package-broken': '更新ファイルが壊れていたため、更新しませんでした。',
     php: `このバージョンには${more.minPhp ? ` PHP ${more.minPhp} 以上` : '、より新しい PHP '}が必要です。サーバーの管理画面で PHP のバージョンを切り替えてください。`,
     htaccess: 'このバージョンは編集画面の .htaccess の変更が必要なため、自動では更新できません。サーバー管理者に手動での更新を依頼してください。',
@@ -104,6 +107,8 @@ export function eventWords(h) {
       return `バージョン ${h.from} から ${h.version} に戻しました${by}。`;
     case 'refused':
       return `バージョン ${h.version} に更新できませんでした。${reasonWords(h.reason, h)}`;
+    case 'stuck':
+      return `バージョン ${h.version} の動作確認に失敗しましたが、前のバージョンに戻せませんでした。${reasonWords(h.reason, h)}`;
     default:
       return `${h.event}（${h.version ?? ''}）`;
   }

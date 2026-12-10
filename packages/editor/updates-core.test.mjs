@@ -44,7 +44,7 @@ test('each event of the history', () => {
 });
 
 test('every reason the server gives has words, and a code not known is shown as one', () => {
-  for (const r of ['not-ready', 'off', 'network', 'http', 'no-http', 'signature', 'manifest-broken', 'older', 'package-hash', 'package-broken', 'php', 'htaccess', 'index', 'write', 'disk', 'backup', 'busy', 'self-check', 'error', 'reverted', 'trial', 'up-to-date', 'changed', 'no-previous']) {
+  for (const r of ['not-ready', 'off', 'network', 'http', 'no-http', 'signature', 'manifest-broken', 'older', 'package-hash', 'package-broken', 'php', 'htaccess', 'index', 'write', 'disk', 'backup', 'busy', 'self-check', 'error', 'reverted', 'trial', 'up-to-date', 'changed', 'no-previous', 'transfer', 'resources', 'previous-changed']) {
     assert.doesNotMatch(reasonWords(r), /エラーコード/, r);
     assert.match(reasonWords(r), /。$/, r);
   }
@@ -78,4 +78,7 @@ test('the security status: the updates\' item and a list not signed', () => {
   assert.equal(itemWords({ id: 'updates', state: 'error', level: 'alert' }, now).title, 'WebGenEngine の更新');
   assert.equal(findingWords({ kind: 'list-broken', what: 'signature', scope: 'home', path: 'versions/1.2.4-0a1b2c3d/checksums.json' }).what, 'ファイルの一覧が、配布元の署名と一致しません');
   assert.equal(findingWords({ kind: 'list-broken', scope: 'home', path: 'checksums.json' }).what, 'ファイルの一覧が読み取れません');
+  assert.equal(findingWords({ kind: 'changed', what: 'before', scope: 'home', path: 'versions/1.2.4-0a1b2c3d/before.json' }).what, '前のバージョンに戻すための情報が、更新したときと違います');
+  assert.equal(findingWords({ kind: 'changed', scope: 'home', path: 'packages/server/Api.php' }).what, '内容が配布時と違います');
+  assert.match(eventWords({ event: 'stuck', version: '1.2.4', reason: 'previous-changed' }), /1\.2\.4 の動作確認に失敗しましたが、前のバージョンに戻せませんでした。前のバージョンのファイルか/);
 });
