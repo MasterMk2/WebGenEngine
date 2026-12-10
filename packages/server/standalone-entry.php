@@ -84,9 +84,11 @@
 //   php packages/server/standalone-entry.php --reset-2fa <name>   takes off someone's second step of
 //       signing in (they lost their phone and their recovery codes); they set it up again (§10.6).
 //       Without a command line: put the name in the data folder's reset-second-factor.txt
-//   php packages/server/standalone-entry.php --import-wxr <file> [--dry-run]   takes a WordPress
-//       export in: its posts and pages as drafts (docs/design/wp-import.md); --dry-run only says what
-//       it would make. The report is on the screen "WordPress からインポート"
+//   php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--dry-run]
+//       takes a WordPress export in: its posts and pages as drafts (docs/design/wp-import.md); --dry-run
+//       only says what it would make; --links names the migration plugin's table of addresses, so that
+//       links to the posts and pages of its other files go to their new addresses too (§12.1). The
+//       report is on the screen "WordPress からインポート"
 //   php index.php --accept-htaccess public|site|site-configs   on a rental server's kit: what
 //       changed outside WebGenEngine's block of the editor's or the site's .htaccess, or in the
 //       .htaccess, .user.ini and php.ini below the site's folder, accepted as it is now (what the
@@ -420,11 +422,24 @@ if ($cli && ($args[0] ?? '') === '--cron') {
 // The site's posts and pages from a WordPress export, as drafts (wp-import.md).
 $wpImport = new WpImport($db, $api, $format, $timeZone);
 if ($cli && ($args[0] ?? '') === '--import-wxr') {
-    $dryRun = ($args[2] ?? null) === '--dry-run';
-    if (($args[1] ?? '') === '' || count($args) > 3 || (count($args) === 3 && !$dryRun)) {
-        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--dry-run]');
+    // The file, then in any order: --dry-run, and --links <links.json> (one of the migration plugin's
+    // split files: where the posts and pages of the others are, wp-import.md §12.1).
+    $dryRun = false;
+    $links = null;
+    $usage = ($args[1] ?? '') === '' || str_starts_with($args[1], '--');
+    for ($i = 2; $i < count($args) && !$usage; $i++) {
+        if ($args[$i] === '--dry-run' && !$dryRun) {
+            $dryRun = true;
+        } elseif ($args[$i] === '--links' && $links === null && ($args[$i + 1] ?? '') !== '') {
+            $links = $args[++$i];
+        } else {
+            $usage = true;
+        }
     }
-    [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line');
+    if ($usage) {
+        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--dry-run]');
+    }
+    [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line', $links);
     if ($status !== 200) {
         $refuse((string) ($out['message'] ?? $out['reason'] ?? 'refused'));
     }
@@ -434,6 +449,8 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
     }
     fwrite(STDOUT, sprintf("wge: %s %d drafts (%d posts and pages in the file), %d taken in before, %d left out; %d pictures as placeholder photos, %d places to fix by hand\n", $dryRun ? 'would make' : 'made', $c['create'], $c['posts'] + $c['pages'], $c['exists'], $c['skip'], $c['images'], $c['notes'])
         . (($t = $out['report']['terms']['result'] ?? null) !== null && $t['posts'] > 0 ? sprintf("wge: %s %d posts their categories and tags (%d categories and %d tags %s, %d there already, %d left out)\n", $dryRun ? 'would give' : 'gave', $t['posts'], $t['category']['made'], $t['tag']['made'], $dryRun ? 'to make' : 'made', $t['category']['found'] + $t['tag']['found'], $t['skippedCount']) : '')
+        // Links to the posts and pages of the export's other files (§12.1): those yet to be made open once their files are taken in.
+        . (($l = $out['report']['links'] ?? null) !== null ? sprintf("wge: %d links to the posts and pages of the export's other files go to their new addresses; %d of them are not taken in yet%s\n", $l['used'], $l['usedPlanned'], $l['laterFiles'] === [] ? '' : ' (take in the files ' . implode(', ', $l['laterFiles']) . ' too)') : '')
         . ($dryRun ? '' : 'wge: the report is on the screen "WordPress からインポート" (import ' . $out['run'] . ")\n")
         // Old addresses that lead to pages published already: their 301 lines in the site's block (redirects.md §4).
         . ($dryRun || !($api->redirects()?->exists() ?? false) ? '' : siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security->siteHadBlock())));

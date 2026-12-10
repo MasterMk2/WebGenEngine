@@ -100,6 +100,14 @@ final class WpImport
     /** Categories (or tags) one import makes at most, and the levels of categories it makes. */
     private const MAX_MADE = 500;
     private const MAX_LEVELS = 10;
+    /**
+     * Items of the export's table of addresses (content/links.json, classic-theme-import.md §1.4.5)
+     * one request reads at most: the migration plugin splits a site into WXR files, and this says
+     * where the posts and pages of the other files are (wp-import.md §12.1).
+     */
+    public const MAX_LINKS = 20_000;
+    /** Its fields' lengths at most (as wp-export-core.mjs checks them in the browser). */
+    private const LINK_FIELDS = ['status' => 20, 'guid' => 2048, 'link' => 2048, 'date' => 19, 'name' => 400];
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -164,8 +172,11 @@ final class WpImport
         unset($input['data']);
         $file = ['name' => self::fileName($input['name'] ?? ''), 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
         try {
+            // The export's table of addresses, when the screen has one (the migration plugin's zip, §12.1).
+            $extras = ['links' => self::readLinks($input['links'] ?? null)];
+            unset($input['links']);
             $read = static fn (): array => Wxr::fromString($bytes);
-            return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file)] : $this->import($read, $file, $actor))];
+            return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
         } catch (ImportRefused $e) {
             return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
         } catch (\Throwable $e) {
@@ -175,10 +186,11 @@ final class WpImport
 
     /**
      * The command line (--import-wxr): the file read as it goes. The answer as handle's POST gives it.
+     * $linksPath: the export's table of addresses (content/links.json of the migration plugin's zip, --links).
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function fromFile(string $path, bool $dryRun, string $actor): array
+    public function fromFile(string $path, bool $dryRun, string $actor, ?string $linksPath = null): array
     {
         if (!Wxr::available()) {
             return [503, self::refusal('import-unavailable', 'this PHP has no XMLReader or DOM')];
@@ -193,8 +205,9 @@ final class WpImport
         }
         $file = ['name' => self::fileName(basename($path)), 'bytes' => $size, 'sha256' => (string) hash_file('sha256', $path)];
         try {
+            $extras = ['links' => self::readLinks(self::sideFile($linksPath, $limit))];
             $read = static fn (): array => Wxr::fromFile($path);
-            return [200, ['ok' => true] + ($dryRun ? ['dryRun' => true, 'report' => $this->check($read, $file)] : $this->import($read, $file, $actor))];
+            return [200, ['ok' => true] + ($dryRun ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
         } catch (ImportRefused $e) {
             return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
         } catch (\Throwable $e) {
@@ -216,7 +229,7 @@ final class WpImport
         }
         return ['ok' => true, 'available' => Wxr::available(), 'site' => ['pages' => $site['site'], 'blog' => $site['blog']]]
             + ($usable === null ? [] : ['refused' => $usable])
-            + ['limits' => ['bytes' => self::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')), 'items' => Wxr::MAX_ITEMS], 'runs' => $runs];
+            + ['limits' => ['bytes' => self::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')), 'items' => Wxr::MAX_ITEMS, 'links' => self::MAX_LINKS], 'runs' => $runs];
     }
 
     /** One import's report, each page said to be here or not (a restore may have taken it away). */
@@ -246,9 +259,9 @@ final class WpImport
     // ------------------------------------------------------------ the check and the import
 
     /** What taking it in would make: the report, nothing written. */
-    private function check(\Closure $read, array $file): array
+    private function check(\Closure $read, array $file, array $extras = []): array
     {
-        $plan = $this->plan($read, $file);
+        $plan = $this->plan($read, $file, $extras);
         $report = $plan['report'];
         [$posts, $kept] = $this->termPosts($plan, $file['sha256']);
         foreach ($kept as $pageId) {
@@ -269,9 +282,9 @@ final class WpImport
      * Takes it in: everything decided first (plan), then written in one transaction, in which the
      * addresses and ids are counted again. Anything failing takes it all back.
      */
-    private function import(\Closure $read, array $file, string $actor): array
+    private function import(\Closure $read, array $file, string $actor, array $extras = []): array
     {
-        $plan = $this->plan($read, $file);
+        $plan = $this->plan($read, $file, $extras);
         $report = $plan['report'];
         // Written out (not self::ITEMS): test-operations.php reads every CREATE TABLE for Backups' lists.
         $this->db->exec('CREATE TABLE IF NOT EXISTS wp_import_items (
@@ -821,11 +834,12 @@ final class WpImport
 
     /**
      * Everything an import would do, decided from the file and the site as it is now: the report, the
-     * pages to write and the posts to give their terms.
+     * pages to write and the posts to give their terms. $extras: the export's table of addresses
+     * ("links", readLinks), when the file is one of several (§12.1).
      *
      * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: array}>, existing: list<array{0: string, 1: string, 2: array}>, termLists: array}
      */
-    private function plan(\Closure $read, array $file): array
+    private function plan(\Closure $read, array $file, array $extras = []): array
     {
         $site = $this->api->forImport();
         $usable = $this->usable($site);
@@ -849,6 +863,10 @@ final class WpImport
             }
         }
         $hosts = array_keys($hosts);
+        $links = $extras['links'] ?? null;
+        if ($links !== null && !in_array(self::host($links['base']), $hosts, true)) {
+            throw new ImportRefused(422, 'import-invalid', 'アドレスの対応表（content/links.json）が、このエクスポートファイルと別のサイトのものです。移行用プラグインでもう一度エクスポートしてください。', ['code' => 'links-site']);
+        }
 
         // The export's pictures, reusable blocks and pages, by WordPress's id.
         $attachments = [];
@@ -865,14 +883,7 @@ final class WpImport
         }
 
         // What was taken in before, and as what: a page stays a page whatever another file names it.
-        $known = [];
-        $knownKind = [];
-        if ($this->hasTable(self::ITEMS)) {
-            foreach ($this->db->query('SELECT source, page, kind FROM ' . self::ITEMS)->fetchAll(PDO::FETCH_ASSOC) as $r) {
-                $known[(string) $r['source']] = (string) $r['page'];
-                $knownKind[(string) $r['source']] = (string) $r['kind'];
-            }
-        }
+        [$known, $knownKind] = $this->knownItems();
         $ids = array_fill_keys($site['ids'], true);
         $trash = array_fill_keys($site['deleted'], true);
         $paths = $site['paths'];
@@ -958,33 +969,14 @@ final class WpImport
             $entries[] = ['action' => 'create', 'id' => $id, 'kind' => $type, 'key' => $key, 'index' => $index] + $entry;
         }
 
+        // The posts and pages of the export's other files (content/links.json, §12.1): where those
+        // taken in before are, and where the others will be when their files are taken in.
+        $linked = $links === null ? [] : $this->linked($links['items'], $seen, $known, $knownKind, $site, $ids, $paths, $pathOf, $byId, $base, $basePath, $hosts);
+
         // Where an old address goes now: the pages and posts made, and those taken in before.
-        $map = [];
-        foreach ($entries as $e) {
-            if ($e['action'] === 'skip') {
-                continue;
-            }
-            // From a post of a blog on its own (one deep, never rewritten: blog.md §8), another is one up.
-            $kind = $e['kind'] ?? $e['type'];
-            $to = $kind === 'post' && !$site['site'] ? '..' . $e['address'] : $e['address'];
-            foreach ([$e['oldUrl'], $e['key'] ?? '', $base . '/?p=' . $e['wp'], ...($e['type'] === 'page' || $kind === 'page' ? [$base . '/?page_id=' . $e['wp']] : [])] as $url) {
-                $k = self::urlKey($url);
-                if ($k !== null) {
-                    $map[$k] = $to;
-                }
-            }
-        }
-        $linkTo = static function (string $abs) use ($map, $hosts): ?string {
-            if (!in_array(self::host($abs), $hosts, true)) {
-                return null;
-            }
-            $k = self::urlKey($abs);
-            if ($k === null || !isset($map[$k])) {
-                return null;
-            }
-            $fragment = (string) parse_url($abs, PHP_URL_FRAGMENT);
-            return $map[$k] . ($fragment !== '' && preg_match('/^[A-Za-z0-9._~%-]+$/D', $fragment) === 1 ? '#' . $fragment : '');
-        };
+        [$map, $via] = $this->mapOf($entries, $linked, $base, $site);
+        $usage = ['used' => 0, 'planned' => 0, 'files' => []];
+        $linkTo = self::linkToOf($map, $via, $hosts, $usage);
 
         $memory = (string) ini_get('memory_limit');
         $this->elements = WpContent::elementsFor($memory);
@@ -1142,7 +1134,256 @@ final class WpImport
             'others' => $others,
             'terms' => $termsRead,
         ];
+        if ($links !== null) {
+            $report['links'] = self::linksReport($linked, count($links['items']), $usage);
+        }
         return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect];
+    }
+
+    // ------------------------------------------------------------ the export's other files (§12.1)
+
+    /**
+     * What was taken in before, by WordPress's item (its guid, or the site's address and ?p=): the
+     * page made, and its kind.
+     *
+     * @return array{0: array<string, string>, 1: array<string, string>}
+     */
+    private function knownItems(): array
+    {
+        $known = [];
+        $knownKind = [];
+        if ($this->hasTable(self::ITEMS)) {
+            foreach ($this->db->query('SELECT source, page, kind FROM ' . self::ITEMS)->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $known[(string) $r['source']] = (string) $r['page'];
+                $knownKind[(string) $r['source']] = (string) $r['kind'];
+            }
+        }
+        return [$known, $knownKind];
+    }
+
+    /**
+     * The posts and pages of the table of addresses (readLinks) not in this file: those taken in before
+     * at their pages' addresses (as the records say what they are, as plan does); the others where an
+     * import of their file will make them, by the same rules (pagePath, pageIdFor, postIdFor) in the
+     * table's order after this file's. Only where that is sure now: an address or an id taken already
+     * (it would be moved aside, -2 or the next id, as another import may then find otherwise) leaves
+     * the item without one ("address" null), its links at the old site's address (reported, and a
+     * redirect there when its file is taken in). Posts where the site has no blog, pages where it has
+     * no pages: none, as they will never be made. $ids and $paths are this file's as plan made them.
+     *
+     * @param list<array{id: int, type: string, status: string, guid: string, link: string, date: string, name: string, parent: int, file: ?int}> $items
+     * @return list<array{wp: int, type: string, kind: string, oldUrl: string, key: string, file: ?int, address: ?string, planned: bool}>
+     */
+    private function linked(array $items, array $seen, array $known, array $knownKind, array $site, array $ids, array $paths, array $pathOf, array $byId, string $base, string $basePath, array $hosts): array
+    {
+        foreach ($items as $l) {
+            if ($l['type'] === 'page') {
+                $byId[$l['id']] ??= $l;
+            }
+        }
+        $out = [];
+        foreach ($items as $l) {
+            $key = $l['guid'] !== '' ? $l['guid'] : $base . '/?p=' . $l['id'];
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $entry = ['wp' => $l['id'], 'type' => $l['type'], 'kind' => $l['type'], 'oldUrl' => $l['link'], 'key' => $key, 'file' => $l['file'], 'address' => null, 'planned' => false];
+            if (isset($known[$key]) && isset($ids[$known[$key]])) {
+                $id = $known[$key];
+                $kind = $knownKind[$key] ?? $l['type'];
+                $out[] = ['kind' => $kind, 'address' => $kind === 'post' ? $this->postHref($id, $site) : self::pageHref($pathOf[$id] ?? Site::defaultPath($id))] + $entry;
+                continue;
+            }
+            $id = null;
+            $address = null;
+            if ($l['type'] === 'page' && $site['site']) {
+                [$path] = $this->pagePath($l, $byId, $basePath, $hosts, $ids, $paths, false);
+                // The id as pageIdFor gives it with nothing taken but "top" (kept for index.html).
+                $natural = $path === null ? null : self::pageIdFor($path, $path === 'index.html' ? [] : ['top' => true]);
+                if ($natural !== null && !isset($ids[$natural])) {
+                    [$id, $address] = [$natural, self::pageHref($path)];
+                    $paths[$path] = $id;
+                }
+            } elseif ($l['type'] === 'post' && $site['blog']) {
+                $notes = [];
+                $natural = self::postIdFor($this->dateOf($l['date'], $notes), $key, []);
+                if (!isset($ids[$natural])) {
+                    [$id, $address] = [$natural, $this->postHref($natural, $site)];
+                }
+            }
+            if ($id !== null) {
+                $ids[$id] = true;
+            }
+            $out[] = ['address' => $address, 'planned' => $address !== null] + $entry;
+        }
+        return $out;
+    }
+
+    /**
+     * Where each old address goes now (a key of urlKey → the address here, written from the site's
+     * root), from this file's entries made or taken in before, then the other files' ($linked) where
+     * this file says nothing of them; and for those of the other files, whether each is yet to be made
+     * and in which file ($via).
+     *
+     * @return array{0: array<string, string>, 1: array<string, array{0: bool, 1: ?int}>}
+     */
+    private function mapOf(array $entries, array $linked, string $base, array $site): array
+    {
+        $map = [];
+        $via = [];
+        foreach ([...$entries, ...$linked] as $n => $e) {
+            $fromLinks = $n >= count($entries);
+            if (($e['action'] ?? null) === 'skip' || ($e['address'] ?? null) === null) {
+                continue;
+            }
+            // From a post of a blog on its own (one deep, never rewritten: blog.md §8), another is one up.
+            $kind = $e['kind'] ?? $e['type'];
+            $to = $kind === 'post' && !$site['site'] ? '..' . $e['address'] : $e['address'];
+            foreach ([$e['oldUrl'], $e['key'] ?? '', $base . '/?p=' . $e['wp'], ...($e['type'] === 'page' || $kind === 'page' ? [$base . '/?page_id=' . $e['wp']] : [])] as $url) {
+                $k = self::urlKey($url);
+                if ($k === null || ($fromLinks && isset($map[$k]))) {
+                    continue;
+                }
+                $map[$k] = $to;
+                if ($fromLinks) {
+                    $via[$k] = [$e['planned'], $e['file']];
+                }
+            }
+        }
+        return [$map, $via];
+    }
+
+    /**
+     * The converter's links (WpContent's linkTo): an old address of the site to its new one, the part
+     * of the page after "#" kept; null where nothing taken in is there. Counts in $usage the links to
+     * the other files' posts and pages, those yet to be made, and their files.
+     */
+    private static function linkToOf(array $map, array $via, array $hosts, array &$usage): \Closure
+    {
+        return static function (string $abs) use ($map, $via, $hosts, &$usage): ?string {
+            if (!in_array(self::host($abs), $hosts, true)) {
+                return null;
+            }
+            $k = self::urlKey($abs);
+            if ($k === null || !isset($map[$k])) {
+                return null;
+            }
+            if (isset($via[$k])) {
+                $usage['used']++;
+                if ($via[$k][0]) {
+                    $usage['planned']++;
+                    if ($via[$k][1] !== null) {
+                        $usage['files'][$via[$k][1]] = true;
+                    }
+                }
+            }
+            $fragment = (string) parse_url($abs, PHP_URL_FRAGMENT);
+            return $map[$k] . ($fragment !== '' && preg_match('/^[A-Za-z0-9._~%-]+$/D', $fragment) === 1 ? '#' . $fragment : '');
+        };
+    }
+
+    /**
+     * What the report says of the table of addresses: its posts and pages read, those of the other
+     * files, of them taken in before ("known"), yet to be made ("planned") and left at the old site's
+     * address ("none"); the links rewritten to them ("used"), of them to ones yet to be made, and the
+     * files those are in ("laterFiles", their numbers in the export).
+     */
+    private static function linksReport(array $linked, int $read, array $usage): array
+    {
+        $files = array_keys($usage['files']);
+        sort($files);
+        return [
+            'read' => $read,
+            'other' => count($linked),
+            'known' => count(array_filter($linked, static fn (array $l): bool => $l['address'] !== null && !$l['planned'])),
+            'planned' => count(array_filter($linked, static fn (array $l): bool => $l['planned'])),
+            'none' => count(array_filter($linked, static fn (array $l): bool => $l['address'] === null)),
+            'used' => $usage['used'],
+            'usedPlanned' => $usage['planned'],
+            'laterFiles' => $files,
+        ];
+    }
+
+    /**
+     * The export's table of addresses (content/links.json, as wp-export-core.mjs checks it), sent with
+     * a file: checked again here (it is the sender's), its posts and pages kept (the rest, and those
+     * never taken in, as WordPress's trash, are not links to anything made). Null when none was sent.
+     *
+     * @return array{base: string, items: list<array{id: int, type: string, status: string, guid: string, link: string, date: string, name: string, parent: int, file: ?int}>}|null
+     */
+    public static function readLinks(mixed $links): ?array
+    {
+        if ($links === null) {
+            return null;
+        }
+        $wrong = static function (string $where): never {
+            throw new ImportRefused(422, 'import-invalid', 'アドレスの対応表（content/links.json）の内容が正しくありません。移行用プラグインでもう一度エクスポートしてください（詳細: ' . $where . '）。', ['code' => 'links']);
+        };
+        if (!is_array($links) || ($links['version'] ?? null) !== 1) {
+            $wrong('version');
+        }
+        if (!is_string($links['base'] ?? null) || strlen($links['base']) > 2048 || preg_match('~^https?://[^\s/?#]+~i', $links['base']) !== 1) {
+            $wrong('base');
+        }
+        if (!is_array($links['items'] ?? null) || !array_is_list($links['items'])) {
+            $wrong('items');
+        }
+        if (count($links['items']) > self::MAX_LINKS) {
+            $wrong('items（' . self::MAX_LINKS . ' 件まで）');
+        }
+        $ids = [];
+        $out = [];
+        foreach ($links['items'] as $i => $it) {
+            $at = 'items[' . $i . ']';
+            if (!is_array($it)) {
+                $wrong($at);
+            }
+            if (!is_int($it['id'] ?? null) || $it['id'] < 1 || isset($ids[$it['id']])) {
+                $wrong($at . '.id');
+            }
+            $ids[$it['id']] = true;
+            if (!is_string($it['type'] ?? null) || preg_match('/^[a-z0-9_-]{1,20}$/D', $it['type']) !== 1) {
+                $wrong($at . '.type');
+            }
+            foreach (self::LINK_FIELDS as $field => $max) {
+                if (!is_string($it[$field] ?? null) || strlen($it[$field]) > $max) {
+                    $wrong($at . '.' . $field);
+                }
+            }
+            if ($it['link'] !== '' && preg_match('#^https?://\S+$#iD', $it['link']) !== 1) {
+                $wrong($at . '.link');
+            }
+            if (!is_int($it['parent'] ?? null) || $it['parent'] < 0) {
+                $wrong($at . '.parent');
+            }
+            $file = $it['file'] ?? null;
+            if ($file !== null && (!is_int($file) || $file < 1 || $file > 999)) {
+                $wrong($at . '.file');
+            }
+            if (($it['type'] === 'post' || $it['type'] === 'page') && !in_array($it['status'], self::LEFT, true)) {
+                $out[] = ['id' => $it['id'], 'type' => $it['type'], 'status' => $it['status'], 'guid' => $it['guid'], 'link' => $it['link'], 'date' => $it['date'], 'name' => $it['name'], 'parent' => $it['parent'], 'file' => $file];
+            }
+        }
+        return ['base' => $links['base'], 'items' => $out];
+    }
+
+    /**
+     * A JSON file named on the command line beside the export (--links), read: null when none is
+     * named, false when it is not JSON (refused as its contents are).
+     */
+    private static function sideFile(?string $path, int $limit): mixed
+    {
+        if ($path === null) {
+            return null;
+        }
+        if (!is_file($path) || !is_readable($path)) {
+            throw new ImportRefused(404, 'import-invalid', 'ファイルがありません: ' . $path);
+        }
+        if ((int) filesize($path) > $limit) {
+            throw new ImportRefused(413, 'import-too-large', '「' . self::fileName(basename($path)) . '」が大きすぎます（' . self::megabytes($limit) . ' まで）。');
+        }
+        return json_decode((string) file_get_contents($path), true, 32) ?? false;
     }
 
     /**
@@ -1240,11 +1481,12 @@ final class WpImport
 
     /**
      * A page's path: its old address's (so it stays the same on the same domain), else its slug and
-     * its parents'. Changed where WGE cannot have it (§2.2), and moved aside from one taken.
+     * its parents'. Changed where WGE cannot have it (§2.2), and moved aside from one taken; or, with
+     * $bump false (where a page of another file will be, §12.1), null for one taken.
      *
-     * @return array{0: string, 1: list<array>}
+     * @return array{0: ?string, 1: list<array>}
      */
-    private function pagePath(array $it, array $byId, string $basePath, array $hosts, array $ids, array $paths): array
+    private function pagePath(array $it, array $byId, string $basePath, array $hosts, array $ids, array $paths, bool $bump = true): array
     {
         $notes = [];
         $parts = parse_url($it['link']);
@@ -1315,6 +1557,9 @@ final class WpImport
             $notes[] = self::note('path-changed', WpContent::decoded('/' . ltrim(self::oldPath($it['link'], $basePath), '/')));
         }
         if (isset($paths[$path])) {
+            if (!$bump) {
+                return [null, $notes];
+            }
             for ($n = 2; isset($paths[self::bump($path, $n)]); $n++) {
             }
             $path = self::bump($path, $n);

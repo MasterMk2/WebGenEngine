@@ -23,6 +23,7 @@ require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Backups.php';
+require __DIR__ . '/Redirects.php';
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
 require __DIR__ . '/WpImport.php';
@@ -33,6 +34,7 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Taxonomy;
@@ -1229,6 +1231,123 @@ $said18['too large'] = (string) ($empty18['message'] ?? '');
 $open18 = array_filter($said18, static fn (string $m): bool => !str_ends_with($m, '。'));
 check(count($refusals18[1]) === 3 && $open18 === [], 'every sentence of the import the screen shows ends with 「。」 (' . count($said18) . ' of them): ' . json_encode(array_slice($open18, 0, 4), JSON_UNESCAPED_UNICODE));
 $imp18 = null;
+
+// ------------------------------------------------- part 19: an export split into files (content/links.json, §12.1)
+
+// The migration plugin's synthetic export (P0, packages/source/fixtures/wp-export/): two WXR files and
+// the table of where every item is. The second file's post 20 links to the first file's post 10
+// (はじめての記事) and page 2 (会社概要). Read as they are, never written.
+$p0 = $packages . '/source/fixtures/wp-export/content';
+$wxr1 = (string) file_get_contents($p0 . '/wxr-001.xml');
+$wxr2 = (string) file_get_contents($p0 . '/wxr-002.xml');
+$links19 = json_decode((string) file_get_contents($p0 . '/links.json'), true, 512, JSON_THROW_ON_ERROR);
+/** A site of pages and a blog that keeps redirects (redirects.md), as the site on its own has it. */
+$shop19 = static function (string $name) use ($tmp, $format, $renderer, $schema, $now): array {
+    $db = PageStore::openDatabase('sqlite::memory:');
+    $api = new Api($db, $tmp . '/' . $name, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の商店', $schema), redirects: new Redirects($db));
+    return [$db, $api, new WpImport($db, $api, $format, now: $now)];
+};
+$sendL = static fn (string $xml, bool $dryRun, ?array $links, string $name = 'wxr.xml'): string => json_encode(['name' => $name, 'data' => base64_encode($xml), 'dryRun' => $dryRun] + ($links === null ? [] : ['links' => $links]));
+$sourceOf = static fn (PDO $db, ?string $id): string => (string) $db->query('SELECT draft_source FROM pages WHERE id = ' . $db->quote((string) $id))->fetchColumn();
+$idOf = static fn (array $done, int $wp): ?string => itemOf($done['report'] ?? ['items' => []], $wp)['id'] ?? null;
+
+// Without the table (as before): the second file's links to the first file's post and page stay at the old site's addresses.
+[$db19a, , $imp19a] = $shop19('split-alone');
+[$s, $alone19] = $imp19a->handle('POST', '/api/import', $sendL($wxr2, false, null), 'chief');
+$src19a = $sourceOf($db19a, $idOf($alone19, 20));
+check($s === 200 && str_contains($src19a, '<Link href="https://shop.example.com/2026/12/hello/">はじめての記事</Link>') && in_array('old-link', kindsOf(itemOf($alone19['report'], 20)), true) && !isset($alone19['report']['links']), 'without the table, a link to another file\'s post stays the old site\'s, said; the report has no "links"');
+[$db19a, $imp19a] = [null, null];
+
+// In order (001, then 002), with the table: the second file's links go to the first file's pages, taken in before.
+[$db19, $api19, $imp19] = $shop19('split-in-order');
+[$s1c, $check19] = $imp19->handle('POST', '/api/import', $sendL($wxr1, true, $links19), 'chief');
+[$s1, $one19] = $imp19->handle('POST', '/api/import', $sendL($wxr1, false, $links19, 'wxr-001.xml'), 'chief');
+check($s1c === 200 && $s1 === 200 && $one19['report']['links'] === ['read' => 5, 'other' => 2, 'known' => 0, 'planned' => 2, 'none' => 0, 'used' => 0, 'usedPlanned' => 0, 'laterFiles' => []] && $check19['report']['links'] === $one19['report']['links'], 'the first file: of the table\'s 5 posts and pages, 2 are in the other file, yet to be made; the check says the same: ' . json_encode($one19['report']['links'] ?? null));
+check($one19['report']['counts']['create'] === 3 && $one19['report']['counts']['createPosts'] === 1 && $one19['report']['counts']['createPages'] === 2, 'the first file makes its own: ' . json_encode($one19['report']['counts']));
+[$s2, $two19] = $imp19->handle('POST', '/api/import', $sendL($wxr2, false, $links19, 'wxr-002.xml'), 'chief');
+$hello19 = $idOf($one19, 10);
+$src19 = $sourceOf($db19, $idOf($two19, 20));
+check($s2 === 200 && str_contains($src19, '<Text><Link href="/blog/' . $hello19 . '/">はじめての記事</Link>の続きです。<Link href="/company/">会社概要</Link>もご覧ください。</Text>') && !in_array('old-link', kindsOf(itemOf($two19['report'], 20)), true), 'the second file\'s links go to the first file\'s post and page, taken in before: ' . $src19);
+check($two19['report']['links'] === ['read' => 5, 'other' => 3, 'known' => 3, 'planned' => 0, 'none' => 0, 'used' => 2, 'usedPlanned' => 0, 'laterFiles' => []], 'and its report says so: 3 of the other file there already, 2 links to them: ' . json_encode($two19['report']['links'] ?? null));
+[$db19, $api19, $imp19] = [null, null, null];
+
+// The other way round (002, then 001): the links go where the first file will make its post and page,
+// and the import of the first file makes them exactly there; their old addresses' redirects go to the same.
+[$db19b, $api19b, $imp19b] = $shop19('split-reversed');
+[$s2c, $twoCheck19b] = $imp19b->handle('POST', '/api/import', $sendL($wxr2, true, $links19), 'chief');
+[$s2, $two19b] = $imp19b->handle('POST', '/api/import', $sendL($wxr2, false, $links19, 'wxr-002.xml'), 'chief');
+check($s2c === 200 && $s2 === 200 && $two19b['report']['links'] === ['read' => 5, 'other' => 3, 'known' => 0, 'planned' => 3, 'none' => 0, 'used' => 2, 'usedPlanned' => 2, 'laterFiles' => [1]] && $twoCheck19b['report']['links'] === $two19b['report']['links'], 'the second file first: 2 links to posts and pages yet to be made, in file 1 (the check says the same): ' . json_encode($two19b['report']['links'] ?? null));
+$src19b = $sourceOf($db19b, $idOf($two19b, 20));
+preg_match('#<Link href="(/blog/[^"]+/)">はじめての記事</Link>#', $src19b, $planned19);
+$afterTwo19 = (new Redirects($db19b))->all();
+check(isset($afterTwo19['/2026/12/second/'], $afterTwo19['/2026/12/third/']) && !isset($afterTwo19['/2026/12/hello/']), 'no redirect is kept for what is yet to be made: the second file keeps its own posts\' only: ' . json_encode(array_keys($afterTwo19)));
+[$s1, $one19b] = $imp19b->handle('POST', '/api/import', $sendL($wxr1, false, $links19, 'wxr-001.xml'), 'chief');
+$hello19b = $idOf($one19b, 10);
+check($s1 === 200 && ($planned19[1] ?? null) === '/blog/' . $hello19b . '/' && itemOf($one19b['report'], 10)['address'] === '/blog/' . $hello19b . '/' && str_contains($src19b, '<Link href="/company/">会社概要</Link>') && itemOf($one19b['report'], 2)['address'] === '/company/', 'then the first file makes the post and the page at the very addresses linked to: ' . json_encode([$planned19[1] ?? null, $hello19b]));
+$redirects19b = (new Redirects($db19b))->all();
+check(($redirects19b['/2026/12/hello/']['id'] ?? null) === $hello19b && ($redirects19b['/2026/12/second/']['id'] ?? null) === $idOf($two19b, 20), 'the redirect of the post\'s old address, made by its own file\'s import, leads to the same post as the links: ' . json_encode(array_map(static fn (array $r): string => $r['id'], $redirects19b)));
+[$db19b, $api19b, $imp19b] = [null, null, null];
+
+// From the first file to the second (made up here: the first file's post 10 links to post 21 of the second).
+$wxr1to2 = str_replace('<p>冬は温かい飲み物をそろえています。</p>', '<p>冬は温かい飲み物をそろえています。<a href="https://shop.example.com/2026/12/third/#hours">年末年始</a>と<a href="https://shop.example.com/?p=20">2 つ目</a>。</p>', $wxr1);
+[$db19c, , $imp19c] = $shop19('split-forward');
+[, $one19c] = $imp19c->handle('POST', '/api/import', $sendL($wxr1to2, false, $links19, 'wxr-001.xml'), 'chief');
+[, $two19c] = $imp19c->handle('POST', '/api/import', $sendL($wxr2, false, $links19, 'wxr-002.xml'), 'chief');
+$src19c = $sourceOf($db19c, $idOf($one19c, 10));
+check($wxr1to2 !== $wxr1 && str_contains($src19c, '<Link href="/blog/' . $idOf($two19c, 21) . '/#hours">年末年始</Link>と<Link href="/blog/' . $idOf($two19c, 20) . '/">2 つ目</Link>') && $one19c['report']['links']['usedPlanned'] === 2 && $one19c['report']['links']['laterFiles'] === [2], 'a link to a post of a later file (by its address and by ?p=) goes where that file then makes it, its "#" kept: ' . $src19c);
+[$db19c, $imp19c] = [null, null];
+
+// Where the address is taken already, no address is guessed: the link stays the old site's (said).
+[$db19d, $api19d, $imp19d] = $shop19('split-taken');
+$api19d->handle('POST', '/api/pages/kaisha/load', json_encode(['initialSource' => "<Text>前からのページ</Text>\n", 'meta' => ['title' => '前から', 'path' => 'company/index.html']]), $json);
+[, $two19d] = $imp19d->handle('POST', '/api/import', $sendL($wxr2, false, $links19), 'chief');
+$src19d = $sourceOf($db19d, $idOf($two19d, 20));
+check(str_contains($src19d, '<Link href="https://shop.example.com/company/">会社概要</Link>') && str_contains($src19d, '<Link href="/blog/') && $two19d['report']['links']['none'] === 1 && $two19d['report']['links']['planned'] === 2 && in_array('old-link', kindsOf(itemOf($two19d['report'], 20)), true), 'a page of another file whose address is taken here: its links stay the old site\'s, said (it will be moved aside when made): ' . json_encode($two19d['report']['links']));
+[$db19d, $api19d, $imp19d] = [null, null, null];
+
+// The table is the sender's: checked again here. Its addresses are never taken as they are.
+[$db19e, , $imp19e] = $shop19('split-checked');
+$refused19 = static function (array $links) use ($imp19e, $sendL, $wxr2): array {
+    [$status, $reply] = $imp19e->handle('POST', '/api/import', $sendL($wxr2, true, $links), 'chief');
+    return [$status, $reply['reason'] ?? null, $reply['code'] ?? null, $reply['message'] ?? ''];
+};
+$bad19 = [
+    'version' => ['version' => 2] + $links19,
+    'base' => ['base' => 'javascript:alert(1)'] + $links19,
+    'items' => ['items' => 'x'] + $links19,
+    'items[0].link' => ['items' => [['link' => 'javascript:alert(1)'] + $links19['items'][0]]] + $links19,
+    'items[1].id' => ['items' => [$links19['items'][0], $links19['items'][0]]] + $links19,
+    'items[0].name' => ['items' => [['name' => str_repeat('a', 401)] + $links19['items'][0]]] + $links19,
+    'items[0].file' => ['items' => [['file' => 0] + $links19['items'][0]]] + $links19,
+];
+$said19 = [];
+foreach ($bad19 as $where => $links) {
+    [$status, $reason, $code, $message] = $refused19($links);
+    $said19[] = $message;
+    check($status === 422 && $reason === 'import-invalid' && $code === 'links' && str_contains($message, '（詳細: ' . $where . '）'), "a table that is not one is refused, saying where ({$where}): {$status} {$message}");
+}
+[$status, $reason, $code, $message] = $refused19(['items' => array_map(static fn (int $i): array => ['id' => $i] + $links19['items'][0], range(1, WpImport::MAX_LINKS + 1))] + $links19);
+check($status === 422 && $code === 'links' && str_contains($message, (string) WpImport::MAX_LINKS), 'more than ' . WpImport::MAX_LINKS . ' items are refused');
+[$status, $reason, $code, $message] = $refused19(['base' => 'https://another.example.org'] + $links19);
+$said19[] = $message;
+check($status === 422 && $code === 'links-site', 'a table of another site is refused: ' . $message);
+check(array_filter($said19, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'each refusal ends with 「。」 (wording.md §3.6)');
+// An item made up to lead elsewhere: its address here is made as any page's (never its own words).
+$forged19 = ['items' => [...$links19['items'], ['id' => 900, 'type' => 'page', 'status' => 'publish', 'guid' => 'https://shop.example.com/?page_id=900', 'link' => 'https://shop.example.com/%2e%2e/%2e%2e/etc/', 'date' => '', 'name' => '../x', 'parent' => 0, 'file' => 2]]] + $links19;
+$wxr2forged = str_replace('もご覧ください。', 'もご覧ください。<a href="https://shop.example.com/%2e%2e/%2e%2e/etc/">ここ</a>', $wxr2);
+[$status, $forged] = $imp19e->handle('POST', '/api/import', $sendL($wxr2forged, false, $forged19), 'chief');
+check($status === 200 && str_contains($sourceOf($db19e, $idOf($forged, 20)), '<Link href="/page-900/">ここ</Link>'), 'an item whose address cannot be one here goes where any such page goes (page-<id>)');
+[$db19e, $imp19e] = [null, null];
+check(WpImport::readLinks($links19)['items'] === array_values(array_filter($links19['items'], static fn (array $i): bool => in_array($i['type'], ['post', 'page'], true))), 'of the table, the posts and pages are kept (pictures, reusable blocks, menus and forms are not links to anything made)');
+
+// The command line: --links beside the file (in the site of part 13, where /company/ is taken already:
+// the link to the post only).
+[$code, $out, $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links', $p0 . '/links.json', '--dry-run']);
+check($code === 0 && str_contains($out, 'would make 2 drafts') && str_contains($out, "1 links to the posts and pages of the export's other files go to their new addresses; 1 of them are not taken in yet (take in the files 1 too)"), '--import-wxr --links: the links to the other file are said (' . $code . ' ' . $out . $err . ')');
+[$code, , $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links']);
+check($code === 1 && str_contains($err, 'usage'), '--links without its file: the usage');
+[$code, , $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links', $p0 . '/wxr-001.xml']);
+check($code === 1 && str_contains($err, 'content/links.json'), '--links with a file that is not the table: refused (' . $err . ')');
 
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
