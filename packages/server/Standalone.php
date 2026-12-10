@@ -1025,8 +1025,11 @@ final class Standalone
      */
     private function siteBlock(): array
     {
-        // Where the block was once and is gone, written again whatever scripts are there (security-status.md §4.8).
-        return Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
+        // Where the block was once and is gone, written again whatever scripts are there; written, it is
+        // kept at once as seen (security-status.md §4.8).
+        $written = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
+        $this->security?->siteBlockWritten($written);
+        return $written;
     }
 
     // Why no first admin can be made from the screen now, or null when one can.
