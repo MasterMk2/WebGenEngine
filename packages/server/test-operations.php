@@ -616,7 +616,8 @@ $db = WebGenEngine\Server\PageStore::openDatabase('sqlite:' . $argv[2]);
 $db->exec('PRAGMA busy_timeout = 10000');
 $end = microtime(true) + (float) $argv[3];
 $n = 0;
-while (microtime(true) < $end) {
+// Until told to stop (a file there), once it has written three times; at most the seconds given.
+while (microtime(true) < $end && !($n >= 3 && is_file($argv[4]))) {
     $store = new WebGenEngine\Server\PageStore($db, 'busy-' . ($n % 5));
     $state = $store->load("<Section>\n</Section>\n");
     $saved = $store->saveDraft("<Section>\n  <Heading level=\"1\">{$n}</Heading>\n</Section>\n", $state['draft']['revision']);
@@ -629,9 +630,11 @@ while (microtime(true) < $end) {
 }
 echo $n;
 PHP);
-// The writer goes on longer than the copies, so that every copy is taken while it writes; slow disks
-// make few writes in that time, so the copies stop at five or after five seconds.
-$proc = proc_open([PHP_BINARY, $writer, __DIR__, $hdata . '/wge.sqlite', '7'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+// The writer goes on until the last copy is taken, so that every copy is taken while it writes, and
+// is then told to stop (7 s at most); slow disks make few writes in that time, so the copies stop at
+// five or after five seconds.
+$stop = $tmp . '/writer.stop';
+$proc = proc_open([PHP_BINARY, $writer, __DIR__, $hdata . '/wge.sqlite', '7', $stop], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 usleep(300_000);
 $copies = 0;
 $torn = 0;
@@ -645,6 +648,7 @@ while (microtime(true) < $end && $copies < 5) {
     $c = null;
     $copies++;
 }
+touch($stop);
 $written = (int) stream_get_contents($pipes[1]);
 fclose($pipes[1]);
 fclose($pipes[2]);
