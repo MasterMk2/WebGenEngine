@@ -447,7 +447,8 @@ $agree = 0;
 $tried = 0;
 for ($i = 0; $i < 60; $i++) {
     $pair = sodium_crypto_sign_keypair();
-    $msg = random_bytes(random_int(0, 300));
+    $length = random_int(0, 300);
+    $msg = $length === 0 ? '' : random_bytes($length);
     $sig = sodium_crypto_sign_detached($msg, sodium_crypto_sign_secretkey($pair));
     $pk = sodium_crypto_sign_publickey($pair);
     $other = sodium_crypto_sign_publickey(sodium_crypto_sign_keypair());
@@ -659,9 +660,24 @@ $forged['home']['packages/server/Blog.php'] = hash_file('sha256', "{$program}/pa
 $forged['home']['packages/server/x.php'] = hash('sha256', '<?php');
 file_put_contents("{$program}/checksums.json", Integrity::listJson($forged));
 check(found($fx, $home, $public, $data) === ["home:versions/{$folder}/checksums.json:list-broken:signature"], 'the list rewritten to hide them: it is not the one the signed manifest names (security-status.md §10 the 2): ' . json_encode(found($fx, $home, $public, $data)));
+// The same with the signed manifest taken away too: still said (a version must have one).
+$manifestBefore = (string) file_get_contents("{$program}/wge-update.json");
+unlink("{$program}/wge-update.json");
+check(found($fx, $home, $public, $data) === ["home:versions/{$folder}/checksums.json:list-broken:signature"], 'and with the signed manifest taken away too: still said: ' . json_encode(found($fx, $home, $public, $data)));
+file_put_contents("{$program}/wge-update.json", $manifestBefore);
 file_put_contents("{$program}/checksums.json", $listBefore);
 unlink("{$program}/packages/server/x.php");
 file_put_contents("{$program}/packages/server/Blog.php", substr((string) file_get_contents("{$program}/packages/server/Blog.php"), 0, -1));
+// A folder of versions/ put there by someone, with a list of its own: its list is not taken.
+put("{$home}/versions/x/shell.php", '<?php');
+put("{$home}/versions/x/checksums.json", Integrity::listJson(['wge' => 'checksums', 'v' => 1, 'algorithm' => 'sha256', 'made' => '2026-12-11T00:00:00Z', 'home' => ['shell.php' => hash('sha256', '<?php')], 'public' => []]));
+put("{$home}/versions/9.9.9-00000000/shell.php", '<?php');
+put("{$home}/versions/9.9.9-00000000/checksums.json", Integrity::listJson(['wge' => 'checksums', 'v' => 1, 'algorithm' => 'sha256', 'made' => '2026-12-11T00:00:00Z', 'home' => ['shell.php' => hash('sha256', '<?php')], 'public' => []]));
+$planted = found($fx, $home, $public, $data);
+check(in_array('home:versions/x/shell.php:unknown:script', $planted, true) && in_array('home:versions/9.9.9-00000000/shell.php:unknown:script', $planted, true)
+    && in_array('home:versions/9.9.9-00000000/checksums.json:list-broken:signature', $planted, true), 'a folder put in versions/ with its own list (not a version\'s name, or no signed manifest): its files are strangers: ' . json_encode($planted));
+Updates::removeTree("{$home}/versions/x");
+Updates::removeTree("{$home}/versions/9.9.9-00000000");
 put("{$home}/packages/server/y.php", '<?php');
 check(found($fx, $home, $public, $data) === ['home:packages/server/y.php:unknown:script'], 'the kit as made is checked too, by its own list (a stranger there)');
 unlink("{$home}/packages/server/y.php");
@@ -782,9 +798,14 @@ put("{$data}/updates/inbox/wge-update.json", (string) file_get_contents($fx['rel
 put("{$data}/updates/inbox/" . Updates::packageName('0.1.1'), $zipBytes);
 @unlink("{$tmp}/server/requests.log");
 $u = updatesFor($fx, $home, $public, $data, ['source' => 'http://127.0.0.1:9/releases']);
-check($u->check('test')['ok'] === true && ($u->apply()['ok'] ?? null) === true && !is_file("{$tmp}/server/requests.log"), 'a server that cannot fetch: the release put in the inbox is used, checked the same');
-$u = updatesFor($fx, $home, $public, $data, ['source' => 'http://127.0.0.1:9/releases', 'program' => $home]);
-unlink("{$data}/updates/inbox/wge-update.json");
+check($u->check('test')['ok'] === true && ($u->apply()['ok'] ?? null) === true && !is_file("{$tmp}/server/requests.log") && glob("{$data}/updates/inbox/*") === [], 'a server that cannot fetch: the release put in the inbox is used, checked the same, and taken away once switched to');
+// A release left in the inbox that is not newer than the version running does not hold the network off.
+[, $home, $public, $data] = freshKit($fx, 'inbox-old');
+put("{$data}/updates/inbox/wge-update.json", (string) file_get_contents($fx['releases']['0.0.9'] . '/wge-update.json'));
+publishRelease($fx, '0.1.1');
+$u = updatesFor($fx, $home, $public, $data);
+check($u->check('test')['ok'] === true && (stateOf($data)['latest']['version'] ?? null) === '0.1.1' && !is_file("{$data}/updates/inbox/wge-update.json"), 'an old release left in the inbox is taken away, and the network looked at: ' . json_encode(stateOf($data)['latest'] ?? null));
+$u = updatesFor($fx, $home, $public, $data, ['source' => 'http://127.0.0.1:9/releases']);
 check(($u->check('test')['reason'] ?? null) === 'network' && (stateOf($data)['error']['reason'] ?? null) === 'network', 'no answer: said, and kept for the screen');
 
 // ------------------------------------------------- part 9: the guard, and the trial's own check
@@ -841,16 +862,33 @@ $stopWeb = serve(8792, "{$public}/index.php");
 [$status] = fetchFrom('http://127.0.0.1:8792/api/ping');
 $stopWeb();
 check($status === 500 && $memory !== realpath($home) && programOf($public) === $memory && is_file("{$memory}/trial.json"), "out of memory: not put back by the guard ({$status})");
-// The trial's own check fails (here its backup is gone): the version before is put back.
-[, $home, $public, $data] = freshKit($fx, 'trial');
+// The trial's own check cannot be made (here its backup is gone): not the version's failure; it stays on trial.
+[, $home, $public, $data] = freshKit($fx, 'trial-nocopy');
 publishRelease($fx, '0.1.1');
 runPhp(["{$public}/index.php", '--cron']);
 $program = programOf($public);
 Updates::removeTree("{$data}/backups/" . stateOf($data)['trial']['backup']);
 [$code] = runPhp(["{$public}/index.php", '--cron']);
+check(str_starts_with(basename($program), '0.1.1-') && programOf($public) === $program && is_file("{$program}/trial.json") && (stateOf($data)['trial']['checked'] ?? null) === 'skipped'
+    && !isset(stateOf($data)['failed']['0.1.1']), 'the trial\'s own check cannot be made (no backup): the version is not put back for it: ' . json_encode(stateOf($data)['trial'] ?? null));
+// A version whose self-check fails once it is on trial: the version before is put back.
+[$s, $zip] = repack($fx, '0.1.9', static function (array $files): array {
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    if (is_file(WGE_HOME . '/trial.json')) {\n        fwrite(STDERR, \"wge: a version that fails its trial\\n\");\n        exit(1);\n    }\n", $files['program/packages/server/standalone-entry.php']);
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'trial');
+publish($fx, $s, Updates::packageName('0.1.9'), $zip);
+runPhp(["{$public}/index.php", '--cron']);
+$program = programOf($public);
+[$code] = runPhp(["{$public}/index.php", '--cron']);
 $state = stateOf($data);
 $last = end($state['history']);
-check(str_starts_with(basename($program), '0.1.1-') && programOf($public) === realpath($home) && ($last['event'] ?? null) === 'rolled-back' && ($last['reason'] ?? null) === 'self-check' && !is_file("{$program}/trial.json"), 'the trial\'s own check fails: the version before is put back: ' . json_encode($last));
+check(str_starts_with(basename($program), '0.1.9-') && programOf($public) === realpath($home) && ($last['event'] ?? null) === 'rolled-back' && ($last['reason'] ?? null) === 'self-check'
+    && str_contains((string) ($last['output'] ?? ''), 'a version that fails its trial') && !is_file("{$program}/trial.json") && ($state['failed']['0.1.9']['reason'] ?? null) === 'self-check', 'the trial\'s own check fails: the version before is put back: ' . json_encode($last));
+// A self-check's copy left by a run that was stopped is taken away by the next cron run.
+put("{$data}/updates/check-0123456789ab/data/wge.sqlite", 'a copy of the data');
+runPhp(["{$public}/index.php", '--cron']);
+check(glob("{$data}/updates/check-*") === [], 'a self-check\'s copy left behind is taken away by cron');
 
 // ------------------------------------------------- part 10: the gate (Standalone::ROUTES)
 

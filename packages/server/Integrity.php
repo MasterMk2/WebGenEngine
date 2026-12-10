@@ -32,6 +32,8 @@ final class Integrity
      * versions/<version>-<random>/, each with its own list, compared with it.
      */
     public const VERSIONS = 'versions';
+    /** A version folder's name: the version, "-", eight random hex digits (Updates::FOLDER). */
+    public const VERSION_FOLDER = '/^(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})-[0-9a-f]{8}$/D';
     /** A version folder's files that are not the program's: its list, its signed manifest, and the update's own. */
     public const VERSION_FILES = ['checksums.json', 'wge-update.json', 'before.json', 'trial.json', 'failed.json'];
     /** Entries looked at, at most, in each place (the public folder first, then the data folder, then the WebGenEngine folder). */
@@ -434,7 +436,10 @@ final class Integrity
         $this->remember($listHash);
         [$known, $findings] = $this->scan($list);
         // A list an update brought: the one its signed manifest names, or said not to be (updates.md §7).
-        if ($this->signed !== null && ($this->signed)($this->program ?? $this->home, (string) $text) === false) {
+        // A version folder must have that manifest (taking it away must not stop the check); the folder
+        // as made has none to have.
+        $signed = $this->signed === null ? null : ($this->signed)($this->program ?? $this->home, (string) $text);
+        if ($signed === false || ($signed !== true && $this->programPrefix() !== '')) {
             array_unshift($findings, $this->finding('home', $listRel, 'list-broken', 'signature'));
         }
         return $this->keep($by, $before, $listHash, $list['made'], $known, $findings);
@@ -510,8 +515,8 @@ final class Integrity
         }
         // Every program folder of the WebGenEngine folder, each by its own list (updates.md §7).
         [$homeList, $listsBroken] = $this->homeList($list);
-        foreach ($listsBroken as $rel) {
-            $this->add($findings, $this->finding('home', $rel, 'list-broken'));
+        foreach ($listsBroken as [$rel, $what]) {
+            $this->add($findings, $this->finding('home', $rel, 'list-broken', $what));
         }
         // The data folder: the people's files are not looked at; only what could run, or change what
         // is refused there. The quarantine and the backups' pictures have names of a known shape.
@@ -777,12 +782,14 @@ final class Integrity
     }
 
     /**
-     * Every program file of the WebGenEngine folder by its path from it, and the lists that could not
-     * be read: the running program's by $list; the others kept there, each by its own list (the folder
-     * as made, by its checksums.json; each other version folder, by its own). A version folder whose
-     * list is missing or broken is said so, and its files are strangers.
+     * Every program file of the WebGenEngine folder by its path from it, and the lists not taken
+     * ([path, why]): the running program's by $list; the others kept there, each by its own list: the
+     * folder as made, by its checksums.json; each version folder, by its own, only when the folder has
+     * a version's name and a signed manifest that names that list (else anyone could put a folder
+     * there with a list that names their own files). A list not taken is said so, and the folder's
+     * files are strangers.
      *
-     * @return array{0: array<string, string>, 1: list<string>}
+     * @return array{0: array<string, string>, 1: list<array{0: string, 1: string|null}>}
      */
     private function homeList(array $list): array
     {
@@ -799,7 +806,7 @@ final class Integrity
         $versions = $this->home . '/' . self::VERSIONS;
         foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {
             $rel = self::VERSIONS . '/' . $name . '/';
-            if ($name !== '.' && $name !== '..' && $rel !== $prefix && !is_link($versions . '/' . $name) && is_dir($versions . '/' . $name)) {
+            if (preg_match(self::VERSION_FOLDER, $name) === 1 && $rel !== $prefix && !is_link($versions . '/' . $name) && is_dir($versions . '/' . $name)) {
                 $others[$rel] = $versions . '/' . $name . '/' . self::LIST_FILE;
             }
         }
@@ -811,7 +818,11 @@ final class Integrity
             $text = self::readSmall($file, self::READ_STATE);
             $other = $text === null ? null : self::readList($text);
             if ($other === null) {
-                $broken[] = $rel . self::LIST_FILE;
+                $broken[] = [$rel . self::LIST_FILE, null];
+                continue;
+            }
+            if ($rel !== '' && ($this->signed === null || ($this->signed)(dirname($file), (string) $text) !== true)) {
+                $broken[] = [$rel . self::LIST_FILE, 'signature'];
                 continue;
             }
             foreach ($other['home'] as $path => $sha) {
@@ -821,11 +832,11 @@ final class Integrity
         return [$files, $broken];
     }
 
-    /** Whether a path of the WebGenEngine folder is one of a version folder's own files (VERSION_FILES). */
+    /** Whether a path of the WebGenEngine folder is one of a version folder's own files (VERSION_FILES), the folder named as a version's. */
     private static function versionFile(string $rel): bool
     {
         $parts = explode('/', $rel);
-        return count($parts) === 3 && $parts[0] === self::VERSIONS && in_array($parts[2], self::VERSION_FILES, true);
+        return count($parts) === 3 && $parts[0] === self::VERSIONS && preg_match(self::VERSION_FOLDER, $parts[1]) === 1 && in_array($parts[2], self::VERSION_FILES, true);
     }
 
     /**

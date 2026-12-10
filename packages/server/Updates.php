@@ -51,8 +51,8 @@ final class Updates
     public const HISTORY = 30;
     /** A self-check stopped after this long. */
     public const SELF_CHECK_SECONDS = 300;
-    /** A version folder's name. */
-    public const FOLDER = '/^(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})-[0-9a-f]{8}$/D';
+    /** A version folder's name (as Integrity reads them). */
+    public const FOLDER = Integrity::VERSION_FOLDER;
 
     private const VERSION_RE = '/^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$/D';
     /** index.php's one line naming the program, as Integrity reads it (security-status.md §4.1). */
@@ -582,8 +582,15 @@ final class Updates
             $state = $this->state();
             $now = ($this->now)();
             $state['checkedAt'] = $now;
-            [$signed, $why] = $this->manifestBytes();
+            [$signed, $why, $fromInbox] = $this->manifestBytes();
             [$manifest, $why] = $signed === null ? [null, $why] : self::open($signed, $this->keys, $this->native);
+            // A release left in the inbox that is not newer than the version running (switched to
+            // already, or an old one) does not hold the releases off: taken away, and they are looked at.
+            if ($fromInbox && $manifest !== null && version_compare($manifest['version'], $this->version, '<=')) {
+                $this->clearInbox($manifest['package']);
+                [$signed, $why] = $this->get(rtrim($this->source, '/') . '/latest/download/' . self::MANIFEST, self::MANIFEST_BYTES);
+                [$manifest, $why] = $signed === null ? [null, $why] : self::open($signed, $this->keys, $this->native);
+            }
             if ($manifest === null) {
                 $state['error'] = ['reason' => $why, 'at' => $now, 'by' => $by];
                 $this->save($state);
@@ -609,15 +616,26 @@ final class Updates
         });
     }
 
-    /** @return array{0: string|null, 1: string|null} the signed manifest's bytes (the inbox's first), or why not */
+    /** @return array{0: string|null, 1: string|null, 2: bool} the signed manifest's bytes (the inbox's first), or why not; whether from the inbox */
     private function manifestBytes(): array
     {
         $inbox = $this->dir() . '/' . self::INBOX . '/' . self::MANIFEST;
         if (file_exists($inbox)) {
             $text = Integrity::readText($inbox);
-            return $text === null || strlen($text) > self::MANIFEST_BYTES ? [null, 'manifest-broken'] : [$text, null];
+            return $text === null || strlen($text) > self::MANIFEST_BYTES ? [null, 'manifest-broken', true] : [$text, null, true];
         }
-        return $this->get(rtrim($this->source, '/') . '/latest/download/' . self::MANIFEST, self::MANIFEST_BYTES);
+        return [...$this->get(rtrim($this->source, '/') . '/latest/download/' . self::MANIFEST, self::MANIFEST_BYTES), false];
+    }
+
+    /** The inbox's release taken away: its manifest, and its package (by its name). */
+    private function clearInbox(string $package): void
+    {
+        foreach ([self::MANIFEST, $package] as $name) {
+            $file = $this->dir() . '/' . self::INBOX . '/' . $name;
+            if (is_file($file) || is_link($file)) {
+                @unlink($file);
+            }
+        }
     }
 
     /** @return array{0: string|null, 1: string|null} the package's bytes (the inbox's first), or why not */
@@ -736,10 +754,18 @@ final class Updates
             if ($settled !== null) {
                 $report['settled'] = $settled;
             }
-            // The version folders neither running nor kept to go back to (after a rollback, say).
-            $pruned = is_dir($this->kit . '/' . Integrity::VERSIONS) ? $this->locked(fn (): array => ['ok' => true, 'pruned' => $this->prune()]) : [];
-            if (($pruned['pruned'] ?? []) !== []) {
-                $report['pruned'] = $pruned['pruned'];
+            // The version folders neither running nor kept to go back to (after a rollback, say), and
+            // the copies of a self-check left by a run that was stopped (none runs while the lock is held).
+            if (is_dir($this->kit . '/' . Integrity::VERSIONS) || glob($this->dir() . '/check-*', GLOB_ONLYDIR) !== []) {
+                $pruned = $this->locked(function (): array {
+                    foreach (glob($this->dir() . '/check-*', GLOB_ONLYDIR) ?: [] as $left) {
+                        self::removeTree($left);
+                    }
+                    return ['ok' => true, 'pruned' => $this->prune()];
+                });
+                if (($pruned['pruned'] ?? []) !== []) {
+                    $report['pruned'] = $pruned['pruned'];
+                }
             }
             if ($this->keys === [] || $this->policy === 'off') {
                 return $report === [] ? [] : ['update' => $report];
@@ -898,6 +924,11 @@ final class Updates
             self::removeTree($folder);
             return $refuse('self-check', $version, ['output' => $tried['output']]);
         }
+        // A check that should be possible here but could not be made ready: not switched to untried; again later.
+        if ($tried['ok'] === null && ($tried['why'] ?? null) === 'prepare' && $backupId !== null) {
+            self::removeTree($folder);
+            return $refuse('write', $version);
+        }
         // The switch: what to put back first (index.php as it is now), the trial, then index.php.
         $now = ($this->now)();
         if (!self::put($folder . '/before.json', json_encode(['index' => $index, 'dir' => (string) realpath($this->program), 'version' => $this->version, 'at' => $now], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n")
@@ -909,6 +940,8 @@ final class Updates
         $state['trial'] = ['version' => $version, 'dir' => (string) realpath($folder), 'from' => $this->version, 'since' => $now, 'backup' => $backupId, 'checked' => $tried['ok'] === true ? 'before' : 'skipped'];
         $state['requested'] = null;
         $state['tried'] = null;
+        // A release put in the inbox, used now: taken away, so it does not hold the next ones off.
+        $this->clearInbox($manifest['package']);
         $this->event($state, 'applied', ['version' => $version, 'from' => $this->version] + ($tried['ok'] === null ? ['selfCheck' => 'skipped'] : []));
         $this->save($state);
         return ['ok' => true, 'version' => $version] + ($tried['ok'] === null ? ['selfCheck' => 'skipped'] : []);
@@ -1068,14 +1101,18 @@ final class Updates
     /**
      * Tries a version in a PHP process of its own, through $index (index.php naming it): it loads,
      * opens a copy of the backup's data and writes the site's pages into a folder of the check's own
-     * ("--self-check"). ok null: not tried (no PHP program to run, proc_open turned off, no backup).
+     * ("--self-check"). ok null: not tried, and why: "unavailable" (no PHP program to run, proc_open
+     * turned off, no backups here) or "prepare" (the copy could not be made: not the version's fault).
      *
-     * @return array{ok: bool|null, output: string}
+     * @return array{ok: bool|null, output: string, why?: string}
      */
     private function selfCheck(?string $index, ?string $backup, string $version): array
     {
-        if ($index === null || $this->php === null || $backup === null || $this->backups === null || !function_exists('proc_open')) {
-            return ['ok' => null, 'output' => ''];
+        if ($this->php === null || $this->backups === null || !function_exists('proc_open')) {
+            return ['ok' => null, 'output' => '', 'why' => 'unavailable'];
+        }
+        if ($index === null || $backup === null) {
+            return ['ok' => null, 'output' => '', 'why' => 'prepare'];
         }
         $dir = $this->dir() . '/check-' . bin2hex(random_bytes(6));
         try {
@@ -1084,7 +1121,7 @@ final class Updates
             $from = is_dir($from) ? $from : $from . '.partial';
             if (!@mkdir($dir . '/data', 0775, true) || !@mkdir($dir . '/site', 0775, true) || !@copy($from . '/wge.sqlite', $dir . '/data/wge.sqlite')
                 || !self::copyTree($from . '/data', $dir . '/data') || @file_put_contents($dir . '/index.php', $index) !== strlen($index)) {
-                return ['ok' => false, 'output' => 'the copy of the data could not be made'];
+                return ['ok' => null, 'output' => 'the copy of the data could not be made', 'why' => 'prepare'];
             }
             // What stops it is logged to its standard error (index.php turns the display off).
             return $this->run([$this->php, '-d', 'log_errors=1', '-d', 'error_log=', $dir . '/index.php', '--self-check', $dir . '/data', $dir . '/site'], $version);
@@ -1139,7 +1176,7 @@ final class Updates
         $done = $this->locked(function (): array {
             $state = $this->state();
             $trial = is_array($state['trial']) ? $state['trial'] : ['version' => $this->version, 'since' => ($this->now)(), 'backup' => null, 'checked' => 'skipped'];
-            if (($trial['checked'] ?? null) !== 'after' && $this->index !== null) {
+            if (empty($trial['tried']) && $this->index !== null) {
                 // index.php as it is now, naming this program by its whole path (the check runs it from elsewhere).
                 $live = Integrity::readText($this->index);
                 $index = $live === null ? null : self::withHomeLine($live, '$home = ' . var_export((string) realpath($this->program), true) . ';');
@@ -1147,7 +1184,9 @@ final class Updates
                 if ($tried['ok'] === false) {
                     return $this->wentBack($state, 'self-check', ['output' => $tried['output']]);
                 }
-                $trial['checked'] = 'after';
+                // Not tried (no copy to try it on): not the version's failure; its trial goes on without.
+                $trial['checked'] = $tried['ok'] === true ? 'after' : 'skipped';
+                $trial['tried'] = true;
                 $state['trial'] = $trial;
                 $this->save($state);
             }
