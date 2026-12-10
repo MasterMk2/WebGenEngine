@@ -50,6 +50,38 @@ const lineOf = (l) => `${l.code}/${l.area}/${l.kind}: ${l.title}`;
 const sourceOf = (lines) => (lines === null ? null : `${HEAD}\n${lines.join('\n')}\n`);
 const roundTrips = (src) => fmt.serializeCanonical(fmt.parse(src)) === src;
 
+// What the sources hold, read back by the parser: their words, and the pictures' alternative texts.
+function shownWords(r) {
+  const out = [];
+  const visit = (n) => {
+    if (n.type === 'text') out.push(n.value);
+    if (n.props?.alt) out.push(n.props.alt);
+    (n.children ?? []).forEach(visit);
+  };
+  for (const part of [r.header, r.footer, r.top].filter(Boolean)) visit(fmt.parse(part.source));
+  return out.join(' | ');
+}
+// Every box said to be used shows up: its own words in a source, its picture in the list of pictures.
+// (Not the core's own bookkeeping read back: the sources themselves, parsed again.)
+function usedShows(data, r) {
+  const words = shownWords(r);
+  const missing = [];
+  for (const [name, keys] of Object.entries(r.used)) {
+    const byKey = new Map();
+    const walk = (n) => {
+      byKey.set(n.key, n);
+      (n.kids ?? []).forEach(walk);
+    };
+    walk(data.pages[name].body);
+    for (const k of keys) {
+      const box = byKey.get(k);
+      const own = cleanWords(box.text);
+      if (box.tag === 'img' ? !r.images.some((i) => i.key === k) : own !== '' && !words.includes(own)) missing.push(`${name} ${k} ${own}`);
+    }
+  }
+  return missing;
+}
+
 // ------------------------------------------------------------ the samples
 
 for (const c of cases) {
@@ -74,6 +106,7 @@ for (const c of cases) {
     for (const l of r.report) assert.ok(l.why.length > 0 && ['skip', 'guess', 'round', 'choose'].includes(l.kind), lineOf(l));
     assert.deepEqual(uncovered(data, r), []);
     assert.ok(!r.report.some((l) => l.code === 'unhandled'));
+    assert.deepEqual(usedShows(data, r), []);
     assert.equal(r.images.length, c.images);
   });
 }
@@ -126,6 +159,7 @@ test('without the marks: the same sections from the landmarks, and said', () => 
   assert.ok(r.report.some((l) => l.code === 'sidebar' && l.title === 'サイドバー'));
   assert.deepEqual(uncovered(bare, r), []);
   assert.ok(!r.report.some((l) => l.code === 'unhandled'));
+  assert.deepEqual(usedShows(bare, r), []);
 });
 
 test('without marks or landmarks: the names, matched whole (#primary is not #primary-menu)', () => {
@@ -139,6 +173,7 @@ test('without marks or landmarks: the names, matched whole (#primary is not #pri
   assert.ok(r.report.some((l) => l.code === 'sidebar'));
   assert.deepEqual(uncovered(bare, r), []);
   assert.ok(!r.report.some((l) => l.code === 'unhandled'));
+  assert.deepEqual(usedShows(bare, r), []);
 });
 
 test('without marks, landmarks or names: the first band is the header and the last the footer', () => {
@@ -154,6 +189,66 @@ test('without marks, landmarks or names: the first band is the header and the la
   assert.ok(roundTrips(r.top.source));
   assert.deepEqual(uncovered(bare, r), []);
   assert.ok(!r.report.some((l) => l.code === 'unhandled'));
+  assert.deepEqual(usedShows(bare, r), []);
+});
+
+test('bands that are more than wrappers: their own words, a lone line, a menu of their own', () => {
+  const data = load(P0);
+  const marked = inferClassicTheme(data, opts);
+  const footer = (box) => box.body.kids[1].kids[2];
+  // The footer's own words beside its boxes.
+  // (On every page: a page whose footer differs from the others' is not the one the parts come from.)
+  const words = plain(data);
+  for (const [name, box] of Object.entries(words.pages)) if (name.endsWith('-1280')) footer(box).text = '営業時間は 10 時から 18 時';
+  let r = inferClassicTheme(words, opts);
+  assert.equal(r.reference, 'front-1280');
+  assert.ok(r.footer.source.includes('<Text>営業時間は 10 時から 18 時</Text>'));
+  assert.ok(r.report.some((l) => l.code === 'words-order' && l.area === 'footer'));
+  assert.deepEqual(usedShows(words, r), []);
+  // A lone line, and a menu of its own, below the footer: each its own section of the footer.
+  const more = plain(data);
+  for (const [name, box] of Object.entries(more.pages)) {
+    if (!name.endsWith('-1280')) continue;
+    const site = box.body.kids[1];
+    const y = footer(box).rect.y + footer(box).rect.h;
+    site.kids.push({ key: '0/1/3', tag: 'p', cls: 'legal', rect: { x: 90, y, w: 1100, h: 20 }, s: { fontSize: '12px', textAlign: 'center' }, text: '登録番号 T0000000000000' });
+    site.kids.push({ key: '0/1/4', tag: 'nav', attrs: { 'aria-label': 'サイトマップ' }, rect: { x: 90, y: y + 24, w: 1100, h: 28 }, kids: [
+      { key: '0/1/4/0', tag: 'a', attrs: { href: 'https://shop.example.com/sitemap/' }, rect: { x: 90, y: y + 24, w: 96, h: 28 }, s: { display: 'inline' }, text: 'サイトマップ' }] });
+  }
+  r = inferClassicTheme(more, opts);
+  assert.equal(r.reference, 'front-1280');
+  assert.ok(r.footer.source.startsWith(marked.footer.source.trimEnd()));
+  assert.ok(r.footer.source.includes('<Text size="sm" align="center">登録番号 T0000000000000</Text>'));
+  assert.ok(r.footer.source.includes('<Nav aria-label="サイトマップ" narrow="list" current="auto">'));
+  assert.deepEqual(uncovered(more, r), []);
+  assert.deepEqual(usedShows(more, r), []);
+  assert.ok(!r.report.some((l) => l.code === 'unhandled'));
+});
+
+test('a slider by its boxes run off the side, a menu whose location has another name', () => {
+  const c = cases.find((x) => x.dir.endsWith('center-logo'));
+  const data = load(c);
+  const plainSlider = plain(data);
+  const walk = (n) => {
+    if (n.cls === 'hero-slider') n.cls = 'hero';
+    (n.kids ?? []).forEach(walk);
+  };
+  walk(plainSlider.pages['front-1280'].body);
+  const r = inferClassicTheme(plainSlider, opts);
+  assert.ok(r.report.some((l) => l.code === 'slider' && l.area === 'top'));
+  assert.equal(r.top.source, inferClassicTheme(data, opts).top.source);
+  // The plugin's location names are the theme's own: a menu above the body is the header's.
+  const p0 = load(P0);
+  const renamed = plain(p0);
+  for (const box of Object.values(renamed.pages)) {
+    const rename = (n) => {
+      for (const m of n.marks ?? []) if (m.mark === 'menu primary') m.mark = 'menu global';
+      (n.kids ?? []).forEach(rename);
+    };
+    rename(box.body);
+  }
+  renamed.menus.locations[0].location = 'global';
+  assert.equal(inferClassicTheme(renamed, opts).header.source, inferClassicTheme(p0, opts).header.source);
 });
 
 test('a header unlike the other pages\' is said, and the one most pages share is used', () => {
@@ -170,6 +265,7 @@ test('a header unlike the other pages\' is said, and the one most pages share is
   assert.ok(r.report.some((l) => l.code === 'part-differs' && l.page === 'front-1280' && l.area === 'header'));
   assert.deepEqual(uncovered(changed, r), []);
   assert.ok(!r.report.some((l) => l.code === 'unhandled'));
+  assert.deepEqual(usedShows(changed, r), []);
 });
 
 test('the front page showing posts: no top page, said', () => {

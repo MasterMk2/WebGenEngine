@@ -405,7 +405,7 @@
       "report": [
         "choose-align/header/choose: 横並びの「森のカフェ 予約制です」の位置",
         "round-space/header/round: 横の間隔 410px → 最大（64px）",
-        "bg-differs/header/guess: ヘッダーの地の色（#143c32）",
+        "bg-differs/header/guess: ヘッダーの背景色（#143c32）",
         "widget/footer/skip: ウィジェット「最近の投稿」",
         "widget/footer/skip: ウィジェット「検索」",
         "heading-in-part/footer/guess: 見出し: 「営業時間」・「リンク」",
