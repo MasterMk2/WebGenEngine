@@ -21,9 +21,10 @@ const card = {
   ],
 };
 
-test('a part\'s id: part-<name>, never the header\'s, the footer\'s or a template\'s', () => {
+test('a part\'s id: part-<name>, never the header\'s, the footer\'s or a layout\'s', () => {
   assert.equal(isUserPartId('part-staff-card'), true);
-  for (const id of ['part-header', 'part-footer', 'part-header-en', 'part-footer-x', 'part-post', 'part-posts', 'part-page', 'part-front', 'part-404', 'part-Staff', 'staff', 'part-a_b', `part-${'a'.repeat(33)}`]) {
+  assert.equal(isUserPartId('part-page-top'), true);
+  for (const id of ['part-header', 'part-footer', 'part-header-en', 'part-footer-x', 'part-post', 'part-posts', 'part-page', 'part-front', 'part-page-en', 'part-front-en', 'part-page-ja', 'part-404', 'part-Staff', 'staff', 'part-a_b', `part-${'a'.repeat(33)}`]) {
     assert.equal(isUserPartId(id), false, id);
   }
 });

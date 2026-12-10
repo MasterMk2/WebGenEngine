@@ -11,6 +11,7 @@ namespace WebGenEngine\Server;
 
 use PDO;
 use WebGenEngine\Source\Document;
+use WebGenEngine\Source\EditError;
 use WebGenEngine\Source\Node;
 use WebGenEngine\Source\PartError;
 use WebGenEngine\Source\Parts;
@@ -34,7 +35,10 @@ final class Api
 
     /** A site's map for search engines, at the site's root (site.md §4.1). */
     private const SITEMAP = 'sitemap.xml';
-    private const TITLES = ['top' => 'トップページ', Site::NOT_FOUND => 'ページが見つかりません', 'part-post' => 'レイアウト（記事）', 'part-posts' => 'レイアウト（記事一覧）', 'part-page' => 'レイアウト（ページ）', 'part-front' => 'レイアウト（トップページ）'];
+    private const TITLES = ['top' => 'トップページ', Site::NOT_FOUND => 'ページが見つかりません'];
+    /** What a layout is called where pages are listed (a part's users, the layouts): by its kind, and another language's by it. */
+    private const LAYOUT_WORDS = ['post' => '記事', 'posts' => '記事一覧', 'page' => 'ページ', 'front' => 'トップページ'];
+    private const LANG_WORDS = ['ja' => '日本語', 'en' => '英語'];
     /** Rewrites a blog's parts' pictures for its contents page (relink), made when first needed. */
     private ?Site $blogLinks = null;
     /** Expands the site's own parts in its pages (source-format.md §13), made when first needed. */
@@ -62,6 +66,8 @@ final class Api
     private ?Taxonomy $taxonomy = null;
     /** What they are and which posts have them, read once until they change (termsNow). */
     private ?array $termsNow = null;
+    /** The published posts and the terms with any, as the layouts' boxes see them (blogNow), forgotten with termsNow. */
+    private ?array $blogNow = null;
     /** The old addresses' 301 lines as the last syncRedirects() left them (redirectLines), null before. */
     private ?array $redirectLinesNow = null;
 
@@ -613,7 +619,7 @@ final class Api
         $out = [];
         foreach ($this->partUsers()[Site::partName($pageId)] ?? [] as $id => $where) {
             if (!$live || $where['published'] || $where['scheduled']) {
-                $out[] = ['id' => (string) $id, 'title' => (string) ($this->metaOf((string) $id)['title'] ?? (self::TITLES[$id] ?? $id))];
+                $out[] = ['id' => (string) $id, 'title' => (string) ($this->metaOf((string) $id)['title'] ?? (self::TITLES[$id] ?? $this->layoutTitle((string) $id) ?? $id))];
             }
         }
         return $out;
@@ -775,6 +781,17 @@ final class Api
         return ($kind === 'post' || $kind === 'posts') && !$this->withBlog() ? null : $kind;
     }
 
+    /** What the layout $pageId is called: レイアウト（記事）, レイアウト（ページ・英語）; null for any other id. */
+    private function layoutTitle(string $pageId): ?string
+    {
+        $kind = $this->layoutKind($pageId);
+        if ($kind === null) {
+            return null;
+        }
+        $lang = $this->site->layoutLang($pageId);
+        return 'レイアウト（' . self::LAYOUT_WORDS[$kind] . ($lang === null ? '' : '・' . (self::LANG_WORDS[$lang] ?? $lang)) . '）';
+    }
+
     /** The published layout $id, its addresses made relative for a page $depth folders down (as a page's); null when none. */
     private function layoutOf(string $id, int|string $depth): ?Document
     {
@@ -852,26 +869,27 @@ final class Api
     }
 
     /**
-     * $doc in $layout: a post's leading title (moved to the layout's PostTitle) left out, as the
-     * layout writes it; the layout's Content the page. Null for a list's, which has no page of its own.
-     * TemplateError when the layout cannot take it.
+     * $doc in $layout, the layout's Content the page; null for a list's, which has no page of its own.
+     * A post's ($title its title) leaves out the heading its text starts with when it says the title,
+     * which the layout's PostTitle writes (titleAt). TemplateError when the layout cannot take it.
      */
-    private function inLayout(Document $layout, ?Document $doc, bool $post): Document
+    private function inLayout(Document $layout, ?Document $doc, ?string $title = null): Document
     {
-        if ($post && $doc !== null && ($at = self::titleAt($doc)) !== null) {
+        if ($title !== null && $doc !== null && ($at = self::titleAt($doc, $title)) !== null) {
             $this->format->remove($doc, $at);
         }
         return $this->templates()->expandTemplate($layout, $doc);
     }
 
     /**
-     * Where a post's title is when it is the first heading of its own text: a heading 1 first in it, or
-     * first in its first section or group (as the editor's new post and a WordPress import write it,
-     * Section > Stack > Heading). The path of it, or null.
+     * The heading 1 a post's own text starts with: first in it, or first in its first section or group
+     * (as the editor's new post and a WordPress import write it, Section > Stack > Heading). Its path,
+     * when its words are $title (the post's, from its meta; spaces at the ends and runs of them aside),
+     * or with $title null whatever they are; null otherwise.
      *
      * @return list<int>|null
      */
-    private static function titleAt(Node $doc): ?array
+    private static function titleAt(Node $doc, ?string $title = null): ?array
     {
         $path = [];
         $node = $doc;
@@ -889,7 +907,7 @@ final class Api
             [$i, $child] = $first;
             $path[] = $i;
             if ($child->type === 'Heading' && ($child->props['level'] ?? null) === '1') {
-                return $path;
+                return $title === null || self::wordsIn($child) === self::wordsIn(null, $title) ? $path : null;
             }
             if (!in_array($child->type, ['Section', 'Stack'], true)) {
                 return null;
@@ -899,36 +917,57 @@ final class Api
         return null;
     }
 
-    /** $source without its leading title (titleAt), the rest as it was written; null when it has none (or does not read). */
-    private function withoutTitle(string $source): ?string
+    /** The words of $node's text (or $text), spaces at the ends left off and each run of them one. */
+    private static function wordsIn(?Node $node, string $text = ''): string
     {
-        try {
-            $doc = $this->format->parse($source);
-        } catch (SourceError) {
-            return null;
-        }
-        $at = self::titleAt($doc);
-        if ($at === null) {
-            return null;
-        }
-        $this->format->remove($doc, $at);
-        return $this->format->serialize($doc);
+        $collect = static function (Node $n) use (&$collect): string {
+            if ($n->type === 'text') {
+                return (string) $n->value;
+            }
+            return implode('', array_map($collect, $n->children ?? []));
+        };
+        return trim((string) preg_replace('/\s+/u', ' ', $node === null ? $text : $collect($node)));
     }
 
     /**
-     * The posts' titles moved out of their text (classic-theme-import.md §8.3 の 2), while the post's
-     * layout is on the site: each published post ($only, or every one) whose text starts with its title
-     * is published again without it, a version of its own, so that taking it back puts the title back;
-     * its draft too when it is the published version (one being written is left as it is, and moved when
-     * it is published). The post's title is its meta's, which the layout's PostTitle writes. Recorded in
-     * post_titles (made the first time), so that the blog's own frame writes the title when the post is
-     * written without a layout again.
+     * $source without the heading that says the post's $title (titleAt), the rest as it was written;
+     * null when it has none, or when it does not read (before or after).
      */
-    private function moveTitles(?string $only): void
+    private function withoutTitle(string $source, string $title): ?string
+    {
+        try {
+            $doc = $this->format->parse($source);
+            $at = self::titleAt($doc, $title);
+            if ($at === null) {
+                return null;
+            }
+            $this->format->remove($doc, $at);
+            $moved = $this->format->serialize($doc);
+            // What is published must read back (a section left empty is still a section).
+            $this->format->parse($moved);
+            return $moved;
+        } catch (SourceError | EditError) {
+            return null;
+        }
+    }
+
+    /**
+     * The posts' titles moved out of their text (classic-theme-import.md §8.3 の 2), while the posts'
+     * layout is on the site: each published post ($only, or every one) whose text starts with a heading
+     * 1 saying its title is published again without it, a version of its own (the revision of the one it
+     * replaces, so that a publish set for a later draft still goes out), so that taking it back puts the
+     * title back; its draft too when it is the published version (one being written is left as it is,
+     * and moved when it is published). The layout's PostTitle writes the title, from the post's meta.
+     * Recorded in post_titles (made the first time), so that the blog's own frame writes the title when
+     * the post is written without a layout again. A heading that says other words stays in the text as
+     * the post's title, and PostTitle is left empty for it. Whether any moved.
+     */
+    private function moveTitles(?string $only): bool
     {
         if ($this->layoutOf(Site::layoutId('post'), 2) === null) {
-            return;
+            return false;
         }
+        $any = false;
         foreach ($only !== null ? [$only] : array_column($this->listPages(true, 'post'), 'id') as $id) {
             if (!$this->isPost($id) || $this->layoutOff($id)) {
                 continue;
@@ -939,17 +978,16 @@ final class Api
             } catch (PageNotLoaded) {
                 continue;
             }
-            $moved = $published === null ? null : $this->withoutTitle($published);
+            $title = $this->metaOf($id)['title'] ?? null;
+            $moved = $published === null || $title === null ? null : $this->withoutTitle($published, $title);
             if ($moved === null) {
                 continue;
             }
-            $draft = $store->load('')['draft'];
-            $revision = (int) $draft['revision'];
-            if ($draft['source'] === $published) {
-                $saved = $store->saveDraft($moved, $revision);
-                $revision = $saved['ok'] ? (int) $saved['revision'] : $revision;
+            $state = $store->load('');
+            if ($state['draft']['source'] === $published) {
+                $store->saveDraft($moved, (int) $state['draft']['revision']);
             }
-            $done = $store->publishSource($moved, $revision);
+            $done = $store->publishSource($moved, (int) $state['published']['revision']);
             if (!$done['ok']) {
                 continue;
             }
@@ -960,7 +998,9 @@ final class Api
             )');
             $this->db->prepare('INSERT INTO post_titles (id, version, at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET version = excluded.version, at = excluded.at')
                 ->execute([$id, (int) $done['version']['id'], $this->nowMs()]);
+            $any = true;
         }
+        return $any;
     }
 
     /** Whether the post $pageId had its title moved out of its text (moveTitles). */
@@ -974,14 +1014,18 @@ final class Api
         return $q->fetchColumn() !== false;
     }
 
-    /** After $pageId was published: a layout of posts, or a post while it is on the site, moves the posts' titles. */
-    private function afterPublished(string $pageId): void
+    /**
+     * After $pageId was published: the posts' layout moves every post's title, and a post published
+     * while it is on the site its own. Whether $pageId's own versions changed (its title moved), so the
+     * answer says them as they are now.
+     */
+    private function afterPublished(string $pageId): bool
     {
-        if ($this->layoutKind($pageId) === 'post' && $pageId === Site::layoutId('post')) {
+        if ($pageId === Site::layoutId('post') && $this->layoutKind($pageId) === 'post') {
             $this->moveTitles(null);
-        } elseif ($this->isPost($pageId)) {
-            $this->moveTitles($pageId);
+            return false;
         }
+        return $this->isPost($pageId) && $this->moveTitles($pageId);
     }
 
     /**
@@ -1007,7 +1051,7 @@ final class Api
         $list = $context['list'] ?? null;
         switch ($type) {
             case 'PostTitle':
-                return $post === null ? null : Blog::titleBox($post['title'], $indent);
+                return $post === null || $post['title'] === null ? null : Blog::titleBox($post['title'], $indent);
             case 'PostDate':
                 return $post === null || $post['date'] === '' ? null : Blog::dateBox($post['date'], $indent);
             case 'PostTerms':
@@ -1025,39 +1069,63 @@ final class Api
                 return $list === null ? null : Blog::postsBox($list['posts'], $toBlog, $props, $indent);
             case 'RecentPosts':
                 $count = (int) ($props['count'] ?? '5');
-                $posts = array_slice($this->postsSeenFrom($depth), 0, $count > 0 ? $count : 5);
-                return ($props['view'] ?? 'titles') === 'titles' ? Blog::titlesBox($posts, $toBlog, $indent) : ($posts === [] ? null : Blog::postsBox($posts, $toBlog, $props, $indent));
+                $titles = ($props['view'] ?? 'titles') === 'titles';
+                $posts = $this->postsSeenFrom($depth, $count > 0 ? $count : 5, !$titles);
+                return $titles ? Blog::titlesBox($posts, $toBlog, $indent) : ($posts === [] ? null : Blog::postsBox($posts, $toBlog, $props, $indent));
             case 'TermList':
-                $live = array_column($this->listPages(true, 'post'), 'id');
-                $of = $this->termPosts($live);
                 $kind = ($props['kind'] ?? '') === 'tags' ? 'tag' : 'category';
-                $terms = [];
-                foreach ($this->termsNow()[$kind] as $t) {
-                    if (($of[$t['id']] ?? []) !== []) {
-                        $terms[] = ['id' => $t['id'], 'name' => $t['name'], 'href' => self::termAddress($t)];
-                    }
-                }
-                return Blog::termListBox($kind === 'tag' ? 'tags' : 'categories', $terms, $toBlog, $list['current'] ?? null, $indent);
+                return Blog::termListBox($kind === 'tag' ? 'tags' : 'categories', $this->blogNow()['terms'][$kind], $toBlog, $list['current'] ?? null, $indent);
         }
         return null;
     }
 
     /**
-     * The published posts, newest first as the contents page lists them, each with its picture as seen
-     * from a page $depth folders down (the site's media, ../media/… from the contents page, one folder
-     * down). Read again each time: a page's boxes see the posts as they are at the moment it is written.
+     * The blog as the boxes of every page written now see it, read once (as termsNow, and forgotten
+     * with it): its published posts newest first, as the contents page lists them, and the categories
+     * and tags that have one ({id, name, href}, the href from the blog's folder). The pictures are read
+     * as a box needs them (postsSeenFrom), each post's once.
+     *
+     * @return array{posts: list<array{id: string, title: string, date: string, description: string}>, terms: array{category: list<array{id: int, name: string, href: string}>, tag: list<array{id: int, name: string, href: string}>}, images: array<string, string|null>}
+     */
+    private function blogNow(): array
+    {
+        if ($this->blogNow !== null) {
+            return $this->blogNow;
+        }
+        $posts = array_map(static fn (array $p): array => ['id' => $p['id'], 'title' => $p['title'], 'date' => $p['date'] ?? '1970-01-01', 'description' => $p['description']], $this->listPages(true, 'post'));
+        $of = $this->termPosts(array_column($posts, 'id'));
+        $terms = ['category' => [], 'tag' => []];
+        foreach ($terms as $kind => $none) {
+            foreach ($this->termsNow()[$kind] as $t) {
+                if (($of[$t['id']] ?? []) !== []) {
+                    $terms[$kind][] = ['id' => $t['id'], 'name' => $t['name'], 'href' => self::termAddress($t)];
+                }
+            }
+        }
+        return $this->blogNow = ['posts' => $posts, 'terms' => $terms, 'images' => []];
+    }
+
+    /**
+     * The latest $count published posts (blogNow), each with its picture as seen from a page $depth
+     * folders down when $images (the site's media, ../media/… from the contents page, one folder down).
      *
      * @return list<array{id: string, title: string, date: string, description: string, image: string|null}>
      */
-    private function postsSeenFrom(int|string $depth): array
+    private function postsSeenFrom(int|string $depth, int $count, bool $images): array
     {
         $out = [];
-        foreach ($this->listPages(true, 'post') as $p) {
-            $image = $this->contentsImage($p['id']);
-            if ($image !== null && str_starts_with($image, '../')) {
-                $image = Site::up($depth) . substr($image, 3);
+        foreach (array_slice($this->blogNow()['posts'], 0, $count) as $p) {
+            $image = null;
+            if ($images) {
+                if (!array_key_exists($p['id'], $this->blogNow['images'])) {
+                    $this->blogNow['images'][$p['id']] = $this->contentsImage($p['id']);
+                }
+                $image = $this->blogNow['images'][$p['id']];
+                if ($image !== null && str_starts_with($image, '../')) {
+                    $image = Site::up($depth) . substr($image, 3);
+                }
             }
-            $out[] = ['id' => $p['id'], 'title' => $p['title'], 'date' => $p['date'] ?? '1970-01-01', 'description' => $p['description'], 'image' => $image];
+            $out[] = $p + ['image' => $image];
         }
         return $out;
     }
@@ -1120,7 +1188,7 @@ final class Api
                 continue;
             }
             $lang = $this->site->layoutLang($id);
-            $out[] = ['id' => $id, 'kind' => $kind] + ($lang === null ? [] : ['lang' => $lang]) + [
+            $out[] = ['id' => $id, 'kind' => $kind] + ($lang === null ? [] : ['lang' => $lang]) + ['title' => $this->layoutTitle($id)] + [
                 'published' => $row['published'] !== null,
                 'savedAt' => $row['draft_saved_at'] === null ? null : (int) $row['draft_saved_at'],
                 'source' => $row['published'] === null ? null : (new PageStore($this->db, $id, $this->now))->publishedSource(),
@@ -1640,6 +1708,8 @@ final class Api
     {
         // Read again for each request: another may have changed them.
         $this->termsNow = null;
+        $this->blogNow = null;
+        $this->layoutTable = null;
         try {
             return $this->route($method, $path, $body, $headers);
         } catch (PageDeleted) {
@@ -1978,8 +2048,12 @@ final class Api
                     if ($this->langs() !== null && ($t = $this->translationOf($pageId)) !== null) {
                         $this->db->prepare('UPDATE page_lang SET based_on = (SELECT published FROM pages WHERE id = ?) WHERE id = ?')->execute([$t['of'], $pageId]);
                     }
-                    // The posts' titles go to the layout's PostTitle while it is on the site (§8.3 の 2).
-                    $this->afterPublished($pageId);
+                    // The posts' titles go to the layout's PostTitle while it is on the site (§8.3 の 2): this
+                    // one's moved, the answer says its draft and version as they are now.
+                    if ($this->afterPublished($pageId)) {
+                        $state = $store->load('');
+                        $result = ['ok' => true, 'version' => $state['published']] + $state;
+                    }
                     $this->writeSite($pageId, $store->publishedSource(), true);
                     $this->rewritePartners($pageId);
                     // The posts on either side now link to it (blog.md §10).
@@ -2073,6 +2147,7 @@ final class Api
                 }
                 $result = $taxonomy->assign($pageId, $input['categories'] ?? null, $input['tags'] ?? null);
                 $this->termsNow = null;
+                $this->blogNow = null;
                 if (!$result['ok']) {
                     return self::reply($result['reason'] === 'bad-request' ? 400 : 422, $result);
                 }
@@ -2374,6 +2449,8 @@ final class Api
 
     private function publishScheduled(array $s): array
     {
+        // The pages one before this wrote saw the posts as they were then.
+        $this->blogNow = null;
         $pageId = $s['page'];
         $page = $this->liveOf($pageId);
         if ($page === null || $this->isDeleted($pageId)) {
@@ -2411,7 +2488,8 @@ final class Api
         if ($this->langs() !== null && ($t = $this->translationOf($pageId)) !== null) {
             $this->db->prepare('UPDATE page_lang SET based_on = (SELECT published FROM pages WHERE id = ?) WHERE id = ?')->execute([$t['of'], $pageId]);
         }
-        $this->afterPublished($pageId);
+        // Its title moved (§8.3 の 2): the version on the site is the one without it.
+        $version = $this->afterPublished($pageId) ? (int) $store->load('')['published']['id'] : $result['version']['id'];
         $this->writeSite($pageId, $store->publishedSource(), true);
         $this->rewritePartners($pageId);
         if ($this->isBlogPost($pageId)) {
@@ -2422,7 +2500,7 @@ final class Api
             $this->rewriteBlogLists(false);
         }
         $this->syncRedirects();
-        return ['ok' => true, 'version' => $result['version']['id']];
+        return ['ok' => true, 'version' => $version];
     }
 
     // While cron has stopped or never ran (or there is none), opening the editor publishes a few of
@@ -3793,14 +3871,17 @@ final class Api
             $layout = $this->layoutOff($pageId) ? null : $this->layoutOf(Site::layoutId('post'), 2);
             // Its title moved out of its text, the frame writes it (§8.3 の 2).
             $frameTitle = $layout === null && $this->titleMoved($pageId) && self::titleAt($doc) === null ? $title : null;
+            // A heading 1 first in its text that says other words than its title stays its title, and
+            // the layout's PostTitle is left empty: one heading 1, none of its words lost.
+            $ownTitle = self::titleAt($doc) !== null && self::titleAt($doc, $title) === null;
             if ($layout !== null) {
-                $doc = $this->inLayout($layout, $doc, true);
+                $doc = $this->inLayout($layout, $doc, $title);
             }
             $doc = $this->expandIn($doc, 2);
             $header = $this->partOf(Site::HEADER, 2);
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
-            $renderer = $this->blogIn($this->formsIn($this->rendererAt(2), $pageId), 2, '../', ['post' => ['id' => $pageId, 'title' => $title, 'date' => (string) ($meta['date'] ?? '')]]);
+            $renderer = $this->blogIn($this->formsIn($this->rendererAt(2), $pageId), 2, '../', ['post' => ['id' => $pageId, 'title' => $ownTitle ? null : $title, 'date' => (string) ($meta['date'] ?? '')]]);
             $html = $renderer->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
@@ -3976,7 +4057,7 @@ final class Api
             // The page in its layout (classic-theme-import.md §3.7.4), before the parts: a layout names them too.
             $layout = $this->pageLayout($pageId, $lang, $depth);
             if ($layout !== null) {
-                $doc = $this->inLayout($layout, $doc, false);
+                $doc = $this->inLayout($layout, $doc);
             }
             // The site's parts in their places (nocode-plugins.md §2.5).
             $doc = $this->expandIn($doc, $depth);
@@ -4232,8 +4313,10 @@ final class Api
         // A site of pages: each page WGE wrote, again where it is, with style.css (only files in
         // the ledger are touched, site.md §4). The plugins' scripts first, as the pages load them,
         // copied again even if this request did already. The categories and tags as they are now
-        // (a restore may have put others back).
+        // (a restore may have put others back), and the posts and which pages are without a layout.
         $this->termsNow = null;
+        $this->blogNow = null;
+        $this->layoutTable = null;
         $this->scriptsCopied = false;
         $this->copyScripts();
         // Google Analytics' file as the settings say now: written again with the first page, or taken away.
@@ -4304,7 +4387,7 @@ final class Api
             // here, in place of the blog's own heading and list. Without one, as before.
             $layout = $this->withBlog() ? $this->layoutOf(Site::layoutId('posts'), 1) : null;
             if ($layout !== null) {
-                $doc = $this->expandIn($this->inLayout($layout, null, false), 1);
+                $doc = $this->expandIn($this->inLayout($layout, null), 1);
                 self::markCurrentIn('blog/index.html', 1, $doc);
                 $renderer = $this->blogIn($this->rendererAt(1), 1, './', ['list' => ['posts' => $posts, 'term' => null, 'current' => null]]);
                 $files = [
@@ -4553,7 +4636,7 @@ final class Api
             $path = $base . $address . 'index.html';
             try {
                 if ($layout !== null) {
-                    $doc = $this->expandIn($this->inLayout($layout, null, false), $depth);
+                    $doc = $this->expandIn($this->inLayout($layout, null), $depth);
                     self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $depth, $doc);
                     $renderer = $this->blogIn($this->rendererAt($depth), $depth, $up, ['list' => ['posts' => $list, 'term' => $t, 'current' => $t['kind'] === 'category' ? $t['id'] : null]]);
                     $words = $t['kind'] === 'tag' ? 'タグ' : 'カテゴリー';
@@ -4661,6 +4744,7 @@ final class Api
             $result = $taxonomy->update($id, $input['name'] ?? null, array_key_exists('parent', $input), $input['parent'] ?? null, array_key_exists('description', $input), $input['description'] ?? null);
         }
         $this->termsNow = null;
+        $this->blogNow = null;
         if (!$result['ok']) {
             return self::reply(['bad-request' => 400, 'not-found' => 404, 'name-taken' => 409, 'too-many' => 409][$result['reason']] ?? 422, $result);
         }
