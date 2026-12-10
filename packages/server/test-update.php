@@ -1379,8 +1379,14 @@ $second = cronFound($public, $data);
 check(in_array($mark, $first, true) && in_array($mark, $second, true), 'N2: a trial.json the switch did not write is found, before cron picks it up and after: ' . json_encode([$first, $second]));
 [$s17, $zip17] = repack($fx, '0.1.17');
 publish($fx, $s17, Updates::packageName('0.1.17'), $zip17);
+// An admin may ask for it (the screen's "update now" while stuck): taken back after, so that cron's own look switches below.
+$u = updatesFor($fx, $home, $public, $data, ['policy' => 'manual']);
+$u->check('test');
+[$status, $reply] = $u->handle('POST', '/api/updates/apply', '{"version":"0.1.17"}', 'admin');
+check($status === 200, 'N2: while stuck, an admin may ask for the newer version: ' . json_encode([$status, $reply['reason'] ?? null]));
 $state = stateOf($data);
 $state['checkedAt'] = 0;
+$state['requested'] = null;
 put("{$data}/updates/state.json", json_encode($state));
 entry($public, ['--cron']);
 check(str_starts_with(basename(programOf($public)), '0.1.17-') && !is_file("{$running}/trial.json"), 'N2: a version that may not go back holds no newer one off: switched to it, its trial.json gone: ' . json_encode([basename(programOf($public)), is_file("{$running}/trial.json"), array_column(stateOf($data)['history'] ?? [], 'event')]));
