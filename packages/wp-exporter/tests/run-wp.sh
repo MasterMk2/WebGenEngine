@@ -1,0 +1,191 @@
+#!/bin/sh
+# The migration plugin's tests in a WordPress of its own (docs/design/classic-theme-import.md §5.1, §7).
+# Local only, never in CI. Runs in WSL with Docker, under the lock all the agents share, one run at a time:
+#
+#   wsl -d Ubuntu -- flock /tmp/wge-docker.lock sh <WSL path>/packages/wp-exporter/tests/run-wp.sh latest
+#   wsl -d Ubuntu -- flock /tmp/wge-docker.lock sh <WSL path>/packages/wp-exporter/tests/run-wp.sh min
+#
+# latest: the official wordpress:php8.3-apache (WordPress 7.2) with Yoast SEO, Contact Form 7 and ACF.
+# min:    WordPress 6.0 on php:7.4 (PHP's built-in server; no ZipArchive, so the zip is PclZip's).
+# A third argument adds that many more posts (the large site's test); the WXR files are then split at the
+# plugin's own size, else at 4 posts so that the small site is split too.
+#
+# What it needs, fetched beforehand (never into Git): the Docker images wordpress:php8.3-apache,
+# wordpress:cli (only its WP-CLI is used), php:7.4, mariadb:11, php:8.3-apache; and, unpacked under
+# packages/server/data/wp-exporter-downloads/<name>/x/: WordPress 6.0 and the three plugins from
+# WordPress.org. Its WordPress listens on 127.0.0.1 only (8792 or 8793), cannot reach the network through
+# WordPress (WP_HTTP_BLOCK_EXTERNAL), and is removed at the end. The passwords are made for the run and
+# kept in packages/server/data/wp-exporter-test/<mode>/secrets.json (outside Git).
+#
+# Steps: install WordPress, the synthetic theme (theme/) and content (seed.php); the visitor's HTML of four
+# pages before and after the plugin is activated (must be the same); the export through the screen
+# (e2e.py, Playwright on Windows), WGE's check of the zip and of each WXR file (check-export.mjs,
+# wxr-preflight.php); the temporary files after the download, an hour later (the scheduled clean-up),
+# after deactivation and after deletion.
+
+set -eu
+MODE="${1:-latest}"
+MORE="${2:-0}"
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
+DL="$ROOT/packages/server/data/wp-exporter-downloads"
+DATA="$ROOT/packages/server/data/wp-exporter-test/$MODE"
+case "$MODE" in
+	latest) PORT=8792 ;;
+	min) PORT=8793 ;;
+	*) echo "usage: run-wp.sh latest|min [more posts]"; exit 2 ;;
+esac
+NET="wge-wpx-$MODE"
+DB="wge-wpx-db-$MODE"
+WP="wge-wpx-wp-$MODE"
+URL="http://127.0.0.1:$PORT"
+FAILED=0
+fail() { echo "FAIL $*"; FAILED=$((FAILED + 1)); }
+ok() { echo "ok   $*"; }
+stop() {
+	# What WordPress and PHP said, kept for after the run (outside Git).
+	if [ -d "$DATA" ]; then
+		docker exec "$WP" sh -c 'cat /var/www/html/wp-content/debug.log 2>/dev/null' > "$DATA/debug.log" 2>/dev/null || true
+		docker logs "$WP" > "$DATA/server.log" 2>&1 || true
+	fi
+	docker rm -f "$WP" "$DB" >/dev/null 2>&1 || true
+	docker network rm "$NET" >/dev/null 2>&1 || true
+}
+trap stop EXIT
+stop
+rm -rf "$DATA"
+mkdir -p "$DATA/out"
+secret() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24; }
+PW=$(secret)
+DBPW=$(secret)
+EPW=$(secret)
+XPW=$(secret)
+printf '{"user":"admin","password":"%s","editorPassword":"%s","exporterPassword":"%s"}\n' "$PW" "$EPW" "$XPW" > "$DATA/secrets.json"
+chmod 600 "$DATA/secrets.json"
+
+echo "== $MODE: starting WordPress at $URL"
+docker network create "$NET" >/dev/null
+docker run -d --name "$DB" --network "$NET" --pull never -e MARIADB_ROOT_PASSWORD="$DBPW" -e MARIADB_DATABASE=wp -e MARIADB_USER=wp -e MARIADB_PASSWORD="$DBPW" mariadb:11 >/dev/null
+docker run --rm --pull never --entrypoint cat wordpress:cli /usr/local/bin/wp > "$DATA/wp-cli.phar"
+i=0
+until docker exec "$DB" healthcheck.sh --connect >/dev/null 2>&1; do
+	i=$((i + 1))
+	[ "$i" -gt 90 ] && { echo "the database did not start"; exit 1; }
+	sleep 1
+done
+
+CONFIG="define('WP_HTTP_BLOCK_EXTERNAL', true); define('AUTOMATIC_UPDATER_DISABLED', true); define('WP_AUTO_UPDATE_CORE', false); define('DISABLE_WP_CRON', true); define('WP_MAX_MEMORY_LIMIT', '128M'); define('WP_DEBUG_DISPLAY', false); define('WP_DEBUG_LOG', true);"
+set -- -v "$ROOT/packages/wp-exporter:/var/www/html/wp-content/plugins/wge-exporter:ro" \
+	-v "$HERE/theme/wge-sample-classic:/var/www/html/wp-content/themes/wge-sample-classic:ro" \
+	-v "$HERE/mu-plugin:/var/www/html/wp-content/mu-plugins:ro" \
+	-v "$DATA/wp-cli.phar:/opt/wp-cli.phar:ro" \
+	-v "$HERE:/opt/tests:ro"
+if [ "$MODE" = latest ]; then
+	for p in wordpress-seo contact-form-7 advanced-custom-fields; do
+		set -- "$@" -v "$DL/$p/x/$p:/var/www/html/wp-content/plugins/$p:ro"
+	done
+	docker run -d --name "$WP" --network "$NET" -p "127.0.0.1:$PORT:80" --pull never \
+		-e WORDPRESS_DB_HOST="$DB" -e WORDPRESS_DB_USER=wp -e WORDPRESS_DB_PASSWORD="$DBPW" -e WORDPRESS_DB_NAME=wp \
+		-e WORDPRESS_DEBUG=1 -e WORDPRESS_CONFIG_EXTRA="$CONFIG" "$@" wordpress:php8.3-apache >/dev/null
+	wpc() { docker exec -u 33:33 "$WP" php -d memory_limit=512M /opt/wp-cli.phar --path=/var/www/html "$@"; }
+else
+	printf 'FROM php:7.4\nRUN docker-php-ext-install mysqli >/dev/null\n' | docker build -q --pull=false -t wge-wpx-php74 - >/dev/null
+	docker run -d --name "$WP" --network "$NET" -p "127.0.0.1:$PORT:80" --pull never \
+		-v "$DL/wordpress-6.0/x/wordpress:/src:ro" "$@" wge-wpx-php74 \
+		sh -c 'mkdir -p /var/www/html && cp -r /src/. /var/www/html/ && exec php -d memory_limit=128M -d max_execution_time=30 -S 0.0.0.0:80 -t /var/www/html /opt/tests/router.php' >/dev/null
+	wpc() { docker exec "$WP" php -d memory_limit=512M /opt/wp-cli.phar --allow-root --path=/var/www/html "$@"; }
+	i=0
+	until docker exec "$WP" test -e /var/www/html/wp-settings.php; do
+		i=$((i + 1))
+		[ "$i" -gt 60 ] && { echo "WordPress 6.0 was not copied"; exit 1; }
+		sleep 1
+	done
+	docker exec -i "$WP" php /opt/wp-cli.phar --allow-root --path=/var/www/html config create --dbname=wp --dbuser=wp --dbpass="$DBPW" --dbhost="$DB" --skip-check --extra-php >/dev/null <<EOF
+$CONFIG
+EOF
+	wpc config set WP_DEBUG true --raw >/dev/null
+fi
+i=0
+until [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/wp-login.php" || true)" != "000" ]; do
+	i=$((i + 1))
+	[ "$i" -gt 90 ] && { echo "WordPress did not answer"; exit 1; }
+	sleep 1
+done
+
+echo "== installing the synthetic site"
+wpc core install --url="$URL" --title="合成の商店" --admin_user=admin --admin_password="$PW" --admin_email=admin@example.com --skip-email >/dev/null
+echo "WordPress $(wpc core version), PHP $(docker exec "$WP" php -r 'echo PHP_VERSION;'), ZipArchive: $(docker exec "$WP" php -r 'echo class_exists("ZipArchive") ? "yes" : "no";')"
+wpc theme activate wge-sample-classic >/dev/null
+if [ "$MODE" = latest ]; then
+	wpc plugin activate wordpress-seo contact-form-7 advanced-custom-fields >/dev/null
+fi
+wpc eval-file /opt/tests/seed.php "$EPW" "$XPW" "$MORE" > "$DATA/seed.json"
+[ "$MORE" -eq 0 ] && wpc option update wge_test_chunk_items 4 >/dev/null
+echo "seeded: $(cat "$DATA/seed.json")"
+
+# A visitor's HTML of four pages, before and after the plugin is activated: the same, byte for byte.
+wpc eval 'echo home_url( "/" ), "\n", get_permalink( get_page_by_path( "company" ) ), "\n", get_category_link( get_category_by_slug( "news" )->term_id ), "\n"; $p = get_posts( array( "numberposts" => 1, "orderby" => "date", "order" => "ASC" ) ); echo get_permalink( $p[0] ), "\n";' > "$DATA/urls.txt"
+n=0
+while read -r u; do
+	n=$((n + 1))
+	curl -s "$u" > "$DATA/before-$n.html"
+done < "$DATA/urls.txt"
+wpc plugin activate wge-exporter >/dev/null
+n=0
+same=0
+while read -r u; do
+	n=$((n + 1))
+	curl -s "$u" > "$DATA/after-$n.html"
+	if cmp -s "$DATA/before-$n.html" "$DATA/after-$n.html" && [ -s "$DATA/after-$n.html" ]; then same=$((same + 1)); else fail "a visitor's HTML changed: $u"; fi
+	grep -q '<!-- wge:' "$DATA/after-$n.html" && fail "a visitor's page has marks: $u"
+done < "$DATA/urls.txt"
+ok "a visitor's HTML the same before and after the plugin: $same of $n pages"
+wpc cron event list --fields=hook --format=csv | grep -q '^wge_exporter_cleanup$' && ok "the clean-up is scheduled" || fail "the clean-up is not scheduled"
+
+echo "== the export through the screen (Playwright on Windows)"
+WIN_OUT=$(wslpath -w "$DATA/out")
+if python.exe -P "$(wslpath -w "$HERE/e2e.py")" --base "$URL" --secrets "$(wslpath -w "$DATA/secrets.json")" --out "$WIN_OUT" --mode "$MODE"; then
+	ok "the export, WGE's check of the zip, the marks, who may not"
+else
+	fail "e2e.py (see $DATA/out/results.json)"
+fi
+left=$(docker exec "$WP" sh -c 'ls -d /tmp/wge-export-* 2>/dev/null | wc -l')
+[ "$left" -eq 0 ] && ok "no temporary files after the download" || fail "$left job folders left after the download"
+
+if ls "$DATA/out/extracted/content/"wxr-*.xml >/dev/null 2>&1; then
+	echo "== WGE's import check of each WXR file (php:8.3-apache)"
+	if docker run --rm --pull never -v "$ROOT/packages:/w/packages:ro" -v "$DATA/out:/out:ro" -w /w php:8.3-apache \
+		sh -c 'php -d error_reporting=-1 -d display_errors=1 packages/wp-exporter/tests/wxr-preflight.php /w/packages /out/extracted/content/wxr-*.xml'; then
+		ok "every WXR file passes WGE's import check"
+	else
+		fail "a WXR file is refused by WGE's import check"
+	fi
+fi
+
+echo "== the temporary files"
+NEWJOB='$j = WGE_Exporter_Job::create( array( "pages" => array() ) ); if ( is_wp_error( $j ) ) { exit( 1 ); } echo $j->dir;'
+dir=$(wpc eval --user=admin "$NEWJOB")
+mode=$(docker exec "$WP" stat -c %a "$dir")
+[ "$mode" = 700 ] && ok "a job's folder is 700 ($dir)" || fail "a job's folder is $mode"
+wpc eval 'WGE_Exporter_Job::cleanup();' >/dev/null
+docker exec "$WP" test -d "$dir" && ok "a new job is kept by the clean-up" || fail "a new job was removed by the clean-up"
+wpc eval '$jobs = get_option( "wge_exporter_jobs" ); foreach ( $jobs as $id => $j ) { $jobs[ $id ]["created"] -= 2 * HOUR_IN_SECONDS; } update_option( "wge_exporter_jobs", $jobs, false );' >/dev/null
+wpc cron event run wge_exporter_cleanup >/dev/null
+docker exec "$WP" test -d "$dir" && fail "a job of two hours ago is left after the scheduled clean-up" || ok "the scheduled clean-up removes a job of two hours ago"
+dir=$(wpc eval --user=admin "$NEWJOB")
+wpc plugin deactivate wge-exporter >/dev/null
+docker exec "$WP" test -d "$dir" && fail "a job is left after deactivation" || ok "deactivation removes the jobs"
+wpc cron event list --fields=hook --format=csv | grep -q '^wge_exporter_cleanup$' && fail "the clean-up is still scheduled after deactivation" || ok "deactivation unschedules the clean-up"
+stray=/tmp/wge-export-0123456789abcdefghijklmnopqrstuv
+wpc eval "wp_mkdir_p( '$stray' );" >/dev/null
+wpc option update wge_exporter_jobs '{"0123456789abcdefghijklmnopqrstuv":{"user":1,"created":1,"dir":"x"}}' --format=json >/dev/null
+wpc plugin uninstall wge-exporter --skip-delete >/dev/null
+docker exec "$WP" test -d "$stray" && fail "a job's folder is left after deletion" || ok "deletion (uninstall.php) removes the jobs' folders"
+[ -z "$(wpc option get wge_exporter_jobs 2>/dev/null || true)" ] && ok "deletion removes the option" || fail "the option is left after deletion"
+
+echo "== PHP's notices of the plugin (WP_DEBUG_LOG and the server's log)"
+{ docker exec "$WP" sh -c 'cat /var/www/html/wp-content/debug.log 2>/dev/null' || true; docker logs "$WP" 2>&1 || true; } | grep -E 'PHP (Warning|Notice|Deprecated|Fatal error|Parse error)' | grep 'plugins/wge-exporter/' > "$DATA/php-notices.txt" || true
+[ -s "$DATA/php-notices.txt" ] && fail "PHP said something of the plugin (see php-notices.txt)" || ok "PHP said nothing of the plugin"
+
+echo "== $MODE: $FAILED failed"
+[ "$FAILED" -eq 0 ]

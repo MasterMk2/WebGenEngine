@@ -1,0 +1,8 @@
+/* The export screen (assets/admin.js). The page being measured is shown at half its size: the
+   measuring reads the page at its own width, whatever the screen shows. */
+.wge-exporter .notice.inline { max-width: 60em; }
+.wge-exporter .wge-progress { min-height: 1.5em; margin: 0.5em 0; }
+.wge-exporter .wge-frames { width: 640px; max-width: 100%; height: 406px; overflow: hidden; border: 1px solid #c3c4c7; background: #fff; }
+.wge-exporter .wge-frames:empty { display: none; }
+.wge-exporter .wge-frames iframe { border: 0; transform: scale(0.5); transform-origin: 0 0; }
+.wge-exporter .wge-result ul { list-style: disc; margin-left: 2em; }
