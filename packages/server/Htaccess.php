@@ -29,6 +29,10 @@ final class Htaccess
      */
     public const SITE_NOSNIFF = "# A browser takes each file for the type it is served as, never for another it may look like.\n"
         . "<IfModule mod_headers.c>\nHeader unset X-Content-Type-Options\nHeader always set X-Content-Type-Options nosniff\n</IfModule>\n";
+    /** Old addresses sent on with 301 in the site's block at most (as Redirects::MAX_LINES, redirects.md §4). */
+    public const MAX_REDIRECTS = 1_000;
+    /** An address in one of those lines at most, in bytes: the block stays far under 1 MB (Integrity::readText). */
+    public const MAX_REDIRECT_PATH = 400;
 
     /**
      * WebGenEngine's own folder and its data: nothing is given out, wherever the folder is put.
@@ -86,8 +90,15 @@ final class Htaccess
      * its own in the other table, which the "unset" empties, so there is one, never two. Apache keeps
      * the two tables apart, so the order of the lines does not matter there; "unset" comes first for
      * a server that reads them as one list from the top, which then gives one as well.
+     *
+     * $redirects (Api::redirectLines, redirects.md §4): old addresses the site had, each [from, to] as
+     * paths from the host's root, sent on with 301. Each matches its own address only (RedirectMatch,
+     * "^...$": a Redirect would take every address below it too, a page of the site's among them), a
+     * folder's with or without its last "/". mod_alias, never mod_rewrite (standalone.md §8.2).
+     *
+     * @param list<array{0: string, 1: string}> $redirects
      */
-    public static function site(?string $notFound = null): string
+    public static function site(?string $notFound = null, array $redirects = []): string
     {
         if ($notFound !== null && preg_match(self::NOT_FOUND, $notFound) !== 1) {
             throw new \InvalidArgumentException('the page for addresses not found must be /<folders>/404.html, in plain names');
@@ -96,6 +107,7 @@ final class Htaccess
             '# The published site: pages and files only, no script runs here.',
             'Options -Indexes',
             ...($notFound === null ? [] : ['# An address the site does not have shows its own page for that.', 'ErrorDocument 404 ' . $notFound]),
+            ...self::redirectLines($redirects),
             '<FilesMatch ' . self::SCRIPTS . '>',
             'Require all denied',
             '</FilesMatch>',
@@ -104,6 +116,58 @@ final class Htaccess
             '</FilesMatch>',
             ...explode("\n", rtrim(self::SITE_NOSNIFF, "\n")),
         ]);
+    }
+
+    /**
+     * The lines of the old addresses (site()): a comment, then one RedirectMatch each, in the order
+     * given. Each address is a path from the host's root of plain names (letters, digits, . _ ~ -,
+     * none starting with "."), at most MAX_REDIRECT_PATH bytes; an old one is never "/" alone. Anything
+     * else is refused, as the page for addresses not found is: these come from a file someone sent.
+     *
+     * @param list<array{0: string, 1: string}> $redirects
+     * @return list<string>
+     */
+    private static function redirectLines(array $redirects): array
+    {
+        if ($redirects === []) {
+            return [];
+        }
+        if (count($redirects) > self::MAX_REDIRECTS) {
+            throw new \InvalidArgumentException('at most ' . self::MAX_REDIRECTS . ' old addresses are written');
+        }
+        $lines = ['# Addresses the site had before go on to where they are now.'];
+        foreach ($redirects as $r) {
+            [$from, $to] = is_array($r) && array_is_list($r) && count($r) === 2 ? $r : [null, null];
+            if (!is_string($from) || !is_string($to) || $from === '/' || !self::redirectPath($from) || !self::redirectPath($to)) {
+                throw new \InvalidArgumentException('an old address and where it goes must be paths of plain names');
+            }
+            // "." is the one character of these that means more in a pattern.
+            $pattern = str_replace('.', '\.', str_ends_with($from, '/') ? substr($from, 0, -1) : $from) . (str_ends_with($from, '/') ? '/?' : '');
+            $lines[] = 'RedirectMatch 301 ^' . $pattern . '$ ' . $to;
+        }
+        return $lines;
+    }
+
+    private static function redirectPath(string $path): bool
+    {
+        return strlen($path) <= self::MAX_REDIRECT_PATH && preg_match('#^/(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*/)*(?:[A-Za-z0-9_~-][A-Za-z0-9._~-]*)?$#D', $path) === 1;
+    }
+
+    /**
+     * The old addresses in a site's block as site() writes them, read back ([from, to] each, in their
+     * order): the security status writes the block again from them and compares (Security.php). A
+     * line of another form is not one of them, so the block then differs from what WebGenEngine writes.
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    public static function redirectsIn(string $block): array
+    {
+        $out = [];
+        preg_match_all('/^RedirectMatch 301 \^(\S+?)(\/\?)?\$ (\S+)\r?$/m', $block, $m, PREG_SET_ORDER);
+        foreach ($m as $line) {
+            $out[] = [str_replace('\.', '.', $line[1]) . ($line[2] !== '' ? '/' : ''), $line[3]];
+        }
+        return $out;
     }
 
     /** $current with the block in place of the one it had, or after its own lines. */
@@ -154,14 +218,18 @@ final class Htaccess
      * "operator") when the block is in place. False keeps the one the block has (where the pages are
      * not known: --add-admin); null, none.
      *
+     * $redirects (Api::redirectLines) puts the old addresses' 301 lines in the block (site(),
+     * redirects.md §4); false keeps those the block has, as $notFound does.
+     *
      * $hadBlock: the block was there once and was taken away (Security::siteHadBlock(); security-status.md
      * §4.8): written again whatever scripts are there now, as when its mark is left (§4.7 N2). Callers
      * pass it by name.
      *
      * @param list<string> $skip
+     * @param list<array{0: string, 1: string}>|false $redirects
      * @return array{state: string, scripts?: list<string>, notFound?: string}
      */
-    public static function ensureSite(string $dir, bool|string $mode, array $skip = [], string|false|null $notFound = null, bool $hadBlock = false): array
+    public static function ensureSite(string $dir, bool|string $mode, array $skip = [], string|false|null $notFound = null, array|false $redirects = [], bool $hadBlock = false): array
     {
         if ($mode === false) {
             return ['state' => 'off'];
@@ -187,12 +255,21 @@ final class Htaccess
             // The block's lines with CRLF as LF: an FTP client's text mode must not lose the page.
             $notFound = preg_match('/^ErrorDocument 404 (\S+)$/m', str_replace("\r\n", "\n", self::inside($current)), $m) === 1 && preg_match(self::NOT_FOUND, $m[1]) === 1 ? $m[1] : null;
         }
+        if ($redirects === false) {
+            $redirects = self::redirectsIn(str_replace("\r\n", "\n", self::inside($current)));
+            try {
+                self::site(null, $redirects);
+            } catch (\InvalidArgumentException) {
+                // Lines that are not as WebGenEngine writes them are not kept.
+                $redirects = [];
+            }
+        }
         if ($notFound === null) {
-            return ['state' => self::write($dir, self::site())];
+            return ['state' => self::write($dir, self::site(null, $redirects))];
         }
         // The operator's own ErrorDocument stays theirs: the block says nothing of it then.
         $operator = preg_match(self::OWN_NOT_FOUND, self::outside($current)) === 1;
-        $state = self::write($dir, self::site($operator ? null : $notFound));
+        $state = self::write($dir, self::site($operator ? null : $notFound, $redirects));
         return ['state' => $state] + (in_array($state, ['written', 'kept'], true) ? ['notFound' => $operator ? 'operator' : 'block'] : []);
     }
 

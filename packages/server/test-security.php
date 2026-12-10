@@ -748,8 +748,10 @@ $samples = [
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
     // The media list (media.md) and a blog's categories and tags (taxonomy.md).
     ['GET', '/api/media'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/terms'], ['POST', '/api/terms'], ['POST', '/api/pages/nopage/terms'],
-    // Taking a WordPress export in (wp-import.md).
-    ['GET', '/api/import'], ['POST', '/api/import'],
+    // Taking a WordPress export in (wp-import.md), a block theme's header and footer (theme-import.md §11),
+    // and the old addresses sent on (redirects.md).
+    ['GET', '/api/import'], ['POST', '/api/import'], ['GET', '/api/import/theme-parts'], ['POST', '/api/import/theme-parts'],
+    ['GET', '/api/redirects'], ['POST', '/api/redirects/delete'],
     // One's own e-mail notices, and how this server sends (mail.md §12.2).
     ['GET', '/api/notices'], ['POST', '/api/notices/address'], ['GET', '/api/notices/mail'],
     // Passkeys (passkey.md §3): signing in with one, one's own, and an admin taking someone's off.
@@ -1673,7 +1675,7 @@ unlink("{$siteR3}/.htaccess");
 put("{$siteR3}/shell.php", '<?php');
 $si = $siteItemL($sec3);
 $had = $try('R3 the site had the block', static fn (): bool => $sec3->siteHadBlock());
-$written = Htaccess::ensureSite($siteR3, 'auto', [], null, $had === true);
+$written = Htaccess::ensureSite($siteR3, 'auto', [], null, hadBlock: $had === true);
 check(($si['state'] ?? null) === 'removed' && ($si['level'] ?? null) === 'alert' && ($si['scripts'] ?? null) === ['shell.php'] && $had === true && ($written['state'] ?? null) === 'written' && Integrity::block((string) @file_get_contents("{$siteR3}/.htaccess")) === $ours, 'R3 the .htaccess taken away and a script put there: told of as taken away, and written again on the next publish: ' . json_encode([$si, $had, $written]));
 file_put_contents("{$siteR3}/.htaccess", "# the server's own\n");
 check(($siteItemL($sec3)['state'] ?? null) === 'removed', 'R3 the block\'s lines alone taken away: the same');
@@ -1682,8 +1684,8 @@ put("{$siteR3b}/form.php", '<?php');
 $r3b = new Integrity($h3, $p3, $d3, $siteR3b, $now, db: PageStore::openDatabase('sqlite::memory:'));
 $r3b->check('screen');
 check(($siteItemL(new Security($accounts, $cron, $backups, $r3b, ['siteDir' => $siteR3b, 'siteHtaccess' => 'auto'] + $setup, $now))['state'] ?? null) === 'skipped', 'R3 a site that never had the block (scripts of its own from the first): skipped, a notice, as before');
-$sources = (string) file_get_contents(__DIR__ . '/Standalone.php') . (string) file_get_contents(__DIR__ . '/standalone-entry.php');
-check(substr_count($sources, 'siteHadBlock()') >= 5, 'R3 every publish and the command line hand whether the site had the block to the writing of it: ' . substr_count($sources, 'siteHadBlock()'));
+$entrySource = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
+check(str_contains((string) file_get_contents(__DIR__ . '/Standalone.php'), 'hadBlock: $this->security?->siteHadBlock()') && substr_count($entrySource, '$security->siteHadBlock()') >= 3, 'R3 every publish (the screen\'s, cron\'s, --rebuild, an import) hands whether the site had the block to the writing of it: ' . substr_count($entrySource, '$security->siteHadBlock()'));
 
 // R4 (medium): .htaccess, .user.ini and php.ini in the folders below the site's: kept by their path
 // and bytes at the first check, any change told of (with their lines), and accepted as they are.

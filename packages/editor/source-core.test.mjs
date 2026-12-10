@@ -66,6 +66,10 @@ test('what is said of each file: the parser\'s line and column, as the editor sa
   assert.equal(itemNote({ state: 'refused', reason: 'moved', kind: 'page', fileAddress: 'news.html', path: 'index.html' }).startsWith('ファイルの名前（/news.html）と、書き込み先のページのアドレス（/）が違います。'), true);
   assert.equal(itemNote({ state: 'refused', reason: 'moved', kind: 'page', fileAddress: 'price/index.html', path: 'fees/index.html' }).startsWith('ファイルの名前（/price/）と、書き込み先のページのアドレス（/fees/）が違います。'), true);
   assert.match(itemNote({ state: 'kept', reason: 'unused', kind: 'media' }), /使われていない画像・PDF/);
+  // The source's <!-- --> is a コメント, as the parser's refusals call it (wording.md §3.6), written so that
+  // it is not read as a blog's comments.
+  assert.match(itemNote({ state: 'kept', reason: 'unused', kind: 'media' }), /<!-- --> のコメント/);
+  assert.doesNotMatch(itemNote({ state: 'kept', reason: 'unused', kind: 'media' }), /注釈/);
   assert.match(itemNote({ state: 'refused', reason: 'too-many-new', kind: 'page' }), /もう一度同じ zip/);
   assert.equal(itemNote({ state: 'change', kind: 'page', meta: ['title', 'path'] }), 'manifest.json のタイトル・アドレスはインポートでは変更しません。編集画面で変更してください');
   assert.match(itemNote({ state: 'refused', reason: 'id', kind: 'post' }), /記事の名前/);

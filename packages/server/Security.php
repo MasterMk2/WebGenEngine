@@ -334,7 +334,8 @@ final class Security
     private function siteItem(): array
     {
         $mode = $this->setup['siteHtaccess'] ?? 'auto';
-        $item = self::siteState((string) ($this->setup['siteDir'] ?? ''), $mode, $this->setup['siteSkip'] ?? []);
+        $redirects = $this->setup['redirectLines'] ?? null;
+        $item = self::siteState((string) ($this->setup['siteDir'] ?? ''), $mode, $this->setup['siteSkip'] ?? [], $redirects instanceof \Closure ? $redirects : null);
         if ($mode !== false && in_array($item['state'], ['skipped', 'missing'], true) && $this->siteHadBlock()) {
             $item['level'] = 'alert';
             $item['state'] = 'removed';
@@ -357,9 +358,14 @@ final class Security
      * section that may not hold (Integrity::outsideProblems; the site's redirects are its own). Read
      * only, and only so far: the block is written when something is published.
      *
+     * $redirects gives the old addresses' 301 lines as the database has them (Api::redirectLines,
+     * redirects.md §4): each line in the block must be one of them (else the block is changed). Asked
+     * only when the block has any. Without it, the lines are only read back.
+     *
      * @param list<string> $skip
+     * @param (\Closure(): list<array{0: string, 1: string}>)|null $redirects
      */
-    public static function siteState(string $dir, bool|string $mode, array $skip): array
+    public static function siteState(string $dir, bool|string $mode, array $skip, ?\Closure $redirects = null): array
     {
         $item = ['id' => 'site-scripts', 'mode' => $mode === true ? 'always' : ($mode === false ? 'never' : 'auto')];
         if ($mode === false) {
@@ -377,7 +383,7 @@ final class Security
         }
         $block = Integrity::block($text);
         if ($block !== null) {
-            if (!self::siteBlockIsOurs($block)) {
+            if (!self::siteBlockIsOurs($block, $redirects)) {
                 return $item + ['level' => 'alert', 'state' => 'changed'];
             }
             $outside = Integrity::outsideProblems($text, false);
@@ -400,17 +406,39 @@ final class Security
     /**
      * Whether the site's block is the one WebGenEngine writes, with or without its page for addresses
      * not found, or the one it wrote before nosniff (2026-12-10), which the next publish writes again
-     * (standalone.md §8.2): its scripts are refused all the same.
+     * (standalone.md §8.2): its scripts are refused all the same. With the old addresses it sends on
+     * (redirects.md §4), read back and written again: a line not as WebGenEngine writes it (another
+     * site's address, a pattern of its own) makes the block another. And with $redirects (the
+     * database's), each of those lines must be one the database has: a line of the same form added by
+     * whoever can write the .htaccess makes the block another too. A line the database has that the
+     * block lacks (added since the block was last written, as an import may) is not a change; the
+     * next publish writes it.
      */
-    private static function siteBlockIsOurs(string $block): bool
+    private static function siteBlockIsOurs(string $block, ?\Closure $redirects = null): bool
     {
         $notFound = preg_match('/^ErrorDocument 404 (\S+)$/m', $block, $m) === 1 ? $m[1] : null;
+        $lines = Htaccess::redirectsIn($block);
         try {
-            $ours = (string) Integrity::block(Htaccess::site($notFound));
-            return $block === $ours || $block === str_replace(Htaccess::SITE_NOSNIFF, '', $ours);
+            $ours = (string) Integrity::block(Htaccess::site($notFound, $lines));
         } catch (\InvalidArgumentException) {
             return false;
         }
+        if ($block !== $ours && $block !== str_replace(Htaccess::SITE_NOSNIFF, '', $ours)) {
+            return false;
+        }
+        if ($redirects === null || $lines === []) {
+            return true;
+        }
+        $known = [];
+        foreach ($redirects() as $r) {
+            $known[$r[0] . "\0" . $r[1]] = true;
+        }
+        foreach ($lines as [$from, $to]) {
+            if (!isset($known[$from . "\0" . $to])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // The editor and the site apart (the advised way), or on one origin; there, whether the operator let
