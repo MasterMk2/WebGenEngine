@@ -35,7 +35,10 @@ final class Renderer
     private const FONT_STYLESHEET = '{^https://[a-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~:/?#@!$&()*+,;=%-]*$}D';
     /** One stylesheet, or a list of up to four: the operator's and a design's (design.md §3). */
     private const MAX_FONT_STYLESHEETS = 4;
-    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics'];
+    private const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'structuredData'];
+    /** Structured data (rendering.md §5.1): a date of schema.org, a day or a time with its offset. */
+    private const ISO_DATE = '/^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?$/D';
+    private const MAX_CRUMBS = 8;
     /** Search Console's token (rendering.md §5): the content of its google-site-verification tag, a
      *  SHA-256 in base64url, 43 letters, digits, "-" and "_". */
     private const VERIFICATION = '/^[A-Za-z0-9_-]{43}$/D';
@@ -600,7 +603,7 @@ final class Renderer
     /**
      * @param array<string, mixed> $head the description and the page's address for search and
      *   sharing (rendering.md §5): description, url and image (absolute), type ("website" or
-     *   "article"), siteName
+     *   "article"), siteName, and the rest of §5's table (structuredData: §5.1)
      * @param Document|null $header,$footer the site's header and footer (site.md §5), around <main>
      */
     public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = []): string
@@ -620,7 +623,7 @@ final class Renderer
             '<meta name="viewport" content="width=device-width, initial-scale=1">',
             ...$policy,
             '<title>' . self::escapeText($title) . '</title>',
-            ...$this->headLines($title, $head),
+            ...$this->headLines($title, $head, $lang),
             // The theme's fonts, before the site's own stylesheet (rendering.md §4).
             ...array_map(static fn (string $href): string => '<link rel="stylesheet" href="' . self::escapeAttr($href) . '">', (array) ($this->theme()['font']['stylesheet'] ?? [])),
             '<link rel="stylesheet" href="' . self::escapeAttr($stylesheetHref) . '">',
@@ -732,6 +735,114 @@ final class Renderer
     }
 
     /**
+     * Structured data (rendering.md §5.1): {type: "WebSite"} for the site's top page, or
+     * {type: "BlogPosting", datePublished, dateModified?, breadcrumb?} for a post, the breadcrumb
+     * the pages above it ({name, url}, the page itself added last). The rest comes from the head and the page.
+     */
+    private static function structuredDataOk(mixed $v): bool
+    {
+        if (!is_array($v) || $v === [] || array_is_list($v)) {
+            return false;
+        }
+        $type = $v['type'] ?? null;
+        if ($type === 'WebSite') {
+            return count($v) === 1;
+        }
+        if ($type !== 'BlogPosting' || array_diff(array_map('strval', array_keys($v)), ['type', 'datePublished', 'dateModified', 'breadcrumb']) !== []) {
+            return false;
+        }
+        if (!is_string($v['datePublished'] ?? null) || preg_match(self::ISO_DATE, $v['datePublished']) !== 1) {
+            return false;
+        }
+        if (array_key_exists('dateModified', $v) && (!is_string($v['dateModified']) || preg_match(self::ISO_DATE, $v['dateModified']) !== 1)) {
+            return false;
+        }
+        if (!array_key_exists('breadcrumb', $v)) {
+            return true;
+        }
+        $crumbs = $v['breadcrumb'];
+        if (!is_array($crumbs) || $crumbs === [] || !array_is_list($crumbs) || count($crumbs) > self::MAX_CRUMBS) {
+            return false;
+        }
+        foreach ($crumbs as $c) {
+            if (!is_array($c) || count($c) !== 2 || !is_string($c['name'] ?? null) || $c['name'] === '' || !is_string($c['url'] ?? null) || preg_match(self::ABSOLUTE_URL, $c['url']) !== 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** @var array<string, string>|null what jsonString writes for each character it escapes */
+    private static ?array $jsonEscapes = null;
+
+    /**
+     * A string in JSON, written here so that JS writes the same bytes. "<", ">" and "&" are escapes
+     * too, so no value can end the script or open a comment in it; so are U+2028 and U+2029.
+     */
+    private static function jsonString(string $s): string
+    {
+        if (self::$jsonEscapes === null) {
+            $escapes = ['"' => '\\"', '\\' => '\\\\', '<' => '\\u003c', '>' => '\\u003e', '&' => '\\u0026', "\u{2028}" => '\\u2028', "\u{2029}" => '\\u2029'];
+            for ($i = 0; $i < 0x20; $i++) {
+                $escapes[chr($i)] = sprintf('\\u%04x', $i);
+            }
+            self::$jsonEscapes = $escapes;
+        }
+        return '"' . strtr($s, self::$jsonEscapes) . '"';
+    }
+
+    /**
+     * An object from [key, value written already] pairs, in their order.
+     *
+     * @param list<array{0: string, 1: string}> $pairs
+     */
+    private static function jsonObject(array $pairs): string
+    {
+        return '{' . implode(',', array_map(static fn (array $p): string => self::jsonString($p[0]) . ':' . $p[1], $pairs)) . '}';
+    }
+
+    /**
+     * The page's structured data (rendering.md §5.1), each item a <script type="application/ld+json">
+     * of one line. The values are the head's and the page's own: its title, address, description,
+     * picture and site name, and the page's language.
+     *
+     * @return list<string>
+     */
+    private static function structuredLines(string $title, string $lang, array $head): array
+    {
+        $d = $head['structuredData'];
+        $s = self::jsonString(...);
+        $ld = static fn (string $type, array $pairs): string => '<script type="application/ld+json">' . self::jsonObject([['@context', $s('https://schema.org')], ['@type', $s($type)], ...$pairs]) . '</script>';
+        if ($d['type'] === 'WebSite') {
+            if (!is_string($head['siteName'] ?? null) || $head['siteName'] === '') {
+                return [];
+            }
+            return [$ld('WebSite', [['name', $s($head['siteName'])], ['url', $s($head['url'])], ['inLanguage', $s($lang)]])];
+        }
+        $post = [['headline', $s($title)]];
+        if (is_string($head['description'] ?? null) && $head['description'] !== '') {
+            $post[] = ['description', $s($head['description'])];
+        }
+        if (is_string($head['image'] ?? null)) {
+            $post[] = ['image', $s($head['image'])];
+        }
+        $post[] = ['datePublished', $s($d['datePublished'])];
+        if (isset($d['dateModified'])) {
+            $post[] = ['dateModified', $s($d['dateModified'])];
+        }
+        array_push($post, ['inLanguage', $s($lang)], ['url', $s($head['url'])]);
+        $lines = [$ld('BlogPosting', $post)];
+        if (isset($d['breadcrumb'])) {
+            $items = [];
+            foreach ([...$d['breadcrumb'], ['name' => $title, 'url' => $head['url']]] as $i => $c) {
+                $items[] = self::jsonObject([['@type', $s('ListItem')], ['position', (string) ($i + 1)], ['name', $s($c['name'])], ['item', $s($c['url'])]]);
+            }
+            $lines[] = $ld('BreadcrumbList', [['itemListElement', '[' . implode(',', $items) . ']']]);
+        }
+        return $lines;
+    }
+
+    /**
      * The same page in other languages (i18n.md §3): a list of {lang, href}, href absolute, each
      * language once; "x-default" names the page for any other language. Empty is none.
      */
@@ -754,7 +865,7 @@ final class Renderer
     }
 
     /** @return list<string> */
-    private function headLines(string $title, array $head): array
+    private function headLines(string $title, array $head, string $lang): array
     {
         $has = static fn (string $k): bool => array_key_exists($k, $head) && $head[$k] !== null;
         foreach (array_merge(self::HEAD_KEYS, array_keys($head)) as $k) {
@@ -773,6 +884,7 @@ final class Renderer
                 'robots' => $v === 'noindex',
                 'verification' => is_string($v) && preg_match(self::VERIFICATION, $v) === 1,
                 'analytics' => self::analyticsOk($v),
+                'structuredData' => self::structuredDataOk($v),
                 default => is_string($v),
             };
             if (!$ok) {
@@ -818,6 +930,10 @@ final class Renderer
             $lines[] = $meta('property', 'og:image', $head['image']);
         }
         $lines[] = $meta('name', 'twitter:card', $has('image') ? 'summary_large_image' : 'summary');
+        // Structured data needs the address too, and is for search engines: none on a page not for them.
+        if ($has('structuredData') && !$has('robots')) {
+            array_push($lines, ...self::structuredLines($title, $lang, $head));
+        }
         return [...$lines, ...$last];
     }
 
