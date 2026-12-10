@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "locations": [
+    {
+      "location": "primary",
+      "label": "ヘッダーのメニュー",
+      "menu": 2
+    }
+  ],
+  "menus": [
+    {
+      "id": 2,
+      "name": "ヘッダー",
+      "items": [
+        {
+          "id": 20,
+          "parent": 0,
+          "order": 1,
+          "title": "ホーム",
+          "url": "https://kobo.example.com/",
+          "type": "custom"
+        },
+        {
+          "id": 21,
+          "parent": 0,
+          "order": 2,
+          "title": "製品",
+          "url": "https://kobo.example.com/products/",
+          "type": "post_type"
+        },
+        {
+          "id": 22,
+          "parent": 21,
+          "order": 3,
+          "title": "木の器",
+          "url": "https://kobo.example.com/products/bowls/",
+          "type": "post_type"
+        },
+        {
+          "id": 23,
+          "parent": 0,
+          "order": 4,
+          "title": "ブログ",
+          "url": "https://kobo.example.com/blog/",
+          "type": "post_type"
+        },
+        {
+          "id": 24,
+          "parent": 0,
+          "order": 5,
+          "title": "会社案内",
+          "url": "https://kobo.example.com/about/",
+          "type": "post_type"
+        }
+      ]
+    }
+  ]
+}

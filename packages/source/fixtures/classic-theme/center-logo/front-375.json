@@ -1,0 +1,382 @@
+{
+ "version": 1,
+ "viewport": 375,
+ "page": "front",
+ "url": "https://bakery.example.com/",
+ "media": [
+  "(max-width: 782px)",
+  "(min-width: 783px)"
+ ],
+ "body": {
+  "key": "0",
+  "tag": "body",
+  "cls": "home",
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 375,
+   "h": 900
+  },
+  "s": {
+   "display": "block",
+   "textAlign": "start",
+   "fontSize": "16px",
+   "fontWeight": "400",
+   "fontFamily": "\"Hiragino Mincho ProN\", serif",
+   "lineHeight": "27.2px",
+   "color": "rgb(61, 43, 31)",
+   "backgroundColor": "rgb(245, 240, 232)"
+  },
+  "kids": [
+   {
+    "key": "0/0",
+    "tag": "div",
+    "id": "page",
+    "cls": "site",
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 375,
+     "h": 900
+    },
+    "kids": [
+     {
+      "key": "0/0/0",
+      "tag": "header",
+      "cls": "site-header",
+      "rect": {
+       "x": 0,
+       "y": 0,
+       "w": 375,
+       "h": 140
+      },
+      "s": {
+       "backgroundColor": "rgb(255, 255, 255)",
+       "paddingTop": "13px",
+       "paddingBottom": "13px"
+      },
+      "kids": [
+       {
+        "key": "0/0/0/0",
+        "tag": "div",
+        "cls": "site-branding",
+        "rect": {
+         "x": 87.5,
+         "y": 13,
+         "w": 200,
+         "h": 70
+        },
+        "s": {
+         "textAlign": "center"
+        },
+        "kids": [
+         {
+          "key": "0/0/0/0/0",
+          "tag": "p",
+          "cls": "site-title",
+          "rect": {
+           "x": 87.5,
+           "y": 13,
+           "w": 200,
+           "h": 36
+          },
+          "s": {
+           "fontSize": "28px",
+           "fontWeight": "700",
+           "lineHeight": "36px"
+          },
+          "kids": [
+           {
+            "key": "0/0/0/0/0/0",
+            "tag": "a",
+            "attrs": {
+             "href": "https://bakery.example.com/"
+            },
+            "rect": {
+             "x": 123.5,
+             "y": 13,
+             "w": 128,
+             "h": 36
+            },
+            "s": {
+             "display": "inline"
+            },
+            "text": "山のパン屋"
+           }
+          ]
+         },
+         {
+          "key": "0/0/0/0/1",
+          "tag": "p",
+          "cls": "site-description",
+          "rect": {
+           "x": 87.5,
+           "y": 49,
+           "w": 200,
+           "h": 22
+          },
+          "s": {
+           "fontSize": "14px",
+           "lineHeight": "22px",
+           "color": "rgb(136, 136, 136)"
+          },
+          "text": "毎朝焼いています"
+         }
+        ]
+       },
+       {
+        "key": "0/0/0/1",
+        "tag": "nav",
+        "cls": "main-navigation",
+        "rect": {
+         "x": 165.5,
+         "y": 93,
+         "w": 44,
+         "h": 44
+        },
+        "kids": [
+         {
+          "key": "0/0/0/1/0",
+          "tag": "button",
+          "cls": "menu-toggle",
+          "attrs": {
+           "aria-controls": "primary-menu",
+           "aria-expanded": "false",
+           "type": "button"
+          },
+          "rect": {
+           "x": 165.5,
+           "y": 93,
+           "w": 44,
+           "h": 44
+          },
+          "s": {
+           "display": "inline-block",
+           "color": "rgb(255, 255, 255)",
+           "backgroundColor": "rgb(166, 90, 46)"
+          },
+          "text": "メニュー"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/1",
+      "tag": "main",
+      "id": "primary",
+      "cls": "site-main",
+      "rect": {
+       "x": 0,
+       "y": 140,
+       "w": 375,
+       "h": 260
+      },
+      "kids": [
+       {
+        "key": "0/0/1/1",
+        "tag": "section",
+        "cls": "intro",
+        "rect": {
+         "x": 0,
+         "y": 140,
+         "w": 375,
+         "h": 260
+        },
+        "s": {
+         "paddingTop": "48px",
+         "paddingBottom": "48px"
+        },
+        "kids": [
+         {
+          "key": "0/0/1/1/0",
+          "tag": "div",
+          "cls": "container",
+          "rect": {
+           "x": 16,
+           "y": 188,
+           "w": 343,
+           "h": 164
+          },
+          "kids": [
+           {
+            "key": "0/0/1/1/0/0",
+            "tag": "h2",
+            "rect": {
+             "x": 16,
+             "y": 188,
+             "w": 343,
+             "h": 40
+            },
+            "s": {
+             "fontSize": "28px",
+             "fontWeight": "700",
+             "lineHeight": "40px",
+             "textAlign": "center"
+            },
+            "text": "焼きたてのパン"
+           },
+           {
+            "key": "0/0/1/1/0/1",
+            "tag": "p",
+            "rect": {
+             "x": 16,
+             "y": 244,
+             "w": 343,
+             "h": 28
+            },
+            "s": {
+             "textAlign": "center"
+            },
+            "text": "毎朝 6 時から焼いています。"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/2",
+      "tag": "footer",
+      "cls": "site-footer",
+      "rect": {
+       "x": 0,
+       "y": 400,
+       "w": 375,
+       "h": 500
+      },
+      "s": {
+       "color": "rgb(245, 240, 232)",
+       "backgroundColor": "rgb(61, 43, 31)",
+       "paddingTop": "48px",
+       "paddingBottom": "48px"
+      },
+      "kids": [
+       {
+        "key": "0/0/2/0",
+        "tag": "div",
+        "cls": "footer-widgets",
+        "rect": {
+         "x": 16,
+         "y": 448,
+         "w": 343,
+         "h": 336
+        },
+        "kids": [
+         {
+          "key": "0/0/2/0/0",
+          "tag": "section",
+          "cls": "widget",
+          "rect": {
+           "x": 16,
+           "y": 448,
+           "w": 343,
+           "h": 96
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/0/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 16,
+             "y": 448,
+             "w": 343,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "お店について"
+           }
+          ]
+         },
+         {
+          "key": "0/0/2/0/1",
+          "tag": "section",
+          "cls": "widget",
+          "rect": {
+           "x": 16,
+           "y": 568,
+           "w": 343,
+           "h": 96
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/1/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 16,
+             "y": 568,
+             "w": 343,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "営業時間"
+           }
+          ]
+         },
+         {
+          "key": "0/0/2/0/2",
+          "tag": "section",
+          "cls": "widget",
+          "rect": {
+           "x": 16,
+           "y": 688,
+           "w": 343,
+           "h": 96
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/2/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 16,
+             "y": 688,
+             "w": 343,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "最近の投稿"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/0/2/1",
+        "tag": "div",
+        "cls": "site-info",
+        "rect": {
+         "x": 16,
+         "y": 832,
+         "w": 343,
+         "h": 20
+        },
+        "s": {
+         "textAlign": "center",
+         "fontSize": "12px",
+         "lineHeight": "20px"
+        },
+        "text": "© 2026 山のパン屋"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

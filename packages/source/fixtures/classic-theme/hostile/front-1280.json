@@ -1,0 +1,441 @@
+{
+ "version": 1,
+ "viewport": 1280,
+ "page": "front",
+ "url": "https://shop.example.com/",
+ "media": [],
+ "truncated": true,
+ "body": {
+  "key": "0",
+  "tag": "body",
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 600
+  },
+  "s": {
+   "display": "block",
+   "textAlign": "start",
+   "fontSize": "16px",
+   "fontWeight": "400",
+   "fontFamily": "sans-serif",
+   "lineHeight": "24px",
+   "color": "rgb(17, 17, 17)",
+   "backgroundColor": "rgb(255, 255, 255)"
+  },
+  "kids": [
+   {
+    "key": "0/0",
+    "tag": "header",
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 1280,
+     "h": 120
+    },
+    "s": {
+     "paddingTop": "24px",
+     "paddingBottom": "24px"
+    },
+    "kids": [
+     {
+      "key": "0/0/0",
+      "tag": "p",
+      "cls": "site-title",
+      "rect": {
+       "x": 90,
+       "y": 24,
+       "w": 300,
+       "h": 40
+      },
+      "s": {
+       "fontSize": "24px",
+       "lineHeight": "40px"
+      },
+      "kids": [
+       {
+        "key": "0/0/0/0",
+        "tag": "a",
+        "attrs": {
+         "href": "https://shop.example.com.evil.example/"
+        },
+        "rect": {
+         "x": 90,
+         "y": 24,
+         "w": 300,
+         "h": 40
+        },
+        "s": {
+         "display": "inline"
+        },
+        "text": "<b>危険</b> & \"引用\""
+       }
+      ]
+     },
+     {
+      "key": "0/0/1",
+      "tag": "nav",
+      "rect": {
+       "x": 700,
+       "y": 24,
+       "w": 490,
+       "h": 40
+      },
+      "kids": [
+       {
+        "key": "0/0/1/0",
+        "tag": "ul",
+        "rect": {
+         "x": 700,
+         "y": 24,
+         "w": 490,
+         "h": 40
+        },
+        "s": {
+         "display": "flex",
+         "columnGap": "30px"
+        },
+        "kids": [
+         {
+          "key": "0/0/1/0/0",
+          "tag": "li",
+          "rect": {
+           "x": 700,
+           "y": 30,
+           "w": 60,
+           "h": 28
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/0/0",
+            "tag": "a",
+            "attrs": {
+             "href": "https://shop.example.com/"
+            },
+            "rect": {
+             "x": 700,
+             "y": 30,
+             "w": 60,
+             "h": 28
+            },
+            "s": {
+             "display": "inline"
+            },
+            "text": "ホーム"
+           }
+          ]
+         },
+         {
+          "key": "0/0/1/0/1",
+          "tag": "li",
+          "rect": {
+           "x": 790,
+           "y": 30,
+           "w": 40,
+           "h": 28
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/1/0",
+            "tag": "a",
+            "attrs": {
+             "href": "javascript:alert(1)"
+            },
+            "rect": {
+             "x": 790,
+             "y": 30,
+             "w": 40,
+             "h": 28
+            },
+            "s": {
+             "display": "inline"
+            },
+            "text": "悪い"
+           }
+          ]
+         },
+         {
+          "key": "0/0/1/0/2",
+          "tag": "li",
+          "rect": {
+           "x": 860,
+           "y": 30,
+           "w": 70,
+           "h": 28
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/2/0",
+            "tag": "a",
+            "attrs": {
+             "href": "#top"
+            },
+            "rect": {
+             "x": 860,
+             "y": 30,
+             "w": 70,
+             "h": 28
+            },
+            "s": {
+             "display": "inline"
+            },
+            "text": "ページ内"
+           }
+          ]
+         },
+         {
+          "key": "0/0/1/0/3",
+          "tag": "li",
+          "rect": {
+           "x": 960,
+           "y": 30,
+           "w": 50,
+           "h": 28
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/3/0",
+            "tag": "a",
+            "attrs": {
+             "href": "mailto:info@example.com"
+            },
+            "rect": {
+             "x": 960,
+             "y": 30,
+             "w": 50,
+             "h": 28
+            },
+            "s": {
+             "display": "inline"
+            },
+            "text": "メール"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/2",
+      "tag": "form",
+      "cls": "search-form",
+      "rect": {
+       "x": 90,
+       "y": 72,
+       "w": 300,
+       "h": 24
+      },
+      "kids": [
+       {
+        "key": "0/0/2/0",
+        "tag": "input",
+        "attrs": {
+         "type": "search"
+        },
+        "rect": {
+         "x": 90,
+         "y": 72,
+         "w": 240,
+         "h": 24
+        }
+       },
+       {
+        "key": "0/0/2/1",
+        "tag": "button",
+        "attrs": {
+         "type": "submit"
+        },
+        "rect": {
+         "x": 334,
+         "y": 72,
+         "w": 56,
+         "h": 24
+        },
+        "text": "検索"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "key": "0/1",
+    "tag": "div",
+    "id": "content",
+    "rect": {
+     "x": 0,
+     "y": 120,
+     "w": 1280,
+     "h": 360
+    },
+    "kids": [
+     {
+      "key": "0/1/0",
+      "tag": "main",
+      "id": "primary",
+      "rect": {
+       "x": 90,
+       "y": 120,
+       "w": 1100,
+       "h": 360
+      },
+      "kids": [
+       {
+        "key": "0/1/0/0",
+        "tag": "div",
+        "cls": "entry-content",
+        "rect": {
+         "x": 90,
+         "y": 140,
+         "w": 1100,
+         "h": 300
+        },
+        "marks": [
+         {
+          "at": 0,
+          "mark": "content"
+         },
+         {
+          "at": 1,
+          "mark": "/menu"
+         },
+         {
+          "at": 4,
+          "mark": "/content"
+         }
+        ],
+        "kids": [
+         {
+          "key": "0/1/0/0/0",
+          "tag": "p",
+          "rect": {
+           "x": 90,
+           "y": 140,
+           "w": 1100,
+           "h": 24
+          },
+          "text": "危ない\u0007文字 --> <!-- & <script>alert(1)</script>"
+         },
+         {
+          "key": "0/1/0/0/1",
+          "tag": "img",
+          "attrs": {
+           "src": "https://shop.example.com/img/a-->b.png",
+           "alt": "\"引用\" & <タグ>"
+          },
+          "rect": {
+           "x": 90,
+           "y": 180,
+           "w": 400,
+           "h": 200
+          }
+         },
+         {
+          "key": "0/1/0/0/2",
+          "tag": "p",
+          "rect": {
+           "x": 90,
+           "y": 396,
+           "w": 1100,
+           "h": 40
+          },
+          "kids": [
+           {
+            "key": "0/1/0/0/2/0",
+            "tag": "a",
+            "cls": "button",
+            "attrs": {
+             "href": "javascript:void(0)"
+            },
+            "rect": {
+             "x": 90,
+             "y": 396,
+             "w": 160,
+             "h": 40
+            },
+            "s": {
+             "display": "inline-block",
+             "color": "rgb(255, 255, 255)",
+             "backgroundColor": "rgb(11, 87, 208)",
+             "paddingTop": "8px",
+             "paddingRight": "24px",
+             "paddingBottom": "8px",
+             "paddingLeft": "24px",
+             "borderRadius": "4px"
+            },
+            "text": "ボタン"
+           }
+          ]
+         },
+         {
+          "key": "0/1/0/0/3",
+          "tag": "span",
+          "cls": "screen-reader-text",
+          "rect": {
+           "x": -10000,
+           "y": 140,
+           "w": 1,
+           "h": 1
+          },
+          "s": {
+           "display": "inline",
+           "position": "absolute"
+          },
+          "text": "読み上げ用"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "key": "0/2",
+    "tag": "footer",
+    "rect": {
+     "x": 0,
+     "y": 480,
+     "w": 1280,
+     "h": 120
+    },
+    "s": {
+     "backgroundColor": "rgb(240, 240, 240)",
+     "backgroundImage": "url(\"https://shop.example.com/bg.png\")",
+     "paddingTop": "16px",
+     "paddingBottom": "16px"
+    },
+    "kids": [
+     {
+      "key": "0/2/0",
+      "tag": "iframe",
+      "attrs": {
+       "src": "https://www.google.com/maps/embed?pb=1"
+      },
+      "rect": {
+       "x": 90,
+       "y": 496,
+       "w": 400,
+       "h": 60
+      }
+     },
+     {
+      "key": "0/2/1",
+      "tag": "p",
+      "rect": {
+       "x": 90,
+       "y": 566,
+       "w": 1100,
+       "h": 20
+      },
+      "s": {
+       "fontSize": "14px",
+       "lineHeight": "20px"
+      },
+      "text": "© 2026 <shop>"
+     }
+    ]
+   }
+  ]
+ }
+}
