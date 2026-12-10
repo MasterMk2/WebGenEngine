@@ -76,6 +76,60 @@ add_action(
 	100
 );
 
+// A plugin or theme that keeps the address it was asked for before the migration plugin takes the
+// measuring's arguments out (read on init before it, as a cache or share plugin may), and writes links
+// with it whoever is signed in: only the export screen's second line (admin.js, clean()) can take them
+// out. The address itself, a share link with it encoded once and twice, a link of this site with
+// arguments named like nonces, the log-in page and an admin page.
+$GLOBALS['wge_test_early_here'] = '';
+add_action(
+	'init',
+	static function () {
+		if ( isset( $_GET['wge_measure'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$GLOBALS['wge_test_early_here'] = home_url( add_query_arg( null, null ) );
+		}
+	},
+	0
+);
+add_action(
+	'wp_footer',
+	static function () {
+		$here = $GLOBALS['wge_test_early_here'];
+		if ( '' === $here ) {
+			return;
+		}
+		echo '<p class="wge-test-early">';
+		echo '<a href="' . esc_url( $here ) . '">here</a> ';
+		echo '<a href="' . esc_url( 'https://share.example.com/?u=' . rawurlencode( $here ) ) . '">share</a> ';
+		echo '<a href="' . esc_url( 'https://share.example.com/?u=' . rawurlencode( rawurlencode( $here ) ) ) . '">share twice</a> ';
+		echo '<a href="' . esc_url( home_url( '/?wge_fav=1&security=abc123def4&my_nonce=def456abc7' ) ) . '">favourite</a> ';
+		echo '<a href="' . esc_url( wp_login_url( home_url( '/' ) ) ) . '">log in</a> ';
+		echo '<a href="' . esc_url( admin_url( 'profile.php' ) ) . '">profile</a>';
+		echo '</p>';
+	},
+	100
+);
+
+// What the export screen asks of the server, before and after, in the debug log ("wge-test:"): to see
+// what became of a closed tab's cancel.
+add_action(
+	'wp_ajax_wge_exporter',
+	static function () {
+		$count = static function () {
+			return count( (array) glob( untrailingslashit( get_temp_dir() ) . '/wge-export-*', GLOB_ONLYDIR ) );
+		};
+		$what  = ( isset( $_POST['do'] ) ? sanitize_key( wp_unslash( $_POST['do'] ) ) : '' ) . ' ' . ( isset( $_POST['job'] ) ? substr( sanitize_key( wp_unslash( $_POST['job'] ) ), 0, 6 ) : '-' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		error_log( 'wge-test: ' . $what . ' user ' . get_current_user_id() . ' folders ' . $count() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		add_action(
+			'shutdown',
+			static function () use ( $what, $count ) {
+				error_log( 'wge-test: ' . $what . ' done, folders ' . $count() . ', response ' . http_response_code() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			}
+		);
+	},
+	0
+);
+
 // For an administrator, what the tests look at from the browser's side: the files of the current user's
 // job (their addresses), how many job folders there are, and the option that breaks a WXR file.
 add_action(

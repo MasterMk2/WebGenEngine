@@ -142,6 +142,10 @@ wp_update_nav_menu_item( $wge_main, 0, array( 'menu-item-object-id' => $wge_out[
 wp_update_nav_menu_item( $wge_main, 0, array( 'menu-item-object-id' => $wge_out['contact'], 'menu-item-object' => 'page', 'menu-item-type' => 'post_type', 'menu-item-status' => 'publish' ) );
 $wge_footer = wp_create_nav_menu( 'フッター' );
 wp_update_nav_menu_item( $wge_footer, 0, array( 'menu-item-object-id' => $wge_out['contact'], 'menu-item-object' => 'page', 'menu-item-type' => 'post_type', 'menu-item-status' => 'publish' ) );
+// A custom link of javascript: (WordPress's own screen takes the scheme out when it saves; one written
+// by a plugin or an old import is kept): the export writes the item without its address.
+$wge_js = wp_update_nav_menu_item( $wge_footer, 0, array( 'menu-item-title' => 'スクリプト', 'menu-item-url' => home_url( '/' ), 'menu-item-status' => 'publish', 'menu-item-type' => 'custom' ) );
+update_post_meta( $wge_js, '_menu_item_url', 'javascript:void(0)' );
 set_theme_mod( 'nav_menu_locations', array( 'primary' => $wge_main, 'footer' => $wge_footer ) );
 $wge_out['menus'] = array( $wge_main, $wge_footer );
 
