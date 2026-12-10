@@ -53,6 +53,36 @@
     <div id="result-more"></div>
   </section>
 
+  <section class="wpi-section" id="theme" aria-labelledby="theme-title" hidden>
+    <h2 id="theme-title">テーマのヘッダー・フッター</h2>
+    <p class="posts-hint">WordPress のブロックテーマのフォルダにある parts フォルダの header.html・footer.html を選択すると、サイトの共通パーツ（ヘッダー・フッター）の下書きを作成します。中で使われているパーツとパターン（patterns フォルダの .php）も一緒に選択してください。公開はしません。</p>
+    <div class="form-field">
+      <label for="theme-files">テーマのファイル（.html・.php。複数選択できます）</label>
+      <input type="file" id="theme-files" multiple accept=".html,.php" aria-describedby="theme-files-note">
+      <p class="posts-hint" id="theme-files-note">選択すると、変換した結果を事前チェックします（まだ下書きは作成しません）。</p>
+    </div>
+    <p class="posts-status" id="theme-status" role="status" aria-live="polite"></p>
+    <div class="wpi-section" id="theme-check" hidden>
+      <h3 class="wpi-sub" id="theme-check-title" tabindex="-1">事前チェック</h3>
+      <ul class="wpi-summary" id="theme-summary"></ul>
+      <div class="wpi-parts" id="theme-parts"></div>
+      <h3 class="wpi-sub" id="theme-preview-title">プレビュー</h3>
+      <p class="posts-hint">変換したヘッダーとフッターを、このサイトの色・スタイルで表示しています。見た目の確認用で、プレビューの中は操作できません。</p>
+      <iframe class="wpi-preview" id="theme-preview" title="変換したヘッダーとフッターのプレビュー" inert></iframe>
+      <div id="theme-ignored"></div>
+      <div class="wpi-actions">
+        <button type="button" class="primary" id="theme-run" aria-describedby="theme-run-status">下書きとしてインポート</button>
+        <p class="posts-status" id="theme-run-status" role="status" aria-live="polite"></p>
+      </div>
+    </div>
+    <div class="wpi-section" id="theme-result" hidden>
+      <h3 class="wpi-sub" id="theme-result-title" tabindex="-1">インポートの結果</h3>
+      <ul class="wpi-summary" id="theme-result-lines"></ul>
+      <p class="posts-hint">エディタで開いて内容を確認し、問題がなければ公開してください。公開すると、サイトのすべてのページのヘッダー・フッターが変わります。</p>
+      <div class="wpi-actions wpi-open" id="theme-result-open"></div>
+    </div>
+  </section>
+
   <section class="wpi-section" id="history" aria-labelledby="history-title" hidden>
     <h2 id="history-title">過去のインポート</h2>
     <ul class="post-list" id="runs" aria-labelledby="history-title"></ul>

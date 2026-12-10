@@ -1306,3 +1306,17 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 }
 #runs li { align-items: center; }
 #runs button { min-height: 32px; }
+/* A block theme's header and footer (theme-import.md §11): each site's part, what happens to it, the preview. */
+#theme { margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.wpi-open a { display: inline-flex; align-items: center; min-height: 36px; }
+.wpi-sub:focus { outline: none; }
+.wpi-sub:focus-visible { outline: 2px solid var(--accent); }
+.wpi-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22em), 1fr)); gap: 12px; }
+.wpi-part { display: grid; gap: 6px; align-content: start; min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.wpi-part legend { padding: 0 4px; font-weight: 600; }
+.wpi-action { margin: 0; overflow-wrap: anywhere; }
+.wpi-action.problem { color: var(--danger); }
+.wpi-confirm { display: flex; align-items: flex-start; gap: 8px; min-height: 32px; font-weight: 600; cursor: pointer; }
+.wpi-confirm input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 2px 0 0; }
+.wpi-preview { display: block; width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.wpi-actions button[aria-disabled="true"] { opacity: 0.6; cursor: default; }

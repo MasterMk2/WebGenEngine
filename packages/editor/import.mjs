@@ -1,4 +1,5 @@
-// The admins' page 「WordPress からインポート」 (docs/design/wp-import.md §7): a WordPress export is
+// The admins' page 「WordPress からインポート」 (docs/design/wp-import.md §7; a block theme's header and
+// footer are its own part, theme-parts.mjs, theme-import.md §11): a WordPress export is
 // chosen, checked at once (nothing written), then taken in as drafts; the report says, page by page,
 // what to fix by hand, with the pictures' old addresses, the old and new addresses, and what was not
 // taken in. Past imports' reports open again. The server decides who may (admins) and writes; words
@@ -22,6 +23,8 @@ const ping = await call('/ping');
 if (loginNeeded(ping)) await goToLogin();
 if (enrollNeeded(ping)) await goToEnroll();
 if (ping.ok === true) showAccount(ping.account);
+// A block theme's header and footer (theme-parts.mjs): shown where the server answers for it.
+import('./theme-parts.mjs').then((m) => m.setUpThemeParts()).catch(() => {});
 
 const state = await call('/import');
 if (!state.ok) {

@@ -551,10 +551,10 @@ final class WpThemeParts
         return $name === '' ? '（名前なし）' : mb_substr($name, 0, 200);
     }
 
-    /** Bytes as the screen says them (「1 MB」). */
+    /** Bytes as the screen says them (「1 MB」, a million bytes, as the limits here are counted). */
     private static function megabytes(int $bytes): string
     {
-        return rtrim(rtrim(number_format($bytes / (1024 * 1024), 1, '.', ''), '0'), '.') . ' MB';
+        return rtrim(rtrim(number_format($bytes / 1_000_000, 1, '.', ''), '0'), '.') . ' MB';
     }
 
     private static function tooLarge(int $limit): string
