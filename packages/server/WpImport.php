@@ -117,6 +117,16 @@ final class WpImport
      * against its code (wp-import.md §12.2).
      */
     private const SEPARATORS = ['sc-dash' => '-', 'sc-ndash' => '–', 'sc-mdash' => '—', 'sc-colon' => ':', 'sc-middot' => '·', 'sc-bull' => '•', 'sc-star' => '*', 'sc-smstar' => '⋆', 'sc-pipe' => '|', 'sc-tilde' => '~', 'sc-laquo' => '«', 'sc-raquo' => '»', 'sc-lt' => '<', 'sc-gt' => '>'];
+    /** Pieces of block markup converted at once at most (/api/import/blocks, §12.3: a site's block widgets, its front page). */
+    public const MAX_BLOCKS = 100;
+    /** Why a piece of block markup is not converted (/api/import/blocks), as the import says why a page is not made. */
+    private const BLOCK_REFUSALS = [
+        'too-long' => '長すぎるため、変換できません（' . Wxr::MAX_CONTENT . ' バイトまで）。',
+        'too-big' => '再利用ブロックやギャラリーを展開すると大きすぎるため、変換できません（展開して約 4 MB・再利用ブロック 200 個まで）。',
+        'too-many' => '部品が多すぎるため、変換できません（このサーバーでは、本文の要素は %s 個まで、作成する部品と、画像の元のアドレスを書いた <!-- --> のコメントは合わせて %s 個まで）。',
+        'too-big-file' => '一度に変換するブロックが合わせて大きすぎるため、ここから後は変換していません。何回かに分けて変換してください。',
+        'unconvertible' => '変換できませんでした。',
+    ];
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -152,6 +162,9 @@ final class WpImport
         }
         if (preg_match('#^/api/import/runs/([0-9]{1,9})$#D', $target, $m) === 1) {
             return $method === 'GET' ? $this->runReport((int) $m[1]) : [405, ['ok' => false, 'reason' => 'method']];
+        }
+        if ($target === '/api/import/blocks') {
+            return $method === 'POST' ? $this->blocks($body) : [405, ['ok' => false, 'reason' => 'method']];
         }
         if ($target !== '/api/import') {
             return [404, ['ok' => false, 'reason' => 'not-found']];
@@ -223,6 +236,116 @@ final class WpImport
             return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
         } catch (\Throwable $e) {
             return self::failed($e);
+        }
+    }
+
+    /**
+     * POST /api/import/blocks ({base, items: [{key, markup}], links?}; classic-theme-import.md §7 T5,
+     * wp-import.md §12.3): block markup the migration plugin's export carries outside its WXR files (a
+     * block widget's content, the front page's content within its section mark), made the components
+     * an import makes of a post's content (WpContent::markup), for the screen to place them (a
+     * sidebar's part, the front page). Writes nothing, as the check before an import. $base is the old
+     * site's address (its links and pictures are read as the export's); with the export's table of
+     * addresses, links to its posts and pages go where they are or will be (§12.1). Within an import's
+     * limits: each piece as one post's content (Wxr::MAX_CONTENT, the elements of a page at this
+     * memory_limit, the parts and comments the format reads), all of them as a file sent from the
+     * screen (screenLimit) and the sources an import keeps (sourceBudget).
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    private function blocks(string $body): array
+    {
+        if (!Wxr::available()) {
+            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、エクスポートファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 XMLReader と DOM）。')];
+        }
+        $memory = (string) ini_get('memory_limit');
+        $limit = self::screenLimit((string) ini_get('post_max_size'), $memory);
+        $tooLarge = '変換するブロックが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。何回かに分けて変換してください。';
+        // A body over the server's post_max_size arrives empty.
+        if ($body === '') {
+            return [413, self::refusal('import-too-large', $tooLarge)];
+        }
+        $input = json_decode($body, true, 16);
+        $base = is_array($input) && is_string($input['base'] ?? null) ? rtrim($input['base'], '/') : '';
+        if (!is_array($input) || !is_array($input['items'] ?? null) || !array_is_list($input['items']) || strlen($base) > 2048 || preg_match('#^https?://[^\s/?\#]+(?:/[^\s?\#]*)?$#iD', $base) !== 1) {
+            return [400, ['ok' => false, 'reason' => 'bad-request']];
+        }
+        $total = 0;
+        foreach ($input['items'] as $it) {
+            if (!is_array($it) || !is_string($it['key'] ?? null) || $it['key'] === '' || mb_strlen($it['key']) > 100 || !mb_check_encoding($it['key'], 'UTF-8') || !is_string($it['markup'] ?? null)) {
+                return [400, ['ok' => false, 'reason' => 'bad-request']];
+            }
+            $total += strlen($it['markup']);
+        }
+        try {
+            if ($input['items'] === [] || count($input['items']) > self::MAX_BLOCKS) {
+                throw new ImportRefused(422, 'import-invalid', '一度に変換できるブロックは 1 個から ' . self::MAX_BLOCKS . ' 個までです。');
+            }
+            if ($total > $limit) {
+                throw new ImportRefused(413, 'import-too-large', $tooLarge);
+            }
+            $site = $this->api->forImport();
+            $usable = $this->usable($site);
+            if ($usable !== null) {
+                throw new ImportRefused(409, 'import-site', $usable);
+            }
+            $links = self::readLinks($input['links'] ?? null);
+            $hosts = [self::host($base)];
+            if ($links !== null && self::host($links['base']) !== $hosts[0]) {
+                throw new ImportRefused(422, 'import-invalid', 'アドレスの対応表（content/links.json）が、このエクスポートファイルと別のサイトのものです。移行用プラグインでもう一度エクスポートしてください。', ['code' => 'links-site']);
+            }
+            // Where the export's posts and pages are, or will be when their files are taken in (§12.1).
+            [$known, $knownKind] = $this->knownItems();
+            $ids = array_fill_keys($site['ids'], true);
+            $linked = $links === null ? [] : $this->linked($links['items'], [], $known, $knownKind, $site, $ids, $site['paths'], array_flip($site['paths']), [], $base, rtrim((string) parse_url($base, PHP_URL_PATH), '/'), $hosts);
+            [$map, $via] = $this->mapOf([], $linked, $base, $site);
+            $usage = ['used' => 0, 'planned' => 0, 'files' => []];
+            $this->elements = WpContent::elementsFor($memory);
+            $content = new WpContent($this->format, WpContent::sanitizerFor($this->format), [], [], self::linkToOf($map, $via, $hosts, $usage), $hosts, $base, $this->elements);
+            $budget = self::sourceBudget($memory);
+            $kept = 0;
+            $full = false;
+            $items = [];
+            $counts = ['items' => count($input['items']), 'made' => 0, 'refused' => 0, 'notes' => 0, 'images' => 0];
+            foreach ($input['items'] as $it) {
+                $reason = match (true) {
+                    $full => 'too-big-file',
+                    strlen($it['markup']) > Wxr::MAX_CONTENT => 'too-long',
+                    !mb_check_encoding($it['markup'], 'UTF-8') => 'unconvertible',
+                    default => null,
+                };
+                $made = null;
+                if ($reason === null) {
+                    try {
+                        $made = $content->markup($it['markup']);
+                    } catch (ContentTooBig $tooBig) {
+                        $reason = $tooBig->reason;
+                    } catch (\Throwable $e) {
+                        error_log('wge: block markup was not converted: ' . get_class($e) . ': ' . $e->getMessage());
+                        $reason = 'unconvertible';
+                    }
+                }
+                if ($made !== null && $kept + strlen($made['source']) > $budget) {
+                    $reason = 'too-big-file';
+                }
+                $full = $full || $reason === 'too-big-file';
+                if ($reason !== null) {
+                    $items[] = ['key' => $it['key'], 'ok' => false, 'reason' => $reason, 'message' => $reason === 'too-many' ? sprintf(self::BLOCK_REFUSALS['too-many'], number_format($this->elements), number_format((int) $this->format->schema()['limits']['nodes'])) : self::BLOCK_REFUSALS[$reason]];
+                    $counts['refused']++;
+                    continue;
+                }
+                $kept += strlen($made['source']);
+                $items[] = ['key' => $it['key'], 'ok' => true, 'source' => $made['source'], 'notes' => $made['notes'], 'images' => array_slice($made['images'], 0, self::IMAGES_LISTED), 'imageCount' => count($made['images'])];
+                $counts['made']++;
+                $counts['notes'] += count($made['notes']);
+                $counts['images'] += count($made['images']);
+            }
+            return [200, self::utf8Deep(['ok' => true, 'items' => $items, 'counts' => $counts] + ($links === null ? [] : ['links' => self::linksReport($linked, count($links['items']), $usage)]))];
+        } catch (ImportRefused $e) {
+            return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
+        } catch (\Throwable $e) {
+            error_log('wge: converting block markup failed: ' . get_class($e) . ': ' . $e->getMessage());
+            return [500, self::refusal('import-failed', 'ブロックの変換の途中でサーバーのエラーが起きたため、変換できませんでした。もう一度試しても同じなら、サーバー管理者に相談してください。')];
         }
     }
 

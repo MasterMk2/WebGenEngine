@@ -581,9 +581,14 @@ $plainSa = new Standalone($accounts, $sapi, $sdb, $packages, $sSite, ['http://12
 [$status] = $plainSa->handle('GET', '/api/import', '', $as);
 check($status === 404, 'without the importer, the way answers 404');
 // The WordPress import's own ways (the site source has an import of its own, site-export.md; a theme's
-// header and footer theirs, test-theme-parts.php).
+// header and footer theirs, test-theme-parts.php), with its block markup made components (§12.3).
 $rows = array_filter(Standalone::ROUTES, static fn (array $r): bool => str_starts_with($r[1], '#^/api/import') && !str_contains($r[1], 'theme-parts'));
-check(count($rows) === 2 && array_column(array_values($rows), 2) === ['admin', 'admin'], 'the ways in are in the table, for admins');
+check(count($rows) === 3 && array_column(array_values($rows), 2) === ['admin', 'admin', 'admin'] && Standalone::routeOf('POST', '/api/import/blocks') === ['POST', '#^/api/import/blocks$#D', 'admin'], 'the ways in are in the table, for admins');
+$blocksBody = json_encode(['base' => 'https://old.example.com', 'items' => [['key' => 'a', 'markup' => '<p>a</p>']]]);
+[$status, , $out] = $sa->handle('POST', '/api/import/blocks', $blocksBody, $as);
+check($status === 200 && (json_decode($out, true)['items'][0]['source'] ?? null) === "<Text>a</Text>\n", 'an admin converts block markup through the site on its own: ' . $status);
+[$status] = $sa->handle('POST', '/api/import/blocks', $blocksBody, $asEditor);
+check($status === 403, 'an editor cannot (403)');
 $sa = $plainSa = $accounts = null;
 
 // ------------------------------------------------- part 13: the command line
@@ -1229,7 +1234,7 @@ $said18['no kind of site'] = (string) $usable18->invoke($imp18, ['edition' => fa
 [, $empty18] = $imp18->handle('POST', '/api/import', '', 'chief');
 $said18['too large'] = (string) ($empty18['message'] ?? '');
 $open18 = array_filter($said18, static fn (string $m): bool => !str_ends_with($m, '。'));
-check(count($refusals18[1]) === 3 && $open18 === [], 'every sentence of the import the screen shows ends with 「。」 (' . count($said18) . ' of them): ' . json_encode(array_slice($open18, 0, 4), JSON_UNESCAPED_UNICODE));
+check(count($refusals18[1]) === 5 && $open18 === [], 'every sentence of the import the screen shows ends with 「。」 (' . count($said18) . ' of them): ' . json_encode(array_slice($open18, 0, 4), JSON_UNESCAPED_UNICODE));
 $imp18 = null;
 
 // ------------------------------------------------- part 19: an export split into files (content/links.json, §12.1)
@@ -1419,6 +1424,92 @@ file_put_contents($tmp . '/wxr-yoast.xml', $wxr20);
 check($code === 0 && str_contains($out, 'would make 3 drafts'), '--import-wxr --yoast --links (' . $code . ' ' . $out . $err . ')');
 [$code, , $err] = $runEntry(['--import-wxr', $tmp . '/wxr-yoast.xml', '--yoast', $p0 . '/links.json']);
 check($code === 1 && str_contains($err, 'plugins/yoast.json'), '--yoast with a file that is not Yoast\'s data: refused (' . $err . ')');
+
+// ------------------------------------------------- part 21: block markup made components (/api/import/blocks, §12.3)
+
+// A block widget of the P0 export (widgets.json's block-3), the front page's content and a post's (the
+// WXR files'), and markup made up here. Converted before anything is taken in, then the files taken in:
+// the components are those the import makes of the same content.
+$widgets21 = json_decode((string) file_get_contents($packages . '/source/fixtures/wp-export/site/widgets.json'), true, 512, JSON_THROW_ON_ERROR);
+$block21 = $widgets21['areas'][1]['widgets'][0]['settings']['content'];
+$content21 = static function (string $xml, int $id): string {
+    foreach (Wxr::fromString($xml)['items'] as $it) {
+        if ($it['id'] === $id) {
+            return $it['content'];
+        }
+    }
+    return '';
+};
+[$db21, $api21, $imp21] = $shop19('blocks');
+$tables21 = tablesOf($db21);
+$blocks21 = static function (mixed $body) use ($imp21): array {
+    [$status, $reply] = $imp21->handle('POST', '/api/import/blocks', is_string($body) ? $body : json_encode($body), 'chief');
+    return [$status, $reply];
+};
+$byKey21 = static fn (array $reply): array => array_column($reply['items'] ?? [], null, 'key');
+[$s, $r21] = $blocks21(['base' => 'https://shop.example.com/', 'links' => $links19, 'items' => [
+    ['key' => 'widget block-3', 'markup' => $block21],
+    ['key' => 'front', 'markup' => $content21($wxr1, 5)],
+    ['key' => 'post 20', 'markup' => $content21($wxr2, 20)],
+    ['key' => 'picture', 'markup' => "<!-- wp:heading {\"level\":1} -->\n<h1 class=\"wp-block-heading\">お知らせ</h1>\n<!-- /wp:heading -->\n\n<!-- wp:image -->\n<figure class=\"wp-block-image\"><a href=\"/company/\"><img src=\"/wp-content/uploads/2026/12/shop.jpg\" alt=\"店の外観\"/></a></figure>\n<!-- /wp:image -->"],
+    ['key' => 'html', 'markup' => "<!-- wp:html -->\n<p onclick=\"steal()\">営業日</p><script>alert(1)</script>\n<!-- /wp:html -->"],
+    ['key' => 'reusable', 'markup' => '<!-- wp:block {"ref":30} /-->'],
+    ['key' => 'empty', 'markup' => ''],
+]]);
+$k21 = $byKey21($r21);
+check($s === 200 && $r21['ok'] === true && array_column($r21['items'], 'key') === ['widget block-3', 'front', 'post 20', 'picture', 'html', 'reusable', 'empty'] && $r21['counts']['made'] === 7 && $r21['counts']['refused'] === 0, 'each piece converted, in the order sent: ' . json_encode($r21['counts'] ?? $r21));
+check(($k21['widget block-3']['source'] ?? null) === "<Text>営業時間は 10 時から 18 時です。</Text>\n" && $k21['widget block-3']['notes'] === [] && $k21['widget block-3']['images'] === [], 'a block widget: its paragraph, at the top level, nothing to fix');
+check(str_starts_with($k21['picture']['source'] ?? '', "<Heading level=\"2\">お知らせ</Heading>\n<!-- WordPress の画像: https://shop.example.com/wp-content/uploads/2026/12/shop.jpg -->\n<Image src=\"sample/photo.svg\" alt=\"店の外観\" href=\"/company/\" />") && kindsOf($k21['picture']) === ['heading1'] && $k21['picture']['imageCount'] === 1 && $k21['picture']['images'][0]['url'] === 'https://shop.example.com/wp-content/uploads/2026/12/shop.jpg', 'a picture: the placeholder photo, its old address above it (an address from the root read as the old site\'s), its link to a page yet to be made; a heading 1 becomes 2, said: ' . json_encode($k21['picture'] ?? null, JSON_UNESCAPED_UNICODE));
+check(str_contains($k21['html']['source'] ?? '', '<Html><p>営業日</p></Html>') && !str_contains($k21['html']['source'] ?? '', 'onclick') && !str_contains($k21['html']['source'] ?? '', 'script') && in_array('html', kindsOf($k21['html']), true), 'custom HTML: sanitized into an Html box, said');
+check(($k21['reusable']['source'] ?? null) === '' && kindsOf($k21['reusable']) === ['reusable-missing'] && ($k21['empty']['source'] ?? null) === '', 'a reusable block is not expanded (no WXR here: said); nothing, nothing');
+check($r21['links'] === ['read' => 5, 'other' => 5, 'known' => 0, 'planned' => 5, 'none' => 0, 'used' => 3, 'usedPlanned' => 3, 'laterFiles' => [1]], 'with the table, links go where the export\'s posts and pages will be: ' . json_encode($r21['links'] ?? null));
+check(tablesOf($db21) === $tables21 && (int) $db21->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0, 'nothing is written, not even a table');
+foreach ([[$wxr2, 'wxr-002.xml'], [$wxr1, 'wxr-001.xml']] as [$xml, $name]) {
+    $imp21->handle('POST', '/api/import', $sendL($xml, false, $links19, $name), 'chief');
+}
+$after21 = $byKey21($blocks21(['base' => 'https://shop.example.com', 'links' => $links19, 'items' => [['key' => 'post 20', 'markup' => $content21($wxr2, 20)]]])[1]);
+/** A page's blocks as the import made them: its Stack's, after its title (as JSON: the tree's props are objects). */
+$madeBlocks21 = static function (string $id) use ($db21, $format): string {
+    $tree = $format->toJSON($format->parse((string) $db21->query('SELECT draft_source FROM pages WHERE id = ' . $db21->quote($id))->fetchColumn()));
+    return json_encode(array_slice($tree['children'][0]['children'][0]['children'], 1), JSON_UNESCAPED_UNICODE);
+};
+$fragment21 = static fn (string $source): string => json_encode($format->toJSON($format->parse($source))['children'], JSON_UNESCAPED_UNICODE);
+check($fragment21($k21['front']['source']) === $madeBlocks21('top') && $madeBlocks21('top') !== '[]' && str_contains($k21['front']['source'], '<Button href="https://shop.example.com/contact/">お問い合わせ</Button>'), 'the front page\'s content: the same components as the import made of it: ' . $k21['front']['source']);
+$post21 = (string) $db21->query("SELECT page FROM wp_import_items WHERE wp_id = 20")->fetchColumn();
+check($fragment21($k21['post 20']['source']) === $madeBlocks21($post21) && $fragment21($after21['post 20']['source'] ?? '') === $madeBlocks21($post21) && str_contains($k21['post 20']['source'], '<Link href="/blog/'), 'a post\'s content with links to the other file: the same as the import made of it, before the files were taken in and after: ' . $k21['post 20']['source']);
+
+// What is refused: the way, the body's shape, too many or too large, one piece that cannot be made.
+check($imp21->handle('GET', '/api/import/blocks', '', 'chief')[0] === 405, 'GET: 405');
+check($blocks21('')[0] === 413 && ($blocks21('')[1]['reason'] ?? null) === 'import-too-large', 'an empty body (past post_max_size): 413');
+foreach (['not JSON' => 'x', 'no base' => ['items' => [['key' => 'a', 'markup' => '']]], 'a base that is no address' => ['base' => 'javascript:alert(1)', 'items' => [['key' => 'a', 'markup' => '']]], 'items not a list' => ['base' => 'https://shop.example.com', 'items' => ['a' => ['key' => 'a', 'markup' => '']]], 'no key' => ['base' => 'https://shop.example.com', 'items' => [['key' => '', 'markup' => '']]], 'markup not words' => ['base' => 'https://shop.example.com', 'items' => [['key' => 'a', 'markup' => 1]]]] as $what => $body) {
+    check($blocks21($body)[0] === 400, "{$what}: 400");
+}
+[$s, $none21] = $blocks21(['base' => 'https://shop.example.com', 'items' => []]);
+[$s2, $many21] = $blocks21(['base' => 'https://shop.example.com', 'items' => array_fill(0, WpImport::MAX_BLOCKS + 1, ['key' => 'a', 'markup' => ''])]);
+check($s === 422 && $s2 === 422 && str_contains($many21['message'] ?? '', (string) WpImport::MAX_BLOCKS), 'none, or more than ' . WpImport::MAX_BLOCKS . ' pieces: 422');
+[$s, $large21] = $blocks21(['base' => 'https://shop.example.com', 'items' => array_fill(0, 7, ['key' => 'a', 'markup' => str_repeat('a', 999_999)])]);
+check($s === 413 && str_ends_with($large21['message'] ?? '', '。'), 'more than the screen may send of an export, together: 413 (' . ($large21['message'] ?? '') . ')');
+[$s, $other21] = $blocks21(['base' => 'https://another.example.org', 'links' => $links19, 'items' => [['key' => 'a', 'markup' => '']]]);
+check($s === 422 && ($other21['code'] ?? null) === 'links-site', 'a table of another site than the base: 422');
+[$s, $bad21] = $blocks21(['base' => 'https://shop.example.com', 'links' => ['version' => 2] + $links19, 'items' => [['key' => 'a', 'markup' => '']]]);
+check($s === 422 && ($bad21['code'] ?? null) === 'links', 'a table that is not one: 422');
+$elements21 = WpContent::elementsFor((string) ini_get('memory_limit'));
+[$s, $mixed21] = $blocks21(['base' => 'https://shop.example.com', 'items' => [
+    ['key' => 'long', 'markup' => str_repeat('a', Wxr::MAX_CONTENT + 1)],
+    ['key' => 'many', 'markup' => str_repeat('<p>x</p>', $elements21 + 1)],
+    ['key' => 'after', 'markup' => '<p>あと</p>'],
+]]);
+$m21 = $byKey21($mixed21);
+check($s === 200 && ($m21['long']['reason'] ?? null) === 'too-long' && ($m21['many']['reason'] ?? null) === 'too-many' && ($m21['after']['source'] ?? null) === "<Text>あと</Text>\n" && $mixed21['counts']['refused'] === 2, 'a piece too long or of too many elements is not made, saying why; the next one is: ' . json_encode(array_map(static fn (array $i): ?string => $i['reason'] ?? null, $m21)));
+check(str_contains($m21['many']['message'] ?? '', number_format($elements21)), 'too many: the elements this server takes are said: ' . ($m21['many']['message'] ?? ''));
+$refusals21 = (new ReflectionClassConstant(WpImport::class, 'BLOCK_REFUSALS'))->getValue();
+check(count($refusals21) === 5 && array_filter($refusals21, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'why a piece is not converted, each a sentence that ends (wording.md §3.6)');
+// A site that cannot take an export in cannot have its blocks converted either.
+$edDb21 = PageStore::openDatabase('sqlite::memory:');
+$edApi21 = new Api($edDb21, $tmp . '/blocks-edition', $format, $renderer, $now, site: new Site('合成の祭', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
+[$s] = (new WpImport($edDb21, $edApi21, $format, now: $now))->handle('POST', '/api/import/blocks', json_encode(['base' => 'https://shop.example.com', 'items' => [['key' => 'a', 'markup' => '<p>a</p>']]]), 'chief');
+check($s === 409, 'an edition: 409');
+[$db21, $api21, $imp21, $edDb21, $edApi21] = [null, null, null, null, null];
 
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
