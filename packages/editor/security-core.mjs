@@ -86,13 +86,8 @@ export function itemWords(item, now, thisYear = null) {
     }
     case 'site-scripts': {
       const title = '公開サイトのフォルダ';
-      // The lines outside the block changed from those accepted (§4.8): said first where nothing else
-      // is wrong, else after what the item says.
-      if (item.lines && item.state === 'ok') return { title, text: `公開サイトのフォルダの .htaccess で、WebGenEngine の設定の外の行が、確認済みの内容から変更されています。${LINES_TODO}` };
-      if (item.lines) {
-        const base = itemWords({ ...item, lines: undefined }, now, thisYear);
-        return { title, text: `${base.text}また、WebGenEngine の設定の外の行が、確認済みの内容から変更されています（下の一覧）。` };
-      }
+      // The block was there once and is gone (§4.8): taken away, not kept out for the site's own scripts.
+      if (item.state === 'removed') return { title, text: `公開サイトのフォルダの .htaccess から、スクリプトを実行しない WebGenEngine の設定が削除されています${item.scripts?.length > 0 ? `（フォルダにあるスクリプト: ${item.scripts.join('、')}${item.many ? ' など' : ''}）` : ''}。次に何かを公開すると書き直されます。心当たりが無ければ、サーバー管理者に確認してください。スクリプトを動かす必要があるときは、サーバー管理者に設定を変更してもらってください（設定名: settings.php の siteHtaccess）。` };
       if (item.state === 'off') return { title, text: 'サーバー管理者の設定（settings.php の siteHtaccess: false）で、公開サイトのフォルダの .htaccess に、スクリプトを実行しない設定を書き込んでいません。そのフォルダに置かれた PHP などは実行されます。' };
       if (item.state === 'missing') return { title, text: '公開サイトのフォルダの .htaccess に、スクリプトを実行しない設定がありません。次に何かを公開すると書き込まれます。' };
       if (item.state === 'changed') return { title, text: '公開サイトのフォルダの .htaccess にある WebGenEngine の設定が書き換えられているか、読み取れません。次に何かを公開すると書き直されます。心当たりが無ければ、サーバー管理者に確認してください。' };
@@ -167,7 +162,20 @@ export function findingWords(f) {
     case 'outside':
       return { what: `WebGenEngine の設定の外に、ほかのファイルを実行させたり、設定を効かなくしたりする行があります（${detailWords(f.detail)}）`, todo: 'サーバーの管理画面で PHP の設定を変えたときに書かれることもあります。心当たりが無ければ、サーバー管理者にその行を削除してもらってください。' };
     case 'outside-changed':
-      return { what: 'WebGenEngine の設定の外の行が、確認済みの内容から変更されています', todo: LINES_TODO };
+      return {
+        what: f.lines?.otherFolder
+          ? '公開サイトのフォルダの場所が、確認済みの内容を記録したときと違います'
+          : 'WebGenEngine の設定の外の行が、確認済みの内容から変更されています',
+        todo: f.lines?.otherFolder
+          ? 'サーバー管理者が公開サイトのフォルダを移したのであれば、内容を確認してから「確認済みにする」を押してください。心当たりが無ければ、サーバー管理者に settings.php の siteDir を確認してもらってください。'
+          : LINES_TODO,
+      };
+    case 'configs-changed':
+      return { what: '公開サイトのフォルダの中の設定ファイル（.htaccess・.user.ini・php.ini）が、確認済みの内容から変更されています', todo: 'ファイルを PHP などとして実行させたり、見えるようにしたりできるファイルです。内容に心当たりがあれば「確認済みにする」を押してください。心当たりが無ければ、サーバー管理者に確認してもらってください。' };
+    case 'outside-unchecked':
+      return { what: '確認済みの内容を読み取れない（または記録できない）ため、変更を確認できませんでした', todo: 'サーバー管理者に、データのフォルダのデータベースの書き込み権限を確認してもらってください。' };
+    case 'site-missing':
+      return { what: '公開サイトのフォルダが見つかりません（確認済みの内容は、別の場所のフォルダについて記録したものです）', todo: 'この状態では、公開サイトのフォルダの .htaccess は確認していません。サーバー管理者に settings.php の siteDir を確認してもらってください。' };
     case 'unchecked':
       return { what: '編集画面の公開フォルダを確認できません', todo: 'このサーバーでは、編集画面の公開フォルダの場所が分かりませんでした。そのフォルダの確認は行っていません。' };
     case 'settings':
@@ -266,54 +274,87 @@ export function moveRefusal(reason, q = null, restoring = false) {
  */
 export const refusalReloads = (reason, restoring = false) => ['no-finding', 'no-quarantine', 'occupied'].includes(reason) || (reason === 'no-folder' && !restoring);
 
+/** What they are compared with: the first check, or who took them as checked and when. */
+const againstWords = (accepted, thisYear) => {
+  if (accepted?.at == null) return '確認済みの内容を読み取れなかったため、いまの内容をすべて変更として表示しています。';
+  return accepted.by ? `${when(accepted.at, thisYear)} に ${accepted.by} が確認済みにした内容と比べています。` : `${when(accepted.at, thisYear)} の最初の確認のときの内容と比べています。`;
+};
+
 /**
- * The lines outside the block that changed (§4.8), for the list under the item: what they are
- * compared with, whether only their order changed, and the headings of the lines added and taken
- * away with how many are not shown. `lines`: the server's { added, addedCount, removed,
- * removedCount, moved, accepted: { at, by } }, or, for too many lines to compare one by one,
- * { many, lineCount, acceptedLineCount, accepted }.
+ * When the change cannot be taken as checked here (not all of it is shown): what to do, with the
+ * command for the server administrator. `scope`: public, site or site-configs.
  */
-export function linesWords(lines, thisYear = null) {
-  const at = lines.accepted?.at;
-  const by = lines.accepted?.by;
-  const more = (count, shown) => (count > shown ? `ほかに ${count - shown} 行あります。` : '');
+export const notShownWords = (scope) => `変更が多いか長いため、この画面ではすべてを表示できず、確認済みにできません。サーバー管理者に内容を確認してもらい、問題が無ければ確認済みにしてもらってください（詳細: php index.php --accept-htaccess ${scope}）。`;
+
+/** Where a line added or taken away is: 「12 行目（WebGenEngine の設定の後ろ）」「WebGenEngine の設定の前の 3 行目にあった行」. */
+export function lineAtWords(c, added) {
+  const side = c.side === 'before' ? '前' : '後ろ';
+  return added ? `${c.line} 行目（WebGenEngine の設定の${side}）` : `WebGenEngine の設定の${side}の ${c.line} 行目にあった行`;
+}
+
+/**
+ * The lines outside the block that changed (§4.8), for the list under the finding: what they are
+ * compared with, the headings of the lines added and taken away, how many are not shown, and what
+ * to do when not all is shown. `lines`: the server's { added: [{ side, line, text }], addedCount,
+ * removed, removedCount, acceptable, otherFolder?, accepted: { at, by } }, or, for too many lines to
+ * compare one by one, { many, lineCount, acceptedLineCount, acceptable: false, accepted }.
+ */
+export function linesWords(lines, scope, thisYear = null) {
+  const more = (count, shown) => (count > shown ? `ほかに ${count - shown} 行あります（表示していません）。` : '');
   return {
-    against: at == null
-      ? '確認済みの内容を読み取れなかったため、いまある行をすべて表示しています。'
-      : by ? `${when(at, thisYear)} に ${by} が確認済みにした内容と比べています。` : `${when(at, thisYear)} の最初の確認のときの内容と比べています。`,
-    many: lines.many ? `行が多いため（いま ${lines.lineCount} 行、確認済みの内容は ${lines.acceptedLineCount} 行）、追加・削除された行は表示していません。サーバー管理者に、.htaccess の内容を確認してもらってください。` : null,
-    moved: lines.moved ? '行の順番が変わっています（追加・削除された行はありません）。' : null,
+    against: againstWords(lines.accepted, thisYear),
+    many: lines.many ? `行が多いため（いま ${lines.lineCount} 行、確認済みの内容は ${lines.acceptedLineCount} 行）、追加・削除された行は表示していません。` : null,
+    folder: lines.otherFolder ? (lines.addedCount === 0 && lines.removedCount === 0 ? '行は確認済みの内容と同じです。' : null) : null,
     added: lines.addedCount > 0 ? `追加された行（${lines.addedCount} 行）` : null,
-    addedMore: more(lines.addedCount, lines.added?.length ?? 0),
+    addedMore: more(lines.addedCount ?? 0, lines.added?.length ?? 0),
     removed: lines.removedCount > 0 ? `削除された行（${lines.removedCount} 行）` : null,
-    removedMore: more(lines.removedCount, lines.removed?.length ?? 0),
+    removedMore: more(lines.removedCount ?? 0, lines.removed?.length ?? 0),
+    notShown: lines.acceptable === false ? notShownWords(scope) : null,
   };
 }
 
-/** What the window asks before the lines outside the block are taken as checked (§4.8). */
+/**
+ * The site's other .htaccess, .user.ini and php.ini that changed (§4.8): what they are compared
+ * with, the headings of the files added, changed and taken away, what a file not shown is, and what
+ * to do when not all is shown. `configs`: the server's { added: [{ path, lines? , state? }],
+ * addedCount, changed, changedCount, removed: [{ path }], removedCount, acceptable, accepted }.
+ */
+export function configsWords(configs, thisYear = null) {
+  return {
+    against: againstWords(configs.accepted, thisYear),
+    added: configs.addedCount > 0 ? `追加されたファイル（${configs.addedCount} 個）` : null,
+    changed: configs.changedCount > 0 ? `変更されたファイル（${configs.changedCount} 個。いまの内容）` : null,
+    removed: configs.removedCount > 0 ? `削除されたファイル（${configs.removedCount} 個）` : null,
+    state: (s) => ({ link: 'リンク（別の場所を指すファイル）のため、内容は表示できません。', special: 'ふつうのファイルではないため、内容は表示できません。', unreadable: '読み取れないため、内容は表示できません。' })[s] ?? '',
+    notShown: configs.acceptable === false ? notShownWords('site-configs') : null,
+  };
+}
+
+/** What the window asks before a change is taken as checked (§4.8): all of it is on the screen. */
 export function acceptQuestion(f) {
   return {
-    title: 'この内容を確認済みにしますか？',
+    title: 'この変更を確認済みにしますか？',
     lines: [
-      placeWords(f),
-      'いま表示している行を、確認済みの内容として記録します。以後は、この内容から変更されたときに表示されます。',
-      'サーバー管理者が書いた行か、サーバーの管理画面が書き込んだ行であることを確認してから押してください。',
+      f.path ? placeWords(f) : `${PLACE_WORDS[f.scope] ?? f.scope}の中の設定ファイル`,
+      '画面に表示しているすべての変更を、確認済みとして記録します。以後は、いまの内容から変更されたときに表示されます。',
+      'サーバー管理者が書いたものか、サーバーの管理画面が書き込んだものであることを確認してから押してください。',
       'ファイルを PHP などとして実行させる行は、確認済みにしても引き続き表示されます。',
     ],
   };
 }
 
-/** Why taking the lines as checked was refused, in words; null when the server's own words should be used. */
-export function acceptRefusal(reason) {
+/** Why taking a change as checked was refused, in words; null when the server's own words should be used. */
+export function acceptRefusal(reason, scope = 'site') {
   return {
-    stale: '表示したあとで .htaccess が変更されたため、確認済みにできませんでした。何も変更していません。一覧を再読み込みしました。内容を確認してから、もう一度押してください。',
-    unreadable: '.htaccess を読み取れないため、確認済みにできませんでした。サーバー管理者に、ファイルの権限と大きさを確認してもらってください。',
+    stale: '表示したあとで内容が変更されたため、確認済みにできませんでした。何も変更していません。一覧を再読み込みしました。内容を確認してから、もう一度押してください。',
+    'not-shown': `何も変更していません。${notShownWords(scope)}`,
+    'no-folder': '公開サイトのフォルダが見つからないため、確認済みにできませんでした。何も変更していません。サーバー管理者に settings.php の siteDir を確認してもらってください。',
+    unreadable: 'ファイルを読み取れないため、確認済みにできませんでした。サーバー管理者に、ファイルの権限と大きさを確認してもらってください。',
     'save-failed': '確認済みの内容を保存できませんでした。何も変更していません。サーバー管理者に、データのフォルダの書き込み権限を確認してもらってください。',
     'no-list': 'このサーバーでは、確認済みにする操作はできません。',
     reauth: '本人確認が完了しなかったため、何も変更していません。',
   }[reason] ?? null;
 }
-
 /** Whether a refusal of taking the lines as checked means they are out of date (read again). */
 export const acceptReloads = (reason) => reason === 'stale';
 

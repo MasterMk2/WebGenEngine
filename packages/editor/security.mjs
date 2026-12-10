@@ -5,7 +5,7 @@
 // The server decides who may (admins); this page shows its answers.
 
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
-import { acceptQuestion, acceptRefusal, acceptReloads, findingWords, itemWords, LEVEL_WORDS, linesWords, movedWords, moveRefusal, PLACE_WORDS, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
+import { acceptQuestion, acceptRefusal, acceptReloads, configsWords, findingWords, itemWords, LEVEL_WORDS, lineAtWords, linesWords, movedWords, moveRefusal, PLACE_WORDS, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
 import { weighty } from './reauth.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -29,9 +29,8 @@ if (ping.ok === true) showAccount(ping.account);
 
 let report = null;
 let browser = null;
-// What was last moved aside or back, or taken as checked, said under the item it was done in (the
-// files, or the site's folder) until the next action.
-let moved = { text: '', kind: '', where: 'files' };
+// What was last moved aside or back, or taken as checked, said under the files until the next action.
+let moved = { text: '', kind: '' };
 
 // Whether a browser reads the address: only an answer with the file (2xx) is reading it (as setup.mjs).
 async function readable(path) {
@@ -86,45 +85,61 @@ function row(item, thisYear) {
   const body = el('div', { className: 'sec-body' }, el('h3', { textContent: words.title }), el('p', { textContent: words.text }));
   if (words.link) body.append(el('p', {}, el('a', { className: 'link', href: words.link.href, textContent: words.link.text })));
   if (item.id === 'files' && item.state === 'checked') body.append(...filesDetail(item, thisYear));
-  // The site's .htaccess: its lines outside the block that changed, to be taken as checked (§4.8).
-  if (item.id === 'site-scripts') {
-    if (item.lines) {
-      const file = { scope: 'site', path: '.htaccess' };
-      body.append(el('div', { className: 'sec-finding' }, where(file), ...linesDetail(item.lines, thisYear)), acceptButton(file, item.lines));
-    }
-    if (moved.where === 'site-scripts') body.append(statusLine());
-  }
   return el('li', { className: `sec-item ${item.level}` }, el('span', { className: 'sec-level', textContent: LEVEL_WORDS[item.level] }), body);
 }
 
-// What was last done, said where it was done; the focus goes there after it (after()).
+// What was last done, said under the files; the focus goes there after it (after()).
 function statusLine() {
   const message = el('p', { className: `posts-status sec-move-status ${moved.kind}`, id: 'move-status', tabIndex: -1, textContent: moved.text });
   message.setAttribute('role', 'status');
   return message;
 }
 
-// The lines outside a .htaccess's block that changed: what they are compared with, the lines added
-// and taken away (as they are written in the file), and whether only their order changed.
-function linesDetail(lines, thisYear) {
-  const w = linesWords(lines, thisYear);
+// A list of lines as they are written in the file, each with where it is when given.
+function lineList(entries) {
+  return el('ul', { className: 'sec-lines' }, ...entries.map(([at, text]) => el('li', {}, ...(at ? [el('span', { className: 'sec-line-at', textContent: at })] : []), el('code', { textContent: text }))));
+}
+
+// The lines outside a .htaccess's block that changed: what they are compared with, every line added
+// and taken away with where it is (all of them, whole, when the change may be taken as checked here).
+function linesDetail(lines, scope, thisYear) {
+  const w = linesWords(lines, scope, thisYear);
   const parts = [el('span', { className: 'posts-hint', textContent: w.against })];
-  for (const said of [w.many, w.moved]) {
+  for (const said of [w.many, w.folder]) {
     if (said) parts.push(el('span', { className: 'posts-hint', textContent: said }));
   }
-  for (const [title, list, more] of [[w.added, lines.added, w.addedMore], [w.removed, lines.removed, w.removedMore]]) {
+  for (const [title, list, more, added] of [[w.added, lines.added, w.addedMore, true], [w.removed, lines.removed, w.removedMore, false]]) {
     if (!title) continue;
     parts.push(el('span', { className: 'sec-what', textContent: title }));
-    parts.push(el('ul', { className: 'sec-lines' }, ...list.map((line) => el('li', {}, el('code', { textContent: line })))));
+    parts.push(lineList(list.map((c) => [lineAtWords(c, added), c.text])));
     if (more) parts.push(el('span', { className: 'posts-hint', textContent: more }));
   }
+  if (w.notShown) parts.push(el('span', { className: 'posts-hint', textContent: w.notShown }));
   return parts;
 }
 
-function acceptButton(file, lines) {
+// The site's other .htaccess, .user.ini and php.ini that changed: each file with its lines.
+function configsDetail(configs, thisYear) {
+  const w = configsWords(configs, thisYear);
+  const parts = [el('span', { className: 'posts-hint', textContent: w.against })];
+  for (const [title, list] of [[w.added, configs.added], [w.changed, configs.changed], [w.removed, configs.removed]]) {
+    if (!title) continue;
+    parts.push(el('span', { className: 'sec-what', textContent: title }));
+    for (const file of list) {
+      parts.push(where({ scope: 'site', path: file.path }));
+      if (file.lines) parts.push(lineList(file.lines.map((text) => [null, text])));
+      else if (file.state) parts.push(el('span', { className: 'posts-hint', textContent: w.state(file.state) }));
+    }
+  }
+  if (w.notShown) parts.push(el('span', { className: 'posts-hint', textContent: w.notShown }));
+  return parts;
+}
+
+// Shown only when every line of the change is on the screen (the server refuses it otherwise too).
+function acceptButton(f, change, scope) {
   const b = el('button', { type: 'button', textContent: '確認済みにする' });
-  b.setAttribute('aria-label', `${placeWords(file)} の内容を確認済みにする`);
-  b.addEventListener('click', () => accept(file, lines, b));
+  b.setAttribute('aria-label', `${f.path ? placeWords(f) : PLACE_WORDS[f.scope]} の変更を確認済みにする`);
+  b.addEventListener('click', () => accept(f, change, scope, b));
   return b;
 }
 
@@ -134,7 +149,8 @@ function where(f) {
   return el('span', { className: 'sec-where' }, f.path ? `${place} / ` : place, ...(f.path ? [el('code', { className: 'sec-path', textContent: f.path })] : []));
 }
 
-// The files found, each with what to do (「隔離」 for a stranger), then those moved aside (「復元」).
+// The files found, each with what to do (「隔離」 for a stranger, 「確認済みにする」 for a change shown
+// whole), then those moved aside (「復元」).
 function filesDetail(item, thisYear) {
   const parts = [];
   if (item.findings.length > 0) {
@@ -151,15 +167,17 @@ function filesDetail(item, thisYear) {
         b.addEventListener('click', () => quarantine(f, b));
         li.append(b);
       }
-      if (f.kind === 'outside-changed' && f.lines) {
-        text.append(...linesDetail(f.lines, thisYear));
-        li.append(acceptButton(f, f.lines));
+      const change = f.kind === 'outside-changed' ? f.lines : f.kind === 'configs-changed' ? f.configs : null;
+      if (change) {
+        const scope = f.kind === 'configs-changed' ? 'site-configs' : f.scope;
+        text.append(...(f.kind === 'configs-changed' ? configsDetail(change, thisYear) : linesDetail(change, scope, thisYear)));
+        if (change.acceptable) li.append(acceptButton(f, change, scope));
       }
       return li;
     })));
     if (item.total > item.findings.length) parts.push(el('p', { className: 'posts-hint', textContent: `ほかに ${item.total - item.findings.length} 件あります（先頭の ${item.findings.length} 件を表示しています）。` }));
   }
-  if (moved.where !== 'site-scripts') parts.push(statusLine());
+  parts.push(statusLine());
   if ((item.quarantined ?? []).length > 0) {
     parts.push(el('h4', { id: 'quarantined-title', textContent: '隔離したファイル' }));
     const list = el('ul', { className: 'sec-findings', id: 'quarantined' }, ...item.quarantined.map((q) => {
@@ -213,7 +231,7 @@ async function quarantine(f, from) {
     return;
   }
   const res = await weighty('/security/quarantine', { id: f.id });
-  await after(res, `${placeWords(f)} を隔離しました。`, '隔離できませんでした。', from, moveRefusal(res.reason, f, false), refusalReloads(res.reason, false), 'files');
+  await after(res, `${placeWords(f)} を隔離しました。`, '隔離できませんでした。', from, moveRefusal(res.reason, f, false), refusalReloads(res.reason, false));
 }
 
 async function restore(q, from) {
@@ -222,24 +240,24 @@ async function restore(q, from) {
     return;
   }
   const res = await weighty(`/security/quarantine/${q.id}/restore`, {});
-  await after(res, `${placeWords(q)} を元の場所に復元しました。`, '復元できませんでした。', from, moveRefusal(res.reason, q, true), refusalReloads(res.reason, true), 'files');
+  await after(res, `${placeWords(q)} を元の場所に復元しました。`, '復元できませんでした。', from, moveRefusal(res.reason, q, true), refusalReloads(res.reason, true));
 }
 
-// The lines shown are sent back by their hash: lines changed since are refused, and read again (§4.8).
-async function accept(f, lines, from) {
+// The change shown is sent back by its hashes (what is there, and what it was compared with): either
+// changed since, it is refused and read again; the server takes only a change shown whole (§4.8).
+async function accept(f, change, scope, from) {
   if (!(await ask(acceptQuestion(f), '確認済みにする', f))) {
     from.focus();
     return;
   }
-  const res = await weighty('/security/htaccess/accept', { scope: f.scope, sha256: lines.sha256 });
-  await after(res, `${placeWords(f)} の内容を確認済みにしました。`, '確認済みにできませんでした。', from, acceptRefusal(res.reason), acceptReloads(res.reason), f.scope === 'site' ? 'site-scripts' : 'files');
+  const res = await weighty('/security/htaccess/accept', { scope, sha256: change.sha256, base: change.base ?? '' });
+  await after(res, `${f.path ? placeWords(f) : `${PLACE_WORDS[f.scope]}の中の設定ファイル`} の変更を確認済みにしました。`, '確認済みにできませんでした。', from, acceptRefusal(res.reason, scope), acceptReloads(res.reason));
 }
 
-// The page is read again either way; what happened is said under the item it was done in, and the
-// focus goes there.
-async function after(res, done, fallback, from, refusal, reloads, where) {
+// The page is read again either way; what happened is said under the files, and the focus goes there.
+async function after(res, done, fallback, from, refusal, reloads) {
   if (!res.ok && signedOut(res)) offerSignIn();
-  moved = res.ok ? { text: done, kind: 'ok', where } : { text: refusal ?? said(res, fallback), kind: 'error', where };
+  moved = res.ok ? { text: done, kind: 'ok' } : { text: refusal ?? said(res, fallback), kind: 'error' };
   if (res.ok || reloads) await load();
   else draw();
   const message = $('move-status');
@@ -248,7 +266,7 @@ async function after(res, done, fallback, from, refusal, reloads, where) {
 }
 
 $('recheck').addEventListener('click', async () => {
-  moved = { text: '', kind: '', where: 'files' };
+  moved = { text: '', kind: '' };
   await load();
   $('recheck').focus();
 });
