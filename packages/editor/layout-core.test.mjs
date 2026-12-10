@@ -78,6 +78,11 @@ test('the first source of each kind is a layout the server takes, and the menu o
   }
   assert.deepEqual(layoutMenu(schema, 'post').map((i) => i.label), ['本文', '記事のタイトル', '日付', '記事のカテゴリー・タグ（カテゴリー）', '記事のカテゴリー・タグ（タグ）', '前後の記事', '最近の記事', 'カテゴリー・タグの一覧（カテゴリー）', 'カテゴリー・タグの一覧（タグ）', 'サイドバー']);
   assert.deepEqual(layoutMenu(schema, 'posts').map((i) => i.name), ['ListTitle', 'PostList', 'RecentPosts', 'TermList', 'TermList', 'Aside']);
+  // What the layout holds once is offered while it has none (taken out, put back), never a second.
+  const post = sf.toJSON(sf.parse(layoutSource('post')));
+  assert.deepEqual(layoutMenu(schema, 'post', post).map((i) => i.name), ['PostDate', 'PostTerms', 'PostTerms', 'PostPager', 'RecentPosts', 'TermList', 'TermList', 'Aside']);
+  post.children.splice(1, 1);
+  assert.equal(layoutMenu(schema, 'post', post)[0].name, 'Content');
   assert.match(frameWords('Content', {}, { kind: 'post' }), /記事の本文/);
   assert.equal(frameWords('PostTitle', {}, { title: '題' }), '題');
 });
@@ -86,9 +91,13 @@ test('the post\'s layout looks as the fixed frame: the same marks in the same or
   const r = createRenderer(schema, theme, '');
   const page = sf.parse('<Section width="narrow">\n  <Text>本文</Text>\n</Section>\n');
   const html = r.renderFragment(page, '', { template: sf.parse(layoutSource('post', { blogTitle: 'お知らせ' })), blogHref: '../' });
-  const order = ['wge-blog-link', 'wge-blog-post-title', 'wge-blog-post-date', 'wge-blog-post-terms', '本文', 'wge-blog-post-terms', 'wge-blog-post-pager', '記事の一覧へ'].map((m) => html.indexOf(m, 0));
-  assert.ok(order.every((at) => at >= 0), html);
-  assert.ok(html.indexOf('wge-blog-post-date') < html.indexOf('本文') && html.lastIndexOf('wge-blog-post-pager') > html.indexOf('本文'));
+  // A post without a layout: ‹ the blog, its date, its categories, then its words (its title, the heading
+  // 1 first in them), its tags, the posts next to it and ‹ the list (Blog::framePost without $title).
+  const marks = ['wge-blog-link', 'wge-blog-post-date', 'wge-blog-post-terms', 'wge-blog-post-title', '本文', 'wge-blog-post-pager', '記事の一覧へ'];
+  const at = marks.map((m) => html.indexOf(m));
+  assert.ok(at.every((x) => x >= 0), html);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, `in the frame's order: ${JSON.stringify(at)}`);
+  assert.ok(html.lastIndexOf('wge-blog-post-terms') > html.indexOf('本文'), 'the tags after the words');
 });
 
 test('the question before a layout is published, with the pages it changes', () => {

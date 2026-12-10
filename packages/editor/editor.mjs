@@ -362,6 +362,12 @@ function setSource(source, { fromGui = true, select } = {}) {
   if (state.selected && !components.has(nodeAt(state.doc, state.selected)?.type)) state.selected = null;
   if (fromGui) textarea.value = source;
   if (source !== saving.savedSource) scheduleSave();
+  // Back to the text saved (undone after a refusal for what it held, such as a layout without its
+  // Content): nothing refused is waiting any more.
+  else if (saving.failed === 'refused' && saving.closed !== null && saving.closed !== undefined) {
+    Object.assign(saving, { failed: null, closed: null });
+    showSaveState(restingSaveState());
+  }
   render();
 }
 
@@ -2138,7 +2144,7 @@ function menuItems(parentType) {
   // A layout's own parts (classic-theme-import.md §3.7.5), in a layout only, as its kind may hold them
   // (schema.json's "layout"; the server's templateProblem says the rest, such as one Content only).
   if (layoutOpen) {
-    for (const item of layoutUi.layoutMenu(schema, layoutOpen.kind)) {
+    for (const item of layoutUi.layoutMenu(schema, layoutOpen.kind, sf.toJSON(state.doc))) {
       if (placeable(parentType, item.name)) items.push({ key: `Layout:${item.name}:${item.props.kind ?? ''}`, name: item.name, label: item.label, keywords: `れいあうと ${item.name}`, group: 'layout-parts', run: () => insertLayoutPart(item) });
     }
   }
@@ -2950,6 +2956,10 @@ let termsBox = null;
 // Popover API never opens it, and nothing here asks it about :popover-open).
 let termsInPopover = false;
 
+// Whether a block holds parts that belong in layouts only (schema.json's "layout": Content, PostDate…).
+const LAYOUT_ONLY = new Set(schema.components.filter((c) => c.layout).map((c) => c.name));
+const holdsLayoutParts = (node) => LAYOUT_ONLY.has(node.type) || (node.children ?? []).some((c) => c.type !== 'text' && holdsLayoutParts(c));
+
 // 「レイアウトを使わない」: a check box with what it does, in the panel while nothing is chosen.
 function layoutChoice() {
   const wrap = document.createElement('div');
@@ -3169,7 +3179,8 @@ function renderProps() {
   }
   // The block saved as one of the site's parts (nocode-plugins.md §3.1), to be put on other pages too:
   // a block that may stand on its own (no "parents": not a row, a cell, an item…) where a Part may.
-  if (partsOn && !comp.parents && placeable(nodeAt(state.doc, path.slice(0, -1)).type, 'Part')) {
+  // Never a block with a layout's own parts (a part may stand in any page; they in their layout only).
+  if (partsOn && !comp.parents && placeable(nodeAt(state.doc, path.slice(0, -1)).type, 'Part') && !holdsLayoutParts(node)) {
     const wrap = document.createElement('div');
     wrap.className = 'part-save';
     // Read as pressed: the panel is not drawn again for a change inside the block (its words, undo).
@@ -3414,7 +3425,14 @@ async function saveDraft() {
     return;
   }
   const source = state.source;
-  if (source === saving.savedSource) return;
+  if (source === saving.savedSource) {
+    // Back to the text saved (undone after a refusal for what it held): nothing refused is waiting.
+    if (saving.failed === 'refused' && saving.closed !== null) {
+      Object.assign(saving, { failed: null, closed: null });
+      showSaveState(restingSaveState());
+    }
+    return;
+  }
   showSaveState('saving');
   const res = await store.saveDraft(source, saving.revision);
   if (res.ok) {
@@ -3442,6 +3460,13 @@ async function saveDraft() {
     // so there is no retry; the next change tries again, and taking the form out saves.
     saving.failed = 'refused';
     saving.closed = formClosedWords(res);
+    showSaveState('blocked');
+    status(saving.closed, 'error');
+  } else if (typeof res.reason === 'string' && res.reason.startsWith('template-') && typeof res.message === 'string') {
+    // A layout's parts where they may not stand, or a layout without its Content (source-format.md
+    // §14): the same text would be refused again, so there is no retry; the next change tries again.
+    saving.failed = 'refused';
+    saving.closed = Number.isInteger(res.line) ? `ソースの ${res.line} 行目：${res.message}` : res.message;
     showSaveState('blocked');
     status(saving.closed, 'error');
   } else if (res.reason === 'deleted') {

@@ -117,11 +117,17 @@ export function postTitleShown(doc, title) {
 
 // ------------------------------------------------------------ the editor's words
 
-/** The parts of a layout of `kind` offered in its insert menu, in their order (schema.json's "layout"). */
-export function layoutMenu(schema, kind) {
+/**
+ * The parts of a layout of `kind` offered in its insert menu, in their order (schema.json's "layout").
+ * One the layout holds once (its Content, a post's title, a list's posts) is offered only while `doc`
+ * (the layout's tree) has none: taken out, it can be put back; a second is never offered.
+ */
+export function layoutMenu(schema, kind, doc = null) {
   const anywhere = ['RecentPosts', 'TermList', 'Aside'];
+  const has = (type, node = doc) => Boolean(node) && (node.children ?? []).some((c) => c.type === type || has(type, c));
   return schema.components
     .filter((c) => (c.layout?.kinds ?? []).includes(kind) || (anywhere.includes(c.name) && kind !== null))
+    .filter((c) => !(c.layout?.once && has(c.name)))
     .flatMap((c) => (c.name === 'PostTerms' || c.name === 'TermList'
       ? [['categories', 'カテゴリー'], ['tags', 'タグ']].map(([k, w]) => ({ name: c.name, props: { kind: k }, label: `${PART_NAMES[c.name]}（${w}）` }))
       : [{ name: c.name, props: c.name === 'Aside' ? { 'aria-label': 'サイドバー' } : {}, label: PART_NAMES[c.name] ?? c.name }]));
@@ -164,9 +170,10 @@ export function layoutSource(kind, { blogTitle = 'ブログ' } = {}) {
       '<Section padding="sm" width="narrow">',
       '  <Stack gap="sm">',
       `    <Text size="sm"><BlogLink>‹ ${name}</BlogLink></Text>`,
-      '    <PostTitle />',
       '    <PostDate />',
       '    <PostTerms kind="categories" />',
+      // The title where a post shows it now: its heading 1, first in its words, under the date.
+      '    <PostTitle />',
       '  </Stack>',
       '</Section>',
       '<Content />',
