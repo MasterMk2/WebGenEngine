@@ -688,8 +688,9 @@ check($status === 409 && $body['reason'] === 'path-taken', 'a deleted page keeps
 // The header and footer (site.md §5).
 [, $body] = $siteApi->handle('GET', '/api/pages', '', []);
 check(($body['parts'] ?? null) === [['id' => 'part-header', 'loaded' => false, 'published' => false, 'savedAt' => null, 'source' => null], ['id' => 'part-footer', 'loaded' => false, 'published' => false, 'savedAt' => null, 'source' => null]], 'the list has the header and footer apart, not loaded at first');
-[$status] = $spost('/api/pages/part-menu/load', ['initialSource' => '']);
-check($status === 404, 'no other part exists');
+// Another name is a part people make (nocode-plugins.md §2.6, part 26): an empty one is not made.
+[$status, $body] = $spost('/api/pages/part-menu/load', ['initialSource' => '']);
+check($status === 422 && ($body['reason'] ?? null) === 'part-empty', 'another part is one people make, never an empty one');
 [$status, $body] = $spost('/api/pages/part-header/load', ['initialSource' => '', 'meta' => ['title' => 'ヘッダー', 'path' => 'header.html']]);
 check($status === 409 && $body['reason'] === 'part', 'a part has no title nor path');
 $header = "<Section padding=\"sm\">\n  <Stack direction=\"horizontal\">\n    <Text><Link href=\"/\">合成の祭</Link></Text>\n  </Stack>\n  <Image src=\"../media/fedcba9876543210.png\" alt=\"ロゴ\" />\n  <Text><Link href=\"/exhibitors-2026.html\">出展</Link></Text>\n</Section>\n";
@@ -2133,7 +2134,9 @@ check(str_contains($en, "<header class=\"wge-site-header\">") && str_contains($e
 check(str_contains($lnr('exhibitors.html'), "        <a class=\"wge-lang-link\" href=\"en/exhibitors.html\" hreflang=\"en\" lang=\"en\">English</a>"), 'the same header in the original links the other way');
 [, $body] = $ln->handle('GET', '/api/pages', '', []);
 check(array_map(static fn (array $p): array => [$p['id'], $p['lang'], $p['loaded']], $body['parts']) === [['part-header', 'ja', true], ['part-footer', 'ja', false], ['part-header-en', 'en', false], ['part-footer-en', 'en', false]], 'the list of parts has each language\'s, with their languages');
-foreach (['part-header-ja', 'part-header-fr', 'part-menu-en'] as $id) {
+// part-menu-en is a part people make (nocode-plugins.md §2.6), never an empty one; the header's names are kept.
+check(($lnp('/api/pages/part-menu-en/load', ['initialSource' => ''])[1]['reason'] ?? null) === 'part-empty', 'part-menu-en is a part people make, never an empty one');
+foreach (['part-header-ja', 'part-header-fr'] as $id) {
     [$status] = $lnp("/api/pages/{$id}/load", ['initialSource' => '']);
     check($status === 404, "{$id} is no part");
 }
@@ -3013,10 +3016,11 @@ check(str_contains($sdr('index.html'), '<link rel="canonical" href="https://fest
 $sdSite = $sdPast = null;
 removeTree($sdDir);
 
-// ------------------------------------------------------- part 25: no Part yet (nocode-plugins.md §7 ①)
-// A source with a Part reads (source-format.md §13), but nothing on the server expands it until the
-// site keeps its parts (②): no way in saves or publishes one, on a site as behind a front (a page made,
-// a draft, a publish, with a request, at a set time, by cron). A page saved with one before opens.
+// ------------------------------------------------------- part 25: no Part behind a front (nocode-plugins.md §8 の 14)
+// A source with a Part reads (source-format.md §13), but behind a front the site keeps no parts of its
+// own (as on a blog alone and the first way): no way in saves or publishes one (a page made, a draft, a
+// publish, with a request, at a set time, by cron). A page saved with one before opens. On a site of its
+// own, part 26.
 
 require_once __DIR__ . '/Schedules.php';
 
@@ -3027,7 +3031,7 @@ $ptNow = static function () use (&$ptClock): int {
 $ptPart = "<Section>\n  <Part name=\"staff-card\">\n    <Fill slot=\"name\">合成 花子</Fill>\n  </Part>\n</Section>\n";
 $ptPlain = "<Section>\n  <Heading level=\"1\">合成のお店</Heading>\n</Section>\n";
 $ptClosed = static fn (array $r, string $words): bool => $r[0] === 422 && ($r[1]['reason'] ?? '') === 'part-closed' && str_contains($r[1]['message'] ?? '', '共通パーツ') && str_contains($r[1]['message'], $words);
-foreach (['on a site' => false, 'behind a front' => true] as $ptWhere => $ptFront) {
+foreach (['behind a front' => true] as $ptWhere => $ptFront) {
     $ptDir = sys_get_temp_dir() . '/wge-test-pt-' . bin2hex(random_bytes(4));
     $ptDb = PageStore::openDatabase('sqlite::memory:');
     $ptSchedules = new \WebGenEngine\Server\Schedules($ptDb);
@@ -3051,12 +3055,139 @@ foreach (['on a site' => false, 'behind a front' => true] as $ptWhere => $ptFron
     $ptClock += 2 * 3_600_000;
     $ptDone = $ptApi->publishDue(5);
     check(($ptDone[0]['reason'] ?? '') === 'part-closed' && $ptDb->query("SELECT published FROM pages WHERE id = 'p2'")->fetchColumn() === null && $ptDb->query("SELECT failed FROM schedules WHERE page = 'p2'")->fetchColumn() === 'part-closed', "{$ptWhere}, nor at its time by cron (part-closed)");
+    // A part's own id is no way in there: not found, as before.
+    check($ptCall('/api/pages/part-staff-card/load', ['initialSource' => "<Text slot=\"name\">名前</Text>\n"])[0] === 404, "{$ptWhere}, a part's id is not found");
     $ptApi = null;
     // Nothing was published, so nothing may have been written.
     if (is_dir($ptDir)) {
         removeTree($ptDir);
     }
 }
+
+// ------------------------------------------------------- part 26: a site's own parts (nocode-plugins.md §2.4–§2.6, §7 ②)
+// Parts people make, kept as pages part-<name>: checked against a definition's rules when saved and
+// published; a page names one with <Part> and is published with it expanded, its pictures and links
+// made relative as the page's own; publishing the part writes every page again (a Fill that no longer
+// fits keeps the part's content); one in use is neither deleted nor taken off the site; a site that
+// makes none answers and keeps its database as before.
+
+$pcClock = 1_765_400_000_000;
+$pcNow = static function () use (&$pcClock): int {
+    return $pcClock;
+};
+$pcDir = sys_get_temp_dir() . '/wge-test-pc-' . bin2hex(random_bytes(4));
+$pcDb = PageStore::openDatabase('sqlite::memory:');
+$pcSchedules = new \WebGenEngine\Server\Schedules($pcDb);
+$pcApi = new Api($pcDb, $pcDir, $format, $renderer, $pcNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), schedules: $pcSchedules);
+$pc = static fn (string $path, array $body): array => $pcApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$pcFile = static fn (string $path): string => (string) @file_get_contents($pcDir . '/' . $path);
+$pcTable = static fn (string $name): bool => $pcDb->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{$name}'")->fetchColumn() !== false;
+$pcRevision = static fn (string $id): int => (int) $pcDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn();
+$pcLive = static fn (string $id): ?int => ($v = $pcDb->query("SELECT published FROM pages WHERE id = '{$id}'")->fetchColumn()) === null || $v === false ? null : (int) $v;
+$pcRefused = static fn (array $r, string $code, ?int $line = null, ?int $column = null): bool => $r[0] === 422 && ($r[1]['reason'] ?? null) === $code && ($r[1]['code'] ?? null) === $code
+    && ($line === null || (($r[1]['line'] ?? null) === $line && ($r[1]['column'] ?? null) === $column)) && is_string($r[1]['message'] ?? null) && $r[1]['message'] !== '';
+
+// A site that makes no part: as before.
+check($pc('/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n"])[0] === 200 && $pc('/api/pages/top/publish', ['revision' => 0])[0] === 200, 'a site of no part publishes its page');
+[$status, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+check($status === 200 && !array_key_exists('userParts', $reply) && !$pcTable('part_meta'), 'a site of no part answers as before (no userParts) and has no part_meta');
+
+// The names a part may not take: the header's and footer's (each language's too) and the templates'.
+foreach (['part-post', 'part-posts', 'part-page', 'part-front', 'part-header-x', 'part-footer-en'] as $id) {
+    check($pc("/api/pages/{$id}/load", ['initialSource' => "<Text>x</Text>\n"])[0] === 404, "{$id} is not a part one makes (not found)");
+}
+// A definition's rules (nocode-plugins.md §2.4), with their places; nothing is made.
+check($pcRefused($pc('/api/pages/part-bad/load', ['initialSource' => "<Stack>\n  <Heading level=\"1\">題</Heading>\n</Stack>\n"]), 'part-heading1', 2, 3), 'a part with a first heading is not made');
+check($pcRefused($pc('/api/pages/part-bad/load', ['initialSource' => "<Stack>\n  <Text slot=\"a\">x</Text>\n  <Text slot=\"a\">y</Text>\n</Stack>\n"]), 'part-slot-twice', 3, 3), 'nor one with a slot twice');
+check($pcRefused($pc('/api/pages/part-bad/load', ['initialSource' => '']), 'part-empty', 1, 1), 'nor an empty one');
+check($pcRefused($pc('/api/pages/part-bad/load', ['initialSource' => "<Part name=\"x\" />\n"]), 'part-nested', 1, 1), 'nor one with a part in it');
+check($pcRefused($pc('/api/pages/part-bad/load', ['initialSource' => "<Form name=\"f\">\n  <Submit>送る</Submit>\n</Form>\n"]), 'part-form', 1, 1) && !$pcTable('part_meta'), 'nor one with a form; and nothing was made');
+check(($pc('/api/pages/part-bad/load', ['initialSource' => "<Text>x</Text>\n", 'meta' => ['label' => '']])[1]['field'] ?? null) === 'label', 'a part\'s name to show must be one');
+
+// The part, with its names.
+$pcCard = "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"../media/0123456789abcdef.png\" alt=\"\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Button href=\"/contact\">お問い合わせ</Button>\n</Stack>\n";
+$pcSlots = [['name' => 'photo', 'label' => '写真'], ['name' => 'name', 'label' => '名前'], ['name' => 'role', 'label' => '役割']];
+[$status, $reply] = $pc('/api/pages/part-staff-card/load', ['initialSource' => $pcCard, 'meta' => ['label' => 'スタッフ紹介のカード', 'slots' => $pcSlots]]);
+check($status === 200 && ($reply['meta'] ?? null) === ['label' => 'スタッフ紹介のカード', 'slots' => $pcSlots] && $pcTable('part_meta'), 'a part is made with its names (part_meta made with it)');
+[$status, $reply] = $pc('/api/pages/part-staff-card/meta', ['label' => 'スタッフのカード', 'slots' => $pcSlots]);
+check($status === 200 && ($reply['meta']['label'] ?? null) === 'スタッフのカード', 'its names are changed');
+check(($pc('/api/pages/part-staff-card/meta', ['label' => 'x', 'slots' => [['name' => 'A', 'label' => 'a']]])[1]['field'] ?? null) === 'slots', 'a slot\'s name is one a source writes');
+check($pcRefused($pc('/api/pages/part-staff-card/draft', ['source' => "<Heading level=\"1\">題</Heading>\n", 'baseRevision' => 0]), 'part-heading1', 1, 1) && $pcRevision('part-staff-card') === 0, 'a draft against the rules is not saved');
+[$status, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+check(!in_array('part-staff-card', array_column($reply['pages'], 'id'), true) && ($reply['userParts'][0]['id'] ?? null) === 'part-staff-card' && $reply['userParts'][0]['published'] === false && $reply['userParts'][0]['uses'] === 0, 'it is listed apart from the pages, not published, used by none');
+
+// A page marks no slot (it is a definition's), saved or not.
+check($pcRefused($pc('/api/pages/lead/load', ['initialSource' => "<Section>\n  <Text slot=\"lead\">はじめに</Text>\n</Section>\n", 'meta' => ['title' => '前書き', 'path' => 'lead.html']]), 'part-slot', 2, 3), 'a page with a slot is not made');
+
+// A page names the part: saved before the part is published, published only once it is.
+$pcPage = "<Section>\n  <Part name=\"staff-card\">\n    <Fill slot=\"name\">合成 花子</Fill>\n    <Fill slot=\"role\">店長</Fill>\n  </Part>\n</Section>\n";
+check($pc('/api/pages/staff/load', ['initialSource' => $pcPage, 'meta' => ['title' => 'スタッフ', 'path' => 'about/team/staff.html']])[0] === 200, 'a page naming a part is saved before the part is published');
+[$status, $reply] = $pc('/api/pages/staff/publish', ['revision' => 0]);
+check($pcRefused([$status, $reply], 'part-unpublished', 2, 3) && ($reply['part'] ?? null) === 'staff-card' && str_contains($reply['message'], 'スタッフのカード') && $pcLive('staff') === null, 'its publish is refused while the part is not published (part-unpublished, with the part\'s name to show)');
+check($pcRefused($pc('/api/pages/staff/schedule', ['revision' => 0, 'at' => $pcSchedules->local($pcClock + 7_200_000)]), 'part-unpublished', 2, 3), 'nor is it set to be published at a time');
+check($pc('/api/pages/stray/load', ['initialSource' => "<Part name=\"nothing\" />\n", 'meta' => ['title' => '迷子', 'path' => 'stray.html']])[0] === 200 && $pcRefused($pc('/api/pages/stray/publish', ['revision' => 0]), 'part-missing', 1, 1), 'a page naming no part there is refused (part-missing)');
+check($pc('/api/pages/part-staff-card/publish', ['revision' => 0])[0] === 200, 'the part is published');
+[$status, $reply] = $pc('/api/pages/staff/publish', ['revision' => 0]);
+$pcHtml = $pcFile('about/team/staff.html');
+check($status === 200 && str_contains($pcHtml, '<h3 class="wge-heading">合成 花子</h3>') && str_contains($pcHtml, '<p class="wge-text wge-tone-muted">店長</p>') && str_contains($pcHtml, 'src="../../media/0123456789abcdef.png"') && str_contains($pcHtml, 'href="../../contact"'), "then the page is published with the part in it, its addresses as the page's ({$status}): " . json_encode($reply, JSON_UNESCAPED_UNICODE));
+check(!str_contains($pcHtml, 'slot') && !str_contains($pcHtml, 'Part') && !str_contains($pcHtml, 'Fill'), 'nothing of the part shows in the page');
+check($pc('/api/pages/p0/load', ['initialSource' => "<Part name=\"staff-card\" />\n", 'meta' => ['title' => '浅い', 'path' => 'p0.html']])[0] === 200 && $pc('/api/pages/p0/publish', ['revision' => 0])[0] === 200
+    && str_contains($pcFile('p0.html'), 'src="media/0123456789abcdef.png"') && str_contains($pcFile('p0.html'), 'href="contact"') && str_contains($pcFile('p0.html'), '<h3 class="wge-heading">お名前</h3>'), 'at the site\'s root, the same part\'s addresses as that page\'s, its slots as the part has them');
+// A Fill that does not fit is refused at the publish, with its place.
+$pcRev = $pc('/api/pages/staff/draft', ['source' => str_replace('<Fill slot="role">店長</Fill>', '<Fill slot="photo">写真</Fill>', $pcPage), 'baseRevision' => 0])[1]['revision'] ?? null;
+[$status, $reply] = $pc('/api/pages/staff/publish', ['revision' => $pcRev]);
+check($pcRefused([$status, $reply], 'part-fill', 4, 5) && ($reply['slot'] ?? null) === 'photo', 'words in a picture\'s slot are refused at the publish (part-fill, with the slot)');
+$pc('/api/pages/staff/draft', ['source' => $pcPage, 'baseRevision' => $pcRev]);
+
+// The header names it too: every page has it.
+check($pc('/api/pages/part-header/load', ['initialSource' => "<Part name=\"staff-card\">\n  <Fill slot=\"name\">ヘッダーの人</Fill>\n</Part>\n"])[0] === 200 && $pc('/api/pages/part-header/publish', ['revision' => 0])[0] === 200
+    && str_contains($pcFile('p0.html'), '<h3 class="wge-heading">ヘッダーの人</h3>') && str_contains($pcFile('about/team/staff.html'), '<h3 class="wge-heading">ヘッダーの人</h3>'), 'a header naming the part puts it on every page');
+
+// Publishing the part writes the pages again, without publishing them.
+$pcCard4 = str_replace(['level="3"', 'お名前'], ['level="4"', 'お名前'], $pcCard);
+$pc('/api/pages/part-staff-card/draft', ['source' => $pcCard4, 'baseRevision' => 0]);
+check($pc('/api/pages/part-staff-card/publish', ['revision' => 1])[0] === 200 && str_contains($pcFile('about/team/staff.html'), '<h4 class="wge-heading">合成 花子</h4>') && str_contains($pcFile('p0.html'), '<h4 class="wge-heading">お名前</h4>'), 'publishing the part writes every page with it again');
+// A slot changed so that a page's Fill no longer fits: written again with the part's own content there,
+// and that page's next publish is refused until its Fill is changed.
+$pcRoleImage = str_replace('<Text tone="muted" slot="role">役割</Text>', '<Image src="../media/fedcba9876543210.png" alt="役割の絵" slot="role" />', $pcCard4);
+$pc('/api/pages/part-staff-card/draft', ['source' => $pcRoleImage, 'baseRevision' => 1]);
+check($pc('/api/pages/part-staff-card/publish', ['revision' => 2])[0] === 200 && str_contains($pcFile('about/team/staff.html'), 'src="../../media/fedcba9876543210.png"') && !str_contains($pcFile('about/team/staff.html'), '店長'), 'a Fill that no longer fits: the page is written with the part\'s own content there');
+check($pcRefused($pc('/api/pages/staff/publish', ['revision' => $pcRevision('staff')]), 'part-fill', 4, 5), 'and its next publish is refused (part-fill)');
+$pc('/api/pages/part-staff-card/draft', ['source' => $pcCard4, 'baseRevision' => 2]);
+check($pc('/api/pages/part-staff-card/publish', ['revision' => 3])[0] === 200 && str_contains($pcFile('about/team/staff.html'), '店長'), 'its slot back as it was, the page shows its own words again');
+
+// A page whose draft only names it uses it too (not on the site).
+check($pc('/api/pages/draftonly/load', ['initialSource' => "<Part name=\"staff-card\" />\n", 'meta' => ['title' => '下書きだけ', 'path' => 'draftonly.html']])[0] === 200, 'a page whose draft names the part');
+// In use: neither deleted nor taken off the site; going back to a version before it is.
+[$status, $reply] = $pc('/api/pages/part-staff-card/delete', []);
+check($status === 409 && $reply['reason'] === 'part-in-use' && in_array('staff', array_column($reply['pages'], 'id'), true) && in_array('part-header', array_column($reply['pages'], 'id'), true), 'a part in use is not deleted (409 part-in-use, with the pages)');
+[$status, $reply] = $pc('/api/pages/part-staff-card/undo-publish', ['versionId' => $pcLive('part-staff-card'), 'unpublish' => true]);
+check($status === 409 && $reply['reason'] === 'part-in-use' && $pcLive('part-staff-card') !== null, 'nor taken off the site');
+check($pc('/api/pages/part-staff-card/undo-publish', ['versionId' => $pcLive('part-staff-card')])[0] === 200 && str_contains($pcFile('about/team/staff.html'), 'src="../../media/fedcba9876543210.png"'), 'going back to the version before: every page with that one again');
+[$status, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
+$pcListed = array_column($reply['userParts'] ?? [], null, 'id')['part-staff-card'] ?? [];
+check(($pcListed['published'] ?? null) === true && ($pcListed['uses'] ?? null) === 4 && ($pcListed['usesLive'] ?? null) === 3 && ($pcListed['label'] ?? null) === 'スタッフのカード' && is_string($pcListed['source'] ?? null), 'the list says how many pages use it, and how many of them on the site: ' . json_encode($pcListed, JSON_UNESCAPED_UNICODE));
+// A part no page uses: taken off the site, then deleted.
+$pc('/api/pages/part-spare/load', ['initialSource' => "<Text slot=\"words\">予備</Text>\n"]);
+$pc('/api/pages/part-spare/publish', ['revision' => 0]);
+check($pc('/api/pages/part-spare/undo-publish', ['versionId' => $pcLive('part-spare'), 'unpublish' => true])[0] === 200 && $pc('/api/pages/part-spare/delete', [])[0] === 200, 'a part no page uses is taken off the site and deleted');
+
+// At its time (cron): a page naming a part not published fails, unpublished.
+$pc('/api/pages/part-later/load', ['initialSource' => "<Text>あとで</Text>\n"]);
+$pc('/api/pages/later/load', ['initialSource' => "<Part name=\"later\" />\n", 'meta' => ['title' => 'あとで', 'path' => 'later.html']]);
+$pcSchedules->set('later', $pcClock + 3_600_000, 0, "<Part name=\"later\" />\n", $pcClock);
+$pcClock += 2 * 3_600_000;
+$pcDone = $pcApi->publishDue(5);
+check(($pcDone[0]['reason'] ?? '') === 'part-unpublished' && $pcLive('later') === null && $pcDb->query("SELECT failed FROM schedules WHERE page = 'later'")->fetchColumn() === 'part-unpublished', 'by cron, a page naming a part not published is not published (part-unpublished)');
+
+// A part gone meanwhile (as a plugin's turned off would be): the pages keep the files they had.
+$pcBefore = $pcFile('about/team/staff.html');
+$pcDb->exec("INSERT INTO deleted_pages (id, at) VALUES ('part-staff-card', 1)");
+$pcApi->rebuildSite();
+check($pcFile('about/team/staff.html') === $pcBefore && str_contains($pcBefore, '合成 花子'), 'written again with its part gone, a page keeps the file it had');
+$pcDb->exec("DELETE FROM deleted_pages WHERE id = 'part-staff-card'");
+$pcApi = null;
+removeTree($pcDir);
 
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';

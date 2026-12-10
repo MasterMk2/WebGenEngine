@@ -12,6 +12,8 @@ namespace WebGenEngine\Server;
 use PDO;
 use WebGenEngine\Source\Document;
 use WebGenEngine\Source\Node;
+use WebGenEngine\Source\PartError;
+use WebGenEngine\Source\Parts;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceError;
@@ -33,6 +35,13 @@ final class Api
     private const TITLES = ['top' => 'トップページ', Site::NOT_FOUND => 'ページが見つかりません'];
     /** Rewrites a blog's parts' pictures for its contents page (relink), made when first needed. */
     private ?Site $blogLinks = null;
+    /** Expands the site's own parts in its pages (source-format.md §13), made when first needed. */
+    private ?Parts $partsApi = null;
+    /** Whether part_meta is there (made with the first part, nocode-plugins.md §2.6); null until asked. */
+    private ?bool $partMetaThere = null;
+    /** A part's name to show and each slot's: one line of 40 characters at most, as plugin.json's (§4.2). */
+    private const MAX_PART_LABEL = 40;
+    private const MAX_PART_SLOTS = 50;
     /** The plugins' scripts that are on, read once (plugins.md §8); null until needed. */
     private ?array $scriptFiles = null;
     /** Whether they were copied into the site in this request. */
@@ -163,10 +172,13 @@ final class Api
         return $this->site?->langs();
     }
 
-    /** A site's or a blog's header or footer, and with languages each language's own (i18n.md §5). */
+    /**
+     * A site's or a blog's header or footer, and with languages each language's own (i18n.md §5); and
+     * a part the site's people made (nocode-plugins.md §2.6), where the site takes them.
+     */
     private function isPart(string $pageId): bool
     {
-        return Site::isPart($pageId) || ($this->langs() !== null && $this->site->isLangPart($pageId));
+        return Site::isPart($pageId) || ($this->langs() !== null && $this->site->isLangPart($pageId)) || $this->isUserPart($pageId);
     }
 
     /** @return array{lang: string, of: string, based_on: int|null}|null a translation's row; null for a page in the main language */
@@ -398,6 +410,336 @@ final class Api
             }
         }
         return $this->partOf($part, $depth);
+    }
+
+    // ------------------------------------------------------------ the site's own parts (nocode-plugins.md §2.6)
+
+    /**
+     * Whether the site keeps parts its people make (共通パーツ): a site's, not behind a front, where a
+     * source with <Part> stays refused (nocode-plugins.md §8 の 14). Elsewhere (a blog alone, the
+     * first way) it is refused too (part-closed).
+     */
+    public function takesParts(): bool
+    {
+        return $this->site !== null && !$this->noForms;
+    }
+
+    private function isUserPart(string $pageId): bool
+    {
+        return $this->takesParts() && Site::isUserPart($pageId);
+    }
+
+    private function parts(): Parts
+    {
+        return $this->partsApi ??= new Parts($this->format);
+    }
+
+    private function hasPartMeta(): bool
+    {
+        return $this->partMetaThere ??= $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'part_meta'")->fetchColumn() !== false;
+    }
+
+    /**
+     * A part's name to show and its slots' (nocode-plugins.md §2.6): {label, slots: [{name, label}]}.
+     * Without its row, its name and none.
+     *
+     * @return array{label: string, slots: list<array{name: string, label: string}>}
+     */
+    private function partMetaOf(string $pageId): array
+    {
+        $row = false;
+        if ($this->hasPartMeta()) {
+            $q = $this->db->prepare('SELECT label, slots FROM part_meta WHERE id = ?');
+            $q->execute([$pageId]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+        }
+        $slots = $row === false ? [] : json_decode((string) $row['slots'], true);
+        return ['label' => $row === false ? Site::partName($pageId) : (string) $row['label'], 'slots' => is_array($slots) ? $slots : []];
+    }
+
+    // A label of one line, 1–40 characters.
+    private static function partLabelOk(mixed $label): bool
+    {
+        return is_string($label) && mb_check_encoding($label, 'UTF-8') && trim($label) !== '' && mb_strlen($label) <= self::MAX_PART_LABEL && preg_match('/[\x00-\x1f\x7f]/', $label) !== 1;
+    }
+
+    /** {label, slots?}: a label, and the slots' names (each a name a source writes, once) with theirs. */
+    private function checkPartMeta(mixed $meta): ?array
+    {
+        if (!is_array($meta) || !self::partLabelOk($meta['label'] ?? null) || array_diff(array_keys($meta), ['label', 'slots']) !== []) {
+            return self::reply(422, ['ok' => false, 'reason' => 'invalid', 'field' => 'label']);
+        }
+        $slots = $meta['slots'] ?? [];
+        $names = [];
+        $ok = is_array($slots) && array_is_list($slots) && count($slots) <= self::MAX_PART_SLOTS;
+        foreach ($ok ? $slots : [] as $s) {
+            $name = is_array($s) ? ($s['name'] ?? null) : null;
+            // A slot's name as a source writes it (an ident, SourceFormat::IDENT and MAX_IDENT).
+            if (!is_array($s) || count($s) !== 2 || !is_string($name) || strlen($name) > SourceFormat::MAX_IDENT || preg_match(SourceFormat::IDENT, $name) !== 1 || isset($names[$name]) || !self::partLabelOk($s['label'] ?? null)) {
+                $ok = false;
+                break;
+            }
+            $names[$name] = true;
+        }
+        return $ok ? null : self::reply(422, ['ok' => false, 'reason' => 'invalid', 'field' => 'slots']);
+    }
+
+    // The table is made with the first part, so a site that makes none keeps its database as it was.
+    private function setPartMeta(string $pageId, string $label, array $slots): void
+    {
+        $this->db->exec('CREATE TABLE IF NOT EXISTS part_meta (
+            id TEXT PRIMARY KEY REFERENCES pages(id),
+            label TEXT NOT NULL,
+            slots TEXT NOT NULL
+        )');
+        $this->partMetaThere = true;
+        $this->db->prepare('INSERT INTO part_meta (id, label, slots) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET label = excluded.label, slots = excluded.slots')
+            ->execute([$pageId, $label, json_encode(array_values($slots), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
+    }
+
+    /**
+     * Whether taking back the publish $versionId of $pageId takes it off the site: it is the live one,
+     * and with $unpublish, or with no version before it to go back to. Any other is "not-live" anyway.
+     */
+    private function takesOff(string $pageId, int $versionId, bool $unpublish): bool
+    {
+        $q = $this->db->prepare("SELECT v.previous FROM versions v JOIN pages p ON p.id = v.page AND p.published = v.id WHERE v.page = ? AND v.id = ? AND v.kind = 'publish'");
+        $q->execute([$pageId, $versionId]);
+        $row = $q->fetch(PDO::FETCH_NUM);
+        return $row !== false && ($unpublish || $row[0] === null);
+    }
+
+    // A new part (load): made with its source, and its row of names (its own name when none is given).
+    // Opened again, as it is; the names given then are not taken (POST …/meta changes them).
+    private function loadPart(PageStore $store, string $pageId, string $source, mixed $meta): array
+    {
+        if ($meta !== null && ($problem = $this->checkPartMeta($meta)) !== null) {
+            return $problem;
+        }
+        $state = $store->load($source);
+        $q = $this->hasPartMeta() ? $this->db->prepare('SELECT 1 FROM part_meta WHERE id = ?') : null;
+        $q?->execute([$pageId]);
+        if ($q === null || $q->fetchColumn() === false) {
+            $this->setPartMeta($pageId, is_array($meta) ? $meta['label'] : Site::partName($pageId), is_array($meta) ? ($meta['slots'] ?? []) : []);
+        }
+        return self::reply(200, ['ok' => true] + $state + ['meta' => $this->partMetaOf($pageId)]);
+    }
+
+    // POST …/meta of a part: its names (nothing on the site changes).
+    private function partMeta(string $pageId, array $input): array
+    {
+        if (!$this->isLoaded($pageId)) {
+            throw new PageNotLoaded("page {$pageId} is not loaded");
+        }
+        if ($this->isDeleted($pageId)) {
+            throw new PageDeleted("page {$pageId} is deleted");
+        }
+        if (($problem = $this->checkPartMeta($input)) !== null) {
+            return $problem;
+        }
+        $this->setPartMeta($pageId, $input['label'], $input['slots'] ?? []);
+        return self::reply(200, ['ok' => true, 'meta' => $this->partMetaOf($pageId)]);
+    }
+
+    /**
+     * The pages that use each part, by its name (nocode-plugins.md §2.6): for each page, whether its
+     * draft, its published version or a version waiting for its time names it. A page's header and
+     * footer are pages here too. The one way the server counts them: deleting a part and taking it
+     * off the site are refused by it, and the list shows it. Deleted pages are not counted (one
+     * restored is refused at its publish if its part is gone). A part's own source names none.
+     * Templates (classic-theme-import.md §3.7.4) count here when they come: a part a template uses,
+     * for every page the template writes.
+     *
+     * @return array<string, array<string, array{draft: bool, published: bool, scheduled: bool}>>
+     */
+    private function partUsers(): array
+    {
+        $users = [];
+        $note = function (string $id, string $source, string $where) use (&$users): void {
+            if (!str_contains($source, '<Part') || $this->isUserPart($id) || $this->isEntryId($id)) {
+                return;
+            }
+            try {
+                $doc = $this->format->parse($source);
+            } catch (SourceError) {
+                return;
+            }
+            foreach ($this->parts()->partNames($doc) as $name) {
+                $users[$name][$id] ??= ['draft' => false, 'published' => false, 'scheduled' => false];
+                $users[$name][$id][$where] = true;
+            }
+        };
+        $q = $this->db->query('SELECT p.id, p.draft_source, v.source FROM pages p LEFT JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id NOT IN (SELECT id FROM deleted_pages)');
+        while (($r = $q->fetch(PDO::FETCH_NUM)) !== false) {
+            $note((string) $r[0], (string) $r[1], 'draft');
+            if ($r[2] !== null) {
+                $note((string) $r[0], (string) $r[2], 'published');
+            }
+        }
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schedules'")->fetchColumn() !== false) {
+            $q = $this->db->query('SELECT page, source FROM schedules WHERE failed IS NULL AND page NOT IN (SELECT id FROM deleted_pages)');
+            while (($r = $q->fetch(PDO::FETCH_NUM)) !== false) {
+                $note((string) $r[0], (string) $r[1], 'scheduled');
+            }
+        }
+        return $users;
+    }
+
+    /**
+     * The pages that use the part $pageId, as a refusal lists them: [{id, title}], those on the site
+     * (published or waiting for their time) only when $live.
+     *
+     * @return list<array{id: string, title: string}>
+     */
+    private function partUsedBy(string $pageId, bool $live): array
+    {
+        $out = [];
+        foreach ($this->partUsers()[Site::partName($pageId)] ?? [] as $id => $where) {
+            if (!$live || $where['published'] || $where['scheduled']) {
+                $out[] = ['id' => (string) $id, 'title' => (string) ($this->metaOf((string) $id)['title'] ?? (self::TITLES[$id] ?? $id))];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The parts people made, for the list (GET /api/pages "userParts", only when there is one): each
+     * with its names, whether it is published, its published source (which the editor expands pages
+     * with, as it draws the header around them) and how many pages use it.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function listUserParts(): array
+    {
+        $out = [];
+        $users = null;
+        foreach ($this->db->query("SELECT id, published, draft_saved_at FROM pages WHERE id LIKE 'part-%' AND id NOT IN (SELECT id FROM deleted_pages) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $id = (string) $row['id'];
+            if (!$this->isUserPart($id)) {
+                continue;
+            }
+            $users ??= $this->partUsers();
+            $uses = $users[Site::partName($id)] ?? [];
+            $out[] = ['id' => $id, 'name' => Site::partName($id)] + $this->partMetaOf($id) + [
+                'published' => $row['published'] !== null,
+                'savedAt' => $row['draft_saved_at'] === null ? null : (int) $row['draft_saved_at'],
+                'source' => $row['published'] === null ? null : (new PageStore($this->db, $id, $this->now))->publishedSource(),
+                'uses' => count($uses),
+                'usesLive' => count(array_filter($uses, static fn (array $w): bool => $w['published'] || $w['scheduled'])),
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * The published versions of the parts $names names that are on the site, read, with their
+     * addresses made relative for a page $depth folders down (null: as written, for a check). And
+     * those there but never published, which a publish names apart (part-unpublished).
+     *
+     * @param list<string> $names
+     * @return array{0: array<string, Document>, 1: array<string, true>}
+     */
+    private function publishedParts(array $names, int|string|null $depth): array
+    {
+        $defs = [];
+        $unpublished = [];
+        foreach ($names as $name) {
+            $id = Site::PART_PREFIX . $name;
+            if (!$this->isUserPart($id)) {
+                continue;
+            }
+            try {
+                $source = (new PageStore($this->db, $id, $this->now))->publishedSource();
+            } catch (PageNotLoaded) {
+                // Not made, or deleted (PageDeleted is one).
+                continue;
+            }
+            if ($source === null) {
+                $unpublished[$name] = true;
+                continue;
+            }
+            try {
+                $def = $this->format->parse($source);
+            } catch (SourceError) {
+                continue;
+            }
+            if ($depth !== null) {
+                $this->site->relink($def, $depth);
+            }
+            $defs[$name] = $def;
+        }
+        return [$defs, $unpublished];
+    }
+
+    /**
+     * A page, or its header or footer, with its Parts expanded to be written $depth folders down
+     * (nocode-plugins.md §2.5): the parts' published versions, their addresses made relative as the
+     * page's own (Site::relink, which the page had already). Written again after a part changed, a
+     * Fill that no longer fits keeps the part's own content (lenient, logged); a part that is not
+     * there throws PartError, and the page keeps the file it had (the writers catch it).
+     */
+    private function expandIn(Document $doc, int|string $depth): Document
+    {
+        if (!$this->takesParts()) {
+            return $doc;
+        }
+        $names = $this->parts()->partNames($doc);
+        if ($names === []) {
+            return $doc;
+        }
+        [$defs] = $this->publishedParts($names, $depth);
+        $notices = [];
+        $out = $this->parts()->expandParts($doc, $defs, true, $notices);
+        foreach ($notices as $n) {
+            if ($n['code'] === 'part-fill') {
+                error_log('wge: ' . $n['message']);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * What a part's people may not save or publish (nocode-plugins.md §2.4, §2.5), where the site takes
+     * parts: a part's source against a definition's rules; a page's slot (saving or publishing); and
+     * publishing a page whose Parts cannot be expanded as the site's parts are now (strict: a Fill
+     * that does not fit is refused). Each with its code as the reason, its line and column.
+     */
+    private function partProblem(string $pageId, ?string $source, string $doing): ?array
+    {
+        if ($source === null) {
+            return null;
+        }
+        $userPart = $this->isUserPart($pageId);
+        if (!$userPart && !str_contains($source, '<Part') && !str_contains($source, 'slot=')) {
+            return null;
+        }
+        try {
+            $doc = $this->format->parse($source);
+        } catch (SourceError) {
+            return null;
+        }
+        $problem = $userPart ? $this->parts()->definitionProblem($doc) : $this->parts()->pageProblem($doc);
+        if ($problem !== null) {
+            return self::reply(422, ['ok' => false, 'reason' => $problem['code']] + $problem);
+        }
+        if ($userPart || $doing !== 'publish') {
+            return null;
+        }
+        $names = $this->parts()->partNames($doc);
+        if ($names === []) {
+            return null;
+        }
+        [$defs, $unpublished] = $this->publishedParts($names, null);
+        try {
+            $this->parts()->expandParts($doc, $defs);
+        } catch (PartError $e) {
+            $code = $e->errorCode === 'part-missing' && isset($unpublished[$e->part]) ? 'part-unpublished' : $e->errorCode;
+            $message = $code === 'part-unpublished'
+                ? '共通パーツ「' . $this->partMetaOf(Site::PART_PREFIX . $e->part)['label'] . '」をまだ公開していません。共通パーツの一覧から公開してください。'
+                : (string) preg_replace('/^\S+ (?:\(\d+:\d+\) )?/', '', $e->getMessage());
+            return self::reply(422, ['ok' => false, 'reason' => $code, 'code' => $code, 'part' => $e->part, 'line' => $e->sourceLine, 'column' => $e->sourceColumn, 'message' => $message] + ($e->slot === null ? [] : ['slot' => $e->slot]));
+        }
+        return null;
     }
 
     // ------------------------------------------------------------ plugins (plugins.md)
@@ -966,6 +1308,9 @@ final class Api
             $entries = $this->hasData() ? ['entries' => $this->listEntries()] : [];
             // The page for addresses not found too, apart from the pages, once it is made (site.md §11).
             $entries += $this->listNotFound();
+            // The parts people made, apart from the header and footer, once there is one (nocode-plugins.md §2.6).
+            $userParts = $this->takesParts() ? $this->listUserParts() : [];
+            $entries += $userParts === [] ? [] : ['userParts' => $userParts];
             if ($this->withBlog()) {
                 return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false, 'post'), 'sitePages' => $this->listPages(false, 'page'), 'parts' => $this->listParts()] + $entries);
             }
@@ -1089,11 +1434,15 @@ final class Api
                 }
                 // Behind a front, a page is never made with a contact form (forms.md §8), nor anywhere with a Part
                 // until the site has parts (part-closed); one made before opens.
-                if (!$this->isLoaded($pageId) && ($closed = $this->closed($source, 'save')) !== null) {
+                if (!$this->isLoaded($pageId) && ($closed = $this->closed($pageId, $source, 'save')) !== null) {
                     return $closed;
                 }
                 // A new page may come with its title and date (a new blog post), or a site's page with its path.
                 $meta = $input['meta'] ?? null;
+                // A part people make has names of its own instead (nocode-plugins.md §2.6).
+                if ($this->isUserPart($pageId)) {
+                    return $this->loadPart($store, $pageId, $source, $meta);
+                }
                 // The header and footer have no title nor path.
                 if ($isPart && $meta !== null) {
                     return self::reply(409, ['ok' => false, 'reason' => 'part']);
@@ -1155,11 +1504,15 @@ final class Api
                 if (($problem = $entry !== null ? $this->checkEntrySource($entry[0], $source) : $this->checkSource($source)) !== null) {
                     return $problem;
                 }
-                if ($entry === null && ($closed = $this->closed($source, 'save')) !== null) {
+                if ($entry === null && ($closed = $this->closed($pageId, $source, 'save')) !== null) {
                     return $closed;
                 }
                 return $this->result($store->saveDraft($source, $base));
             case 'meta':
+                // A part people make: its names (nocode-plugins.md §2.6).
+                if ($this->isUserPart($pageId)) {
+                    return $this->partMeta($pageId, $input);
+                }
                 if ($isPart) {
                     return self::reply(409, ['ok' => false, 'reason' => 'part']);
                 }
@@ -1211,7 +1564,7 @@ final class Api
                 }
                 // Behind a front, a draft saved with a contact form before is not published (forms.md §8), nor one
                 // with a Part anywhere (part-closed).
-                if (($closed = $this->closed($this->draftAt($pageId, $revision), 'publish')) !== null) {
+                if (($closed = $this->closed($pageId, $this->draftAt($pageId, $revision), 'publish')) !== null) {
                     return $closed;
                 }
                 // A site's page is not published over a file WGE did not write (site.md §4).
@@ -1242,6 +1595,12 @@ final class Api
                 if (!is_int($id) || !is_bool($unpublish)) {
                     return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
                 }
+                // A part people make is not taken off the site while a page on it (or waiting for its
+                // time) uses it (nocode-plugins.md §2.6): going back to a version before is taking it off
+                // when there is none.
+                if ($this->isUserPart($pageId) && $this->takesOff($pageId, $id, $unpublish) && ($users = $this->partUsedBy($pageId, true)) !== []) {
+                    return self::reply(409, ['ok' => false, 'reason' => 'part-in-use', 'pages' => $users]);
+                }
                 $result = $store->undoPublish($id, $unpublish);
                 if ($result['ok'] && $entry !== null) {
                     $this->rewriteForData();
@@ -1259,6 +1618,15 @@ final class Api
                 // The site's own first page stays (without a blog, the editor opens it by default).
                 if ($pageId === 'top') {
                     return self::reply(409, ['ok' => false, 'reason' => 'top']);
+                }
+                // A part people make, once no page uses it (its draft, published or waiting version;
+                // nocode-plugins.md §2.6 and §8 の 6). Published, it is taken off the site first.
+                if ($this->isUserPart($pageId)) {
+                    if (!$this->isLoaded($pageId)) {
+                        throw new PageNotLoaded("page {$pageId} is not loaded");
+                    }
+                    $users = $this->partUsedBy($pageId, false);
+                    return $users !== [] ? self::reply(409, ['ok' => false, 'reason' => 'part-in-use', 'pages' => $users]) : $this->result($store->delete());
                 }
                 if ($isPart) {
                     return self::reply(409, ['ok' => false, 'reason' => 'part']);
@@ -1456,7 +1824,7 @@ final class Api
             return self::reply(409, ['ok' => false, 'reason' => 'stale', 'draft' => ['source' => (string) $row['draft_source'], 'revision' => (int) $row['draft_revision'], 'savedAt' => $row['draft_saved_at'] === null ? null : (int) $row['draft_saved_at']]]);
         }
         // What publishing would refuse is refused now too, not only at the time.
-        if ($entry === null && ($closed = $this->closed((string) $row['draft_source'], 'publish')) !== null) {
+        if ($entry === null && ($closed = $this->closed($pageId, (string) $row['draft_source'], 'publish')) !== null) {
             return $closed;
         }
         if (($problem = $this->cannotPublish($pageId, $entry, (string) $row['draft_source'])) !== null) {
@@ -1582,7 +1950,7 @@ final class Api
             $this->schedules->fail($pageId, 'not-found');
             return ['ok' => false, 'reason' => 'not-found'];
         }
-        if ($entry === null && ($closed = $this->closed($s['source'], 'publish')) !== null) {
+        if ($entry === null && ($closed = $this->closed($pageId, $s['source'], 'publish')) !== null) {
             $this->schedules->fail($pageId, $closed[1]['reason']);
             return ['ok' => false, 'reason' => $closed[1]['reason']];
         }
@@ -1806,6 +2174,8 @@ final class Api
      */
     private function settleAfterRestore(array $before): array
     {
+        // The parts' names may have come back with their table (or gone with it).
+        $this->partMetaThere = null;
         $unwritten = [];
         if ($this->site !== null) {
             $published = [];
@@ -1901,15 +2271,15 @@ final class Api
 
     /** The words of part-closed (shown by the editor as they are). */
     private const PART_CLOSED = [
-        'save' => '共通パーツ（ソースの <Part>）は、まだ使えません。<Part> を削除すると保存できます。書いた内容はこの画面に残っています。',
-        'publish' => '共通パーツ（ソースの <Part>）は、まだ使えません。<Part> を削除してから公開してください。',
+        'save' => 'このサイトでは、共通パーツ（ソースの <Part>）を使えません。<Part> を削除すると保存できます。書いた内容はこの画面に残っています。',
+        'publish' => 'このサイトでは、共通パーツ（ソースの <Part>）を使えません。<Part> を削除してから公開してください。',
     ];
 
     /**
-     * A source with a Part (source-format.md §13): the refusal (422 "part-closed"), on a site as behind
-     * a front, until the server keeps the site's parts and expands them (nocode-plugins.md §7 ②);
-     * without it the Part would be published as nothing. Null for a source without one or that does
-     * not parse (what does not parse is refused by checkSource, or was never saved).
+     * Where the site takes no parts of its own (takesParts: behind a front, a blog alone, the first
+     * way), a source with a Part (source-format.md §13): the refusal (422 "part-closed"); without it
+     * the Part would be published as nothing. Null for a source without one or that does not parse
+     * (what does not parse is refused by checkSource, or was never saved).
      */
     private function partClosed(?string $source, string $doing): ?array
     {
@@ -1924,10 +2294,13 @@ final class Api
         return self::hasType($doc, 'Part') ? self::reply(422, ['ok' => false, 'reason' => 'part-closed', 'message' => self::PART_CLOSED[$doing]]) : null;
     }
 
-    /** What a source may not be saved or published with here: a form behind a front, a Part (null: neither). */
-    private function closed(?string $source, string $doing): ?array
+    /**
+     * What $pageId's $source may not be saved or published with here: a form behind a front; a Part
+     * where the site takes none; where it does, what partProblem says (null: nothing).
+     */
+    private function closed(string $pageId, ?string $source, string $doing): ?array
     {
-        return $this->formClosed($source, $doing) ?? $this->partClosed($source, $doing);
+        return $this->formClosed($source, $doing) ?? ($this->takesParts() ? $this->partProblem($pageId, $source, $doing) : $this->partClosed($source, $doing));
     }
 
     private static function hasType(Node $node, string $type): bool
@@ -2876,7 +3249,7 @@ final class Api
                 [$newer, $older] = $this->neighboursOf($pageId);
                 $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId));
             }
-        } catch (SourceError | RenderError $e) {
+        } catch (SourceError | RenderError | PartError $e) {
             // Drafts are checked on save, so this is a bug; the published version stays recorded.
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;
@@ -2905,6 +3278,7 @@ final class Api
         try {
             $doc = $this->format->parse($source);
             $this->site->relink($doc, 2);
+            $doc = $this->expandIn($doc, 2);
             $header = $this->partOf(Site::HEADER, 2);
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
@@ -2913,7 +3287,7 @@ final class Api
                 [$newer, $older] = $this->neighboursOf($pageId);
                 $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId));
             }
-        } catch (SourceError | RenderError $e) {
+        } catch (SourceError | RenderError | PartError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;
         }
@@ -3019,7 +3393,8 @@ final class Api
         }
         $doc = $this->format->parse($source);
         $this->relink($doc, $depth);
-        return $doc;
+        // The site's parts in it (nocode-plugins.md §2.5); one not there throws PartError, as for a page.
+        return $this->expandIn($doc, $depth);
     }
 
     // Every published post again, after the blog's header or footer is published or taken back.
@@ -3077,6 +3452,8 @@ final class Api
             $doc = $this->format->parse($source);
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
             $this->site->relink($doc, $depth);
+            // The site's parts in their places (nocode-plugins.md §2.5).
+            $doc = $this->expandIn($doc, $depth);
             // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
             $icon = $notFound ? $this->site->iconAt($depth) : null;
             $head = $notFound ? ['robots' => 'noindex', 'description' => $meta['description'] ?? ''] + ($icon === null ? [] : ['icon' => $icon]) : $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
@@ -3095,7 +3472,7 @@ final class Api
             // The page for addresses not found is no page of the menus: none is marked on it.
             self::markCurrentIn($notFound ? null : $path, $depth, $doc, $header, $footer);
             $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
-        } catch (SourceError | RenderError $e) {
+        } catch (SourceError | RenderError | PartError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;
         }
@@ -3397,7 +3774,7 @@ final class Api
             // stays one where nothing was published (site-settings.md §3.2). As the top page, it also says it
             // is the site's for search engines (rendering.md §5.1).
             $files = $this->blog->files($posts, $header, $footer, ($icon === null ? [] : ['icon' => $icon]) + ($posts === [] ? [] : $this->googleHead($depth, !$this->withBlog()) + $this->siteData(!$this->withBlog())), $scripts, $categories);
-        } catch (SourceError | RenderError $e) {
+        } catch (SourceError | RenderError | PartError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
             return;
         }
@@ -3608,7 +3985,7 @@ final class Api
                 $more = $icon === null ? [] : ['icon' => $icon];
                 $scripts = $this->pageScripts($this->format->parse(''), $depth, $header, $footer);
             }
-        } catch (SourceError | RenderError $e) {
+        } catch (SourceError | RenderError | PartError $e) {
             // The header or footer cannot be read (a bug: drafts are checked when saved): the pages stay as they are.
             error_log('wge: cannot render the pages of categories and tags: ' . $e->getMessage());
             return;
@@ -3634,7 +4011,7 @@ final class Api
             $path = $base . $address . 'index.html';
             try {
                 $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head + $more), $scripts);
-            } catch (SourceError | RenderError $e) {
+            } catch (SourceError | RenderError | PartError $e) {
                 // One that cannot be written (a bug) keeps the page it had; the others are written.
                 error_log('wge: cannot render ' . $path . ': ' . $e->getMessage());
                 $wanted[$path] = null;
