@@ -271,7 +271,7 @@ export function checkRefs(rules, forms, types) {
         if (type !== null && !items.has(item)) {
           say(here, 'no-item', `データの種類「${type.label}」に項目「${item}」がありません`);
         } else if (type !== null && !COPIED_TO.includes(items.get(item).type)) {
-          say(here, 'item-kind', `項目「${items.get(item).label}」には、フォームの内容をコピーできません（コピーできるのは、1 行・複数行の文字と選択肢の項目です）`);
+          say(here, 'item-kind', `項目「${items.get(item).label}」には、フォームの内容をコピーできません（コピーできるのは、1 行・複数行の文字と選択肢の項目です）。このままでは下書きを作成しません`);
         }
         if (missing(here, name) || fields === null) continue;
         const priv = of(name).filter((f) => PRIVATE.includes(f.type));
@@ -381,8 +381,10 @@ export function reasonWords(reason) {
     'no-type': 'データの種類がありません',
     'copy-private': `メールアドレスか電話番号の欄（${detail}）はコピーできないため、作成しませんでした`,
     invalid: `データの検査に通りませんでした${detail ? `（項目「${detail}」）` : ''}`,
+    'item-kind': `項目「${detail}」には、フォームの内容をコピーできないため、作成しませんでした`,
     'limit-hour': '1 時間に作成できる数の上限に達しました',
-    'limit-all': 'データの数が上限に達しました',
+    'limit-day': '1 日に作成できる数の上限に達しました',
+    'limit-all': 'ルールが作成した未確認の下書き（未公開で、ゴミ箱に無いもの）が上限に達しました。下書きを公開するか削除すると、また作成します',
     'no-recipients': 'お問い合わせの「通知の設定」に宛先がありません',
     limit: '1 時間の通知の上限に達しました',
     'mail-failed': 'サーバーのメール送信機能が、メールを受け付けませんでした',
@@ -394,6 +396,34 @@ export function reasonWords(reason) {
   if (has(words, code)) return words[code];
   if (code.startsWith('smtp-')) return '外部のメールサーバー（SMTP）に送信できませんでした';
   return `送信または作成できませんでした（エラーコード: ${r}）`;
+}
+
+/**
+ * A rule's runs in GET /api/rules' `runs` (by the rules' ids), or null: only its own (a rule named
+ * "constructor" never finds what an object has from its prototype).
+ */
+export function runOf(runs, id) {
+  return runs !== null && typeof runs === 'object' && !Array.isArray(runs) && has(runs, id) ? runs[id] : null;
+}
+
+/**
+ * Who sees what a rule copies into data, and where it stays (nocode-plugins.md §8.1, 9 A; the
+ * independent review's note): only the kind of a field is looked at, never its name or what is in it.
+ */
+export const PRIVACY_NOTE = 'コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴に残り、バックアップとサイトのエクスポートにも含まれます。下書きをゴミ箱に移しても、お問い合わせを削除しても、データベースと変更履歴・バックアップには残ります。メールアドレスと電話番号の入力形式の欄はコピーできませんが、ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます。公開してよい内容の欄だけをコピーしてください。データは下書きとして作成され、公開はされません。';
+
+/** The drafts' limits, and how many the rules have left that no one has looked at yet. */
+export function entryLimitsNote(limits, unseen) {
+  if (!limits) return '';
+  return `ルールが作成する下書きは 1 時間 ${limits.entriesPerHour} 件・1 日 ${limits.entriesPerDay} 件まで、未確認のもの（未公開で、ゴミ箱に無いもの）は全体で ${limits.entries} 件までです（現在 ${unseen ?? 0} 件）。下書きを公開するか削除すると、また作成します。`;
+}
+
+/** What a rule's notice does past the hour's limit, by whether the built-in notices are on. */
+export function hourNote(notify) {
+  if (!notify) return '';
+  return notify.on
+    ? `1 時間に ${notify.perHour} 通を超えた分は、上限が空いてから、ほかのお問い合わせとまとめて 1 通で通知します（内容は含めません）。`
+    : `組み込みの通知がオフのため、1 時間に ${notify.perHour} 通を超えた分は送信されず、あとからまとめて送ることもありません（お問い合わせ一覧で確認してください）。`;
 }
 
 /** A time as the screen says it (the browser's time zone): 12月11日 10:05. */

@@ -50,10 +50,12 @@ final class FormRules
     /** How deep rules.json may nest, as json_decode reads it (and rules-core.mjs). */
     private const DEPTH = 64;
     /**
-     * Drafts the rules make (in an hour, and data of the site at most, the bin's too: pages are
-     * never taken out of the database), and the window the hour is counted in.
+     * Drafts the rules make: in an hour, in a day, and those no one has looked at yet (made by a rule,
+     * not published, not in the bin: rule_entries), each with those being made now; and the windows
+     * the hour and the day are counted in. A person who publishes or deletes them makes room again;
+     * the site's own data is never counted (the independent review's 1, rules.md §11).
      */
-    private const LIMITS = ['entriesPerHour' => 60, 'entries' => 2000, 'windowMs' => 3_600_000];
+    private const LIMITS = ['entriesPerHour' => 60, 'entriesPerDay' => 300, 'entries' => 2000, 'windowMs' => 3_600_000, 'dayMs' => 86_400_000];
     /** Rows of rule_runs kept (and every row of the last hour, which the limit counts). */
     private const KEEP = 1000;
     /** A draft left "pending" this long was cut off before it was made (the request ended). */
@@ -90,7 +92,7 @@ final class FormRules
         'item' => 'データの項目の名前（英小文字で始まる英小文字・数字・_ 32 文字まで）にしてください',
     ];
 
-    /** @var array{entriesPerHour: int, entries: int, windowMs: int} */
+    /** @var array{entriesPerHour: int, entriesPerDay: int, entries: int, windowMs: int, dayMs: int} */
     private readonly array $limits;
     /** @var \Closure(): int */
     private readonly \Closure $now;
@@ -453,7 +455,7 @@ final class FormRules
                     if ($type !== null && !isset($items[$item])) {
                         $say($here, 'no-item', "データの種類「{$type['label']}」に項目「{$item}」がありません");
                     } elseif ($type !== null && !in_array($items[$item]['type'], self::COPIED_TO, true)) {
-                        $say($here, 'item-kind', "項目「{$items[$item]['label']}」には、フォームの内容をコピーできません（コピーできるのは、1 行・複数行の文字と選択肢の項目です）");
+                        $say($here, 'item-kind', "項目「{$items[$item]['label']}」には、フォームの内容をコピーできません（コピーできるのは、1 行・複数行の文字と選択肢の項目です）。このままでは下書きを作成しません");
                     }
                     if ($missing($here, $name) || $fields === null) {
                         continue;
@@ -670,34 +672,48 @@ final class FormRules
             $this->record($id, $rule['id'], 'entry', 'failed', $row);
             return null;
         }
-        if ($this->testHook !== null) {
-            ($this->testHook)('entry');
-        }
-        $reason = 'storage';
-        for ($try = 0; $try < 20; $try++) {
-            $key = bin2hex(random_bytes(2));
-            [$status, $reply] = $api->createEntry($type['id'], $key, $source);
-            if ($status === 200) {
-                $this->settle($row, 'ok', null, Data::PREFIX . $type['id'] . '-' . $key);
-                return (string) $type['label'];
+        // Whatever stops it from here (not the database alone), the row is settled: never left pending,
+        // holding a place in the hour (the independent review's 6).
+        $settled = false;
+        try {
+            if ($this->testHook !== null) {
+                ($this->testHook)('entry');
             }
-            // A name taken (the bin's too): another one.
-            if ($status === 409 && ($reply['reason'] ?? null) === 'exists') {
-                continue;
+            $reason = 'storage';
+            for ($try = 0; $try < 20; $try++) {
+                $key = bin2hex(random_bytes(2));
+                [$status, $reply] = $api->createEntry($type['id'], $key, $source);
+                if ($status === 200) {
+                    $this->made($row, $rule['id'], Data::PREFIX . $type['id'] . '-' . $key);
+                    $settled = true;
+                    return (string) $type['label'];
+                }
+                // A name taken (the bin's too): another one.
+                if ($status === 409 && ($reply['reason'] ?? null) === 'exists') {
+                    continue;
+                }
+                $reason = $status === 422 ? 'invalid' . (isset($reply['field']) ? ':' . $reply['field'] : '') : (string) ($reply['reason'] ?? 'storage');
+                break;
             }
-            $reason = $status === 422 ? 'invalid' . (isset($reply['field']) ? ':' . $reply['field'] : '') : (string) ($reply['reason'] ?? 'storage');
-            break;
+            $this->settle($row, 'failed', $reason, null);
+            $settled = true;
+            return null;
+        } finally {
+            if (!$settled) {
+                $this->settle($row, 'failed', 'error', null);
+            }
         }
-        $this->settle($row, 'failed', $reason, null);
-        return null;
     }
 
     /**
      * A thing's content made from the message (nocode-plugins.md §5.2): each data field from the
      * form's field the map names, in the type's order, empty ones left out; a one-line field's lines
-     * joined by spaces. Never a field of an e-mail address or a telephone number, nor a check box:
-     * these are told by the field's kind as the message kept it, whatever the rule says. [content,
-     * null] when it is a thing of the type (Data::checkEntry), else [null, why].
+     * and tabs made spaces. Never a field of an e-mail address or a telephone number (any field of
+     * that name), nor a check box: these are told by the field's kind as the message kept it,
+     * whatever the rule says. Nor into an item other than words or a choice (an address, a picture,
+     * a ref, a number): what a visitor typed is never a link or a picture of the site's (the
+     * independent review's 2). [content, null] when it is a thing of the type (Data::checkEntry), else
+     * [null, why].
      *
      * @return array{0: string|null, 1: string|null}
      */
@@ -705,21 +721,29 @@ final class FormRules
     {
         $fields = [];
         foreach ($map as $item => $name) {
-            $f = self::fieldOf($values, (string) $name);
-            if ($f === null) {
+            $item = (string) $item;
+            $all = array_values(array_filter($values, static fn (mixed $f): bool => is_array($f) && ($f['name'] ?? null) === (string) $name));
+            if ($all === []) {
                 continue;
             }
-            if (in_array($f['type'] ?? '', self::PRIVATE, true)) {
-                return [null, 'copy-private:' . $name];
+            foreach ($all as $f) {
+                if (in_array($f['type'] ?? '', self::PRIVATE, true)) {
+                    return [null, 'copy-private:' . $name];
+                }
             }
+            $kind = $type['fields'][$item]['type'] ?? null;
+            if ($kind !== null && !in_array($kind, self::COPIED_TO, true)) {
+                return [null, 'item-kind:' . $item];
+            }
+            $f = $all[0];
             $value = (string) ($f['value'] ?? '');
             if (($f['type'] ?? '') === 'checkbox' || $value === '') {
                 continue;
             }
-            if (($type['fields'][(string) $item]['type'] ?? null) === 'text') {
-                $value = (string) preg_replace('/[ \t]*\n[ \t]*/', ' ', $value);
+            if ($kind === 'text') {
+                $value = str_replace("\t", ' ', (string) preg_replace('/[ \t]*\n[ \t]*/', ' ', $value));
             }
-            $fields[(string) $item] = $value;
+            $fields[$item] = $value;
         }
         $ordered = [];
         foreach (array_keys($type['fields']) as $item) {
@@ -757,6 +781,14 @@ final class FormRules
             entry TEXT
         )');
         $this->db->exec('CREATE INDEX IF NOT EXISTS rule_runs_at ON rule_runs (at)');
+        // The drafts the rules made, never let go (rule_runs is cut short): which page, by which rule,
+        // when. With the pages, the drafts no one has looked at yet are counted (reserve).
+        $this->db->exec('CREATE TABLE IF NOT EXISTS rule_entries (
+            page TEXT PRIMARY KEY,
+            rule TEXT NOT NULL,
+            at INTEGER NOT NULL
+        )');
+        $this->db->exec('CREATE INDEX IF NOT EXISTS rule_entries_at ON rule_entries (at)');
     }
 
     private function hasTable(): bool
@@ -772,18 +804,26 @@ final class FormRules
         $this->trim();
     }
 
-    /** A draft's row, "pending" until it is made: its number, or why none may be made now. */
+    /**
+     * A draft's row, "pending" until it is made: its number, or why none may be made now. Counted
+     * with those being made (pending, the hour's) so that drafts at once never pass a limit together
+     * (the independent review's 3).
+     */
     private function reserve(int $message, string $rule): int|string
     {
         $this->makeTable();
         $now = ($this->now)();
         $this->db->exec('BEGIN IMMEDIATE');
         try {
-            $hour = (int) $this->one("SELECT COUNT(*) FROM rule_runs WHERE action = 'entry' AND state IN ('ok', 'pending') AND at > ?", [$now - $this->limits['windowMs']]);
-            $all = (int) $this->one("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%'", []);
-            if ($hour >= $this->limits['entriesPerHour'] || $all >= $this->limits['entries']) {
+            $pending = (int) $this->one("SELECT COUNT(*) FROM rule_runs WHERE action = 'entry' AND state = 'pending' AND at > ?", [$now - $this->limits['windowMs']]);
+            $hour = $pending + (int) $this->one('SELECT COUNT(*) FROM rule_entries WHERE at > ?', [$now - $this->limits['windowMs']]);
+            $day = $pending + (int) $this->one('SELECT COUNT(*) FROM rule_entries WHERE at > ?', [$now - $this->limits['dayMs']]);
+            $all = $pending + $this->unseen();
+            $over = $hour >= $this->limits['entriesPerHour'] ? 'limit-hour'
+                : ($day >= $this->limits['entriesPerDay'] ? 'limit-day' : ($all >= $this->limits['entries'] ? 'limit-all' : null));
+            if ($over !== null) {
                 $this->db->exec('ROLLBACK');
-                return $hour >= $this->limits['entriesPerHour'] ? 'limit-hour' : 'limit-all';
+                return $over;
             }
             $this->db->prepare("INSERT INTO rule_runs (at, message, rule, action, state, reason, entry) VALUES (?, ?, ?, 'entry', 'pending', NULL, NULL)")->execute([$now, $message, $rule]);
             $row = (int) $this->db->lastInsertId();
@@ -793,6 +833,28 @@ final class FormRules
             throw $e;
         }
         return $row;
+    }
+
+    /** The drafts the rules made that no one has looked at yet: not published, not in the bin. */
+    private function unseen(): int
+    {
+        return (int) $this->one('SELECT COUNT(*) FROM rule_entries e JOIN pages p ON p.id = e.page
+            WHERE p.published IS NULL AND e.page NOT IN (SELECT id FROM deleted_pages)', []);
+    }
+
+    /** A draft made: its row settled and the draft marked as the rules', in one write. */
+    private function made(int $row, string $rule, string $page): void
+    {
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $this->db->prepare("UPDATE rule_runs SET state = 'ok', reason = NULL, entry = ? WHERE id = ?")->execute([$page, $row]);
+            $this->db->prepare('INSERT OR REPLACE INTO rule_entries (page, rule, at) VALUES (?, ?, ?)')->execute([$page, $rule, ($this->now)()]);
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+        $this->trim();
     }
 
     private function settle(int $row, string $state, ?string $reason, ?string $entry): void
@@ -886,8 +948,11 @@ final class FormRules
             'problems' => $now['rules'] === null ? [] : self::refs($now['rules'], $forms, $types),
             'types' => $types,
             'notify' => $notify === null ? null : array_intersect_key($notify, ['on' => 1, 'to' => 1, 'content' => 1, 'perHour' => 1, 'ready' => 1]),
-            'runs' => $this->runs(),
-            'limits' => ['rules' => self::MAX_RULES, 'conditions' => self::MAX_CONDITIONS, 'actions' => self::MAX_ACTIONS, 'run' => self::MAX_RUN, 'entriesPerHour' => $this->limits['entriesPerHour'], 'entries' => $this->limits['entries']],
+            // An object by the rules' ids, {} with none (never [], whose "constructor" a screen would find: the review's 7).
+            'runs' => (object) $this->runs(),
+            // How many drafts the rules have left that no one has looked at, for the screen to say.
+            'unseen' => $this->hasTable() ? $this->unseen() : 0,
+            'limits' => ['rules' => self::MAX_RULES, 'conditions' => self::MAX_CONDITIONS, 'actions' => self::MAX_ACTIONS, 'run' => self::MAX_RUN, 'entriesPerHour' => $this->limits['entriesPerHour'], 'entriesPerDay' => $this->limits['entriesPerDay'], 'entries' => $this->limits['entries']],
         ] + ($now['problem'] === null ? [] : ['problem' => $now['problem']]);
     }
 
@@ -992,8 +1057,15 @@ final class FormRules
         $chosen = null;
         $results = [];
         $made = [];
-        $hour = $this->hasTable() ? (int) $this->one("SELECT COUNT(*) FROM rule_runs WHERE action = 'entry' AND state IN ('ok', 'pending') AND at > ?", [($this->now)() - $this->limits['windowMs']]) : 0;
-        $all = (int) $this->one("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%'", []);
+        // The drafts' limits as reserve() counts them, nothing written.
+        [$hour, $day, $all] = [0, 0, 0];
+        if ($this->hasTable()) {
+            $at = ($this->now)();
+            $pending = (int) $this->one("SELECT COUNT(*) FROM rule_runs WHERE action = 'entry' AND state = 'pending' AND at > ?", [$at - $this->limits['windowMs']]);
+            $hour = $pending + (int) $this->one('SELECT COUNT(*) FROM rule_entries WHERE at > ?', [$at - $this->limits['windowMs']]);
+            $day = $pending + (int) $this->one('SELECT COUNT(*) FROM rule_entries WHERE at > ?', [$at - $this->limits['dayMs']]);
+            $all = $pending + $this->unseen();
+        }
         foreach ($rules as $rule) {
             $applies = ($rule['enabled'] ?? true) === true && $rule['on']['form'] === $form;
             [$meets, $each] = self::rows($rule, $message);
@@ -1029,8 +1101,11 @@ final class FormRules
                     $actions[] = $a + ['state' => 'refused', 'reason' => $refused];
                     continue;
                 }
-                if ($hour + count($made) >= $this->limits['entriesPerHour'] || $all + count($made) >= $this->limits['entries']) {
-                    $actions[] = $a + ['state' => 'refused', 'reason' => $hour + count($made) >= $this->limits['entriesPerHour'] ? 'limit-hour' : 'limit-all'];
+                $n = count($made);
+                $over = $hour + $n >= $this->limits['entriesPerHour'] ? 'limit-hour'
+                    : ($day + $n >= $this->limits['entriesPerDay'] ? 'limit-day' : ($all + $n >= $this->limits['entries'] ? 'limit-all' : null));
+                if ($over !== null) {
+                    $actions[] = $a + ['state' => 'refused', 'reason' => $over];
                     continue;
                 }
                 $made[] = $type['label'];

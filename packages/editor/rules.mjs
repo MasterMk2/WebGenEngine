@@ -3,7 +3,7 @@
 // of rules.json is sent at each save with the hash read, so two people never write over each other.
 // What the site's visitors typed never comes here: the test's values are the admin's own.
 
-import { blankRule, checkRefs, checkRules, copyable, copyTargets, doWords, ifWords, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, notCopyable, notifyWords, opsFor, reasonWords, rulesFile, ruleId, takesValue, testWords, timeWords } from './rules-core.mjs';
+import { blankRule, checkRefs, checkRules, copyable, copyTargets, doWords, entryLimitsNote, hourNote, ifWords, MAX_ACTIONS, MAX_CONDITIONS, MAX_RULES, notCopyable, notifyWords, opsFor, PRIVACY_NOTE, reasonWords, rulesFile, ruleId, runOf, takesValue, testWords, timeWords } from './rules-core.mjs';
 import { call, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -102,7 +102,7 @@ function ruleLine(rule, i) {
     el('p', { textContent: `条件：${ifWords(rule, fields)}` }),
     el('p', { textContent: `動作：${doWords(rule, state.types)}` }));
   for (const p of (state.problems ?? []).filter((x) => x.rule === i)) body.append(el('p', { className: 'rule-warn', textContent: `注意：${p.message}` }));
-  const runs = state.runs?.[rule.id];
+  const runs = runOf(state.runs, rule.id);
   for (const f of runs?.failed ?? []) {
     body.append(el('p', { className: 'rule-warn', textContent: `最後の${f.action === 'notify' ? 'メール通知' : 'データの作成'}が失敗しました（${timeWords(f.at)}。${reasonWords(f.reason)}）` }));
   }
@@ -394,7 +394,7 @@ function notifyBox(action, k, fields) {
   }
   const content = state.notify?.content === true;
   const to = state.notify?.to?.length ?? 0;
-  box.append(group, el('p', { className: 'posts-hint', textContent: `宛先は、お問い合わせの「通知の設定」の宛先です（現在 ${to} 件）。${content ? '通知の設定で「内容を含める」がオンのため、選んだ欄を本文に含めます。' : '通知の設定で「内容を含める」がオフのため、本文に欄の内容は含めず、件名だけがこのルールの件名になります。'}` }));
+  box.append(group, el('p', { className: 'posts-hint', textContent: `宛先は、お問い合わせの「通知の設定」の宛先です（現在 ${to} 件）。${content ? '通知の設定で「内容を含める」がオンのため、選んだ欄を本文に含めます。' : '通知の設定で「内容を含める」がオフのため、本文に欄の内容は含めず、件名だけがこのルールの件名になります。'}${hourNote(state.notify)}` }));
   return box;
 }
 
@@ -432,7 +432,8 @@ function entryBox(action, k, fields) {
     table.append(el('div', { className: 'rule-map-row' }, el('label', { htmlFor: id, textContent: `${item.label}${item.required || item.name === t.title ? '（公開に必須）' : ''}` }), pick));
   }
   box.append(table,
-    el('p', { className: 'rule-privacy', textContent: 'コピーした内容は、データを編集できるすべての人（書き手を含む）に表示され、変更履歴に残り、バックアップとサイトのエクスポートにも含まれます。公開してよい内容だけをコピーしてください。メールアドレスと電話番号の欄はコピーできません（お問い合わせ一覧にだけ残ります）。データは下書きとして作成され、公開はされません。' }));
+    el('p', { className: 'rule-privacy', textContent: PRIVACY_NOTE }),
+    el('p', { className: 'posts-hint', textContent: entryLimitsNote(state.limits, state.unseen) }));
   return box;
 }
 
