@@ -3432,6 +3432,30 @@ check($ppMeta !== false && $ppMeta['label'] === '合成のカードのカード'
 check($ppFile('about/staff.html') === $ppBefore && $pp('/api/pages/staff/publish', ['revision' => 0])[0] === 200 && $ppFile('about/staff.html') === $ppBefore, 'the published page comes out byte for byte as it was, and publishes again');
 [$status, $reply] = $pp('/api/plugins/cards/enable', ['permissions' => ['parts']]);
 check($status === 409 && ($reply['reason'] ?? null) === 'clash', 'turned on again, its part clashes with the site\'s copy (the site\'s wins)');
+
+// A part of the site's that comes back while the plugin is on (a backup put back writes the pages'
+// rows): the site's wins, the plugin's part is offered no more, and there is nothing to copy.
+$ppPut('restored', '戻ったカード', ['kept-card' => $ppCard('x')]);
+$ppPlugins->reread();
+check($pp('/api/plugins/restored/enable', ['permissions' => ['parts']])[0] === 200 && in_array('kept-card', array_column($ppList()['pluginParts'] ?? [], 'name'), true), 'another plugin\'s part is on');
+$ppDb->exec("INSERT INTO pages (id, draft_source, draft_revision, draft_saved_at, published, next_id) VALUES ('part-kept-card', '<Text>site</Text>\n', 0, NULL, NULL, 1)");
+check(($ppPlugin('restored')['state'] ?? null) === 'clash' && !in_array('kept-card', array_column($ppList()['pluginParts'] ?? [], 'name'), true), 'a site\'s part of its name put back: the plugin clashes, its part is not offered');
+[$status, $reply] = $pp('/api/plugins/restored/disable', ['copy' => true]);
+check($status === 200 && ($reply['copied'] ?? null) === [] && (array_column($reply['plugins'], null, 'id')['restored']['state'] ?? null) === 'off', 'turned off with copy then, nothing is copied (the site has its own)');
+
+// A plugin with a data type and a part listing it: copied and turned off, the part is the site's, but
+// the type goes with the plugin, so the list on the page is empty from then (the data is kept).
+$ppStall = ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true]]];
+$ppPut('stalls', '出展の一覧', ['stall-list' => "<Section>\n  <Heading level=\"2\" slot=\"name\">出展</Heading>\n  <Collection type=\"stall\" />\n  <Text slot=\"role\">一覧です</Text>\n</Section>\n"], ['data-types', 'parts'], ['types' => [$ppStall]]);
+$ppPlugins->reread();
+check($pp('/api/plugins/stalls/enable', ['permissions' => ['data-types', 'parts']])[0] === 200, 'a plugin with a type and a part listing it is on');
+$pp('/api/pages/data-stall-curry/load', ['initialSource' => $entry(['name' => '合成のカレー']), 'create' => true]);
+$pp('/api/pages/data-stall-curry/publish', ['revision' => 0]);
+$pp('/api/pages/stalls/load', ['initialSource' => "<Part name=\"stall-list\" />\n", 'meta' => ['title' => '出展', 'path' => 'stalls.html']]);
+check($pp('/api/pages/stalls/publish', ['revision' => 0])[0] === 200 && str_contains($ppFile('stalls.html'), 'id="curry"'), 'a page placing its part lists its data');
+[$status, $reply] = $pp('/api/plugins/stalls/disable', ['copy' => true]);
+check($status === 200 && ($reply['copied'] ?? null) === ['stall-list'] && !str_contains($ppFile('stalls.html'), 'id="curry"') && str_contains($ppFile('stalls.html'), '一覧です')
+    && $ppDb->query("SELECT 1 FROM pages WHERE id = 'data-stall-curry'")->fetchColumn() !== false, 'copied and off, the part stays but its list is empty: the type went with the plugin (the data is kept); the check before says so');
 $ppApi = $ppPlugins = $ppMedia = $ppDb = null;
 removeTree($ppDir);
 

@@ -95,10 +95,13 @@ export function disableCheck(plugin) {
   if (plugin?.state !== 'on' || pages.length === 0) return null;
   const live = pages.filter((p) => p.live);
   const where = live.length > 0 ? `公開中のページ ${live.length} 件（${pagesLine(live)}）` : `下書きのページ ${pages.length} 件（${pagesLine(pages)}）`;
+  // Its data types go with it either way (only the parts are copied): their lists on the pages empty.
+  const types = Array.isArray(plugin.types) ? plugin.types : [];
+  const typesWords = types.length === 0 ? '' : `ただし、このプラグインのデータの種類（${types.map((t) => `「${t.label}」`).join('')}）は無効になるため、ページの「データ一覧」は空になります（入力したデータは削除されません）。`;
   return {
     pages,
     words: `「${plugin.name}」の共通パーツは、${where}で使われています。`,
-    copy: '「サイトにコピーしてから無効にする」と、同じ名前の作成した共通パーツとしてサイトに残り、ページは今のまま表示されます（おすすめ）。',
+    copy: `「サイトにコピーしてから無効にする」と、同じ名前の作成した共通パーツとしてサイトに残り、ページは今のまま表示されます（おすすめ）。${typesWords}`,
     plain: '「そのまま無効にする」と、公開中のページは今のファイルのまま残りますが、次にそのページを公開するときに「共通パーツがありません」と断られます。',
   };
 }

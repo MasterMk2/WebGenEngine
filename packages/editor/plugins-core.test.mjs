@@ -92,6 +92,10 @@ test('before turning off one whose parts pages use: where, and the two ways', ()
   const live = disableCheck({ state: 'on', name: 'カード', pages: [{ id: 'a', title: 'A', live: true }, { id: 'b', title: 'B', live: false }] });
   assert.equal(live.words, '「カード」の共通パーツは、公開中のページ 1 件（「A」）で使われています。');
   assert.match(live.copy, /サイトにコピーしてから無効にする/);
+  assert.doesNotMatch(live.copy, /データ一覧/);
+  // Its data types are not copied: their lists empty (nocode-plugins.md §4.7).
+  const typed = disableCheck({ state: 'on', name: '出展', types: [{ id: 'stall', label: '出展' }], pages: [{ id: 'a', title: 'A', live: true }] });
+  assert.match(typed.copy, /データの種類（「出展」）は無効になるため、ページの「データ一覧」は空になります（入力したデータは削除されません）。$/);
   assert.match(live.plain, /そのまま無効にする/);
   const drafts = disableCheck({ state: 'on', name: 'カード', pages: [{ id: 'b', title: 'B', live: false }] });
   assert.match(drafts.words, /下書きのページ 1 件（「B」）/);
