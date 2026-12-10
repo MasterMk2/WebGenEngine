@@ -591,6 +591,8 @@ foreach ($cases as $what => $o) {
     $db->exec('DELETE FROM login_attempts');
 }
 check($same && $failedBody === ['wge' => 1, 'ok' => false, 'reason' => 'passkey-failed', 'message' => Passkeys::MESSAGES['passkey-failed']], 'every failure has the same answer');
+// The screens show these as they are, beside their own sentences: each one ends (third review, L4).
+check(array_filter(Passkeys::MESSAGES, static fn (string $m): bool => !str_ends_with($m, '。')) === [] && $failedBody['message'] === 'パスキーでログインできませんでした。もう一度試すか、ユーザー名とパスワードでログインしてください。', 'every refusal of the passkeys ends with 「。」: ' . json_encode(array_keys(array_filter(Passkeys::MESSAGES, static fn (string $m): bool => !str_ends_with($m, '。')))));
 // The count standing still is refused too (a copy of the authenticator may have signed).
 $key1->count = (int) $db->query('SELECT sign_count FROM passkeys WHERE credential = ' . $db->quote(Passkeys::b64($key1->credential)))->fetchColumn();
 [$status] = $signIn('thief', $key1, $handles['writer'], ['count' => $key1->count]);

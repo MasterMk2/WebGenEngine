@@ -49,9 +49,12 @@ final class Wxr
     /** The post meta that is read; a key without "_" is a custom field, only counted. */
     private const META = ['_yoast_wpseo_metadesc', '_thumbnail_id', '_wp_attachment_image_alt'];
 
-    /** What a file that is not a WordPress export is told (wording.md §3.5: what to do, then the details). */
-    private const NOT_EXPORT = 'WordPress のエクスポートファイルではありません。WordPress の「ツール → エクスポート」でエクスポートした .xml ファイルを選択してください';
-    private const DOCTYPE = 'このファイルは WordPress のエクスポートファイルとして読めません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: DOCTYPE があります）';
+    /**
+     * What a file that is not a WordPress export is told (wording.md §3.5: what to do, then the
+     * details). Each refusal here is shown as it is on the status line: a sentence that ends (§3.6).
+     */
+    private const NOT_EXPORT = 'WordPress のエクスポートファイルではありません。WordPress の「ツール → エクスポート」でエクスポートした .xml ファイルを選択してください。';
+    private const DOCTYPE = 'このファイルは WordPress のエクスポートファイルとして読めません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: DOCTYPE があります）。';
 
     /** Whether this PHP can read a WXR and the HTML in it (XMLReader and DOM). */
     public static function available(): bool
@@ -65,7 +68,7 @@ final class Wxr
     public static function fromString(string $xml): array
     {
         if (trim($xml) === '') {
-            throw new WxrError('empty', 'ファイルが空です');
+            throw new WxrError('empty', 'ファイルが空です。');
         }
         self::checkProlog($xml);
         return self::read(static fn (\XMLReader $r): bool => $r->XML($xml, null, LIBXML_NONET));
@@ -76,10 +79,10 @@ final class Wxr
     {
         $head = @file_get_contents($path, false, null, 0, 65_536);
         if (!is_string($head)) {
-            throw new WxrError('unreadable', 'ファイルを読めません');
+            throw new WxrError('unreadable', 'ファイルを読めません。');
         }
         if (trim($head) === '') {
-            throw new WxrError('empty', 'ファイルが空です');
+            throw new WxrError('empty', 'ファイルが空です。');
         }
         self::checkProlog($head);
         return self::read(static fn (\XMLReader $r): bool => $r->open($path, null, LIBXML_NONET));
@@ -124,7 +127,7 @@ final class Wxr
         $r = new \XMLReader();
         try {
             if (!$open($r)) {
-                throw new WxrError('unreadable', 'ファイルを読めません');
+                throw new WxrError('unreadable', 'ファイルを読めません。');
             }
             return self::walk($r);
         } finally {
@@ -159,7 +162,7 @@ final class Wxr
             $errors = libxml_get_errors();
             foreach ($errors as $error) {
                 if ($error->level >= LIBXML_ERR_ERROR) {
-                    throw new WxrError('broken', sprintf('ファイルの %d 行目 %d 文字目から先を読めませんでした。ファイルが途中で切れていないか確認してください（詳細: %s）', $error->line, $error->column, trim($error->message)));
+                    throw new WxrError('broken', sprintf('ファイルの %d 行目 %d 文字目から先を読めませんでした。ファイルが途中で切れていないか確認してください（詳細: %s）。', $error->line, $error->column, trim($error->message)));
                 }
             }
             if ($errors !== []) {
@@ -174,7 +177,7 @@ final class Wxr
             }
             if ($type === \XMLReader::ELEMENT) {
                 if ($r->depth >= self::MAX_DEPTH) {
-                    throw new WxrError('deep', 'WordPress のエクスポートファイルではないようです。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: 入れ子が ' . self::MAX_DEPTH . ' 段を超えています）');
+                    throw new WxrError('deep', 'WordPress のエクスポートファイルではないようです。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: 入れ子が ' . self::MAX_DEPTH . ' 段を超えています）。');
                 }
                 $key = self::key($r);
                 $depth = $r->depth;
@@ -189,7 +192,7 @@ final class Wxr
                 } elseif ($depth === 2 && $parent === 'channel') {
                     if ($key === 'item') {
                         if (count($items) >= self::MAX_ITEMS) {
-                            throw new WxrError('too-many', 'ファイルの項目が多すぎます（' . self::MAX_ITEMS . ' 件まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください');
+                            throw new WxrError('too-many', 'ファイルの項目が多すぎます（' . self::MAX_ITEMS . ' 件まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください。');
                         }
                         $item = ['id' => 0, 'type' => '', 'status' => '', 'title' => '', 'link' => '', 'guid' => '', 'creator' => '', 'date' => '', 'name' => '', 'parent' => 0, 'protected' => false,
                             'content' => '', 'excerpt' => '', 'terms' => [], 'moreTerms' => 0, 'meta' => [], 'customFields' => [], 'comments' => 0, 'attachmentUrl' => '', 'tooLong' => false];
@@ -246,7 +249,7 @@ final class Wxr
             throw new WxrError('not-wxr', self::NOT_EXPORT);
         }
         if ($site['version'] === '' && array_filter($items, static fn (array $i): bool => $i['type'] !== '') === []) {
-            throw new WxrError('not-wxr', 'WordPress のエクスポートファイルではありません。RSS のフィードはインポートできません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください');
+            throw new WxrError('not-wxr', 'WordPress のエクスポートファイルではありません。RSS のフィードはインポートできません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください。');
         }
         return ['site' => $site, 'authors' => $authors, 'terms' => $terms, 'items' => $items];
     }
