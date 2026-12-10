@@ -258,8 +258,7 @@ final class SiteAdmin
         // are written with the bytes checked against what WGE ships.
         // Those admins added from the screen (plugins-added/, no scripts) are read after them, with
         // their parts' definitions (nocode-plugins.md §4.4).
-        $plugins = $sitePages !== null && (is_dir($data . '/plugins') || is_dir($packages . '/plugins') || is_dir($data . '/' . Plugins::ADDED))
-            ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled, $data . '/' . Plugins::ADDED, $format) : null;
+        $plugins = $sitePages !== null ? self::plugins($packages, $data, $db, $declared, $onlyBundled, $format) : null;
         if ($plugins !== null) {
             $types = $plugins->resolve()['data'];
         }
@@ -558,7 +557,20 @@ final class SiteAdmin
             },
             // While nothing was ever published, a change writes nothing in the site's folder (§4).
             published: fn (): bool => !$this->neverPublished(),
+            // The plugins as the site opens them, those added from the screen too (open(); the review of 2026-12-11).
+            plugins: fn (?array $base): ?Plugins => self::plugins(dirname($this->source), $this->dataDir, $this->db, $base, !$this->scriptsAllowed, SourceFormat::fromSchemaFile($this->source . '/schema.json')),
         );
+    }
+
+    /**
+     * The site's plugins, read as the site is opened (open(), and the data types' screen, SiteFiles):
+     * the operator's plugins/, WGE's own (packages/plugins) and those added from the screen
+     * (plugins-added/, with their parts' definitions); null when there is none of the three folders.
+     */
+    public static function plugins(string $packages, string $data, PDO $db, ?array $declared, bool $onlyBundled, SourceFormat $format): ?Plugins
+    {
+        return is_dir($data . '/plugins') || is_dir($packages . '/plugins') || is_dir($data . '/' . Plugins::ADDED)
+            ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled, $data . '/' . Plugins::ADDED, $format) : null;
     }
 
     /**

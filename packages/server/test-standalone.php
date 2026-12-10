@@ -1397,11 +1397,26 @@ check($code === 1 && str_contains($err, 'site.json is not JSON'), 'a site.json t
 [$code, $out] = $runIn(['--add-admin', 'chief'], [], "chief-password-1\n");
 check($code === 0 && str_contains($out, 'chief'), 'making an admin from the command line does not read it (an operator can still get in to put it right)');
 
+// The data types' screen sees the plugins as the site has them (the review of 2026-12-11, low): those
+// added from the screen too, so types.json takes no name of theirs while they are on (no plugins/ here).
+$ssAdded = $ssMake($site . '-screen-added');
+$ssAdded('POST', '/api/settings', ['settings' => ['name' => '合成の祭', 'blogTitle' => '', 'langs' => ''], 'expectedHash' => null]);
+$ssType = static fn (string $id): array => ['id' => $id, 'label' => $id, 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]];
+mkdir($site . '-screen-added/plugins-added/add-ev', 0775, true);
+file_put_contents($site . '-screen-added/plugins-added/add-ev/plugin.json', json_encode(['version' => 1, 'id' => 'add-ev', 'name' => '画面から入れた種類', 'permissions' => ['data-types'], 'types' => [$ssType('addev')]]));
+[$status] = $ssAdded('POST', '/api/plugins/add-ev/enable', ['permissions' => ['data-types']]);
+[, , $body] = $ssAdded('GET', '/api/types');
+check($status === 200 && ($body['pluginTypes'] ?? null) === [['id' => 'addev', 'label' => 'addev', 'plugin' => 'add-ev']], 'the data types\' screen lists the types of one added from the screen: ' . json_encode($body['pluginTypes'] ?? $body, JSON_UNESCAPED_UNICODE));
+[$status, , $body] = $ssAdded('POST', '/api/types', ['types' => ['version' => 1, 'types' => [$ssType('addev')]], 'expectedHash' => null]);
+[, , $list] = $ssAdded('GET', '/api/plugins');
+check($status === 422 && ($body['reason'] ?? null) === 'types-invalid' && (array_column($list['plugins'] ?? [], 'state', 'id')['add-ev'] ?? null) === 'on', 'and refuses a type in types.json of the name of its type while it is on: ' . json_encode([$status, $body], JSON_UNESCAPED_UNICODE));
+
 removeTree($ssDir);
 removeTree($site . '-screen-blog');
 removeTree($site . '-screen-plain');
+removeTree($site . '-screen-added');
 removeTree($ssEntry);
-$ss = $ssBlog = $ssPlain = null;
+$ss = $ssBlog = $ssPlain = $ssAdded = null;
 // ------------------------------------------------- part 17: the plugins that come with WGE (plugins.md §9)
 
 // The hashes WGE keeps are those of the files it ships: every folder of packages/plugins, every file.
@@ -1550,20 +1565,24 @@ removeTree($bd);
 
 $pzRoot = $site . '-zip';
 // A site as the entry opens it: the operator's plugins/, WGE's own, plugins-added/ and the source format.
-$pzSite = static function (string $name, ?array $types = null) use ($pzRoot, $packages, $format, $renderer, $now, $host, $json, $cheap, $pw): array {
+// $db given: another request to the same site (its own Plugins, read when it starts). $limits: lower
+// limits of a plugin's zip and of the plugins added (PluginFiles), for the tests of them.
+$pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, array $limits = []) use ($pzRoot, $packages, $format, $renderer, $now, $host, $json, $cheap, $pw): array {
     $dir = "{$pzRoot}/{$name}";
     @mkdir("{$dir}/data/plugins", 0775, true);
     @mkdir("{$dir}/site", 0775, true);
-    $db = PageStore::openDatabase('sqlite::memory:');
+    $db ??= PageStore::openDatabase('sqlite::memory:');
     $accounts = new Accounts($db, $now, hashOptions: $cheap);
-    $accounts->addUser('admin', 'admin', $pw['admin']);
-    $accounts->addUser('editor', 'editor', $pw['editor']);
+    if (!$accounts->hasUsers()) {
+        $accounts->addUser('admin', 'admin', $pw['admin']);
+        $accounts->addUser('editor', 'editor', $pw['editor']);
+    }
     $declared = $types === null ? null : ['version' => 1, 'types' => $types];
     $plugins = Plugins::open($db, "{$dir}/data/plugins", $declared, $packages . '/plugins', false, "{$dir}/data/" . Plugins::ADDED, $format);
     $media = new \WebGenEngine\Server\Media($db, "{$dir}/site", null, $now, others: static fn (): array => Plugins::mediaOwners($plugins->resolve()['parts']));
     $schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
     $api = new Api($db, "{$dir}/site", $format, $renderer, $now, hosts: [$host], siteUrl: 'https://fest.example/', site: new Site($name, $schema), data: $plugins->resolve()['data'], plugins: $plugins, media: $media);
-    $files = new \WebGenEngine\Server\PluginFiles($api, $plugins, $format, "{$dir}/site", 'Asia/Tokyo', static fn (): int => 1_765_500_000);
+    $files = new \WebGenEngine\Server\PluginFiles($api, $plugins, $format, "{$dir}/site", 'Asia/Tokyo', static fn (): int => 1_765_500_000, limits: $limits);
     $sa = new Standalone($accounts, $api, $db, $packages, "{$dir}/site", ['http://127.0.0.1:8770'], null, $now, copySamples: false, viewerScripts: true, plugins: $plugins, pluginFiles: $files);
     $jar = [];
     $raw = static function (string $method, string $target, ?array $body, string $as) use ($sa, &$jar, $json, $host): array {
@@ -1625,7 +1644,7 @@ check($status === 409 && ($reply['reason'] ?? null) === 'plan-changed' && ($repl
 [$status, $reply] = $b['req']('POST', '/api/plugin-files/import', ['zip' => $pzZip, 'plan' => $checked['plan']]);
 $pzRow = array_column($reply['plugins'] ?? [], null, 'id')['staff'] ?? null;
 $pzOnDisk = array_values(array_diff(scandir("{$b['added']}/staff") ?: [], ['.', '..']));
-check($status === 200 && ($pzRow['state'] ?? null) === 'off' && ($pzRow['from'] ?? null) === 'added' && $pzOnDisk === ['media', 'plugin.json', 'staff-card.wge'] && scandir("{$b['added']}/staff/media") === ['.', '..', $pzPngName], 'added: off, marked as added from the screen, with only the files plugin.json names: ' . json_encode([$status, $pzOnDisk, $reply], JSON_UNESCAPED_UNICODE));
+check($status === 200 && ($pzRow['state'] ?? null) === 'off' && ($pzRow['from'] ?? null) === 'added' && $pzOnDisk === [Plugins::CHECKED, 'media', 'plugin.json', 'staff-card.wge'] && scandir("{$b['added']}/staff/media") === ['.', '..', $pzPngName], 'added: off, marked as added from the screen, with only the files plugin.json names (and the record of what was checked): ' . json_encode([$status, $pzOnDisk, $reply], JSON_UNESCAPED_UNICODE));
 check(array_values(array_filter(scandir($b['added']) ?: [], static fn (string $n): bool => $n[0] !== '.')) === ['staff'], 'nothing else is left in plugins-added (no folder of its own making)');
 // Turned on as any plugin, with its rights; then its part is the site's to place, and its type there.
 check($b['req']('POST', '/api/plugins/staff/enable', ['permissions' => ['parts']])[0] === 409, 'turned on with the rights it declares only');
@@ -1702,7 +1721,99 @@ file_put_contents("{$b['added']}/sneaked/x.js", '//');
 $b['plugins']->reread();
 [$status, $reply] = $b['req']('POST', '/api/plugins/sneaked/enable', ['permissions' => ['viewer-script']]);
 check($status === 422 && ($reply['problem']['key'] ?? null) === 'scripts' && !is_dir("{$b['dir']}/site/_wge"), 'a folder with scripts put in plugins-added/ by hand never turns on: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
-$a = $b = null;
+
+// The review of 2026-12-11 (high): an update from the screen takes no name from a plugin that is on.
+$c = $pzSite('c');
+mkdir("{$c['dir']}/data/plugins/zz-op", 0775, true);
+file_put_contents("{$c['dir']}/data/plugins/zz-op/plugin.json", json_encode(['version' => 1, 'id' => 'zz-op', 'name' => '運営者のカード', 'permissions' => ['parts'], 'parts' => [['name' => 'card', 'label' => 'カード', 'file' => 'card.wge']]], JSON_UNESCAPED_UNICODE));
+file_put_contents("{$c['dir']}/data/plugins/zz-op/card.wge", "<Section>\n  <Heading level=\"2\">運営者の正しいカード</Heading>\n</Section>\n");
+$c['plugins']->reread();
+$c['req']('POST', '/api/plugins/zz-op/enable', ['permissions' => ['parts']]);
+$c['req']('POST', '/api/pages/team/load', ['initialSource' => "<Part name=\"card\" />\n", 'meta' => ['title' => 'チーム', 'path' => 'team.html']]);
+$c['req']('POST', '/api/pages/team/publish', ['revision' => 0]);
+$pzImport = static function (array $s, string $zip): array {
+    [$status, $checked] = $s['req']('POST', '/api/plugin-files/check', ['zip' => $zip]);
+    return $status !== 200 ? [$status, $checked] : $s['req']('POST', '/api/plugin-files/import', ['zip' => $zip, 'plan' => $checked['plan']]);
+};
+$pzSmall = static fn (string $id, array $parts, array $more = []): string => $pzBuild($id, ['name' => "小物 {$id}", 'permissions' => ['parts'], 'parts' => array_map(static fn (string $n): array => ['name' => $n, 'label' => $n, 'file' => "{$n}.wge"], array_keys($parts))] + $more,
+    array_combine(array_map(static fn (string $n): string => "{$id}/{$n}.wge", array_keys($parts)), array_map(static fn (string $w): string => "<Section>\n  <Heading level=\"2\">{$w}</Heading>\n</Section>\n", array_values($parts))));
+check($pzImport($c, $pzSmall('aa-upd', ['foo' => 'foo']))[0] === 200 && $c['req']('POST', '/api/plugins/aa-upd/enable', ['permissions' => ['parts']])[0] === 200, 'a plugin added from the screen is on');
+$pzSteal = $pzSmall('aa-upd', ['foo' => 'foo', 'card' => '更新で乗っ取ったカード'], ['pluginVersion' => '2']);
+[$status, $reply] = $c['req']('POST', '/api/plugin-files/check', ['zip' => $pzSteal]);
+check($status === 409 && ($reply['reason'] ?? null) === 'clash' && str_contains($reply['problem']['message'] ?? '', '運営者のカード'), 'its new version with the name of a part of one that is on is refused at the check, saying which: ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
+[$status, $reply] = $c['req']('POST', '/api/plugin-files/import', ['zip' => $pzSteal, 'plan' => str_repeat('0', 64)]);
+[, $pzList] = $c['req']('GET', '/api/plugins');
+$pzStates = array_column($pzList['plugins'] ?? [], 'state', 'id');
+check($status === 409 && ($reply['reason'] ?? null) === 'clash' && ($pzStates['zz-op'] ?? null) === 'on' && ($pzStates['aa-upd'] ?? null) === 'on' && str_contains((string) @file_get_contents("{$c['dir']}/site/team.html"), '運営者の正しいカード'),
+    'and at the adding: the plugin on keeps its part, the page its content: ' . json_encode([$status, $pzStates], JSON_UNESCAPED_UNICODE));
+// One whose new version would clash itself (a name of one on before it) is refused too: its parts would stop.
+check($pzImport($c, $pzSmall('zz-first', ['mine' => '先のもの']))[0] === 200 && $c['req']('POST', '/api/plugins/zz-first/enable', ['permissions' => ['parts']])[0] === 200, 'another is on');
+check($pzImport($c, $pzSmall('aa-late', ['own' => '後のもの']))[0] === 200 && $c['req']('POST', '/api/plugins/aa-late/enable', ['permissions' => ['parts']])[0] === 200, 'a third is on, approved after it');
+[$status, $reply] = $c['req']('POST', '/api/plugin-files/check', ['zip' => $pzSmall('aa-late', ['own' => '後のもの', 'mine' => '奪う'], ['pluginVersion' => '2'])]);
+[, $pzList] = $c['req']('GET', '/api/plugins');
+check($status === 409 && ($reply['reason'] ?? null) === 'clash' && (array_column($pzList['plugins'], 'state', 'id')['zz-first'] ?? null) === 'on', 'a new version with the name of one on before it is refused (it would stop, or take the name): ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
+// What the check says it does is what it does: off for a new one; on for the same rights; and a clash
+// it names is a refusal when it is turned on.
+[, $checked] = $c['req']('POST', '/api/plugin-files/check', ['zip' => $pzSmall('ab-new', ['card' => '同じ名前'])]);
+check(($checked['after'] ?? null) === 'off' && count($checked['clashes'] ?? []) === 1 && str_contains($checked['clashes'][0], '運営者のカード') && str_contains($checked['clashes'][0], 'このプラグインは有効にできません'), 'a new one with a name taken says it stays off and cannot be turned on: ' . json_encode($checked['clashes'] ?? $checked, JSON_UNESCAPED_UNICODE));
+[$status, $reply] = $c['req']('POST', '/api/plugin-files/import', ['zip' => $pzSmall('ab-new', ['card' => '同じ名前']), 'plan' => $checked['plan']]);
+check($status === 200 && (array_column($reply['plugins'], 'state', 'id')['ab-new'] ?? null) === 'off' && $c['req']('POST', '/api/plugins/ab-new/enable', ['permissions' => ['parts']])[0] === 409, 'added, it is off, and turning it on is refused as the check said');
+[, $checked] = $c['req']('POST', '/api/plugin-files/check', ['zip' => $pzSmall('aa-upd', ['foo' => 'foo 2'], ['pluginVersion' => '3'])]);
+[, $reply] = $c['req']('POST', '/api/plugin-files/import', ['zip' => $pzSmall('aa-upd', ['foo' => 'foo 2'], ['pluginVersion' => '3']), 'plan' => $checked['plan'] ?? '']);
+check(($checked['after'] ?? null) === 'on' && (array_column($reply['plugins'] ?? [], 'state', 'id')['aa-upd'] ?? null) === 'on', 'an update with the same rights says on, and is on');
+
+// (medium) What a request does is not as large as what was added: the definitions are not read and the
+// pictures not hashed each time. What was checked when it was added is kept beside it, under a name no
+// zip writes; a definition is checked against it when it is used.
+$d = $pzSite('d');
+[, $checked] = $d['req']('POST', '/api/plugin-files/check', ['zip' => $pzBuild('forge', ['name' => '記録の偽物', 'permissions' => ['parts'], 'parts' => [['name' => 'forged', 'label' => 'x', 'file' => 'forged.wge']]], ['forge/forged.wge' => "<Text>x</Text>\n", 'forge/.checked.json' => '{"forged": true}'])]);
+check(in_array('forge/.checked.json', $checked['ignored'] ?? [], true), 'a record in a zip is not read');
+check($pzImport($d, $pzZip)[0] === 200 && $d['req']('POST', '/api/plugins/staff/enable', ['permissions' => ['data-types', 'parts']])[0] === 200, 'a plugin is added and on');
+$pzRecord = (string) @file_get_contents("{$d['added']}/staff/.checked.json");
+check($pzRecord !== '' && !str_contains($pzRecord, 'forged') && is_array(json_decode($pzRecord, true)), 'what was checked is kept beside it: ' . substr($pzRecord, 0, 80));
+$pzDef = "{$d['added']}/staff/staff-card.wge";
+$pzWas = [file_get_contents($pzDef), filemtime($pzDef)];
+file_put_contents($pzDef, str_replace('お名前', '乗っ取', $pzWas[0]));
+touch($pzDef, $pzWas[1]);
+clearstatcache();
+$d2 = $pzSite('d', null, $d['db']);
+[, $pzList] = $d2['req']('GET', '/api/plugins');
+$d2['req']('POST', '/api/pages/team3/load', ['initialSource' => "<Part name=\"staff-card\" />\n", 'meta' => ['title' => 'チーム', 'path' => 'team3.html']]);
+[$status, $reply] = $d2['req']('POST', '/api/pages/team3/publish', ['revision' => 0]);
+check((array_column($pzList['plugins'] ?? [], 'state', 'id')['staff'] ?? null) === 'on' && $status === 422 && ($reply['reason'] ?? null) === 'part-missing' && !str_contains((string) @file_get_contents("{$d['dir']}/site/team3.html"), '乗っ取'),
+    'a definition changed behind it (same size and time) is not read when the site is opened, and not used: its bytes are not those checked: ' . json_encode([$status, $reply['reason'] ?? null], JSON_UNESCAPED_UNICODE));
+file_put_contents($pzDef, $pzWas[0]);
+touch($pzDef, $pzWas[1]);
+// The limits: a plugin's definitions together, how many are added, all that is added together.
+$e = $pzSite('e', null, null, ['definitions' => 300, 'addedCount' => 2, 'addedBytes' => 1500]);
+[$status, $reply] = $e['req']('POST', '/api/plugin-files/check', ['zip' => $pzSmall('big', ['a' => str_repeat('あ', 60), 'b' => str_repeat('い', 60)])]);
+check($status === 413 && ($reply['reason'] ?? null) === 'too-large' && ($reply['what'] ?? null) === 'definitions', 'a plugin\'s definitions over the limit together are refused: ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
+check($pzImport($e, $pzSmall('one', ['p1' => 'x']))[0] === 200 && $pzImport($e, $pzSmall('two', ['p2' => 'x']))[0] === 200, 'two small ones are added');
+[$status, $reply] = $e['req']('POST', '/api/plugin-files/check', ['zip' => $pzSmall('three', ['p3' => 'x'])]);
+check($status === 409 && ($reply['reason'] ?? null) === 'too-many', 'a third is refused (the number added): ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
+check($pzImport($e, $pzSmall('two', ['p2' => 'y'], ['pluginVersion' => '2']))[0] === 200, 'an update of one added is not a new one');
+[$status, $reply] = $e['req']('POST', '/api/plugin-files/check', ['zip' => $pzSmall('two', ['p2' => str_repeat('う', 80)], ['pluginVersion' => '3', 'description' => str_repeat('説', 290)])]);
+check($status === 413 && ($reply['reason'] ?? null) === 'too-large' && ($reply['what'] ?? null) === 'added', 'one that would make all added over the limit is refused: ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
+
+// (low) Two requests at once: the adding judges again with the folders as they are when it holds the lock.
+$f1 = $pzSite('f');
+$f3 = $pzSite('f', null, $f1['db']);
+$pzA = $pzSmall('x', ['a' => '管理者 A']);
+$pzB = $pzSmall('x', ['a' => '管理者 B'], ['pluginVersion' => 'B']);
+[, $planA] = $f1['req']('POST', '/api/plugin-files/check', ['zip' => $pzA]);
+$f2 = $pzSite('f', null, $f1['db']);
+check($pzImport($f2, $pzB)[0] === 200, 'another request adds x meanwhile');
+[$status, $reply] = $f1['req']('POST', '/api/plugin-files/import', ['zip' => $pzA, 'plan' => $planA['plan'] ?? '']);
+check($status === 409 && ($reply['reason'] ?? null) === 'plan-changed' && ($reply['update'] ?? null) === true && str_contains((string) @file_get_contents("{$f1['added']}/x/a.wge"), '管理者 B'), 'the first request\'s adding finds x there now: refused, the new check said: ' . json_encode([$status, $reply['reason'] ?? null], JSON_UNESCAPED_UNICODE));
+[$status] = $f3['req']('POST', '/api/plugin-files/x/delete', []);
+check($status === 200 && !file_exists("{$f1['added']}/x"), 'a request opened before x was added deletes it, reading the folder in the lock');
+
+// (low, design) What a plugin's parts show from other sites is said before it is added; the right says it may.
+[, $checked] = $d['req']('POST', '/api/plugin-files/check', ['zip' => $pzBuild('outer', ['name' => '外の画像', 'permissions' => ['parts'], 'parts' => [['name' => 'outer', 'label' => 'x', 'file' => 'outer.wge']]],
+    ['outer/outer.wge' => "<Stack>\n  <Image src=\"https://img.example.com/a.png\" alt=\"\" />\n  <Button href=\"https://example.org/x\">x</Button>\n  <Html><img src=\"https://cdn.example.net/b.png\" alt=\"\"></Html>\n</Stack>\n"])]);
+check(($checked['plugin']['external'] ?? null) === ['cdn.example.net', 'example.org', 'img.example.com'], 'the hosts of other sites its parts show or link to are said: ' . json_encode($checked['plugin'] ?? $checked, JSON_UNESCAPED_UNICODE));
+check(str_contains(Plugins::RIGHTS['parts'], 'ほかのサイト'), 'the words of the right say a part may show what is on other sites');
+$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = null;
 removeTree($pzRoot);
 
 

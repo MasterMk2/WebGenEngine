@@ -113,8 +113,10 @@ test('the check of a zip in lines: what it adds, what becomes of it, what stops,
   assert.match(lines[1], /インストール済みの「カード」（バージョン 1\.0\.0）を置き換えます/);
   assert.match(lines[2], /権限を許可し直す/);
   assert.match(lines[3], /1 ページ（「A」）は、次に公開するとき/);
-  assert.match(lines[4], /どちらかの名前を変更/);
+  assert.match(lines[4], /名前を変更した版をインポートしてください。$/);
   assert.match(lines[5], /card\/x\.php/);
+  // The other sites its parts show or link to (the review of 2026-12-11).
+  assert.ok(checkLines({ plugin: { external: ['example.org', 'img.example.com'] }, after: 'off' }).includes('ほかのサイトの画像・埋め込み・リンクを含みます: example.org、img.example.com'));
   assert.deepEqual(checkLines({ plugin: { parts: [] }, after: 'off' }), [afterWords('off')]);
   assert.match(afterWords('on'), /有効のまま/);
 });
@@ -123,4 +125,7 @@ test('why a zip was refused: the server\'s words for scripts and ids, the place 
   assert.equal(importRefusal({ reason: 'scripts', message: 'スクリプトを含むプラグインは、画面からインポートできません。' }), 'スクリプトを含むプラグインは、画面からインポートできません。');
   assert.match(importRefusal({ reason: 'invalid', problem: { key: 'parts[0].file', message: 'card.wge 2 行 3 列: x' } }), /plugin\.json の parts\[0\]\.file）: card\.wge 2 行 3 列: x。$/);
   assert.equal(importRefusal({ reason: 'zip', zip: 'not-zip' }), null);
+  // The limits and a version that would take a name (the review of 2026-12-11): as the server says them.
+  for (const reason of ['too-many', 'too-large', 'clash']) assert.equal(importRefusal({ reason, message: 'x。' }), 'x。');
+  assert.equal(importRefusal({ reason: 'too-large', limit: 1 }), null);
 });

@@ -24,7 +24,21 @@ final class PluginFiles
      * What a plugin's zip may hold (Zip::read's limits, lower): its bytes (also within what this PHP
      * takes, limit()), files, one file (a picture at most, Api::MAX_IMAGE) and all opened.
      */
-    private const LIMITS = ['bytes' => 8_388_608, 'entries' => 200, 'entryBytes' => Api::MAX_IMAGE, 'totalBytes' => 33_554_432];
+    private const LIMITS = ['bytes' => 8_388_608, 'entries' => 200, 'entryBytes' => Api::MAX_IMAGE, 'totalBytes' => 13_000_000];
+    /**
+     * What a plugin added from the screen and all of them together may come to (the review of
+     * 2026-12-11, medium): a plugin's definitions together (the editor gets those of every plugin
+     * that is on with the list of pages) and all its files; how many are added, all their files and
+     * all their definitions. Opened at each request, they cost what was checked (Plugins::CHECKED),
+     * not what they hold; these keep what is held, the backups' copies and the editor's list small.
+     */
+    public const ADDED_LIMITS = [
+        'definitions' => 1_048_576,
+        'plugin' => 12_582_912,
+        'addedCount' => 20,
+        'addedBytes' => 33_554_432,
+        'addedDefinitions' => 4_194_304,
+    ];
     /** The words of a refusal the screen shows as they are (each ends with "。", wording.md §3.6). */
     public const MESSAGES = [
         'scripts' => 'スクリプトを含むプラグインは、画面からインポートできません。サーバー管理者がサーバーに置きます。',
@@ -44,6 +58,8 @@ final class PluginFiles
         private readonly ?\Closure $now = null,
         /** The zip's bytes at most, in place of limit()'s (the tests) */
         private readonly ?int $limitBytes = null,
+        /** Lower limits of a plugin and of the plugins added, by name (the tests) */
+        private readonly array $limits = [],
     ) {
     }
 
@@ -97,6 +113,10 @@ final class PluginFiles
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
         return $this->locked(function () use ($bytes, $expected): array {
+            // Judged again with the folders as they are now, holding the lock (the review of
+            // 2026-12-11): another request may have added, updated or deleted one meanwhile.
+            $this->plugins->reread();
+            $this->api->pluginsRead();
             [$refused, $plan] = $this->plan($bytes);
             if ($refused !== null) {
                 return $refused;
@@ -415,17 +435,53 @@ final class PluginFiles
             }
         }
         $ignored = array_merge($unread, array_values(array_map(static fn (array $e): string => $e['shown'], array_diff_key($files, $write))));
-        // What becomes of the one of that id now, added before: kept on with the same rights, else waits.
         $before = $this->plugins->addedOne($id);
-        $approved = $before === null ? null : $this->plugins->approvedFor($id);
-        $wasOn = false;
-        foreach ($this->plugins->resolve()['list'] as $row) {
-            $wasOn = $wasOn || ($row['id'] === $id && $row['state'] === 'on');
+        // The limits (the review of 2026-12-11, medium): its definitions and files, how many are added,
+        // and all of them, the one of that id now left out (it is replaced).
+        $limits = $this->limits + self::ADDED_LIMITS;
+        $definitions = array_sum(array_map(static fn (array $p): int => strlen($p['source']), $parts));
+        $size = array_sum(array_map(static fn (string $name): int => (int) $files[$name]['usize'], array_keys($write)));
+        [$count, $all, $allDefinitions] = $this->addedNow($id);
+        $tooLarge = static fn (string $what, int $limit, string $message): array => [[413, ['ok' => false, 'reason' => 'too-large', 'what' => $what, 'limit' => $limit, 'message' => $message]], null];
+        if ($definitions > $limits['definitions']) {
+            return $tooLarge('definitions', $limits['definitions'], '共通パーツの定義が合わせて大きすぎるため、インポートできません（' . self::megabytes($limits['definitions']) . ' までです）。');
         }
-        $after = $approved === null ? 'off' : (Plugins::sameRights($approved, $manifest['permissions']) ? 'on' : 'changed');
-        // Pages that lose a part: those of the one before that this one has not, or all of them when it waits.
-        $gone = !$wasOn ? [] : ($after === 'on' ? array_values(array_diff(array_keys($before['parts']), array_keys($parts))) : array_keys($before['parts']));
-        $clashes = $this->plugins->clashesFor($id, $manifest, $parts);
+        if ($size > $limits['plugin']) {
+            return $tooLarge('plugin', $limits['plugin'], 'プラグインのファイルが合わせて大きすぎるため、インポートできません（' . self::megabytes($limits['plugin']) . ' までです）。');
+        }
+        if ($before === null && ($count >= $limits['addedCount'] || $this->plugins->count() >= Plugins::MAX_PLUGINS)) {
+            return [[409, ['ok' => false, 'reason' => 'too-many', 'limit' => $limits['addedCount'], 'message' => '画面からインポートできるプラグインの数の上限（' . $limits['addedCount'] . ' 個）に達しています。使わないプラグインを削除してから、もう一度選択してください。']], null];
+        }
+        if ($all + $size > $limits['addedBytes'] || $allDefinitions + $definitions > $limits['addedDefinitions']) {
+            return $tooLarge('added', $all + $size > $limits['addedBytes'] ? $limits['addedBytes'] : $limits['addedDefinitions'], 'インポートしたプラグインが合わせて大きすぎるため、インポートできません。使わないプラグインを削除してから、もう一度選択してください。');
+        }
+        // What becomes of it, tried with resolve() as it would be read (the one place the order of the
+        // names is decided; the review of 2026-12-11, high). New here: off, any approval of its id
+        // forgotten. An update: kept on with the same rights, else waits; refused when it would leave
+        // any plugin that is on off (another's names taken, or its own parts stopped by a clash).
+        $candidate = Plugins::candidate($id, $manifest, $parts, (string) $this->plugins->addedDir() . '/' . $id);
+        $now = $this->plugins->resolve();
+        $approvals = $this->plugins->approved();
+        if ($before === null) {
+            unset($approvals[$id]);
+        }
+        $tried = $this->plugins->resolve($approvals, [$id => $candidate]);
+        $wasOn = in_array($id, array_column(array_filter($now['list'], static fn (array $r): bool => $r['state'] === 'on'), 'id'), true);
+        $after = array_column($tried['list'], 'state', 'id')[$id] ?? 'off';
+        $stopped = Plugins::stopped($now, $tried);
+        $stopped = array_values(array_filter($stopped, static fn (array $s): bool => $s['id'] !== $id || $after === 'clash'));
+        if ($stopped !== []) {
+            $s = $stopped[0];
+            $message = $s['id'] === $id ? "この版を入れると、このプラグインの名前がほかのものと重なって止まります（{$s['problem']['message']}）" : "この版を入れると、先に有効なプラグイン「{$s['name']}」が止まります（{$s['problem']['message']}）";
+            return [[409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $s['problem']['key'], 'message' => $message], 'message' => $message . '。名前を変えた版を選択してください。']], null];
+        }
+        // Pages that lose a part: those served before that are not after (it waits, or has them no more).
+        $servedBefore = array_keys(array_filter($now['parts'], static fn (array $p): bool => $p['plugin'] === $id));
+        $servedAfter = array_keys(array_filter($tried['parts'], static fn (array $p): bool => $p['plugin'] === $id));
+        $gone = $wasOn ? array_values(array_diff($servedBefore, $servedAfter)) : [];
+        // Turned on later as the newest approval: what would keep it off (said, as enable() refuses it).
+        $clashes = $after === 'on' ? [] : $this->plugins->clashesFor($id, $candidate);
+        $approved = $approvals[$id] ?? null;
         $plan = [
             'id' => $id,
             'bytes' => $bytes,
@@ -441,6 +497,8 @@ final class PluginFiles
                 'parts' => array_map(static fn (array $p): array => ['name' => $p['name'], 'label' => $p['label'], 'slots' => $p['slots']], array_values($parts)),
                 'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $manifest['types'] ?? []),
                 'media' => count(array_filter(array_keys($write), static fn (string $n): bool => str_starts_with($n, 'media/'))),
+                // The other sites its parts show or link to (the review of 2026-12-11): said before it is added.
+                'external' => self::externalOf($parts),
             ],
             'previous' => $before === null || $before['manifest'] === null ? null : ['name' => $before['manifest']['name'], 'version' => $before['manifest']['pluginVersion'] ?? ''],
             'after' => $after,
@@ -448,8 +506,53 @@ final class PluginFiles
             'stops' => $this->api->pagesUsingParts(array_map('strval', $gone)),
             'ignored' => $ignored,
         ];
-        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => hash('sha256', $p['source']), $before['parts'])], $approved, $wasOn, $after, $clashes, $plan['stops']], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        $plan['hash'] = hash('sha256', json_encode([hash('sha256', $bytes), $write, $before === null ? null : [$before['manifest'], array_map(static fn (array $p): string => (string) ($p['sha256'] ?? ''), $before['parts'])], $approved, $wasOn, $after, $clashes, $plan['stops']], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        $plan['parts'] = $parts;
+        $plan['text'] = $text;
         return [null, $plan];
+    }
+
+    /** The hosts of other sites the parts show or link to, each once, sorted, 30 at most. @return list<string> */
+    private static function externalOf(array $parts): array
+    {
+        $hosts = array_values(array_unique(array_merge([], ...array_map(static fn (array $p): array => $p['external'] ?? [], array_values($parts)))));
+        sort($hosts, SORT_STRING);
+        return array_slice($hosts, 0, 30);
+    }
+
+    private static function megabytes(int $bytes): string
+    {
+        return $bytes >= 1_048_576 ? rtrim(rtrim(number_format($bytes / 1_048_576, 1), '0'), '.') . ' MB' : number_format($bytes) . ' バイト';
+    }
+
+    /**
+     * The plugins added from the screen now, but the one of $id (replaced when it is updated): how
+     * many, their files' bytes together, and their definitions' (the .wge at the top of each folder).
+     * Read from the folders, without following a link.
+     *
+     * @return array{0: int, 1: int, 2: int}
+     */
+    private function addedNow(string $id): array
+    {
+        $added = (string) $this->plugins->addedDir();
+        [$count, $bytes, $definitions] = [0, 0, 0];
+        foreach (is_dir($added) && !is_link($added) ? (scandir($added) ?: []) : [] as $name) {
+            $folder = $added . '/' . $name;
+            if ($name === '' || $name[0] === '.' || $name === $id || is_link($folder) || !is_dir($folder)) {
+                continue;
+            }
+            $count++;
+            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($folder, \FilesystemIterator::SKIP_DOTS)) as $file) {
+                if ($file->isLink() || !$file->isFile()) {
+                    continue;
+                }
+                $bytes += (int) $file->getSize();
+                if ($file->getPath() === $folder && str_ends_with($file->getFilename(), '.wge')) {
+                    $definitions += (int) $file->getSize();
+                }
+            }
+        }
+        return [$count, $bytes, $definitions];
     }
 
     /** What the admin is shown of a plan (never its bytes). */
@@ -493,6 +596,12 @@ final class PluginFiles
                     throw new \RuntimeException('cannot write ' . $name);
                 }
             }
+            // What was checked, beside the files (Plugins::CHECKED, a name no zip writes): opening the
+            // site reads this, not the definitions and pictures (the review of 2026-12-11, medium).
+            $record = Plugins::checkedRecord($plan['text'], $plan['parts'], $temp);
+            if (@file_put_contents($temp . '/' . Plugins::CHECKED, $record) !== strlen($record)) {
+                throw new \RuntimeException('cannot write ' . Plugins::CHECKED);
+            }
             $old = null;
             if (is_dir($target)) {
                 $old = $added . '/.old-' . bin2hex(random_bytes(8));
@@ -534,10 +643,13 @@ final class PluginFiles
      */
     private function delete(string $id): array
     {
-        if ($this->plugins->addedOne($id) === null) {
-            return [404, ['ok' => false, 'reason' => 'not-found']];
-        }
         return $this->locked(function () use ($id): array {
+            // Judged with the folders as they are now, holding the lock (the review of 2026-12-11).
+            $this->plugins->reread();
+            $this->api->pluginsRead();
+            if ($this->plugins->addedOne($id) === null) {
+                return [404, ['ok' => false, 'reason' => 'not-found']];
+            }
             foreach ($this->plugins->resolve()['list'] as $row) {
                 if ($row['id'] === $id && $row['state'] === 'on') {
                     return [409, ['ok' => false, 'reason' => 'on', 'message' => self::MESSAGES['on']]];

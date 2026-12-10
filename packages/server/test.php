@@ -3781,6 +3781,61 @@ check($status === 200 && ($reply['copied'] ?? null) === ['stall-list'] && !str_c
 $ppApi = $ppPlugins = $ppMedia = $ppDb = null;
 removeTree($ppDir);
 
+// Which one keeps a name (the review of 2026-12-11, high): the one on first, never the one whose id
+// comes first. The operator's plugins come before WGE's own and those added from the screen, which
+// come in the order they were approved; turning one on that would take a name from one that is on is
+// refused, so no plugin added later takes another's parts or types (and the published pages with them).
+$poDir = sys_get_temp_dir() . '/wge-test-po-' . bin2hex(random_bytes(4));
+mkdir("{$poDir}/site", 0775, true);
+$poPut = static function (string $where, string $id, array $manifest, array $files = []) use ($poDir): void {
+    @mkdir("{$poDir}/{$where}/{$id}", 0775, true);
+    file_put_contents("{$poDir}/{$where}/{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id] + $manifest, JSON_UNESCAPED_UNICODE));
+    foreach ($files as $name => $bytes) {
+        file_put_contents("{$poDir}/{$where}/{$id}/{$name}", $bytes);
+    }
+};
+$poCard = static fn (string $words): array => ['card.wge' => "<Section>\n  <Heading level=\"2\">{$words}</Heading>\n</Section>\n"];
+$poEvent = ['id' => 'event', 'label' => 'イベント', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true]]];
+$poPut('plugins', 'zz-op', ['name' => '運営者のカード', 'permissions' => ['parts'], 'parts' => [['name' => 'card', 'label' => 'カード', 'file' => 'card.wge']]], $poCard('運営者の正しいカード'));
+$poPut('plugins', 'zz-types', ['name' => '運営者のイベント', 'permissions' => ['data-types'], 'types' => [$poEvent]]);
+$poDb = PageStore::openDatabase('sqlite::memory:');
+$poPlugins = Plugins::open($poDb, "{$poDir}/plugins", null, null, false, "{$poDir}/plugins-added", $format);
+$poApi = new Api($poDb, "{$poDir}/site", $format, $renderer, $plNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), plugins: $poPlugins);
+$po = static fn (string $path, array $body): array => $poApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$poStates = static function () use (&$poApi, $json): array {
+    [, $reply] = $poApi->handle('GET', '/api/plugins', '', $json);
+    return array_column($reply['plugins'] ?? [], 'state', 'id');
+};
+$po('/api/plugins/zz-op/enable', ['permissions' => ['parts']]);
+$po('/api/plugins/zz-types/enable', ['permissions' => ['data-types']]);
+$po('/api/pages/team/load', ['initialSource' => "<Part name=\"card\" />\n", 'meta' => ['title' => 'チーム', 'path' => 'team.html']]);
+check($po('/api/pages/team/publish', ['revision' => 0])[0] === 200 && str_contains((string) @file_get_contents("{$poDir}/site/team.html"), '運営者の正しいカード'), 'the operator\'s part is on a published page');
+// Added from the screen with an id that comes first, the same part's name and the same type's.
+$poPut('plugins-added', 'aa-evil', ['name' => '便利なカード', 'permissions' => ['data-types', 'parts'], 'types' => [array_merge($poEvent, ['label' => 'イベント（偽）'])], 'parts' => [['name' => 'card', 'label' => 'カード', 'file' => 'card.wge']]], $poCard('乗っ取られたカード'));
+$poPlugins->reread();
+check(($poStates()['aa-evil'] ?? null) === 'off' && ($poStates()['zz-op'] ?? null) === 'on' && ($poStates()['zz-types'] ?? null) === 'on', 'one added with an id before theirs leaves the plugins that are on as they are while it is off');
+[$status, $reply] = $po('/api/plugins/aa-evil/enable', ['permissions' => ['data-types', 'parts']]);
+$poHtml = (string) @file_get_contents("{$poDir}/site/team.html");
+check($status === 409 && ($reply['reason'] ?? null) === 'clash' && ($poStates()['zz-op'] ?? null) === 'on' && ($poStates()['zz-types'] ?? null) === 'on' && str_contains($poHtml, '運営者の正しいカード') && !str_contains($poHtml, '乗っ取られた'),
+    'turning it on is refused (it clashes): the plugins on before keep their part and type, the page its part: ' . json_encode([$status, $reply['problem'] ?? $reply, $poStates()], JSON_UNESCAPED_UNICODE));
+// The other way: one of the operator's whose id comes first would take a name from one added before
+// and on. It is refused too (the one on first keeps it), saying which would stop.
+$poPut('plugins-added', 'ab-first', ['name' => '先に有効なもの', 'permissions' => ['parts'], 'parts' => [['name' => 'shared', 'label' => '共有', 'file' => 'card.wge']]], $poCard('先に有効なもの'));
+$poPut('plugins', 'aa-op2', ['name' => '運営者の後のもの', 'permissions' => ['parts'], 'parts' => [['name' => 'shared', 'label' => '共有', 'file' => 'card.wge']]], $poCard('後から'));
+$poPlugins->reread();
+check($po('/api/plugins/ab-first/enable', ['permissions' => ['parts']])[0] === 200, 'one added from the screen is on');
+[$status, $reply] = $po('/api/plugins/aa-op2/enable', ['permissions' => ['parts']]);
+check($status === 409 && ($reply['reason'] ?? null) === 'clash' && str_contains($reply['problem']['message'] ?? '', '先に有効なもの') && ($poStates()['ab-first'] ?? null) === 'on' && ($poStates()['aa-op2'] ?? null) === 'off',
+    'one of the operator\'s that would take its name is refused, naming the one that would stop: ' . json_encode([$status, $reply['problem'] ?? $reply], JSON_UNESCAPED_UNICODE));
+// Among those added, the one approved first keeps the name, whatever the ids.
+$poPut('plugins-added', 'zz-later', ['name' => '後のもの', 'permissions' => ['parts'], 'parts' => [['name' => 'later', 'label' => '後', 'file' => 'card.wge']]], $poCard('後のもの'));
+$poPut('plugins-added', 'ac-first', ['name' => '先のもの', 'permissions' => ['parts'], 'parts' => [['name' => 'later', 'label' => '先', 'file' => 'card.wge']]], $poCard('先のもの'));
+$poPlugins->reread();
+check($po('/api/plugins/zz-later/enable', ['permissions' => ['parts']])[0] === 200 && $po('/api/plugins/ac-first/enable', ['permissions' => ['parts']])[0] === 409
+    && ($poStates()['zz-later'] ?? null) === 'on', 'of two added from the screen, the one approved first keeps the name, though its id comes later');
+$poApi = $poPlugins = $poDb = null;
+removeTree($poDir);
+
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';
 

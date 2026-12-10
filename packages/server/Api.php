@@ -686,8 +686,13 @@ final class Api
             // site's own never of the same name (Plugins::resolve).
             $plugin = $this->pluginParts()[$name] ?? null;
             if ($plugin !== null) {
+                // Read now, and only as it was checked (its hash); else as a part that is not there.
+                $source = Plugins::partSource($plugin);
+                if ($source === null) {
+                    continue;
+                }
                 try {
-                    $def = $this->format->parse($plugin['source']);
+                    $def = $this->format->parse($source);
                 } catch (SourceError) {
                     continue;
                 }
@@ -1282,11 +1287,23 @@ final class Api
         if (!$this->hasPlugins()) {
             return;
         }
+        $this->pluginsRead();
+        $this->rebuildSite();
+    }
+
+    /**
+     * After the plugins' folders were read again (Plugins::reread, PluginFiles under its lock): what
+     * this request had of them is forgotten (their parts, types and scripts), nothing written.
+     */
+    public function pluginsRead(): void
+    {
+        if (!$this->hasPlugins()) {
+            return;
+        }
         $this->pluginPartsNow = null;
         $this->data = $this->plugins->resolve()['data'];
         $this->scriptFiles = null;
         $this->scriptsCopied = false;
-        $this->rebuildSite();
     }
 
     /**
@@ -1353,13 +1370,18 @@ final class Api
         $out = [];
         $users = null;
         foreach ($this->pluginParts() as $name => $part) {
+            // Read as it was checked (its hash), or left out: the editor draws it as one not there.
+            $source = Plugins::partSource($part);
+            if ($source === null) {
+                continue;
+            }
             $users ??= $this->partUsers();
             $uses = $users[$name] ?? [];
             $out[] = [
                 'name' => (string) $name,
                 'label' => $part['label'],
                 'slots' => $part['slots'],
-                'source' => $part['source'],
+                'source' => $source,
                 'plugin' => ['id' => $part['plugin'], 'name' => $part['pluginName']],
                 'uses' => count($uses),
                 'usesLive' => count(array_filter($uses, static fn (array $w): bool => $w['published'] || $w['scheduled'])),
@@ -1419,6 +1441,9 @@ final class Api
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
         $parts = array_filter($this->pluginParts(), static fn (array $p): bool => $p['plugin'] === $id);
+        // The definitions as they were checked (read now); one that is not is not copied, as it is not used.
+        $sources = array_filter(array_map(static fn (array $p): ?string => Plugins::partSource($p), $parts), 'is_string');
+        $parts = array_intersect_key($parts, $sources);
         $copied = [];
         $this->db->exec('BEGIN IMMEDIATE');
         try {
@@ -1434,7 +1459,7 @@ final class Api
             }
             foreach ($parts as $name => $part) {
                 $pageId = Site::PART_PREFIX . $name;
-                (new PageStore($this->db, $pageId, $this->now))->importPublished($part['source']);
+                (new PageStore($this->db, $pageId, $this->now))->importPublished($sources[$name]);
                 $this->setPartMeta($pageId, $part['label'], $part['slots']);
                 $copied[] = (string) $name;
             }

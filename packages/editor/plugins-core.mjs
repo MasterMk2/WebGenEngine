@@ -135,14 +135,17 @@ export function checkLines(res) {
   if (res?.update) lines.push(`インストール済みの「${res.previous?.name ?? p.name}」${res.previous?.version ? `（バージョン ${res.previous.version}）` : ''}を置き換えます。`);
   lines.push(afterWords(res?.after));
   if (Array.isArray(res?.stops) && res.stops.length > 0) lines.push(`共通パーツを使っている ${res.stops.length} ページ（${pagesLine(res.stops)}）は、次に公開するときに「共通パーツがありません」と断られます。`);
-  for (const clash of res?.clashes ?? []) lines.push(`${clash}有効にするには、どちらかの名前を変更してください。`);
+  // The server says which one stops (this one: the one on first keeps the name); the way out is a version renamed.
+  for (const clash of res?.clashes ?? []) lines.push(`${clash}名前を変更した版をインポートしてください。`);
+  // The other sites its parts show or link to (the review of 2026-12-11).
+  if (Array.isArray(p.external) && p.external.length > 0) lines.push(`ほかのサイトの画像・埋め込み・リンクを含みます: ${p.external.join('、')}`);
   if (Array.isArray(res?.ignored) && res.ignored.length > 0) lines.push(`plugin.json に書かれていないため読み込まないファイル: ${res.ignored.join('、')}`);
   return lines.filter((l) => l !== '');
 }
 
 /** Why a zip was not checked or added, in words; null when the reason is not one of these (said as the server says it). */
 export function importRefusal(res) {
-  if (['scripts', 'reserved-id', 'manifest', 'storage', 'on'].includes(res?.reason) && typeof res.message === 'string') return res.message;
+  if (['scripts', 'reserved-id', 'manifest', 'storage', 'on', 'too-many', 'too-large', 'clash'].includes(res?.reason) && typeof res.message === 'string') return res.message;
   if (res?.reason === 'invalid') {
     const key = res.problem?.key ?? '';
     return `プラグインを読み込めません（plugin.json の ${key}）: ${res.problem?.message ?? ''}。`;

@@ -26,7 +26,7 @@ final class Plugins
 {
     /** A plugin's id: its folder's name. */
     public const ID = '[a-z][a-z0-9-]{0,31}';
-    private const MAX_PLUGINS = 50;
+    public const MAX_PLUGINS = 50;
     public const MAX_MANIFEST = 65_536;
     private const MAX_NAME = 60;
     private const MAX_DESCRIPTION = 300;
@@ -60,7 +60,7 @@ final class Plugins
     public const RIGHTS = [
         'data-types' => '独自のデータの種類を追加し、画面でデータを 1 件ずつ入力して公開できるようにします。データの種類を追加するだけで、ほかのデータは読みません',
         'viewer-script' => 'サイトを見る人のブラウザで、このプラグインのスクリプトを動かします。スクリプトはそのページの内容を読み書きでき、ログインしている人が公開ページを開いたときにも動きます。読み込めるのは、このプラグインのファイルだけです',
-        'parts' => 'ページに置ける共通パーツを追加します。共通パーツはこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトは含みません。共通パーツが使う画像は、サイトの画像に追加されます',
+        'parts' => 'ページに置ける共通パーツを追加します。共通パーツはこのサイトの部品（見出し・文章・ボタン・画像など）を組み合わせたもので、スクリプトは含みません。共通パーツが使う画像は、サイトの画像に追加されます。ほかのサイトの画像や埋め込みを表示したり、ほかのサイトへリンクしたりすることがあります',
     ];
 
     /**
@@ -307,9 +307,16 @@ final class Plugins
             if ($this->format === null) {
                 return $broken('parts', 'この置き方では、共通パーツを持つプラグインは使えません');
             }
-            [$problem, $parts] = self::readParts($manifest, self::folderReader($dir . '/' . $name), $this->format);
-            if ($problem !== null) {
-                return $broken($problem[0], $problem[1]);
+            // One added from the screen as it was checked then, its files not read again (the review
+            // of 2026-12-11); else read whole, its definitions kept as their hashes only (partSource).
+            $folder = $dir . '/' . $name;
+            $parts = $from === 'added' ? self::checkedParts($folder, $text, $manifest) : null;
+            if ($parts === null) {
+                [$problem, $parts] = self::readParts($manifest, self::folderReader($folder), $this->format);
+                if ($problem !== null) {
+                    return $broken($problem[0], $problem[1]);
+                }
+                $parts = self::withoutSources($parts, $folder);
             }
         }
         return ['id' => $name, 'manifest' => $manifest, 'problem' => null, 'text' => $text, 'parts' => $parts];
@@ -576,9 +583,167 @@ final class Plugins
                 'file' => $file,
                 'source' => $bytes,
                 'media' => array_fill_keys(array_map('strval', array_keys($used)), true),
+                'external' => self::externalIn($doc, $format),
             ];
         }
         return [null, $out];
+    }
+
+    /**
+     * The hosts of other sites a definition shows or links to (the review of 2026-12-11): the values of
+     * the attributes of type url or embed that are http(s) or protocol-relative addresses, and those an
+     * Html block keeps once sanitized as a page writes it (img src, a href, cite). Said before a plugin
+     * is added; only plain host names (ASCII), each once, sorted.
+     *
+     * @return list<string>
+     */
+    public static function externalIn(Document $doc, SourceFormat $format): array
+    {
+        $schema = $format->schema();
+        $attrs = [];
+        $sanitizers = [];
+        foreach ($schema['components'] ?? [] as $c) {
+            foreach ($c['attributes'] ?? [] as $a) {
+                if (in_array($a['type'] ?? null, ['url', 'embed'], true)) {
+                    $attrs[$c['name']][] = $a['name'];
+                }
+            }
+            if (($c['kind'] ?? null) === 'raw' && isset($c['sanitize'])) {
+                $sanitizers[$c['name']] = new \WebGenEngine\Source\HtmlSanitizer($c['sanitize'], $schema['urlSchemes'] ?? []);
+            }
+        }
+        $hosts = [];
+        $note = static function (string $url) use (&$hosts): void {
+            if (preg_match('#^(?:https?:)?//([^/?\#:@\s]+)#i', trim($url), $m) === 1) {
+                $host = strtolower(rtrim($m[1], '.'));
+                if (preg_match('/^[a-z0-9.-]{1,253}$/D', $host) === 1) {
+                    $hosts[$host] = true;
+                }
+            }
+        };
+        $walk = static function (array $list) use (&$walk, $attrs, $sanitizers, $note): void {
+            foreach ($list as $n) {
+                if (!$n instanceof Node) {
+                    continue;
+                }
+                foreach ($attrs[$n->type] ?? [] as $a) {
+                    if (is_string($n->props[$a] ?? null)) {
+                        $note($n->props[$a]);
+                    }
+                }
+                if (isset($sanitizers[$n->type]) && is_string($n->raw ?? null)) {
+                    preg_match_all('/\s(?:src|href|cite)="([^"]*)"/', $sanitizers[$n->type]->sanitize($n->raw), $m);
+                    foreach ($m[1] as $url) {
+                        $note(html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+                    }
+                }
+                if ($n->children !== null) {
+                    $walk($n->children);
+                }
+            }
+        };
+        $walk($doc->children);
+        $out = array_map('strval', array_keys($hosts));
+        sort($out, SORT_STRING);
+        return $out;
+    }
+
+    /** The name of what was checked when a plugin was added from the screen, beside its files: never one a zip writes. */
+    public const CHECKED = '.checked.json';
+
+    /**
+     * What was checked of a plugin when it was added (PluginFiles), kept beside its files as CHECKED:
+     * plugin.json's hash and, for each part, its definition's hash, size and time, the pictures it
+     * links to and the other sites it shows. $parts as readParts() gave them, written in $folder.
+     */
+    public static function checkedRecord(string $text, array $parts, string $folder): string
+    {
+        $out = ['version' => 1, 'manifest' => hash('sha256', $text), 'parts' => []];
+        foreach ($parts as $name => $part) {
+            clearstatcache(true, $folder . '/' . $part['file']);
+            $out['parts'][$name] = [
+                'file' => $part['file'],
+                'sha256' => hash('sha256', $part['source']),
+                'bytes' => strlen($part['source']),
+                'mtime' => (int) filemtime($folder . '/' . $part['file']),
+                'media' => array_map('strval', array_keys($part['media'])),
+                'external' => $part['external'] ?? [],
+            ];
+        }
+        return json_encode($out, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+    }
+
+    /**
+     * A plugin added from the screen as it was checked when it was added, without reading its
+     * definitions or its pictures again (the review of 2026-12-11, medium): its record is there, says
+     * this plugin.json, names its parts and their files, and each file is of the size and time it says.
+     * Null when it does not (a folder put by hand, a file changed): it is read whole then. A definition is
+     * still checked against its hash when it is used (partSource).
+     *
+     * @param array<string, mixed> $manifest
+     * @return array<string, array<string, mixed>>|null
+     */
+    private static function checkedParts(string $folder, string $text, array $manifest): ?array
+    {
+        $file = $folder . '/' . self::CHECKED;
+        if (is_link($file) || !is_file($file) || filesize($file) > self::MAX_MANIFEST * 4) {
+            return null;
+        }
+        $record = json_decode((string) @file_get_contents($file), true);
+        if (!is_array($record) || ($record['version'] ?? null) !== 1 || !is_string($record['manifest'] ?? null) || !hash_equals($record['manifest'], hash('sha256', $text)) || !is_array($record['parts'] ?? null)) {
+            return null;
+        }
+        $out = [];
+        foreach ($manifest['parts'] as $part) {
+            $kept = $record['parts'][$part['name']] ?? null;
+            $path = $folder . '/' . $part['file'];
+            if (!is_array($kept) || ($kept['file'] ?? null) !== $part['file'] || !is_string($kept['sha256'] ?? null) || !is_array($kept['media'] ?? null) || !is_array($kept['external'] ?? null)
+                || is_link($path) || !is_file($path) || filesize($path) !== ($kept['bytes'] ?? null) || filemtime($path) !== ($kept['mtime'] ?? null)) {
+                return null;
+            }
+            $media = array_values(array_filter($kept['media'], static fn (mixed $m): bool => is_string($m) && preg_match(self::MEDIA_FILE, $m) === 1));
+            $out[$part['name']] = [
+                'name' => $part['name'],
+                'label' => $part['label'],
+                'slots' => array_map(static fn (array $s): array => ['name' => $s['name'], 'label' => $s['label']], $part['slots'] ?? []),
+                'file' => $part['file'],
+                'path' => $path,
+                'sha256' => $kept['sha256'],
+                'media' => array_fill_keys($media, true),
+                'external' => array_values(array_filter($kept['external'], 'is_string')),
+            ];
+        }
+        return count($out) === count($record['parts']) ? $out : null;
+    }
+
+    /** Parts as readParts() gave them, without their sources (read when used, partSource), in $folder. @return array<string, array<string, mixed>> */
+    public static function withoutSources(array $parts, string $folder): array
+    {
+        foreach ($parts as $name => $part) {
+            $parts[$name] = ['path' => $folder . '/' . $part['file'], 'sha256' => hash('sha256', $part['source'])] + array_diff_key($part, ['source' => true]);
+        }
+        return $parts;
+    }
+
+    /**
+     * A part's definition when it is used (a page written or published with it, the editor's list):
+     * read from its file, and used only when its bytes are those checked (their hash). Null otherwise,
+     * as for a part that is not there.
+     *
+     * @param array<string, mixed> $part as resolve() gives it
+     */
+    public static function partSource(array $part): ?string
+    {
+        $path = $part['path'] ?? null;
+        if (!is_string($path) || !is_string($part['sha256'] ?? null) || is_link($path) || !is_file($path) || filesize($path) > self::MAX_PART_BYTES) {
+            return null;
+        }
+        $bytes = @file_get_contents($path);
+        if (!is_string($bytes) || !hash_equals($part['sha256'], hash('sha256', $bytes))) {
+            error_log('wge: the part ' . ($part['name'] ?? '') . ' of the plugin ' . ($part['plugin'] ?? '') . ' is not as it was checked; not used');
+            return null;
+        }
+        return $bytes;
     }
 
     /** What is wrong with a picture or PDF of a plugin's media/ named $name, or null (as Api::saveMedia keeps them). */
@@ -729,38 +894,79 @@ final class Plugins
     }
 
     /**
-     * Each plugin as the admin's list shows it, and the site's types: those of types.json, then
-     * those of each plugin that is on, in the order of their ids. A plugin whose type has the name
-     * of one already there is left off ("clash"), and the others still count; so is one whose part
-     * has the name of the site's own part (the bin's too) or of a part of a plugin before it. And the
-     * parts of the plugins that are on, by name, which pages place as the site's own (§4.5).
+     * The order in which the plugins take names (of types and parts; the review of 2026-12-11): after
+     * types.json and the site's own parts, the operator's (by id), then WGE's own, then those added
+     * from the screen in the order they were approved (one not approved, or $newest, last). So the one
+     * on first keeps a name, never the one whose id comes first.
+     *
+     * @param list<array<string, mixed>> $found
+     * @param array<string, list<string>> $approved
+     * @return list<array<string, mixed>>
+     */
+    private function claimOrder(array $found, array $approved, ?string $newest): array
+    {
+        $group = ['operator' => 0, 'wge' => 1, 'added' => 2];
+        $at = $this->approvedAt();
+        $when = static fn (array $p): int => $p['id'] === $newest || !isset($approved[$p['id']]) ? PHP_INT_MAX : ($at[$p['id']] ?? PHP_INT_MAX);
+        usort($found, static function (array $a, array $b) use ($group, $when): int {
+            $order = ($group[$a['from']] ?? 0) <=> ($group[$b['from']] ?? 0);
+            if ($order === 0 && $a['from'] === 'added') {
+                $order = $when($a) <=> $when($b);
+            }
+            return $order !== 0 ? $order : strcmp((string) $a['id'], (string) $b['id']);
+        });
+        return $found;
+    }
+
+    /**
+     * Each plugin as the admin's list shows it (in the order of their ids), and the site's types:
+     * those of types.json, then those of each plugin that is on, in the order of their ids. The names
+     * are taken in claimOrder(): a plugin whose type has the name of one already taken is left off
+     * ("clash"), and the others still count; so is one whose part has the name of the site's own part
+     * (the bin's too) or of a part of a plugin before it. And the parts of the plugins that are on, by
+     * name, which pages place as the site's own (§4.5), each with its definition's file and hash (the
+     * bytes are read when used, partSource).
      *
      * @param array<string, list<string>>|null $approved by id, in place of what is saved (to try a change first)
-     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string, bytes?: string}>, parts: array<string, array{plugin: string, pluginName: string, name: string, label: string, slots: list<array{name: string, label: string}>, source: string, dir: string, media: array<string, true>}>}
+     * @param array<string, array<string, mixed>|null>|null $instead plugins as read, by id, in place of those read (null: none), to try one first (candidate())
+     * @param string|null $newest the one approved now, after all the others (to try turning it on)
+     * @return array{data: ?Data, list: list<array<string, mixed>>, scripts: list<array{plugin: string, file: string, on: string, path: string, bytes?: string}>, parts: array<string, array<string, mixed>>}
      */
-    public function resolve(?array $approved = null): array
+    public function resolve(?array $approved = null, ?array $instead = null, ?string $newest = null): array
     {
         $approved ??= $this->approved();
+        $found = [];
+        foreach ($this->found as $p) {
+            $found[$p['id']] = $p;
+        }
+        foreach ($instead ?? [] as $id => $p) {
+            if ($p === null) {
+                unset($found[$id]);
+            } else {
+                $found[$id] = $p;
+            }
+        }
         $types = $this->base;
-        $scripts = [];
-        $parts = [];
+        // What each plugin that is on brings, by id: put in the order of the ids at the end, as before.
+        $scriptsOf = [];
+        $partsOf = [];
         $from = [];
         foreach ($this->base as $t) {
             $from[$t['id']] = 'types.json';
         }
         $partFrom = [];
-        $anyParts = array_filter($this->found, static fn (array $p): bool => ($p['parts'] ?? []) !== []) !== [];
+        $anyParts = array_filter($found, static fn (array $p): bool => ($p['parts'] ?? []) !== []) !== [];
         foreach ($anyParts ? $this->siteParts() : [] as $name) {
             $partFrom[$name] = 'サイトの共通パーツ';
         }
         $list = [];
-        foreach ($this->found as $p) {
+        foreach ($this->claimOrder(array_values($found), $approved, $newest) as $p) {
             $m = $p['manifest'];
             // Where it was read from and whether it is WGE's own (plugins.md §9), or added from the
             // screen (nocode-plugins.md §4.4); nothing for the operator's other plugins, as before.
             $marks = ($p['wge'] ? ['from' => 'wge'] : ($p['from'] === 'added' ? ['from' => 'added'] : [])) + ($p['bundled'] === null ? [] : ['bundled' => $p['bundled']]);
             if ($m === null) {
-                $list[] = ['id' => $p['id'], 'name' => $p['id'], 'state' => 'broken', 'problem' => $p['problem']] + $marks;
+                $list[$p['id']] = ['id' => $p['id'], 'name' => $p['id'], 'state' => 'broken', 'problem' => $p['problem']] + $marks;
                 continue;
             }
             $row = [
@@ -779,18 +985,18 @@ final class Plugins
             }
             $was = $approved[$p['id']] ?? null;
             if ($was === null) {
-                $list[] = $row + ['state' => 'off'];
+                $list[$p['id']] = $row + ['state' => 'off'];
                 continue;
             }
             if (self::sameRights($was, $m['permissions']) === false) {
-                $list[] = $row + ['state' => 'changed', 'approved' => $was];
+                $list[$p['id']] = $row + ['state' => 'changed', 'approved' => $was];
                 continue;
             }
             // Turned on as WGE's own, its bytes are not those now (a copy changed, an old copy after
             // WGE was updated): nothing of it is written until it is WGE's again (plugins.md §9.3).
             // Another plugin turned on before stays on, as standalone.md §8.3 decided.
             if ($sameOrigin && $p['bundled'] === false) {
-                $list[] = $row + ['state' => 'held'];
+                $list[$p['id']] = $row + ['state' => 'held'];
                 continue;
             }
             $clash = null;
@@ -814,7 +1020,7 @@ final class Plugins
                 }
             }
             if ($clash !== null) {
-                $list[] = $row + ['state' => 'clash', 'problem' => $clash];
+                $list[$p['id']] = $row + ['state' => 'clash', 'problem' => $clash];
                 continue;
             }
             foreach ($m['types'] ?? [] as $t) {
@@ -823,15 +1029,58 @@ final class Plugins
             $types = array_merge($types, $m['types'] ?? []);
             foreach ($m['scripts'] ?? [] as $s) {
                 // WGE's own with the bytes checked when it was read, so those are what is written.
-                $scripts[] = ['plugin' => $p['id'], 'file' => $s['file'], 'on' => $s['on'], 'path' => $p['dir'] . '/' . $s['file']] + (isset($p['bytes'][$s['file']]) ? ['bytes' => $p['bytes'][$s['file']]] : []);
+                $scriptsOf[$p['id']][] = ['plugin' => $p['id'], 'file' => $s['file'], 'on' => $s['on'], 'path' => $p['dir'] . '/' . $s['file']] + (isset($p['bytes'][$s['file']]) ? ['bytes' => $p['bytes'][$s['file']]] : []);
             }
             foreach ($p['parts'] as $name => $part) {
                 $partFrom[$name] = "プラグイン「{$m['name']}」の共通パーツ";
-                $parts[$name] = ['plugin' => $p['id'], 'pluginName' => $m['name']] + array_diff_key($part, ['file' => true]) + ['dir' => $p['dir']];
+                $partsOf[$p['id']][$name] = ['plugin' => $p['id'], 'pluginName' => $m['name']] + array_diff_key($part, ['file' => true, 'source' => true]) + ['dir' => $p['dir']];
             }
-            $list[] = $row + ['state' => 'on'];
+            $list[$p['id']] = $row + ['state' => 'on'];
         }
-        return ['data' => $types === [] ? null : Data::fromDeclaration(['version' => 1, 'types' => $types]), 'list' => $list, 'scripts' => $scripts, 'parts' => $parts];
+        // The list, the scripts and the parts in the order of the ids, as they always were. The types in
+        // the order they were taken (checked together so): the operator's first, as before.
+        ksort($list, SORT_STRING);
+        ksort($scriptsOf, SORT_STRING);
+        ksort($partsOf, SORT_STRING);
+        return [
+            'data' => $types === [] ? null : Data::fromDeclaration(['version' => 1, 'types' => $types]),
+            'list' => array_values($list),
+            'scripts' => array_merge([], ...array_values($scriptsOf)),
+            'parts' => array_merge([], ...array_values($partsOf)),
+        ];
+    }
+
+    /**
+     * A plugin added from the screen as it would be read once written in $folder (PluginFiles), to try
+     * it first in resolve() (its $instead): its manifest and parts as readParts() gave them.
+     *
+     * @param array<string, mixed> $manifest
+     * @param array<string, array<string, mixed>> $parts
+     * @return array<string, mixed>
+     */
+    public static function candidate(string $id, array $manifest, array $parts, string $folder): array
+    {
+        return ['id' => $id, 'manifest' => $manifest, 'problem' => null, 'dir' => $folder, 'from' => 'added', 'wge' => false, 'bundled' => null, 'bytes' => [], 'parts' => self::withoutSources($parts, $folder)];
+    }
+
+    /**
+     * The plugins that are on now and would not be with $tried (a resolve() of a change), other than
+     * $id, as [id, name, why]: a change that would leave one of them off is refused.
+     *
+     * @param array<string, mixed> $now resolve() as it is
+     * @param array<string, mixed> $tried
+     * @return list<array{id: string, name: string, problem: array{key: string, message: string}}>
+     */
+    public static function stopped(array $now, array $tried, ?string $id = null): array
+    {
+        $after = array_column($tried['list'], null, 'id');
+        $out = [];
+        foreach ($now['list'] as $row) {
+            if ($row['state'] === 'on' && $row['id'] !== $id && ($after[$row['id']]['state'] ?? null) !== 'on') {
+                $out[] = ['id' => (string) $row['id'], 'name' => (string) $row['name'], 'problem' => $after[$row['id']]['problem'] ?? ['key' => 'parts', 'message' => '']];
+            }
+        }
+        return $out;
     }
 
     /**
@@ -856,48 +1105,25 @@ final class Plugins
     }
 
     /**
-     * What would keep the plugin $id with $manifest and $parts (as readParts() gave them) off if it
-     * were turned on now (resolve()'s "clash"), said before it is added from the screen: its types
-     * and parts whose names types.json, the site's parts (the bin's too) or another plugin that is on
-     * has. Each as one sentence.
+     * What turning on the plugin $id as $candidate (candidate()) would come to, said before it is added
+     * from the screen: tried with resolve() as the newest approval (the one place the order is decided),
+     * the reason it would be left off (clash), and the plugins on now it would leave off; none when it
+     * would be on with all the others.
      *
-     * @param array<string, mixed> $manifest
-     * @param array<string, mixed> $parts
+     * @param array<string, mixed> $candidate
      * @return list<string>
      */
-    public function clashesFor(string $id, array $manifest, array $parts): array
+    public function clashesFor(string $id, array $candidate): array
     {
-        $resolved = $this->resolve();
-        $types = [];
-        foreach ($this->base as $t) {
-            $types[$t['id']] = 'types.json';
-        }
-        foreach ($resolved['list'] as $row) {
-            if ($row['state'] === 'on' && $row['id'] !== $id) {
-                foreach ($row['types'] as $t) {
-                    $types[$t['id']] ??= "プラグイン「{$row['name']}」";
-                }
-            }
-        }
-        $taken = [];
-        foreach ($this->siteParts() as $name) {
-            $taken[$name] = 'サイトの共通パーツ';
-        }
-        foreach ($resolved['parts'] as $name => $part) {
-            if ($part['plugin'] !== $id) {
-                $taken[$name] ??= "プラグイン「{$part['pluginName']}」の共通パーツ";
-            }
-        }
+        $tried = $this->resolve([$id => $candidate['manifest']['permissions']] + $this->approved(), [$id => $candidate], $id);
         $out = [];
-        foreach ($manifest['types'] ?? [] as $t) {
-            if (isset($types[$t['id']])) {
-                $out[] = "データの種類「{$t['id']}」は、{$types[$t['id']]} のデータの種類と同じ名前です。";
+        foreach ($tried['list'] as $row) {
+            if ($row['id'] === $id && $row['state'] === 'clash') {
+                $out[] = $row['problem']['message'] . '。先に有効なほうが優先されるため、このプラグインは有効にできません。';
             }
         }
-        foreach (array_keys($parts) as $name) {
-            if (isset($taken[$name])) {
-                $out[] = "共通パーツ「{$name}」は、{$taken[$name]}と同じ名前です。";
-            }
+        foreach (self::stopped($this->resolve(), $tried, $id) as $stop) {
+            $out[] = "有効にすると、プラグイン「{$stop['name']}」が止まるため、このプラグインは有効にできません（{$stop['problem']['message']}）。";
         }
         return $out;
     }
@@ -905,7 +1131,9 @@ final class Plugins
     /**
      * Turns a plugin on with the rights the admin was shown: null when done, else the refusal as
      * [status, body]. $rights must be exactly those it declares now (they may have changed since
-     * the admin's list was made).
+     * the admin's list was made). It is the newest approval: one whose type or part has a name taken
+     * is left off (clash, refused here), and it never takes a name from a plugin that is on (refused
+     * too, saying which; the review of 2026-12-11).
      *
      * @return array{0: int, 1: array<string, mixed>}|null
      */
@@ -929,11 +1157,14 @@ final class Plugins
         if (!self::sameRights($rights, $declared)) {
             return [409, ['ok' => false, 'reason' => 'permissions', 'permissions' => array_map(static fn (string $r): array => ['id' => $r, 'label' => self::RIGHTS[$r]], $declared)]];
         }
-        $tried = $this->resolve([$id => $declared] + $this->approved());
+        $tried = $this->resolve([$id => $declared] + $this->approved(), null, $id);
         foreach ($tried['list'] as $row) {
             if ($row['id'] === $id && $row['state'] === 'clash') {
                 return [409, ['ok' => false, 'reason' => 'clash', 'problem' => $row['problem']]];
             }
+        }
+        foreach (self::stopped($this->resolve(), $tried, $id) as $stop) {
+            return [409, ['ok' => false, 'reason' => 'clash', 'problem' => ['key' => $stop['problem']['key'], 'message' => "有効にすると、先に有効なプラグイン「{$stop['name']}」が止まります（{$stop['problem']['message']}）"]]];
         }
         $sorted = $declared;
         sort($sorted, SORT_STRING);
@@ -952,8 +1183,24 @@ final class Plugins
         return null;
     }
 
+    /** @return array<string, int> when each plugin was approved, by id */
+    private function approvedAt(): array
+    {
+        $out = [];
+        foreach ($this->db->query('SELECT id, approved_at FROM plugin_state')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $out[(string) $r['id']] = (int) $r['approved_at'];
+        }
+        return $out;
+    }
+
+    /** How many plugins are read (MAX_PLUGINS at most): one more added would not be. */
+    public function count(): int
+    {
+        return count($this->found);
+    }
+
     /** @return array<string, list<string>> the rights approved, by plugin id */
-    private function approved(): array
+    public function approved(): array
     {
         $out = [];
         foreach ($this->db->query('SELECT id, permissions FROM plugin_state')->fetchAll(PDO::FETCH_ASSOC) as $r) {
