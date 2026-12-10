@@ -126,6 +126,8 @@ final class Integrity
     private array $unreadable = [];
     /** @var array<string, int> findings given so far in this check, by place */
     private array $told = [];
+    /** Whether aboveNow() passed over folders above that PHP may not look at (open_basedir) */
+    private bool $aboveUnseen = false;
 
     public function __construct(
         /** The WebGenEngine folder (WGE_HOME) */
@@ -143,6 +145,8 @@ final class Integrity
         private readonly ?\PDO $db = null,
         /** Whether the site's folder's .htaccess files are compared with those accepted (not where the operator keeps WebGenEngine's block out: siteHtaccess false) */
         private readonly bool $siteCompared = true,
+        /** The editor's public folder as the request reached it (SCRIPT_FILENAME's folder, not made real): the folders above it as Apache walks them */
+        private readonly ?string $publicServed = null,
         /**
          * The program running (WGE_HOME) when an update made it a version folder of the WebGenEngine
          * folder: its list is the one checked with. Null: the WebGenEngine folder itself, as made.
@@ -793,7 +797,12 @@ final class Integrity
         }
         // The folders above both: their .htaccess (the second review of 2026-12-11).
         if ($this->db !== null) {
+            $this->aboveUnseen = false;
             $this->addChange($findings, 'above', '', 'above-changed', 'configs', $this->aboveChange());
+            if ($this->aboveUnseen) {
+                // Some of them PHP may not look at (open_basedir): said, never silent (a notice: nothing is known to be wrong).
+                $this->add($findings, $this->finding('above', '', 'above-unseen'));
+            }
         }
         // The data folder: the people's files are not looked at; only what could run, or change what
         // is refused there. The quarantine and the backups' pictures have names of a known shape.
@@ -947,7 +956,10 @@ final class Integrity
             return ['ok' => false, 'reason' => 'not-shown'];
         }
         try {
-            $at = $this->keepAccepted($scope, $now, $actor, true, ($kept['block'] ?? false) || $now['block']);
+            // The block seen goes on only in the same folder: accepting the site's lines in a folder siteDir
+            // was moved to does not make that folder's own scripts a block taken away (L3).
+            $same = $kept === null || $kept['root'] === null || $kept['root'] === $now['root'];
+            $at = $this->keepAccepted($scope, $now, $actor, true, ($same && ($kept['block'] ?? false)) || $now['block']);
         } catch (\Throwable $e) {
             error_log('wge: security: accepting the lines outside the block: ' . $e->getMessage());
             return ['ok' => false, 'reason' => 'save-failed'];
@@ -968,9 +980,11 @@ final class Integrity
 
     /**
      * Whether WebGenEngine's block was ever seen in the .htaccess watched (outsideChange() keeps it, and
-     * accepting never takes it back) or written there by WebGenEngine (noteBlock()): the site's folder
-     * then has it taken away, not scripts of its own, when it is gone, and the next publish writes it
-     * again (§4.8, R3).
+     * accepting never takes it back) or written there by WebGenEngine (noteBlock()), in this folder:
+     * the site's folder then has it taken away, not scripts of its own, when it is gone, and the next
+     * publish writes it again (§4.8, R3). Seen or written in another folder (siteDir moved since), it
+     * is not this one's: a folder with scripts of its own is left running (the short look, L3). A mark
+     * from before it named its folder ("1") is taken as this one's while the lines kept are.
      */
     public function hadBlock(string $scope): bool
     {
@@ -978,21 +992,40 @@ final class Integrity
             return false;
         }
         try {
-            if ($this->accepted($scope)['block'] ?? false) {
+            $here = $this->blockFolder($scope);
+            $kept = $this->accepted($scope);
+            if (($kept['block'] ?? false) && ($kept['root'] === null || $kept['root'] === $here)) {
                 return true;
             }
             $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
             $q->execute(['block:' . $scope]);
-            return $q->fetchColumn() === '1';
+            $mark = $q->fetchColumn();
+            if ($mark === '1') {
+                // Before it named its folder: this one's while the lines kept are this folder's (or of none).
+                return $kept === null || $kept['root'] === null || $kept['root'] === $here;
+            }
+            return $here !== null && $mark === $here;
         } catch (\Throwable) {
             return false;
         }
     }
 
+    /** The folder of the .htaccess watched, as the lines kept name it (realpath), or as named when it is not there; null when not known. */
+    private function blockFolder(string $scope): ?string
+    {
+        $folder = $scope === 'site' ? $this->site : $this->public;
+        if ($folder === null) {
+            return null;
+        }
+        $real = realpath($folder);
+        return $real !== false ? $real : (self::asNamed($folder) ?: null);
+    }
+
     /**
      * WebGenEngine wrote its block in the .htaccess watched (Htaccess::ensureSite() "written" or "kept"):
      * kept at once, not at the next check, so that it taken away before that check is told of as
-     * taken away (the second review of 2026-12-11). Only ever set, never taken back.
+     * taken away (the second review of 2026-12-11), with the folder it was written in (L3). Never
+     * taken back; written in another folder, that folder's in its place.
      */
     public function noteBlock(string $scope): void
     {
@@ -1001,7 +1034,7 @@ final class Integrity
         }
         try {
             $this->makeTable();
-            $this->db->prepare('INSERT OR REPLACE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['block:' . $scope, '1']);
+            $this->db->prepare('INSERT OR REPLACE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['block:' . $scope, $this->blockFolder($scope) ?? '1']);
         } catch (\Throwable $e) {
             error_log('wge: security: keeping that the block was written: ' . $e->getMessage());
         }
@@ -1100,7 +1133,8 @@ final class Integrity
      */
     private function noteNow(string $scope, array &$kept, array $now): void
     {
-        $block = $kept['block'] || $now['block'];
+        // The block seen is the folder's the lines were kept for: one seen in another (siteDir moved) is not (L3).
+        $block = $kept['block'] || ($now['block'] && ($kept['root'] === null || $kept['root'] === $now['root']));
         $root = $kept['root'] ?? ($scope === 'site' ? $now['root'] : null);
         if ($kept['sha256'] === '' || ($block === $kept['block'] && $root === $kept['root'])) {
             return;
@@ -1228,21 +1262,28 @@ final class Integrity
      * from and its path from there ("public:../.htaccess"), to the hash of its bytes (a link, to where
      * it points; one that cannot be read, "unreadable"). A folder above both is named from the editor's.
      * The folders compared on their own (the public folder, the site's, WebGenEngine's, the data
-     * folder) are passed over. Where PHP may not look (open_basedir), nothing is seen. Null without a
-     * list or a database.
+     * folder) are passed over.
+     *
+     * Each folder's real way up (realpath), and then the way Apache walks to it when that goes through a
+     * link (the 2026-12-11 short look, L1): the editor's as the request reached it (publicServed,
+     * SCRIPT_FILENAME's folder; "public-path") and the site's as settings.php names it ("site-path").
+     * A folder met on both is taken once. Folders above that PHP may not look at (open_basedir) are
+     * passed over, and aboveUnseen says so (L4). Null without a list or a database.
      *
      * @return array<string, string>|null
      */
     private function aboveNow(): ?array
     {
+        $this->aboveUnseen = false;
         if ($this->db === null || !$this->hasList()) {
             return null;
         }
         $own = array_values(array_filter(array_map(static fn (?string $f): string|false => $f === null ? false : realpath($f), [$this->public, $this->site, $this->home, $this->data])));
+        $site = $this->siteCompared ? $this->site : null;
         $files = [];
         $seen = [];
-        foreach (['public' => $this->public, 'site' => $this->siteCompared ? $this->site : null] as $scope => $folder) {
-            $dir = $folder === null ? false : realpath($folder);
+        foreach ([['public', $this->public, false], ['site', $site, false], ['public-path', $this->servedWay(), true], ['site-path', $site, true]] as [$scope, $folder, $asNamed]) {
+            $dir = $folder === null ? false : ($asNamed ? self::asNamed($folder) : realpath($folder));
             $rel = '';
             for ($n = 0; $dir !== false && $n < self::ABOVE_LEVELS; $n++) {
                 $up = dirname($dir);
@@ -1251,10 +1292,17 @@ final class Integrity
                 }
                 $dir = $up;
                 $rel .= '../';
-                if (isset($seen[$dir]) || in_array($dir, $own, true)) {
+                // Past open_basedir PHP sees nothing there, without a word: said (L4). A folder above one
+                // that is there is there too; one not made real is taken as past it when there is one.
+                $real = self::mayLook($dir) ? @realpath($dir) : false;
+                if ($real === false || !self::mayLook($real)) {
+                    $this->aboveUnseen = $this->aboveUnseen || (string) ini_get('open_basedir') !== '';
                     continue;
                 }
-                $seen[$dir] = true;
+                if (isset($seen[$real]) || in_array($real, $own, true)) {
+                    continue;
+                }
+                $seen[$real] = true;
                 $file = rtrim($dir, '/') . '/.htaccess';
                 if (@is_link($file)) {
                     $files[$scope . ':' . $rel . '.htaccess'] = 'link:' . hash('sha256', (string) @readlink($file));
@@ -1266,6 +1314,86 @@ final class Integrity
         }
         ksort($files, SORT_STRING);
         return $files;
+    }
+
+    /**
+     * A folder's way as it is named, with "." and ".." taken out by the letters (never through a link,
+     * as Apache walks it), or false when it is not from the root ("/"); where folders are split by "\"
+     * too, its real way.
+     */
+    private static function asNamed(string $path): string|false
+    {
+        if (DIRECTORY_SEPARATOR === '\\') {
+            return realpath($path);
+        }
+        if (!str_starts_with($path, '/')) {
+            // From the folder the process runs in, which is not the same for a request and for cron.
+            return false;
+        }
+        $parts = [];
+        foreach (explode('/', $path) as $part) {
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+            if ($part === '..') {
+                array_pop($parts);
+            } else {
+                $parts[] = $part;
+            }
+        }
+        return '/' . implode('/', $parts);
+    }
+
+    /**
+     * The editor's public folder as requests reach it: the one given (a request's), kept so that the
+     * checks from the command line (cron), which have none, walk the same folders above; else the one
+     * kept, or null. Only the last kept: a folder reached by two ways takes the last request's.
+     */
+    private function servedWay(): ?string
+    {
+        $given = $this->publicServed === null ? false : self::asNamed($this->publicServed);
+        if ($this->db === null) {
+            return $given === false ? null : $given;
+        }
+        try {
+            $this->makeTable();
+            $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
+            $q->execute(['served:public']);
+            $kept = $q->fetchColumn();
+            if ($given === false) {
+                return is_string($kept) && str_starts_with($kept, '/') ? $kept : null;
+            }
+            if ($kept !== $given) {
+                $this->db->prepare('INSERT OR REPLACE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['served:public', $given]);
+            }
+        } catch (\Throwable $e) {
+            error_log('wge: security: keeping the way the editor is reached by: ' . $e->getMessage());
+        }
+        return $given === false ? null : $given;
+    }
+
+    /** Whether PHP may look into a folder, as open_basedir says (each of its folders a beginning of the way). */
+    private static function mayLook(string $dir): bool
+    {
+        $basedir = (string) ini_get('open_basedir');
+        if ($basedir === '') {
+            return true;
+        }
+        foreach (explode(PATH_SEPARATOR, $basedir) as $allowed) {
+            if ($allowed === '') {
+                continue;
+            }
+            // As PHP takes it: made real, its "/" at the end kept (only the folders in it, not those beginning alike).
+            $slash = str_ends_with($allowed, '/') || str_ends_with($allowed, DIRECTORY_SEPARATOR);
+            $made = @realpath($allowed === '.' ? (string) getcwd() : $allowed);
+            if ($made !== false) {
+                $allowed = $slash ? rtrim($made, '/' . DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR : $made;
+            }
+            if ($slash ? str_starts_with($dir . DIRECTORY_SEPARATOR, $allowed) : str_starts_with($dir, $allowed)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The hash of the files of a set, as kept and accepted. */
@@ -1285,8 +1413,28 @@ final class Integrity
             return [$this->site . '/' . $rel, ['path' => self::shown($rel)]];
         }
         [$scope, $path] = explode(':', $rel, 2) + [1 => ''];
-        $base = realpath((string) ($scope === 'site' ? $this->site : $this->public));
-        return [$base === false ? '' : $base . '/' . $path, ['scope' => $scope, 'path' => self::shown($path)]];
+        $base = match ($scope) {
+            'site' => realpath((string) $this->site),
+            'site-path' => $this->site === null ? false : self::asNamed($this->site),
+            'public-path' => $this->servedWay() ?? false,
+            default => realpath((string) $this->public),
+        };
+        $file = $base === false ? '' : $base . '/' . $path;
+        if ($file !== '' && str_ends_with($scope, '-path')) {
+            // ".." by the letters, as Apache walks it: through the link, the system would go above where it points.
+            $file = self::asNamed($file) ?: '';
+        }
+        return [$file, ['scope' => $scope, 'path' => self::shown($path)]];
+    }
+
+    /**
+     * Whether a file is this account's (its owner the user PHP runs as). Where that cannot be told (no
+     * posix, no owner), it is taken as not: a .htaccess above that is not is never shown (L2).
+     */
+    private static function ownFile(string $file): bool
+    {
+        $owner = function_exists('posix_geteuid') ? @fileowner($file) : false;
+        return $owner !== false && $owner === posix_geteuid();
     }
 
     /**
@@ -1306,6 +1454,12 @@ final class Integrity
         $entry = function (string|int $rel) use ($now, $which, &$whole, &$left): array {
             [$file, $e] = $this->setFile($which, (string) $rel);
             $tag = $now[$rel];
+            // A .htaccess above that is not this account's (the server company's, another account's) may
+            // hold another's secrets: never shown to the site's admins, only its path (L2).
+            if ($which === 'above' && preg_match('/^[0-9a-f]{64}$/D', $tag) === 1 && !self::ownFile($file)) {
+                $whole = false;
+                return $e + ['state' => 'other-owner'];
+            }
             $text = preg_match('/^[0-9a-f]{64}$/D', $tag) === 1 ? self::readSmall($file, self::READ_TEXT) : null;
             if ($text === null || !hash_equals($tag, hash('sha256', $text))) {
                 $whole = false;

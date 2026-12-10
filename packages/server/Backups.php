@@ -29,9 +29,10 @@ final class Backups
      * (forms.md §6); and which of them were told of by e-mail (mail.md §4.5), which goes with them;
      * the browsers people signed in from and the notices sent to them (mail.md §15.1), as the sessions;
      * and the challenges of passkeys, which last minutes, and the key their sign-ins' challenges are
-     * made with (passkey.md §4).
+     * made with (passkey.md §4); and what the forms' rules did with those messages (rule_runs,
+     * rules.md), which goes with them as form_notices does.
      */
-    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets'];
+    public const NOT_COPIED = ['sessions', 'session_info', 'login_attempts', 'svc_nonces', 'form_messages', 'view_tickets', 'form_notices', 'integrity_state', 'login_devices', 'mail_notices', 'passkey_challenges', 'passkey_secrets', 'rule_runs'];
     /**
      * Tables a restore puts back: the pages and what goes with them, and the site's design (its
      * fonts, design.md §6), so the site looks as it did. A backup taken before the design was first
@@ -39,9 +40,10 @@ final class Backups
      * taken in from WordPress (wp-import.md §6.3): put back with the pages, so that one taken away by
      * the restore is taken in again next time, not passed over as taken in. And the names of the parts
      * people made and of their slots (nocode-plugins.md §2.6): put back with the parts' rows, which
-     * are pages, so the two never disagree.
+     * are pages, so the two never disagree. And which data the forms' rules made (rules.md §3.3): put
+     * back with the pages, so the drafts no one has looked at are counted as the pages put back have them.
      */
-    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms', 'wp_import_items', 'part_meta'];
+    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms', 'wp_import_items', 'part_meta', 'rule_entries'];
     /**
      * Tables a restore keeps as they are now. The people and how they sign in (putting them back
      * would bring back someone who was disabled, or a password that was changed because it leaked),
@@ -59,13 +61,14 @@ final class Backups
      * was done, as cron's),
      * and the people's own addresses, the browsers they signed in from and the notices sent
      * to them (mail.md §15.1), and the people's passkeys, their challenges and the challenges' key
-     * (passkey.md §4: how they sign in), and the old addresses sent on (redirects.md §7: they keep
-     * addresses that were out on the web alive, and follow the pages put at them, as site_files does). Tables not made yet are
+     * (passkey.md §4: how they sign in), the old addresses sent on (redirects.md §7: they keep
+     * addresses that were out on the web alive, and follow the pages put at them, as site_files does),
+     * and what the forms' rules did (rules.md: what was done, as form_notices). Tables not made yet are
      * named too; one that is
      * not in the database is passed over. Every table WebGenEngine makes is in one of the two lists
      * (the tests read the CREATE TABLEs).
      */
-    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects'];
+    public const KEPT = ['users', 'sessions', 'session_info', 'login_attempts', 'second_factors', 'recovery_codes', 'operator_files', 'plugin_state', 'svc_nonces', 'cron_runs', 'site_files', 'form_messages', 'editions', 'edition_switches', 'moved_pages', 'edition_visibility', 'stopped_pages', 'moved_pages_hidden', 'view_tickets', 'form_notify', 'form_notices', 'media', 'integrity_state', 'user_mail', 'login_devices', 'mail_notices', 'wp_imports', 'passkeys', 'passkey_challenges', 'passkey_secrets', 'redirects', 'rule_runs'];
 
     private const DIR = 'backups';
     private const LOCK = '.lock';
@@ -74,8 +77,11 @@ final class Backups
     /** The site's files written before a restore that has not settled the site's folder yet. */
     private const SETTLE = '.settle.json';
     private const PARTIAL = '.partial';
-    /** The operator's files of the data folder, and its plugins' folder (never first-admin.txt, the audit log, keys). */
-    private const DATA_FILES = ['theme.json', 'types.json'];
+    /**
+     * The operator's files of the data folder, and its plugins' folder (never first-admin.txt, the
+     * audit log, keys); the forms' rules beside them (rules.md), copied and, as these, never put back.
+     */
+    private const DATA_FILES = ['theme.json', 'types.json', 'rules.json'];
     private const PLUGINS = 'plugins';
     /** What a plugin's folder may bring into a backup, at most. */
     private const PLUGIN_FILES = 500;

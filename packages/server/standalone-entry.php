@@ -127,6 +127,8 @@ require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/FormNotices.php';
+// The forms' rules (docs/design/rules.md).
+require __DIR__ . '/FormRules.php';
 // The people's own e-mail notices, and SMTP (mail.md §12–§16).
 require __DIR__ . '/Notices.php';
 require __DIR__ . '/Smtp.php';
@@ -412,10 +414,13 @@ if (is_string($opened)) {
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
 // The database remembers that a list was checked with, and signs the records of the files moved aside.
 $script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIPT_FILENAME']) : false;
+// publicServed: the public folder as the request reached it (not made real), for the folders above
+// as Apache walks them; cron's check from the command line takes the last request's (Integrity).
 // After an update the list is the running version's, whose signed manifest names it; every program
 // folder kept in WebGenEngine's folder is compared with its own (updates.md §7). The running version's
 // trial.json is the one the updater's switch wrote, or told of.
 $integrity = $kit !== null ? new Integrity($kit, $script === false ? null : dirname($script), $data, $site, db: $db, siteCompared: $siteHtaccess !== false,
+    publicServed: !$cli && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null,
     program: $home === $kit ? null : $home, signed: static fn (string $folder, string $list): ?bool => Updates::listSigned($folder, $list, Updates::KEYS),
     trial: $updates === null ? null : $updates->switchedTrial(...)) : null;
 // Passkeys where the site is apart, or where the operator said so (passkey.md §2.4): the security
@@ -561,6 +566,8 @@ $standalone = new Standalone(
     siteHtaccess: $siteHtaccess,
     siteHtaccessSkip: $skip,
     forms: $forms,
+    // The forms' rules, seen and changed by admins (rules.md).
+    rules: $opened['rules'],
     secondFactorRequired: $secondFactor === 'required',
     secondFactorResetFile: $data . '/reset-second-factor.txt',
     // The site's settings, theme and data types from the admins' screen (site-settings.md).

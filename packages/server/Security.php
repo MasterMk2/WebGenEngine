@@ -485,13 +485,14 @@ final class Security
         if (($checked['state'] ?? null) !== 'checked') {
             return ['id' => 'files', 'level' => 'notice', 'state' => 'none'];
         }
-        // Only a file that is neither a script, a setting nor served, and a public folder not known, are
-        // to look at; the rest needs doing (a place not looked through to its end included: what is
-        // not seen may be anything).
+        // Only a file that is neither a script, a setting nor served, a public folder not known, and
+        // folders above that PHP may not look at (open_basedir: nothing is known there, either way),
+        // are to look at; the rest needs doing (a place not looked through to its end included: what
+        // is not seen may be anything).
         $alert = false;
         $notice = false;
         foreach ($checked['findings'] as $f) {
-            if ($f['kind'] === 'unchecked' || ($f['kind'] === 'unknown' && ($f['what'] ?? '') === 'other')) {
+            if ($f['kind'] === 'unchecked' || $f['kind'] === 'above-unseen' || ($f['kind'] === 'unknown' && ($f['what'] ?? '') === 'other')) {
                 $notice = true;
             } else {
                 $alert = true;

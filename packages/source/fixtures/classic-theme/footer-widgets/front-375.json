@@ -1,0 +1,303 @@
+{
+ "version": 1,
+ "viewport": 375,
+ "page": "front",
+ "url": "https://cafe.example.com/",
+ "media": [
+  "(max-width: 600px)"
+ ],
+ "body": {
+  "key": "0",
+  "tag": "body",
+  "cls": "home",
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 375,
+   "h": 760
+  },
+  "s": {
+   "display": "block",
+   "textAlign": "start",
+   "fontSize": "16px",
+   "fontWeight": "400",
+   "fontFamily": "\"Noto Sans JP\", sans-serif",
+   "lineHeight": "28px",
+   "color": "rgb(40, 40, 40)",
+   "backgroundColor": "rgb(255, 255, 255)"
+  },
+  "kids": [
+   {
+    "key": "0/0",
+    "tag": "div",
+    "id": "page",
+    "cls": "site",
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 375,
+     "h": 760
+    },
+    "kids": [
+     {
+      "key": "0/0/0",
+      "tag": "header",
+      "id": "masthead",
+      "cls": "site-header",
+      "rect": {
+       "x": 0,
+       "y": 0,
+       "w": 375,
+       "h": 100
+      },
+      "s": {
+       "color": "rgb(255, 255, 255)",
+       "backgroundColor": "rgb(20, 60, 50)",
+       "paddingTop": "32px",
+       "paddingBottom": "32px"
+      },
+      "kids": [
+       {
+        "key": "0/0/0/0",
+        "tag": "p",
+        "cls": "site-title",
+        "rect": {
+         "x": 16,
+         "y": 32,
+         "w": 200,
+         "h": 36
+        },
+        "s": {
+         "fontSize": "24px",
+         "lineHeight": "36px"
+        },
+        "kids": [
+         {
+          "key": "0/0/0/0/0",
+          "tag": "a",
+          "attrs": {
+           "href": "https://cafe.example.com/"
+          },
+          "rect": {
+           "x": 16,
+           "y": 32,
+           "w": 120,
+           "h": 36
+          },
+          "s": {
+           "display": "inline"
+          },
+          "text": "森のカフェ"
+         }
+        ]
+       },
+       {
+        "key": "0/0/0/1",
+        "tag": "span",
+        "cls": "header-note",
+        "rect": {
+         "x": 16,
+         "y": 72,
+         "w": 150,
+         "h": 20
+        },
+        "s": {
+         "display": "inline-block",
+         "fontSize": "14px",
+         "lineHeight": "20px"
+        },
+        "text": "予約制です"
+       }
+      ]
+     },
+     {
+      "key": "0/0/1",
+      "tag": "div",
+      "id": "content",
+      "cls": "site-content",
+      "rect": {
+       "x": 0,
+       "y": 100,
+       "w": 375,
+       "h": 108
+      },
+      "s": {
+       "paddingTop": "40px",
+       "paddingBottom": "40px"
+      },
+      "kids": [
+       {
+        "key": "0/0/1/0",
+        "tag": "main",
+        "id": "primary",
+        "cls": "site-main",
+        "rect": {
+         "x": 16,
+         "y": 140,
+         "w": 343,
+         "h": 28
+        },
+        "kids": [
+         {
+          "key": "0/0/1/0/0",
+          "tag": "article",
+          "cls": "page",
+          "rect": {
+           "x": 16,
+           "y": 140,
+           "w": 343,
+           "h": 28
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/0/0",
+            "tag": "div",
+            "cls": "entry-content",
+            "rect": {
+             "x": 16,
+             "y": 140,
+             "w": 343,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/0/1/0/0/0/0",
+              "tag": "p",
+              "rect": {
+               "x": 16,
+               "y": 140,
+               "w": 343,
+               "h": 28
+              },
+              "text": "ようこそ"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/2",
+      "tag": "footer",
+      "id": "colophon",
+      "cls": "site-footer",
+      "rect": {
+       "x": 0,
+       "y": 208,
+       "w": 375,
+       "h": 552
+      },
+      "s": {
+       "color": "rgb(220, 220, 220)",
+       "backgroundColor": "rgb(30, 30, 30)",
+       "paddingTop": "40px",
+       "paddingBottom": "40px"
+      },
+      "kids": [
+       {
+        "key": "0/0/2/0",
+        "tag": "div",
+        "cls": "footer-widgets",
+        "rect": {
+         "x": 16,
+         "y": 248,
+         "w": 343,
+         "h": 424
+        },
+        "s": {
+         "display": "grid",
+         "gridTemplateColumns": "161.5px 161.5px",
+         "columnGap": "20px"
+        },
+        "kids": [
+         {
+          "key": "0/0/2/0/0",
+          "tag": "section",
+          "id": "text-3",
+          "cls": "widget widget_text",
+          "rect": {
+           "x": 16,
+           "y": 248,
+           "w": 161.5,
+           "h": 64
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/0/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 16,
+             "y": 248,
+             "w": 161.5,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "営業時間"
+           }
+          ]
+         },
+         {
+          "key": "0/0/2/0/1",
+          "tag": "section",
+          "id": "recent-posts-3",
+          "cls": "widget widget_recent_entries",
+          "rect": {
+           "x": 197.5,
+           "y": 248,
+           "w": 161.5,
+           "h": 64
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/1/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 197.5,
+             "y": 248,
+             "w": 161.5,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "最近の投稿"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/0/2/1",
+        "tag": "div",
+        "cls": "site-info",
+        "rect": {
+         "x": 16,
+         "y": 712,
+         "w": 343,
+         "h": 20
+        },
+        "s": {
+         "textAlign": "center",
+         "fontSize": "12px",
+         "lineHeight": "20px"
+        },
+        "text": "© 森のカフェ"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
