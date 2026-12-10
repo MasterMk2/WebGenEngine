@@ -204,6 +204,22 @@ test('the lines outside a .htaccess\'s block changed from those accepted (§4.8)
   assert.equal(acceptReloads('unreadable'), false);
 });
 
+test('the short look at the follow-ups (2026-12-11): the ways through a link, another\'s .htaccess above, folders not looked at', () => {
+  // L1: a .htaccess above the folders as Apache reaches them.
+  assert.equal(placeWords({ scope: 'public-path', path: '../.htaccess' }), '編集画面の公開フォルダ（リンクをたどる前の場所） / ../.htaccess');
+  assert.equal(placeWords({ scope: 'site-path', path: '../.htaccess' }), '公開サイトのフォルダ（settings.php の siteDir に書かれた、リンクをたどる前の場所） / ../.htaccess');
+  // L2: another's: its path only, and why it cannot be taken as checked here.
+  const theirs = { added: [{ scope: 'public', path: '../.htaccess', state: 'other-owner' }], addedCount: 1, changed: [], changedCount: 0, removed: [], removedCount: 0, acceptable: false, accepted: { at: Date.UTC(2026, 11, 11), by: '' } };
+  const w = configsWords(theirs, 'above');
+  assert.match(w.state('other-owner'), /^このサーバーで PHP を実行している利用者のファイルではない（サーバー会社やほかのアカウントのもの）ため、内容は表示しません。$/);
+  assert.match(w.notShown, /^ほかの利用者のファイルを含むため、この画面では内容を表示せず、確認済みにできません。.*--accept-htaccess above/);
+  assert.match(configsWords({ ...theirs, added: [{ path: '../.htaccess', lines: ['x'] }] }, 'above').notShown, /^変更が多いか長いため/);
+  // L4: folders above not looked at (open_basedir): a notice, with what to do.
+  const unseen = findingWords({ kind: 'above-unseen', scope: 'above', path: '' });
+  assert.match(unseen.what, /open_basedir/);
+  assert.match(unseen.todo, /サーバー管理者に/);
+});
+
 test('a refused restore says which file or folder, and what to do next', () => {
   const q = { scope: 'public', path: 'sub/evil.php' };
   const occupied = moveRefusal('occupied', q, true);
