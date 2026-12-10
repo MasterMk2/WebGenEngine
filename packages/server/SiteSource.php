@@ -118,7 +118,10 @@ final class SiteSource
 
     /** @var \Closure(): int */
     private \Closure $now;
-    /** @var array<string, list<string>>|null the attributes that link (of type url or embed), by component */
+    /**
+     * @var array<string, array<string, string|null>>|null by component, the attributes that link (of type
+     * url or embed), each with the attribute that must have words for it to be seen (null: none)
+     */
     private ?array $linkAttrs = null;
 
     public function __construct(
@@ -1094,10 +1097,12 @@ final class SiteSource
     /**
      * The pictures and PDFs a source links to, as the parser reads it (second review 2026-12-10): in
      * a page's, part's or post's source, the attributes of type url or embed (an Image's src and
-     * href, a Link's, Button's, NavLink's and Quote's, an Embed's src) whose whole value is
-     * ../media/<name>; in a thing's, its fields of type image. A name in a text, a heading, a comment
-     * or any other attribute links nothing; nor does a source that does not read (as Api would not
-     * take it). $id tells a thing (data-<type>-<name>) from the rest.
+     * href, a Link's, Button's and NavLink's, an Embed's src) whose whole value is ../media/<name>;
+     * in a thing's, its fields of type image. One a caption links (render.caption.href: a Quote's
+     * cite) only when the caption's words are there (its source), as the page shows it as a link then
+     * alone (third review 2026-12-11). A name in a text, a heading, a comment or any other attribute
+     * links nothing; nor does a source that does not read (as Api would not take it). $id tells a
+     * thing (data-<type>-<name>) from the rest.
      *
      * @return list<string>
      */
@@ -1129,16 +1134,23 @@ final class SiteSource
     private function linksIn(\WebGenEngine\Source\Node $node, array &$names): void
     {
         if ($this->linkAttrs === null) {
+            // A caption's link (Renderer::renderFramed) is written only when the caption's own attribute
+            // has words; without them the address is an attribute of the tag (<blockquote cite>), seen
+            // by no one, and uses nothing.
             $this->linkAttrs = [];
             foreach ($this->format->schema()['components'] ?? [] as $component) {
+                $caption = $component['render']['caption'] ?? null;
                 foreach ($component['attributes'] ?? [] as $attribute) {
                     if (in_array($attribute['type'] ?? null, ['url', 'embed'], true)) {
-                        $this->linkAttrs[$component['name']][] = $attribute['name'];
+                        $this->linkAttrs[$component['name']][$attribute['name']] = is_array($caption) && ($caption['href'] ?? null) === $attribute['name'] ? (string) $caption['attr'] : null;
                     }
                 }
             }
         }
-        foreach ($this->linkAttrs[$node->type] ?? [] as $attribute) {
+        foreach ($this->linkAttrs[$node->type] ?? [] as $attribute => $wordsIn) {
+            if ($wordsIn !== null && (!is_string($node->props[$wordsIn] ?? null) || $node->props[$wordsIn] === '')) {
+                continue;
+            }
             if (is_string($node->props[$attribute] ?? null) && preg_match(self::MEDIA_REF, $node->props[$attribute], $m) === 1) {
                 $names[$m[1]] = true;
             }
