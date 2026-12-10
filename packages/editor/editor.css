@@ -310,6 +310,17 @@ button.danger { color: var(--danger); }
 .field textarea { min-height: 4.5em; resize: vertical; }
 .note { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
 .note.problem { color: var(--danger); }
+/* What is rarely changed in the panel (a form's name, a picture's own size or typed address), folded. */
+.panel-details { margin: 8px 0 6px; }
+.panel-details > summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 6px; color: var(--muted); list-style: none; }
+.panel-details > summary::-webkit-details-marker { display: none; }
+.panel-details > summary::before { content: "▸"; }
+.panel-details[open] > summary::before { content: "▾"; }
+.panel-details > .note, .panel-details > .table-actions { margin-left: 1.2em; }
+.panel-details > .field { margin-left: 1.2em; }
+.name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: 1.2em; }
+.name-row button { min-height: 32px; }
+.name-row input { flex: 1 1 12em; min-width: 0; min-height: 32px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: #fff; font: 13px var(--mono); }
 .table-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .table-actions button { min-height: 32px; }
 

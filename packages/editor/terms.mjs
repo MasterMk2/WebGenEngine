@@ -21,7 +21,8 @@ async function call(path, body) {
   }
 }
 
-const said = (res, fallback) => termProblem(res.reason) ?? (typeof res.message === 'string' && res.message ? res.message : fallback);
+// `kind`: the kind made, changed or deleted, so that a name taken is said in its words.
+const said = (res, fallback, kind) => termProblem(res.reason, kind) ?? (typeof res.message === 'string' && res.message ? res.message : fallback);
 
 function status(text, kind = '') {
   $('status').textContent = text;
@@ -143,7 +144,7 @@ function openEdit(kind, t, li) {
     save.disabled = false;
     if (!res.ok) {
       status('');
-      problem.textContent = said(res, '保存できませんでした。もう一度押してください。');
+      problem.textContent = said(res, '保存できませんでした。もう一度押してください。', kind);
       if (res.reason === 'not-found') await load();
       return;
     }
@@ -196,7 +197,7 @@ async function removeTerm(kind, t, button) {
   const res = await call(`/terms/${t.id}/delete`, {});
   await load();
   if (res.ok) status(`${KIND[kind].word}「${t.name}」を削除しました。`, 'ok');
-  else status(said(res, '削除できませんでした。もう一度押してください。'), 'error');
+  else status(said(res, '削除できませんでした。もう一度押してください。', kind), 'error');
 }
 
 // The forms that make one: the name (and a category's parent); what is wrong is said under it.
@@ -216,7 +217,7 @@ function maker(kind, form, input, problem, extra) {
     button.disabled = false;
     if (!res.ok) {
       status('');
-      problem.textContent = said(res, '追加できませんでした。もう一度押してください。');
+      problem.textContent = said(res, '追加できませんでした。もう一度押してください。', kind);
       input.setAttribute('aria-invalid', 'true');
       input.focus();
       return;
