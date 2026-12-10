@@ -229,12 +229,13 @@ $setting = static function (string $key, string $env) use ($home, $file): string
 };
 
 $packages = dirname(__DIR__);
-$data = $check[0] ?? ($setting('data', 'WGE_DATA') ?: ($kit !== null ? $kit . '/data' : __DIR__ . '/data'));
+$dataSetting = $setting('data', 'WGE_DATA');
 // settings.php's data as a relative path: from WebGenEngine's folder, as the guard in index.php reads
 // it (updates.md §6), never from wherever PHP runs (cron and the web run from different folders).
-if ($check === null && $home !== null && $kit !== null && preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $data) !== 1) {
-    $data = $kit . '/' . $data;
+if ($check === null && $home !== null && $kit !== null && $dataSetting !== '' && preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $dataSetting) !== 1) {
+    $dataSetting = $kit . '/' . $dataSetting;
 }
+$data = $check[0] ?? ($dataSetting ?: ($kit !== null ? $kit . '/data' : __DIR__ . '/data'));
 $site = $check[1] ?? ($setting('siteDir', 'WGE_SITE_DIR') ?: ($home !== null ? '' : $data . '/site'));
 if ($site === '') {
     return $refuse('settings.php: siteDir, the folder the published pages are written to, is needed');
@@ -412,9 +413,11 @@ if (is_string($opened)) {
 // The database remembers that a list was checked with, and signs the records of the files moved aside.
 $script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIPT_FILENAME']) : false;
 // After an update the list is the running version's, whose signed manifest names it; every program
-// folder kept in WebGenEngine's folder is compared with its own (updates.md §7).
+// folder kept in WebGenEngine's folder is compared with its own (updates.md §7). The running version's
+// trial.json is the one the updater's switch wrote, or told of.
 $integrity = $kit !== null ? new Integrity($kit, $script === false ? null : dirname($script), $data, $site, db: $db, siteCompared: $siteHtaccess !== false,
-    program: $home === $kit ? null : $home, signed: static fn (string $folder, string $list): ?bool => Updates::listSigned($folder, $list, Updates::KEYS)) : null;
+    program: $home === $kit ? null : $home, signed: static fn (string $folder, string $list): ?bool => Updates::listSigned($folder, $list, Updates::KEYS),
+    trial: $updates === null ? null : $updates->switchedTrial(...)) : null;
 // Passkeys where the site is apart, or where the operator said so (passkey.md §2.4): the security
 // status says when they are on although the site shares the editor's origin.
 $sameOriginPasskeys = $setting('sameOriginPasskeys', 'WGE_SAME_ORIGIN_PASSKEYS') === '1';

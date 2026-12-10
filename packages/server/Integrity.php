@@ -155,6 +155,14 @@ final class Integrity
          * @var (\Closure(string, string): ?bool)|null
          */
         private readonly ?\Closure $signed = null,
+        /**
+         * The version folder (versions/<name>) the updater's state names as on trial as a switch wrote
+         * it (Updates::switchedTrial), or null: a trial.json in the version folder running is told of
+         * when it is not that one. Null here: not asked.
+         *
+         * @var (\Closure(): ?string)|null
+         */
+        private readonly ?\Closure $trial = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -759,6 +767,15 @@ final class Integrity
             // Back to the kit as made: one of the index.php this version's own (signed) list names.
             if ($text === null || self::beforeProblem($text, $this->home, $this->public . '/index.php', $listOf, self::indexesOf($listsTaken[$rel])) !== null) {
                 $this->add($findings, $this->finding('home', $rel . 'before.json', 'changed', 'before'));
+            }
+        }
+        // The version running's trial.json: only the one a switch wrote, as the updater's state says
+        // (one put there would have the version taken for one on trial; the third review of 2026-12-11).
+        $running = $this->programPrefix();
+        if ($running !== '' && $this->trial !== null) {
+            $trialFile = $this->home . '/' . $running . 'trial.json';
+            if ((file_exists($trialFile) || is_link($trialFile)) && ($this->trial)() !== rtrim($running, '/')) {
+                $this->add($findings, $this->finding('home', $running . 'trial.json', 'changed', 'trial'));
             }
         }
         // The site's folder: never looked into for strangers (its own scripts), but its .htaccess
@@ -1694,14 +1711,34 @@ final class Integrity
 
     /**
      * The index.php a version's signed list says WebGenEngine's kits have had ("indexes": the SHA-256
-     * of each but for its one line, tools/index-templates.txt): those a version may go back to the kit
-     * as made with. Only those of the right shape.
+     * of each but for its one line, templatesIn()): those a version may go back to the kit as made
+     * with. Only those of the right shape.
      *
      * @return list<string>
      */
     public static function indexesOf(?array $list): array
     {
         return array_values(array_filter(is_array($list['indexes'] ?? null) ? $list['indexes'] : [], static fn (mixed $s): bool => is_string($s) && preg_match('/^[0-9a-f]{64}$/D', $s) === 1));
+    }
+
+    /**
+     * The index.php WebGenEngine's kits have had, each kept whole in a folder (tools/index-templates/,
+     * its one line naming WebGenEngine's folder made "$home = '';"), as the SHA-256 a release's
+     * "indexes" names them by (homeLine()), by file name. Kept whole so that a review reads what each
+     * is (a hash alone could name any file: the third review of 2026-12-11). Used by the tools only.
+     *
+     * @return array<string, string>
+     */
+    public static function templatesIn(string $dir): array
+    {
+        $out = [];
+        foreach (glob($dir . '/*.php') ?: [] as $file) {
+            if (is_file($file) && !is_link($file)) {
+                $out[basename($file)] = hash('sha256', self::homeLine((string) file_get_contents($file)));
+            }
+        }
+        ksort($out, SORT_STRING);
+        return $out;
     }
 
     /** Whether a path of the WebGenEngine folder is one of a version folder's own files (VERSION_FILES), the folder named as a version's. */

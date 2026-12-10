@@ -102,3 +102,19 @@ test('the security status: the updates\' item and a list not signed', () => {
   assert.equal(findingWords({ kind: 'changed', scope: 'home', path: 'packages/server/Api.php' }).what, '内容が配布時と違います');
   assert.match(eventWords({ event: 'stuck', version: '1.2.4', reason: 'previous-changed' }), /1\.2\.4 の動作確認に失敗しましたが、前のバージョンに戻せませんでした。前のバージョンのファイルか/);
 });
+
+test('the third review of 2026-12-11: a backup changed meanwhile, a template not known, a newer version while stuck, a trial.json not the switch\'s', () => {
+  assert.match(reasonWords('backup-changed'), /バックアップ.*変わ.*1 時間後にもう一度試します。$/);
+  assert.match(reasonWords('template'), /index\.php.*知らない.*。$/);
+  assert.doesNotMatch(reasonWords('template'), /変更されている/);
+  const stuck = { ...base, state: 'stuck', trial: { version: '1.2.3', stuck: true }, history: [{ event: 'stuck', version: '1.2.3', reason: 'previous-changed' }] };
+  const newer = statusWords({ ...stuck, latest: { version: '1.2.4' }, newer: true, auto: false });
+  assert.match(newer.text, /新しいバージョン 1\.2\.4 に更新することもできます。/);
+  assert.deepEqual(newer.buttons, { check: true, apply: true, rollback: false, keep: true });
+  const auto = statusWords({ ...stuck, latest: { version: '1.2.4' }, newer: true, auto: true });
+  assert.match(auto.text, /新しいバージョン 1\.2\.4 に、次の定期実行（cron、5 分以内）で更新します。/);
+  assert.equal(auto.buttons.apply, false);
+  const trial = findingWords({ kind: 'changed', what: 'trial', scope: 'home', path: 'versions/1.2.4-0a1b2c3d/trial.json' });
+  assert.match(trial.what, /動作確認中であることを示すファイル（trial\.json）/);
+  assert.match(trial.todo, /サーバー管理者/);
+});

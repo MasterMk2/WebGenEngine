@@ -5,6 +5,8 @@
 // putting the files by hand). Nothing is listed again here: what build-rental puts in, goes in.
 //
 //   php tools/build-installer.php [<out file>]          (default: wge-install.php)
+//       [--index-history=<folder>]   the index.php templates (default: tools/index-templates/): the
+//       kit's index.php must be one of them, as tools/build-update.php needs (docs/design/updates.md §7)
 //
 // The packed bytes: "WGEKIT1\n", a manifest of one JSON line, "\n", then each file gzdeflate'd.
 // In the file they are base64 in lines of 76, so an FTP program sending it as text (changing the
@@ -13,19 +15,29 @@
 declare(strict_types=1);
 
 require __DIR__ . '/../packages/server/Htaccess.php';
+require __DIR__ . '/../packages/server/Integrity.php';
 
 use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\Integrity;
 
 // What build-rental is given for the way from index.php to WebGenEngine's folder; the installer
 // writes the real one in its place on each server (§3: nothing differs from server to server here).
 const HOME_MARK = 'wge-installer-home';
 const SHA_LINE = "define('WGE_PAYLOAD_SHA256', '');";
 
-$args = array_slice($argv, 1);
-if (count($args) > 1 || str_starts_with($args[0] ?? '', '--')) {
-    fail('usage: php tools/build-installer.php [<out file>]');
+$out = null;
+// The index.php WebGenEngine's kits have had (tools/build-update.php): the kit's must be one of them.
+$templates = __DIR__ . '/index-templates';
+foreach (array_slice($argv, 1) as $arg) {
+    if (str_starts_with($arg, '--index-history=')) {
+        $templates = substr($arg, 16);
+    } elseif ($out === null && !str_starts_with($arg, '--')) {
+        $out = $arg;
+    } else {
+        fail('usage: php tools/build-installer.php [<out file>] [--index-history=<folder>]');
+    }
 }
-$out = $args[0] ?? 'wge-install.php';
+$out ??= 'wge-install.php';
 if (file_exists($out)) {
     fail("{$out} is there already; nothing was written");
 }
@@ -44,6 +56,11 @@ try {
 // The rows the installer changes on each server, each exactly once (as it checks again).
 if (substr_count($files['public/index.php'] ?? '', "'/" . HOME_MARK . "'") !== 1) {
     fail('public/index.php does not name ' . HOME_MARK . ' exactly once');
+}
+// A kit whose index.php the releases do not know could never be gone back to by an update (updates.md §7).
+$own = hash('sha256', Integrity::homeLine($files['public/index.php']));
+if (!in_array($own, Integrity::templatesIn($templates), true)) {
+    fail("the kit's index.php ({$own}) is not among the templates in {$templates} (tools/index-templates/): add it there whole as a new file");
 }
 foreach (['editorUrl', 'siteUrl', 'siteDir'] as $key) {
     if (substr_count($files['home/settings.php'] ?? '', "'{$key}' => '',") !== 1) {

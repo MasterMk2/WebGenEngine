@@ -26,9 +26,11 @@ export function reasonWords(reason, more = {}) {
     php: `このバージョンには${more.minPhp ? ` PHP ${more.minPhp} 以上` : '、より新しい PHP '}が必要です。サーバーの管理画面で PHP のバージョンを切り替えてください。`,
     htaccess: 'このバージョンは編集画面の .htaccess の変更が必要なため、自動では更新できません。サーバー管理者に手動での更新を依頼してください。',
     index: '編集画面の index.php が変更されているため、自動では更新できません。サーバー管理者に確認してもらってください。',
+    template: 'この WebGenEngine を入れたときの編集画面の index.php を、新しいバージョンが知らないため、自動では更新できません（index.php は変更されていません）。配布元に知らせてください。',
     write: 'サーバーにファイルを書き込めませんでした。1 時間後にもう一度試します。',
     disk: 'サーバーの空き容量が足りません。1 時間後にもう一度試します。',
     backup: '更新前のバックアップを作成できませんでした。1 時間後にもう一度試します。',
+    'backup-changed': '更新前のバックアップが、動作確認の間に変わりました（書き換えられたおそれがあります）。1 時間後にもう一度試します。',
     busy: 'ほかの処理の途中です。しばらくしてから、もう一度試してください。',
     'self-check': '新しいバージョンの動作確認に失敗しました。',
     error: '新しいバージョンでエラーが発生しました。',
@@ -65,7 +67,10 @@ export function statusWords(s) {
   switch (s.state) {
     case 'stuck': {
       const last = s.history?.find((h) => h.event === 'stuck');
-      return { text: `${now}更新後の動作確認に失敗しましたが、前のバージョンに戻せませんでした。${last ? reasonWords(last.reason) : ''}サーバー管理者に確認してもらい、このバージョンを使い続けるか、前のバージョンに戻してください（戻せるようになったら「前のバージョンに戻す」が表示されます）。`, kind: 'error', buttons: { ...buttons, keep: true } };
+      // A newer version is still switched to (a fix may end this): by cron when the policy takes it, else by an admin.
+      const byItself = s.newer && s.auto && !s.failed?.[latest];
+      const newer = !s.newer ? '' : byItself ? `新しいバージョン ${latest} に、次の定期実行（cron、5 分以内）で更新します。` : `新しいバージョン ${latest} に更新することもできます。`;
+      return { text: `${now}更新後の動作確認に失敗しましたが、前のバージョンに戻せませんでした。${last ? reasonWords(last.reason) : ''}サーバー管理者に確認してもらい、このバージョンを使い続けるか、前のバージョンに戻してください（戻せるようになったら「前のバージョンに戻す」が表示されます）。${newer}`, kind: 'error', buttons: { ...buttons, keep: true, apply: !!s.newer && !byItself && s.policy !== 'off' } };
     }
     case 'retrying':
       return { text: `${now}新しいバージョン ${latest} への更新を ${s.tried?.count ?? ''} 回試しましたが、できていません（${reasonWords(s.tried?.reason ?? '').replace(/。$/, '')}）。間隔を空けて試し続けます。続くときは、サーバー管理者に確認してもらってください。すぐに試し直すときは「${latest} に今すぐ更新」を押してください。`, kind: 'error', buttons: { ...buttons, apply: true } };

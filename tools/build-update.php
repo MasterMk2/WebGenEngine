@@ -7,7 +7,7 @@
 // the repository, given here; it is never kept nor printed.
 //
 //   php tools/build-update.php <out folder> --version=<x.y.z> --key=<secret key file> [--key=…]
-//       [--min-php=8.3.0] [--security] [--update-keys=<file>] [--update-source=<url>] [--index-history=<file>]
+//       [--min-php=8.3.0] [--security] [--update-keys=<file>] [--update-source=<url>] [--index-history=<folder>]
 //   php tools/build-update.php --make-key=<secret key file> --name=<key name>
 //
 // --make-key writes a new key pair's secret key to the file (which must not be there yet), and prints
@@ -15,9 +15,10 @@
 // --update-keys). Signing and making a key need PHP's sodium extension. Several --key sign with each
 // (while one key replaces another, updates.md §10). --update-keys and --update-source go to
 // build-rental (a test kit's keys and address), as --version does. The package's list names every
-// index.php WebGenEngine's kits have had ("indexes", from tools/index-templates.txt or
-// --index-history): a version goes back to the kit as made only through one of those (updates.md
-// §7). The kit's own index.php must be one of them: else nothing is made (add its line there).
+// index.php WebGenEngine's kits have had ("indexes": the SHA-256 of each file in tools/index-templates/
+// or --index-history, each an index.php kept whole with its $home line made "$home = '';"): a version
+// goes back to the kit as made only through one of those (updates.md §7). The kit's own index.php must
+// be one of them: else nothing is made (add it there whole, as a new file named after the ones before).
 
 declare(strict_types=1);
 
@@ -44,7 +45,7 @@ $security = false;
 $pass = [];
 $makeKey = null;
 $name = null;
-$history = __DIR__ . '/index-templates.txt';
+$history = __DIR__ . '/index-templates';
 foreach ($args as $arg) {
     if (str_starts_with($arg, '--version=')) {
         $version = substr($arg, 10);
@@ -132,15 +133,10 @@ register_shutdown_function(static fn () => Updates::removeTree($tmp));
         }
     }
     // The index.php the kits have had, for going back to the kit as made (updates.md §7): this kit's must be one.
-    $known = [];
-    foreach (preg_split('/\R/', (string) @file_get_contents($history)) ?: [] as $line) {
-        if (preg_match('/^([0-9a-f]{64})(?:\s|$)/', trim($line), $hm) === 1) {
-            $known[] = $hm[1];
-        }
-    }
+    $known = array_values(Integrity::templatesIn($history));
     $own = hash('sha256', Integrity::homeLine((string) file_get_contents($public . '/index.php')));
     if (!in_array($own, $known, true)) {
-        fail("this kit's index.php ({$own}) is not in {$history} (tools/index-templates.txt): add a line for it, never taking one away");
+        fail("this kit's index.php ({$own}) is not among the templates in {$history} (tools/index-templates/): add it there whole as a new file, never taking one away");
     }
     $known = array_values(array_unique($known));
     sort($known, SORT_STRING);

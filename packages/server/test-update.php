@@ -379,6 +379,25 @@ function found(array $fx, string $home, string $public, string $data): array
     return $out;
 }
 
+/**
+ * The files found by cron's own check of a kit, as the entry makes it (its last check dated long ago,
+ * so that the run checks again; the check runs before the updates' step), as found() says them.
+ */
+function cronFound(string $public, string $data): array
+{
+    $file = "{$data}/" . Integrity::STATE_FILE;
+    $last = json_decode((string) @file_get_contents($file), true);
+    if (is_array($last)) {
+        $last['at'] = 0;
+        put($file, json_encode($last));
+    }
+    entry($public, ['--cron']);
+    $kept = json_decode((string) @file_get_contents($file), true);
+    $out = array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'] . (isset($f['what']) ? ':' . $f['what'] : ''), is_array($kept['findings'] ?? null) ? $kept['findings'] : []);
+    sort($out);
+    return $out;
+}
+
 // ------------------------------------------------- the main checks (the mutants run these too)
 
 /**
@@ -1195,8 +1214,8 @@ entry($public, ['--update']);
 [$code] = entry($public, ['--cron'], $fatalRun);
 check($code !== 0 && programOf($public) === realpath($home), "R1: an untouched trial and a fatal error: the guard puts the kit as made back ({$code})");
 // The release must know its own index.php: build-update refuses one not in the history of templates.
-put("{$tmp}/no-history.txt", "# none\n");
-[$code, , $err] = runPhp(["{$tools}/build-update.php", "{$tmp}/releases/no-history", '--version=0.1.20', "--key={$tmp}/keys/test-a.secret", "--update-keys={$tmp}/keys/trusted.txt", "--index-history={$tmp}/no-history.txt"]);
+@mkdir("{$tmp}/no-templates", 0775, true);
+[$code, , $err] = runPhp(["{$tools}/build-update.php", "{$tmp}/releases/no-history", '--version=0.1.20', "--key={$tmp}/keys/test-a.secret", "--update-keys={$tmp}/keys/trusted.txt", "--index-history={$tmp}/no-templates"]);
 check($code === 1 && str_contains($err, 'index-templates') && !is_dir("{$tmp}/releases/no-history"), 'R1: build-update refuses a release whose index.php is not in the history of templates: ' . trim($err));
 
 // R2: the update backup's database broken from data/ while on trial: not the version's failure.
@@ -1231,6 +1250,9 @@ entry($public, ['--cron']);
 $u = updatesFor($fx, $home, $public, $data);
 check(str_starts_with(basename($running), '0.1.11-') && programOf($public) === $running && is_file("{$running}/trial.json") && $u->status()['state'] === 'stuck' && $u->item()['level'] === 'alert',
     'R3: stuck: not kept ten minutes later, an alert: ' . json_encode([$u->status()['state'], $u->item()['level'], array_column(stateOf($data)['history'] ?? [], 'event')]));
+// The trial.json of a trial the switch wrote is no finding, stuck as it is, nor after another cron run.
+$r3Found = cronFound($public, $data);
+check(preg_grep('/:trial\.json:/', $r3Found) === [] && updatesFor($fx, $home, $public, $data)->status()['state'] === 'stuck', 'N2: a trial the switch wrote, stuck: its trial.json is no finding: ' . json_encode($r3Found));
 [$status, $reply] = $u->handle('POST', '/api/updates/keep', '{"version":"0.1.11"}', 'admin');
 $history = stateOf($data)['history'] ?? [];
 $last = end($history);
@@ -1325,6 +1347,76 @@ check(in_array('home:versions/' . basename($running) . '/checksums.json:list-bro
 [, $home, $public, $data] = freshKit($fx, 'r-history');
 put("{$data}/updates/state.json", json_encode(['v' => 1, 'history' => [['at' => 4102444800000, 'event' => 'rolled-back', 'version' => '0.1.0', 'from' => '0.1.1', 'reason' => 'error']]]));
 check(updatesFor($fx, $home, $public, $data)->item()['level'] !== 'alert', 'a rolled-back dated after now in state.json does not hold an alert up');
+
+// ------------------------------------------------- part 14: the third review of 2026-12-11 (updates.md §14.3)
+
+// N1: the update backup changed in the data folder while the switch's own self-check runs on its
+// copy (here the new version's check does it itself): not switched to, a failure that may pass, and
+// never a version whose trial then fails on that backup and goes back as failed.
+[$s16, $zip16] = repack($fx, '0.1.16', static function (array $files): array {
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    if (!is_file(WGE_HOME . '/trial.json')) {\n        foreach (glob(dirname(\$check[0], 3) . '/backups/*/wge.sqlite') ?: [] as \$wgeBackup) {\n            file_put_contents(\$wgeBackup, 'not a database');\n        }\n    }\n", $files['program/packages/server/standalone-entry.php']);
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'n1');
+publish($fx, $s16, Updates::packageName('0.1.16'), $zip16);
+[$code, $said] = entry($public, ['--update']);
+entry($public, ['--cron']);
+$state = stateOf($data);
+check(programOf($public) === realpath($home) && !isset($state['failed']['0.1.16']) && ($state['tried']['reason'] ?? null) === 'backup-changed',
+    'N1: the backup changed during the switch\'s self-check: not switched, tried again later, nothing failed: ' . json_encode([$code, $said, $state['failed'] ?? null, $state['tried'] ?? null, array_column($state['history'] ?? [], 'event')]));
+
+// N2: a trial.json put beside a version kept (WebGenEngine's folder written) is found by cron's
+// check, before the updates' step picks it up as a trial and after; a trial that may not go back
+// ("stuck") holds no newer version off, and its trial.json goes with the switch away from it.
+[, $home, $public, $data] = freshKit($fx, 'n2');
+publishRelease($fx, '0.1.1');
+updateTo($public, $data);
+$running = programOf($public);
+$mark = 'home:' . Integrity::VERSIONS . '/' . basename($running) . '/trial.json:changed:trial';
+put("{$running}/trial.json", json_encode(['version' => '0.1.1', 'since' => 0, 'stuck' => true]));
+$first = cronFound($public, $data);
+$second = cronFound($public, $data);
+check(in_array($mark, $first, true) && in_array($mark, $second, true), 'N2: a trial.json the switch did not write is found, before cron picks it up and after: ' . json_encode([$first, $second]));
+[$s17, $zip17] = repack($fx, '0.1.17');
+publish($fx, $s17, Updates::packageName('0.1.17'), $zip17);
+$state = stateOf($data);
+$state['checkedAt'] = 0;
+put("{$data}/updates/state.json", json_encode($state));
+entry($public, ['--cron']);
+check(str_starts_with(basename(programOf($public)), '0.1.17-') && !is_file("{$running}/trial.json"), 'N2: a version that may not go back holds no newer one off: switched to it, its trial.json gone: ' . json_encode([basename(programOf($public)), is_file("{$running}/trial.json"), array_column(stateOf($data)['history'] ?? [], 'event')]));
+// A trial the switch wrote is no finding (on trial; stuck: part 13's R3).
+[, $home, $public, $data] = freshKit($fx, 'n2-own');
+publishRelease($fx, '0.1.1');
+entry($public, ['--update']);
+$onTrial = cronFound($public, $data);
+check(updatesFor($fx, $home, $public, $data)->status()['state'] === 'trial' && preg_grep('/:trial\.json:/', $onTrial) === [], 'N2: on trial, its trial.json is no finding: ' . json_encode($onTrial));
+
+// N3: the index.php templates kept whole (tools/index-templates/), so that a review reads them; the
+// newest is this kit's own, and each has its one line naming WebGenEngine's folder made empty.
+$bodies = glob("{$tools}/index-templates/*.php") ?: [];
+sort($bodies, SORT_STRING);
+$lines = array_map(static fn (string $f): int => (int) preg_match_all("/^\\\$home = '';\$/m", Integrity::homeLine((string) file_get_contents($f))), $bodies);
+check($bodies !== [] && Integrity::homeLine((string) file_get_contents((string) end($bodies))) === Integrity::homeLine((string) file_get_contents("{$fx['kit']}/public/index.php")) && array_unique($lines) === [1],
+    'N3: the newest template kept is this kit\'s index.php: ' . json_encode(array_map('basename', $bodies)));
+// build-installer, too, makes no kit whose index.php the releases would not know.
+[$code, $out, $err] = runPhp(["{$tools}/build-installer.php", "{$tmp}/n3-install.php", "--index-history={$tmp}/no-templates"]);
+check($code === 1 && str_contains($out . $err, 'index-templates') && !file_exists("{$tmp}/n3-install.php"), 'N3: build-installer refuses a kit whose index.php is not among the templates: ' . trim($out . $err));
+// A release that does not know the kit's index.php (as made) says so, not that index.php was changed.
+[$s14, $zip14] = repack($fx, '0.1.14', null, static function (array $files): array {
+    $list = json_decode($files['program/checksums.json'], true);
+    $list['indexes'] = [hash('sha256', 'another index.php')];
+    $files['program/checksums.json'] = Integrity::listJson($list);
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'n3-template');
+publish($fx, $s14, Updates::packageName('0.1.14'), $zip14);
+entry($public, ['--update']);
+$whyTemplate = stateOf($data)['failed']['0.1.14']['reason'] ?? null;
+[, $home, $public, $data] = freshKit($fx, 'n3-index');
+file_put_contents("{$public}/index.php", "// changed by hand\n", FILE_APPEND);
+entry($public, ['--update']);
+$whyIndex = stateOf($data)['failed']['0.1.14']['reason'] ?? null;
+check($whyTemplate === 'template' && $whyIndex === 'index', 'N3: an index.php the release does not know: "template"; one changed by hand: "index": ' . json_encode([$whyTemplate, $whyIndex]));
 
 // ------------------------------------------------- part 10: the gate (Standalone::ROUTES)
 

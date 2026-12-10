@@ -68,7 +68,7 @@ final class Updates
      * version failed. "transfer": the package came other than the manifest names it (cut short, a bad
      * mirror); "resources": its self-check was stopped by the server's limits of memory or time.
      */
-    private const PASSING = ['network', 'http', 'no-http', 'busy', 'write', 'backup', 'disk', 'transfer', 'resources'];
+    private const PASSING = ['network', 'http', 'no-http', 'busy', 'write', 'backup', 'backup-changed', 'disk', 'transfer', 'resources'];
     /** A time in the state later than now by more than this is not one (state.json is the data folder's: anyone who writes there wrote it). */
     private const FUTURE_MS = 5 * 60_000;
     /**
@@ -334,6 +334,18 @@ final class Updates
             $s['trial'] = null;
         }
         return $s;
+    }
+
+    /**
+     * The version folder (versions/<name>) the state names as on trial as a switch wrote it, or null:
+     * for the check of the files, which tells of a trial.json in the folder running that no switch
+     * wrote (Integrity's "trial", the third review of 2026-12-11). One picked up from trial.json alone
+     * ("found") is none. The state is the data folder's: one who writes both can hide it (updates.md §13).
+     */
+    public function switchedTrial(): ?string
+    {
+        $trial = $this->state()['trial'];
+        return is_array($trial) && empty($trial['found']) && is_string($trial['folder'] ?? null) ? $trial['folder'] : null;
     }
 
     /**
@@ -717,10 +729,11 @@ final class Updates
             if ($latest !== $version) {
                 return ['ok' => false, 'reason' => 'changed'];
             }
-            if ($this->trialFile() !== null) {
+            $onTrial = $this->trialFile();
+            if ($onTrial !== null && !$onTrial['stuck']) {
                 return ['ok' => false, 'reason' => 'trial'];
             }
-            $state['requested'] =['version' => $version, 'by' => $actor, 'at' => ($this->now)()];
+            $state['requested'] = ['version' => $version, 'by' => $actor, 'at' => ($this->now)()];
             $state['tried'] = null;
             $this->event($state, 'requested', ['version' => $version, 'by' => $actor]);
             $this->save($state);
@@ -1003,18 +1016,22 @@ final class Updates
     public function cronStep(): array
     {
         try {
+            $report = [];
             if ($this->trialFile() !== null) {
                 $report = $this->trialStep();
-                // A trial does not hold the daily look off (a trial that never ends must not stop the
-                // updates being looked for: the security review of 2026-12-11); nothing is switched to meanwhile.
-                $state = $this->state();
-                if ($this->keys !== [] && $this->policy !== 'off' && ($state['checkedAt'] === null || ($this->now)() - (int) $state['checkedAt'] >= self::CHECK_EVERY_MS)) {
-                    $checked = $this->check('cron');
-                    $report['checked'] = $checked['ok'] ? 'ok' : $checked['reason'];
+                // A trial that failed its check and may not go back ("stuck") holds no newer version
+                // off: what follows looks and switches as ever (the third review of 2026-12-11).
+                if (!isset($report['stuck'])) {
+                    // A trial does not hold the daily look off (a trial that never ends must not stop the
+                    // updates being looked for: the security review of 2026-12-11); nothing is switched to meanwhile.
+                    $state = $this->state();
+                    if ($this->keys !== [] && $this->policy !== 'off' && ($state['checkedAt'] === null || ($this->now)() - (int) $state['checkedAt'] >= self::CHECK_EVERY_MS)) {
+                        $checked = $this->check('cron');
+                        $report['checked'] = $checked['ok'] ? 'ok' : $checked['reason'];
+                    }
+                    return ['update' => $report];
                 }
-                return ['update' => $report];
             }
-            $report = [];
             $settled = $this->settle();
             if ($settled !== null) {
                 $report['settled'] = $settled;
@@ -1135,7 +1152,9 @@ final class Updates
             $this->save($state);
             return ['ok' => false, 'reason' => $why] + $more;
         };
-        if ($this->trialFile() !== null) {
+        // Not while a version is on trial, but for one stuck (failed its check, may not go back): a newer one may end that.
+        $onTrial = $this->trialFile();
+        if ($onTrial !== null && !$onTrial['stuck']) {
             return ['ok' => false, 'reason' => 'trial'];
         }
         // The signed manifest checked again, as kept by the last look.
@@ -1194,7 +1213,15 @@ final class Updates
             return $refuse($backup, $version);
         }
         $backupId = is_string($backup) ? substr($backup, 3) : null;
+        // The backup's digest as it was taken, before the self-check copies it (the trial is tried on
+        // it later as this digest says), and again after: a backup changed in the data folder meanwhile
+        // is no ground to switch on, nor to judge the version by (the third review of 2026-12-11).
+        $digest = $this->backupDigest($backupId);
         $tried = $this->selfCheck(self::withHomeLine($template['index.php'], '$home = ' . var_export((string) realpath($folder), true) . ';'), $backupId, $version);
+        if ($this->backupDigest($backupId) !== $digest) {
+            self::removeTree($folder);
+            return $refuse('backup-changed', $version);
+        }
         if ($tried['ok'] === false) {
             self::removeTree($folder);
             return $refuse('self-check', $version, ['output' => $tried['output']]);
@@ -1212,16 +1239,24 @@ final class Updates
         // Checked as the new version will check it: back to the kit as made, an index.php its signed list names.
         if (Integrity::beforeProblem($beforeJson, $this->kit, $this->index, $this->listFor(...), Integrity::indexesOf(Integrity::listOf($files[Integrity::LIST_FILE]))) !== null) {
             self::removeTree($folder);
-            return $refuse('index', $version);
+            // The kit as made with its index.php as its own list says, which the new version does not
+            // know ("template": the release lacks it, no one changed it), or an index.php changed ("index").
+            $asMade = $this->programIsKit() && hash_equals((string) ($this->listFor((string) realpath($this->kit))['public']['index.php']['sha256'] ?? '-'), hash('sha256', Integrity::homeLine($index)));
+            return $refuse($asMade ? 'template' : 'index', $version);
         }
         // The trial beside the version (WebGenEngine's folder): its start, and the backup it is tried on
         // with that backup's digest (a backup changed in the data folder since is not tried on).
-        $trialJson = json_encode(['version' => $version, 'since' => $now, 'backup' => $backupId, 'digest' => $this->backupDigest($backupId)], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+        $trialJson = json_encode(['version' => $version, 'since' => $now, 'backup' => $backupId, 'digest' => $digest], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
         if (!self::put($folder . '/before.json', $beforeJson)
             || !self::put($folder . '/trial.json', $trialJson)
             || !self::writeIndex($this->index, $next)) {
             self::removeTree($folder);
             return $refuse('write', $version);
+        }
+        // The trial of the version left (one stuck) is over: a trial.json is only ever the one the
+        // state's switch names (the check of the files tells of any other).
+        if (!$this->programIsKit()) {
+            @unlink($this->program . '/trial.json');
         }
         $state['trial'] = ['version' => $version, 'dir' => (string) realpath($folder), 'folder' => Integrity::VERSIONS . '/' . basename($folder), 'from' => $this->version, 'since' => $now, 'backup' => $backupId, 'checked' => $tried['ok'] === true ? 'before' : 'skipped'];
         $state['requested'] = null;
@@ -1473,9 +1508,12 @@ final class Updates
             $state = $this->state();
             $file = $this->trialFile() ?? ['version' => $this->version, 'since' => ($this->now)(), 'backup' => null, 'digest' => null, 'stuck' => false];
             $folder = Integrity::VERSIONS . '/' . basename((string) realpath($this->program));
+            // A trial.json the state does not name as the switch wrote it is a trial all the same (the
+            // data folder's state does not end one), marked "found": the check of the files tells of
+            // it (switchedTrial(), the third review of 2026-12-11).
             $trial = is_array($state['trial']) && ($state['trial']['folder'] ?? null) === $folder
                 ? $state['trial']
-                : ['version' => $this->version, 'dir' => (string) realpath($this->program), 'folder' => $folder, 'checked' => 'skipped'];
+                : ['version' => $this->version, 'dir' => (string) realpath($this->program), 'folder' => $folder, 'checked' => 'skipped', 'found' => true];
             // Its start: trial.json's (the state's only when earlier: a trial may end, never last on).
             $trial['since'] = min($file['since'], is_int($trial['since'] ?? null) ? $trial['since'] : $file['since']);
             // Failed its check and may not go back: an admin decides (keep(), or going back once it may); never kept by itself.
@@ -1492,6 +1530,10 @@ final class Updates
                 // The backup the switch took, only as it was then (one changed in the data folder since is not tried on).
                 $backup = $file['backup'] !== null && $file['digest'] !== null && $this->backupDigest($file['backup']) === $file['digest'] ? $file['backup'] : null;
                 $tried = $this->selfCheck($index, $backup, $this->version);
+                // Changed while it was copied (or after): not tried on as the switch took it, so not the version's failure.
+                if ($backup !== null && $this->backupDigest($backup) !== $file['digest']) {
+                    $tried = ['ok' => null, 'output' => '', 'why' => 'backup-changed'];
+                }
                 if ($tried['ok'] === false) {
                     return $this->wentBack($state, 'self-check', ['output' => $tried['output']]);
                 }

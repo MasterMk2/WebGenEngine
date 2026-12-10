@@ -1,7 +1,0 @@
-# The index.php WebGenEngine's kits have had (tools/build-rental.php's public/index.php), each as the
-# SHA-256 of the file with its one $home line made "$home = '';" (Integrity::homeLine). Every
-# release's signed list names them all ("indexes", tools/build-update.php): a version goes back to
-# the kit as made (whose own list is never signed) only with one of these (docs/design/updates.md §7).
-# Add a line whenever build-rental.php's index.php changes (build-update refuses a kit whose index.php
-# is not here); never take a line away, while a kit made with it may still be running somewhere.
-5e07f8dd5f01598382b66d2a21631dcba6646f36a2a445d5e6e5d8d1e3af798b  the guard knows a trial by its folder's name (2026-12-11)
