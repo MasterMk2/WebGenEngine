@@ -191,6 +191,10 @@ final class WpImport
         if (!is_string($bytes) || strlen($bytes) > $limit) {
             return is_string($bytes) ? [413, self::refusal('import-too-large', self::tooLarge($limit))] : [400, ['ok' => false, 'reason' => 'bad-request']];
         }
+        // What the file comes with (§12.1, §12.2) is held beside it: counted with it, as JSON.
+        if (strlen($bytes) + self::extraBytes($input) > $limit) {
+            return [413, self::refusal('import-too-large', self::tooLargeWith($limit))];
+        }
         unset($input['data']);
         $file = ['name' => self::fileName($input['name'] ?? ''), 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
         try {
@@ -229,7 +233,11 @@ final class WpImport
         }
         $file = ['name' => self::fileName(basename($path)), 'bytes' => $size, 'sha256' => (string) hash_file('sha256', $path)];
         try {
-            $extras = ['links' => self::readLinks(self::sideFile($linksPath, $limit)), 'yoast' => self::readYoast(self::sideFile($yoastPath, $limit))];
+            // The files beside it are held with it: within the same limit together.
+            $room = $limit - $size;
+            $links = self::sideFile($linksPath, $room);
+            $yoast = self::sideFile($yoastPath, $room);
+            $extras = ['links' => self::readLinks($links), 'yoast' => self::readYoast($yoast)];
             $read = static fn (): array => Wxr::fromFile($path);
             return [200, ['ok' => true] + ($dryRun ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
         } catch (ImportRefused $e) {
@@ -260,7 +268,7 @@ final class WpImport
         }
         $memory = (string) ini_get('memory_limit');
         $limit = self::screenLimit((string) ini_get('post_max_size'), $memory);
-        $tooLarge = '変換するブロックが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。何回かに分けて変換してください。';
+        $tooLarge = '変換するブロック（一緒に送るアドレスの対応表を含む）が大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。何回かに分けて変換してください。';
         // A body over the server's post_max_size arrives empty.
         if ($body === '') {
             return [413, self::refusal('import-too-large', $tooLarge)];
@@ -277,6 +285,8 @@ final class WpImport
             }
             $total += strlen($it['markup']);
         }
+        // The table of addresses sent with them is held beside them: counted with them, as JSON.
+        $total += self::extraBytes(['links' => $input['links'] ?? null]);
         try {
             if ($input['items'] === [] || count($input['items']) > self::MAX_BLOCKS) {
                 throw new ImportRefused(422, 'import-invalid', '一度に変換できるブロックは 1 個から ' . self::MAX_BLOCKS . ' 個までです。');
@@ -1513,10 +1523,11 @@ final class WpImport
     }
 
     /**
-     * A JSON file named on the command line beside the export (--links), read: null when none is
-     * named, false when it is not JSON (refused as its contents are).
+     * A JSON file named on the command line beside the export (--links, --yoast), read within $room
+     * (what the export's limit leaves; less by its size after): null when none is named, false when it
+     * is not JSON (refused as its contents are).
      */
-    private static function sideFile(?string $path, int $limit): mixed
+    private static function sideFile(?string $path, int &$room): mixed
     {
         if ($path === null) {
             return null;
@@ -1524,10 +1535,26 @@ final class WpImport
         if (!is_file($path) || !is_readable($path)) {
             throw new ImportRefused(404, 'import-invalid', 'ファイルがありません: ' . $path);
         }
-        if ((int) filesize($path) > $limit) {
-            throw new ImportRefused(413, 'import-too-large', '「' . self::fileName(basename($path)) . '」が大きすぎます（' . self::megabytes($limit) . ' まで）。');
+        $room -= (int) filesize($path);
+        if ($room < 0) {
+            throw new ImportRefused(413, 'import-too-large', 'エクスポートファイルと「' . self::fileName(basename($path)) . '」が、合わせて大きすぎます（' . self::megabytes(self::commandLineLimit((string) ini_get('memory_limit'))) . ' まで。php -d memory_limit=… で増やせます）。');
         }
         return json_decode((string) file_get_contents($path), true, 32) ?? false;
+    }
+
+    /**
+     * What a file sent from the screen comes with (its table of addresses, Yoast SEO's data), in
+     * bytes as JSON: held beside the file while it is taken in, so within the same limit with it.
+     */
+    private static function extraBytes(array $input): int
+    {
+        $bytes = 0;
+        foreach (['links', 'yoast'] as $key) {
+            if (($input[$key] ?? null) !== null) {
+                $bytes += strlen((string) json_encode($input[$key], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+            }
+        }
+        return $bytes;
     }
 
     /**
@@ -2156,6 +2183,12 @@ final class WpImport
     private static function megabytes(int $bytes): string
     {
         return rtrim(rtrim(number_format($bytes / (1024 * 1024), 1, '.', ''), '0'), '.') . ' MB';
+    }
+
+    /** A file within the limit, too large with what it comes with (§12.1, §12.2). */
+    private static function tooLargeWith(int $limit): string
+    {
+        return 'エクスポートファイルと、一緒に送るアドレスの対応表・Yoast SEO のデータが、合わせて大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。大きなものは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr --links --yoast）。';
     }
 
     private static function tooLarge(int $limit): string

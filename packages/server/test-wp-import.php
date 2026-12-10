@@ -1511,6 +1511,37 @@ $edApi21 = new Api($edDb21, $tmp . '/blocks-edition', $format, $renderer, $now, 
 check($s === 409, 'an edition: 409');
 [$db21, $api21, $imp21, $edDb21, $edApi21] = [null, null, null, null, null];
 
+// What a file or block markup comes with (the table of addresses, Yoast's data) is held beside it:
+// within the same limit together (§12.1, §12.3). A table of 12,000 long names (about 7 MB), sent as
+// the screen sends it to a PHP of 128M of its own (where post_max_size is PHP's default, 8M).
+$bigLinks21 = static function (): string {
+    $items = [];
+    for ($i = 1000; $i < 13_000; $i++) {
+        $items[] = '{"id":' . $i . ',"type":"post","status":"publish","guid":"https://old.example.com/?p=' . $i . '","link":"https://old.example.com/p' . $i . '/","date":"2026-12-01 10:00:00","name":"' . str_repeat('a', 400) . '","parent":0,"file":2}';
+    }
+    return '{"version":1,"base":"https://old.example.com","items":[' . implode(',', $items) . ']}';
+};
+[$code21, $out21] = $isolated(<<<'PHP'
+    $items = [];
+    for ($i = 1000; $i < 13_000; $i++) {
+        $items[] = '{"id":' . $i . ',"type":"post","status":"publish","guid":"https://old.example.com/?p=' . $i . '","link":"https://old.example.com/p' . $i . '/","date":"2026-12-01 10:00:00","name":"' . str_repeat('a', 400) . '","parent":0,"file":2}';
+    }
+    $links = '{"version":1,"base":"https://old.example.com","items":[' . implode(',', $items) . ']}';
+    unset($items);
+    $data = base64_encode($export([$item(1, '<p>x</p>')]));
+    [$s1, $r1] = $imp->handle('POST', '/api/import', '{"name":"e.xml","data":"' . $data . '","dryRun":true,"links":' . $links . '}', 'chief');
+    [$s2] = $imp->handle('POST', '/api/import', '{"name":"e.xml","data":"' . $data . '","dryRun":true,"links":{"version":1,"base":"https://old.example.com","items":[]}}', 'chief');
+    [$s3, $r3] = $imp->handle('POST', '/api/import/blocks', '{"base":"https://old.example.com","items":[{"key":"a","markup":"<p>a</p>"}],"links":' . $links . '}', 'chief');
+    echo json_encode([strlen($links), WebGenEngine\Server\WpImport::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')), $s1, $r1['reason'] ?? null, $r1['message'] ?? '', $s2, $s3, $r3['reason'] ?? null, memory_get_peak_usage(true)], JSON_UNESCAPED_UNICODE);
+    PHP, '128M');
+$size21 = json_decode($out21, true) ?? [];
+check($code21 === 0 && ($size21[0] ?? 0) > ($size21[1] ?? PHP_INT_MAX) && ($size21[2] ?? null) === 413 && ($size21[3] ?? null) === 'import-too-large' && str_contains($size21[4] ?? '', '--links') && str_ends_with($size21[4] ?? '', '。') && ($size21[5] ?? null) === 200, 'a file within the limit, too large with its table of addresses: 413, answered at 128M; with a small table: 200 (' . $code21 . ' ' . $out21 . ')');
+check(($size21[6] ?? null) === 413 && ($size21[7] ?? null) === 'import-too-large', 'block markup with that table: 413');
+file_put_contents($tmp . '/big-links.json', $bigLinks21());
+[$code, , $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links', $tmp . '/big-links.json', '--dry-run']);
+check($code === 1 && str_contains($err, '合わせて大きすぎます'), 'the command line: the file and the table beside it, within its limit together (' . $err . ')');
+unlink($tmp . '/big-links.json');
+
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);
