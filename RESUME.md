@@ -1,4 +1,4 @@
-# RESUME（2026-12-09 時点）
+# RESUME（2026-12-11 時点）
 
 ## 目的
 
@@ -539,6 +539,32 @@ WordPress・Drupal・Squarespace・Ghost などのユーザーテストの記録
 持ち主の判断を待っているもの：各設計書の「持ち主の判断」の節（installer.md §18、security-status.md §10、passkey.md §9、mail.md §18、wp-import.md §11、site-export.md §13、media.md §9、taxonomy.md §10、theme-import.md §10、align.md §7）。M8（同梱プラグインの説明の古い欄名。前の版の同梱の中身を受けるか、plugins.md §9.7）
 
 確かめていないこと：実際のレンタルサーバー（インストーラー・SMTP・FastCGI/LiteSpeed・改ざん検知の FTP の改行）、実物の WordPress の書き出し・テーマ、実機の指紋・顔認証と Safari・Firefox、7-Zip・macOS の zip、日本語入力
+
+## 一気に進める回（2026-12-11。進行中）
+
+利用者「開発を行けるところまで一気に進めましょう」。主担当が担当（サブエージェント、opus）を並行で動かし、1 本ずつレビュー・CI・マージする。担当はそれぞれ専用の worktree（`.claude/worktrees/` の下）でローカルにコミットし、push・PR・マージは主担当がする。手元の Docker の試験は、担当全員で WSL の共有の錠（`flock /tmp/wge-docker.lock`）を通して同時に 1 本。開発用サーバーのポートは担当ごとに 8781〜8789。
+
+持ち主の決定（2026-12-11）：
+- 古いアドレスからの転送は **301（WGE の `.htaccess` の区画）と案内ページ（meta refresh と canonical）の両方**（wp-import.md §11 の 1 の (b)＋(c)）。WordPress の旧アドレスと、書き出し先を変えたページの古いアドレスの両方
+- 自動更新の配布元は **GitHub の MasterMk2/WebGenEngine のリリース**。署名の検証は sodium 拡張、無ければ **同梱の純 PHP 実装（paragonie/sodium_compat、ISC）**。取得は承認済み。今回は試験用の鍵で仕組みだけを作り、本番の鍵の作成とリリースの公開はそのつど承認を得る
+- MySQL・MariaDB（D13）の試験のために `mariadb:11` のイメージを取得してよい。着手は第 1 陣が main に入ったあと
+- 次の大きな作業：管理画面の英語化、ノーコードのプラグイン作成、従来型テーマの変換（試験提供）、WordPress の主要プラグインのデータ（Yoast・Contact Form 7・ACF）。英語化は全画面に触るので単独で、最後のほうに
+
+第 1 陣（持ち主の判断が要らないもの）：
+- 改ざん検知の `.htaccess` の照合に、区画の外の「基準」を覚えて変わったら知らせる仕組みを足す（今の名前の一覧の検査は残す）。インストーラーの目印の判定を `Htaccess::blockAt()` と同じ規則に。CRLF の試験。マージの前に独立の安全性レビュー（`fix/integrity-baseline-20261211`）
+- #106〜#111 の直しの独立の見直しと画面の通し確認（読むだけ）
+- 手打ちの欄 ⑦ フォームと欄の識別名、⑧ 画像の元の幅・高さと場所（`feat/typed-fields-forms-images-20261211`）
+- 構造化データ（JSON-LD）（`feat/structured-data-20261211`）
+- ブロックテーマのヘッダー・フッターの変換（`feat/theme-parts-import-20261211`）
+
+第 2 陣（持ち主の決定を受けて）：
+- 転送（`feat/redirects-20261211`）
+- 署名つきの自動更新と巻き戻し（`feat/auto-update-20261211`）。マージの前に独立の安全性レビュー
+- 設計書だけ：ノーコードのプラグイン作成（`docs/nocode-plugins-20261211`）、従来型テーマの変換（`docs/classic-theme-import-20261211`）。持ち主の判断を聞いてから実装
+
+あとで：WordPress の主要プラグインのデータ（WpImport・WpContent が転送とヘッダー・フッターの変換と重なるので、その 2 本のあと）、MySQL・MariaDB、管理画面の英語化
+
+その他：文書だけの PR #90（wording.md の重なった語）をマージした。
 
 ## 次の一手
 
