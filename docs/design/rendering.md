@@ -770,8 +770,8 @@ source-format.md §4.2。要点は次のとおり。
 ページのソースの `<Part name="…">` を、パーツの定義で置き換えてから書く（source-format.md §13、nocode-plugins.md §2.5）。
 
 - 渡し方：JS は `renderFragment(doc, indent, { parts, partsLenient })`・`renderPage(doc, { …, parts, partsLenient })`。PHP は `withParts($parts, $lenient = false)` で作った書き出し器（ほかの `with…` と同じ形。`renderPage` の位置の引数は増やしていない）。`parts` は、名前 → 定義の文書（パーサーで読んだもの。サーバーは公開中の版を渡す）
-- 渡したときだけ、書く前に展開する（`expand`。source-format.md §13.3）。`renderPage` はページ・ヘッダー・フッターをそれぞれ展開する。本文へ移動のリンク（§7.13）があるかは、展開したあとで見る
-- 展開できなければ `PartError`（source-format.md §13.5）。`renderPage` は `scripts` の検査のあと、`head` の検査の前に展開する。`partsLenient` は、パーツを公開したあとの書き直しのためのもの（合わない `Fill` の差し込み口を定義のままにする）
+- 渡したときだけ、書く前に展開する（`expand`。source-format.md §13.3）。`renderPage` は本文・ヘッダー・フッターの順に 1 つずつ展開して書き、次へ進む（展開を同時に 1 つしか持たない。測った値は source-format.md §13.4）。本文へ移動のリンク（§7.13）があるかは、展開したものの中で見る
+- 展開できなければ `PartError`（source-format.md §13.5）。`renderPage` は `scripts` の検査のあと、`head` の検査の前に展開する。`partsLenient` は、パーツを公開したあとの書き直しのためのもの（合わない `Fill` を当てる前に戻す）
 - **渡さなければ `Part` は何も書かない**（コメントと同じ）。`Part` を書かないページは、渡しても渡さなくても 1 バイトも変わらない（展開は `Part` の無いページをそのまま返す。共通テストデータの今までのケースはそのまま通る）
 - HTML にパーツの跡を残さない：包む要素・クラス・属性は無く、`slot` は書かない（展開で外し、ページに書いた `slot` も `render` に無いので出ない）。CSS も変わらない（`Part`・`Fill` に `render` が無いので、`producibleClasses` も同じ）
 - **パーツから来た Html は、`trustRaw` が真でも無害化して書く**（nocode-plugins.md §2.4。パーツは別の人が作り、ほかのサイトから取り込まれもするので、だれのものかを決められない）。展開が、パーツから来た Html の部品を書き出し器に渡す。今はどこからも `trustRaw` を真にしていないので、今と同じ動き

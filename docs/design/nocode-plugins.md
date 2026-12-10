@@ -665,4 +665,4 @@ WGE との違い: WordPress はページの側に JSON（ブロックのコメ�
 - editor-ux.md §3.4・§9 の「参照の書き方（`<Part>`）はまだ」
 - foundation.md §3 の「入れない: 部品のパターン（`<Part>`）、ルール」と §1（§8 の 1 の決定しだい）
 - plugins.md §7 の「まだのこと」
-- source-format.md §4 の部品の表
+- source-format.md §4 の部品の表 → 2026-12-11 の ① で直した（§4 の表と §4.1、§13）
