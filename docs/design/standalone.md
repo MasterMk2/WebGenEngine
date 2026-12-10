@@ -98,6 +98,7 @@
 | GET・POST | サイトの設定・テーマ・データの型（`/api/settings`・`/api/theme`・`/api/types`） | `admin`（2026-12-09、site-settings.md §3） |
 | GET | セキュリティの状態（`/api/security`・`/api/security/summary`） | `admin`（2026-12-10、security-status.md §6） |
 | POST | 本体ファイルの隔離と復元（`/api/security/quarantine`・`/{16 桁}/restore`） | `admin`。10 分以内の本人確認も要る（§10.6 と同じ。security-status.md §5） |
+| POST | `.htaccess` の区画の外の行・公開サイトのフォルダの下の設定ファイルの変更を確認済みにする（`/api/security/htaccess/accept`） | `admin`。10 分以内の本人確認も要る。画面にすべて出せる変更だけ（2026-12-11、security-status.md §4.8） |
 | GET・POST | ブログのカテゴリーとタグ（GET `/api/terms` は `edit`、POST `/api/terms`・`/api/terms/{id}`・`…/delete` は `publish`、POST `/api/pages/{id}/terms` は `edit`。公開中・予約中の記事は `publish`） | 2026-12-09、taxonomy.md §2.7 |
 | GET・POST | 自分のメールアドレスと知らせ（`/api/notices`、POST `/api/notices/address`・`/confirm`・`/choices`） | `edit`（アドレスの変更などは §10.6 の再確認も。2026-12-09、mail.md §12.2） |
 | GET | メールの送り方と、人ごとの通知先（`/api/notices/mail`） | `admin`（mail.md §15.4） |
