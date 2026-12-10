@@ -184,7 +184,7 @@ final class Templates
                 $any = $any || $c->type !== 'comment';
             }
             if (!$any) {
-                return self::problem($doc, null, 'template-empty', 'レイアウトに部品がありません。部品を 1 つ以上置いてください');
+                return self::problem($doc, null, 'template-empty', 'レイアウトに部品がありません。部品を 1 つ以上置いてください。');
             }
         }
         $seen = [];
@@ -194,7 +194,7 @@ final class Templates
         }
         foreach ($this->placed as $name => $p) {
             if ($p['once'] && in_array($kind, $p['kinds'], true) && !isset($seen[$name])) {
-                return self::problem($doc, null, 'template-missing', self::kindWord($kind) . 'のレイアウトには「' . self::word($name) . '」を 1 つ置いてください');
+                return self::problem($doc, null, 'template-missing', self::kindWord($kind) . 'のレイアウトには「' . self::word($name) . '」を 1 つ置いてください。');
             }
         }
         return null;
@@ -211,19 +211,19 @@ final class Templates
             if ($p !== null) {
                 $word = self::word($n->type);
                 if (!$layout) {
-                    return self::problem($doc, $n, 'template-only', "「{$word}」は" . self::kindWords($p['kinds']) . 'のレイアウトの中だけで使えます');
+                    return self::problem($doc, $n, 'template-only', "「{$word}」は" . self::kindWords($p['kinds']) . 'のレイアウトの中だけで使えます。');
                 }
                 if ($kind !== null && !in_array($kind, $p['kinds'], true)) {
-                    return self::problem($doc, $n, 'template-kind', self::kindWord($kind) . "のレイアウトに「{$word}」は置けません。「{$word}」は" . self::kindWords($p['kinds']) . 'のレイアウトで使えます');
+                    return self::problem($doc, $n, 'template-kind', self::kindWord($kind) . "のレイアウトに「{$word}」は置けません。「{$word}」は" . self::kindWords($p['kinds']) . 'のレイアウトで使えます。');
                 }
                 if ($p['once'] && isset($seen[$n->type])) {
-                    return self::problem($doc, $n, 'template-twice', "「{$word}」は 1 つのレイアウトに 1 つだけ置けます");
+                    return self::problem($doc, $n, 'template-twice', "「{$word}」は 1 つのレイアウトに 1 つだけ置けます。");
                 }
                 $seen[$n->type] = true;
             } elseif ($layout && $n->type === 'Heading' && ($n->props['level'] ?? null) === '1') {
-                return self::problem($doc, $n, 'template-heading1', 'レイアウトに見出し 1 は置けません。見出し 2〜6 を使ってください');
+                return self::problem($doc, $n, 'template-heading1', 'レイアウトに見出し 1 は置けません。見出し 2〜6 を使ってください。');
             } elseif ($layout && in_array($n->type, self::FORM_PARTS, true)) {
-                return self::problem($doc, $n, 'template-form', 'レイアウトにフォームは置けません');
+                return self::problem($doc, $n, 'template-form', 'レイアウトにフォームは置けません。');
             }
             if ($n->children !== null) {
                 $found = $this->walk($doc, $n->children, $kind, $layout, $seen);
@@ -297,13 +297,13 @@ final class Templates
                     $height = max($height, $ch);
                 }
                 if ($run->nodes > $this->limits['nodes']) {
-                    $this->tooLarge($run, $n, 'レイアウトにページを入れると、部品が多すぎます。コメントを含めて ' . number_format($this->limits['nodes']) . ' 個までにしてください');
+                    $this->tooLarge($run, $n, 'レイアウトにページを入れると、部品が多すぎます。コメントを含めて ' . number_format($this->limits['nodes']) . ' 個までにしてください。');
                 }
                 if ($level - 1 + $height > $this->limits['depth']) {
-                    $this->tooLarge($run, $n, "レイアウトにページを入れると、部品の入れ子が深すぎます。{$this->limits['depth']} 段までにしてください");
+                    $this->tooLarge($run, $n, "レイアウトにページを入れると、部品の入れ子が深すぎます。{$this->limits['depth']} 段までにしてください。");
                 }
                 if ($run->bytes > $this->limits['bytes']) {
-                    $this->tooLarge($run, $n, 'レイアウトにページを入れると、ページの文字が多すぎます。' . number_format($this->limits['bytes']) . ' バイトまでにしてください');
+                    $this->tooLarge($run, $n, 'レイアウトにページを入れると、ページの文字が多すぎます。' . number_format($this->limits['bytes']) . ' バイトまでにしてください。');
                 }
                 array_push($out, ...array_map(self::copyOf(...), $run->fill));
             } elseif ($n->type === 'text' || $n->type === 'comment' || $n->children === null) {

@@ -127,7 +127,7 @@ function templatesResult(SourceFormat $fmt, \stdClass $layouts, Document $doc): 
 {
     $out = ['problems' => array_map(static function (?string $kind) use ($layouts, $doc): ?array {
         $p = $layouts->api->templateProblem($doc, $kind);
-        return $p === null ? null : [$p['code'], $p['line'], $p['column']];
+        return $p === null ? null : [$p['code'], $p['line'], $p['column'], $p['message']];
     }, $layouts->kinds)];
     $out['htmlBlog'] = $layouts->linked->renderFragment($doc);
     $in = [];

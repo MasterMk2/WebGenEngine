@@ -103,9 +103,10 @@ export function createTemplates(schema) {
   const CONTENT = schema.components.find((c) => c.render?.content)?.name;
   const word = (name) => PART_WORDS[name] ?? name;
   const kindWords = (list) => list.map((k) => KIND_WORDS[k] ?? k).join('・');
-  const tooMany = () => `レイアウトにページを入れると、部品が多すぎます。コメントを含めて ${thousands(limits.nodes)} 個までにしてください`;
-  const tooDeep = () => `レイアウトにページを入れると、部品の入れ子が深すぎます。${limits.depth} 段までにしてください`;
-  const tooLarge = () => `レイアウトにページを入れると、ページの文字が多すぎます。${thousands(limits.bytes)} バイトまでにしてください`;
+  // The messages end with a full stop, as the server's do (wording.md §3.6).
+  const tooMany = () => `レイアウトにページを入れると、部品が多すぎます。コメントを含めて ${thousands(limits.nodes)} 個までにしてください。`;
+  const tooDeep = () => `レイアウトにページを入れると、部品の入れ子が深すぎます。${limits.depth} 段までにしてください。`;
+  const tooLarge = () => `レイアウトにページを入れると、ページの文字が多すぎます。${thousands(limits.bytes)} バイトまでにしてください。`;
 
   function problem(doc, node, code, message) {
     const [line, column] = node === null ? (typeof doc.source === 'string' && !doc.childrenDirty ? [1, 1] : [null, null]) : placeOf(doc, node);
@@ -118,7 +119,7 @@ export function createTemplates(schema) {
   // part's definition. `expanding` keeps to the rules that hold whatever the kind (expandTemplate).
   function check(doc, kind, expanding = false) {
     const layout = kind !== null || expanding;
-    if (layout && !doc.children.some((c) => c.type !== 'comment')) return problem(doc, null, 'template-empty', 'レイアウトに部品がありません。部品を 1 つ以上置いてください');
+    if (layout && !doc.children.some((c) => c.type !== 'comment')) return problem(doc, null, 'template-empty', 'レイアウトに部品がありません。部品を 1 つ以上置いてください。');
     const seen = new Set();
     let found = null;
     const walk = (list) => {
@@ -127,14 +128,14 @@ export function createTemplates(schema) {
         if (n.type === 'text' || n.type === 'comment') continue;
         const p = byName.get(n.type);
         if (p !== undefined) {
-          if (!layout) found = problem(doc, n, 'template-only', `「${word(n.type)}」は${kindWords(p.kinds)}のレイアウトの中だけで使えます`);
-          else if (kind !== null && !p.kinds.includes(kind)) found = problem(doc, n, 'template-kind', `${KIND_WORDS[kind] ?? kind}のレイアウトに「${word(n.type)}」は置けません。「${word(n.type)}」は${kindWords(p.kinds)}のレイアウトで使えます`);
-          else if (p.once && seen.has(n.type)) found = problem(doc, n, 'template-twice', `「${word(n.type)}」は 1 つのレイアウトに 1 つだけ置けます`);
+          if (!layout) found = problem(doc, n, 'template-only', `「${word(n.type)}」は${kindWords(p.kinds)}のレイアウトの中だけで使えます。`);
+          else if (kind !== null && !p.kinds.includes(kind)) found = problem(doc, n, 'template-kind', `${KIND_WORDS[kind] ?? kind}のレイアウトに「${word(n.type)}」は置けません。「${word(n.type)}」は${kindWords(p.kinds)}のレイアウトで使えます。`);
+          else if (p.once && seen.has(n.type)) found = problem(doc, n, 'template-twice', `「${word(n.type)}」は 1 つのレイアウトに 1 つだけ置けます。`);
           seen.add(n.type);
         } else if (layout && n.type === 'Heading' && n.props.level === '1') {
-          found = problem(doc, n, 'template-heading1', 'レイアウトに見出し 1 は置けません。見出し 2〜6 を使ってください');
+          found = problem(doc, n, 'template-heading1', 'レイアウトに見出し 1 は置けません。見出し 2〜6 を使ってください。');
         } else if (layout && FORM_PARTS.has(n.type)) {
-          found = problem(doc, n, 'template-form', 'レイアウトにフォームは置けません');
+          found = problem(doc, n, 'template-form', 'レイアウトにフォームは置けません。');
         }
         if (found === null && n.children) walk(n.children);
       }
@@ -142,7 +143,7 @@ export function createTemplates(schema) {
     walk(doc.children);
     if (found !== null || kind === null) return found;
     const missing = placed.find((p) => p.once && p.kinds.includes(kind) && !seen.has(p.name));
-    return missing === undefined ? null : problem(doc, null, 'template-missing', `${KIND_WORDS[kind] ?? kind}のレイアウトには「${word(missing.name)}」を 1 つ置いてください`);
+    return missing === undefined ? null : problem(doc, null, 'template-missing', `${KIND_WORDS[kind] ?? kind}のレイアウトには「${word(missing.name)}」を 1 つ置いてください。`);
   }
 
   /**

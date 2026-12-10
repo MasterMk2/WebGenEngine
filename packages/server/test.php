@@ -3196,6 +3196,62 @@ $pcDb->exec("DELETE FROM deleted_pages WHERE id = 'part-staff-card'");
 $pcApi = null;
 removeTree($pcDir);
 
+// ------------------------------------------------------- part 27: a layout's parts outside a layout (source-format.md §14.2)
+// The parts that belong in a layout only (the page's place, a post's title, date, categories and
+// pager, a list's heading and posts) read in any source, but a page, a post, a header or footer or a
+// part's definition is no layout: no way in saves or publishes one with them (a page made, a draft, a
+// publish, with a request, at a set time, by cron), on a site of its own and behind a front alike.
+// Published, they would be empty boxes (the server fills them only in a layout). A page saved with one
+// before opens. The parts that stand anywhere (the latest posts, the categories, a sidebar, a link to
+// the blog, two columns at a ratio) are saved and published.
+
+$ltClock = 1_765_400_000_000;
+$ltNow = static function () use (&$ltClock): int {
+    return $ltClock;
+};
+$ltDate = "<Section>\n  <Text>本文</Text>\n  <PostDate />\n</Section>\n";
+$ltPlain = "<Section>\n  <Heading level=\"1\">合成のお店</Heading>\n</Section>\n";
+$ltAnywhere = "<Grid columns=\"2\" sizes=\"2-1\">\n  <Text><BlogLink>ブログ</BlogLink></Text>\n  <Aside aria-label=\"補足\">\n    <RecentPosts view=\"titles\" />\n    <TermList kind=\"categories\" />\n  </Aside>\n</Grid>\n";
+$ltRefused = static fn (array $r, int $line, int $column, string $words): bool => $r[0] === 422 && ($r[1]['reason'] ?? '') === 'template-only' && ($r[1]['code'] ?? '') === 'template-only'
+    && ($r[1]['line'] ?? null) === $line && ($r[1]['column'] ?? null) === $column && str_contains($r[1]['message'] ?? '', 'レイアウトの中だけで使えます。') && str_contains($r[1]['message'], $words) && str_ends_with($r[1]['message'], '。');
+foreach (['on a site of its own' => false, 'behind a front' => true] as $ltWhere => $ltFront) {
+    $ltDir = sys_get_temp_dir() . '/wge-test-lt-' . bin2hex(random_bytes(4));
+    $ltDb = PageStore::openDatabase('sqlite::memory:');
+    $ltSchedules = new \WebGenEngine\Server\Schedules($ltDb);
+    $ltApi = new Api($ltDb, $ltDir, $format, $renderer, $ltNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), schedules: $ltSchedules, noForms: $ltFront);
+    $ltCall = static fn (string $path, array $body): array => $ltApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+    $ltRevision = static fn (string $id): ?int => ($r = $ltDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn()) === false ? null : (int) $r;
+    $ltLive = static fn (string $id): bool => !in_array($ltDb->query("SELECT published FROM pages WHERE id = '{$id}'")->fetchColumn(), [null, false], true);
+    check($ltRefused($ltCall('/api/pages/l1/load', ['initialSource' => $ltDate, 'meta' => ['title' => '合成', 'path' => 'l1.html']]), 3, 3, '保存') && $ltRevision('l1') === null, "{$ltWhere}, a new page with a post's date is not made (422 template-only, its place and the words to show)");
+    check($ltCall('/api/pages/l1/load', ['initialSource' => $ltPlain, 'meta' => ['title' => '合成', 'path' => 'l1.html']])[0] === 200, "{$ltWhere}, one without is made");
+    check($ltRefused($ltCall('/api/pages/l1/draft', ['source' => "<Content />\n", 'baseRevision' => 0]), 1, 1, '保存') && $ltRevision('l1') === 0, "{$ltWhere}, a draft with the page's place is not saved");
+    check($ltCall('/api/pages/l1/draft', ['source' => "<Section>\n  <!-- <PostDate /> はまだ -->\n  <Text>&lt;PostDate /&gt; と書いた文</Text>\n</Section>\n", 'baseRevision' => 0])[0] === 200, "{$ltWhere}, a comment and words that only read like one are saved");
+    check($ltCall('/api/pages/l3/load', ['initialSource' => $ltAnywhere, 'meta' => ['title' => '横', 'path' => 'l3.html']])[0] === 200 && $ltCall('/api/pages/l3/publish', ['revision' => 0])[0] === 200 && $ltLive('l3'), "{$ltWhere}, the parts that stand anywhere are saved and published");
+    // Saved with one before (as by the server before this): it opens as it is, and is published by no way.
+    (new PageStore($ltDb, 'l2', $ltNow))->load($ltDate);
+    [$status, $reply] = $ltCall('/api/pages/l2/load', ['initialSource' => '']);
+    check($status === 200 && ($reply['draft']['source'] ?? null) === $ltDate, "{$ltWhere}, a page saved with one before opens as it is");
+    check($ltRefused($ltCall('/api/pages/l2/publish', ['revision' => 0]), 3, 3, '公開') && !$ltLive('l2'), "{$ltWhere}, its draft is not published");
+    check($ltRefused($ltCall('/api/pages/l2/schedule', ['revision' => 0, 'at' => $ltSchedules->local($ltClock + 7_200_000)]), 3, 3, '公開') && !\WebGenEngine\Server\Schedules::has($ltDb, 'l2'), "{$ltWhere}, nor set to be published at a time");
+    [$status, $reply] = $ltCall('/api/pages/l2/request', ['revision' => 0, 'note' => '']);
+    check($status === 200 && is_int($reply['review']['id'] ?? null) && $ltRefused($ltCall('/api/pages/l2/publish', ['request' => $reply['review']['id'], 'revision' => 0]), 3, 3, '公開'), "{$ltWhere}, nor published with a request for it");
+    $ltSchedules->set('l2', $ltClock + 3_600_000, 0, $ltDate, $ltClock);
+    $ltClock += 2 * 3_600_000;
+    $ltDone = $ltApi->publishDue(5);
+    check(($ltDone[0]['reason'] ?? '') === 'template-only' && !$ltLive('l2') && $ltDb->query("SELECT failed FROM schedules WHERE page = 'l2'")->fetchColumn() === 'template-only', "{$ltWhere}, nor at its time by cron (template-only)");
+    // The site's header is no layout either.
+    check($ltRefused($ltCall('/api/pages/part-header/load', ['initialSource' => "<Stack>\n  <ListTitle />\n</Stack>\n"]), 2, 3, '保存'), "{$ltWhere}, a header with a list's heading is not made");
+    if (!$ltFront) {
+        // Nor is a part's definition (part 26: a site's own parts are made on a site of its own only).
+        check($ltRefused($ltCall('/api/pages/part-sidebar/load', ['initialSource' => "<Stack>\n  <RecentPosts />\n  <PostTerms kind=\"tags\" />\n</Stack>\n"]), 3, 3, '保存'), "{$ltWhere}, a part with a post's tags is not made");
+        check($ltCall('/api/pages/part-sidebar/load', ['initialSource' => "<Stack>\n  <RecentPosts />\n  <TermList kind=\"tags\" />\n</Stack>\n"])[0] === 200, "{$ltWhere}, one with the latest posts and the tags is made");
+    }
+    $ltApi = null;
+    if (is_dir($ltDir)) {
+        removeTree($ltDir);
+    }
+}
+
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';
 

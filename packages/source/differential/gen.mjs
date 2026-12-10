@@ -431,7 +431,8 @@ function partsResult(doc) {
 function templatesResult(doc) {
   const out = { problems: [null, ...schema.layouts].map((k) => {
     const p = templatesApi.templateProblem(doc, k);
-    return p === null ? null : [p.code, p.line, p.column];
+    // The words too: the server shows them as they are.
+    return p === null ? null : [p.code, p.line, p.column, p.message];
   }) };
   out.htmlBlog = renderer.renderFragment(doc, '', HREFS);
   out.in = {};
