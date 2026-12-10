@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "name": "合成の商店",
+  "tagline": "町の小さなお店です",
+  "home": "https://shop.example.com",
+  "siteurl": "https://shop.example.com",
+  "language": "ja",
+  "timezone": "Asia/Tokyo",
+  "charset": "UTF-8",
+  "front": {
+    "show": "page",
+    "page": { "id": 5, "title": "トップ", "url": "https://shop.example.com/" },
+    "posts": { "id": 7, "title": "ブログ", "url": "https://shop.example.com/blog/" }
+  },
+  "postsPerPage": 10,
+  "permalinks": "/%year%/%monthnum%/%postname%/",
+  "logo": { "id": 12, "url": "https://shop.example.com/wp-content/uploads/2026/12/logo.png", "width": 96, "height": 96, "alt": "合成の商店" },
+  "icon": null,
+  "theme": {
+    "name": "WGE Sample Classic",
+    "version": "1.0.0",
+    "stylesheet": "wge-sample-classic",
+    "template": "wge-sample-classic",
+    "parent": null,
+    "block": false,
+    "supports": ["custom-logo", "menus", "widgets", "post-thumbnails", "title-tag", "html5"]
+  },
+  "mods": {
+    "custom_logo": 12,
+    "header_textcolor": "333333",
+    "wge_sample_accent": "#c0392b"
+  },
+  "customCss": ".site-title a { text-decoration: none; }",
+  "pages": {
+    "front": { "id": 5, "title": "トップ", "url": "https://shop.example.com/" },
+    "single": { "id": 10, "title": "はじめての記事", "url": "https://shop.example.com/2026/12/hello/" },
+    "page": { "id": 2, "title": "会社概要", "url": "https://shop.example.com/company/" },
+    "list": { "id": 0, "title": "カテゴリー: お知らせ", "url": "https://shop.example.com/category/news/" }
+  }
+}

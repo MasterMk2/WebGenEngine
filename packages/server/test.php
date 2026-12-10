@@ -3013,6 +3013,51 @@ check(str_contains($sdr('index.html'), '<link rel="canonical" href="https://fest
 $sdSite = $sdPast = null;
 removeTree($sdDir);
 
+// ------------------------------------------------------- part 25: no Part yet (nocode-plugins.md §7 ①)
+// A source with a Part reads (source-format.md §13), but nothing on the server expands it until the
+// site keeps its parts (②): no way in saves or publishes one, on a site as behind a front (a page made,
+// a draft, a publish, with a request, at a set time, by cron). A page saved with one before opens.
+
+require_once __DIR__ . '/Schedules.php';
+
+$ptClock = 1_765_400_000_000;
+$ptNow = static function () use (&$ptClock): int {
+    return $ptClock;
+};
+$ptPart = "<Section>\n  <Part name=\"staff-card\">\n    <Fill slot=\"name\">合成 花子</Fill>\n  </Part>\n</Section>\n";
+$ptPlain = "<Section>\n  <Heading level=\"1\">合成のお店</Heading>\n</Section>\n";
+$ptClosed = static fn (array $r, string $words): bool => $r[0] === 422 && ($r[1]['reason'] ?? '') === 'part-closed' && str_contains($r[1]['message'] ?? '', '共通パーツ') && str_contains($r[1]['message'], $words);
+foreach (['on a site' => false, 'behind a front' => true] as $ptWhere => $ptFront) {
+    $ptDir = sys_get_temp_dir() . '/wge-test-pt-' . bin2hex(random_bytes(4));
+    $ptDb = PageStore::openDatabase('sqlite::memory:');
+    $ptSchedules = new \WebGenEngine\Server\Schedules($ptDb);
+    $ptApi = new Api($ptDb, $ptDir, $format, $renderer, $ptNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), schedules: $ptSchedules, noForms: $ptFront);
+    $ptCall = static fn (string $path, array $body): array => $ptApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+    $ptRevision = static fn (string $id): ?int => ($r = $ptDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn()) === false ? null : (int) $r;
+    check($ptClosed($ptCall('/api/pages/p1/load', ['initialSource' => $ptPart, 'meta' => ['title' => '合成', 'path' => 'p1.html']]), '保存') && $ptRevision('p1') === null, "{$ptWhere}, a new page with a Part is not made (422 part-closed, with the words to show)");
+    check($ptCall('/api/pages/p1/load', ['initialSource' => $ptPlain, 'meta' => ['title' => '合成', 'path' => 'p1.html']])[0] === 200, "{$ptWhere}, one without is made");
+    check($ptClosed($ptCall('/api/pages/p1/draft', ['source' => $ptPart, 'baseRevision' => 0]), '保存') && $ptRevision('p1') === 0, "{$ptWhere}, a draft with a Part is not saved");
+    check($ptCall('/api/pages/p1/draft', ['source' => "<Section>\n  <!-- <Part name=\"x\" /> はまだ -->\n  <Text>&lt;Part name=\"x\" /&gt; と書いた文</Text>\n</Section>\n", 'baseRevision' => 0])[0] === 200, "{$ptWhere}, a comment and words that only read like a Part are saved");
+    // Saved with one before (as by the server before this): it opens as it is, and is published by no way.
+    (new PageStore($ptDb, 'p2', $ptNow))->load($ptPart);
+    [$status, $reply] = $ptCall('/api/pages/p2/load', ['initialSource' => '']);
+    check($status === 200 && ($reply['draft']['source'] ?? null) === $ptPart, "{$ptWhere}, a page saved with a Part before opens as it is");
+    check($ptClosed($ptCall('/api/pages/p2/publish', ['revision' => 0]), '公開') && $ptDb->query("SELECT published FROM pages WHERE id = 'p2'")->fetchColumn() === null, "{$ptWhere}, its draft is not published");
+    check($ptClosed($ptCall('/api/pages/p2/schedule', ['revision' => 0, 'at' => $ptSchedules->local($ptClock + 7_200_000)]), '公開') && !\WebGenEngine\Server\Schedules::has($ptDb, 'p2'), "{$ptWhere}, nor set to be published at a time");
+    [$status, $reply] = $ptCall('/api/pages/p2/request', ['revision' => 0, 'note' => '']);
+    check($status === 200 && is_int($reply['review']['id'] ?? null) && $ptClosed($ptCall('/api/pages/p2/publish', ['request' => $reply['review']['id'], 'revision' => 0]), '公開'), "{$ptWhere}, nor published with a request for it");
+    // A schedule made before: cron leaves it failed, unpublished.
+    $ptSchedules->set('p2', $ptClock + 3_600_000, 0, $ptPart, $ptClock);
+    $ptClock += 2 * 3_600_000;
+    $ptDone = $ptApi->publishDue(5);
+    check(($ptDone[0]['reason'] ?? '') === 'part-closed' && $ptDb->query("SELECT published FROM pages WHERE id = 'p2'")->fetchColumn() === null && $ptDb->query("SELECT failed FROM schedules WHERE page = 'p2'")->fetchColumn() === 'part-closed', "{$ptWhere}, nor at its time by cron (part-closed)");
+    $ptApi = null;
+    // Nothing was published, so nothing may have been written.
+    if (is_dir($ptDir)) {
+        removeTree($ptDir);
+    }
+}
+
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';
 

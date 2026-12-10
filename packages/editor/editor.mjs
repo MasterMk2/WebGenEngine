@@ -2652,6 +2652,9 @@ function renderProps() {
   panel.append(h);
 
   for (const attr of comp.attributes) {
+    // A part's slot (source-format.md §13) is set where a part is made, not here: hidden until that
+    // screen comes (nocode-plugins.md §7 ③).
+    if (attr.name === 'slot') continue;
     // A field shows what its kind uses (forms.md).
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
     // A form's and a field's name: made here, shown at the end under 「識別名」 (forms.md §2.1).
@@ -3615,7 +3618,7 @@ function renderLayoutCheck() {
   if (!alignUi || !toggle) return;
   const found = layoutFindings();
   toggle.querySelector('.count').textContent = found.length > 0 ? String(found.length) : '';
-  toggle.setAttribute('aria-label', found.length > 0 ? `レイアウトのチェック（${found.length} 件）` : 'レイアウトのチェック');
+  toggle.setAttribute('aria-label', found.length > 0 ? `配置のチェック（${found.length} 件）` : '配置のチェック');
   const panel = $('layout-check');
   if (panel.hidden) {
     layoutKey = null;
@@ -3626,7 +3629,7 @@ function renderLayoutCheck() {
   if (key === layoutKey) return;
   layoutKey = key;
   const h = document.createElement('h2');
-  h.textContent = 'レイアウトのチェック';
+  h.textContent = '配置のチェック';
   const note = document.createElement('p');
   note.className = 'note';
   note.textContent = '公開ページで揃わない所や、余分な空白になる所を一覧にします。修正は揃え方・間隔の指定か削除で行い、元に戻す（Ctrl+Z）で戻せます。';

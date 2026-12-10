@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "plugin": "29.0",
+  "titles": {
+    "separator": "sc-dash",
+    "title-home-wpseo": "%%sitename%% %%page%% %%sep%% %%sitedesc%%",
+    "title-post": "%%title%% %%page%% %%sep%% %%sitename%%",
+    "metadesc-post": "",
+    "noindex-post": false,
+    "title-page": "%%title%% %%page%% %%sep%% %%sitename%%",
+    "noindex-page": false
+  },
+  "posts": [
+    { "id": 2, "type": "page", "title": "会社概要 - 合成の商店", "description": "", "noindex": false, "canonical": "" },
+    { "id": 5, "type": "page", "title": "合成の商店 - 町の小さなお店です", "description": "", "noindex": false, "canonical": "" },
+    { "id": 10, "type": "post", "title": "はじめての記事 - 合成の商店", "description": "はじめての記事 のお知らせです。", "noindex": false, "canonical": "" },
+    { "id": 20, "type": "post", "title": "2 つ目の記事 - 合成の商店", "description": "", "noindex": false, "canonical": "" },
+    { "id": 21, "type": "post", "title": "3 つ目の記事 - 合成の商店", "description": "", "noindex": true, "canonical": "" }
+  ]
+}

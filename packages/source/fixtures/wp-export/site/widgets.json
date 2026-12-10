@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "areas": [
+    {
+      "id": "sidebar-1",
+      "name": "サイドバー",
+      "description": "記事と一覧の横に表示されます。",
+      "widgets": [
+        { "id": "text-2", "type": "text", "name": "テキスト", "mark": "widget text-2", "settings": { "title": "お知らせ", "text": "年末年始は 12 月 29 日から休みます。", "filter": true, "visual": true } },
+        { "id": "recent-posts-2", "type": "recent-posts", "name": "最近の投稿", "mark": "widget recent-posts-2", "settings": { "title": "最近の投稿", "number": 5, "show_date": false } }
+      ]
+    },
+    {
+      "id": "footer-1",
+      "name": "フッター",
+      "description": "",
+      "widgets": [
+        { "id": "block-3", "type": "block", "name": "ブロック", "mark": "widget block-3", "settings": { "content": "<!-- wp:paragraph -->\n<p>営業時間は 10 時から 18 時です。</p>\n<!-- /wp:paragraph -->" } }
+      ]
+    }
+  ],
+  "inactive": 1
+}

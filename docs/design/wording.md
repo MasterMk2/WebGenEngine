@@ -142,6 +142,7 @@
 - 試験: `source-core.test.mjs`（「<!-- --> のコメント」があり、「注釈」が無い）
 - サーバーの断りの文（API が返す `message`）も、画面の文と同じく句点「。」で終える。画面はそのまま状態の行や窓に出すので、画面の文（「…できませんでした。」）と並んだときに揃わなかった。括弧で終わる文は「…（詳細: …）。」。2026-12-11 に、WordPress のエクスポートファイルの断り（`Wxr.php`）、ログイン・アカウント・ユーザーの断り（`Standalone.php` の `MESSAGES`）、パスキーの断り（`Passkeys.php` の `MESSAGES`）を揃えた（メールの通知の断りは #109 で揃えた）。試験は `test-wp-import.php`・`test-standalone.php`・`test-passkeys.php`
 - 同じ日に、WordPress のインポートの画面に出る文も揃えた：件ごとの修正が必要な箇所の文（`WpContent.php`・`WpImport.php` の `MESSAGES`）、インポートしない理由（`SKIPS`）、断り（インポートできないサイト・大きすぎるファイル・途中のエラーなど）と、同じ画面のテーマのヘッダー・フッター（`WpThemeParts.php`）。隣に並ぶ画面の文（「仮の写真（N 枚）：…差し替えてください。」）も句点つきにした。コマンドラインだけに出る文のうち、ファイルが無いときの文（パスで終わる）と英語の断りはそのまま。試験は `test-wp-import.php` の part 18・`test-theme-parts.php`・`import-core.test.mjs`
+- 2026-12-11（持ち主の決定）：記事・一覧・ページの枠（テンプレート。classic-theme-import.md §3.7）の画面の名前は「レイアウト」。紛れないよう、前から「レイアウト」と呼んでいたものの名前を変えた：エディタのずれの一覧（align.md §3）は「配置のチェック」（ツールバーのボタンは「配置」）、挿入の一覧の組（区画・並び・格子・カード・お知らせ枠）は「並べ方・枠」
 - まだ句点の無い断り：お問い合わせの通知（`FormNotices.php` と、同じ文を持つ `inquiries-core.mjs`・`inquiries.mjs`）、エディションと公開の切り替え（`Editions.php`・`EditionAdmin.php`・`EditionCopy.php`・`EditionSwitch.php`。画面が `（…）` の中に埋める所がある）、サイト設定（`SiteAdmin.php`。同じ文の画面の写しは句点つき）、フォームの置き方（`Forms.php`）。`Data.php`・`Plugins.php` の断りは「項目名: …」の形で、パーサーの断りと同じく §3.5 の下の決まりの外
 
 ## 4. 直した記録（2026-12-10、main 25bdb9a の通し確認）
