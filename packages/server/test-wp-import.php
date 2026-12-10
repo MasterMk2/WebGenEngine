@@ -751,7 +751,7 @@ $pictures25 = static fn (int $n): string => str_repeat('<p><img src="https://old
 check($code25 === 0 && json_decode($out25, true) === [[200, 'create/', 'create/'], [200, 'skip/too-many', 'create/']], '9,998 pictures (19,999 parts and comments): made; 9,999: too many; the next post made either way (at 512 MB, where a page may have 20,000 elements): ' . $code25 . ' ' . substr($out25, 0, 120));
 [$db25, $api25] = $siteWithBlog('parts-128');
 [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', $pictures25(9_998)), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
-check((string) ini_get('memory_limit') !== '128M' || ($status === 200 && (itemOf($r25['report'], 1)['reason'] ?? null) === 'too-many' && str_contains(itemOf($r25['report'], 1)['message'] ?? '', '本文の要素は ' . number_format(WpContent::elementsFor('128M')) . ' 個まで、作成する部品と画像の元のアドレスのコメントは合わせて 20,000 個まで')), 'at 128 MB the same post is too many by its elements, both numbers said: ' . (itemOf($r25['report'], 1)['message'] ?? ''));
+check((string) ini_get('memory_limit') !== '128M' || ($status === 200 && (itemOf($r25['report'], 1)['reason'] ?? null) === 'too-many' && str_contains(itemOf($r25['report'], 1)['message'] ?? '', '本文の要素は ' . number_format(WpContent::elementsFor('128M')) . ' 個まで、作成する部品と、画像の元のアドレスを書いた <!-- --> のコメントは合わせて 20,000 個まで')), 'at 128 MB the same post is too many by its elements, both numbers said: ' . (itemOf($r25['report'], 1)['message'] ?? ''));
 foreach ([[390_000, 'create', null], [450_000, 'skip', 'too-long']] as [$n, $action, $reason]) {
     [$db25, $api25] = $siteWithBlog('bytes-' . $n);
     [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', '<p>' . str_repeat('> ', $n) . '</p>'), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
@@ -1203,6 +1203,10 @@ check(($res18['posts'] ?? 0) === 1 && ($res18['category'] ?? null) === ['count' 
 [, $kept18] = $imp18->handle('GET', '/api/import/runs/' . ($done18['run'] ?? 0), '', 'chief');
 check(($state18['runs'][0]['created'] ?? null) === 1 && ($kept18['report']['counts']['createPosts'] ?? null) === 1 && ($kept18['report']['listsDropped'] ?? false) === true, 'the past import says 1 made, and its report kept says which');
 $db18 = $api18 = null;
+
+// L4: the source's <!-- --> is said as 「<!-- --> のコメント」 where the report also counts the blog's comments (wording.md §3.6).
+$skips18 = (new ReflectionClassConstant(WpImport::class, 'SKIPS'))->getValue();
+check(str_contains($skips18['too-many'], '画像の元のアドレスを書いた <!-- --> のコメント') && !str_contains($skips18['too-many'], 'アドレスのコメント'), 'too many: the comments the pictures\' addresses are written in are 「<!-- --> のコメント」: ' . $skips18['too-many']);
 $imp18 = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;

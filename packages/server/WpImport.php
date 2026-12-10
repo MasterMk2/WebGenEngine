@@ -87,7 +87,7 @@ final class WpImport
         'too-big' => '再利用ブロックやギャラリーを展開すると大きすぎるため、インポートできません（展開して約 4 MB・再利用ブロック 200 個まで）',
         // The elements one page may have at this memory_limit (WpContent::elementsFor), then the parts
         // and comments the format reads (schema.json's limits): whichever stopped the page, both said.
-        'too-many' => '部品が多すぎるため、インポートできません（このサーバーでは 1 ページに、本文の要素は %s 個まで、作成する部品と画像の元のアドレスのコメントは合わせて %s 個まで）',
+        'too-many' => '部品が多すぎるため、インポートできません（このサーバーでは 1 ページに、本文の要素は %s 個まで、作成する部品と、画像の元のアドレスを書いた <!-- --> のコメントは合わせて %s 個まで）',
         'too-big-file' => 'ファイル全体で作成するページが大きすぎるため、ここから後はインポートしていません。同じファイルをもう一度インポートすると、続きを作成します（WordPress で期間を分けてエクスポートすることもできます）',
         'duplicate' => '同じ記事・ページがファイルの中に 2 つあります。最初のものだけをインポートします',
         'unconvertible' => '本文を変換できませんでした',
