@@ -257,7 +257,7 @@ check($status === 200 && $state['available'] === true && $state['site'] === ['pa
 $send = static fn (string $xml, bool $dryRun, string $name = 'export.xml'): string => json_encode(['name' => $name, 'data' => base64_encode($xml), 'dryRun' => $dryRun]);
 [$status, $dry] = $importer->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 $report = $dry['report'] ?? [];
-check($status === 200 && $dry['dryRun'] === true && $report['counts'] === ['posts' => 5, 'pages' => 8, 'create' => 12, 'exists' => 0, 'skip' => 1, 'images' => 8, 'notes' => $report['counts']['notes']], 'the check: 5 posts and 8 pages, 12 to make, 1 left out, 8 pictures: ' . json_encode($report['counts'] ?? null));
+check($status === 200 && $dry['dryRun'] === true && $report['counts'] === ['posts' => 5, 'pages' => 8, 'create' => 12, 'createPosts' => 4, 'createPages' => 8, 'exists' => 0, 'skip' => 1, 'images' => 8, 'notes' => $report['counts']['notes']], 'the check: 5 posts and 8 pages, 12 to make (4 posts and 8 pages), 1 left out, 8 pictures: ' . json_encode($report['counts'] ?? null));
 check(tablesOf($db) === $tablesBefore && (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0, 'the check writes nothing, not even its tables');
 check(!is_dir($siteDir), 'nor anything of the site');
 check($report['file'] === ['name' => 'export.xml', 'bytes' => strlen($blocksXml), 'sha256' => hash('sha256', $blocksXml)] && $report['source']['title'] === '合成の喫茶店' && $report['source']['url'] === 'https://old.example.com', 'the report says which file and which site');
@@ -751,7 +751,7 @@ $pictures25 = static fn (int $n): string => str_repeat('<p><img src="https://old
 check($code25 === 0 && json_decode($out25, true) === [[200, 'create/', 'create/'], [200, 'skip/too-many', 'create/']], '9,998 pictures (19,999 parts and comments): made; 9,999: too many; the next post made either way (at 512 MB, where a page may have 20,000 elements): ' . $code25 . ' ' . substr($out25, 0, 120));
 [$db25, $api25] = $siteWithBlog('parts-128');
 [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', $pictures25(9_998)), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
-check((string) ini_get('memory_limit') !== '128M' || ($status === 200 && (itemOf($r25['report'], 1)['reason'] ?? null) === 'too-many' && str_contains(itemOf($r25['report'], 1)['message'] ?? '', '本文の要素は ' . number_format(WpContent::elementsFor('128M')) . ' 個まで、作成する部品と画像の元のアドレスのコメントは合わせて 20,000 個まで')), 'at 128 MB the same post is too many by its elements, both numbers said: ' . (itemOf($r25['report'], 1)['message'] ?? ''));
+check((string) ini_get('memory_limit') !== '128M' || ($status === 200 && (itemOf($r25['report'], 1)['reason'] ?? null) === 'too-many' && str_contains(itemOf($r25['report'], 1)['message'] ?? '', '本文の要素は ' . number_format(WpContent::elementsFor('128M')) . ' 個まで、作成する部品と、画像の元のアドレスを書いた <!-- --> のコメントは合わせて 20,000 個まで')), 'at 128 MB the same post is too many by its elements, both numbers said: ' . (itemOf($r25['report'], 1)['message'] ?? ''));
 foreach ([[390_000, 'create', null], [450_000, 'skip', 'too-long']] as [$n, $action, $reason]) {
     [$db25, $api25] = $siteWithBlog('bytes-' . $n);
     [$status, $r25] = (new WpImport($db25, $api25, $format, now: $now))->handle('POST', '/api/import', $send($export([$wp(1, 'post', '<p>' . str_repeat('> ', $n) . '</p>'), $wp(2, 'post', '<p>隣の記事</p>')]), true), 'chief');
@@ -1177,6 +1177,58 @@ foreach (['no file' => $tmp . '/no-such.xml', 'a blank file' => $tmp . '/blank.x
 check(count($ends) === 8 && str_contains($ends['too many'], '項目が多すぎます') && str_contains($ends['deep'], '入れ子') && str_contains($ends['a feed'], 'RSS') && array_filter($ends, static fn (string $m): bool => !str_ends_with($m, '。')) === [],'each refusal of the file ends with 「。」: ' . json_encode($ends, JSON_UNESCAPED_UNICODE));
 preg_match_all("/'[^'\\n]*(?:取り込|固定ページ|箱（Html）|確かめ)[^'\\n]*'/u", implode("\n", [...array_values(WpContent::MESSAGES), ...array_values(WpImport::MESSAGES)]) . "\n" . (string) file_get_contents(__DIR__ . '/WpImport.php') . (string) file_get_contents(__DIR__ . '/Wxr.php'), $old);
 check($old[0] === [], 'the server says インポート, ページ, 「HTML」の部品 and 確認 (wording.md): ' . json_encode(array_slice($old[0], 0, 3), JSON_UNESCAPED_UNICODE));
+
+// ------------------------------------------------- part 18: the third review (2026-12-11)
+
+// L2: a report too large to keep loses its list of pages, then its lists of names (fitReport), never
+// its numbers: what is made is counted by kind too (counts.createPosts, createPages), for the screen
+// to say it. The review's file: 9,000 other taxonomies named in 195 characters, and one post with a
+// category and a tag (2.8 MB here, 3.1 MB in the review). The screen said 「作成するものはありません」
+// and showed no category.
+$channel18 = [$wpCat('news', 'お知らせ'), $wpTag('event', 'イベント')];
+for ($i = 0; $i < 9_000; $i++) {
+    $channel18[] = '<wp:term><wp:term_taxonomy>' . sprintf('tax%05d', $i) . str_repeat('z', 187) . '</wp:term_taxonomy><wp:term_slug>s</wp:term_slug><wp:term_name>n</wp:term_name></wp:term>';
+}
+$xml18 = $terms16([$wp(1, 'post', '<p>a</p>', ['terms' => $on('category', 'news', 'お知らせ') . $on('post_tag', 'event', 'イベント')])], $channel18);
+[$db18, $api18] = $siteWithBlog('lists-dropped');
+$imp18 = new WpImport($db18, $api18, $format, now: $now);
+[$s18c, $check18] = $imp18->handle('POST', '/api/import', $send($xml18, true), 'chief');
+[$s18, $done18] = $imp18->handle('POST', '/api/import', $send($xml18, false), 'chief');
+check($s18c === 200 && $s18 === 200 && ($done18['report']['listsDropped'] ?? false) === true && ($check18['report']['listsDropped'] ?? false) === true && $done18['report']['items'] === [] && $done18['report']['terms']['category'] === [], 'the review\'s file: its report lists no page and no name (' . strlen($xml18) . ' bytes): ' . json_encode([$s18c, $s18, $done18['report']['listsDropped'] ?? null, count($done18['report']['items'] ?? [])]));
+$counts18 = array_map(static fn (?array $c): array => [$c['create'] ?? null, $c['createPosts'] ?? null, $c['createPages'] ?? null], [$check18['report']['counts'] ?? null, $done18['report']['counts'] ?? null]);
+check($counts18 === [[1, 1, 0], [1, 1, 0]], 'the check and the import count what is made by kind: one post, no page: ' . json_encode($counts18));
+$res18 = $done18['report']['terms']['result'] ?? [];
+check(($res18['posts'] ?? 0) === 1 && ($res18['category'] ?? null) === ['count' => 1, 'made' => 1, 'found' => 0] && ($res18['tag'] ?? null) === ['count' => 1, 'made' => 1, 'found' => 0], 'its categories and tags are said in numbers: ' . json_encode($res18));
+[, $state18] = $imp18->handle('GET', '/api/import', '', 'chief');
+[, $kept18] = $imp18->handle('GET', '/api/import/runs/' . ($done18['run'] ?? 0), '', 'chief');
+check(($state18['runs'][0]['created'] ?? null) === 1 && ($kept18['report']['counts']['createPosts'] ?? null) === 1 && ($kept18['report']['listsDropped'] ?? false) === true, 'the past import says 1 made, and its report kept says which');
+$db18 = $api18 = null;
+
+// L4: the source's <!-- --> is said as 「<!-- --> のコメント」 where the report also counts the blog's comments (wording.md §3.6).
+$skips18 = (new ReflectionClassConstant(WpImport::class, 'SKIPS'))->getValue();
+check(str_contains($skips18['too-many'], '画像の元のアドレスを書いた <!-- --> のコメント') && !str_contains($skips18['too-many'], 'アドレスのコメント'), 'too many: the comments the pictures\' addresses are written in are 「<!-- --> のコメント」: ' . $skips18['too-many']);
+
+// L7: every sentence of the import the screen shows ends with 「。」, as the export's refusals do
+// (wording.md §3.6): the notes, why one is not made, the refusals.
+$said18 = [];
+foreach ([...WpContent::MESSAGES, ...WpImport::MESSAGES] as $k => $m) {
+    $said18["note {$k}"] = $m;
+}
+foreach ($skips18 as $k => $m) {
+    $said18["skip {$k}"] = $m;
+}
+preg_match_all("/(?:refusal\\(|ImportRefused\\(\\d+, )'[a-z-]+', '([^']*[^\\x00-\\x7F][^']*)'\\)/u", (string) file_get_contents(__DIR__ . '/WpImport.php'), $refusals18);
+foreach ($refusals18[1] as $n => $m) {
+    $said18["refusal {$n}"] = $m;
+}
+$usable18 = new ReflectionMethod(WpImport::class, 'usable');
+$said18['an edition'] = (string) $usable18->invoke($imp18, ['edition' => true, 'site' => true, 'blog' => true]);
+$said18['no kind of site'] = (string) $usable18->invoke($imp18, ['edition' => false, 'site' => false, 'blog' => false]);
+[, $empty18] = $imp18->handle('POST', '/api/import', '', 'chief');
+$said18['too large'] = (string) ($empty18['message'] ?? '');
+$open18 = array_filter($said18, static fn (string $m): bool => !str_ends_with($m, '。'));
+check(count($refusals18[1]) === 3 && $open18 === [], 'every sentence of the import the screen shows ends with 「。」 (' . count($said18) . ' of them): ' . json_encode(array_slice($open18, 0, 4), JSON_UNESCAPED_UNICODE));
+$imp18 = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
