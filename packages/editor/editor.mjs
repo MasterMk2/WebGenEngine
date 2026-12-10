@@ -2652,6 +2652,9 @@ function renderProps() {
   panel.append(h);
 
   for (const attr of comp.attributes) {
+    // A part's slot (source-format.md §13) is set where a part is made, not here: hidden until that
+    // screen comes (nocode-plugins.md §7 ③).
+    if (attr.name === 'slot') continue;
     // A field shows what its kind uses (forms.md).
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
     // A form's and a field's name: made here, shown at the end under 「識別名」 (forms.md §2.1).
