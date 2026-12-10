@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  KIND_LABELS, addressRows, detailLine, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, otherItems,
+  KIND_LABELS, addressRows, checkListLabel, detailLine, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, noPagesWords, otherItems,
   othersLines, refusalWords, runLabel, sizeLabel, statusWord, summaryLines, termLines, typeWord, redirectLines, addressHint,
 } from './import-core.mjs';
 
@@ -149,7 +149,7 @@ test('categories and tags: made, given, left out, as the check and the import sa
   assert.equal(termLines(terms, true)[2], '記事 3 件に付けました。');
   assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['カテゴリーとタグを付ける記事が無いため、作成していません（インポート済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
   // A trimmed report lists some names; the numbers are the result's.
-  assert.equal(termLines({ category: [], post_tag: [{ name: 'a', slug: 'a' }, { name: 'b', slug: 'b' }], result: { ...result, tag: { count: 5000, made: 2000, found: 0 } } })[0], 'タグ 5000 個（作成 2000 個・既存 0 個）：a、b ほか 4998 個');
+  assert.equal(termLines({ category: [], post_tag: [{ name: 'a', slug: 'a' }, { name: 'b', slug: 'b' }], result: { ...result, category: { count: 0, made: 0, found: 0 }, tag: { count: 5000, made: 2000, found: 0 } } })[0], 'タグ 5000 個（作成 2000 個・既存 0 個）：a、b ほか 4998 個');
   assert.deepEqual(termLines({ ...terms, result: { ...result, usable: false } }), ['このサイトでは、カテゴリーとタグを付けられません。']);
   assert.match(termLines({ ...terms, result: { ...result, rebuilt: false } }).at(-1), /反映に失敗/);
   const many = Array.from({ length: 35 }, (_, i) => ({ name: `t${i}`, slug: `t${i}` }));
@@ -184,4 +184,42 @@ test('the redirects of the old addresses (redirects.md §2): made, made before, 
   const withRedirects = { ...report, redirects: r };
   assert.match(addressHint(withRedirects), /転送を作成しました/);
   assert.ok(nextSteps(withRedirects).some((s) => s.includes('「アドレスの転送」の画面')) && !nextSteps(withRedirects).some((s) => s.includes('サーバーで設定')));
+});
+
+test('a report too large lists no page and no name: what is made, and the categories and tags, are said from its numbers (third review, L2)', () => {
+  // As WpImport's fitReport leaves the review's file (9,000 other taxonomies, one post): no page, no name, the numbers whole.
+  const result = { usable: true, category: { count: 1, made: 1, found: 0 }, tag: { count: 1, made: 1, found: 0 }, skipped: [], skippedCount: 0, unused: 0, deepCut: 0, shortened: 0, default: false, cut: 0, posts: 1, published: 0 };
+  const dropped = {
+    counts: { posts: 1, pages: 0, create: 1, createPosts: 1, createPages: 0, exists: 0, skip: 0, images: 0, notes: 0 },
+    items: [], trimmed: true, itemsTrimmed: true, listsDropped: true,
+    others: { comments: 0, attachments: 0, reusable: 0, menus: 0, theme: 0, forms: [], customFields: [], types: [], statuses: [] },
+    terms: { category: [], post_tag: [], other: [], result },
+  };
+  assert.deepEqual(summaryLines(dropped, false), [
+    '記事 1 件を下書きで作成します（公開はしません）。',
+    '報告が大きいため、ページの一覧と、インポートしなかったもの（フォーム・カスタムフィールドなど）の一覧は省きました。',
+  ]);
+  assert.equal(summaryLines(dropped, true)[0], '記事 1 件を下書きで作成しました（公開はしません）。');
+  assert.equal(hasWork(dropped), true);
+  assert.deepEqual(termLines(dropped.terms, true), [
+    'カテゴリー 1 個（作成 1 個・既存 0 個）',
+    'タグ 1 個（作成 1 個・既存 0 個）',
+    '報告が大きいため、カテゴリーとタグの名前の一覧は省きました。',
+    '記事 1 件に付けました。',
+  ]);
+  assert.equal(termLines(dropped.terms, false)[0], 'カテゴリー 1 個（新しく作成 1 個・既存 0 個）');
+  // A published post given them, and the site not written again: said too.
+  assert.match(termLines({ ...dropped.terms, result: { ...result, published: 1, rebuilt: false } }, true).at(-1), /反映に失敗/);
+  // The list's label and its empty line say the numbers too, not the list's length.
+  assert.equal(checkListLabel(dropped), '作成するものの一覧（1 件）');
+  assert.equal(checkListLabel(report), '作成するものの一覧（4 件）・作成しないもの（2 件）');
+  assert.equal(noPagesWords(dropped), '報告が大きいため、ページの一覧は省きました。');
+  assert.equal(noPagesWords({ ...dropped, counts: { ...dropped.counts, create: 0, createPosts: 0 } }), '作成したページはありません。');
+  // The pages listed in none (the names kept): said apart.
+  assert.deepEqual(summaryLines({ ...dropped, listsDropped: false }, true).slice(1), [
+    '報告が大きいため、ページごとの修正が必要な箇所と画像、カテゴリーとタグの名前は、一部だけを表示しています（件数はすべて数えています）。',
+    '報告が大きいため、ページの一覧は省きました。',
+  ]);
+  // A report kept before the numbers by kind (2026-12-11) is counted from its list, as it was.
+  assert.equal(summaryLines({ ...report, counts: { ...report.counts, createPosts: undefined, createPages: undefined } }, true)[0], '記事 2 件とページ 2 件を下書きで作成しました（公開はしません）。');
 });

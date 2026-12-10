@@ -1128,6 +1128,10 @@ final class WpImport
                 'posts' => count(array_filter($items, static fn (array $i): bool => $i['type'] === 'post')),
                 'pages' => count(array_filter($items, static fn (array $i): bool => $i['type'] === 'page')),
                 'create' => count($writes),
+                // What is made, by kind: the screen says it from these (a report too large lists some
+                // pages, or none: fitReport).
+                'createPosts' => count(array_filter($writes, static fn (array $w): bool => $w['kind'] === 'post')),
+                'createPages' => count(array_filter($writes, static fn (array $w): bool => $w['kind'] === 'page')),
                 'exists' => count(array_filter($items, static fn (array $i): bool => $i['action'] === 'exists')),
                 'skip' => count(array_filter($items, static fn (array $i): bool => $i['action'] === 'skip')),
                 'images' => $images,

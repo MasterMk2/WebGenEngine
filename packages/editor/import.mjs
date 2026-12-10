@@ -9,7 +9,7 @@ import { base64Of } from './media.mjs';
 import { h, status, text } from './admin-dom.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import {
-  addressHint, addressRows, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, otherItems, othersLines,
+  addressHint, addressRows, checkListLabel, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, noPagesWords, otherItems, othersLines,
   redirectLines, refusalWords, runLabel, summaryLines, termLines,
 } from './import-core.mjs';
 
@@ -97,9 +97,8 @@ function showCheck(report) {
   $('run').disabled = !work;
   $('run').textContent = '下書きとしてインポート';
   status($('run-status'), work ? '' : '作成するものが無いため、インポートできません。');
-  const made = madeItems(report);
-  $('check-more-label').textContent = `作成するものの一覧（${made.length} 件）${otherItems(report).length > 0 ? `・作成しないもの（${otherItems(report).length} 件）` : ''}`;
-  $('check-items').replaceChildren(...made.map((item) => pageLine(item, false)), ...otherItems(report).map(otherLine));
+  $('check-more-label').textContent = checkListLabel(report);
+  $('check-items').replaceChildren(...madeItems(report).map((item) => pageLine(item, false)), ...otherItems(report).map(otherLine));
   $('check').hidden = false;
   $('check-title').focus();
 }
@@ -139,7 +138,7 @@ function showResult(report, justNow) {
   $('result-summary').replaceChildren(...[...summaryLines(report, true), ...redirectLines(report.redirects, true)].map((line) => text('li', '', line)));
   $('result-next').replaceChildren(...nextSteps(report).map((line) => text('li', '', line)));
   const made = madeItems(report);
-  $('result-pages').replaceChildren(...(made.length > 0 ? made.map((item) => pageLine(item, true)) : [text('li', 'empty', '作成したページはありません。')]));
+  $('result-pages').replaceChildren(...(made.length > 0 ? made.map((item) => pageLine(item, true)) : [text('li', 'empty', noPagesWords(report))]));
   const more = [];
   const others = otherItems(report);
   if (others.length > 0) {
