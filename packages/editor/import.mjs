@@ -99,7 +99,9 @@ function showCheck(report) {
   $('run').textContent = '下書きとしてインポート';
   status($('run-status'), work ? '' : '作成するものが無いため、インポートできません。');
   $('check-more-label').textContent = checkListLabel(report);
-  $('check-items').replaceChildren(...madeItems(report).map((item) => pageLine(item, false)), ...otherItems(report).map(otherLine));
+  // Pages to make but none listed (a report too large): said, as the result says it.
+  const made = madeItems(report);
+  $('check-items').replaceChildren(...(made.length === 0 && work ? [text('li', 'empty', noPagesWords(report))] : made.map((item) => pageLine(item, false))), ...otherItems(report).map(otherLine));
   $('check').hidden = false;
   $('check-title').focus();
 }

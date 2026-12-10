@@ -297,7 +297,9 @@ export function addressHint(report) {
 
 /** What to do next after an import, from its report. */
 export function nextSteps(report) {
-  const steps = ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。'];
+  // A report too large to list the pages made (noPagesWords) sends to the list of posts and pages.
+  const unlisted = report.counts.create > 0 && madeItems(report).length === 0;
+  const steps = [unlisted ? '作成した記事・ページを一覧の画面から開き、修正が必要な箇所を確認してから公開してください。' : '下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。'];
   if (report.counts.images > 0) steps.push('仮の写真は、選択して設定欄の「画像を選択…」か「メディアから選択…」で差し替えます。旧サイトの画像を先に「メディア」の画面でまとめてアップロードしておくと、「メディアから選択…」で選べます（旧サイトの画像のアドレスは下の「画像の一覧」にあります）。');
   if (report.redirects) {
     if (report.redirects.made + report.redirects.kept > 0) steps.push('旧アドレスからの転送は、転送先を公開すると始まります。「アドレスの転送」の画面で確認・削除できます。');

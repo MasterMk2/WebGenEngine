@@ -223,6 +223,9 @@ test('a report too large lists no page and no name: what is made, and the catego
     '報告が大きいため、ページごとの修正が必要な箇所と画像、カテゴリーとタグの名前は、一部だけを表示しています（件数はすべて数えています）。',
     '報告が大きいため、ページの一覧は省きました。',
   ]);
+  // What to do next does not send to a list left out.
+  assert.equal(nextSteps(dropped)[0], '作成した記事・ページを一覧の画面から開き、修正が必要な箇所を確認してから公開してください。');
+  assert.equal(nextSteps(report)[0], '下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。');
   // A report kept before the numbers by kind (2026-12-11) is counted from its list, as it was.
   assert.equal(summaryLines({ ...report, counts: { ...report.counts, createPosts: undefined, createPages: undefined } }, true)[0], '記事 2 件とページ 2 件を下書きで作成しました（公開はしません）。');
 });
