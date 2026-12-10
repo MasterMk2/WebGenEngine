@@ -595,10 +595,16 @@ $sa = $plainSa = $accounts = null;
 
 $entryData = $tmp . '/entry-data';
 mkdir($entryData, 0775, true);
-$runEntry = static function (array $args) use ($entryData, $tmp): array {
+// $ini: settings given to that PHP (-d), for a test that must not take the machine's php.ini's
+// (CI's memory_limit is not the image's 128M, and the command line's limit is taken from it).
+$runEntry = static function (array $args, array $ini = []) use ($entryData, $tmp): array {
     $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1]);
     $env = ['WGE_DATA' => $entryData, 'WGE_SITE_NAME' => '合成の喫茶店', 'WGE_BLOG_TITLE' => '合成のブログ', 'WGE_SITE_DIR' => $tmp . '/entry-site', 'WGE_SITE_URL' => 'https://new.example.com/'] + $inherited;
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+    $settings = [];
+    foreach ($ini as $name => $value) {
+        array_push($settings, '-d', $name . '=' . $value);
+    }
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...$settings, __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
@@ -1538,7 +1544,8 @@ $size21 = json_decode($out21, true) ?? [];
 check($code21 === 0 && ($size21[0] ?? 0) > ($size21[1] ?? PHP_INT_MAX) && ($size21[2] ?? null) === 413 && ($size21[3] ?? null) === 'import-too-large' && str_contains($size21[4] ?? '', '--links') && str_ends_with($size21[4] ?? '', '。') && ($size21[5] ?? null) === 200, 'a file within the limit, too large with its table of addresses: 413, answered at 128M; with a small table: 200 (' . $code21 . ' ' . $out21 . ')');
 check(($size21[6] ?? null) === 413 && ($size21[7] ?? null) === 'import-too-large', 'block markup with that table: 413');
 file_put_contents($tmp . '/big-links.json', $bigLinks21());
-[$code, , $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links', $tmp . '/big-links.json', '--dry-run']);
+// At 128M, as the screen's test above (the command line's own limit comes from memory_limit).
+[$code, , $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links', $tmp . '/big-links.json', '--dry-run'], ['memory_limit' => '128M']);
 check($code === 1 && str_contains($err, '合わせて大きすぎます'), 'the command line: the file and the table beside it, within its limit together (' . $err . ')');
 unlink($tmp . '/big-links.json');
 
