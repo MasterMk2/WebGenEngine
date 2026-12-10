@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<!-- A synthetic page in the shape of a classic WordPress theme, written by hand for measure-page.py (docs/design/
+     classic-theme-import.md §1.4.3): a header with the logo, the site's name and a menu that folds at 768px,
+     the content and a sidebar of widgets, a footer. Every box has its size set, so what is measured does not
+     depend on the fonts of the machine. The section marks are where the migration plugin writes them; the
+     test also measures the page with them taken out. Not a real theme's page. -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>合成の商店</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: #fafafa; color: #333333; font: 16px/24px monospace; }
+  a { color: #c0392b; text-decoration: none; }
+  p, h1, h2, ul { margin: 0; }
+  .t { display: block; height: 24px; overflow: hidden; white-space: nowrap; }
+  .screen-reader-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(1px, 1px, 1px, 1px); }
+  .site-header { background: #ffffff; border-bottom: 1px solid #e5e5e5; padding: 13px 0; height: 98px; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .site-header .wrap { display: flex; justify-content: space-between; align-items: center; height: 72px; }
+  .site-branding { display: flex; align-items: center; column-gap: 12px; width: 360px; height: 72px; }
+  .custom-logo-link { display: block; width: 48px; height: 48px; }
+  .custom-logo { display: block; width: 48px; height: 48px; background: #c0392b; }
+  .site-title { width: 200px; height: 32px; font-size: 24px; line-height: 32px; font-weight: 700; overflow: hidden; white-space: nowrap; }
+  .site-title a { display: block; width: 160px; height: 32px; }
+  .site-description { width: 200px; height: 24px; font-size: 14px; color: #777777; overflow: hidden; white-space: nowrap; }
+  .menu-toggle { display: none; width: 44px; height: 44px; border: 0; border-radius: 4px; background: #c0392b; color: #ffffff; padding: 0; font: 12px/44px monospace; }
+  .main-navigation ul { display: flex; justify-content: flex-end; column-gap: 24px; list-style: none; padding: 0; width: 500px; height: 44px; align-items: center; }
+  .main-navigation li { width: 80px; height: 24px; }
+  .main-navigation a { display: block; width: 80px; height: 24px; overflow: hidden; white-space: nowrap; }
+  .site-content { display: flex; column-gap: 40px; padding: 40px 0; }
+  .site-main { width: 760px; }
+  .entry-content h2 { height: 40px; font-size: 28px; line-height: 40px; text-align: center; }
+  .entry-content p { height: 48px; margin-top: 16px; text-align: center; overflow: hidden; }
+  .button { display: inline-block; width: 160px; height: 48px; padding: 12px 24px; background: #c0392b; color: #ffffff; border-radius: 4px; overflow: hidden; white-space: nowrap; }
+  .widget-area { width: 300px; }
+  .widget { background: #ffffff; padding: 16px; border-radius: 4px; margin-bottom: 24px; height: 120px; }
+  .widget-title { height: 28px; font-size: 18px; line-height: 28px; border-left: 4px solid #c0392b; padding-left: 8px; overflow: hidden; white-space: nowrap; }
+  .widget ul { list-style: none; padding: 0; margin-top: 8px; }
+  .widget li { height: 24px; overflow: hidden; white-space: nowrap; }
+  .widget li a { display: block; width: 200px; height: 24px; overflow: hidden; }
+  .site-footer { background: #2c3e50; color: #ecf0f1; padding: 48px 0 16px; height: 120px; }
+  .site-info { height: 20px; font-size: 12px; line-height: 20px; text-align: center; }
+  @media (max-width: 768px) {
+    .site-header { height: 74px; padding: 0; }
+    .wrap { margin: 0 16px; }
+    .site-header .wrap { height: 72px; }
+    .site-branding { width: 260px; }
+    .menu-toggle { display: block; }
+    .main-navigation .menu-main-container { display: none; }
+    .site-content { display: block; padding: 24px 0; }
+    .site-main { width: auto; }
+    .widget-area { width: auto; margin-top: 24px; }
+  }
+</style>
+<script>
+  // What a site's scripts can do to the names a measuring would use: none of it may change what is measured.
+  Element.prototype.getBoundingClientRect = function () { return { left: 1, top: 1, width: 1, height: 1, x: 1, y: 1 }; };
+  Object.defineProperty(Node.prototype, 'firstChild', { get() { return null; } });
+  window.getComputedStyle = function () { return { getPropertyValue: function () { return 'none'; } }; };
+</script>
+</head>
+<body class="home">
+<a class="skip-link screen-reader-text" href="#primary">コンテンツへスキップ</a>
+<form name="body" action="https://elsewhere.test/"></form>
+<img name="documentElement" alt="" width="0" height="0">
+<div id="page" class="site">
+  <header id="masthead" class="site-header">
+    <div class="wrap">
+      <div class="site-branding">
+        <!-- wge:logo --><a href="/" class="custom-logo-link"><span class="custom-logo"></span></a><!-- /wge:logo -->
+        <div>
+          <p class="site-title"><a href="/">合成の商店</a></p>
+          <p class="site-description">町の小さなお店です</p>
+        </div>
+      </div>
+      <nav id="site-navigation" class="main-navigation">
+        <button class="menu-toggle" aria-controls="primary-menu" aria-expanded="false">MENU</button>
+        <!-- wge:menu primary --><div class="menu-main-container"><ul id="primary-menu" class="menu"><li class="menu-item current-menu-item"><a href="/" aria-current="page">ホーム</a></li><li class="menu-item"><a href="/company/">会社概要</a></li><li class="menu-item"><a href="/blog/">ブログ</a></li><li class="menu-item"><a href="/contact/">連絡先</a></li></ul></div><!-- /wge:menu -->
+      </nav>
+    </div>
+  </header>
+  <div id="content" class="site-content wrap">
+    <main id="primary" class="site-main">
+      <article id="post-5" class="page">
+        <div class="entry-content">
+          <!-- wge:content -->
+          <h2>ようこそ</h2>
+          <p>合成の商店は、町の小さなお店です。</p>
+          <p><a class="button" href="/contact/">お問い合わせ</a></p>
+          <!-- /wge:content -->
+        </div>
+      </article>
+    </main>
+    <aside id="secondary" class="widget-area" aria-label="サイドバー">
+      <!-- wge:sidebar sidebar-1 --><!-- wge:widget text-2 --><section id="text-2" class="widget widget_text"><h2 class="widget-title">お知らせ</h2><div class="textwidget"><p class="t">年末は休みます。</p></div></section><!-- /wge:widget -->
+      <!-- wge:widget recent-posts-2 --><section id="recent-posts-2" class="widget widget_recent_entries"><h2 class="widget-title">最近の投稿</h2><ul><li><a href="/2026/12/second/">2 つ目の記事</a></li><li><a href="/2026/12/hello/">はじめての記事</a></li></ul></section><!-- /wge:widget --><!-- /wge:sidebar -->
+    </aside>
+  </div>
+  <footer id="colophon" class="site-footer">
+    <div class="wrap">
+      <div class="site-info">© 合成の商店</div>
+    </div>
+  </footer>
+</div>
+</body>
+</html>

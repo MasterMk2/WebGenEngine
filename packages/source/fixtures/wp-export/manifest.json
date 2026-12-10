@@ -77,8 +77,8 @@
     },
     {
       "path": "pages/front-375.json",
-      "size": 13356,
-      "sha256": "ef8fddacb39c1b1e3b6e39821f824f03715b3ea1429c90c27a8bd3101a0261c6"
+      "size": 13421,
+      "sha256": "0093ae4a0da6fe8b7f93c0a77bfccbb682abd612e3848478d5f9ddc905869384"
     },
     {
       "path": "pages/list-1280.json",
@@ -97,8 +97,8 @@
     },
     {
       "path": "pages/single-375.json",
-      "size": 15239,
-      "sha256": "8e72049420d1f94a8286e38e01063f3ce014c1e5cf23b05ad420e68ca6043166"
+      "size": 15304,
+      "sha256": "8da98644f2b4b0c9e220ad73e9de76ef0997a1d17abf6ed8a8b38a07a7e7468b"
     },
     {
       "path": "plugins/acf.json",

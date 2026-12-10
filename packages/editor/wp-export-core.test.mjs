@@ -101,14 +101,11 @@ test('sample: the pages carry the marks the plugin writes, in the order of the p
   };
   walk(r.pages['front-1280'].body);
   assert.deepEqual(marks, ['logo', '/logo', 'menu primary', '/menu', 'content', '/content', 'sidebar sidebar-1', 'widget text-2', '/widget', 'widget recent-posts-2', '/widget', '/sidebar', 'menu footer', '/menu']);
-  // At 375px the menu is folded: its container is hidden, and its marks with it.
-  const narrow = [];
-  const walk2 = (n) => {
-    for (const m of n.marks ?? []) narrow.push(m.mark);
-    for (const k of n.kids ?? []) walk2(k);
-  };
-  walk2(r.pages['front-375'].body);
-  assert.equal(narrow.includes('menu primary'), false);
+  // At 375px the menu is folded: its container is hidden, its marks stay around nothing.
+  const nav = r.pages['front-375'].body.kids[1].kids[0].kids[1];
+  assert.equal(nav.id, 'site-navigation');
+  assert.deepEqual(nav.marks, [{ at: 1, mark: 'menu primary' }, { at: 1, mark: '/menu' }]);
+  assert.deepEqual(nav.kids.map((k) => k.cls), ['menu-toggle']);
   // The same element has the same key at both widths: the header's toggle and menu.
   const byKey = (box) => {
     const m = new Map();

@@ -82,8 +82,10 @@ function header(w) {
         ]),
       ]),
     ])
-    // At 375px the menu is folded: the toggle shows, the menu's container is hidden (and its marks with it).
-    : el('nav', { id: 'site-navigation', cls: 'main-navigation', rect: [x + iw - 44, 14, 44, 44] }, [
+    // At 375px the menu is folded: the toggle shows, the menu's container is hidden. The marks are
+    // around the container (the plugin writes them around wp_nav_menu's output), so they stay, with
+    // nothing between them.
+    : el('nav', { id: 'site-navigation', cls: 'main-navigation', rect: [x + iw - 44, 14, 44, 44], marks: [[1, 'menu primary'], [1, '/menu']] }, [
       el('button', { cls: 'menu-toggle', attrs: { 'aria-controls': 'primary-menu', 'aria-expanded': 'false', type: 'button' }, rect: [x + iw - 44, 14, 44, 44], s: { display: 'inline-block', backgroundColor: 'rgb(192, 57, 43)', color: 'rgb(255, 255, 255)', borderRadius: '4px' }, text: 'メニュー' }),
     ]);
   return el('header', { id: 'masthead', cls: 'site-header', rect: [0, 0, w, h], s: { backgroundColor: 'rgb(255, 255, 255)', paddingTop: '13px', paddingBottom: '13px', borderBottomWidth: '1px', borderBottomColor: 'rgb(229, 229, 229)' } }, [
