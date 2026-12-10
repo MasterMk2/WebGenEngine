@@ -1352,7 +1352,7 @@ check(found($checked ?? []) === ['public:.htaccess:outside-changed'] && ($f['lin
     '9 the editor\'s public folder: SetEnv PHP_VALUE outside the block, which the list does not know, is told of as a line added: ' . json_encode($f));
 $files = $try('9 the files item', static fn (): array => $item($secL->report(), 'files'));
 check(($files['level'] ?? null) === 'alert' && ($files['findings'][0]['kind'] ?? null) === 'outside-changed', '9 an alert, as a stranger .htaccess is (it changes what runs there)');
-file_put_contents("{$siteL}/.htaccess", $siteHt . "RewriteEngine On\nRewriteRule \\.jpg$ - [E=PHP_VALUE:auto_prepend_file=x.jpg]\nsuPHP_ConfigPath /home/u/public_html/img\nFcgidWrapper /usr/bin/php-cgi .jpg\n");
+file_put_contents("{$siteL}/.htaccess", $siteHt . "RewriteEngine On\nRewriteRule \\.jpg$ - [E=PHP_VALUE:auto_prepend_file=x.jpg]\nsuPHP_ConfigPath /srv/www/site/img\nFcgidWrapper /usr/bin/php-cgi .jpg\n");
 $si = $siteItemL();
 check(($si['state'] ?? null) === 'ok' && ($si['level'] ?? null) === 'alert' && ($si['lines']['addedCount'] ?? null) === 4 && ($si['lines']['added'][1] ?? null) === 'RewriteRule \\.jpg$ - [E=PHP_VALUE:auto_prepend_file=x.jpg]', '9 the site\'s folder: lines the list does not know leave its state "ok" but make the item an alert, with the lines: ' . json_encode($si));
 $summary = $try('9 the summary', static fn (): array => $secL->summary());
