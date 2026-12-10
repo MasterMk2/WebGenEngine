@@ -81,6 +81,7 @@
 | POST | `/api/pages/{id}/publish`、`/undo-publish`、`/delete`、`/restore` | `publish` |
 | GET | `/api/plugins` | `admin`（plugins.md §5） |
 | POST | `/api/plugins/{id}/enable`、`/disable` | `admin` |
+| GET・POST | プラグインの zip（GET `/api/plugin-files`、POST `/api/plugin-files/export`・`/check`・`/import`・`/{id}/delete`） | `admin`（2026-12-11。作成した共通パーツのエクスポートと、スクリプトの無いプラグインのインポート・削除。nocode-plugins.md §4.7） |
 | GET | `/api/users` | `admin` |
 | POST | `/api/users` | `admin`（作る） |
 | POST | `/api/users/{名前}/role`、`/password`、`/disabled` | `admin` |
