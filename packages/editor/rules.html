@@ -18,11 +18,11 @@
 <main class="posts" id="list-view">
   <section aria-labelledby="rules-title">
     <h1 id="rules-title">フォームのルール</h1>
-    <p class="posts-hint">公開サイトのフォームが送信されたとき、条件に合えば、メールで通知したり、データの下書きを作成したりします。ルールは上から順に動きます。</p>
+    <p class="posts-hint">公開サイトのフォームが送信されたとき、条件に合えば、メールで通知したり、データの下書きを作成したりします。ルールは上から順に実行されます。</p>
   </section>
   <div class="rules-notify" id="notify" hidden>
     <p id="notify-state"></p>
-    <p class="posts-hint">ルールの「メールで通知」が当たった送信には、組み込みの通知の代わりに、ルールの件名で 1 通だけ送信します。宛先・1 時間の上限・内容を含めるかどうかは、お問い合わせの「通知の設定」に従います。<a class="link" href="inquiries.html#notify">通知の設定を開く</a></p>
+    <p class="posts-hint">ルールの「メールで通知」の条件に合った送信には、組み込みの通知の代わりに、ルールの件名で 1 通だけ送信します。宛先・1 時間の上限・内容を含めるかどうかは、お問い合わせの「通知の設定」に従います。<a class="link" href="inquiries.html#notify">通知の設定を開く</a></p>
   </div>
   <p class="ops-banner" id="problem" role="alert" hidden></p>
   <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
@@ -47,7 +47,7 @@
       <div class="rule-field">
         <label for="rule-form">フォーム</label>
         <select id="rule-form" aria-describedby="rule-form-hint"></select>
-        <p class="posts-hint" id="rule-form-hint">このフォームが送信されたときに動きます。同じ識別名のフォームは、どのページにあっても同じルールで動きます。</p>
+        <p class="posts-hint" id="rule-form-hint">このフォームが送信されたときに実行されます。同じ識別名のフォームは、どのページにあっても同じルールが実行されます。</p>
       </div>
       <label class="notify-check"><input type="checkbox" id="rule-enabled"> このルールを有効にする</label>
     </fieldset>
@@ -58,7 +58,7 @@
         <label class="notify-check"><input type="radio" name="if-how" value="any"> いずれかの条件に合うとき</label>
       </div>
       <ul class="rule-rows" id="if-rows"></ul>
-      <p class="posts-hint" id="if-none">条件はありません。このフォームのすべての送信で動きます。</p>
+      <p class="posts-hint" id="if-none">条件はありません。このフォームのすべての送信で実行されます。</p>
       <div class="account-actions">
         <button type="button" id="if-add">＋ 条件を追加</button>
       </div>
@@ -74,7 +74,7 @@
     </fieldset>
     <section class="look-group rule-test" aria-labelledby="test-title">
       <h2 id="test-title">ルールのテスト</h2>
-      <p class="posts-hint">送信内容の例を入力して「テストを実行」を押すと、保存前のこのルールを含めて、どのルールが動き、何が起きるかを表示します。メールの送信やデータの作成はしません。</p>
+      <p class="posts-hint">送信内容の例を入力して「テストを実行」を押すと、保存前のこのルールを含めて、どのルールが実行され、何が起きるかを表示します。メールの送信やデータの作成はしません。</p>
       <div class="rule-test-fields" id="test-fields"></div>
       <div class="account-actions">
         <button type="button" id="test-run">テストを実行</button>

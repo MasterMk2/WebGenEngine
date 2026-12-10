@@ -106,7 +106,7 @@ function ruleLine(rule, i) {
   for (const f of runs?.failed ?? []) {
     body.append(el('p', { className: 'rule-warn', textContent: `最後の${f.action === 'notify' ? 'メール通知' : 'データの作成'}が失敗しました（${timeWords(f.at)}。${reasonWords(f.reason)}）` }));
   }
-  if (runs && (runs.failed ?? []).length === 0) body.append(el('p', { className: 'posts-hint', textContent: `最後に動いた日時：${timeWords(runs.at)}` }));
+  if (runs && (runs.failed ?? []).length === 0) body.append(el('p', { className: 'posts-hint', textContent: `最後に実行した日時：${timeWords(runs.at)}` }));
   const actions = el('div', { className: 'account-actions rule-buttons' });
   const edit = el('a', { className: 'link', href: `#edit=${encodeURIComponent(rule.id)}`, textContent: '編集' });
   const up = el('button', { type: 'button', textContent: '上へ移動', hidden: i === 0 });
@@ -312,7 +312,7 @@ function renderIf() {
       value.setAttribute('aria-label', `条件 ${j + 1} の値`);
     }
     pick.setAttribute('aria-label', `条件 ${j + 1} の欄`);
-    op.setAttribute('aria-label', `条件 ${j + 1} の比べ方`);
+    op.setAttribute('aria-label', `条件 ${j + 1} の比較方法`);
     const del = el('button', { type: 'button', className: 'danger', textContent: '削除' });
     del.setAttribute('aria-label', `条件 ${j + 1} を削除`);
     del.addEventListener('click', () => {
@@ -378,7 +378,9 @@ function notifyBox(action, k, fields) {
   const box = el('div', { className: 'rule-action' }, actionHead('メールで通知', k),
     el('div', { className: 'rule-field' }, el('label', { htmlFor: subjectId, textContent: '件名' }), subject,
       el('p', { className: 'posts-hint', textContent: `件名の先頭には${site}が付きます。送信された内容は件名に入りません。` })));
-  const chosen = new Set(action.fields ?? fields.map((f) => f.name));
+  // A rule that names no fields (written by hand) names them all: said so here, so one taken off leaves the rest.
+  if (!Array.isArray(action.fields)) action.fields = fields.map((f) => f.name);
+  const chosen = new Set(action.fields);
   const group = el('fieldset', { className: 'rule-checks' }, el('legend', { textContent: '本文に含める欄' }));
   for (const f of fields) {
     const box2 = el('input', { type: 'checkbox', checked: chosen.has(f.name), value: f.name });
@@ -552,7 +554,7 @@ $('edit-form').addEventListener('submit', async (event) => {
   }
   const blocking = checkRefs(rules, Object.fromEntries((state.forms ?? []).map((f) => [f.name, f.fields])), state.types).find((p) => p.blocking);
   if (blocking) {
-    status('edit-status', `保存できません。${blocking.message}`, 'error');
+    status('edit-status', `保存できません。ルール「${rules[blocking.rule].label}」：${blocking.message}`, 'error');
     return;
   }
   $('save').disabled = true;

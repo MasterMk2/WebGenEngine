@@ -234,7 +234,7 @@ export function checkRefs(rules, forms, types) {
     const form = rule.on.form;
     const fields = has(forms, form) ? forms[form] : null;
     const say = (where, code, message, blocking = false) => out.push({ rule: i, at: where, code, message, blocking });
-    if (fields === null) say(`${at}.on.form`, 'no-form', `フォーム「${form}」は公開中のページにありません。ページを公開するまで、このルールは動きません`);
+    if (fields === null) say(`${at}.on.form`, 'no-form', `フォーム「${form}」は公開中のページにありません。ページを公開するまで、このルールは実行されません`);
     const of = (name) => (fields === null ? [] : fields.filter((f) => f.name === name));
     const missing = (where, name) => {
       if (fields !== null && of(name).length === 0) {
@@ -250,7 +250,7 @@ export function checkRefs(rules, forms, types) {
         if (missing(`${where}.field`, c.field) || fields === null) return;
         const f = of(c.field)[0];
         if (f.type === 'checkbox' && (c.is === 'equals' || c.is === 'contains')) {
-          say(`${where}.is`, 'op-kind', `チェックの欄「${f.label}」は、チェックあり・チェックなしで比べてください`);
+          say(`${where}.is`, 'op-kind', `チェックの欄「${f.label}」は、「チェックあり」か「チェックなし」の条件にしてください`);
         } else if (f.type === 'select' && c.is === 'equals' && !(f.options ?? []).includes(strip(c.value))) {
           say(`${where}.value`, 'no-choice', `「${c.value}」は欄「${f.label}」の選択肢にありません`);
         }
@@ -418,7 +418,7 @@ export function testWords(result, fields) {
   const lines = [];
   for (const r of result.rules.filter((x) => x.applies || x.enabled === false)) {
     if (!r.applies) {
-      lines.push({ kind: 'off', text: `ルール「${r.label}」：無効のため動きません。` });
+      lines.push({ kind: 'off', text: `ルール「${r.label}」：無効のため実行されません。` });
       continue;
     }
     if (!r.meets) {
@@ -430,9 +430,9 @@ export function testWords(result, fields) {
       if (a.action === 'entry') {
         if (a.state === 'would') lines.push({ kind: 'act', text: `データ「${a.typeLabel}」の下書きを作成します：${a.values.map((v) => `${v.label}「${v.value}」`).join('、') || '（コピーする内容なし）'}` });
         else if (a.state === 'refused') lines.push({ kind: 'warn', text: `データ「${a.typeLabel ?? a.type}」の下書きは作成しません：${reasonWords(a.reason)}` });
-        else if (a.state === 'skipped') lines.push({ kind: 'warn', text: `データの下書きは作成しません：1 回の送信で動く動作は ${MAX_RUN} 個までです` });
+        else if (a.state === 'skipped') lines.push({ kind: 'warn', text: `データの下書きは作成しません：1 回の送信で実行する動作は ${MAX_RUN} 個までです` });
       } else if (a.state === 'skipped') {
-        lines.push({ kind: 'note', text: a.reason === 'one-mail' ? 'メールで通知：先のルールの通知が送信されるため、このルールからは送信しません（1 回の送信でメールは 1 通まで）。' : 'メールで通知：1 回の送信で動く動作の上限のため、送信しません。' });
+        lines.push({ kind: 'note', text: a.reason === 'one-mail' ? 'メールで通知：先のルールの通知が送信されるため、このルールからは送信しません（1 回の送信でメールは 1 通まで）。' : 'メールで通知：1 回の送信で実行する動作の上限のため、送信しません。' });
       }
     }
   }

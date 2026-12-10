@@ -87,7 +87,7 @@ test('the test\'s answer in words: nothing is sent or made', () => {
   assert.ok(text.includes('データ「出展」の下書きを作成します：名前「合成」'));
   assert.ok(text.some((t) => t.includes('1 回の送信でメールは 1 通まで')));
   assert.ok(text.includes('ルール「C」：条件に合いません。'));
-  assert.ok(text.includes('ルール「D」：無効のため動きません。'));
+  assert.ok(text.includes('ルール「D」：無効のため実行されません。'));
   assert.ok(text.includes('メール：ルール「A」の通知。件名「【合成の祭】出展」で admin@example.jp 宛てに送信します。通知の設定で内容を含めないため、件名だけが変わります。'));
   assert.equal(text.at(-1), 'テストでは、メールの送信もデータの作成もしていません。');
 });

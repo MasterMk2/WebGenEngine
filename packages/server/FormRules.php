@@ -408,7 +408,7 @@ final class FormRules
                 $out[] = ['rule' => $i, 'at' => $where, 'code' => $code, 'message' => $message, 'blocking' => $blocking];
             };
             if ($fields === null) {
-                $say("{$at}.on.form", 'no-form', "フォーム「{$form}」は公開中のページにありません。ページを公開するまで、このルールは動きません");
+                $say("{$at}.on.form", 'no-form', "フォーム「{$form}」は公開中のページにありません。ページを公開するまで、このルールは実行されません");
             }
             $of = static fn (string $name): array => $fields === null ? [] : array_values(array_filter($fields, static fn (array $f): bool => $f['name'] === $name));
             $missing = static function (string $where, string $name) use ($fields, $form, $say, $of): bool {
@@ -427,7 +427,7 @@ final class FormRules
                     }
                     $f = $of($c['field'])[0];
                     if ($f['type'] === 'checkbox' && ($c['is'] === 'equals' || $c['is'] === 'contains')) {
-                        $say("{$where}.is", 'op-kind', "チェックの欄「{$f['label']}」は、チェックあり・チェックなしで比べてください");
+                        $say("{$where}.is", 'op-kind', "チェックの欄「{$f['label']}」は、「チェックあり」か「チェックなし」の条件にしてください");
                     } elseif ($f['type'] === 'select' && $c['is'] === 'equals' && !in_array(self::strip($c['value']), $f['options'] ?? [], true)) {
                         $say("{$where}.value", 'no-choice', "「{$c['value']}」は欄「{$f['label']}」の選択肢にありません");
                     }
@@ -551,11 +551,12 @@ final class FormRules
         try {
             $count = 0;
             foreach ($rules as $rule) {
-                try {
-                    if (!self::meets($rule, $values)) {
-                        continue;
-                    }
-                    foreach ($rule['do'] as $action) {
+                if (!self::meets($rule, $values)) {
+                    continue;
+                }
+                // Each action on its own (nocode-plugins.md §5.4): one that fails leaves the rest to run.
+                foreach ($rule['do'] as $action) {
+                    try {
                         if ($action['action'] === 'notify' && $mail !== null) {
                             $this->record($id, $rule['id'], 'notify', 'skipped', 'one-mail');
                             continue;
@@ -573,9 +574,9 @@ final class FormRules
                         if ($label !== null) {
                             $made[] = $label;
                         }
+                    } catch (\Throwable) {
+                        error_log('wge: a form rule could not run');
                     }
-                } catch (\Throwable) {
-                    error_log('wge: a form rule could not run');
                 }
             }
         } finally {
@@ -924,7 +925,8 @@ final class FormRules
             $rules = self::arrays($raw->rules)['rules'];
             foreach (self::refs($rules, $forms, $this->types()) as $p) {
                 if ($p['blocking']) {
-                    return [422, ['ok' => false, 'reason' => 'rules-invalid', 'rule' => $p['rule'], 'at' => $p['at'], 'code' => $p['code'], 'message' => $p['message']]];
+                    // Named, as it may be another rule than the one changed (a field changed since it was saved).
+                    return [422, ['ok' => false, 'reason' => 'rules-invalid', 'rule' => $p['rule'], 'at' => $p['at'], 'code' => $p['code'], 'message' => "ルール「{$rules[$p['rule']]['label']}」：{$p['message']}"]];
                 }
             }
         }

@@ -1435,6 +1435,31 @@ check($location === $sent && $rCount('form_messages') === $kept + 1 && count($ou
 $clock += 200_000;
 [, $body] = $rReq('GET', '/api/rules', null, 'admin');
 check(($body['runs']['stall']['failed'][0] ?? null) === ['action' => 'entry', 'at' => $clock - 200_000, 'reason' => 'stopped'], 'the draft cut off is said to have stopped');
+// Each action on its own: a draft that throws before the notice of the same rule leaves the notice to go.
+$entryFirst = ['id' => 'entry-first', 'label' => '下書きが先', 'on' => ['form' => 'apply'], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']], ['action' => 'notify', 'subject' => '下書きのあとの通知', 'fields' => []]]];
+$rSave([$entryFirst]);
+$clock += 3_600_000;
+$rHook = static function (string $point): void {
+    throw new \RuntimeException('a draft could not be made');
+};
+$before = count($outbox);
+$logWas = ini_set('error_log', $errors);
+$rSend($applicant);
+ini_set('error_log', $logWas === false ? '' : $logWas);
+$rHook = null;
+check(count($outbox) === $before + 1 && $decodeWords(($outbox[$before] ?? $none)['subject']) === '【合成の祭】下書きのあとの通知' && $rRun($rNewest(), 'entry-first', 'notify')['state'] === 'ok', 'a draft that throws first: the notice after it in the same rule still goes, in its words');
+
+// Ten actions a message at most, all its rules together: four rules of three drafts each make ten, the rest not run.
+$many = array_map(static fn (int $n): array => ['id' => "many-{$n}", 'label' => "多くの下書き {$n}", 'on' => ['form' => 'apply'], 'do' => array_fill(0, 3, ['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']])], range(1, 4));
+$rSave($many);
+$clock += 3_600_000;
+$rMany = $rRulesOf(['entriesPerHour' => 60], null);
+$rManyForms = new Forms($rDb, $format, $plain, $rSite, 'https://example.com/', $editor, [$editor], null, $now, notices: $rNotices, rules: $rMany);
+$entriesBefore = count($rEntries());
+$rManyForms->receive('apply', 'apply', http_build_query($applicant), ['content-type' => 'application/x-www-form-urlencoded']);
+$states = array_count_values(array_map(static fn (array $r): string => $r['state'] . ':' . ($r['reason'] ?? ''), $rRuns($rNewest())));
+check(count($rEntries()) === $entriesBefore + 10 && $states === ['ok:' => 10, 'skipped:too-many' => 2] && array_column(array_slice($rRuns($rNewest()), 10), 'rule') === ['many-4', 'many-4'], 'ten actions a message at most: ten drafts, the last two not run, recorded so: ' . json_encode($states));
+$rSave([$stall, $food]);
 
 // A rule never runs inside another: a message taken while a rule runs (here, from its draft) is told of
 // as without rules (run at once: no Outbox).
