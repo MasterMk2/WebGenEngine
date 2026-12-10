@@ -5,6 +5,7 @@
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import { backupRefusal, KIND_WORDS, localLabel, restoreQuestion, sizeLabel } from './operations-core.mjs';
 import { cronPanel } from './operations-ui.mjs';
+import { updatesPanel } from './updates-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
 let thisYear = null;
@@ -30,6 +31,8 @@ thisYear = new Date(panel.first.now).getFullYear();
 $('cron').hidden = false;
 $('backups').hidden = false;
 await listBackups();
+// WebGenEngine's own updates (updates.md §9): where the server has them.
+await updatesPanel($('updates'));
 
 async function listBackups() {
   const res = await call('/backups');

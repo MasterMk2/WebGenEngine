@@ -5,28 +5,50 @@
 // development server (router.php, which anyone could save and publish with), no scripts.
 //
 //   php tools/build-rental.php <out folder> [--inside] [--home=<path from the public folder>]
+//       [--version=<x.y.z>] [--update-keys=<file>] [--update-source=<url>]
 //
 // By default the WebGenEngine folder is meant to go beside the public folder (../wge-<random>).
 // --inside puts it in the public folder, for servers where nothing can be put outside it; its
 // .htaccess refuses every request either way (requirements R7: wherever it is put).
+// --version, --update-keys and --update-source write a release's version (tools/build-update.php),
+// or a test kit's release keys and releases' address, into Updates.php (docs/design/updates.md §3):
+// the keys file has one key a line, "<name> <Ed25519 public key in base64>".
 
 declare(strict_types=1);
 
 require __DIR__ . '/../packages/server/Htaccess.php';
 require __DIR__ . '/../packages/server/Integrity.php';
+require __DIR__ . '/../packages/server/Zip.php';
+require __DIR__ . '/../packages/server/Updates.php';
 
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
+use WebGenEngine\Server\Updates;
 
 $args = array_slice($argv, 1);
 $out = null;
 $inside = false;
 $homeFromPublic = null;
+$version = null;
+$updateKeys = null;
+$updateSource = null;
 foreach ($args as $arg) {
     if ($arg === '--inside') {
         $inside = true;
     } elseif (str_starts_with($arg, '--home=')) {
         $homeFromPublic = substr($arg, 7);
+    } elseif (str_starts_with($arg, '--version=')) {
+        $version = substr($arg, 10);
+        if (!Updates::validVersion($version)) {
+            fail('--version= is a version such as 1.2.3');
+        }
+    } elseif (str_starts_with($arg, '--update-keys=')) {
+        $updateKeys = readKeys(substr($arg, 14));
+    } elseif (str_starts_with($arg, '--update-source=')) {
+        $updateSource = substr($arg, 16);
+        if (preg_match('#^(?:https://[A-Za-z0-9.-]+|http://(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?)(?:/[A-Za-z0-9._~/-]*)?$#D', $updateSource) !== 1) {
+            fail('--update-source= is an https:// address (http:// only for 127.0.0.1 and localhost)');
+        }
     } elseif ($out === null && !str_starts_with($arg, '--')) {
         $out = $arg;
     } else {
@@ -34,7 +56,7 @@ foreach ($args as $arg) {
     }
 }
 if ($out === null) {
-    fail('usage: php tools/build-rental.php <out folder> [--inside] [--home=<path from the public folder>]');
+    fail('usage: php tools/build-rental.php <out folder> [--inside] [--home=<path from the public folder>] [--version=<x.y.z>] [--update-keys=<file>] [--update-source=<url>]');
 }
 if (file_exists($out) && (!is_dir($out) || (scandir($out) ?: []) !== ['.', '..'])) {
     fail("{$out} is there already and not empty; nothing was written");
@@ -85,11 +107,25 @@ $server[] = 'Outbox.php';
 $server[] = 'Passkeys.php';
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
 $server = [...$server, 'Zip.php', 'SiteSource.php'];
+// WebGenEngine's own updates, signed (docs/design/updates.md); its version, keys and the releases'
+// address as given here (Updates::stamp).
+$server[] = 'Updates.php';
 // Old addresses sent on to where their pages are now (docs/design/redirects.md).
 $server[] = 'Redirects.php';
 foreach ($server as $file) {
-    put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
+    $content = read($repo . '/packages/server/' . $file);
+    if ($file === 'Updates.php') {
+        try {
+            $content = Updates::stamp($content, $version, $updateKeys, $updateSource);
+        } catch (RuntimeException $e) {
+            fail($e->getMessage());
+        }
+    }
+    put($home . '/packages/server/' . $file, $content);
 }
+// The Ed25519 signature check in pure PHP, for a server without the sodium extension: the files of
+// sodium_compat it needs, as they are, with its licence (updates.md §3).
+copyTree($repo . '/packages/sodium-compat', $home . '/packages/sodium-compat', static fn (string $f): bool => true);
 $source = ['schema.json', 'theme.default.json', 'render/base.css', 'js/render.mjs', 'js/sanitize-html.mjs', 'js/source-format.mjs', 'php/HtmlSanitizer.php', 'php/Renderer.php', 'php/SourceFormat.php'];
 // The site's parts, expanded by both renderers (source-format.md §13).
 $source = [...$source, 'js/parts.mjs', 'php/Parts.php'];
@@ -156,6 +192,11 @@ return [
     'timeZone' => 'Asia/Tokyo',
     // A backup a day, taken by cron into data/backups/ (docs/design/operations.md). Leave it true.
     'backups' => true,
+    // WebGenEngine's own updates, signed by its release key (docs/design/updates.md): 'patch' has
+    // cron switch to a fix of this version (1.2.x) by itself and admins choose the others; 'all' has
+    // it switch to every new version; 'manual' leaves each to admins; 'off' never looks for one.
+    // The version before is kept, and put back if the new one stops on an error.
+    'autoUpdate' => 'patch',
     // The second step of signing in (§10): 'required' has everyone sign in with a code from an
     // authenticator app on their phone too, and set it up first; 'optional' leaves it to each person.
     // Someone who lost both their phone and their recovery codes: an admin takes it off for them, or
@@ -183,6 +224,60 @@ return [
 PHP);
 
 put($public . '/.htaccess', Htaccess::editor());
+// The guard of a version on trial (docs/design/updates.md §6), as it is in index.php.
+$guard = <<<'PHP'
+// A new version on trial (docs/design/updates.md §6): if it stops on an error of its own before cron
+// keeps it, this file is put back as it was before the update, and the version before runs again.
+// Only for a version folder (versions/<version>-<random>) the data folder's state names as on trial
+// (by that name: the whole path may be another), and only back to what its before.json holds when
+// that names the folder before in its one line and is, but for the line, that folder's own index.php
+// (its list's SHA-256) or, back to the kit as made (whose list is never signed), one of the index.php
+// WebGenEngine's kits have had (this version's own list's "indexes"): else nothing is written (the
+// security reviews of 2026-12-11, updates.md §6). The server's limits of memory or time are not the version's errors.
+if (is_file($home . '/trial.json')) {
+    register_shutdown_function(static function () use ($home): void {
+        $e = error_get_last();
+        if ($e === null || ($e['type'] & (E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR)) === 0
+            || preg_match('/^(?:Allowed memory size|Maximum execution time|Out of memory)/', (string) $e['message']) === 1) {
+            return;
+        }
+        $version = '/^\d{1,4}\.\d{1,4}\.\d{1,4}-[0-9a-f]{8}$/D';
+        $self = realpath($home);
+        if ($self === false || basename(dirname($self)) !== 'versions' || preg_match($version, basename($self)) !== 1 || !is_file($self . '/trial.json')) {
+            return;
+        }
+        $kit = dirname($self, 2);
+        $settings = is_file($kit . '/settings.php') ? (static fn (string $f): mixed => include $f)($kit . '/settings.php') : null;
+        $data = is_array($settings) && is_string($settings['data'] ?? null) && trim($settings['data']) !== '' ? trim($settings['data']) : $kit . '/data';
+        // A data folder named from WebGenEngine's folder (not from wherever PHP runs).
+        $data = preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $data) === 1 ? $data : $kit . '/' . $data;
+        $state = json_decode((string) @file_get_contents($data . '/updates/state.json'), true);
+        $before = json_decode((string) @file_get_contents($self . '/before.json'), true);
+        $index = is_array($before) && is_string($before['index'] ?? null) ? str_replace("\r\n", "\n", $before['index']) : '';
+        $line = '/^\$home = (__DIR__ \. )?\'([A-Za-z0-9._\/~-]*)\';$/m';
+        $back = preg_match_all($line, $index, $m) === 1 ? realpath(($m[1][0] !== '' ? __DIR__ : '') . $m[2][0]) : false;
+        $sha = hash('sha256', (string) preg_replace($line, "\$home = '';", $index));
+        $own = json_decode((string) @file_get_contents($self . '/checksums.json'), true);
+        $list = $back === false || $back === $kit ? null : json_decode((string) @file_get_contents($back . '/checksums.json'), true);
+        $known = $back === $kit ? in_array($sha, is_array($own['indexes'] ?? null) ? $own['indexes'] : [], true) : hash_equals((string) ($list['public']['index.php']['sha256'] ?? '-'), $sha);
+        if (!is_array($state) || ($state['trial']['folder'] ?? null) !== 'versions/' . basename($self) || $back === false
+            || ($back !== $kit && (dirname($back) !== $kit . '/versions' || preg_match($version, basename($back)) !== 1)) || !$known) {
+            error_log('wge: the new version stopped on an error while on trial; the version before was not put back (not on trial as the state says, or what to put back is not as the update wrote it)');
+            return;
+        }
+        $part = __DIR__ . '/.wge-index-' . bin2hex(random_bytes(6));
+        if (@file_put_contents($part, $index) === strlen($index) && @rename($part, __FILE__)) {
+            @file_put_contents($self . '/failed.json', json_encode(['at' => time(), 'type' => $e['type'], 'message' => substr((string) $e['message'], 0, 500), 'file' => basename((string) $e['file']), 'line' => $e['line']]));
+            @unlink($self . '/trial.json');
+            if (function_exists('opcache_invalidate')) {
+                @opcache_invalidate(__FILE__, true);
+            }
+            error_log('wge: the new version stopped on an error while on trial (' . substr((string) $e['message'], 0, 300) . '); the version before is back');
+        }
+        @unlink($part);
+    });
+}
+PHP;
 put($public . '/index.php', <<<PHP
 <?php
 // WebGenEngine: the only PHP file the web server runs here (docs/design/standalone.md §8). The
@@ -198,6 +293,7 @@ if (!is_file(\$home . '/packages/server/standalone-entry.php')) {
     return;
 }
 define('WGE_HOME', \$home);
+{$guard}
 require WGE_HOME . '/packages/server/standalone-entry.php';
 
 PHP);
@@ -238,6 +334,11 @@ WebGenEngine をレンタルサーバーに置く（docs/design/standalone.md §
 7. サーバーの管理画面で cron を 1 件、5 分ごとに登録します（docs/design/operations.md）。登録するコマンドは、
    管理者を作ったあとの画面に出ます（版の付いた PHP のパスと、public に置いた index.php のパスに --cron）。
    cron が最初に動いたことを画面が確かめるまで、設置は終わっていません。予約した公開と毎日のバックアップは cron が行います。
+
+WebGenEngine の更新は、配布元（GitHub のリリース）の署名を確認してから、cron が行います（docs/design/updates.md）。
+修正版（例：1.2.3 → 1.2.4）は自動で、それ以外は管理画面の「バックアップと定期実行」で管理者が選びます（settings.php の autoUpdate）。
+更新しても {$name} の settings.php と data はそのままで、新しい版は {$name}/versions/ の下に置かれ、index.php の \$home の行が書き換わります。
+外部への接続ができないサーバーでは、リリースの wge-update.json と wge-update-<版>.zip を {$name}/data/updates/inbox/ に置くと、それを使います。
 
 メールは、このサーバーのメール送信機能（PHP の mail 関数）で送信します。届かないときは、settings.php の smtp に
 サーバー会社の SMTP サーバー（ホスト名・ポート・ユーザー名・パスワード）を書くと、そこから送信します（暗号化した接続だけ）。
@@ -283,6 +384,19 @@ function copyTree(string $from, string $to, \Closure $keep): void
             put($to . '/' . $name, read($from . '/' . $name));
         }
     }
+}
+
+// A keys file: one key a line, "<name> <Ed25519 public key in base64>" (tools/build-update.php --make-key prints one).
+function readKeys(string $file): array
+{
+    $keys = [];
+    foreach (preg_split('/\R/', trim(read($file))) ?: [] as $line) {
+        if (preg_match('#^([a-z0-9][a-z0-9-]{0,31}) ([A-Za-z0-9+/]{43}=)$#D', trim($line), $m) !== 1 || strlen((string) base64_decode($m[2], true)) !== 32 || isset($keys[$m[1]])) {
+            fail("{$file}: each line is a key's name and its public key in base64 (\"<name> <44 characters>\")");
+        }
+        $keys[$m[1]] = $m[2];
+    }
+    return $keys;
 }
 
 function fail(string $why): never

@@ -6,7 +6,7 @@
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 const LOCAL = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 
-export const KIND_WORDS = { auto: '自動（毎日）', manual: '手動', restore: '復元前' };
+export const KIND_WORDS = { auto: '自動（毎日）', manual: '手動', restore: '復元前', update: '更新前' };
 
 /** The zone in words: 日本時間 for Asia/Tokyo, else its name. */
 export const zoneWords = (zone) => (zone === 'Asia/Tokyo' ? '日本時間' : zone);

@@ -20,6 +20,20 @@
     <h1 id="cron-title">定期実行（cron）</h1>
     <p class="posts-hint">予約公開と毎日のバックアップは、サーバーの cron（5 分ごとの定期実行）で行います。</p>
   </section>
+  <section class="ops-section" id="updates" aria-labelledby="updates-title" hidden>
+    <h2 id="updates-title">WebGenEngine の更新</h2>
+    <p class="posts-status" id="updates-state" role="status" aria-live="polite"></p>
+    <div class="ops-actions">
+      <button type="button" id="update-check">今すぐ確認</button>
+      <button type="button" class="primary" id="update-apply" hidden>今すぐ更新</button>
+      <button type="button" class="danger" id="update-rollback" hidden>前のバージョンに戻す</button>
+      <button type="button" id="update-keep" hidden>このバージョンを使い続ける</button>
+    </div>
+    <p class="posts-status" id="updates-status" role="status" aria-live="polite"></p>
+    <p class="posts-hint" id="updates-policy"></p>
+    <h3 id="update-history-title">更新履歴</h3>
+    <ul class="post-list" id="update-list" aria-labelledby="update-history-title"></ul>
+  </section>
   <section class="ops-section" id="backups" aria-labelledby="backups-title" hidden>
     <h2 id="backups-title">バックアップ</h2>
     <div class="ops-actions">
@@ -28,7 +42,7 @@
     </div>
     <p class="posts-status" id="backups-status" role="status" aria-live="polite"></p>
     <ul class="post-list" id="backup-list" aria-labelledby="backups-title"></ul>
-    <p class="posts-hint" id="backups-hint">毎日 1 回、cron で自動的にバックアップします。保存されるのは直近 7 日分と、その前の 4 週間は週 1 つずつです。手動のバックアップと「復元前」は、それぞれ最新の 3 つです。対象はページと下書き・履歴・予約・画像・フォント・色・スタイル・データの種類・プラグインのファイルです。保存先はサーバーの WebGenEngine のデータフォルダ内の backups で、ブラウザからはダウンロードできません。</p>
+    <p class="posts-hint" id="backups-hint">毎日 1 回、cron で自動的にバックアップします。保存されるのは直近 7 日分と、その前の 4 週間は週 1 つずつです。手動のバックアップと「復元前」「更新前」は、それぞれ最新の 3 つです。対象はページと下書き・履歴・予約・画像・フォント・色・スタイル・データの種類・プラグインのファイルです。保存先はサーバーの WebGenEngine のデータフォルダ内の backups で、ブラウザからはダウンロードできません。</p>
   </section>
 </main>
 <script type="module" src="operations.mjs"></script>

@@ -760,6 +760,8 @@ $samples = [
     ['POST', '/api/login/passkey/begin'], ['GET', '/api/account/passkeys'], ['POST', '/api/account/passkeys/begin'], ['POST', '/api/users/nobody/passkeys'],
     // The site's source as a zip (site-export.md).
     ['GET', '/api/site-source'], ['POST', '/api/site-source/check'],
+    // WebGenEngine's own updates (updates.md §9).
+    ['GET', '/api/updates'], ['POST', '/api/updates/check'],
     // The lines outside a .htaccess's block, accepted (security-status.md §4.8).
     ['POST', '/api/security/htaccess/accept'],
     // Last: it ends the sessions the rows before are asked with.

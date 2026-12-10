@@ -33,6 +33,11 @@
 //   timeZone           the site's time zone for publishing at a set time (default: Asia/Tokyo;
 //                      docs/design/operations.md)
 //   backups            false stops the daily backups cron takes (default: true; operations.md §3)
+//   autoUpdate         WebGenEngine's own updates, signed (docs/design/updates.md): "patch" (default:
+//                      cron switches to a release of the same x.y by itself, admins to others), "all",
+//                      "manual" (admins only) or "off" (never looked for)
+// After an update, WGE_HOME is the new version's folder, WebGenEngine's folder's versions/<name>/:
+// settings.php and the data stay in WebGenEngine's folder (Updates::kitOf).
 //
 // With PHP's built-in server: php -S 127.0.0.1:8080 packages/server/standalone-entry.php
 // (Not "standalone.php": on Windows and macOS that is the same file as Standalone.php.)
@@ -95,6 +100,11 @@
 //       .htaccess, .user.ini, php.ini and links below the site's folder, or in the .htaccess of the
 //       folders above both, accepted as it is now (what the security screen cannot show whole;
 //       docs/design/security-status.md §4.8)
+// On a rental server only (index.php, docs/design/updates.md):
+//   php <public folder>/index.php --update     looks for a new version now and switches to it,
+//       whatever autoUpdate says (the operator asks)
+//   php <public folder>/index.php --rollback   back to the version before the one running
+//   (--self-check <data folder> <site folder> is the updater's trial of a version, on copies)
 
 declare(strict_types=1);
 
@@ -150,6 +160,8 @@ require __DIR__ . '/SiteSource.php';
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
 require __DIR__ . '/WpImport.php';
+// WebGenEngine's own updates, signed (updates.md).
+require __DIR__ . '/Updates.php';
 // Old addresses sent on to where their pages are now (redirects.md).
 require __DIR__ . '/Redirects.php';
 // A block theme's header and footer made the site's drafts (theme-import.md §11).
@@ -173,6 +185,7 @@ use WebGenEngine\Server\SiteAdmin;
 use WebGenEngine\Server\SiteSource;
 use WebGenEngine\Server\Smtp;
 use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Updates;
 use WebGenEngine\Server\WpImport;
 use WebGenEngine\Server\WpThemeParts;
 use WebGenEngine\Source\SourceFormat;
@@ -197,14 +210,23 @@ $refuse = static function (string $why) use ($cli): bool {
     return true;
 };
 
-// The settings: WGE_HOME/settings.php when index.php named the folder (a rental server), else the environment.
+// The settings: WGE_HOME/settings.php when index.php named the folder (a rental server), else the
+// environment. After an update, WGE_HOME is a version kept in WebGenEngine's folder ($kit), where
+// settings.php and the data stay (updates.md §4).
 $home = defined('WGE_HOME') ? (string) constant('WGE_HOME') : null;
+$kit = $home === null ? null : Updates::kitOf($home);
 $file = [];
-if ($home !== null) {
-    $file = is_file($home . '/settings.php') ? (static fn (string $f): mixed => require $f)($home . '/settings.php') : null;
+if ($kit !== null) {
+    $file = is_file($kit . '/settings.php') ? (static fn (string $f): mixed => require $f)($kit . '/settings.php') : null;
     if (!is_array($file)) {
         return $refuse('settings.php must return the settings as an array');
     }
+}
+// The updater's trial of this version (updates.md §5): the data and the site are copies, in folders
+// of the check's own, never the site's.
+$check = $cli && $home !== null && ($args[0] ?? '') === '--self-check' ? [(string) ($args[1] ?? ''), (string) ($args[2] ?? '')] : null;
+if ($check !== null && (count($args) !== 3 || !is_dir($check[0]) || !is_dir($check[1]))) {
+    return $refuse('usage: php index.php --self-check <data folder> <site folder> (the updater runs it)');
 }
 $setting = static function (string $key, string $env) use ($home, $file): string {
     $value = $home !== null ? ($file[$key] ?? '') : getenv($env);
@@ -212,8 +234,14 @@ $setting = static function (string $key, string $env) use ($home, $file): string
 };
 
 $packages = dirname(__DIR__);
-$data = $setting('data', 'WGE_DATA') ?: ($home !== null ? $home . '/data' : __DIR__ . '/data');
-$site = $setting('siteDir', 'WGE_SITE_DIR') ?: ($home !== null ? '' : $data . '/site');
+$dataSetting = $setting('data', 'WGE_DATA');
+// settings.php's data as a relative path: from WebGenEngine's folder, as the guard in index.php reads
+// it (updates.md §6), never from wherever PHP runs (cron and the web run from different folders).
+if ($check === null && $home !== null && $kit !== null && $dataSetting !== '' && preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $dataSetting) !== 1) {
+    $dataSetting = $kit . '/' . $dataSetting;
+}
+$data = $check[0] ?? ($dataSetting ?: ($kit !== null ? $kit . '/data' : __DIR__ . '/data'));
+$site = $check[1] ?? ($setting('siteDir', 'WGE_SITE_DIR') ?: ($home !== null ? '' : $data . '/site'));
 if ($site === '') {
     return $refuse('settings.php: siteDir, the folder the published pages are written to, is needed');
 }
@@ -230,7 +258,7 @@ $secondFactor = $setting('secondFactor', 'WGE_SECOND_FACTOR') ?: 'required';
 if (!in_array($secondFactor, ['required', 'optional'], true)) {
     return $refuse('secondFactor (WGE_SECOND_FACTOR) must be "required" or "optional"');
 }
-$skip = array_values(array_filter([$home, $data, $home !== null && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null]));
+$skip = array_values(array_unique(array_filter([$kit, $home, $data, $home !== null && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null])));
 // The site in the editor's own public folder would put the site's .htaccess block in place of the
 // editor's, and index.php would be refused from then on (§8.1): the site needs a folder of its own.
 $siteReal = realpath($site);
@@ -355,6 +383,18 @@ if (!is_bool($daily)) {
 }
 // site.json goes with theme.json and types.json into each backup (site-settings.md §6).
 $backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), daily: $daily, settingsFile: SiteAdmin::FILE);
+// WebGenEngine's own updates, signed (updates.md): only a rental server's kit, run through its
+// index.php (whose one line names the program); cron switches, and tries a version first with the
+// command line's PHP. Not in the updater's own trial of a version.
+$autoUpdate = $file['autoUpdate'] ?? 'patch';
+$autoUpdate = $autoUpdate === true ? 'patch' : ($autoUpdate === false ? 'off' : $autoUpdate);
+if ($home !== null && !in_array($autoUpdate, Updates::POLICIES, true)) {
+    return $refuse('settings.php: autoUpdate must be "patch", "all", "manual" or "off"');
+}
+$indexFile = realpath((string) (get_included_files()[0] ?? ''));
+$updates = $kit !== null && $check === null
+    ? new Updates($kit, $home, $indexFile !== false && basename($indexFile) === 'index.php' ? $indexFile : null, $data, $autoUpdate, backups: $backups, php: $cli ? PHP_BINARY : null)
+    : null;
 // The e-mail notices wait here until the answer is out, and are sent then (mail.md §22): a visitor's
 // message, a sign-in or a request to publish is answered without waiting for the mail server. The
 // command line has no one waiting for an answer: there, they are sent at once.
@@ -379,7 +419,13 @@ if (is_string($opened)) {
 $script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIPT_FILENAME']) : false;
 // publicServed: the public folder as the request reached it (not made real), for the folders above
 // as Apache walks them; cron's check from the command line takes the last request's (Integrity).
-$integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site, db: $db, siteCompared: $siteHtaccess !== false, publicServed: !$cli && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null) : null;
+// After an update the list is the running version's, whose signed manifest names it; every program
+// folder kept in WebGenEngine's folder is compared with its own (updates.md §7). The running version's
+// trial.json is the one the updater's switch wrote, or told of.
+$integrity = $kit !== null ? new Integrity($kit, $script === false ? null : dirname($script), $data, $site, db: $db, siteCompared: $siteHtaccess !== false,
+    publicServed: !$cli && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null,
+    program: $home === $kit ? null : $home, signed: static fn (string $folder, string $list): ?bool => Updates::listSigned($folder, $list, Updates::KEYS),
+    trial: $updates === null ? null : $updates->switchedTrial(...)) : null;
 // Passkeys where the site is apart, or where the operator said so (passkey.md §2.4): the security
 // status says when they are on although the site shares the editor's origin.
 $sameOriginPasskeys = $setting('sameOriginPasskeys', 'WGE_SAME_ORIGIN_PASSKEYS') === '1';
@@ -398,19 +444,30 @@ $security = new Security($accounts, $cron, $backups, $integrity, [
     'redirectLines' => static fn (): array => $api->redirectLines(),
     'passphraseFile' => $data . '/' . Standalone::PASSPHRASE_FILE,
     'documentRoot' => $_SERVER['DOCUMENT_ROOT'] ?? null,
-    'home' => $home ?? $packages,
+    'home' => $kit ?? $packages,
     'data' => $data,
+    // The updates' item (updates.md §8): a rental server's kit only.
+    'updates' => $updates === null ? null : $updates->item(...),
 ], db: $db);
+// The updater's trial of this version (updates.md §5): it loaded, opened the copy of the data, and
+// writes the published pages into the check's own folder. Nothing else is done.
+if ($check !== null) {
+    $ids = $api->rebuildSite();
+    $forms?->writePages();
+    fwrite(STDOUT, 'wge: self-check ok ' . Updates::VERSION . ' (' . count($ids) . " published pages written)\n");
+    exit(0);
+}
 if ($cli && ($args[0] ?? '') === '--cron') {
     // A restore the server stopped before the site's folder agreed is settled first (operations.md §3.2).
-    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security): array {
+    $report = $cron->run($api, static function () use ($api, $backups, $notices, $security, $updates): array {
         $done = $api->finishRestore() + $backups->cronStep();
         // The forms' messages that waited for the hour's e-mail notices, told of together (mail.md §4.3).
         $told = $notices?->cronStep() ?? [];
         $errors = array_merge($done['errors'] ?? [], $told['errors'] ?? []);
         // WebGenEngine's own files, once a day: how many findings (or what stopped the check), in the
         // record only (no output). It never throws, so the backup and the notices above are recorded.
-        return ($errors === [] ? [] : ['errors' => $errors]) + $done + $told + $security->cronStep();
+        // Then WebGenEngine's own updates (updates.md §6): the same, never throwing, in the record only.
+        return ($errors === [] ? [] : ['errors' => $errors]) + $done + $told + $security->cronStep() + ($updates?->cronStep() ?? []);
     });
     // Another run holds the lock: it does the work.
     if ($report === null) {
@@ -424,6 +481,20 @@ if ($cli && ($args[0] ?? '') === '--cron') {
         fwrite(STDERR, 'wge: ' . $error . "\n");
     }
     exit(($report['errors'] ?? []) === [] ? 0 : 1);
+}
+// WebGenEngine's own updates from the command line (updates.md §6): now, whatever autoUpdate says.
+if ($cli && in_array($args[0] ?? '', ['--update', '--rollback'], true)) {
+    if ($updates === null || count($args) !== 1) {
+        $refuse('--update and --rollback are for a rental server\'s kit, run through its index.php (php <public folder>/index.php --update)');
+    }
+    $done = $args[0] === '--update' ? $updates->now() : $updates->rollback(Updates::VERSION, '#command-line');
+    if (!$done['ok']) {
+        $refuse(($args[0] === '--update' ? 'no update: ' : 'no rollback: ') . $done['reason'] . (isset($done['output']) ? "\n" . $done['output'] : ''));
+    }
+    fwrite(STDOUT, $args[0] === '--update'
+        ? 'wge: switched to ' . $done['version'] . ' (on trial until cron keeps it)' . (isset($done['selfCheck']) ? '; it could not be tried first here' : '') . "\n"
+        : 'wge: back to ' . $done['to'] . "\n");
+    exit(0);
 }
 // The site's posts and pages from a WordPress export, as drafts (wp-import.md).
 $wpImport = new WpImport($db, $api, $format, $timeZone);
@@ -490,7 +561,7 @@ if ($cli && ($args[0] ?? '') === '--accept-htaccess') {
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file> or --accept-htaccess public|site|site-configs|above');
+    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file>, --accept-htaccess public|site|site-configs|above, --update or --rollback');
 }
 // The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added, sent once
 // the answer is out (§22).
@@ -510,7 +581,7 @@ $standalone = new Standalone(
     // Plugins' scripts only where the site is on an origin of its own, or where the operator said so (§8.3).
     viewerScripts: $viewerScripts,
     passphraseFile: $data . '/' . Standalone::PASSPHRASE_FILE,
-    probes: $accounts->hasUsers() ? [] : probes($data, $home ?? $packages),
+    probes: $accounts->hasUsers() ? [] : probes($data, $kit ?? $packages),
     siteHtaccess: $siteHtaccess,
     siteHtaccessSkip: $skip,
     forms: $forms,
@@ -534,6 +605,8 @@ $standalone = new Standalone(
     passkeys: new Passkeys($db, $accounts, onAdded: Passkeys::noticeBy($people), allowed: $passkeysAllowed),
     // The site's source as a zip (site-export.md): its settings as served, as site.json says them.
     siteSource: new SiteSource($api, $db, $format, $opened['data'], $site, $data, SiteAdmin::merged($operator, SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE)), $siteUrl, $timeZone),
+    // WebGenEngine's own updates (updates.md §9), a rental server's kit only.
+    updates: $updates,
     // A block theme's header and footer as drafts of the site's, admins only (theme-import.md §11).
     themeParts: new WpThemeParts($db, $api, $format),
 );
