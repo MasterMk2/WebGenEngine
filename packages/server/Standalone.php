@@ -119,6 +119,9 @@ final class Standalone
         // Taking a WordPress export in (WpImport, wp-import.md §6): many pages made from someone else's file, so admins only.
         ['GET', '#^/api/import(?:/runs/[0-9]{1,9})?$#D', 'admin'],
         ['POST', '#^/api/import$#D', 'admin'],
+        // A block theme's header and footer made the site's drafts (WpThemeParts, theme-import.md §11): as the export, admins only.
+        ['GET', '#^/api/import/theme-parts$#D', 'admin'],
+        ['POST', '#^/api/import/theme-parts$#D', 'admin'],
         // The security status and WebGenEngine's own files (Security.php, security-status.md): admins
         // only. Moving a file aside and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/security(?:/summary)?$#D', 'admin'],
@@ -278,6 +281,8 @@ final class Standalone
         private readonly ?Notices $notices = null,
         /** Signing in with a passkey, and one's own (passkey.md); null: those ways are not here */
         private readonly ?Passkeys $passkeys = null,
+        /** A block theme's header and footer made the site's drafts (theme-import.md §11); null: that way answers 404 */
+        private readonly ?WpThemeParts $themeParts = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -590,6 +595,14 @@ final class Standalone
             if ($problem !== null) {
                 return self::json(422, ['ok' => false] + $problem);
             }
+        }
+        // A block theme's header and footer: checked, or made the site's drafts (theme-import.md §11).
+        if ($target === '/api/import/theme-parts') {
+            if ($this->themeParts === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            [$status, $reply] = $this->themeParts->handle($method, $body, $headers);
+            return self::json($status, $reply);
         }
         // A WordPress export: checked, or taken in as drafts (wp-import.md §6).
         if ($target === '/api/import' || str_starts_with($target, '/api/import/')) {

@@ -6,7 +6,9 @@
 // the schema; what it refuses becomes plain text. Pictures are never fetched: each becomes the
 // editor's placeholder photo, its old address kept in a comment and in the report. What cannot be
 // made a component is kept as an Html box (sanitized here, and again when published) or left out,
-// and every such place is said in the notes, with the heading it is under.
+// and every such place is said in the notes, with the heading it is under. A block theme's header
+// and footer (parts/*.html) are made the same way by part() (theme-import.md §11), with the theme's
+// own blocks as WGE has them: the site's name, a menu of the site's pages, a group's row.
 
 declare(strict_types=1);
 
@@ -97,6 +99,22 @@ final class WpContent
         'invalid' => '部品の決まりに合わなかった所を、文字だけにしました',
         'more' => 'ほかにも修正が必要な箇所があります（多すぎるため省きました）',
         'unread-block' => 'WordPress のブロックの区切りとして読めない所があります。そこから後の文や画像が抜けているかもしれないので、WordPress の元の記事と比べてください',
+        // A theme's header and footer (theme-import.md §11): what part() says.
+        'theme-logo' => 'サイトのロゴはインポートしていません。ロゴの画像をアップロードし、画像の部品で追加してください',
+        'theme-tagline' => 'キャッチフレーズは WebGenEngine の設定に無いため、インポートしていません。必要なら文章で追加してください',
+        'theme-no-name' => 'サイト名が決まっていないため、仮の名前を入れました。「サイト設定」でサイト名を決め、この文字も変更してください',
+        'theme-nav' => 'WordPress のメニューの中身はテーマのファイルに無いため、このサイトのページからメニューを作成しました。項目と順番を確認してください',
+        'theme-nav-many' => 'ページが多いため、メニューには最初のページだけを入れました。ほかのページは編集画面で追加できます',
+        'theme-nav-link' => 'このサイトのページに対応できなかったメニューの項目は、削除しました',
+        'theme-nav-empty' => '項目がこのサイトのページに 1 つも対応しなかったメニューは、作成していません',
+        'theme-nav-none' => 'このサイトにはメニューに入れるページがないため、メニューは作成していません。ページを作成してから、編集画面でメニューを追加してください',
+        'theme-submenu' => 'サブメニューは、1 段のメニューにまとめました',
+        'theme-link' => 'このサイトのページに対応できなかったリンクは、リンクを解除して文字だけ残しました',
+        'theme-social' => 'ソーシャルアイコンは、文字のリンクにしました',
+        'theme-color' => 'この背景色は WebGenEngine の色に対応できなかったため、インポートしていません',
+        'theme-part-missing' => '中で使われているパーツのファイルがないため、その部分はインポートしていません。parts フォルダの .html も一緒に選択してください',
+        'theme-pattern-missing' => '中で使われているパターンのファイルがないため、その部分はインポートしていません。patterns フォルダの .php も一緒に選択してください',
+        'theme-php' => 'パターンの中の PHP の処理は実行せず、取り除きました。その場所の文やリンクを確認してください',
     ];
 
     /** Block-editor blocks that keep no HTML and say nothing of it (§4.2). */
@@ -114,8 +132,27 @@ final class WpContent
      * unclosed delimiters took seconds).
      */
     private const DELIMITER = '/<!--\s+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)\s+(?P<attrs>{(?:(?:[^}-]+|-(?!-)|}+(?=})|(?!}\s+\/?-->)(?!--).)*+)?}\s+)?(?P<void>\/)?-->/s';
+    /**
+     * Where a theme's links and pictures are read from (part()): a name that is no one's (RFC 2606), so
+     * that a link written from the root ("/about/") is told from one to another site, and never fetched.
+     */
+    public const THEME_BASE = 'https://theme.invalid';
+    /** A theme's colours by the name of their slug, as WGE's section backgrounds (as wp-theme-core.mjs names the roles). */
+    private const THEME_BACKGROUNDS = [
+        'base' => 'none', 'background' => 'none', 'white' => 'none',
+        'contrast' => 'inverse', 'foreground' => 'inverse', 'black' => 'inverse', 'dark' => 'inverse',
+        'primary' => 'primary', 'accent' => 'primary', 'accent-1' => 'primary', 'secondary' => 'primary',
+        'base-2' => 'subtle', 'tertiary' => 'subtle', 'subtle' => 'subtle', 'light' => 'subtle', 'surface' => 'subtle',
+    ];
+    /** WordPress's spacing presets by slug, as WGE's spaces (theme-import.md §3.3's steps). */
+    private const THEME_GAPS = ['0' => 'none', '10' => 'xs', '20' => 'xs', '30' => 'sm', '40' => 'md', '50' => 'lg', '60' => 'xl', '70' => '2xl', '80' => '2xl'];
+    /** Items of one menu at most. */
+    private const MAX_NAV = 20;
+    /** The social services' names, as their links say them (the rest as WordPress names them). */
+    private const SOCIAL = ['x' => 'X', 'twitter' => 'X', 'facebook' => 'Facebook', 'instagram' => 'Instagram', 'youtube' => 'YouTube', 'line' => 'LINE', 'tiktok' => 'TikTok', 'threads' => 'Threads', 'bluesky' => 'Bluesky', 'mastodon' => 'Mastodon', 'github' => 'GitHub', 'linkedin' => 'LinkedIn', 'pinterest' => 'Pinterest', 'mail' => 'メール', 'feed' => 'RSS'];
+
     /** The block-level tags of WordPress's wpautop. */
-    private const AUTOP_BLOCKS = '(?:table|thead|tfoot|caption|col|colgroup|tbody|tr|td|th|div|dl|dd|dt|ul|ol|li|pre|form|map|area|blockquote|address|math|style|p|h[1-6]|hr|fieldset|legend|section|article|aside|hgroup|header|footer|nav|figure|figcaption|details|menu|summary)';
+    private const AUTOP_BLOCKS ='(?:table|thead|tfoot|caption|col|colgroup|tbody|tr|td|th|div|dl|dd|dt|ul|ol|li|pre|form|map|area|blockquote|address|math|style|p|h[1-6]|hr|fieldset|legend|section|article|aside|hgroup|header|footer|nav|figure|figcaption|details|menu|summary)';
 
     /** @var array<string, list<string>> each component's excludes (schema.json) */
     private array $excludes = [];
@@ -143,6 +180,26 @@ final class WpContent
     /** Over all the pages made with this converter (one file's): never set back. */
     private int $fileExpanded = 0;
     private int $fileExpansions = 0;
+    /**
+     * A theme's part being made (part()), null for a post or a page: the site's name and pages, the
+     * theme's parts and patterns the file may use, and which part this is.
+     *
+     * @var array{area: string, siteName: string, home: ?string, pages: list<array{href: string, title: string, key: string}>, menu: list<array{href: string, words: string}>, more: int, parts: array<string, array{markup: string, php: list<string>}>, patterns: array<string, array{markup: string, php: list<string>}>, self: string}|null
+     */
+    private ?array $theme = null;
+    /** Where the blocks go in the page made: its Section's Stack for a post or a page, its Section for a theme's part. */
+    private array $placeAt = [0, 0];
+    /** @var array<string, true> the theme's parts and patterns being expanded now */
+    private array $expandingTheme = [];
+    /** The section's background a theme's part takes from its outermost group, or null. */
+    private ?string $sectionBackground = null;
+    /** The pattern or part ("pattern:slug") a theme's part is only, whose outermost group gives the section's background. */
+    private ?string $outerKey = null;
+    /** Menus made in this part, and whether one was made from the site's pages already. */
+    private int $navs = 0;
+    private bool $pagesNav = false;
+    /** @var array<string, true> notes said once in a part */
+    private array $saidOnce = [];
 
     public function __construct(
         private readonly SourceFormat $format,
@@ -203,19 +260,7 @@ final class WpContent
      */
     public function page(string $title, string $content, string $width, ?array $featured, string $pageUrl, int $itemId): array
     {
-        $this->notes = [];
-        $this->dropped = 0;
-        $this->images = [];
-        $this->near = '';
-        $this->side = [];
-        $this->expanding = [];
-        $this->deepSaid = false;
-        $this->expanded = 0;
-        $this->expansions = 0;
-        $this->elements = 0;
-        $this->nonce = bin2hex(random_bytes(6));
-        $this->pageUrl = $pageUrl;
-        $this->itemId = $itemId;
+        $this->begin($pageUrl, $itemId);
 
         $content = str_replace(["\r\n", "\r"], "\n", $content);
         $blocks = [];
@@ -229,41 +274,126 @@ final class WpContent
 
         $heading = ['type' => 'Heading', 'props' => ['level' => '1'], 'children' => [['type' => 'text', 'value' => $title]]];
         $page = static fn (array $children): array => ['type' => 'Section', 'props' => ['padding' => 'lg', 'width' => $width], 'children' => [['type' => 'Stack', 'props' => ['gap' => 'md'], 'children' => $children]]];
-        // All in one insert, checked once (inserting one by one takes time with the square of their number).
-        $doc = $this->format->parse('');
-        $oneByOne = false;
+        [$doc, $oneByOne] = $this->made($page, [$heading], $blocks);
+        return $this->finished($doc, $oneByOne);
+    }
+
+    /**
+     * A theme's header or footer ($area "header" or "footer"; theme-import.md §11), from a part's block
+     * markup: its blocks in a Section (the header's after a skip link), the theme's blocks as WGE has
+     * them (the site's name, a menu of its pages, a group's row), what the part uses of the theme's
+     * other parts and patterns put in. Notes and pictures as page() says them.
+     *
+     * @param array{siteName: string, home: ?string, pages: list<array{href: string, title: string, key: string}>, menu: list<array{href: string, words: string}>, more: int, parts: array<string, array{markup: string, php: list<string>}>, patterns: array<string, array{markup: string, php: list<string>}>, self: string} $theme
+     * @return array{source: string, notes: list<array{kind: string, message: string, detail: string, near: string}>, images: list<array{url: string, alt: string, where: string, near: string}>, oneByOne: bool, empty: bool}
+     */
+    public function part(string $content, string $area, array $theme): array
+    {
+        $this->begin('', 0);
+        $this->theme = ['area' => $area === 'footer' ? 'footer' : 'header'] + $theme;
+        $this->placeAt = [0];
+        $this->expandingTheme = [$theme['self'] => true];
         try {
-            $this->format->insert($doc, [], 0, $page([$heading, ...$blocks]));
+            $html = $this->toHtml(str_replace(["\r\n", "\r"], "\n", $content));
+            $blocks = trim($html) !== '' ? $this->convert($html) : [];
+            $props = ['padding' => $this->theme['area'] === 'header' ? 'sm' : 'md'];
+            if ($this->sectionBackground !== null && $this->sectionBackground !== 'none') {
+                $props['background'] = $this->sectionBackground;
+            }
+            $section = static fn (array $children): array => ['type' => 'Section', 'props' => $props, 'children' => $children];
+            [$doc, $oneByOne] = $this->made($section, [], $blocks);
+            // The header's first: a link past it to the page's own content, as the starting sets' (patterns.md §3).
+            if ($this->theme['area'] === 'header') {
+                $this->format->insert($doc, [], 0, ['type' => 'SkipLink', 'children' => [['type' => 'text', 'value' => '本文へ移動']]]);
+            }
+            return $this->finished($doc, $oneByOne) + ['empty' => array_filter($blocks, static fn (array $b): bool => $b['type'] !== 'comment') === []];
+        } finally {
+            $this->theme = null;
+            $this->placeAt = [0, 0];
+            $this->expandingTheme = [];
+        }
+    }
+
+    /** The state of one page made set back. */
+    private function begin(string $pageUrl, int $itemId): void
+    {
+        $this->notes = [];
+        $this->dropped = 0;
+        $this->images = [];
+        $this->near = '';
+        $this->side = [];
+        $this->expanding = [];
+        $this->deepSaid = false;
+        $this->expanded = 0;
+        $this->expansions = 0;
+        $this->elements = 0;
+        $this->nonce = bin2hex(random_bytes(6));
+        $this->pageUrl = $pageUrl;
+        $this->itemId = $itemId;
+        $this->theme = null;
+        $this->placeAt = [0, 0];
+        $this->expandingTheme = [];
+        $this->sectionBackground = null;
+        $this->outerKey = null;
+        $this->navs = 0;
+        $this->pagesNav = false;
+        $this->saidOnce = [];
+    }
+
+    /**
+     * The document of $blocks in the page's container ($wrap of the blocks, after $first), all in one
+     * insert checked once (inserting one by one takes time with the square of their number). Refused,
+     * each block is checked alone and made to fit, then all go in again; refused together, one by one.
+     *
+     * @return array{0: Document, 1: bool} the document, and whether its blocks went in one by one
+     */
+    private function made(\Closure $wrap, array $first, array $blocks): array
+    {
+        $doc = $this->format->parse('');
+        try {
+            $this->format->insert($doc, [], 0, $wrap([...$first, ...$blocks]));
+            return [$doc, false];
         } catch (EditError $refused) {
             if ($refused->errorCode === 'E_TOO_MANY') {
                 throw new ContentTooBig('too-many');
             }
-            // Something refused: each block checked alone in a page of the same shape, what is refused
-            // made to fit (a container's blocks, or its words), then all in one insert again.
-            $fitted = [];
-            foreach ($blocks as $block) {
-                array_push($fitted, ...$this->fitted($block, $page, $heading));
-            }
-            $doc = $this->format->parse('');
-            try {
-                $this->format->insert($doc, [], 0, $page([$heading, ...$fitted]));
-            } catch (EditError $again) {
-                if ($again->errorCode === 'E_TOO_MANY') {
-                    throw new ContentTooBig('too-many');
-                }
-                // Refused together, not alone (a rule over the whole page): one by one, for few blocks only.
-                if (count($blocks) > self::MAX_ONE_BY_ONE) {
-                    throw new \RuntimeException('a page refused as a whole, of too many blocks to put in one by one');
-                }
-                $oneByOne = true;
-                $doc = $this->format->parse('');
-                $this->format->insert($doc, [], 0, $page([$heading]));
-                $at = 1;
-                foreach ($blocks as $block) {
-                    $this->place($doc, $block, $at);
-                }
+        }
+        // Something refused: each block checked alone in a page of the same shape, what is refused
+        // made to fit (a container's blocks, or its words), then all in one insert again.
+        $alone = static fn (array $block): array => $wrap([...$first, $block]);
+        $fitted = [];
+        foreach ($blocks as $block) {
+            array_push($fitted, ...$this->fitted($block, $alone));
+        }
+        $doc = $this->format->parse('');
+        try {
+            $this->format->insert($doc, [], 0, $wrap([...$first, ...$fitted]));
+            return [$doc, false];
+        } catch (EditError $again) {
+            if ($again->errorCode === 'E_TOO_MANY') {
+                throw new ContentTooBig('too-many');
             }
         }
+        // Refused together, not alone (a rule over the whole page): one by one, for few blocks only.
+        if (count($blocks) > self::MAX_ONE_BY_ONE) {
+            throw new \RuntimeException('a page refused as a whole, of too many blocks to put in one by one');
+        }
+        $doc = $this->format->parse('');
+        $this->format->insert($doc, [], 0, $wrap($first));
+        $at = count($first);
+        foreach ($blocks as $block) {
+            $this->place($doc, $block, $at);
+        }
+        return [$doc, true];
+    }
+
+    /**
+     * The page's source, checked: within what the parser reads, and read back as it was written.
+     *
+     * @return array{source: string, notes: list<array>, images: list<array>, oneByOne: bool}
+     */
+    private function finished(Document $doc, bool $oneByOne): array
+    {
         $source = $this->format->serializeCanonical($doc);
         // Longer than the parser reads (schema.json's limits, Api's MAX_SOURCE): not made, said as too long.
         if (strlen($source) > $this->format->schema()['limits']['bytes']) {
@@ -284,12 +414,13 @@ final class WpContent
      * container's blocks each made to fit (deeper than the format reads, its outer level goes and
      * it is said), or its words (said). Past the parts a page may have, the page is not made.
      *
+     * @param \Closure(array): array $alone the page of the same shape with only this block
      * @return list<array>
      */
-    private function fitted(array $block, \Closure $page, array $heading): array
+    private function fitted(array $block, \Closure $alone): array
     {
         try {
-            $this->format->insert($this->format->parse(''), [], 0, $page([$heading, $block]));
+            $this->format->insert($this->format->parse(''), [], 0, $alone($block));
             return [$block];
         } catch (EditError $e) {
             if ($e->errorCode === 'E_TOO_MANY') {
@@ -307,7 +438,7 @@ final class WpContent
                 if (in_array($this->kinds[$child['type']] ?? '', ['text'], true) && isset($this->children[$block['type']])) {
                     $child = ['type' => 'Text', 'children' => $child['children'] ?? []];
                 }
-                array_push($out, ...$this->fitted($child, $page, $heading));
+                array_push($out, ...$this->fitted($child, $alone));
             }
             return $out;
         }
@@ -322,6 +453,9 @@ final class WpContent
     private function toHtml(string $content): string
     {
         $tree = $this->parseBlocks($content);
+        if ($this->theme !== null) {
+            $this->takeBackground($tree);
+        }
         if (array_filter($tree, static fn (array $b): bool => $b['name'] !== null) === []) {
             $this->classic = true;
             return self::autop($this->shortcodes(str_replace('<!--nextpage-->', $this->placeholder('nextpage', ''), $content)));
@@ -432,6 +566,10 @@ final class WpContent
         if ($name === null) {
             return $inner();
         }
+        // A theme's part: its own blocks (the site's name, a menu, a row) as WGE has them.
+        if ($this->theme !== null && ($html = $this->themeBlock($block, $expand)) !== null) {
+            return $html;
+        }
         switch ($name) {
             case 'core/html':
                 return $this->placeholder('html', $inner());
@@ -473,6 +611,448 @@ final class WpContent
             return in_array($name, self::STATIC, true) ? '' : $this->placeholder('note', 'dynamic', $name);
         }
         return $html;
+    }
+
+    // ------------------------------------------------------------ a theme's parts (theme-import.md §11)
+
+    /**
+     * A theme's own block as HTML for later (placeholders the walk reads), or null for any other: the
+     * site's name, its logo and tagline (said), a menu and the site's pages, social links, another part
+     * or a pattern put in, and a group (its row or column kept; its background said where the section
+     * did not take it).
+     */
+    private function themeBlock(array $block, int $expand): ?string
+    {
+        $a = $block['attrs'];
+        switch ($block['name']) {
+            case 'core/site-title':
+                return $this->placeholder('theme', 'site-title', ($a['isLink'] ?? true) === false ? 'text' : 'link');
+            case 'core/site-logo':
+                return $this->placeholder('note', 'theme-logo');
+            case 'core/site-tagline':
+                return $this->placeholder('note', 'theme-tagline');
+            case 'core/navigation':
+                return $this->placeholder('theme', 'navigation', (string) json_encode($this->navOf($block), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+            case 'core/page-list':
+                return $this->placeholder('theme', 'navigation', (string) json_encode(['items' => [], 'pages' => true, 'label' => '', 'notes' => []]));
+            case 'core/social-links':
+                return $this->placeholder('theme', 'social', (string) json_encode($this->socialOf($block), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+            case 'core/template-part':
+                return $this->expandTheme('part', is_string($a['slug'] ?? null) ? $a['slug'] : '', $expand);
+            case 'core/pattern':
+                return $this->expandTheme('pattern', is_string($a['slug'] ?? null) ? $a['slug'] : '', $expand);
+            case 'core/group':
+                $html = '';
+                foreach ($block['inner'] as $x) {
+                    $html .= is_string($x) ? $x : $this->blockHtml($x, $expand);
+                }
+                $background = self::backgroundOf($a);
+                $said = $background === null ? '' : $this->placeholder('note', 'theme-color', $background[1]);
+                $layout = self::layoutOf($a);
+                return $said . ($layout === null ? $html : $this->placeholder('group', (string) json_encode($layout), '', $html));
+        }
+        return null;
+    }
+
+    /**
+     * What a theme's part or pattern ($kind) holds, put in its place as HTML (MAX_EXPAND deep at most,
+     * never inside itself, counted as reusable blocks are), or a note that it was not chosen. What PHP a
+     * pattern had is said where it is put.
+     */
+    private function expandTheme(string $kind, string $slug, int $expand): string
+    {
+        $found = $this->theme[$kind === 'part' ? 'parts' : 'patterns'][$slug] ?? null;
+        $key = $kind . ':' . $slug;
+        $missing = $kind === 'part' ? 'theme-part-missing' : 'theme-pattern-missing';
+        if ($found === null) {
+            return $this->placeholder('note', $missing, $slug);
+        }
+        if (isset($this->expandingTheme[$key]) || $expand >= self::MAX_EXPAND) {
+            return $this->placeholder('note', $missing, $slug . '（入れ子が深すぎるか、自分自身を使っています）');
+        }
+        if (++$this->expansions > self::MAX_EXPANSIONS) {
+            throw new ContentTooBig('too-big');
+        }
+        if (++$this->fileExpansions > self::MAX_EXPANSIONS_FILE) {
+            throw new ContentTooBig('too-big-file');
+        }
+        $this->grow(strlen($found['markup']));
+        $this->expandingTheme[$key] = true;
+        $html = '';
+        foreach (array_values(array_unique($found['php'])) as $snippet) {
+            $html .= $this->placeholder('note', 'theme-php', $slug . ': ' . $snippet);
+        }
+        $tree = $this->parseBlocks(str_replace(["\r\n", "\r"], "\n", $found['markup']));
+        // The part was only this pattern (a theme of WordPress 6.5 on): the section's background is in it.
+        if ($this->outerKey === $key) {
+            $this->outerKey = null;
+            $this->takeBackground($tree);
+        }
+        foreach ($tree as $b) {
+            $html .= $b['name'] === null && trim(strip_tags($b['inner'][0] ?? '')) !== '' ? self::autop($b['inner'][0]) : $this->blockHtml($b, $expand + 1);
+        }
+        unset($this->expandingTheme[$key]);
+        return $html;
+    }
+
+    /**
+     * The section's background from the outermost groups that hold everything of the part (the first of
+     * them that has one, as WGE's section colours name it), taken off that group so that it is not said
+     * again; a part that is a pattern or another part only, from its first blocks when it is put in.
+     *
+     * @param list<array|string> $items blocks (and the HTML between them)
+     */
+    private function takeBackground(array &$items): void
+    {
+        $only = null;
+        foreach ($items as $k => $x) {
+            $shown = is_array($x) ? ($x['name'] !== null || trim(strip_tags(implode('', array_filter($x['inner'], 'is_string')))) !== '') : trim(strip_tags($x)) !== '';
+            if (!$shown) {
+                continue;
+            }
+            if ($only !== null) {
+                return;
+            }
+            $only = $k;
+        }
+        if ($only === null || !is_array($items[$only])) {
+            return;
+        }
+        $block = $items[$only];
+        if (in_array($block['name'], ['core/pattern', 'core/template-part'], true)) {
+            $slug = $block['attrs']['slug'] ?? null;
+            $this->outerKey = is_string($slug) ? ($block['name'] === 'core/pattern' ? 'pattern:' : 'part:') . $slug : null;
+            return;
+        }
+        if ($block['name'] !== 'core/group') {
+            return;
+        }
+        $background = self::backgroundOf($block['attrs']);
+        if ($background === null) {
+            $this->takeBackground($items[$only]['inner']);
+            return;
+        }
+        $section = $background[0] === 'slug' ? (self::THEME_BACKGROUNDS[$background[1]] ?? null) : null;
+        if ($section !== null) {
+            $this->sectionBackground = $section;
+            unset($items[$only]['attrs']['backgroundColor'], $items[$only]['attrs']['gradient']);
+            if (is_array($items[$only]['attrs']['style']['color'] ?? null)) {
+                unset($items[$only]['attrs']['style']['color']['background'], $items[$only]['attrs']['style']['color']['gradient']);
+            }
+        }
+    }
+
+    /**
+     * A block's background as WordPress keeps it: ["slug", a colour of the theme's palette] or
+     * ["value", what was written (a colour, a gradient)]; null for none.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function backgroundOf(array $a): ?array
+    {
+        $slug = $a['backgroundColor'] ?? null;
+        if (is_string($slug) && trim($slug) !== '') {
+            return preg_match('/^[A-Za-z0-9_-]{1,60}$/D', $slug) === 1 ? ['slug', strtolower($slug)] : ['value', mb_substr(trim(self::utf8($slug)), 0, 60)];
+        }
+        $style = $a['style']['color']['background'] ?? null;
+        if (is_string($style) && trim($style) !== '') {
+            if (preg_match('/^\s*(?:var:preset\|color\|([A-Za-z0-9_-]{1,60})|var\(--wp--preset--color--([A-Za-z0-9_-]{1,60})\))\s*$/D', $style, $m) === 1) {
+                return ['slug', strtolower($m[1] !== '' ? $m[1] : $m[2])];
+            }
+            return ['value', mb_substr(trim(self::utf8($style)), 0, 60)];
+        }
+        if (isset($a['gradient']) || isset($a['style']['color']['gradient'])) {
+            return ['value', 'グラデーション'];
+        }
+        return null;
+    }
+
+    /**
+     * A group's layout as a Stack's attributes when it is a row or a column (WordPress's "flex"), else
+     * null (its blocks are put in as they are, as a post's group). A row wraps whatever it said (WGE's
+     * rows do; one that does not would run off a phone's screen).
+     *
+     * @return array<string, string>|null
+     */
+    private static function layoutOf(array $a): ?array
+    {
+        $layout = $a['layout'] ?? null;
+        if (!is_array($layout) || ($layout['type'] ?? null) !== 'flex') {
+            return null;
+        }
+        $justify = is_string($layout['justifyContent'] ?? null) ? $layout['justifyContent'] : '';
+        if (($layout['orientation'] ?? null) === 'vertical') {
+            $props = ['direction' => 'vertical'];
+            $align = ['left' => 'start', 'center' => 'center', 'right' => 'end', 'stretch' => 'stretch'][$justify] ?? null;
+            if ($align !== null) {
+                $props['align'] = $align;
+            }
+        } else {
+            $props = ['direction' => 'horizontal'];
+            $to = ['center' => 'center', 'right' => 'end', 'space-between' => 'between'][$justify] ?? null;
+            if ($to !== null) {
+                $props['justify'] = $to;
+            }
+            $vertical = is_string($layout['verticalAlignment'] ?? null) ? $layout['verticalAlignment'] : 'center';
+            $props['align'] = ['top' => 'start', 'bottom' => 'end', 'stretch' => 'stretch'][$vertical] ?? 'center';
+        }
+        $gap = $a['style']['spacing']['blockGap'] ?? null;
+        if (is_string($gap) && preg_match('/^\s*(?:var:preset\|spacing\|([0-9]{1,2})|var\(--wp--preset--spacing--([0-9]{1,2})\)|(0)(?:px|rem|em)?)\s*$/D', $gap, $m) === 1) {
+            $space = self::THEME_GAPS[($m[1] ?? '') . ($m[2] ?? '') . ($m[3] ?? '')] ?? null;
+            if ($space !== null) {
+                $props['gap'] = $space;
+            }
+        }
+        return $props;
+    }
+
+    /**
+     * A navigation block's links as the theme wrote them (their words and addresses; a submenu's own
+     * link and then its items), whether it lists the site's pages, its name, and what in it is not a
+     * link (said). MAX_NAV × 5 links read at most.
+     *
+     * @return array{items: list<array{label: string, url: string, home?: bool}>, pages: bool, label: string, notes: list<array{kind: string, detail: string}>}
+     */
+    private function navOf(array $block): array
+    {
+        $out = ['items' => [], 'pages' => false, 'label' => self::label($block['attrs']['ariaLabel'] ?? ''), 'notes' => []];
+        $said = [];
+        $walk = function (array $inner) use (&$walk, &$out, &$said): void {
+            foreach ($inner as $b) {
+                if (!is_array($b) || $b['name'] === null) {
+                    continue;
+                }
+                $a = $b['attrs'];
+                $name = $b['name'];
+                if (in_array($name, ['core/navigation-link', 'core/navigation-submenu', 'core/home-link'], true) && count($out['items']) >= self::MAX_NAV * 5) {
+                    $said['theme-nav-many'] ??= ['kind' => 'theme-nav-many', 'detail' => ''];
+                    continue;
+                }
+                if ($name === 'core/navigation-link' || $name === 'core/navigation-submenu') {
+                    $out['items'][] = ['label' => self::label($a['label'] ?? ''), 'url' => is_string($a['url'] ?? null) ? trim($a['url']) : ''];
+                    if ($name === 'core/navigation-submenu') {
+                        $said['theme-submenu'] ??= ['kind' => 'theme-submenu', 'detail' => ''];
+                        $walk($b['inner']);
+                    }
+                } elseif ($name === 'core/home-link') {
+                    $out['items'][] = ['label' => self::label($a['label'] ?? ''), 'url' => '/', 'home' => true];
+                } elseif ($name === 'core/page-list') {
+                    $out['pages'] = true;
+                } elseif ($name !== 'core/spacer') {
+                    $said['dynamic:' . $name] ??= ['kind' => 'dynamic', 'detail' => $name];
+                }
+            }
+        };
+        $walk($block['inner']);
+        $out['notes'] = array_values($said);
+        return $out;
+    }
+
+    /**
+     * A social links block's links: each one's words (its label, or the service's name) and address.
+     *
+     * @return list<array{label: string, url: string}>
+     */
+    private function socialOf(array $block): array
+    {
+        $links = [];
+        foreach ($block['inner'] as $b) {
+            if (!is_array($b) || $b['name'] !== 'core/social-link' || count($links) >= self::MAX_NAV) {
+                continue;
+            }
+            $a = $b['attrs'];
+            $service = is_string($a['service'] ?? null) ? strtolower(mb_substr($a['service'], 0, 40)) : '';
+            $label = self::label($a['label'] ?? '');
+            $links[] = ['label' => $label !== '' ? $label : (self::SOCIAL[$service] ?? ($service !== '' ? ucfirst($service) : 'リンク')), 'url' => is_string($a['url'] ?? null) ? trim($a['url']) : ''];
+        }
+        return $links;
+    }
+
+    /** A placeholder of a theme's block as components ("site-title", "navigation", "social"). */
+    private function fromTheme(string $what, string $data): array
+    {
+        if ($this->theme === null) {
+            return [];
+        }
+        switch ($what) {
+            case 'site-title':
+                $name = $this->theme['siteName'];
+                if ($name === '') {
+                    $this->noteOnce('theme-no-name');
+                    $name = 'サイト名';
+                }
+                $words = [['type' => 'text', 'value' => $name]];
+                $home = $this->theme['home'];
+                return [['type' => 'Text', 'props' => ['size' => 'lg'], 'children' => $data === 'link' && $home !== null ? [['type' => 'Link', 'props' => ['href' => $home], 'children' => $words]] : $words]];
+            case 'navigation':
+                $nav = json_decode($data, true);
+                return is_array($nav) ? $this->menu($nav) : [];
+            case 'social':
+                $links = json_decode($data, true);
+                return is_array($links) ? $this->social($links) : [];
+        }
+        return [];
+    }
+
+    /**
+     * A menu of the theme's links that go somewhere here (a page of the site, another site, mail);
+     * without one, of the site's pages (WordPress keeps a menu's items in its database, not in the
+     * theme): once in a part, the next such menu said and left out. The header's first menu folds on
+     * a phone, the others are lists; each is named (WordPress's name, or one of WGE's).
+     */
+    private function menu(array $nav): array
+    {
+        foreach ($nav['notes'] ?? [] as $n) {
+            $this->note((string) $n['kind'], (string) $n['detail']);
+        }
+        $links = [];
+        foreach ($nav['items'] ?? [] as $item) {
+            $label = (string) ($item['label'] ?? '');
+            $url = (string) ($item['url'] ?? '');
+            $to = ($item['home'] ?? false) === true ? ($this->theme['home'] === null ? null : [$this->theme['home'], 'トップ']) : $this->menuHref($url, $label);
+            if ($to === null) {
+                $this->note('theme-nav-link', trim($label . ($url !== '' ? '（' . $url . '）' : '')));
+                continue;
+            }
+            $links[] = ['href' => $to[0], 'words' => $label !== '' ? $label : $to[1]];
+        }
+        if (($nav['pages'] ?? false) === true || ($links === [] && !$this->pagesNav)) {
+            $this->pagesNav = true;
+            if ($this->theme['menu'] === []) {
+                $this->noteOnce('theme-nav-none');
+            } else {
+                $this->noteOnce('theme-nav');
+                if ($this->theme['more'] > 0) {
+                    $this->noteOnce('theme-nav-many', 'ほか ' . $this->theme['more'] . ' ページ');
+                }
+                array_push($links, ...$this->theme['menu']);
+            }
+        }
+        $items = [];
+        foreach ($links as $link) {
+            if (isset($items[$link['href']])) {
+                continue;
+            }
+            if (count($items) >= self::MAX_NAV) {
+                $this->noteOnce('theme-nav-many');
+                break;
+            }
+            $items[$link['href']] = ['type' => 'NavLink', 'props' => ['href' => $link['href']], 'children' => [['type' => 'text', 'value' => $link['words'] !== '' ? $link['words'] : $link['href']]]];
+        }
+        if ($items === []) {
+            if (!isset($this->saidOnce['theme-nav-none'])) {
+                $this->note('theme-nav-empty');
+            }
+            return [];
+        }
+        $first = $this->navs === 0;
+        $this->navs++;
+        $label = (string) ($nav['label'] ?? '');
+        if ($label === '') {
+            $label = ($this->theme['area'] === 'header' ? 'メインメニュー' : 'フッターのメニュー') . ($first ? '' : ' ' . $this->navs);
+        }
+        return [['type' => 'Nav', 'props' => ['aria-label' => $label, 'narrow' => $this->theme['area'] === 'header' && $first ? 'menu' : 'list', 'current' => 'auto'], 'children' => array_values($items)]];
+    }
+
+    /**
+     * Where a menu's link goes here, and the words of the page it is (null: nowhere): a page of the
+     * site at the theme's address ("/about/"), or by the link's words where the theme has none ("#")
+     * or one of its own; mail and another site's address as they are. Never a scheme of script.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function menuHref(string $url, string $label): ?array
+    {
+        $byWords = function () use ($label): ?array {
+            $key = mb_strtolower(self::words($label));
+            foreach ($key === '' ? [] : $this->theme['pages'] as $page) {
+                if (mb_strtolower(self::words($page['title'])) === $key) {
+                    return [$page['href'], $page['title']];
+                }
+            }
+            return null;
+        };
+        if ($url === '' || str_starts_with($url, '#')) {
+            return $byWords();
+        }
+        if (preg_match('/^(?:mailto|tel):/i', $url) === 1) {
+            $clean = self::cleanUrl($url);
+            return $clean === null ? null : [$clean, ''];
+        }
+        if (preg_match('/^([A-Za-z][A-Za-z0-9+.-]*):/', $url, $m) === 1 && !in_array(strtolower($m[1]), ['http', 'https'], true)) {
+            return null;
+        }
+        $abs = $this->resolve($url);
+        if ($abs === null) {
+            return null;
+        }
+        $to = ($this->linkTo)($abs);
+        if ($to !== null) {
+            return [$to, ''];
+        }
+        if ($this->onOldSite($abs)) {
+            return $byWords();
+        }
+        $clean = self::cleanUrl($abs);
+        return $clean === null ? null : [$clean, ''];
+    }
+
+    /** Social links as words that link (WGE has no icons), in a row; those that go nowhere said. */
+    private function social(array $links): array
+    {
+        $out = [];
+        foreach ($links as $link) {
+            $label = (string) ($link['label'] ?? '');
+            $url = (string) ($link['url'] ?? '');
+            $href = null;
+            if (preg_match('#^https?://#i', $url) === 1 || preg_match('/^mailto:/i', $url) === 1) {
+                $abs = str_starts_with(strtolower($url), 'mailto:') ? $url : $this->resolve($url);
+                $href = $abs === null || $this->onOldSite($abs) ? null : self::cleanUrl($abs);
+            }
+            if ($href === null) {
+                $this->note('theme-link', trim($label . ($url !== '' ? '（' . $url . '）' : '')));
+                continue;
+            }
+            $out[] = ['type' => 'Text', 'props' => ['size' => 'sm'], 'children' => [['type' => 'Link', 'props' => ['href' => $href], 'children' => [['type' => 'text', 'value' => $label]]]]];
+        }
+        if ($out === []) {
+            return [];
+        }
+        $this->noteOnce('theme-social');
+        return count($out) === 1 ? $out : [['type' => 'Stack', 'props' => ['direction' => 'horizontal', 'gap' => 'sm'], 'children' => $out]];
+    }
+
+    /** A row or a column of blocks: a Stack, or the block alone when there is one (no box around it). */
+    private function row(array $props, array $children): array
+    {
+        $shown = array_filter($children, static fn (array $c): bool => $c['type'] !== 'comment');
+        return count($shown) <= 1 ? $children : [['type' => 'Stack', 'props' => $props, 'children' => $children]];
+    }
+
+    /** A note said once in a part. */
+    private function noteOnce(string $kind, string $detail = ''): void
+    {
+        if (!isset($this->saidOnce[$kind])) {
+            $this->saidOnce[$kind] = true;
+            $this->note($kind, $detail);
+        }
+    }
+
+    /** A label written in a block's attributes (it may hold HTML) as one line of words, 80 characters at most. */
+    private static function label(mixed $raw): string
+    {
+        if (!is_string($raw)) {
+            return '';
+        }
+        $words = self::words(html_entity_decode(strip_tags(self::utf8($raw)), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $words = (string) preg_replace('/[\x00-\x1f\x7f]/', '', $words);
+        return mb_strlen($words) > 80 ? mb_substr($words, 0, 79) . '…' : $words;
+    }
+
+    /** An address read from the theme as it was written there ("/assets/logo.png", not under THEME_BASE). */
+    private function shown(string $url): string
+    {
+        return $this->theme !== null && str_starts_with($url, self::THEME_BASE . '/') ? substr($url, strlen(self::THEME_BASE)) : $url;
     }
 
     /**
@@ -1190,7 +1770,7 @@ final class WpContent
     /** @return list<array> the comment and the placeholder photo */
     private function picture(string $url, string $alt, ?string $link, string $where): array
     {
-        $url = self::utf8($url);
+        $url = $this->shown(self::utf8($url));
         if (mb_strlen($url) > self::MAX_URL) {
             $url = mb_substr($url, 0, self::MAX_URL - 1) . '…';
         }
@@ -1438,6 +2018,12 @@ final class WpContent
             case 'plugin':
                 $this->note('plugin-block', $side['value']);
                 return $this->blocks($el, $depth);
+            // A theme's part (part()): a group's row or column, and the theme's own blocks.
+            case 'group':
+                $layout = json_decode($side['value'], true);
+                return $this->row(is_array($layout) ? $layout : [], $this->blocks($el, $depth));
+            case 'theme':
+                return $this->fromTheme($side['value'], $side['detail']);
         }
         return [];
     }
@@ -1732,6 +2318,11 @@ final class WpContent
             return null;
         }
         if (str_starts_with($raw, '#')) {
+            // A theme's "#" is a link to be set (its patterns' buttons): it goes nowhere here.
+            if ($this->theme !== null && $raw === '#') {
+                $this->note('theme-link', '#');
+                return null;
+            }
             return self::cleanUrl($raw);
         }
         if (preg_match('/^(?:mailto|tel):/i', $raw) === 1) {
@@ -1751,6 +2342,11 @@ final class WpContent
             return $to;
         }
         if ($this->onOldSite($abs)) {
+            // A theme's own address that is no page here: its words only.
+            if ($this->theme !== null) {
+                $this->note('theme-link', $this->shown($abs));
+                return null;
+            }
             $this->note(str_contains((string) parse_url($abs, PHP_URL_PATH), '/wp-content/') ? 'old-file' : 'old-link', $abs);
         }
         return self::cleanUrl($abs);
@@ -1799,7 +2395,7 @@ final class WpContent
     private function place(Document $doc, array $block, int &$at): void
     {
         try {
-            $this->format->insert($doc, [0, 0], $at, $block);
+            $this->format->insert($doc, $this->placeAt, $at, $block);
             $at++;
             return;
         } catch (EditError $e) {
@@ -1828,7 +2424,7 @@ final class WpContent
         $words = isset($block['children']) ? self::plain($block['children']) : '';
         if ($words !== '') {
             try {
-                $this->format->insert($doc, [0, 0], $at, ['type' => 'Text', 'children' => [['type' => 'text', 'value' => $words]]]);
+                $this->format->insert($doc, $this->placeAt, $at, ['type' => 'Text', 'children' => [['type' => 'text', 'value' => $words]]]);
                 $at++;
             } catch (EditError $e) {
                 if ($e->errorCode === 'E_TOO_MANY') {

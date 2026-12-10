@@ -3212,7 +3212,8 @@ async function renderHistory() {
   }
   for (const v of versions) {
     const li = document.createElement('li');
-    const label = `${{ publish: '公開', request: '公開の依頼' }[v.kind] ?? '自動保存'} ${dateClock.format(v.at)}`;
+    // "import": the draft a theme's header or footer replaced (theme-import.md §11).
+    const label = `${{ publish: '公開', request: '公開の依頼', import: 'インポート前の下書き' }[v.kind] ?? '自動保存'} ${dateClock.format(v.at)}`;
     const text = document.createElement('span');
     text.textContent = label;
     if (v.live) {

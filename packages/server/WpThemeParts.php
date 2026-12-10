@@ -1,0 +1,569 @@
+<?php
+// A WordPress block theme's header and footer made the site's common parts (docs/design/
+// theme-import.md §11): an admin chooses the theme's parts (parts/*.html) and the patterns they use
+// (patterns/*.php); each is converted here (WpContent::part) and shown with what could not be made,
+// nothing written (the check). Then the header and the footer become drafts, never published: one
+// with something in it is replaced only when the admin said so, the draft it had kept in its history
+// (PageStore::importDraft), and only while it is still what the check saw. PHP in a pattern is never
+// run: its words are read from the translation calls that only print a quoted string, the rest is
+// taken out and said. Answers the way in of the site on its own (Standalone, admins only).
+
+declare(strict_types=1);
+
+namespace WebGenEngine\Server;
+
+use PDO;
+use WebGenEngine\Source\SourceFormat;
+
+final class WpThemeParts
+{
+    /** Files chosen at once at most (a theme's parts with the patterns they use; as theme-import.md §2.1). */
+    public const MAX_FILES = 40;
+    /** One file at most, as one post of an export (Wxr::MAX_CONTENT, wp-import.md §2.6). */
+    public const MAX_FILE = 1_000_000;
+    /** All of them at most (less where the server takes less: limit()). */
+    public const MAX_TOTAL = 4_000_000;
+    /** The site's pages a menu made of them lists at most (the blog after them). */
+    public const MENU_PAGES = 8;
+    /** The site's parts this makes, by a theme's area. */
+    public const AREAS = ['header' => Site::HEADER, 'footer' => Site::FOOTER];
+    /** Each area in the screen's words. */
+    private const AREA_WORDS = ['header' => 'ヘッダー', 'footer' => 'フッター'];
+    /** A part's pictures listed at most (all are counted). */
+    private const IMAGES_LISTED = 50;
+    /** The PHP a pattern may print as its words: a translation call that prints, or one echoed. */
+    private const PRINTS = ['esc_html_e', 'esc_attr_e', '_e', '_ex'];
+    private const RETURNS = ['__', 'esc_html__', 'esc_attr__', '_x', 'esc_html_x', 'esc_attr_x'];
+    /** Why a part is not made. */
+    private const REFUSED = [
+        'too-big' => 'パーツやパターンを展開すると大きすぎるため、インポートできません（展開して約 4 MB・200 個まで）',
+        'too-big-file' => 'パーツやパターンを展開すると大きすぎるため、インポートできません（展開して約 4 MB・200 個まで）',
+        'too-many' => '部品が多すぎるため、インポートできません（このサーバーで 1 つのパーツに作成できる部品の数を超えています）',
+        'too-long' => '変換すると大きすぎるため、インポートできません（2,000,000 バイトまで）',
+        'unconvertible' => '変換できませんでした',
+        'empty' => '変換できる内容がありませんでした（下の「変換できなかった箇所」を確認してください）',
+    ];
+
+    /** @var \Closure(): int */
+    private \Closure $now;
+
+    public function __construct(
+        private readonly PDO $db,
+        private readonly Api $api,
+        private readonly SourceFormat $format,
+        ?\Closure $now = null,
+    ) {
+        $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+    }
+
+    // ------------------------------------------------------------ the way in
+
+    /**
+     * GET /api/import/theme-parts (whether this site takes them, its parts as they are now), POST
+     * /api/import/theme-parts ({files: [{name, text}], assign: {header, footer}, dryRun}; to write,
+     * dryRun false with expected: {part id: the revision the check saw, or null} and confirm: [part
+     * ids whose draft may be replaced]).
+     *
+     * @param array<string, string> $headers the request's, lower-case names (host is passed on to Api)
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function handle(string $method, string $body, array $headers): array
+    {
+        if ($method === 'GET') {
+            return [200, $this->state()];
+        }
+        if ($method !== 'POST') {
+            return [405, ['ok' => false, 'reason' => 'method']];
+        }
+        if (!class_exists(\DOMDocument::class)) {
+            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、HTML を読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 DOM）')];
+        }
+        $limit = self::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'));
+        // A body over the server's post_max_size arrives empty.
+        if ($body === '') {
+            return [413, self::refusal('import-too-large', self::tooLarge($limit))];
+        }
+        $input = json_decode($body, true, 16);
+        if (!is_array($input) || !is_bool($input['dryRun'] ?? null) || !is_array($input['files'] ?? null)) {
+            return [400, ['ok' => false, 'reason' => 'bad-request']];
+        }
+        try {
+            $site = $this->site($headers);
+            $files = self::readFiles($input['files'], $limit);
+            $assign = self::assignOf($input['assign'] ?? null, $files);
+            $plan = $this->plan($files, $assign, $site);
+            if ($input['dryRun']) {
+                return [200, ['ok' => true, 'dryRun' => true] + $plan['report']];
+            }
+            return [200, ['ok' => true] + $this->write($plan, $input)];
+        } catch (ImportRefused $e) {
+            return [$e->status, self::refusal($e->reason, $e->getMessage()) + $e->extra];
+        } catch (\Throwable $e) {
+            // What happened is the log's (it names files and lines), never the answer's.
+            error_log('wge: a theme\'s header and footer: ' . get_class($e) . ': ' . $e->getMessage());
+            return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください')];
+        }
+    }
+
+    /** What the screen is told first: whether this site takes them, the limits, its parts as they are now. */
+    public function state(): array
+    {
+        $for = $this->api->forImport();
+        $refused = self::refusedFor($for);
+        $parts = [];
+        foreach (self::AREAS as $area => $id) {
+            $parts[] = ['id' => $id, 'area' => $area] + array_diff_key($this->partState($id), ['draft' => true]);
+        }
+        return ['ok' => true, 'available' => class_exists(\DOMDocument::class), 'site' => ['pages' => $for['site'], 'blog' => $for['blog']]]
+            + ($refused === null ? [] : ['refused' => $refused])
+            + ['limits' => ['files' => self::MAX_FILES, 'bytes' => self::MAX_FILE, 'total' => self::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'))], 'parts' => $parts];
+    }
+
+    // ------------------------------------------------------------ the files
+
+    /**
+     * The files chosen: the theme's parts (.html, by their slug, the name without .html) and patterns
+     * (.php, by the slug their header says), and each file's line in the report (what it was read as,
+     * or why not). Refused whole for too many, too large or not UTF-8.
+     *
+     * @return array{parts: array<string, array{name: string, markup: string, php: list<string>}>, patterns: array<string, array{name: string, markup: string, php: list<string>}>, list: list<array<string, mixed>>}
+     */
+    private static function readFiles(array $files, int $limit): array
+    {
+        if ($files === [] || !array_is_list($files)) {
+            throw new ImportRefused(422, 'import-invalid', 'ファイルを選択してください。');
+        }
+        if (count($files) > self::MAX_FILES) {
+            throw new ImportRefused(422, 'import-invalid', '一度に選択できるファイルは ' . self::MAX_FILES . ' 個までです。');
+        }
+        $out = ['parts' => [], 'patterns' => [], 'list' => []];
+        $total = 0;
+        foreach ($files as $file) {
+            if (!is_array($file) || !is_string($file['name'] ?? null) || !is_string($file['text'] ?? null)) {
+                throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません');
+            }
+            $name = self::fileName($file['name']);
+            $text = $file['text'];
+            $total += strlen($text);
+            if (strlen($text) > self::MAX_FILE) {
+                throw new ImportRefused(413, 'import-too-large', "「{$name}」は大きすぎます（1 つのファイルは " . self::megabytes(self::MAX_FILE) . ' まで）。');
+            }
+            if ($total > $limit) {
+                throw new ImportRefused(413, 'import-too-large', self::tooLarge($limit));
+            }
+            if (!mb_check_encoding($text, 'UTF-8')) {
+                throw new ImportRefused(422, 'import-invalid', "「{$name}」は UTF-8 のテキストではありません。テーマのフォルダのファイルをそのまま選択してください。");
+            }
+            $text = (string) preg_replace('/^\xEF\xBB\xBF/', '', $text);
+            $lower = strtolower($name);
+            if (str_ends_with($lower, '.html')) {
+                $slug = substr($lower, 0, -5);
+                if (preg_match('/^[a-z0-9][a-z0-9_-]{0,99}$/D', $slug) !== 1) {
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => 'パーツの名前は英小文字・数字・ハイフン・アンダースコアにしてください。'];
+                } elseif (isset($out['parts'][$slug])) {
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => '同じ名前のパーツがすでに選択されています。'];
+                } else {
+                    $out['parts'][$slug] = ['name' => $name, 'markup' => $text, 'php' => []];
+                    $out['list'][] = ['name' => $name, 'kind' => 'part', 'slug' => $slug];
+                }
+            } elseif (str_ends_with($lower, '.php')) {
+                $pattern = self::readPattern($text);
+                if ($pattern === null) {
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => 'WordPress のパターンのファイルではありません（先頭のコメントに Slug がありません）。'];
+                } elseif (isset($out['patterns'][$pattern['slug']])) {
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => '同じ名前（Slug）のパターンがすでに選択されています。'];
+                } else {
+                    $out['patterns'][$pattern['slug']] = ['name' => $name, 'markup' => $pattern['markup'], 'php' => $pattern['php']];
+                    $out['list'][] = ['name' => $name, 'kind' => 'pattern', 'slug' => $pattern['slug'], 'title' => $pattern['title']];
+                }
+            } else {
+                $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => 'パーツ（.html）とパターン（.php）のほかは読み込みません。'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * A pattern file of a theme (patterns/*.php), read and never run: its slug and title from the
+     * header's comment, and its block markup, each piece of PHP in it put as the words it would print
+     * when it is a translation call that prints one quoted string (escaped as HTML), else taken out
+     * (each taken out kept in "php", one line of 120 characters, to be said). Null when the file does
+     * not start with a pattern's header.
+     *
+     * @return array{slug: string, title: string, markup: string, php: list<string>}|null
+     */
+    public static function readPattern(string $text): ?array
+    {
+        $text = (string) preg_replace('/^\xEF\xBB\xBF/', '', $text);
+        if (preg_match('#^\s*<\?php\s*(/\*.*?\*/)(.*?)\?>#s', $text, $m) !== 1 || preg_match('/^[\s*]*Slug:[ \t]*([A-Za-z0-9_\/-]{1,200})[ \t]*$/mi', $m[1], $slug) !== 1) {
+            return null;
+        }
+        $title = preg_match('/^[\s*]*Title:[ \t]*(.{1,200}?)[ \t]*$/mi', $m[1], $t) === 1 ? $t[1] : '';
+        $php = [];
+        if (trim($m[2]) !== '') {
+            $php[] = self::snippet($m[2]);
+        }
+        $markup = preg_replace_callback('/<\?(php\b|=)(.*?)(?:\?>|$)/s', static function (array $x) use (&$php): string {
+            $words = self::printed(($x[1] === '=' ? 'echo ' : '') . $x[2]);
+            if ($words === null) {
+                $php[] = self::snippet($x[2]);
+                return '';
+            }
+            return htmlspecialchars($words, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }, substr($text, strlen($m[0])));
+        return ['slug' => strtolower($slug[1]), 'title' => self::line($title), 'markup' => (string) $markup, 'php' => array_values(array_unique($php))];
+    }
+
+    /**
+     * The words a piece of PHP prints when it is only a translation call of one quoted string (and its
+     * text domain), "esc_html_e( 'Blog', 'x' );" or "echo esc_html__( 'Blog', 'x' );"; else null. A
+     * double-quoted string with "$" or "\" in it is not read (it is PHP, not words).
+     */
+    private static function printed(string $code): ?string
+    {
+        $code = trim($code);
+        if (strlen($code) > 2000) {
+            return null;
+        }
+        $string = '(\'(?:[^\'\\\\]|\\\\.)*\'|"[^"\\\\$]*")';
+        if (preg_match('/^(echo\s+)?([a-z_]+)\s*\(\s*' . $string . '(?:\s*,\s*' . $string . ')*\s*\)\s*;?$/sD', $code, $m) !== 1) {
+            return null;
+        }
+        $echo = $m[1] !== '';
+        if (!($echo ? in_array($m[2], self::RETURNS, true) : in_array($m[2], self::PRINTS, true))) {
+            return null;
+        }
+        $quoted = $m[3];
+        $inner = substr($quoted, 1, -1);
+        return $quoted[0] === "'" ? strtr($inner, ["\\'" => "'", '\\\\' => '\\']) : $inner;
+    }
+
+    /** A piece of PHP said as one line, 120 characters at most. */
+    private static function snippet(string $code): string
+    {
+        $line = trim((string) preg_replace('/\s+/u', ' ', self::utf8($code)));
+        return mb_strlen($line) > 120 ? mb_substr($line, 0, 119) . '…' : $line;
+    }
+
+    /**
+     * Which part is the header and which the footer: as the screen said ({header, footer}, each a part's
+     * file name or null), else by the names (header.html, then the first with "header" in its name; the
+     * same for the footer; never one file for both).
+     *
+     * @return array{header: ?string, footer: ?string} slugs
+     */
+    private static function assignOf(mixed $said, array $files): array
+    {
+        $byName = [];
+        foreach ($files['parts'] as $slug => $part) {
+            $byName[$part['name']] = $slug;
+        }
+        if (is_array($said)) {
+            $out = [];
+            foreach (array_keys(self::AREAS) as $area) {
+                $name = $said[$area] ?? null;
+                if ($name !== null && (!is_string($name) || !isset($byName[self::fileName($name)]))) {
+                    throw new ImportRefused(422, 'import-invalid', self::AREA_WORDS[$area] . 'にするファイルは、選択したパーツ（.html）から選んでください。');
+                }
+                $out[$area] = $name === null ? null : $byName[self::fileName($name)];
+            }
+            return $out;
+        }
+        $out = ['header' => null, 'footer' => null];
+        foreach (array_keys(self::AREAS) as $area) {
+            if (isset($files['parts'][$area])) {
+                $out[$area] = $area;
+                continue;
+            }
+            foreach (array_keys($files['parts']) as $slug) {
+                if (str_contains((string) $slug, $area) && !in_array((string) $slug, $out, true)) {
+                    $out[$area] = (string) $slug;
+                    break;
+                }
+            }
+        }
+        return $out;
+    }
+
+    // ------------------------------------------------------------ the check
+
+    /**
+     * The site as the parts say it: its name, where its name links, its pages (each page's address
+     * and title, the translations left out), the menu made of them, and the theme's addresses that
+     * are its pages. Refused where no part can be made (an edition, no kind of site).
+     */
+    private function site(array $headers): array
+    {
+        $for = $this->api->forImport();
+        $refused = self::refusedFor($for);
+        if ($refused !== null) {
+            throw new ImportRefused(409, 'import-site', $refused);
+        }
+        [$status, $listed] = $this->api->handle('GET', '/api/pages', '', ['host' => $headers['host'] ?? '']);
+        if ($status !== 200) {
+            throw new \RuntimeException('the pages were not listed: ' . $status);
+        }
+        $pages = [];
+        foreach ($for['site'] ? ($listed[$for['blog'] ? 'sitePages' : 'pages'] ?? []) : [] as $p) {
+            if (isset($p['of']) || !is_string($p['path'] ?? null)) {
+                continue;
+            }
+            $href = self::pageHref($p['path']);
+            $pages[] = ['href' => $href, 'title' => (string) ($p['title'] ?? '') !== '' ? (string) $p['title'] : $href, 'key' => self::key($href)];
+        }
+        $menu = array_map(static fn (array $p): array => ['href' => $p['href'], 'words' => $p['title']], array_slice($pages, 0, self::MENU_PAGES));
+        $blog = $for['site'] && $for['blog'];
+        if ($blog) {
+            $menu[] = ['href' => '/blog/', 'words' => 'ブログ'];
+        }
+        $paths = [];
+        foreach ($pages as $p) {
+            $paths[$p['key']] ??= $p['href'];
+        }
+        if ($blog) {
+            $paths['blog'] ??= '/blog/';
+        }
+        $siteUrl = $for['siteUrl'];
+        return [
+            'siteName' => $for['site'] ? $for['siteName'] : $for['blogTitle'],
+            // A blog alone keeps "/" as written (blog.md §8): its name links to its own address, where it is known.
+            'home' => $for['site'] ? '/' : (is_string($siteUrl) && preg_match('#^https?://#', $siteUrl) === 1 ? $siteUrl : null),
+            'pages' => $pages,
+            'menu' => $menu,
+            'more' => max(0, count($pages) - self::MENU_PAGES),
+            'paths' => $paths,
+            'kind' => ['pages' => $for['site'], 'blog' => $for['blog']],
+            'langs' => array_slice($for['langs'] ?? [], 1),
+        ];
+    }
+
+    /**
+     * Each part converted (WpContent::part), with what it would do to the site's part: make it, replace
+     * its draft (asking first where someone wrote in it or it is published), or nothing (the same).
+     */
+    private function plan(array $files, array $assign, array $site): array
+    {
+        $paths = $site['paths'];
+        $linkTo = static function (string $abs) use ($paths): ?string {
+            if (!str_starts_with($abs, WpContent::THEME_BASE . '/')) {
+                return null;
+            }
+            $to = $paths[self::key(substr($abs, strlen(WpContent::THEME_BASE)))] ?? null;
+            $fragment = (string) parse_url($abs, PHP_URL_FRAGMENT);
+            return $to === null ? null : $to . ($fragment !== '' && preg_match('/^[A-Za-z0-9._~%-]+$/D', $fragment) === 1 ? '#' . $fragment : '');
+        };
+        $host = (string) parse_url(WpContent::THEME_BASE, PHP_URL_HOST);
+        $content = new WpContent($this->format, WpContent::sanitizerFor($this->format), [], [], $linkTo, [$host], WpContent::THEME_BASE, WpContent::elementsFor((string) ini_get('memory_limit')));
+        $theme = [
+            'siteName' => $site['siteName'],
+            'home' => $site['home'],
+            'pages' => $site['pages'],
+            'menu' => $site['menu'],
+            'more' => $site['more'],
+            'parts' => array_map(static fn (array $p): array => ['markup' => $p['markup'], 'php' => $p['php']], $files['parts']),
+            'patterns' => array_map(static fn (array $p): array => ['markup' => $p['markup'], 'php' => $p['php']], $files['patterns']),
+        ];
+        $parts = [];
+        $writes = [];
+        foreach (self::AREAS as $area => $id) {
+            $now = $this->partState($id);
+            $slug = $assign[$area];
+            $part = ['id' => $id, 'area' => $area, 'file' => $slug === null ? null : $files['parts'][$slug]['name'], 'now' => $now];
+            if ($slug === null) {
+                $parts[] = $part + ['action' => 'none'];
+                continue;
+            }
+            try {
+                $made = $content->part($files['parts'][$slug]['markup'], $area, $theme + ['self' => 'part:' . $slug]);
+                $reason = $made['empty'] ? 'empty' : null;
+            } catch (ContentTooBig $e) {
+                [$made, $reason] = [null, $e->reason];
+            } catch (\Throwable $e) {
+                error_log('wge: a theme\'s ' . $area . ' was not converted: ' . get_class($e) . ': ' . $e->getMessage());
+                [$made, $reason] = [null, 'unconvertible'];
+            }
+            $part += ['notes' => $made['notes'] ?? [], 'images' => array_slice($made['images'] ?? [], 0, self::IMAGES_LISTED), 'imageCount' => count($made['images'] ?? [])];
+            if ($made === null || $reason !== null) {
+                $parts[] = $part + ['action' => 'refused', 'reason' => $reason, 'message' => self::REFUSED[$reason] ?? self::REFUSED['unconvertible']];
+                continue;
+            }
+            $source = $made['source'];
+            $action = match (true) {
+                $now['state'] === 'none' => 'create',
+                $now['draft'] === $source => 'same',
+                default => 'replace',
+            };
+            // Someone wrote in it, or it is published: its draft is replaced only when the admin says so.
+            $confirm = $action === 'replace' && $now['state'] !== 'untouched';
+            $parts[] = $part + ['source' => $source, 'action' => $action, 'confirm' => $confirm];
+            if ($action !== 'same') {
+                $writes[$id] = ['area' => $area, 'source' => $source, 'revision' => $now['revision'], 'confirm' => $confirm];
+            }
+        }
+        $notes = 0;
+        $images = 0;
+        foreach ($parts as &$p) {
+            $notes += count($p['notes'] ?? []);
+            $images += $p['imageCount'] ?? 0;
+            // The draft itself is not sent back: whether it is the one converted is said ("same").
+            unset($p['now']['draft']);
+        }
+        unset($p);
+        $report = [
+            'files' => $files['list'],
+            'assign' => ['header' => $assign['header'] === null ? null : $files['parts'][$assign['header']]['name'], 'footer' => $assign['footer'] === null ? null : $files['parts'][$assign['footer']]['name']],
+            'site' => $site['kind'] + ['name' => $site['siteName'], 'menu' => count($site['menu']), 'more' => $site['more']],
+            'langs' => $site['langs'],
+            'parts' => $parts,
+            'counts' => ['write' => count($writes), 'notes' => $notes, 'images' => $images],
+        ];
+        return ['report' => $report, 'writes' => $writes];
+    }
+
+    // ------------------------------------------------------------ the import
+
+    /**
+     * The drafts written, all or none, in one transaction: each part still as the check saw it (its
+     * revision, or not there; else 409 import-busy), a draft someone wrote in replaced only when the
+     * admin confirmed it (else 409 import-confirm). Nothing is published.
+     */
+    private function write(array $plan, array $input): array
+    {
+        $expected = $input['expected'] ?? null;
+        $confirmed = $input['confirm'] ?? [];
+        if (!is_array($expected) || !is_array($confirmed)) {
+            throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません');
+        }
+        foreach ($plan['writes'] as $id => $w) {
+            if (!array_key_exists($id, $expected) || ($expected[$id] !== null && !is_int($expected[$id]))) {
+                throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません');
+            }
+            if ($w['confirm'] && !in_array($id, $confirmed, true)) {
+                throw new ImportRefused(409, 'import-confirm', self::AREA_WORDS[$w['area']] . 'には、すでに内容があります。置き換えるときは「今の下書きを置き換える」を選択してください。何も作成していません。');
+            }
+        }
+        $report = $plan['report'];
+        if ($plan['writes'] === []) {
+            return $report + ['written' => []];
+        }
+        $written = [];
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            foreach ($plan['writes'] as $id => $w) {
+                // Read again under the lock: another screen may have saved the part since the check.
+                $now = $this->partState($id);
+                if ($now['revision'] !== $expected[$id] || $now['revision'] !== $w['revision']) {
+                    throw new ImportRefused(409, 'import-busy', '事前チェックのあとで、ほかの画面で' . self::AREA_WORDS[$w['area']] . 'が変更されました。もう一度事前チェックしてください。何も作成していません。');
+                }
+                $state = (new PageStore($this->db, $id, $this->now))->importDraft($w['source']);
+                $written[] = ['id' => $id, 'area' => $w['area'], 'revision' => $state['draft']['revision'], 'replaced' => $now['state'] !== 'none'];
+            }
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+        return $report + ['written' => $written];
+    }
+
+    // ------------------------------------------------------------ the site's parts
+
+    /**
+     * A part of the site as it is now: "none" (never made), "untouched" (made, nobody wrote in it, not
+     * published), "draft" (written in, not published), "published" (its draft is what is published),
+     * "changed" (published, with changes not published yet); its draft's revision and source.
+     *
+     * @return array{state: string, revision: ?int, draft: ?string}
+     */
+    private function partState(string $id): array
+    {
+        $q = $this->db->prepare('SELECT draft_source, draft_revision, draft_saved_at, published FROM pages WHERE id = ?');
+        $q->execute([$id]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return ['state' => 'none', 'revision' => null, 'draft' => null];
+        }
+        $draft = (string) $row['draft_source'];
+        $state = 'draft';
+        if ($row['published'] !== null) {
+            $live = $this->db->prepare('SELECT source FROM versions WHERE page = ? AND id = ?');
+            $live->execute([$id, (int) $row['published']]);
+            $state = $live->fetchColumn() === $draft ? 'published' : 'changed';
+        } elseif ($row['draft_saved_at'] === null) {
+            $state = 'untouched';
+        }
+        return ['state' => $state, 'revision' => (int) $row['draft_revision'], 'draft' => $draft];
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    /** Why this site cannot take a theme's parts, or null. */
+    private static function refusedFor(array $for): ?string
+    {
+        if ($for['edition']) {
+            return 'エディションのあるサイトには、まだインポートできません';
+        }
+        if (!$for['site'] && !$for['blog']) {
+            return 'サイトの種類が決まっていません。「サイト設定」でサイトの種類（ページ・ブログ）を決めてからインポートしてください';
+        }
+        return null;
+    }
+
+    /** All the files the screen may send at most: MAX_TOTAL, or less where the server takes less (as an export's, WpImport::screenLimit). */
+    public static function limit(string $postMaxSize, string $memoryLimit): int
+    {
+        return min(self::MAX_TOTAL, WpImport::screenLimit($postMaxSize, $memoryLimit));
+    }
+
+    /** A page's address from the site's root (Site::relink makes it relative when published). */
+    private static function pageHref(string $path): string
+    {
+        if ($path === 'index.html') {
+            return '/';
+        }
+        return str_ends_with($path, '/index.html') ? '/' . substr($path, 0, -10) : '/' . $path;
+    }
+
+    /** An address from the root as a key that finds it however it is written ("/about/", "/about", "/about.html", "/about/index.html"). */
+    private static function key(string $href): string
+    {
+        $path = strtolower(rawurldecode((string) parse_url($href, PHP_URL_PATH)));
+        $path = (string) preg_replace('#(?:/index)?\.html$#', '', $path);
+        return trim($path, '/');
+    }
+
+    /** Words as one line: tags off, character references read, every space one space. */
+    private static function line(string $raw): string
+    {
+        $text = html_entity_decode(strip_tags(self::utf8($raw)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return trim((string) preg_replace('/[\s\x{00A0}\x00-\x1f\x7f]+/u', ' ', $text));
+    }
+
+    private static function utf8(string $text): string
+    {
+        return mb_check_encoding($text, 'UTF-8') ? $text : mb_convert_encoding($text, 'UTF-8', 'UTF-8');
+    }
+
+    /** A file's name as said in the report: its last part, one line, 200 characters at most. */
+    private static function fileName(string $name): string
+    {
+        $name = self::line(basename(str_replace('\\', '/', $name)));
+        return $name === '' ? '（名前なし）' : mb_substr($name, 0, 200);
+    }
+
+    /** Bytes as the screen says them (「1 MB」). */
+    private static function megabytes(int $bytes): string
+    {
+        return rtrim(rtrim(number_format($bytes / (1024 * 1024), 1, '.', ''), '0'), '.') . ' MB';
+    }
+
+    private static function tooLarge(int $limit): string
+    {
+        return 'ファイルが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。ヘッダーとフッター、その中で使われているパーツとパターンだけを選択してください';
+    }
+
+    private static function refusal(string $reason, string $message): array
+    {
+        return ['ok' => false, 'reason' => $reason, 'message' => $message];
+    }
+}

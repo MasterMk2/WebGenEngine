@@ -140,6 +140,8 @@ require __DIR__ . '/SiteSource.php';
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
 require __DIR__ . '/WpImport.php';
+// A block theme's header and footer made the site's drafts (theme-import.md §11).
+require __DIR__ . '/WpThemeParts.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
@@ -159,6 +161,7 @@ use WebGenEngine\Server\SiteSource;
 use WebGenEngine\Server\Smtp;
 use WebGenEngine\Server\Standalone;
 use WebGenEngine\Server\WpImport;
+use WebGenEngine\Server\WpThemeParts;
 use WebGenEngine\Source\SourceFormat;
 
 header_remove('X-Powered-By');
@@ -470,6 +473,8 @@ $standalone = new Standalone(
     passkeys: new Passkeys($db, $accounts, onAdded: Passkeys::noticeBy($people), allowed: $passkeysAllowed),
     // The site's source as a zip (site-export.md): its settings as served, as site.json says them.
     siteSource: new SiteSource($api, $db, $format, $opened['data'], $site, $data, SiteAdmin::merged($operator, SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE)), $siteUrl, $timeZone),
+    // A block theme's header and footer as drafts of the site's, admins only (theme-import.md §11).
+    themeParts: new WpThemeParts($db, $api, $format),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
