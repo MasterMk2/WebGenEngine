@@ -1145,14 +1145,35 @@ try {
 } catch (WxrError $e) {
     $broken = $e->getMessage();
 }
-check(preg_match('/^ファイルの \d+ 行目 \d+ 文字目から先を読めませんでした。ファイルが途中で切れていないか確認してください（詳細: [^）]+）$/u', $broken) === 1, 'a broken file: where, what to do, the details after (' . $broken . ')');
+check(preg_match('/^ファイルの \d+ 行目 \d+ 文字目から先を読めませんでした。ファイルが途中で切れていないか確認してください（詳細: [^）]+）。$/u', $broken) === 1, 'a broken file: where, what to do, the details after (' . $broken . ')');
 try {
     Wxr::fromString('<?xml version="1.0"?><!DOCTYPE rss><rss/>');
     $doctype = '';
 } catch (WxrError $e) {
     $doctype = $e->getMessage();
 }
-check($doctype === 'このファイルは WordPress のエクスポートファイルとして読めません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: DOCTYPE があります）', 'a file with a DOCTYPE: what to do, the details after (' . $doctype . ')');
+check($doctype === 'このファイルは WordPress のエクスポートファイルとして読めません。WordPress の「ツール → エクスポート」でエクスポートしたファイルを選択してください（詳細: DOCTYPE があります）。', 'a file with a DOCTYPE: what to do, the details after (' . $doctype . ')');
+// Every refusal of the file is shown as it is on the status line: each one a sentence that ends (third review, L4).
+$ends = ['empty' => $said];
+foreach (['not an rss' => '<html><body>合成</body></html>', 'no channel' => '<rss/>', 'a feed' => '<rss version="2.0"><channel><title>合成</title><item><title>合成</title></item></channel></rss>',
+    'deep' => '<rss>' . str_repeat('<a>', 20) . str_repeat('</a>', 20) . '</rss>', 'too many' => '<rss xmlns:wp="http://wordpress.org/export/1.2/"><channel>' . str_repeat('<item><wp:post_type>post</wp:post_type></item>', Wxr::MAX_ITEMS + 1) . '</channel></rss>'] as $how => $xml) {
+    try {
+        Wxr::fromString($xml);
+        $ends[$how] = '(read)';
+    } catch (WxrError $e) {
+        $ends[$how] = $e->getMessage();
+    }
+}
+file_put_contents($tmp . '/blank.xml', "  \n");
+foreach (['no file' => $tmp . '/no-such.xml', 'a blank file' => $tmp . '/blank.xml'] as $how => $path) {
+    try {
+        Wxr::fromFile($path);
+        $ends[$how] = '(read)';
+    } catch (WxrError $e) {
+        $ends[$how] = $e->getMessage();
+    }
+}
+check(count($ends) === 8 && str_contains($ends['too many'], '項目が多すぎます') && str_contains($ends['deep'], '入れ子') && str_contains($ends['a feed'], 'RSS') && array_filter($ends, static fn (string $m): bool => !str_ends_with($m, '。')) === [],'each refusal of the file ends with 「。」: ' . json_encode($ends, JSON_UNESCAPED_UNICODE));
 preg_match_all("/'[^'\\n]*(?:取り込|固定ページ|箱（Html）|確かめ)[^'\\n]*'/u", implode("\n", [...array_values(WpContent::MESSAGES), ...array_values(WpImport::MESSAGES)]) . "\n" . (string) file_get_contents(__DIR__ . '/WpImport.php') . (string) file_get_contents(__DIR__ . '/Wxr.php'), $old);
 check($old[0] === [], 'the server says インポート, ページ, 「HTML」の部品 and 確認 (wording.md): ' . json_encode(array_slice($old[0], 0, 3), JSON_UNESCAPED_UNICODE));
 
