@@ -384,7 +384,8 @@ $hand['data/exhibitor/band.json'] = "{\n  \"v\": 1,\n  \"fields\": {\n    \"name
 $hand['data/exhibitor/bad.json'] = $entry(['nope' => 'x']);
 $hand['data/sponsor/a.json'] = $entry(['name' => 'x']);
 $hand['parts/footer.wge'] = "<Text>合成のフッター</Text>\n";
-$hand['parts/sidebar.wge'] = "<Text>x</Text>\n";
+// A language the site does not have (a part of any other name is one people make, part 12).
+$hand['parts/header-fr.wge'] = "<Text>x</Text>\n";
 $hand['site.json'] = str_replace('合成の祭', '合成の祭り', $files['site.json']);
 $hand['notes.txt'] = "合成のメモ\n";
 $hand['__MACOSX/pages/._index.wge'] = "\0\0";
@@ -416,7 +417,7 @@ check($state('posts/top.wge') === 'refused:id', 'a post may not be called top');
 check($state('data/exhibitor/chorus.json') === 'change' && $state('data/exhibitor/band.json') === 'new' && $items['data/exhibitor/band.json']['title'] === '合成のバンド', 'a thing changed and a new one');
 check($state('data/exhibitor/bad.json') === 'error' && $items['data/exhibitor/bad.json']['error'] === ['code' => 'E_DATA_FIELD', 'field' => 'nope'], 'a thing that is not its type\'s: the field named');
 check($state('data/sponsor/a.json') === 'refused:no-type', 'a type not declared: refused');
-check($state('parts/footer.wge') === 'new' && $items['parts/footer.wge']['id'] === 'part-footer' && $state('parts/sidebar.wge') === 'refused:part', 'a footer the site lacked is made; a part no site has is not');
+check($state('parts/footer.wge') === 'new' && $items['parts/footer.wge']['id'] === 'part-footer' && $state('parts/header-fr.wge') === 'refused:part', 'a footer the site lacked is made; a header of a language the site has not is not');
 check($state('posts/hello.wge') === 'missing', 'a file taken away: said, never deleted');
 check($state('site.json') === 'kept:settings' && $state('theme.json') === 'same', 'the settings changed by hand: said, never put back');
 check($state('notes.txt') === 'unread:unknown' && $state('__MACOSX/pages/._index.wge') === 'unread:unknown' && $state('media/0000000000000000.png') === 'kept:unused' && $state('media/0123456789abcdef.png') === 'unread:media', 'what WGE never wrote: said, not read (a picture nothing uses; one a new page uses but not named by its content)');
@@ -978,6 +979,38 @@ sort($qWritten);
 $qWant = [$file($citedShown, 'pdf'), $file($serverShown, 'pdf')];
 sort($qWant);
 check($status === 200 && $qWritten === $qWant, 'put back: only the PDFs a source shows as a link are in the site\'s media/: ' . json_encode($qWritten));
+
+// ------------------------------------------------- part 12: the site's own parts (nocode-plugins.md §2.6)
+// Taken out as parts/<name>.wge, their names to show in the manifest; put back, a part changed by hand is
+// its draft, a new one is made (its own name to show), and one against a definition's rules, or a page
+// marking a slot, is an error with its place, as Api would refuse it.
+$pp = makeSite($tmp . '/parts', ['name' => '合成の店'], null);
+$ppAdmin = static fn (string $method, string $t, mixed $b = null): array => ($pp['as'])('admin', $method, $t, $b);
+$ppCard = "<Heading level=\"2\" slot=\"name\">お名前</Heading>\n";
+$ppAdmin('POST', '/api/pages/part-staff-card/load', ['initialSource' => $ppCard, 'meta' => ['label' => 'スタッフ', 'slots' => [['name' => 'name', 'label' => '名前']]]]);
+$ppAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Part name=\"staff-card\" />\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[$status, $ppZip] = $ppAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$ppFiles = unzip((string) $ppZip);
+$ppListed = array_column(json_decode($ppFiles['manifest.json'] ?? '{}', true)['files'] ?? [], null, 'file');
+check($status === 200 && ($ppFiles['parts/staff-card.wge'] ?? null) === $ppCard && ($ppListed['parts/staff-card.wge']['kind'] ?? null) === 'part' && ($ppListed['parts/staff-card.wge']['label'] ?? null) === 'スタッフ'
+    && ($ppListed['parts/staff-card.wge']['slots'] ?? null) === [['name' => 'name', 'label' => '名前']], 'a part is taken out under parts/, its names in the manifest: ' . json_encode($ppListed['parts/staff-card.wge'] ?? null, JSON_UNESCAPED_UNICODE));
+$ppHand = $ppFiles;
+$ppHand['parts/staff-card.wge'] = "<Heading level=\"3\" slot=\"name\">お名前</Heading>\n";
+$ppHand['parts/badge.wge'] = "<Text slot=\"words\">新しい印</Text>\n";
+$ppHand['parts/broken.wge'] = "<Stack>\n  <Heading level=\"1\">題</Heading>\n</Stack>\n";
+$ppHand['parts/post.wge'] = "<Text>記事の型</Text>\n";
+$ppHand['pages/slotted.wge'] = "<Section>\n  <Text slot=\"lead\">前書き</Text>\n</Section>\n";
+[$status, $body] = $ppAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($ppHand))]);
+$ppItems = byFile($body);
+$ppSaid = static fn (string $file): string => ($ppItems[$file]['state'] ?? 'none') . ':' . ($ppItems[$file]['error']['code'] ?? $ppItems[$file]['reason'] ?? '') . (isset($ppItems[$file]['error']['line']) ? '@' . $ppItems[$file]['error']['line'] . ':' . $ppItems[$file]['error']['column'] : '');
+check($status === 200 && $ppSaid('parts/staff-card.wge') === 'change:' && $ppSaid('parts/badge.wge') === 'new:' && $ppSaid('parts/broken.wge') === 'error:part-heading1@2:3' && $ppSaid('parts/post.wge') === 'refused:part' && $ppSaid('pages/slotted.wge') === 'error:part-slot@2:3',
+    'checked: a part changed, a new one, one against the rules and a page with a slot (with their places), a template\'s name refused: ' . json_encode(array_map($ppSaid, ['parts/staff-card.wge', 'parts/badge.wge', 'parts/broken.wge', 'parts/post.wge', 'pages/slotted.wge'])));
+[$status, $res] = $ppAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($ppHand)), 'plan' => $body['plan'] ?? '']);
+$ppDrafts = $pp['db']->query("SELECT id, draft_source FROM pages WHERE id LIKE 'part-%'")->fetchAll(PDO::FETCH_KEY_PAIR);
+[, $ppList] = $ppAdmin('GET', '/api/pages');
+$ppParts = array_column($ppList['userParts'] ?? [], null, 'id');
+check($status === 200 && ($ppDrafts['part-staff-card'] ?? null) === $ppHand['parts/staff-card.wge'] && ($ppDrafts['part-badge'] ?? null) === $ppHand['parts/badge.wge'] && !isset($ppDrafts['part-broken']) && !isset($ppDrafts['part-post'])
+    && ($ppParts['part-badge']['label'] ?? null) === 'badge' && ($ppParts['part-staff-card']['label'] ?? null) === 'スタッフ', 'put back: the part changed is its draft, the new one made with its own name to show, nothing else: ' . json_encode([$ppDrafts, array_keys($ppParts)], JSON_UNESCAPED_UNICODE));
 
 echo 'php ' . PHP_VERSION . ' (site source): ' . $passed . ' passed, ' . count($failures) . " failed\n";
 foreach ($failures as $f) {

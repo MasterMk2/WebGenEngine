@@ -9,7 +9,7 @@ import { base64Of } from './media.mjs';
 import { h, status, text } from './admin-dom.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import {
-  addressHint, addressRows, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, otherItems, othersLines,
+  addressHint, addressRows, checkListLabel, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, noPagesWords, otherItems, othersLines,
   redirectLines, refusalWords, runLabel, summaryLines, termLines,
 } from './import-core.mjs';
 
@@ -33,7 +33,8 @@ if (!state.ok) {
   await new Promise(() => {});
 }
 if (!state.available) {
-  status($('status'), 'このサーバーの PHP には XML を読む機能（XMLReader と DOM）が無いため、インポートできません。サーバー管理者に相談してください。', 'error');
+  // As the server refuses one (WpImport: import-unavailable).
+  status($('status'), 'このサーバーの PHP には、エクスポートファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 XMLReader と DOM）。', 'error');
 } else if (state.refused) {
   $('status').replaceChildren(state.refused, ' ', h('a', { class: 'link', href: 'settings.html', text: 'サイト設定を開く' }));
   $('status').className = 'posts-status error';
@@ -97,9 +98,10 @@ function showCheck(report) {
   $('run').disabled = !work;
   $('run').textContent = '下書きとしてインポート';
   status($('run-status'), work ? '' : '作成するものが無いため、インポートできません。');
+  $('check-more-label').textContent = checkListLabel(report);
+  // Pages to make but none listed (a report too large): said, as the result says it.
   const made = madeItems(report);
-  $('check-more-label').textContent = `作成するものの一覧（${made.length} 件）${otherItems(report).length > 0 ? `・作成しないもの（${otherItems(report).length} 件）` : ''}`;
-  $('check-items').replaceChildren(...made.map((item) => pageLine(item, false)), ...otherItems(report).map(otherLine));
+  $('check-items').replaceChildren(...(made.length === 0 && work ? [text('li', 'empty', noPagesWords(report))] : made.map((item) => pageLine(item, false))), ...otherItems(report).map(otherLine));
   $('check').hidden = false;
   $('check-title').focus();
 }
@@ -139,7 +141,7 @@ function showResult(report, justNow) {
   $('result-summary').replaceChildren(...[...summaryLines(report, true), ...redirectLines(report.redirects, true)].map((line) => text('li', '', line)));
   $('result-next').replaceChildren(...nextSteps(report).map((line) => text('li', '', line)));
   const made = madeItems(report);
-  $('result-pages').replaceChildren(...(made.length > 0 ? made.map((item) => pageLine(item, true)) : [text('li', 'empty', '作成したページはありません。')]));
+  $('result-pages').replaceChildren(...(made.length > 0 ? made.map((item) => pageLine(item, true)) : [text('li', 'empty', noPagesWords(report))]));
   const more = [];
   const others = otherItems(report);
   if (others.length > 0) {
@@ -178,7 +180,7 @@ function pageLine(item, made) {
   const fixes = groupNotes(item.notes).map((g) => h('li', {},
     text('strong', '', g.label), `（${g.count} か所）：${g.message}`,
     ...(g.details.length > 0 ? [text('span', 'wpi-detail', g.details.join(' ／ '))] : [])));
-  if (imagesOf(item) > 0) fixes.unshift(h('li', {}, text('strong', '', '仮の写真'), `（${imagesOf(item)} 枚）：公開する前に、本物の写真に差し替えてください`));
+  if (imagesOf(item) > 0) fixes.unshift(h('li', {}, text('strong', '', '仮の写真'), `（${imagesOf(item)} 枚）：公開する前に、本物の写真に差し替えてください。`));
   const body = fixes.length > 0 ? h('ul', { class: 'wpi-notes' }, fixes) : text('p', 'wpi-detail', '修正が必要な箇所はありません（公開する前に内容を確認してください）。');
   const state = gone ? text('p', 'wpi-detail problem', 'このページは今はありません（バックアップから復元したなど）。') : (made && item.trash ? text('p', 'wpi-detail', 'ゴミ箱にあります。') : null);
   return h('li', {}, head, state, body);

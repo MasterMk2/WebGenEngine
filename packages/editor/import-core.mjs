@@ -17,7 +17,7 @@ export const KIND_LABELS = {
   'reusable-missing': '再利用ブロック（中身なし）',
   nextpage: '改ページ',
   embed: '埋め込み',
-  iframe: '埋め込み（iframe）',
+  iframe: '埋め込み（インポートしていない）',
   media: '音声・動画',
   file: 'ファイル',
   'old-link': '旧サイトへのリンク',
@@ -83,9 +83,10 @@ export function sizeLabel(bytes) {
 /** Why a chosen file is not sent (too big, empty), or null. `limit` is the server's limits.bytes. */
 export function fileProblem(file, limit) {
   if (!file) return 'ファイルを選択してください。';
-  if (file.size === 0) return 'ファイルが空です。WordPress でもう一度書き出してください。';
+  if (file.size === 0) return 'ファイルが空です。WordPress でもう一度エクスポートしてください。';
   if (Number.isFinite(limit) && file.size > limit) {
-    return `ファイルが大きすぎます（${sizeLabel(file.size)}。画面からは ${sizeLabel(limit)} まで）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けて書き出してください。大きなファイルは、サーバー管理者がコマンドライン（--import-wxr）でインポートできます。`;
+    // As the server says it (WpImport's tooLarge); the kinds are named as WordPress's export screen names them.
+    return `ファイルが大きすぎます（${sizeLabel(file.size)}。画面からは ${sizeLabel(limit)} まで）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けてエクスポートしてください。大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。`;
   }
   return null;
 }
@@ -98,8 +99,11 @@ export function summaryLines(report, done) {
   const c = report.counts;
   const lines = [];
   const made = [];
-  const posts = report.items.filter((i) => i.action === 'create' && i.kind === 'post').length;
-  const pages = report.items.filter((i) => i.action === 'create' && i.kind === 'page').length;
+  // As counted: a report too large lists some pages, or none (WpImport's fitReport). One kept before
+  // 2026-12-11 has no counts by kind: its list, as it was.
+  const madeOf = (kind, n) => n ?? report.items.filter((i) => i.action === 'create' && i.kind === kind).length;
+  const posts = madeOf('post', c.createPosts);
+  const pages = madeOf('page', c.createPages);
   if (posts > 0) made.push(`記事 ${posts} 件`);
   if (pages > 0) made.push(`ページ ${pages} 件`);
   lines.push(made.length === 0
@@ -109,13 +113,28 @@ export function summaryLines(report, done) {
   if (c.skip > 0) lines.push(`インポートできないもの ${c.skip} 件があります（理由は下の一覧）。`);
   if (c.images > 0) lines.push(`画像 ${c.images} 枚は仮の写真${done ? 'にしました' : 'で入ります'}。仮の写真のままでは公開できないので、ページごとに差し替えてください。`);
   if (c.notes > 0) lines.push(`修正が必要な箇所が ${c.notes} か所あります。`);
-  if (report.trimmed) lines.push('報告が大きいため、ページごとの修正が必要な箇所と画像、カテゴリーとタグの名前は、一部だけを表示しています（件数はすべて数えています）。');
-  if (report.itemsTrimmed) lines.push('報告が大きいため、下の一覧には一部のページだけを表示しています。');
+  if (report.listsDropped) {
+    // Still too large without its pages: the lists of names went too (their numbers stay, termLines).
+    lines.push('報告が大きいため、ページの一覧と、インポートしなかったもの（フォーム・カスタムフィールドなど）の一覧は省きました。');
+  } else {
+    if (report.trimmed) lines.push('報告が大きいため、ページごとの修正が必要な箇所と画像、カテゴリーとタグの名前は、一部だけを表示しています（件数はすべて数えています）。');
+    if (report.itemsTrimmed) lines.push(report.items.length > 0 ? '報告が大きいため、下の一覧には一部のページだけを表示しています。' : '報告が大きいため、ページの一覧は省きました。');
+  }
   return lines;
 }
 
 /** Whether the check found anything to make (「下書きとしてインポート」 can be pressed). */
 export const hasWork = (report) => report.counts.create > 0;
+
+/** The label of the check's list: how many are made and not, as counted (the list may show some). */
+export function checkListLabel(report) {
+  const c = report.counts;
+  const not = c.exists + c.skip;
+  return `作成するものの一覧（${c.create} 件）${not > 0 ? `・作成しないもの（${not} 件）` : ''}`;
+}
+
+/** What the list of the pages made says when it lists none: none made, or a report too large to list them. */
+export const noPagesWords = (report) => (report.counts.create > 0 ? '報告が大きいため、ページの一覧は省きました。' : '作成したページはありません。');
 
 /**
  * A page's notes grouped by kind, in the order they first come: its label, how many, the server's
@@ -217,26 +236,29 @@ const someNames = (names, total = names.length) => total > Math.min(30, names.le
 /**
  * The file's categories and tags and what the import does with them (wp-import.md §8): made or
  * there already, given to how many posts, what is left out or cut. done: said of an import made
- * (else of the check). A report of before 2026-12-10 has no "result": the names alone.
+ * (else of the check). How many: the result's numbers, as a report too large lists some names or
+ * none (WpImport's fitReport). A report of before 2026-12-10 has no "result": the names alone.
  */
 export function termLines(terms, done = true) {
   const r = terms?.result;
   const isDefault = (t) => r?.default && t.slug === 'uncategorized';
   const cats = (terms?.category ?? []).filter((t) => !isDefault(t)).map((t) => t.name);
   const tags = (terms?.post_tag ?? []).map((t) => t.name);
-  if (cats.length === 0 && tags.length === 0 && !r?.default) return [];
+  const catCount = r?.category?.count ?? cats.length;
+  const tagCount = r?.tag?.count ?? tags.length;
+  if (catCount === 0 && tagCount === 0 && !r?.default) return [];
   if (r && !r.usable) return ['このサイトでは、カテゴリーとタグを付けられません。'];
   const given = r && r.posts > 0;
-  const counted = (label, names, n) => {
-    if (names.length === 0) return [];
-    const total = n?.count ?? names.length;
+  const counted = (label, names, total, n) => {
+    if (total === 0) return [];
     const how = given ? `（${done ? '作成' : '新しく作成'} ${n.made} 個・既存 ${n.found} 個）` : '';
-    return [`${label} ${total} 個${how}：${someNames(names, total)}`];
+    return [`${label} ${total} 個${how}${names.length > 0 ? `：${someNames(names, total)}` : ''}`];
   };
-  const lines = [...counted('カテゴリー', cats, r?.category), ...counted('タグ', tags, r?.tag)];
+  const lines = [...counted('カテゴリー', cats, catCount, r?.category), ...counted('タグ', tags, tagCount, r?.tag)];
+  if ((catCount > 0 && cats.length === 0) || (tagCount > 0 && tags.length === 0)) lines.push('報告が大きいため、カテゴリーとタグの名前の一覧は省きました。');
   if (!r) return lines;
   if (given) lines.push(`記事 ${r.posts} 件に${done ? '付けました' : '付けます'}。`);
-  else if (cats.length > 0 || tags.length > 0) lines.push(`カテゴリーとタグを付ける記事が無いため、${done ? '作成していません' : '作成しません'}（インポート済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
+  else if (catCount > 0 || tagCount > 0) lines.push(`カテゴリーとタグを付ける記事が無いため、${done ? '作成していません' : '作成しません'}（インポート済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。`);
   if (given && r.unused > 0) lines.push(`記事に使われていないカテゴリー・タグ ${r.unused} 個は、作成${done ? 'していません' : 'しません'}。`);
   if (given && r.deepCut > 0) lines.push(`階層が 10 段を超える ${r.deepCut} 個は、一番上の階層に作成${done ? 'しました' : 'します'}。`);
   if (r.default) lines.push(`WordPress の既定のカテゴリー「未分類」は作成${done ? 'していません' : 'しません'}。`);
@@ -275,7 +297,9 @@ export function addressHint(report) {
 
 /** What to do next after an import, from its report. */
 export function nextSteps(report) {
-  const steps = ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。'];
+  // A report too large to list the pages made (noPagesWords) sends to the list of posts and pages.
+  const unlisted = report.counts.create > 0 && madeItems(report).length === 0;
+  const steps = [unlisted ? '作成した記事・ページを一覧の画面から開き、修正が必要な箇所を確認してから公開してください。' : '下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。'];
   if (report.counts.images > 0) steps.push('仮の写真は、選択して設定欄の「画像を選択…」か「メディアから選択…」で差し替えます。旧サイトの画像を先に「メディア」の画面でまとめてアップロードしておくと、「メディアから選択…」で選べます（旧サイトの画像のアドレスは下の「画像の一覧」にあります）。');
   if (report.redirects) {
     if (report.redirects.made + report.redirects.kept > 0) steps.push('旧アドレスからの転送は、転送先を公開すると始まります。「アドレスの転送」の画面で確認・削除できます。');

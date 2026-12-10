@@ -811,6 +811,31 @@ $report = (new Cron($idb, $idata, $now))->run($iapi, static fn (): array => $iap
 check(($report['restoreSettled'] ?? null) === true && !is_file($isite . '/20261202-bbbb/index.html') && !str_contains((string) file_get_contents($isite . '/index.html'), 'あとからの記事') && str_contains((string) file_get_contents($isite . '/index.html'), '前からの記事') && $ib->rememberedWritten() === null, 'cron\'s next run takes it off the site and out of the contents page: ' . json_encode($report));
 check($iapi->finishRestore() === [], 'with nothing noted, nothing to settle');
 
+// ------------------------------------------------- the site's own parts put back (nocode-plugins.md §2.6)
+// A part is a page's row and a row of part_meta: put back together, and taken away together when the
+// backup had none (its table emptied, as the pages it named).
+[$pdb, $papi, $pb] = $mk('parts', ['site' => new Site('合成の店', $schema)]);
+$ptakeAt = static function () use ($pb, $takeNow, &$clock): string {
+    $clock += 60_000;
+    return $takeNow($pb)['id'];
+};
+$none = $ptakeAt();
+$call($papi, 'POST', '/api/pages/part-card/load', ['initialSource' => "<Heading level=\"2\" slot=\"name\">お名前</Heading>\n", 'meta' => ['label' => 'カード']]);
+$call($papi, 'POST', '/api/pages/part-card/publish', ['revision' => 0]);
+$call($papi, 'POST', '/api/pages/top/load', ['initialSource' => "<Part name=\"card\">\n  <Fill slot=\"name\">合成 花子</Fill>\n</Part>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+$call($papi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+$with = $ptakeAt();
+$call($papi, 'POST', '/api/pages/part-card/meta', ['label' => '変えた名前']);
+$call($papi, 'POST', '/api/pages/part-card/draft', ['source' => "<Heading level=\"3\" slot=\"name\">変えた</Heading>\n", 'baseRevision' => 0]);
+$plabel = static fn (): ?string => array_column($call($papi, 'GET', '/api/pages')[1]['userParts'] ?? [], null, 'id')['part-card']['label'] ?? null;
+check($plabel() === '変えた名前', 'a part\'s name changed after the backup');
+[$status] = $call($papi, 'POST', '/api/backups/' . $with . '/restore', []);
+$pdraft = (string) $pdb->query("SELECT draft_source FROM pages WHERE id = 'part-card'")->fetchColumn();
+check($status === 200 && $plabel() === 'カード' && str_contains($pdraft, 'お名前'), 'put back, the part\'s row and its name come back together');
+[$status] = $call($papi, 'POST', '/api/backups/' . $none . '/restore', []);
+check($status === 200 && (int) $pdb->query("SELECT COUNT(*) FROM pages WHERE id = 'part-card'")->fetchColumn() === 0 && (int) $pdb->query('SELECT COUNT(*) FROM part_meta')->fetchColumn() === 0 && !array_key_exists('userParts', $call($papi, 'GET', '/api/pages')[1]), 'put back to before any part: no part, and no name of one left');
+$pdb = $papi = $pb = null;
+
 $db = null;
 $api = null;
 $cron = null;
