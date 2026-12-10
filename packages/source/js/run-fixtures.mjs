@@ -6,6 +6,7 @@ import { createSourceFormat, SourceError, EditError } from './source-format.mjs'
 import { createRenderer, RenderError } from './render.mjs';
 import { createFonts } from './fonts.mjs';
 import { createParts, PartError } from './parts.mjs';
+import { createTemplates, TemplateError } from './templates.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fmt = createSourceFormat(JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8')));
@@ -113,11 +114,12 @@ function patch(base, p) {
 }
 
 // Every class name the schema can put on an element. A form's are in base.css's "@forms" block,
-// which only a stylesheet with forms has (rendering.md §7.15).
-function producibleClasses(withForms = false) {
+// which only a stylesheet with forms has (rendering.md §7.15); the layouts' and their parts' (a
+// component or an attribute marked "css": "layout") in its "@layout" block the same way (§7.21).
+function producibleClasses(withForms = false, withLayout = false) {
   const list = [];
   for (const comp of schema.components) {
-    if (!comp.render || (comp.render.css === 'forms' && !withForms)) continue;
+    if (!comp.render || (comp.render.css === 'forms' && !withForms) || (comp.render.css === 'layout' && !withLayout)) continue;
     if (comp.render.class) list.push(comp.render.class);
     if (comp.render.link) list.push(comp.render.link.class);
     // A quotation's figure and caption, a disclosure's summary (rendering.md §7.17).
@@ -126,6 +128,7 @@ function producibleClasses(withForms = false) {
     for (const entry of comp.render.classes ?? []) {
       const [name, prefix = name] = entry.split(':');
       const attr = comp.attributes.find((a) => a.name === name);
+      if (attr.css === 'layout' && !withLayout) continue;
       const values = attr.type === 'space' ? schema.tokens.space
         : attr.type === 'enum' ? attr.values
           : Array.from({ length: attr.max - attr.min + 1 }, (_, i) => String(attr.min + i));
@@ -142,12 +145,14 @@ function runRenderCase(c) {
   };
   try {
     const renderer = createRenderer(schema, c.themePatch ? patch(defaultTheme, c.themePatch) : defaultTheme, baseCss);
-    // `forms` asks for the stylesheet of a site with a form (rendering.md §7.15).
+    // `forms` asks for the stylesheet of a site with a form (rendering.md §7.15), `layout` for that of
+    // a site with layouts (§7.21).
     const forms = c.forms === true;
-    if (c.stylesheet) check(renderer.stylesheet({ forms }) === readFileSync(join(root, 'fixtures', 'render', c.stylesheet), 'utf8'), 'stylesheet', renderer.stylesheet({ forms }), c.stylesheet);
+    const layout = c.layout === true;
+    if (c.stylesheet) check(renderer.stylesheet({ forms, layout }) === readFileSync(join(root, 'fixtures', 'render', c.stylesheet), 'utf8'), 'stylesheet', renderer.stylesheet({ forms, layout }), c.stylesheet);
     if (c.classCoverage) {
-      const css = renderer.stylesheet({ forms });
-      for (const cls of producibleClasses(forms)) {
+      const css = renderer.stylesheet({ forms, layout });
+      for (const cls of producibleClasses(forms, layout)) {
         if (!new RegExp(`\\.${cls}(?![a-z0-9-])`).test(css)) errors.push(`no CSS rule for .${cls}`);
       }
     }
@@ -157,14 +162,16 @@ function runRenderCase(c) {
       const trustRaw = c.trustRaw === true;
       // `formAction` is where the server says a form sends: the address before the form's name.
       const formAction = typeof c.formAction === 'string' ? (props) => c.formAction + props.name : null;
+      // Where links to the blog and its feed go from the page (BlogLink, rendering.md §7.21).
+      const hrefs = { blogHref: c.blogHref ?? null, feedHref: c.feedHref ?? null };
       if (c.html !== undefined) {
-        const html = renderer.renderFragment(doc, '', { trustRaw, lang: c.lang ?? 'ja', formAction });
+        const html = renderer.renderFragment(doc, '', { trustRaw, lang: c.lang ?? 'ja', formAction, ...hrefs });
         check(html === c.html, 'html', html, c.html);
       }
       if (c.page) {
         // The site's header and footer are given as sources (site.md §5).
         const parts = { header: c.page.header === undefined ? null : fmt.parse(c.page.header), footer: c.page.footer === undefined ? null : fmt.parse(c.page.footer) };
-        const page = renderer.renderPage(doc, { ...c.page, ...parts, trustRaw, formAction });
+        const page = renderer.renderPage(doc, { ...c.page, ...parts, trustRaw, formAction, ...hrefs });
         if (c.pageHtml !== undefined) check(page === c.pageHtml, 'page', page, c.pageHtml);
       }
     }
@@ -371,6 +378,103 @@ for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'parts.json'), 'u
   } else {
     failed++;
     console.log(`FAIL parts.json (expanding) :: ${c.name}`);
+    for (const e of errors) console.log(`    ${e}`);
+  }
+}
+
+// ---------------------------------------------------------------- layouts (rendering.md §7.21)
+
+const templatesApi = createTemplates(schema);
+
+// A layout (its "source"): where its parts break the rules for a kind of layout ("kind", null for a
+// source that is no layout); and with a "page" (a source, or null for a list's layout), the page in
+// it (or why it is refused), its HTML with the site's parts and the links to the blog, the whole page.
+// On every case: writing the page in its layout is writing the expansion, and nothing given changes.
+function runTemplatesCase(c) {
+  const errors = [];
+  const check = (ok, what, actual, expected) => {
+    if (!ok) errors.push(`${what}\n      actual:   ${JSON.stringify(actual)}\n      expected: ${JSON.stringify(expected)}`);
+  };
+  const source = sourceOf(c);
+  const layout = fmt.parse(source);
+  if ('kind' in c) {
+    const got = placeOf(templatesApi.templateProblem(layout, c.kind));
+    check(canon(got) === canon(c.problem ?? null), 'problem', got, c.problem ?? null);
+  }
+  if (!('page' in c)) return errors;
+  const pageText = c.page === null ? '' : textOf(c.page);
+  const page = fmt.parse(pageText);
+  const texts = Object.fromEntries(Object.entries(c.parts ?? {}).map(([k, v]) => [k, textOf(v)]));
+  const parts = c.parts === undefined ? null : Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, fmt.parse(v)]));
+  const hrefs = { blogHref: c.blogHref ?? null, feedHref: c.feedHref ?? null };
+  const trees = [layout, page, ...Object.values(parts ?? {})].map((d) => canon(fmt.toJSON(d)));
+  let out;
+  try {
+    out = templatesApi.expandTemplate(layout, c.page === null ? null : page);
+  } catch (e) {
+    if (!(e instanceof TemplateError)) throw e;
+    const got = { code: e.code, line: e.line, column: e.column };
+    if (c.templateError) check(canon(got) === canon(c.templateError), 'template error', got, c.templateError);
+    else errors.push(`unexpected error: ${e.message}`);
+    // The renderer refuses it the same way.
+    try {
+      partsRenderer.renderFragment(page, '', { template: layout, parts, ...hrefs });
+      errors.push('the renderer wrote a page it cannot put in its layout');
+    } catch (e2) {
+      if (!(e2 instanceof TemplateError) || e2.code !== e.code) throw e2;
+    }
+    return errors;
+  }
+  if (c.templateError) return [`expected ${canon(c.templateError)} but expanded`];
+  const expanded = fmt.serializeCanonical(out);
+  if (c.expanded !== undefined) check(expanded === c.expanded, 'expanded', expanded, c.expanded);
+  if (c.nodes !== undefined) check(out.nodeCount === c.nodes, 'nodes', out.nodeCount, c.nodes);
+  // The expansion is a page as the format has it: the count it keeps, its canonical form read again.
+  check(out.nodeCount === recount(fmt.toJSON(out).children), 'the kept count of the expansion', out.nodeCount, recount(fmt.toJSON(out).children));
+  check(fmt.serialize(out) === expanded, 'the expansion is written in the canonical form', fmt.serialize(out), expanded);
+  if (expanded.length <= 300000) check(canon(fmt.toJSON(fmt.parse(expanded))) === canon(fmt.toJSON(out)), 'the expansion reads back as itself', null, null);
+  const html = partsRenderer.renderFragment(page, '', { template: layout, parts, ...hrefs });
+  if (c.html !== undefined) check(html === c.html, 'html', html, c.html);
+  check(partsRenderer.renderFragment(out, '', { parts, ...hrefs }) === html, 'writing the page in its layout is writing the expansion', partsRenderer.renderFragment(out, '', { parts, ...hrefs }), html);
+  if (c.pageHtml !== undefined) {
+    const p = c.pageOptions ?? {};
+    const site = { header: p.header === undefined ? null : fmt.parse(p.header), footer: p.footer === undefined ? null : fmt.parse(p.footer) };
+    const written = partsRenderer.renderPage(page, { ...p, ...site, template: layout, parts, ...hrefs });
+    check(written === c.pageHtml, 'page', written, c.pageHtml);
+  }
+  // Nothing was changed in what was given.
+  check(fmt.serialize(layout) === source, 'the layout is written as it was read', fmt.serialize(layout), source);
+  check(fmt.serialize(page) === pageText, 'the page is written as it was read', fmt.serialize(page), pageText);
+  check(canon([layout, page, ...Object.values(parts ?? {})].map((d) => canon(fmt.toJSON(d)))) === canon(trees), 'the layout, the page and the parts are as they were', null, null);
+  return errors;
+}
+
+// The editor's preview of a layout (JS only; rendering.md §7.21): the Content and the blog's boxes are
+// frames named by layoutLabel (or by their type), and a link to the blog with no address is an <a>
+// without one, so that its words edited in place read back as it (inline-dom.mjs).
+{
+  const doc = fmt.parse('<Stack>\n  <PostDate />\n  <Content />\n  <Text><BlogLink to="feed">RSS</BlogLink></Text>\n</Stack>\n');
+  const label = (type) => (type === 'Content' ? '（ここに記事の本文が入ります）' : `[${type}]`);
+  const got = [partsRenderer.renderFragment(doc, '', { annotate: true, layoutLabel: label }), partsRenderer.renderFragment(doc, '', { inert: true })];
+  const want = [
+    '<div data-wge-path="0" class="wge-stack">\n  <div data-wge-path="0.0" class="wge-edit-raw wge-blog-post-date">[PostDate]</div>\n  <div data-wge-path="0.1" class="wge-edit-raw">（ここに記事の本文が入ります）</div>\n  <p data-wge-path="0.2" class="wge-text"><a class="wge-blog-link wge-blog-link-feed">RSS</a></p>\n</div>\n',
+    '<div class="wge-stack">\n  <div class="wge-edit-raw wge-blog-post-date">PostDate</div>\n  <div class="wge-edit-raw">Content</div>\n  <p class="wge-text"><a class="wge-blog-link wge-blog-link-feed">RSS</a></p>\n</div>\n',
+  ];
+  if (canon(got) === canon(want)) {
+    passed++;
+  } else {
+    failed++;
+    console.log(`FAIL templates (the editor's preview)\n      actual:   ${JSON.stringify(got)}\n      expected: ${JSON.stringify(want)}`);
+  }
+}
+
+for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'templates.json'), 'utf8'))) {
+  const errors = runTemplatesCase(c);
+  if (errors.length === 0) {
+    passed++;
+  } else {
+    failed++;
+    console.log(`FAIL templates.json (layouts) :: ${c.name}`);
     for (const e of errors) console.log(`    ${e}`);
   }
 }
