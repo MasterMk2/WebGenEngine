@@ -765,6 +765,19 @@ source-format.md §4.2。要点は次のとおり。
 - 書き出し器は変えていない。記事のカテゴリーとタグのリンク、カテゴリー・タグごとの記事一覧のページは、目次と同じくサーバー（`Blog.php`）が決まったクラスで書き、値はすべて文字参照にする（taxonomy.md §5）
 - `base.css` に `wge-post-categories`・`wge-post-tags`・`wge-posts-categories`（`-title`・`-list`）・`wge-posts-back`・`wge-archive-head` を足した。共通テストデータの `default.css`・`forms.css`・`looks.css` は書き出し器から作り直した。使わないサイトでも、次の書き出しで `style.css` にこの規則が増える（どのページにも使われないので見た目は変わらない）
 
+## 7.20 共通パーツ（`Part`。2026-12-11）
+
+ページのソースの `<Part name="…">` を、パーツの定義で置き換えてから書く（source-format.md §13、nocode-plugins.md §2.5）。
+
+- 渡し方：JS は `renderFragment(doc, indent, { parts, partsLenient })`・`renderPage(doc, { …, parts, partsLenient })`。PHP は `withParts($parts, $lenient = false)` で作った書き出し器（ほかの `with…` と同じ形。`renderPage` の位置の引数は増やしていない）。`parts` は、名前 → 定義の文書（パーサーで読んだもの。サーバーは公開中の版を渡す）
+- 渡したときだけ、書く前に展開する（`expand`。source-format.md §13.3）。`renderPage` はページ・ヘッダー・フッターをそれぞれ展開する。本文へ移動のリンク（§7.13）があるかは、展開したあとで見る
+- 展開できなければ `PartError`（source-format.md §13.5）。`renderPage` は `scripts` の検査のあと、`head` の検査の前に展開する。`partsLenient` は、パーツを公開したあとの書き直しのためのもの（合わない `Fill` の差し込み口を定義のままにする）
+- **渡さなければ `Part` は何も書かない**（コメントと同じ）。`Part` を書かないページは、渡しても渡さなくても 1 バイトも変わらない（展開は `Part` の無いページをそのまま返す。共通テストデータの今までのケースはそのまま通る）
+- HTML にパーツの跡を残さない：包む要素・クラス・属性は無く、`slot` は書かない（展開で外し、ページに書いた `slot` も `render` に無いので出ない）。CSS も変わらない（`Part`・`Fill` に `render` が無いので、`producibleClasses` も同じ）
+- **パーツから来た Html は、`trustRaw` が真でも無害化して書く**（nocode-plugins.md §2.4。パーツは別の人が作り、ほかのサイトから取り込まれもするので、だれのものかを決められない）。展開が、パーツから来た Html の部品を書き出し器に渡す。今はどこからも `trustRaw` を真にしていないので、今と同じ動き
+- エディタのプレビュー（`annotate`）と一緒に渡すと、`data-wge-path` は展開したページの番号になる。パーツ全体を選ぶ道（`Part` の道を最上位の要素に付ける）は ③ で作る
+- 確かめたこと：source-format.md §13.7
+
 ## 8. まだ決めていないこと
 
 - 構造化データ（JSON-LD）。説明文と OGP は 2026-11-24 に §5 の `head` で入れた → 2026-12-11 に §5.1 で入れた（サイトのトップの `WebSite`、ブログの記事の `BlogPosting` とパンくず）。著者と運営者（`publisher`・`Organization`）は、公開用の名前・ロゴの設定が無いので書いていない（§5.1.3。持ち主の判断を待つ）
