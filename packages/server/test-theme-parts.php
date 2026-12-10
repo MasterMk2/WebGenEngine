@@ -511,6 +511,28 @@ $rows = array_values(array_filter(Standalone::ROUTES, static fn (array $r): bool
 check(array_map(static fn (array $r): string => $r[0] . ' ' . $r[2], $rows) === ['GET admin', 'POST admin'] && Standalone::routeOf('POST', '/api/import/theme-parts') === $rows[1] && Standalone::routeOf('GET', '/api/import/theme-parts/x') === null, 'the ways in are in the table, for admins');
 $sa = $plainSa = $accounts = null;
 
+// The third review (L7): every sentence the screen shows from here ends with 「。」, as its own do
+// (wording.md §3.6): why a part is not made, the notes of a theme, the refusals.
+$saidL7 = [];
+foreach ((new ReflectionClassConstant(WpThemeParts::class, 'REFUSED'))->getValue() as $k => $m) {
+    $saidL7["refused {$k}"] = $m;
+}
+foreach (WpContent::MESSAGES as $k => $m) {
+    if (str_starts_with($k, 'theme-')) {
+        $saidL7["note {$k}"] = $m;
+    }
+}
+preg_match_all("/(?:refusal\\(|ImportRefused\\(\\d+, )'[a-z-]+', '([^']*[^\\x00-\\x7F][^']*)'\\)/u", (string) file_get_contents(__DIR__ . '/WpThemeParts.php'), $literalL7);
+foreach ($literalL7[1] as $n => $m) {
+    $saidL7["refusal {$n}"] = $m;
+}
+$refusedFor = new ReflectionMethod(WpThemeParts::class, 'refusedFor');
+$saidL7['an edition'] = (string) $refusedFor->invoke(null, ['edition' => true, 'site' => true, 'blog' => true]);
+$saidL7['no kind of site'] = (string) $refusedFor->invoke(null, ['edition' => false, 'site' => false, 'blog' => false]);
+$saidL7['too large'] = (string) (new ReflectionMethod(WpThemeParts::class, 'tooLarge'))->invoke(null, 4_000_000);
+$openL7 = array_filter($saidL7, static fn (string $m): bool => !str_ends_with($m, '。'));
+check(count($literalL7[1]) >= 5 && $openL7 === [], 'every sentence the screen shows ends with 「。」 (' . count($saidL7) . ' of them): ' . json_encode(array_slice($openL7, 0, 4), JSON_UNESCAPED_UNICODE));
+
 removeTree($tmp);
 foreach ($failures as $f) {
     echo "FAIL {$f}\n";

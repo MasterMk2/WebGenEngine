@@ -140,7 +140,7 @@ function partBlock(part) {
   const images = part.imageCount ?? 0;
   if (notes.length > 0 || images > 0) {
     const items = notes.map((g) => h('li', {}, text('strong', '', g.label), `（${g.count} か所）：${g.message}`, ...(g.details.length > 0 ? [text('span', 'wpi-detail', g.details.join(' ／ '))] : [])));
-    if (images > 0) items.unshift(h('li', {}, text('strong', '', '仮の写真'), `（${images} 枚）：公開する前に、本物の画像に差し替えてください`));
+    if (images > 0) items.unshift(h('li', {}, text('strong', '', '仮の写真'), `（${images} 枚）：公開する前に、本物の画像に差し替えてください。`));
     const count = (part.notes ?? []).length + images;
     children.push(h('details', { class: 'wpi-more', open: part.action === 'refused' }, text('summary', '', `変換できなかった箇所（${count} か所）`), h('ul', { class: 'wpi-notes' }, items)));
   }

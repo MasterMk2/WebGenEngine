@@ -177,7 +177,7 @@ function pageLine(item, made) {
   const fixes = groupNotes(item.notes).map((g) => h('li', {},
     text('strong', '', g.label), `（${g.count} か所）：${g.message}`,
     ...(g.details.length > 0 ? [text('span', 'wpi-detail', g.details.join(' ／ '))] : [])));
-  if (imagesOf(item) > 0) fixes.unshift(h('li', {}, text('strong', '', '仮の写真'), `（${imagesOf(item)} 枚）：公開する前に、本物の写真に差し替えてください`));
+  if (imagesOf(item) > 0) fixes.unshift(h('li', {}, text('strong', '', '仮の写真'), `（${imagesOf(item)} 枚）：公開する前に、本物の写真に差し替えてください。`));
   const body = fixes.length > 0 ? h('ul', { class: 'wpi-notes' }, fixes) : text('p', 'wpi-detail', '修正が必要な箇所はありません（公開する前に内容を確認してください）。');
   const state = gone ? text('p', 'wpi-detail problem', 'このページは今はありません（バックアップから復元したなど）。') : (made && item.trash ? text('p', 'wpi-detail', 'ゴミ箱にあります。') : null);
   return h('li', {}, head, state, body);

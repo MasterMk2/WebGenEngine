@@ -1207,6 +1207,27 @@ $db18 = $api18 = null;
 // L4: the source's <!-- --> is said as 「<!-- --> のコメント」 where the report also counts the blog's comments (wording.md §3.6).
 $skips18 = (new ReflectionClassConstant(WpImport::class, 'SKIPS'))->getValue();
 check(str_contains($skips18['too-many'], '画像の元のアドレスを書いた <!-- --> のコメント') && !str_contains($skips18['too-many'], 'アドレスのコメント'), 'too many: the comments the pictures\' addresses are written in are 「<!-- --> のコメント」: ' . $skips18['too-many']);
+
+// L7: every sentence of the import the screen shows ends with 「。」, as the export's refusals do
+// (wording.md §3.6): the notes, why one is not made, the refusals.
+$said18 = [];
+foreach ([...WpContent::MESSAGES, ...WpImport::MESSAGES] as $k => $m) {
+    $said18["note {$k}"] = $m;
+}
+foreach ($skips18 as $k => $m) {
+    $said18["skip {$k}"] = $m;
+}
+preg_match_all("/(?:refusal\\(|ImportRefused\\(\\d+, )'[a-z-]+', '([^']*[^\\x00-\\x7F][^']*)'\\)/u", (string) file_get_contents(__DIR__ . '/WpImport.php'), $refusals18);
+foreach ($refusals18[1] as $n => $m) {
+    $said18["refusal {$n}"] = $m;
+}
+$usable18 = new ReflectionMethod(WpImport::class, 'usable');
+$said18['an edition'] = (string) $usable18->invoke($imp18, ['edition' => true, 'site' => true, 'blog' => true]);
+$said18['no kind of site'] = (string) $usable18->invoke($imp18, ['edition' => false, 'site' => false, 'blog' => false]);
+[, $empty18] = $imp18->handle('POST', '/api/import', '', 'chief');
+$said18['too large'] = (string) ($empty18['message'] ?? '');
+$open18 = array_filter($said18, static fn (string $m): bool => !str_ends_with($m, '。'));
+check(count($refusals18[1]) === 3 && $open18 === [], 'every sentence of the import the screen shows ends with 「。」 (' . count($said18) . ' of them): ' . json_encode(array_slice($open18, 0, 4), JSON_UNESCAPED_UNICODE));
 $imp18 = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;

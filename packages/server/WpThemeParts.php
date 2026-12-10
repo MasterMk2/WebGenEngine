@@ -36,12 +36,12 @@ final class WpThemeParts
     private const RETURNS = ['__', 'esc_html__', 'esc_attr__', '_x', 'esc_html_x', 'esc_attr_x'];
     /** Why a part is not made. */
     private const REFUSED = [
-        'too-big' => 'パーツやパターンを展開すると大きすぎるため、インポートできません（展開して約 4 MB・200 個まで）',
-        'too-big-file' => 'パーツやパターンを展開すると大きすぎるため、インポートできません（展開して約 4 MB・200 個まで）',
-        'too-many' => '部品が多すぎるため、インポートできません（このサーバーで 1 つのパーツに作成できる部品の数を超えています）',
-        'too-long' => '変換すると大きすぎるため、インポートできません（2,000,000 バイトまで）',
-        'unconvertible' => '変換できませんでした',
-        'empty' => '変換できる内容がありませんでした（下の「変換できなかった箇所」を確認してください）',
+        'too-big' => 'パーツやパターンを展開すると大きすぎるため、インポートできません（展開して約 4 MB・200 個まで）。',
+        'too-big-file' => 'パーツやパターンを展開すると大きすぎるため、インポートできません（展開して約 4 MB・200 個まで）。',
+        'too-many' => '部品が多すぎるため、インポートできません（このサーバーで 1 つのパーツに作成できる部品の数を超えています）。',
+        'too-long' => '変換すると大きすぎるため、インポートできません（2,000,000 バイトまで）。',
+        'unconvertible' => '変換できませんでした。',
+        'empty' => '変換できる内容がありませんでした（下の「変換できなかった箇所」を確認してください）。',
     ];
 
     /** @var \Closure(): int */
@@ -76,7 +76,7 @@ final class WpThemeParts
             return [405, ['ok' => false, 'reason' => 'method']];
         }
         if (!class_exists(\DOMDocument::class)) {
-            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、HTML を読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 DOM）')];
+            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、HTML を読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 DOM）。')];
         }
         $limit = self::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'));
         // A body over the server's post_max_size arrives empty.
@@ -101,7 +101,7 @@ final class WpThemeParts
         } catch (\Throwable $e) {
             // What happened is the log's (it names files and lines), never the answer's.
             error_log('wge: a theme\'s header and footer: ' . get_class($e) . ': ' . $e->getMessage());
-            return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください')];
+            return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください。')];
         }
     }
 
@@ -140,7 +140,7 @@ final class WpThemeParts
         $total = 0;
         foreach ($files as $file) {
             if (!is_array($file) || !is_string($file['name'] ?? null) || !is_string($file['text'] ?? null)) {
-                throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません');
+                throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
             }
             $name = self::fileName($file['name']);
             $text = $file['text'];
@@ -433,11 +433,11 @@ final class WpThemeParts
         $expected = $input['expected'] ?? null;
         $confirmed = $input['confirm'] ?? [];
         if (!is_array($expected) || !is_array($confirmed)) {
-            throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません');
+            throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
         }
         foreach ($plan['writes'] as $id => $w) {
             if (array_key_exists($id, $expected) && $expected[$id] !== null && !is_int($expected[$id])) {
-                throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません');
+                throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
             }
             // A part the check had nothing to write for (the same as its draft), changed since: as below.
             if (!array_key_exists($id, $expected)) {
@@ -506,10 +506,10 @@ final class WpThemeParts
     private static function refusedFor(array $for): ?string
     {
         if ($for['edition']) {
-            return 'エディションのあるサイトには、まだインポートできません';
+            return 'エディションのあるサイトには、まだインポートできません。';
         }
         if (!$for['site'] && !$for['blog']) {
-            return 'サイトの種類が決まっていません。「サイト設定」でサイトの種類（ページ・ブログ）を決めてからインポートしてください';
+            return 'サイトの種類が決まっていません。「サイト設定」でサイトの種類（ページ・ブログ）を決めてからインポートしてください。';
         }
         return null;
     }
@@ -564,7 +564,7 @@ final class WpThemeParts
 
     private static function tooLarge(int $limit): string
     {
-        return 'ファイルが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。ヘッダーとフッター、その中で使われているパーツとパターンだけを選択してください';
+        return 'ファイルが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。ヘッダーとフッター、その中で使われているパーツとパターンだけを選択してください。';
     }
 
     private static function busy(string $area): string

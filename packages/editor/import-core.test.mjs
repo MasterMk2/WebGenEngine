@@ -1,10 +1,13 @@
 // node --test packages/editor/import-core.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   KIND_LABELS, addressRows, checkListLabel, detailLine, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, noPagesWords, otherItems,
   othersLines, refusalWords, runLabel, sizeLabel, statusWord, summaryLines, termLines, typeWord, redirectLines, addressHint,
 } from './import-core.mjs';
+
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
 // A report in the server's shape (WpImport.php, wp-import.md §5), made up.
 const note = (kind, detail = '', near = '') => ({ kind, message: `${kind} の説明`, detail, near });
@@ -15,8 +18,8 @@ const report = {
     { wp: 2, type: 'post', kind: 'post', status: 'draft', title: '記事 2', author: '', action: 'create', id: '20240511-cd34', address: '/blog/20240511-cd34/', oldUrl: 'https://old.example.com/?p=2', oldPath: '/?p=2', notes: [], images: [] },
     { wp: 3, type: 'page', kind: 'page', status: 'publish', title: '会社案内', action: 'create', id: 'company-index', address: '/company/', oldUrl: 'https://old.example.com/company/', oldPath: '/company/', same: true, notes: [], images: [] },
     { wp: 4, type: 'page', kind: 'page', status: 'private', title: '会社概要', action: 'create', id: 'page-4-index', address: '/page-4/', oldUrl: 'https://old.example.com/%e4%bc%9a/', oldPath: '/%e4%bc%9a/', same: false, notes: [note('path-changed', '/%e4%bc%9a/'), note('was-private')], images: [{ url: 'https://old.example.com/c.jpg', alt: 'c', where: 'body', near: '' }] },
-    { wp: 5, type: 'page', kind: 'page', status: 'publish', title: '前から', action: 'exists', reason: 'exists', message: '前にインポート済みです', id: 'about-index', address: '/about/', oldUrl: 'https://old.example.com/about/', oldPath: '/about/', same: true, notes: [], images: [] },
-    { wp: 6, type: 'post', status: 'publish', title: '重複', action: 'skip', reason: 'duplicate', message: '同じ記事・ページがファイルの中に 2 つあります', oldUrl: 'https://old.example.com/six/', notes: [], images: [] },
+    { wp: 5, type: 'page', kind: 'page', status: 'publish', title: '前から', action: 'exists', reason: 'exists', message: '前にインポート済みです。', id: 'about-index', address: '/about/', oldUrl: 'https://old.example.com/about/', oldPath: '/about/', same: true, notes: [], images: [] },
+    { wp: 6, type: 'post', status: 'publish', title: '重複', action: 'skip', reason: 'duplicate', message: '同じ記事・ページがファイルの中に 2 つあります。最初のものだけをインポートします。', oldUrl: 'https://old.example.com/six/', notes: [], images: [] },
   ],
   others: { comments: 2, attachments: 3, reusable: 0, menus: 4, theme: 1, forms: ['お問い合わせ'], customFields: [{ key: 'price', count: 2 }], types: [{ type: 'event', count: 1 }], statuses: { trash: 2 } },
   terms: { category: [{ name: 'お知らせ', slug: 'news', parent: '', description: '' }], post_tag: [{ name: 'イベント', slug: 'event', parent: '', description: '' }, { name: '季節', slug: '%e5%ad%a3', parent: '', description: '' }], other: [] },
@@ -222,4 +225,8 @@ test('a report too large lists no page and no name: what is made, and the catego
   ]);
   // A report kept before the numbers by kind (2026-12-11) is counted from its list, as it was.
   assert.equal(summaryLines({ ...report, counts: { ...report.counts, createPosts: undefined, createPages: undefined } }, true)[0], '記事 2 件とページ 2 件を下書きで作成しました（公開はしません）。');
+});
+
+test('the screen\'s own line of the placeholder photos ends as the server\'s notes beside it do (third review, L7)', () => {
+  for (const file of ['./import.mjs', './theme-parts.mjs']) assert.match(read(file), /：公開する前に、本物の(?:写真|画像)に差し替えてください。`/, file);
 });

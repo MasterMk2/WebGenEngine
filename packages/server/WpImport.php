@@ -58,20 +58,20 @@ final class WpImport
 
     /** What a page's line in the report says, by kind (WpContent's kinds are its own). */
     public const MESSAGES = [
-        'title-empty' => 'WordPress ではタイトルが空でした。「（タイトルなし）」にしました',
-        'title-long' => 'タイトルが 120 文字を超えていたため、切りました',
-        'description-long' => '説明文（抜粋・Yoast SEO）が 300 文字を超えていたため、切りました',
-        'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、修正してください',
-        'date-missing' => 'WordPress に日付が無かったため、インポートした日にしました',
-        'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます',
-        'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます',
-        'was-future' => 'WordPress では予約投稿でした。「日時を指定して公開」で予約できます',
-        'path-changed' => 'WordPress のアドレスの形が WebGenEngine で使えないため、アドレスが変わります',
-        'path-taken' => '同じアドレスのページがすでにあるため、別のアドレスにしました',
-        'front-page' => 'WordPress ではトップページでした。このサイトにトップページがすでにあるため、ふつうのページにしました',
-        'became-top' => 'WordPress のトップページを、このサイトのトップページ（/）にしました',
-        'terms-kept' => '公開中か予約中の記事なので、前にインポートしたときと別のファイルからは、カテゴリーとタグを付けていません',
-        'terms-cut' => '1 つの記事に付けられるのはカテゴリー 20 個・タグ 50 個までのため、多い分は付けていません',
+        'title-empty' => 'WordPress ではタイトルが空でした。「（タイトルなし）」にしました。',
+        'title-long' => 'タイトルが 120 文字を超えていたため、切りました。',
+        'description-long' => '説明文（抜粋・Yoast SEO）が 300 文字を超えていたため、切りました。',
+        'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、修正してください。',
+        'date-missing' => 'WordPress に日付が無かったため、インポートした日にしました。',
+        'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます。',
+        'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます。',
+        'was-future' => 'WordPress では予約投稿でした。「日時を指定して公開」で予約できます。',
+        'path-changed' => 'WordPress のアドレスの形が WebGenEngine で使えないため、アドレスが変わります。',
+        'path-taken' => '同じアドレスのページがすでにあるため、別のアドレスにしました。',
+        'front-page' => 'WordPress ではトップページでした。このサイトにトップページがすでにあるため、ふつうのページにしました。',
+        'became-top' => 'WordPress のトップページを、このサイトのトップページ（/）にしました。',
+        'terms-kept' => '公開中か予約中の記事なので、前にインポートしたときと別のファイルからは、カテゴリーとタグを付けていません。',
+        'terms-cut' => '1 つの記事に付けられるのはカテゴリー 20 個・タグ 50 個までのため、多い分は付けていません。',
     ];
     /** WordPress's default category, never made (a blog here has none, taxonomy.md §2.3) while it keeps its own slug and name. */
     private const DEFAULT_CATEGORY = ['uncategorized', ['Uncategorized', '未分類']];
@@ -81,18 +81,18 @@ final class WpImport
     private const TERMS_KEPT = 200;
     /** Why one is not made. */
     private const SKIPS = [
-        'no-blog' => 'このサイトにはブログが無いため、記事はインポートできません。「サイト設定」でブログを追加できます',
-        'no-pages' => 'このサイトはブログだけのため、ページはインポートできません',
-        'too-long' => '本文が長すぎるため、インポートできません（' . Wxr::MAX_CONTENT . ' バイトまで）',
-        'too-big' => '再利用ブロックやギャラリーを展開すると大きすぎるため、インポートできません（展開して約 4 MB・再利用ブロック 200 個まで）',
+        'no-blog' => 'このサイトにはブログが無いため、記事はインポートできません。「サイト設定」でブログを追加できます。',
+        'no-pages' => 'このサイトはブログだけのため、ページはインポートできません。',
+        'too-long' => '本文が長すぎるため、インポートできません（' . Wxr::MAX_CONTENT . ' バイトまで）。',
+        'too-big' => '再利用ブロックやギャラリーを展開すると大きすぎるため、インポートできません（展開して約 4 MB・再利用ブロック 200 個まで）。',
         // The elements one page may have at this memory_limit (WpContent::elementsFor), then the parts
         // and comments the format reads (schema.json's limits): whichever stopped the page, both said.
-        'too-many' => '部品が多すぎるため、インポートできません（このサーバーでは 1 ページに、本文の要素は %s 個まで、作成する部品と、画像の元のアドレスを書いた <!-- --> のコメントは合わせて %s 個まで）',
-        'too-big-file' => 'ファイル全体で作成するページが大きすぎるため、ここから後はインポートしていません。同じファイルをもう一度インポートすると、続きを作成します（WordPress で期間を分けてエクスポートすることもできます）',
-        'duplicate' => '同じ記事・ページがファイルの中に 2 つあります。最初のものだけをインポートします',
-        'unconvertible' => '本文を変換できませんでした',
-        'exists' => '前にインポート済みです',
-        'exists-trash' => '前にインポート済みです（ゴミ箱にあります）',
+        'too-many' => '部品が多すぎるため、インポートできません（このサーバーでは 1 ページに、本文の要素は %s 個まで、作成する部品と、画像の元のアドレスを書いた <!-- --> のコメントは合わせて %s 個まで）。',
+        'too-big-file' => 'ファイル全体で作成するページが大きすぎるため、ここから後はインポートしていません。同じファイルをもう一度インポートすると、続きを作成します（WordPress で期間を分けてエクスポートすることもできます）。',
+        'duplicate' => '同じ記事・ページがファイルの中に 2 つあります。最初のものだけをインポートします。',
+        'unconvertible' => '本文を変換できませんでした。',
+        'exists' => '前にインポート済みです。',
+        'exists-trash' => '前にインポート済みです（ゴミ箱にあります）。',
     ];
     /** The sources one import keeps at most, of memory_limit (sourceBudget); without a limit, SOURCES_CEILING. */
     private const SOURCES_SHARE = 8;
@@ -143,7 +143,7 @@ final class WpImport
             return [405, ['ok' => false, 'reason' => 'method']];
         }
         if (!Wxr::available()) {
-            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、エクスポートファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 XMLReader と DOM）')];
+            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、エクスポートファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 XMLReader と DOM）。')];
         }
         $limit = self::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'));
         // A body over the server's post_max_size arrives empty.
@@ -189,7 +189,7 @@ final class WpImport
         $size = (int) filesize($path);
         $limit = self::commandLineLimit((string) ini_get('memory_limit'));
         if ($size > $limit) {
-            return [413, self::refusal('import-too-large', 'ファイルが大きすぎます（' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください（詳細: memory_limit の 1/' . self::MEMORY_FACTOR . '、最大 ' . self::megabytes(self::MAX_BYTES_CLI) . '。php -d memory_limit=… で増やせます）')];
+            return [413, self::refusal('import-too-large', 'ファイルが大きすぎます（' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください（詳細: memory_limit の 1/' . self::MEMORY_FACTOR . '、最大 ' . self::megabytes(self::MAX_BYTES_CLI) . '。php -d memory_limit=… で増やせます）。')];
         }
         $file = ['name' => self::fileName(basename($path)), 'bytes' => $size, 'sha256' => (string) hash_file('sha256', $path)];
         try {
@@ -318,7 +318,7 @@ final class WpImport
             foreach ($plan['writes'] as $w) {
                 $taken->execute([$w['key']]);
                 if (isset($ids[$w['id']]) || ($w['meta']['path'] !== null && isset($site['paths'][$w['meta']['path']])) || $taken->fetchColumn() !== false) {
-                    throw new ImportRefused(409, 'import-busy', 'インポートの間に、ほかの画面で同じアドレスのページが作成されたか、同じファイルがインポートされました。もう一度インポートしてください');
+                    throw new ImportRefused(409, 'import-busy', 'インポートの間に、ほかの画面で同じアドレスのページが作成されたか、同じファイルがインポートされました。もう一度インポートしてください。');
                 }
             }
             // The posts to give their terms, read here, under the lock (termPosts).
@@ -1586,10 +1586,10 @@ final class WpImport
     private function usable(array $site): ?string
     {
         if ($site['edition']) {
-            return 'エディションのあるサイトには、まだインポートできません';
+            return 'エディションのあるサイトには、まだインポートできません。';
         }
         if (!$site['site'] && !$site['blog']) {
-            return 'サイトの種類が決まっていません。「サイト設定」でサイトの種類（ページ・ブログ）を決めてからインポートしてください';
+            return 'サイトの種類が決まっていません。「サイト設定」でサイトの種類（ページ・ブログ）を決めてからインポートしてください。';
         }
         return null;
     }
@@ -1647,7 +1647,7 @@ final class WpImport
 
     private static function tooLarge(int $limit): string
     {
-        return 'ファイルが大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください。大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）';
+        return 'ファイルが大きすぎます（このサーバーでは、画面からは ' . self::megabytes($limit) . ' まで）。WordPress の「ツール → エクスポート」で、期間や種類を分けてエクスポートしてください。大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。';
     }
 
     /**
@@ -1659,7 +1659,7 @@ final class WpImport
     private static function failed(\Throwable $e): array
     {
         error_log('wge: WordPress import failed: ' . get_class($e) . ': ' . $e->getMessage());
-        return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください')];
+        return [500, self::refusal('import-failed', 'インポートの途中でサーバーのエラーが起きたため、インポートできませんでした。何も作成していません。もう一度試しても同じなら、サーバー管理者に相談してください。')];
     }
 
     private static function refusal(string $reason, string $message): array
