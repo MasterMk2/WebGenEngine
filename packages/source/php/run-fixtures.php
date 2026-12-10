@@ -16,6 +16,8 @@ use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceError;
 use WebGenEngine\Source\SourceFormat;
+use WebGenEngine\Source\TemplateError;
+use WebGenEngine\Source\Templates;
 
 $root = dirname(__DIR__);
 $fmt = SourceFormat::fromSchemaFile($root . '/schema.json');
@@ -175,12 +177,13 @@ function patch(array $base, array $p): array
 }
 
 // Every class name the schema can put on an element. A form's are in base.css's "@forms" block,
-// which only a stylesheet with forms has (rendering.md §7.15).
-function producibleClasses(array $schema, bool $withForms = false): array
+// which only a stylesheet with forms has (rendering.md §7.15); the layouts' and their parts' (a
+// component or an attribute marked "css": "layout") in its "@layout" block the same way (§7.21).
+function producibleClasses(array $schema, bool $withForms = false, bool $withLayout = false): array
 {
     $list = [];
     foreach ($schema['components'] as $comp) {
-        if (!isset($comp['render']) || (($comp['render']['css'] ?? null) === 'forms' && !$withForms)) {
+        if (!isset($comp['render']) || (($comp['render']['css'] ?? null) === 'forms' && !$withForms) || (($comp['render']['css'] ?? null) === 'layout' && !$withLayout)) {
             continue;
         }
         if (isset($comp['render']['class'])) {
@@ -200,6 +203,9 @@ function producibleClasses(array $schema, bool $withForms = false): array
             $parts = explode(':', $entry);
             $prefix = $parts[1] ?? $parts[0];
             $attr = array_values(array_filter($comp['attributes'], static fn ($a) => $a['name'] === $parts[0]))[0];
+            if (($attr['css'] ?? null) === 'layout' && !$withLayout) {
+                continue;
+            }
             $values = match ($attr['type']) {
                 'space' => $schema['tokens']['space'],
                 'enum' => $attr['values'],
@@ -224,15 +230,17 @@ function runRenderCase(SourceFormat $fmt, array $schema, array $defaultTheme, st
     try {
         $theme = isset($c['themePatch']) ? patch($defaultTheme, $c['themePatch']) : $defaultTheme;
         $renderer = new Renderer($schema, $theme, $baseCss);
-        // "forms" asks for the stylesheet of a site with a form (rendering.md §7.15).
+        // "forms" asks for the stylesheet of a site with a form (rendering.md §7.15), "layout" for that
+        // of a site with layouts (§7.21).
         $forms = ($c['forms'] ?? false) === true;
+        $layout = ($c['layout'] ?? false) === true;
         if (isset($c['stylesheet'])) {
             $expected = (string) file_get_contents($root . '/fixtures/render/' . $c['stylesheet']);
-            $check($renderer->stylesheet($forms) === $expected, 'stylesheet', $renderer->stylesheet($forms), $c['stylesheet']);
+            $check($renderer->stylesheet($forms, $layout) === $expected, 'stylesheet', $renderer->stylesheet($forms, $layout), $c['stylesheet']);
         }
         if (isset($c['classCoverage'])) {
-            $css = $renderer->stylesheet($forms);
-            foreach (producibleClasses($schema, $forms) as $cls) {
+            $css = $renderer->stylesheet($forms, $layout);
+            foreach (producibleClasses($schema, $forms, $layout) as $cls) {
                 if (preg_match('/\.' . preg_quote($cls, '/') . '(?![a-z0-9-])/', $css) !== 1) {
                     $errors[] = "no CSS rule for .{$cls}";
                 }
@@ -246,6 +254,10 @@ function runRenderCase(SourceFormat $fmt, array $schema, array $defaultTheme, st
             if (is_string($c['formAction'] ?? null)) {
                 $prefix = $c['formAction'];
                 $renderer = $renderer->withFormAction(static fn (array $props): string => $prefix . $props['name']);
+            }
+            // Where links to the blog and its feed go from the page (BlogLink, rendering.md §7.21).
+            if (array_key_exists('blogHref', $c) || array_key_exists('feedHref', $c)) {
+                $renderer = $renderer->withBlogLinks($c['blogHref'] ?? null, $c['feedHref'] ?? null);
             }
             if (isset($c['html'])) {
                 $html = $renderer->renderFragment($doc, '', $trustRaw, $c['lang'] ?? 'ja');
@@ -553,6 +565,113 @@ foreach (json_decode((string) file_get_contents($root . '/fixtures/parts.json'),
     } else {
         $failed++;
         echo 'FAIL parts.json (expanding) :: ' . $c['name'] . "\n";
+        foreach ($errors as $e) {
+            echo "    {$e}\n";
+        }
+    }
+}
+
+// -------------------------------------------------------------- layouts (rendering.md §7.21)
+
+/**
+ * A layout (its "source"): where its parts break the rules for a kind of layout ("kind", null for a
+ * source that is no layout); and with a "page" (a source, or null for a list's layout), the page in it
+ * (or why it is refused), its HTML with the site's parts and the links to the blog, the whole page. On
+ * every case: writing the page in its layout is writing the expansion, and nothing given changes.
+ */
+function runTemplatesCase(SourceFormat $fmt, Templates $templatesApi, Renderer $renderer, array $c): array
+{
+    $errors = [];
+    $check = static function (bool $ok, string $what, mixed $actual, mixed $expected) use (&$errors): void {
+        if (!$ok) {
+            $errors[] = $what . "\n      actual:   " . canon($actual) . "\n      expected: " . canon($expected);
+        }
+    };
+    $source = textOf($c['source']);
+    $layout = $fmt->parse($source);
+    if (array_key_exists('kind', $c)) {
+        $got = placeOfProblem($templatesApi->templateProblem($layout, $c['kind']));
+        $check(canon($got) === canon($c['problem'] ?? null), 'problem', $got, $c['problem'] ?? null);
+    }
+    if (!array_key_exists('page', $c)) {
+        return $errors;
+    }
+    $pageText = $c['page'] === null ? '' : textOf($c['page']);
+    $page = $fmt->parse($pageText);
+    $texts = array_map('textOf', $c['parts'] ?? []);
+    $parts = isset($c['parts']) ? array_map(static fn (string $t): Document => $fmt->parse($t), $texts) : null;
+    $with = $renderer->withParts($parts)->withBlogLinks($c['blogHref'] ?? null, $c['feedHref'] ?? null);
+    $inLayout = $with->withTemplate($layout);
+    $trees = array_map(static fn (Document $d): string => canon($fmt->toJSON($d)), [$layout, $page, ...array_values($parts ?? [])]);
+    try {
+        $out = $templatesApi->expandTemplate($layout, $c['page'] === null ? null : $page);
+    } catch (TemplateError $e) {
+        $got = ['code' => $e->errorCode, 'line' => $e->sourceLine, 'column' => $e->sourceColumn];
+        if (isset($c['templateError'])) {
+            $check(canon($got) === canon($c['templateError']), 'template error', $got, $c['templateError']);
+        } else {
+            $errors[] = 'unexpected error: ' . $e->getMessage();
+        }
+        // The renderer refuses it the same way.
+        try {
+            $inLayout->renderFragment($page);
+            $errors[] = 'the renderer wrote a page it cannot put in its layout';
+        } catch (TemplateError $e2) {
+            if ($e2->errorCode !== $e->errorCode) {
+                throw $e2;
+            }
+        }
+        return $errors;
+    }
+    if (isset($c['templateError'])) {
+        return ['expected ' . canon($c['templateError']) . ' but expanded'];
+    }
+    $expanded = $fmt->serializeCanonical($out);
+    if (isset($c['expanded'])) {
+        $check($expanded === $c['expanded'], 'expanded', $expanded, $c['expanded']);
+    }
+    if (isset($c['nodes'])) {
+        $check($out->nodeCount === $c['nodes'], 'nodes', $out->nodeCount, $c['nodes']);
+    }
+    // The expansion is a page as the format has it: the count it keeps, its canonical form read again.
+    $kept = recount($fmt->toJSON($out)['children']);
+    $check($out->nodeCount === $kept, 'the kept count of the expansion', $out->nodeCount, $kept);
+    $check($fmt->serialize($out) === $expanded, 'the expansion is written in the canonical form', $fmt->serialize($out), $expanded);
+    if (strlen($expanded) <= 300000) {
+        $check(canon($fmt->toJSON($fmt->parse($expanded))) === canon($fmt->toJSON($out)), 'the expansion reads back as itself', null, null);
+    }
+    $html = $inLayout->renderFragment($page);
+    if (isset($c['html'])) {
+        $check($html === $c['html'], 'html', $html, $c['html']);
+    }
+    $check($with->renderFragment($out) === $html, 'writing the page in its layout is writing the expansion', $with->renderFragment($out), $html);
+    if (isset($c['pageHtml'])) {
+        $p = $c['pageOptions'] ?? [];
+        $header = isset($p['header']) ? $fmt->parse($p['header']) : null;
+        $footer = isset($p['footer']) ? $fmt->parse($p['footer']) : null;
+        $written = $inLayout->renderPage($page, $p['title'], $p['lang'] ?? 'ja', $p['stylesheetHref'] ?? 'style.css', false, $p['head'] ?? [], $header, $footer);
+        $check($written === $c['pageHtml'], 'page', $written, $c['pageHtml']);
+    }
+    // Nothing was changed in what was given.
+    $check($fmt->serialize($layout) === $source, 'the layout is written as it was read', $fmt->serialize($layout), $source);
+    $check($fmt->serialize($page) === $pageText, 'the page is written as it was read', $fmt->serialize($page), $pageText);
+    $after = array_map(static fn (Document $d): string => canon($fmt->toJSON($d)), [$layout, $page, ...array_values($parts ?? [])]);
+    $check($after === $trees, 'the layout, the page and the parts are as they were', null, null);
+    return $errors;
+}
+
+$templatesApi = new Templates($fmt);
+foreach (json_decode((string) file_get_contents($root . '/fixtures/templates.json'), true, 512, JSON_THROW_ON_ERROR) as $c) {
+    try {
+        $errors = runTemplatesCase($fmt, $templatesApi, $partsRenderer, $c);
+    } catch (Throwable $e) {
+        $errors = ['crashed: ' . get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine()];
+    }
+    if ($errors === []) {
+        $passed++;
+    } else {
+        $failed++;
+        echo 'FAIL templates.json (layouts) :: ' . $c['name'] . "\n";
         foreach ($errors as $e) {
             echo "    {$e}\n";
         }

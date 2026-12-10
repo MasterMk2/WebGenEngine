@@ -503,3 +503,22 @@ textarea.wge-field-input { min-height: 9rem; resize: vertical; }
 .wge-bg-inverse .wge-form :focus-visible { outline-color: var(--wge-color-on-inverse); }
 :is(.wge-surface-card, .wge-surface-notice, .wge-surface-accent) .wge-form :focus-visible { outline-color: var(--wge-color-primary); }
 /* @end */
+/* @layout */
+/* The layouts of posts, lists and pages and their parts (rendering.md §7.21): in style.css only while
+   the site uses them, so a site without them gets the stylesheet it had before. A sidebar (Aside) is a
+   column of its own parts, a step apart. */
+.wge-aside { display: flex; flex-direction: column; gap: var(--wge-space-md); min-width: 0; }
+/* Two columns at a ratio (Grid sizes), two columns only. :where() keeps each as light as .wge-grid, so
+   the theme's breakpoint, which comes after them, still puts a grid in one column on a phone. */
+.wge-grid-sizes-2-1:where(.wge-columns-2) { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.wge-grid-sizes-1-2:where(.wge-columns-2) { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.wge-grid-sizes-3-1:where(.wge-columns-2) { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); }
+.wge-grid-sizes-1-3:where(.wge-columns-2) { grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); }
+/* The blog's parts the server fills for the page (a post's title, date, categories and the posts on
+   either side, a list's heading and posts, the latest posts, the categories): the blog's own markup
+   (blog.md §7) inside. Left empty (nothing to show), one takes no room in its column. */
+:is(.wge-blog-post-title, .wge-blog-post-date, .wge-blog-post-terms, .wge-blog-post-pager, .wge-blog-list-title, .wge-blog-post-list, .wge-blog-recent-posts, .wge-blog-term-list):empty { display: none; }
+/* A link to the blog's contents or its feed (BlogLink) is a link as any other; its classes say which,
+   so that the editor reads it back. */
+:is(.wge-blog-link, .wge-blog-link-index, .wge-blog-link-feed) { text-underline-offset: 0.15em; }
+/* @end */

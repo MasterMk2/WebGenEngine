@@ -4,6 +4,7 @@
 
 import { createSanitizer } from './sanitize-html.mjs';
 import { createParts } from './parts.mjs';
+import { createTemplates } from './templates.mjs';
 
 export class RenderError extends Error {
   constructor(code, key, message) {
@@ -50,6 +51,18 @@ const SCRIPT_SOURCE = /^(?:'self'|https?:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?\/(?:
 const SCRIPT_SRC = /^(?:(?:\.\.\/){0,4}|\/(?:(?!\.{1,2}\/)[A-Za-z0-9._~-]+\/){0,8})_wge\/plugins\/[a-z][a-z0-9-]{0,31}\/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$/;
 const INTEGRITY = /^sha384-[A-Za-z0-9+/]{64}$/;
 const MAX_SCRIPTS = 10;
+// Where a link to the blog (BlogLink) goes, as the server gives it for the page (rendering.md §7.21): an
+// http(s) address, or a path with no scheme and not from another host (//); no space, control
+// character, quote, angle bracket or backslash (a browser reads "\" as "/").
+const BLOG_HREF = /^(?:https?:\/\/[^\x00-\x20\x7f"<>\\]+|(?![A-Za-z][A-Za-z0-9+.-]*:)(?!\/\/)[^\x00-\x20\x7f"<>\\]+)$/;
+
+// The addresses of the blog and its feed for the links to them (null: none), checked.
+function blogHrefs({ blogHref = null, feedHref = null }) {
+  for (const [key, v] of [['blogHref', blogHref], ['feedHref', feedHref]]) {
+    if (v !== null && v !== undefined && (typeof v !== 'string' || !BLOG_HREF.test(v))) throw new RenderError('E_BLOG_HREF', key, '使えないリンク先です');
+  }
+  return { blogHref: blogHref ?? null, feedHref: feedHref ?? null };
+}
 
 // The plugins' scripts: a policy that lets scripts come only from the source, and each file with
 // the hash of what it must be. None writes nothing, so pages without them are as before. A page
@@ -289,6 +302,10 @@ export function createRenderer(schema, theme, baseCss) {
   // keeps a slot's own content where a Fill does not fit it.
   let partsOf = null;
   const expanded = (doc, parts, lenient = false) => (parts == null ? { doc, raws: null } : (partsOf ??= createParts(schema)).expand(doc, parts, { lenient }));
+  // A page in its layout (rendering.md §7.21): expanded before the parts, only when one is given; a
+  // TemplateError says why it cannot be.
+  let templatesOf = null;
+  const templated = (doc, template) => (template == null ? doc : (templatesOf ??= createTemplates(schema)).expandTemplate(template, doc));
 
   function classesOf(comp, props) {
     const r = comp.render;
@@ -342,8 +359,20 @@ export function createRenderer(schema, theme, baseCss) {
     return [tag, s + '>'];
   }
 
-  function inline(children) {
-    return children.map((c) => (c.type === 'text' ? escapeText(c.value) : renderNode(c, '', null, false))).join('');
+  // `labels` carry where a link to the blog goes (BlogLink) into the words.
+  function inline(children, labels = {}) {
+    return children.map((c) => (c.type === 'text' ? escapeText(c.value) : renderNode(c, '', null, false, false, labels))).join('');
+  }
+
+  // A link to the blog's contents or its feed (BlogLink, rendering.md §7.21): to where the server says
+  // for the page, its classes saying which. Where there is none (no blog, no feed) its words only; in
+  // the editor's preview a link to nowhere, so that its words edited in place read back as it.
+  function blogLink(comp, node, labels) {
+    const href = node.props.to === 'feed' ? labels.feedHref : labels.blogHref;
+    const words = inline(node.children, labels);
+    const [tag, open] = openTag(comp, node, null);
+    if (typeof href === 'string') return `${open.replace(/>$/, ` href="${escapeAttr(href)}">`)}${words}</${tag}>`;
+    return labels.preview ? `${open}${words}</${tag}>` : words;
   }
 
   // A field of a form (rendering.md §7.15): its label (with "required" in words when it is), its
@@ -436,7 +465,9 @@ export function createRenderer(schema, theme, baseCss) {
   // data.md §4), `langSwitch` the language switch's (i18n.md §4), `embed(props)` an Embed's. They also carry the page's
   // language (`lang`), where a form sends (`formAction(props)`) and the form being written (`form`),
   // and the Html blocks that came from parts (`partRaws`), written sanitized whatever `trustRaw` says.
-  // A Part left as it is (no parts given) writes nothing, nor does a Fill.
+  // A Part left as it is (no parts given) writes nothing, nor does a Fill. `layout(type, props)` names
+  // a layout's frames in the editor (its Content and the blog's parts, rendering.md §7.21), and
+  // `blogHref`, `feedHref` and `preview` tell a link to the blog (BlogLink) where it goes.
   function renderNode(node, indent, path, trustRaw, inert = false, labels = {}) {
     if (node.type === 'comment' || node.type === 'Part' || node.type === 'Fill') return null;
     const comp = components.get(node.type);
@@ -449,9 +480,14 @@ export function createRenderer(schema, theme, baseCss) {
     // title only, the size it will take, and nothing loaded.
     if ((path || inert) && comp.preview === 'placeholder') {
       const words = comp.render.collection ? (labels.collection?.(node.props) ?? node.props.type)
-        : comp.render.langSwitch ? (labels.langSwitch ?? comp.name) : (labels.embed?.(node.props) ?? node.props.title ?? comp.name);
+        : comp.render.langSwitch ? (labels.langSwitch ?? comp.name)
+          : comp.render.content || comp.render.blog ? (labels.layout?.(node.type, node.props) ?? comp.name)
+            : (labels.embed?.(node.props) ?? node.props.title ?? comp.name);
       return `<div${at} class="${['wge-edit-raw', ...classesOf(comp, node.props)].join(' ')}">${escapeText(words)}</div>`;
     }
+    // A layout's Content left as it is (no page put in it) writes nothing (rendering.md §7.21).
+    if (comp.render.content) return null;
+    if (comp.render.blogLink) return blogLink(comp, node, labels);
     // A form, its fields and its button (rendering.md §7.15).
     if (comp.render.field) return renderField(node, indent, at, labels);
     if (comp.render.form) return renderForm(comp, node, indent, path, trustRaw, inert, labels, at);
@@ -459,9 +495,9 @@ export function createRenderer(schema, theme, baseCss) {
     if (comp.render.summary || comp.render.caption) return renderFramed(comp, node, indent, path, trustRaw, inert, labels, at);
     if (comp.render.submit) {
       // Written in, in the editor: a button would take the space key and the caret.
-      if (path || inert) return `<${comp.render.editTag}${at} class="${classesOf(comp, node.props).join(' ')}">${inline(node.children)}</${comp.render.editTag}>`;
+      if (path || inert) return `<${comp.render.editTag}${at} class="${classesOf(comp, node.props).join(' ')}">${inline(node.children, labels)}</${comp.render.editTag}>`;
       const [tag, open] = openTag(comp, node, null);
-      return `${labels.form?.live ? open : open.replace(/>$/, ' disabled="">')}${inline(node.children)}</${tag}>`;
+      return `${labels.form?.live ? open : open.replace(/>$/, ' disabled="">')}${inline(node.children, labels)}</${tag}>`;
     }
     const [tag, open] = openTag(comp, node, path);
     // An element that HTML does not leave open (iframe) still gets its end tag. A block that may
@@ -485,7 +521,7 @@ export function createRenderer(schema, theme, baseCss) {
       if (kids.length === 0) return `${open}</${tag}>`;
       return open + kids.map((k) => `\n${inner}${k}`).join('') + `\n${indent}</${tag}>`;
     }
-    return `${open}${inline(node.children)}</${tag}>`;
+    return `${open}${inline(node.children, labels)}</${tag}>`;
   }
 
   // `annotate` and `inert` are for the editor preview only; published pages never carry them.
@@ -495,14 +531,18 @@ export function createRenderer(schema, theme, baseCss) {
   // §7.17); without it, or when it gives nothing, the frame shows the Embed's title.
   // `parts` names the site's parts' definitions (rendering.md §7.20): each Part is expanded first, and
   // a PartError says why one cannot be; `partsLenient` as expand's `lenient`. With `annotate`, the paths
-  // are those of the page expanded.
+  // are those of the page expanded. `template` is the page's layout (rendering.md §7.21): the page is put
+  // in it before the parts are expanded, and a TemplateError says why it cannot be. `blogHref` and
+  // `feedHref` are where links to the blog and its feed go from the page (BlogLink); `layoutLabel(type,
+  // props)` names a layout's frames in the editor.
   function renderFragment(doc, indent = '', options = {}) {
-    const { doc: page, raws } = expanded(doc, options.parts, options.partsLenient === true);
-    return fragment(page, indent, options, raws);
+    const hrefs = blogHrefs(options);
+    const { doc: page, raws } = expanded(templated(doc, options.template), options.parts, options.partsLenient === true);
+    return fragment(page, indent, { ...options, ...hrefs }, raws);
   }
 
-  function fragment(doc, indent, { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null, embedLabel = null } = {}, partRaws = null) {
-    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction, embed: embedLabel, partRaws };
+  function fragment(doc, indent, { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null, embedLabel = null, layoutLabel = null, blogHref = null, feedHref = null } = {}, partRaws = null) {
+    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction, embed: embedLabel, partRaws, layout: layoutLabel, blogHref, feedHref, preview: annotate || inert };
     return doc.children
       .map((c, i) => renderNode(c, indent, annotate ? [i] : null, trustRaw, inert, labels))
       .filter((s) => s !== null)
@@ -516,17 +556,20 @@ export function createRenderer(schema, theme, baseCss) {
   }
 
   // A form in the header or footer never sends (`formAction` is the page's own forms'). `parts`
-  // expands the Parts of the page, the header and the footer alike (rendering.md §7.20).
-  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null, parts = null, partsLenient = false }) {
+  // expands the Parts of the page, the header and the footer alike (rendering.md §7.20). `template` is
+  // the page's layout, the page put in it first (§7.21; never the header's or footer's), and `blogHref`
+  // and `feedHref` where links to the blog and its feed go from the page, in its header and footer too.
+  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null, parts = null, partsLenient = false, template = null, blogHref = null, feedHref = null }) {
     if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
     const [policy, scriptTags] = scriptLines(scripts, head?.analytics !== null && head?.analytics !== undefined);
+    const hrefs = blogHrefs({ blogHref, feedHref });
     // The page, the header and the footer are expanded and written one at a time, so that one
     // expansion is held at once (rendering.md §7.20); a skip link is looked for in each as it is expanded.
     let skip = false;
     const written = {};
-    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction }], ['header', header, { trustRaw, lang }], ['footer', footer, { trustRaw, lang }]]) {
+    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction, ...hrefs }], ['header', header, { trustRaw, lang, ...hrefs }], ['footer', footer, { trustRaw, lang, ...hrefs }]]) {
       if (d == null) continue;
-      const x = expanded(d, parts, partsLenient);
+      const x = expanded(k === 'main' ? templated(d, template) : d, parts, partsLenient);
       skip = skip || hasSkipLink(x.doc);
       written[k] = fragment(x.doc, '  ', options, x.raws);
     }
@@ -560,8 +603,9 @@ export function createRenderer(schema, theme, baseCss) {
   }
 
   // `forms` keeps the rules of base.css's "@forms" block: a site has them while a published page
-  // has a form (rendering.md §7.15), so a site without one gets the stylesheet it had before.
-  function stylesheet({ forms: withForms = false } = {}) {
+  // has a form (rendering.md §7.15), so a site without one gets the stylesheet it had before. `layout`
+  // keeps those of its "@layout" block the same way, while the site uses layouts or their parts (§7.21).
+  function stylesheet({ forms: withForms = false, layout: withLayout = false } = {}) {
     const vars = [];
     for (const k of schema.tokens.space) vars.push(`  --wge-space-${k}: ${theme.space[k]};`);
     for (const k of schema.theme.fontSize) vars.push(`  --wge-font-size-${k}: ${theme.fontSize[k]};`);
@@ -585,6 +629,7 @@ export function createRenderer(schema, theme, baseCss) {
     const narrow = [];
     const base = baseCss.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')
       .replace(/\/\* @forms \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => (withForms ? rules : ''))
+      .replace(/\/\* @layout \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => (withLayout ? rules : ''))
       .replace(/\/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, k, v, rules) => (theme.decor?.[k] === v ? rules : ''))
       .replace(/\/\* @narrow \*\/\n([\s\S]*?)\/\* @end \*\/\n/g, (_, rules) => {
         narrow.push(...rules.replace(/\n$/, '').split('\n').map((line) => (line === '' ? '' : `  ${line}`)));
