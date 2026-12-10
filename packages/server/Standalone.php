@@ -123,6 +123,9 @@ final class Standalone
         // it had, so admins only, as the import that makes most of them.
         ['GET', '#^/api/redirects$#D', 'admin'],
         ['POST', '#^/api/redirects/delete$#D', 'admin'],
+        // A block theme's header and footer made the site's drafts (WpThemeParts, theme-import.md §11): as the export, admins only.
+        ['GET', '#^/api/import/theme-parts$#D', 'admin'],
+        ['POST', '#^/api/import/theme-parts$#D', 'admin'],
         // The security status and WebGenEngine's own files (Security.php, security-status.md): admins
         // only. Moving a file aside and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/security(?:/summary)?$#D', 'admin'],
@@ -155,41 +158,44 @@ final class Standalone
         'Referrer-Policy' => 'same-origin',
     ];
 
-    /** What the editor shows for a refusal; it shows "message" as it is. */
+    /**
+     * What the editor shows for a refusal; it shows "message" as it is, beside sentences of its own:
+     * each one ends with "。" (wording.md §3.6).
+     */
     private const MESSAGES = [
-        'unauthenticated' => 'ログインしてください。しばらく操作しなかったときは、もう一度ログインしてください',
-        'edit' => 'この操作をする権限がありません',
-        'publish' => '公開・公開の取り消し・削除・復元は、編集者か管理者だけができます。公開中のページのタイトルや日付の変更も同じです',
-        'admin' => '管理者だけができる操作です',
-        'login-failed' => 'ユーザー名かパスワードが違います',
-        'throttled' => 'ログインの失敗が続いたため、しばらく受け付けません。15 分ほど待ってから、もう一度試してください',
-        'wrong-password' => '現在のパスワードが違います',
-        'invalid-name' => 'ユーザー名は、英小文字・数字・ハイフン・アンダースコアで 32 文字までにしてください（先頭は英小文字か数字）',
-        'invalid-role' => '役割は、管理者・編集者・書き手から選んでください',
-        'exists' => 'そのユーザー名はすでに使われています',
-        'no-user' => 'そのユーザーはいません',
-        'last-admin' => '管理者が 1 人もいなくなるため、変更できません。先にほかの人を管理者にしてください',
-        'self' => '自分自身には使えません。自分のパスワードは「パスワードの変更」から変更してください',
-        'password-short' => 'パスワードは 12 文字以上にしてください',
-        'password-long' => 'パスワードが長すぎます。72 バイト（半角で 72 文字、全角ならおよそ 24 文字）までにしてください',
-        'password-chars' => 'パスワードに使えない文字（改行など）が入っています',
-        'bad-request' => '要求の形が正しくありません',
-        'same-origin' => '編集画面と公開サイトが同じアドレス（オリジン）にあるため、サイトを見る人のブラウザで動くスクリプトを持つプラグインは有効にできません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください',
-        'done' => '管理者はすでに登録されています。ログインしてください',
-        'no-passphrase' => 'サーバーにセットアップ用パスフレーズのファイルがありません。サーバー管理者が、WebGenEngine のデータのフォルダに first-admin.txt を置いてください',
-        'passphrase-short' => 'セットアップ用パスフレーズが短すぎます（' . self::MIN_PASSPHRASE . ' 文字以上）。サーバー管理者がファイルを書き直してください',
-        'wrong-passphrase' => 'セットアップ用パスフレーズが違います',
-        'code-needed' => '認証アプリに表示されている 6 桁の確認コードを入力してください。スマートフォンが手元にないときは、バックアップコードを入力します',
-        'code-failed' => '確認コードが違います。確認コードは 30 秒ごとに変わるため、いま表示されている確認コードを入力してください。バックアップコードは 1 つにつき 1 回しか使えません',
-        'enroll' => 'このサイトでは 2 段階認証が必須です。続けるには、「アカウント」の画面で 2 段階認証を設定してください',
-        'no-pending' => '設定の途中の情報がありません。はじめからやり直してください',
-        'no-second-factor' => '2 段階認証を設定していません',
-        'second-factor-required' => 'このサイトでは 2 段階認証が必須のため、無効にできません。機種変更のときは「再設定」を使ってください',
-        'no-session' => 'そのログインはすでに終了しています',
-        'current-session' => 'いま使っているこの画面のログインは、「ログアウト」で終了してください',
-        'code-locked' => '確認コードの間違いが続いたため、認証アプリの確認コードは受け付けていません。バックアップコードを入力してください（無ければ管理者に 2 段階認証を無効にしてもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変更してください',
-        'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、確認コードも）をもう一度確認します',
-        'current-code-failed' => '確認コードが違うか、入力されていません。認証アプリの 6 桁の確認コードか、バックアップコードを入力してください',
+        'unauthenticated' => 'ログインしてください。しばらく操作しなかったときは、もう一度ログインしてください。',
+        'edit' => 'この操作をする権限がありません。',
+        'publish' => '公開・公開の取り消し・削除・復元は、編集者か管理者だけができます。公開中のページのタイトルや日付の変更も同じです。',
+        'admin' => '管理者だけができる操作です。',
+        'login-failed' => 'ユーザー名かパスワードが違います。',
+        'throttled' => 'ログインの失敗が続いたため、しばらく受け付けません。15 分ほど待ってから、もう一度試してください。',
+        'wrong-password' => '現在のパスワードが違います。',
+        'invalid-name' => 'ユーザー名は、英小文字・数字・ハイフン・アンダースコアで 32 文字までにしてください（先頭は英小文字か数字）。',
+        'invalid-role' => '役割は、管理者・編集者・書き手から選んでください。',
+        'exists' => 'そのユーザー名はすでに使われています。',
+        'no-user' => 'そのユーザーはいません。',
+        'last-admin' => '管理者が 1 人もいなくなるため、変更できません。先にほかの人を管理者にしてください。',
+        'self' => '自分自身には使えません。自分のパスワードは「パスワードの変更」から変更してください。',
+        'password-short' => 'パスワードは 12 文字以上にしてください。',
+        'password-long' => 'パスワードが長すぎます。72 バイト（半角で 72 文字、全角ならおよそ 24 文字）までにしてください。',
+        'password-chars' => 'パスワードに使えない文字（改行など）が入っています。',
+        'bad-request' => '要求の形が正しくありません。',
+        'same-origin' => '編集画面と公開サイトが同じアドレス（オリジン）にあるため、サイトを見る人のブラウザで動くスクリプトを持つプラグインは有効にできません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください。',
+        'done' => '管理者はすでに登録されています。ログインしてください。',
+        'no-passphrase' => 'サーバーにセットアップ用パスフレーズのファイルがありません。サーバー管理者が、WebGenEngine のデータのフォルダに first-admin.txt を置いてください。',
+        'passphrase-short' => 'セットアップ用パスフレーズが短すぎます（' . self::MIN_PASSPHRASE . ' 文字以上）。サーバー管理者がファイルを書き直してください。',
+        'wrong-passphrase' => 'セットアップ用パスフレーズが違います。',
+        'code-needed' => '認証アプリに表示されている 6 桁の確認コードを入力してください。スマートフォンが手元にないときは、バックアップコードを入力します。',
+        'code-failed' => '確認コードが違います。確認コードは 30 秒ごとに変わるため、いま表示されている確認コードを入力してください。バックアップコードは 1 つにつき 1 回しか使えません。',
+        'enroll' => 'このサイトでは 2 段階認証が必須です。続けるには、「アカウント」の画面で 2 段階認証を設定してください。',
+        'no-pending' => '設定の途中の情報がありません。はじめからやり直してください。',
+        'no-second-factor' => '2 段階認証を設定していません。',
+        'second-factor-required' => 'このサイトでは 2 段階認証が必須のため、無効にできません。機種変更のときは「再設定」を使ってください。',
+        'no-session' => 'そのログインはすでに終了しています。',
+        'current-session' => 'いま使っているこの画面のログインは、「ログアウト」で終了してください。',
+        'code-locked' => '確認コードの間違いが続いたため、認証アプリの確認コードは受け付けていません。バックアップコードを入力してください（無ければ管理者に 2 段階認証を無効にしてもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変更してください。',
+        'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、確認コードも）をもう一度確認します。',
+        'current-code-failed' => '確認コードが違うか、入力されていません。認証アプリの 6 桁の確認コードか、バックアップコードを入力してください。',
     ];
     private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403];
 
@@ -282,6 +288,8 @@ final class Standalone
         private readonly ?Notices $notices = null,
         /** Signing in with a passkey, and one's own (passkey.md); null: those ways are not here */
         private readonly ?Passkeys $passkeys = null,
+        /** A block theme's header and footer made the site's drafts (theme-import.md §11); null: that way answers 404 */
+        private readonly ?WpThemeParts $themeParts = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -594,6 +602,14 @@ final class Standalone
             if ($problem !== null) {
                 return self::json(422, ['ok' => false] + $problem);
             }
+        }
+        // A block theme's header and footer: checked, or made the site's drafts (theme-import.md §11).
+        if ($target === '/api/import/theme-parts') {
+            if ($this->themeParts === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            [$status, $reply] = $this->themeParts->handle($method, $body, $headers);
+            return self::json($status, $reply);
         }
         // A WordPress export: checked, or taken in as drafts (wp-import.md §6).
         if ($target === '/api/import' || str_starts_with($target, '/api/import/')) {

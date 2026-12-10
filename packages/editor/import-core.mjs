@@ -45,6 +45,22 @@ export const KIND_LABELS = {
   'terms-kept': 'カテゴリー・タグ（付けていない）',
   'terms-cut': 'カテゴリー・タグ（多い分）',
   'unread-block': 'ブロックの区切り（読めない所）',
+  // A theme's header and footer (theme-import.md §11).
+  'theme-logo': 'ロゴ',
+  'theme-tagline': 'キャッチフレーズ',
+  'theme-no-name': 'サイト名',
+  'theme-nav': 'メニュー',
+  'theme-nav-many': 'メニュー（多い分）',
+  'theme-nav-link': 'メニューの項目',
+  'theme-nav-empty': 'メニュー（項目なし）',
+  'theme-nav-none': 'メニュー（ページなし）',
+  'theme-submenu': 'サブメニュー',
+  'theme-link': 'リンク',
+  'theme-social': 'ソーシャルアイコン',
+  'theme-color': '背景色',
+  'theme-part-missing': 'パーツ（ファイルなし）',
+  'theme-pattern-missing': 'パターン（ファイルなし）',
+  'theme-php': 'PHP の処理',
 };
 
 // What each becomes here: WordPress's 固定ページ is a page of the site (ページ), as the list says it.

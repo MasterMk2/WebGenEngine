@@ -554,6 +554,53 @@ final class Api
         return $head;
     }
 
+    // ------------------------------------------------------------ structured data (rendering.md §5.1)
+
+    /**
+     * What the site's top page ($top) says of itself for search engines: that it is the site's
+     * (WebSite; its name and address are the head's). Not in a past edition's folder (not the site's
+     * top). The renderer writes it only with the site's URL and name, and never with noindex.
+     *
+     * @return array<string, mixed>
+     */
+    private function siteData(bool $top): array
+    {
+        return $top && !$this->past ? ['structuredData' => ['type' => 'WebSite']] : [];
+    }
+
+    /**
+     * What a post of the blog says of itself for search engines (BlogPosting): its date, the time its
+     * live version was published when that is a later day than its date (in the site's time zone), and
+     * the way to the blog's contents ($blogUrl), as the post's own link back does. [] without the
+     * blog's URL or a date: the post as before.
+     *
+     * @return array<string, mixed>
+     */
+    private function postData(string $pageId, string $date, ?string $blogUrl): array
+    {
+        // Only values the renderer takes: a value it refuses would keep the post from being written.
+        $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        if ($this->blog === null || $this->blog->title() === '' || $blogUrl === null || preg_match('#^https?://[^\s"<>]+$#D', $blogUrl) !== 1 || $day === false || $day->format('Y-m-d') !== $date) {
+            return [];
+        }
+        $data = ['type' => 'BlogPosting', 'datePublished' => $date];
+        // When the live version was published: stored with it, so writing the post again (another post
+        // published, a header changed, --rebuild) never changes it. A post published the day it is
+        // dated, or before (dated ahead), says only its date.
+        $q = $this->db->prepare('SELECT v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id = ?');
+        $q->execute([$pageId]);
+        $at = $q->fetchColumn();
+        if ($at !== false && $at !== null) {
+            // The site's time zone; without publishing at a set time (Schedules.php not loaded), its default.
+            $when = (new \DateTimeImmutable('@' . intdiv((int) $at, 1000)))->setTimezone(new \DateTimeZone($this->schedules?->timeZone() ?? 'Asia/Tokyo'));
+            if ($when->format('Y-m-d') > $date) {
+                $data['dateModified'] = $when->format('Y-m-d\TH:i:sP');
+            }
+        }
+        $data['breadcrumb'] = [['name' => $this->blog->title(), 'url' => rtrim($blogUrl, '/') . '/']];
+        return ['structuredData' => $data];
+    }
+
     /**
      * Writes the file that sets Google Analytics up, once a request: in a site of pages as a file of
      * its ledger (site.md §4: never over one WGE did not write), elsewhere (a blog alone) as its
@@ -2035,9 +2082,11 @@ final class Api
     /**
      * What taking a WordPress export in needs of this site (wp-import.md §2): its kind, every page's
      * id and the deleted ones', and the paths the site's pages take, counted as checkPathFree counts
-     * them (deleted ones too), so that what is made never takes an id or a path in use.
+     * them (deleted ones too), so that what is made never takes an id or a path in use. With the site's
+     * name, the blog's title, the site's address and languages, which a theme's header and footer say
+     * (theme-import.md §11; read here, as /api/ping would publish what is due).
      *
-     * @return array{site: bool, blog: bool, edition: bool, ids: list<string>, deleted: list<string>, paths: array<string, string>}
+     * @return array{site: bool, blog: bool, edition: bool, ids: list<string>, deleted: list<string>, paths: array<string, string>, siteName: string, blogTitle: string, siteUrl: ?string, langs: list<string>|null}
      */
     public function forImport(): array
     {
@@ -2055,6 +2104,10 @@ final class Api
             'ids' => $ids,
             'deleted' => array_map('strval', $this->db->query('SELECT id FROM deleted_pages ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)),
             'paths' => $paths,
+            'siteName' => $this->site?->name() ?? '',
+            'blogTitle' => $this->blog?->title() ?? '',
+            'siteUrl' => $this->siteUrl,
+            'langs' => $this->langs(),
         ];
     }
 
@@ -2768,7 +2821,9 @@ final class Api
             $doc = $this->format->parse($source);
             // Only a blog has parts here: its posts are one folder down (only the published versions go in).
             $depth = $pageId === 'top' ? 0 : 1;
-            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null)), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
+            // A blog's post says so for search engines (rendering.md §5.1); a page that is no blog's, nothing.
+            $data = $this->blog !== null && $pageId !== 'top' ? $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->siteUrl) : [];
+            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
             // A post carries its date and the way back to the contents (blog.md §7), and its
             // categories and tags (taxonomy.md §5.2).
             if ($this->blog !== null && $pageId !== 'top' && is_string($meta['date'] ?? null)) {
@@ -2807,7 +2862,7 @@ final class Api
             $header = $this->partOf(Site::HEADER, 2);
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
-            $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false)), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if (is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
                 $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId));
@@ -2979,8 +3034,9 @@ final class Api
             // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
             $icon = $notFound ? $this->site->iconAt($depth) : null;
             $head = $notFound ? ['robots' => 'noindex', 'description' => $meta['description'] ?? ''] + ($icon === null ? [] : ['icon' => $icon]) : $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
-            // Search Console's token on the site's top page; Google Analytics on each (analytics.md).
-            $head += $this->googleHead($depth, !$notFound && $path === 'index.html');
+            // Search Console's token on the site's top page; Google Analytics on each (analytics.md). The
+            // top page says it is the site's for search engines (rendering.md §5.1).
+            $head += $this->googleHead($depth, !$notFound && $path === 'index.html') + $this->siteData(!$notFound && $path === 'index.html');
             if ($lang !== null && !$notFound) {
                 $pair = $this->livePair($pageId, $path);
                 $renderer = $renderer->withLangSwitch(fn (string $indent, array $props = []): ?string => $this->langSwitch($pair, $lang, $depth, $indent, $props));
@@ -3292,8 +3348,9 @@ final class Api
             }
             // A blog alone's contents page is the site's top page (analytics.md). With no post published
             // it is written as before (it says there is none yet), and so is nothing of Google's: the site
-            // stays one where nothing was published (site-settings.md §3.2).
-            $files = $this->blog->files($posts, $header, $footer, ($icon === null ? [] : ['icon' => $icon]) + ($posts === [] ? [] : $this->googleHead($depth, !$this->withBlog())), $scripts, $categories);
+            // stays one where nothing was published (site-settings.md §3.2). As the top page, it also says it
+            // is the site's for search engines (rendering.md §5.1).
+            $files = $this->blog->files($posts, $header, $footer, ($icon === null ? [] : ['icon' => $icon]) + ($posts === [] ? [] : $this->googleHead($depth, !$this->withBlog()) + $this->siteData(!$this->withBlog())), $scripts, $categories);
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
             return;

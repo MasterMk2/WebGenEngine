@@ -16,7 +16,8 @@ import { scheduleInEditor } from './operations-ui.mjs';
 import { editionLine, editionOf, pinnedHref } from './edition-core.mjs';
 import { choiceFor, linkChoices, OTHER } from './link-core.mjs';
 import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core.mjs';
-import { choicesFromText, fieldAttrShown, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, isFormClosed, textFromChoices, withOwnNames } from './forms-core.mjs';
+import { choicesFromText, fieldAttrShown, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, withOwnNames } from './forms-core.mjs';
+import { imageSizeProps, imageSizeWords } from './media-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
@@ -724,7 +725,7 @@ overlay.addEventListener('pointerup', (e) => {
   }
   const args = p.target ? moveArgs(p.drag, p.target.parent, p.target.index) : { error: 'ここには置けません' };
   if (args.error) status(args.error, 'error');
-  else if (!args.noop) apply((doc) => sf.edit.move(doc, p.drag, args.parent, args.index), [...args.parent, args.index]);
+  else if (!args.noop) moveBlock(p.drag, args);
   drawOverlay();
 });
 
@@ -1725,7 +1726,33 @@ function duplicateSelected() {
   if (!path) return;
   const parent = path.slice(0, -1);
   const index = path.at(-1) + 1;
-  apply((doc) => sf.edit.insert(doc, parent, index, sf.toJSON(nodeAt(doc, path))), [...parent, index]);
+  const copy = [...parent, index];
+  // A copied form or field takes a name of its own (forms.md §2.1: the publish refuses names twice).
+  if (!apply((doc) => {
+    sf.edit.insert(doc, parent, index, sf.toJSON(nodeAt(doc, path)));
+    for (const m of namesToMend(doc, copy)) sf.edit.setProp(doc, m.path, 'name', m.name);
+  }, copy)) return;
+  markNamedHere(copy);
+}
+
+// A block dragged to another place (moveArgs). A field taken into another form gets a name free there
+// (forms.md §2.1), and one named here keeps following its words.
+function moveBlock(from, args) {
+  const to = [...args.parent, args.index];
+  const moved = nodeAt(state.doc, from);
+  const fromForm = moved?.type === 'Field' ? nodeAt(state.doc, from.slice(0, -1))?.props?.name ?? null : null;
+  const wasNamedHere = fromForm !== null && namedHere.has(fieldKey(fromForm, moved.props.name));
+  let renamed = false;
+  if (!apply((doc) => {
+    sf.edit.move(doc, from, args.parent, args.index);
+    if (fromForm === null || nodeAt(doc, args.parent)?.props?.name === fromForm) return;
+    const name = freeName(doc, to);
+    if (name !== null) {
+      sf.edit.setProp(doc, to, 'name', name);
+      renamed = true;
+    }
+  }, to)) return;
+  if (renamed || wasNamedHere) markNamedHere(to);
 }
 
 function removeSelected() {
@@ -1893,6 +1920,7 @@ function insertBlock(name, dataType = null) {
     : pattern ? insertUi.patterns.patternNode(sf, name, { links: { contact: insertUi.patterns.contactHref(linkChoicesNow) } })
       : name === 'Row' ? rowLike(nodeAt(state.doc, target.parent)) : withOwnNames(structuredClone(TEMPLATES[name]), state.doc, nodeAt(state.doc, target.parent));
   if (!apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), path)) return;
+  markNamedHere(path);
   const where = lifted ? '。パターンはセクション単位で入るため、選んでいたセクションの後ろに追加しました' : '';
   if (pattern || lifted) afterLoad = () => elementFor(path)?.scrollIntoView({ block: 'nearest' });
   if (name === 'Hero' && countTitles(state.doc) > 1) status(`ページの冒頭を追加しました${where}。ページのタイトル（見出し 1）が 2 つになったため、元からある方を削除するか、見出し 2 にしてください`, 'ok');
@@ -2175,7 +2203,85 @@ function autoList(data) {
   }, 0);
 }
 
+// ------------------------------------------------- forms' and fields' names (forms.md §2.1)
+
+// The fields this editor named while the page has been open (inserted, copied, given a name free in
+// their form), as keys of their form's name and their own: their names follow what they say until the
+// page is published, scheduled or asked to be published. Names read from the source never change by
+// themselves; a key no longer matched (a form renamed by hand, the source edited) leaves its field as read.
+const namedHere = new Set();
+
+function markNamedHere(path) {
+  const node = nodeAt(state.doc, path);
+  if (!node) return;
+  const markForm = (form) => {
+    for (const f of form.children ?? []) if (f.type === 'Field') namedHere.add(fieldKey(form.props.name, f.props.name));
+  };
+  if (node.type === 'Field') {
+    const form = nodeAt(state.doc, path.slice(0, -1));
+    if (form?.type === 'Form') namedHere.add(fieldKey(form.props.name, node.props.name));
+    return;
+  }
+  // A form, or a block with forms in it (a copied section).
+  const walk = (n) => (n.type === 'Form' ? markForm(n) : (n.children ?? []).forEach(walk));
+  walk(node);
+}
+
+// The forms' and fields' names of the published version, which are kept as they are.
+let liveKeys = { source: undefined, keys: new Set() };
+function liveNames() {
+  if (liveKeys.source !== saving.publishedSource) {
+    let keys = new Set();
+    try {
+      if (typeof saving.publishedSource === 'string') keys = nameKeys(sf.parse(saving.publishedSource));
+    } catch {
+      // A version the source format no longer reads: nothing of it to keep.
+    }
+    liveKeys = { source: saving.publishedSource, keys };
+  }
+  return liveKeys.keys;
+}
+
+// Whether the field at $path still follows its words (named here, and not on the published page).
+function nameFollows(node, path) {
+  if (node?.type !== 'Field') return false;
+  const key = fieldKey(nodeAt(state.doc, path.slice(0, -1))?.props?.name ?? '', node.props.name);
+  return namedHere.has(key) && !liveNames().has(key);
+}
+
+// A field's name made anew from what it says now (followedName), in the edit that changed it.
+function followName(doc, path) {
+  const form = nodeAt(doc, path.slice(0, -1));
+  const field = nodeAt(doc, path);
+  if (form?.type !== 'Form' || field?.type !== 'Field') return;
+  const name = followedName(form, field, field.props, { namedHere, live: liveNames() });
+  if (name === null) return;
+  namedHere.add(fieldKey(form.props.name, name));
+  sf.edit.setProp(doc, path, 'name', name);
+}
+
 // ---------------------------------------------------------- property panel
+
+// Which of the panel's <details> are open (and whether a name is being typed), kept while the panel
+// is rebuilt for the same block.
+let panelOpen = { at: null, open: new Set() };
+function panelState() {
+  const at = JSON.stringify(state.selected);
+  if (panelOpen.at !== at) panelOpen = { at, open: new Set() };
+  return panelOpen.open;
+}
+
+function panelDetails(which, words, open = false) {
+  const kept = panelState();
+  const d = document.createElement('details');
+  d.className = 'panel-details';
+  const s = document.createElement('summary');
+  s.textContent = words;
+  d.append(s);
+  d.open = open || kept.has(which);
+  d.addEventListener('toggle', () => (d.open ? kept.add(which) : kept.delete(which)));
+  return d;
+}
 
 // `labelled`: the control the label names, when `control` holds more than one (a link's address).
 function field(labelText, attrName, control, labelled = control) {
@@ -2279,6 +2385,208 @@ function collectionFields(name, props, path) {
   return nodes;
 }
 
+// A form renamed: the fields named here keep following their words under its new name.
+function rekeyForm(before, after) {
+  for (const key of [...namedHere]) {
+    if (key.startsWith(`${before}\n`)) namedHere.add(fieldKey(after, key.slice(before.length + 1)));
+  }
+}
+
+// A form's or a field's name (forms.md §2.1), at the end of the panel under 「識別名」: shown, and typed
+// only after 「変更」. Said above it when another has the same name (the publish would be refused), with
+// a button that gives it one of its own.
+function nameControls(node, path) {
+  const out = [];
+  const isForm = node.type === 'Form';
+  const formName = isForm ? node.props.name : nodeAt(state.doc, path.slice(0, -1))?.props?.name ?? '';
+  const follows = nameFollows(node, path);
+  const words = { name: 'name', words: '識別名' };
+  const clash = freeName(state.doc, path) !== null;
+  if (clash) {
+    const problem = document.createElement('p');
+    problem.className = 'note problem';
+    problem.textContent = isForm ? 'このページに、同じ識別名のフォームがほかにもあります。このままでは公開できません。'
+      : 'このフォームに、同じ識別名の欄がほかにもあります。このままでは公開できません。';
+    const actions = document.createElement('div');
+    actions.className = 'table-actions';
+    actions.append(button('識別名を自動で変更', () => {
+      const before = node.props.name;
+      let after = null;
+      const done = apply((doc) => {
+        after = freeName(doc, path);
+        if (after !== null) sf.edit.setProp(doc, path, 'name', after);
+      }, path, words);
+      if (!done || after === null) return;
+      if (isForm) rekeyForm(before, after);
+      else markNamedHere(path);
+      status(`識別名を「${after}」に変更しました`, 'ok');
+    }));
+    out.push(problem, actions);
+  }
+  const kept = panelState();
+  const typing = kept.has('name-typing');
+  const d = panelDetails('name', '識別名', typing || clash);
+  const row = document.createElement('div');
+  row.className = 'name-row';
+  const hint = document.createElement('p');
+  hint.className = 'note';
+  hint.id = 'f-name-hint';
+  const after = isForm ? 'お問い合わせ一覧で、どのフォームから届いたかを示すために表示されます。公開した後に変更すると、変更前に届いたものと表示が分かれ、変更前に開かれたページからは送信できなくなります。'
+    : follows ? '見出しから自動で設定しています（日本語の見出しでは、自動入力の種類か番号になります）。見出しを変更すると識別名も自動で変更され、公開した後は変更されません。'
+      : '送信された内容は、この識別名で区別されます。公開した後に変更すると、変更前に開かれたページからは送信できなくなります。';
+  if (!typing) {
+    const code = document.createElement('code');
+    code.className = 'type-code';
+    code.textContent = node.props.name;
+    row.append(code, button('変更', () => {
+      kept.add('name-typing');
+      kept.add('name');
+      propsKey = null;
+      renderProps();
+      $('f-name')?.focus();
+    }));
+    hint.textContent = after;
+    d.append(row, hint);
+  } else {
+    // Read when it is left or Enter is pressed, as the panel's other fields; Esc puts the name back.
+    const input = document.createElement('input');
+    Object.assign(input, { type: 'text', id: 'f-name', value: node.props.name, autocomplete: 'off', spellcheck: false });
+    input.setAttribute('autocapitalize', 'off');
+    input.setAttribute('aria-label', '識別名');
+    input.setAttribute('aria-describedby', 'f-name-hint');
+    const problem = document.createElement('p');
+    problem.className = 'note problem';
+    problem.id = 'f-name-problem';
+    problem.setAttribute('aria-live', 'polite');
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      input.value = nodeAt(state.doc, path)?.props?.name ?? '';
+      problem.textContent = '';
+      input.removeAttribute('aria-invalid');
+    });
+    input.addEventListener('change', () => {
+      const read = readName(input.value, namesTaken(state.doc, path) ?? new Set());
+      if (read.problem) {
+        problem.textContent = nameProblemWords(read.problem, node.type);
+        input.setAttribute('aria-invalid', 'true');
+        input.setAttribute('aria-describedby', 'f-name-problem f-name-hint');
+        return;
+      }
+      const before = node.props.name;
+      if (read.name === before) {
+        input.value = before;
+        return;
+      }
+      kept.delete('name-typing');
+      if (!apply((doc) => sf.edit.setProp(doc, path, 'name', read.name), path, words)) {
+        kept.add('name-typing');
+        return;
+      }
+      // A name typed is kept as it is from now on.
+      if (isForm) rekeyForm(before, read.name);
+      else namedHere.delete(fieldKey(formName, read.name));
+      status(`識別名を「${read.name}」に変更しました`, 'ok');
+    });
+    row.append(input);
+    hint.textContent = `英小文字で始まる、英小文字・数字・ハイフンの名前（32 文字まで）。${after}`;
+    d.append(row, problem, hint);
+  }
+  out.push(d);
+  return out;
+}
+
+// A picture's place (src): in the server's editor chosen with 「画像を選択…」 or 「メディアから選択…」, and
+// typed only under 「アドレスを入力」 (a picture on another site). Without the server, typed as before
+// (there is nowhere to upload to). A typed one takes its own size from the picture (putTypedImage).
+function imageSourceControls(path, node, attr, words) {
+  const input = document.createElement('input');
+  Object.assign(input, { type: 'text', value: node.props.src ?? '', autocomplete: 'off', spellcheck: false });
+  input.setAttribute('inputmode', 'url');
+  input.addEventListener('change', () => putTypedImage(path, input.value.trim(), words));
+  if (!serverMode) return [field(words, attr.name, input)];
+  const d = panelDetails('src', 'アドレスを入力（ほかのサイトの画像など）');
+  d.append(field('画像のアドレス', attr.name, input));
+  return [uploadControl(path), d];
+}
+
+// A picture's own size, at the end of the panel under 「元のサイズ」: read from the picture with
+// 「画像から取得」, or typed (rarely).
+function imageSizeControl(path, node, comp) {
+  const words = imageSizeWords(node.props);
+  const d = panelDetails('size', words ? `元のサイズ（${words}）` : '元のサイズ（未設定）');
+  const actions = document.createElement('div');
+  actions.className = 'table-actions';
+  actions.append(button('画像から取得', () => readImageSize(path)));
+  d.append(actions);
+  for (const name of ['width', 'height']) {
+    const attr = comp.attributes.find((a) => a.name === name);
+    const label = ATTRS_OF.Image[name];
+    d.append(field(label, name, attrControl(attr, node.props[name], (v) => apply((doc) => sf.edit.setProp(doc, path, name, v), path, { name, words: label }))));
+  }
+  const note = document.createElement('p');
+  note.className = 'note';
+  note.textContent = '画像を選ぶと自動で入力されます。読み込み中に表示が崩れないよう、画像の場所を先に確保するための値です。実際の画像と違う値にすると、表示されるサイズも変わります。';
+  d.append(note);
+  return d;
+}
+
+// A picture's own size as the browser loads it ({ width, height }), or null: not loaded within 10 s,
+// or not a picture. Read from the address as the preview reads it (relative to the editor's page).
+function sizeOfImage(src) {
+  return new Promise((resolve) => {
+    let url;
+    try {
+      url = new URL(src, document.baseURI).href;
+    } catch {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    const finish = (size) => {
+      clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      resolve(size);
+    };
+    const timer = setTimeout(() => finish(null), 10_000);
+    img.onload = () => finish({ width: img.naturalWidth, height: img.naturalHeight });
+    img.onerror = () => finish(null);
+    img.src = url;
+  });
+}
+
+async function readImageSize(path) {
+  const src = nodeAt(state.doc, path)?.props?.src;
+  if (typeof src !== 'string' || src === '') return;
+  status('画像のサイズを読み取っています…');
+  const read = await sizeOfImage(src);
+  // Another picture chosen meanwhile: this answer is not its.
+  if (nodeAt(state.doc, path)?.props?.src !== src) return;
+  const size = read && imageSizeProps(read.width, read.height);
+  if (!size) {
+    status('画像からサイズを読み取れませんでした。画像が表示されるか確認してください', 'error');
+    return;
+  }
+  if (apply((doc) => {
+    sf.edit.setProp(doc, path, 'width', size.width);
+    sf.edit.setProp(doc, path, 'height', size.height);
+  }, path)) status(`元のサイズを ${size.width} × ${size.height} px にしました`, 'ok');
+}
+
+// A picture's address typed: put with the size read from it (none when it cannot be read, as for an
+// upload), in one edit.
+async function putTypedImage(path, src, words) {
+  const field = { name: 'src', words };
+  if (src === '' || nodeAt(state.doc, path)?.props?.src === src) {
+    apply((doc) => sf.edit.setProp(doc, path, 'src', src), path, field);
+    return;
+  }
+  status('画像を読み込んでいます…');
+  const size = await sizeOfImage(src);
+  if (nodeAt(state.doc, path)?.type !== 'Image') return;
+  putImage(path, { src, width: size?.width, height: size?.height }, field);
+}
+
 function button(text, onClick, cls = '') {
   const b = document.createElement('button');
   b.type = 'button';
@@ -2316,7 +2624,9 @@ function renderProps() {
   const node = path && nodeAt(state.doc, path);
   // Ending an edit re-renders on pointerdown, before the click that ended it lands.
   // Rebuilding an unchanged panel would remove the control under that click.
-  const key = JSON.stringify([path, node?.type, node?.props, sourceShown()]);
+  // A form's or a field's name may clash, or stop following its words, by edits elsewhere.
+  const named = node?.type === 'Form' || node?.type === 'Field' ? [freeName(state.doc, path), nameFollows(node, path)] : null;
+  const key = JSON.stringify([path, node?.type, node?.props, sourceShown(), named]);
   if (key === propsKey) return;
   propsKey = key;
   panel.replaceChildren();
@@ -2344,8 +2654,22 @@ function renderProps() {
   for (const attr of comp.attributes) {
     // A field shows what its kind uses (forms.md).
     if (node.type === 'Field' && !fieldAttrShown(node.props.type, attr.name)) continue;
+    // A form's and a field's name: made here, shown at the end under 「識別名」 (forms.md §2.1).
+    if ((node.type === 'Form' || node.type === 'Field') && attr.name === 'name') continue;
     const words = ATTRS_OF[node.type]?.[attr.name] ?? ATTRS[attr.name] ?? attr.name;
-    const set = (value) => apply((doc) => sf.edit.setProp(doc, path, attr.name, value), path, { name: attr.name, words });
+    // A field named here takes a name from its new words or kind in the same edit (one undo for both).
+    const follows = node.type === 'Field' && ['type', 'label', 'autocomplete'].includes(attr.name);
+    const set = (value) => apply((doc) => {
+      sf.edit.setProp(doc, path, attr.name, value);
+      if (follows) followName(doc, path);
+    }, path, { name: attr.name, words });
+    // A picture: chosen from those uploaded; its address typed under 「アドレスを入力」 (media.md §4.5).
+    if (node.type === 'Image' && attr.name === 'src') {
+      panel.append(...imageSourceControls(path, node, attr, words));
+      continue;
+    }
+    // A picture's own size: read from the picture, at the end under 「元のサイズ」.
+    if (node.type === 'Image' && (attr.name === 'width' || attr.name === 'height')) continue;
     // A link's address (a button, a menu's item, a picture's): the site's pages to choose from (site.md §6.2).
     if (attr.name === 'href' && attr.type === 'url' && linkChoicesNow) {
       const picker = linkPicker({ id: `f-${attr.name}`, value: node.props[attr.name], choices: linkChoicesNow, optional: !attr.required, onChange: (v) => set(v === '' && !attr.required ? null : v) });
@@ -2360,7 +2684,8 @@ function renderProps() {
     const control = attrControl(attr, node.props[attr.name], set);
     panel.append(field(words, attr.name, control));
   }
-  if (node.type === 'Image' && serverMode) panel.append(uploadControl(path));
+  if (node.type === 'Form' || node.type === 'Field') panel.append(...nameControls(node, path));
+  if (node.type === 'Image') panel.append(imageSizeControl(path, node, comp));
   if (node.type === 'Button' && serverMode) panel.append(documentControl(path));
   if (node.type === 'Table' || node.type === 'Row') {
     const tablePath = node.type === 'Table' ? path : path.slice(0, -1);
@@ -2396,9 +2721,9 @@ function renderProps() {
     const note = document.createElement('p');
     note.className = 'note';
     note.textContent = node.type === 'Field'
-      ? '見出しは入力欄の上（チェックボックスは横）に表示されます。必須にすると「必須」の印が付き、空のままでは送信できません。識別名はフォームの中で重複しないようにします。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを自動で入力できます。'
+      ? '見出しは入力欄の上（チェックボックスは横）に表示されます。必須にすると「必須」の印が付き、空のままでは送信できません。自動入力の種類を選ぶと、ブラウザが名前やメールアドレスを自動で入力できます。'
       : formsOn
-        ? '送信された内容は、一覧画面の「お問い合わせ」に届きます。メールで知らせるには、管理者が「お問い合わせ」画面の「メール通知」で設定します。識別名はこのページの中で重複しないようにします。欄は ＋ で追加し、欄を選ぶと種類や必須を変更できます。プレビューでは送信できません。'
+        ? '送信された内容は、一覧画面の「お問い合わせ」に届きます。メールで知らせるには、管理者が「お問い合わせ」画面の「メール通知」で設定します。欄は ＋ で追加し、欄を選ぶと種類や必須を変更できます。プレビューでは送信できません。'
         : 'このサーバーの構成では、フォームの送信先がありません。公開すると「このフォームは、いまは送れません」と表示され、送信ボタンは押せません。送信先は、WebGenEngine 単独で動かし、サーバー管理者が公開サイトのアドレスを設定すると使えるようになります。';
     panel.append(note);
   }
@@ -2420,13 +2745,6 @@ function renderProps() {
     note.textContent = framedNote;
     panel.append(note);
   }
-  if (node.type === 'Image') {
-    const note = document.createElement('p');
-    note.className = 'note';
-    note.textContent = '元の幅と高さは、画像を選ぶと自動で入力されます。読み込み中に表示が崩れないよう、画像の場所を先に確保するための値です。実際の画像と違う値にすると、表示の大きさも変わります。';
-    panel.append(note);
-  }
-
   if (node.type === 'List' || node.type === 'ListItem') {
     const note = document.createElement('p');
     note.className = 'note';
@@ -2913,8 +3231,9 @@ function uploadControl(path) {
 
 // An uploaded picture into an Image block. The size the server read keeps room for the picture before
 // it loads; a size left from the picture this one replaces would be wrong, so it goes when none comes.
-function putImage(path, res) {
-  const size = (v) => (Number.isInteger(v) && v >= 1 && v <= 20000 ? String(v) : null);
+// `field`: the field it was typed in, for the words of a refusal (putTypedImage).
+function putImage(path, res, field = null) {
+  const size = imageSizeProps(res.width, res.height);
   // What it says goes by what was there: a picture (a sample too) is replaced, and alt text already
   // typed is to be checked against the new one rather than asked for again.
   const before = nodeAt(state.doc, path)?.props ?? {};
@@ -2922,9 +3241,9 @@ function putImage(path, res) {
   const hasAlt = typeof before.alt === 'string' && before.alt.trim() !== '';
   const done = apply((doc) => {
     sf.edit.setProp(doc, path, 'src', res.src);
-    sf.edit.setProp(doc, path, 'width', size(res.width));
-    sf.edit.setProp(doc, path, 'height', size(res.height));
-  }, path);
+    sf.edit.setProp(doc, path, 'width', size?.width ?? null);
+    sf.edit.setProp(doc, path, 'height', size?.height ?? null);
+  }, path, field);
   if (!done) return;
   const what = replaced ? '画像を置き換えました' : '画像を挿入しました';
   status(!hasAlt ? `${what}。代替テキストも入力してください` : replaced ? `${what}。代替テキストが新しい画像に合っているか確認してください` : what, 'ok');
@@ -3095,12 +3414,22 @@ async function publish() {
     else if (res.reason === 'network') status('サーバーに接続できないため、公開できませんでした。接続を確認して、もう一度押してください', 'error');
     // A file this editor did not write is never replaced (site.md §4).
     else if (res.reason === 'path-occupied') status(`アドレス（${addressShown(res.path ?? '')}）に、WebGenEngine 以外で置かれたファイルがあるため公開できません。アドレスを変更するか、サーバー管理者にファイルの削除か移動を依頼してください`, 'error');
-    else status(serverMessage(res, '公開できませんでした。もう一度押してください'), 'error');
+    // A form refused (forms.md §2): the way to the form or field it names, where it is put right.
+    else if (res.reason === 'form-invalid' && problemPath(state.doc, res)) {
+      const at = problemPath(state.doc, res);
+      status(serverMessage(res, '公開できませんでした'), 'error', { label: '該当箇所を選択', run: () => {
+        selectOnly(at);
+        elementFor(at)?.scrollIntoView({ block: 'nearest' });
+      } });
+    } else status(serverMessage(res, '公開できませんでした。もう一度押してください'), 'error');
     if (signedOut(res)) offerSignIn();
     review?.refused(res);
     return;
   }
   saving.publishedSource = source;
+  // Messages now come by the forms' and fields' names: they no longer follow what the fields say.
+  namedHere.clear();
+  renderProps();
   // A site's page is now written at its path (site.md §3).
   if (siteMode && !isPart(pageId) && sitePaths.path !== null) {
     sitePaths.livePath = sitePaths.path;
@@ -3146,6 +3475,8 @@ async function readyToAsk() {
     status('保存できていないため、依頼できません', 'error');
     return null;
   }
+  // The version asked for is published as it is: its forms' and fields' names stay (forms.md §2.1).
+  namedHere.clear();
   return saving.revision;
 }
 
@@ -3188,6 +3519,8 @@ async function scheduleReady() {
   if (placeholdersLeft().length > 0) return insertUi.patterns.placeholderWords(placeholdersLeft(), '予約');
   await saveNow();
   if (saving.conflict || state.source !== saving.savedSource) return '保存できていないため、予約できません';
+  // The version scheduled is published as it is: its forms' and fields' names stay (forms.md §2.1).
+  namedHere.clear();
   return null;
 }
 
@@ -3212,7 +3545,8 @@ async function renderHistory() {
   }
   for (const v of versions) {
     const li = document.createElement('li');
-    const label = `${{ publish: '公開', request: '公開の依頼' }[v.kind] ?? '自動保存'} ${dateClock.format(v.at)}`;
+    // "import": the draft a theme's header or footer replaced (theme-import.md §11).
+    const label = `${{ publish: '公開', request: '公開の依頼', import: 'インポート前の下書き' }[v.kind] ?? '自動保存'} ${dateClock.format(v.at)}`;
     const text = document.createElement('span');
     text.textContent = label;
     if (v.live) {

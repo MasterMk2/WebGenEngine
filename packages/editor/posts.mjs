@@ -3,7 +3,7 @@
 // and restore it. Needs the save API (packages/server); the editor opens a page with
 // index.html#p=<id>.
 
-import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postTemplate, readAddress, today, translationPath } from './posts-core.mjs';
+import { addressShown, cleanTitle, dateLabel, foldersOf, FOOTER, HEADER, LANG_NAMES, LANG_WORDS, mayBeAdmin, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, pageIdFor, pairPages, partLang, postTemplate, readAddress, today, translationPath } from './posts-core.mjs';
 import { createEntries } from './entries.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { markScheduled, showOperations } from './operations-ui.mjs';
@@ -629,21 +629,24 @@ if (ping.ok === false) {
     const [main, other] = [LANG_WORDS[siteLangs[0]], LANG_WORDS[siteLangs[1]]];
     $('parts-hint').textContent = `ヘッダーとフッターは、その言語のすべてのページに表示されます。${other}のものを公開するまでは、${other}のページにも${main}のものが表示されます。公開すると、公開中のページに反映されます。`;
   }
+  // The ways in that are an admin's alone are asked for only by one who may be one (posts-core.mjs
+  // mayBeAdmin): a writer's or an editor's list asks for none of them (standalone.md §5).
+  const admin = mayBeAdmin(ping.account);
   // The site's plugins (plugins.md §4, §5), when the operator made a place for them: the way in
   // only for one who is given their list, asked beside the lists (not waited for).
-  if (ping.plugins === true) showPluginsLink();
+  if (admin && ping.plugins === true) showPluginsLink();
   // The site's design (design.md §7): the way in, for one who is given it (admins), as the plugins'.
-  showDesignLink();
+  if (admin) showDesignLink();
   // The site's settings, theme and data types, on its own (site-settings.md §5): for admins, as the design's.
-  if (ping.account) showSiteLinks(ping.site === true);
+  if (admin && ping.account) showSiteLinks(ping.site === true);
   // Taking a WordPress export in (wp-import.md §7): for admins on its own, as the design's.
-  if (ping.account) showImportLink();
+  if (admin && ping.account) showImportLink();
   // The editions' own screen (editions.md §8): the way in, for one who manages the site, as the design's.
-  if (edition !== null) showEditionsLink(edition.id);
+  if (admin && edition !== null) showEditionsLink(edition.id);
   // The messages from the site's forms (forms.md §7): where forms send (on its own, with the site's address).
   if (ping.account && typeof ping.siteUrl === 'string') showInquiriesLink(ping.account);
   // The backups and cron (operations.md): the way in, and a line while cron is not running, for admins.
-  showOperations();
+  if (admin) showOperations();
   if (typeof ping.siteUrl === 'string' && /^https?:\/\//.test(ping.siteUrl)) {
     $('view-site').href = ping.siteUrl;
     $('view-site').hidden = false;

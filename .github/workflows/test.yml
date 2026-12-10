@@ -86,6 +86,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-taxonomy.php
       - name: WordPress import tests (reading a WXR, its content as drafts)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-wp-import.php
+      - name: Theme parts tests (a block theme's header and footer as the site's drafts)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-theme-parts.php
       - name: Mail tests (the people's notices, SMTP against a fake server)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-mail.php
       - name: Zip tests (read and written by PHP alone; archives refused for their reasons)

@@ -18,7 +18,7 @@ async function call(path, body) {
   }
 }
 
-const said = (res, fallback) => termProblem(res.reason) ?? (typeof res.message === 'string' && res.message ? res.message : fallback);
+const said = (res, fallback, kind) => termProblem(res.reason, kind) ?? (typeof res.message === 'string' && res.message ? res.message : fallback);
 
 const el = (tag, props = {}, ...children) => {
   const e = Object.assign(document.createElement(tag), props);
@@ -183,7 +183,7 @@ export async function termsPanel({ pageId, initial, status, published, canPublis
             await reload();
             found = tagNamed(tags, name);
           } else {
-            hint.textContent = said(made, `タグ「${name}」を作成できませんでした。`);
+            hint.textContent = said(made, `タグ「${name}」を作成できませんでした。`, 'tag');
             return;
           }
         }
