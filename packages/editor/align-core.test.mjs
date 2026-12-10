@@ -75,6 +75,10 @@ test('the content WGE ships has no drift: the sample, every pattern, every page 
   for (const source of sources) assert.deepEqual(drifts(source), [], source.slice(0, 200));
 });
 
+test('a Part, with or without its Fills, is no empty box nor empty words (source-format.md §13)', () => {
+  assert.deepEqual(drifts('<Stack>\n  <Part name="staff-card" />\n  <Part name="staff-card">\n    <Fill slot="name" />\n  </Part>\n</Stack>\n'), []);
+});
+
 test('repeat: one card of three with another gap is set back to the others', () => {
   assert.deepEqual(kinds(CARDS()), []);
   assert.deepEqual(kinds(CARDS('xs', 'md', 'xs')), ['repeat 0.0.1 gap→xs']);

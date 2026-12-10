@@ -1,0 +1,264 @@
+// The site's own parts (共通パーツ) in the editor and the list of pages (nocode-plugins.md §3): what
+// the screens decide, apart from the DOM so that node can test it. A part is kept as the page
+// part-<name> (§2.6); a page names one with <Part name> and changes its slots with <Fill slot>
+// (source-format.md §13).
+
+import { nameFromWords } from './forms-core.mjs';
+
+export const PART_PREFIX = 'part-';
+/** Names a part people make may not take (Site::RESERVED_PARTS): the header's and footer's, the templates'. */
+export const RESERVED_PARTS = ['header', 'footer', 'post', 'posts', 'page', 'front'];
+/** The longest name the source takes (source-format.mjs MAX_IDENT), and its shape. */
+export const NAME_MAX = 32;
+const IDENT = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+/** A part's name to show: one line of 40 characters at most (Api::MAX_PART_LABEL). */
+export const LABEL_MAX = 40;
+
+/** The parts that may be a slot (§8 の 4 A), and what the screens call each. */
+export const SLOT_TYPES = ['Heading', 'Text', 'Button', 'Image'];
+export const SLOT_WORDS = { Heading: '見出し', Text: '文章', Button: 'ボタン', Image: '画像' };
+
+/** Whether $id is a part people make: part-<name>, not one of the reserved names nor header-…/footer-…. */
+export function isUserPartId(id) {
+  if (typeof id !== 'string' || !id.startsWith(PART_PREFIX)) return false;
+  const name = id.slice(PART_PREFIX.length);
+  return name.length <= NAME_MAX && IDENT.test(name) && !RESERVED_PARTS.includes(name) && !name.startsWith('header-') && !name.startsWith('footer-');
+}
+
+export const partIdOf = (name) => `${PART_PREFIX}${name}`;
+export const partNameOf = (id) => id.slice(PART_PREFIX.length);
+
+/**
+ * Whether the screens offer making parts: a site served on its own (ping's "account", as a contact
+ * form's way is told, forms.md §3), where the server keeps them; or a site that has parts already
+ * (the list's "userParts"). Behind a front, a source with a Part is refused (nocode-plugins.md §8 の 14).
+ */
+export function partsOffered(ping, listed = null) {
+  if (Array.isArray(listed?.userParts) && listed.userParts.length > 0) return true;
+  return ping?.wge === 1 && ping.ok === true && ping.site === true && ping.account != null;
+}
+
+/**
+ * The parts people made, from GET …/api/pages: by name, each with its id, name to show, slots'
+ * names, whether published, its published source, and how many pages use it (on the site too).
+ *
+ * @returns {Map<string, {id: string, name: string, label: string, slots: {name: string, label: string}[], published: boolean, source: string|null, uses: number, usesLive: number}>}
+ */
+export function userPartsFrom(listed) {
+  const out = new Map();
+  for (const p of Array.isArray(listed?.userParts) ? listed.userParts : []) {
+    if (!p || !isUserPartId(p.id)) continue;
+    const name = partNameOf(p.id);
+    out.set(name, {
+      id: p.id,
+      name,
+      label: typeof p.label === 'string' && p.label !== '' ? p.label : name,
+      slots: Array.isArray(p.slots) ? p.slots.filter((s) => s && typeof s.name === 'string' && typeof s.label === 'string') : [],
+      published: p.published === true,
+      source: typeof p.source === 'string' ? p.source : null,
+      uses: Number.isInteger(p.uses) ? p.uses : 0,
+      usesLive: Number.isInteger(p.usesLive) ? p.usesLive : 0,
+    });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ slots
+
+/**
+ * The slots a definition marks, in the order of its source: [{name, type, path}], the path from the
+ * definition's top (its children). $children is the definition's tree (JSON or as read).
+ */
+export function slotsOf(children) {
+  const out = [];
+  const walk = (list, prefix) => list.forEach((n, i) => {
+    if (!n || n.type === 'text' || n.type === 'comment') return;
+    const path = [...prefix, i];
+    if (typeof n.props?.slot === 'string' && !out.some((s) => s.name === n.props.slot)) out.push({ name: n.props.slot, type: n.type, path });
+    if (Array.isArray(n.children)) walk(n.children, path);
+  });
+  walk(Array.isArray(children) ? children : [], []);
+  return out;
+}
+
+/** The words of a part of words (its text, marks left out), for a line that names it. */
+export function wordsOf(node) {
+  if (!node) return '';
+  if (node.type === 'text') return node.value;
+  return (node.children ?? []).map(wordsOf).join('');
+}
+
+/** The first $max characters of $words on one line, with "…" when cut. */
+export function headOf(words, max = 24) {
+  const one = String(words ?? '').replace(/\s+/g, ' ').trim();
+  const chars = [...one];
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : one;
+}
+
+/**
+ * What in a block chosen to become a part may change on each page (§3.1): its headings, paragraphs,
+ * buttons and pictures, in the order of the source (the block itself too), each with its path from
+ * the block ([] for the block), its type and what it says now (a picture: its file's name).
+ */
+export function slotCandidates(node) {
+  const out = [];
+  const walk = (n, path) => {
+    if (!n || n.type === 'text' || n.type === 'comment') return;
+    if (SLOT_TYPES.includes(n.type)) {
+      const now = n.type === 'Image' ? String(n.props?.src ?? '').split('/').pop() : wordsOf(n);
+      out.push({ path, type: n.type, now: headOf(now) });
+    }
+    (n.children ?? []).forEach((c, i) => walk(c, [...path, i]));
+  };
+  walk(node, []);
+  return out;
+}
+
+/** The names to show first for the candidates: 見出し, 文章…, numbered when one kind comes twice (見出し 2). */
+export function slotLabels(candidates) {
+  const seen = {};
+  return candidates.map((c) => {
+    seen[c.type] = (seen[c.type] ?? 0) + 1;
+    return seen[c.type] === 1 ? SLOT_WORDS[c.type] : `${SLOT_WORDS[c.type]} ${seen[c.type]}`;
+  });
+}
+
+// The n-th name of a base: base, base-2…; with no base, fallback-1, fallback-2…; cut to fit NAME_MAX.
+function numbered(base, fallback, n) {
+  if (base !== null && n === 1) return base;
+  const tail = `-${n}`;
+  return `${(base ?? fallback).slice(0, NAME_MAX - tail.length).replace(/-+$/, '')}${tail}`;
+}
+
+/**
+ * A name a source writes, made from words people read (their Latin letters and digits, as a form's
+ * field's name, forms.md §2.1), not in $taken: "Staff card" → staff-card; Japanese alone gives
+ * $fallback-1, $fallback-2… (no reading of kanji here). A part's name never takes a reserved one.
+ */
+export function nameFor(words, taken, fallback) {
+  const from = nameFromWords(words);
+  let base = from !== null && IDENT.test(from) ? from : null;
+  // header…, footer… (each language's) are the site's own: none of their numbers is a name either.
+  if (fallback === 'part' && base !== null && /^(?:header|footer)(?:-|$)/.test(base)) base = null;
+  const busy = (name) => taken.has(name) || (fallback === 'part' && !isUserPartId(partIdOf(name)));
+  for (let n = 1; ; n++) {
+    const name = numbered(base, fallback, n);
+    if (!busy(name)) return name;
+  }
+}
+
+/** Whether $name is one a source writes (an ident of 32 characters at most). */
+export const nameOk = (name) => typeof name === 'string' && name.length <= NAME_MAX && IDENT.test(name);
+
+/** A name to show: one line, 1 to 40 characters, no control characters. */
+export const labelOk = (label) => typeof label === 'string' && label.trim() !== '' && [...label].length <= LABEL_MAX && !/[\x00-\x1f\x7f]/.test(label);
+
+/**
+ * What a block may not be as a part, as the server says (nocode-plugins.md §2.4, Parts::definitionProblem),
+ * read before anything is sent: a part in it, a form, a first heading; null when none. The words say
+ * what to change.
+ */
+export function blockProblem(node) {
+  let found = null;
+  const walk = (n) => {
+    if (found || !n || n.type === 'text' || n.type === 'comment') return;
+    if (n.type === 'Part') found = { code: 'part-nested', words: '共通パーツの中に共通パーツは入れられません。中の共通パーツを「切り離す」か、外してから保存してください。' };
+    else if (['Form', 'Field', 'Submit'].includes(n.type)) found = { code: 'part-form', words: 'フォームを含むまとまりは共通パーツにできません。フォームはページごとに置いてください。' };
+    else if (n.type === 'Heading' && n.props?.level === '1') found = { code: 'part-heading1', words: '見出し 1（ページのタイトル）を含むまとまりは共通パーツにできません。見出し 2〜6 にしてから保存してください。' };
+    (n.children ?? []).forEach(walk);
+  };
+  walk(node);
+  return found;
+}
+
+/**
+ * The definition made from a chosen block: a copy, the slot attribute put on each chosen part ($chosen:
+ * [{path, name}], paths from the block) and taken off any other (a block copied from a part's own page).
+ */
+export function definitionFrom(node, chosen) {
+  const copy = structuredClone(node);
+  const strip = (n) => {
+    if (!n || n.type === 'text' || n.type === 'comment') return;
+    if (n.props && 'slot' in n.props) delete n.props.slot;
+    (n.children ?? []).forEach(strip);
+  };
+  strip(copy);
+  for (const { path, name } of chosen) {
+    const target = path.reduce((n, i) => n.children[i], copy);
+    target.props = { ...target.props, slot: name };
+  }
+  return copy;
+}
+
+/** The Part a page names a part with, and an empty Fill for each of its slots (§3.1: the source shows them). */
+export function partNode(name, slots = []) {
+  return { type: 'Part', props: { name }, children: slots.map((s) => ({ type: 'Fill', props: { slot: s.name }, children: [] })) };
+}
+
+/** Where the Fill of $slot is among a Part's children, or -1. */
+export function fillIndex(part, slot) {
+  return (part?.children ?? []).findIndex((c) => c.type === 'Fill' && c.props?.slot === slot);
+}
+
+/** Whether a Fill changes anything: words, or one of its attributes. An empty Fill leaves the slot as the part has it. */
+export const fillUsed = (fill) => Boolean(fill) && ((fill.children ?? []).length > 0 || ['src', 'alt', 'href'].some((a) => typeof fill.props?.[a] === 'string'));
+
+/**
+ * What writing words in a slot of a Part does (§2.5: the words go in its Fill): nothing when they are
+ * the words it shows now; "set" the Fill's words (with its index); "add" a Fill; "clear" the words of
+ * its Fill, which then changes nothing else ("remove" it then). $now is what the slot shows (the Fill's
+ * words, else the part's), $own the part's own words; the lists are compared as the source's JSON.
+ */
+export function slotWrite(part, slot, list, now, own) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (same(list, now)) return { op: 'none' };
+  const index = fillIndex(part, slot);
+  const fill = index >= 0 ? part.children[index] : null;
+  // Written back to the part's own words, or emptied: the Fill's words go and the Fill stays, empty
+  // (as the Part was put in: the source keeps showing the slot), with any attribute it has.
+  if (same(list, own) || list.length === 0) return fill ? { op: 'set', index, children: [] } : { op: 'none' };
+  return fill ? { op: 'set', index, children: list } : { op: 'add', index: (part.children ?? []).length, children: list };
+}
+
+// ------------------------------------------------------------ the list and the refusals
+
+/** A part's row in the list of pages (posts.html): its state and how many pages use it. */
+export function partStateWords(part) {
+  const state = part.published ? '公開中' : '下書き（どのページにも表示されていません）';
+  if (part.uses === 0) return `${state}・まだどのページにも置いていません`;
+  const live = part.usesLive === part.uses ? '' : `（公開中は ${part.usesLive} ページ）`;
+  return `${state}・${part.uses} ページで使用${live}`;
+}
+
+/** The pages a refusal (409 part-in-use) names, as one line: 「A」「B」ほか 2 ページ. */
+export function pagesWords(pages, max = 3) {
+  const titles = (Array.isArray(pages) ? pages : []).map((p) => `「${p.title || p.id}」`);
+  return titles.length > max ? `${titles.slice(0, max).join('')}ほか ${titles.length - max} ページ` : titles.join('');
+}
+
+/** Why a part was not deleted or taken off the site (409 part-in-use), and what to do. */
+export function inUseWords(label, pages, doing) {
+  const where = pagesWords(pages);
+  return doing === 'delete'
+    ? `共通パーツ「${label}」は${where}で使われているため削除できません。各ページで共通パーツを「切り離す」か削除してから、もう一度押してください。`
+    : `共通パーツ「${label}」は公開中のページ${where}で使われているため非公開にできません。各ページで共通パーツを「切り離す」か削除して公開してから、もう一度押してください。`;
+}
+
+/** What publishing a part does to the site, said before it is published (§2.6); null when no page on the site uses it. */
+export function publishImpactWords(label, usesLive) {
+  if (!Number.isInteger(usesLive) || usesLive <= 0) return null;
+  return `共通パーツ「${label}」は公開中のページ ${usesLive} 件で使われています。公開すると、それらのページもすぐに更新されます。公開しますか？`;
+}
+
+/** The words of a refusal of a page's publish because of its parts (§2.5), with the part's name to show. */
+export function partRefusalWords(res, labelOf = (name) => name) {
+  const label = typeof res?.part === 'string' ? labelOf(res.part) : '';
+  switch (res?.reason) {
+    case 'part-missing': return `共通パーツ「${label}」がありません（削除されたか、名前が違います）。ページから外すか、共通パーツを作り直してから公開してください`;
+    case 'part-unpublished': return `共通パーツ「${label}」をまだ公開していません。ページ一覧の「共通パーツ」から開いて公開してから、このページを公開してください`;
+    case 'part-fill': return `共通パーツ「${label}」の「${res.slot ?? ''}」に、入れられない内容があります（画像のところに文字、ボタンにリンクなど）。右の欄の「元の内容に戻す」で戻してから公開してください`;
+    case 'part-too-large': return `共通パーツ「${label}」を入れると、ページが大きくなりすぎます。置く数を減らしてから公開してください`;
+    case 'part-slot': return '「slot」は共通パーツの中だけで使えます。ソースから slot="…" を削除してから保存してください';
+    default: return null;
+  }
+}
