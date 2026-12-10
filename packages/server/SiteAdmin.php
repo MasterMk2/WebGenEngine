@@ -248,13 +248,18 @@ final class SiteAdmin
         // The plugins, read as trusted-front.php reads them (plugins.md), with those that come with WGE
         // (§9): only admins turn one on (Standalone::ROUTES). Where only WGE's own scripts may run, those
         // are written with the bytes checked against what WGE ships.
-        $plugins = $sitePages !== null && (is_dir($data . '/plugins') || is_dir($packages . '/plugins')) ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled) : null;
+        // Those admins added from the screen (plugins-added/, no scripts) are read after them, with
+        // their parts' definitions (nocode-plugins.md §4.4).
+        $plugins = $sitePages !== null && (is_dir($data . '/plugins') || is_dir($packages . '/plugins') || is_dir($data . '/' . Plugins::ADDED))
+            ? Plugins::open($db, $data . '/plugins', $declared, $packages . '/plugins', $onlyBundled, $data . '/' . Plugins::ADDED, $format) : null;
         if ($plugins !== null) {
             $types = $plugins->resolve()['data'];
         }
         // The uploaded files to choose again (media.md): the icon and share picture as merged, and
         // site.json as it is (a value the operator's settings hide is kept there), name files too.
-        $media = new Media($db, $siteDir, static fn (): array => ['icon' => $settings('icon'), 'image' => $settings('image'), 'site' => (string) @file_get_contents($data . '/' . self::FILE)]);
+        // The pictures the parts of the plugins that are on use are in use too (nocode-plugins.md §4.2).
+        $media = new Media($db, $siteDir, static fn (): array => ['icon' => $settings('icon'), 'image' => $settings('image'), 'site' => (string) @file_get_contents($data . '/' . self::FILE)],
+            others: $plugins === null ? null : static fn (): array => Plugins::mediaOwners($plugins->resolve()['parts']));
         $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, media: $media, redirects: $redirects);
         return [
             'api' => $api,

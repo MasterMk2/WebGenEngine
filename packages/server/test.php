@@ -1403,6 +1403,104 @@ foreach ($badManifests as $what => [$manifest, $key]) {
     check($problem !== null && $problem[0] === $key, "plugin.json: {$what} is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
 }
 
+// Parts (nocode-plugins.md §4.2): the list's shape, and the right "parts" exactly when there are parts.
+$okPart = ['name' => 'staff-card', 'label' => 'スタッフ紹介のカード', 'file' => 'staff-card.wge', 'slots' => [['name' => 'name', 'label' => '名前'], ['name' => 'role', 'label' => '役割']]];
+$partsManifest = ['version' => 1, 'id' => 'stalls', 'name' => '合成のカード', 'permissions' => ['parts'], 'parts' => [$okPart]];
+$withParts = static fn (array $change): array => array_merge($partsManifest, $change);
+$withPart = static fn (array $change): array => array_merge($partsManifest, ['parts' => [array_merge($okPart, $change)]]);
+check(Plugins::check('stalls', $partsManifest) === null, 'plugin.json: parts alone, with their right');
+check(Plugins::check('stalls', $withParts(['permissions' => ['parts', 'data-types'], 'types' => [$stallType]])) === null, 'plugin.json: parts and types, with both rights');
+check(Plugins::check('stalls', $withPart(['slots' => []])) === null && Plugins::check('stalls', $withParts(['parts' => [array_diff_key($okPart, ['slots' => 1])]])) === null, 'plugin.json: a part without slots (empty, or left out)');
+$badParts = [
+    'parts as an object' => [$withParts(['parts' => ['a' => $okPart]]), 'parts'],
+    'no parts in the list' => [$withParts(['parts' => []]), 'parts'],
+    'too many parts' => [$withParts(['parts' => array_map(static fn (int $i): array => array_merge($okPart, ['name' => "card-{$i}"]), range(1, 21))]), 'parts'],
+    'a part as a string' => [$withParts(['parts' => ['staff-card']]), 'parts[0]'],
+    'a part with more' => [$withPart(['css' => 'a{}']), 'parts[0].css'],
+    'a part named header' => [$withPart(['name' => 'header']), 'parts[0].name'],
+    'a part named footer-en' => [$withPart(['name' => 'footer-en']), 'parts[0].name'],
+    'a part named as a template' => [$withPart(['name' => 'page']), 'parts[0].name'],
+    'a part named in capitals' => [$withPart(['name' => 'Staff']), 'parts[0].name'],
+    'a part named too long' => [$withPart(['name' => str_repeat('a', 33)]), 'parts[0].name'],
+    'a part twice' => [$withParts(['parts' => [$okPart, $okPart]]), 'parts[1].name'],
+    'a part without a label' => [$withPart(['label' => '']), 'parts[0].label'],
+    'a label of two lines' => [$withPart(['label' => "a\nb"]), 'parts[0].label'],
+    'a label too long' => [$withPart(['label' => str_repeat('あ', 41)]), 'parts[0].label'],
+    'a file up a folder' => [$withPart(['file' => '../staff.wge']), 'parts[0].file'],
+    'a file in a folder' => [$withPart(['file' => 'parts/staff.wge']), 'parts[0].file'],
+    'a file that is no .wge' => [$withPart(['file' => 'staff.php']), 'parts[0].file'],
+    'slots as an object' => [$withPart(['slots' => ['name' => '名前']]), 'parts[0].slots'],
+    'a slot with more' => [$withPart(['slots' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]]), 'parts[0].slots[0]'],
+    'a slot of a name no source writes' => [$withPart(['slots' => [['name' => 'Name', 'label' => '名前']]]), 'parts[0].slots[0].name'],
+    'a slot twice' => [$withPart(['slots' => [['name' => 'name', 'label' => 'a'], ['name' => 'name', 'label' => 'b']]]), 'parts[0].slots[1].name'],
+    'a slot without a label' => [$withPart(['slots' => [['name' => 'name', 'label' => ' ']]]), 'parts[0].slots[0].label'],
+    'parts without their right' => [$withParts(['permissions' => []]), 'permissions'],
+    'the right parts without parts' => [array_merge(array_diff_key($partsManifest, ['parts' => 1]), ['permissions' => ['parts', 'data-types'], 'types' => [$stallType]]), 'permissions'],
+    'rules (not yet: ⑤b)' => [$withParts(['rules' => []]), 'rules'],
+];
+foreach ($badParts as $what => [$manifest, $key]) {
+    $problem = Plugins::check('stalls', $manifest);
+    check($problem !== null && $problem[0] === $key, "plugin.json: {$what} is refused at {$key}: " . json_encode($problem, JSON_UNESCAPED_UNICODE));
+}
+// One added from the screen never has scripts, whatever else it is (nocode-plugins.md §4.4).
+$scriptedJson = json_encode(['version' => 1, 'id' => 'f', 'name' => 'f', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'a.js', 'on' => 'nav']]]);
+check(Plugins::decode('f', $scriptedJson, true)[1][0] === 'scripts' && Plugins::decode('f', $scriptedJson, false)[1] === null, 'a plugin.json with scripts is refused for one added from the screen, not for the operator\'s');
+
+// The parts' files, read from the plugin's folder (Plugins::readParts): each definition must read,
+// keep a definition's rules, mark exactly the slots named, and have the pictures it links to.
+$prDir = sys_get_temp_dir() . '/wge-test-plugin-parts-' . bin2hex(random_bytes(4));
+$prPng = "\x89PNG\r\n\x1A\n" . str_repeat("\2", 40);
+$prPngName = substr(hash('sha256', $prPng), 0, 16) . '.png';
+$prCard = "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"../media/{$prPngName}\" alt=\"\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <!-- ../media/ffffffffffffffff.png only in a comment -->\n  <Text>../media/eeeeeeeeeeeeeeee.png only in words</Text>\n</Stack>\n";
+$prPut = static function (string $where, string $id, array $manifest, array $files) use ($prDir): void {
+    @mkdir("{$prDir}/{$where}/{$id}/media", 0775, true);
+    file_put_contents("{$prDir}/{$where}/{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id] + $manifest, JSON_UNESCAPED_UNICODE));
+    foreach ($files as $name => $bytes) {
+        file_put_contents("{$prDir}/{$where}/{$id}/{$name}", $bytes);
+    }
+};
+$prManifest = ['name' => '合成のカード', 'permissions' => ['parts'], 'parts' => [$okPart]];
+$prPut('plugins', 'cards', $prManifest, ['staff-card.wge' => $prCard, "media/{$prPngName}" => $prPng]);
+$prPut('plugins', 'nofile', $prManifest, []);
+$prPut('plugins', 'unread', $prManifest, ['staff-card.wge' => "<Stack>\n  <Txt>x</Txt>\n</Stack>\n"]);
+$prPut('plugins', 'heading', $prManifest, ['staff-card.wge' => "<Stack>\n  <Heading level=\"1\" slot=\"name\">x</Heading>\n  <Text slot=\"role\">y</Text>\n</Stack>\n"]);
+$prPut('plugins', 'fewer', $prManifest, ['staff-card.wge' => "<Stack>\n  <Heading level=\"2\" slot=\"name\">x</Heading>\n</Stack>\n"]);
+$prPut('plugins', 'more', $prManifest, ['staff-card.wge' => "<Stack>\n  <Heading level=\"2\" slot=\"name\">x</Heading>\n  <Text slot=\"role\">y</Text>\n  <Text slot=\"note\">z</Text>\n</Stack>\n"]);
+$prPut('plugins', 'nopicture', $prManifest, ['staff-card.wge' => $prCard]);
+$prPut('plugins', 'badhash', $prManifest, ['staff-card.wge' => $prCard, "media/{$prPngName}" => $prPng . 'x']);
+$prJpeg = "\xFF\xD8\xFF" . str_repeat("\3", 40);
+$prJpegAsPng = substr(hash('sha256', $prJpeg), 0, 16) . '.png';
+$prPut('plugins', 'badkind', $prManifest, ['staff-card.wge' => str_replace($prPngName, $prJpegAsPng, $prCard), "media/{$prJpegAsPng}" => $prJpeg]);
+$prPut('plugins', 'large', $prManifest, ['staff-card.wge' => "<Stack>\n  <Heading level=\"2\" slot=\"name\">x</Heading>\n  <Text slot=\"role\">" . str_repeat('あ', 90_000) . "</Text>\n</Stack>\n"]);
+$prPut('plugins', 'linked', $prManifest, ['real.wge' => $prCard]);
+symlink("{$prDir}/plugins/linked/real.wge", "{$prDir}/plugins/linked/staff-card.wge");
+$prPut('plugins', 'plain', ['name' => '型だけ', 'permissions' => ['data-types'], 'types' => [$stallType]], []);
+// Added from the screen: one with scripts (put by hand), one of the operator's id, one of WGE's own id.
+$prPut('plugins-added', 'scripted', ['name' => '流れる文字', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 't.js', 'on' => 'nav']]], ['t.js' => '//']);
+$prPut('plugins-added', 'cards', ['name' => '同じ id'] + $prManifest, ['staff-card.wge' => $prCard, "media/{$prPngName}" => $prPng]);
+$prPut('plugins-added', 'nav-menu', ['name' => '同梱と同じ id'] + $prManifest, ['staff-card.wge' => $prCard, "media/{$prPngName}" => $prPng]);
+$prPut('plugins-added', 'extra', ['name' => '追加のカード', 'permissions' => ['parts'], 'parts' => [array_merge($okPart, ['name' => 'extra-card'])]], ['staff-card.wge' => $prCard, "media/{$prPngName}" => $prPng]);
+$prDb = PageStore::openDatabase('sqlite::memory:');
+$prRead = Plugins::open($prDb, "{$prDir}/plugins", null, null, false, "{$prDir}/plugins-added", $format);
+$prList = array_column($prRead->resolve()['list'], null, 'id');
+$prProblem = static fn (string $id): string => ($prList[$id]['problem']['key'] ?? '') . ' ' . ($prList[$id]['problem']['message'] ?? '');
+check(($prList['cards']['state'] ?? null) === 'off' && ($prList['cards']['parts'] ?? null) === [['name' => 'staff-card', 'label' => 'スタッフ紹介のカード']] && !isset($prList['cards']['from']), 'a plugin with a part reads, listed with its part (a name in a comment or in words is no picture it needs): ' . $prProblem('cards'));
+check(($prList['nofile']['state'] ?? null) === 'broken' && $prProblem('nofile') === 'parts[0].file staff-card.wge がありません', 'its file must be there: ' . $prProblem('nofile'));
+check(str_starts_with($prProblem('unread'), 'parts[0].file staff-card.wge 2 行 3 列: '), 'a definition that does not read says the file, line and column: ' . $prProblem('unread'));
+check(str_starts_with($prProblem('heading'), 'parts[0].file staff-card.wge 2 行 3 列: 共通パーツに見出し 1 は置けません'), 'a definition against the rules too: ' . $prProblem('heading'));
+check(str_starts_with($prProblem('fewer'), 'parts[0].slots staff-card.wge の差し込み口（slot）は name。') && str_contains($prProblem('more'), 'name・role・note'), 'the slots named are exactly those marked, none missing, none more: ' . $prProblem('fewer') . ' / ' . $prProblem('more'));
+check(str_contains($prProblem('nopicture'), "media/{$prPngName}: ありません") && str_contains($prProblem('badhash'), '名前が中身の SHA-256') && str_contains($prProblem('badkind'), '拡張子と中身の種類が違います'), 'a picture it links to must be in media/, named by its hash, of its kind: ' . $prProblem('badkind'));
+check(str_contains($prProblem('large'), '256 KB') && $prProblem('linked') === 'parts[0].file staff-card.wge がありません', 'a definition of 256 KB at most, and never a link: ' . $prProblem('large') . ' / ' . $prProblem('linked'));
+check(($prList['plain']['state'] ?? null) === 'off' && !isset($prList['plain']['parts']), 'a plugin without parts lists as before (no parts key)');
+check(($prList['scripted']['state'] ?? null) === 'broken' && ($prList['scripted']['problem']['key'] ?? null) === 'scripts' && ($prList['scripted']['from'] ?? null) === 'added', 'one added with scripts never reads, whatever its plugin.json says');
+check(($prList['extra']['from'] ?? null) === 'added' && ($prList['extra']['state'] ?? null) === 'off' && !isset($prList['nav-menu']) && ($prList['cards']['name'] ?? null) === '合成のカード', 'one added is marked so; one of the operator\'s id or of WGE\'s own is not used: ' . json_encode(array_keys($prList)));
+check($prRead->reservedBy('cards') === 'operator' && $prRead->reservedBy('nav-menu') === 'wge' && $prRead->reservedBy('collection-filter') === 'wge' && $prRead->reservedBy('extra') === null, 'the ids that may not be added: the operator\'s and WGE\'s own, whether given or not');
+// Without the source format (behind a front, §8 の 14), a plugin with parts does not read.
+$prFront = array_column(Plugins::open($prDb, "{$prDir}/plugins", null)->resolve()['list'], null, 'id');
+check(($prFront['cards']['state'] ?? null) === 'broken' && ($prFront['cards']['problem']['key'] ?? null) === 'parts' && ($prFront['plain']['state'] ?? null) === 'off', 'without a source format, one with parts does not read; one without does');
+$prRead = $prDb = null;
+removeTree($prDir);
+
 // A site with types.json (the event type of part 11) and a folder of plugins.
 $plDir = sys_get_temp_dir() . '/wge-test-plugins-' . bin2hex(random_bytes(4));
 $plSite = $plDir . '/site';
@@ -3210,6 +3308,114 @@ check($pcFile('about/team/staff.html') === $pcBefore && str_contains($pcBefore, 
 $pcDb->exec("DELETE FROM deleted_pages WHERE id = 'part-staff-card'");
 $pcApi = null;
 removeTree($pcDir);
+
+// ------------------------------------------------------- part 27: plugins' parts (nocode-plugins.md §4.2, §4.5, §7 ④)
+// A plugin's part is placed by pages as the site's own are (a reference): only while the plugin is on,
+// written with the plugin's definition and its pictures; its name taken by neither the site's parts nor
+// another plugin's (clash, both ways); turned off, the pages keep the files they had, or the parts are
+// first copied to the site, the published pages coming out as they were.
+
+require_once __DIR__ . '/Media.php';
+$ppClock = 1_765_500_000_000;
+$ppNow = static function () use (&$ppClock): int {
+    return $ppClock += 1000;
+};
+$ppDir = sys_get_temp_dir() . '/wge-test-pp-' . bin2hex(random_bytes(4));
+$ppSite = "{$ppDir}/site";
+$ppAdded = "{$ppDir}/plugins-added";
+mkdir($ppSite . '/media', 0775, true);
+$ppPng = "\x89PNG\r\n\x1A\n" . str_repeat("\4", 40);
+$ppPngName = substr(hash('sha256', $ppPng), 0, 16) . '.png';
+$ppCard = static fn (string $heading): string => "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"../media/{$ppPngName}\" alt=\"\" />\n  <Heading level=\"3\" slot=\"name\">{$heading}</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n</Stack>\n";
+$ppPut = static function (string $id, string $name, array $parts, ?array $permissions = null, array $more = []) use ($ppAdded, $ppPng, $ppPngName): void {
+    @mkdir("{$ppAdded}/{$id}/media", 0775, true);
+    $list = [];
+    foreach ($parts as $part => $source) {
+        file_put_contents("{$ppAdded}/{$id}/{$part}.wge", $source);
+        $list[] = ['name' => $part, 'label' => "{$name}のカード", 'file' => "{$part}.wge", 'slots' => [['name' => 'name', 'label' => '名前'], ['name' => 'role', 'label' => '役割']]];
+    }
+    file_put_contents("{$ppAdded}/{$id}/media/{$ppPngName}", $ppPng);
+    file_put_contents("{$ppAdded}/{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id, 'name' => $name, 'permissions' => $permissions ?? ['parts'], 'parts' => $list] + $more, JSON_UNESCAPED_UNICODE));
+};
+$ppPut('cards', '合成のカード', ['staff-card' => $ppCard('お名前')]);
+$ppPut('cards-two', '同じ名前のカード', ['staff-card' => $ppCard('二つ目')]);
+$ppDb = PageStore::openDatabase('sqlite::memory:');
+$ppPlugins = Plugins::open($ppDb, "{$ppDir}/plugins", null, null, false, $ppAdded, $format);
+$ppMedia = new \WebGenEngine\Server\Media($ppDb, $ppSite, null, $ppNow, others: static fn (): array => Plugins::mediaOwners($ppPlugins->resolve()['parts']));
+$ppApi = new Api($ppDb, $ppSite, $format, $renderer, $ppNow, siteUrl: 'https://example.com/', site: new Site('合成', $schema), plugins: $ppPlugins, media: $ppMedia);
+$pp = static fn (string $path, array $body): array => $ppApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$ppFile = static fn (string $path): string => (string) @file_get_contents("{$ppSite}/{$path}");
+$ppList = static function () use (&$ppApi, $json): array {
+    [, $reply] = $ppApi->handle('GET', '/api/pages', '', $json);
+    return $reply;
+};
+$ppPlugin = static function (string $id) use (&$ppApi, $json): ?array {
+    [, $reply] = $ppApi->handle('GET', '/api/plugins', '', $json);
+    return array_column($reply['plugins'] ?? [], null, 'id')[$id] ?? null;
+};
+
+// Off: no part of it; a page naming it is saved, and refused at its publish as any part not there.
+$ppPage = "<Section>\n  <Part name=\"staff-card\">\n    <Fill slot=\"name\">合成 花子</Fill>\n  </Part>\n</Section>\n";
+check($pp('/api/pages/staff/load', ['initialSource' => $ppPage, 'meta' => ['title' => 'スタッフ', 'path' => 'about/staff.html']])[0] === 200, 'a page naming a plugin\'s part is saved while the plugin is off');
+check(($pp('/api/pages/staff/publish', ['revision' => 0])[1]['reason'] ?? null) === 'part-missing' && !array_key_exists('pluginParts', $ppList()), 'and refused at its publish (part-missing); the list has no plugin\'s parts');
+check(($ppPlugin('cards')['state'] ?? null) === 'off' && ($ppPlugin('cards')['from'] ?? null) === 'added' && !isset($ppPlugin('cards')['pages']), 'the plugin is listed off, as added from the screen');
+
+// On: its part is the site's to place, its picture put in the site's media/.
+[$status, $reply] = $pp('/api/plugins/cards/enable', ['permissions' => ['parts']]);
+check($status === 200 && is_file("{$ppSite}/media/{$ppPngName}") && file_get_contents("{$ppSite}/media/{$ppPngName}") === $ppPng, 'turned on, the picture its part uses is put in the site\'s media/');
+$ppParts = $ppList()['pluginParts'] ?? [];
+check(count($ppParts) === 1 && $ppParts[0]['name'] === 'staff-card' && $ppParts[0]['plugin'] === ['id' => 'cards', 'name' => '合成のカード'] && $ppParts[0]['source'] === $ppCard('お名前') && $ppParts[0]['slots'][0] === ['name' => 'name', 'label' => '名前'], 'the list of pages gives its part, with its definition and its plugin');
+[$status, $reply] = $pp('/api/pages/staff/publish', ['revision' => 0]);
+$ppHtml = $ppFile('about/staff.html');
+check($status === 200 && str_contains($ppHtml, '<h3 class="wge-heading">合成 花子</h3>') && str_contains($ppHtml, "src=\"../media/{$ppPngName}\"") && !str_contains($ppHtml, 'Part'), 'a page placing it is published with it, its picture\'s address as the page\'s: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+$ppRow = $ppPlugin('cards');
+check(($ppRow['parts'][0] ?? null) === ['name' => 'staff-card', 'label' => '合成のカードのカード', 'uses' => 1, 'usesLive' => 1] && ($ppRow['pages'] ?? null) === [['id' => 'staff', 'title' => 'スタッフ', 'live' => true]], 'its row says which pages use its parts, for the check before turning it off: ' . json_encode($ppRow, JSON_UNESCAPED_UNICODE));
+// The site's own part of that name is not made while it is on (the clash, the other way).
+[$status, $reply] = $pp('/api/pages/part-staff-card/load', ['initialSource' => "<Text>x</Text>\n"]);
+check($status === 409 && ($reply['reason'] ?? null) === 'part-plugin' && str_contains($reply['message'] ?? '', '合成のカード') && $ppDb->query("SELECT 1 FROM pages WHERE id = 'part-staff-card'")->fetchColumn() === false, 'the site\'s own part of that name is not made while the plugin is on: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+// Another plugin with a part of the same name clashes.
+[$status, $reply] = $pp('/api/plugins/cards-two/enable', ['permissions' => ['parts']]);
+check($status === 409 && ($reply['reason'] ?? null) === 'clash' && ($reply['problem']['key'] ?? null) === 'parts' && str_contains($reply['problem']['message'], '合成のカード'), 'another plugin\'s part of that name is refused (clash): ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+// The picture is in use while the plugin is on: never taken away from media/.
+[$status, $reply] = $pp("/api/media/{$ppPngName}/delete", []);
+[, $ppFiles] = $ppApi->handle('GET', '/api/media', '', $json);
+$ppUsed = array_column($ppFiles['files'] ?? [], null, 'file')[$ppPngName]['usedBy'] ?? [];
+check($status === 409 && ($reply['reason'] ?? null) === 'in-use' && is_file("{$ppSite}/media/{$ppPngName}") && in_array(['id' => 'plugin:cards', 'title' => 'プラグイン「合成のカード」の共通パーツ', 'kind' => 'plugin', 'how' => ['published']], $ppUsed, true), 'its picture is in use (by the plugin\'s parts), and not deleted: ' . json_encode($ppUsed, JSON_UNESCAPED_UNICODE));
+
+// Updated (a new definition), the pages placing it are written with it at once (a reference, §8 の 7 A).
+$ppNew = str_replace('役割</Text>', '肩書き</Text>', $ppCard('お名前'));
+file_put_contents("{$ppAdded}/cards/staff-card.wge", $ppNew);
+$ppPlugins->reread();
+$ppApi->pluginsChanged();
+check(str_contains($ppFile('about/staff.html'), '肩書き') && str_contains($ppFile('about/staff.html'), '合成 花子'), 'a new version of its part writes the pages that place it again');
+// A site's part, made while the plugin is off, clashes the plugin when turned on (the site's wins).
+$pp('/api/plugins/cards/disable', []);
+check($pp('/api/pages/part-other/load', ['initialSource' => "<Text>x</Text>\n"])[0] === 200 && $pp('/api/pages/part-other/delete', [])[0] === 200, 'a part of the site\'s, put in the bin');
+$ppPut('others', '別のカード', ['other' => $ppCard('x')]);
+$ppPlugins->reread();
+[$status, $reply] = $pp('/api/plugins/others/enable', ['permissions' => ['parts']]);
+check($status === 409 && ($reply['reason'] ?? null) === 'clash' && str_contains($reply['problem']['message'], 'サイトの共通パーツ'), 'a plugin\'s part of the name of the site\'s own (in the bin too) is refused: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+
+// Off: the pages keep the files they had; publishing one again is refused as for any part not there.
+$ppBefore = $ppFile('about/staff.html');
+check(str_contains($ppBefore, '合成 花子') && !array_key_exists('pluginParts', $ppList()) && ($ppPlugin('cards')['state'] ?? null) === 'off', 'turned off, its part is not offered');
+check($pp('/api/pages/staff/publish', ['revision' => 0])[1]['reason'] === 'part-missing' && $ppFile('about/staff.html') === $ppBefore, 'a page placing it keeps the file it had, and is not published again');
+
+// Copied to the site, then off (§4.5, §8 の 6 A): the same parts as the site's, the pages as they were.
+$pp('/api/plugins/cards/enable', ['permissions' => ['parts']]);
+$ppBefore = $ppFile('about/staff.html');
+check($pp('/api/plugins/cards/disable', ['copy' => 'yes'])[0] === 400, 'copy is true or nothing');
+[$status, $reply] = $pp('/api/plugins/cards/disable', ['copy' => true]);
+$ppAfter = $ppList();
+$ppMeta = $ppDb->query("SELECT label, slots FROM part_meta WHERE id = 'part-staff-card'")->fetch(PDO::FETCH_ASSOC);
+check($status === 200 && ($reply['copied'] ?? null) === ['staff-card'] && (array_column($reply['plugins'], null, 'id')['cards']['state'] ?? null) === 'off', 'its parts are copied and it is turned off: ' . json_encode($reply['copied'] ?? $reply, JSON_UNESCAPED_UNICODE));
+check(($ppAfter['userParts'][0]['id'] ?? null) === 'part-staff-card' && $ppAfter['userParts'][0]['published'] === true && $ppAfter['userParts'][0]['source'] === $ppNew && $ppAfter['userParts'][0]['uses'] === 1 && !array_key_exists('pluginParts', $ppAfter), 'the site has the part, published with the plugin\'s definition, used by the same page');
+check($ppMeta !== false && $ppMeta['label'] === '合成のカードのカード' && json_decode($ppMeta['slots'], true) === [['name' => 'name', 'label' => '名前'], ['name' => 'role', 'label' => '役割']], 'with the plugin\'s names for it and its slots');
+check($ppFile('about/staff.html') === $ppBefore && $pp('/api/pages/staff/publish', ['revision' => 0])[0] === 200 && $ppFile('about/staff.html') === $ppBefore, 'the published page comes out byte for byte as it was, and publishes again');
+[$status, $reply] = $pp('/api/plugins/cards/enable', ['permissions' => ['parts']]);
+check($status === 409 && ($reply['reason'] ?? null) === 'clash', 'turned on again, its part clashes with the site\'s copy (the site\'s wins)');
+$ppApi = $ppPlugins = $ppMedia = $ppDb = null;
+removeTree($ppDir);
 
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';

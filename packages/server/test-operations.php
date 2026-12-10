@@ -552,6 +552,14 @@ file_put_contents($hdata . '/theme.json', '{"color": {}}');
 mkdir($hdata . '/plugins/demo', 0775, true);
 file_put_contents($hdata . '/plugins/demo/plugin.json', '{}');
 file_put_contents($hdata . '/plugins/demo/.secret', 'hidden');
+// A plugin added from the screen (nocode-plugins.md §2.6): copied as the operator's, its picture of
+// up to 2.5 MB too; the folder of the adding's lock and its half-written folders are not.
+mkdir($hdata . '/plugins-added/cards/media', 0775, true);
+file_put_contents($hdata . '/plugins-added/cards/plugin.json', '{}');
+file_put_contents($hdata . '/plugins-added/cards/media/0123456789abcdef.png', str_repeat('x', 2_400_000));
+mkdir($hdata . '/plugins-added/.new-0123', 0775, true);
+file_put_contents($hdata . '/plugins-added/.new-0123/plugin.json', '{}');
+file_put_contents($hdata . '/plugins-added/.lock', '');
 file_put_contents($hdata . '/first-admin.txt', 'a passphrase of more than twenty characters');
 file_put_contents($hdata . '/audit.jsonl', "{}\n");
 [, $media] = $call($hapi, 'POST', '/api/media', ['data' => base64_encode($png)]);
@@ -569,7 +577,7 @@ check($copy->query('PRAGMA quick_check')->fetchColumn() === 'ok' && (int) $copy-
 $copy = null;
 check(is_file($folder . '/data/theme.json') && is_file($folder . '/data/plugins/demo/plugin.json') && !file_exists($folder . '/data/plugins/demo/.secret') && !file_exists($folder . '/data/first-admin.txt') && !file_exists($folder . '/data/audit.jsonl'), 'the operator\'s files are copied; the passphrase, the audit log and hidden files are not');
 $manifest = json_decode((string) file_get_contents($folder . '/manifest.json'), true);
-check($manifest['media'] === [$pngName] && $manifest['files'] === ['plugins/demo/plugin.json', 'theme.json'] && $manifest['kind'] === 'manual' && $manifest['at'] === $noon && $manifest['published'] === 1 && $manifest['bytes'] > 0, 'the manifest says what is in it: ' . json_encode(array_diff_key($manifest, ['tables' => 1])));
+check($manifest['media'] === [$pngName] && $manifest['files'] === ['plugins-added/cards/media/0123456789abcdef.png', 'plugins-added/cards/plugin.json', 'plugins/demo/plugin.json', 'theme.json'] && !file_exists($folder . '/data/plugins-added/.lock') && !file_exists($folder . '/data/plugins-added/.new-0123') && $manifest['kind'] === 'manual' && $manifest['at'] === $noon && $manifest['published'] === 1 && $manifest['bytes'] > 0, 'the manifest says what is in it: ' . json_encode(array_diff_key($manifest, ['tables' => 1])));
 check(file_get_contents($hdata . '/backups/media/' . $pngName) === $png && file_get_contents($hdata . '/backups/.htaccess') === Htaccess::denyAll(), 'the picture is in the shared folder, and the backups\' folder refuses every request');
 [$status, $reply] = $call($hapi, 'GET', '/api/backups');
 check($status === 200 && $reply['backups'][0]['id'] === $hid && $reply['backups'][0]['complete'] && $reply['backups'][0]['local'] === '2026-12-02T12:00' && $reply['usage']['files'] > 3 && $reply['keep'] === Backups::KEEP && $reply['daily'] === true, 'GET /api/backups lists it, in the site\'s time');

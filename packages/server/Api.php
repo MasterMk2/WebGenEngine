@@ -42,6 +42,8 @@ final class Api
     /** A part's name to show and each slot's: one line of 40 characters at most, as plugin.json's (§4.2). */
     private const MAX_PART_LABEL = 40;
     private const MAX_PART_SLOTS = 50;
+    /** The parts of the plugins that are on, by name (nocode-plugins.md §4.5), read once a request; null until needed. */
+    private ?array $pluginPartsNow = null;
     /** The plugins' scripts that are on, read once (plugins.md §8); null until needed. */
     private ?array $scriptFiles = null;
     /** Whether they were copied into the site in this request. */
@@ -525,6 +527,13 @@ final class Api
         if ($meta !== null && ($problem = $this->checkPartMeta($meta)) !== null) {
             return $problem;
         }
+        // A plugin that is on has a part of that name (nocode-plugins.md §4.2): pages naming it mean
+        // the plugin's, so none of the site's is made (the zip of the site's source comes here too).
+        $plugin = $this->isLoaded($pageId) ? null : ($this->pluginParts()[Site::partName($pageId)] ?? null);
+        if ($plugin !== null) {
+            return self::reply(409, ['ok' => false, 'reason' => 'part-plugin', 'plugin' => $plugin['plugin'],
+                'message' => 'ソースでの名前「' . Site::partName($pageId) . '」は、プラグイン「' . $plugin['pluginName'] . '」の共通パーツが使っています。別の名前にしてください。']);
+        }
         $state = $store->load($source);
         $q = $this->hasPartMeta() ? $this->db->prepare('SELECT 1 FROM part_meta WHERE id = ?') : null;
         $q?->execute([$pageId]);
@@ -657,6 +666,21 @@ final class Api
             if (!$this->isUserPart($id)) {
                 continue;
             }
+            // A plugin's part (nocode-plugins.md §4.5): its definition as the plugin has it now, the
+            // site's own never of the same name (Plugins::resolve).
+            $plugin = $this->pluginParts()[$name] ?? null;
+            if ($plugin !== null) {
+                try {
+                    $def = $this->format->parse($plugin['source']);
+                } catch (SourceError) {
+                    continue;
+                }
+                if ($depth !== null) {
+                    $this->site->relink($def, $depth);
+                }
+                $defs[$name] = $def;
+                continue;
+            }
             try {
                 $source = (new PageStore($this->db, $id, $this->now))->publishedSource();
             } catch (PageNotLoaded) {
@@ -761,13 +785,14 @@ final class Api
     /**
      * GET /api/plugins lists them; POST …/enable with the rights shown to the admin turns one on,
      * POST …/disable turns it off. A change makes the site's types again and writes every page
-     * again, so the lists of data show (or no longer show) the plugin's things at once.
+     * again, so the lists of data show (or no longer show) the plugin's things at once. Turning off
+     * one whose parts pages use may first copy them to the site ({copy: true}, nocode-plugins.md §4.5).
      */
     private function plugin(string $method, ?string $id, ?string $action, string $body, array $headers): array
     {
         if ($id === null) {
             return $method === 'GET'
-                ? self::reply(200, ['ok' => true, 'plugins' => $this->plugins->resolve()['list']])
+                ? self::reply(200, ['ok' => true, 'plugins' => $this->pluginList()])
                 : self::reply(405, ['ok' => false, 'reason' => 'method']);
         }
         if ($method !== 'POST') {
@@ -777,18 +802,222 @@ final class Api
         if ($problem !== null) {
             return $problem;
         }
+        if ($action === 'disable' && array_key_exists('copy', $input)) {
+            if ($input['copy'] !== true) {
+                return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+            }
+            return $this->copyPartsAndDisable($id);
+        }
         $refused = $action === 'enable'
             ? $this->plugins->enable($id, $input['permissions'] ?? null, $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000))
             : $this->plugins->disable($id);
         if ($refused !== null) {
             return self::reply($refused[0], $refused[1]);
         }
-        $resolved = $this->plugins->resolve();
-        $this->data = $resolved['data'];
+        $this->pluginsChanged();
+        return self::reply(200, ['ok' => true, 'plugins' => $this->pluginList()]);
+    }
+
+    /**
+     * After the plugins changed (one turned on or off, added, updated or deleted from the screen):
+     * the site's types, scripts and parts as they are now, the pictures the parts of those that are
+     * on use put in the site's media/, and every page written again.
+     */
+    public function pluginsChanged(): void
+    {
+        if (!$this->hasPlugins()) {
+            return;
+        }
+        $this->pluginPartsNow = null;
+        $this->data = $this->plugins->resolve()['data'];
         $this->scriptFiles = null;
         $this->scriptsCopied = false;
         $this->rebuildSite();
-        return self::reply(200, ['ok' => true, 'plugins' => $resolved['list']]);
+    }
+
+    /**
+     * The plugins as GET /api/plugins lists them (plugins.md §3): those that are on with parts say,
+     * for each part, how many pages use it (and on the site), and which pages use any of them, for
+     * the check before turning one off (nocode-plugins.md §4.5). Without parts, rows as before.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function pluginList(): array
+    {
+        $list = $this->plugins->resolve()['list'];
+        $users = null;
+        foreach ($list as $i => $row) {
+            if (($row['state'] ?? null) !== 'on' || !isset($row['parts']) || !$this->takesParts()) {
+                continue;
+            }
+            $users ??= $this->partUsers();
+            $pages = [];
+            foreach ($row['parts'] as $j => $part) {
+                $uses = $users[$part['name']] ?? [];
+                $list[$i]['parts'][$j] += ['uses' => count($uses), 'usesLive' => count(array_filter($uses, static fn (array $w): bool => $w['published'] || $w['scheduled']))];
+                foreach ($uses as $page => $where) {
+                    $pages[(string) $page] = ($pages[(string) $page] ?? false) || $where['published'] || $where['scheduled'];
+                }
+            }
+            $list[$i]['pages'] = [];
+            foreach ($pages as $page => $live) {
+                $list[$i]['pages'][] = ['id' => $page, 'title' => $this->titleOfPage($page), 'live' => $live];
+            }
+        }
+        return $list;
+    }
+
+    /** A page's title as the lists say it (a header or footer by its name, a part by the name it shows). */
+    private function titleOfPage(string $pageId): string
+    {
+        return $this->describeForMedia($pageId)['title'];
+    }
+
+    /**
+     * The parts of the plugins that are on, by name (Plugins::resolve, nocode-plugins.md §4.5): none
+     * without plugins, or where the site takes no parts of its own (behind a front, §8 の 14).
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function pluginParts(): array
+    {
+        if (!$this->hasPlugins() || !$this->takesParts()) {
+            return [];
+        }
+        return $this->pluginPartsNow ??= $this->plugins->resolve()['parts'];
+    }
+
+    /**
+     * The parts of the plugins that are on, for the editor (GET /api/pages "pluginParts", only when
+     * there is one): each with its names, its definition, the plugin it is of, and how many pages
+     * use it. The editor places them as the site's own and never opens one to edit (§4.1).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function listPluginParts(): array
+    {
+        $out = [];
+        $users = null;
+        foreach ($this->pluginParts() as $name => $part) {
+            $users ??= $this->partUsers();
+            $uses = $users[$name] ?? [];
+            $out[] = [
+                'name' => (string) $name,
+                'label' => $part['label'],
+                'slots' => $part['slots'],
+                'source' => $part['source'],
+                'plugin' => ['id' => $part['plugin'], 'name' => $part['pluginName']],
+                'uses' => count($uses),
+                'usesLive' => count(array_filter($uses, static fn (array $w): bool => $w['published'] || $w['scheduled'])),
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * The pages that use any of the parts $names, for the check before a plugin is updated from the
+     * screen without them (PluginFiles): each with its title and whether it is on the site.
+     *
+     * @param list<string> $names
+     * @return list<array{id: string, title: string, live: bool}>
+     */
+    public function pagesUsingParts(array $names): array
+    {
+        if ($names === [] || !$this->takesParts()) {
+            return [];
+        }
+        $users = $this->partUsers();
+        $pages = [];
+        foreach ($names as $name) {
+            foreach ($users[$name] ?? [] as $page => $where) {
+                $pages[(string) $page] = ($pages[(string) $page] ?? false) || $where['published'] || $where['scheduled'];
+            }
+        }
+        $out = [];
+        foreach ($pages as $page => $live) {
+            $out[] = ['id' => (string) $page, 'title' => $this->titleOfPage((string) $page), 'live' => $live];
+        }
+        return $out;
+    }
+
+    /**
+     * The parts the site's people made, as an export offers them (PluginFiles, nocode-plugins.md
+     * §4.3): each with its names, whether it is published, and its published source (null: never).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function userPartsForExport(): array
+    {
+        return $this->takesParts() ? $this->listUserParts() : [];
+    }
+
+    /**
+     * POST /api/plugins/{id}/disable with {copy: true} (nocode-plugins.md §4.5, §8 の 6 A): each part
+     * of the plugin becomes the site's own part of the same name, published with the plugin's
+     * definition and names, and the plugin is turned off, in one write; then every page is written
+     * again, as each now names the site's part with the same definition: the published pages come
+     * out as they were. Refused (and the plugin stays on) when a page of one of those names is there,
+     * in the bin too.
+     */
+    private function copyPartsAndDisable(string $id): array
+    {
+        if (!$this->takesParts()) {
+            return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
+        }
+        $parts = array_filter($this->pluginParts(), static fn (array $p): bool => $p['plugin'] === $id);
+        $copied = [];
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $taken = array_values(array_filter(array_keys($parts), fn (int|string $name): bool => $this->isLoaded(Site::PART_PREFIX . $name)));
+            if ($taken !== []) {
+                $this->db->exec('ROLLBACK');
+                return self::reply(409, ['ok' => false, 'reason' => 'part-exists', 'parts' => array_map('strval', $taken)]);
+            }
+            $refused = $this->plugins->disable($id);
+            if ($refused !== null) {
+                $this->db->exec('ROLLBACK');
+                return self::reply($refused[0], $refused[1]);
+            }
+            foreach ($parts as $name => $part) {
+                $pageId = Site::PART_PREFIX . $name;
+                (new PageStore($this->db, $pageId, $this->now))->importPublished($part['source']);
+                $this->setPartMeta($pageId, $part['label'], $part['slots']);
+                $copied[] = (string) $name;
+            }
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            $this->partMetaThere = null;
+            throw $e;
+        }
+        $this->pluginsChanged();
+        return self::reply(200, ['ok' => true, 'copied' => $copied, 'plugins' => $this->pluginList()]);
+    }
+
+    /**
+     * Puts the pictures and PDFs the parts of the plugins that are on use in the site's media/, as
+     * one sent from the editor (saveMedia: named by their hash, told by their bytes): checked again
+     * as they are read, so a file changed in the plugin's folder since is not put.
+     */
+    private function addPluginMedia(): void
+    {
+        $done = [];
+        foreach ($this->pluginParts() as $part) {
+            foreach (array_keys($part['media']) as $name) {
+                $name = (string) $name;
+                if (isset($done[$name]) || is_file($this->siteDir . '/media/' . $name)) {
+                    continue;
+                }
+                $done[$name] = true;
+                $path = $part['dir'] . '/media/' . $name;
+                $bytes = is_link($part['dir'] . '/media') || is_link($path) || !is_file($path) ? null : @file_get_contents($path);
+                if (Plugins::mediaProblem($name, $bytes === false ? null : $bytes) !== null) {
+                    error_log('wge: the picture ' . $name . ' of the plugin ' . $part['plugin'] . ' is not there as it was checked; not put in media/');
+                    continue;
+                }
+                $this->saveMedia(['data' => base64_encode((string) $bytes), 'kind' => str_ends_with($name, '.pdf') ? 'document' : 'image']);
+            }
+        }
     }
 
     /**
@@ -1262,6 +1491,7 @@ final class Api
     {
         // Read again for each request: another may have changed them.
         $this->termsNow = null;
+        $this->pluginPartsNow = null;
         try {
             return $this->route($method, $path, $body, $headers);
         } catch (PageDeleted) {
@@ -1320,6 +1550,9 @@ final class Api
             // The parts people made, apart from the header and footer, once there is one (nocode-plugins.md §2.6).
             $userParts = $this->takesParts() ? $this->listUserParts() : [];
             $entries += $userParts === [] ? [] : ['userParts' => $userParts];
+            // The parts of the plugins that are on, once there is one (nocode-plugins.md §4.5).
+            $pluginParts = $this->listPluginParts();
+            $entries += $pluginParts === [] ? [] : ['pluginParts' => $pluginParts];
             if ($this->withBlog()) {
                 return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false, 'post'), 'sitePages' => $this->listPages(false, 'page'), 'parts' => $this->listParts()] + $entries);
             }
@@ -3132,6 +3365,14 @@ final class Api
         if ($this->isUserPart($pageId)) {
             return ['title' => $this->partMetaOf($pageId)['label'], 'kind' => 'part'];
         }
+        // The parts of a plugin that is on (Media's "plugin:<id>", nocode-plugins.md §4.2), by the plugin's name.
+        if (str_starts_with($pageId, 'plugin:')) {
+            $name = null;
+            foreach ($this->pluginParts() as $part) {
+                $name = $part['plugin'] === substr($pageId, 7) ? $part['pluginName'] : $name;
+            }
+            return ['title' => 'プラグイン「' . ($name ?? substr($pageId, 7)) . '」の共通パーツ', 'kind' => 'plugin'];
+        }
         $q = $this->db->prepare('SELECT p.draft_source, m.title FROM pages p LEFT JOIN page_meta m ON m.id = p.id WHERE p.id = ?');
         $q->execute([$pageId]);
         $row = $q->fetch(PDO::FETCH_ASSOC) ?: ['draft_source' => '', 'title' => null];
@@ -3734,6 +3975,8 @@ final class Api
         $this->termsNow = null;
         $this->scriptsCopied = false;
         $this->copyScripts();
+        // The pictures the plugins' parts use, put back if one went (nocode-plugins.md §4.2).
+        $this->addPluginMedia();
         // Google Analytics' file as the settings say now: written again with the first page, or taken away.
         $this->syncAnalytics();
         if ($this->withBlog()) {

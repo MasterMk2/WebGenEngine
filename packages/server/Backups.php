@@ -2,7 +2,8 @@
 // The site's backups (docs/design/operations.md §3, requirements R6): taken once a day by cron and
 // by hand, kept in WGE_DATA/backups/, and put back from the admins' screen. One backup is a folder:
 //   <id>/wge.sqlite      the database, copied by SQLite itself inside one read transaction
-//   <id>/data/…          the operator's files of the data folder: theme.json, types.json, plugins/
+//   <id>/data/…          the operator's files of the data folder: theme.json, types.json, plugins/,
+//                        and the plugins admins added from the screen, plugins-added/
 //   <id>/manifest.json   what is in it, and the pictures it needs
 // The pictures (the public folder's media/) are kept once for all backups in backups/media/, by
 // their names, which are their contents' hashes: a backup adds only those that are new, so seven
@@ -77,6 +78,8 @@ final class Backups
     /** The operator's files of the data folder, and its plugins' folder (never first-admin.txt, the audit log, keys). */
     private const DATA_FILES = ['theme.json', 'types.json'];
     private const PLUGINS = 'plugins';
+    /** The plugins admins added from the screen (Plugins::ADDED): copied as the operator's, never put back. */
+    private const ADDED = 'plugins-added';
     /** What a plugin's folder may bring into a backup, at most. */
     private const PLUGIN_FILES = 500;
     private const PLUGIN_FILE_BYTES = 2_000_000;
@@ -538,8 +541,13 @@ final class Backups
                 $copied[] = $name;
             }
         }
-        $plugins = $this->dataDir . '/' . self::PLUGINS;
-        if (is_dir($plugins) && !is_link($plugins)) {
+        // The plugins admins added from the screen too (plugins-added/, nocode-plugins.md §2.6): their
+        // pictures may be as large as one sent from the editor.
+        foreach ([self::PLUGINS => self::PLUGIN_FILE_BYTES, self::ADDED => Api::MAX_IMAGE] as $folder => $most) {
+            $plugins = $this->dataDir . '/' . $folder;
+            if (!is_dir($plugins) || is_link($plugins)) {
+                continue;
+            }
             $stack = [''];
             while ($stack !== [] && count($copied) < self::PLUGIN_FILES + count($files)) {
                 $rel = array_pop($stack);
@@ -552,9 +560,9 @@ final class Backups
                         if (substr_count($rel, '/') < 4) {
                             $stack[] = $rel . '/' . $name;
                         }
-                    } elseif (is_file($path) && filesize($path) <= self::PLUGIN_FILE_BYTES) {
-                        self::copyAtomically($path, $to . '/' . self::PLUGINS . $rel . '/' . $name);
-                        $copied[] = self::PLUGINS . $rel . '/' . $name;
+                    } elseif (is_file($path) && filesize($path) <= $most) {
+                        self::copyAtomically($path, $to . '/' . $folder . $rel . '/' . $name);
+                        $copied[] = $folder . $rel . '/' . $name;
                     }
                 }
             }
