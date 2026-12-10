@@ -2,9 +2,10 @@
 /**
  * A page of the site as it is measured (docs/design/classic-theme-import.md §1.4.3): asked for with
  * ?wge_measure=1 and a nonce by the export screen's iframe, by a user who may export. Then, and only
- * then, the page is written without the admin bar and the edit links, is not cached, and carries the
- * section marks: HTML comments around WordPress's output, which change nothing of how the page looks
- * and tell WGE where the content, the menus, the widgets and the logo are.
+ * then, the page is written as a visitor sees it (the user set to none once the nonce is checked, and
+ * the measuring's arguments taken out of the request), without the admin bar and the edit links, is not
+ * cached, and carries the section marks: HTML comments around WordPress's output, which change nothing
+ * of how the page looks and tell WGE where the content, the menus, the widgets and the logo are.
  *
  * Any other request (every visitor's) is left exactly as it was.
  *
@@ -29,10 +30,53 @@ class WGE_Exporter_Measure {
 			return;
 		}
 		$nonce = sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		if ( ! wp_verify_nonce( $nonce, self::NONCE ) || ! WGE_Exporter::allowed() ) {
+		if ( ! is_string( $nonce ) || ! wp_verify_nonce( $nonce, self::NONCE ) || ! WGE_Exporter::allowed() ) {
 			return;
 		}
+		// Checked: from here the page is written as a visitor sees it (what a classic theme's conversion
+		// wants), with nothing of the signed-in administrator (their nonces, log-out and admin links,
+		// private posts), and without the measuring's own arguments (so that the page's links to itself,
+		// such as its page links, do not carry the nonce on).
+		self::forget_query();
+		wp_set_current_user( 0 );
 		self::start();
+	}
+
+	/** The arguments of the measuring request, taken out of what WordPress reads of the request. */
+	private static function forget_query() {
+		$names = array( 'wge_measure', '_wpnonce' );
+		foreach ( $names as $name ) {
+			unset( $_GET[ $name ], $_REQUEST[ $name ] );
+		}
+		if ( isset( $_SERVER['QUERY_STRING'] ) ) {
+			$_SERVER['QUERY_STRING'] = self::without( (string) $_SERVER['QUERY_STRING'], $names ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		}
+		if ( isset( $_SERVER['REQUEST_URI'] ) ) {
+			$uri   = (string) $_SERVER['REQUEST_URI']; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			$parts = explode( '?', $uri, 2 );
+			if ( isset( $parts[1] ) ) {
+				$query                  = self::without( $parts[1], $names );
+				$_SERVER['REQUEST_URI'] = $parts[0] . ( '' === $query ? '' : '?' . $query );
+			}
+		}
+	}
+
+	/**
+	 * A query string without the arguments of these names (as written, or percent-encoded).
+	 *
+	 * @param string $query The query string.
+	 * @param array  $names The names.
+	 * @return string
+	 */
+	private static function without( $query, array $names ) {
+		$kept = array();
+		foreach ( explode( '&', $query ) as $pair ) {
+			$name = rawurldecode( explode( '=', $pair, 2 )[0] );
+			if ( '' !== $pair && ! in_array( $name, $names, true ) ) {
+				$kept[] = $pair;
+			}
+		}
+		return implode( '&', $kept );
 	}
 
 	/**

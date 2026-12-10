@@ -274,7 +274,7 @@
       ]
     },
     {
-      "name": "words and addresses that must not get through as they are: markup in words, a look-alike domain, javascript: and anchors, a comment's end in an address, a broken mark, a form, a frame, a background picture, a page cut short",
+      "name": "words and addresses that must not get through as they are: markup in words, a look-alike domain, links without an address (the measuring writes no javascript: link, and the export's check refuses one) and anchors, a comment's end in an address, a broken mark, a form, a frame, a background picture, a page cut short",
       "dir": "classic-theme/hostile",
       "files": {
         "site": "site.json",

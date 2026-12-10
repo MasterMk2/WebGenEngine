@@ -211,7 +211,7 @@ mode=$(docker exec "$WP" stat -c %a "$dir")
 wpc eval 'WGE_Exporter_Job::cleanup();' >/dev/null
 docker exec "$WP" test -d "$dir" && ok "a new job is kept by the clean-up" || fail "a new job was removed by the clean-up"
 wpc eval '$jobs = get_option( "wge_exporter_jobs" ); foreach ( $jobs as $id => $j ) { $jobs[ $id ]["created"] -= 2 * HOUR_IN_SECONDS; } update_option( "wge_exporter_jobs", $jobs, false );' >/dev/null
-wpc cron event run wge_exporter_cleanup >/dev/null
+wpc cron event run wge_exporter_cleanup >/dev/null || fail "the scheduled clean-up is not there to run"
 docker exec "$WP" test -d "$dir" && fail "a job of two hours ago is left after the scheduled clean-up" || ok "the scheduled clean-up removes a job of two hours ago"
 dir=$(wpc eval --user=admin "$NEWJOB")
 # Fresh job folders of other sites sharing the temporary folder: one of the older version's name, one of

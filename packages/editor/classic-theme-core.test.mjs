@@ -311,6 +311,10 @@ test('hostile words and addresses: written as words, refused or kept as another 
   const all = [r.header, r.footer, r.top].map((p) => p.source).join('\n');
   assert.ok(!/javascript:/i.test(all));
   assert.ok(!all.includes('#top'));
+  // The sample's links of schemes that run are gone (the measuring does not write them and the export's
+  // check refuses a page with one: wp-export-core.test.mjs); the core still refuses them (linkTarget).
+  const front = readFileSync(new URL(`../source/fixtures/${c.dir}/front-1280.json`, import.meta.url), 'utf8');
+  assert.ok(!/javascript:/i.test(front));
   // Every comment is the head or a picture's, closed once.
   for (const m of all.matchAll(/<!--([\s\S]*?)-->/g)) assert.ok(!m[1].includes('--') || m[1].includes('%3E') || m[1].includes('WordPress のテーマ'), m[0]);
   assert.ok(!/<script/i.test(all.replace(/&lt;script/g, '')));

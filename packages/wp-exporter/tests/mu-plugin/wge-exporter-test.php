@@ -30,10 +30,29 @@ add_action(
 	}
 );
 
+// ?wge_nomarks=1, read and taken out of the request before anything else, so that the page without its
+// marks is asked for at the same address as the page with them (a menu's current item depends on it).
+$GLOBALS['wge_test_nomarks'] = false;
+add_action(
+	'init',
+	static function () {
+		if ( ! isset( $_GET['wge_nomarks'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			return;
+		}
+		$GLOBALS['wge_test_nomarks'] = true;
+		unset( $_GET['wge_nomarks'], $_REQUEST['wge_nomarks'] );
+		foreach ( array( 'REQUEST_URI', 'QUERY_STRING' ) as $key ) {
+			if ( isset( $_SERVER[ $key ] ) ) {
+				$_SERVER[ $key ] = (string) preg_replace( '/[?&]?wge_nomarks=1$/', '', (string) $_SERVER[ $key ] );
+			}
+		}
+	},
+	0
+);
 add_filter(
 	'wge_exporter_marks',
 	static function ( $marks ) {
-		return isset( $_GET['wge_nomarks'] ) ? false : $marks; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		return $GLOBALS['wge_test_nomarks'] ? false : $marks;
 	}
 );
 

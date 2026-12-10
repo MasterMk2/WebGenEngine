@@ -1,10 +1,13 @@
 // The export screen of the migration plugin (docs/design/classic-theme-import.md §1.4.1, §1.4.3):
 // measures the chosen pages in a same-origin iframe at 1280px and 375px (classic-measure.js, a copy of
 // WebGenEngine's measuring), sends each result to the server, then asks the server to go through its
-// steps (the WXR files, the site, the plugins, the zip) until the zip is ready to download.
+// steps (the WXR files, the site, the plugins, the manifest) until the zip is ready to download. A job
+// that fails, or that the screen leaves before downloading it, is removed at once.
 //
 // The page measured runs the site's scripts: its document is read only through what this window has
-// (the getters of this window's prototypes), never through the page's own names.
+// (the getters of this window's prototypes), never through the page's own names. That keeps what is
+// measured right; it does not keep the site's scripts out of this screen (the iframe is of the same
+// origin, so they can read this screen: classic-theme-import.md §1.4.7).
 
 import { measure } from './classic-measure.js';
 
@@ -41,12 +44,6 @@ let stopped = false;
 
 const say = (text) => { progress.textContent = text; };
 
-function sizeLabel(bytes) {
-  if (bytes >= 1024 * 1024) return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} バイト`;
-}
-
 /** A request of the screen (admin-ajax.php, POST with the nonce): its data, or an Error to show. */
 async function post(fields) {
   const body = new FormData();
@@ -72,32 +69,87 @@ async function post(fields) {
   return answer.data;
 }
 
-// The query arguments never written into the export: the measuring's own, and any nonce of the signed-in
-// administrator. A page's links can carry them (page links keep the address's query; a "Log out" link
-// has a nonce), so they are taken out of the site's own addresses before the result leaves this screen.
-const DROP = ['wge_measure', '_wpnonce'];
+// What never leaves this screen in a measured page (the server already writes the page as a visitor sees
+// it and without the measuring's arguments; this is the second line):
+//   - the measuring's nonce, anywhere in an address, as it is or percent-encoded (a share link or a
+//     "log out and come back" link can carry the current address inside its own): the address is dropped;
+//   - in this site's addresses, the arguments named like a nonce (…nonce…, …security…) or the measuring's
+//     (wge_measure): taken out;
+//   - this site's addresses of its admin screens and its log-in page: dropped.
+const DROP = /^wge_measure$|nonce|security/i;
+const ADMIN = new URL('./', config.ajax).pathname;
+const LOGIN = ADMIN.replace(/wp-admin\/$/, 'wp-login.php');
 
-/** A measured page with DROP taken out of its links and pictures of this origin. */
-function clean(box) {
+const decoded = (s) => {
+  let out = s;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const next = decodeURIComponent(out);
+      if (next === out) break;
+      out = next;
+    } catch {
+      break;
+    }
+  }
+  return out;
+};
+
+/** A measured page with what must not leave this screen (above) taken out of its addresses. */
+function clean(box, nonce) {
   const stack = [box.body];
   while (stack.length > 0) {
     const n = stack.pop();
     for (const name of ['href', 'src']) {
       const value = n.attrs?.[name];
       if (typeof value !== 'string' || value.startsWith('#')) continue;
+      if (nonce !== '' && (value.includes(nonce) || decoded(value).includes(nonce))) {
+        delete n.attrs[name];
+        continue;
+      }
+      let u;
       try {
-        const u = new URL(value);
-        if (u.origin === window.location.origin && DROP.some((k) => u.searchParams.has(k))) {
-          for (const k of DROP) u.searchParams.delete(k);
-          n.attrs[name] = u.href;
-        }
+        u = new URL(value);
       } catch {
-        // Not an address: left as it is.
+        continue;
+      }
+      if (u.origin !== window.location.origin) continue;
+      if (u.pathname.startsWith(ADMIN) || u.pathname === LOGIN) {
+        delete n.attrs[name];
+        continue;
+      }
+      const names = [...new Set([...u.searchParams.keys()].filter((k) => DROP.test(k)))];
+      if (names.length > 0) {
+        for (const k of names) u.searchParams.delete(k);
+        n.attrs[name] = u.href;
       }
     }
+    if (n.attrs !== undefined && Object.keys(n.attrs).length === 0) delete n.attrs;
     for (const k of n.kids ?? []) stack.push(k);
   }
   return box;
+}
+
+/** The measuring's nonce in its address. */
+const nonceOf = (address) => {
+  try {
+    return new URL(address, window.location.href).searchParams.get('_wpnonce') ?? '';
+  } catch {
+    return '';
+  }
+};
+
+/** Asks the server to remove the job, even when this page is going away. */
+function cancelJob() {
+  if (job === null) return;
+  const body = new FormData();
+  body.append('action', 'wge_exporter');
+  body.append('nonce', config.nonce);
+  body.append('do', 'cancel');
+  body.append('job', job);
+  job = null;
+  if (!navigator.sendBeacon(config.ajax, body)) {
+    fetch(config.ajax, { method: 'POST', body, credentials: 'same-origin', keepalive: true }).catch(() => {});
+  }
 }
 
 /** One page measured at one width: { data } (the boxes' JSON) or { failed } (why not). */
@@ -133,7 +185,7 @@ function measureOne(target) {
       try {
         if (fontsOf !== null && readyOf !== null) await Promise.race([readyOf.call(fontsOf.call(doc)), wait(10000)]);
         await wait(500);
-        const box = clean(measure(doc, { page: target.page, url: target.url, viewport: target.width, height: target.height }));
+        const box = clean(measure(doc, { page: target.page, url: target.url, viewport: target.width, height: target.height }), nonceOf(target.measure));
         const data = JSON.stringify(box);
         if (new TextEncoder().encode(data).length > config.pageBytes) done({ failed: 'too-large' });
         else done({ data });
@@ -156,6 +208,8 @@ function fail(message) {
   reset();
   startButton.textContent = 'もう一度エクスポート';
   say(`エクスポートできませんでした。${message}`);
+  // What was written so far is of no use: removed now, not an hour later.
+  cancelJob();
 }
 
 function finish(step) {
@@ -163,7 +217,7 @@ function finish(step) {
   startButton.textContent = 'もう一度エクスポート';
   say('');
   result.hidden = false;
-  resultText.textContent = `zip ファイル（${step.name}、${sizeLabel(step.size)}）を作成しました。「ダウンロード」を押すと保存されます。ダウンロードすると、サーバーの一時ファイルは削除されます。`;
+  resultText.textContent = `zip ファイル（${step.name}）の準備ができました。「ダウンロード」を押すと保存されます。ダウンロードすると、サーバーの一時ファイルは削除されます。この画面を閉じたときも削除されます。`;
   const notes = [];
   for (const kind of KINDS) {
     for (const width of Object.keys(config.sizes)) {
@@ -226,8 +280,11 @@ cancelButton.addEventListener('click', async () => {
     job = null;
   }
 });
+// The screen left (the tab closed, another page opened) with a job not yet downloaded: it is removed.
+window.addEventListener('pagehide', () => { cancelJob(); });
 download.addEventListener('submit', () => {
-  // The server hands the zip over once, then removes it.
+  // The server hands the zip over once, then removes it: nothing is left to cancel.
+  job = null;
   setTimeout(() => {
     download.querySelector('button').disabled = true;
     say('ダウンロードを開始しました。サーバーの一時ファイルは削除されます。');

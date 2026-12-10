@@ -189,6 +189,8 @@ export function measure(doc, options) {
       else if (name === 'src') v = tag === 'img' ? dom.imageSrc(el) || dom.resolve(v, base) : dom.resolve(v, base);
       if (typeof v !== 'string' || v.length > LIMITS.value) continue;
       if ((name === 'src') && !/^https?:/.test(v)) continue;
+      // A link of a scheme that runs (javascript:, data:…) is not written: WGE's check refuses it.
+      if (name === 'href' && !v.startsWith('#') && !/^(?:https?|mailto|tel):/i.test(v)) continue;
       out[name] = v;
     }
     return out;

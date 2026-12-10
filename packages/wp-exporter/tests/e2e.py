@@ -137,8 +137,12 @@ def cleanup_phase(a, base):
         tab.click('#wge-start')
         tab.wait_for_function("document.getElementById('wge-progress').textContent.startsWith('ページを測定しています')")
         tab.close(run_before_unload=True)
-        page.wait_for_timeout(3000)
-        results['after_close'] = jobs()
+        # The cancel is a beacon: it may come a little after the tab is gone.
+        for _ in range(20):
+            page.wait_for_timeout(500)
+            results['after_close'] = jobs()
+            if results['after_close'] == 0:
+                break
         check(results['after_close'] == 0, f'job folders after the tab was closed: {results["after_close"]}')
         browser.close()
 

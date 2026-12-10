@@ -136,7 +136,7 @@ class WGE_Exporter_Content {
 	 * @return array
 	 */
 	public static function read_plan( WGE_Exporter_Job $job ) {
-		$plan = json_decode( (string) file_get_contents( $job->path( 'plan.json' ) ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+		$plan = json_decode( (string) $job->read( 'plan.json' ), true );
 		return is_array( $plan ) ? $plan : array( 'files' => array( array() ), 'home' => array() );
 	}
 
@@ -152,8 +152,7 @@ class WGE_Exporter_Content {
 		$ids  = isset( $plan['files'][ $index ] ) ? array_map( 'intval', $plan['files'][ $index ] ) : array();
 		$name = sprintf( 'content/wxr-%03d.xml', $index + 1 );
 		$path = $job->path( $name );
-		wp_mkdir_p( dirname( $path ) );
-		$out = fopen( $path, 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$out  = $job->open( $name, 'wb' );
 		if ( false === $out ) {
 			return new WP_Error( 'wge-write', 'WordPress のエクスポートファイルを書き込めませんでした。' );
 		}
@@ -192,7 +191,7 @@ class WGE_Exporter_Content {
 		// More items than the file was given means another query took the ids, and the file has
 		// everything: refused rather than written so. (Fewer is a post deleted meanwhile.)
 		$items = 0;
-		$in    = fopen( $path, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$in    = $job->reader( $name );
 		while ( false !== $in && false !== ( $line = fgets( $in ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
 			$items += substr_count( $line, '<wp:post_id>' );
 		}
@@ -233,9 +232,9 @@ class WGE_Exporter_Content {
 		$plan = self::read_plan( $job );
 		$ids  = array_keys( $plan['home'] );
 		sort( $ids, SORT_NUMERIC );
-		$part = $job->path( 'content/links.part' );
-		if ( 0 === $offset && file_exists( $part ) ) {
-			unlink( $part ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+		$part = 'content/links.part';
+		if ( 0 === $offset ) {
+			$job->delete( $part );
 		}
 		$batch = array_slice( $ids, $offset, self::LINKS_BATCH );
 		if ( array() !== $batch ) {
@@ -261,15 +260,22 @@ class WGE_Exporter_Content {
 					JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
 				) . "\n";
 			}
-			file_put_contents( $part, $lines, FILE_APPEND ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			$add = $job->open( $part, 'ab' );
+			if ( false !== $add ) {
+				fwrite( $add, $lines ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+				fclose( $add ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			}
 		}
 		$next = $offset + count( $batch );
 		if ( $next < count( $ids ) ) {
 			return $next;
 		}
 		// links.json, written a line at a time from the part.
-		$in  = file_exists( $part ) ? fopen( $part, 'rb' ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
-		$out = fopen( $job->path( 'content/links.json' ), 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		$in  = $job->reader( $part );
+		$out = $job->open( 'content/links.json', 'wb' );
+		if ( false === $out ) {
+			return new WP_Error( 'wge-write', '記事とページのアドレスの一覧を書き込めませんでした。' );
+		}
 		fwrite( $out, '{"version":1,"base":' . wp_json_encode( home_url(), JSON_UNESCAPED_SLASHES ) . ',"items":[' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
 		$first = true;
 		while ( false !== $in && false !== ( $line = fgets( $in ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
@@ -284,8 +290,8 @@ class WGE_Exporter_Content {
 		fclose( $out ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 		if ( false !== $in ) {
 			fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-			unlink( $part ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
 		}
+		$job->delete( $part );
 		return null;
 	}
 }

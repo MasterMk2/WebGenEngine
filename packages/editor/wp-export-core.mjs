@@ -99,9 +99,20 @@ const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
 /** A name as the screen shows it: at most 80 characters. */
 export function shownName(name) {
-  const t = String(name ?? '');
+  const t = quotable(String(name ?? ''));
   return t.length > 80 ? `${t.slice(0, 79)}…` : t;
 }
+
+// What of the file's own words (a name, a key) a reason quotes: letters, digits and a few signs; any
+// other character (markup, quotes, control and direction characters) as "?". A reason (why) is still
+// text, for the screen's textContent, never for markup.
+const quotable = (s) => s.replace(/[^\p{L}\p{N} ._\-/()#:@+]/gu, '?');
+
+/** A key of the file as a reason's place quotes it: quotable, 40 characters at most. */
+const quoteKey = (k) => {
+  const t = quotable(String(k));
+  return t.length > 40 ? `${t.slice(0, 39)}…` : t;
+};
 
 // ------------------------------------------------------------ SHA-256
 
@@ -212,7 +223,13 @@ export function checkEntries(entries, zipBytes = 0) {
     const shown = shownName(name);
     if (seen.has(name)) return refuse('duplicate', `zip の中に同じ名前のファイル（${shown}）が 2 つあります。${AGAIN}`);
     seen.add(name);
-    if (FOLDERS.includes(name)) continue;
+    // A folder's entry holds nothing (a stored or deflated empty entry: 0 bytes, at most 2 packed).
+    if (FOLDERS.includes(name)) {
+      if (e.size !== 0 || (e.compressedSize !== undefined && !(Number.isInteger(e.compressedSize) && e.compressedSize >= 0 && e.compressedSize <= 2))) {
+        return refuse('not-zip', `zip の形式ではありません。${AGAIN}`);
+      }
+      continue;
+    }
     const kind = fileKind(name);
     if (kind === null) return refuse('name', `zip の中に、移行用プラグインが作成しない名前のファイル（${shown}）があります。${AGAIN}`);
     if (e.encrypted === true) return refuse('encrypted', `zip の中のファイル（${shown}）が暗号化されています。${AGAIN}`);
@@ -305,10 +322,18 @@ const bool = (v, where) => (typeof v === 'boolean' ? v : wrong(where));
 const opt = (o, k, check) => (own(o, k) && o[k] !== null ? check(o[k]) : null);
 const oneOf = (v, list, where) => (list.includes(v) ? v : wrong(where));
 const only = (o, keys, where) => {
-  for (const k of Object.keys(o)) if (!keys.includes(k)) wrong(`${where}.${k}`);
+  for (const k of Object.keys(o)) if (!keys.includes(k)) wrong(`${where}.${quoteKey(k)}`);
   return o;
 };
 const HTTP = /^https?:\/\/[^\s]+$/;
+// A link of a page or a menu: no scheme (a path, "#…"), or one of these. Browsers read a scheme past
+// white space and control characters ("java\tscript:"), so those are taken out before it is read.
+const SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
+const linkOk = (v) => {
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(v.replace(/[\u0000- \u007f]+/g, ''));
+  return m === null || SCHEMES.has(m[1].toLowerCase());
+};
+const link = (v, where, max = 2048) => (typeof v === 'string' && v.length <= max && linkOk(v) ? v : wrong(where));
 const url = (v, where) => (typeof v === 'string' && v.length <= 2048 && HTTP.test(v) ? v : wrong(where));
 const urlOrEmpty = (v, where) => (v === '' ? v : url(v, where));
 const version = (v, where) => str(v, where, 50);
@@ -424,9 +449,12 @@ function checkNode(n, where, depth) {
   opt(n, 'cls', (v) => str(v, `${where}.cls`, L.cls));
   opt(n, 'attrs', (a) => {
     for (const [k, v] of Object.entries(obj(a, `${where}.attrs`))) {
-      if (!ATTR_SET.has(k)) wrong(`${where}.attrs.${k}`);
+      if (!ATTR_SET.has(k)) wrong(`${where}.attrs.${quoteKey(k)}`);
       str(v, `${where}.attrs.${k}`, L.value);
     }
+    // A link of a scheme that runs is refused (the measuring never writes one); a picture is http(s).
+    opt(a, 'href', (v) => link(v, `${where}.attrs.href`, L.value));
+    opt(a, 'src', (v) => (/^https?:\/\//i.test(v) ? v : wrong(`${where}.attrs.src`)));
   });
   const r = only(obj(n.rect, `${where}.rect`), ['x', 'y', 'w', 'h'], `${where}.rect`);
   coordinate(r.x, `${where}.rect.x`, -L.coordinate);
@@ -435,7 +463,7 @@ function checkNode(n, where, depth) {
   coordinate(r.h, `${where}.rect.h`, 0);
   opt(n, 's', (s) => {
     for (const [k, v] of Object.entries(obj(s, `${where}.s`))) {
-      if (!STYLE_SET.has(k)) wrong(`${where}.s.${k}`);
+      if (!STYLE_SET.has(k)) wrong(`${where}.s.${quoteKey(k)}`);
       str(v, `${where}.s.${k}`, L.value);
     }
   });
@@ -596,7 +624,7 @@ const CHECKS = {
         items.set(it.id, int(it.parent, `${where}.parent`));
         int(it.order, `${where}.order`);
         str(it.title, `${where}.title`, 1000);
-        str(it.url, `${where}.url`, 2048);
+        link(it.url, `${where}.url`);
         str(it.type, `${where}.type`, 100);
       });
       // Every parent is an item of the same menu, and following parents ends at the top.
@@ -670,7 +698,7 @@ const CHECKS = {
       opt(props, 'form', (v) => str(v, `${at}.properties.form`, LIMITS.shape.cf7.string));
       for (const k of ['mail', 'mail_2']) opt(props, k, (v) => obj(v, `${at}.properties.${k}`));
       opt(props, 'messages', (v) => {
-        for (const [k, s] of Object.entries(obj(v, `${at}.properties.messages`))) str(s, `${at}.properties.messages.${k}`, 10000);
+        for (const [k, s] of Object.entries(obj(v, `${at}.properties.messages`))) str(s, `${at}.properties.messages.${quoteKey(k)}`, 10000);
       });
     });
   },

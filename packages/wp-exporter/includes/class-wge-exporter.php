@@ -7,8 +7,8 @@
  * something is a POST with the screen's nonce. The export goes in steps, each a request of its own, so
  * that a large site stays within PHP's time and memory: the pages are measured in the browser (the
  * screen's iframe), then the server writes the WXR files a part at a time, the table of their items,
- * the site's settings, the plugins' data, the manifest and the zip. The zip is handed over by a POST
- * to admin-post.php and removed once handed over.
+ * the site's settings, the plugins' data and the manifest. The zip is written as it is handed over, by
+ * a POST to admin-post.php, and the job is removed once it is.
  *
  * Nothing is sent anywhere: the zip is downloaded, and that is all.
  *
@@ -49,6 +49,8 @@ class WGE_Exporter {
 		add_action( 'wp_ajax_wge_exporter', array( __CLASS__, 'ajax' ) );
 		add_action( 'admin_post_wge_exporter_download', array( __CLASS__, 'download' ) );
 		add_action( WGE_Exporter_Job::CLEANUP, array( 'WGE_Exporter_Job', 'cleanup' ) );
+		// The hourly clean-up made again if it is gone (WP-Cron's list lost, the plugin copied in).
+		add_action( 'admin_init', array( 'WGE_Exporter_Job', 'activate' ) );
 	}
 
 	/**
@@ -142,6 +144,8 @@ class WGE_Exporter {
 				if ( ! self::allowed() ) {
 					wp_die( esc_html( 'このページにアクセスする権限がありません。' ), 403 );
 				}
+				// What is too old goes whenever the screen is opened, not only when WP-Cron runs.
+				WGE_Exporter_Job::cleanup();
 			}
 		);
 		add_action(
@@ -268,8 +272,13 @@ class WGE_Exporter {
 				<p>WebGenEngine は、コメントと、メールアドレス・IP アドレスをインポートしません。WebGenEngine には残りません。作成者は表示名（表示名が無いときはログイン名）だけをインポートの記録に残します。</p>
 				<p>画像などのメディアのファイルは zip に含まれません（WordPress の「ツール → エクスポート」と同じです）。WebGenEngine では仮の写真になり、元の画像のアドレスが一覧に表示されます。</p>
 			</div>
+			<?php if ( WGE_Exporter_Job::in_public() ) : ?>
+				<div class="notice notice-warning inline">
+					<p>WordPress の一時フォルダが、サイトの公開フォルダ（wp-content など）の中にあります。エクスポートの途中のファイルは Web から読めない形で置き、ダウンロードしたあとに削除しますが、wp-config.php の <code>WP_TEMP_DIR</code> で公開されない場所を一時フォルダに指定することをお勧めします。設定はサーバー管理者に依頼してください。</p>
+				</div>
+			<?php endif; ?>
 			<h2>測定するページ</h2>
-			<p>テーマの見た目を移すため、次のページをこの画面の中で開き、幅 1280px（PC）と 375px（スマホ表示）で測ります。サイトを見ている人の表示は変わりません。</p>
+			<p>テーマの見た目を移すため、次のページをこの画面の中で開き、幅 1280px（PC）と 375px（スマホ表示）で測ります。ページはログインしていない人が見る形で表示されます。サイトを見ている人の表示は変わりません。</p>
 			<table class="form-table" role="presentation">
 				<tbody>
 				<?php foreach ( $labels as $kind => $label ) : ?>
@@ -371,7 +380,11 @@ class WGE_Exporter {
 
 	/** Starts an export: the pages chosen, and where to measure them. */
 	private static function start() {
-		$chosen     = isset( $_POST['pages'] ) ? json_decode( wp_unslash( $_POST['pages'] ), true ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.NonceVerification.Missing
+		$raw = isset( $_POST['pages'] ) ? wp_unslash( $_POST['pages'] ) : '{}'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.NonceVerification.Missing
+		if ( ! is_string( $raw ) ) {
+			self::fail( 400, 'pages', '測定するページを読めませんでした。ページを再読み込みしてから、もう一度お試しください。' );
+		}
+		$chosen     = json_decode( $raw, true );
 		$chosen     = is_array( $chosen ) ? $chosen : array();
 		$candidates = self::candidates();
 		$pages      = array();
@@ -510,7 +523,6 @@ class WGE_Exporter {
 		);
 		if ( $job->state['done'] ) {
 			$out['name']     = WGE_Exporter_Package::zip_name();
-			$out['size']     = (int) filesize( $job->path( 'export.zip' ) );
 			$out['warnings'] = $job->state['warnings'];
 			$out['measured'] = $job->state['measured'];
 		}
@@ -537,7 +549,7 @@ class WGE_Exporter {
 			case 'plugins':
 				return 'プラグインのデータを書き出しています…';
 			default:
-				return 'zip ファイルを作成しています…';
+				return '目録を作成しています…';
 		}
 	}
 
@@ -591,12 +603,14 @@ class WGE_Exporter {
 				return array( $at[0] + 1, 0 );
 			default:
 				WGE_Exporter_Package::write_manifest( $job );
-				$zipped = WGE_Exporter_Package::write_zip( $job );
-				return true === $zipped ? null : $zipped;
+				return null;
 		}
 	}
 
-	/** admin-post.php?action=wge_exporter_download (POST): the zip, then nothing of the job is left. */
+	/**
+	 * admin-post.php?action=wge_exporter_download (POST): the zip, written as it goes, then nothing of the
+	 * job is left (also when the download is broken off: the request goes on to the end).
+	 */
 	public static function download() {
 		if ( ! isset( $_SERVER['REQUEST_METHOD'] ) || 'POST' !== $_SERVER['REQUEST_METHOD'] ) {
 			wp_die( esc_html( 'この操作は受け付けていません。' ), 405 );
@@ -606,19 +620,18 @@ class WGE_Exporter {
 			wp_die( esc_html( 'エクスポートする権限がありません。' ), 403 );
 		}
 		$job = WGE_Exporter_Job::load( isset( $_POST['job'] ) ? sanitize_key( wp_unslash( $_POST['job'] ) ) : '' );
-		$zip = null === $job ? '' : $job->path( 'export.zip' );
-		if ( null === $job || empty( $job->state['done'] ) || ! is_file( $zip ) ) {
+		if ( null === $job || empty( $job->state['done'] ) || ! $job->has( 'manifest.json' ) ) {
 			wp_die( esc_html( 'ダウンロードするファイルが見つかりません。もう一度エクスポートしてください。' ), 404 );
 		}
+		ignore_user_abort( true );
 		while ( ob_get_level() > 0 ) {
 			ob_end_clean();
 		}
 		nocache_headers();
 		header( 'Content-Type: application/zip' );
 		header( 'Content-Disposition: attachment; filename="' . WGE_Exporter_Package::zip_name() . '"' );
-		header( 'Content-Length: ' . filesize( $zip ) );
 		header( 'X-Content-Type-Options: nosniff' );
-		readfile( $zip ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile
+		WGE_Exporter_Package::stream( $job );
 		WGE_Exporter_Job::remove( $job->id );
 		exit;
 	}

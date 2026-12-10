@@ -1,9 +1,11 @@
 <?php
 /**
- * The export's manifest and its zip (docs/design/classic-theme-import.md §1.4.2, §1.4.5): manifest.json,
- * written last, lists every file with its size and SHA-256, the pages measured and why the others were
- * not, the theme and the active plugins; then every file goes in one zip. ZipArchive when PHP has it,
- * else PclZip, which WordPress carries (the plugin carries no zip library of its own).
+ * The export's manifest and its zip (docs/design/classic-theme-import.md §1.4.2, §1.4.5, §1.4.7):
+ * manifest.json, written last, lists every file with its size and SHA-256, the pages measured and why the
+ * others were not, the theme and the active plugins. The zip is not kept anywhere: the download writes it
+ * as it goes, file after file read from the job's folder (deflated with PHP's zlib when there is one,
+ * else stored; each entry's sizes and CRC after its data, in a data descriptor, and all of them again in
+ * the central directory, which is what WGE reads).
  *
  * @package WGE_Exporter
  */
@@ -26,7 +28,8 @@ class WGE_Exporter_Package {
 	const WIDTHS = array( 1280, 375 );
 
 	/**
-	 * The export's files (names relative to the job's folder), in the manifest's order.
+	 * The export's files (names relative to the job's folder, as the zip names them), in the manifest's
+	 * order.
 	 *
 	 * @param WGE_Exporter_Job $job The job.
 	 * @return array
@@ -35,9 +38,9 @@ class WGE_Exporter_Package {
 		$out = array();
 		foreach ( self::FOLDERS as $folder ) {
 			$names = array();
-			foreach ( (array) glob( $job->path( $folder ) . '/*' ) as $path ) {
-				$name = basename( $path );
-				if ( is_file( $path ) && ! is_link( $path ) && preg_match( '/\.(json|xml)$/', $name ) ) {
+			foreach ( (array) glob( $job->dir . '/' . $folder . '/*.php' ) as $path ) {
+				$name = substr( basename( $path ), 0, -4 );
+				if ( is_file( $path ) && ! is_link( $path ) && preg_match( '/^[a-z0-9-]+\.(json|xml)$/', $name ) ) {
 					$names[] = $folder . '/' . $name;
 				}
 			}
@@ -69,11 +72,10 @@ class WGE_Exporter_Package {
 		}
 		$files = array();
 		foreach ( self::files( $job ) as $name ) {
-			$path    = $job->path( $name );
 			$files[] = array(
 				'path'   => $name,
-				'size'   => (int) filesize( $path ),
-				'sha256' => hash_file( 'sha256', $path ),
+				'size'   => $job->size( $name ),
+				'sha256' => $job->sha256( $name ),
 			);
 		}
 		$measured = array();
@@ -81,7 +83,7 @@ class WGE_Exporter_Package {
 			foreach ( self::WIDTHS as $width ) {
 				$key = $page . '-' . $width;
 				$m   = isset( $job->state['measured'][ $key ] ) ? $job->state['measured'][ $key ] : array( 'ok' => false, 'reason' => 'skipped' );
-				$ok  = ! empty( $m['ok'] ) && file_exists( $job->path( 'pages/' . $key . '.json' ) );
+				$ok  = ! empty( $m['ok'] ) && $job->has( 'pages/' . $key . '.json' );
 				$one = array(
 					'page'  => $page,
 					'width' => $width,
@@ -103,7 +105,7 @@ class WGE_Exporter_Package {
 				'message' => substr( (string) $w['message'], 0, 1000 ),
 			);
 		}
-		$theme = WGE_Exporter_Site::theme();
+		$theme    = WGE_Exporter_Site::theme();
 		$manifest = array(
 			'format'    => self::FORMAT,
 			'exporter'  => WGE_EXPORTER_VERSION,
@@ -141,45 +143,58 @@ class WGE_Exporter_Package {
 	}
 
 	/**
-	 * Writes the zip (export.zip in the job's folder) of manifest.json and the files.
+	 * Writes the zip of manifest.json and the files to the response (echo), as it goes.
 	 *
 	 * @param WGE_Exporter_Job $job The job.
-	 * @return true|WP_Error
 	 */
-	public static function write_zip( WGE_Exporter_Job $job ) {
-		$zip_path = $job->path( 'export.zip' );
-		if ( file_exists( $zip_path ) ) {
-			unlink( $zip_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+	public static function stream( WGE_Exporter_Job $job ) {
+		$names   = array_merge( array( 'manifest.json' ), self::files( $job ) );
+		$deflate = function_exists( 'deflate_init' );
+		$method  = $deflate ? 8 : 0;
+		$now     = getdate();
+		$time    = ( $now['hours'] << 11 ) | ( $now['minutes'] << 5 ) | intdiv( $now['seconds'], 2 );
+		$date    = ( ( $now['year'] - 1980 ) << 9 ) | ( $now['mon'] << 5 ) | $now['mday'];
+		// Bit 3: the sizes and CRC follow the data; bit 11: the names are UTF-8.
+		$flags   = 0x0808;
+		$central = '';
+		$offset  = 0;
+		$count   = 0;
+		foreach ( $names as $name ) {
+			$in = $job->reader( $name );
+			if ( false === $in ) {
+				continue;
+			}
+			$local = pack( 'VvvvvvVVVvv', 0x04034b50, 20, $flags, $method, $time, $date, 0, 0, 0, strlen( $name ), 0 ) . $name;
+			echo $local; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the zip's bytes.
+			$crc    = hash_init( 'crc32b' );
+			$ctx    = $deflate ? deflate_init( ZLIB_ENCODING_RAW, array( 'level' => 6 ) ) : null;
+			$size   = 0;
+			$packed = 0;
+			while ( ! feof( $in ) ) {
+				$chunk = fread( $in, 262144 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+				if ( false === $chunk || '' === $chunk ) {
+					break;
+				}
+				hash_update( $crc, $chunk );
+				$size  += strlen( $chunk );
+				$out    = $deflate ? deflate_add( $ctx, $chunk, ZLIB_NO_FLUSH ) : $chunk;
+				$packed += strlen( $out );
+				echo $out; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the zip's bytes.
+			}
+			fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			if ( $deflate ) {
+				$out     = deflate_add( $ctx, '', ZLIB_FINISH );
+				$packed += strlen( $out );
+				echo $out; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the zip's bytes.
+			}
+			$crc32 = (int) hexdec( hash_final( $crc ) );
+			echo pack( 'VVVV', 0x08074b50, $crc32, $packed, $size ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the zip's bytes.
+			$central .= pack( 'VvvvvvvVVVvvvvvVV', 0x02014b50, 20, 20, $flags, $method, $time, $date, $crc32, $packed, $size, strlen( $name ), 0, 0, 0, 0, 0, $offset ) . $name;
+			$offset  += strlen( $local ) + $packed + 16;
+			++$count;
+			flush();
 		}
-		$names = array_merge( array( 'manifest.json' ), self::files( $job ) );
-		/**
-		 * Whether to write the zip with ZipArchive (else WordPress's PclZip).
-		 *
-		 * @param bool $use Whether PHP has ZipArchive.
-		 */
-		if ( apply_filters( 'wge_exporter_use_ziparchive', class_exists( 'ZipArchive' ) ) ) {
-			$zip = new ZipArchive();
-			if ( true !== $zip->open( $zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
-				return new WP_Error( 'wge-zip', 'zip ファイルを作成できませんでした。' );
-			}
-			foreach ( $names as $name ) {
-				$zip->addFile( $job->path( $name ), $name );
-			}
-			if ( ! $zip->close() ) {
-				return new WP_Error( 'wge-zip', 'zip ファイルを作成できませんでした。' );
-			}
-		} else {
-			require_once ABSPATH . 'wp-admin/includes/class-pclzip.php';
-			$zip   = new PclZip( $zip_path );
-			$paths = array();
-			foreach ( $names as $name ) {
-				$paths[] = $job->path( $name );
-			}
-			$done = $zip->create( $paths, PCLZIP_OPT_REMOVE_PATH, $job->dir );
-			if ( 0 === $done ) {
-				return new WP_Error( 'wge-zip', 'zip ファイルを作成できませんでした。（詳細: ' . $zip->errorInfo( true ) . '）' );
-			}
-		}
-		return true;
+		echo $central; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the zip's bytes.
+		echo pack( 'VvvvvVVv', 0x06054b50, 0, 0, $count, $count, strlen( $central ), $offset, 0 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the zip's bytes.
 	}
 }

@@ -53,12 +53,9 @@ class WGE_Exporter_Plugins {
 	 * @return int|null
 	 */
 	public static function write_yoast( WGE_Exporter_Job $job, $offset ) {
-		$part = $job->path( 'plugins/yoast.part' );
+		$part = 'plugins/yoast.part';
 		if ( 0 === $offset ) {
-			wp_mkdir_p( dirname( $part ) );
-			if ( file_exists( $part ) ) {
-				unlink( $part ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
-			}
+			$job->delete( $part );
 		}
 		$ids   = get_posts(
 			array(
@@ -81,18 +78,27 @@ class WGE_Exporter_Plugins {
 			}
 		}
 		if ( '' !== $lines ) {
-			file_put_contents( $part, $lines, FILE_APPEND ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+			$add = $job->open( $part, 'ab' );
+			if ( false !== $add ) {
+				fwrite( $add, $lines ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
+				fclose( $add ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			}
 		}
 		if ( count( $ids ) === self::YOAST_BATCH ) {
 			return $offset + count( $ids );
 		}
 		$posts = array();
-		if ( file_exists( $part ) ) {
-			foreach ( (array) file( $part, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) as $line ) {
+		$in    = $job->reader( $part );
+		while ( false !== $in && false !== ( $line = fgets( $in ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
+			$line = rtrim( $line, "\n" );
+			if ( '' !== $line ) {
 				$posts[] = json_decode( $line, true );
 			}
-			unlink( $part ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
 		}
+		if ( false !== $in ) {
+			fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		}
+		$job->delete( $part );
 		$titles = get_option( 'wpseo_titles' );
 		$job->write(
 			'plugins/yoast.json',

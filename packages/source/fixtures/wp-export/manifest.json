@@ -62,8 +62,8 @@
     },
     {
       "path": "site/site.json",
-      "size": 1565,
-      "sha256": "7782a8b9e767c7e52c3e316c93b77422f810a303fe19abc60a9005574f7cf192"
+      "size": 1563,
+      "sha256": "45d59d9a9d3dc6ead676f0a6af5e789fc8564edc22705dbc6babb8fded2695fe"
     },
     {
       "path": "site/widgets.json",
