@@ -1035,10 +1035,19 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     return { convert, layout, headings, skip: opts.skip ?? null };
   }
 
+  // The room between each band and the one above it (a margin that is neither one's padding).
+  function gapsAbove(bands) {
+    bands.forEach((b, i) => {
+      const p = i > 0 ? bands[i - 1] : null;
+      b.gapAbove = p ? Math.max(0, b.rect.y - (p.rect.y + p.rect.h)) : 0;
+    });
+  }
+
   // ---- a band as a section (§2.4 7)
   function sectionOf(band, conv, area, column = null) {
     const page = band.page;
     const props = {};
+    const where = area === 'top' ? 'セクション' : AREA_WORDS[area];
     const g = ownGround(band);
     const pageGround = roles.background;
     band.band = { words: colorWords(band) };
@@ -1049,24 +1058,25 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       else bg = 'subtle';
       props.background = bg;
       const role = { primary: 'primary', inverse: 'inverse', subtle: 'subtle' }[bg];
-      if (roles[role] && roles[role] !== g) tell('bg-differs', area, 'guess', `${AREA_WORDS[area] ?? 'セクション'}の地の色（${g}）`, `テーマの${bg === 'subtle' ? '薄い色' : bg === 'inverse' ? '濃い色' : 'メインカラー'}（${roles[role]}）と違うため、その色になります`, '', [band]);
+      if (roles[role] && roles[role] !== g) tell('bg-differs', area, 'guess', `${where}の地の色（${g}）`, `テーマの${bg === 'subtle' ? '薄い色' : bg === 'inverse' ? '濃い色' : 'メインカラー'}（${roles[role]}）と違うため、その色になります`, '', [band]);
     }
-    if (st(band, 'backgroundImage') !== 'none' && st(band, 'backgroundImage') !== '') tell('bg-image', area, 'skip', `${AREA_WORDS[area] ?? 'セクション'}の背景の画像`, '背景の画像は移せません', '必要なら、画像の部品で追加してください。', [band]);
+    if (st(band, 'backgroundImage') !== 'none' && st(band, 'backgroundImage') !== '') tell('bg-image', area, 'skip', `${where}の背景の画像`, '背景の画像は移せません', '必要なら、画像の部品で追加してください。', [band]);
     // The room above and below: its own padding, else the gap to the band above.
     const top = px(st(band, 'paddingTop')) ?? 0;
     const bottom = px(st(band, 'paddingBottom')) ?? 0;
     let room = top;
     if (room === 0) {
-      const flow = band.kids.filter((k) => !offscreen(k));
-      const first = flow.length > 0 ? Math.min(...flow.map((k) => k.rect.y)) : band.rect.y;
-      room = Math.max(first - band.rect.y, band.gapAbove ?? 0);
+      // No padding of its own: the room up to its first words or picture, and the gap above it.
+      const shown2 = [...walk(band)].filter((x) => shows(x) && !offscreen(x) && !conv.skip?.has(x));
+      const first = shown2.length > 0 ? Math.min(...shown2.map((x) => x.rect.y)) : band.rect.y;
+      room = Math.max(0, first - band.rect.y) + (band.gapAbove ?? 0);
     }
     if (top > 0 && bottom > 0 && Math.abs(top - bottom) > RULES.spread * Math.max(top, bottom)) {
-      tell('padding-uneven', area, 'round', `${AREA_WORDS[area] ?? 'セクション'}の上下の余白 ${pxWords(top)}・${pxWords(bottom)}`, 'セクションの上下の余白は 1 つの値のため、上の余白に合わせました', '', [band]);
+      tell('padding-uneven', area, 'round', `${where}の上下の余白 ${pxWords(top)}・${pxWords(bottom)}`, 'セクションの上下の余白は 1 つの値のため、上の余白に合わせました', '', [band]);
     }
     const pad = nearestToken(room, spaceScale);
     if (pad !== null) {
-      if (pad.d > 1) tell('round-space', area, 'round', `${AREA_WORDS[area] ?? 'セクション'}の上下の余白 ${pxWords(room)} → ${SPACE_WORDS[pad.name]}（${pxWords(pad.px)}）`, 'WebGenEngine の余白は、テーマの段階から選びます', '', [band]);
+      if (pad.d > 1) tell('round-space', area, 'round', `${where}の上下の余白 ${pxWords(room)} → ${SPACE_WORDS[pad.name]}（${pxWords(pad.px)}）`, 'WebGenEngine の余白は、テーマの段階から選びます', '', [band]);
       if (pad.name !== 'lg') props.padding = pad.name;
     }
     // The column: the band's own children when they stand evenly in it, else its inside.
@@ -1074,7 +1084,11 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     let node = band;
     for (let i = 0; i < 8 && inside === null; i++) {
       const flow = node.kids.filter((k) => !offscreen(k) && !conv.skip?.has(k));
-      if (flow.length === 1 && ownGround(flow[0]) === null && flow[0].kids.length > 0 && !flow[0].cls.some((c) => SLIDER.test(c))) {
+      // Only a box that merely wraps others: not one with words of its own, a run of words, a
+      // menu, a slider, a marked part or one standing out.
+      const wraps = (k) => k.text === '' && ownGround(k) === null && k.kids.some((x) => !INLINE_TAGS.has(x.tag)) && !['nav', 'ul', 'ol', 'a', 'form'].includes(k.tag)
+        && !k.cls.some((c) => SLIDER.test(c)) && !page.ranges.some((r) => r.boxes.includes(k) && r.name !== 'content');
+      if (flow.length === 1 && wraps(flow[0])) {
         node = flow[0];
         continue;
       }
@@ -1091,7 +1105,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const t = nearestToken(widthPxNow, scale);
       if (t) {
         if (t.name !== 'normal') props.width = t.name;
-        if (t.d > RULES.edge) tell('round-width', area, 'round', `${AREA_WORDS[area] ?? 'セクション'}の幅 ${pxWords(widthPxNow)} → ${WIDTH_WORDS[t.name]}（${pxWords(t.px)}）`, 'WebGenEngine のセクションの幅は、テーマの段階から選びます', '', [band]);
+        if (t.d > RULES.edge) tell('round-width', area, 'round', `${where}の幅 ${pxWords(widthPxNow)} → ${WIDTH_WORDS[t.name]}（${pxWords(t.px)}）`, 'WebGenEngine のセクションの幅は、テーマの段階から選びます', '', [band]);
       }
     }
     mark(used, band);
@@ -1118,11 +1132,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   let top = null;
   if (ref !== null) {
     const r = regions.get(ref);
-    const prev = (list, i) => (i > 0 ? list[i - 1] : null);
-    r.bands.forEach((b, i) => {
-      const p = prev(r.bands, i);
-      b.gapAbove = p ? Math.max(0, b.rect.y - (p.rect.y + p.rect.h)) : 0;
-    });
+    gapsAbove(r.bands);
     // The header: a skip link first (the theme's words, else WGE's), then its bands.
     if (r.header.length > 0) {
       const conv = converter(ref, 'header');
@@ -1173,7 +1183,18 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     const contentRange = rangesOf(front, 'content')[0] ?? null;
     const blocks = [];
     const sections = [];
-    for (const b of middle) {
+    // A body made of sections as wide as the page is that many sections (a hero, an intro, cards).
+    const split = middle.flatMap((b) => {
+      const flow = b.kids.filter((k) => !offscreen(k) && !skip.has(k));
+      const stacked = flow.every((k, i) => i === 0 || k.rect.y >= flow[i - 1].rect.y + flow[i - 1].rect.h - 1);
+      return flow.length >= 2 && stacked && flow.every((k) => k.rect.w >= front.viewport - 2 * RULES.edge) ? flow : [b];
+    });
+    gapsAbove([...r.header, ...split, ...r.footer]);
+    for (const b of split) {
+      if (b.cls.some((c) => SLIDER.test(c))) {
+        tell('slider', 'top', 'choose', 'スライダー', 'スライダーは移せません', '最初の画像を 1 枚の画像として置くこともできます。', [b]);
+        continue;
+      }
       const before = new Set(used.get(front.name) ?? []);
       const s = sectionOf(b, conv, 'top');
       if (!s) continue;
@@ -1181,9 +1202,6 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const added = [...(used.get(front.name) ?? [])].filter((k) => !before.has(k)).map((k) => front.byKey.get(k)).filter((n) => shows(n));
       const ins = contentRange ? added.filter((n) => inRange(n, contentRange)).length : 0;
       sections.push({ inside: ins === 0 ? 'outside' : ins === added.length ? 'inside' : 'mixed' });
-    }
-    if (r.how && r.how !== 'mark' && contentRange === null) {
-      // said by no-marks
     }
     top = finish('top', blocks, sections);
     if (blocks.length === 0) tell('no-top', 'top', 'skip', 'トップページの本文', '本文の区画が見つからなかったため、作成していません', '', []);
@@ -1253,7 +1271,8 @@ export function uncovered(data, result) {
   const used = toSets(result.used);
   const reported = toSets(result.reported);
   for (const name of new Set(['front-1280', result.reference].filter(Boolean))) {
-    if (!pagesIn[name]) continue;
+    const [kind, width] = name.split('-');
+    if (!pagesIn[name] || pageProblem(pagesIn[name], { page: kind, width: Number(width) }) !== null) continue;
     const page = loadPage(name, pagesIn[name]);
     const only = name === 'front-1280' ? null : regionsOf(page);
     for (const n of uncoveredIn(page, used, reported, only)) out.push({ page: name, key: n.key, words: textOf(n) });
@@ -1352,7 +1371,8 @@ function inferTheme(ref, pages, regions, { schema, defaults, current, fonts, tel
   if (grey) put('color.muted', grey[0], `灰色の控えめな文字の色（「${shown(textOf(grey[1][0]), 20)}」など）`);
   // Sizes: the body's, and the smaller and larger sizes most used for words that are not headings.
   put('fontSize.md', rem(bodySize), `本文の文字サイズ（${pxWords(bodySize)}）`);
-  const most = (test) => [...sizes].filter(([s]) => test(s)).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+  // The most used; of two used as often, the one nearer the body's.
+  const most = (test) => [...sizes].filter(([s]) => test(s)).sort((a, b) => b[1] - a[1] || Math.abs(a[0] - bodySize) - Math.abs(b[0] - bodySize))[0];
   const small = most((s) => s < bodySize - 0.5);
   if (small) put('fontSize.sm', rem(small[0]), `本文より小さい文字でいちばん多い大きさ（${pxWords(small[0])}・${small[1]} か所）`);
   const large = most((s) => s > bodySize + 0.5);
