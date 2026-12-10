@@ -1,10 +1,13 @@
 // node --test packages/editor/import-core.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
-  KIND_LABELS, addressRows, detailLine, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, otherItems,
+  KIND_LABELS, addressRows, checkListLabel, detailLine, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, noPagesWords, otherItems,
   othersLines, refusalWords, runLabel, sizeLabel, statusWord, summaryLines, termLines, typeWord, redirectLines, addressHint,
 } from './import-core.mjs';
+
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
 // A report in the server's shape (WpImport.php, wp-import.md §5), made up.
 const note = (kind, detail = '', near = '') => ({ kind, message: `${kind} の説明`, detail, near });
@@ -15,8 +18,8 @@ const report = {
     { wp: 2, type: 'post', kind: 'post', status: 'draft', title: '記事 2', author: '', action: 'create', id: '20240511-cd34', address: '/blog/20240511-cd34/', oldUrl: 'https://old.example.com/?p=2', oldPath: '/?p=2', notes: [], images: [] },
     { wp: 3, type: 'page', kind: 'page', status: 'publish', title: '会社案内', action: 'create', id: 'company-index', address: '/company/', oldUrl: 'https://old.example.com/company/', oldPath: '/company/', same: true, notes: [], images: [] },
     { wp: 4, type: 'page', kind: 'page', status: 'private', title: '会社概要', action: 'create', id: 'page-4-index', address: '/page-4/', oldUrl: 'https://old.example.com/%e4%bc%9a/', oldPath: '/%e4%bc%9a/', same: false, notes: [note('path-changed', '/%e4%bc%9a/'), note('was-private')], images: [{ url: 'https://old.example.com/c.jpg', alt: 'c', where: 'body', near: '' }] },
-    { wp: 5, type: 'page', kind: 'page', status: 'publish', title: '前から', action: 'exists', reason: 'exists', message: '前にインポート済みです', id: 'about-index', address: '/about/', oldUrl: 'https://old.example.com/about/', oldPath: '/about/', same: true, notes: [], images: [] },
-    { wp: 6, type: 'post', status: 'publish', title: '重複', action: 'skip', reason: 'duplicate', message: '同じ記事・ページがファイルの中に 2 つあります', oldUrl: 'https://old.example.com/six/', notes: [], images: [] },
+    { wp: 5, type: 'page', kind: 'page', status: 'publish', title: '前から', action: 'exists', reason: 'exists', message: '前にインポート済みです。', id: 'about-index', address: '/about/', oldUrl: 'https://old.example.com/about/', oldPath: '/about/', same: true, notes: [], images: [] },
+    { wp: 6, type: 'post', status: 'publish', title: '重複', action: 'skip', reason: 'duplicate', message: '同じ記事・ページがファイルの中に 2 つあります。最初のものだけをインポートします。', oldUrl: 'https://old.example.com/six/', notes: [], images: [] },
   ],
   others: { comments: 2, attachments: 3, reusable: 0, menus: 4, theme: 1, forms: ['お問い合わせ'], customFields: [{ key: 'price', count: 2 }], types: [{ type: 'event', count: 1 }], statuses: { trash: 2 } },
   terms: { category: [{ name: 'お知らせ', slug: 'news', parent: '', description: '' }], post_tag: [{ name: 'イベント', slug: 'event', parent: '', description: '' }, { name: '季節', slug: '%e5%ad%a3', parent: '', description: '' }], other: [] },
@@ -149,7 +152,7 @@ test('categories and tags: made, given, left out, as the check and the import sa
   assert.equal(termLines(terms, true)[2], '記事 3 件に付けました。');
   assert.deepEqual(termLines({ ...terms, result: { ...result, posts: 0, rebuilt: undefined, skippedCount: 0 } }, true).slice(2, 3), ['カテゴリーとタグを付ける記事が無いため、作成していません（インポート済みの記事には、カテゴリーとタグが 1 つも無いときだけ付けます）。']);
   // A trimmed report lists some names; the numbers are the result's.
-  assert.equal(termLines({ category: [], post_tag: [{ name: 'a', slug: 'a' }, { name: 'b', slug: 'b' }], result: { ...result, tag: { count: 5000, made: 2000, found: 0 } } })[0], 'タグ 5000 個（作成 2000 個・既存 0 個）：a、b ほか 4998 個');
+  assert.equal(termLines({ category: [], post_tag: [{ name: 'a', slug: 'a' }, { name: 'b', slug: 'b' }], result: { ...result, category: { count: 0, made: 0, found: 0 }, tag: { count: 5000, made: 2000, found: 0 } } })[0], 'タグ 5000 個（作成 2000 個・既存 0 個）：a、b ほか 4998 個');
   assert.deepEqual(termLines({ ...terms, result: { ...result, usable: false } }), ['このサイトでは、カテゴリーとタグを付けられません。']);
   assert.match(termLines({ ...terms, result: { ...result, rebuilt: false } }).at(-1), /反映に失敗/);
   const many = Array.from({ length: 35 }, (_, i) => ({ name: `t${i}`, slug: `t${i}` }));
@@ -184,4 +187,69 @@ test('the redirects of the old addresses (redirects.md §2): made, made before, 
   const withRedirects = { ...report, redirects: r };
   assert.match(addressHint(withRedirects), /転送を作成しました/);
   assert.ok(nextSteps(withRedirects).some((s) => s.includes('「アドレスの転送」の画面')) && !nextSteps(withRedirects).some((s) => s.includes('サーバーで設定')));
+});
+
+test('a report too large lists no page and no name: what is made, and the categories and tags, are said from its numbers (third review, L2)', () => {
+  // As WpImport's fitReport leaves the review's file (9,000 other taxonomies, one post): no page, no name, the numbers whole.
+  const result = { usable: true, category: { count: 1, made: 1, found: 0 }, tag: { count: 1, made: 1, found: 0 }, skipped: [], skippedCount: 0, unused: 0, deepCut: 0, shortened: 0, default: false, cut: 0, posts: 1, published: 0 };
+  const dropped = {
+    counts: { posts: 1, pages: 0, create: 1, createPosts: 1, createPages: 0, exists: 0, skip: 0, images: 0, notes: 0 },
+    items: [], trimmed: true, itemsTrimmed: true, listsDropped: true,
+    others: { comments: 0, attachments: 0, reusable: 0, menus: 0, theme: 0, forms: [], customFields: [], types: [], statuses: [] },
+    terms: { category: [], post_tag: [], other: [], result },
+  };
+  assert.deepEqual(summaryLines(dropped, false), [
+    '記事 1 件を下書きで作成します（公開はしません）。',
+    '報告が大きいため、ページの一覧と、インポートしなかったもの（フォーム・カスタムフィールドなど）の一覧は省きました。',
+  ]);
+  assert.equal(summaryLines(dropped, true)[0], '記事 1 件を下書きで作成しました（公開はしません）。');
+  assert.equal(hasWork(dropped), true);
+  assert.deepEqual(termLines(dropped.terms, true), [
+    'カテゴリー 1 個（作成 1 個・既存 0 個）',
+    'タグ 1 個（作成 1 個・既存 0 個）',
+    '報告が大きいため、カテゴリーとタグの名前の一覧は省きました。',
+    '記事 1 件に付けました。',
+  ]);
+  assert.equal(termLines(dropped.terms, false)[0], 'カテゴリー 1 個（新しく作成 1 個・既存 0 個）');
+  // A published post given them, and the site not written again: said too.
+  assert.match(termLines({ ...dropped.terms, result: { ...result, published: 1, rebuilt: false } }, true).at(-1), /反映に失敗/);
+  // The list's label and its empty line say the numbers too, not the list's length.
+  assert.equal(checkListLabel(dropped), '作成するものの一覧（1 件）');
+  assert.equal(checkListLabel(report), '作成するものの一覧（4 件）・作成しないもの（2 件）');
+  assert.equal(noPagesWords(dropped), '報告が大きいため、ページの一覧は省きました。');
+  assert.equal(noPagesWords({ ...dropped, counts: { ...dropped.counts, create: 0, createPosts: 0 } }), '作成したページはありません。');
+  // The pages listed in none (the names kept): said apart.
+  assert.deepEqual(summaryLines({ ...dropped, listsDropped: false }, true).slice(1), [
+    '報告が大きいため、ページごとの修正が必要な箇所と画像、カテゴリーとタグの名前は、一部だけを表示しています（件数はすべて数えています）。',
+    '報告が大きいため、ページの一覧は省きました。',
+  ]);
+  // What to do next does not send to a list left out.
+  assert.equal(nextSteps(dropped)[0], '作成した記事・ページを一覧の画面から開き、修正が必要な箇所を確認してから公開してください。');
+  assert.equal(nextSteps(report)[0], '下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。');
+  // A report kept before the numbers by kind (2026-12-11) is counted from its list, as it was.
+  assert.equal(summaryLines({ ...report, counts: { ...report.counts, createPosts: undefined, createPages: undefined } }, true)[0], '記事 2 件とページ 2 件を下書きで作成しました（公開はしません）。');
+});
+
+test('the screen says what the server says (third review, L3): インポート・エクスポート, the details after the sentence', () => {
+  const html = read('./import.html');
+  assert.doesNotMatch(html, /書き出/);
+  assert.match(html, /<label for="file">WordPress のエクスポートファイル（\.xml）<\/label>/);
+  assert.doesNotMatch(fileProblem({ size: 0 }, 1000), /書き出/);
+  const big = fileProblem({ size: 9 * 1024 * 1024 }, 8 * 1024 * 1024);
+  assert.doesNotMatch(big, /書き出/);
+  assert.ok(big.endsWith('大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。'), big);
+  // When this PHP cannot read an export (or a theme's files), the screen says the server's own refusal.
+  const refusal = (file) => read(`../server/${file}`).match(/refusal\('import-unavailable', '([^']+)'\)/)[1];
+  for (const [screen, server] of [['./import.mjs', 'WpImport.php'], ['./theme-parts.mjs', 'WpThemeParts.php']]) {
+    const said = refusal(server);
+    assert.doesNotMatch(said.split('（詳細:')[0], /XML|DOM|HTML/, server);
+    assert.ok(read(screen).includes(`'${said}'`), `${screen} says ${said}`);
+  }
+  // The note of a frame not taken in is named apart from an embed made a link, in words.
+  assert.doesNotMatch(KIND_LABELS.iframe, /iframe/i);
+  assert.notEqual(KIND_LABELS.iframe, KIND_LABELS.embed);
+});
+
+test('the screen\'s own line of the placeholder photos ends as the server\'s notes beside it do (third review, L7)', () => {
+  for (const file of ['./import.mjs', './theme-parts.mjs']) assert.match(read(file), /：公開する前に、本物の(?:写真|画像)に差し替えてください。`/, file);
 });
