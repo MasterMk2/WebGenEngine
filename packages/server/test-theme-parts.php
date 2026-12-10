@@ -117,9 +117,9 @@ $send = static fn (array $files, bool $dryRun, array $more = []): string => json
 $cafe = static function (string $name, array $o = []) use ($tmp, $format, $renderer, $schema, $now, $json): array {
     $db = PageStore::openDatabase('sqlite::memory:');
     $dir = $tmp . '/' . $name;
-    $api = new Api($db, $dir, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: ($o['blog'] ?? true) ? new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/') : null, site: ($o['site'] ?? true) ? new Site($o['siteName'] ?? '合成の喫茶店', $schema, $o['langs'] ?? null) : null, edition: $o['edition'] ?? null);
+    $api = new Api($db, $dir, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: ($o['blog'] ?? true) ? new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/') : null, site: ($o['site'] ?? true) ? new Site($o['siteName'] ?? '合成の喫茶店', $schema, $o['langs'] ?? null) : null, edition: $o['edition'] ?? null, hosts: $o['hosts'] ?? null);
     foreach ($o['pages'] ?? [['top', 'index.html', 'トップ'], ['about-index', 'about/index.html', '店について'], ['menu', 'menu.html', 'メニュー表'], ['contact', 'contact.html', 'お問い合わせ']] as [$id, $path, $title]) {
-        $api->handle('POST', "/api/pages/{$id}/load", json_encode(['initialSource' => "<Text>本文</Text>\n", 'meta' => ['title' => $title, 'path' => $path]], JSON_UNESCAPED_UNICODE), $json);
+        $api->handle('POST', "/api/pages/{$id}/load", json_encode(['initialSource' => "<Text>本文</Text>\n", 'meta' => ['title' => $title, 'path' => $path]], JSON_UNESCAPED_UNICODE), ['host' => '127.0.0.1:8770'] + $json);
     }
     return [$db, $api, $dir, new WpThemeParts($db, $api, $format, $now)];
 };
@@ -269,6 +269,12 @@ check($status === 200 && $report['assign'] === ['header' => 'header-pattern.html
 check(($header['source'] ?? '') === $patternHeaderSource, "the pattern put in: its outermost group's accent as the primary section, the row at the top, the site's name without a link (isLink false), the translated words, the button that goes nowhere as words:\n" . ($header['source'] ?? json_encode($header, JSON_UNESCAPED_UNICODE)));
 check(kindsOf($header) === ['theme-php', 'theme-link'] && count($header['notes']) === 3 && str_starts_with($header['notes'][0]['detail'], 'synthetic-cafe/header: echo esc_url('), 'the PHP taken out said where the pattern is put, and the "#" link: ' . json_encode($header['notes'], JSON_UNESCAPED_UNICODE));
 check($report['files'][1] === ['name' => 'pattern-header.php', 'kind' => 'pattern', 'slug' => 'synthetic-cafe/header', 'title' => '合成のヘッダー'], 'the pattern listed with its slug and title');
+// A translated word in a block's attributes (JSON), with a quote, "&", '"' and "\": the attributes still read, the words kept.
+$inJson = WpThemeParts::readPattern("<?php\n/**\n * Slug: x/nav\n */\n?>\n<!-- wp:navigation -->\n<!-- wp:navigation-link {\"label\":\"<?php esc_html_e( 'It\\'s & \"Q\" \\\\ x', 'd' ); ?>\",\"url\":\"/about/\"} /-->\n<!-- /wp:navigation -->");
+check($inJson !== null && json_decode((string) (preg_match('/wp:navigation-link (\{.*\}) \/-->/', $inJson['markup'], $mj) === 1 ? $mj[1] : ''), true) !== null, 'the words in a block\'s attributes leave them JSON: ' . json_encode($inJson['markup'] ?? null, JSON_UNESCAPED_UNICODE));
+[$status, $report] = $post($tp, $send([$text('header.html', '<!-- wp:pattern {"slug":"x/nav"} /-->'), $text('nav.php', "<?php\n/**\n * Slug: x/nav\n */\n?>\n<!-- wp:navigation -->\n<!-- wp:navigation-link {\"label\":\"<?php esc_html_e( 'It\\'s & \"Q\" \\\\ x', 'd' ); ?>\",\"url\":\"/about/\"} /-->\n<!-- /wp:navigation -->")], true));
+$navSource = partOf($report, 'header')['source'] ?? '';
+check($status === 200 && preg_match('#<NavLink href="/about/">(.*?)</NavLink>#', $navSource, $mn) === 1 && html_entity_decode($mn[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') === 'It\'s & "Q" \\ x' && kindsOf(partOf($report, 'header')) === [], 'the menu\'s item has the translated words as they are: ' . $navSource);
 [$status, $report] = $post($tp, $send([$file('header-pattern.html')], true));
 check($status === 200 && kindsOf(partOf($report, 'header')) === ['theme-pattern-missing'] && partOf($report, 'header')['action'] === 'refused' && partOf($report, 'header')['reason'] === 'empty', 'the pattern not chosen: said, and an empty part is not made');
 
@@ -343,8 +349,16 @@ $api6->handle('POST', '/api/pages/part-footer/load', json_encode(['initialSource
 check($status === 409 && $busy['reason'] === 'import-busy' && $row($db6, Site::HEADER) === null && $row($db6, Site::FOOTER)['draft_source'] === "<Text>x</Text>\n", 'the footer opened since the check: 409, and the header is not written either: ' . json_encode($busy, JSON_UNESCAPED_UNICODE));
 [$status, $busy] = $post($tp6, $send($chosen, false, ['expected' => [Site::HEADER => null, Site::FOOTER => 5]]));
 check($status === 409 && $busy['reason'] === 'import-busy' && $row($db6, Site::HEADER) === null, 'a revision that is not the draft\'s: 409');
-[$status] = $post($tp6, $send($chosen, false, ['expected' => [Site::HEADER => null]]));
-check($status === 400 && $row($db6, Site::HEADER) === null, 'a part to write without its expected state: 400');
+[$status, $busy] = $post($tp6, $send($chosen, false, ['expected' => [Site::HEADER => null]]));
+check($status === 409 && $busy['reason'] === 'import-busy' && $row($db6, Site::HEADER) === null, 'a part to write that the check did not say (it was the same, or not asked): 409 import-busy, nothing written');
+// The footer the same as its draft at the check, then saved by another screen: it is to write now, and the check did not say it.
+[$db13, $api13, , $tp13] = $cafe('same-then-changed');
+$post($tp13, $send($chosen, false, ['expected' => [Site::HEADER => null, Site::FOOTER => null]]));
+[$status, $check] = $post($tp13, $send($chosen, true));
+$api13->handle('POST', '/api/pages/part-footer/draft', json_encode(['source' => "<Text>x</Text>\n", 'baseRevision' => 0]), $json);
+$h13 = $row($db13, Site::HEADER)['draft_source'];
+[$status2, $busy] = $post($tp13, $send($chosen, false, ['expected' => []]));
+check($status === 200 && array_column($check['parts'], 'action') === ['same', 'same'] && $status2 === 409 && $busy['reason'] === 'import-busy' && $row($db13, Site::FOOTER)['draft_source'] === "<Text>x</Text>\n" && $row($db13, Site::HEADER)['draft_source'] === $h13, 'the same at the check, changed since: 409 import-busy, not 400: ' . json_encode($busy, JSON_UNESCAPED_UNICODE));
 [$status] = $post($tp6, $send($chosen, false));
 check($status === 400, 'no expected state at all: 400');
 [$status] = $post($tp6, $send($chosen, false, ['expected' => [Site::HEADER => '0', Site::FOOTER => 0]]));
@@ -457,7 +471,10 @@ check($post1['source'] === $post2['source'] && $post1['notes'] === $post2['notes
 
 $cheap = ['cost' => 4];
 $host = '127.0.0.1:8770';
-[$sdb, $sapi, $sSite] = $cafe('standalone');
+// Its Api takes this Host only (as standalone-entry.php makes it): the pages are listed with the request's.
+[$sdb, $sapi, $sSite, $stp] = $cafe('standalone', ['hosts' => ['127.0.0.1:8770']]);
+[$status, $a] = $stp->handle('POST', $send($chosen, true), []);
+check($status === 500 && $a['reason'] === 'import-failed', 'without the request\'s Host the site\'s pages are not listed: nothing made (500)');
 $accounts = new Accounts($sdb, null, hashOptions: $cheap);
 $accounts->addUser('chief', 'admin', 'chief-password-1');
 $accounts->addUser('ed', 'editor', 'editor-password-1');

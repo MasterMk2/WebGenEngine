@@ -209,7 +209,8 @@ final class WpThemeParts
                 $php[] = self::snippet($x[2]);
                 return '';
             }
-            return htmlspecialchars($words, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            // As HTML's characters, "\" too: the words may be in a block's attributes (JSON) as well as in HTML.
+            return str_replace('\\', '&#92;', htmlspecialchars($words, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         }, substr($text, strlen($m[0])));
         return ['slug' => strtolower($slug[1]), 'title' => self::line($title), 'markup' => (string) $markup, 'php' => array_values(array_unique($php))];
     }
@@ -435,8 +436,12 @@ final class WpThemeParts
             throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません');
         }
         foreach ($plan['writes'] as $id => $w) {
-            if (!array_key_exists($id, $expected) || ($expected[$id] !== null && !is_int($expected[$id]))) {
+            if (array_key_exists($id, $expected) && $expected[$id] !== null && !is_int($expected[$id])) {
                 throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません');
+            }
+            // A part the check had nothing to write for (the same as its draft), changed since: as below.
+            if (!array_key_exists($id, $expected)) {
+                throw new ImportRefused(409, 'import-busy', self::busy($w['area']));
             }
             if ($w['confirm'] && !in_array($id, $confirmed, true)) {
                 throw new ImportRefused(409, 'import-confirm', self::AREA_WORDS[$w['area']] . 'には、すでに内容があります。置き換えるときは「今の下書きを置き換える」を選択してください。何も作成していません。');
@@ -453,7 +458,7 @@ final class WpThemeParts
                 // Read again under the lock: another screen may have saved the part since the check.
                 $now = $this->partState($id);
                 if ($now['revision'] !== $expected[$id] || $now['revision'] !== $w['revision']) {
-                    throw new ImportRefused(409, 'import-busy', '事前チェックのあとで、ほかの画面で' . self::AREA_WORDS[$w['area']] . 'が変更されました。もう一度事前チェックしてください。何も作成していません。');
+                    throw new ImportRefused(409, 'import-busy', self::busy($w['area']));
                 }
                 $state = (new PageStore($this->db, $id, $this->now))->importDraft($w['source']);
                 $written[] = ['id' => $id, 'area' => $w['area'], 'revision' => $state['draft']['revision'], 'replaced' => $now['state'] !== 'none'];
@@ -560,6 +565,11 @@ final class WpThemeParts
     private static function tooLarge(int $limit): string
     {
         return 'ファイルが大きすぎます（このサーバーでは、合わせて ' . self::megabytes($limit) . ' まで）。ヘッダーとフッター、その中で使われているパーツとパターンだけを選択してください';
+    }
+
+    private static function busy(string $area): string
+    {
+        return '事前チェックのあとで、ほかの画面で' . self::AREA_WORDS[$area] . 'が変更されました。もう一度事前チェックしてください。何も作成していません。';
     }
 
     private static function refusal(string $reason, string $message): array
