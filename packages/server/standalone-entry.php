@@ -86,11 +86,12 @@
 //       Without a command line: put the name in the data folder's reset-second-factor.txt
 //   php packages/server/standalone-entry.php --import-wxr <file> [--dry-run]   takes a WordPress
 //       export in: its posts and pages as drafts (docs/design/wp-import.md); --dry-run only says what
-//       it would make. The report is on the screen "WordPress から取り込み"
-//   php index.php --accept-htaccess public|site|site-configs   on a rental server's kit: what
-//       changed outside WebGenEngine's block of the editor's or the site's .htaccess, or in the
-//       .htaccess, .user.ini and php.ini below the site's folder, accepted as it is now (what the
-//       security screen cannot show whole; docs/design/security-status.md §4.8)
+//       it would make. The report is on the screen "WordPress からインポート"
+//   php index.php --accept-htaccess public|site|site-configs|above   on a rental server's kit: what
+//       changed outside WebGenEngine's block of the editor's or the site's .htaccess, in the
+//       .htaccess, .user.ini, php.ini and links below the site's folder, or in the .htaccess of the
+//       folders above both, accepted as it is now (what the security screen cannot show whole;
+//       docs/design/security-status.md §4.8)
 
 declare(strict_types=1);
 
@@ -410,7 +411,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
     }
     // A page published now gets the site's folder its block, as one published from the screen (§8.2).
     if (array_filter($report['published'] ?? [], static fn (array $p): bool => $p['ok']) !== [] && is_dir($site)) {
-        Htaccess::ensureSite($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), hadBlock: $security->siteHadBlock());
+        $security->siteBlockWritten(Htaccess::ensureSite($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), hadBlock: $security->siteHadBlock()));
     }
     foreach ($report['errors'] ?? [] as $error) {
         fwrite(STDERR, 'wge: ' . $error . "\n");
@@ -434,15 +435,15 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
     }
     fwrite(STDOUT, sprintf("wge: %s %d drafts (%d posts and pages in the file), %d taken in before, %d left out; %d pictures as placeholder photos, %d places to fix by hand\n", $dryRun ? 'would make' : 'made', $c['create'], $c['posts'] + $c['pages'], $c['exists'], $c['skip'], $c['images'], $c['notes'])
         . (($t = $out['report']['terms']['result'] ?? null) !== null && $t['posts'] > 0 ? sprintf("wge: %s %d posts their categories and tags (%d categories and %d tags %s, %d there already, %d left out)\n", $dryRun ? 'would give' : 'gave', $t['posts'], $t['category']['made'], $t['tag']['made'], $dryRun ? 'to make' : 'made', $t['category']['found'] + $t['tag']['found'], $t['skippedCount']) : '')
-        . ($dryRun ? '' : 'wge: the report is on the screen "WordPress から取り込み" (import ' . $out['run'] . ")\n")
+        . ($dryRun ? '' : 'wge: the report is on the screen "WordPress からインポート" (import ' . $out['run'] . ")\n")
         // Old addresses that lead to pages published already: their 301 lines in the site's block (redirects.md §4).
-        . ($dryRun || !($api->redirects()?->exists() ?? false) ? '' : siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security->siteHadBlock())));
+        . ($dryRun || !($api->redirects()?->exists() ?? false) ? '' : siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security)));
     exit(0);
 }
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     $forms?->writePages();
-    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security->siteHadBlock()));
+    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines(), $security));
     exit(0);
 }
 // What changed outside WebGenEngine's block of a .htaccess, or in the site's other .htaccess, .user.ini
@@ -450,10 +451,10 @@ if ($cli && ($args[0] ?? '') === '--rebuild') {
 // show whole (too many lines, a line too long, a link) is accepted only here.
 if ($cli && ($args[0] ?? '') === '--accept-htaccess') {
     $what = $args[1] ?? '';
-    if ($integrity === null || count($args) !== 2 || !in_array($what, ['public', 'site', 'site-configs'], true)) {
-        $refuse('usage: php index.php --accept-htaccess public|site|site-configs (the editor\'s .htaccess, the site\'s, or the .htaccess, .user.ini and php.ini below the site\'s folder: what changed in them, accepted as it is now)');
+    if ($integrity === null || count($args) !== 2 || !in_array($what, ['public', 'site', 'site-configs', 'above'], true)) {
+        $refuse('usage: php index.php --accept-htaccess public|site|site-configs|above (the editor\'s .htaccess, the site\'s, the .htaccess, .user.ini and php.ini below the site\'s folder and its links, or the .htaccess in the folders above both: what changed in them, accepted as it is now)');
     }
-    $change = $what === 'site-configs' ? $integrity->configsChange() : $integrity->outsideChange($what);
+    $change = match ($what) { 'site-configs' => $integrity->configsChange(), 'above' => $integrity->aboveChange(), default => $integrity->outsideChange($what) };
     $done = $integrity->acceptAsItIs($what, '#command-line');
     if (!$done['ok']) {
         $refuse('not accepted: ' . $done['reason']);
@@ -466,7 +467,7 @@ if ($cli && ($args[0] ?? '') === '--accept-htaccess') {
     exit(0);
 }
 if ($cli) {
-    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file> or --accept-htaccess public|site|site-configs');
+    $refuse('run it with PHP\'s built-in server (php -S 127.0.0.1:8080 packages/server/standalone-entry.php), or with --add-admin <name>, --reset-2fa <name>, --rebuild, --cron, --import-wxr <file> or --accept-htaccess public|site|site-configs|above');
 }
 // The people's own e-mail notices (mail.md §12), for Standalone and for the passkeys added, sent once
 // the answer is out (§22).
@@ -588,12 +589,13 @@ function probes(string $data, string $home): array
 // $notFound: Api::notFoundAddress, or false to keep what the block has (site.md §11); $redirects:
 // Api::redirectLines, or false to keep those it has (redirects.md §4); $hadBlock: the block was there
 // once (Security::siteHadBlock(), security-status.md §4.8).
-function siteHtaccessNote(string $site, bool|string $mode, array $skip, string|false|null $notFound, array|false $redirects, bool $hadBlock = false): string
+function siteHtaccessNote(string $site, bool|string $mode, array $skip, string|false|null $notFound, array|false $redirects, ?Security $security = null): string
 {
     if (!is_dir($site)) {
         return '';
     }
-    $r = Htaccess::ensureSite($site, $mode, $skip, $notFound, $redirects, hadBlock: $hadBlock);
+    $r = Htaccess::ensureSite($site, $mode, $skip, $notFound, $redirects, hadBlock: $security?->siteHadBlock() ?? false);
+    $security?->siteBlockWritten($r);
     return match ($r['state']) {
         'written', 'kept' => "wge: the site's folder has the .htaccess block: no script runs there\n",
         'skipped' => "wge: the site's folder has scripts of its own (" . implode(', ', $r['scripts'] ?? []) . "); the .htaccess block was not written, so they keep running. siteHtaccess: true writes it anyway\n",
