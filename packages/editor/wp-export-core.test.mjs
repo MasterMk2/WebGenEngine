@@ -375,11 +375,17 @@ test('page: keys follow the document, and marks stand between the children', () 
 });
 
 test('page: text in its places among the children', () => {
-  // The sample's footer: "© 合成の商店。Powered by <a>WordPress</a>."
-  const info = box().body.kids[1].kids[2].kids[1];
-  assert.equal(info.cls, 'site-info');
-  assert.deepEqual(info.texts, [{ at: 0, text: '© 合成の商店。Powered by ' }, { at: 1, text: '.' }]);
-  const at = (texts) => pageRefused((b) => { b.body.kids[1].kids[2].kids[1].texts = texts; });
+  // The sample's footer line made "© 合成の商店。Powered by <a>WordPress</a>." (the sample itself is
+  // left as E2a's case reads it).
+  const footer = (b) => {
+    const info = b.body.kids[1].kids[2].kids[1];
+    assert.equal(info.cls, 'site-info');
+    info.text = '© 合成の商店。Powered by .';
+    info.kids = [{ key: `${info.key}/0`, tag: 'a', attrs: { href: 'https://wordpress.org/' }, rect: { x: 660, y: 1000, w: 70, h: 20 }, s: { display: 'inline' }, text: 'WordPress' }];
+    return info;
+  };
+  assert.equal(pageRefused((b) => { footer(b).texts = [{ at: 0, text: '© 合成の商店。Powered by ' }, { at: 1, text: '.' }]; }), null);
+  const at = (texts) => pageRefused((b) => { footer(b).texts = texts; });
   assert.equal(at([{ at: 1, text: 'x' }]), null);
   assert.match(at([{ at: 2, text: 'x' }]), /texts\[0\]\.at/);
   assert.match(at([{ at: 1, text: 'x' }, { at: 0, text: 'y' }]), /texts\[1\]\.at/);

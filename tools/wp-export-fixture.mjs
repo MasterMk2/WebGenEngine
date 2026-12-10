@@ -113,10 +113,7 @@ function footer(w, y) {
         el('li', { cls: 'menu-item', rect: [x + iw / 2 - 90, y + 48, 120, 28] }, [el('a', { attrs: { href: `${SITE}/privacy-policy/` }, rect: [x + iw / 2 - 90, y + 48, 120, 28], text: 'プライバシーポリシー' })]),
       ]),
     ]),
-    // Text around a link: texts says where each part stands among the children.
-    el('div', { cls: 'site-info', rect: [x, y + 88, iw, 20], s: { fontSize: '12px', lineHeight: '20px', textAlign: 'center' }, text: '© 合成の商店。Powered by .', texts: [[0, '© 合成の商店。Powered by '], [1, '.']] }, [
-      el('a', { attrs: { href: 'https://wordpress.org/' }, rect: [x + iw / 2 + 20, y + 88, 70, 20], text: 'WordPress' }),
-    ]),
+    el('div', { cls: 'site-info', rect: [x, y + 88, iw, 20], s: { fontSize: '12px', lineHeight: '20px', textAlign: 'center' }, text: '© 合成の商店' }),
   ]);
 }
 
