@@ -256,7 +256,7 @@ B            https://example.com/       公開サイトの公開フォルダ（W
 |---|---|---|
 | 編集画面 | 編集画面の公開フォルダ | すべての要求を `index.php` へ（mod_rewrite）。`index.php` のほかの `.php`・`.phtml`・`.phar` など（大文字小文字を問わない）と、`.` で始まるファイルは拒否。`Options -Indexes` |
 | 拒否 | WGE のフォルダと `data/` | `Require all denied`。さらに `<Files "*">` の中でも拒否 |
-| 公開サイト | 公開サイトのフォルダ | スクリプトの拡張子と `.` で始まるファイルを拒否。`Options -Indexes`。見つからないときのページを公開しているあいだは `ErrorDocument 404 <サイトのパス>/404.html`（2026-12-09、site.md §11）。mod_headers があれば、すべての答えに `X-Content-Type-Options: nosniff`（2026-12-10、下の項目） |
+| 公開サイト | 公開サイトのフォルダ | スクリプトの拡張子と `.` で始まるファイルを拒否。`Options -Indexes`。見つからないときのページを公開しているあいだは `ErrorDocument 404 <サイトのパス>/404.html`（2026-12-09、site.md §11）。旧アドレスからの転送が働いているあいだは `RedirectMatch 301 ^<旧アドレス>/?$ <新しいアドレス>`（2026-12-11、redirects.md §4。ASCII のアドレスだけ、1,000 行まで）。mod_headers があれば、すべての答えに `X-Content-Type-Options: nosniff`（2026-12-10、下の項目） |
 
 - 拒否の区画の `<Files "*">`：Apache は `<Files>` を、フォルダの行より後に当てる。そのため、上のフォルダの `<Files "index.php">` の許可が、下のフォルダの素の `Require all denied` に勝ってしまう（WGE のフォルダの中に `index.php` という名前のファイルがあれば動く）。下のフォルダ自身の `<Files>` は後から読まれるので勝つ。Apache で確かめ、外すとテストが落ちることも確かめた（§8.6）
 - 公開サイトの区画は WGE が書く。同梱して手で置く方式にはしなかった（置き忘れると `.php` が動く）
