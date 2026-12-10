@@ -1685,7 +1685,7 @@ $r3b = new Integrity($h3, $p3, $d3, $siteR3b, $now, db: PageStore::openDatabase(
 $r3b->check('screen');
 check(($siteItemL(new Security($accounts, $cron, $backups, $r3b, ['siteDir' => $siteR3b, 'siteHtaccess' => 'auto'] + $setup, $now))['state'] ?? null) === 'skipped', 'R3 a site that never had the block (scripts of its own from the first): skipped, a notice, as before');
 $entrySource = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
-check(str_contains((string) file_get_contents(__DIR__ . '/Standalone.php'), 'hadBlock: $this->security?->siteHadBlock()') && substr_count($entrySource, '$security->siteHadBlock()') >= 3, 'R3 every publish (the screen\'s, cron\'s, --rebuild, an import) hands whether the site had the block to the writing of it: ' . substr_count($entrySource, '$security->siteHadBlock()'));
+check(str_contains((string) file_get_contents(__DIR__ . '/Standalone.php'), 'hadBlock: $this->security?->siteHadBlock()') && str_contains($entrySource, 'hadBlock: $security->siteHadBlock()') && str_contains($entrySource, 'hadBlock: $security?->siteHadBlock()') && substr_count($entrySource, '$api->redirectLines(), $security)') >= 2, 'R3 every publish (the screen\'s, cron\'s, --rebuild, an import) hands whether the site had the block to the writing of it');
 
 // R4 (medium): .htaccess, .user.ini and php.ini in the folders below the site's: kept by their path
 // and bytes at the first check, any change told of (with their lines), and accepted as they are.
@@ -1733,6 +1733,105 @@ $elsewhere = new Integrity($hL, $pL, $dL, "{$tmp}/review/elsewhere-site", $now, 
 $f6 = $changeOf($elsewhere->check('screen'), 'site');
 [$status] = $accept($bodyOf('site', $f6['lines'] ?? null), new Security($accounts, $cron, $backups, $elsewhere, ['siteDir' => "{$tmp}/review/elsewhere-site"] + $setup, $now)) ?? [0];
 check(($f6['lines']['otherFolder'] ?? null) === true && ($f6['lines']['added'] ?? null) === [] && $status === 200 && $changeOf($elsewhere->check('screen'), 'site') === null, "R6 another folder with the same lines: told of as another folder, accepted there ({$status}) " . json_encode($f6));
+
+// ------------------------------------------------- part 11: the second review of the lines outside the block (2026-12-11)
+
+// A kit whose editor's public folder and site's folder share a parent (as an addon domain's folder in
+// the main domain's public_html), a database, and the first check.
+[$h11, $p11, $d11] = $fresh('followups');
+$site11 = "{$tmp}/review/followups/site";
+put("{$site11}/index.html", "<p>site</p>\n");
+put("{$site11}/sub/a.txt", "a page's file\n");
+put("{$tmp}/review/outside-dir/evil.jpg", "<?php echo 'RAN';\n");
+$db11 = PageStore::openDatabase('sqlite::memory:');
+$in11 = new Integrity($h11, $p11, $d11, $site11, $now, db: $db11);
+$sec11 = new Security($accounts, $cron, $backups, $in11, ['siteDir' => $site11, 'siteHtaccess' => 'auto'] + $setup, $now);
+$check11 = static fn (): ?array => $try('S a check', static fn (): array => $in11->check('screen'));
+$first11 = $check11();
+check(($first11['findings'] ?? null) === [], 'S the first check: nothing found: ' . json_encode(found($first11 ?? [])));
+
+// S1 (low): a link to a folder put in the site's folder (Apache follows it, and reads the .htaccess
+// there) is a change, whatever its name; pointed elsewhere, another. Its lines cannot be shown, so only
+// the command line accepts it. What is behind a link the first check saw is not looked at (accepted).
+symlink("{$tmp}/review/outside-dir", "{$site11}/sub3");
+$checked = $check11();
+$cfg = $changeOf($checked, 'site', 'configs-changed')['configs'] ?? null;
+[$status, $reply] = $accept($bodyOf('site-configs', $cfg), $sec11) ?? [0, []];
+check(($cfg['added'] ?? null) === [['path' => 'sub3', 'state' => 'link']] && ($cfg['acceptable'] ?? null) === false && $status === 409 && ($reply['reason'] ?? null) === 'not-shown', "S1 a link to a folder put in the site's folder: told of, and not accepted from the screen ({$status}) " . json_encode([found($checked ?? []), $cfg]));
+$taken = $try('S1 accepted from the command line', static fn (): array => $in11->acceptAsItIs('site-configs', '#command-line'));
+check(($taken['ok'] ?? null) === true && $changeOf($check11(), 'site', 'configs-changed') === null, 'S1 the operator accepts it from the command line: no longer told of');
+mkdir("{$tmp}/review/outside-dir2", 0775, true);
+unlink("{$site11}/sub3");
+symlink("{$tmp}/review/outside-dir2", "{$site11}/sub3");
+$cfg = $changeOf($check11(), 'site', 'configs-changed')['configs'] ?? null;
+check(($cfg['changed'] ?? null) === [['path' => 'sub3', 'state' => 'link']], 'S1 the link pointed elsewhere: changed: ' . json_encode($cfg));
+unlink("{$site11}/sub3");
+symlink("{$tmp}/review/outside-dir", "{$site11}/sub3");
+$try('S1 accepted back', static fn (): array => $in11->acceptAsItIs('site-configs', '#command-line'));
+put("{$tmp}/review/outside-dir/.htaccess", "AddHandler application/x-httpd-php .jpg\n");
+check($changeOf($check11(), 'site', 'configs-changed') === null, 'S1 what is behind an accepted link is not looked at (a weakness kept, §4.8)');
+unlink("{$tmp}/review/outside-dir/.htaccess");
+unlink("{$site11}/sub3");
+$try('S1 accepted as it was', static fn (): array => $in11->acceptAsItIs('site-configs', '#command-line'));
+
+// S2 (low): WebGenEngine writing the site's block (a publish) keeps that the block was there, at once,
+// not at the next check: taken away with a script put there before that check, it is "removed", and
+// the next publish writes it again.
+$fresh2 = static function () use ($h11, $p11, $d11, $tmp, $now, $accounts, $cron, $backups, $setup): array {
+    $site = "{$tmp}/review/followups/site2";
+    removeTree($site);
+    put("{$site}/index.html", "<p>site</p>\n");
+    $in = new Integrity($h11, $p11, $d11, $site, $now, db: PageStore::openDatabase('sqlite::memory:'));
+    $in->check('screen');
+    return [$site, $in, new Security($accounts, $cron, $backups, $in, ['siteDir' => $site, 'siteHtaccess' => 'auto'] + $setup, $now)];
+};
+[$site2, $in2, $sec2] = $fresh2();
+$wrote = Htaccess::ensureSite($site2, 'auto');
+$try('S2 the block written is kept', static fn (): mixed => $sec2->siteBlockWritten($wrote));
+unlink("{$site2}/.htaccess");
+put("{$site2}/shell.php", '<?php');
+$si = $siteItemL($sec2);
+check(($wrote['state'] ?? null) === 'written' && ($si['state'] ?? null) === 'removed' && ($si['level'] ?? null) === 'alert' && $sec2->siteHadBlock() === true, 'S2 the block written by a publish, then taken away before the next check with a script put there: removed: ' . json_encode($si));
+[$site2, $in2, $sec2] = $fresh2();
+$try('S2 nothing written', static fn (): mixed => $sec2->siteBlockWritten(['state' => 'skipped', 'scripts' => ['x.php']]));
+check($sec2->siteHadBlock() === false, 'S2 a block not written (skipped, failed, off) keeps nothing');
+$standalone = (string) file_get_contents(__DIR__ . '/Standalone.php');
+$entry = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
+check(str_contains($standalone, '$this->security?->siteBlockWritten(') && substr_count($entry, 'siteBlockWritten(') >= 2, 'S2 the screen\'s publishes and the command line\'s (cron, --rebuild, an import) keep it');
+
+// S3 (medium): the .htaccess in the folders above the editor's public folder and the site's folder
+// (Apache reads them for every folder below, AllowOverride permitting): kept at the first check and
+// compared, as the site's other files are. A shared parent's handler and auto_prepend_file ran the
+// attacker's file before index.php, and the site's pictures as PHP (the review's out4).
+$parent = "{$tmp}/review/followups";
+put("{$parent}/.htaccess", "AddHandler application/x-httpd-php .jpg\nphp_value auto_prepend_file {$tmp}/review/outside-dir/evil.jpg\n");
+$checked = $check11();
+$above = $changeOf($checked, 'above', 'above-changed')['configs'] ?? null;
+check(($above['added'] ?? null) === [['scope' => 'public', 'path' => '../.htaccess', 'lines' => ['AddHandler application/x-httpd-php .jpg', "php_value auto_prepend_file {$tmp}/review/outside-dir/evil.jpg"]]] && ($above['acceptable'] ?? null) === true, 'S3 a .htaccess put in the folder above both: told of with its lines, by where it is from the editor\'s folder: ' . json_encode([found($checked ?? []), $above]));
+check(($try('S3 the files item', static fn (): array => $item($sec11->report(), 'files'))['level'] ?? null) === 'alert', 'S3 an alert');
+[$status] = $accept($bodyOf('above', $above), $sec11) ?? [0];
+check($status === 200 && $changeOf($check11(), 'above', 'above-changed') === null, "S3 accepted: no longer told of ({$status})");
+file_put_contents("{$parent}/.htaccess", "Header set X-Above 1\n");
+$above = $changeOf($check11(), 'above', 'above-changed')['configs'] ?? null;
+check(($above['changed'] ?? null) === [['scope' => 'public', 'path' => '../.htaccess', 'lines' => ['Header set X-Above 1']]], 'S3 changed: told of: ' . json_encode($above));
+unlink("{$parent}/.htaccess");
+$above = $changeOf($check11(), 'above', 'above-changed')['configs'] ?? null;
+check(($above['removed'] ?? null) === [['scope' => 'public', 'path' => '../.htaccess']], 'S3 taken away: told of: ' . json_encode($above));
+$accept($bodyOf('above', $above), $sec11);
+// A site's folder elsewhere: what is above it, by where it is from the site's folder.
+$siteFar = "{$tmp}/review/far/deep/site";
+put("{$siteFar}/index.html", "<p>site</p>\n");
+$inFar = new Integrity($h11, $p11, $d11, $siteFar, $now, db: PageStore::openDatabase('sqlite::memory:'));
+$inFar->check('screen');
+put("{$tmp}/review/far/.htaccess", "Header set X-Far 1\n");
+$above = $changeOf($try('S3 far', static fn (): array => $inFar->check('screen')), 'above', 'above-changed')['configs'] ?? null;
+check(($above['added'] ?? null) === [['scope' => 'site', 'path' => '../../.htaccess', 'lines' => ['Header set X-Far 1']]], 'S3 above a site\'s folder elsewhere: by where it is from the site\'s folder: ' . json_encode($above));
+unlink("{$tmp}/review/far/.htaccess");
+
+// S4: letters that look like nothing or like something else are shown as \uXXXX too: combining marks,
+// spaces but the plain one, and the fillers that look blank (the review's T4); a plain space stays.
+$fmt = $try('S4 shown', static fn (): string => Integrity::shown("a\u{0336}b\u{3164}c\u{00A0}d\u{3000}e f\u{20DD}g"));
+check($fmt === str_replace('|', '\\', 'a|u0336b|u3164c|u00A0d|u3000e f|u20DDg'), 'S4 combining marks, the Hangul filler, no-break and ideographic spaces as \uXXXX (the backslash written as |): ' . json_encode($fmt));
 
 removeTree($tmp);
 
