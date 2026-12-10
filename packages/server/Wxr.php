@@ -47,7 +47,7 @@ final class Wxr
     /** WordPress's names: http://wordpress.org/export/1.0/ to 1.2/ (and its excerpt/ beside each). */
     private const NS_WP = 'http://wordpress.org/export/1.';
     /** The post meta that is read; a key without "_" is a custom field, only counted. */
-    private const META = ['_yoast_wpseo_metadesc', '_thumbnail_id', '_wp_attachment_image_alt'];
+    private const META = ['_yoast_wpseo_metadesc', '_yoast_wpseo_title', '_thumbnail_id', '_wp_attachment_image_alt'];
 
     /**
      * What a file that is not a WordPress export is told (wording.md §3.5: what to do, then the

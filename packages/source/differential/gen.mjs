@@ -10,6 +10,7 @@ import { createSourceFormat, SourceError, EditError } from '../js/source-format.
 import { createRenderer } from '../js/render.mjs';
 import { createSanitizer } from '../js/sanitize-html.mjs';
 import { createParts, PartError } from '../js/parts.mjs';
+import { createTemplates, TemplateError } from '../js/templates.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const schema = JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8'));
@@ -19,8 +20,9 @@ const [out, count = '2000', seedArg = '1', mode = ''] = process.argv.slice(2);
 if (mode === 'small') schema.limits = { ...schema.limits, nodes: 6, depth: 3 };
 const fmt = createSourceFormat(schema);
 const renderer = createRenderer(schema, JSON.parse(readFileSync(join(root, 'theme.default.json'), 'utf8')), readFileSync(join(root, 'render', 'base.css'), 'utf8'));
-// A site with a form has the forms' rules too (rendering.md §7.15): the classes are checked against all of them.
-const css = renderer.stylesheet({ forms: true });
+// A site with a form has the forms' rules too (rendering.md §7.15), and one with layouts theirs (§7.21):
+// the classes are checked against all of them.
+const css = renderer.stylesheet({ forms: true, layout: true });
 // Where the server says a form sends, for the HTML of a published page with forms (rendering.md §7.15).
 const ACTION = 'https://cms.example.com/api/forms/p/';
 const formAction = (props) => ACTION + props.name;
@@ -42,6 +44,26 @@ const bigParts = createParts({ ...schema, limits: { bytes: 1e12, nodes: 1e9, dep
 // Names a page may use: the definitions', none, and one every object has.
 const PART_NAMES = [...Object.keys(PART_SOURCES), 'menu', 'constructor'];
 const SLOT_NAMES = ['photo', 'name', 'role', 'action', 'body', 'extra', 'constructor'];
+
+// The site's layouts (rendering.md §7.21): a post's, a list's and a page's as a site would have them
+// (the page's with a part), and one expanding refuses (the page twice). Each holds at most 6 parts in
+// 3 levels, so that "small" reads them. They go with the cases; check.php reads them from there. Every
+// page read is put in each, written with the site's parts and the links to the blog.
+const TEMPLATE_SOURCES = {
+  post: '<Stack>\n  <PostTitle />\n  <PostDate />\n  <Content />\n  <Text><BlogLink>記事一覧</BlogLink></Text>\n</Stack>\n',
+  posts: '<Stack>\n  <ListTitle />\n  <PostList view="rows" />\n  <Text><BlogLink to="feed">RSS</BlogLink></Text>\n</Stack>\n',
+  page: '<Grid columns="2" sizes="2-1">\n  <Content />\n  <Aside aria-label="サイドバー">\n    <Part name="cta" />\n  </Aside>\n</Grid>\n',
+  twice: '<Content />\n<Content />\n',
+};
+const templates = Object.fromEntries(Object.entries(TEMPLATE_SOURCES).map(([k, v]) => [k, fmt.parse(v)]));
+const templateTrees = JSON.stringify(Object.values(templates).map((d) => fmt.toJSON(d)));
+const templatesApi = createTemplates(schema);
+const bigTemplates = createTemplates({ ...schema, limits: { bytes: 1e12, nodes: 1e9, depth: 1e6 } });
+// Where links to the blog and its feed go from the pages written with them.
+const HREFS = { blogHref: '../', feedHref: '../feed.xml' };
+// The parts that belong in layouts only, and those the server fills (the blog's boxes).
+const LAYOUT_ONLY = new Set(schema.components.filter((c) => c.layout).map((c) => c.name));
+const BOXES = schema.components.filter((c) => c.render?.blog).map((c) => [c.name, c.render.class]);
 
 let seed = Number(seedArg) >>> 0;
 function rand() {
@@ -302,6 +324,13 @@ function randomNode() {
     // A Part and its Fills as the editor would put them (source-format.md §13), and a Fill alone.
     { type: 'Part', props: { name: pick(PART_NAMES) }, children: [{ type: 'Fill', props: { slot: pick(SLOT_NAMES), ...(chance(0.3) ? { src: '/n.png' } : {}) }, children: [{ type: 'text', value: '<差し込み>' }] }] },
     { type: 'Fill', props: { slot: 'name' }, children: [] },
+    // A layout's parts and those that stand anywhere (rendering.md §7.21), as the editor would put them.
+    { type: pick(['Content', 'PostTitle', 'PostDate', 'PostPager', 'ListTitle']), props: {} },
+    { type: pick(['PostTerms', 'TermList']), props: pick([{ kind: 'tags' }, {}]) },
+    { type: 'PostList', props: pick([{ view: 'cards', columns: '3' }, { thumb: 'side' }]) },
+    { type: 'RecentPosts', props: pick([{ view: 'titles', count: '5' }, { count: '0' }]) },
+    { type: 'Aside', props: { 'aria-label': '<補足>' }, children: [{ type: 'Text', props: {}, children: [{ type: 'BlogLink', props: pick([{}, { to: 'feed' }]), children: [{ type: 'text', value: 'ブログ' }] }] }] },
+    { type: 'Grid', props: { columns: '2', sizes: pick(['1-3', '2-2']) }, children: [] },
   ]);
 }
 
@@ -310,7 +339,7 @@ function randomNode() {
 function markedWords() {
   const mark = () => (chance(0.1)
     ? pick([{ type: 'Color', props: { name: 'red' } }, { type: 'Color', props: {} }, { type: 'Link', props: { href: '/a' } }])
-    : pick([{ type: 'Color', props: { name: pick(['primary', 'muted', 'alert']) } }, { type: 'Mark', props: {} }, { type: 'Underline', props: {} }, { type: 'Strong', props: {} }]));
+    : pick([{ type: 'Color', props: { name: pick(['primary', 'muted', 'alert']) } }, { type: 'Mark', props: {} }, { type: 'Underline', props: {} }, { type: 'Strong', props: {} }, { type: 'BlogLink', props: pick([{}, { to: 'feed' }]) }]));
   const words = (depth) => Array.from({ length: 1 + Math.floor(rand() * 3) }, () => (depth < 2 && chance(0.4) ? { ...mark(), children: words(depth + 1) } : { type: 'text', value: pick(WORDS) + pick(WS) }));
   return words(0);
 }
@@ -395,6 +424,41 @@ function partsResult(doc) {
   return out;
 }
 
+// What both implementations must say of a page and the layouts (rendering.md §7.21): where its parts
+// break the rules, as a page and as each kind of layout; the page in each of the layouts (or why not)
+// and written there with the site's parts and the links to the blog (or why not); and the page written
+// with those links.
+function templatesResult(doc) {
+  const out = { problems: [null, ...schema.layouts].map((k) => {
+    const p = templatesApi.templateProblem(doc, k);
+    // The words too: the server shows them as they are.
+    return p === null ? null : [p.code, p.line, p.column, p.message];
+  }) };
+  out.htmlBlog = renderer.renderFragment(doc, '', HREFS);
+  out.in = {};
+  for (const [name, tpl] of Object.entries(templates)) {
+    const r = {};
+    try {
+      const x = templatesApi.expandTemplate(tpl, doc);
+      r.expanded = fmt.serializeCanonical(x);
+      r.count = x.nodeCount;
+    } catch (e) {
+      if (!(e instanceof TemplateError)) throw e;
+      r.error = [e.code, e.line, e.column];
+      out.in[name] = r;
+      continue;
+    }
+    try {
+      r.html = renderer.renderFragment(doc, '', { template: tpl, parts: defs, ...HREFS });
+    } catch (e) {
+      if (!(e instanceof PartError)) throw e;
+      r.htmlError = [e.code, e.part, e.slot];
+    }
+    out.in[name] = r;
+  }
+  return out;
+}
+
 // What both implementations must agree on for one case.
 function result(source, ops) {
   let doc;
@@ -407,6 +471,7 @@ function result(source, ops) {
   const res = { tree: fmt.toJSON(doc), canonical: fmt.serializeCanonical(doc), html: renderer.renderFragment(doc), htmlLive: renderer.renderFragment(doc, '', { formAction }) };
   const partsBefore = partsResult(doc);
   if (partsBefore) res.parts = partsBefore;
+  res.layouts = templatesResult(doc);
   if (ops) {
     res.editErrors = ops.map((op) => {
       try {
@@ -424,6 +489,7 @@ function result(source, ops) {
     res.htmlLiveAfter = renderer.renderFragment(doc, '', { formAction });
     const partsAfter = partsResult(doc);
     if (partsAfter) res.partsAfter = partsAfter;
+    res.layoutsAfter = templatesResult(doc);
   }
   return res;
 }
@@ -471,7 +537,9 @@ const urlOk = (v) => {
   return v !== '' && !/[\x00-\x20\x7f]/.test(v) && (!scheme || schema.urlSchemes.includes(scheme[1].toLowerCase()));
 };
 function htmlProblem(doc, live = false) {
-  const html = renderer.renderFragment(stripRaw(doc), '', live ? { formAction } : {});
+  const html = renderer.renderFragment(stripRaw(doc), '', live ? { formAction, ...HREFS } : {});
+  const layoutProblem = blogProblem(doc, html, live);
+  if (layoutProblem) return layoutProblem;
   if ((html.match(/<iframe[\s>]/g) ?? []).length !== (html.match(/<\/iframe>/g) ?? []).length) return 'an <iframe> left open';
   for (const tag of html.matchAll(/<([a-z0-9]+)((?:\s[a-z-]+="[^"]*")*)>/g)) {
     if (/\starget="/.test(tag[2]) !== /\srel="noopener"/.test(tag[2])) return `a target without rel="noopener", or a rel without a target: ${tag[0]}`;
@@ -563,6 +631,31 @@ function formProblem(doc, html, live) {
   const every = [...html.matchAll(/ id="([^"]*)"/g)].map((m) => m[1]);
   if (own && new Set(every).size !== every.length) return 'an id twice where every form and field has a name of its own';
   return null;
+}
+
+// The blog's boxes and links (rendering.md §7.21): each box its empty element and nothing else, whatever
+// its attributes (only the server fills it); a layout's Content nothing at all; a link to the blog its
+// words only where the page is given no address, and an <a> to the one it names where it is.
+function blogProblem(doc, html, linked) {
+  // What is written of a page: not what stands in a Part (a Fill's words), which writes nothing here.
+  const written = (node, test) => (node.type === 'Part' ? 0 : (test(node) ? 1 : 0) + (node.children ?? []).reduce((n, c) => n + written(c, test), 0));
+  for (const [name, cls] of BOXES) {
+    const n = written(doc, (x) => x.type === name);
+    if ((html.match(new RegExp(`class="${cls}"`, 'g')) ?? []).length !== n || (html.match(new RegExp(`<div class="${cls}"></div>`, 'g')) ?? []).length !== n) return `a ${name} written with more than its empty box`;
+  }
+  if (renderer.renderFragment(stripType(stripRaw(doc), 'Content'), '', linked ? { formAction, ...HREFS } : {}) !== html) return 'a Content that writes something';
+  const links = written(doc, (x) => x.type === 'BlogLink');
+  const feeds = written(doc, (x) => x.type === 'BlogLink' && x.props.to === 'feed');
+  if (!linked) return /wge-blog-link/.test(html) ? 'a link to the blog written where it has no address' : null;
+  if ((html.match(/<a class="wge-blog-link[" ]/g) ?? []).length !== links) return 'the links to the blog written are not the BlogLinks';
+  if ((html.match(/<a class="wge-blog-link(?: wge-blog-link-index)?" href="\.\.\/">/g) ?? []).length !== links - feeds) return 'a link to the blog that does not go to it';
+  if ((html.match(/<a class="wge-blog-link wge-blog-link-feed" href="\.\.\/feed\.xml">/g) ?? []).length !== feeds) return 'a link to the feed that does not go to it';
+  return null;
+}
+
+function stripType(node, type) {
+  if (!node.children) return node;
+  return { ...node, children: node.children.filter((c) => c.type !== type).map((c) => stripType(c, type)) };
 }
 
 function all(node, type) {
@@ -722,6 +815,64 @@ function partsProblem(doc) {
   return null;
 }
 
+// What putting a page in a layout promises (rendering.md §7.21): the page where the layout's Content
+// stood, and nothing of the layout's Content left (a Content of the page's own stays); a page as the
+// format has it, within the limits, or refused for them when it is over them; writing the page in its
+// layout is writing the expansion, with the site's parts too; the page and the layouts stay as they
+// were. And of the rules: a page that is no layout is refused exactly when it has a layout's part.
+function templatesProblem(doc) {
+  const tree = JSON.stringify(fmt.toJSON(doc));
+  const written = fmt.serialize(doc);
+  const own = all(fmt.toJSON(doc), 'Content').length;
+  for (const [name, tpl] of Object.entries(templates)) {
+    let x;
+    try {
+      x = templatesApi.expandTemplate(tpl, doc);
+    } catch (e) {
+      if (!(e instanceof TemplateError)) throw e;
+      if (name === 'twice') {
+        if (e.code !== 'template-twice') return `the layout with the page twice refused as ${e.code}`;
+        continue;
+      }
+      if (e.code !== 'template-too-large') return `a page refused by the ${name} layout as ${e.code}`;
+      const big = bigTemplates.expandTemplate(tpl, doc);
+      const t = fmt.toJSON(big);
+      if (big.nodeCount <= schema.limits.nodes && levels(t) <= schema.limits.depth && weight(t) <= schema.limits.bytes) return 'refused for the limits in a layout, within them';
+      continue;
+    }
+    if (name === 'twice') return 'the layout with the page twice expanded';
+    const t = fmt.toJSON(x);
+    if (all(t, 'Content').length !== own * (all(fmt.toJSON(tpl), 'Content').length)) return `a Content of the ${name} layout left, or one of the page's lost`;
+    if (x.nodeCount !== recount(t.children)) return `the ${name} layout's expansion keeps ${x.nodeCount} for ${recount(t.children)}`;
+    if (x.nodeCount > schema.limits.nodes || levels(t) > schema.limits.depth || weight(t) > schema.limits.bytes) return 'an expansion in a layout over the limits';
+    const canonical = fmt.serializeCanonical(x);
+    if (fmt.serialize(x) !== canonical) return 'an expansion in a layout not written in the canonical form';
+    try {
+      if (JSON.stringify(fmt.toJSON(fmt.parse(canonical))) !== JSON.stringify(t)) return 'an expansion in a layout reads back as a different tree';
+    } catch (e) {
+      if (e instanceof SourceError) return `an expansion in a layout does not parse: ${e.message}`;
+      throw e;
+    }
+    const problem = htmlProblem(x) ?? htmlProblem(x, true) ?? rawProblem(x) ?? excludesProblem(t);
+    if (problem) return `in the ${name} layout: ${problem}`;
+    if (renderer.renderFragment(doc, '', { template: tpl, ...HREFS }) !== renderer.renderFragment(x, '', HREFS)) return 'writing the page in its layout is not writing the expansion';
+    const withParts = (d, o) => {
+      try {
+        return renderer.renderFragment(d, '', { parts: defs, ...HREFS, ...o });
+      } catch (e) {
+        if (e instanceof PartError) return `${e.code} ${e.part} ${e.slot}`;
+        throw e;
+      }
+    };
+    if (withParts(doc, { template: tpl }) !== withParts(x, {})) return 'writing the page in its layout with the parts is not writing the expansion with them';
+  }
+  if (JSON.stringify(fmt.toJSON(doc)) !== tree || fmt.serialize(doc) !== written) return 'putting it in a layout changed the page';
+  if (JSON.stringify(Object.values(templates).map((d) => fmt.toJSON(d))) !== templateTrees) return 'putting a page in it changed a layout';
+  const layoutParts = [...LAYOUT_ONLY].reduce((n, type) => n + all(fmt.toJSON(doc), type).length, 0);
+  if ((templatesApi.templateProblem(doc, null) === null) !== (layoutParts === 0)) return 'a page refused for a layout\'s part it does not have, or let through with one';
+  return null;
+}
+
 // Agreement between JS and PHP says nothing about bugs they share, so check the
 // same invariants as the fixture runners on every case. Returns a violation or null.
 function invariant(source, ops) {
@@ -743,6 +894,8 @@ function invariant(source, ops) {
   if (JSON.stringify(fmt.toJSON(again)) !== JSON.stringify(fmt.toJSON(doc))) return 'canonical changes the tree';
   const partsBefore = partsProblem(doc);
   if (partsBefore) return partsBefore;
+  const layoutsBefore = templatesProblem(doc);
+  if (layoutsBefore) return layoutsBefore;
   // Expanding and writing with the parts left the page to read and write as it was.
   if (fmt.serialize(doc) !== source) return 'the page is written otherwise after expanding';
   for (const op of ops) {
@@ -759,6 +912,8 @@ function invariant(source, ops) {
   if (doc.nodeCount !== recount(fmt.toJSON(doc).children)) return `the kept count ${doc.nodeCount} is not the parts and comments on the page`;
   const partsAfter = partsProblem(doc);
   if (partsAfter) return partsAfter;
+  const layoutsAfter = templatesProblem(doc);
+  if (layoutsAfter) return layoutsAfter;
   const output = fmt.serialize(doc);
   try {
     if (JSON.stringify(fmt.toJSON(fmt.parse(output))) !== JSON.stringify(fmt.toJSON(doc))) return 'edited output reads back as a different tree';
@@ -786,7 +941,7 @@ for (let i = 0; i < Number(count); i++) {
 }
 // One line of JSON for the limits and the parts, then one for each case: check.php reads them one at a
 // time, so the cases of a run need not fit in its memory_limit at once.
-writeFileSync(out, [{ limits: schema.limits, parts: PART_SOURCES }, ...cases].map((x) => JSON.stringify(x)).join('\n') + '\n');
+writeFileSync(out, [{ limits: schema.limits, parts: PART_SOURCES, templates: TEMPLATE_SOURCES, hrefs: HREFS }, ...cases].map((x) => JSON.stringify(x)).join('\n') + '\n');
 const errorsSeen = new Set(cases.filter((c) => c.js.error).map((c) => c.js.error[0]));
 const edited = cases.filter((c) => c.ops && c.js.output !== c.source).length;
 console.log(`generated ${cases.length} cases (${cases.filter((c) => c.js.error).length} parse errors, ${edited} changed by edits, codes: ${[...errorsSeen].sort().join(' ')})`);
@@ -807,6 +962,26 @@ const partsLine = (key) => {
 };
 console.log(`parts read: ${partsLine('parts')}; slots on pages: ${cases.filter((c) => c.js.parts?.slot).length}`);
 console.log(`parts edited: ${partsLine('partsAfter')}`);
+// How the pages went into the layouts and how the rules took them (rendering.md §7.21), so a run shows they were tried.
+const layoutsLine = (key) => {
+  const list = cases.map((c) => c.js[key]).filter(Boolean);
+  const refused = {};
+  const codes = {};
+  let expanded = 0;
+  for (const l of list) {
+    for (const p of l.problems) if (p) codes[p[0]] = (codes[p[0]] ?? 0) + 1;
+    for (const [name, r] of Object.entries(l.in)) {
+      if (r.error) refused[`${name} ${r.error[0]}`] = (refused[`${name} ${r.error[0]}`] ?? 0) + 1;
+      else expanded++;
+    }
+  }
+  const withParts = list.filter((l) => l.problems[0]?.[0] === 'template-only').length;
+  return `${list.length} pages, ${withParts} with a layout's part, ${expanded} put in a layout, refused ${JSON.stringify(refused)}, rules ${JSON.stringify(codes)}`;
+};
+console.log(`layouts read: ${layoutsLine('layouts')}`);
+console.log(`layouts edited: ${layoutsLine('layoutsAfter')}`);
+const linked = cases.filter((c) => /wge-blog-link/.test(c.js.layouts?.htmlBlog ?? '')).length;
+console.log(`links to the blog: ${linked} pages read with one; boxes: ${cases.filter((c) => /wge-blog-(?!link)/.test(c.js.html ?? '')).length} pages read with one`);
 for (const x of violations.slice(0, 3)) console.log(`VIOLATION case ${x.i}: ${x.v}\n  source: ${JSON.stringify(x.source)}\n  ops:    ${JSON.stringify(x.ops)}`);
 console.log(`invariants: ${violations.length} violations`);
 if (violations.length > 0) process.exitCode = 1;

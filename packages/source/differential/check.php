@@ -14,6 +14,8 @@ use WebGenEngine\Source\Parts;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceError;
 use WebGenEngine\Source\SourceFormat;
+use WebGenEngine\Source\TemplateError;
+use WebGenEngine\Source\Templates;
 
 // The cases come with the limits gen.mjs used (lowered in its "small" mode; source-format.md §12) and
 // the parts: one line of JSON, then one line for each case, read one at a time.
@@ -33,6 +35,12 @@ foreach (get_object_vars($file->parts) as $name => $src) {
     $defs[(string) $name] = $fmt->parse($src);
 }
 $withParts = $renderer->withParts($defs);
+// The site's layouts and the links to the blog, as gen.mjs gives them with the cases (rendering.md §7.21).
+$layouts = (object) ['api' => new Templates($fmt), 'kinds' => [null, ...$schema['layouts']], 'docs' => [], 'linked' => $renderer->withBlogLinks($file->hrefs->blogHref, $file->hrefs->feedHref)];
+$layouts->withParts = $withParts->withBlogLinks($file->hrefs->blogHref, $file->hrefs->feedHref);
+foreach (get_object_vars($file->templates) as $name => $src) {
+    $layouts->docs[(string) $name] = $fmt->parse($src);
+}
 
 function canon(mixed $v): string
 {
@@ -114,7 +122,38 @@ function partsResult(SourceFormat $fmt, Parts $parts, Renderer $withParts, array
     return $out;
 }
 
-function result(SourceFormat $fmt, Renderer $renderer, Renderer $live, Parts $parts, Renderer $withParts, array $defs, string $source, ?array $ops): array
+// What both implementations must say of a page and the layouts (rendering.md §7.21), as gen.mjs's templatesResult.
+function templatesResult(SourceFormat $fmt, \stdClass $layouts, Document $doc): array
+{
+    $out = ['problems' => array_map(static function (?string $kind) use ($layouts, $doc): ?array {
+        $p = $layouts->api->templateProblem($doc, $kind);
+        return $p === null ? null : [$p['code'], $p['line'], $p['column'], $p['message']];
+    }, $layouts->kinds)];
+    $out['htmlBlog'] = $layouts->linked->renderFragment($doc);
+    $in = [];
+    foreach ($layouts->docs as $name => $tpl) {
+        $r = [];
+        try {
+            $x = $layouts->api->expandTemplate($tpl, $doc);
+            $r['expanded'] = $fmt->serializeCanonical($x);
+            $r['count'] = $x->nodeCount;
+        } catch (TemplateError $e) {
+            $r['error'] = [$e->errorCode, $e->sourceLine, $e->sourceColumn];
+            $in[$name] = $r;
+            continue;
+        }
+        try {
+            $r['html'] = $layouts->withParts->withTemplate($tpl)->renderFragment($doc);
+        } catch (PartError $e) {
+            $r['htmlError'] = [$e->errorCode, $e->part, $e->slot];
+        }
+        $in[$name] = $r;
+    }
+    $out['in'] = $in;
+    return $out;
+}
+
+function result(SourceFormat $fmt, Renderer $renderer, Renderer $live, Parts $parts, Renderer $withParts, array $defs, \stdClass $layouts, string $source, ?array $ops): array
 {
     try {
         $doc = $fmt->parse($source);
@@ -126,6 +165,7 @@ function result(SourceFormat $fmt, Renderer $renderer, Renderer $live, Parts $pa
     if ($partsBefore !== null) {
         $res['parts'] = $partsBefore;
     }
+    $res['layouts'] = templatesResult($fmt, $layouts, $doc);
     if ($ops !== null) {
         $res['editErrors'] = array_map(static function (array $op) use ($fmt, $doc): ?string {
             try {
@@ -144,6 +184,7 @@ function result(SourceFormat $fmt, Renderer $renderer, Renderer $live, Parts $pa
         if ($partsAfter !== null) {
             $res['partsAfter'] = $partsAfter;
         }
+        $res['layoutsAfter'] = templatesResult($fmt, $layouts, $doc);
     }
     return $res;
 }
@@ -157,7 +198,7 @@ while (($line = fgets($in)) !== false) {
     $i = $count++;
     $c = json_decode($line, false, 512, JSON_THROW_ON_ERROR);
     $ops = $c->ops === null ? null : toArrays($c->ops);
-    $php = result($fmt, $renderer, $live, $parts, $withParts, $defs, $c->source, $ops);
+    $php = result($fmt, $renderer, $live, $parts, $withParts, $defs, $layouts, $c->source, $ops);
     if (canon($php) !== canon($c->js)) {
         if (++$diffs <= 5) {
             echo "DIFF case {$i}\n  source: " . json_encode($c->source, JSON_UNESCAPED_UNICODE) . "\n";
