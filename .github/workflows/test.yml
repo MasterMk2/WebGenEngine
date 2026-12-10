@@ -45,7 +45,9 @@ jobs:
           # dom and xmlreader: reading a WordPress export (test-wp-import.php), said rather than left to the default.
           # openssl: SMTP's TLS and the test's own certificates (test-mail.php); passkeys check
           # signatures with it (docs/design/passkey.md).
-          extensions: mbstring, pdo_sqlite, dom, xmlreader, openssl
+          # sodium: the update tests sign releases with it (and check the bundled Ed25519 against it);
+          # curl: an update fetches with it where it is (docs/design/updates.md).
+          extensions: mbstring, pdo_sqlite, dom, xmlreader, openssl, sodium, curl
           coverage: none
           # setup-php turns OPcache's JIT on (opcache.jit=1235), and OPcache runs in PHP's built-in
           # server whatever opcache.enable_cli says. With it, PHP 8.3's built-in server now and then
@@ -96,8 +98,10 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-site-source.php
       - name: Redirect tests (old addresses sent on by 301 lines and by pages put at them)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-redirects.php
+      - name: Update tests (signed releases, the switch, the trial, the rollbacks)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-update.php
       - name: Entries parse
-        run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php && php -l tools/build-installer.php && php -l tools/installer.php
+        run: php -l packages/server/trusted-front.php && php -l packages/server/router.php && php -l packages/server/standalone-entry.php && php -l tools/build-rental.php && php -l tools/build-installer.php && php -l tools/installer.php && php -l tools/build-update.php
 
   # The files for a rental server under Apache: what is served and what is refused (standalone.md §8.6).
   apache:

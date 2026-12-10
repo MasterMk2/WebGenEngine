@@ -279,6 +279,33 @@ final class WpContent
     }
 
     /**
+     * Block markup as the components a page of an export makes of it, without the page around them
+     * (classic-theme-import.md §7 T5: a block widget's content, the front page's content within its
+     * section mark): converted as page() converts a post's content, checked in a page of the same
+     * shape (its Section and Stack), then written at the top level, each component as the page has it,
+     * for the screen to place where it goes (a sidebar's part, the front page). Notes and pictures as
+     * page() says them. Throws as page() does.
+     *
+     * @return array{source: string, notes: list<array{kind: string, message: string, detail: string, near: string}>, images: list<array{url: string, alt: string, where: string, near: string}>, oneByOne: bool}
+     */
+    public function markup(string $content): array
+    {
+        $this->begin('', 0);
+        $html = $this->toHtml(str_replace(["\r\n", "\r"], "\n", $content));
+        $blocks = trim($html) !== '' ? $this->convert($html) : [];
+        $page = static fn (array $children): array => ['type' => 'Section', 'props' => ['padding' => 'lg', 'width' => 'normal'], 'children' => [['type' => 'Stack', 'props' => ['gap' => 'md'], 'children' => $children]]];
+        [$doc, $oneByOne] = $this->made($page, [], $blocks);
+        $made = $this->finished($doc, $oneByOne);
+        $fragment = $this->format->parse('');
+        $fragment->children = $doc->children[0]->children[0]->children ?? [];
+        $source = $this->format->serializeCanonical($fragment);
+        if ($this->format->serializeCanonical($this->format->parse($source)) !== $source) {
+            throw new \RuntimeException('the blocks made do not read back as they were written');
+        }
+        return ['source' => $source] + $made;
+    }
+
+    /**
      * A theme's header or footer ($area "header" or "footer"; theme-import.md §11), from a part's block
      * markup: its blocks in a Section (the header's after a skip link), the theme's blocks as WGE has
      * them (the site's name, a menu of its pages, a group's row), what the part uses of the theme's

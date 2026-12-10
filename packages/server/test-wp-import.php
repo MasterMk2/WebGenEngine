@@ -23,6 +23,7 @@ require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Backups.php';
+require __DIR__ . '/Redirects.php';
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
 require __DIR__ . '/WpImport.php';
@@ -33,6 +34,7 @@ use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Taxonomy;
@@ -579,19 +581,30 @@ $plainSa = new Standalone($accounts, $sapi, $sdb, $packages, $sSite, ['http://12
 [$status] = $plainSa->handle('GET', '/api/import', '', $as);
 check($status === 404, 'without the importer, the way answers 404');
 // The WordPress import's own ways (the site source has an import of its own, site-export.md; a theme's
-// header and footer theirs, test-theme-parts.php).
+// header and footer theirs, test-theme-parts.php), with its block markup made components (§12.3).
 $rows = array_filter(Standalone::ROUTES, static fn (array $r): bool => str_starts_with($r[1], '#^/api/import') && !str_contains($r[1], 'theme-parts'));
-check(count($rows) === 2 && array_column(array_values($rows), 2) === ['admin', 'admin'], 'the ways in are in the table, for admins');
+check(count($rows) === 3 && array_column(array_values($rows), 2) === ['admin', 'admin', 'admin'] && Standalone::routeOf('POST', '/api/import/blocks') === ['POST', '#^/api/import/blocks$#D', 'admin'], 'the ways in are in the table, for admins');
+$blocksBody = json_encode(['base' => 'https://old.example.com', 'items' => [['key' => 'a', 'markup' => '<p>a</p>']]]);
+[$status, , $out] = $sa->handle('POST', '/api/import/blocks', $blocksBody, $as);
+check($status === 200 && (json_decode($out, true)['items'][0]['source'] ?? null) === "<Text>a</Text>\n", 'an admin converts block markup through the site on its own: ' . $status);
+[$status] = $sa->handle('POST', '/api/import/blocks', $blocksBody, $asEditor);
+check($status === 403, 'an editor cannot (403)');
 $sa = $plainSa = $accounts = null;
 
 // ------------------------------------------------- part 13: the command line
 
 $entryData = $tmp . '/entry-data';
 mkdir($entryData, 0775, true);
-$runEntry = static function (array $args) use ($entryData, $tmp): array {
+// $ini: settings given to that PHP (-d), for a test that must not take the machine's php.ini's
+// (CI's memory_limit is not the image's 128M, and the command line's limit is taken from it).
+$runEntry = static function (array $args, array $ini = []) use ($entryData, $tmp): array {
     $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1]);
     $env = ['WGE_DATA' => $entryData, 'WGE_SITE_NAME' => '合成の喫茶店', 'WGE_BLOG_TITLE' => '合成のブログ', 'WGE_SITE_DIR' => $tmp . '/entry-site', 'WGE_SITE_URL' => 'https://new.example.com/'] + $inherited;
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+    $settings = [];
+    foreach ($ini as $name => $value) {
+        array_push($settings, '-d', $name . '=' . $value);
+    }
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...$settings, __DIR__ . '/standalone-entry.php', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
     $err = stream_get_contents($pipes[2]);
@@ -1227,8 +1240,314 @@ $said18['no kind of site'] = (string) $usable18->invoke($imp18, ['edition' => fa
 [, $empty18] = $imp18->handle('POST', '/api/import', '', 'chief');
 $said18['too large'] = (string) ($empty18['message'] ?? '');
 $open18 = array_filter($said18, static fn (string $m): bool => !str_ends_with($m, '。'));
-check(count($refusals18[1]) === 3 && $open18 === [], 'every sentence of the import the screen shows ends with 「。」 (' . count($said18) . ' of them): ' . json_encode(array_slice($open18, 0, 4), JSON_UNESCAPED_UNICODE));
+check(count($refusals18[1]) === 5 && $open18 === [], 'every sentence of the import the screen shows ends with 「。」 (' . count($said18) . ' of them): ' . json_encode(array_slice($open18, 0, 4), JSON_UNESCAPED_UNICODE));
 $imp18 = null;
+
+// ------------------------------------------------- part 19: an export split into files (content/links.json, §12.1)
+
+// The migration plugin's synthetic export (P0, packages/source/fixtures/wp-export/): two WXR files and
+// the table of where every item is. The second file's post 20 links to the first file's post 10
+// (はじめての記事) and page 2 (会社概要). Read as they are, never written.
+$p0 = $packages . '/source/fixtures/wp-export/content';
+$wxr1 = (string) file_get_contents($p0 . '/wxr-001.xml');
+$wxr2 = (string) file_get_contents($p0 . '/wxr-002.xml');
+$links19 = json_decode((string) file_get_contents($p0 . '/links.json'), true, 512, JSON_THROW_ON_ERROR);
+/** A site of pages and a blog that keeps redirects (redirects.md), as the site on its own has it. */
+$shop19 = static function (string $name) use ($tmp, $format, $renderer, $schema, $now): array {
+    $db = PageStore::openDatabase('sqlite::memory:');
+    $api = new Api($db, $tmp . '/' . $name, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の商店', $schema), redirects: new Redirects($db));
+    return [$db, $api, new WpImport($db, $api, $format, now: $now)];
+};
+$sendL = static fn (string $xml, bool $dryRun, ?array $links, string $name = 'wxr.xml'): string => json_encode(['name' => $name, 'data' => base64_encode($xml), 'dryRun' => $dryRun] + ($links === null ? [] : ['links' => $links]));
+$sourceOf = static fn (PDO $db, ?string $id): string => (string) $db->query('SELECT draft_source FROM pages WHERE id = ' . $db->quote((string) $id))->fetchColumn();
+$idOf = static fn (array $done, int $wp): ?string => itemOf($done['report'] ?? ['items' => []], $wp)['id'] ?? null;
+
+// Without the table (as before): the second file's links to the first file's post and page stay at the old site's addresses.
+[$db19a, , $imp19a] = $shop19('split-alone');
+[$s, $alone19] = $imp19a->handle('POST', '/api/import', $sendL($wxr2, false, null), 'chief');
+$src19a = $sourceOf($db19a, $idOf($alone19, 20));
+check($s === 200 && str_contains($src19a, '<Link href="https://shop.example.com/2026/12/hello/">はじめての記事</Link>') && in_array('old-link', kindsOf(itemOf($alone19['report'], 20)), true) && !isset($alone19['report']['links']), 'without the table, a link to another file\'s post stays the old site\'s, said; the report has no "links"');
+[$db19a, $imp19a] = [null, null];
+
+// In order (001, then 002), with the table: the second file's links go to the first file's pages, taken in before.
+[$db19, $api19, $imp19] = $shop19('split-in-order');
+[$s1c, $check19] = $imp19->handle('POST', '/api/import', $sendL($wxr1, true, $links19), 'chief');
+[$s1, $one19] = $imp19->handle('POST', '/api/import', $sendL($wxr1, false, $links19, 'wxr-001.xml'), 'chief');
+check($s1c === 200 && $s1 === 200 && $one19['report']['links'] === ['read' => 5, 'other' => 2, 'known' => 0, 'planned' => 2, 'none' => 0, 'used' => 0, 'usedPlanned' => 0, 'laterFiles' => []] && $check19['report']['links'] === $one19['report']['links'], 'the first file: of the table\'s 5 posts and pages, 2 are in the other file, yet to be made; the check says the same: ' . json_encode($one19['report']['links'] ?? null));
+check($one19['report']['counts']['create'] === 3 && $one19['report']['counts']['createPosts'] === 1 && $one19['report']['counts']['createPages'] === 2, 'the first file makes its own: ' . json_encode($one19['report']['counts']));
+[$s2, $two19] = $imp19->handle('POST', '/api/import', $sendL($wxr2, false, $links19, 'wxr-002.xml'), 'chief');
+$hello19 = $idOf($one19, 10);
+$src19 = $sourceOf($db19, $idOf($two19, 20));
+check($s2 === 200 && str_contains($src19, '<Text><Link href="/blog/' . $hello19 . '/">はじめての記事</Link>の続きです。<Link href="/company/">会社概要</Link>もご覧ください。</Text>') && !in_array('old-link', kindsOf(itemOf($two19['report'], 20)), true), 'the second file\'s links go to the first file\'s post and page, taken in before: ' . $src19);
+check($two19['report']['links'] === ['read' => 5, 'other' => 3, 'known' => 3, 'planned' => 0, 'none' => 0, 'used' => 2, 'usedPlanned' => 0, 'laterFiles' => []], 'and its report says so: 3 of the other file there already, 2 links to them: ' . json_encode($two19['report']['links'] ?? null));
+[$db19, $api19, $imp19] = [null, null, null];
+
+// The other way round (002, then 001): the links go where the first file will make its post and page,
+// and the import of the first file makes them exactly there; their old addresses' redirects go to the same.
+[$db19b, $api19b, $imp19b] = $shop19('split-reversed');
+[$s2c, $twoCheck19b] = $imp19b->handle('POST', '/api/import', $sendL($wxr2, true, $links19), 'chief');
+[$s2, $two19b] = $imp19b->handle('POST', '/api/import', $sendL($wxr2, false, $links19, 'wxr-002.xml'), 'chief');
+check($s2c === 200 && $s2 === 200 && $two19b['report']['links'] === ['read' => 5, 'other' => 3, 'known' => 0, 'planned' => 3, 'none' => 0, 'used' => 2, 'usedPlanned' => 2, 'laterFiles' => [1]] && $twoCheck19b['report']['links'] === $two19b['report']['links'], 'the second file first: 2 links to posts and pages yet to be made, in file 1 (the check says the same): ' . json_encode($two19b['report']['links'] ?? null));
+$src19b = $sourceOf($db19b, $idOf($two19b, 20));
+preg_match('#<Link href="(/blog/[^"]+/)">はじめての記事</Link>#', $src19b, $planned19);
+$afterTwo19 = (new Redirects($db19b))->all();
+check(isset($afterTwo19['/2026/12/second/'], $afterTwo19['/2026/12/third/']) && !isset($afterTwo19['/2026/12/hello/']), 'no redirect is kept for what is yet to be made: the second file keeps its own posts\' only: ' . json_encode(array_keys($afterTwo19)));
+[$s1, $one19b] = $imp19b->handle('POST', '/api/import', $sendL($wxr1, false, $links19, 'wxr-001.xml'), 'chief');
+$hello19b = $idOf($one19b, 10);
+check($s1 === 200 && ($planned19[1] ?? null) === '/blog/' . $hello19b . '/' && itemOf($one19b['report'], 10)['address'] === '/blog/' . $hello19b . '/' && str_contains($src19b, '<Link href="/company/">会社概要</Link>') && itemOf($one19b['report'], 2)['address'] === '/company/', 'then the first file makes the post and the page at the very addresses linked to: ' . json_encode([$planned19[1] ?? null, $hello19b]));
+$redirects19b = (new Redirects($db19b))->all();
+check(($redirects19b['/2026/12/hello/']['id'] ?? null) === $hello19b && ($redirects19b['/2026/12/second/']['id'] ?? null) === $idOf($two19b, 20), 'the redirect of the post\'s old address, made by its own file\'s import, leads to the same post as the links: ' . json_encode(array_map(static fn (array $r): string => $r['id'], $redirects19b)));
+[$db19b, $api19b, $imp19b] = [null, null, null];
+
+// From the first file to the second (made up here: the first file's post 10 links to post 21 of the second).
+$wxr1to2 = str_replace('<p>冬は温かい飲み物をそろえています。</p>', '<p>冬は温かい飲み物をそろえています。<a href="https://shop.example.com/2026/12/third/#hours">年末年始</a>と<a href="https://shop.example.com/?p=20">2 つ目</a>。</p>', $wxr1);
+[$db19c, , $imp19c] = $shop19('split-forward');
+[, $one19c] = $imp19c->handle('POST', '/api/import', $sendL($wxr1to2, false, $links19, 'wxr-001.xml'), 'chief');
+[, $two19c] = $imp19c->handle('POST', '/api/import', $sendL($wxr2, false, $links19, 'wxr-002.xml'), 'chief');
+$src19c = $sourceOf($db19c, $idOf($one19c, 10));
+check($wxr1to2 !== $wxr1 && str_contains($src19c, '<Link href="/blog/' . $idOf($two19c, 21) . '/#hours">年末年始</Link>と<Link href="/blog/' . $idOf($two19c, 20) . '/">2 つ目</Link>') && $one19c['report']['links']['usedPlanned'] === 2 && $one19c['report']['links']['laterFiles'] === [2], 'a link to a post of a later file (by its address and by ?p=) goes where that file then makes it, its "#" kept: ' . $src19c);
+[$db19c, $imp19c] = [null, null];
+
+// Where the address is taken already, no address is guessed: the link stays the old site's (said).
+[$db19d, $api19d, $imp19d] = $shop19('split-taken');
+$api19d->handle('POST', '/api/pages/kaisha/load', json_encode(['initialSource' => "<Text>前からのページ</Text>\n", 'meta' => ['title' => '前から', 'path' => 'company/index.html']]), $json);
+[, $two19d] = $imp19d->handle('POST', '/api/import', $sendL($wxr2, false, $links19), 'chief');
+$src19d = $sourceOf($db19d, $idOf($two19d, 20));
+check(str_contains($src19d, '<Link href="https://shop.example.com/company/">会社概要</Link>') && str_contains($src19d, '<Link href="/blog/') && $two19d['report']['links']['none'] === 1 && $two19d['report']['links']['planned'] === 2 && in_array('old-link', kindsOf(itemOf($two19d['report'], 20)), true), 'a page of another file whose address is taken here: its links stay the old site\'s, said (it will be moved aside when made): ' . json_encode($two19d['report']['links']));
+[$db19d, $api19d, $imp19d] = [null, null, null];
+
+// The table is the sender's: checked again here. Its addresses are never taken as they are.
+[$db19e, , $imp19e] = $shop19('split-checked');
+$refused19 = static function (array $links) use ($imp19e, $sendL, $wxr2): array {
+    [$status, $reply] = $imp19e->handle('POST', '/api/import', $sendL($wxr2, true, $links), 'chief');
+    return [$status, $reply['reason'] ?? null, $reply['code'] ?? null, $reply['message'] ?? ''];
+};
+$bad19 = [
+    'version' => ['version' => 2] + $links19,
+    'base' => ['base' => 'javascript:alert(1)'] + $links19,
+    'items' => ['items' => 'x'] + $links19,
+    'items[0].link' => ['items' => [['link' => 'javascript:alert(1)'] + $links19['items'][0]]] + $links19,
+    'items[1].id' => ['items' => [$links19['items'][0], $links19['items'][0]]] + $links19,
+    'items[0].name' => ['items' => [['name' => str_repeat('a', 401)] + $links19['items'][0]]] + $links19,
+    'items[0].file' => ['items' => [['file' => 0] + $links19['items'][0]]] + $links19,
+];
+$said19 = [];
+foreach ($bad19 as $where => $links) {
+    [$status, $reason, $code, $message] = $refused19($links);
+    $said19[] = $message;
+    check($status === 422 && $reason === 'import-invalid' && $code === 'links' && str_contains($message, '（詳細: ' . $where . '）'), "a table that is not one is refused, saying where ({$where}): {$status} {$message}");
+}
+[$status, $reason, $code, $message] = $refused19(['items' => array_map(static fn (int $i): array => ['id' => $i] + $links19['items'][0], range(1, WpImport::MAX_LINKS + 1))] + $links19);
+check($status === 422 && $code === 'links' && str_contains($message, (string) WpImport::MAX_LINKS), 'more than ' . WpImport::MAX_LINKS . ' items are refused');
+[$status, $reason, $code, $message] = $refused19(['base' => 'https://another.example.org'] + $links19);
+$said19[] = $message;
+check($status === 422 && $code === 'links-site', 'a table of another site is refused: ' . $message);
+check(array_filter($said19, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'each refusal ends with 「。」 (wording.md §3.6)');
+// An item made up to lead elsewhere: its address here is made as any page's (never its own words).
+$forged19 = ['items' => [...$links19['items'], ['id' => 900, 'type' => 'page', 'status' => 'publish', 'guid' => 'https://shop.example.com/?page_id=900', 'link' => 'https://shop.example.com/%2e%2e/%2e%2e/etc/', 'date' => '', 'name' => '../x', 'parent' => 0, 'file' => 2]]] + $links19;
+$wxr2forged = str_replace('もご覧ください。', 'もご覧ください。<a href="https://shop.example.com/%2e%2e/%2e%2e/etc/">ここ</a>', $wxr2);
+[$status, $forged] = $imp19e->handle('POST', '/api/import', $sendL($wxr2forged, false, $forged19), 'chief');
+check($status === 200 && str_contains($sourceOf($db19e, $idOf($forged, 20)), '<Link href="/page-900/">ここ</Link>'), 'an item whose address cannot be one here goes where any such page goes (page-<id>)');
+[$db19e, $imp19e] = [null, null];
+check(WpImport::readLinks($links19)['items'] === array_values(array_filter($links19['items'], static fn (array $i): bool => in_array($i['type'], ['post', 'page'], true))), 'of the table, the posts and pages are kept (pictures, reusable blocks, menus and forms are not links to anything made)');
+
+// The command line: --links beside the file (in the site of part 13, where /company/ is taken already:
+// the link to the post only).
+[$code, $out, $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links', $p0 . '/links.json', '--dry-run']);
+check($code === 0 && str_contains($out, 'would make 2 drafts') && str_contains($out, "1 links to the posts and pages of the export's other files go to their new addresses; 1 of them are not taken in yet (take in the files 1 too)"), '--import-wxr --links: the links to the other file are said (' . $code . ' ' . $out . $err . ')');
+[$code, , $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links']);
+check($code === 1 && str_contains($err, 'usage'), '--links without its file: the usage');
+[$code, , $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links', $p0 . '/wxr-001.xml']);
+check($code === 1 && str_contains($err, 'content/links.json'), '--links with a file that is not the table: refused (' . $err . ')');
+
+// ------------------------------------------------- part 20: Yoast SEO's title for search results, and its data (plugins/yoast.json, §12.2)
+
+// The P0 export keeps no title of Yoast's own: made up here, on post 10 (with a variable this import
+// does not know), page 2 (one of its own) and page 5 (Yoast's template as it is).
+$yoastTitle20 = static fn (string $title): string => '<wp:postmeta><wp:meta_key><![CDATA[_yoast_wpseo_title]]></wp:meta_key><wp:meta_value><![CDATA[' . $title . ']]></wp:meta_value></wp:postmeta>';
+$wxr20 = str_replace(
+    ['<wp:postmeta><wp:meta_key><![CDATA[_yoast_wpseo_metadesc]]>', '<wp:post_name><![CDATA[company]]></wp:post_name>', '<wp:post_name><![CDATA[top]]></wp:post_name>'],
+    [$yoastTitle20('%%title%% %%sep%% %%primary_category%% %%sep%% %%sitename%%') . '<wp:postmeta><wp:meta_key><![CDATA[_yoast_wpseo_metadesc]]>', '<wp:post_name><![CDATA[company]]></wp:post_name>' . $yoastTitle20('会社の歩みと概要 %%sep%% %%sitename%%'), '<wp:post_name><![CDATA[top]]></wp:post_name>' . $yoastTitle20('%%title%% %%page%% %%sep%% %%sitename%%')],
+    $wxr1,
+);
+check(substr_count($wxr20, '_yoast_wpseo_title') === 3 && (Wxr::fromString($wxr20)['items'][2]['meta']['_yoast_wpseo_title'] ?? null) === '%%title%% %%sep%% %%primary_category%% %%sep%% %%sitename%%', 'the title Yoast keeps for a post is read from its post meta');
+$yoast20 = json_decode((string) file_get_contents($packages . '/source/fixtures/wp-export/plugins/yoast.json'), true, 512, JSON_THROW_ON_ERROR);
+$withYoast20 = static fn (array $yoast): string => json_encode(['name' => 'wxr-001.xml', 'data' => base64_encode($wxr20), 'dryRun' => true, 'yoast' => $yoast]);
+$noteOf20 = static fn (array $report, int $wp, string $kind): ?string => array_values(array_filter(itemOf($report, $wp)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === $kind))[0]['detail'] ?? null;
+
+// Without Yoast's data (the WXR alone): its variables are not filled, only said.
+[$db20, , $imp20] = $shop19('yoast');
+[$s, $plain20] = $imp20->handle('POST', '/api/import', $sendL($wxr20, true, null), 'chief');
+$r20 = $plain20['report'] ?? [];
+check($s === 200 && $noteOf20($r20, 10, 'yoast-title-variables') === '%%title%% %%sep%% %%primary_category%% %%sep%% %%sitename%%' && $noteOf20($r20, 2, 'yoast-title-variables') === '会社の歩みと概要 %%sep%% %%sitename%%' && $noteOf20($r20, 5, 'yoast-title-variables') !== null && in_array('yoast-variables', kindsOf(itemOf($r20, 10)), true) && !isset($r20['yoast']), 'without Yoast\'s data, a title of Yoast\'s with variables is said as it is, and the description\'s variables as before: ' . json_encode(array_map(static fn (int $wp): array => kindsOf(itemOf($r20, $wp)), [10, 2, 5])));
+
+// With Yoast's data: what Yoast writes out where it has the post (the same id and kind), else its
+// variables filled by its separator; said only where it is neither the page's title nor the template's.
+$yoastA20 = $yoast20;
+$yoastA20['posts'] = array_values(array_filter($yoast20['posts'], static fn (array $p): bool => !in_array($p['id'], [2, 5], true)));
+$yoastA20['posts'][0]['title'] = 'はじめての記事 - お知らせ - 合成の商店';
+[$s, $a20] = $imp20->handle('POST', '/api/import', $withYoast20($yoastA20), 'chief');
+$r20 = $a20['report'] ?? [];
+check($s === 200 && $noteOf20($r20, 10, 'yoast-title') === 'はじめての記事 - お知らせ - 合成の商店' && !in_array('yoast-variables', kindsOf(itemOf($r20, 10)), true), 'the post Yoast\'s data has: its title as Yoast writes it out, said; its description without variables: ' . json_encode(kindsOf(itemOf($r20, 10))));
+check($noteOf20($r20, 2, 'yoast-title') === '会社の歩みと概要 - 合成の商店' && array_intersect(kindsOf(itemOf($r20, 5)), ['yoast-title', 'yoast-title-variables']) === [] && in_array('yoast-title-variables', kindsOf(itemOf($plain20['report'], 5)), true), 'a page it has not: the variables filled with its separator (sc-dash), said; one that is the template\'s, not said: ' . json_encode([kindsOf(itemOf($r20, 2)), kindsOf(itemOf($r20, 5))]));
+check(($r20['yoast'] ?? null) === ['posts' => 3, 'used' => 1], 'the report says how many of Yoast\'s posts there were, and the pages they gave to: ' . json_encode($r20['yoast'] ?? null));
+[$s, $done20] = $imp20->handle('POST', '/api/import', str_replace('"dryRun":true', '"dryRun":false', $withYoast20($yoastA20)), 'chief');
+$meta20 = $db20->query('SELECT title, description FROM page_meta WHERE id = ' . $db20->quote((string) $idOf($done20, 10)))->fetch(PDO::FETCH_ASSOC);
+check($s === 200 && $meta20 === ['title' => 'はじめての記事', 'description' => 'はじめての記事 のお知らせです。'], 'taken in: the page\'s title is WordPress\'s, its description Yoast\'s as it writes it out: ' . json_encode($meta20, JSON_UNESCAPED_UNICODE));
+[$db20, $imp20] = [null, null];
+
+// Yoast's data without the post: the description's variables filled too; a variable not known is left, and said.
+[$db20b, , $imp20b] = $shop19('yoast-filled');
+$yoastB20 = $yoast20;
+$yoastB20['posts'] = array_values(array_filter($yoast20['posts'], static fn (array $p): bool => $p['id'] !== 10));
+[$s, $b20] = $imp20b->handle('POST', '/api/import', str_replace('"dryRun":true', '"dryRun":false', $withYoast20($yoastB20)), 'chief');
+$r20 = $b20['report'] ?? [];
+$desc20 = $db20b->query('SELECT description FROM page_meta WHERE id = ' . $db20b->quote((string) $idOf($b20, 10)))->fetchColumn();
+check($s === 200 && $noteOf20($r20, 10, 'yoast-title-variables') === 'はじめての記事 - %%primary_category%% - 合成の商店' && $desc20 === 'はじめての記事 のお知らせです。' && !in_array('yoast-variables', kindsOf(itemOf($r20, 10)), true), 'without its post, the variables are filled as Yoast\'s data says; one this import does not know is left and said: ' . json_encode([$noteOf20($r20, 10, 'yoast-title-variables'), $desc20], JSON_UNESCAPED_UNICODE));
+// The same id of another kind is not the post's.
+$yoastC20 = $yoast20;
+$yoastC20['posts'][2]['type'] = 'page';
+[, , $imp20d] = $shop19('yoast-kind');
+[$s, $c20] = $imp20d->handle('POST', '/api/import', $withYoast20($yoastC20), 'chief');
+$imp20d = null;
+check($s === 200 && $yoastC20['posts'][2]['id'] === 10 && $noteOf20($c20['report'] ?? [], 10, 'yoast-title-variables') !== null && ($c20['report']['yoast']['used'] ?? null) === 2, 'Yoast\'s post of another kind (a page with the post\'s id) is not used for the post (its two pages are): ' . json_encode($c20['report']['yoast'] ?? null));
+[$db20b, $imp20b] = [null, null];
+
+// Yoast's data is the sender's: checked again here.
+[$db20c, , $imp20c] = $shop19('yoast-checked');
+$said20 = [];
+foreach (['version' => ['version' => 2] + $yoast20, 'titles' => ['titles' => 'x'] + $yoast20, 'posts' => ['posts' => ['a' => 1]] + $yoast20, 'posts[0].title' => ['posts' => [['title' => 1] + $yoast20['posts'][0]]] + $yoast20, 'posts[1].id' => ['posts' => [$yoast20['posts'][0], $yoast20['posts'][0]]] + $yoast20, 'posts[0].noindex' => ['posts' => [['noindex' => 'no'] + $yoast20['posts'][0]]] + $yoast20] as $where => $yoast) {
+    [$status, $reply] = $imp20c->handle('POST', '/api/import', $withYoast20($yoast), 'chief');
+    $said20[] = (string) ($reply['message'] ?? '');
+    check($status === 422 && ($reply['code'] ?? null) === 'yoast' && str_contains($reply['message'] ?? '', '（詳細: ' . $where . '）'), "Yoast's data that is not that is refused, saying where ({$where}): {$status}");
+}
+check(array_filter($said20, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'each refusal ends with 「。」');
+[$db20c, $imp20c] = [null, null];
+
+// The command line: --yoast (with --links, in any order).
+file_put_contents($tmp . '/wxr-yoast.xml', $wxr20);
+[$code, $out, $err] = $runEntry(['--import-wxr', $tmp . '/wxr-yoast.xml', '--dry-run', '--yoast', $packages . '/source/fixtures/wp-export/plugins/yoast.json', '--links', $p0 . '/links.json']);
+check($code === 0 && str_contains($out, 'would make 3 drafts'), '--import-wxr --yoast --links (' . $code . ' ' . $out . $err . ')');
+[$code, , $err] = $runEntry(['--import-wxr', $tmp . '/wxr-yoast.xml', '--yoast', $p0 . '/links.json']);
+check($code === 1 && str_contains($err, 'plugins/yoast.json'), '--yoast with a file that is not Yoast\'s data: refused (' . $err . ')');
+
+// ------------------------------------------------- part 21: block markup made components (/api/import/blocks, §12.3)
+
+// A block widget of the P0 export (widgets.json's block-3), the front page's content and a post's (the
+// WXR files'), and markup made up here. Converted before anything is taken in, then the files taken in:
+// the components are those the import makes of the same content.
+$widgets21 = json_decode((string) file_get_contents($packages . '/source/fixtures/wp-export/site/widgets.json'), true, 512, JSON_THROW_ON_ERROR);
+$block21 = $widgets21['areas'][1]['widgets'][0]['settings']['content'];
+$content21 = static function (string $xml, int $id): string {
+    foreach (Wxr::fromString($xml)['items'] as $it) {
+        if ($it['id'] === $id) {
+            return $it['content'];
+        }
+    }
+    return '';
+};
+[$db21, $api21, $imp21] = $shop19('blocks');
+$tables21 = tablesOf($db21);
+$blocks21 = static function (mixed $body) use ($imp21): array {
+    [$status, $reply] = $imp21->handle('POST', '/api/import/blocks', is_string($body) ? $body : json_encode($body), 'chief');
+    return [$status, $reply];
+};
+$byKey21 = static fn (array $reply): array => array_column($reply['items'] ?? [], null, 'key');
+[$s, $r21] = $blocks21(['base' => 'https://shop.example.com/', 'links' => $links19, 'items' => [
+    ['key' => 'widget block-3', 'markup' => $block21],
+    ['key' => 'front', 'markup' => $content21($wxr1, 5)],
+    ['key' => 'post 20', 'markup' => $content21($wxr2, 20)],
+    ['key' => 'picture', 'markup' => "<!-- wp:heading {\"level\":1} -->\n<h1 class=\"wp-block-heading\">お知らせ</h1>\n<!-- /wp:heading -->\n\n<!-- wp:image -->\n<figure class=\"wp-block-image\"><a href=\"/company/\"><img src=\"/wp-content/uploads/2026/12/shop.jpg\" alt=\"店の外観\"/></a></figure>\n<!-- /wp:image -->"],
+    ['key' => 'html', 'markup' => "<!-- wp:html -->\n<p onclick=\"steal()\">営業日</p><script>alert(1)</script>\n<!-- /wp:html -->"],
+    ['key' => 'reusable', 'markup' => '<!-- wp:block {"ref":30} /-->'],
+    ['key' => 'empty', 'markup' => ''],
+]]);
+$k21 = $byKey21($r21);
+check($s === 200 && $r21['ok'] === true && array_column($r21['items'], 'key') === ['widget block-3', 'front', 'post 20', 'picture', 'html', 'reusable', 'empty'] && $r21['counts']['made'] === 7 && $r21['counts']['refused'] === 0, 'each piece converted, in the order sent: ' . json_encode($r21['counts'] ?? $r21));
+check(($k21['widget block-3']['source'] ?? null) === "<Text>営業時間は 10 時から 18 時です。</Text>\n" && $k21['widget block-3']['notes'] === [] && $k21['widget block-3']['images'] === [], 'a block widget: its paragraph, at the top level, nothing to fix');
+check(str_starts_with($k21['picture']['source'] ?? '', "<Heading level=\"2\">お知らせ</Heading>\n<!-- WordPress の画像: https://shop.example.com/wp-content/uploads/2026/12/shop.jpg -->\n<Image src=\"sample/photo.svg\" alt=\"店の外観\" href=\"/company/\" />") && kindsOf($k21['picture']) === ['heading1'] && $k21['picture']['imageCount'] === 1 && $k21['picture']['images'][0]['url'] === 'https://shop.example.com/wp-content/uploads/2026/12/shop.jpg', 'a picture: the placeholder photo, its old address above it (an address from the root read as the old site\'s), its link to a page yet to be made; a heading 1 becomes 2, said: ' . json_encode($k21['picture'] ?? null, JSON_UNESCAPED_UNICODE));
+check(str_contains($k21['html']['source'] ?? '', '<Html><p>営業日</p></Html>') && !str_contains($k21['html']['source'] ?? '', 'onclick') && !str_contains($k21['html']['source'] ?? '', 'script') && in_array('html', kindsOf($k21['html']), true), 'custom HTML: sanitized into an Html box, said');
+check(($k21['reusable']['source'] ?? null) === '' && kindsOf($k21['reusable']) === ['reusable-missing'] && ($k21['empty']['source'] ?? null) === '', 'a reusable block is not expanded (no WXR here: said); nothing, nothing');
+check($r21['links'] === ['read' => 5, 'other' => 5, 'known' => 0, 'planned' => 5, 'none' => 0, 'used' => 3, 'usedPlanned' => 3, 'laterFiles' => [1]], 'with the table, links go where the export\'s posts and pages will be: ' . json_encode($r21['links'] ?? null));
+check(tablesOf($db21) === $tables21 && (int) $db21->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 0, 'nothing is written, not even a table');
+foreach ([[$wxr2, 'wxr-002.xml'], [$wxr1, 'wxr-001.xml']] as [$xml, $name]) {
+    $imp21->handle('POST', '/api/import', $sendL($xml, false, $links19, $name), 'chief');
+}
+$after21 = $byKey21($blocks21(['base' => 'https://shop.example.com', 'links' => $links19, 'items' => [['key' => 'post 20', 'markup' => $content21($wxr2, 20)]]])[1]);
+/** A page's blocks as the import made them: its Stack's, after its title (as JSON: the tree's props are objects). */
+$madeBlocks21 = static function (string $id) use ($db21, $format): string {
+    $tree = $format->toJSON($format->parse((string) $db21->query('SELECT draft_source FROM pages WHERE id = ' . $db21->quote($id))->fetchColumn()));
+    return json_encode(array_slice($tree['children'][0]['children'][0]['children'], 1), JSON_UNESCAPED_UNICODE);
+};
+$fragment21 = static fn (string $source): string => json_encode($format->toJSON($format->parse($source))['children'], JSON_UNESCAPED_UNICODE);
+check($fragment21($k21['front']['source']) === $madeBlocks21('top') && $madeBlocks21('top') !== '[]' && str_contains($k21['front']['source'], '<Button href="https://shop.example.com/contact/">お問い合わせ</Button>'), 'the front page\'s content: the same components as the import made of it: ' . $k21['front']['source']);
+$post21 = (string) $db21->query("SELECT page FROM wp_import_items WHERE wp_id = 20")->fetchColumn();
+check($fragment21($k21['post 20']['source']) === $madeBlocks21($post21) && $fragment21($after21['post 20']['source'] ?? '') === $madeBlocks21($post21) && str_contains($k21['post 20']['source'], '<Link href="/blog/'), 'a post\'s content with links to the other file: the same as the import made of it, before the files were taken in and after: ' . $k21['post 20']['source']);
+
+// What is refused: the way, the body's shape, too many or too large, one piece that cannot be made.
+check($imp21->handle('GET', '/api/import/blocks', '', 'chief')[0] === 405, 'GET: 405');
+check($blocks21('')[0] === 413 && ($blocks21('')[1]['reason'] ?? null) === 'import-too-large', 'an empty body (past post_max_size): 413');
+foreach (['not JSON' => 'x', 'no base' => ['items' => [['key' => 'a', 'markup' => '']]], 'a base that is no address' => ['base' => 'javascript:alert(1)', 'items' => [['key' => 'a', 'markup' => '']]], 'items not a list' => ['base' => 'https://shop.example.com', 'items' => ['a' => ['key' => 'a', 'markup' => '']]], 'no key' => ['base' => 'https://shop.example.com', 'items' => [['key' => '', 'markup' => '']]], 'markup not words' => ['base' => 'https://shop.example.com', 'items' => [['key' => 'a', 'markup' => 1]]]] as $what => $body) {
+    check($blocks21($body)[0] === 400, "{$what}: 400");
+}
+[$s, $none21] = $blocks21(['base' => 'https://shop.example.com', 'items' => []]);
+[$s2, $many21] = $blocks21(['base' => 'https://shop.example.com', 'items' => array_fill(0, WpImport::MAX_BLOCKS + 1, ['key' => 'a', 'markup' => ''])]);
+check($s === 422 && $s2 === 422 && str_contains($many21['message'] ?? '', (string) WpImport::MAX_BLOCKS), 'none, or more than ' . WpImport::MAX_BLOCKS . ' pieces: 422');
+[$s, $large21] = $blocks21(['base' => 'https://shop.example.com', 'items' => array_fill(0, 7, ['key' => 'a', 'markup' => str_repeat('a', 999_999)])]);
+check($s === 413 && str_ends_with($large21['message'] ?? '', '。'), 'more than the screen may send of an export, together: 413 (' . ($large21['message'] ?? '') . ')');
+[$s, $other21] = $blocks21(['base' => 'https://another.example.org', 'links' => $links19, 'items' => [['key' => 'a', 'markup' => '']]]);
+check($s === 422 && ($other21['code'] ?? null) === 'links-site', 'a table of another site than the base: 422');
+[$s, $bad21] = $blocks21(['base' => 'https://shop.example.com', 'links' => ['version' => 2] + $links19, 'items' => [['key' => 'a', 'markup' => '']]]);
+check($s === 422 && ($bad21['code'] ?? null) === 'links', 'a table that is not one: 422');
+$elements21 = WpContent::elementsFor((string) ini_get('memory_limit'));
+[$s, $mixed21] = $blocks21(['base' => 'https://shop.example.com', 'items' => [
+    ['key' => 'long', 'markup' => str_repeat('a', Wxr::MAX_CONTENT + 1)],
+    ['key' => 'many', 'markup' => str_repeat('<p>x</p>', $elements21 + 1)],
+    ['key' => 'after', 'markup' => '<p>あと</p>'],
+]]);
+$m21 = $byKey21($mixed21);
+check($s === 200 && ($m21['long']['reason'] ?? null) === 'too-long' && ($m21['many']['reason'] ?? null) === 'too-many' && ($m21['after']['source'] ?? null) === "<Text>あと</Text>\n" && $mixed21['counts']['refused'] === 2, 'a piece too long or of too many elements is not made, saying why; the next one is: ' . json_encode(array_map(static fn (array $i): ?string => $i['reason'] ?? null, $m21)));
+check(str_contains($m21['many']['message'] ?? '', number_format($elements21)), 'too many: the elements this server takes are said: ' . ($m21['many']['message'] ?? ''));
+$refusals21 = (new ReflectionClassConstant(WpImport::class, 'BLOCK_REFUSALS'))->getValue();
+check(count($refusals21) === 5 && array_filter($refusals21, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'why a piece is not converted, each a sentence that ends (wording.md §3.6)');
+// A site that cannot take an export in cannot have its blocks converted either.
+$edDb21 = PageStore::openDatabase('sqlite::memory:');
+$edApi21 = new Api($edDb21, $tmp . '/blocks-edition', $format, $renderer, $now, site: new Site('合成の祭', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live']);
+[$s] = (new WpImport($edDb21, $edApi21, $format, now: $now))->handle('POST', '/api/import/blocks', json_encode(['base' => 'https://shop.example.com', 'items' => [['key' => 'a', 'markup' => '<p>a</p>']]]), 'chief');
+check($s === 409, 'an edition: 409');
+[$db21, $api21, $imp21, $edDb21, $edApi21] = [null, null, null, null, null];
+
+// What a file or block markup comes with (the table of addresses, Yoast's data) is held beside it:
+// within the same limit together (§12.1, §12.3). A table of 12,000 long names (about 7 MB), sent as
+// the screen sends it to a PHP of 128M of its own (where post_max_size is PHP's default, 8M).
+$bigLinks21 = static function (): string {
+    $items = [];
+    for ($i = 1000; $i < 13_000; $i++) {
+        $items[] = '{"id":' . $i . ',"type":"post","status":"publish","guid":"https://old.example.com/?p=' . $i . '","link":"https://old.example.com/p' . $i . '/","date":"2026-12-01 10:00:00","name":"' . str_repeat('a', 400) . '","parent":0,"file":2}';
+    }
+    return '{"version":1,"base":"https://old.example.com","items":[' . implode(',', $items) . ']}';
+};
+[$code21, $out21] = $isolated(<<<'PHP'
+    $items = [];
+    for ($i = 1000; $i < 13_000; $i++) {
+        $items[] = '{"id":' . $i . ',"type":"post","status":"publish","guid":"https://old.example.com/?p=' . $i . '","link":"https://old.example.com/p' . $i . '/","date":"2026-12-01 10:00:00","name":"' . str_repeat('a', 400) . '","parent":0,"file":2}';
+    }
+    $links = '{"version":1,"base":"https://old.example.com","items":[' . implode(',', $items) . ']}';
+    unset($items);
+    $data = base64_encode($export([$item(1, '<p>x</p>')]));
+    [$s1, $r1] = $imp->handle('POST', '/api/import', '{"name":"e.xml","data":"' . $data . '","dryRun":true,"links":' . $links . '}', 'chief');
+    [$s2] = $imp->handle('POST', '/api/import', '{"name":"e.xml","data":"' . $data . '","dryRun":true,"links":{"version":1,"base":"https://old.example.com","items":[]}}', 'chief');
+    [$s3, $r3] = $imp->handle('POST', '/api/import/blocks', '{"base":"https://old.example.com","items":[{"key":"a","markup":"<p>a</p>"}],"links":' . $links . '}', 'chief');
+    echo json_encode([strlen($links), WebGenEngine\Server\WpImport::screenLimit((string) ini_get('post_max_size'), (string) ini_get('memory_limit')), $s1, $r1['reason'] ?? null, $r1['message'] ?? '', $s2, $s3, $r3['reason'] ?? null, memory_get_peak_usage(true)], JSON_UNESCAPED_UNICODE);
+    PHP, '128M');
+$size21 = json_decode($out21, true) ?? [];
+check($code21 === 0 && ($size21[0] ?? 0) > ($size21[1] ?? PHP_INT_MAX) && ($size21[2] ?? null) === 413 && ($size21[3] ?? null) === 'import-too-large' && str_contains($size21[4] ?? '', '--links') && str_ends_with($size21[4] ?? '', '。') && ($size21[5] ?? null) === 200, 'a file within the limit, too large with its table of addresses: 413, answered at 128M; with a small table: 200 (' . $code21 . ' ' . $out21 . ')');
+check(($size21[6] ?? null) === 413 && ($size21[7] ?? null) === 'import-too-large', 'block markup with that table: 413');
+file_put_contents($tmp . '/big-links.json', $bigLinks21());
+// At 128M, as the screen's test above (the command line's own limit comes from memory_limit).
+[$code, , $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links', $tmp . '/big-links.json', '--dry-run'], ['memory_limit' => '128M']);
+check($code === 1 && str_contains($err, '合わせて大きすぎます'), 'the command line: the file and the table beside it, within its limit together (' . $err . ')');
+unlink($tmp . '/big-links.json');
 
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

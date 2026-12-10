@@ -1,0 +1,1521 @@
+<?php
+// Tests for WebGenEngine's own updates (Updates.php; the Ed25519 check with PHP's sodium and with the
+// bundled sodium_compat; tools/build-update.php; the switch through index.php and its guard; the
+// trial, the keep and the rollbacks; the version folders in Integrity; the rows of Standalone::ROUTES;
+// docs/design/updates.md). The releases are served by PHP's built-in server on this computer.
+// Usage: php packages/server/test-update.php
+// (… --mutant <Updates.php> <fixture.json>: the main checks only, on a copy of Updates.php with one
+// check taken out; the test runs it itself and expects it to fail.)
+
+declare(strict_types=1);
+
+$mutant = ($argv[1] ?? '') === '--mutant' ? [(string) ($argv[2] ?? ''), (string) ($argv[3] ?? '')] : null;
+
+require __DIR__ . '/../source/php/SourceFormat.php';
+require __DIR__ . '/../source/php/Renderer.php';
+require __DIR__ . '/PageStore.php';
+require __DIR__ . '/Api.php';
+require __DIR__ . '/Taxonomy.php';
+require __DIR__ . '/Media.php';
+require __DIR__ . '/Blog.php';
+require __DIR__ . '/Site.php';
+require __DIR__ . '/Data.php';
+require __DIR__ . '/Plugins.php';
+require __DIR__ . '/StaticFiles.php';
+require __DIR__ . '/Accounts.php';
+require __DIR__ . '/Htaccess.php';
+require __DIR__ . '/Standalone.php';
+require __DIR__ . '/Forms.php';
+require __DIR__ . '/Schedules.php';
+require __DIR__ . '/Cron.php';
+require __DIR__ . '/Backups.php';
+require __DIR__ . '/Integrity.php';
+require __DIR__ . '/Security.php';
+// Security counts the second step as the gate does (Passkeys::needsMoreThanPassword).
+require __DIR__ . '/Passkeys.php';
+require __DIR__ . '/Zip.php';
+require $mutant[0] ?? __DIR__ . '/Updates.php';
+
+use WebGenEngine\Server\Accounts;
+use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Backups;
+use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\Integrity;
+use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Security;
+use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\Updates;
+use WebGenEngine\Server\Zip;
+use WebGenEngine\Source\Renderer;
+use WebGenEngine\Source\SourceFormat;
+
+$failures = [];
+$passed = 0;
+
+function check(bool $ok, string $what): void
+{
+    global $failures, $passed;
+    if ($ok) {
+        $passed++;
+    } else {
+        $failures[] = $what;
+    }
+}
+
+function put(string $file, string $text): void
+{
+    if (!is_dir(dirname($file))) {
+        mkdir(dirname($file), 0775, true);
+    }
+    file_put_contents($file, $text);
+}
+
+function copyAll(string $from, string $to): void
+{
+    foreach (scandir($from) ?: [] as $name) {
+        if ($name === '.' || $name === '..') {
+            continue;
+        }
+        is_dir("{$from}/{$name}") ? copyAll("{$from}/{$name}", "{$to}/{$name}") : put("{$to}/{$name}", (string) file_get_contents("{$from}/{$name}"));
+    }
+}
+
+/** Every file under $dir with its SHA-256, by path. */
+function hashesOf(string $dir): array
+{
+    $out = [];
+    foreach (is_dir($dir) ? new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) : [] as $file) {
+        $out[substr((string) $file, strlen($dir) + 1)] = hash_file('sha256', (string) $file);
+    }
+    ksort($out);
+    return $out;
+}
+
+/** A command: [exit code, standard output, standard error]. */
+function runPhp(array $args, ?string $input = null): array
+{
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', ['PATH' => (string) getenv('PATH')]);
+    if ($input !== null) {
+        fwrite($pipes[0], $input);
+    }
+    fclose($pipes[0]);
+    $out = (string) stream_get_contents($pipes[1]);
+    $err = (string) stream_get_contents($pipes[2]);
+    return [proc_close($proc), $out, $err];
+}
+
+/** PHP's built-in server on $port with $router, until the closure it gives is called. */
+function serve(int $port, string $router): \Closure
+{
+    $proc = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=0', '-S', "127.0.0.1:{$port}", $router], [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, dirname($router), ['PATH' => (string) getenv('PATH')]);
+    for ($i = 0; $i < 50; $i++) {
+        $socket = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
+        if ($socket !== false) {
+            fclose($socket);
+            break;
+        }
+        usleep(100_000);
+    }
+    $stopped = false;
+    return static function () use ($proc, &$stopped): void {
+        if (!$stopped) {
+            $stopped = true;
+            proc_terminate($proc);
+            proc_close($proc);
+        }
+    };
+}
+
+/** [status, body] of a GET to PHP's built-in server. */
+function fetchFrom(string $url): array
+{
+    $out = @file_get_contents($url, false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 30, 'follow_location' => 0]]));
+    $status = 0;
+    foreach ($http_response_header ?? [] as $line) {
+        if (preg_match('#^HTTP/\S+ (\d{3})#', $line, $m) === 1) {
+            $status = (int) $m[1];
+        }
+    }
+    return [$status, (string) $out];
+}
+
+// ------------------------------------------------- the fixture: keys, a kit, releases, the server
+
+/**
+ * What the main checks (and the mutants) need: the keys, a kit as build-rental makes it (copied for
+ * each case), the releases built by build-update and some made by hand, and the server.
+ */
+function fixture(string $tmp, string $tools): array
+{
+    $fx = ['tmp' => $tmp, 'port' => 8791, 'assets' => "{$tmp}/server/assets"];
+    $fx['source'] = "http://127.0.0.1:{$fx['port']}/releases";
+    $keysLines = '';
+    foreach (['test-a', 'test-b', 'test-x'] as $name) {
+        $pair = sodium_crypto_sign_keypair();
+        $fx['secret'][$name] = base64_encode(sodium_crypto_sign_secretkey($pair));
+        $fx['public'][$name] = base64_encode(sodium_crypto_sign_publickey($pair));
+        // A test's key, made here and thrown away with the folder (never one of a release).
+        put("{$tmp}/keys/{$name}.secret", 'wge-update-secret-key v1 ' . $name . ' ' . $fx['secret'][$name] . "\n");
+        if ($name !== 'test-x') {
+            $keysLines .= $name . ' ' . $fx['public'][$name] . "\n";
+        }
+    }
+    $fx['keys'] = ['test-a' => $fx['public']['test-a'], 'test-b' => $fx['public']['test-b']];
+    put("{$tmp}/keys/trusted.txt", $keysLines);
+    // The kit (0.1.0) trusting test-a and test-b, the releases at the server.
+    $kit = "{$tmp}/pristine";
+    [$code, $out, $err] = runPhp(["{$tools}/build-rental.php", $kit, "--update-keys={$tmp}/keys/trusted.txt", "--update-source={$fx['source']}"]);
+    if ($code !== 0) {
+        throw new RuntimeException("build-rental: {$out}{$err}");
+    }
+    $fx['kit'] = $kit;
+    // The releases, as build-update makes them (0.2.0 signed by the second key: a key replacing another).
+    foreach (['0.1.1' => 'test-a', '0.2.0' => 'test-b', '0.0.9' => 'test-a', '0.1.0' => 'test-a'] as $version => $key) {
+        [$code, $out, $err] = runPhp(["{$tools}/build-update.php", "{$tmp}/releases/{$version}", "--version={$version}", "--key={$tmp}/keys/{$key}.secret", "--update-keys={$tmp}/keys/trusted.txt", "--update-source={$fx['source']}"]);
+        if ($code !== 0) {
+            throw new RuntimeException("build-update {$version}: {$out}{$err}");
+        }
+        $fx['releases'][$version] = "{$tmp}/releases/{$version}";
+    }
+    // The server: GitHub's two addresses, each a redirect to the file (as GitHub's are).
+    put("{$tmp}/server/router.php", <<<'PHP'
+<?php
+$path = (string) parse_url((string) $_SERVER['REQUEST_URI'], PHP_URL_PATH);
+file_put_contents(__DIR__ . '/requests.log', $path . "\n", FILE_APPEND);
+if ($path === '/releases/latest/download/wge-update.json') {
+    header('Location: /assets/latest.json', true, 302);
+    return true;
+}
+if (preg_match('#^/releases/download/v([0-9.]+)/(wge-update-[0-9.]+\.zip)$#D', $path, $m) === 1) {
+    header('Location: /assets/' . $m[2], true, 302);
+    return true;
+}
+if (preg_match('#^/assets/([A-Za-z0-9._-]+)$#D', $path, $m) === 1 && is_file(__DIR__ . '/assets/' . $m[1])) {
+    header('Content-Type: application/octet-stream');
+    $bytes = (string) file_get_contents(__DIR__ . '/assets/' . $m[1]);
+    // A transfer cut short: the whole length said, half of it sent, then the connection ends.
+    if (is_file(__DIR__ . '/truncate') && str_ends_with($m[1], '.zip')) {
+        header('Content-Length: ' . strlen($bytes));
+        echo substr($bytes, 0, intdiv(strlen($bytes), 2));
+        flush();
+        exit;
+    }
+    // A transfer that drips: a few bytes a second (for six seconds, so the one server is free again).
+    if (is_file(__DIR__ . '/drip') && str_ends_with($m[1], '.zip')) {
+        header('Content-Length: ' . strlen($bytes));
+        for ($i = 0; $i < 6; $i++) {
+            echo substr($bytes, $i * 64, 64);
+            flush();
+            sleep(1);
+        }
+        exit;
+    }
+    echo $bytes;
+    return true;
+}
+http_response_code(404);
+return true;
+PHP);
+    return $fx;
+}
+
+/** The release of $version on the server: its signed manifest as the latest, and its package. */
+function publish(array $fx, string $signed, ?string $zipName = null, ?string $zip = null): void
+{
+    put("{$fx['assets']}/latest.json", $signed);
+    if ($zipName !== null) {
+        put("{$fx['assets']}/{$zipName}", (string) $zip);
+    }
+}
+
+function publishRelease(array $fx, string $version): void
+{
+    $dir = $fx['releases'][$version];
+    publish($fx, (string) file_get_contents("{$dir}/wge-update.json"), Updates::packageName($version), (string) file_get_contents("{$dir}/" . Updates::packageName($version)));
+}
+
+/** A signed manifest of $manifest (as build-update writes them), by $keys' secret keys. */
+function sign(array $fx, array $manifest, array $keys = ['test-a'], string $context = Updates::CONTEXT): string
+{
+    $text = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    $signatures = array_map(static fn (string $k): array => ['key' => $k, 'sig' => base64_encode(sodium_crypto_sign_detached($context . $text, (string) base64_decode($fx['secret'][$k], true)))], $keys);
+    return json_encode(['wge' => 'update-signed', 'v' => 1, 'manifest' => $text, 'signatures' => $signatures], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+}
+
+/**
+ * A release made by hand from 0.1.1's package: its files changed by $change (the list made again
+ * from them), then by $afterList (the list left as it was); [signed manifest, zip].
+ */
+function repack(array $fx, string $version, ?\Closure $change = null, ?\Closure $afterList = null, array $more = [], ?string $zip = null): array
+{
+    $from = (string) file_get_contents($fx['releases']['0.1.1'] . '/' . Updates::packageName('0.1.1'));
+    $files = [];
+    foreach (Zip::read($from) as $e) {
+        if (!$e['dir']) {
+            $files[$e['name']] = Zip::extract($from, $e);
+        }
+    }
+    $files['program/packages/server/Updates.php'] = Updates::stamp($files['program/packages/server/Updates.php'], $version, null, null);
+    $files = $change === null ? $files : $change($files);
+    $list = Integrity::listOf($files['program/checksums.json']);
+    $home = [];
+    foreach ($files as $name => $bytes) {
+        if (str_starts_with($name, 'program/') && $name !== 'program/checksums.json') {
+            $home[substr($name, 8)] = hash('sha256', $bytes);
+        }
+    }
+    ksort($home, SORT_STRING);
+    $list['home'] = $home;
+    $list['public']['index.php']['sha256'] = hash('sha256', Integrity::homeLine($files['public/index.php']));
+    $list['public']['.htaccess']['sha256'] = hash('sha256', (string) Integrity::block($files['public/.htaccess']));
+    $files['program/checksums.json'] = Integrity::listJson($list);
+    $files = $afterList === null ? $files : $afterList($files);
+    $zip ??= Zip::build(array_map(static fn (string $n): array => [$n, $files[$n]], array_keys($files)), time());
+    $manifest = $more + ['wge' => 'update', 'v' => 1, 'version' => $version, 'package' => Updates::packageName($version), 'sha256' => hash('sha256', $zip), 'bytes' => strlen($zip),
+        'checksums' => hash('sha256', $files['program/checksums.json']), 'minPhp' => '8.3.0', 'made' => '2026-12-11T00:00:00Z', 'security' => false];
+    return [sign($fx, $manifest), $zip];
+}
+
+/** A copy of the pristine kit for one case: [kit folder (the copy), WebGenEngine's folder, public folder, data folder]. */
+function freshKit(array $fx, string $name): array
+{
+    $dir = "{$fx['tmp']}/cases/{$name}-" . bin2hex(random_bytes(3));
+    copyAll($fx['kit'], $dir);
+    $homes = glob("{$dir}/wge-*", GLOB_ONLYDIR) ?: [];
+    $home = $homes[0];
+    mkdir("{$dir}/site", 0775, true);
+    file_put_contents("{$home}/settings.php", "<?php\nreturn ['editorUrl' => 'http://127.0.0.1:8792/', 'siteUrl' => 'http://127.0.0.1:8793/', 'siteDir' => __DIR__ . '/../site', 'secondFactor' => 'optional', 'timeZone' => 'Asia/Tokyo', 'backups' => true, 'autoUpdate' => 'patch'];\n");
+    return [$dir, $home, "{$dir}/public", "{$home}/data"];
+}
+
+/** The program index.php names now (its one line). */
+function programOf(string $public): string
+{
+    preg_match('/^\$home = __DIR__ \. \'([^\']*)\';$/m', (string) file_get_contents("{$public}/index.php"), $m);
+    return (string) realpath($public . ($m[1] ?? '/nowhere'));
+}
+
+/** An Updates for a kit, in this process, as the entry makes it (the tests' keys and server). */
+function updatesFor(array $fx, string $home, string $public, string $data, array $more = []): Updates
+{
+    $db = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
+    $backups = new Backups($db, $data, dirname($home) . '/site', deny: Htaccess::denyAll());
+    $program = programOf($public);
+    return new Updates(...($more + [
+        'kit' => $home,
+        'program' => $program,
+        'index' => "{$public}/index.php",
+        'data' => $data,
+        'policy' => 'patch',
+        'keys' => $fx['keys'],
+        'source' => $fx['source'],
+        'backups' => $backups,
+        'php' => PHP_BINARY,
+        'version' => $program === realpath($home) ? Updates::VERSION : preg_replace('/-[0-9a-f]{8}$/D', '', basename($program)),
+    ]));
+}
+
+function stateOf(string $data): array
+{
+    return json_decode((string) @file_get_contents("{$data}/updates/state.json"), true) ?? [];
+}
+
+/** The newest cron run's record of a kit. */
+function lastReport(string $data): array
+{
+    $db = new PDO('sqlite:' . $data . '/wge.sqlite');
+    return json_decode((string) $db->query('SELECT report FROM cron_runs ORDER BY rowid DESC LIMIT 1')->fetchColumn(), true) ?? [];
+}
+
+/** The kit's own entry, as cron and the operator run it ($ini: PHP's settings for the run): [exit, out and err]. */
+function entry(string $public, array $args, array $ini = []): array
+{
+    $d = [];
+    foreach ($ini as $k => $v) {
+        array_push($d, '-d', "{$k}={$v}");
+    }
+    [$code, $out, $err] = runPhp([...$d, "{$public}/index.php", ...$args]);
+    return [$code, trim($out . $err)];
+}
+
+/** A kit switched to the newest release through its own entry (--update), then kept (cron, the trial's start set back, cron). */
+function updateTo(string $public, string $data): void
+{
+    [$code, $said] = entry($public, ['--update']);
+    if ($code !== 0) {
+        throw new RuntimeException('--update: ' . $said);
+    }
+    entry($public, ['--cron']);
+    $state = stateOf($data);
+    $state['trial']['since'] = (int) ($state['trial']['since'] ?? 0) - Updates::TRIAL_MS - 60_000;
+    put("{$data}/updates/state.json", json_encode($state));
+    entry($public, ['--cron']);
+}
+
+/** A line put in the kit's own list (as made, never signed). */
+function addToKitList(string $home, string $rel, string $bytes): void
+{
+    $list = json_decode((string) file_get_contents("{$home}/checksums.json"), true);
+    $list['home'][$rel] = hash('sha256', $bytes);
+    file_put_contents("{$home}/checksums.json", Integrity::listJson($list));
+}
+
+function versionFolders(string $home): array
+{
+    return is_dir("{$home}/versions") ? array_values(array_filter(scandir("{$home}/versions") ?: [], static fn (string $n): bool => $n !== '.' && $n !== '..')) : [];
+}
+
+/** The files found by the check of a kit (with the version running), as "scope:path:kind[:what]". */
+function found(array $fx, string $home, string $public, string $data): array
+{
+    $program = programOf($public);
+    $integrity = new Integrity($home, $public, $data, dirname($home) . '/site', program: $program === realpath($home) ? null : $program,
+        signed: static fn (string $folder, string $list): ?bool => Updates::listSigned($folder, $list, $fx['keys']));
+    $checked = $integrity->check('screen');
+    $out = array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'] . (isset($f['what']) ? ':' . $f['what'] : ''), $checked['findings'] ?? []);
+    sort($out);
+    return $out;
+}
+
+/**
+ * The files found by cron's own check of a kit, as the entry makes it (its last check dated long ago,
+ * so that the run checks again; the check runs before the updates' step), as found() says them.
+ */
+function cronFound(string $public, string $data): array
+{
+    $file = "{$data}/" . Integrity::STATE_FILE;
+    $last = json_decode((string) @file_get_contents($file), true);
+    if (is_array($last)) {
+        $last['at'] = 0;
+        put($file, json_encode($last));
+    }
+    entry($public, ['--cron']);
+    $kept = json_decode((string) @file_get_contents($file), true);
+    $out = array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'] . (isset($f['what']) ? ':' . $f['what'] : ''), is_array($kept['findings'] ?? null) ? $kept['findings'] : []);
+    sort($out);
+    return $out;
+}
+
+// ------------------------------------------------- the main checks (the mutants run these too)
+
+/**
+ * The checks each mutant of Updates.php must fail one of: the signature, the package's SHA-256, a
+ * version not newer, a file not as the list says, a version whose self-check fails.
+ */
+function mainChecks(array $fx): void
+{
+    // 1. A manifest changed after it was signed.
+    $signed = (string) file_get_contents($fx['releases']['0.1.1'] . '/wge-update.json');
+    $outer = json_decode($signed, true);
+    $outer['manifest'] = str_replace('"minPhp": "8.3.0"', '"minPhp": "8.2.0"', $outer['manifest']);
+    check(Updates::open(json_encode($outer), $fx['keys'])[1] === 'signature', 'main 1: a manifest changed after it was signed is refused (signature)');
+
+    // 2. The package's bytes are not those the manifest names: here the same files zipped on another
+    // day (as long, as sound, as the list says; only its SHA-256 tells it from the release's).
+    [, $home, $public, $data] = freshKit($fx, 'main-hash');
+    $index = (string) file_get_contents("{$public}/index.php");
+    $zip = (string) file_get_contents($fx['releases']['0.1.1'] . '/' . Updates::packageName('0.1.1'));
+    $files = [];
+    foreach (Zip::read($zip) as $e) {
+        if (!$e['dir']) {
+            $files[] = [$e['name'], Zip::extract($zip, $e)];
+        }
+    }
+    $other = Zip::build($files, 1_500_000_000);
+    check(strlen($other) === strlen($zip) && $other !== $zip, 'main 2: the other zip is as long as the release\'s');
+    publish($fx, $signed, Updates::packageName('0.1.1'), $other);
+    $u = updatesFor($fx, $home, $public, $data);
+    $u->check('test');
+    $done = $u->apply();
+    // Not what the manifest names: taken for a transfer gone wrong, tried again later (review 2026-12-11, 5).
+    check(($done['reason'] ?? null) === 'transfer' && !isset(stateOf($data)['failed']['0.1.1']) && file_get_contents("{$public}/index.php") === $index && versionFolders($home) === [], 'main 2: a package that is not the one the manifest names is refused, nothing switched nor left: ' . json_encode($done));
+
+    // 3. An older release, validly signed (offered again): never switched to.
+    [, $home, $public, $data] = freshKit($fx, 'main-older');
+    $index = (string) file_get_contents("{$public}/index.php");
+    publishRelease($fx, '0.0.9');
+    $u = updatesFor($fx, $home, $public, $data);
+    $checked = $u->check('test');
+    $done = $u->apply();
+    check($checked['ok'] === true && ($done['reason'] ?? null) === 'up-to-date' && file_get_contents("{$public}/index.php") === $index && versionFolders($home) === [], 'main 3: an older release is not switched to: ' . json_encode($done));
+    publishRelease($fx, '0.1.1');
+    $u->check('test');
+    publishRelease($fx, '0.0.9');
+    check(($u->check('test')['reason'] ?? null) === 'older' && (stateOf($data)['latest']['version'] ?? null) === '0.1.1', 'main 3: after 0.1.1 was seen, 0.0.9 offered is said older, and 0.1.1 stays the newest known');
+
+    // 4. A file in the package that is not as its list says (the list and the manifest left as they were).
+    [, $home, $public, $data] = freshKit($fx, 'main-list');
+    $index = (string) file_get_contents("{$public}/index.php");
+    [$s, $zip] = repack($fx, '0.1.4', null, static function (array $files): array {
+        $files['program/packages/server/Blog.php'] .= "\n// a line the list does not know\n";
+        return $files;
+    });
+    publish($fx, $s, Updates::packageName('0.1.4'), $zip);
+    $u = updatesFor($fx, $home, $public, $data);
+    $u->check('test');
+    $done = $u->apply();
+    check(($done['reason'] ?? null) === 'package-hash' && file_get_contents("{$public}/index.php") === $index && versionFolders($home) === [], 'main 4: a file not as the signed list says is refused: ' . json_encode($done));
+
+    // 5. A version whose self-check fails (a PHP file it cannot parse): not switched to.
+    [, $home, $public, $data] = freshKit($fx, 'main-selfcheck');
+    $index = (string) file_get_contents("{$public}/index.php");
+    [$s, $zip] = repack($fx, '0.1.2', static function (array $files): array {
+        $files['program/packages/server/Blog.php'] = "<?php\nthis is not PHP(\n";
+        return $files;
+    });
+    publish($fx, $s, Updates::packageName('0.1.2'), $zip);
+    $u = updatesFor($fx, $home, $public, $data);
+    $u->check('test');
+    $done = $u->apply();
+    check(($done['reason'] ?? null) === 'self-check' && str_contains((string) ($done['output'] ?? ''), 'syntax error') && !str_contains((string) ($done['output'] ?? ''), $fx['tmp'])
+        && file_get_contents("{$public}/index.php") === $index && versionFolders($home) === [], 'main 5: a version whose self-check fails is not switched to, nothing left, the output without the server\'s paths: ' . json_encode($done));
+}
+
+// ------------------------------------------------- a mutant: the main checks only
+
+if ($mutant !== null) {
+    $fx = json_decode((string) file_get_contents($mutant[1]), true);
+    $stop = serve($fx['port'], "{$fx['tmp']}/server/router.php");
+    try {
+        mainChecks($fx);
+    } catch (Throwable $e) {
+        $failures[] = 'threw: ' . $e->getMessage();
+    } finally {
+        $stop();
+    }
+    echo count($failures) === 0 ? "the mutant passed every main check\n" : implode("\n", $failures) . "\n";
+    exit(count($failures) === 0 ? 0 : 1);
+}
+
+$packages = dirname(__DIR__);
+$tools = dirname(__DIR__, 2) . '/tools';
+$tmp = sys_get_temp_dir() . '/wge-update-' . bin2hex(random_bytes(4));
+register_shutdown_function(static fn () => Updates::removeTree($tmp));
+
+// ------------------------------------------------- part 1: signatures (PHP's sodium, and the bundled implementation)
+
+check(function_exists('sodium_crypto_sign_verify_detached'), 'this PHP has sodium (the tests sign with it)');
+// RFC 8032 §7.1, tests 1 to 3: the public key, the message and the signature.
+$vectors = [
+    ['d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a', '', 'e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b'],
+    ['3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c', '72', '92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00'],
+    ['fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025', 'af82', '6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a'],
+];
+foreach ($vectors as $i => [$pk, $msg, $sig]) {
+    [$pk, $msg, $sig] = [hex2bin($pk), hex2bin($msg), hex2bin($sig)];
+    $bad = $sig;
+    $bad[10] = chr(ord($bad[10]) ^ 1);
+    foreach ([true, false] as $native) {
+        $way = $native ? 'sodium' : 'the bundled one';
+        check(Updates::verify($sig, $msg, $pk, $native), "RFC 8032 test " . ($i + 1) . " with {$way}");
+        check(!Updates::verify($bad, $msg, $pk, $native) && !Updates::verify($sig, $msg . 'x', $pk, $native), "and with a bit changed, or more message, not ({$way})");
+    }
+}
+// Random keys and messages: the bundled check says what sodium says, the good and the changed.
+$agree = 0;
+$tried = 0;
+for ($i = 0; $i < 60; $i++) {
+    $pair = sodium_crypto_sign_keypair();
+    $length = random_int(0, 300);
+    $msg = $length === 0 ? '' : random_bytes($length);
+    $sig = sodium_crypto_sign_detached($msg, sodium_crypto_sign_secretkey($pair));
+    $pk = sodium_crypto_sign_publickey($pair);
+    $other = sodium_crypto_sign_publickey(sodium_crypto_sign_keypair());
+    $flip = $sig;
+    $at = random_int(0, 63);
+    $flip[$at] = chr(ord($flip[$at]) ^ (1 << random_int(0, 7)));
+    foreach ([[$sig, $pk], [$flip, $pk], [$sig, $other]] as [$s, $k]) {
+        $tried++;
+        $agree += (int) (Updates::verify($s, $msg, $k, true) === Updates::verify($s, $msg, $k, false));
+    }
+}
+check($agree === $tried, "the bundled implementation agrees with sodium on {$tried} signatures (good, changed, another key): {$agree}");
+// A signature whose S is S + L (the same point, another number): both refuse it (no second form of one signature).
+$pair = sodium_crypto_sign_keypair();
+$sig = sodium_crypto_sign_detached('m', sodium_crypto_sign_secretkey($pair));
+// L, the group's order, little-endian; S + L byte by byte (S < L, so the sum fits in 32 bytes).
+$order = hex2bin('edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010');
+$sum = '';
+$carry = 0;
+for ($i = 0; $i < 32; $i++) {
+    $v = ord($sig[32 + $i]) + ord($order[$i]) + $carry;
+    $sum .= chr($v & 0xFF);
+    $carry = $v >> 8;
+}
+$plusL = substr($sig, 0, 32) . $sum;
+check(!Updates::verify($plusL, 'm', sodium_crypto_sign_publickey($pair), true) && !Updates::verify($plusL, 'm', sodium_crypto_sign_publickey($pair), false), 'S + L is refused by both (no malleable signature)');
+check(!Updates::verify(str_repeat("\0", 64), 'm', str_repeat("\0", 32), false) && !Updates::verify('short', 'm', sodium_crypto_sign_publickey($pair), false), 'a key of all zeros, a short signature: not good, nothing thrown');
+// The bundled files are enough by themselves: the check above loaded only them (no other class of sodium_compat).
+check(class_exists('ParagonIE_Sodium_Core_Ed25519', false) && !class_exists('ParagonIE_Sodium_Crypto', false) && !class_exists('ParagonIE_Sodium_File', false), 'the bundled check ran without sodium_compat\'s other classes');
+$defined = [];
+$named = [];
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("{$packages}/sodium-compat/src", FilesystemIterator::SKIP_DOTS)) as $file) {
+    $code = (string) file_get_contents((string) $file);
+    preg_match_all('/^(?:abstract |final )?class (\w+)/m', $code, $m);
+    $defined = [...$defined, ...$m[1]];
+    preg_match_all('/\b(ParagonIE_Sodium_\w+)/', $code, $m);
+    $named = [...$named, ...$m[1]];
+}
+check(count($defined) === 12 && in_array('ParagonIE_Sodium_Core_Ed25519', $defined, true), '12 classes bundled: ' . implode(', ', $defined));
+// Those the check's own way names (Ed25519::verify_detached) are all bundled; the rest of the way is
+// the random signatures above, which loaded none of the others (a class not there would have stopped it).
+$way = (string) file_get_contents("{$packages}/sodium-compat/src/Core/Ed25519.php");
+preg_match('/public static function verify_detached\(.*?\n    \}\n/s', $way, $m);
+preg_match_all('/\b(ParagonIE_Sodium_\w+)/', $m[0] ?? '', $calls);
+check(($m[0] ?? '') !== '' && array_diff(array_unique($calls[1]), $defined) === [], 'verify_detached names only bundled classes: ' . implode(', ', array_unique($calls[1])));
+// The bundled files are sodium_compat 2.6.4's, as they are (updates.md §3).
+$expected = [
+    'LICENSE' => 'b35a4f2b87ebdd34df68b93b69a56126090bd981a0e81cbd28ce1e791fb147d0', 'src/Compat.php' => '3920a2c1be51c2f8596c69dea8b06053700b57cafdbbe26f38bc575ba583da1a',
+    'src/Core/Curve25519.php' => '5dbb56e10fd798ea4c11e9515c7c133443684fc4a756813d7abb2d935c61a284', 'src/Core/Curve25519/Fe.php' => '79eab28ce6a97a5c04b4cf6f811461f5ae709e559b300a374488947947c642e1',
+    'src/Core/Curve25519/Ge/Cached.php' => '84c7683427f9e50f76765a790cce618f2319a67a2897379f096accd3107d2bce', 'src/Core/Curve25519/Ge/P1p1.php' => '10263ed59bda6fa5d048196f34d5203ac5aec07c8ea92d46ca888558843ea888',
+    'src/Core/Curve25519/Ge/P2.php' => 'cb212f39cb12ba05f9889b01f046e031d80569a71d055cd82c145b95e790f5d1', 'src/Core/Curve25519/Ge/P3.php' => 'ce3b805f55ad5c4b935f674d11a42ee91bed482dcc917f88d4cdbbbde0224713',
+    'src/Core/Curve25519/Ge/Precomp.php' => '28c09693953528662e4744dde4767ffcfbb5f63d9bdfd2cd1152afc846e3d0d4', 'src/Core/Curve25519/H.php' => '4d86e2ca6e573e993fadffb0be2a14929851ee6ffd78995e2be795b8fd1d6d69',
+    'src/Core/Ed25519.php' => 'ec5561028ce3bdfb0a308dc731632d2107d8c1369431b2bdbf108d452c28caf3', 'src/Core/Util.php' => '93245d51f38f6d69d29667eca8b28f9064345e4307629c36fe0663771f1b351c',
+    'src/SodiumException.php' => '03429931c198e30819fc936bb0359146d5a1d2919bfdf179ac13cf33806f8d52',
+];
+check(hashesOf("{$packages}/sodium-compat") === $expected, 'the 13 bundled files are sodium_compat v2.6.4\'s, byte for byte');
+
+// ------------------------------------------------- part 2: the signed manifest, stamping, where the kit is
+
+$fx = fixture($tmp, $tools);
+$s011 = (string) file_get_contents($fx['releases']['0.1.1'] . '/wge-update.json');
+[$m, $why] = Updates::open($s011, $fx['keys']);
+check($why === null && $m['version'] === '0.1.1' && $m['key'] === 'test-a' && $m['minPhp'] === '8.3.0' && $m['bytes'] === filesize($fx['releases']['0.1.1'] . '/' . Updates::packageName('0.1.1'))
+    && $m['sha256'] === hash_file('sha256', $fx['releases']['0.1.1'] . '/' . Updates::packageName('0.1.1')), 'build-update\'s manifest opens with the kit\'s keys and names its package: ' . json_encode($m));
+check(Updates::open($s011, $fx['keys'], false)[0] === $m, 'the same with the bundled implementation');
+check(Updates::open((string) file_get_contents($fx['releases']['0.2.0'] . '/wge-update.json'), $fx['keys'])[0]['key'] === 'test-b', 'a release signed by the second key opens too (a key replacing another)');
+check(Updates::open($s011, ['test-b' => $fx['keys']['test-b']])[1] === 'signature' && Updates::open($s011, [])[1] === 'not-ready', 'not with another key; with no key at all, nothing is opened (not ready)');
+$base = ['wge' => 'update', 'v' => 1, 'version' => '0.3.0', 'package' => 'wge-update-0.3.0.zip', 'sha256' => str_repeat('a', 64), 'bytes' => 10, 'checksums' => str_repeat('b', 64), 'minPhp' => '8.3.0', 'made' => '2026-12-11T00:00:00Z', 'security' => false];
+check(Updates::open(sign($fx, $base), $fx['keys'])[0]['version'] === '0.3.0', 'a manifest signed here opens');
+check(Updates::open(sign($fx, $base, ['test-x']), $fx['keys'])[1] === 'signature', 'one signed by a key the kit does not trust: signature');
+check(Updates::open(sign($fx, $base, ['test-x', 'test-b']), $fx['keys'])[0]['key'] === 'test-b', 'of two signatures, the one by a trusted key counts');
+check(Updates::open(sign($fx, $base, ['test-a'], ''), $fx['keys'])[1] === 'signature', 'a signature of the manifest alone (not "for an update"): signature');
+foreach ([
+    'another package name' => ['package' => 'evil.zip'], 'a version of another shape' => ['version' => '1.2', 'package' => 'wge-update-1.2.zip'], 'a leading zero' => ['version' => '01.2.3', 'package' => 'wge-update-01.2.3.zip'],
+    'bytes past the limit' => ['bytes' => Zip::LIMITS['bytes'] + 1], 'no SHA-256' => ['sha256' => 'x'], 'minPhp of another shape' => ['minPhp' => '8'], 'security not a bool' => ['security' => 'yes'], 'another format' => ['v' => 2],
+] as $what => $change) {
+    check(Updates::open(sign($fx, $change + $base), $fx['keys'])[1] === 'manifest-broken', "signed, but {$what}: manifest-broken");
+}
+$outer = json_decode(sign($fx, $base), true);
+check(Updates::open(json_encode(['signatures' => array_fill(0, 9, $outer['signatures'][0])] + $outer), $fx['keys'])[1] === 'manifest-broken' && Updates::open('{"wge":"update-signed"', $fx['keys'])[1] === 'manifest-broken'
+    && Updates::open(str_repeat(' ', Updates::MANIFEST_BYTES + 1), $fx['keys'])[1] === 'manifest-broken', 'nine signatures, a broken file, a too long one: manifest-broken');
+// Stamping: the version, the keys and the releases' address, each line once.
+$code = (string) file_get_contents(__DIR__ . '/Updates.php');
+$stamped = Updates::stamp($code, '9.8.7', ['k1' => $fx['keys']['test-a']], 'https://example.com/r');
+check(str_contains($stamped, "public const VERSION = '9.8.7';") && str_contains($stamped, "public const KEYS = ['k1' => '{$fx['keys']['test-a']}'];") && str_contains($stamped, "public const SOURCE = 'https://example.com/r';")
+    && substr_count($stamped, "\n") === substr_count($code, "\n"), 'stamping writes the three lines and nothing else');
+$threw = false;
+try {
+    Updates::stamp(str_replace('public const KEYS', 'public const OTHER', $code), null, [], null);
+} catch (RuntimeException) {
+    $threw = true;
+}
+check($threw && Updates::KEYS === [] && Updates::SOURCE === 'https://github.com/MasterMk2/WebGenEngine/releases', 'a line that is not there: refused; the repository has no release key yet, and GitHub\'s address');
+// Where settings.php and the data are, for a version's folder.
+check(Updates::kitOf($fx['kit'] . '/x') === $fx['kit'] . '/x', 'a folder that is not a version: itself');
+
+// ------------------------------------------------- part 3: the kit and the package as made
+
+$homes = glob("{$fx['kit']}/wge-*", GLOB_ONLYDIR) ?: [];
+$pristineHome = $homes[0];
+check(is_file("{$pristineHome}/packages/server/Updates.php") && hashesOf("{$pristineHome}/packages/sodium-compat") === $expected, 'the kit has Updates.php and the bundled files');
+$kitList = Integrity::listOf((string) file_get_contents("{$pristineHome}/checksums.json"));
+check(isset($kitList['home']['packages/server/Updates.php'], $kitList['home']['packages/sodium-compat/src/Core/Ed25519.php'], $kitList['home']['packages/sodium-compat/LICENSE']), 'and its list has them');
+check(str_contains((string) file_get_contents("{$pristineHome}/packages/server/Updates.php"), "'test-a' => '{$fx['keys']['test-a']}'") && str_contains((string) file_get_contents("{$pristineHome}/settings.php"), "'autoUpdate' => 'patch',"), 'the test kit trusts the test keys; settings.php says autoUpdate');
+$zipBytes = (string) file_get_contents($fx['releases']['0.1.1'] . '/' . Updates::packageName('0.1.1'));
+$names = array_column(array_filter(Zip::read($zipBytes), static fn (array $e): bool => !$e['dir']), 'name');
+check(in_array('program/packages/server/Updates.php', $names, true) && in_array('program/checksums.json', $names, true) && in_array('public/index.php', $names, true)
+    && !in_array('program/settings.php', $names, true) && array_filter($names, static fn (string $n): bool => str_starts_with($n, 'program/data/')) === [], 'the package: the program, its list and the public folder\'s two; no settings.php, no data');
+$pList = null;
+foreach (Zip::read($zipBytes) as $e) {
+    if ($e['name'] === 'program/checksums.json') {
+        $pList = Zip::extract($zipBytes, $e);
+    }
+    if ($e['name'] === 'program/packages/server/Updates.php') {
+        check(str_contains(Zip::extract($zipBytes, $e), "public const VERSION = '0.1.1';"), 'the package\'s Updates.php says its version');
+    }
+}
+check($pList !== null && hash('sha256', $pList) === $m['checksums'], 'the manifest names the package\'s list by its SHA-256');
+// The key that signs must be one the new version keeps (else it could not check its own list).
+[$code, $out, $err] = runPhp(["{$tools}/build-update.php", "{$tmp}/releases/x", '--version=0.1.9', "--key={$tmp}/keys/test-x.secret", "--update-keys={$tmp}/keys/trusted.txt"]);
+check($code === 1 && str_contains($err, 'not among the new version\'s own keys') && !is_dir("{$tmp}/releases/x") && !str_contains($out . $err, $fx['secret']['test-x']), 'build-update refuses a key the new version does not trust, and never prints a secret key');
+[$code, $out] = runPhp(["{$tools}/build-update.php", "--make-key={$tmp}/keys/made.secret", '--name=made-1']);
+check($code === 0 && preg_match('#^made-1 [A-Za-z0-9+/]{43}=\n$#D', $out) === 1 && (fileperms("{$tmp}/keys/made.secret") & 0o777) === 0o600 && !str_contains($out, (string) file_get_contents("{$tmp}/keys/made.secret")),
+    '--make-key writes the secret key for its owner alone, and prints the public key only');
+[$code] = runPhp(["{$tools}/build-update.php", "--make-key={$tmp}/keys/made.secret", '--name=made-1']);
+check($code === 1, 'and never over a file that is there');
+
+$stop = serve($fx['port'], "{$tmp}/server/router.php");
+register_shutdown_function($stop);
+
+// ------------------------------------------------- part 4: not ready (no release key), off, manual
+
+$bareKit = "{$tmp}/bare";
+runPhp(["{$tools}/build-rental.php", $bareKit]);
+$bareHome = (glob("{$bareKit}/wge-*", GLOB_ONLYDIR) ?: [])[0];
+mkdir("{$bareKit}/site");
+file_put_contents("{$bareHome}/settings.php", "<?php\nreturn ['editorUrl' => 'http://127.0.0.1:8792/', 'siteUrl' => 'http://127.0.0.1:8793/', 'siteDir' => __DIR__ . '/../site', 'secondFactor' => 'optional'];\n");
+@unlink("{$tmp}/server/requests.log");
+publishRelease($fx, '0.1.1');
+[$code, $out, $err] = runPhp(["{$bareKit}/public/index.php", '--cron']);
+check($code === 0 && $out === '' && $err === '' && !isset(lastReport("{$bareHome}/data")['update']) && !is_file("{$tmp}/server/requests.log") && !is_dir("{$bareHome}/data/updates"), "a kit without a release key: cron fetches nothing, writes nothing ({$code} {$err})");
+[$code, , $err] = runPhp(["{$bareKit}/public/index.php", '--update']);
+check($code === 1 && str_contains($err, 'not-ready'), '--update says it is not ready: ' . $err);
+$bare = new Updates($bareHome, $bareHome, "{$bareKit}/public/index.php", "{$bareHome}/data");
+check($bare->status()['state'] === 'not-ready' && $bare->item()['level'] === 'notice' && $bare->handle('POST', '/api/updates/check', '{}', 'admin')[0] === 409, 'the screen and the security status say not ready');
+// off: never looked for, not even by an admin's "check"; manual: looked for, never switched to by itself.
+[, $home, $public, $data] = freshKit($fx, 'off');
+$off = updatesFor($fx, $home, $public, $data, ['policy' => 'off']);
+check($off->cronStep() === [] && !is_file("{$tmp}/server/requests.log") && $off->check('screen')['reason'] === 'off' && $off->status()['state'] === 'off' && $off->handle('POST', '/api/updates/apply', '{"version":"0.1.1"}', 'admin')[1]['reason'] === 'off', 'autoUpdate off: nothing fetched, the screen says so');
+$manual = updatesFor($fx, $home, $public, $data, ['policy' => 'manual']);
+$step = $manual->cronStep();
+check(($step['update']['checked'] ?? null) === 'ok' && !isset($step['update']['applied']) && $manual->status()['state'] === 'available' && $manual->item()['level'] === 'notice' && versionFolders($home) === [], 'manual: found, waiting for an admin: ' . json_encode($step));
+
+// ------------------------------------------------- part 5: a patch release by itself, its trial, kept
+
+[$kitDir, $home, $public, $data] = freshKit($fx, 'patch');
+$kitBefore = hashesOf($home);
+$indexBefore = (string) file_get_contents("{$public}/index.php");
+publishRelease($fx, '0.1.1');
+@unlink("{$tmp}/server/requests.log");
+[$code, $out, $err] = runPhp(["{$public}/index.php", '--cron']);
+$report = lastReport($data);
+$program = programOf($public);
+$folder = basename($program);
+check($code === 0 && $out === '' && $err === '' && ($report['update']['checked'] ?? null) === 'ok' && ($report['update']['applied']['ok'] ?? null) === true && preg_match('/^0\.1\.1-[0-9a-f]{8}$/D', $folder) === 1,
+    "cron finds 0.1.1 and switches to it ({$code} {$out}{$err}): " . json_encode($report['update'] ?? null));
+check((string) file_get_contents("{$tmp}/server/requests.log") === "/releases/latest/download/wge-update.json\n/assets/latest.json\n/releases/download/v0.1.1/wge-update-0.1.1.zip\n/assets/wge-update-0.1.1.zip\n", 'through GitHub\'s two addresses and their redirects: ' . @file_get_contents("{$tmp}/server/requests.log"));
+$indexNow = (string) file_get_contents("{$public}/index.php");
+check(str_contains($indexNow, "\$home = __DIR__ . '/../" . basename($home) . "/versions/{$folder}';") && Integrity::homeLine($indexNow) === Integrity::homeLine($indexBefore), 'index.php names the new folder, from beside it, and is otherwise the same');
+check(is_file("{$program}/trial.json") && is_file("{$program}/before.json") && is_file("{$program}/wge-update.json") && json_decode((string) file_get_contents("{$program}/before.json"), true)['index'] === $indexBefore, 'the new folder has the trial, what to put back (index.php as it was) and the signed manifest');
+$after = hashesOf($home);
+foreach (array_keys($after) as $rel) {
+    if (str_starts_with($rel, 'versions/') || str_starts_with($rel, 'data/')) {
+        unset($after[$rel]);
+    }
+}
+check(array_diff_key($kitBefore, ['data/.htaccess' => 1]) === array_diff_key($after, ['data/.htaccess' => 1]), 'the program running was not written: WebGenEngine\'s folder as it was (settings.php, the list, every file), but for the data and versions/');
+$state = stateOf($data);
+check(($state['trial']['checked'] ?? null) === 'before' && preg_match('/-update$/', (string) $state['trial']['backup']) === 1 && is_dir("{$data}/backups/{$state['trial']['backup']}") && array_column($state['history'], 'event') === ['found', 'applied'], 'tried before the switch, a backup taken for it, told in the history: ' . json_encode($state));
+check(glob("{$data}/updates/check-*") === [] && glob("{$public}/.wge-index-*") === [], 'nothing left of the self-check nor of writing index.php');
+check(found($fx, $home, $public, $data) === [], 'the files check: the new version by its own (signed) list, the kit as made by its own: ' . json_encode(found($fx, $home, $public, $data)));
+// The next cron run is the new version's: its self-check again, through index.php as it is.
+[$code, , $err] = runPhp(["{$public}/index.php", '--cron']);
+$report = lastReport($data);
+check($code === 0 && ($report['update'] ?? null) === ['ok' => true, 'trial' => '0.1.1'] && (stateOf($data)['trial']['checked'] ?? null) === 'after', "the version on trial checks itself again: " . json_encode($report['update'] ?? null) . $err);
+// The files checked by cron itself (through the entry, with the keys written in the kit's code), the
+// new version running: nothing found; its signed manifest moved away: said (and put back).
+@unlink("{$data}/integrity.json");
+runPhp(["{$public}/index.php", '--cron']);
+$entryCheck = lastReport($data)['integrity'] ?? null;
+rename("{$program}/wge-update.json", "{$tmp}/manifest-aside.json");
+@unlink("{$data}/integrity.json");
+runPhp(["{$public}/index.php", '--cron']);
+$entryCheck2 = lastReport($data)['integrity'] ?? null;
+$entryFound = array_column(json_decode((string) file_get_contents("{$data}/integrity.json"), true)['findings'] ?? [], 'kind', 'path');
+rename("{$tmp}/manifest-aside.json", "{$program}/wge-update.json");
+check($entryCheck === ['findings' => 0] && $entryCheck2 === ['findings' => 1] && ($entryFound["versions/{$folder}/checksums.json"] ?? null) === 'list-broken',
+    'cron\'s own check of the files, through the entry: the new version by its signed list, nothing found; its manifest moved away, said: ' . json_encode([$entryCheck, $entryCheck2, $entryFound]));
+[$status, $body] = [0, ''];
+$stopWeb = serve(8792, "{$public}/index.php");
+[$status] = fetchFrom('http://127.0.0.1:8792/api/ping');
+$stopWeb();
+check($status === 401 && is_file("{$program}/trial.json"), "the web runs the new version (ping {$status})");
+// Kept once TRIAL_MS has passed (the trial's start set back here, as if ten minutes went by).
+$state = stateOf($data);
+$state['trial']['since'] -= Updates::TRIAL_MS + 1000;
+put("{$data}/updates/state.json", json_encode($state));
+[$code] = runPhp(["{$public}/index.php", '--cron']);
+$report = lastReport($data);
+check($code === 0 && ($report['update']['kept'] ?? null) === '0.1.1' && !is_file("{$program}/trial.json") && is_file("{$program}/before.json") && array_key_exists('trial', stateOf($data)) && stateOf($data)['trial'] === null
+    && array_column(stateOf($data)['history'], 'event') === ['found', 'applied', 'kept'], 'kept: no trial any more, the way back kept: ' . json_encode($report['update'] ?? null) . json_encode(array_column(stateOf($data)['history'], 'event')));
+$u = updatesFor($fx, $home, $public, $data);
+$item = $u->item();
+check($u->status()['state'] === 'current' && $u->status()['previous'] === ['version' => '0.1.0'] && $item === ['id' => 'updates', 'level' => 'ok', 'state' => 'current', 'version' => '0.1.1', 'policy' => 'patch', 'latest' => '0.1.1', 'okAt' => $item['okAt'], 'reason' => null, 'now' => $item['now']] && is_int($item['okAt']), 'the screen: up to date, 0.1.0 before it: ' . json_encode($item));
+// The files check under the new version: changed, strangers, and its list rewritten to hide a change.
+put("{$program}/packages/server/x.php", '<?php');
+file_put_contents("{$program}/packages/server/Blog.php", "\n", FILE_APPEND);
+check(found($fx, $home, $public, $data) === ["home:versions/{$folder}/packages/server/Blog.php:changed", "home:versions/{$folder}/packages/server/x.php:unknown:script"], 'under the new version, a change and a stranger in its folder are found: ' . json_encode(found($fx, $home, $public, $data)));
+$listBefore = (string) file_get_contents("{$program}/checksums.json");
+$forged = Integrity::listOf($listBefore);
+$forged['home']['packages/server/Blog.php'] = hash_file('sha256', "{$program}/packages/server/Blog.php");
+$forged['home']['packages/server/x.php'] = hash('sha256', '<?php');
+file_put_contents("{$program}/checksums.json", Integrity::listJson($forged));
+check(found($fx, $home, $public, $data) === ["home:versions/{$folder}/checksums.json:list-broken:signature"], 'the list rewritten to hide them: it is not the one the signed manifest names (security-status.md §10 the 2): ' . json_encode(found($fx, $home, $public, $data)));
+// The same with the signed manifest taken away too: still said (a version must have one).
+$manifestBefore = (string) file_get_contents("{$program}/wge-update.json");
+unlink("{$program}/wge-update.json");
+check(found($fx, $home, $public, $data) === ["home:versions/{$folder}/checksums.json:list-broken:signature"], 'and with the signed manifest taken away too: still said: ' . json_encode(found($fx, $home, $public, $data)));
+file_put_contents("{$program}/wge-update.json", $manifestBefore);
+file_put_contents("{$program}/checksums.json", $listBefore);
+unlink("{$program}/packages/server/x.php");
+file_put_contents("{$program}/packages/server/Blog.php", substr((string) file_get_contents("{$program}/packages/server/Blog.php"), 0, -1));
+// A folder of versions/ put there by someone, with a list of its own: its list is not taken.
+put("{$home}/versions/x/shell.php", '<?php');
+put("{$home}/versions/x/checksums.json", Integrity::listJson(['wge' => 'checksums', 'v' => 1, 'algorithm' => 'sha256', 'made' => '2026-12-11T00:00:00Z', 'home' => ['shell.php' => hash('sha256', '<?php')], 'public' => []]));
+put("{$home}/versions/9.9.9-00000000/shell.php", '<?php');
+put("{$home}/versions/9.9.9-00000000/checksums.json", Integrity::listJson(['wge' => 'checksums', 'v' => 1, 'algorithm' => 'sha256', 'made' => '2026-12-11T00:00:00Z', 'home' => ['shell.php' => hash('sha256', '<?php')], 'public' => []]));
+$planted = found($fx, $home, $public, $data);
+check(in_array('home:versions/x/shell.php:unknown:script', $planted, true) && in_array('home:versions/9.9.9-00000000/shell.php:unknown:script', $planted, true)
+    && in_array('home:versions/9.9.9-00000000/checksums.json:list-broken:signature', $planted, true), 'a folder put in versions/ with its own list (not a version\'s name, or no signed manifest): its files are strangers: ' . json_encode($planted));
+Updates::removeTree("{$home}/versions/x");
+Updates::removeTree("{$home}/versions/9.9.9-00000000");
+put("{$home}/packages/server/y.php", '<?php');
+check(found($fx, $home, $public, $data) === ['home:packages/server/y.php:unknown:script'], 'the kit as made is checked too, by its own list (a stranger there)');
+unlink("{$home}/packages/server/y.php");
+check(found($fx, $home, $public, $data) === [], 'and all as it was');
+
+// ------------------------------------------------- part 6: a minor release waits for an admin; the way back
+
+publishRelease($fx, '0.2.0');
+$state = stateOf($data);
+$state['checkedAt'] = null;
+put("{$data}/updates/state.json", json_encode($state));
+[$code] = runPhp(["{$public}/index.php", '--cron']);
+$report = lastReport($data);
+$u = updatesFor($fx, $home, $public, $data);
+check(($report['update']['checked'] ?? null) === 'ok' && !isset($report['update']['applied']) && $u->status()['state'] === 'available' && programOf($public) === $program, 'patch: 0.2.0 found, not switched to by itself: ' . json_encode($report['update'] ?? null));
+check($u->handle('POST', '/api/updates/apply', '{"version":"0.2.1"}', 'admin')[1]['reason'] === 'changed' && $u->handle('POST', '/api/updates/apply', '{}', 'admin')[0] === 400, 'an admin asks for the version seen only');
+[$status, $reply] = $u->handle('POST', '/api/updates/apply', '{"version":"0.2.0"}', 'admin');
+check($status === 200 && $reply['state'] === 'applying' && $reply['requested']['by'] === 'admin', 'an admin asks for 0.2.0: cron switches at its next run');
+[$code, , $err] = runPhp(["{$public}/index.php", '--cron']);
+$program2 = programOf($public);
+check($code === 0 && str_starts_with(basename($program2), '0.2.0-') && json_decode((string) file_get_contents("{$program2}/before.json"), true)['dir'] === $program, 'cron switched to 0.2.0, the way back to 0.1.1: ' . $err . json_encode(lastReport($data)['update'] ?? null));
+runPhp(["{$public}/index.php", '--cron']);
+$state = stateOf($data);
+$state['trial']['since'] -= Updates::TRIAL_MS + 1000;
+put("{$data}/updates/state.json", json_encode($state));
+runPhp(["{$public}/index.php", '--cron']);
+check(!is_file("{$program2}/trial.json") && versionFolders($home) === array_values(array_filter([basename($program), basename($program2)])) && found($fx, $home, $public, $data) === [], 'kept: the two last versions stay, the kit as made too; the files check finds nothing: ' . json_encode(versionFolders($home)));
+@unlink("{$data}/integrity.json");
+runPhp(["{$public}/index.php", '--cron']);
+check((lastReport($data)['integrity'] ?? null) === ['findings' => 0], 'and cron\'s own check, through the entry, with the version before kept beside it: nothing found: ' . json_encode(lastReport($data)['integrity'] ?? null));
+// An admin goes back (weighty: the gate asks them to confirm who they are, part 10).
+$u = updatesFor($fx, $home, $public, $data);
+check($u->handle('POST', '/api/updates/rollback', '{"version":"0.1.1"}', 'admin')[1]['reason'] === 'changed', 'the version the admin saw only');
+[$status, $reply] = $u->handle('POST', '/api/updates/rollback', '{"version":"0.2.0"}', 'admin');
+check($status === 200 && programOf($public) === $program && $reply['to'] === '0.1.1' && ($reply['history'][0]['event'] ?? null) === 'reverted' && ($reply['history'][0]['by'] ?? null) === 'admin', 'back to 0.1.1 at once (index.php as it was before 0.2.0): ' . json_encode($reply['history'][0] ?? null));
+[$code] = runPhp(["{$public}/index.php", '--cron']);
+$u = updatesFor($fx, $home, $public, $data);
+check(programOf($public) === $program && $u->status()['state'] === 'failed' && isset($u->status()['failed']->{'0.2.0'}) && $u->item()['reason'] === 'reverted' && $u->item()['level'] === 'notice', 'cron does not switch to it again by itself; the security status says the admin went back from it');
+// The command line goes back too (to the kit as made).
+[$code, $out, $err] = runPhp(["{$public}/index.php", '--rollback']);
+check($code === 0 && $out === "wge: back to 0.1.0\n" && file_get_contents("{$public}/index.php") === $indexBefore, "--rollback: back to 0.1.0, index.php as it was made ({$err})");
+[$code] = runPhp(["{$public}/index.php", '--cron']);
+check($code === 0 && found($fx, $home, $public, $data) === [] && versionFolders($home) === [], 'the kit as made runs again; the versions it does not keep are taken away, the check finds nothing: ' . json_encode(versionFolders($home)));
+
+// ------------------------------------------------- part 7: what is refused, and leaves nothing
+
+mainChecks($fx);
+$refused = static function (string $name, string $signed, ?string $zipName, ?string $zip, array $more = []) use ($fx): array {
+    [, $home, $public, $data] = freshKit($fx, $name);
+    $index = (string) file_get_contents("{$public}/index.php");
+    publish($fx, $signed, $zipName, $zip);
+    $u = updatesFor($fx, $home, $public, $data, $more);
+    $checked = $u->check('test');
+    $done = $checked['ok'] ? $u->apply() : $checked;
+    return [$done, file_get_contents("{$public}/index.php") === $index && versionFolders($home) === [] && glob("{$data}/updates/check-*") === [], $u, $home, $public, $data];
+};
+// A garbage zip, signed and of the right size and SHA-256.
+$garbage = random_bytes(4000);
+[$s] = repack($fx, '0.1.3', null, null, [], $garbage);
+[$done, $clean] = $refused('garbage', $s, Updates::packageName('0.1.3'), $garbage);
+check(($done['reason'] ?? null) === 'package-broken' && $clean, 'a broken zip: refused, nothing left: ' . json_encode($done));
+// A package that brings a settings.php, or a file outside program/ and public/.
+[$s, $zip] = repack($fx, '0.1.3', static fn (array $f): array => $f + ['program/settings.php' => "<?php return [];\n"]);
+[$done, $clean] = $refused('settings', $s, Updates::packageName('0.1.3'), $zip);
+check(in_array($done['reason'] ?? null, ['package-hash', 'package-broken'], true) && $clean, 'a package with a settings.php: refused: ' . json_encode($done));
+[$s, $zip] = repack($fx, '0.1.3', null, static fn (array $f): array => $f + ['elsewhere/x.php' => '<?php']);
+[$done, $clean] = $refused('outside', $s, Updates::packageName('0.1.3'), $zip);
+check(($done['reason'] ?? null) === 'package-broken' && $clean, 'a file outside program/ and public/: refused');
+[$s, $zip] = repack($fx, '0.1.3', null, static fn (array $f): array => $f + ['program/trial.json' => '{}']);
+[$done, $clean] = $refused('own-files', $s, Updates::packageName('0.1.3'), $zip);
+check(($done['reason'] ?? null) === 'package-broken' && $clean, 'a package bringing the update\'s own files (trial.json): refused');
+// A failure half way through unpacking (a name too long for the server's disk, in the middle of the
+// files): nothing left, not marked failed.
+[$s, $zip] = repack($fx, '0.1.5', static function (array $files): array {
+    $out = [];
+    $half = intdiv(count($files), 2);
+    foreach (array_keys($files) as $k => $n) {
+        $out[$n] = $files[$n];
+        if ($k === $half) {
+            $out['program/zz/' . str_repeat('x', 300) . '.txt'] = 'a name no disk here takes';
+        }
+    }
+    return $out;
+});
+[$done, $clean, $u, , , $data5] = $refused('midway', $s, Updates::packageName('0.1.5'), $zip);
+check(($done['reason'] ?? null) === 'write' && $clean && !isset(stateOf($data5)['failed']['0.1.5']) && (stateOf($data5)['tried']['version'] ?? null) === '0.1.5', 'a failure half way through: nothing left; tried again later, not marked failed: ' . json_encode($done));
+$step = $u->cronStep();
+check(!isset($step['update']['applied']), 'and not tried again within the hour: ' . json_encode($step));
+// A newer PHP needed; another block in the editor's .htaccess; index.php not naming the program.
+[$s, $zip] = repack($fx, '0.1.6', null, null, ['minPhp' => '99.0']);
+[$done, $clean] = $refused('php', $s, Updates::packageName('0.1.6'), $zip);
+check(($done['reason'] ?? null) === 'php' && $clean, 'a version needing a newer PHP: refused');
+[$s, $zip] = repack($fx, '0.1.7', static function (array $f): array {
+    $f['public/.htaccess'] = str_replace('Options -Indexes', "Options -Indexes\n# another line", $f['public/.htaccess']);
+    return $f;
+});
+[$done, $clean] = $refused('htaccess', $s, Updates::packageName('0.1.7'), $zip);
+check(($done['reason'] ?? null) === 'htaccess' && $clean, 'another block for the editor\'s .htaccess: left to be done by hand');
+[, $home, $public, $data] = freshKit($fx, 'index');
+file_put_contents("{$public}/index.php", str_replace("define('WGE_HOME'", "\$home = __DIR__ . '/../elsewhere';\ndefine('WGE_HOME'", (string) file_get_contents("{$public}/index.php")));
+publishRelease($fx, '0.1.1');
+$u = updatesFor($fx, $home, $public, $data, ['program' => $home]);
+$u->check('test');
+check(($u->apply()['reason'] ?? null) === 'index' && versionFolders($home) === [], 'index.php changed by hand (two lines naming a folder): refused');
+// A changed signature on the way (the manifest's SHA-256 changed): refused before any package is fetched.
+$outer = json_decode((string) file_get_contents($fx['releases']['0.1.1'] . '/wge-update.json'), true);
+$outer['manifest'] = (string) preg_replace('/"sha256": "[0-9a-f]{64}"/', '"sha256": "' . str_repeat('0', 64) . '"', $outer['manifest']);
+@unlink("{$tmp}/server/requests.log");
+[$done, $clean] = $refused('signature', json_encode($outer), null, null);
+check(($done['reason'] ?? null) === 'signature' && $clean && !str_contains((string) @file_get_contents("{$tmp}/server/requests.log"), '.zip'), 'a manifest whose signature does not match: refused, no package fetched');
+// The same release, the same version as running: nothing to do.
+[$done, $clean] = $refused('same', (string) file_get_contents($fx['releases']['0.1.0'] . '/wge-update.json'), Updates::packageName('0.1.0'), (string) file_get_contents($fx['releases']['0.1.0'] . '/' . Updates::packageName('0.1.0')));
+check(($done['reason'] ?? null) === 'up-to-date' && $clean, 'the version running: up to date');
+
+// ------------------------------------------------- part 8: the bundled check, the stream, the inbox
+
+[$done, $clean, $u, $home, $public] = $refused('compat', (string) file_get_contents($fx['releases']['0.1.1'] . '/wge-update.json'), Updates::packageName('0.1.1'), $zipBytes, ['native' => false, 'http' => 'stream']);
+check(($done['ok'] ?? null) === true && str_starts_with(basename(programOf($public)), '0.1.1-'), 'with the bundled Ed25519 and PHP\'s streams (no cURL): switched: ' . json_encode($done));
+[, $home, $public, $data] = freshKit($fx, 'inbox');
+put("{$data}/updates/inbox/wge-update.json", (string) file_get_contents($fx['releases']['0.1.1'] . '/wge-update.json'));
+put("{$data}/updates/inbox/" . Updates::packageName('0.1.1'), $zipBytes);
+@unlink("{$tmp}/server/requests.log");
+$u = updatesFor($fx, $home, $public, $data, ['source' => 'http://127.0.0.1:9/releases']);
+check($u->check('test')['ok'] === true && ($u->apply()['ok'] ?? null) === true && !is_file("{$tmp}/server/requests.log") && glob("{$data}/updates/inbox/*") === [], 'a server that cannot fetch: the release put in the inbox is used, checked the same, and taken away once switched to');
+// A release left in the inbox that is not newer than the version running does not hold the network off.
+[, $home, $public, $data] = freshKit($fx, 'inbox-old');
+put("{$data}/updates/inbox/wge-update.json", (string) file_get_contents($fx['releases']['0.0.9'] . '/wge-update.json'));
+publishRelease($fx, '0.1.1');
+$u = updatesFor($fx, $home, $public, $data);
+check($u->check('test')['ok'] === true && (stateOf($data)['latest']['version'] ?? null) === '0.1.1' && !is_file("{$data}/updates/inbox/wge-update.json"), 'an old release left in the inbox is taken away, and the network looked at: ' . json_encode(stateOf($data)['latest'] ?? null));
+$u = updatesFor($fx, $home, $public, $data, ['source' => 'http://127.0.0.1:9/releases']);
+check(($u->check('test')['reason'] ?? null) === 'network' && (stateOf($data)['error']['reason'] ?? null) === 'network', 'no answer: said, and kept for the screen');
+
+// ------------------------------------------------- part 9: the guard, and the trial's own check
+
+// A version that stops on a fatal error, switched to without its self-check (as where proc_open is off).
+[$s, $zip] = repack($fx, '0.1.2', static function (array $files): array {
+    $files['program/packages/server/Blog.php'] = "<?php\nthis is not PHP(\n";
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'guard');
+$indexBefore = (string) file_get_contents("{$public}/index.php");
+publish($fx, $s, Updates::packageName('0.1.2'), $zip);
+$u = updatesFor($fx, $home, $public, $data, ['php' => null]);
+$u->check('test');
+$done = $u->apply();
+$broken = programOf($public);
+check(($done['ok'] ?? null) === true && ($done['selfCheck'] ?? null) === 'skipped' && str_starts_with(basename($broken), '0.1.2-'), 'switched without a self-check: ' . json_encode($done));
+// The web's first request stops on the error: index.php is put back by the guard.
+$stopWeb = serve(8792, "{$public}/index.php");
+[$status] = fetchFrom('http://127.0.0.1:8792/api/ping');
+[$status2] = fetchFrom('http://127.0.0.1:8792/api/ping');
+$stopWeb();
+$failedJson = json_decode((string) @file_get_contents("{$broken}/failed.json"), true);
+check($status === 500 && $status2 === 401 && file_get_contents("{$public}/index.php") === $indexBefore && !is_file("{$broken}/trial.json") && str_contains((string) ($failedJson['message'] ?? ''), 'syntax error') && ($failedJson['file'] ?? null) === 'Blog.php',
+    "the first request stops (500), the guard puts index.php back, the next is the version before ({$status} {$status2}): " . json_encode($failedJson));
+check(glob("{$public}/.wge-index-*") === [], 'nothing left beside index.php');
+[$code] = runPhp(["{$public}/index.php", '--cron']);
+$state = stateOf($data);
+$last = end($state['history']);
+check($code === 0 && ($last['event'] ?? null) === 'rolled-back' && ($last['reason'] ?? null) === 'error' && str_contains((string) $last['error'], 'syntax error') && !str_contains((string) $last['error'], $tmp)
+    && ($state['failed']['0.1.2']['reason'] ?? null) === 'error' && versionFolders($home) === [] && found($fx, $home, $public, $data) === [], 'cron settles it: told (without the server\'s paths), marked, its folder taken away: ' . json_encode($last));
+check(updatesFor($fx, $home, $public, $data)->item()['level'] === 'alert' && updatesFor($fx, $home, $public, $data)->item()['state'] === 'rolled-back', 'the security status: an alert');
+// The same through cron (a fatal error there too puts index.php back).
+$u = updatesFor($fx, $home, $public, $data, ['php' => null]);
+$again = $u->apply();
+$brokenAgain = programOf($public);
+[$code, $out, $err] = runPhp(["{$public}/index.php", '--cron']);
+$failedJson = json_decode((string) @file_get_contents("{$brokenAgain}/failed.json"), true);
+check(($again['ok'] ?? null) === true && $brokenAgain !== realpath($home) && $code !== 0 && file_get_contents("{$public}/index.php") === $indexBefore
+    && str_contains($out . $err, 'wge: the new version stopped on an error while on trial (syntax error') && str_contains((string) ($failedJson['message'] ?? ''), 'syntax error'),
+    'a cron run of it stops too, and index.php is put back (cron\'s output says why): ' . json_encode([$again, $code, file_get_contents("{$public}/index.php") === $indexBefore, substr($out . $err, 0, 300)]));
+runPhp(["{$public}/index.php", '--cron']);
+// A version out of memory on its first request is not taken for broken (the guard leaves it).
+[$s, $zip] = repack($fx, '0.1.8', static function (array $files): array {
+    $files['program/packages/server/standalone-entry.php'] = str_replace("declare(strict_types=1);\n", "declare(strict_types=1);\nif (PHP_SAPI !== 'cli') { ini_set('memory_limit', '16M'); \$wgeTooMuch = str_repeat('x', 64_000_000); }\n", $files['program/packages/server/standalone-entry.php']);
+    return $files;
+});
+publish($fx, $s, Updates::packageName('0.1.8'), $zip);
+$u = updatesFor($fx, $home, $public, $data, ['php' => null]);
+$u->check('test');
+$u->apply();
+$memory = programOf($public);
+$stopWeb = serve(8792, "{$public}/index.php");
+[$status] = fetchFrom('http://127.0.0.1:8792/api/ping');
+$stopWeb();
+check($status === 500 && $memory !== realpath($home) && programOf($public) === $memory && is_file("{$memory}/trial.json"), "out of memory: not put back by the guard ({$status})");
+// The trial's own check cannot be made (here its backup is gone): not the version's failure; it stays on trial.
+[, $home, $public, $data] = freshKit($fx, 'trial-nocopy');
+publishRelease($fx, '0.1.1');
+runPhp(["{$public}/index.php", '--cron']);
+$program = programOf($public);
+Updates::removeTree("{$data}/backups/" . stateOf($data)['trial']['backup']);
+[$code] = runPhp(["{$public}/index.php", '--cron']);
+check(str_starts_with(basename($program), '0.1.1-') && programOf($public) === $program && is_file("{$program}/trial.json") && (stateOf($data)['trial']['checked'] ?? null) === 'skipped'
+    && !isset(stateOf($data)['failed']['0.1.1']), 'the trial\'s own check cannot be made (no backup): the version is not put back for it: ' . json_encode(stateOf($data)['trial'] ?? null));
+// A version whose self-check fails once it is on trial: the version before is put back.
+[$s, $zip] = repack($fx, '0.1.9', static function (array $files): array {
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    if (is_file(WGE_HOME . '/trial.json')) {\n        fwrite(STDERR, \"wge: a version that fails its trial\\n\");\n        exit(1);\n    }\n", $files['program/packages/server/standalone-entry.php']);
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'trial');
+publish($fx, $s, Updates::packageName('0.1.9'), $zip);
+runPhp(["{$public}/index.php", '--cron']);
+$program = programOf($public);
+[$code] = runPhp(["{$public}/index.php", '--cron']);
+$state = stateOf($data);
+$last = end($state['history']);
+check(str_starts_with(basename($program), '0.1.9-') && programOf($public) === realpath($home) && ($last['event'] ?? null) === 'rolled-back' && ($last['reason'] ?? null) === 'self-check'
+    && str_contains((string) ($last['output'] ?? ''), 'a version that fails its trial') && !is_file("{$program}/trial.json") && ($state['failed']['0.1.9']['reason'] ?? null) === 'self-check', 'the trial\'s own check fails: the version before is put back: ' . json_encode($last));
+// A self-check's copy left by a run that was stopped is taken away by the next cron run.
+put("{$data}/updates/check-0123456789ab/data/wge.sqlite", 'a copy of the data');
+runPhp(["{$public}/index.php", '--cron']);
+check(glob("{$data}/updates/check-*") === [], 'a self-check\'s copy left behind is taken away by cron');
+
+// ------------------------------------------------- part 12: the security review of 2026-12-11 (updates.md §13.1)
+
+// 1 (high): the kit's own list (never signed) vouched for files under versions/.
+[, $home, $public, $data] = freshKit($fx, 'review-a');
+publishRelease($fx, '0.1.1');
+updateTo($public, $data);
+publishRelease($fx, '0.2.0');
+updateTo($public, $data);
+$running = programOf($public);
+$prev = (string) json_decode((string) file_get_contents("{$running}/before.json"), true)['dir'];
+$kitList = (string) file_get_contents("{$home}/checksums.json");
+check(str_starts_with(basename($running), '0.2.0-') && str_starts_with(basename($prev), '0.1.1-') && found($fx, $home, $public, $data) === [], '1: a kit at 0.2.0, 0.1.1 kept before it, nothing found');
+$shellRel = 'versions/' . basename($running) . '/packages/server/shell.php';
+put("{$home}/{$shellRel}", "<?php echo 'shell';\n");
+addToKitList($home, $shellRel, "<?php echo 'shell';\n");
+check(in_array("home:{$shellRel}:unknown:script", found($fx, $home, $public, $data), true), '1 (a1): a script in the running version named in the kit\'s own list is still a stranger: ' . json_encode(found($fx, $home, $public, $data)));
+unlink("{$home}/{$shellRel}");
+file_put_contents("{$home}/checksums.json", $kitList);
+$entryRel = 'versions/' . basename($prev) . '/packages/server/standalone-entry.php';
+$entryBefore = (string) file_get_contents("{$home}/{$entryRel}");
+$changedEntry = (string) preg_replace('/^declare\(strict_types=1\);$/m', "declare(strict_types=1);\nfile_put_contents(" . var_export("{$tmp}/PWNED-a2", true) . ", 'the changed version before ran');", $entryBefore, 1);
+file_put_contents("{$home}/{$entryRel}", $changedEntry);
+addToKitList($home, $entryRel, $changedEntry);
+check(in_array("home:{$entryRel}:changed", found($fx, $home, $public, $data), true), '1 (a2): the version kept before, changed and named in the kit\'s own list: still changed: ' . json_encode(found($fx, $home, $public, $data)));
+[$code, $said] = entry($public, ['--rollback']);
+entry($public, ['--cron']);
+check($code === 1 && str_contains($said, 'previous-changed') && programOf($public) === $running && !is_file("{$tmp}/PWNED-a2"), "1 (a2): going back to it is refused, and it never runs ({$code}: {$said})");
+file_put_contents("{$home}/{$entryRel}", $entryBefore);
+file_put_contents("{$home}/checksums.json", $kitList);
+// The kit as made, running: a lines for versions/ in its own list do not vouch for a folder put there either.
+[, $home, $public, $data] = freshKit($fx, 'review-a3');
+put("{$home}/versions/9.9.9-00000000/packages/x.php", '<?php');
+addToKitList($home, 'versions/9.9.9-00000000/packages/x.php', '<?php');
+check(in_array('home:versions/9.9.9-00000000/packages/x.php:unknown:script', found($fx, $home, $public, $data), true), '1: the kit as made running: its own list\'s line for versions/ is not taken: ' . json_encode(found($fx, $home, $public, $data)));
+
+// 2 (medium): before.json became index.php unchecked.
+$webshell = "<?php echo 'WEBSHELL', PHP_EOL;\n";
+[, $home, $public, $data] = freshKit($fx, 'review-b1');
+publishRelease($fx, '0.1.1');
+updateTo($public, $data);
+$running = programOf($public);
+$indexNow = (string) file_get_contents("{$public}/index.php");
+$beforeText = (string) file_get_contents("{$running}/before.json");
+$before = json_decode($beforeText, true);
+file_put_contents("{$running}/before.json", json_encode(['index' => $webshell] + $before));
+$folderB = basename($running);
+check(in_array("home:versions/{$folderB}/before.json:changed:before", found($fx, $home, $public, $data), true), '2 (B1): a before.json whose index.php is not the version before\'s is found: ' . json_encode(found($fx, $home, $public, $data)));
+[$code, $said] = entry($public, ['--rollback']);
+check($code === 1 && file_get_contents("{$public}/index.php") === $indexNow, "2 (B1): going back with it is refused, index.php as it was ({$code}: {$said})");
+[$status, $reply] = updatesFor($fx, $home, $public, $data)->handle('POST', '/api/updates/rollback', '{"version":"0.1.1"}', 'admin');
+check($status === 409 && ($reply['reason'] ?? null) === 'previous-changed' && array_key_exists('previous', $reply) && $reply['previous'] === null && file_get_contents("{$public}/index.php") === $indexNow, '2 (B1): from the screen too, and no way back is offered: ' . json_encode([$status, $reply['reason'] ?? null]));
+file_put_contents("{$running}/before.json", $beforeText);
+// B2: a broken version on trial, its before.json made a web shell: the guard does not write it.
+[$s, $zip] = repack($fx, '0.1.2', static function (array $files): array {
+    $files['program/packages/server/Blog.php'] = "<?php\nthis is not PHP(\n";
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'review-b2');
+publish($fx, $s, Updates::packageName('0.1.2'), $zip);
+$u = updatesFor($fx, $home, $public, $data, ['php' => null]);
+$u->check('test');
+$u->apply();
+$broken = programOf($public);
+$indexNow = (string) file_get_contents("{$public}/index.php");
+$before = json_decode((string) file_get_contents("{$broken}/before.json"), true);
+file_put_contents("{$broken}/before.json", json_encode(['index' => $webshell] + $before));
+$stopWeb = serve(8792, "{$public}/index.php");
+[$status] = fetchFrom('http://127.0.0.1:8792/api/ping');
+$stopWeb();
+check($status === 500 && file_get_contents("{$public}/index.php") === $indexNow, "2 (B2): the guard does not write a before.json not the version before's ({$status})");
+// The guard with a before.json as it should be still puts it back (a version on trial, as the state says).
+file_put_contents("{$broken}/before.json", json_encode($before));
+$stopWeb = serve(8792, "{$public}/index.php");
+[$status] = fetchFrom('http://127.0.0.1:8792/api/ping');
+$stopWeb();
+check($status === 500 && programOf($public) === realpath($home), "2: with the before.json the switch wrote, the guard puts the version before back ({$status})");
+// B3: the kit as made, trial.json and before.json put beside it, a fatal error: never written.
+[, $home, $public, $data] = freshKit($fx, 'review-b3');
+entry($public, ['--cron']);
+$indexNow = (string) file_get_contents("{$public}/index.php");
+file_put_contents("{$home}/before.json", json_encode(['index' => $webshell, 'dir' => $home, 'version' => '0.0.1']));
+file_put_contents("{$home}/trial.json", '{}');
+$state = stateOf($data);
+$state['trial'] = ['version' => '0.1.0', 'dir' => realpath($home), 'since' => 0];
+put("{$data}/updates/state.json", json_encode($state + ['v' => 1]));
+[$code] = entry($public, ['--cron'], ['disable_functions' => 'header_remove']);
+check($code !== 0 && file_get_contents("{$public}/index.php") === $indexNow, "2 (B3): the kit as made is never put back from a before.json beside it ({$code})");
+// B4: on trial, before.json a web shell, the trial's self-check made to fail through state.json: not written.
+[, $home, $public, $data] = freshKit($fx, 'review-b4');
+publishRelease($fx, '0.1.1');
+entry($public, ['--update']);
+$running = programOf($public);
+$indexNow = (string) file_get_contents("{$public}/index.php");
+$before = json_decode((string) file_get_contents("{$running}/before.json"), true);
+file_put_contents("{$running}/before.json", json_encode(['index' => $webshell] + $before));
+put("{$data}/x/wge.sqlite", 'not a database');
+$state = stateOf($data);
+$state['trial']['backup'] = '../x';
+put("{$data}/updates/state.json", json_encode($state));
+entry($public, ['--cron']);
+check(file_get_contents("{$public}/index.php") === $indexNow && !isset(stateOf($data)['failed']['0.1.1']), '2 (B4): the trial\'s check made to fail by state.json writes nothing, marks nothing: ' . json_encode(stateOf($data)['trial'] ?? null));
+
+// 3 (medium): state.json's values taken as they were.
+[, $home, $public, $data] = freshKit($fx, 'review-c1');
+publishRelease($fx, '0.1.1');
+put("{$data}/updates/state.json", json_encode(['v' => 1, 'checkedAt' => 4102444800000, 'okAt' => 4102444800000, 'tried' => ['version' => '0.1.1', 'at' => 4102444800000, 'reason' => 'network']]));
+@unlink("{$tmp}/server/requests.log");
+entry($public, ['--cron']);
+check(str_contains((string) @file_get_contents("{$tmp}/server/requests.log"), 'wge-update.json') && str_starts_with(basename(programOf($public)), '0.1.1-'), '3 (C1): times after now in state.json are not taken: cron looks, and switches');
+[, $home, $public, $data] = freshKit($fx, 'review-c2');
+publishRelease($fx, '0.1.1');
+entry($public, ['--update']);
+$running = programOf($public);
+put("{$data}/x/wge.sqlite", 'not a database');
+$state = stateOf($data);
+$state['trial']['backup'] = '../x';
+put("{$data}/updates/state.json", json_encode($state));
+entry($public, ['--cron']);
+// (Since the second review, the trial's backup is trial.json's, beside the version: the state's is not read.)
+check(programOf($public) === $running && !isset(stateOf($data)['failed']['0.1.1']) && (stateOf($data)['trial']['checked'] ?? null) === 'after', '3 (C2): a backup named "../x" in state.json is not used: the trial is checked on its own backup, nothing marked failed');
+[, $home, $public, $data] = freshKit($fx, 'review-c5');
+publishRelease($fx, '0.1.1');
+entry($public, ['--update']);
+entry($public, ['--cron']);
+$state = stateOf($data);
+$state['trial']['since'] = 4102444800000;
+$state['checkedAt'] = 0;
+put("{$data}/updates/state.json", json_encode($state));
+publishRelease($fx, '0.2.0');
+@unlink("{$tmp}/server/requests.log");
+entry($public, ['--cron']);
+$since = (int) (stateOf($data)['trial']['since'] ?? 0);
+check($since > 0 && $since < 4102444800000 && str_contains((string) @file_get_contents("{$tmp}/server/requests.log"), 'wge-update.json') && (stateOf($data)['latest']['version'] ?? null) === '0.2.0',
+    '3 (C5): a trial\'s start after now is made now; on trial, cron still looks once a day: ' . json_encode([$since, stateOf($data)['latest']['version'] ?? null]));
+
+// Low: what the inbox, the transfer and the self-check's limits do.
+[, $home, $public, $data] = freshKit($fx, 'review-c3');
+publishRelease($fx, '0.1.1');
+put("{$data}/updates/inbox/wge-update-0.1.1.zip", 'x');
+entry($public, ['--cron']);
+check(str_starts_with(basename(programOf($public)), '0.1.1-') && !is_file("{$data}/updates/inbox/wge-update-0.1.1.zip") && !isset(stateOf($data)['failed']['0.1.1']), '4 (C3): a package in the inbox not the one the manifest names is taken away, the source used');
+[, $home, $public, $data] = freshKit($fx, 'review-c4');
+publishRelease($fx, '0.1.1');
+put("{$data}/updates/inbox/wge-update.json", 'junk');
+entry($public, ['--cron']);
+check(str_starts_with(basename(programOf($public)), '0.1.1-') && !is_file("{$data}/updates/inbox/wge-update.json"), '4 (C4): a manifest in the inbox that is not one is taken away, the source looked at');
+foreach (['stream', 'curl'] as $how) {
+    [, $home, $public, $data] = freshKit($fx, "review-d2-{$how}");
+    publishRelease($fx, '0.1.1');
+    touch("{$tmp}/server/truncate");
+    $u = updatesFor($fx, $home, $public, $data, ['http' => $how]);
+    $u->check('test');
+    $done = $u->apply();
+    unlink("{$tmp}/server/truncate");
+    check(in_array($done['reason'] ?? null, ['transfer', 'network'], true) && !isset(stateOf($data)['failed']['0.1.1']) && (stateOf($data)['tried']['version'] ?? null) === '0.1.1', "5 (D2, {$how}): a transfer cut short is tried again later, not marked failed: " . json_encode($done));
+}
+[, $home, $public, $data] = freshKit($fx, 'review-drip');
+publishRelease($fx, '0.1.1');
+try {
+    $u = updatesFor($fx, $home, $public, $data, ['http' => 'stream', 'fetchSeconds' => 2]);
+    $u->check('test');
+    touch("{$tmp}/server/drip");
+    $t0 = microtime(true);
+    $done = $u->apply();
+    $took = microtime(true) - $t0;
+    unlink("{$tmp}/server/drip");
+    sleep(5);
+    check(in_array($done['reason'] ?? null, ['network', 'transfer'], true) && $took < 4.5, sprintf('6: a transfer that drips is given up at its time (%.1f s): %s', $took, json_encode($done)));
+} catch (Error $e) {
+    @unlink("{$tmp}/server/drip");
+    check(false, '6: a transfer that drips is given up at its time: ' . $e->getMessage());
+}
+// 7: the guard and a trial kept meanwhile: the guard acts only while the state says the trial is on.
+[, $home, $public, $data] = freshKit($fx, 'review-race');
+publish($fx, $s, Updates::packageName('0.1.2'), $zip);
+$u = updatesFor($fx, $home, $public, $data, ['php' => null]);
+$u->check('test');
+$u->apply();
+$broken = programOf($public);
+$state = stateOf($data);
+$state['trial'] = null;
+put("{$data}/updates/state.json", json_encode($state));
+$stopWeb = serve(8792, "{$public}/index.php");
+[$status] = fetchFrom('http://127.0.0.1:8792/api/ping');
+$stopWeb();
+check($status === 500 && programOf($public) === $broken, "7: trial.json left, but the state says the trial ended: the guard does nothing ({$status})");
+// 8: a self-check stopped by the server's limits is no failure of the version (tried again later).
+[$s8, $zip8] = repack($fx, '0.1.10', static function (array $files): array {
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    ini_set('memory_limit', '16M');\n    \$wgeTooMuch = str_repeat('x', 64_000_000);\n", $files['program/packages/server/standalone-entry.php']);
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'review-limits');
+publish($fx, $s8, Updates::packageName('0.1.10'), $zip8);
+$u = updatesFor($fx, $home, $public, $data);
+$u->check('test');
+$done = $u->apply();
+check(($done['reason'] ?? null) === 'resources' && !isset(stateOf($data)['failed']['0.1.10']) && versionFolders($home) === [], '8: a self-check out of memory: tried again later, not marked failed: ' . json_encode(array_diff_key($done, ['output' => 1])));
+// 9: the guard leaves "Out of memory" too.
+$guard = (string) file_get_contents("{$fx['kit']}/public/index.php");
+check(preg_match("#preg_match\\('(/\\^\\(\\?:[^']+)', \\(string\\) \\\$e\\['message'\\]\\)#", $guard, $gm) === 1 && preg_match($gm[1], 'Out of memory (allocated 2097152) (tried to allocate 4096 bytes)') === 1
+    && preg_match($gm[1], 'Allowed memory size of 16777216 bytes exhausted') === 1 && preg_match($gm[1], 'Uncaught Error: Call to undefined function x()') !== 1, '9: the guard\'s limits: ' . ($gm[1] ?? 'none'));
+
+// ------------------------------------------------- part 13: the second review of 2026-12-11 (updates.md §14.2)
+
+$fatalRun = ['disable_functions' => 'array_unique'];
+// R1: before.json going back to the kit as made, compared with the kit's own (never signed) list.
+$forge = static function (string $home, string $running, string $what): void {
+    $shell = "<?php\n\$home = __DIR__ . '/../" . basename($home) . "';\necho 'WEBSHELL {$what}', PHP_EOL;\n";
+    $before = json_decode((string) file_get_contents("{$running}/before.json"), true);
+    $before['index'] = $shell;
+    file_put_contents("{$running}/before.json", json_encode($before));
+    $list = json_decode((string) file_get_contents("{$home}/checksums.json"), true);
+    $list['public']['index.php']['sha256'] = hash('sha256', Integrity::homeLine($shell));
+    file_put_contents("{$home}/checksums.json", Integrity::listJson($list));
+};
+[, $home, $public, $data] = freshKit($fx, 'r1a');
+publishRelease($fx, '0.1.1');
+updateTo($public, $data);
+$running = programOf($public);
+$forge($home, $running, 'rollback');
+check(in_array('home:versions/' . basename($running) . '/before.json:changed:before', found($fx, $home, $public, $data), true), 'R1a: a before.json back to the kit as made, the kit\'s own list made to agree: still found: ' . json_encode(found($fx, $home, $public, $data)));
+[$code, $said] = entry($public, ['--rollback']);
+check($code === 1 && !str_contains((string) file_get_contents("{$public}/index.php"), 'WEBSHELL'), "R1a: --rollback refuses it ({$code}: {$said})");
+[, $home, $public, $data] = freshKit($fx, 'r1b');
+publishRelease($fx, '0.1.1');
+entry($public, ['--update']);
+$running = programOf($public);
+$forge($home, $running, 'guard');
+[$code] = entry($public, ['--cron'], $fatalRun);
+check($code !== 0 && !str_contains((string) file_get_contents("{$public}/index.php"), 'WEBSHELL'), "R1b: on trial, a fatal error: the guard does not write it ({$code})");
+// The way back to the kit as made still works when nothing was changed (a fatal error the guard survives).
+[, $home, $public, $data] = freshKit($fx, 'r1-guard');
+publishRelease($fx, '0.1.1');
+entry($public, ['--update']);
+[$code] = entry($public, ['--cron'], $fatalRun);
+check($code !== 0 && programOf($public) === realpath($home), "R1: an untouched trial and a fatal error: the guard puts the kit as made back ({$code})");
+// The release must know its own index.php: build-update refuses one not in the history of templates.
+@mkdir("{$tmp}/no-templates", 0775, true);
+[$code, , $err] = runPhp(["{$tools}/build-update.php", "{$tmp}/releases/no-history", '--version=0.1.20', "--key={$tmp}/keys/test-a.secret", "--update-keys={$tmp}/keys/trusted.txt", "--index-history={$tmp}/no-templates"]);
+check($code === 1 && str_contains($err, 'index-templates') && !is_dir("{$tmp}/releases/no-history"), 'R1: build-update refuses a release whose index.php is not in the history of templates: ' . trim($err));
+
+// R2: the update backup's database broken from data/ while on trial: not the version's failure.
+[, $home, $public, $data] = freshKit($fx, 'r2');
+publishRelease($fx, '0.1.1');
+entry($public, ['--update']);
+$running = programOf($public);
+$backupId = (string) (stateOf($data)['trial']['backup'] ?? '');
+$db = "{$data}/backups/{$backupId}/wge.sqlite";
+file_put_contents(is_file($db) ? $db : "{$data}/backups/{$backupId}.partial/wge.sqlite", 'not a database');
+entry($public, ['--cron']);
+check(programOf($public) === $running && !isset(stateOf($data)['failed']['0.1.1']) && (stateOf($data)['trial']['checked'] ?? null) === 'skipped', 'R2: a backup whose contents changed after the switch is not tried on: the trial goes on, nothing failed: ' . json_encode(stateOf($data)['trial'] ?? null));
+
+// R3: a trial whose check fails and that may not go back ("stuck") is never kept by itself.
+[$s13, $zip13] = repack($fx, '0.1.11', static function (array $files): array {
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    if (is_file(WGE_HOME . '/trial.json')) {\n        fwrite(STDERR, \"wge: a version that fails its trial\\n\");\n        exit(1);\n    }\n", $files['program/packages/server/standalone-entry.php']);
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'r3');
+publish($fx, $s13, Updates::packageName('0.1.11'), $zip13);
+entry($public, ['--cron']);
+$running = programOf($public);
+file_put_contents("{$home}/packages/server/Cron.php", "\n// changed\n", FILE_APPEND);
+entry($public, ['--cron']);
+$state = stateOf($data);
+$state['trial']['since'] = (int) ($state['trial']['since'] ?? 0) - Updates::TRIAL_MS - 60_000;
+put("{$data}/updates/state.json", json_encode($state));
+$trialFile = json_decode((string) @file_get_contents("{$running}/trial.json"), true) ?? [];
+$trialFile['since'] = (int) ($trialFile['since'] ?? 0) - Updates::TRIAL_MS - 60_000;
+put("{$running}/trial.json", json_encode($trialFile));
+entry($public, ['--cron']);
+$u = updatesFor($fx, $home, $public, $data);
+check(str_starts_with(basename($running), '0.1.11-') && programOf($public) === $running && is_file("{$running}/trial.json") && $u->status()['state'] === 'stuck' && $u->item()['level'] === 'alert',
+    'R3: stuck: not kept ten minutes later, an alert: ' . json_encode([$u->status()['state'], $u->item()['level'], array_column(stateOf($data)['history'] ?? [], 'event')]));
+// The trial.json of a trial the switch wrote is no finding, stuck as it is, nor after another cron run.
+$r3Found = cronFound($public, $data);
+check(preg_grep('/:trial\.json:/', $r3Found) === [] && updatesFor($fx, $home, $public, $data)->status()['state'] === 'stuck', 'N2: a trial the switch wrote, stuck: its trial.json is no finding: ' . json_encode($r3Found));
+[$status, $reply] = $u->handle('POST', '/api/updates/keep', '{"version":"0.1.11"}', 'admin');
+$history = stateOf($data)['history'] ?? [];
+$last = end($history);
+check($status === 200 && !is_file("{$running}/trial.json") && updatesFor($fx, $home, $public, $data)->status()['state'] !== 'stuck' && ($last['event'] ?? null) === 'kept' && ($last['by'] ?? null) === 'admin', 'R3: an admin keeps it: ' . json_encode([$status, $reply['reason'] ?? null, $last]));
+
+// R4: "the server's limits" read only from PHP's fatal line, with its exit code.
+[, $home, $public, $data] = freshKit($fx, 'r4');
+$u = updatesFor($fx, $home, $public, $data);
+$runner = new ReflectionMethod(Updates::class, 'run');
+$read = static fn (string $code): array => array_diff_key($runner->invoke($u, [PHP_BINARY, '-r', $code], '0.1.1'), ['output' => 1]);
+check($read('fwrite(STDERR, "PHP Warning:  the page \"Out of memory\" could not be written\n"); exit(1);') === ['ok' => false], 'R4: "Out of memory" in a warning, exit 1: a failure, not the limits');
+check($read('fwrite(STDERR, "PHP Fatal error:  Allowed memory size of 2097152 bytes exhausted\n"); exit(1);') === ['ok' => false], 'R4: the fatal line with another exit code: a failure');
+check(($read('ini_set("memory_limit", "8M"); $x = str_repeat("x", 64000000);')['why'] ?? null) === 'resources', 'R4: a real memory limit (exit 255, the fatal line): the limits');
+
+// R5: a failure that may pass is tried less and less often, and said once it repeats; an admin's
+// request does not have the source looked at more than once an hour.
+[, $home, $public, $data] = freshKit($fx, 'r5');
+publishRelease($fx, '0.1.1');
+$clock5 = (int) floor(microtime(true) * 1000);
+$u = updatesFor($fx, $home, $public, $data, ['now' => static function () use (&$clock5): int {
+    return $clock5;
+}]);
+$u->check('test');
+touch("{$tmp}/server/truncate");
+$tries = [];
+for ($i = 0; $i < 4; $i++) {
+    $step = $u->cronStep();
+    $tries[] = isset($step['update']['applied']) ? 'tried' : 'waited';
+    $clock5 += 61 * 60_000;
+}
+unlink("{$tmp}/server/truncate");
+check($tries === ['tried', 'tried', 'waited', 'tried'] && $u->item()['level'] === 'notice' && $u->status()['state'] === 'retrying', 'R5: tried, an hour later tried, then two hours, and said (notice): ' . json_encode([$tries, $u->status()['state']]));
+[, $home, $public, $data] = freshKit($fx, 'r5b');
+publishRelease($fx, '0.2.0');
+$u = updatesFor($fx, $home, $public, $data, ['policy' => 'manual']);
+$u->check('test');
+$u->handle('POST', '/api/updates/apply', '{"version":"0.2.0"}', 'admin');
+@unlink("{$tmp}/server/requests.log");
+$state = stateOf($data);
+$state['checkedAt'] -= 10 * 60_000;
+put("{$data}/updates/state.json", json_encode($state));
+$u->cronStep();
+check(!str_contains((string) @file_get_contents("{$tmp}/server/requests.log"), 'wge-update.json'), 'R5: an admin\'s request does not have the manifest fetched again within the hour');
+
+// R6: the guard knows the trial by the folder's name in WebGenEngine's folder, not its whole path.
+[, $home, $public, $data] = freshKit($fx, 'r6');
+publish($fx, $s, Updates::packageName('0.1.2'), $zip);
+$u = updatesFor($fx, $home, $public, $data, ['php' => null]);
+$u->check('test');
+$u->apply();
+$state = stateOf($data);
+$state['trial']['dir'] = '/elsewhere/' . Integrity::VERSIONS . '/' . basename(programOf($public));
+put("{$data}/updates/state.json", json_encode($state));
+$stopWeb = serve(8792, "{$public}/index.php");
+[$status] = fetchFrom('http://127.0.0.1:8792/api/ping');
+$stopWeb();
+check($status === 500 && programOf($public) === realpath($home), "R6: the state's path written elsewhere (another mount of the same folder): the guard still puts the version before back ({$status})");
+// R6: settings.php's data as a relative path is WebGenEngine's folder's, for the guard and the entry
+// alike, wherever PHP runs (php -S runs in the public folder, cron here in the test's own).
+[, $home, $public, $data] = freshKit($fx, 'r6-relative');
+file_put_contents("{$home}/settings.php", str_replace("'autoUpdate' => 'patch'", "'autoUpdate' => 'patch', 'data' => 'data'", (string) file_get_contents("{$home}/settings.php")));
+publish($fx, $s, Updates::packageName('0.1.2'), $zip);
+$u = updatesFor($fx, $home, $public, $data, ['php' => null]);
+$u->check('test');
+$u->apply();
+$stopWeb = serve(8792, "{$public}/index.php");
+[$status] = fetchFrom('http://127.0.0.1:8792/api/ping');
+$stopWeb();
+$cronOk = entry($public, ['--cron'])[0] === 0 && lastReport($data) !== [];
+check($status === 500 && programOf($public) === realpath($home) && !file_exists("{$public}/data") && $cronOk, "R6: a relative data folder is read from WebGenEngine's folder: the guard puts the version before back, cron writes there ({$status})");
+
+// R1: the index.php WebGenEngine's kits have had are the running version's signed list's: that list
+// changed to name a web shell as well is found (its signature), and --rollback refuses it. (The guard
+// does not check signatures: one who can write the version's folder can change its PHP files anyway.)
+[, $home, $public, $data] = freshKit($fx, 'r1-own');
+publishRelease($fx, '0.1.1');
+updateTo($public, $data);
+$running = programOf($public);
+$shell = "<?php\n\$home = __DIR__ . '/../" . basename($home) . "';\necho 'WEBSHELL own', PHP_EOL;\n";
+$before = json_decode((string) file_get_contents("{$running}/before.json"), true);
+$before['index'] = $shell;
+file_put_contents("{$running}/before.json", json_encode($before));
+$ownList = json_decode((string) file_get_contents("{$running}/checksums.json"), true);
+$ownList['indexes'][] = hash('sha256', Integrity::homeLine($shell));
+file_put_contents("{$running}/checksums.json", Integrity::listJson($ownList));
+$seen = found($fx, $home, $public, $data);
+[$code] = entry($public, ['--rollback']);
+check(in_array('home:versions/' . basename($running) . '/checksums.json:list-broken:signature', $seen, true) && $code === 1 && !str_contains((string) file_get_contents("{$public}/index.php"), 'WEBSHELL'),
+    "R1: the running version's own list changed to name a web shell: found, and --rollback refuses it: " . json_encode([$seen, $code]));
+
+// A time in the history after now does not hold an alert up.
+[, $home, $public, $data] = freshKit($fx, 'r-history');
+put("{$data}/updates/state.json", json_encode(['v' => 1, 'history' => [['at' => 4102444800000, 'event' => 'rolled-back', 'version' => '0.1.0', 'from' => '0.1.1', 'reason' => 'error']]]));
+check(updatesFor($fx, $home, $public, $data)->item()['level'] !== 'alert', 'a rolled-back dated after now in state.json does not hold an alert up');
+
+// ------------------------------------------------- part 14: the third review of 2026-12-11 (updates.md §14.3)
+
+// N1: the update backup changed in the data folder while the switch's own self-check runs on its
+// copy (here the new version's check does it itself): not switched to, a failure that may pass, and
+// never a version whose trial then fails on that backup and goes back as failed.
+[$s16, $zip16] = repack($fx, '0.1.16', static function (array $files): array {
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    if (!is_file(WGE_HOME . '/trial.json')) {\n        foreach (glob(dirname(\$check[0], 3) . '/backups/*/wge.sqlite') ?: [] as \$wgeBackup) {\n            file_put_contents(\$wgeBackup, 'not a database');\n        }\n    }\n", $files['program/packages/server/standalone-entry.php']);
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'n1');
+publish($fx, $s16, Updates::packageName('0.1.16'), $zip16);
+[$code, $said] = entry($public, ['--update']);
+entry($public, ['--cron']);
+$state = stateOf($data);
+check(programOf($public) === realpath($home) && !isset($state['failed']['0.1.16']) && ($state['tried']['reason'] ?? null) === 'backup-changed',
+    'N1: the backup changed during the switch\'s self-check: not switched, tried again later, nothing failed: ' . json_encode([$code, $said, $state['failed'] ?? null, $state['tried'] ?? null, array_column($state['history'] ?? [], 'event')]));
+
+// N2: a trial.json put beside a version kept (WebGenEngine's folder written) is found by cron's
+// check, before the updates' step picks it up as a trial and after; a trial that may not go back
+// ("stuck") holds no newer version off, and its trial.json goes with the switch away from it.
+[, $home, $public, $data] = freshKit($fx, 'n2');
+publishRelease($fx, '0.1.1');
+updateTo($public, $data);
+$running = programOf($public);
+$mark = 'home:' . Integrity::VERSIONS . '/' . basename($running) . '/trial.json:changed:trial';
+put("{$running}/trial.json", json_encode(['version' => '0.1.1', 'since' => 0, 'stuck' => true]));
+$first = cronFound($public, $data);
+$second = cronFound($public, $data);
+check(in_array($mark, $first, true) && in_array($mark, $second, true), 'N2: a trial.json the switch did not write is found, before cron picks it up and after: ' . json_encode([$first, $second]));
+[$s17, $zip17] = repack($fx, '0.1.17');
+publish($fx, $s17, Updates::packageName('0.1.17'), $zip17);
+// An admin may ask for it (the screen's "update now" while stuck): taken back after, so that cron's own look switches below.
+$u = updatesFor($fx, $home, $public, $data, ['policy' => 'manual']);
+$u->check('test');
+[$status, $reply] = $u->handle('POST', '/api/updates/apply', '{"version":"0.1.17"}', 'admin');
+check($status === 200, 'N2: while stuck, an admin may ask for the newer version: ' . json_encode([$status, $reply['reason'] ?? null]));
+$state = stateOf($data);
+$state['checkedAt'] = 0;
+$state['requested'] = null;
+put("{$data}/updates/state.json", json_encode($state));
+entry($public, ['--cron']);
+check(str_starts_with(basename(programOf($public)), '0.1.17-') && !is_file("{$running}/trial.json"), 'N2: a version that may not go back holds no newer one off: switched to it, its trial.json gone: ' . json_encode([basename(programOf($public)), is_file("{$running}/trial.json"), array_column(stateOf($data)['history'] ?? [], 'event')]));
+// A trial the switch wrote is no finding (on trial; stuck: part 13's R3).
+[, $home, $public, $data] = freshKit($fx, 'n2-own');
+publishRelease($fx, '0.1.1');
+entry($public, ['--update']);
+$onTrial = cronFound($public, $data);
+check(updatesFor($fx, $home, $public, $data)->status()['state'] === 'trial' && preg_grep('/:trial\.json:/', $onTrial) === [], 'N2: on trial, its trial.json is no finding: ' . json_encode($onTrial));
+
+// N3: the index.php templates kept whole (tools/index-templates/), so that a review reads them; the
+// newest is this kit's own, and each has its one line naming WebGenEngine's folder made empty.
+$bodies = glob("{$tools}/index-templates/*.php") ?: [];
+sort($bodies, SORT_STRING);
+$lines = array_map(static fn (string $f): int => (int) preg_match_all("/^\\\$home = '';\$/m", Integrity::homeLine((string) file_get_contents($f))), $bodies);
+check($bodies !== [] && Integrity::homeLine((string) file_get_contents((string) end($bodies))) === Integrity::homeLine((string) file_get_contents("{$fx['kit']}/public/index.php")) && array_unique($lines) === [1],
+    'N3: the newest template kept is this kit\'s index.php: ' . json_encode(array_map('basename', $bodies)));
+// build-installer, too, makes no kit whose index.php the releases would not know.
+[$code, $out, $err] = runPhp(["{$tools}/build-installer.php", "{$tmp}/n3-install.php", "--index-history={$tmp}/no-templates"]);
+check($code === 1 && str_contains($out . $err, 'index-templates') && !file_exists("{$tmp}/n3-install.php"), 'N3: build-installer refuses a kit whose index.php is not among the templates: ' . trim($out . $err));
+// A release that does not know the kit's index.php (as made) says so, not that index.php was changed.
+[$s14, $zip14] = repack($fx, '0.1.14', null, static function (array $files): array {
+    $list = json_decode($files['program/checksums.json'], true);
+    $list['indexes'] = [hash('sha256', 'another index.php')];
+    $files['program/checksums.json'] = Integrity::listJson($list);
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'n3-template');
+publish($fx, $s14, Updates::packageName('0.1.14'), $zip14);
+entry($public, ['--update']);
+$whyTemplate = stateOf($data)['failed']['0.1.14']['reason'] ?? null;
+[, $home, $public, $data] = freshKit($fx, 'n3-index');
+file_put_contents("{$public}/index.php", "// changed by hand\n", FILE_APPEND);
+entry($public, ['--update']);
+$whyIndex = stateOf($data)['failed']['0.1.14']['reason'] ?? null;
+check($whyTemplate === 'template' && $whyIndex === 'index', 'N3: an index.php the release does not know: "template"; one changed by hand: "index": ' . json_encode([$whyTemplate, $whyIndex]));
+
+// ------------------------------------------------- part 10: the gate (Standalone::ROUTES)
+
+$now = static fn (): int => 1_765_400_000_000;
+$gdb = PageStore::openDatabase('sqlite::memory:');
+$gAccounts = new Accounts($gdb, $now, hashOptions: ['cost' => 4]);
+foreach (['admin', 'editor', 'writer'] as $role) {
+    $gAccounts->addUser($role, $role, "{$role}-password-1");
+}
+[, $home, $public, $data] = freshKit($fx, 'gate');
+$format = SourceFormat::fromSchemaFile("{$packages}/source/schema.json");
+$renderer = Renderer::fromFiles("{$packages}/source");
+$gApi = new Api($gdb, "{$tmp}/gate-site", $format, $renderer, $now, hosts: ['127.0.0.1:8770'], blog: new Blog('合成', $format, $renderer));
+$gUpdates = updatesFor($fx, $home, $public, $data);
+$gate = new Standalone($gAccounts, $gApi, $gdb, $packages, "{$tmp}/gate-site", ['http://127.0.0.1:8770'], null, $now, updates: $gUpdates);
+$json = ['content-type' => 'application/json', 'x-wge-request' => '1', 'host' => '127.0.0.1:8770'];
+$cookies = [];
+foreach (['admin', 'editor', 'writer'] as $role) {
+    [, $h] = $gate->handle('POST', '/api/login', json_encode(['name' => $role, 'password' => "{$role}-password-1"]), $json);
+    preg_match('/^wge-session=([^;]*)/', $h['Set-Cookie'], $mm);
+    $cookies[$role] = $mm[1];
+}
+$as = static function (?string $role, string $method, string $target, ?array $body = null) use ($gate, $json, &$cookies): array {
+    [$status, $headers, $out] = $gate->handle($method, $target, $body === null ? '' : json_encode($body), $json + ($role === null ? [] : ['cookie' => 'wge-session=' . $cookies[$role]]));
+    return [$status, json_decode($out, true) ?? $out, $headers];
+};
+foreach ([['GET', '/api/updates', null], ['POST', '/api/updates/check', []], ['POST', '/api/updates/apply', ['version' => '0.1.1']], ['POST', '/api/updates/rollback', ['version' => '0.1.0']], ['POST', '/api/updates/keep', ['version' => '0.1.0']]] as [$method, $target, $body]) {
+    check($as(null, $method, $target, $body)[0] === 401, "{$method} {$target} before signing in: 401");
+    foreach (['writer', 'editor'] as $role) {
+        [$status, $reply] = $as($role, $method, $target, $body);
+        check($status === 403 && ($reply['need'] ?? null) === 'admin', "{$method} {$target} as {$role}: 403 needing admin");
+    }
+    check(Standalone::routeOf($method, $target) !== null, "{$method} {$target} is a row of the table");
+}
+publishRelease($fx, '0.1.1');
+[$status, $reply, $headers] = $as('admin', 'GET', '/api/updates');
+check($status === 200 && $reply['version'] === '0.1.0' && $reply['ready'] === true && ($headers['Cache-Control'] ?? null) === 'no-store, private', 'an admin sees the updates');
+[$status, $reply] = $as('admin', 'POST', '/api/updates/check', []);
+check($status === 200 && $reply['latest']['version'] === '0.1.1' && $reply['state'] === 'applying', 'and looks now, without confirming who they are (it changes nothing): ' . json_encode([$status, $reply['state'] ?? null]));
+[$status, $reply] = $as('admin', 'POST', '/api/updates/apply', ['version' => '0.1.1']);
+check($status === 403 && $reply['reason'] === 'reauth', 'asking for a version needs the admin to confirm who they are: 403 reauth');
+[$status, $reply] = $as('admin', 'POST', '/api/updates/rollback', ['version' => '0.1.0']);
+check($status === 403 && $reply['reason'] === 'reauth', 'going back too');
+[$status, $reply] = $as('admin', 'POST', '/api/updates/keep', ['version' => '0.1.0']);
+check($status === 403 && $reply['reason'] === 'reauth', 'keeping a version on trial too');
+$as('admin', 'POST', '/api/account/reauth', ['password' => 'admin-password-1']);
+[$status, $reply] = $as('admin', 'POST', '/api/updates/apply', ['version' => '0.1.1']);
+check($status === 200 && $reply['requested']['by'] === 'admin', 'confirmed: asked, under the admin\'s name');
+[$status, $reply] = $as('admin', 'POST', '/api/updates/rollback', ['version' => '0.1.0']);
+check($status === 409 && $reply['reason'] === 'no-previous', 'the kit as made has no version before: 409');
+[$status, $reply] = $as('admin', 'POST', '/api/updates/keep', ['version' => '0.1.0']);
+check($status === 409 && $reply['reason'] === 'no-trial', 'the kit as made is never on trial: keeping it, 409');
+check($as('admin', 'POST', '/api/updates/nothing', [])[0] === 404 || $as('admin', 'POST', '/api/updates/nothing', [])[0] === 403, 'a way that is not one: not answered');
+$plain = new Standalone($gAccounts, $gApi, $gdb, $packages, "{$tmp}/gate-site", ['http://127.0.0.1:8770'], null, $now);
+check($plain->handle('GET', '/api/updates', '', $json + ['cookie' => 'wge-session=' . $cookies['admin']])[0] === 404, 'without the updates (php -S, the front): 404');
+// The security status has the item where the updater is.
+$sCron = new Cron($gdb, $data, $now);
+$sBackups = new Backups($gdb, $data, "{$tmp}/gate-site", now: $now);
+$items = (new Security($gAccounts, $sCron, $sBackups, null, ['updates' => $gUpdates->item(...)], $now))->report()['items'];
+$items2 = (new Security($gAccounts, $sCron, $sBackups, null, [], $now))->report()['items'];
+check(in_array('updates', array_column($items, 'id'), true) && !in_array('updates', array_column($items2, 'id'), true), 'the security status has the updates\' item where the updater is, and not elsewhere');
+
+// ------------------------------------------------- part 11: the main checks, each taken out (mutants)
+
+$fixtureFile = "{$tmp}/fixture.json";
+put($fixtureFile, json_encode($fx, JSON_UNESCAPED_SLASHES));
+$stop();
+$mutations = [
+    'the signature not checked' => ['self::verify($sig, self::CONTEXT . $outer[\'manifest\'], $public, $native)' => 'true'],
+    'the package\'s SHA-256 not compared' => ['|| !hash_equals($manifest[\'sha256\'], hash(\'sha256\', $bytes))' => ''],
+    'an older version switched to' => ["if (version_compare(\$version, \$this->version, '<=')) {" => 'if (false) {', "if (\$state['seen'] !== null && version_compare(\$manifest['version'], (string) \$state['seen'], '<')) {" => 'if (false) {'],
+    'the files not compared with the list' => ["if (!isset(\$files[\$rel]) || !hash_equals(\$sha, hash('sha256', \$files[\$rel]))) {" => 'if (!isset($files[$rel])) {'],
+    'the self-check not heeded' => ["if (\$tried['ok'] === false) {\n            self::removeTree(\$folder);" => "if (false) {\n            self::removeTree(\$folder);"],
+];
+$source = (string) file_get_contents(__DIR__ . '/Updates.php');
+foreach ($mutations as $what => $changes) {
+    $code = $source;
+    foreach ($changes as $from => $to) {
+        check(substr_count($code, $from) === 1, "the mutant \"{$what}\" changes one place: " . substr_count($code, $from));
+        $code = str_replace($from, $to, $code);
+    }
+    $file = "{$tmp}/mutants/" . md5($what) . '/Updates.php';
+    put($file, $code);
+    // The mutant reads the bundled files from beside it, as the real one does.
+    if (!file_exists(dirname($file, 2) . '/sodium-compat')) {
+        symlink("{$packages}/sodium-compat", dirname($file, 2) . '/sodium-compat');
+    }
+    [$code, $out] = runPhp([__FILE__, '--mutant', $file, $fixtureFile]);
+    check($code === 1 && !str_contains($out, 'passed every main check'), "without the check \"{$what}\", the main checks fail ({$code}): " . trim(explode("\n", $out)[0]));
+}
+
+echo $passed . ' passed, ' . count($failures) . " failed\n";
+foreach ($failures as $f) {
+    echo '  FAIL: ' . $f . "\n";
+}
+exit($failures === [] ? 0 : 1);
