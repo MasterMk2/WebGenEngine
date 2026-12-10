@@ -68,12 +68,12 @@ const UNMEASURED_WORDS = { post: '記事のページ', posts: '記事一覧の�
 const CHANGES_WORDS = { post: '記事', posts: '一覧', page: 'ページ' };
 // The boxes of one post or page that no layout holds: by their names, what they are (§3.7.7).
 const DYNAMIC = [
-  { test: /comment/, code: 'comments', title: 'コメント', why: 'コメントの機能はまだないため、移せません' },
-  { test: /related/, title: '関連記事' },
-  { test: /author|byline/, title: '著者の紹介' },
-  { test: /share|sns|social/, title: 'SNS のボタン' },
-  { test: /breadcrumb/, title: 'パンくずリスト' },
-  { test: /(^|[-_])toc([-_]|$)/, title: '目次' },
+  { test: /comment|コメント/, code: 'comments', title: 'コメント', why: 'コメントの機能はまだないため、移せません' },
+  { test: /related|関連/, title: '関連記事' },
+  { test: /author|byline|著者/, title: '著者の紹介' },
+  { test: /share|sns|social|シェア/, title: 'SNS のボタン' },
+  { test: /breadcrumb|パンくず/, title: 'パンくずリスト' },
+  { test: /(^|[-_])toc([-_]|$)|目次/, title: '目次' },
 ];
 // The names WordPress gives a post by what it is (post_class: category-news, tag-summer…), not what a box shows.
 const POST_CLASS = /^(category|tag|post|type|status|format|postid)-|^hentry$/;
@@ -637,10 +637,13 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     for (const p of placed.splice(s.placed)) placedKeys.delete(`${p.page} ${p.key}`);
     return [...new Set(keys)].map((k) => page.byKey.get(k));
   };
-  const tell = (code, area, kind, title, why, next, nodes = [], pageName = null) => {
+  // nodes: the boxes the line is about, which it covers (and all below them); place: a box it is about
+  // without covering it (a rounding said of a box whose words are used or filled elsewhere).
+  const tell = (code, area, kind, title, why, next, nodes = [], pageName = null, place = null) => {
     const list = nodes.filter(Boolean);
     list.forEach((n) => mark(reportedKeys, n));
-    lines.push({ code, area, kind, title, why, next, keys: list.map((n) => n.key), page: pageName ?? list[0]?.page.name ?? null, rect: list[0]?.rect ?? null });
+    const at = place ? [place, ...list] : list;
+    lines.push({ code, area, kind, title, why, next, keys: at.map((n) => n.key), page: pageName ?? at[0]?.page.name ?? null, rect: at[0]?.rect ?? null });
   };
 
   // ---- the pages
@@ -700,10 +703,10 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   const roles = themeOut?.roles ?? {};
 
   const images = [];
-  const spaceOf = (value, what, nodes, area) => {
+  const spaceOf = (value, what, nodes, area, place = null) => {
     const t = nearestToken(value, spaceScale);
     if (t === null) return null;
-    if (t.d > 1) tell('round-space', area, 'round', `${what} ${pxWords(value)} → ${SPACE_WORDS[t.name]}（${pxWords(t.px)}）`, 'WebGenEngine の余白・間隔は、テーマの段階から選びます', '', nodes);
+    if (t.d > 1) tell('round-space', area, 'round', `${what} ${pxWords(value)} → ${SPACE_WORDS[t.name]}（${pxWords(t.px)}）`, 'WebGenEngine の余白・間隔は、テーマの段階から選びます', '', nodes, null, place);
     return t.name;
   };
 
@@ -960,7 +963,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
           if (role.dup) return [];
           if (role.part === 'PostList') {
             const v = role.view;
-            tell('post-list', area, 'guess', `記事一覧: ${v.props.view === 'rows' ? '行' : `カード ${v.props.columns} 列`}（${THUMB_WORDS[v.props.thumb]}）`, `WebGenEngine の「記事一覧」の部品にしました。${v.notes}見た目は WebGenEngine の形になります`, '', [n]);
+            tell('post-list', area, 'guess', `記事一覧: ${v.props.view === 'rows' ? '行' : `カード ${v.props.columns} 列`}（${THUMB_WORDS[v.props.thumb]}）`, `WebGenEngine の「記事一覧」の部品にしました。${v.notes}見た目は WebGenEngine の形になります`, '', [], null, n);
             if (v.many) tell('list-columns', area, 'round', `記事一覧の ${v.many} 列`, '記事一覧のカードは 3 列までです。3 列にしました', '', [n]);
           }
           return [E(role.part, role.props ?? {})];
@@ -969,7 +972,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
           const w = widgetPart(role.widget);
           fillAll(n, w.part);
           if (!role.first) return [];
-          tell('widget-part', area, 'guess', `ウィジェット「${shown(cleanWords(role.widget.name || role.widget.type), 30)}」→ ${w.words}`, `WebGenEngine の「${w.words}」の部品にしました${w.said}。${w.notes}見た目は WebGenEngine の形になります`, '', [n]);
+          tell('widget-part', area, 'guess', `ウィジェット「${shown(cleanWords(role.widget.name || role.widget.type), 30)}」→ ${w.words}`, `WebGenEngine の「${w.words}」の部品にしました${w.said}。${w.notes}見た目は WebGenEngine の形になります`, '', [], null, n);
           return [E(w.part, w.props)];
         }
         case 'report':
@@ -1001,9 +1004,9 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const sideFirst = role.side.rect.x < role.main.rect.x;
       const [left, right] = sideFirst ? [role.side, role.main] : [role.main, role.side];
       const cols = columnSizes(left.rect.w, right.rect.w);
-      if (cols.off > RULES.edge) tell('round-columns', area, 'round', `列の幅 ${pxWords(left.rect.w)}・${pxWords(right.rect.w)} → ${cols.words}`, 'WebGenEngine の 2 列の幅は、決まった比から選びます', '', [n]);
+      if (cols.off > RULES.edge) tell('round-columns', area, 'round', `列の幅 ${pxWords(left.rect.w)}・${pxWords(right.rect.w)} → ${cols.words}`, 'WebGenEngine の 2 列の幅は、決まった比から選びます', '', [], null, n);
       const props = { columns: 2, sizes: cols.sizes };
-      const gap = spaceOf(Math.max(0, right.rect.x - (left.rect.x + left.rect.w)), '列の間隔', [n], area);
+      const gap = spaceOf(Math.max(0, right.rect.x - (left.rect.x + left.rect.w)), '列の間隔', [], area, n);
       if (gap !== null && gap !== 'md') props.gap = gap;
       for (const k of n.kids) {
         if (k === role.main || k === role.side || offscreen(k) || ![...walk(k)].some(shows)) continue;
@@ -1014,7 +1017,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         const there = narrowOf(page)?.byKey.get(role.sidebar.key) ?? null;
         const mainThere = narrowOf(page)?.byKey.get(role.main.key) ?? null;
         const below = there && mainThere && there.rect.y >= mainThere.rect.y + mainThere.rect.h - RULES.edge;
-        tell('sidebar-left', area, 'guess', '左のサイドバー', `WebGenEngine では、スマホ表示でサイドバーが本文の上に表示されます${below ? '（元のテーマでは本文の下）' : ''}`, '本文の下に表示したいときは、エディタでサイドバーを右の列に移してください。', [role.side]);
+        tell('sidebar-left', area, 'guess', '左のサイドバー', `WebGenEngine では、スマホ表示でサイドバーが本文の上に表示されます${below ? '（元のテーマでは本文の下）' : ''}`, '本文の下に表示したいときは、エディタでサイドバーを右の列に移してください。', [], null, role.side);
       }
       return [E('Grid', props, sideFirst ? [...aside, cell] : [cell, ...aside])];
     }
@@ -1557,7 +1560,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     }
     const anchor = kind === 'posts' ? list?.node : content[0];
     if (!anchor) {
-      tell(kind === 'posts' ? 'no-list' : 'no-content', area, 'skip', title, kind === 'posts' ? '記事の並びが見つからなかったため、作成していません' : '本文の場所が見つからなかったため、作成していません', 'レイアウトはエディタで作成してください。', middle, p.name);
+      tell(kind === 'posts' ? 'no-list' : 'no-content', area, 'skip', title, kind === 'posts' ? '記事の並びが見つからなかったため、作成していません' : '本文の場所が見つからなかったため、作成していません', 'レイアウトはエディタで作成してください。', p.kind === 'front' ? [] : middle, p.name);
       return null;
     }
     if (sb !== null) {
@@ -1579,7 +1582,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     const visit = (n) => {
       if (roleMap.has(n) || offscreen(n)) return;
       if (kind !== 'front') {
-        const names = [n.id, ...n.cls].filter((c) => c && !POST_CLASS.test(c));
+        const names = [n.id, ...n.cls].filter((c) => c && !POST_CLASS.test(c)).concat(cleanWords(n.attrs['aria-label'] ?? '') || []);
         const d = DYNAMIC.find((x) => names.some((c) => x.test.test(c)));
         if (d) {
           roleMap.set(n, { type: 'report', code: d.code ?? 'layout-extra', title: d.title, why: d.why ?? `${CHANGES_WORDS[kind]}ごとに変わる内容のため、レイアウトには入れていません`, next: d.code ? '' : `全部の${CHANGES_WORDS[kind]}に同じ内容を表示するなら、エディタでレイアウトに追加してください。` });
@@ -1591,7 +1594,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         if (n.tag === 'time') return roleMap.set(n, { type: 'part', part: 'PostDate', dup: !first('date') });
         const term = n.tag === 'a' ? termOf(n) : null;
         if (term !== null) return roleMap.set(n, { type: 'part', part: 'PostTerms', props: { kind: term }, dup: !first(term) });
-        if (!once.has('pager') && navish(n, POST_NAV)) return roleMap.set(n, { type: 'part', part: 'PostPager', dup: !first('pager') });
+        if (!once.has('pager') && navish(n, POST_NAV) && (hasCls(n, POST_NAV) || n.rect.y >= anchor.rect.y + anchor.rect.h - RULES.edge)) return roleMap.set(n, { type: 'part', part: 'PostPager', dup: !first('pager') });
+        if (navish(n, [])) return roleMap.set(n, { type: 'report', code: 'layout-extra', title: `「${shown(textOf(n) || n.tag)}」`, why: '記事ごとに変わる内容のため、レイアウトには入れていません', next: '全部の記事に同じ内容を表示するなら、エディタでレイアウトに追加してください。' });
       } else if (kind === 'posts') {
         if (n.tag === 'h1' || hasCls(n, LIST_TITLE)) return roleMap.set(n, { type: 'part', part: 'ListTitle', dup: !first('title') });
         if (hasCls(n, LIST_TEXT)) return roleMap.set(n, { type: 'part', part: 'ListTitle', dup: true });

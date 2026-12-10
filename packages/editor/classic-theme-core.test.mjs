@@ -448,6 +448,26 @@ test('a sidebar unlike the one on the post\'s page is said, and the post\'s is t
   assert.deepEqual(usedShows(data, r), []);
 });
 
+test('breadcrumbs above a post, by their label or by nothing: said; their links are not the post\'s category', () => {
+  const marked = inferClassicTheme(load(LEFT), opts);
+  for (const attrs of [{ 'aria-label': 'パンくずリスト' }, undefined]) {
+    const data = pagesWith(load(LEFT), (n, name) => {
+      if (name !== 'single-1280' || n.tag !== 'main') return;
+      // Before the post, as themes put them: home > the post's category.
+      n.kids.unshift({ key: `${n.key}/0`, tag: 'nav', ...(attrs ? { attrs } : {}), rect: { x: 392, y: 100, w: 788, h: 24 }, kids: [
+        { key: `${n.key}/0/0`, tag: 'a', attrs: { href: 'https://books.example.com/' }, rect: { x: 392, y: 100, w: 48, h: 24 }, text: 'ホーム' },
+        { key: `${n.key}/0/1`, tag: 'a', attrs: { href: 'https://books.example.com/category/event/' }, rect: { x: 452, y: 100, w: 64, h: 24 }, text: 'イベント' }] });
+      // The keys after it move one along.
+      const shift = (k, from, to) => { k.key = to + k.key.slice(from.length); (k.kids ?? []).forEach((x) => shift(x, from, to)); };
+      n.kids.slice(1).forEach((k, i) => shift(k, k.key, `${n.key}/${i + 1}`));
+    });
+    const r = inferClassicTheme(data, opts);
+    assert.equal(r.layouts.post.source, marked.layouts.post.source, JSON.stringify(attrs));
+    assert.ok(r.report.some((l) => l.area === 'layout-post' && l.code === 'layout-extra' && (attrs ? l.title === 'パンくずリスト' : l.title.startsWith('「ホーム'))), JSON.stringify(attrs));
+    checked(data, r);
+  }
+});
+
 test('a box of one post that no name says what it is: said, not written in the layout', () => {
   const data = pagesWith(load(LEFT), (n, name) => {
     if (name === 'single-1280' && n.tag === 'article') {
