@@ -33,6 +33,10 @@ require __DIR__ . '/SiteFiles.php';
 require __DIR__ . '/SiteAdmin.php';
 // SiteAdmin::open gives Api the uploaded files' list (media.md).
 require __DIR__ . '/Media.php';
+// A plugin as a zip (part 18, nocode-plugins.md §4.3, §4.4).
+require __DIR__ . '/Zip.php';
+require __DIR__ . '/SiteSource.php';
+require __DIR__ . '/PluginFiles.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
@@ -316,6 +320,12 @@ $ways = [
     ['GET', '/api/plugins', 'admin'],
     ['POST', '/api/plugins/nothing/enable', 'admin'],
     ['POST', '/api/plugins/nothing/disable', 'admin'],
+    // A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4).
+    ['GET', '/api/plugin-files', 'admin'],
+    ['POST', '/api/plugin-files/export', 'admin'],
+    ['POST', '/api/plugin-files/check', 'admin'],
+    ['POST', '/api/plugin-files/import', 'admin'],
+    ['POST', '/api/plugin-files/nothing/delete', 'admin'],
     // One's own e-mail address and notices; how this server sends (mail.md §12.2).
     ['GET', '/api/notices', 'edit'],
     ['POST', '/api/notices/address', 'edit'],
@@ -1530,6 +1540,169 @@ $alone = Plugins::open($bdDb, $bd . '/data/plugins', null);
 check(array_column($alone->resolve()['list'], 'id') === ['ticker'] && !isset($alone->resolve()['list'][0]['from']), 'without WGE\'s folder, only the operator\'s, as before');
 $alone = $plugins = $api = $sa = $bdDb = $bdAccounts = null;
 removeTree($bd);
+
+// ------------------------------------------------- part 18: a plugin as a zip (nocode-plugins.md §4.3, §4.4, §7 ④)
+// The parts a site's people made and its data types taken out as a plugin, and added to another site
+// from the screen: checked first (its rights in WGE's words), then added with the check's fingerprint,
+// off until turned on; only the files plugin.json names are written; scripts and the ids of the
+// operator's plugins and of WGE's own are refused; a plugin new here never inherits an approval.
+
+$pzRoot = $site . '-zip';
+// A site as the entry opens it: the operator's plugins/, WGE's own, plugins-added/ and the source format.
+$pzSite = static function (string $name, ?array $types = null) use ($pzRoot, $packages, $format, $renderer, $now, $host, $json, $cheap, $pw): array {
+    $dir = "{$pzRoot}/{$name}";
+    @mkdir("{$dir}/data/plugins", 0775, true);
+    @mkdir("{$dir}/site", 0775, true);
+    $db = PageStore::openDatabase('sqlite::memory:');
+    $accounts = new Accounts($db, $now, hashOptions: $cheap);
+    $accounts->addUser('admin', 'admin', $pw['admin']);
+    $accounts->addUser('editor', 'editor', $pw['editor']);
+    $declared = $types === null ? null : ['version' => 1, 'types' => $types];
+    $plugins = Plugins::open($db, "{$dir}/data/plugins", $declared, $packages . '/plugins', false, "{$dir}/data/" . Plugins::ADDED, $format);
+    $media = new \WebGenEngine\Server\Media($db, "{$dir}/site", null, $now, others: static fn (): array => Plugins::mediaOwners($plugins->resolve()['parts']));
+    $schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+    $api = new Api($db, "{$dir}/site", $format, $renderer, $now, hosts: [$host], siteUrl: 'https://fest.example/', site: new Site($name, $schema), data: $plugins->resolve()['data'], plugins: $plugins, media: $media);
+    $files = new \WebGenEngine\Server\PluginFiles($api, $plugins, $format, "{$dir}/site", 'Asia/Tokyo', static fn (): int => 1_765_500_000);
+    $sa = new Standalone($accounts, $api, $db, $packages, "{$dir}/site", ['http://127.0.0.1:8770'], null, $now, copySamples: false, viewerScripts: true, plugins: $plugins, pluginFiles: $files);
+    $jar = [];
+    $raw = static function (string $method, string $target, ?array $body, string $as) use ($sa, &$jar, $json, $host): array {
+        $h = ['host' => $host] + ($method === 'POST' ? $json : []) + (isset($jar[$as]) ? ['cookie' => 'wge-session=' . $jar[$as]] : []);
+        [$status, $headers, $out] = $sa->handle($method, $target, $body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE), $h);
+        if (preg_match('/^wge-session=([^;]+)/', $headers['Set-Cookie'] ?? '', $m) === 1) {
+            $jar[$as] = $m[1];
+        }
+        return [$status, $headers, $out];
+    };
+    $raw('POST', '/api/login', ['name' => 'admin', 'password' => $pw['admin']], 'admin');
+    $raw('POST', '/api/login', ['name' => 'editor', 'password' => $pw['editor']], 'editor');
+    $req = static function (string $method, string $target, ?array $body = null, string $as = 'admin') use ($raw): array {
+        [$status, , $out] = $raw($method, $target, $body, $as);
+        return [$status, json_decode($out, true)];
+    };
+    return ['dir' => $dir, 'db' => $db, 'plugins' => $plugins, 'api' => $api, 'raw' => $raw, 'req' => $req, 'added' => "{$dir}/data/" . Plugins::ADDED];
+};
+$pzPng = "\x89PNG\r\n\x1A\n" . str_repeat("\5", 40);
+$pzStall = ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text', 'required' => true]]];
+$a = $pzSite('a', [$pzStall]);
+[, $up] = $a['req']('POST', '/api/media', ['data' => base64_encode($pzPng)]);
+$pzSrc = $up['src'] ?? '';
+$pzPngName = basename($pzSrc);
+$pzCard = "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"{$pzSrc}\" alt=\"\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n</Stack>\n";
+$a['req']('POST', '/api/pages/part-staff-card/load', ['initialSource' => $pzCard, 'meta' => ['label' => 'スタッフ紹介のカード', 'slots' => [['name' => 'name', 'label' => '名前'], ['name' => 'photo', 'label' => '写真']]]]);
+check($a['req']('POST', '/api/pages/part-staff-card/publish', ['revision' => 0])[0] === 200, 'site A has a part, published');
+$a['req']('POST', '/api/pages/part-draft-only/load', ['initialSource' => "<Text>下書き</Text>\n"]);
+
+// What an export may take: admins only.
+check($a['req']('GET', '/api/plugin-files', null, 'editor')[0] === 403 && $a['req']('POST', '/api/plugin-files/export', ['id' => 'x'], 'editor')[0] === 403, 'an editor neither sees nor takes an export');
+[$status, $info] = $a['req']('GET', '/api/plugin-files');
+check($status === 200 && ($info['adds'] ?? null) === true && array_column($info['parts'] ?? [], 'published', 'name') === ['draft-only' => false, 'staff-card' => true] && ($info['types'] ?? null) === [['id' => 'stall', 'label' => '出展']], 'an admin sees the parts (published or not) and the types an export may take: ' . json_encode($info, JSON_UNESCAPED_UNICODE));
+check(($a['req']('POST', '/api/plugin-files/export', ['id' => 'staff', 'name' => 'x', 'parts' => ['draft-only']])[1]['reason'] ?? null) === 'part', 'a part never published is not taken out');
+check(($a['req']('POST', '/api/plugin-files/export', ['id' => 'nav-menu', 'name' => 'x', 'parts' => ['staff-card']])[1]['problem']['key'] ?? null) === 'id', 'nor under the id of a plugin of WGE\'s own');
+check(($a['req']('POST', '/api/plugin-files/export', ['id' => 'staff', 'name' => 'x'])[1]['reason'] ?? null) === 'invalid', 'nor nothing');
+[$status, $headers, $zip] = $a['raw']('POST', '/api/plugin-files/export', ['id' => 'staff', 'name' => 'スタッフ紹介', 'description' => '写真・名前・役割のカード', 'parts' => ['staff-card'], 'types' => ['stall']], 'admin');
+$pzEntries = $status === 200 ? array_column(\WebGenEngine\Server\Zip::read($zip), null, 'name') : [];
+check($status === 200 && ($headers['Content-Type'] ?? '') === 'application/zip' && str_contains($headers['Content-Disposition'] ?? '', 'filename="staff-1.0.0.zip"') && array_keys($pzEntries) === ['staff/plugin.json', 'staff/staff-card.wge', "staff/media/{$pzPngName}", 'README.txt'], 'the export is a zip of plugin.json, the part, its picture and README.txt: ' . json_encode(array_keys($pzEntries)));
+$pzManifest = isset($pzEntries['staff/plugin.json']) ? json_decode(\WebGenEngine\Server\Zip::extract($zip, $pzEntries['staff/plugin.json']), true) : [];
+check(($pzManifest['permissions'] ?? null) === ['data-types', 'parts'] && ($pzManifest['parts'][0]['slots'] ?? null) === [['name' => 'photo', 'label' => '写真'], ['name' => 'name', 'label' => '名前'], ['name' => 'role', 'label' => 'role']] && ($pzManifest['types'][0]['id'] ?? null) === 'stall'
+    && \WebGenEngine\Server\Zip::extract($zip, $pzEntries['staff/staff-card.wge']) === $pzCard, 'its plugin.json has the rights it needs, the slots the published part marks (named as the site names them), the type; the part as published: ' . json_encode($pzManifest, JSON_UNESCAPED_UNICODE));
+
+// Site B: an operator's plugin "ticker". The check writes nothing; the adding needs the check's fingerprint.
+$b = $pzSite('b');
+mkdir("{$b['dir']}/data/plugins/ticker", 0775, true);
+file_put_contents("{$b['dir']}/data/plugins/ticker/plugin.json", json_encode(['version' => 1, 'id' => 'ticker', 'name' => '運営者のもの', 'permissions' => ['data-types'], 'types' => [array_merge($pzStall, ['id' => 'tick'])]], JSON_UNESCAPED_UNICODE));
+$b['plugins']->reread();
+$pzZip = base64_encode($zip);
+check($b['req']('POST', '/api/plugin-files/check', ['zip' => $pzZip], 'editor')[0] === 403, 'an editor checks no plugin');
+[$status, $checked] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $pzZip]);
+check($status === 200 && ($checked['plugin']['id'] ?? null) === 'staff' && ($checked['plugin']['permissions'] ?? null) === [['id' => 'data-types', 'label' => Plugins::RIGHTS['data-types']], ['id' => 'parts', 'label' => Plugins::RIGHTS['parts']]]
+    && array_column($checked['plugin']['parts'] ?? [], 'name') === ['staff-card'] && ($checked['plugin']['types'] ?? null) === [['id' => 'stall', 'label' => '出展']] && ($checked['plugin']['media'] ?? null) === 1
+    && ($checked['after'] ?? null) === 'off' && ($checked['update'] ?? null) === false && ($checked['clashes'] ?? null) === [] && ($checked['ignored'] ?? null) === [] && is_string($checked['plan'] ?? null), 'the check says the plugin, its rights in WGE\'s words, its parts and types, that it stays off: ' . json_encode($checked, JSON_UNESCAPED_UNICODE));
+check(!is_dir("{$b['added']}/staff"), 'and writes nothing');
+check(($b['req']('POST', '/api/plugin-files/import', ['zip' => $pzZip])[0]) === 400, 'adding needs the check\'s fingerprint');
+[$status, $reply] = $b['req']('POST', '/api/plugin-files/import', ['zip' => $pzZip, 'plan' => str_repeat('0', 64)]);
+check($status === 409 && ($reply['reason'] ?? null) === 'plan-changed' && ($reply['plan'] ?? null) === $checked['plan'] && !is_dir("{$b['added']}/staff"), 'one not of this check is refused with the check as it is now, and nothing written');
+[$status, $reply] = $b['req']('POST', '/api/plugin-files/import', ['zip' => $pzZip, 'plan' => $checked['plan']]);
+$pzRow = array_column($reply['plugins'] ?? [], null, 'id')['staff'] ?? null;
+$pzOnDisk = array_values(array_diff(scandir("{$b['added']}/staff") ?: [], ['.', '..']));
+check($status === 200 && ($pzRow['state'] ?? null) === 'off' && ($pzRow['from'] ?? null) === 'added' && $pzOnDisk === ['media', 'plugin.json', 'staff-card.wge'] && scandir("{$b['added']}/staff/media") === ['.', '..', $pzPngName], 'added: off, marked as added from the screen, with only the files plugin.json names: ' . json_encode([$status, $pzOnDisk, $reply], JSON_UNESCAPED_UNICODE));
+check(array_values(array_filter(scandir($b['added']) ?: [], static fn (string $n): bool => $n[0] !== '.')) === ['staff'], 'nothing else is left in plugins-added (no folder of its own making)');
+// Turned on as any plugin, with its rights; then its part is the site's to place, and its type there.
+check($b['req']('POST', '/api/plugins/staff/enable', ['permissions' => ['parts']])[0] === 409, 'turned on with the rights it declares only');
+[$status] = $b['req']('POST', '/api/plugins/staff/enable', ['permissions' => ['data-types', 'parts']]);
+[, $pzPages] = $b['req']('GET', '/api/pages');
+check($status === 200 && ($pzPages['pluginParts'][0]['name'] ?? null) === 'staff-card' && is_file("{$b['dir']}/site/media/{$pzPngName}"), 'turned on, its part is offered to place, its picture in the site\'s media/');
+$b['req']('POST', '/api/pages/team/load', ['initialSource' => "<Part name=\"staff-card\">\n  <Fill slot=\"name\">合成 一郎</Fill>\n</Part>\n", 'meta' => ['title' => 'チーム', 'path' => 'team.html']]);
+check($b['req']('POST', '/api/pages/team/publish', ['revision' => 0])[0] === 200 && str_contains((string) @file_get_contents("{$b['dir']}/site/team.html"), '合成 一郎') && str_contains((string) @file_get_contents("{$b['dir']}/site/team.html"), "src=\"media/{$pzPngName}\""), 'a page of site B places it and is published with it');
+
+// An update (the same id, the same rights): it stays on, and the pages are written with the new part.
+$pzBuild = static function (string $id, array $manifest, array $files): string {
+    $entries = [["{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id] + $manifest, JSON_UNESCAPED_UNICODE)]];
+    foreach ($files as $name => $bytes) {
+        $entries[] = [$name, $bytes];
+    }
+    return base64_encode(\WebGenEngine\Server\Zip::build($entries, 1_765_500_000));
+};
+$pzNew = str_replace('役割</Text>', '肩書き</Text>', $pzCard);
+unset($pzManifest['id'], $pzManifest['version']);
+$pzV2 = $pzBuild('staff', array_merge($pzManifest, ['pluginVersion' => '1.1.0']), ['staff/staff-card.wge' => $pzNew, "staff/media/{$pzPngName}" => $pzPng, 'staff/notes.txt' => 'x', 'staff/evil.php' => '<?php', 'staff/menu.js' => '//', 'staff/media/0000000000000000.png' => $pzPng]);
+[$status, $checked] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $pzV2]);
+check($status === 200 && $checked['update'] === true && $checked['after'] === 'on' && ($checked['previous'] ?? null) === ['name' => 'スタッフ紹介', 'version' => '1.0.0'] && $checked['stops'] === [] && $checked['ignored'] === ['staff/notes.txt', 'staff/evil.php', 'staff/menu.js', 'staff/media/0000000000000000.png'], 'a new version with the same rights stays on; files plugin.json does not name are left out: ' . json_encode($checked, JSON_UNESCAPED_UNICODE));
+[$status] = $b['req']('POST', '/api/plugin-files/import', ['zip' => $pzV2, 'plan' => $checked['plan']]);
+check($status === 200 && str_contains((string) @file_get_contents("{$b['dir']}/site/team.html"), '肩書き') && !file_exists("{$b['added']}/staff/evil.php") && !file_exists("{$b['added']}/staff/menu.js") && !file_exists("{$b['added']}/staff/notes.txt") && !file_exists("{$b['added']}/staff/media/0000000000000000.png"), 'added: the page placing its part is written with the new one; the files left out are not written');
+// One whose rights change waits for an admin again: the check says which pages lose its part meanwhile.
+$pzV3 = $pzBuild('staff', array_merge(array_diff_key($pzManifest, ['types' => 1]), ['permissions' => ['parts'], 'pluginVersion' => '2.0.0']), ['staff/staff-card.wge' => $pzNew, "staff/media/{$pzPngName}" => $pzPng]);
+[$status, $checked] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $pzV3]);
+check($status === 200 && $checked['after'] === 'changed' && ($checked['stops'] ?? null) === [['id' => 'team', 'title' => 'チーム', 'live' => true]], 'a new version asking for other rights waits; the check names the pages that lose its part: ' . json_encode($checked['stops'] ?? $checked, JSON_UNESCAPED_UNICODE));
+// The page now uses another part of the site's: the plan changes, and the adding is refused.
+$b['req']('POST', '/api/pages/team2/load', ['initialSource' => "<Part name=\"staff-card\" />\n", 'meta' => ['title' => 'チーム 2', 'path' => 'team2.html']]);
+[$status, $reply] = $b['req']('POST', '/api/plugin-files/import', ['zip' => $pzV3, 'plan' => $checked['plan']]);
+check($status === 409 && ($reply['reason'] ?? null) === 'plan-changed' && count($reply['stops'] ?? []) === 2, 'what the check judged by changed meanwhile (another page places its part): refused, the new check said');
+
+// Deleting: one that is on is turned off first; then its folder and its approval go.
+[$status, $reply] = $b['req']('POST', '/api/plugin-files/staff/delete', []);
+check($status === 409 && ($reply['reason'] ?? null) === 'on' && is_dir("{$b['added']}/staff"), 'one that is on is not deleted');
+check($b['req']('POST', '/api/plugin-files/staff/delete', [], 'editor')[0] === 403, 'an editor deletes none');
+$b['req']('POST', '/api/plugins/staff/disable', []);
+[$status, $reply] = $b['req']('POST', '/api/plugin-files/staff/delete', []);
+check($status === 200 && !file_exists("{$b['added']}/staff") && !in_array('staff', array_column($reply['plugins'] ?? [], 'id'), true), 'one that is off is deleted, its folder gone');
+check($b['req']('POST', '/api/plugin-files/ticker/delete', [])[0] === 404 && is_dir("{$b['dir']}/data/plugins/ticker") && $b['req']('POST', '/api/plugin-files/nav-menu/delete', [])[0] === 404, 'the operator\'s and WGE\'s own are never deleted here');
+// An approval of the id left over (an operator's plugin of that id taken away, or the table put back):
+// a plugin added anew never inherits it.
+$b['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('staff', '[\"data-types\",\"parts\"]', 1)");
+[, $checked] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $pzZip]);
+[$status, $reply] = $b['req']('POST', '/api/plugin-files/import', ['zip' => $pzZip, 'plan' => $checked['plan'] ?? '']);
+check($checked['after'] === 'off' && $status === 200 && (array_column($reply['plugins'] ?? [], null, 'id')['staff']['state'] ?? null) === 'off' && $b['db']->query("SELECT 1 FROM plugin_state WHERE id = 'staff'")->fetchColumn() === false, 'a plugin added anew waits for an admin, whatever was approved for its id before');
+
+// Refused: scripts, the operator's id, WGE's own id, no plugin.json, a part that does not read, not a zip.
+$pzRefused = static function (string $zip) use ($b): array {
+    $before = scandir($b['added']);
+    [$status, $reply] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $zip]);
+    [$status2] = $b['req']('POST', '/api/plugin-files/import', ['zip' => $zip, 'plan' => str_repeat('0', 64)]);
+    return [$status, $reply, $status2, scandir($b['added']) === $before];
+};
+[$status, $reply, $status2, $same] = $pzRefused($pzBuild('ticker2', ['name' => '流れる文字', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'ticker.js', 'on' => 'nav']]], ['ticker2/ticker.js' => '//']));
+check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && $reply['message'] === \WebGenEngine\Server\PluginFiles::MESSAGES['scripts'] && $status2 === 422 && $same, 'a plugin with scripts is refused, checked or added, and nothing written');
+[$status, $reply, $status2, $same] = $pzRefused($pzBuild('ticker2', ['name' => '流れる文字', 'permissions' => ['viewer-script', 'parts'], 'scripts' => [['file' => 'ticker.js', 'on' => 'nav']], 'parts' => $pzManifest['parts']], ['ticker2/ticker.js' => '//', 'ticker2/staff-card.wge' => $pzCard, "ticker2/media/{$pzPngName}" => $pzPng]));
+check($status === 422 && ($reply['reason'] ?? null) === 'scripts' && $same, 'and so is one with parts and scripts');
+[$status, $reply, , $same] = $pzRefused($pzBuild('ticker', ['name' => '運営者と同じ id', 'permissions' => ['parts'], 'parts' => $pzManifest['parts']], ['ticker/staff-card.wge' => $pzCard, "ticker/media/{$pzPngName}" => $pzPng]));
+check($status === 409 && ($reply['reason'] ?? null) === 'reserved-id' && ($reply['by'] ?? null) === 'operator' && $same, 'the id of the operator\'s plugin is refused');
+[$status, $reply, , $same] = $pzRefused($pzBuild('nav-menu', ['name' => '同梱と同じ id', 'permissions' => ['parts'], 'parts' => $pzManifest['parts']], ['nav-menu/staff-card.wge' => $pzCard, "nav-menu/media/{$pzPngName}" => $pzPng]));
+check($status === 409 && ($reply['reason'] ?? null) === 'reserved-id' && ($reply['by'] ?? null) === 'wge' && $same, 'and so is the id of a plugin of WGE\'s own');
+[$status, $reply, , $same] = $pzRefused(base64_encode(\WebGenEngine\Server\Zip::build([['readme.txt', 'x']], 1_765_500_000)));
+check($status === 422 && ($reply['reason'] ?? null) === 'manifest' && $same, 'a zip without plugin.json is refused');
+[$status, $reply, , $same] = $pzRefused($pzBuild('broken', ['name' => '壊れたカード', 'permissions' => ['parts'], 'parts' => [['name' => 'card', 'label' => 'カード', 'file' => 'card.wge']]], ['broken/card.wge' => "<Stack>\n  <Heading level=\"1\">題</Heading>\n</Stack>\n"]));
+check($status === 422 && ($reply['reason'] ?? null) === 'invalid' && ($reply['problem']['message'] ?? '') === 'card.wge 2 行 3 列: 共通パーツに見出し 1 は置けません。見出し 2〜6 を使ってください' && $same, 'a part that keeps no definition\'s rules is refused, with its file, line and column: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+[$status, $reply, , $same] = $pzRefused(base64_encode('PK not a zip'));
+check($status === 422 && ($reply['reason'] ?? null) === 'zip' && ($reply['zip'] ?? null) === 'not-zip' && $same, 'what is not a zip is refused');
+// Behind it all: the reader refuses scripts in plugins-added/ too, however a folder got there.
+mkdir("{$b['added']}/sneaked", 0775, true);
+file_put_contents("{$b['added']}/sneaked/plugin.json", json_encode(['version' => 1, 'id' => 'sneaked', 'name' => '置かれたもの', 'permissions' => ['viewer-script'], 'scripts' => [['file' => 'x.js', 'on' => 'nav']]]));
+file_put_contents("{$b['added']}/sneaked/x.js", '//');
+$b['plugins']->reread();
+[$status, $reply] = $b['req']('POST', '/api/plugins/sneaked/enable', ['permissions' => ['viewer-script']]);
+check($status === 422 && ($reply['problem']['key'] ?? null) === 'scripts' && !is_dir("{$b['dir']}/site/_wge"), 'a folder with scripts put in plugins-added/ by hand never turns on: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+$a = $b = null;
+removeTree($pzRoot);
 
 
 $db = null;

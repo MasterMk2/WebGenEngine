@@ -758,6 +758,8 @@ $samples = [
     ['POST', '/api/login/passkey/begin'], ['GET', '/api/account/passkeys'], ['POST', '/api/account/passkeys/begin'], ['POST', '/api/users/nobody/passkeys'],
     // The site's source as a zip (site-export.md).
     ['GET', '/api/site-source'], ['POST', '/api/site-source/check'],
+    // A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4).
+    ['GET', '/api/plugin-files'], ['POST', '/api/plugin-files/check'],
     // The lines outside a .htaccess's block, accepted (security-status.md §4.8).
     ['POST', '/api/security/htaccess/accept'],
     // Last: it ends the sessions the rows before are asked with.

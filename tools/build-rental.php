@@ -83,6 +83,8 @@ $server[] = 'Outbox.php';
 $server[] = 'Passkeys.php';
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
 $server = [...$server, 'Zip.php', 'SiteSource.php'];
+// A plugin as a zip, taken out and added from the screen (docs/design/nocode-plugins.md §4.3, §4.4).
+$server[] = 'PluginFiles.php';
 // Old addresses sent on to where their pages are now (docs/design/redirects.md).
 $server[] = 'Redirects.php';
 foreach ($server as $file) {
