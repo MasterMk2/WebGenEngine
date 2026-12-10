@@ -44,6 +44,9 @@ const NAMES = {
   Divider: '区切り線', Quote: '引用', Details: '折りたたみ',
   // The site's own parts (source-format.md §13).
   Part: '共通パーツ', Fill: '差し込み口',
+  // A layout's own parts (classic-theme-import.md §3.7.2; wording.md §3.8).
+  Content: '本文', PostTitle: '記事のタイトル', PostDate: '日付', PostTerms: '記事のカテゴリー・タグ', PostPager: '前後の記事',
+  ListTitle: '一覧の見出し', PostList: '記事の一覧', RecentPosts: '最近の記事', TermList: 'カテゴリー・タグの一覧', Aside: 'サイドバー',
 };
 const ATTRS = {
   padding: '上下の余白', background: '背景色', width: 'コンテンツの幅', direction: '並べる向き', align: '揃え', justify: '並べる位置',
@@ -113,6 +116,8 @@ const mediaUi = await import('./media-library.mjs').catch(() => null);
 const alignUi = await import('./align-core.mjs').catch(() => null);
 // The site's own parts (docs/design/nocode-plugins.md §3): modules of their own, loaded the same way;
 // without them a Part draws nothing in the preview, as before.
+// The layouts (classic-theme-import.md §3.7.5): a module of its own, loaded the same way.
+const layoutUi = await import('./layout-core.mjs').catch(() => null);
 const partsUi = await Promise.all([import('./parts-core.mjs'), import('./parts-ui.mjs'), import('../source/js/parts.mjs')])
   .then(([core, ui, { createParts }]) => ({ core, ui, parts: createParts(schema) }))
   .catch(() => null);
@@ -208,6 +213,13 @@ const PREVIEW_CSS = `
 [data-wge-part-at] { outline: 1px dashed #7b8794; outline-offset: 3px; }
 [data-wge-part-at] [data-wge-slot], [data-wge-part-at][data-wge-slot] { cursor: text; }
 .wge-edit-part { color: #8a1c1c; }
+/* A page in its layout (classic-theme-import.md §3.7.5): the layout faded around the page, with its
+   name as the header's has; what is outside the page is not chosen by a click (it has no path). */
+.wge-in-layout { position: relative; }
+.wge-in-layout::after { content: attr(data-wge-layout); position: absolute; top: 4px; right: 6px; z-index: 1; padding: 1px 6px; border-radius: 4px; background: #5f6368; color: #fff; font: 11px/1.6 system-ui, sans-serif; }
+.wge-in-layout > :not(:has(.wge-layout-content)):not(.wge-layout-content),
+.wge-in-layout :has(.wge-layout-content) > :not(:has(.wge-layout-content)):not(.wge-layout-content) { opacity: 0.55; }
+.wge-layout-content { outline: 1px dashed #9aa3ad; outline-offset: 2px; }
 /* Room above the first block for the toolbar of the selected block (placeBlockbar): the toolbar
    is about 35px tall and stands 6px off, 4px from the edge. A section at the very top needs it all. */
 body { padding-top: 48px; }
@@ -424,11 +436,11 @@ function render() {
     `<!doctype html><html lang="${pageLang}"><head><meta charset="utf-8">`,
     // The theme's fonts, as the published pages load them (design.md §7); checked once loaded.
     fontsUi?.fontLinks(theme) ?? '',
-    `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
+    // The layouts' styles too (rendering.md §7.21): a layout, or a page drawn in one, looks as published.
+    `<style>${renderer.stylesheet({ forms: true, layout: true })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
-    '<main class="wge-page" data-wge-path="">',
-    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel, ...(partsRead ? { parts: partDefs, partLabel } : {}) }),
-    '</main>',
+    ...mainHtml(),
+    part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     '</body></html>',
   ].join('\n');
@@ -437,6 +449,30 @@ function render() {
   renderLayoutCheck();
   $('undo').disabled = state.undo.length === 0;
   $('redo').disabled = state.redo.length === 0;
+}
+
+// The page's own preview in <main>: in its layout when it has one (classic-theme-import.md §3.7.5), the
+// layout drawn faded around it with sample values and the page where the layout's Content is. The
+// page's blocks keep their own paths (the box they stand in has the page's, ""); nothing of the layout
+// is chosen by a click. A layout open itself shows its frames with sample values.
+function mainHtml() {
+  const options = { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel, ...(partsRead ? { parts: partDefs, partLabel } : {}) };
+  if (layoutOpen) {
+    return ['<main class="wge-page" data-wge-path="">', renderer.renderFragment(state.doc, '  ', { ...options, layoutLabel: (type, props) => layoutUi.frameWords(type, props, { kind: layoutOpen.kind, blogTitle }) }), '</main>'];
+  }
+  const page = renderer.renderFragment(state.doc, '    ', options);
+  if (!pageLayout || state.sourceError) return ['<main class="wge-page" data-wge-path="">', page, '</main>'];
+  // A post's title is the layout's (PostTitle): its heading 1 of the same words is not drawn in the words.
+  const title = postInSite ? layoutUi.postTitleShown(sf.toJSON(state.doc), cleanTitle($('page-title').value) ?? '') : null;
+  const words = (type, props) => (type === 'PostTitle' && title ? title.words : layoutUi.frameWords(type, props, { kind: pageLayout.kind, blogTitle }));
+  let around;
+  try {
+    around = renderer.renderFragment(pageLayout.doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel, layoutLabel: words, ...(partsRead ? { parts: partDefs, partsLenient: true } : {}), contentHtml: `<div class="wge-layout-content" data-wge-path="">\n${page}  </div>` });
+  } catch {
+    return ['<main class="wge-page" data-wge-path="">', page, '</main>'];
+  }
+  const hide = title?.hidden ? `<style>[data-wge-path="${pathKey(title.hidden)}"] { display: none; }</style>` : '';
+  return [hide, `<main class="wge-page wge-in-layout" data-wge-layout="${pageLayout.label}">`, around, '</main>'];
 }
 
 // The site's published header and footer, drawn around a page in the preview as every page
@@ -477,6 +513,50 @@ function readUserParts(res) {
     }
   }
   partsOn = siteMode && serverMode && !userPartOpen && partsUi.core.partsOffered(ping, res);
+}
+
+// The layouts (classic-theme-import.md §3.7.5): the one open ({kind, lang}), or the published one the
+// page open is drawn in ({id, kind, doc, label}) and the one it would be (for 「レイアウトを使わない」),
+// and whether the page is set to use none (its meta's layout).
+let layoutOpen = null;
+let pageLayout = null;
+let layoutOfPage = null;
+let layoutNone = false;
+function readLayouts(res) {
+  if (!layoutUi || !siteMode || res?.ok !== true || layoutOpen || userPartOpen || isPart(pageId) || pageId === NOT_FOUND) return;
+  const live = new Map((Array.isArray(res.layouts) ? res.layouts : []).filter((l) => l?.published === true && typeof l.source === 'string').map((l) => [l.id, l.source]));
+  const main = siteLangs[0] ?? null;
+  const lang = siteLangs.length > 1 && pageLang !== main ? pageLang : null;
+  layoutOfPage = layoutUi.layoutFor({ id: pageId, post: postInSite, lang, top: pageId === 'top' || translationOf === 'top' }, new Set(live.keys()));
+  pageLayout = null;
+  if (layoutOfPage === null || layoutNone) return;
+  try {
+    const of = layoutUi.layoutOf(layoutOfPage);
+    const name = layoutUi.layoutTitle(of.kind, of.lang ? LANG_WORDS[of.lang] ?? of.lang : null);
+    pageLayout = { id: layoutOfPage, kind: of.kind, doc: sf.parse(live.get(layoutOfPage)), label: `${name}。ページ一覧の「共通パーツ」から編集します` };
+  } catch {
+    // Not read here: the page is drawn without it.
+  }
+}
+
+// 「レイアウトを使わない」 (§8.3 の 3): kept with the page's title, date or address (POST …/meta).
+async function saveLayoutChoice(none) {
+  const body = { title: cleanTitle($('page-title').value) ?? '', description: descriptionValue(), layout: none ? 'none' : 'auto' };
+  if (postInSite) body.date = $('page-date').value;
+  else if (sitePaths.path !== null) body.path = sitePaths.path;
+  const res = await postJson(`../api/pages/${pageId}/meta`, body);
+  if (!res.ok) {
+    status(serverMessage(res, 'レイアウトの設定を保存できませんでした'), 'error');
+    propsKey = null;
+    renderProps();
+    return;
+  }
+  layoutNone = none;
+  readLayouts(await siteList());
+  propsKey = null;
+  render();
+  const what = postInSite ? 'この記事' : 'このページ';
+  status(none ? `${what}はレイアウトを使わず、今の決まった見た目で表示します${saving.publishedSource !== null ? '。公開中のページにも反映しました' : ''}` : `${what}をレイアウトに入れて表示します${saving.publishedSource !== null ? '。公開中のページにも反映しました' : ''}`, 'ok');
 }
 
 // The list of pages, read once when the editor opens (the parts and a translation's original).
@@ -531,11 +611,13 @@ async function loadSiteParts() {
   const [header, headerLang] = pick(HEADER);
   const [footer, footerLang] = pick(FOOTER);
   siteParts = { header, footer, headerLang, footerLang };
+  // The page's layout, drawn around it (classic-theme-import.md §3.7.5).
+  readLayouts(res);
   if (translationOf) showOriginal(res);
   // Never while writing: rendering would drop what is being typed. The next render draws them.
   // The panel offers to save a block as a part once the list says it may (propsKey: drawn again).
   propsKey = null;
-  if ((siteParts.header || siteParts.footer || partRows.size > 0) && !state.editing) render();
+  if ((siteParts.header || siteParts.footer || partRows.size > 0 || pageLayout) && !state.editing) render();
   else if (!state.editing) renderProps();
 }
 
@@ -665,7 +747,8 @@ function dropTarget(from, point) {
     if (path.length === 0) return true;
     return !nearEdge(axisOf(nodeAt(state.doc, path.slice(0, -1))), el.getBoundingClientRect(), point);
   });
-  containerEl ??= previewDoc().querySelector('main');
+  // The page itself (in its layout, the box where the layout's Content is).
+  containerEl ??= previewDoc().querySelector('[data-wge-path=""]');
   const parent = parsePath(containerEl.dataset.wgePath);
   const node = nodeAt(state.doc, parent);
   const kids = childBlocks(containerEl);
@@ -2049,6 +2132,13 @@ function menuItems(parentType) {
     for (const type of dataTypes) items.push({ key: `Collection:${type.id}`, name: 'Collection', label: `データ一覧（${type.label}）`, run: () => insertBlock('Collection', type) });
   }
   if (siteLangs.length > 1 && placeable(parentType, 'LangSwitch')) items.push({ key: 'LangSwitch', name: 'LangSwitch', label: NAMES.LangSwitch, run: () => insertBlock('LangSwitch') });
+  // A layout's own parts (classic-theme-import.md §3.7.5), in a layout only, as its kind may hold them
+  // (schema.json's "layout"; the server's templateProblem says the rest, such as one Content only).
+  if (layoutOpen) {
+    for (const item of layoutUi.layoutMenu(schema, layoutOpen.kind)) {
+      if (placeable(parentType, item.name)) items.push({ key: `Layout:${item.name}:${item.props.kind ?? ''}`, name: item.name, label: item.label, keywords: `れいあうと ${item.name}`, group: 'layout-parts', run: () => insertLayoutPart(item) });
+    }
+  }
   // The site's published parts (nocode-plugins.md §3.1), in a group of their own; never in a part.
   if (partsUi && !userPartOpen && placeable(parentType, 'Part')) {
     for (const row of partRows.values()) {
@@ -2120,6 +2210,17 @@ function closeInsertMenu() {
   if (insertMenu.hidden) return;
   insertMenu.hidden = true;
   menuTarget = null;
+}
+
+// A layout's part from the menu: a box for what the server fills (an empty sidebar to put parts in).
+function insertLayoutPart(item) {
+  const target = menuTarget;
+  closeInsertMenu();
+  if (!target) return;
+  const node = { type: item.name, props: { ...item.props }, ...(components.get(item.name).kind === 'container' ? { children: [] } : {}) };
+  if (apply((doc) => sf.edit.insert(doc, target.parent, target.index, node), [...target.parent, target.index])) {
+    status(`「${item.label}」を追加しました。プレビューでは見本の値を表示します。公開すると、それぞれのページの値が入ります`, 'ok');
+  }
 }
 
 function insertBlock(name, dataType = null, partRow = null) {
@@ -2846,6 +2947,25 @@ let termsBox = null;
 // Popover API never opens it, and nothing here asks it about :popover-open).
 let termsInPopover = false;
 
+// 「レイアウトを使わない」: a check box with what it does, in the panel while nothing is chosen.
+function layoutChoice() {
+  const wrap = document.createElement('div');
+  wrap.className = 'layout-choice';
+  const box = Object.assign(document.createElement('input'), { type: 'checkbox', id: 'layout-none', checked: layoutNone });
+  const label = Object.assign(document.createElement('label'), { htmlFor: 'layout-none', textContent: 'レイアウトを使わない' });
+  const of = layoutUi.layoutOf(layoutOfPage);
+  const name = layoutUi.layoutTitle(of.kind, of.lang ? LANG_WORDS[of.lang] ?? of.lang : null);
+  const note = Object.assign(document.createElement('p'), { className: 'note', textContent: layoutNone
+    ? `${name}を使わず、今の決まった見た目で表示しています。印を外すと、レイアウトに入れて表示します。`
+    : `${name}に入れて表示しています（周りの薄い部分）。全幅で見せたいページなどは、印を付けるとレイアウトを使わずに表示します。` });
+  box.addEventListener('change', () => saveLayoutChoice(box.checked));
+  const row = document.createElement('div');
+  row.className = 'layout-choice-row';
+  row.append(box, label);
+  wrap.append(row, note);
+  return wrap;
+}
+
 function renderProps() {
   renderBlockbar();
   const panel = $('props');
@@ -2857,7 +2977,7 @@ function renderProps() {
   const named = node?.type === 'Form' || node?.type === 'Field' ? [freeName(state.doc, path), nameFollows(node, path)] : null;
   // A Part's panel shows its Fills and its part's state, which change without its own attributes.
   const part = node?.type === 'Part' ? [sf.toJSON(node).children, partRows.get(node.props.name) ?? null, partDefs.has(node.props.name)] : null;
-  const key = JSON.stringify([path, node?.type, node?.props, sourceShown(), named, part, partsOn]);
+  const key = JSON.stringify([path, node?.type, node?.props, sourceShown(), named, part, partsOn, layoutOfPage, layoutNone]);
   if (key === propsKey) return;
   propsKey = key;
   panel.replaceChildren();
@@ -2865,6 +2985,8 @@ function renderProps() {
     // A blog post's categories and tags, while nothing is selected (taxonomy.md §6.1), unless they
     // are open from the toolbar (one element, in one place at a time).
     if (termsBox && !termsInPopover) panel.append(termsBox.element);
+    // Written in its layout or not (classic-theme-import.md §8.3 の 3), where its kind has one published.
+    if (layoutOfPage !== null) panel.append(layoutChoice());
     const p = document.createElement('p');
     p.className = 'empty';
     p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと表示される ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと表示される ＋ で部品を追加できます。';
@@ -3750,6 +3872,11 @@ async function publish() {
   // A part (nocode-plugins.md §2.6): the pages on the site that change with it, counted as it is
   // pressed, are said first; its slots' names follow its source.
   if (userPartOpen && !(await partReady())) return;
+  // A layout (classic-theme-import.md §3.7.4): the pages on the site that change, counted as it is pressed.
+  if (layoutOpen) {
+    const ask = layoutUi.layoutImpactWords(layoutOpen, await siteList(), siteLangs[0] ?? null);
+    if (ask !== null && !window.confirm(ask)) return;
+  }
   let res = await store.publish(saving.revision);
   // Saved in another tab since this one last saved (409 stale, with the draft there). The same text is
   // published at its revision. Other text is chosen first, as when saving: the draft here then counts
@@ -3806,7 +3933,8 @@ async function publish() {
   const actions = [{ label: '公開を取り消す', run: () => undoPublish(res.version.id) }];
   if (serverMode) actions.push({ label: 'サイトを見る', run: () => window.open(SITE_URL, '_blank', 'noopener') });
   const what = hasParts && isPart(pageId) ? '公開しました。公開中のすべてのページに反映しました'
-    : userPartOpen ? '公開しました。この共通パーツを置いた公開中のページに反映しました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
+    : userPartOpen ? '公開しました。この共通パーツを置いた公開中のページに反映しました'
+      : layoutOpen ? '公開しました。このレイアウトを使う公開中のページに反映しました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
   status(`${what}（${clock.format(res.version.at)}）`, 'ok', actions);
   // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
   scheduling?.afterPublish().then((note) => note && status(`${what}（${clock.format(res.version.at)}）。${note}`, 'ok', actions));
@@ -3892,7 +4020,9 @@ async function undoPublish(versionId, unpublish = false) {
   }
   showSaveState(restingSaveState());
   renderHistory();
-  if (unpublish) status(hasParts && isPart(pageId) ? '非公開にしました。どのページにも表示されていません。内容は下書きに残っています' : '非公開にしました。サイトには表示されません。内容は下書きに残っているので、もう一度「公開」を押せば元に戻ります', 'ok');
+  if (unpublish && layoutOpen) status('非公開にしました。このレイアウトを使っていたページは、今の決まった見た目に戻りました。内容は下書きに残っています', 'ok');
+  else if (!unpublish && layoutOpen) status(res.published ? '公開を取り消しました。このレイアウトを使うページは、前の内容に戻りました' : '公開を取り消しました。このレイアウトを使っていたページは、今の決まった見た目に戻りました', 'ok');
+  else if (unpublish) status(hasParts && isPart(pageId) ? '非公開にしました。どのページにも表示されていません。内容は下書きに残っています' : '非公開にしました。サイトには表示されません。内容は下書きに残っているので、もう一度「公開」を押せば元に戻ります', 'ok');
   else if (hasParts && isPart(pageId)) status(res.published ? '公開を取り消しました。すべてのページが前の内容に戻りました' : '公開を取り消しました。どのページにも表示されていません', 'ok');
   else status(res.published ? '公開を取り消しました。公開中のページは前の内容に戻りました' : '公開を取り消しました。このページは公開されていません', 'ok');
 }
@@ -3900,6 +4030,7 @@ async function undoPublish(versionId, unpublish = false) {
 // Asked first: the page leaves the public site at once, and one click does not bring it back.
 async function unpublishPage(versionId) {
   const what = hasParts && isPart(pageId) ? 'ヘッダー・フッターを非公開にしますか？\nすべてのページに表示されなくなります。'
+    : layoutOpen ? 'このレイアウトを非公開にしますか？\nこのレイアウトを使っていたページは、レイアウトの無い今の決まった見た目に戻ります。内容は下書きに残ります。'
     : userPartOpen ? 'この共通パーツを非公開にしますか？\n公開中のページで使われているときは、非公開にできません。新しくページに置くこともできなくなります。内容は下書きに残ります。' : 'このページを非公開にしますか？\nサイトに表示されなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。';
   if (!window.confirm(what)) return;
   await undoPublish(versionId, true);
@@ -4400,6 +4531,15 @@ if (userPartOpen) {
   $('page-name').textContent = `共通パーツ「${partsUi.core.partNameOf(pageId)}」`;
   document.title = '共通パーツ – エディタ';
 }
+// A layout (classic-theme-import.md §3.7.5): edited here as the header is, its frames shown with
+// sample values; made when first opened, from the look the site has without it (§8.3 の 7).
+layoutOpen = siteMode && layoutUi !== null && layoutUi.layoutsOffered(ping) ? layoutUi.layoutOf(pageId) : null;
+if (layoutOpen) {
+  SITE_URL = SITE_ROOT;
+  const name = layoutUi.layoutTitle(layoutOpen.kind, layoutOpen.lang ? LANG_WORDS[layoutOpen.lang] ?? layoutOpen.lang : null);
+  $('page-name').textContent = `${name}（このレイアウトのページすべてに共通）`;
+  document.title = `${name} – エディタ`;
+}
 $('view-site').href = SITE_URL;
 // The header, footer and a site's first page start from a short page of their own, not the sample.
 // A blog is a folder of a larger site, so its name links to where the blog is seen. Another
@@ -4408,6 +4548,7 @@ const blogTitle = typeof ping?.blogTitle === 'string' ? ping.blogTitle : '';
 const mainPart = hasParts && isPart(pageId) && partLang(pageId) ? partSource(await siteList(), pageId.startsWith(HEADER) ? HEADER : FOOTER) : null;
 const firstSource = mainPart !== null && readable(mainPart) ? mainPart
   : userPartOpen ? '<Stack gap="sm">\n  <Heading level="2" slot="heading">見出し</Heading>\n  <Text slot="text">文章を入れてください。</Text>\n</Stack>\n'
+  : layoutOpen ? layoutUi.layoutSource(layoutOpen.kind, { blogTitle: blogTitle || 'ブログ' })
   : hasParts && isPart(pageId)
     ? (siteMode ? partTemplate(pageId.startsWith(HEADER) ? HEADER : FOOTER, siteName) : partTemplate(pageId, blogTitle || 'ブログ', SITE_ROOT.startsWith('http') ? SITE_ROOT : null))
     : !siteMode ? sample : pageId === NOT_FOUND ? notFoundTemplate() : postTemplate(siteName || 'トップページ');
@@ -4434,8 +4575,10 @@ if (serverMode) {
   $('reset').hidden = true;
   postInSite = siteMode && page.meta?.kind === 'post';
   if (userPartOpen) showPartMeta(page.meta);
-  else if (page.meta) showMeta(page.meta);
-  if (siteMode && !isPart(pageId) && !userPartOpen) siteAddress();
+  else if (page.meta && !layoutOpen) showMeta(page.meta);
+  if (siteMode && !isPart(pageId) && !userPartOpen && !layoutOpen) siteAddress();
+  // A page set to be written without its layout (classic-theme-import.md §3.7.11).
+  layoutNone = page.meta?.layout === 'none';
   // The page for addresses not found (site.md §11): its address is fixed, and no search engine shows
   // it, so its title alone is written here; the line under the toolbar says what it is.
   if (siteMode && pageId === NOT_FOUND) {
