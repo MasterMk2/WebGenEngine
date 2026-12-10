@@ -1,5 +1,5 @@
 // The theme screen's part for those who are not designers (docs/design/palettes.md §4): a colour scheme
-// chosen from a few, one main colour, the three looks as ticks, a sample page drawn with the draft, and
+// chosen from a few, one main colour, the headings' looks to choose and the other looks as ticks, a sample page drawn with the draft, and
 // how readable the words are. It changes the theme theme.mjs holds through setDraft and is drawn again
 // from it through update(); the detailed fields keep every value, so choosing here changes them too.
 // The computing is palette-core.mjs's.
@@ -8,12 +8,12 @@ import { h, newId, text } from './admin-dom.mjs';
 import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import {
-  DECOR_TICKS, decorTicked, failureWords, mainColorSuggestion, PAIRS, paletteColors, paletteOf, PALETTES, parseColor, ratioWords, readability, toHex, withDecorTick, withMainColor, withPalette,
+  DECOR_CHOICES, DECOR_TICKS, decorChoice, decorTicked, failureWords, mainColorSuggestion, PAIRS, paletteColors, paletteOf, PALETTES, parseColor, ratioWords, readability, toHex, withDecorChoice, withDecorTick, withMainColor, withPalette,
 } from './palette-core.mjs';
 
 // The sample page: a header that may stay at the top, a heading, words, a link, the two buttons, a
-// second-level heading (its line), a card (its shadow), a notice, a section of the main colour and a
-// dark one. Made up, so that every colour of the scheme shows.
+// second-level heading (its look), a card (its shadow), a notice, a third-level heading (its look), a
+// section of the main colour and a dark one. Made up, so that every colour of the scheme shows.
 const SAMPLE_HEADER = `<Section padding="sm">
   <Stack direction="horizontal" justify="between" align="center">
     <Text><Strong>みどり町公民館</Strong></Text>
@@ -42,6 +42,8 @@ const SAMPLE_PAGE = `<Section padding="lg">
     <Stack surface="notice">
       <Text><Strong>お知らせ</Strong>　3月20日は、館内の点検のため休館します。</Text>
     </Stack>
+    <Heading level="3">部屋の予約</Heading>
+    <Text>予約は、利用する日の 2 か月前から受け付けます。</Text>
   </Stack>
 </Section>
 <Section padding="lg" background="primary">
@@ -140,7 +142,16 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
     mainNote.classList.remove('problem');
   });
 
-  // ---- the looks
+  // ---- the looks: the headings' chosen from their values, the others ticked
+  const choices = DECOR_CHOICES.filter((c) => Array.isArray(schema?.theme?.decor?.[c.key])).map((c) => {
+    const id = newId('pd');
+    // Only the values the schema gives (a schema older than this list leaves the rest out).
+    const known = c.choices.filter(([v]) => schema.theme.decor[c.key].includes(v));
+    const select = h('select', { id, 'aria-describedby': `${id}-note` }, known.map(([v, w]) => h('option', { value: v, text: w })));
+    select.addEventListener('change', () => setDraft(withDecorChoice(draft, c, select.value)));
+    const el = h('div', { class: 'palette-choice form-field' }, h('label', { for: id, text: c.words }), select, h('p', { class: 'posts-hint', id: `${id}-note`, text: c.hint }));
+    return { c, select, el };
+  });
   const ticks = DECOR_TICKS.filter((t) => Array.isArray(schema?.theme?.decor?.[t.key])).map((t) => {
     const id = newId('pd');
     const box = h('input', { type: 'checkbox', id, 'aria-describedby': `${id}-note` });
@@ -171,6 +182,7 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
       suggestion),
     h('div', { class: 'palette-block' },
       h('h3', { text: 'スタイル' }),
+      choices.map((x) => x.el),
       ticks.map((x) => x.el)));
   const check = h('section', { class: 'palette-check', 'aria-labelledby': readTitle },
     h('h3', { id: readTitle, text: '読みやすさ' }),
@@ -311,6 +323,7 @@ export function mountPalette({ host, note, schema, readOnly, setDraft, colorWord
     mainSwatch.value = solid === null ? '#ffffff' : toHex(solid);
     mainSwatch.classList.toggle('unset', solid === null);
     if (document.activeElement !== mainText) mainText.value = primary;
+    for (const { c, select } of choices) select.value = decorChoice(draft, c);
     for (const { t, box } of ticks) box.checked = decorTicked(draft, t);
     const suggested = readOnly ? null : mainColorSuggestion(draft);
     drawSuggestion(suggested);

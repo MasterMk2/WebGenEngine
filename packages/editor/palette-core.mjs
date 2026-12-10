@@ -403,15 +403,37 @@ export function mainColorSuggestion(theme) {
   return null;
 }
 
-// ------------------------------------------------------------ looks chosen by name, as yes or no
+// ------------------------------------------------------------ looks chosen by name
 
 /**
- * The three looks (theme.decor, rendering.md §4.1) as one tick each: the value it means when ticked
- * and when not. A value the theme leaves out is the look's default (heading2 plain, shadow soft, header
+ * The headings' looks (theme.decor, rendering.md §4.1, classic-theme-import.md §3.7.9), each chosen from
+ * its values: a value the theme leaves out is the look's default (plain); choosing the default takes the
+ * value out. Their words are the detailed fields' (theme-core.mjs), shorter.
+ */
+export const DECOR_CHOICES = [
+  { key: 'heading2', fallback: 'plain', words: '見出し 2', hint: '大きな区切りの見出しのスタイルです。',
+    choices: [['plain', 'なし'], ['rule', 'メインカラーの文字と下の線'], ['band', 'メインカラーを薄く敷いた帯'], ['bar', '左にメインカラーの線']] },
+  { key: 'heading3', fallback: 'plain', words: '見出し 3', hint: '見出し 2 の下の小見出しのスタイルです。',
+    choices: [['plain', 'なし'], ['rule', '下にメインカラーの細い線'], ['bar', '左にメインカラーの線']] },
+];
+
+/** The value of a look chosen from its values in the theme (its default when left out or not one of them). */
+export function decorChoice(theme, choice) {
+  const v = isObject(theme?.decor) ? theme.decor[choice.key] : undefined;
+  return choice.choices.some(([x]) => x === v) ? v : choice.fallback;
+}
+
+/** The theme with a look chosen (the default taken out, and decor with it when it is left empty). */
+export function withDecorChoice(theme, choice, value) {
+  return withDecor(theme, choice.key, value, choice.fallback);
+}
+
+/**
+ * The two looks with two values (theme.decor, rendering.md §4.1) as one tick each: the value it means
+ * when ticked and when not. A value the theme leaves out is the look's default (shadow soft, header
  * static); a tick that means the default takes the value out.
  */
 export const DECOR_TICKS = [
-  { key: 'heading2', on: 'rule', off: 'plain', fallback: 'plain', words: '見出し 2 にメインカラーの線を引く', hint: '大きな区切りの見出しをメインカラーの文字にし、下に線を引きます。' },
   { key: 'shadow', on: 'soft', off: 'none', fallback: 'soft', words: 'カードに影を付ける', hint: '枠で囲んだカードの下に、薄い影を付けます。' },
   { key: 'header', on: 'sticky', off: 'static', fallback: 'static', words: 'ヘッダーを画面の上部に固定する', hint: 'ページをスクロールしても、サイト名とメニューが画面の上部に表示されたままになります。' },
 ];
@@ -424,11 +446,14 @@ export function decorTicked(theme, tick) {
 
 /** The theme with a look ticked or not (the default value taken out, and decor with it when it is left empty). */
 export function withDecorTick(theme, tick, on) {
+  return withDecor(theme, tick.key, on ? tick.on : tick.off, tick.fallback);
+}
+
+function withDecor(theme, key, value, fallback) {
   const next = plain(theme ?? {});
   const decor = isObject(next.decor) ? next.decor : {};
-  const value = on ? tick.on : tick.off;
-  if (value === tick.fallback) delete decor[tick.key];
-  else decor[tick.key] = value;
+  if (value === fallback) delete decor[key];
+  else decor[key] = value;
   if (Object.keys(decor).length === 0) delete next.decor;
   else next.decor = decor;
   return next;

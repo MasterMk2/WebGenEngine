@@ -36,7 +36,8 @@ const SPACE_WORDS = { none: 'なし', xs: 'ごく小', sm: '小', md: '中', lg:
 const WIDTH_WORDS = { narrow: '狭い本文の幅', normal: '本文の幅', wide: '広い本文の幅' };
 const LOGO_WORDS = { lg: '大', md: '中', sm: '小' };
 const DECOR_WORDS = {
-  heading2: ['見出し 2 のスタイル', { plain: 'なし', rule: 'メインカラーの文字と下の線' }],
+  heading2: ['見出し 2 のスタイル', { plain: 'なし', rule: 'メインカラーの文字と下の線', band: 'メインカラーを薄く敷いた帯', bar: '左にメインカラーの線' }],
+  heading3: ['見出し 3 のスタイル', { plain: 'なし', rule: '下にメインカラーの細い線', bar: '左にメインカラーの線' }],
   shadow: ['カードの影', { soft: '影あり', none: '影なし' }],
   header: ['サイトのヘッダー', { static: 'ページと一緒にスクロール', sticky: '画面の上部に固定' }],
 };
