@@ -318,6 +318,9 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     // theme they make when it is written, so publishing a design writes every page with it at once.
     $design = Design::open($edDb, $packages . '/source', $theme);
     $renderer = $renderer->withTheme($design->theme(...));
+    // The layouts' parts that stand anywhere (a sidebar, two columns at a ratio) have their rules in
+    // style.css while a published page uses them (rendering.md §7.21; no layouts behind a front).
+    $renderer = $renderer->withLayoutStyles(static fn (): bool => Api::layoutsUsed($edDb));
     // The site's name, languages, icon and blog, checked as they always were (site.md, i18n.md, blog.md).
     $settings = Editions::checkSettings($get, $nameOf);
     if (is_string($settings)) {

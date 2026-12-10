@@ -18,6 +18,7 @@ use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceError;
 use WebGenEngine\Source\SourceFormat;
+use WebGenEngine\Source\TemplateError;
 use WebGenEngine\Source\Templates;
 
 final class Api
@@ -33,7 +34,7 @@ final class Api
 
     /** A site's map for search engines, at the site's root (site.md §4.1). */
     private const SITEMAP = 'sitemap.xml';
-    private const TITLES = ['top' => 'トップページ', Site::NOT_FOUND => 'ページが見つかりません'];
+    private const TITLES = ['top' => 'トップページ', Site::NOT_FOUND => 'ページが見つかりません', 'part-post' => 'レイアウト（記事）', 'part-posts' => 'レイアウト（記事一覧）', 'part-page' => 'レイアウト（ページ）', 'part-front' => 'レイアウト（トップページ）'];
     /** Rewrites a blog's parts' pictures for its contents page (relink), made when first needed. */
     private ?Site $blogLinks = null;
     /** Expands the site's own parts in its pages (source-format.md §13), made when first needed. */
@@ -42,6 +43,8 @@ final class Api
     private ?Templates $templatesApi = null;
     /** @var list<string>|null */
     private ?array $layoutOnly = null;
+    /** Whether page_layout is there (a page set to be written without a layout), read once. */
+    private ?bool $layoutTable = null;
     /** Whether part_meta is there (made with the first part, nocode-plugins.md §2.6); null until asked. */
     private ?bool $partMetaThere = null;
     /** A part's name to show and each slot's: one line of 40 characters at most, as plugin.json's (§4.2). */
@@ -183,7 +186,7 @@ final class Api
      */
     private function isPart(string $pageId): bool
     {
-        return Site::isPart($pageId) || ($this->langs() !== null && $this->site->isLangPart($pageId)) || $this->isUserPart($pageId);
+        return Site::isPart($pageId) || ($this->langs() !== null && $this->site->isLangPart($pageId)) || $this->isUserPart($pageId) || $this->layoutKind($pageId) !== null;
     }
 
     /** @return array{lang: string, of: string, based_on: int|null}|null a translation's row; null for a page in the main language */
@@ -756,6 +759,376 @@ final class Api
         return null;
     }
 
+    // ------------------------------------------------------------ layouts (classic-theme-import.md §3.7, source-format.md §14)
+
+    /**
+     * The kind of layout $pageId is (post, posts, page, front; Site::layoutKind), where the site takes
+     * layouts: where it takes parts of its own (a site not behind a front, §8.3 の 8), the post's and
+     * the list's only with its blog. Null for any other id, and everywhere else.
+     */
+    public function layoutKind(string $pageId): ?string
+    {
+        if (!$this->takesParts() || !str_starts_with($pageId, Site::PART_PREFIX)) {
+            return null;
+        }
+        $kind = $this->site->layoutKind($pageId);
+        return ($kind === 'post' || $kind === 'posts') && !$this->withBlog() ? null : $kind;
+    }
+
+    /** The published layout $id, its addresses made relative for a page $depth folders down (as a page's); null when none. */
+    private function layoutOf(string $id, int|string $depth): ?Document
+    {
+        if ($this->layoutKind($id) === null) {
+            return null;
+        }
+        try {
+            $source = (new PageStore($this->db, $id, $this->now))->publishedSource();
+        } catch (PageNotLoaded) {
+            // Never made, or deleted.
+            return null;
+        }
+        if ($source === null) {
+            return null;
+        }
+        try {
+            $doc = $this->format->parse($source);
+        } catch (SourceError) {
+            return null;
+        }
+        $this->site->relink($doc, $depth);
+        return $doc;
+    }
+
+    /** Whether the page $pageId is written without a layout ("layout": "none" in its meta). */
+    private function layoutOff(string $pageId): bool
+    {
+        $this->layoutTable ??= $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'page_layout'")->fetchColumn() !== false;
+        if (!$this->layoutTable) {
+            return false;
+        }
+        $q = $this->db->prepare("SELECT 1 FROM page_layout WHERE id = ? AND layout = 'none'");
+        $q->execute([$pageId]);
+        return $q->fetchColumn() !== false;
+    }
+
+    // A page's "layout" (meta): "none", written without one; "auto", with the one of its kind. The table
+    // is made the first time one is set to none, so a site that never does keeps its database as it was.
+    private function setLayout(string $pageId, string $layout): void
+    {
+        if ($layout === 'auto') {
+            if ($this->layoutOff($pageId)) {
+                $this->db->prepare('DELETE FROM page_layout WHERE id = ?')->execute([$pageId]);
+            }
+            return;
+        }
+        $this->db->exec('CREATE TABLE IF NOT EXISTS page_layout (
+            id TEXT PRIMARY KEY REFERENCES pages(id),
+            layout TEXT NOT NULL
+        )');
+        $this->layoutTable = true;
+        $this->db->prepare('INSERT INTO page_layout (id, layout) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET layout = excluded.layout')->execute([$pageId, $layout]);
+    }
+
+    /**
+     * The layout a site's page is written in (§3.7.4): the top page's (part-front), else a page's
+     * (part-page); in another language than the main one, that language's own only (part-page-en), so
+     * that a layout's words in the main language never show on it (§8.3 の 5). None for the page for
+     * addresses not found, a thing of a data type, a page set to none, and where there are no layouts.
+     */
+    private function pageLayout(string $pageId, ?string $lang, int|string $depth): ?Document
+    {
+        if (!$this->takesParts() || $this->isNotFoundId($pageId) || $this->isEntryId($pageId) || $this->layoutOff($pageId)) {
+            return null;
+        }
+        $other = $lang !== null && $lang !== $this->langs()[0] ? $lang : null;
+        $top = $pageId === 'top' || ($other !== null && ($this->translationOf($pageId)['of'] ?? null) === 'top');
+        foreach ($top ? ['front', 'page'] : ['page'] as $kind) {
+            $layout = $this->layoutOf(Site::layoutId($kind, $other), $depth);
+            if ($layout !== null) {
+                return $layout;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * $doc in $layout: a post's leading title (moved to the layout's PostTitle) left out, as the
+     * layout writes it; the layout's Content the page. Null for a list's, which has no page of its own.
+     * TemplateError when the layout cannot take it.
+     */
+    private function inLayout(Document $layout, ?Document $doc, bool $post): Document
+    {
+        if ($post && $doc !== null && ($at = self::titleAt($doc)) !== null) {
+            $this->format->remove($doc, $at);
+        }
+        return $this->templates()->expandTemplate($layout, $doc);
+    }
+
+    /**
+     * Where a post's title is when it is the first heading of its own text: a heading 1 first in it, or
+     * first in its first section or group (as the editor's new post and a WordPress import write it,
+     * Section > Stack > Heading). The path of it, or null.
+     *
+     * @return list<int>|null
+     */
+    private static function titleAt(Node $doc): ?array
+    {
+        $path = [];
+        $node = $doc;
+        for ($level = 0; $level < 3; $level++) {
+            $first = null;
+            foreach ($node->children ?? [] as $i => $child) {
+                if ($child->type !== 'comment') {
+                    $first = [$i, $child];
+                    break;
+                }
+            }
+            if ($first === null) {
+                return null;
+            }
+            [$i, $child] = $first;
+            $path[] = $i;
+            if ($child->type === 'Heading' && ($child->props['level'] ?? null) === '1') {
+                return $path;
+            }
+            if (!in_array($child->type, ['Section', 'Stack'], true)) {
+                return null;
+            }
+            $node = $child;
+        }
+        return null;
+    }
+
+    /** $source without its leading title (titleAt), the rest as it was written; null when it has none (or does not read). */
+    private function withoutTitle(string $source): ?string
+    {
+        try {
+            $doc = $this->format->parse($source);
+        } catch (SourceError) {
+            return null;
+        }
+        $at = self::titleAt($doc);
+        if ($at === null) {
+            return null;
+        }
+        $this->format->remove($doc, $at);
+        return $this->format->serialize($doc);
+    }
+
+    /**
+     * The posts' titles moved out of their text (classic-theme-import.md §8.3 の 2), while the post's
+     * layout is on the site: each published post ($only, or every one) whose text starts with its title
+     * is published again without it, a version of its own, so that taking it back puts the title back;
+     * its draft too when it is the published version (one being written is left as it is, and moved when
+     * it is published). The post's title is its meta's, which the layout's PostTitle writes. Recorded in
+     * post_titles (made the first time), so that the blog's own frame writes the title when the post is
+     * written without a layout again.
+     */
+    private function moveTitles(?string $only): void
+    {
+        if ($this->layoutOf(Site::layoutId('post'), 2) === null) {
+            return;
+        }
+        foreach ($only !== null ? [$only] : array_column($this->listPages(true, 'post'), 'id') as $id) {
+            if (!$this->isPost($id) || $this->layoutOff($id)) {
+                continue;
+            }
+            $store = new PageStore($this->db, $id, $this->now);
+            try {
+                $published = $store->publishedSource();
+            } catch (PageNotLoaded) {
+                continue;
+            }
+            $moved = $published === null ? null : $this->withoutTitle($published);
+            if ($moved === null) {
+                continue;
+            }
+            $draft = $store->load('')['draft'];
+            $revision = (int) $draft['revision'];
+            if ($draft['source'] === $published) {
+                $saved = $store->saveDraft($moved, $revision);
+                $revision = $saved['ok'] ? (int) $saved['revision'] : $revision;
+            }
+            $done = $store->publishSource($moved, $revision);
+            if (!$done['ok']) {
+                continue;
+            }
+            $this->db->exec('CREATE TABLE IF NOT EXISTS post_titles (
+                id TEXT PRIMARY KEY REFERENCES pages(id),
+                version INTEGER NOT NULL,
+                at INTEGER NOT NULL
+            )');
+            $this->db->prepare('INSERT INTO post_titles (id, version, at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET version = excluded.version, at = excluded.at')
+                ->execute([$id, (int) $done['version']['id'], $this->nowMs()]);
+        }
+    }
+
+    /** Whether the post $pageId had its title moved out of its text (moveTitles). */
+    private function titleMoved(string $pageId): bool
+    {
+        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'post_titles'")->fetchColumn() === false) {
+            return false;
+        }
+        $q = $this->db->prepare('SELECT 1 FROM post_titles WHERE id = ?');
+        $q->execute([$pageId]);
+        return $q->fetchColumn() !== false;
+    }
+
+    /** After $pageId was published: a layout of posts, or a post while it is on the site, moves the posts' titles. */
+    private function afterPublished(string $pageId): void
+    {
+        if ($this->layoutKind($pageId) === 'post' && $pageId === Site::layoutId('post')) {
+            $this->moveTitles(null);
+        } elseif ($this->isPost($pageId)) {
+            $this->moveTitles($pageId);
+        }
+    }
+
+    /**
+     * The renderer for a page $depth folders down, $toBlog the way from it to the blog's folder: its
+     * links to the blog and the feed (BlogLink), and the boxes of the blog's parts filled
+     * (Renderer::withBlog): the post's own ($context "post") on a post, the list's ("list") on the
+     * contents page and a category's or tag's, the latest posts and the categories and tags anywhere.
+     * As it was where the site has no blog.
+     */
+    private function blogIn(Renderer $renderer, int|string $depth, string $toBlog, array $context = []): Renderer
+    {
+        if (!$this->withBlog()) {
+            return $renderer;
+        }
+        return $renderer->withBlogLinks($toBlog, $this->blog->hasFeed() ? $toBlog . 'feed.xml' : null)
+            ->withBlog(fn (string $type, array $props, string $indent): ?string => $this->blogBox($type, $props, $indent, $depth, $toBlog, $context));
+    }
+
+    /** The lines a box of the blog's holds on a page (blogIn); null leaves it empty. */
+    private function blogBox(string $type, array $props, string $indent, int|string $depth, string $toBlog, array $context): ?string
+    {
+        $post = $context['post'] ?? null;
+        $list = $context['list'] ?? null;
+        switch ($type) {
+            case 'PostTitle':
+                return $post === null ? null : Blog::titleBox($post['title'], $indent);
+            case 'PostDate':
+                return $post === null || $post['date'] === '' ? null : Blog::dateBox($post['date'], $indent);
+            case 'PostTerms':
+                $terms = $post === null ? null : $this->frameTerms($post['id']);
+                return $terms === null ? null : Blog::termsBox((string) ($props['kind'] ?? ''), $terms[($props['kind'] ?? '') === 'tags' ? 'tags' : 'categories'], $indent);
+            case 'PostPager':
+                if ($post === null) {
+                    return null;
+                }
+                [$newer, $older] = $this->neighboursOf($post['id']);
+                return Blog::pagerBox($newer, $older, $toBlog, $indent);
+            case 'ListTitle':
+                return $list === null ? null : $this->blog->listTitleBox($list['term'], $indent);
+            case 'PostList':
+                return $list === null ? null : Blog::postsBox($list['posts'], $toBlog, $props, $indent);
+            case 'RecentPosts':
+                $count = (int) ($props['count'] ?? '5');
+                $posts = array_slice($this->postsSeenFrom($depth), 0, $count > 0 ? $count : 5);
+                return ($props['view'] ?? 'titles') === 'titles' ? Blog::titlesBox($posts, $toBlog, $indent) : ($posts === [] ? null : Blog::postsBox($posts, $toBlog, $props, $indent));
+            case 'TermList':
+                $live = array_column($this->listPages(true, 'post'), 'id');
+                $of = $this->termPosts($live);
+                $kind = ($props['kind'] ?? '') === 'tags' ? 'tag' : 'category';
+                $terms = [];
+                foreach ($this->termsNow()[$kind] as $t) {
+                    if (($of[$t['id']] ?? []) !== []) {
+                        $terms[] = ['id' => $t['id'], 'name' => $t['name'], 'href' => self::termAddress($t)];
+                    }
+                }
+                return Blog::termListBox($kind === 'tag' ? 'tags' : 'categories', $terms, $toBlog, $list['current'] ?? null, $indent);
+        }
+        return null;
+    }
+
+    /**
+     * The published posts, newest first as the contents page lists them, each with its picture as seen
+     * from a page $depth folders down (the site's media, ../media/… from the contents page, one folder
+     * down). Read again each time: a page's boxes see the posts as they are at the moment it is written.
+     *
+     * @return list<array{id: string, title: string, date: string, description: string, image: string|null}>
+     */
+    private function postsSeenFrom(int|string $depth): array
+    {
+        $out = [];
+        foreach ($this->listPages(true, 'post') as $p) {
+            $image = $this->contentsImage($p['id']);
+            if ($image !== null && str_starts_with($image, '../')) {
+                $image = Site::up($depth) . substr($image, 3);
+            }
+            $out[] = ['id' => $p['id'], 'title' => $p['title'], 'date' => $p['date'] ?? '1970-01-01', 'description' => $p['description'], 'image' => $image];
+        }
+        return $out;
+    }
+
+    /** Whether a published page, part or layout lists the blog's posts or its categories and tags (RecentPosts, TermList). */
+    private function listsBlog(): bool
+    {
+        return $this->withBlog() && $this->db->query("SELECT 1 FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published
+            WHERE p.id NOT IN (SELECT id FROM deleted_pages) AND (instr(v.source, '<RecentPosts') > 0 OR instr(v.source, '<TermList') > 0) LIMIT 1")->fetchColumn() !== false;
+    }
+
+    /**
+     * After the blog's posts or their categories and tags changed: where a published page, part or
+     * layout lists them, the site's pages again (§8.3 の 6: at once), and the posts too unless the
+     * caller writes them anyway. Nothing where none lists them.
+     */
+    private function rewriteBlogLists(bool $posts): void
+    {
+        if (!$this->listsBlog()) {
+            return;
+        }
+        $this->rewriteAll();
+        if ($posts) {
+            $this->rewritePosts();
+        }
+    }
+
+    /**
+     * Whether the site uses the layouts or their parts, so that its style.css has base.css's "@layout"
+     * rules (Renderer::withLayoutStyles, rendering.md §7.21): a layout published, or a published page
+     * or part with a sidebar, the latest posts, the categories, a link to the blog or two columns at a
+     * ratio. A comment that writes one counts too: a rule more. Never otherwise, so a site without
+     * them keeps its stylesheet as it was.
+     */
+    public static function layoutsUsed(PDO $db): bool
+    {
+        if ($db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'versions'")->fetchColumn() === false) {
+            return false;
+        }
+        $ids = "p.id IN ('part-post', 'part-posts', 'part-page', 'part-front') OR p.id LIKE 'part-page-%' OR p.id LIKE 'part-front-%'";
+        $uses = implode(' OR ', array_map(static fn (string $s): string => "instr(v.source, '{$s}') > 0", ['<Aside', '<RecentPosts', '<TermList', '<BlogLink', 'sizes="']));
+        return $db->query("SELECT 1 FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published
+            WHERE p.id NOT IN (SELECT id FROM deleted_pages) AND ({$ids} OR {$uses}) LIMIT 1")->fetchColumn() !== false;
+    }
+
+    /**
+     * The layouts made (GET /api/pages "layouts", only when there is one): each with its kind, its
+     * language when it is another's, whether it is published, when its draft was saved and its
+     * published source (the editor draws a page in it).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function listLayouts(): array
+    {
+        $out = [];
+        foreach ($this->db->query("SELECT id, published, draft_saved_at FROM pages WHERE id LIKE 'part-%' AND id NOT IN (SELECT id FROM deleted_pages) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $id = (string) $row['id'];
+            $kind = $this->layoutKind($id);
+            if ($kind === null) {
+                continue;
+            }
+            $lang = $this->site->layoutLang($id);
+            $out[] = ['id' => $id, 'kind' => $kind] + ($lang === null ? [] : ['lang' => $lang]) + [
+                'published' => $row['published'] !== null,
+                'savedAt' => $row['draft_saved_at'] === null ? null : (int) $row['draft_saved_at'],
+                'source' => $row['published'] === null ? null : (new PageStore($this->db, $id, $this->now))->publishedSource(),
+            ];
+        }
+        return $out;
+    }
+
     // ------------------------------------------------------------ plugins (plugins.md)
 
     private function hasPlugins(): bool
@@ -1325,6 +1698,9 @@ final class Api
             // The parts people made, apart from the header and footer, once there is one (nocode-plugins.md §2.6).
             $userParts = $this->takesParts() ? $this->listUserParts() : [];
             $entries += $userParts === [] ? [] : ['userParts' => $userParts];
+            // The layouts, apart from both, once there is one (classic-theme-import.md §3.7.5).
+            $layouts = $this->takesParts() ? $this->listLayouts() : [];
+            $entries += $layouts === [] ? [] : ['layouts' => $layouts];
             if ($this->withBlog()) {
                 return self::reply(200, ['ok' => true, 'pages' => $this->listPages(false, 'post'), 'sitePages' => $this->listPages(false, 'page'), 'parts' => $this->listParts()] + $entries);
             }
@@ -1542,6 +1918,11 @@ final class Api
                 if (($problem = $this->checkMeta($input, $post)) !== null) {
                     return $problem;
                 }
+                // Written without a layout or with the one of its kind (§8.3 の 3), where the site takes layouts.
+                $layout = $input['layout'] ?? null;
+                if (array_key_exists('layout', $input) && (!$this->takesParts() || !in_array($layout, ['none', 'auto'], true) || $this->isNotFoundId($pageId))) {
+                    return self::reply(422, ['ok' => false, 'reason' => 'invalid-layout']);
+                }
                 $published = $store->publishedSource();
                 $path = $this->site !== null && !$post ? ($input['path'] ?? null) : null;
                 if (($problem = $this->checkPathFree($pageId, $path)) !== null) {
@@ -1549,6 +1930,9 @@ final class Api
                 }
                 // Without "description" (or a site's "path"), the one kept stays.
                 $this->setMeta($pageId, $input['title'], $input['date'] ?? '', $input['description'] ?? null, $path);
+                if (is_string($layout)) {
+                    $this->setLayout($pageId, $layout);
+                }
                 // A new path takes effect when the page is next published (site.md §3), so a published
                 // page is written again where it is now.
                 if ($published !== null) {
@@ -1559,6 +1943,9 @@ final class Api
                     }
                 }
                 $this->writeBlog();
+                if ($published !== null && $this->isBlogPost($pageId)) {
+                    $this->rewriteBlogLists(false);
+                }
                 // A redirect from the path it takes stops now, before it is published there (redirects.md §2).
                 if ($path !== null) {
                     $this->syncRedirects();
@@ -1591,6 +1978,8 @@ final class Api
                     if ($this->langs() !== null && ($t = $this->translationOf($pageId)) !== null) {
                         $this->db->prepare('UPDATE page_lang SET based_on = (SELECT published FROM pages WHERE id = ?) WHERE id = ?')->execute([$t['of'], $pageId]);
                     }
+                    // The posts' titles go to the layout's PostTitle while it is on the site (§8.3 の 2).
+                    $this->afterPublished($pageId);
                     $this->writeSite($pageId, $store->publishedSource(), true);
                     $this->rewritePartners($pageId);
                     // The posts on either side now link to it (blog.md §10).
@@ -1598,6 +1987,10 @@ final class Api
                         $this->rewriteBlogPosts();
                     }
                     $this->writeBlog();
+                    // The pages that list the latest posts or the categories (§8.3 の 6).
+                    if ($this->isBlogPost($pageId)) {
+                        $this->rewriteBlogLists(false);
+                    }
                     // Its old address, and those that lead to it, go on to where it is now (redirects.md §2).
                     $this->syncRedirects();
                 }
@@ -1632,6 +2025,9 @@ final class Api
                         $this->rewriteBlogPosts();
                     }
                     $this->writeBlog();
+                    if ($this->isBlogPost($pageId)) {
+                        $this->rewriteBlogLists(false);
+                    }
                     $this->syncRedirects();
                 }
                 return $this->result($result);
@@ -1685,6 +2081,8 @@ final class Api
                 if ($published !== null) {
                     $this->writeSite($pageId, $published);
                     $this->writeBlog();
+                    // The pages that list the categories and tags, the posts with them too (§8.3 の 6).
+                    $this->rewriteBlogLists(true);
                     // A category's or tag's page may be written or taken away now.
                     $this->syncRedirects();
                 }
@@ -2013,12 +2411,16 @@ final class Api
         if ($this->langs() !== null && ($t = $this->translationOf($pageId)) !== null) {
             $this->db->prepare('UPDATE page_lang SET based_on = (SELECT published FROM pages WHERE id = ?) WHERE id = ?')->execute([$t['of'], $pageId]);
         }
+        $this->afterPublished($pageId);
         $this->writeSite($pageId, $store->publishedSource(), true);
         $this->rewritePartners($pageId);
         if ($this->isBlogPost($pageId)) {
             $this->rewriteBlogPosts();
         }
         $this->writeBlog();
+        if ($this->isBlogPost($pageId)) {
+            $this->rewriteBlogLists(false);
+        }
         $this->syncRedirects();
         return ['ok' => true, 'version' => $result['version']['id']];
     }
@@ -2343,7 +2745,7 @@ final class Api
     private function closed(string $pageId, ?string $source, string $doing): ?array
     {
         return $this->formClosed($source, $doing) ?? ($this->takesParts() ? $this->partProblem($pageId, $source, $doing) : $this->partClosed($source, $doing))
-            ?? $this->templateClosed($source, $doing);
+            ?? $this->templateClosed($pageId, $source, $doing);
     }
 
     /** What reads and checks the layouts (source-format.md §14), made the first time it is needed. */
@@ -2358,12 +2760,24 @@ final class Api
      * list's heading and posts; source-format.md §14.2): the refusal (422 "template-only", with its
      * line and column, the words ending with what to do). Published, the part would be an empty box.
      * Null for a source without one or that does not parse (what does not parse is refused by
-     * checkSource, or was never saved). On a site of its own and behind a front alike.
+     * checkSource, or was never saved). On a site of its own and behind a front alike. A layout's own
+     * row (layoutKind) is held to the rules of its kind instead (source-format.md §14.2), saved and
+     * published alike, with the code of what it breaks.
      */
-    private function templateClosed(?string $source, string $doing): ?array
+    private function templateClosed(string $pageId, ?string $source, string $doing): ?array
     {
         if ($source === null) {
             return null;
+        }
+        $kind = $this->layoutKind($pageId);
+        if ($kind !== null) {
+            try {
+                $doc = $this->format->parse($source);
+            } catch (SourceError) {
+                return null;
+            }
+            $problem = $this->templates()->templateProblem($doc, $kind);
+            return $problem === null ? null : self::reply(422, ['ok' => false, 'reason' => $problem['code']] + $problem);
         }
         // Read only a source that names one of them (a comment or words that only read like one are read and let through).
         $this->layoutOnly ??= array_values(array_map(static fn (array $c): string => '<' . $c['name'], array_filter($this->format->schema()['components'], static fn (array $c): bool => isset($c['layout']))));
@@ -2477,6 +2891,10 @@ final class Api
             return null;
         }
         $meta = ['title' => (string) $row['title'], 'date' => (string) $row['date'], 'description' => (string) $row['description']];
+        // A page written without a layout says so; one written with the layout of its kind, nothing (as before).
+        if ($this->site !== null && $this->layoutOff($pageId)) {
+            $meta['layout'] = 'none';
+        }
         if ($this->site === null) {
             return $meta + $this->termsShown($pageId);
         }
@@ -3370,16 +3788,25 @@ final class Api
         try {
             $doc = $this->format->parse($source);
             $this->site->relink($doc, 2);
+            // In the posts' layout (classic-theme-import.md §3.7): its PostTitle, PostDate and the rest in
+            // place of the blog's own frame. A post set to none, and every post while there is none, as before.
+            $layout = $this->layoutOff($pageId) ? null : $this->layoutOf(Site::layoutId('post'), 2);
+            // Its title moved out of its text, the frame writes it (§8.3 の 2).
+            $frameTitle = $layout === null && $this->titleMoved($pageId) && self::titleAt($doc) === null ? $title : null;
+            if ($layout !== null) {
+                $doc = $this->inLayout($layout, $doc, true);
+            }
             $doc = $this->expandIn($doc, 2);
             $header = $this->partOf(Site::HEADER, 2);
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
-            $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
-            if (is_string($meta['date'] ?? null) && $meta['date'] !== '') {
+            $renderer = $this->blogIn($this->formsIn($this->rendererAt(2), $pageId), 2, '../', ['post' => ['id' => $pageId, 'title' => $title, 'date' => (string) ($meta['date'] ?? '')]]);
+            $html = $renderer->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            if ($layout === null && is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
-                $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId));
+                $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId), $frameTitle);
             }
-        } catch (SourceError | RenderError | PartError $e) {
+        } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;
         }
@@ -3540,10 +3967,17 @@ final class Api
         $lang = $this->langs() === null ? null : $this->langOf($pageId);
         $renderer = $this->rendererAt($depth, $path, $lang);
         $renderer = $this->formsIn($renderer, $pageId);
+        // The blog's latest posts and categories, and links to it, where the site has one (rendering.md §7.21).
+        $renderer = $this->blogIn($renderer, $depth, Site::up($depth) . 'blog/');
         try {
             $doc = $this->format->parse($source);
             // Addresses from the site's root and the editor's pictures, as seen from this page (site.md §3.1).
             $this->site->relink($doc, $depth);
+            // The page in its layout (classic-theme-import.md §3.7.4), before the parts: a layout names them too.
+            $layout = $this->pageLayout($pageId, $lang, $depth);
+            if ($layout !== null) {
+                $doc = $this->inLayout($layout, $doc, false);
+            }
             // The site's parts in their places (nocode-plugins.md §2.5).
             $doc = $this->expandIn($doc, $depth);
             // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
@@ -3564,7 +3998,7 @@ final class Api
             // The page for addresses not found is no page of the menus: none is marked on it.
             self::markCurrentIn($notFound ? null : $path, $depth, $doc, $header, $footer);
             $html = $renderer->renderPage($doc, $title, $lang ?? 'ja', Site::up($depth) . 'style.css', false, $this->robots($head), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
-        } catch (SourceError | RenderError | PartError $e) {
+        } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render ' . $pageId . ': ' . $e->getMessage());
             return;
         }
@@ -3865,8 +4299,22 @@ final class Api
             // it is written as before (it says there is none yet), and so is nothing of Google's: the site
             // stays one where nothing was published (site-settings.md §3.2). As the top page, it also says it
             // is the site's for search engines (rendering.md §5.1).
-            $files = $this->blog->files($posts, $header, $footer, ($icon === null ? [] : ['icon' => $icon]) + ($posts === [] ? [] : $this->googleHead($depth, !$this->withBlog()) + $this->siteData(!$this->withBlog())), $scripts, $categories);
-        } catch (SourceError | RenderError | PartError $e) {
+            $more = ($icon === null ? [] : ['icon' => $icon]) + ($posts === [] ? [] : $this->googleHead($depth, !$this->withBlog()) + $this->siteData(!$this->withBlog()));
+            // In the list's layout (classic-theme-import.md §3.7): its ListTitle and PostList, written
+            // here, in place of the blog's own heading and list. Without one, as before.
+            $layout = $this->withBlog() ? $this->layoutOf(Site::layoutId('posts'), 1) : null;
+            if ($layout !== null) {
+                $doc = $this->expandIn($this->inLayout($layout, null, false), 1);
+                self::markCurrentIn('blog/index.html', 1, $doc);
+                $renderer = $this->blogIn($this->rendererAt(1), 1, './', ['list' => ['posts' => $posts, 'term' => null, 'current' => null]]);
+                $files = [
+                    'index.html' => $renderer->renderPage($doc, $this->blog->title(), 'ja', 'style.css', false, $this->blog->contentsHead($more), $header, $footer, $this->pageScripts($doc, 1, $header, $footer)),
+                    'feed.xml' => $this->blog->feed($posts),
+                ];
+            } else {
+                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories);
+            }
+        } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
             return;
         }
@@ -4084,6 +4532,8 @@ final class Api
         }
         $more += $this->googleHead($depth, false);
         $blogUrl = $this->blogUrl();
+        // In the list's layout, as the contents page (classic-theme-import.md §3.7).
+        $layout = $this->withBlog() ? $this->layoutOf(Site::layoutId('posts'), $depth) : null;
         foreach ([...$now['category'], ...$now['tag']] as $t) {
             if (($of[$t['id']] ?? []) === []) {
                 continue;
@@ -4102,8 +4552,16 @@ final class Api
             }
             $path = $base . $address . 'index.html';
             try {
-                $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head + $more), $scripts);
-            } catch (SourceError | RenderError | PartError $e) {
+                if ($layout !== null) {
+                    $doc = $this->expandIn($this->inLayout($layout, null, false), $depth);
+                    self::markCurrentIn('blog/' . Taxonomy::FOLDERS['category'] . '/index.html', $depth, $doc);
+                    $renderer = $this->blogIn($this->rendererAt($depth), $depth, $up, ['list' => ['posts' => $list, 'term' => $t, 'current' => $t['kind'] === 'category' ? $t['id'] : null]]);
+                    $words = $t['kind'] === 'tag' ? 'タグ' : 'カテゴリー';
+                    $wanted[$path] = $renderer->renderPage($doc, $words . '：' . $t['name'] . ' – ' . $this->blog->title(), 'ja', $up . 'style.css', false, $this->robots($head + $more), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
+                } else {
+                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head + $more), $scripts);
+                }
+            } catch (SourceError | RenderError | PartError | TemplateError $e) {
                 // One that cannot be written (a bug) keeps the page it had; the others are written.
                 error_log('wge: cannot render ' . $path . ': ' . $e->getMessage());
                 $wanted[$path] = null;
@@ -4210,6 +4668,8 @@ final class Api
             // Its name is in the posts that have it; its page and the list of categories change.
             $this->rewriteBlogPosts();
             $this->writeBlog();
+            // The pages that list the categories and tags (§8.3 の 6).
+            $this->rewriteBlogLists(false);
             $this->syncRedirects();
         }
         return self::reply(200, isset($result['term']) ? ['ok' => true, 'term' => $this->termOut($result['term'])] : $result);
