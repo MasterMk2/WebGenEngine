@@ -5,7 +5,7 @@ process.env.TZ = 'Asia/Tokyo';
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserWords, findingWords, itemWords, markWords, moveRefusal, movedWords, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
+import { acceptQuestion, acceptRefusal, acceptReloads, browserWords, configsWords, findingWords, itemWords, lineAtWords, linesWords, markWords, moveRefusal, movedWords, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
 
 const now = Date.UTC(2026, 11, 9, 9, 0); // 18:00 in Tokyo
 const min = 60_000;
@@ -146,6 +146,56 @@ test('the windows and the refusals', () => {
   for (const reason of ['no-finding', 'no-quarantine', 'link', 'occupied', 'no-folder', 'changed', 'move-failed', 'busy', 'no-list', 'reauth']) assert.ok(moveRefusal(reason), reason);
   assert.match(moveRefusal('reauth'), /何も変更していません/);
   assert.equal(moveRefusal('forbidden'), null);
+});
+
+test('the lines outside a .htaccess\'s block changed from those accepted (§4.8)', () => {
+  // A finding in the editor's public folder or the site's, compared by the check of the files.
+  const f = findingWords({ kind: 'outside-changed', scope: 'public', path: '.htaccess' });
+  assert.equal(f.what, 'WebGenEngine の設定の外の行が、確認済みの内容から変更されています');
+  assert.match(f.todo, /PHP のバージョンなどを変更したときにも.*「確認済みにする」を押してください。心当たりが無ければ、サーバー管理者に/);
+  assert.match(findingWords({ kind: 'outside-changed', scope: 'site', path: '.htaccess', lines: { otherFolder: true } }).what, /フォルダの場所が、確認済みの内容を記録したときと違います/);
+  assert.equal(itemWords({ id: 'site-scripts', state: 'ok' }, now).text, '公開サイトのフォルダでは、PHP などのスクリプトが実行されない設定（.htaccess）になっています。');
+  assert.equal(placeWords({ scope: 'site', path: '.htaccess' }), '公開サイトのフォルダ / .htaccess');
+  const lines = { sha256: 'a'.repeat(64), base: 'b'.repeat(64), added: [{ side: 'after', line: 12, text: 'SetEnv PHP_VALUE x' }], addedCount: 1, removed: [], removedCount: 0, acceptable: true, accepted: { at: now, by: '' } };
+  // What they are compared with, the headings, where each line is.
+  assert.equal(linesWords(lines, 'public', 2026).against, '12月9日（水）18:00 の最初の確認のときの内容と比べています。');
+  assert.equal(linesWords({ ...lines, accepted: { at: now, by: 'chief' } }, 'public', 2026).against, '12月9日（水）18:00 に chief が確認済みにした内容と比べています。');
+  assert.match(linesWords({ ...lines, accepted: { at: null, by: null } }, 'public').against, /読み取れなかったため、いまの内容をすべて変更として表示しています/);
+  assert.deepEqual([linesWords(lines, 'public').added, linesWords(lines, 'public').removed, linesWords(lines, 'public').addedMore, linesWords(lines, 'public').notShown], ['追加された行（1 行）', null, '', null]);
+  assert.equal(lineAtWords({ side: 'after', line: 12 }, true), '12 行目（WebGenEngine の設定の後ろ）');
+  assert.equal(lineAtWords({ side: 'before', line: 3 }, false), 'WebGenEngine の設定の前の 3 行目にあった行');
+  // Not all shown: how many are not, and that only the server administrator may take it as checked.
+  const part = linesWords({ ...lines, added: Array(20).fill(lines.added[0]), addedCount: 101, acceptable: false }, 'site');
+  assert.equal(part.addedMore, 'ほかに 81 行あります（表示していません）。');
+  assert.match(part.notShown, /この画面ではすべてを表示できず、確認済みにできません。.*（詳細: php index\.php --accept-htaccess site）。$/);
+  const tooMany = linesWords({ sha256: 'a'.repeat(64), many: true, lineCount: 120000, acceptedLineCount: 3, acceptable: false, accepted: { at: now, by: '' } }, 'public');
+  assert.match(tooMany.many, /^行が多いため（いま 120000 行、確認済みの内容は 3 行）、追加・削除された行は表示していません。$/);
+  assert.deepEqual([tooMany.added, tooMany.removed], [null, null]);
+  assert.match(tooMany.notShown, /--accept-htaccess public/);
+  assert.equal(linesWords({ ...lines, added: [], addedCount: 0, otherFolder: true }, 'site').folder, '行は確認済みの内容と同じです。');
+  // The site's other .htaccess, .user.ini and php.ini; the site's block taken away; what cannot be compared.
+  const configs = { added: [{ path: 'sub2/.htaccess', lines: ['AddHandler x .jpg'] }], addedCount: 1, changed: [], changedCount: 0, removed: [{ path: 'old/.user.ini' }], removedCount: 1, acceptable: true, accepted: { at: now, by: '' } };
+  const cw = configsWords(configs, 2026);
+  assert.deepEqual([cw.added, cw.changed, cw.removed, cw.notShown], ['追加されたファイル（1 個）', null, '削除されたファイル（1 個）', null]);
+  assert.match(cw.state('link'), /リンク/);
+  assert.match(configsWords({ ...configs, acceptable: false }).notShown, /--accept-htaccess site-configs/);
+  assert.match(findingWords({ kind: 'configs-changed', scope: 'site', path: '' }).what, /設定ファイル（\.htaccess・\.user\.ini・php\.ini）が、確認済みの内容から変更されています/);
+  assert.match(findingWords({ kind: 'outside-unchecked', scope: 'site', path: '.htaccess' }).what, /確認できませんでした/);
+  assert.match(findingWords({ kind: 'site-missing', scope: 'site', path: '' }).todo, /siteDir/);
+  assert.match(itemWords({ id: 'site-scripts', state: 'removed', level: 'alert', scripts: ['shell.php'], many: false }, now).text, /^公開サイトのフォルダの \.htaccess から、スクリプトを実行しない WebGenEngine の設定が削除されています（フォルダにあるスクリプト: shell\.php）。次に何かを公開すると書き直されます。/);
+  // The window, and the refusals.
+  const q = acceptQuestion({ scope: 'site', path: '.htaccess' });
+  assert.equal(q.title, 'この変更を確認済みにしますか？');
+  assert.equal(q.lines[0], '公開サイトのフォルダ / .htaccess');
+  assert.ok(q.lines.some((l) => /画面に表示しているすべての変更を、確認済みとして記録します/.test(l)));
+  assert.ok(q.lines.some((l) => /実行させる行は、確認済みにしても引き続き表示されます/.test(l)));
+  assert.equal(acceptQuestion({ scope: 'site', path: '' }).lines[0], '公開サイトのフォルダの中の設定ファイル');
+  assert.match(acceptRefusal('stale'), /表示したあとで内容が変更されたため.*一覧を再読み込みしました。/);
+  assert.match(acceptRefusal('not-shown', 'site-configs'), /--accept-htaccess site-configs/);
+  for (const reason of ['stale', 'not-shown', 'no-folder', 'unreadable', 'save-failed', 'no-list', 'reauth']) assert.match(acceptRefusal(reason), /ください。|ません。|）。$/, reason);
+  assert.equal(acceptRefusal('bad-request'), null);
+  assert.equal(acceptReloads('stale'), true);
+  assert.equal(acceptReloads('unreadable'), false);
 });
 
 test('a refused restore says which file or folder, and what to do next', () => {
