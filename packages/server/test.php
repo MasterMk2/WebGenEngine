@@ -2970,6 +2970,7 @@ $sdClock += 2 * 86_400_000;
 [, $sdState] = $sdp('/api/pages/20261211-aaaa/draft', ['source' => "<Text>合成の直した本文</Text>\n", 'baseRevision' => 0]);
 $sdp('/api/pages/20261211-aaaa/publish', ['revision' => $sdState['draft']['revision']]);
 check(str_starts_with((string) ($ldOf($sdr('20261211-aaaa/index.html'))[0]['dateModified'] ?? ''), '2026-12-13T10:00:'), 'published again on a later day, the post says when: ' . $aLines($sdr('20261211-aaaa/index.html')));
+check(($ldOf($sdr('20261201-bbbb/index.html'))[0]['dateModified'] ?? null) === $bAt, 'the other post, written again beside it, still says when it was published');
 // Written again however many times (--rebuild): the same bytes.
 $sdBefore = [$sdr('index.html'), $sdr('20261211-aaaa/index.html'), $sdr('20261201-bbbb/index.html'), $sdr('20261231-cccc/index.html')];
 $sdClock += 86_400_000;
