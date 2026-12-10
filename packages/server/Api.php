@@ -509,6 +509,15 @@ final class Api
         return $row !== false && ($unpublish || $row[0] === null);
     }
 
+    /** The source of the version taking back the live publish $versionId of $pageId goes to; null for none (or not live). */
+    private function versionBefore(string $pageId, int $versionId): ?string
+    {
+        $q = $this->db->prepare("SELECT b.source FROM versions v JOIN pages p ON p.id = v.page AND p.published = v.id JOIN versions b ON b.page = v.page AND b.id = v.previous WHERE v.page = ? AND v.id = ? AND v.kind = 'publish'");
+        $q->execute([$pageId, $versionId]);
+        $source = $q->fetchColumn();
+        return is_string($source) ? $source : null;
+    }
+
     // A new part (load): made with its source, and its row of names (its own name when none is given).
     // Opened again, as it is; the names given then are not taken (POST …/meta changes them).
     private function loadPart(PageStore $store, string $pageId, string $source, mixed $meta): array
@@ -1600,6 +1609,13 @@ final class Api
                 // when there is none.
                 if ($this->isUserPart($pageId) && $this->takesOff($pageId, $id, $unpublish) && ($users = $this->partUsedBy($pageId, true)) !== []) {
                     return self::reply(409, ['ok' => false, 'reason' => 'part-in-use', 'pages' => $users]);
+                }
+                // Going back to a version before is publishing that one again: one whose Parts cannot be
+                // expanded now (a part deleted or taken off the site since) is refused as its publish would
+                // be (409, its code as the reason). Taking the page off the site is never refused.
+                if ($this->takesParts() && $entry === null && !$unpublish && ($back = $this->versionBefore($pageId, $id)) !== null
+                    && ($refused = $this->partProblem($pageId, $back, 'publish')) !== null) {
+                    return self::reply(409, $refused[1]);
                 }
                 $result = $store->undoPublish($id, $unpublish);
                 if ($result['ok'] && $entry !== null) {
