@@ -1,0 +1,659 @@
+{
+ "version": 1,
+ "viewport": 1280,
+ "page": "single",
+ "url": "https://photo.example.com/2026/05/spring/",
+ "media": [
+  "(max-width: 600px)"
+ ],
+ "body": {
+  "key": "0",
+  "tag": "body",
+  "cls": "wp-theme-oka",
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 852
+  },
+  "s": {
+   "display": "block",
+   "textAlign": "start",
+   "fontSize": "16px",
+   "fontWeight": "400",
+   "fontFamily": "\"Noto Sans JP\", sans-serif",
+   "lineHeight": "28.8px",
+   "color": "rgb(51, 51, 51)",
+   "backgroundColor": "rgb(255, 255, 255)"
+  },
+  "kids": [
+   {
+    "key": "0/0",
+    "tag": "div",
+    "id": "page",
+    "cls": "site",
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 1280,
+     "h": 852
+    },
+    "kids": [
+     {
+      "key": "0/0/0",
+      "tag": "header",
+      "id": "masthead",
+      "cls": "site-header",
+      "rect": {
+       "x": 0,
+       "y": 0,
+       "w": 1280,
+       "h": 96
+      },
+      "s": {
+       "backgroundColor": "rgb(255, 255, 255)",
+       "paddingTop": "32px",
+       "paddingBottom": "32px"
+      },
+      "kids": [
+       {
+        "key": "0/0/0/0",
+        "tag": "div",
+        "cls": "header-inner",
+        "rect": {
+         "x": 100,
+         "y": 32,
+         "w": 1080,
+         "h": 32
+        },
+        "s": {
+         "display": "flex",
+         "justifyContent": "space-between",
+         "maxWidth": "1080px",
+         "marginLeft": "100px",
+         "marginRight": "100px"
+        },
+        "kids": [
+         {
+          "key": "0/0/0/0/0",
+          "tag": "p",
+          "cls": "site-title",
+          "rect": {
+           "x": 100,
+           "y": 32,
+           "w": 120,
+           "h": 32
+          },
+          "s": {
+           "fontSize": "20px"
+          },
+          "kids": [
+           {
+            "key": "0/0/0/0/0/0",
+            "tag": "a",
+            "attrs": {
+             "href": "https://photo.example.com/"
+            },
+            "rect": {
+             "x": 100,
+             "y": 32,
+             "w": 120,
+             "h": 32
+            },
+            "text": "丘の写真館"
+           }
+          ]
+         },
+         {
+          "key": "0/0/0/0/1",
+          "tag": "nav",
+          "id": "site-navigation",
+          "cls": "main-navigation",
+          "attrs": {
+           "aria-label": "メインメニュー"
+          },
+          "rect": {
+           "x": 1000,
+           "y": 32,
+           "w": 180,
+           "h": 32
+          },
+          "marks": [
+           {
+            "at": 0,
+            "mark": "menu primary"
+           },
+           {
+            "at": 1,
+            "mark": "/menu"
+           }
+          ],
+          "kids": [
+           {
+            "key": "0/0/0/0/1/0",
+            "tag": "ul",
+            "id": "primary-menu",
+            "cls": "menu",
+            "rect": {
+             "x": 1000,
+             "y": 32,
+             "w": 180,
+             "h": 32
+            },
+            "s": {
+             "display": "flex",
+             "columnGap": "24px"
+            },
+            "kids": [
+             {
+              "key": "0/0/0/0/1/0/0",
+              "tag": "li",
+              "rect": {
+               "x": 1000,
+               "y": 34,
+               "w": 48,
+               "h": 28
+              },
+              "kids": [
+               {
+                "key": "0/0/0/0/1/0/0/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://photo.example.com/"
+                },
+                "rect": {
+                 "x": 1000,
+                 "y": 34,
+                 "w": 48,
+                 "h": 28
+                },
+                "text": "ホーム"
+               }
+              ]
+             },
+             {
+              "key": "0/0/0/0/1/0/1",
+              "tag": "li",
+              "rect": {
+               "x": 1072,
+               "y": 34,
+               "w": 64,
+               "h": 28
+              },
+              "kids": [
+               {
+                "key": "0/0/0/0/1/0/1/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://photo.example.com/category/diary/"
+                },
+                "rect": {
+                 "x": 1072,
+                 "y": 34,
+                 "w": 64,
+                 "h": 28
+                },
+                "text": "撮影日記"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/1",
+      "tag": "div",
+      "id": "content",
+      "cls": "site-content",
+      "rect": {
+       "x": 0,
+       "y": 96,
+       "w": 1280,
+       "h": 672
+      },
+      "s": {
+       "paddingTop": "32px",
+       "paddingBottom": "32px"
+      },
+      "kids": [
+       {
+        "key": "0/0/1/0",
+        "tag": "main",
+        "id": "primary",
+        "cls": "site-main",
+        "rect": {
+         "x": 280,
+         "y": 128,
+         "w": 720,
+         "h": 608
+        },
+        "s": {
+         "maxWidth": "720px",
+         "marginLeft": "280px",
+         "marginRight": "280px"
+        },
+        "kids": [
+         {
+          "key": "0/0/1/0/0",
+          "tag": "article",
+          "id": "post-21",
+          "cls": "post type-post",
+          "rect": {
+           "x": 280,
+           "y": 128,
+           "w": 720,
+           "h": 608
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/0/0",
+            "tag": "header",
+            "cls": "entry-header",
+            "rect": {
+             "x": 280,
+             "y": 128,
+             "w": 720,
+             "h": 44
+            },
+            "kids": [
+             {
+              "key": "0/0/1/0/0/0/0",
+              "tag": "h1",
+              "cls": "entry-title",
+              "rect": {
+               "x": 280,
+               "y": 128,
+               "w": 720,
+               "h": 44
+              },
+              "s": {
+               "fontSize": "30px"
+              },
+              "text": "春の撮影会"
+             }
+            ]
+           },
+           {
+            "key": "0/0/1/0/0/1",
+            "tag": "div",
+            "cls": "entry-content",
+            "rect": {
+             "x": 280,
+             "y": 188,
+             "w": 720,
+             "h": 200
+            },
+            "marks": [
+             {
+              "at": 0,
+              "mark": "content"
+             },
+             {
+              "at": 5,
+              "mark": "/content"
+             }
+            ],
+            "kids": [
+             {
+              "key": "0/0/1/0/0/1/0",
+              "tag": "p",
+              "rect": {
+               "x": 280,
+               "y": 188,
+               "w": 720,
+               "h": 29
+              },
+              "text": "公園で撮影会を開きました。"
+             },
+             {
+              "key": "0/0/1/0/0/1/1",
+              "tag": "h2",
+              "rect": {
+               "x": 280,
+               "y": 233,
+               "w": 720,
+               "h": 44
+              },
+              "s": {
+               "fontSize": "22px",
+               "color": "rgb(138, 90, 43)",
+               "paddingBottom": "6px",
+               "borderBottomWidth": "2px",
+               "borderBottomColor": "rgb(138, 90, 43)"
+              },
+              "text": "当日の様子"
+             },
+             {
+              "key": "0/0/1/0/0/1/2",
+              "tag": "p",
+              "rect": {
+               "x": 280,
+               "y": 293,
+               "w": 720,
+               "h": 29
+              },
+              "text": "晴れて桜がきれいでした。"
+             },
+             {
+              "key": "0/0/1/0/0/1/3",
+              "tag": "h3",
+              "rect": {
+               "x": 280,
+               "y": 338,
+               "w": 720,
+               "h": 30
+              },
+              "s": {
+               "fontSize": "18px",
+               "paddingLeft": "10px",
+               "borderLeftWidth": "3px",
+               "borderLeftColor": "rgb(138, 90, 43)"
+              },
+              "text": "次回"
+             },
+             {
+              "key": "0/0/1/0/0/1/4",
+              "tag": "p",
+              "rect": {
+               "x": 280,
+               "y": 372,
+               "w": 720,
+               "h": 16
+              },
+              "text": "秋に開きます。"
+             }
+            ]
+           },
+           {
+            "key": "0/0/1/0/0/2",
+            "tag": "footer",
+            "cls": "entry-footer",
+            "rect": {
+             "x": 280,
+             "y": 404,
+             "w": 720,
+             "h": 24
+            },
+            "kids": [
+             {
+              "key": "0/0/1/0/0/2/0",
+              "tag": "time",
+              "cls": "entry-date",
+              "rect": {
+               "x": 280,
+               "y": 404,
+               "w": 100,
+               "h": 24
+              },
+              "s": {
+               "fontSize": "14px",
+               "color": "rgb(136, 136, 136)"
+              },
+              "text": "2026年5月3日"
+             },
+             {
+              "key": "0/0/1/0/0/2/1",
+              "tag": "a",
+              "attrs": {
+               "href": "https://photo.example.com/category/diary/"
+              },
+              "rect": {
+               "x": 388,
+               "y": 404,
+               "w": 64,
+               "h": 24
+              },
+              "s": {
+               "fontSize": "14px"
+              },
+              "text": "撮影日記"
+             }
+            ]
+           },
+           {
+            "key": "0/0/1/0/0/3",
+            "tag": "nav",
+            "cls": "navigation post-navigation",
+            "attrs": {
+             "aria-label": "投稿"
+            },
+            "rect": {
+             "x": 280,
+             "y": 444,
+             "w": 720,
+             "h": 40
+            },
+            "kids": [
+             {
+              "key": "0/0/1/0/0/3/0",
+              "tag": "div",
+              "cls": "nav-links",
+              "rect": {
+               "x": 280,
+               "y": 444,
+               "w": 720,
+               "h": 40
+              },
+              "kids": [
+               {
+                "key": "0/0/1/0/0/3/0/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://photo.example.com/2026/04/cherry/"
+                },
+                "rect": {
+                 "x": 280,
+                 "y": 450,
+                 "w": 140,
+                 "h": 28
+                },
+                "text": "← 桜の写真"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "key": "0/0/1/0/0/4",
+            "tag": "div",
+            "id": "comments",
+            "cls": "comments-area",
+            "rect": {
+             "x": 280,
+             "y": 500,
+             "w": 720,
+             "h": 120
+            },
+            "kids": [
+             {
+              "key": "0/0/1/0/0/4/0",
+              "tag": "h2",
+              "cls": "comments-title",
+              "rect": {
+               "x": 280,
+               "y": 500,
+               "w": 720,
+               "h": 32
+              },
+              "text": "コメント"
+             },
+             {
+              "key": "0/0/1/0/0/4/1",
+              "tag": "form",
+              "id": "commentform",
+              "cls": "comment-form",
+              "rect": {
+               "x": 280,
+               "y": 548,
+               "w": 720,
+               "h": 72
+              },
+              "kids": [
+               {
+                "key": "0/0/1/0/0/4/1/0",
+                "tag": "textarea",
+                "rect": {
+                 "x": 280,
+                 "y": 548,
+                 "w": 600,
+                 "h": 72
+                }
+               },
+               {
+                "key": "0/0/1/0/0/4/1/1",
+                "tag": "button",
+                "attrs": {
+                 "type": "submit"
+                },
+                "rect": {
+                 "x": 896,
+                 "y": 548,
+                 "w": 104,
+                 "h": 40
+                },
+                "text": "送信"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "key": "0/0/1/0/0/5",
+            "tag": "div",
+            "cls": "related-posts",
+            "rect": {
+             "x": 280,
+             "y": 636,
+             "w": 720,
+             "h": 100
+            },
+            "kids": [
+             {
+              "key": "0/0/1/0/0/5/0",
+              "tag": "h2",
+              "rect": {
+               "x": 280,
+               "y": 636,
+               "w": 720,
+               "h": 28
+              },
+              "text": "関連記事"
+             },
+             {
+              "key": "0/0/1/0/0/5/1",
+              "tag": "ul",
+              "rect": {
+               "x": 280,
+               "y": 680,
+               "w": 720,
+               "h": 56
+              },
+              "kids": [
+               {
+                "key": "0/0/1/0/0/5/1/0",
+                "tag": "li",
+                "rect": {
+                 "x": 280,
+                 "y": 680,
+                 "w": 720,
+                 "h": 28
+                },
+                "kids": [
+                 {
+                  "key": "0/0/1/0/0/5/1/0/0",
+                  "tag": "a",
+                  "attrs": {
+                   "href": "https://photo.example.com/2026/04/cherry/"
+                  },
+                  "rect": {
+                   "x": 280,
+                   "y": 680,
+                   "w": 80,
+                   "h": 28
+                  },
+                  "text": "桜の写真"
+                 }
+                ]
+               },
+               {
+                "key": "0/0/1/0/0/5/1/1",
+                "tag": "li",
+                "rect": {
+                 "x": 280,
+                 "y": 708,
+                 "w": 720,
+                 "h": 28
+                },
+                "kids": [
+                 {
+                  "key": "0/0/1/0/0/5/1/1/0",
+                  "tag": "a",
+                  "attrs": {
+                   "href": "https://photo.example.com/2026/01/winter/"
+                  },
+                  "rect": {
+                   "x": 280,
+                   "y": 708,
+                   "w": 96,
+                   "h": 28
+                  },
+                  "text": "冬の撮影会"
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/2",
+      "tag": "footer",
+      "id": "colophon",
+      "cls": "site-footer",
+      "rect": {
+       "x": 0,
+       "y": 768,
+       "w": 1280,
+       "h": 84
+      },
+      "s": {
+       "color": "rgb(255, 255, 255)",
+       "backgroundColor": "rgb(51, 51, 51)",
+       "paddingTop": "32px",
+       "paddingBottom": "32px"
+      },
+      "kids": [
+       {
+        "key": "0/0/2/0",
+        "tag": "p",
+        "cls": "site-info",
+        "rect": {
+         "x": 100,
+         "y": 800,
+         "w": 1080,
+         "h": 20
+        },
+        "s": {
+         "fontSize": "14px",
+         "textAlign": "center"
+        },
+        "text": "© 丘の写真館"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

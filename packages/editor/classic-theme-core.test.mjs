@@ -1,26 +1,33 @@
 // Tests of inferring a classic theme's look from its measured pages (docs/design/classic-theme-
-// import.md §2.8, E2a): the hand-made samples (packages/source/fixtures/classic-theme/cases.json and
-// the migration plugin's sample export) give the sources, theme values and report written there;
-// every source reads back as itself; every box showing words or a picture is used or reported; the
+// import.md §2.8, E2a; §2.9, E2b): the hand-made samples (packages/source/fixtures/classic-theme/
+// cases.json and the migration plugin's sample export) give the sources, layouts, sidebars, theme
+// values and report written there; every source reads back as itself; every layout is one of its kind
+// (templateProblem) and every sidebar a part (definitionProblem); every box showing words or a picture
+// is used, filled by the server or reported; no layout or sidebar holds the words of one post; the
 // sections come out the same with and without the plugin's marks, and with names only.
 //
 // WGE_CLASSIC_CORE (a path beside this file) tests another copy of the core instead: how the broken
-// copies of §2.8 were run.
+// copies of §2.8 and §2.9 were run.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createParts } from '../source/js/parts.mjs';
 import { validateTheme } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
+import { createTemplates } from '../source/js/templates.mjs';
 import { pageProblem, readFile } from './wp-export-core.mjs';
 
-const { cleanWords, groupGaps, inferClassicTheme, linkTarget, nearestToken, uncovered } = await import(new URL(process.env.WGE_CLASSIC_CORE ?? './classic-theme-core.mjs', import.meta.url));
+const { cleanWords, columnSizes, groupGaps, headingLook, inferClassicTheme, linkTarget, nearestToken, uncovered } = await import(new URL(process.env.WGE_CLASSIC_CORE ?? './classic-theme-core.mjs', import.meta.url));
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const schema = JSON.parse(read('../source/schema.json'));
 const defaults = JSON.parse(read('../source/theme.default.json'));
 const fonts = JSON.parse(read('../source/fonts.json')).fonts;
 const fmt = createSourceFormat(schema);
+const templates = createTemplates(schema);
+const parts = createParts(schema);
+const KINDS = ['post', 'posts', 'page', 'front'];
 const { cases } = JSON.parse(read('../source/fixtures/classic-theme/cases.json'));
 const DATE = '2026-12-11';
 const HEAD = `<!-- WordPress のテーマ（従来型）から変換（試験提供）・${DATE} -->`;
@@ -50,17 +57,21 @@ const lineOf = (l) => `${l.code}/${l.area}/${l.kind}: ${l.title}`;
 const sourceOf = (lines) => (lines === null ? null : `${HEAD}\n${lines.join('\n')}\n`);
 const roundTrips = (src) => fmt.serializeCanonical(fmt.parse(src)) === src;
 
-// What the sources hold, read back by the parser: their words, and the pictures' alternative texts.
-function shownWords(r) {
+// Every source made: the parts, the top page, the layouts and the sidebars.
+const layoutsOf = (r) => KINDS.map((k) => r.layouts?.[k]).filter(Boolean);
+const sourcesOf = (r) => [r.header, r.footer, r.top, ...layoutsOf(r), ...(r.sidebars ?? [])].filter(Boolean).map((p) => p.source);
+// What sources hold, read back by the parser: their words, and the pictures' alternative texts.
+function wordsIn(sources) {
   const out = [];
   const visit = (n) => {
     if (n.type === 'text') out.push(n.value);
     if (n.props?.alt) out.push(n.props.alt);
     (n.children ?? []).forEach(visit);
   };
-  for (const part of [r.header, r.footer, r.top].filter(Boolean)) visit(fmt.parse(part.source));
+  for (const src of sources) visit(fmt.parse(src));
   return out.join(' | ');
 }
+const shownWords = (r) => wordsIn(sourcesOf(r));
 // Every box said to be used shows up: its own words in a source, its picture in the list of pictures.
 // (Not the core's own bookkeeping read back: the sources themselves, parsed again.)
 function usedShows(data, r) {
@@ -82,6 +93,31 @@ function usedShows(data, r) {
   return missing;
 }
 
+// A post's body as the blog writes it (blog.md §7), and a page's: what a layout's Content takes.
+const POST = fmt.parse('<Section padding="lg" width="narrow">\n  <Stack gap="md">\n    <Heading level="1">題名</Heading>\n    <Text>本文です。</Text>\n  </Stack>\n</Section>\n');
+// The layouts and sidebars, held to the rules the server holds them to when they are saved (each
+// layout one of its kind, each sidebar a part's definition and no layout's), and put together as the
+// server writes a page: the page in its layout, then the sidebars in place of their Parts.
+function layoutsHold(r) {
+  const defs = Object.fromEntries((r.sidebars ?? []).map((s) => [s.name, fmt.parse(s.source)]));
+  for (const [name, def] of Object.entries(defs)) {
+    assert.equal(templates.templateProblem(def, null), null, `sidebar ${name}`);
+    assert.equal(parts.definitionProblem(def), null, `sidebar ${name}`);
+  }
+  for (const kind of KINDS) {
+    const l = r.layouts?.[kind];
+    if (!l) continue;
+    assert.ok(roundTrips(l.source), l.source);
+    const doc = fmt.parse(l.source);
+    assert.equal(templates.templateProblem(doc, kind), null, `${kind}: ${l.source}`);
+    const page = templates.expandTemplate(doc, kind === 'posts' ? null : POST);
+    const whole = parts.expandParts(page, defs);
+    assert.ok(!JSON.stringify(whole).includes('"type":"Part"'), kind);
+    assert.ok(!JSON.stringify(whole).includes('"type":"Content"'), kind);
+  }
+}
+const rolesOf = (r) => (r.roles ?? []).map((x) => `${x.page} ${x.key} ${x.part}`).sort();
+
 // ------------------------------------------------------------ the samples
 
 for (const c of cases) {
@@ -94,6 +130,19 @@ for (const c of cases) {
     assert.equal(r.top?.source ?? null, sourceOf(c.top), 'top');
     if (c.top !== null) assert.deepEqual(r.top.sections.map((s) => s.inside), c.topSections);
     for (const part of [r.header, r.footer, r.top].filter(Boolean)) assert.ok(roundTrips(part.source), part.source);
+    // The layouts and sidebars (E2b): as written, of their kind, and put together without a fault.
+    for (const kind of KINDS) {
+      const want = c.layouts[kind];
+      const got = r.layouts[kind];
+      assert.equal(got?.source ?? null, want === null ? null : sourceOf(want.source), `layout ${kind}`);
+      if (want !== null) assert.equal(got.sidebar, want.sidebar, `layout ${kind}: sidebar`);
+    }
+    assert.deepEqual(r.sidebars.map((s) => [s.name, s.source]), c.sidebars.map((s) => [s.name, sourceOf(s.source)]));
+    layoutsHold(r);
+    assert.deepEqual(rolesOf(r), [...c.roles].sort());
+    // No layout, sidebar, header or footer holds the words of one post or page (they are filled).
+    const kept = wordsIn(sourcesOf(r).filter((s) => s !== r.top?.source));
+    for (const w of c.dynamic) assert.ok(!kept.includes(w), `「${w}」`);
     // The theme: these values change, these were read and are as they were, and it is a theme.
     assert.deepEqual(Object.fromEntries(r.theme.changes.map((x) => [x.key, x.to])), c.changes);
     assert.deepEqual([...r.theme.same].sort(), [...c.same].sort());
@@ -157,9 +206,17 @@ test('without the marks: the same sections from the landmarks, and said', () => 
   assert.ok(!marked.report.some((l) => l.code === 'no-marks'));
   // The sidebar is found by its landmark, its widgets' names unknown.
   assert.ok(r.report.some((l) => l.code === 'sidebar' && l.title === 'サイドバー'));
+  // The layouts find the post's text by its name (.entry-content) and the sidebar by its landmark;
+  // with no widget marks, the latest posts are the links as measured.
+  assert.equal(r.layouts.post.source, marked.layouts.post.source);
+  assert.equal(r.layouts.posts.source, marked.layouts.posts.source);
+  assert.equal(r.layouts.front.source, marked.layouts.front.source);
+  assert.deepEqual(r.sidebars.map((s) => s.name), ['sidebar']);
+  assert.ok(!r.sidebars[0].source.includes('<RecentPosts'));
   assert.deepEqual(uncovered(bare, r), []);
   assert.ok(!r.report.some((l) => l.code === 'unhandled'));
   assert.deepEqual(usedShows(bare, r), []);
+  layoutsHold(r);
 });
 
 test('without marks or landmarks: the names, matched whole (#primary is not #primary-menu)', () => {
@@ -174,6 +231,7 @@ test('without marks or landmarks: the names, matched whole (#primary is not #pri
   assert.deepEqual(uncovered(bare, r), []);
   assert.ok(!r.report.some((l) => l.code === 'unhandled'));
   assert.deepEqual(usedShows(bare, r), []);
+  layoutsHold(r);
 });
 
 test('without marks, landmarks or names: the first band is the header and the last the footer', () => {
@@ -185,11 +243,19 @@ test('without marks, landmarks or names: the first band is the header and the la
   assert.equal(r.footer.source, marked.footer.source);
   // Nothing says which column is a sidebar: it is converted with the body, and nothing is lost.
   assert.ok(!r.report.some((l) => l.code === 'sidebar'));
+  // Nothing says where a post's own text is: no layout of a post or a page, said; the list's posts
+  // are still found by their boxes of one shape.
+  assert.equal(r.layouts.post, null);
+  assert.equal(r.layouts.page, null);
+  assert.ok(r.report.some((l) => l.code === 'no-content' && l.area === 'layout-post'));
+  assert.ok(r.layouts.posts.source.includes('<PostList view="cards" columns="3" thumb="top" />'));
+  assert.deepEqual(r.sidebars, []);
   assert.ok(r.top.source.includes('年末年始は 12 月 29 日から休みます。'));
   assert.ok(roundTrips(r.top.source));
   assert.deepEqual(uncovered(bare, r), []);
   assert.ok(!r.report.some((l) => l.code === 'unhandled'));
   assert.deepEqual(usedShows(bare, r), []);
+  layoutsHold(r);
 });
 
 test('bands that are more than wrappers: their own words, a lone line, a menu of their own', () => {
@@ -301,6 +367,107 @@ test('nothing measured: nothing made, and said', () => {
     assert.equal(r.theme, null);
     assert.ok(r.report.some((l) => l.code === 'no-pages'));
   }
+});
+
+// ------------------------------------------------------------ layouts and sidebars (E2b)
+
+const LEFT = cases.find((x) => x.dir.endsWith('left-sidebar'));
+const pagesWith = (data, change) => {
+  const out = plain(data);
+  for (const [name, box] of Object.entries(out.pages)) {
+    const walk = (n) => {
+      change(n, name);
+      (n.kids ?? []).forEach(walk);
+    };
+    walk(box.body);
+  }
+  return out;
+};
+const checked = (data, r) => {
+  assert.deepEqual(uncovered(data, r), []);
+  assert.ok(!r.report.some((l) => l.code === 'unhandled'));
+  assert.deepEqual(usedShows(data, r), []);
+  layoutsHold(r);
+};
+
+test('a post whose title was not found still gets one, before its text, and it is said', () => {
+  const data = pagesWith(load(P0), (n, name) => {
+    if (name === 'single-1280' && n.kids) n.kids = n.kids.filter((k) => k.tag !== 'h1');
+  });
+  const r = inferClassicTheme(data, opts);
+  assert.ok(r.layouts.post.source.includes('<PostTitle />\n'));
+  assert.ok(r.layouts.post.source.indexOf('<PostTitle />') < r.layouts.post.source.indexOf('<Content />'));
+  assert.ok(r.report.some((l) => l.code === 'no-title' && l.area === 'layout-post'));
+  checked(data, r);
+});
+
+test('the latest posts: a number WordPress takes as its default, and one over 20', () => {
+  for (const [number, count] of [[0, '5'], ['', '5'], [30, '20'], [12, '12']]) {
+    const data = load(LEFT);
+    data.widgets.areas[0].widgets.find((w) => w.type === 'recent-posts').settings.number = number;
+    const r = inferClassicTheme(data, opts);
+    assert.ok(r.sidebars[0].source.includes(`<RecentPosts view="titles" count="${count}" />`), String(number));
+    const line = r.report.find((l) => l.code === 'widget-part' && l.title.includes('最近の記事'));
+    assert.equal(line.why.includes('20 件までにしました'), number === 30, String(number));
+    checked(data, r);
+  }
+});
+
+test('a tag cloud is the list of tags, its sizes not kept, and said', () => {
+  const data = load(LEFT);
+  const w = data.widgets.areas[0].widgets.find((x) => x.type === 'categories');
+  w.type = 'tag_cloud';
+  w.settings = { title: 'カテゴリー', taxonomy: 'post_tag' };
+  const r = inferClassicTheme(data, opts);
+  assert.ok(r.sidebars[0].source.includes('<TermList kind="tags" />'));
+  assert.ok(r.report.some((l) => l.code === 'widget-part' && l.title === 'ウィジェット「カテゴリー」→ タグの一覧' && l.why.includes('文字の大きさ')));
+  checked(data, r);
+});
+
+test('a sidebar unlike the one on the post\'s page is said, and the post\'s is the part', () => {
+  const data = pagesWith(load(LEFT), (n, name) => {
+    if (name === 'list-1280' && n.text === '10 時から 19 時') n.text = '10 時から 17 時';
+  });
+  const r = inferClassicTheme(data, opts);
+  assert.ok(r.sidebars[0].source.includes('10 時から 19 時'));
+  assert.ok(r.report.some((l) => l.code === 'sidebar-differs' && l.page === 'list-1280'));
+  // Its own words are reported, not lost.
+  assert.deepEqual(uncovered(data, r), []);
+});
+
+test('the columns: the nearest of the ratios, a tie to the more even (align.md §4.1)', () => {
+  assert.equal(columnSizes(760, 300).sizes, '3-1');
+  assert.equal(columnSizes(260, 788).sizes, '1-3');
+  assert.equal(columnSizes(300, 600).sizes, '1-2');
+  assert.equal(columnSizes(640, 320).sizes, '2-1');
+  assert.equal(columnSizes(500, 500).sizes, null);
+  // 7:5 stands as far from 2:1 as from one width each: the more even.
+  assert.equal(columnSizes(700, 500).sizes, null);
+  assert.equal(columnSizes(260, 788).off <= 4, true);
+  assert.equal(columnSizes(760, 300).off > 4, true);
+});
+
+test('a heading\'s look: a ground before a line, a line on the start side before one under', () => {
+  assert.deepEqual(headingLook(2, { ground: true, start: 4, under: 0 }), { look: 'band', dropped: ['左の線'] });
+  assert.deepEqual(headingLook(2, { ground: false, start: 4, under: 0 }), { look: 'bar', dropped: [] });
+  assert.deepEqual(headingLook(2, { ground: false, start: 0, under: 2 }), { look: 'rule', dropped: [] });
+  assert.deepEqual(headingLook(2, { ground: false, start: 1, under: 0 }), { look: 'plain', dropped: [] });
+  assert.deepEqual(headingLook(3, { ground: true, start: 0, under: 0 }), { look: 'plain', dropped: ['背景色'] });
+  assert.deepEqual(headingLook(3, { ground: true, start: 3, under: 1 }), { look: 'bar', dropped: ['背景色', '下の線'] });
+  assert.deepEqual(headingLook(3, { ground: false, start: 0, under: 1 }), { look: 'rule', dropped: [] });
+});
+
+test('headings with no look leave the theme\'s as it is; the theme screen\'s draft is changed back', () => {
+  const data = pagesWith(load(LEFT), (n) => {
+    if (['h2', 'h3'].includes(n.tag) && n.s) for (const k of ['borderLeftWidth', 'borderLeftColor', 'borderBottomWidth', 'borderBottomColor']) delete n.s[k];
+  });
+  const r = inferClassicTheme(data, opts);
+  assert.ok(!r.theme.changes.some((x) => x.key.startsWith('decor.')));
+  assert.ok(r.theme.same.includes('decor.heading2') && r.theme.same.includes('decor.heading3'));
+  const current = { ...plain(defaults), decor: { heading2: 'band' } };
+  const again = inferClassicTheme(data, { ...opts, current });
+  const change = again.theme.changes.find((x) => x.key === 'decor.heading2');
+  assert.deepEqual([change.from, change.to], ['band', 'plain']);
 });
 
 // ------------------------------------------------------------ what must not get through
