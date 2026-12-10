@@ -110,3 +110,23 @@ export function halvings(from, to) {
 function over(width, height, maxSide) {
   return Math.max(width, height) > maxSide;
 }
+
+// ------------------------------------------------------------ an Image block's own size (media.md §4.5)
+
+/** The most an Image block's width and height may be (schema.json: 1 to 20000). */
+const SIZE_MAX = 20000;
+
+/**
+ * A picture's own size as an Image block writes it ({ width, height } as the source's words), from
+ * what the server read (POST /api/media) or the browser loaded (naturalWidth); null when either is not
+ * a size there (none, 0 for a picture not loaded, or beyond the source's range).
+ */
+export function imageSizeProps(width, height) {
+  const ok = (v) => Number.isInteger(v) && v >= 1 && v <= SIZE_MAX;
+  return ok(width) && ok(height) ? { width: String(width), height: String(height) } : null;
+}
+
+/** An Image block's own size in words ("800 × 450 px"), or null when it has not both. */
+export function imageSizeWords(props) {
+  return typeof props?.width === 'string' && typeof props?.height === 'string' ? `${props.width} × ${props.height} px` : null;
+}
