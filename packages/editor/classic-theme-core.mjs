@@ -678,10 +678,12 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
 
     function navNode(n, range) {
       const loc = range?.arg ?? null;
+      // A menu by its location, or by its id ("#12") when it has none (a menu widget's).
       const location = (menus?.locations ?? []).find((l) => l.location === loc) ?? null;
-      const menu = location ? (menus?.menus ?? []).find((m) => m.id === location.menu) ?? null : null;
+      const menuId = location ? location.menu : /^#[0-9]+$/.test(loc ?? '') ? Number(loc.slice(1)) : null;
+      const menu = menuId === null ? null : (menus?.menus ?? []).find((m) => m.id === menuId) ?? null;
       const links = [...walk(n)].filter((x) => x.tag === 'a' && !offscreen(x));
-      const label = cleanWords(n.attrs['aria-label'] ?? '') || cleanWords(location?.label ?? '') || (area === 'header' ? 'メインメニュー' : 'フッターのメニュー');
+      const label = cleanWords(n.attrs['aria-label'] ?? '') || cleanWords(location?.label ?? '') || cleanWords(menu?.name ?? '') || (area === 'header' ? 'メインメニュー' : 'フッターのメニュー');
       const items = [];
       if (menu) {
         const top = (Array.isArray(menu.items) ? menu.items : []).filter((it) => it.parent === 0).sort((a, b) => a.order - b.order);
@@ -952,10 +954,12 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const props = { columns: Math.min(6, columns) };
       if (columns > 6) tell('grid-many', area, 'skip', `${columns} 列の並び`, 'グリッドは 6 列までです。6 列にしました', '', [node]);
       const gaps = colGaps.length > 0 ? colGaps : rowGaps;
-      if (gaps.length > 0) {
+      // The theme's own gap when it says one (cells left out leave wider gaps between those kept).
+      const css = ['grid', 'inline-grid', 'flex'].includes(st(node, 'display')) ? px(st(node, 'columnGap')) : null;
+      if (gaps.length > 0 || css) {
         const g = groupGaps(gaps);
-        if (g.parts.some((p) => typeof p !== 'number')) tell('gap-uneven', area, 'guess', `間隔 ${gaps.map(pxWords).join('・')}`, '間隔が揃っていないため、中央値に近い間隔にしました', '', [node]);
-        const gap = spaceOf(median(gaps), '間隔', [node], area);
+        if (css === null && g.parts.some((p) => typeof p !== 'number')) tell('gap-uneven', area, 'guess', `間隔 ${gaps.map(pxWords).join('・')}`, '間隔が揃っていないため、中央値に近い間隔にしました', '', [node]);
+        const gap = spaceOf(css ?? median(gaps), '間隔', [node], area);
         if (gap !== null && gap !== 'md') props.gap = gap;
       }
       // On a phone WGE's grid is one column: said when the theme kept more.
@@ -1033,6 +1037,12 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     }
 
     return { convert, layout, headings, skip: opts.skip ?? null };
+  }
+
+  // The link that skips to the body: off the screen, to an anchor, before the body and the footer.
+  function skipLinkOf(page, r) {
+    return [...walk(page.root)].find((n) => n.tag === 'a' && offscreen(n) && String(n.attrs.href ?? '').startsWith('#') && n.text !== ''
+      && !r.footer.some((f) => within(n, f)) && !(r.content && within(n, r.content))) ?? null;
   }
 
   // The room between each band and the one above it (a margin that is neither one's padding).
@@ -1136,7 +1146,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     // The header: a skip link first (the theme's words, else WGE's), then its bands.
     if (r.header.length > 0) {
       const conv = converter(ref, 'header');
-      const skipLink = [...walk(ref.root)].find((n) => n.tag === 'a' && offscreen(n) && String(n.attrs.href ?? '').startsWith('#') && n.text !== '' && !r.footer.some((f) => within(n, f)) && !(r.content && within(n, r.content)));
+      const skipLink = skipLinkOf(ref, r);
       if (skipLink) use(skipLink);
       const blocks = [E('SkipLink', {}, [T(skipLink ? skipLink.text : '本文へ移動')])];
       for (const b of r.header) {
@@ -1168,6 +1178,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
     const r = regions.get(front);
     if (front !== ref) {
       // Its header and footer are covered by the reference page's (said above when they differ).
+      const skipLink = skipLinkOf(front, r);
+      if (skipLink) use(skipLink);
       for (const b of [...r.header, ...r.footer]) if (!reportedKeys.get(front.name)?.has(b.key)) tell('part-same', 'page', 'guess', `${PAGE_WORDS[front.kind]}の${r.header.includes(b) ? 'ヘッダー' : 'フッター'}`, `${PAGE_WORDS[ref.kind]}と同じ内容のため、そちらから変換しました`, '', [b]);
     }
     const middle = [...r.before, r.content, ...r.after].filter(Boolean);

@@ -335,6 +335,89 @@
         "hidden/top/skip: 画面に表示されない「読み上げ用」",
         "link/top/skip: ボタン「ボタン」"
       ]
+    },
+    {
+      "name": "widgets in the footer by the plugin's marks (a text, a menu without a location; recent posts and search left out), a note where no rule of position holds, a dark header unlike the footer, a grid still two columns on a phone",
+      "dir": "classic-theme/footer-widgets",
+      "files": {
+        "site": "site.json",
+        "menus": "menus.json",
+        "widgets": "widgets.json",
+        "pages": {
+          "front-1280": "front-1280.json",
+          "front-375": "front-375.json"
+        }
+      },
+      "reference": "front-1280",
+      "header": [
+        "<SkipLink>本文へ移動</SkipLink>",
+        "<Section background=\"inverse\" width=\"full\">",
+        "  <Stack direction=\"horizontal\" align=\"center\" gap=\"2xl\">",
+        "    <Text size=\"lg\"><Link href=\"/\">森のカフェ</Link></Text>",
+        "    <Text size=\"sm\">予約制です</Text>",
+        "  </Stack>",
+        "</Section>"
+      ],
+      "footer": [
+        "<Section background=\"inverse\">",
+        "  <Stack gap=\"lg\">",
+        "    <Grid columns=\"4\">",
+        "      <Stack gap=\"sm\">",
+        "        <Text><Strong>営業時間</Strong></Text>",
+        "        <Text>10 時から 18 時</Text>",
+        "      </Stack>",
+        "      <Stack gap=\"sm\">",
+        "        <Text><Strong>リンク</Strong></Text>",
+        "        <Nav aria-label=\"リンク\" narrow=\"list\" current=\"auto\">",
+        "          <NavLink href=\"/access/\">アクセス</NavLink>",
+        "          <NavLink href=\"https://www.instagram.com/example\">Instagram</NavLink>",
+        "        </Nav>",
+        "      </Stack>",
+        "    </Grid>",
+        "    <Text size=\"sm\" align=\"center\">© 森のカフェ</Text>",
+        "  </Stack>",
+        "</Section>"
+      ],
+      "top": [
+        "<Section>",
+        "  <Text>ようこそ</Text>",
+        "</Section>"
+      ],
+      "topSections": [
+        "inside"
+      ],
+      "changes": {
+        "color.text": "#282828",
+        "color.inverse": "#1e1e1e",
+        "color.on-inverse": "#dcdcdc",
+        "fontSize.lg": "1.5rem",
+        "font.lineHeight": "1.75",
+        "width.normal": "68.75rem",
+        "breakpoint": "37.5rem"
+      },
+      "same": [
+        "color.background",
+        "fontSize.md",
+        "fontSize.sm"
+      ],
+      "font": "noto-sans-jp",
+      "images": 0,
+      "report": [
+        "choose-align/header/choose: 横並びの「森のカフェ 予約制です」の位置",
+        "round-space/header/round: 横の間隔 410px → 最大（64px）",
+        "bg-differs/header/guess: ヘッダーの地の色（#143c32）",
+        "widget/footer/skip: ウィジェット「最近の投稿」",
+        "widget/footer/skip: ウィジェット「検索」",
+        "heading-in-part/footer/guess: 見出し: 「営業時間」・「リンク」",
+        "round-size/footer/round: 文字サイズ 18px → 本文と同じ（16px）",
+        "round-space/footer/round: フッターの上下の余白 40px → 大（32px）",
+        "round-space/footer/round: 間隔 20px → 中（16px）",
+        "grid-narrow/footer/guess: 4 列の並びのスマホ表示",
+        "round-space/footer/round: 間隔 40px → 大（32px）",
+        "round-size/footer/round: 文字サイズ 12px → 小（14px）",
+        "round-space/top/round: セクションの上下の余白 40px → 大（32px）",
+        "no-primary/theme/guess: メインカラー"
+      ]
     }
   ]
 }

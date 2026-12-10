@@ -73,6 +73,7 @@ for (const c of cases) {
     assert.deepEqual(r.report.map(lineOf).sort(), [...c.report].sort());
     for (const l of r.report) assert.ok(l.why.length > 0 && ['skip', 'guess', 'round', 'choose'].includes(l.kind), lineOf(l));
     assert.deepEqual(uncovered(data, r), []);
+    assert.ok(!r.report.some((l) => l.code === 'unhandled'));
     assert.equal(r.images.length, c.images);
   });
 }
@@ -124,6 +125,7 @@ test('without the marks: the same sections from the landmarks, and said', () => 
   // The sidebar is found by its landmark, its widgets' names unknown.
   assert.ok(r.report.some((l) => l.code === 'sidebar' && l.title === 'サイドバー'));
   assert.deepEqual(uncovered(bare, r), []);
+  assert.ok(!r.report.some((l) => l.code === 'unhandled'));
 });
 
 test('without marks or landmarks: the names, matched whole (#primary is not #primary-menu)', () => {
@@ -136,6 +138,7 @@ test('without marks or landmarks: the names, matched whole (#primary is not #pri
   assert.equal(r.top.source, marked.top.source);
   assert.ok(r.report.some((l) => l.code === 'sidebar'));
   assert.deepEqual(uncovered(bare, r), []);
+  assert.ok(!r.report.some((l) => l.code === 'unhandled'));
 });
 
 test('without marks, landmarks or names: the first band is the header and the last the footer', () => {
@@ -166,6 +169,7 @@ test('a header unlike the other pages\' is said, and the one most pages share is
   assert.ok(r.header.source.includes('町の小さなお店です'));
   assert.ok(r.report.some((l) => l.code === 'part-differs' && l.page === 'front-1280' && l.area === 'header'));
   assert.deepEqual(uncovered(changed, r), []);
+  assert.ok(!r.report.some((l) => l.code === 'unhandled'));
 });
 
 test('the front page showing posts: no top page, said', () => {
@@ -176,6 +180,7 @@ test('the front page showing posts: no top page, said', () => {
   assert.equal(r.top, null);
   assert.ok(r.report.some((l) => l.code === 'front-posts'));
   assert.deepEqual(uncovered(posts, r), []);
+  assert.ok(!r.report.some((l) => l.code === 'unhandled'));
 });
 
 test('a page whose boxes are not the export\'s shape is not read, and said', () => {
