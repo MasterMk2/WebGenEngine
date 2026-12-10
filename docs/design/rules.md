@@ -191,7 +191,7 @@
 
 - 手元の試験（php:8.3-apache の 1 版。全部の版と Apache・インストーラーは CI に任せる）
   - `test-forms.php`: 462 件すべて通る（同じ手順で回した main の写しは 288 件）
-  - `test-operations.php` 192、`test-site-source.php` 168、`test-security.php` 238、`test-standalone.php` 764、`test-analytics.php` 110、`test-media.php` 82：すべて通る（最初のコミットとその直後の版で回した。そのあとの直し（動作ごとの try・断りの文・画面の言葉）では回していない）
+  - `test-operations.php` 192、`test-site-source.php` 168、`test-security.php` 238、`test-standalone.php` 764、`test-analytics.php` 110、`test-media.php` 82：すべて通る（security・standalone・site-source・operations は最後の版で回し直した。analytics・media は `52b20cd`（試験に `FormRules.php` を読ませたコミット）の時点で回した）
   - JS: `rules-core.test.mjs` 85、`session.test.mjs`・`inquiries-core.test.mjs` と合わせて 103：すべて通る
 - 壊した複製（`test-forms.php`。どれも 1 か所だけ外した写しで、落ちた件数）: 実行のときのメール・電話の検査を外す（5）、保存のときの断りを外す（13）、中身を載せない設定を無視する（1）、`running` の守りを外す（2）、通知の上限を共有しない（3）、組み込みの通知も送る（12）、下書きの上限を外す（2）、動作の失敗を外に出す（2。先の下書きが投げても後ろの通知が送られること、を含む）、1 回の送信の動作 10 までの上限を外す（1）、1 通の決まりを外す（4）、無効のルールも動かす（1）。JS（`rules-core.test.mjs`。対照は 85 件通る）: メール・電話の断り（2）、知らない鍵（1）、件名の 1 行（2）、名前の符号位置の順（1）を外すと落ちる
 - `FormRules::draft` のデータの検査を外しても `test-forms.php` は落ちない。`Api::createEntry` が同じ検査をもう一度するため（二重の守り。外したのは事前の検査だけ）
