@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "plugin": "6.8.13",
+  "groups": [
+    {
+      "key": "group_6750a1b2c3d4e",
+      "title": "商品の情報",
+      "fields": [
+        { "key": "field_6750a1b2c3d4f", "label": "価格", "name": "price", "type": "number", "instructions": "税込みの円", "required": 1, "default_value": "", "min": 0, "max": "", "step": 1, "prepend": "", "append": "円" },
+        { "key": "field_6750a1b2c3d50", "label": "在庫", "name": "stock", "type": "true_false", "instructions": "", "required": 0, "default_value": 1, "ui": 1 },
+        {
+          "key": "field_6750a1b2c3d51",
+          "label": "仕様",
+          "name": "specs",
+          "type": "group",
+          "instructions": "",
+          "required": 0,
+          "layout": "block",
+          "sub_fields": [
+            { "key": "field_6750a1b2c3d52", "label": "大きさ", "name": "size", "type": "text", "instructions": "", "required": 0, "default_value": "", "maxlength": "" },
+            { "key": "field_6750a1b2c3d53", "label": "産地", "name": "origin", "type": "select", "instructions": "", "required": 0, "choices": { "jp": "国内", "other": "海外" }, "default_value": "jp", "multiple": 0 }
+          ]
+        }
+      ],
+      "location": [[{ "param": "post_type", "operator": "==", "value": "post" }]],
+      "menu_order": 0,
+      "position": "normal",
+      "style": "default",
+      "label_placement": "top",
+      "instruction_placement": "label",
+      "hide_on_screen": "",
+      "active": true,
+      "description": "",
+      "show_in_rest": 0
+    }
+  ],
+  "postTypes": [],
+  "taxonomies": []
+}

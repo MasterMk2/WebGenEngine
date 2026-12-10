@@ -1,0 +1,170 @@
+{
+  "format": 1,
+  "exporter": "0.1.0",
+  "created": "2026-12-11T01:00:00Z",
+  "wordpress": "7.2",
+  "php": "8.3.37",
+  "site": {
+    "url": "https://shop.example.com",
+    "language": "ja",
+    "timezone": "Asia/Tokyo"
+  },
+  "theme": {
+    "name": "WGE Sample Classic",
+    "version": "1.0.0",
+    "stylesheet": "wge-sample-classic",
+    "template": "wge-sample-classic",
+    "parent": null,
+    "block": false
+  },
+  "plugins": [
+    {
+      "slug": "wge-exporter",
+      "name": "WebGenEngine Exporter",
+      "version": "0.1.0"
+    },
+    {
+      "slug": "wordpress-seo",
+      "name": "Yoast SEO",
+      "version": "29.0"
+    },
+    {
+      "slug": "contact-form-7",
+      "name": "Contact Form 7",
+      "version": "6.2.6"
+    },
+    {
+      "slug": "advanced-custom-fields",
+      "name": "Advanced Custom Fields",
+      "version": "6.8.13"
+    }
+  ],
+  "files": [
+    {
+      "path": "content/links.json",
+      "size": 2148,
+      "sha256": "9f5bea5fa30477a3e16f8ddc396510cf2e401fc2b5c423dcb89b4451ccde4f6f"
+    },
+    {
+      "path": "content/wxr-001.xml",
+      "size": 12479,
+      "sha256": "5d292ac34a2b432c987ae7c263b6c50d73179eb7bc6722474b333fb6b93de5ac"
+    },
+    {
+      "path": "content/wxr-002.xml",
+      "size": 5500,
+      "sha256": "e1748e5f42366f1483032ebf4d03ffe27485a9ee006a24051a3eb083ff32eb95"
+    },
+    {
+      "path": "site/menus.json",
+      "size": 1855,
+      "sha256": "d405b607a90d5f08b47938aacbd2d65ead6800d2b6e09b454615a4e0968fb6ea"
+    },
+    {
+      "path": "site/site.json",
+      "size": 1565,
+      "sha256": "7782a8b9e767c7e52c3e316c93b77422f810a303fe19abc60a9005574f7cf192"
+    },
+    {
+      "path": "site/widgets.json",
+      "size": 988,
+      "sha256": "aa30fc12254cd97df2d54224dc1288ec55f70d9ee4d268d18680c5b424a07400"
+    },
+    {
+      "path": "pages/front-1280.json",
+      "size": 16061,
+      "sha256": "0cd829849e160162d06f42ebb87435afa9a59c3fc4cb7ce12e230da74eb202ca"
+    },
+    {
+      "path": "pages/front-375.json",
+      "size": 13356,
+      "sha256": "ef8fddacb39c1b1e3b6e39821f824f03715b3ea1429c90c27a8bd3101a0261c6"
+    },
+    {
+      "path": "pages/list-1280.json",
+      "size": 22006,
+      "sha256": "e375eefa24d07b710cbd528079cad0b8b9b3af55c7e39565f1838ea9867f8672"
+    },
+    {
+      "path": "pages/page-1280.json",
+      "size": 11050,
+      "sha256": "de73e7c736ef71d4410b2a7168088c23315c8129c327b1219bbafa0ace98642e"
+    },
+    {
+      "path": "pages/single-1280.json",
+      "size": 17941,
+      "sha256": "7e9921f5f8884ae8aff318b188f4badc3a8d33ccf64622b9109738779596e6d4"
+    },
+    {
+      "path": "pages/single-375.json",
+      "size": 15239,
+      "sha256": "8e72049420d1f94a8286e38e01063f3ce014c1e5cf23b05ad420e68ca6043166"
+    },
+    {
+      "path": "plugins/acf.json",
+      "size": 1595,
+      "sha256": "fe4bdb29f9da2abbc0711444ec9e5ae80095f5b7816af0d0759fc85166552318"
+    },
+    {
+      "path": "plugins/cf7.json",
+      "size": 2136,
+      "sha256": "5c1a8ec3a8b2ebc621fd0c1f305f247a2a3d2f1a9091767b38993f4d6eb2bbe2"
+    },
+    {
+      "path": "plugins/yoast.json",
+      "size": 1105,
+      "sha256": "d2c0209cd47207eeecb61835ec666af609c1d7b72ceaeb963fc666c0579a2757"
+    }
+  ],
+  "measured": [
+    {
+      "page": "front",
+      "width": 1280,
+      "ok": true
+    },
+    {
+      "page": "front",
+      "width": 375,
+      "ok": true
+    },
+    {
+      "page": "single",
+      "width": 1280,
+      "ok": true
+    },
+    {
+      "page": "single",
+      "width": 375,
+      "ok": true
+    },
+    {
+      "page": "page",
+      "width": 1280,
+      "ok": true
+    },
+    {
+      "page": "page",
+      "width": 375,
+      "ok": false,
+      "reason": "timeout",
+      "url": "https://shop.example.com/company/"
+    },
+    {
+      "page": "list",
+      "width": 1280,
+      "ok": true
+    },
+    {
+      "page": "list",
+      "width": 375,
+      "ok": false,
+      "reason": "skipped"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "wxr-split",
+      "message": "記事が多いため、WordPress のエクスポートファイルを 2 つに分けました。"
+    }
+  ]
+}
