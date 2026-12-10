@@ -216,6 +216,20 @@ test('measure: addresses — links resolved, pictures only from http(s), long on
   assert.deepEqual(find(box, '0/3').attrs, { href: 'mailto:shop@example.com' });
 });
 
+test('measure: links of schemes that run are not written (the check refuses them)', () => {
+  const box = run(page([
+    el('a', { attrs: { href: 'javascript:alert(1)' }, rect: [0, 0, 100, 20] }, [text('a')]),
+    el('a', { attrs: { href: ' java\tscript:x' }, rect: [0, 20, 100, 20] }, [text('b')]),
+    el('a', { attrs: { href: 'data:text/html,x' }, rect: [0, 40, 100, 20] }, [text('c')]),
+    el('a', { attrs: { href: 'tel:0120000000' }, rect: [0, 60, 100, 20] }, [text('d')]),
+  ]));
+  assert.equal(find(box, '0/0').attrs, undefined);
+  assert.equal(find(box, '0/1').attrs, undefined);
+  assert.equal(find(box, '0/2').attrs, undefined);
+  assert.deepEqual(find(box, '0/3').attrs, { href: 'tel:0120000000' });
+  assert.equal(valid(box), null);
+});
+
 test('measure: coordinates from the page\'s top, however it is scrolled', () => {
   const html = page([el('div', { rect: [10, 300, 100, 20] })]);
   const a = run(html);

@@ -2,7 +2,8 @@
 /**
  * Settings of the WordPress the migration plugin is tested in (run-wp.sh), never shipped: small WXR
  * files so that a small site is split, pages measured without the section marks when asked
- * (?wge_nomarks=1, to see that the marks change nothing), and the signed-in user's own nonces.
+ * (?wge_nomarks=1, to see that the marks change nothing), the signed-in user's own nonces, links a
+ * theme writes for a signed-in user, and a WXR file that fails when asked.
  *
  * @package WGE_Exporter
  */
@@ -33,5 +34,77 @@ add_filter(
 	'wge_exporter_marks',
 	static function ( $marks ) {
 		return isset( $_GET['wge_nomarks'] ) ? false : $marks; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	}
+);
+
+// Links a theme may write for a signed-in user (the review of 2026-12-11): "log out and come back here"
+// (the current address in redirect_to), a share link with the current address, a link with a nonce
+// under another name, the profile page. None of it may reach the export.
+add_action(
+	'wp_footer',
+	static function () {
+		if ( ! is_user_logged_in() ) {
+			return;
+		}
+		$here = home_url( add_query_arg( null, null ) );
+		echo '<p class="wge-test-links">';
+		echo '<a href="' . esc_url( wp_logout_url( $here ) ) . '">log out</a> ';
+		echo '<a href="' . esc_url( 'https://share.example.com/?u=' . rawurlencode( $here ) ) . '">share</a> ';
+		echo '<a href="' . esc_url( add_query_arg( array( 'action' => 'wge_test_fav', 'security' => wp_create_nonce( 'wge_test_fav' ) ), admin_url( 'admin-ajax.php' ) ) ) . '">favourite</a> ';
+		echo '<a href="' . esc_url( admin_url( 'profile.php' ) ) . '">profile</a>';
+		echo '</p>';
+	},
+	100
+);
+
+// For an administrator, what the tests look at from the browser's side: the files of the current user's
+// job (their addresses), how many job folders there are, and the option that breaks a WXR file.
+add_action(
+	'wp_ajax_wge_test',
+	static function () {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json( array( 'error' => 'forbidden' ), 403 );
+		}
+		$base = untrailingslashit( get_temp_dir() );
+		$do   = isset( $_POST['do'] ) ? sanitize_key( wp_unslash( $_POST['do'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		if ( 'break' === $do ) {
+			update_option( 'wge_test_break_wxr', ! empty( $_POST['on'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			wp_send_json( array( 'ok' => true ) );
+		}
+		$dirs = glob( $base . '/wge-export-*', GLOB_ONLYDIR );
+		if ( 'jobs' === $do ) {
+			wp_send_json( array( 'jobs' => count( (array) $dirs ) ) );
+		}
+		// The addresses of every file of every job folder, when the temporary folder is under the site.
+		$root = wp_normalize_path( untrailingslashit( ABSPATH ) );
+		$urls = array();
+		foreach ( (array) $dirs as $dir ) {
+			$items = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS ) );
+			foreach ( $items as $item ) {
+				$path = wp_normalize_path( $item->getPathname() );
+				if ( $item->isFile() && 0 === strpos( $path, $root . '/' ) ) {
+					$urls[] = site_url( substr( $path, strlen( $root ) ) );
+				}
+			}
+			$rel = wp_normalize_path( $dir );
+			if ( 0 === strpos( $rel, $root . '/' ) ) {
+				foreach ( array( 'export.zip', 'state.json', 'content/wxr-001.xml', 'pages/front-1280.json' ) as $name ) {
+					$urls[] = site_url( substr( $rel, strlen( $root ) ) . '/' . $name );
+				}
+			}
+		}
+		wp_send_json( array( 'base' => $base, 'urls' => $urls ) );
+	}
+);
+
+// When asked (the option wge_test_break_wxr), another query takes the ids before export_wp()'s own, so
+// that writing a WXR file fails: the screen's failure must leave no temporary files.
+add_action(
+	'export_wp',
+	static function () {
+		global $wpdb;
+		if ( get_option( 'wge_test_break_wxr' ) ) {
+			$wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'post'" );
+		}
 	}
 );

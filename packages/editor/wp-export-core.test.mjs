@@ -395,6 +395,44 @@ test('page: text in its places among the children', () => {
   assert.match(at([{ at: 0, text: 'a' }, { at: 0, text: 'b' }, { at: 1, text: 'c' }]), /texts/);
 });
 
+// The review of the plugin (2026-12-11): a folder's entry declaring a size, the reason quoting the file,
+// and links of schemes that run.
+test('entries: a folder\'s entry is empty', () => {
+  const base = [{ name: 'manifest.json', size: 10 }];
+  assert.equal(checkEntries([...base, { name: 'content/', size: 0, compressedSize: 0 }]).ok, true);
+  assert.equal(checkEntries([...base, { name: 'content/', size: 4 * 1024 * 1024 * 1024 - 1, compressedSize: 1024 }]).code, 'not-zip');
+  assert.equal(checkEntries([...base, { name: 'pages/', size: 0, compressedSize: 5 }]).code, 'not-zip');
+});
+
+test('why: a key of the file is quoted short, as text', () => {
+  const quoted = (key) => {
+    const b = box();
+    b.body.attrs = { [key]: 'x' };
+    const r = readFile('pages/front-1280.json', bytesOf(b));
+    assert.equal(r.ok, false);
+    return r.why;
+  };
+  const why = quoted(`<img src=x onerror=alert(1)>${'k'.repeat(100000)}`);
+  assert.ok(why.length < 300, `why is ${why.length} characters`);
+  assert.equal(why.includes('<img'), false);
+  assert.equal(/[\u0000-\u001f‮<>"']/.test(quoted('\u0000‮<b>"x\'').replace(/。$/, '')), false);
+});
+
+test('links: schemes that run are refused, in a page and in the menus', () => {
+  for (const href of ['javascript:alert(1)', 'JavaScript:alert(1)', ' javascript:x', 'java\tscript:x', 'vbscript:x', 'data:text/html,x', 'file:///etc/passwd']) {
+    assert.match(pageRefused((b) => { b.body.kids[0].attrs.href = href; }) ?? '', /attrs\.href/, href);
+  }
+  for (const href of ['#primary', 'https://shop.example.com/a?b=1', 'http://x.example.com/', 'mailto:shop@example.com', 'tel:0120000000']) {
+    assert.equal(pageRefused((b) => { b.body.kids[0].attrs.href = href; }), null, href);
+  }
+  assert.match(pageRefused((b) => { b.body.kids[0].attrs.src = 'data:image/png;base64,AAAA'; }) ?? '', /attrs\.src/);
+  assert.match(pageRefused((b) => { b.body.kids[0].attrs.src = '/a.png'; }) ?? '', /attrs\.src/);
+  const menu = (url) => refusedOf(checkExport(withJson('site/menus.json', (m) => { m.menus[0].items[0].url = url; })), 'site/menus.json');
+  assert.ok(menu('javascript:alert(1)'));
+  assert.ok(menu('data:text/html,x'));
+  for (const url of ['', '#', '/about/', 'https://shop.example.com/', 'mailto:shop@example.com']) assert.equal(menu(url), undefined, url);
+});
+
 test('marks: their names and arguments', () => {
   for (const m of ['content', '/content', 'excerpt', '/excerpt', 'logo', '/logo', 'menu primary', 'menu #4', '/menu', 'sidebar sidebar-1', '/sidebar', 'widget text-2', 'widget nav_menu-3', '/widget']) {
     assert.equal(markOk(m), true, m);

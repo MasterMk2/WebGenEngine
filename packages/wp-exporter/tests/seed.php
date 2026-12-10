@@ -157,6 +157,13 @@ wp_set_sidebars_widgets(
 	)
 );
 
+// Settings a theme or a widget may keep that are not for showing (made-up values): the export must not
+// carry them (the review of 2026-12-11).
+set_theme_mod( 'wge_test_maps_api_key', 'WGE-TEST-THEME-MOD-SECRET' );
+$wge_text                 = get_option( 'widget_text' );
+$wge_text[2]['api_token'] = 'WGE-TEST-WIDGET-SECRET';
+update_option( 'widget_text', $wge_text );
+
 // The plugins' data, when they are active.
 if ( class_exists( 'WPCF7_ContactForm' ) ) {
 	$wge_form = WPCF7_ContactForm::get_template( array( 'title' => 'お問い合わせ' ) );

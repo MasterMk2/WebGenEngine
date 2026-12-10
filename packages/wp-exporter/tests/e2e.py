@@ -94,14 +94,73 @@ def login(page, base, user, password):
     page.wait_for_load_state('load')
 
 
+def cleanup_phase(a, base):
+    """No job folder is left after an export that failed or a tab closed in the middle; opening the screen
+    removes an old job and schedules the clean-up again (run-wp.sh made the old job, unscheduled WP-Cron and
+    checks those two after this)."""
+    secrets = json.loads(Path(a.secrets).read_text(encoding='utf-8'))
+    out = Path(a.out)
+    ajax = f'{base}/wp-admin/admin-ajax.php'
+    failures = []
+    results = {'mode': a.mode, 'phase': 'cleanup'}
+
+    def check(ok, what):
+        if not ok:
+            failures.append(what)
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        admin = browser.new_context(viewport={'width': 1400, 'height': 1000})
+        admin.set_default_timeout(120000)
+        admin.set_default_navigation_timeout(120000)
+        admin.route('**/*', lambda r: r.continue_() if r.request.url.startswith(base + '/') else r.abort())
+        page = admin.new_page()
+        login(page, base, secrets['user'], secrets['password'])
+        jobs = lambda: admin.request.post(ajax, form={'action': 'wge_test', 'do': 'jobs'}).json()['jobs']
+        screen = f'{base}/wp-admin/tools.php?page=wge-exporter'
+
+        # An export that fails on the server (a WXR file with more items than it was given).
+        page.goto(screen)
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'break', 'on': '1'})
+        page.click('#wge-start')
+        page.wait_for_function("document.getElementById('wge-progress').textContent.startsWith('エクスポートできませんでした') || !document.getElementById('wge-result').hidden", timeout=10 * 60 * 1000)
+        results['failed_with'] = page.inner_text('#wge-progress')
+        check(results['failed_with'].startswith('エクスポートできませんでした'), f'the broken export failed: {results["failed_with"]}')
+        page.wait_for_timeout(2000)
+        results['after_failure'] = jobs()
+        check(results['after_failure'] == 0, f'job folders after a failed export: {results["after_failure"]}')
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'break', 'on': ''})
+
+        # The tab closed while the pages are measured.
+        tab = admin.new_page()
+        tab.goto(screen)
+        tab.click('#wge-start')
+        tab.wait_for_function("document.getElementById('wge-progress').textContent.startsWith('ページを測定しています')")
+        tab.close(run_before_unload=True)
+        page.wait_for_timeout(3000)
+        results['after_close'] = jobs()
+        check(results['after_close'] == 0, f'job folders after the tab was closed: {results["after_close"]}')
+        browser.close()
+
+    results['failures'] = failures
+    (out / 'results-cleanup.json').write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding='utf-8')
+    print(json.dumps(results, ensure_ascii=False, indent=1))
+    return 1 if failures else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--base', required=True)
     ap.add_argument('--secrets', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--mode', default='latest')
+    ap.add_argument('--alt', default='')
+    ap.add_argument('--phase', default='main')
     a = ap.parse_args()
     base = a.base.rstrip('/')
+    alt = a.alt.rstrip('/')
+    if a.phase == 'cleanup':
+        return cleanup_phase(a, base)
     secrets = json.loads(Path(a.secrets).read_text(encoding='utf-8'))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -121,7 +180,7 @@ def main():
 
         def route(r):
             url = r.request.url
-            if url == base or url.startswith(base + '/'):
+            if url == base or url.startswith(base + '/') or (alt and url.startswith(alt + '/')):
                 r.continue_()
             else:
                 outside.append(url)
@@ -154,9 +213,27 @@ def main():
         results['seconds'] = round(time.time() - started, 1)
         results['steps_ms'] = steps
         progress = page.inner_text('#wge-progress')
-        check(not progress.startswith('エクスポートできませんでした'), f'the export: {progress}')
+        exported = not progress.startswith('エクスポートできませんでした')
+        check(exported, f'the export: {progress}')
         zip_path = out / 'export.zip'
-        if not failures:
+        # The job's files, asked for by a visitor at their addresses on a server that does not read
+        # .htaccess, while the zip is ready and not yet downloaded (the temporary folder is wp-content/).
+        if alt and exported:
+            files = admin.request.post(ajax, form={'action': 'wge_test', 'do': 'files'}).json()
+            results['temp_base'] = files['base']
+            check(len(files['urls']) > 0, f'the jobs are under the site ({files["base"]}), so their addresses can be asked for')
+            pre = browser.new_context()
+            guard(pre)
+            exposed = []
+            for u in files['urls']:
+                r = pre.request.get(alt + u[len(base):], max_redirects=0)
+                body = r.body()
+                if r.status == 200 and len(body) > 0:
+                    exposed.append(f'{u[len(base):]}: {len(body)} bytes')
+            results['direct'] = {'asked': len(files['urls']), 'exposed': exposed}
+            check(exposed == [], f'what a server without .htaccess gives of the job\'s files: {exposed}')
+            pre.close()
+        if exported:
             results['result_text'] = page.inner_text('#wge-result')
             with page.expect_download() as d:
                 page.click('#wge-download button')
@@ -170,13 +247,21 @@ def main():
                 summary = {'ok': False, 'why': proc.stdout + proc.stderr}
             results['check'] = summary
             check(summary.get('ok') is True, f'WGE\'s check of the zip: {summary.get("code")} {summary.get("why")} {summary.get("refused")}')
-            # No nonce of the administrator's, and no measuring address, anywhere in the zip.
+            # No nonce of the administrator's (the measuring's, in any encoding, or another), no measuring
+            # address, no setting kept for something else than showing, anywhere in the zip; and in the
+            # measured pages, nothing of the signed-in administrator (log-out and admin addresses).
+            own = admin.request.post(ajax, form={'action': 'wge_test_nonces'}).json()
+            anywhere = (b'_wpnonce', b'wge_measure', own['measure'].encode(), b'WGE-TEST-THEME-MOD-SECRET', b'WGE-TEST-WIDGET-SECRET')
+            in_pages = (b'security=', b'wp-login.php', b'/wp-admin/')
             leaks = []
             for f in (out / 'extracted').rglob('*'):
                 if f.is_file():
                     data = f.read_bytes()
-                    leaks += [f'{f.relative_to(out / "extracted")}: {w}' for w in (b'_wpnonce', b'wge_measure') if w in data]
-            check(leaks == [], f'nonces or measuring addresses in the zip: {leaks}')
+                    name = str(f.relative_to(out / 'extracted')).replace('\\', '/')
+                    leaks += [f'{name}: {w.decode()}' for w in anywhere if w in data]
+                    if name.startswith('pages/'):
+                        leaks += [f'{name}: {w.decode()}' for w in in_pages if w in data]
+            check(leaks == [], f'nonces, admin addresses or settings not for showing in the zip: {leaks[:12]}')
             if summary.get('ok'):
                 measured = {f'{m["page"]}-{m["width"]}': m for m in summary['measured']}
                 check(all(m['ok'] for m in measured.values()), f'every page measured: {measured}')
@@ -219,6 +304,8 @@ def main():
         check(r.status == 403, f'a bad nonce: {r.status}')
         r = admin.request.get(f'{ajax}?action=wge_exporter&do=start&nonce={both["nonce"]}')
         check(r.status == 405, f'a GET: {r.status}')
+        r = admin.request.post(ajax, form={'action': 'wge_exporter', 'do': 'start', 'nonce': both['nonce'], 'pages[]': 'x'})
+        check(r.status == 400, f'pages sent as a list: {r.status} {r.text()[:120]}')
         r = admin.request.post(f'{base}/wp-admin/admin-post.php', form={'action': 'wge_exporter_download', 'nonce': 'bad', 'job': 'a' * 32})
         check(r.status == 403, f'a download with a bad nonce: {r.status}')
         r = admin.request.post(f'{base}/wp-admin/admin-post.php', form={'action': 'wge_exporter_download', 'nonce': both['nonce'], 'job': 'a' * 32})
