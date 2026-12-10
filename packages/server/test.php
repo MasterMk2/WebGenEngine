@@ -1498,6 +1498,24 @@ check($prRead->reservedBy('cards') === 'operator' && $prRead->reservedBy('nav-me
 // Without the source format (behind a front, §8 の 14), a plugin with parts does not read.
 $prFront = array_column(Plugins::open($prDb, "{$prDir}/plugins", null)->resolve()['list'], null, 'id');
 check(($prFront['cards']['state'] ?? null) === 'broken' && ($prFront['cards']['problem']['key'] ?? null) === 'parts' && ($prFront['plain']['state'] ?? null) === 'off', 'without a source format, one with parts does not read; one without does');
+// The smallest plugin to start from (tools/new-plugin.php, §4.2): two files of about 15 lines that read.
+foreach (['hello-card' => 'hello-card.wge', 'header-x' => 'hello.wge', 'a--b' => 'hello.wge'] as $id => $partFile) {
+    $starter = Plugins::starter($id);
+    @mkdir("{$prDir}/starter/{$id}", 0775, true);
+    foreach ($starter as $name => $bytes) {
+        file_put_contents("{$prDir}/starter/{$id}/{$name}", $bytes);
+    }
+    $lines = array_sum(array_map(static fn (string $b): int => substr_count($b, "\n"), $starter));
+    $read = array_column(Plugins::open($prDb, "{$prDir}/starter", null, null, false, null, $format)->resolve()['list'], null, 'id')[$id] ?? [];
+    check(array_keys($starter) === ['plugin.json', $partFile] && $lines <= 16 && ($read['state'] ?? null) === 'off' && count($read['parts'] ?? []) === 1, "the starter plugin {$id} is two files of {$lines} lines that read as written: " . json_encode($read['problem'] ?? null, JSON_UNESCAPED_UNICODE));
+}
+$threw = false;
+try {
+    Plugins::starter('nav-menu');
+} catch (\InvalidArgumentException) {
+    $threw = true;
+}
+check($threw, 'no starter takes the id of a plugin of WGE\'s own');
 $prRead = $prDb = null;
 removeTree($prDir);
 

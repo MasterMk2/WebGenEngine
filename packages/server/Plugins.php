@@ -835,6 +835,26 @@ final class Plugins
     }
 
     /**
+     * The smallest plugin a developer starts from (nocode-plugins.md §4.2; tools/new-plugin.php writes
+     * it): plugin.json and one part's definition with one slot, two files of about 15 lines that this
+     * reads as written. The part takes the plugin's id as its name where a part may (else "hello").
+     *
+     * @return array<string, string> file name => bytes
+     */
+    public static function starter(string $id): array
+    {
+        if (preg_match('/^' . self::ID . '$/D', $id) !== 1 || isset(self::BUNDLED[$id])) {
+            throw new \InvalidArgumentException('not an id for a new plugin: ' . $id);
+        }
+        $part = preg_match('/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/D', $id) === 1 && !in_array($id, ['header', 'footer', 'post', 'posts', 'page', 'front'], true)
+            && !str_starts_with($id, 'header-') && !str_starts_with($id, 'footer-') ? $id : 'hello';
+        $manifest = "{\n  \"version\": 1,\n  \"id\": \"{$id}\",\n  \"name\": \"あいさつ\",\n  \"permissions\": [\"parts\"],\n  \"parts\": [\n"
+            . "    { \"name\": \"{$part}\", \"label\": \"あいさつ\", \"file\": \"{$part}.wge\",\n      \"slots\": [{ \"name\": \"message\", \"label\": \"あいさつの文\" }] }\n  ]\n}\n";
+        $source = "<Section padding=\"lg\">\n  <Heading level=\"2\">こんにちは</Heading>\n  <Text slot=\"message\">ようこそ、私たちのサイトへ。</Text>\n</Section>\n";
+        return ['plugin.json' => $manifest, "{$part}.wge" => $source];
+    }
+
+    /**
      * What would keep the plugin $id with $manifest and $parts (as readParts() gave them) off if it
      * were turned on now (resolve()'s "clash"), said before it is added from the screen: its types
      * and parts whose names types.json, the site's parts (the bin's too) or another plugin that is on
