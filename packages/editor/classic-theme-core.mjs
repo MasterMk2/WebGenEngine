@@ -142,7 +142,7 @@ const CONTROL = /[\u0000-\u001f\u007f]/g;
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 /** Measured words as the source keeps them: no control characters or lone surrogates, one space for a run. */
 export function cleanWords(v) {
-  return String(v ?? '').replace(LONE, '�').replace(CONTROL, ' ').replace(/[ \t\r\n]+/g, ' ').trim();
+  return String(v ?? '').replace(LONE, '\ufffd').replace(CONTROL, ' ').replace(/[ \t\r\n]+/g, ' ').trim();
 }
 const shown = (s, max = 40) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 const wide = (cp) => cp !== undefined && ((cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3)

@@ -260,7 +260,7 @@ test('links: this site\'s pages by origin and path, others kept, the rest refuse
 
 test('measured words: no control characters, no lone surrogates, one space for a run', () => {
   assert.equal(cleanWords(' a\u0007b \n\t c '), 'a b c');
-  assert.equal(cleanWords('x\ud800y'), 'x�y');
-  assert.equal(cleanWords('😀'), '😀');
+  assert.equal(cleanWords('x\ud800y'), 'x\ufffdy');
+  assert.equal(cleanWords('\ud83d\ude00'), '\ud83d\ude00');
   assert.equal(cleanWords(null), '');
 });
