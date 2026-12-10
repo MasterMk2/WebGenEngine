@@ -1349,6 +1349,77 @@ check($code === 1 && str_contains($err, 'usage'), '--links without its file: the
 [$code, , $err] = $runEntry(['--import-wxr', $p0 . '/wxr-002.xml', '--links', $p0 . '/wxr-001.xml']);
 check($code === 1 && str_contains($err, 'content/links.json'), '--links with a file that is not the table: refused (' . $err . ')');
 
+// ------------------------------------------------- part 20: Yoast SEO's title for search results, and its data (plugins/yoast.json, §12.2)
+
+// The P0 export keeps no title of Yoast's own: made up here, on post 10 (with a variable this import
+// does not know), page 2 (one of its own) and page 5 (Yoast's template as it is).
+$yoastTitle20 = static fn (string $title): string => '<wp:postmeta><wp:meta_key><![CDATA[_yoast_wpseo_title]]></wp:meta_key><wp:meta_value><![CDATA[' . $title . ']]></wp:meta_value></wp:postmeta>';
+$wxr20 = str_replace(
+    ['<wp:postmeta><wp:meta_key><![CDATA[_yoast_wpseo_metadesc]]>', '<wp:post_name><![CDATA[company]]></wp:post_name>', '<wp:post_name><![CDATA[top]]></wp:post_name>'],
+    [$yoastTitle20('%%title%% %%sep%% %%primary_category%% %%sep%% %%sitename%%') . '<wp:postmeta><wp:meta_key><![CDATA[_yoast_wpseo_metadesc]]>', '<wp:post_name><![CDATA[company]]></wp:post_name>' . $yoastTitle20('会社の歩みと概要 %%sep%% %%sitename%%'), '<wp:post_name><![CDATA[top]]></wp:post_name>' . $yoastTitle20('%%title%% %%page%% %%sep%% %%sitename%%')],
+    $wxr1,
+);
+check(substr_count($wxr20, '_yoast_wpseo_title') === 3 && (Wxr::fromString($wxr20)['items'][2]['meta']['_yoast_wpseo_title'] ?? null) === '%%title%% %%sep%% %%primary_category%% %%sep%% %%sitename%%', 'the title Yoast keeps for a post is read from its post meta');
+$yoast20 = json_decode((string) file_get_contents($packages . '/source/fixtures/wp-export/plugins/yoast.json'), true, 512, JSON_THROW_ON_ERROR);
+$withYoast20 = static fn (array $yoast): string => json_encode(['name' => 'wxr-001.xml', 'data' => base64_encode($wxr20), 'dryRun' => true, 'yoast' => $yoast]);
+$noteOf20 = static fn (array $report, int $wp, string $kind): ?string => array_values(array_filter(itemOf($report, $wp)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === $kind))[0]['detail'] ?? null;
+
+// Without Yoast's data (the WXR alone): its variables are not filled, only said.
+[$db20, , $imp20] = $shop19('yoast');
+[$s, $plain20] = $imp20->handle('POST', '/api/import', $sendL($wxr20, true, null), 'chief');
+$r20 = $plain20['report'] ?? [];
+check($s === 200 && $noteOf20($r20, 10, 'yoast-title-variables') === '%%title%% %%sep%% %%primary_category%% %%sep%% %%sitename%%' && $noteOf20($r20, 2, 'yoast-title-variables') === '会社の歩みと概要 %%sep%% %%sitename%%' && $noteOf20($r20, 5, 'yoast-title-variables') !== null && in_array('yoast-variables', kindsOf(itemOf($r20, 10)), true) && !isset($r20['yoast']), 'without Yoast\'s data, a title of Yoast\'s with variables is said as it is, and the description\'s variables as before: ' . json_encode(array_map(static fn (int $wp): array => kindsOf(itemOf($r20, $wp)), [10, 2, 5])));
+
+// With Yoast's data: what Yoast writes out where it has the post (the same id and kind), else its
+// variables filled by its separator; said only where it is neither the page's title nor the template's.
+$yoastA20 = $yoast20;
+$yoastA20['posts'] = array_values(array_filter($yoast20['posts'], static fn (array $p): bool => !in_array($p['id'], [2, 5], true)));
+$yoastA20['posts'][0]['title'] = 'はじめての記事 - お知らせ - 合成の商店';
+[$s, $a20] = $imp20->handle('POST', '/api/import', $withYoast20($yoastA20), 'chief');
+$r20 = $a20['report'] ?? [];
+check($s === 200 && $noteOf20($r20, 10, 'yoast-title') === 'はじめての記事 - お知らせ - 合成の商店' && !in_array('yoast-variables', kindsOf(itemOf($r20, 10)), true), 'the post Yoast\'s data has: its title as Yoast writes it out, said; its description without variables: ' . json_encode(kindsOf(itemOf($r20, 10))));
+check($noteOf20($r20, 2, 'yoast-title') === '会社の歩みと概要 - 合成の商店' && array_intersect(kindsOf(itemOf($r20, 5)), ['yoast-title', 'yoast-title-variables']) === [] && in_array('yoast-title-variables', kindsOf(itemOf($plain20['report'], 5)), true), 'a page it has not: the variables filled with its separator (sc-dash), said; one that is the template\'s, not said: ' . json_encode([kindsOf(itemOf($r20, 2)), kindsOf(itemOf($r20, 5))]));
+check(($r20['yoast'] ?? null) === ['posts' => 3, 'used' => 1], 'the report says how many of Yoast\'s posts there were, and the pages they gave to: ' . json_encode($r20['yoast'] ?? null));
+[$s, $done20] = $imp20->handle('POST', '/api/import', str_replace('"dryRun":true', '"dryRun":false', $withYoast20($yoastA20)), 'chief');
+$meta20 = $db20->query('SELECT title, description FROM page_meta WHERE id = ' . $db20->quote((string) $idOf($done20, 10)))->fetch(PDO::FETCH_ASSOC);
+check($s === 200 && $meta20 === ['title' => 'はじめての記事', 'description' => 'はじめての記事 のお知らせです。'], 'taken in: the page\'s title is WordPress\'s, its description Yoast\'s as it writes it out: ' . json_encode($meta20, JSON_UNESCAPED_UNICODE));
+[$db20, $imp20] = [null, null];
+
+// Yoast's data without the post: the description's variables filled too; a variable not known is left, and said.
+[$db20b, , $imp20b] = $shop19('yoast-filled');
+$yoastB20 = $yoast20;
+$yoastB20['posts'] = array_values(array_filter($yoast20['posts'], static fn (array $p): bool => $p['id'] !== 10));
+[$s, $b20] = $imp20b->handle('POST', '/api/import', str_replace('"dryRun":true', '"dryRun":false', $withYoast20($yoastB20)), 'chief');
+$r20 = $b20['report'] ?? [];
+$desc20 = $db20b->query('SELECT description FROM page_meta WHERE id = ' . $db20b->quote((string) $idOf($b20, 10)))->fetchColumn();
+check($s === 200 && $noteOf20($r20, 10, 'yoast-title-variables') === 'はじめての記事 - %%primary_category%% - 合成の商店' && $desc20 === 'はじめての記事 のお知らせです。' && !in_array('yoast-variables', kindsOf(itemOf($r20, 10)), true), 'without its post, the variables are filled as Yoast\'s data says; one this import does not know is left and said: ' . json_encode([$noteOf20($r20, 10, 'yoast-title-variables'), $desc20], JSON_UNESCAPED_UNICODE));
+// The same id of another kind is not the post's.
+$yoastC20 = $yoast20;
+$yoastC20['posts'][2]['type'] = 'page';
+[, , $imp20d] = $shop19('yoast-kind');
+[$s, $c20] = $imp20d->handle('POST', '/api/import', $withYoast20($yoastC20), 'chief');
+$imp20d = null;
+check($s === 200 && $yoastC20['posts'][2]['id'] === 10 && $noteOf20($c20['report'] ?? [], 10, 'yoast-title-variables') !== null && ($c20['report']['yoast']['used'] ?? null) === 2, 'Yoast\'s post of another kind (a page with the post\'s id) is not used for the post (its two pages are): ' . json_encode($c20['report']['yoast'] ?? null));
+[$db20b, $imp20b] = [null, null];
+
+// Yoast's data is the sender's: checked again here.
+[$db20c, , $imp20c] = $shop19('yoast-checked');
+$said20 = [];
+foreach (['version' => ['version' => 2] + $yoast20, 'titles' => ['titles' => 'x'] + $yoast20, 'posts' => ['posts' => ['a' => 1]] + $yoast20, 'posts[0].title' => ['posts' => [['title' => 1] + $yoast20['posts'][0]]] + $yoast20, 'posts[1].id' => ['posts' => [$yoast20['posts'][0], $yoast20['posts'][0]]] + $yoast20, 'posts[0].noindex' => ['posts' => [['noindex' => 'no'] + $yoast20['posts'][0]]] + $yoast20] as $where => $yoast) {
+    [$status, $reply] = $imp20c->handle('POST', '/api/import', $withYoast20($yoast), 'chief');
+    $said20[] = (string) ($reply['message'] ?? '');
+    check($status === 422 && ($reply['code'] ?? null) === 'yoast' && str_contains($reply['message'] ?? '', '（詳細: ' . $where . '）'), "Yoast's data that is not that is refused, saying where ({$where}): {$status}");
+}
+check(array_filter($said20, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'each refusal ends with 「。」');
+[$db20c, $imp20c] = [null, null];
+
+// The command line: --yoast (with --links, in any order).
+file_put_contents($tmp . '/wxr-yoast.xml', $wxr20);
+[$code, $out, $err] = $runEntry(['--import-wxr', $tmp . '/wxr-yoast.xml', '--dry-run', '--yoast', $packages . '/source/fixtures/wp-export/plugins/yoast.json', '--links', $p0 . '/links.json']);
+check($code === 0 && str_contains($out, 'would make 3 drafts'), '--import-wxr --yoast --links (' . $code . ' ' . $out . $err . ')');
+[$code, , $err] = $runEntry(['--import-wxr', $tmp . '/wxr-yoast.xml', '--yoast', $p0 . '/links.json']);
+check($code === 1 && str_contains($err, 'plugins/yoast.json'), '--yoast with a file that is not Yoast\'s data: refused (' . $err . ')');
+
 $db16 = $api16 = $db = $api = $importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);

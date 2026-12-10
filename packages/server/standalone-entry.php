@@ -84,11 +84,12 @@
 //   php packages/server/standalone-entry.php --reset-2fa <name>   takes off someone's second step of
 //       signing in (they lost their phone and their recovery codes); they set it up again (§10.6).
 //       Without a command line: put the name in the data folder's reset-second-factor.txt
-//   php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--dry-run]
+//   php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--dry-run]
 //       takes a WordPress export in: its posts and pages as drafts (docs/design/wp-import.md); --dry-run
 //       only says what it would make; --links names the migration plugin's table of addresses, so that
-//       links to the posts and pages of its other files go to their new addresses too (§12.1). The
-//       report is on the screen "WordPress からインポート"
+//       links to the posts and pages of its other files go to their new addresses too (§12.1); --yoast
+//       its Yoast SEO's data, the descriptions and titles as Yoast writes them out (§12.2). The report
+//       is on the screen "WordPress からインポート"
 //   php index.php --accept-htaccess public|site|site-configs   on a rental server's kit: what
 //       changed outside WebGenEngine's block of the editor's or the site's .htaccess, or in the
 //       .htaccess, .user.ini and php.ini below the site's folder, accepted as it is now (what the
@@ -422,24 +423,25 @@ if ($cli && ($args[0] ?? '') === '--cron') {
 // The site's posts and pages from a WordPress export, as drafts (wp-import.md).
 $wpImport = new WpImport($db, $api, $format, $timeZone);
 if ($cli && ($args[0] ?? '') === '--import-wxr') {
-    // The file, then in any order: --dry-run, and --links <links.json> (one of the migration plugin's
-    // split files: where the posts and pages of the others are, wp-import.md §12.1).
+    // The file, then in any order: --dry-run, --links <links.json> (one of the migration plugin's split
+    // files: where the posts and pages of the others are, wp-import.md §12.1) and --yoast <yoast.json>
+    // (its Yoast SEO's data, §12.2).
     $dryRun = false;
-    $links = null;
+    $side = ['--links' => null, '--yoast' => null];
     $usage = ($args[1] ?? '') === '' || str_starts_with($args[1], '--');
     for ($i = 2; $i < count($args) && !$usage; $i++) {
         if ($args[$i] === '--dry-run' && !$dryRun) {
             $dryRun = true;
-        } elseif ($args[$i] === '--links' && $links === null && ($args[$i + 1] ?? '') !== '') {
-            $links = $args[++$i];
+        } elseif (array_key_exists($args[$i], $side) && $side[$args[$i]] === null && ($args[$i + 1] ?? '') !== '') {
+            $side[$args[$i]] = $args[++$i];
         } else {
             $usage = true;
         }
     }
     if ($usage) {
-        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--dry-run]');
+        $refuse('usage: php packages/server/standalone-entry.php --import-wxr <file> [--links <links.json>] [--yoast <yoast.json>] [--dry-run]');
     }
-    [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line', $links);
+    [$status, $out] = $wpImport->fromFile($args[1], $dryRun, '#command-line', $side['--links'], $side['--yoast']);
     if ($status !== 200) {
         $refuse((string) ($out['message'] ?? $out['reason'] ?? 'refused'));
     }

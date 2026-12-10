@@ -62,6 +62,9 @@ final class WpImport
         'title-long' => 'タイトルが 120 文字を超えていたため、切りました。',
         'description-long' => '説明文（抜粋・Yoast SEO）が 300 文字を超えていたため、切りました。',
         'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、修正してください。',
+        // Yoast SEO's title for search results (§12.2): WGE has none of its own, so it is only said.
+        'yoast-title' => 'Yoast SEO で、検索結果用のタイトルが別に設定されていました。WebGenEngine にはこの設定が無いため、ページのタイトルは WordPress のタイトルのままです。必要ならタイトルを変更してください。',
+        'yoast-title-variables' => 'Yoast SEO の検索結果用のタイトルに、置き換えられない変数（%%title%% など）があります。WebGenEngine にはこの設定が無いため、インポートしていません。WordPress の画面で実際のタイトルを確認してください。',
         'date-missing' => 'WordPress に日付が無かったため、インポートした日にしました。',
         'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます。',
         'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます。',
@@ -108,6 +111,12 @@ final class WpImport
     public const MAX_LINKS = 20_000;
     /** Its fields' lengths at most (as wp-export-core.mjs checks them in the browser). */
     private const LINK_FIELDS = ['status' => 20, 'guid' => 2048, 'link' => 2048, 'date' => 19, 'name' => 400];
+    /**
+     * Yoast SEO's separators (its option titles.separator) as the characters its %%sep%% writes; "-"
+     * for one not here, as Yoast's default (sc-dash). From Yoast's list as remembered, not checked
+     * against its code (wp-import.md §12.2).
+     */
+    private const SEPARATORS = ['sc-dash' => '-', 'sc-ndash' => '–', 'sc-mdash' => '—', 'sc-colon' => ':', 'sc-middot' => '·', 'sc-bull' => '•', 'sc-star' => '*', 'sc-smstar' => '⋆', 'sc-pipe' => '|', 'sc-tilde' => '~', 'sc-laquo' => '«', 'sc-raquo' => '»', 'sc-lt' => '<', 'sc-gt' => '>'];
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -172,9 +181,10 @@ final class WpImport
         unset($input['data']);
         $file = ['name' => self::fileName($input['name'] ?? ''), 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
         try {
-            // The export's table of addresses, when the screen has one (the migration plugin's zip, §12.1).
-            $extras = ['links' => self::readLinks($input['links'] ?? null)];
-            unset($input['links']);
+            // The export's table of addresses and Yoast SEO's data, when the screen has them (the
+            // migration plugin's zip, §12.1, §12.2).
+            $extras = ['links' => self::readLinks($input['links'] ?? null), 'yoast' => self::readYoast($input['yoast'] ?? null)];
+            unset($input['links'], $input['yoast']);
             $read = static fn (): array => Wxr::fromString($bytes);
             return [200, ['ok' => true] + (($input['dryRun'] ?? false) ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
         } catch (ImportRefused $e) {
@@ -186,11 +196,12 @@ final class WpImport
 
     /**
      * The command line (--import-wxr): the file read as it goes. The answer as handle's POST gives it.
-     * $linksPath: the export's table of addresses (content/links.json of the migration plugin's zip, --links).
+     * $linksPath: the export's table of addresses (content/links.json of the migration plugin's zip, --links);
+     * $yoastPath: its Yoast SEO's data (plugins/yoast.json, --yoast).
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public function fromFile(string $path, bool $dryRun, string $actor, ?string $linksPath = null): array
+    public function fromFile(string $path, bool $dryRun, string $actor, ?string $linksPath = null, ?string $yoastPath = null): array
     {
         if (!Wxr::available()) {
             return [503, self::refusal('import-unavailable', 'this PHP has no XMLReader or DOM')];
@@ -205,7 +216,7 @@ final class WpImport
         }
         $file = ['name' => self::fileName(basename($path)), 'bytes' => $size, 'sha256' => (string) hash_file('sha256', $path)];
         try {
-            $extras = ['links' => self::readLinks(self::sideFile($linksPath, $limit))];
+            $extras = ['links' => self::readLinks(self::sideFile($linksPath, $limit)), 'yoast' => self::readYoast(self::sideFile($yoastPath, $limit))];
             $read = static fn (): array => Wxr::fromFile($path);
             return [200, ['ok' => true] + ($dryRun ? ['dryRun' => true, 'report' => $this->check($read, $file, $extras)] : $this->import($read, $file, $actor, $extras))];
         } catch (ImportRefused $e) {
@@ -835,7 +846,8 @@ final class WpImport
     /**
      * Everything an import would do, decided from the file and the site as it is now: the report, the
      * pages to write and the posts to give their terms. $extras: the export's table of addresses
-     * ("links", readLinks), when the file is one of several (§12.1).
+     * ("links", readLinks), when the file is one of several (§12.1), and its Yoast SEO's data
+     * ("yoast", readYoast, §12.2).
      *
      * @return array{report: array, writes: list<array>, posts: list<array{0: string, 1: array}>, existing: list<array{0: string, 1: string, 2: array}>, termLists: array}
      */
@@ -988,6 +1000,8 @@ final class WpImport
         $full = false;
         $termsRead = $this->terms($wxr);
         $lists = self::termLists($termsRead);
+        $yoast = $extras['yoast'] ?? null;
+        $yoastUsed = 0;
         $writes = [];
         $posts = [];
         $existing = [];
@@ -1006,7 +1020,10 @@ final class WpImport
                 $notes[] = self::note('terms-cut', 'カテゴリー ' . count($give['category']) . ' 個・タグ ' . count($give['tag']) . ' 個');
             }
             $title = self::title($it['title'], $notes);
-            $description = self::description((string) ($it['meta']['_yoast_wpseo_metadesc'] ?? ''), $it['excerpt'], $notes);
+            // Yoast SEO's description, and its title for search results said (§12.2).
+            [$metadesc, $fromYoast] = self::yoast($it, $e['kind'], $yoast, $source['title'], $notes);
+            $yoastUsed += $fromYoast ? 1 : 0;
+            $description = self::description($metadesc, $it['excerpt'], $notes);
             if ($it['status'] === 'private') {
                 $notes[] = self::note('was-private');
             }
@@ -1136,6 +1153,10 @@ final class WpImport
         ];
         if ($links !== null) {
             $report['links'] = self::linksReport($linked, count($links['items']), $usage);
+        }
+        if ($yoast !== null) {
+            // Its posts, and the pages made whose description or title for search results came from them.
+            $report['yoast'] = ['posts' => count($yoast['posts']), 'used' => $yoastUsed];
         }
         return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect];
     }
@@ -1347,7 +1368,7 @@ final class WpImport
                 $wrong($at . '.type');
             }
             foreach (self::LINK_FIELDS as $field => $max) {
-                if (!is_string($it[$field] ?? null) || strlen($it[$field]) > $max) {
+                if (!is_string($it[$field] ?? null) || mb_strlen($it[$field]) > $max) {
                     $wrong($at . '.' . $field);
                 }
             }
@@ -1687,6 +1708,130 @@ final class WpImport
             return mb_substr($title, 0, self::MAX_TITLE - 1) . '…';
         }
         return $title;
+    }
+
+    /**
+     * Yoast SEO's of a page to make (§12.2): the description to keep (Yoast's own, its variables
+     * filled, or as WordPress kept it; the excerpt is description()'s), and whether Yoast's data
+     * ($yoast, readYoast) gave it. Its title for search results (_yoast_wpseo_title, the post's own:
+     * Yoast's template is the rest's) has no place here, WGE writing the page's title: said in a note,
+     * as Yoast writes it out where its data has the post (same id and kind), else with its variables
+     * filled as the data says (its separator, its template), else as it is; said only when it is not
+     * the title nor the template's, and as variables when some are left.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    private static function yoast(array $it, string $kind, ?array $yoast, string $siteName, array &$notes): array
+    {
+        $post = $yoast['posts'][$it['id']] ?? null;
+        if ($post !== null && $post['type'] !== '' && $post['type'] !== $kind) {
+            $post = null;
+        }
+        $vars = $yoast === null ? null : self::yoastVars($it, $siteName, $yoast['separator']);
+        $used = false;
+        $description = (string) ($it['meta']['_yoast_wpseo_metadesc'] ?? '');
+        if ($post !== null && self::line($post['description']) !== '') {
+            $description = $post['description'];
+            $used = true;
+        } elseif ($vars !== null && $description !== '') {
+            $description = self::fill($description, $vars);
+        }
+        $raw = self::line((string) ($it['meta']['_yoast_wpseo_title'] ?? ''));
+        if ($raw === '') {
+            return [$description, $used];
+        }
+        $given = $post === null ? '' : self::line($post['title']);
+        $seo = $given !== '' ? $given : ($vars === null ? $raw : self::fill($raw, $vars));
+        $used = $used || $given !== '';
+        if (preg_match('/%%[A-Za-z0-9_]+%%/', $seo) === 1) {
+            $notes[] = self::note('yoast-title-variables', $seo);
+        } elseif ($seo !== self::line($it['title']) && ($vars === null || $seo !== self::fill($yoast['templates'][$kind] ?? '', $vars))) {
+            $notes[] = self::note('yoast-title', $seo);
+        }
+        return [$description, $used];
+    }
+
+    /**
+     * Yoast's variables as this import knows them for a page: its title, the site's name, the
+     * separator, no page number; its excerpt and categories where it has them. The rest are left as
+     * they are (said).
+     *
+     * @return array<string, string>
+     */
+    private static function yoastVars(array $it, string $siteName, string $separator): array
+    {
+        $vars = ['title' => self::line($it['title']), 'sitename' => self::line($siteName), 'sep' => $separator, 'page' => '', 'pagenumber' => '', 'pagetotal' => ''];
+        if (self::line($it['excerpt']) !== '') {
+            $vars['excerpt'] = self::line($it['excerpt']);
+        }
+        $categories = array_values(array_filter(array_map(static fn (array $t): string => $t['taxonomy'] === 'category' ? self::line($t['name']) : '', $it['terms'])));
+        if ($categories !== []) {
+            $vars['category'] = implode(', ', $categories);
+        }
+        return $vars;
+    }
+
+    /** Yoast's variables (%%title%%) filled, the spaces of those empty put together. */
+    private static function fill(string $text, array $vars): string
+    {
+        $filled = preg_replace_callback('/%%([A-Za-z0-9_]+)%%/', static fn (array $m): string => $vars[strtolower($m[1])] ?? $m[0], $text);
+        return trim((string) preg_replace('/\s+/u', ' ', (string) $filled));
+    }
+
+    /**
+     * Yoast SEO's data of the migration plugin's export (plugins/yoast.json, as wp-export-core.mjs
+     * checks it), sent with a file: checked again here (it is the sender's). Its posts by id (their
+     * kind, title and description as Yoast writes them out), its separator and title templates. Null
+     * when none was sent.
+     *
+     * @return array{separator: string, templates: array{post: string, page: string}, posts: array<int, array{type: string, title: string, description: string}>}|null
+     */
+    public static function readYoast(mixed $yoast): ?array
+    {
+        if ($yoast === null) {
+            return null;
+        }
+        $wrong = static function (string $where): never {
+            throw new ImportRefused(422, 'import-invalid', 'Yoast SEO のデータ（plugins/yoast.json）の内容が正しくありません。移行用プラグインでもう一度エクスポートしてください（詳細: ' . $where . '）。', ['code' => 'yoast']);
+        };
+        if (!is_array($yoast) || ($yoast['version'] ?? null) !== 1) {
+            $wrong('version');
+        }
+        $titles = $yoast['titles'] ?? null;
+        if (!is_array($titles) || count($titles) > 10_000) {
+            $wrong('titles');
+        }
+        if (!is_array($yoast['posts'] ?? null) || !array_is_list($yoast['posts'])) {
+            $wrong('posts');
+        }
+        if (count($yoast['posts']) > self::MAX_LINKS) {
+            $wrong('posts（' . self::MAX_LINKS . ' 件まで）');
+        }
+        $posts = [];
+        foreach ($yoast['posts'] as $i => $p) {
+            $at = 'posts[' . $i . ']';
+            if (!is_array($p)) {
+                $wrong($at);
+            }
+            if (!is_int($p['id'] ?? null) || $p['id'] < 1 || isset($posts[$p['id']])) {
+                $wrong($at . '.id');
+            }
+            foreach (['title', 'description'] as $field) {
+                if (!is_string($p[$field] ?? null) || mb_strlen($p[$field]) > 10_000) {
+                    $wrong($at . '.' . $field);
+                }
+            }
+            $type = $p['type'] ?? '';
+            if (!is_string($type) || ($type !== '' && preg_match('/^[a-z0-9_-]{1,20}$/D', $type) !== 1)) {
+                $wrong($at . '.type');
+            }
+            if (!is_bool($p['noindex'] ?? false)) {
+                $wrong($at . '.noindex');
+            }
+            $posts[$p['id']] = ['type' => $type, 'title' => $p['title'], 'description' => $p['description']];
+        }
+        $text = static fn (string $k): string => is_string($titles[$k] ?? null) && mb_strlen($titles[$k]) <= 10_000 ? $titles[$k] : '';
+        return ['separator' => self::SEPARATORS[$text('separator')] ?? '-', 'templates' => ['post' => $text('title-post'), 'page' => $text('title-page')], 'posts' => $posts];
     }
 
     /** The description: Yoast SEO's, else the excerpt; one line, 300 characters at most. */
