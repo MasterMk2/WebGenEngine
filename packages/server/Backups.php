@@ -247,7 +247,8 @@ final class Backups
         mkdir($dir . '/data', 0775, true);
         try {
             [$counts, $journal] = $this->copyDatabase($dir . '/wge.sqlite');
-            $files = $this->copyDataFiles($dir . '/data');
+            $pluginMedia = [];
+            $files = $this->copyDataFiles($dir . '/data', $pluginMedia);
             $progress = [
                 'wge' => 1,
                 'id' => $id,
@@ -260,7 +261,7 @@ final class Backups
                 'published' => $this->publishedCount(),
                 'files' => $files,
                 'media' => $this->mediaNow(),
-            ];
+            ] + ($pluginMedia === [] ? [] : ['pluginMedia' => $pluginMedia]);
             self::writeJson($dir . '/' . self::PROGRESS, $progress);
         } catch (\Throwable $e) {
             self::removeTree($dir);
@@ -354,6 +355,10 @@ final class Backups
             $info = self::readJson($this->dir() . '/' . $b['id'] . ($b['complete'] ? '/' . self::MANIFEST : self::PARTIAL . '/' . self::PROGRESS));
             foreach ($info['media'] ?? [] as $name) {
                 $needed[(string) $name] = true;
+            }
+            // And the pictures of the plugins added from the screen, kept there by name (copyDataFiles).
+            foreach ($info['pluginMedia'] ?? [] as $path) {
+                $needed[basename((string) $path)] = true;
             }
         }
         foreach (is_dir($this->mediaDir()) ? (scandir($this->mediaDir()) ?: []) : [] as $name) {
@@ -539,7 +544,11 @@ final class Backups
 
     // theme.json, types.json (site.json, on its own) and the plugins' folder: regular files only, never
     // links, nor names starting with "." (first-admin.txt, the audit log, probe.txt and keys are not among them).
-    private function copyDataFiles(string $to): array
+    // The pictures of the plugins added from the screen named by their bytes' hash (as the adding
+    // writes them) are kept once for all backups in the shared folder, as the site's pictures, and
+    // listed apart ($shared, "pluginMedia"; the review of 2026-12-11): a restore never puts them in the
+    // site's media/. One whose name is not its hash is copied where it is (no other may be taken for it).
+    private function copyDataFiles(string $to, array &$shared = []): array
     {
         $copied = [];
         $files = $this->settingsFile === null ? self::DATA_FILES : [...self::DATA_FILES, $this->settingsFile];
@@ -570,6 +579,14 @@ final class Backups
                             $stack[] = $rel . '/' . $name;
                         }
                     } elseif (is_file($path) && filesize($path) <= $most) {
+                        if ($folder === self::ADDED && preg_match('#^/[^/]+/media$#D', $rel) === 1 && preg_match(self::MEDIA_NAME, $name) === 1 && substr((string) hash_file('sha256', $path), 0, 16) === substr($name, 0, 16)) {
+                            $this->makeDir();
+                            if (!is_file($this->mediaDir() . '/' . $name)) {
+                                self::copyAtomically($path, $this->mediaDir() . '/' . $name);
+                            }
+                            $shared[] = $folder . $rel . '/' . $name;
+                            continue;
+                        }
                         self::copyAtomically($path, $to . '/' . $folder . $rel . '/' . $name);
                         $copied[] = $folder . $rel . '/' . $name;
                     }
@@ -577,6 +594,7 @@ final class Backups
             }
         }
         sort($copied);
+        sort($shared);
         return $copied;
     }
 
@@ -606,6 +624,9 @@ final class Backups
         }
         foreach ($progress['media'] as $name) {
             $bytes += (int) filesize($this->mediaDir() . '/' . $name);
+        }
+        foreach ($progress['pluginMedia'] ?? [] as $path) {
+            $bytes += (int) @filesize($this->mediaDir() . '/' . basename((string) $path));
         }
         $progress['bytes'] = $bytes;
         self::writeJson($dir . '/' . self::MANIFEST, $progress);
