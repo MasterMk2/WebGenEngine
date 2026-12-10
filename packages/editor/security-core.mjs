@@ -146,6 +146,10 @@ function updatesWords(item, now) {
       return { title, text: `新しいバージョン ${item.latest} に、次の定期実行（cron）で更新します（現在 ${item.version}）。` };
     case 'trial':
       return { title, text: `バージョン ${item.version} に更新し、動作を確認しています。` };
+    case 'stuck':
+      return { title, text: `バージョン ${item.version} の動作確認に失敗しましたが、前のバージョンに戻せませんでした。サーバー管理者に確認してもらい、更新の画面で、このバージョンを使い続けるか前のバージョンに戻すかを選んでください。`, link };
+    case 'retrying':
+      return { title, text: `新しいバージョン ${item.latest} への更新を何度か試しましたが、できていません（現在 ${item.version}）。間隔を空けて試し続けます。続くときは、サーバー管理者に確認してもらってください。`, link };
     default:
       return { title, text: `最新のバージョン（${item.version}）です${checked}。` };
   }

@@ -6,7 +6,7 @@
 
 import { call, offerSignIn, said, signedOut } from './session.mjs';
 import { weighty } from './reauth.mjs';
-import { applyQuestion, eventWords, policyWords, reasonWords, rollbackQuestion, statusWords } from './updates-core.mjs';
+import { applyQuestion, eventWords, keepQuestion, policyWords, reasonWords, rollbackQuestion, statusWords } from './updates-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 20_000;
@@ -31,6 +31,7 @@ export async function updatesPanel(section) {
   $('update-check').addEventListener('click', check);
   $('update-apply').addEventListener('click', () => ask(applyQuestion(current), $('update-apply'), apply));
   $('update-rollback').addEventListener('click', () => ask(rollbackQuestion(current), $('update-rollback'), rollback));
+  $('update-keep').addEventListener('click', () => ask(keepQuestion(current), $('update-keep'), keep));
 }
 
 function show(id, text, kind = '') {
@@ -46,6 +47,7 @@ function render(s) {
   $('update-apply').hidden = !words.buttons.apply;
   $('update-apply').textContent = s.latest?.version ? `${s.latest.version} に今すぐ更新` : '今すぐ更新';
   $('update-rollback').hidden = !words.buttons.rollback;
+  $('update-keep').hidden = !words.buttons.keep;
   if (s.previous) $('update-rollback').textContent = `前のバージョン（${s.previous.version}）に戻す`;
   $('updates-policy').textContent = policyWords(s.policy);
   const list = $('update-list');
@@ -109,6 +111,18 @@ async function rollback() {
   // The next request is the version before's own: read again from it.
   await reload();
   show('updates-status', `バージョン ${res.to} に戻しました。`, 'ok');
+}
+
+// A version stuck on trial (failed its check, may not go back) kept by the admin's choice.
+async function keep() {
+  const res = await weighty('/updates/keep', { version: current.version });
+  if (res.state) render(res);
+  if (!res.ok) {
+    if (signedOut(res)) offerSignIn();
+    show('updates-status', res.reason && res.reason !== 'reauth' ? reasonWords(res.reason, res) : said(res, '確認済みにできませんでした。'), 'error');
+    return;
+  }
+  show('updates-status', `バージョン ${current.version} を使い続けることにしました。`, 'ok');
 }
 
 // Asked in a window of its own; 「キャンセル」 has the focus, so Enter does nothing weighty.

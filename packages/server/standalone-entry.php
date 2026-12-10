@@ -225,6 +225,11 @@ $setting = static function (string $key, string $env) use ($home, $file): string
 
 $packages = dirname(__DIR__);
 $data = $check[0] ?? ($setting('data', 'WGE_DATA') ?: ($kit !== null ? $kit . '/data' : __DIR__ . '/data'));
+// settings.php's data as a relative path: from WebGenEngine's folder, as the guard in index.php reads
+// it (updates.md §6), never from wherever PHP runs (cron and the web run from different folders).
+if ($check === null && $home !== null && $kit !== null && preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $data) !== 1) {
+    $data = $kit . '/' . $data;
+}
 $site = $check[1] ?? ($setting('siteDir', 'WGE_SITE_DIR') ?: ($home !== null ? '' : $data . '/site'));
 if ($site === '') {
     return $refuse('settings.php: siteDir, the folder the published pages are written to, is needed');

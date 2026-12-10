@@ -71,8 +71,13 @@ final class Updates
     private const PASSING = ['network', 'http', 'no-http', 'busy', 'write', 'backup', 'disk', 'transfer', 'resources'];
     /** A time in the state later than now by more than this is not one (state.json is the data folder's: anyone who writes there wrote it). */
     private const FUTURE_MS = 5 * 60_000;
-    /** What a self-check's output says when the server's limits stopped it, not the version (PHP's words). */
-    private const LIMITS = '/(?:Allowed memory size of|Maximum execution time of|Out of memory|wge: the self-check took too long)/';
+    /**
+     * A self-check stopped by the server's limits, not the version: PHP's own fatal line for them (with
+     * exit code 255), never those words anywhere in what it said (the second review of 2026-12-11).
+     */
+    private const LIMITS = '/^(?:PHP )?Fatal error:\s+(?:Allowed memory size of|Maximum execution time of|Out of memory)/m';
+    /** After this many tries of one version, each failing as may pass, it is said (a notice), and tried less often. */
+    public const RETRIES = 3;
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -307,22 +312,100 @@ final class Updates
         $time = static fn (mixed $t): ?int => is_int($t) && $t >= 0 && $t <= $now + self::FUTURE_MS ? $t : null;
         $s['checkedAt'] = $time($s['checkedAt']);
         $s['okAt'] = $time($s['okAt']);
-        $s['tried'] = is_array($s['tried']) && $time($s['tried']['at'] ?? null) !== null && is_string($s['tried']['version'] ?? null) ? $s['tried'] : null;
+        $s['tried'] = is_array($s['tried']) && $time($s['tried']['at'] ?? null) !== null && is_string($s['tried']['version'] ?? null)
+            ? ['count' => is_int($s['tried']['count'] ?? null) && $s['tried']['count'] > 0 ? min($s['tried']['count'], 100) : 1] + $s['tried'] : null;
         $s['seen'] = is_string($s['seen']) && self::validVersion($s['seen']) ? $s['seen'] : null;
         $s['latest'] = is_array($s['latest']) && is_string($s['latest']['version'] ?? null) && self::validVersion($s['latest']['version']) ? $s['latest'] + ['security' => false] : null;
         $s['requested'] = is_array($s['requested']) && is_string($s['requested']['version'] ?? null) ? $s['requested'] : null;
         $s['failed'] = is_array($s['failed']) ? array_filter($s['failed'], 'is_array') : [];
-        $s['history'] = is_array($s['history']) ? array_values(array_filter($s['history'], static fn (mixed $h): bool => is_array($h) && is_int($h['at'] ?? null) && is_string($h['event'] ?? null))) : [];
+        // An event dated after now is none (it would hold the screen's word, an alert, up for good).
+        $s['history'] = is_array($s['history']) ? array_values(array_filter($s['history'], static fn (mixed $h): bool => is_array($h) && $time($h['at'] ?? null) !== null && is_string($h['event'] ?? null))) : [];
         if (is_array($s['trial'])) {
             $t = $s['trial'];
             $since = is_int($t['since'] ?? null) && $t['since'] >= 0 ? min($t['since'], $now) : $now;
             $backup = is_string($t['backup'] ?? null) && class_exists(Backups::class, false) && preg_match('/^' . Backups::ID . '$/D', $t['backup']) === 1 && $this->backups !== null
                 && (is_dir($this->backups->dir() . '/' . $t['backup']) || is_dir($this->backups->dir() . '/' . $t['backup'] . '.partial')) ? $t['backup'] : null;
-            $s['trial'] = array_merge($t, ['since' => $since, 'backup' => $backup, 'dir' => $this->versionDir($t['dir'] ?? null)]);
+            // The trial's folder by its name in WebGenEngine's folder (versions/<name>), as the guard
+            // knows it: the whole path may be another where cron and the web see the folder differently.
+            $folder = is_string($t['folder'] ?? null) && preg_match('#^' . Integrity::VERSIONS . '/([^/]+)$#D', $t['folder'], $fm) === 1 && preg_match(self::FOLDER, $fm[1]) === 1 ? $t['folder'] : null;
+            $dir = $folder !== null ? $this->versionDir($this->kit . '/' . $folder) : $this->versionDir($t['dir'] ?? null);
+            $s['trial'] = array_merge($t, ['since' => $since, 'backup' => $backup, 'dir' => $dir, 'folder' => $dir === null ? null : Integrity::VERSIONS . '/' . basename($dir)]);
         } else {
             $s['trial'] = null;
         }
         return $s;
+    }
+
+    /**
+     * The trial as the running version's own trial.json says it (WebGenEngine's folder: the data
+     * folder's state.json is not what a trial is judged by): its version, start (not after now), the
+     * backup taken for it and that backup's digest, and whether it may not go back ("stuck"); null
+     * when there is none.
+     *
+     * @return array{version: string, since: int, backup: ?string, digest: ?string, stuck: bool}|null
+     */
+    private function trialFile(): ?array
+    {
+        // Only a version folder is ever on trial (one put beside the kit as made is none).
+        $file = $this->program . '/trial.json';
+        if ($this->programIsKit() || !is_file($file)) {
+            return null;
+        }
+        $t = json_decode((string) Integrity::readText($file), true);
+        $t = is_array($t) ? $t : [];
+        $now = ($this->now)();
+        return [
+            'version' => is_string($t['version'] ?? null) ? $t['version'] : $this->version,
+            'since' => is_int($t['since'] ?? null) && $t['since'] >= 0 ? min($t['since'], $now) : $now,
+            'backup' => is_string($t['backup'] ?? null) && class_exists(Backups::class, false) && preg_match('/^' . Backups::ID . '$/D', $t['backup']) === 1 ? $t['backup'] : null,
+            'digest' => is_string($t['digest'] ?? null) && preg_match('/^[0-9a-f]{64}$/D', $t['digest']) === 1 ? $t['digest'] : null,
+            'stuck' => ($t['stuck'] ?? false) === true,
+        ];
+    }
+
+    /** trial.json written again with these values changed (the version's own folder). */
+    private function writeTrial(array $changes): void
+    {
+        $t = json_decode((string) Integrity::readText($this->program . '/trial.json'), true);
+        self::put($this->program . '/trial.json', json_encode($changes + (is_array($t) ? $t : []), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+    }
+
+    /**
+     * What a backup holds for a self-check (its database and the data folder's files), as one SHA-256:
+     * written beside the version at the switch, compared before its trial's check, so that a backup
+     * changed in the data folder since is not tried on (the second review of 2026-12-11). Null when
+     * the backup is not there.
+     */
+    private function backupDigest(?string $backup): ?string
+    {
+        if ($backup === null || $this->backups === null) {
+            return null;
+        }
+        $from = $this->backups->dir() . '/' . $backup;
+        $from = is_dir($from) ? $from : $from . '.partial';
+        if (!is_file($from . '/wge.sqlite') || is_link($from . '/wge.sqlite')) {
+            return null;
+        }
+        $parts = ['wge.sqlite ' . hash_file('sha256', $from . '/wge.sqlite')];
+        $stack = [''];
+        while ($stack !== []) {
+            $rel = array_pop($stack);
+            $at = $from . '/data' . ($rel === '' ? '' : '/' . $rel);
+            foreach (is_dir($at) && !is_link($at) ? (scandir($at) ?: []) : [] as $name) {
+                if ($name === '.' || $name === '..') {
+                    continue;
+                }
+                $path = $at . '/' . $name;
+                $sub = $rel === '' ? $name : $rel . '/' . $name;
+                if (is_dir($path) && !is_link($path)) {
+                    $stack[] = $sub;
+                } elseif (is_file($path) && !is_link($path)) {
+                    $parts[] = 'data/' . $sub . ' ' . hash_file('sha256', $path);
+                }
+            }
+        }
+        sort($parts, SORT_STRING);
+        return hash('sha256', implode("\n", $parts));
     }
 
     /** $dir's real path when it is a version folder of WebGenEngine's folder (versions/<a version's name>), else null. */
@@ -380,9 +463,10 @@ final class Updates
     {
         $state = $this->state();
         $previous = $this->previous();
-        $trial = is_file($this->program . '/trial.json');
+        $trialFile = $this->trialFile();
+        $trial = $trialFile !== null;
         return [
-            'state' => $this->stateWord($state, $trial),
+            'state' => $this->stateWord($state, $trialFile),
             'version' => $this->version,
             'policy' => $this->policy,
             'ready' => $this->keys !== [],
@@ -393,7 +477,8 @@ final class Updates
             'okAt' => $state['okAt'],
             'error' => $state['error'],
             'requested' => $state['requested'],
-            'trial' => $trial ? ['version' => $this->version, 'since' => (int) ($state['trial']['since'] ?? 0)] : null,
+            'trial' => $trial ? ['version' => $this->version, 'since' => $trialFile['since'], 'stuck' => $trialFile['stuck']] : null,
+            'tried' => $state['tried'],
             'previous' => $previous === null ? null : ['version' => $previous['version']],
             'failed' => (object) $state['failed'],
             'history' => array_reverse($state['history']),
@@ -406,29 +491,37 @@ final class Updates
     {
         $s = $this->status();
         $level = match ($s['state']) {
-            'rolled-back' => 'alert',
+            'rolled-back', 'stuck' => 'alert',
             'available' => is_array($s['latest']) && $s['latest']['security'] ? 'alert' : 'notice',
-            'not-ready', 'off', 'stale', 'failed' => 'notice',
+            'not-ready', 'off', 'stale', 'failed', 'retrying' => 'notice',
             default => 'ok',
         };
         $latest = is_array($s['latest']) ? (string) $s['latest']['version'] : null;
-        // Why the newest was not switched to, or was gone back from (an admin's own going back: "reverted").
-        $why = $s['state'] === 'failed' && $latest !== null ? ($s['failed']->{$latest}['reason'] ?? null) : ($s['error']['reason'] ?? null);
+        // Why the newest was not switched to, or was gone back from (an admin's own going back: "reverted"),
+        // or why the last tries of it failed.
+        $why = match ($s['state']) {
+            'failed' => $latest !== null ? ($s['failed']->{$latest}['reason'] ?? null) : null,
+            'retrying' => $s['tried']['reason'] ?? null,
+            default => $s['error']['reason'] ?? null,
+        };
         return ['id' => 'updates', 'level' => $level, 'state' => $s['state'], 'version' => $s['version'], 'policy' => $s['policy'],
             'latest' => $latest, 'okAt' => $s['okAt'], 'reason' => $why, 'now' => $s['now']];
     }
 
     // In one word: not-ready (no release key), off (the operator's setting), trial (a new version on
-    // trial), rolled-back (the last version tried went back), applying (one will be switched to at
-    // the next cron run), available (a newer one waits for an admin), failed (the newest was tried and
-    // went back or was refused), stale (no good check for a week), current.
-    private function stateWord(array $state, bool $trial): string
+    // trial), stuck (on trial, failed its check, and may not go back: an admin decides), rolled-back
+    // (the last version tried went back), applying (one will be switched to at the next cron run),
+    // retrying (it was tried RETRIES times and more, each failing as may pass), available (a newer one
+    // waits for an admin), failed (the newest was tried and went back or was refused), stale (no good
+    // check for a week), current.
+    private function stateWord(array $state, ?array $trial): string
     {
         if ($this->keys === []) {
             return 'not-ready';
         }
-        if ($trial) {
-            return 'trial';
+        if ($trial !== null) {
+            $failed = !empty($state['trial']['tried']) && ($state['trial']['checked'] ?? null) === 'failed';
+            return $trial['stuck'] || $failed ? 'stuck' : 'trial';
         }
         $latest = is_array($state['latest']) ? (string) $state['latest']['version'] : null;
         $last = end($state['history']);
@@ -441,6 +534,9 @@ final class Updates
         if ($latest !== null && version_compare($latest, $this->version, '>')) {
             if (isset($state['failed'][$latest]) && ($state['requested']['version'] ?? null) !== $latest) {
                 return 'failed';
+            }
+            if (($state['tried']['version'] ?? null) === $latest && (int) ($state['tried']['count'] ?? 0) >= self::RETRIES) {
+                return 'retrying';
             }
             return ($state['requested']['version'] ?? null) === $latest || $this->autoFor($latest) ? 'applying' : 'available';
         }
@@ -487,7 +583,9 @@ final class Updates
         if (!is_array($before) || !is_string($before['dir'] ?? null) || !is_file($before['dir'] . '/packages/server/standalone-entry.php')) {
             return [null, $text === null ? null : 'previous-changed'];
         }
-        if (Integrity::beforeProblem((string) $text, $this->kit, $this->index, $this->listFor(...)) !== null) {
+        // Back to the kit as made: an index.php the running version's own signed list names ("indexes").
+        $own = $this->listFor((string) realpath($this->program));
+        if ($own === null || Integrity::beforeProblem((string) $text, $this->kit, $this->index, $this->listFor(...), Integrity::indexesOf($own)) !== null) {
             return [null, 'previous-changed'];
         }
         $dir = (string) realpath($before['dir']);
@@ -564,6 +662,7 @@ final class Updates
             '/api/updates/check' => $this->check('screen'),
             '/api/updates/apply' => $this->request($input['version'] ?? null, $actor),
             '/api/updates/rollback' => $this->rollback($input['version'] ?? null, $actor),
+            '/api/updates/keep' => $this->keep($input['version'] ?? null, $actor),
             default => null,
         };
         if ($done === null) {
@@ -572,7 +671,7 @@ final class Updates
         if (!$done['ok']) {
             $status = match ($done['reason']) {
                 'bad-request' => 400,
-                'busy', 'not-ready', 'off', 'up-to-date', 'changed', 'no-previous', 'previous-changed', 'trial' => 409,
+                'busy', 'not-ready', 'off', 'up-to-date', 'changed', 'no-previous', 'previous-changed', 'trial', 'no-trial' => 409,
                 default => 502,
             };
             return [$status, $done + $this->status()];
@@ -619,10 +718,10 @@ final class Updates
             if ($latest !== $version) {
                 return ['ok' => false, 'reason' => 'changed'];
             }
-            if (is_file($this->program . '/trial.json')) {
+            if ($this->trialFile() !== null) {
                 return ['ok' => false, 'reason' => 'trial'];
             }
-            $state['requested'] = ['version' => $version, 'by' => $actor, 'at' => ($this->now)()];
+            $state['requested'] =['version' => $version, 'by' => $actor, 'at' => ($this->now)()];
             $state['tried'] = null;
             $this->event($state, 'requested', ['version' => $version, 'by' => $actor]);
             $this->save($state);
@@ -666,6 +765,33 @@ final class Updates
             $this->event($state, 'reverted', ['version' => $previous['version'], 'from' => $this->version, 'by' => $actor]);
             $this->save($state);
             return ['ok' => true, 'to' => $previous['version']];
+        });
+    }
+
+    /**
+     * An admin keeps the version running that is on trial (most of all one "stuck": failed its check
+     * and may not go back): its trial ends as if cron kept it, said under the admin's name. $version is
+     * the one running, as the admin saw it.
+     */
+    public function keep(mixed $version, string $actor): array
+    {
+        if (!is_string($version)) {
+            return ['ok' => false, 'reason' => 'bad-request'];
+        }
+        return $this->locked(function () use ($version, $actor): array {
+            if ($version !== $this->version) {
+                return ['ok' => false, 'reason' => 'changed'];
+            }
+            if ($this->trialFile() === null) {
+                return ['ok' => false, 'reason' => 'no-trial'];
+            }
+            $state = $this->state();
+            $from = (string) ($state['trial']['from'] ?? '');
+            $state['trial'] = null;
+            $this->event($state, 'kept', ['version' => $this->version, 'from' => $from, 'by' => $actor]);
+            $this->save($state);
+            @unlink($this->program . '/trial.json');
+            return ['ok' => true];
         });
     }
 
@@ -878,7 +1004,7 @@ final class Updates
     public function cronStep(): array
     {
         try {
-            if (is_file($this->program . '/trial.json')) {
+            if ($this->trialFile() !== null) {
                 $report = $this->trialStep();
                 // A trial does not hold the daily look off (a trial that never ends must not stop the
                 // updates being looked for: the security review of 2026-12-11); nothing is switched to meanwhile.
@@ -912,8 +1038,10 @@ final class Updates
             }
             $state = $this->state();
             $now = ($this->now)();
+            // An admin's request looks again (the manifest kept may be old), but not more than once an hour.
             $requested = is_array($state['requested']);
-            if ($requested || $state['checkedAt'] === null || $now - (int) $state['checkedAt'] >= self::CHECK_EVERY_MS) {
+            $since = $state['checkedAt'] === null ? null : $now - (int) $state['checkedAt'];
+            if ($since === null || $since >= self::CHECK_EVERY_MS || ($requested && $since >= self::RETRY_MS)) {
                 $checked = $this->check('cron');
                 $report['checked'] = $checked['ok'] ? 'ok' : $checked['reason'];
                 $state = $this->state();
@@ -928,7 +1056,8 @@ final class Updates
     }
 
     // Whether cron switches now: a newer version, asked for by an admin, or one the policy takes by
-    // itself that has not gone back before; a failure that may pass is tried again an hour later.
+    // itself that has not gone back before. A failure that may pass is tried again an hour later, then
+    // two, four, … hours (a day at most) after each that failed in a row (the second review of 2026-12-11).
     private function wanted(array $state): bool
     {
         $latest = is_array($state['latest']) ? (string) $state['latest']['version'] : null;
@@ -940,7 +1069,11 @@ final class Updates
             return false;
         }
         $tried = $state['tried'];
-        return !(is_array($tried) && ($tried['version'] ?? null) === $latest && ($this->now)() - (int) ($tried['at'] ?? 0) < self::RETRY_MS);
+        if (!is_array($tried) || ($tried['version'] ?? null) !== $latest) {
+            return true;
+        }
+        $wait = min(self::CHECK_EVERY_MS, self::RETRY_MS * 2 ** (min(10, max(1, (int) ($tried['count'] ?? 1))) - 1));
+        return ($this->now)() - (int) ($tried['at'] ?? 0) >= $wait;
     }
 
     /**
@@ -991,7 +1124,9 @@ final class Updates
         $refuse = function (string $why, ?string $version, array $more = []) use (&$state): array {
             $now = ($this->now)();
             if ($version !== null) {
-                $state['tried'] = ['version' => $version, 'at' => $now, 'reason' => $why];
+                // How many tries of this version in a row have failed (each failing as may pass): tried less often after.
+                $count = ($state['tried']['version'] ?? null) === $version ? (int) ($state['tried']['count'] ?? 1) + 1 : 1;
+                $state['tried'] = ['version' => $version, 'at' => $now, 'reason' => $why, 'count' => $count];
                 if (!in_array($why, self::PASSING, true)) {
                     $state['failed'][$version] = ['at' => $now, 'reason' => $why];
                     $state['requested'] = null;
@@ -1001,7 +1136,7 @@ final class Updates
             $this->save($state);
             return ['ok' => false, 'reason' => $why] + $more;
         };
-        if (is_file($this->program . '/trial.json')) {
+        if ($this->trialFile() !== null) {
             return ['ok' => false, 'reason' => 'trial'];
         }
         // The signed manifest checked again, as kept by the last look.
@@ -1075,17 +1210,21 @@ final class Updates
         // program's own as its list says: what is put back is checked the same way), the trial, then index.php.
         $now = ($this->now)();
         $beforeJson = json_encode(['index' => $index, 'dir' => (string) realpath($this->program), 'version' => $this->version, 'at' => $now], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
-        if (Integrity::beforeProblem($beforeJson, $this->kit, $this->index, $this->listFor(...)) !== null) {
+        // Checked as the new version will check it: back to the kit as made, an index.php its signed list names.
+        if (Integrity::beforeProblem($beforeJson, $this->kit, $this->index, $this->listFor(...), Integrity::indexesOf(Integrity::listOf($files[Integrity::LIST_FILE]))) !== null) {
             self::removeTree($folder);
             return $refuse('index', $version);
         }
+        // The trial beside the version (WebGenEngine's folder): its start, and the backup it is tried on
+        // with that backup's digest (a backup changed in the data folder since is not tried on).
+        $trialJson = json_encode(['version' => $version, 'since' => $now, 'backup' => $backupId, 'digest' => $this->backupDigest($backupId)], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
         if (!self::put($folder . '/before.json', $beforeJson)
-            || !self::put($folder . '/trial.json', json_encode(['version' => $version, 'since' => $now], JSON_THROW_ON_ERROR) . "\n")
+            || !self::put($folder . '/trial.json', $trialJson)
             || !self::writeIndex($this->index, $next)) {
             self::removeTree($folder);
             return $refuse('write', $version);
         }
-        $state['trial'] = ['version' => $version, 'dir' => (string) realpath($folder), 'from' => $this->version, 'since' => $now, 'backup' => $backupId, 'checked' => $tried['ok'] === true ? 'before' : 'skipped'];
+        $state['trial'] = ['version' => $version, 'dir' => (string) realpath($folder), 'folder' => Integrity::VERSIONS . '/' . basename($folder), 'from' => $this->version, 'since' => $now, 'backup' => $backupId, 'checked' => $tried['ok'] === true ? 'before' : 'skipped'];
         $state['requested'] = null;
         $state['tried'] = null;
         // A release put in the inbox, used now: taken away, so it does not hold the next ones off.
@@ -1290,6 +1429,7 @@ final class Updates
         stream_set_blocking($pipes[2], false);
         $out = '';
         $until = microtime(true) + self::SELF_CHECK_SECONDS;
+        $tooLong = false;
         while (true) {
             $read = [$pipes[1], $pipes[2]];
             $write = $except = null;
@@ -1305,6 +1445,7 @@ final class Updates
             if (microtime(true) > $until) {
                 proc_terminate($process, 9);
                 $out .= "\nwge: the self-check took too long and was stopped";
+                $tooLong = true;
                 break;
             }
         }
@@ -1314,7 +1455,8 @@ final class Updates
         $ok = $code === 0 && str_contains($out, 'wge: self-check ok ' . $version . ' ');
         $shown = self::shown(substr($out, -2000));
         // Stopped by the server's limits of memory or time: not the version's failure (tried again later).
-        if (!$ok && preg_match(self::LIMITS, $out) === 1) {
+        // Only this check's own time, or PHP's fatal line for them with its exit code 255.
+        if (!$ok && ($tooLong || ($code === 255 && preg_match(self::LIMITS, $out) === 1))) {
             return ['ok' => null, 'output' => $shown, 'why' => 'resources'];
         }
         return ['ok' => $ok, 'output' => $shown];
@@ -1323,21 +1465,34 @@ final class Updates
     // ------------------------------------------------------------ the trial
 
     // A cron run of the new version on trial: its self-check again, through index.php as it is now
-    // (once), then kept after TRIAL_MS; a self-check that fails puts the version before back.
+    // (once), then kept after TRIAL_MS; a self-check that fails puts the version before back. What the
+    // trial is (its start, its backup and that backup's digest, whether it is stuck) is the version's
+    // own trial.json's, in WebGenEngine's folder, not the data folder's state (the second review of 2026-12-11).
     private function trialStep(): array
     {
         $done = $this->locked(function (): array {
             $state = $this->state();
-            // The trial as the state says it, of this folder; else (a trial.json the state does not
-            // name) one that starts now, checked as any.
-            $trial = is_array($state['trial']) && ($state['trial']['dir'] ?? null) === realpath($this->program)
+            $file = $this->trialFile() ?? ['version' => $this->version, 'since' => ($this->now)(), 'backup' => null, 'digest' => null, 'stuck' => false];
+            $folder = Integrity::VERSIONS . '/' . basename((string) realpath($this->program));
+            $trial = is_array($state['trial']) && ($state['trial']['folder'] ?? null) === $folder
                 ? $state['trial']
-                : ['version' => $this->version, 'dir' => (string) realpath($this->program), 'since' => ($this->now)(), 'backup' => null, 'checked' => 'skipped'];
+                : ['version' => $this->version, 'dir' => (string) realpath($this->program), 'folder' => $folder, 'checked' => 'skipped'];
+            // Its start: trial.json's (the state's only when earlier: a trial may end, never last on).
+            $trial['since'] = min($file['since'], is_int($trial['since'] ?? null) ? $trial['since'] : $file['since']);
+            // Failed its check and may not go back: an admin decides (keep(), or going back once it may); never kept by itself.
+            // (The state's word too, for a trial.json that could not be written then.)
+            if ($file['stuck'] || (!empty($trial['tried']) && ($trial['checked'] ?? null) === 'failed')) {
+                $state['trial'] = ['stuck' => true] + $trial;
+                $this->save($state);
+                return ['ok' => true, 'stuck' => $this->version];
+            }
             if (empty($trial['tried']) && $this->index !== null) {
                 // index.php as it is now, naming this program by its whole path (the check runs it from elsewhere).
                 $live = Integrity::readText($this->index);
                 $index = $live === null ? null : self::withHomeLine($live, '$home = ' . var_export((string) realpath($this->program), true) . ';');
-                $tried = $this->selfCheck($index, $trial['backup'] ?? null, $this->version);
+                // The backup the switch took, only as it was then (one changed in the data folder since is not tried on).
+                $backup = $file['backup'] !== null && $file['digest'] !== null && $this->backupDigest($file['backup']) === $file['digest'] ? $file['backup'] : null;
+                $tried = $this->selfCheck($index, $backup, $this->version);
                 if ($tried['ok'] === false) {
                     return $this->wentBack($state, 'self-check', ['output' => $tried['output']]);
                 }
@@ -1345,7 +1500,6 @@ final class Updates
                 $trial['checked'] = $tried['ok'] === true ? 'after' : 'skipped';
                 $trial['tried'] = true;
             }
-            // Its start kept as read (one after now was made now: a trial must end).
             $state['trial'] = $trial;
             if (($this->now)() - (int) $trial['since'] < self::TRIAL_MS) {
                 $this->save($state);
@@ -1369,7 +1523,9 @@ final class Updates
     {
         [$previous, $problem] = $this->previousOr(true);
         if ($previous === null || $this->index === null) {
-            $state['trial'] = array_merge(is_array($state['trial']) ? $state['trial'] : [], ['tried' => true, 'checked' => 'failed']);
+            // Stuck: said beside the version (trial.json), so no later run keeps it by itself (an admin decides).
+            $this->writeTrial(['stuck' => true]);
+            $state['trial'] = array_merge(is_array($state['trial']) ? $state['trial'] : [], ['tried' => true, 'checked' => 'failed', 'stuck' => true]);
             $this->event($state, 'stuck', ['version' => $this->version, 'reason' => $problem ?? 'no-previous'] + $more);
             $this->save($state);
             return ['ok' => false, 'reason' => $problem ?? 'no-previous'];
@@ -1394,16 +1550,17 @@ final class Updates
     public function settle(): ?array
     {
         $state = $this->state();
-        if (!is_array($state['trial']) || is_file($this->program . '/trial.json')) {
+        if (!is_array($state['trial']) || $this->trialFile() !== null) {
             return null;
         }
         $done = $this->locked(function (): array {
             $state = $this->state();
             $trial = $state['trial'];
-            if (!is_array($trial) || realpath($this->program) === ($trial['dir'] ?? null)) {
+            // By the folder's name in WebGenEngine's folder (the whole path may be another, the guard's way).
+            if (!is_array($trial) || (!$this->programIsKit() && ($trial['folder'] ?? null) === Integrity::VERSIONS . '/' . basename((string) realpath($this->program)))) {
                 return ['ok' => true];
             }
-            $text = is_string($trial['dir'] ?? null) ? Integrity::readText($trial['dir'] . '/failed.json') : null;
+            $text = is_string($trial['folder'] ?? null) ? Integrity::readText($this->kit . '/' . $trial['folder'] . '/failed.json') : null;
             $failed = $text === null ? null : json_decode($text, true);
             $state['trial'] = null;
             $version = (string) ($trial['version'] ?? '');

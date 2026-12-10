@@ -37,6 +37,7 @@ export function reasonWords(reason, more = {}) {
     'up-to-date': 'すでに最新のバージョンです。',
     changed: '画面を開いてから状況が変わりました。最新の状態を表示しています。',
     'no-previous': '戻せる前のバージョンがありません。',
+    'no-trial': 'このバージョンは、すでに確認済みです。',
   }[reason] ?? `更新できませんでした（エラーコード: ${reason}）。`;
 }
 
@@ -59,9 +60,15 @@ export function statusWords(s) {
   const checked = since === '' ? '' : `（${since}${/^\d/.test(since) ? 'に' : ''}確認）`;
   const latest = s.latest?.version;
   const security = s.latest?.security ? 'セキュリティの修正を含みます。' : '';
-  const buttons = { check: s.ready && s.policy !== 'off', apply: false, rollback: !!s.previous };
+  const buttons = { check: s.ready && s.policy !== 'off', apply: false, rollback: !!s.previous, keep: false };
   const now = `現在のバージョンは ${s.version} です。`;
   switch (s.state) {
+    case 'stuck': {
+      const last = s.history?.find((h) => h.event === 'stuck');
+      return { text: `${now}更新後の動作確認に失敗しましたが、前のバージョンに戻せませんでした。${last ? reasonWords(last.reason) : ''}サーバー管理者に確認してもらい、このバージョンを使い続けるか、前のバージョンに戻してください（戻せるようになったら「前のバージョンに戻す」が表示されます）。`, kind: 'error', buttons: { ...buttons, keep: true } };
+    }
+    case 'retrying':
+      return { text: `${now}新しいバージョン ${latest} への更新を ${s.tried?.count ?? ''} 回試しましたが、できていません（${reasonWords(s.tried?.reason ?? '').replace(/。$/, '')}）。間隔を空けて試し続けます。続くときは、サーバー管理者に確認してもらってください。すぐに試し直すときは「${latest} に今すぐ更新」を押してください。`, kind: 'error', buttons: { ...buttons, apply: true } };
     case 'not-ready':
       return { text: `${now}${reasonWords('not-ready')}新しいバージョンは、配布された一式で手動で置き換えてください。`, kind: '', buttons };
     case 'off':
@@ -100,7 +107,7 @@ export function eventWords(h) {
     case 'applied':
       return `バージョン ${h.from} から ${h.version} に更新しました。${h.selfCheck === 'skipped' ? '（このサーバーでは、更新前の動作確認ができませんでした）' : ''}`;
     case 'kept':
-      return `バージョン ${h.version} の動作を確認しました。`;
+      return by ? `バージョン ${h.version} を使い続けることにしました${by}。` : `バージョン ${h.version} の動作を確認しました。`;
     case 'rolled-back':
       return `バージョン ${h.from} で${h.reason === 'self-check' ? '動作確認に失敗した' : 'エラーが発生した'}ため、${h.version} に戻しました。${h.error ? `（詳細: ${h.error}）` : ''}`;
     case 'reverted':
@@ -124,6 +131,17 @@ export function applyQuestion(s) {
       '更新後にエラーが起きたときは、自動的に前のバージョンに戻ります。',
     ],
     yes: '更新',
+  };
+}
+
+export function keepQuestion(s) {
+  return {
+    title: `バージョン ${s.version} を使い続けますか？`,
+    lines: [
+      '更新後の動作確認に失敗したバージョンです。サーバー管理者の確認が済んでから選んでください。',
+      'このバージョンを確認済みにし、自動では前のバージョンに戻さなくなります。',
+    ],
+    yes: '使い続ける',
   };
 }
 

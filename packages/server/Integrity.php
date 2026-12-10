@@ -533,7 +533,8 @@ final class Integrity
                 $rel = $dir === $home ? '' : ($home !== false && str_starts_with($dir, $home . '/') ? substr($dir, strlen($home) + 1) . '/' : null);
                 return $rel === null ? null : ($listsTaken[$rel] ?? null);
             };
-            if ($text === null || self::beforeProblem($text, $this->home, $this->public . '/index.php', $listOf) !== null) {
+            // Back to the kit as made: one of the index.php this version's own (signed) list names.
+            if ($text === null || self::beforeProblem($text, $this->home, $this->public . '/index.php', $listOf, self::indexesOf($listsTaken[$rel])) !== null) {
                 $this->add($findings, $this->finding('home', $rel . 'before.json', 'changed', 'before'));
             }
         }
@@ -871,13 +872,17 @@ final class Integrity
      * What is wrong with a version folder's before.json, or null: the index.php to put back when going
      * back from that version (Updates::rollback, the trial's failure, the guard in index.php). It must
      * name, in its one line, the folder before.json says (WebGenEngine's folder, or a folder of its
-     * versions/ by a version's name), and be that folder's index.php but for the line, as that
-     * folder's list says ($listOf: the list taken for a folder, by its real path; for a version folder
-     * only its signed one). Else going back would write whatever before.json holds as index.php.
+     * versions/ by a version's name), and be, but for the line: back to a version folder, that
+     * folder's index.php as its list says ($listOf: the list taken for a folder, by its real path; for
+     * a version folder only its signed one); back to WebGenEngine's folder (the kit as made, whose own
+     * list is never signed), one of the index.php that WebGenEngine's kits have had ($indexes: those
+     * the signed list of the version going back names, its "indexes"; the second review of
+     * 2026-12-11, updates.md §7). Else going back would write whatever before.json holds as index.php.
      *
      * @param \Closure(string): ?array $listOf
+     * @param list<string> $indexes
      */
-    public static function beforeProblem(string $text, string $kit, string $index, \Closure $listOf): ?string
+    public static function beforeProblem(string $text, string $kit, string $index, \Closure $listOf, array $indexes = []): ?string
     {
         $before = json_decode($text, true);
         if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null)) {
@@ -894,11 +899,27 @@ final class Integrity
             || ($dir !== $kitReal && (dirname($dir) !== $kitReal . '/' . self::VERSIONS || preg_match(self::VERSION_FOLDER, basename($dir)) !== 1))) {
             return 'dir';
         }
+        $sha = hash('sha256', self::homeLine($content));
+        if ($dir === $kitReal) {
+            return in_array($sha, $indexes, true) ? null : 'index';
+        }
         $list = $listOf($dir);
-        if (!is_array($list) || !hash_equals((string) ($list['public']['index.php']['sha256'] ?? ''), hash('sha256', self::homeLine($content)))) {
+        if (!is_array($list) || !hash_equals((string) ($list['public']['index.php']['sha256'] ?? ''), $sha)) {
             return 'index';
         }
         return null;
+    }
+
+    /**
+     * The index.php a version's signed list says WebGenEngine's kits have had ("indexes": the SHA-256
+     * of each but for its one line, tools/index-templates.txt): those a version may go back to the kit
+     * as made with. Only those of the right shape.
+     *
+     * @return list<string>
+     */
+    public static function indexesOf(?array $list): array
+    {
+        return array_values(array_filter(is_array($list['indexes'] ?? null) ? $list['indexes'] : [], static fn (mixed $s): bool => is_string($s) && preg_match('/^[0-9a-f]{64}$/D', $s) === 1));
     }
 
     /** Whether a path of the WebGenEngine folder is one of a version folder's own files (VERSION_FILES), the folder named as a version's. */

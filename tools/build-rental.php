@@ -224,10 +224,12 @@ put($public . '/.htaccess', Htaccess::editor());
 $guard = <<<'PHP'
 // A new version on trial (docs/design/updates.md §6): if it stops on an error of its own before cron
 // keeps it, this file is put back as it was before the update, and the version before runs again.
-// Only for a version folder (versions/<version>-<random>) the data folder's state names as on trial,
-// and only back to what its before.json holds when that names the folder before in its one line and
-// is that folder's own index.php (its list's SHA-256, but for the line): else nothing is written (the
-// security review of 2026-12-11, updates.md §13.1). The server's limits of memory or time are not the version's errors.
+// Only for a version folder (versions/<version>-<random>) the data folder's state names as on trial
+// (by that name: the whole path may be another), and only back to what its before.json holds when
+// that names the folder before in its one line and is, but for the line, that folder's own index.php
+// (its list's SHA-256) or, back to the kit as made (whose list is never signed), one of the index.php
+// WebGenEngine's kits have had (this version's own list's "indexes"): else nothing is written (the
+// security reviews of 2026-12-11, updates.md §6). The server's limits of memory or time are not the version's errors.
 if (is_file($home . '/trial.json')) {
     register_shutdown_function(static function () use ($home): void {
         $e = error_get_last();
@@ -243,15 +245,19 @@ if (is_file($home . '/trial.json')) {
         $kit = dirname($self, 2);
         $settings = is_file($kit . '/settings.php') ? (static fn (string $f): mixed => include $f)($kit . '/settings.php') : null;
         $data = is_array($settings) && is_string($settings['data'] ?? null) && trim($settings['data']) !== '' ? trim($settings['data']) : $kit . '/data';
+        // A data folder named from WebGenEngine's folder (not from wherever PHP runs).
+        $data = preg_match('#^(?:/|[A-Za-z]:[\\\\/])#', $data) === 1 ? $data : $kit . '/' . $data;
         $state = json_decode((string) @file_get_contents($data . '/updates/state.json'), true);
         $before = json_decode((string) @file_get_contents($self . '/before.json'), true);
         $index = is_array($before) && is_string($before['index'] ?? null) ? str_replace("\r\n", "\n", $before['index']) : '';
         $line = '/^\$home = (__DIR__ \. )?\'([A-Za-z0-9._\/~-]*)\';$/m';
         $back = preg_match_all($line, $index, $m) === 1 ? realpath(($m[1][0] !== '' ? __DIR__ : '') . $m[2][0]) : false;
-        $list = $back === false ? null : json_decode((string) @file_get_contents($back . '/checksums.json'), true);
-        if (!is_array($state) || ($state['trial']['dir'] ?? null) !== $self || $back === false
-            || ($back !== $kit && (dirname($back) !== $kit . '/versions' || preg_match($version, basename($back)) !== 1))
-            || !hash_equals((string) ($list['public']['index.php']['sha256'] ?? '-'), hash('sha256', (string) preg_replace($line, "\$home = '';", $index)))) {
+        $sha = hash('sha256', (string) preg_replace($line, "\$home = '';", $index));
+        $own = json_decode((string) @file_get_contents($self . '/checksums.json'), true);
+        $list = $back === false || $back === $kit ? null : json_decode((string) @file_get_contents($back . '/checksums.json'), true);
+        $known = $back === $kit ? in_array($sha, is_array($own['indexes'] ?? null) ? $own['indexes'] : [], true) : hash_equals((string) ($list['public']['index.php']['sha256'] ?? '-'), $sha);
+        if (!is_array($state) || ($state['trial']['folder'] ?? null) !== 'versions/' . basename($self) || $back === false
+            || ($back !== $kit && (dirname($back) !== $kit . '/versions' || preg_match($version, basename($back)) !== 1)) || !$known) {
             error_log('wge: the new version stopped on an error while on trial; the version before was not put back (not on trial as the state says, or what to put back is not as the update wrote it)');
             return;
         }

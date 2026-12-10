@@ -7,14 +7,17 @@
 // the repository, given here; it is never kept nor printed.
 //
 //   php tools/build-update.php <out folder> --version=<x.y.z> --key=<secret key file> [--key=…]
-//       [--min-php=8.3.0] [--security] [--update-keys=<file>] [--update-source=<url>]
+//       [--min-php=8.3.0] [--security] [--update-keys=<file>] [--update-source=<url>] [--index-history=<file>]
 //   php tools/build-update.php --make-key=<secret key file> --name=<key name>
 //
 // --make-key writes a new key pair's secret key to the file (which must not be there yet), and prints
 // the line for its public key: "<name> <base64>", to put in Updates::KEYS (or a keys file for
 // --update-keys). Signing and making a key need PHP's sodium extension. Several --key sign with each
 // (while one key replaces another, updates.md §10). --update-keys and --update-source go to
-// build-rental (a test kit's keys and address), as --version does.
+// build-rental (a test kit's keys and address), as --version does. The package's list names every
+// index.php WebGenEngine's kits have had ("indexes", from tools/index-templates.txt or
+// --index-history): a version goes back to the kit as made only through one of those (updates.md
+// §7). The kit's own index.php must be one of them: else nothing is made (add its line there).
 
 declare(strict_types=1);
 
@@ -41,6 +44,7 @@ $security = false;
 $pass = [];
 $makeKey = null;
 $name = null;
+$history = __DIR__ . '/index-templates.txt';
 foreach ($args as $arg) {
     if (str_starts_with($arg, '--version=')) {
         $version = substr($arg, 10);
@@ -56,6 +60,8 @@ foreach ($args as $arg) {
         $makeKey = substr($arg, 11);
     } elseif (str_starts_with($arg, '--name=')) {
         $name = substr($arg, 7);
+    } elseif (str_starts_with($arg, '--index-history=')) {
+        $history = substr($arg, 16);
     } elseif ($out === null && !str_starts_with($arg, '--')) {
         $out = $arg;
     } else {
@@ -125,7 +131,20 @@ register_shutdown_function(static fn () => Updates::removeTree($tmp));
             fail("the key {$keyName} is not among the new version's own keys (Updates::KEYS, or --update-keys=): it could not check its own list");
         }
     }
-    $list = Integrity::listJson(Integrity::listFor($program, $public));
+    // The index.php the kits have had, for going back to the kit as made (updates.md §7): this kit's must be one.
+    $known = [];
+    foreach (preg_split('/\R/', (string) @file_get_contents($history)) ?: [] as $line) {
+        if (preg_match('/^([0-9a-f]{64})(?:\s|$)/', trim($line), $hm) === 1) {
+            $known[] = $hm[1];
+        }
+    }
+    $own = hash('sha256', Integrity::homeLine((string) file_get_contents($public . '/index.php')));
+    if (!in_array($own, $known, true)) {
+        fail("this kit's index.php ({$own}) is not in {$history} (tools/index-templates.txt): add a line for it, never taking one away");
+    }
+    $known = array_values(array_unique($known));
+    sort($known, SORT_STRING);
+    $list = Integrity::listJson(Integrity::listFor($program, $public) + ['indexes' => $known]);
     file_put_contents($program . '/' . Integrity::LIST_FILE, $list);
 
     $files = [];

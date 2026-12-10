@@ -145,7 +145,7 @@ final class Standalone
         // WebGenEngine's own updates (Updates.php, updates.md §9): seen and looked for by admins;
         // switching to a version and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/updates$#D', 'admin'],
-        ['POST', '#^/api/updates/(?:check|apply|rollback)$#D', 'admin'],
+        ['POST', '#^/api/updates/(?:check|apply|rollback|keep)$#D', 'admin'],
     ];
 
     /**
@@ -665,12 +665,13 @@ final class Standalone
             [$status, $reply] = $this->security->handle($method, $target, $body, (string) $account['name']);
             return self::json($status, $reply);
         }
-        // WebGenEngine's own updates (updates.md §9): switching to a version and back are weighty (§10.6).
+        // WebGenEngine's own updates (updates.md §9): switching to a version, back, or keeping one
+        // that failed its trial are weighty (§10.6).
         if ($target === '/api/updates' || str_starts_with($target, '/api/updates/')) {
             if ($this->updates === null) {
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
             }
-            if (in_array($target, ['/api/updates/apply', '/api/updates/rollback'], true) && !$this->accounts->identityConfirmed((string) $token)) {
+            if (in_array($target, ['/api/updates/apply', '/api/updates/rollback', '/api/updates/keep'], true) && !$this->accounts->identityConfirmed((string) $token)) {
                 return self::failed('reauth', 403);
             }
             try {
