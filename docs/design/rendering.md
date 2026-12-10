@@ -816,8 +816,9 @@ source-format.md §4.2。要点は次のとおり。
 
 **CSS（`base.css` の `/* @layout */` の塊）**
 
-- `@forms`（§7.15）と同じく、`stylesheet` に `layout` を渡したときだけ残す。**レイアウトを使わないサイトの `style.css` は前と 1 バイトも変わらない**（共通テストデータの `default.css`・`forms.css`・`looks.css` は期待値を変えずに通る）。使っているか（公開中のレイアウトがある、公開中のページが `Aside`・`RecentPosts`・`TermList`・`BlogLink`・`Grid` の `sizes` を使う）はサーバーが答える（T2）
+- `@forms`（§7.15）と同じく、`stylesheet` に `layout` を渡したときだけ残す。**レイアウトを使わないサイトの `style.css` は前と 1 バイトも変わらない**（共通テストデータの `default.css`・`forms.css`・`looks.css` は期待値を変えずに通る）。使っているか（公開中のレイアウトがある、公開中のページ・パーツが `Aside`・`RecentPosts`・`TermList`・`BlogLink`・`Grid` の `sizes` を使う）はサーバーが答える（T2：`Api::layoutsUsed`。`SiteAdmin`・`router.php`・`trusted-front.php` が `withLayoutStyles` に渡す。注釈に書いた名前も数える。`Forms::anyPublished` と同じ数え方）
 - 中身：`.wge-aside`（縦に並べる）、`sizes` の 4 つ、空の箱は場所を取らない（`:empty { display: none }`）、`BlogLink` のクラス
+- サーバー（T2、classic-theme-import.md §3.7.11）が箱の中に書く印の規則：`PostList`・`RecentPosts` の `view="cards"`（`.wge-posts-cards`。`.wge-posts-columns-2`・`-3` の格子、40rem 以下で 1 列）、`thumb`（`.wge-posts-thumb-start`・`-top`、カードの `-end`。変わるときだけ付ける。`none` は画像を書かない）、`RecentPosts view="titles"` の `.wge-recent-posts`（縦の一覧。リンクは高さ 2.25rem 以上）。行（`rows`）は今のブログの一覧の印（`.wge-posts`。§7.19 の前からの規則）のまま。どれも `@layout` の塊の中なので、使わないサイトには入らない。共通テストデータは `layout.css` を作り直した（`default.css` などは前のまま）
 - `sizes` は `.wge-grid-sizes-2-1:where(.wge-columns-2)` と書いた。`:where()` で詳細度を `.wge-grid` と同じにしてあるので、あとに来るテーマの `breakpoint` の 1 列の規則が狭い画面で勝つ。`.wge-columns-2.wge-grid-sizes-2-1` と書くと、スマホ表示でも 2 列のままになる
 - 部品と属性に `"css": "layout"`（スキーマ）を付けた。クラスの網羅の試験（`producibleClasses`）は、`layout` を渡したときだけそれらを数える
 

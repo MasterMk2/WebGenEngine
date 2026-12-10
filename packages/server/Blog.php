@@ -148,7 +148,9 @@ final class Blog
             $classes[] = 'wge-posts-columns-' . (($props['columns'] ?? '2') === '3' ? '3' : '2');
         }
         $thumb = in_array($props['thumb'] ?? null, ['start', 'end', 'top', 'none'], true) ? $props['thumb'] : null;
-        if ($thumb !== null) {
+        // A class only where it changes something (base.css "@layout"): the rows have the picture at
+        // the end and the cards on top already, and with none there is no picture.
+        if ($thumb === 'start' || $thumb === 'top' || ($thumb === 'end' && $cards)) {
             $classes[] = 'wge-posts-thumb-' . $thumb;
         }
         $in = $indent . '  ';
