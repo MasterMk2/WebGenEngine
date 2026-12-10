@@ -67,6 +67,19 @@ test('keeps a small note, and every inline component of the schema has a tag kep
   }
 });
 
+test('a link to the blog or its feed (BlogLink) is read back as one, with or without its address', () => {
+  const p = el('P', [
+    el('A', [t('‹ 記事一覧に戻る')], { class: 'wge-blog-link', href: '../' }),
+    el('A', [t('RSS')], { class: 'wge-blog-link wge-blog-link-feed' }),
+    el('A', [t('一覧')], { class: 'wge-blog-link wge-blog-link-index', href: '../../' }),
+  ]);
+  assert.deepEqual(inlineFromDom(p), [
+    { type: 'BlogLink', props: {}, children: [{ type: 'text', value: '‹ 記事一覧に戻る' }] },
+    { type: 'BlogLink', props: { to: 'feed' }, children: [{ type: 'text', value: 'RSS' }] },
+    { type: 'BlogLink', props: { to: 'index' }, children: [{ type: 'text', value: '一覧' }] },
+  ]);
+});
+
 test('a link that opens a new tab keeps it; another target is dropped', () => {
   const p = el('P', [el('A', [t('外')], { href: 'https://example.com/', target: '_blank', rel: 'noopener' }), el('A', [t('枠')], { href: '/x', target: 'frame' })]);
   assert.deepEqual(inlineFromDom(p), [

@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validateTheme } from '../source/js/render.mjs';
 import {
-  COLOR_KEYS, contrast, DARK, DECOR_TICKS, decorTicked, DERIVED, failureWords, luminance, mainColorSuggestion, mix, onColor, PAIRS, paletteColors, paletteOf, PALETTES,
-  parseColor, ratioWords, readability, REQUIRED, resolveColors, SUGGESTION_MARGIN, toHex, withDecorTick, withLightness, withMainColor, withPalette,
+  COLOR_KEYS, contrast, DARK, DECOR_CHOICES, DECOR_TICKS, decorChoice, decorTicked, DERIVED, failureWords, luminance, mainColorSuggestion, mix, onColor, PAIRS, paletteColors, paletteOf, PALETTES,
+  parseColor, ratioWords, readability, REQUIRED, resolveColors, SUGGESTION_MARGIN, toHex, withDecorChoice, withDecorTick, withLightness, withMainColor, withPalette,
 } from './palette-core.mjs';
+import { themeGroups } from './theme-core.mjs';
 
 const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
 const defaults = JSON.parse(readFileSync(new URL('../source/theme.default.json', import.meta.url), 'utf8'));
@@ -92,7 +93,7 @@ test('base.css: every colour of words and of grounds is one PAIRS knows', () => 
       'var(--wge-color-on-inverse)': 'the dark ground on its words: on-inverse/inverse',
       'var(--wge-color-notice, var(--wge-color-subtle))': '*/notice',
       'var(--wge-color-marker, color-mix(in srgb, #ffd43b 40%, var(--wge-color-background)))': '*/marker',
-      'color-mix(in srgb, var(--wge-color-primary) 8%, var(--wge-color-background))': 'primary/tint8',
+      'color-mix(in srgb, var(--wge-color-primary) 8%, var(--wge-color-background))': 'primary/tint8; a heading on its band (decor heading2=band) in the text colour, lighter than 14%: text/tint14 holds for it',
       'color-mix(in srgb, var(--wge-color-primary) 14%, transparent)': 'text/tint14, primary/tint14',
       'color-mix(in srgb, var(--wge-color-primary) 10%, var(--wge-color-background))': 'lighter than 14%: primary/tint14 holds for it',
       'color-mix(in srgb, var(--wge-color-primary) 6%, var(--wge-color-background))': 'lighter than 14%: text/tint14, primary/tint14 hold for it',
@@ -314,28 +315,59 @@ test('readability: in words, and the colours that cannot be read are the ones th
   assert.ok(dark.failing.some((p) => p.id === 'text/marker'));
 });
 
-test('the looks as ticks: the value each means, the default taken out', () => {
-  assert.deepEqual(DECOR_TICKS.map((t) => t.key), Object.keys(schema.theme.decor));
+test('the looks: every one the schema names, the headings\' chosen from their values, the others as ticks', () => {
+  assert.deepEqual([...DECOR_CHOICES, ...DECOR_TICKS].map((t) => t.key).sort(), Object.keys(schema.theme.decor).sort());
   for (const t of DECOR_TICKS) {
     assert.ok(schema.theme.decor[t.key].includes(t.on) && schema.theme.decor[t.key].includes(t.off), t.key);
+    assert.equal(schema.theme.decor[t.key].length, 2, `${t.key}: a tick holds two values`);
     assert.match(t.words, /[぀-ヿ一-鿿]/);
   }
-  const [heading, shadow, header] = DECOR_TICKS;
-  assert.equal(decorTicked(defaults, heading), false);
+  // A heading's look offers every value the schema gives, in its order, named as the detailed fields name it.
+  const fields = themeGroups(schema).flatMap((g) => g.fields);
+  for (const ch of DECOR_CHOICES) {
+    assert.deepEqual(ch.choices.map(([v]) => v), schema.theme.decor[ch.key], ch.key);
+    assert.deepEqual(ch.choices, fields.find((f) => f.key === `decor.${ch.key}`).choices, `${ch.key}: the same words as the detailed field`);
+    assert.ok(schema.theme.decor[ch.key].includes(ch.fallback));
+    assert.match(ch.words, /[぀-ヿ一-鿿]/);
+  }
+});
+
+test('the looks as ticks: the value each means, the default taken out', () => {
+  const [shadow, header] = DECOR_TICKS;
   assert.equal(decorTicked(defaults, shadow), true, 'a card has its shadow by default');
   assert.equal(decorTicked(defaults, header), false);
-  let theme = withDecorTick(defaults, heading, true);
-  assert.deepEqual(theme.decor, { heading2: 'rule' });
-  theme = withDecorTick(theme, shadow, false);
-  assert.deepEqual(theme.decor, { heading2: 'rule', shadow: 'none' });
+  let theme = withDecorTick(defaults, shadow, false);
+  assert.deepEqual(theme.decor, { shadow: 'none' });
   theme = withDecorTick(theme, header, true);
   validateTheme(schema, theme);
   assert.equal(decorTicked(theme, header), true);
-  theme = withDecorTick(withDecorTick(withDecorTick(theme, heading, false), shadow, true), header, false);
+  theme = withDecorTick(withDecorTick(theme, shadow, true), header, false);
   assert.ok(!Object.hasOwn(theme, 'decor'), 'nothing left: the group goes');
   // A value written as the default by name reads as it is.
   assert.equal(decorTicked({ decor: { heading2: 'plain', shadow: 'soft' } }, shadow), true);
-  assert.deepEqual(withDecorTick({ decor: { heading2: 'plain' } }, heading, false).decor, undefined);
+  assert.deepEqual(withDecorTick({ decor: { shadow: 'soft' } }, shadow, true).decor, undefined);
+});
+
+test('the headings\' looks chosen from their values, the default taken out', () => {
+  const [h2, h3] = DECOR_CHOICES;
+  assert.equal(decorChoice(defaults, h2), 'plain');
+  assert.equal(decorChoice(defaults, h3), 'plain');
+  let theme = withDecorChoice(defaults, h2, 'band');
+  assert.deepEqual(theme.decor, { heading2: 'band' });
+  theme = withDecorChoice(theme, h3, 'bar');
+  theme = withDecorTick(theme, DECOR_TICKS[0], false);
+  assert.deepEqual(theme.decor, { heading2: 'band', heading3: 'bar', shadow: 'none' });
+  validateTheme(schema, theme);
+  assert.equal(decorChoice(theme, h2), 'band');
+  assert.equal(decorChoice(theme, h3), 'bar');
+  theme = withDecorChoice(withDecorChoice(withDecorTick(theme, DECOR_TICKS[0], true), h2, 'plain'), h3, 'plain');
+  assert.ok(!Object.hasOwn(theme, 'decor'), 'nothing left: the group goes');
+  // A value the list does not have reads as the default; the default by name reads as it is.
+  assert.equal(decorChoice({ decor: { heading3: 'band' } }, h3), 'plain');
+  assert.equal(decorChoice({ decor: { heading2: 'plain' } }, h2), 'plain');
+  assert.equal(decorChoice({ decor: 'rule' }, h2), 'plain');
+  // Choosing keeps the other looks.
+  assert.deepEqual(withDecorChoice({ decor: { header: 'sticky' } }, h2, 'rule').decor, { header: 'sticky', heading2: 'rule' });
 });
 
 // Measured in Chromium on a page the server published with the default theme (2026-12-09,

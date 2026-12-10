@@ -1,0 +1,261 @@
+[
+  {
+    "name": "layouts: a post's layout as classic-theme-import.md §3.7.1 has it, with its title (a sidebar in a part, two columns 2 : 1)",
+    "source": "<Grid columns=\"2\" sizes=\"2-1\" gap=\"xl\">\n  <Stack gap=\"md\">\n    <Text size=\"sm\"><BlogLink>‹ 合成の便り</BlogLink></Text>\n    <PostTitle />\n    <Stack direction=\"horizontal\" gap=\"sm\" align=\"center\">\n      <PostDate />\n      <PostTerms kind=\"categories\" />\n    </Stack>\n    <Content />\n    <PostTerms kind=\"tags\" />\n    <PostPager />\n    <Text size=\"sm\"><BlogLink>‹ 記事一覧に戻る</BlogLink></Text>\n  </Stack>\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n</Grid>\n",
+    "kind": "post",
+    "problem": null
+  },
+  {
+    "name": "layouts: the same layout is no list's: the first part of a post is refused where it stands",
+    "source": "<Grid columns=\"2\" sizes=\"2-1\" gap=\"xl\">\n  <Stack gap=\"md\">\n    <Text size=\"sm\"><BlogLink>‹ 合成の便り</BlogLink></Text>\n    <PostTitle />\n    <Stack direction=\"horizontal\" gap=\"sm\" align=\"center\">\n      <PostDate />\n      <PostTerms kind=\"categories\" />\n    </Stack>\n    <Content />\n    <PostTerms kind=\"tags\" />\n    <PostPager />\n    <Text size=\"sm\"><BlogLink>‹ 記事一覧に戻る</BlogLink></Text>\n  </Stack>\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n</Grid>\n",
+    "kind": "posts",
+    "problem": {"code":"template-kind","line":4,"column":5}
+  },
+  {
+    "name": "layouts: nor a page's",
+    "source": "<Grid columns=\"2\" sizes=\"2-1\" gap=\"xl\">\n  <Stack gap=\"md\">\n    <Text size=\"sm\"><BlogLink>‹ 合成の便り</BlogLink></Text>\n    <PostTitle />\n    <Stack direction=\"horizontal\" gap=\"sm\" align=\"center\">\n      <PostDate />\n      <PostTerms kind=\"categories\" />\n    </Stack>\n    <Content />\n    <PostTerms kind=\"tags\" />\n    <PostPager />\n    <Text size=\"sm\"><BlogLink>‹ 記事一覧に戻る</BlogLink></Text>\n  </Stack>\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n</Grid>\n",
+    "kind": "page",
+    "problem": {"code":"template-kind","line":4,"column":5}
+  },
+  {
+    "name": "layouts: written in a page that is no layout, the first part of a layout is refused",
+    "source": "<Grid columns=\"2\" sizes=\"2-1\" gap=\"xl\">\n  <Stack gap=\"md\">\n    <Text size=\"sm\"><BlogLink>‹ 合成の便り</BlogLink></Text>\n    <PostTitle />\n    <Stack direction=\"horizontal\" gap=\"sm\" align=\"center\">\n      <PostDate />\n      <PostTerms kind=\"categories\" />\n    </Stack>\n    <Content />\n    <PostTerms kind=\"tags\" />\n    <PostPager />\n    <Text size=\"sm\"><BlogLink>‹ 記事一覧に戻る</BlogLink></Text>\n  </Stack>\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n</Grid>\n",
+    "kind": null,
+    "problem": {"code":"template-only","line":4,"column":5}
+  },
+  {
+    "name": "layouts: a list's layout",
+    "source": "<Section width=\"narrow\" padding=\"md\">\n  <Stack gap=\"lg\">\n    <ListTitle />\n    <PostList view=\"cards\" columns=\"3\" thumb=\"top\" />\n    <Text size=\"sm\"><BlogLink to=\"feed\">RSS フィード</BlogLink></Text>\n  </Stack>\n</Section>\n",
+    "kind": "posts",
+    "problem": null
+  },
+  {
+    "name": "layouts: a page's layout, the sidebar on the start side (1 : 3)",
+    "source": "<Grid columns=\"2\" sizes=\"1-3\">\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n  <Stack>\n    <Content />\n  </Stack>\n</Grid>\n",
+    "kind": "page",
+    "problem": null
+  },
+  {
+    "name": "layouts: the top page's takes the same",
+    "source": "<Grid columns=\"2\" sizes=\"1-3\">\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n  <Stack>\n    <Content />\n  </Stack>\n</Grid>\n",
+    "kind": "front",
+    "problem": null
+  },
+  {
+    "name": "layouts: as a post's it lacks the post's title",
+    "source": "<Grid columns=\"2\" sizes=\"1-3\">\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n  <Stack>\n    <Content />\n  </Stack>\n</Grid>\n",
+    "kind": "post",
+    "problem": {"code":"template-missing","line":1,"column":1}
+  },
+  {
+    "name": "layouts: a post's date in a page",
+    "source": "<Section>\n  <PostDate />\n</Section>\n",
+    "kind": null,
+    "problem": {"code":"template-only","line":2,"column":3}
+  },
+  {
+    "name": "layouts: the page's place in a part's definition",
+    "source": "<!-- サイドバー -->\n<Content />\n",
+    "kind": null,
+    "problem": {"code":"template-only","line":2,"column":1}
+  },
+  {
+    "name": "layouts: the latest posts, the categories, a sidebar, a link to the blog and two columns at a ratio stand anywhere",
+    "source": "<Grid columns=\"2\" sizes=\"3-1\">\n  <Stack>\n    <RecentPosts view=\"rows\" thumb=\"end\" count=\"3\" />\n    <Text><BlogLink to=\"index\">一覧</BlogLink></Text>\n  </Stack>\n  <Aside>\n    <TermList kind=\"tags\" />\n  </Aside>\n</Grid>\n",
+    "kind": null,
+    "problem": null
+  },
+  {
+    "name": "layouts: the page twice in a post's layout",
+    "source": "<Stack>\n  <PostTitle />\n  <Content />\n  <Content />\n</Stack>\n",
+    "kind": "post",
+    "problem": {"code":"template-twice","line":4,"column":3}
+  },
+  {
+    "name": "layouts: the post's title twice",
+    "source": "<PostTitle />\n<Content />\n<PostTitle />\n",
+    "kind": "post",
+    "problem": {"code":"template-twice","line":3,"column":1}
+  },
+  {
+    "name": "layouts: a post's layout without the page, nor its title: the page is said first",
+    "source": "<PostDate />\n",
+    "kind": "post",
+    "problem": {"code":"template-missing","line":1,"column":1}
+  },
+  {
+    "name": "layouts: a list's layout without its list",
+    "source": "<ListTitle />\n",
+    "kind": "posts",
+    "problem": {"code":"template-missing","line":1,"column":1}
+  },
+  {
+    "name": "layouts: the list twice",
+    "source": "<PostList />\n<PostList view=\"rows\" />\n",
+    "kind": "posts",
+    "problem": {"code":"template-twice","line":2,"column":1}
+  },
+  {
+    "name": "layouts: the page in a list's layout",
+    "source": "<PostList />\n<Content />\n",
+    "kind": "posts",
+    "problem": {"code":"template-kind","line":2,"column":1}
+  },
+  {
+    "name": "layouts: a heading 1 in a page's layout",
+    "source": "<Stack>\n  <Heading level=\"1\">題</Heading>\n  <Content />\n</Stack>\n",
+    "kind": "page",
+    "problem": {"code":"template-heading1","line":2,"column":3}
+  },
+  {
+    "name": "layouts: a form in a top page's layout",
+    "source": "<Content />\n<Form name=\"contact\">\n  <Submit>送信</Submit>\n</Form>\n",
+    "kind": "front",
+    "problem": {"code":"template-form","line":2,"column":1}
+  },
+  {
+    "name": "layouts: an empty layout",
+    "source": "",
+    "kind": "front",
+    "problem": {"code":"template-empty","line":1,"column":1}
+  },
+  {
+    "name": "layouts: a layout of comments only is empty",
+    "source": "<!-- メモ -->\n",
+    "kind": "page",
+    "problem": {"code":"template-empty","line":1,"column":1}
+  },
+  {
+    "name": "layouts: the first problem in the order of the source (a heading before a part of another kind)",
+    "source": "<Heading level=\"1\">x</Heading>\n<PostList />\n",
+    "kind": "post",
+    "problem": {"code":"template-heading1","line":1,"column":1}
+  },
+  {
+    "name": "layouts: and a part of another kind before a heading",
+    "source": "<PostList />\n<Heading level=\"1\">x</Heading>\n",
+    "kind": "post",
+    "problem": {"code":"template-kind","line":1,"column":1}
+  },
+  {
+    "name": "layouts: a heading 1 and a form are a page's own, not refused there",
+    "source": "<Heading level=\"1\">題</Heading>\n<Form name=\"contact\">\n  <Submit>送信</Submit>\n</Form>\n",
+    "kind": null,
+    "problem": null
+  },
+  {
+    "name": "layouts: a post in its layout with the site's parts: the page where the Content stood, its comment too; the blog's boxes left empty; the links to the blog and its feed from the post, in the header and footer as well; a skip link in the header",
+    "parts": {"sidebar":"<Stack gap=\"sm\">\n  <Heading level=\"2\">最近の記事</Heading>\n  <RecentPosts view=\"titles\" count=\"5\" />\n  <Heading level=\"2\">カテゴリー</Heading>\n  <TermList kind=\"categories\" />\n  <Text size=\"sm\"><BlogLink to=\"feed\">RSS フィード</BlogLink></Text>\n</Stack>\n"},
+    "source": "<Grid columns=\"2\" sizes=\"2-1\" gap=\"xl\">\n  <Stack gap=\"md\">\n    <Text size=\"sm\"><BlogLink>‹ 合成の便り</BlogLink></Text>\n    <PostTitle />\n    <Stack direction=\"horizontal\" gap=\"sm\" align=\"center\">\n      <PostDate />\n      <PostTerms kind=\"categories\" />\n    </Stack>\n    <Content />\n    <PostTerms kind=\"tags\" />\n    <PostPager />\n    <Text size=\"sm\"><BlogLink>‹ 記事一覧に戻る</BlogLink></Text>\n  </Stack>\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n</Grid>\n",
+    "page": "<!-- 記事の本文 -->\n<Section width=\"narrow\">\n  <Text>合成の記事の本文です。</Text>\n  <Heading level=\"2\">見出し</Heading>\n</Section>\n",
+    "blogHref": "../",
+    "feedHref": "../feed.xml",
+    "expanded": "<Grid columns=\"2\" gap=\"xl\" sizes=\"2-1\">\n  <Stack gap=\"md\">\n    <Text size=\"sm\"><BlogLink>‹ 合成の便り</BlogLink></Text>\n    <PostTitle />\n    <Stack direction=\"horizontal\" align=\"center\" gap=\"sm\">\n      <PostDate />\n      <PostTerms kind=\"categories\" />\n    </Stack>\n    <!-- 記事の本文 -->\n    <Section width=\"narrow\">\n      <Text>合成の記事の本文です。</Text>\n      <Heading level=\"2\">見出し</Heading>\n    </Section>\n    <PostTerms kind=\"tags\" />\n    <PostPager />\n    <Text size=\"sm\"><BlogLink>‹ 記事一覧に戻る</BlogLink></Text>\n  </Stack>\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n</Grid>\n",
+    "nodes": 18,
+    "html": "<div class=\"wge-grid wge-columns-2 wge-gap-xl wge-grid-sizes-2-1\">\n  <div class=\"wge-stack wge-gap-md\">\n    <p class=\"wge-text wge-size-sm\"><a class=\"wge-blog-link\" href=\"../\">‹ 合成の便り</a></p>\n    <div class=\"wge-blog-post-title\"></div>\n    <div class=\"wge-stack wge-direction-horizontal wge-align-center wge-gap-sm\">\n      <div class=\"wge-blog-post-date\"></div>\n      <div class=\"wge-blog-post-terms\"></div>\n    </div>\n    <section class=\"wge-section wge-width-narrow\">\n      <p class=\"wge-text\">合成の記事の本文です。</p>\n      <h2 class=\"wge-heading\">見出し</h2>\n    </section>\n    <div class=\"wge-blog-post-terms\"></div>\n    <div class=\"wge-blog-post-pager\"></div>\n    <p class=\"wge-text wge-size-sm\"><a class=\"wge-blog-link\" href=\"../\">‹ 記事一覧に戻る</a></p>\n  </div>\n  <aside class=\"wge-aside\" aria-label=\"サイドバー\">\n    <div class=\"wge-stack wge-gap-sm\">\n      <h2 class=\"wge-heading\">最近の記事</h2>\n      <div class=\"wge-blog-recent-posts\"></div>\n      <h2 class=\"wge-heading\">カテゴリー</h2>\n      <div class=\"wge-blog-term-list\"></div>\n      <p class=\"wge-text wge-size-sm\"><a class=\"wge-blog-link wge-blog-link-feed\" href=\"../feed.xml\">RSS フィード</a></p>\n    </div>\n  </aside>\n</div>\n",
+    "pageOptions": {"title":"合成の記事","header":"<SkipLink>本文へ移動</SkipLink>\n<Section padding=\"sm\">\n  <Text><BlogLink>合成の便り</BlogLink></Text>\n</Section>\n","footer":"<Section padding=\"sm\">\n  <Text size=\"sm\"><BlogLink to=\"feed\">RSS</BlogLink></Text>\n</Section>\n"},
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>合成の記事</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<header class=\"wge-site-header\">\n  <a class=\"wge-skip-link\" href=\"#wge-main\">本文へ移動</a>\n  <section class=\"wge-section wge-padding-sm\">\n    <p class=\"wge-text\"><a class=\"wge-blog-link\" href=\"../\">合成の便り</a></p>\n  </section>\n</header>\n<main class=\"wge-page\" id=\"wge-main\">\n  <div class=\"wge-grid wge-columns-2 wge-gap-xl wge-grid-sizes-2-1\">\n    <div class=\"wge-stack wge-gap-md\">\n      <p class=\"wge-text wge-size-sm\"><a class=\"wge-blog-link\" href=\"../\">‹ 合成の便り</a></p>\n      <div class=\"wge-blog-post-title\"></div>\n      <div class=\"wge-stack wge-direction-horizontal wge-align-center wge-gap-sm\">\n        <div class=\"wge-blog-post-date\"></div>\n        <div class=\"wge-blog-post-terms\"></div>\n      </div>\n      <section class=\"wge-section wge-width-narrow\">\n        <p class=\"wge-text\">合成の記事の本文です。</p>\n        <h2 class=\"wge-heading\">見出し</h2>\n      </section>\n      <div class=\"wge-blog-post-terms\"></div>\n      <div class=\"wge-blog-post-pager\"></div>\n      <p class=\"wge-text wge-size-sm\"><a class=\"wge-blog-link\" href=\"../\">‹ 記事一覧に戻る</a></p>\n    </div>\n    <aside class=\"wge-aside\" aria-label=\"サイドバー\">\n      <div class=\"wge-stack wge-gap-sm\">\n        <h2 class=\"wge-heading\">最近の記事</h2>\n        <div class=\"wge-blog-recent-posts\"></div>\n        <h2 class=\"wge-heading\">カテゴリー</h2>\n        <div class=\"wge-blog-term-list\"></div>\n        <p class=\"wge-text wge-size-sm\"><a class=\"wge-blog-link wge-blog-link-feed\" href=\"../feed.xml\">RSS フィード</a></p>\n      </div>\n    </aside>\n  </div>\n</main>\n<footer class=\"wge-site-footer\">\n  <section class=\"wge-section wge-padding-sm\">\n    <p class=\"wge-text wge-size-sm\"><a class=\"wge-blog-link wge-blog-link-feed\" href=\"../feed.xml\">RSS</a></p>\n  </section>\n</footer>\n</body>\n</html>\n"
+  },
+  {
+    "name": "layouts: a list's layout has no page (null): its boxes, and a link to a feed there is none of, its words only",
+    "source": "<Section width=\"narrow\" padding=\"md\">\n  <Stack gap=\"lg\">\n    <ListTitle />\n    <PostList view=\"cards\" columns=\"3\" thumb=\"top\" />\n    <Text size=\"sm\"><BlogLink to=\"feed\">RSS フィード</BlogLink></Text>\n  </Stack>\n</Section>\n",
+    "page": null,
+    "blogHref": "./",
+    "expanded": "<Section padding=\"md\" width=\"narrow\">\n  <Stack gap=\"lg\">\n    <ListTitle />\n    <PostList view=\"cards\" columns=\"3\" thumb=\"top\" />\n    <Text size=\"sm\"><BlogLink to=\"feed\">RSS フィード</BlogLink></Text>\n  </Stack>\n</Section>\n",
+    "nodes": 6,
+    "html": "<section class=\"wge-section wge-padding-md wge-width-narrow\">\n  <div class=\"wge-stack wge-gap-lg\">\n    <div class=\"wge-blog-list-title\"></div>\n    <div class=\"wge-blog-post-list\"></div>\n    <p class=\"wge-text wge-size-sm\">RSS フィード</p>\n  </div>\n</section>\n"
+  },
+  {
+    "name": "layouts: a page given to a layout without a Content is left out",
+    "source": "<Section width=\"narrow\" padding=\"md\">\n  <Stack gap=\"lg\">\n    <ListTitle />\n    <PostList view=\"cards\" columns=\"3\" thumb=\"top\" />\n    <Text size=\"sm\"><BlogLink to=\"feed\">RSS フィード</BlogLink></Text>\n  </Stack>\n</Section>\n",
+    "page": "<Text>入らない文</Text>\n",
+    "expanded": "<Section padding=\"md\" width=\"narrow\">\n  <Stack gap=\"lg\">\n    <ListTitle />\n    <PostList view=\"cards\" columns=\"3\" thumb=\"top\" />\n    <Text size=\"sm\"><BlogLink to=\"feed\">RSS フィード</BlogLink></Text>\n  </Stack>\n</Section>\n",
+    "nodes": 6,
+    "html": "<section class=\"wge-section wge-padding-md wge-width-narrow\">\n  <div class=\"wge-stack wge-gap-lg\">\n    <div class=\"wge-blog-list-title\"></div>\n    <div class=\"wge-blog-post-list\"></div>\n    <p class=\"wge-text wge-size-sm\">RSS フィード</p>\n  </div>\n</section>\n"
+  },
+  {
+    "name": "layouts: a Content written in the page is not expanded again, and writes nothing; links to the blog without its address are their words",
+    "source": "<Section>\n  <Content />\n</Section>\n",
+    "page": "<Text>前の文<BlogLink>ブログ</BlogLink></Text>\n<Content />\n",
+    "expanded": "<Section>\n  <Text>前の文<BlogLink>ブログ</BlogLink></Text>\n  <Content />\n</Section>\n",
+    "nodes": 4,
+    "html": "<section class=\"wge-section\">\n  <p class=\"wge-text\">前の文ブログ</p>\n</section>\n"
+  },
+  {
+    "name": "layouts: the page's own parts are expanded after it is put in its layout",
+    "parts": {"sidebar":"<Stack gap=\"sm\">\n  <Heading level=\"2\">最近の記事</Heading>\n  <RecentPosts view=\"titles\" count=\"5\" />\n  <Heading level=\"2\">カテゴリー</Heading>\n  <TermList kind=\"categories\" />\n  <Text size=\"sm\"><BlogLink to=\"feed\">RSS フィード</BlogLink></Text>\n</Stack>\n","cta":"<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"},
+    "source": "<Grid columns=\"2\" sizes=\"1-3\">\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n  <Stack>\n    <Content />\n  </Stack>\n</Grid>\n",
+    "page": "<Part name=\"cta\">\n  <Fill slot=\"action\" href=\"/apply\">申し込む</Fill>\n</Part>\n",
+    "expanded": "<Grid columns=\"2\" sizes=\"1-3\">\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n  <Stack>\n    <Part name=\"cta\">\n      <Fill slot=\"action\" href=\"/apply\">申し込む</Fill>\n    </Part>\n  </Stack>\n</Grid>\n",
+    "nodes": 6,
+    "html": "<div class=\"wge-grid wge-columns-2 wge-grid-sizes-1-3\">\n  <aside class=\"wge-aside\" aria-label=\"サイドバー\">\n    <div class=\"wge-stack wge-gap-sm\">\n      <h2 class=\"wge-heading\">最近の記事</h2>\n      <div class=\"wge-blog-recent-posts\"></div>\n      <h2 class=\"wge-heading\">カテゴリー</h2>\n      <div class=\"wge-blog-term-list\"></div>\n      <p class=\"wge-text wge-size-sm\">RSS フィード</p>\n    </div>\n  </aside>\n  <div class=\"wge-stack\">\n    <section class=\"wge-section wge-padding-lg\">\n      <h2 class=\"wge-heading\">お問い合わせ</h2>\n      <a class=\"wge-button\" href=\"/apply\">申し込む</a>\n    </section>\n  </div>\n</div>\n"
+  },
+  {
+    "name": "layouts: a layout with the page twice is refused when expanding too, at the second",
+    "source": "<Stack>\n  <Content />\n  <Content />\n</Stack>\n",
+    "page": "<!-- 記事の本文 -->\n<Section width=\"narrow\">\n  <Text>合成の記事の本文です。</Text>\n  <Heading level=\"2\">見出し</Heading>\n</Section>\n",
+    "templateError": {"code":"template-twice","line":3,"column":3}
+  },
+  {
+    "name": "layouts: a layout with a heading 1 is refused when expanding",
+    "source": "<Heading level=\"1\">題</Heading>\n<Content />\n",
+    "page": "<!-- 記事の本文 -->\n<Section width=\"narrow\">\n  <Text>合成の記事の本文です。</Text>\n  <Heading level=\"2\">見出し</Heading>\n</Section>\n",
+    "templateError": {"code":"template-heading1","line":1,"column":1}
+  },
+  {
+    "name": "layouts: a layout with a form is refused when expanding",
+    "source": "<Content />\n<Stack>\n  <Form name=\"a\">\n    <Field type=\"text\" name=\"a\" label=\"a\" />\n  </Form>\n</Stack>\n",
+    "page": "<!-- 記事の本文 -->\n<Section width=\"narrow\">\n  <Text>合成の記事の本文です。</Text>\n  <Heading level=\"2\">見出し</Heading>\n</Section>\n",
+    "templateError": {"code":"template-form","line":3,"column":3}
+  },
+  {
+    "name": "layouts: an empty layout is refused when expanding",
+    "source": "<!-- 空 -->\n",
+    "page": "<!-- 記事の本文 -->\n<Section width=\"narrow\">\n  <Text>合成の記事の本文です。</Text>\n  <Heading level=\"2\">見出し</Heading>\n</Section>\n",
+    "templateError": {"code":"template-empty","line":1,"column":1}
+  },
+  {
+    "name": "layouts: a part of another kind is not refused when expanding (its kind is the server's, checked when saved)",
+    "source": "<PostList />\n<Content />\n",
+    "page": "<Text>文</Text>\n",
+    "expanded": "<PostList />\n<Text>文</Text>\n",
+    "nodes": 2,
+    "html": "<div class=\"wge-blog-post-list\"></div>\n<p class=\"wge-text\">文</p>\n"
+  },
+  {
+    "name": "layouts: 20,000 parts with the layout's own",
+    "source": "<Stack>\n  <Content />\n</Stack>\n",
+    "page": [{"repeat":"<Divider />\n","times":19999}],
+    "nodes": 20000
+  },
+  {
+    "name": "layouts: 20,001 are too many, refused at the Content",
+    "source": "<Stack>\n  <Content />\n</Stack>\n",
+    "page": [{"repeat":"<Divider />\n","times":20000}],
+    "templateError": {"code":"template-too-large","line":2,"column":3}
+  },
+  {
+    "name": "layouts: 64 levels with the layout's own",
+    "source": "<Stack>\n  <Content />\n</Stack>\n",
+    "page": [{"repeat":"<Stack>","times":62},"<Text>x</Text>",{"repeat":"</Stack>","times":62},"\n"],
+    "nodes": 64
+  },
+  {
+    "name": "layouts: 65 are too deep",
+    "source": "<Stack>\n  <Content />\n</Stack>\n",
+    "page": [{"repeat":"<Stack>","times":63},"<Text>x</Text>",{"repeat":"</Stack>","times":63},"\n"],
+    "templateError": {"code":"template-too-large","line":2,"column":3}
+  },
+  {
+    "name": "layouts: 2,000,000 bytes of words with the layout's own (a page of 2,000,000 bytes, 1,999,986 of them words)",
+    "source": "<Stack>\n  <Text>あいうえxy</Text>\n  <Content />\n</Stack>\n",
+    "page": ["<Text>",{"repeat":"あ","times":666662},"</Text>\n"],
+    "nodes": 3
+  },
+  {
+    "name": "layouts: a byte more is too much",
+    "source": "<Stack>\n  <Text>あいうえxyz</Text>\n  <Content />\n</Stack>\n",
+    "page": ["<Text>",{"repeat":"あ","times":666662},"</Text>\n"],
+    "templateError": {"code":"template-too-large","line":3,"column":3}
+  }
+]

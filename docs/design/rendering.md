@@ -65,7 +65,7 @@
 | `font.lineHeight`（任意） | 単位の無い 1〜3.99（`1`・`1.8`・`1.75`。小数は 2 桁まで） |
 | `font.buttonWeight`（任意） | `100`〜`900`（100 刻み） |
 | `font.heading`（任意） | `font.body` と同じ形。見出しの書体の枠（2026-12-03、design.md §2）。`font` のグループの最後に調べる |
-| `decor`（任意） | オブジェクト。`heading2` は `plain`・`rule`、`shadow` は `soft`・`none`、`header` は `static`・`sticky`（どれも任意） |
+| `decor`（任意） | オブジェクト。`heading2` は `plain`・`rule`・`band`・`bar`、`heading3` は `plain`・`rule`・`bar`（2026-12-11。§4.1）、`shadow` は `soft`・`none`、`header` は `static`・`sticky`（どれも任意） |
 | `logo`（任意） | オブジェクト。`lg`・`md`・`sm`（どれも任意）は数と単位（`rem` `em` `px`。`0` と `%` は不可） |
 
 - 問題は決まった順番（`space` → `fontSize` → `width` → `radius` → `breakpoint` → `color` → `font` → `decor` → `logo` → 未知の項目）で探し、最初の 1 件を返す。グループの中は、必須の項目、任意の項目（表の順）、知らない項目の順
@@ -93,7 +93,8 @@
 | `font.buttonWeight` | `--wge-button-weight` | ボタンの文字の太さ | 指定なし（親から受け継ぐ） |
 | `decor.shadow` | — | `none`：カード（`surface="card"`）の影を消す | `soft`（今の影） |
 | `decor.header` | — | `sticky`：サイトのヘッダーを画面の上に留める（§7.13） | `static`（前のまま） |
-| `decor.heading2` | — | `rule`：見出し 2 を主な色の文字にし、下に 2px の主な色の線（ブログの記事の中と同じ形）。ページの地の上だけで、色付きの区画・カード・お知らせ枠・上に線のカードの中では付けない（色が背景に溶けるため） | `plain`（飾りなし） |
+| `decor.heading2` | — | `rule`：見出し 2 を主な色の文字にし、下に 2px の主な色の線（ブログの記事の中と同じ形）。ページの地の上だけで、色付きの区画・カード・お知らせ枠・上に線のカードの中では付けない（色が背景に溶けるため）。2026-12-11（classic-theme-import.md §3.7.9）：`band`（主な色を 8% 敷いた地の帯。文字は本文の色）・`bar`（始まりの側に 4px の主な色の線）。効く場所は `rule` と同じ。ブログの記事（今の枠）では、枠の CSS の下線（詳細度が高い）を外して帯か線にする。そのため記事の中のカードの見出し 2 は、`band`・`bar` のときだけ下線も帯も無くなる（前は枠の下線が付いていた） | `plain`（飾りなし） |
+| `decor.heading3`（2026-12-11） | — | `rule`：見出し 3 の下に 1px の主な色の線（文字の色は変えない）。`bar`：始まりの側に 3px の主な色の線。効く場所は `heading2` と同じ | `plain`（飾りなし） |
 | `logo.lg`・`.md`・`.sm` | `--wge-logo-lg` など | 正方形のロゴの枠の 1 辺（`Collection frame="square"`、data.md §9.11） | `9rem`・`6.5rem`・`4.5rem` |
 | `font.heading`（2026-12-03） | `--wge-font-heading` | すべての見出しの要素（`h1`〜`h6`）と、Heading・Text の `font="heading"`（design.md §2） | 本文の書体（`--wge-font-body`） |
 
@@ -782,6 +783,47 @@ source-format.md §4.2。要点は次のとおり。
   - 展開できない `Part` は、`Part` の道を付けた枠（`wge-edit-raw wge-edit-part`）にする。中の文は `partLabel(name, code)` が決める。
   - `annotate` の無い出力は前と同じ。
 - 確かめたこと：source-format.md §13.7
+
+## 7.21 レイアウト（記事・一覧・ページの枠。2026-12-11）
+
+記事・記事一覧・ページ・トップの枠を、ソース形式の部品で書く（classic-theme-import.md §3.7。画面の名前は「レイアウト」、設計書と関数の名前は「テンプレート」）。部品と置ける所の決まりは source-format.md §14。この節は書き出し器（T1）だけ。どのページにどのレイアウトを当てるか、空の箱の中身、書き直しはサーバー（T2）が決める。
+
+**渡し方**（`parts` と同じ形）
+
+| | JS | PHP |
+|---|---|---|
+| レイアウト | `renderPage(doc, { …, template })`・`renderFragment(doc, indent, { template })` | `withTemplate(?Document $template)` で作った書き出し器 |
+| ブログへのリンクの行き先 | `renderPage`・`renderFragment` の `blogHref`・`feedHref` | `withBlogLinks(?string $blogHref, ?string $feedHref)` |
+| 空の箱の中身 | なし（プレビューは枠） | `withBlog(fn(string $type, array $props, string $indent): ?string)` |
+| `@layout` の CSS | `stylesheet({ layout: true })` | `stylesheet($forms, $layout)`・`withLayoutStyles(fn(): bool)` |
+
+- PHP の `renderPage` の位置の引数は増やしていない。依頼と classic-theme-import.md §3.7.3 は「`renderPage` の `template`・`blogHref`・`feedHref`」だが、PHP では `withParts`（§7.20）の前例に合わせて `with…` にした（実装側の判断。JS は `renderPage` の項目のまま）
+- 順番：`template` を渡したときだけ、本文を**レイアウトに入れてから**（`expandTemplate`、source-format.md §14.3）パーツを展開し（§7.20）、書く。ヘッダー・フッターはレイアウトに入れない（パーツの展開と、ブログへのリンクの行き先は同じに効く）。本文へ移動のリンク（§7.13）は、展開したものの中で探す
+- 断り：レイアウトに入れられなければ `TemplateError`（`code`・`line`・`column`。位置はレイアウトのソースの中）。`renderPage` は `scripts` の検査 → `blogHref`・`feedHref` の検査 → レイアウト → パーツ → `head` の順に見る（PHP の `blogHref` の検査は `withBlogLinks` を呼んだとき）
+
+**部品の書き方**
+
+| 部品 | 書くもの |
+|---|---|
+| `Content` | レイアウトに入れたあとは残らない（本文の最上位の部品とコメントの写しに置き換わる）。残っていれば（レイアウトを渡さない・ページに書いた）何も書かない（`Part` と同じ）。プレビュー（`annotate`・`inert`）では枠 |
+| `PostTitle`・`PostDate`・`PostTerms`・`PostPager`・`ListTitle`・`PostList`・`RecentPosts`・`TermList` | 空の箱 `<div class="wge-blog-post-title"></div>` など（クラスは `wge-blog-` と部品名）。属性は書かない（`Collection` と同じ。§7.8）。PHP の `withBlog` が返す行を中に入れる（`withCollection` と同じ形）。プレビューでは枠と、`renderFragment` の `layoutLabel(type, props)` が返す文字（無ければ部品の名前） |
+| `BlogLink` | 行き先があれば `<a class="wge-blog-link" href="…">文</a>`（`to` を書いたときは `wge-blog-link-index`・`wge-blog-link-feed` も）。`to="feed"` は `feedHref`、ほかは `blogHref`。行き先が無ければ文だけ（JS のプレビューでは、その場で直した文を読み戻せるよう、行き先の無い `<a class="wge-blog-link">`） |
+| `Aside` | `<aside class="wge-aside" aria-label="…">`（`<main>` の中の補足の区画） |
+| `Grid` の `sizes` | クラス `wge-grid-sizes-2-1` など（`columns`・`gap` のあと） |
+
+- 箱のクラスを `wge-post-date` などにしなかった理由：`Blog.php` が今の枠で `<time class="wge-post-date">`・`<nav class="wge-post-pager">` を書いていて、箱に同じクラスを付けると、中身に今の印を書いたときに規則が二重に効くため。サーバーは今の形（`<time class="wge-post-date" datetime>` など）をそのまま箱の中に書ける
+- 行き先（`blogHref`・`feedHref`）の形：`http(s)://` の絶対のアドレスか、スキームの無い場所（`../`・`./`・`feed.xml`・`/blog/`）。`//` で始まるもの、空白・制御文字・`"`・`<`・`>`・`\` を含むもの、空は `RenderError`（`E_BLOG_HREF`、key は `blogHref`・`feedHref`）。JS と PHP で同じ正規表現
+
+**CSS（`base.css` の `/* @layout */` の塊）**
+
+- `@forms`（§7.15）と同じく、`stylesheet` に `layout` を渡したときだけ残す。**レイアウトを使わないサイトの `style.css` は前と 1 バイトも変わらない**（共通テストデータの `default.css`・`forms.css`・`looks.css` は期待値を変えずに通る）。使っているか（公開中のレイアウトがある、公開中のページが `Aside`・`RecentPosts`・`TermList`・`BlogLink`・`Grid` の `sizes` を使う）はサーバーが答える（T2）
+- 中身：`.wge-aside`（縦に並べる）、`sizes` の 4 つ、空の箱は場所を取らない（`:empty { display: none }`）、`BlogLink` のクラス
+- `sizes` は `.wge-grid-sizes-2-1:where(.wge-columns-2)` と書いた。`:where()` で詳細度を `.wge-grid` と同じにしてあるので、あとに来るテーマの `breakpoint` の 1 列の規則が狭い画面で勝つ。`.wge-columns-2.wge-grid-sizes-2-1` と書くと、スマホ表示でも 2 列のままになる
+- 部品と属性に `"css": "layout"`（スキーマ）を付けた。クラスの網羅の試験（`producibleClasses`）は、`layout` を渡したときだけそれらを数える
+
+**R4**：新しい属性の種類は増えていない（`aria-label`・`href` は前から許していた）。HTML に出るクラスはすべて `@layout` の塊に規則がある（共通テストデータのクラスの網羅と、無作為テストで `layout` つきの CSS と照らす）。
+
+**確かめたこと**：source-format.md §14.7。
 
 ## 8. まだ決めていないこと
 
