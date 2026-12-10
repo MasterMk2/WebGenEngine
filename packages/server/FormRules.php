@@ -865,7 +865,12 @@ final class FormRules
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
         $raw = $raw === [] ? new \stdClass() : $raw;
-        return $target === '/api/rules/test' ? $this->test($input, $raw, $published) : $this->save($input, $raw, $forms);
+        if ($target === '/api/rules/test') {
+            return $this->test($input, $raw, $published);
+        }
+        // Saved: said as GET says it, so the screen goes on from the answer.
+        [$status, $reply] = $this->save($input, $raw, $forms);
+        return [$status, $status === 200 ? $reply + ['forms' => self::formsShown($published)] : $reply];
     }
 
     /** @return array<string, mixed> */

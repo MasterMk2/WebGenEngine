@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>フォームのルール – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">フォームのルール</span>
+  <div class="group end">
+    <a class="link" href="inquiries.html">‹ お問い合わせに戻る</a>
+  </div>
+</header>
+<!-- The rules (docs/design/rules.md): listed, turned on and off, deleted. Admins only. -->
+<main class="posts" id="list-view">
+  <section aria-labelledby="rules-title">
+    <h1 id="rules-title">フォームのルール</h1>
+    <p class="posts-hint">公開サイトのフォームが送信されたとき、条件に合えば、メールで通知したり、データの下書きを作成したりします。ルールは上から順に動きます。</p>
+  </section>
+  <div class="rules-notify" id="notify" hidden>
+    <p id="notify-state"></p>
+    <p class="posts-hint">ルールの「メールで通知」が当たった送信には、組み込みの通知の代わりに、ルールの件名で 1 通だけ送信します。宛先・1 時間の上限・内容を含めるかどうかは、お問い合わせの「通知の設定」に従います。<a class="link" href="inquiries.html#notify">通知の設定を開く</a></p>
+  </div>
+  <p class="ops-banner" id="problem" role="alert" hidden></p>
+  <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+  <ul class="post-list rule-list" id="rule-list" aria-labelledby="rules-title" hidden></ul>
+  <div class="account-actions" id="list-actions" hidden>
+    <button type="button" class="primary" id="add">＋ ルールを追加</button>
+  </div>
+</main>
+<!-- One rule: its form, its conditions and its actions, tested before it is saved. -->
+<main class="posts rule-view" id="edit-view" aria-labelledby="edit-title" hidden>
+  <p class="entry-back"><a href="#" id="edit-back">‹ ルール一覧に戻る</a></p>
+  <h1 id="edit-title" tabindex="-1">ルールを追加</h1>
+  <form class="look-form" id="edit-form" novalidate>
+    <fieldset class="look-group">
+      <legend>ルール</legend>
+      <div class="rule-field">
+        <label for="rule-label">ルール名</label>
+        <input type="text" id="rule-label" maxlength="40" autocomplete="off" aria-describedby="rule-label-hint rule-label-error">
+        <p class="posts-hint" id="rule-label-hint">一覧に表示する名前です。例：出展の申し込み</p>
+        <p class="notify-error" id="rule-label-error"></p>
+      </div>
+      <div class="rule-field">
+        <label for="rule-form">フォーム</label>
+        <select id="rule-form" aria-describedby="rule-form-hint"></select>
+        <p class="posts-hint" id="rule-form-hint">このフォームが送信されたときに動きます。同じ識別名のフォームは、どのページにあっても同じルールで動きます。</p>
+      </div>
+      <label class="notify-check"><input type="checkbox" id="rule-enabled"> このルールを有効にする</label>
+    </fieldset>
+    <fieldset class="look-group" id="if-group">
+      <legend>条件</legend>
+      <div class="rule-how" id="if-how" role="radiogroup" aria-label="条件の組み合わせ" hidden>
+        <label class="notify-check"><input type="radio" name="if-how" value="all" checked> すべての条件に合うとき</label>
+        <label class="notify-check"><input type="radio" name="if-how" value="any"> いずれかの条件に合うとき</label>
+      </div>
+      <ul class="rule-rows" id="if-rows"></ul>
+      <p class="posts-hint" id="if-none">条件はありません。このフォームのすべての送信で動きます。</p>
+      <div class="account-actions">
+        <button type="button" id="if-add">＋ 条件を追加</button>
+      </div>
+    </fieldset>
+    <fieldset class="look-group" id="do-group">
+      <legend>動作</legend>
+      <div class="rule-actions" id="do-list"></div>
+      <div class="account-actions">
+        <button type="button" id="do-notify">＋ メールで通知</button>
+        <button type="button" id="do-entry">＋ データの下書きを作成</button>
+      </div>
+      <p class="posts-hint" id="do-note"></p>
+    </fieldset>
+    <section class="look-group rule-test" aria-labelledby="test-title">
+      <h2 id="test-title">ルールのテスト</h2>
+      <p class="posts-hint">送信内容の例を入力して「テストを実行」を押すと、保存前のこのルールを含めて、どのルールが動き、何が起きるかを表示します。メールの送信やデータの作成はしません。</p>
+      <div class="rule-test-fields" id="test-fields"></div>
+      <div class="account-actions">
+        <button type="button" id="test-run">テストを実行</button>
+      </div>
+      <ul class="rule-test-result" id="test-result" aria-live="polite"></ul>
+    </section>
+    <div class="look-actions">
+      <button type="submit" class="primary" id="save">保存</button>
+      <button type="button" id="cancel">キャンセル</button>
+      <p class="posts-status" id="edit-status" role="status" aria-live="polite"></p>
+    </div>
+  </form>
+</main>
+<script type="module" src="rules.mjs"></script>
+</body>
+</html>

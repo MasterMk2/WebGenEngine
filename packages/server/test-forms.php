@@ -1272,6 +1272,7 @@ check($status === 422 && $body['code'] === 'copy-private' && str_contains($body[
 [$status, $body] = $rReq('POST', '/api/rules', ['rules' => ['version' => 1, 'rules' => [$stall]], 'expectedHash' => null], 'admin');
 $bytes = is_file($rData . '/rules.json') ? (string) file_get_contents($rData . '/rules.json') : '';
 check($status === 200 && $body['hash'] === hash('sha256', $bytes) && json_decode($bytes, true) === ['version' => 1, 'rules' => [$stall]] && $body['problems'] === [] && !is_dir($rData . '/history'), 'the rules are saved to rules.json with their hash; nothing before to keep');
+check(($body['forms'][0]['name'] ?? null) === 'apply' && array_column($body['types'], 'id') === ['stall'] && isset($body['notify'], $body['runs']), 'and the answer says all GET says (the screen goes on from it)');
 [$status, $body] = $rReq('POST', '/api/rules', ['rules' => ['version' => 1, 'rules' => []], 'expectedHash' => null], 'admin');
 check($status === 409 && $body['reason'] === 'rules-changed' && $body['hash'] === hash('sha256', $bytes) && (string) file_get_contents($rData . '/rules.json') === $bytes, 'saved over with an old hash: 409, and the rules as they were');
 check(str_contains((string) file_get_contents($rAudit), '"path":"/api/rules"'), 'the change is in the record of changes');
@@ -1291,14 +1292,14 @@ check(array_filter($typedOnSite, static fn (string $t): bool => str_contains($ma
 $entries = $rEntries();
 $expected = "{\n  \"v\": 1,\n  \"fields\": {\n    \"name\": \"合成 花子\",\n    \"category\": \"模擬店\",\n    \"about\": \"焼きそばを出します。\\n2 行目\",\n    \"contact\": \"本部テント\"\n  }\n}\n";
 check(count($entries) === 1 && preg_match('/^data-stall-[0-9a-f]{4}$/D', $entries[0]['id']) === 1 && $entries[0]['published'] === null && $entries[0]['draft_source'] === $expected, 'a draft of a stall, named by four hex digits, not published, its fields in the type\'s order as the editor writes them: ' . json_encode($entries));
-check(!str_contains($entries[0]['draft_source'], 'hanako') && !str_contains($entries[0]['draft_source'], '090'), 'neither the e-mail address nor the telephone number is in it');
-check($rRuns($id) === [['message' => $id, 'rule' => 'stall', 'action' => 'entry', 'state' => 'ok', 'reason' => null, 'entry' => $entries[0]['id']], ['message' => $id, 'rule' => 'stall', 'action' => 'notify', 'state' => 'ok', 'reason' => null, 'entry' => null]], 'what the rule did is recorded: ' . json_encode($rRuns($id)));
+check(count($entries) === 1 && !str_contains((string) $entries[0]['draft_source'], 'hanako') && !str_contains((string) $entries[0]['draft_source'], '090'), 'neither the e-mail address nor the telephone number is in it');
+check($rRuns($id) === [['message' => $id, 'rule' => 'stall', 'action' => 'entry', 'state' => 'ok', 'reason' => null, 'entry' => $entries[0]['id'] ?? 'none'],['message' => $id, 'rule' => 'stall', 'action' => 'notify', 'state' => 'ok', 'reason' => null, 'entry' => null]], 'what the rule did is recorded: ' . json_encode($rRuns($id)));
 check(array_filter($typedOnSite, static fn (string $t): bool => str_contains(json_encode($rRuns(), JSON_UNESCAPED_UNICODE), $t)) === [], 'with nothing of what was typed');
 check($rCount('form_messages') === $messagesBefore + 1 && count($rRuns()) === 2, 'the draft is no message and sets off no rule (a rule never sets off another)');
 check($rMarks()[$id] === 'sent' && $rDb->query('SELECT first, last, count FROM form_notices ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC) === ['first' => $id, 'last' => $id, 'count' => 1], 'the list marks it told of, by the notices\' record');
 // The editor's list of data has it, to be published by a person.
 [$status, $listed] = $rReq('GET', '/api/pages', null, 'editor');
-check($status === 200 && str_contains(json_encode($listed, JSON_UNESCAPED_UNICODE), $entries[0]['id']), 'and the draft is listed for those who edit (data is everyone\'s who edits)');
+check($status === 200 && str_contains(json_encode($listed, JSON_UNESCAPED_UNICODE), (string) ($entries[0]['id'] ?? 'none')),'and the draft is listed for those who edit (data is everyone\'s who edits)');
 
 // A message that does not meet it: no draft, and the built-in notice as without rules.
 $clock += 1_000;
