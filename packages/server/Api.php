@@ -49,6 +49,8 @@ final class Api
     private ?array $layoutOnly = null;
     /** Whether page_layout is there (a page set to be written without a layout), read once. */
     private ?bool $layoutTable = null;
+    /** Whether post_titles is there (a post's title moved to the posts' layout), read once with it. */
+    private ?bool $titlesTable = null;
     /** Whether part_meta is there (made with the first part, nocode-plugins.md §2.6); null until asked. */
     private ?bool $partMetaThere = null;
     /** A part's name to show and each slot's: one line of 40 characters at most, as plugin.json's (§4.2). */
@@ -952,61 +954,65 @@ final class Api
     }
 
     /**
-     * The posts' titles moved out of their text (classic-theme-import.md §8.3 の 2), while the posts'
-     * layout is on the site: each published post ($only, or every one) whose text starts with a heading
-     * 1 saying its title is published again without it, a version of its own (the revision of the one it
-     * replaces, so that a publish set for a later draft still goes out), so that taking it back puts the
-     * title back; its draft too when it is the published version (one being written is left as it is,
-     * and moved when it is published). The layout's PostTitle writes the title, from the post's meta.
-     * Recorded in post_titles (made the first time), so that the blog's own frame writes the title when
-     * the post is written without a layout again. A heading that says other words stays in the text as
-     * the post's title, and PostTitle is left empty for it. Whether any moved.
+     * The posts' titles moved out of their text (classic-theme-import.md §8.3 の 2) when the posts'
+     * layout is published: each published post whose text starts with a heading 1 saying its title is
+     * published again without it, a version of its own (the revision of the one it replaces, so that a
+     * publish set for a later draft still goes out), so that taking it back puts the title back; its
+     * draft too when it is the published version (one being written is left as it is). The layout's
+     * PostTitle writes the title, from the post's meta. Recorded in post_titles (made the first time),
+     * so that the blog's own frame writes the title when the post is written without a layout again. A
+     * heading that says other words stays in the text as the post's title, and PostTitle is left empty
+     * for it. A post published later, with its heading, is not changed (its editor goes on from what it
+     * sent): written in the layout, the heading is left out all the same (inLayout).
      */
-    private function moveTitles(?string $only): bool
+    private function moveTitles(): void
     {
         if ($this->layoutOf(Site::layoutId('post'), 2) === null) {
-            return false;
+            return;
         }
-        $any = false;
-        foreach ($only !== null ? [$only] : array_column($this->listPages(true, 'post'), 'id') as $id) {
+        // Read and worked out first; then all in one write (one sync to the disk, and all or none).
+        $moves = [];
+        foreach (array_column($this->listPages(true, 'post'), 'id') as $id) {
             if (!$this->isPost($id) || $this->layoutOff($id)) {
                 continue;
             }
-            $store = new PageStore($this->db, $id, $this->now);
             try {
-                $published = $store->publishedSource();
+                $published = (new PageStore($this->db, $id, $this->now))->publishedSource();
             } catch (PageNotLoaded) {
                 continue;
             }
             $title = $this->metaOf($id)['title'] ?? null;
             $moved = $published === null || $title === null ? null : $this->withoutTitle($published, $title);
-            if ($moved === null) {
-                continue;
+            if ($moved !== null) {
+                $moves[$id] = [$published, $moved];
             }
-            $state = $store->load('');
-            if ($state['draft']['source'] === $published) {
-                $store->saveDraft($moved, (int) $state['draft']['revision']);
-            }
-            $done = $store->publishSource($moved, (int) $state['published']['revision']);
-            if (!$done['ok']) {
-                continue;
-            }
+        }
+        if ($moves === []) {
+            return;
+        }
+        $this->inOneWrite(function () use ($moves): void {
             $this->db->exec('CREATE TABLE IF NOT EXISTS post_titles (
                 id TEXT PRIMARY KEY REFERENCES pages(id),
                 version INTEGER NOT NULL,
                 at INTEGER NOT NULL
             )');
-            $this->db->prepare('INSERT INTO post_titles (id, version, at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET version = excluded.version, at = excluded.at')
-                ->execute([$id, (int) $done['version']['id'], $this->nowMs()]);
-            $any = true;
-        }
-        return $any;
+            $note = $this->db->prepare('INSERT INTO post_titles (id, version, at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET version = excluded.version, at = excluded.at');
+            foreach ($moves as $id => [$from, $moved]) {
+                $version = (new PageStore($this->db, (string) $id, $this->now))->replaceLive($from, $moved);
+                if ($version !== null) {
+                    $note->execute([(string) $id, $version['id'], $this->nowMs()]);
+                }
+            }
+        });
+        // Made now (titleMoved reads again whether it is there).
+        $this->titlesTable = null;
     }
 
     /** Whether the post $pageId had its title moved out of its text (moveTitles). */
     private function titleMoved(string $pageId): bool
     {
-        if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'post_titles'")->fetchColumn() === false) {
+        $this->titlesTable ??= $this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'post_titles'")->fetchColumn() !== false;
+        if (!$this->titlesTable) {
             return false;
         }
         $q = $this->db->prepare('SELECT 1 FROM post_titles WHERE id = ?');
@@ -1014,18 +1020,12 @@ final class Api
         return $q->fetchColumn() !== false;
     }
 
-    /**
-     * After $pageId was published: the posts' layout moves every post's title, and a post published
-     * while it is on the site its own. Whether $pageId's own versions changed (its title moved), so the
-     * answer says them as they are now.
-     */
-    private function afterPublished(string $pageId): bool
+    /** After $pageId was published: the posts' layout moves the posts' titles (moveTitles). */
+    private function afterPublished(string $pageId): void
     {
         if ($pageId === Site::layoutId('post') && $this->layoutKind($pageId) === 'post') {
-            $this->moveTitles(null);
-            return false;
+            $this->moveTitles();
         }
-        return $this->isPost($pageId) && $this->moveTitles($pageId);
     }
 
     /**
@@ -1165,7 +1165,15 @@ final class Api
         if ($db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'versions'")->fetchColumn() === false) {
             return false;
         }
-        $ids = "p.id IN ('part-post', 'part-posts', 'part-page', 'part-front') OR p.id LIKE 'part-page-%' OR p.id LIKE 'part-front-%'";
+        // The layouts' rows by their ids, each language's too (never a part people made, part-page-top).
+        $layouts = [];
+        foreach (Site::LAYOUT_KINDS as $kind) {
+            $layouts[] = Site::layoutId($kind);
+            foreach ($kind === 'page' || $kind === 'front' ? array_keys(Site::LANG_NAMES) : [] as $lang) {
+                $layouts[] = Site::layoutId($kind, $lang);
+            }
+        }
+        $ids = 'p.id IN (' . implode(', ', array_map(static fn (string $id): string => "'{$id}'", $layouts)) . ')';
         $uses = implode(' OR ', array_map(static fn (string $s): string => "instr(v.source, '{$s}') > 0", ['<Aside', '<RecentPosts', '<TermList', '<BlogLink', 'sizes="']));
         return $db->query("SELECT 1 FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published
             WHERE p.id NOT IN (SELECT id FROM deleted_pages) AND ({$ids} OR {$uses}) LIMIT 1")->fetchColumn() !== false;
@@ -1710,6 +1718,7 @@ final class Api
         $this->termsNow = null;
         $this->blogNow = null;
         $this->layoutTable = null;
+        $this->titlesTable = null;
         try {
             return $this->route($method, $path, $body, $headers);
         } catch (PageDeleted) {
@@ -2048,12 +2057,8 @@ final class Api
                     if ($this->langs() !== null && ($t = $this->translationOf($pageId)) !== null) {
                         $this->db->prepare('UPDATE page_lang SET based_on = (SELECT published FROM pages WHERE id = ?) WHERE id = ?')->execute([$t['of'], $pageId]);
                     }
-                    // The posts' titles go to the layout's PostTitle while it is on the site (§8.3 の 2): this
-                    // one's moved, the answer says its draft and version as they are now.
-                    if ($this->afterPublished($pageId)) {
-                        $state = $store->load('');
-                        $result = ['ok' => true, 'version' => $state['published']] + $state;
-                    }
+                    // The posts' layout published: the posts' titles go to its PostTitle (§8.3 の 2).
+                    $this->afterPublished($pageId);
                     $this->writeSite($pageId, $store->publishedSource(), true);
                     $this->rewritePartners($pageId);
                     // The posts on either side now link to it (blog.md §10).
@@ -2488,8 +2493,7 @@ final class Api
         if ($this->langs() !== null && ($t = $this->translationOf($pageId)) !== null) {
             $this->db->prepare('UPDATE page_lang SET based_on = (SELECT published FROM pages WHERE id = ?) WHERE id = ?')->execute([$t['of'], $pageId]);
         }
-        // Its title moved (§8.3 の 2): the version on the site is the one without it.
-        $version = $this->afterPublished($pageId) ? (int) $store->load('')['published']['id'] : $result['version']['id'];
+        $this->afterPublished($pageId);
         $this->writeSite($pageId, $store->publishedSource(), true);
         $this->rewritePartners($pageId);
         if ($this->isBlogPost($pageId)) {
@@ -2500,7 +2504,7 @@ final class Api
             $this->rewriteBlogLists(false);
         }
         $this->syncRedirects();
-        return ['ok' => true, 'version' => $version];
+        return ['ok' => true, 'version' => $result['version']['id']];
     }
 
     // While cron has stopped or never ran (or there is none), opening the editor publishes a few of
@@ -4317,6 +4321,7 @@ final class Api
         $this->termsNow = null;
         $this->blogNow = null;
         $this->layoutTable = null;
+        $this->titlesTable = null;
         $this->scriptsCopied = false;
         $this->copyScripts();
         // Google Analytics' file as the settings say now: written again with the first page, or taken away.

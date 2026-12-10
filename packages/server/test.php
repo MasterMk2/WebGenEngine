@@ -3310,6 +3310,9 @@ $lyPublish('p2');
 [$status, $reply] = $lyApi->handle('GET', '/api/pages', '', $json);
 check($status === 200 && !array_key_exists('layouts', $reply) && !$lyTable('page_layout') && !$lyTable('post_titles'), 'a site that makes no layout answers as before (no layouts) and has no tables of them');
 check(str_contains($lyFile('blog/p1/index.html'), '<div class="wge-post-head">') && substr_count($lyFile('blog/p1/index.html'), '<h1') === 1 && !str_contains($lyFile('style.css'), '.wge-aside'), "its posts are in the blog's own frame, and its style.css has none of the layouts' rules");
+// A part people made whose name starts as a layout's (part-page-top) is no layout: still none of the rules.
+$ly('/api/pages/part-page-top/load', ['initialSource' => "<Text>上の帯</Text>\n"]);
+check($lyPublish('part-page-top')[0] === 200 && !str_contains($lyFile('style.css'), '.wge-aside') && !Api::layoutsUsed($lyDb), "a part named part-page-top is a part, not a layout: style.css has none of the layouts' rules");
 
 // The layouts' rules (source-format.md §14.2), with their places; nothing is saved.
 check($lyRefused($ly('/api/pages/part-post/load', ['initialSource' => "<Stack>\n  <PostTitle />\n</Stack>\n"]), 'template-missing', 1, 1), "a post's layout without the page's place is not made");
@@ -3328,6 +3331,8 @@ $ly('/api/pages/p4/load', ['initialSource' => "<Section>\n  <Heading level=\"1\"
 $lyPublish('p4');
 $ly('/api/pages/p5/load', ['initialSource' => "<Section>\n  <Stack>\n    <Heading level=\"1\">題だけの記事</Heading>\n  </Stack>\n</Section>\n", 'meta' => ['title' => '題だけの記事', 'date' => '2026-11-21']]);
 $lyPublish('p5');
+$ly('/api/pages/p6/load', ['initialSource' => "<Section>\n  <Heading level=\"1\">A &amp; B &lt;b&gt; &quot;q&quot;</Heading>\n  <Text>記号の題。</Text>\n</Section>\n", 'meta' => ['title' => 'A & B <b> "q"', 'date' => '2026-11-22']]);
+$lyPublish('p6');
 $lyP2Later = str_replace('の本文です。', 'の本文を書き直しました。', $lyPost('二つ目の記事'));
 $ly('/api/pages/p2/draft', ['source' => $lyP2Later, 'baseRevision' => $lyRev('p2')]);
 check($ly('/api/pages/p2/schedule', ['revision' => $lyRev('p2'), 'at' => '2025-12-20T09:00'])[0] === 200, 'a later draft of a post is set to go out at a time');
@@ -3346,12 +3351,15 @@ check(str_contains((string) $lyLiveSource('p4'), '<Heading level="1">見出し�
     'a heading 1 saying other words than the title stays in the text, and PostTitle is left empty');
 // A post of its title only: moved, its section kept, one heading 1.
 check(!str_contains((string) $lyLiveSource('p5'), '<Heading') && substr_count($lyFile('blog/p5/index.html'), '<h1') === 1, 'a post of its title only has it moved too, written once');
-// The later draft set to go out still goes out at its time, its title moved as it goes.
+// A title with & < > and ": its heading, written with character references, says it all the same.
+check(!str_contains((string) $lyLiveSource('p6'), '<Heading') && str_contains($lyFile('blog/p6/index.html'), '<h1 class="wge-heading">A &amp; B &lt;b&gt; &quot;q&quot;</h1>') && substr_count($lyFile('blog/p6/index.html'), '<h1') === 1, 'a title with & < > and " is moved too, and written escaped');
+// The later draft set to go out still goes out at its time (the moved version did not take its place),
+// as it was written: its heading is left out of the page, PostTitle writing the title once.
 check((string) $lyDb->query("SELECT draft_source FROM pages WHERE id = 'p2'")->fetchColumn() === $lyP2Later, 'a draft being written is left as it is');
 $lyClock = 1_766_300_000_000;
 $lyApi->publishDue(5);
-check(str_contains($lyFile('blog/p2/index.html'), '二つ目の記事の本文を書き直しました。') && !str_contains((string) $lyLiveSource('p2'), '<Heading level="1">') && substr_count($lyFile('blog/p2/index.html'), '<h1') === 1,
-    'the later draft set before the layout goes out at its time, its title moved as it goes');
+check(str_contains($lyFile('blog/p2/index.html'), '二つ目の記事の本文を書き直しました。') && (string) $lyLiveSource('p2') === $lyP2Later && substr_count($lyFile('blog/p2/index.html'), '<h1') === 1,
+    'the later draft set before the layout goes out at its time, as written, its title written once');
 $lyP1 = $lyFile('blog/p1/index.html');
 check(str_contains($lyP1, "<div class=\"wge-blog-post-title\">\n") && str_contains($lyP1, '<h1 class="wge-heading">一つ目の記事</h1>') && substr_count($lyP1, '<h1') === 1 && !str_contains($lyP1, 'wge-post-head'),
     "then every post is written in it: its title in PostTitle, once, and none of the blog's own frame");
@@ -3387,13 +3395,14 @@ $lyIndex = $lyFile('blog/index.html');
 check(str_contains($lyIndex, '<h1 class="wge-heading">合成の便り</h1>') && str_contains($lyIndex, '<div class="wge-posts wge-posts-cards wge-posts-columns-3">') && str_contains($lyIndex, '<a href="./p1/">一つ目の記事</a>') && str_contains($lyIndex, '<a class="wge-blog-link wge-blog-link-feed" href="./feed.xml">RSS</a>') && is_file($lyDir . '/blog/feed.xml'),
     "the blog's contents page is written in it, with its feed");
 
-// A post published now: its title moved as it goes out, and the pages listing the latest posts written again.
+// A post published now (its title in its text, as the editor's new post writes it): kept as it was
+// sent, so the editor saves on from it; in the layout its heading is left out, PostTitle writing it once.
+// The pages listing the latest posts are written again.
 $ly('/api/pages/p3/load', ['initialSource' => $lyPost('三つ目の記事'), 'meta' => ['title' => '三つ目の記事', 'date' => '2026-12-03']]);
 [$status, $reply] = $lyPublish('p3');
-$lyP3Live = (int) $lyDb->query("SELECT published FROM pages WHERE id = 'p3'")->fetchColumn();
-check($status === 200 && !str_contains((string) $lyLiveSource('p3'), '<Heading level="1">') && substr_count($lyFile('blog/p3/index.html'), '<h1') === 1, 'a post published while the layout is on the site has its title moved too');
-check(($reply['version']['id'] ?? null) === $lyP3Live && ($reply['published']['id'] ?? null) === $lyP3Live && !str_contains((string) ($reply['draft']['source'] ?? '<Heading'), '<Heading') && ($reply['unpublishedChanges'] ?? null) === false
-    && $ly('/api/pages/p3/draft', ['source' => (string) $reply['draft']['source'] . "<Text>追記。</Text>\n", 'baseRevision' => $reply['draft']['revision']])[0] === 200, "the answer says its draft and version as they are after the move, and the editor saves on from it");
+$lyP3 = $lyFile('blog/p3/index.html');
+check($status === 200 && (string) $lyLiveSource('p3') === $lyPost('三つ目の記事') && substr_count($lyP3, '<h1') === 1 && str_contains($lyP3, "<div class=\"wge-blog-post-title\">\n"), 'a post published while the layout is on the site is kept as written, its title written once by PostTitle');
+check(($reply['unpublishedChanges'] ?? null) === false && $ly('/api/pages/p3/draft', ['source' => $lyPost('三つ目の記事') . "<Text>追記。</Text>\n", 'baseRevision' => 0])[0] === 200 && $lyRev('p3') === 1, 'and the editor saves on from the revision it had');
 check(str_contains($lyFile('about.html'), '<a href="blog/p3/">三つ目の記事</a>') && str_contains($lyFile('index.html'), 'blog/p3/') && str_contains($lyFile('blog/p1/index.html'), '<a href="../p3/">三つ目の記事</a>'), 'the pages and posts that list the latest posts list it at once');
 
 // A part the layouts name, published again: the pages and posts in them are written again.
@@ -3411,6 +3420,8 @@ check(str_contains($lyCatPage, '<h1 class="wge-heading">お知らせ</h1>') && s
 // A part the layouts name is in use: not deleted, not taken off the site.
 [$status, $reply] = $ly('/api/pages/part-sidebar/delete', []);
 check($status === 409 && ($reply['reason'] ?? null) === 'part-in-use' && in_array('レイアウト（記事）', array_column($reply['pages'], 'title'), true), 'a part a layout names is in use (the layout is listed)');
+[$status, $reply] = $ly('/api/pages/part-sidebar/undo-publish', ['versionId' => (int) $lyDb->query("SELECT published FROM pages WHERE id = 'part-sidebar'")->fetchColumn(), 'unpublish' => true]);
+check($status === 409 && ($reply['reason'] ?? null) === 'part-in-use', 'nor taken off the site');
 
 // The posts' layout taken off the site: the blog's own frame again, the moved title above the date.
 $lyLive = (int) $lyDb->query("SELECT published FROM pages WHERE id = 'part-post'")->fetchColumn();
