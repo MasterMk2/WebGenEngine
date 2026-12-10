@@ -45,6 +45,8 @@ final class Api
     private ?Taxonomy $taxonomy = null;
     /** What they are and which posts have them, read once until they change (termsNow). */
     private ?array $termsNow = null;
+    /** The old addresses' 301 lines as the last syncRedirects() left them (redirectLines), null before. */
+    private ?array $redirectLinesNow = null;
 
     public function __construct(
         private readonly PDO $db,
@@ -134,6 +136,12 @@ final class Api
          * such ways (GET /api/media is 405), and an upload's name is not read, as before.
          */
         private readonly ?Media $media = null,
+        /**
+         * Old addresses sent on to where their pages are now (redirects.md): from a WordPress import and
+         * from a published page's path that changed; the pages put at them written with the site's
+         * pages, and GET /api/redirects and POST /api/redirects/delete. Null: none, as before.
+         */
+        private readonly ?Redirects $redirects = null,
     ) {
         // A translation's language, its original and the original's version it was last published
         // from (i18n.md §2). Made only for a site with languages, so other databases stay as they were.
@@ -544,6 +552,53 @@ final class Api
             $head['analytics'] = Site::analyticsHead($this->analytics, $depth);
         }
         return $head;
+    }
+
+    // ------------------------------------------------------------ structured data (rendering.md §5.1)
+
+    /**
+     * What the site's top page ($top) says of itself for search engines: that it is the site's
+     * (WebSite; its name and address are the head's). Not in a past edition's folder (not the site's
+     * top). The renderer writes it only with the site's URL and name, and never with noindex.
+     *
+     * @return array<string, mixed>
+     */
+    private function siteData(bool $top): array
+    {
+        return $top && !$this->past ? ['structuredData' => ['type' => 'WebSite']] : [];
+    }
+
+    /**
+     * What a post of the blog says of itself for search engines (BlogPosting): its date, the time its
+     * live version was published when that is a later day than its date (in the site's time zone), and
+     * the way to the blog's contents ($blogUrl), as the post's own link back does. [] without the
+     * blog's URL or a date: the post as before.
+     *
+     * @return array<string, mixed>
+     */
+    private function postData(string $pageId, string $date, ?string $blogUrl): array
+    {
+        // Only values the renderer takes: a value it refuses would keep the post from being written.
+        $day = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        if ($this->blog === null || $this->blog->title() === '' || $blogUrl === null || preg_match('#^https?://[^\s"<>]+$#D', $blogUrl) !== 1 || $day === false || $day->format('Y-m-d') !== $date) {
+            return [];
+        }
+        $data = ['type' => 'BlogPosting', 'datePublished' => $date];
+        // When the live version was published: stored with it, so writing the post again (another post
+        // published, a header changed, --rebuild) never changes it. A post published the day it is
+        // dated, or before (dated ahead), says only its date.
+        $q = $this->db->prepare('SELECT v.at FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published WHERE p.id = ?');
+        $q->execute([$pageId]);
+        $at = $q->fetchColumn();
+        if ($at !== false && $at !== null) {
+            // The site's time zone; without publishing at a set time (Schedules.php not loaded), its default.
+            $when = (new \DateTimeImmutable('@' . intdiv((int) $at, 1000)))->setTimezone(new \DateTimeZone($this->schedules?->timeZone() ?? 'Asia/Tokyo'));
+            if ($when->format('Y-m-d') > $date) {
+                $data['dateModified'] = $when->format('Y-m-d\TH:i:sP');
+            }
+        }
+        $data['breadcrumb'] = [['name' => $this->blog->title(), 'url' => rtrim($blogUrl, '/') . '/']];
+        return ['structuredData' => $data];
     }
 
     /**
@@ -958,6 +1013,10 @@ final class Api
         if ($this->taxonomy() !== null && preg_match('#^/api/terms(?:/(\d{1,9})(?:/(delete))?)?$#D', $path, $m) === 1) {
             return $this->termsWay($method, isset($m[1]) ? (int) $m[1] : null, $m[2] ?? null, $body, $headers);
         }
+        // Old addresses sent on (redirects.md §5). Not here where none are kept: not found, as before.
+        if ($this->redirects() !== null && preg_match('#^/api/redirects(?:/(delete))?$#D', $path, $m) === 1) {
+            return $this->redirectsWay($method, $m[1] ?? null, $body, $headers);
+        }
         if (preg_match('#^/api/pages/(' . self::PAGE_ID . ')/([a-z-]+)(?:/(\d{1,9}))?$#D', $path, $m) !== 1) {
             return self::reply(404, ['ok' => false, 'reason' => 'not-found']);
         }
@@ -1074,6 +1133,10 @@ final class Api
                 $state = $store->load($source);
                 if ($meta !== null && $this->metaOf($pageId) === null) {
                     $this->setMeta($pageId, $meta['title'], $meta['date'] ?? '', $meta['description'] ?? '', $this->site !== null && !$post ? ($meta['path'] ?? null) : null);
+                    // A redirect from the path a new page takes stops now (redirects.md §2: the page first).
+                    if ($this->site !== null && !$post && isset($meta['path'])) {
+                        $this->syncRedirects();
+                    }
                 }
                 // A site's page opened without its title yet (the top page, opened directly) gets the
                 // fields filled as it is written now, so its title and path can be set in the editor.
@@ -1128,6 +1191,10 @@ final class Api
                     }
                 }
                 $this->writeBlog();
+                // A redirect from the path it takes stops now, before it is published there (redirects.md §2).
+                if ($path !== null) {
+                    $this->syncRedirects();
+                }
                 return self::reply(200, ['ok' => true, 'meta' => $this->metaOf($pageId)]);
             case 'publish':
                 // A request named: published only while the draft is the version asked for (review.md §3).
@@ -1162,6 +1229,8 @@ final class Api
                         $this->rewriteBlogPosts();
                     }
                     $this->writeBlog();
+                    // Its old address, and those that lead to it, go on to where it is now (redirects.md §2).
+                    $this->syncRedirects();
                 }
                 return $this->result($result);
             case 'undo-publish':
@@ -1181,6 +1250,7 @@ final class Api
                         $this->rewriteBlogPosts();
                     }
                     $this->writeBlog();
+                    $this->syncRedirects();
                 }
                 return $this->result($result);
             case 'delete':
@@ -1224,6 +1294,8 @@ final class Api
                 if ($published !== null) {
                     $this->writeSite($pageId, $published);
                     $this->writeBlog();
+                    // A category's or tag's page may be written or taken away now.
+                    $this->syncRedirects();
                 }
                 return self::reply(200, $result);
         }
@@ -1536,6 +1608,7 @@ final class Api
             $this->rewriteBlogPosts();
         }
         $this->writeBlog();
+        $this->syncRedirects();
         return ['ok' => true, 'version' => $result['version']['id']];
     }
 
@@ -2009,9 +2082,11 @@ final class Api
     /**
      * What taking a WordPress export in needs of this site (wp-import.md §2): its kind, every page's
      * id and the deleted ones', and the paths the site's pages take, counted as checkPathFree counts
-     * them (deleted ones too), so that what is made never takes an id or a path in use.
+     * them (deleted ones too), so that what is made never takes an id or a path in use. With the site's
+     * name, the blog's title, the site's address and languages, which a theme's header and footer say
+     * (theme-import.md §11; read here, as /api/ping would publish what is due).
      *
-     * @return array{site: bool, blog: bool, edition: bool, ids: list<string>, deleted: list<string>, paths: array<string, string>}
+     * @return array{site: bool, blog: bool, edition: bool, ids: list<string>, deleted: list<string>, paths: array<string, string>, siteName: string, blogTitle: string, siteUrl: ?string, langs: list<string>|null}
      */
     public function forImport(): array
     {
@@ -2029,6 +2104,10 @@ final class Api
             'ids' => $ids,
             'deleted' => array_map('strval', $this->db->query('SELECT id FROM deleted_pages ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)),
             'paths' => $paths,
+            'siteName' => $this->site?->name() ?? '',
+            'blogTitle' => $this->blog?->title() ?? '',
+            'siteUrl' => $this->siteUrl,
+            'langs' => $this->langs(),
         ];
     }
 
@@ -2098,6 +2177,324 @@ final class Api
         ]];
     }
 
+    // ------------------------------------------------------------ old addresses sent on (redirects.md)
+
+    /**
+     * The old addresses sent on: a site's or a blog's, where the entry keeps them; null elsewhere (as
+     * before), and where the server keeps editions (redirects.md §6: their folders a switch moves).
+     */
+    public function redirects(): ?Redirects
+    {
+        return $this->redirectsStopped() ? null : $this->redirectsKept();
+    }
+
+    /** The table as it is, editions' too: where they are stopped, what was put before is still taken away. */
+    private function redirectsKept(): ?Redirects
+    {
+        return $this->site !== null || $this->blog !== null ? $this->redirects : null;
+    }
+
+    /** Where the server keeps editions (editions.md): none goes out, and no page's path that changes adds one. */
+    private function redirectsStopped(): bool
+    {
+        return $this->edition !== null || $this->past || $this->reserved !== [];
+    }
+
+    /**
+     * Where each old address goes now, decided here only, for both ways it is sent on (redirects.md
+     * §2): the 301 lines of the site's .htaccess and the pages put at the old addresses. One goes out
+     * while what it leads to is published at another address, and the old address is no page, file
+     * or folder of the site's own: a page's path (published or not, deleted ones too), a file WGE
+     * wrote, a folder WGE keeps (media/, blog/, _wge/, a past edition's, the editor's), or a file put
+     * there by someone else (or a link on the way). A 301 goes on ahead of the files, so one left for
+     * an address a page has now would hide the page. The limits count in the order of the addresses.
+     *
+     * @return array{all: array<string, array<string, mixed>>, rows: list<array<string, mixed>>, lines: list<array{0: string, 1: string}>, stubs: array<string, array{from: string, html: string, sha: string}>}
+     */
+    private function redirectPlan(): array
+    {
+        $redirects = $this->redirectsKept();
+        $all = $redirects?->all() ?? [];
+        $plan = ['all' => $all, 'rows' => [], 'lines' => [], 'stubs' => []];
+        if ($redirects === null || $all === []) {
+            return $plan;
+        }
+        $ledger = [];
+        foreach ($this->db->query('SELECT path, page FROM site_files ORDER BY path')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $ledger[(string) $r['path']] = (string) $r['page'];
+        }
+        $ours = $redirects->stubPaths();
+        $site = $this->forImport();
+        $ids = array_fill_keys($site['ids'], true);
+        $targets = $this->redirectTargets($all, $ledger);
+        $root = Site::rootOf($this->siteUrl);
+        foreach ($all as $from => $row) {
+            $target = $targets[$row['kind'] . ':' . $row['id']] ?? ['address' => null, 'title' => null];
+            $address = $target['address'];
+            $stub = Redirects::stubOf($from);
+            $state = match (true) {
+                $this->redirectsStopped() => 'edition',
+                $address === null => 'not-live',
+                '/' . $address === $from => 'same',
+                default => $this->redirectConflict($from, $stub, $ledger, $ours, $site['paths'], $ids) ?? 'active',
+            };
+            $why = [];
+            $line = false;
+            $page = false;
+            if ($state === 'active') {
+                $why['line'] = match (true) {
+                    $root === null => 'no-site-url',
+                    !Redirects::lineable($from) || !Redirects::lineable('/' . $address) => 'not-ascii',
+                    count($plan['lines']) >= Redirects::MAX_LINES => 'too-many',
+                    default => null,
+                };
+                if ($why['line'] === null) {
+                    $plan['lines'][] = [$root . substr($from, 1), $root . $address];
+                    $line = true;
+                }
+                $why['page'] = match (true) {
+                    $stub === null => 'not-a-page',
+                    count($plan['stubs']) >= Redirects::MAX_PAGES => 'too-many',
+                    default => null,
+                };
+                if ($why['page'] === null) {
+                    $html = Redirects::page($stub, $address, $this->siteUrl);
+                    $plan['stubs'][$stub] = ['from' => $from, 'html' => $html, 'sha' => hash('sha256', $html)];
+                    $page = true;
+                }
+                $state = $line || $page ? 'active' : 'none';
+            }
+            // Why one goes without a 301 line ("lineWhy") or without a page ("pageWhy").
+            $plan['rows'][] = ['from' => $from, 'to' => $address === null ? null : '/' . $address, 'kind' => $row['kind'], 'id' => $row['id'], 'title' => $target['title'],
+                'origin' => $row['origin'], 'run' => $row['run'], 'at' => $row['at'], 'state' => $state, 'line' => $line, 'page' => $page]
+                + (isset($why['line']) ? ['lineWhy' => $why['line']] : []) + (isset($why['page']) ? ['pageWhy' => $why['page']] : []);
+        }
+        return $plan;
+    }
+
+    /**
+     * What each redirect leads to, by "kind:id": its address from the site's root while it is
+     * published ("" for the top, "about/", "blog/<id>/", "blog/category/<slug>/"), else null, and
+     * its title or name (null when it is no more).
+     *
+     * @param array<string, array<string, mixed>> $all
+     * @param array<string, string> $ledger
+     * @return array<string, array{address: string|null, title: string|null}>
+     */
+    private function redirectTargets(array $all, array $ledger): array
+    {
+        $live = array_fill_keys(array_map('strval', $this->db->query('SELECT id FROM pages WHERE published IS NOT NULL AND id NOT IN (SELECT id FROM deleted_pages)')->fetchAll(PDO::FETCH_COLUMN)), true);
+        $titles = [];
+        foreach ($this->db->query('SELECT id, title FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $titles[(string) $r['id']] = $r['title'] === null ? null : (string) $r['title'];
+        }
+        // Each page's file where it is now, the first by path (as livePath).
+        $written = [];
+        foreach ($ledger as $path => $page) {
+            if ($page !== '' && !isset($written[$page])) {
+                $written[$page] = $path;
+            }
+        }
+        $here = array_fill_keys(array_map('strval', $this->db->query('SELECT id FROM pages')->fetchAll(PDO::FETCH_COLUMN)), true);
+        $terms = $this->termsNow()['byId'];
+        $base = $this->withBlog() ? 'blog/' : '';
+        $out = [];
+        foreach ($all as $row) {
+            $key = $row['kind'] . ':' . $row['id'];
+            if (isset($out[$key])) {
+                continue;
+            }
+            $id = $row['id'];
+            if ($row['kind'] === 'term') {
+                $t = $terms[(int) $id] ?? null;
+                $address = $t === null ? null : $base . self::termAddress($t);
+                $out[$key] = ['address' => $address !== null && ($ledger[$address . 'index.html'] ?? null) === '' ? $address : null, 'title' => $t === null ? null : (string) $t['name']];
+                continue;
+            }
+            $address = null;
+            if (isset($live[$id]) && !$this->isPart($id) && !$this->isNotFoundId($id) && !$this->isEntryId($id)) {
+                if ($this->site === null) {
+                    // A blog on its own: its posts at <id>/, its contents page the site's top.
+                    $address = $id === 'top' ? null : $id . '/';
+                } elseif ($this->isPost($id)) {
+                    // A past edition's posts went with the live site (editions.md §9.1).
+                    $address = $this->past ? null : 'blog/' . $id . '/';
+                } elseif (isset($written[$id])) {
+                    $address = Site::addressOf($written[$id]);
+                }
+            }
+            $out[$key] = ['address' => $address, 'title' => isset($here[$id]) ? ($titles[$id] ?? self::TITLES[$id] ?? $id) : null];
+        }
+        return $out;
+    }
+
+    /**
+     * Why the old address $from goes nowhere, or null: "editor" (under the editor's folder),
+     * "reserved" (a folder or file WGE keeps), "page" (a page's path or file, or a post's folder),
+     * "file" (a file WGE wrote for itself), "occupied" (a file or folder someone else put, or a link
+     * on the way). $stub is the page put there (Redirects::stubOf), or null where only a 301 goes.
+     *
+     * @param array<string, string> $ledger
+     * @param array<string, string> $ours the pages put at old addresses now
+     * @param array<string, string> $pagePaths
+     * @param array<string, true> $ids
+     */
+    private function redirectConflict(string $from, ?string $stub, array $ledger, array $ours, array $pagePaths, array $ids): ?string
+    {
+        $file = $stub ?? substr($from, 1);
+        $names = explode('/', rtrim($file, '/'));
+        foreach ($this->redirects?->editorFolders() ?? [] as $folder) {
+            if ($file === $folder || str_starts_with($file, $folder . '/')) {
+                return 'editor';
+            }
+        }
+        $kept = ['media', '_wge', ...$this->reserved, ...($this->withBlog() ? ['blog'] : []), ...($this->site === null ? array_values(Taxonomy::FOLDERS) : [])];
+        if (in_array($names[0], $kept, true) || in_array($file, ['index.html', 'style.css', 'sitemap.xml', 'feed.xml', Site::NOT_FOUND_PATH], true)) {
+            return 'reserved';
+        }
+        // A blog on its own writes each post in a folder of its id.
+        if (isset($pagePaths[$file]) || ($this->site === null && isset($ids[$names[0]]))) {
+            return 'page';
+        }
+        if (isset($ledger[$file])) {
+            if ($ledger[$file] !== '') {
+                return 'page';
+            }
+            if (!isset($ours[$file])) {
+                return 'file';
+            }
+        }
+        $at = $this->siteDir;
+        foreach ($names as $i => $name) {
+            $at .= '/' . $name;
+            if (is_link($at)) {
+                return 'occupied';
+            }
+            // The page put there is the redirects' while the ledger says it is WGE's too.
+            if ($i < count($names) - 1 ? (file_exists($at) && !is_dir($at)) : (file_exists($at) && !(isset($ours[$file]) && ($ledger[$file] ?? null) === '' && is_file($at)))) {
+                return 'occupied';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Writes the pages put at old addresses as redirectPlan() says, and takes away those no longer
+     * wanted (in the ledger as WGE's, page ""): after a page is published or taken back, the site
+     * written again, categories and tags changed, an import, a redirect deleted. A page there now
+     * as it would be written is left as it is. The 301 lines are kept for redirectLines().
+     */
+    public function syncRedirects(): void
+    {
+        $redirects = $this->redirectsKept();
+        if ($redirects === null || !$redirects->exists()) {
+            $this->redirectLinesNow = [];
+            return;
+        }
+        $plan = $this->redirectPlan();
+        $wanted = [];
+        foreach ($plan['stubs'] as $path => $s) {
+            $wanted[$s['from']] = $path;
+        }
+        $set = [];
+        foreach ($plan['all'] as $from => $row) {
+            if ($row['stub'] !== null && ($wanted[$from] ?? null) !== $row['stub']) {
+                $this->dropStub($row['stub'], $row['sha']);
+                $set[$from] = [null, null];
+            }
+        }
+        foreach ($plan['stubs'] as $path => $s) {
+            $row = $plan['all'][$s['from']];
+            if ($row['stub'] === $path && $row['sha'] === $s['sha'] && is_file($this->siteDir . '/' . $path)) {
+                continue;
+            }
+            $set[$s['from']] = $this->writeOwned($path, '', $s['html']) ? [$path, $s['sha']] : [null, null];
+        }
+        if ($set !== []) {
+            $this->inOneWrite(static function () use ($redirects, $set): void {
+                $redirects->setStubs($set);
+            });
+        }
+        $this->redirectLinesNow = $plan['lines'];
+    }
+
+    /**
+     * Takes away a page put at an old address: its file only while it is as it was put (its SHA-256;
+     * a blog writes its posts and its categories' pages without the ledger, and may have written one
+     * there since), its row of the ledger while it is WGE's page "" (another file is never touched).
+     */
+    private function dropStub(string $path, ?string $sha): void
+    {
+        $q = $this->db->prepare('SELECT page FROM site_files WHERE path = ?');
+        $q->execute([$path]);
+        if ($q->fetchColumn() !== '') {
+            return;
+        }
+        $file = $this->siteDir . '/' . $path;
+        if ($sha !== null && is_file($file) && !is_link($file) && hash_equals($sha, (string) hash_file('sha256', $file))) {
+            $this->removeOwned($path);
+            return;
+        }
+        $this->db->prepare("DELETE FROM site_files WHERE path = ? AND page = ''")->execute([$path]);
+    }
+
+    /**
+     * The old addresses' 301 lines for the site's .htaccess (Htaccess::site), each [from, to] from the
+     * host's root: as the last syncRedirects() left them, else as they are now. None without a site's
+     * address whose folders are plain names (Site::rootOf), as the page for addresses not found.
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    public function redirectLines(): array
+    {
+        return $this->redirectLinesNow ??= $this->redirectPlan()['lines'];
+    }
+
+    /**
+     * GET /api/redirects lists them, each with where it goes now and whether it is sent on (by a 301,
+     * by a page, or why not); POST /api/redirects/delete takes those named ({"from": [...]}) away with
+     * their pages (redirects.md §5).
+     */
+    private function redirectsWay(string $method, ?string $action, string $body, array $headers): array
+    {
+        if ($action === null && $method === 'GET') {
+            $rows = $this->redirectPlan()['rows'];
+            usort($rows, static fn (array $a, array $b): int => [$b['at'], $a['from']] <=> [$a['at'], $b['from']]);
+            $count = static fn (\Closure $is): int => count(array_filter($rows, $is));
+            return self::reply(200, ['ok' => true, 'redirects' => $rows, 'counts' => [
+                'total' => count($rows),
+                'active' => $count(static fn (array $r): bool => $r['state'] === 'active'),
+                'lines' => $count(static fn (array $r): bool => $r['line']),
+                'pages' => $count(static fn (array $r): bool => $r['page']),
+                // Past a limit: by a page only, or by a 301 only (redirects.md §8).
+                'linesOver' => $count(static fn (array $r): bool => ($r['lineWhy'] ?? null) === 'too-many'),
+                'pagesOver' => $count(static fn (array $r): bool => ($r['pageWhy'] ?? null) === 'too-many'),
+            ], 'limits' => ['rows' => Redirects::MAX_ROWS, 'lines' => Redirects::MAX_LINES, 'pages' => Redirects::MAX_PAGES]]);
+        }
+        if ($action !== 'delete' || $method !== 'POST') {
+            return self::reply(405, ['ok' => false, 'reason' => 'method']);
+        }
+        [$problem, $input] = self::postInput($body, $headers);
+        if ($problem !== null) {
+            return $problem;
+        }
+        $froms = $input['from'] ?? null;
+        if (!is_array($froms) || !array_is_list($froms) || $froms === [] || count($froms) > Redirects::MAX_ROWS || array_filter($froms, 'is_string') !== $froms) {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        $gone = [];
+        $this->inOneWrite(function () use ($froms, &$gone): void {
+            $gone = $this->redirects->delete($froms);
+        });
+        foreach ($gone as $row) {
+            if ($row['stub'] !== null) {
+                $this->dropStub($row['stub'], $row['sha']);
+            }
+        }
+        $this->syncRedirects();
+        return self::reply(200, ['ok' => true, 'deleted' => count($gone)]);
+    }
+
     // ------------------------------------------------------------ a site's paths (site.md §3, §4)
 
     /** Where a site's page is written when it is next published. */
@@ -2155,14 +2552,15 @@ final class Api
     }
 
     // A file may be written when the list says it is $owner's, or when nothing is there (nor a file
-    // where one of its folders would be).
+    // where one of its folders would be). A page of the site's goes over a page put at an old address
+    // (redirects.md §2: the site's own page comes first; the redirect stops).
     private function mayWrite(string $path, string $owner): bool
     {
         $q = $this->db->prepare('SELECT page FROM site_files WHERE path = ?');
         $q->execute([$path]);
         $listed = $q->fetchColumn();
         if ($listed !== false) {
-            return (string) $listed === $owner;
+            return (string) $listed === $owner || ($owner !== '' && (string) $listed === '' && ($this->redirects?->isStub($path) ?? false));
         }
         $file = $this->siteDir . '/' . $path;
         if (file_exists($file) || is_link($file)) {
@@ -2187,6 +2585,10 @@ final class Api
         $this->db->prepare('INSERT OR REPLACE INTO site_files (path, page) VALUES (?, ?)')->execute([$path, $owner]);
         // The page a switch put there, if any, is written over: it is no longer kept.
         $this->moved?->written($path);
+        // So is a page put at an old address, by a page of the site's.
+        if ($owner !== '') {
+            $this->redirects?->stubTaken($path);
+        }
         return true;
     }
 
@@ -2419,7 +2821,9 @@ final class Api
             $doc = $this->format->parse($source);
             // Only a blog has parts here: its posts are one folder down (only the published versions go in).
             $depth = $pageId === 'top' ? 0 : 1;
-            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null)), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
+            // A blog's post says so for search engines (rendering.md §5.1); a page that is no blog's, nothing.
+            $data = $this->blog !== null && $pageId !== 'top' ? $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->siteUrl) : [];
+            $html = $this->formsIn($this->renderer, $pageId)->renderPage($doc, $title, 'ja', $pageId === 'top' ? 'style.css' : '../style.css', false, $this->robots($this->pageHead($pageId, $doc, $meta['description'] ?? '', $this->siteUrl) + $this->googleHead($depth, $pageId === 'top' && $this->blog === null) + $data), $this->blog !== null ? $this->partOf(Site::HEADER, $depth) : null, $this->blog !== null ? $this->partOf(Site::FOOTER, $depth) : null);
             // A post carries its date and the way back to the contents (blog.md §7), and its
             // categories and tags (taxonomy.md §5.2).
             if ($this->blog !== null && $pageId !== 'top' && is_string($meta['date'] ?? null)) {
@@ -2458,7 +2862,7 @@ final class Api
             $header = $this->partOf(Site::HEADER, 2);
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
-            $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false)), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
+            $html = $this->formsIn($this->rendererAt(2), $pageId)->renderPage($doc, $title, 'ja', '../style.css', false, $this->robots($this->postHead($pageId, $doc, $meta['description'] ?? '') + $this->googleHead(2, false) + $this->postData($pageId, (string) ($meta['date'] ?? ''), $this->blogUrl())), $header, $footer, $this->pageScripts($doc, 2, $header, $footer));
             if (is_string($meta['date'] ?? null) && $meta['date'] !== '') {
                 [$newer, $older] = $this->neighboursOf($pageId);
                 $html = $this->blog->framePost($html, $meta['date'], $newer, $older, $this->frameTerms($pageId));
@@ -2630,8 +3034,9 @@ final class Api
             // Not for search engines nor sharing: no address of its own, said noindex (site.md §11).
             $icon = $notFound ? $this->site->iconAt($depth) : null;
             $head = $notFound ? ['robots' => 'noindex', 'description' => $meta['description'] ?? ''] + ($icon === null ? [] : ['icon' => $icon]) : $this->siteHead($path, $doc, $meta['description'] ?? '', $lang);
-            // Search Console's token on the site's top page; Google Analytics on each (analytics.md).
-            $head += $this->googleHead($depth, !$notFound && $path === 'index.html');
+            // Search Console's token on the site's top page; Google Analytics on each (analytics.md). The
+            // top page says it is the site's for search engines (rendering.md §5.1).
+            $head += $this->googleHead($depth, !$notFound && $path === 'index.html') + $this->siteData(!$notFound && $path === 'index.html');
             if ($lang !== null && !$notFound) {
                 $pair = $this->livePair($pageId, $path);
                 $renderer = $renderer->withLangSwitch(fn (string $indent, array $props = []): ?string => $this->langSwitch($pair, $lang, $depth, $indent, $props));
@@ -2653,6 +3058,25 @@ final class Api
         }
         if ($live !== null && $live !== $path) {
             $this->removeOwned($live);
+            $this->movedFrom($pageId, $live, $path);
+        }
+    }
+
+    /**
+     * A published page went from $live to $path (site.md §3): its old address goes on to it
+     * (redirects.md §2), and one from its new address to itself, kept from before, goes. The page
+     * for addresses not found never moves (§11); a site's top page at index.html is the site's own address.
+     */
+    private function movedFrom(string $pageId, string $live, string $path): void
+    {
+        $redirects = $this->redirects();
+        if ($redirects === null || $this->isNotFoundId($pageId)) {
+            return;
+        }
+        $redirects->dropSelf('/' . Site::addressOf($path), 'page', $pageId);
+        [$from] = Redirects::fromPath('/' . Site::addressOf($live));
+        if ($from !== null) {
+            $redirects->add([['from' => $from, 'kind' => 'page', 'id' => $pageId]], 'moved', null, $this->nowMs());
         }
     }
 
@@ -2847,6 +3271,15 @@ final class Api
      */
     public function rebuildSite(): array
     {
+        $ids = $this->rebuildPages();
+        // The pages put at old addresses as the site is now (redirects.md §2).
+        $this->syncRedirects();
+        return $ids;
+    }
+
+    /** @return list<string> */
+    private function rebuildPages(): array
+    {
         // A site of pages: each page WGE wrote, again where it is, with style.css (only files in
         // the ledger are touched, site.md §4). The plugins' scripts first, as the pages load them,
         // copied again even if this request did already. The categories and tags as they are now
@@ -2915,8 +3348,9 @@ final class Api
             }
             // A blog alone's contents page is the site's top page (analytics.md). With no post published
             // it is written as before (it says there is none yet), and so is nothing of Google's: the site
-            // stays one where nothing was published (site-settings.md §3.2).
-            $files = $this->blog->files($posts, $header, $footer, ($icon === null ? [] : ['icon' => $icon]) + ($posts === [] ? [] : $this->googleHead($depth, !$this->withBlog())), $scripts, $categories);
+            // stays one where nothing was published (site-settings.md §3.2). As the top page, it also says it
+            // is the site's for search engines (rendering.md §5.1).
+            $files = $this->blog->files($posts, $header, $footer, ($icon === null ? [] : ['icon' => $icon]) + ($posts === [] ? [] : $this->googleHead($depth, !$this->withBlog()) + $this->siteData(!$this->withBlog())), $scripts, $categories);
         } catch (SourceError | RenderError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
             return;
@@ -3072,11 +3506,17 @@ final class Api
     {
         $out = [];
         $q = $this->db->prepare("SELECT path FROM site_files WHERE page = '' AND substr(path, 1, ?) = ? ORDER BY path");
+        // Not the pages put at a WordPress site's old addresses of its categories (/category/<slug>/ in
+        // a site whose blog is in blog/, redirects.md §2): those are the redirects', never taken away here.
+        $stubs = $this->redirects?->stubPaths() ?? [];
         foreach ($base === null ? ['', 'blog/'] : [$base] as $b) {
             foreach (Taxonomy::FOLDERS as $folder) {
                 $prefix = $b . $folder . '/';
                 $q->execute([strlen($prefix), $prefix]);
                 foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $path) {
+                    if (isset($stubs[(string) $path])) {
+                        continue;
+                    }
                     $out[] = (string) $path;
                 }
             }
@@ -3255,6 +3695,7 @@ final class Api
             // Its name is in the posts that have it; its page and the list of categories change.
             $this->rewriteBlogPosts();
             $this->writeBlog();
+            $this->syncRedirects();
         }
         return self::reply(200, isset($result['term']) ? ['ok' => true, 'term' => $this->termOut($result['term'])] : $result);
     }

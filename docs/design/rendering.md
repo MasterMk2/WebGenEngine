@@ -120,6 +120,7 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 | `robots`（2026-12-04） | `noindex` だけ | `<meta name="robots" content="noindex, nofollow">`。`head` の行の最初（`<title>` のすぐ後ろ。`url` が無くても書く）。準備中のエディションのページ（editions.md §5） |
 | `verification`（2026-12-09） | 英数字と `-` `_` の 43 文字 | `<meta name="google-site-verification" content="…">`。`head` の行の最後（アイコンの後ろ。`url` が無くても書く）。Search Console の所有権の確認。サーバーはサイトのトップにだけ渡す（analytics.md §3.1） |
 | `analytics`（2026-12-09） | `{id, src, integrity}` だけ。`id` は `G-` と大文字の英数字 4〜20 文字、`src` は `(../)*_wge/analytics.js?v=<16 桁の 16 進>`（`../` は 4 つまで）かホストの根からサイトのフォルダを通る形（`/fest/_wge/analytics.js?v=…`。プラグインのスクリプトと同じ決まり）、`integrity` は `sha384-` と base64 の 64 文字 | `<head>` の最後（サイトの CSS とプラグインのスクリプトの後ろ）に `<script async src="https://www.googletagmanager.com/gtag/js?id=…"></script>` と `<script src="…" integrity="…" defer></script>`。ページの中にスクリプトは書かない。プラグインの CSP があれば、その `script-src` に決まった値を足す（§7.9）。Google アナリティクス（analytics.md §3.2） |
+| `structuredData`（2026-12-11） | `{"type": "WebSite"}` か `{"type": "BlogPosting", "datePublished", "dateModified"（任意）, "breadcrumb"（任意）}`（§5.1） | `<script type="application/ld+json">` を 1 項目 1 行。`twitter:card` のすぐ後ろ（アイコンの前）。`url` が無いとき、`robots` があるときは書かない。構造化データ（§5.1） |
 
 値の誤りと知らない項目は `RenderError`（`E_HEAD`、key は `head.<項目>`）。調べる順は表の順、そのあと知らない項目。`null` は渡さなかったのと同じ。`scripts`（§7.9）は `head` より先に調べる（`head.analytics` があれば、その値が正しいかを見る前に、CSP に足せるかを見る）。
 
@@ -128,6 +129,88 @@ PHP の `renderPage($doc, $title, $lang = 'ja', $stylesheetHref = 'style.css', $
 `renderFragment` も同じ `trustRaw` を受け取る（PHP は `renderFragment($doc, $indent = '', $trustRaw = false)`、JS は `renderFragment(doc, indent, { trustRaw })`）。`trustRaw` が真のときだけ Html の中身をそのまま出し、それ以外は無害化する（§7）。
 
 JS の `renderFragment(doc, indent, { annotate: true })` は、エディタのプレビュー専用の書き出し（`editor.md` §4）。各部品に `data-wge-path` を付け、Html の中身を出さずに枠にする。PHP 版にはない。公開ページでは使わない。
+
+## 5.1 構造化データ（JSON-LD。2026-12-11）
+
+要件 §4 の SEO の残り。検索エンジンに、そのページが何か（サイトのトップか、ブログの記事か）を伝える。`head.structuredData`（§5 の表）を渡さなければ、出力は前と 1 バイトも変わらない。
+
+### 5.1.1 書き出し器
+
+`head.structuredData` には、種類と、`head` にまだ無い値（日付とパンくず）だけを渡す。題名・URL・説明文・画像・サイトの名前・言語は、書き出し器が `title`・`head`・`lang` から取る。サーバーが作った JSON の文字列は受け取らない。
+
+| 種類 | 渡す値 | 書く JSON（鍵はこの順） |
+|---|---|---|
+| `WebSite` | `type` だけ | `@context`・`@type`・`name`（`head.siteName`）・`url`（`head.url`）・`inLanguage`（`lang`） |
+| `BlogPosting` | `type`、`datePublished`、`dateModified`（任意）、`breadcrumb`（任意） | `@context`・`@type`・`headline`（`title`）・`description`（空でなければ）・`image`（あれば）・`datePublished`・`dateModified`（あれば）・`inLanguage`・`url` |
+| （`breadcrumb` があるとき、もう 1 行） | — | `BreadcrumbList`。`itemListElement` は `breadcrumb` の各項目と、最後にそのページ自身（`title`・`url`）。各項目は `@type`（`ListItem`）・`position`（1 から）・`name`・`item` |
+
+- 値の検査（誤りは `E_HEAD`、key は `head.structuredData`。`head` の中では `analytics` のあと、知らない項目の前に調べる）
+  - オブジェクトで、`type` が `WebSite` か `BlogPosting`。`WebSite` はほかの鍵を持たない。`BlogPosting` は表の鍵だけ（`author` なども断る）
+  - `datePublished`・`dateModified` は、日付（`2026-11-24`）か、時差の付いた時刻（`2026-12-11T10:02:03+09:00`・`…Z`）。月は 01〜12、日は 01〜31。時差の無い時刻、`/` 区切り、末尾の改行は断る
+  - `breadcrumb` は 1〜8 項目の並び。各項目は `name`（空でない文字列）と `url`（`http(s)://` の絶対 URL。§5 の `url` と同じ形）の 2 つだけ
+  - `null` は渡さなかったのと同じ
+- 書かないとき（値の検査はする）: `url` が無い（共有の印と同じ。`WGE_SITE_URL` が無いサイト）、`robots` がある（検索エンジン向けでないページ）、`WebSite` で `siteName` が無いか空
+- 置く場所: `twitter:card` のすぐ後ろ。アイコン・Search Console の印・スタイルシート・スクリプトより前。§5 の「アイコンは `head` の行の最後」「Search Console の印はアイコンの後ろ」はそのまま
+- JSON は書き出し器が自分で書く（`JSON.stringify`・`json_encode` は使わない）。JS と PHP で同じバイトにするため。PHP の `json_encode` は既定で `/` を `\/` にし、`JSON_UNESCAPED_UNICODE` でも U+2028・U+2029 を `\u` にする。JS の `JSON.stringify` はどちらもそのまま書く
+  - 値はすべて文字列。数は `position` だけで、並びの番号から作る
+  - `"` は `\"`、`\` は `\\`。U+0000〜U+001F、`<`・`>`・`&`、U+2028・U+2029 は `\u` と小文字の 16 進 4 桁（`<`）。`/` と、ほかの文字（日本語・絵文字）はそのまま
+  - `<` を必ず `<` にするので、値に `</script>`・`<!--`・`<script` が入っても、スクリプトを閉じることもコメントを開くこともない。改行も `\u000a` になるので 1 行に収まる
+- プラグインの CSP（§7.9）は変えない。`application/ld+json` は実行されないデータの塊で、`script-src` の対象にならない（下の「確かめたこと」）
+
+### 5.1.2 サーバー（どのページに何を書くか）
+
+| ページ | 書くもの |
+|---|---|
+| サイトのトップ: サイトの形の `index.html`、ブログだけの形の記事一覧（記事を 1 件以上公開しているとき。Search Console の印と同じ決まり、analytics.md） | `WebSite`。名前はサイトの名前（ページの言語の名前、i18n.md §1）。ブログだけの形ではブログの名前 |
+| ブログの記事（ブログだけの形・サイトの中のブログ） | `BlogPosting` と `BreadcrumbList`（ブログの記事一覧 → 記事） |
+| そのほか: サイトのほかのページ、英語などのトップ（`en/index.html`）、サイトの中のブログの記事一覧、カテゴリー・タグの記事一覧、見つからないときのページ、フォームの送信後のページ、ブログでもサイトでもない形のページ | 書かない |
+
+- `WGE_SITE_URL` が無いと書かない（書き出し器が `url` の無い `head` では書かない）
+- 準備中・検索避けだけ・非公開のエディション（`noindex`、editions.md §5）は書かない（`robots` があるため）。過去のエディションのフォルダのトップには `WebSite` を書かない（サイトのトップではない。Search Console の印と同じ）
+- `datePublished`: 記事の日付（`page_meta.date`）。WGE は日付しか持っていないので、日付だけを書く
+- `dateModified`: 公開中の版が公開された時刻（`versions.at`）を、サイトの時刻帯（`Schedules`。無ければ Asia/Tokyo）で `2026-12-13T10:00:01+09:00` の形にしたもの。その日付が記事の日付より後のときだけ書く
+  - 書き出した時刻ではない。ほかの記事の公開（前後の記事が変わる）・共通の部分の公開・`--rebuild` で記事は書き直されるが、この値は変わらない
+  - 公開の切り替え（editions.md）で記事が別のデータベースへ移っても変わらない。`EditionSwitch.php` は記事の `versions` の行を `at` と `id` ごと写す（読んで確かめた。試験では見ていない）
+  - 記事の日付の日に公開したもの、先の日付の記事は、日付だけ
+  - 題名・日付・説明文だけの変更（`meta`）では変わらない。版が増えないため
+  - WordPress からインポートした記事は、インポートで公開した時刻になる（WordPress のインポートも、記事の更新日時を取り込んだ時刻にする）
+- `breadcrumb`: ブログの名前と、ブログの記事一覧の URL（ブログだけの形はサイトの URL、サイトの中のブログは `<サイト>/blog/`）。記事の上の「‹ ブログの名前」のリンクと同じ
+- サーバーは、書き出し器が断る値を渡さない（断られると、その記事は書き出されない）。日付が実在しない・ブログの名前が空・URL の形が違うときは、何も渡さない
+
+### 5.1.3 決めたことと、持ち主の判断を待つこと
+
+- **著者（`author`）は書かない。** WGE は公開用の著者名を持っていない。アカウントの名前はログイン用で、公開してよい名前とは限らない。Google の記事の構造化データでは推奨で、必須ではない。公開用の名前（記事ごとかサイトで 1 つか）を設定に足すかは、持ち主の判断
+- **`publisher` と `Organization` は書かない。** サイトの名前は運営者の名前とは限らず、団体か個人かも WGE は知らない。サイトのアイコンは、ロゴに求められる大きさ（Google の説明では 112×112px 以上）を満たすとも限らない。Google の記事の構造化データの推奨の項目の表に `publisher` は無い（著者の欄に発行元の名前を入れず `publisher` を使う、という注意の中に出てくるだけ）。運営者の名前・種類（団体か個人か）・ロゴを設定に足すなら、そのとき `publisher`・`Organization` を書く（持ち主の判断）
+- **`datePublished` は日付だけにした。** Google は時差（タイムゾーン）を付けることを勧めていて、無ければ Googlebot の時刻帯で読む。WGE は記事の時刻を持っていないので、作った時刻（フィードと同じサイトの時刻帯の 0 時）は書かず、記事の上の `<time datetime>` と同じ日付だけにした。0 時の時刻で書くかは持ち主の判断
+- Google の説明（記事・サイト名・組織の構造化データ）は 2026-12-11 に読み直した。記事は必須の項目が無く、推奨は `author`・`dateModified`・`datePublished`・`headline`・`image`。サイト名は `WebSite` の `name`・`url` をトップに置き、サブディレクトリでは読まない
+- **パンくずは記事にだけ付ける（ブログの記事一覧 → 記事の 2 段）。** 記事の上に見えているパンくずと同じ。パソコンの検索結果では、アドレスの `20261124-a1b2` の代わりにブログの名前が出うる。カテゴリー・タグの記事一覧と、フォルダの下のサイトのページには付けていない
+- **`WebSite` はサイトのトップだけ。** Google はサイトの名前をドメインかサブドメインのトップでだけ読む。英語のトップには付けない。サイトの URL がフォルダ（`https://host.example/fest/`）でも書く（読まれないだけで、害はない）
+- **前の版に戻すとき**: 変えたのは書き出しの `head` だけで、データベースは変えていない。前の版で `--rebuild` すれば、JSON-LD の行が消えて前の出力に戻る
+
+### 5.1.4 出力が変わるもの
+
+- `WGE_SITE_URL` が無いサイト: 1 バイトも変わらない
+- `WGE_SITE_URL` があるサイト: 次の公開か `--rebuild` で、サイトのトップに 1 行、ブログの記事に 2 行（どちらも `twitter:card` の後ろ）増える。ほかのページは変わらない。記事をまだ公開していないブログだけの形の記事一覧も変わらない
+- エディタの画面とプレビューは変わらない（プレビューは `renderFragment` で、`head` を書かない）
+
+### 5.1.5 確かめたこと
+
+- 共通テストデータ 34 件（出力 10 件、断る 24 件）: サイトのトップ、英語のトップ、すべての値に `</script>`・`<!--`・`-->`・`&`・`"`・`\`・`/`・タブ・改行・U+0001・U+2028・U+2029・絵文字を入れた記事とパンくず、日付だけの記事、時差付きの時刻と `Z`、8 段のパンくず、`url` 無し・`robots` あり・名前無し・`null` で書かないこと、断る値 22 通りと調べる順 2 件。JS（Node 22）と PHP 8.3.36 で全 556 件が通過
+- 出力の JSON-LD 9 個を `JSON.parse` で読み戻し、渡した値と同じになること、`<`・`>`・`&`・改行・U+2028・U+2029 がそのまま残っていないこと（一時の確かめ。リポジトリには入れていない）
+- サーバー（PHP 8.3.36）: `test.php` 1354 件（部 19 に 3 件、部 24 に 14 件を足した）。部 24 は、ブログだけの形で、日付の日に公開した記事（日付だけ・題名のエスケープ・記事の枠の位置）、記事一覧の `WebSite`、前の日付の記事（`dateModified` がサイトの時刻帯）、ほかの記事を公開して書き直されても 1 本目の行が同じこと、先の日付の記事、2 日後に公開し直した記事（隣の記事の `dateModified` はそのまま）、1 日後の `--rebuild` で全ページが同じバイト、`noindex`・URL 無しで書かないこと、ブログでもサイトでもない形で書かないこと、サイトのトップの `WebSite`、過去のエディションのトップで書かないこと
+- 「スクリプトが無い」を確かめていた試験は、「`application/ld+json` 以外の `<script` が無い」に直した（`test.php` の 3 か所、`test-analytics.php` の「ページの中に書いたスクリプトが無い」）。`test-wp-import.php` の Html の箱の無害化の確かめは、本文（`<body>` から後ろ）には `<script` が 1 つも無いこと、と `<head>` に構造化データ以外のスクリプトが無いことに分け、緩めていない
+- 関係するサーバーの試験（PHP 8.3.36。どれも失敗 0）: `test-analytics.php` 110、`test-wp-import.php` 266、`test-taxonomy.php` 157、`test-notfound.php` 82、`test-switch.php` 259、`test-editions.php` 82、`test-editions-admin.php` 221、`test-edition-visibility.php` 289、`test-design.php` 86、`test-media.php` 82、`test-operations.php` 192、`test-standalone.php` 762、`test-site-source.php` 168
+- Playwright の Chromium（一時のプロファイル）で、開発用サーバー（`WGE_SITE_URL=http://127.0.0.1:8784/site/`、サイトとブログ、開閉するメニューのプラグインを有効）の公開ページ 3 つ（トップ、題名に `</script><!-- & "引用"` を入れた記事、ブログの記事一覧）を開いた
+  - 3 ページとも CSP の meta があり、`securitypolicyviolation` は 0 件、コンソールの出力は 0 件。メニューのスクリプトは動いた（開閉のボタンが各 1 つ）
+  - 構造化データは `JSON.parse` で読めた（トップは `WebSite`、記事は `BlogPosting` と `BreadcrumbList`、記事一覧は無し）。題名は元のまま、記事の枠もある
+  - 対照: 同じ記事のページにインラインのスクリプトを足すと、CSP に止められ、違反（`script-src-elem`）とコンソールのエラーが記録された。違反を拾う仕組みが働いていることを確かめた
+- 無作為テスト（`differential/`）は `renderFragment` だけを比べ、`renderPage` を使わない。書き出した本文の R4 の検査に当たるところは無く、変えていない。回してもいない（本文の書き出しは変えていない）
+
+### 5.1.6 確かめていないこと
+
+- Google のリッチリザルト テストと Schema.org の検証ツール（外部のサービスにページを送るため）。公開したあと、運営者が Search Console で確かめる
+- PHP 8.4・8.5、Apache の一式（CI に任せる）。`test-apache.php` は読んで、当たる確かめが無いことを見た（557 行は見つからないときのページ、1012 行は `contact.html` でトップではない）
+- 実際の検索結果での見え方
 
 ## 6. 確かめていること
 
@@ -684,7 +767,7 @@ source-format.md §4.2。要点は次のとおり。
 
 ## 8. まだ決めていないこと
 
-- 構造化データ（JSON-LD）。説明文と OGP は 2026-11-24 に §5 の `head` で入れた
+- 構造化データ（JSON-LD）。説明文と OGP は 2026-11-24 に §5 の `head` で入れた → 2026-12-11 に §5.1 で入れた（サイトのトップの `WebSite`、ブログの記事の `BlogPosting` とパンくず）。著者と運営者（`publisher`・`Organization`）は、公開用の名前・ロゴの設定が無いので書いていない（§5.1.3。持ち主の判断を待つ）
 - 見出しの大きさのトークン（いまはブラウザの既定のまま）
 - テーマを GUI で変える画面 → 書体（本文と見出し）だけ、2026-12-03 に design.md で入れた。色・余白などはまだ
 - 箇条書きの部品（W13。2026-11-30 の載せ替えの棚卸し）: 今は Html の箱でだけ `ul`・`li` を書け、無害化でクラスが消えるので、印の形（主な色の点など）を付けられない。部品にするなら `List`・`ListItem`（文の中身だけ）と印の種類の属性。作るかどうかは、載せ替えで Html の箱の箇条書きを見てから決める → 2026-12-03 に §7.16 で `List`・`ListItem` を作った（印は主な色の点か番号。印の形の種類と入れ子はまだ）

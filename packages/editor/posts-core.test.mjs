@@ -2,7 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
-import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, nameOfPath, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, notFoundTemplate, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postTemplate, readAddress, today, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanPath, cleanTitle, dateLabel, embedLabel, embedSrcFrom, embedTitleFrom, fitWithin, foldersOf, FOOTER, HEADER, isPart, mayBeAdmin, nameOfPath, nameWidth, newPostId, NOT_FOUND, NOT_FOUND_PATH, notFoundTemplate, PAGE_ID, pageHref, pageIdFor, partTemplate, pathFromName, postTemplate, readAddress, today, youtubeEmbedFrom } from './posts-core.mjs';
+
+test('the admins\' ways in are asked for only where the one signed in may be an admin', () => {
+  // On its own, ping says who is signed in and what they may do: a writer's or an editor's list asks for none.
+  assert.equal(mayBeAdmin({ name: 'w', role: 'writer', can: ['edit'] }), false);
+  assert.equal(mayBeAdmin({ name: 'e', role: 'editor', can: ['edit', 'publish'] }), false);
+  assert.equal(mayBeAdmin({ name: 'a', role: 'admin', can: ['edit', 'publish', 'admin'] }), true);
+  // Behind a front, ping has no account (WebGenEngine does not know who is an admin): asked as before.
+  assert.equal(mayBeAdmin(undefined), true);
+  assert.equal(mayBeAdmin(null), true);
+  assert.equal(mayBeAdmin({ name: 'x' }), true);
+});
 
 test('the inert preview (the site\'s header and footer) draws an embed and Html as frames, with no paths', async () => {
   const { createRenderer } = await import('../source/js/render.mjs');

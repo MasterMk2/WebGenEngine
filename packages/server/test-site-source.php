@@ -944,6 +944,40 @@ try {
 $written = $w['db']->query("SELECT id FROM pages WHERE id IN ('one', 'two') ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
 check($crashed === 'stopped after the first file' && $lines === [['/api/pages/one/load', 200]] && $written === ['one'], 'the record is told of each file as it is written: stopped after the first, that one is in it: ' . json_encode([$crashed, $lines, $written]));
 
+// ------------------------------------------------- part 11: what the third review found (2026-12-11)
+
+// L1: a Quote's cite links on the page only when the Quote names its source (schema.json's
+// render.caption, Renderer::renderFramed); with none, or an empty one, it is an attribute of the
+// <blockquote> that no one sees, and a PDF it names is not used: in a file put back, nor in a page
+// already on the server.
+$q = makeSite($tmp . '/quoted', ['name' => '合成の祭'], null);
+$qAdmin = static fn (string $method, string $t, mixed $b = null): array => ($q['as'])('admin', $method, $t, $b);
+$quote = static fn (string $attrs): string => "<Quote{$attrs}>\n  <Text>合成の引用</Text>\n</Quote>\n";
+$citedOnly = "%PDF-1.4\n合成 8: a Quote's cite, no source\n%%EOF\n";
+$citedEmpty = "%PDF-1.4\n合成 9: a Quote's cite, its source empty\n%%EOF\n";
+$citedShown = "%PDF-1.4\n合成 10: a Quote's cite and its source\n%%EOF\n";
+$serverCited = "%PDF-1.4\n合成 11: a page on the server cites it, no source\n%%EOF\n";
+$serverShown = "%PDF-1.4\n合成 12: a page on the server cites it with its source\n%%EOF\n";
+$qAdmin('POST', '/api/pages/top/load', ['initialSource' => "<Heading level=\"1\">合成のトップ</Heading>\n" . $quote(' cite="../media/' . $file($serverCited, 'pdf') . '"') . $quote(' source="合成の出典" cite="../media/' . $file($serverShown, 'pdf') . '"'), 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+[, $qZip] = $qAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$qMedia = [$file($citedOnly, 'pdf') => 'cite', $file($citedEmpty, 'pdf') => 'cite, source empty', $file($citedShown, 'pdf') => 'cite and source', $file($serverCited, 'pdf') => 'server: cite', $file($serverShown, 'pdf') => 'server: cite and source'];
+$qFiles = unzip($qZip) + array_combine(array_map(static fn (string $n): string => 'media/' . $n, array_keys($qMedia)), [$citedOnly, $citedEmpty, $citedShown, $serverCited, $serverShown]) + [
+    'pages/quotes.wge' => "<Heading level=\"1\">引用</Heading>\n" . $quote(' cite="../media/' . $file($citedOnly, 'pdf') . '"') . $quote(' source="" cite="../media/' . $file($citedEmpty, 'pdf') . '"') . $quote(' source="合成の出典" cite="../media/' . $file($citedShown, 'pdf') . '"'),
+];
+[$status, $body] = $qAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($qFiles))]);
+$qi = byFile($body);
+$qStates = [];
+foreach ($qMedia as $name => $how) {
+    $qStates[$how] = ($qi['media/' . $name]['state'] ?? '?') . ':' . ($qi['media/' . $name]['reason'] ?? '');
+}
+check($status === 200 && ($qi['pages/quotes.wge']['state'] ?? null) === 'new' && $qStates === ['cite' => 'kept:unused', 'cite, source empty' => 'kept:unused', 'cite and source' => 'new:', 'server: cite' => 'kept:unused', 'server: cite and source' => 'new:'], 'a Quote\'s cite uses its PDF only with a source to show it as a link (in a file put back and on the server): ' . json_encode($qStates));
+[$status, $res] = $qAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($qFiles)), 'plan' => $body['plan'] ?? '']);
+$qWritten = array_map('basename', glob($q['dir'] . '/site/media/*') ?: []);
+sort($qWritten);
+$qWant = [$file($citedShown, 'pdf'), $file($serverShown, 'pdf')];
+sort($qWant);
+check($status === 200 && $qWritten === $qWant, 'put back: only the PDFs a source shows as a link are in the site\'s media/: ' . json_encode($qWritten));
+
 echo 'php ' . PHP_VERSION . ' (site source): ' . $passed . ' passed, ' . count($failures) . " failed\n";
 foreach ($failures as $f) {
     echo "  FAIL: {$f}\n";

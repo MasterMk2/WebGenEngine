@@ -97,6 +97,7 @@ require __DIR__ . '/EditionAdmin.php';
 require __DIR__ . '/EditionCopy.php';
 require __DIR__ . '/MovedPages.php';
 require __DIR__ . '/StoppedPages.php';
+require __DIR__ . '/Redirects.php';
 require __DIR__ . '/EditionVisibility.php';
 require __DIR__ . '/PrivateView.php';
 require __DIR__ . '/../source/php/Fonts.php';
@@ -118,6 +119,7 @@ use WebGenEngine\Server\Data;
 use WebGenEngine\Server\DataError;
 use WebGenEngine\Server\Front;
 use WebGenEngine\Server\MovedPages;
+use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\PrivateView;
 use WebGenEngine\Server\Plugins;
@@ -351,7 +353,10 @@ $open = static function (string $dataDir, string $siteDir, ?string $url, \Closur
     $backups = new Backups($edDb, $dataDir, $siteDir, $timeZone, daily: $dailyBackups);
     // Nothing takes what a contact form sends here (forms.md §8): a source with a form is neither saved
     // nor published, and the pages published with one before are written as forms that cannot send.
-    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved, moved: $moved, verification: $google['verification'] ?? null, analytics: $google['analytics'] ?? null, media: new \WebGenEngine\Server\Media($edDb, $siteDir, static fn (): array => ['icon' => $get('icon'), 'image' => $get('image')]));
+    // A published page's old address goes on to it by a page put there (redirects.md §6: no .htaccess
+    // is written here); not where the server keeps editions, whose folders a switch moves (as site.md
+    // §11): Api stops them there, and takes away the pages put before editions were made.
+    $api = new Api($edDb, $siteDir, $format, $renderer, siteUrl: $url, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: new Schedules($edDb, $timeZone), cron: $cron, backups: $backups, design: $design, noForms: true, edition: $said, noindex: $noindex, past: $outer !== null, reserved: $reserved, moved: $moved, verification: $google['verification'] ?? null, analytics: $google['analytics'] ?? null, media: new \WebGenEngine\Server\Media($edDb, $siteDir, static fn (): array => ['icon' => $get('icon'), 'image' => $get('image')]), redirects: new Redirects($edDb));
     return [
         'api' => $api,
         'backups' => $backups,

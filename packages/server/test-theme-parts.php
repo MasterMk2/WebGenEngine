@@ -1,0 +1,519 @@
+<?php
+// Tests for a block theme's header and footer made the site's drafts (WpThemeParts.php and
+// WpContent::part, docs/design/theme-import.md §11): a pattern's PHP read and never run, the parts
+// converted (the site's name, a menu of its pages, a group's row, the section's background, the
+// theme's other parts and patterns put in) with what was not said, nothing written by the check, the
+// drafts written all or none (never published, a draft someone wrote in replaced only when the admin
+// said so and kept in its history), the limits, the kinds of site, and the way in of the site on its
+// own. The theme's files are synthetic, written by hand (fixtures/wp-theme-parts/); none is a real one.
+// Usage: php packages/server/test-theme-parts.php
+
+declare(strict_types=1);
+
+require __DIR__ . '/../source/php/SourceFormat.php';
+require __DIR__ . '/../source/php/Renderer.php';
+require __DIR__ . '/PageStore.php';
+require __DIR__ . '/Api.php';
+require __DIR__ . '/Taxonomy.php';
+require __DIR__ . '/Blog.php';
+require __DIR__ . '/Site.php';
+require __DIR__ . '/Data.php';
+require __DIR__ . '/Plugins.php';
+require __DIR__ . '/StaticFiles.php';
+require __DIR__ . '/Accounts.php';
+require __DIR__ . '/Htaccess.php';
+require __DIR__ . '/Standalone.php';
+require __DIR__ . '/Wxr.php';
+require __DIR__ . '/WpContent.php';
+require __DIR__ . '/WpImport.php';
+require __DIR__ . '/WpThemeParts.php';
+
+use WebGenEngine\Server\Accounts;
+use WebGenEngine\Server\Api;
+use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Site;
+use WebGenEngine\Server\Standalone;
+use WebGenEngine\Server\WpContent;
+use WebGenEngine\Server\WpThemeParts;
+use WebGenEngine\Source\Renderer;
+use WebGenEngine\Source\SourceFormat;
+
+$failures = [];
+$passed = 0;
+
+function check(bool $ok, string $what): void
+{
+    global $failures, $passed;
+    if ($ok) {
+        $passed++;
+    } else {
+        $failures[] = $what;
+    }
+}
+
+function removeTree(string $dir): void
+{
+    foreach (is_dir($dir) ? scandir($dir) : [] as $name) {
+        if ($name !== '.' && $name !== '..') {
+            is_dir("{$dir}/{$name}") && !is_link("{$dir}/{$name}") ? removeTree("{$dir}/{$name}") : unlink("{$dir}/{$name}");
+        }
+    }
+    if (is_dir($dir)) {
+        rmdir($dir);
+    }
+}
+
+/** The kinds of a part's notes, in order, each once. @return list<string> */
+function kindsOf(array $part): array
+{
+    return array_values(array_unique(array_column($part['notes'] ?? [], 'kind')));
+}
+
+/** A part of a report by its area. */
+function partOf(array $report, string $area): array
+{
+    foreach ($report['parts'] ?? [] as $p) {
+        if ($p['area'] === $area) {
+            return $p;
+        }
+    }
+    return [];
+}
+
+// A fatal error stops the run: what failed until then is still said.
+register_shutdown_function(static function (): void {
+    $error = error_get_last();
+    if ($error !== null && $error['type'] === E_ERROR) {
+        foreach ($GLOBALS['failures'] as $f) {
+            echo "FAIL {$f}\n";
+        }
+        echo 'php ' . PHP_VERSION . " (theme parts): stopped by a fatal error after {$GLOBALS['passed']} passed, " . count($GLOBALS['failures']) . " failed\n";
+    }
+});
+
+$packages = dirname(__DIR__);
+$fixtures = __DIR__ . '/fixtures/wp-theme-parts';
+$format = SourceFormat::fromSchemaFile($packages . '/source/schema.json');
+$renderer = Renderer::fromFiles($packages . '/source');
+$schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+$json = ['x-wge-request' => '1', 'content-type' => 'application/json'];
+$tmp = sys_get_temp_dir() . '/wge-test-theme-parts-' . bin2hex(random_bytes(4));
+mkdir($tmp, 0775, true);
+// Noon of 2026-12-11, Tokyo.
+$clock = 1_796_958_000_000;
+$now = static function () use (&$clock): int {
+    return $clock;
+};
+
+$file = static fn (string $name): array => ['name' => $name, 'text' => (string) file_get_contents($fixtures . '/' . $name)];
+$text = static fn (string $name, string $text): array => ['name' => $name, 'text' => $text];
+$send = static fn (array $files, bool $dryRun, array $more = []): string => json_encode(['files' => $files, 'dryRun' => $dryRun] + $more, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+/**
+ * A café's site of pages with a blog (site.md §9): its top page, about/index.html, menu.html and
+ * contact.html, and the converter of its theme's parts. [db, api, site folder, the converter].
+ */
+$cafe = static function (string $name, array $o = []) use ($tmp, $format, $renderer, $schema, $now, $json): array {
+    $db = PageStore::openDatabase('sqlite::memory:');
+    $dir = $tmp . '/' . $name;
+    $api = new Api($db, $dir, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: ($o['blog'] ?? true) ? new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/') : null, site: ($o['site'] ?? true) ? new Site($o['siteName'] ?? '合成の喫茶店', $schema, $o['langs'] ?? null) : null, edition: $o['edition'] ?? null, hosts: $o['hosts'] ?? null);
+    foreach ($o['pages'] ?? [['top', 'index.html', 'トップ'], ['about-index', 'about/index.html', '店について'], ['menu', 'menu.html', 'メニュー表'], ['contact', 'contact.html', 'お問い合わせ']] as [$id, $path, $title]) {
+        $api->handle('POST', "/api/pages/{$id}/load", json_encode(['initialSource' => "<Text>本文</Text>\n", 'meta' => ['title' => $title, 'path' => $path]], JSON_UNESCAPED_UNICODE), ['host' => '127.0.0.1:8770'] + $json);
+    }
+    return [$db, $api, $dir, new WpThemeParts($db, $api, $format, $now)];
+};
+/** A POST to the converter: [status, answer]. */
+$post = static fn (WpThemeParts $tp, string $body): array => $tp->handle('POST', $body, []);
+/** A part's row as it is kept. */
+$row = static function (PDO $db, string $id): ?array {
+    $q = $db->prepare('SELECT draft_source, draft_revision, draft_saved_at, published FROM pages WHERE id = ?');
+    $q->execute([$id]);
+    $r = $q->fetch(PDO::FETCH_ASSOC);
+    return $r === false ? null : $r;
+};
+/** The files in a folder, by their paths under it. @return list<string> */
+$filesIn = static function (string $dir): array {
+    if (!is_dir($dir)) {
+        return [];
+    }
+    $out = [];
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $f) {
+        $out[] = substr((string) $f, strlen($dir) + 1);
+    }
+    sort($out);
+    return $out;
+};
+
+$headerSource = <<<'WGE'
+<SkipLink>本文へ移動</SkipLink>
+<Section padding="sm">
+  <Stack direction="horizontal" align="center" justify="between">
+    <Text size="lg"><Link href="/">合成の喫茶店</Link></Text>
+    <Nav aria-label="メインメニュー" narrow="menu" current="auto">
+      <NavLink href="/">トップ</NavLink>
+      <NavLink href="/about/">店について</NavLink>
+      <NavLink href="/contact.html">お問い合わせ</NavLink>
+      <NavLink href="/menu.html">メニュー表</NavLink>
+      <NavLink href="/blog/">ブログ</NavLink>
+    </Nav>
+  </Stack>
+</Section>
+
+WGE;
+$footerSource = <<<'WGE'
+<Section padding="md" background="inverse">
+  <Grid columns="3">
+    <Stack gap="md">
+      <Text size="lg"><Link href="/">合成の喫茶店</Link></Text>
+      <Text>合成の町 1-2-3　営業 10:00〜18:00</Text>
+    </Stack>
+    <Stack gap="md">
+      <Heading level="2">ご案内</Heading>
+      <Nav aria-label="ご案内" narrow="list" current="auto">
+        <NavLink href="/about/">店について</NavLink>
+        <NavLink href="/menu.html">メニュー表</NavLink>
+        <NavLink href="https://other.example/">ほかのお店</NavLink>
+        <NavLink href="https://sister.example/">姉妹店</NavLink>
+        <NavLink href="/contact.html">お問い合わせ</NavLink>
+      </Nav>
+    </Stack>
+    <Stack gap="md">
+      <Stack direction="horizontal" gap="sm">
+        <Text size="sm"><Link href="https://x.example/synthetic-cafe">X</Link></Text>
+        <Text size="sm"><Link href="https://instagram.example/synthetic-cafe">インスタグラム</Link></Text>
+      </Stack>
+    </Stack>
+  </Grid>
+  <Divider />
+  <Stack direction="horizontal" align="center" justify="between">
+    <Text>© 合成の喫茶店</Text>
+    <Text>テーマ: <Link href="https://themes.example/synthetic-cafe">合成のテーマ</Link>・個人情報の扱い・試し</Text>
+  </Stack>
+  <Text>この見本は手で書いた合成のテーマです。</Text>
+  <!-- WordPress の画像: /wp-content/themes/synthetic-cafe/assets/badge.png -->
+  <Image src="sample/photo.svg" alt="合成のバッジ" />
+</Section>
+
+WGE;
+$patternHeaderSource = <<<'WGE'
+<SkipLink>本文へ移動</SkipLink>
+<Section padding="sm" background="primary">
+  <Stack direction="horizontal" align="start" justify="between">
+    <Text size="lg">合成の喫茶店</Text>
+    <Text>本日も営業中</Text>
+    <Stack direction="horizontal" gap="sm">
+      <Text>ご予約</Text>
+    </Stack>
+    <!-- WordPress の画像: /assets/images/cup.webp -->
+    <Image src="sample/photo.svg" alt="コーヒーカップ" />
+  </Stack>
+</Section>
+
+WGE;
+
+// ------------------------------------------------- part 1: a pattern's PHP, read and never run
+
+$pattern = WpThemeParts::readPattern((string) file_get_contents($fixtures . '/pattern-header.php'));
+check($pattern !== null && $pattern['slug'] === 'synthetic-cafe/header' && $pattern['title'] === '合成のヘッダー', 'a pattern: its slug and title from its header: ' . json_encode($pattern === null ? null : [$pattern['slug'], $pattern['title']], JSON_UNESCAPED_UNICODE));
+check($pattern !== null && str_contains($pattern['markup'], '<p>本日も営業中</p>') && str_contains($pattern['markup'], '>ご予約</a>') && str_contains($pattern['markup'], 'alt="コーヒーカップ"') && !str_contains($pattern['markup'], '<?') && !str_contains($pattern['markup'], 'Title:'), 'the translation calls that print one quoted string are their words; no PHP is left, nor the header');
+check(($pattern['php'] ?? null) === ['echo esc_url( get_template_directory_uri() );', "printf( esc_html__( 'Brewed with %s', 'synthetic-cafe' ), '<a href=\"https://example.org/\">a synthetic theme</a>' );"], 'what else was PHP is taken out and kept to be said, one line each: ' . json_encode($pattern['php'] ?? null));
+$read = static fn (string $body): ?array => WpThemeParts::readPattern("<?php\n/**\n * Title: t\n * Slug: x/y\n */\n?>\n" . $body);
+check(($read('<p><?= esc_html__( \'短い\', \'d\' ) ?></p>')['markup'] ?? null) === "\n<p>短い</p>", 'the short echo of a translation');
+check(($read("<p><?php _e( 'It\\'s <b>', 'd' ); ?></p>")['markup'] ?? null) === "\n<p>It&apos;s &lt;b&gt;</p>", 'escaped quotes read, and the words escaped as HTML (never markup)');
+check(($read('<p><?php echo esc_attr_x( "二重", "context", "d" ); ?></p>')['markup'] ?? null) === "\n<p>二重</p>", 'a double-quoted string without "$" or "\\", with its context and domain');
+foreach (['<?php echo "a$b"; ?>', '<?php echo "a\\x41"; ?>', '<?php esc_html__( \'returned\', \'d\' ); ?>', '<?php echo esc_html_e( \'twice\' ); ?>', '<?php system( \'id\' ); ?>', '<?php echo $title; ?>', '<?php esc_html_e( \'a\' ) . system( \'id\' ); ?>', '<?php foo(' ] as $code) {
+    $r = $read('<p>' . $code . '</p>');
+    check($r !== null && !str_contains($r['markup'], '<?') && count($r['php']) === 1, 'not only words, taken out and said: ' . $code . ' → ' . json_encode($r));
+}
+check($read('<p>' . str_repeat('<?php system(1); ?>', 3) . '</p>')['php'] === ['system(1);'], 'the same PHP said once');
+check(WpThemeParts::readPattern("<!-- wp:paragraph -->\n<p>x</p>\n<!-- /wp:paragraph -->\n") === null && WpThemeParts::readPattern("<?php\n/**\n * Title: no slug\n */\n?>\n<p>x</p>") === null && WpThemeParts::readPattern("<?php\necho 'x';\n") === null, 'no pattern\'s header (no comment, no Slug, plain PHP): not a pattern');
+$codeAfter = WpThemeParts::readPattern("<?php\n/**\n * Slug: x/z\n */\nrequire 'evil.php';\n?>\n<p>a</p>");
+check($codeAfter !== null && $codeAfter['php'] === ["require 'evil.php';"] && $codeAfter['markup'] === "\n<p>a</p>", 'code between the header and its "?>" is taken out and said too');
+
+// ------------------------------------------------- part 2: the check writes nothing
+
+[$db, $api, $dir, $tp] = $cafe('check');
+$pagesBefore = (int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+[$status, $report] = $post($tp, $send([$file('header.html'), $file('footer.html'), $file('footer-notice.html')], true));
+$header = partOf($report, 'header');
+$footer = partOf($report, 'footer');
+check($status === 200 && $report['dryRun'] === true && $report['assign'] === ['header' => 'header.html', 'footer' => 'footer.html'], "the check: the parts told by their names ({$status}) " . json_encode($report['assign'] ?? $report, JSON_UNESCAPED_UNICODE));
+check(($header['source'] ?? '') === $headerSource, "the header: the skip link, the site's name to the top page and a menu of the site's pages (the blog last), in the row the theme's groups make; the logo's group and the menu's, of one block each, are not boxes; the base colour is the page's:\n" . ($header['source'] ?? json_encode($header, JSON_UNESCAPED_UNICODE)));
+check(kindsOf($header) === ['theme-logo', 'theme-nav'], 'the header says the logo left out and the menu made of the pages: ' . json_encode(kindsOf($header)));
+check(($footer['source'] ?? '') === $footerSource, "the footer: the contrast colour as the inverse section, its columns, the menu's own links that go somewhere here (by address, by words, another site's; a submenu's flat), the social links as words, the row, the theme's other part put in, the picture as the placeholder:\n" . ($footer['source'] ?? json_encode($footer, JSON_UNESCAPED_UNICODE)));
+check(kindsOf($footer) === ['theme-tagline', 'theme-submenu', 'dynamic', 'theme-nav-link', 'theme-link', 'theme-social', 'theme-color', 'unsafe-link', 'theme-part-missing'], 'the footer says every thing not made as it was: ' . json_encode(kindsOf($footer)));
+$details = array_map(static fn (array $n): string => $n['kind'] . ':' . $n['detail'], $footer['notes'] ?? []);
+foreach (['dynamic:core/search', 'theme-nav-link:アクセス', 'theme-link:Facebook（#）', 'theme-color:accent-4', 'theme-link:/privacy/', 'unsafe-link:javascript:alert(1)', 'theme-part-missing:footer-missing'] as $said) {
+    check(in_array($said, $details, true), 'said with what it is: ' . $said . ' in ' . json_encode($details, JSON_UNESCAPED_UNICODE));
+}
+check(($footer['images'] ?? null) === [['url' => '/wp-content/themes/synthetic-cafe/assets/badge.png', 'alt' => '合成のバッジ', 'where' => 'body', 'near' => 'ご案内']] && $footer['imageCount'] === 1, 'the picture, its address as the theme wrote it (never fetched): ' . json_encode($footer['images'] ?? null, JSON_UNESCAPED_UNICODE));
+check($header['action'] === 'create' && $footer['action'] === 'create' && $header['confirm'] === false && $header['now'] === ['state' => 'none', 'revision' => null] && $report['counts'] === ['write' => 2, 'notes' => 12, 'images' => 1], 'both would be made, nothing asked first: ' . json_encode([$header['now'] ?? null, $report['counts']]));
+check(array_column($report['files'], 'kind') === ['part', 'part', 'part'] && $report['site'] === ['pages' => true, 'blog' => true, 'name' => '合成の喫茶店', 'menu' => 5, 'more' => 0] && $report['langs'] === [], 'the files read and the site said: ' . json_encode([$report['files'], $report['site']], JSON_UNESCAPED_UNICODE));
+check((int) $db->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pagesBefore && $row($db, Site::HEADER) === null && $row($db, Site::FOOTER) === null && $filesIn($dir) === [], 'the check wrote nothing: no part, no file of the site');
+foreach ([$headerSource, $footerSource] as $source) {
+    check($format->serializeCanonical($format->parse($source)) === $source, 'what would be written reads back as it is (the form Api keeps)');
+}
+$state = $tp->state();
+check($state['available'] === true && !isset($state['refused']) && array_column($state['parts'], 'state') === ['none', 'none'] && !isset($state['parts'][0]['draft']) && $state['limits'] === ['files' => 40, 'bytes' => 1_000_000, 'total' => WpThemeParts::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'))], 'the state: available, both parts not made, the limits (and never a draft\'s source)');
+$core = (string) file_get_contents($packages . '/editor/import-core.mjs');
+preg_match('/export const KIND_LABELS = \{(.*?)\n\};/s', $core, $m);
+preg_match_all("/^\s*'?([a-z0-9-]+)'?:/m", $m[1] ?? '', $labelled);
+$themeKinds = array_filter(array_keys(WpContent::MESSAGES), static fn (string $k): bool => str_starts_with($k, 'theme-'));
+check(count($themeKinds) === 15 &&array_diff($themeKinds, $labelled[1]) === [], 'every kind of a theme\'s note has a label on the screen: missing ' . json_encode(array_values(array_diff($themeKinds, $labelled[1]))));
+
+// A pattern's header (a theme of WordPress 6.5 on: the part is only the pattern).
+[$status, $report] = $post($tp, $send([$file('header-pattern.html'), $file('pattern-header.php')], true));
+$header = partOf($report, 'header');
+check($status === 200 && $report['assign'] === ['header' => 'header-pattern.html', 'footer' => null] && partOf($report, 'footer')['action'] === 'none', 'a header told by "header" in its name; no footer');
+check(($header['source'] ?? '') === $patternHeaderSource, "the pattern put in: its outermost group's accent as the primary section, the row at the top, the site's name without a link (isLink false), the translated words, the button that goes nowhere as words:\n" . ($header['source'] ?? json_encode($header, JSON_UNESCAPED_UNICODE)));
+check(kindsOf($header) === ['theme-php', 'theme-link'] && count($header['notes']) === 3 && str_starts_with($header['notes'][0]['detail'], 'synthetic-cafe/header: echo esc_url('), 'the PHP taken out said where the pattern is put, and the "#" link: ' . json_encode($header['notes'], JSON_UNESCAPED_UNICODE));
+check($report['files'][1] === ['name' => 'pattern-header.php', 'kind' => 'pattern', 'slug' => 'synthetic-cafe/header', 'title' => '合成のヘッダー'], 'the pattern listed with its slug and title');
+// A translated word in a block's attributes (JSON), with a quote, "&", '"' and "\": the attributes still read, the words kept.
+$inJson = WpThemeParts::readPattern("<?php\n/**\n * Slug: x/nav\n */\n?>\n<!-- wp:navigation -->\n<!-- wp:navigation-link {\"label\":\"<?php esc_html_e( 'It\\'s & \"Q\" \\\\ x', 'd' ); ?>\",\"url\":\"/about/\"} /-->\n<!-- /wp:navigation -->");
+check($inJson !== null && json_decode((string) (preg_match('/wp:navigation-link (\{.*\}) \/-->/', $inJson['markup'], $mj) === 1 ? $mj[1] : ''), true) !== null, 'the words in a block\'s attributes leave them JSON: ' . json_encode($inJson['markup'] ?? null, JSON_UNESCAPED_UNICODE));
+[$status, $report] = $post($tp, $send([$text('header.html', '<!-- wp:pattern {"slug":"x/nav"} /-->'), $text('nav.php', "<?php\n/**\n * Slug: x/nav\n */\n?>\n<!-- wp:navigation -->\n<!-- wp:navigation-link {\"label\":\"<?php esc_html_e( 'It\\'s & \"Q\" \\\\ x', 'd' ); ?>\",\"url\":\"/about/\"} /-->\n<!-- /wp:navigation -->")], true));
+$navSource = partOf($report, 'header')['source'] ?? '';
+check($status === 200 && preg_match('#<NavLink href="/about/">(.*?)</NavLink>#', $navSource, $mn) === 1 && html_entity_decode($mn[1], ENT_QUOTES | ENT_HTML5, 'UTF-8') === 'It\'s & "Q" \\ x' && kindsOf(partOf($report, 'header')) === [], 'the menu\'s item has the translated words as they are: ' . $navSource);
+[$status, $report] = $post($tp, $send([$file('header-pattern.html')], true));
+check($status === 200 && kindsOf(partOf($report, 'header')) === ['theme-pattern-missing'] && partOf($report, 'header')['action'] === 'refused' && partOf($report, 'header')['reason'] === 'empty', 'the pattern not chosen: said, and an empty part is not made');
+
+// ------------------------------------------------- part 3: the drafts written
+
+$clock += 60_000;
+$chosen = [$file('header.html'), $file('footer.html'), $file('footer-notice.html')];
+[$status, $done] = $post($tp, $send($chosen, false, ['expected' => [Site::HEADER => null, Site::FOOTER => null]]));
+$h = $row($db, Site::HEADER);
+$f = $row($db, Site::FOOTER);
+check($status === 200 && array_column($done['written'] ?? [], 'id') === [Site::HEADER, Site::FOOTER] && ($done['written'][0]['replaced'] ?? null) === false, "both written ({$status}): " . json_encode($done['written'] ?? $done, JSON_UNESCAPED_UNICODE));
+check($h !== null && $h['draft_source'] === $headerSource && (int) $h['draft_revision'] === 0 && (int) $h['draft_saved_at'] === $clock && $h['published'] === null && $f !== null && $f['draft_source'] === $footerSource && $f['published'] === null, 'each a draft, as written (saved now), never published');
+check((int) $db->query("SELECT COUNT(*) FROM versions WHERE page IN ('part-header', 'part-footer')")->fetchColumn() === 0 && $filesIn($dir) === [], 'no version, no file of the site written');
+[, $listed] = $api->handle('GET', '/api/pages', '', []);
+$parts = array_column($listed['parts'], null, 'id');
+check($parts[Site::HEADER]['loaded'] === true && $parts[Site::HEADER]['published'] === false && $parts[Site::HEADER]['savedAt'] === $clock && $parts[Site::HEADER]['source'] === null, 'the list: the header there, not published, written (the starting sets leave it be)');
+[$status, $opened] = $api->handle('POST', '/api/pages/part-header/load', json_encode(['initialSource' => "<Text>x</Text>\n"]), $json);
+check($status === 200 && $opened['draft']['source'] === $headerSource && $opened['unpublishedChanges'] === true, 'the editor opens it as the draft');
+[$status, $again] = $post($tp, $send($chosen, true));
+check($status === 200 && array_column($again['parts'], 'action') === ['same', 'same'] && $again['counts']['write'] === 0 && array_column(array_column($again['parts'], 'now'), 'state') === ['draft', 'draft'], 'the same files again: nothing to write');
+$clock += 60_000;
+[$status, $again] = $post($tp, $send($chosen, false, ['expected' => [Site::HEADER => 0, Site::FOOTER => 0]]));
+check($status === 200 && ($again['written'] ?? null) === [] && (int) $row($db, Site::HEADER)['draft_saved_at'] === $clock - 60_000, 'and nothing written');
+
+// ------------------------------------------------- part 4: a draft someone wrote in, a published part
+
+$edited = "<Section padding=\"sm\">\n  <Text>手で直したヘッダー</Text>\n</Section>\n";
+[$status] = $api->handle('POST', '/api/pages/part-header/draft', json_encode(['source' => $edited, 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
+[$status2] = $api->handle('POST', '/api/pages/part-footer/publish', json_encode(['revision' => 0]), $json);
+check($status === 200 && $status2 === 200, 'someone edits the header, the footer is published');
+$withNotice = [$file('header.html'), $file('footer-notice.html'), $file('footer.html')];
+$assign = ['header' => 'header.html', 'footer' => 'footer-notice.html'];
+[$status, $check] = $post($tp, $send($withNotice, true, ['assign' => $assign]));
+$header = partOf($check, 'header');
+$footer = partOf($check, 'footer');
+check($status === 200 && $header['action'] === 'replace' && $header['confirm'] === true && $header['now'] === ['state' => 'draft', 'revision' => 1] && $footer['action'] === 'replace' && $footer['confirm'] === true && $footer['now'] === ['state' => 'published', 'revision' => 0], 'a written draft and a published part are replaced only when the admin says so: ' . json_encode([$header['now'] ?? null, $footer['now'] ?? null]));
+check($footer['file'] === 'footer-notice.html' && str_contains($footer['source'], '<Text>この見本は手で書いた合成のテーマです。</Text>') && $check['assign'] === $assign, 'the footer the admin chose');
+$expected = [Site::HEADER => 1, Site::FOOTER => 0];
+[$status, $refused] = $post($tp, $send($withNotice, false, ['assign' => $assign, 'expected' => $expected, 'confirm' => [Site::HEADER]]));
+check($status === 409 && $refused['reason'] === 'import-confirm' && str_contains($refused['message'], 'フッター') && $row($db, Site::HEADER)['draft_source'] === $edited, 'not confirmed for the footer: 409, nothing written (the header neither): ' . json_encode($refused, JSON_UNESCAPED_UNICODE));
+$clock += 60_000;
+[$status, $done] = $post($tp, $send($withNotice, false, ['assign' => $assign, 'expected' => $expected, 'confirm' => [Site::HEADER, Site::FOOTER]]));
+$h = $row($db, Site::HEADER);
+$f = $row($db, Site::FOOTER);
+check($status === 200 && array_column($done['written'], 'replaced') === [true, true] && array_column($done['written'], 'revision') === [2, 1], 'confirmed: both replaced: ' . json_encode($done['written'] ?? $done));
+check($h['draft_source'] === $headerSource && (int) $h['draft_revision'] === 2 && (int) $h['draft_saved_at'] === $clock && $f['draft_source'] === $footer['source'] && $f['published'] !== null, 'the drafts are the theme\'s; the footer still published');
+[$status, $versions] = $api->handle('GET', '/api/pages/part-header/versions', '', []);
+$imported = array_values(array_filter($versions['versions'], static fn (array $v): bool => $v['kind'] === 'import'));
+[, $kept] = $api->handle('GET', '/api/pages/part-header/versions/' . ($imported[0]['id'] ?? 0), '', []);
+check(count($imported) === 1 && $imported[0]['at'] === $clock && ($kept['source'] ?? null) === $edited, 'the header\'s draft before it is kept in its history ("import"), to be put back: ' . json_encode($versions['versions']));
+[, $fv] = $api->handle('GET', '/api/pages/part-footer/versions', '', []);
+check(array_column($fv['versions'], 'kind') === ['publish'], 'the footer\'s draft was its published version already: not kept twice: ' . json_encode($fv['versions']));
+[, $listed] = $api->handle('GET', '/api/pages', '', []);
+$parts = array_column($listed['parts'], null, 'id');
+check($parts[Site::FOOTER]['published'] === true && $parts[Site::FOOTER]['source'] === $footerSource, 'what is published stays as it was (each page still carries the footer published before)');
+check(!is_file($dir . '/index.html') || !str_contains((string) file_get_contents($dir . '/index.html'), 'この見本は手で書いた'), 'the site\'s pages are not written with the new footer');
+// One made and opened, nobody wrote in it: replaced without asking (as a starting set does), kept too.
+[$db5, $api5, , $tp5] = $cafe('untouched');
+$api5->handle('POST', '/api/pages/part-header/load', json_encode(['initialSource' => "<Section padding=\"sm\">\n  <Text>合成の喫茶店</Text>\n</Section>\n"], JSON_UNESCAPED_UNICODE), $json);
+[$status, $check] = $post($tp5, $send([$file('header.html')], true));
+check($status === 200 && partOf($check, 'header')['now'] === ['state' => 'untouched', 'revision' => 0] && partOf($check, 'header')['action'] === 'replace' && partOf($check, 'header')['confirm'] === false, 'a header opened and left as it was: replaced without asking');
+[$status, $done] = $post($tp5, $send([$file('header.html')], false, ['expected' => [Site::HEADER => 0]]));
+check($status === 200 && $row($db5, Site::HEADER)['draft_source'] === $headerSource && (int) $db5->query("SELECT COUNT(*) FROM versions WHERE page = 'part-header' AND kind = 'import'")->fetchColumn() === 1, 'replaced, its first draft kept');
+
+// ------------------------------------------------- part 5: all or nothing, as the check saw it
+
+[$db6, $api6, , $tp6] = $cafe('busy');
+[$status, $check] = $post($tp6, $send($chosen, true));
+// Another screen opens the footer after the check.
+$api6->handle('POST', '/api/pages/part-footer/load', json_encode(['initialSource' => "<Text>x</Text>\n"]), $json);
+[$status, $busy] = $post($tp6, $send($chosen, false, ['expected' => [Site::HEADER => null, Site::FOOTER => null]]));
+check($status === 409 && $busy['reason'] === 'import-busy' && $row($db6, Site::HEADER) === null && $row($db6, Site::FOOTER)['draft_source'] === "<Text>x</Text>\n", 'the footer opened since the check: 409, and the header is not written either: ' . json_encode($busy, JSON_UNESCAPED_UNICODE));
+[$status, $busy] = $post($tp6, $send($chosen, false, ['expected' => [Site::HEADER => null, Site::FOOTER => 5]]));
+check($status === 409 && $busy['reason'] === 'import-busy' && $row($db6, Site::HEADER) === null, 'a revision that is not the draft\'s: 409');
+[$status, $busy] = $post($tp6, $send($chosen, false, ['expected' => [Site::HEADER => null]]));
+check($status === 409 && $busy['reason'] === 'import-busy' && $row($db6, Site::HEADER) === null, 'a part to write that the check did not say (it was the same, or not asked): 409 import-busy, nothing written');
+// The footer the same as its draft at the check, then saved by another screen: it is to write now, and the check did not say it.
+[$db13, $api13, , $tp13] = $cafe('same-then-changed');
+$post($tp13, $send($chosen, false, ['expected' => [Site::HEADER => null, Site::FOOTER => null]]));
+[$status, $check] = $post($tp13, $send($chosen, true));
+$api13->handle('POST', '/api/pages/part-footer/draft', json_encode(['source' => "<Text>x</Text>\n", 'baseRevision' => 0]), $json);
+$h13 = $row($db13, Site::HEADER)['draft_source'];
+[$status2, $busy] = $post($tp13, $send($chosen, false, ['expected' => []]));
+check($status === 200 && array_column($check['parts'], 'action') === ['same', 'same'] && $status2 === 409 && $busy['reason'] === 'import-busy' && $row($db13, Site::FOOTER)['draft_source'] === "<Text>x</Text>\n" && $row($db13, Site::HEADER)['draft_source'] === $h13, 'the same at the check, changed since: 409 import-busy, not 400: ' . json_encode($busy, JSON_UNESCAPED_UNICODE));
+[$status] = $post($tp6, $send($chosen, false));
+check($status === 400, 'no expected state at all: 400');
+[$status] = $post($tp6, $send($chosen, false, ['expected' => [Site::HEADER => '0', Site::FOOTER => 0]]));
+check($status === 400, 'a revision that is not a number: 400');
+
+// ------------------------------------------------- part 6: what is refused, and the limits
+
+[$db7, $api7, , $tp7] = $cafe('limits');
+[$status, $a] = $post($tp7, '');
+check($status === 413 && $a['reason'] === 'import-too-large', 'an empty body (past the server\'s post_max_size): 413');
+foreach (['not json', json_encode(['files' => []]), json_encode(['files' => 'x', 'dryRun' => true]), json_encode(['dryRun' => 'yes', 'files' => []])] as $body) {
+    [$status] = $post($tp7, $body);
+    check($status === 400, 'not the form: 400 (' . $body . ')');
+}
+[$status, $a] = $post($tp7, $send([], true));
+check($status === 422 && $a['reason'] === 'import-invalid', 'no file: 422');
+[$status, $a] = $post($tp7, $send(array_fill(0, 41, $text('a.html', '<p>a</p>')), true));
+check($status === 422 && str_contains($a['message'], '40 個'), 'more than 40 files: 422 ' . json_encode($a, JSON_UNESCAPED_UNICODE));
+[$status, $a] = $post($tp7, $send([$text('header.html', str_repeat('a', 1_000_001))], true));
+check($status === 413 && $a['reason'] === 'import-too-large' && str_contains($a['message'], 'header.html'), 'a file over 1,000,000 bytes: 413 naming it');
+[$status, $a] = $post($tp7, $send(array_map(static fn (int $i): array => ['name' => "p{$i}.html", 'text' => str_repeat('a', 900_000)], range(1, 5)), true));
+check($status === 413 && $a['reason'] === 'import-too-large', 'over 4,000,000 bytes together: 413');
+[$status, $a] = $post($tp7, json_encode(['files' => [['name' => 'header.html', 'text' => "<p>\u{FFFD}</p>"]], 'dryRun' => true]));
+check($status === 200, 'UTF-8 (the replacement character too) is read');
+[$status, $a] = $post($tp7, '{"files":[{"name":"header.html","text":"\udc00"}],"dryRun":true}');
+check($status === 400 || $status === 422, 'a lone surrogate is not UTF-8: refused (' . $status . ')');
+[$status, $a] = $post($tp7, $send([$text('header.html', '<p>a</p>'), $text('notes.txt', 'x'), $text('Header.html', '<p>b</p>'), $text('functions.php', "<?php\nrequire 'x.php';\n"), $text('日本語.html', '<p>c</p>')], true));
+check($status === 200 && array_column($a['files'], 'kind') === ['part', 'ignored', 'ignored', 'ignored', 'ignored'] && !str_contains(json_encode($a), 'x.php'), 'other files, the same part twice, a PHP file that is no pattern (never read further), a name that is no slug: listed, not read: ' . json_encode($a['files'], JSON_UNESCAPED_UNICODE));
+[$status, $a] = $post($tp7, $send([$text('header.html', '<p>a</p>')], true, ['assign' => ['header' => 'nothing.html', 'footer' => null]]));
+check($status === 422 && $a['reason'] === 'import-invalid' && str_contains($a['message'], 'ヘッダー'), 'a header that is no part chosen: 422');
+[$status, $a] = $post($tp7, $send([$text('header.html', '<p>a</p>'), $text('top.html', '<p>b</p>')], true, ['assign' => ['footer' => 'top.html']]));
+check($status === 200 && $a['assign'] === ['header' => null, 'footer' => 'top.html'], 'the screen\'s choice is kept as it is (no header said: none)');
+[$status, $a] = $post($tp7, $send([$text('header.html', "<!-- wp:spacer -->\n<div style=\"height:20px\" aria-hidden=\"true\" class=\"wp-block-spacer\"></div>\n<!-- /wp:spacer -->")], true));
+check($status === 200 && partOf($a, 'header')['action'] === 'refused' && partOf($a, 'header')['reason'] === 'empty' && $a['counts']['write'] === 0, 'a part with nothing to show is not made');
+// Elements past what this memory_limit reads for one part (WpContent::elementsFor): that part not made, said.
+$many = WpContent::elementsFor((string) ini_get('memory_limit')) + 10;
+[$status, $a] = $post($tp7, $send([$text('header.html', str_repeat('<p>a</p>', $many)), $file('footer-notice.html')], true, ['assign' => ['header' => 'header.html', 'footer' => 'footer-notice.html']]));
+check($status === 200 && partOf($a, 'header')['action'] === 'refused' && partOf($a, 'header')['reason'] === 'too-many' && partOf($a, 'footer')['action'] === 'create', "{$many} elements: that part not made, the other one is: " . json_encode(partOf($a, 'header')['message'] ?? null, JSON_UNESCAPED_UNICODE));
+// A part inside itself, two patterns inside each other: not put in again, said.
+$loop = $text('header.html', "<!-- wp:paragraph --><p>上</p><!-- /wp:paragraph -->\n<!-- wp:template-part {\"slug\":\"header\"} /-->\n<!-- wp:pattern {\"slug\":\"x/a\"} /-->");
+$pa = $text('a.php', "<?php\n/**\n * Slug: x/a\n */\n?>\n<!-- wp:paragraph --><p>A</p><!-- /wp:paragraph --><!-- wp:pattern {\"slug\":\"x/b\"} /-->");
+$pb = $text('b.php', "<?php\n/**\n * Slug: x/b\n */\n?>\n<!-- wp:paragraph --><p>B</p><!-- /wp:paragraph --><!-- wp:pattern {\"slug\":\"x/a\"} /-->");
+[$status, $a] = $post($tp7, $send([$loop, $pa, $pb], true));
+$hp = partOf($a, 'header');
+check($status === 200 && $hp['action'] === 'create' && str_contains($hp['source'], '<Text>上</Text>') && str_contains($hp['source'], '<Text>A</Text>') && str_contains($hp['source'], '<Text>B</Text>') && substr_count($hp['source'], '<Text>A</Text>') === 1 && kindsOf($hp) === ['theme-part-missing', 'theme-pattern-missing'], 'itself and each other: put in once, said: ' . json_encode([$hp['source'] ?? null, $hp['notes'] ?? null], JSON_UNESCAPED_UNICODE));
+// One pattern put in more than 200 times: that part not made (as reusable blocks, wp-import.md §2.6).
+$small = $text('s.php', "<?php\n/**\n * Slug: x/s\n */\n?>\n<p>s</p>");
+[$status, $a] = $post($tp7, $send([$text('header.html', str_repeat("<!-- wp:pattern {\"slug\":\"x/s\"} /-->\n", 201)), $small], true));
+check($status === 200 && partOf($a, 'header')['reason'] === 'too-big', 'a pattern put in 201 times: not made, said: ' . json_encode(partOf($a, 'header')['reason'] ?? null));
+[$status, $a] = $post($tp7, $send([$text('header.html', str_repeat("<!-- wp:pattern {\"slug\":\"x/s\"} /-->\n", 200)), $small], true));
+check($status === 200 && partOf($a, 'header')['action'] === 'create' && substr_count(partOf($a, 'header')['source'], '<Text>s</Text>') === 200, '200 times: made');
+// Rows 70 deep (past the HTML depth read, 40): made, the deepest as their words, said.
+$deep = str_repeat('<!-- wp:group {"layout":{"type":"flex"}} --><div class="wp-block-group"><!-- wp:paragraph --><p>段</p><!-- /wp:paragraph -->', 70) . str_repeat('</div><!-- /wp:group -->', 70);
+[$status, $a] = $post($tp7, $send([$text('header.html', $deep)], true));
+$hp = partOf($a, 'header');
+check($status === 200 && $hp['action'] === 'create' && mb_substr_count($hp['source'], '段') === 70 && $format->serializeCanonical($format->parse($hp['source'])) === $hp['source'] && in_array('deep', kindsOf($hp), true), '70 rows deep: every word kept, the source reads back, said: ' . json_encode(kindsOf($hp)));
+// A theme's links: "#", its own addresses that are no page here, scripts' schemes, another site's.
+[$status, $a] = $post($tp7, $send([$text('header.html', '<!-- wp:paragraph --><p><a href="#">a</a> <a href="/about">b</a> <a href="/nowhere/">c</a> <a href="vbscript:x">d</a> <a href="https://elsewhere.example/x">e</a> <a href="#top">f</a> <a href="/menu.html#hours">g</a></p><!-- /wp:paragraph -->')], true));
+$hp = partOf($a, 'header');
+check($status === 200 && str_contains($hp['source'], '<Text>a <Link href="/about/">b</Link> c d <Link href="https://elsewhere.example/x">e</Link> <Link href="#top">f</Link> <Link href="/menu.html#hours">g</Link></Text>') && array_column($hp['notes'], 'detail') === ['#', '/nowhere/', 'vbscript:x'], 'links: to the pages here, another site\'s and a place in the page kept; the rest words, said: ' . json_encode([$hp['source'] ?? null, $hp['notes'] ?? null], JSON_UNESCAPED_UNICODE));
+// A menu of only links that go nowhere here, and a second one: the site's pages once, the second left out.
+$navs = $text('header.html', '<!-- wp:navigation --><!-- wp:navigation-link {"label":"ない","url":"/none/"} /--><!-- /wp:navigation --><!-- wp:navigation {"ref":9} /--><!-- wp:navigation --><!-- wp:home-link {"label":"ホーム"} /--><!-- wp:navigation-link {"label":"お問い合わせ"} /--><!-- /wp:navigation -->');
+[$status, $a] = $post($tp7, $send([$navs], true));
+$hp = partOf($a, 'header');
+check($status === 200 && substr_count($hp['source'], '<Nav ') === 2 && str_contains($hp['source'], '<Nav aria-label="メインメニュー 2" narrow="list" current="auto">') && str_contains($hp['source'], '<NavLink href="/">ホーム</NavLink>') && kindsOf($hp) === ['theme-nav-link', 'theme-nav', 'theme-nav-empty'], 'menus: the first of the pages, the second (no link of its own) left out, the third its home and a page by its words: ' . json_encode([$hp['source'] ?? null, kindsOf($hp)], JSON_UNESCAPED_UNICODE));
+// A background no section colour names (a colour written out, a slug WGE does not know): said, not taken.
+[$status, $a] = $post($tp7, $send([$text('footer.html', '<!-- wp:group {"style":{"color":{"background":"#123456"}}} --><div class="wp-block-group has-background" style="background-color:#123456"><!-- wp:paragraph --><p>x</p><!-- /wp:paragraph --></div><!-- /wp:group -->')], true));
+$fp = partOf($a, 'footer');
+check($status === 200 && str_starts_with($fp['source'], "<Section padding=\"md\">\n") && kindsOf($fp) === ['theme-color'] && $fp['notes'][0]['detail'] === '#123456', 'a colour written out: no section colour, said');
+// WordPress writes "--" in a block's attributes as -- (wp-import.md §4.1).
+[$status, $a] = $post($tp7, $send([$text('footer.html', "<!-- wp:group --><div class=\"wp-block-group\">\n<!-- wp:group {\"style\":{\"color\":{\"background\":\"var(\\u002d\\u002dwp\\u002d\\u002dpreset\\u002d\\u002dcolor\\u002d\\u002dbase-2)\"}}} --><div class=\"wp-block-group\"><!-- wp:paragraph --><p>x</p><!-- /wp:paragraph --></div><!-- /wp:group -->\n</div><!-- /wp:group -->")], true));
+$fp = partOf($a, 'footer');
+check($status === 200 && str_starts_with($fp['source'], "<Section padding=\"md\" background=\"subtle\">\n") && $fp['notes'] === [], 'the group inside the outermost one, with base-2 written as a reference: the subtle section, nothing said: ' . json_encode([$fp['source'] ?? null, $fp['notes'] ?? null], JSON_UNESCAPED_UNICODE));
+[$status, $a] = $post($tp7, $send([$text('footer.html', '<!-- wp:group {"backgroundColor":"accent-9"} --><div class="wp-block-group"><!-- wp:paragraph --><p>x</p><!-- /wp:paragraph --></div><!-- /wp:group --><!-- wp:group {"backgroundColor":"var:preset|color|x"} --><div class="wp-block-group"><!-- wp:paragraph --><p>y</p><!-- /wp:paragraph --></div><!-- /wp:group -->')], true));
+$fp = partOf($a, 'footer');
+check($status === 200 && str_starts_with($fp['source'], "<Section padding=\"md\">\n") && array_column($fp['notes'], 'detail') === ['accent-9', 'var:preset|color|x'], 'a slug WGE has no name for, and one that is no slug: said: ' . json_encode($fp['notes'] ?? null, JSON_UNESCAPED_UNICODE));
+
+// ------------------------------------------------- part 7: the kinds of site
+
+[$db8, $api8, , $tp8] = $cafe('blog-only', ['site' => false, 'pages' => []]);
+[$status, $a] = $post($tp8, $send([$file('header.html')], true));
+$hp = partOf($a, 'header');
+check($status === 200 && str_contains($hp['source'], '<Text size="lg"><Link href="https://new.example.com/">合成のブログ</Link></Text>') && !str_contains($hp['source'], '<Nav') && kindsOf($hp) === ['theme-logo', 'theme-nav-none'], 'a blog alone: its title links to its address, no menu (no pages), said: ' . json_encode([$hp['source'] ?? null, kindsOf($hp)], JSON_UNESCAPED_UNICODE));
+[$db9, $api9, , $tp9] = $cafe('site-only', ['blog' => false, 'pages' => array_map(static fn (int $i): array => ["p{$i}", "p{$i}.html", "ページ {$i}"], range(1, 10))]);
+[$status, $a] = $post($tp9, $send([$file('header.html')], true));
+$hp = partOf($a, 'header');
+check($status === 200 && substr_count($hp['source'], '<NavLink ') === 8 && !str_contains($hp['source'], '/blog/') && in_array('theme-nav-many', kindsOf($hp), true) && $a['site']['more'] === 2, 'a site of ten pages without a blog: the first eight, the rest said: ' . json_encode(kindsOf($hp)));
+[$db10, $api10, , $tp10] = $cafe('langs', ['langs' => ['ja', 'en'], 'siteName' => '合成の喫茶店']);
+$api10->handle('POST', '/api/pages/en-about/load', json_encode(['initialSource' => "<Text>About</Text>\n", 'meta' => ['title' => 'About', 'path' => 'en/about/index.html', 'lang' => 'en', 'of' => 'about-index']]), $json);
+[$status, $a] = $post($tp10, $send([$file('header.html')], true));
+$hp = partOf($a, 'header');
+check($status === 200 && $a['langs'] === ['en'] && !str_contains($hp['source'], 'About') && str_contains($hp['source'], '<NavLink href="/about/">店について</NavLink>'), 'a site in two languages: the main language\'s menu (no translation in it); the other language said: ' . json_encode($a['langs']));
+[$db11, $api11, , $tp11] = $cafe('edition', ['edition' => ['id' => '2026', 'label' => '2026', 'state' => 'live'], 'pages' => []]);
+[$status, $a] = $post($tp11, $send([$file('header.html')], true));
+check($status === 409 && $a['reason'] === 'import-site' && str_contains($tp11->state()['refused'] ?? '', 'エディション'), 'an edition: refused (409), the state says so');
+[$db12, $api12, , $tp12] = $cafe('nothing', ['site' => false, 'blog' => false, 'pages' => []]);
+[$status, $a] = $post($tp12, $send([$file('header.html')], true));
+check($status === 409 && $a['reason'] === 'import-site', 'neither a site nor a blog: 409');
+
+// ------------------------------------------------- part 8: the converter still makes a post as before
+
+$c = new WpContent($format, WpContent::sanitizerFor($format), [], [], static fn (string $u): ?string => null, ['old.example.com'], 'https://old.example.com');
+$post1 = $c->page('題', "<!-- wp:group {\"layout\":{\"type\":\"flex\"},\"backgroundColor\":\"contrast\"} --><div class=\"wp-block-group\"><!-- wp:site-title /--><!-- wp:paragraph --><p><a href=\"#\">a</a> <a href=\"/x/\">b</a></p><!-- /wp:paragraph --></div><!-- /wp:group -->", 'narrow', null, 'https://old.example.com/p/', 1);
+$theme = ['siteName' => 'n', 'home' => '/', 'pages' => [], 'menu' => [], 'more' => 0, 'parts' => [], 'patterns' => [], 'self' => 'part:h'];
+$c->part('<!-- wp:site-title /-->', 'header', $theme);
+$post2 = $c->page('題', "<!-- wp:group {\"layout\":{\"type\":\"flex\"},\"backgroundColor\":\"contrast\"} --><div class=\"wp-block-group\"><!-- wp:site-title /--><!-- wp:paragraph --><p><a href=\"#\">a</a> <a href=\"/x/\">b</a></p><!-- /wp:paragraph --></div><!-- /wp:group -->", 'narrow', null, 'https://old.example.com/p/', 1);
+check($post1['source'] === $post2['source'] && $post1['notes'] === $post2['notes'] && str_contains($post1['source'], '<Link href="#">a</Link> <Link href="https://old.example.com/x/">b</Link>') && !str_contains($post1['source'], 'Stack direction') && array_column($post1['notes'], 'kind') === ['dynamic', 'old-link'], 'a post\'s group, theme block and links as before (a part made in between changes nothing): ' . json_encode([$post1['source'], $post1['notes']], JSON_UNESCAPED_UNICODE));
+
+// ------------------------------------------------- part 9: on its own (Standalone): admins only
+
+$cheap = ['cost' => 4];
+$host = '127.0.0.1:8770';
+// Its Api takes this Host only (as standalone-entry.php makes it): the pages are listed with the request's.
+[$sdb, $sapi, $sSite, $stp] = $cafe('standalone', ['hosts' => ['127.0.0.1:8770']]);
+[$status, $a] = $stp->handle('POST', $send($chosen, true), []);
+check($status === 500 && $a['reason'] === 'import-failed', 'without the request\'s Host the site\'s pages are not listed: nothing made (500)');
+$accounts = new Accounts($sdb, null, hashOptions: $cheap);
+$accounts->addUser('chief', 'admin', 'chief-password-1');
+$accounts->addUser('ed', 'editor', 'editor-password-1');
+$audit = $tmp . '/audit.jsonl';
+$sa = new Standalone($accounts, $sapi, $sdb, $packages, $sSite, ['http://127.0.0.1:8770'], $audit, $now, copySamples: false, themeParts: new WpThemeParts($sdb, $sapi, $format, $now));
+$signIn = static function (string $name, string $password) use ($sa, $host, $json): array {
+    [, $h] = $sa->handle('POST', '/api/login', json_encode(['name' => $name, 'password' => $password]), ['host' => $host] + $json);
+    preg_match('/^wge-session=([^;]+)/', $h['Set-Cookie'] ?? '', $m);
+    return ['host' => $host, 'cookie' => 'wge-session=' . ($m[1] ?? '')] + $json;
+};
+$as = $signIn('chief', 'chief-password-1');
+$asEditor = $signIn('ed', 'editor-password-1');
+[$status, , $out] = $sa->handle('GET', '/api/import/theme-parts', '', $as);
+check($status === 200 && json_decode($out, true)['available'] === true && count(json_decode($out, true)['parts']) === 2, 'an admin is told the state');
+[$status, , $out] = $sa->handle('GET', '/api/import/theme-parts', '', $asEditor);
+check($status === 403 && json_decode($out, true)['need'] === 'admin', 'an editor is refused (403)');
+[$status] = $sa->handle('POST', '/api/import/theme-parts', $send($chosen, false, ['expected' => [Site::HEADER => null, Site::FOOTER => null]]), $asEditor);
+check($status === 403 && $row($sdb, Site::HEADER) === null, 'an editor cannot write them');
+[$status] = $sa->handle('GET', '/api/import/theme-parts', '', ['host' => $host]);
+check($status === 401, 'nor anyone signed out (401)');
+[$status] = $sa->handle('POST', '/api/import/theme-parts', $send($chosen, true), ['host' => $host, 'cookie' => $as['cookie']]);
+check($status === 403, 'a POST without the editor\'s own headers (CSRF): 403');
+[$status, , $out] = $sa->handle('POST', '/api/import/theme-parts', $send($chosen, true), $as);
+check($status === 200 && json_decode($out, true)['counts']['write'] === 2 && $row($sdb, Site::HEADER) === null, 'an admin\'s check (with the Host Api is given)');
+[$status, , $out] = $sa->handle('POST', '/api/import/theme-parts', $send($chosen, false, ['expected' => [Site::HEADER => null, Site::FOOTER => null]]), $as);
+$lines = array_map(static fn (string $l): array => json_decode($l, true), array_filter(explode("\n", (string) @file_get_contents($audit))));
+check($status === 200 && $row($sdb, Site::HEADER)['draft_source'] === $headerSource && array_slice(array_map(static fn (array $l): string => $l['actor'] . ' ' . $l['path'] . ' ' . $l['status'], $lines), -2) === ['chief /api/import/theme-parts 200', 'chief /api/import/theme-parts 200'], 'an admin\'s import, in the record of changes: ' . json_encode($lines));
+[$status, , $out] = $sa->handle('GET', '/api/import', '', $as);
+check($status === 404, 'the export\'s way is its own (no importer given here: 404)');
+$plainSa = new Standalone($accounts, $sapi, $sdb, $packages, $sSite, ['http://127.0.0.1:8770'], null, $now, copySamples: false);
+[$status] = $plainSa->handle('GET', '/api/import/theme-parts', '', $as);
+check($status === 404, 'without the converter, the way answers 404');
+$rows = array_values(array_filter(Standalone::ROUTES, static fn (array $r): bool => str_contains($r[1], 'theme-parts')));
+check(array_map(static fn (array $r): string => $r[0] . ' ' . $r[2], $rows) === ['GET admin', 'POST admin'] && Standalone::routeOf('POST', '/api/import/theme-parts') === $rows[1] && Standalone::routeOf('GET', '/api/import/theme-parts/x') === null, 'the ways in are in the table, for admins');
+$sa = $plainSa = $accounts = null;
+
+removeTree($tmp);
+foreach ($failures as $f) {
+    echo "FAIL {$f}\n";
+}
+echo 'php ' . PHP_VERSION . " (theme parts): {$passed} passed, " . count($failures) . " failed\n";
+exit($failures === [] ? 0 : 1);

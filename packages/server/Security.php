@@ -365,13 +365,15 @@ final class Security
     /**
      * Whether the site's block is the one WebGenEngine writes, with or without its page for addresses
      * not found, or the one it wrote before nosniff (2026-12-10), which the next publish writes again
-     * (standalone.md §8.2): its scripts are refused all the same.
+     * (standalone.md §8.2): its scripts are refused all the same. With the old addresses it sends on
+     * (redirects.md §4), read back and written again: a line not as WebGenEngine writes it (another
+     * site's address, a pattern of its own) makes the block another.
      */
     private static function siteBlockIsOurs(string $block): bool
     {
         $notFound = preg_match('/^ErrorDocument 404 (\S+)$/m', $block, $m) === 1 ? $m[1] : null;
         try {
-            $ours = (string) Integrity::block(Htaccess::site($notFound));
+            $ours = (string) Integrity::block(Htaccess::site($notFound, Htaccess::redirectsIn($block)));
             return $block === $ours || $block === str_replace(Htaccess::SITE_NOSNIFF, '', $ours);
         } catch (\InvalidArgumentException) {
             return false;

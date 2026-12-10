@@ -125,11 +125,20 @@ export const countLabel = (t) => ((t.posts ?? 0) === 0 ? '記事なし' : `記�
 /** Where its page is on the site, from its root: /category/news/, or /blog/category/news/ in a site's blog. */
 export const addressShown = (term, inSite) => `/${inSite ? 'blog/' : ''}${term.address}`;
 
-/** The words for a refusal of the server, by its reason; undefined for one not of these. */
-export function termProblem(reason) {
+/** A name taken, in the words of its kind (taxonomy.md §2.3): a category's among its parent's, a tag's among all the tags. */
+const NAME_TAKEN = {
+  category: 'その名前はすでに使われています。カテゴリーは、同じ親カテゴリーの中で同じ名前にできません。',
+  tag: 'その名前のタグはすでにあります（大文字と小文字は区別しません）。別の名前にしてください。',
+};
+
+/**
+ * The words for a refusal of the server, by its reason; undefined for one not of these. `kind`
+ * ("category" or "tag") is what was being made or changed; without it a name taken says neither.
+ */
+export function termProblem(reason, kind) {
   return {
     'invalid-name': '名前は 1 行・80 文字以内で入力してください。',
-    'name-taken': 'その名前はすでに使われています。カテゴリーは、同じ親カテゴリーの中で同じ名前にできません。',
+    'name-taken': NAME_TAKEN[kind] ?? 'その名前はすでに使われています。別の名前にしてください。',
     'invalid-parent': 'その親カテゴリーは選べません。自分自身や、その下のカテゴリーは選べません。',
     'invalid-description': '説明は 1 行・300 文字以内にしてください。',
     'too-many': '作成できる数の上限（2,000）に達しました。使っていないものを削除してください。',

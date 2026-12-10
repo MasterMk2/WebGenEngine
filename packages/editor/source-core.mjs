@@ -85,7 +85,7 @@ export function itemNote(item) {
     case 'missing':
       return item.kind === 'settings' || item.kind === 'media' ? 'zip にありません。' : 'zip にありません。サイトからは削除しません。';
     case 'kept':
-      if (reason === 'unused') return 'どのページからも、画像やリンクとして使われていない画像・PDF です（本文や注釈にファイル名を書いただけでは、使っていることになりません）。インポートでは追加しません。';
+      if (reason === 'unused') return 'どのページからも、画像やリンクとして使われていない画像・PDF です（本文や <!-- --> のコメントにファイル名を書いただけでは、使っていることになりません）。インポートでは追加しません。';
       return 'インポートでは変更しません。サイト設定・色・スタイル・データの種類・フォントの画面で変更してください。';
     case 'same':
       return reason === 'already' ? 'インポート済みです。' : '';

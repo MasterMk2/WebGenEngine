@@ -748,8 +748,10 @@ $samples = [
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
     // The media list (media.md) and a blog's categories and tags (taxonomy.md).
     ['GET', '/api/media'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/terms'], ['POST', '/api/terms'], ['POST', '/api/pages/nopage/terms'],
-    // Taking a WordPress export in (wp-import.md).
-    ['GET', '/api/import'], ['POST', '/api/import'],
+    // Taking a WordPress export in (wp-import.md), a block theme's header and footer (theme-import.md §11),
+    // and the old addresses sent on (redirects.md).
+    ['GET', '/api/import'], ['POST', '/api/import'], ['GET', '/api/import/theme-parts'], ['POST', '/api/import/theme-parts'],
+    ['GET', '/api/redirects'], ['POST', '/api/redirects/delete'],
     // One's own e-mail notices, and how this server sends (mail.md §12.2).
     ['GET', '/api/notices'], ['POST', '/api/notices/address'], ['GET', '/api/notices/mail'],
     // Passkeys (passkey.md §3): signing in with one, one's own, and an admin taking someone's off.

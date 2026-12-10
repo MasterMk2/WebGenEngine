@@ -309,3 +309,12 @@ export function dateLabel(date) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date ?? '');
   return m ? `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日` : '';
 }
+
+/**
+ * Whether the list asks the server for the ways in that are an admin's alone (plugins, fonts, the
+ * site's settings, the WordPress import, backups and cron): not when ping says who is signed in and
+ * that they are no admin, whose list would only gather refusals (403) in the console. Behind a front
+ * ping names no one (WebGenEngine does not know who is an admin): asked as before, a refusal hiding
+ * the link.
+ */
+export const mayBeAdmin = (account) => !Array.isArray(account?.can) || account.can.includes('admin');

@@ -119,6 +119,13 @@ final class Standalone
         // Taking a WordPress export in (WpImport, wp-import.md §6): many pages made from someone else's file, so admins only.
         ['GET', '#^/api/import(?:/runs/[0-9]{1,9})?$#D', 'admin'],
         ['POST', '#^/api/import$#D', 'admin'],
+        // Old addresses sent on (Redirects, redirects.md §5): what the published site answers at addresses
+        // it had, so admins only, as the import that makes most of them.
+        ['GET', '#^/api/redirects$#D', 'admin'],
+        ['POST', '#^/api/redirects/delete$#D', 'admin'],
+        // A block theme's header and footer made the site's drafts (WpThemeParts, theme-import.md §11): as the export, admins only.
+        ['GET', '#^/api/import/theme-parts$#D', 'admin'],
+        ['POST', '#^/api/import/theme-parts$#D', 'admin'],
         // The security status and WebGenEngine's own files (Security.php, security-status.md): admins
         // only. Moving a file aside and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/security(?:/summary)?$#D', 'admin'],
@@ -155,41 +162,44 @@ final class Standalone
         'Referrer-Policy' => 'same-origin',
     ];
 
-    /** What the editor shows for a refusal; it shows "message" as it is. */
+    /**
+     * What the editor shows for a refusal; it shows "message" as it is, beside sentences of its own:
+     * each one ends with "。" (wording.md §3.6).
+     */
     private const MESSAGES = [
-        'unauthenticated' => 'ログインしてください。しばらく操作しなかったときは、もう一度ログインしてください',
-        'edit' => 'この操作をする権限がありません',
-        'publish' => '公開・公開の取り消し・削除・復元は、編集者か管理者だけができます。公開中のページのタイトルや日付の変更も同じです',
-        'admin' => '管理者だけができる操作です',
-        'login-failed' => 'ユーザー名かパスワードが違います',
-        'throttled' => 'ログインの失敗が続いたため、しばらく受け付けません。15 分ほど待ってから、もう一度試してください',
-        'wrong-password' => '現在のパスワードが違います',
-        'invalid-name' => 'ユーザー名は、英小文字・数字・ハイフン・アンダースコアで 32 文字までにしてください（先頭は英小文字か数字）',
-        'invalid-role' => '役割は、管理者・編集者・書き手から選んでください',
-        'exists' => 'そのユーザー名はすでに使われています',
-        'no-user' => 'そのユーザーはいません',
-        'last-admin' => '管理者が 1 人もいなくなるため、変更できません。先にほかの人を管理者にしてください',
-        'self' => '自分自身には使えません。自分のパスワードは「パスワードの変更」から変更してください',
-        'password-short' => 'パスワードは 12 文字以上にしてください',
-        'password-long' => 'パスワードが長すぎます。72 バイト（半角で 72 文字、全角ならおよそ 24 文字）までにしてください',
-        'password-chars' => 'パスワードに使えない文字（改行など）が入っています',
-        'bad-request' => '要求の形が正しくありません',
-        'same-origin' => '編集画面と公開サイトが同じアドレス（オリジン）にあるため、サイトを見る人のブラウザで動くスクリプトを持つプラグインは有効にできません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください',
-        'done' => '管理者はすでに登録されています。ログインしてください',
-        'no-passphrase' => 'サーバーにセットアップ用パスフレーズのファイルがありません。サーバー管理者が、WebGenEngine のデータのフォルダに first-admin.txt を置いてください',
-        'passphrase-short' => 'セットアップ用パスフレーズが短すぎます（' . self::MIN_PASSPHRASE . ' 文字以上）。サーバー管理者がファイルを書き直してください',
-        'wrong-passphrase' => 'セットアップ用パスフレーズが違います',
-        'code-needed' => '認証アプリに表示されている 6 桁の確認コードを入力してください。スマートフォンが手元にないときは、バックアップコードを入力します',
-        'code-failed' => '確認コードが違います。確認コードは 30 秒ごとに変わるため、いま表示されている確認コードを入力してください。バックアップコードは 1 つにつき 1 回しか使えません',
-        'enroll' => 'このサイトでは 2 段階認証が必須です。続けるには、「アカウント」の画面で 2 段階認証を設定してください',
-        'no-pending' => '設定の途中の情報がありません。はじめからやり直してください',
-        'no-second-factor' => '2 段階認証を設定していません',
-        'second-factor-required' => 'このサイトでは 2 段階認証が必須のため、無効にできません。機種変更のときは「再設定」を使ってください',
-        'no-session' => 'そのログインはすでに終了しています',
-        'current-session' => 'いま使っているこの画面のログインは、「ログアウト」で終了してください',
-        'code-locked' => '確認コードの間違いが続いたため、認証アプリの確認コードは受け付けていません。バックアップコードを入力してください（無ければ管理者に 2 段階認証を無効にしてもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変更してください',
-        'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、確認コードも）をもう一度確認します',
-        'current-code-failed' => '確認コードが違うか、入力されていません。認証アプリの 6 桁の確認コードか、バックアップコードを入力してください',
+        'unauthenticated' => 'ログインしてください。しばらく操作しなかったときは、もう一度ログインしてください。',
+        'edit' => 'この操作をする権限がありません。',
+        'publish' => '公開・公開の取り消し・削除・復元は、編集者か管理者だけができます。公開中のページのタイトルや日付の変更も同じです。',
+        'admin' => '管理者だけができる操作です。',
+        'login-failed' => 'ユーザー名かパスワードが違います。',
+        'throttled' => 'ログインの失敗が続いたため、しばらく受け付けません。15 分ほど待ってから、もう一度試してください。',
+        'wrong-password' => '現在のパスワードが違います。',
+        'invalid-name' => 'ユーザー名は、英小文字・数字・ハイフン・アンダースコアで 32 文字までにしてください（先頭は英小文字か数字）。',
+        'invalid-role' => '役割は、管理者・編集者・書き手から選んでください。',
+        'exists' => 'そのユーザー名はすでに使われています。',
+        'no-user' => 'そのユーザーはいません。',
+        'last-admin' => '管理者が 1 人もいなくなるため、変更できません。先にほかの人を管理者にしてください。',
+        'self' => '自分自身には使えません。自分のパスワードは「パスワードの変更」から変更してください。',
+        'password-short' => 'パスワードは 12 文字以上にしてください。',
+        'password-long' => 'パスワードが長すぎます。72 バイト（半角で 72 文字、全角ならおよそ 24 文字）までにしてください。',
+        'password-chars' => 'パスワードに使えない文字（改行など）が入っています。',
+        'bad-request' => '要求の形が正しくありません。',
+        'same-origin' => '編集画面と公開サイトが同じアドレス（オリジン）にあるため、サイトを見る人のブラウザで動くスクリプトを持つプラグインは有効にできません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください。',
+        'done' => '管理者はすでに登録されています。ログインしてください。',
+        'no-passphrase' => 'サーバーにセットアップ用パスフレーズのファイルがありません。サーバー管理者が、WebGenEngine のデータのフォルダに first-admin.txt を置いてください。',
+        'passphrase-short' => 'セットアップ用パスフレーズが短すぎます（' . self::MIN_PASSPHRASE . ' 文字以上）。サーバー管理者がファイルを書き直してください。',
+        'wrong-passphrase' => 'セットアップ用パスフレーズが違います。',
+        'code-needed' => '認証アプリに表示されている 6 桁の確認コードを入力してください。スマートフォンが手元にないときは、バックアップコードを入力します。',
+        'code-failed' => '確認コードが違います。確認コードは 30 秒ごとに変わるため、いま表示されている確認コードを入力してください。バックアップコードは 1 つにつき 1 回しか使えません。',
+        'enroll' => 'このサイトでは 2 段階認証が必須です。続けるには、「アカウント」の画面で 2 段階認証を設定してください。',
+        'no-pending' => '設定の途中の情報がありません。はじめからやり直してください。',
+        'no-second-factor' => '2 段階認証を設定していません。',
+        'second-factor-required' => 'このサイトでは 2 段階認証が必須のため、無効にできません。機種変更のときは「再設定」を使ってください。',
+        'no-session' => 'そのログインはすでに終了しています。',
+        'current-session' => 'いま使っているこの画面のログインは、「ログアウト」で終了してください。',
+        'code-locked' => '確認コードの間違いが続いたため、認証アプリの確認コードは受け付けていません。バックアップコードを入力してください（無ければ管理者に 2 段階認証を無効にしてもらってください）。パスワードが人に知られているおそれがあるので、ログインしたらパスワードを変更してください。',
+        'reauth' => 'この操作の前に、あなたのパスワード（2 段階認証を設定していれば、確認コードも）をもう一度確認します。',
+        'current-code-failed' => '確認コードが違うか、入力されていません。認証アプリの 6 桁の確認コードか、バックアップコードを入力してください。',
     ];
     private const STATUS = ['no-user' => 404, 'exists' => 409, 'last-admin' => 409, 'self' => 409, 'wrong-password' => 409, 'throttled' => 429, 'same-origin' => 409, 'done' => 409, 'no-passphrase' => 409, 'passphrase-short' => 409, 'wrong-passphrase' => 401, 'code-needed' => 401, 'code-failed' => 401, 'enroll' => 403, 'no-pending' => 409, 'no-second-factor' => 409, 'second-factor-required' => 409, 'no-session' => 404, 'current-session' => 409, 'code-locked' => 423, 'current-code-failed' => 409, 'reauth' => 403];
 
@@ -284,6 +294,8 @@ final class Standalone
         private readonly ?Passkeys $passkeys = null,
         /** WebGenEngine's own updates (updates.md); null: those ways answer 404 */
         private readonly ?Updates $updates = null,
+        /** A block theme's header and footer made the site's drafts (theme-import.md §11); null: that way answers 404 */
+        private readonly ?WpThemeParts $themeParts = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -597,12 +609,24 @@ final class Standalone
                 return self::json(422, ['ok' => false] + $problem);
             }
         }
+        // A block theme's header and footer: checked, or made the site's drafts (theme-import.md §11).
+        if ($target === '/api/import/theme-parts') {
+            if ($this->themeParts === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            [$status, $reply] = $this->themeParts->handle($method, $body, $headers);
+            return self::json($status, $reply);
+        }
         // A WordPress export: checked, or taken in as drafts (wp-import.md §6).
         if ($target === '/api/import' || str_starts_with($target, '/api/import/')) {
             if ($this->wpImport === null) {
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
             }
             [$status, $reply] = $this->wpImport->handle($method, $target, $body, $account['name'] ?? '');
+            // Its old addresses may lead to pages published already: their 301 lines (redirects.md §4).
+            if ($status === 200 && $method === 'POST' && !($reply['dryRun'] ?? false) && ($this->api->redirects()?->exists() ?? false)) {
+                $this->siteBlock();
+            }
             return self::json($status, $reply);
         }
         // The site's settings, theme and data types (site-settings.md): written, and every published page again.
@@ -668,7 +692,7 @@ final class Standalone
                 }
                 // However the admin was made, the site's folder has its block once something is published
                 // (§8.2), with the page for addresses not found while it is published (site.md §11).
-                $htaccess = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
+                $htaccess = $this->siteBlock();
                 // That page's own answer says whether the site shows it, for the editor to say so: the
                 // state only, never the names of the scripts found in the site's folder (an editor may
                 // publish it, and those are the operator's to see, standalone.md §8.2).
@@ -680,7 +704,24 @@ final class Standalone
             }
             // Pages put back from a backup may have published the page for addresses not found, or not.
             if ($status === 200 && preg_match('#^/api/backups/[^/]+/restore$#D', $target) === 1) {
-                Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
+                $this->siteBlock();
+            }
+            // A category's or tag's page written or taken away, or old addresses deleted: the 301 lines
+            // follow (redirects.md §4). Only where old addresses are kept: else as before.
+            if ($status === 200 && $method === 'POST' && ($this->api->redirects()?->exists() ?? false) && preg_match('#^/api/(?:terms(?:/\d+(?:/delete)?)?|pages/[a-z0-9-]+/terms|redirects/delete)$#D', $target) === 1) {
+                $this->siteBlock();
+            }
+            // A page given a path an old address had: that address's line goes before the page is published
+            // there. Only where old addresses are kept: else nothing of the block changes here, as before.
+            if ($status === 200 && ($this->api->redirects()?->exists() ?? false) && preg_match('#^/api/pages/[a-z0-9-]+/(load|meta)$#D', $target, $m) === 1) {
+                $input = self::input($body);
+                if (is_string($m[1] === 'meta' ? ($input['path'] ?? null) : ($input['meta']['path'] ?? null))) {
+                    $this->siteBlock();
+                }
+            }
+            // Whether the site's folder has the block those lines are in: the screen says so (redirects.md §5).
+            if ($status === 200 && $method === 'GET' && $target === '/api/redirects') {
+                $reply['siteBlock'] = $this->siteHtaccess === false ? 'off' : (Htaccess::blockAt(is_file($this->siteDir . '/.htaccess') ? (string) @file_get_contents($this->siteDir . '/.htaccess') : '')[0] !== null ? 'on' : 'none');
             }
             // A new design writes the pages a form answers with again too, in the new fonts (design.md §5).
             if ($status === 200 && preg_match('#^/api/design/(?:publish|undo-publish)$#D', $target) === 1) {
@@ -962,13 +1003,24 @@ final class Standalone
         // someone now). The file goes too, and the operator is told when it could not.
         $removed = @unlink((string) $this->passphraseFile) || !is_file((string) $this->passphraseFile);
         // The published site's folder: files only, no script runs; not over a site's own scripts (§8.2).
-        $site = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
+        $site = $this->siteBlock();
         return self::json(200, [
             'ok' => true,
             'account' => $made['account'],
             'passphraseRemoved' => $removed,
             'siteHtaccess' => $site['state'],
         ] + ($this->secondFactorRequired ? ['enroll' => true] : []) + (isset($site['scripts']) ? ['siteScripts' => $site['scripts']] : []), ['Set-Cookie' => $this->cookieFor($made['token'])]);
+    }
+
+    /**
+     * The site's .htaccess block as the site is now (§8.2): with the page for addresses not found while
+     * it is published (site.md §11) and the old addresses' 301 lines (redirects.md §4), all from Api.
+     *
+     * @return array{state: string, scripts?: list<string>, notFound?: string}
+     */
+    private function siteBlock(): array
+    {
+        return Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), $this->api->redirectLines());
     }
 
     // Why no first admin can be made from the screen now, or null when one can.
