@@ -271,9 +271,12 @@ check(is_file($siteDir . '/2024/05/会社/index.html') && count($api->redirectLi
 [, $list] = $api->handle('GET', '/api/redirects', '', []);
 $jp = rowOf($list, '/2024/05/会社/');
 check(($jp['state'] ?? null) === 'active' && $jp['line'] === false && $jp['lineWhy'] === 'not-ascii' && $jp['page'] === true && $jp['title'] === '合成の 32', 'the list says it goes by a page only, and why: ' . json_encode($jp, JSON_UNESCAPED_UNICODE));
-// A category's old address is never taken away as a category's page (termFiles): another publish keeps it.
+// A category's old address is never taken away as a category's page (termFiles): another publish keeps
+// it, and so does a post's new title, which writes the categories' pages again without the redirects.
 $post('/api/pages/' . $ids[34] . '/publish', ['revision' => 0]);
 check(is_file($siteDir . '/category/news/event/index.html') && is_file($siteDir . '/category/news/index.html') && is_file($siteDir . '/old-post.html'), 'the pages at old addresses of categories stay when the categories\' pages are written again');
+$post('/api/pages/' . $ids[31] . '/meta', ['title' => '合成の 31（新しいタイトル）', 'date' => '2024-05-05']);
+check(is_file($siteDir . '/category/news/event/index.html') && (ledgerOf($db)['category/news/event/index.html'] ?? null) === '', 'a post given a new title: the categories\' pages are written again, the pages at their old addresses stay');
 // Taken back: its page and line go.
 $live = static fn (string $id): int => (int) $db->query('SELECT published FROM pages WHERE id = ' . $db->quote($id))->fetchColumn();
 $post('/api/pages/' . $ids[31] . '/undo-publish', ['versionId' => $live($ids[31]), 'unpublish' => true]);
@@ -281,6 +284,17 @@ check(!is_file($siteDir . '/2024/05/hello/index.html') && !is_dir($siteDir . '/2
 check(array_key_exists('/2024/05/hello/', $redirects->all()) && $redirects->all()['/2024/05/hello/']['stub'] === null && is_dir($siteDir . '/2024/05/会社'), 'the row stays, without a page; the other old address\'s page stays');
 $post('/api/pages/' . $ids[31] . '/publish', ['revision' => 0]);
 check(is_file($siteDir . '/2024/05/hello/index.html'), 'published again: back');
+
+// A page whose path came back with a backup or a zip (no redirect was synced since): published over
+// the page put at that old address, which is no longer the redirect's.
+$post('/api/pages/zip-page/load', ['initialSource' => "<Text>合成の戻ったページ</Text>\n", 'meta' => ['title' => '合成の戻ったページ', 'path' => 'zip-page.html']]);
+$db->exec("UPDATE page_meta SET path = 'old-post.html' WHERE id = 'zip-page'");
+[$status] = $post('/api/pages/zip-page/publish', ['revision' => 0]);
+check($status === 200 && str_contains((string) file_get_contents($siteDir . '/old-post.html'), '合成の戻ったページ') && ledgerOf($db)['old-post.html'] === 'zip-page' && $redirects->all()['/old-post.html']['stub'] === null, 'a page put back at an old address\'s path is published over the page put there: ' . $status);
+$post('/api/pages/zip-page/undo-publish', ['versionId' => $live('zip-page'), 'unpublish' => true]);
+$db->exec("UPDATE page_meta SET path = 'zip-page.html' WHERE id = 'zip-page'");
+$api->syncRedirects();
+check(str_contains((string) @file_get_contents($siteDir . '/old-post.html'), 'url=blog/'), 'taken back and given another path: the redirect goes out again');
 
 // The site's own page first: a page at an old address's path is published over it, and the redirect stops.
 $post('/api/pages/hello-page/load', ['initialSource' => "<Text>合成のページ</Text>\n", 'meta' => ['title' => '合成の上書き', 'path' => '2024/05/hello/index.html']]);
