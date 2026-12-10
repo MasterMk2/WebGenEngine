@@ -35,7 +35,37 @@ export const partNameOf = (id) => id.slice(PART_PREFIX.length);
  */
 export function partsOffered(ping, listed = null) {
   if (Array.isArray(listed?.userParts) && listed.userParts.length > 0) return true;
+  if (Array.isArray(listed?.pluginParts) && listed.pluginParts.length > 0) return true;
   return ping?.wge === 1 && ping.ok === true && ping.site === true && ping.account != null;
+}
+
+/**
+ * The parts of the plugins that are on, from GET …/api/pages "pluginParts" (nocode-plugins.md §4.5):
+ * by name, as userPartsFrom gives the site's (published, with their definitions), each with the
+ * plugin it is of; never opened to be edited (no id).
+ */
+export function pluginPartsFrom(listed) {
+  const out = new Map();
+  for (const p of Array.isArray(listed?.pluginParts) ? listed.pluginParts : []) {
+    if (!p || typeof p.name !== 'string' || !isUserPartId(partIdOf(p.name)) || typeof p.source !== 'string') continue;
+    out.set(p.name, {
+      id: null,
+      name: p.name,
+      label: typeof p.label === 'string' && p.label !== '' ? p.label : p.name,
+      slots: Array.isArray(p.slots) ? p.slots.filter((s) => s && typeof s.name === 'string' && typeof s.label === 'string') : [],
+      published: true,
+      source: p.source,
+      uses: Number.isInteger(p.uses) ? p.uses : 0,
+      usesLive: Number.isInteger(p.usesLive) ? p.usesLive : 0,
+      plugin: { id: String(p.plugin?.id ?? ''), name: String(p.plugin?.name ?? p.plugin?.id ?? '') },
+    });
+  }
+  return out;
+}
+
+/** The site's parts and the plugins' together, by name: the site's own where both have one. */
+export function allPartsFrom(listed) {
+  return new Map([...pluginPartsFrom(listed), ...userPartsFrom(listed)]);
 }
 
 /**
@@ -232,9 +262,9 @@ export function slotWrite(part, slot, list, now, own) {
 
 // ------------------------------------------------------------ the list and the refusals
 
-/** A part's row in the list of pages (posts.html): its state and how many pages use it. */
+/** A part's row in the list of pages (posts.html): its state (a plugin's: whose) and how many pages use it. */
 export function partStateWords(part) {
-  const state = part.published ? '公開中' : '下書き（どのページにも表示されていません）';
+  const state = part.plugin ? `プラグイン「${part.plugin.name}」` : part.published ? '公開中' : '下書き（どのページにも表示されていません）';
   if (part.uses === 0) return `${state}・まだどのページにも置いていません`;
   const live = part.usesLive === part.uses ? '' : `（公開中は ${part.usesLive} ページ）`;
   return `${state}・${part.uses} ページで使用${live}`;

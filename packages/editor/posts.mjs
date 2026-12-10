@@ -267,12 +267,15 @@ function renderUserParts(listed) {
   $('site-parts-title').hidden = !offered;
   if (!offered) return;
   const rows = [...partsCore.userPartsFrom(listed).values()];
+  // Taking them out as a plugin (nocode-plugins.md §4.3): admins on the site on its own.
+  showExportPlugin(rows.some((p) => p.published));
+  // The parts of the plugins that are on (§4.5): listed after them, never opened, published or deleted here.
+  const plugins = partsCore.pluginPartsFrom ? [...partsCore.pluginPartsFrom(listed).values()] : [];
   if (rows.length === 0) {
     const li = document.createElement('li');
     li.className = 'empty';
     li.textContent = 'まだありません。エディタでページの部品を選び、右の欄の「共通パーツとして保存…」を押すと、ここに並びます。';
     list.append(li);
-    return;
   }
   for (const part of rows) {
     const li = document.createElement('li');
@@ -295,7 +298,37 @@ function renderUserParts(listed) {
     if (part.published) li.classList.add('live');
     list.append(li);
   }
+  for (const part of plugins) {
+    const li = document.createElement('li');
+    li.className = 'live';
+    const side = document.createElement('span');
+    side.className = 'post-side';
+    side.append(Object.assign(document.createElement('span'), { className: 'post-meta', textContent: partsCore.partStateWords(part) }));
+    li.append(Object.assign(document.createElement('span'), { textContent: part.label }), side);
+    list.append(li);
+  }
 }
+
+// "プラグインとしてエクスポート" (nocode-plugins.md §4.3): for admins where the server takes a plugin's
+// zip (GET /api/plugin-files answers them alone), once a part is published. The window is a module of
+// its own, loaded when it is first opened.
+let exportShown = null;
+async function showExportPlugin(any) {
+  const button = $('export-plugin');
+  button.hidden = true;
+  if (!any || !ping.account || !mayBeAdmin(ping.account)) return;
+  exportShown ??= fetch('../api/plugin-files', { cache: 'no-store' }).then((r) => r.json()).then((d) => d?.wge === 1 && d.ok === true).catch(() => false);
+  button.hidden = !(await exportShown);
+}
+$('export-plugin').addEventListener('click', async (e) => {
+  const opener = e.currentTarget;
+  const ui = await import('./plugin-export.mjs').catch(() => null);
+  if (ui === null) {
+    status('プラグインとしてエクスポートする画面を読み込めませんでした。開き直してください。', 'error');
+    return;
+  }
+  ui.openExportDialog({ opener, status });
+});
 
 async function publishPart(part) {
   const opened = await call(`/pages/${part.id}/load`, { initialSource: '' });

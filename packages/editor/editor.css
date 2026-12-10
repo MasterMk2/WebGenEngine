@@ -669,6 +669,15 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .plugin-right-id { color: var(--muted); font-size: 13px; font-family: ui-monospace, monospace; }
 .plugin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .plugin-actions button { min-height: 32px; }
+/* Before turning off one whose parts pages use, and a plugin added from a zip (nocode-plugins.md §4.4, §4.5) */
+.plugin-check { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; }
+.plugin-import { margin-top: 24px; }
+.plugin-import .plugin-rights, .plugin-import .plugin-description { justify-self: stretch; }
+.plugin-import-lines { margin: 0; padding-left: 1.2em; overflow-wrap: anywhere; }
+.parts-export { margin: 8px 0 0; }
+.parts-export button { min-height: 32px; }
+.plugin-export-warnings { margin: 0; padding: 0; list-style: none; }
+.plugin-export .form-choices { margin: 8px 0; }
 
 /* Publishing at a set time, cron and the backups (operations-ui.mjs, operations.html; operations.md) */
 .schedule-bar { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; font-size: 13px; }

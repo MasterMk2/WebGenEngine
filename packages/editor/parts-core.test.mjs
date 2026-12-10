@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partNode, partRefusalWords, partsOffered, partStateWords, publishImpactWords, slotCandidates, slotLabels, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
+import { allPartsFrom, blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partNode, partRefusalWords, partsOffered, partStateWords, pluginPartsFrom, publishImpactWords, slotCandidates, slotLabels, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { createParts } from '../source/js/parts.mjs';
 
@@ -47,6 +47,26 @@ test('the parts listed, by name', () => {
   assert.deepEqual(got.get('staff-card'), { id: 'part-staff-card', name: 'staff-card', label: 'スタッフ', slots: [{ name: 'name', label: '名前' }], published: true, source: '<Text>x</Text>\n', uses: 3, usesLive: 2 });
   assert.deepEqual(got.get('plain'), { id: 'part-plain', name: 'plain', label: 'plain', slots: [], published: false, source: null, uses: 0, usesLive: 0 });
   assert.equal(userPartsFrom(null).size, 0);
+});
+
+test('the parts of the plugins that are on (nocode-plugins.md §4.5): placed as the site\'s, never opened, the site\'s winning a name', () => {
+  const listed = {
+    userParts: [{ id: 'part-card', label: 'サイトのカード', published: true, source: '<Text>site</Text>\n' }],
+    pluginParts: [
+      { name: 'staff', label: 'スタッフ', slots: [{ name: 'name', label: '名前' }], source: '<Text>x</Text>\n', plugin: { id: 'cards', name: '合成のカード' }, uses: 2, usesLive: 1 },
+      { name: 'card', label: 'プラグインのカード', source: '<Text>plugin</Text>\n', plugin: { id: 'other', name: '別' } },
+      { name: 'header', label: 'x', source: '' },
+      { name: 'nosource', label: 'x' },
+    ],
+  };
+  const plugins = pluginPartsFrom(listed);
+  assert.deepEqual([...plugins.keys()], ['staff', 'card']);
+  assert.deepEqual(plugins.get('staff'), { id: null, name: 'staff', label: 'スタッフ', slots: [{ name: 'name', label: '名前' }], published: true, source: '<Text>x</Text>\n', uses: 2, usesLive: 1, plugin: { id: 'cards', name: '合成のカード' } });
+  const all = allPartsFrom(listed);
+  assert.equal(all.get('card').source, '<Text>site</Text>\n');
+  assert.equal(all.get('staff').plugin.id, 'cards');
+  assert.equal(partsOffered({ wge: 1, ok: true, site: true }, { pluginParts: listed.pluginParts }), true);
+  assert.equal(partStateWords(plugins.get('staff')), 'プラグイン「合成のカード」・2 ページで使用（公開中は 1 ページ）');
 });
 
 test('the candidates for slots, in the order of the source, with what each says now', () => {

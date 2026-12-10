@@ -466,7 +466,8 @@ let partsRead = false;
 function readUserParts(res) {
   if (!partsUi || res?.ok !== true) return;
   partsRead = true;
-  partRows = partsUi.core.userPartsFrom(res);
+  // The site's own and those of the plugins that are on (nocode-plugins.md §4.5): placed alike.
+  partRows = partsUi.core.allPartsFrom(res);
   partDefs = new Map();
   for (const [name, row] of partRows) {
     if (!row.published || row.source === null) continue;
@@ -2049,10 +2050,12 @@ function menuItems(parentType) {
     for (const type of dataTypes) items.push({ key: `Collection:${type.id}`, name: 'Collection', label: `データ一覧（${type.label}）`, run: () => insertBlock('Collection', type) });
   }
   if (siteLangs.length > 1 && placeable(parentType, 'LangSwitch')) items.push({ key: 'LangSwitch', name: 'LangSwitch', label: NAMES.LangSwitch, run: () => insertBlock('LangSwitch') });
-  // The site's published parts (nocode-plugins.md §3.1), in a group of their own; never in a part.
+  // The site's published parts (nocode-plugins.md §3.1), and those of the plugins that are on (§4.5),
+  // in a group of their own; never in a part.
   if (partsUi && !userPartOpen && placeable(parentType, 'Part')) {
     for (const row of partRows.values()) {
-      if (partDefs.has(row.name)) items.push({ key: `Part:${row.name}`, name: 'Part', label: row.label, keywords: `きょうつうぱーつ 共通 ${row.name}`, group: 'parts', run: () => insertBlock('Part', null, row) });
+      const plugin = row.plugin ? ` ${row.plugin.name} ぷらぐいん` : '';
+      if (partDefs.has(row.name)) items.push({ key: `Part:${row.name}`, name: 'Part', label: row.label, keywords: `きょうつうぱーつ 共通 ${row.name}${plugin}`, group: 'parts', run: () => insertBlock('Part', null, row) });
     }
   }
   return items;
