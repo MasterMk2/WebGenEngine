@@ -10,6 +10,7 @@ const STOPPED = {
   file: 'このアドレスには WebGenEngine が作成したファイルがあります',
   occupied: 'このアドレスには WebGenEngine 以外で置かれたファイルがあります（そのファイルは削除しません）',
   editor: '編集画面のアドレスです',
+  edition: 'エディションを使うサイトでは転送しません',
   none: '転送できません',
 };
 
@@ -73,6 +74,9 @@ export function summaryLines(counts, siteBlock) {
   } else if (counts.active > 0) {
     lines.push(`サーバーの設定で転送 ${counts.lines} 件・案内ページで転送 ${counts.pages} 件`);
   }
+  // Past a limit (redirects.md §8): said here too, not only in each row.
+  if ((counts.linesOver ?? 0) > 0) lines.push(`サーバーの設定に書けるのは 1,000 件までのため、${counts.linesOver} 件は案内ページだけで転送します。`);
+  if ((counts.pagesOver ?? 0) > 0) lines.push(`案内ページは 5,000 件までのため、${counts.pagesOver} 件はサーバーの設定だけで転送します。`);
   return lines;
 }
 

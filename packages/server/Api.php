@@ -2126,10 +2126,25 @@ final class Api
 
     // ------------------------------------------------------------ old addresses sent on (redirects.md)
 
-    /** The old addresses sent on: a site's or a blog's, where the entry keeps them; null elsewhere (as before). */
+    /**
+     * The old addresses sent on: a site's or a blog's, where the entry keeps them; null elsewhere (as
+     * before), and where the server keeps editions (redirects.md §6: their folders a switch moves).
+     */
     public function redirects(): ?Redirects
     {
+        return $this->redirectsStopped() ? null : $this->redirectsKept();
+    }
+
+    /** The table as it is, editions' too: where they are stopped, what was put before is still taken away. */
+    private function redirectsKept(): ?Redirects
+    {
         return $this->site !== null || $this->blog !== null ? $this->redirects : null;
+    }
+
+    /** Where the server keeps editions (editions.md): none goes out, and no page's path that changes adds one. */
+    private function redirectsStopped(): bool
+    {
+        return $this->edition !== null || $this->past || $this->reserved !== [];
     }
 
     /**
@@ -2145,7 +2160,7 @@ final class Api
      */
     private function redirectPlan(): array
     {
-        $redirects = $this->redirects();
+        $redirects = $this->redirectsKept();
         $all = $redirects?->all() ?? [];
         $plan = ['all' => $all, 'rows' => [], 'lines' => [], 'stubs' => []];
         if ($redirects === null || $all === []) {
@@ -2165,6 +2180,7 @@ final class Api
             $address = $target['address'];
             $stub = Redirects::stubOf($from);
             $state = match (true) {
+                $this->redirectsStopped() => 'edition',
                 $address === null => 'not-live',
                 '/' . $address === $from => 'same',
                 default => $this->redirectConflict($from, $stub, $ledger, $ours, $site['paths'], $ids) ?? 'active',
@@ -2317,7 +2333,7 @@ final class Api
      */
     public function syncRedirects(): void
     {
-        $redirects = $this->redirects();
+        $redirects = $this->redirectsKept();
         if ($redirects === null || !$redirects->exists()) {
             $this->redirectLinesNow = [];
             return;
@@ -2330,11 +2346,7 @@ final class Api
         $set = [];
         foreach ($plan['all'] as $from => $row) {
             if ($row['stub'] !== null && ($wanted[$from] ?? null) !== $row['stub']) {
-                $q = $this->db->prepare('SELECT page FROM site_files WHERE path = ?');
-                $q->execute([$row['stub']]);
-                if ($q->fetchColumn() === '') {
-                    $this->removeOwned($row['stub']);
-                }
+                $this->dropStub($row['stub'], $row['sha']);
                 $set[$from] = [null, null];
             }
         }
@@ -2351,6 +2363,26 @@ final class Api
             });
         }
         $this->redirectLinesNow = $plan['lines'];
+    }
+
+    /**
+     * Takes away a page put at an old address: its file only while it is as it was put (its SHA-256;
+     * a blog writes its posts and its categories' pages without the ledger, and may have written one
+     * there since), its row of the ledger while it is WGE's page "" (another file is never touched).
+     */
+    private function dropStub(string $path, ?string $sha): void
+    {
+        $q = $this->db->prepare('SELECT page FROM site_files WHERE path = ?');
+        $q->execute([$path]);
+        if ($q->fetchColumn() !== '') {
+            return;
+        }
+        $file = $this->siteDir . '/' . $path;
+        if ($sha !== null && is_file($file) && !is_link($file) && hash_equals($sha, (string) hash_file('sha256', $file))) {
+            $this->removeOwned($path);
+            return;
+        }
+        $this->db->prepare("DELETE FROM site_files WHERE path = ? AND page = ''")->execute([$path]);
     }
 
     /**
@@ -2381,6 +2413,9 @@ final class Api
                 'active' => $count(static fn (array $r): bool => $r['state'] === 'active'),
                 'lines' => $count(static fn (array $r): bool => $r['line']),
                 'pages' => $count(static fn (array $r): bool => $r['page']),
+                // Past a limit: by a page only, or by a 301 only (redirects.md §8).
+                'linesOver' => $count(static fn (array $r): bool => ($r['lineWhy'] ?? null) === 'too-many'),
+                'pagesOver' => $count(static fn (array $r): bool => ($r['pageWhy'] ?? null) === 'too-many'),
             ], 'limits' => ['rows' => Redirects::MAX_ROWS, 'lines' => Redirects::MAX_LINES, 'pages' => Redirects::MAX_PAGES]]);
         }
         if ($action !== 'delete' || $method !== 'POST') {
@@ -2400,11 +2435,7 @@ final class Api
         });
         foreach ($gone as $row) {
             if ($row['stub'] !== null) {
-                $q = $this->db->prepare('SELECT page FROM site_files WHERE path = ?');
-                $q->execute([$row['stub']]);
-                if ($q->fetchColumn() === '') {
-                    $this->removeOwned($row['stub']);
-                }
+                $this->dropStub($row['stub'], $row['sha']);
             }
         }
         $this->syncRedirects();

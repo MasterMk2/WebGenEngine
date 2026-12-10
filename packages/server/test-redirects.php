@@ -255,7 +255,7 @@ check(isset($kept['/category/news/event/']) && ($kept['/category/news/event/']['
 check(filesIn($siteDir) === [] && $api->redirectLines() === [], 'all drafts: nothing is sent on yet, nothing written');
 [, $list] = $api->handle('GET', '/api/redirects', '', []);
 $helloRow = rowOf($list, '/2024/05/hello/') ?? [];
-check(($list['counts'] ?? null) === ['total' => count($kept), 'active' => 0, 'lines' => 0, 'pages' => 0] && ($helloRow['state'] ?? null) === 'not-live' && array_key_exists('to', $helloRow) && $helloRow['to'] === null && $helloRow['title'] === '合成の 31', 'the list: each stopped while what it leads to is not published: ' . json_encode($list['counts'] ?? null));
+check(($list['counts'] ?? null) === ['total' => count($kept), 'active' => 0, 'lines' => 0, 'pages' => 0, 'linesOver' => 0, 'pagesOver' => 0] && ($helloRow['state'] ?? null) === 'not-live' && array_key_exists('to', $helloRow) && $helloRow['to'] === null && $helloRow['title'] === '合成の 31', 'the list: each stopped while what it leads to is not published: ' . json_encode($list['counts'] ?? null));
 [$status] = $importer->handle('POST', '/api/import', $send($xml, false), 'chief');
 check($status === 200 && count($redirects->all()) === count($kept), 'the same file again keeps none twice');
 
@@ -320,6 +320,13 @@ check(file_get_contents($siteDir . '/old-post.html') === 'their own' && (rowOf($
 unlink($siteDir . '/old-post.html');
 $api->syncRedirects();
 check(is_file($siteDir . '/old-post.html') && in_array('/fest/old-post.html', array_column($api->redirectLines(), 0), true), 'gone: the redirect goes out again');
+
+// A page put at an old address that something else wrote over since (a blog writes its posts without
+// the ledger): deleting the redirect leaves that file, and lets go of its row of the ledger.
+file_put_contents($siteDir . '/tag/季節/index.html', 'written over');
+[$status] = $post('/api/redirects/delete', ['from' => ['/tag/季節/']]);
+check($status === 200 && file_get_contents($siteDir . '/tag/季節/index.html') === 'written over' && !isset(ledgerOf($db)['tag/季節/index.html']), 'a page put at an old address and written over since: its file is not taken away');
+unlink($siteDir . '/tag/季節/index.html');
 
 // Deleted by an admin: its page goes with it.
 [$status, $gone] = $post('/api/redirects/delete', ['from' => ['/2024/05/会社/', '/nothing/']]);
@@ -386,7 +393,7 @@ $redirects->add($many, 'import', null, 1);
 $api->syncRedirects();
 [, $list] = $api->handle('GET', '/api/redirects', '', []);
 $past = array_filter($list['redirects'], static fn (array $r): bool => ($r['lineWhy'] ?? null) === 'too-many');
-check(count($api->redirectLines()) === Redirects::MAX_LINES && count($past) > 0 && array_filter($past, static fn (array $r): bool => !$r['page']) === [] && strlen(Htaccess::site(null, $api->redirectLines())) < 1_000_000, 'at most ' . Redirects::MAX_LINES . ' lines; the rest by a page only: ' . count($past));
+check(count($api->redirectLines()) === Redirects::MAX_LINES && count($past) > 0 && array_filter($past, static fn (array $r): bool => !$r['page']) === [] && strlen(Htaccess::site(null, $api->redirectLines())) < 1_000_000 && $list['counts']['linesOver'] === count($past), 'at most ' . Redirects::MAX_LINES . ' lines; the rest by a page only, counted in the summary: ' . count($past));
 [$status, $gone] = $post('/api/redirects/delete', ['from' => array_column($many, 'from')]);
 check($status === 200 && $gone['deleted'] === count($many) && !is_dir($siteDir . '/many') && count($api->redirectLines()) < Redirects::MAX_LINES, 'deleted at once: their pages and folders go');
 
@@ -433,7 +440,29 @@ check($status === 404 && filesIn($plainDir) === ['b.html', 'sitemap.xml', 'style
 $withRedirects = new Api($pdb, $plainDir, $format, $renderer, $now, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), redirects: new Redirects($pdb));
 [$status, $empty] = $withRedirects->handle('GET', '/api/redirects', '', []);
 check($status === 200 && $empty['redirects'] === [] && !in_array('redirects', $pdb->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN), true), 'given, none kept yet: an empty list, still no table');
+[$status, $same] = (new WpImport($pdb, $withRedirects, $format, now: $now))->handle('POST', '/api/import', $send($export([$item(41, 'https://old.example.com/about/', 'page', 'about')]), false), 'chief');
+check($status === 200 && ($same['report']['redirects'] ?? null) === ['made' => 0, 'kept' => 0, 'pageOnly' => 0, 'none' => 0, 'full' => 0] && !in_array('redirects', $pdb->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN), true), 'an import whose addresses all stay: none kept, and no table');
 $plain = $withRedirects = $pdb = null;
+
+// A front's site that comes to keep editions (editions.md): none goes out there, a page's path that
+// changes adds none, the ways are not there, and the pages put at old addresses before go.
+$edDir = $tmp . '/edition';
+$edb = PageStore::openDatabase('sqlite::memory:');
+$beforeEditions = new Api($edb, $edDir, $format, $renderer, $now, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), redirects: new Redirects($edb));
+$beforeEditions->handle('POST', '/api/pages/a/load', json_encode(['initialSource' => "<Text>合成のエー</Text>\n", 'meta' => ['title' => 'a', 'path' => 'a.html']]), $json);
+$beforeEditions->handle('POST', '/api/pages/a/publish', json_encode(['revision' => 0]), $json);
+$beforeEditions->handle('POST', '/api/pages/a/meta', json_encode(['title' => 'a', 'path' => 'b.html']), $json);
+$beforeEditions->handle('POST', '/api/pages/a/publish', json_encode(['revision' => 0]), $json);
+check(str_contains((string) @file_get_contents($edDir . '/a.html'), 'url=b.html'), 'before editions: a page at the old address');
+$edition = new Api($edb, $edDir, $format, $renderer, $now, siteUrl: 'https://fest.example/', site: new Site('合成の祭', $schema), edition: ['id' => 'y2026', 'label' => '2026', 'state' => 'live'], redirects: new Redirects($edb));
+[$status] = $edition->handle('GET', '/api/redirects', '', []);
+check($status === 404 && $edition->redirects() === null && $edition->redirectLines() === [], 'an edition\'s site: no ways, no lines');
+$edition->rebuildSite();
+check(!is_file($edDir . '/a.html') && !isset(ledgerOf($edb)['a.html']) && isset((new Redirects($edb))->all()['/a.html']), 'written again: the page put before is taken away (the row is kept)');
+$edition->handle('POST', '/api/pages/a/meta', json_encode(['title' => 'a', 'path' => 'd.html']), $json);
+[$status] = $edition->handle('POST', '/api/pages/a/publish', json_encode(['revision' => 0]), $json);
+check($status === 200 && !isset((new Redirects($edb))->all()['/b.html']) && !is_file($edDir . '/b.html'), 'a page moved in an edition: its old address is kept nowhere (as before)');
+$beforeEditions = $edition = $edb = null;
 
 // ------------------------------------------------- part 7: on its own (Standalone): admins only, and the block follows
 

@@ -32,7 +32,7 @@ test('every state and every reason the server gives has words (Api.php)', () => 
   // The states a row may have: those of redirectConflict, and "not-live" and "same" of the plan.
   const states = [...conflict.matchAll(/return '([a-z-]+)'/g)].map((m) => m[1]);
   assert.deepEqual([...new Set(states)], ['editor', 'reserved', 'page', 'file', 'occupied']);
-  for (const s of [...new Set(states), 'not-live', 'same']) {
+  for (const s of [...new Set(states), 'not-live', 'same', 'edition']) {
     assert.ok(plan.includes(`'${s}'`) || states.includes(s), s);
     const why = stateOf(row({ state: s, line: false, page: false })).why;
     assert.ok(why !== '' && why !== '転送できません', `${s} has words of its own: ${why}`);
@@ -62,6 +62,9 @@ test('the summary: how many, and how the server sends them on', () => {
   assert.deepEqual(summaryLines({ total: 3, active: 3, lines: 3, pages: 3 }, 'on'), ['転送 3 件（転送中 3 件）', 'サーバーの設定で転送 3 件・案内ページで転送 3 件']);
   assert.match(summaryLines({ total: 1, active: 1, lines: 1, pages: 1 }, 'off')[1], /すべて案内ページで転送します（設定名: siteHtaccess）/);
   assert.match(summaryLines({ total: 1, active: 1, lines: 1, pages: 1 }, 'none')[1], /今は案内ページで転送します.*（詳細: \.htaccess）/);
+  // Past a limit: said in the summary, not only in each row.
+  assert.deepEqual(summaryLines({ total: 1205, active: 1205, lines: 1000, pages: 1205, linesOver: 205, pagesOver: 0 }, 'on').slice(2), ['サーバーの設定に書けるのは 1,000 件までのため、205 件は案内ページだけで転送します。']);
+  assert.deepEqual(summaryLines({ total: 5003, active: 5003, lines: 1000, pages: 5000, linesOver: 4003, pagesOver: 3 }, 'on').slice(3), ['案内ページは 5,000 件までのため、3 件はサーバーの設定だけで転送します。']);
 });
 
 test('the filter: by state and by words in either address or the title', () => {

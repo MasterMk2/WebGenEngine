@@ -169,13 +169,13 @@ test('categories and tags only the posts use are made: the rest, levels and the 
 test('the redirects of the old addresses (redirects.md §2): made, made before, by a page only, none, past the limit', () => {
   const r = { made: 7, kept: 2, pageOnly: 3, none: 2, full: 1 };
   assert.deepEqual(redirectLines(r, false), [
-    '前のアドレスからの転送を 7 件作成します。転送先を公開すると、転送が始まります。',
-    '前のアドレスからの転送 2 件は、前のインポートで作成済みです。',
+    '旧アドレスからの転送を 7 件作成します。転送先を公開すると、転送が始まります。',
+    '旧アドレスからの転送 2 件は、前のインポートで作成済みです。',
     '転送のうち 3 件は、日本語などを含むアドレスのためサーバーの設定に書けず、案内ページだけで転送します。',
     '「?」を含むアドレス（?p=12 など）と、別のサイトのアドレス 2 件は、転送できません。',
     '転送は 10,000 件までのため、1 件は作成できません。',
   ]);
-  assert.equal(redirectLines(r, true)[0], '前のアドレスからの転送を 7 件作成しました。転送先を公開すると、転送が始まります。');
+  assert.equal(redirectLines(r, true)[0], '旧アドレスからの転送を 7 件作成しました。転送先を公開すると、転送が始まります。');
   assert.deepEqual(redirectLines({ made: 0, kept: 0, pageOnly: 0, none: 0, full: 0 }, true), []);
   // A report of before (or of a site that keeps none): nothing said, and the old advice stays.
   assert.deepEqual(redirectLines(undefined, true), []);

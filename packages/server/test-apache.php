@@ -287,7 +287,7 @@ if (in_array('--no-rewrite', $argv, true)) {
     check($status === 404 && str_contains($body, '合成のページは見つかりません') && str_contains($body, 'href="/style.css"') && $cssStatus === 200, "without rewrite, the site's page for addresses not found is still shown, from the site's root ({$status} {$cssStatus})");
     // Nor do the old addresses' 301s (mod_alias, redirects.md §4).
     [$status, $headers] = http('GET', "{$b}/old-place/");
-    check($status === 301 && ($headers['location'] ?? '') === "{$b}/place.html", "without rewrite, an old address still answers 301 ({$status} " . ($headers['location'] ?? '-') . ')');
+    check($status === 301 && str_ends_with((string) ($headers['location'] ?? ''), '//localhost:8083/place.html'), "without rewrite, an old address still answers 301 ({$status} " . ($headers['location'] ?? '-') . ')');
     report();
 }
 
@@ -571,9 +571,11 @@ http('POST', "{$b}/cms/api/pages/moving/meta", ['title' => '移るページ', 'p
 [$status] = http('POST', "{$b}/cms/api/pages/moving/publish", ['revision' => 0], $as);
 $htB = (string) file_get_contents('/var/www/b/.htaccess');
 check($status === 200 && str_contains($htB, "\nRedirectMatch 301 ^/old-place/?$ /new/place.html\n"), "B: moved and published: its old address's line in the site's block ({$status})");
+// Where it sends one is read by its end: Apache writes the host it was asked by in front of the path.
+$sentTo = static fn (array $headers, string $path): bool => str_ends_with((string) ($headers['location'] ?? ''), '//localhost:8083' . $path);
 foreach (['/old-place/', '/old-place'] as $old) {
     [$oldStatus, $oldHeaders] = http('GET', $b . $old);
-    check($oldStatus === 301 && ($oldHeaders['location'] ?? '') === "{$b}/new/place.html", "B: {$old} answers 301 to the new address ({$oldStatus} " . ($oldHeaders['location'] ?? '-') . ')');
+    check($oldStatus === 301 && $sentTo($oldHeaders, '/new/place.html'), "B: {$old} answers 301 to the new address ({$oldStatus} " . ($oldHeaders['location'] ?? '-') . ')');
 }
 [$newStatus, , $newHtml] = http('GET', "{$b}/new/place.html");
 [$belowStatus] = http('GET', "{$b}/old-place/below/");
@@ -586,10 +588,11 @@ http('POST', "{$b}/cms/api/pages/moving/meta", ['title' => '移るページ', 'p
 http('POST', "{$b}/cms/api/pages/moving/publish", ['revision' => 0], $as);
 [$status, $headers] = http('GET', "{$b}/new/place.html");
 [$firstStatus, $firstHeaders] = http('GET', "{$b}/old-place/");
-check($status === 301 && ($headers['location'] ?? '') === "{$b}/place.html" && $firstStatus === 301 && ($firstHeaders['location'] ?? '') === "{$b}/place.html", "B: moved again: both old addresses go straight to where it is now ({$status} {$firstStatus})");
+check($status === 301 && $sentTo($headers, '/place.html') && $firstStatus === 301 && $sentTo($firstHeaders, '/place.html'), "B: moved again: both old addresses go straight to where it is now ({$status} {$firstStatus})");
 [, , $body] = http('GET', "{$b}/cms/api/redirects", null, $as);
 $listB = json_decode($body, true);
-check(($listB['siteBlock'] ?? null) === 'on' && count($listB['redirects'] ?? []) === 2, 'B: the admins\' list has both, and says the block is there: ' . $body);
+$fromsB = array_column($listB['redirects'] ?? [], 'from');
+check(($listB['siteBlock'] ?? null) === 'on' && in_array('/old-place/', $fromsB, true) && in_array('/new/place.html', $fromsB, true), 'B: the admins\' list has both, and says the block is there: ' . $body);
 [$status] = http('POST', "{$b}/cms/api/redirects/delete", ['from' => ['/new/place.html']], $as);
 [$goneStatus] = http('GET', "{$b}/new/place.html");
 check($status === 200 && $goneStatus === 404 && !str_contains((string) file_get_contents('/var/www/b/.htaccess'), '/new/place'), "B: deleted from the list: the address is not found again ({$status} {$goneStatus})");

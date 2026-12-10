@@ -243,8 +243,8 @@ export function termLines(terms, done = true) {
 export function redirectLines(r, done) {
   if (!r) return [];
   const lines = [];
-  if (r.made > 0) lines.push(`前のアドレスからの転送を ${r.made} 件${done ? '作成しました' : '作成します'}。転送先を公開すると、転送が始まります。`);
-  if (r.kept > 0) lines.push(`前のアドレスからの転送 ${r.kept} 件は、前のインポートで作成済みです。`);
+  if (r.made > 0) lines.push(`旧アドレスからの転送を ${r.made} 件${done ? '作成しました' : '作成します'}。転送先を公開すると、転送が始まります。`);
+  if (r.kept > 0) lines.push(`旧アドレスからの転送 ${r.kept} 件は、前のインポートで作成済みです。`);
   if (r.pageOnly > 0) lines.push(`転送のうち ${r.pageOnly} 件は、日本語などを含むアドレスのためサーバーの設定に書けず、案内ページだけで転送します。`);
   if (r.none > 0) lines.push(`「?」を含むアドレス（?p=12 など）と、別のサイトのアドレス ${r.none} 件は、転送できません。`);
   if (r.full > 0) lines.push(`転送は 10,000 件までのため、${r.full} 件は作成${done ? 'できませんでした' : 'できません'}。`);
@@ -254,7 +254,7 @@ export function redirectLines(r, done) {
 /** The note above the old and new addresses: whether the import sends the old ones on. */
 export function addressHint(report) {
   if (!report.redirects) return '同じドメインで WebGenEngine に切り替えるとき、アドレスが変わるページは旧アドレスからの転送をサーバーで設定してください。';
-  return 'アドレスが変わるものは、前のアドレスからの転送を作成しました。転送先を公開すると、前のアドレスを開いた人を新しいアドレスへ移動させます。';
+  return 'アドレスが変わるものは、旧アドレスからの転送を作成しました。転送先を公開すると、旧アドレスを開いた人を新しいアドレスへ移動させます。';
 }
 
 /** What to do next after an import, from its report. */
@@ -262,7 +262,7 @@ export function nextSteps(report) {
   const steps = ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。'];
   if (report.counts.images > 0) steps.push('仮の写真は、選択して設定欄の「画像を選択…」か「メディアから選択…」で差し替えます。旧サイトの画像を先に「メディア」の画面でまとめてアップロードしておくと、「メディアから選択…」で選べます（旧サイトの画像のアドレスは下の「画像の一覧」にあります）。');
   if (report.redirects) {
-    if (report.redirects.made + report.redirects.kept > 0) steps.push('前のアドレスからの転送は、転送先を公開すると始まります。「アドレスの転送」の画面で確認・削除できます。');
+    if (report.redirects.made + report.redirects.kept > 0) steps.push('旧アドレスからの転送は、転送先を公開すると始まります。「アドレスの転送」の画面で確認・削除できます。');
   } else if (addressRows(report).some((r) => !r.same)) steps.push('アドレスが変わったページは、旧アドレスからの転送をサーバーで設定してください（「アドレスの対応表」）。');
   if (report.others?.menus > 0) steps.push('メニューはインポートしていません。ヘッダーのメニューを作成してください。');
   return steps;

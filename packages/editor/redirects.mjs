@@ -65,7 +65,7 @@ function draw() {
   const shown = filterRows(rows, { state: $('filter-state').value, query: $('filter-text').value });
   $('shown').textContent = shownLine(shown.length, rows.length, filtered);
   if (rows.length === 0) {
-    $('list').replaceChildren(text('li', 'empty', '転送はまだありません。WordPress からインポートするか、公開中のページのアドレスを変更して公開すると、前のアドレスからの転送がここに追加されます。'));
+    $('list').replaceChildren(text('li', 'empty', '転送はまだありません。WordPress からインポートするか、公開中のページのアドレスを変更して公開すると、旧アドレスからの転送がここに追加されます。'));
   } else {
     $('list').replaceChildren(...shown.slice(0, limit).map(row));
   }
@@ -85,7 +85,7 @@ function row(r) {
   // place in every row whatever the state says.
   li.append(
     h('div', { class: 'redirect-main' },
-      h('div', { class: 'redirect-from' }, text('span', 'redirect-label', '前のアドレス'), text('code', 'post-path', r.from)),
+      h('div', { class: 'redirect-from' }, text('span', 'redirect-label', '旧アドレス'), text('code', 'post-path', r.from)),
       h('div', { class: 'redirect-target' }, text('span', 'redirect-label', '転送先'), target),
       h('p', { class: 'redirect-status' }, text('strong', `redirect-state ${s.active ? 'ok' : 'stopped'}`, s.label), s.why ? text('span', 'redirect-why', s.why) : null)),
     h('div', { class: 'redirect-side' }, text('span', 'post-meta', originOf(r)), remove),

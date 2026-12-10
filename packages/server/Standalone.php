@@ -602,7 +602,7 @@ final class Standalone
             }
             [$status, $reply] = $this->wpImport->handle($method, $target, $body, $account['name'] ?? '');
             // Its old addresses may lead to pages published already: their 301 lines (redirects.md §4).
-            if ($status === 200 && $method === 'POST' && !($reply['dryRun'] ?? false)) {
+            if ($status === 200 && $method === 'POST' && !($reply['dryRun'] ?? false) && ($this->api->redirects()?->exists() ?? false)) {
                 $this->siteBlock();
             }
             return self::json($status, $reply);
@@ -669,8 +669,8 @@ final class Standalone
                 $this->siteBlock();
             }
             // A category's or tag's page written or taken away, or old addresses deleted: the 301 lines
-            // follow (redirects.md §4).
-            if ($status === 200 && $method === 'POST' && preg_match('#^/api/(?:terms(?:/\d+(?:/delete)?)?|pages/[a-z0-9-]+/terms|redirects/delete)$#D', $target) === 1) {
+            // follow (redirects.md §4). Only where old addresses are kept: else as before.
+            if ($status === 200 && $method === 'POST' && ($this->api->redirects()?->exists() ?? false) && preg_match('#^/api/(?:terms(?:/\d+(?:/delete)?)?|pages/[a-z0-9-]+/terms|redirects/delete)$#D', $target) === 1) {
                 $this->siteBlock();
             }
             // A page given a path an old address had: that address's line goes before the page is published
