@@ -1675,7 +1675,7 @@ unlink("{$siteR3}/.htaccess");
 put("{$siteR3}/shell.php", '<?php');
 $si = $siteItemL($sec3);
 $had = $try('R3 the site had the block', static fn (): bool => $sec3->siteHadBlock());
-$written = Htaccess::ensureSite($siteR3, 'auto', [], null, hadBlock: $had === true);
+$written = $try('R3 the block written again', static fn (): array => Htaccess::ensureSite($siteR3, 'auto', [], null, hadBlock: $had === true)) ?? [];
 check(($si['state'] ?? null) === 'removed' && ($si['level'] ?? null) === 'alert' && ($si['scripts'] ?? null) === ['shell.php'] && $had === true && ($written['state'] ?? null) === 'written' && Integrity::block((string) @file_get_contents("{$siteR3}/.htaccess")) === $ours, 'R3 the .htaccess taken away and a script put there: told of as taken away, and written again on the next publish: ' . json_encode([$si, $had, $written]));
 file_put_contents("{$siteR3}/.htaccess", "# the server's own\n");
 check(($siteItemL($sec3)['state'] ?? null) === 'removed', 'R3 the block\'s lines alone taken away: the same');
