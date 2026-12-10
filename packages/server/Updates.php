@@ -520,8 +520,7 @@ final class Updates
             return 'not-ready';
         }
         if ($trial !== null) {
-            $failed = !empty($state['trial']['tried']) && ($state['trial']['checked'] ?? null) === 'failed';
-            return $trial['stuck'] || $failed ? 'stuck' : 'trial';
+            return $trial['stuck'] ? 'stuck' : 'trial';
         }
         $latest = is_array($state['latest']) ? (string) $state['latest']['version'] : null;
         $last = end($state['history']);
@@ -1480,8 +1479,8 @@ final class Updates
             // Its start: trial.json's (the state's only when earlier: a trial may end, never last on).
             $trial['since'] = min($file['since'], is_int($trial['since'] ?? null) ? $trial['since'] : $file['since']);
             // Failed its check and may not go back: an admin decides (keep(), or going back once it may); never kept by itself.
-            // (The state's word too, for a trial.json that could not be written then.)
-            if ($file['stuck'] || (!empty($trial['tried']) && ($trial['checked'] ?? null) === 'failed')) {
+            // Only trial.json says so (the data folder's state could hold any version up by it).
+            if ($file['stuck']) {
                 $state['trial'] = ['stuck' => true] + $trial;
                 $this->save($state);
                 return ['ok' => true, 'stuck' => $this->version];
