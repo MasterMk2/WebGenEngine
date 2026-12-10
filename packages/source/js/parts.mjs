@@ -100,6 +100,13 @@ export function createParts(schema) {
   const limits = schema.limits;
   // The attributes a Fill puts on its slot, in the schema's order (src, alt, href).
   const fillAttrs = schema.components.find((c) => c.name === FILL).attributes.map((a) => a.name).filter((n) => n !== SLOT);
+  const tooMany = (name) => `共通パーツ「${name}」を展開すると、部品が多すぎます。コメントを含めて ${thousands(limits.nodes)} 個までにしてください`;
+  const tooDeep = (name) => `共通パーツ「${name}」を展開すると、部品の入れ子が深すぎます。${limits.depth} 段までにしてください`;
+  const tooLarge = (name) => `共通パーツ「${name}」を展開すると、ページの文字が多すぎます。${thousands(limits.bytes)} バイトまでにしてください`;
+  // Why a Fill does not fit, in words rather than the edit's code.
+  const misfit = (name, slot, code) => (code === 'E_UNKNOWN_ATTRIBUTE'
+    ? `共通パーツ「${name}」の「${slot}」には、画像やリンク先を指定できません。画像（src・alt）は画像に、リンク先（href）はボタンと画像にだけ指定できます`
+    : `共通パーツ「${name}」の「${slot}」には、この内容を入れられません。画像に文字、ボタンにリンクなどは入れられません`);
 
   function problem(doc, node, code, message) {
     const [line, column] = node === null ? (typeof doc.source === 'string' && !doc.childrenDirty ? [1, 1] : [null, null]) : placeOf(doc, node);
@@ -120,7 +127,7 @@ export function createParts(schema) {
         else if (FORM_PARTS.has(n.type)) found = problem(def, n, 'part-form', '共通パーツの中にフォームは置けません');
         else if (n.type === 'Heading' && n.props.level === '1') found = problem(def, n, 'part-heading1', '共通パーツに見出し 1 は置けません。見出し 2〜6 を使ってください');
         else if (hasOwn(n.props, SLOT)) {
-          if (seen.has(n.props[SLOT])) found = problem(def, n, 'part-slot-twice', `差し込み口の名前「${n.props[SLOT]}」が 2 回使われています。別の名前にしてください`);
+          if (seen.has(n.props[SLOT])) found = problem(def, n, 'part-slot-twice', `「${n.props[SLOT]}」が 2 回使われています。ページごとに変える内容の名前は、それぞれ別にしてください`);
           seen.add(n.props[SLOT]);
         }
         if (found === null && n.children) walk(n.children);
@@ -224,7 +231,7 @@ export function createParts(schema) {
         const slot = fill.props[SLOT];
         const path = slots.get(slot);
         if (path === undefined) {
-          note('part-unused', name, slot, fill, `共通パーツ「${name}」に差し込み口「${slot}」がありません。この内容は表示されません`);
+          note('part-unused', name, slot, fill, `共通パーツ「${name}」には「${slot}」がありません。この内容は表示されません`);
           continue;
         }
         let target = scratch;
@@ -235,8 +242,8 @@ export function createParts(schema) {
           if (fill.children.length > 0) fmt.edit.setInline(scratch, path, fill.children.map(fmt.toJSON));
         } catch (e) {
           if (!(e instanceof EditError)) throw e;
-          if (e.code === 'E_TOO_MANY' || e.code === 'E_TOO_DEEP') fail('part-too-large', name, slot, part, `共通パーツ「${name}」を展開すると、ページの上限を超えます（${e.message}）`);
-          const message = `共通パーツ「${name}」の差し込み口「${slot}」には、この内容を入れられません（${e.message}）`;
+          if (e.code === 'E_TOO_MANY' || e.code === 'E_TOO_DEEP') fail('part-too-large', name, slot, part, e.code === 'E_TOO_MANY' ? tooMany(name) : tooDeep(name));
+          const message = misfit(name, slot, e.code);
           if (!lenient) fail('part-fill', name, slot, fill, message);
           target.props = before.props;
           if (before.children !== undefined) target.children = before.children;
@@ -265,9 +272,9 @@ export function createParts(schema) {
       // The expansion stands where the Part stood, at its level (source-format.md §13.4).
       total.nodes += nodes;
       total.bytes += bytes;
-      if (total.nodes > limits.nodes) fail('part-too-large', name, null, part, `共通パーツ「${name}」を展開すると、部品が多すぎます。コメントを含めて ${thousands(limits.nodes)} 個までにしてください`);
-      if (level - 1 + height > limits.depth) fail('part-too-large', name, null, part, `共通パーツ「${name}」を展開すると、部品の入れ子が深すぎます。${limits.depth} 段までにしてください`);
-      if (total.bytes > limits.bytes) fail('part-too-large', name, null, part, `共通パーツ「${name}」を展開すると、ページの文字が多すぎます。${thousands(limits.bytes)} バイトまでにしてください`);
+      if (total.nodes > limits.nodes) fail('part-too-large', name, null, part, tooMany(name));
+      if (level - 1 + height > limits.depth) fail('part-too-large', name, null, part, tooDeep(name));
+      if (total.bytes > limits.bytes) fail('part-too-large', name, null, part, tooLarge(name));
       return scratch.children;
     }
 

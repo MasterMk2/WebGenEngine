@@ -83,6 +83,16 @@
     "expanded": "<Stack gap=\"sm\" surface=\"card\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" />\n  <Heading level=\"3\">山田 花子</Heading>\n  <Text tone=\"muted\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
   },
   {
+    "name": "parts: written again (lenient), only the Fill that does not fit is undone; one before it for the same slot stays",
+    "parts": {
+      "staff-card": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+    },
+    "source": "<Part name=\"staff-card\">\n  <Fill slot=\"photo\" src=\"/a.png\" />\n  <Fill slot=\"photo\" alt=\"写真\">写真</Fill>\n</Part>\n",
+    "lenient": true,
+    "notices": [{"code": "part-fill", "slot": "photo", "line": 3, "column": 3}],
+    "expanded": "<Stack gap=\"sm\" surface=\"card\">\n  <Image src=\"/a.png\" alt=\"\" ratio=\"1:1\" />\n  <Heading level=\"3\">お名前</Heading>\n  <Text tone=\"muted\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+  },
+  {
     "name": "parts: a part that is not there is refused where it stands",
     "parts": {
       "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
@@ -156,15 +166,16 @@
     "html": "<section class=\"wge-section wge-padding-lg\">\n  <h2 class=\"wge-heading\">お問い合わせ</h2>\n  <a class=\"wge-button\" href=\"/contact\">申し込む</a>\n</section>\n<p class=\"wge-text\">はじめに</p>\n"
   },
   {
-    "name": "parts: a part in the site's header, with the skip link the main part goes to",
+    "name": "parts: parts in the site's header and footer; the header's skip link has the main part to go to",
     "parts": {
-      "skip": "<SkipLink>本文へ移動</SkipLink>\n"
+      "skip": "<SkipLink>本文へ移動</SkipLink>\n",
+      "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
     },
     "source": "<Text>本文</Text>\n",
     "expanded": "<Text>本文</Text>\n",
     "html": "<p class=\"wge-text\">本文</p>\n",
-    "page": {"title": "題", "header": "<Part name=\"skip\" />\n"},
-    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>題</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<header class=\"wge-site-header\">\n  <a class=\"wge-skip-link\" href=\"#wge-main\">本文へ移動</a>\n</header>\n<main class=\"wge-page\" id=\"wge-main\">\n  <p class=\"wge-text\">本文</p>\n</main>\n</body>\n</html>\n"
+    "page": {"title": "題", "header": "<Part name=\"skip\" />\n", "footer": "<Part name=\"cta\">\n  <Fill slot=\"action\" href=\"/apply\">申し込む</Fill>\n</Part>\n"},
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>題</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<header class=\"wge-site-header\">\n  <a class=\"wge-skip-link\" href=\"#wge-main\">本文へ移動</a>\n</header>\n<main class=\"wge-page\" id=\"wge-main\">\n  <p class=\"wge-text\">本文</p>\n</main>\n<footer class=\"wge-site-footer\">\n  <section class=\"wge-section wge-padding-lg\">\n    <h2 class=\"wge-heading\">お問い合わせ</h2>\n    <a class=\"wge-button\" href=\"/apply\">申し込む</a>\n  </section>\n</footer>\n</body>\n</html>\n"
   },
   {
     "name": "parts limits: expanded to exactly 20,000 parts",

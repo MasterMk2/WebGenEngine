@@ -520,8 +520,17 @@ export function createRenderer(schema, theme, baseCss) {
   function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null, parts = null, partsLenient = false }) {
     if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
     const [policy, scriptTags] = scriptLines(scripts, head?.analytics !== null && head?.analytics !== undefined);
-    const [main, top, bottom] = [doc, header, footer].map((d) => (d == null ? null : expanded(d, parts, partsLenient)));
-    const part = (tag, cls, d) => (d == null ? [] : [`<${tag} class="${cls}">`, fragment(d.doc, '  ', { trustRaw, lang }, d.raws) + `</${tag}>`]);
+    // The page, the header and the footer are expanded and written one at a time, so that one
+    // expansion is held at once (rendering.md §7.20); a skip link is looked for in each as it is expanded.
+    let skip = false;
+    const written = {};
+    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction }], ['header', header, { trustRaw, lang }], ['footer', footer, { trustRaw, lang }]]) {
+      if (d == null) continue;
+      const x = expanded(d, parts, partsLenient);
+      skip = skip || hasSkipLink(x.doc);
+      written[k] = fragment(x.doc, '  ', options, x.raws);
+    }
+    const part = (tag, cls, html) => (html === undefined ? [] : [`<${tag} class="${cls}">`, `${html}</${tag}>`]);
     return [
       '<!doctype html>',
       `<html lang="${lang}">`,
@@ -539,11 +548,11 @@ export function createRenderer(schema, theme, baseCss) {
       ...analyticsLines(head),
       '</head>',
       '<body>',
-      ...part('header', 'wge-site-header', top),
+      ...part('header', 'wge-site-header', written.header),
       // A skip link (rendering.md §7.13) anywhere on the page has the main part to go to.
-      [main, top, bottom].some((d) => d != null && hasSkipLink(d.doc)) ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
-      fragment(main.doc, '  ', { trustRaw, lang, formAction }, main.raws) + '</main>',
-      ...part('footer', 'wge-site-footer', bottom),
+      skip ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
+      `${written.main}</main>`,
+      ...part('footer', 'wge-site-footer', written.footer),
       '</body>',
       '</html>',
       '',

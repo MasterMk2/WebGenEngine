@@ -53,6 +53,29 @@ final class Parts
         }
     }
 
+    private function tooMany(string $name): string
+    {
+        return "共通パーツ「{$name}」を展開すると、部品が多すぎます。コメントを含めて " . number_format($this->limits['nodes']) . ' 個までにしてください';
+    }
+
+    private function tooDeep(string $name): string
+    {
+        return "共通パーツ「{$name}」を展開すると、部品の入れ子が深すぎます。{$this->limits['depth']} 段までにしてください";
+    }
+
+    private function tooLarge(string $name): string
+    {
+        return "共通パーツ「{$name}」を展開すると、ページの文字が多すぎます。" . number_format($this->limits['bytes']) . ' バイトまでにしてください';
+    }
+
+    /** Why a Fill does not fit, in words rather than the edit's code. */
+    private static function misfit(string $name, string $slot, string $code): string
+    {
+        return $code === 'E_UNKNOWN_ATTRIBUTE'
+            ? "共通パーツ「{$name}」の「{$slot}」には、画像やリンク先を指定できません。画像（src・alt）は画像に、リンク先（href）はボタンと画像にだけ指定できます"
+            : "共通パーツ「{$name}」の「{$slot}」には、この内容を入れられません。画像に文字、ボタンにリンクなどは入れられません";
+    }
+
     /**
      * Where a node starts in the source its document was read from, counted as the parser counts
      * (source-format.md §2, §11): [line, column], or [null, null] for a document that was edited
@@ -199,7 +222,7 @@ final class Parts
             if (isset($n->props[self::SLOT])) {
                 $slot = $n->props[self::SLOT];
                 if (isset($seen[$slot])) {
-                    return self::problem($def, $n, 'part-slot-twice', "差し込み口の名前「{$slot}」が 2 回使われています。別の名前にしてください");
+                    return self::problem($def, $n, 'part-slot-twice', "「{$slot}」が 2 回使われています。ページごとに変える内容の名前は、それぞれ別にしてください");
                 }
                 $seen[$slot] = true;
             }
@@ -430,7 +453,7 @@ final class Parts
             }
             $slot = $fill->props[self::SLOT];
             if (!array_key_exists($slot, $slots)) {
-                self::note($run, 'part-unused', $name, $slot, $fill, "共通パーツ「{$name}」に差し込み口「{$slot}」がありません。この内容は表示されません");
+                self::note($run, 'part-unused', $name, $slot, $fill, "共通パーツ「{$name}」には「{$slot}」がありません。この内容は表示されません");
                 continue;
             }
             $path = $slots[$slot];
@@ -451,9 +474,9 @@ final class Parts
                 }
             } catch (EditError $e) {
                 if ($e->errorCode === 'E_TOO_MANY' || $e->errorCode === 'E_TOO_DEEP') {
-                    self::fail($run, 'part-too-large', $name, $slot, $part, "共通パーツ「{$name}」を展開すると、ページの上限を超えます（{$e->getMessage()}）");
+                    self::fail($run, 'part-too-large', $name, $slot, $part, $e->errorCode === 'E_TOO_MANY' ? $this->tooMany($name) : $this->tooDeep($name));
                 }
-                $message = "共通パーツ「{$name}」の差し込み口「{$slot}」には、この内容を入れられません（{$e->getMessage()}）";
+                $message = self::misfit($name, $slot, $e->errorCode);
                 if (!$run->lenient) {
                     self::fail($run, 'part-fill', $name, $slot, $fill, $message);
                 }
@@ -478,13 +501,13 @@ final class Parts
         $run->nodes += $nodes;
         $run->bytes += $bytes;
         if ($run->nodes > $this->limits['nodes']) {
-            self::fail($run, 'part-too-large', $name, null, $part, "共通パーツ「{$name}」を展開すると、部品が多すぎます。コメントを含めて " . number_format($this->limits['nodes']) . ' 個までにしてください');
+            self::fail($run, 'part-too-large', $name, null, $part, $this->tooMany($name));
         }
         if ($level - 1 + $height > $this->limits['depth']) {
-            self::fail($run, 'part-too-large', $name, null, $part, "共通パーツ「{$name}」を展開すると、部品の入れ子が深すぎます。{$this->limits['depth']} 段までにしてください");
+            self::fail($run, 'part-too-large', $name, null, $part, $this->tooDeep($name));
         }
         if ($run->bytes > $this->limits['bytes']) {
-            self::fail($run, 'part-too-large', $name, null, $part, "共通パーツ「{$name}」を展開すると、ページの文字が多すぎます。" . number_format($this->limits['bytes']) . ' バイトまでにしてください');
+            self::fail($run, 'part-too-large', $name, null, $part, $this->tooLarge($name));
         }
         return $scratch->children;
     }

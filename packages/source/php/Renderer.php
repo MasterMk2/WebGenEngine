@@ -669,10 +669,21 @@ final class Renderer
             throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
         }
         [$policy, $scriptTags] = self::scriptLines($scripts, isset($head['analytics']));
-        [$main, $top, $bottom] = array_map(fn (?Document $d): ?array => $d === null ? null : $this->expanded($d), [$doc, $header, $footer]);
         // A form in the header or footer never sends: where a form sends is the page's own forms' (§7.15).
         $parts = $this->withFormAction(null);
-        $part = fn (string $tag, string $class, ?array $d): array => $d === null ? [] : ['<' . $tag . ' class="' . $class . '">', $parts->fragment($d[0], '  ', $trustRaw, $lang, $d[1]) . '</' . $tag . '>'];
+        // The page, the header and the footer are expanded and written one at a time, so that one
+        // expansion is held at once (§7.20); a skip link is looked for in each as it is expanded.
+        $skip = false;
+        $written = [];
+        foreach (['main' => [$this, $doc], 'header' => [$parts, $header], 'footer' => [$parts, $footer]] as $k => [$by, $d]) {
+            if ($d !== null) {
+                [$x, $raws] = $this->expanded($d);
+                $skip = $skip || self::hasSkipLink($x);
+                $written[$k] = $by->fragment($x, '  ', $trustRaw, $lang, $raws);
+            }
+        }
+        unset($x, $raws);
+        $part = static fn (string $tag, string $class, ?string $html): array => $html === null ? [] : ['<' . $tag . ' class="' . $class . '">', $html . '</' . $tag . '>'];
         return implode("\n", [
             '<!doctype html>',
             '<html lang="' . $lang . '">',
@@ -690,11 +701,11 @@ final class Renderer
             ...self::analyticsLines($head),
             '</head>',
             '<body>',
-            ...$part('header', 'wge-site-header', $top),
+            ...$part('header', 'wge-site-header', $written['header'] ?? null),
             // A skip link (rendering.md §7.13) anywhere on the page has the main part to go to.
-            self::hasSkipLink($main[0]) || ($top !== null && self::hasSkipLink($top[0])) || ($bottom !== null && self::hasSkipLink($bottom[0])) ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
-            $this->fragment($main[0], '  ', $trustRaw, $lang, $main[1]) . '</main>',
-            ...$part('footer', 'wge-site-footer', $bottom),
+            $skip ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
+            $written['main'] . '</main>',
+            ...$part('footer', 'wge-site-footer', $written['footer'] ?? null),
             '</body>',
             '</html>',
             '',
