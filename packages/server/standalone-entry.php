@@ -140,6 +140,8 @@ require __DIR__ . '/SiteSource.php';
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
 require __DIR__ . '/WpImport.php';
+// Old addresses sent on to where their pages are now (redirects.md).
+require __DIR__ . '/Redirects.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Backups;
@@ -152,6 +154,7 @@ use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
+use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Security;
 use WebGenEngine\Server\SiteAdmin;
@@ -250,8 +253,9 @@ if ($cli && ($args[0] ?? '') === '--add-admin') {
             default => 'the password has characters that cannot be used (such as control characters)',
         });
     }
-    // The pages are not known here: the block keeps the page for addresses not found it has (site.md §11).
-    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . ($secondFactor === 'required' ? "wge: after the password, {$name} sets up the second step of signing in (an authenticator app)\n" : '') . siteHtaccessNote($site, $siteHtaccess, $skip, false));
+    // The pages are not known here: the block keeps the page for addresses not found it has (site.md
+    // §11), and the old addresses' lines (redirects.md §4).
+    fwrite(STDOUT, "wge: {$name} can sign in now, as an admin\n" . ($secondFactor === 'required' ? "wge: after the password, {$name} sets up the second step of signing in (an authenticator app)\n" : '') . siteHtaccessNote($site, $siteHtaccess, $skip, false, false));
     exit(0);
 }
 
@@ -344,9 +348,11 @@ $backups = new Backups($db, $data, $site, $timeZone, deny: Htaccess::denyAll(), 
 $outbox = $cli ? null : new Outbox();
 // The site as its files and settings make it: its theme, design, kind, data types, plugins, contact
 // forms, and the Api over them. Opened the same way again after the screen changes them (SiteAdmin).
-$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp, $outbox): array|string {
+// Old addresses sent on (redirects.md): none under the editor's folder or WebGenEngine's, where they may be inside the site's.
+$redirects = new Redirects($db, Redirects::foldersUnder($site, $skip));
+$open = static function () use ($packages, $data, $site, $siteUrl, $db, $format, $operator, $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, $viewerScripts, $smtp, $outbox, $redirects): array|string {
     $screen = SiteAdmin::readScreen($data . '/' . SiteAdmin::FILE);
-    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp, $outbox);
+    return is_string($screen) ? $screen : SiteAdmin::open($packages, $data, $site, $siteUrl, $db, $format, SiteAdmin::merged($operator, $screen), $origins, $base, $hosts, $schedules, $cron, $backups, $mailFrom, $timeZone, !$viewerScripts, $smtp, $outbox, $redirects);
 };
 $opened = $open();
 if (is_string($opened)) {
@@ -394,7 +400,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
     }
     // A page published now gets the site's folder its block, as one published from the screen (§8.2).
     if (array_filter($report['published'] ?? [], static fn (array $p): bool => $p['ok']) !== [] && is_dir($site)) {
-        Htaccess::ensureSite($site, $siteHtaccess, $skip, $api->notFoundAddress());
+        Htaccess::ensureSite($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines());
     }
     foreach ($report['errors'] ?? [] as $error) {
         fwrite(STDERR, 'wge: ' . $error . "\n");
@@ -424,7 +430,7 @@ if ($cli && ($args[0] ?? '') === '--import-wxr') {
 if ($cli && ($args[0] ?? '') === '--rebuild') {
     $ids = $api->rebuildSite();
     $forms?->writePages();
-    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress()));
+    fwrite(STDOUT, 'wge: wrote ' . count($ids) . " published pages again, with the contents page and style.css\n" . siteHtaccessNote($site, $siteHtaccess, $skip, $api->notFoundAddress(), $api->redirectLines()));
     exit(0);
 }
 if ($cli) {
@@ -545,13 +551,14 @@ function probes(string $data, string $home): array
 
 // The site's .htaccess block, put in place from the command line too (the first admin may come from
 // --add-admin, §8.2), and what became of it; nothing while the site's folder is not there yet.
-// $notFound: Api::notFoundAddress, or false to keep what the block has (site.md §11).
-function siteHtaccessNote(string $site, bool|string $mode, array $skip, string|false|null $notFound): string
+// $notFound: Api::notFoundAddress, or false to keep what the block has (site.md §11); $redirects:
+// Api::redirectLines, or false to keep those it has (redirects.md §4).
+function siteHtaccessNote(string $site, bool|string $mode, array $skip, string|false|null $notFound, array|false $redirects): string
 {
     if (!is_dir($site)) {
         return '';
     }
-    $r = Htaccess::ensureSite($site, $mode, $skip, $notFound);
+    $r = Htaccess::ensureSite($site, $mode, $skip, $notFound, $redirects);
     return match ($r['state']) {
         'written', 'kept' => "wge: the site's folder has the .htaccess block: no script runs there\n",
         'skipped' => "wge: the site's folder has scripts of its own (" . implode(', ', $r['scripts'] ?? []) . "); the .htaccess block was not written, so they keep running. siteHtaccess: true writes it anyway\n",

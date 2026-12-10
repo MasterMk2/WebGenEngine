@@ -285,6 +285,9 @@ if (in_array('--no-rewrite', $argv, true)) {
     [$status, , $body] = http('GET', "{$b}/a/b/c");
     [$cssStatus] = http('GET', "{$b}/style.css");
     check($status === 404 && str_contains($body, '合成のページは見つかりません') && str_contains($body, 'href="/style.css"') && $cssStatus === 200, "without rewrite, the site's page for addresses not found is still shown, from the site's root ({$status} {$cssStatus})");
+    // Nor do the old addresses' 301s (mod_alias, redirects.md §4).
+    [$status, $headers] = http('GET', "{$b}/old-place/");
+    check($status === 301 && ($headers['location'] ?? '') === "{$b}/place.html", "without rewrite, an old address still answers 301 ({$status} " . ($headers['location'] ?? '-') . ')');
     report();
 }
 
@@ -555,6 +558,44 @@ check($code === 0 && $status === 404 && str_contains($html, '合成のページ�
 [$status] = http('POST', "{$b}/cms/api/pages/part-header/undo-publish", ['versionId' => json_decode($body, true)['versions'][0]['id'] ?? 0, 'unpublish' => true], $as);
 [, , $html] = http('GET', "{$b}/a/b/c");
 check($status === 200 && !str_contains($html, '<script') && str_contains($html, '合成のページは見つかりません'), "B: the header taken off, the page for addresses not found is written again without it ({$status})");
+
+// ------------------------------------------------- B: old addresses sent on (redirects.md)
+
+// A page published, its path changed and published again: Apache answers the old address with a 301 to
+// the new one (the line in the site's block, mod_alias), with or without a folder's last "/"; an address
+// below it or next to it is not sent on; the page put at the old address is what a server that does not
+// read .htaccess would serve.
+http('POST', "{$b}/cms/api/pages/moving/load", ['initialSource' => "<Text>合成の移るページ</Text>\n", 'meta' => ['title' => '移るページ', 'path' => 'old-place/index.html']], $as);
+http('POST', "{$b}/cms/api/pages/moving/publish", ['revision' => 0], $as);
+http('POST', "{$b}/cms/api/pages/moving/meta", ['title' => '移るページ', 'path' => 'new/place.html'], $as);
+[$status] = http('POST', "{$b}/cms/api/pages/moving/publish", ['revision' => 0], $as);
+$htB = (string) file_get_contents('/var/www/b/.htaccess');
+check($status === 200 && str_contains($htB, "\nRedirectMatch 301 ^/old-place/?$ /new/place.html\n"), "B: moved and published: its old address's line in the site's block ({$status})");
+foreach (['/old-place/', '/old-place'] as $old) {
+    [$oldStatus, $oldHeaders] = http('GET', $b . $old);
+    check($oldStatus === 301 && ($oldHeaders['location'] ?? '') === "{$b}/new/place.html", "B: {$old} answers 301 to the new address ({$oldStatus} " . ($oldHeaders['location'] ?? '-') . ')');
+}
+[$newStatus, , $newHtml] = http('GET', "{$b}/new/place.html");
+[$belowStatus] = http('GET', "{$b}/old-place/below/");
+[$nextStatus] = http('GET', "{$b}/old-place-2/");
+check($newStatus === 200 && str_contains($newHtml, '合成の移るページ') && $belowStatus === 404 && $nextStatus === 404, "B: the new address is the page; an address below the old one and one next to it are not sent on ({$newStatus} {$belowStatus} {$nextStatus})");
+$stubB = (string) @file_get_contents('/var/www/b/old-place/index.html');
+check(str_contains($stubB, 'url=../new/place.html') && str_contains($stubB, 'rel="canonical" href="http://localhost:8083/new/place.html"'), 'B: and the page put at the old address sends on there by itself');
+// Moved again: each old address goes straight to where it is now.
+http('POST', "{$b}/cms/api/pages/moving/meta", ['title' => '移るページ', 'path' => 'place.html'], $as);
+http('POST', "{$b}/cms/api/pages/moving/publish", ['revision' => 0], $as);
+[$status, $headers] = http('GET', "{$b}/new/place.html");
+[$firstStatus, $firstHeaders] = http('GET', "{$b}/old-place/");
+check($status === 301 && ($headers['location'] ?? '') === "{$b}/place.html" && $firstStatus === 301 && ($firstHeaders['location'] ?? '') === "{$b}/place.html", "B: moved again: both old addresses go straight to where it is now ({$status} {$firstStatus})");
+[, , $body] = http('GET', "{$b}/cms/api/redirects", null, $as);
+$listB = json_decode($body, true);
+check(($listB['siteBlock'] ?? null) === 'on' && count($listB['redirects'] ?? []) === 2, 'B: the admins\' list has both, and says the block is there: ' . $body);
+[$status] = http('POST', "{$b}/cms/api/redirects/delete", ['from' => ['/new/place.html']], $as);
+[$goneStatus] = http('GET', "{$b}/new/place.html");
+check($status === 200 && $goneStatus === 404 && !str_contains((string) file_get_contents('/var/www/b/.htaccess'), '/new/place'), "B: deleted from the list: the address is not found again ({$status} {$goneStatus})");
+// The editor's own answers are not sent anywhere by them; /old-place/ is left, for the checks without mod_rewrite.
+[$status] = http('GET', "{$b}/cms/editor/");
+check($status === 200, "B: the editor still opens ({$status})");
 
 // ------------------------------------------------- C: the editor's public folder inside the site's, WebGenEngine beside it
 

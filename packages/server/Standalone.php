@@ -119,6 +119,10 @@ final class Standalone
         // Taking a WordPress export in (WpImport, wp-import.md §6): many pages made from someone else's file, so admins only.
         ['GET', '#^/api/import(?:/runs/[0-9]{1,9})?$#D', 'admin'],
         ['POST', '#^/api/import$#D', 'admin'],
+        // Old addresses sent on (Redirects, redirects.md §5): what the published site answers at addresses
+        // it had, so admins only, as the import that makes most of them.
+        ['GET', '#^/api/redirects$#D', 'admin'],
+        ['POST', '#^/api/redirects/delete$#D', 'admin'],
         // The security status and WebGenEngine's own files (Security.php, security-status.md): admins
         // only. Moving a file aside and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/security(?:/summary)?$#D', 'admin'],
@@ -597,6 +601,10 @@ final class Standalone
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
             }
             [$status, $reply] = $this->wpImport->handle($method, $target, $body, $account['name'] ?? '');
+            // Its old addresses may lead to pages published already: their 301 lines (redirects.md §4).
+            if ($status === 200 && $method === 'POST' && !($reply['dryRun'] ?? false)) {
+                $this->siteBlock();
+            }
             return self::json($status, $reply);
         }
         // The site's settings, theme and data types (site-settings.md): written, and every published page again.
@@ -646,7 +654,7 @@ final class Standalone
                 }
                 // However the admin was made, the site's folder has its block once something is published
                 // (§8.2), with the page for addresses not found while it is published (site.md §11).
-                $htaccess = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
+                $htaccess = $this->siteBlock();
                 // That page's own answer says whether the site shows it, for the editor to say so: the
                 // state only, never the names of the scripts found in the site's folder (an editor may
                 // publish it, and those are the operator's to see, standalone.md §8.2).
@@ -658,7 +666,23 @@ final class Standalone
             }
             // Pages put back from a backup may have published the page for addresses not found, or not.
             if ($status === 200 && preg_match('#^/api/backups/[^/]+/restore$#D', $target) === 1) {
-                Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
+                $this->siteBlock();
+            }
+            // A category's or tag's page written or taken away, or old addresses deleted: the 301 lines
+            // follow (redirects.md §4).
+            if ($status === 200 && $method === 'POST' && preg_match('#^/api/(?:terms(?:/\d+(?:/delete)?)?|pages/[a-z0-9-]+/terms|redirects/delete)$#D', $target) === 1) {
+                $this->siteBlock();
+            }
+            // A page given a path an old address had: that address's line goes before the page is published there.
+            if ($status === 200 && preg_match('#^/api/pages/[a-z0-9-]+/(load|meta)$#D', $target, $m) === 1) {
+                $input = self::input($body);
+                if (is_string($m[1] === 'meta' ? ($input['path'] ?? null) : ($input['meta']['path'] ?? null))) {
+                    $this->siteBlock();
+                }
+            }
+            // Whether the site's folder has the block those lines are in: the screen says so (redirects.md §5).
+            if ($status === 200 && $method === 'GET' && $target === '/api/redirects') {
+                $reply['siteBlock'] = $this->siteHtaccess === false ? 'off' : (Htaccess::blockAt(is_file($this->siteDir . '/.htaccess') ? (string) @file_get_contents($this->siteDir . '/.htaccess') : '')[0] !== null ? 'on' : 'none');
             }
             // A new design writes the pages a form answers with again too, in the new fonts (design.md §5).
             if ($status === 200 && preg_match('#^/api/design/(?:publish|undo-publish)$#D', $target) === 1) {
@@ -940,13 +964,24 @@ final class Standalone
         // someone now). The file goes too, and the operator is told when it could not.
         $removed = @unlink((string) $this->passphraseFile) || !is_file((string) $this->passphraseFile);
         // The published site's folder: files only, no script runs; not over a site's own scripts (§8.2).
-        $site = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress());
+        $site = $this->siteBlock();
         return self::json(200, [
             'ok' => true,
             'account' => $made['account'],
             'passphraseRemoved' => $removed,
             'siteHtaccess' => $site['state'],
         ] + ($this->secondFactorRequired ? ['enroll' => true] : []) + (isset($site['scripts']) ? ['siteScripts' => $site['scripts']] : []), ['Set-Cookie' => $this->cookieFor($made['token'])]);
+    }
+
+    /**
+     * The site's .htaccess block as the site is now (§8.2): with the page for addresses not found while
+     * it is published (site.md §11) and the old addresses' 301 lines (redirects.md §4), all from Api.
+     *
+     * @return array{state: string, scripts?: list<string>, notFound?: string}
+     */
+    private function siteBlock(): array
+    {
+        return Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), $this->api->redirectLines());
     }
 
     // Why no first admin can be made from the screen now, or null when one can.

@@ -28,6 +28,8 @@ COPY packages/server/EditionVisibility.php packages/server/StoppedPages.php pack
 COPY packages/server/Media.php packages/server/
 # A blog's categories and tags (docs/design/taxonomy.md).
 COPY packages/server/Taxonomy.php packages/server/
+# A published page's old address sent on to where it is now (docs/design/redirects.md).
+COPY packages/server/Redirects.php packages/server/
 
 # The built-in server, with a few workers so that one slow request does not hold the others.
 ENV WGE_DATA=/data WGE_SITE_DIR=/site PHP_CLI_SERVER_WORKERS=4

@@ -93,6 +93,9 @@ final class SiteSource
         'passkeys' => 'left',
         'passkey_challenges' => 'left',
         'passkey_secrets' => 'left',
+        // The old addresses sent on (redirects.md §7): addresses of this site's past on the web, and the
+        // pages put at them, which follow the site's folder as the ledger does; not the site's source.
+        'redirects' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */
