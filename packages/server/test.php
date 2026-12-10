@@ -3178,6 +3178,8 @@ check(($pcListed['published'] ?? null) === true && ($pcListed['uses'] ?? null) =
 $pc('/api/pages/part-spare/load', ['initialSource' => "<Text slot=\"words\">予備</Text>\n"]);
 $pc('/api/pages/part-spare/publish', ['revision' => 0]);
 check($pc('/api/pages/part-spare/undo-publish', ['versionId' => $pcLive('part-spare'), 'unpublish' => true])[0] === 200 && $pc('/api/pages/part-spare/delete', [])[0] === 200, 'a part no page uses is taken off the site and deleted');
+$pcBin = array_column($pcApi->handle('GET', '/api/deleted-pages', '', $json)[1]['pages'] ?? [], 'title', 'id');
+check(($pcBin['part-spare'] ?? null) === '共通パーツ「spare」', 'in the bin it is named by its name to show: ' . json_encode($pcBin, JSON_UNESCAPED_UNICODE));
 
 // At its time (cron): a page naming a part not published fails, unpublished.
 $pc('/api/pages/part-later/load', ['initialSource' => "<Text>あとで</Text>\n"]);
@@ -3186,6 +3188,19 @@ $pcSchedules->set('later', $pcClock + 3_600_000, 0, "<Part name=\"later\" />\n",
 $pcClock += 2 * 3_600_000;
 $pcDone = $pcApi->publishDue(5);
 check(($pcDone[0]['reason'] ?? '') === 'part-unpublished' && $pcLive('later') === null && $pcDb->query("SELECT failed FROM schedules WHERE page = 'later'")->fetchColumn() === 'part-unpublished', 'by cron, a page naming a part not published is not published (part-unpublished)');
+
+// Taking a page's publish back to a version that names a part no longer on the site is refused (409,
+// as its publish would be); taking it off the site is not.
+$pc('/api/pages/part-old/load', ['initialSource' => "<Text slot=\"words\">古い</Text>\n"]);
+$pc('/api/pages/part-old/publish', ['revision' => 0]);
+$pc('/api/pages/back/load', ['initialSource' => "<Part name=\"old\" />\n", 'meta' => ['title' => '戻す', 'path' => 'back.html']]);
+$pc('/api/pages/back/publish', ['revision' => 0]);
+$pc('/api/pages/back/draft', ['source' => "<Text>新しい</Text>\n", 'baseRevision' => 0]);
+$pc('/api/pages/back/publish', ['revision' => 1]);
+check($pc('/api/pages/part-old/undo-publish', ['versionId' => $pcLive('part-old'), 'unpublish' => true])[0] === 200, 'a part only an older version uses is taken off the site');
+[$status, $reply] = $pc('/api/pages/back/undo-publish', ['versionId' => $pcLive('back')]);
+check($status === 409 && ($reply['reason'] ?? null) === 'part-unpublished' && ($reply['part'] ?? null) === 'old' && str_contains($pcFile('back.html'), '新しい'), 'going back to a version naming it is refused (409 part-unpublished), the page as it is: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+check($pc('/api/pages/back/undo-publish', ['versionId' => $pcLive('back'), 'unpublish' => true])[0] === 200 && !is_file($pcDir . '/back.html'), 'taking the page off the site is not refused');
 
 // A part gone meanwhile (as a plugin's turned off would be): the pages keep the files they had.
 $pcBefore = $pcFile('about/team/staff.html');

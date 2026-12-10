@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "name": "森のカフェ",
+  "tagline": "",
+  "home": "https://cafe.example.com",
+  "siteurl": "https://cafe.example.com",
+  "front": {
+    "show": "page",
+    "page": {
+      "id": 3,
+      "title": "ようこそ",
+      "url": "https://cafe.example.com/"
+    }
+  },
+  "postsPerPage": 10,
+  "theme": {
+    "name": "Sample Cafe",
+    "stylesheet": "sample-cafe",
+    "block": false
+  },
+  "pages": {
+    "front": {
+      "id": 3,
+      "title": "ようこそ",
+      "url": "https://cafe.example.com/"
+    }
+  }
+}

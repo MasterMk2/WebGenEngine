@@ -88,6 +88,10 @@ final class Standalone
         // may be sent, so admins only. The list says to editors whether it is on, without the addresses.
         ['GET', '#^/api/inquiries/notify$#D', 'admin'],
         ['POST', '#^/api/inquiries/notify(?:/test)?$#D', 'admin'],
+        // The forms' rules (FormRules.php, rules.md): they send the notices and make data from what was
+        // typed, so admins only, as the notices' settings. The test sends nothing and makes nothing.
+        ['GET', '#^/api/rules$#D', 'admin'],
+        ['POST', '#^/api/rules(?:/test)?$#D', 'admin'],
         // Publishing at a set time (operations.md §2): seen by all who write, set and cancelled as
         // publishing is. Cron's state shows the server's paths, so admins only (operations.md §1).
         ['GET', '#^/api/schedules$#D', 'edit'],
@@ -294,6 +298,8 @@ final class Standalone
         private readonly ?Notices $notices = null,
         /** Signing in with a passkey, and one's own (passkey.md); null: those ways are not here */
         private readonly ?Passkeys $passkeys = null,
+        /** The forms' rules (rules.md), with the forms; null: those ways answer 404 */
+        private readonly ?FormRules $rules = null,
         /** A block theme's header and footer made the site's drafts (theme-import.md §11); null: that way answers 404 */
         private readonly ?WpThemeParts $themeParts = null,
     ) {
@@ -598,6 +604,14 @@ final class Standalone
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
             }
             [$status, $reply] = $this->forms->manage($method, $target, self::input($body));
+            return self::json($status, $reply);
+        }
+        // The forms' rules (rules.md): what they name is checked against the forms published now.
+        if ($target === '/api/rules' || $target === '/api/rules/test') {
+            if ($this->rules === null || $this->forms === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            [$status, $reply] = $this->rules->manage($method, $target, $body, $this->forms->publishedForms());
             return self::json($status, $reply);
         }
         // A page whose forms could not be told apart, or with a form in the header, is not published
@@ -1006,8 +1020,11 @@ final class Standalone
      */
     private function siteBlock(): array
     {
-        // Where the block was once and is gone, written again whatever scripts are there (security-status.md §4.8).
-        return Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
+        // Where the block was once and is gone, written again whatever scripts are there; written, it is
+        // kept at once as seen (security-status.md §4.8).
+        $written = Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
+        $this->security?->siteBlockWritten($written);
+        return $written;
     }
 
     // Why no first admin can be made from the screen now, or null when one can.

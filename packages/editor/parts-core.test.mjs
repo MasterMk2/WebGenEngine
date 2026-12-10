@@ -1,0 +1,182 @@
+// node --test packages/editor/parts-core.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { blockProblem, blockWord, definitionFrom, fillIndex, fillUsed, inUseWords, isUserPartId, nameFor, nameOk, labelOk, pagesWords, partNode, partRefusalWords, partsOffered, partStateWords, publishImpactWords, slotCandidates, slotLabels, slotsOf, slotWrite, userPartsFrom } from './parts-core.mjs';
+import { createSourceFormat } from '../source/js/source-format.mjs';
+import { createParts } from '../source/js/parts.mjs';
+
+const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
+const sf = createSourceFormat(schema);
+const parts = createParts(schema);
+const words = (value) => [{ type: 'text', value }];
+
+const card = {
+  type: 'Stack', props: { gap: 'sm', surface: 'card' }, children: [
+    { type: 'Image', props: { src: '../media/0123456789abcdef.png', alt: '' } },
+    { type: 'Heading', props: { level: '3' }, children: words('山田 花子') },
+    { type: 'Text', props: { tone: 'muted' }, children: [{ type: 'text', value: '店長' }, { type: 'Strong', props: {}, children: words('です') }] },
+    { type: 'Text', props: {}, children: words('ひとことを書きます。とても長い文で、二十四文字を超えるところで切ります。') },
+    { type: 'Button', props: { href: '/contact' }, children: words('お問い合わせ') },
+  ],
+};
+
+test('a part\'s id: part-<name>, never the header\'s, the footer\'s or a template\'s', () => {
+  assert.equal(isUserPartId('part-staff-card'), true);
+  for (const id of ['part-header', 'part-footer', 'part-header-en', 'part-footer-x', 'part-post', 'part-posts', 'part-page', 'part-front', 'part-404', 'part-Staff', 'staff', 'part-a_b', `part-${'a'.repeat(33)}`]) {
+    assert.equal(isUserPartId(id), false, id);
+  }
+});
+
+test('making parts is offered on a site served on its own, or where there are parts already', () => {
+  assert.equal(partsOffered({ wge: 1, ok: true, site: true, account: { name: 'a' } }), true);
+  // Behind a front (no account of its own) and on a blog alone: not, as a contact form's way.
+  assert.equal(partsOffered({ wge: 1, ok: true, site: true }), false);
+  assert.equal(partsOffered({ wge: 1, ok: true, blog: true, account: {} }), false);
+  assert.equal(partsOffered({ wge: 1, ok: true, site: true }, { userParts: [{ id: 'part-x' }] }), true);
+  assert.equal(partsOffered(null), false);
+});
+
+test('the parts listed, by name', () => {
+  const got = userPartsFrom({ userParts: [
+    { id: 'part-staff-card', name: 'staff-card', label: 'スタッフ', slots: [{ name: 'name', label: '名前' }, { name: 1 }], published: true, source: '<Text>x</Text>\n', uses: 3, usesLive: 2 },
+    { id: 'part-header' },
+    { id: 'part-plain' },
+  ] });
+  assert.deepEqual([...got.keys()], ['staff-card', 'plain']);
+  assert.deepEqual(got.get('staff-card'), { id: 'part-staff-card', name: 'staff-card', label: 'スタッフ', slots: [{ name: 'name', label: '名前' }], published: true, source: '<Text>x</Text>\n', uses: 3, usesLive: 2 });
+  assert.deepEqual(got.get('plain'), { id: 'part-plain', name: 'plain', label: 'plain', slots: [], published: false, source: null, uses: 0, usesLive: 0 });
+  assert.equal(userPartsFrom(null).size, 0);
+});
+
+test('the candidates for slots, in the order of the source, with what each says now', () => {
+  const got = slotCandidates(card);
+  assert.deepEqual(got.map((c) => [c.path, c.type, c.now]), [
+    [[0], 'Image', '0123456789abcdef.png'],
+    [[1], 'Heading', '山田 花子'],
+    [[2], 'Text', '店長です'],
+    [[3], 'Text', 'ひとことを書きます。とても長い文で、二十四文字を…'],
+    [[4], 'Button', 'お問い合わせ'],
+  ]);
+  assert.deepEqual(slotLabels(got), ['画像', '見出し', '文章', '文章 2', 'ボタン']);
+  // The block itself may be the one slot.
+  assert.deepEqual(slotCandidates({ type: 'Heading', props: { level: '2' }, children: words('題') }).map((c) => c.path), [[]]);
+});
+
+test('names a source writes, from what people read', () => {
+  const taken = new Set(['staff-card']);
+  const part = { part: true };
+  assert.equal(nameFor('Staff card', new Set(), 'card', part), 'staff-card');
+  assert.equal(nameFor('Staff card', taken, 'card', part), 'staff-card-2');
+  // Japanese alone: the English word for what the block is (blockWord), numbered when taken.
+  assert.equal(nameFor('スタッフ紹介のカード', new Set(), blockWord(card), part), 'card');
+  assert.equal(nameFor('スタッフ紹介のカード', new Set(['card']), blockWord(card), part), 'card-2');
+  assert.equal(blockWord({ type: 'Stack', props: {} }), 'group');
+  assert.equal(blockWord({ type: 'Section', props: {} }), 'section');
+  // A reserved name is never made: "Page" gives page-2; "Header" (whose numbers are a language's) the block's word.
+  assert.equal(nameFor('Page', new Set(), 'card', part), 'page-2');
+  assert.equal(nameFor('Header', new Set(), 'card', part), 'card');
+  assert.equal(nameFor('Footer en', new Set(), 'section', part), 'section');
+  assert.equal(nameFor('heading', new Set(['heading']), 'item'), 'heading-2');
+  assert.equal(nameFor('A very long English name that goes on and on and on', new Set(), 'card', part).length <= 32, true);
+  assert.equal(nameOk('staff-card'), true);
+  assert.equal(nameOk('Staff'), false);
+  assert.equal(labelOk('スタッフ'), true);
+  assert.equal(labelOk(''), false);
+  assert.equal(labelOk('a'.repeat(41)), false);
+  assert.equal(labelOk('a\nb'), false);
+});
+
+test('a block with a part, a form or a first heading cannot be a part, as the server says', () => {
+  assert.equal(blockProblem(card), null);
+  assert.equal(blockProblem({ type: 'Stack', props: {}, children: [{ type: 'Part', props: { name: 'x' }, children: [] }] }).code, 'part-nested');
+  assert.equal(blockProblem({ type: 'Form', props: { name: 'f' }, children: [] }).code, 'part-form');
+  assert.equal(blockProblem({ type: 'Section', props: {}, children: [{ type: 'Heading', props: { level: '1' }, children: words('題') }] }).code, 'part-heading1');
+  // Each one the server refuses too.
+  for (const node of [{ type: 'Stack', props: {}, children: [{ type: 'Part', props: { name: 'x' }, children: [] }] }, { type: 'Heading', props: { level: '1' }, children: words('題') }]) {
+    const doc = sf.parse(sf.serializeCanonical({ type: 'document', children: [node] }));
+    assert.equal(parts.definitionProblem(doc).code, blockProblem(node).code);
+  }
+});
+
+test('the definition made from a block: the slots on the parts chosen, none elsewhere, and the server takes it', () => {
+  const marked = structuredClone(card);
+  marked.children[3].props.slot = 'old';
+  const def = definitionFrom(marked, [{ path: [0], name: 'photo' }, { path: [1], name: 'name' }]);
+  assert.equal(def.children[0].props.slot, 'photo');
+  assert.equal(def.children[1].props.slot, 'name');
+  assert.equal('slot' in def.children[3].props, false);
+  assert.equal('slot' in marked.children[0].props, false, 'the block chosen is not changed');
+  const source = sf.serializeCanonical({ type: 'document', children: [def] });
+  const doc = sf.parse(source);
+  assert.equal(parts.definitionProblem(doc), null);
+  assert.deepEqual(slotsOf(sf.toJSON(doc).children), [{ name: 'photo', type: 'Image', path: [0, 0] }, { name: 'name', type: 'Heading', path: [0, 1] }]);
+  // Put in a page as a Part with its empty Fills, it expands to the block as it was (nothing of the part shows).
+  const page = sf.parse(sf.serializeCanonical({ type: 'document', children: [partNode('staff-card', slotsOf(sf.toJSON(doc).children))] }));
+  const expanded = parts.expandParts(page, { 'staff-card': doc });
+  assert.equal(sf.serializeCanonical(expanded), sf.serializeCanonical({ type: 'document', children: [card] }));
+});
+
+test('a Part with an empty Fill for each slot, and finding a slot\'s Fill', () => {
+  const part = partNode('staff-card', [{ name: 'photo' }, { name: 'name' }]);
+  assert.deepEqual(part, { type: 'Part', props: { name: 'staff-card' }, children: [
+    { type: 'Fill', props: { slot: 'photo' }, children: [] },
+    { type: 'Fill', props: { slot: 'name' }, children: [] },
+  ] });
+  assert.equal(fillIndex(part, 'name'), 1);
+  assert.equal(fillIndex(part, 'role'), -1);
+  assert.equal(fillUsed(part.children[0]), false);
+  assert.equal(fillUsed({ type: 'Fill', props: { slot: 'photo', src: '/a.png' }, children: [] }), true);
+  assert.equal(fillUsed({ type: 'Fill', props: { slot: 'name' }, children: words('a') }), true);
+});
+
+test('writing in a slot: no Fill for words not changed, one added, changed, cleared', () => {
+  const own = words('お名前');
+  const bare = partNode('staff-card');
+  // Pressed and left as it was: nothing (the part's words stay the part's, so changing the part reaches it).
+  assert.deepEqual(slotWrite(bare, 'name', own, own, own), { op: 'none' });
+  assert.deepEqual(slotWrite(bare, 'name', words('山田'), own, own), { op: 'add', index: 0, children: words('山田') });
+  const filled = { type: 'Part', props: { name: 'x' }, children: [{ type: 'comment', value: ' a ' }, { type: 'Fill', props: { slot: 'name' }, children: words('山田') }] };
+  assert.deepEqual(slotWrite(filled, 'name', words('佐藤'), words('山田'), own), { op: 'set', index: 1, children: words('佐藤') });
+  // Written back to the part's words, or emptied: the Fill stays, empty (the slot still shown in the source).
+  assert.deepEqual(slotWrite(filled, 'name', own, words('山田'), own), { op: 'set', index: 1, children: [] });
+  assert.deepEqual(slotWrite(filled, 'name', [], words('山田'), own), { op: 'set', index: 1, children: [] });
+  const button = { type: 'Part', props: { name: 'x' }, children: [{ type: 'Fill', props: { slot: 'action', href: '/a' }, children: words('申し込む') }] };
+  assert.deepEqual(slotWrite(button, 'action', [], words('申し込む'), words('相談する')), { op: 'set', index: 0, children: [] });
+  // Emptied with no Fill: the part's words stay.
+  assert.deepEqual(slotWrite(bare, 'name', [], own, own), { op: 'none' });
+});
+
+test('the list\'s words, the refusals and the publish\'s question', () => {
+  assert.equal(partStateWords({ published: true, uses: 3, usesLive: 3 }), '公開中・3 ページで使用');
+  assert.equal(partStateWords({ published: true, uses: 4, usesLive: 3 }), '公開中・4 ページで使用（公開中は 3 ページ）');
+  assert.equal(partStateWords({ published: false, uses: 0, usesLive: 0 }), '下書き（どのページにも表示されていません）・まだどのページにも置いていません');
+  assert.equal(pagesWords([{ id: 'a', title: 'A' }, { id: 'b', title: '' }]), '「A」「b」');
+  assert.equal(pagesWords([1, 2, 3, 4, 5].map((n) => ({ id: `p${n}`, title: `P${n}` }))), '「P1」「P2」「P3」ほか 2 ページ');
+  assert.match(inUseWords('カード', [{ id: 'a', title: 'A' }], 'delete'), /^共通パーツ「カード」は「A」で使われているため削除できません。/);
+  assert.match(inUseWords('カード', [{ id: 'a', title: 'A' }], 'unpublish'), /非公開にできません/);
+  assert.equal(publishImpactWords('カード', 0), null);
+  assert.match(publishImpactWords('カード', 2), /公開中のページ 2 件で使われています/);
+  assert.match(partRefusalWords({ reason: 'part-unpublished', part: 'staff-card' }, () => 'スタッフ'), /共通パーツ「スタッフ」をまだ公開していません/);
+  assert.match(partRefusalWords({ reason: 'part-fill', part: 'x', slot: 'photo' }), /「photo」/);
+  assert.equal(partRefusalWords({ reason: 'stale' }), null);
+});
+
+test('the editor\'s preview draws each Part where it stands: the page\'s paths, its slots marked, a frame for one that cannot be drawn', async () => {
+  const { createRenderer } = await import('../source/js/render.mjs');
+  const theme = JSON.parse(readFileSync(new URL('../source/theme.default.json', import.meta.url), 'utf8'));
+  const renderer = createRenderer(schema, theme, '');
+  const defs = new Map([['staff-card', sf.parse('<Stack surface="card">\n  <Heading level="3" slot="name">お名前</Heading>\n  <Text>固定の文</Text>\n</Stack>\n')]]);
+  const page = sf.parse('<Text>前</Text>\n<Part name="staff-card">\n  <Fill slot="name">山田</Fill>\n</Part>\n<Part name="gone" />\n');
+  const html = renderer.renderFragment(page, '', { annotate: true, parts: defs, partLabel: (name, code) => `${name}:${code}` });
+  assert.match(html, /<div data-wge-path="1" data-wge-part-at="1" class="wge-stack[^"]*"/);
+  assert.match(html, /<h3 data-wge-slot="name"[^>]*>山田<\/h3>/);
+  assert.equal((html.match(/data-wge-path="1"/g) ?? []).length, 1, 'nothing inside the part has a path of its own');
+  assert.match(html, /<div data-wge-path="2" data-wge-part-at="2" class="wge-edit-raw wge-edit-part">gone:part-missing<\/div>/);
+  // A Fill that does not fit is drawn as the frame, as its publish would be refused.
+  const misfit = sf.parse('<Part name="staff-card">\n  <Fill slot="name" src="/a.png" />\n</Part>\n');
+  assert.match(renderer.renderFragment(misfit, '', { annotate: true, parts: defs, partLabel: (name, code) => code }), />part-fill<\/div>/);
+  // Without annotate, the page is expanded first, as published: no editor's attributes.
+  const plain = renderer.renderFragment(sf.parse('<Part name="staff-card" />\n'), '', { parts: defs });
+  assert.doesNotMatch(plain, /data-wge/);
+});

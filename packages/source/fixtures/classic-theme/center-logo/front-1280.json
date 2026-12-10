@@ -1,0 +1,923 @@
+{
+ "version": 1,
+ "viewport": 1280,
+ "page": "front",
+ "url": "https://bakery.example.com/",
+ "media": [
+  "(max-width: 782px)",
+  "(min-width: 783px)"
+ ],
+ "body": {
+  "key": "0",
+  "tag": "body",
+  "cls": "home",
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 1330
+  },
+  "s": {
+   "display": "block",
+   "textAlign": "start",
+   "fontSize": "16px",
+   "fontWeight": "400",
+   "fontFamily": "\"Hiragino Mincho ProN\", serif",
+   "lineHeight": "27.2px",
+   "color": "rgb(61, 43, 31)",
+   "backgroundColor": "rgb(245, 240, 232)"
+  },
+  "kids": [
+   {
+    "key": "0/0",
+    "tag": "div",
+    "id": "page",
+    "cls": "site",
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 1280,
+     "h": 1330
+    },
+    "kids": [
+     {
+      "key": "0/0/0",
+      "tag": "header",
+      "cls": "site-header",
+      "rect": {
+       "x": 0,
+       "y": 0,
+       "w": 1280,
+       "h": 150
+      },
+      "s": {
+       "backgroundColor": "rgb(255, 255, 255)",
+       "paddingTop": "13px",
+       "paddingBottom": "13px"
+      },
+      "kids": [
+       {
+        "key": "0/0/0/0",
+        "tag": "div",
+        "cls": "site-branding",
+        "rect": {
+         "x": 540,
+         "y": 13,
+         "w": 200,
+         "h": 70
+        },
+        "s": {
+         "textAlign": "center"
+        },
+        "kids": [
+         {
+          "key": "0/0/0/0/0",
+          "tag": "p",
+          "cls": "site-title",
+          "rect": {
+           "x": 540,
+           "y": 13,
+           "w": 200,
+           "h": 36
+          },
+          "s": {
+           "fontSize": "28px",
+           "fontWeight": "700",
+           "lineHeight": "36px"
+          },
+          "kids": [
+           {
+            "key": "0/0/0/0/0/0",
+            "tag": "a",
+            "attrs": {
+             "href": "https://bakery.example.com/"
+            },
+            "rect": {
+             "x": 576,
+             "y": 13,
+             "w": 128,
+             "h": 36
+            },
+            "s": {
+             "display": "inline"
+            },
+            "text": "山のパン屋"
+           }
+          ]
+         },
+         {
+          "key": "0/0/0/0/1",
+          "tag": "p",
+          "cls": "site-description",
+          "rect": {
+           "x": 540,
+           "y": 49,
+           "w": 200,
+           "h": 22
+          },
+          "s": {
+           "fontSize": "14px",
+           "lineHeight": "22px",
+           "color": "rgb(136, 136, 136)"
+          },
+          "text": "毎朝焼いています"
+         }
+        ]
+       },
+       {
+        "key": "0/0/0/1",
+        "tag": "nav",
+        "cls": "main-navigation",
+        "rect": {
+         "x": 90,
+         "y": 103,
+         "w": 1100,
+         "h": 34
+        },
+        "kids": [
+         {
+          "key": "0/0/0/1/1",
+          "tag": "ul",
+          "id": "primary-menu",
+          "cls": "menu",
+          "rect": {
+           "x": 90,
+           "y": 103,
+           "w": 1100,
+           "h": 34
+          },
+          "s": {
+           "display": "flex",
+           "justifyContent": "center",
+           "columnGap": "24px"
+          },
+          "kids": [
+           {
+            "key": "0/0/0/1/1/0",
+            "tag": "li",
+            "rect": {
+             "x": 520,
+             "y": 106,
+             "w": 64,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/0/0/1/1/0/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://bakery.example.com/"
+              },
+              "rect": {
+               "x": 520,
+               "y": 106,
+               "w": 64,
+               "h": 28
+              },
+              "s": {
+               "display": "inline"
+              },
+              "text": "ホーム"
+             }
+            ]
+           },
+           {
+            "key": "0/0/0/1/1/1",
+            "tag": "li",
+            "rect": {
+             "x": 608,
+             "y": 106,
+             "w": 48,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/0/0/1/1/1/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://bakery.example.com/bread/"
+              },
+              "rect": {
+               "x": 608,
+               "y": 106,
+               "w": 48,
+               "h": 28
+              },
+              "s": {
+               "display": "inline"
+              },
+              "text": "パン"
+             }
+            ]
+           },
+           {
+            "key": "0/0/0/1/1/2",
+            "tag": "li",
+            "rect": {
+             "x": 680,
+             "y": 106,
+             "w": 80,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/0/0/1/1/2/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://bakery.example.com/access/"
+              },
+              "rect": {
+               "x": 680,
+               "y": 106,
+               "w": 80,
+               "h": 28
+              },
+              "s": {
+               "display": "inline"
+              },
+              "text": "アクセス"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/1",
+      "tag": "main",
+      "id": "primary",
+      "cls": "site-main",
+      "rect": {
+       "x": 0,
+       "y": 150,
+       "w": 1280,
+       "h": 980
+      },
+      "kids": [
+       {
+        "key": "0/0/1/0",
+        "tag": "div",
+        "cls": "hero-slider",
+        "rect": {
+         "x": 0,
+         "y": 150,
+         "w": 1280,
+         "h": 420
+        },
+        "kids": [
+         {
+          "key": "0/0/1/0/0",
+          "tag": "div",
+          "cls": "slide",
+          "rect": {
+           "x": 0,
+           "y": 150,
+           "w": 1280,
+           "h": 420
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/0/0",
+            "tag": "img",
+            "attrs": {
+             "src": "https://bakery.example.com/wp-content/uploads/hero-1.jpg",
+             "alt": "店の外観"
+            },
+            "rect": {
+             "x": 0,
+             "y": 150,
+             "w": 1280,
+             "h": 420
+            }
+           }
+          ]
+         },
+         {
+          "key": "0/0/1/0/1",
+          "tag": "div",
+          "cls": "slide",
+          "rect": {
+           "x": 1280,
+           "y": 150,
+           "w": 1280,
+           "h": 420
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/1/0",
+            "tag": "img",
+            "attrs": {
+             "src": "https://bakery.example.com/wp-content/uploads/hero-2.jpg",
+             "alt": "店の中"
+            },
+            "rect": {
+             "x": 1280,
+             "y": 150,
+             "w": 1280,
+             "h": 420
+            }
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/0/1/1",
+        "tag": "section",
+        "cls": "intro",
+        "rect": {
+         "x": 0,
+         "y": 570,
+         "w": 1280,
+         "h": 240
+        },
+        "s": {
+         "paddingTop": "48px",
+         "paddingBottom": "48px"
+        },
+        "kids": [
+         {
+          "key": "0/0/1/1/0",
+          "tag": "div",
+          "cls": "container",
+          "rect": {
+           "x": 240,
+           "y": 618,
+           "w": 800,
+           "h": 144
+          },
+          "s": {
+           "maxWidth": "800px",
+           "marginLeft": "240px",
+           "marginRight": "240px"
+          },
+          "kids": [
+           {
+            "key": "0/0/1/1/0/0",
+            "tag": "h2",
+            "rect": {
+             "x": 240,
+             "y": 618,
+             "w": 800,
+             "h": 40
+            },
+            "s": {
+             "fontSize": "28px",
+             "fontWeight": "700",
+             "lineHeight": "40px",
+             "textAlign": "center"
+            },
+            "text": "焼きたてのパン"
+           },
+           {
+            "key": "0/0/1/1/0/1",
+            "tag": "p",
+            "rect": {
+             "x": 240,
+             "y": 674,
+             "w": 800,
+             "h": 28
+            },
+            "s": {
+             "textAlign": "center"
+            },
+            "text": "毎朝 6 時から焼いています。"
+           },
+           {
+            "key": "0/0/1/1/0/2",
+            "tag": "p",
+            "rect": {
+             "x": 240,
+             "y": 718,
+             "w": 800,
+             "h": 44
+            },
+            "s": {
+             "textAlign": "center"
+            },
+            "kids": [
+             {
+              "key": "0/0/1/1/0/2/0",
+              "tag": "a",
+              "cls": "button",
+              "attrs": {
+               "href": "https://bakery.example.com/reserve/"
+              },
+              "rect": {
+               "x": 563,
+               "y": 718,
+               "w": 160,
+               "h": 44
+              },
+              "s": {
+               "display": "inline-block",
+               "textAlign": "center",
+               "color": "rgb(255, 255, 255)",
+               "backgroundColor": "rgb(166, 90, 46)",
+               "paddingTop": "8px",
+               "paddingRight": "24px",
+               "paddingBottom": "8px",
+               "paddingLeft": "24px",
+               "borderRadius": "6px"
+              },
+              "text": "ご予約"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/0/1/2",
+        "tag": "section",
+        "cls": "cards",
+        "rect": {
+         "x": 0,
+         "y": 810,
+         "w": 1280,
+         "h": 320
+        },
+        "s": {
+         "paddingTop": "48px",
+         "paddingBottom": "48px"
+        },
+        "kids": [
+         {
+          "key": "0/0/1/2/0",
+          "tag": "div",
+          "cls": "card-row",
+          "rect": {
+           "x": 90,
+           "y": 858,
+           "w": 1100,
+           "h": 224
+          },
+          "s": {
+           "display": "flex",
+           "columnGap": "24px",
+           "maxWidth": "1100px",
+           "marginLeft": "90px",
+           "marginRight": "90px"
+          },
+          "kids": [
+           {
+            "key": "0/0/1/2/0/0",
+            "tag": "article",
+            "cls": "card",
+            "rect": {
+             "x": 90,
+             "y": 858,
+             "w": 350,
+             "h": 224
+            },
+            "s": {
+             "backgroundColor": "rgb(255, 255, 255)",
+             "borderRadius": "6px",
+             "paddingTop": "16px",
+             "paddingRight": "16px",
+             "paddingBottom": "16px",
+             "paddingLeft": "16px"
+            },
+            "kids": [
+             {
+              "key": "0/0/1/2/0/0/0",
+              "tag": "img",
+              "attrs": {
+               "src": "https://bakery.example.com/wp-content/uploads/bread-1.jpg",
+               "alt": "食パン"
+              },
+              "rect": {
+               "x": 106,
+               "y": 874,
+               "w": 318,
+               "h": 120
+              }
+             },
+             {
+              "key": "0/0/1/2/0/0/1",
+              "tag": "h3",
+              "rect": {
+               "x": 106,
+               "y": 1006,
+               "w": 318,
+               "h": 28
+              },
+              "s": {
+               "fontSize": "20px",
+               "fontWeight": "700",
+               "lineHeight": "28px"
+              },
+              "text": "食パン"
+             },
+             {
+              "key": "0/0/1/2/0/0/2",
+              "tag": "p",
+              "rect": {
+               "x": 106,
+               "y": 1038,
+               "w": 318,
+               "h": 28
+              },
+              "text": "毎朝焼く角食パン"
+             }
+            ]
+           },
+           {
+            "key": "0/0/1/2/0/1",
+            "tag": "article",
+            "cls": "card",
+            "rect": {
+             "x": 462,
+             "y": 858,
+             "w": 350,
+             "h": 224
+            },
+            "s": {
+             "backgroundColor": "rgb(255, 255, 255)",
+             "borderRadius": "6px",
+             "paddingTop": "16px",
+             "paddingRight": "16px",
+             "paddingBottom": "16px",
+             "paddingLeft": "16px"
+            },
+            "kids": [
+             {
+              "key": "0/0/1/2/0/1/0",
+              "tag": "img",
+              "attrs": {
+               "src": "https://bakery.example.com/wp-content/uploads/bread-2.jpg",
+               "alt": "クロワッサン"
+              },
+              "rect": {
+               "x": 478,
+               "y": 874,
+               "w": 318,
+               "h": 120
+              }
+             },
+             {
+              "key": "0/0/1/2/0/1/1",
+              "tag": "h3",
+              "rect": {
+               "x": 478,
+               "y": 1006,
+               "w": 318,
+               "h": 28
+              },
+              "s": {
+               "fontSize": "20px",
+               "fontWeight": "700",
+               "lineHeight": "28px"
+              },
+              "text": "クロワッサン"
+             },
+             {
+              "key": "0/0/1/2/0/1/2",
+              "tag": "p",
+              "rect": {
+               "x": 478,
+               "y": 1038,
+               "w": 318,
+               "h": 28
+              },
+              "text": "バターの香るクロワッサン"
+             }
+            ]
+           },
+           {
+            "key": "0/0/1/2/0/2",
+            "tag": "article",
+            "cls": "card",
+            "rect": {
+             "x": 838,
+             "y": 858,
+             "w": 350,
+             "h": 224
+            },
+            "s": {
+             "backgroundColor": "rgb(255, 255, 255)",
+             "borderRadius": "6px",
+             "paddingTop": "16px",
+             "paddingRight": "16px",
+             "paddingBottom": "16px",
+             "paddingLeft": "16px"
+            },
+            "kids": [
+             {
+              "key": "0/0/1/2/0/2/0",
+              "tag": "img",
+              "attrs": {
+               "src": "https://bakery.example.com/wp-content/uploads/bread-3.jpg",
+               "alt": "あんパン"
+              },
+              "rect": {
+               "x": 854,
+               "y": 874,
+               "w": 318,
+               "h": 120
+              }
+             },
+             {
+              "key": "0/0/1/2/0/2/1",
+              "tag": "h3",
+              "rect": {
+               "x": 854,
+               "y": 1006,
+               "w": 318,
+               "h": 28
+              },
+              "s": {
+               "fontSize": "20px",
+               "fontWeight": "700",
+               "lineHeight": "28px"
+              },
+              "text": "あんパン"
+             },
+             {
+              "key": "0/0/1/2/0/2/2",
+              "tag": "p",
+              "rect": {
+               "x": 854,
+               "y": 1038,
+               "w": 318,
+               "h": 28
+              },
+              "text": "自家製のあんを包みました"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/2",
+      "tag": "footer",
+      "cls": "site-footer",
+      "rect": {
+       "x": 0,
+       "y": 1130,
+       "w": 1280,
+       "h": 200
+      },
+      "s": {
+       "color": "rgb(245, 240, 232)",
+       "backgroundColor": "rgb(61, 43, 31)",
+       "paddingTop": "48px",
+       "paddingBottom": "48px"
+      },
+      "kids": [
+       {
+        "key": "0/0/2/0",
+        "tag": "div",
+        "cls": "footer-widgets",
+        "rect": {
+         "x": 90,
+         "y": 1178,
+         "w": 1100,
+         "h": 84
+        },
+        "s": {
+         "display": "grid",
+         "gridTemplateColumns": "347px 346px 347px",
+         "columnGap": "30px",
+         "maxWidth": "1100px"
+        },
+        "kids": [
+         {
+          "key": "0/0/2/0/0",
+          "tag": "section",
+          "cls": "widget",
+          "rect": {
+           "x": 90,
+           "y": 1178,
+           "w": 347,
+           "h": 84
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/0/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 90,
+             "y": 1178,
+             "w": 347,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "お店について"
+           },
+           {
+            "key": "0/0/2/0/0/1",
+            "tag": "p",
+            "rect": {
+             "x": 90,
+             "y": 1214,
+             "w": 347,
+             "h": 48
+            },
+            "text": "山のふもとの小さなパン屋です。"
+           }
+          ]
+         },
+         {
+          "key": "0/0/2/0/1",
+          "tag": "section",
+          "cls": "widget",
+          "rect": {
+           "x": 467,
+           "y": 1178,
+           "w": 346,
+           "h": 84
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/1/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 467,
+             "y": 1178,
+             "w": 346,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "営業時間"
+           },
+           {
+            "key": "0/0/2/0/1/1",
+            "tag": "ul",
+            "rect": {
+             "x": 467,
+             "y": 1214,
+             "w": 346,
+             "h": 48
+            },
+            "kids": [
+             {
+              "key": "0/0/2/0/1/1/0",
+              "tag": "li",
+              "rect": {
+               "x": 467,
+               "y": 1214,
+               "w": 346,
+               "h": 24
+              },
+              "text": "火〜土 7:00〜17:00"
+             },
+             {
+              "key": "0/0/2/0/1/1/1",
+              "tag": "li",
+              "rect": {
+               "x": 467,
+               "y": 1238,
+               "w": 346,
+               "h": 24
+              },
+              "text": "日・月 定休日"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/0/2/0/2",
+          "tag": "section",
+          "cls": "widget",
+          "rect": {
+           "x": 843,
+           "y": 1178,
+           "w": 347,
+           "h": 84
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/2/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 843,
+             "y": 1178,
+             "w": 347,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "最近の投稿"
+           },
+           {
+            "key": "0/0/2/0/2/1",
+            "tag": "ul",
+            "rect": {
+             "x": 843,
+             "y": 1214,
+             "w": 347,
+             "h": 48
+            },
+            "kids": [
+             {
+              "key": "0/0/2/0/2/1/0",
+              "tag": "li",
+              "rect": {
+               "x": 843,
+               "y": 1214,
+               "w": 347,
+               "h": 24
+              },
+              "kids": [
+               {
+                "key": "0/0/2/0/2/1/0/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://bakery.example.com/2026/12/new-bread/"
+                },
+                "rect": {
+                 "x": 843,
+                 "y": 1214,
+                 "w": 96,
+                 "h": 24
+                },
+                "s": {
+                 "display": "inline"
+                },
+                "text": "新しいパン"
+               }
+              ]
+             },
+             {
+              "key": "0/0/2/0/2/1/1",
+              "tag": "li",
+              "rect": {
+               "x": 843,
+               "y": 1238,
+               "w": 347,
+               "h": 24
+              },
+              "kids": [
+               {
+                "key": "0/0/2/0/2/1/1/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://bakery.example.com/2026/11/holiday/"
+                },
+                "rect": {
+                 "x": 843,
+                 "y": 1238,
+                 "w": 112,
+                 "h": 24
+                },
+                "s": {
+                 "display": "inline"
+                },
+                "text": "年末のお休み"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/0/2/1",
+        "tag": "div",
+        "cls": "site-info",
+        "rect": {
+         "x": 90,
+         "y": 1278,
+         "w": 1100,
+         "h": 20
+        },
+        "s": {
+         "textAlign": "center",
+         "fontSize": "12px",
+         "lineHeight": "20px"
+        },
+        "text": "© 2026 山のパン屋"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

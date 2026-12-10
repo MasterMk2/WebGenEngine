@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "北の工房",
+  "tagline": "",
+  "home": "https://kobo.example.com",
+  "siteurl": "https://kobo.example.com",
+  "front": {
+    "show": "posts"
+  },
+  "postsPerPage": 10,
+  "theme": {
+    "name": "Sample Workshop",
+    "stylesheet": "sample-workshop",
+    "block": false
+  },
+  "pages": {
+    "front": {
+      "id": 0,
+      "title": "北の工房",
+      "url": "https://kobo.example.com/"
+    }
+  }
+}

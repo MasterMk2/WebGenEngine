@@ -92,6 +92,19 @@ final class Integrity
     private const DIFF_CELLS = 250_000;
     /** The files below the site's folder that change what runs there, as their lines are (§4.8, R4). */
     private const CONFIG_NAMES = ['.htaccess', '.user.ini', 'php.ini'];
+    /**
+     * Folders looked at, at most, above the editor's public folder and the site's for their .htaccess
+     * (aboveNow()): Apache reads them up to the root where AllowOverride lets it; a rental server's
+     * public folder is a few folders deep (/home/<account>/<domain>/public_html), so this is far past it.
+     */
+    private const ABOVE_LEVELS = 16;
+    /**
+     * Letters shown as \uXXXX (shown()): C1 controls, format characters (right to left, zero width,
+     * the BOM: Cf), line and paragraph separators (Zl, Zp), combining marks that draw over the letter
+     * before them (Mn, Me), every space but the plain one (Zs: no-break, ideographic...), and the
+     * fillers that are letters yet look blank (Hangul fillers, the braille blank).
+     */
+    private const UNSEEN = '/[\x{80}-\x{9F}\p{Cf}\p{Zl}\p{Zp}\p{Mn}\p{Me}\x{A0}\x{1680}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}]/u';
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -102,6 +115,8 @@ final class Integrity
     private array $unreadable = [];
     /** @var array<string, int> findings given so far in this check, by place */
     private array $told = [];
+    /** Whether aboveNow() passed over folders above that PHP may not look at (open_basedir) */
+    private bool $aboveUnseen = false;
 
     public function __construct(
         /** The WebGenEngine folder (WGE_HOME) */
@@ -119,6 +134,8 @@ final class Integrity
         private readonly ?\PDO $db = null,
         /** Whether the site's folder's .htaccess files are compared with those accepted (not where the operator keeps WebGenEngine's block out: siteHtaccess false) */
         private readonly bool $siteCompared = true,
+        /** The editor's public folder as the request reached it (SCRIPT_FILENAME's folder, not made real): the folders above it as Apache walks them */
+        private readonly ?string $publicServed = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -700,6 +717,15 @@ final class Integrity
                 $this->addChange($findings, 'site', '', 'configs-changed', 'configs', $this->configsChange());
             }
         }
+        // The folders above both: their .htaccess (the second review of 2026-12-11).
+        if ($this->db !== null) {
+            $this->aboveUnseen = false;
+            $this->addChange($findings, 'above', '', 'above-changed', 'configs', $this->aboveChange());
+            if ($this->aboveUnseen) {
+                // Some of them PHP may not look at (open_basedir): said, never silent (a notice: nothing is known to be wrong).
+                $this->add($findings, $this->finding('above', '', 'above-unseen'));
+            }
+        }
         // The data folder: the people's files are not looked at; only what could run, or change what
         // is refused there. The quarantine and the backups' pictures have names of a known shape.
         $dataListed = $this->inside($this->data, $this->home) && isset($list['home'][$this->relative($this->home, $this->data) . '/.htaccess']);
@@ -826,8 +852,8 @@ final class Integrity
      */
     public function acceptOutside(string $scope, string $sha256, string $base, string $actor, bool $unseen = false): array
     {
-        if ($scope === 'site-configs') {
-            return $this->acceptConfigs($sha256, $base, $actor, $unseen);
+        if ($scope === 'site-configs' || $scope === 'above') {
+            return $this->acceptSet($scope, $sha256, $base, $actor, $unseen);
         }
         if (!in_array($scope, ['public', 'site'], true) || $this->db === null || !$this->hasList() || ($scope === 'public' ? $this->public : $this->site) === null || ($scope === 'site' && !$this->siteCompared)) {
             return ['ok' => false, 'reason' => 'no-list'];
@@ -852,7 +878,10 @@ final class Integrity
             return ['ok' => false, 'reason' => 'not-shown'];
         }
         try {
-            $at = $this->keepAccepted($scope, $now, $actor, true, ($kept['block'] ?? false) || $now['block']);
+            // The block seen goes on only in the same folder: accepting the site's lines in a folder siteDir
+            // was moved to does not make that folder's own scripts a block taken away (L3).
+            $same = $kept === null || $kept['root'] === null || $kept['root'] === $now['root'];
+            $at = $this->keepAccepted($scope, $now, $actor, true, ($same && ($kept['block'] ?? false)) || $now['block']);
         } catch (\Throwable $e) {
             error_log('wge: security: accepting the lines outside the block: ' . $e->getMessage());
             return ['ok' => false, 'reason' => 'save-failed'];
@@ -863,9 +892,9 @@ final class Integrity
     /** The operator's acceptOutside(): what is there now, whatever was shown (index.php --accept-htaccess). */
     public function acceptAsItIs(string $scope, string $actor): array
     {
-        if ($scope === 'site-configs') {
-            $now = $this->configsNow();
-            return $this->acceptConfigs($now === null ? '' : self::configsHash($now), '', $actor, true);
+        if ($scope === 'site-configs' || $scope === 'above') {
+            $now = $this->setNow($scope);
+            return $this->acceptSet($scope, $now === null ? '' : self::configsHash($now), '', $actor, true);
         }
         $now = in_array($scope, ['public', 'site'], true) ? $this->outsideNow($scope) : null;
         return $this->acceptOutside($scope, $now === null ? '' : hash('sha256', self::keyOf($now['before'], $now['after'])), '', $actor, true);
@@ -873,8 +902,11 @@ final class Integrity
 
     /**
      * Whether WebGenEngine's block was ever seen in the .htaccess watched (outsideChange() keeps it, and
-     * accepting never takes it back): the site's folder then has it taken away, not scripts of its
-     * own, when it is gone, and the next publish writes it again (§4.8, R3).
+     * accepting never takes it back) or written there by WebGenEngine (noteBlock()), in this folder:
+     * the site's folder then has it taken away, not scripts of its own, when it is gone, and the next
+     * publish writes it again (§4.8, R3). Seen or written in another folder (siteDir moved since), it
+     * is not this one's: a folder with scripts of its own is left running (the short look, L3). A mark
+     * from before it named its folder ("1") is taken as this one's while the lines kept are.
      */
     public function hadBlock(string $scope): bool
     {
@@ -882,9 +914,51 @@ final class Integrity
             return false;
         }
         try {
-            return $this->accepted($scope)['block'] ?? false;
+            $here = $this->blockFolder($scope);
+            $kept = $this->accepted($scope);
+            if (($kept['block'] ?? false) && ($kept['root'] === null || $kept['root'] === $here)) {
+                return true;
+            }
+            $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
+            $q->execute(['block:' . $scope]);
+            $mark = $q->fetchColumn();
+            if ($mark === '1') {
+                // Before it named its folder: this one's while the lines kept are this folder's (or of none).
+                return $kept === null || $kept['root'] === null || $kept['root'] === $here;
+            }
+            return $here !== null && $mark === $here;
         } catch (\Throwable) {
             return false;
+        }
+    }
+
+    /** The folder of the .htaccess watched, as the lines kept name it (realpath), or as named when it is not there; null when not known. */
+    private function blockFolder(string $scope): ?string
+    {
+        $folder = $scope === 'site' ? $this->site : $this->public;
+        if ($folder === null) {
+            return null;
+        }
+        $real = realpath($folder);
+        return $real !== false ? $real : (self::asNamed($folder) ?: null);
+    }
+
+    /**
+     * WebGenEngine wrote its block in the .htaccess watched (Htaccess::ensureSite() "written" or "kept"):
+     * kept at once, not at the next check, so that it taken away before that check is told of as
+     * taken away (the second review of 2026-12-11), with the folder it was written in (L3). Never
+     * taken back; written in another folder, that folder's in its place.
+     */
+    public function noteBlock(string $scope): void
+    {
+        if ($this->db === null || !$this->hasList()) {
+            return;
+        }
+        try {
+            $this->makeTable();
+            $this->db->prepare('INSERT OR REPLACE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['block:' . $scope, $this->blockFolder($scope) ?? '1']);
+        } catch (\Throwable $e) {
+            error_log('wge: security: keeping that the block was written: ' . $e->getMessage());
         }
     }
 
@@ -981,7 +1055,8 @@ final class Integrity
      */
     private function noteNow(string $scope, array &$kept, array $now): void
     {
-        $block = $kept['block'] || $now['block'];
+        // The block seen is the folder's the lines were kept for: one seen in another (siteDir moved) is not (L3).
+        $block = $kept['block'] || ($now['block'] && ($kept['root'] === null || $kept['root'] === $now['root']));
         $root = $kept['root'] ?? ($scope === 'site' ? $now['root'] : null);
         if ($kept['sha256'] === '' || ($block === $kept['block'] && $root === $kept['root'])) {
             return;
@@ -1006,46 +1081,72 @@ final class Integrity
         }
     }
 
-    // ------------------------------------------------------------ the site's other .htaccess, .user.ini and php.ini (§4.8)
+    // ------------------------------------------------------------ the site's other .htaccess, .user.ini and php.ini, and the folders above (§4.8)
 
     /**
      * How the .htaccess, .user.ini and php.ini in the site's folder and the folders below it (not its own
-     * .htaccess, which outsideChange() compares) differ from those accepted, by their paths and bytes:
-     * null where nothing is kept for that, or the folder was not looked through to its end (the check
-     * tells of that), [] when the same, ['unchecked' => true] when what was accepted can be neither
-     * read nor kept, else the files added, changed and taken away (configChanges()), with the hashes
-     * to accept them by. The first time, the files there are taken as accepted.
+     * .htaccess, which outsideChange() compares), and every link there, differ from those accepted, by
+     * their paths and bytes (a link by where it points): null where nothing is kept for that, or the
+     * folder was not looked through to its end (the check tells of that), [] when the same,
+     * ['unchecked' => true] when what was accepted can be neither read nor kept, else the files added,
+     * changed and taken away (configChanges()), with the hashes to accept them by. The first time,
+     * the files there are taken as accepted.
      *
      * @return array<string, mixed>|null
      */
     public function configsChange(): ?array
     {
-        $now = $this->configsNow();
+        return $this->setChange('site-configs');
+    }
+
+    /**
+     * The same for the .htaccess in the folders above the editor's public folder and the site's folder
+     * (aboveNow()): Apache reads them for every folder below, where AllowOverride lets it.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function aboveChange(): ?array
+    {
+        return $this->setChange('above');
+    }
+
+    /** configsChange() or aboveChange(). */
+    private function setChange(string $which): ?array
+    {
+        $now = $this->setNow($which);
         if ($now === null) {
             return null;
         }
         try {
-            $kept = $this->keptConfigs();
+            $kept = $this->keptSet($which);
             if ($kept === null) {
-                $this->keepConfigs($now, '', false);
+                $this->keepSet($which, $now, '', false);
                 return [];
             }
         } catch (\Throwable $e) {
-            error_log('wge: security: the site\'s .htaccess files: ' . $e->getMessage());
+            error_log('wge: security: the other .htaccess files: ' . $e->getMessage());
             return ['unchecked' => true];
         }
         $sha = self::configsHash($now);
         if (hash_equals($kept['sha256'], $sha)) {
             return [];
         }
-        return ['sha256' => $sha, 'base' => $kept['sha256']] + $this->configChanges($kept['files'], $now) + ['accepted' => ['at' => $kept['at'], 'by' => $kept['by']]];
+        return ['sha256' => $sha, 'base' => $kept['sha256']] + $this->configChanges($kept['files'], $now, $which) + ['accepted' => ['at' => $kept['at'], 'by' => $kept['by']]];
+    }
+
+    /** The files of a set now: "site-configs" (configsNow()) or "above" (aboveNow()). */
+    private function setNow(string $which): ?array
+    {
+        return $which === 'above' ? $this->aboveNow() : $this->configsNow();
     }
 
     /**
      * The files of configsChange() now: their paths from the site's folder (as bytes) to the hash of
-     * their bytes, or what they are when not read ("link", "special", "unreadable"); null when there is
-     * nothing to compare here or the folder is past its limit. Names only are looked at, the editor's
-     * public folder, WebGenEngine's and the data folder left out (each is looked through on its own).
+     * their bytes, or what they are when not read ("special", "unreadable"); every link, of any name,
+     * to "link:" and the hash of where it points (Apache follows it into a folder, and reads the
+     * .htaccess there; what is behind it is not looked at). Null when there is nothing to compare here
+     * or the folder is past its limit. Names only are looked at, the editor's public folder,
+     * WebGenEngine's and the data folder left out (each is looked through on its own).
      *
      * @return array<string, string>|null
      */
@@ -1057,7 +1158,14 @@ final class Integrity
         $this->budget['site'] = self::LOOK_AT_NAMES;
         $files = [];
         foreach ($this->walk('site', $this->site, array_values(array_filter([$this->public, $this->home, $this->data]))) as [$rel, $type]) {
-            if ($rel === '.htaccess' || !in_array(strtolower(basename($rel)), self::CONFIG_NAMES, true)) {
+            if ($rel === '.htaccess') {
+                continue;
+            }
+            if ($type === 'link') {
+                $files[$rel] = 'link:' . hash('sha256', (string) @readlink($this->site . '/' . $rel));
+                continue;
+            }
+            if (!in_array(strtolower(basename($rel)), self::CONFIG_NAMES, true)) {
                 continue;
             }
             $text = $type === 'file' ? self::readSmall($this->site . '/' . $rel, self::READ_TEXT) : null;
@@ -1070,7 +1178,147 @@ final class Integrity
         return $files;
     }
 
-    /** The hash of the files of configsNow(), as kept and accepted. */
+    /**
+     * The .htaccess in the folders above the editor's public folder and the site's folder, up to the
+     * file system's root (at most ABOVE_LEVELS folders up from each), each by the folder it is looked
+     * from and its path from there ("public:../.htaccess"), to the hash of its bytes (a link, to where
+     * it points; one that cannot be read, "unreadable"). A folder above both is named from the editor's.
+     * The folders compared on their own (the public folder, the site's, WebGenEngine's, the data
+     * folder) are passed over.
+     *
+     * Each folder's real way up (realpath), and then the way Apache walks to it when that goes through a
+     * link (the 2026-12-11 short look, L1): the editor's as the request reached it (publicServed,
+     * SCRIPT_FILENAME's folder; "public-path") and the site's as settings.php names it ("site-path").
+     * A folder met on both is taken once. Folders above that PHP may not look at (open_basedir) are
+     * passed over, and aboveUnseen says so (L4). Null without a list or a database.
+     *
+     * @return array<string, string>|null
+     */
+    private function aboveNow(): ?array
+    {
+        $this->aboveUnseen = false;
+        if ($this->db === null || !$this->hasList()) {
+            return null;
+        }
+        $own = array_values(array_filter(array_map(static fn (?string $f): string|false => $f === null ? false : realpath($f), [$this->public, $this->site, $this->home, $this->data])));
+        $site = $this->siteCompared ? $this->site : null;
+        $files = [];
+        $seen = [];
+        foreach ([['public', $this->public, false], ['site', $site, false], ['public-path', $this->servedWay(), true], ['site-path', $site, true]] as [$scope, $folder, $asNamed]) {
+            $dir = $folder === null ? false : ($asNamed ? self::asNamed($folder) : realpath($folder));
+            $rel = '';
+            for ($n = 0; $dir !== false && $n < self::ABOVE_LEVELS; $n++) {
+                $up = dirname($dir);
+                if ($up === $dir) {
+                    break;
+                }
+                $dir = $up;
+                $rel .= '../';
+                // Past open_basedir PHP sees nothing there, without a word: said (L4). A folder above one
+                // that is there is there too; one not made real is taken as past it when there is one.
+                $real = self::mayLook($dir) ? @realpath($dir) : false;
+                if ($real === false || !self::mayLook($real)) {
+                    $this->aboveUnseen = $this->aboveUnseen || (string) ini_get('open_basedir') !== '';
+                    continue;
+                }
+                if (isset($seen[$real]) || in_array($real, $own, true)) {
+                    continue;
+                }
+                $seen[$real] = true;
+                $file = rtrim($dir, '/') . '/.htaccess';
+                if (@is_link($file)) {
+                    $files[$scope . ':' . $rel . '.htaccess'] = 'link:' . hash('sha256', (string) @readlink($file));
+                } elseif (@file_exists($file)) {
+                    $text = self::readSmall($file, self::READ_TEXT);
+                    $files[$scope . ':' . $rel . '.htaccess'] = $text === null ? 'unreadable' : hash('sha256', $text);
+                }
+            }
+        }
+        ksort($files, SORT_STRING);
+        return $files;
+    }
+
+    /**
+     * A folder's way as it is named, with "." and ".." taken out by the letters (never through a link,
+     * as Apache walks it), or false when it is not from the root ("/"); where folders are split by "\"
+     * too, its real way.
+     */
+    private static function asNamed(string $path): string|false
+    {
+        if (DIRECTORY_SEPARATOR === '\\') {
+            return realpath($path);
+        }
+        if (!str_starts_with($path, '/')) {
+            // From the folder the process runs in, which is not the same for a request and for cron.
+            return false;
+        }
+        $parts = [];
+        foreach (explode('/', $path) as $part) {
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+            if ($part === '..') {
+                array_pop($parts);
+            } else {
+                $parts[] = $part;
+            }
+        }
+        return '/' . implode('/', $parts);
+    }
+
+    /**
+     * The editor's public folder as requests reach it: the one given (a request's), kept so that the
+     * checks from the command line (cron), which have none, walk the same folders above; else the one
+     * kept, or null. Only the last kept: a folder reached by two ways takes the last request's.
+     */
+    private function servedWay(): ?string
+    {
+        $given = $this->publicServed === null ? false : self::asNamed($this->publicServed);
+        if ($this->db === null) {
+            return $given === false ? null : $given;
+        }
+        try {
+            $this->makeTable();
+            $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
+            $q->execute(['served:public']);
+            $kept = $q->fetchColumn();
+            if ($given === false) {
+                return is_string($kept) && str_starts_with($kept, '/') ? $kept : null;
+            }
+            if ($kept !== $given) {
+                $this->db->prepare('INSERT OR REPLACE INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['served:public', $given]);
+            }
+        } catch (\Throwable $e) {
+            error_log('wge: security: keeping the way the editor is reached by: ' . $e->getMessage());
+        }
+        return $given === false ? null : $given;
+    }
+
+    /** Whether PHP may look into a folder, as open_basedir says (each of its folders a beginning of the way). */
+    private static function mayLook(string $dir): bool
+    {
+        $basedir = (string) ini_get('open_basedir');
+        if ($basedir === '') {
+            return true;
+        }
+        foreach (explode(PATH_SEPARATOR, $basedir) as $allowed) {
+            if ($allowed === '') {
+                continue;
+            }
+            // As PHP takes it: made real, its "/" at the end kept (only the folders in it, not those beginning alike).
+            $slash = str_ends_with($allowed, '/') || str_ends_with($allowed, DIRECTORY_SEPARATOR);
+            $made = @realpath($allowed === '.' ? (string) getcwd() : $allowed);
+            if ($made !== false) {
+                $allowed = $slash ? rtrim($made, '/' . DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR : $made;
+            }
+            if ($slash ? str_starts_with($dir . DIRECTORY_SEPARATOR, $allowed) : str_starts_with($dir, $allowed)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The hash of the files of a set, as kept and accepted. */
     private static function configsHash(array $files): string
     {
         $lines = [];
@@ -1078,6 +1326,37 @@ final class Integrity
             $lines[] = bin2hex((string) $rel) . ' ' . $tag;
         }
         return hash('sha256', implode("\n", $lines));
+    }
+
+    /** Where a file of a set is on the disk, and how the screen names it. */
+    private function setFile(string $which, string $rel): array
+    {
+        if ($which !== 'above') {
+            return [$this->site . '/' . $rel, ['path' => self::shown($rel)]];
+        }
+        [$scope, $path] = explode(':', $rel, 2) + [1 => ''];
+        $base = match ($scope) {
+            'site' => realpath((string) $this->site),
+            'site-path' => $this->site === null ? false : self::asNamed($this->site),
+            'public-path' => $this->servedWay() ?? false,
+            default => realpath((string) $this->public),
+        };
+        $file = $base === false ? '' : $base . '/' . $path;
+        if ($file !== '' && str_ends_with($scope, '-path')) {
+            // ".." by the letters, as Apache walks it: through the link, the system would go above where it points.
+            $file = self::asNamed($file) ?: '';
+        }
+        return [$file, ['scope' => $scope, 'path' => self::shown($path)]];
+    }
+
+    /**
+     * Whether a file is this account's (its owner the user PHP runs as). Where that cannot be told (no
+     * posix, no owner), it is taken as not: a .htaccess above that is not is never shown (L2).
+     */
+    private static function ownFile(string $file): bool
+    {
+        $owner = function_exists('posix_geteuid') ? @fileowner($file) : false;
+        return $owner !== false && $owner === posix_geteuid();
     }
 
     /**
@@ -1090,16 +1369,23 @@ final class Integrity
      * @param array<string, string> $now
      * @return array<string, mixed>
      */
-    private function configChanges(array $was, array $now): array
+    private function configChanges(array $was, array $now, string $which = 'site-configs'): array
     {
         $whole = true;
         $left = self::ACCEPT_LINES;
-        $entry = function (string|int $rel) use ($now, &$whole, &$left): array {
-            $e = ['path' => self::shown((string) $rel)];
-            $text = preg_match('/^[0-9a-f]{64}$/D', $now[$rel]) === 1 ? self::readSmall($this->site . '/' . $rel, self::READ_TEXT) : null;
-            if ($text === null || !hash_equals($now[$rel], hash('sha256', $text))) {
+        $entry = function (string|int $rel) use ($now, $which, &$whole, &$left): array {
+            [$file, $e] = $this->setFile($which, (string) $rel);
+            $tag = $now[$rel];
+            // A .htaccess above that is not this account's (the server company's, another account's) may
+            // hold another's secrets: never shown to the site's admins, only its path (L2).
+            if ($which === 'above' && preg_match('/^[0-9a-f]{64}$/D', $tag) === 1 && !self::ownFile($file)) {
                 $whole = false;
-                return $e + ['state' => preg_match('/^[0-9a-f]{64}$/D', $now[$rel]) === 1 ? 'unreadable' : $now[$rel]];
+                return $e + ['state' => 'other-owner'];
+            }
+            $text = preg_match('/^[0-9a-f]{64}$/D', $tag) === 1 ? self::readSmall($file, self::READ_TEXT) : null;
+            if ($text === null || !hash_equals($tag, hash('sha256', $text))) {
+                $whole = false;
+                return $e + ['state' => preg_match('/^[0-9a-f]{64}$/D', $tag) === 1 ? 'unreadable' : (str_starts_with($tag, 'link:') ? 'link' : $tag)];
             }
             $lines = explode("\n", str_replace("\r\n", "\n", $text));
             if (end($lines) === '') {
@@ -1122,52 +1408,52 @@ final class Integrity
             'addedCount' => count($added),
             'changed' => array_map($entry, array_slice($changed, 0, self::SHOW_LINES)),
             'changedCount' => count($changed),
-            'removed' => array_map(static fn (string|int $rel): array => ['path' => self::shown((string) $rel)], array_slice($removed, 0, self::ACCEPT_LINES)),
+            'removed' => array_map(fn (string|int $rel): array => $this->setFile($which, (string) $rel)[1], array_slice($removed, 0, self::ACCEPT_LINES)),
             'removedCount' => count($removed),
         ] + ['acceptable' => $whole && count($added) <= self::SHOW_LINES && count($changed) <= self::SHOW_LINES];
     }
 
-    /** The files of configsNow() accepted, as acceptOutside() takes the lines. */
-    private function acceptConfigs(string $sha256, string $base, string $actor, bool $unseen): array
+    /** The files of a set accepted, as acceptOutside() takes the lines. */
+    private function acceptSet(string $which, string $sha256, string $base, string $actor, bool $unseen): array
     {
-        if ($this->site === null || !$this->siteCompared || $this->db === null || !$this->hasList()) {
+        if ($this->db === null || !$this->hasList() || ($which !== 'above' && ($this->site === null || !$this->siteCompared))) {
             return ['ok' => false, 'reason' => 'no-list'];
         }
-        if (!is_dir($this->site)) {
+        if ($which !== 'above' && !is_dir((string) $this->site)) {
             return ['ok' => false, 'reason' => 'no-folder'];
         }
         $this->unreadable = [];
-        $now = $this->configsNow();
+        $now = $this->setNow($which);
         if ($now === null) {
             return ['ok' => false, 'reason' => 'unreadable'];
         }
         try {
-            $kept = $this->keptConfigs();
+            $kept = $this->keptSet($which);
         } catch (\Throwable $e) {
-            error_log('wge: security: accepting the site\'s .htaccess files: ' . $e->getMessage());
+            error_log('wge: security: accepting the other .htaccess files: ' . $e->getMessage());
             return ['ok' => false, 'reason' => 'save-failed'];
         }
         if (!hash_equals(self::configsHash($now), $sha256) || (!$unseen && ($kept === null || !hash_equals($kept['sha256'], $base)))) {
             return ['ok' => false, 'reason' => 'stale'];
         }
-        if (!$unseen && $kept !== null && !$this->configChanges($kept['files'], $now)['acceptable']) {
+        if (!$unseen && $kept !== null && !$this->configChanges($kept['files'], $now, $which)['acceptable']) {
             return ['ok' => false, 'reason' => 'not-shown'];
         }
         try {
-            $at = $this->keepConfigs($now, $actor, true);
+            $at = $this->keepSet($which, $now, $actor, true);
         } catch (\Throwable $e) {
-            error_log('wge: security: accepting the site\'s .htaccess files: ' . $e->getMessage());
+            error_log('wge: security: accepting the other .htaccess files: ' . $e->getMessage());
             return ['ok' => false, 'reason' => 'save-failed'];
         }
-        return $this->afterAccepting('site-configs', $at, $actor);
+        return $this->afterAccepting($which, $at, $actor);
     }
 
-    /** The site's files accepted: [files (path => tag), sha256, at, by], or null; ones that do not read, as none (every file told of). */
-    private function keptConfigs(): ?array
+    /** A set's files accepted: [files (path => tag), sha256, at, by], or null; ones that do not read, as none (every file told of). */
+    private function keptSet(string $which): ?array
     {
         $this->makeTable();
         $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
-        $q->execute(['configs:site']);
+        $q->execute([$which === 'above' ? 'above' : 'configs:site']);
         $row = $q->fetchColumn();
         if ($row === false) {
             return null;
@@ -1186,8 +1472,8 @@ final class Integrity
         return ['files' => $files, 'sha256' => $kept['sha256'], 'at' => $kept['at'], 'by' => $kept['by']];
     }
 
-    /** Keeps the site's files as accepted; when. */
-    private function keepConfigs(array $files, string $by, bool $replace): int
+    /** Keeps a set's files as accepted; when. */
+    private function keepSet(string $which, array $files, string $by, bool $replace): int
     {
         $at = ($this->now)();
         $pairs = [];
@@ -1196,7 +1482,7 @@ final class Integrity
         }
         $this->makeTable();
         $this->db->prepare('INSERT OR ' . ($replace ? 'REPLACE' : 'IGNORE') . ' INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')
-            ->execute(['configs:site', self::json(['v' => 1, 'sha256' => self::configsHash($files), 'files' => $pairs, 'at' => $at, 'by' => $by])]);
+            ->execute([$which === 'above' ? 'above' : 'configs:site', self::json(['v' => 1, 'sha256' => self::configsHash($files), 'files' => $pairs, 'at' => $at, 'by' => $by])]);
         return $at;
     }
 
@@ -1587,11 +1873,10 @@ final class Integrity
     {
         $escape = static fn (array $m): string => sprintf('\\x%02X', ord($m[0]));
         if (mb_check_encoding($path, 'UTF-8')) {
-            // And the letters that change how a line looks without being seen (right to left, zero
-            // width, line and paragraph separators, C1 controls) as \uXXXX: what is shown is what is
-            // there (the review of 2026-12-11).
+            // And the letters that change how a line looks, or look like nothing or like another
+            // (UNSEEN), as \uXXXX: what is shown is what is there (the reviews of 2026-12-11).
             $path = (string) preg_replace_callback('/[\x00-\x1f\x7f]/', $escape, $path);
-            return (string) preg_replace_callback('/[\x{80}-\x{9F}\p{Cf}\p{Zl}\p{Zp}]/u', static fn (array $m): string => sprintf('\\u%04X', mb_ord($m[0], 'UTF-8')), $path);
+            return (string) preg_replace_callback(self::UNSEEN, static fn (array $m): string => sprintf('\\u%04X', mb_ord($m[0], 'UTF-8')), $path);
         }
         return (string) preg_replace_callback('/[\x00-\x1f\x7f-\xff]/', $escape, $path);
     }

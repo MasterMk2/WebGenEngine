@@ -61,6 +61,10 @@ final class SiteSource
         'form_messages' => 'left',
         'form_notify' => 'left',
         'form_notices' => 'left',
+        // What the forms' rules did with those messages (rules.md): the server's record, as form_notices.
+        'rule_runs' => 'left',
+        // Which data the rules made (rules.md §3.3): the server's mark on the pages, not their source.
+        'rule_entries' => 'left',
         // A front's editions (site-export.md §9: not here).
         'editions' => 'left',
         'edition_switches' => 'left',
