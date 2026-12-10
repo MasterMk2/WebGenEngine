@@ -43,6 +43,12 @@ function check(bool $ok, string $what): void
     }
 }
 
+// Whether a page has a script that runs: its structured data (rendering.md §5.1) is data, not one.
+function runsScript(string $html): bool
+{
+    return preg_match('#<script(?! type="application/ld\+json">)#', $html) === 1;
+}
+
 // Listed keys must be equal; lists must have the listed length (as in store.test.mjs).
 function subset(mixed $actual, mixed $expected, string $where): ?string
 {
@@ -2460,17 +2466,23 @@ check(str_contains($post, "<main class=\"wge-page\" id=\"wge-main\">\n<div class
 check(str_contains($top, '<link rel="icon" href="img/icon.png">') && str_contains($enTop, '<link rel="icon" href="../img/icon.png">') && str_contains($post, '<link rel="icon" href="../../img/icon.png">') && str_contains($contents, '<link rel="icon" href="../img/icon.png">'), 'the site\'s icon on every page, relative to it');
 check(str_contains($top, '<meta property="og:type" content="website">') && str_contains($enTop, '<meta property="og:type" content="website">') && str_contains($exh, '<meta property="og:type" content="article">'), 'article for a page that is not a folder\'s index, website for the index pages');
 check(str_contains($top, '<meta property="og:image" content="https://fest.example/img/ogp.png">') && str_contains($exh, '<meta property="og:image" content="https://fest.example/media/0123456789abcdef.png">') && str_contains($post, '<meta property="og:image" content="https://fest.example/img/ogp.png">'), 'the site\'s share picture for a page without a picture of its own; a page\'s own picture first');
-check(!str_contains($top, '<script'), 'the menu\'s plugin does nothing while it is off');
+check(!runsScript($top), 'the menu\'s plugin does nothing while it is off');
 // The plugin on: every page with the menu (in its header) loads the script, from its depth.
 [$status] = $mnp('/api/plugins/nav-menu/enable', ['permissions' => ['viewer-script']]);
 $menuJs = (string) file_get_contents($packages . '/plugins/nav-menu/menu.js');
 $menuSrc = '_wge/plugins/nav-menu/menu.js?v=' . substr(hash('sha256', $menuJs), 0, 16) . '" integrity="sha384-' . base64_encode(hash('sha384', $menuJs, true)) . '" defer></script>';
 check($status === 200 && str_contains($mnr('index.html'), '<script src="' . $menuSrc) && str_contains($mnr('en/index.html'), '<script src="../' . $menuSrc) && str_contains($mnr('blog/20261130-mnmn/index.html'), '<script src="../../' . $menuSrc) && str_contains($mnr('blog/index.html'), '<script src="../' . $menuSrc), 'turned on, the pages with the folding menu load its script (the blog\'s posts and contents too): ' . $mnr('index.html'));
 check(str_contains($mnr('index.html'), "content=\"script-src https://fest.example/_wge/plugins/; object-src 'none'; base-uri 'none'\""), 'under the same policy as the other plugins\' scripts');
+// Structured data (rendering.md §5.1), on pages under that policy too: the site's top page is the site's,
+// a post of its blog says so with the way back to the blog; the other pages, the English top and the
+// blog's contents say nothing.
+check(str_contains($mnr('index.html'), "<meta name=\"twitter:card\" content=\"summary_large_image\">\n<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"WebSite\",\"name\":\"合成の祭\",\"url\":\"https://fest.example/\",\"inLanguage\":\"ja\"}</script>\n<link rel=\"icon\" href=\"img/icon.png\">"), 'the site\'s top page says it is the site\'s, after the sharing: ' . $mnr('index.html'));
+check(str_contains($mnr('blog/20261130-mnmn/index.html'), "<meta name=\"twitter:card\" content=\"summary_large_image\">\n<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"BlogPosting\",\"headline\":\"合成の記事\",\"image\":\"https://fest.example/img/ogp.png\",\"datePublished\":\"2026-11-30\",\"inLanguage\":\"ja\",\"url\":\"https://fest.example/blog/20261130-mnmn/\"}</script>\n<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"BreadcrumbList\",\"itemListElement\":[{\"@type\":\"ListItem\",\"position\":1,\"name\":\"合成のブログ\",\"item\":\"https://fest.example/blog/\"},{\"@type\":\"ListItem\",\"position\":2,\"name\":\"合成の記事\",\"item\":\"https://fest.example/blog/20261130-mnmn/\"}]}</script>\n<link rel=\"icon\" href=\"../../img/icon.png\">"), 'a post of the site\'s blog says it is one, from the blog under the site\'s URL: ' . $mnr('blog/20261130-mnmn/index.html'));
+check(!str_contains($mnr('exhibitors.html') . $mnr('en/index.html') . $mnr('blog/index.html'), 'application/ld+json'), 'another page, the English top and the blog\'s contents say nothing');
 [, $state] = $mnp('/api/pages/part-header/load', ['initialSource' => '']);
 [, $saved] = $mnp('/api/pages/part-header/draft', ['source' => "<Nav aria-label=\"合成\">\n  <NavLink href=\"/\">トップ</NavLink>\n</Nav>\n", 'baseRevision' => $state['draft']['revision']]);
 $mnp('/api/pages/part-header/publish', ['revision' => $saved['draft']['revision']]);
-check(!str_contains($mnr('index.html'), '<script') && !str_contains($mnr('index.html'), 'id="wge-main"') && !str_contains($mnr('index.html'), 'aria-current'), 'a header without the folding menu and the skip link: no script, no id, no mark');
+check(!runsScript($mnr('index.html')) && !str_contains($mnr('index.html'), 'id="wge-main"') && !str_contains($mnr('index.html'), 'aria-current'), 'a header without the folding menu and the skip link: no script, no id, no mark');
 $mn = null;
 removeTree($mnDir);
 
@@ -2794,7 +2806,7 @@ check(str_contains($en, '<meta property="og:site_name" content="Synthetic Festiv
 check(str_contains($en, '<a class="wge-lang-link" href="../exhibitors.html" hreflang="ja" lang="ja">日本語</a>') && str_contains($ja, '<a class="wge-lang-link" href="en/exhibitors.html" hreflang="en" lang="en">English</a>') && !str_contains($en . $ja, 'wge-lang-current'), 'current="hidden" leaves the page\'s own language out of the switch: ' . $en);
 check(str_contains($top, '<div class="wge-lang-switch"></div>') && !str_contains($top, ' current="hidden"'), 'with no other language on the site, the switch is empty, and the attribute is not written');
 // The listed footer menu: its class, the page marked, and no script (the plugin is on, for folding menus only).
-check($status === 200 && str_contains($ja, '<nav class="wge-nav wge-nav-narrow-list" aria-label="合成のフッター">') && str_contains($ja, '<a class="wge-nav-link" href="exhibitors.html" aria-current="page">出展</a>') && !str_contains($ja . $top . $en . $post, '<script') && !str_contains($ja, ' narrow="'), 'a listed menu has its class and its mark, and loads no script');
+check($status === 200 && str_contains($ja, '<nav class="wge-nav wge-nav-narrow-list" aria-label="合成のフッター">') && str_contains($ja, '<a class="wge-nav-link" href="exhibitors.html" aria-current="page">出展</a>') && !runsScript($ja . $top . $en . $post) && !str_contains($ja, ' narrow="'), 'a listed menu has its class and its mark, and loads no script');
 check(str_contains($v2r('folds.html'), '<script src="_wge/plugins/nav-menu/menu.js?v='), 'while a folding menu on the same site does');
 $v2 = null;
 removeTree($v2Dir);
@@ -2912,6 +2924,93 @@ $sideNone = Data::fromDeclaration($sideOf(['name' => 'logo', 'label' => 'ロゴ'
 check($sideNone[0]['fields'][1] === ['name' => 'logo', 'label' => 'ロゴ', 'type' => 'image', 'required' => false], 'without maxSide, an image field is given as before: ' . json_encode($sideNone, JSON_UNESCAPED_UNICODE));
 $sideApi = null;
 removeTree($sideDir);
+
+// ------------------------------------------------------- part 24: structured data (rendering.md §5.1)
+
+// The items of a page's structured data, read as JSON.
+$ldOf = static function (string $html): array {
+    preg_match_all('#^<script type="application/ld\+json">(.*)</script>$#m', $html, $m);
+    return array_map(static fn (string $j): array => json_decode($j, true, 512, JSON_THROW_ON_ERROR), $m[1]);
+};
+// A blog alone at the site's URL: its contents page is the site's top (WebSite), each post a
+// BlogPosting with the way back to the contents. The clock: 10:00 in the site's time zone (Asia/Tokyo,
+// the default), a second a request. Synthetic names only.
+$sdDir = sys_get_temp_dir() . '/wge-test-sd-' . bin2hex(random_bytes(4));
+mkdir($sdDir);
+$sdClock = (new DateTimeImmutable('2026-12-11T10:00:00+09:00'))->getTimestamp() * 1000;
+$sdNow = static function () use (&$sdClock): int {
+    return $sdClock += 1000;
+};
+$sdDb = PageStore::openDatabase('sqlite::memory:');
+$sd = new Api($sdDb, $sdDir, $format, $renderer, $sdNow, siteUrl: 'https://blog.example/', blog: new Blog('合成の日記', $format, $renderer, 'https://blog.example/'));
+$sdp = static fn (string $path, array $body): array => $sd->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$sdr = static fn (string $path): string => (string) @file_get_contents($sdDir . '/' . $path);
+$sdPublish = static function (string $id, string $title, string $date, string $description = '') use ($sdp): void {
+    $sdp("/api/pages/{$id}/load", ['initialSource' => "<Text>合成の本文</Text>\n", 'meta' => ['title' => $title, 'date' => $date]]);
+    $sdp("/api/pages/{$id}/meta", ['title' => $title, 'date' => $date, 'description' => $description]);
+    $sdp("/api/pages/{$id}/publish", ['revision' => 0]);
+};
+$sdPublish('20261211-aaaa', '合成の記事 </script><!-- &', '2026-12-11', '合成の説明');
+$a = $sdr('20261211-aaaa/index.html');
+check(str_contains($a, "<meta name=\"twitter:card\" content=\"summary\">\n<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"BlogPosting\",\"headline\":\"合成の記事 \\u003c/script\\u003e\\u003c!-- \\u0026\",\"description\":\"合成の説明\",\"datePublished\":\"2026-12-11\",\"inLanguage\":\"ja\",\"url\":\"https://blog.example/20261211-aaaa/\"}</script>\n<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"BreadcrumbList\",\"itemListElement\":[{\"@type\":\"ListItem\",\"position\":1,\"name\":\"合成の日記\",\"item\":\"https://blog.example/\"},{\"@type\":\"ListItem\",\"position\":2,\"name\":\"合成の記事 \\u003c/script\\u003e\\u003c!-- \\u0026\",\"item\":\"https://blog.example/20261211-aaaa/\"}]}</script>\n<link rel=\"stylesheet\" href=\"../style.css\">"), 'a post published the day it is dated: its date only, the title escaped so that it ends nothing, and the way back to the contents: ' . $a);
+check(substr_count($a, '</script>') === 2 && str_contains($a, "<main class=\"wge-page\">\n<div class=\"wge-post-head\">") && str_contains($a, '<title>合成の記事 &lt;/script&gt;&lt;!-- &amp;</title>'), 'the post\'s frame is in its place, and no value closed a script');
+check(($ldOf($sdr('index.html'))) === [['@context' => 'https://schema.org', '@type' => 'WebSite', 'name' => '合成の日記', 'url' => 'https://blog.example/', 'inLanguage' => 'ja']], 'the contents page of a blog alone is the site\'s top page: ' . $sdr('index.html'));
+// Another post, dated earlier: published on a later day, it says when. The first one is written again
+// (the posts on either side changed) and says the same.
+$sdPublish('20261201-bbbb', '合成の前の記事', '2026-12-01');
+$bAt = (new DateTimeImmutable('@' . intdiv($sdClock, 1000)))->setTimezone(new DateTimeZone('Asia/Tokyo'))->format('Y-m-d\TH:i:sP');
+check(($ldOf($sdr('20261201-bbbb/index.html'))[0]['dateModified'] ?? null) === $bAt && ($ldOf($sdr('20261201-bbbb/index.html'))[0]['datePublished'] ?? null) === '2026-12-01' && str_starts_with($bAt, '2026-12-11T10:00:'), 'a post published on a later day than its date says when, in the site\'s time zone: ' . $bAt);
+$aLines = static fn (string $html): string => implode("\n", preg_grep('#^<script type="application/ld\+json">#', explode("\n", $html)));
+check($aLines($sdr('20261211-aaaa/index.html')) === $aLines($a) && str_contains($sdr('20261211-aaaa/index.html'), '20261201-bbbb'), 'the first post, written again with the other beside it, says the same');
+// Dated ahead: its date only.
+$sdPublish('20261231-cccc', '合成の先の記事', '2026-12-31');
+check(!array_key_exists('dateModified', $ldOf($sdr('20261231-cccc/index.html'))[0] ?? []) && ($ldOf($sdr('20261231-cccc/index.html'))[0]['datePublished'] ?? null) === '2026-12-31', 'a post dated ahead says its date only');
+// Two days on, the first post published again: it says when.
+$sdClock += 2 * 86_400_000;
+[, $sdState] = $sdp('/api/pages/20261211-aaaa/draft', ['source' => "<Text>合成の直した本文</Text>\n", 'baseRevision' => 0]);
+$sdp('/api/pages/20261211-aaaa/publish', ['revision' => $sdState['draft']['revision']]);
+check(str_starts_with((string) ($ldOf($sdr('20261211-aaaa/index.html'))[0]['dateModified'] ?? ''), '2026-12-13T10:00:'), 'published again on a later day, the post says when: ' . $aLines($sdr('20261211-aaaa/index.html')));
+// Written again however many times (--rebuild): the same bytes.
+$sdBefore = [$sdr('index.html'), $sdr('20261211-aaaa/index.html'), $sdr('20261201-bbbb/index.html'), $sdr('20261231-cccc/index.html')];
+$sdClock += 86_400_000;
+$sd->rebuildSite();
+check([$sdr('index.html'), $sdr('20261211-aaaa/index.html'), $sdr('20261201-bbbb/index.html'), $sdr('20261231-cccc/index.html')] === $sdBefore, 'written again a day later, every page is the same');
+// Not for search engines (an edition being prepared, editions.md §5): none.
+$sdHidden = new Api($sdDb, $sdDir, $format, $renderer, $sdNow, siteUrl: 'https://blog.example/', blog: new Blog('合成の日記', $format, $renderer, 'https://blog.example/', noindex: true), noindex: true);
+$sdHidden->rebuildSite();
+check(!str_contains($sdr('index.html') . $sdr('20261211-aaaa/index.html'), 'application/ld+json') && str_contains($sdr('20261211-aaaa/index.html'), '<meta name="robots" content="noindex, nofollow">'), 'with noindex, no page says anything');
+// Without the site's URL (the development server): none, as before.
+$sdBare = new Api($sdDb, $sdDir, $format, $renderer, $sdNow, blog: new Blog('合成の日記', $format, $renderer));
+$sdBare->rebuildSite();
+check(!str_contains($sdr('index.html') . $sdr('20261211-aaaa/index.html'), 'application/ld+json') && !str_contains($sdr('20261211-aaaa/index.html'), 'og:'), 'without the site\'s URL, no page says anything');
+$sd = $sdHidden = $sdBare = null;
+removeTree($sdDir);
+
+// Pages of no blog nor site (the first way, server.md): none, with the site's URL too.
+$sdDir = sys_get_temp_dir() . '/wge-test-sd-' . bin2hex(random_bytes(4));
+mkdir($sdDir);
+$sdr = static fn (string $path): string => (string) @file_get_contents($sdDir . '/' . $path);
+$sdPlain = new Api(PageStore::openDatabase('sqlite::memory:'), $sdDir, $format, $renderer, $sdNow, siteUrl: 'https://plain.example/');
+$sdPlain->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>合成</Text>\n"]), $json);
+[$status, $body] = $sdPlain->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0]), $json);
+check(str_contains($sdr('index.html'), '<link rel="canonical" href="https://plain.example/">') && !str_contains($sdr('index.html'), 'application/ld+json'), "a page of no blog nor site says nothing (it has no site name) ({$status}): " . json_encode($body, JSON_UNESCAPED_UNICODE) . $sdr('index.html'));
+$sdPlain = null;
+removeTree($sdDir);
+
+// A site: its top page says it is the site's, in its language; a past edition's top page is no site's top.
+$sdDir = sys_get_temp_dir() . '/wge-test-sd-' . bin2hex(random_bytes(4));
+mkdir($sdDir);
+$sdr = static fn (string $path): string => (string) @file_get_contents($sdDir . '/' . $path);
+$sdDb = PageStore::openDatabase('sqlite::memory:');
+$sdSite = new Api($sdDb, $sdDir, $format, $renderer, $sdNow, siteUrl: 'https://fest.example/', site: new Site('合成の祭 "2026"', $schema));
+$sdSite->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>合成</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
+[$status, $body] = $sdSite->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0]), $json);
+check($status === 200 && $ldOf($sdr('index.html')) === [['@context' => 'https://schema.org', '@type' => 'WebSite', 'name' => '合成の祭 "2026"', 'url' => 'https://fest.example/', 'inLanguage' => 'ja']] && str_contains($sdr('index.html'), '"name":"合成の祭 \"2026\""'), "a site's top page says it is the site's ({$status}): " . json_encode($body, JSON_UNESCAPED_UNICODE) . $sdr('index.html'));
+$sdPast = new Api($sdDb, $sdDir, $format, $renderer, $sdNow, siteUrl: 'https://fest.example/2026/', site: new Site('合成の祭 "2026"', $schema), past: true);
+$sdPast->rebuildSite();
+check(str_contains($sdr('index.html'), '<link rel="canonical" href="https://fest.example/2026/">') && !str_contains($sdr('index.html'), 'application/ld+json'), 'a past edition\'s top page says nothing: ' . $sdr('index.html'));
+$sdSite = $sdPast = null;
+removeTree($sdDir);
 
 // Requests to publish (review.md), in a file of their own.
 require __DIR__ . '/test-review.php';
