@@ -498,8 +498,7 @@ final class PluginFiles
                 'types' => array_map(static fn (array $t): array => ['id' => $t['id'], 'label' => $t['label']], $manifest['types'] ?? []),
                 'media' => count(array_filter(array_keys($write), static fn (string $n): bool => str_starts_with($n, 'media/'))),
                 // The other sites its parts show or link to (the review of 2026-12-11): said before it is added.
-                'external' => self::externalOf($parts),
-            ],
+            ] + self::externalOf($parts),
             'previous' => $before === null || $before['manifest'] === null ? null : ['name' => $before['manifest']['name'], 'version' => $before['manifest']['pluginVersion'] ?? ''],
             'after' => $after,
             'clashes' => $clashes,
@@ -512,12 +511,19 @@ final class PluginFiles
         return [null, $plan];
     }
 
-    /** The hosts of other sites the parts show or link to, each once, sorted, 30 at most. @return list<string> */
+    /**
+     * The hosts of other sites the parts show or link to (Plugins::hostOf), each once, sorted, 30 at
+     * most ("external"), and how many more there are ("externalOthers"): past the 30, and those whose
+     * names cannot be shown. None is ever left out without being counted.
+     *
+     * @return array{external: list<string>, externalOthers: int}
+     */
     private static function externalOf(array $parts): array
     {
-        $hosts = array_values(array_unique(array_merge([], ...array_map(static fn (array $p): array => $p['external'] ?? [], array_values($parts)))));
+        $all = array_values(array_unique(array_merge([], ...array_map(static fn (array $p): array => $p['external'] ?? [], array_values($parts)))));
+        $hosts = array_values(array_filter($all, static fn (string $h): bool => !str_starts_with($h, '?')));
         sort($hosts, SORT_STRING);
-        return array_slice($hosts, 0, 30);
+        return ['external' => array_slice($hosts, 0, 30), 'externalOthers' => count($all) - min(count($hosts), 30)];
     }
 
     private static function megabytes(int $bytes): string

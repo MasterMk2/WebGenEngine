@@ -120,6 +120,8 @@ export function afterWords(after) {
     off: 'インポートしたあと、一覧の「上の権限を許可して有効にする」を押すまで動作しません。',
     on: '有効のまま新しいバージョンに更新します。共通パーツを使っているページは、すぐに新しい内容で更新されます。',
     changed: '必要な権限が変わるため、インポートすると無効になり、権限を許可し直すまで動作しません。',
+    // Approved before but left off now, a name taken (the lines below say which): it stays so.
+    clash: '名前がほかのものと重なるため、インポートしても動作しません（理由は下に表示します）。',
   }[after] ?? '';
 }
 
@@ -137,8 +139,11 @@ export function checkLines(res) {
   if (Array.isArray(res?.stops) && res.stops.length > 0) lines.push(`共通パーツを使っている ${res.stops.length} ページ（${pagesLine(res.stops)}）は、次に公開するときに「共通パーツがありません」と断られます。`);
   // The server says which one stops (this one: the one on first keeps the name); the way out is a version renamed.
   for (const clash of res?.clashes ?? []) lines.push(`${clash}名前を変更した版をインポートしてください。`);
-  // The other sites its parts show or link to (the review of 2026-12-11).
-  if (Array.isArray(p.external) && p.external.length > 0) lines.push(`ほかのサイトの画像・埋め込み・リンクを含みます: ${p.external.join('、')}`);
+  // The other sites its parts show or link to (the review of 2026-12-11): those past 30 and those whose
+  // names cannot be shown are counted, never left out.
+  const hosts = Array.isArray(p.external) ? p.external : [];
+  const others = Number.isInteger(p.externalOthers) && p.externalOthers > 0 ? p.externalOthers : 0;
+  if (hosts.length + others > 0) lines.push(`ほかのサイトの画像・埋め込み・リンクを含みます: ${[...hosts, ...(others > 0 ? [`ほか ${others} 件`] : [])].join('、')}`);
   if (Array.isArray(res?.ignored) && res.ignored.length > 0) lines.push(`plugin.json に書かれていないため読み込まないファイル: ${res.ignored.join('、')}`);
   return lines.filter((l) => l !== '');
 }

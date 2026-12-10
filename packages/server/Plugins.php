@@ -614,11 +614,9 @@ final class Plugins
         }
         $hosts = [];
         $note = static function (string $url) use (&$hosts): void {
-            if (preg_match('#^(?:https?:)?//([^/?\#:@\s]+)#i', trim($url), $m) === 1) {
-                $host = strtolower(rtrim($m[1], '.'));
-                if (preg_match('/^[a-z0-9.-]{1,253}$/D', $host) === 1) {
-                    $hosts[$host] = true;
-                }
+            $host = self::hostOf($url);
+            if ($host !== null) {
+                $hosts[$host] = true;
             }
         };
         $walk = static function (array $list) use (&$walk, $attrs, $sanitizers, $note): void {
@@ -646,6 +644,33 @@ final class Plugins
         $out = array_map('strval', array_keys($hosts));
         sort($out, SORT_STRING);
         return $out;
+    }
+
+    /**
+     * The host of another site a browser goes to for $url, read as a browser reads it (the URL
+     * standard): tabs and line breaks dropped, "\" as "/", any number of slashes after "http(s):",
+     * "//" (or "/\", "\\") on its own; the user's part up to the last "@" and the port left out,
+     * percent-escapes decoded. An ASCII name (or [IPv6]) as it is; one that cannot be shown so (an
+     * IDN's own letters, a name a look-alike could hide in) as "?" and a hash of it, counted apart
+     * (PluginFiles::externalOf). Null: not another site's.
+     */
+    public static function hostOf(string $url): ?string
+    {
+        $url = str_replace(["\t", "\n", "\r"], '', trim($url, "\x00..\x20"));
+        if (preg_match('#^(?:https?:[/\\\\]*|[/\\\\]{2})([^/\\\\?\#]*)#i', $url, $m) !== 1) {
+            return null;
+        }
+        $at = strrpos($m[1], '@');
+        $host = $at === false ? $m[1] : substr($m[1], $at + 1);
+        if (preg_match('/^\[[0-9a-f:.]+\](?::\d*)?$/iD', $host) === 1) {
+            return strtolower(substr($host, 0, (int) strpos($host, ']') + 1));
+        }
+        $host = strtolower(rtrim(rawurldecode((string) preg_replace('/:\d*$/D', '', $host)), '.'));
+        if ($host === '') {
+            return null;
+        }
+        // Never shown, only counted: kept by a hash of the name (any bytes, one entry for one name).
+        return preg_match('/^[a-z0-9.-]{1,253}$/D', $host) === 1 ? $host : '?' . substr(hash('sha256', $host), 0, 16);
     }
 
     /** The name of what was checked when a plugin was added from the screen, beside its files: never one a zip writes. */

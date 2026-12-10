@@ -1813,6 +1813,25 @@ check($status === 200 && !file_exists("{$f1['added']}/x"), 'a request opened bef
     ['outer/outer.wge' => "<Stack>\n  <Image src=\"https://img.example.com/a.png\" alt=\"\" />\n  <Button href=\"https://example.org/x\">x</Button>\n  <Html><img src=\"https://cdn.example.net/b.png\" alt=\"\"></Html>\n</Stack>\n"])]);
 check(($checked['plugin']['external'] ?? null) === ['cdn.example.net', 'example.org', 'img.example.com'], 'the hosts of other sites its parts show or link to are said: ' . json_encode($checked['plugin'] ?? $checked, JSON_UNESCAPED_UNICODE));
 check(str_contains(Plugins::RIGHTS['parts'], 'ほかのサイト'), 'the words of the right say a part may show what is on other sites');
+// The host a browser goes to is the one said: after the last "@", "\" read as "/"; a name that cannot be
+// shown, and those past the first 30, are counted, never left out in silence.
+$pzOuter = static function (string $id, string $images) use ($pzBuild, $d): array {
+    [$status, $checked] = $d['req']('POST', '/api/plugin-files/check', ['zip' => $pzBuild($id, ['name' => '外の画像', 'permissions' => ['parts'], 'parts' => [['name' => $id, 'label' => 'x', 'file' => "{$id}.wge"]]], ["{$id}/{$id}.wge" => "<Stack>\n{$images}</Stack>\n"])]);
+    return [$status, $checked['plugin'] ?? $checked];
+};
+[$status, $pzP] = $pzOuter('userinfo', "  <Image src=\"https://good.example@evil.example/a.png\" alt=\"\" />\n  <Image src=\"https://good.example:443@evil2.example:8443/a.png\" alt=\"\" />\n");
+check($status === 200 && ($pzP['external'] ?? null) === ['evil.example', 'evil2.example'], 'the host after the user\'s part ("@") is the one said: ' . json_encode([$status, $pzP], JSON_UNESCAPED_UNICODE));
+[$status, $pzP] = $pzOuter('backslash', "  <Image src=\"https://evil.example\\x.png\" alt=\"\" />\n");
+check($status !== 200 || ($pzP['external'] ?? null) === ['evil.example'], 'a "\" ends the host as a browser reads it: ' . json_encode([$status, $pzP], JSON_UNESCAPED_UNICODE));
+[$status, $pzP] = $pzOuter('idn', "  <Image src=\"https://例え.テスト/a.png\" alt=\"\" />\n  <Image src=\"https://img.example.com/b.png\" alt=\"\" />\n");
+check($status === 200 && ($pzP['external'] ?? null) === ['img.example.com'] && ($pzP['externalOthers'] ?? null) === 1, 'a host whose name cannot be shown is counted: ' . json_encode([$status, $pzP], JSON_UNESCAPED_UNICODE));
+[$status, $pzP] = $pzOuter('many', implode('', array_map(static fn (int $i): string => sprintf("  <Image src=\"https://a%02d.example/x.png\" alt=\"\" />\n", $i), range(1, 32))));
+check($status === 200 && count($pzP['external'] ?? []) === 30 && ($pzP['externalOthers'] ?? null) === 2, 'past 30 hosts, the rest are counted: ' . json_encode([$status, count($pzP['external'] ?? []), $pzP['externalOthers'] ?? null], JSON_UNESCAPED_UNICODE));
+// A record in a zip is never written: added, the one on the disk is this server's.
+$pzForged = $pzImport($d, $pzBuild('forge', ['name' => '記録の偽物', 'permissions' => ['parts'], 'parts' => [['name' => 'forged', 'label' => 'x', 'file' => 'forged.wge']]], ['forge/forged.wge' => "<Text>x</Text>\n", 'forge/.checked.json' => '{"forged": true}']));
+$pzRecord = json_decode((string) @file_get_contents("{$d['added']}/forge/" . Plugins::CHECKED), true);
+check($pzForged[0] === 200 && is_array($pzRecord) && !array_key_exists('forged', $pzRecord) && ($pzRecord['version'] ?? null) === 1 && array_keys($pzRecord['parts'] ?? []) === ['forged']
+    && ($pzRecord['parts']['forged']['sha256'] ?? null) === hash('sha256', "<Text>x</Text>\n"), 'a record in a zip added is not written: the one there is this server\'s: ' . json_encode([$pzForged[0], $pzRecord], JSON_UNESCAPED_UNICODE));
 $a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = null;
 removeTree($pzRoot);
 

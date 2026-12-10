@@ -116,7 +116,12 @@ test('the check of a zip in lines: what it adds, what becomes of it, what stops,
   assert.match(lines[4], /名前を変更した版をインポートしてください。$/);
   assert.match(lines[5], /card\/x\.php/);
   // The other sites its parts show or link to (the review of 2026-12-11).
-  assert.ok(checkLines({ plugin: { external: ['example.org', 'img.example.com'] }, after: 'off' }).includes('ほかのサイトの画像・埋め込み・リンクを含みます: example.org、img.example.com'));
+  assert.ok(checkLines({ plugin: { external: ['example.org', 'img.example.com'], externalOthers: 0 }, after: 'off' }).includes('ほかのサイトの画像・埋め込み・リンクを含みます: example.org、img.example.com'));
+  // Those past 30, and those whose names cannot be shown, are counted.
+  assert.ok(checkLines({ plugin: { external: ['img.example.com'], externalOthers: 2 }, after: 'off' }).includes('ほかのサイトの画像・埋め込み・リンクを含みます: img.example.com、ほか 2 件'));
+  assert.ok(checkLines({ plugin: { external: [], externalOthers: 1 }, after: 'off' }).includes('ほかのサイトの画像・埋め込み・リンクを含みます: ほか 1 件'));
+  // Approved before and left off now by a name taken: said so.
+  assert.match(afterWords('clash'), /インポートしても動作しません/);
   assert.deepEqual(checkLines({ plugin: { parts: [] }, after: 'off' }), [afterWords('off')]);
   assert.match(afterWords('on'), /有効のまま/);
 });
