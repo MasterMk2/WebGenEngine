@@ -3700,6 +3700,10 @@ final class Api
         if ($this->isUserPart($pageId)) {
             return ['title' => $this->partMetaOf($pageId)['label'], 'kind' => 'part'];
         }
+        // A layout, by its kind (レイアウト（記事）; classic-theme-import.md §3.7.11).
+        if (($layout = $this->layoutTitle($pageId)) !== null) {
+            return ['title' => $layout, 'kind' => 'part'];
+        }
         $q = $this->db->prepare('SELECT p.draft_source, m.title FROM pages p LEFT JOIN page_meta m ON m.id = p.id WHERE p.id = ?');
         $q->execute([$pageId]);
         $row = $q->fetch(PDO::FETCH_ASSOC) ?: ['draft_source' => '', 'title' => null];
@@ -4400,7 +4404,8 @@ final class Api
                     'feed.xml' => $this->blog->feed($posts),
                 ];
             } else {
-                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories);
+                // The blog's boxes and links in the site's header and footer filled, as on its other pages.
+                $files = $this->blog->files($posts, $header, $footer, $more, $scripts, $categories, $this->withBlog() ? $this->blogIn($this->renderer, 1, './') : null);
             }
         } catch (SourceError | RenderError | PartError | TemplateError $e) {
             error_log('wge: cannot render the blog contents: ' . $e->getMessage());
@@ -4647,7 +4652,7 @@ final class Api
                     $words = $t['kind'] === 'tag' ? 'タグ' : 'カテゴリー';
                     $wanted[$path] = $renderer->renderPage($doc, $words . '：' . $t['name'] . ' – ' . $this->blog->title(), 'ja', $up . 'style.css', false, $this->robots($head + $more), $header, $footer, $this->pageScripts($doc, $depth, $header, $footer));
                 } else {
-                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head + $more), $scripts);
+                    $wanted[$path] = $this->blog->archive($t['kind'], $t['id'], $t['name'], $t['description'], $list, $up, $categories, $header, $footer, $this->robots($head + $more), $scripts, $this->withBlog() ? $this->blogIn($this->renderer, $depth, $up) : null);
                 }
             } catch (SourceError | RenderError | PartError | TemplateError $e) {
                 // One that cannot be written (a bug) keeps the page it had; the others are written.

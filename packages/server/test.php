@@ -3477,6 +3477,32 @@ check($status === 200 && $lbDb->query("SELECT published FROM pages WHERE id = 'p
 $lbApi = null;
 removeTree($lbDir);
 
+// The blog's boxes and links in the site's footer, on the blog's own contents page and a category's
+// (no layout of lists): filled as on every other page. And the list's layout keeps their heads.
+$lfDir = sys_get_temp_dir() . '/wge-test-lyf-' . bin2hex(random_bytes(4));
+$lfDb = PageStore::openDatabase('sqlite::memory:');
+$lfApi = new Api($lfDb, $lfDir, $format, $renderer, siteUrl: 'https://example.com/', blog: new Blog('合成の便り', $format, $renderer, 'https://example.com/blog/'), site: new Site('合成', $schema));
+$lf = static fn (string $path, array $body = []): array => $lfApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$lf('/api/pages/part-footer/load', ['initialSource' => "<Section>\n  <RecentPosts view=\"titles\" count=\"1\" />\n  <Text><BlogLink>ブログへ</BlogLink></Text>\n</Section>\n"]);
+$lf('/api/pages/part-footer/publish', ['revision' => 0]);
+$lf('/api/pages/f1/load', ['initialSource' => $lyPost('足の記事'), 'meta' => ['title' => '足の記事', 'date' => '2026-12-01']]);
+$lf('/api/pages/f1/publish', ['revision' => 0]);
+[, $lfCat] = $lf('/api/terms', ['kind' => 'category', 'name' => 'お知らせ']);
+$lf('/api/pages/f1/terms', ['categories' => [$lfCat['term']['id']], 'tags' => []]);
+$lfIndex = (string) @file_get_contents($lfDir . '/blog/index.html');
+$lfCatPage = (string) @file_get_contents($lfDir . '/blog/category/' . $lfCat['term']['slug'] . '/index.html');
+check(str_contains($lfIndex, '<li><a href="./f1/">足の記事</a></li>') && str_contains($lfIndex, '<a class="wge-blog-link" href="./">ブログへ</a>') && str_contains($lfIndex, 'wge-posts-list')
+    && str_contains($lfCatPage, '<li><a href="../../f1/">足の記事</a></li>') && str_contains($lfCatPage, '<a class="wge-blog-link" href="../../">ブログへ</a>')
+    && str_contains((string) @file_get_contents($lfDir . '/blog/f1/index.html'), '<a class="wge-blog-link" href="../">ブログへ</a>'),
+    "the footer's latest posts and link to the blog are filled on the blog's own contents page and a category's, from where each is");
+$lfHead = static fn (string $html): string => (string) preg_replace('#^.*?(<head>.*?</head>).*$#s', '$1', $html);
+$lf('/api/pages/part-posts/load', ['initialSource' => "<Stack>\n  <ListTitle />\n  <PostList />\n</Stack>\n"]);
+$lf('/api/pages/part-posts/publish', ['revision' => 0]);
+check(str_contains($lfIndex, '<head>') && $lfHead((string) @file_get_contents($lfDir . '/blog/index.html')) === $lfHead($lfIndex) && $lfHead((string) @file_get_contents($lfDir . '/blog/category/' . $lfCat['term']['slug'] . '/index.html')) === $lfHead($lfCatPage),
+    "in the list's layout, the contents page and a category's keep their heads (title, description, addresses) as they were");
+$lfApi = null;
+removeTree($lfDir);
+
 // A site in two languages: each language's own layout of pages (§8.3 の 5).
 $lnDir = sys_get_temp_dir() . '/wge-test-lyl-' . bin2hex(random_bytes(4));
 $lnDb = PageStore::openDatabase('sqlite::memory:');

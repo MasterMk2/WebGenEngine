@@ -43,13 +43,14 @@ final class Blog
      * @param array<string, string> $more more for the head: a site's icon (site.md §10)
      * @param array<string, mixed> $scripts the plugins' scripts for it (rendering.md §7.9): a site's menu that folds
      * @param list<array{id: int, name: string, href: string}> $categories the categories with published posts (taxonomy.md §5.3), listed under the posts; none: as before
+     * @param Renderer|null $renderer the one to write it with (a site's, with the blog's boxes in its header and footer filled, Api::blogIn); null: the blog's own
      * @return array<string, string|null> null removes the file
      */
-    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = [], array $categories = []): array
+    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = [], array $categories = [], ?Renderer $renderer = null): array
     {
         $head = $this->contentsHead($more);
         // In a site (site.md §9) the contents page carries the site's header and footer, made for it.
-        $html = $this->renderer->renderPage($this->format->parse($this->contentsSource()), $this->title, 'ja', 'style.css', false, $head, $header, $footer, $scripts);
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), $this->title, 'ja', 'style.css', false, $head, $header, $footer, $scripts);
         return ['index.html' => self::insertIntoMain($html, '', $this->contentsList($posts, '', $categories)), 'feed.xml' => $this->feed($posts)];
     }
 
@@ -226,13 +227,14 @@ final class Blog
      * @param list<array{id: int, name: string, href: string}> $categories the categories with published posts, each href from the blog's folder
      * @param array<string, mixed> $head
      * @param array<string, mixed> $scripts
+     * @param Renderer|null $renderer as files() takes it
      */
-    public function archive(string $kind, int $id, string $name, string $description, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = []): string
+    public function archive(string $kind, int $id, string $name, string $description, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null): string
     {
         $words = self::KIND_WORDS[$kind] ?? $kind;
         $source = "<Section background=\"subtle\" padding=\"md\" width=\"narrow\">\n  <Stack>\n    <Text size=\"sm\" tone=\"muted\">" . self::text($words) . "</Text>\n    <Heading level=\"1\">" . self::text($name) . "</Heading>\n"
             . ($description !== '' ? '    <Text>' . self::text($description) . "</Text>\n" : '') . "  </Stack>\n</Section>\n";
-        $html = $this->renderer->renderPage($this->format->parse($source), $words . '：' . $name . ' – ' . $this->title, 'ja', $up . 'style.css', false, $head, $header, $footer, $scripts);
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($source), $words . '：' . $name . ' – ' . $this->title, 'ja', $up . 'style.css', false, $head, $header, $footer, $scripts);
         $before = "<div class=\"wge-archive-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"" . self::h($up) . '">‹ ' . self::h($this->title) . "</a></p>\n  </div>\n</div>\n";
         return self::insertIntoMain($html, $before, $this->contentsList($posts, $up, $categories, $kind === 'category' ? $id : null, true));
     }
