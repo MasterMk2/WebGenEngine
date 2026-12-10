@@ -464,7 +464,10 @@ function mainHtml() {
   if (!pageLayout || state.sourceError) return ['<main class="wge-page" data-wge-path="">', page, '</main>'];
   // A post's title is the layout's (PostTitle): its heading 1 of the same words is not drawn in the words.
   const title = postInSite ? layoutUi.postTitleShown(sf.toJSON(state.doc), cleanTitle($('page-title').value) ?? '') : null;
-  const words = (type, props) => (type === 'PostTitle' && title ? title.words : layoutUi.frameWords(type, props, { kind: pageLayout.kind, blogTitle }));
+  // Its date as the date field has it; the rest (categories, the posts next to it) as samples.
+  const day = postInSite && /^\d{4}-\d{2}-\d{2}$/.test($('page-date').value) ? $('page-date').value.split('-').map(Number) : null;
+  const date = day ? `${day[0]}年${day[1]}月${day[2]}日` : null;
+  const words = (type, props) => (type === 'PostTitle' && title ? title.words : layoutUi.frameWords(type, props, { kind: pageLayout.kind, blogTitle, date }));
   let around;
   try {
     around = renderer.renderFragment(pageLayout.doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel, layoutLabel: words, ...(partsRead ? { parts: partDefs, partsLenient: true } : {}), contentHtml: `<div class="wge-layout-content" data-wge-path="">\n${page}  </div>` });
