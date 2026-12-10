@@ -751,6 +751,8 @@ $samples = [
     // Taking a WordPress export in (wp-import.md), a block theme's header and footer (theme-import.md §11),
     // and the old addresses sent on (redirects.md).
     ['GET', '/api/import'], ['POST', '/api/import'], ['GET', '/api/import/theme-parts'], ['POST', '/api/import/theme-parts'],
+    // Block markup of the migration plugin's export made components (classic-theme-import.md §7 T5).
+    ['POST', '/api/import/blocks'],
     ['GET', '/api/redirects'], ['POST', '/api/redirects/delete'],
     // One's own e-mail notices, and how this server sends (mail.md §12.2).
     ['GET', '/api/notices'], ['POST', '/api/notices/address'], ['GET', '/api/notices/mail'],

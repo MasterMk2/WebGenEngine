@@ -34,6 +34,8 @@ export const KIND_LABELS = {
   'title-long': '長いタイトル',
   'description-long': '長い説明文',
   'yoast-variables': 'Yoast SEO の変数',
+  'yoast-title': 'Yoast SEO のタイトル',
+  'yoast-title-variables': 'Yoast SEO のタイトル（変数）',
   'date-missing': '日付なし',
   'was-private': '非公開',
   'was-protected': 'パスワード保護',

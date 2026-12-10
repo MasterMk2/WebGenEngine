@@ -123,6 +123,9 @@ final class Standalone
         // Taking a WordPress export in (WpImport, wp-import.md §6): many pages made from someone else's file, so admins only.
         ['GET', '#^/api/import(?:/runs/[0-9]{1,9})?$#D', 'admin'],
         ['POST', '#^/api/import$#D', 'admin'],
+        // Block markup of the migration plugin's export made components (WpImport, classic-theme-import.md
+        // §7 T5): nothing written, as the check before an import; admins only, as the import.
+        ['POST', '#^/api/import/blocks$#D', 'admin'],
         // Old addresses sent on (Redirects, redirects.md §5): what the published site answers at addresses
         // it had, so admins only, as the import that makes most of them.
         ['GET', '#^/api/redirects$#D', 'admin'],
@@ -628,14 +631,15 @@ final class Standalone
             [$status, $reply] = $this->themeParts->handle($method, $body, $headers);
             return self::json($status, $reply);
         }
-        // A WordPress export: checked, or taken in as drafts (wp-import.md §6).
+        // A WordPress export: checked, or taken in as drafts (wp-import.md §6); block markup of the
+        // migration plugin's export made components, nothing written (§12.3).
         if ($target === '/api/import' || str_starts_with($target, '/api/import/')) {
             if ($this->wpImport === null) {
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
             }
             [$status, $reply] = $this->wpImport->handle($method, $target, $body, $account['name'] ?? '');
             // Its old addresses may lead to pages published already: their 301 lines (redirects.md §4).
-            if ($status === 200 && $method === 'POST' && !($reply['dryRun'] ?? false) && ($this->api->redirects()?->exists() ?? false)) {
+            if ($status === 200 && $method === 'POST' && $target === '/api/import' && !($reply['dryRun'] ?? false) && ($this->api->redirects()?->exists() ?? false)) {
                 $this->siteBlock();
             }
             return self::json($status, $reply);
