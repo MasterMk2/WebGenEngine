@@ -9,8 +9,8 @@ import { base64Of } from './media.mjs';
 import { h, status, text } from './admin-dom.mjs';
 import { call, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, said, showAccount, signedOut } from './session.mjs';
 import {
-  addressRows, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, otherItems, othersLines, refusalWords,
-  runLabel, summaryLines, termLines,
+  addressHint, addressRows, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, otherItems, othersLines,
+  redirectLines, refusalWords, runLabel, summaryLines, termLines,
 } from './import-core.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -92,7 +92,7 @@ function noteFile(problem) {
 }
 
 function showCheck(report) {
-  $('check-summary').replaceChildren(...[...summaryLines(report, false), ...termLines(report.terms, false)].map((line) => text('li', '', line)));
+  $('check-summary').replaceChildren(...[...summaryLines(report, false), ...termLines(report.terms, false), ...redirectLines(report.redirects, false)].map((line) => text('li', '', line)));
   const work = hasWork(report);
   $('run').disabled = !work;
   $('run').textContent = '下書きとしてインポート';
@@ -136,7 +136,7 @@ async function run() {
 
 function showResult(report, justNow) {
   $('result-title').textContent = justNow ? 'インポートの結果' : `インポートの結果（${runLabel({ at: report.at, by: report.by, file: report.file.name, created: report.counts.create, already: report.counts.exists })}）`;
-  $('result-summary').replaceChildren(...summaryLines(report, true).map((line) => text('li', '', line)));
+  $('result-summary').replaceChildren(...[...summaryLines(report, true), ...redirectLines(report.redirects, true)].map((line) => text('li', '', line)));
   $('result-next').replaceChildren(...nextSteps(report).map((line) => text('li', '', line)));
   const made = madeItems(report);
   $('result-pages').replaceChildren(...(made.length > 0 ? made.map((item) => pageLine(item, true)) : [text('li', 'empty', '作成したページはありません。')]));
@@ -153,7 +153,9 @@ function showResult(report, justNow) {
   const addresses = addressRows(report);
   if (addresses.length > 0) {
     const changed = addresses.filter((r) => !r.same).length;
-    more.push(details(`アドレスの対応表（変わるもの ${changed} 件）`, h('p', { class: 'posts-hint', text: '同じドメインで WebGenEngine に切り替えるとき、アドレスが変わるページは旧アドレスからの転送をサーバーで設定してください。WebGenEngine はまだ転送を設定しません。' }),
+    // With the redirects made, the way to their list (redirects.html), where each can be deleted.
+    const hint = h('p', { class: 'posts-hint' }, addressHint(report), ...(report.redirects ? [' ', h('a', { href: 'redirects.html', text: 'アドレスの転送を開く' })] : []));
+    more.push(details(`アドレスの対応表（変わるもの ${changed} 件）`, hint,
       table(['ページ', 'WordPress のアドレス', '新しいアドレス', '変更'], addresses.map((r) => [r.title, r.old, r.address, r.same ? '同じ' : '変わる']), 'wpi-addresses')));
   }
   const left = othersLines(report.others);

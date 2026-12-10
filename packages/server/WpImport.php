@@ -105,6 +105,8 @@ final class WpImport
     private \Closure $now;
     /** The elements one page may have at this memory_limit (set by plan, said in "too-many"). */
     private int $elements = WpContent::MAX_ELEMENTS;
+    /** The categories and tags the import made or found, and how (giveTerms), for their old addresses. */
+    private ?array $termsGiven = null;
 
     public function __construct(
         private readonly PDO $db,
@@ -253,6 +255,13 @@ final class WpImport
             $report = self::noteOn($report, $pageId, self::note('terms-kept'));
         }
         $report['terms']['result'] = $this->estimateTerms($plan['termLists'], $posts);
+        // The redirects the import would keep, as it chooses the categories and tags (redirects.md §2).
+        if ($this->api->redirects() !== null) {
+            $tax = $this->api->taxonomy();
+            $lists = $plan['termLists'];
+            $terms = $tax === null || $posts === [] || ($lists['category'] === [] && $lists['tag'] === []) ? [] : $this->termRedirects($lists, $this->usedLists($lists, $posts, $tax), null);
+            $report['redirects'] = $this->redirectCounts(array_column($plan['redirects'], null, 'from') + $terms, $plan['noRedirect'], null);
+        }
         return $report;
     }
 
@@ -330,7 +339,14 @@ final class WpImport
                 $meta->execute([$w['id'], $w['meta']['title'], $w['meta']['date'], $w['meta']['description'], $w['meta']['path']]);
                 $item->execute([$w['key'], $w['id'], $run, $w['wp'], $w['kind'], json_encode($w['terms'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $file['sha256']]);
             }
+            $this->termsGiven = null;
             $report['terms']['result'] = $this->giveTerms($plan['termLists'], $posts);
+            // The old addresses kept, to go on to what they were (redirects.md §2), with the pages.
+            $redirects = $this->api->redirects();
+            if ($redirects !== null) {
+                $rows = array_column($plan['redirects'], null, 'from') + ($this->termsGiven === null ? [] : $this->termRedirects($plan['termLists'], $this->termsGiven['used'], $this->termsGiven['map']));
+                $report['redirects'] = $this->redirectCounts($rows, $plan['noRedirect'], $redirects->add(array_values($rows), 'import', $run, $at));
+            }
             if ($this->testHook !== null) {
                 ($this->testHook)('write');
             }
@@ -362,6 +378,14 @@ final class WpImport
                 $report['terms']['result']['rebuilt'] = false;
             }
             $this->db->prepare('UPDATE ' . self::RUNS . ' SET report = ? WHERE id = ?')->execute([json_encode($report, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $run]);
+        } elseif (($report['redirects']['made'] ?? 0) > 0) {
+            // Those that lead to a page published already (one taken in before) go out now; rebuildSite
+            // above does it too. Taken in already, whatever happens here.
+            try {
+                $this->api->syncRedirects();
+            } catch (\Throwable $e) {
+                error_log('wge: writing the pages of old addresses after a WordPress import failed: ' . $e->getMessage());
+            }
         }
         return ['run' => $run, 'report' => $report];
     }
@@ -614,6 +638,8 @@ final class WpImport
         $had = $tax->exists();
         $this->db->exec('SAVEPOINT wp_terms');
         $map = $tax->import($used['category'], $used['tag']);
+        // Their old addresses go on to them (termRedirects).
+        $this->termsGiven = ['used' => $used, 'map' => $map];
         foreach (['categories' => 'category', 'tags' => 'tag'] as $list => $kind) {
             foreach ($map[$list] as $made) {
                 $result[$kind][$made['created'] ? 'made' : 'found']++;
@@ -1045,6 +1071,27 @@ final class WpImport
             }
         }
 
+        // The old addresses of the posts and pages made or taken in before, each kept to go on to its
+        // page where the site keeps redirects (redirects.md §2); none where it is the new one already.
+        $redirects = [];
+        $noRedirect = 0;
+        if ($this->api->redirects() !== null) {
+            foreach ($entries as $e) {
+                if (!in_array($e['action'], ['create', 'exists'], true) || !isset($e['address'])) {
+                    continue;
+                }
+                [$from, $why] = self::redirectFrom($e['oldUrl'], $basePath, $hosts);
+                if ($from === null ? $why === 'root' && $e['address'] === '/' : $from === Redirects::fromPath($e['address'])[0]) {
+                    continue;
+                }
+                if ($from === null) {
+                    $noRedirect++;
+                    continue;
+                }
+                $redirects[$from] ??= ['from' => $from, 'kind' => 'page', 'id' => (string) $e['id']];
+            }
+        }
+
         $items = [];
         $kinds = [];
         $images = 0;
@@ -1091,7 +1138,98 @@ final class WpImport
             'others' => $others,
             'terms' => $termsRead,
         ];
-        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists];
+        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect];
+    }
+
+    /**
+     * An old address as a redirect keeps it (Redirects::fromPath): its path from the old site's folder,
+     * read from the site's root here, as a page's path is (§2.2). Or null and why: "query" (?p=12),
+     * "elsewhere" (not the old site's host or folder), and fromPath's own.
+     *
+     * @return array{0: string|null, 1: string|null}
+     */
+    private static function redirectFrom(string $url, string $basePath, array $hosts): array
+    {
+        $parts = parse_url($url);
+        if (!is_array($parts) || !in_array(self::host($url), $hosts, true)) {
+            return [null, 'elsewhere'];
+        }
+        if (($parts['query'] ?? '') !== '') {
+            return [null, 'query'];
+        }
+        $path = (string) ($parts['path'] ?? '/');
+        if ($basePath !== '') {
+            if ($path !== $basePath && !str_starts_with($path, $basePath . '/')) {
+                return [null, 'elsewhere'];
+            }
+            $path = substr($path, strlen($basePath));
+        }
+        return Redirects::fromPath($path === '' ? '/' : $path);
+    }
+
+    /**
+     * The old addresses of the categories and tags the import makes or finds, each to the one here
+     * (redirects.md §2). WordPress's are /category/<its parents>/<slug>/ and /tag/<slug>/ with its
+     * default bases; a site that changed them in its settings has others, which the export does not
+     * say. With $map (Taxonomy::import's, the import) each one's id; without it (the check) the id is
+     * "" and the address here as Taxonomy::slugFor makes it, to be counted only.
+     *
+     * @param array{category: list<array>, tag: list<array>} $used usedLists()
+     * @return array<string, array{from: string, kind: string, id: string}>
+     */
+    private function termRedirects(array $lists, array $used, ?array $map): array
+    {
+        $base = $this->api->hasSiteBlog() ? '/blog/' : '/';
+        $parentOf = [];
+        foreach ($lists['category'] as $t) {
+            $parentOf[$t['slug']] = $t['parent'];
+        }
+        $out = [];
+        foreach (['category' => 'categories', 'tag' => 'tags'] as $kind => $list) {
+            foreach ($used[$kind] as $t) {
+                if ($t['slug'] === '') {
+                    continue;
+                }
+                $chain = [$t['slug']];
+                for ($up = $kind === 'category' ? ($parentOf[$t['slug']] ?? '') : '', $n = 0; $up !== '' && $n < 16 && !in_array($up, $chain, true); $up = $parentOf[$up] ?? '', $n++) {
+                    array_unshift($chain, $up);
+                }
+                [$from] = Redirects::fromPath('/' . $kind . '/' . implode('/', $chain) . '/');
+                $made = $map[$list][$t['slug']] ?? null;
+                if ($from === null || ($map !== null && $made === null)) {
+                    continue;
+                }
+                $to = $base . Taxonomy::FOLDERS[$kind] . '/' . ($made['slug'] ?? Taxonomy::slugFor($t['slug'], $t['name'])) . '/';
+                if ($from !== $to) {
+                    $out[$from] ??= ['from' => $from, 'kind' => 'term', 'id' => $made === null ? '' : (string) $made['id']];
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * What the report says of the redirects (redirects.md §2): those kept now ("made"; the check: to
+     * keep), those kept before, those whose old address has letters a 301 line cannot have (sent on by
+     * a page only), those that cannot be kept (an address with "?" or not the site's), and those past
+     * Redirects::MAX_ROWS.
+     *
+     * @param array<string, array{from: string, kind: string, id: string}> $rows
+     * @param array{added: int, existing: int, full: int}|null $added Redirects::add's; null in the check
+     */
+    private function redirectCounts(array $rows, int $none, ?array $added): array
+    {
+        $kept = $this->api->redirects()?->all() ?? [];
+        $existing = count(array_filter(array_keys($rows), static fn (string $from): bool => isset($kept[$from])));
+        $new = count($rows) - $existing;
+        $room = max(0, Redirects::MAX_ROWS - count($kept));
+        return [
+            'made' => $added['added'] ?? min($new, $room),
+            'kept' => $added['existing'] ?? $existing,
+            'pageOnly' => count(array_filter(array_keys($rows), static fn (string $from): bool => !Redirects::lineable($from))),
+            'none' => $none,
+            'full' => $added['full'] ?? max(0, $new - $room),
+        ];
     }
 
     // ------------------------------------------------------------ addresses and ids

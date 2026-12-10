@@ -1331,3 +1331,25 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .wpi-confirm input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 2px 0 0; }
 .wpi-preview { display: block; width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .wpi-actions button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+
+/* アドレスの転送 (redirects.html, docs/design/redirects.md §5): each row the old address, where it goes
+   and its state (and why) on the left; where it came from and 「削除」 on the right, in the same place in
+   every row (below the rest on a phone). */
+.redirect-section { display: grid; gap: 8px; min-width: 0; }
+.redirect-section[hidden] { display: none; }
+.redirect-section .wpi-summary:empty { display: none; }
+.post-filter input[type="search"] { min-width: 0; max-width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.redirect-list .redirect-row { align-items: center; }
+.redirect-main { display: grid; gap: 2px; flex: 1 1 20rem; min-width: 0; }
+.redirect-from, .redirect-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; overflow-wrap: anywhere; }
+.redirect-label { flex: none; min-width: 6.5em; color: var(--muted); font-size: 12px; }
+.redirect-to-none { color: var(--muted); }
+.redirect-side { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-inline-start: auto; }
+.redirect-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin: 2px 0 0; font-size: 13px; }
+.redirect-state { font-weight: 600; }
+.redirect-state.ok { color: var(--ok); }
+.redirect-state.stopped { color: var(--warn); }
+.redirect-why { color: var(--muted); overflow-wrap: anywhere; }
+.redirect-more { margin: 0; }
+.redirect-more button { min-height: 36px; }
+.redirect-more button[hidden] { display: none; }
