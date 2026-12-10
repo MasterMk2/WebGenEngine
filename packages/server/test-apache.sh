@@ -160,6 +160,11 @@ a2enmod rewrite headers brotli >/dev/null
 if [ "$1" = "--serve-here" ]; then
   exec apache2ctl -D FOREGROUND
 fi
+# OPcache (on in php:*-apache) looks at a PHP file again every 2 seconds (opcache.revalidate_freq):
+# for the tests, at every request, so a settings.php changed or a file taken away is seen at once.
+# Not for --serve-here (above), which stays as servers have it; taken away at the end, before the
+# installer's test (test-installer.sh), which runs next in the same container in CI.
+printf 'opcache.revalidate_freq = 0\n' > /usr/local/etc/php/conf.d/wge-test-opcache.ini
 
 # Until every port answers (a CI container may be slow to start).
 ready() {
@@ -194,4 +199,5 @@ WGE_HOME_A="$home_a" WGE_HOME_B="$home_b" WGE_HOME_C="$home_c" WGE_HOME_D="$home
   php -d error_reporting=-1 -d display_errors=1 packages/server/test-apache.php --no-rewrite || status=1
 
 apache2ctl stop
+rm -f /usr/local/etc/php/conf.d/wge-test-opcache.ini
 exit $status
