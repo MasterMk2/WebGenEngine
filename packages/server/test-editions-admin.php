@@ -181,6 +181,19 @@ $hold = static function (string $point) use ($data): void {
 $release = static function (string $point) use ($data): void {
     @unlink($data . '/.test-wait-' . $point);
 };
+// Until a request is held at the point: the hook adds a line to the file on getting there (10 s at
+// most). One that waits for a lock instead never gets there: for it, the time stays guessed.
+$reached = static function (string $point) use ($data): void {
+    $file = $data . '/.test-wait-' . $point;
+    for ($i = 0; $i < 500; $i++) {
+        clearstatcache(true, $file);
+        if ((int) @filesize($file) > 0) {
+            return;
+        }
+        usleep(20_000);
+    }
+    check(false, "a request held at {$point} (none got there in 10 s)");
+};
 $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
 $defaultTheme = json_decode((string) file_get_contents(dirname(__DIR__) . '/source/theme.default.json'), true);
 
@@ -543,7 +556,7 @@ check($status === 200 && $publish('/e/next', 'top', "<Section>\n  <Heading level
 // A theme for the live one, held after its row is read and before the lock; meanwhile it is made past.
 $hold('lock');
 $sock = $send('/api/editions/2026/theme', ['theme' => $defaultTheme, 'expectedHash' => $sha($data . '/theme.json')]);
-usleep(500_000);
+$reached('lock');
 [$code, $out, $err] = $cli(['--edition-switch', 'next', '--archive-path', '2026']);
 $release('lock');
 [$status, $body] = $answer($sock);
@@ -554,7 +567,7 @@ check(str_contains((string) file_get_contents($root . '/index.html'), '次のサ
 $siteNext = $sha($data . '/editions/next/site.json');
 $hold('lock');
 $sock = $send('/api/editions/next/settings', ['settings' => ['name' => '合成の祭 次 改', 'blogTitle' => '合成の祭ブログ']]);
-usleep(500_000);
+$reached('lock');
 [$code, $out, $err] = $cli(['--edition-switch-undo']);
 $release('lock');
 [$status, $body] = $answer($sock);
@@ -568,8 +581,9 @@ $t2 = $defaultTheme;
 $t2['color']['primary'] = '#222222';
 $hold('write');
 $first = $send('/api/editions/next/theme', ['theme' => $t1, 'expectedHash' => null]);
-usleep(500_000);
+$reached('write');
 $second = $send('/api/editions/next/theme', ['theme' => $t2, 'expectedHash' => null]);
+// The second waits for the site's lock, before the point: guessed.
 usleep(500_000);
 $release('write');
 [$s1, $b1] = $answer($first);
@@ -589,8 +603,9 @@ check(str_contains((string) file_get_contents($preview . '/next/style.css'), '#1
 
 $hold('create');
 $sock = $send('/api/editions', ['id' => 'race', 'label' => '先に来た']);
-usleep(500_000);
+$reached('create');
 $other = proc_open([PHP_BINARY, $entry, '--edition-create', 'race', '--label', 'あとに来た'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $otherPipes, null, $env);
+// The command line waits for the lock of making one (Editions::create), before the point: guessed.
 usleep(500_000);
 $release('create');
 [$status, $body] = $answer($sock);
@@ -895,7 +910,8 @@ check($code === 1 && str_contains($err, '--copy-items') && $nothingMade('cp3'), 
 // Two copies at once: the second waits for the first; meanwhile the server's lock is held, shared.
 $hold('create');
 $sock = $send('/api/editions', ['id' => 'cpa', 'label' => '先に来た写し', 'copy' => ['from' => 'src']]);
-usleep(500_000);
+// A copy gets to the point under the lock (Editions::create): held there, the lock is.
+$reached('create');
 [$status, , $body] = $post('/api/editions/cp2/remove', ['confirm' => 'cp2']);
 check($status === 409 && ($body['reason'] ?? null) === 'busy', 'while a copy is made, nothing takes an edition off (nor switches): busy');
 $other = proc_open([PHP_BINARY, $entry, '--edition-create', 'cpb', '--label', 'あとに来た写し', '--copy-from', 'src', '--copy-items', 'pages'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $otherPipes, null, $env);
