@@ -165,7 +165,7 @@ final class SiteAdmin
      * @param Smtp|null $smtp the SMTP server the operator named, in place of mail() (mail.md §16)
      * @param Outbox|null $outbox where the contact forms' notices wait for the visitor's answer to be out (mail.md §22); null: sent at once
      * @param Redirects|null $redirects old addresses sent on (redirects.md); null: none, as before
-     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data}|string
+     * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, rules: ?FormRules, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data}|string
      */
     public static function open(
         string $packages,
@@ -240,10 +240,16 @@ final class SiteAdmin
         $notices = $origins !== null && $base !== null && $siteUrl !== null
             ? new FormNotices($db, $mail, $siteName ?: ($blogTitle ?: (string) parse_url($siteUrl, PHP_URL_HOST)), $origins[0] . $base . '/editor/inquiries.html', $timeZone, outbox: $outbox)
             : null;
+        // The forms' rules (rules.md): what admins write in rules.json, run after a message is kept. They
+        // make drafts through the Api made below, and read the data types it has.
+        $late = ['api' => null, 'data' => null];
+        $rules = $notices !== null ? new FormRules($db, $data, $notices, static function () use (&$late): array {
+            return $late;
+        }, outbox: $outbox) : null;
         // Contact forms (forms.md): sent to the editor's address and answered with the site's own pages, so
         // only with the site's address; without it the forms say they cannot be sent.
         $forms = $origins !== null && $base !== null && $siteUrl !== null
-            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices, analytics: $analytics)
+            ? new Forms($db, $format, $renderer, $siteDir, $siteUrl, $origins[0] . $base, $origins, $langs, notices: $notices, analytics: $analytics, rules: $rules)
             : null;
         // The plugins, read as trusted-front.php reads them (plugins.md), with those that come with WGE
         // (§9): only admins turn one on (Standalone::ROUTES). Where only WGE's own scripts may run, those
@@ -256,10 +262,13 @@ final class SiteAdmin
         // site.json as it is (a value the operator's settings hide is kept there), name files too.
         $media = new Media($db, $siteDir, static fn (): array => ['icon' => $settings('icon'), 'image' => $settings('image'), 'site' => (string) @file_get_contents($data . '/' . self::FILE)]);
         $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, media: $media, redirects: $redirects);
+        // Data is a site's only (data.md §2): a blog's rules make no drafts.
+        $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null];
         return [
             'api' => $api,
             'forms' => $forms,
             'notices' => $notices,
+            'rules' => $forms === null ? null : $rules,
             'plugins' => $plugins,
             'design' => $design,
             'theme' => $theme,

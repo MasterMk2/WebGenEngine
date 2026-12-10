@@ -161,9 +161,12 @@ function showRead(id, read, title) {
   };
 }
 
-function route() {
+async function route() {
   const id = idInAddress(location.hash);
-  return id === null ? showList() : showOne(id);
+  if (id !== null) return showOne(id);
+  await showList();
+  // Come from the forms' rules (rules.html): the notices' settings, opened.
+  if (location.hash === '#notify' && isAdmin() && $('notify-panel').hidden && !$('notify-line').hidden) await openNotify();
 }
 
 const ping = await call('/ping');

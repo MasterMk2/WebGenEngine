@@ -251,19 +251,117 @@ final class FormNotices
      */
     public function afterKept(): void
     {
-        $notify = function (): void {
-            try {
-                $this->notify();
-            } catch (\Throwable) {
-                // A fixed line: nothing of the message, nor of the recipients (forms.md §3.3).
-                error_log('wge: a contact form notice could not be sent');
-            }
-        };
         if ($this->outbox === null) {
-            $notify();
+            $this->tell();
         } else {
-            $this->outbox->add($notify);
+            $this->outbox->add($this->tell(...));
         }
+    }
+
+    /**
+     * The notice of the messages not told of yet, at once (what afterKept puts in the Outbox; a
+     * form's rules call it from theirs, FormRules.php). Never throws.
+     */
+    public function tell(): void
+    {
+        try {
+            $this->notify();
+        } catch (\Throwable) {
+            // A fixed line: nothing of the message, nor of the recipients (forms.md §3.3).
+            error_log('wge: a contact form notice could not be sent');
+        }
+    }
+
+    /**
+     * The message $id told of in a rule's words, in place of the built-in notice (FormRules.php,
+     * nocode-plugins.md §5.2): to the same recipients, counted in the same hour, with what was typed
+     * only when the settings say so (then only the fields the rule names). Sent even while the
+     * built-in notices are off, where there are recipients.
+     *
+     * While they are on, the notices keep telling of the messages in order, as notify(): the messages
+     * before $id not told of yet are told of with it, in one notice of several (never what was typed,
+     * §4.3), and not in the rule's words; past the hour's limit, it waits as any message does. While
+     * off, a notice past the limit is not sent (nothing tells of it later).
+     *
+     * @param array{label: string, subject: string, fields: list<string>|null, made: list<string>} $mail
+     * @return array{0: string, 1: string|null} [ok|failed|skipped, why]
+     */
+    public function tellRule(int $id, array $mail): array
+    {
+        $s = $this->settings();
+        if ($s['to'] === []) {
+            return ['failed', 'no-recipients'];
+        }
+        if (!$this->hasTable('form_messages')) {
+            return ['failed', 'no-message'];
+        }
+        $this->makeNotices();
+        $now = ($this->now)();
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $sent = (int) $this->one('SELECT COUNT(*) FROM form_notices WHERE test = 0 AND at > ?', [$now - $this->limits['windowMs']]);
+            $from = $id - 1;
+            if ($s['on']) {
+                $from = max($s['since'], (int) $this->one('SELECT COALESCE(MAX(last), 0) FROM form_notices WHERE test = 0'));
+                if ($id <= $from) {
+                    // Told of already, with others.
+                    $this->db->exec('ROLLBACK');
+                    return ['skipped', 'together'];
+                }
+                if ($sent >= $this->limits['perHour']) {
+                    $this->db->exec('ROLLBACK');
+                    return ['skipped', 'held'];
+                }
+                $count = (int) $this->one('SELECT COUNT(*) FROM form_messages WHERE id > ? AND id <= ?', [$from, $id]);
+            } elseif ($sent >= $this->limits['perHour']) {
+                $this->db->exec('ROLLBACK');
+                return ['failed', 'limit'];
+            } else {
+                $count = (int) $this->one('SELECT COUNT(*) FROM form_messages WHERE id = ?', [$id]);
+            }
+            if ($count === 0) {
+                // Deleted from the list before its notice: nothing to tell of.
+                $this->db->exec('ROLLBACK');
+                return ['skipped', 'gone'];
+            }
+            $alone = $count === 1 && (int) $this->one('SELECT COALESCE(MIN(id), 0) FROM form_messages WHERE id > ? AND id <= ?', [$from, $id]) === $id;
+            $this->db->prepare('INSERT INTO form_notices (at, test, first, last, count, ok, error) VALUES (?, 0, ?, ?, ?, NULL, NULL)')
+                ->execute([$now, $from + 1, $id, $count]);
+            $row = (int) $this->db->lastInsertId();
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+        try {
+            $last = $sent + 1 >= $this->limits['perHour'];
+            [$subject, $body, $extra] = $alone ? $this->composeRule($s, $id, $mail, $last) : $this->compose($s, $from, $id, $count, $last);
+            $result = $this->mail->send($s['to'], $subject, $body, $extra);
+        } catch (\Throwable) {
+            $result = 'error';
+        }
+        $this->settle($row, $result);
+        $this->db->exec('DELETE FROM form_notices WHERE id <= (SELECT MAX(id) FROM form_notices) - ' . self::KEEP);
+        if (!$alone) {
+            return ['skipped', 'together'];
+        }
+        return $result === true ? ['ok', null] : ['failed', $result];
+    }
+
+    /**
+     * What a rule's notice would be now, for the rules' test (nothing sent): the settings, how many
+     * notices the hour has had, how many messages wait to be told of, and the subject's beginning.
+     *
+     * @return array{on: bool, to: list<string>, content: bool, perHour: int, ready: bool, used: int, waiting: int, prefix: string}
+     */
+    public function preview(): array
+    {
+        $s = $this->settings();
+        $tables = $this->hasTable('form_notices');
+        $used = $tables ? (int) $this->one('SELECT COUNT(*) FROM form_notices WHERE test = 0 AND at > ?', [($this->now)() - $this->limits['windowMs']]) : 0;
+        $from = max($s['since'], $tables ? (int) $this->one('SELECT COALESCE(MAX(last), 0) FROM form_notices WHERE test = 0') : 0);
+        $waiting = $s['on'] && $this->hasTable('form_messages') ? (int) $this->one('SELECT COUNT(*) FROM form_messages WHERE id > ?', [$from]) : 0;
+        return ['on' => $s['on'], 'to' => $s['to'], 'content' => $s['content'], 'perHour' => $this->limits['perHour'], 'ready' => $this->mail->state()['ready'], 'used' => $used, 'waiting' => $waiting, 'prefix' => $this->subject('')];
     }
 
     /**
@@ -399,6 +497,65 @@ final class FormNotices
             : 'このメールは WebGenEngine が自動で送信しています。このメールへの返信は受け付けていません。';
         $lines[] = '通知の停止や宛先の変更は、お問い合わせ一覧の「通知の設定」から行えます（管理者のみ）。';
         return [$subject, implode("\n", $lines) . "\n", $extra];
+    }
+
+    /**
+     * The notice of the one message $id in a rule's words: the rule's subject, which rule, which form
+     * and when, the drafts its rules made, and, when the settings say so, the fields the rule names
+     * (all of them when it names none). Reply-To as compose() makes it, from those fields only.
+     *
+     * @return array{0: string, 1: string, 2: array{Reply-To?: string}}
+     */
+    private function composeRule(array $s, int $id, array $mail, bool $lastOfHour): array
+    {
+        $q = $this->db->prepare('SELECT m.id, m.page, m.form, m.at, m.fields, t.title FROM form_messages m LEFT JOIN page_meta t ON t.id = m.page WHERE m.id = ?');
+        $q->execute([$id]);
+        $m = $q->fetch(PDO::FETCH_ASSOC);
+        $extra = [];
+        $lines = [
+            "{$this->siteName}のお問い合わせフォームに、新しいお問い合わせが届きました。",
+            self::oneLine("ルール「{$mail['label']}」の条件に合ったため、このルールの件名で通知しています。"),
+            '',
+            '届いた日時：' . $this->time((int) $m['at']),
+            'フォーム：' . self::where((string) $m['page'], $m['title'], (string) $m['form']),
+        ];
+        foreach ($mail['made'] as $label) {
+            $lines[] = self::oneLine("データ「{$label}」の下書きを作成しました（公開はしていません）。");
+        }
+        $shown = [];
+        if ($s['content']) {
+            $fields = json_decode((string) $m['fields'], true);
+            $names = $mail['fields'];
+            $shown = array_values(array_filter(is_array($fields) ? $fields : [], static fn (mixed $f): bool => is_array($f) && ($names === null || in_array($f['name'] ?? null, $names, true))));
+        }
+        if ($shown !== []) {
+            $lines[] = '';
+            $lines[] = '―― お問い合わせの内容 ――';
+            foreach ($shown as $f) {
+                $lines = [...$lines, ...self::field($f)];
+            }
+            $lines[] = '―― ここまで ――';
+            $reply = self::replyTo($shown);
+            if ($reply !== null) {
+                $extra['Reply-To'] = $reply;
+            }
+        }
+        $lines[] = '';
+        $lines[] = $shown !== [] ? '一覧でも確認できます（ログインが必要です）。' : '内容は、編集画面の「お問い合わせ」で確認できます（ログインが必要です）。';
+        $lines[] = $this->listUrl . '#i=' . (int) $m['id'];
+        if ($lastOfHour) {
+            $lines[] = '';
+            $lines[] = 'この 1 時間に送信した通知が上限（' . $this->limits['perHour'] . ' 通）に達しました。' . ($s['on']
+                ? 'このあとに届くお問い合わせは、上限が空いてから（およそ 1 時間のうちに）、1 通にまとめてお知らせします。'
+                : '上限が空くまで、ルールによるメール通知は送信しません。届いたお問い合わせは一覧で確認してください。');
+        }
+        $lines[] = '';
+        $lines[] = '――';
+        $lines[] = isset($extra['Reply-To'])
+            ? 'このメールは WebGenEngine が自動で送信しています。このメールに返信すると、お問い合わせを送信した人（' . $extra['Reply-To'] . '）に届きます。'
+            : 'このメールは WebGenEngine が自動で送信しています。このメールへの返信は受け付けていません。';
+        $lines[] = '通知の宛先の変更は、お問い合わせ一覧の「通知の設定」から、ルールの変更は「フォームのルール」の画面から行えます（管理者のみ）。';
+        return [$this->subject(self::oneLine($mail['subject'])), implode("\n", $lines) . "\n", $extra];
     }
 
     private function testBody(): string

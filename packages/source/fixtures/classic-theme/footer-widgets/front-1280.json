@@ -1,0 +1,600 @@
+{
+ "version": 1,
+ "viewport": 1280,
+ "page": "front",
+ "url": "https://cafe.example.com/",
+ "media": [
+  "(max-width: 600px)"
+ ],
+ "body": {
+  "key": "0",
+  "tag": "body",
+  "cls": "home",
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 700
+  },
+  "s": {
+   "display": "block",
+   "textAlign": "start",
+   "fontSize": "16px",
+   "fontWeight": "400",
+   "fontFamily": "\"Noto Sans JP\", sans-serif",
+   "lineHeight": "28px",
+   "color": "rgb(40, 40, 40)",
+   "backgroundColor": "rgb(255, 255, 255)"
+  },
+  "kids": [
+   {
+    "key": "0/0",
+    "tag": "div",
+    "id": "page",
+    "cls": "site",
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 1280,
+     "h": 700
+    },
+    "kids": [
+     {
+      "key": "0/0/0",
+      "tag": "header",
+      "id": "masthead",
+      "cls": "site-header",
+      "rect": {
+       "x": 0,
+       "y": 0,
+       "w": 1280,
+       "h": 100
+      },
+      "s": {
+       "color": "rgb(255, 255, 255)",
+       "backgroundColor": "rgb(20, 60, 50)",
+       "paddingTop": "32px",
+       "paddingBottom": "32px"
+      },
+      "kids": [
+       {
+        "key": "0/0/0/0",
+        "tag": "p",
+        "cls": "site-title",
+        "rect": {
+         "x": 90,
+         "y": 32,
+         "w": 200,
+         "h": 36
+        },
+        "s": {
+         "fontSize": "24px",
+         "lineHeight": "36px"
+        },
+        "kids": [
+         {
+          "key": "0/0/0/0/0",
+          "tag": "a",
+          "attrs": {
+           "href": "https://cafe.example.com/"
+          },
+          "rect": {
+           "x": 90,
+           "y": 32,
+           "w": 120,
+           "h": 36
+          },
+          "s": {
+           "display": "inline"
+          },
+          "text": "森のカフェ"
+         }
+        ]
+       },
+       {
+        "key": "0/0/0/1",
+        "tag": "span",
+        "cls": "header-note",
+        "rect": {
+         "x": 700,
+         "y": 40,
+         "w": 150,
+         "h": 20
+        },
+        "s": {
+         "display": "inline-block",
+         "fontSize": "14px",
+         "lineHeight": "20px"
+        },
+        "text": "予約制です"
+       }
+      ]
+     },
+     {
+      "key": "0/0/1",
+      "tag": "div",
+      "id": "content",
+      "cls": "site-content",
+      "rect": {
+       "x": 0,
+       "y": 100,
+       "w": 1280,
+       "h": 200
+      },
+      "s": {
+       "paddingTop": "40px",
+       "paddingBottom": "40px"
+      },
+      "kids": [
+       {
+        "key": "0/0/1/0",
+        "tag": "main",
+        "id": "primary",
+        "cls": "site-main",
+        "rect": {
+         "x": 90,
+         "y": 140,
+         "w": 1100,
+         "h": 120
+        },
+        "kids": [
+         {
+          "key": "0/0/1/0/0",
+          "tag": "article",
+          "cls": "page",
+          "rect": {
+           "x": 90,
+           "y": 140,
+           "w": 1100,
+           "h": 120
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/0/0",
+            "tag": "div",
+            "cls": "entry-content",
+            "rect": {
+             "x": 90,
+             "y": 140,
+             "w": 1100,
+             "h": 28
+            },
+            "marks": [
+             {
+              "at": 0,
+              "mark": "content"
+             },
+             {
+              "at": 1,
+              "mark": "/content"
+             }
+            ],
+            "kids": [
+             {
+              "key": "0/0/1/0/0/0/0",
+              "tag": "p",
+              "rect": {
+               "x": 90,
+               "y": 140,
+               "w": 1100,
+               "h": 28
+              },
+              "text": "ようこそ"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/2",
+      "tag": "footer",
+      "id": "colophon",
+      "cls": "site-footer",
+      "rect": {
+       "x": 0,
+       "y": 300,
+       "w": 1280,
+       "h": 400
+      },
+      "s": {
+       "color": "rgb(220, 220, 220)",
+       "backgroundColor": "rgb(30, 30, 30)",
+       "paddingTop": "40px",
+       "paddingBottom": "40px"
+      },
+      "kids": [
+       {
+        "key": "0/0/2/0",
+        "tag": "div",
+        "cls": "footer-widgets",
+        "rect": {
+         "x": 90,
+         "y": 340,
+         "w": 1100,
+         "h": 240
+        },
+        "s": {
+         "display": "grid",
+         "gridTemplateColumns": "260px 260px 260px 260px",
+         "columnGap": "20px"
+        },
+        "marks": [
+         {
+          "at": 0,
+          "mark": "sidebar footer-1"
+         },
+         {
+          "at": 0,
+          "mark": "widget text-3"
+         },
+         {
+          "at": 1,
+          "mark": "/widget"
+         },
+         {
+          "at": 1,
+          "mark": "widget recent-posts-3"
+         },
+         {
+          "at": 2,
+          "mark": "/widget"
+         },
+         {
+          "at": 2,
+          "mark": "widget search-2"
+         },
+         {
+          "at": 3,
+          "mark": "/widget"
+         },
+         {
+          "at": 3,
+          "mark": "widget nav_menu-2"
+         },
+         {
+          "at": 4,
+          "mark": "/widget"
+         },
+         {
+          "at": 4,
+          "mark": "/sidebar"
+         }
+        ],
+        "kids": [
+         {
+          "key": "0/0/2/0/0",
+          "tag": "section",
+          "id": "text-3",
+          "cls": "widget widget_text",
+          "rect": {
+           "x": 90,
+           "y": 340,
+           "w": 260,
+           "h": 64
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/0/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 90,
+             "y": 340,
+             "w": 260,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "営業時間"
+           },
+           {
+            "key": "0/0/2/0/0/1",
+            "tag": "div",
+            "cls": "textwidget",
+            "rect": {
+             "x": 90,
+             "y": 376,
+             "w": 260,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/0/2/0/0/1/0",
+              "tag": "p",
+              "rect": {
+               "x": 90,
+               "y": 376,
+               "w": 260,
+               "h": 28
+              },
+              "text": "10 時から 18 時"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/0/2/0/1",
+          "tag": "section",
+          "id": "recent-posts-3",
+          "cls": "widget widget_recent_entries",
+          "rect": {
+           "x": 370,
+           "y": 340,
+           "w": 260,
+           "h": 64
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/1/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 370,
+             "y": 340,
+             "w": 260,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "最近の投稿"
+           },
+           {
+            "key": "0/0/2/0/1/1",
+            "tag": "ul",
+            "rect": {
+             "x": 370,
+             "y": 376,
+             "w": 260,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/0/2/0/1/1/0",
+              "tag": "li",
+              "rect": {
+               "x": 370,
+               "y": 376,
+               "w": 260,
+               "h": 28
+              },
+              "kids": [
+               {
+                "key": "0/0/2/0/1/1/0/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://cafe.example.com/2026/12/news/"
+                },
+                "rect": {
+                 "x": 370,
+                 "y": 376,
+                 "w": 64,
+                 "h": 28
+                },
+                "s": {
+                 "display": "inline"
+                },
+                "text": "お知らせ"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/0/2/0/2",
+          "tag": "section",
+          "id": "search-2",
+          "cls": "widget widget_search",
+          "rect": {
+           "x": 650,
+           "y": 340,
+           "w": 260,
+           "h": 36
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/2/0",
+            "tag": "form",
+            "cls": "search-form",
+            "rect": {
+             "x": 650,
+             "y": 340,
+             "w": 260,
+             "h": 36
+            },
+            "kids": [
+             {
+              "key": "0/0/2/0/2/0/0",
+              "tag": "input",
+              "attrs": {
+               "type": "search"
+              },
+              "rect": {
+               "x": 650,
+               "y": 340,
+               "w": 200,
+               "h": 36
+              }
+             },
+             {
+              "key": "0/0/2/0/2/0/1",
+              "tag": "button",
+              "attrs": {
+               "type": "submit"
+              },
+              "rect": {
+               "x": 854,
+               "y": 340,
+               "w": 56,
+               "h": 36
+              },
+              "text": "検索"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/0/2/0/3",
+          "tag": "section",
+          "id": "nav_menu-2",
+          "cls": "widget widget_nav_menu",
+          "rect": {
+           "x": 930,
+           "y": 340,
+           "w": 260,
+           "h": 92
+          },
+          "kids": [
+           {
+            "key": "0/0/2/0/3/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 930,
+             "y": 340,
+             "w": 260,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "lineHeight": "28px"
+            },
+            "text": "リンク"
+           },
+           {
+            "key": "0/0/2/0/3/1",
+            "tag": "div",
+            "cls": "menu-links-container",
+            "rect": {
+             "x": 930,
+             "y": 376,
+             "w": 260,
+             "h": 56
+            },
+            "marks": [
+             {
+              "at": 0,
+              "mark": "menu #12"
+             },
+             {
+              "at": 1,
+              "mark": "/menu"
+             }
+            ],
+            "kids": [
+             {
+              "key": "0/0/2/0/3/1/0",
+              "tag": "ul",
+              "id": "menu-links",
+              "cls": "menu",
+              "rect": {
+               "x": 930,
+               "y": 376,
+               "w": 260,
+               "h": 56
+              },
+              "kids": [
+               {
+                "key": "0/0/2/0/3/1/0/0",
+                "tag": "li",
+                "rect": {
+                 "x": 930,
+                 "y": 376,
+                 "w": 260,
+                 "h": 28
+                },
+                "kids": [
+                 {
+                  "key": "0/0/2/0/3/1/0/0/0",
+                  "tag": "a",
+                  "attrs": {
+                   "href": "https://cafe.example.com/access/"
+                  },
+                  "rect": {
+                   "x": 930,
+                   "y": 376,
+                   "w": 64,
+                   "h": 28
+                  },
+                  "s": {
+                   "display": "inline"
+                  },
+                  "text": "アクセス"
+                 }
+                ]
+               },
+               {
+                "key": "0/0/2/0/3/1/0/1",
+                "tag": "li",
+                "rect": {
+                 "x": 930,
+                 "y": 404,
+                 "w": 260,
+                 "h": 28
+                },
+                "kids": [
+                 {
+                  "key": "0/0/2/0/3/1/0/1/0",
+                  "tag": "a",
+                  "attrs": {
+                   "href": "https://www.instagram.com/example"
+                  },
+                  "rect": {
+                   "x": 930,
+                   "y": 404,
+                   "w": 80,
+                   "h": 28
+                  },
+                  "s": {
+                   "display": "inline"
+                  },
+                  "text": "Instagram"
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/0/2/1",
+        "tag": "div",
+        "cls": "site-info",
+        "rect": {
+         "x": 90,
+         "y": 620,
+         "w": 1100,
+         "h": 20
+        },
+        "s": {
+         "textAlign": "center",
+         "fontSize": "12px",
+         "lineHeight": "20px"
+        },
+        "text": "© 森のカフェ"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

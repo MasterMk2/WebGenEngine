@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "areas": [
+    {
+      "id": "footer-1",
+      "name": "フッター",
+      "widgets": [
+        {
+          "id": "text-3",
+          "type": "text",
+          "name": "テキスト",
+          "mark": "widget text-3",
+          "settings": {
+            "title": "営業時間",
+            "text": "10 時から 18 時"
+          }
+        },
+        {
+          "id": "recent-posts-3",
+          "type": "recent-posts",
+          "name": "最近の投稿",
+          "mark": "widget recent-posts-3",
+          "settings": {
+            "title": "最近の投稿",
+            "number": 1
+          }
+        },
+        {
+          "id": "search-2",
+          "type": "search",
+          "name": "検索",
+          "mark": "widget search-2",
+          "settings": {}
+        },
+        {
+          "id": "nav_menu-2",
+          "type": "nav_menu",
+          "name": "ナビゲーションメニュー",
+          "mark": "widget nav_menu-2",
+          "settings": {
+            "title": "リンク",
+            "nav_menu": 12
+          }
+        }
+      ]
+    }
+  ],
+  "inactive": 0
+}
