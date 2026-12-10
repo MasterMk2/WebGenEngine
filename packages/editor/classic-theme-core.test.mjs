@@ -443,8 +443,21 @@ test('a sidebar unlike the one on the post\'s page is said, and the post\'s is t
   const r = inferClassicTheme(data, opts);
   assert.ok(r.sidebars[0].source.includes('10 時から 19 時'));
   assert.ok(r.report.some((l) => l.code === 'sidebar-differs' && l.page === 'list-1280'));
-  // Its own words are reported, not lost.
+  // Its own words are reported, not lost, and not said to be used (they are in no source).
   assert.deepEqual(uncovered(data, r), []);
+  assert.deepEqual(usedShows(data, r), []);
+});
+
+test('a box of one post that no name says what it is: said, not written in the layout', () => {
+  const data = pagesWith(load(LEFT), (n, name) => {
+    if (name === 'single-1280' && n.tag === 'article') {
+      n.kids.push({ key: `${n.key}/4`, tag: 'div', cls: 'reading-time', rect: { x: 392, y: 588, w: 788, h: 24 }, text: 'この記事は 3 分で読めます' });
+    }
+  });
+  const r = inferClassicTheme(data, opts);
+  assert.ok(!r.layouts.post.source.includes('3 分で読めます'));
+  assert.ok(r.report.some((l) => l.code === 'layout-extra' && l.area === 'layout-post' && l.title === '「この記事は 3 分で読めます」'));
+  checked(data, r);
 });
 
 test('the columns: the nearest of the ratios, a tie to the more even (align.md §4.1)', () => {
