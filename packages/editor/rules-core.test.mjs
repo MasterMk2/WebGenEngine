@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { blankRule, checkRefs, checkRules, conditionWords, copyable, ifWords, notCopyable, opsFor, readRules, reasonWords, ruleId, rulesFile, testWords } from './rules-core.mjs';
+import { blankRule, checkRefs, checkRules, conditionWords, copyable, entryLimitsNote, hourNote, ifWords, notCopyable, opsFor, PRIVACY_NOTE, readRules, reasonWords, ruleId, rulesFile, runOf, testWords } from './rules-core.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../server/fixtures/rules.json', import.meta.url), 'utf8'));
 
@@ -71,6 +71,25 @@ test('why an action did not go, in words', () => {
   assert.equal(reasonWords('copy-private:email'), 'メールアドレスか電話番号の欄（email）はコピーできないため、作成しませんでした');
   assert.equal(reasonWords('smtp-timeout'), '外部のメールサーバー（SMTP）に送信できませんでした');
   assert.equal(reasonWords('odd'), '送信または作成できませんでした（エラーコード: odd）');
+});
+
+test('a rule\'s runs: its own only (a rule named "constructor" or "map" finds nothing; the review\'s 7)', () => {
+  assert.equal(runOf([], 'constructor'), null);
+  assert.equal(runOf({}, 'constructor'), null);
+  assert.equal(runOf({}, 'map'), null);
+  assert.equal(runOf(null, 'stall'), null);
+  assert.deepEqual(runOf({ stall: { at: 1, failed: [] } }, 'stall'), { at: 1, failed: [] });
+  assert.deepEqual(runOf({ constructor: { at: 2, failed: [] } }, 'constructor'), { at: 2, failed: [] });
+});
+
+test('what the screen says of copying and of the limits (the review\'s 1, 4 and its note)', () => {
+  assert.ok(PRIVACY_NOTE.includes('ゴミ箱に移しても') && PRIVACY_NOTE.includes('ほかの欄（1 行の文字・複数行の文字など）に書かれたメールアドレスや電話番号、氏名はそのままコピーされます'));
+  assert.equal(entryLimitsNote({ entriesPerHour: 60, entriesPerDay: 300, entries: 2000 }, 12), 'ルールが作成する下書きは 1 時間 60 件・1 日 300 件まで、未確認のもの（未公開で、ゴミ箱に無いもの）は全体で 2000 件までです（現在 12 件）。下書きを公開するか削除すると、また作成します。');
+  assert.ok(hourNote({ on: false, perHour: 10 }).includes('送信されず、あとからまとめて送ることもありません'));
+  assert.ok(hourNote({ on: true, perHour: 10 }).includes('まとめて 1 通で通知します'));
+  assert.equal(reasonWords('item-kind:link'), '項目「link」には、フォームの内容をコピーできないため、作成しませんでした');
+  assert.equal(reasonWords('limit-day'), '1 日に作成できる数の上限に達しました');
+  assert.ok(reasonWords('limit-all').includes('公開するか削除すると、また作成します'));
 });
 
 test('the test\'s answer in words: nothing is sent or made', () => {

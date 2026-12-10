@@ -1416,7 +1416,7 @@ $rAll = $rRulesOf(['entries' => $total + 1], null);
 $rAllForms = new Forms($rDb, $format, $plain, $rSite, 'https://example.com/', $editor, [$editor], null, $now, notices: $rNotices, rules: $rAll);
 $rAllForms->receive('apply', 'apply', http_build_query($applicant), ['content-type' => 'application/x-www-form-urlencoded']);
 $rAllForms->receive('apply', 'apply', http_build_query($applicant), ['content-type' => 'application/x-www-form-urlencoded']);
-check(count($rEntries()) === $total + 1 && $rRun($rNewest(), 'stall', 'entry')['reason'] === 'limit-all', 'past the data there may be (the bin\'s too): no draft');
+check(count($rEntries()) === $total + 1 && $rRun($rNewest(), 'stall', 'entry')['reason'] === 'limit-all', 'past the drafts the rules may leave unlooked at (all of this site\'s data is theirs): no draft');
 
 // A rule that fails never changes the visitor's answer: the message is kept, and the notice goes.
 $clock += 3_600_000;
@@ -1432,9 +1432,13 @@ ini_set('error_log', $logWas === false ? '' : $logWas);
 $rHook = null;
 $logged = is_file($errors) ? (string) file_get_contents($errors) : '';
 check($location === $sent && $rCount('form_messages') === $kept + 1 && count($outbox) === $before + 1 && str_contains($logged, 'wge: a form rule could not run') && !str_contains($logged, '7731'), 'a rule that throws: the visitor is told it was sent, the message is kept, the notice goes, the log a fixed line (' . trim($logged) . ')');
+[, $body] = $rReq('GET', '/api/rules', null, 'admin');
+check(($body['runs']['stall']['failed'][0] ?? null) === ['action' => 'entry', 'at' => $clock, 'reason' => 'error'], 'the draft cut off by an error is said to have failed (it is not left pending)');
+// A draft whose request was stopped before it settled (PHP killed: here its row written as it would be left).
+$rDb->prepare("INSERT INTO rule_runs (at, message, rule, action, state, reason, entry) VALUES (?, ?, 'stall', 'entry', 'pending', NULL, NULL)")->execute([$clock, $rNewest()]);
 $clock += 200_000;
 [, $body] = $rReq('GET', '/api/rules', null, 'admin');
-check(($body['runs']['stall']['failed'][0] ?? null) === ['action' => 'entry', 'at' => $clock - 200_000, 'reason' => 'stopped'], 'the draft cut off is said to have stopped');
+check(($body['runs']['stall']['failed'][0] ?? null) === ['action' => 'entry', 'at' => $clock - 200_000, 'reason' => 'stopped'], 'a draft left pending is said to have stopped');
 // Each action on its own: a draft that throws before the notice of the same rule leaves the notice to go.
 $entryFirst = ['id' => 'entry-first', 'label' => '下書きが先', 'on' => ['form' => 'apply'], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']], ['action' => 'notify', 'subject' => '下書きのあとの通知', 'fields' => []]]];
 $rSave([$entryFirst]);
@@ -1518,6 +1522,134 @@ ini_set('error_log', $logWas === false ? '' : $logWas);
 check($body['rules'] === null && ($body['problem']['at'] ?? null) === 'rules[0].label' && is_string($body['hash']), 'and the screen says where it is wrong, with the hash to save over it');
 file_put_contents($rData . '/rules.json', json_encode(['version' => 1, 'rules' => [$stall]], JSON_UNESCAPED_UNICODE));
 
+// The independent review's findings (2026-12-11, rules.md §11), each on a small site of its own: its rules
+// run at once (no Outbox), its notices off, and data with an address, a picture and a ref beside words.
+$lTypes = Data::fromDeclaration(['version' => 1, 'types' => [
+    ['id' => 'stall', 'label' => '出展', 'title' => 'name', 'fields' => [
+        ['name' => 'name', 'label' => '名前', 'type' => 'text'],
+        ['name' => 'about', 'label' => '紹介', 'type' => 'longtext'],
+        ['name' => 'link', 'label' => '案内', 'type' => 'url'],
+        ['name' => 'photo', 'label' => '写真', 'type' => 'image'],
+        ['name' => 'place', 'label' => '場所', 'type' => 'ref', 'to' => 'room'],
+    ]],
+    ['id' => 'room', 'label' => '部屋', 'title' => 'name', 'fields' => [['name' => 'name', 'label' => '名前', 'type' => 'text']]],
+]]);
+$lSite = static function (string $name, array $limits = [], ?\Closure $hook = null) use ($tmp, $format, $plain, $editor, $host, $schema, $now, $lTypes, $call, $apply, $transport, $listUrl): array {
+    $dir = $tmp . '/' . $name;
+    mkdir($dir, 0775, true);
+    $db = PageStore::openDatabase('sqlite:' . $dir . '/wge.sqlite');
+    $notices = new FormNotices($db, new Mail('noreply@example.com', '合成の祭', $transport), '合成の祭', $listUrl, 'Asia/Tokyo', $now);
+    $late = ['api' => null, 'data' => null];
+    $make = static function (?\Closure $h) use ($db, $dir, $notices, &$late, $now, $limits): FormRules {
+        return new FormRules($db, $dir, $notices, static function () use (&$late): array {
+            return $late;
+        }, $now, $limits, null, $h);
+    };
+    $rules = $make($hook);
+    $forms = new Forms($db, $format, $plain, $dir . '/site', 'https://example.com/', $editor, [$editor], null, $now, notices: $notices, rules: $rules);
+    // A second instance over the same site: a message taken by it while the first's rule runs is another request's.
+    $forms2 = new Forms($db, $format, $plain, $dir . '/site', 'https://example.com/', $editor, [$editor], null, $now, notices: $notices, rules: $make(null));
+    $api = new Api($db, $dir . '/site', $format, $plain, $now, hosts: [$host], siteUrl: 'https://example.com/', site: new Site('合成の祭', $schema), data: $lTypes, formAction: $forms->actionFor(...));
+    $late = ['api' => $api, 'data' => $lTypes];
+    $call($api, '/api/pages/apply/load', ['initialSource' => $apply, 'meta' => ['title' => '出展の申し込み', 'path' => 'apply.html']]);
+    $call($api, '/api/pages/apply/publish', ['revision' => 0]);
+    $send = static fn (array $fields, ?Forms $via = null): string => ($via ?? $forms)->receive('apply', 'apply', http_build_query($fields), ['content-type' => 'application/x-www-form-urlencoded']);
+    $write = static fn (array $list): int|false => file_put_contents($dir . '/rules.json', json_encode(['version' => 1, 'rules' => $list], JSON_UNESCAPED_UNICODE));
+    $runs = static fn (): array => $db->query("SELECT 1 FROM sqlite_master WHERE name = 'rule_runs'")->fetchColumn() === false ? [] : $db->query('SELECT message, rule, action, state, reason, entry FROM rule_runs ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $drafts = static fn (): array => $db->query("SELECT id, draft_source FROM pages WHERE id LIKE 'data-%' AND id NOT LIKE 'data-stall-own%' ORDER BY id")->fetchAll(PDO::FETCH_KEY_PAIR);
+    return compact('dir', 'db', 'rules', 'forms', 'forms2', 'api', 'send', 'write', 'runs', 'drafts');
+};
+$copyName = ['id' => 'copy', 'label' => '名前をコピー', 'on' => ['form' => 'apply'], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name']]]];
+$lastRun = static fn (array $site): array => ($site['runs']() === [] ? ['state' => null, 'reason' => null, 'entry' => null] : array_slice($site['runs'](), -1)[0]);
+
+// [中] 1: the drafts the rules may leave are those they made and no one has looked at (not published, not in
+// the bin): the site's own data is not counted, and deleting or publishing one makes room again.
+$l = $lSite('review-limit-all', ['entries' => 3, 'entriesPerHour' => 100, 'entriesPerDay' => 100]);
+$l['write']([$copyName]);
+foreach (range(1, 5) as $n) {
+    $call($l['api'], "/api/pages/data-stall-own{$n}/load", ['initialSource' => FormRules::encodeEntry(['name' => "自分のデータ {$n}"]), 'create' => true]);
+}
+foreach (range(1, 4) as $n) {
+    $clock += 1_000;
+    $l['send'](['name' => "訪問者 {$n}"] + $applicant);
+}
+$made = array_keys($l['drafts']());
+check(count($made) === 3 && $lastRun($l)['reason'] === 'limit-all', 'the site\'s own data (5) is not counted: three drafts, the fourth refused (' . json_encode($lastRun($l)) . ')');
+$call($l['api'], '/api/pages/' . ($made[0] ?? 'none') . '/delete', []);
+$clock += 1_000;
+$l['send'](['name' => '削除のあと'] + $applicant);
+check($lastRun($l)['state'] === 'ok', 'one moved to the bin: room for another (' . json_encode($lastRun($l)) . ')');
+$call($l['api'], '/api/pages/' . ($made[1] ?? 'none') . '/publish', ['revision' => 0]);
+$clock += 1_000;
+$l['send'](['name' => '公開のあと'] + $applicant);
+check($lastRun($l)['state'] === 'ok', 'one published (a person looked at it): room for another');
+$clock += 1_000;
+$l['send'](['name' => 'もう 1 件'] + $applicant);
+check($lastRun($l)['reason'] === 'limit-all', 'and three not looked at again: refused');
+
+// [低] 3: a draft being made (its row pending) is counted for all the data too, so two at once do not pass the limit.
+$pHook = null;
+$p = $lSite('review-pending', ['entries' => 1, 'entriesPerHour' => 100, 'entriesPerDay' => 100], static function (string $point) use (&$pHook): void {
+    if ($pHook !== null) {
+        $h = $pHook;
+        $pHook = null;
+        $h();
+    }
+});
+$p['write']([$copyName]);
+$pHook = static function () use (&$p, $applicant): void {
+    $p['send'](['name' => '同時の 2 件目'] + $applicant, $p['forms2']);
+};
+$clock += 1_000;
+$p['send'](['name' => '同時の 1 件目'] + $applicant);
+check(count($p['drafts']()) === 1 && array_column($p['runs'](), 'reason') === [null, 'limit-all'], 'a message taken while another\'s draft is being made: refused, the limit of one kept (' . json_encode($p['runs']()) . ')');
+
+// A day's drafts have a limit too.
+$d = $lSite('review-day', ['entries' => 100, 'entriesPerHour' => 100, 'entriesPerDay' => 2]);
+$d['write']([$copyName]);
+foreach (range(1, 3) as $n) {
+    $clock += 3_600_000;
+    $d['send'](['name' => "一日の {$n} 件目"] + $applicant);
+}
+check(count($d['drafts']()) === 2 && $lastRun($d)['reason'] === 'limit-day', 'two drafts a day (here): the third in the day refused');
+$clock += 86_400_000;
+$d['send'](['name' => '次の日'] + $applicant);
+check($lastRun($d)['state'] === 'ok', 'and the next day another');
+
+// [低] 2: what a visitor typed never goes into an address, a picture or a ref item, whatever rules.json says.
+$k = $lSite('review-item-kind');
+$k['write'](array_map(static fn (string $item): array => ['id' => "to-{$item}", 'label' => $item, 'on' => ['form' => 'apply'], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'name', $item => 'contact']]]], ['link', 'photo', 'place']));
+foreach (['https://phish.example/login', '../media/0123456789abcdef.png', 'room-1'] as $typed) {
+    $clock += 1_000;
+    $k['send'](['contact' => $typed] + $applicant);
+}
+$reasons = array_count_values(array_map(static fn (?string $r): string => (string) $r, array_column($k['runs'](), 'reason')));
+check($k['drafts']() === [] && $reasons === ['item-kind:link' => 3, 'item-kind:photo' => 3, 'item-kind:place' => 3], 'into an address, a picture or a ref item: no draft, recorded (' . json_encode($reasons) . ')');
+
+// [低] 5: a field of one name that is an e-mail address or a telephone number anywhere is never copied.
+$stallType = $lTypes->type('stall');
+$twice = [['name' => 'contact', 'label' => '連絡先', 'type' => 'text', 'value' => 'victim@example.com'], ['name' => 'contact', 'label' => '連絡先', 'type' => 'email', 'value' => 'victim@example.com']];
+check(FormRules::draft($stallType, ['about' => 'contact'], $twice) === [null, 'copy-private:contact'] && FormRules::draft($stallType, ['about' => 'contact'], array_reverse($twice)) === [null, 'copy-private:contact'], 'two fields of one name, one of them an e-mail address: refused, whichever comes first');
+
+// [低] 8: a long answer's tabs, copied into a one-line item, are spaces too.
+check(FormRules::draft($stallType, ['name' => 'message'], [['name' => 'message', 'label' => '紹介', 'type' => 'textarea', 'value' => "一\t二\n\t三"]]) === [FormRules::encodeEntry(['name' => '一 二 三']), null], 'a long answer with tabs, into a one-line item: lines and tabs become spaces');
+
+// [低] 6: something other than the database failing between the reservation and the draft: the row is not left pending.
+$e = $lSite('review-throw', ['entriesPerHour' => 1, 'entries' => 100, 'entriesPerDay' => 100], static function (string $point): void {
+    throw new \RuntimeException('not the database');
+});
+$e['write']([$copyName]);
+$logWas = ini_set('error_log', $errors);
+$clock += 1_000;
+$e['send'](['name' => '一'] + $applicant);
+ini_set('error_log', $logWas === false ? '' : $logWas);
+check($lastRun($e)['state'] === 'failed' && $lastRun($e)['reason'] === 'error', 'a draft cut off by an error: recorded as failed, not left pending (' . json_encode($lastRun($e)) . ')');
+
+// [低] 7: the runs by rule are an object, also with none (a rule named "constructor" finds nothing there on the screen).
+$o = $lSite('review-runs');
+[, $reply] = $o['rules']->manage('GET', '/api/rules', '', $o['forms']->publishedForms());
+check(str_contains(json_encode($reply, JSON_UNESCAPED_SLASHES), '"runs":{}'), 'no runs: {} (not [])');
+
 // Backups: rules.json is copied with theme.json and types.json; what the rules did is not (it is about
 // the messages, which are not copied either), and a restore keeps it as it is.
 require_once __DIR__ . '/Schedules.php';
@@ -1527,6 +1659,7 @@ $copy = new PDO('sqlite:' . $rBackups->dir() . '/' . $taken['id'] . '/wge.sqlite
 check(is_file($rBackups->dir() . '/' . $taken['id'] . '/data/rules.json') && $copy->query("SELECT 1 FROM sqlite_master WHERE name = 'rule_runs'")->fetchColumn() === false && $copy->query("SELECT 1 FROM sqlite_master WHERE name = 'pages'")->fetchColumn() !== false, 'a backup has rules.json, and no record of the rules');
 $copy = null;
 check(in_array('rule_runs', \WebGenEngine\Server\Backups::KEPT, true) && in_array('rule_runs', \WebGenEngine\Server\Backups::NOT_COPIED, true), 'a restore keeps the record as it is');
+check(in_array('rule_entries', \WebGenEngine\Server\Backups::RESTORED, true) && !in_array('rule_entries', \WebGenEngine\Server\Backups::NOT_COPIED, true), 'which data the rules made goes back with the pages');
 check(!str_contains($front, 'FormRules') && !str_contains((string) file_get_contents(__DIR__ . '/router.php'), 'FormRules'), 'behind a front and with router.php there are no rules (no forms)');
 $rDb = null;
 
