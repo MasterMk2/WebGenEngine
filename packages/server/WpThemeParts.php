@@ -76,7 +76,7 @@ final class WpThemeParts
             return [405, ['ok' => false, 'reason' => 'method']];
         }
         if (!class_exists(\DOMDocument::class)) {
-            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、HTML を読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 DOM）。')];
+            return [503, self::refusal('import-unavailable', 'このサーバーの PHP には、テーマのファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 DOM）。')];
         }
         $limit = self::limit((string) ini_get('post_max_size'), (string) ini_get('memory_limit'));
         // A body over the server's post_max_size arrives empty.

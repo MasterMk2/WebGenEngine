@@ -42,7 +42,8 @@ export async function setUpThemeParts() {
     return;
   }
   if (!state.available) {
-    status($('theme-status'), 'このサーバーの PHP には HTML を読む機能（DOM）が無いため、インポートできません。サーバー管理者に相談してください。', 'error');
+    // As the server refuses one (WpThemeParts: import-unavailable).
+    status($('theme-status'), 'このサーバーの PHP には、テーマのファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 DOM）。', 'error');
     $('theme-files').disabled = true;
     return;
   }

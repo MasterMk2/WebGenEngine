@@ -227,6 +227,26 @@ test('a report too large lists no page and no name: what is made, and the catego
   assert.equal(summaryLines({ ...report, counts: { ...report.counts, createPosts: undefined, createPages: undefined } }, true)[0], '記事 2 件とページ 2 件を下書きで作成しました（公開はしません）。');
 });
 
+test('the screen says what the server says (third review, L3): インポート・エクスポート, the details after the sentence', () => {
+  const html = read('./import.html');
+  assert.doesNotMatch(html, /書き出/);
+  assert.match(html, /<label for="file">WordPress のエクスポートファイル（\.xml）<\/label>/);
+  assert.doesNotMatch(fileProblem({ size: 0 }, 1000), /書き出/);
+  const big = fileProblem({ size: 9 * 1024 * 1024 }, 8 * 1024 * 1024);
+  assert.doesNotMatch(big, /書き出/);
+  assert.ok(big.endsWith('大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。'), big);
+  // When this PHP cannot read an export (or a theme's files), the screen says the server's own refusal.
+  const refusal = (file) => read(`../server/${file}`).match(/refusal\('import-unavailable', '([^']+)'\)/)[1];
+  for (const [screen, server] of [['./import.mjs', 'WpImport.php'], ['./theme-parts.mjs', 'WpThemeParts.php']]) {
+    const said = refusal(server);
+    assert.doesNotMatch(said.split('（詳細:')[0], /XML|DOM|HTML/, server);
+    assert.ok(read(screen).includes(`'${said}'`), `${screen} says ${said}`);
+  }
+  // The note of a frame not taken in is named apart from an embed made a link, in words.
+  assert.doesNotMatch(KIND_LABELS.iframe, /iframe/i);
+  assert.notEqual(KIND_LABELS.iframe, KIND_LABELS.embed);
+});
+
 test('the screen\'s own line of the placeholder photos ends as the server\'s notes beside it do (third review, L7)', () => {
   for (const file of ['./import.mjs', './theme-parts.mjs']) assert.match(read(file), /：公開する前に、本物の(?:写真|画像)に差し替えてください。`/, file);
 });

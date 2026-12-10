@@ -17,7 +17,7 @@ export const KIND_LABELS = {
   'reusable-missing': '再利用ブロック（中身なし）',
   nextpage: '改ページ',
   embed: '埋め込み',
-  iframe: '埋め込み（iframe）',
+  iframe: '埋め込み（インポートしていない）',
   media: '音声・動画',
   file: 'ファイル',
   'old-link': '旧サイトへのリンク',
@@ -83,9 +83,10 @@ export function sizeLabel(bytes) {
 /** Why a chosen file is not sent (too big, empty), or null. `limit` is the server's limits.bytes. */
 export function fileProblem(file, limit) {
   if (!file) return 'ファイルを選択してください。';
-  if (file.size === 0) return 'ファイルが空です。WordPress でもう一度書き出してください。';
+  if (file.size === 0) return 'ファイルが空です。WordPress でもう一度エクスポートしてください。';
   if (Number.isFinite(limit) && file.size > limit) {
-    return `ファイルが大きすぎます（${sizeLabel(file.size)}。画面からは ${sizeLabel(limit)} まで）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けて書き出してください。大きなファイルは、サーバー管理者がコマンドライン（--import-wxr）でインポートできます。`;
+    // As the server says it (WpImport's tooLarge); the kinds are named as WordPress's export screen names them.
+    return `ファイルが大きすぎます（${sizeLabel(file.size)}。画面からは ${sizeLabel(limit)} まで）。WordPress の「ツール → エクスポート」で、期間や種類（投稿・固定ページ）を分けてエクスポートしてください。大きなファイルは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。`;
   }
   return null;
 }

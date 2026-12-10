@@ -1279,7 +1279,7 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .source-note.problem { color: var(--danger); }
 .source-file-name { margin: 0; overflow-wrap: anywhere; }
 
-/* WordPress から取り込み (import.html, docs/design/wp-import.md §7) */
+/* WordPress からインポート (import.html, docs/design/wp-import.md §7) */
 .wpi-section { display: grid; gap: 8px; min-width: 0; }
 .wpi-section[hidden] { display: none; }
 .wpi-section h2:focus { outline: none; }

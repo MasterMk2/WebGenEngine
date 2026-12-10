@@ -33,7 +33,8 @@ if (!state.ok) {
   await new Promise(() => {});
 }
 if (!state.available) {
-  status($('status'), 'このサーバーの PHP には XML を読む機能（XMLReader と DOM）が無いため、インポートできません。サーバー管理者に相談してください。', 'error');
+  // As the server refuses one (WpImport: import-unavailable).
+  status($('status'), 'このサーバーの PHP には、エクスポートファイルを読む機能が無いため、インポートできません。サーバー管理者に相談してください（詳細: PHP の拡張 XMLReader と DOM）。', 'error');
 } else if (state.refused) {
   $('status').replaceChildren(state.refused, ' ', h('a', { class: 'link', href: 'settings.html', text: 'サイト設定を開く' }));
   $('status').className = 'posts-status error';
