@@ -229,8 +229,8 @@ wge-export-<サイトの名前の英字>-<日付>.zip
 - 画面は「ツール → WebGenEngine へエクスポート」。権限は `export` と `manage_options` の両方で、画面（表示する前の `load-` のフックで 403）・各段・測る要求・ダウンロードのすべてで確かめる。状態を変える要求は POST と nonce（`admin-ajax.php` の `wge_exporter`。ダウンロードは `admin-post.php` への POST）
 - 画面の文は §1.4.2 の案のとおり（zip に含まれる個人情報、WebGenEngine はそれをインポートせず残らないこと、作成者は表示名かログイン名だけが記録に残ること、メディアのファイルが入らず仮の写真になること）
 - 代表のページの選び方: トップ（ホーム）、記事（公開された新しい 20 件。最新が既定）、固定ページ（トップと投稿ページを除く新しい 20 件）、一覧（投稿ページ、無ければトップが最新の投稿のときはホーム。と、記事の多いカテゴリー 10 件）。どれも「測定しない」を選べる。サーバーは画面が送った値を候補と照らし、候補に無いアドレスは使わない
-- 測る要求は `?wge_measure=1&_wpnonce=…`。権限と nonce が正しいときだけ、管理バーと編集のリンクを出さず、キャッシュさせず（`DONOTCACHEPAGE`・`no-store`）、印を入れる。フックは WordPress 6.0 と 7.2 のコードで確かめた（`the_content`・`the_excerpt`・`wp_nav_menu`・`get_custom_logo`・`dynamic_sidebar_before`・`dynamic_sidebar_after`・`dynamic_sidebar_params`）。本文と抜粋はメインのループの中だけ。メニューの印は `wp_nav_menu` の出力（入れ物の `div` を含む）の外側なので、スマホ表示で入れ物が隠れても印は残り、間に箱が無い
-- 画面の iframe（幅 1280px・高さ 800px と 375px・812px）で開き、`load` と `document.fonts.ready`（10 秒まで）と 0.5 秒のあとに測る。45 秒で `timeout`、中を読めない（別のオリジン・枠を断るページ）と `frame-refused`、サーバーの `post_max_size` を超える結果は `too-large`。結果の `url` は nonce の無いアドレス。送る前に、サイトのリンクと画像のアドレスから `wge_measure` と `_wpnonce` を外す（ページ送りのリンクは今のアドレスの引数を引き継ぎ、ログアウトのリンクには管理者の nonce がある）
+- 測る要求は `?wge_measure=1&_wpnonce=…`。権限と nonce が正しいときだけ、管理バーと編集のリンクを出さず、キャッシュさせず（`DONOTCACHEPAGE`・`no-store`）、印を入れる。フック（`the_content`・`the_excerpt`・`wp_nav_menu`・`get_custom_logo`・`dynamic_sidebar_before`・`dynamic_sidebar_after`・`dynamic_sidebar_params`）は、7.2 のコードで `wp_nav_menu`・`get_custom_logo`・ウィジェットの 3 つの名前と引数を読み、6.0 と 7.2 の両方で動かして印が出ることを見た。本文と抜粋はメインのループの中だけ。メニューの印は `wp_nav_menu` の出力（入れ物の `div` を含む）の外側なので、スマホ表示で入れ物が隠れても印は残り、間に箱が無い
+- 画面の iframe（幅 1280px・高さ 800px と 375px・812px）で開き、`load` と `document.fonts.ready`（10 秒まで）と 0.5 秒のあとに測る。45 秒で `timeout`、中を読めない（別のオリジン・枠を断るページ）と `frame-refused`、サーバーの `post_max_size` を超える結果は `too-large`。結果の `url` は nonce の無いアドレス。送る前に、サイトのリンクと画像のアドレスから `wge_measure` と `_wpnonce` を外す（6.0 の `paginate_links()`・`get_pagenum_link()` のコードで、ページ送りのリンクが今のアドレスの引数を足すことを読んだ。ログアウトのリンクには管理者の nonce が付く）
 - 段ごとの進め方: 測ったあと、サーバーの段（計画 → WXR → `links.json` → サイト → プラグイン → 目録と zip）を 1 回の要求で 8 秒まで進め、終わるまで繰り返す。状態は一時のフォルダの `state.json`。`export_wp()` は呼ぶたびに中の関数を宣言するので（2 回目は致命的なエラー。試験で起きた）、WXR は 1 回の要求に 1 ファイル
 - WXR を分ける: `export_wp()` には件の範囲の引数もフィルターも無い（6.0 と 7.2 のコードで確かめた）。呼んでいる間だけ `query` のフィルターで、件の id を取る最初の問い合わせ（`SELECT ID FROM {posts} … WHERE …`）を、そのファイルの id の問い合わせに置き換える。置き換わらなかったとき、書いたファイルの件が渡した id より多いとき（別の問い合わせが先に当たった）は誤りにする。出力は `ob_start` でファイルに受け、`export_wp()` が出したヘッダーは消す。1 ファイルは添付ファイルと再利用ブロックを除いて 300 件まで、本文は約 3 MB まで。添付ファイルは親の記事とアイキャッチにしている記事のファイルに入れ（重なってよい）、どれにも使われないものは 1 つ目に。再利用ブロックは全部のファイルに入れる
 - 一時のフォルダ: `get_temp_dir()` の下の `wge-export-<推測されにくい 32 文字>`（700）。Web で公開されるフォルダの下なら `index.php` と `.htaccess`（すべて断る）を置く。ユーザーごとに 1 つで、1 時間で切れる（持ち主の判断の 3）。ダウンロードで消す。1 時間ごとの予約の処理で 1 時間より古いものを消す。止めたとき・削除したとき（`uninstall.php`）は全部消す
@@ -243,7 +243,7 @@ wge-export-<サイトの名前の英字>-<日付>.zip
 
 - node: `wp-export-core.test.mjs` 19 件（見本が通る。知らない版・知らない名前・`..`・大きさ・倍率・深さ・値の数・`__proto__`・目録と違う大きさと SHA-256・必須のファイル・`measured` との食い違い・各 JSON の形・`texts` の位置と長さを断る）、`classic-measure.test.mjs` 12 件（小さな木で、印・鍵・文字と `texts`・既定の値・上限、検査を通ること、プラグインの写しが同じこと）。すべて通った
 - 見本の WXR 2 つは、WGE の WXR のインポートの事前チェック（`WpImport` の dry run、`php:8.3-apache`）を 200 で通る
-- 手元の Playwright（`measure-page.py`。Windows の Python 3.13・Playwright 1.62.0 の Chromium、一時のプロファイル）: 合成のページを 1280px と 375px で測り、WGE の検査を通り、見本どおり（リンクを挟んだフッターの文の `texts` を含む）。印を外したページは、印のほかは同じ箱。ページのスクリプトが `getBoundingClientRect`・`firstChild`・`getComputedStyle` を差し替え、`<form name="body">` を置いても結果は変わらない（差し替えが効いていることも見た）。外への要求 0 件
+- 手元の Playwright（`measure-page.py`。Windows の Python 3.13・Playwright 1.62.0 の Chromium、一時のプロファイル）: 合成のページを 1280px と 375px で測り、WGE の検査を通り、見本どおり（リンクを挟んだフッターの文の `texts` を含む。P0 の見本のフッターは E2a の試験が読むので変えず、`texts` の検査の試験は試験の中で箱を作った）。印を外したページは、印のほかは同じ箱。ページのスクリプトが `getBoundingClientRect`・`firstChild`・`getComputedStyle` を差し替え、`<form name="body">` を置いても結果は変わらない（差し替えが効いていることも見た）。外への要求 0 件
 - WordPress の上（`run-wp.sh`。手元の Docker を共有の錠で 1 本ずつ）。latest（公式の `wordpress:php8.3-apache` の WordPress 7.2・PHP 8.3.37・`ZipArchive`、Yoast SEO 29.0・Contact Form 7 6.2.6・ACF 6.8.13）と min（WordPress 6.0・PHP 7.4.33・`ZipArchive` 無しで PclZip）の両方で、それぞれ 0 件の失敗:
   - 合成のテーマと内容（固定ページ 6・記事 7（どちらも WordPress の最初の見本を含む）・カテゴリー・タグ・メールアドレスと文書用の IP のコメント・ロゴ・アイキャッチ・メニュー 2 つ（2 段目あり）・ウィジェット 3 種・再利用ブロック・ページ送りのある一覧。latest はフォーム・Yoast の題名と説明・ACF のフィールドグループも）で、管理者が画面からエクスポートし、zip をダウンロードした。zip は WGE の検査（`checkExport`、中央ディレクトリの項目つき）を通り、断られたファイル 0。8 ページ×幅のすべてを測れた。latest は `yoast`・`cf7`・`acf` の 3 つがそろった
   - WXR の分け方: latest は記事を 700 件足し、既定の分け方（300 件）で 3 ファイル（項目 303・301・127）、`links.json` 729 件、`yoast.json` 714 件。min は 4 件ずつに分ける試験の設定で 5 ファイル。どれも WGE の WXR のインポートの事前チェックを 200 で通った。この前の回（latest、4 件ずつの設定）でも 7 ファイルがすべて通った
@@ -251,7 +251,7 @@ wge-export-<サイトの名前の英字>-<日付>.zip
   - 訪問者の HTML: 4 ページで、プラグインを有効にする前と後が 1 バイトも同じで、印が無い
   - 印が入るのは画面の要求だけ: 管理者のふつうの閲覧（管理バーあり）・別の nonce・訪問者が管理者の nonce を付けた要求・編集者と「エクスポートだけ」の権限のユーザーが自分の nonce を付けた要求には入らない
   - 権限の無い人: 訪問者の要求は 400（`0`）、編集者と「エクスポートだけ」のユーザーは画面が 403、管理者の nonce でも自分の nonce でも各段の要求が 403（自分の nonce では `forbidden`）、ダウンロードも 403。管理者でも nonce の無い要求・違う nonce は 403、GET は 405、無いジョブのダウンロードは 404
-  - zip のどのファイルにも `_wpnonce` と `wge_measure` が無い（ページ送りのある一覧を含む）
+  - zip のどのファイルにも `_wpnonce` と `wge_measure` が無い（ページ送りのある一覧を含む。外す前の値は残していないので、外したのか最初から無かったのかは試験では分けていない）。測ったページに編集のリンクと管理バーが無い
   - 一時のフォルダ: 700。ダウンロードのあと 0 個。新しいジョブは予約の処理で残り、2 時間前のジョブは予約の処理（`wp cron event run`）で消えた。止めるとジョブが消え、予約も消えた。削除（`uninstall.php`）で、目録に残ったジョブのフォルダとオプションが消えた
   - PHP の警告・通知・非推奨・致命的なエラーで、このプラグインのファイルを指すものは 0 件（`WP_DEBUG_LOG` とサーバーの記録）
   - サーバーの段の 1 回の要求は、latest（記事 700 件足した）で最大 1.8 秒・4 回、min で最大 0.2 秒。測るのを含むエクスポート全体は 17.7 秒と 8.2 秒（latest は `WP_MAX_MEMORY_LIMIT` を 128M に、min は PHP を `memory_limit=128M`・`max_execution_time=30` にして）
@@ -265,6 +265,7 @@ wge-export-<サイトの名前の英字>-<日付>.zip
 - Chromium 以外のブラウザ（管理画面で測る処理）
 - iframe を断るサイト（`X-Frame-Options: DENY` など）、`home` と `siteurl` のオリジンが違うサイト、キャッシュや圧縮のプラグインが注釈を消すサイト。どれも `frame-refused` か印の無い結果になるはずだが、動かしていない
 - 元のサイトのスクリプトが注釈の節に当たって動きを変えないこと（合成のテーマはスクリプトを持たない）
+- ログアウトのリンク（管理者の nonce つき）を出すテーマで、そのリンクから nonce が外れること（合成のテーマには出る所が無い）
 - 要素が数千のページでの箱の JSON の大きさと時間（合成のテーマのページは 70 個ほど、15〜31 KB）
 - 一時のフォルダが Web で公開されるフォルダになるサーバー（`index.php` と `.htaccess` を置く道）、マルチサイト
 - PclZip の道は WordPress 6.0・PHP 7.4 だけ、`ZipArchive` の道は 7.2・PHP 8.3 だけで動かした
@@ -1232,7 +1233,7 @@ v2 の改訂で組み直した。P0（書き出しの形と検査）と W（Word
 | PR | 中身 |
 |---|---|
 | P0 | 書き出しの形の決まり（§1.4.2 の各ファイル・箱の JSON（§2.3）・`cf7.json`・`acf.json`・WXR の対応表 `content/links.json`）と検査（`packages/editor/wp-export-core.mjs`）、合成の書き出しの見本。**実装した（2026-12-11。ブランチ `feat/wp-export-format-20261211`。決めたことと試験は §1.4.7）** |
-| W1〜W3 | 移行用プラグイン（骨組み・測る・主要プラグインのデータ）。測る処理（`packages/editor/classic-measure.mjs`）は W2 で作り、プラグインの中の写しが同じであることを node の試験で見る（v1 の改訂の E1 は W2 に含める）。**実装した（2026-12-11。ブランチ `feat/wp-exporter-20261211`。P0 の上。§1.4.7）**。このブランチで P0 の検査に `texts` を足し、見本（375px のメニューの印・フッターの `texts`）を直したので、P0 のあとに入れる |
+| W1〜W3 | 移行用プラグイン（骨組み・測る・主要プラグインのデータ）。測る処理（`packages/editor/classic-measure.mjs`）は W2 で作り、プラグインの中の写しが同じであることを node の試験で見る（v1 の改訂の E1 は W2 に含める）。**実装した（2026-12-11。ブランチ `feat/wp-exporter-20261211`。P0 の上。§1.4.7）**。このブランチで P0 の検査に `texts` を足し、見本の 375px のメニューの印を直した（E2a の `classic-theme-core.test.mjs` はこの見本で通る）ので、P0 のあとに入れる |
 
 - P0・W の試験（§1.4.7 の「確かめたこと」）: node の `wp-export-core.test.mjs`・`classic-measure.test.mjs` は今の CI の段で回る。WordPress を動かす試験（`packages/wp-exporter/tests/run-wp.sh`）と Playwright の試験（`e2e.py`・`measure-page.py`）は手元だけで、CI には足していない（§8.1 の 12）
 - P0 の形が決まったので、E2a（`pages/*` と `site/*` を読む）・D0（`content/links.json`）・D2（`cf7.json`）・D3（`acf.json`）は §1.4.7 の形で作れる。E3a の zip の展開は `checkExport(files, { entries })` に中央ディレクトリの項目を渡す（`packages/wp-exporter/tests/check-export.mjs` が node での例）
