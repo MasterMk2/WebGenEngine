@@ -464,6 +464,10 @@ check((json_decode($out, true)['siteBlock'] ?? null) === 'on', 'the list says th
 [$status] = $sa->handle('POST', '/api/redirects/delete', json_encode(['from' => ['/map.html']]), $cookies['chief']);
 $htText = (string) file_get_contents($siteDir . '/.htaccess');
 check($status === 200 && !str_contains($htText, '/fest/map\.html') && str_contains($htText, '/fest/guide/access/') && !is_file($siteDir . '/map.html'), 'deleted from the screen: its line and its page go at once');
+// A new page given an old address's path: its line and its page go at once, before it is published there.
+check(str_contains((string) file_get_contents($siteDir . '/.htaccess'), '/fest/guide/access/') && is_file($siteDir . '/guide/access/index.html'), 'before: /guide/access/ is sent on');
+[$status] = $sa->handle('POST', '/api/pages/guide-page/load', json_encode(['initialSource' => "<Text>合成の案内</Text>\n", 'meta' => ['title' => '合成の案内', 'path' => 'guide/access/index.html']]), $cookies['chief']);
+check($status === 200 && !str_contains((string) file_get_contents($siteDir . '/.htaccess'), '/fest/guide/access/') && !is_file($siteDir . '/guide/access/index.html'), 'a new page given that path: its line and its page are gone at once');
 // An import whose old address leads to a post published already (taken in before, by its guid): its
 // page and its line go out with the import's answer.
 [$status, , $out] = $sa->handle('POST', '/api/import', $send($export([$item(34, 'https://old.example.com/renamed-post/', 'post', 'renamed-post')]), false), $cookies['chief']);

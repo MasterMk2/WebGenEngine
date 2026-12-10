@@ -673,8 +673,9 @@ final class Standalone
             if ($status === 200 && $method === 'POST' && preg_match('#^/api/(?:terms(?:/\d+(?:/delete)?)?|pages/[a-z0-9-]+/terms|redirects/delete)$#D', $target) === 1) {
                 $this->siteBlock();
             }
-            // A page given a path an old address had: that address's line goes before the page is published there.
-            if ($status === 200 && preg_match('#^/api/pages/[a-z0-9-]+/(load|meta)$#D', $target, $m) === 1) {
+            // A page given a path an old address had: that address's line goes before the page is published
+            // there. Only where old addresses are kept: else nothing of the block changes here, as before.
+            if ($status === 200 && ($this->api->redirects()?->exists() ?? false) && preg_match('#^/api/pages/[a-z0-9-]+/(load|meta)$#D', $target, $m) === 1) {
                 $input = self::input($body);
                 if (is_string($m[1] === 'meta' ? ($input['path'] ?? null) : ($input['meta']['path'] ?? null))) {
                     $this->siteBlock();
