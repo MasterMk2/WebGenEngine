@@ -401,6 +401,18 @@ test('a post whose title was not found still gets one, before its text, and it i
   checked(data, r);
 });
 
+test('a post\'s names by what it is (category-social, tag-related) do not make it one post\'s own box', () => {
+  const data = load(LEFT);
+  const marked = inferClassicTheme(data, opts);
+  const named = pagesWith(data, (n, name) => {
+    if (name === 'single-1280' && n.tag === 'article') n.cls = 'post type-post category-social tag-related hentry';
+  });
+  const r = inferClassicTheme(named, opts);
+  assert.equal(r.layouts.post.source, marked.layouts.post.source);
+  assert.ok(!r.report.some((l) => l.area === 'layout-post' && l.code === 'layout-extra'));
+  checked(named, r);
+});
+
 test('the latest posts: a number WordPress takes as its default, and one over 20', () => {
   for (const [number, count] of [[0, '5'], ['', '5'], [30, '20'], [12, '12']]) {
     const data = load(LEFT);
