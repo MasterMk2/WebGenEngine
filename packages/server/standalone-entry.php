@@ -372,7 +372,9 @@ if (is_string($opened)) {
 // nothing is checked and nothing written. A public folder that cannot be found is said so (§4.3).
 // The database remembers that a list was checked with, and signs the records of the files moved aside.
 $script = isset($_SERVER['SCRIPT_FILENAME']) ? realpath((string) $_SERVER['SCRIPT_FILENAME']) : false;
-$integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site, db: $db, siteCompared: $siteHtaccess !== false) : null;
+// publicServed: the public folder as the request reached it (not made real), for the folders above
+// as Apache walks them; cron's check from the command line takes the last request's (Integrity).
+$integrity = $home !== null ? new Integrity($home, $script === false ? null : dirname($script), $data, $site, db: $db, siteCompared: $siteHtaccess !== false, publicServed: !$cli && isset($_SERVER['SCRIPT_FILENAME']) ? dirname((string) $_SERVER['SCRIPT_FILENAME']) : null) : null;
 // Passkeys where the site is apart, or where the operator said so (passkey.md §2.4): the security
 // status says when they are on although the site shares the editor's origin.
 $sameOriginPasskeys = $setting('sameOriginPasskeys', 'WGE_SAME_ORIGIN_PASSKEYS') === '1';

@@ -913,6 +913,13 @@ if ($do === 'lines') {
     $keys = array_flip(['many', 'lineCount', 'acceptedLineCount', 'addedCount']);
     $public = array_values(array_filter($c['findings'], static fn (array $f): bool => $f['kind'] === 'outside-changed'))[0]['lines'] ?? null;
     echo json_encode(['public' => $public === null ? null : array_intersect_key($public, $keys), 'site' => $s === null ? null : array_intersect_key($s, $keys), 'peak' => memory_get_peak_usage()], $flags), "\n";
+} elseif (str_starts_with($do, 'basedir=')) {
+    // part 12: the check under open_basedir (the folders named, the server's own and the kit's).
+    $db = new PDO('sqlite:' . $data . '/basedir.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $in = new Integrity($home, $public, $data, $site === '-' ? null : $site, null, db: $db);
+    ini_set('open_basedir', substr($do, 8));
+    $c = $in->check('child');
+    echo json_encode(array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'], $c['findings'] ?? []), $flags), "\n";
 } elseif ($do === 'check') {
     $c = $in->check('child');
     echo json_encode(array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'] . (isset($f['what']) ? ':' . $f['what'] : ''), $c['findings'] ?? []), $flags), "\n";
@@ -1832,6 +1839,87 @@ unlink("{$tmp}/review/far/.htaccess");
 // spaces but the plain one, and the fillers that look blank (the review's T4); a plain space stays.
 $fmt = $try('S4 shown', static fn (): string => Integrity::shown("a\u{0336}b\u{3164}c\u{00A0}d\u{3000}e f\u{20DD}g"));
 check($fmt === str_replace('|', '\\', 'a|u0336b|u3164c|u00A0d|u3000e f|u20DDg'), 'S4 combining marks, the Hangul filler, no-break and ideographic spaces as \uXXXX (the backslash written as |): ' . json_encode($fmt));
+
+// ------------------------------------------------- part 12: the short look at the follow-ups (2026-12-11)
+
+// L1 (low): the folders above as Apache walks them: the site's folder named by a way through a link
+// (siteDir as settings.php says it), and the editor's public folder as the request reached it
+// (SCRIPT_FILENAME's folder): a .htaccess above on that way, not on the real one, is told of.
+$k12 = "{$tmp}/review/lows";
+[$h12, $p12, $d12] = $fresh('lows');
+put("{$k12}/real/site/index.html", "<p>site</p>\n");
+mkdir("{$k12}/alias", 0775, true);
+symlink("{$k12}/real/site", "{$k12}/alias/site");
+mkdir("{$k12}/web", 0775, true);
+symlink($p12, "{$k12}/web/public");
+$db12 = PageStore::openDatabase('sqlite::memory:');
+$in12 = $try('L1 an Integrity with the ways as served', static fn (): Integrity => new Integrity($h12, $p12, $d12, "{$k12}/alias/site", $now, db: $db12, publicServed: "{$k12}/web/public"));
+$aboveOf = static fn (?Integrity $in): ?array => $in === null ? null : ($changeOf($try('L a check', static fn (): array => $in->check('screen')), 'above', 'above-changed')['configs'] ?? null);
+$aboveOf($in12);
+put("{$k12}/alias/.htaccess", "AddHandler application/x-httpd-php .jpg\n");
+put("{$k12}/web/.htaccess", "Header set X-Web 1\n");
+$above = $aboveOf($in12);
+check(($above['added'] ?? null) === [['scope' => 'public-path', 'path' => '../.htaccess', 'lines' => ['Header set X-Web 1']], ['scope' => 'site-path', 'path' => '../.htaccess', 'lines' => ['AddHandler application/x-httpd-php .jpg']]], 'L1 a .htaccess above the site\'s folder on the way through a link, and above the editor\'s as served: told of: ' . json_encode($above));
+// cron's check (the command line: no request) walks the way the last request came by, the same files.
+$above = $aboveOf($try('L1 cron\'s Integrity', static fn (): Integrity => new Integrity($h12, $p12, $d12, "{$k12}/alias/site", $now, db: $db12)));
+check(array_column($above['added'] ?? [], 'scope') === ['public-path', 'site-path'], 'L1 cron\'s check, with no request: the same folders above: ' . json_encode($above));
+unlink("{$k12}/alias/.htaccess");
+unlink("{$k12}/web/.htaccess");
+
+// L2 (low): a .htaccess above that this account does not own (the server company's, another
+// account's) is never shown on the admins' screen (it may hold another's secrets): its path only,
+// and only the command line accepts it. One of this account's own is shown as before.
+if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+    $in12b = new Integrity($h12, $p12, $d12, "{$k12}/real/site", $now, db: PageStore::openDatabase('sqlite::memory:'));
+    $aboveOf($in12b);
+    put("{$k12}/.htaccess", "SetEnv EXAMPLE_TOKEN example-value\n");
+    chown("{$k12}/.htaccess", 'nobody');
+    $above = $aboveOf($in12b);
+    check(($above['added'] ?? null) === [['scope' => 'public', 'path' => '../.htaccess', 'state' => 'other-owner']] && ($above['acceptable'] ?? null) === false && !str_contains((string) json_encode($above), 'EXAMPLE_TOKEN'), 'L2 a .htaccess above owned by another: its path only, never its lines, not accepted from the screen: ' . json_encode($above));
+    $r = $in12b->acceptOutside('above', (string) ($above['sha256'] ?? ''), (string) ($above['base'] ?? ''), 'chief');
+    check(($r['reason'] ?? null) === 'not-shown', 'L2 the server refuses it from the screen (not-shown): ' . json_encode($r['reason'] ?? $r));
+    chown("{$k12}/.htaccess", 0);
+    $above = $aboveOf($in12b);
+    check(($above['added'][0]['lines'] ?? null) === ['SetEnv EXAMPLE_TOKEN example-value'], 'L2 the same owned by this account: shown');
+    unlink("{$k12}/.htaccess");
+} else {
+    echo "note: not root here; L2 (a file of another owner) is not tried\n";
+}
+
+// L3 (low): the mark that WebGenEngine wrote the site's block is the folder's it was written in: with
+// siteDir moved to a folder that never had it (a form of its own), the site's own scripts are left
+// running (skipped), not taken for the block taken away.
+$siteA = "{$k12}/markA";
+$siteB = "{$k12}/markB";
+put("{$siteA}/index.html", "<p>a</p>\n");
+put("{$siteB}/contact.php", '<?php');
+$db12c = PageStore::openDatabase('sqlite::memory:');
+$inA = new Integrity($h12, $p12, $d12, $siteA, $now, db: $db12c);
+$inA->check('screen');
+Htaccess::ensureSite($siteA, 'auto');
+$inA->noteBlock('site');
+$inB = new Integrity($h12, $p12, $d12, $siteB, $now, db: $db12c);
+$secB = new Security($accounts, $cron, $backups, $inB, ['siteDir' => $siteB, 'siteHtaccess' => 'auto'] + $setup, $now);
+$siB = $siteItemL($secB);
+check($inA->hadBlock('site') === true && $inB->hadBlock('site') === false && ($siB['state'] ?? null) === 'skipped' && (Htaccess::ensureSite($siteB, 'auto', [], null, hadBlock: $inB->hadBlock('site'))['state'] ?? null) === 'skipped', 'L3 siteDir moved to a folder with a form of its own: skipped, the form left running (the mark is the other folder\'s): ' . json_encode($siB));
+// The lines kept with the block seen (folder A), then the admin accepts the other folder (otherFolder):
+// the block seen in A is not carried to B.
+put("{$siteA}/.htaccess", Htaccess::site());
+$inA->check('screen');
+check($inB->hadBlock('site') === false, 'L3 the block seen in the lines kept for the first folder: not the second\'s');
+$moved =$changeOf($inB->check('screen'), 'site', 'outside-changed')['lines'] ?? [];
+$r = $inB->acceptOutside('site', (string) ($moved['sha256'] ?? ''), (string) ($moved['base'] ?? ''), 'chief');
+check(($moved['otherFolder'] ?? null) === true && ($r['ok'] ?? null) === true && $inB->hadBlock('site') === false && ($siteItemL($secB)['state'] ?? null) === 'skipped', 'L3 the other folder accepted: the block seen in the first is not carried to it: ' . json_encode([$moved['otherFolder'] ?? null, $r['ok'] ?? $r, $inB->hadBlock('site')]));
+check($inA->hadBlock('site') === true, 'L3 and back in the first folder: its mark stays (written there): ' . json_encode($inA->hadBlock('site')));
+
+// L4 (low): folders above that PHP may not look at (open_basedir): said, as a notice, never silent.
+[$h13, $p13, $d13] = $basedirKit = $fresh('lows-basedir');
+[$code, $got, $err] = $child($basedirKit, 'basedir=' . "{$tmp}/review/lows-basedir/" . PATH_SEPARATOR . __DIR__ . '/');
+check($code === 0 && is_array($got) && in_array('above::above-unseen', $got, true) && trim((string) $err) === '', "L4 folders above past open_basedir: told of, and PHP warns of nothing ({$code}) " . json_encode($got) . ' ' . substr((string) $err, 0, 200));
+$noBasedir = found($try('L4 without open_basedir', static fn (): array => (new Integrity($h13, $p13, $d13, null, $now, db: PageStore::openDatabase('sqlite::memory:')))->check('screen')) ?? []);
+check(!in_array('above::above-unseen', $noBasedir, true), 'L4 without open_basedir: nothing of it');
+$level = $try('L4 a notice', static fn (): array => (new \ReflectionMethod(Security::class, 'filesItem'))->invoke(new Security($accounts, $cron, $backups, null, $setup, $now), ['state' => 'checked', 'at' => $clock, 'made' => null, 'known' => 1, 'findings' => [['id' => 'x', 'scope' => 'above', 'path' => '', 'kind' => 'above-unseen', 'since' => $clock]]]));
+check(($level['level'] ?? null) === 'notice', 'L4 a notice, not an alert (nothing is known to be wrong): ' . json_encode($level['level'] ?? null));
 
 removeTree($tmp);
 

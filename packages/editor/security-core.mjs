@@ -6,7 +6,7 @@
 import { ago, localLabel } from './operations-core.mjs';
 
 export const LEVEL_WORDS = { alert: '要対応', notice: '確認', ok: 'OK' };
-export const PLACE_WORDS = { home: 'WebGenEngine のフォルダ', public: '編集画面の公開フォルダ', data: 'データのフォルダ', site: '公開サイトのフォルダ', above: '編集画面と公開サイトのフォルダの上のフォルダ' };
+export const PLACE_WORDS = { home: 'WebGenEngine のフォルダ', public: '編集画面の公開フォルダ', data: 'データのフォルダ', site: '公開サイトのフォルダ', above: '編集画面と公開サイトのフォルダの上のフォルダ', 'public-path': '編集画面の公開フォルダ（リンクをたどる前の場所）', 'site-path': '公開サイトのフォルダ（settings.php の siteDir に書かれた、リンクをたどる前の場所）' };
 
 const list = (names, count) => `${names.join('、')}${count > names.length ? ` ほか ${count - names.length} 人` : ''}`;
 const day = (ymd) => {
@@ -174,6 +174,8 @@ export function findingWords(f) {
       return { what: '公開サイトのフォルダの中の設定ファイル（.htaccess・.user.ini・php.ini）が、確認済みの内容から変更されています', todo: 'ファイルを PHP などとして実行させたり、見えるようにしたりできるファイルです。内容に心当たりがあれば「確認済みにする」を押してください。心当たりが無ければ、サーバー管理者に確認してもらってください。' };
     case 'above-changed':
       return { what: '編集画面の公開フォルダか公開サイトのフォルダの上のフォルダの .htaccess が、確認済みの内容から変更されています', todo: '上のフォルダの .htaccess は、その下のすべてのフォルダに効き、ファイルを PHP などとして実行させたり、ほかのファイルを先に実行させたりできます。内容に心当たりがあれば「確認済みにする」を押してください。心当たりが無ければ、サーバー管理者に確認してもらってください。' };
+    case 'above-unseen':
+      return { what: 'PHP の設定（open_basedir）により、上のフォルダの一部の .htaccess を確認できません', todo: '確認できないフォルダの .htaccess も、その下の編集画面と公開サイトに効きます。サーバー管理者に、上のフォルダの .htaccess に心当たりの無い行が無いか確認してもらってください。' };
     case 'outside-unchecked':
       return { what: '確認済みの内容を読み取れない（または記録できない）ため、変更を確認できませんでした', todo: 'サーバー管理者に、データのフォルダのデータベースの書き込み権限を確認してもらってください。' };
     case 'site-missing':
@@ -328,8 +330,11 @@ export function configsWords(configs, scope = 'site-configs', thisYear = null) {
     added: configs.addedCount > 0 ? `追加されたファイル（${configs.addedCount} 個）` : null,
     changed: configs.changedCount > 0 ? `変更されたファイル（${configs.changedCount} 個。いまの内容）` : null,
     removed: configs.removedCount > 0 ? `削除されたファイル（${configs.removedCount} 個）` : null,
-    state: (s) => ({ link: 'リンク（別の場所のファイルかフォルダを指すもの）のため、内容は表示できません。', special: 'ふつうのファイルではないため、内容は表示できません。', unreadable: '読み取れないため、内容は表示できません。' })[s] ?? '',
-    notShown: configs.acceptable === false ? notShownWords(scope) : null,
+    state: (s) => ({ link: 'リンク（別の場所のファイルかフォルダを指すもの）のため、内容は表示できません。', special: 'ふつうのファイルではないため、内容は表示できません。', unreadable: '読み取れないため、内容は表示できません。', 'other-owner': 'このサーバーで PHP を実行している利用者のファイルではない（サーバー会社やほかのアカウントのもの）ため、内容は表示しません。' })[s] ?? '',
+    notShown: configs.acceptable !== false ? null
+      : [...(configs.added ?? []), ...(configs.changed ?? [])].some((f) => f.state === 'other-owner')
+        ? `ほかの利用者のファイルを含むため、この画面では内容を表示せず、確認済みにできません。サーバー管理者に内容を確認してもらい、問題が無ければ確認済みにしてもらってください（詳細: php index.php --accept-htaccess ${scope}）。`
+        : notShownWords(scope),
   };
 }
 
