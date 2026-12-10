@@ -488,6 +488,17 @@ check($status === 200 && ($sList['siteBlock'] ?? null) === 'none' && rowOf($sLis
 $htText = (string) file_get_contents($siteDir . '/.htaccess');
 check($status === 200 && str_contains($htText, 'RedirectMatch 301 ^/fest/map\.html$ /fest/access.html') && str_contains($htText, 'RedirectMatch 301 ^/fest/guide/access/?$ /fest/access.html') && $htText === Htaccess::site(null, $api->redirectLines()), 'publishing writes the lines in the site\'s block');
 check(Security::siteState($siteDir, true, [])['state'] === 'ok', 'and the security status takes the block as WebGenEngine\'s');
+// Compared with the database's lines (security-status.md §4.8): a line of the same form added to the
+// block by whoever can write the .htaccess is not one of them, so the block is changed; read back
+// only, it would pass.
+$fromDb = static fn (): array => $api->redirectLines();
+$keptHt = (string) file_get_contents($siteDir . '/.htaccess');
+check(Security::siteState($siteDir, true, [], $fromDb)['state'] === 'ok', 'the security status with the database\'s lines: the block as written is WebGenEngine\'s');
+file_put_contents($siteDir . '/.htaccess', Htaccess::site(null, [...$api->redirectLines(), ['/fest/x.html', '/fest/access.html']]));
+check(Security::siteState($siteDir, true, [], $fromDb)['state'] === 'changed' && Security::siteState($siteDir, true, [])['state'] === 'ok', 'a 301 line the database does not have, added in the same form: a change against the database (read back alone, it passed)');
+file_put_contents($siteDir . '/.htaccess', Htaccess::site(null, array_slice($api->redirectLines(), 1)));
+check(Security::siteState($siteDir, true, [], $fromDb)['state'] === 'ok', 'a line the database has that the block lacks (the block not written since): not a change');
+file_put_contents($siteDir . '/.htaccess', $keptHt);
 [, , $out] = $sa->handle('GET', '/api/redirects', '', $cookies['chief']);
 check((json_decode($out, true)['siteBlock'] ?? null) === 'on', 'the list says the block is there');
 [$status] = $sa->handle('POST', '/api/redirects/delete', json_encode(['from' => ['/map.html']]), $cookies['chief']);

@@ -130,7 +130,18 @@ function wgi_main()
 function wgi_installed()
 {
     $htaccess = wgi_dir() . '/.htaccess';
-    return wgi_index_is_ours() && is_file($htaccess) && strpos((string) @file_get_contents($htaccess), '# BEGIN WebGenEngine') !== false;
+    return wgi_index_is_ours() && is_file($htaccess) && wgi_has_block((string) @file_get_contents($htaccess));
+}
+
+// Whether a .htaccess has WebGenEngine's block: its two marks each alone on their line (a CR before the
+// line's end at most), the end after the beginning. The rule of Htaccess::blockAt(), copied here as
+// this file runs alone; test-security.php gives both the same texts (security-status.md §4.8).
+function wgi_has_block($text)
+{
+    if (preg_match('/^# BEGIN WebGenEngine\r?$/m', $text, $begin, PREG_OFFSET_CAPTURE) !== 1) {
+        return false;
+    }
+    return preg_match('/^# END WebGenEngine\r?$/m', $text, $end, 0, $begin[0][1]) === 1;
 }
 
 function wgi_index_is_ours()
