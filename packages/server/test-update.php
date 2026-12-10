@@ -634,6 +634,19 @@ check(found($fx, $home, $public, $data) === [], 'the files check: the new versio
 [$code, , $err] = runPhp(["{$public}/index.php", '--cron']);
 $report = lastReport($data);
 check($code === 0 && ($report['update'] ?? null) === ['ok' => true, 'trial' => '0.1.1'] && (stateOf($data)['trial']['checked'] ?? null) === 'after', "the version on trial checks itself again: " . json_encode($report['update'] ?? null) . $err);
+// The files checked by cron itself (through the entry, with the keys written in the kit's code), the
+// new version running: nothing found; its signed manifest moved away: said (and put back).
+@unlink("{$data}/integrity.json");
+runPhp(["{$public}/index.php", '--cron']);
+$entryCheck = lastReport($data)['integrity'] ?? null;
+rename("{$program}/wge-update.json", "{$tmp}/manifest-aside.json");
+@unlink("{$data}/integrity.json");
+runPhp(["{$public}/index.php", '--cron']);
+$entryCheck2 = lastReport($data)['integrity'] ?? null;
+$entryFound = array_column(json_decode((string) file_get_contents("{$data}/integrity.json"), true)['findings'] ?? [], 'kind', 'path');
+rename("{$tmp}/manifest-aside.json", "{$program}/wge-update.json");
+check($entryCheck === ['findings' => 0] && $entryCheck2 === ['findings' => 1] && ($entryFound["versions/{$folder}/checksums.json"] ?? null) === 'list-broken',
+    'cron\'s own check of the files, through the entry: the new version by its signed list, nothing found; its manifest moved away, said: ' . json_encode([$entryCheck, $entryCheck2, $entryFound]));
 [$status, $body] = [0, ''];
 $stopWeb = serve(8792, "{$public}/index.php");
 [$status] = fetchFrom('http://127.0.0.1:8792/api/ping');
@@ -705,6 +718,9 @@ $state['trial']['since'] -= Updates::TRIAL_MS + 1000;
 put("{$data}/updates/state.json", json_encode($state));
 runPhp(["{$public}/index.php", '--cron']);
 check(!is_file("{$program2}/trial.json") && versionFolders($home) === array_values(array_filter([basename($program), basename($program2)])) && found($fx, $home, $public, $data) === [], 'kept: the two last versions stay, the kit as made too; the files check finds nothing: ' . json_encode(versionFolders($home)));
+@unlink("{$data}/integrity.json");
+runPhp(["{$public}/index.php", '--cron']);
+check((lastReport($data)['integrity'] ?? null) === ['findings' => 0], 'and cron\'s own check, through the entry, with the version before kept beside it: nothing found: ' . json_encode(lastReport($data)['integrity'] ?? null));
 // An admin goes back (weighty: the gate asks them to confirm who they are, part 10).
 $u = updatesFor($fx, $home, $public, $data);
 check($u->handle('POST', '/api/updates/rollback', '{"version":"0.1.1"}', 'admin')[1]['reason'] === 'changed', 'the version the admin saw only');
