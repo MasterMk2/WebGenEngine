@@ -600,7 +600,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       use(n);
       if (n.text !== '') add(T(n.text));
       const kids = n.kids.filter((k) => !offscreen(k));
-      if (n.text !== '' && kids.some((k) => textOf(k) !== '')) tell('words-order', area, 'guess', `「${shown(textOf(n))}」`, '文と、リンクや強調の並び順は測った結果に無いため、文を先にしました', '元のページと比べてください。', [n]);
+      if (n.text !== '' && kids.some((k) => textOf(k) !== '')) tell('words-order', area, 'guess', '文とリンクなどの並び順', '文と、その中のリンクや強調の並び順は測った結果に無いため、文を先にしました', '元のページと比べてください。', [n]);
       for (const k of kids) {
         if (k.tag === 'br') {
           use(k);
@@ -811,7 +811,7 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
       const laid = layout(n);
       if (n.text === '') return laid;
       // A box's own words beside its boxes: their order is not measured, so the words go first.
-      tell('words-order', area, 'guess', `「${shown(n.text)}」`, '文と、ほかの部品の並び順は測った結果に無いため、文を先にしました', '元のページと比べてください。', [n]);
+      tell('words-order', area, 'guess', '文とほかの部品の並び順', '箱の中の文と、ほかの部品の並び順は測った結果に無いため、文を先にしました', '元のページと比べてください。', [n]);
       return [E('Text', textProps(n), [T(n.text)]), ...laid];
     }
 

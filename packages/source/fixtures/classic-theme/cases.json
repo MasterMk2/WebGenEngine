@@ -269,7 +269,7 @@
         "menu-sub/header/skip: メニューの 2 段目: 「木の器」",
         "nav-narrow/header/guess: メニュー「ヘッダーのメニュー」のスマホ表示",
         "round-space/footer/round: フッターの上下の余白 20px → 中（16px）",
-        "words-order/footer/guess: 「© 北の工房 · Powered by WordPress」",
+        "words-order/footer/guess: 文とリンクなどの並び順",
         "front-posts/top/skip: トップページ"
       ]
     },
