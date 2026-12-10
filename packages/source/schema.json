@@ -26,7 +26,7 @@
     "fontSize": ["sm", "md", "lg"],
     "width": ["narrow", "normal", "wide"],
     "colorOptional": ["border", "muted", "notice", "notice-border", "alert", "marker"],
-    "decor": { "heading2": ["plain", "rule"], "shadow": ["soft", "none"], "header": ["static", "sticky"] },
+    "decor": { "heading2": ["plain", "rule", "band", "bar"], "heading3": ["plain", "rule", "bar"], "shadow": ["soft", "none"], "header": ["static", "sticky"] },
     "logo": ["lg", "md", "sm"]
   },
   "components": [

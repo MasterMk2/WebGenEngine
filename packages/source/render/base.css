@@ -446,6 +446,27 @@ h3.wge-heading { font-size: 1.125rem; }
 .wge-posts-categories-title { margin: 0 0 var(--wge-space-sm); font-size: 1rem; }
 .wge-posts-categories-list { display: flex; flex-wrap: wrap; gap: var(--wge-space-xs) var(--wge-space-sm); margin: 0; padding: 0; list-style: none; }
 .wge-posts-back { margin-block: var(--wge-space-lg) 0; }
+/* @decor heading2=band */
+/* The theme sets second-level headings on a light band of the main colour (rendering.md §4.1), on the
+   page's own ground only, as the line of "rule". In a post the band stands in place of the frame's
+   line under them, which weighs more (classic-theme-import.md §3.7.9). */
+:where(.wge-page, .wge-site-header, .wge-site-footer) h2.wge-heading:not(:is(.wge-bg-primary, .wge-bg-inverse, .wge-surface-card, .wge-surface-notice, .wge-surface-accent) *) { padding: 0.5rem 0.75rem; border-radius: var(--wge-radius); background: color-mix(in srgb, var(--wge-color-primary) 8%, var(--wge-color-background)); }
+.wge-post-head ~ .wge-section:not(.wge-bg-primary, .wge-bg-inverse) h2.wge-heading { border-block-end: 0; color: inherit; }
+/* @end */
+/* @decor heading2=bar */
+/* The theme sets second-level headings apart by a line of the main colour on their start side, on the
+   page's own ground only; in a post, in place of the frame's line under them. */
+:where(.wge-page, .wge-site-header, .wge-site-footer) h2.wge-heading:not(:is(.wge-bg-primary, .wge-bg-inverse, .wge-surface-card, .wge-surface-notice, .wge-surface-accent) *) { padding-inline-start: 0.75rem; border-inline-start: 4px solid var(--wge-color-primary); }
+.wge-post-head ~ .wge-section:not(.wge-bg-primary, .wge-bg-inverse) h2.wge-heading { padding-block-end: 0; border-block-end: 0; color: inherit; }
+/* @end */
+/* @decor heading3=rule */
+/* Third-level headings over a thin line of the main colour, on the page's own ground only. */
+:where(.wge-page, .wge-site-header, .wge-site-footer) h3.wge-heading:not(:is(.wge-bg-primary, .wge-bg-inverse, .wge-surface-card, .wge-surface-notice, .wge-surface-accent) *) { padding-block-end: 0.375rem; border-block-end: 1px solid var(--wge-color-primary); }
+/* @end */
+/* @decor heading3=bar */
+/* Third-level headings with a narrower line of the main colour on their start side. */
+:where(.wge-page, .wge-site-header, .wge-site-footer) h3.wge-heading:not(:is(.wge-bg-primary, .wge-bg-inverse, .wge-surface-card, .wge-surface-notice, .wge-surface-accent) *) { padding-inline-start: 0.625rem; border-inline-start: 3px solid var(--wge-color-primary); }
+/* @end */
 
 @media (min-width: 40rem) {
   .wge-post-pager { grid-template-columns: repeat(2, minmax(0, 1fr)); }

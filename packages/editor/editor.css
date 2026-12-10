@@ -961,6 +961,10 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .palette-tick input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .palette-tick label { display: flex; align-items: center; min-height: 32px; cursor: pointer; }
 .palette-tick .posts-hint { grid-column: 2; font-size: 12px; }
+/* A heading's look, chosen from its values (theme decor heading2, heading3). */
+.palette-choice { margin-block-end: 4px; }
+.palette-choice > label { font-weight: 400; }
+.palette-choice .posts-hint { font-size: 12px; }
 .palette-side { display: grid; gap: 12px; min-width: 0; }
 .palette-sample { display: grid; gap: 4px; margin: 0; min-width: 0; }
 .palette-sample figcaption { color: var(--muted); font-size: 13px; font-weight: 600; }
