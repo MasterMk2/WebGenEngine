@@ -699,12 +699,16 @@ async function showDesignLink() {
 }
 
 // The way in to taking a WordPress export in: shown when it is given (admins on their own; refused or
-// no answer: hidden, and nothing said, as the design's).
+// no answer: hidden, and nothing said, as the design's). The old addresses sent on (redirects.md §5)
+// are given to the same admins on their own, beside it (their list may be long: not asked for here).
 async function showImportLink() {
   try {
     const res = await fetch('../api/import', { cache: 'no-store' });
     const data = await res.json().catch(() => null);
-    if (data?.wge === 1 && data.ok === true) $('import-link').hidden = false;
+    if (data?.wge === 1 && data.ok === true) {
+      $('import-link').hidden = false;
+      $('redirects-link').hidden = false;
+    }
   } catch {
     // No answer: it stays hidden.
   }

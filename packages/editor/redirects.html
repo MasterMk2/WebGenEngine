@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>アドレスの転送 – WebGenEngine</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body class="posts-body">
+<header class="toolbar">
+  <strong class="brand">WebGenEngine</strong>
+  <span class="page-name">アドレスの転送</span>
+  <div class="group end">
+    <a class="link" href="posts.html">‹ 一覧に戻る</a>
+  </div>
+</header>
+<!-- The old addresses sent on (docs/design/redirects.md §5): listed with where each goes now and
+     whether it is sent on; deleted by admins (the server refuses others). -->
+<main class="posts">
+  <section aria-labelledby="redirects-title">
+    <h1 id="redirects-title">アドレスの転送</h1>
+    <p class="posts-hint">前のアドレスを開いた人を、今のページへ移動させます。WordPress からインポートした記事・ページ・カテゴリー・タグの前のアドレスと、公開中のページのアドレスを変更したときの前のアドレスが、ここに追加されます。転送先を公開している間だけ転送します。</p>
+    <p class="posts-hint">サーバーの設定で転送するほか、前のアドレスに移動用の小さなページ（案内ページ）を置きます。サーバーの設定が効かないサーバーでも、案内ページで移動します（詳細: .htaccess の 301 リダイレクト）。</p>
+  </section>
+  <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
+  <section class="redirect-section" id="list-section" aria-labelledby="list-title" hidden>
+    <h2 id="list-title">転送一覧</h2>
+    <ul class="wpi-summary" id="summary"></ul>
+    <div class="post-filter" id="filter">
+      <span class="post-filter-pick">
+        <label for="filter-state">表示</label>
+        <select id="filter-state"></select>
+      </span>
+      <span class="post-filter-pick">
+        <label for="filter-text">アドレスで絞り込み</label>
+        <input id="filter-text" type="search" autocomplete="off" spellcheck="false" aria-describedby="shown">
+      </span>
+      <span class="post-meta" id="shown" aria-live="polite"></span>
+    </div>
+    <ul class="post-list redirect-list" id="list" aria-labelledby="list-title"></ul>
+    <p class="redirect-more"><button type="button" id="more" hidden>さらに表示</button></p>
+  </section>
+</main>
+<script type="module" src="redirects.mjs"></script>
+</body>
+</html>

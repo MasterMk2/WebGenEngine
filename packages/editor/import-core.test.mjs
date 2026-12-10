@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   KIND_LABELS, addressRows, detailLine, editorHref, fileProblem, groupNotes, hasWork, imageRows, imagesOf, itemMeta, madeItems, nextSteps, otherItems,
-  othersLines, refusalWords, runLabel, sizeLabel, statusWord, summaryLines, termLines, typeWord,
+  othersLines, refusalWords, runLabel, sizeLabel, statusWord, summaryLines, termLines, typeWord, redirectLines, addressHint,
 } from './import-core.mjs';
 
 // A report in the server's shape (WpImport.php, wp-import.md §5), made up.
@@ -164,4 +164,24 @@ test('categories and tags only the posts use are made: the rest, levels and the 
   assert.ok(lines.includes('階層が 10 段を超える 1 個は、一番上の階層に作成しました。'));
   assert.ok(lines.includes('作成できなかったもの 50 個：記事10のタグ0（1 回のインポートで作成するのは、それぞれ 500 個まで） ほか 49 個'));
   assert.equal(KIND_LABELS['unread-block'], 'ブロックの区切り（読めない所）');
+});
+
+test('the redirects of the old addresses (redirects.md §2): made, made before, by a page only, none, past the limit', () => {
+  const r = { made: 7, kept: 2, pageOnly: 3, none: 2, full: 1 };
+  assert.deepEqual(redirectLines(r, false), [
+    '前のアドレスからの転送を 7 件作成します。転送先を公開すると、転送が始まります。',
+    '前のアドレスからの転送 2 件は、前のインポートで作成済みです。',
+    '転送のうち 3 件は、日本語などを含むアドレスのためサーバーの設定に書けず、案内ページだけで転送します。',
+    '「?」を含むアドレス（?p=12 など）と、別のサイトのアドレス 2 件は、転送できません。',
+    '転送は 10,000 件までのため、1 件は作成できません。',
+  ]);
+  assert.equal(redirectLines(r, true)[0], '前のアドレスからの転送を 7 件作成しました。転送先を公開すると、転送が始まります。');
+  assert.deepEqual(redirectLines({ made: 0, kept: 0, pageOnly: 0, none: 0, full: 0 }, true), []);
+  // A report of before (or of a site that keeps none): nothing said, and the old advice stays.
+  assert.deepEqual(redirectLines(undefined, true), []);
+  assert.match(addressHint(report), /サーバーで設定してください/);
+  assert.match(nextSteps(report)[2], /サーバーで設定/);
+  const withRedirects = { ...report, redirects: r };
+  assert.match(addressHint(withRedirects), /転送を作成しました/);
+  assert.ok(nextSteps(withRedirects).some((s) => s.includes('「アドレスの転送」の画面')) && !nextSteps(withRedirects).some((s) => s.includes('サーバーで設定')));
 });
