@@ -1,14 +1,15 @@
 #!/bin/sh
-# Runs test.php, test-standalone.php, test-operations.php, test-forms.php, test-design.php, test-editions.php, test-switch.php, test-editions-admin.php, test-edition-visibility.php, test-notfound.php, test-analytics.php, test-taxonomy.php, test-media.php, test-security.php, test-mail.php, test-wp-import.php, test-zip.php, test-site-source.php and test-passkeys.php in Docker for each supported PHP version (D7).
+# Runs test.php, test-standalone.php, test-operations.php, test-forms.php, test-design.php, test-editions.php, test-switch.php, test-editions-admin.php, test-edition-visibility.php, test-notfound.php, test-analytics.php, test-taxonomy.php, test-media.php, test-security.php, test-mail.php, test-wp-import.php, test-zip.php, test-site-source.php, test-passkeys.php and test-update.php in Docker for each supported PHP version (D7).
 # Usage: sh server/test-docker.sh [image ...]   (default: php:8.3-apache php:8.5-cli-alpine)
 set -eu
 cd "$(dirname "$0")/.."
 status=0
 [ $# -gt 0 ] || set -- php:8.3-apache php:8.5-cli-alpine
 # --pull never: a missing image is an error here, never a download.
+# tools/ beside packages/: the update tests build kits and releases with tools/build-rental.php and build-update.php.
 for image in "$@"; do
-  for test in test.php test-standalone.php test-operations.php test-forms.php test-design.php test-editions.php test-switch.php test-editions-admin.php test-edition-visibility.php test-notfound.php test-analytics.php test-taxonomy.php test-media.php test-security.php test-mail.php test-wp-import.php test-zip.php test-site-source.php test-passkeys.php; do
-    docker run --rm --pull never -v "$PWD":/w/packages:ro -w /w "$image" \
+  for test in test.php test-standalone.php test-operations.php test-forms.php test-design.php test-editions.php test-switch.php test-editions-admin.php test-edition-visibility.php test-notfound.php test-analytics.php test-taxonomy.php test-media.php test-security.php test-mail.php test-wp-import.php test-zip.php test-site-source.php test-passkeys.php test-update.php; do
+    docker run --rm --pull never -v "$PWD":/w/packages:ro -v "$PWD/../tools":/w/tools:ro -w /w "$image" \
       php -d error_reporting=-1 -d display_errors=1 "packages/server/$test" || status=1
   done
 done

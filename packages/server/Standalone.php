@@ -17,7 +17,7 @@ final class Standalone
     /** A page's id, as Api reads it. */
     private const PAGE = '[a-z0-9][a-z0-9-]{0,63}';
     /** A backup's id, as Backups::ID (written out: the table is read where Backups.php is not loaded). */
-    private const BACKUP = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore)(?:-[2-9])?';
+    private const BACKUP = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore|update)(?:-[2-9])?';
 
     /**
      * A contact form on the published site sends here (Forms.php, forms.md §3). Anyone may: it is a
@@ -135,6 +135,10 @@ final class Standalone
         ['POST', '#^/api/account/passkeys(?:/begin|/\d{1,9}/delete)?$#D', 'signed-in'],
         // An admin takes someone's passkeys off, the second step staying (passkey.md §2.8).
         ['POST', '#^/api/users/' . Accounts::NAME . '/passkeys$#D', 'admin'],
+        // WebGenEngine's own updates (Updates.php, updates.md §9): seen and looked for by admins;
+        // switching to a version and back asks the admin to confirm who they are, as §10.6.
+        ['GET', '#^/api/updates$#D', 'admin'],
+        ['POST', '#^/api/updates/(?:check|apply|rollback)$#D', 'admin'],
     ];
 
     /**
@@ -278,6 +282,8 @@ final class Standalone
         private readonly ?Notices $notices = null,
         /** Signing in with a passkey, and one's own (passkey.md); null: those ways are not here */
         private readonly ?Passkeys $passkeys = null,
+        /** WebGenEngine's own updates (updates.md); null: those ways answer 404 */
+        private readonly ?Updates $updates = null,
     ) {
         if ($origins === [] || self::origins(implode(',', $origins)) !== $origins) {
             throw new \InvalidArgumentException('origins must be as Standalone::origins() gives them');
@@ -633,6 +639,22 @@ final class Standalone
                 return self::failed('reauth', 403);
             }
             [$status, $reply] = $this->security->handle($method, $target, $body, (string) $account['name']);
+            return self::json($status, $reply);
+        }
+        // WebGenEngine's own updates (updates.md §9): switching to a version and back are weighty (§10.6).
+        if ($target === '/api/updates' || str_starts_with($target, '/api/updates/')) {
+            if ($this->updates === null) {
+                return self::json(404, ['ok' => false, 'reason' => 'not-found']);
+            }
+            if (in_array($target, ['/api/updates/apply', '/api/updates/rollback'], true) && !$this->accounts->identityConfirmed((string) $token)) {
+                return self::failed('reauth', 403);
+            }
+            try {
+                [$status, $reply] = $this->updates->handle($method, $target, $body, (string) $account['name']);
+            } catch (\Throwable $e) {
+                error_log('wge: updates: ' . get_class($e) . ': ' . $e->getMessage());
+                return self::json(500, ['ok' => false, 'reason' => 'failed']);
+            }
             return self::json($status, $reply);
         }
         if (str_starts_with($target, '/api/')) {

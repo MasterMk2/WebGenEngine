@@ -448,7 +448,7 @@ foreach ($ways as [$method, $target, $body, $allowed]) {
     }
 }
 // The table writes out a backup's id (Backups.php is not loaded where it is read): the two agree.
-foreach (['20261202-030000-auto', '20261202-030000-manual-2', '20261202-030000-restore-9'] as $id) {
+foreach (['20261202-030000-auto', '20261202-030000-manual-2', '20261202-030000-restore-9', '20261211-030000-update'] as $id) {
     check(preg_match('/^' . Backups::ID . '$/D', $id) === 1 && Standalone::routeOf('POST', "/api/backups/{$id}/restore") !== null, "a backup's id {$id} is one, in Backups and in the table");
 }
 foreach (['20261202-030000-other', '20261202-030000-auto-1', '2026120-030000-auto'] as $id) {

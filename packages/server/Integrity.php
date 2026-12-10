@@ -27,6 +27,13 @@ final class Integrity
     public const QUARANTINE = 'quarantine';
     /** Files of the WebGenEngine folder the operator writes: neither compared nor taken for strangers. */
     public const OPERATOR = ['settings.php'];
+    /**
+     * The program folders an update unpacked, in the WebGenEngine folder (Updates.php, updates.md §4):
+     * versions/<version>-<random>/, each with its own list, compared with it.
+     */
+    public const VERSIONS = 'versions';
+    /** A version folder's files that are not the program's: its list, its signed manifest, and the update's own. */
+    public const VERSION_FILES = ['checksums.json', 'wge-update.json', 'before.json', 'trial.json', 'failed.json'];
     /** Entries looked at, at most, in each place (the public folder first, then the data folder, then the WebGenEngine folder). */
     public const LOOK_AT = 20_000;
     /** Names looked at, at most, in the folders whose every name has a known shape (the backups' pictures, the quarantine). */
@@ -92,6 +99,18 @@ final class Integrity
         private readonly int $lookAt = self::LOOK_AT,
         /** The database (TABLE); null keeps nothing there (the tests of the files alone) */
         private readonly ?\PDO $db = null,
+        /**
+         * The program running (WGE_HOME) when an update made it a version folder of the WebGenEngine
+         * folder: its list is the one checked with. Null: the WebGenEngine folder itself, as made.
+         */
+        private readonly ?string $program = null,
+        /**
+         * Whether a version folder's list is the one its signed manifest names (Updates::listSigned):
+         * null when it has none (security-status.md §10 the 2). Null here: not asked.
+         *
+         * @var (\Closure(string, string): ?bool)|null
+         */
+        private readonly ?\Closure $signed = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -369,7 +388,13 @@ final class Integrity
     /** Whether this place has a list to check with. */
     public function hasList(): bool
     {
-        return is_file($this->home . '/' . self::LIST_FILE);
+        return is_file($this->listFile());
+    }
+
+    /** The list checked with: the program's running (a version folder's, after an update), else the WebGenEngine folder's. */
+    private function listFile(): string
+    {
+        return ($this->program ?? $this->home) . '/' . self::LIST_FILE;
     }
 
     /** The last check's result as kept, or null (none, or one that cannot be read). */
@@ -389,7 +414,8 @@ final class Integrity
     public function check(string $by): array
     {
         $before = $this->latest();
-        $listFile = $this->home . '/' . self::LIST_FILE;
+        $listFile = $this->listFile();
+        $listRel = $this->programPrefix() . self::LIST_FILE;
         if (!file_exists($listFile) && !is_link($listFile)) {
             // A list that was checked with before and is gone now: taking it away must not stop the
             // checks, nor taking away the last result with it (the database remembers too).
@@ -397,16 +423,21 @@ final class Integrity
             if ($seen === null && !file_exists($this->data . '/' . self::STATE_FILE)) {
                 return ['state' => 'none'];
             }
-            return $this->keep($by, $before, $seen ?? '', null, 0, [$this->finding('home', self::LIST_FILE, 'list-missing')]);
+            return $this->keep($by, $before, $seen ?? '', null, 0, [$this->finding('home', $listRel, 'list-missing')]);
         }
         $text = self::readSmall($listFile, self::READ_STATE);
         $list = $text === null ? null : self::readList($text);
         if ($list === null) {
-            return $this->keep($by, $before, $text === null ? '' : hash('sha256', $text), null, 0, [$this->finding('home', self::LIST_FILE, 'list-broken')]);
+            return $this->keep($by, $before, $text === null ? '' : hash('sha256', $text), null, 0, [$this->finding('home', $listRel, 'list-broken')]);
         }
         $listHash = hash('sha256', (string) $text);
         $this->remember($listHash);
-        return $this->keep($by, $before, $listHash, $list['made'], ...$this->scan($list));
+        [$known, $findings] = $this->scan($list);
+        // A list an update brought: the one its signed manifest names, or said not to be (updates.md §7).
+        if ($this->signed !== null && ($this->signed)($this->program ?? $this->home, (string) $text) === false) {
+            array_unshift($findings, $this->finding('home', $listRel, 'list-broken', 'signature'));
+        }
+        return $this->keep($by, $before, $listHash, $list['made'], $known, $findings);
     }
 
     /**
@@ -418,7 +449,7 @@ final class Integrity
     public function recent(int $maxAgeMs, string $by): array
     {
         $latest = $this->latest();
-        $text = $this->hasList() ? self::readSmall($this->home . '/' . self::LIST_FILE, self::READ_STATE) : null;
+        $text = $this->hasList() ? self::readSmall($this->listFile(), self::READ_STATE) : null;
         $now = ($this->now)();
         if ($latest !== null && $text !== null && ($latest['list'] ?? null) === hash('sha256', $text) && $latest['at'] <= $now && $now - $latest['at'] < $maxAgeMs) {
             return ['state' => 'checked'] + $latest;
@@ -477,9 +508,14 @@ final class Integrity
                 }
             }
         }
+        // Every program folder of the WebGenEngine folder, each by its own list (updates.md §7).
+        [$homeList, $listsBroken] = $this->homeList($list);
+        foreach ($listsBroken as $rel) {
+            $this->add($findings, $this->finding('home', $rel, 'list-broken'));
+        }
         // The data folder: the people's files are not looked at; only what could run, or change what
         // is refused there. The quarantine and the backups' pictures have names of a known shape.
-        $dataListed = $this->inside($this->data, $this->home) && isset($list['home'][$this->relative($this->home, $this->data) . '/.htaccess']);
+        $dataListed = $this->inside($this->data, $this->home) && isset($homeList[$this->relative($this->home, $this->data) . '/.htaccess']);
         foreach ($this->walk('data', $this->data, array_filter([$this->site]), [self::QUARANTINE, 'backups/media']) as [$rel, $type]) {
             if ($rel === '.htaccess') {
                 // On the list (the data folder in the WebGenEngine folder): compared with it above.
@@ -509,7 +545,7 @@ final class Integrity
             }
         }
         // The WebGenEngine folder: every file listed, compared; any other file is a stranger.
-        foreach ($list['home'] as $rel => $sha) {
+        foreach ($homeList as $rel => $sha) {
             $known++;
             $state = $this->compare($this->home . '/' . $rel, $sha, 'file');
             if ($state !== 'same') {
@@ -517,7 +553,7 @@ final class Integrity
             }
         }
         foreach ($this->walk('home', $this->home, array_filter([$this->data, $this->site])) as [$rel, $type]) {
-            if (isset($list['home'][$rel]) || $rel === self::LIST_FILE || in_array($rel, self::OPERATOR, true)) {
+            if (isset($homeList[$rel]) || $rel === self::LIST_FILE || in_array($rel, self::OPERATOR, true) || self::versionFile($rel)) {
                 continue;
             }
             $name = basename($rel);
@@ -577,7 +613,7 @@ final class Integrity
             return ['ok' => false, 'reason' => 'no-list'];
         }
         return $this->locked(function () use ($id, $actor): array {
-            $text = self::readSmall($this->home . '/' . self::LIST_FILE, self::READ_STATE);
+            $text = self::readSmall($this->listFile(), self::READ_STATE);
             $list = $text === null ? null : self::readList($text);
             $found = null;
             foreach ($list === null ? [] : $this->scan($list)[1] as $f) {
@@ -721,6 +757,75 @@ final class Integrity
     public static function readText(string $file): ?string
     {
         return self::readSmall($file, self::READ_TEXT);
+    }
+
+    /** A list's text read as the check reads it (an update checks a package's with it), or null. */
+    public static function listOf(string $text): ?array
+    {
+        return self::readList($text);
+    }
+
+    // ------------------------------------------------------------ the program folders an update keeps (updates.md §7)
+
+    /** The running program's path in the WebGenEngine folder, with its "/": "" for the folder itself, else "versions/<name>/". */
+    private function programPrefix(): string
+    {
+        if ($this->program === null || !$this->inside($this->program, $this->home)) {
+            return '';
+        }
+        return $this->relative($this->home, $this->program) . '/';
+    }
+
+    /**
+     * Every program file of the WebGenEngine folder by its path from it, and the lists that could not
+     * be read: the running program's by $list; the others kept there, each by its own list (the folder
+     * as made, by its checksums.json; each other version folder, by its own). A version folder whose
+     * list is missing or broken is said so, and its files are strangers.
+     *
+     * @return array{0: array<string, string>, 1: list<string>}
+     */
+    private function homeList(array $list): array
+    {
+        $prefix = $this->programPrefix();
+        $files = [];
+        foreach ($list['home'] as $rel => $sha) {
+            $files[$prefix . $rel] = $sha;
+        }
+        $broken = [];
+        $others = [];
+        if ($prefix !== '') {
+            $others[''] = $this->home . '/' . self::LIST_FILE;
+        }
+        $versions = $this->home . '/' . self::VERSIONS;
+        foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {
+            $rel = self::VERSIONS . '/' . $name . '/';
+            if ($name !== '.' && $name !== '..' && $rel !== $prefix && !is_link($versions . '/' . $name) && is_dir($versions . '/' . $name)) {
+                $others[$rel] = $versions . '/' . $name . '/' . self::LIST_FILE;
+            }
+        }
+        foreach ($others as $rel => $file) {
+            if ($rel === '' && !file_exists($file) && !is_link($file)) {
+                // The folder as made, its list taken away after an update: its files are strangers.
+                continue;
+            }
+            $text = self::readSmall($file, self::READ_STATE);
+            $other = $text === null ? null : self::readList($text);
+            if ($other === null) {
+                $broken[] = $rel . self::LIST_FILE;
+                continue;
+            }
+            foreach ($other['home'] as $path => $sha) {
+                $files[$rel . $path] ??= $sha;
+            }
+        }
+        return [$files, $broken];
+    }
+
+    /** Whether a path of the WebGenEngine folder is one of a version folder's own files (VERSION_FILES). */
+    private static function versionFile(string $rel): bool
+    {
+        $parts = explode('/', $rel);
+        return count($parts) === 3 && $parts[0] === self::VERSIONS && in_array($parts[2], self::VERSION_FILES, true);
     }
 
     /**

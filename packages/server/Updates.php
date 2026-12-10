@@ -1,0 +1,1294 @@
+<?php
+// WebGenEngine updating itself on a rental server (docs/design/updates.md, requirements R6 and §5).
+// A release's signed manifest is fetched (or taken from the data folder's inbox, where a server
+// cannot fetch), its Ed25519 signature checked (PHP's sodium, else the pure PHP implementation that
+// comes with WebGenEngine, packages/sodium-compat), and the package it names fetched and checked
+// against it: its SHA-256, then every file against the package's list, which the manifest names by
+// its SHA-256 too. The package is unpacked beside the program running, as a folder of its own in
+// WebGenEngine's folder (versions/<version>-<random>/); settings.php and the data stay where they
+// are, and the program running is never written over. A backup is taken, the new version is tried
+// in a PHP process of its own (it loads, opens a copy of the data and writes the site's pages into a
+// folder of the check's own), and then index.php's one line naming the program is written again
+// (another file, renamed over it). The version before stays: while the new one is on trial, a fatal
+// error of its own puts index.php back as it was (the guard in index.php), and so does its trial in
+// cron failing. Nothing is fetched while there is no release key (KEYS): the updates are "not ready".
+
+declare(strict_types=1);
+
+namespace WebGenEngine\Server;
+
+final class Updates
+{
+    /** This version of WebGenEngine. tools/build-rental.php --version= writes a release's here. */
+    public const VERSION = '0.1.0';
+    /**
+     * The release keys an update must be signed with: their names and Ed25519 public keys (base64).
+     * Empty until the owner makes the release key (updates.md §10): then the updates are not ready,
+     * and nothing is fetched. Two or more may be here while one key replaces another.
+     */
+    public const KEYS = [];
+    /** Where the releases are (GitHub's, MasterMk2/WebGenEngine). */
+    public const SOURCE = 'https://github.com/MasterMk2/WebGenEngine/releases';
+    /** The signed manifest: a release's asset, and its copy in the data folder and in each version folder. */
+    public const MANIFEST = 'wge-update.json';
+    /** What each signature is of, before the manifest's bytes: no signature made for something else is taken. */
+    public const CONTEXT = "WebGenEngine update manifest v1\n";
+    /** settings.php's autoUpdate: patch releases by themselves (the default), all, only when an admin says, or never. */
+    public const POLICIES = ['patch', 'all', 'manual', 'off'];
+    /** The updates' own folder, in the data folder. */
+    public const DIR = 'updates';
+    /** How often cron looks for a new version. */
+    public const CHECK_EVERY_MS = 86_400_000;
+    /** How long a new version is on trial at least (its first cron run checks it again). */
+    public const TRIAL_MS = 10 * 60_000;
+    /** A failure that may pass (the network, a lock) is tried again after this long. */
+    public const RETRY_MS = 3_600_000;
+    /** The last successful check older than this is said on the security status. */
+    public const STALE_MS = 7 * 86_400_000;
+    /** The signed manifest's bytes at most. */
+    public const MANIFEST_BYTES = 65_536;
+    /** Events kept in the history. */
+    public const HISTORY = 30;
+    /** A self-check stopped after this long. */
+    public const SELF_CHECK_SECONDS = 300;
+    /** A version folder's name. */
+    public const FOLDER = '/^(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})-[0-9a-f]{8}$/D';
+
+    private const VERSION_RE = '/^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$/D';
+    /** index.php's one line naming the program, as Integrity reads it (security-status.md §4.1). */
+    private const HOME_LINE = '/^\$home = (__DIR__ \. )?\'([A-Za-z0-9._\/~-]*)\';$/m';
+    private const STATE = 'state.json';
+    private const LOCK = '.lock';
+    private const INBOX = 'inbox';
+    /** The pure PHP Ed25519 (sodium_compat's), in the order they need each other. */
+    private const COMPAT = ['SodiumException.php', 'Compat.php', 'Core/Util.php', 'Core/Curve25519/Fe.php', 'Core/Curve25519/Ge/P1p1.php', 'Core/Curve25519/Ge/P2.php',
+        'Core/Curve25519/Ge/P3.php', 'Core/Curve25519/Ge/Precomp.php', 'Core/Curve25519/Ge/Cached.php', 'Core/Curve25519/H.php', 'Core/Curve25519.php', 'Core/Ed25519.php'];
+    /** Why an update stopped, when it may pass by itself: tried again later. Any other reason marks the version failed. */
+    private const PASSING = ['network', 'http', 'no-http', 'busy', 'write', 'backup', 'disk'];
+
+    /** @var \Closure(): int */
+    private \Closure $now;
+
+    public function __construct(
+        /** WebGenEngine's folder: settings.php, the data by default, and the versions kept */
+        private readonly string $kit,
+        /** The program running (WGE_HOME): the kit itself as it was made, or one of its versions */
+        private readonly string $program,
+        /** The index.php that names the program (the editor's public folder's); null when not known */
+        private readonly ?string $index,
+        /** The data folder */
+        private readonly string $data,
+        /** One of POLICIES */
+        private readonly string $policy = 'patch',
+        /** @var array<string, string> the release keys (the tests give their own) */
+        private readonly array $keys = self::KEYS,
+        /** Where the releases are; http:// only for this computer (the tests) */
+        private readonly string $source = self::SOURCE,
+        ?\Closure $now = null,
+        /** The backups: one is taken before a version is switched to, and the self-check opens it */
+        private readonly ?Backups $backups = null,
+        /** The PHP program a version is tried with (PHP_BINARY from the command line); null: not tried (the web) */
+        private readonly ?string $php = null,
+        /** The version running: VERSION (the tests give another) */
+        private readonly string $version = self::VERSION,
+        /** Whether PHP's sodium checks signatures: null when it is there; false the bundled implementation (the tests) */
+        private readonly ?bool $native = null,
+        /** How to fetch: "curl", "stream", or null for cURL when it is there (the tests try both) */
+        private readonly ?string $http = null,
+        /** The web's PHP version, when known (the screen notes it): a version needing more is not switched to */
+        private readonly ?string $webPhp = null,
+    ) {
+        if (!in_array($policy, self::POLICIES, true)) {
+            throw new \InvalidArgumentException('policy: ' . $policy);
+        }
+        $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
+    }
+
+    // ------------------------------------------------------------ signatures
+
+    /**
+     * Whether $sig is $key's Ed25519 signature of $message: with PHP's sodium where it is (and
+     * $native allows), else with the pure PHP implementation that comes with WebGenEngine. A
+     * signature or key of a wrong shape is simply not good.
+     */
+    public static function verify(string $sig, string $message, string $key, ?bool $native = null): bool
+    {
+        if (strlen($sig) !== 64 || strlen($key) !== 32) {
+            return false;
+        }
+        $native = ($native ?? true) && function_exists('sodium_crypto_sign_verify_detached');
+        try {
+            if ($native) {
+                return sodium_crypto_sign_verify_detached($sig, $message, $key);
+            }
+            self::loadCompat();
+            return \ParagonIE_Sodium_Core_Ed25519::verify_detached($sig, $message, $key);
+        } catch (\Throwable) {
+            // SodiumException: a point not on the curve, a signature of too small an order, …
+            return false;
+        }
+    }
+
+    /** sodium_compat's Ed25519, only the files it needs (updates.md §3). */
+    public static function loadCompat(): void
+    {
+        if (class_exists('ParagonIE_Sodium_Core_Ed25519', false)) {
+            return;
+        }
+        foreach (self::COMPAT as $file) {
+            require_once dirname(__DIR__) . '/sodium-compat/src/' . $file;
+        }
+    }
+
+    /**
+     * The manifest in a signed file, once one of its signatures is found good with one of $keys:
+     * [manifest (with the key's name), null], or [null, why]: "not-ready" (no keys), "manifest-broken",
+     * "signature". Only the signed file's outside is read before a signature is found good.
+     *
+     * @param array<string, string> $keys
+     * @return array{0: array<string, mixed>|null, 1: string|null}
+     */
+    public static function open(string $signed, array $keys, ?bool $native = null): array
+    {
+        if ($keys === []) {
+            return [null, 'not-ready'];
+        }
+        if (strlen($signed) > self::MANIFEST_BYTES) {
+            return [null, 'manifest-broken'];
+        }
+        $outer = json_decode($signed, true);
+        if (!is_array($outer) || ($outer['wge'] ?? null) !== 'update-signed' || ($outer['v'] ?? null) !== 1 || !is_string($outer['manifest'] ?? null)
+            || !is_array($outer['signatures'] ?? null) || !array_is_list($outer['signatures']) || count($outer['signatures']) > 8) {
+            return [null, 'manifest-broken'];
+        }
+        $good = null;
+        foreach ($outer['signatures'] as $s) {
+            if (!is_array($s) || !is_string($s['key'] ?? null) || !is_string($s['sig'] ?? null)) {
+                return [null, 'manifest-broken'];
+            }
+            $public = isset($keys[$s['key']]) ? base64_decode($keys[$s['key']], true) : false;
+            $sig = base64_decode($s['sig'], true);
+            if ($public !== false && $sig !== false && self::verify($sig, self::CONTEXT . $outer['manifest'], $public, $native)) {
+                $good = $s['key'];
+                break;
+            }
+        }
+        if ($good === null) {
+            return [null, 'signature'];
+        }
+        $manifest = self::manifestOf($outer['manifest']);
+        return $manifest === null ? [null, 'manifest-broken'] : [$manifest + ['key' => $good], null];
+    }
+
+    /** A manifest's values, each as this version reads it; null when one is missing or of another shape. */
+    private static function manifestOf(string $text): ?array
+    {
+        $m = json_decode($text, true);
+        if (!is_array($m) || ($m['wge'] ?? null) !== 'update' || ($m['v'] ?? null) !== 1) {
+            return null;
+        }
+        $version = $m['version'] ?? null;
+        if (!is_string($version) || preg_match(self::VERSION_RE, $version) !== 1 || ($m['package'] ?? null) !== self::packageName($version)
+            || !is_string($m['sha256'] ?? null) || preg_match('/^[0-9a-f]{64}$/D', $m['sha256']) !== 1
+            || !is_string($m['checksums'] ?? null) || preg_match('/^[0-9a-f]{64}$/D', $m['checksums']) !== 1
+            || !is_int($m['bytes'] ?? null) || $m['bytes'] < 1 || $m['bytes'] > Zip::LIMITS['bytes']
+            || !is_string($m['minPhp'] ?? null) || preg_match('/^[0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,3})?$/D', $m['minPhp']) !== 1
+            || !is_string($m['made'] ?? null) || preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/D', $m['made']) !== 1
+            || !is_bool($m['security'] ?? false)) {
+            return null;
+        }
+        return ['version' => $version, 'package' => $m['package'], 'sha256' => $m['sha256'], 'checksums' => $m['checksums'], 'bytes' => $m['bytes'],
+            'minPhp' => $m['minPhp'], 'made' => $m['made'], 'security' => (bool) ($m['security'] ?? false)];
+    }
+
+    /** A release's package, by its version. */
+    public static function packageName(string $version): string
+    {
+        return 'wge-update-' . $version . '.zip';
+    }
+
+    /**
+     * Whether a version folder's list is the one its signed manifest names (security-status.md §10
+     * the 2): null where the folder has no manifest (a kit as made, never updated), else true or false.
+     *
+     * @param array<string, string> $keys
+     */
+    public static function listSigned(string $folder, string $list, array $keys, ?bool $native = null): ?bool
+    {
+        $file = $folder . '/' . self::MANIFEST;
+        if (!file_exists($file) && !is_link($file)) {
+            return null;
+        }
+        $signed = Integrity::readText($file);
+        [$manifest] = $signed === null ? [null] : self::open($signed, $keys, $native);
+        return $manifest !== null && hash_equals($manifest['checksums'], hash('sha256', $list));
+    }
+
+    /**
+     * The constants of this file with a release's (or a test kit's) values: the version, the keys
+     * and where the releases are. Each line must be there once, as written above.
+     *
+     * @param array<string, string>|null $keys
+     */
+    public static function stamp(string $code, ?string $version, ?array $keys, ?string $source): string
+    {
+        $lines = [
+            '/^    public const VERSION = \'[^\'\n]*\';$/m' => $version === null ? null : '    public const VERSION = ' . var_export($version, true) . ';',
+            '/^    public const KEYS = \[[^\n]*\];$/m' => $keys === null ? null : '    public const KEYS = [' . implode(', ', array_map(static fn (string $k, string $v): string => var_export($k, true) . ' => ' . var_export($v, true), array_keys($keys), $keys)) . '];',
+            '/^    public const SOURCE = \'[^\'\n]*\';$/m' => $source === null ? null : '    public const SOURCE = ' . var_export($source, true) . ';',
+        ];
+        foreach ($lines as $pattern => $line) {
+            if ($line === null) {
+                continue;
+            }
+            if (preg_match_all($pattern, $code) !== 1) {
+                throw new \RuntimeException('Updates.php has not one line of ' . $pattern);
+            }
+            $code = (string) preg_replace_callback($pattern, static fn (): string => $line, $code);
+        }
+        return $code;
+    }
+
+    /** Whether $text is a version as releases are numbered (1.2.3). */
+    public static function validVersion(string $text): bool
+    {
+        return preg_match(self::VERSION_RE, $text) === 1;
+    }
+
+    // ------------------------------------------------------------ where things are
+
+    /**
+     * WebGenEngine's folder for the program folder $home (WGE_HOME): the folder whose versions/ it
+     * is in, when it is one of those, else itself. settings.php and the data are there.
+     */
+    public static function kitOf(string $home): string
+    {
+        $parent = dirname($home);
+        return basename($parent) === Integrity::VERSIONS && preg_match(self::FOLDER, basename($home)) === 1 && is_file(dirname($parent) . '/settings.php') ? dirname($parent) : $home;
+    }
+
+    private function dir(): string
+    {
+        return $this->data . '/' . self::DIR;
+    }
+
+    /** Whether the program running is the kit as it was made (not a version kept in it). */
+    private function programIsKit(): bool
+    {
+        return realpath($this->program) === realpath($this->kit);
+    }
+
+    // ------------------------------------------------------------ the state
+
+    /** @return array<string, mixed> */
+    private function state(): array
+    {
+        $text = Integrity::readText($this->dir() . '/' . self::STATE);
+        $s = $text === null ? null : json_decode($text, true);
+        $s = is_array($s) && ($s['v'] ?? null) === 1 ? $s : [];
+        return $s + ['v' => 1, 'checkedAt' => null, 'okAt' => null, 'error' => null, 'latest' => null, 'seen' => null, 'requested' => null, 'trial' => null, 'tried' => null, 'failed' => [], 'history' => [], 'webPhp' => null];
+    }
+
+    private function save(array $state): void
+    {
+        $state['history'] = array_slice($state['history'], -self::HISTORY);
+        self::put($this->dir() . '/' . self::STATE, json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
+    }
+
+    private function event(array &$state, string $event, array $more = []): void
+    {
+        $state['history'][] = ['at' => ($this->now)(), 'event' => $event] + $more;
+    }
+
+    /**
+     * The lock for changing the state and the versions (one at a time: cron, the screen, the
+     * command line), held while $run runs; [ok false, busy] when another holds it.
+     */
+    private function locked(\Closure $run): array
+    {
+        if (!is_dir($this->dir()) && !@mkdir($this->dir(), 0775, true) && !is_dir($this->dir())) {
+            return ['ok' => false, 'reason' => 'write'];
+        }
+        $handle = @fopen($this->dir() . '/' . self::LOCK, 'c');
+        if ($handle === false) {
+            return ['ok' => false, 'reason' => 'write'];
+        }
+        if (!flock($handle, LOCK_EX | LOCK_NB)) {
+            fclose($handle);
+            return ['ok' => false, 'reason' => 'busy'];
+        }
+        try {
+            return $run();
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    // ------------------------------------------------------------ what the screen and the security status see
+
+    /**
+     * Where the updates stand, for the admins' screen (GET /api/updates).
+     *
+     * @return array<string, mixed>
+     */
+    public function status(): array
+    {
+        $state = $this->state();
+        $previous = $this->previous();
+        $trial = is_file($this->program . '/trial.json');
+        return [
+            'state' => $this->stateWord($state, $trial),
+            'version' => $this->version,
+            'policy' => $this->policy,
+            'ready' => $this->keys !== [],
+            'latest' => $state['latest'],
+            'newer' => is_array($state['latest']) && version_compare((string) $state['latest']['version'], $this->version, '>'),
+            'auto' => is_array($state['latest']) && $this->autoFor((string) $state['latest']['version']),
+            'checkedAt' => $state['checkedAt'],
+            'okAt' => $state['okAt'],
+            'error' => $state['error'],
+            'requested' => $state['requested'],
+            'trial' => $trial ? ['version' => $this->version, 'since' => (int) ($state['trial']['since'] ?? 0)] : null,
+            'previous' => $previous === null ? null : ['version' => $previous['version']],
+            'failed' => (object) $state['failed'],
+            'history' => array_reverse($state['history']),
+            'now' => ($this->now)(),
+        ];
+    }
+
+    /** The security status's item (security-status.md §3, updates.md §8). */
+    public function item(): array
+    {
+        $s = $this->status();
+        $level = match ($s['state']) {
+            'rolled-back' => 'alert',
+            'available' => is_array($s['latest']) && $s['latest']['security'] ? 'alert' : 'notice',
+            'not-ready', 'off', 'stale', 'failed' => 'notice',
+            default => 'ok',
+        };
+        $latest = is_array($s['latest']) ? (string) $s['latest']['version'] : null;
+        // Why the newest was not switched to, or was gone back from (an admin's own going back: "reverted").
+        $why = $s['state'] === 'failed' && $latest !== null ? ($s['failed']->{$latest}['reason'] ?? null) : ($s['error']['reason'] ?? null);
+        return ['id' => 'updates', 'level' => $level, 'state' => $s['state'], 'version' => $s['version'], 'policy' => $s['policy'],
+            'latest' => $latest, 'okAt' => $s['okAt'], 'reason' => $why, 'now' => $s['now']];
+    }
+
+    // In one word: not-ready (no release key), off (the operator's setting), trial (a new version on
+    // trial), rolled-back (the last version tried went back), applying (one will be switched to at
+    // the next cron run), available (a newer one waits for an admin), failed (the newest was tried and
+    // went back or was refused), stale (no good check for a week), current.
+    private function stateWord(array $state, bool $trial): string
+    {
+        if ($this->keys === []) {
+            return 'not-ready';
+        }
+        if ($trial) {
+            return 'trial';
+        }
+        $latest = is_array($state['latest']) ? (string) $state['latest']['version'] : null;
+        $last = end($state['history']);
+        if (is_array($last) && ($last['event'] ?? null) === 'rolled-back' && ($this->now)() - (int) $last['at'] < self::STALE_MS) {
+            return 'rolled-back';
+        }
+        if ($this->policy === 'off') {
+            return 'off';
+        }
+        if ($latest !== null && version_compare($latest, $this->version, '>')) {
+            if (isset($state['failed'][$latest]) && ($state['requested']['version'] ?? null) !== $latest) {
+                return 'failed';
+            }
+            return ($state['requested']['version'] ?? null) === $latest || $this->autoFor($latest) ? 'applying' : 'available';
+        }
+        if ($state['okAt'] === null || ($this->now)() - (int) $state['okAt'] > self::STALE_MS) {
+            return $state['checkedAt'] === null && $state['okAt'] === null ? 'current' : 'stale';
+        }
+        return 'current';
+    }
+
+    /** Whether the policy switches to $version by itself. */
+    private function autoFor(string $version): bool
+    {
+        if ($this->policy === 'all') {
+            return true;
+        }
+        if ($this->policy !== 'patch') {
+            return false;
+        }
+        [$a, $b] = [explode('.', $this->version), explode('.', $version)];
+        return $a[0] === $b[0] && $a[1] === $b[1];
+    }
+
+    /** The version before the one running, while its folder is there: [version, dir, index], or null. */
+    private function previous(): ?array
+    {
+        if ($this->programIsKit()) {
+            return null;
+        }
+        $text = Integrity::readText($this->program . '/before.json');
+        $before = $text === null ? null : json_decode($text, true);
+        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null)
+            || !is_file($before['dir'] . '/packages/server/standalone-entry.php')) {
+            return null;
+        }
+        return ['version' => $before['version'], 'dir' => $before['dir'], 'index' => $before['index']];
+    }
+
+    // ------------------------------------------------------------ the admins' screen
+
+    /**
+     * GET /api/updates, POST …/check (look now), …/apply (ask cron to switch to the newest version)
+     * and …/rollback (back to the version before, now). $actor is who asks.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function handle(string $method, string $target, string $body, string $actor): array
+    {
+        if ($method === 'GET' && $target === '/api/updates') {
+            $this->noteWebPhp();
+            $this->settle();
+            return [200, ['ok' => true] + $this->status()];
+        }
+        if ($method !== 'POST') {
+            return [404, ['ok' => false, 'reason' => 'not-found']];
+        }
+        $input = json_decode($body === '' ? '{}' : $body, true);
+        if (!is_array($input)) {
+            return [400, ['ok' => false, 'reason' => 'bad-request']];
+        }
+        $done = match ($target) {
+            '/api/updates/check' => $this->check('screen'),
+            '/api/updates/apply' => $this->request($input['version'] ?? null, $actor),
+            '/api/updates/rollback' => $this->rollback($input['version'] ?? null, $actor),
+            default => null,
+        };
+        if ($done === null) {
+            return [404, ['ok' => false, 'reason' => 'not-found']];
+        }
+        if (!$done['ok']) {
+            $status = match ($done['reason']) {
+                'bad-request' => 400,
+                'busy', 'not-ready', 'off', 'up-to-date', 'changed', 'no-previous', 'trial' => 409,
+                default => 502,
+            };
+            return [$status, $done + $this->status()];
+        }
+        return [200, $done + $this->status()];
+    }
+
+    // The web's PHP version, for the next switch (a version may need a newer PHP than cron's).
+    private function noteWebPhp(): void
+    {
+        if (PHP_SAPI === 'cli' || $this->keys === []) {
+            return;
+        }
+        $this->locked(function (): array {
+            $state = $this->state();
+            if ($state['webPhp'] !== PHP_VERSION) {
+                $state['webPhp'] = PHP_VERSION;
+                $this->save($state);
+            }
+            return ['ok' => true];
+        });
+    }
+
+    // An admin asks for the newest version: cron switches to it at its next run (it can try it in a
+    // process of its own; the web cannot), whatever the policy says, unless the operator turned it off.
+    private function request(mixed $version, string $actor): array
+    {
+        if ($this->keys === []) {
+            return ['ok' => false, 'reason' => 'not-ready'];
+        }
+        if ($this->policy === 'off') {
+            return ['ok' => false, 'reason' => 'off'];
+        }
+        if (!is_string($version)) {
+            return ['ok' => false, 'reason' => 'bad-request'];
+        }
+        return $this->locked(function () use ($version, $actor): array {
+            $state = $this->state();
+            $latest = is_array($state['latest']) ? (string) $state['latest']['version'] : null;
+            if ($latest === null || version_compare($latest, $this->version, '<=')) {
+                return ['ok' => false, 'reason' => 'up-to-date'];
+            }
+            // The version the admin saw, not another found since.
+            if ($latest !== $version) {
+                return ['ok' => false, 'reason' => 'changed'];
+            }
+            if (is_file($this->program . '/trial.json')) {
+                return ['ok' => false, 'reason' => 'trial'];
+            }
+            $state['requested'] = ['version' => $version, 'by' => $actor, 'at' => ($this->now)()];
+            $state['tried'] = null;
+            $this->event($state, 'requested', ['version' => $version, 'by' => $actor]);
+            $this->save($state);
+            return ['ok' => true];
+        });
+    }
+
+    /**
+     * Back to the version before, now (an admin, or the command line): index.php as it was before
+     * the switch. The version left is not switched to by itself again. $version is the one running,
+     * as the admin saw it.
+     */
+    public function rollback(mixed $version, string $actor): array
+    {
+        if (!is_string($version)) {
+            return ['ok' => false, 'reason' => 'bad-request'];
+        }
+        return $this->locked(function () use ($version, $actor): array {
+            if ($version !== $this->version) {
+                return ['ok' => false, 'reason' => 'changed'];
+            }
+            $previous = $this->previous();
+            if ($previous === null || $this->index === null) {
+                return ['ok' => false, 'reason' => 'no-previous'];
+            }
+            if (!$this->namesProgram()) {
+                return ['ok' => false, 'reason' => 'changed'];
+            }
+            if (!self::writeIndex($this->index, $previous['index'])) {
+                return ['ok' => false, 'reason' => 'write'];
+            }
+            @unlink($this->program . '/trial.json');
+            $state = $this->state();
+            $state['trial'] = null;
+            $state['requested'] = null;
+            $state['failed'][$this->version] = ['at' => ($this->now)(), 'reason' => 'reverted'];
+            $this->event($state, 'reverted', ['version' => $previous['version'], 'from' => $this->version, 'by' => $actor]);
+            $this->save($state);
+            return ['ok' => true, 'to' => $previous['version']];
+        });
+    }
+
+    // ------------------------------------------------------------ looking for a new version
+
+    /**
+     * Fetches the signed manifest (the inbox's, when the operator put one there), checks it, and
+     * keeps what it says. A manifest of a version older than one seen before is not kept (an old
+     * release offered again). $evenOff: the operator's own command, which looks whatever the policy.
+     *
+     * @return array<string, mixed> ok, or reason
+     */
+    public function check(string $by, bool $evenOff = false): array
+    {
+        if ($this->keys === []) {
+            return ['ok' => false, 'reason' => 'not-ready'];
+        }
+        if ($this->policy === 'off' && !$evenOff) {
+            return ['ok' => false, 'reason' => 'off'];
+        }
+        return $this->locked(function () use ($by): array {
+            $state = $this->state();
+            $now = ($this->now)();
+            $state['checkedAt'] = $now;
+            [$signed, $why] = $this->manifestBytes();
+            [$manifest, $why] = $signed === null ? [null, $why] : self::open($signed, $this->keys, $this->native);
+            if ($manifest === null) {
+                $state['error'] = ['reason' => $why, 'at' => $now, 'by' => $by];
+                $this->save($state);
+                return ['ok' => false, 'reason' => $why];
+            }
+            if ($state['seen'] !== null && version_compare($manifest['version'], (string) $state['seen'], '<')) {
+                $state['error'] = ['reason' => 'older', 'at' => $now, 'by' => $by, 'version' => $manifest['version']];
+                $this->save($state);
+                return ['ok' => false, 'reason' => 'older'];
+            }
+            $before = is_array($state['latest']) ? (string) $state['latest']['version'] : null;
+            $state['latest'] = array_diff_key($manifest, ['package' => true]);
+            $state['seen'] = $state['seen'] === null || version_compare($manifest['version'], (string) $state['seen'], '>') ? $manifest['version'] : $state['seen'];
+            $state['okAt'] = $now;
+            $state['error'] = null;
+            if ($before !== $manifest['version'] && version_compare($manifest['version'], $this->version, '>')) {
+                $this->event($state, 'found', ['version' => $manifest['version'], 'by' => $by]);
+            }
+            // The signed file as checked, for the switch to check again.
+            self::put($this->dir() . '/' . self::MANIFEST, $signed);
+            $this->save($state);
+            return ['ok' => true];
+        });
+    }
+
+    /** @return array{0: string|null, 1: string|null} the signed manifest's bytes (the inbox's first), or why not */
+    private function manifestBytes(): array
+    {
+        $inbox = $this->dir() . '/' . self::INBOX . '/' . self::MANIFEST;
+        if (file_exists($inbox)) {
+            $text = Integrity::readText($inbox);
+            return $text === null || strlen($text) > self::MANIFEST_BYTES ? [null, 'manifest-broken'] : [$text, null];
+        }
+        return $this->get(rtrim($this->source, '/') . '/latest/download/' . self::MANIFEST, self::MANIFEST_BYTES);
+    }
+
+    /** @return array{0: string|null, 1: string|null} the package's bytes (the inbox's first), or why not */
+    private function packageBytes(array $manifest): array
+    {
+        $inbox = $this->dir() . '/' . self::INBOX . '/' . $manifest['package'];
+        if (file_exists($inbox)) {
+            if (is_link($inbox) || !is_file($inbox) || filesize($inbox) !== $manifest['bytes']) {
+                return [null, 'package-hash'];
+            }
+            $bytes = @file_get_contents($inbox);
+            return is_string($bytes) ? [$bytes, null] : [null, 'package-hash'];
+        }
+        [$bytes, $why] = $this->get(rtrim($this->source, '/') . '/download/v' . $manifest['version'] . '/' . $manifest['package'], $manifest['bytes']);
+        // More bytes than the manifest names: not its package.
+        return [$bytes, $why === 'too-large' ? 'package-hash' : $why];
+    }
+
+    /**
+     * The bytes at $url, at most $max of them, following GitHub's redirects (https only, but for this
+     * computer's http in the tests); or why not: "no-http" (neither cURL nor allow_url_fopen),
+     * "network", "http" (an answer other than 200), "too-large".
+     *
+     * @return array{0: string|null, 1: string|null}
+     */
+    private function get(string $url, int $max): array
+    {
+        $local = preg_match('#^http://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?/#', $url) === 1;
+        if (!$local && !str_starts_with($url, 'https://')) {
+            return [null, 'network'];
+        }
+        $agent = 'WebGenEngine/' . $this->version;
+        $how = $this->http ?? (function_exists('curl_init') ? 'curl' : 'stream');
+        if ($how === 'curl' && function_exists('curl_init')) {
+            $body = '';
+            $over = false;
+            $h = curl_init($url);
+            $protocols = $local ? CURLPROTO_HTTP : CURLPROTO_HTTPS;
+            curl_setopt_array($h, [
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_MAXREDIRS => 5,
+                CURLOPT_PROTOCOLS => $protocols,
+                CURLOPT_REDIR_PROTOCOLS => $protocols,
+                CURLOPT_CONNECTTIMEOUT => 15,
+                CURLOPT_TIMEOUT => 120,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_USERAGENT => $agent,
+                CURLOPT_WRITEFUNCTION => static function ($h, string $chunk) use (&$body, &$over, $max): int {
+                    if (strlen($body) + strlen($chunk) > $max) {
+                        $over = true;
+                        return 0;
+                    }
+                    $body .= $chunk;
+                    return strlen($chunk);
+                },
+            ]);
+            $done = curl_exec($h);
+            $status = (int) curl_getinfo($h, CURLINFO_RESPONSE_CODE);
+            if (PHP_VERSION_ID < 80500) {
+                curl_close($h);
+            }
+            if ($over) {
+                return [null, 'too-large'];
+            }
+            if ($done === false) {
+                return [null, 'network'];
+            }
+            return $status === 200 ? [$body, null] : [null, 'http'];
+        }
+        if (!filter_var(ini_get('allow_url_fopen'), FILTER_VALIDATE_BOOLEAN)) {
+            return [null, 'no-http'];
+        }
+        $context = stream_context_create([
+            'http' => ['follow_location' => 1, 'max_redirects' => 6, 'timeout' => 60, 'user_agent' => $agent, 'ignore_errors' => true],
+            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
+        ]);
+        $stream = @fopen($url, 'rb', false, $context);
+        if ($stream === false) {
+            return [null, 'network'];
+        }
+        $body = (string) stream_get_contents($stream, $max + 1);
+        $meta = stream_get_meta_data($stream);
+        fclose($stream);
+        // The last answer's status line (each redirect adds its own).
+        $status = 0;
+        foreach ((array) ($meta['wrapper_data'] ?? []) as $line) {
+            if (is_string($line) && preg_match('#^HTTP/\S+\s+([0-9]{3})#', $line, $m) === 1) {
+                $status = (int) $m[1];
+            }
+        }
+        if (strlen($body) > $max) {
+            return [null, 'too-large'];
+        }
+        return $status === 200 ? [$body, null] : [null, 'http'];
+    }
+
+    // ------------------------------------------------------------ cron
+
+    /**
+     * Cron's part (operations.md §1): a new version on trial checked and kept, or the one before put
+     * back; a trial that ended with the version before running again settled; once a day a look for
+     * a new version, and the switch to it when the policy says so or an admin asked. It never throws:
+     * what went wrong is in the record (never in cron's errors, printed every five minutes).
+     *
+     * @return array<string, mixed>
+     */
+    public function cronStep(): array
+    {
+        try {
+            if (is_file($this->program . '/trial.json')) {
+                return ['update' => $this->trialStep()];
+            }
+            $report = [];
+            $settled = $this->settle();
+            if ($settled !== null) {
+                $report['settled'] = $settled;
+            }
+            // The version folders neither running nor kept to go back to (after a rollback, say).
+            $pruned = is_dir($this->kit . '/' . Integrity::VERSIONS) ? $this->locked(fn (): array => ['ok' => true, 'pruned' => $this->prune()]) : [];
+            if (($pruned['pruned'] ?? []) !== []) {
+                $report['pruned'] = $pruned['pruned'];
+            }
+            if ($this->keys === [] || $this->policy === 'off') {
+                return $report === [] ? [] : ['update' => $report];
+            }
+            $state = $this->state();
+            $now = ($this->now)();
+            $requested = is_array($state['requested']);
+            if ($requested || $state['checkedAt'] === null || $now - (int) $state['checkedAt'] >= self::CHECK_EVERY_MS) {
+                $checked = $this->check('cron');
+                $report['checked'] = $checked['ok'] ? 'ok' : $checked['reason'];
+                $state = $this->state();
+            }
+            if ($this->wanted($state)) {
+                $report['applied'] = $this->apply();
+            }
+            return $report === [] ? [] : ['update' => $report];
+        } catch (\Throwable $e) {
+            return ['update' => ['error' => mb_scrub($e->getMessage(), 'UTF-8')]];
+        }
+    }
+
+    // Whether cron switches now: a newer version, asked for by an admin, or one the policy takes by
+    // itself that has not gone back before; a failure that may pass is tried again an hour later.
+    private function wanted(array $state): bool
+    {
+        $latest = is_array($state['latest']) ? (string) $state['latest']['version'] : null;
+        if ($latest === null || version_compare($latest, $this->version, '<=')) {
+            return false;
+        }
+        $asked = ($state['requested']['version'] ?? null) === $latest;
+        if (!$asked && (isset($state['failed'][$latest]) || !$this->autoFor($latest))) {
+            return false;
+        }
+        $tried = $state['tried'];
+        return !(is_array($tried) && ($tried['version'] ?? null) === $latest && ($this->now)() - (int) ($tried['at'] ?? 0) < self::RETRY_MS);
+    }
+
+    /**
+     * The command line's "--update": looks now and switches to the newest version, whatever the
+     * policy (the operator asked), but for one that is not ready.
+     *
+     * @return array<string, mixed>
+     */
+    public function now(): array
+    {
+        if ($this->keys === []) {
+            return ['ok' => false, 'reason' => 'not-ready'];
+        }
+        $this->settle();
+        $checked = $this->check('command-line', true);
+        if (!$checked['ok']) {
+            return $checked;
+        }
+        $this->locked(function (): array {
+            $state = $this->state();
+            if (is_array($state['latest'])) {
+                $state['requested'] = ['version' => (string) $state['latest']['version'], 'by' => '#command-line', 'at' => ($this->now)()];
+                $state['tried'] = null;
+                $this->save($state);
+            }
+            return ['ok' => true];
+        });
+        return $this->apply();
+    }
+
+    // ------------------------------------------------------------ switching
+
+    /**
+     * Switches to the newest version found: fetched, checked, unpacked, backed up, tried, and named
+     * in index.php. On the way, nothing the program running uses is touched; a version that cannot
+     * be switched to is taken away again.
+     *
+     * @return array<string, mixed> ok and the version, or reason
+     */
+    public function apply(): array
+    {
+        return $this->locked(fn (): array => $this->applyLocked());
+    }
+
+    private function applyLocked(): array
+    {
+        $state = $this->state();
+        $refuse = function (string $why, ?string $version, array $more = []) use (&$state): array {
+            $now = ($this->now)();
+            if ($version !== null) {
+                $state['tried'] = ['version' => $version, 'at' => $now, 'reason' => $why];
+                if (!in_array($why, self::PASSING, true)) {
+                    $state['failed'][$version] = ['at' => $now, 'reason' => $why];
+                    $state['requested'] = null;
+                }
+                $this->event($state, 'refused', ['version' => $version, 'reason' => $why] + $more);
+            }
+            $this->save($state);
+            return ['ok' => false, 'reason' => $why] + $more;
+        };
+        if (is_file($this->program . '/trial.json')) {
+            return ['ok' => false, 'reason' => 'trial'];
+        }
+        // The signed manifest checked again, as kept by the last look.
+        $signed = Integrity::readText($this->dir() . '/' . self::MANIFEST);
+        [$manifest, $why] = $signed === null ? [null, 'manifest-broken'] : self::open($signed, $this->keys, $this->native);
+        if ($manifest === null) {
+            return $refuse($why, null);
+        }
+        $version = $manifest['version'];
+        if (version_compare($version, $this->version, '<=')) {
+            return ['ok' => false, 'reason' => 'up-to-date'];
+        }
+        foreach ([PHP_VERSION, $this->webPhp ?? $state['webPhp']] as $php) {
+            if (is_string($php) && version_compare($php, $manifest['minPhp'], '<')) {
+                return $refuse('php', $version, ['minPhp' => $manifest['minPhp']]);
+            }
+        }
+        $index = $this->index === null ? null : Integrity::readText($this->index);
+        if ($index === null || !$this->namesProgram()) {
+            return $refuse('index', $version);
+        }
+        [$bytes, $why] = $this->packageBytes($manifest);
+        if ($bytes === null) {
+            return $refuse($why, $version);
+        }
+        if (strlen($bytes) !== $manifest['bytes'] || !hash_equals($manifest['sha256'], hash('sha256', $bytes))) {
+            return $refuse('package-hash', $version);
+        }
+        [$files, $template, $why] = self::unpackable($bytes, $manifest);
+        if ($files === null) {
+            return $refuse($why, $version);
+        }
+        // The editor's block of the public folder's .htaccess must be the new version's already: this
+        // switch writes index.php only (another block is an update to make by hand, updates.md §5).
+        $public = dirname($this->index);
+        if (Integrity::block((string) Integrity::readText($public . '/.htaccess')) !== Integrity::block($template['.htaccess'])) {
+            return $refuse('htaccess', $version);
+        }
+        $folder = $this->kit . '/' . Integrity::VERSIONS . '/' . $version . '-' . bin2hex(random_bytes(4));
+        $wrote = $this->unpack($folder, $files, $signed);
+        if ($wrote !== null) {
+            self::removeTree($folder);
+            return $refuse($wrote, $version);
+        }
+        $line = $this->newHomeLine($index, $folder);
+        $next = $line === null ? null : self::withHomeLine($template['index.php'], $line);
+        if ($next === null) {
+            self::removeTree($folder);
+            return $refuse('index', $version);
+        }
+        // A backup of the data as it is, which the self-check opens a copy of (and an admin may put back).
+        $backup = $this->takeBackup();
+        if (is_string($backup) && !str_starts_with($backup, 'id:')) {
+            self::removeTree($folder);
+            return $refuse($backup, $version);
+        }
+        $backupId = is_string($backup) ? substr($backup, 3) : null;
+        $tried = $this->selfCheck(self::withHomeLine($template['index.php'], '$home = ' . var_export((string) realpath($folder), true) . ';'), $backupId, $version);
+        if ($tried['ok'] === false) {
+            self::removeTree($folder);
+            return $refuse('self-check', $version, ['output' => $tried['output']]);
+        }
+        // The switch: what to put back first (index.php as it is now), the trial, then index.php.
+        $now = ($this->now)();
+        if (!self::put($folder . '/before.json', json_encode(['index' => $index, 'dir' => (string) realpath($this->program), 'version' => $this->version, 'at' => $now], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n")
+            || !self::put($folder . '/trial.json', json_encode(['version' => $version, 'since' => $now], JSON_THROW_ON_ERROR) . "\n")
+            || !self::writeIndex($this->index, $next)) {
+            self::removeTree($folder);
+            return $refuse('write', $version);
+        }
+        $state['trial'] = ['version' => $version, 'dir' => (string) realpath($folder), 'from' => $this->version, 'since' => $now, 'backup' => $backupId, 'checked' => $tried['ok'] === true ? 'before' : 'skipped'];
+        $state['requested'] = null;
+        $state['tried'] = null;
+        $this->event($state, 'applied', ['version' => $version, 'from' => $this->version] + ($tried['ok'] === null ? ['selfCheck' => 'skipped'] : []));
+        $this->save($state);
+        return ['ok' => true, 'version' => $version] + ($tried['ok'] === null ? ['selfCheck' => 'skipped'] : []);
+    }
+
+    /**
+     * The package's files, once all of it is found as its signed list says: [files by their paths in
+     * the version folder, the public folder's two templates, null], or [null, null, why].
+     *
+     * @return array{0: array<string, string>|null, 1: array<string, string>|null, 2: string|null}
+     */
+    private static function unpackable(string $bytes, array $manifest): array
+    {
+        try {
+            $entries = Zip::read($bytes);
+            $files = [];
+            $template = [];
+            foreach ($entries as $e) {
+                if ($e['dir']) {
+                    continue;
+                }
+                $name = $e['name'];
+                if ($name === null) {
+                    return [null, null, 'package-broken'];
+                }
+                $rel = str_starts_with($name, 'program/') ? substr($name, 8) : null;
+                // Never the update's own files (but the list), the operator's settings.php, nor the data's.
+                $notOurs = $rel !== null && $rel !== Integrity::LIST_FILE
+                    && (in_array($rel, [...Integrity::VERSION_FILES, ...Integrity::OPERATOR], true) || str_starts_with($rel, 'data/'));
+                if (in_array($name, ['public/index.php', 'public/.htaccess'], true)) {
+                    $template[substr($name, 7)] = Zip::extract($bytes, $e);
+                } elseif ($rel !== null && !$notOurs) {
+                    $files[$rel] = Zip::extract($bytes, $e);
+                } else {
+                    return [null, null, 'package-broken'];
+                }
+            }
+        } catch (ZipError) {
+            return [null, null, 'package-broken'];
+        }
+        $listText = $files[Integrity::LIST_FILE] ?? null;
+        if ($listText === null || count($template) !== 2 || !hash_equals($manifest['checksums'], hash('sha256', $listText))) {
+            return [null, null, 'package-hash'];
+        }
+        $list = Integrity::listOf($listText);
+        if ($list === null || count($list['home']) !== count($files) - 1) {
+            return [null, null, 'package-hash'];
+        }
+        foreach ($list['home'] as $rel => $sha) {
+            if (!isset($files[$rel]) || !hash_equals($sha, hash('sha256', $files[$rel]))) {
+                return [null, null, 'package-hash'];
+            }
+        }
+        // The two templates as the list names them: index.php but for its one line, the block.
+        if (preg_match_all(self::HOME_LINE, $template['index.php']) !== 1
+            || !hash_equals((string) ($list['public']['index.php']['sha256'] ?? ''), hash('sha256', Integrity::homeLine($template['index.php'])))
+            || !hash_equals((string) ($list['public']['.htaccess']['sha256'] ?? ''), hash('sha256', (string) Integrity::block($template['.htaccess'])))) {
+            return [null, null, 'package-hash'];
+        }
+        return [$files, $template, null];
+    }
+
+    // Writes a version's files into its new folder, each read back; null, or why not.
+    private function unpack(string $folder, array $files, string $signed): ?string
+    {
+        $versions = dirname($folder);
+        if ((is_link($versions) || (!is_dir($versions) && !@mkdir($versions, 0775, true))) || file_exists($folder) || !@mkdir($folder, 0775)) {
+            return 'write';
+        }
+        $need = array_sum(array_map('strlen', $files));
+        $free = @disk_free_space($versions);
+        if (is_float($free) && $free < 2 * $need) {
+            return 'disk';
+        }
+        foreach ($files as $rel => $content) {
+            $path = $folder . '/' . $rel;
+            if (!is_dir(dirname($path)) && !@mkdir(dirname($path), 0775, true)) {
+                return 'write';
+            }
+            if (@file_put_contents($path, $content) !== strlen($content) || hash_file('sha256', $path) !== hash('sha256', $content)) {
+                return 'write';
+            }
+        }
+        return self::put($folder . '/' . self::MANIFEST, $signed) ? null : 'write';
+    }
+
+    /**
+     * Whether index.php's one line names the program running (else it is not WebGenEngine's to
+     * write: the operator changed it, or another kit runs).
+     */
+    private function namesProgram(): bool
+    {
+        $text = $this->index === null ? null : Integrity::readText($this->index);
+        if ($text === null || preg_match_all(self::HOME_LINE, str_replace("\r\n", "\n", $text), $m) !== 1) {
+            return false;
+        }
+        $path = $m[1][0] !== '' ? dirname($this->index) . $m[2][0] : $m[2][0];
+        return realpath($path) !== false && realpath($path) === realpath($this->program);
+    }
+
+    // The line that names $folder, in the form index.php names the program now: from beside index.php
+    // (__DIR__ . '/../wge-…/versions/…'), or the whole path.
+    private function newHomeLine(string $index, string $folder): ?string
+    {
+        if (preg_match_all(self::HOME_LINE, str_replace("\r\n", "\n", $index), $m) !== 1) {
+            return null;
+        }
+        $kitPath = $this->programIsKit() ? $m[2][0] : (string) preg_replace('#/' . Integrity::VERSIONS . '/[^/]+$#D', '', $m[2][0]);
+        $path = $kitPath . '/' . Integrity::VERSIONS . '/' . basename($folder);
+        $line = '$home = ' . $m[1][0] . "'" . $path . "';";
+        $resolved = $m[1][0] !== '' ? dirname((string) $this->index) . $path : $path;
+        return preg_match(self::HOME_LINE, $line) === 1 && realpath($resolved) === realpath($folder) ? $line : null;
+    }
+
+    /** $template with its one line naming the program made $line; null when it has not one. */
+    private static function withHomeLine(string $template, string $line): ?string
+    {
+        $template = str_replace("\r\n", "\n", $template);
+        return preg_match_all(self::HOME_LINE, $template) === 1 ? (string) preg_replace_callback(self::HOME_LINE, static fn (): string => $line, $template) : null;
+    }
+
+    /** index.php written whole: another file beside it, renamed over it. */
+    private static function writeIndex(string $index, string $content): bool
+    {
+        // A name the editor's block refuses (it starts with "."), and no script's.
+        $part = dirname($index) . '/.wge-index-' . bin2hex(random_bytes(6));
+        if (@file_put_contents($part, $content) !== strlen($content) || !@rename($part, $index)) {
+            @unlink($part);
+            return false;
+        }
+        if (function_exists('opcache_invalidate')) {
+            @opcache_invalidate($index, true);
+        }
+        return true;
+    }
+
+    // A backup for the switch: "id:<id>", or why not ("busy", "backup"); null when there are no backups here.
+    private function takeBackup(): ?string
+    {
+        if ($this->backups === null) {
+            return null;
+        }
+        $lock = $this->backups->lock();
+        if ($lock === null) {
+            return 'busy';
+        }
+        try {
+            return 'id:' . $this->backups->take('update')['id'];
+        } catch (\Throwable $e) {
+            error_log('wge: update: the backup before the switch: ' . $e->getMessage());
+            return 'backup';
+        } finally {
+            $this->backups->unlock($lock);
+        }
+    }
+
+    /**
+     * Tries a version in a PHP process of its own, through $index (index.php naming it): it loads,
+     * opens a copy of the backup's data and writes the site's pages into a folder of the check's own
+     * ("--self-check"). ok null: not tried (no PHP program to run, proc_open turned off, no backup).
+     *
+     * @return array{ok: bool|null, output: string}
+     */
+    private function selfCheck(?string $index, ?string $backup, string $version): array
+    {
+        if ($index === null || $this->php === null || $backup === null || $this->backups === null || !function_exists('proc_open')) {
+            return ['ok' => null, 'output' => ''];
+        }
+        $dir = $this->dir() . '/check-' . bin2hex(random_bytes(6));
+        try {
+            // A backup whose pictures are still being copied is <id>.partial/ (its database is whole).
+            $from = $this->backups->dir() . '/' . $backup;
+            $from = is_dir($from) ? $from : $from . '.partial';
+            if (!@mkdir($dir . '/data', 0775, true) || !@mkdir($dir . '/site', 0775, true) || !@copy($from . '/wge.sqlite', $dir . '/data/wge.sqlite')
+                || !self::copyTree($from . '/data', $dir . '/data') || @file_put_contents($dir . '/index.php', $index) !== strlen($index)) {
+                return ['ok' => false, 'output' => 'the copy of the data could not be made'];
+            }
+            // What stops it is logged to its standard error (index.php turns the display off).
+            return $this->run([$this->php, '-d', 'log_errors=1', '-d', 'error_log=', $dir . '/index.php', '--self-check', $dir . '/data', $dir . '/site'], $version);
+        } finally {
+            self::removeTree($dir);
+        }
+    }
+
+    // Runs the self-check (no shell: the command as a list), at most SELF_CHECK_SECONDS.
+    private function run(array $command, string $version): array
+    {
+        $process = @proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($process)) {
+            return ['ok' => null, 'output' => ''];
+        }
+        fclose($pipes[0]);
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+        $out = '';
+        $until = microtime(true) + self::SELF_CHECK_SECONDS;
+        while (true) {
+            $read = [$pipes[1], $pipes[2]];
+            $write = $except = null;
+            if (@stream_select($read, $write, $except, 1) > 0) {
+                foreach ($read as $pipe) {
+                    $out .= (string) fread($pipe, 65_536);
+                }
+                $out = substr($out, -20_000);
+            }
+            if (feof($pipes[1]) && feof($pipes[2])) {
+                break;
+            }
+            if (microtime(true) > $until) {
+                proc_terminate($process, 9);
+                $out .= "\nwge: the self-check took too long and was stopped";
+                break;
+            }
+        }
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($process);
+        $ok = $code === 0 && str_contains($out, 'wge: self-check ok ' . $version . ' ');
+        return ['ok' => $ok, 'output' => self::shown(substr($out, -2000))];
+    }
+
+    // ------------------------------------------------------------ the trial
+
+    // A cron run of the new version on trial: its self-check again, through index.php as it is now
+    // (once), then kept after TRIAL_MS; a self-check that fails puts the version before back.
+    private function trialStep(): array
+    {
+        $done = $this->locked(function (): array {
+            $state = $this->state();
+            $trial = is_array($state['trial']) ? $state['trial'] : ['version' => $this->version, 'since' => ($this->now)(), 'backup' => null, 'checked' => 'skipped'];
+            if (($trial['checked'] ?? null) !== 'after' && $this->index !== null) {
+                // index.php as it is now, naming this program by its whole path (the check runs it from elsewhere).
+                $live = Integrity::readText($this->index);
+                $index = $live === null ? null : self::withHomeLine($live, '$home = ' . var_export((string) realpath($this->program), true) . ';');
+                $tried = $this->selfCheck($index, $trial['backup'] ?? null, $this->version);
+                if ($tried['ok'] === false) {
+                    return $this->wentBack($state, 'self-check', ['output' => $tried['output']]);
+                }
+                $trial['checked'] = 'after';
+                $state['trial'] = $trial;
+                $this->save($state);
+            }
+            if (($this->now)() - (int) $trial['since'] < self::TRIAL_MS) {
+                return ['ok' => true, 'trial' => $this->version];
+            }
+            @unlink($this->program . '/trial.json');
+            $state['trial'] = null;
+            $this->event($state, 'kept', ['version' => $this->version, 'from' => (string) ($trial['from'] ?? '')]);
+            $this->save($state);
+            return ['ok' => true, 'kept' => $this->version, 'pruned' => $this->prune()];
+        });
+        return $done;
+    }
+
+    // The version on trial gives way: index.php as it was before the switch.
+    private function wentBack(array $state, string $why, array $more): array
+    {
+        $previous = $this->previous();
+        if ($previous === null || $this->index === null || ($this->namesProgram() && !self::writeIndex($this->index, $previous['index']))) {
+            return ['ok' => false, 'reason' => 'write'];
+        }
+        @unlink($this->program . '/trial.json');
+        $state['trial'] = null;
+        $state['failed'][$this->version] = ['at' => ($this->now)(), 'reason' => $why];
+        $this->event($state, 'rolled-back', ['version' => $previous['version'], 'from' => $this->version, 'reason' => $why] + $more);
+        $this->save($state);
+        return ['ok' => true, 'rolledBack' => $this->version, 'reason' => $why];
+    }
+
+    /**
+     * A trial that ended while the version before runs again (the guard in index.php put it back
+     * after a fatal error, an admin, or the operator by hand): told in the history once, the version
+     * marked so that it is not switched to by itself again, and its folder taken away. Null when
+     * there is none.
+     */
+    public function settle(): ?array
+    {
+        $state = $this->state();
+        if (!is_array($state['trial']) || is_file($this->program . '/trial.json')) {
+            return null;
+        }
+        $done = $this->locked(function (): array {
+            $state = $this->state();
+            $trial = $state['trial'];
+            if (!is_array($trial) || realpath($this->program) === ($trial['dir'] ?? null)) {
+                return ['ok' => true];
+            }
+            $text = is_string($trial['dir'] ?? null) ? Integrity::readText($trial['dir'] . '/failed.json') : null;
+            $failed = $text === null ? null : json_decode($text, true);
+            $state['trial'] = null;
+            $version = (string) ($trial['version'] ?? '');
+            if (is_array($failed)) {
+                $state['failed'][$version] = ['at' => ($this->now)(), 'reason' => 'error'];
+                $this->event($state, 'rolled-back', ['version' => $this->version, 'from' => $version, 'reason' => 'error', 'error' => self::shown(sprintf('%s (%s, line %d)', (string) ($failed['message'] ?? ''), (string) ($failed['file'] ?? ''), (int) ($failed['line'] ?? 0)))]);
+            } else {
+                // index.php changed by hand (the operator put the version before back).
+                $state['failed'][$version] ??= ['at' => ($this->now)(), 'reason' => 'reverted'];
+                $this->event($state, 'reverted', ['version' => $this->version, 'from' => $version, 'by' => '#operator']);
+            }
+            $this->save($state);
+            return ['ok' => true, 'settled' => $version, 'pruned' => $this->prune()];
+        });
+        return isset($done['settled']) ? $done : null;
+    }
+
+    /** The version folders that are neither the program running nor the one before it, taken away. */
+    private function prune(): array
+    {
+        $keep = array_filter([realpath($this->program), realpath((string) ($this->previous()['dir'] ?? ''))]);
+        $versions = $this->kit . '/' . Integrity::VERSIONS;
+        $gone = [];
+        foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {
+            $path = $versions . '/' . $name;
+            if (preg_match(self::FOLDER, $name) === 1 && !is_link($path) && is_dir($path) && !in_array(realpath($path), $keep, true)) {
+                self::removeTree($path);
+                $gone[] = $name;
+            }
+        }
+        return $gone;
+    }
+
+    // ------------------------------------------------------------ files
+
+    /** A file written whole: another beside it, renamed over it. */
+    private static function put(string $file, string $content): bool
+    {
+        if (!is_dir(dirname($file)) && !@mkdir(dirname($file), 0775, true) && !is_dir(dirname($file))) {
+            return false;
+        }
+        $part = $file . '.wge-' . bin2hex(random_bytes(4));
+        if (@file_put_contents($part, $content) !== strlen($content) || !@rename($part, $file)) {
+            @unlink($part);
+            return false;
+        }
+        return true;
+    }
+
+    private static function copyTree(string $from, string $to): bool
+    {
+        if (!is_dir($from)) {
+            return true;
+        }
+        foreach (scandir($from) ?: [] as $name) {
+            if ($name === '.' || $name === '..' || is_link($from . '/' . $name)) {
+                continue;
+            }
+            if (is_dir($from . '/' . $name)) {
+                if ((!is_dir($to . '/' . $name) && !@mkdir($to . '/' . $name, 0775, true)) || !self::copyTree($from . '/' . $name, $to . '/' . $name)) {
+                    return false;
+                }
+            } elseif (!@copy($from . '/' . $name, $to . '/' . $name)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** A folder and all in it, links taken away as links (never followed). */
+    public static function removeTree(string $path): void
+    {
+        if (is_link($path) || is_file($path)) {
+            @unlink($path);
+            return;
+        }
+        if (!is_dir($path)) {
+            return;
+        }
+        foreach (scandir($path) ?: [] as $name) {
+            if ($name !== '.' && $name !== '..') {
+                self::removeTree($path . '/' . $name);
+            }
+        }
+        @rmdir($path);
+    }
+
+    // What a process said, for the history: the server's own paths left out (the screen shows it).
+    private static function shown(string $text): string
+    {
+        $text = mb_scrub($text, 'UTF-8');
+        $text = (string) preg_replace('#(?:[A-Za-z]:)?(?:/[^\s/\'"():]+)+/#', '…/', $text);
+        return (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $text);
+    }
+}

@@ -46,7 +46,8 @@ final class Security
     /**
      * @param array{secondFactorRequired?: bool, editorOrigins?: list<string>, siteUrl?: ?string, sameOriginScripts?: bool, sameOriginPasskeys?: bool,
      *              siteDir?: string, siteHtaccess?: bool|string, siteSkip?: list<string>, passphraseFile?: ?string,
-     *              phpVersion?: string, documentRoot?: ?string, home?: ?string, data?: ?string} $setup
+     *              phpVersion?: string, documentRoot?: ?string, home?: ?string, data?: ?string, updates?: ?\Closure} $setup
+     *              (updates: the updates' item, Updates::item; null or none: no item)
      */
     public function __construct(
         private readonly Accounts $accounts,
@@ -177,6 +178,10 @@ final class Security
             'same-origin' => fn (): array => $this->sameOriginItem(),
         ] as $id => $make) {
             $items[] = self::guarded($make, ['id' => $id, 'level' => 'alert', 'state' => 'error']);
+        }
+        // WebGenEngine's own updates (updates.md §8): where the updater is (a rental server's kit).
+        if (($this->setup['updates'] ?? null) instanceof \Closure) {
+            $items[] = self::guarded($this->setup['updates'], ['id' => 'updates', 'level' => 'alert', 'state' => 'error']);
         }
         $passphrase = $this->setup['passphraseFile'] ?? null;
         if (is_string($passphrase) && is_file($passphrase) && self::guarded(fn (): bool => $this->accounts->hasUsers(), true)) {
