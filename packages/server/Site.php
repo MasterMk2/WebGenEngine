@@ -21,10 +21,17 @@ final class Site
     public const PART_PREFIX = 'part-';
     /**
      * Names a part people make may not take: the header's and footer's (each language's too, header-…
-     * and footer-…), and the templates' kept for later (classic-theme-import.md §3.7: part-post,
-     * part-posts, part-page, part-front), so that none is made as an ordinary part before they come.
+     * and footer-…), and the layouts' (classic-theme-import.md §3.7: part-post, part-posts, part-page,
+     * part-front, and part-page-… and part-front-… for each other language; layoutKind).
      */
     public const RESERVED_PARTS = ['header', 'footer', 'post', 'posts', 'page', 'front'];
+    /**
+     * The layouts (レイアウト in the screens; source-format.md §14): a post's, the list of posts', a
+     * page's and the top page's frame, each kept as a page part-<kind>, drafted and published as the
+     * header is. A page and the top page have each other language's too (part-page-en, i18n.md §5);
+     * the blog is in the main language only.
+     */
+    public const LAYOUT_KINDS = ['post', 'posts', 'page', 'front'];
     /** A part's name, as the source writes it in <Part name> (an ident, SourceFormat::IDENT and MAX_IDENT). */
     private const PART_NAME = '/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/D';
     private const MAX_PART_NAME = 32;
@@ -217,6 +224,12 @@ final class Site
             return false;
         }
         $name = substr($pageId, strlen(self::PART_PREFIX));
+        // Nor a layout's in another language (page-en, front-en; layoutKind).
+        foreach (array_keys(self::LANG_NAMES) as $lang) {
+            if ($name === 'page-' . $lang || $name === 'front-' . $lang) {
+                return false;
+            }
+        }
         return strlen($name) <= self::MAX_PART_NAME && preg_match(self::PART_NAME, $name) === 1 && !in_array($name, self::RESERVED_PARTS, true)
             && !str_starts_with($name, 'header-') && !str_starts_with($name, 'footer-');
     }
@@ -363,6 +376,44 @@ final class Site
     public static function partIn(string $part, string $lang): string
     {
         return $part . '-' . $lang;
+    }
+
+    /** The id of the layout of $kind (LAYOUT_KINDS), in $lang when it is one of the site's other languages. */
+    public static function layoutId(string $kind, ?string $lang = null): string
+    {
+        return self::PART_PREFIX . $kind . ($lang === null ? '' : '-' . $lang);
+    }
+
+    /**
+     * The kind of layout $pageId is: "post", "posts", "page" or "front" (part-<kind>), or "page" and
+     * "front" in one of the site's other languages (part-page-en); null for any other id.
+     */
+    public function layoutKind(string $pageId): ?string
+    {
+        foreach (self::LAYOUT_KINDS as $kind) {
+            if ($pageId === self::layoutId($kind)) {
+                return $kind;
+            }
+            if ($kind === 'page' || $kind === 'front') {
+                foreach (array_slice($this->langs ?? [], 1) as $lang) {
+                    if ($pageId === self::layoutId($kind, $lang)) {
+                        return $kind;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The language of a layout of one of the site's other languages (part-page-en: "en"); null for the main one's. */
+    public function layoutLang(string $pageId): ?string
+    {
+        foreach (array_slice($this->langs ?? [], 1) as $lang) {
+            if (str_ends_with($pageId, '-' . $lang) && $this->layoutKind($pageId) !== null) {
+                return $lang;
+            }
+        }
+        return null;
     }
 
     /** Whether $pageId is the header or footer of one of the site's other languages. */

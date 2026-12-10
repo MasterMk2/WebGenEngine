@@ -1000,17 +1000,30 @@ $ppHand['parts/badge.wge'] = "<Text slot=\"words\">新しい印</Text>\n";
 $ppHand['parts/broken.wge'] = "<Stack>\n  <Heading level=\"1\">題</Heading>\n</Stack>\n";
 $ppHand['parts/post.wge'] = "<Text>記事の型</Text>\n";
 $ppHand['pages/slotted.wge'] = "<Section>\n  <Text slot=\"lead\">前書き</Text>\n</Section>\n";
+// The layouts (classic-theme-import.md §3.7): a page's, made; the top page's, against its rules; a
+// layout's part in a page, refused as Api refuses it (a site without a blog has no layout of posts).
+$ppHand['parts/page.wge'] = "<Stack>\n  <Content />\n  <Aside>\n    <Part name=\"staff-card\" />\n  </Aside>\n</Stack>\n";
+$ppHand['parts/front.wge'] = "<Text>トップの型</Text>\n";
+$ppHand['pages/titled.wge'] = "<Section>\n  <PostTitle />\n</Section>\n";
 [$status, $body] = $ppAdmin('POST', '/api/site-source/check', ['zip' => base64_encode(zipOf($ppHand))]);
 $ppItems = byFile($body);
 $ppSaid = static fn (string $file): string => ($ppItems[$file]['state'] ?? 'none') . ':' . ($ppItems[$file]['error']['code'] ?? $ppItems[$file]['reason'] ?? '') . (isset($ppItems[$file]['error']['line']) ? '@' . $ppItems[$file]['error']['line'] . ':' . $ppItems[$file]['error']['column'] : '');
 check($status === 200 && $ppSaid('parts/staff-card.wge') === 'change:' && $ppSaid('parts/badge.wge') === 'new:' && $ppSaid('parts/broken.wge') === 'error:part-heading1@2:3' && $ppSaid('parts/post.wge') === 'refused:part' && $ppSaid('pages/slotted.wge') === 'error:part-slot@2:3',
     'checked: a part changed, a new one, one against the rules and a page with a slot (with their places), a template\'s name refused: ' . json_encode(array_map($ppSaid, ['parts/staff-card.wge', 'parts/badge.wge', 'parts/broken.wge', 'parts/post.wge', 'pages/slotted.wge'])));
+check($ppSaid('parts/page.wge') === 'new:' && $ppSaid('parts/front.wge') === 'error:template-missing@1:1' && $ppSaid('pages/titled.wge') === 'error:template-only@2:3',
+    'checked: a layout made, one against its kind\'s rules, a layout\'s part in a page refused: ' . json_encode(array_map($ppSaid, ['parts/page.wge', 'parts/front.wge', 'pages/titled.wge'])));
 [$status, $res] = $ppAdmin('POST', '/api/site-source/import', ['zip' => base64_encode(zipOf($ppHand)), 'plan' => $body['plan'] ?? '']);
 $ppDrafts = $pp['db']->query("SELECT id, draft_source FROM pages WHERE id LIKE 'part-%'")->fetchAll(PDO::FETCH_KEY_PAIR);
 [, $ppList] = $ppAdmin('GET', '/api/pages');
 $ppParts = array_column($ppList['userParts'] ?? [], null, 'id');
 check($status === 200 && ($ppDrafts['part-staff-card'] ?? null) === $ppHand['parts/staff-card.wge'] && ($ppDrafts['part-badge'] ?? null) === $ppHand['parts/badge.wge'] && !isset($ppDrafts['part-broken']) && !isset($ppDrafts['part-post'])
     && ($ppParts['part-badge']['label'] ?? null) === 'badge' && ($ppParts['part-staff-card']['label'] ?? null) === 'スタッフ', 'put back: the part changed is its draft, the new one made with its own name to show, nothing else: ' . json_encode([$ppDrafts, array_keys($ppParts)], JSON_UNESCAPED_UNICODE));
+check(($ppDrafts['part-page'] ?? null) === $ppHand['parts/page.wge'] && !isset($ppDrafts['part-front']) && array_column($ppList['layouts'] ?? [], 'id') === ['part-page'] && !isset($ppParts['part-page']),
+    'put back: the layout is made as a layout (listed apart from the parts), the one against its rules not: ' . json_encode(array_column($ppList['layouts'] ?? [], 'id')));
+// Taken out again, the layout is parts/page.wge.
+[, $ppZip2] = $ppAdmin('POST', '/api/site-source/export', ['of' => 'draft', 'media' => false]);
+$ppFiles2 = unzip((string) $ppZip2);
+check(($ppFiles2['parts/page.wge'] ?? null) === $ppHand['parts/page.wge'] && (array_column(json_decode($ppFiles2['manifest.json'] ?? '{}', true)['files'] ?? [], null, 'file')['parts/page.wge']['kind'] ?? null) === 'part', 'a layout is taken out under parts/, as a part');
 
 echo 'php ' . PHP_VERSION . ' (site source): ' . $passed . ' passed, ' . count($failures) . " failed\n";
 foreach ($failures as $f) {

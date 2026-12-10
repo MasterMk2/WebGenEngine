@@ -521,4 +521,19 @@ textarea.wge-field-input { min-height: 9rem; resize: vertical; }
 /* A link to the blog's contents or its feed (BlogLink) is a link as any other; its classes say which,
    so that the editor reads it back. */
 :is(.wge-blog-link, .wge-blog-link-index, .wge-blog-link-feed) { text-underline-offset: 0.15em; }
+/* The posts as a layout lists them (PostList, RecentPosts; the server writes these classes, blog.md
+   §7): the rows of the contents page, or cards in two or three columns, one on a phone; the picture
+   at the end (the rows'), the start or on top (the cards'), or none. The latest posts as titles. */
+.wge-posts-cards .wge-posts-list { display: grid; grid-template-columns: repeat(var(--wge-posts-columns, 2), minmax(0, 1fr)); gap: var(--wge-space-md); }
+.wge-posts-columns-2 { --wge-posts-columns: 2; }
+.wge-posts-columns-3 { --wge-posts-columns: 3; }
+.wge-posts-cards .wge-posts-item, .wge-posts-thumb-top .wge-posts-item { flex-direction: column-reverse; justify-content: flex-end; gap: var(--wge-space-sm); }
+.wge-posts-cards .wge-posts-thumb, .wge-posts-thumb-top .wge-posts-thumb { width: 100%; aspect-ratio: 16 / 9; }
+.wge-posts-thumb-start .wge-posts-item { flex-direction: row-reverse; justify-content: flex-end; }
+.wge-posts-cards.wge-posts-thumb-end .wge-posts-item { flex-direction: row; }
+.wge-recent-posts { display: flex; flex-direction: column; gap: var(--wge-space-xs); margin: 0; padding: 0; list-style: none; }
+.wge-recent-posts a { display: inline-flex; align-items: center; min-height: 2.25rem; }
+@media (max-width: 40rem) {
+  .wge-posts-cards .wge-posts-list { grid-template-columns: minmax(0, 1fr); }
+}
 /* @end */
