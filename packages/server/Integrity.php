@@ -75,6 +75,12 @@ final class Integrity
     /** Lines of a change shown, at most, each way; and the letters of each. */
     public const SHOW_LINES = 20;
     private const LINE_LETTERS = 200;
+    /**
+     * Lines, at most, on either side of a change for the lines added and taken away to be found: past
+     * it (a .htaccess of a megabyte of short lines) only that they changed and how many there are, so
+     * that what is looked at never holds the check up (§4.6 1-S).
+     */
+    public const DIFF_LINES = 20_000;
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -336,26 +342,35 @@ final class Integrity
      */
     public static function outsideLines(string $text): array
     {
+        return explode("\n", self::outsideText($text));
+    }
+
+    /** outsideLines() as one text, the lines joined with "\n": what is hashed and kept. */
+    public static function outsideText(string $text): string
+    {
         [$begin, $end] = Htaccess::blockAt($text);
         [$before, $after] = $begin === null ? [$text, ''] : [substr($text, 0, $begin), substr($text, (int) $end)];
-        $lines = static function (string $part): array {
-            $part = str_replace("\r\n", "\n", trim($part, "\r\n"));
-            return $part === '' ? [] : explode("\n", $part);
-        };
-        return [...$lines($before), self::BLOCK_LINE, ...$lines($after)];
+        $part = static fn (string $part): string => str_replace("\r\n", "\n", trim($part, "\r\n"));
+        return implode("\n", array_filter([$part($before), self::BLOCK_LINE, $part($after)], static fn (string $p): bool => $p !== ''));
     }
 
     /**
-     * What changed in the lines outside the block from those accepted: the lines added and taken away
-     * (each line counted as often as it is there; the first SHOW_LINES each way, in letters), or that
-     * only their order changed. Shown to the admin; whether they changed is the hash's to say.
+     * What changed in the lines outside the block from those accepted (each a text of outsideText()):
+     * the lines added and taken away (each line counted as often as it is there; the first SHOW_LINES
+     * each way, in letters), or that only their order changed. Shown to the admin; whether they
+     * changed is the hash's to say. Past DIFF_LINES lines on either side, only how many there are.
      *
-     * @param list<string> $was
-     * @param list<string> $now
-     * @return array{added: list<string>, addedCount: int, removed: list<string>, removedCount: int, moved: bool}
+     * @return array<string, mixed>
      */
-    private static function lineChanges(array $was, array $now): array
+    private static function lineChanges(string $wasText, string $nowText): array
     {
+        $counts = ['lineCount' => substr_count($nowText, "\n"), 'acceptedLineCount' => substr_count($wasText, "\n")];
+        if (max($counts) >= self::DIFF_LINES) {
+            // The block's own line is not one of the file's: not counted.
+            return ['many' => true] + $counts;
+        }
+        $was = explode("\n", $wasText);
+        $now = explode("\n", $nowText);
         $only = static function (array $these, array $those): array {
             $left = [];
             foreach ($those as $line) {
@@ -654,11 +669,11 @@ final class Integrity
             error_log('wge: security: the lines outside the block: ' . $e->getMessage());
             return null;
         }
-        $sha = hash('sha256', implode("\n", $now));
+        $sha = hash('sha256', $now);
         if (hash_equals($accepted['sha256'], $sha)) {
             return [];
         }
-        return ['sha256' => $sha] + self::lineChanges($accepted['lines'], $now) + ['accepted' => ['at' => $accepted['at'], 'by' => $accepted['by']]];
+        return ['sha256' => $sha] + self::lineChanges($accepted['text'], $now) + ['accepted' => ['at' => $accepted['at'], 'by' => $accepted['by']]];
     }
 
     /**
@@ -677,7 +692,7 @@ final class Integrity
         if ($now === null) {
             return ['ok' => false, 'reason' => 'unreadable'];
         }
-        if (!hash_equals(hash('sha256', implode("\n", $now)), $sha256)) {
+        if (!hash_equals(hash('sha256', $now), $sha256)) {
             return ['ok' => false, 'reason' => 'stale'];
         }
         try {
@@ -686,11 +701,21 @@ final class Integrity
             error_log('wge: security: accepting the lines outside the block: ' . $e->getMessage());
             return ['ok' => false, 'reason' => 'save-failed'];
         }
+        // The last check (which the mark uses for an hour) said they changed: checked again, so that
+        // the mark says so no longer. The site's item is made anew each time.
+        if ($scope === 'public') {
+            try {
+                $this->check('accept');
+            } catch (\Throwable $e) {
+                // Accepted all the same; the next check says what it finds.
+                error_log('wge: security: the check after accepting: ' . $e->getMessage());
+            }
+        }
         return ['ok' => true, 'accepted' => ['scope' => $scope, 'at' => $at, 'by' => $actor]];
     }
 
-    /** The lines outside the block of a watched .htaccess now (none there: as an empty one), or null (see outsideChange()). */
-    private function outsideNow(string $scope): ?array
+    /** The lines outside the block of a watched .htaccess now, as outsideText() (none there: as an empty one), or null (see outsideChange()). */
+    private function outsideNow(string $scope): ?string
     {
         $folder = match ($scope) {
             'public' => $this->public,
@@ -702,16 +727,17 @@ final class Integrity
         }
         $file = $folder . '/.htaccess';
         if (!file_exists($file) && !is_link($file)) {
-            return self::outsideLines('');
+            return self::outsideText('');
         }
         $text = self::readSmall($file, self::READ_TEXT);
-        return $text === null ? null : self::outsideLines($text);
+        return $text === null ? null : self::outsideText($text);
     }
 
     /**
-     * The lines accepted for a .htaccess: [lines, sha256, at, by], or null when none are kept. Kept
-     * lines that do not read (not as this version writes them) are taken as none but the block, so
-     * that every line there now is told of until the admin accepts them (never taken again unseen).
+     * The lines accepted for a .htaccess: [text (as outsideText()), sha256, at, by], or null when none
+     * are kept. Kept lines that do not read (not as this version writes them) are taken as none but
+     * the block, so that every line there now is told of until the admin accepts them (never taken
+     * again unseen).
      */
     private function accepted(string $scope): ?array
     {
@@ -725,16 +751,15 @@ final class Integrity
         $kept = json_decode((string) $row, true);
         $text = is_array($kept) && is_string($kept['text'] ?? null) ? base64_decode($kept['text'], true) : false;
         if ($text === false || hash('sha256', $text) !== ($kept['sha256'] ?? null) || !is_int($kept['at'] ?? null) || !is_string($kept['by'] ?? null)) {
-            return ['lines' => [self::BLOCK_LINE], 'sha256' => '', 'at' => null, 'by' => null];
+            return ['text' => self::BLOCK_LINE, 'sha256' => '', 'at' => null, 'by' => null];
         }
-        return ['lines' => explode("\n", $text), 'sha256' => $kept['sha256'], 'at' => $kept['at'], 'by' => $kept['by']];
+        return ['text' => $text, 'sha256' => $kept['sha256'], 'at' => $kept['at'], 'by' => $kept['by']];
     }
 
-    /** Keeps the lines as accepted (in place of any before, or only where none is); when. */
-    private function keepAccepted(string $scope, array $lines, string $by, bool $replace): int
+    /** Keeps the lines (as outsideText()) as accepted (in place of any before, or only where none is); when. */
+    private function keepAccepted(string $scope, string $text, string $by, bool $replace): int
     {
         $at = ($this->now)();
-        $text = implode("\n", $lines);
         $this->makeTable();
         $this->db->prepare('INSERT OR ' . ($replace ? 'REPLACE' : 'IGNORE') . ' INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')
             ->execute(['outside:' . $scope, self::json(['v' => 1, 'sha256' => hash('sha256', $text), 'text' => base64_encode($text), 'at' => $at, 'by' => $by])]);

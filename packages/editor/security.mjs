@@ -109,7 +109,9 @@ function statusLine() {
 function linesDetail(lines, thisYear) {
   const w = linesWords(lines, thisYear);
   const parts = [el('span', { className: 'posts-hint', textContent: w.against })];
-  if (w.moved) parts.push(el('span', { className: 'posts-hint', textContent: w.moved }));
+  for (const said of [w.many, w.moved]) {
+    if (said) parts.push(el('span', { className: 'posts-hint', textContent: said }));
+  }
   for (const [title, list, more] of [[w.added, lines.added, w.addedMore], [w.removed, lines.removed, w.removedMore]]) {
     if (!title) continue;
     parts.push(el('span', { className: 'sec-what', textContent: title }));

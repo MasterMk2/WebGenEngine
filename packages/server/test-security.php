@@ -892,7 +892,8 @@ $fresh = static fn (string $name): array => makeKit("{$tmp}/review/{$name}", $pa
 file_put_contents("{$tmp}/child.php", <<<'PHP'
 <?php
 // A check in a process of its own (test-security.php part 7): args: server folder, home, public ("-"),
-// data, site ("-"), and what to do: "check", "quarantine=<path>" or "site".
+// data, site ("-"), and what to do: "check", "quarantine=<path>", "site", or "lines" (part 9: the
+// check and the site's lines outside the block, with a database of its own in the data folder).
 declare(strict_types=1);
 [, $server, $home, $public, $data, $site, $do] = $argv;
 foreach (['Htaccess', 'Integrity', 'Accounts', 'Cron', 'Backups', 'Security'] as $class) {
@@ -902,7 +903,15 @@ use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Security;
 $in = new Integrity($home, $public === '-' ? null : $public, $data, $site === '-' ? null : $site);
 $flags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
-if ($do === 'check') {
+if ($do === 'lines') {
+    $db = new PDO('sqlite:' . $data . '/lines.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $in = new Integrity($home, $public, $data, $site, null, db: $db);
+    $c = $in->check('child');
+    $s = $in->outsideChange('site');
+    $keys = array_flip(['many', 'lineCount', 'acceptedLineCount', 'addedCount']);
+    $public = array_values(array_filter($c['findings'], static fn (array $f): bool => $f['kind'] === 'outside-changed'))[0]['lines'] ?? null;
+    echo json_encode(['public' => $public === null ? null : array_intersect_key($public, $keys), 'site' => $s === null ? null : array_intersect_key($s, $keys), 'peak' => memory_get_peak_usage()], $flags), "\n";
+} elseif ($do === 'check') {
     $c = $in->check('child');
     echo json_encode(array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'] . (isset($f['what']) ? ':' . $f['what'] : ''), $c['findings'] ?? []), $flags), "\n";
 } elseif (str_starts_with($do, 'quarantine=')) {
@@ -1429,7 +1438,9 @@ check($status === 200 && !isset($siteItemL()['lines']), '9 and accepted again as
 file_put_contents("{$p}/.htaccess", $publicHt . "Header set X-Robots-Tag noindex\n");
 $f = $changeOf($try('9 the editor\'s folder', static fn (): array => $watch->check('screen')));
 [$status] = $accept(['scope' => 'public', 'sha256' => (string) ($f['lines']['sha256'] ?? '')]) ?? [0];
-check($status === 200 && ($try('9 accepted', static fn (): array => $watch->check('screen'))['findings'] ?? null) === [], "9 the editor's folder: a line of the server's accepted, nothing found ({$status})");
+$kept = json_decode((string) file_get_contents("{$d}/integrity.json"), true);
+check($status === 200 && ($kept['by'] ?? null) === 'accept' && ($kept['findings'] ?? null) === [], "9 the editor's folder: a line of the server's accepted, and checked again at once (the mark uses the last check for an hour) ({$status})");
+check(($try('9 accepted', static fn (): array => $watch->check('screen'))['findings'] ?? null) === [], '9 and nothing found after');
 
 // Through the way in: admins only, after confirming who they are (§10.6), as moving a file aside.
 $gate2 = new Standalone($gAccounts, $gApi, $gdb, $packages, $gSite, ['http://127.0.0.1:8770'], null, $now, security: $secL);
@@ -1463,6 +1474,26 @@ file_put_contents("{$p}/.htaccess", $publicHt . str_repeat("# a comment that goe
 $checked = $try('9 a .htaccess too big', static fn (): array => $watch->check('screen'));
 check(in_array('public:.htaccess:changed', found($checked ?? []), true) && $changeOf($checked) === null, '9 a .htaccess too big to read: changed (as before), and no lines told of: ' . json_encode(found($checked ?? [])));
 file_put_contents("{$p}/.htaccess", $publicHt . "Header set X-Frame-Options DENY\n");
+// Just under 1 MB of short lines (the most lines a .htaccess read through can have), in a process of
+// 128 MB: kept, then every line changed: told of with how many lines, not line by line, and quickly.
+[$h, $p2, $d2] = $big = $fresh('many-lines');
+$siteMany = "{$tmp}/review/many-lines-site";
+$short = static function (string $line, string $block): string {
+    $room = 999_000 - strlen($block);
+    return "a\n" . str_repeat($line . "\n", intdiv($room, strlen($line) + 1) - 2) . "b\n" . $block;
+};
+put("{$siteMany}/.htaccess", $short('#', Htaccess::site()));
+file_put_contents("{$p2}/.htaccess", $short('', Htaccess::editor()));
+[$code1, $got1, $err1] = $child($big, 'lines', $siteMany);
+put("{$siteMany}/.htaccess", $short('x', Htaccess::site()));
+file_put_contents("{$p2}/.htaccess", $short('#', Htaccess::editor()));
+$t = microtime(true);
+[$code2, $got2, $err2] = $child($big, 'lines', $siteMany);
+$took = microtime(true) - $t;
+check($code1 === 0 && ($got1['site'] ?? 'none') === [] && is_array($got1) && array_key_exists('public', $got1) && $got1['public'] === null && $code2 === 0 && ($got2['public']['many'] ?? null) === true && ($got2['public']['lineCount'] ?? 0) > 400_000 && ($got2['site']['many'] ?? null) === true && ($got2['site']['acceptedLineCount'] ?? 0) > 400_000 && $took < 10,
+    sprintf('9 just under 1 MB of short lines, under 128 MB: kept, then told of by how many lines (%d %d, %.1fs, peak %.0f MB) %s %s', $code1, $code2, $took, ($got2['peak'] ?? 0) / 1e6, json_encode([$got1, $got2]), substr($err1 . $err2, 0, 200)));
+removeTree("{$tmp}/review/many-lines");
+removeTree($siteMany);
 // The site's .htaccess kept out by the operator (siteHtaccess: false): theirs, not compared.
 file_put_contents("{$siteL}/.htaccess", $siteHt . "AddDefaultCharset UTF-8\n");
 $off = $siteItemL(new Security($accounts, $cron, $backups, $watch, ['siteDir' => $siteL, 'siteHtaccess' => false] + $setup, $now));

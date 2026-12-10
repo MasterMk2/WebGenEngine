@@ -270,7 +270,8 @@ export const refusalReloads = (reason, restoring = false) => ['no-finding', 'no-
  * The lines outside the block that changed (§4.8), for the list under the item: what they are
  * compared with, whether only their order changed, and the headings of the lines added and taken
  * away with how many are not shown. `lines`: the server's { added, addedCount, removed,
- * removedCount, moved, accepted: { at, by } }.
+ * removedCount, moved, accepted: { at, by } }, or, for too many lines to compare one by one,
+ * { many, lineCount, acceptedLineCount, accepted }.
  */
 export function linesWords(lines, thisYear = null) {
   const at = lines.accepted?.at;
@@ -280,6 +281,7 @@ export function linesWords(lines, thisYear = null) {
     against: at == null
       ? '確認済みの内容を読み取れなかったため、いまある行をすべて表示しています。'
       : by ? `${when(at, thisYear)} に ${by} が確認済みにした内容と比べています。` : `${when(at, thisYear)} の最初の確認のときの内容と比べています。`,
+    many: lines.many ? `行が多いため（いま ${lines.lineCount} 行、確認済みの内容は ${lines.acceptedLineCount} 行）、追加・削除された行は表示していません。サーバー管理者に、.htaccess の内容を確認してもらってください。` : null,
     moved: lines.moved ? '行の順番が変わっています（追加・削除された行はありません）。' : null,
     added: lines.addedCount > 0 ? `追加された行（${lines.addedCount} 行）` : null,
     addedMore: more(lines.addedCount, lines.added?.length ?? 0),

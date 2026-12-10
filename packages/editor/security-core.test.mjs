@@ -168,6 +168,11 @@ test('the lines outside a .htaccess\'s block changed from those accepted (§4.8)
   const many = linesWords({ ...lines, added: Array(20).fill('x'), addedCount: 31, removed: ['y'], removedCount: 1 });
   assert.deepEqual([many.added, many.addedMore, many.removed, many.removedMore], ['追加された行（31 行）', 'ほかに 11 行あります。', '削除された行（1 行）', '']);
   assert.equal(linesWords({ ...lines, added: [], addedCount: 0, moved: true }).moved, '行の順番が変わっています（追加・削除された行はありません）。');
+  // Too many lines to compare one by one: how many, and whom to ask.
+  const tooMany = linesWords({ sha256: 'a'.repeat(64), many: true, lineCount: 120000, acceptedLineCount: 3, accepted: { at: now, by: '' } });
+  assert.match(tooMany.many, /^行が多いため（いま 120000 行、確認済みの内容は 3 行）、追加・削除された行は表示していません。サーバー管理者に/);
+  assert.deepEqual([tooMany.added, tooMany.removed, tooMany.moved], [null, null, null]);
+  assert.equal(linesWords(lines).many, null);
   // The window, and the refusals.
   const q = acceptQuestion({ scope: 'site', path: '.htaccess' });
   assert.equal(q.title, 'この内容を確認済みにしますか？');
