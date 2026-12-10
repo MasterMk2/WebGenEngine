@@ -28,7 +28,10 @@ const FONT_STYLESHEET = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~:\/?#@!$
 const MAX_FONT_STYLESHEETS = 4;
 const fontStylesheetsOk = (v) => (typeof v === 'string' && FONT_STYLESHEET.test(v))
   || (Array.isArray(v) && v.length >= 1 && v.length <= MAX_FONT_STYLESHEETS && v.every((s) => typeof s === 'string' && FONT_STYLESHEET.test(s)));
-const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics'];
+const HEAD_KEYS = ['description', 'url', 'image', 'type', 'siteName', 'alternates', 'icon', 'robots', 'verification', 'analytics', 'structuredData'];
+// Structured data (rendering.md §5.1): a date of schema.org, a day or a time with its offset.
+const ISO_DATE = /^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?$/;
+const MAX_CRUMBS = 8;
 // Search Console's token (rendering.md §5): the content of its google-site-verification tag, a
 // SHA-256 in base64url, 43 letters, digits, "-" and "_".
 const VERIFICATION = /^[A-Za-z0-9_-]{43}$/;
@@ -96,6 +99,60 @@ function analyticsLines(head) {
   ];
 }
 
+// Structured data (rendering.md §5.1): {type: "WebSite"} for the site's top page, or
+// {type: "BlogPosting", datePublished, dateModified?, breadcrumb?} for a post, the breadcrumb the
+// pages above it ({name, url}, the page itself added last). The rest comes from the head and the page.
+function structuredDataOk(v) {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  const keys = Object.keys(v);
+  if (v.type === 'WebSite') return keys.length === 1;
+  if (v.type !== 'BlogPosting' || !keys.every((k) => ['type', 'datePublished', 'dateModified', 'breadcrumb'].includes(k))) return false;
+  if (typeof v.datePublished !== 'string' || !ISO_DATE.test(v.datePublished)) return false;
+  if (keys.includes('dateModified') && (typeof v.dateModified !== 'string' || !ISO_DATE.test(v.dateModified))) return false;
+  if (!keys.includes('breadcrumb')) return true;
+  const crumbs = v.breadcrumb;
+  if (!Array.isArray(crumbs) || crumbs.length === 0 || crumbs.length > MAX_CRUMBS) return false;
+  return crumbs.every((c) => c !== null && typeof c === 'object' && !Array.isArray(c) && Object.keys(c).length === 2
+    && typeof c.name === 'string' && c.name !== '' && typeof c.url === 'string' && ABSOLUTE_URL.test(c.url));
+}
+
+// A string in JSON, written here so that PHP writes the same bytes. "<", ">" and "&" are escapes
+// too, so no value can end the script or open a comment in it; so are U+2028 and U+2029.
+function jsonString(s) {
+  return `"${s.replace(/[\u0000-\u001f"\\<>&\u2028\u2029]/g, (c) => (c === '"' ? '\\"' : c === '\\' ? '\\\\' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`))}"`;
+}
+
+// An object from [key, value written already] pairs, in their order.
+function jsonObject(pairs) {
+  return `{${pairs.map(([k, v]) => `${jsonString(k)}:${v}`).join(',')}}`;
+}
+
+// The page's structured data (rendering.md §5.1), each item a <script type="application/ld+json"> of
+// one line. The values are the head's and the page's own: its title, address, description, picture
+// and site name, and the page's language.
+function structuredLines(title, lang, head) {
+  const d = head.structuredData;
+  const s = jsonString;
+  const ld = (type, pairs) => `<script type="application/ld+json">${jsonObject([['@context', s('https://schema.org')], ['@type', s(type)], ...pairs])}</script>`;
+  if (d.type === 'WebSite') {
+    if (typeof head.siteName !== 'string' || head.siteName === '') return [];
+    return [ld('WebSite', [['name', s(head.siteName)], ['url', s(head.url)], ['inLanguage', s(lang)]])];
+  }
+  const post = [['headline', s(title)]];
+  if (typeof head.description === 'string' && head.description !== '') post.push(['description', s(head.description)]);
+  if (typeof head.image === 'string') post.push(['image', s(head.image)]);
+  post.push(['datePublished', s(d.datePublished)]);
+  if (d.dateModified !== undefined) post.push(['dateModified', s(d.dateModified)]);
+  post.push(['inLanguage', s(lang)], ['url', s(head.url)]);
+  const lines = [ld('BlogPosting', post)];
+  if (d.breadcrumb !== undefined) {
+    const items = [...d.breadcrumb, { name: title, url: head.url }]
+      .map((c, i) => jsonObject([['@type', s('ListItem')], ['position', String(i + 1)], ['name', s(c.name)], ['item', s(c.url)]]));
+    lines.push(ld('BreadcrumbList', [['itemListElement', `[${items.join(',')}]`]]));
+  }
+  return lines;
+}
+
 // The same page in other languages (i18n.md §3): a list of {lang, href}, href absolute, each language
 // once; "x-default" names the page for any other language. As PHP reads them, an empty list and an
 // empty object are both none.
@@ -112,7 +169,7 @@ function alternatesOk(v) {
 }
 
 // The description and the page's address for search and sharing (rendering.md §5).
-function headLines(title, head) {
+function headLines(title, head, lang) {
   const has = (k) => Object.prototype.hasOwnProperty.call(head, k) && head[k] !== null && head[k] !== undefined;
   for (const k of [...HEAD_KEYS, ...Object.keys(head)]) {
     if (!HEAD_KEYS.includes(k)) throw new RenderError('E_HEAD', `head.${k}`, '知らない項目です');
@@ -125,7 +182,8 @@ function headLines(title, head) {
             : k === 'robots' ? v === 'noindex'
               : k === 'verification' ? typeof v === 'string' && VERIFICATION.test(v)
                 : k === 'analytics' ? analyticsOk(v)
-                  : typeof v === 'string';
+                  : k === 'structuredData' ? structuredDataOk(v)
+                    : typeof v === 'string';
     if (!ok) throw new RenderError('E_HEAD', `head.${k}`, '使えない値です');
   }
   const meta = (attr, name, content) => `<meta ${attr}="${name}" content="${escapeAttr(content)}">`;
@@ -153,6 +211,8 @@ function headLines(title, head) {
   if (description !== '') lines.push(meta('property', 'og:description', description));
   if (has('image')) lines.push(meta('property', 'og:image', head.image));
   lines.push(meta('name', 'twitter:card', has('image') ? 'summary_large_image' : 'summary'));
+  // Structured data needs the address too, and is for search engines: none on a page not for them.
+  if (has('structuredData') && !has('robots')) lines.push(...structuredLines(title, lang, head));
   lines.push(...last);
   return lines;
 }
@@ -452,7 +512,7 @@ export function createRenderer(schema, theme, baseCss) {
       '<meta name="viewport" content="width=device-width, initial-scale=1">',
       ...policy,
       `<title>${escapeText(title)}</title>`,
-      ...headLines(title, head),
+      ...headLines(title, head, lang),
       // The theme's fonts, before the site's own stylesheet (rendering.md §4).
       ...[theme.font.stylesheet ?? []].flat().map((href) => `<link rel="stylesheet" href="${escapeAttr(href)}">`),
       `<link rel="stylesheet" href="${escapeAttr(stylesheetHref)}">`,

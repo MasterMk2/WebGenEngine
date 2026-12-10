@@ -236,7 +236,8 @@ foreach (array_keys(snapshot($siteDir)) as $path) {
         continue;
     }
     $html = $read($path);
-    $inline = array_filter(scriptsIn($html), static fn (string $tag): bool => !str_contains($tag, ' src="'));
+    // The structured data (rendering.md §5.1) is data, not a script that runs.
+    $inline = array_filter(scriptsIn($html), static fn (string $tag): bool => !str_contains($tag, ' src="') && $tag !== '<script type="application/ld+json">');
     check($inline === [] && substr_count($html, 'googletagmanager.com/gtag/js') === 1 && substr_count($html, 'google-site-verification') === ($path === 'index.html' ? 1 : 0), "{$path}: Google's tag once, no script written in the page, the token on the top page only");
 }
 check(!str_contains($read('sitemap.xml'), 'analytics') && !str_contains($read('sitemap.xml'), '_wge'), 'the site\'s file is not in the sitemap');
