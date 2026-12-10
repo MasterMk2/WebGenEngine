@@ -1087,8 +1087,9 @@ final class Api
                 if (($problem = $this->checkSource($source)) !== null) {
                     return $problem;
                 }
-                // Behind a front, a page is never made with a contact form (forms.md §8); one made before opens.
-                if (!$this->isLoaded($pageId) && ($closed = $this->formClosed($source, 'save')) !== null) {
+                // Behind a front, a page is never made with a contact form (forms.md §8), nor anywhere with a Part
+                // until the site has parts (part-closed); one made before opens.
+                if (!$this->isLoaded($pageId) && ($closed = $this->closed($source, 'save')) !== null) {
                     return $closed;
                 }
                 // A new page may come with its title and date (a new blog post), or a site's page with its path.
@@ -1154,7 +1155,7 @@ final class Api
                 if (($problem = $entry !== null ? $this->checkEntrySource($entry[0], $source) : $this->checkSource($source)) !== null) {
                     return $problem;
                 }
-                if ($entry === null && ($closed = $this->formClosed($source, 'save')) !== null) {
+                if ($entry === null && ($closed = $this->closed($source, 'save')) !== null) {
                     return $closed;
                 }
                 return $this->result($store->saveDraft($source, $base));
@@ -1208,8 +1209,9 @@ final class Api
                 if ($entry !== null) {
                     return $this->publishEntry($store, $pageId, $entry[0], $revision);
                 }
-                // Behind a front, a draft saved with a contact form before is not published (forms.md §8).
-                if (($closed = $this->formClosed($this->draftAt($pageId, $revision), 'publish')) !== null) {
+                // Behind a front, a draft saved with a contact form before is not published (forms.md §8), nor one
+                // with a Part anywhere (part-closed).
+                if (($closed = $this->closed($this->draftAt($pageId, $revision), 'publish')) !== null) {
                     return $closed;
                 }
                 // A site's page is not published over a file WGE did not write (site.md §4).
@@ -1474,7 +1476,7 @@ final class Api
             return self::reply(409, ['ok' => false, 'reason' => 'stale', 'draft' => ['source' => (string) $row['draft_source'], 'revision' => (int) $row['draft_revision'], 'savedAt' => $row['draft_saved_at'] === null ? null : (int) $row['draft_saved_at']]]);
         }
         // What publishing would refuse is refused now too, not only at the time.
-        if ($entry === null && ($closed = $this->formClosed((string) $row['draft_source'], 'publish')) !== null) {
+        if ($entry === null && ($closed = $this->closed((string) $row['draft_source'], 'publish')) !== null) {
             return $closed;
         }
         if (($problem = $this->cannotPublish($pageId, $entry, (string) $row['draft_source'])) !== null) {
@@ -1600,9 +1602,9 @@ final class Api
             $this->schedules->fail($pageId, 'not-found');
             return ['ok' => false, 'reason' => 'not-found'];
         }
-        if ($entry === null && $this->formClosed($s['source'], 'publish') !== null) {
-            $this->schedules->fail($pageId, 'form-closed');
-            return ['ok' => false, 'reason' => 'form-closed'];
+        if ($entry === null && ($closed = $this->closed($s['source'], 'publish')) !== null) {
+            $this->schedules->fail($pageId, $closed[1]['reason']);
+            return ['ok' => false, 'reason' => $closed[1]['reason']];
         }
         if (($problem = $this->cannotPublish($pageId, $entry, $s['source'])) !== null) {
             $this->schedules->fail($pageId, $problem['reason']);
@@ -1915,6 +1917,50 @@ final class Api
             return null;
         }
         return self::hasFormPart($doc) ? self::reply(422, ['ok' => false, 'reason' => 'form-closed', 'message' => self::FORM_CLOSED[$doing]]) : null;
+    }
+
+    /** The words of part-closed (shown by the editor as they are). */
+    private const PART_CLOSED = [
+        'save' => '共通パーツ（ソースの <Part>）は、まだ使えません。<Part> を削除すると保存できます。書いた内容はこの画面に残っています。',
+        'publish' => '共通パーツ（ソースの <Part>）は、まだ使えません。<Part> を削除してから公開してください。',
+    ];
+
+    /**
+     * A source with a Part (source-format.md §13): the refusal (422 "part-closed"), on a site as behind
+     * a front, until the server keeps the site's parts and expands them (nocode-plugins.md §7 ②);
+     * without it the Part would be published as nothing. Null for a source without one or that does
+     * not parse (what does not parse is refused by checkSource, or was never saved).
+     */
+    private function partClosed(?string $source, string $doing): ?array
+    {
+        if ($source === null || !str_contains($source, '<Part')) {
+            return null;
+        }
+        try {
+            $doc = $this->format->parse($source);
+        } catch (SourceError) {
+            return null;
+        }
+        return self::hasType($doc, 'Part') ? self::reply(422, ['ok' => false, 'reason' => 'part-closed', 'message' => self::PART_CLOSED[$doing]]) : null;
+    }
+
+    /** What a source may not be saved or published with here: a form behind a front, a Part (null: neither). */
+    private function closed(?string $source, string $doing): ?array
+    {
+        return $this->formClosed($source, $doing) ?? $this->partClosed($source, $doing);
+    }
+
+    private static function hasType(Node $node, string $type): bool
+    {
+        if ($node->type === $type) {
+            return true;
+        }
+        foreach ($node->children ?? [] as $child) {
+            if (self::hasType($child, $type)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static function hasFormPart(Node $node): bool

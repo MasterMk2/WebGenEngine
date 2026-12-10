@@ -3,6 +3,7 @@
 // checked against ../fixtures/render by their run-fixtures scripts.
 
 import { createSanitizer } from './sanitize-html.mjs';
+import { createParts } from './parts.mjs';
 
 export class RenderError extends Error {
   constructor(code, key, message) {
@@ -283,6 +284,11 @@ export function createRenderer(schema, theme, baseCss) {
   // subtag's, or Japanese.
   const ownWords = (k) => (Object.prototype.hasOwnProperty.call(forms.words, k) ? forms.words[k] : undefined);
   const wordsFor = (lang) => ownWords(lang) ?? ownWords(String(lang).split('-')[0].toLowerCase()) ?? forms.words.ja;
+  // The site's parts (rendering.md §7.20): a page is expanded before it is written, only when they are
+  // given. Without them a Part writes nothing. `lenient` (a page written again after its part changed)
+  // keeps a slot's own content where a Fill does not fit it.
+  let partsOf = null;
+  const expanded = (doc, parts, lenient = false) => (parts == null ? { doc, raws: null } : (partsOf ??= createParts(schema)).expand(doc, parts, { lenient }));
 
   function classesOf(comp, props) {
     const r = comp.render;
@@ -428,14 +434,16 @@ export function createRenderer(schema, theme, baseCss) {
   // Otherwise Html content is sanitized unless `trustRaw` says its author may publish raw HTML (§7).
   // `labels` name the frames in the editor: `collection(props)` a Collection's (the type's name,
   // data.md §4), `langSwitch` the language switch's (i18n.md §4), `embed(props)` an Embed's. They also carry the page's
-  // language (`lang`), where a form sends (`formAction(props)`) and the form being written (`form`).
+  // language (`lang`), where a form sends (`formAction(props)`) and the form being written (`form`),
+  // and the Html blocks that came from parts (`partRaws`), written sanitized whatever `trustRaw` says.
+  // A Part left as it is (no parts given) writes nothing, nor does a Fill.
   function renderNode(node, indent, path, trustRaw, inert = false, labels = {}) {
-    if (node.type === 'comment') return null;
+    if (node.type === 'comment' || node.type === 'Part' || node.type === 'Fill') return null;
     const comp = components.get(node.type);
     const at = path ? ` data-wge-path="${path.join('.')}"` : '';
     if (comp.kind === 'raw') {
       if (path || inert) return `<div${at} class="wge-edit-raw">Html</div>`;
-      return trustRaw ? node.raw : sanitizers.get(node.type)(node.raw);
+      return trustRaw && !labels.partRaws?.has(node) ? node.raw : sanitizers.get(node.type)(node.raw);
     }
     // An Embed loads another page: in the editor (on the editor's own origin) it is a frame with its
     // title only, the size it will take, and nothing loaded.
@@ -485,8 +493,16 @@ export function createRenderer(schema, theme, baseCss) {
   // null when it cannot be sent (rendering.md §7.15).
   // `embedLabel(props)` names an Embed's frame in the editor (a video's title and id, rendering.md
   // §7.17); without it, or when it gives nothing, the frame shows the Embed's title.
-  function renderFragment(doc, indent = '', { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null, embedLabel = null } = {}) {
-    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction, embed: embedLabel };
+  // `parts` names the site's parts' definitions (rendering.md §7.20): each Part is expanded first, and
+  // a PartError says why one cannot be; `partsLenient` as expand's `lenient`. With `annotate`, the paths
+  // are those of the page expanded.
+  function renderFragment(doc, indent = '', options = {}) {
+    const { doc: page, raws } = expanded(doc, options.parts, options.partsLenient === true);
+    return fragment(page, indent, options, raws);
+  }
+
+  function fragment(doc, indent, { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null, embedLabel = null } = {}, partRaws = null) {
+    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction, embed: embedLabel, partRaws };
     return doc.children
       .map((c, i) => renderNode(c, indent, annotate ? [i] : null, trustRaw, inert, labels))
       .filter((s) => s !== null)
@@ -499,11 +515,22 @@ export function createRenderer(schema, theme, baseCss) {
     return node.type === 'SkipLink' || (node.children ?? []).some(hasSkipLink);
   }
 
-  // A form in the header or footer never sends (`formAction` is the page's own forms').
-  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null }) {
+  // A form in the header or footer never sends (`formAction` is the page's own forms'). `parts`
+  // expands the Parts of the page, the header and the footer alike (rendering.md §7.20).
+  function renderPage(doc, { title, lang = 'ja', stylesheetHref = 'style.css', trustRaw = false, head = {}, header = null, footer = null, scripts = null, formAction = null, parts = null, partsLenient = false }) {
     if (!LANG.test(lang)) throw new RenderError('E_LANG', 'lang', '使えない言語コードです');
     const [policy, scriptTags] = scriptLines(scripts, head?.analytics !== null && head?.analytics !== undefined);
-    const part = (tag, cls, d) => (d == null ? [] : [`<${tag} class="${cls}">`, renderFragment(d, '  ', { trustRaw, lang }) + `</${tag}>`]);
+    // The page, the header and the footer are expanded and written one at a time, so that one
+    // expansion is held at once (rendering.md §7.20); a skip link is looked for in each as it is expanded.
+    let skip = false;
+    const written = {};
+    for (const [k, d, options] of [['main', doc, { trustRaw, lang, formAction }], ['header', header, { trustRaw, lang }], ['footer', footer, { trustRaw, lang }]]) {
+      if (d == null) continue;
+      const x = expanded(d, parts, partsLenient);
+      skip = skip || hasSkipLink(x.doc);
+      written[k] = fragment(x.doc, '  ', options, x.raws);
+    }
+    const part = (tag, cls, html) => (html === undefined ? [] : [`<${tag} class="${cls}">`, `${html}</${tag}>`]);
     return [
       '<!doctype html>',
       `<html lang="${lang}">`,
@@ -521,11 +548,11 @@ export function createRenderer(schema, theme, baseCss) {
       ...analyticsLines(head),
       '</head>',
       '<body>',
-      ...part('header', 'wge-site-header', header),
+      ...part('header', 'wge-site-header', written.header),
       // A skip link (rendering.md §7.13) anywhere on the page has the main part to go to.
-      [doc, header, footer].some((d) => d != null && hasSkipLink(d)) ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
-      renderFragment(doc, '  ', { trustRaw, lang, formAction }) + '</main>',
-      ...part('footer', 'wge-site-footer', footer),
+      skip ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
+      `${written.main}</main>`,
+      ...part('footer', 'wge-site-footer', written.footer),
       '</body>',
       '</html>',
       '',
