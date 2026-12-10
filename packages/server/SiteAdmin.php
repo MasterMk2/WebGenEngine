@@ -206,6 +206,8 @@ final class SiteAdmin
         $renderer = $renderer->withTheme($design->theme(...));
         // The site's style.css has the contact forms' rules while a published page has a form (forms.md §6).
         $renderer = $renderer->withFormStyles(static fn (): bool => Forms::anyPublished($db));
+        // And the layouts' rules while it uses layouts or their parts (rendering.md §7.21).
+        $renderer = $renderer->withLayoutStyles(static fn (): bool => Api::layoutsUsed($db));
         // The site's name, languages, icon and blog, checked as they always were (site.md, i18n.md,
         // blog.md) and as an edition's are (Editions::checkSettings).
         $checked = Editions::checkSettings($settings, self::nameOf(...));

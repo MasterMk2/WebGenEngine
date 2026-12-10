@@ -18,6 +18,7 @@ use PDO;
 use WebGenEngine\Source\Parts;
 use WebGenEngine\Source\SourceError;
 use WebGenEngine\Source\SourceFormat;
+use WebGenEngine\Source\Templates;
 
 final class SiteSource
 {
@@ -104,6 +105,11 @@ final class SiteSource
         // The names of the parts people made and of their slots (nocode-plugins.md §2.6): written with
         // each part in the manifest; a part made from a zip takes its own name (site-export.md §2.1).
         'part_meta' => 'read',
+        // Which pages are written without a layout, and which posts had their titles moved to the
+        // layout's (classic-theme-import.md §3.7): what the server does with the pages, not their
+        // source; the layouts themselves are pages (parts/post.wge and the others).
+        'page_layout' => 'left',
+        'post_titles' => 'left',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */
@@ -1020,7 +1026,9 @@ final class SiteSource
                 return $problem;
             }
         }
-        return null;
+        // A layout held to the rules of its kind, any other source to having none of a layout's own
+        // parts (source-format.md §14.2), as Api refuses them.
+        return (new Templates($this->format))->templateProblem($doc, $kind === 'part' ? $this->api->layoutKind($id) : null);
     }
 
     /** A file the manifest does not name: what it makes, or why it makes nothing (§4.3). */
@@ -1097,6 +1105,16 @@ final class SiteSource
         }
         if ($copy['site'] && Site::rootOf($this->siteUrl) !== null) {
             $parts[] = Site::NOT_FOUND;
+        }
+        // The layouts, where the site takes them (classic-theme-import.md §3.7): parts/post.wge and the others.
+        if ($copy['site']) {
+            foreach (Site::LAYOUT_KINDS as $kind) {
+                foreach ([null, ...array_slice($copy['langs'] ?? [], 1)] as $lang) {
+                    if ($this->api->layoutKind(Site::layoutId($kind, $lang)) !== null) {
+                        $parts[] = Site::layoutId($kind, $lang);
+                    }
+                }
+            }
         }
         return $copy['site'] || $copy['blog'] ? $parts : [];
     }

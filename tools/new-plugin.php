@@ -11,6 +11,7 @@
 
 declare(strict_types=1);
 
+require __DIR__ . '/../packages/server/Site.php';
 require __DIR__ . '/../packages/server/Plugins.php';
 
 use WebGenEngine\Server\Plugins;

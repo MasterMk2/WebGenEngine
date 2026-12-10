@@ -43,8 +43,11 @@ final class Backups
      * people made and of their slots (nocode-plugins.md §2.6): put back with the parts' rows, which
      * are pages, so the two never disagree. And which data the forms' rules made (rules.md §3.3): put
      * back with the pages, so the drafts no one has looked at are counted as the pages put back have them.
+     * And which pages are written without a layout, and which posts had their titles moved to the
+     * layout's (classic-theme-import.md §3.7): put back with the pages and their versions. The layouts
+     * themselves are pages.
      */
-    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms', 'wp_import_items', 'part_meta', 'rule_entries'];
+    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms', 'wp_import_items', 'part_meta', 'rule_entries', 'page_layout', 'post_titles'];
     /**
      * Tables a restore keeps as they are now. The people and how they sign in (putting them back
      * would bring back someone who was disabled, or a password that was changed because it leaked),

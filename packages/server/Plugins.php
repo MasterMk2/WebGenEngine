@@ -846,8 +846,9 @@ final class Plugins
         if (preg_match('/^' . self::ID . '$/D', $id) !== 1 || isset(self::BUNDLED[$id])) {
             throw new \InvalidArgumentException('not an id for a new plugin: ' . $id);
         }
-        $part = preg_match('/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/D', $id) === 1 && !in_array($id, ['header', 'footer', 'post', 'posts', 'page', 'front'], true)
-            && !str_starts_with($id, 'header-') && !str_starts_with($id, 'footer-') ? $id : 'hello';
+        // A name a part of the site's people could take (Site::isUserPart): never the header's, the
+        // footer's nor a layout's (post, posts, page, front, page-en…), which a plugin's part never takes.
+        $part = Site::isUserPart(Site::PART_PREFIX . $id) ? $id : 'hello';
         $manifest = "{\n  \"version\": 1,\n  \"id\": \"{$id}\",\n  \"name\": \"あいさつ\",\n  \"permissions\": [\"parts\"],\n  \"parts\": [\n"
             . "    { \"name\": \"{$part}\", \"label\": \"あいさつ\", \"file\": \"{$part}.wge\",\n      \"slots\": [{ \"name\": \"message\", \"label\": \"あいさつの文\" }] }\n  ]\n}\n";
         $source = "<Section padding=\"lg\">\n  <Heading level=\"2\">こんにちは</Heading>\n  <Text slot=\"message\">ようこそ、私たちのサイトへ。</Text>\n</Section>\n";

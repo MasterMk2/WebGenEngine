@@ -256,6 +256,28 @@ final class PageStore
         return $this->state($this->page());
     }
 
+    // A version put in place of the live one, the server's only (a post's title moved to the posts'
+    // layout, docs/design/classic-theme-import.md §3.7.11): $source published as a version of its own,
+    // at the revision of the live one it replaces (so that a publish set for a later draft still goes
+    // out), and the draft too when it is the live version as it was. Only while the live version is
+    // still $from; the version made, or null. The caller holds the write lock (BEGIN IMMEDIATE), as for
+    // importDraft, so that many are one write.
+    public function replaceLive(string $from, string $source): ?array
+    {
+        $page = $this->page();
+        $live = $page['published'] === null ? null : $this->row('SELECT revision, source FROM versions WHERE page = ? AND id = ?', [$this->pageId, $page['published']]);
+        if ($live === null || $live['source'] !== $from) {
+            return null;
+        }
+        $at = ($this->now)();
+        if ($page['draft_source'] === $from) {
+            $this->run('UPDATE pages SET draft_source = ?, draft_revision = ?, draft_saved_at = ? WHERE id = ?', [$source, $page['draft_revision'] + 1, $at, $this->pageId]);
+        }
+        $version = $this->addVersion('publish', $at, (int) $live['revision'], $source, $page['published']);
+        $this->run('UPDATE pages SET published = ? WHERE id = ?', [$version['id'], $this->pageId]);
+        return $version;
+    }
+
     // ------------------------------------------------------------ helpers
 
     // Runs $fn inside a write transaction on a fresh read of the page. BEGIN IMMEDIATE

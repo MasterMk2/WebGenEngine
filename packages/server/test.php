@@ -1420,6 +1420,14 @@ $badParts = [
     'a part named header' => [$withPart(['name' => 'header']), 'parts[0].name'],
     'a part named footer-en' => [$withPart(['name' => 'footer-en']), 'parts[0].name'],
     'a part named as a template' => [$withPart(['name' => 'page']), 'parts[0].name'],
+    // The layouts' names (classic-theme-import.md §3.7): each kind, and a page's or the top's in a language.
+    'a part named post' => [$withPart(['name' => 'post']), 'parts[0].name'],
+    'a part named posts' => [$withPart(['name' => 'posts']), 'parts[0].name'],
+    'a part named front' => [$withPart(['name' => 'front']), 'parts[0].name'],
+    'a part named page-ja' => [$withPart(['name' => 'page-ja']), 'parts[0].name'],
+    'a part named page-en' => [$withPart(['name' => 'page-en']), 'parts[0].name'],
+    'a part named front-ja' => [$withPart(['name' => 'front-ja']), 'parts[0].name'],
+    'a part named front-en' => [$withPart(['name' => 'front-en']), 'parts[0].name'],
     'a part named in capitals' => [$withPart(['name' => 'Staff']), 'parts[0].name'],
     'a part named too long' => [$withPart(['name' => str_repeat('a', 33)]), 'parts[0].name'],
     'a part twice' => [$withParts(['parts' => [$okPart, $okPart]]), 'parts[1].name'],
@@ -1499,7 +1507,7 @@ check($prRead->reservedBy('cards') === 'operator' && $prRead->reservedBy('nav-me
 $prFront = array_column(Plugins::open($prDb, "{$prDir}/plugins", null)->resolve()['list'], null, 'id');
 check(($prFront['cards']['state'] ?? null) === 'broken' && ($prFront['cards']['problem']['key'] ?? null) === 'parts' && ($prFront['plain']['state'] ?? null) === 'off', 'without a source format, one with parts does not read; one without does');
 // The smallest plugin to start from (tools/new-plugin.php, §4.2): two files of about 15 lines that read.
-foreach (['hello-card' => 'hello-card.wge', 'header-x' => 'hello.wge', 'a--b' => 'hello.wge'] as $id => $partFile) {
+foreach (['hello-card' => 'hello-card.wge', 'header-x' => 'hello.wge', 'a--b' => 'hello.wge', 'page-en' => 'hello.wge', 'front' => 'hello.wge'] as $id => $partFile) {
     $starter = Plugins::starter($id);
     @mkdir("{$prDir}/starter/{$id}", 0775, true);
     foreach ($starter as $name => $bytes) {
@@ -3208,9 +3216,14 @@ check($pc('/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n"]
 [$status, $reply] = $pcApi->handle('GET', '/api/pages', '', $json);
 check($status === 200 && !array_key_exists('userParts', $reply) && !$pcTable('part_meta'), 'a site of no part answers as before (no userParts) and has no part_meta');
 
-// The names a part may not take: the header's and footer's (each language's too) and the templates'.
-foreach (['part-post', 'part-posts', 'part-page', 'part-front', 'part-header-x', 'part-footer-en'] as $id) {
+// The names a part may not take: the header's and footer's (each language's too) and the layouts'. A
+// site without a blog has no layout of posts (not found); its pages' layouts are layouts, held to
+// their rules (part 28), not parts one makes.
+foreach (['part-post', 'part-posts', 'part-header-x', 'part-footer-en', 'part-page-en', 'part-front-en'] as $id) {
     check($pc("/api/pages/{$id}/load", ['initialSource' => "<Text>x</Text>\n"])[0] === 404, "{$id} is not a part one makes (not found)");
+}
+foreach (['part-page', 'part-front'] as $id) {
+    check($pcRefused($pc("/api/pages/{$id}/load", ['initialSource' => "<Text>x</Text>\n"]), 'template-missing', 1, 1), "{$id} is a layout, not a part one makes (held to a layout's rules)");
 }
 // A definition's rules (nocode-plugins.md §2.4), with their places; nothing is made.
 check($pcRefused($pc('/api/pages/part-bad/load', ['initialSource' => "<Stack>\n  <Heading level=\"1\">題</Heading>\n</Stack>\n"]), 'part-heading1', 2, 3), 'a part with a first heading is not made');
@@ -3383,7 +3396,260 @@ foreach (['on a site of its own' => false, 'behind a front' => true] as $ltWhere
     }
 }
 
-// ------------------------------------------------------- part 28: plugins' parts (nocode-plugins.md §4.2, §4.5, §7 ④)
+// ------------------------------------------------------- part 28: layouts (classic-theme-import.md §3.7, source-format.md §14)
+// The frames of a site's posts, its blog's list, its pages and its top page, kept as pages part-post,
+// part-posts, part-page and part-front (and part-page-en, part-front-en for another language): held to
+// their kind's rules when saved and published; published, every page in their kind is written in them,
+// the blog's boxes filled and the links to the blog going there; a post's title moves out of its text to
+// the layout's PostTitle (a version of its own), and comes back above the date in the blog's frame when
+// the layout is taken off; a page may be written without one; the pages that list the latest posts or
+// the categories are written again when a post is published. A site that makes none: as before.
+
+$lyClock = 1_765_400_000_000;
+$lyNow = static function () use (&$lyClock): int {
+    return $lyClock += 1000;
+};
+$lyDir = sys_get_temp_dir() . '/wge-test-ly-' . bin2hex(random_bytes(4));
+$lyDb = PageStore::openDatabase('sqlite::memory:');
+$lyRenderer = $renderer->withLayoutStyles(static fn (): bool => Api::layoutsUsed($lyDb));
+$lyApi = new Api($lyDb, $lyDir, $format, $lyRenderer, $lyNow, siteUrl: 'https://example.com/', blog: new Blog('合成の便り', $format, $lyRenderer, 'https://example.com/blog/'), site: new Site('合成', $schema), schedules: new \WebGenEngine\Server\Schedules($lyDb));
+$ly = static fn (string $path, array $body = []): array => $lyApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$lyFile = static fn (string $path): string => (string) @file_get_contents($lyDir . '/' . $path);
+$lyTable = static fn (string $name): bool => $lyDb->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{$name}'")->fetchColumn() !== false;
+$lyRev = static fn (string $id): int => (int) $lyDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn();
+$lyPublish = static fn (string $id): array => $ly("/api/pages/{$id}/publish", ['revision' => $lyRev($id)]);
+$lyLiveSource = static fn (string $id): ?string => (new PageStore($lyDb, $id, $lyNow))->publishedSource();
+$lyRefused = static fn (array $r, string $code, int $line, int $column): bool => $r[0] === 422 && ($r[1]['reason'] ?? null) === $code && ($r[1]['line'] ?? null) === $line && ($r[1]['column'] ?? null) === $column && str_ends_with((string) ($r[1]['message'] ?? ''), '。');
+$lyPost = static fn (string $title): string => "<Section padding=\"lg\" width=\"narrow\">\n  <Stack gap=\"md\">\n    <Heading level=\"1\">{$title}</Heading>\n    <Text>{$title}の本文です。</Text>\n  </Stack>\n</Section>\n";
+
+// A site with a blog and pages, no layout yet: as before.
+$ly('/api/pages/top/load', ['initialSource' => "<Section>\n  <Heading level=\"1\">合成のトップ</Heading>\n</Section>\n"]);
+$lyPublish('top');
+$ly('/api/pages/about/load', ['initialSource' => "<Section>\n  <Heading level=\"1\">私たちについて</Heading>\n  <Text>紹介の文。</Text>\n</Section>\n", 'meta' => ['title' => '紹介', 'path' => 'about.html']]);
+$lyPublish('about');
+$ly('/api/pages/p1/load', ['initialSource' => $lyPost('一つ目の記事'), 'meta' => ['title' => '一つ目の記事', 'date' => '2026-12-01']]);
+$lyPublish('p1');
+$ly('/api/pages/p2/load', ['initialSource' => $lyPost('二つ目の記事'), 'meta' => ['title' => '二つ目の記事', 'date' => '2026-12-02']]);
+$lyPublish('p2');
+[$status, $reply] = $lyApi->handle('GET', '/api/pages', '', $json);
+check($status === 200 && !array_key_exists('layouts', $reply) && !$lyTable('page_layout') && !$lyTable('post_titles'), 'a site that makes no layout answers as before (no layouts) and has no tables of them');
+check(str_contains($lyFile('blog/p1/index.html'), '<div class="wge-post-head">') && substr_count($lyFile('blog/p1/index.html'), '<h1') === 1 && !str_contains($lyFile('style.css'), '.wge-aside'), "its posts are in the blog's own frame, and its style.css has none of the layouts' rules");
+// A part people made whose name starts as a layout's (part-page-top) is no layout: still none of the rules.
+$ly('/api/pages/part-page-top/load', ['initialSource' => "<Text>上の帯</Text>\n"]);
+check($lyPublish('part-page-top')[0] === 200 && !str_contains($lyFile('style.css'), '.wge-aside') && !Api::layoutsUsed($lyDb), "a part named part-page-top is a part, not a layout: style.css has none of the layouts' rules");
+
+// The layouts' rules (source-format.md §14.2), with their places; nothing is saved.
+check($lyRefused($ly('/api/pages/part-post/load', ['initialSource' => "<Stack>\n  <PostTitle />\n</Stack>\n"]), 'template-missing', 1, 1), "a post's layout without the page's place is not made");
+check($lyRefused($ly('/api/pages/part-post/load', ['initialSource' => "<Stack>\n  <PostTitle />\n  <Content />\n  <PostList />\n</Stack>\n"]), 'template-kind', 4, 3), "nor one with a list's posts");
+check($lyRefused($ly('/api/pages/part-page/load', ['initialSource' => "<Heading level=\"1\">題</Heading>\n<Content />\n"]), 'template-heading1', 1, 1), "nor a page's with a heading 1");
+check($ly('/api/pages/part-post/load', ['initialSource' => "<PostTitle />\n<Content />\n", 'meta' => ['title' => 'x']])[0] === 409, 'a layout has no title (as the header)');
+check($ly('/api/pages/part-page-en/load', ['initialSource' => "<Content />\n"])[0] === 404, 'a layout of a language the site does not have is not found');
+
+// The sidebar, a part the layouts name.
+$ly('/api/pages/part-sidebar/load', ['initialSource' => "<Stack gap=\"sm\">\n  <Heading level=\"2\">最近の記事</Heading>\n  <RecentPosts view=\"titles\" count=\"5\" />\n  <Text size=\"sm\"><BlogLink to=\"feed\">RSS</BlogLink></Text>\n</Stack>\n"]);
+$lyPublish('part-sidebar');
+
+// More posts: one whose heading says other words than its title, one with its title only, and a later
+// draft of the second set to go out at a time.
+$ly('/api/pages/p4/load', ['initialSource' => "<Section>\n  <Heading level=\"1\">見出しは別の言葉</Heading>\n  <Text>四つ目の本文。</Text>\n</Section>\n", 'meta' => ['title' => '四つ目の記事', 'date' => '2026-11-20']]);
+$lyPublish('p4');
+$ly('/api/pages/p5/load', ['initialSource' => "<Section>\n  <Stack>\n    <Heading level=\"1\">題だけの記事</Heading>\n  </Stack>\n</Section>\n", 'meta' => ['title' => '題だけの記事', 'date' => '2026-11-21']]);
+$lyPublish('p5');
+$ly('/api/pages/p6/load', ['initialSource' => "<Section>\n  <Heading level=\"1\">A &amp; B &lt;b&gt; &quot;q&quot;</Heading>\n  <Text>記号の題。</Text>\n</Section>\n", 'meta' => ['title' => 'A & B <b> "q"', 'date' => '2026-11-22']]);
+$lyPublish('p6');
+$lyP2Later = str_replace('の本文です。', 'の本文を書き直しました。', $lyPost('二つ目の記事'));
+$ly('/api/pages/p2/draft', ['source' => $lyP2Later, 'baseRevision' => $lyRev('p2')]);
+check($ly('/api/pages/p2/schedule', ['revision' => $lyRev('p2'), 'at' => '2025-12-20T09:00'])[0] === 200, 'a later draft of a post is set to go out at a time');
+
+// The posts' layout: made, then published.
+$lyLayout = "<Grid columns=\"2\" sizes=\"2-1\">\n  <Stack gap=\"md\">\n    <Text size=\"sm\"><BlogLink>‹ 合成の便り</BlogLink></Text>\n    <PostTitle />\n    <PostDate />\n    <Content />\n    <PostPager />\n  </Stack>\n  <Aside aria-label=\"サイドバー\">\n    <Part name=\"sidebar\" />\n  </Aside>\n</Grid>\n";
+check($ly('/api/pages/part-post/load', ['initialSource' => $lyLayout])[0] === 200, "a post's layout is made");
+[$status, $reply] = $lyApi->handle('GET', '/api/pages', '', $json);
+check(($reply['layouts'][0]['id'] ?? null) === 'part-post' && $reply['layouts'][0]['kind'] === 'post' && $reply['layouts'][0]['published'] === false && !in_array('part-post', array_column($reply['pages'], 'id'), true), 'it is listed apart from the pages, not published');
+check(str_contains($lyFile('blog/p1/index.html'), '<div class="wge-post-head">'), 'not published, it writes no post');
+$lyBefore = $lyLiveSource('p1');
+check($lyPublish('part-post')[0] === 200, 'it is published');
+// A heading that says other words stays the post's title, PostTitle left empty: one heading 1, no words lost.
+$lyP4 = $lyFile('blog/p4/index.html');
+check(str_contains((string) $lyLiveSource('p4'), '<Heading level="1">見出しは別の言葉</Heading>') && str_contains($lyP4, '<h1 class="wge-heading">見出しは別の言葉</h1>') && substr_count($lyP4, '<h1') === 1 && str_contains($lyP4, "<div class=\"wge-blog-post-title\"></div>"),
+    'a heading 1 saying other words than the title stays in the text, and PostTitle is left empty');
+// A post of its title only: moved, its section kept, one heading 1.
+check(!str_contains((string) $lyLiveSource('p5'), '<Heading') && substr_count($lyFile('blog/p5/index.html'), '<h1') === 1, 'a post of its title only has it moved too, written once');
+// A title with & < > and ": its heading, written with character references, says it all the same.
+check(!str_contains((string) $lyLiveSource('p6'), '<Heading') && str_contains($lyFile('blog/p6/index.html'), '<h1 class="wge-heading">A &amp; B &lt;b&gt; &quot;q&quot;</h1>') && substr_count($lyFile('blog/p6/index.html'), '<h1') === 1, 'a title with & < > and " is moved too, and written escaped');
+// The later draft set to go out still goes out at its time (the moved version did not take its place),
+// as it was written: its heading is left out of the page, PostTitle writing the title once.
+check((string) $lyDb->query("SELECT draft_source FROM pages WHERE id = 'p2'")->fetchColumn() === $lyP2Later, 'a draft being written is left as it is');
+$lyClock = 1_766_300_000_000;
+$lyApi->publishDue(5);
+check(str_contains($lyFile('blog/p2/index.html'), '二つ目の記事の本文を書き直しました。') && (string) $lyLiveSource('p2') === $lyP2Later && substr_count($lyFile('blog/p2/index.html'), '<h1') === 1,
+    'the later draft set before the layout goes out at its time, as written, its title written once');
+$lyP1 = $lyFile('blog/p1/index.html');
+check(str_contains($lyP1, "<div class=\"wge-blog-post-title\">\n") && str_contains($lyP1, '<h1 class="wge-heading">一つ目の記事</h1>') && substr_count($lyP1, '<h1') === 1 && !str_contains($lyP1, 'wge-post-head'),
+    "then every post is written in it: its title in PostTitle, once, and none of the blog's own frame");
+check(str_contains($lyP1, '<time class="wge-post-date" datetime="2026-12-01">2026年12月1日</time>') && str_contains($lyP1, '<a class="wge-blog-link" href="../">‹ 合成の便り</a>') && str_contains($lyP1, '<a class="wge-blog-link wge-blog-link-feed" href="../feed.xml">RSS</a>'),
+    "its date, and its links to the blog and the feed as seen from it");
+check(str_contains($lyP1, '<aside class="wge-aside" aria-label="サイドバー">') && str_contains($lyP1, '<li><a href="../p2/">二つ目の記事</a></li>') && str_contains($lyP1, '<a class="wge-post-pager-link wge-post-newer" href="../p2/" rel="next">'),
+    'the sidebar part with the latest posts, and the post after it');
+// The post's title moved out of its text: a version of its own, the one before kept (§8.3 の 2).
+$lyAfter = $lyLiveSource('p1');
+check($lyBefore !== null && str_contains($lyBefore, '<Heading level="1">') && $lyAfter !== null && !str_contains($lyAfter, '<Heading level="1">') && str_contains($lyAfter, '<Text>一つ目の記事の本文です。</Text>')
+    && $lyTable('post_titles') && count(array_filter((new PageStore($lyDb, 'p1', $lyNow))->listVersions(), static fn (array $v): bool => $v['kind'] === 'publish')) === 2, "the post's title left its text, as a version of its own; the one before is kept");
+check((string) $lyDb->query("SELECT draft_source FROM pages WHERE id = 'p1'")->fetchColumn() === $lyAfter, 'its draft too, as it was the published one');
+check(str_contains($lyFile('style.css'), '.wge-aside') && str_contains($lyFile('style.css'), '.wge-grid-sizes-2-1'), "style.css has the layouts' rules now");
+
+// The pages' layout and the top page's.
+check($ly('/api/pages/part-page/load', ['initialSource' => "<Grid columns=\"2\" sizes=\"2-1\">\n  <Content />\n  <Aside>\n    <Part name=\"sidebar\" />\n  </Aside>\n</Grid>\n"])[0] === 200 && $lyPublish('part-page')[0] === 200, "a page's layout is published");
+check(str_contains($lyFile('about.html'), '<aside class="wge-aside">') && str_contains($lyFile('about.html'), '<li><a href="blog/p1/">一つ目の記事</a></li>') && str_contains($lyFile('about.html'), '<h1 class="wge-heading">私たちについて</h1>'), "a page is written in it, its links to the blog from its place, its own heading kept");
+check(str_contains($lyFile('index.html'), '<aside class="wge-aside">'), 'the top page too, while there is no layout of its own');
+check($ly('/api/pages/part-front/load', ['initialSource' => "<Stack>\n  <Content />\n  <RecentPosts view=\"rows\" count=\"1\" />\n</Stack>\n"])[0] === 200 && $lyPublish('part-front')[0] === 200, "the top page's layout is published");
+$lyTop = $lyFile('index.html');
+check(!str_contains($lyTop, '<aside') && str_contains($lyTop, '<div class="wge-blog-recent-posts">') && str_contains($lyTop, '<h2 class="wge-posts-title"><a href="blog/p2/">二つ目の記事</a></h2>') && !str_contains($lyTop, 'blog/p1/') && str_contains($lyFile('about.html'), '<aside'),
+    "then the top page is in it (the latest post only), the other pages still in the pages'");
+// A page written without a layout, and with it again.
+[$status, $reply] = $ly('/api/pages/about/meta', ['title' => '紹介', 'layout' => 'none']);
+check($status === 200 && ($reply['meta']['layout'] ?? null) === 'none' && !str_contains($lyFile('about.html'), '<aside'), 'a page set to no layout is written without one, and says so');
+check($ly('/api/pages/about/meta', ['title' => '紹介', 'layout' => 'flat'])[0] === 422, 'a layout is none or auto');
+[$status, $reply] = $ly('/api/pages/about/meta', ['title' => '紹介', 'layout' => 'auto']);
+check($status === 200 && !array_key_exists('layout', $reply['meta']) && str_contains($lyFile('about.html'), '<aside'), 'and back in its layout');
+
+// The list's layout: the contents page and the posts as cards.
+check($ly('/api/pages/part-posts/load', ['initialSource' => "<Section width=\"narrow\">\n  <Stack>\n    <ListTitle />\n    <PostList view=\"cards\" columns=\"3\" />\n    <Text><BlogLink to=\"feed\">RSS</BlogLink></Text>\n  </Stack>\n</Section>\n"])[0] === 200 && $lyPublish('part-posts')[0] === 200, "the list's layout is published");
+$lyIndex = $lyFile('blog/index.html');
+check(str_contains($lyIndex, '<h1 class="wge-heading">合成の便り</h1>') && str_contains($lyIndex, '<div class="wge-posts wge-posts-cards wge-posts-columns-3">') && str_contains($lyIndex, '<a href="./p1/">一つ目の記事</a>') && str_contains($lyIndex, '<a class="wge-blog-link wge-blog-link-feed" href="./feed.xml">RSS</a>') && is_file($lyDir . '/blog/feed.xml'),
+    "the blog's contents page is written in it, with its feed");
+
+// A post published now (its title in its text, as the editor's new post writes it): kept as it was
+// sent, so the editor saves on from it; in the layout its heading is left out, PostTitle writing it once.
+// The pages listing the latest posts are written again.
+$ly('/api/pages/p3/load', ['initialSource' => $lyPost('三つ目の記事'), 'meta' => ['title' => '三つ目の記事', 'date' => '2026-12-03']]);
+[$status, $reply] = $lyPublish('p3');
+$lyP3 = $lyFile('blog/p3/index.html');
+check($status === 200 && (string) $lyLiveSource('p3') === $lyPost('三つ目の記事') && substr_count($lyP3, '<h1') === 1 && str_contains($lyP3, "<div class=\"wge-blog-post-title\">\n"), 'a post published while the layout is on the site is kept as written, its title written once by PostTitle');
+check(($reply['unpublishedChanges'] ?? null) === false && $ly('/api/pages/p3/draft', ['source' => $lyPost('三つ目の記事') . "<Text>追記。</Text>\n", 'baseRevision' => 0])[0] === 200 && $lyRev('p3') === 1, 'and the editor saves on from the revision it had');
+check(str_contains($lyFile('about.html'), '<a href="blog/p3/">三つ目の記事</a>') && str_contains($lyFile('index.html'), 'blog/p3/') && str_contains($lyFile('blog/p1/index.html'), '<a href="../p3/">三つ目の記事</a>'), 'the pages and posts that list the latest posts list it at once');
+
+// A part the layouts name, published again: the pages and posts in them are written again.
+$ly('/api/pages/part-sidebar/draft', ['source' => "<Stack gap=\"sm\">\n  <Heading level=\"2\">新しい記事</Heading>\n  <RecentPosts view=\"titles\" count=\"2\" />\n</Stack>\n", 'baseRevision' => $lyRev('part-sidebar')]);
+$lyPublish('part-sidebar');
+check(str_contains($lyFile('blog/p1/index.html'), '<h2 class="wge-heading">新しい記事</h2>') && str_contains($lyFile('about.html'), '<h2 class="wge-heading">新しい記事</h2>') && !str_contains($lyFile('about.html'), 'blog/p1/'), 'a part a layout names, published again, is in every page and post of the layout at once');
+
+// The categories in the list's layout: a category's page, its name and the posts it has, the list marking it.
+[, $lyCat] = $ly('/api/terms', ['kind' => 'category', 'name' => 'お知らせ', 'description' => '祭のお知らせ']);
+$ly('/api/pages/p1/terms', ['categories' => [$lyCat['term']['id']], 'tags' => []]);
+$lyCatPage = $lyFile('blog/category/' . $lyCat['term']['slug'] . '/index.html');
+check(str_contains($lyCatPage, '<h1 class="wge-heading">お知らせ</h1>') && str_contains($lyCatPage, '<p class="wge-text">祭のお知らせ</p>') && str_contains($lyCatPage, '<a href="../../p1/">一つ目の記事</a>') && !str_contains($lyCatPage, 'p2/') && str_contains($lyCatPage, '<a class="wge-blog-link wge-blog-link-feed" href="../../feed.xml">RSS</a>'),
+    "a category's page is written in the list's layout: its name, its words and its posts, the links from where it is");
+
+// A part the layouts name is in use: not deleted, not taken off the site.
+[$status, $reply] = $ly('/api/pages/part-sidebar/delete', []);
+check($status === 409 && ($reply['reason'] ?? null) === 'part-in-use' && in_array('レイアウト（記事）', array_column($reply['pages'], 'title'), true), 'a part a layout names is in use (the layout is listed)');
+[$status, $reply] = $ly('/api/pages/part-sidebar/undo-publish', ['versionId' => (int) $lyDb->query("SELECT published FROM pages WHERE id = 'part-sidebar'")->fetchColumn(), 'unpublish' => true]);
+check($status === 409 && ($reply['reason'] ?? null) === 'part-in-use', 'nor taken off the site');
+
+// The posts' layout taken off the site: the blog's own frame again, the moved title above the date.
+$lyLive = (int) $lyDb->query("SELECT published FROM pages WHERE id = 'part-post'")->fetchColumn();
+check($ly('/api/pages/part-post/undo-publish', ['versionId' => $lyLive, 'unpublish' => true])[0] === 200, "the posts' layout is taken off the site");
+$lyP1 = $lyFile('blog/p1/index.html');
+check(str_contains($lyP1, '<div class="wge-post-head">') && str_contains($lyP1, "<h1 class=\"wge-heading\">一つ目の記事</h1>\n    <time class=\"wge-post-date\"") && substr_count($lyP1, '<h1') === 1, "a post is in the blog's own frame again, its title written there");
+// Its version before the move is there to go back to.
+$lyP1Live = (int) $lyDb->query("SELECT published FROM pages WHERE id = 'p1'")->fetchColumn();
+check($ly('/api/pages/p1/undo-publish', ['versionId' => $lyP1Live])[0] === 200 && str_contains((string) $lyLiveSource('p1'), '<Heading level="1">一つ目の記事</Heading>') && substr_count($lyFile('blog/p1/index.html'), '<h1') === 1, "taking the move back puts its title in its text again, written once");
+
+// Behind a front, and on a site without a blog: no layout of posts there.
+$lyFront = new Api(PageStore::openDatabase('sqlite::memory:'), $lyDir . '-front', $format, $renderer, siteUrl: 'https://example.com/', site: new Site('合成', $schema), noForms: true);
+check($lyFront->handle('POST', '/api/pages/part-page/load', json_encode(['initialSource' => "<Content />\n"]), $json)[0] === 404, 'behind a front there are no layouts (not found)');
+$lyApi = null;
+$lyFront = null;
+removeTree($lyDir);
+
+// A backup puts back the layouts with the pages, which pages are without one and which titles moved.
+require_once __DIR__ . '/Backups.php';
+$lbDir =sys_get_temp_dir() . '/wge-test-lyb-' . bin2hex(random_bytes(4));
+mkdir($lbDir . '/site', 0775, true);
+$lbDb = PageStore::openDatabase('sqlite:' . $lbDir . '/wge.sqlite');
+$lbClock = 1_765_400_000_000;
+$lbNow = static function () use (&$lbClock): int {
+    return $lbClock += 1000;
+};
+$lbApi = new Api($lbDb, $lbDir . '/site', $format, $renderer, $lbNow, blog: new Blog('合成の便り', $format, $renderer), site: new Site('合成', $schema), backups: new \WebGenEngine\Server\Backups($lbDb, $lbDir, $lbDir . '/site', now: $lbNow));
+$lb = static fn (string $path, array $body = []): array => $lbApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$lbRev = static fn (string $id): int => (int) $lbDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn();
+$lb('/api/pages/q1/load', ['initialSource' => $lyPost('記事の題'), 'meta' => ['title' => '記事の題', 'date' => '2026-12-01']]);
+$lb('/api/pages/q1/publish', ['revision' => 0]);
+$lb('/api/pages/about/load', ['initialSource' => "<Text>紹介</Text>\n", 'meta' => ['title' => '紹介', 'path' => 'about.html']]);
+$lb('/api/pages/about/publish', ['revision' => 0]);
+$lb('/api/pages/part-post/load', ['initialSource' => "<Stack>\n  <PostTitle />\n  <Content />\n</Stack>\n"]);
+$lb('/api/pages/part-post/publish', ['revision' => 0]);
+$lb('/api/pages/part-page/load', ['initialSource' => "<Stack>\n  <Text>ページの枠</Text>\n  <Content />\n</Stack>\n"]);
+$lb('/api/pages/part-page/publish', ['revision' => 0]);
+$lb('/api/pages/about/meta', ['title' => '紹介', 'layout' => 'none']);
+[$status, $lbTaken] = $lb('/api/backups', []);
+$lbId = $lbTaken['backup']['id'] ?? '';
+check($status === 200 && $lbId !== '', 'a backup is taken with the layouts');
+$lbClock += 60_000;
+$lb('/api/pages/part-post/undo-publish', ['versionId' => (int) $lbDb->query("SELECT published FROM pages WHERE id = 'part-post'")->fetchColumn(), 'unpublish' => true]);
+$lb('/api/pages/about/meta', ['title' => '紹介', 'layout' => 'auto']);
+$lbDb->exec('DELETE FROM post_titles');
+check(str_contains((string) @file_get_contents($lbDir . '/site/about.html'), 'ページの枠') && !str_contains((string) @file_get_contents($lbDir . '/site/blog/q1/index.html'), 'wge-blog-post-title'), 'then the posts\' layout is taken off and the page is in its layout again');
+$lbClock += 60_000;
+[$status] = $lb('/api/backups/' . $lbId . '/restore', []);
+$lbQ1 = (string) @file_get_contents($lbDir . '/site/blog/q1/index.html');
+check($status === 200 && $lbDb->query("SELECT published FROM pages WHERE id = 'part-post'")->fetchColumn() !== null && str_contains($lbQ1, 'wge-blog-post-title') && substr_count($lbQ1, '<h1') === 1
+    && !str_contains((string) @file_get_contents($lbDir . '/site/about.html'), 'ページの枠') && (int) $lbDb->query('SELECT count(*) FROM post_titles')->fetchColumn() === 1,
+    'put back, the posts\' layout is on the site again, the page without one again, the moved title recorded again, and the site written as it was');
+$lbApi = null;
+removeTree($lbDir);
+
+// The blog's boxes and links in the site's footer, on the blog's own contents page and a category's
+// (no layout of lists): filled as on every other page. And the list's layout keeps their heads.
+$lfDir = sys_get_temp_dir() . '/wge-test-lyf-' . bin2hex(random_bytes(4));
+$lfDb = PageStore::openDatabase('sqlite::memory:');
+$lfApi = new Api($lfDb, $lfDir, $format, $renderer, siteUrl: 'https://example.com/', blog: new Blog('合成の便り', $format, $renderer, 'https://example.com/blog/'), site: new Site('合成', $schema));
+$lf = static fn (string $path, array $body = []): array => $lfApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$lf('/api/pages/part-footer/load', ['initialSource' => "<Section>\n  <RecentPosts view=\"titles\" count=\"1\" />\n  <Text><BlogLink>ブログへ</BlogLink></Text>\n</Section>\n"]);
+$lf('/api/pages/part-footer/publish', ['revision' => 0]);
+$lf('/api/pages/f1/load', ['initialSource' => $lyPost('足の記事'), 'meta' => ['title' => '足の記事', 'date' => '2026-12-01']]);
+$lf('/api/pages/f1/publish', ['revision' => 0]);
+[, $lfCat] = $lf('/api/terms', ['kind' => 'category', 'name' => 'お知らせ']);
+$lf('/api/pages/f1/terms', ['categories' => [$lfCat['term']['id']], 'tags' => []]);
+$lfIndex = (string) @file_get_contents($lfDir . '/blog/index.html');
+$lfCatPage = (string) @file_get_contents($lfDir . '/blog/category/' . $lfCat['term']['slug'] . '/index.html');
+check(str_contains($lfIndex, '<li><a href="./f1/">足の記事</a></li>') && str_contains($lfIndex, '<a class="wge-blog-link" href="./">ブログへ</a>') && str_contains($lfIndex, 'wge-posts-list')
+    && str_contains($lfCatPage, '<li><a href="../../f1/">足の記事</a></li>') && str_contains($lfCatPage, '<a class="wge-blog-link" href="../../">ブログへ</a>')
+    && str_contains((string) @file_get_contents($lfDir . '/blog/f1/index.html'), '<a class="wge-blog-link" href="../">ブログへ</a>'),
+    "the footer's latest posts and link to the blog are filled on the blog's own contents page and a category's, from where each is");
+$lfHead = static fn (string $html): string => (string) preg_replace('#^.*?(<head>.*?</head>).*$#s', '$1', $html);
+$lf('/api/pages/part-posts/load', ['initialSource' => "<Stack>\n  <ListTitle />\n  <PostList />\n</Stack>\n"]);
+$lf('/api/pages/part-posts/publish', ['revision' => 0]);
+check(str_contains($lfIndex, '<head>') && $lfHead((string) @file_get_contents($lfDir . '/blog/index.html')) === $lfHead($lfIndex) && $lfHead((string) @file_get_contents($lfDir . '/blog/category/' . $lfCat['term']['slug'] . '/index.html')) === $lfHead($lfCatPage),
+    "in the list's layout, the contents page and a category's keep their heads (title, description, addresses) as they were");
+$lfApi = null;
+removeTree($lfDir);
+
+// A site in two languages: each language's own layout of pages (§8.3 の 5).
+$lnDir = sys_get_temp_dir() . '/wge-test-lyl-' . bin2hex(random_bytes(4));
+$lnDb = PageStore::openDatabase('sqlite::memory:');
+$lnApi = new Api($lnDb, $lnDir, $format, $renderer, siteUrl: 'https://example.com/', site: new Site('合成', $schema, ['ja', 'en']));
+$lnCall = static fn (string $path, array $body): array => $lnApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$lnRev = static fn (string $id): int => (int) $lnDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn();
+$lnCall('/api/pages/exh/load', ['initialSource' => "<Text>出展</Text>\n", 'meta' => ['title' => '出展', 'path' => 'exhibitors.html']]);
+$lnCall('/api/pages/exh/publish', ['revision' => 0]);
+$lnCall('/api/pages/en-exh/load', ['initialSource' => "<Text>Exhibitors</Text>\n", 'meta' => ['title' => 'Exhibitors', 'path' => 'en/exhibitors.html', 'lang' => 'en', 'of' => 'exh']]);
+$lnCall('/api/pages/en-exh/publish', ['revision' => 0]);
+$lnCall('/api/pages/part-page/load', ['initialSource' => "<Stack>\n  <Text>日本語の枠</Text>\n  <Content />\n</Stack>\n"]);
+$lnCall('/api/pages/part-page/publish', ['revision' => 0]);
+$lnEn = (string) @file_get_contents($lnDir . '/en/exhibitors.html');
+check(str_contains((string) @file_get_contents($lnDir . '/exhibitors.html'), '日本語の枠') && !str_contains($lnEn, '日本語の枠'), "a page in the main language is in its layout, one in English in none while English has none");
+check($lnCall('/api/pages/part-page-en/load', ['initialSource' => "<Stack>\n  <Text>English frame</Text>\n  <Content />\n</Stack>\n"])[0] === 200 && $lnCall('/api/pages/part-page-en/publish', ['revision' => 0])[0] === 200
+    && str_contains((string) @file_get_contents($lnDir . '/en/exhibitors.html'), 'English frame') && !str_contains((string) @file_get_contents($lnDir . '/exhibitors.html'), 'English frame'), "English's own layout is English's pages'");
+[, $lnList] = $lnApi->handle('GET', '/api/pages', '', $json);
+check(array_map(static fn (array $l): string => $l['id'] . ':' . $l['kind'] . ':' . ($l['lang'] ?? '') . ':' . $l['title'], $lnList['layouts'] ?? []) === ['part-page:page::レイアウト（ページ）', 'part-page-en:page:en:レイアウト（ページ・英語）'],
+    'the layouts are listed with their kind, language and name: ' . json_encode(array_column($lnList['layouts'] ?? [], 'title'), JSON_UNESCAPED_UNICODE));
+$lnApi = null;
+removeTree($lnDir);
+
+// ------------------------------------------------------- part 29: plugins' parts (nocode-plugins.md §4.2, §4.5, §7 ④)
 // A plugin's part is placed by pages as the site's own are (a reference): only while the plugin is on,
 // written with the plugin's definition and its pictures; its name taken by neither the site's parts nor
 // another plugin's (clash, both ways); turned off, the pages keep the files they had, or the parts are
