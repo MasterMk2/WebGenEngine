@@ -351,7 +351,8 @@ check($status === 200 && $loaded['draft']['source'] === $pages[$postId]['draft_s
 check($status === 200 && $saved['revision'] === 1, 'and saves it (Api checks its source)');
 [$status] = $api->handle('POST', '/api/pages/' . $postId . '/publish', json_encode(['revision' => 1]), $json);
 $html = (string) @file_get_contents($siteDir . '/blog/' . $postId . '/index.html');
-check($status === 200 && str_contains($html, 'youtube-nocookie.com/embed/abcdefghijk?start=90') && !str_contains($html, '<script') && !str_contains($html, 'onclick') && str_contains($html, '<div>手書きの <b>HTML</b> の箱 </div>'), 'published (the server does not stop the placeholder photos; the editor does), it is written without a script');
+// No script in its body; in its head, only its structured data (rendering.md §5.1), which is data.
+check($status === 200 && str_contains($html, 'youtube-nocookie.com/embed/abcdefghijk?start=90') && !str_contains((string) strstr($html, '<body>'), '<script') && preg_match('#<script(?! type="application/ld\+json">)#', $html) !== 1 && !str_contains($html, 'onclick') && str_contains($html, '<div>手書きの <b>HTML</b> の箱 </div>'), 'published (the server does not stop the placeholder photos; the editor does), it is written without a script');
 [$status] = $api->handle('POST', '/api/pages/company-index/publish', json_encode(['revision' => 0]), $json);
 check($status === 200 && str_contains((string) @file_get_contents($siteDir . '/company/index.html'), 'href="../company/history/"'), 'a page taken in, published at its address, its links relative from there');
 [$status, $run] = $importer->handle('GET', '/api/import/runs/1', '', 'chief');
