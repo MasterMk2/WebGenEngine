@@ -3125,6 +3125,8 @@ check($pc('/api/pages/staff/load', ['initialSource' => $pcPage, 'meta' => ['titl
 [$status, $reply] = $pc('/api/pages/staff/publish', ['revision' => 0]);
 check($pcRefused([$status, $reply], 'part-unpublished', 2, 3) && ($reply['part'] ?? null) === 'staff-card' && str_contains($reply['message'], 'スタッフのカード') && $pcLive('staff') === null, 'its publish is refused while the part is not published (part-unpublished, with the part\'s name to show)');
 check($pcRefused($pc('/api/pages/staff/schedule', ['revision' => 0, 'at' => $pcSchedules->local($pcClock + 7_200_000)]), 'part-unpublished', 2, 3), 'nor is it set to be published at a time');
+[$status, $reply] = $pc('/api/pages/staff/request', ['revision' => 0, 'note' => '']);
+check($status === 200 && $pcRefused($pc('/api/pages/staff/publish', ['request' => $reply['review']['id'] ?? 0, 'revision' => 0]), 'part-unpublished', 2, 3) && $pcDb->query("SELECT state FROM review_requests WHERE page = 'staff'")->fetchColumn() === 'open', 'nor published with a request for it, which stays open');
 check($pc('/api/pages/stray/load', ['initialSource' => "<Part name=\"nothing\" />\n", 'meta' => ['title' => '迷子', 'path' => 'stray.html']])[0] === 200 && $pcRefused($pc('/api/pages/stray/publish', ['revision' => 0]), 'part-missing', 1, 1), 'a page naming no part there is refused (part-missing)');
 check($pc('/api/pages/part-staff-card/publish', ['revision' => 0])[0] === 200, 'the part is published');
 [$status, $reply] = $pc('/api/pages/staff/publish', ['revision' => 0]);
@@ -3133,6 +3135,11 @@ check($status === 200 && str_contains($pcHtml, '<h3 class="wge-heading">合成 �
 check(!str_contains($pcHtml, 'slot') && !str_contains($pcHtml, 'Part') && !str_contains($pcHtml, 'Fill'), 'nothing of the part shows in the page');
 check($pc('/api/pages/p0/load', ['initialSource' => "<Part name=\"staff-card\" />\n", 'meta' => ['title' => '浅い', 'path' => 'p0.html']])[0] === 200 && $pc('/api/pages/p0/publish', ['revision' => 0])[0] === 200
     && str_contains($pcFile('p0.html'), 'src="media/0123456789abcdef.png"') && str_contains($pcFile('p0.html'), 'href="contact"') && str_contains($pcFile('p0.html'), '<h3 class="wge-heading">お名前</h3>'), 'at the site\'s root, the same part\'s addresses as that page\'s, its slots as the part has them');
+// A menu in a part marks the page it is on, as one in the page would (the page's menus are looked at expanded).
+$pc('/api/pages/part-menu/load', ['initialSource' => "<Nav current=\"auto\">\n  <NavLink href=\"/nav0.html\">ここ</NavLink>\n  <NavLink href=\"/p0.html\">浅い</NavLink>\n</Nav>\n"]);
+$pc('/api/pages/part-menu/publish', ['revision' => 0]);
+check($pc('/api/pages/nav0/load', ['initialSource' => "<Part name=\"menu\" />\n", 'meta' => ['title' => 'メニュー', 'path' => 'nav0.html']])[0] === 200 && $pc('/api/pages/nav0/publish', ['revision' => 0])[0] === 200
+    && str_contains($pcFile('nav0.html'), 'href="nav0.html" aria-current="page"') && !str_contains($pcFile('nav0.html'), 'href="p0.html" aria-current'), 'a menu in a part marks the page it is on: ' . $pcFile('nav0.html'));
 // A Fill that does not fit is refused at the publish, with its place.
 $pcRev = $pc('/api/pages/staff/draft', ['source' => str_replace('<Fill slot="role">店長</Fill>', '<Fill slot="photo">写真</Fill>', $pcPage), 'baseRevision' => 0])[1]['revision'] ?? null;
 [$status, $reply] = $pc('/api/pages/staff/publish', ['revision' => $pcRev]);

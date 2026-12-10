@@ -3108,6 +3108,10 @@ final class Api
             $lang = ['ja' => '日本語', 'en' => '英語'][$m[2] ?? ''] ?? ($m[2] ?? '');
             return ['title' => ($m[1] === 'header' ? 'ヘッダー' : 'フッター') . ($lang === '' ? '' : '（' . $lang . '）'), 'kind' => 'part'];
         }
+        // A part people made, by the name it shows (nocode-plugins.md §2.6).
+        if ($this->isUserPart($pageId)) {
+            return ['title' => $this->partMetaOf($pageId)['label'], 'kind' => 'part'];
+        }
         $q = $this->db->prepare('SELECT p.draft_source, m.title FROM pages p LEFT JOIN page_meta m ON m.id = p.id WHERE p.id = ?');
         $q->execute([$pageId]);
         $row = $q->fetch(PDO::FETCH_ASSOC) ?: ['draft_source' => '', 'title' => null];
