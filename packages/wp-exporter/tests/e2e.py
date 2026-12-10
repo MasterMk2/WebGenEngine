@@ -19,6 +19,7 @@ Writes <folder>/results.json and <folder>/export.zip; exits 1 when something fai
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -289,6 +290,20 @@ def main():
             check(leaks == [], f'nonces, admin addresses or settings not for showing in the zip: {leaks[:12]}')
             # The link with arguments named like nonces is kept, without them (mu-plugin, "favourite").
             check(kept_link, 'a link of this site with nonce-like arguments is kept without them')
+            # The server's side alone, before the screen's clean(): a measured page is written as a visitor
+            # sees it (none of the links the mu-plugin writes for a signed-in user) and without the
+            # measuring's arguments (a list's page links carry the address's query on). The links the
+            # mu-plugin keeps from before the plugin takes the arguments out are left aside.
+            raw_bad = []
+            for m in summary.get('measured', []):
+                if m.get('width') != 1280 or not m.get('url'):
+                    continue
+                u = m['url'] + ('&' if '?' in m['url'] else '?') + 'wge_measure=1&_wpnonce=' + own['measure']
+                html = admin.request.get(u).text()
+                html = re.sub(r'<p class="wge-test-early">.*?</p>', '', html, flags=re.S)
+                raw_bad += [f'{m["page"]}: {w}' for w in ('wge-test-links', 'wge_measure', '_wpnonce', own['measure']) if w in html]
+            results['raw_pages_bad'] = raw_bad
+            check(raw_bad == [], f'a measured page as the server writes it (before the screen\'s clean()): {raw_bad}')
             # A menu item whose address is of a scheme that runs (seed.php) is written without it.
             menus = json.loads((out / 'extracted' / 'site' / 'menus.json').read_text(encoding='utf-8'))
             scripted = [it for m in menus.get('menus', []) for it in m.get('items', []) if it.get('title') == 'スクリプト']
