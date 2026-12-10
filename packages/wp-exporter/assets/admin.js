@@ -72,6 +72,34 @@ async function post(fields) {
   return answer.data;
 }
 
+// The query arguments never written into the export: the measuring's own, and any nonce of the signed-in
+// administrator. A page's links can carry them (page links keep the address's query; a "Log out" link
+// has a nonce), so they are taken out of the site's own addresses before the result leaves this screen.
+const DROP = ['wge_measure', '_wpnonce'];
+
+/** A measured page with DROP taken out of its links and pictures of this origin. */
+function clean(box) {
+  const stack = [box.body];
+  while (stack.length > 0) {
+    const n = stack.pop();
+    for (const name of ['href', 'src']) {
+      const value = n.attrs?.[name];
+      if (typeof value !== 'string' || value.startsWith('#')) continue;
+      try {
+        const u = new URL(value);
+        if (u.origin === window.location.origin && DROP.some((k) => u.searchParams.has(k))) {
+          for (const k of DROP) u.searchParams.delete(k);
+          n.attrs[name] = u.href;
+        }
+      } catch {
+        // Not an address: left as it is.
+      }
+    }
+    for (const k of n.kids ?? []) stack.push(k);
+  }
+  return box;
+}
+
 /** One page measured at one width: { data } (the boxes' JSON) or { failed } (why not). */
 function measureOne(target) {
   return new Promise((resolve) => {
@@ -105,7 +133,7 @@ function measureOne(target) {
       try {
         if (fontsOf !== null && readyOf !== null) await Promise.race([readyOf.call(fontsOf.call(doc)), wait(10000)]);
         await wait(500);
-        const box = measure(doc, { page: target.page, url: target.url, viewport: target.width, height: target.height });
+        const box = clean(measure(doc, { page: target.page, url: target.url, viewport: target.width, height: target.height }));
         const data = JSON.stringify(box);
         if (new TextEncoder().encode(data).length > config.pageBytes) done({ failed: 'too-large' });
         else done({ data });

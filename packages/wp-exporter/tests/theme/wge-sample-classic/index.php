@@ -1,7 +1,8 @@
 <?php
 /**
  * Every page of WGE Sample Classic (a synthetic theme for tests): a post or a page in full, a list as
- * cards with excerpts, the sidebar on posts and lists.
+ * cards with excerpts and its page links (which carry the address's query on: the measuring's nonce
+ * must not reach the export), the sidebar on posts and lists.
  *
  * @package WGE_Sample_Classic
  */
@@ -44,6 +45,7 @@ $wge_list = ! is_singular();
 	<?php endwhile; ?>
 	<?php if ( $wge_list ) : ?>
 		</div>
+		<?php the_posts_pagination(); ?>
 	<?php endif; ?>
 </main>
 <?php

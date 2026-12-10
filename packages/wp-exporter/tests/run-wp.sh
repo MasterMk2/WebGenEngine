@@ -6,7 +6,8 @@
 #   wsl -d Ubuntu -- flock /tmp/wge-docker.lock sh <WSL path>/packages/wp-exporter/tests/run-wp.sh min
 #
 # latest: the official wordpress:php8.3-apache (WordPress 7.2) with Yoast SEO, Contact Form 7 and ACF.
-# min:    WordPress 6.0 on php:7.4 (PHP's built-in server; no ZipArchive, so the zip is PclZip's).
+# min:    WordPress 6.0 on php:7.4 (PHP's built-in server; no ZipArchive, so the zip is PclZip's), and
+#         php -l of every PHP file of the plugin with PHP 7.4.
 # A third argument adds that many more posts (the large site's test); the WXR files are then split at the
 # plugin's own size, else at 4 posts so that the small site is split too.
 #
@@ -89,8 +90,11 @@ if [ "$MODE" = latest ]; then
 		-e WORDPRESS_DEBUG=1 -e WORDPRESS_CONFIG_EXTRA="$CONFIG" "$@" wordpress:php8.3-apache >/dev/null
 	wpc() { docker exec -u 33:33 "$WP" php -d memory_limit=512M /opt/wp-cli.phar --path=/var/www/html "$@"; }
 else
+	# PHP 7.4's own check of the plugin's syntax (Yoast's, CF7's and ACF's code paths do not run here).
+	lint=$(docker run --rm --pull never -v "$ROOT/packages/wp-exporter:/p:ro" php:7.4 sh -c 'n=0; bad=0; for f in $(find /p -name "*.php" -not -path "/p/tests/*"); do n=$((n + 1)); php -l "$f" >/dev/null 2>&1 || bad=$((bad + 1)); done; echo "$n $bad"')
+	[ "${lint#* }" = 0 ] && ok "php -l of PHP 7.4: ${lint% *} files, no error" || fail "php -l of PHP 7.4: ${lint#* } of ${lint% *} files"
 	printf 'FROM php:7.4\nRUN docker-php-ext-install mysqli >/dev/null\n' | docker build -q --pull=false -t wge-wpx-php74 - >/dev/null
-	docker run -d --name "$WP" --network "$NET" -p "127.0.0.1:$PORT:80" --pull never \
+	docker run -d --name "$WP" --network "$NET" -p "127.0.0.1:$PORT:80" --pull never -e PHP_CLI_SERVER_WORKERS=4 \
 		-v "$DL/wordpress-6.0/x/wordpress:/src:ro" "$@" wge-wpx-php74 \
 		sh -c 'mkdir -p /var/www/html && cp -r /src/. /var/www/html/ && exec php -d memory_limit=128M -d max_execution_time=30 -S 0.0.0.0:80 -t /var/www/html /opt/tests/router.php' >/dev/null
 	wpc() { docker exec "$WP" php -d memory_limit=512M /opt/wp-cli.phar --allow-root --path=/var/www/html "$@"; }

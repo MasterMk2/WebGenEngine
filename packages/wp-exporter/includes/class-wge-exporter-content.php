@@ -189,6 +189,19 @@ class WGE_Exporter_Content {
 		if ( false === strpos( $tail, '</rss>' ) ) {
 			return new WP_Error( 'wge-wxr', 'WordPress のエクスポートファイルが途中で終わっています。' );
 		}
+		// More items than the file was given means another query took the ids, and the file has
+		// everything: refused rather than written so. (Fewer is a post deleted meanwhile.)
+		$items = 0;
+		$in    = fopen( $path, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+		while ( false !== $in && false !== ( $line = fgets( $in ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition
+			$items += substr_count( $line, '<wp:post_id>' );
+		}
+		if ( false !== $in ) {
+			fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		}
+		if ( $items > count( $ids ) ) {
+			return new WP_Error( 'wge-wxr', 'この版の WordPress では、エクスポートファイルを分けて作成できませんでした。' );
+		}
 		return true;
 	}
 

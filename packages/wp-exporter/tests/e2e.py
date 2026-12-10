@@ -9,7 +9,9 @@ thrown away, against the WordPress at --base only (any other request is refused 
   - the marks are only written for the request of the screen (its nonce, an administrator): not with
     another nonce, not for a visitor with the screen's nonce;
   - who may not export (a visitor, an editor, a role with "export" but not "manage_options") reaches
-    neither the screen, its requests nor the download; a request without the nonce, or a GET, is refused.
+    neither the screen, its requests, the download nor the marks, with the administrator's nonce or with
+    their own (the test's mu-plugin gives it); a request without the nonce, or a GET, is refused;
+  - no nonce and no measuring address is anywhere in the zip (page links carry the address's query on).
 
 Usage: python -P e2e.py --base http://127.0.0.1:8792 --secrets <secrets.json> --out <folder> --mode latest
 Writes <folder>/results.json and <folder>/export.zip; exits 1 when something failed.
@@ -21,6 +23,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -28,7 +31,13 @@ HERE = Path(__file__).resolve().parent
 
 
 def strip_marks(node):
+    """A box without its marks, and its links without the measuring's query (page links carry it on)."""
     node = {k: v for k, v in node.items() if k != 'marks'}
+    href = node.get('attrs', {}).get('href')
+    if href and '?' in href:
+        parts = urlsplit(href)
+        query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in ('wge_measure', 'wge_nomarks', '_wpnonce')])
+        node['attrs'] = dict(node['attrs'], href=urlunsplit(parts._replace(query=query)))
     if 'kids' in node:
         node['kids'] = [strip_marks(k) for k in node['kids']]
     return node
@@ -157,6 +166,13 @@ def main():
                 summary = {'ok': False, 'why': proc.stdout + proc.stderr}
             results['check'] = summary
             check(summary.get('ok') is True, f'WGE\'s check of the zip: {summary.get("code")} {summary.get("why")} {summary.get("refused")}')
+            # No nonce of the administrator's, and no measuring address, anywhere in the zip.
+            leaks = []
+            for f in (out / 'extracted').rglob('*'):
+                if f.is_file():
+                    data = f.read_bytes()
+                    leaks += [f'{f.relative_to(out / "extracted")}: {w}' for w in (b'_wpnonce', b'wge_measure') if w in data]
+            check(leaks == [], f'nonces or measuring addresses in the zip: {leaks}')
             if summary.get('ok'):
                 measured = {f'{m["page"]}-{m["width"]}': m for m in summary['measured']}
                 check(all(m['ok'] for m in measured.values()), f'every page measured: {measured}')
@@ -212,6 +228,15 @@ def main():
             check(resp.status == 403 and 'wge-exporter-config' not in tab.content(), f'{who}: the screen {resp.status}')
             r = ctx.request.post(ajax, form={'action': 'wge_exporter', 'do': 'start', 'nonce': both['nonce']})
             check(r.status == 403, f'{who}: a request with the administrator\'s nonce {r.status}')
+            # With nonces that are right for them (the test's mu-plugin gives them): the capability refuses.
+            own = ctx.request.post(ajax, form={'action': 'wge_test_nonces'}).json()
+            r = ctx.request.post(ajax, form={'action': 'wge_exporter', 'do': 'start', 'nonce': own['exporter']})
+            check(r.status == 403 and r.json().get('data', {}).get('code') == 'forbidden', f'{who}: a request with their own nonce {r.status} {r.text()[:120]}')
+            r = ctx.request.post(f'{base}/wp-admin/admin-post.php', form={'action': 'wge_exporter_download', 'nonce': own['exporter'], 'job': 'a' * 32})
+            check(r.status == 403, f'{who}: a download with their own nonce {r.status}')
+            page_url = both['url'] + ('&' if '?' in both['url'] else '?') + f'wge_measure=1&_wpnonce={own["measure"]}'
+            r = ctx.request.get(page_url)
+            check('<!-- wge:' not in r.text(), f'{who}: a measuring request with their own nonce has marks')
             ctx.close()
         results['measure_nonce'] = both['measure'].split('_wpnonce=')[1]
         browser.close()
