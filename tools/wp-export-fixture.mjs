@@ -20,7 +20,7 @@ const SITE = 'https://shop.example.com';
 const INHERITED = ['textAlign', 'fontSize', 'fontWeight', 'fontFamily', 'lineHeight', 'color'];
 const BLOCK = new Set(['body', 'div', 'header', 'footer', 'main', 'aside', 'nav', 'section', 'article', 'p', 'h1', 'h2', 'h3', 'ul', 'li', 'form']);
 
-// A box: el(tag, { id, cls, attrs, rect: [x, y, w, h], s, text, marks: [[at, mark]], gap }, kids).
+// A box: el(tag, { id, cls, attrs, rect: [x, y, w, h], s, text, texts: [[at, text]], marks: [[at, mark]], gap }, kids).
 // gap: how many elements before it in its parent were not measured (hidden), so its key skips them.
 const el = (tag, o = {}, kids = []) => ({ tag, o, kids });
 
@@ -44,6 +44,7 @@ function build(e, key, parentStyle) {
   }
   out.s = own;
   if (e.o.text) out.text = e.o.text;
+  if (e.o.texts) out.texts = e.o.texts.map(([at, text]) => ({ at, text }));
   if (e.o.marks) out.marks = e.o.marks.map(([at, mark]) => ({ at, mark }));
   if (e.kids.length > 0) {
     let place = -1;
@@ -112,7 +113,10 @@ function footer(w, y) {
         el('li', { cls: 'menu-item', rect: [x + iw / 2 - 90, y + 48, 120, 28] }, [el('a', { attrs: { href: `${SITE}/privacy-policy/` }, rect: [x + iw / 2 - 90, y + 48, 120, 28], text: 'プライバシーポリシー' })]),
       ]),
     ]),
-    el('div', { cls: 'site-info', rect: [x, y + 88, iw, 20], s: { fontSize: '12px', lineHeight: '20px', textAlign: 'center' }, text: '© 合成の商店' }),
+    // Text around a link: texts says where each part stands among the children.
+    el('div', { cls: 'site-info', rect: [x, y + 88, iw, 20], s: { fontSize: '12px', lineHeight: '20px', textAlign: 'center' }, text: '© 合成の商店。Powered by .', texts: [[0, '© 合成の商店。Powered by '], [1, '.']] }, [
+      el('a', { attrs: { href: 'https://wordpress.org/' }, rect: [x + iw / 2 + 20, y + 88, 70, 20], text: 'WordPress' }),
+    ]),
   ]);
 }
 

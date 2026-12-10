@@ -115,6 +115,10 @@ def main():
             failures.append(what)
 
     def guard(context):
+        # A WordPress of many posts, in Docker on a busy machine, can be slow to answer.
+        context.set_default_timeout(120000)
+        context.set_default_navigation_timeout(120000)
+
         def route(r):
             url = r.request.url
             if url == base or url.startswith(base + '/'):

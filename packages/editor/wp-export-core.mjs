@@ -397,7 +397,7 @@ export function readManifest(bytes) {
 // ------------------------------------------------------------ a measured page (§2.3)
 
 const PAGE_KEYS = ['version', 'viewport', 'height', 'page', 'url', 'media', 'size', 'truncated', 'body'];
-const NODE_KEYS = ['key', 'tag', 'id', 'cls', 'attrs', 'rect', 's', 'text', 'marks', 'kids'];
+const NODE_KEYS = ['key', 'tag', 'id', 'cls', 'attrs', 'rect', 's', 'text', 'texts', 'marks', 'kids'];
 const TAG = /^[a-z][a-z0-9-]{0,63}$/;
 const KEY = /^0(?:\/(?:0|[1-9][0-9]{0,5}))*$/;
 const STYLE_SET = new Set(STYLE_KEYS);
@@ -441,6 +441,18 @@ function checkNode(n, where, depth) {
   });
   opt(n, 'text', (v) => str(v, `${where}.text`, L.text));
   const kids = own(n, 'kids') ? arr(n.kids, `${where}.kids`, L.elements) : [];
+  // The own text in its places among the children (texts[].at, as marks), 500 characters in all.
+  opt(n, 'texts', (texts) => {
+    let last = 0;
+    let total = 0;
+    arr(texts, `${where}.texts`, kids.length + 1).forEach((t, i) => {
+      only(obj(t, `${where}.texts[${i}]`), ['at', 'text'], `${where}.texts[${i}]`);
+      last = int(t.at, `${where}.texts[${i}].at`, last, kids.length);
+      if (str(t.text, `${where}.texts[${i}].text`, L.text) === '') wrong(`${where}.texts[${i}].text`);
+      total += t.text.length;
+    });
+    if (total > L.text) wrong(`${where}.texts`);
+  });
   opt(n, 'marks', (marks) => {
     let last = 0;
     arr(marks, `${where}.marks`, L.marks).forEach((m, i) => {

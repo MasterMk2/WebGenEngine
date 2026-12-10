@@ -374,6 +374,21 @@ test('page: keys follow the document, and marks stand between the children', () 
   assert.match(pageRefused((b) => { b.body.marks = Array.from({ length: LIMITS.page.marks + 1 }, () => ({ at: 0, mark: 'logo' })); }), /marks/);
 });
 
+test('page: text in its places among the children', () => {
+  // The sample's footer: "© 合成の商店。Powered by <a>WordPress</a>."
+  const info = box().body.kids[1].kids[2].kids[1];
+  assert.equal(info.cls, 'site-info');
+  assert.deepEqual(info.texts, [{ at: 0, text: '© 合成の商店。Powered by ' }, { at: 1, text: '.' }]);
+  const at = (texts) => pageRefused((b) => { b.body.kids[1].kids[2].kids[1].texts = texts; });
+  assert.equal(at([{ at: 1, text: 'x' }]), null);
+  assert.match(at([{ at: 2, text: 'x' }]), /texts\[0\]\.at/);
+  assert.match(at([{ at: 1, text: 'x' }, { at: 0, text: 'y' }]), /texts\[1\]\.at/);
+  assert.match(at([{ at: 0, text: '' }]), /texts\[0\]\.text/);
+  assert.match(at([{ at: 0, text: 'x', extra: 1 }]), /texts\[0\]\.extra/);
+  assert.match(at([{ at: 0, text: 'あ'.repeat(300) }, { at: 1, text: 'い'.repeat(201) }]), /texts$/);
+  assert.match(at([{ at: 0, text: 'a' }, { at: 0, text: 'b' }, { at: 1, text: 'c' }]), /texts/);
+});
+
 test('marks: their names and arguments', () => {
   for (const m of ['content', '/content', 'excerpt', '/excerpt', 'logo', '/logo', 'menu primary', 'menu #4', '/menu', 'sidebar sidebar-1', '/sidebar', 'widget text-2', 'widget nav_menu-3', '/widget']) {
     assert.equal(markOk(m), true, m);

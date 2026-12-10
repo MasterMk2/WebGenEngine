@@ -42,7 +42,9 @@
   .widget li { height: 24px; overflow: hidden; white-space: nowrap; }
   .widget li a { display: block; width: 200px; height: 24px; overflow: hidden; }
   .site-footer { background: #2c3e50; color: #ecf0f1; padding: 48px 0 16px; height: 120px; }
-  .site-info { height: 20px; font-size: 12px; line-height: 20px; text-align: center; }
+  .site-info { position: relative; height: 20px; font-size: 12px; line-height: 20px; text-align: center; overflow: hidden; white-space: nowrap; }
+  /* Placed apart from the text, so that its box does not depend on the machine's fonts. */
+  .site-info a { position: absolute; left: 200px; top: 0; width: 80px; height: 20px; overflow: hidden; }
   @media (max-width: 768px) {
     .site-header { height: 74px; padding: 0; }
     .wrap { margin: 0 16px; }
@@ -101,7 +103,7 @@
   </div>
   <footer id="colophon" class="site-footer">
     <div class="wrap">
-      <div class="site-info">© 合成の商店</div>
+      <div class="site-info">© 合成の商店。Powered by <a href="https://wordpress.org/">WordPress</a>.</div>
     </div>
   </footer>
 </div>

@@ -164,6 +164,30 @@ test('measure: text, visibility, sizes', () => {
   assert.equal(valid(box), null);
 });
 
+test('measure: text in its places among the children', () => {
+  const box = run(page([
+    el('p', { rect: [0, 0, 300, 20] }, [
+      text('\n  © 2026 '), el('a', { attrs: { href: '/' }, rect: [60, 0, 40, 20] }, [text('合成の商店')]),
+      text('. Powered by '), el('span', { style: { display: 'none' } }, [text('隠れた')]), comment('wge:logo'),
+      el('a', { attrs: { href: 'https://wordpress.org/' }, rect: [150, 0, 70, 20] }, [text('WordPress')]), text('.\n'),
+    ]),
+    el('div', { rect: [0, 20, 300, 40] }, [text('\n  '), el('p', { rect: [0, 20, 300, 20] }, [text('一')]), text('\n  '), el('p', { rect: [0, 40, 300, 20] }, [text('二')]), text('\n')]),
+    el('p', { rect: [0, 60, 300, 20] }, [text('子の無い文')]),
+  ]));
+  const p = find(box, '0/0');
+  assert.equal(p.text, '© 2026 . Powered by .');
+  assert.deepEqual(p.texts, [{ at: 0, text: '© 2026 ' }, { at: 1, text: '. Powered by ' }, { at: 2, text: '.' }]);
+  assert.deepEqual(p.marks, [{ at: 1, mark: 'logo' }]);
+  // Only white space between blocks: nothing. No children: text alone.
+  assert.equal(find(box, '0/1').texts, undefined);
+  assert.equal(find(box, '0/2').texts, undefined);
+  assert.equal(valid(box), null);
+  const long = run(page([el('p', { rect: [0, 0, 300, 20] }, [text('あ'.repeat(400)), el('b', { rect: [0, 0, 10, 10] }, [text('x')]), text('い'.repeat(400))])]));
+  const cut = find(long, '0/0').texts;
+  assert.equal(cut.reduce((n, t) => n + t.text.length, 0), LIMITS.text);
+  assert.equal(valid(long), null);
+});
+
 test('measure: styles left out when they are the default, a border\'s colour with its width', () => {
   const box = run(page([
     el('div', { rect: [0, 0, 100, 20], style: { borderBottomWidth: '1px', borderBottomColor: 'rgb(1, 2, 3)', borderTopColor: 'rgb(4, 5, 6)', marginTop: '8px', backgroundColor: 'rgb(255, 255, 255)' } }),

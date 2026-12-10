@@ -219,7 +219,9 @@ export function measure(doc, options) {
     const hidden = style('visibility') !== 'visible';
     const kids = [];
     const marks = [];
+    // The element's own text, and the same in runs by where they stand among the children written.
     let text = '';
+    const runs = [];
     if (!LEAF.has(tag)) {
       let place = -1;
       for (let c = dom.first(el); c !== null; c = dom.next(c)) {
@@ -235,7 +237,10 @@ export function measure(doc, options) {
           if (v.hoist !== undefined) for (const m of v.hoist) marks.push({ at: kids.length, mark: m });
           else kids.push(v);
         } else if (t === 3) {
-          text += dom.data(c);
+          const data = dom.data(c);
+          text += data;
+          if (runs.length > 0 && runs[runs.length - 1].at === kids.length) runs[runs.length - 1].raw += data;
+          else runs.push({ at: kids.length, raw: data });
         } else if (t === 8) {
           const m = readMark(dom.data(c));
           if (m !== null) marks.push({ at: kids.length, mark: m });
@@ -258,6 +263,23 @@ export function measure(doc, options) {
     box.rect = { x: round(r.x - origin.x), y: round(r.y - origin.y), w: round(r.w), h: round(r.h) };
     box.s = styles(style);
     if (text !== '') box.text = text;
+    // With children, the text also in its places (texts[].at: before which child written, as marks):
+    // "© 2026 <a>…</a>. Powered by <a>…</a>" keeps its order. White space is one space; it is cut at
+    // the element's start and end, and a run of white space alone (between blocks, mostly) is left out.
+    if (!hidden && kids.length > 0) {
+      const texts = [];
+      let left = LIMITS.text;
+      for (const run of runs) {
+        let t = run.raw.replace(/\s+/g, ' ');
+        if (run.at === 0) t = t.replace(/^ /, '');
+        if (run.at === kids.length) t = t.replace(/ $/, '');
+        if (t === '' || t === ' ' || left <= 0) continue;
+        t = t.slice(0, left);
+        left -= t.length;
+        texts.push({ at: run.at, text: t });
+      }
+      if (texts.length > 0) box.texts = texts;
+    }
     if (marks.length > LIMITS.marks) truncated = true;
     if (marks.length > 0) box.marks = marks.slice(0, LIMITS.marks);
     if (kids.length > 0) box.kids = kids;
