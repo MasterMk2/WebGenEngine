@@ -130,6 +130,9 @@ final class Standalone
         // only. Moving a file aside and back asks the admin to confirm who they are, as §10.6.
         ['GET', '#^/api/security(?:/summary)?$#D', 'admin'],
         ['POST', '#^/api/security/quarantine(?:/[0-9a-f]{16}/restore)?$#D', 'admin'],
+        // The lines outside a .htaccess's block of WebGenEngine's, accepted as they are now (§4.8 of
+        // security-status.md): the same confirming of who one is.
+        ['POST', '#^/api/security/htaccess/accept$#D', 'admin'],
         // One's own e-mail address and the notices one takes (mail.md §12): "edit", which every role
         // has, so not before the second step where it is required; how this server sends, for admins.
         ['GET', '#^/api/notices$#D', 'edit'],
@@ -654,7 +657,8 @@ final class Standalone
             }
             return self::json($status, $reply);
         }
-        // The security status (security-status.md): moving a file aside or back is weighty (§10.6).
+        // The security status (security-status.md): moving a file aside or back, and accepting the lines
+        // outside a .htaccess's block, are weighty (§10.6).
         if ($target === '/api/security' || str_starts_with($target, '/api/security/')) {
             if ($this->security === null) {
                 return self::json(404, ['ok' => false, 'reason' => 'not-found']);
@@ -1021,7 +1025,8 @@ final class Standalone
      */
     private function siteBlock(): array
     {
-        return Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), $this->api->redirectLines());
+        // Where the block was once and is gone, written again whatever scripts are there (security-status.md §4.8).
+        return Htaccess::ensureSite($this->siteDir, $this->siteHtaccess, $this->siteHtaccessSkip, $this->api->notFoundAddress(), $this->api->redirectLines(), hadBlock: $this->security?->siteHadBlock() ?? false);
     }
 
     // Why no first admin can be made from the screen now, or null when one can.

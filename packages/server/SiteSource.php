@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace WebGenEngine\Server;
 
 use PDO;
+use WebGenEngine\Source\Parts;
 use WebGenEngine\Source\SourceError;
 use WebGenEngine\Source\SourceFormat;
 
@@ -96,6 +97,9 @@ final class SiteSource
         // The old addresses sent on (redirects.md §7): addresses of this site's past on the web, and the
         // pages put at them, which follow the site's folder as the ledger does; not the site's source.
         'redirects' => 'left',
+        // The names of the parts people made and of their slots (nocode-plugins.md §2.6): written with
+        // each part in the manifest; a part made from a zip takes its own name (site-export.md §2.1).
+        'part_meta' => 'read',
     ];
 
     /** A source's bytes at most, as Api takes one (its MAX_SOURCE). */
@@ -410,6 +414,13 @@ final class SiteSource
             foreach ($this->db->query('SELECT id, title, date, description, path FROM page_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $meta[(string) $r['id']] = $r;
             }
+            // The names of the parts people made and of their slots (nocode-plugins.md §2.6), when there are any.
+            $partMeta = [];
+            if ($this->db->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'part_meta'")->fetchColumn() !== false) {
+                foreach ($this->db->query('SELECT id, label, slots FROM part_meta')->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $partMeta[(string) $r['id']] = ['label' => (string) $r['label'], 'slots' => json_decode((string) $r['slots'], true) ?? []];
+                }
+            }
             $design = $this->design($of);
             $this->db->commit();
         } catch (\Throwable $e) {
@@ -464,6 +475,9 @@ final class SiteSource
                 $item['title'] = Data::titleOf($this->data->type($kind['type']), $bytes);
             } elseif (isset($kind['lang'])) {
                 $item['lang'] = $kind['lang'];
+            } elseif (isset($partMeta[$id])) {
+                // A part people made: its name to show and its slots' (site-export.md §2.1, nocode-plugins.md §2.6).
+                $item += $partMeta[$id];
             }
             $item['published'] = $source['live'];
             $files[] = ['file' => $file, 'bytes' => $bytes, 'item' => $item];
@@ -582,7 +596,7 @@ final class SiteSource
             WebGenEngine のサイトのソース一式です。内容は{$what}です。
 
             ・pages/   ページ（ファイル名は公開するアドレス。pages/access.wge は /access.html）
-            ・parts/   共通パーツ（header.wge はヘッダー、footer.wge はフッター、404.wge は見つからないときのページ）
+            ・parts/   共通パーツ（header.wge はヘッダー、footer.wge はフッター、404.wge は見つからないときのページ。ほかの名前は、作った共通パーツ）
             ・posts/   ブログの記事
             ・data/    データ（データの種類ごとのフォルダに 1 件ずつ）
             ・media/   画像・PDF（含めると選んだときだけ）
@@ -944,7 +958,7 @@ final class SiteSource
         if (($kind === 'page' || $kind === 'other') && ($fileAddress = substr($file, strlen('pages/'), -strlen('.wge')) . '.html') !== ($out['path'] ?? null)) {
             return $out + ['state' => 'refused', 'reason' => 'moved', 'fileAddress' => $fileAddress];
         }
-        $problem = $this->problemOf($kind, $type, $text, $server['copy']['langs']);
+        $problem = $this->problemOf($kind, $type, $text, $server['copy']['langs'], $id);
         if ($problem !== null) {
             return $out + ['state' => 'error', 'error' => $problem];
         }
@@ -973,8 +987,12 @@ final class SiteSource
         return $differ === [] ? [] : ['meta' => $differ];
     }
 
-    /** What is wrong with a source of $kind (a page's, read by the parser; a thing's, by its type), or null. */
-    private function problemOf(string $kind, string $type, string $text, ?array $langs): ?array
+    /**
+     * What is wrong with a source of $kind (a page's, read by the parser; a thing's, by its type), or
+     * null. Where the site takes parts of its own (nocode-plugins.md §2.4), a part people made $id is
+     * held to a definition's rules, and any other page may not mark a slot: as Api refuses them.
+     */
+    private function problemOf(string $kind, string $type, string $text, ?array $langs, string $id = ''): ?array
     {
         if (strlen($text) > self::MAX_SOURCE) {
             return ['code' => 'too-large'];
@@ -987,9 +1005,16 @@ final class SiteSource
             return Data::checkEntry($declared, $text, array_slice($langs ?? [], 1));
         }
         try {
-            $this->format->parse($text);
+            $doc = $this->format->parse($text);
         } catch (SourceError $e) {
             return ['code' => $e->errorCode, 'line' => $e->sourceLine, 'column' => $e->sourceColumn, 'message' => (string) preg_replace('/^\S+ \(\d+:\d+\) /', '', $e->getMessage())];
+        }
+        if ($this->api->takesParts()) {
+            $parts = new Parts($this->format);
+            $problem = $kind === 'part' && Site::isUserPart($id) ? $parts->definitionProblem($doc) : $parts->pageProblem($doc);
+            if ($problem !== null) {
+                return $problem;
+            }
         }
         return null;
     }
@@ -1020,7 +1045,8 @@ final class SiteSource
         $why = match ($what[0]) {
             'page' => !$copy['site'] ? 'not-site' : (!Site::validPath($what[1]) ? 'path' : (in_array(explode('/', $what[1])[0], array_slice($copy['langs'] ?? [], 1), true) ? 'translation' : (isset($server['paths'][$what[1]]) ? 'path-taken' : null))),
             'post' => !$copy['blog'] ? 'not-blog' : (preg_match(self::PAGE_ID, $what[1]) !== 1 || $what[1] === 'top' || str_starts_with($what[1], Site::PART_PREFIX) || Data::reserved($what[1]) ? 'id' : (isset($taken[$what[1]]) ? 'exists' : null)),
-            'part' => !in_array($what[1], $this->partsAllowed($copy), true) ? 'part' : (isset($taken[$what[1]]) ? 'exists' : null),
+            // A part people make too, where the site takes them (nocode-plugins.md §2.6).
+            'part' => !in_array($what[1], $this->partsAllowed($copy), true) && !($copy['site'] && $this->api->takesParts() && Site::isUserPart($what[1])) ? 'part' : (isset($taken[$what[1]]) ? 'exists' : null),
             'entry' => $this->data === null || !$copy['site'] || $this->data->type($what[2]) === null ? 'no-type' : ($this->data->entryOf($what[1]) === null ? 'id' : (isset($taken[$what[1]]) ? 'exists' : null)),
         };
         if ($why !== null && !in_array($why, ['path-taken', 'exists'], true)) {
@@ -1039,7 +1065,7 @@ final class SiteSource
             $there = (string) ($what[0] === 'page' ? $server['paths'][$what[1]] : $what[1]);
             return ($server['drafts'][$there]['sha'] ?? null) === $textSha ? $out + ['state' => 'same', 'reason' => 'already', 'id' => $there] + self::label($there, $what[0], $server) : $out + ['state' => 'refused', 'reason' => $why];
         }
-        $problem = $this->problemOf($what[0], $what[2] ?? '', $text, $copy['langs']);
+        $problem = $this->problemOf($what[0], $what[2] ?? '', $text, $copy['langs'], $what[1]);
         if ($problem !== null) {
             return $out + ['state' => 'error', 'error' => $problem];
         }

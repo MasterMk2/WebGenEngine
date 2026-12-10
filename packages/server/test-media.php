@@ -283,6 +283,14 @@ foreach (['a version published before' => $photoF,'a draft and the header' => $l
 check($body['pages'] === 2 && count($body['usedBy']) === 2 && $body['settings'] === [], 'the refusal says where it is used, as the list does');
 [, $body] = $post('/api/media/' . $n($sixth) . '/delete', []);
 check($body['pages'] === 0 && $body['settings'] === ['icon'], 'and which setting');
+// A picture only a part people made names (nocode-plugins.md §2.6): used by the part, said by its name
+// to show, and not taken away (every page with the part would lose it).
+$eighth = png(40, 40, 'eighth');
+$upload($eighth, 'card.png');
+$post('/api/pages/part-card/load', ['initialSource' => '<Image src="../media/' . $n($eighth) . "\" alt=\"\" slot=\"photo\" />\n", 'meta' => ['label' => 'カード']]);
+[, , $byFile] = $get();
+[$ok, $body] = $refusedFor($n($eighth));
+check($ok && ($byFile[$n($eighth)]['usedBy'] ?? null) === [['id' => 'part-card', 'title' => 'カード', 'kind' => 'part', 'how' => ['draft']]], 'a picture only a part names is in use by the part, by its name, and not taken away: ' . json_encode($byFile[$n($eighth)]['usedBy'] ?? null, JSON_UNESCAPED_UNICODE));
 // The schedule goes out: the about page's logo is in its version published now.
 $clock = (new DateTimeImmutable('2026-12-02T15:01:00+09:00'))->getTimestamp() * 1000;
 $done = $api->publishDue(20);

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "plugin": "6.2.6",
+  "forms": [
+    {
+      "id": 50,
+      "title": "お問い合わせ",
+      "slug": "contact",
+      "locale": "ja",
+      "hash": "a1b2c3d",
+      "shortcode": "[contact-form-7 id=\"a1b2c3d\" title=\"お問い合わせ\"]",
+      "properties": {
+        "form": "<label> お名前\n    [text* your-name autocomplete:name] </label>\n\n<label> メールアドレス\n    [email* your-email autocomplete:email] </label>\n\n<label> 題名\n    [text* your-subject] </label>\n\n<label> メッセージ本文 (任意)\n    [textarea your-message] </label>\n\n[submit \"送信\"]",
+        "mail": {
+          "active": true,
+          "subject": "[_site_title] \"[your-subject]\"",
+          "sender": "[_site_title] <wordpress@shop.example.com>",
+          "recipient": "[_site_admin_email]",
+          "body": "差出人: [your-name] [your-email]\n題名: [your-subject]\n\nメッセージ本文:\n[your-message]",
+          "additional_headers": "Reply-To: [your-email]",
+          "attachments": "",
+          "use_html": false,
+          "exclude_blank": false
+        },
+        "mail_2": {
+          "active": false,
+          "subject": "[_site_title] \"[your-subject]\"",
+          "sender": "[_site_title] <wordpress@shop.example.com>",
+          "recipient": "[your-email]",
+          "body": "メッセージ本文:\n[your-message]",
+          "additional_headers": "Reply-To: [_site_admin_email]",
+          "attachments": "",
+          "use_html": false,
+          "exclude_blank": false
+        },
+        "messages": {
+          "mail_sent_ok": "ありがとうございます。メッセージは送信されました。",
+          "mail_sent_ng": "メッセージの送信に失敗しました。後でまたお試しください。",
+          "validation_error": "入力内容に問題があります。確認して再度お試しください。",
+          "invalid_required": "必須項目に入力してください。",
+          "invalid_email": "メールアドレスの形式が正しくありません。"
+        },
+        "additional_settings": ""
+      }
+    }
+  ]
+}

@@ -697,7 +697,7 @@ $as = static function (?string $role, string $method, string $target, ?array $bo
     return [$status, json_decode($out, true) ?? $out, $headers];
 };
 put("{$home}/gate.php", '<?php');
-foreach ([['GET', '/api/security', null], ['GET', '/api/security/summary', null], ['POST', '/api/security/quarantine', ['id' => '0123456789abcdef']], ['POST', '/api/security/quarantine/0123456789abcdef/restore', []]] as [$method, $target, $body]) {
+foreach ([['GET', '/api/security', null], ['GET', '/api/security/summary', null], ['POST', '/api/security/quarantine', ['id' => '0123456789abcdef']], ['POST', '/api/security/quarantine/0123456789abcdef/restore', []], ['POST', '/api/security/htaccess/accept', ['scope' => 'public', 'sha256' => str_repeat('0', 64)]]] as [$method, $target, $body]) {
     [$status] = $as(null, $method, $target, $body);
     check($status === 401, "{$method} {$target} before signing in: 401 ({$status})");
     foreach (['writer', 'editor'] as $role) {
@@ -760,6 +760,8 @@ $samples = [
     ['GET', '/api/site-source'], ['POST', '/api/site-source/check'],
     // WebGenEngine's own updates (updates.md §9).
     ['GET', '/api/updates'], ['POST', '/api/updates/check'],
+    // The lines outside a .htaccess's block, accepted (security-status.md §4.8).
+    ['POST', '/api/security/htaccess/accept'],
     // Last: it ends the sessions the rows before are asked with.
     ['POST', '/api/logout'],
 ];
@@ -894,7 +896,8 @@ $fresh = static fn (string $name): array => makeKit("{$tmp}/review/{$name}", $pa
 file_put_contents("{$tmp}/child.php", <<<'PHP'
 <?php
 // A check in a process of its own (test-security.php part 7): args: server folder, home, public ("-"),
-// data, site ("-"), and what to do: "check", "quarantine=<path>" or "site".
+// data, site ("-"), and what to do: "check", "quarantine=<path>", "site", or "lines" (part 9: the
+// check and the site's lines outside the block, with a database of its own in the data folder).
 declare(strict_types=1);
 [, $server, $home, $public, $data, $site, $do] = $argv;
 foreach (['Htaccess', 'Integrity', 'Accounts', 'Cron', 'Backups', 'Security'] as $class) {
@@ -904,7 +907,15 @@ use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Security;
 $in = new Integrity($home, $public === '-' ? null : $public, $data, $site === '-' ? null : $site);
 $flags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
-if ($do === 'check') {
+if ($do === 'lines') {
+    $db = new PDO('sqlite:' . $data . '/lines.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $in = new Integrity($home, $public, $data, $site, null, db: $db);
+    $c = $in->check('child');
+    $s = $in->outsideChange('site');
+    $keys = array_flip(['many', 'lineCount', 'acceptedLineCount', 'addedCount']);
+    $public = array_values(array_filter($c['findings'], static fn (array $f): bool => $f['kind'] === 'outside-changed'))[0]['lines'] ?? null;
+    echo json_encode(['public' => $public === null ? null : array_intersect_key($public, $keys), 'site' => $s === null ? null : array_intersect_key($s, $keys), 'peak' => memory_get_peak_usage()], $flags), "\n";
+} elseif ($do === 'check') {
     $c = $in->check('child');
     echo json_encode(array_map(static fn (array $f): string => $f['scope'] . ':' . $f['path'] . ':' . $f['kind'] . (isset($f['what']) ? ':' . $f['what'] : ''), $c['findings'] ?? []), $flags), "\n";
 } elseif (str_starts_with($do, 'quarantine=')) {
@@ -1272,6 +1283,458 @@ if (DIRECTORY_SEPARATOR === '/') {
     $back = $try('N5 putting back', static fn (): array => $n5->restore((string) ($moved['quarantined']['id'] ?? ''), 'chief'));
     check(($back['ok'] ?? false) === true && is_file("{$p}/a\\b.php"), 'N5 and put back');
 }
+
+// ------------------------------------------------- part 9: the lines outside the block against those accepted (§4.8); CRLF; the installer's marks
+
+// Each review found another way Apache reads a .htaccess otherwise than the directives' list does
+// (§4.6, §4.7). Besides the list, the lines outside WebGenEngine's block are kept as the first check
+// saw them (or as an admin accepted them), and any change is told of, whatever the list says. On the
+// code before, every case here fails (what is not there throws, and is caught as a failure).
+$crlf = static fn (string $text): string => str_replace("\n", "\r\n", $text);
+
+// The lines outside the block are put right only as far as WebGenEngine's own writing of its block
+// changes them (Htaccess::withBlock): writing it never makes them differ, wherever the block is, with
+// CRLF or not, with or without a line end at the end.
+foreach ([
+    'an empty file' => ['', Htaccess::site()],
+    'line ends only' => ["\n\r\n\n", Htaccess::site()],
+    'the server\'s lines without a block, no line end at the end' => ["# the server's\nOptions -Indexes", Htaccess::site()],
+    'the server\'s lines in CRLF without a block' => [$crlf("# the server's\nHeader set X-A b\n\n"), Htaccess::site()],
+    'the block alone, written with another' => [Htaccess::site(), Htaccess::site('/404.html')],
+    'lines before and after the block' => ["# before\n" . Htaccess::editor() . "# after\n", Htaccess::editor()],
+    'the same in CRLF, blank lines after the block' => [$crlf("# before\n" . Htaccess::editor() . "\n\n# after\n"), Htaccess::editor()],
+    'the block first' => [Htaccess::site() . "\n\nAddDefaultCharset UTF-8\n", Htaccess::site('/404.html')],
+    'the block last in CRLF, no line end after it' => ["# before\r\n" . rtrim($crlf(Htaccess::site()), "\r\n"), Htaccess::site()],
+    'blank lines around the block' => ["a\n\n\n" . Htaccess::site() . "\n\n\nb\n", Htaccess::site('/fest/404.html')],
+    'a directive on the mark\'s line (no block)' => ['AddType text/plain .jpg ' . Htaccess::site(), Htaccess::site()],
+] as $what => [$before, $block]) {
+    $same = $try("9 the lines outside: {$what}", static fn (): bool => Integrity::outsideLines($before) === Integrity::outsideLines(Htaccess::withBlock($before, $block)));
+    check($same === true, "9 writing the block keeps the lines outside it: {$what}");
+}
+// But the bytes of the lines are compared: a blank line between two of them, a space at a line's end.
+$differ = $try('9 what is compared', static fn (): array => [
+    Integrity::outsideLines("a\nb\n" . Htaccess::site()) === Integrity::outsideLines("a\n\nb\n" . Htaccess::site()),
+    Integrity::outsideLines("a\n" . Htaccess::site()) === Integrity::outsideLines("a \n" . Htaccess::site()),
+    Integrity::outsideLines("a\n" . Htaccess::site()) === Integrity::outsideLines(Htaccess::site() . "a\n"),
+    Integrity::outsideLines("a\n" . Htaccess::site()) === Integrity::outsideLines($crlf("a\n" . Htaccess::site())),
+]);
+check($differ === [false, false, false, true], '9 a blank line between two lines, a space at a line\'s end, a line moved past the block are changes; CRLF is not: ' . json_encode($differ));
+
+// A kit, a site's folder with a line of the server's own, and a database: the first check keeps the
+// lines outside both blocks as they are. Both are compared by the check of the files (cron's too);
+// each change is told of as a finding, its lines with where they are (security-status.md §4.8).
+[$h, $p, $d] = $fresh('lines');
+[$hL, $pL, $dL] = [$h, $p, $d];
+$siteL = "{$tmp}/review/lines-site";
+put("{$siteL}/.htaccess", "# the server's own\nOptions -Indexes\n");
+put("{$siteL}/sub/a.txt", "a page's file\n");
+Htaccess::ensureSite($siteL, true);
+$lineDb = PageStore::openDatabase('sqlite::memory:');
+$watch = new Integrity($h, $p, $d, $siteL, $now, db: $lineDb);
+$secL = new Security($accounts, $cron, $backups, $watch, ['siteDir' => $siteL, 'siteHtaccess' => 'auto'] + $setup, $now);
+$siteItemL = static fn (?Security $s = null): ?array => $try('9 the site\'s item', static fn (): ?array => $item(($s ?? $secL)->report(), 'site-scripts'));
+$changeOf = static function (?array $checked, string $scope = 'public', string $kind = 'outside-changed'): ?array {
+    foreach ($checked['findings'] ?? [] as $f) {
+        if ($f['kind'] === $kind && $f['scope'] === $scope) {
+            return $f;
+        }
+    }
+    return null;
+};
+$watchCheck = static fn (?Integrity $in = null): ?array => $try('9 a check', static fn (): array => ($in ?? $watch)->check('screen'));
+$siteLines = static fn (?Integrity $in = null): ?array => $changeOf($watchCheck($in), 'site')['lines'] ?? null;
+$texts = static fn (?array $entries): array => array_column($entries ?? [], 'text');
+$bodyOf = static fn (string $scope, ?array $lines): array => ['scope' => $scope, 'sha256' => (string) ($lines['sha256'] ?? ''), 'base' => (string) ($lines['base'] ?? '')];
+$checked = $watchCheck();
+$siteFirst = $siteItemL();
+$keys = $lineDb->query("SELECT k FROM integrity_state WHERE k LIKE 'outside:%' ORDER BY k")->fetchAll(PDO::FETCH_COLUMN);
+check(($checked['findings'] ?? null) === [] && $siteFirst === ['id' => 'site-scripts', 'mode' => 'auto', 'level' => 'ok', 'state' => 'ok'] && $keys === ['outside:public', 'outside:site'], '9 the first check takes the lines outside both blocks as they are, and finds nothing: ' . json_encode([found($checked ?? []), $siteFirst, $keys]));
+$publicHt = (string) file_get_contents("{$p}/.htaccess");
+$siteHt = (string) file_get_contents("{$siteL}/.htaccess");
+
+// Lines the directives' list does not know (security-status.md §4.7, the weaknesses left): PHP's
+// settings through the environment (PHP-FPM reads PHP_VALUE), suPHP's and FastCGI's own directives,
+// mod_rewrite's E= flag. The list says nothing of them; the lines changed are told of, where they are.
+file_put_contents("{$p}/.htaccess", $publicHt . "SetEnv PHP_VALUE \"auto_prepend_file=/srv/www/cms/logo.jpg\"\n");
+$checked = $watchCheck();
+$f = $changeOf($checked);
+check(found($checked ?? []) === ['public:.htaccess:outside-changed'] && ($f['lines']['added'] ?? null) === [['side' => 'after', 'line' => substr_count($publicHt, "\n") + 1, 'text' => 'SetEnv PHP_VALUE "auto_prepend_file=/srv/www/cms/logo.jpg"']] && ($f['lines']['removed'] ?? null) === [] && ($f['lines']['acceptable'] ?? null) === true
+    && ($f['lines']['accepted']['by'] ?? null) === '' && is_int($f['lines']['accepted']['at'] ?? null) && ($f['lines']['sha256'] ?? '') === hash('sha256', (string) $try('9 the lines', static fn (): string => Integrity::outsideText((string) file_get_contents("{$p}/.htaccess")))),
+    '9 the editor\'s public folder: SetEnv PHP_VALUE outside the block, which the list does not know, is told of as a line added, with its line: ' . json_encode($f));
+$files = $try('9 the files item', static fn (): array => $item($secL->report(), 'files'));
+check(($files['level'] ?? null) === 'alert' && ($files['findings'][0]['kind'] ?? null) === 'outside-changed', '9 an alert, as a stranger .htaccess is (it changes what runs there)');
+file_put_contents("{$siteL}/.htaccess", $siteHt . "RewriteEngine On\nRewriteRule \\.jpg$ - [E=PHP_VALUE:auto_prepend_file=x.jpg]\nsuPHP_ConfigPath /srv/www/site/img\nFcgidWrapper /usr/bin/php-cgi .jpg\n");
+$si = $siteItemL();
+$sl = $siteLines();
+check(($si['state'] ?? null) === 'ok' && ($sl['addedCount'] ?? null) === 4 && ($texts($sl['added'] ?? null)[1] ?? null) === 'RewriteRule \\.jpg$ - [E=PHP_VALUE:auto_prepend_file=x.jpg]', '9 the site\'s folder: lines the list does not know leave its state "ok", and the check of the files tells of them: ' . json_encode([$si, $sl]));
+$summary = $try('9 the summary', static fn (): array => $secL->summary());
+check(($summary['alerts'] ?? 0) >= 1 && $changeOf($watchCheck(), 'site') !== null && $changeOf($watchCheck()) !== null, '9 the mark counts it: ' . json_encode($summary));
+
+// The shapes of the second review's proofs (§4.7 N1-N4), put after the first check: the list knows
+// them now, and the lines changed are told of besides, by their bytes.
+foreach ([
+    'N1 a comment ending in "\\ "' => ["# PHP version \\ \nAddHandler application/x-httpd-php .jpg\n", '', ['# PHP version \\ ', 'AddHandler application/x-httpd-php .jpg']],
+    'N1 a name cut over two lines' => ["Add\\\nHandler application/x-httpd-php .jpg\n", '', ['Add\\', 'Handler application/x-httpd-php .jpg']],
+    'a name in quotes, after a form feed' => ["\"AddHandler\" application/x-httpd-php .jpg\n\fSetHandler application/x-httpd-php\n", '', ['"AddHandler" application/x-httpd-php .jpg', '\x0CSetHandler application/x-httpd-php']],
+] as $what => [$after, , $added]) {
+    file_put_contents("{$p}/.htaccess", $publicHt . $after);
+    $f = $changeOf($watchCheck());
+    check($texts($f['lines']['added'] ?? null) === $added, "9 {$what} in the editor's folder: the lines added are told of: " . json_encode($f['lines'] ?? null));
+}
+file_put_contents("{$p}/.htaccess", 'AddType application/x-httpd-php .jpg ' . $publicHt);
+$checked = $watchCheck();
+$f = $changeOf($checked);
+check(in_array('public:.htaccess:changed', found($checked ?? []), true) && ($texts($f['lines']['added'] ?? null)[0] ?? null) === 'AddType application/x-httpd-php .jpg # BEGIN WebGenEngine', '9 N2 a directive on the mark\'s line: the block is not found, and every line it held is told of as outside: ' . json_encode($f['lines']['added'] ?? null));
+foreach ([
+    'N3 flags in quotes' => "RewriteEngine On\nRewriteRule \\.jpg$ - \"[H=application/x-httpd-php]\"\n",
+    'N4 Require expr true' => "<Files \"x.php\">\nRequire expr true\n</Files>\n",
+] as $what => $after) {
+    file_put_contents("{$siteL}/.htaccess", $siteHt . $after);
+    $si = $siteItemL();
+    $sl = $siteLines();
+    check(($si['state'] ?? null) === 'outside' && $texts($sl['added'] ?? null) === explode("\n", rtrim($after, "\n")), "9 {$what} in the site's folder: the list's state, and the lines added: " . json_encode([$si, $sl]));
+}
+
+// What does not count: CRLF, line ends next to the block and at the ends. What does: the order of the
+// lines (told as a line taken away from one place and added at another), a line taken away.
+file_put_contents("{$p}/.htaccess", "\r\n" . $crlf($publicHt) . "\r\n\r\n");
+file_put_contents("{$siteL}/.htaccess", $crlf("# the server's own\nOptions -Indexes\n\n\n") . Htaccess::site());
+$checked = $watchCheck();
+check($changeOf($checked) === null && $changeOf($checked, 'site') === null, '9 CRLF and line ends next to the block are no change: ' . json_encode(found($checked ?? [])));
+file_put_contents("{$siteL}/.htaccess", "Options -Indexes\n# the server's own\n" . Htaccess::site());
+$sl = $siteLines();
+check(($sl['removed'] ?? null) === [['side' => 'before', 'line' => 1, 'text' => "# the server's own"]] && ($sl['added'] ?? null) === [['side' => 'before', 'line' => 2, 'text' => "# the server's own"]], '9 two lines swapped: one taken from its place and added at another, with where: ' . json_encode($sl));
+file_put_contents("{$siteL}/.htaccess", "# the server's own\n" . Htaccess::site() . "Options -Indexes\n");
+$sl = $siteLines();
+check(($sl['removed'] ?? null) === [['side' => 'before', 'line' => 2, 'text' => 'Options -Indexes']] && ($sl['added'] ?? null) === [['side' => 'after', 'line' => 2 + substr_count(Htaccess::site(), "\n"), 'text' => 'Options -Indexes']], '9 a line moved past the block: taken away before it, added after it: ' . json_encode($sl));
+file_put_contents("{$siteL}/.htaccess", "# the server's own\n" . Htaccess::site());
+$sl = $siteLines();
+check($texts($sl['removed'] ?? null) === ['Options -Indexes'] && ($sl['removedCount'] ?? null) === 1 && ($sl['added'] ?? null) === [], '9 a line taken away: told of: ' . json_encode($sl));
+// Thirty-one long lines: all shown, whole (each under 1,000 letters), and so may be accepted; bytes
+// that are not UTF-8 nor letters shown as \xNN.
+file_put_contents("{$siteL}/.htaccess", $siteHt . implode("\n", array_map(static fn (int $i): string => "Header set X-{$i} " . str_repeat('v', 300), range(1, 30))) . "\nHeader set X-Name \xff\x01\n");
+$sl = $siteLines();
+check(count($sl['added'] ?? []) === 31 && ($sl['addedCount'] ?? null) === 31 && mb_strlen((string) ($sl['added'][0]['text'] ?? '')) === 315 && ($sl['acceptable'] ?? null) === true, '9 thirty-one lines added, each of 315 letters: all shown whole, to be accepted');
+file_put_contents("{$siteL}/.htaccess", $siteHt . "Header set X-Name \xff\x01\n");
+check($texts($siteLines()['added'] ?? null) === ['Header set X-Name \xFF\x01'] && json_encode($secL->report()) !== false, '9 a line\'s bytes that are not UTF-8 nor letters, shown as \xNN; the answer is JSON');
+
+// WebGenEngine's own writing of the blocks is no change: the site's block written again on a publish
+// (here with the page for addresses not found), the editor's in a CRLF .htaccess.
+file_put_contents("{$siteL}/.htaccess", $siteHt);
+file_put_contents("{$p}/.htaccess", $crlf("# the server's\n" . $publicHt));
+$lineDb->exec("DELETE FROM integrity_state WHERE k LIKE 'outside:%'");
+$watchCheck();
+Htaccess::ensureSite($siteL, true, [], '/404.html');
+Htaccess::write($p, Htaccess::editor());
+$checked = $watchCheck();
+$rewrote = [str_contains((string) file_get_contents("{$siteL}/.htaccess"), 'ErrorDocument 404 /404.html'), $changeOf($checked), $changeOf($checked, 'site')];
+check($rewrote[0] && $rewrote[1] === null && $rewrote[2] === null, '9 the blocks written by WebGenEngine (the site\'s on a publish, the editor\'s in CRLF): no change: ' . json_encode($rewrote));
+$siteHt = (string) file_get_contents("{$siteL}/.htaccess");
+
+// Accepting: only the lines the admin was shown (the hash of the lines now and of those they were
+// compared with), whoever accepted is kept; the list's own finding stays (§10 the 11).
+file_put_contents("{$siteL}/.htaccess", $siteHt . "AddHandler application/x-httpd-php .jpg\n");
+$sl = $siteLines();
+$accept = static fn (array $body, ?Security $s = null): ?array => $try('9 accepting', static fn (): array => ($s ?? $secL)->handle('POST', '/api/security/htaccess/accept', (string) json_encode($body), 'chief'));
+check(($accept(['scope' => 'elsewhere'] + $bodyOf('site', $sl))[0] ?? null) === 400 && ($accept(['scope' => 'site'])[0] ?? null) === 400 && ($accept(['sha256' => 'X' . substr((string) ($sl['sha256'] ?? ''), 1)] + $bodyOf('site', $sl))[0] ?? null) === 400 && ($accept(['base' => 'nope'] + $bodyOf('site', $sl))[0] ?? null) === 400, '9 accepting: a place that is not one, no hash, a hash that is not one: 400');
+file_put_contents("{$siteL}/.htaccess", $siteHt . "AddHandler application/x-httpd-php .jpg\nAddHandler application/x-httpd-php .png\n");
+[$status, $reply] = $accept($bodyOf('site', $sl)) ?? [0, []];
+check($status === 409 && ($reply['reason'] ?? null) === 'stale' && ($siteLines()['addedCount'] ?? null) === 2, "9 lines changed again since they were shown are not accepted: 409 stale ({$status})");
+$sl = $siteLines();
+[$status, $reply] = $accept($bodyOf('site', $sl)) ?? [0, []];
+$si = $siteItemL();
+check($status === 200 && ($reply['accepted'] ?? null) === ['scope' => 'site', 'at' => $clock, 'by' => 'chief'] && ($si['state'] ?? null) === 'outside' && ($si['level'] ?? null) === 'alert' && $siteLines() === null, "9 accepted: the lines changed are no longer told of; the directives the list knows still are ({$status}) " . json_encode($si));
+$clock += 60_000;
+file_put_contents("{$siteL}/.htaccess", $siteHt . "AddHandler application/x-httpd-php .jpg\n");
+$sl = $siteLines();
+check(($sl['accepted'] ?? null) === ['at' => $clock - 60_000, 'by' => 'chief'] && $texts($sl['removed'] ?? null) === ['AddHandler application/x-httpd-php .png'], '9 a change after: told of against what chief accepted, and when');
+file_put_contents("{$siteL}/.htaccess", $siteHt);
+[$status] = $accept($bodyOf('site', $siteLines())) ?? [0];
+check($status === 200 && $siteLines() === null, '9 and accepted again as it was');
+// The editor's folder, the same.
+file_put_contents("{$p}/.htaccess", $publicHt . "Header set X-Robots-Tag noindex\n");
+$f = $changeOf($watchCheck());
+[$status] = $accept($bodyOf('public', $f['lines'] ?? null)) ?? [0];
+$kept = json_decode((string) file_get_contents("{$d}/integrity.json"), true);
+check($status === 200 && ($kept['by'] ?? null) === 'accept' && ($kept['findings'] ?? null) === [], "9 the editor's folder: a line of the server's accepted, and checked again at once (the mark uses the last check for an hour) ({$status})");
+check(($watchCheck()['findings'] ?? null) === [], '9 and nothing found after');
+
+// Through the way in: admins only, after confirming who they are (§10.6), as moving a file aside.
+$gate2 = new Standalone($gAccounts, $gApi, $gdb, $packages, $gSite, ['http://127.0.0.1:8770'], null, $now, security: $secL);
+$cookies2 = [];
+foreach (['admin', 'editor'] as $role) {
+    [, $h2] = $gate2->handle('POST', '/api/login', json_encode(['name' => $role, 'password' => "{$role}-password-1"]), $json);
+    preg_match('/^wge-session=([^;]*)/', $h2['Set-Cookie'] ?? '', $m);
+    $cookies2[$role] = $m[1] ?? '';
+}
+$as2 = static function (string $role, string $target, array $body) use ($gate2, $json, &$cookies2): array {
+    [$status, , $out] = $gate2->handle('POST', $target, (string) json_encode($body), $json + ['cookie' => 'wge-session=' . $cookies2[$role]]);
+    return [$status, json_decode($out, true)];
+};
+file_put_contents("{$p}/.htaccess", $publicHt . "Header set X-Frame-Options DENY\n");
+$f = $changeOf($watchCheck());
+$body = $bodyOf('public', $f['lines'] ?? null);
+[$s1, $r1] = $as2('editor', '/api/security/htaccess/accept', $body);
+[$s2, $r2] = $as2('admin', '/api/security/htaccess/accept', $body);
+[$s3] = $as2('admin', '/api/account/reauth', ['password' => 'admin-password-1']);
+[$s4, $r4] = $as2('admin', '/api/security/htaccess/accept', $body);
+check($s1 === 403 && ($r1['need'] ?? null) === 'admin' && $s2 === 403 && ($r2['reason'] ?? null) === 'reauth' && $s3 === 200 && $s4 === 200 && ($r4['accepted']['by'] ?? null) === 'admin' && $changeOf($watchCheck()) === null, "9 through the way in: an editor is refused, an admin is asked who they are first, then it is accepted under their name ({$s1} {$s2} {$s3} {$s4})");
+
+// Kept lines that do not read: every line there now is told of (never taken again unseen).
+$lineDb->exec("UPDATE integrity_state SET v = '{\"v\":1}' WHERE k = 'outside:public'");
+$f = $changeOf($watchCheck());
+check($texts($f['lines']['added'] ?? null) === ['Header set X-Frame-Options DENY'] && ($f['lines']['accepted'] ?? null) === ['at' => null, 'by' => null], '9 kept lines that do not read: the lines there now are told of until accepted: ' . json_encode($f['lines'] ?? null));
+[$status] = $accept($bodyOf('public', $f['lines'] ?? null)) ?? [0];
+check($status === 200 && $changeOf($watchCheck()) === null, '9 and accepted again');
+// A .htaccess that cannot be read through (1 MB and more): the other checks tell of it; nothing more here.
+file_put_contents("{$p}/.htaccess", $publicHt . str_repeat("# a comment that goes on and on\n", 40_000));
+$checked = $watchCheck();
+check(in_array('public:.htaccess:changed', found($checked ?? []), true) && $changeOf($checked) === null, '9 a .htaccess too big to read: changed (as before), and no lines told of: ' . json_encode(found($checked ?? [])));
+file_put_contents("{$p}/.htaccess", $publicHt . "Header set X-Frame-Options DENY\n");
+// Just under 1 MB of short lines (the most lines a .htaccess read through can have), in a process of
+// 128 MB: kept, then every line changed: told of with how many lines, not line by line, and quickly.
+[$h, $p2, $d2] = $big = $fresh('many-lines');
+$siteMany = "{$tmp}/review/many-lines-site";
+$short = static function (string $line, string $block): string {
+    $room = 999_000 - strlen($block);
+    return "a\n" . str_repeat($line . "\n", intdiv($room, strlen($line) + 1) - 2) . "b\n" . $block;
+};
+put("{$siteMany}/.htaccess", $short('#', Htaccess::site()));
+file_put_contents("{$p2}/.htaccess", $short('', Htaccess::editor()));
+[$code1, $got1, $err1] = $child($big, 'lines', $siteMany);
+put("{$siteMany}/.htaccess", $short('x', Htaccess::site()));
+file_put_contents("{$p2}/.htaccess", $short('#', Htaccess::editor()));
+$t = microtime(true);
+[$code2, $got2, $err2] = $child($big, 'lines', $siteMany);
+$took = microtime(true) - $t;
+check($code1 === 0 && ($got1['site'] ?? 'none') === [] && is_array($got1) && array_key_exists('public', $got1) && $got1['public'] === null && $code2 === 0 && ($got2['public']['many'] ?? null) === true && ($got2['public']['lineCount'] ?? 0) > 400_000 && ($got2['site']['many'] ?? null) === true && ($got2['site']['acceptedLineCount'] ?? 0) > 400_000 && $took < 10,
+    sprintf('9 just under 1 MB of short lines, under 128 MB: kept, then told of by how many lines (%d %d, %.1fs, peak %.0f MB) %s %s', $code1, $code2, $took, ($got2['peak'] ?? 0) / 1e6, json_encode([$got1, $got2]), substr($err1 . $err2, 0, 200)));
+removeTree("{$tmp}/review/many-lines");
+removeTree($siteMany);
+// The site's .htaccess kept out by the operator (siteHtaccess: false): theirs, not compared.
+file_put_contents("{$siteL}/.htaccess", $siteHt . "AddDefaultCharset UTF-8\n");
+$theirs = $try('9 siteHtaccess false', static fn (): Integrity => new Integrity($hL, $pL, $dL, $siteL, $now, db: $lineDb, siteCompared: false));
+$off = $siteItemL(new Security($accounts, $cron, $backups, $watch, ['siteDir' => $siteL, 'siteHtaccess' => false] + $setup, $now));
+$offFound = $theirs instanceof Integrity ? found($theirs->check('screen')) : null;
+check($off === ['id' => 'site-scripts', 'mode' => 'never', 'level' => 'alert', 'state' => 'off'] && is_array($offFound) && !in_array('site:.htaccess:outside-changed', $offFound, true), '9 siteHtaccess false: the site\'s item as before, its lines not compared: ' . json_encode([$off, $offFound]));
+file_put_contents("{$siteL}/.htaccess", $siteHt);
+// Where there is no list (php -S, a kit made before the list): nothing compared, nothing kept, no table.
+$bareDb = PageStore::openDatabase('sqlite::memory:');
+mkdir("{$tmp}/bare2/data", 0775, true);
+$bare2 = new Integrity("{$tmp}/bare2", null, "{$tmp}/bare2/data", $siteL, $now, db: $bareDb);
+$secBare = new Security($accounts, $cron, $backups, $bare2, ['siteDir' => $siteL, 'siteHtaccess' => 'auto'] + $setup, $now);
+file_put_contents("{$siteL}/.htaccess", $siteHt . "AddDefaultCharset UTF-8\n");
+$siteBare = $siteItemL($secBare);
+[$status] = $accept(['scope' => 'site', 'sha256' => str_repeat('0', 64), 'base' => str_repeat('0', 64)], $secBare) ?? [0];
+$tables = $bareDb->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN);
+check($bare2->check('screen') === ['state' => 'none'] && $try('9 no list', static fn (): ?array => $bare2->outsideChange('site')) === null && $siteBare === ['id' => 'site-scripts', 'mode' => 'auto', 'level' => 'ok', 'state' => 'ok'] && $status === 404 && !in_array('integrity_state', $tables, true) && treeOf("{$tmp}/bare2") === [], "9 without a list: nothing compared nor kept, no table made, accepting is 404 ({$status}) " . json_encode($tables));
+file_put_contents("{$siteL}/.htaccess", $siteHt);
+
+// CRLF (an FTP client's text mode): the block is found, written in place and read as with LF.
+$crlfText = $crlf("# the server's\nOptions +FollowSymLinks\n" . Htaccess::editor() . "\n# after\n");
+[$b, $e] = Htaccess::blockAt($crlfText);
+check($b === strlen("# the server's\r\nOptions +FollowSymLinks\r\n") && substr($crlfText, (int) $b, (int) $e - (int) $b) === rtrim($crlf(Htaccess::editor()), "\r\n"), 'CRLF: blockAt finds the block from its first mark to its last');
+$rewritten = Htaccess::withBlock($crlfText, Htaccess::editor());
+check(preg_match_all('/^# BEGIN WebGenEngine\r?$/m', $rewritten) === 1 && preg_match_all('/^# END WebGenEngine\r?$/m', $rewritten) === 1 && str_starts_with($rewritten, "# the server's\r\nOptions +FollowSymLinks\r\n# BEGIN WebGenEngine\n") && str_ends_with($rewritten, "# after\r\n"), 'CRLF: withBlock writes the block in place of the one there, once, the lines around it kept: ' . json_encode($rewritten));
+check(Integrity::block($crlfText) === rtrim(Htaccess::editor(), "\n") && Integrity::block($rewritten) === Integrity::block($crlfText) && Htaccess::withBlock($rewritten, Htaccess::editor()) === $rewritten, 'CRLF: the check reads the same block as with LF, before and after it is written; written again, nothing changes');
+[$h, $p, $d] = $fresh('crlf');
+file_put_contents("{$p}/.htaccess", $crlf(Htaccess::editor()));
+$crlfCheck = new Integrity($h, $p, $d, null, $now);
+check(($crlfCheck->check('screen')['findings'] ?? null) === [], 'CRLF: a kit whose editor .htaccess came in CRLF: nothing found');
+file_put_contents("{$p}/.htaccess", $crlf("# the server's\n" . Htaccess::editor() . "AddHandler application/x-httpd-php .jpg\n"));
+$f = $crlfCheck->check('screen')['findings'];
+check(array_column($f, 'kind') === ['outside'] && ($f[0]['detail'] ?? null) === [['what' => 'AddHandler', 'line' => 2 + substr_count(Htaccess::editor(), "\n")]], 'CRLF: a directive after the block, by its line: ' . json_encode($f));
+$crlfSite = "{$tmp}/review/crlf-site";
+put("{$crlfSite}/.htaccess", $crlf("# the server's\n" . Htaccess::site() . "# after\n"));
+$state1 = Security::siteState($crlfSite, 'auto', [])['state'];
+$w1 = Htaccess::ensureSite($crlfSite, true)['state'];
+$w2 = Htaccess::ensureSite($crlfSite, true)['state'];
+$written = (string) file_get_contents("{$crlfSite}/.htaccess");
+check($state1 === 'ok' && $w1 === 'written' && $w2 === 'kept' && Security::siteState($crlfSite, 'auto', [])['state'] === 'ok' && preg_match_all('/^# BEGIN WebGenEngine\r?$/m', $written) === 1 && str_starts_with($written, "# the server's\r\n"), "CRLF: the site's block in CRLF is WebGenEngine's; written again once (LF), then kept ({$state1} {$w1} {$w2})");
+
+// The installer's test of whether WebGenEngine is set up (tools/installer.php, wgi_installed): the block
+// as Htaccess::blockAt() finds it, by a copy of the rule (the installer runs on its own). Taken out
+// of its source and given the same texts. (Where tools/ is not there, as in test-docker.sh, not compared.)
+$installer = __DIR__ . '/../../tools/installer.php';
+if (is_file($installer)) {
+    $source = (string) file_get_contents($installer);
+    $installed = preg_match('/^function wgi_installed\(\)\n\{\n.*?^\}$/ms', $source, $m) === 1 ? $m[0] : '';
+    check(str_contains($installed, 'wgi_has_block(') && !str_contains($installed, 'strpos'), 'the installer: whether it is set up asks wgi_has_block(), not where the mark\'s words are');
+    if (preg_match('/^function wgi_has_block\(\$text\)\n\{\n.*?^\}$/ms', $source, $m) === 1) {
+        eval(str_replace('function wgi_has_block(', 'function wgi_has_block_as_written(', $m[0]));
+        $differ = [];
+        foreach ([
+            Htaccess::editor(), $crlf(Htaccess::editor()), "# the server's\n" . Htaccess::editor() . "# after\n", rtrim(Htaccess::editor(), "\n"),
+            'AddType application/x-httpd-php .jpg ' . Htaccess::editor(),
+            "# BEGIN WebGenEngine\nRequire all denied\n", "# END WebGenEngine\n# BEGIN WebGenEngine\n",
+            "# BEGIN WebGenEngine \n# END WebGenEngine\n", " # BEGIN WebGenEngine\n# END WebGenEngine\n", "# BEGIN WebGenEngine\n\t# END WebGenEngine\n",
+            "# BEGIN WebGenEngine\r\r\n# END WebGenEngine\n", "# BEGIN WebGenEngine\r# END WebGenEngine\r",
+            "x # BEGIN WebGenEngine\n# BEGIN WebGenEngine\n# END WebGenEngine\n", "# BEGIN WebGenEngine\n# END WebGenEngine x\n# END WebGenEngine\n",
+            '', "# begin webgenengine\n# end webgenengine\n", "\xEF\xBB\xBF# BEGIN WebGenEngine\n# END WebGenEngine\n",
+            "# BEGIN WebGenEngine\n# END WebGenEngine\r\r\n", "# BEGIN WebGenEngine\n# END WebGenEngine\r\r\nAddType x .jpg\n# END WebGenEngine\n", "# BEGIN WebGenEngine\r\r\r\n# END WebGenEngine\r\n",
+        ] as $text) {
+            // The installer, the writing of the block and the check: one answer (the review of 2026-12-11).
+            $theirs = wgi_has_block_as_written($text);
+            if ($theirs !== (Htaccess::blockAt($text)[0] !== null) || $theirs !== (Integrity::block($text) !== null)) {
+                $differ[] = $text;
+            }
+        }
+        check($differ === [], 'the installer\'s wgi_has_block(), Htaccess::blockAt() and Integrity::block() give the same answer for every text: differ for ' . json_encode($differ));
+    } else {
+        check(false, 'the installer has wgi_has_block()');
+    }
+} else {
+    echo "note: tools/installer.php is not here; the installer's rule is not compared\n";
+}
+
+// ------------------------------------------------- part 10: the review of the lines outside the block (2026-12-11)
+
+// R1 (high): where the block is, by one rule for every reader, on the bytes as they are: a mark with
+// "\r\r\n" after it is none (Apache reads that line as a comment like any other). Before, block() made
+// CRLF LF first (so "\r\r\n" was a mark) while the lines outside did not: a line between such an END
+// and a second END was in no one's sight, and ran.
+$inner = substr(Htaccess::site(), strlen(Htaccess::BEGIN) + 1, -strlen(Htaccess::END) - 1);
+$ours = Integrity::block(Htaccess::site());
+$astray = [];
+foreach ([0, 1, 2, 3] as $rb) {
+    foreach ([0, 1, 2, 3] as $re) {
+        $t = "# the server's\n" . Htaccess::BEGIN . str_repeat("\r", $rb) . "\n" . $inner . Htaccess::END . str_repeat("\r", $re) . "\nRedirect 302 /index.html https://elsewhere.example/\n" . Htaccess::END . "\n";
+        [$b, $e] = Htaccess::blockAt($t);
+        $block = Integrity::block($t);
+        $outside = (string) $try('R1 the lines outside', static fn (): string => implode("\n", Integrity::outsideLines($t)));
+        $same = ($b === null) === ($block === null) && ($b === null || $block === str_replace("\r\n", "\n", substr($t, (int) $b, (int) $e - (int) $b)));
+        $hidden = $block === $ours && !str_contains($outside, 'Redirect');
+        $installer = !function_exists('wgi_has_block_as_written') || wgi_has_block_as_written($t) === ($b !== null);
+        if (!$same || $hidden || !$installer) {
+            $astray[] = "{$rb}/{$re}";
+        }
+    }
+}
+check($astray === [], 'R1 block() reads the block where blockAt() finds it, as the lines outside and the installer do, whatever "\r" follow the marks; a line between an END with "\r\r\n" and a second END is never out of sight: astray ' . json_encode($astray));
+[$h1, $p1, $d1] = $fresh('r1');
+$siteR1 = "{$tmp}/review/r1-site";
+put("{$siteR1}/.htaccess", Htaccess::site());
+$r1 = new Integrity($h1, $p1, $d1, $siteR1, $now, db: PageStore::openDatabase('sqlite::memory:'));
+$r1->check('screen');
+$hide = static fn (string $block, string $lines): string => rtrim($block, "\n") . "\r\r\n" . $lines . Htaccess::END . "\n";
+put("{$siteR1}/.htaccess", $hide(Htaccess::site(), "Redirect 302 /index.html https://elsewhere.example/\nHeader always unset X-Content-Type-Options\n"));
+file_put_contents("{$p1}/.htaccess", $hide(Htaccess::editor(), "Header always unset X-Frame-Options\n"));
+$state = Security::siteState($siteR1, 'auto', []);
+$found1 = found($r1->check('screen'));
+check(($state['level'] ?? null) === 'alert' && ($state['state'] ?? null) === 'changed' && in_array('public:.htaccess:changed', $found1, true), 'R1 lines after an END mark with "\r\r\n" (Apache runs them): the site\'s block and the editor\'s are told of as changed: ' . json_encode([$state, $found1]));
+// The site's block in CRLF with its page for addresses not found, written again keeping that page
+// (--add-admin's way): the page stays (before, the CRLF block hid its ErrorDocument line).
+put("{$tmp}/review/r1-404/.htaccess", $crlf(Htaccess::site('/404.html')));
+Htaccess::ensureSite("{$tmp}/review/r1-404", true, [], false);
+check(str_contains((string) file_get_contents("{$tmp}/review/r1-404/.htaccess"), "ErrorDocument 404 /404.html\n"), 'R1 a CRLF block written again keeping its page for addresses not found: the page stays');
+
+// R2 (medium): only what is shown is accepted. Every line that changed is in the answer, whole, with
+// where it is, or the change cannot be accepted from the screen (more than 100 lines, a line of more
+// than 1,000 letters, too many lines to compare): the server refuses it, whatever the screen sends.
+file_put_contents("{$siteL}/.htaccess", $siteHt . implode('', array_map(static fn (int $i): string => "# server panel setting {$i}\n", range(1, 100))) . "Redirect 302 /index.html https://elsewhere.example/\n");
+$sl = $siteLines();
+[$status, $reply] = $accept($bodyOf('site', $sl)) ?? [0, []];
+check(($sl['acceptable'] ?? null) === false && ($sl['addedCount'] ?? null) === 101 && count($sl['added'] ?? []) <= 20 && $status === 409 && ($reply['reason'] ?? null) === 'not-shown', "R2 101 lines added (the 101st a Redirect): not all shown, so not accepted ({$status}) " . json_encode($reply));
+file_put_contents("{$siteL}/.htaccess", $siteHt . 'Header set X-Long ' . str_repeat('v', 1000) . "\n");
+$sl = $siteLines();
+[$status] = $accept($bodyOf('site', $sl)) ?? [0];
+check(($sl['acceptable'] ?? null) === false && $status === 409, "R2 a line of more than 1,000 letters: not accepted from the screen ({$status})");
+file_put_contents("{$siteL}/.htaccess", $siteHt . "# a\n" . str_repeat("\n", 20_000) . "# b\nRedirect 302 /index.html https://elsewhere.example/\n");
+$sl = $siteLines();
+[$status] = $accept($bodyOf('site', $sl)) ?? [0];
+check(($sl['many'] ?? null) === true && ($sl['acceptable'] ?? null) === false && $status === 409, "R2 20,000 blank lines and a Redirect: too many to compare, not accepted from the screen ({$status})");
+file_put_contents("{$siteL}/.htaccess", $siteHt . "Header set X-A b\n");
+$sl = $siteLines();
+[$status, $reply] = $accept(['base' => str_repeat('0', 64)] + $bodyOf('site', $sl)) ?? [0, []];
+[$status2] = $accept($bodyOf('site', $sl)) ?? [0];
+check($status === 409 && ($reply['reason'] ?? null) === 'stale' && $status2 === 200, "R2 compared with other lines than those kept now (another admin accepted meanwhile): 409 stale; with those kept, accepted ({$status} {$status2})");
+file_put_contents("{$siteL}/.htaccess", $siteHt);
+$accept($bodyOf('site', $siteLines()));
+// Letters that change how a line looks (right-to-left, zero width, line separators, C1 controls) are
+// shown as \uXXXX, so that what is shown is what is there.
+$fmt = $try('R2 shown', static fn (): string => Integrity::shown("a\u{202E}b\u{200B}c\u{2028}d\u{0085}e\u{2066}f\u{FEFF}g\x01"));
+check($fmt === str_replace('|', '\\', 'a|u202Eb|u200Bc|u2028d|u0085e|u2066f|uFEFFg|x01'), 'R2 format characters shown as \\uXXXX (the backslash written as |): ' . json_encode($fmt));
+// What the screen cannot show, the operator accepts from the command line (index.php --accept-htaccess).
+// Cron's first check kept the site's lines too (the time before the first look is shorter).
+$cronKept = $kdb->query("SELECT k FROM integrity_state WHERE k = 'outside:site'")->fetchColumn();
+put("{$tmp}/entry/site/.htaccess", Htaccess::site() . "# a\n" . str_repeat("\n", 20_000) . "# b\nRedirect 302 / https://elsewhere.example/\n");
+[$code, $out, $err] = $run(["{$kitPublic}/index.php", '--accept-htaccess', 'site']);
+[$code2, , $err2] = $run(["{$kitPublic}/index.php", '--accept-htaccess', 'elsewhere']);
+$kin = new Integrity($kitHome, $kitPublic, $kitData, "{$tmp}/entry/site", $now, db: $kdb);
+$after = $try('R2 after the command', static fn (): ?array => $kin->outsideChange('site'));
+check($cronKept === 'outside:site' && $code === 0 && str_contains($out, 'accepted') && $after === [] && $code2 !== 0 && str_contains((string) @file_get_contents("{$kitData}/audit.jsonl"), '"actor":"#command-line","path":"/api/security/htaccess/accept"'), "R2 cron keeps the site's lines; the command line accepts too many lines to show, recorded ({$code} {$code2}) " . json_encode([$cronKept, $out, $err, $after]));
+
+// R3 (medium): the block taken away (or the whole .htaccess) and a script put there. The site had the
+// block, so it is told of as taken away (an alert, not "its own scripts"), and the next publish
+// writes the block again over the script.
+[$h3, $p3, $d3] = $fresh('r3');
+$siteR3 = "{$tmp}/review/r3-site";
+put("{$siteR3}/.htaccess", Htaccess::site());
+$r3 = new Integrity($h3, $p3, $d3, $siteR3, $now, db: PageStore::openDatabase('sqlite::memory:'));
+$sec3 = new Security($accounts, $cron, $backups, $r3, ['siteDir' => $siteR3, 'siteHtaccess' => 'auto'] + $setup, $now);
+$r3->check('screen');
+unlink("{$siteR3}/.htaccess");
+put("{$siteR3}/shell.php", '<?php');
+$si = $siteItemL($sec3);
+$had = $try('R3 the site had the block', static fn (): bool => $sec3->siteHadBlock());
+$written = $try('R3 the block written again', static fn (): array => Htaccess::ensureSite($siteR3, 'auto', [], null, hadBlock: $had === true)) ?? [];
+check(($si['state'] ?? null) === 'removed' && ($si['level'] ?? null) === 'alert' && ($si['scripts'] ?? null) === ['shell.php'] && $had === true && ($written['state'] ?? null) === 'written' && Integrity::block((string) @file_get_contents("{$siteR3}/.htaccess")) === $ours, 'R3 the .htaccess taken away and a script put there: told of as taken away, and written again on the next publish: ' . json_encode([$si, $had, $written]));
+file_put_contents("{$siteR3}/.htaccess", "# the server's own\n");
+check(($siteItemL($sec3)['state'] ?? null) === 'removed', 'R3 the block\'s lines alone taken away: the same');
+$siteR3b = "{$tmp}/review/r3b-site";
+put("{$siteR3b}/form.php", '<?php');
+$r3b = new Integrity($h3, $p3, $d3, $siteR3b, $now, db: PageStore::openDatabase('sqlite::memory:'));
+$r3b->check('screen');
+check(($siteItemL(new Security($accounts, $cron, $backups, $r3b, ['siteDir' => $siteR3b, 'siteHtaccess' => 'auto'] + $setup, $now))['state'] ?? null) === 'skipped', 'R3 a site that never had the block (scripts of its own from the first): skipped, a notice, as before');
+$entrySource = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
+check(str_contains((string) file_get_contents(__DIR__ . '/Standalone.php'), 'hadBlock: $this->security?->siteHadBlock()') && substr_count($entrySource, '$security->siteHadBlock()') >= 3, 'R3 every publish (the screen\'s, cron\'s, --rebuild, an import) hands whether the site had the block to the writing of it: ' . substr_count($entrySource, '$security->siteHadBlock()'));
+
+// R4 (medium): .htaccess, .user.ini and php.ini in the folders below the site's: kept by their path
+// and bytes at the first check, any change told of (with their lines), and accepted as they are.
+$cfgOf = static fn (?array $checked): ?array => $changeOf($checked, 'site', 'configs-changed')['configs'] ?? null;
+check($cfgOf($watchCheck()) === null, 'R4 as kept: nothing');
+put("{$siteL}/sub2/.htaccess", "AddHandler application/x-httpd-php .jpg\n");
+$checked = $watchCheck();
+$cfg = $cfgOf($checked);
+check(($cfg['added'] ?? null) === [['path' => 'sub2/.htaccess', 'lines' => ['AddHandler application/x-httpd-php .jpg']]] && ($cfg['changed'] ?? null) === [] && ($cfg['removed'] ?? null) === [] && ($cfg['acceptable'] ?? null) === true, 'R4 a .htaccess put in a folder below the site\'s (Apache runs .jpg there as PHP): told of with its lines: ' . json_encode([found($checked ?? []), $cfg]));
+check(($try('R4 the files item', static fn (): array => $item($secL->report(), 'files'))['level'] ?? null) === 'alert', 'R4 an alert');
+[$status] = $accept($bodyOf('site-configs', $cfg)) ?? [0];
+check($status === 200 && $cfgOf($watchCheck()) === null, "R4 accepted: no longer told of ({$status})");
+file_put_contents("{$siteL}/sub2/.htaccess", "AddHandler application/x-httpd-php .jpg .png\n");
+put("{$siteL}/sub3/.user.ini", "auto_prepend_file = /srv/x.png\n");
+$cfg = $cfgOf($watchCheck());
+check(($cfg['changed'] ?? null) === [['path' => 'sub2/.htaccess', 'lines' => ['AddHandler application/x-httpd-php .jpg .png']]] && ($cfg['added'] ?? null) === [['path' => 'sub3/.user.ini', 'lines' => ['auto_prepend_file = /srv/x.png']]], 'R4 one changed, a .user.ini added: told of with their lines: ' . json_encode($cfg));
+unlink("{$siteL}/sub2/.htaccess");
+unlink("{$siteL}/sub3/.user.ini");
+mkdir("{$siteL}/sub4", 0775, true);
+symlink('/etc/hostname', "{$siteL}/sub4/.htaccess");
+$cfg = $cfgOf($watchCheck());
+[$status, $reply] = $accept($bodyOf('site-configs', $cfg)) ?? [0, []];
+check(($cfg['removed'] ?? null) === [['path' => 'sub2/.htaccess']] && ($cfg['added'] ?? null) === [['path' => 'sub4/.htaccess', 'state' => 'link']] && ($cfg['acceptable'] ?? null) === false && $status === 409 && ($reply['reason'] ?? null) === 'not-shown', "R4 one taken away, a link put there: told of; a link's lines cannot be shown, so not accepted from the screen ({$status}) " . json_encode($cfg));
+unlink("{$siteL}/sub4/.htaccess");
+[$status] = $accept($bodyOf('site-configs', $cfgOf($watchCheck()))) ?? [0];
+check($status === 200 && $cfgOf($watchCheck()) === null, "R4 accepted as it is now ({$status})");
+
+// R5 (low): the lines kept cannot be read nor kept (the database read only, or busy): said, never silent.
+$roFile = "{$tmp}/review/ro.sqlite";
+(new PDO('sqlite:' . $roFile))->exec('CREATE TABLE other (a TEXT)');
+$ro = new PDO('sqlite:' . $roFile, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::SQLITE_ATTR_OPEN_FLAGS => PDO::SQLITE_OPEN_READONLY]);
+[$h5, $p5, $d5] = $fresh('r5');
+$found5 = found($try('R5 a check', static fn (): array => (new Integrity($h5, $p5, $d5, $siteL, $now, db: $ro))->check('screen')) ?? []);
+check(in_array('public:.htaccess:outside-unchecked', $found5, true) && in_array('site:.htaccess:outside-unchecked', $found5, true), 'R5 nothing kept and the database read only: told of as not compared: ' . json_encode($found5));
+
+// R6 (low): settings.php's siteDir pointed at a folder that is not there: the lines kept were another
+// folder's, so it is said (an alert), and nothing is accepted there; at another folder that is there,
+// its lines are told of as changed, and accepted there it is the site's folder from then on.
+$nowhere = new Integrity($hL, $pL, $dL, "{$tmp}/review/nowhere", $now, db: $lineDb);
+$found6 = found($nowhere->check('screen'));
+[$status, $reply] = $accept(['scope' => 'site', 'sha256' => str_repeat('a', 64), 'base' => str_repeat('a', 64)], new Security($accounts, $cron, $backups, $nowhere, ['siteDir' => "{$tmp}/review/nowhere"] + $setup, $now)) ?? [0, []];
+check(in_array('site::site-missing', $found6, true) && !in_array('site:.htaccess:outside-changed', $found6, true) && $status === 409 && ($reply['reason'] ?? null) === 'no-folder', "R6 the site's folder not there: told of, nothing accepted there ({$status}) " . json_encode($found6));
+put("{$tmp}/review/elsewhere-site/.htaccess", $siteHt);
+$elsewhere = new Integrity($hL, $pL, $dL, "{$tmp}/review/elsewhere-site", $now, db: $lineDb);
+$f6 = $changeOf($elsewhere->check('screen'), 'site');
+[$status] = $accept($bodyOf('site', $f6['lines'] ?? null), new Security($accounts, $cron, $backups, $elsewhere, ['siteDir' => "{$tmp}/review/elsewhere-site"] + $setup, $now)) ?? [0];
+check(($f6['lines']['otherFolder'] ?? null) === true && ($f6['lines']['added'] ?? null) === [] && $status === 200 && $changeOf($elsewhere->check('screen'), 'site') === null, "R6 another folder with the same lines: told of as another folder, accepted there ({$status}) " . json_encode($f6));
 
 removeTree($tmp);
 

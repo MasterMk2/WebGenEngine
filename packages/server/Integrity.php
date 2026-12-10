@@ -78,6 +78,31 @@ final class Integrity
     private const SPACE = " \t\n\r\0\x0B\f";
     /** In the editor's public folder, directives that send a request elsewhere than index.php too. */
     private const OUTSIDE_ROUTE = '/^(Rewrite\w*|Redirect\w*|Alias\w*|DirectoryIndex|FallbackResource|AcceptPathInfo)\b/i';
+    /**
+     * WebGenEngine's block among the lines outside it (outsideLines()): one line where the block is,
+     * so that a line moved from one side of it to the other is a change. No line of a text file is it.
+     */
+    private const BLOCK_LINE = "\0WebGenEngine's block";
+    /**
+     * A change may be accepted from the screen only when every line of it is in the answer, whole: at
+     * most this many lines changed (or lines of the files added and changed), each of at most
+     * LINE_SHOWN letters (§4.8). Past either, the first SHOW_LINES, cut at SHOW_LETTERS, are shown, and
+     * only the operator accepts it (index.php --accept-htaccess).
+     */
+    public const ACCEPT_LINES = 100;
+    public const LINE_SHOWN = 1_000;
+    public const SHOW_LINES = 20;
+    private const SHOW_LETTERS = 200;
+    /**
+     * Lines, at most, on either side of a change for the lines added and taken away to be found: past
+     * it (a .htaccess of a megabyte of short lines) only that they changed and how many there are, so
+     * that what is looked at never holds the check up (§4.6 1-S). And the cells, at most, of the table
+     * that finds them where the lines differ (after the lines alike at both ends).
+     */
+    public const DIFF_LINES = 20_000;
+    private const DIFF_CELLS = 250_000;
+    /** The files below the site's folder that change what runs there, as their lines are (§4.8, R4). */
+    private const CONFIG_NAMES = ['.htaccess', '.user.ini', 'php.ini'];
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -103,6 +128,8 @@ final class Integrity
         private readonly int $lookAt = self::LOOK_AT,
         /** The database (TABLE); null keeps nothing there (the tests of the files alone) */
         private readonly ?\PDO $db = null,
+        /** Whether the site's folder's .htaccess files are compared with those accepted (not where the operator keeps WebGenEngine's block out: siteHtaccess false) */
+        private readonly bool $siteCompared = true,
         /**
          * The program running (WGE_HOME) when an update made it a version folder of the WebGenEngine
          * folder: its list is the one checked with. Null: the WebGenEngine folder itself, as made.
@@ -168,14 +195,15 @@ final class Integrity
     }
 
     /**
-     * WebGenEngine's block of a .htaccess, from its first mark to its last (no line end after), or
-     * null: the marks alone on their lines, as Htaccess::blockAt() finds them when it writes the block.
+     * WebGenEngine's block of a .htaccess, from its first mark to its last (no line end after), with
+     * CRLF as LF, or null. Where it is, Htaccess::blockAt() says, on the bytes as they are: the one
+     * rule the lines outside it, the writing of it and the installer go by too (a mark with "\r\r\n"
+     * after it is no mark to any of them; the review of 2026-12-11, §4.8).
      */
     public static function block(string $text): ?string
     {
-        $text = str_replace("\r\n", "\n", $text);
         [$begin, $end] = Htaccess::blockAt($text);
-        return $begin === null ? null : substr($text, $begin, $end - $begin);
+        return $begin === null ? null : str_replace("\r\n", "\n", substr($text, $begin, $end - $begin));
     }
 
     /** index.php with its one line naming the WebGenEngine folder made "$home = '';" (as it is when not one). */
@@ -244,10 +272,11 @@ final class Integrity
      */
     public static function outsideProblems(string $text, bool $route): array
     {
-        $text = str_replace("\r\n", "\n", $text);
-        $lines = explode("\n", $text);
+        // Where the block is, on the bytes as they are (block()); CRLF made LF after, which leaves
+        // every line where it was.
         [$begin, $end] = Htaccess::blockAt($text);
         [$from, $to] = $begin === null ? [-1, -2] : [substr_count($text, "\n", 0, $begin), substr_count($text, "\n", 0, $end)];
+        $lines = explode("\n", str_replace("\r\n", "\n", $text));
         $problems = self::outsideRead($lines, $from, $to, $route, true);
         foreach (self::outsideRead($lines, $from, $to, $route, false) as $problem) {
             if (!in_array($problem, $problems, true)) {
@@ -338,6 +367,184 @@ final class Integrity
             return null;
         }
         return $m[1] . preg_replace('/\s+/', ' ', $m[2]);
+    }
+
+    /**
+     * The lines of a .htaccess outside WebGenEngine's block, the block as one line in its place (at
+     * the end when there is none, where Htaccess::withBlock() puts one), put right only as far as
+     * WebGenEngine's own writing of its block changes them: CRLF read as LF, and the line ends next to
+     * the block and at the file's two ends not counted. Nothing else is read as Apache would read it,
+     * so no way of reading a .htaccess otherwise than the check does hides a change here (§4.8).
+     *
+     * @return list<string>
+     */
+    public static function outsideLines(string $text): array
+    {
+        $parts = self::outsideParts($text);
+        return [...self::linesOf($parts['before']), self::BLOCK_LINE, ...self::linesOf($parts['after'])];
+    }
+
+    /**
+     * What is hashed and kept of the lines outside the block: the part before it and the part after it
+     * (outsideParts()), told apart by the first one's length, so that no line written there can pass
+     * for the block.
+     */
+    public static function outsideText(string $text): string
+    {
+        $parts = self::outsideParts($text);
+        return self::keyOf($parts['before'], $parts['after']);
+    }
+
+    private static function keyOf(string $before, string $after): string
+    {
+        return strlen($before) . ':' . $before . $after;
+    }
+
+    /** A part's lines ("" has none). */
+    private static function linesOf(string $part): array
+    {
+        return $part === '' ? [] : explode("\n", $part);
+    }
+
+    /**
+     * The parts of a .htaccess before and after WebGenEngine's block (Htaccess::blockAt(), on the bytes
+     * as they are), each with CRLF as LF and without the line ends at its two ends; the whole file is
+     * before the block when there is none. With whether there is one, and the line of the file each
+     * part starts on.
+     *
+     * @return array{before: string, after: string, block: bool, beforeFrom: int, afterFrom: int}
+     */
+    private static function outsideParts(string $text): array
+    {
+        [$begin, $end] = Htaccess::blockAt($text);
+        [$before, $after, $afterAt] = $begin === null ? [$text, '', 0] : [substr($text, 0, $begin), substr($text, (int) $end), (int) $end];
+        $lead = static fn (string $part): int => strlen($part) - strlen(ltrim($part, "\r\n"));
+        $part = static fn (string $part): string => str_replace("\r\n", "\n", trim($part, "\r\n"));
+        return [
+            'before' => $part($before),
+            'after' => $part($after),
+            'block' => $begin !== null,
+            'beforeFrom' => substr_count(substr($before, 0, $lead($before)), "\n") + 1,
+            'afterFrom' => substr_count(substr($text, 0, $afterAt + $lead($after)), "\n") + 1,
+        ];
+    }
+
+    /**
+     * What changed in the lines outside the block from those accepted, side by side (before the block,
+     * after it): each line added, with its line in the file, and each taken away, with where it was
+     * among those accepted on its side, as the shortest edit finds them (a line moved is one taken
+     * away and one added). Past DIFF_LINES lines on a side, or too many lines that differ to compare,
+     * only how many lines there are.
+     *
+     * @param array{before: string, after: string} $was
+     * @param array{before: string, after: string, beforeFrom: int, afterFrom: int} $now
+     * @return array<string, mixed>
+     */
+    private static function lineChanges(array $was, array $now): array
+    {
+        $count = static fn (string $part): int => $part === '' ? 0 : substr_count($part, "\n") + 1;
+        $counts = ['lineCount' => $count($now['before']) + $count($now['after']), 'acceptedLineCount' => $count($was['before']) + $count($was['after'])];
+        $added = [];
+        $removed = [];
+        foreach (['before', 'after'] as $side) {
+            $edit = max($count($was[$side]), $count($now[$side])) > self::DIFF_LINES ? null : self::edit(self::linesOf($was[$side]), self::linesOf($now[$side]));
+            if ($edit === null) {
+                return ['many' => true, 'acceptable' => false] + $counts;
+            }
+            foreach ($edit[0] as [$at, $line]) {
+                $removed[] = ['side' => $side, 'line' => $at + 1, 'text' => $line];
+            }
+            foreach ($edit[1] as [$at, $line]) {
+                $added[] = ['side' => $side, 'line' => $now[$side . 'From'] + $at, 'text' => $line];
+            }
+        }
+        return self::shownLines($added, $removed);
+    }
+
+    /**
+     * Lines added and taken away as the screen shows them: all, whole, when there are at most
+     * ACCEPT_LINES of them of at most LINE_SHOWN letters each ("acceptable": the admin sees every one
+     * of them); else the first SHOW_LINES each way, cut. In letters (shown()).
+     *
+     * @param list<array{side: string, line: int, text: string}> $added
+     * @param list<array{side: string, line: int, text: string}> $removed
+     * @return array{added: list<array<string, mixed>>, addedCount: int, removed: list<array<string, mixed>>, removedCount: int, acceptable: bool}
+     */
+    private static function shownLines(array $added, array $removed): array
+    {
+        $whole = count($added) + count($removed) <= self::ACCEPT_LINES;
+        foreach ($whole ? [...$added, ...$removed] : [] as $c) {
+            if (mb_strlen(self::shown($c['text'])) > self::LINE_SHOWN) {
+                $whole = false;
+                break;
+            }
+        }
+        $show = static function (array $list) use ($whole): array {
+            $out = [];
+            foreach ($whole ? $list : array_slice($list, 0, self::SHOW_LINES) as $c) {
+                $out[] = ['side' => $c['side'], 'line' => $c['line'], 'text' => self::cut(self::shown($c['text']), $whole)];
+            }
+            return $out;
+        };
+        return ['added' => $show($added), 'addedCount' => count($added), 'removed' => $show($removed), 'removedCount' => count($removed), 'acceptable' => $whole];
+    }
+
+    /** A line in letters, whole, or cut at SHOW_LETTERS when not all is shown. */
+    private static function cut(string $text, bool $whole): string
+    {
+        return $whole || mb_strlen($text) <= self::SHOW_LETTERS ? $text : mb_substr($text, 0, self::SHOW_LETTERS) . '…';
+    }
+
+    /**
+     * The shortest edit from $a to $b: [the lines taken away, by their place in $a; the lines added,
+     * by their place in $b], or null when the lines that differ (those alike at both ends left out)
+     * are too many to compare.
+     *
+     * @param list<string> $a
+     * @param list<string> $b
+     * @return array{0: list<array{0: int, 1: string}>, 1: list<array{0: int, 1: string}>}|null
+     */
+    private static function edit(array $a, array $b): ?array
+    {
+        $n = count($a);
+        $m = count($b);
+        $p = 0;
+        while ($p < $n && $p < $m && $a[$p] === $b[$p]) {
+            $p++;
+        }
+        $s = 0;
+        while ($s < $n - $p && $s < $m - $p && $a[$n - 1 - $s] === $b[$m - 1 - $s]) {
+            $s++;
+        }
+        $x = array_slice($a, $p, $n - $p - $s);
+        $y = array_slice($b, $p, $m - $p - $s);
+        $nx = count($x);
+        $ny = count($y);
+        if ($nx * $ny > self::DIFF_CELLS) {
+            return null;
+        }
+        // The most lines in common from each place to the end.
+        $l = array_fill(0, $nx + 1, array_fill(0, $ny + 1, 0));
+        for ($i = $nx - 1; $i >= 0; $i--) {
+            for ($j = $ny - 1; $j >= 0; $j--) {
+                $l[$i][$j] = $x[$i] === $y[$j] ? $l[$i + 1][$j + 1] + 1 : max($l[$i + 1][$j], $l[$i][$j + 1]);
+            }
+        }
+        $gone = [];
+        $new = [];
+        for ($i = 0, $j = 0; $i < $nx || $j < $ny;) {
+            if ($i < $nx && $j < $ny && $x[$i] === $y[$j]) {
+                $i++;
+                $j++;
+            } elseif ($j >= $ny || ($i < $nx && $l[$i + 1][$j] >= $l[$i][$j + 1])) {
+                $gone[] = [$p + $i, $x[$i]];
+                $i++;
+            } else {
+                $new[] = [$p + $j, $y[$j]];
+                $j++;
+            }
+        }
+        return [$gone, $new];
     }
 
     /**
@@ -505,6 +712,9 @@ final class Integrity
             if ($outside !== []) {
                 $this->add($findings, $this->finding('public', '.htaccess', 'outside') + ['detail' => $outside]);
             }
+            // And whatever changed outside the block since the admin accepted it (or the first
+            // check saw it), whether the directives above know it or not (§4.8).
+            $this->addChange($findings, 'public', '.htaccess', 'outside-changed', 'lines', $this->outsideChange('public'));
             foreach ($this->walk('public', $this->public, array_filter([$this->home, $this->data, $this->site])) as [$rel, $type]) {
                 if (isset($list['public'][$rel])) {
                     continue;
@@ -536,6 +746,19 @@ final class Integrity
             // Back to the kit as made: one of the index.php this version's own (signed) list names.
             if ($text === null || self::beforeProblem($text, $this->home, $this->public . '/index.php', $listOf, self::indexesOf($listsTaken[$rel])) !== null) {
                 $this->add($findings, $this->finding('home', $rel . 'before.json', 'changed', 'before'));
+            }
+        }
+        // The site's folder: never looked into for strangers (its own scripts), but its .htaccess
+        // outside the block, and the .htaccess, .user.ini and php.ini below it, against those accepted
+        // (§4.8; the review of 2026-12-11), so that cron's check keeps and compares them too.
+        if ($this->site !== null && $this->siteCompared && $this->db !== null) {
+            $this->budget['site'] = self::LOOK_AT_NAMES;
+            if (!is_dir($this->site) && $this->keptRoot() !== null) {
+                // The lines were kept for a folder that is not where settings.php says now.
+                $this->add($findings, $this->finding('site', '', 'site-missing'));
+            } elseif (is_dir($this->site)) {
+                $this->addChange($findings, 'site', '.htaccess', 'outside-changed', 'lines', $this->outsideChange('site'));
+                $this->addChange($findings, 'site', '', 'configs-changed', 'configs', $this->configsChange());
             }
         }
         // The data folder: the people's files are not looked at; only what could run, or change what
@@ -609,6 +832,433 @@ final class Integrity
             $findings[] = $this->finding($scope, '', 'incomplete');
         }
         return [$known, $findings];
+    }
+
+    // ------------------------------------------------------------ the lines outside the block (§4.8)
+
+    /**
+     * How the lines outside WebGenEngine's block of a .htaccess watched here ("public": the editor's
+     * public folder's, "site": the published site's) differ from those accepted: null where nothing is
+     * kept for that (no list, no database, no such folder, the site's kept out by the operator; and a
+     * file that cannot be read through, of which the other checks tell already), [] when they are the
+     * same, ['unchecked' => true] when what was accepted can be neither read nor kept (the database
+     * read only or busy: said, never silent), else the change (lineChanges(), with the hash of the
+     * lines now and of those accepted, to be accepted by; "otherFolder" when the site's folder is
+     * another than the one they were kept for; when and by whom they were accepted). The first time,
+     * the lines there are taken as accepted (by "": the first check).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function outsideChange(string $scope): ?array
+    {
+        $now = $this->outsideNow($scope);
+        if ($now === null) {
+            return null;
+        }
+        try {
+            $kept = $this->accepted($scope);
+            if ($kept === null) {
+                $this->keepAccepted($scope, $now, '', false, $now['block']);
+                return [];
+            }
+            $this->noteNow($scope, $kept, $now);
+        } catch (\Throwable $e) {
+            error_log('wge: security: the lines outside the block: ' . $e->getMessage());
+            return ['unchecked' => true];
+        }
+        $sha = hash('sha256', self::keyOf($now['before'], $now['after']));
+        $other = $kept['root'] !== null && $now['root'] !== null && $kept['root'] !== $now['root'];
+        if (hash_equals($kept['sha256'], $sha) && !$other) {
+            return [];
+        }
+        return ['sha256' => $sha, 'base' => $kept['sha256']] + ($other ? ['otherFolder' => true] : []) + self::lineChanges($kept, $now) + ['accepted' => ['at' => $kept['at'], 'by' => $kept['by']]];
+    }
+
+    /**
+     * The admin accepts what changed as it is now ("public", "site": the lines outside the block;
+     * "site-configs": the site's other .htaccess, .user.ini and php.ini): only what they were shown,
+     * all of it. $sha256 is the hash of what is there as it was shown, $base that of what it was
+     * compared with: either changed since, it is "stale"; a change not all in the answer (too many
+     * lines, a line too long, a file whose lines cannot be shown) is "not-shown". $unseen (the operator,
+     * from the command line) takes what is there whatever was shown. Else "no-list" (nothing kept
+     * here for it), "no-folder" (the site's folder is not there), "unreadable", "save-failed".
+     *
+     * @return array<string, mixed>
+     */
+    public function acceptOutside(string $scope, string $sha256, string $base, string $actor, bool $unseen = false): array
+    {
+        if ($scope === 'site-configs') {
+            return $this->acceptConfigs($sha256, $base, $actor, $unseen);
+        }
+        if (!in_array($scope, ['public', 'site'], true) || $this->db === null || !$this->hasList() || ($scope === 'public' ? $this->public : $this->site) === null || ($scope === 'site' && !$this->siteCompared)) {
+            return ['ok' => false, 'reason' => 'no-list'];
+        }
+        if ($scope === 'site' && !is_dir((string) $this->site)) {
+            return ['ok' => false, 'reason' => 'no-folder'];
+        }
+        $now = $this->outsideNow($scope);
+        if ($now === null) {
+            return ['ok' => false, 'reason' => 'unreadable'];
+        }
+        try {
+            $kept = $this->accepted($scope);
+        } catch (\Throwable $e) {
+            error_log('wge: security: accepting the lines outside the block: ' . $e->getMessage());
+            return ['ok' => false, 'reason' => 'save-failed'];
+        }
+        if (!hash_equals(hash('sha256', self::keyOf($now['before'], $now['after'])), $sha256) || (!$unseen && ($kept === null || !hash_equals($kept['sha256'], $base)))) {
+            return ['ok' => false, 'reason' => 'stale'];
+        }
+        if (!$unseen && $kept !== null && !self::lineChanges($kept, $now)['acceptable']) {
+            return ['ok' => false, 'reason' => 'not-shown'];
+        }
+        try {
+            $at = $this->keepAccepted($scope, $now, $actor, true, ($kept['block'] ?? false) || $now['block']);
+        } catch (\Throwable $e) {
+            error_log('wge: security: accepting the lines outside the block: ' . $e->getMessage());
+            return ['ok' => false, 'reason' => 'save-failed'];
+        }
+        return $this->afterAccepting($scope, $at, $actor);
+    }
+
+    /** The operator's acceptOutside(): what is there now, whatever was shown (index.php --accept-htaccess). */
+    public function acceptAsItIs(string $scope, string $actor): array
+    {
+        if ($scope === 'site-configs') {
+            $now = $this->configsNow();
+            return $this->acceptConfigs($now === null ? '' : self::configsHash($now), '', $actor, true);
+        }
+        $now = in_array($scope, ['public', 'site'], true) ? $this->outsideNow($scope) : null;
+        return $this->acceptOutside($scope, $now === null ? '' : hash('sha256', self::keyOf($now['before'], $now['after'])), '', $actor, true);
+    }
+
+    /**
+     * Whether WebGenEngine's block was ever seen in the .htaccess watched (outsideChange() keeps it, and
+     * accepting never takes it back): the site's folder then has it taken away, not scripts of its
+     * own, when it is gone, and the next publish writes it again (§4.8, R3).
+     */
+    public function hadBlock(string $scope): bool
+    {
+        if ($this->db === null || !$this->hasList()) {
+            return false;
+        }
+        try {
+            return $this->accepted($scope)['block'] ?? false;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /** The check again once something is accepted: the mark uses the last check for an hour. */
+    private function afterAccepting(string $scope, int $at, string $actor): array
+    {
+        try {
+            $this->check('accept');
+        } catch (\Throwable $e) {
+            // Accepted all the same; the next check says what it finds.
+            error_log('wge: security: the check after accepting: ' . $e->getMessage());
+        }
+        return ['ok' => true, 'accepted' => ['scope' => $scope, 'at' => $at, 'by' => $actor]];
+    }
+
+    /** A change found, as a finding of the check: nothing, one that cannot be compared, or the change under $key. */
+    private function addChange(array &$findings, string $scope, string $path, string $kind, string $key, ?array $change): void
+    {
+        if ($change === null || $change === []) {
+            return;
+        }
+        $this->add($findings, isset($change['unchecked']) ? $this->finding($scope, $path, 'outside-unchecked') : $this->finding($scope, $path, $kind) + [$key => $change]);
+    }
+
+    /**
+     * The lines outside the block of a watched .htaccess now, as outsideParts() (none there: as an empty
+     * one), with the site's folder's real path ("root"; null for the editor's), or null (see
+     * outsideChange()).
+     */
+    private function outsideNow(string $scope): ?array
+    {
+        $folder = match ($scope) {
+            'public' => $this->public,
+            'site' => $this->siteCompared ? $this->site : null,
+            default => null,
+        };
+        if ($folder === null || $this->db === null || !$this->hasList()) {
+            return null;
+        }
+        $root = $scope === 'site' && is_dir($folder) ? (realpath($folder) ?: null) : null;
+        $file = $folder . '/.htaccess';
+        if (!file_exists($file) && !is_link($file)) {
+            return self::outsideParts('') + ['root' => $root];
+        }
+        $text = self::readSmall($file, self::READ_TEXT);
+        return $text === null ? null : self::outsideParts($text) + ['root' => $root];
+    }
+
+    /**
+     * The lines accepted for a .htaccess: [before, after (outsideParts()), sha256, at, by, block (seen
+     * there), root (the site's folder they were kept for)], or null when none are kept. Kept lines that
+     * do not read (not as this version writes them) are taken as none, with the block: every line there
+     * now is told of until the admin accepts them (never taken again unseen).
+     */
+    private function accepted(string $scope): ?array
+    {
+        $this->makeTable();
+        $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
+        $q->execute(['outside:' . $scope]);
+        $row = $q->fetchColumn();
+        if ($row === false) {
+            return null;
+        }
+        $kept = json_decode((string) $row, true);
+        $before = is_array($kept) && is_string($kept['before'] ?? null) ? base64_decode($kept['before'], true) : false;
+        $after = is_array($kept) && is_string($kept['after'] ?? null) ? base64_decode($kept['after'], true) : false;
+        if (($kept['v'] ?? null) !== 2 || $before === false || $after === false || hash('sha256', self::keyOf($before, $after)) !== ($kept['sha256'] ?? null) || !is_int($kept['at'] ?? null) || !is_string($kept['by'] ?? null)) {
+            return ['before' => '', 'after' => '', 'sha256' => '', 'at' => null, 'by' => null, 'block' => true, 'root' => null];
+        }
+        return ['before' => $before, 'after' => $after, 'sha256' => $kept['sha256'], 'at' => $kept['at'], 'by' => $kept['by'], 'block' => ($kept['block'] ?? false) === true, 'root' => is_string($kept['root'] ?? null) ? $kept['root'] : null];
+    }
+
+    /** Keeps the lines as accepted (in place of any before, or only where none is); when. */
+    private function keepAccepted(string $scope, array $now, string $by, bool $replace, bool $block): int
+    {
+        $at = ($this->now)();
+        $this->makeTable();
+        $this->db->prepare('INSERT OR ' . ($replace ? 'REPLACE' : 'IGNORE') . ' INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')->execute(['outside:' . $scope, self::json([
+            'v' => 2,
+            'sha256' => hash('sha256', self::keyOf($now['before'], $now['after'])),
+            'before' => base64_encode($now['before']),
+            'after' => base64_encode($now['after']),
+            'block' => $block,
+            'root' => $now['root'],
+            'at' => $at,
+            'by' => $by,
+        ])]);
+        return $at;
+    }
+
+    /**
+     * What the check learns of the .htaccess beside the lines kept, never taking back: that the block
+     * was there once seen, and the site's folder once it is there (the lines kept before it was).
+     */
+    private function noteNow(string $scope, array &$kept, array $now): void
+    {
+        $block = $kept['block'] || $now['block'];
+        $root = $kept['root'] ?? ($scope === 'site' ? $now['root'] : null);
+        if ($kept['sha256'] === '' || ($block === $kept['block'] && $root === $kept['root'])) {
+            return;
+        }
+        $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
+        $q->execute(['outside:' . $scope]);
+        $v = json_decode((string) $q->fetchColumn(), true);
+        if (is_array($v)) {
+            $this->db->prepare('UPDATE ' . self::TABLE . ' SET v = ? WHERE k = ?')->execute([self::json(['block' => $block, 'root' => $root] + $v), 'outside:' . $scope]);
+            $kept['block'] = $block;
+            $kept['root'] = $root;
+        }
+    }
+
+    /** The site's folder the lines were kept for, or null (none kept, or kept before it was there). */
+    private function keptRoot(): ?string
+    {
+        try {
+            return $this->db === null || !$this->hasList() ? null : ($this->accepted('site')['root'] ?? null);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------ the site's other .htaccess, .user.ini and php.ini (§4.8)
+
+    /**
+     * How the .htaccess, .user.ini and php.ini in the site's folder and the folders below it (not its own
+     * .htaccess, which outsideChange() compares) differ from those accepted, by their paths and bytes:
+     * null where nothing is kept for that, or the folder was not looked through to its end (the check
+     * tells of that), [] when the same, ['unchecked' => true] when what was accepted can be neither
+     * read nor kept, else the files added, changed and taken away (configChanges()), with the hashes
+     * to accept them by. The first time, the files there are taken as accepted.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function configsChange(): ?array
+    {
+        $now = $this->configsNow();
+        if ($now === null) {
+            return null;
+        }
+        try {
+            $kept = $this->keptConfigs();
+            if ($kept === null) {
+                $this->keepConfigs($now, '', false);
+                return [];
+            }
+        } catch (\Throwable $e) {
+            error_log('wge: security: the site\'s .htaccess files: ' . $e->getMessage());
+            return ['unchecked' => true];
+        }
+        $sha = self::configsHash($now);
+        if (hash_equals($kept['sha256'], $sha)) {
+            return [];
+        }
+        return ['sha256' => $sha, 'base' => $kept['sha256']] + $this->configChanges($kept['files'], $now) + ['accepted' => ['at' => $kept['at'], 'by' => $kept['by']]];
+    }
+
+    /**
+     * The files of configsChange() now: their paths from the site's folder (as bytes) to the hash of
+     * their bytes, or what they are when not read ("link", "special", "unreadable"); null when there is
+     * nothing to compare here or the folder is past its limit. Names only are looked at, the editor's
+     * public folder, WebGenEngine's and the data folder left out (each is looked through on its own).
+     *
+     * @return array<string, string>|null
+     */
+    private function configsNow(): ?array
+    {
+        if ($this->site === null || !$this->siteCompared || $this->db === null || !$this->hasList() || !is_dir($this->site)) {
+            return null;
+        }
+        $this->budget['site'] = self::LOOK_AT_NAMES;
+        $files = [];
+        foreach ($this->walk('site', $this->site, array_values(array_filter([$this->public, $this->home, $this->data]))) as [$rel, $type]) {
+            if ($rel === '.htaccess' || !in_array(strtolower(basename($rel)), self::CONFIG_NAMES, true)) {
+                continue;
+            }
+            $text = $type === 'file' ? self::readSmall($this->site . '/' . $rel, self::READ_TEXT) : null;
+            $files[$rel] = $type !== 'file' ? $type : ($text === null ? 'unreadable' : hash('sha256', $text));
+        }
+        if ($this->budget['site'] < 0) {
+            return null;
+        }
+        ksort($files, SORT_STRING);
+        return $files;
+    }
+
+    /** The hash of the files of configsNow(), as kept and accepted. */
+    private static function configsHash(array $files): string
+    {
+        $lines = [];
+        foreach ($files as $rel => $tag) {
+            $lines[] = bin2hex((string) $rel) . ' ' . $tag;
+        }
+        return hash('sha256', implode("\n", $lines));
+    }
+
+    /**
+     * The files added, changed and taken away, each by its path in letters; those added and changed
+     * with their lines (CRLF as LF), or what they are when their lines cannot be shown (a link, a
+     * file not read, or changed again since it was hashed). "acceptable" when every one is shown
+     * whole: at most ACCEPT_LINES lines in all, each of at most LINE_SHOWN letters.
+     *
+     * @param array<string, string> $was
+     * @param array<string, string> $now
+     * @return array<string, mixed>
+     */
+    private function configChanges(array $was, array $now): array
+    {
+        $whole = true;
+        $left = self::ACCEPT_LINES;
+        $entry = function (string|int $rel) use ($now, &$whole, &$left): array {
+            $e = ['path' => self::shown((string) $rel)];
+            $text = preg_match('/^[0-9a-f]{64}$/D', $now[$rel]) === 1 ? self::readSmall($this->site . '/' . $rel, self::READ_TEXT) : null;
+            if ($text === null || !hash_equals($now[$rel], hash('sha256', $text))) {
+                $whole = false;
+                return $e + ['state' => preg_match('/^[0-9a-f]{64}$/D', $now[$rel]) === 1 ? 'unreadable' : $now[$rel]];
+            }
+            $lines = explode("\n", str_replace("\r\n", "\n", $text));
+            if (end($lines) === '') {
+                array_pop($lines);
+            }
+            $left -= count($lines);
+            $lines = array_map(static fn (string $l): string => self::shown($l), $lines);
+            foreach ($lines as $l) {
+                $whole = $whole && mb_strlen($l) <= self::LINE_SHOWN;
+            }
+            $whole = $whole && $left >= 0;
+            return $e + ['lines' => $whole ? $lines : array_map(static fn (string $l): string => self::cut($l, false), array_slice($lines, 0, self::SHOW_LINES))];
+        };
+        $added = array_values(array_filter(array_keys($now), static fn (string|int $rel): bool => !isset($was[$rel])));
+        $changed = array_values(array_filter(array_keys($now), static fn (string|int $rel): bool => isset($was[$rel]) && $was[$rel] !== $now[$rel]));
+        $removed = array_values(array_filter(array_keys($was), static fn (string|int $rel): bool => !isset($now[$rel])));
+        $whole = count($added) + count($changed) + count($removed) <= self::ACCEPT_LINES;
+        return [
+            'added' => array_map($entry, array_slice($added, 0, self::SHOW_LINES)),
+            'addedCount' => count($added),
+            'changed' => array_map($entry, array_slice($changed, 0, self::SHOW_LINES)),
+            'changedCount' => count($changed),
+            'removed' => array_map(static fn (string|int $rel): array => ['path' => self::shown((string) $rel)], array_slice($removed, 0, self::ACCEPT_LINES)),
+            'removedCount' => count($removed),
+        ] + ['acceptable' => $whole && count($added) <= self::SHOW_LINES && count($changed) <= self::SHOW_LINES];
+    }
+
+    /** The files of configsNow() accepted, as acceptOutside() takes the lines. */
+    private function acceptConfigs(string $sha256, string $base, string $actor, bool $unseen): array
+    {
+        if ($this->site === null || !$this->siteCompared || $this->db === null || !$this->hasList()) {
+            return ['ok' => false, 'reason' => 'no-list'];
+        }
+        if (!is_dir($this->site)) {
+            return ['ok' => false, 'reason' => 'no-folder'];
+        }
+        $this->unreadable = [];
+        $now = $this->configsNow();
+        if ($now === null) {
+            return ['ok' => false, 'reason' => 'unreadable'];
+        }
+        try {
+            $kept = $this->keptConfigs();
+        } catch (\Throwable $e) {
+            error_log('wge: security: accepting the site\'s .htaccess files: ' . $e->getMessage());
+            return ['ok' => false, 'reason' => 'save-failed'];
+        }
+        if (!hash_equals(self::configsHash($now), $sha256) || (!$unseen && ($kept === null || !hash_equals($kept['sha256'], $base)))) {
+            return ['ok' => false, 'reason' => 'stale'];
+        }
+        if (!$unseen && $kept !== null && !$this->configChanges($kept['files'], $now)['acceptable']) {
+            return ['ok' => false, 'reason' => 'not-shown'];
+        }
+        try {
+            $at = $this->keepConfigs($now, $actor, true);
+        } catch (\Throwable $e) {
+            error_log('wge: security: accepting the site\'s .htaccess files: ' . $e->getMessage());
+            return ['ok' => false, 'reason' => 'save-failed'];
+        }
+        return $this->afterAccepting('site-configs', $at, $actor);
+    }
+
+    /** The site's files accepted: [files (path => tag), sha256, at, by], or null; ones that do not read, as none (every file told of). */
+    private function keptConfigs(): ?array
+    {
+        $this->makeTable();
+        $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
+        $q->execute(['configs:site']);
+        $row = $q->fetchColumn();
+        if ($row === false) {
+            return null;
+        }
+        $kept = json_decode((string) $row, true);
+        $files = [];
+        foreach (is_array($kept) && is_array($kept['files'] ?? null) ? $kept['files'] : [] as $pair) {
+            if (is_array($pair) && is_string($pair[0] ?? null) && is_string($pair[1] ?? null) && preg_match('/^(?:[0-9a-f]{2})+$/D', $pair[0]) === 1) {
+                $files[(string) hex2bin($pair[0])] = $pair[1];
+            }
+        }
+        ksort($files, SORT_STRING);
+        if (($kept['v'] ?? null) !== 1 || self::configsHash($files) !== ($kept['sha256'] ?? null) || !is_int($kept['at'] ?? null) || !is_string($kept['by'] ?? null)) {
+            return ['files' => [], 'sha256' => '', 'at' => null, 'by' => null];
+        }
+        return ['files' => $files, 'sha256' => $kept['sha256'], 'at' => $kept['at'], 'by' => $kept['by']];
+    }
+
+    /** Keeps the site's files as accepted; when. */
+    private function keepConfigs(array $files, string $by, bool $replace): int
+    {
+        $at = ($this->now)();
+        $pairs = [];
+        foreach ($files as $rel => $tag) {
+            $pairs[] = [bin2hex((string) $rel), $tag];
+        }
+        $this->makeTable();
+        $this->db->prepare('INSERT OR ' . ($replace ? 'REPLACE' : 'IGNORE') . ' INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')
+            ->execute(['configs:site', self::json(['v' => 1, 'sha256' => self::configsHash($files), 'files' => $pairs, 'at' => $at, 'by' => $by])]);
+        return $at;
     }
 
     /** A finding kept, unless its place has given MAX_FINDINGS already: then the place was not looked through. */
@@ -1143,7 +1793,11 @@ final class Integrity
     {
         $escape = static fn (array $m): string => sprintf('\\x%02X', ord($m[0]));
         if (mb_check_encoding($path, 'UTF-8')) {
-            return (string) preg_replace_callback('/[\x00-\x1f\x7f]/', $escape, $path);
+            // And the letters that change how a line looks without being seen (right to left, zero
+            // width, line and paragraph separators, C1 controls) as \uXXXX: what is shown is what is
+            // there (the review of 2026-12-11).
+            $path = (string) preg_replace_callback('/[\x00-\x1f\x7f]/', $escape, $path);
+            return (string) preg_replace_callback('/[\x{80}-\x{9F}\p{Cf}\p{Zl}\p{Zp}]/u', static fn (array $m): string => sprintf('\\u%04X', mb_ord($m[0], 'UTF-8')), $path);
         }
         return (string) preg_replace_callback('/[\x00-\x1f\x7f-\xff]/', $escape, $path);
     }
@@ -1183,6 +1837,8 @@ final class Integrity
             'home' => $this->home,
             'public' => $this->public,
             'data' => $this->data,
+            // Its findings are only compared (§4.8): nothing is moved aside from there.
+            'site' => $this->site,
             default => null,
         };
     }

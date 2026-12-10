@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "base": "https://shop.example.com",
+  "items": [
+    { "id": 2, "type": "page", "status": "publish", "guid": "https://shop.example.com/?page_id=2", "link": "https://shop.example.com/company/", "date": "2026-12-01 09:00:00", "name": "company", "parent": 0, "file": 1 },
+    { "id": 5, "type": "page", "status": "publish", "guid": "https://shop.example.com/?page_id=5", "link": "https://shop.example.com/", "date": "2026-12-01 09:00:00", "name": "top", "parent": 0, "file": 1 },
+    { "id": 10, "type": "post", "status": "publish", "guid": "https://shop.example.com/?p=10", "link": "https://shop.example.com/2026/12/hello/", "date": "2026-12-01 10:00:00", "name": "hello", "parent": 0, "file": 1 },
+    { "id": 11, "type": "attachment", "status": "inherit", "guid": "https://shop.example.com/wp-content/uploads/2026/12/photo-10.jpg", "link": "https://shop.example.com/2026/12/hello/shop/", "date": "2026-12-01 10:00:00", "name": "shop", "parent": 10, "file": 1 },
+    { "id": 30, "type": "wp_block", "status": "publish", "guid": "https://shop.example.com/?p=30", "link": "https://shop.example.com/?p=30", "date": "2026-12-01 09:00:00", "name": "hours", "parent": 0, "file": 1 },
+    { "id": 40, "type": "nav_menu_item", "status": "publish", "guid": "https://shop.example.com/?p=40", "link": "https://shop.example.com/?p=40", "date": "2026-12-01 09:00:00", "name": "home", "parent": 0, "file": 1 },
+    { "id": 50, "type": "wpcf7_contact_form", "status": "publish", "guid": "https://shop.example.com/?post_type=wpcf7_contact_form&p=50", "link": "https://shop.example.com/?post_type=wpcf7_contact_form&p=50", "date": "2026-12-01 09:00:00", "name": "contact", "parent": 0, "file": 1 },
+    { "id": 20, "type": "post", "status": "publish", "guid": "https://shop.example.com/?p=20", "link": "https://shop.example.com/2026/12/second/", "date": "2026-12-02 10:00:00", "name": "second", "parent": 0, "file": 2 },
+    { "id": 21, "type": "post", "status": "publish", "guid": "https://shop.example.com/?p=21", "link": "https://shop.example.com/2026/12/third/", "date": "2026-12-03 10:00:00", "name": "third", "parent": 0, "file": 2 }
+  ]
+}

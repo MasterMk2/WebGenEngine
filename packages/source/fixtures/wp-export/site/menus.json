@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "locations": [
+    { "location": "primary", "label": "メインメニュー", "menu": 4 },
+    { "location": "footer", "label": "フッターメニュー", "menu": 8 }
+  ],
+  "menus": [
+    {
+      "id": 4,
+      "name": "メイン",
+      "slug": "main",
+      "items": [
+        { "id": 40, "parent": 0, "order": 1, "title": "ホーム", "url": "https://shop.example.com/", "type": "custom", "object": "custom", "objectId": 40, "target": "", "classes": [], "attrTitle": "", "description": "" },
+        { "id": 41, "parent": 0, "order": 2, "title": "会社概要", "url": "https://shop.example.com/company/", "type": "post_type", "object": "page", "objectId": 2, "target": "", "classes": [], "attrTitle": "", "description": "" },
+        { "id": 42, "parent": 41, "order": 3, "title": "アクセス", "url": "https://shop.example.com/company/access/", "type": "post_type", "object": "page", "objectId": 3, "target": "", "classes": [], "attrTitle": "", "description": "" },
+        { "id": 43, "parent": 0, "order": 4, "title": "ブログ", "url": "https://shop.example.com/blog/", "type": "post_type", "object": "page", "objectId": 7, "target": "", "classes": [], "attrTitle": "", "description": "" },
+        { "id": 44, "parent": 0, "order": 5, "title": "連絡先", "url": "https://shop.example.com/contact/", "type": "post_type", "object": "page", "objectId": 6, "target": "", "classes": ["menu-contact"], "attrTitle": "", "description": "" }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "フッター",
+      "slug": "footer",
+      "items": [
+        { "id": 45, "parent": 0, "order": 1, "title": "プライバシーポリシー", "url": "https://shop.example.com/privacy-policy/", "type": "post_type", "object": "page", "objectId": 9, "target": "", "classes": [], "attrTitle": "", "description": "" }
+      ]
+    }
+  ]
+}
