@@ -75,6 +75,8 @@ $server[] = 'Media.php';
 $server[] = 'Taxonomy.php';
 // Taking a WordPress export in (docs/design/wp-import.md).
 $server = [...$server, 'Wxr.php', 'WpContent.php', 'WpImport.php'];
+// A block theme's header and footer made the site's drafts (docs/design/theme-import.md §11).
+$server[] = 'WpThemeParts.php';
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
 $server = [...$server, 'Notices.php', 'Smtp.php'];
 // The notices sent once the answer is out (mail.md §22).
@@ -83,6 +85,8 @@ $server[] = 'Outbox.php';
 $server[] = 'Passkeys.php';
 // The site's source as a zip, taken out and put back (docs/design/site-export.md).
 $server = [...$server, 'Zip.php', 'SiteSource.php'];
+// Old addresses sent on to where their pages are now (docs/design/redirects.md).
+$server[] = 'Redirects.php';
 foreach ($server as $file) {
     put($home . '/packages/server/' . $file, read($repo . '/packages/server/' . $file));
 }

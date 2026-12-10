@@ -47,21 +47,24 @@ final class Passkeys
     /** The start of a P-256 key's SubjectPublicKeyInfo: ecPublicKey, prime256v1, a bit string of 66 bytes. */
     private const P256_SPKI = '3059301306072a8648ce3d020106082a8648ce3d030107034200';
 
-    /** What the screen shows for a refusal of this file's own (Standalone has the shared ones). */
+    /**
+     * What the screen shows for a refusal of this file's own (Standalone has the shared ones): as it is,
+     * so each one ends with "。" (wording.md §3.6).
+     */
     public const MESSAGES = [
-        'passkey-failed' => 'パスキーでログインできませんでした。もう一度試すか、ユーザー名とパスワードでログインしてください',
-        'passkey-unavailable' => 'このサーバーではパスキーを使えません。サーバー管理者に相談してください（詳細: PHP の openssl 拡張が読み込まれていません）',
-        'passkey-address' => 'この画面のアドレス（数字だけのアドレス）では、パスキーを使えません。ドメイン名のアドレスで開き直してください',
-        'passkey-needs-second-factor' => 'パスキーを追加するには、先に 2 段階認証を設定してください',
-        'passkey-limit' => 'パスキーは 1 人 ' . self::PER_PERSON . ' 個まで登録できます。使っていないものを削除してから追加してください',
-        'passkey-name' => 'パスキーの名前は 1〜' . self::NAME_LENGTH . ' 文字で入力してください（改行などは使えません）',
-        'passkey-expired' => '登録の途中の情報がありません。時間がたったか、別の画面で始め直したためです。もう一度「パスキーを追加」を押してください',
-        'passkey-invalid' => 'パスキーを登録できませんでした。もう一度試してください',
-        'passkey-attestation' => 'この種類のパスキーには対応していません。別の端末かブラウザで試してください',
-        'passkey-exists' => 'このパスキーはすでに登録されています',
-        'no-passkey' => 'そのパスキーはすでに削除されています',
-        'passkey-self' => '自分のパスキーは、「アカウント」の画面の「パスキー」から削除してください',
-        'passkey-same-origin' => 'この編集画面は公開サイトと同じアドレス（オリジン）にあるため、パスキーは使えません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください（設定名: settings.php の sameOriginPasskeys）',
+        'passkey-failed' => 'パスキーでログインできませんでした。もう一度試すか、ユーザー名とパスワードでログインしてください。',
+        'passkey-unavailable' => 'このサーバーではパスキーを使えません。サーバー管理者に相談してください（詳細: PHP の openssl 拡張が読み込まれていません）。',
+        'passkey-address' => 'この画面のアドレス（数字だけのアドレス）では、パスキーを使えません。ドメイン名のアドレスで開き直してください。',
+        'passkey-needs-second-factor' => 'パスキーを追加するには、先に 2 段階認証を設定してください。',
+        'passkey-limit' => 'パスキーは 1 人 ' . self::PER_PERSON . ' 個まで登録できます。使っていないものを削除してから追加してください。',
+        'passkey-name' => 'パスキーの名前は 1〜' . self::NAME_LENGTH . ' 文字で入力してください（改行などは使えません）。',
+        'passkey-expired' => '登録の途中の情報がありません。時間がたったか、別の画面で始め直したためです。もう一度「パスキーを追加」を押してください。',
+        'passkey-invalid' => 'パスキーを登録できませんでした。もう一度試してください。',
+        'passkey-attestation' => 'この種類のパスキーには対応していません。別の端末かブラウザで試してください。',
+        'passkey-exists' => 'このパスキーはすでに登録されています。',
+        'no-passkey' => 'そのパスキーはすでに削除されています。',
+        'passkey-self' => '自分のパスキーは、「アカウント」の画面の「パスキー」から削除してください。',
+        'passkey-same-origin' => 'この編集画面は公開サイトと同じアドレス（オリジン）にあるため、パスキーは使えません。公開サイトを別のサブドメインに分けるか、サーバー管理者に相談してください（設定名: settings.php の sameOriginPasskeys）。',
     ];
     private const STATUS = [
         'passkey-failed' => 401, 'passkey-unavailable' => 409, 'passkey-address' => 409,

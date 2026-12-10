@@ -527,6 +527,10 @@ check($status === 200 && array_column($body['users'], 'name') === ['admin', 'awa
 check($status === 403 && $body['reason'] === 'reauth' && count($accounts->users()) === 4, 'an admin\'s open screen alone does not make anyone (403 reauth)');
 [$status, , $body] = $req('POST', '/api/account/reauth', ['password' => 'not-the-password'], 'admin');
 check($status === 409 && $body['reason'] === 'wrong-password', 'confirming who one is needs one\'s password');
+// The window shows the server's sentence as it is: it ends as the screen's own do (third review, L4).
+check(($body['message'] ?? null) === '現在のパスワードが違います。', 'a wrong password in the window is said in a sentence that ends: ' . json_encode($body['message'] ?? null, JSON_UNESCAPED_UNICODE));
+$unended = array_filter((new ReflectionClassConstant(Standalone::class, 'MESSAGES'))->getValue(), static fn (string $m): bool => !str_ends_with($m, '。'));
+check($unended === [], 'every refusal the server words ends with 「。」: ' . json_encode(array_keys($unended)));
 [$status, , $body] = $req('POST', '/api/account/reauth', ['password' => $pw['admin']], 'admin');
 check($status === 200 && $body['until'] === $clock + Accounts::REAUTH_MS, 'with it, the weighty changes are open for 10 minutes');
 [$status, , $body] = $req('POST', '/api/users', ['name' => 'Hanako', 'role' => 'writer', 'password' => 'hanako-password'], 'admin');

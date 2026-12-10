@@ -164,6 +164,7 @@ final class SiteAdmin
      *        scripts there: only WGE's own plugins' scripts run (plugins.md §9, standalone.md §8.3)
      * @param Smtp|null $smtp the SMTP server the operator named, in place of mail() (mail.md §16)
      * @param Outbox|null $outbox where the contact forms' notices wait for the visitor's answer to be out (mail.md §22); null: sent at once
+     * @param Redirects|null $redirects old addresses sent on (redirects.md); null: none, as before
      * @return array{api: Api, forms: ?Forms, notices: ?FormNotices, rules: ?FormRules, plugins: ?Plugins, design: Design, theme: ?array, copySamples: bool, mail: Mail, mailName: string, data: ?Data}|string
      */
     public static function open(
@@ -185,6 +186,7 @@ final class SiteAdmin
         bool $onlyBundled = true,
         ?Smtp $smtp = null,
         ?Outbox $outbox = null,
+        ?Redirects $redirects = null,
     ): array|string {
         $theme = null;
         if (is_file($data . '/theme.json')) {
@@ -259,7 +261,7 @@ final class SiteAdmin
         // The uploaded files to choose again (media.md): the icon and share picture as merged, and
         // site.json as it is (a value the operator's settings hide is kept there), name files too.
         $media = new Media($db, $siteDir, static fn (): array => ['icon' => $settings('icon'), 'image' => $settings('image'), 'site' => (string) @file_get_contents($data . '/' . self::FILE)]);
-        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, media: $media);
+        $api = new Api($db, $siteDir, $format, $renderer, hosts: $hosts, siteUrl: $siteUrl, blog: $blog, site: $sitePages, data: $types, plugins: $plugins, schedules: $schedules, cron: $cron, backups: $backups, design: $design, formAction: $forms === null ? null : $forms->actionFor(...), verification: $google['verification'] ?? null, analytics: $analytics, media: $media, redirects: $redirects);
         // Data is a site's only (data.md §2): a blog's rules make no drafts.
         $late = ['api' => $api, 'data' => $sitePages !== null ? $types : null];
         return [
