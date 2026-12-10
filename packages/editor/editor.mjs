@@ -2409,7 +2409,7 @@ function nameControls(node, path) {
       : 'このフォームに、同じ識別名の欄がほかにもあります。このままでは公開できません。';
     const actions = document.createElement('div');
     actions.className = 'table-actions';
-    actions.append(button('識別名を付け直す', () => {
+    actions.append(button('識別名を自動で変更', () => {
       const before = node.props.name;
       let after = null;
       const done = apply((doc) => {
@@ -2419,7 +2419,7 @@ function nameControls(node, path) {
       if (!done || after === null) return;
       if (isForm) rekeyForm(before, after);
       else markNamedHere(path);
-      status(`識別名を「${after}」にしました`, 'ok');
+      status(`識別名を「${after}」に変更しました`, 'ok');
     }));
     out.push(problem, actions);
   }
@@ -2431,8 +2431,8 @@ function nameControls(node, path) {
   const hint = document.createElement('p');
   hint.className = 'note';
   hint.id = 'f-name-hint';
-  const after = isForm ? 'お問い合わせ一覧に、届いたフォームの名前として表示されます。公開した後に変更すると、それまでに届いたものと名前が分かれ、変更前に開かれたページからは送信できなくなります。'
-    : follows ? '見出しから自動で付けています（日本語の見出しでは、自動入力の種類か番号になります）。見出しを変えると付け直し、公開した後は変わりません。'
+  const after = isForm ? 'お問い合わせ一覧で、どのフォームから届いたかを示すために表示されます。公開した後に変更すると、変更前に届いたものと表示が分かれ、変更前に開かれたページからは送信できなくなります。'
+    : follows ? '見出しから自動で設定しています（日本語の見出しでは、自動入力の種類か番号になります）。見出しを変更すると識別名も自動で変更され、公開した後は変更されません。'
       : '送信された内容は、この識別名で区別されます。公開した後に変更すると、変更前に開かれたページからは送信できなくなります。';
   if (!typing) {
     const code = document.createElement('code');
@@ -2509,11 +2509,11 @@ function imageSourceControls(path, node, attr, words) {
   return [uploadControl(path), d];
 }
 
-// A picture's own size, at the end of the panel under 「元の大きさ」: read from the picture with
+// A picture's own size, at the end of the panel under 「元のサイズ」: read from the picture with
 // 「画像から取得」, or typed (rarely).
 function imageSizeControl(path, node, comp) {
   const words = imageSizeWords(node.props);
-  const d = panelDetails('size', words ? `元の大きさ（${words}）` : '元の大きさ（未設定）');
+  const d = panelDetails('size', words ? `元のサイズ（${words}）` : '元のサイズ（未設定）');
   const actions = document.createElement('div');
   actions.className = 'table-actions';
   actions.append(button('画像から取得', () => readImageSize(path)));
@@ -2525,7 +2525,7 @@ function imageSizeControl(path, node, comp) {
   }
   const note = document.createElement('p');
   note.className = 'note';
-  note.textContent = '画像を選ぶと自動で入力されます。読み込み中に表示が崩れないよう、画像の場所を先に確保するための値です。実際の画像と違う値にすると、表示の大きさも変わります。';
+  note.textContent = '画像を選ぶと自動で入力されます。読み込み中に表示が崩れないよう、画像の場所を先に確保するための値です。実際の画像と違う値にすると、表示されるサイズも変わります。';
   d.append(note);
   return d;
 }
@@ -2558,19 +2558,19 @@ function sizeOfImage(src) {
 async function readImageSize(path) {
   const src = nodeAt(state.doc, path)?.props?.src;
   if (typeof src !== 'string' || src === '') return;
-  status('画像の大きさを読み取っています…');
+  status('画像のサイズを読み取っています…');
   const read = await sizeOfImage(src);
   // Another picture chosen meanwhile: this answer is not its.
   if (nodeAt(state.doc, path)?.props?.src !== src) return;
   const size = read && imageSizeProps(read.width, read.height);
   if (!size) {
-    status('画像から大きさを読み取れませんでした。画像を表示できるか確認してください', 'error');
+    status('画像からサイズを読み取れませんでした。画像が表示されるか確認してください', 'error');
     return;
   }
   if (apply((doc) => {
     sf.edit.setProp(doc, path, 'width', size.width);
     sf.edit.setProp(doc, path, 'height', size.height);
-  }, path)) status(`元の大きさを ${size.width} × ${size.height} px にしました`, 'ok');
+  }, path)) status(`元のサイズを ${size.width} × ${size.height} px にしました`, 'ok');
 }
 
 // A picture's address typed: put with the size read from it (none when it cannot be read, as for an
@@ -2668,7 +2668,7 @@ function renderProps() {
       panel.append(...imageSourceControls(path, node, attr, words));
       continue;
     }
-    // A picture's own size: read from the picture, at the end under 「元の大きさ」.
+    // A picture's own size: read from the picture, at the end under 「元のサイズ」.
     if (node.type === 'Image' && (attr.name === 'width' || attr.name === 'height')) continue;
     // A link's address (a button, a menu's item, a picture's): the site's pages to choose from (site.md §6.2).
     if (attr.name === 'href' && attr.type === 'url' && linkChoicesNow) {

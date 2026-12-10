@@ -320,7 +320,7 @@ button.danger { color: var(--danger); }
 .panel-details > .field { margin-left: 1.2em; }
 .name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: 1.2em; }
 .name-row button { min-height: 32px; }
-.name-row input { flex: 1 1 12em; min-width: 0; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: #fff; font: 13px var(--mono); }
+.name-row input { flex: 1 1 12em; min-width: 0; min-height: 32px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: #fff; font: 13px var(--mono); }
 .table-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .table-actions button { min-height: 32px; }
 
