@@ -68,7 +68,8 @@
       "attributes": [
         { "name": "level", "type": "int", "min": 1, "max": 6, "required": true },
         { "name": "align", "type": "enum", "values": ["start", "center", "end"] },
-        { "name": "font", "type": "enum", "values": ["body", "heading"] }
+        { "name": "font", "type": "enum", "values": ["body", "heading"] },
+        { "name": "slot", "type": "ident" }
       ],
       "render": { "tag": "h{level}", "class": "wge-heading", "classes": ["align:text-align", "font"] }
     },
@@ -81,7 +82,8 @@
         { "name": "tone", "type": "enum", "values": ["muted"] },
         { "name": "tracking", "type": "enum", "values": ["wide", "wider"] },
         { "name": "frame", "type": "enum", "values": ["outline"] },
-        { "name": "font", "type": "enum", "values": ["body", "heading"] }
+        { "name": "font", "type": "enum", "values": ["body", "heading"] },
+        { "name": "slot", "type": "ident" }
       ],
       "render": { "tag": "p", "class": "wge-text", "classes": ["size", "align:text-align", "tone", "tracking", "frame", "font"] }
     },
@@ -93,7 +95,8 @@
         { "name": "href", "type": "url", "required": true },
         { "name": "variant", "type": "enum", "values": ["primary", "secondary"] },
         { "name": "width", "type": "enum", "values": ["full", "full-narrow"] },
-        { "name": "target", "type": "enum", "values": ["_blank"] }
+        { "name": "target", "type": "enum", "values": ["_blank"] },
+        { "name": "slot", "type": "ident" }
       ],
       "render": { "tag": "a", "class": "wge-button", "classes": ["variant", "width:button-width"], "attrs": ["href", "target"], "with": { "target": [["rel", "noopener"]] } }
     },
@@ -108,7 +111,8 @@
         { "name": "height", "type": "int", "min": 1, "max": 20000 },
         { "name": "href", "type": "url" },
         { "name": "target", "type": "enum", "values": ["_blank"] },
-        { "name": "loading", "type": "enum", "values": ["eager"] }
+        { "name": "loading", "type": "enum", "values": ["eager"] },
+        { "name": "slot", "type": "ident" }
       ],
       "render": { "tag": "img", "class": "wge-image", "classes": ["ratio"], "attrs": ["src", "alt", "width", "height", "loading"], "fixed": [["loading", "lazy"], ["decoding", "async"]], "link": { "attr": "href", "class": "wge-image-link", "attrs": ["target"], "with": { "target": [["rel", "noopener"]] } } }
     },
@@ -284,6 +288,25 @@
       "excludes": ["Link", "Color", "Mark", "Underline"],
       "attributes": [],
       "render": { "tag": "button", "class": "wge-button", "fixed": [["type", "submit"]], "submit": true, "editTag": "span" }
+    },
+    {
+      "name": "Part",
+      "kind": "container",
+      "children": ["Fill"],
+      "attributes": [
+        { "name": "name", "type": "ident", "required": true }
+      ]
+    },
+    {
+      "name": "Fill",
+      "kind": "text",
+      "parents": ["Part"],
+      "attributes": [
+        { "name": "slot", "type": "ident", "required": true },
+        { "name": "src", "type": "url" },
+        { "name": "alt", "type": "string" },
+        { "name": "href", "type": "url" }
+      ]
     },
     {
       "name": "Html",
