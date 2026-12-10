@@ -31,6 +31,7 @@ const agoWords = (at, now) => {
 const TITLES = {
   cron: '定期実行（cron）', backups: 'バックアップ', 'second-factor': '2 段階認証', php: 'PHP のバージョン', https: 'HTTPS',
   'site-scripts': '公開サイトのフォルダ', 'same-origin': '編集画面と公開サイトのアドレス', passphrase: 'セットアップ用パスフレーズ', files: '本体ファイル',
+  updates: 'WebGenEngine の更新',
 };
 
 /** The lines of a .htaccess told of: 「SetHandler（4 行目）、php_value（7 行目）」. */
@@ -115,8 +116,38 @@ export function itemWords(item, now, thisYear = null) {
     }
     case 'browser':
       return browserWords(item);
+    case 'updates':
+      return updatesWords(item, now);
     default:
       return { title: item.id, text: '' };
+  }
+}
+
+/** The updates' item (docs/design/updates.md §8): the version running, the newest known, why they stopped. */
+function updatesWords(item, now) {
+  const title = 'WebGenEngine の更新';
+  const link = { href: 'operations.html#updates', text: '更新を開く' };
+  const checked = item.okAt ? `（最後の確認は${agoWords(item.okAt, item.now ?? now)}）` : '';
+  switch (item.state) {
+    case 'not-ready':
+      return { title, text: `自動更新はまだ使えません（配布元の準備中です）。現在のバージョンは ${item.version} です。新しいバージョンは、配布された一式で手動で置き換えてください。` };
+    case 'off':
+      return { title, text: `サーバー管理者の設定（settings.php の autoUpdate: off）で、WebGenEngine の更新の確認が停止しています。現在のバージョンは ${item.version} です。`, link };
+    case 'rolled-back':
+      return { title, text: `新しいバージョンでエラーが発生したため、前のバージョン（${item.version}）に戻しました。更新の履歴を確認してください。`, link };
+    case 'available':
+      return { title, text: `新しいバージョン ${item.latest} があります（現在 ${item.version}）${checked}。${item.level === 'alert' ? 'セキュリティの修正を含むため、早めに更新してください。' : '更新の画面で更新してください。'}`, link };
+    case 'failed':
+      if (item.reason === 'reverted') return { title, text: `バージョン ${item.latest} から前のバージョン（${item.version}）に戻しているため、${item.latest} には自動では更新しません。更新するときは、更新の画面で更新してください。`, link };
+      return { title, text: `新しいバージョン ${item.latest} に更新できませんでした（現在 ${item.version}）。更新の履歴を確認してください。`, link };
+    case 'stale':
+      return { title, text: `7 日以上、新しいバージョンを確認できていません${checked}。配布元に接続できないおそれがあります。`, link };
+    case 'applying':
+      return { title, text: `新しいバージョン ${item.latest} に、次の定期実行（cron）で更新します（現在 ${item.version}）。` };
+    case 'trial':
+      return { title, text: `バージョン ${item.version} に更新し、動作を確認しています。` };
+    default:
+      return { title, text: `最新のバージョン（${item.version}）です${checked}。` };
   }
 }
 
@@ -163,6 +194,8 @@ export function findingWords(f) {
     case 'list-missing':
       return { what: 'ファイルの一覧がありません', todo: '一覧が無いと確認できません。配布された一式の checksums.json をアップロードし直してください。' };
     case 'list-broken':
+      // An update's list that is not the one its signed manifest names (updates.md §7).
+      if (f.what === 'signature') return { what: 'ファイルの一覧が、配布元の署名と一致しません', todo: '一覧（checksums.json）が書き換えられたおそれがあります。本体ファイルも書き換えられている可能性があるため、サーバー管理者に確認してもらってください。' };
       return { what: 'ファイルの一覧が読み取れません', todo: '配布された一式の checksums.json をアップロードし直してください。' };
     case 'incomplete':
       return { what: 'ファイルが多すぎるため、一部を確認できませんでした', todo: '確認できていない部分に何があるかは分かりません。不要なファイルが大量に置かれていないか、サーバー管理者に確認してもらってください。' };
