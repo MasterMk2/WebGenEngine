@@ -180,5 +180,33 @@
         {"type": "List", "props": {}, "children": []}
       ]}
     ]}
+  },
+  {
+    "name": "parts: a Part with its Fills, and a definition's slots (source-format.md §13)",
+    "source": "<Grid columns=\"2\">\n  <Part name=\"staff-card\">\n    <!-- 山田 -->\n    <Fill slot=\"photo\" src=\"../media/1a2b3c4d5e6f7a8b.jpg\" alt=\"山田の写真\" />\n    <Fill slot=\"name\"><Strong>山田</Strong> 花子</Fill>\n    <Fill slot=\"link\" href=\"/staff/yamada\" />\n  </Part>\n  <Part name=\"staff-card\" />\n</Grid>\n<Heading level=\"3\" slot=\"name\">お名前</Heading>\n<Text slot=\"role\">役割</Text>\n<Button href=\"/x\" slot=\"link\">詳しく</Button>\n<Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n",
+    "canonical": "<Grid columns=\"2\">\n  <Part name=\"staff-card\">\n    <!-- 山田 -->\n    <Fill slot=\"photo\" src=\"../media/1a2b3c4d5e6f7a8b.jpg\" alt=\"山田の写真\" />\n    <Fill slot=\"name\"><Strong>山田</Strong> 花子</Fill>\n    <Fill slot=\"link\" href=\"/staff/yamada\" />\n  </Part>\n  <Part name=\"staff-card\" />\n</Grid>\n<Heading level=\"3\" slot=\"name\">お名前</Heading>\n<Text slot=\"role\">役割</Text>\n<Button href=\"/x\" slot=\"link\">詳しく</Button>\n<Image src=\"sample/photo.svg\" alt=\"\" slot=\"photo\" />\n",
+    "tree": {"type": "document", "children": [
+      {"type": "Grid", "props": {"columns": "2"}, "children": [
+        {"type": "Part", "props": {"name": "staff-card"}, "children": [
+          {"type": "comment", "value": " 山田 "},
+          {"type": "Fill", "props": {"slot": "photo", "src": "../media/1a2b3c4d5e6f7a8b.jpg", "alt": "山田の写真"}, "children": []},
+          {"type": "Fill", "props": {"slot": "name"}, "children": [
+            {"type": "Strong", "props": {}, "children": [{"type": "text", "value": "山田"}]},
+            {"type": "text", "value": " 花子"}
+          ]},
+          {"type": "Fill", "props": {"slot": "link", "href": "/staff/yamada"}, "children": []}
+        ]},
+        {"type": "Part", "props": {"name": "staff-card"}, "children": []}
+      ]},
+      {"type": "Heading", "props": {"level": "3", "slot": "name"}, "children": [{"type": "text", "value": "お名前"}]},
+      {"type": "Text", "props": {"slot": "role"}, "children": [{"type": "text", "value": "役割"}]},
+      {"type": "Button", "props": {"href": "/x", "slot": "link"}, "children": [{"type": "text", "value": "詳しく"}]},
+      {"type": "Image", "props": {"src": "sample/photo.svg", "alt": "", "slot": "photo"}}
+    ]}
+  },
+  {
+    "name": "parts: a Fill's attributes in the schema's order, slot last on a part, an empty Fill closed with />",
+    "source": "<Part\n  name=\"a\"><Fill alt=\"x\" slot=\"b\"\n src=\"/a.png\"></Fill><Fill slot=\"c\">\n  ことば\n</Fill></Part>\n<Heading slot=\"t\" level=\"2\">見出し</Heading>",
+    "canonical": "<Part name=\"a\">\n  <Fill slot=\"b\" src=\"/a.png\" alt=\"x\" />\n  <Fill slot=\"c\">ことば</Fill>\n</Part>\n<Heading level=\"2\" slot=\"t\">見出し</Heading>\n"
   }
 ]

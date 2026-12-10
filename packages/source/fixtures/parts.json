@@ -1,0 +1,216 @@
+[
+  {
+    "name": "parts: the four kinds of slot, a part used twice, a Fill left out",
+    "parts": {
+      "staff-card": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n",
+      "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
+    },
+    "source": "<Grid columns=\"3\" gap=\"md\">\n  <Part name=\"staff-card\">\n    <Fill slot=\"photo\" src=\"../media/1a2b3c4d5e6f7a8b.jpg\" alt=\"店長の山田の写真\" />\n    <Fill slot=\"name\">山田 花子</Fill>\n    <Fill slot=\"role\">店長</Fill>\n  </Part>\n  <Part name=\"staff-card\">\n    <Fill slot=\"name\">佐藤 一郎</Fill>\n  </Part>\n</Grid>\n<Part name=\"cta\">\n  <Fill slot=\"action\" href=\"/apply\">申し込む</Fill>\n</Part>\n",
+    "names": ["staff-card", "cta"],
+    "expanded": "<Grid columns=\"3\" gap=\"md\">\n  <Stack gap=\"sm\" surface=\"card\">\n    <Image src=\"../media/1a2b3c4d5e6f7a8b.jpg\" alt=\"店長の山田の写真\" ratio=\"1:1\" />\n    <Heading level=\"3\">山田 花子</Heading>\n    <Text tone=\"muted\">店長</Text>\n    <Text>ひとことを書きます。</Text>\n  </Stack>\n  <Stack gap=\"sm\" surface=\"card\">\n    <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" />\n    <Heading level=\"3\">佐藤 一郎</Heading>\n    <Text tone=\"muted\">役割</Text>\n    <Text>ひとことを書きます。</Text>\n  </Stack>\n</Grid>\n<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/apply\">申し込む</Button>\n</Section>\n",
+    "nodes": 14,
+    "html": "<div class=\"wge-grid wge-columns-3 wge-gap-md\">\n  <div class=\"wge-stack wge-gap-sm wge-surface-card\">\n    <img class=\"wge-image wge-ratio-1-1\" src=\"../media/1a2b3c4d5e6f7a8b.jpg\" alt=\"店長の山田の写真\" loading=\"lazy\" decoding=\"async\">\n    <h3 class=\"wge-heading\">山田 花子</h3>\n    <p class=\"wge-text wge-tone-muted\">店長</p>\n    <p class=\"wge-text\">ひとことを書きます。</p>\n  </div>\n  <div class=\"wge-stack wge-gap-sm wge-surface-card\">\n    <img class=\"wge-image wge-ratio-1-1\" src=\"sample/photo.svg\" alt=\"\" loading=\"lazy\" decoding=\"async\">\n    <h3 class=\"wge-heading\">佐藤 一郎</h3>\n    <p class=\"wge-text wge-tone-muted\">役割</p>\n    <p class=\"wge-text\">ひとことを書きます。</p>\n  </div>\n</div>\n<section class=\"wge-section wge-padding-lg\">\n  <h2 class=\"wge-heading\">お問い合わせ</h2>\n  <a class=\"wge-button\" href=\"/apply\">申し込む</a>\n</section>\n",
+    "htmlWithoutParts": "<div class=\"wge-grid wge-columns-3 wge-gap-md\"></div>\n"
+  },
+  {
+    "name": "parts: a picture's link, and words with marks in a heading",
+    "parts": {
+      "staff-card": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+    },
+    "source": "<Part name=\"staff-card\">\n  <Fill slot=\"photo\" href=\"/staff/yamada\" />\n  <Fill slot=\"name\"><Strong>山田</Strong> 花子</Fill>\n</Part>\n",
+    "expanded": "<Stack gap=\"sm\" surface=\"card\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" href=\"/staff/yamada\" />\n  <Heading level=\"3\"><Strong>山田</Strong> 花子</Heading>\n  <Text tone=\"muted\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n",
+    "html": "<div class=\"wge-stack wge-gap-sm wge-surface-card\">\n  <a class=\"wge-image-link\" href=\"/staff/yamada\"><img class=\"wge-image wge-ratio-1-1\" src=\"sample/photo.svg\" alt=\"\" loading=\"lazy\" decoding=\"async\"></a>\n  <h3 class=\"wge-heading\"><strong>山田</strong> 花子</h3>\n  <p class=\"wge-text wge-tone-muted\">役割</p>\n  <p class=\"wge-text\">ひとことを書きます。</p>\n</div>\n"
+  },
+  {
+    "name": "parts: an empty Fill changes nothing; a Fill with an address only keeps the button's words",
+    "parts": {
+      "staff-card": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n",
+      "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
+    },
+    "source": "<Part name=\"cta\">\n  <Fill slot=\"action\" href=\"/reserve\" />\n</Part>\n<Part name=\"staff-card\">\n  <Fill slot=\"name\" />\n  <Fill slot=\"role\">   </Fill>\n</Part>\n",
+    "expanded": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/reserve\">相談する</Button>\n</Section>\n<Stack gap=\"sm\" surface=\"card\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" />\n  <Heading level=\"3\">お名前</Heading>\n  <Text tone=\"muted\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+  },
+  {
+    "name": "parts: a Fill for a slot the part does not have is noted and not used; a comment in a Part goes",
+    "parts": {
+      "staff-card": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+    },
+    "source": "<Part name=\"staff-card\">\n  <!-- ページごとの内容 -->\n  <Fill slot=\"name\">山田 花子</Fill>\n  <Fill slot=\"message\">よろしくお願いします</Fill>\n</Part>\n",
+    "notices": [{"code": "part-unused", "slot": "message", "line": 4, "column": 3}],
+    "expanded": "<Stack gap=\"sm\" surface=\"card\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" />\n  <Heading level=\"3\">山田 花子</Heading>\n  <Text tone=\"muted\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n",
+    "nodes": 5
+  },
+  {
+    "name": "parts: two Fills for one slot, the later one wins",
+    "parts": {
+      "staff-card": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+    },
+    "source": "<Part name=\"staff-card\">\n  <Fill slot=\"photo\" src=\"/a.png\" />\n  <Fill slot=\"name\">山田</Fill>\n  <Fill slot=\"photo\" alt=\"山田の写真\" />\n  <Fill slot=\"name\">佐藤</Fill>\n</Part>\n",
+    "expanded": "<Stack gap=\"sm\" surface=\"card\">\n  <Image src=\"/a.png\" alt=\"山田の写真\" ratio=\"1:1\" />\n  <Heading level=\"3\">佐藤</Heading>\n  <Text tone=\"muted\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+  },
+  {
+    "name": "parts: words into a picture's slot are refused",
+    "parts": {
+      "staff-card": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+    },
+    "source": "<Stack>\n  <Part name=\"staff-card\">\n    <Fill slot=\"name\">山田 花子</Fill>\n    <Fill slot=\"photo\">写真</Fill>\n  </Part>\n</Stack>\n",
+    "partError": {"code": "part-fill", "line": 4, "column": 5}
+  },
+  {
+    "name": "parts: a link into a button's slot is refused (the button's excludes)",
+    "parts": {
+      "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
+    },
+    "source": "<Part name=\"cta\">\n  <Fill slot=\"action\"><Link href=\"/a\">申し込む</Link></Fill>\n</Part>\n",
+    "partError": {"code": "part-fill", "line": 2, "column": 3}
+  },
+  {
+    "name": "parts: a picture's address into a heading's slot is refused",
+    "parts": {
+      "staff-card": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+    },
+    "source": "<Part name=\"staff-card\"><Fill slot=\"name\" src=\"/a.png\" /></Part>\n",
+    "partError": {"code": "part-fill", "line": 1, "column": 25}
+  },
+  {
+    "name": "parts: written again (lenient), a Fill that does not fit leaves the slot as the part has it",
+    "parts": {
+      "staff-card": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+    },
+    "source": "<Part name=\"staff-card\">\n  <Fill slot=\"photo\" src=\"../media/1a2b3c4d5e6f7a8b.jpg\">写真</Fill>\n  <Fill slot=\"name\">山田 花子</Fill>\n</Part>\n",
+    "lenient": true,
+    "notices": [{"code": "part-fill", "slot": "photo", "line": 2, "column": 3}],
+    "expanded": "<Stack gap=\"sm\" surface=\"card\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" />\n  <Heading level=\"3\">山田 花子</Heading>\n  <Text tone=\"muted\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+  },
+  {
+    "name": "parts: written again (lenient), only the Fill that does not fit is undone; one before it for the same slot stays",
+    "parts": {
+      "staff-card": "<Stack surface=\"card\" gap=\"sm\">\n  <Image src=\"sample/photo.svg\" alt=\"\" ratio=\"1:1\" slot=\"photo\" />\n  <Heading level=\"3\" slot=\"name\">お名前</Heading>\n  <Text tone=\"muted\" slot=\"role\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+    },
+    "source": "<Part name=\"staff-card\">\n  <Fill slot=\"photo\" src=\"/a.png\" />\n  <Fill slot=\"photo\" alt=\"写真\">写真</Fill>\n</Part>\n",
+    "lenient": true,
+    "notices": [{"code": "part-fill", "slot": "photo", "line": 3, "column": 3}],
+    "expanded": "<Stack gap=\"sm\" surface=\"card\">\n  <Image src=\"/a.png\" alt=\"\" ratio=\"1:1\" />\n  <Heading level=\"3\">お名前</Heading>\n  <Text tone=\"muted\">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n"
+  },
+  {
+    "name": "parts: a part that is not there is refused where it stands",
+    "parts": {
+      "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
+    },
+    "source": "<Section>\n  <Part name=\"cta\" />\n  <Part name=\"menu\" />\n</Section>\n",
+    "names": ["cta", "menu"],
+    "partError": {"code": "part-missing", "line": 3, "column": 3}
+  },
+  {
+    "name": "parts: a name every object has (constructor) is no part",
+    "parts": {
+      "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
+    },
+    "source": "<Part name=\"constructor\" />\n",
+    "partError": {"code": "part-missing", "line": 1, "column": 1}
+  },
+  {
+    "name": "parts: a definition with a part in it is refused (v1 expands one level)",
+    "parts": {
+      "outer": "<Stack>\n  <Part name=\"cta\" />\n</Stack>\n",
+      "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
+    },
+    "source": "<Text>前</Text>\n<Part name=\"outer\" />\n",
+    "definitionErrors": {"outer": {"code": "part-nested", "line": 2, "column": 3}},
+    "partError": {"code": "part-nested", "line": 2, "column": 1}
+  },
+  {
+    "name": "parts: the rules of a definition (empty, a form, a first heading, a slot twice), refused where the page uses one",
+    "parts": {
+      "empty": "<!-- まだ空 -->\n",
+      "form": "<Stack>\n  <Text>a</Text>\n  <Form name=\"contact\">\n    <Submit>送信</Submit>\n  </Form>\n</Stack>\n",
+      "title": "<Heading level=\"1\">題</Heading>\n",
+      "twice": "<Stack>\n  <Heading level=\"2\" slot=\"title\">a</Heading>\n  <Text slot=\"title\">b</Text>\n</Stack>\n"
+    },
+    "source": "<Part name=\"form\" />\n<Part name=\"empty\" />\n",
+    "definitionErrors": {
+      "empty": {"code": "part-empty", "line": 1, "column": 1},
+      "form": {"code": "part-form", "line": 3, "column": 3},
+      "title": {"code": "part-heading1", "line": 1, "column": 1},
+      "twice": {"code": "part-slot-twice", "line": 3, "column": 3}
+    },
+    "partError": {"code": "part-form", "line": 1, "column": 1}
+  },
+  {
+    "name": "parts: Html from a part is written sanitized even for an author who may publish raw HTML",
+    "parts": {
+      "notice": "<Stack surface=\"notice\">\n  <Text slot=\"body\">お知らせ</Text>\n  <Html><b onclick=\"x()\">太字</b><script>x()</script></Html>\n</Stack>\n"
+    },
+    "source": "<Html><i>そのまま</i></Html>\n<Part name=\"notice\">\n  <Fill slot=\"body\">休業日のお知らせ</Fill>\n</Part>\n",
+    "trustRaw": true,
+    "expanded": "<Html><i>そのまま</i></Html>\n<Stack surface=\"notice\">\n  <Text>休業日のお知らせ</Text>\n  <Html><b onclick=\"x()\">太字</b><script>x()</script></Html>\n</Stack>\n",
+    "html": "<i>そのまま</i>\n<div class=\"wge-stack wge-surface-notice\">\n  <p class=\"wge-text\">休業日のお知らせ</p>\n  <b>太字</b>\n</div>\n"
+  },
+  {
+    "name": "parts: a part deep in a section, a stack and a grid",
+    "parts": {
+      "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
+    },
+    "source": "<Section>\n  <Stack>\n    <Grid columns=\"2\">\n      <Part name=\"cta\" />\n    </Grid>\n  </Stack>\n</Section>\n",
+    "expanded": "<Section>\n  <Stack>\n    <Grid columns=\"2\">\n      <Section padding=\"lg\">\n        <Heading level=\"2\">お問い合わせ</Heading>\n        <Button href=\"/contact\">相談する</Button>\n      </Section>\n    </Grid>\n  </Stack>\n</Section>\n",
+    "html": "<section class=\"wge-section\">\n  <div class=\"wge-stack\">\n    <div class=\"wge-grid wge-columns-2\">\n      <section class=\"wge-section wge-padding-lg\">\n        <h2 class=\"wge-heading\">お問い合わせ</h2>\n        <a class=\"wge-button\" href=\"/contact\">相談する</a>\n      </section>\n    </div>\n  </div>\n</section>\n"
+  },
+  {
+    "name": "parts: a slot written on a page is a problem of the page; expanding leaves it, writing never shows it",
+    "parts": {
+      "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
+    },
+    "source": "<Part name=\"cta\">\n  <Fill slot=\"action\">申し込む</Fill>\n</Part>\n<Text slot=\"lead\">はじめに</Text>\n",
+    "pageError": {"code": "part-slot", "line": 4, "column": 1},
+    "expanded": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\">申し込む</Button>\n</Section>\n<Text slot=\"lead\">はじめに</Text>\n",
+    "html": "<section class=\"wge-section wge-padding-lg\">\n  <h2 class=\"wge-heading\">お問い合わせ</h2>\n  <a class=\"wge-button\" href=\"/contact\">申し込む</a>\n</section>\n<p class=\"wge-text\">はじめに</p>\n"
+  },
+  {
+    "name": "parts: parts in the site's header and footer; the header's skip link has the main part to go to",
+    "parts": {
+      "skip": "<SkipLink>本文へ移動</SkipLink>\n",
+      "cta": "<Section padding=\"lg\">\n  <Heading level=\"2\">お問い合わせ</Heading>\n  <Button href=\"/contact\" slot=\"action\">相談する</Button>\n</Section>\n"
+    },
+    "source": "<Text>本文</Text>\n",
+    "expanded": "<Text>本文</Text>\n",
+    "html": "<p class=\"wge-text\">本文</p>\n",
+    "page": {"title": "題", "header": "<Part name=\"skip\" />\n", "footer": "<Part name=\"cta\">\n  <Fill slot=\"action\" href=\"/apply\">申し込む</Fill>\n</Part>\n"},
+    "pageHtml": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>題</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<header class=\"wge-site-header\">\n  <a class=\"wge-skip-link\" href=\"#wge-main\">本文へ移動</a>\n</header>\n<main class=\"wge-page\" id=\"wge-main\">\n  <p class=\"wge-text\">本文</p>\n</main>\n<footer class=\"wge-site-footer\">\n  <section class=\"wge-section wge-padding-lg\">\n    <h2 class=\"wge-heading\">お問い合わせ</h2>\n    <a class=\"wge-button\" href=\"/apply\">申し込む</a>\n  </section>\n</footer>\n</body>\n</html>\n"
+  },
+  {
+    "name": "parts limits: expanded to exactly 20,000 parts",
+    "parts": {"big": ["<Stack>", {"repeat": "<Divider />", "times": 99}, "</Stack>\n"]},
+    "source": [{"repeat": "<Part name=\"big\" />\n", "times": 200}],
+    "nodes": 20000
+  },
+  {
+    "name": "parts limits: one part over 20,000 is refused at the Part that goes over",
+    "parts": {"big": ["<Stack>", {"repeat": "<Divider />", "times": 99}, "</Stack>\n"]},
+    "source": ["<Divider />\n", {"repeat": "<Part name=\"big\" />\n", "times": 200}],
+    "partError": {"code": "part-too-large", "line": 201, "column": 1}
+  },
+  {
+    "name": "parts limits: expanded to exactly 64 levels (the Part's level, then the definition's)",
+    "parts": {"deep": [{"repeat": "<Stack>", "times": 60}, {"repeat": "</Stack>", "times": 60}, "\n"]},
+    "source": [{"repeat": "<Section>", "times": 4}, "<Part name=\"deep\" />", {"repeat": "</Section>", "times": 4}, "\n"],
+    "nodes": 64
+  },
+  {
+    "name": "parts limits: one level over 64 is refused",
+    "parts": {"deep": [{"repeat": "<Stack>", "times": 60}, {"repeat": "</Stack>", "times": 60}, "\n"]},
+    "source": [{"repeat": "<Section>", "times": 5}, "<Part name=\"deep\" />", {"repeat": "</Section>", "times": 5}, "\n"],
+    "partError": {"code": "part-too-large", "line": 1, "column": 46}
+  },
+  {
+    "name": "parts limits: expanded to exactly 2,000,000 bytes of words",
+    "parts": {"long": ["<Text>", {"repeat": "a", "times": 400000}, "</Text>\n"]},
+    "source": [{"repeat": "<Part name=\"long\" />\n", "times": 5}],
+    "nodes": 5
+  },
+  {
+    "name": "parts limits: one byte over 2,000,000 is refused",
+    "parts": {"long": ["<Text>", {"repeat": "a", "times": 400000}, "</Text>\n"]},
+    "source": ["<Text>b</Text>\n", {"repeat": "<Part name=\"long\" />\n", "times": 5}],
+    "partError": {"code": "part-too-large", "line": 6, "column": 1}
+  }
+]

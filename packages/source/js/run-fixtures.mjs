@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createSourceFormat, SourceError, EditError } from './source-format.mjs';
 import { createRenderer, RenderError } from './render.mjs';
 import { createFonts } from './fonts.mjs';
+import { createParts, PartError } from './parts.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fmt = createSourceFormat(JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8')));
@@ -29,9 +30,12 @@ function applyOp(doc, op) {
 }
 
 // A source is a string, or a list of strings and {"repeat": s, "times": n} (for the limits'
-// cases, source-format.md §12).
+// cases, source-format.md §12). So is a part's definition (fixtures/parts.json).
+function textOf(s) {
+  return typeof s === 'string' ? s : s.map((p) => (typeof p === 'string' ? p : p.repeat.repeat(p.times))).join('');
+}
 function sourceOf(c) {
-  return typeof c.source === 'string' ? c.source : c.source.map((p) => (typeof p === 'string' ? p : p.repeat.repeat(p.times))).join('');
+  return textOf(c.source);
 }
 
 // Elements and comments in a tree's JSON, counted again (the kept count must be this).
@@ -286,6 +290,88 @@ for (const file of readdirSync(join(root, 'fixtures')).filter((f) => f.endsWith(
       console.log(`FAIL ${file} :: ${c.name}`);
       for (const e of errors) console.log(`    ${e}`);
     }
+  }
+}
+
+// ---------------------------------------------------------------- parts (source-format.md §13)
+
+const partsApi = createParts(schema);
+const partsRenderer = createRenderer(schema, defaultTheme, baseCss);
+const placeOf = (p) => (p === null ? null : { code: p.code, line: p.line, column: p.column });
+
+// A page with its parts' definitions: the definitions' rules, the page's slots, the expansion (or
+// why it is refused), the Fills noted, the HTML; and, on every case, that writing the page with
+// its parts is writing the page expanded, and that the page and the definitions are not changed.
+function runPartsCase(c) {
+  const errors = [];
+  const check = (ok, what, actual, expected) => {
+    if (!ok) errors.push(`${what}\n      actual:   ${JSON.stringify(actual)}\n      expected: ${JSON.stringify(expected)}`);
+  };
+  const source = sourceOf(c);
+  const page = fmt.parse(source);
+  const texts = Object.fromEntries(Object.entries(c.parts ?? {}).map(([k, v]) => [k, textOf(v)]));
+  const parts = Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, fmt.parse(v)]));
+  for (const [name, def] of Object.entries(parts)) {
+    const got = placeOf(partsApi.definitionProblem(def));
+    check(canon(got) === canon(c.definitionErrors?.[name] ?? null), `definition ${name}`, got, c.definitionErrors?.[name] ?? null);
+  }
+  const pageGot = placeOf(partsApi.pageProblem(page));
+  check(canon(pageGot) === canon(c.pageError ?? null), 'page', pageGot, c.pageError ?? null);
+  if (c.names) check(canon(partsApi.partNames(page)) === canon(c.names), 'names', partsApi.partNames(page), c.names);
+  const trustRaw = c.trustRaw === true;
+  const trees = [page, ...Object.values(parts)].map((d) => canon(fmt.toJSON(d)));
+  const notices = [];
+  let out;
+  try {
+    out = partsApi.expandParts(page, parts, { lenient: c.lenient === true, notices });
+  } catch (e) {
+    if (!(e instanceof PartError)) throw e;
+    const got = { code: e.code, line: e.line, column: e.column };
+    if (c.partError) check(canon(got) === canon(c.partError), 'part error', got, c.partError);
+    else errors.push(`unexpected error: ${e.message}`);
+    // The renderer refuses it the same way.
+    try {
+      partsRenderer.renderFragment(page, '', { parts, partsLenient: c.lenient === true, trustRaw });
+      errors.push('the renderer wrote a page it cannot expand');
+    } catch (e2) {
+      if (!(e2 instanceof PartError) || e2.code !== e.code) throw e2;
+    }
+    return errors;
+  }
+  if (c.partError) return [`expected ${canon(c.partError)} but expanded`];
+  const expanded = fmt.serializeCanonical(out);
+  if (c.expanded !== undefined) check(expanded === c.expanded, 'expanded', expanded, c.expanded);
+  if (c.nodes !== undefined) check(out.nodeCount === c.nodes, 'nodes', out.nodeCount, c.nodes);
+  const noted = notices.map((n) => ({ code: n.code, slot: n.slot, line: n.line, column: n.column }));
+  check(canon(noted) === canon(c.notices ?? []), 'notices', noted, c.notices ?? []);
+  // The expansion is a page as the format has it: the count it keeps, its canonical form read again.
+  check(out.nodeCount === recount(fmt.toJSON(out).children), 'the kept count of the expansion', out.nodeCount, recount(fmt.toJSON(out).children));
+  check(fmt.serialize(out) === expanded, 'the expansion is written in the canonical form', fmt.serialize(out), expanded);
+  if (expanded.length <= 300000) check(canon(fmt.toJSON(fmt.parse(expanded))) === canon(fmt.toJSON(out)), 'the expansion reads back as itself', null, null);
+  const html = partsRenderer.renderFragment(page, '', { parts, partsLenient: c.lenient === true, trustRaw });
+  if (c.html !== undefined) check(html === c.html, 'html', html, c.html);
+  if (!trustRaw) check(partsRenderer.renderFragment(out) === html, 'writing with the parts is writing the expansion', partsRenderer.renderFragment(out), html);
+  if (c.htmlWithoutParts !== undefined) check(partsRenderer.renderFragment(page) === c.htmlWithoutParts, 'html without the parts', partsRenderer.renderFragment(page), c.htmlWithoutParts);
+  if (c.page) {
+    const site = { header: c.page.header === undefined ? null : fmt.parse(c.page.header), footer: c.page.footer === undefined ? null : fmt.parse(c.page.footer) };
+    const written = partsRenderer.renderPage(page, { ...c.page, ...site, trustRaw, parts, partsLenient: c.lenient === true });
+    if (c.pageHtml !== undefined) check(written === c.pageHtml, 'page', written, c.pageHtml);
+  }
+  // Nothing was changed in what was given.
+  check(fmt.serialize(page) === source, 'the page is written as it was read', fmt.serialize(page), source);
+  for (const [name, def] of Object.entries(parts)) check(fmt.serialize(def) === texts[name], `definition ${name} is written as it was read`, null, null);
+  check(canon([page, ...Object.values(parts)].map((d) => canon(fmt.toJSON(d)))) === canon(trees), 'the page and the definitions are as they were', null, null);
+  return errors;
+}
+
+for (const c of JSON.parse(readFileSync(join(root, 'fixtures', 'parts.json'), 'utf8'))) {
+  const errors = runPartsCase(c);
+  if (errors.length === 0) {
+    passed++;
+  } else {
+    failed++;
+    console.log(`FAIL parts.json (expanding) :: ${c.name}`);
+    for (const e of errors) console.log(`    ${e}`);
   }
 }
 console.log(`js: ${passed} passed, ${failed} failed`);

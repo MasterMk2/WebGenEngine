@@ -14,8 +14,20 @@ final class Site
     /** The site's header and footer: kept as pages, drafted and published the same way (site.md §5). */
     public const HEADER = 'part-header';
     public const FOOTER = 'part-footer';
-    /** Ids starting so are the site's own parts; only the two above exist. */
+    /**
+     * Ids starting so are the site's own parts: the two above (and each language's), and since
+     * 2026-12-11 the parts its people make (共通パーツ, nocode-plugins.md §2.6), part-<name>.
+     */
     public const PART_PREFIX = 'part-';
+    /**
+     * Names a part people make may not take: the header's and footer's (each language's too, header-…
+     * and footer-…), and the templates' kept for later (classic-theme-import.md §3.7: part-post,
+     * part-posts, part-page, part-front), so that none is made as an ordinary part before they come.
+     */
+    public const RESERVED_PARTS = ['header', 'footer', 'post', 'posts', 'page', 'front'];
+    /** A part's name, as the source writes it in <Part name> (an ident, SourceFormat::IDENT and MAX_IDENT). */
+    private const PART_NAME = '/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/D';
+    private const MAX_PART_NAME = 32;
     /**
      * The page shown for an address the site does not have (site.md §11): a page as the others, with
      * an id no page of a person's can have (part-… are the site's own, and pageIdFor never makes
@@ -193,6 +205,26 @@ final class Site
     public static function isPart(string $pageId): bool
     {
         return $pageId === self::HEADER || $pageId === self::FOOTER;
+    }
+
+    /**
+     * Whether $pageId is a part people make (nocode-plugins.md §2.6): part-<name>, the name one a
+     * source may name (<Part name>) and none of RESERVED_PARTS, nor header-… or footer-….
+     */
+    public static function isUserPart(string $pageId): bool
+    {
+        if (!str_starts_with($pageId, self::PART_PREFIX)) {
+            return false;
+        }
+        $name = substr($pageId, strlen(self::PART_PREFIX));
+        return strlen($name) <= self::MAX_PART_NAME && preg_match(self::PART_NAME, $name) === 1 && !in_array($name, self::RESERVED_PARTS, true)
+            && !str_starts_with($name, 'header-') && !str_starts_with($name, 'footer-');
+    }
+
+    /** The name of the part $pageId (part-<name>) as a source writes it. */
+    public static function partName(string $pageId): string
+    {
+        return substr($pageId, strlen(self::PART_PREFIX));
     }
 
     /** @return list<string>|null the site's languages, the main one first; null without WGE_SITE_LANGS */

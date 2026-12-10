@@ -7,8 +7,11 @@ require __DIR__ . '/SourceFormat.php';
 require __DIR__ . '/Renderer.php';
 require __DIR__ . '/Fonts.php';
 
+use WebGenEngine\Source\Document;
 use WebGenEngine\Source\EditError;
 use WebGenEngine\Source\Fonts;
+use WebGenEngine\Source\PartError;
+use WebGenEngine\Source\Parts;
 use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceError;
@@ -426,5 +429,135 @@ foreach ($files as $file) {
         }
     }
 }
+// -------------------------------------------------------------- parts (source-format.md §13)
+
+// A definition is written as a source is: a string, or a list of strings and repeats.
+function textOf(mixed $s): string
+{
+    return is_string($s) ? $s : implode('', array_map(static fn ($p): string => is_string($p) ? $p : str_repeat($p['repeat'], $p['times']), $s));
+}
+
+function placeOfProblem(?array $p): ?array
+{
+    return $p === null ? null : ['code' => $p['code'], 'line' => $p['line'], 'column' => $p['column']];
+}
+
+// A page with its parts' definitions: the definitions' rules, the page's slots, the expansion (or why
+// it is refused), the Fills noted, the HTML; and, on every case, that writing the page with its parts
+// is writing the page expanded, and that the page and the definitions are not changed.
+function runPartsCase(SourceFormat $fmt, Parts $partsApi, Renderer $renderer, array $c): array
+{
+    $errors = [];
+    $check = static function (bool $ok, string $what, mixed $actual, mixed $expected) use (&$errors): void {
+        if (!$ok) {
+            $errors[] = $what . "\n      actual:   " . canon($actual) . "\n      expected: " . canon($expected);
+        }
+    };
+    $source = textOf($c['source']);
+    $page = $fmt->parse($source);
+    $texts = array_map('textOf', $c['parts'] ?? []);
+    $parts = array_map(static fn (string $t): Document => $fmt->parse($t), $texts);
+    foreach ($parts as $name => $def) {
+        $got = placeOfProblem($partsApi->definitionProblem($def));
+        $want = $c['definitionErrors'][$name] ?? null;
+        $check(canon($got) === canon($want), "definition {$name}", $got, $want);
+    }
+    $pageGot = placeOfProblem($partsApi->pageProblem($page));
+    $check(canon($pageGot) === canon($c['pageError'] ?? null), 'page', $pageGot, $c['pageError'] ?? null);
+    if (isset($c['names'])) {
+        $check(canon($partsApi->partNames($page)) === canon($c['names']), 'names', $partsApi->partNames($page), $c['names']);
+    }
+    $trustRaw = ($c['trustRaw'] ?? false) === true;
+    $lenient = ($c['lenient'] ?? false) === true;
+    $withParts = $renderer->withParts($parts, $lenient);
+    $trees = array_map(static fn (Document $d): string => canon($fmt->toJSON($d)), [$page, ...array_values($parts)]);
+    $notices = [];
+    try {
+        $out = $partsApi->expandParts($page, $parts, $lenient, $notices);
+    } catch (PartError $e) {
+        $got = ['code' => $e->errorCode, 'line' => $e->sourceLine, 'column' => $e->sourceColumn];
+        if (isset($c['partError'])) {
+            $check(canon($got) === canon($c['partError']), 'part error', $got, $c['partError']);
+        } else {
+            $errors[] = 'unexpected error: ' . $e->getMessage();
+        }
+        // The renderer refuses it the same way.
+        try {
+            $withParts->renderFragment($page, '', $trustRaw);
+            $errors[] = 'the renderer wrote a page it cannot expand';
+        } catch (PartError $e2) {
+            if ($e2->errorCode !== $e->errorCode) {
+                throw $e2;
+            }
+        }
+        return $errors;
+    }
+    if (isset($c['partError'])) {
+        return ['expected ' . canon($c['partError']) . ' but expanded'];
+    }
+    $expanded = $fmt->serializeCanonical($out);
+    if (isset($c['expanded'])) {
+        $check($expanded === $c['expanded'], 'expanded', $expanded, $c['expanded']);
+    }
+    if (isset($c['nodes'])) {
+        $check($out->nodeCount === $c['nodes'], 'nodes', $out->nodeCount, $c['nodes']);
+    }
+    $noted = array_map(static fn (array $n): array => ['code' => $n['code'], 'slot' => $n['slot'], 'line' => $n['line'], 'column' => $n['column']], $notices);
+    $check(canon($noted) === canon($c['notices'] ?? []), 'notices', $noted, $c['notices'] ?? []);
+    // The expansion is a page as the format has it: the count it keeps, its canonical form read again.
+    $kept = recount($fmt->toJSON($out)['children']);
+    $check($out->nodeCount === $kept, 'the kept count of the expansion', $out->nodeCount, $kept);
+    $check($fmt->serialize($out) === $expanded, 'the expansion is written in the canonical form', $fmt->serialize($out), $expanded);
+    if (strlen($expanded) <= 300000) {
+        $check(canon($fmt->toJSON($fmt->parse($expanded))) === canon($fmt->toJSON($out)), 'the expansion reads back as itself', null, null);
+    }
+    $html = $withParts->renderFragment($page, '', $trustRaw);
+    if (isset($c['html'])) {
+        $check($html === $c['html'], 'html', $html, $c['html']);
+    }
+    if (!$trustRaw) {
+        $check($renderer->renderFragment($out) === $html, 'writing with the parts is writing the expansion', $renderer->renderFragment($out), $html);
+    }
+    if (isset($c['htmlWithoutParts'])) {
+        $check($renderer->renderFragment($page) === $c['htmlWithoutParts'], 'html without the parts', $renderer->renderFragment($page), $c['htmlWithoutParts']);
+    }
+    if (isset($c['page'])) {
+        $p = $c['page'];
+        $header = isset($p['header']) ? $fmt->parse($p['header']) : null;
+        $footer = isset($p['footer']) ? $fmt->parse($p['footer']) : null;
+        $written = $withParts->renderPage($page, $p['title'], $p['lang'] ?? 'ja', $p['stylesheetHref'] ?? 'style.css', $trustRaw, $p['head'] ?? [], $header, $footer);
+        if (isset($c['pageHtml'])) {
+            $check($written === $c['pageHtml'], 'page', $written, $c['pageHtml']);
+        }
+    }
+    // Nothing was changed in what was given.
+    $check($fmt->serialize($page) === $source, 'the page is written as it was read', $fmt->serialize($page), $source);
+    foreach ($parts as $name => $def) {
+        $check($fmt->serialize($def) === $texts[$name], "definition {$name} is written as it was read", null, null);
+    }
+    $after = array_map(static fn (Document $d): string => canon($fmt->toJSON($d)), [$page, ...array_values($parts)]);
+    $check($after === $trees, 'the page and the definitions are as they were', null, null);
+    return $errors;
+}
+
+$partsApi = new Parts($fmt);
+$partsRenderer = new Renderer($schema, $defaultTheme, $baseCss);
+foreach (json_decode((string) file_get_contents($root . '/fixtures/parts.json'), true, 512, JSON_THROW_ON_ERROR) as $c) {
+    try {
+        $errors = runPartsCase($fmt, $partsApi, $partsRenderer, $c);
+    } catch (Throwable $e) {
+        $errors = ['crashed: ' . get_class($e) . ': ' . $e->getMessage() . ' @' . $e->getLine()];
+    }
+    if ($errors === []) {
+        $passed++;
+    } else {
+        $failed++;
+        echo 'FAIL parts.json (expanding) :: ' . $c['name'] . "\n";
+        foreach ($errors as $e) {
+            echo "    {$e}\n";
+        }
+    }
+}
+
 echo 'php ' . PHP_VERSION . ": {$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);

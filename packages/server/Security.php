@@ -36,7 +36,7 @@ final class Security
     public const SHOW_FINDINGS = 50;
     public const SHOW_NAMES = 5;
 
-    private const STATUS = ['no-list' => 404, 'no-finding' => 404, 'no-quarantine' => 404, 'link' => 409, 'occupied' => 409, 'no-folder' => 409, 'changed' => 409, 'busy' => 409, 'unreadable' => 409, 'move-failed' => 500];
+    private const STATUS = ['no-list' => 404, 'no-finding' => 404, 'no-quarantine' => 404, 'link' => 409, 'occupied' => 409, 'no-folder' => 409, 'changed' => 409, 'busy' => 409, 'unreadable' => 409, 'stale' => 409, 'not-shown' => 409, 'move-failed' => 500, 'save-failed' => 500];
     /** A cron run that has not finished after this long was stopped on its way (a run takes seconds). */
     public const RUN_STOPPED_MS = 10 * 60_000;
 
@@ -63,8 +63,9 @@ final class Security
     }
 
     /**
-     * GET /api/security (and its summary), POST …/quarantine and …/quarantine/{id}/restore.
-     * $actor is who asks, for the record of what was moved.
+     * GET /api/security (and its summary), POST …/quarantine and …/quarantine/{id}/restore, and POST
+     * …/htaccess/accept (the lines outside a .htaccess's block taken as the admin saw them, §4.8).
+     * $actor is who asks, for the record of what was moved or accepted.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
@@ -80,6 +81,19 @@ final class Security
             return [404, ['ok' => false, 'reason' => $method === 'POST' ? 'no-list' : 'not-found']];
         }
         try {
+            if ($target === '/api/security/htaccess/accept') {
+                // The hashes of what the screen showed and of what it was compared with, never the
+                // lines: the server reads them again, and takes only a change shown whole (§4.8).
+                $in = json_decode($body, true);
+                $scope = is_array($in) ? ($in['scope'] ?? null) : null;
+                $sha = is_array($in) ? ($in['sha256'] ?? null) : null;
+                $base = is_array($in) ? ($in['base'] ?? null) : null;
+                if (!in_array($scope, ['public', 'site', 'site-configs'], true) || !is_string($sha) || preg_match('/^[0-9a-f]{64}$/D', $sha) !== 1 || !is_string($base) || preg_match('/^(?:[0-9a-f]{64})?$/D', $base) !== 1) {
+                    return [400, ['ok' => false, 'reason' => 'bad-request']];
+                }
+                $done = $this->integrity->acceptOutside($scope, $sha, $base, $actor);
+                return [$done['ok'] ? 200 : (self::STATUS[$done['reason']] ?? 409), $done];
+            }
             if ($target === '/api/security/quarantine') {
                 $id = json_decode($body, true)['id'] ?? null;
                 if (!is_string($id) || preg_match('/^' . Integrity::ID . '$/D', $id) !== 1) {
@@ -173,7 +187,7 @@ final class Security
             'second-factor' => fn (): array => $this->secondFactorItem(),
             'php' => fn (): array => self::phpItem((string) ($this->setup['phpVersion'] ?? PHP_VERSION), $now),
             'https' => fn (): array => $this->httpsItem(),
-            'site-scripts' => fn (): array => self::siteState((string) ($this->setup['siteDir'] ?? ''), $this->setup['siteHtaccess'] ?? 'auto', $this->setup['siteSkip'] ?? []),
+            'site-scripts' => fn (): array => $this->siteItem(),
             'same-origin' => fn (): array => $this->sameOriginItem(),
         ] as $id => $make) {
             $items[] = self::guarded($make, ['id' => $id, 'level' => 'alert', 'state' => 'error']);
@@ -312,14 +326,46 @@ final class Security
     }
 
     /**
+     * The site's folder (siteState()). Its block gone where it was once (the check of the files keeps
+     * that), it was taken away: an alert ("removed"), never the site's own scripts that kept it out
+     * ("skipped", a notice), and the next publish writes it again (§4.8, the review of 2026-12-11). The
+     * lines outside the block are compared by the check of the files, cron's too.
+     */
+    private function siteItem(): array
+    {
+        $mode = $this->setup['siteHtaccess'] ?? 'auto';
+        $redirects = $this->setup['redirectLines'] ?? null;
+        $item = self::siteState((string) ($this->setup['siteDir'] ?? ''), $mode, $this->setup['siteSkip'] ?? [], $redirects instanceof \Closure ? $redirects : null);
+        if ($mode !== false && in_array($item['state'], ['skipped', 'missing'], true) && $this->siteHadBlock()) {
+            $item['level'] = 'alert';
+            $item['state'] = 'removed';
+        }
+        return $item;
+    }
+
+    /**
+     * Whether the site's folder had WebGenEngine's block once (Integrity::hadBlock()): a publish then
+     * writes it again whatever scripts are there (Htaccess::ensureSite()'s $hadBlock).
+     */
+    public function siteHadBlock(): bool
+    {
+        return self::guarded(fn (): bool => $this->integrity?->hadBlock('site') ?? false, false);
+    }
+
+    /**
      * The site's folder runs no script while WebGenEngine's block is in its .htaccess (standalone.md
      * §8.2), nothing outside the block hands a file of any name to PHP, and the block is not inside a
      * section that may not hold (Integrity::outsideProblems; the site's redirects are its own). Read
      * only, and only so far: the block is written when something is published.
      *
+     * $redirects gives the old addresses' 301 lines as the database has them (Api::redirectLines,
+     * redirects.md §4): each line in the block must be one of them (else the block is changed). Asked
+     * only when the block has any. Without it, the lines are only read back.
+     *
      * @param list<string> $skip
+     * @param (\Closure(): list<array{0: string, 1: string}>)|null $redirects
      */
-    public static function siteState(string $dir, bool|string $mode, array $skip): array
+    public static function siteState(string $dir, bool|string $mode, array $skip, ?\Closure $redirects = null): array
     {
         $item = ['id' => 'site-scripts', 'mode' => $mode === true ? 'always' : ($mode === false ? 'never' : 'auto')];
         if ($mode === false) {
@@ -337,7 +383,7 @@ final class Security
         }
         $block = Integrity::block($text);
         if ($block !== null) {
-            if (!self::siteBlockIsOurs($block)) {
+            if (!self::siteBlockIsOurs($block, $redirects)) {
                 return $item + ['level' => 'alert', 'state' => 'changed'];
             }
             $outside = Integrity::outsideProblems($text, false);
@@ -362,17 +408,37 @@ final class Security
      * not found, or the one it wrote before nosniff (2026-12-10), which the next publish writes again
      * (standalone.md §8.2): its scripts are refused all the same. With the old addresses it sends on
      * (redirects.md §4), read back and written again: a line not as WebGenEngine writes it (another
-     * site's address, a pattern of its own) makes the block another.
+     * site's address, a pattern of its own) makes the block another. And with $redirects (the
+     * database's), each of those lines must be one the database has: a line of the same form added by
+     * whoever can write the .htaccess makes the block another too. A line the database has that the
+     * block lacks (added since the block was last written, as an import may) is not a change; the
+     * next publish writes it.
      */
-    private static function siteBlockIsOurs(string $block): bool
+    private static function siteBlockIsOurs(string $block, ?\Closure $redirects = null): bool
     {
         $notFound = preg_match('/^ErrorDocument 404 (\S+)$/m', $block, $m) === 1 ? $m[1] : null;
+        $lines = Htaccess::redirectsIn($block);
         try {
-            $ours = (string) Integrity::block(Htaccess::site($notFound, Htaccess::redirectsIn($block)));
-            return $block === $ours || $block === str_replace(Htaccess::SITE_NOSNIFF, '', $ours);
+            $ours = (string) Integrity::block(Htaccess::site($notFound, $lines));
         } catch (\InvalidArgumentException) {
             return false;
         }
+        if ($block !== $ours && $block !== str_replace(Htaccess::SITE_NOSNIFF, '', $ours)) {
+            return false;
+        }
+        if ($redirects === null || $lines === []) {
+            return true;
+        }
+        $known = [];
+        foreach ($redirects() as $r) {
+            $known[$r[0] . "\0" . $r[1]] = true;
+        }
+        foreach ($lines as [$from, $to]) {
+            if (!isset($known[$from . "\0" . $to])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // The editor and the site apart (the advised way), or on one origin; there, whether the operator let
@@ -429,7 +495,7 @@ final class Security
     {
         return match ($f['kind']) {
             'list-missing', 'list-broken' => 0,
-            'changed', 'missing', 'link', 'settings', 'outside', 'special', 'unreadable', 'incomplete' => 1,
+            'changed', 'missing', 'link', 'settings', 'outside', 'outside-changed', 'outside-unchecked', 'configs-changed', 'site-missing', 'special', 'unreadable', 'incomplete' => 1,
             'unknown' => ($f['what'] ?? '') === 'other' ? 3 : 2,
             default => 4,
         };
