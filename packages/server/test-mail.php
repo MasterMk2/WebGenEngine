@@ -368,7 +368,8 @@ foreach (['greeting' => 'no greeting', 'handshake' => 'STARTTLS taken, then no T
     $took = microtime(true) - $t0;
     // At most 3 s by design; 6 s leaves room for a busy machine, and is well before the fake server's 8 s.
     check(in_array($sent, ['smtp-timeout', 'smtp-tls'], true) && ($silent !== 'handshake' || $sent === 'smtp-tls') && ($silent === 'handshake' || $sent === 'smtp-timeout') && $took < 6.0, sprintf('%s: given up after %.1f s (%s)', $what, $took, json_encode($sent)));
-    heard($fake, 10);
+    // What it heard is not looked at: ended now, not waited for to the end of its 8 s.
+    heard($fake, 0.1);
 }
 $logged();
 // The contact forms' test mail through SMTP says why, in words (mail.md §16.4).

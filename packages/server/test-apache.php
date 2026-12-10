@@ -220,13 +220,13 @@ function cli(array $args, string $stdin = ''): array
     return [proc_close($proc), $out];
 }
 
-// A setting of a layout's settings.php, changed as the operator would. OPcache looks at a file
-// again every 2 seconds (opcache.revalidate_freq), so the change is waited for.
+// A setting of a layout's settings.php, changed as the operator would. Seen by the next request:
+// OPcache looks at a file again at every request here (opcache.revalidate_freq = 0, test-apache.sh),
+// not every 2 seconds as servers have it.
 function setSetting(string $file, string $from, string $to): void
 {
     $text = (string) file_get_contents($file);
     file_put_contents($file, str_replace($from, $to, $text));
-    sleep(3);
 }
 $page = "<Section>\n  <Heading level=\"1\">合成の祭へようこそ</Heading>\n</Section>\n";
 
@@ -960,14 +960,12 @@ foreach ([['GET', "{$d}/"], ['GET', "{$d}/editor/"], ['GET', "{$d}/editor/nope.h
 }
 check($noStore === [], 'D: every answer of PHP through Apache is never kept by a cache: missing ' . json_encode($noStore));
 rename("{$homeDirD}/packages/server/Mail.php", "{$homeDirD}/packages/server/Mail.php.away");
-sleep(3);
 [$status, $headers, $body] = http('GET', "{$d}/api/ping");
 rename("{$homeDirD}/packages/server/Mail.php.away", "{$homeDirD}/packages/server/Mail.php");
 check($status === 500 && ($headers['cache-control'] ?? '') === 'no-store, private' && !str_contains($body, '/var/www'), "D: an error nothing catches: PHP's 500, never kept by a cache, naming no path ({$status} " . ($headers['cache-control'] ?? 'none') . ')');
 rename("{$homeDirD}/packages/server/standalone-entry.php", "{$homeDirD}/packages/server/standalone-entry.php.away");
 [$status, $headers, $body] = http('GET', "{$d}/api/ping");
 rename("{$homeDirD}/packages/server/standalone-entry.php.away", "{$homeDirD}/packages/server/standalone-entry.php");
-sleep(3);
 check($status === 503 && trim($body) === 'not configured' && ($headers['cache-control'] ?? '') === 'no-store, private', "D: index.php without the program: 503, never kept by a cache ({$status})");
 [$status] = http('GET', "{$d}/api/ping");
 check($status === 401, "D: and back ({$status})");
