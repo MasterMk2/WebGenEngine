@@ -289,6 +289,26 @@ button.danger { color: var(--danger); }
 .align-choices input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; }
 .align-choices label { overflow-wrap: anywhere; }
 .align-choices label .note { display: block; margin: 2px 0 0; }
+/* The site's own parts (nocode-plugins.md §3): the window that saves one, a Part's settings, the list. */
+.parts-dialog { width: min(34em, calc(100vw - 32px)); }
+.parts-form { display: grid; gap: 8px; }
+.parts-form .field { grid-template-columns: minmax(0, 1fr); gap: 4px; margin-bottom: 0; }
+.parts-form .field label { color: inherit; font-weight: 600; }
+.parts-form input[type="text"] { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; font: inherit; }
+.parts-name-more summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }
+.parts-name-more summary code { color: inherit; }
+.parts-slots-head { margin: 4px 0 0; font-weight: 600; }
+.parts-form .problem:empty { display: none; }
+.parts-form .problem { margin: 0; color: var(--danger); }
+.parts-form .align-actions { display: flex; gap: 8px; }
+.part-name { margin: 0 0 8px; overflow-wrap: anywhere; }
+.part-slot { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); }
+.part-slot p { margin: 0; }
+.part-slot-now { overflow-wrap: anywhere; }
+.part-slot > button { justify-self: start; }
+.part-save { display: grid; gap: 4px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.part-save > button { justify-self: start; }
+.parts-sub { margin: 16px 0 4px; font-size: 14px; }
 .align-dialog iframe { display: block; width: 100%; height: min(50vh, 420px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .align-diff { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .align-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "name": "合成の商店",
+  "tagline": "",
+  "home": "https://shop.example.com",
+  "siteurl": "https://shop.example.com",
+  "front": {
+    "show": "page",
+    "page": {
+      "id": 5,
+      "title": "トップ",
+      "url": "https://shop.example.com/"
+    }
+  },
+  "postsPerPage": 10,
+  "theme": {
+    "name": "Sample Hostile",
+    "stylesheet": "sample-hostile",
+    "block": false
+  },
+  "pages": {
+    "front": {
+      "id": 5,
+      "title": "トップ",
+      "url": "https://shop.example.com/"
+    }
+  }
+}

@@ -42,6 +42,8 @@ const NAMES = {
   ...FORM_NAMES,
   // A divider, a quotation and a disclosure (rendering.md §7.17).
   Divider: '区切り線', Quote: '引用', Details: '折りたたみ',
+  // The site's own parts (source-format.md §13).
+  Part: '共通パーツ', Fill: '差し込み口',
 };
 const ATTRS = {
   padding: '上下の余白', background: '背景色', width: 'コンテンツの幅', direction: '並べる向き', align: '揃え', justify: '並べる位置',
@@ -109,6 +111,11 @@ const mediaUi = await import('./media-library.mjs').catch(() => null);
 // The layout check (docs/design/align.md §3): a module of its own, loaded the same way; without it the
 // toolbar's button stays hidden.
 const alignUi = await import('./align-core.mjs').catch(() => null);
+// The site's own parts (docs/design/nocode-plugins.md §3): modules of their own, loaded the same way;
+// without them a Part draws nothing in the preview, as before.
+const partsUi = await Promise.all([import('./parts-core.mjs'), import('./parts-ui.mjs'), import('../source/js/parts.mjs')])
+  .then(([core, ui, { createParts }]) => ({ core, ui, parts: createParts(schema) }))
+  .catch(() => null);
 const TEMPLATES = {
   Section: { type: 'Section', props: { padding: 'lg' }, children: [] },
   Stack: { type: 'Stack', props: { gap: 'md' }, children: [] },
@@ -196,6 +203,11 @@ const PREVIEW_CSS = `
 [data-wge-part] { position: relative; }
 [data-wge-part] > * { opacity: 0.55; }
 [data-wge-part]::after { content: attr(data-wge-part); position: absolute; top: 4px; right: 6px; padding: 1px 6px; border-radius: 4px; background: #5f6368; color: #fff; font: 11px/1.6 system-ui, sans-serif; }
+/* A Part in the page (nocode-plugins.md §3.1): its part drawn with a dashed line around, its slots
+   written in where they are. One that cannot be drawn is a frame with why. */
+[data-wge-part-at] { outline: 1px dashed #7b8794; outline-offset: 3px; }
+[data-wge-part-at] [data-wge-slot], [data-wge-part-at][data-wge-slot] { cursor: text; }
+.wge-edit-part { color: #8a1c1c; }
 /* Room above the first block for the toolbar of the selected block (placeBlockbar): the toolbar
    is about 35px tall and stands 6px off, 4px from the edge. A section at the very top needs it all. */
 body { padding-top: 48px; }
@@ -251,8 +263,13 @@ const kindOf = (node) => (node.type === 'document' ? 'container' : components.ge
 const axisOf = (node) => (node.type === 'Grid' || node.type === 'Row' || (node.type === 'Stack' && node.props.direction === 'horizontal') ? 'flow' : 'vertical');
 const range = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
 // A block's own children in the preview: a table's rows stand in the <tbody> the renderer writes,
-// and a quotation's paragraphs in the <blockquote> of its <figure> when it has a source.
-const childBlocks = (el) => [...(el.matches('table') && el.tBodies[0] ? el.tBodies[0] : el.matches('figure') ? el.querySelector(':scope > blockquote') ?? el : el).children].filter((c) => c.matches('[data-wge-path]'));
+// and a quotation's paragraphs in the <blockquote> of its <figure> when it has a source. A Part drawn
+// as several blocks (its part's) has its path on each: it counts once, by its first.
+const childBlocks = (el) => {
+  const seen = new Set();
+  return [...(el.matches('table') && el.tBodies[0] ? el.tBodies[0] : el.matches('figure') ? el.querySelector(':scope > blockquote') ?? el : el).children]
+    .filter((c) => c.matches('[data-wge-path]') && !seen.has(c.dataset.wgePath) && seen.add(c.dataset.wgePath));
+};
 
 // `actions` ({ label, run } or a list of them) adds buttons after the message, such as "元に戻す".
 function status(message, tone = '', actions = []) {
@@ -387,7 +404,16 @@ function render() {
   frameWrap.classList.toggle('stale', Boolean(state.sourceError));
   previewScroll = frame.contentWindow?.scrollY ?? previewScroll;
   // Inert: an embed or Html in the header or footer is a frame here, never loaded (rendering.md §7.2).
-  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${renderer.renderFragment(doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel(), embedLabel })}</${tag}>` : '');
+  // A Part in them is drawn as the site has it (lenient, as the server writes them); one that cannot
+  // be leaves the header or footer out of the preview rather than the page.
+  const around = (doc) => {
+    try {
+      return renderer.renderFragment(doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel(), embedLabel, ...(partsRead ? { parts: partDefs, partsLenient: true } : {}) });
+    } catch {
+      return '';
+    }
+  };
+  const part = (tag, cls, doc, label) => (doc ? `<${tag} class="${cls}" data-wge-part="${label}">\n${around(doc)}</${tag}>` : '');
   // A page in another language is previewed in it, with that language's parts, or the main ones
   // until its own are published (i18n.md §5).
   const list = siteMode ? 'ページ' : '記事';
@@ -401,7 +427,7 @@ function render() {
     `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     '<main class="wge-page" data-wge-path="">',
-    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel }),
+    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel, ...(partsRead ? { parts: partDefs, partLabel } : {}) }),
     '</main>',
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     '</body></html>',
@@ -416,6 +442,42 @@ function render() {
 // The site's published header and footer, drawn around a page in the preview as every page
 // carries them (site.md §5). Read once when the editor opens; none for the parts themselves.
 let siteParts = { header: null, footer: null, headerLang: null, footerLang: null };
+
+// The site's own parts (nocode-plugins.md §3): their rows by name (parts-core.mjs userPartsFrom), and
+// the published ones' definitions, which the preview draws each Part with. Read with the header and
+// footer, and again after a part is saved here.
+let partRows = new Map();
+let partDefs = new Map();
+// Whether making parts is offered here (parts-core.mjs partsOffered), and whether the page open is one.
+let partsOn = false;
+let userPartOpen = false;
+const partLabelOf = (name) => partRows.get(name)?.label ?? name;
+// The words in the frame of a Part that cannot be drawn.
+function partLabel(name, code) {
+  const row = partRows.get(name);
+  const why = code === 'part-missing' ? (row && !row.published ? 'まだ公開していません。公開すると、ここに表示されます' : 'ありません（削除されたか、名前が違います）。このままでは公開できません')
+    : code === 'part-fill' ? '差し込み口に入れられない内容があります。選んで、右の「元の内容に戻す」で戻してください'
+      : code === 'part-too-large' ? '大きすぎて表示できません' : '使えません（共通パーツの中身を確認してください）';
+  return `共通パーツ「${partLabelOf(name)}」：${why}`;
+}
+// Until the list is read, the preview is drawn without parts (a Part draws nothing, as before): never
+// "no such part" for one that is there.
+let partsRead = false;
+function readUserParts(res) {
+  if (!partsUi || res?.ok !== true) return;
+  partsRead = true;
+  partRows = partsUi.core.userPartsFrom(res);
+  partDefs = new Map();
+  for (const [name, row] of partRows) {
+    if (!row.published || row.source === null) continue;
+    try {
+      partDefs.set(name, sf.parse(row.source));
+    } catch {
+      // Not read here: drawn as a frame, and refused when published, as the server would.
+    }
+  }
+  partsOn = siteMode && serverMode && !userPartOpen && partsUi.core.partsOffered(ping, res);
+}
 
 // The list of pages, read once when the editor opens (the parts and a translation's original).
 const siteList = () => fetch('../api/pages', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
@@ -444,6 +506,13 @@ const partSource = (res, id) => {
 
 async function loadSiteParts() {
   const res = await siteList();
+  readUserParts(res);
+  // A part's own page is drawn alone: it goes where pages put it, with their header and footer.
+  if (userPartOpen) {
+    propsKey = null;
+    if (!state.editing) render();
+    return;
+  }
   const of = (id) => {
     const source = partSource(res, id);
     if (source === null) return null;
@@ -464,7 +533,10 @@ async function loadSiteParts() {
   siteParts = { header, footer, headerLang, footerLang };
   if (translationOf) showOriginal(res);
   // Never while writing: rendering would drop what is being typed. The next render draws them.
-  if ((siteParts.header || siteParts.footer) && !state.editing) render();
+  // The panel offers to save a block as a part once the list says it may (propsKey: drawn again).
+  propsKey = null;
+  if ((siteParts.header || siteParts.footer || partRows.size > 0) && !state.editing) render();
+  else if (!state.editing) renderProps();
 }
 
 // The line under the toolbar of a translation (i18n.md §8): its original, opened by its title, and
@@ -586,7 +658,8 @@ function dropTarget(from, point) {
     if (!el.matches('[data-wge-path]')) return false;
     const path = parsePath(el.dataset.wgePath);
     const node = nodeAt(state.doc, path);
-    if (!node || kindOf(node) !== 'container' || isPrefix(from, path)) return false;
+    // A Part holds its Fills only: nothing is dropped or added in it (its part's blocks are not the page's).
+    if (!node || kindOf(node) !== 'container' || node.type === 'Part' || isPrefix(from, path)) return false;
     // A dragged block goes only where it may stand (a cell in a row, a row in a table).
     if (from !== NO_SOURCE && !placeable(node.type, nodeAt(state.doc, from)?.type)) return false;
     if (path.length === 0) return true;
@@ -659,6 +732,18 @@ overlay.addEventListener('pointerdown', (e) => {
   const point = overlayPoint(e);
   const path = hitPath(point);
   const node = path && nodeAt(state.doc, path);
+  // A slot of words in a Part is written where it is clicked too (nocode-plugins.md §3.1): what is
+  // typed goes in the Part's Fill when the writing ends.
+  const slot = node?.type === 'Part' ? textSlotAt(path, previewDoc()?.elementFromPoint(point.x, point.y)) : null;
+  if (slot) {
+    e.preventDefault();
+    selectSlot(path, slot, point, { holdOverlay: true });
+    if (state.editing) {
+      pointer = { textSelect: true, id: e.pointerId };
+      overlay.setPointerCapture(e.pointerId);
+    }
+    return;
+  }
   // Text is written where it is clicked (U1, plan A): the caret goes down at once and a
   // drag selects text. Text blocks move only by the handle of the block toolbar.
   if (node && kindOf(node) === 'text') {
@@ -770,6 +855,126 @@ function select(path, point = null, opts = {}) {
   if (node && kindOf(node) === 'text') startEditing(state.selected, point, opts);
 }
 
+// ------------------------------------------------- writing in a part's slots (nocode-plugins.md §3.1)
+// A Part's slot of words (a heading, words, a button's words) is written in the preview like a text
+// block; the Part stays selected. When the writing ends, what was typed goes in the Part's Fill for the
+// slot, and only when it differs from what it showed: a slot pressed and left as it was gets no Fill,
+// so the part's own words stay its own and a change of the part reaches the page.
+
+// The slots of a Part's part, from its published definition ([] when it has none here).
+function partSlots(part) {
+  const def = partsUi && part?.type === 'Part' ? partDefs.get(part.props.name) : null;
+  return def ? partsUi.core.slotsOf(sf.toJSON(def).children) : [];
+}
+
+// The slot of words of the Part at `path` that `target` (an element in the preview) is in, or null.
+function textSlotAt(path, target) {
+  const at = target?.closest?.('[data-wge-slot]');
+  if (!at || at.closest('[data-wge-part-at]')?.dataset.wgePartAt !== pathKey(path)) return null;
+  const slot = partSlots(nodeAt(state.doc, path)).find((s) => s.name === at.dataset.wgeSlot);
+  return slot && kindOf({ type: slot.type }) === 'text' ? slot : null;
+}
+
+// The element of a Part's slot in the preview now.
+function slotElement(path, name) {
+  const key = pathKey(path);
+  return [...(previewDoc()?.querySelectorAll(`[data-wge-part-at="${key}"]`) ?? [])]
+    .map((top) => (top.dataset.wgeSlot === name ? top : top.querySelector(`[data-wge-slot="${CSS.escape(name)}"]`)))
+    .find(Boolean) ?? null;
+}
+
+function selectSlot(path, slot, point, opts = {}) {
+  state.selected = path;
+  renderProps();
+  renderBackdrop(true);
+  drawOverlay();
+  const el = slotElement(path, slot.name);
+  if (el) startEditing(path, point, { ...opts, el, slot });
+}
+
+// Ends writing in a slot: what was typed, read as the slot's kind reads it, goes in the Part's Fill.
+function finishSlotEditing(ed) {
+  const core = partsUi.core;
+  const part = nodeAt(state.doc, ed.path);
+  const name = part?.type === 'Part' ? part.props.name : null;
+  const source = name !== null ? partRows.get(name)?.source : null;
+  if (typeof source !== 'string') {
+    render();
+    return 'changed';
+  }
+  // The words as the part's own slot would take them: set there, in a copy of its definition.
+  const asSlot = (list) => {
+    const probe = sf.parse(source);
+    sf.edit.setInline(probe, ed.slot.path, list);
+    return sf.toJSON(nodeAt(probe, ed.slot.path)).children ?? [];
+  };
+  const json = sf.toJSON(part);
+  const own = sf.toJSON(nodeAt(sf.parse(source), ed.slot.path)).children ?? [];
+  const i = core.fillIndex(json, ed.slot.name);
+  let list;
+  let now;
+  try {
+    now = i >= 0 && json.children[i].children.length > 0 ? asSlot(json.children[i].children) : own;
+    list = asSlot(inlineFromDom(ed.el));
+  } catch (e) {
+    status(e instanceof EditError ? `共通パーツの「${ed.slot.name}」には、この内容を入れられません（${describeError(e)}）` : describeError(e), 'error');
+    render();
+    return 'changed';
+  }
+  const op = core.slotWrite(json, ed.slot.name, list, now, own);
+  if (op.op === 'none') {
+    showSaveState(restingSaveState());
+    drawOverlay();
+    return 'same';
+  }
+  const ok = apply((doc) => {
+    if (op.op === 'add') sf.edit.insert(doc, ed.path, op.index, { type: 'Fill', props: { slot: ed.slot.name }, children: op.children });
+    else sf.edit.setInline(doc, [...ed.path, op.index], op.children);
+  }, ed.path);
+  if (!ok) render();
+  return 'changed';
+}
+
+// A Fill's attribute (a picture's address and words, a button's link): set on the slot's Fill, made
+// when the Part has none for it. An empty value takes it off.
+function setFill(path, slot, attr, value) {
+  const part = nodeAt(state.doc, path);
+  const i = partsUi.core.fillIndex(sf.toJSON(part), slot);
+  const v = value === '' ? null : value;
+  return apply((doc) => {
+    if (i >= 0) sf.edit.setProp(doc, [...path, i], attr, v);
+    else if (v !== null) sf.edit.insert(doc, path, part.children.length, { type: 'Fill', props: { slot, [attr]: v }, children: [] });
+  }, path);
+}
+
+// 元の内容に戻す: the slot's Fill made empty again, as the Part was put in (its words and attributes go).
+function revertFill(path, slot) {
+  const i = partsUi.core.fillIndex(sf.toJSON(nodeAt(state.doc, path)), slot);
+  if (i < 0) return;
+  if (apply((doc) => {
+    sf.edit.remove(doc, [...path, i]);
+    sf.edit.insert(doc, path, i, { type: 'Fill', props: { slot }, children: [] });
+  }, path)) status('差し込み口を、共通パーツの内容に戻しました', 'ok', { label: '元に戻す', run: undo });
+}
+
+// 切り離す: the Part replaced by its part's blocks as they show here, which the page then has as its
+// own (a change of the part no longer reaches them). Its comments are left out.
+function detachPart(path) {
+  const part = nodeAt(state.doc, path);
+  let blocks;
+  try {
+    blocks = partsUi.parts.expand({ type: 'document', children: [part] }, partDefs).doc.children.filter((n) => n.type !== 'comment').map((n) => sf.toJSON(n));
+  } catch (e) {
+    status(`共通パーツを切り離せませんでした。${e.message ?? ''}`, 'error');
+    return;
+  }
+  const parent = path.slice(0, -1);
+  if (apply((doc) => {
+    sf.edit.remove(doc, path);
+    blocks.forEach((b, k) => sf.edit.insert(doc, parent, path.at(-1) + k, b));
+  }, blocks.length > 0 ? path : null)) status(`共通パーツ「${partLabelOf(part.props.name)}」を切り離しました。このページの分は、ふつうの部品として変更できます`, 'ok', { label: '元に戻す', run: undo });
+}
+
 // Selects a block without starting to write in it (the trail, Esc, the source caret).
 function selectOnly(path) {
   state.selected = path && path.length > 0 ? path : null;
@@ -801,10 +1006,11 @@ function caretRange(d, { x, y }) {
 // to the start when `atStart` (the second half of a paragraph split by Enter), or the
 // whole text is selected when `selectAll` (a block just added, so typing replaces it).
 // `holdOverlay` keeps the overlay catching the pointer until the button is released.
-function startEditing(path, point, { atStart = false, selectAll = false, holdOverlay = false } = {}) {
-  const el = elementFor(path);
+// A Part's slot (`slot`, its element `el`) is written in the same way (finishSlotEditing).
+function startEditing(path, point, { atStart = false, selectAll = false, holdOverlay = false, el: slotEl = null, slot = null } = {}) {
+  const el = slotEl ?? elementFor(path);
   if (!el || state.sourceError) return;
-  state.editing = { path, el, composing: false };
+  state.editing = { path, el, composing: false, slot };
   state.insertAt = null;
   el.contentEditable = 'true';
   if (!holdOverlay) overlay.classList.add('editing');
@@ -838,6 +1044,7 @@ function stopEditing() {
 function finishEditing() {
   if (!state.editing) return 'same';
   const ed = stopEditing();
+  if (ed.slot) return finishSlotEditing(ed);
   const node = nodeAt(state.doc, ed.path);
   const list = inlineFromDom(ed.el);
   // An item left empty goes too, and its list when nothing else is left in it (rendering.md §7.16).
@@ -1182,6 +1389,10 @@ function openLinkBox() {
   const ed = state.editing;
   if (!ed) {
     status('リンクにする文字を、プレビューで選んでから押してください（Ctrl+K でも付けられます）', 'error');
+    return;
+  }
+  if (ed.slot) {
+    status('共通パーツの差し込み口の文字には、リンクを付けられません。リンクが要るときは、共通パーツを「切り離す」か、共通パーツを編集します', 'error');
     return;
   }
   const node = nodeAt(state.doc, ed.path);
@@ -1564,9 +1775,12 @@ function watchPreview(d) {
     const hit = e.target.closest?.('[data-wge-path]');
     const path = hit ? parsePath(hit.dataset.wgePath) : null;
     const point = { x: e.clientX, y: e.clientY };
+    // Another slot of a Part (or the same Part's): written in next, as a text block would be.
+    const slot = path && nodeAt(state.doc, path)?.type === 'Part' ? textSlotAt(path, e.target) : null;
+    const pick = () => (slot ? selectSlot(path, slot, point) : select(path, point));
     const result = finishEditing();
-    if (result === 'same') select(path, point);
-    else if (result === 'changed') afterLoad = () => select(path, point);
+    if (result === 'same') pick();
+    else if (result === 'changed') afterLoad = pick;
     else afterLoad = () => select(null);
   }, true);
   d.defaultView.addEventListener('scroll', () => drawOverlay());
@@ -1835,6 +2049,12 @@ function menuItems(parentType) {
     for (const type of dataTypes) items.push({ key: `Collection:${type.id}`, name: 'Collection', label: `データ一覧（${type.label}）`, run: () => insertBlock('Collection', type) });
   }
   if (siteLangs.length > 1 && placeable(parentType, 'LangSwitch')) items.push({ key: 'LangSwitch', name: 'LangSwitch', label: NAMES.LangSwitch, run: () => insertBlock('LangSwitch') });
+  // The site's published parts (nocode-plugins.md §3.1), in a group of their own; never in a part.
+  if (partsUi && !userPartOpen && placeable(parentType, 'Part')) {
+    for (const row of partRows.values()) {
+      if (partDefs.has(row.name)) items.push({ key: `Part:${row.name}`, name: 'Part', label: row.label, keywords: `きょうつうぱーつ 共通 ${row.name}`, group: 'parts', run: () => insertBlock('Part', null, row) });
+    }
+  }
   return items;
 }
 
@@ -1902,11 +2122,20 @@ function closeInsertMenu() {
   menuTarget = null;
 }
 
-function insertBlock(name, dataType = null) {
+function insertBlock(name, dataType = null, partRow = null) {
   if (name === 'Video') return openVideoForm();
   let target = menuTarget;
   closeInsertMenu();
   if (!target) return;
+  // A part: its Part and an empty Fill for each slot, so that the source shows what may change here.
+  if (name === 'Part') {
+    const at = [...target.parent, target.index];
+    const slots = partSlots({ type: 'Part', props: { name: partRow.name } });
+    if (apply((doc) => sf.edit.insert(doc, target.parent, target.index, partsUi.core.partNode(partRow.name, slots)), at)) {
+      status(`共通パーツ「${partRow.label}」を追加しました。${slots.length > 0 ? '見出しや文章はクリックして、このページ用に書き換えられます' : 'このページで変えられるところはありません'}`, 'ok');
+    }
+    return;
+  }
   // A pattern is a section of its own (patterns.md §1): asked for in a section, it goes after the page's
   // block it was asked in, not into it (a section in a section would have its room twice).
   const pattern = insertUi?.patterns.isPattern(name) ?? false;
@@ -2626,7 +2855,9 @@ function renderProps() {
   // Rebuilding an unchanged panel would remove the control under that click.
   // A form's or a field's name may clash, or stop following its words, by edits elsewhere.
   const named = node?.type === 'Form' || node?.type === 'Field' ? [freeName(state.doc, path), nameFollows(node, path)] : null;
-  const key = JSON.stringify([path, node?.type, node?.props, sourceShown(), named]);
+  // A Part's panel shows its Fills and its part's state, which change without its own attributes.
+  const part = node?.type === 'Part' ? [sf.toJSON(node).children, partRows.get(node.props.name) ?? null, partDefs.has(node.props.name)] : null;
+  const key = JSON.stringify([path, node?.type, node?.props, sourceShown(), named, part, partsOn]);
   if (key === propsKey) return;
   propsKey = key;
   panel.replaceChildren();
@@ -2650,6 +2881,42 @@ function renderProps() {
     h.append(code);
   }
   panel.append(h);
+
+  // A Part (nocode-plugins.md §3.1): its part, its slots, and the ways to the part and out of it.
+  if (node.type === 'Part') {
+    if (!partsUi) return;
+    panel.append(...partsUi.ui.partPanel({
+      sf,
+      node: sf.toJSON(node),
+      path,
+      row: partRows.get(node.props.name) ?? null,
+      def: partDefs.get(node.props.name) ?? null,
+      field,
+      button,
+      linkPicker: ({ id, value, onChange }) => {
+        if (linkChoicesNow) {
+          const picker = linkPicker({ id: `f-${id}`, value, choices: linkChoicesNow, onChange });
+          return field('リンク先', id, picker.el, picker.labelled);
+        }
+        const input = Object.assign(document.createElement('input'), { type: 'text', value, id });
+        input.addEventListener('change', () => onChange(input.value.trim()));
+        return field('リンク先', id, input);
+      },
+      chooseImage: async (slot, current, opener) => {
+        if (!mediaUi) return;
+        const chosen = await mediaUi.chooseMedia({ kind: 'image', current, opener });
+        if (chosen) setFill(path, slot, 'src', chosen.src);
+      },
+      setFill: (slot, attr, value) => setFill(path, slot, attr, value),
+      revertFill: (slot) => revertFill(path, slot),
+      removeFill: (i) => apply((doc) => sf.edit.remove(doc, [...path, i]), path),
+      detach: () => detachPart(path),
+      openPart: () => {
+        location.href = `index.html#p=${partsUi.core.partIdOf(node.props.name)}`;
+      },
+    }));
+    return;
+  }
 
   for (const attr of comp.attributes) {
     // A part's slot (source-format.md §13) is set where a part is made, not here: hidden until that
@@ -2774,6 +3041,38 @@ function renderProps() {
     note.className = 'note';
     note.textContent = 'HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。';
     panel.append(note);
+  }
+  // The block saved as one of the site's parts (nocode-plugins.md §3.1), to be put on other pages too:
+  // a block that may stand on its own (no "parents": not a row, a cell, an item…) where a Part may.
+  if (partsOn && !comp.parents && placeable(nodeAt(state.doc, path.slice(0, -1)).type, 'Part')) {
+    const wrap = document.createElement('div');
+    wrap.className = 'part-save';
+    // Read as pressed: the panel is not drawn again for a change inside the block (its words, undo).
+    const save = button('共通パーツとして保存…', (e) => {
+      const at = state.selected;
+      const now = at && nodeAt(state.doc, at);
+      if (!now) return;
+      partsUi.ui.openSaveDialog({
+        sf, parts: partsUi.parts, node: sf.toJSON(now), path: at, rows: partRows, postJson, apply, status, undo, reload: loadSiteParts, opener: e.currentTarget,
+        canPublish: () => !Array.isArray(currentAccount()?.can) || currentAccount().can.includes('publish'),
+        // The Part put in place of the block, tried on a copy of the page before anything is made.
+        canReplace: (part) => {
+          try {
+            const probe = sf.parse(state.source);
+            sf.edit.remove(probe, at);
+            sf.edit.insert(probe, at.slice(0, -1), at.at(-1), part);
+            return null;
+          } catch (err) {
+            return describeError(err);
+          }
+        },
+      });
+    });
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = '選んだまとまりを、ほかのページにも置ける共通パーツにします。直すと、置いたすべてのページに反映されます。';
+    wrap.append(save, note);
+    panel.append(wrap);
   }
 }
 
@@ -3156,7 +3455,42 @@ async function saveSiteMeta() {
   status(moving ? `保存しました。次に公開すると、アドレスが ${addressShown(path)} に変わります` : saving.publishedSource !== null ? 'タイトル・アドレス・説明文を保存しました。公開中のページにも反映されています' : 'タイトル・アドレス・説明文を保存しました', 'ok');
 }
 
+// A part's own page (nocode-plugins.md §3.2): its name to show, in the title's field; no address, date
+// nor description (it is no page of the site on its own).
+let partMetaNow = null;
+function showPartMeta(meta) {
+  partMetaNow = typeof meta?.label === 'string' ? meta : { label: partsUi.core.partNameOf(pageId), slots: [] };
+  $('page-name').hidden = true;
+  $('page-meta').hidden = false;
+  document.querySelector('label[for="page-title"]').textContent = '共通パーツの名前';
+  Object.assign($('page-title'), { value: partMetaNow.label, maxLength: 40, title: '共通パーツの名前（ページ一覧と、追加するときのメニューに表示されます）' });
+  $('page-date').hidden = true;
+  $('page-address').hidden = true;
+  $('page-description-open').hidden = true;
+  document.title = `${partMetaNow.label} – 共通パーツ – エディタ`;
+}
+
+async function savePartMeta() {
+  const label = $('page-title').value.trim();
+  if (!partsUi.core.labelOk(label)) {
+    status('共通パーツの名前は、1 行・40 文字以内で入力してください', 'error');
+    return;
+  }
+  const res = await postJson(`../api/pages/${pageId}/meta`, { label, slots: partMetaNow.slots });
+  if (!res.ok) {
+    status(serverMessage(res, '共通パーツの名前を保存できませんでした'), 'error');
+    return;
+  }
+  partMetaNow = res.meta ?? { label, slots: partMetaNow.slots };
+  document.title = `${label} – 共通パーツ – エディタ`;
+  status('共通パーツの名前を保存しました', 'ok');
+}
+
 async function saveMeta() {
+  if (userPartOpen) {
+    await savePartMeta();
+    return;
+  }
   if (siteMode && !postInSite) {
     await saveSiteMeta();
     return;
@@ -3361,7 +3695,22 @@ function replaceSource(source) {
 // where pages go to a site or a blog; the editor alone and its sample page keep their samples.
 function placeholdersLeft() {
   if (!insertUi || !serverMode || !(siteMode || ping?.blog === true)) return [];
-  return insertUi.patterns.placeholdersIn(state.doc);
+  // A part's own page may keep a sample photo: each page that puts it changes it in its slot
+  // (nocode-plugins.md §2.4). A page is looked at with its Parts as they show, each found at its Part.
+  if (userPartOpen) return [];
+  const left = insertUi.patterns.placeholdersIn(state.doc);
+  if (!partsUi) return left;
+  state.doc.children.forEach(function look(n, i, _, at = [i]) {
+    if (n.type === 'Part') {
+      try {
+        const shown = partsUi.parts.expand({ type: 'document', children: [n] }, partDefs).doc;
+        for (const p of insertUi.patterns.placeholdersIn(shown)) left.push({ ...p, path: at });
+      } catch {
+        // Refused at its publish with its own words.
+      }
+    } else (n.children ?? []).forEach((c, k) => look(c, k, null, [...at, k]));
+  });
+  return left;
 }
 
 // Says why it does not go on (`what`: 公開, 予約, 公開を依頼) with a way to the first one; true when it stopped.
@@ -3398,6 +3747,9 @@ async function publish() {
     return;
   }
   const source = state.source;
+  // A part (nocode-plugins.md §2.6): the pages on the site that change with it, counted as it is
+  // pressed, are said first; its slots' names follow its source.
+  if (userPartOpen && !(await partReady())) return;
   let res = await store.publish(saving.revision);
   // Saved in another tab since this one last saved (409 stale, with the draft there). The same text is
   // published at its revision. Other text is chosen first, as when saving: the draft here then counts
@@ -3415,6 +3767,14 @@ async function publish() {
   if (!res.ok) {
     if (res.reason === 'blocked') status(WAF_HELP, 'error');
     else if (res.reason === 'network') status('サーバーに接続できないため、公開できませんでした。接続を確認して、もう一度押してください', 'error');
+    // A Part that cannot be expanded (nocode-plugins.md §2.5): the way to it.
+    else if (partsUi && partsUi.core.partRefusalWords(res, partLabelOf) && partPath(res.part)) {
+      const at = partPath(res.part);
+      status(partsUi.core.partRefusalWords(res, partLabelOf), 'error', { label: '該当箇所を選択', run: () => {
+        selectOnly(at);
+        elementFor(at)?.scrollIntoView({ block: 'nearest' });
+      } });
+    }
     // A file this editor did not write is never replaced (site.md §4).
     else if (res.reason === 'path-occupied') status(`アドレス（${addressShown(res.path ?? '')}）に、WebGenEngine 以外で置かれたファイルがあるため公開できません。アドレスを変更するか、サーバー管理者にファイルの削除か移動を依頼してください`, 'error');
     // A form refused (forms.md §2): the way to the form or field it names, where it is put right.
@@ -3445,11 +3805,40 @@ async function publish() {
   renderHistory();
   const actions = [{ label: '公開を取り消す', run: () => undoPublish(res.version.id) }];
   if (serverMode) actions.push({ label: 'サイトを見る', run: () => window.open(SITE_URL, '_blank', 'noopener') });
-  const what = hasParts && isPart(pageId) ? '公開しました。公開中のすべてのページに反映しました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
+  const what = hasParts && isPart(pageId) ? '公開しました。公開中のすべてのページに反映しました'
+    : userPartOpen ? '公開しました。この共通パーツを置いた公開中のページに反映しました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
   status(`${what}（${clock.format(res.version.at)}）`, 'ok', actions);
   // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
   scheduling?.afterPublish().then((note) => note && status(`${what}（${clock.format(res.version.at)}）。${note}`, 'ok', actions));
   review?.published();
+}
+
+// The path of the first Part naming `name` in the page, or null.
+function partPath(name, node = state.doc, at = []) {
+  for (const [i, c] of (node.children ?? []).entries()) {
+    if (c.type === 'Part' && c.props.name === name) return [...at, i];
+    const deeper = c.type !== 'Part' ? partPath(name, c, [...at, i]) : null;
+    if (deeper) return deeper;
+  }
+  return null;
+}
+
+// Before a part is published: its slots' names as its source has them now (kept with the names
+// people read, nocode-plugins.md §2.6), and a question when pages on the site change with it.
+async function partReady() {
+  const core = partsUi.core;
+  const name = core.partNameOf(pageId);
+  readUserParts(await siteList());
+  const row = partRows.get(name);
+  const label = row?.label ?? name;
+  const slots = core.slotsOf(sf.toJSON(state.doc).children).map((s) => ({ name: s.name, label: row?.slots.find((m) => m.name === s.name)?.label ?? core.SLOT_WORDS[s.type] ?? s.name }));
+  if (row && JSON.stringify(slots) !== JSON.stringify(row.slots)) {
+    const res = await postJson(`../api/pages/${pageId}/meta`, { label, slots });
+    // The name's field sends these from now on, not the ones read when the page opened.
+    if (res.ok) partMetaNow = res.meta ?? { label, slots };
+  }
+  const ask = core.publishImpactWords(label, row?.usesLive);
+  return ask === null || window.confirm(ask);
 }
 
 // What publishing the page for addresses not found did (site.md §11): whether the site's .htaccess
@@ -3487,7 +3876,10 @@ async function readyToAsk() {
 async function undoPublish(versionId, unpublish = false) {
   const res = await store.undoPublish(versionId, unpublish);
   if (!res.ok) {
-    if (unpublish) status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開にできませんでした。履歴を開き直して、もう一度押してください' : serverMessage(res, '非公開にできませんでした'), 'error');
+    // A part pages on the site use (nocode-plugins.md §2.6), or a version before naming a part gone.
+    if (res.reason === 'part-in-use' && partsUi) status(partsUi.core.inUseWords(partLabelOf(partsUi.core.partNameOf(pageId)), res.pages, 'unpublish'), 'error');
+    else if (!unpublish && partsUi?.core.partRefusalWords(res, partLabelOf)) status(`公開を取り消せません。前の版は、${partsUi.core.partRefusalWords(res, partLabelOf)}`, 'error');
+    else if (unpublish) status(res.reason === 'not-live' ? 'ほかの人が公開し直したため、非公開にできませんでした。履歴を開き直して、もう一度押してください' : serverMessage(res, '非公開にできませんでした'), 'error');
     else status(res.reason === 'not-live' ? 'すでに別の版が公開されているため、取り消せません。履歴から復元してください' : serverMessage(res, '公開を取り消せませんでした'), 'error');
     renderHistory();
     return;
@@ -3507,7 +3899,8 @@ async function undoPublish(versionId, unpublish = false) {
 
 // Asked first: the page leaves the public site at once, and one click does not bring it back.
 async function unpublishPage(versionId) {
-  const what = hasParts && isPart(pageId) ? 'ヘッダー・フッターを非公開にしますか？\nすべてのページに表示されなくなります。' : 'このページを非公開にしますか？\nサイトに表示されなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。';
+  const what = hasParts && isPart(pageId) ? 'ヘッダー・フッターを非公開にしますか？\nすべてのページに表示されなくなります。'
+    : userPartOpen ? 'この共通パーツを非公開にしますか？\n公開中のページで使われているときは、非公開にできません。新しくページに置くこともできなくなります。内容は下書きに残ります。' : 'このページを非公開にしますか？\nサイトに表示されなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。';
   if (!window.confirm(what)) return;
   await undoPublish(versionId, true);
 }
@@ -3999,6 +4392,14 @@ if (hasParts && isPart(pageId)) {
   $('page-name').textContent = siteLangs.length > 1 ? `${name}（${LANG_WORDS[pageLang] ?? pageLang}のすべてのページに共通）` : `${name}（すべてのページに共通）`;
   document.title = `${name} – エディタ`;
 }
+// One of the site's own parts (nocode-plugins.md §3.2): edited here alone, named by its name; seen on
+// the pages that put it.
+userPartOpen = siteMode && partsUi !== null && partsUi.core.isUserPartId(pageId);
+if (userPartOpen) {
+  SITE_URL = SITE_ROOT;
+  $('page-name').textContent = `共通パーツ「${partsUi.core.partNameOf(pageId)}」`;
+  document.title = '共通パーツ – エディタ';
+}
 $('view-site').href = SITE_URL;
 // The header, footer and a site's first page start from a short page of their own, not the sample.
 // A blog is a folder of a larger site, so its name links to where the blog is seen. Another
@@ -4006,6 +4407,7 @@ $('view-site').href = SITE_URL;
 const blogTitle = typeof ping?.blogTitle === 'string' ? ping.blogTitle : '';
 const mainPart = hasParts && isPart(pageId) && partLang(pageId) ? partSource(await siteList(), pageId.startsWith(HEADER) ? HEADER : FOOTER) : null;
 const firstSource = mainPart !== null && readable(mainPart) ? mainPart
+  : userPartOpen ? '<Stack gap="sm">\n  <Heading level="2" slot="heading">見出し</Heading>\n  <Text slot="text">文章を入れてください。</Text>\n</Stack>\n'
   : hasParts && isPart(pageId)
     ? (siteMode ? partTemplate(pageId.startsWith(HEADER) ? HEADER : FOOTER, siteName) : partTemplate(pageId, blogTitle || 'ブログ', SITE_ROOT.startsWith('http') ? SITE_ROOT : null))
     : !siteMode ? sample : pageId === NOT_FOUND ? notFoundTemplate() : postTemplate(siteName || 'トップページ');
@@ -4031,8 +4433,9 @@ if (serverMode) {
   // "サンプルに戻す" is for trying the editor alone; on the server it would replace a real page.
   $('reset').hidden = true;
   postInSite = siteMode && page.meta?.kind === 'post';
-  if (page.meta) showMeta(page.meta);
-  if (siteMode && !isPart(pageId)) siteAddress();
+  if (userPartOpen) showPartMeta(page.meta);
+  else if (page.meta) showMeta(page.meta);
+  if (siteMode && !isPart(pageId) && !userPartOpen) siteAddress();
   // The page for addresses not found (site.md §11): its address is fixed, and no search engine shows
   // it, so its title alone is written here; the line under the toolbar says what it is.
   if (siteMode && pageId === NOT_FOUND) {
@@ -4066,6 +4469,14 @@ if (readable(page.draft.source)) {
 }
 showSaveState(saving.savedSource === state.source ? 'saved' : 'pending');
 if (serverMode && hasParts && !isPart(pageId)) loadSiteParts();
+// The header and footer draw the site's parts they put too (nocode-plugins.md §3.4).
+else if (serverMode && siteMode && isPart(pageId)) {
+  siteList().then((res) => {
+    readUserParts(res);
+    propsKey = null;
+    if (partRows.size > 0 && !state.editing) render();
+  });
+}
 if (serverMode && siteMode) loadLinkChoices();
 if (serverMode) scheduling = await scheduleInEditor({ pageId, revision: () => saving.revision, ready: scheduleReady, status });
 // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not

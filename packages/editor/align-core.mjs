@@ -129,7 +129,9 @@ export function findDrifts(schema, doc) {
   const visit = (node, path) => {
     if (node.type !== 'document') {
       const kind = kinds.get(node.type);
-      if (kind === 'container' && (node.children ?? []).length === 0) {
+      // A Part is a reference to one of the site's parts (source-format.md §13): never an empty box, even
+      // with no Fill (it shows the part as the part has it), and its Fills are no blocks of the page.
+      if (kind === 'container' && node.type !== 'Part' && (node.children ?? []).length === 0) {
         add({ kind: 'empty-box', key: `empty-box:${path.join('.')}`, path, type: node.type, node });
       }
       if (node.type === 'Heading' || node.type === 'Text') {
@@ -144,7 +146,7 @@ export function findDrifts(schema, doc) {
         }
       }
     }
-    if (node.type === 'document' || kinds.get(node.type) === 'container') {
+    if (node.type === 'document' || (kinds.get(node.type) === 'container' && node.type !== 'Part')) {
       repeats(node, path, kinds, add);
       for (const [c, i] of blocksOf(node)) visit(c, [...path, i]);
     }
