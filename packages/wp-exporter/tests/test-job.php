@@ -154,12 +154,17 @@ foreach ( files_in( $job->dir ) as $path ) {
 	if ( '.htaccess' === $name ) {
 		continue;
 	}
-	if ( '.php' !== substr( $name, -4 ) || 0 !== strpos( $bytes, '<?php exit; ?>' ) ) {
+	if ( '.php' !== substr( $name, -4 ) || 0 !== strpos( $bytes, '<?php exit;' ) ) {
 		$served[] = $name;
 	}
 }
 check( array() === $served, 'every file of a job is a .php that stops at once: served as they are: ' . implode( ', ', $served ) );
 check( method_exists( $job, 'read' ) && '<rss>visitor@example.com 192.0.2.10</rss>' === $job->read( 'content/wxr-001.xml' ), 'a file is read back as it was written' );
+// A file kept, run as PHP, gives nothing, and what follows its first line is not even parsed (a WXR's
+// "<?xml", a post's own "<?php").
+$job->write( 'content/wxr-002.xml', "<?xml version=\"1.0\"?>\n<?php echo 'ran'; ?>\n<rss>visitor@example.com</rss>" );
+$run = shell_exec( escapeshellarg( PHP_BINARY ) . ' -d short_open_tag=1 -d display_errors=1 ' . escapeshellarg( $job->path( 'content/wxr-002.xml' ) ) . ' 2>&1' );
+check( '' === (string) $run, 'a kept file run as PHP gives nothing: ' . substr( (string) $run, 0, 120 ) );
 $state = method_exists( 'WGE_Exporter_Job', 'load' ) ? WGE_Exporter_Job::load( $job->id ) : null;
 check( null !== $state && array() === $state->state['pages'], 'the state is read back' );
 WGE_Exporter_Job::remove( $job->id );

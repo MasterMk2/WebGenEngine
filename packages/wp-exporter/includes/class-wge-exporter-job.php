@@ -36,8 +36,11 @@ class WGE_Exporter_Job {
 	const MAX_AGE = 3600;
 	/** The prefix of a job's folder. */
 	const PREFIX = 'wge-export-';
-	/** The first line of every file kept: a server that runs PHP stops there. */
-	const GUARD = "<?php exit; ?>\n";
+	/**
+	 * The first line of every file kept: a server that runs PHP stops there, and does not even read on
+	 * (__halt_compiler: what follows, a WXR's "<?xml" or a post's own "<?php", is never parsed).
+	 */
+	const GUARD = "<?php exit; __halt_compiler();\n";
 
 	/** @var string */
 	public $id;
