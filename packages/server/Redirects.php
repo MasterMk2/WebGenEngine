@@ -7,6 +7,7 @@
 // writes them twice: a 301 in WebGenEngine's block of the site's .htaccess (Htaccess::site; ASCII
 // addresses only), and a small page at the old address that sends the reader on (meta refresh,
 // canonical, a link), in the ledger of the site's files, for a server that does not read .htaccess.
+// Where the server keeps editions, none goes out (Api stops them; their folders a switch moves).
 
 declare(strict_types=1);
 
