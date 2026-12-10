@@ -112,6 +112,8 @@ require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/FormNotices.php';
+// The forms' rules (docs/design/rules.md).
+require __DIR__ . '/FormRules.php';
 // The people's own e-mail notices, and SMTP (mail.md §12–§16).
 require __DIR__ . '/Notices.php';
 require __DIR__ . '/Smtp.php';
@@ -452,6 +454,8 @@ $standalone = new Standalone(
     siteHtaccess: $siteHtaccess,
     siteHtaccessSkip: $skip,
     forms: $forms,
+    // The forms' rules, seen and changed by admins (rules.md).
+    rules: $opened['rules'],
     secondFactorRequired: $secondFactor === 'required',
     secondFactorResetFile: $data . '/reset-second-factor.txt',
     // The site's settings, theme and data types from the admins' screen (site-settings.md).

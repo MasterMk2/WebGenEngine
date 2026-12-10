@@ -1,0 +1,1154 @@
+{
+  "about": "The forms' rules (docs/design/rules.md): what is wrong with rules.json, and what the rules name that is not there. Run by packages/server/test-forms.php (FormRules.php) and packages/editor/rules-core.test.mjs. Written by hand.",
+  "cases": [
+    {
+      "name": "no rules",
+      "source": "{\"version\":1,\"rules\":[]}",
+      "error": null
+    },
+    {
+      "name": "one rule of each kind of action, with conditions",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": null
+    },
+    {
+      "name": "any, off, no fields named, conditions of each kind",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":false,\"on\":{\"form\":\"apply\"},\"if\":{\"any\":[{\"field\":\"kind\",\"is\":\"contains\",\"value\":\"模擬\"},{\"field\":\"agree\",\"is\":\"filled\"},{\"field\":\"tel\",\"is\":\"empty\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"件名\"}]}]}",
+      "error": null
+    },
+    {
+      "name": "no conditions: every message",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": null
+    },
+    {
+      "name": "version written as 1.0",
+      "source": "{\"version\": 1.0, \"rules\": []}",
+      "error": null
+    },
+    {
+      "name": "a label of 40 characters outside the BMP",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": null
+    },
+    {
+      "name": "an id of 32",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": null
+    },
+    {
+      "name": "twenty rules",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"r0\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r1\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r2\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r3\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r4\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r5\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r6\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r7\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r8\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r9\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r10\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r11\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r12\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r13\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r14\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r15\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r16\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r17\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r18\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r19\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": null
+    },
+    {
+      "name": "not JSON",
+      "source": "{\"version\": 1,",
+      "error": {
+        "at": "",
+        "code": "json",
+        "message": "JSON として読めません"
+      }
+    },
+    {
+      "name": "half a surrogate pair (PHP cannot read it)",
+      "source": "{\"version\": 1, \"rules\": [{\"id\": \"a\", \"label\": \"\\ud800\", \"on\": {\"form\": \"a\"}, \"do\": [{\"action\": \"notify\", \"subject\": \"x\"}]}]}",
+      "error": {
+        "at": "",
+        "code": "json",
+        "message": "JSON として読めません"
+      }
+    },
+    {
+      "name": "a list",
+      "source": "[]",
+      "error": {
+        "at": "",
+        "code": "top",
+        "message": "全体を { } で囲んだ形にしてください"
+      }
+    },
+    {
+      "name": "a string",
+      "source": "\"rules\"",
+      "error": {
+        "at": "",
+        "code": "top",
+        "message": "全体を { } で囲んだ形にしてください"
+      }
+    },
+    {
+      "name": "names not known, the first by code point",
+      "source": "{\"version\": 1, \"rules\": [], \"zeta\": 1, \"alpha\": 2}",
+      "error": {
+        "at": "alpha",
+        "code": "unknown",
+        "message": "「alpha」は使えない項目です"
+      }
+    },
+    {
+      "name": "version 2",
+      "source": "{\"version\":2,\"rules\":[]}",
+      "error": {
+        "at": "version",
+        "code": "version",
+        "message": "1 にしてください"
+      }
+    },
+    {
+      "name": "version as words",
+      "source": "{\"version\": \"1\", \"rules\": []}",
+      "error": {
+        "at": "version",
+        "code": "version",
+        "message": "1 にしてください"
+      }
+    },
+    {
+      "name": "no rules named",
+      "source": "{\"version\": 1}",
+      "error": {
+        "at": "rules",
+        "code": "rules",
+        "message": "ルールを 20 個まで、[ ] で囲んで並べてください"
+      }
+    },
+    {
+      "name": "rules as an object",
+      "source": "{\"version\": 1, \"rules\": {}}",
+      "error": {
+        "at": "rules",
+        "code": "rules",
+        "message": "ルールを 20 個まで、[ ] で囲んで並べてください"
+      }
+    },
+    {
+      "name": "21 rules",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"r0\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r1\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r2\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r3\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r4\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r5\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r6\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r7\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r8\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r9\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r10\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r11\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r12\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r13\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r14\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r15\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r16\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r17\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r18\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r19\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"r20\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules",
+        "code": "rules",
+        "message": "ルールを 20 個まで、[ ] で囲んで並べてください"
+      }
+    },
+    {
+      "name": "a rule that is a number",
+      "source": "{\"version\":1,\"rules\":[1]}",
+      "error": {
+        "at": "rules[0]",
+        "code": "shape",
+        "message": "{ } で囲んだ形にしてください"
+      }
+    },
+    {
+      "name": "a rule with a name not known (before its id)",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"Bad\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}],\"when\":\"now\"}]}",
+      "error": {
+        "at": "rules[0].when",
+        "code": "unknown",
+        "message": "「when」は使えない項目です"
+      }
+    },
+    {
+      "name": "an id with capitals",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"Apply\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].id",
+        "code": "id",
+        "message": "英小文字で始まり、英小文字・数字・ハイフンでつないだ 32 文字までの名前にしてください"
+      }
+    },
+    {
+      "name": "an id of 33",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].id",
+        "code": "id",
+        "message": "英小文字で始まり、英小文字・数字・ハイフンでつないだ 32 文字までの名前にしてください"
+      }
+    },
+    {
+      "name": "an id with two hyphens",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"a--b\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].id",
+        "code": "id",
+        "message": "英小文字で始まり、英小文字・数字・ハイフンでつないだ 32 文字までの名前にしてください"
+      }
+    },
+    {
+      "name": "an id twice",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]},{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[1].id",
+        "code": "twice",
+        "message": "「apply-to-stall」が 2 つあります"
+      }
+    },
+    {
+      "name": "no label",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].label",
+        "code": "label",
+        "message": "空白だけでない 1〜40 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "a label of spaces only (the wide one too)",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\" 　 \",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].label",
+        "code": "label",
+        "message": "空白だけでない 1〜40 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "a label of two lines",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"一\\n二\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].label",
+        "code": "label",
+        "message": "空白だけでない 1〜40 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "a label of 41",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"あああああああああああああああああああああああああああああああああああああああああ\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].label",
+        "code": "label",
+        "message": "空白だけでない 1〜40 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "enabled as words",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":\"yes\",\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].enabled",
+        "code": "bool",
+        "message": "true か false にしてください"
+      }
+    },
+    {
+      "name": "no form",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].on",
+        "code": "shape",
+        "message": "{ } で囲んだ形にしてください"
+      }
+    },
+    {
+      "name": "a page named in on",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\",\"page\":\"top\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].on.page",
+        "code": "unknown",
+        "message": "「page」は使えない項目です"
+      }
+    },
+    {
+      "name": "a form not an ident",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"Apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].on.form",
+        "code": "form",
+        "message": "フォームの識別名（英小文字で始まり、英小文字・数字・ハイフンでつないだ 32 文字まで）にしてください"
+      }
+    },
+    {
+      "name": "if as a list",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":[],\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if",
+        "code": "if",
+        "message": "{ } で囲み、all か any のどちらか 1 つを書いてください"
+      }
+    },
+    {
+      "name": "if with neither",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if",
+        "code": "if",
+        "message": "{ } で囲み、all か any のどちらか 1 つを書いてください"
+      }
+    },
+    {
+      "name": "if with both",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[],\"any\":[]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if",
+        "code": "if",
+        "message": "{ } で囲み、all か any のどちらか 1 つを書いてください"
+      }
+    },
+    {
+      "name": "if with another name",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"some\":[]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.some",
+        "code": "unknown",
+        "message": "「some」は使えない項目です"
+      }
+    },
+    {
+      "name": "no conditions in all",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all",
+        "code": "conditions",
+        "message": "条件を 1〜10 個、[ ] で囲んで並べてください"
+      }
+    },
+    {
+      "name": "11 conditions",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"any\":[{\"field\":\"kind\",\"is\":\"filled\"},{\"field\":\"kind\",\"is\":\"filled\"},{\"field\":\"kind\",\"is\":\"filled\"},{\"field\":\"kind\",\"is\":\"filled\"},{\"field\":\"kind\",\"is\":\"filled\"},{\"field\":\"kind\",\"is\":\"filled\"},{\"field\":\"kind\",\"is\":\"filled\"},{\"field\":\"kind\",\"is\":\"filled\"},{\"field\":\"kind\",\"is\":\"filled\"},{\"field\":\"kind\",\"is\":\"filled\"},{\"field\":\"kind\",\"is\":\"filled\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.any",
+        "code": "conditions",
+        "message": "条件を 1〜10 個、[ ] で囲んで並べてください"
+      }
+    },
+    {
+      "name": "a condition that is a string",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[\"kind\"]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all[0]",
+        "code": "shape",
+        "message": "{ } で囲んだ形にしてください"
+      }
+    },
+    {
+      "name": "a condition with a name not known",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"filled\",\"not\":true}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all[0].not",
+        "code": "unknown",
+        "message": "「not」は使えない項目です"
+      }
+    },
+    {
+      "name": "a field not an ident",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"Kind\",\"is\":\"filled\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all[0].field",
+        "code": "field",
+        "message": "フォームの欄の識別名にしてください"
+      }
+    },
+    {
+      "name": "a comparison not known",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"startsWith\",\"value\":\"a\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all[0].is",
+        "code": "is",
+        "message": "equals・contains・filled・empty のどれかにしてください"
+      }
+    },
+    {
+      "name": "equals without a value",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all[0].value",
+        "code": "value",
+        "message": "空白だけでない 1〜100 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "contains spaces only",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"contains\",\"value\":\"  \"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all[0].value",
+        "code": "value",
+        "message": "空白だけでない 1〜100 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "a value of 101",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"contains\",\"value\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all[0].value",
+        "code": "value",
+        "message": "空白だけでない 1〜100 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "a value with a tab",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"a\\tb\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all[0].value",
+        "code": "value",
+        "message": "空白だけでない 1〜100 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "a value as a number",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":1}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all[0].value",
+        "code": "value",
+        "message": "空白だけでない 1〜100 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "filled with a value",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"filled\",\"value\":\"x\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].if.all[0].value",
+        "code": "no-value",
+        "message": "filled・empty には value を書きません"
+      }
+    },
+    {
+      "name": "no actions",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]}}]}",
+      "error": {
+        "at": "rules[0].do",
+        "code": "do",
+        "message": "動作を 1〜3 個、[ ] で囲んで並べてください"
+      }
+    },
+    {
+      "name": "actions empty",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[]}]}",
+      "error": {
+        "at": "rules[0].do",
+        "code": "do",
+        "message": "動作を 1〜3 個、[ ] で囲んで並べてください"
+      }
+    },
+    {
+      "name": "four actions",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].do",
+        "code": "do",
+        "message": "動作を 1〜3 個、[ ] で囲んで並べてください"
+      }
+    },
+    {
+      "name": "an action that is a list",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[[]]}]}",
+      "error": {
+        "at": "rules[0].do[0]",
+        "code": "shape",
+        "message": "{ } で囲んだ形にしてください"
+      }
+    },
+    {
+      "name": "an action not known (before its other names)",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"webhook\",\"url\":\"https://example.com/\"}]}]}",
+      "error": {
+        "at": "rules[0].do[0].action",
+        "code": "action",
+        "message": "notify か entry にしてください"
+      }
+    },
+    {
+      "name": "a notice with recipients of its own",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"],\"to\":[\"a@example.com\"]}]}]}",
+      "error": {
+        "at": "rules[0].do[0].to",
+        "code": "unknown",
+        "message": "「to」は使えない項目です"
+      }
+    },
+    {
+      "name": "a notice without a subject",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\"}]}]}",
+      "error": {
+        "at": "rules[0].do[0].subject",
+        "code": "subject",
+        "message": "空白だけでない 1〜60 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "a subject with a header after it",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"申し込み\\r\\nBcc: evil@example.com\"}]}]}",
+      "error": {
+        "at": "rules[0].do[0].subject",
+        "code": "subject",
+        "message": "空白だけでない 1〜60 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "a subject of 61",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ\"}]}]}",
+      "error": {
+        "at": "rules[0].do[0].subject",
+        "code": "subject",
+        "message": "空白だけでない 1〜60 文字の 1 行にしてください"
+      }
+    },
+    {
+      "name": "fields as a string",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":\"name\"}]}]}",
+      "error": {
+        "at": "rules[0].do[0].fields",
+        "code": "fields",
+        "message": "フォームの欄の識別名を 30 個まで、[ ] で囲んで並べてください"
+      }
+    },
+    {
+      "name": "a field name not an ident",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"Name\"]}]}]}",
+      "error": {
+        "at": "rules[0].do[0].fields[0]",
+        "code": "field",
+        "message": "フォームの欄の識別名にしてください"
+      }
+    },
+    {
+      "name": "a field twice",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"name\"]}]}]}",
+      "error": {
+        "at": "rules[0].do[0].fields[1]",
+        "code": "twice",
+        "message": "「name」が 2 つあります"
+      }
+    },
+    {
+      "name": "two notices in a rule",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]},{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}},{\"action\":\"notify\",\"subject\":\"出展の申し込み\",\"fields\":[\"name\",\"kind\"]}]}]}",
+      "error": {
+        "at": "rules[0].do[2]",
+        "code": "notify-twice",
+        "message": "メールで通知する動作は、1 つのルールに 1 つまでです"
+      }
+    },
+    {
+      "name": "a draft with a subject",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"},\"subject\":\"x\"}]}]}",
+      "error": {
+        "at": "rules[0].do[0].subject",
+        "code": "unknown",
+        "message": "「subject」は使えない項目です"
+      }
+    },
+    {
+      "name": "a type not an id",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"entry\",\"type\":\"Stall\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].do[0].type",
+        "code": "type",
+        "message": "データの種類の id（英小文字で始まる英小文字・数字 16 文字まで）にしてください"
+      }
+    },
+    {
+      "name": "a type of 17",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"entry\",\"type\":\"stttttttttttttttt\",\"map\":{\"name\":\"name\",\"category\":\"kind\",\"about\":\"message\"}}]}]}",
+      "error": {
+        "at": "rules[0].do[0].type",
+        "code": "type",
+        "message": "データの種類の id（英小文字で始まる英小文字・数字 16 文字まで）にしてください"
+      }
+    },
+    {
+      "name": "a map that is a list",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"entry\",\"type\":\"stall\",\"map\":[]}]}]}",
+      "error": {
+        "at": "rules[0].do[0].map",
+        "code": "map",
+        "message": "データの項目とフォームの欄の対応を 1〜30 個、{ } で囲んで書いてください"
+      }
+    },
+    {
+      "name": "a map that is empty",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"entry\",\"type\":\"stall\",\"map\":{}}]}]}",
+      "error": {
+        "at": "rules[0].do[0].map",
+        "code": "map",
+        "message": "データの項目とフォームの欄の対応を 1〜30 個、{ } で囲んで書いてください"
+      }
+    },
+    {
+      "name": "the first wrong item by code point",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"zeta\":\"BAD\",\"Alpha\":\"name\"}}]}]}",
+      "error": {
+        "at": "rules[0].do[0].map.Alpha",
+        "code": "item",
+        "message": "データの項目の名前（英小文字で始まる英小文字・数字・_ 32 文字まで）にしてください"
+      }
+    },
+    {
+      "name": "a form field in the map not an ident",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"category\":\"Kind\"}}]}]}",
+      "error": {
+        "at": "rules[0].do[0].map.category",
+        "code": "field",
+        "message": "フォームの欄の識別名にしてください"
+      }
+    },
+    {
+      "name": "a form field in the map as a number",
+      "source": "{\"version\":1,\"rules\":[{\"id\":\"apply-to-stall\",\"label\":\"出展の申し込みをデータにする\",\"enabled\":true,\"on\":{\"form\":\"apply\"},\"if\":{\"all\":[{\"field\":\"kind\",\"is\":\"equals\",\"value\":\"模擬店\"}]},\"do\":[{\"action\":\"entry\",\"type\":\"stall\",\"map\":{\"category\":1}}]}]}",
+      "error": {
+        "at": "rules[0].do[0].map.category",
+        "code": "field",
+        "message": "フォームの欄の識別名にしてください"
+      }
+    }
+  ],
+  "refs": {
+    "forms": {
+      "apply": [
+        {
+          "name": "name",
+          "label": "お名前",
+          "type": "text"
+        },
+        {
+          "name": "email",
+          "label": "メールアドレス",
+          "type": "email"
+        },
+        {
+          "name": "tel",
+          "label": "電話番号",
+          "type": "tel"
+        },
+        {
+          "name": "kind",
+          "label": "種類",
+          "type": "select",
+          "options": [
+            "模擬店",
+            "展示"
+          ]
+        },
+        {
+          "name": "message",
+          "label": "内容",
+          "type": "textarea"
+        },
+        {
+          "name": "agree",
+          "label": "同意する",
+          "type": "checkbox"
+        },
+        {
+          "name": "contact",
+          "label": "連絡先",
+          "type": "text"
+        },
+        {
+          "name": "contact",
+          "label": "連絡先",
+          "type": "email"
+        }
+      ]
+    },
+    "types": [
+      {
+        "id": "stall",
+        "label": "出展",
+        "title": "name",
+        "fields": [
+          {
+            "name": "name",
+            "label": "名前",
+            "type": "text",
+            "required": true,
+            "max": 200
+          },
+          {
+            "name": "category",
+            "label": "区分",
+            "type": "choice",
+            "required": false,
+            "values": [
+              "模擬店",
+              "展示"
+            ]
+          },
+          {
+            "name": "about",
+            "label": "紹介",
+            "type": "longtext",
+            "required": false,
+            "max": 2000
+          },
+          {
+            "name": "logo",
+            "label": "ロゴ",
+            "type": "image",
+            "required": false
+          }
+        ]
+      }
+    ],
+    "cases": [
+      {
+        "name": "all there",
+        "rules": [
+          {
+            "id": "apply-to-stall",
+            "label": "出展の申し込みをデータにする",
+            "enabled": true,
+            "on": {
+              "form": "apply"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "kind",
+                  "is": "equals",
+                  "value": "模擬店"
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "notify",
+                "subject": "出展の申し込み",
+                "fields": [
+                  "name",
+                  "kind"
+                ]
+              },
+              {
+                "action": "entry",
+                "type": "stall",
+                "map": {
+                  "name": "name",
+                  "category": "kind",
+                  "about": "message"
+                }
+              }
+            ]
+          }
+        ],
+        "problems": []
+      },
+      {
+        "name": "a form not published",
+        "rules": [
+          {
+            "id": "apply-to-stall",
+            "label": "出展の申し込みをデータにする",
+            "enabled": true,
+            "on": {
+              "form": "other"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "kind",
+                  "is": "equals",
+                  "value": "模擬店"
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "notify",
+                "subject": "出展の申し込み",
+                "fields": [
+                  "name",
+                  "kind"
+                ]
+              },
+              {
+                "action": "entry",
+                "type": "stall",
+                "map": {
+                  "name": "name",
+                  "category": "kind",
+                  "about": "message"
+                }
+              }
+            ]
+          }
+        ],
+        "problems": [
+          {
+            "rule": 0,
+            "at": "rules[0].on.form",
+            "code": "no-form",
+            "message": "フォーム「other」は公開中のページにありません。ページを公開するまで、このルールは動きません",
+            "blocking": false
+          }
+        ]
+      },
+      {
+        "name": "fields not in the form",
+        "rules": [
+          {
+            "id": "apply-to-stall",
+            "label": "出展の申し込みをデータにする",
+            "enabled": true,
+            "on": {
+              "form": "apply"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "age",
+                  "is": "filled"
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "notify",
+                "subject": "出展の申し込み",
+                "fields": [
+                  "name",
+                  "note"
+                ]
+              },
+              {
+                "action": "entry",
+                "type": "stall",
+                "map": {
+                  "name": "nick"
+                }
+              }
+            ]
+          }
+        ],
+        "problems": [
+          {
+            "rule": 0,
+            "at": "rules[0].if.all[0].field",
+            "code": "no-field",
+            "message": "フォーム「apply」に欄「age」がありません",
+            "blocking": false
+          },
+          {
+            "rule": 0,
+            "at": "rules[0].do[0].fields[1]",
+            "code": "no-field",
+            "message": "フォーム「apply」に欄「note」がありません",
+            "blocking": false
+          },
+          {
+            "rule": 0,
+            "at": "rules[0].do[1].map.name",
+            "code": "no-field",
+            "message": "フォーム「apply」に欄「nick」がありません",
+            "blocking": false
+          }
+        ]
+      },
+      {
+        "name": "a check box compared as words; a choice not offered",
+        "rules": [
+          {
+            "id": "apply-to-stall",
+            "label": "出展の申し込みをデータにする",
+            "enabled": true,
+            "on": {
+              "form": "apply"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "agree",
+                  "is": "equals",
+                  "value": "on"
+                },
+                {
+                  "field": "kind",
+                  "is": "equals",
+                  "value": "飲食"
+                },
+                {
+                  "field": "kind",
+                  "is": "equals",
+                  "value": " 展示 "
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "notify",
+                "subject": "出展の申し込み",
+                "fields": [
+                  "name",
+                  "kind"
+                ]
+              },
+              {
+                "action": "entry",
+                "type": "stall",
+                "map": {
+                  "name": "name",
+                  "category": "kind",
+                  "about": "message"
+                }
+              }
+            ]
+          }
+        ],
+        "problems": [
+          {
+            "rule": 0,
+            "at": "rules[0].if.all[0].is",
+            "code": "op-kind",
+            "message": "チェックの欄「同意する」は、チェックあり・チェックなしで比べてください",
+            "blocking": false
+          },
+          {
+            "rule": 0,
+            "at": "rules[0].if.all[1].value",
+            "code": "no-choice",
+            "message": "「飲食」は欄「種類」の選択肢にありません",
+            "blocking": false
+          }
+        ]
+      },
+      {
+        "name": "an e-mail address and a telephone number copied: refused",
+        "rules": [
+          {
+            "id": "apply-to-stall",
+            "label": "出展の申し込みをデータにする",
+            "enabled": true,
+            "on": {
+              "form": "apply"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "kind",
+                  "is": "equals",
+                  "value": "模擬店"
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "entry",
+                "type": "stall",
+                "map": {
+                  "name": "email",
+                  "about": "tel"
+                }
+              }
+            ]
+          }
+        ],
+        "problems": [
+          {
+            "rule": 0,
+            "at": "rules[0].do[0].map.about",
+            "code": "copy-private",
+            "message": "欄「電話番号」は電話番号の欄のため、データにコピーできません。メールアドレスと電話番号は、お問い合わせ一覧にだけ残ります",
+            "blocking": true
+          },
+          {
+            "rule": 0,
+            "at": "rules[0].do[0].map.name",
+            "code": "copy-private",
+            "message": "欄「メールアドレス」はメールアドレスの欄のため、データにコピーできません。メールアドレスと電話番号は、お問い合わせ一覧にだけ残ります",
+            "blocking": true
+          }
+        ]
+      },
+      {
+        "name": "a field that is an e-mail address on one of the pages: refused",
+        "rules": [
+          {
+            "id": "apply-to-stall",
+            "label": "出展の申し込みをデータにする",
+            "enabled": true,
+            "on": {
+              "form": "apply"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "kind",
+                  "is": "equals",
+                  "value": "模擬店"
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "entry",
+                "type": "stall",
+                "map": {
+                  "name": "contact"
+                }
+              }
+            ]
+          }
+        ],
+        "problems": [
+          {
+            "rule": 0,
+            "at": "rules[0].do[0].map.name",
+            "code": "copy-private",
+            "message": "欄「連絡先」はメールアドレスの欄のため、データにコピーできません。メールアドレスと電話番号は、お問い合わせ一覧にだけ残ります",
+            "blocking": true
+          }
+        ]
+      },
+      {
+        "name": "a check box copied",
+        "rules": [
+          {
+            "id": "apply-to-stall",
+            "label": "出展の申し込みをデータにする",
+            "enabled": true,
+            "on": {
+              "form": "apply"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "kind",
+                  "is": "equals",
+                  "value": "模擬店"
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "entry",
+                "type": "stall",
+                "map": {
+                  "name": "agree"
+                }
+              }
+            ]
+          }
+        ],
+        "problems": [
+          {
+            "rule": 0,
+            "at": "rules[0].do[0].map.name",
+            "code": "map-kind",
+            "message": "チェックの欄「同意する」は、データにコピーできません",
+            "blocking": false
+          }
+        ]
+      },
+      {
+        "name": "a type not there, an item not there, an item that takes no words",
+        "rules": [
+          {
+            "id": "apply-to-stall",
+            "label": "出展の申し込みをデータにする",
+            "enabled": true,
+            "on": {
+              "form": "apply"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "kind",
+                  "is": "equals",
+                  "value": "模擬店"
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "entry",
+                "type": "sponsor",
+                "map": {
+                  "name": "name"
+                }
+              }
+            ]
+          },
+          {
+            "id": "b",
+            "label": "出展の申し込みをデータにする",
+            "enabled": true,
+            "on": {
+              "form": "apply"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "kind",
+                  "is": "equals",
+                  "value": "模擬店"
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "entry",
+                "type": "stall",
+                "map": {
+                  "logo": "name",
+                  "size": "kind"
+                }
+              }
+            ]
+          }
+        ],
+        "problems": [
+          {
+            "rule": 0,
+            "at": "rules[0].do[0].type",
+            "code": "no-type",
+            "message": "データの種類「sponsor」がありません",
+            "blocking": false
+          },
+          {
+            "rule": 1,
+            "at": "rules[1].do[0].map.logo",
+            "code": "item-kind",
+            "message": "項目「ロゴ」には、フォームの内容をコピーできません（コピーできるのは、1 行・複数行の文字と選択肢の項目です）",
+            "blocking": false
+          },
+          {
+            "rule": 1,
+            "at": "rules[1].do[0].map.size",
+            "code": "no-item",
+            "message": "データの種類「出展」に項目「size」がありません",
+            "blocking": false
+          }
+        ]
+      },
+      {
+        "name": "a form not published: nothing of its fields can be said",
+        "rules": [
+          {
+            "id": "apply-to-stall",
+            "label": "出展の申し込みをデータにする",
+            "enabled": true,
+            "on": {
+              "form": "other"
+            },
+            "if": {
+              "all": [
+                {
+                  "field": "kind",
+                  "is": "equals",
+                  "value": "模擬店"
+                }
+              ]
+            },
+            "do": [
+              {
+                "action": "entry",
+                "type": "stall",
+                "map": {
+                  "name": "email"
+                }
+              }
+            ]
+          }
+        ],
+        "problems": [
+          {
+            "rule": 0,
+            "at": "rules[0].on.form",
+            "code": "no-form",
+            "message": "フォーム「other」は公開中のページにありません。ページを公開するまで、このルールは動きません",
+            "blocking": false
+          }
+        ]
+      }
+    ]
+  }
+}

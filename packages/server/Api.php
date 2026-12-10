@@ -1304,6 +1304,26 @@ final class Api
         return self::reply(200, ['ok' => true] + $store->load($source) + ['meta' => null]);
     }
 
+    /**
+     * A thing made as a draft by the server itself (a contact form's rule, FormRules.php): as "load"
+     * with "create" makes one from the editor, its content checked against its type, its id new (the
+     * bin's too). Never published. 404 no-type where $type is not a declared type of this site.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function createEntry(string $type, string $key, string $source): array
+    {
+        $pageId = Data::PREFIX . $type . '-' . $key;
+        if (preg_match('#^' . self::PAGE_ID . '$#D', $pageId) !== 1 || ($this->entryOf($pageId)[0] ?? null) !== $type) {
+            return self::reply(404, ['ok' => false, 'reason' => 'no-type']);
+        }
+        try {
+            return $this->loadEntry(new PageStore($this->db, $pageId, $this->now), $pageId, $type, $source, ['create' => true]);
+        } catch (\PDOException) {
+            return self::reply(500, ['ok' => false, 'reason' => 'storage']);
+        }
+    }
+
     // Publishing needs the required fields (the title's too); a draft may be without them.
     private function publishEntry(PageStore $store, string $pageId, string $type, int $revision): array
     {
