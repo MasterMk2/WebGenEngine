@@ -75,6 +75,10 @@ test('the content WGE ships has no drift: the sample, every pattern, every page 
   for (const source of sources) assert.deepEqual(drifts(source), [], source.slice(0, 200));
 });
 
+test('Parts side by side, each with its own Fills, are no repeat to set back (their Fills are no blocks)', () => {
+  assert.deepEqual(drifts('<Grid columns="3">\n  <Part name="staff-card">\n    <Fill slot="photo" src="/a.png" alt="A" />\n    <Fill slot="name">山田</Fill>\n  </Part>\n  <Part name="staff-card">\n    <Fill slot="photo" src="/b.png" />\n    <Fill slot="name" />\n  </Part>\n  <Part name="staff-card">\n    <Fill slot="name">佐藤</Fill>\n    <Fill slot="action" href="/x">申し込む</Fill>\n  </Part>\n</Grid>\n'), []);
+});
+
 test('a Part, with or without its Fills, is no empty box nor empty words (source-format.md §13)', () => {
   assert.deepEqual(drifts('<Stack>\n  <Part name="staff-card" />\n  <Part name="staff-card">\n    <Fill slot="name" />\n  </Part>\n</Stack>\n'), []);
 });

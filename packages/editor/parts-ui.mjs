@@ -102,7 +102,12 @@ export function openSaveDialog(ctx) {
       return;
     }
     save.disabled = true;
-    const done = await saveAsPart(ctx, { label: label.value.trim(), name, chosen: boxes.filter((b) => b.box.checked), publishing });
+    let done;
+    try {
+      done = await saveAsPart(ctx, { label: label.value.trim(), name, chosen: boxes.filter((b) => b.box.checked), publishing });
+    } catch (err) {
+      done = { ok: false, words: `保存できませんでした（${err?.message ?? err}）。` };
+    }
     save.disabled = false;
     if (done.ok) dialog.close();
     else said.textContent = done.words;
@@ -128,6 +133,9 @@ async function saveAsPart(ctx, { label, name, chosen, publishing }) {
   const bad = parts.definitionProblem(sf.parse(source));
   if (bad) return { ok: false, words: bad.message };
   const meta = { label, slots: slots.map((s) => ({ name: s.name, label: s.label })) };
+  // The page must take the Part where the block is, before the part is made and published.
+  const misfit = publishing ? ctx.canReplace(partNode(name, meta.slots)) : null;
+  if (misfit) return { ok: false, words: `ここには共通パーツを置けないため、保存しませんでした（${misfit}）。` };
   const id = partIdOf(name);
   const made = await ctx.postJson(`../api/pages/${id}/load`, { initialSource: source, meta });
   // A part of that name made meanwhile (or in the bin) answers with its own draft: never written over.

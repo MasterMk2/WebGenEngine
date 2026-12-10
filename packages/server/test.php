@@ -3178,6 +3178,8 @@ check(($pcListed['published'] ?? null) === true && ($pcListed['uses'] ?? null) =
 $pc('/api/pages/part-spare/load', ['initialSource' => "<Text slot=\"words\">予備</Text>\n"]);
 $pc('/api/pages/part-spare/publish', ['revision' => 0]);
 check($pc('/api/pages/part-spare/undo-publish', ['versionId' => $pcLive('part-spare'), 'unpublish' => true])[0] === 200 && $pc('/api/pages/part-spare/delete', [])[0] === 200, 'a part no page uses is taken off the site and deleted');
+$pcBin = array_column($pcApi->handle('GET', '/api/deleted-pages', '', $json)[1]['pages'] ?? [], 'title', 'id');
+check(($pcBin['part-spare'] ?? null) === '共通パーツ「spare」', 'in the bin it is named by its name to show: ' . json_encode($pcBin, JSON_UNESCAPED_UNICODE));
 
 // At its time (cron): a page naming a part not published fails, unpublished.
 $pc('/api/pages/part-later/load', ['initialSource' => "<Text>あとで</Text>\n"]);

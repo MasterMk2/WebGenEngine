@@ -3109,6 +3109,10 @@ final class Api
 
     private function titleOf(array $row): string
     {
+        // A part people made has no title but its name to show (nocode-plugins.md §3.4: the bin).
+        if ($row['title'] === null && $this->isUserPart((string) $row['id'])) {
+            return '共通パーツ「' . $this->partMetaOf((string) $row['id'])['label'] . '」';
+        }
         return $row['title'] !== null ? (string) $row['title'] : (self::TITLES[$row['id']] ?? (string) $row['id']);
     }
 

@@ -408,7 +408,7 @@ function render() {
   // be leaves the header or footer out of the preview rather than the page.
   const around = (doc) => {
     try {
-      return renderer.renderFragment(doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel(), embedLabel, ...(partsUi ? { parts: partDefs, partsLenient: true } : {}) });
+      return renderer.renderFragment(doc, '  ', { inert: true, collectionLabel, langSwitchLabel: langSwitchLabel(), embedLabel, ...(partsRead ? { parts: partDefs, partsLenient: true } : {}) });
     } catch {
       return '';
     }
@@ -427,7 +427,7 @@ function render() {
     `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
     part('header', 'wge-site-header', siteParts.header, `ヘッダー（${shared(siteParts.headerLang)}）`),
     '<main class="wge-page" data-wge-path="">',
-    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel, ...(partsUi ? { parts: partDefs, partLabel } : {}) }),
+    renderer.renderFragment(state.doc, '  ', { annotate: true, collectionLabel, langSwitchLabel: langSwitchLabel(), lang: pageLang, embedLabel, ...(partsRead ? { parts: partDefs, partLabel } : {}) }),
     '</main>',
     part('footer', 'wge-site-footer', siteParts.footer, `フッター（${shared(siteParts.footerLang)}）`),
     '</body></html>',
@@ -460,8 +460,12 @@ function partLabel(name, code) {
       : code === 'part-too-large' ? '大きすぎて表示できません' : '使えません（共通パーツの中身を確認してください）';
   return `共通パーツ「${partLabelOf(name)}」：${why}`;
 }
+// Until the list is read, the preview is drawn without parts (a Part draws nothing, as before): never
+// "no such part" for one that is there.
+let partsRead = false;
 function readUserParts(res) {
-  if (!partsUi) return;
+  if (!partsUi || res?.ok !== true) return;
+  partsRead = true;
   partRows = partsUi.core.userPartsFrom(res);
   partDefs = new Map();
   for (const [name, row] of partRows) {
@@ -3038,14 +3042,32 @@ function renderProps() {
     note.textContent = 'HTML はプレビューでは実行しません。公開するときに、スクリプトなど安全でない部分は取り除かれます。';
     panel.append(note);
   }
-  // The block saved as one of the site's parts (nocode-plugins.md §3.1), to be put on other pages too.
-  if (partsOn) {
+  // The block saved as one of the site's parts (nocode-plugins.md §3.1), to be put on other pages too:
+  // a block that may stand on its own (no "parents": not a row, a cell, an item…) where a Part may.
+  if (partsOn && !comp.parents && placeable(nodeAt(state.doc, path.slice(0, -1)).type, 'Part')) {
     const wrap = document.createElement('div');
     wrap.className = 'part-save';
-    const save = button('共通パーツとして保存…', (e) => partsUi.ui.openSaveDialog({
-      sf, parts: partsUi.parts, node: sf.toJSON(node), path, rows: partRows, postJson, apply, status, undo, reload: loadSiteParts, opener: e.currentTarget,
-      canPublish: () => !Array.isArray(currentAccount()?.can) || currentAccount().can.includes('publish'),
-    }));
+    // Read as pressed: the panel is not drawn again for a change inside the block (its words, undo).
+    const save = button('共通パーツとして保存…', (e) => {
+      const at = state.selected;
+      const now = at && nodeAt(state.doc, at);
+      if (!now) return;
+      partsUi.ui.openSaveDialog({
+        sf, parts: partsUi.parts, node: sf.toJSON(now), path: at, rows: partRows, postJson, apply, status, undo, reload: loadSiteParts, opener: e.currentTarget,
+        canPublish: () => !Array.isArray(currentAccount()?.can) || currentAccount().can.includes('publish'),
+        // The Part put in place of the block, tried on a copy of the page before anything is made.
+        canReplace: (part) => {
+          try {
+            const probe = sf.parse(state.source);
+            sf.edit.remove(probe, at);
+            sf.edit.insert(probe, at.slice(0, -1), at.at(-1), part);
+            return null;
+          } catch (err) {
+            return describeError(err);
+          }
+        },
+      });
+    });
     const note = document.createElement('p');
     note.className = 'note';
     note.textContent = '選んだまとまりを、ほかのページにも置ける共通パーツにします。直すと、置いたすべてのページに反映されます。';
@@ -3810,7 +3832,11 @@ async function partReady() {
   const row = partRows.get(name);
   const label = row?.label ?? name;
   const slots = core.slotsOf(sf.toJSON(state.doc).children).map((s) => ({ name: s.name, label: row?.slots.find((m) => m.name === s.name)?.label ?? core.SLOT_WORDS[s.type] ?? s.name }));
-  if (row && JSON.stringify(slots) !== JSON.stringify(row.slots)) await postJson(`../api/pages/${pageId}/meta`, { label, slots });
+  if (row && JSON.stringify(slots) !== JSON.stringify(row.slots)) {
+    const res = await postJson(`../api/pages/${pageId}/meta`, { label, slots });
+    // The name's field sends these from now on, not the ones read when the page opened.
+    if (res.ok) partMetaNow = res.meta ?? { label, slots };
+  }
   const ask = core.publishImpactWords(label, row?.usesLive);
   return ask === null || window.confirm(ask);
 }
@@ -4443,8 +4469,14 @@ if (readable(page.draft.source)) {
 }
 showSaveState(saving.savedSource === state.source ? 'saved' : 'pending');
 if (serverMode && hasParts && !isPart(pageId)) loadSiteParts();
-// A part's own page reads the list too: who uses it is counted when it is published.
-else if (serverMode && userPartOpen) loadSiteParts();
+// The header and footer draw the site's parts they put too (nocode-plugins.md §3.4).
+else if (serverMode && siteMode && isPart(pageId)) {
+  siteList().then((res) => {
+    readUserParts(res);
+    propsKey = null;
+    if (partRows.size > 0 && !state.editing) render();
+  });
+}
 if (serverMode && siteMode) loadLinkChoices();
 if (serverMode) scheduling = await scheduleInEditor({ pageId, revision: () => saving.revision, ready: scheduleReady, status });
 // Requests to publish (review.md §5): a module of its own, loaded so that a front which does not
