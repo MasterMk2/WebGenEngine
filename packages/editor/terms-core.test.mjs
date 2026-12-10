@@ -95,3 +95,14 @@ test('counts, addresses and the words of a refusal', () => {
   for (const reason of ['invalid-name', 'name-taken', 'invalid-parent', 'invalid-description', 'too-many', 'not-found', 'invalid-terms', 'not-post']) assert.ok(termProblem(reason), reason);
   assert.equal(termProblem('other'), undefined);
 });
+
+test('a name taken is said in the words of its kind: a tag has no parent', () => {
+  const tag = termProblem('name-taken', 'tag');
+  assert.match(tag, /^その名前のタグはすでにあります/);
+  assert.doesNotMatch(tag, /カテゴリー/);
+  assert.match(tag, /大文字と小文字/);
+  assert.match(termProblem('name-taken', 'category'), /同じ親カテゴリーの中で/);
+  // A refusal whose kind the caller does not know says neither.
+  assert.doesNotMatch(termProblem('name-taken'), /カテゴリー|タグ/);
+  for (const kind of ['tag', 'category', undefined]) assert.match(termProblem('name-taken', kind), /。$/);
+});

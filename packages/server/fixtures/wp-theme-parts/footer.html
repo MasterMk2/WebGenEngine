@@ -1,0 +1,69 @@
+<!-- wp:group {"style":{"spacing":{"padding":{"top":"var:preset|spacing|50","bottom":"var:preset|spacing|50"}}},"backgroundColor":"contrast","textColor":"base","layout":{"type":"constrained"}} -->
+<div class="wp-block-group has-base-color has-contrast-background-color has-text-color has-background" style="padding-top:var(--wp--preset--spacing--50);padding-bottom:var(--wp--preset--spacing--50)">
+	<!-- wp:columns {"align":"wide"} -->
+	<div class="wp-block-columns alignwide">
+		<!-- wp:column {"width":"40%"} -->
+		<div class="wp-block-column" style="flex-basis:40%">
+			<!-- wp:site-title {"level":2} /-->
+			<!-- wp:site-tagline /-->
+			<!-- wp:paragraph -->
+			<p>合成の町 1-2-3　営業 10:00〜18:00</p>
+			<!-- /wp:paragraph -->
+		</div>
+		<!-- /wp:column -->
+
+		<!-- wp:column -->
+		<div class="wp-block-column">
+			<!-- wp:heading {"level":2,"fontSize":"medium"} -->
+			<h2 class="wp-block-heading has-medium-font-size">ご案内</h2>
+			<!-- /wp:heading -->
+			<!-- wp:navigation {"overlayMenu":"never","ariaLabel":"ご案内","layout":{"type":"flex","orientation":"vertical"}} -->
+				<!-- wp:navigation-link {"label":"店について","url":"/about/","kind":"custom"} /-->
+				<!-- wp:navigation-link {"label":"メニュー表","url":"#","kind":"custom"} /-->
+				<!-- wp:navigation-link {"label":"アクセス","url":"","kind":"custom"} /-->
+				<!-- wp:navigation-submenu {"label":"ほかのお店","url":"https://other.example/"} -->
+					<!-- wp:navigation-link {"label":"姉妹店","url":"https://sister.example/"} /-->
+				<!-- /wp:navigation-submenu -->
+				<!-- wp:navigation-link {"label":"<strong>お問い合わせ</strong>","url":"/contact"} /-->
+				<!-- wp:search {"label":"検索","buttonText":"検索"} /-->
+			<!-- /wp:navigation -->
+		</div>
+		<!-- /wp:column -->
+
+		<!-- wp:column -->
+		<div class="wp-block-column">
+			<!-- wp:social-links {"className":"is-style-logos-only"} -->
+			<ul class="wp-block-social-links is-style-logos-only">
+				<!-- wp:social-link {"url":"https://x.example/synthetic-cafe","service":"x"} /-->
+				<!-- wp:social-link {"url":"https://instagram.example/synthetic-cafe","service":"instagram","label":"インスタグラム"} /-->
+				<!-- wp:social-link {"url":"#","service":"facebook"} /-->
+			</ul>
+			<!-- /wp:social-links -->
+		</div>
+		<!-- /wp:column -->
+	</div>
+	<!-- /wp:columns -->
+
+	<!-- wp:separator -->
+	<hr class="wp-block-separator has-alpha-channel-opacity"/>
+	<!-- /wp:separator -->
+
+	<!-- wp:group {"align":"wide","backgroundColor":"accent-4","layout":{"type":"flex","justifyContent":"space-between"}} -->
+	<div class="wp-block-group alignwide has-accent-4-background-color has-background">
+		<!-- wp:paragraph {"fontSize":"small"} -->
+		<p class="has-small-font-size">© 合成の喫茶店</p>
+		<!-- /wp:paragraph -->
+		<!-- wp:paragraph {"fontSize":"small"} -->
+		<p class="has-small-font-size">テーマ: <a href="https://themes.example/synthetic-cafe" rel="nofollow">合成のテーマ</a>・<a href="/privacy/">個人情報の扱い</a>・<a href="javascript:alert(1)">試し</a></p>
+		<!-- /wp:paragraph -->
+	</div>
+	<!-- /wp:group -->
+
+	<!-- wp:template-part {"slug":"footer-notice","area":"uncategorized"} /-->
+	<!-- wp:template-part {"slug":"footer-missing"} /-->
+
+	<!-- wp:image {"width":"120px"} -->
+	<figure class="wp-block-image is-resized"><img src="/wp-content/themes/synthetic-cafe/assets/badge.png" alt="合成のバッジ" style="width:120px"/></figure>
+	<!-- /wp:image -->
+</div>
+<!-- /wp:group -->

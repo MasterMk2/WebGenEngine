@@ -22,7 +22,7 @@ async function confirmWho(refusal) {
     const form = document.createElement('form');
     form.method = 'dialog';
     const title = Object.assign(document.createElement('h2'), { id: 'reauth-title', textContent: '本人確認' });
-    // The words of account.mjs's own window: the server's sentence ends without "。", so one is put between.
+    // The words of account.mjs's own window: the server's sentence (given a "。" should it end without one), then these.
     const note = Object.assign(document.createElement('p'), { className: 'posts-hint', textContent: `${said(refusal, 'この操作の前に、パスワードをもう一度入力してください。').replace(/。?$/, '。')}確認後 10 分間は、再入力せずに続けられます。` });
     const name = Object.assign(document.createElement('input'), { type: 'text', autocomplete: 'username', value: currentAccount()?.name ?? '', hidden: true });
     const label = Object.assign(document.createElement('label'), { htmlFor: 'reauth-password', textContent: 'あなたの現在のパスワード' });

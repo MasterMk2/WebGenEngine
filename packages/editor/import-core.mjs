@@ -45,6 +45,22 @@ export const KIND_LABELS = {
   'terms-kept': 'カテゴリー・タグ（付けていない）',
   'terms-cut': 'カテゴリー・タグ（多い分）',
   'unread-block': 'ブロックの区切り（読めない所）',
+  // A theme's header and footer (theme-import.md §11).
+  'theme-logo': 'ロゴ',
+  'theme-tagline': 'キャッチフレーズ',
+  'theme-no-name': 'サイト名',
+  'theme-nav': 'メニュー',
+  'theme-nav-many': 'メニュー（多い分）',
+  'theme-nav-link': 'メニューの項目',
+  'theme-nav-empty': 'メニュー（項目なし）',
+  'theme-nav-none': 'メニュー（ページなし）',
+  'theme-submenu': 'サブメニュー',
+  'theme-link': 'リンク',
+  'theme-social': 'ソーシャルアイコン',
+  'theme-color': '背景色',
+  'theme-part-missing': 'パーツ（ファイルなし）',
+  'theme-pattern-missing': 'パターン（ファイルなし）',
+  'theme-php': 'PHP の処理',
 };
 
 // What each becomes here: WordPress's 固定ページ is a page of the site (ページ), as the list says it.
@@ -235,11 +251,35 @@ export function termLines(terms, done = true) {
   return lines;
 }
 
+/**
+ * What the import does with the old addresses (redirects.md §2), one line each: the redirects made
+ * (or to make), those made before, those sent on by a page only, those that cannot be, those past the
+ * limit. Null redirects (a report of before 2026-12-11, or a site that keeps none): nothing.
+ */
+export function redirectLines(r, done) {
+  if (!r) return [];
+  const lines = [];
+  if (r.made > 0) lines.push(`旧アドレスからの転送を ${r.made} 件${done ? '作成しました' : '作成します'}。転送先を公開すると、転送が始まります。`);
+  if (r.kept > 0) lines.push(`旧アドレスからの転送 ${r.kept} 件は、前のインポートで作成済みです。`);
+  if (r.pageOnly > 0) lines.push(`転送のうち ${r.pageOnly} 件は、日本語などを含むアドレスのためサーバーの設定に書けず、案内ページだけで転送します。`);
+  if (r.none > 0) lines.push(`「?」を含むアドレス（?p=12 など）と、別のサイトのアドレス ${r.none} 件は、転送できません。`);
+  if (r.full > 0) lines.push(`転送は 10,000 件までのため、${r.full} 件は作成${done ? 'できませんでした' : 'できません'}。`);
+  return lines;
+}
+
+/** The note above the old and new addresses: whether the import sends the old ones on. */
+export function addressHint(report) {
+  if (!report.redirects) return '同じドメインで WebGenEngine に切り替えるとき、アドレスが変わるページは旧アドレスからの転送をサーバーで設定してください。';
+  return 'アドレスが変わるものは、旧アドレスからの転送を作成しました。転送先を公開すると、旧アドレスを開いた人を新しいアドレスへ移動させます。';
+}
+
 /** What to do next after an import, from its report. */
 export function nextSteps(report) {
   const steps = ['下の一覧から各ページを開き、修正が必要な箇所を確認してから公開してください。'];
   if (report.counts.images > 0) steps.push('仮の写真は、選択して設定欄の「画像を選択…」か「メディアから選択…」で差し替えます。旧サイトの画像を先に「メディア」の画面でまとめてアップロードしておくと、「メディアから選択…」で選べます（旧サイトの画像のアドレスは下の「画像の一覧」にあります）。');
-  if (addressRows(report).some((r) => !r.same)) steps.push('アドレスが変わったページは、旧アドレスからの転送をサーバーで設定してください（「アドレスの対応表」）。');
+  if (report.redirects) {
+    if (report.redirects.made + report.redirects.kept > 0) steps.push('旧アドレスからの転送は、転送先を公開すると始まります。「アドレスの転送」の画面で確認・削除できます。');
+  } else if (addressRows(report).some((r) => !r.same)) steps.push('アドレスが変わったページは、旧アドレスからの転送をサーバーで設定してください（「アドレスの対応表」）。');
   if (report.others?.menus > 0) steps.push('メニューはインポートしていません。ヘッダーのメニューを作成してください。');
   return steps;
 }

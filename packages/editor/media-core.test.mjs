@@ -2,7 +2,9 @@
 // Usage: node --test packages/editor/media-core.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { halvings, IMAGE_MAX, JPEG_QUALITY, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, smallerSizes, uploadPlan } from './media-core.mjs';
+import { readFileSync } from 'node:fs';
+import { createSourceFormat } from '../source/js/source-format.mjs';
+import { halvings, IMAGE_MAX, imageSizeProps, imageSizeWords, JPEG_QUALITY, keptAsItIs, MAX_SIDE, needsAlpha, pickUpload, smallerSizes, uploadPlan } from './media-core.mjs';
 
 const MB = 1_000_000;
 const png = (width, height, size, hasAlpha) => ({ type: 'image/png', width, height, size, hasAlpha });
@@ -128,4 +130,22 @@ test('a picture is drawn smaller half at a time, then at the size it is sent at'
   assert.deepEqual(halvings({ width: 4032, height: 3024 }, { width: 1600, height: 1200 }), [{ width: 2016, height: 1512 }, { width: 1600, height: 1200 }]);
   assert.deepEqual(halvings({ width: 3200, height: 2400 }, { width: 1600, height: 1200 }), [{ width: 1600, height: 1200 }], 'twice as large: one step');
   assert.deepEqual(halvings({ width: 800, height: 600 }, { width: 800, height: 600 }), [{ width: 800, height: 600 }], 'its own size: drawn once');
+});
+
+test('an Image block\'s own size, from what was read, as the source takes it (media.md §4.5)', () => {
+  assert.deepEqual(imageSizeProps(800, 450), { width: '800', height: '450' });
+  assert.deepEqual(imageSizeProps(1, 20000), { width: '1', height: '20000' });
+  // A picture not loaded (0), none read, beyond the range, or one side only: none.
+  for (const [w, h] of [[0, 0], [800, 0], [undefined, undefined], [800, undefined], [20001, 10], [12.5, 10], ['800', '450'], [-1, 5]]) {
+    assert.equal(imageSizeProps(w, h), null, `${w}×${h}`);
+  }
+  // What it gives is what the source takes.
+  const schema = JSON.parse(readFileSync(new URL('../source/schema.json', import.meta.url), 'utf8'));
+  const sf = createSourceFormat(schema);
+  const doc = sf.parse('<Image src="a.png" alt="" />\n');
+  for (const [k, v] of Object.entries(imageSizeProps(20000, 1))) sf.edit.setProp(doc, [0], k, v);
+  assert.equal(sf.serialize(doc), '<Image src="a.png" alt="" width="20000" height="1" />\n');
+  assert.equal(imageSizeWords({ width: '800', height: '450' }), '800 × 450 px');
+  assert.equal(imageSizeWords({ width: '800' }), null);
+  assert.equal(imageSizeWords(undefined), null);
 });
