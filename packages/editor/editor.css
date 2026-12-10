@@ -1114,6 +1114,11 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .sec-what { font-weight: 600; }
 .sec-findings button { min-height: 32px; }
 .sec-findings button.danger { border-color: var(--danger); }
+.sec-body > button { justify-self: start; min-height: 32px; }
+.sec-lines { list-style: none; margin: 0; padding: 4px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; font-family: var(--mono); font-size: 13px; }
+.sec-findings .sec-lines li { display: block; padding: 0; border: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sec-lines li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sec-lines code { font-family: var(--mono); }
 .sec-move-status:empty { display: none; }
 .sec-move-status:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 .toolbar .security-mark.alert { padding: 2px 8px; border-radius: 999px; background: #fdecea; color: var(--danger); font-weight: 700; }

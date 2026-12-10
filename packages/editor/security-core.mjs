@@ -6,7 +6,7 @@
 import { ago, localLabel } from './operations-core.mjs';
 
 export const LEVEL_WORDS = { alert: '要対応', notice: '確認', ok: 'OK' };
-export const PLACE_WORDS = { home: 'WebGenEngine のフォルダ', public: '編集画面の公開フォルダ', data: 'データのフォルダ' };
+export const PLACE_WORDS = { home: 'WebGenEngine のフォルダ', public: '編集画面の公開フォルダ', data: 'データのフォルダ', site: '公開サイトのフォルダ' };
 
 const list = (names, count) => `${names.join('、')}${count > names.length ? ` ほか ${count - names.length} 人` : ''}`;
 const day = (ymd) => {
@@ -32,6 +32,9 @@ const TITLES = {
   cron: '定期実行（cron）', backups: 'バックアップ', 'second-factor': '2 段階認証', php: 'PHP のバージョン', https: 'HTTPS',
   'site-scripts': '公開サイトのフォルダ', 'same-origin': '編集画面と公開サイトのアドレス', passphrase: 'セットアップ用パスフレーズ', files: '本体ファイル',
 };
+
+/** What to do about lines outside WebGenEngine's block that changed (§4.8). */
+const LINES_TODO = 'サーバーの管理画面で PHP のバージョンなどを変更したときにも書き込まれます。内容に心当たりがあれば「確認済みにする」を押してください。心当たりが無ければ、サーバー管理者に確認してもらってください。';
 
 /** The lines of a .htaccess told of: 「SetHandler（4 行目）、php_value（7 行目）」. */
 export const detailWords = (detail) => (detail ?? []).map((d) => `${d.what}（${d.line} 行目）`).join('、');
@@ -83,6 +86,13 @@ export function itemWords(item, now, thisYear = null) {
     }
     case 'site-scripts': {
       const title = '公開サイトのフォルダ';
+      // The lines outside the block changed from those accepted (§4.8): said first where nothing else
+      // is wrong, else after what the item says.
+      if (item.lines && item.state === 'ok') return { title, text: `公開サイトのフォルダの .htaccess で、WebGenEngine の設定の外の行が、確認済みの内容から変更されています。${LINES_TODO}` };
+      if (item.lines) {
+        const base = itemWords({ ...item, lines: undefined }, now, thisYear);
+        return { title, text: `${base.text}また、WebGenEngine の設定の外の行が、確認済みの内容から変更されています（下の一覧）。` };
+      }
       if (item.state === 'off') return { title, text: 'サーバー管理者の設定（settings.php の siteHtaccess: false）で、公開サイトのフォルダの .htaccess に、スクリプトを実行しない設定を書き込んでいません。そのフォルダに置かれた PHP などは実行されます。' };
       if (item.state === 'missing') return { title, text: '公開サイトのフォルダの .htaccess に、スクリプトを実行しない設定がありません。次に何かを公開すると書き込まれます。' };
       if (item.state === 'changed') return { title, text: '公開サイトのフォルダの .htaccess にある WebGenEngine の設定が書き換えられているか、読み取れません。次に何かを公開すると書き直されます。心当たりが無ければ、サーバー管理者に確認してください。' };
@@ -156,6 +166,8 @@ export function findingWords(f) {
       return { what: '読み取れません（権限が変えられています）', todo: 'このフォルダやファイルの中は確認できていません。サーバー管理者に、権限を元に戻すか、心当たりが無ければ削除してもらってください。' };
     case 'outside':
       return { what: `WebGenEngine の設定の外に、ほかのファイルを実行させたり、設定を効かなくしたりする行があります（${detailWords(f.detail)}）`, todo: 'サーバーの管理画面で PHP の設定を変えたときに書かれることもあります。心当たりが無ければ、サーバー管理者にその行を削除してもらってください。' };
+    case 'outside-changed':
+      return { what: 'WebGenEngine の設定の外の行が、確認済みの内容から変更されています', todo: LINES_TODO };
     case 'unchecked':
       return { what: '編集画面の公開フォルダを確認できません', todo: 'このサーバーでは、編集画面の公開フォルダの場所が分かりませんでした。そのフォルダの確認は行っていません。' };
     case 'settings':
@@ -253,6 +265,55 @@ export function moveRefusal(reason, q = null, restoring = false) {
  * one put back is listed then, to be moved aside first.
  */
 export const refusalReloads = (reason, restoring = false) => ['no-finding', 'no-quarantine', 'occupied'].includes(reason) || (reason === 'no-folder' && !restoring);
+
+/**
+ * The lines outside the block that changed (§4.8), for the list under the item: what they are
+ * compared with, whether only their order changed, and the headings of the lines added and taken
+ * away with how many are not shown. `lines`: the server's { added, addedCount, removed,
+ * removedCount, moved, accepted: { at, by } }.
+ */
+export function linesWords(lines, thisYear = null) {
+  const at = lines.accepted?.at;
+  const by = lines.accepted?.by;
+  const more = (count, shown) => (count > shown ? `ほかに ${count - shown} 行あります。` : '');
+  return {
+    against: at == null
+      ? '確認済みの内容を読み取れなかったため、いまある行をすべて表示しています。'
+      : by ? `${when(at, thisYear)} に ${by} が確認済みにした内容と比べています。` : `${when(at, thisYear)} の最初の確認のときの内容と比べています。`,
+    moved: lines.moved ? '行の順番が変わっています（追加・削除された行はありません）。' : null,
+    added: lines.addedCount > 0 ? `追加された行（${lines.addedCount} 行）` : null,
+    addedMore: more(lines.addedCount, lines.added?.length ?? 0),
+    removed: lines.removedCount > 0 ? `削除された行（${lines.removedCount} 行）` : null,
+    removedMore: more(lines.removedCount, lines.removed?.length ?? 0),
+  };
+}
+
+/** What the window asks before the lines outside the block are taken as checked (§4.8). */
+export function acceptQuestion(f) {
+  return {
+    title: 'この内容を確認済みにしますか？',
+    lines: [
+      placeWords(f),
+      'いま表示している行を、確認済みの内容として記録します。以後は、この内容から変更されたときに表示されます。',
+      'サーバー管理者が書いた行か、サーバーの管理画面が書き込んだ行であることを確認してから押してください。',
+      'ファイルを PHP などとして実行させる行は、確認済みにしても引き続き表示されます。',
+    ],
+  };
+}
+
+/** Why taking the lines as checked was refused, in words; null when the server's own words should be used. */
+export function acceptRefusal(reason) {
+  return {
+    stale: '表示したあとで .htaccess が変更されたため、確認済みにできませんでした。何も変更していません。一覧を再読み込みしました。内容を確認してから、もう一度押してください。',
+    unreadable: '.htaccess を読み取れないため、確認済みにできませんでした。サーバー管理者に、ファイルの権限と大きさを確認してもらってください。',
+    'save-failed': '確認済みの内容を保存できませんでした。何も変更していません。サーバー管理者に、データのフォルダの書き込み権限を確認してもらってください。',
+    'no-list': 'このサーバーでは、確認済みにする操作はできません。',
+    reauth: '本人確認が完了しなかったため、何も変更していません。',
+  }[reason] ?? null;
+}
+
+/** Whether a refusal of taking the lines as checked means they are out of date (read again). */
+export const acceptReloads = (reason) => reason === 'stale';
 
 /** When a finding was first found, and a file moved aside: 「12月9日（水）18:02 に検出」. */
 export const sinceWords = (ms, thisYear = null) => `${when(ms, thisYear)} に検出`;

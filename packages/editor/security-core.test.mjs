@@ -5,7 +5,7 @@ process.env.TZ = 'Asia/Tokyo';
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserWords, findingWords, itemWords, markWords, moveRefusal, movedWords, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
+import { acceptQuestion, acceptRefusal, acceptReloads, browserWords, findingWords, itemWords, linesWords, markWords, moveRefusal, movedWords, placeWords, quarantineQuestion, refusalReloads, restoreQuestion, sinceWords, summaryWords } from './security-core.mjs';
 
 const now = Date.UTC(2026, 11, 9, 9, 0); // 18:00 in Tokyo
 const min = 60_000;
@@ -146,6 +146,38 @@ test('the windows and the refusals', () => {
   for (const reason of ['no-finding', 'no-quarantine', 'link', 'occupied', 'no-folder', 'changed', 'move-failed', 'busy', 'no-list', 'reauth']) assert.ok(moveRefusal(reason), reason);
   assert.match(moveRefusal('reauth'), /何も変更していません/);
   assert.equal(moveRefusal('forbidden'), null);
+});
+
+test('the lines outside a .htaccess\'s block changed from those accepted (§4.8)', () => {
+  // A finding in the editor's public folder, and the site's item.
+  const f = findingWords({ kind: 'outside-changed', scope: 'public', path: '.htaccess' });
+  assert.equal(f.what, 'WebGenEngine の設定の外の行が、確認済みの内容から変更されています');
+  assert.match(f.todo, /PHP のバージョンなどを変更したときにも.*「確認済みにする」を押してください。心当たりが無ければ、サーバー管理者に/);
+  const lines = { sha256: 'a'.repeat(64), added: ['SetEnv PHP_VALUE x'], addedCount: 1, removed: [], removedCount: 0, moved: false, accepted: { at: now, by: '' } };
+  assert.match(itemWords({ id: 'site-scripts', state: 'ok', lines }, now).text, /^公開サイトのフォルダの \.htaccess で、WebGenEngine の設定の外の行が、確認済みの内容から変更されています。.*「確認済みにする」/);
+  // With what the item says besides, that first, then the lines.
+  const both = itemWords({ id: 'site-scripts', state: 'outside', detail: [{ what: 'AddHandler', line: 3 }], lines }, now).text;
+  assert.match(both, /実行させる行があります（AddHandler（3 行目））.*。また、WebGenEngine の設定の外の行が、確認済みの内容から変更されています（下の一覧）。$/);
+  assert.equal(itemWords({ id: 'site-scripts', state: 'ok' }, now).text, '公開サイトのフォルダでは、PHP などのスクリプトが実行されない設定（.htaccess）になっています。');
+  assert.equal(placeWords({ scope: 'site', path: '.htaccess' }), '公開サイトのフォルダ / .htaccess');
+  // What they are compared with, and the headings.
+  assert.equal(linesWords(lines, 2026).against, '12月9日（水）18:00 の最初の確認のときの内容と比べています。');
+  assert.equal(linesWords({ ...lines, accepted: { at: now, by: 'chief' } }, 2026).against, '12月9日（水）18:00 に chief が確認済みにした内容と比べています。');
+  assert.match(linesWords({ ...lines, accepted: { at: null, by: null } }).against, /読み取れなかったため、いまある行をすべて表示しています/);
+  assert.deepEqual([linesWords(lines).added, linesWords(lines).removed, linesWords(lines).moved, linesWords(lines).addedMore], ['追加された行（1 行）', null, null, '']);
+  const many = linesWords({ ...lines, added: Array(20).fill('x'), addedCount: 31, removed: ['y'], removedCount: 1 });
+  assert.deepEqual([many.added, many.addedMore, many.removed, many.removedMore], ['追加された行（31 行）', 'ほかに 11 行あります。', '削除された行（1 行）', '']);
+  assert.equal(linesWords({ ...lines, added: [], addedCount: 0, moved: true }).moved, '行の順番が変わっています（追加・削除された行はありません）。');
+  // The window, and the refusals.
+  const q = acceptQuestion({ scope: 'site', path: '.htaccess' });
+  assert.equal(q.title, 'この内容を確認済みにしますか？');
+  assert.equal(q.lines[0], '公開サイトのフォルダ / .htaccess');
+  assert.ok(q.lines.some((l) => /実行させる行は、確認済みにしても引き続き表示されます/.test(l)));
+  assert.match(acceptRefusal('stale'), /表示したあとで \.htaccess が変更されたため.*一覧を再読み込みしました。/);
+  for (const reason of ['stale', 'unreadable', 'save-failed', 'no-list', 'reauth']) assert.match(acceptRefusal(reason), /ください。|ません。/, reason);
+  assert.equal(acceptRefusal('bad-request'), null);
+  assert.equal(acceptReloads('stale'), true);
+  assert.equal(acceptReloads('unreadable'), false);
 });
 
 test('a refused restore says which file or folder, and what to do next', () => {
