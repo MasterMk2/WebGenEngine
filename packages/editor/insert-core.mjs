@@ -8,6 +8,8 @@ export const GROUPS = [
   { id: 'media', label: '画像・動画・地図' },
   { id: 'lists', label: '表・リスト' },
   { id: 'patterns', label: 'パターン（組み合わせで追加）' },
+  // The site's own published parts (nocode-plugins.md §3.1): the editor gives them this group.
+  { id: 'parts', label: '共通パーツ' },
   { id: 'layout', label: '並べ方・枠' },
   { id: 'site', label: 'ヘッダー・フッター' },
   { id: 'form', label: 'フォーム' },

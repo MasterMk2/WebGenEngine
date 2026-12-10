@@ -252,6 +252,80 @@ async function makeTranslation(page, lang) {
   location.href = `index.html#p=${id}`;
 }
 
+// The site's own parts (nocode-plugins.md §3.3): their module, loaded so that a front which passes the
+// editor's files one by one, and not this one yet, leaves the list as it was; null until then or without.
+let partsCore = null;
+const partsCoreRead = import('./parts-core.mjs').then((m) => { partsCore = m; }).catch(() => {});
+
+// The parts people made, under the header and footer: each opened in the editor, with how many pages
+// use it, and publishing, taking off the site and deleting here. Only where they are offered.
+function renderUserParts(listed) {
+  const list = $('user-part-list');
+  list.replaceChildren();
+  const offered = partsCore !== null && siteMode && partsCore.partsOffered(ping, listed);
+  $('user-parts').hidden = !offered;
+  $('site-parts-title').hidden = !offered;
+  if (!offered) return;
+  const rows = [...partsCore.userPartsFrom(listed).values()];
+  if (rows.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'まだありません。エディタでページの部品を選び、右の欄の「共通パーツとして保存…」を押すと、ここに並びます。';
+    list.append(li);
+    return;
+  }
+  for (const part of rows) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = `index.html#p=${part.id}`;
+    a.textContent = part.label;
+    const side = document.createElement('span');
+    side.className = 'post-side';
+    const meta = document.createElement('span');
+    meta.className = 'post-meta';
+    meta.textContent = partsCore.partStateWords(part);
+    side.append(meta);
+    if (!part.published) {
+      side.append(rowButton('公開', `共通パーツ「${part.label}」を公開`, 'needs-publish', () => publishPart(part)));
+      side.append(rowButton('削除', `共通パーツ「${part.label}」を削除`, 'danger needs-publish', () => removePart(part)));
+    } else {
+      side.append(rowButton('非公開にする', `共通パーツ「${part.label}」を非公開にする`, 'needs-publish', () => unpublishPart(part)));
+    }
+    li.append(a, side);
+    if (part.published) li.classList.add('live');
+    list.append(li);
+  }
+}
+
+async function publishPart(part) {
+  const opened = await call(`/pages/${part.id}/load`, { initialSource: '' });
+  const res = opened.ok ? await call(`/pages/${part.id}/publish`, { revision: opened.draft.revision }) : opened;
+  await refresh();
+  if (res.ok) status(`共通パーツ「${part.label}」を公開しました。エディタの ＋ の「共通パーツ」から、ページに置けます。`);
+  else status(said(res, '公開できませんでした。もう一度押してください。'), 'error');
+}
+
+// A part pages on the site use is not taken off it (409 part-in-use): the pages are named.
+async function unpublishPart(part) {
+  if (!window.confirm(`共通パーツ「${part.label}」を非公開にしますか？\n新しくページに置けなくなります。内容は下書きに残り、もう一度公開すれば元に戻ります。`)) return;
+  const versions = await call(`/pages/${part.id}/versions`);
+  const live = versions.ok ? versions.versions.find((v) => v.live) : undefined;
+  const res = live ? await call(`/pages/${part.id}/undo-publish`, { versionId: live.id, unpublish: true }) : versions;
+  await refresh();
+  if (res.ok && live) status(`共通パーツ「${part.label}」を非公開にしました。`);
+  else if (res.reason === 'part-in-use') status(partsCore.inUseWords(part.label, res.pages, 'unpublish'), 'error');
+  else status(res.ok ? 'この共通パーツはすでに公開されていません。' : said(res, '非公開にできませんでした。もう一度押してください。'), res.ok ? '' : 'error');
+}
+
+// Deleting can be undone (the bin), so it asks nothing first; a part in use is not deleted.
+async function removePart(part) {
+  const res = await call(`/pages/${part.id}/delete`, {});
+  await refresh();
+  if (res.ok) status(`共通パーツ「${part.label}」を削除しました。`, '', { label: '元に戻す', run: () => restore({ id: part.id, title: part.label }) });
+  else if (res.reason === 'part-in-use') status(partsCore.inUseWords(part.label, res.pages, 'delete'), 'error');
+  else status(res.reason === 'published' ? '公開中の共通パーツは削除できません。「非公開にする」を押してから削除してください。' : said(res, '削除できませんでした。もう一度押してください。'), 'error');
+}
+
 // The header and footer, each opened in the editor like a page.
 function renderParts(parts) {
   const list = $('part-list');
@@ -404,7 +478,7 @@ async function refresh() {
   const [listed, deleted, terms] = await Promise.all([call('/pages'), call('/deleted-pages'), termsCore ? readTerms() : null]);
   const gone = [...(deleted.pages ?? []), ...(deleted.sitePages ?? []), ...(deleted.entries ?? [])].sort((a, b) => b.deletedAt - a.deletedAt);
   // Before the lists are drawn: a type's list says, under its new thing's name, which are in use.
-  taken = new Set([HEADER, FOOTER, NOT_FOUND, ...langParts(), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
+  taken = new Set([HEADER, FOOTER, NOT_FOUND, ...langParts(), ...(listed.userParts ?? []).map((p) => p.id), ...(listed.pages ?? []).map((p) => p.id), ...(listed.sitePages ?? []).map((p) => p.id), ...(listed.entries ?? []).map((p) => p.id), ...gone.map((p) => p.id)]);
   if (termsCore) {
     termsNow = terms;
     fillFilter();
@@ -414,6 +488,8 @@ async function refresh() {
     renderPosts();
     if (withBlog) render(listed.sitePages ?? [], $('page-list'), WORDS.site.empty);
     if (Array.isArray(listed.parts)) renderParts(listed.parts);
+    await partsCoreRead;
+    renderUserParts(listed);
     if (entries && Array.isArray(listed.entries)) entries.renderLists(listed.entries);
   } else {
     status(said(listed, `${words.list}を読み込めませんでした。`), 'error');

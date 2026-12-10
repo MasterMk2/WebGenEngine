@@ -509,6 +509,15 @@ final class Api
         return $row !== false && ($unpublish || $row[0] === null);
     }
 
+    /** The source of the version taking back the live publish $versionId of $pageId goes to; null for none (or not live). */
+    private function versionBefore(string $pageId, int $versionId): ?string
+    {
+        $q = $this->db->prepare("SELECT b.source FROM versions v JOIN pages p ON p.id = v.page AND p.published = v.id JOIN versions b ON b.page = v.page AND b.id = v.previous WHERE v.page = ? AND v.id = ? AND v.kind = 'publish'");
+        $q->execute([$pageId, $versionId]);
+        $source = $q->fetchColumn();
+        return is_string($source) ? $source : null;
+    }
+
     // A new part (load): made with its source, and its row of names (its own name when none is given).
     // Opened again, as it is; the names given then are not taken (POST …/meta changes them).
     private function loadPart(PageStore $store, string $pageId, string $source, mixed $meta): array
@@ -1601,6 +1610,13 @@ final class Api
                 if ($this->isUserPart($pageId) && $this->takesOff($pageId, $id, $unpublish) && ($users = $this->partUsedBy($pageId, true)) !== []) {
                     return self::reply(409, ['ok' => false, 'reason' => 'part-in-use', 'pages' => $users]);
                 }
+                // Going back to a version before is publishing that one again: one whose Parts cannot be
+                // expanded now (a part deleted or taken off the site since) is refused as its publish would
+                // be (409, its code as the reason). Taking the page off the site is never refused.
+                if ($this->takesParts() && $entry === null && !$unpublish && ($back = $this->versionBefore($pageId, $id)) !== null
+                    && ($refused = $this->partProblem($pageId, $back, 'publish')) !== null) {
+                    return self::reply(409, $refused[1]);
+                }
                 $result = $store->undoPublish($id, $unpublish);
                 if ($result['ok'] && $entry !== null) {
                     $this->rewriteForData();
@@ -1697,6 +1713,26 @@ final class Api
             return self::reply(404, ['ok' => false, 'reason' => 'not-loaded']);
         }
         return self::reply(200, ['ok' => true] + $store->load($source) + ['meta' => null]);
+    }
+
+    /**
+     * A thing made as a draft by the server itself (a contact form's rule, FormRules.php): as "load"
+     * with "create" makes one from the editor, its content checked against its type, its id new (the
+     * bin's too). Never published. 404 no-type where $type is not a declared type of this site.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function createEntry(string $type, string $key, string $source): array
+    {
+        $pageId = Data::PREFIX . $type . '-' . $key;
+        if (preg_match('#^' . self::PAGE_ID . '$#D', $pageId) !== 1 || ($this->entryOf($pageId)[0] ?? null) !== $type) {
+            return self::reply(404, ['ok' => false, 'reason' => 'no-type']);
+        }
+        try {
+            return $this->loadEntry(new PageStore($this->db, $pageId, $this->now), $pageId, $type, $source, ['create' => true]);
+        } catch (\PDOException) {
+            return self::reply(500, ['ok' => false, 'reason' => 'storage']);
+        }
     }
 
     // Publishing needs the required fields (the title's too); a draft may be without them.
@@ -3093,6 +3129,10 @@ final class Api
 
     private function titleOf(array $row): string
     {
+        // A part people made has no title but its name to show (nocode-plugins.md §3.4: the bin).
+        if ($row['title'] === null && $this->isUserPart((string) $row['id'])) {
+            return '共通パーツ「' . $this->partMetaOf((string) $row['id'])['label'] . '」';
+        }
         return $row['title'] !== null ? (string) $row['title'] : (self::TITLES[$row['id']] ?? (string) $row['id']);
     }
 

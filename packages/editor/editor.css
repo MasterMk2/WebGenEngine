@@ -289,6 +289,26 @@ button.danger { color: var(--danger); }
 .align-choices input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; }
 .align-choices label { overflow-wrap: anywhere; }
 .align-choices label .note { display: block; margin: 2px 0 0; }
+/* The site's own parts (nocode-plugins.md §3): the window that saves one, a Part's settings, the list. */
+.parts-dialog { width: min(34em, calc(100vw - 32px)); }
+.parts-form { display: grid; gap: 8px; }
+.parts-form .field { grid-template-columns: minmax(0, 1fr); gap: 4px; margin-bottom: 0; }
+.parts-form .field label { color: inherit; font-weight: 600; }
+.parts-form input[type="text"] { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; font: inherit; }
+.parts-name-more summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }
+.parts-name-more summary code { color: inherit; }
+.parts-slots-head { margin: 4px 0 0; font-weight: 600; }
+.parts-form .problem:empty { display: none; }
+.parts-form .problem { margin: 0; color: var(--danger); }
+.parts-form .align-actions { display: flex; gap: 8px; }
+.part-name { margin: 0 0 8px; overflow-wrap: anywhere; }
+.part-slot { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); }
+.part-slot p { margin: 0; }
+.part-slot-now { overflow-wrap: anywhere; }
+.part-slot > button { justify-self: start; }
+.part-save { display: grid; gap: 4px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.part-save > button { justify-self: start; }
+.parts-sub { margin: 16px 0 4px; font-size: 14px; }
 .align-dialog iframe { display: block; width: 100%; height: min(50vh, 420px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .align-diff { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .align-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -1359,3 +1379,58 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .redirect-more { margin: 0; }
 .redirect-more button { min-height: 36px; }
 .redirect-more button[hidden] { display: none; }
+
+/* The forms' rules (rules.html, docs/design/rules.md): the list, one rule, and its test. */
+.rules-notify[hidden], .rule-how[hidden] { display: none; }
+.rules-notify { display: grid; gap: 4px; }
+.rules-notify p { margin: 0; }
+.rules-notify .posts-hint a { margin-left: 4px; }
+.rule-list li.rule { display: grid; gap: 6px; justify-content: stretch; }
+.rule-list li.rule.off .rule-name { color: var(--muted); }
+.rule-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.rule-head .rule-on { min-height: 32px; align-items: center; font-size: 13px; color: var(--muted); }
+.rule-head .rule-name { font-size: 15px; }
+.rule-body { display: grid; gap: 2px; }
+.rule-body p { margin: 0; overflow-wrap: anywhere; }
+.rule-warn { color: var(--warn); }
+.rule-buttons { align-items: center; }
+.rule-buttons .link { display: inline-flex; align-items: center; min-height: 36px; padding: 0 4px; }
+.rule-view { width: min(860px, 100%); }
+.rule-view h1 { font-size: 18px; margin: 0; }
+.rule-view h3 { margin: 0; font-size: 15px; }
+.rule-field { display: grid; gap: 4px; justify-items: start; }
+.rule-field > label { font-weight: 600; }
+.rule-field input:not([type="checkbox"]), .rule-field select, .rule-field textarea, .rule-row select, .rule-row input, .rule-map select {
+  box-sizing: border-box; width: min(28em, 100%); min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+}
+.rule-field input[aria-invalid="true"] { border-color: var(--danger); }
+.rule-field .posts-hint { margin: 0; }
+.rule-how { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.rule-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rule-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.rule-row select, .rule-row input { width: auto; flex: 1 1 10em; min-width: 0; }
+.rule-row button { min-height: 36px; }
+.rule-actions { display: grid; gap: 12px; }
+.rule-action { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.rule-action-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rule-action-head button { min-height: 32px; }
+.rule-checks { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.rule-checks legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.rule-map { display: grid; gap: 8px; }
+.rule-map-title { margin: 0; font-weight: 600; }
+.rule-map-row { display: grid; grid-template-columns: minmax(8em, 14em) minmax(0, 1fr); align-items: center; gap: 4px 12px; }
+.rule-map-row select { width: 100%; }
+.rule-privacy { margin: 0; padding: 8px 12px; border-left: 4px solid var(--warn); background: #fff4e5; font-size: 13px; }
+.rule-test h2 { margin: 0; font-size: 16px; }
+.rule-test-fields { display: grid; gap: 10px; }
+.rule-test-result { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rule-test-result li { overflow-wrap: anywhere; }
+.rule-test-result li.yes { font-weight: 600; }
+.rule-test-result li.act, .rule-test-result li.note { padding-left: 1em; }
+.rule-test-result li.no, .rule-test-result li.off, .rule-test-result li.end { color: var(--muted); }
+.rule-test-result li.warn { color: var(--warn); padding-left: 1em; }
+.rule-test-result li.mail { margin-top: 4px; font-weight: 600; }
+@media (max-width: 640px) {
+  .rule-map-row { grid-template-columns: minmax(0, 1fr); }
+  .rule-row select, .rule-row input { flex-basis: 100%; }
+}

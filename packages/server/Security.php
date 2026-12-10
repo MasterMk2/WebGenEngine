@@ -88,7 +88,7 @@ final class Security
                 $scope = is_array($in) ? ($in['scope'] ?? null) : null;
                 $sha = is_array($in) ? ($in['sha256'] ?? null) : null;
                 $base = is_array($in) ? ($in['base'] ?? null) : null;
-                if (!in_array($scope, ['public', 'site', 'site-configs'], true) || !is_string($sha) || preg_match('/^[0-9a-f]{64}$/D', $sha) !== 1 || !is_string($base) || preg_match('/^(?:[0-9a-f]{64})?$/D', $base) !== 1) {
+                if (!in_array($scope, ['public', 'site', 'site-configs', 'above'], true) || !is_string($sha) || preg_match('/^[0-9a-f]{64}$/D', $sha) !== 1 || !is_string($base) || preg_match('/^(?:[0-9a-f]{64})?$/D', $base) !== 1) {
                     return [400, ['ok' => false, 'reason' => 'bad-request']];
                 }
                 $done = $this->integrity->acceptOutside($scope, $sha, $base, $actor);
@@ -353,6 +353,22 @@ final class Security
     }
 
     /**
+     * What Htaccess::ensureSite() did in the site's folder: the block written there (or there already)
+     * is kept at once as seen (Integrity::noteBlock()), never only at the next check.
+     *
+     * @param array{state: string} $written
+     */
+    public function siteBlockWritten(array $written): void
+    {
+        if (in_array($written['state'] ?? null, ['written', 'kept'], true)) {
+            self::guarded(function (): bool {
+                $this->integrity?->noteBlock('site');
+                return true;
+            }, false);
+        }
+    }
+
+    /**
      * The site's folder runs no script while WebGenEngine's block is in its .htaccess (standalone.md
      * §8.2), nothing outside the block hands a file of any name to PHP, and the block is not inside a
      * section that may not hold (Integrity::outsideProblems; the site's redirects are its own). Read
@@ -495,7 +511,7 @@ final class Security
     {
         return match ($f['kind']) {
             'list-missing', 'list-broken' => 0,
-            'changed', 'missing', 'link', 'settings', 'outside', 'outside-changed', 'outside-unchecked', 'configs-changed', 'site-missing', 'special', 'unreadable', 'incomplete' => 1,
+            'changed', 'missing', 'link', 'settings', 'outside', 'outside-changed', 'outside-unchecked', 'configs-changed', 'above-changed', 'site-missing', 'special', 'unreadable', 'incomplete' => 1,
             'unknown' => ($f['what'] ?? '') === 'other' ? 3 : 2,
             default => 4,
         };

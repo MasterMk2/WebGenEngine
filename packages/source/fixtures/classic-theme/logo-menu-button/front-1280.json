@@ -1,0 +1,584 @@
+{
+ "version": 1,
+ "viewport": 1280,
+ "page": "front",
+ "url": "https://kobo.example.com/",
+ "media": [
+  "(max-width: 50em)"
+ ],
+ "body": {
+  "key": "0",
+  "tag": "body",
+  "cls": "home blog",
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 684
+  },
+  "s": {
+   "display": "block",
+   "textAlign": "start",
+   "fontSize": "16px",
+   "fontWeight": "400",
+   "fontFamily": "Georgia, \"Times New Roman\", serif",
+   "lineHeight": "25.6px",
+   "color": "rgb(34, 34, 34)",
+   "backgroundColor": "rgb(255, 255, 255)"
+  },
+  "kids": [
+   {
+    "key": "0/0",
+    "tag": "a",
+    "cls": "skip-link screen-reader-text",
+    "attrs": {
+     "href": "#content"
+    },
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1
+    },
+    "s": {
+     "display": "inline",
+     "position": "absolute"
+    },
+    "text": "本文へスキップ"
+   },
+   {
+    "key": "0/1",
+    "tag": "div",
+    "cls": "site",
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 1280,
+     "h": 684
+    },
+    "kids": [
+     {
+      "key": "0/1/0",
+      "tag": "header",
+      "id": "masthead",
+      "cls": "site-header",
+      "rect": {
+       "x": 0,
+       "y": 0,
+       "w": 1280,
+       "h": 80
+      },
+      "s": {
+       "position": "sticky",
+       "color": "rgb(255, 255, 255)",
+       "backgroundColor": "rgb(27, 42, 65)",
+       "paddingTop": "16px",
+       "paddingBottom": "16px"
+      },
+      "kids": [
+       {
+        "key": "0/1/0/0",
+        "tag": "div",
+        "cls": "site-logo",
+        "rect": {
+         "x": 40,
+         "y": 16,
+         "w": 140,
+         "h": 48
+        },
+        "marks": [
+         {
+          "at": 0,
+          "mark": "logo"
+         },
+         {
+          "at": 1,
+          "mark": "/logo"
+         }
+        ],
+        "kids": [
+         {
+          "key": "0/1/0/0/0",
+          "tag": "a",
+          "cls": "custom-logo-link",
+          "attrs": {
+           "href": "https://kobo.example.com/"
+          },
+          "rect": {
+           "x": 40,
+           "y": 16,
+           "w": 140,
+           "h": 48
+          },
+          "s": {
+           "display": "inline"
+          },
+          "kids": [
+           {
+            "key": "0/1/0/0/0/0",
+            "tag": "img",
+            "cls": "custom-logo",
+            "attrs": {
+             "src": "https://kobo.example.com/wp-content/uploads/logo.svg",
+             "alt": "北の工房"
+            },
+            "rect": {
+             "x": 40,
+             "y": 16,
+             "w": 140,
+             "h": 48
+            }
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/1/0/1",
+        "tag": "nav",
+        "id": "site-navigation",
+        "cls": "main-navigation",
+        "rect": {
+         "x": 600,
+         "y": 24,
+         "w": 420,
+         "h": 32
+        },
+        "marks": [
+         {
+          "at": 0,
+          "mark": "menu primary"
+         },
+         {
+          "at": 1,
+          "mark": "/menu"
+         }
+        ],
+        "kids": [
+         {
+          "key": "0/1/0/1/0",
+          "tag": "ul",
+          "id": "primary-menu",
+          "cls": "menu",
+          "rect": {
+           "x": 600,
+           "y": 24,
+           "w": 420,
+           "h": 32
+          },
+          "s": {
+           "display": "flex",
+           "justifyContent": "flex-end",
+           "columnGap": "32px"
+          },
+          "kids": [
+           {
+            "key": "0/1/0/1/0/0",
+            "tag": "li",
+            "rect": {
+             "x": 732,
+             "y": 26,
+             "w": 48,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/1/0/1/0/0/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://kobo.example.com/"
+              },
+              "rect": {
+               "x": 732,
+               "y": 26,
+               "w": 48,
+               "h": 28
+              },
+              "s": {
+               "display": "inline"
+              },
+              "text": "ホーム"
+             }
+            ]
+           },
+           {
+            "key": "0/1/0/1/0/1",
+            "tag": "li",
+            "rect": {
+             "x": 812,
+             "y": 26,
+             "w": 32,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/1/0/1/0/1/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://kobo.example.com/products/"
+              },
+              "rect": {
+               "x": 812,
+               "y": 26,
+               "w": 32,
+               "h": 28
+              },
+              "s": {
+               "display": "inline"
+              },
+              "text": "製品"
+             }
+            ]
+           },
+           {
+            "key": "0/1/0/1/0/2",
+            "tag": "li",
+            "rect": {
+             "x": 876,
+             "y": 26,
+             "w": 48,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/1/0/1/0/2/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://kobo.example.com/blog/"
+              },
+              "rect": {
+               "x": 876,
+               "y": 26,
+               "w": 48,
+               "h": 28
+              },
+              "s": {
+               "display": "inline"
+              },
+              "text": "ブログ"
+             }
+            ]
+           },
+           {
+            "key": "0/1/0/1/0/3",
+            "tag": "li",
+            "rect": {
+             "x": 956,
+             "y": 26,
+             "w": 64,
+             "h": 28
+            },
+            "kids": [
+             {
+              "key": "0/1/0/1/0/3/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://kobo.example.com/about/"
+              },
+              "rect": {
+               "x": 956,
+               "y": 26,
+               "w": 64,
+               "h": 28
+              },
+              "s": {
+               "display": "inline"
+              },
+              "text": "会社案内"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/1/0/2",
+        "tag": "a",
+        "cls": "header-button",
+        "attrs": {
+         "href": "https://kobo.example.com/contact/"
+        },
+        "rect": {
+         "x": 1080,
+         "y": 20,
+         "w": 160,
+         "h": 40
+        },
+        "s": {
+         "display": "inline-block",
+         "textAlign": "center",
+         "color": "rgb(255, 255, 255)",
+         "backgroundColor": "rgb(224, 122, 47)",
+         "paddingTop": "8px",
+         "paddingRight": "24px",
+         "paddingBottom": "8px",
+         "paddingLeft": "24px",
+         "borderRadius": "20px"
+        },
+        "text": "お問い合わせ"
+       }
+      ]
+     },
+     {
+      "key": "0/1/1",
+      "tag": "div",
+      "id": "content",
+      "cls": "site-content",
+      "rect": {
+       "x": 0,
+       "y": 80,
+       "w": 1280,
+       "h": 540
+      },
+      "s": {
+       "paddingTop": "40px",
+       "paddingBottom": "40px"
+      },
+      "kids": [
+       {
+        "key": "0/1/1/0",
+        "tag": "main",
+        "id": "primary",
+        "cls": "site-main",
+        "rect": {
+         "x": 40,
+         "y": 120,
+         "w": 1200,
+         "h": 460
+        },
+        "s": {
+         "maxWidth": "1200px",
+         "marginLeft": "40px",
+         "marginRight": "40px"
+        },
+        "kids": [
+         {
+          "key": "0/1/1/0/0",
+          "tag": "article",
+          "cls": "post",
+          "rect": {
+           "x": 40,
+           "y": 120,
+           "w": 1200,
+           "h": 140
+          },
+          "kids": [
+           {
+            "key": "0/1/1/0/0/0",
+            "tag": "h2",
+            "cls": "entry-title",
+            "rect": {
+             "x": 40,
+             "y": 120,
+             "w": 1200,
+             "h": 32
+            },
+            "s": {
+             "fontSize": "24px",
+             "fontWeight": "700",
+             "lineHeight": "32px"
+            },
+            "kids": [
+             {
+              "key": "0/1/1/0/0/0/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://kobo.example.com/2026/12/winter/"
+              },
+              "rect": {
+               "x": 40,
+               "y": 120,
+               "w": 120,
+               "h": 32
+              },
+              "s": {
+               "display": "inline"
+              },
+              "text": "冬の新作"
+             }
+            ]
+           },
+           {
+            "key": "0/1/1/0/0/1",
+            "tag": "div",
+            "cls": "entry-summary",
+            "rect": {
+             "x": 40,
+             "y": 164,
+             "w": 1200,
+             "h": 52
+            },
+            "marks": [
+             {
+              "at": 0,
+              "mark": "excerpt"
+             },
+             {
+              "at": 1,
+              "mark": "/excerpt"
+             }
+            ],
+            "kids": [
+             {
+              "key": "0/1/1/0/0/1/0",
+              "tag": "p",
+              "rect": {
+               "x": 40,
+               "y": 164,
+               "w": 1200,
+               "h": 52
+              },
+              "text": "冬に向けた新しい製品を作りました。"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/1/1/0/1",
+          "tag": "article",
+          "cls": "post",
+          "rect": {
+           "x": 40,
+           "y": 300,
+           "w": 1200,
+           "h": 140
+          },
+          "kids": [
+           {
+            "key": "0/1/1/0/1/0",
+            "tag": "h2",
+            "cls": "entry-title",
+            "rect": {
+             "x": 40,
+             "y": 300,
+             "w": 1200,
+             "h": 32
+            },
+            "s": {
+             "fontSize": "24px",
+             "fontWeight": "700",
+             "lineHeight": "32px"
+            },
+            "kids": [
+             {
+              "key": "0/1/1/0/1/0/0",
+              "tag": "a",
+              "attrs": {
+               "href": "https://kobo.example.com/2026/11/tour/"
+              },
+              "rect": {
+               "x": 40,
+               "y": 300,
+               "w": 120,
+               "h": 32
+              },
+              "s": {
+               "display": "inline"
+              },
+              "text": "工房の見学会"
+             }
+            ]
+           },
+           {
+            "key": "0/1/1/0/1/1",
+            "tag": "div",
+            "cls": "entry-summary",
+            "rect": {
+             "x": 40,
+             "y": 344,
+             "w": 1200,
+             "h": 52
+            },
+            "marks": [
+             {
+              "at": 0,
+              "mark": "excerpt"
+             },
+             {
+              "at": 1,
+              "mark": "/excerpt"
+             }
+            ],
+            "kids": [
+             {
+              "key": "0/1/1/0/1/1/0",
+              "tag": "p",
+              "rect": {
+               "x": 40,
+               "y": 344,
+               "w": 1200,
+               "h": 52
+              },
+              "text": "工房の見学会を開きます。"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/1/2",
+      "tag": "footer",
+      "id": "colophon",
+      "cls": "site-footer",
+      "rect": {
+       "x": 0,
+       "y": 620,
+       "w": 1280,
+       "h": 64
+      },
+      "s": {
+       "backgroundColor": "rgb(238, 241, 245)",
+       "paddingTop": "20px",
+       "paddingBottom": "20px"
+      },
+      "kids": [
+       {
+        "key": "0/1/2/0",
+        "tag": "div",
+        "cls": "site-info",
+        "rect": {
+         "x": 40,
+         "y": 642,
+         "w": 1200,
+         "h": 20
+        },
+        "s": {
+         "textAlign": "center",
+         "fontSize": "13px",
+         "lineHeight": "20px",
+         "color": "rgb(85, 85, 85)"
+        },
+        "text": "© 北の工房 · Powered by",
+        "kids": [
+         {
+          "key": "0/1/2/0/0",
+          "tag": "a",
+          "attrs": {
+           "href": "https://wordpress.org/"
+          },
+          "rect": {
+           "x": 700,
+           "y": 642,
+           "w": 80,
+           "h": 20
+          },
+          "s": {
+           "display": "inline"
+          },
+          "text": "WordPress"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
