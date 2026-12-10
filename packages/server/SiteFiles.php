@@ -391,8 +391,11 @@ final class SiteFiles
         }
     }
 
-    /** Keeps a file's bytes before it is replaced: history/<kind>-<UTC>.json, the newest HISTORY of the kind. */
-    private function keep(string $dataDir, string $kind, string $bytes): string
+    /**
+     * Keeps a file's bytes before it is replaced: history/<kind>-<UTC>.json, the newest HISTORY of the
+     * kind. The forms' rules keep theirs here too (FormRules.php, "rules").
+     */
+    public static function keep(string $dataDir, string $kind, string $bytes): string
     {
         $dir = $dataDir . '/history';
         if (!is_dir($dir)) {

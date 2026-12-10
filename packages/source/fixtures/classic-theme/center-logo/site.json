@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "name": "山のパン屋",
+  "tagline": "毎朝焼いています",
+  "home": "https://bakery.example.com",
+  "siteurl": "https://bakery.example.com",
+  "front": {
+    "show": "page",
+    "page": {
+      "id": 2,
+      "title": "ホーム",
+      "url": "https://bakery.example.com/"
+    }
+  },
+  "postsPerPage": 10,
+  "theme": {
+    "name": "Sample Bakery",
+    "stylesheet": "sample-bakery",
+    "block": false
+  },
+  "pages": {
+    "front": {
+      "id": 2,
+      "title": "ホーム",
+      "url": "https://bakery.example.com/"
+    }
+  }
+}

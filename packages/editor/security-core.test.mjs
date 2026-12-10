@@ -175,13 +175,19 @@ test('the lines outside a .htaccess\'s block changed from those accepted (§4.8)
   assert.equal(linesWords({ ...lines, added: [], addedCount: 0, otherFolder: true }, 'site').folder, '行は確認済みの内容と同じです。');
   // The site's other .htaccess, .user.ini and php.ini; the site's block taken away; what cannot be compared.
   const configs = { added: [{ path: 'sub2/.htaccess', lines: ['AddHandler x .jpg'] }], addedCount: 1, changed: [], changedCount: 0, removed: [{ path: 'old/.user.ini' }], removedCount: 1, acceptable: true, accepted: { at: now, by: '' } };
-  const cw = configsWords(configs, 2026);
+  const cw = configsWords(configs, 'site-configs', 2026);
   assert.deepEqual([cw.added, cw.changed, cw.removed, cw.notShown], ['追加されたファイル（1 個）', null, '削除されたファイル（1 個）', null]);
   assert.match(cw.state('link'), /リンク/);
   assert.match(configsWords({ ...configs, acceptable: false }).notShown, /--accept-htaccess site-configs/);
   assert.match(findingWords({ kind: 'configs-changed', scope: 'site', path: '' }).what, /設定ファイル（\.htaccess・\.user\.ini・php\.ini）が、確認済みの内容から変更されています/);
   assert.match(findingWords({ kind: 'outside-unchecked', scope: 'site', path: '.htaccess' }).what, /確認できませんでした/);
   assert.match(findingWords({ kind: 'site-missing', scope: 'site', path: '' }).todo, /siteDir/);
+  // The .htaccess above the editor's and the site's folders, and a link below the site's (the second review).
+  assert.match(findingWords({ kind: 'above-changed', scope: 'above', path: '' }).what, /上のフォルダの \.htaccess が、確認済みの内容から変更されています/);
+  assert.equal(placeWords({ scope: 'above', path: '' }), '編集画面と公開サイトのフォルダの上のフォルダ');
+  assert.match(configsWords({ ...configs, acceptable: false }, 'above').notShown, /--accept-htaccess above/);
+  assert.match(cw.state('link'), /ファイルかフォルダ/);
+  assert.equal(acceptQuestion({ scope: 'above', path: '' }).lines[0], '編集画面と公開サイトのフォルダの上のフォルダの中の設定ファイル');
   assert.match(itemWords({ id: 'site-scripts', state: 'removed', level: 'alert', scripts: ['shell.php'], many: false }, now).text, /^公開サイトのフォルダの \.htaccess から、スクリプトを実行しない WebGenEngine の設定が削除されています（フォルダにあるスクリプト: shell\.php）。次に何かを公開すると書き直されます。/);
   // The window, and the refusals.
   const q = acceptQuestion({ scope: 'site', path: '.htaccess' });
@@ -196,6 +202,22 @@ test('the lines outside a .htaccess\'s block changed from those accepted (§4.8)
   assert.equal(acceptRefusal('bad-request'), null);
   assert.equal(acceptReloads('stale'), true);
   assert.equal(acceptReloads('unreadable'), false);
+});
+
+test('the short look at the follow-ups (2026-12-11): the ways through a link, another\'s .htaccess above, folders not looked at', () => {
+  // L1: a .htaccess above the folders as Apache reaches them.
+  assert.equal(placeWords({ scope: 'public-path', path: '../.htaccess' }), '編集画面の公開フォルダ（リンクをたどる前の場所） / ../.htaccess');
+  assert.equal(placeWords({ scope: 'site-path', path: '../.htaccess' }), '公開サイトのフォルダ（settings.php の siteDir に書かれた、リンクをたどる前の場所） / ../.htaccess');
+  // L2: another's: its path only, and why it cannot be taken as checked here.
+  const theirs = { added: [{ scope: 'public', path: '../.htaccess', state: 'other-owner' }], addedCount: 1, changed: [], changedCount: 0, removed: [], removedCount: 0, acceptable: false, accepted: { at: Date.UTC(2026, 11, 11), by: '' } };
+  const w = configsWords(theirs, 'above');
+  assert.match(w.state('other-owner'), /^このサーバーで PHP を実行している利用者のファイルではない（サーバー会社やほかのアカウントのもの）ため、内容は表示しません。$/);
+  assert.match(w.notShown, /^ほかの利用者のファイルを含むため、この画面では内容を表示せず、確認済みにできません。.*--accept-htaccess above/);
+  assert.match(configsWords({ ...theirs, added: [{ path: '../.htaccess', lines: ['x'] }] }, 'above').notShown, /^変更が多いか長いため/);
+  // L4: folders above not looked at (open_basedir): a notice, with what to do.
+  const unseen = findingWords({ kind: 'above-unseen', scope: 'above', path: '' });
+  assert.match(unseen.what, /open_basedir/);
+  assert.match(unseen.todo, /サーバー管理者に/);
 });
 
 test('a refused restore says which file or folder, and what to do next', () => {

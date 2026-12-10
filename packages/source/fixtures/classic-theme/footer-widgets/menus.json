@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "locations": [],
+  "menus": [
+    {
+      "id": 12,
+      "name": "リンク",
+      "items": [
+        {
+          "id": 120,
+          "parent": 0,
+          "order": 1,
+          "title": "アクセス",
+          "url": "https://cafe.example.com/access/",
+          "type": "post_type"
+        },
+        {
+          "id": 121,
+          "parent": 0,
+          "order": 2,
+          "title": "Instagram",
+          "url": "https://www.instagram.com/example",
+          "type": "custom"
+        }
+      ]
+    }
+  ]
+}

@@ -3,7 +3,7 @@
 // checked against ../fixtures/render by their run-fixtures scripts.
 
 import { createSanitizer } from './sanitize-html.mjs';
-import { createParts } from './parts.mjs';
+import { createParts, PartError } from './parts.mjs';
 import { createTemplates } from './templates.mjs';
 
 export class RenderError extends Error {
@@ -229,6 +229,11 @@ function headLines(title, head, lang) {
   if (has('structuredData') && !has('robots')) lines.push(...structuredLines(title, lang, head));
   lines.push(...last);
   return lines;
+}
+
+// $html with $attrs added to its first element's start tag.
+function withAttrs(html, attrs) {
+  return html.replace(/^<([a-z][a-z0-9]*)/, (_, tag) => `<${tag}${attrs}`);
 }
 
 function escapeText(s) {
@@ -465,10 +470,18 @@ export function createRenderer(schema, theme, baseCss) {
   // data.md §4), `langSwitch` the language switch's (i18n.md §4), `embed(props)` an Embed's. They also carry the page's
   // language (`lang`), where a form sends (`formAction(props)`) and the form being written (`form`),
   // and the Html blocks that came from parts (`partRaws`), written sanitized whatever `trustRaw` says.
-  // A Part left as it is (no parts given) writes nothing, nor does a Fill. `layout(type, props)` names
-  // a layout's frames in the editor (its Content and the blog's parts, rendering.md §7.21), and
-  // `blogHref`, `feedHref` and `preview` tell a link to the blog (BlogLink) where it goes.
+  // A Part left as it is (no parts given) writes nothing, nor does a Fill. In the editor's preview with
+  // parts (`inPlace`), a Part is drawn where it stands (partInPlace). A part of a part's copy marked as
+  // a slot there (`editSlot`) says so on its element (data-wge-slot), to be written in. `layout(type,
+  // props)` names a layout's frames in the editor (its Content and the blog's parts, rendering.md
+  // §7.21), and `blogHref`, `feedHref` and `preview` tell a link to the blog (BlogLink) where it goes.
   function renderNode(node, indent, path, trustRaw, inert = false, labels = {}) {
+    const out = renderNodeOwn(node, indent, path, trustRaw, inert, labels);
+    return out !== null && typeof node.editSlot === 'string' ? withAttrs(out, ` data-wge-slot="${escapeAttr(node.editSlot)}"`) : out;
+  }
+
+  function renderNodeOwn(node, indent, path, trustRaw, inert = false, labels = {}) {
+    if (node.type === 'Part' && path && labels.inPlace) return partInPlace(node, indent, path, labels);
     if (node.type === 'comment' || node.type === 'Part' || node.type === 'Fill') return null;
     const comp = components.get(node.type);
     const at = path ? ` data-wge-path="${path.join('.')}"` : '';
@@ -530,24 +543,58 @@ export function createRenderer(schema, theme, baseCss) {
   // `embedLabel(props)` names an Embed's frame in the editor (a video's title and id, rendering.md
   // §7.17); without it, or when it gives nothing, the frame shows the Embed's title.
   // `parts` names the site's parts' definitions (rendering.md §7.20): each Part is expanded first, and
-  // a PartError says why one cannot be; `partsLenient` as expand's `lenient`. With `annotate`, the paths
-  // are those of the page expanded. `template` is the page's layout (rendering.md §7.21): the page is put
-  // in it before the parts are expanded, and a TemplateError says why it cannot be. `blogHref` and
-  // `feedHref` are where links to the blog and its feed go from the page (BlogLink); `layoutLabel(type,
-  // props)` names a layout's frames in the editor.
+  // a PartError says why one cannot be; `partsLenient` as expand's `lenient`. With `annotate` (the
+  // editor's preview), nothing is expanded first: each Part is drawn where it stands (partInPlace), so
+  // that every path is the page's own. `template` is the page's layout (rendering.md §7.21): the page is
+  // put in it before the parts are expanded (in the preview too, so its paths are then the layout's
+  // with the page in it), and a TemplateError says why it cannot be. `blogHref` and `feedHref` are where
+  // links to the blog and its feed go from the page (BlogLink); `layoutLabel(type, props)` names a
+  // layout's frames in the editor.
   function renderFragment(doc, indent = '', options = {}) {
     const hrefs = blogHrefs(options);
-    const { doc: page, raws } = expanded(templated(doc, options.template), options.parts, options.partsLenient === true);
+    const inLayout = templated(doc, options.template);
+    // The editor's preview (annotate): every path is the page's own, so each Part is drawn where it
+    // stands instead of the page being expanded first (rendering.md §7.20).
+    if (options.annotate && options.parts != null) return fragment(inLayout, indent, { ...options, ...hrefs }, null, options.parts);
+    const { doc: page, raws } = expanded(inLayout, options.parts, options.partsLenient === true);
     return fragment(page, indent, { ...options, ...hrefs }, raws);
   }
 
-  function fragment(doc, indent, { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null, embedLabel = null, layoutLabel = null, blogHref = null, feedHref = null } = {}, partRaws = null) {
-    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction, embed: embedLabel, partRaws, layout: layoutLabel, blogHref, feedHref, preview: annotate || inert };
+  // `partLabel(name, code)` names, in the editor's preview, the frame of a Part that cannot be drawn.
+  function fragment(doc, indent, { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null, embedLabel = null, partLabel = null, layoutLabel = null, blogHref = null, feedHref = null } = {}, partRaws = null, inPlace = null) {
+    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction, embed: embedLabel, partRaws, inPlace, partLabel, layout: layoutLabel, blogHref, feedHref, preview: annotate || inert };
     return doc.children
       .map((c, i) => renderNode(c, indent, annotate ? [i] : null, trustRaw, inert, labels))
       .filter((s) => s !== null)
       .map((s) => `${indent}${s}\n`)
       .join('');
+  }
+
+  // A Part in the editor's preview (rendering.md §7.20): its part's copy with its Fills, drawn inert (an
+  // Embed or Html in it is a frame, nothing loaded), with the Part's path on each of its top elements so
+  // that choosing it chooses the Part, and none inside (they are no blocks of the page). Its slots say
+  // which they are. One that cannot be drawn (no such part, not published, a Fill that does not fit
+  // any more…) is a frame with the Part's path and its words, so that it can still be chosen and removed.
+  function partInPlace(node, indent, path, labels) {
+    const at = ` data-wge-path="${path.join('.')}" data-wge-part-at="${path.join('.')}"`;
+    const table = labels.inPlace;
+    const def = table instanceof Map ? table.get(node.props.name) : Object.prototype.hasOwnProperty.call(table, node.props.name) ? table[node.props.name] : undefined;
+    let pieces;
+    try {
+      pieces = (partsOf ??= createParts(schema)).expand({ type: 'document', children: [node] }, table).doc.children;
+    } catch (e) {
+      if (!(e instanceof PartError)) throw e;
+      return `<div${at} class="wge-edit-raw wge-edit-part">${escapeText(labels.partLabel?.(node.props.name, e.code) ?? node.props.name)}</div>`;
+    }
+    // The copy has the definition's shape: its slots are where they are in the definition.
+    const mark = (list, defList) => defList.forEach((d, i) => {
+      if (!d || d.type === 'text' || d.type === 'comment' || !list[i]) return;
+      if (typeof d.props?.slot === 'string') list[i].editSlot = d.props.slot;
+      if (d.children && list[i].children) mark(list[i].children, d.children);
+    });
+    mark(pieces, def?.children ?? []);
+    const out = pieces.map((p) => renderNode(p, indent, null, false, true, { ...labels, inPlace: null })).filter((s) => s !== null && s !== '').map((s) => withAttrs(s, at));
+    return out.length === 0 ? `<div${at} class="wge-edit-raw wge-edit-part">${escapeText(node.props.name)}</div>` : out.join(`\n${indent}`);
   }
 
   // `header` and `footer` are the site's own parts (site.md §5), written around <main> when given.
