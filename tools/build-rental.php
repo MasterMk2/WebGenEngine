@@ -125,6 +125,8 @@ foreach ($server as $file) {
 // sodium_compat it needs, as they are, with its licence (updates.md §3).
 copyTree($repo . '/packages/sodium-compat', $home . '/packages/sodium-compat', static fn (string $f): bool => true);
 $source = ['schema.json', 'theme.default.json', 'render/base.css', 'js/render.mjs', 'js/sanitize-html.mjs', 'js/source-format.mjs', 'php/HtmlSanitizer.php', 'php/Renderer.php', 'php/SourceFormat.php'];
+// The site's parts, expanded by both renderers (source-format.md §13).
+$source = [...$source, 'js/parts.mjs', 'php/Parts.php'];
 // The fonts a design may choose, read by the server and the screen alike (design.md).
 $source = [...$source, 'fonts.json', 'js/fonts.mjs', 'php/Fonts.php'];
 foreach ($source as $file) {
