@@ -73,6 +73,8 @@ $server[] = 'Media.php';
 $server[] = 'Taxonomy.php';
 // Taking a WordPress export in (docs/design/wp-import.md).
 $server = [...$server, 'Wxr.php', 'WpContent.php', 'WpImport.php'];
+// A block theme's header and footer made the site's drafts (docs/design/theme-import.md §11).
+$server[] = 'WpThemeParts.php';
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).
 $server = [...$server, 'Notices.php', 'Smtp.php'];
 // The notices sent once the answer is out (mail.md §22).

@@ -2056,9 +2056,11 @@ final class Api
     /**
      * What taking a WordPress export in needs of this site (wp-import.md §2): its kind, every page's
      * id and the deleted ones', and the paths the site's pages take, counted as checkPathFree counts
-     * them (deleted ones too), so that what is made never takes an id or a path in use.
+     * them (deleted ones too), so that what is made never takes an id or a path in use. With the site's
+     * name, the blog's title, the site's address and languages, which a theme's header and footer say
+     * (theme-import.md §11; read here, as /api/ping would publish what is due).
      *
-     * @return array{site: bool, blog: bool, edition: bool, ids: list<string>, deleted: list<string>, paths: array<string, string>}
+     * @return array{site: bool, blog: bool, edition: bool, ids: list<string>, deleted: list<string>, paths: array<string, string>, siteName: string, blogTitle: string, siteUrl: ?string, langs: list<string>|null}
      */
     public function forImport(): array
     {
@@ -2076,6 +2078,10 @@ final class Api
             'ids' => $ids,
             'deleted' => array_map('strval', $this->db->query('SELECT id FROM deleted_pages ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)),
             'paths' => $paths,
+            'siteName' => $this->site?->name() ?? '',
+            'blogTitle' => $this->blog?->title() ?? '',
+            'siteUrl' => $this->siteUrl,
+            'langs' => $this->langs(),
         ];
     }
 

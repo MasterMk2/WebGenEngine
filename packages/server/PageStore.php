@@ -222,6 +222,28 @@ final class PageStore
         });
     }
 
+    // A draft put in from a file (a theme's header or footer, docs/design/theme-import.md §11), the
+    // server's only: the page made with it, as written (so that a starting set does not take it for
+    // one nobody wrote in), or its draft replaced, the draft it had kept first as a version of kind
+    // "import" (never pruned as autosaves are) unless a version that is never pruned (published,
+    // asked for, imported before) has it already. What is published
+    // stays as it was. The caller holds the write lock (BEGIN IMMEDIATE) and has checked that the
+    // draft is the revision it expected; a deleted page is PageDeleted, as for every write.
+    public function importDraft(string $source): array
+    {
+        $at = ($this->now)();
+        if ($this->value('SELECT 1 FROM pages WHERE id = ?') === null) {
+            $this->run('INSERT INTO pages (id, draft_source, draft_revision, draft_saved_at, published, next_id) VALUES (?, ?, 0, ?, NULL, 1)', [$this->pageId, $source, $at]);
+            return $this->state($this->page());
+        }
+        $page = $this->page();
+        if ($this->value("SELECT 1 FROM versions WHERE page = ? AND source = ? AND kind <> 'auto' LIMIT 1", [$this->pageId, $page['draft_source']]) === null) {
+            $this->addVersion('import', $at, $page['draft_revision'], $page['draft_source'], null);
+        }
+        $this->run('UPDATE pages SET draft_source = ?, draft_revision = ?, draft_saved_at = ? WHERE id = ?', [$source, $page['draft_revision'] + 1, $at, $this->pageId]);
+        return $this->state($this->page());
+    }
+
     // ------------------------------------------------------------ helpers
 
     // Runs $fn inside a write transaction on a fresh read of the page. BEGIN IMMEDIATE
