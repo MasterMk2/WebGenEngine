@@ -115,6 +115,8 @@ final class Forms
         private readonly ?FormNotices $notices = null,
         /** Google Analytics' measurement ID (docs/design/analytics.md): the result pages load it too; null: none, as before */
         private readonly ?string $analytics = null,
+        /** The site's rules for its forms (FormRules.php, docs/design/rules.md); null: none, as before */
+        private readonly ?FormRules $rules = null,
     ) {
         $site = Standalone::originOf($siteUrl);
         if ($site === null || preg_match('#^https?://[^\s"<>]+$#D', $siteUrl) !== 1) {
@@ -133,6 +135,47 @@ final class Forms
     {
         return $db->query("SELECT 1 FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published
             WHERE p.id NOT IN (SELECT id FROM deleted_pages) AND instr(v.source, '<Form') > 0 LIMIT 1")->fetchColumn() !== false;
+    }
+
+    /**
+     * The forms the published site can send now, by name (FormRules: what a rule may name): the pages
+     * each is on, and its fields as each page has them (a name twice where two pages differ). Not a
+     * header's or footer's, whose forms never send; nor a page in the bin.
+     *
+     * @return array<string, array{pages: list<array{id: string, title: string}>, fields: list<array{name: string, label: string, type: string, options?: list<string>}>}>
+     */
+    public function publishedForms(): array
+    {
+        $rows = $this->db->query("SELECT p.id, v.source, t.title FROM pages p JOIN versions v ON v.page = p.id AND v.id = p.published LEFT JOIN page_meta t ON t.id = p.id
+            WHERE p.id NOT IN (SELECT id FROM deleted_pages) AND instr(v.source, '<Form') > 0 ORDER BY p.id")->fetchAll(PDO::FETCH_ASSOC);
+        $out = [];
+        foreach ($rows as $r) {
+            $page = (string) $r['id'];
+            if (str_starts_with($page, Site::PART_PREFIX)) {
+                continue;
+            }
+            try {
+                $doc = $this->format->parse((string) $r['source']);
+            } catch (SourceError) {
+                continue;
+            }
+            foreach (self::all($doc, 'Form') as $form) {
+                $name = (string) $form->props['name'];
+                $out[$name]['pages'][] = ['id' => $page, 'title' => $r['title'] !== null ? (string) $r['title'] : ($page === 'top' ? 'トップページ' : $page)];
+                $out[$name]['fields'] ??= [];
+                foreach (self::all($form, 'Field') as $f) {
+                    $field = ['name' => (string) $f->props['name'], 'label' => (string) $f->props['label'], 'type' => (string) $f->props['type']];
+                    if ($f->props['type'] === 'select') {
+                        $field['options'] = explode('|', (string) ($f->props['options'] ?? ''));
+                    }
+                    if (!in_array($field, $out[$name]['fields'], true)) {
+                        $out[$name]['fields'][] = $field;
+                    }
+                }
+            }
+        }
+        ksort($out, SORT_STRING);
+        return $out;
     }
 
     /** Where a page's form sends (Renderer::withFormAction): this editor's way in for forms. */
@@ -314,13 +357,25 @@ final class Forms
         if ($links > self::MAX_LINKS) {
             return $this->resultUrl('error-links', $lang);
         }
-        if (!$this->keep($pageId, $formName, $values)) {
+        $id = $this->keep($pageId, $formName, $values);
+        if ($id === null) {
             return $this->resultUrl('error-busy', $lang);
         }
-        // Kept (committed): now the notice. Whatever becomes of it, the message stays and the visitor
-        // is told it was sent (mail.md §4.1).
+        // Kept (committed): now the notice, or the form's rules (which send it in their place, or
+        // leave it to the notices). Whatever becomes of them, the message stays and the visitor is
+        // told it was sent (mail.md §4.1): rules.json that cannot be read is no rule.
         try {
-            $this->notices?->afterKept();
+            $rules = $this->rules?->for($formName) ?? [];
+        } catch (\Throwable) {
+            error_log('wge: the form rules could not be read');
+            $rules = [];
+        }
+        try {
+            if ($rules === []) {
+                $this->notices?->afterKept();
+            } else {
+                $this->rules->afterKept($id, $values, $rules);
+            }
         } catch (\Throwable) {
             error_log('wge: a contact form notice could not be sent');
         }
@@ -446,8 +501,9 @@ final class Forms
     }
 
     // Keeps a message, unless the forms have taken too many in the window or too many are kept:
-    // counted and written under one write lock, so messages sent at once are all counted.
-    private function keep(string $pageId, string $formName, array $values): bool
+    // counted and written under one write lock, so messages sent at once are all counted. Its
+    // number, or null when it is not kept.
+    private function keep(string $pageId, string $formName, array $values): ?int
     {
         $this->makeTable();
         $now = ($this->now)();
@@ -459,16 +515,17 @@ final class Forms
                 || $count('SELECT COUNT(*) FROM form_messages WHERE at > ? AND page = ? AND form = ?', [$since, $pageId, $formName]) >= $this->limits['form']
                 || $count('SELECT COUNT(*) FROM form_messages', []) >= $this->limits['kept']) {
                 $this->db->exec('ROLLBACK');
-                return false;
+                return null;
             }
             $this->db->prepare('INSERT INTO form_messages (page, form, at, fields, read_at) VALUES (?, ?, ?, ?, NULL)')
                 ->execute([$pageId, $formName, $now, json_encode($values, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+            $id = (int) $this->db->lastInsertId();
             $this->db->exec('COMMIT');
         } catch (\Throwable $e) {
             $this->db->exec('ROLLBACK');
             throw $e;
         }
-        return true;
+        return $id;
     }
 
     // The table is made when the first message comes, so a site that never takes one keeps the
