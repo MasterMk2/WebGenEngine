@@ -9,6 +9,7 @@ namespace WebGenEngine\Source;
 
 require_once __DIR__ . '/SourceFormat.php';
 require_once __DIR__ . '/HtmlSanitizer.php';
+require_once __DIR__ . '/Parts.php';
 
 final class RenderError extends \RuntimeException
 {
@@ -110,6 +111,21 @@ final class Renderer
     /** The last theme $themeFrom gave that was checked, so the same one is not checked again. */
     private ?array $checkedTheme = null;
 
+    /**
+     * The site's parts (rendering.md §7.20): each part's name, its definition as read. Only the server
+     * publishing a page gives them (withParts); a page is then expanded before it is written. Without
+     * them a Part writes nothing.
+     *
+     * @var array<string, Document>|null
+     */
+    private ?array $parts = null;
+
+    /** With parts: a page written again after its part changed keeps a slot's own content where a Fill does not fit it. */
+    private bool $partsLenient = false;
+
+    /** What expands the Parts, made the first time it is needed. */
+    private ?Parts $expander = null;
+
     public function __construct(private readonly array $schema, private readonly array $theme, private readonly string $baseCss)
     {
         self::validateTheme($schema, $theme);
@@ -151,6 +167,35 @@ final class Renderer
         $copy = clone $this;
         $copy->formStyles = $formStyles;
         return $copy;
+    }
+
+    /**
+     * The same renderer, expanding each Part with the definitions $parts names (rendering.md §7.20);
+     * a part that cannot be expanded throws PartError. Null: a Part writes nothing. $lenient as Parts::expand's.
+     *
+     * @param array<string, Document>|null $parts
+     */
+    public function withParts(?array $parts, bool $lenient = false): self
+    {
+        $copy = clone $this;
+        $copy->parts = $parts;
+        $copy->partsLenient = $lenient;
+        return $copy;
+    }
+
+    /**
+     * The page to write: as it is without parts, otherwise expanded, with the Html blocks that came
+     * from parts (by spl_object_id), which are written sanitized whatever $trustRaw says.
+     *
+     * @return array{0:Document,1:array<int,true>}
+     */
+    private function expanded(Document $doc): array
+    {
+        if ($this->parts === null) {
+            return [$doc, []];
+        }
+        $this->expander ??= new Parts(new SourceFormat($this->schema));
+        return $this->expander->expand($doc, $this->parts, $this->partsLenient);
     }
 
     /** The same renderer, whose theme is what $theme gives each time it writes (design.md §4). */
@@ -508,17 +553,18 @@ final class Renderer
         return '<figure class="' . $cap['class'] . '">' . "\n" . $own . $body . "\n" . $own . '<figcaption class="' . $cap['captionClass'] . '">' . $source . '</figcaption>' . "\n" . $indent . '</figure>';
     }
 
-    // Returns null for nodes that are not published (comments).
-    // Html content is sanitized unless $trustRaw says its author may publish raw HTML (§7).
-    // $ctx carries the page's language ("lang") and the form being written ("form").
+    // Returns null for nodes that are not published (comments; a Part left as it is, no parts given,
+    // and a Fill). Html content is sanitized unless $trustRaw says its author may publish raw HTML
+    // (§7), and always when it came from a part. $ctx carries the page's language ("lang"), the form
+    // being written ("form") and the Html blocks that came from parts ("partRaws", by spl_object_id).
     private function renderNode(Node $node, string $indent, bool $trustRaw, array $ctx = []): ?string
     {
-        if ($node->type === 'comment') {
+        if ($node->type === 'comment' || $node->type === 'Part' || $node->type === 'Fill') {
             return null;
         }
         $comp = $this->components[$node->type];
         if ($comp['kind'] === 'raw') {
-            return $trustRaw ? $node->raw : $this->sanitizers[$node->type]->sanitize($node->raw);
+            return $trustRaw && !isset($ctx['partRaws'][spl_object_id($node)]) ? $node->raw : $this->sanitizers[$node->type]->sanitize($node->raw);
         }
         // A form, its fields and its button (rendering.md §7.15).
         if ($comp['render']['field'] ?? false) {
@@ -587,12 +633,22 @@ final class Renderer
         return $open . $this->inline($node->children) . '</' . $tag . '>';
     }
 
-    /** $lang is the page's language, for the words a form writes (rendering.md §7.15). */
+    /**
+     * $lang is the page's language, for the words a form writes (rendering.md §7.15). With parts
+     * (withParts), each Part is expanded first, and a PartError says why one cannot be (§7.20).
+     */
     public function renderFragment(Document $doc, string $indent = '', bool $trustRaw = false, string $lang = 'ja'): string
+    {
+        [$page, $raws] = $this->expanded($doc);
+        return $this->fragment($page, $indent, $trustRaw, $lang, $raws);
+    }
+
+    /** @param array<int, true> $partRaws the Html blocks that came from parts */
+    private function fragment(Document $doc, string $indent, bool $trustRaw, string $lang, array $partRaws): string
     {
         $out = '';
         foreach ($doc->children as $c) {
-            $s = $this->renderNode($c, $indent, $trustRaw, ['lang' => $lang]);
+            $s = $this->renderNode($c, $indent, $trustRaw, ['lang' => $lang, 'partRaws' => $partRaws]);
             if ($s !== null) {
                 $out .= $indent . $s . "\n";
             }
@@ -604,7 +660,8 @@ final class Renderer
      * @param array<string, mixed> $head the description and the page's address for search and
      *   sharing (rendering.md §5): description, url and image (absolute), type ("website" or
      *   "article"), siteName, and the rest of §5's table (structuredData: §5.1)
-     * @param Document|null $header,$footer the site's header and footer (site.md §5), around <main>
+     * @param Document|null $header,$footer the site's header and footer (site.md §5), around <main>;
+     *   with parts (withParts), their Parts are expanded as the page's (§7.20)
      */
     public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = []): string
     {
@@ -614,7 +671,19 @@ final class Renderer
         [$policy, $scriptTags] = self::scriptLines($scripts, isset($head['analytics']));
         // A form in the header or footer never sends: where a form sends is the page's own forms' (§7.15).
         $parts = $this->withFormAction(null);
-        $part = fn (string $tag, string $class, ?Document $d): array => $d === null ? [] : ['<' . $tag . ' class="' . $class . '">', $parts->renderFragment($d, '  ', $trustRaw, $lang) . '</' . $tag . '>'];
+        // The page, the header and the footer are expanded and written one at a time, so that one
+        // expansion is held at once (§7.20); a skip link is looked for in each as it is expanded.
+        $skip = false;
+        $written = [];
+        foreach (['main' => [$this, $doc], 'header' => [$parts, $header], 'footer' => [$parts, $footer]] as $k => [$by, $d]) {
+            if ($d !== null) {
+                [$x, $raws] = $this->expanded($d);
+                $skip = $skip || self::hasSkipLink($x);
+                $written[$k] = $by->fragment($x, '  ', $trustRaw, $lang, $raws);
+            }
+        }
+        unset($x, $raws);
+        $part = static fn (string $tag, string $class, ?string $html): array => $html === null ? [] : ['<' . $tag . ' class="' . $class . '">', $html . '</' . $tag . '>'];
         return implode("\n", [
             '<!doctype html>',
             '<html lang="' . $lang . '">',
@@ -632,11 +701,11 @@ final class Renderer
             ...self::analyticsLines($head),
             '</head>',
             '<body>',
-            ...$part('header', 'wge-site-header', $header),
+            ...$part('header', 'wge-site-header', $written['header'] ?? null),
             // A skip link (rendering.md §7.13) anywhere on the page has the main part to go to.
-            self::hasSkipLink($doc) || ($header !== null && self::hasSkipLink($header)) || ($footer !== null && self::hasSkipLink($footer)) ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
-            $this->renderFragment($doc, '  ', $trustRaw, $lang) . '</main>',
-            ...$part('footer', 'wge-site-footer', $footer),
+            $skip ? '<main class="wge-page" id="wge-main">' : '<main class="wge-page">',
+            $written['main'] . '</main>',
+            ...$part('footer', 'wge-site-footer', $written['footer'] ?? null),
             '</body>',
             '</html>',
             '',

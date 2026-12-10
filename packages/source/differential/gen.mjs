@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createSourceFormat, SourceError, EditError } from '../js/source-format.mjs';
 import { createRenderer } from '../js/render.mjs';
 import { createSanitizer } from '../js/sanitize-html.mjs';
+import { createParts, PartError } from '../js/parts.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const schema = JSON.parse(readFileSync(join(root, 'schema.json'), 'utf8'));
@@ -23,6 +24,24 @@ const css = renderer.stylesheet({ forms: true });
 // Where the server says a form sends, for the HTML of a published page with forms (rendering.md §7.15).
 const ACTION = 'https://cms.example.com/api/forms/p/';
 const formAction = (props) => ACTION + props.name;
+
+// The site's parts (source-format.md §13): three definitions as fixtures/parts.json has them (so pages
+// taken from there expand too), and one a definition's rules refuse. Each holds at most 6 parts in 3
+// levels, so that "small" reads them. They go with the cases; check.php reads them from there.
+const PART_SOURCES = {
+  'staff-card': '<Stack surface="card" gap="sm">\n  <Image src="sample/photo.svg" alt="" ratio="1:1" slot="photo" />\n  <Heading level="3" slot="name">お名前</Heading>\n  <Text tone="muted" slot="role">役割</Text>\n  <Text>ひとことを書きます。</Text>\n</Stack>\n',
+  cta: '<Section padding="lg">\n  <Heading level="2">お問い合わせ</Heading>\n  <Button href="/contact" slot="action">相談する</Button>\n</Section>\n',
+  notice: '<Stack surface="notice">\n  <!-- お知らせ -->\n  <Text slot="body">お<Strong>知らせ</Strong></Text>\n  <Html><b onclick="x()">太字</b><script>x()</script></Html>\n</Stack>\n',
+  title: '<Heading level="1">題</Heading>\n',
+};
+const defs = Object.fromEntries(Object.entries(PART_SOURCES).map(([k, v]) => [k, fmt.parse(v)]));
+const defTrees = JSON.stringify(Object.values(defs).map((d) => fmt.toJSON(d)));
+const parts = createParts(schema);
+// The same with limits far above the page's, to see that a refusal for the limits is one.
+const bigParts = createParts({ ...schema, limits: { bytes: 1e12, nodes: 1e9, depth: 1e6 } });
+// Names a page may use: the definitions', none, and one every object has.
+const PART_NAMES = [...Object.keys(PART_SOURCES), 'menu', 'constructor'];
+const SLOT_NAMES = ['photo', 'name', 'role', 'action', 'body', 'extra', 'constructor'];
 
 let seed = Number(seedArg) >>> 0;
 function rand() {
@@ -175,10 +194,34 @@ function list(depth) {
 }
 const components = new Map(comps.map((c) => [c.name, c]));
 
+// A Part as its rules want it (Fills, now and then a comment), naming a slot of a definition or not,
+// with the Fill's own attributes now and then (source-format.md §13).
+function part(depth) {
+  const indent = '  '.repeat(depth + 1);
+  const fill = components.get('Fill');
+  const s = `<Part name="${pick(PART_NAMES)}"`;
+  if (chance(0.2)) return s + pick([' />', '/>']);
+  let out = `${s}>`;
+  const n = Math.floor(rand() * 4);
+  for (let i = 0; i < n; i++) {
+    out += pick(['\n' + indent, '\n', ' ', '', '\r\n' + indent]);
+    if (chance(0.1)) {
+      out += `<!--${pick([' メモ ', ''])}-->`;
+      continue;
+    }
+    let open = `<Fill slot="${pick(SLOT_NAMES)}"`;
+    for (const a of fill.attributes) if (a.name !== 'slot' && chance(0.25)) open += ` ${a.name}="${attrValue(a)}"`;
+    out += chance(0.3) ? `${open}${pick([' />', '/>'])}` : `${open}>${pick(WS)}${inline(0, [])}</Fill>`;
+  }
+  return out + pick(['\n' + '  '.repeat(depth), '']) + '</Part>';
+}
+
 function block(depth) {
   if (chance(0.08)) return `<!--${pick([' メモ ', '', 'a\nb'])}-->`;
   // Forms a little more often than their share, so that enough of them read as forms.
   if (chance(0.03)) return form(depth);
+  // Parts too, so that enough pages expand (source-format.md §13).
+  if (chance(0.06)) return part(depth);
   let comp = pick(byKind(depth > 3 ? ['text', 'void', 'raw'] : ['container', 'text', 'void', 'raw']));
   // Parts that stand only in a table appear out of place now and then (to see them refused).
   while (comp.parents && chance(0.85)) comp = pick(byKind(['container', 'text', 'void', 'raw']));
@@ -187,6 +230,7 @@ function block(depth) {
   if (comp.name === 'Form' && chance(0.85)) return form(depth);
   if ((comp.name === 'Quote' || comp.name === 'Details') && chance(0.85)) return framed(comp, depth);
   if (comp.name === 'List' && chance(0.85)) return list(depth);
+  if (comp.name === 'Part' && chance(0.85)) return part(depth);
   const open = `<${comp.name}${attrs(comp)}`;
   if (comp.kind === 'void') return open + pick(['/>', ' />']);
   if (comp.kind === 'raw') return `${open}>${pick(RAW)}${chance(0.5) ? pick(RAW) + pick(RAW) : ''}</Html>`;
@@ -255,6 +299,9 @@ function randomNode() {
     { type: 'Embed', props: { src: pick(['https://www.youtube-nocookie.com/embed/AbCdEfGhIj_?start=5', 'https://www.youtube-nocookie.com/embed/AbCdEfGhIj_&x=1']), title: '動画' } },
     { type: 'List', props: pick([{}, { ordered: 'true' }]), children: [{ type: 'ListItem', props: {}, children: [{ type: 'text', value: '項目' }] }] },
     { type: 'ListItem', props: {}, children: [{ type: 'text', value: '<新しい項目>' }] },
+    // A Part and its Fills as the editor would put them (source-format.md §13), and a Fill alone.
+    { type: 'Part', props: { name: pick(PART_NAMES) }, children: [{ type: 'Fill', props: { slot: pick(SLOT_NAMES), ...(chance(0.3) ? { src: '/n.png' } : {}) }, children: [{ type: 'text', value: '<差し込み>' }] }] },
+    { type: 'Fill', props: { slot: 'name' }, children: [] },
   ]);
 }
 
@@ -314,6 +361,40 @@ function apply(doc, op) {
   }
 }
 
+const noticeList = (list) => list.map((n) => [n.code, n.slot, n.line, n.column]);
+
+// What both implementations must say of a page's parts (source-format.md §13): the slot written on
+// it, the parts it names, the expansion or its refusal, the Fills noted, the HTML with the parts, and
+// the same written again (lenient). Null for a page with neither a slot nor a Part.
+function partsResult(doc) {
+  const out = {};
+  const slot = parts.pageProblem(doc);
+  if (slot) out.slot = [slot.code, slot.line, slot.column];
+  const names = parts.partNames(doc);
+  if (names.length === 0) return slot ? out : null;
+  out.names = names;
+  const notices = [];
+  try {
+    const x = parts.expandParts(doc, defs, { notices });
+    out.expanded = fmt.serializeCanonical(x);
+    out.count = x.nodeCount;
+    out.html = renderer.renderFragment(doc, '', { parts: defs });
+  } catch (e) {
+    if (!(e instanceof PartError)) throw e;
+    out.error = [e.code, e.part, e.slot, e.line, e.column];
+  }
+  out.notices = noticeList(notices);
+  const lenientNotices = [];
+  try {
+    out.lenient = fmt.serializeCanonical(parts.expandParts(doc, defs, { lenient: true, notices: lenientNotices }));
+  } catch (e) {
+    if (!(e instanceof PartError)) throw e;
+    out.lenient = [e.code, e.line, e.column];
+  }
+  out.lenientNotices = noticeList(lenientNotices);
+  return out;
+}
+
 // What both implementations must agree on for one case.
 function result(source, ops) {
   let doc;
@@ -324,6 +405,8 @@ function result(source, ops) {
     return { error: [e.code, e.line, e.column] };
   }
   const res = { tree: fmt.toJSON(doc), canonical: fmt.serializeCanonical(doc), html: renderer.renderFragment(doc), htmlLive: renderer.renderFragment(doc, '', { formAction }) };
+  const partsBefore = partsResult(doc);
+  if (partsBefore) res.parts = partsBefore;
   if (ops) {
     res.editErrors = ops.map((op) => {
       try {
@@ -339,6 +422,8 @@ function result(source, ops) {
     res.count = doc.nodeCount;
     res.htmlAfter = renderer.renderFragment(doc);
     res.htmlLiveAfter = renderer.renderFragment(doc, '', { formAction });
+    const partsAfter = partsResult(doc);
+    if (partsAfter) res.partsAfter = partsAfter;
   }
   return res;
 }
@@ -553,6 +638,90 @@ function recount(list) {
   return list.reduce((n, c) => (c.type === 'text' ? n : n + 1 + recount(c.children ?? [])), 0);
 }
 
+// Counted apart from parts.mjs (source-format.md §13.4): slots marked outside the Parts (a Fill's own
+// slot names the one it fills), the bytes of the words, attribute values, Html and comments, the levels.
+function ownSlots(node) {
+  if (node.type === 'Part' || node.type === 'Fill' || node.type === 'text' || node.type === 'comment') return 0;
+  return (Object.hasOwn(node.props ?? {}, 'slot') ? 1 : 0) + (node.children ?? []).reduce((n, c) => n + ownSlots(c), 0);
+}
+function weight(node) {
+  if (node.type === 'text' || node.type === 'comment') return Buffer.byteLength(node.value);
+  return Object.values(node.props ?? {}).reduce((b, v) => b + Buffer.byteLength(v), 0) + (node.raw === undefined ? 0 : Buffer.byteLength(node.raw))
+    + (node.children ?? []).reduce((b, c) => b + weight(c), 0);
+}
+function levels(node) {
+  if (node.type === 'text' || node.type === 'comment') return 0;
+  return (node.type === 'document' ? 0 : 1) + Math.max(0, ...(node.children ?? []).map(levels));
+}
+
+// An expansion is a page as the format has it, within the limits: no Part, Fill or slot of a part
+// left, the count it keeps, its canonical form read back as itself, and HTML as any page's.
+function expansionProblem(doc, x) {
+  const tree = fmt.toJSON(x);
+  if (all(tree, 'Part').length > 0 || all(tree, 'Fill').length > 0) return 'a Part or a Fill left in the expansion';
+  if (ownSlots(tree) !== ownSlots(fmt.toJSON(doc))) return 'a slot of a part left in the expansion';
+  if (x.nodeCount !== recount(tree.children)) return `the expansion keeps ${x.nodeCount} for ${recount(tree.children)} parts and comments`;
+  if (x.nodeCount > schema.limits.nodes || levels(tree) > schema.limits.depth || weight(tree) > schema.limits.bytes) return 'an expansion over the limits';
+  const canonical = fmt.serializeCanonical(x);
+  if (fmt.serialize(x) !== canonical) return 'an expansion not written in the canonical form';
+  try {
+    if (JSON.stringify(fmt.toJSON(fmt.parse(canonical))) !== JSON.stringify(tree)) return 'an expansion reads back as a different tree';
+  } catch (e) {
+    if (e instanceof SourceError) return `an expansion does not parse: ${e.message}`;
+    throw e;
+  }
+  const problem = htmlProblem(x) ?? htmlProblem(x, true) ?? rawProblem(x) ?? excludesProblem(tree);
+  if (problem) return `expanded: ${problem}`;
+  if (/ slot="/.test(renderer.renderFragment(x))) return 'slot in the HTML';
+  return null;
+}
+
+// What expanding promises (source-format.md §13): writing with the parts is writing the expansion; the
+// page and the definitions stay as they were; written again (lenient), no Fill is refused, and where
+// nothing was refused the result is the same; a refusal for the limits is one (with limits far above,
+// the same page goes over them).
+function partsProblem(doc) {
+  if (parts.partNames(doc).length === 0) return null;
+  const tree = JSON.stringify(fmt.toJSON(doc));
+  const written = fmt.serialize(doc);
+  const run = (api, lenient) => {
+    const notices = [];
+    try {
+      return { x: api.expandParts(doc, defs, { lenient, notices }), notices };
+    } catch (e) {
+      if (!(e instanceof PartError)) throw e;
+      return { error: e, notices };
+    }
+  };
+  const strict = run(parts, false);
+  const lenient = run(parts, true);
+  if (JSON.stringify(fmt.toJSON(doc)) !== tree || fmt.serialize(doc) !== written) return 'expanding changed the page';
+  if (JSON.stringify(Object.values(defs).map((d) => fmt.toJSON(d))) !== defTrees) return 'expanding changed a definition';
+  if (lenient.error?.code === 'part-fill') return 'a Fill refused when written again';
+  if (!strict.error) {
+    if (lenient.error || fmt.serializeCanonical(lenient.x) !== fmt.serializeCanonical(strict.x) || JSON.stringify(noticeList(lenient.notices)) !== JSON.stringify(noticeList(strict.notices))) return 'written again otherwise where nothing was refused';
+  } else if (strict.error.code !== 'part-fill') {
+    const [a, b] = [strict.error, lenient.error];
+    if (!b || a.code !== b.code || a.line !== b.line || a.column !== b.column) return 'written again refused otherwise';
+  } else if (!lenient.notices.some((n) => n.code === 'part-fill')) {
+    return 'a Fill refused, not noted when written again';
+  }
+  for (const [r, options] of [[strict, {}], [lenient, { partsLenient: true }]]) {
+    if (!r.x) continue;
+    const problem = expansionProblem(doc, r.x);
+    if (problem) return problem;
+    if (renderer.renderFragment(doc, '', { parts: defs, ...options }) !== renderer.renderFragment(r.x)) return 'writing with the parts is not writing the expansion';
+  }
+  if (strict.error?.code === 'part-too-large') {
+    const big = run(bigParts, true);
+    if (big.x) {
+      const t = fmt.toJSON(big.x);
+      if (big.x.nodeCount <= schema.limits.nodes && levels(t) <= schema.limits.depth && weight(t) <= schema.limits.bytes) return 'refused for the limits, within them';
+    }
+  }
+  return null;
+}
+
 // Agreement between JS and PHP says nothing about bugs they share, so check the
 // same invariants as the fixture runners on every case. Returns a violation or null.
 function invariant(source, ops) {
@@ -572,6 +741,10 @@ function invariant(source, ops) {
   const again = fmt.parse(canonical);
   if (fmt.serializeCanonical(again) !== canonical) return 'canonical is not stable';
   if (JSON.stringify(fmt.toJSON(again)) !== JSON.stringify(fmt.toJSON(doc))) return 'canonical changes the tree';
+  const partsBefore = partsProblem(doc);
+  if (partsBefore) return partsBefore;
+  // Expanding and writing with the parts left the page to read and write as it was.
+  if (fmt.serialize(doc) !== source) return 'the page is written otherwise after expanding';
   for (const op of ops) {
     try {
       apply(doc, op);
@@ -584,6 +757,8 @@ function invariant(source, ops) {
   const placedAfter = excludesProblem(doc);
   if (placedAfter) return placedAfter;
   if (doc.nodeCount !== recount(fmt.toJSON(doc).children)) return `the kept count ${doc.nodeCount} is not the parts and comments on the page`;
+  const partsAfter = partsProblem(doc);
+  if (partsAfter) return partsAfter;
   const output = fmt.serialize(doc);
   try {
     if (JSON.stringify(fmt.toJSON(fmt.parse(output))) !== JSON.stringify(fmt.toJSON(doc))) return 'edited output reads back as a different tree';
@@ -609,7 +784,9 @@ for (let i = 0; i < Number(count); i++) {
   const v = ops ? invariant(source, ops) : null;
   if (v) violations.push({ i, v, source, ops });
 }
-writeFileSync(out, JSON.stringify({ limits: schema.limits, cases }));
+// One line of JSON for the limits and the parts, then one for each case: check.php reads them one at a
+// time, so the cases of a run need not fit in its memory_limit at once.
+writeFileSync(out, [{ limits: schema.limits, parts: PART_SOURCES }, ...cases].map((x) => JSON.stringify(x)).join('\n') + '\n');
 const errorsSeen = new Set(cases.filter((c) => c.js.error).map((c) => c.js.error[0]));
 const edited = cases.filter((c) => c.ops && c.js.output !== c.source).length;
 console.log(`generated ${cases.length} cases (${cases.filter((c) => c.js.error).length} parse errors, ${edited} changed by edits, codes: ${[...errorsSeen].sort().join(' ')})`);
@@ -619,6 +796,17 @@ console.log(`limits ${JSON.stringify(schema.limits)}: E_TOO_MANY ${met('E_TOO_MA
 // How many lists were read (rendering.md §7.16), so a run shows they were tried.
 const readLists = cases.filter((c) => c.js.tree).map((c) => [countOf(c.js.tree, 'List'), countOf(c.js.tree, 'ListItem')]);
 console.log(`lists: ${readLists.filter(([n]) => n > 0).length} cases read with a list, ${readLists.reduce((s, [n]) => s + n, 0)} lists, ${readLists.reduce((s, [, k]) => s + k, 0)} items`);
+// How many pages named parts, how they expanded and why not (source-format.md §13), so a run shows they were tried.
+const partsLine = (key) => {
+  const list = cases.map((c) => c.js[key]).filter((p) => p?.names);
+  const codes = {};
+  for (const p of list) if (p.error) codes[p.error[0]] = (codes[p.error[0]] ?? 0) + 1;
+  const noted = (k, code) => list.reduce((n, p) => n + p[k].filter((x) => x[0] === code).length, 0);
+  return `${list.length} with a Part, ${list.filter((p) => p.expanded !== undefined).length} expanded, refused ${JSON.stringify(codes)}, `
+    + `${noted('notices', 'part-unused')} Fills not used, ${list.filter((p) => typeof p.lenient === 'string').length} written again (${noted('lenientNotices', 'part-fill')} Fills kept as the part has them)`;
+};
+console.log(`parts read: ${partsLine('parts')}; slots on pages: ${cases.filter((c) => c.js.parts?.slot).length}`);
+console.log(`parts edited: ${partsLine('partsAfter')}`);
 for (const x of violations.slice(0, 3)) console.log(`VIOLATION case ${x.i}: ${x.v}\n  source: ${JSON.stringify(x.source)}\n  ops:    ${JSON.stringify(x.ops)}`);
 console.log(`invariants: ${violations.length} violations`);
 if (violations.length > 0) process.exitCode = 1;
