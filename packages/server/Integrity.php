@@ -67,6 +67,14 @@ final class Integrity
     private const SPACE = " \t\n\r\0\x0B\f";
     /** In the editor's public folder, directives that send a request elsewhere than index.php too. */
     private const OUTSIDE_ROUTE = '/^(Rewrite\w*|Redirect\w*|Alias\w*|DirectoryIndex|FallbackResource|AcceptPathInfo)\b/i';
+    /**
+     * WebGenEngine's block among the lines outside it (outsideLines()): one line where the block is,
+     * so that a line moved from one side of it to the other is a change. No line of a text file is it.
+     */
+    private const BLOCK_LINE = "\0WebGenEngine's block";
+    /** Lines of a change shown, at most, each way; and the letters of each. */
+    public const SHOW_LINES = 20;
+    private const LINE_LETTERS = 200;
 
     /** @var \Closure(): int */
     private \Closure $now;
@@ -318,6 +326,67 @@ final class Integrity
     }
 
     /**
+     * The lines of a .htaccess outside WebGenEngine's block, with the block as one line in its place
+     * (at the end when there is none, where Htaccess::withBlock() puts one), put right only as far as
+     * WebGenEngine's own writing of its block changes them: CRLF read as LF, and the line ends next to
+     * the block and at the file's two ends not counted. Nothing else is read as Apache would read it,
+     * so no way of reading a .htaccess otherwise than the check does hides a change here (§4.8).
+     *
+     * @return list<string>
+     */
+    public static function outsideLines(string $text): array
+    {
+        [$begin, $end] = Htaccess::blockAt($text);
+        [$before, $after] = $begin === null ? [$text, ''] : [substr($text, 0, $begin), substr($text, (int) $end)];
+        $lines = static function (string $part): array {
+            $part = str_replace("\r\n", "\n", trim($part, "\r\n"));
+            return $part === '' ? [] : explode("\n", $part);
+        };
+        return [...$lines($before), self::BLOCK_LINE, ...$lines($after)];
+    }
+
+    /**
+     * What changed in the lines outside the block from those accepted: the lines added and taken away
+     * (each line counted as often as it is there; the first SHOW_LINES each way, in letters), or that
+     * only their order changed. Shown to the admin; whether they changed is the hash's to say.
+     *
+     * @param list<string> $was
+     * @param list<string> $now
+     * @return array{added: list<string>, addedCount: int, removed: list<string>, removedCount: int, moved: bool}
+     */
+    private static function lineChanges(array $was, array $now): array
+    {
+        $only = static function (array $these, array $those): array {
+            $left = [];
+            foreach ($those as $line) {
+                $left[$line] = ($left[$line] ?? 0) + 1;
+            }
+            $out = [];
+            foreach ($these as $line) {
+                if (($left[$line] ?? 0) > 0) {
+                    $left[$line]--;
+                } else {
+                    $out[] = (string) $line;
+                }
+            }
+            return $out;
+        };
+        $shown = static fn (array $lines): array => array_map(static function (string $line): string {
+            $line = self::shown($line);
+            return mb_strlen($line) > self::LINE_LETTERS ? mb_substr($line, 0, self::LINE_LETTERS) . '…' : $line;
+        }, array_slice($lines, 0, self::SHOW_LINES));
+        $added = $only($now, $was);
+        $removed = $only($was, $now);
+        return [
+            'added' => $shown($added),
+            'addedCount' => count($added),
+            'removed' => $shown($removed),
+            'removedCount' => count($removed),
+            'moved' => $added === [] && $removed === [],
+        ];
+    }
+
+    /**
      * What a RewriteRule's flags give that runs a file: "H" (a handler), "T" (a type), or null. Its
      * arguments split as mod_rewrite's parseargline()
      * does: each may be in "" or '', and a "\" before a space keeps the space in it; the flags are
@@ -467,6 +536,12 @@ final class Integrity
             if ($outside !== []) {
                 $this->add($findings, $this->finding('public', '.htaccess', 'outside') + ['detail' => $outside]);
             }
+            // And whatever changed outside the block since the admin accepted it (or the first
+            // check saw it), whether the directives above know it or not (§4.8).
+            $lines = $this->outsideChange('public');
+            if ($lines !== null && $lines !== []) {
+                $this->add($findings, $this->finding('public', '.htaccess', 'outside-changed') + ['lines' => $lines]);
+            }
             foreach ($this->walk('public', $this->public, array_filter([$this->home, $this->data, $this->site])) as [$rel, $type]) {
                 if (isset($list['public'][$rel])) {
                     continue;
@@ -548,6 +623,122 @@ final class Integrity
             $findings[] = $this->finding($scope, '', 'incomplete');
         }
         return [$known, $findings];
+    }
+
+    // ------------------------------------------------------------ the lines outside the block (§4.8)
+
+    /**
+     * How the lines outside WebGenEngine's block of a .htaccess watched here ("public": the editor's
+     * public folder's, "site": the published site's) differ from those accepted: null where nothing is
+     * kept for that (no list, no database, no such folder; and a file that cannot be read through, of
+     * which the other checks tell already), [] when they are the same, else the change (lineChanges(),
+     * with the hash of the lines now, to be accepted by, and when and by whom the lines were accepted).
+     * The first time, the lines there are taken as accepted (by "": the first check).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function outsideChange(string $scope): ?array
+    {
+        $now = $this->outsideNow($scope);
+        if ($now === null) {
+            return null;
+        }
+        try {
+            $accepted = $this->accepted($scope);
+            if ($accepted === null) {
+                $this->keepAccepted($scope, $now, '', false);
+                return [];
+            }
+        } catch (\Throwable $e) {
+            // The database busy or read only: the directives' check above still runs.
+            error_log('wge: security: the lines outside the block: ' . $e->getMessage());
+            return null;
+        }
+        $sha = hash('sha256', implode("\n", $now));
+        if (hash_equals($accepted['sha256'], $sha)) {
+            return [];
+        }
+        return ['sha256' => $sha] + self::lineChanges($accepted['lines'], $now) + ['accepted' => ['at' => $accepted['at'], 'by' => $accepted['by']]];
+    }
+
+    /**
+     * The admin accepts the lines outside the block as they are now: only those they were shown (by
+     * their hash), so that lines changed since are never accepted unseen. ok, or reason ("stale":
+     * changed since; "unreadable"; "no-list": nothing is kept here for it).
+     *
+     * @return array<string, mixed>
+     */
+    public function acceptOutside(string $scope, string $sha256, string $actor): array
+    {
+        if ($this->db === null || !$this->hasList() || ($scope === 'public' ? $this->public : $this->site) === null) {
+            return ['ok' => false, 'reason' => 'no-list'];
+        }
+        $now = $this->outsideNow($scope);
+        if ($now === null) {
+            return ['ok' => false, 'reason' => 'unreadable'];
+        }
+        if (!hash_equals(hash('sha256', implode("\n", $now)), $sha256)) {
+            return ['ok' => false, 'reason' => 'stale'];
+        }
+        try {
+            $at = $this->keepAccepted($scope, $now, $actor, true);
+        } catch (\Throwable $e) {
+            error_log('wge: security: accepting the lines outside the block: ' . $e->getMessage());
+            return ['ok' => false, 'reason' => 'save-failed'];
+        }
+        return ['ok' => true, 'accepted' => ['scope' => $scope, 'at' => $at, 'by' => $actor]];
+    }
+
+    /** The lines outside the block of a watched .htaccess now (none there: as an empty one), or null (see outsideChange()). */
+    private function outsideNow(string $scope): ?array
+    {
+        $folder = match ($scope) {
+            'public' => $this->public,
+            'site' => $this->site,
+            default => null,
+        };
+        if ($folder === null || $this->db === null || !$this->hasList()) {
+            return null;
+        }
+        $file = $folder . '/.htaccess';
+        if (!file_exists($file) && !is_link($file)) {
+            return self::outsideLines('');
+        }
+        $text = self::readSmall($file, self::READ_TEXT);
+        return $text === null ? null : self::outsideLines($text);
+    }
+
+    /**
+     * The lines accepted for a .htaccess: [lines, sha256, at, by], or null when none are kept. Kept
+     * lines that do not read (not as this version writes them) are taken as none but the block, so
+     * that every line there now is told of until the admin accepts them (never taken again unseen).
+     */
+    private function accepted(string $scope): ?array
+    {
+        $this->makeTable();
+        $q = $this->db->prepare('SELECT v FROM ' . self::TABLE . ' WHERE k = ?');
+        $q->execute(['outside:' . $scope]);
+        $row = $q->fetchColumn();
+        if ($row === false) {
+            return null;
+        }
+        $kept = json_decode((string) $row, true);
+        $text = is_array($kept) && is_string($kept['text'] ?? null) ? base64_decode($kept['text'], true) : false;
+        if ($text === false || hash('sha256', $text) !== ($kept['sha256'] ?? null) || !is_int($kept['at'] ?? null) || !is_string($kept['by'] ?? null)) {
+            return ['lines' => [self::BLOCK_LINE], 'sha256' => '', 'at' => null, 'by' => null];
+        }
+        return ['lines' => explode("\n", $text), 'sha256' => $kept['sha256'], 'at' => $kept['at'], 'by' => $kept['by']];
+    }
+
+    /** Keeps the lines as accepted (in place of any before, or only where none is); when. */
+    private function keepAccepted(string $scope, array $lines, string $by, bool $replace): int
+    {
+        $at = ($this->now)();
+        $text = implode("\n", $lines);
+        $this->makeTable();
+        $this->db->prepare('INSERT OR ' . ($replace ? 'REPLACE' : 'IGNORE') . ' INTO ' . self::TABLE . ' (k, v) VALUES (?, ?)')
+            ->execute(['outside:' . $scope, self::json(['v' => 1, 'sha256' => hash('sha256', $text), 'text' => base64_encode($text), 'at' => $at, 'by' => $by])]);
+        return $at;
     }
 
     /** A finding kept, unless its place has given MAX_FINDINGS already: then the place was not looked through. */

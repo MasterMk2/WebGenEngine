@@ -36,7 +36,7 @@ final class Security
     public const SHOW_FINDINGS = 50;
     public const SHOW_NAMES = 5;
 
-    private const STATUS = ['no-list' => 404, 'no-finding' => 404, 'no-quarantine' => 404, 'link' => 409, 'occupied' => 409, 'no-folder' => 409, 'changed' => 409, 'busy' => 409, 'unreadable' => 409, 'move-failed' => 500];
+    private const STATUS = ['no-list' => 404, 'no-finding' => 404, 'no-quarantine' => 404, 'link' => 409, 'occupied' => 409, 'no-folder' => 409, 'changed' => 409, 'busy' => 409, 'unreadable' => 409, 'stale' => 409, 'move-failed' => 500, 'save-failed' => 500];
     /** A cron run that has not finished after this long was stopped on its way (a run takes seconds). */
     public const RUN_STOPPED_MS = 10 * 60_000;
 
@@ -63,8 +63,9 @@ final class Security
     }
 
     /**
-     * GET /api/security (and its summary), POST …/quarantine and …/quarantine/{id}/restore.
-     * $actor is who asks, for the record of what was moved.
+     * GET /api/security (and its summary), POST …/quarantine and …/quarantine/{id}/restore, and POST
+     * …/htaccess/accept (the lines outside a .htaccess's block taken as the admin saw them, §4.8).
+     * $actor is who asks, for the record of what was moved or accepted.
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
@@ -80,6 +81,17 @@ final class Security
             return [404, ['ok' => false, 'reason' => $method === 'POST' ? 'no-list' : 'not-found']];
         }
         try {
+            if ($target === '/api/security/htaccess/accept') {
+                // The hash of the lines the screen showed, never the lines: the server reads them again.
+                $in = json_decode($body, true);
+                $scope = is_array($in) ? ($in['scope'] ?? null) : null;
+                $sha = is_array($in) ? ($in['sha256'] ?? null) : null;
+                if (!in_array($scope, ['public', 'site'], true) || !is_string($sha) || preg_match('/^[0-9a-f]{64}$/D', $sha) !== 1) {
+                    return [400, ['ok' => false, 'reason' => 'bad-request']];
+                }
+                $done = $this->integrity->acceptOutside($scope, $sha, $actor);
+                return [$done['ok'] ? 200 : (self::STATUS[$done['reason']] ?? 409), $done];
+            }
             if ($target === '/api/security/quarantine') {
                 $id = json_decode($body, true)['id'] ?? null;
                 if (!is_string($id) || preg_match('/^' . Integrity::ID . '$/D', $id) !== 1) {
@@ -173,7 +185,7 @@ final class Security
             'second-factor' => fn (): array => $this->secondFactorItem(),
             'php' => fn (): array => self::phpItem((string) ($this->setup['phpVersion'] ?? PHP_VERSION), $now),
             'https' => fn (): array => $this->httpsItem(),
-            'site-scripts' => fn (): array => self::siteState((string) ($this->setup['siteDir'] ?? ''), $this->setup['siteHtaccess'] ?? 'auto', $this->setup['siteSkip'] ?? []),
+            'site-scripts' => fn (): array => $this->siteItem(),
             'same-origin' => fn (): array => $this->sameOriginItem(),
         ] as $id => $make) {
             $items[] = self::guarded($make, ['id' => $id, 'level' => 'alert', 'state' => 'error']);
@@ -312,6 +324,24 @@ final class Security
     }
 
     /**
+     * The site's folder (siteState()), and, where WebGenEngine's own files are checked against a list,
+     * the lines outside the block of its .htaccess against those the admin accepted (§4.8): changed,
+     * they are an alert of their own (the item's "lines"), whatever the directives' check says. Nothing
+     * of it where the operator keeps the block out (siteHtaccess: false): that .htaccess is theirs.
+     */
+    private function siteItem(): array
+    {
+        $mode = $this->setup['siteHtaccess'] ?? 'auto';
+        $item = self::siteState((string) ($this->setup['siteDir'] ?? ''), $mode, $this->setup['siteSkip'] ?? []);
+        $lines = $mode === false ? null : $this->integrity?->outsideChange('site');
+        if ($lines !== null && $lines !== []) {
+            $item['level'] = 'alert';
+            $item['lines'] = $lines;
+        }
+        return $item;
+    }
+
+    /**
      * The site's folder runs no script while WebGenEngine's block is in its .htaccess (standalone.md
      * §8.2), nothing outside the block hands a file of any name to PHP, and the block is not inside a
      * section that may not hold (Integrity::outsideProblems; the site's redirects are its own). Read
@@ -427,7 +457,7 @@ final class Security
     {
         return match ($f['kind']) {
             'list-missing', 'list-broken' => 0,
-            'changed', 'missing', 'link', 'settings', 'outside', 'special', 'unreadable', 'incomplete' => 1,
+            'changed', 'missing', 'link', 'settings', 'outside', 'outside-changed', 'special', 'unreadable', 'incomplete' => 1,
             'unknown' => ($f['what'] ?? '') === 'other' ? 3 : 2,
             default => 4,
         };
