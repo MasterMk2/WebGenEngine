@@ -18,6 +18,7 @@ use WebGenEngine\Source\RenderError;
 use WebGenEngine\Source\Renderer;
 use WebGenEngine\Source\SourceError;
 use WebGenEngine\Source\SourceFormat;
+use WebGenEngine\Source\Templates;
 
 final class Api
 {
@@ -37,6 +38,10 @@ final class Api
     private ?Site $blogLinks = null;
     /** Expands the site's own parts in its pages (source-format.md §13), made when first needed. */
     private ?Parts $partsApi = null;
+    /** What reads and checks the layouts (templates()), and the tags of the parts that belong in them only. */
+    private ?Templates $templatesApi = null;
+    /** @var list<string>|null */
+    private ?array $layoutOnly = null;
     /** Whether part_meta is there (made with the first part, nocode-plugins.md §2.6); null until asked. */
     private ?bool $partMetaThere = null;
     /** A part's name to show and each slot's: one line of 40 characters at most, as plugin.json's (§4.2). */
@@ -1948,6 +1953,26 @@ final class Api
         return self::reply(200, ['ok' => true] + $store->load($source) + ['meta' => null]);
     }
 
+    /**
+     * A thing made as a draft by the server itself (a contact form's rule, FormRules.php): as "load"
+     * with "create" makes one from the editor, its content checked against its type, its id new (the
+     * bin's too). Never published. 404 no-type where $type is not a declared type of this site.
+     *
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function createEntry(string $type, string $key, string $source): array
+    {
+        $pageId = Data::PREFIX . $type . '-' . $key;
+        if (preg_match('#^' . self::PAGE_ID . '$#D', $pageId) !== 1 || ($this->entryOf($pageId)[0] ?? null) !== $type) {
+            return self::reply(404, ['ok' => false, 'reason' => 'no-type']);
+        }
+        try {
+            return $this->loadEntry(new PageStore($this->db, $pageId, $this->now), $pageId, $type, $source, ['create' => true]);
+        } catch (\PDOException) {
+            return self::reply(500, ['ok' => false, 'reason' => 'storage']);
+        }
+    }
+
     // Publishing needs the required fields (the title's too); a draft may be without them.
     private function publishEntry(PageStore $store, string $pageId, string $type, int $revision): array
     {
@@ -2545,11 +2570,54 @@ final class Api
 
     /**
      * What $pageId's $source may not be saved or published with here: a form behind a front; a Part
-     * where the site takes none; where it does, what partProblem says (null: nothing).
+     * where the site takes none; where it does, what partProblem says; a part that belongs in a layout
+     * only (templateClosed) (null: nothing).
      */
     private function closed(string $pageId, ?string $source, string $doing): ?array
     {
-        return $this->formClosed($source, $doing) ?? ($this->takesParts() ? $this->partProblem($pageId, $source, $doing) : $this->partClosed($source, $doing));
+        return $this->formClosed($source, $doing) ?? ($this->takesParts() ? $this->partProblem($pageId, $source, $doing) : $this->partClosed($source, $doing))
+            ?? $this->templateClosed($source, $doing);
+    }
+
+    /** What reads and checks the layouts (source-format.md §14), made the first time it is needed. */
+    private function templates(): Templates
+    {
+        return $this->templatesApi ??= new Templates($this->format);
+    }
+
+    /**
+     * A source that is no layout (a page, a post, a header or footer, a part's definition) with a part
+     * that belongs in a layout only (the page's place, a post's title, date, categories and pager, a
+     * list's heading and posts; source-format.md §14.2): the refusal (422 "template-only", with its
+     * line and column, the words ending with what to do). Published, the part would be an empty box.
+     * Null for a source without one or that does not parse (what does not parse is refused by
+     * checkSource, or was never saved). On a site of its own and behind a front alike.
+     */
+    private function templateClosed(?string $source, string $doing): ?array
+    {
+        if ($source === null) {
+            return null;
+        }
+        // Read only a source that names one of them (a comment or words that only read like one are read and let through).
+        $this->layoutOnly ??= array_values(array_map(static fn (array $c): string => '<' . $c['name'], array_filter($this->format->schema()['components'], static fn (array $c): bool => isset($c['layout']))));
+        $named = false;
+        foreach ($this->layoutOnly as $tag) {
+            $named = $named || str_contains($source, $tag);
+        }
+        if (!$named) {
+            return null;
+        }
+        try {
+            $doc = $this->format->parse($source);
+        } catch (SourceError) {
+            return null;
+        }
+        $problem = $this->templates()->templateProblem($doc, null);
+        if ($problem === null) {
+            return null;
+        }
+        $message = $problem['message'] . ($doing === 'save' ? 'この部品を削除すると保存できます。書いた内容はこの画面に残っています。' : 'この部品を削除してから公開してください。');
+        return self::reply(422, ['ok' => false, 'reason' => $problem['code'], 'code' => $problem['code'], 'line' => $problem['line'], 'column' => $problem['column'], 'message' => $message]);
     }
 
     private static function hasType(Node $node, string $type): bool

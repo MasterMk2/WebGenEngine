@@ -22,6 +22,7 @@ require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Forms.php';
 require __DIR__ . '/Mail.php';
 require __DIR__ . '/FormNotices.php';
+require __DIR__ . '/FormRules.php';
 require __DIR__ . '/Schedules.php';
 require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';

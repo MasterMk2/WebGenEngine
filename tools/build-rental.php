@@ -65,6 +65,8 @@ $server[] = 'Design.php';
 $server = [...$server, 'Editions.php', 'SiteFiles.php', 'SiteAdmin.php'];
 // E-mail, and the notices that a contact form took a message (docs/design/mail.md).
 $server = [...$server, 'Mail.php', 'FormNotices.php'];
+// The forms' rules (docs/design/rules.md).
+$server[] = 'FormRules.php';
 // The security status, and the check of these files against the list written below (security-status.md).
 $server = [...$server, 'Integrity.php', 'Security.php'];
 // The uploaded files listed to be chosen again (docs/design/media.md).
@@ -93,6 +95,8 @@ foreach ($server as $file) {
 $source = ['schema.json', 'theme.default.json', 'render/base.css', 'js/render.mjs', 'js/sanitize-html.mjs', 'js/source-format.mjs', 'php/HtmlSanitizer.php', 'php/Renderer.php', 'php/SourceFormat.php'];
 // The site's parts, expanded by both renderers (source-format.md §13).
 $source = [...$source, 'js/parts.mjs', 'php/Parts.php'];
+// The site's layouts, a page put in its own before it is written (rendering.md §7.21).
+$source = [...$source, 'js/templates.mjs', 'php/Templates.php'];
 // The fonts a design may choose, read by the server and the screen alike (design.md).
 $source = [...$source, 'fonts.json', 'js/fonts.mjs', 'php/Fonts.php'];
 foreach ($source as $file) {

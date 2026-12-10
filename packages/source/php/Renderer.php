@@ -10,6 +10,7 @@ namespace WebGenEngine\Source;
 require_once __DIR__ . '/SourceFormat.php';
 require_once __DIR__ . '/HtmlSanitizer.php';
 require_once __DIR__ . '/Parts.php';
+require_once __DIR__ . '/Templates.php';
 
 final class RenderError extends \RuntimeException
 {
@@ -57,6 +58,10 @@ final class Renderer
     private const SCRIPT_SRC = '#^(?:(?:\.\./){0,4}|/(?:(?!\.{1,2}/)[A-Za-z0-9._~-]+/){0,8})_wge/plugins/[a-z][a-z0-9-]{0,31}/[a-z0-9][a-z0-9_-]{0,63}\.js\?v=[0-9a-f]{16}$#D';
     private const INTEGRITY = '#^sha384-[A-Za-z0-9+/]{64}$#D';
     private const MAX_SCRIPTS = 10;
+    // Where a link to the blog (BlogLink) goes, as the server gives it for the page (rendering.md
+    // §7.21): an http(s) address, or a path with no scheme and not from another host (//); no space,
+    // control character, quote, angle bracket or backslash (a browser reads "\" as "/").
+    private const BLOG_HREF = '#^(?:https?://[^\x00-\x20\x7f"<>\\\\]+|(?![A-Za-z][A-Za-z0-9+.\-]*:)(?!//)[^\x00-\x20\x7f"<>\\\\]+)$#D';
 
     /** @var array<string, array> */
     private array $components = [];
@@ -125,6 +130,38 @@ final class Renderer
 
     /** What expands the Parts, made the first time it is needed. */
     private ?Parts $expander = null;
+
+    /**
+     * The page's layout (rendering.md §7.21): the server publishing a post, a list or a page gives the
+     * published one of its kind (withTemplate); the page is put in it, before the parts are expanded.
+     * Never the header's or the footer's. Without it the page is written as it is.
+     */
+    private ?Document $template = null;
+
+    /** What puts a page in its layout, made the first time it is needed. */
+    private ?Templates $templater = null;
+
+    /** Where links to the blog's contents and to its feed go from the page (BlogLink, withBlogLinks); null: no link. */
+    private ?string $blogHref = null;
+    private ?string $feedHref = null;
+
+    /**
+     * Writes the inside of a box of the blog's (a layout's PostTitle, PostDate, PostTerms, PostPager,
+     * ListTitle, PostList, and RecentPosts, TermList anywhere; rendering.md §7.21): given its type, its
+     * attributes and the indent of its start tag, the lines to put in it, or null to leave it empty.
+     * Only the server publishing a page gives one (withBlog); without it a box is always empty.
+     *
+     * @var (\Closure(string, array<string, string>, string): ?string)|null
+     */
+    private ?\Closure $blog = null;
+
+    /**
+     * Whether style.css has the rules of base.css's "@layout" block: the server asks whether the site
+     * uses layouts or their parts (withLayoutStyles). Without it, never: the stylesheet is as before.
+     *
+     * @var (\Closure(): bool)|null
+     */
+    private ?\Closure $layoutStyles = null;
 
     public function __construct(private readonly array $schema, private readonly array $theme, private readonly string $baseCss)
     {
@@ -196,6 +233,61 @@ final class Renderer
         }
         $this->expander ??= new Parts(new SourceFormat($this->schema));
         return $this->expander->expand($doc, $this->parts, $this->partsLenient);
+    }
+
+    /**
+     * The same renderer, putting the page in $template, its layout (rendering.md §7.21), before the parts
+     * are expanded; a layout that cannot take it throws TemplateError. Null: the page as it is.
+     */
+    public function withTemplate(?Document $template): self
+    {
+        $copy = clone $this;
+        $copy->template = $template;
+        return $copy;
+    }
+
+    /**
+     * The same renderer, whose links to the blog's contents and its feed (BlogLink) go to $blogHref and
+     * $feedHref, as seen from the page written (rendering.md §7.21). Null: such a link is its words only.
+     * A value that is not an http(s) address or a path of this host throws RenderError (E_BLOG_HREF).
+     */
+    public function withBlogLinks(?string $blogHref, ?string $feedHref): self
+    {
+        foreach (['blogHref' => $blogHref, 'feedHref' => $feedHref] as $key => $v) {
+            if ($v !== null && preg_match(self::BLOG_HREF, $v) !== 1) {
+                throw new RenderError('E_BLOG_HREF', $key, '使えないリンク先です');
+            }
+        }
+        $copy = clone $this;
+        $copy->blogHref = $blogHref;
+        $copy->feedHref = $feedHref;
+        return $copy;
+    }
+
+    /** The same renderer, filling each box of the blog's with what $blog writes (rendering.md §7.21). */
+    public function withBlog(\Closure $blog): self
+    {
+        $copy = clone $this;
+        $copy->blog = $blog;
+        return $copy;
+    }
+
+    /** The same renderer, whose stylesheet has the layouts' rules when $layoutStyles says so (rendering.md §7.21). */
+    public function withLayoutStyles(\Closure $layoutStyles): self
+    {
+        $copy = clone $this;
+        $copy->layoutStyles = $layoutStyles;
+        return $copy;
+    }
+
+    /** The page in its layout (withTemplate), or as it is. */
+    private function templated(Document $doc): Document
+    {
+        if ($this->template === null) {
+            return $doc;
+        }
+        $this->templater ??= new Templates(new SourceFormat($this->schema));
+        return $this->templater->expandTemplate($this->template, $doc);
     }
 
     /** The same renderer, whose theme is what $theme gives each time it writes (design.md §4). */
@@ -566,6 +658,21 @@ final class Renderer
         if ($comp['kind'] === 'raw') {
             return $trustRaw && !isset($ctx['partRaws'][spl_object_id($node)]) ? $node->raw : $this->sanitizers[$node->type]->sanitize($node->raw);
         }
+        // A layout's Content left as it is (no page put in it) writes nothing (rendering.md §7.21).
+        if ($comp['render']['content'] ?? false) {
+            return null;
+        }
+        // A link to the blog's contents or its feed: to where the server says for the page, its
+        // classes saying which; where there is none (no blog, no feed), its words only (§7.21).
+        if ($comp['render']['blogLink'] ?? false) {
+            $href = ($node->props['to'] ?? null) === 'feed' ? $this->feedHref : $this->blogHref;
+            $words = $this->inline($node->children);
+            if ($href === null) {
+                return $words;
+            }
+            [$tag, $open] = $this->openTag($comp, $node);
+            return substr($open, 0, -1) . ' href="' . self::escapeAttr($href) . '">' . $words . '</' . $tag . '>';
+        }
         // A form, its fields and its button (rendering.md §7.15).
         if ($comp['render']['field'] ?? false) {
             return $this->renderField($node, $indent, $ctx);
@@ -595,6 +702,13 @@ final class Renderer
             // The language switch, filled the same way (i18n.md §4).
             if (($comp['render']['langSwitch'] ?? false) && $this->langSwitch !== null) {
                 $inside = ($this->langSwitch)($indent, $node->props);
+                if ($inside !== null && $inside !== '') {
+                    return $open . "\n" . $inside . $indent . '</' . $tag . '>';
+                }
+            }
+            // A box of the blog's (a post's date, the list of posts…), filled the same way (§7.21).
+            if (($comp['render']['blog'] ?? false) && $this->blog !== null) {
+                $inside = ($this->blog)($node->type, $node->props, $indent);
                 if ($inside !== null && $inside !== '') {
                     return $open . "\n" . $inside . $indent . '</' . $tag . '>';
                 }
@@ -635,11 +749,12 @@ final class Renderer
 
     /**
      * $lang is the page's language, for the words a form writes (rendering.md §7.15). With parts
-     * (withParts), each Part is expanded first, and a PartError says why one cannot be (§7.20).
+     * (withParts), each Part is expanded first, and a PartError says why one cannot be (§7.20). With a
+     * layout (withTemplate), the page is put in it before that, and a TemplateError says why it cannot be (§7.21).
      */
     public function renderFragment(Document $doc, string $indent = '', bool $trustRaw = false, string $lang = 'ja'): string
     {
-        [$page, $raws] = $this->expanded($doc);
+        [$page, $raws] = $this->expanded($this->templated($doc));
         return $this->fragment($page, $indent, $trustRaw, $lang, $raws);
     }
 
@@ -661,7 +776,8 @@ final class Renderer
      *   sharing (rendering.md §5): description, url and image (absolute), type ("website" or
      *   "article"), siteName, and the rest of §5's table (structuredData: §5.1)
      * @param Document|null $header,$footer the site's header and footer (site.md §5), around <main>;
-     *   with parts (withParts), their Parts are expanded as the page's (§7.20)
+     *   with parts (withParts), their Parts are expanded as the page's (§7.20), and their links to the
+     *   blog go where the page's do (withBlogLinks); only the page is put in its layout (withTemplate, §7.21)
      */
     public function renderPage(Document $doc, string $title, string $lang = 'ja', string $stylesheetHref = 'style.css', bool $trustRaw = false, array $head = [], ?Document $header = null, ?Document $footer = null, array $scripts = []): string
     {
@@ -677,7 +793,8 @@ final class Renderer
         $written = [];
         foreach (['main' => [$this, $doc], 'header' => [$parts, $header], 'footer' => [$parts, $footer]] as $k => [$by, $d]) {
             if ($d !== null) {
-                [$x, $raws] = $this->expanded($d);
+                // The page in its layout (withTemplate, §7.21); never the header or the footer.
+                [$x, $raws] = $this->expanded($k === 'main' ? $this->templated($d) : $d);
                 $skip = $skip || self::hasSkipLink($x);
                 $written[$k] = $by->fragment($x, '  ', $trustRaw, $lang, $raws);
             }
@@ -1009,10 +1126,13 @@ final class Renderer
     /**
      * $forms keeps the rules of base.css's "@forms" block: a site has them while a published page
      * has a form (rendering.md §7.15). Null asks withFormStyles, else none: the stylesheet as before.
+     * $layout keeps those of its "@layout" block the same way, while the site uses layouts or their
+     * parts (§7.21); null asks withLayoutStyles.
      */
-    public function stylesheet(?bool $forms = null): string
+    public function stylesheet(?bool $forms = null, ?bool $layout = null): string
     {
         $forms ??= $this->formStyles !== null && ($this->formStyles)();
+        $layout ??= $this->layoutStyles !== null && ($this->layoutStyles)();
         $t = $this->theme();
         $s = $this->schema;
         $lines = ['/* WebGenEngine stylesheet. Generated from the theme; edit the theme instead. */', ':root {'];
@@ -1057,6 +1177,7 @@ final class Renderer
         // rules for narrow screens (@narrow) are moved into the breakpoint's @media.
         $base = rtrim(str_replace("\r\n", "\n", $this->baseCss), "\n") . "\n";
         $base = (string) preg_replace_callback('#/\* @forms \*/\n(.*?)/\* @end \*/\n#s', static fn (array $m): string => $forms ? $m[1] : '', $base);
+        $base = (string) preg_replace_callback('#/\* @layout \*/\n(.*?)/\* @end \*/\n#s', static fn (array $m): string => $layout ? $m[1] : '', $base);
         $base = (string) preg_replace_callback(
             '#/\* @decor ([a-z0-9]+)=([a-z0-9-]+) \*/\n(.*?)/\* @end \*/\n#s',
             fn (array $m): string => ($t['decor'][$m[1]] ?? null) === $m[2] ? $m[3] : '',
