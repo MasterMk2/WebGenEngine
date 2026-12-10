@@ -18,10 +18,10 @@ use PDO;
 
 final class Backups
 {
-    /** A backup's id: when it was taken (UTC) and why. */
-    public const ID = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore)(?:-[2-9])?';
-    /** Kept: the newest seven of the daily ones, then one a week for four weeks; the newest three taken by hand, and three taken before restores. */
-    public const KEEP = ['daily' => 7, 'weekly' => 4, 'manual' => 3, 'restore' => 3];
+    /** A backup's id: when it was taken (UTC) and why ("update": before WebGenEngine switched to a new version, updates.md §5). */
+    public const ID = '[0-9]{8}-[0-9]{6}-(?:auto|manual|restore|update)(?:-[2-9])?';
+    /** Kept: the newest seven of the daily ones, then one a week for four weeks; the newest three taken by hand, three taken before restores, and three before updates. */
+    public const KEEP = ['daily' => 7, 'weekly' => 4, 'manual' => 3, 'restore' => 3, 'update' => 3];
     /**
      * Tables not copied: they last minutes or hours, and hold nothing to put back (session_info: the
      * sessions' own); and the messages the site's forms took, which a restore never puts back
@@ -233,7 +233,7 @@ final class Backups
      */
     public function take(string $kind): array
     {
-        if (!in_array($kind, ['auto', 'manual', 'restore'], true)) {
+        if (!in_array($kind, ['auto', 'manual', 'restore', 'update'], true)) {
             throw new \InvalidArgumentException('kind: ' . $kind);
         }
         $deadline = microtime(true) + $this->budgetMs / 1000;
@@ -311,7 +311,7 @@ final class Backups
     {
         $now = ($this->now)();
         $keep = [];
-        $byKind = ['auto' => [], 'manual' => [], 'restore' => []];
+        $byKind = ['auto' => [], 'manual' => [], 'restore' => [], 'update' => []];
         $gone = [];
         foreach ($this->list() as $b) {
             if ($b['complete']) {
@@ -332,7 +332,7 @@ final class Backups
                 $keep[$b['id']] = true;
             }
         }
-        foreach (['manual', 'restore'] as $kind) {
+        foreach (['manual', 'restore', 'update'] as $kind) {
             foreach (array_slice($byKind[$kind], 0, self::KEEP[$kind]) as $b) {
                 $keep[$b['id']] = true;
             }

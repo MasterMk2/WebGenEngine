@@ -27,6 +27,15 @@ final class Integrity
     public const QUARANTINE = 'quarantine';
     /** Files of the WebGenEngine folder the operator writes: neither compared nor taken for strangers. */
     public const OPERATOR = ['settings.php'];
+    /**
+     * The program folders an update unpacked, in the WebGenEngine folder (Updates.php, updates.md §4):
+     * versions/<version>-<random>/, each with its own list, compared with it.
+     */
+    public const VERSIONS = 'versions';
+    /** A version folder's name: the version, "-", eight random hex digits (Updates::FOLDER). */
+    public const VERSION_FOLDER = '/^(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})-[0-9a-f]{8}$/D';
+    /** A version folder's files that are not the program's: its list, its signed manifest, and the update's own. */
+    public const VERSION_FILES = ['checksums.json', 'wge-update.json', 'before.json', 'trial.json', 'failed.json'];
     /** Entries looked at, at most, in each place (the public folder first, then the data folder, then the WebGenEngine folder). */
     public const LOOK_AT = 20_000;
     /** Names looked at, at most, in the folders whose every name has a known shape (the backups' pictures, the quarantine). */
@@ -48,6 +57,8 @@ final class Integrity
     private const JUNK = ['.DS_Store', 'Thumbs.db', 'desktop.ini'];
     /** index.php's one line that says where the WebGenEngine folder is (README tells to change it). */
     private const HOME_LINE = '/^\$home = (?:__DIR__ \. )?\'[A-Za-z0-9._\/~-]*\';$/m';
+    /** The same line, its "__DIR__ . " and its path taken apart (before.json's index.php, beforeProblem()). */
+    private const HOME_LINE_PARTS = '/^\$home = (__DIR__ \. )?\'([A-Za-z0-9._\/~-]*)\';$/m';
     /** Files bigger than this are compared by their bytes only (no line ends put right). */
     private const READ_AT_MOST = 8_000_000;
     /** A file whose words are read (a .htaccess, a .user.ini, settings.php, index.php, a record): bigger is not WebGenEngine's. */
@@ -136,6 +147,26 @@ final class Integrity
         private readonly bool $siteCompared = true,
         /** The editor's public folder as the request reached it (SCRIPT_FILENAME's folder, not made real): the folders above it as Apache walks them */
         private readonly ?string $publicServed = null,
+        /**
+         * The program running (WGE_HOME) when an update made it a version folder of the WebGenEngine
+         * folder: its list is the one checked with. Null: the WebGenEngine folder itself, as made.
+         */
+        private readonly ?string $program = null,
+        /**
+         * Whether a version folder's list is the one its signed manifest names (Updates::listSigned):
+         * null when it has none (security-status.md §10 the 2). Null here: not asked.
+         *
+         * @var (\Closure(string, string): ?bool)|null
+         */
+        private readonly ?\Closure $signed = null,
+        /**
+         * The version folder (versions/<name>) the updater's state names as on trial as a switch wrote
+         * it (Updates::switchedTrial), or null: a trial.json in the version folder running is told of
+         * when it is not that one. Null here: not asked.
+         *
+         * @var (\Closure(): ?string)|null
+         */
+        private readonly ?\Closure $trial = null,
     ) {
         $this->now = $now ?? static fn (): int => (int) floor(microtime(true) * 1000);
     }
@@ -593,7 +624,13 @@ final class Integrity
     /** Whether this place has a list to check with. */
     public function hasList(): bool
     {
-        return is_file($this->home . '/' . self::LIST_FILE);
+        return is_file($this->listFile());
+    }
+
+    /** The list checked with: the program's running (a version folder's, after an update), else the WebGenEngine folder's. */
+    private function listFile(): string
+    {
+        return ($this->program ?? $this->home) . '/' . self::LIST_FILE;
     }
 
     /** The last check's result as kept, or null (none, or one that cannot be read). */
@@ -613,7 +650,8 @@ final class Integrity
     public function check(string $by): array
     {
         $before = $this->latest();
-        $listFile = $this->home . '/' . self::LIST_FILE;
+        $listFile = $this->listFile();
+        $listRel = $this->programPrefix() . self::LIST_FILE;
         if (!file_exists($listFile) && !is_link($listFile)) {
             // A list that was checked with before and is gone now: taking it away must not stop the
             // checks, nor taking away the last result with it (the database remembers too).
@@ -621,16 +659,24 @@ final class Integrity
             if ($seen === null && !file_exists($this->data . '/' . self::STATE_FILE)) {
                 return ['state' => 'none'];
             }
-            return $this->keep($by, $before, $seen ?? '', null, 0, [$this->finding('home', self::LIST_FILE, 'list-missing')]);
+            return $this->keep($by, $before, $seen ?? '', null, 0, [$this->finding('home', $listRel, 'list-missing')]);
         }
         $text = self::readSmall($listFile, self::READ_STATE);
         $list = $text === null ? null : self::readList($text);
         if ($list === null) {
-            return $this->keep($by, $before, $text === null ? '' : hash('sha256', $text), null, 0, [$this->finding('home', self::LIST_FILE, 'list-broken')]);
+            return $this->keep($by, $before, $text === null ? '' : hash('sha256', $text), null, 0, [$this->finding('home', $listRel, 'list-broken')]);
         }
         $listHash = hash('sha256', (string) $text);
         $this->remember($listHash);
-        return $this->keep($by, $before, $listHash, $list['made'], ...$this->scan($list));
+        [$known, $findings] = $this->scan($list);
+        // A list an update brought: the one its signed manifest names, or said not to be (updates.md §7).
+        // A version folder must have that manifest (taking it away must not stop the check); the folder
+        // as made has none to have.
+        $signed = $this->signed === null ? null : ($this->signed)($this->program ?? $this->home, (string) $text);
+        if ($signed === false || ($signed !== true && $this->programPrefix() !== '')) {
+            array_unshift($findings, $this->finding('home', $listRel, 'list-broken', 'signature'));
+        }
+        return $this->keep($by, $before, $listHash, $list['made'], $known, $findings);
     }
 
     /**
@@ -642,7 +688,7 @@ final class Integrity
     public function recent(int $maxAgeMs, string $by): array
     {
         $latest = $this->latest();
-        $text = $this->hasList() ? self::readSmall($this->home . '/' . self::LIST_FILE, self::READ_STATE) : null;
+        $text = $this->hasList() ? self::readSmall($this->listFile(), self::READ_STATE) : null;
         $now = ($this->now)();
         if ($latest !== null && $text !== null && ($latest['list'] ?? null) === hash('sha256', $text) && $latest['at'] <= $now && $now - $latest['at'] < $maxAgeMs) {
             return ['state' => 'checked'] + $latest;
@@ -704,6 +750,38 @@ final class Integrity
                 }
             }
         }
+        // Every program folder of the WebGenEngine folder, each by its own list (updates.md §7).
+        [$homeList, $listsBroken, $listsTaken] = $this->homeList($list);
+        foreach ($listsBroken as [$rel, $what]) {
+            $this->add($findings, $this->finding('home', $rel, 'list-broken', $what));
+        }
+        // And what each version folder taken would put back as index.php (its before.json): as the
+        // folder it names says (the security review of 2026-12-11, updates.md §13.1).
+        foreach ($this->public === null ? [] : array_keys($listsTaken) as $rel) {
+            $beforeFile = $this->home . '/' . $rel . 'before.json';
+            if ($rel === '' || (!file_exists($beforeFile) && !is_link($beforeFile))) {
+                continue;
+            }
+            $text = self::readSmall($beforeFile, self::READ_TEXT);
+            $listOf = function (string $dir) use ($listsTaken): ?array {
+                $home = realpath($this->home);
+                $rel = $dir === $home ? '' : ($home !== false && str_starts_with($dir, $home . '/') ? substr($dir, strlen($home) + 1) . '/' : null);
+                return $rel === null ? null : ($listsTaken[$rel] ?? null);
+            };
+            // Back to the kit as made: one of the index.php this version's own (signed) list names.
+            if ($text === null || self::beforeProblem($text, $this->home, $this->public . '/index.php', $listOf, self::indexesOf($listsTaken[$rel])) !== null) {
+                $this->add($findings, $this->finding('home', $rel . 'before.json', 'changed', 'before'));
+            }
+        }
+        // The version running's trial.json: only the one a switch wrote, as the updater's state says
+        // (one put there would have the version taken for one on trial; the third review of 2026-12-11).
+        $running = $this->programPrefix();
+        if ($running !== '' && $this->trial !== null) {
+            $trialFile = $this->home . '/' . $running . 'trial.json';
+            if ((file_exists($trialFile) || is_link($trialFile)) && ($this->trial)() !== rtrim($running, '/')) {
+                $this->add($findings, $this->finding('home', $running . 'trial.json', 'changed', 'trial'));
+            }
+        }
         // The site's folder: never looked into for strangers (its own scripts), but its .htaccess
         // outside the block, and the .htaccess, .user.ini and php.ini below it, against those accepted
         // (§4.8; the review of 2026-12-11), so that cron's check keeps and compares them too.
@@ -728,7 +806,7 @@ final class Integrity
         }
         // The data folder: the people's files are not looked at; only what could run, or change what
         // is refused there. The quarantine and the backups' pictures have names of a known shape.
-        $dataListed = $this->inside($this->data, $this->home) && isset($list['home'][$this->relative($this->home, $this->data) . '/.htaccess']);
+        $dataListed = $this->inside($this->data, $this->home) && isset($homeList[$this->relative($this->home, $this->data) . '/.htaccess']);
         foreach ($this->walk('data', $this->data, array_filter([$this->site]), [self::QUARANTINE, 'backups/media']) as [$rel, $type]) {
             if ($rel === '.htaccess') {
                 // On the list (the data folder in the WebGenEngine folder): compared with it above.
@@ -758,7 +836,7 @@ final class Integrity
             }
         }
         // The WebGenEngine folder: every file listed, compared; any other file is a stranger.
-        foreach ($list['home'] as $rel => $sha) {
+        foreach ($homeList as $rel => $sha) {
             $known++;
             $state = $this->compare($this->home . '/' . $rel, $sha, 'file');
             if ($state !== 'same') {
@@ -766,7 +844,7 @@ final class Integrity
             }
         }
         foreach ($this->walk('home', $this->home, array_filter([$this->data, $this->site])) as [$rel, $type]) {
-            if (isset($list['home'][$rel]) || $rel === self::LIST_FILE || in_array($rel, self::OPERATOR, true)) {
+            if (isset($homeList[$rel]) || $rel === self::LIST_FILE || in_array($rel, self::OPERATOR, true) || self::versionFile($rel)) {
                 continue;
             }
             $name = basename($rel);
@@ -1513,7 +1591,7 @@ final class Integrity
             return ['ok' => false, 'reason' => 'no-list'];
         }
         return $this->locked(function () use ($id, $actor): array {
-            $text = self::readSmall($this->home . '/' . self::LIST_FILE, self::READ_STATE);
+            $text = self::readSmall($this->listFile(), self::READ_STATE);
             $list = $text === null ? null : self::readList($text);
             $found = null;
             foreach ($list === null ? [] : $this->scan($list)[1] as $f) {
@@ -1657,6 +1735,171 @@ final class Integrity
     public static function readText(string $file): ?string
     {
         return self::readSmall($file, self::READ_TEXT);
+    }
+
+    /** A list's text read as the check reads it (an update checks a package's with it), or null. */
+    public static function listOf(string $text): ?array
+    {
+        return self::readList($text);
+    }
+
+    // ------------------------------------------------------------ the program folders an update keeps (updates.md §7)
+
+    /** The running program's path in the WebGenEngine folder, with its "/": "" for the folder itself, else "versions/<name>/". */
+    private function programPrefix(): string
+    {
+        if ($this->program === null || !$this->inside($this->program, $this->home)) {
+            return '';
+        }
+        return $this->relative($this->home, $this->program) . '/';
+    }
+
+    /**
+     * Every program file of the WebGenEngine folder by its path from it, the lists not taken ([path,
+     * why]), and the lists taken by their folders' paths ("" for the folder as made). In this order,
+     * the first that names a path being the one it is compared with: the running program's ($list);
+     * each other version folder's, only when the folder has a version's name and a signed manifest
+     * that names that list (else anyone could put a folder there with a list that names their own
+     * files); last the folder as made's own checksums.json. That list is never signed, so it vouches
+     * for nothing under versions/ (its lines there are not taken: the security review of 2026-12-11,
+     * updates.md §13.1). A list not taken is said so, and the folder's files are strangers.
+     *
+     * @return array{0: array<string, string>, 1: list<array{0: string, 1: string|null}>, 2: array<string, array<string, mixed>>}
+     */
+    private function homeList(array $list): array
+    {
+        $prefix = $this->programPrefix();
+        $files = [];
+        foreach ($list['home'] as $rel => $sha) {
+            if ($prefix === '' && self::underVersions($rel)) {
+                continue;
+            }
+            $files[$prefix . $rel] = $sha;
+        }
+        $lists = [$prefix => $list];
+        $broken = [];
+        $others = [];
+        $versions = $this->home . '/' . self::VERSIONS;
+        foreach (is_dir($versions) && !is_link($versions) ? (scandir($versions) ?: []) : [] as $name) {
+            $rel = self::VERSIONS . '/' . $name . '/';
+            if (preg_match(self::VERSION_FOLDER, $name) === 1 && $rel !== $prefix && !is_link($versions . '/' . $name) && is_dir($versions . '/' . $name)) {
+                $others[$rel] = $versions . '/' . $name . '/' . self::LIST_FILE;
+            }
+        }
+        if ($prefix !== '') {
+            $others[''] = $this->home . '/' . self::LIST_FILE;
+        }
+        foreach ($others as $rel => $file) {
+            if ($rel === '' && !file_exists($file) && !is_link($file)) {
+                // The folder as made, its list taken away after an update: its files are strangers.
+                continue;
+            }
+            $text = self::readSmall($file, self::READ_STATE);
+            $other = $text === null ? null : self::readList($text);
+            if ($other === null) {
+                $broken[] = [$rel . self::LIST_FILE, null];
+                continue;
+            }
+            if ($rel !== '' && ($this->signed === null || ($this->signed)(dirname($file), (string) $text) !== true)) {
+                $broken[] = [$rel . self::LIST_FILE, 'signature'];
+                continue;
+            }
+            $lists[$rel] = $other;
+            foreach ($other['home'] as $path => $sha) {
+                if ($rel === '' && self::underVersions($path)) {
+                    continue;
+                }
+                $files[$rel . $path] ??= $sha;
+            }
+        }
+        return [$files, $broken, $lists];
+    }
+
+    /** Whether a path of the WebGenEngine folder is under versions/. */
+    private static function underVersions(string $rel): bool
+    {
+        return str_starts_with($rel, self::VERSIONS . '/');
+    }
+
+    /**
+     * What is wrong with a version folder's before.json, or null: the index.php to put back when going
+     * back from that version (Updates::rollback, the trial's failure, the guard in index.php). It must
+     * name, in its one line, the folder before.json says (WebGenEngine's folder, or a folder of its
+     * versions/ by a version's name), and be, but for the line: back to a version folder, that
+     * folder's index.php as its list says ($listOf: the list taken for a folder, by its real path; for
+     * a version folder only its signed one); back to WebGenEngine's folder (the kit as made, whose own
+     * list is never signed), one of the index.php that WebGenEngine's kits have had ($indexes: those
+     * the signed list of the version going back names, its "indexes"; the second review of
+     * 2026-12-11, updates.md §7). Else going back would write whatever before.json holds as index.php.
+     *
+     * @param \Closure(string): ?array $listOf
+     * @param list<string> $indexes
+     */
+    public static function beforeProblem(string $text, string $kit, string $index, \Closure $listOf, array $indexes = []): ?string
+    {
+        $before = json_decode($text, true);
+        if (!is_array($before) || !is_string($before['index'] ?? null) || !is_string($before['dir'] ?? null) || !is_string($before['version'] ?? null)) {
+            return 'form';
+        }
+        $content = str_replace("\r\n", "\n", $before['index']);
+        if (preg_match_all(self::HOME_LINE_PARTS, $content, $m) !== 1) {
+            return 'line';
+        }
+        $named = realpath(($m[1][0] !== '' ? dirname($index) : '') . $m[2][0]);
+        $dir = realpath($before['dir']);
+        $kitReal = realpath($kit);
+        if ($named === false || $named !== $dir || $kitReal === false
+            || ($dir !== $kitReal && (dirname($dir) !== $kitReal . '/' . self::VERSIONS || preg_match(self::VERSION_FOLDER, basename($dir)) !== 1))) {
+            return 'dir';
+        }
+        $sha = hash('sha256', self::homeLine($content));
+        if ($dir === $kitReal) {
+            return in_array($sha, $indexes, true) ? null : 'index';
+        }
+        $list = $listOf($dir);
+        if (!is_array($list) || !hash_equals((string) ($list['public']['index.php']['sha256'] ?? ''), $sha)) {
+            return 'index';
+        }
+        return null;
+    }
+
+    /**
+     * The index.php a version's signed list says WebGenEngine's kits have had ("indexes": the SHA-256
+     * of each but for its one line, templatesIn()): those a version may go back to the kit as made
+     * with. Only those of the right shape.
+     *
+     * @return list<string>
+     */
+    public static function indexesOf(?array $list): array
+    {
+        return array_values(array_filter(is_array($list['indexes'] ?? null) ? $list['indexes'] : [], static fn (mixed $s): bool => is_string($s) && preg_match('/^[0-9a-f]{64}$/D', $s) === 1));
+    }
+
+    /**
+     * The index.php WebGenEngine's kits have had, each kept whole in a folder (tools/index-templates/,
+     * its one line naming WebGenEngine's folder made "$home = '';"), as the SHA-256 a release's
+     * "indexes" names them by (homeLine()), by file name. Kept whole so that a review reads what each
+     * is (a hash alone could name any file: the third review of 2026-12-11). Used by the tools only.
+     *
+     * @return array<string, string>
+     */
+    public static function templatesIn(string $dir): array
+    {
+        $out = [];
+        foreach (glob($dir . '/*.php') ?: [] as $file) {
+            if (is_file($file) && !is_link($file)) {
+                $out[basename($file)] = hash('sha256', self::homeLine((string) file_get_contents($file)));
+            }
+        }
+        ksort($out, SORT_STRING);
+        return $out;
+    }
+
+    /** Whether a path of the WebGenEngine folder is one of a version folder's own files (VERSION_FILES), the folder named as a version's. */
+    private static function versionFile(string $rel): bool
+    {
+        $parts = explode('/', $rel);
+        return count($parts) === 3 && $parts[0] === self::VERSIONS && preg_match(self::VERSION_FOLDER, $parts[1]) === 1 && in_array($parts[2], self::VERSION_FILES, true);
     }
 
     /**
