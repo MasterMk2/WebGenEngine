@@ -7,6 +7,8 @@
 // A classic theme's values handed from 「WordPress からインポート」 (the migration plugin's zip,
 // classic-theme-import.md §2.7; classic-handoff-core.mjs) are shown the same way, in place of a file's:
 // what would change from the draft as it is, the fonts, how readable; let go once put into the draft.
+// A block theme's theme.json and its site editor's styles handed from there (theme-import.md §13) are
+// read again here as chosen files are, laid, and converted as a chosen theme.json is.
 // theme.mjs reads that module apart and hands it here, so that a front that passes the editor's files
 // on one by one without it still has this part (theme-import.md §6).
 
@@ -42,10 +44,12 @@ function swatch(color) {
  * Draws the part in $host. $getDraft() is the screen's draft, $setDraft(theme) gives it a new one (the
  * screen then fills its fields and calls update). $fieldWords(key) is a field's name on the screen.
  * $handed: a classic theme's values handed over (classic-handoff-core.mjs's handedTheme), shown first,
- * with $applyHanded (its applyHanded); $letGo() is called once they are put into the draft. Returns
+ * with $applyHanded (its applyHanded); $handedBlock: a block theme's handed instead (wp-global-styles-
+ * core.mjs's readHandedBlock: its theme.json and site editor's styles, read and laid; theme-import.md §13),
+ * converted as a chosen file is; $letGo() is called once either is put into the draft. Returns
  * { update(draft, { sending }) }.
  */
-export function mountImport({ host, schema, defaults, readOnly, getDraft, setDraft, fieldWords, handed = null, applyHanded = null, letGo = () => {} }) {
+export function mountImport({ host, schema, defaults, readOnly, getDraft, setDraft, fieldWords, handed = null, applyHanded = null, handedBlock = null, letGo = () => {} }) {
   const inputId = newId('wi');
   const input = h('input', { type: 'file', id: inputId, accept: '.json,application/json', multiple: true, disabled: readOnly });
   const line = h('p', { class: 'posts-status', role: 'status', 'aria-live': 'polite' });
@@ -74,9 +78,16 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
     h('div', { class: 'import-apply' }, apply, applyLine),
     report);
   // What was handed from 「WordPress からインポート」, said above its values.
+  const handedHead = text('span', '', '');
+  const handedWords = text('p', 'posts-hint', '');
   const handedNote = h('div', { class: 'import-handed', hidden: true },
-    h('h3', {}, '移行用プラグインの zip から変換した値 ', text('span', 'trial-tag', '試験提供')),
-    text('p', 'posts-hint', '「WordPress からインポート」の画面で、従来型のテーマの表示結果から推定した色とスタイルです。「この内容を反映」を押して見本と読みやすさを確認し、「保存」すると、サイトの色とスタイルが変わります。'));
+    h('h3', {}, handedHead, ' ', text('span', 'trial-tag', '試験提供')), handedWords);
+  const AFTER = '「この内容を反映」を押して見本と読みやすさを確認し、「保存」すると、サイトの色とスタイルが変わります。';
+  const showHanded = (head, words) => {
+    handedHead.textContent = head;
+    handedWords.textContent = `${words}${AFTER}`;
+    handedNote.hidden = false;
+  };
   const box = h('fieldset', { class: 'import-box', disabled: readOnly },
     text('p', 'posts-hint', 'WordPress のテーマのフォルダにある theme.json を選びます。styles フォルダの .json も一緒に選ぶと、スタイルを選べます。選んだファイルはこの画面の中で読むだけで、「保存」を押すまでサイトは変わりません。'),
     h('div', { class: 'form-field import-pick' }, h('label', { for: inputId, text: 'テーマのファイル（theme.json と styles フォルダの .json）' }), input),
@@ -85,6 +96,8 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
 
   // The values handed over (classic-handoff-core.mjs), while they are what is shown.
   let fromHand = null;
+  // A block theme's theme.json and site editor's styles handed over, read and laid (wp-global-styles-core.mjs's readHandedBlock), while they are what is shown.
+  let fromBlock = null;
   let sorted = null;
   // The style chosen: its index in sorted.styles, -1 for the theme as it is.
   let chosen = -1;
@@ -127,7 +140,11 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
   function convert() {
     const draft = getDraft();
     if (fromHand !== null) converted = applyHanded(draft, fromHand, { schema, defaults });
-    else {
+    else if (fromBlock !== null) {
+      // As a chosen theme.json is converted; what the laying did not use said first.
+      const r = convertWpTheme(fromBlock.data, { schema, defaults, current: draft, fonts: fontList ?? null });
+      converted = { ...r, report: [...fromBlock.report, ...r.report] };
+    } else {
       const style = chosen >= 0 ? sorted.styles[chosen] : null;
       const merged = mergeStyle(sorted.base?.data ?? null, style?.data ?? null);
       converted = convertWpTheme(merged, { schema, defaults, current: draft, fonts: fontList ?? null });
@@ -201,7 +218,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
     const theme = converted.theme;
     applied = { json: JSON.stringify(theme), changes: converted.changes };
     // Handed values are let go once in the draft: kept, they would be offered again on the next visit.
-    if (fromHand !== null) letGo();
+    if (fromHand !== null || fromBlock !== null) letGo();
     // The screen fills its fields from it and calls update, which draws this part again.
     setDraft(JSON.parse(applied.json));
   });
@@ -214,6 +231,7 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
     styleBox.hidden = true;
     handedNote.hidden = true;
     fromHand = null;
+    fromBlock = null;
     applied = null;
     const { take, refused } = checkFiles(files.map((f) => ({ name: f.name, size: f.size })));
     const read = [];
@@ -250,14 +268,29 @@ export function mountImport({ host, schema, defaults, readOnly, getDraft, setDra
 
   if (handed !== null && applyHanded !== null) {
     fromHand = handed;
-    handedNote.hidden = false;
+    showHanded('移行用プラグインの zip から変換した値', '「WordPress からインポート」の画面で、従来型のテーマの表示結果から推定した色とスタイルです。');
     convert();
+  } else if (handedBlock !== null) {
+    // Read again as chosen files are (handed texts are anyone's of this origin to write): what was not read said.
+    refusedList.replaceChildren(...handedBlock.refused.map((why) => text('li', '', why)));
+    refusedList.hidden = handedBlock.refused.length === 0;
+    if (handedBlock.data === null) {
+      status(line, '「WordPress からインポート」の画面から渡されたテーマの色とスタイルを、読み込めませんでした（下の一覧）。', 'error');
+    } else {
+      fromBlock = handedBlock;
+      const named = handedBlock.theme !== '' ? `（テーマ「${handedBlock.theme}」）` : '';
+      showHanded('ブロックテーマから変換した値', handedBlock.base && handedBlock.user
+        ? `「WordPress からインポート」の画面で選んだテーマの theme.json に、サイトエディターで変更した色・スタイル${named}を重ねた値です。`
+        : handedBlock.base ? '「WordPress からインポート」の画面で選んだテーマの theme.json の値です。'
+          : `サイトエディターで変更した色・スタイル${named}だけの値です。テーマの theme.json が無いため、テーマの色を指す値は読み込めないことがあります（下の「インポートできなかった項目」）。`);
+      loadFonts().then(() => convert());
+    }
   }
 
   return {
     update(draft, { sending = false } = {}) {
       box.inert = sending;
-      if (converted === null || (sorted === null && fromHand === null)) return;
+      if (converted === null || (sorted === null && fromHand === null && fromBlock === null)) return;
       // The draft changed elsewhere (a field, a scheme, applying): what would change is read again.
       if (JSON.stringify(draft) !== drawnFor) convert();
     },

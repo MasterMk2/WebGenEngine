@@ -18,6 +18,7 @@ import {
   actionWords, AREA_WORDS, canImport, confirmNeeded, folderFiles, hasLayouts, ignoredLines, importBody, LAYOUT_AREAS, nowWords, partFiles, partHref, partWords, previewPlan,
   previewSources, resultLines, siteEditorFiles, siteEditorWords, templateFiles, themeFilesProblem, themeSummary,
 } from './theme-parts-core.mjs';
+import { BLOCK_HAND_KEY, GS_LIMITS, globalStylesOf, globalStylesWords, handOverBlock } from './wp-global-styles-core.mjs';
 
 const $ = (id) => document.getElementById(id);
 const fetchText = (p) => fetch(p, { cache: 'no-store' }).then((r) => {
@@ -38,6 +39,13 @@ const confirmed = new Set();
 let busy = false;
 let drawing = null;
 const files = () => (themeFiles === null ? null : [...themeFiles, ...editedFiles]);
+// The theme's colours and styles (theme-import.md §13), read here and handed to 「色・スタイル」, never
+// sent: the folder's own theme.json ({ name, text }) or why not, the folder's name, and the export's posts.
+let themeJson = null;
+let themeJsonWhy = '';
+let folderName = '';
+let exportItems = null;
+let siteTheme = '';
 const disable = (yes) => {
   for (const id of INPUTS) $(id).disabled = yes;
 };
@@ -64,6 +72,59 @@ export async function setUpThemeParts() {
   $('theme-wxr').addEventListener('change', () => exportChosen());
   $('theme-preview-kind').addEventListener('change', () => drawPreview());
   $('theme-run').addEventListener('click', () => run());
+  $('theme-colors-open').addEventListener('click', handColors);
+}
+
+// ------------------------------------------------------------ the colours and styles (theme-import.md §13)
+
+/** The site editor's colours and styles of the theme, of the export chosen (globalStylesOf's). */
+const colorsFound = () => globalStylesOf(exportItems ?? [], { folder: folderName, siteTheme });
+
+/** What will be handed to 「色・スタイル」, said; the block shown once a folder or an export is chosen. */
+function drawColors() {
+  const found = colorsFound();
+  const lines = [];
+  if (themeJson !== null) lines.push('テーマのフォルダの theme.json を使います。');
+  else if (themeJsonWhy !== '') lines.push(themeJsonWhy);
+  else if (folderName !== '') lines.push('テーマのフォルダに theme.json がありません。');
+  if (exportItems !== null) lines.push(globalStylesWords(found, themeJson !== null));
+  const ready = themeJson !== null || found.item !== null;
+  if (ready) lines.push('「色・スタイル」の画面で、変わるところと読みやすさを確認して反映し、「保存」すると、サイトの色とスタイルが変わります。');
+  $('theme-colors').hidden = lines.length === 0;
+  $('theme-colors-note').textContent = lines.join('');
+  $('theme-colors-open').setAttribute('aria-disabled', String(!ready));
+  status($('theme-colors-status'), '');
+}
+
+/** The link to 「色・スタイル」: the texts put in this tab's sessionStorage first (theme.mjs reads and checks them again). */
+function handColors(event) {
+  const found = colorsFound();
+  if (themeJson === null && found.item === null) {
+    event.preventDefault();
+    return;
+  }
+  try {
+    sessionStorage.setItem(BLOCK_HAND_KEY, handOverBlock({ theme: themeJson, user: found.item === null ? null : { theme: found.theme, text: found.item.text } }, Date.now()));
+  } catch {
+    event.preventDefault();
+    status($('theme-colors-status'), 'このブラウザでは一時的な保存が使えないため、「色・スタイル」の画面に渡せませんでした。「色・スタイル」の画面の「WordPress のテーマをインポート」で、theme.json を選択してください。', 'error');
+  }
+}
+
+/** The folder's own theme.json read (a theme file's size at most), or why not. */
+async function readThemeJson(file) {
+  themeJson = null;
+  themeJsonWhy = '';
+  if (file === null) return;
+  if (!(file.size <= GS_LIMITS.bytes)) {
+    themeJsonWhy = 'テーマのフォルダの theme.json は大きすぎるため、使いません（1 MB まで）。';
+    return;
+  }
+  try {
+    themeJson = { name: 'theme.json', text: await file.text() };
+  } catch {
+    themeJsonWhy = 'テーマのフォルダの theme.json を読めませんでした。';
+  }
 }
 
 // ------------------------------------------------------------ the check
@@ -79,10 +140,23 @@ async function chosen(from) {
   $('theme-check').hidden = true;
   $('theme-result').hidden = true;
   const all = [...input.files];
-  if (all.length === 0) return;
-  // A folder: only what the server reads of a theme, named with its folder.
-  const list = from === 'theme-folder'
-    ? folderFiles(all.map((f) => ({ name: f.name, path: f.webkitRelativePath, size: f.size, file: f }))).picked.map((p) => ({ name: p.name, size: p.file.size, file: p.file.file }))
+  // The colours of a folder chosen before are not this choice's.
+  themeJson = null;
+  themeJsonWhy = '';
+  folderName = '';
+  if (all.length === 0) {
+    drawColors();
+    return;
+  }
+  // A folder: only what the server reads of a theme, named with its folder; its own theme.json read here apart.
+  const folder = from === 'theme-folder' ? folderFiles(all.map((f) => ({ name: f.name, path: f.webkitRelativePath, size: f.size, file: f }))) : null;
+  if (folder !== null) {
+    folderName = folder.folder;
+    await readThemeJson(folder.theme === null ? null : folder.theme.file);
+  }
+  drawColors();
+  const list = folder !== null
+    ? folder.picked.map((p) => ({ name: p.name, size: p.file.size, file: p.file.file }))
     : all.map((f) => ({ name: f.name, size: f.size, file: f }));
   const problem = list.length === 0
     ? 'テーマのフォルダに parts・templates・patterns フォルダがありません。WordPress のテーマのフォルダ（wp-content/themes の中のフォルダ）を選択してください。'
@@ -102,6 +176,8 @@ async function chosen(from) {
 async function exportChosen() {
   const file = $('theme-wxr').files[0];
   editedFiles = [];
+  exportItems = null;
+  siteTheme = '';
   if (file === undefined) {
     noteExport(null);
   } else if (file.size > MAX_EXPORT) {
@@ -118,26 +194,29 @@ async function exportChosen() {
     } else {
       const taken = siteEditorFiles(items, limits);
       editedFiles = taken.files;
+      exportItems = items;
+      siteTheme = taken.theme ?? '';
       noteExport(siteEditorWords(taken));
     }
   }
+  drawColors();
   // Chosen again by their names: a template the site editor made (none in the theme) is then used.
   if (themeFiles !== null) await check(undefined);
 }
 
-/** An export's posts as the site editor's templates and parts are read of them (type, slug, status, theme, text); null where it is not XML. */
+/** An export's posts as the site editor's templates, parts and styles are read of them (type, slug, status, theme, date, text); null where it is not XML. */
 function siteEditorItems(xml) {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length > 0) return null;
   const one = (el, tag) => el.getElementsByTagName(tag)[0]?.textContent ?? '';
   return [...doc.getElementsByTagName('item')].map((item) => {
     const theme = [...item.getElementsByTagName('category')].find((c) => c.getAttribute('domain') === 'wp_theme');
-    return { type: one(item, 'wp:post_type'), slug: one(item, 'wp:post_name'), status: one(item, 'wp:status'), theme: theme ? theme.getAttribute('nicename') || theme.textContent : '', text: one(item, 'content:encoded') };
+    return { type: one(item, 'wp:post_type'), slug: one(item, 'wp:post_name'), status: one(item, 'wp:status'), theme: theme ? theme.getAttribute('nicename') || theme.textContent : '', date: one(item, 'wp:post_date'), text: one(item, 'content:encoded') };
   });
 }
 
 function noteExport(words, problem = false) {
-  $('theme-wxr-note').textContent = words ?? 'サイトエディターで変更したテンプレートとパーツを、テーマのファイルより先に使います。ファイルはこの画面の中で読み、送るのはテンプレートとパーツだけです。';
+  $('theme-wxr-note').textContent = words ?? 'サイトエディターで変更したテンプレート・パーツと色・スタイルを、テーマのファイルより先に使います。ファイルはこの画面の中で読み、サーバーに送るのはテンプレートとパーツだけです。';
   $('theme-wxr-note').classList.toggle('problem', problem);
   $('theme-wxr').setAttribute('aria-invalid', String(problem));
 }

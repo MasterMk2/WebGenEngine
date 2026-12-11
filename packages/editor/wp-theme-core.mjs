@@ -57,8 +57,8 @@ export function checkFiles(files) {
   return { take, refused };
 }
 
-// What is wrong with the shape of a parsed file, walked without recursion; null when nothing.
-function shapeProblem(root) {
+/** What is wrong with the shape of a parsed file, walked without recursion; null when nothing (also the site editor's styles', wp-global-styles-core.mjs). */
+export function shapeProblem(root) {
   const stack = [[root, 1]];
   let count = 0;
   while (stack.length > 0) {
@@ -593,7 +593,9 @@ export function convertWpTheme(input, { schema, defaults, current, fonts = null 
   const assign = (k, found, basis) => {
     const paths = [found.path, ...(found.entry ? [found.entry.path] : [])].filter(Boolean);
     use(...paths);
-    if (found.entry) (roles[found.entry.slug] ??= []).push(k);
+    // A slug is the file's value: one named as an object's own word (toString, constructor) is its own key, __proto__ none.
+    const slug = found.entry?.slug;
+    if (found.entry && !FORBIDDEN.has(slug)) (Object.hasOwn(roles, slug) ? roles[slug] : (roles[slug] = [])).push(k);
     put(`color.${k}`, found.hex, basis, paths);
     return found.hex;
   };

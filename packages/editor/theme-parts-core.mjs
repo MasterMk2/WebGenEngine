@@ -25,20 +25,28 @@ const THEME_FOLDERS = { parts: '.html', 'block-template-parts': '.html', templat
 /**
  * The files of a theme's folder chosen whole that are sent (its parts, templates and patterns), each
  * named with its folder as the server sorts them ("templates/single.html"), and how many are not.
- * `list` are { name, path, size } (path: the File's webkitRelativePath).
+ * `list` are { name, path, size } (path: the File's webkitRelativePath). Also the theme's own theme.json
+ * (the one right in the folder: `theme`, the list's entry, or null) and the folder's name (`folder`):
+ * read here for its colours and styles (theme-import.md §13), never sent.
  */
 export function folderFiles(list) {
   const picked = [];
   let skipped = 0;
+  let theme = null;
+  let folderName = '';
   for (const f of list ?? []) {
     const segments = String(f.path || f.name || '').split('/');
     const base = segments[segments.length - 1];
     const folder = segments.length >= 2 ? segments[segments.length - 2].toLowerCase() : '';
+    if (segments.length >= 2 && folderName === '') folderName = segments[0];
     const ext = Object.hasOwn(THEME_FOLDERS, folder) ? THEME_FOLDERS[folder] : null;
     if (ext !== null && base.toLowerCase().endsWith(ext)) picked.push({ file: f, name: `${folder}/${base}` });
-    else skipped++;
+    else {
+      if (segments.length === 2 && base.toLowerCase() === 'theme.json') theme = f;
+      skipped++;
+    }
   }
-  return { picked, skipped };
+  return { picked, skipped, theme, folder: folderName };
 }
 
 /** The site editor's templates and parts taken at most (theme-import.md §12.6). */
