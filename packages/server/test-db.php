@@ -512,8 +512,8 @@ $cases = [
         "SELECT COUNT(*) FROM wge_pages p LEFT JOIN wge_page_meta m ON m.id = p.id WHERE p.id != 'top' AND p.id NOT LIKE 'part-%' AND m.title <> 'pages'", 'read'],
     ['a table named in double quotes', 'DELETE FROM "pages" WHERE id = ?', 'DELETE FROM wge_pages WHERE id = ?', 'write'],
     // A name with its schema (schema.table) is not WebGenEngine's table: not prefixed, either part.
-    ['information_schema.TABLES, as it is', "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'x\\_%'",
-        "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'x\\_%'", 'read'],
+    ['information_schema.TABLES, as it is (its LIKE with ESCAPE, §2.3)', "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'x!_%' ESCAPE '!'",
+        "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'x!_%' ESCAPE '!'", 'read'],
     ['information_schema.COLUMNS, as it is', 'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION',
         'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', 'read'],
     ['information_schema.STATISTICS, its name in double quotes', 'SELECT 1 FROM information_schema."STATISTICS" WHERE "INDEX_NAME" = ?',

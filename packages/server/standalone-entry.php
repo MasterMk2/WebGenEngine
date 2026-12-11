@@ -622,7 +622,7 @@ if ($cli && ($args[0] ?? '') === '--cron') {
             $rewrite = $rewrites->cronStep($api, Updates::VERSION, $updates?->onTrial() ?? false);
         } catch (\Throwable $e) {
             // A server's error by its number alone in cron's report (Db::errorShown: its words name the user and the host).
-            $rewrite = ['rewrite' => ['error' => Db::errorShown($e->getMessage())]];
+            $rewrite = ['rewrite' => ['error' => Db::errorShown($e)]];
         }
         return $report + $rewrite;
     });

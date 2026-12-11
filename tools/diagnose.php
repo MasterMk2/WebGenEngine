@@ -589,7 +589,7 @@ function wge_mysql_code($e)
     if (is_int($e->getCode()) && $e->getCode() > 0) {
         return $e->getCode();
     }
-    if (!preg_match('/(?<!SQLSTATE)\[(\d{4,5})\]|SQLSTATE\[[0-9A-Z]{5}\]: [^:\n]*: (\d{4,5})\b|database server error (\d{4,5})\b/', (string)$e->getMessage(), $m)) {
+    if (!preg_match('/SQLSTATE\[[0-9A-Z]{5}\](?: \[(\d{4,5})\]|: [^:\n]*: (\d{4,5})\b)|database server error (\d{4,5})\b/', (string)$e->getMessage(), $m)) {
         return 0;
     }
     foreach (array(1, 2, 3) as $group) {

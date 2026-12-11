@@ -1154,7 +1154,7 @@ final class Updates
             return $report === [] ? [] : ['update' => $report];
         } catch (\Throwable $e) {
             // A server's error by its number alone in cron's report (Db::errorShown: its words name the user and the host).
-            return ['update' => ['error' => Db::errorShown($e->getMessage())]];
+            return ['update' => ['error' => Db::errorShown($e)]];
         }
     }
 

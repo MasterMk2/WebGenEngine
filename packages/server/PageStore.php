@@ -685,18 +685,33 @@ final class Db
     }
 
     /**
-     * An error's words as a record may keep them (cron's report, an update's history, an import's or
-     * export's reason; the review of the MySQL layer, low 6): MySQL's or MariaDB's by its number
-     * alone, since their words name the user and the host (MysqlDb::errorNumberIn, read only where
-     * MysqlDb is loaded, the only place such an error comes from); others (SQLite's) as they are, but
-     * for a user and a host in them ('user'@'host', a name being looked up, where mysqlnd connects).
+     * An error as a record may keep it (cron's report, an update's history, an import's or export's
+     * reason, an edition not made; the reviews of the MySQL layer): MySQL's or MariaDB's by its
+     * number alone, since their words name the user and the host. A number is read only for an
+     * error of the database's: a PDOException (MysqlDb::errorNumber), or words of PDO's own form,
+     * SQLSTATE[…] (a process's output; MysqlDb::errorNumberIn), read only where MysqlDb is loaded,
+     * the only place such an error comes from. Others (SQLite's, anything else) as they are, but for
+     * a user and a host in them: 'user'@'host', a name being looked up, where mysqlnd connects
+     * (tcp://…, connect via …), a certificate's CN, Host '…'.
      */
-    public static function errorShown(string $words): string
+    public static function errorShown(\Throwable|string $error): string
     {
-        $number = class_exists(MysqlDb::class, false) ? MysqlDb::errorNumberIn($words) : 0;
+        $words = $error instanceof \Throwable ? $error->getMessage() : $error;
+        $number = 0;
+        if (class_exists(MysqlDb::class, false)) {
+            $number = $error instanceof \PDOException ? MysqlDb::errorNumber($error) : MysqlDb::errorNumberIn($words);
+        }
         if ($number >= 1000) {
             return 'database server error ' . $number;
         }
-        return mb_scrub((string) preg_replace(["/'[^'\\n]*'@'[^'\\n]*'/", '/getaddrinfo for \S+ failed/', '/connect via [^\s)]+/'], ["'…'@'…'", 'getaddrinfo for … failed', 'connect via …'], $words), 'UTF-8');
+        $hosts = [
+            "/'[^'\\n]*'@'[^'\\n]*'/" => "'…'@'…'",
+            '/getaddrinfo for \S+ failed/' => 'getaddrinfo for … failed',
+            '/\b(tcp|udp|unix|ssl|tls):\/\/[^\s)\'"]+/' => '$1://…',
+            '/connect via [^\s)]+/' => 'connect via …',
+            '/\bCN=\S+/' => 'CN=…',
+            "/\\bHost '[^'\\n]*'/i" => "Host '…'",
+        ];
+        return mb_scrub((string) preg_replace(array_keys($hosts), array_values($hosts), $words), 'UTF-8');
     }
 }

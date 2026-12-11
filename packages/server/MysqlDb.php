@@ -164,6 +164,33 @@ final class MysqlSql
                 }
             }
         }
+        // A LIKE has its ESCAPE unless its pattern is one fixed string of no "\": MariaDB reads "\" as
+        // LIKE's escape where none is written, NO_BACKSLASH_ESCAPES or not (MySQL then has none, SQLite
+        // never), so a value's pattern would match otherwise there. The code's write ESCAPE '!' (§2.3).
+        $boundary = ['AND', 'OR', 'THEN', 'WHEN', 'ELSE', 'END', 'WHERE', 'GROUP', 'ORDER', 'HAVING', 'LIMIT', 'UNION', 'EXCEPT', 'INTERSECT', 'ON', 'SET', 'FROM', 'JOIN'];
+        for ($k = 0; $k < count($at); $k++) {
+            if ($up($k) !== 'LIKE') {
+                continue;
+            }
+            $pattern = [];
+            $escaped = false;
+            $depth = 0;
+            for ($j = $k + 1; $j < count($at); $j++) {
+                $text = $t[$at[$j]][1];
+                if ($depth === 0 && $up($j) === 'ESCAPE') {
+                    $escaped = true;
+                    break;
+                }
+                if ($depth === 0 && ($text === ')' || $text === ',' || $text === ';' || in_array($up($j), $boundary, true))) {
+                    break;
+                }
+                $depth += $text === '(' ? 1 : ($text === ')' ? -1 : 0);
+                $pattern[] = $t[$at[$j]];
+            }
+            if (!$escaped && (count($pattern) !== 1 || $pattern[0][0] !== 's' || str_contains($pattern[0][1], '\\'))) {
+                throw new \InvalidArgumentException('a LIKE of a pattern given as a value, or with "\\", needs ESCAPE for MySQL and MariaDB alike (docs/design/mysql.md §2.3): ' . self::shown($sql));
+            }
+        }
         $table = static fn (string $name): string => $name === 'sqlite_master' ? $prefix . '_master' : $prefix . $name;
         $kind = match ($up(0)) {
             'SELECT' => 'read',
@@ -801,6 +828,8 @@ final class MysqlDb extends PDO
             ini_set('mysqlnd.net_read_timeout', (string) (2 * $seconds));
         }
         try {
+            // PHP's warnings as it connects dropped, as the site's connection drops them (they name the host).
+            set_error_handler(static fn (): bool => true, E_WARNING);
             try {
                 $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_TIMEOUT => $seconds] + self::options($settings));
             } catch (\PDOException $e) {
@@ -812,6 +841,8 @@ final class MysqlDb extends PDO
                     default => 'connect',
                 };
                 return ['ok' => false, 'reason' => $reason, 'code' => $code];
+            } finally {
+                restore_error_handler();
             }
             try {
                 return self::installCheckOn($db, $prefix);
@@ -840,14 +871,15 @@ final class MysqlDb extends PDO
     }
 
     /**
-     * The server's error number in a database's words as PDO gives them: "[2002]" as a connection
-     * says it, "SQLSTATE[42000]: Syntax error or access violation: 1142 …" as a statement does (the
-     * number after SQLSTATE's class, whatever its words; never SQLSTATE's five characters), and
-     * "database server error 1045" as WebGenEngine's records say it (Db::errorShown); 0 for none.
+     * The server's error number in a database's words as PDO gives them: "SQLSTATE[HY000] [2002] …"
+     * as a connection says it, "SQLSTATE[42000]: Syntax error or access violation: 1142 …" as a
+     * statement does (the number after SQLSTATE's class, whatever its words; never SQLSTATE's five
+     * characters), and "database server error 1045" as WebGenEngine's records say it (Db::errorShown);
+     * 0 for none, and for a "[1024]" of any other words (the second review's low).
      */
     public static function errorNumberIn(string $words): int
     {
-        if (preg_match('/(?<!SQLSTATE)\[(\d{4,5})\]|SQLSTATE\[[0-9A-Z]{5}\]: [^:\n]*: (\d{4,5})\b|database server error (\d{4,5})\b/', $words, $m) !== 1) {
+        if (preg_match('/SQLSTATE\[[0-9A-Z]{5}\](?: \[(\d{4,5})\]|: [^:\n]*: (\d{4,5})\b)|database server error (\d{4,5})\b/', $words, $m) !== 1) {
             return 0;
         }
         foreach ([1, 2, 3] as $group) {
@@ -1000,7 +1032,13 @@ final class MysqlDb extends PDO
             ini_set('mysqlnd.net_read_timeout', '10');
         }
         try {
-            $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], self::options($settings));
+            // PHP's warnings as it connects dropped, as the site's connection drops them (they name the host).
+            set_error_handler(static fn (): bool => true, E_WARNING);
+            try {
+                $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], self::options($settings));
+            } finally {
+                restore_error_handler();
+            }
             // A table still held by the check's own connection (a run stopped on its way): not waited for a year.
             $db->exec('SET SESSION lock_wait_timeout = 10');
             $db->exec('SET SESSION innodb_lock_wait_timeout = 10');
