@@ -163,6 +163,8 @@ mysql.md・foundation.md・standalone.md・data.md・blog.md・i18n.md・server.
 
 RESUME.md にはもう 1 つの案（公開フォルダの HTML の `javascript:` を改ざん検知で知らせる）があるが、設計書には無いので扱っていない。
 
+**実装した（2026-12-12、ブランチ `feat/rebuild-after-update-20261212`）。** 上の項目と、§2.3 の classic-theme-import.md §8.3 の 6（cron で分ける書き直し）を同じしくみで作った。作りと確かめたことは site.md §3.3、updates.md §6 にある。
+
 ほかの 66 件は、今の実装のままで推奨どおり。
 
 ### 2.2 文書の直しが要るもの（コードではない）
