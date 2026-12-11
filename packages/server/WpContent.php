@@ -125,6 +125,8 @@ final class WpContent
         'theme-title-added' => 'テンプレートに記事のタイトルが無かったため、本文の前に追加しました。',
         'theme-sidebar' => 'サイドバーのパーツを、共通パーツとして置けなかった所があります（名前が共通パーツに使えない、1 つのレイアウトに 4 つ以上ある、同じものが 2 回以上ある）。4 つ目と名前の使えないものはレイアウトの中に展開し、2 回目からは置いていません。',
         'theme-header-footer' => 'テンプレートが使っている別のヘッダー・フッターのパーツの代わりに、サイトの共通パーツのヘッダー・フッターを使います。',
+        // Media takes no audio or video (Media::FILE): not to be asked of anyone.
+        'theme-media' => 'テーマのフォルダの音声・動画のファイルはインポートしていないため、ファイルの名前だけを残しました（WebGenEngine のメディアには音声・動画をアップロードできません）。動画は YouTube の埋め込みにするか、ファイルを置いた場所へのリンクを追加してください。',
     ];
     /** A template's sidebars (parts people make) at most (theme-import.md §12.4): past them, put in where they stand. */
     public const MAX_SIDEBARS = 3;
@@ -1511,7 +1513,62 @@ final class WpContent
         $text = preg_replace_callback('/\[caption([^\]]*)\](.*?)\[\/caption\]/s', fn (array $m): string => $this->captionHtml($m[1], $m[2]), $text) ?? $text;
         // Its attributes end at the next "[" too: one never closed would be read to the end each time.
         $text = preg_replace_callback('/(?<!\[)\[gallery((?:\s[^\[\]]*)?)\](?!\])/', fn (array $m): string => $this->galleryHtml($m[0], $m[1]), $text) ?? $text;
-        return preg_replace_callback('/\[embed[^\]]*\](.*?)\[\/embed\]/s', fn (array $m): string => $this->placeholder('embed', trim(strip_tags($m[1]))), $text) ?? $text;
+        $text = preg_replace_callback('/\[embed[^\]]*\](.*?)\[\/embed\]/s', fn (array $m): string => $this->placeholder('embed', trim(strip_tags($m[1]))), $text) ?? $text;
+        // WordPress's own players (wp-import.md §4.2): [audio] and [video] (its address in an attribute, or
+        // between it and its closer, 2,048 characters at most: one never closed is not read on to the end),
+        // as the block editor's audio and video, a link to the old site's file (said); [playlist] each of
+        // its attachments so. Left as words where there is no file (said as a shortcode).
+        $text = preg_replace_callback('/(?<!\[)\[(audio|video)((?:\s[^\[\]]*)?)\](?:([^\[]{0,2048})\[\/\1\])?(?!\])/', fn (array $m): string => $this->mediaHtml($m[0], $m[1], self::attrs($m[2]), $m[3] ?? ''), $text) ?? $text;
+        return preg_replace_callback('/(?<!\[)\[playlist((?:\s[^\[\]]*)?)\](?!\])/', fn (array $m): string => $this->playlistHtml($m[0], self::attrs($m[1])), $text) ?? $text;
+    }
+
+    /** The files WordPress's [audio] and [video] (and [playlist]) take, by the attributes they are named in. */
+    private const MEDIA_KEYS = ['audio' => ['src', 'mp3', 'm4a', 'ogg', 'wav', 'wma', 'flac'], 'video' => ['src', 'mp4', 'm4v', 'webm', 'ogv', 'wmv', 'flv']];
+    /** An attachment's file of each kind, by its extension. */
+    private const MEDIA_FILES = ['audio' => '/\.(mp3|m4a|ogg|oga|wav|wma|flac|aac)$/i', 'video' => '/\.(mp4|m4v|webm|ogv|wmv|flv|mov)$/i'];
+
+    /** [audio] or [video] as the block editor's (a figure of an <audio> or <video>), a video of YouTube embedded; $whole where it names no file. */
+    private function mediaHtml(string $whole, string $kind, array $attrs, string $inner): string
+    {
+        $src = '';
+        foreach (self::MEDIA_KEYS[$kind] as $key) {
+            if (trim($attrs[$key] ?? '') !== '') {
+                $src = trim($attrs[$key]);
+                break;
+            }
+        }
+        if ($src === '') {
+            $src = trim(html_entity_decode(strip_tags($inner), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
+        if ($src === '') {
+            return $whole;
+        }
+        if ($kind === 'video' && self::youtube($src) !== null) {
+            return $this->placeholder('embed', $src);
+        }
+        return "\n\n<figure class=\"wp-block-{$kind}\"><{$kind} controls src=\"" . htmlspecialchars($src) . "\"></{$kind}></figure>\n\n";
+    }
+
+    /** [playlist] (audio, or type="video"): each of its attachments of that kind (ids, else the page's own) as mediaHtml makes one. */
+    private function playlistHtml(string $whole, array $attrs): string
+    {
+        $kind = ($attrs['type'] ?? '') === 'video' ? 'video' : 'audio';
+        $ids = isset($attrs['ids'])
+            ? array_map('intval', preg_split('/\s*,\s*/', trim($attrs['ids'])) ?: [])
+            : array_keys(array_filter($this->attachments, fn (array $x): bool => $x['parent'] === $this->itemId && $this->itemId !== 0 && preg_match(self::MEDIA_FILES[$kind], (string) parse_url($x['url'], PHP_URL_PATH)) === 1));
+        // Each once, MAX_GALLERY at most; what they add counts against the page's expansion (as [gallery]).
+        $html = '';
+        foreach (array_slice(array_values(array_unique($ids)), 0, self::MAX_GALLERY) as $id) {
+            // Of its kind only (as WordPress lists them: a picture is in no playlist).
+            if (isset($this->attachments[$id]) && preg_match(self::MEDIA_FILES[$kind], (string) parse_url($this->attachments[$id]['url'], PHP_URL_PATH)) === 1) {
+                $html .= "<figure class=\"wp-block-{$kind}\"><{$kind} controls src=\"" . htmlspecialchars($this->attachments[$id]['url']) . "\"></{$kind}></figure>";
+            }
+        }
+        if ($html === '') {
+            return $whole;
+        }
+        $this->grow(strlen($html));
+        return "\n\n{$html}\n\n";
     }
 
     private function captionHtml(string $attrs, string $inner): string
@@ -2471,13 +2528,19 @@ final class WpContent
             $src = $source?->getAttribute('src') ?? '';
         }
         $abs = $src === '' ? null : $this->resolve($src);
-        $this->note('media', (string) $abs);
+        // A theme's file (its own address, THEME_BASE: part(), template()) is no one's to link to: its words
+        // alone, said with the address as the theme wrote it (as its pictures are, theme-import.md §11.4).
+        $theirs = $abs !== null && $this->theme !== null && str_starts_with($abs, self::THEME_BASE . '/');
+        $this->note($theirs ? 'theme-media' : 'media', $theirs ? substr($abs, strlen(self::THEME_BASE)) : (string) $abs);
         $href = $abs === null ? null : self::cleanUrl($abs);
         if ($href === null) {
             return [];
         }
         $label = self::decoded(basename((string) parse_url($href, PHP_URL_PATH)));
         $label = (strtolower($el->tagName) === 'audio' ? '音声' : '動画') . ($label !== '' ? '：' . $label : '');
+        if ($theirs) {
+            return [['type' => 'Text', 'children' => [$this->text($label)]]];
+        }
         return [['type' => 'Text', 'children' => [['type' => 'Link', 'props' => ['href' => $href], 'children' => [$this->text($label)]]]]];
     }
 
