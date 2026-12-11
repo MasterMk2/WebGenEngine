@@ -6,7 +6,8 @@
       "21": { "title": "駅前店", "type": "shop", "key": "ekimae" },
       "22": { "title": "港の店", "type": "shop" },
       "31": { "title": "スニーカー", "type": "product", "key": "sneaker" },
-      "32": { "title": "ブーツ", "type": "product", "key": "boots" }
+      "32": { "title": "ブーツ", "type": "product", "key": "boots" },
+      "33": { "title": "古い商品", "type": "product", "key": "Old_Item" }
     },
     "attachments": {
       "11": "https://shop.example.com/wp-content/uploads/2026/12/shoe.jpg",
@@ -98,6 +99,7 @@
     { "name": "post object: a post not made data", "spec": "product.shop", "raw": "22", "value": "", "notes": [{ "code": "missing" }] },
     { "name": "post object: a post of another type", "spec": "product.shop", "raw": "2", "value": "", "notes": [{ "code": "missing" }] },
     { "name": "post object: an id read as an int", "spec": "shop.featured", "raw": 31, "stored": "i:31;", "value": "sneaker", "notes": [] },
+    { "name": "post object: a name the data cannot have", "spec": "shop.featured", "raw": "33", "value": "", "notes": [{ "code": "missing" }] },
     { "name": "page link: the title", "spec": "product.guide_page", "raw": "2", "value": "会社概要", "notes": [] },
     { "name": "page link: an archive's address", "spec": "product.guide_page", "raw": "https://shop.example.com/product/", "value": "https://shop.example.com/product/", "notes": [] },
     { "name": "page link: a post not in the files", "spec": "product.guide_page", "raw": "77", "value": "", "notes": [{ "code": "missing" }] },
