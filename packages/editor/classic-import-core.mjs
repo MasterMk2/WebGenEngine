@@ -229,7 +229,9 @@ export async function openExport(read, size, { inflate = inflateRaw, onProgress 
   }
   const entries = dir.entries.map((e) => ({ name: e.name, size: e.size, compressedSize: e.compressedSize, method: e.method, encrypted: e.encrypted }));
   const checked = checkExport(files, { entries, zipBytes: size });
-  return checked.ok ? { ...checked, files } : checked;
+  if (!checked.ok) return checked;
+  // Only the WXR files' bytes are kept (sent to the import); the rest is read already (the review of E3a, L2).
+  return { ...checked, files: new Map(checked.wxr.map((name) => [name, files.get(name)])) };
 }
 
 // ------------------------------------------------------------ the posts and pages (the WXR files)
@@ -250,6 +252,15 @@ export function wxrSends(checked, limit) {
   const tooLarge = Number.isFinite(limit) ? items.filter((i) => i.bytes.length + extraBytes > limit).map((i) => i.name) : [];
   return { items, extras, extraBytes, tooLarge };
 }
+
+/** The WXR files checked before the import at most (each is sent once to check, and again to import). */
+export const CHECK_FILES = 20;
+
+/** The WXR files checked before the import (the first CHECK_FILES), and how many are not. */
+export const checkedItems = (sends) => ({ check: sends.items.slice(0, CHECK_FILES), rest: Math.max(0, sends.items.length - CHECK_FILES) });
+
+/** What the check says of the files it did not check. */
+export const restWords = (rest) => `ファイルが多いため、${CHECK_FILES + 1} 個目からの ${rest} 個は、事前チェックを省きました。インポートのときに作成します。`;
 
 /** The body of POST /api/import for one WXR file of the zip (its data in base64). */
 export const wxrBody = (zipName, item, data, extras, dryRun) => ({ name: `${zipName} / ${item.name}`, data, dryRun, links: extras.links, yoast: extras.yoast });
@@ -423,6 +434,40 @@ export function skeleton(page, max = 2000) {
   return { width, height: height || Math.max(0, ...boxes.map((b) => b.y + b.h)), boxes, more };
 }
 
+/**
+ * The converted preview's frame (the review of E3a, M1): sandboxed as every other preview of the editor
+ * (no script runs in it; its own origin kept, so that the screen sizes it to its height), and a CSP of
+ * its own first in its document: nothing is loaded but this site's own pictures (the placeholder
+ * photo), and styles inline.
+ */
+export const PREVIEW_SANDBOX = 'allow-same-origin';
+export const PREVIEW_CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'";
+const PREVIEW_HEAD = `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">`;
+// The preview's own lines: the note in place of a page's body.
+const PREVIEW_CSS = '.wge-edit-raw { padding: 12px; border: 1px dashed currentColor; font: 12px ui-monospace, monospace; opacity: 0.7; } .wpi-preview-main { padding: 24px 16px; color: #6b6b6b; font: 14px/1.6 system-ui, sans-serif; text-align: center; border-block: 1px dashed #c8c8c8; margin: 0; }';
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** The preview's document when it could not be drawn. */
+export const PREVIEW_FAILED = `${PREVIEW_HEAD}</head><body style="font: 14px/1.6 system-ui, sans-serif; padding: 12px">プレビューを表示できませんでした。インポートしたあと、エディタで確認してください。</body></html>`;
+
+/**
+ * The preview's document (its srcdoc): the CSP first in its head, then the stylesheet, the header, the
+ * page's body (or the note, as text) and the footer. fragment(source) draws a source (WebGenEngine's
+ * own renderer, inert); stylesheet is the renderer's.
+ */
+export function previewDocument(parts, { fragment, stylesheet }) {
+  const block = (tag, cls, src) => (src === null ? '' : `<${tag} class="${cls}">\n${fragment(src)}</${tag}>`);
+  const main = parts.main !== null ? `<main class="wge-page">\n${fragment(parts.main)}</main>` : `<main class="wge-page"><p class="wpi-preview-main">${escapeHtml(parts.note)}</p></main>`;
+  return [
+    `${PREVIEW_HEAD}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`,
+    `<style>${stylesheet}${PREVIEW_CSS}</style></head><body>`,
+    block('header', 'wge-site-header', parts.header),
+    main,
+    block('footer', 'wge-site-footer', parts.footer),
+    '</body></html>',
+  ].join('\n');
+}
+
 /** What the preview shows for a kind of page: the header, the page's body (the top page's draft, or a note), the footer. */
 export function previewParts(plan, kind) {
   const main = kind === 'front' ? plan.drafts.top : null;
@@ -492,8 +537,8 @@ export function draftChoices(parts, drafts, unchecked = '') {
  * check made just before writing (`fresh`), after the posts and pages were imported: { ok: true,
  * sources, expected, confirm, count } or { ok: false, why }. A part changed between the two by someone
  * else stops it (nothing written; check again). The top page changed by this import itself (WordPress's
- * front page made the site's top page, `madeTop`) is the one exception: its draft, just made, is
- * replaced and kept in its history, as the admin chose the top page's body.
+ * front page made the site's top page, `madeTop`) is the one exception while it is as the import made
+ * it: its draft, just made, is replaced and kept in its history, as the admin chose the top page's body.
  */
 export function writePlan(seen, fresh, drafts, chosen, madeTop = false) {
   const sources = sourcesOf(drafts, chosen);
@@ -506,7 +551,10 @@ export function writePlan(seen, fresh, drafts, chosen, madeTop = false) {
     const now = (fresh ?? []).find((p) => p.area === area);
     if (!before || !now) return { ok: false, why: `${words}を確認できませんでした。もう一度ファイルを選択して、事前チェックからやり直してください。何も作成していません。` };
     const moved = before.now?.revision !== now.now?.revision || before.now?.state !== now.now?.state;
-    if (moved && !(area === 'top' && madeTop)) return { ok: false, why: `事前チェックのあとで、ほかの画面で${words === 'トップページの本文' ? 'トップページ' : words}が変更されました。もう一度ファイルを選択して、事前チェックからやり直してください。テーマの見た目は何も作成していません。` };
+    // The top page this import made is as WpImport makes a page (revision 0, nobody wrote in it); one
+    // written in since, by another screen, asks first as any other (the review of E3a).
+    const asMade = area === 'top' && madeTop && before.now?.state === 'none' && now.now?.state === 'untouched' && now.now?.revision === 0;
+    if (moved && !asMade) return { ok: false, why: `事前チェックのあとで、ほかの画面で${words === 'トップページの本文' ? 'トップページ' : words}が変更されました。もう一度ファイルを選択して、事前チェックからやり直してください。テーマの見た目は何も作成していません。` };
     if (now.action === 'refused') return { ok: false, why: now.message || `${words}はインポートできません。` };
     if (now.action !== 'create' && now.action !== 'replace') {
       sources[area] = null;

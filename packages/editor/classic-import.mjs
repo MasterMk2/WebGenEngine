@@ -5,14 +5,16 @@
 // admin chose written as drafts (never published) and the theme's values handed to 「色・スタイル」.
 // Read by import.mjs with import() once a zip is chosen. What is read from the zip is only ever shown
 // as text, the measured pages as outlines of lines and words (never their HTML), and the preview is a
-// frame of WebGenEngine's own drawing, inert. The work without the DOM is classic-import-core.mjs's.
+// frame of WebGenEngine's own drawing: inert, sandboxed (no script) and under a CSP of its own. The work
+// without the DOM is classic-import-core.mjs's.
 
 import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { h, newId, status, text } from './admin-dom.mjs';
 import { HAND_KEY, handOver } from './classic-handoff-core.mjs';
 import {
-  classicPlan, contentTotals, dayWords, draftChoices, openExport, PAGE_WORDS, pluginLines, previewParts, refusedLines, skeleton, sourcesOf, tooLargeWords, writePlan, wxrBody, wxrSends,
+  checkedItems, classicPlan, contentTotals, dayWords, draftChoices, openExport, PAGE_WORDS, pluginLines, PREVIEW_FAILED, PREVIEW_SANDBOX, previewDocument, previewParts, refusedLines, restWords,
+  skeleton, sourcesOf, tooLargeWords, writePlan, wxrBody, wxrSends,
 } from './classic-import-core.mjs';
 import { refusalWords, sizeLabel } from './import-core.mjs';
 import { base64Of } from './media.mjs';
@@ -24,10 +26,7 @@ const fetchText = (p) => fetch(p, { cache: 'no-store' }).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
   return r.text();
 });
-// The preview's own lines: the note in place of a page's body, the outline's frame.
-const PREVIEW_CSS = '.wge-edit-raw { padding: 12px; border: 1px dashed currentColor; font: 12px ui-monospace, monospace; opacity: 0.7; } .wpi-preview-main { padding: 24px 16px; color: #6b6b6b; font: 14px/1.6 system-ui, sans-serif; text-align: center; border-block: 1px dashed #c8c8c8; margin: 0; }';
 const WIDTH_WORDS = { 1280: 'パソコン', 375: 'スマホ表示' };
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // From import.mjs: the server's limits, its check and result as elements, busy, and what to do after.
 let ctx = null;
@@ -97,9 +96,11 @@ export async function checkZip(file, context) {
   const sends = wxrSends(checked, ctx.limits?.bytes);
   const tooLarge = tooLargeWords(sends, ctx.limits?.bytes, sizeLabel);
   const reports = [];
+  // The first CHECK_FILES files are checked; the rest only when they are imported (the review of E3a, L2).
+  const { check, rest } = checkedItems(sends);
   if (tooLarge === null) {
-    for (const [i, item] of sends.items.entries()) {
-      status(line, `記事とページを事前チェックしています…（${i + 1} / ${sends.items.length}）`);
+    for (const [i, item] of check.entries()) {
+      status(line, `記事とページを事前チェックしています…（${i + 1} / ${check.length}）`);
       const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true));
       if (!res.ok) {
         if (signedOut(res)) offerSignIn(() => checkZip(file, context));
@@ -119,7 +120,7 @@ export async function checkZip(file, context) {
   }
   ctx.busy(false);
   status(line, '');
-  cur = { file, checked, plan, sends, tooLarge, reports, parts, partsWhy, assets };
+  cur = { file, checked, plan, sends, tooLarge, reports, rest, parts, partsWhy, assets };
   view = { kind: 'front', width: 1280, mark: null };
   showCheck();
 }
@@ -152,6 +153,7 @@ function contentNodes() {
     if (r.why) out.push(text('p', 'posts-status error', `事前チェックできませんでした：${r.why}`));
     else out.push(...ctx.checkBlock(r.report));
   }
+  if (cur.rest > 0) out.push(text('p', 'posts-hint', restWords(cur.rest)));
   return out;
 }
 
@@ -200,7 +202,7 @@ function themeNodes() {
   out.push(h('div', { class: 'cti-choices' }, pageChoice, widthChoice));
   out.push(h('div', { class: 'cti-compare', id: 'cti-compare' },
     h('figure', { class: 'cti-side' }, h('figcaption', { id: 'cti-old-title' }), h('div', { class: 'cti-old-box', id: 'cti-old' }), h('p', { class: 'wpi-detail', id: 'cti-old-note' })),
-    h('figure', { class: 'cti-side' }, h('figcaption', { id: 'cti-new-title' }), h('div', { class: 'cti-frame-box', id: 'cti-new-box' }, h('iframe', { class: 'cti-frame', id: 'cti-frame', title: '変換したページのプレビュー', inert: true })), h('p', { class: 'wpi-detail', id: 'cti-new-note' }))));
+    h('figure', { class: 'cti-side' }, h('figcaption', { id: 'cti-new-title' }), h('div', { class: 'cti-frame-box', id: 'cti-new-box' }, h('iframe', { class: 'cti-frame', id: 'cti-frame', title: '変換したページのプレビュー', sandbox: PREVIEW_SANDBOX, inert: true })), h('p', { class: 'wpi-detail', id: 'cti-new-note' }))));
   out.push(h('p', { class: 'posts-status', id: 'cti-mark-line', role: 'status', 'aria-live': 'polite' }));
 
   // What changes in the colours and styles.
@@ -349,18 +351,10 @@ function drawPreview(kind, width) {
       renderer = createRenderer(schema, theme, baseCss);
       renderers.set(cur.plan, renderer);
     }
-    const block = (tag, cls, src) => (src === null ? '' : `<${tag} class="${cls}">\n${renderer.renderFragment(sf.parse(src), '  ', { inert: true })}</${tag}>`);
-    const main = parts.main !== null ? `<main class="wge-page">\n${renderer.renderFragment(sf.parse(parts.main), '  ', { inert: true })}</main>` : `<main class="wge-page"><p class="wpi-preview-main">${escapeHtml(parts.note)}</p></main>`;
-    frame.srcdoc = [
-      '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
-      `<style>${renderer.stylesheet({ forms: true })}${PREVIEW_CSS}</style></head><body>`,
-      block('header', 'wge-site-header', parts.header),
-      main,
-      block('footer', 'wge-site-footer', parts.footer),
-      '</body></html>',
-    ].join('\n');
+    const fragment = (src) => renderer.renderFragment(sf.parse(src), '  ', { inert: true });
+    frame.srcdoc = previewDocument(parts, { fragment, stylesheet: renderer.stylesheet({ forms: true }) });
   } catch {
-    frame.srcdoc = '<!doctype html><html lang="ja"><body style="font: 14px/1.6 system-ui, sans-serif; padding: 12px">プレビューを表示できませんでした。インポートしたあと、エディタで確認してください。</body></html>';
+    frame.srcdoc = PREVIEW_FAILED;
   }
   frame.dataset.width = String(width);
   const notes = [];
@@ -409,12 +403,14 @@ function drawChoices() {
   const rows = [];
   const totals = contentTotals(reports.filter((r) => r.report).map((r) => r.report));
   const failed = reports.some((r) => r.why);
-  const contentCan = tooLarge === null && !failed && totals.create > 0;
+  // Files not checked (past CHECK_FILES) may have something to make: what they make is said after.
+  const contentCan = tooLarge === null && !failed && (totals.create > 0 || cur.rest > 0);
   const made = [];
   if (totals.posts > 0) made.push(`記事 ${totals.posts} 件`);
   if (totals.pages > 0) made.push(`ページ ${totals.pages} 件`);
+  const madeWords = totals.create > 0 ? `${made.join('と') || `${totals.create} 件`}を下書きで作成します（公開はしません）。` : '';
   rows.push(choice('content', '記事とページ', contentCan, contentCan,
-    contentCan ? `${made.join('と') || `${totals.create} 件`}を下書きで作成します（公開はしません）。` : tooLarge !== null ? '大きすぎるファイルがあるため、インポートできません（上の「記事とページ」）。' : failed ? '事前チェックできなかったファイルがあるため、インポートできません（上の「記事とページ」）。' : '作成するものはありません。'));
+    contentCan ? `${madeWords}${cur.rest > 0 ? `事前チェックを省いた ${cur.rest} 個のファイルの記事とページも、下書きで作成します。` : ''}` : tooLarge !== null ? '大きすぎるファイルがあるため、インポートできません（上の「記事とページ」）。' : failed ? '事前チェックできなかったファイルがあるため、インポートできません（上の「記事とページ」）。' : '作成するものはありません。'));
   if (plan !== null) {
     const choices = draftChoices(parts ?? [], plan.drafts, partsWhy);
     for (const c of choices) {

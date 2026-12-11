@@ -14,7 +14,10 @@ import {
   classicPlan, contentTotals, crc32, dayWords, draftChoices, extract, inflateRaw, nowWords, openExport, pageViews, pictureRows, pluginLines, previewParts, readDirectory,
   reportGroups, skeleton, sourcesOf, tooLargeWords, writePlan, wxrBody, wxrSends,
 } from './classic-import-core.mjs';
+import * as core from './classic-import-core.mjs';
 import { applyHanded, handedTheme, handOver, HAND_MINUTES } from './classic-handoff-core.mjs';
+import { inferClassicTheme } from './classic-theme-core.mjs';
+import { checkExport, LIMITS, sha256 } from './wp-export-core.mjs';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const schema = JSON.parse(read('../source/schema.json'));
@@ -143,7 +146,9 @@ test('the sample export opens in four ways: deflated or stored, with or without 
     assert.deepEqual(got.refused, []);
     assert.deepEqual(got.wxr, ['content/wxr-001.xml', 'content/wxr-002.xml']);
     assert.deepEqual(Object.keys(got.pages).sort(), ['front-1280', 'front-375', 'list-1280', 'page-1280', 'single-1280', 'single-375']);
-    for (const f of files) assert.deepEqual(got.files.get(f.name), f.bytes, f.name);
+    // The WXR files' bytes as they were (the rest is read, its bytes not kept: L2 below).
+    for (const f of files.filter((x) => x.name.startsWith('content/wxr-'))) assert.deepEqual(got.files.get(f.name), f.bytes, f.name);
+    assert.deepEqual(got.site, JSON.parse(new TextDecoder().decode(files.find((f) => f.name === 'site/site.json').bytes)));
     // Read a slice at a time: the end (for the directory), then each file's header and data.
     const largest = Math.max(...files.map((f) => (method === 8 ? deflateRawSync(f.bytes).length : f.bytes.length)));
     assert.ok(asked.every(([s, e]) => e - s <= Math.max(22 + 0xffff, largest)), 'read a slice at a time');
@@ -411,13 +416,14 @@ test('what is written: as the check saw it, stopped when someone changed a part 
   const moved = writePlan(seen, [seen[0], part('footer', 'replace', { state: 'draft', revision: 3 }, { confirm: true }), seen[2]], drafts, all);
   assert.equal(moved.ok, false);
   assert.match(moved.why, /ほかの画面でフッターが変更されました/);
-  // The top page made by this import's posts and pages (WordPress's front page): replaced, as chosen.
-  const fresh = [seen[0], seen[1], part('top', 'replace', { state: 'draft', revision: 0 }, { confirm: true })];
+  // The top page made by this import's posts and pages (WordPress's front page, as WpImport makes a
+  // page: revision 0, nobody wrote in it): replaced, as chosen.
+  const fresh = [seen[0], seen[1], part('top', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })];
   assert.equal(writePlan(seen, fresh, drafts, all).ok, false);
   const made = writePlan(seen, fresh, drafts, all, true);
   assert.equal(made.ok, true);
   assert.deepEqual(made.expected, { 'part-header': null, 'part-footer': 2, top: 0 });
-  assert.deepEqual(made.confirm, ['part-footer', 'top']);
+  assert.deepEqual(made.confirm, ['part-footer']);
   // The same by now: not sent; refused: said.
   const same = writePlan(seen, [part('header', 'same', { state: 'none', revision: null }), seen[1], seen[2]], drafts, all);
   assert.equal(same.sources.header, null);
@@ -466,4 +472,115 @@ test('the theme\'s values handed to the theme screen: only the values and fonts,
   assert.deepEqual(bad.changes, []);
   assert.equal(bad.report.length, 1);
   assert.deepEqual(bad.same, ['decor.heading2']);
+});
+
+// ------------------------------------------------------------ the review of E3a (2026-12-11)
+
+test('M1: the converted preview is a sandboxed frame (allow-same-origin only) under a CSP of its own', () => {
+  // As every other preview of the editor (editor.mjs, theme-palette.mjs, design.html, index.html).
+  assert.equal(core.PREVIEW_SANDBOX, 'allow-same-origin');
+  assert.equal(core.PREVIEW_CSP, "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'");
+  const head = `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="${core.PREVIEW_CSP}">`;
+  const doc = core.previewDocument({ header: 'H', main: null, note: '<b>&"\'', footer: 'F' }, { fragment: (src) => `<p>${src}</p>\n`, stylesheet: '.x { }' });
+  assert.ok(doc.startsWith(head), doc.slice(0, 200));
+  assert.match(doc, /<header class="wge-site-header">\n<p>H<\/p>\n<\/header>/);
+  assert.match(doc, /<p class="wpi-preview-main">&#60;b&#62;&#38;&#34;&#39;<\/p>/);
+  assert.match(doc, /<footer class="wge-site-footer">\n<p>F<\/p>\n<\/footer>/);
+  assert.ok(core.previewDocument({ header: null, main: 'M', note: '', footer: null }, { fragment: (s) => s, stylesheet: '' }).includes('<main class="wge-page">\nM</main>'));
+  assert.ok(core.PREVIEW_FAILED.startsWith(head));
+  // The screen makes the frame so, and writes nothing else into it.
+  const screen = read('./classic-import.mjs');
+  const frames = [...screen.matchAll(/h\('iframe', \{[^}]*\}\)/g)].map((m) => m[0]);
+  assert.equal(frames.length, 1);
+  assert.match(frames[0], /sandbox: PREVIEW_SANDBOX/);
+  assert.match(frames[0], /inert: true/);
+  const writes = [...screen.matchAll(/srcdoc = ([^;]+);/g)].map((m) => m[1].trim());
+  assert.deepEqual(writes.sort(), ['PREVIEW_FAILED', 'previewDocument(parts, { fragment, stylesheet: renderer.stylesheet({ forms: true }) })'].sort());
+});
+
+test('L1: a page of thousands of marks is refused before the conversion, which then ends at once', { timeout: 60_000 }, async () => {
+  // The review's page (logo-marks): 9,000 pictures in the header, 4,000 boxes of 200 marks each (empty
+  // logo ranges). Each picture looked through every range: 187 s in Node, 29 s of a frozen screen.
+  const S = { display: 'block', fontSize: '16px', color: 'rgb(0, 0, 0)' };
+  const kids = Array.from({ length: 9000 }, (_, i) => ({ key: `0/0/${i}`, tag: 'img', attrs: { src: `https://shop.example.com/i${i}.png`, alt: '' }, rect: { x: (i % 40) * 30, y: 10 + Math.floor(i / 40), w: 28, h: 20 }, s: S }));
+  const marks = Array.from({ length: 200 }, (_, j) => ({ at: 0, mark: j % 2 ? '/logo' : 'logo' }));
+  const holders = Array.from({ length: 4000 }, (_, i) => ({ key: `0/1/${i + 1}`, tag: 'div', rect: { x: 0, y: 100, w: 1, h: 1 }, s: S, marks }));
+  const box = {
+    version: 1, viewport: 1280, page: 'front', url: 'https://shop.example.com/', media: [], size: { w: 1280, h: 700 },
+    body: { key: '0', tag: 'body', rect: { x: 0, y: 0, w: 1280, h: 700 }, s: S, kids: [
+      { key: '0/0', tag: 'header', cls: 'site-header', rect: { x: 0, y: 0, w: 1280, h: 100 }, s: S, kids },
+      { key: '0/1', tag: 'main', cls: 'site-main', rect: { x: 0, y: 100, w: 1280, h: 500 }, s: S, kids: [{ key: '0/1/0', tag: 'p', rect: { x: 0, y: 100, w: 1280, h: 30 }, s: S, text: '本文' }, ...holders] },
+    ] },
+  };
+  const files = new Map(sampleFiles().map((f) => [f.name, f.bytes]));
+  const bytes = new TextEncoder().encode(JSON.stringify(box));
+  files.set('pages/front-1280.json', bytes);
+  const manifest = JSON.parse(new TextDecoder().decode(files.get('manifest.json')));
+  manifest.files = manifest.files.map((f) => (f.path === 'pages/front-1280.json' ? { ...f, size: bytes.length, sha256: sha256(bytes) } : f));
+  files.set('manifest.json', new TextEncoder().encode(JSON.stringify(manifest)));
+  const checked = checkExport(files);
+  assert.equal(checked.ok, true);
+  assert.deepEqual(checked.refused.map((r) => r.name), ['pages/front-1280.json']);
+  assert.match(checked.refused[0].why, /印の数/);
+  // And the conversion's own check (it reads pages that did not come through checkExport too).
+  const t = Date.now();
+  const result = inferClassicTheme({ ...checked, pages: { ...checked.pages, 'front-1280': box } }, { schema, defaults, fonts: null, date: DATE });
+  assert.ok(result.report.some((l) => l.code === 'page-refused' && l.page === 'front-1280'));
+  assert.ok(Date.now() - t < 10_000, `${Date.now() - t} ms`);
+});
+
+test('L2: what is kept after the check is the WXR files only; at most 20 of them are checked before the import', async () => {
+  const { got } = await open(zip(sampleFiles()));
+  assert.deepEqual([...got.files.keys()], got.wxr);
+  assert.equal(core.CHECK_FILES, 20);
+  const items = Array.from({ length: 23 }, (_, i) => ({ name: `content/wxr-${String(i + 1).padStart(3, '0')}.xml`, bytes: new Uint8Array(1) }));
+  assert.deepEqual(core.checkedItems({ items }), { check: items.slice(0, 20), rest: 3 });
+  assert.deepEqual(core.checkedItems({ items: items.slice(0, 2) }), { check: items.slice(0, 2), rest: 0 });
+  assert.match(core.restWords(3), /21 個目からの 3 個は、事前チェックを省きました/);
+});
+
+test('I1: only the keys of the theme the conversion sets are taken from the hand-over', () => {
+  const now = 1_796_958_000_000;
+  const raw = (key, to = 'x') => JSON.stringify({ at: now, values: [{ key, to, basis: '' }], fonts: [] });
+  for (const key of ['font.stylesheet', 'font.body', 'font.heading', 'logo.width', 'constructor.prototype', 'color.__proto__', 'space.md', 'decor.cards']) assert.equal(handedTheme(raw(key), now), null, key);
+  for (const key of ['color.primary', 'color.on-inverse', 'fontSize.lg', 'width.narrow', 'radius', 'breakpoint', 'decor.header', 'decor.heading2', 'decor.heading3', 'font.lineHeight']) assert.notEqual(handedTheme(raw(key), now), null, key);
+});
+
+test('I7: the top page this import made is replaced without asking only while it is as the import made it', () => {
+  const drafts = { header: 'h', footer: 'f', top: 't' };
+  const all = new Set(['top']);
+  const seen = [part('top', 'create', { state: 'none', revision: null })];
+  // As WpImport makes a page: revision 0, nobody wrote in it.
+  assert.equal(writePlan(seen, [part('top', 'replace', { state: 'untouched', revision: 0 }, { confirm: false })], drafts, all, true).ok, true);
+  // Written in by another screen just after the import: stopped (checked again, it asks first).
+  for (const now of [{ state: 'draft', revision: 1 }, { state: 'untouched', revision: 1 }, { state: 'published', revision: 0 }]) {
+    const r = writePlan(seen, [part('top', 'replace', now, { confirm: now.state !== 'untouched' })], drafts, all, true);
+    assert.equal(r.ok, false, JSON.stringify(now));
+    assert.match(r.why, /ほかの画面でトップページが変更されました/);
+  }
+});
+
+test('I2: the server takes for these drafts only the parts the conversion makes', () => {
+  // The list the server holds (WpThemeParts::SOURCE_COMPONENTS), and every part the conversion made of
+  // every sample (the header, the footer and the top page): each of the latter is in the former.
+  const php = read('../server/WpThemeParts.php');
+  const m = /const SOURCE_COMPONENTS = \[([^\]]*)\]/.exec(php);
+  assert.ok(m, 'WpThemeParts::SOURCE_COMPONENTS');
+  const allowed = new Set([...m[1].matchAll(/'([A-Za-z]+)'/g)].map((x) => x[1]));
+  for (const risky of ['Html', 'Embed', 'Form', 'Field', 'Submit', 'Collection', 'Part', 'Content', 'PostTitle']) assert.ok(!allowed.has(risky), risky);
+  const used = new Set();
+  const walkTypes = (n) => {
+    if (n.type !== 'text' && n.type !== 'comment' && n.type !== 'document') used.add(n.type);
+    for (const k of n.children ?? []) walkTypes(k);
+  };
+  const { cases } = JSON.parse(read('../source/fixtures/classic-theme/cases.json'));
+  for (const c of cases) {
+    const at = (f) => JSON.parse(read(`../source/fixtures/${c.dir}/${f}`));
+    const data = { manifest: c.files.manifest ? at(c.files.manifest) : null, site: c.files.site ? at(c.files.site) : null, menus: c.files.menus ? at(c.files.menus) : null, widgets: c.files.widgets ? at(c.files.widgets) : null, pages: {} };
+    for (const [name, f] of Object.entries(c.files.pages)) data.pages[name] = at(f);
+    const r = inferClassicTheme(data, { schema, defaults, fonts, date: DATE });
+    for (const src of [r.header?.source, r.footer?.source, r.top?.source]) if (src) walkTypes(fmt.parse(src));
+  }
+  assert.ok(used.size >= 8, [...used].join(' '));
+  assert.deepEqual([...used].filter((t) => !allowed.has(t)), []);
 });

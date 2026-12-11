@@ -13,6 +13,10 @@ export const HAND_MINUTES = 60;
 // What is handed at most (the theme has some 40 values, the fonts two).
 const MAX_VALUES = 200;
 const MAX_TEXT = 500;
+// The keys of the theme the conversion sets (classic-theme-core.mjs's inferTheme), and no other: what
+// is in sessionStorage can be written by any page of this origin (the review of E3a, I1). Never the
+// fonts' names or where they load from, which the screen leaves to 「フォント」.
+const KEYS = /^(?:color\.[a-z]+(?:-[a-z]+)*|fontSize\.(?:sm|md|lg)|width\.(?:narrow|normal)|radius|breakpoint|decor\.(?:header|heading2|heading3)|font\.lineHeight)$/;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -42,7 +46,7 @@ export function handedTheme(raw, now) {
   const age = now - v.at;
   if (!(age >= -60_000 && age <= HAND_MINUTES * 60_000)) return null;
   if (v.values.length > MAX_VALUES || v.fonts.length > 10) return null;
-  if (!v.values.every((x) => isObject(x) && /^[a-zA-Z0-9]+(\.[a-zA-Z0-9-]+)?$/.test(x.key ?? '') && text(x.to) && text(x.basis))) return null;
+  if (!v.values.every((x) => isObject(x) && typeof x.key === 'string' && KEYS.test(x.key) && text(x.to) && text(x.basis))) return null;
   const fontOk = (f) => isObject(f) && ['body', 'heading'].includes(f.slot) && text(f.words) && (f.candidate === null || (isObject(f.candidate) && text(f.candidate.label) && text(f.candidate.kind)))
     && (f.basis === null || text(f.basis)) && (f.problem === null || text(f.problem));
   if (!v.fonts.every(fontOk)) return null;
