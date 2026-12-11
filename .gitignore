@@ -13,6 +13,7 @@ dist/
 /wge-install.php
 # Python's caches (they hold the path of the file they were made from)
 __pycache__/
+*.pyc
 
 # Local settings and secrets
 .env

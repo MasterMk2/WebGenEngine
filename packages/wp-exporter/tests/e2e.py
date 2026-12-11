@@ -22,7 +22,8 @@ thrown away, against the WordPress at --base only (any other request is refused 
   - (--phase cleanup) the frame's cookie not sent back: no page measured; a file planted in a finished
     job: the download refused.
 
-Usage: python -P e2e.py --base http://127.0.0.1:8792 --secrets <secrets.json> --out <folder> --mode latest
+Usage: python -B -P e2e.py --base http://127.0.0.1:8792 --secrets <secrets.json> --out <folder> --mode latest
+(-B: Python writes no bytecode beside the tests.)
 Writes <folder>/results.json and <folder>/export.zip; exits 1 when something failed.
 """
 

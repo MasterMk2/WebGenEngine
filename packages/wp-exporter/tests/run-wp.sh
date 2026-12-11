@@ -190,7 +190,7 @@ echo "== the export through the screen (Playwright on Windows)"
 WIN_OUT=$(wslpath -w "$DATA/out")
 E2E=$(wslpath -w "$HERE/e2e.py")
 SECRETS=$(wslpath -w "$DATA/secrets.json")
-if python.exe -P "$E2E" --base "$URL" ${ALT:+--alt "$ALT"} --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE"; then
+if python.exe -B -P "$E2E" --base "$URL" ${ALT:+--alt "$ALT"} --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE"; then
 	ok "the export, WGE's check of the zip, the marks, who may not, what a server without .htaccess gives"
 else
 	fail "e2e.py (see $DATA/out/results.json)"
@@ -213,7 +213,7 @@ wpc cron event delete wge_exporter_cleanup >/dev/null 2>&1 || true
 aged=$(wpc eval --user=editor "$NEWJOB")
 wpc eval '$jobs = get_option( "wge_exporter_jobs" ); foreach ( $jobs as $id => $j ) { $jobs[ $id ]["created"] -= 2 * HOUR_IN_SECONDS; } update_option( "wge_exporter_jobs", $jobs, false );' >/dev/null
 docker exec "$WP" touch -d '2 hours ago' "$aged"
-if python.exe -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE" --phase cleanup; then
+if python.exe -B -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE" --phase cleanup; then
 	ok "a failed export and a closed tab leave no job folder"
 else
 	fail "e2e.py --phase cleanup (see $DATA/out/results-cleanup.json)"

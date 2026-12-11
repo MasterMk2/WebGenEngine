@@ -349,7 +349,7 @@ WGE_Exporter_Job::remove( $job->id );
 
 // ------------------------------------------------------------ the end
 
-$sealed = function_exists( 'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' ) ? ( ( new ReflectionFunction( 'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' ) )->isInternal() ? 'sodium' : 'sodium_compat' ) : 'no sodium';
+$sealed = function_exists( 'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' ) ? ( ( new ReflectionFunction( 'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' ) )->isInternal() ? 'sodium' : 'sodium_compat' ) : ( class_exists( 'ParagonIE_Sodium_Compat' ) ? 'sodium_compat' : 'no sodium' );
 echo 'php ' . PHP_VERSION . ' (export\'s temporary folder; ' . $sealed . ', ' . ( function_exists( 'deflate_init' ) ? 'deflate' : 'no deflate' ) . '): ' . $passed . ' passed, ' . count( $failures ) . " failed\n";
 foreach ( $failures as $f ) {
 	echo "FAIL {$f}\n";

@@ -39,7 +39,9 @@ $GLOBALS['wge_test_nomarks'] = false;
 add_action(
 	'init',
 	static function () {
-		if ( ! isset( $_GET['wge_nomarks'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		// The measuring's first request is sent on (302) with its other arguments: left as it is there,
+		// and read on the request it is sent on to.
+		if ( ! isset( $_GET['wge_nomarks'] ) || isset( $_GET['wge_measure'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			return;
 		}
 		$GLOBALS['wge_test_nomarks'] = true;
@@ -127,7 +129,8 @@ add_action(
 // A site's script on a measured page (share buttons are often made so): links and words made from the
 // page's own address, and from the frame's address as the export screen gave it (window.frameElement,
 // which a script of the same origin can read): encoded once and four times, in base64, as words and as
-// an aria-label. None of the measuring's nonce may reach the export.
+// an aria-label. None of the measuring's nonce may reach the export. (Out of the page's flow, so that
+// the words, longer or shorter with the address, move nothing else of the page.)
 add_action(
 	'wp_footer',
 	static function () {
@@ -135,7 +138,7 @@ add_action(
 			return;
 		}
 		?>
-<div class="wge-test-js" id="wge-test-js"><script>
+<div class="wge-test-js" id="wge-test-js" style="position:absolute;top:0;left:0;width:200px;height:20px;overflow:hidden;font-size:4px"><script>
 (function () {
   var box = document.getElementById('wge-test-js');
   var add = function (href, words, label) {
