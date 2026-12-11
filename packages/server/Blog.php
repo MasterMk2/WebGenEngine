@@ -304,7 +304,8 @@ final class Blog
     // $terms are its categories, listed under the date, and its tags, before the posts on either side
     // ({name, href}, the href from the post; taxonomy.md §5.2); with none, the frame is as before.
     // $title is the post's title when its own text no longer has it as its first heading (moved to the
-    // layout's PostTitle, classic-theme-import.md §8.3 の 2): written above its date; null, as before.
+    // layout's PostTitle, classic-theme-import.md §8.3 の 2), or never had a heading 1 (made while the
+    // posts' layout was published, §3.7.8): written above its date; null, as before.
     public function framePost(string $page, string $date, ?array $newer = null, ?array $older = null, ?array $terms = null, ?string $title = null): string
     {
         $head = "<div class=\"wge-post-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"../\">‹ " . self::h($this->title) . "</a></p>\n    "

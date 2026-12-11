@@ -2673,6 +2673,49 @@ foreach (['acf', 'links', 'yoast', 'forms', 'blocks'] as $key) {
     PHP, '128M');
 check($code27 === 0 && json_decode($out27, true) === [200, null, 1], 'a table of 20,000 addresses (4.4 MB) with a file, at 128M: taken as before: ' . $code27 . ' ' . substr($out27, 0, 200));
 
+// ------------------------------------------------- part 28: a post's title with the posts' layout published (classic-theme-import.md §8.3 の 2)
+
+// While the posts' layout is published, a post's title is the layout's PostTitle: the import writes no
+// heading 1 of it in the post's text (as the editor's new post then). The pages keep theirs. A site
+// whose posts' layout is a draft only, or that has none: as before (the heading 1 first).
+$xml28 = $export([
+    $wp(1, 'post', '<p>記事の本文。</p>', ['title' => '記事の題', 'name' => 'post-one']),
+    $wp(2, 'page', '<p>ページの本文。</p>', ['title' => 'ページの題', 'name' => 'page-one']),
+    $wp(3, 'post', '', ['title' => '本文の無い記事', 'name' => 'post-empty', 'date' => '2024-01-03 03:04:05']),
+]);
+/** The site's import of $xml28 (checked, then taken in): [the check's report, the import's, wp id => the draft made, the site]. */
+$import28 = static function (string $name, ?string $layout, bool $publish) use ($siteWithBlog, $format, $now, $send, $xml28, $json): array {
+    [$db, $api] = $siteWithBlog($name);
+    if ($layout !== null) {
+        $api->handle('POST', '/api/pages/part-post/load', json_encode(['initialSource' => $layout]), $json);
+        if ($publish) {
+            $api->handle('POST', '/api/pages/part-post/publish', json_encode(['revision' => (int) $db->query("SELECT draft_revision FROM pages WHERE id = 'part-post'")->fetchColumn()]), $json);
+        }
+    }
+    $imp = new WpImport($db, $api, $format, now: $now);
+    [, $check] = $imp->handle('POST', '/api/import', $send($xml28, true), 'chief');
+    [, $done] = $imp->handle('POST', '/api/import', $send($xml28, false), 'chief');
+    $made = [];
+    foreach ([1, 2, 3] as $wpId) {
+        $id = itemOf($done['report'] ?? ['items' => []], $wpId)['id'] ?? '';
+        $made[$wpId] = (string) $db->query('SELECT draft_source FROM pages WHERE id = ' . $db->quote($id))->fetchColumn();
+    }
+    return [$check['report'] ?? null, $done['report'] ?? null, $made, $api];
+};
+$layout28 = "<Stack>\n  <PostTitle />\n  <Content />\n</Stack>\n";
+[, , $none28, $apiNone28] = $import28('title-none', null, false);
+[, , $draft28, $apiDraft28] = $import28('title-draft', $layout28, false);
+[$check28, $done28, $in28, $apiIn28] = $import28('title-in', $layout28, true);
+check(!$apiNone28->postsInLayout() && str_contains($none28[1], "    <Heading level=\"1\">記事の題</Heading>\n") && str_contains($none28[3], '<Heading level="1">本文の無い記事</Heading>'), 'no posts\' layout: a post\'s text starts with its title, as before: ' . json_encode($none28[1], JSON_UNESCAPED_UNICODE));
+check(!$apiDraft28->postsInLayout() && $draft28 === $none28, 'the posts\' layout as a draft only: the same, to the byte');
+check($apiIn28->postsInLayout() && $in28[1] === str_replace("    <Heading level=\"1\">記事の題</Heading>\n", '', $none28[1]) && !str_contains($in28[1], 'Heading'),
+    'the posts\' layout published: a post\'s text without its title (as before, the heading 1 alone left out): ' . json_encode($in28[1], JSON_UNESCAPED_UNICODE));
+check($in28[2] === $none28[2] && str_contains($in28[2], '<Heading level="1">ページの題</Heading>'), 'a page keeps its title as its heading 1');
+check($in28[3] !== '' && $format->serializeCanonical($format->parse($in28[3])) === $in28[3] && !str_contains($in28[3], 'Heading') && !str_contains($in28[3], '本文の無い記事'),
+    'a post of no text: its section and group alone, read back as written: ' . json_encode($in28[3]));
+check(is_array($check28) && is_array($done28) && $check28['counts']['create'] === $done28['counts']['create'] && $done28['counts']['createPosts'] === 2 && $done28['counts']['createPages'] === 1, 'the check and the import make the same: two posts, one page');
+$apiNone28 = $apiDraft28 = $apiIn28 = null;
+
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);

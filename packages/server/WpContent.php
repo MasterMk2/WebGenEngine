@@ -287,13 +287,15 @@ final class WpContent
     /**
      * The page: its title as its first heading (as the editor's new post), the featured picture,
      * then the content, then $tail as it is (ACF's table, wp-plugin-data.md §9.11). Throws when the
-     * source made does not read back as it was written.
+     * source made does not read back as it was written. $heading false: no heading of the title (a
+     * post while the posts' layout is published: its PostTitle writes the title, classic-theme-import.md
+     * §8.3 の 2); a post of no featured picture and no content is then its section and group alone.
      *
      * @param array{url: string, alt: string}|null $featured
      * @param list<array<string, mixed>> $tail
      * @return array{source: string, notes: list<array{kind: string, message: string, detail: string, near: string}>, images: list<array{url: string, alt: string, where: string, near: string}>}
      */
-    public function page(string $title, string $content, string $width, ?array $featured, string $pageUrl, int $itemId, array $tail = []): array
+    public function page(string $title, string $content, string $width, ?array $featured, string $pageUrl, int $itemId, array $tail = [], bool $heading = true): array
     {
         $this->begin($pageUrl, $itemId);
 
@@ -308,9 +310,9 @@ final class WpContent
         }
         array_push($blocks, ...$tail);
 
-        $heading = ['type' => 'Heading', 'props' => ['level' => '1'], 'children' => [['type' => 'text', 'value' => $title]]];
+        $first = $heading ? [['type' => 'Heading', 'props' => ['level' => '1'], 'children' => [['type' => 'text', 'value' => $title]]]] : [];
         $page = static fn (array $children): array => ['type' => 'Section', 'props' => ['padding' => 'lg', 'width' => $width], 'children' => [['type' => 'Stack', 'props' => ['gap' => 'md'], 'children' => $children]]];
-        [$doc, $oneByOne] = $this->made($page, [$heading], $blocks);
+        [$doc, $oneByOne] = $this->made($page, $first, $blocks);
         return $this->finished($doc, $oneByOne);
     }
 

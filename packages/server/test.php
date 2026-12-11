@@ -3735,8 +3735,59 @@ check(str_contains($lyP1, '<div class="wge-post-head">') && str_contains($lyP1, 
 $lyP1Live = (int) $lyDb->query("SELECT published FROM pages WHERE id = 'p1'")->fetchColumn();
 check($ly('/api/pages/p1/undo-publish', ['versionId' => $lyP1Live])[0] === 200 && str_contains((string) $lyLiveSource('p1'), '<Heading level="1">一つ目の記事</Heading>') && substr_count($lyFile('blog/p1/index.html'), '<h1') === 1, "taking the move back puts its title in its text again, written once");
 
+// A post with no heading 1 (made while the posts' layout is published: the editor's new post and the
+// import of WordPress's posts write none then, §8.3 の 2). Its title is written once wherever it is:
+// by the layout's PostTitle, and by the blog's own frame above its date when it is not in the layout
+// (the layout taken off, or the post set to none). Before, the frame wrote a title only for a post whose
+// title had moved (post_titles), and such a post showed none. A post with a heading 1 elsewhere than
+// first keeps it as its title, the frame writing none (as before).
+$ltDir = $lyDir . '-titles';
+$ltDb = TestDb::open('sqlite::memory:');
+$ltRenderer = $renderer->withLayoutStyles(static fn (): bool => Api::layoutsUsed($ltDb));
+$ltApi = new Api($ltDb, $ltDir, $format, $ltRenderer, $lyNow, siteUrl: 'https://example.com/', blog: new Blog('合成の便り', $format, $ltRenderer, 'https://example.com/blog/'), site: new Site('合成', $schema));
+$lt = static fn (string $path, array $body = []): array => $ltApi->handle('POST', $path, json_encode($body, JSON_UNESCAPED_UNICODE), $json);
+$ltRev = static fn (string $id): int => (int) $ltDb->query("SELECT draft_revision FROM pages WHERE id = '{$id}'")->fetchColumn();
+$ltPublish = static fn (string $id): array => $lt("/api/pages/{$id}/publish", ['revision' => $ltRev($id)]);
+$ltFile = static fn (string $path): string => (string) @file_get_contents($ltDir . '/' . $path);
+$lt('/api/pages/top/load', ['initialSource' => "<Section>\n  <Heading level=\"1\">合成のトップ</Heading>\n</Section>\n"]);
+$ltPublish('top');
+$lt('/api/pages/t1/load', ['initialSource' => "<Section padding=\"lg\" width=\"narrow\">\n  <Stack gap=\"md\">\n    <Text>見出しの無い本文。</Text>\n  </Stack>\n</Section>\n", 'meta' => ['title' => '題の無い記事 & <b>', 'date' => '2026-12-03']]);
+$ltPublish('t1');
+$lt('/api/pages/t2/load', ['initialSource' => "<Section>\n  <Text>前の文。</Text>\n  <Heading level=\"1\">二番目の見出し</Heading>\n</Section>\n", 'meta' => ['title' => '二つ目の題', 'date' => '2026-12-02']]);
+$ltPublish('t2');
+$ltT1 = $ltFile('blog/t1/index.html');
+$ltT2 = $ltFile('blog/t2/index.html');
+check(!$ltApi->postsInLayout() && substr_count($ltT1, '<h1') === 1 && str_contains($ltT1, "<h1 class=\"wge-heading\">題の無い記事 &amp; &lt;b&gt;</h1>\n    <time class=\"wge-post-date\" datetime=\"2026-12-03\">"),
+    "no layout: a post of no heading 1 has its title written by the blog's frame above its date (before: none): " . substr($ltT1, (int) strpos($ltT1, 'wge-post-head'), 300));
+check(substr_count($ltT2, '<h1') === 1 && str_contains($ltT2, '<h1 class="wge-heading">二番目の見出し</h1>') && !str_contains($ltT2, '二つ目の題</h1>'), 'a post whose heading 1 is not first keeps it as its title; the frame writes none (as before)');
+// A heading 1 in an Html box: the post's own, the frame writes none. (A part people make holds none:
+// part-heading1, so none comes into a post from one.)
+check(($lt('/api/pages/part-banner/load', ['initialSource' => "<Heading level=\"1\">部品の見出し</Heading>\n"])[1]['reason'] ?? null) === 'part-heading1', 'a part holds no heading 1');
+$lt('/api/pages/t4/load', ['initialSource' => "<Section>\n  <Html><h1>箱の見出し</h1><p>箱の本文</p></Html>\n</Section>\n", 'meta' => ['title' => '四つ目の題', 'date' => '2026-11-30']]);
+$ltPublish('t4');
+$ltT4 = $ltFile('blog/t4/index.html');
+check(substr_count($ltT4, '<h1') === 1 && str_contains($ltT4, '<h1>箱の見出し</h1>') && !str_contains($ltT4, '四つ目の題</h1>'), "a heading 1 in an Html box: the post's, the frame writes none: " . substr_count($ltT4, '<h1'));
+$lt('/api/pages/part-post/load', ['initialSource' => "<Stack>\n  <PostTitle />\n  <Content />\n</Stack>\n"]);
+check(!$ltApi->postsInLayout(), "the posts' layout as a draft only: a new post is not yet in it");
+$ltPublish('part-post');
+$ltT1 = $ltFile('blog/t1/index.html');
+check($ltApi->postsInLayout() && substr_count($ltT1, '<h1') === 1 && str_contains($ltT1, '<h1 class="wge-heading">題の無い記事 &amp; &lt;b&gt;</h1>') && !str_contains($ltT1, 'wge-post-head')
+    && str_contains((string) (new PageStore($ltDb, 't1', $lyNow))->publishedSource(), '見出しの無い本文。') && !str_contains((string) (new PageStore($ltDb, 't1', $lyNow))->publishedSource(), 'Heading'),
+    "in the posts' layout: its PostTitle writes the title, once; its text as it was (no heading to move)");
+[$status] = $lt('/api/pages/t1/meta', ['title' => '題の無い記事 & <b>', 'date' => '2026-12-03', 'layout' => 'none']);
+$ltT1 = $ltFile('blog/t1/index.html');
+check($status === 200 && substr_count($ltT1, '<h1') === 1 && str_contains($ltT1, "<h1 class=\"wge-heading\">題の無い記事 &amp; &lt;b&gt;</h1>\n    <time class=\"wge-post-date\""), "set to be written without a layout: the blog's frame writes its title, once");
+$lt('/api/pages/t1/meta', ['title' => '題の無い記事 & <b>', 'date' => '2026-12-03', 'layout' => 'auto']);
+$ltLive = (int) $ltDb->query("SELECT published FROM pages WHERE id = 'part-post'")->fetchColumn();
+check($lt('/api/pages/part-post/undo-publish', ['versionId' => $ltLive, 'unpublish' => true])[0] === 200 && !$ltApi->postsInLayout(), "the posts' layout taken off the site");
+$ltT1 = $ltFile('blog/t1/index.html');
+check(substr_count($ltT1, '<h1') === 1 && str_contains($ltT1, "<h1 class=\"wge-heading\">題の無い記事 &amp; &lt;b&gt;</h1>\n    <time class=\"wge-post-date\"") && substr_count($ltFile('blog/t2/index.html'), '<h1') === 1, "the layout taken off: the blog's frame writes its title again, once; the other post as before");
+$ltApi = null;
+removeTree($ltDir);
+
 // Behind a front, and on a site without a blog: no layout of posts there.
 $lyFront = new Api(TestDb::open('sqlite::memory:'), $lyDir . '-front', $format, $renderer, siteUrl: 'https://example.com/', site: new Site('合成', $schema), noForms: true);
+check(!$lyFront->postsInLayout(), 'behind a front: a new post is never in a layout');
 check($lyFront->handle('POST', '/api/pages/part-page/load', json_encode(['initialSource' => "<Content />\n"]), $json)[0] === 404, 'behind a front there are no layouts (not found)');
 $lyApi = null;
 $lyFront = null;
