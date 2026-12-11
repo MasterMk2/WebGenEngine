@@ -399,7 +399,7 @@ Contact Form 7 の Mail の項目は `recipient`・`sender`・`subject`・`body`
 - 関係するほかの PHP の試験（PHP 8.3.36）：`test-operations.php` 198 件・`test-site-source.php` 176 件（どちらも、すべての `CREATE TABLE` が `Backups` と `SiteSource` の表にあることを読む）、`test-theme-parts.php` 112 件、`test-redirects.php` 149 件。どれも失敗 0
 - `node --test packages/editor/*.test.mjs`：866 件すべて通過（`cf7-core.test.mjs` に 1 件足した。`import.json` が `toImport` の出力と同じ、`names.json` が `nameAmong` と同じ）
 - 大きさと時間（`memory_limit=128M` の別の PHP、1 回ずつ測った）：200 個・JSON で 4.9 MB のフォーム（欄 30 個と長い文）を 40 ページに 5 つずつ置く本番が 0.46 秒・ピーク 24.7 MiB。文の途中のショートコード 2 万個の段落と、1 行のショートコード 3,000 個のページの事前チェックが 0.18 秒・ピーク 36 MiB
-- 壊した複製で落ちること：下の「壊した複製」の項
+- 壊した複製で落ちること（`WpImport.php` と `WpContent.php` の写しを 5 か所だけ変えて、追跡しない作業フォルダに置き、Docker でその 2 つのファイルの所に重ねて読ませ、1 回回した。追跡しているファイルは変えていない）：428 件のうち 9 件が落ちた。余分な鍵を受ける → 2 件（断らない・断りの文が無い）、錠の中で名前を決め直さない → 1 件（409 にならない）、新しいフォームの核の名前を避けない → 3 件（`contact-2-2` になる）、1 ページ 5 つの上限を外す → 2 件、フォームのリンクを書き換えない → 1 件
 
 **確かめていないこと**
 
