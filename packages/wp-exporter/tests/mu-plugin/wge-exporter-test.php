@@ -161,6 +161,19 @@ if ( $GLOBALS['wge_test_measuring'] && in_array( get_option( 'wge_test_move_meta
 	);
 }
 
+// The review's fifth round: a plugin that prints an element of the body early in wp_head (priority -100),
+// so that the HTML parser closes the head there, when the tests ask for it (option wge_test_head_div). The
+// measuring's start meta comes before it, in the head, and the page is measured.
+if ( $GLOBALS['wge_test_measuring'] && get_option( 'wge_test_head_div' ) ) {
+	add_action(
+		'wp_head',
+		static function () {
+			echo '<div class="wge-test-headdiv">x</div>' . "\n";
+		},
+		-100
+	);
+}
+
 // Who the user is before init (setup_theme, after every plugin is loaded): a measured page is a visitor's
 // from the start, so that nothing decided before init is the administrator's.
 $GLOBALS['wge_test_user_before_init'] = 0;
@@ -405,6 +418,10 @@ add_action(
 		}
 		if ( 'movemetas' === $do ) {
 			update_option( 'wge_test_move_metas', isset( $_POST['how'] ) ? sanitize_key( wp_unslash( $_POST['how'] ) ) : '' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			wp_send_json( array( 'ok' => true ) );
+		}
+		if ( 'headdiv' === $do ) {
+			update_option( 'wge_test_head_div', ! empty( $_POST['on'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 			wp_send_json( array( 'ok' => true ) );
 		}
 		// A file put in the current user's job as the job never writes one (no first line, in the clear):
