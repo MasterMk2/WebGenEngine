@@ -414,6 +414,14 @@ test('values.json: its specs are those the plan sends', () => {
   for (const [name, spec] of Object.entries(values.specs)) assert.deepEqual(specOf(name), spec, name);
 });
 
+test('import.json: what the server is sent (acf) and the declaration saved, as the core makes them (test-wp-import.php sends them)', () => {
+  const shared = JSON.parse(read('../source/fixtures/acf/import.json'));
+  const plan = planOf(acf, summary, { choices: { types: { shop: true } } });
+  assert.deepEqual(shared.acf, importData(plan));
+  assert.deepEqual(shared.declaration, declarationOf(plan));
+  assert.deepEqual(shared.acf.types.map((t) => [t.id, t.label]), [['product', 'product'], ['shop', 'shop'], ['event', 'イベント'], ['staff', 'スタッフ']], 'each type with its name, for the list\'s page');
+});
+
 for (const c of values.cases) {
   test(`values.json: ${c.name}`, () => {
     const spec = typeof c.spec === 'string' ? values.specs[c.spec] : c.spec;

@@ -1028,14 +1028,15 @@ function specToSend(s) {
 }
 
 /**
- * What the screen sends the server with the WXR files (POST /api/import's data, §9.6): the types to
- * fill (the post type, the data type's id, whether it is new, the list's address, the specs used) and
- * the posts' and pages' specs (those chosen for the table, and the pictures, whose addresses are listed).
+ * What the screen sends the server with the WXR files (POST /api/import's "acf", §9.6, §9.11): the
+ * types to fill (the post type, the data type's id and name, whether it is new, the list's address,
+ * the specs used) and the posts' and pages' specs (those chosen for the table, and the pictures, whose
+ * addresses are listed).
  */
 export function importData(plan) {
   return {
     v: 1,
-    types: plan.types.filter((t) => t.use).map((t) => ({ cpt: t.cpt, id: t.id, isNew: !t.kept, archive: t.archive, fields: t.fields.filter((f) => f.use).map(specToSend) })),
+    types: plan.types.filter((t) => t.use).map((t) => ({ cpt: t.cpt, id: t.id, label: t.label, isNew: !t.kept, archive: t.archive, fields: t.fields.filter((f) => f.use).map(specToSend) })),
     posts: plan.posts.post.fields.filter((f) => f.use || f.how === 'image').map(specToSend),
     pages: plan.posts.page.fields.filter((f) => f.use || f.how === 'image').map(specToSend),
   };
