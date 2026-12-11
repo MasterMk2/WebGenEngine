@@ -156,6 +156,8 @@ require __DIR__ . '/Passkeys.php';
 // The site's source as a zip, taken out and put back as drafts (site-export.md).
 require __DIR__ . '/Zip.php';
 require __DIR__ . '/SiteSource.php';
+// A plugin as a zip, taken out and added from the screen (nocode-plugins.md §4.3, §4.4).
+require __DIR__ . '/PluginFiles.php';
 // Taking a WordPress export in (wp-import.md).
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
@@ -178,6 +180,7 @@ use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
+use WebGenEngine\Server\PluginFiles;
 use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Security;
@@ -609,11 +612,14 @@ $standalone = new Standalone(
     updates: $updates,
     // A block theme's header and footer as drafts of the site's, admins only (theme-import.md §11).
     themeParts: new WpThemeParts($db, $api, $format),
+    // A plugin as a zip: the site's parts and types taken out, and one without scripts added from the
+    // screen in the data folder's plugins-added/, admins only (nocode-plugins.md §4.3, §4.4).
+    pluginFiles: $plugins === null ? null : new PluginFiles($api, $plugins, $format, $site, $timeZone),
 );
 // Changing them writes every published page again: let it finish however long it takes, and if the
 // browser goes meanwhile (as an edition's are, editions.md §6). A rental server may have turned
 // either off (disable_functions): then as it is.
-if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types|site-source/import)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && preg_match('#/api/(?:settings|theme|types|site-source/import|plugin-files/import)$#D', (string) ($_SERVER['REQUEST_URI'] ?? '')) === 1) {
     if (function_exists('ignore_user_abort')) {
         ignore_user_abort(true);
     }

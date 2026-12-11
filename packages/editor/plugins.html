@@ -17,10 +17,33 @@
 <main class="posts">
   <section aria-labelledby="plugins-title">
     <h1 id="plugins-title">プラグイン</h1>
-    <p class="posts-hint">サーバー管理者が追加したプラグインと、WebGenEngine に同梱のプラグイン（WebGenEngine 単独で動かしている場合）が表示されます。プラグインは有効にするまで動作しません。有効にするときは、必要な権限を確認してから許可してください。</p>
+    <p class="posts-hint">サーバー管理者が追加したプラグインと、WebGenEngine に同梱のプラグイン（WebGenEngine 単独で動かしている場合）、この画面でインポートしたプラグインが表示されます。プラグインは有効にするまで動作しません。有効にするときは、必要な権限を確認してから許可してください。</p>
   </section>
   <p class="posts-status" id="status" role="status" aria-live="polite"></p>
   <ul class="post-list plugin-list" id="plugin-list" aria-labelledby="plugins-title"></ul>
+  <!-- A plugin without scripts, added from a zip (nocode-plugins.md §4.4): where WebGenEngine runs on its own. -->
+  <section class="ops-section plugin-import" id="import" aria-labelledby="import-title" hidden>
+    <h2 id="import-title">プラグインをインポート</h2>
+    <p class="posts-hint">エクスポートしたプラグイン（zip ファイル）を選択すると、追加されるものと必要な権限を確認できます。インポートしたプラグインは、有効にするまで動作しません。スクリプトを含むプラグインはインポートできません（サーバー管理者がサーバーに置きます）。</p>
+    <div class="ops-actions">
+      <button type="button" id="import-choose">ZIP ファイルを選択…</button>
+      <input type="file" id="import-file" accept=".zip,application/zip" hidden>
+      <span class="posts-hint source-file-name" id="import-name"></span>
+    </div>
+    <p class="posts-status" id="import-status" role="status" aria-live="polite"></p>
+    <div class="source-report" id="import-report" hidden>
+      <h3 class="source-summary" id="import-plugin"></h3>
+      <p class="plugin-description" id="import-description"></p>
+      <div class="plugin-rights">
+        <h3>必要な権限</h3>
+        <ul id="import-rights"></ul>
+      </div>
+      <ul class="plugin-import-lines" id="import-lines"></ul>
+      <div class="ops-actions">
+        <button type="button" class="primary" id="import-run">インポート</button>
+      </div>
+    </div>
+  </section>
 </main>
 <script type="module" src="plugins.mjs"></script>
 </body>
