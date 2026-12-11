@@ -1186,6 +1186,40 @@ if ($rwHas) {
         removeTree($fullDir);
         $fullApi = $fullDb = null;
     }
+
+    // A site just set up, nothing published yet (here its kind not chosen: pages without a site), cron
+    // never run: an editor's request writes nothing in the site's folder, only notes that this version
+    // has nothing to write again; the kind then chosen (a site), the first publish is not refused by a
+    // file there WGE did not note (before: style.css, written by the rewrite, made it 409 path-occupied).
+    $newDir = $tmp . '/rewrite-new';
+    @mkdir("{$newDir}/data", 0775, true);
+    @mkdir("{$newDir}/site", 0775, true);
+    $newDb = PageStore::openDatabase('sqlite::memory:');
+    $newRw = new Rewrites("{$newDir}/data/" . Rewrites::FILE, $now, version: '0.7.0');
+    $newOpen = static fn (array $more = []): Api => new Api(...['db' => $newDb, 'siteDir' => "{$newDir}/site", 'format' => $format, 'renderer' => $renderer, 'now' => $now,
+        'siteUrl' => 'https://site.example/', 'cron' => new Cron($newDb, "{$newDir}/data", $now), 'rewrites' => $newRw] + $more);
+    [$status] = $call($newOpen(), 'GET', '/api/ping');
+    $written = array_values(array_diff(scandir("{$newDir}/site") ?: [], ['.', '..']));
+    check($status === 200 && $written === [] && $newRw->writtenBy() === '0.7.0' && $newRw->pending() === null, 'nothing published yet: an editor\'s request writes nothing in the site\'s folder, and notes the version: ' . json_encode([$written, $newRw->writtenBy(), $newRw->pending()]));
+    $newSite = $newOpen(['site' => new Site('合成の祭', $schema)]);
+    $call($newSite, 'POST', '/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    [$status, $reply] = $call($newSite, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    check($status === 200 && is_file("{$newDir}/site/index.html"), 'the kind chosen after, the first publish goes through: ' . json_encode([$status, $reply['reason'] ?? null, $reply['path'] ?? null]));
+    // A site of before (pages published, no rewrite.json: from a version before these notes) is written again, as ever.
+    $oldDir = $tmp . '/rewrite-before';
+    @mkdir("{$oldDir}/data", 0775, true);
+    $oldDb = PageStore::openDatabase('sqlite::memory:');
+    $oldRw = new Rewrites("{$oldDir}/data/" . Rewrites::FILE, $now, version: '0.7.0');
+    $oldApi = new Api(...['db' => $oldDb, 'siteDir' => "{$oldDir}/site", 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/',
+        'site' => new Site('合成の祭', $schema), 'cron' => new Cron($oldDb, "{$oldDir}/data", $now), 'rewrites' => $oldRw]);
+    $call($oldApi, 'POST', '/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    $call($oldApi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    @unlink("{$oldDir}/data/" . Rewrites::FILE);
+    file_put_contents("{$oldDir}/site/index.html", $rwOld);
+    $call($oldApi, 'GET', '/api/ping');
+    check(!is_file("{$oldDir}/data/" . Rewrites::FILE) ? false : ($oldRw->writtenBy() === '0.7.0' && str_contains((string) file_get_contents("{$oldDir}/site/index.html"), 'トップ')),
+        'pages published and no rewrite.json (a site of before): written again, as ever');
+    $newSite = $newDb = $oldApi = $oldDb = null;
     $rwApi = $rwApi2 = $rwApi3 = $rwPApi = $rwDb = null;
 }
 
