@@ -31,7 +31,7 @@ final class Plugins
     private const MAX_NAME = 60;
     private const MAX_DESCRIPTION = 300;
     private const VERSION = '/^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$/D';
-    private const KEYS = ['version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules'];
+    private const KEYS = ['$schema', 'version', 'id', 'name', 'description', 'pluginVersion', 'permissions', 'types', 'scripts', 'parts', 'rules'];
     /** A plugin's rules for the site's forms (nocode-plugins.md §5.9): as rules.json's, this many at most. */
     public const MAX_RULES = 10;
     /** The right each action of a rule needs (nocode-plugins.md §4.2). */

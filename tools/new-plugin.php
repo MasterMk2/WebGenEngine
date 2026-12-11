@@ -1,9 +1,10 @@
 <?php
 // Makes the smallest plugin to start from (docs/design/nocode-plugins.md §4.2): a folder <id>/ with
 // plugin.json and one part's definition (共通パーツ) with one slot, two files of about 15 lines.
-// Change the part (the same source as a page, with slot="…" on what each page may change), then
-// either put the folder in the data folder's plugins/ (the server's operator), or zip the folder and
-// add it from the screen: プラグイン → プラグインをインポート (admins; a plugin without scripts only).
+// Change the part (the same source as a page, with slot="…" on what each page may change), check the
+// folder as the server reads it (php tools/check-plugin.php <folder>; §4.8), then either put the folder
+// in the data folder's plugins/ (the server's operator), or zip the folder and add it from the screen:
+// プラグイン → プラグインをインポート (admins; a plugin without scripts only).
 //
 //   php tools/new-plugin.php <id> [<folder to make it in>]   (default: the current folder)
 //
@@ -35,4 +36,4 @@ foreach (Plugins::starter($id) as $name => $bytes) {
     file_put_contents($folder . '/' . $name, $bytes);
     fwrite(STDOUT, "new-plugin: wrote {$folder}/{$name}\n");
 }
-fwrite(STDOUT, "new-plugin: change the part, then put {$id}/ in the data folder's plugins/, or zip the folder and add it on the screen (プラグイン → プラグインをインポート)\n");
+fwrite(STDOUT, "new-plugin: change the part, check it (php tools/check-plugin.php {$folder}), then put {$id}/ in the data folder's plugins/, or zip the folder and add it on the screen (プラグイン → プラグインをインポート)\n");

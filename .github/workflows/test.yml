@@ -60,6 +60,8 @@ jobs:
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test.php
       - name: Standalone tests
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-standalone.php
+      - name: Plugin developer tools tests (tools/check-plugin.php; the JSON Schemas held to the server's checks)
+        run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-plugin-tools.php
       - name: Operations tests (publishing at a set time, cron, backups)
         run: php -d error_reporting=-1 -d display_errors=1 packages/server/test-operations.php
       - name: Contact form tests

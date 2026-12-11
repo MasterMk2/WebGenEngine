@@ -32,6 +32,7 @@
 
 | 項目 | 決まり |
 |---|---|
+| `$schema` | 省略可。エディタが読む JSON Schema（`tools/schemas/plugin.schema.json`）の場所。WGE は中身を読まない（2026-12-12。nocode-plugins.md §4.8） |
 | `version` | 1（形式の版） |
 | `id` | フォルダの名前と同じ。英小文字で始まる英小文字・数字・ハイフン 32 文字まで |
 | `name` | 画面に出す名前。1 行 60 文字まで |
