@@ -137,6 +137,10 @@ test('a plugin\'s rules, each in a line as declared: the form, the conditions, w
   const lines = checkLines({ plugin: { rules: [tell, keep] }, after: 'off', ruleNotes: ['ルール「申し込みをデータに」：x。'] });
   assert.deepEqual(lines.slice(0, 4), [ruleLine(tell), ruleLine(keep), RULES_PRIVACY, 'ルール「申し込みをデータに」：x。']);
   assert.ok(!checkLines({ plugin: { rules: [tell] }, after: 'off' }).includes(RULES_PRIVACY));
+  // An update kept on with the same rights says its rules run as they are now, not approved again.
+  const again = '権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます。';
+  assert.ok(checkLines({ plugin: { rules: [tell] }, update: true, after: 'on' }).includes(again));
+  assert.ok(!checkLines({ plugin: { rules: [tell] }, update: true, after: 'changed' }).includes(again) && !checkLines({ plugin: { parts: [] }, update: true, after: 'on' }).includes(again));
 });
 
 test('why a zip was refused: the server\'s words for scripts and ids, the place for a plugin that does not read', () => {

@@ -176,6 +176,8 @@ export function checkLines(res) {
   lines.push(...(Array.isArray(res?.ruleNotes) ? res.ruleNotes : []));
   if (res?.update) lines.push(`インストール済みの「${res.previous?.name ?? p.name}」${res.previous?.version ? `（バージョン ${res.previous.version}）` : ''}を置き換えます。`);
   lines.push(afterWords(res?.after));
+  // Kept on with the same rights, a new version's rules run as they are now, not approved again (§5.9).
+  if (res?.update && res.after === 'on' && (p.rules ?? []).length > 0) lines.push('権限が同じため、ルールも承認し直さずに、インポートした時点から上の新しい内容で実行されます。');
   if (Array.isArray(res?.stops) && res.stops.length > 0) lines.push(`共通パーツを使っている ${res.stops.length} ページ（${pagesLine(res.stops)}）は、次に公開するときに「共通パーツがありません」と断られます。`);
   // The server says which one stops (this one: the one on first keeps the name); the way out is a version renamed.
   for (const clash of res?.clashes ?? []) lines.push(`${clash}名前を変更した版をインポートしてください。`);

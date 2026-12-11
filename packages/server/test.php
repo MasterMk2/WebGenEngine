@@ -1554,6 +1554,7 @@ $prPut('plugins-added', 'nav-menu', ['name' => '同梱と同じ id'] + $prManife
 $prPut('plugins-added', 'extra', ['name' => '追加のカード', 'permissions' => ['parts'], 'parts' => [array_merge($okPart, ['name' => 'extra-card'])]], ['staff-card.wge' => $prCard, "media/{$prPngName}" => $prPng]);
 // Rules: the operator's, and two added from the screen (the one whose id comes first approved last).
 $prPut('plugins', 'ruled', ['name' => '運営者のルール', 'permissions' => ['rule-mail'], 'rules' => [$notifyRule]], []);
+$prPut('plugins', 'clashy', ['name' => '種類がぶつかるルール', 'permissions' => ['data-types', 'rule-entries'], 'types' => [$stallType], 'rules' => [$entryRule]], []);
 $prPut('plugins-added', 'zz-early', ['name' => '先に承認したルール', 'permissions' => ['rule-mail', 'rule-entries'], 'rules' => [$bothRule]], []);
 $prPut('plugins-added', 'aa-late', ['name' => '後に承認したルール', 'permissions' => ['rule-mail'], 'rules' => [$notifyRule, array_merge($notifyRule, ['id' => 'off', 'enabled' => false])]], []);
 $prDb = PageStore::openDatabase('sqlite::memory:');
@@ -1590,6 +1591,13 @@ $prDb->exec("UPDATE plugin_state SET permissions = '[\"rule-entries\"]' WHERE id
 check(array_values(array_unique(array_column($prRules->resolve()['rules'], 'plugin'))) === ['ruled', 'zz-early'] && (array_column($prRules->resolve()['list'], 'state', 'id')['aa-late'] ?? null) === 'changed', 'one approved with other rights than it declares runs none of its rules');
 $prRules->disable('zz-early');
 check(array_values(array_unique(array_column($prRules->resolve()['rules'], 'plugin'))) === ['ruled'], 'one turned off runs none');
+// One approved whose data type comes to clash (types.json gained one of its name) is left off, its rules
+// with it: a draft of it never goes into the site's type of that name. Without that type, it runs.
+$prDb->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('clashy', '[\"data-types\",\"rule-entries\"]', 4000)");
+$prClash = Plugins::open($prDb, "{$prDir}/plugins", ['version' => 1, 'types' => [$stallType]], null, false, "{$prDir}/plugins-added", $format, true)->resolve();
+$prNoClash = $prRules->resolve();
+check((array_column($prClash['list'], 'state', 'id')['clashy'] ?? null) === 'clash' && array_values(array_unique(array_column($prClash['rules'], 'plugin'))) === ['ruled']
+    && (array_column($prNoClash['list'], 'state', 'id')['clashy'] ?? null) === 'on' && array_values(array_unique(array_column($prNoClash['rules'], 'plugin'))) === ['clashy', 'ruled'],'a plugin whose type clashes runs none of its rules (the same approval without the clash runs them): ' . json_encode(array_column($prClash['rules'], 'plugin')));
 check($prRules->hasRules() && !Plugins::open($prDb, "{$prDir}/starter-none", null, null, false, null, $format, true)->hasRules(), 'whether any plugin read has rules (none without plugins)');
 // The smallest plugin to start from (tools/new-plugin.php, §4.2): two files of about 15 lines that read.
 foreach (['hello-card' => 'hello-card.wge', 'header-x' => 'hello.wge', 'a--b' => 'hello.wge', 'page-en' => 'hello.wge', 'front' => 'hello.wge'] as $id => $partFile) {

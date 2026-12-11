@@ -1758,7 +1758,8 @@ $before = count($outbox);
 ($ps->send)($applicant);
 $mail = $outbox[$before] ?? $none;
 $psDrafts = ($ps->drafts)();
-check(count($outbox) === $before + 1 && $decodeWords($mail['subject']) === '【合成の祭】プラグインの通知' && $mail['to'] === 'admin@example.jp' && str_contains($mail['body'], 'プラグイン「申し込みのルール」のルール「申し込みの通知」の条件に合ったため') && str_contains($mail['body'], 'データ「出展」の下書きを作成しました'), 'on: one notice in the plugin\'s rule\'s words, to the notices\' recipients, saying whose rule: ' . $mail['body']);
+check(count($outbox) === $before + 1 && $decodeWords($mail['subject']) === '【合成の祭】プラグインの通知' && $mail['to'] === 'admin@example.jp' && str_contains($mail['body'], 'プラグイン「申し込みのルール」のルール「申し込みの通知」の条件に合ったため') && str_contains($mail['body'], 'データ「出展」の下書きを作成しました')
+    && str_contains($mail['body'], '「プラグイン」の画面でプラグインを無効にしてください') && !str_contains($mail['body'], '「フォームのルール」の画面から'), 'on: one notice in the plugin\'s rule\'s words, to the notices\' recipients, saying whose rule and where it is stopped: ' . $mail['body']);
 check(count($psDrafts) === 1 && str_contains((string) array_values($psDrafts)[0], '"name": "合成 花子"') && !str_contains((string) array_values($psDrafts)[0], 'hanako'), 'and its draft, without the e-mail address');
 check($psRan($ps) === ['notes:keep entry ok', 'notes:tell notify ok'], 'recorded as the plugin\'s (the rule on another form and the one off do not run): ' . json_encode($psRan($ps)));
 check($ps->db->query("SELECT rule FROM rule_entries")->fetchAll(PDO::FETCH_COLUMN) === ['notes:keep'], 'the draft is marked as the plugin\'s rule\'s');

@@ -679,6 +679,8 @@ body[data-wge-can]:not([data-wge-can~="admin"]) .needs-admin { display: none !im
 .plugin-import { margin-top: 24px; }
 .plugin-import .plugin-rights, .plugin-import .plugin-description { justify-self: stretch; }
 .plugin-import-lines { margin: 0; padding-left: 1.2em; overflow-wrap: anywhere; }
+/* A plugin's rules in its row (nocode-plugins.md §5.9): a list as its rights are, not rows of the list. */
+.plugin-list .plugin-import-lines li { display: list-item; padding: 0; border: 0; }
 .parts-export { margin: 8px 0 0; }
 .parts-export button { min-height: 32px; }
 .plugin-export-warnings { margin: 0; padding: 0; list-style: none; }
