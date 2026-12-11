@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ATTR_KEYS, LIMITS, measure, readMark, STYLE_DEFAULTS, STYLE_KEYS, VERSION } from './classic-measure.mjs';
 import * as core from './wp-export-core.mjs';
+import { cleanWords, runsOf } from './classic-theme-core.mjs';
 
 // ------------------------------------------------------------ a tree for the DOM
 
@@ -186,6 +187,29 @@ test('measure: text in its places among the children', () => {
   const cut = find(long, '0/0').texts;
   assert.equal(cut.reduce((n, t) => n + t.text.length, 0), LIMITS.text);
   assert.equal(valid(long), null);
+});
+
+test('measure: the text in its places as written is what the inference takes (runsOf), and where it is not', () => {
+  const box = run(page([
+    el('p', { rect: [0, 0, 300, 20] }, [
+      text('\n  (c) 2026 '), el('a', { attrs: { href: '/' }, rect: [60, 0, 40, 20] }, [text('Shop')]),
+      text('. Powered by '), el('a', { attrs: { href: 'https://wordpress.org/' }, rect: [150, 0, 70, 20] }, [text('WordPress')]), text('.\n'),
+    ]),
+    // "a<b>x</b> <i>y</i>b": the space alone between the two is not written; the runs still spell the text.
+    el('p', { rect: [0, 20, 300, 20] }, [text('a'), el('b', { rect: [10, 20, 10, 20] }, [text('x')]), text(' '), el('i', { rect: [30, 20, 10, 20] }, [text('y')]), text('b')]),
+    // Cut at 500 characters, the text and the runs each their own way: not taken (placed as before).
+    el('p', { rect: [0, 40, 300, 20] }, [text(`${'x'.repeat(400)} `), el('b', { rect: [0, 40, 10, 10] }, [text('z')]), text(` ${'y'.repeat(400)}`)]),
+  ]));
+  assert.equal(valid(box), null);
+  const taken = (key) => {
+    const p = find(box, key);
+    return runsOf(p, p.kids.length, cleanWords(p.text));
+  };
+  assert.deepEqual(taken('0/0'), find(box, '0/0').texts);
+  assert.deepEqual(taken('0/1'), [{ at: 0, text: 'a' }, { at: 2, text: 'b' }]);
+  assert.equal(find(box, '0/1').text, 'a b');
+  assert.equal(find(box, '0/2').text.length, LIMITS.text);
+  assert.equal(taken('0/2'), null);
 });
 
 test('measure: styles left out when they are the default, a border\'s colour with its width', () => {

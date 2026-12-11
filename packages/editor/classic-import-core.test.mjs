@@ -432,6 +432,9 @@ test('the preview drawn as the server writes a page in its layout: the sidebar i
     const options = { inert: true, parts: defs, partsLenient: true, layoutLabel: core.frameWords, contentHtml: `<p class="wpi-preview-main">${parts.content}</p>` };
     const doc = core.previewDocument(parts, { fragment: (src) => renderer.renderFragment(fmt.parse(src), '  ', options), stylesheet: sheet });
     assert.ok(doc.startsWith('<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy"'), kind);
+    // The footer's words in their measured places around its link (texts; classic-theme-import.md §2.8.5).
+    assert.ok(plan.drafts.footer.includes('© 2026 <Link href="/">合成の商店</Link>. All rights reserved.'), plan.drafts.footer);
+    assert.match(doc, /© 2026 <a [^>]*>合成の商店<\/a>\. All rights reserved\./, kind);
     assert.ok(!/<script|<link|<Part|<Content/i.test(doc), kind);
     if (kind === 'list') {
       assert.match(doc, /（ここに記事の一覧が入ります）/);

@@ -18,7 +18,7 @@ import { createSourceFormat } from '../source/js/source-format.mjs';
 import { createTemplates } from '../source/js/templates.mjs';
 import { pageProblem, readFile } from './wp-export-core.mjs';
 
-const { cleanWords, columnSizes, groupGaps, headingLook, inferClassicTheme, linkTarget, nearestToken, uncovered } = await import(new URL(process.env.WGE_CLASSIC_CORE ?? './classic-theme-core.mjs', import.meta.url));
+const { cleanWords, columnSizes, groupGaps, headingLook, inferClassicTheme, linkTarget, nearestToken, runsOf, uncovered } = await import(new URL(process.env.WGE_CLASSIC_CORE ?? './classic-theme-core.mjs', import.meta.url));
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const schema = JSON.parse(read('../source/schema.json'));
@@ -87,7 +87,9 @@ function usedShows(data, r) {
     for (const k of keys) {
       const box = byKey.get(k);
       const own = cleanWords(box.text);
-      if (box.tag === 'img' ? !r.images.some((i) => i.key === k) : own !== '' && !words.includes(own)) missing.push(`${name} ${k} ${own}`);
+      // (Words measured in their places among the children (texts): each run shows up in its place.)
+      const runs = Array.isArray(box.texts) && box.texts.length > 0 ? box.texts.map((t) => cleanWords(t.text)) : [own];
+      if (box.tag === 'img' ? !r.images.some((i) => i.key === k) : own !== '' && !runs.every((w) => words.includes(w))) missing.push(`${name} ${k} ${own}`);
     }
   }
   return missing;
@@ -594,4 +596,188 @@ test('measured words: no control characters, no lone surrogates, one space for a
   assert.equal(cleanWords('x\ud800y'), 'x\ufffdy');
   assert.equal(cleanWords('\ud83d\ude00'), '\ud83d\ude00');
   assert.equal(cleanWords(null), '');
+});
+
+// ------------------------------------------------------------ words in their places (texts; classic-theme-import.md 2.8.5)
+
+// (The words are the P0 sample's own, read from it: the footer's line is "(c) 2026 <a>shop</a>. All rights reserved.")
+const boxAt = (b, key) => (b.key === key ? b : (b.kids ?? []).map((k) => boxAt(k, key)).find(Boolean) ?? null);
+const INFO = '0/1/2/1';
+const infoLine = (r) => r.footer.source.split('\n').find((l) => l.includes('All rights reserved') || l.includes('Powered by')) ?? '';
+const ORDER = (r) => r.report.filter((l) => l.code === 'words-order').map((l) => l.area);
+const each = (data, key, change) => stripped(data, (n) => n.key === key && change(n));
+const TEXT_SM = '    <Text size="sm" align="center">';
+
+test('words in their places among the links (texts): the footer as written; measured before texts, as before', () => {
+  const data = load(P0);
+  const info = boxAt(data.pages['front-1280'].body, INFO);
+  const [before, after] = info.texts.map((t) => t.text);
+  const shop = info.kids[0].text;
+  const r = inferClassicTheme(data, opts);
+  assert.equal(infoLine(r), `${TEXT_SM}${before}<Link href="/">${shop}</Link>${after}</Text>`);
+  assert.deepEqual(ORDER(r), []);
+  // The same boxes measured before texts (the plugin's earlier exports): its words first, said, as before.
+  const old = inferClassicTheme(stripped(data, (n) => delete n.texts), opts);
+  assert.equal(infoLine(old), `${TEXT_SM}${info.text}<Link href="/">${shop}</Link></Text>`);
+  assert.deepEqual(ORDER(old), ['footer']);
+  for (const k of ['header', 'top']) assert.equal(old[k].source, r[k].source, k);
+  assert.deepEqual(KINDS.map((k) => old.layouts[k]?.source ?? null), KINDS.map((k) => r.layouts[k]?.source ?? null));
+  assert.deepEqual(old.theme.changes, r.theme.changes);
+  // Two links, "(c) 2026 <a>shop</a>. Powered by <a>WordPress</a>", every page's footer alike.
+  const two = each(data, INFO, (n) => {
+    n.text = `${before.trim()} . Powered by`;
+    n.texts = [{ at: 0, text: before }, { at: 1, text: '. Powered by ' }];
+    n.kids.push({ ...n.kids[0], key: `${INFO}/1`, attrs: { href: 'https://wordpress.org/' }, text: 'WordPress' });
+  });
+  const r2 = inferClassicTheme(two, opts);
+  assert.equal(r2.reference, 'front-1280');
+  assert.equal(infoLine(r2), `${TEXT_SM}${before}<Link href="/">${shop}</Link>. Powered by <Link href="https://wordpress.org/">WordPress</Link></Text>`);
+  assert.deepEqual(ORDER(r2), []);
+  const old2 = inferClassicTheme(stripped(two, (n) => delete n.texts), opts);
+  assert.equal(infoLine(old2), `${TEXT_SM}${before.trim()} . Powered by<Link href="/">${shop}</Link><Link href="https://wordpress.org/">WordPress</Link></Text>`);
+  assert.deepEqual(ORDER(old2), ['footer']);
+  for (const [d, x] of [[data, r], [two, r2]]) {
+    assert.ok(roundTrips(x.footer.source));
+    assert.deepEqual(uncovered(d, x), []);
+    assert.deepEqual(usedShows(d, x), []);
+    layoutsHold(x);
+  }
+});
+
+test('texts that do not hold: the export\'s check refuses the page, or the core leaves them and places the words as before', () => {
+  const data = load(P0);
+  const info = boxAt(data.pages['front-1280'].body, INFO);
+  const [before, after] = info.texts.map((t) => t.text);
+  const all = `${before}${after}`;
+  const kids = info.kids.length;
+  assert.deepEqual(runsOf(info, kids, info.text), info.texts);
+  const oldLine = infoLine(inferClassicTheme(stripped(data, (n) => delete n.texts), opts));
+  // [what, texts, refused by the export's check (pageProblem): the page is left out, said]
+  const spoofs = [
+    ['an at past the children', [{ at: 0, text: before }, { at: 2, text: after }], true],
+    ['an at going back', [{ at: 1, text: before }, { at: 0, text: after }], true],
+    ['an at not a whole number', [{ at: 0.5, text: before }, { at: 1, text: after }], true],
+    ['an at in words', [{ at: '0', text: before }, { at: 1, text: after }], true],
+    ['more runs than places', [{ at: 0, text: before }, { at: 1, text: after }, { at: 1, text: 'x' }], true],
+    ['a thousand runs', Array.from({ length: 1000 }, (_, i) => ({ at: Math.min(i, kids), text: 'x' })), true],
+    ['an empty run', [{ at: 0, text: all }, { at: 1, text: '' }], true],
+    ['past 500 characters', [{ at: 0, text: `${all}${' '.repeat(600)}` }], true],
+    ['not a run', [{ at: 0, text: 5 }, after], true],
+    ['not a list', { at: 0, text: all }, true],
+    ['two runs in one place (overlapping)', [{ at: 0, text: before }, { at: 0, text: after }], false],
+    ['other words than its text', [{ at: 0, text: 'Log in ' }, { at: 1, text: after }], false],
+    ['a run of spaces alone', [{ at: 0, text: all }, { at: 1, text: '   ' }], false],
+  ];
+  for (const [what, texts, refused] of spoofs) {
+    assert.equal(runsOf({ texts }, kids, info.text), null, what);
+    const d = plain(data);
+    boxAt(d.pages['front-1280'].body, INFO).texts = texts;
+    assert.equal(pageProblem(d.pages['front-1280'], { page: 'front', width: 1280 }) !== null, refused, what);
+    const r = inferClassicTheme(d, opts);
+    if (refused) {
+      assert.ok(r.report.some((l) => l.code === 'page-refused' && l.page === 'front-1280'), what);
+      assert.notEqual(r.reference, 'front-1280', what);
+    } else {
+      assert.equal(r.reference, 'front-1280', what);
+      assert.equal(infoLine(r), oldLine, what);
+      assert.deepEqual(ORDER(r), ['footer'], what);
+    }
+    assert.ok(!wordsIn(sourcesOf(r)).includes('Log in'), what);
+  }
+  // Its words in other places, spelled the same (as a measuring could write them): there; no word added.
+  const moved = plain(data);
+  boxAt(moved.pages['front-1280'].body, INFO).texts = [{ at: 1, text: all }];
+  assert.equal(infoLine(inferClassicTheme(moved, opts)), `${TEXT_SM}<Link href="/">${info.kids[0].text}</Link>${all}</Text>`);
+  // Spelled the same but for spaces: a run of spaces alone is not written ("a<b>x</b> <i>y</i>b"); taken.
+  assert.deepEqual(runsOf({ texts: [{ at: 0, text: 'a' }, { at: 2, text: 'b' }] }, 2, 'a b'), [{ at: 0, text: 'a' }, { at: 2, text: 'b' }]);
+  // A box cut at 500 characters (its text and its runs each cut their own way): placed as before.
+  const x = 'x'.repeat(250);
+  const y = 'y'.repeat(300);
+  assert.equal(runsOf({ texts: [{ at: 0, text: `${x} ` }, { at: 1, text: ` ${y}`.slice(0, 249) }] }, 1, `${x} ${y}`.slice(0, 500)), null);
+  // Words of markup and quotes: words, escaped in the source and read back as written.
+  const marked = each(data, INFO, (n) => {
+    n.texts = [{ at: 0, text: `${before}<b onclick="x"> ` }, { at: 1, text: after }];
+    n.text = cleanWords(n.texts.map((t) => t.text).join(''));
+  });
+  const r = inferClassicTheme(marked, opts);
+  assert.equal(r.reference, 'front-1280');
+  assert.ok(infoLine(r).includes('&lt;b onclick="x"&gt; <Link href="/">'), infoLine(r));
+  assert.ok(roundTrips(r.footer.source));
+  assert.ok(wordsIn([r.footer.source]).includes('<b onclick="x">'));
+});
+
+test('words in their places around a line break, a strong of its own words and a link refused', () => {
+  const data = load(P0);
+  const d = plain(data);
+  const p = boxAt(d.pages['front-1280'].body, '0/1/1/0/0/0/1');
+  const at = (i, o) => ({ key: `${p.key}/${i}`, rect: { x: 100, y: 200, w: 40, h: 20 }, s: { display: 'inline' }, ...o });
+  p.texts = [{ at: 0, text: 'start ' }, { at: 1, text: ' before break ' }, { at: 2, text: ' after break ' }, { at: 3, text: ' end' }];
+  p.text = cleanWords(p.texts.map((t) => t.text).join(''));
+  p.kids = [
+    at(0, { tag: 'strong', text: 'bold before after', texts: [{ at: 0, text: 'bold before ' }, { at: 1, text: ' after' }], kids: [at('0/0', { tag: 'em', text: 'italic' })] }),
+    at(1, { tag: 'br' }),
+    at(2, { tag: 'a', attrs: { href: '#top' }, text: 'in page' }),
+  ];
+  assert.equal(pageProblem(d.pages['front-1280'], { page: 'front', width: 1280 }), null);
+  const r = inferClassicTheme(d, opts);
+  const line = (x) => x.top.source.split('\n').find((l) => l.includes('start')) ?? '';
+  assert.equal(line(r).trim(), '<Text align="center">start <Strong>bold before <Em>italic</Em> after</Strong> before break<Br />after break in page end</Text>');
+  assert.ok(roundTrips(r.top.source));
+  assert.ok(r.report.some((l) => l.code === 'link' && l.area === 'top'));
+  assert.deepEqual(ORDER(r), []);
+  // Before texts: its words first, then its children's, said (the strong's too, in the same line).
+  const old = inferClassicTheme(stripped(d, (n) => delete n.texts), opts);
+  assert.equal(line(old).trim(), '<Text align="center">start before break after break end <Strong>bold before after <Em>italic</Em></Strong><Br /> in page</Text>');
+  assert.deepEqual(ORDER(old), ['footer', 'top']);
+  assert.equal(old.report.find((l) => l.code === 'words-order' && l.area === 'top').keys.length, 2);
+});
+
+test('a sidebar\'s words (E2b) in their places too; measured before texts, as before', () => {
+  const c = cases.find((x) => x.dir === 'classic-theme/left-sidebar');
+  // The text widget's paragraph, on every page measured: "Open <strong>10:00</strong> to 19:00".
+  const hours = (n) => {
+    if (!String(n.cls ?? '').split(' ').includes('textwidget')) return;
+    const p = n.kids[0];
+    p.texts = [{ at: 0, text: 'Open ' }, { at: 1, text: ' to 19:00' }];
+    p.text = 'Open to 19:00';
+    p.kids = [{ key: `${p.key}/0`, tag: 'strong', rect: { ...p.rect, w: 40 }, s: { display: 'inline' }, text: '10:00' }];
+  };
+  const d = stripped(load(c), hours);
+  const line = (r) => r.sidebars.map((s) => s.source).join('\n').split('\n').find((l) => l.includes('19:00'))?.trim();
+  const r = inferClassicTheme(d, opts);
+  assert.equal(line(r), '<Text size="sm">Open <Strong>10:00</Strong> to 19:00</Text>');
+  assert.deepEqual(ORDER(r), []);
+  layoutsHold(r);
+  const old = inferClassicTheme(stripped(d, (n) => delete n.texts), opts);
+  assert.equal(line(old), '<Text size="sm">Open to 19:00 <Strong>10:00</Strong></Text>');
+  assert.deepEqual(ORDER(old), ['sidebar']);
+});
+
+test('a button\'s words, "<strong>Free</strong> trial": in their places; measured before texts, its own first (as before)', () => {
+  const data = load(P0);
+  const d = plain(data);
+  const a = boxAt(d.pages['front-1280'].body, '0/1/1/0/0/0/2/0');
+  a.text = 'trial';
+  a.texts = [{ at: 1, text: ' trial' }];
+  a.kids = [{ key: `${a.key}/0`, tag: 'strong', rect: { ...a.rect, w: 40 }, s: { display: 'inline' }, text: 'Free' }];
+  const button = (r) => r.top.source.split('\n').find((l) => l.includes('<Button')).trim();
+  assert.equal(button(inferClassicTheme(d, opts)), '<Button href="/contact/">Free trial</Button>');
+  assert.equal(button(inferClassicTheme(stripped(d, (n) => delete n.texts), opts)), '<Button href="/contact/">trial Free</Button>');
+});
+
+test('a box\'s words beside its boxes: before them all or after them all, there; between them, first and said (as before)', () => {
+  const data = load(P0);
+  const placed = (at) => {
+    const d = plain(data);
+    const box = boxAt(d.pages['front-1280'].body, '0/1/1/0/0/0');
+    box.text = 'Preface';
+    if (at !== null) box.texts = [{ at, text: 'Preface' }];
+    const r = inferClassicTheme(d, opts);
+    const lines = r.top.source.split('\n');
+    return [lines.findIndex((l) => l.includes('Preface')) < lines.findIndex((l) => l.includes('<Heading')), ORDER(r)];
+  };
+  assert.deepEqual(placed(0), [true, []]);
+  assert.deepEqual(placed(3), [false, []]);
+  assert.deepEqual(placed(1), [true, ['top']]);
+  assert.deepEqual(placed(null), [true, ['top']], 'without texts: as before');
 });
