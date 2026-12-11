@@ -294,3 +294,11 @@ test('a deleted page is named as the list names it: a post or a page, and where 
   // A site without its blog has no posts, whatever the id.
   assert.match(deletedWords({ site: true, blog: false, id: '20261130-a1b2' }), /^このページは/);
 });
+
+test('published, but a file of the site not written (the folder full): said, with what to do', async () => {
+  const { unsavedWords } = await import('./posts-core.mjs');
+  assert.equal(unsavedWords(['about.html']), '公開しましたが、サーバーに書き込めなかったファイルがあります（about.html）。サイトでは前のファイルのままです。サーバーの空き容量を確認してから、もう一度公開してください。');
+  assert.match(unsavedWords(['style.css', 'about.html', 'sitemap.xml']), /（style\.css ほか 2 件）/);
+  assert.equal(unsavedWords([]), '');
+  assert.equal(unsavedWords(undefined), '');
+});
