@@ -84,6 +84,11 @@ foreach ([null, '', 'fest.example/x/', 'https://fest.example/%E7%A5%AD/', 'https
 }
 check(Site::up(0) === '' && Site::up(2) === '../../' && Site::up('/fest/') === '/fest/', 'up: ../ for each folder, or the site\'s path as it is');
 check(Site::relative('/exhibitors.html', '/fest/') === '/fest/exhibitors.html' && Site::relative('/', '/fest/') === '/fest/' && Site::relative('/#access', '/fest/') === '/fest/#access' && Site::relative('../media/a.png', '/fest/') === '/fest/media/a.png' && Site::relative('https://x.example/', '/fest/') === 'https://x.example/', 'from the site\'s path: pages, the top, a place in a page and pictures; other sites as they are');
+// At the top, a path from the root ("/…") never becomes another site's address with its "/" taken
+// off (the review of the plugins' parts, 2026-12-11): "/https://x" is a path of this site, so it stays one.
+check(Site::relative('/https://x.example/a.png', '') === './https://x.example/a.png' && Site::relative('/http:x.example/', '') === './http:x.example/' && Site::relative('/mailto:a@x.example', '') === './mailto:a@x.example'
+    && Site::relative('/\\\\x.example/', '') === './\\\\x.example/' && Site::relative('/\\x', '') === './\\x' && Site::relative('/a.html', '') === 'a.html' && Site::relative('/a:b/', '') === './a:b/' && Site::relative('/a/b:c', '') === 'a/b:c'
+    && Site::relative('/https://x.example/', '../') === '../https://x.example/', 'at the top, a path that would read as another site (a scheme, a "\") keeps "./" before it; deeper, "../" does');
 check(Site::defaultPath(Site::NOT_FOUND) === '404.html' && Site::defaultPath('top') === 'index.html' && Site::defaultPath('a') === 'a/index.html', 'its path is fixed; the others\' as before');
 
 // ------------------------------------------------- part 2: without a site address (or as before)

@@ -1832,7 +1832,84 @@ $pzForged = $pzImport($d, $pzBuild('forge', ['name' => '記録の偽物', 'permi
 $pzRecord = json_decode((string) @file_get_contents("{$d['added']}/forge/" . Plugins::CHECKED), true);
 check($pzForged[0] === 200 && is_array($pzRecord) && !array_key_exists('forged', $pzRecord) && ($pzRecord['version'] ?? null) === 1 && array_keys($pzRecord['parts'] ?? []) === ['forged']
     && ($pzRecord['parts']['forged']['sha256'] ?? null) === hash('sha256', "<Text>x</Text>\n"), 'a record in a zip added is not written: the one there is this server\'s: ' . json_encode([$pzForged[0], $pzRecord], JSON_UNESCAPED_UNICODE));
-$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = null;
+// Any number of "/" and "\" before a host, as a browser reads them, in the attributes and in Html: said.
+[$status, $pzP] = $pzOuter('hidden', "  <Image src=\"https://shown.example/a.gif\" alt=\"\" />\n  <Image src=\"///hidden-one.example/a.gif\" alt=\"\" />\n  <Image src=\"//\\hidden-two.example/a.gif\" alt=\"\" />\n"
+    . "  <Button href=\"\\\\\\hidden-three.example/\">x</Button>\n  <Html>\n<img src=\"///hidden-four.example/a.gif\"><a href=\"/\\/hidden-five.example/\">y</a>\n  </Html>\n");
+check($status === 200 && ($pzP['external'] ?? null) === ['hidden-five.example', 'hidden-four.example', 'hidden-one.example', 'hidden-three.example', 'hidden-two.example', 'shown.example'] && ($pzP['externalOthers'] ?? null) === 0,
+    'a host after three slashes (or "\") is said too: ' . json_encode([$status, $pzP['external'] ?? $pzP], JSON_UNESCAPED_UNICODE));
+// What the check says is where the page goes: every other site a published page's src and href go to,
+// read as a browser would, was said. Values from the site's root on a page at the top ("/https://…",
+// an Embed's too) stay this site's paths when written.
+$pzRooted = $pzBuild('rooted', ['name' => '根からの値', 'permissions' => ['parts'], 'parts' => [['name' => 'rooted', 'label' => 'x', 'file' => 'rooted.wge']]],
+    ['rooted/rooted.wge' => "<Stack>\n  <Image src=\"/https://unsaid-one.example/a.gif\" alt=\"\" />\n  <Button href=\"/https://unsaid-two.example/\">x</Button>\n  <Button href=\"/http:unsaid-three.example/\">y</Button>\n  <Embed src=\"/https://unsaid-four.example/\" title=\"x\" />\n  <Image src=\"https://shown.example/b.gif\" alt=\"\" />\n</Stack>\n"]);
+[, $checked] = $d['req']('POST', '/api/plugin-files/check', ['zip' => $pzRooted]);
+check($pzImport($d, $pzRooted)[0] === 200 && $d['req']('POST', '/api/plugins/rooted/enable', ['permissions' => ['parts']])[0] === 200, 'a part with values from the site\'s root is on');
+$d['req']('POST', '/api/pages/rooted/load', ['initialSource' => "<Part name=\"rooted\" />\n", 'meta' => ['title' => '根', 'path' => 'rooted.html']]);
+[$status] = $d['req']('POST', '/api/pages/rooted/publish', ['revision' => 0]);
+preg_match_all('/(?:src|href)="([^"]*)"/', (string) preg_replace('#.*<main[^>]*>(.*)</main>.*#s', '$1', (string) @file_get_contents("{$d['dir']}/site/rooted.html")), $pzM);
+$pzGoes = array_values(array_filter(array_map(static fn (string $v): ?string => Plugins::hostOf(html_entity_decode($v, ENT_QUOTES | ENT_HTML5, 'UTF-8')), $pzM[1])));
+check($status === 200 && count($pzM[1]) >= 5 && $pzGoes === ['shown.example'] && ($checked['plugin']['external'] ?? null) === ['shown.example'],
+    'every other site the page goes to was said in the check; "/https://…" at the top stays a path of this site: ' . json_encode([$status, $pzM[1], $checked['plugin']['external'] ?? null], JSON_UNESCAPED_UNICODE));
+
+// (low) A plugin left off by a name taken (clash) never keeps an approval, so it never comes on by itself:
+// turning one on judges with the folders as they are when it holds the lock; turning one off, or an update
+// that frees a name, forgets the approval of one that would come on; an update that would leave one not on
+// in a clash forgets its approval (it is off, as the check says).
+$pzStateOf = static fn (array $s): array => array_column($s['req']('GET', '/api/plugins')[1]['plugins'] ?? [], 'state', 'id');
+$g1 = $pzSite('g');
+check($pzImport($g1, $pzSmall('pa', ['foo' => 'A の foo']))[0] === 200 && $g1['req']('POST', '/api/plugins/pa/enable', ['permissions' => ['parts']])[0] === 200 && $pzImport($g1, $pzSmall('pb', ['card' => 'B のカード']))[0] === 200, 'pa is on, pb is added');
+$g2 = $pzSite('g', null, $g1['db']);
+check($pzImport($g1, $pzSmall('pa', ['foo' => 'A の foo', 'card' => 'A のカード'], ['pluginVersion' => '2']))[0] === 200, 'a request turning pb on has begun (read the folders) when pa is updated with a part card');
+[$status, $reply] = $g2['req']('POST', '/api/plugins/pb/enable', ['permissions' => ['parts']]);
+check($status === 409 && ($reply['reason'] ?? null) === 'clash' && ($pzStateOf($g1)['pb'] ?? null) === 'off' && $g1['plugins']->approvedFor('pb') === null,
+    'turning pb on judges with pa as it is now: refused, no approval kept: ' . json_encode([$status, $reply['reason'] ?? null, $pzStateOf($g1)], JSON_UNESCAPED_UNICODE));
+// One approved and left off (as a version before let be): turning the one with the name off does not turn it on.
+$g1['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('pb', '[\"parts\"]', 9999999999999)");
+$g3 = $pzSite('g', null, $g1['db']);
+$g3['req']('POST', '/api/pages/gteam/load', ['initialSource' => "<Part name=\"card\" />\n", 'meta' => ['title' => 'チーム', 'path' => 'gteam.html']]);
+check(($pzStateOf($g3)['pb'] ?? null) === 'clash' && $g3['req']('POST', '/api/pages/gteam/publish', ['revision' => 0])[0] === 200 && str_contains((string) @file_get_contents("{$g1['dir']}/site/gteam.html"), 'A のカード'), 'pb approved is left off (pa has card); a page places pa\'s card');
+[$status] = $g3['req']('POST', '/api/plugins/pa/disable', []);
+$pzS = $pzStateOf($g3);
+check($status === 200 && ($pzS['pa'] ?? null) === 'off' && ($pzS['pb'] ?? null) === 'off' && $g1['plugins']->approvedFor('pb') === null && str_contains((string) @file_get_contents("{$g1['dir']}/site/gteam.html"), 'A のカード'),
+    'turning pa off does not turn pb on by itself: its approval is forgotten, the page is as it was: ' . json_encode([$status, $pzS], JSON_UNESCAPED_UNICODE));
+// An update of the one with the name that frees it: the one left off is not turned on either, and the check says so.
+check($g3['req']('POST', '/api/plugins/pa/enable', ['permissions' => ['parts']])[0] === 200, 'pa is on again');
+$g1['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('pb', '[\"parts\"]', 9999999999999)");
+$g4 = $pzSite('g', null, $g1['db']);
+$pzFree = $pzSmall('pa', ['foo' => 'A の foo'], ['pluginVersion' => '3']);
+[, $checked] = $g4['req']('POST', '/api/plugin-files/check', ['zip' => $pzFree]);
+[$status] = $g4['req']('POST', '/api/plugin-files/import', ['zip' => $pzFree, 'plan' => $checked['plan'] ?? '']);
+$pzS = $pzStateOf($g4);
+check(array_column($checked['offToo'] ?? [], 'id') === ['pb'] && $status === 200 && ($pzS['pa'] ?? null) === 'on' && ($pzS['pb'] ?? null) === 'off' && $g1['plugins']->approvedFor('pb') === null,
+    'updating pa without card says pb is turned off, and does not turn it on: ' . json_encode([$checked['offToo'] ?? $checked, $status, $pzS], JSON_UNESCAPED_UNICODE));
+// One approved and not on (it waits for new rights) updated to a version whose name is taken: it is off, approval forgotten.
+check($pzImport($g4, $pzSmall('pa', ['foo' => 'A の foo', 'card' => 'A のカード'], ['pluginVersion' => '4']))[0] === 200 && $pzImport($g4, $pzSmall('pb', ['bonly' => 'B だけ'], ['pluginVersion' => '2']))[0] === 200
+    && $g4['req']('POST', '/api/plugins/pb/enable', ['permissions' => ['parts']])[0] === 200, 'pa has card again; pb (another part) is on');
+check($pzImport($g4, $pzBuild('pb', ['name' => '小物 pb', 'pluginVersion' => '3', 'permissions' => ['data-types', 'parts'], 'types' => [$pzStall], 'parts' => [['name' => 'bonly', 'label' => 'bonly', 'file' => 'bonly.wge']]], ['pb/bonly.wge' => "<Text>B だけ</Text>\n"]))[0] === 200
+    && ($pzStateOf($g4)['pb'] ?? null) === 'changed', 'pb\'s version with new rights waits (approved, not on)');
+$pzBack = $pzSmall('pb', ['card' => 'B のカード'], ['pluginVersion' => '4']);
+[, $checked] = $g4['req']('POST', '/api/plugin-files/check', ['zip' => $pzBack]);
+[$status] = $g4['req']('POST', '/api/plugin-files/import', ['zip' => $pzBack, 'plan' => $checked['plan'] ?? '']);
+check(($checked['after'] ?? null) === 'off' && ($checked['clashes'] ?? []) !== [] && $status === 200 && ($pzStateOf($g4)['pb'] ?? null) === 'off' && $g1['plugins']->approvedFor('pb') === null,
+    'its version with the approved rights and a name taken says off, and is off with no approval: ' . json_encode([$checked['after'] ?? $checked, $status, $pzStateOf($g4)], JSON_UNESCAPED_UNICODE));
+// What an update would stop is judged once those left off that it lets come on are off again: one
+// approved before another that is on, and left off by a name the update frees, never stops it.
+$h = $pzSite('h');
+check($pzImport($h, $pzSmall('pa', ['card' => 'A のカード']))[0] === 200 && $h['req']('POST', '/api/plugins/pa/enable', ['permissions' => ['parts']])[0] === 200
+    && $pzImport($h, $pzSmall('pc', ['xpart' => 'C の x']))[0] === 200 && $h['req']('POST', '/api/plugins/pc/enable', ['permissions' => ['parts']])[0] === 200 && $pzImport($h, $pzSmall('pb', ['card' => 'B のカード', 'xpart' => 'B の x']))[0] === 200, 'pa (card) and pc (xpart) are on; pb (both) is added');
+$h['db']->exec("UPDATE plugin_state SET approved_at = 10 WHERE id = 'pa'");
+$h['db']->exec("UPDATE plugin_state SET approved_at = 30 WHERE id = 'pc'");
+$h['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('pb', '[\"parts\"]', 20)");
+$h2 = $pzSite('h', null, $h['db']);
+$pzS = $pzStateOf($h2);
+check(($pzS['pa'] ?? null) === 'on' && ($pzS['pb'] ?? null) === 'clash' && ($pzS['pc'] ?? null) === 'on', 'pb, approved between them, is left off by pa\'s card');
+$pzFree = $pzSmall('pa', ['other' => 'A の別のもの'], ['pluginVersion' => '2']);
+[$status, $checked] = $h2['req']('POST', '/api/plugin-files/check', ['zip' => $pzFree]);
+[$status2] = $h2['req']('POST', '/api/plugin-files/import', ['zip' => $pzFree, 'plan' => $checked['plan'] ?? '']);
+$pzS = $pzStateOf($h2);
+check($status === 200 && array_column($checked['offToo'] ?? [], 'id') === ['pb'] && $status2 === 200 && ($pzS['pb'] ?? null) === 'off' && ($pzS['pc'] ?? null) === 'on' && $h['plugins']->approvedFor('pb') === null,
+    'pa\'s version without card is not refused for pc: pb is turned off, pc stays on: ' . json_encode([$status, $checked['reason'] ?? null, $checked['message'] ?? null, $status2, $pzS], JSON_UNESCAPED_UNICODE));
+$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = null;
 removeTree($pzRoot);
 
 
