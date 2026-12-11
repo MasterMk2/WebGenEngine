@@ -365,6 +365,9 @@ $ways = [
     ['POST', '/api/theme', 'admin'],
     ['GET', '/api/types', 'admin'],
     ['POST', '/api/types', 'admin'],
+    // The theme's versions before, and one put back (site-settings.md §6): admins only, as the theme.
+    ['GET', '/api/theme/history', 'admin'],
+    ['POST', '/api/theme/restore', 'admin'],
 ];
 $can = ['admin' => ['edit', 'publish', 'admin'], 'editor' => ['edit', 'publish'], 'writer' => ['edit']];
 foreach ($ways as [$method, $path, $need]) {
@@ -410,6 +413,7 @@ $outside = [
     ['GET', '/api/account/second-factor/begin'], ['POST', '/api/account'], ['POST', '/api/account/second-factor/enable'],
     ['POST', '/api/account/sessions/0123/end'], ['POST', '/api/account/sessions/0123456789ABCDEF/end'], ['GET', '/api/account/sessions'],
     ['GET', '/api/settings/name'], ['PUT', '/api/theme'], ['POST', '/api/site'], ['GET', '/api/editions/site/theme'], ['POST', '/api/types/dry-run'],
+    ['POST', '/api/theme/history'], ['GET', '/api/theme/restore'], ['POST', '/api/theme/restore/x'], ['GET', '/api/types/history'], ['POST', '/api/types/restore'],
     // Passkeys: no GET of the sign-in, no number that is not one, no name that is not one, no list of another's.
     ['GET', '/api/login/passkey'], ['POST', '/api/account/passkeys/x/delete'], ['POST', '/api/users/Admin/passkeys'], ['GET', '/api/users/nobody/passkeys'],
 ];
@@ -1347,6 +1351,58 @@ $hash = $body['hash'];
 $theme['color']['primary'] = '#2b6cb0';
 [$status, , $body] = $ss('POST', '/api/theme', ['theme' => $theme, 'expectedHash' => $themeHash]);
 check($status === 200 && $body['rewrote'] >= 1 && str_contains((string) file_get_contents($ssSite . '/style.css'), '#2b6cb0') && count(glob($ssDir . '/history/theme-*.json') ?: []) === 1, 'a new theme writes the published pages again, the one before kept in history/');
+
+// The theme's versions before, listed and one put back (site-settings.md §6; v1's D4): as a save is, the
+// theme now kept first (so going back is a version too), every published page written again.
+$themeHash = $body['hash'];
+[$status, , $body] = $ss('GET', '/api/theme/history');
+$kept = $body['versions'][0] ?? [];
+check($status === 200 && count($body['versions'] ?? []) === 1 && ($kept['theme']['color']['primary'] ?? null) === '#8a2be2' && $kept['current'] === false && is_int($kept['at'])
+    && preg_match('/^theme-\d{8}-\d{6}(?:-\d+)?\.json$/D', (string) ($kept['name'] ?? '')) === 1 && $body['hash'] === $themeHash && $body['kept'] === 20,
+    'the versions before, the newest first: each one\'s theme, when it was replaced, and whether it is the theme now: ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+// Names only as kept() makes them, read in history/ alone; the hash as read; a past version checked as a theme sent is.
+foreach (['../theme.json', 'theme.json', 'history/' . $kept['name'], $kept['name'] . '/../../site.json', 'theme-20261212-000000.json/', '', 7] as $name) {
+    [$status, , $body] = $ss('POST', '/api/theme/restore', ['name' => $name, 'expectedHash' => $themeHash]);
+    check($status === 400 && $body['reason'] === 'bad-request', 'a name not of a version kept is refused before anything: ' . json_encode($name));
+}
+[$status, , $body] = $ss('POST', '/api/theme/restore', ['name' => 'theme-20000101-000000.json', 'expectedHash' => $themeHash]);
+check($status === 404 && $body['reason'] === 'version-unknown', 'a version not kept (gone, or never): 404');
+[$status, , $body] = $ss('POST', '/api/theme/restore', ['name' => $kept['name'], 'expectedHash' => str_repeat('0', 64)]);
+check($status === 409 && $body['reason'] === 'theme-changed' && $body['hash'] === $themeHash && str_contains((string) file_get_contents($ssSite . '/style.css'), '#2b6cb0'), 'read before another\'s change: refused, nothing changed');
+[$status] = $ss('POST', '/api/theme/restore', ['name' => $kept['name']]);
+check($status === 400, 'the hash read is needed');
+// Put there by hand (or by a version of before): not a theme, one that loads its fonts from elsewhere, a link out of the folder.
+$bad = $theme;
+$bad['color']['primary'] = 'url(x)';
+file_put_contents($ssDir . '/history/theme-20000102-000000.json', json_encode($bad));
+file_put_contents($ssDir . '/history/theme-20000103-000000.json', '{"color": ');
+$other = $theme;
+$other['font']['stylesheet'] = 'https://fonts.googleapis.com/css2?family=Noto+Sans+JP&display=swap';
+file_put_contents($ssDir . '/history/theme-20000104-000000.json', json_encode($other));
+$linked = @symlink($ssDir . '/site.json', $ssDir . '/history/theme-20000105-000000.json');
+[, , $body] = $ss('GET', '/api/theme/history');
+$names = array_column($body['versions'], 'name');
+$broken = array_values(array_filter($body['versions'], static fn (array $v): bool => $v['name'] === 'theme-20000103-000000.json'))[0] ?? [];
+check($names[0] === $kept['name'] && in_array('theme-20000102-000000.json', $names, true) && !in_array('theme-20000105-000000.json', $names, true) && $broken['theme'] === null && is_string($broken['problem'] ?? null),
+    'one put there by hand is listed (one that cannot be read said so); a link is not: ' . json_encode($names));
+foreach ([['theme-20000102-000000.json', 422, 'theme-invalid'], ['theme-20000103-000000.json', 422, 'theme-invalid'], ['theme-20000104-000000.json', 422, 'theme-stylesheet']] + ($linked ? [3 => ['theme-20000105-000000.json', 404, 'version-unknown']] : []) as [$name, $code, $reason]) {
+    [$status, , $body] = $ss('POST', '/api/theme/restore', ['name' => $name, 'expectedHash' => $themeHash]);
+    check($status === $code && $body['reason'] === $reason && hash_file('sha256', $ssDir . '/theme.json') === $themeHash, "{$name}: {$code} {$reason}, nothing changed: " . json_encode($body, JSON_UNESCAPED_UNICODE));
+}
+foreach (['02', '03', '04', '05'] as $n) {
+    @unlink($ssDir . "/history/theme-200001{$n}-000000.json");
+}
+// Put back: the pages written with it; the theme now kept, and the version put back now the theme.
+[$status, , $body] = $ss('POST', '/api/theme/restore', ['name' => $kept['name'], 'expectedHash' => $themeHash]);
+check($status === 200 && $body['restored'] === $kept['name'] && $body['rewrote'] >= 1 && $body['hash'] === $kept['hash'] && hash_file('sha256', $ssDir . '/theme.json') === $kept['hash']
+    && ($body['theme']['color']['primary'] ?? null) === '#8a2be2' && str_contains((string) file_get_contents($ssSite . '/style.css'), '#8a2be2'),
+    'a version put back: the theme as it was, every published page written again: ' . json_encode(array_diff_key($body, ['theme' => 1]), JSON_UNESCAPED_UNICODE));
+[, , $body] = $ss('GET', '/api/theme/history');
+$back = array_values(array_filter($body['versions'], static fn (array $v): bool => ($v['theme']['color']['primary'] ?? null) === '#2b6cb0'))[0] ?? null;
+check(count($body['versions']) === 2 && $back !== null && ($body['versions'][1]['current'] ?? null) === true, 'going back is a version too: the theme before it is kept, the one put back is the theme now: ' . json_encode(array_column($body['versions'], 'name')));
+[$status, , $body] = $ss('POST', '/api/theme/restore', ['name' => $back['name'], 'expectedHash' => $kept['hash']]);
+check($status === 200 && str_contains((string) file_get_contents($ssSite . '/style.css'), '#2b6cb0'), 'and can be gone back from');
+$themeHash = $body['hash'];
 
 // What settings.php gives comes first, and is shown read only.
 $ssOperator = ['name' => '運営者の喫茶'];

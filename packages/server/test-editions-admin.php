@@ -392,6 +392,30 @@ check(count(glob($data . '/editions/2027/history/theme-*.json') ?: []) === 20 &&
 check($status === 200 && $body['hash'] === null && $body['theme'] === null && !is_file($themeFile), 'null takes the theme away: the default one again');
 check(str_contains((string) file_get_contents($preview . '/2027/style.css'), strtolower((string) $defaultTheme['color']['primary'])) || str_contains((string) file_get_contents($preview . '/2027/style.css'), (string) $defaultTheme['color']['primary']), 'its pages are written with the default theme');
 
+// The versions before (site-settings.md §6; v1's D4): listed, the newest first, and one put back as a save is.
+[$status, $raw, $body] = $get('/api/editions/2027/theme/history');
+$versions = $body['versions'] ?? [];
+$primaries = array_map(static fn (array $v): ?string => $v['theme']['color']['primary'] ?? null, $versions);
+check($status === 200 && count($versions) === 20 && array_key_exists('hash', $body) && $body['hash'] === null && array_filter(array_column($versions, 'current')) === [] && $primaries[0] === '#100014' && $primaries[19] === '#100001',
+    'an edition\'s versions before: the newest 20, the newest first: ' . json_encode($primaries));
+[$status, , $body] = $post('/api/editions/2027/theme/restore', ['name' => '../theme.json', 'expectedHash' => null]);
+check($status === 400 && ($body['reason'] ?? null) === 'bad-request', 'a name not of a version kept is refused');
+[$status, , $body] = $post('/api/editions/2027/theme/restore', ['name' => $versions[0]['name'], 'expectedHash' => str_repeat('a', 64)]);
+check($status === 409 && ($body['reason'] ?? null) === 'theme-changed' && !is_file($themeFile), 'read before another\'s change: refused');
+// These load the fonts from where the operator's file said; the theme now (none) from nowhere: not put back here, as a save would not.
+[$status, , $body] = $post('/api/editions/2027/theme/restore', ['name' => $versions[0]['name'], 'expectedHash' => null]);
+check($status === 422 && ($body['reason'] ?? null) === 'theme-stylesheet' && !is_file($themeFile), 'a version that loads its fonts from elsewhere than now is not put back');
+// The operator's file again (the same place to load fonts from): put back.
+file_put_contents($themeFile, json_encode($operator, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+[$status, $raw, $body] = $post('/api/editions/2027/theme/restore', ['name' => $versions[0]['name'], 'expectedHash' => $sha($themeFile)]);
+check($status === 200 && ($body['restored'] ?? null) === $versions[0]['name'] && $sha($themeFile) === $versions[0]['hash'] && str_contains((string) file_get_contents($preview . '/2027/style.css'), '#100014')
+    && count(glob($data . '/editions/2027/history/theme-*.json') ?: []) === 20, 'a version put back: the theme as it was, its pages written with it, the theme before kept: ' . $explain($status, substr($raw, 0, 300)));
+$editionsNow = static fn (): array => array_column($get('/api/editions')[2]['editions'] ?? [], 'id');
+$before = $editionsNow();
+[$status] = $request('GET', '/api/editions/2027/theme/restore');
+[$s2] = $post('/api/editions/2027/theme/history', ['label' => 'x', 'id' => 'x2']);
+check($status === 405 && $s2 === 405 && $before !== [] && $editionsNow() === $before, 'read only by GET, put back only by POST (405 otherwise; no edition made): ' . json_encode([$status, $s2, $before, $editionsNow()]));
+
 // The live one's theme: the root is written again.
 $live = $defaultTheme;
 $live['color']['primary'] = '#2b2b2b';
@@ -507,7 +531,8 @@ check($status === 422 && ($body['reason'] ?? null) === 'site-settings' && ($body
 
 $db = new PDO('sqlite:' . $data . '/wge.sqlite');
 $db->exec("UPDATE editions SET state = 'past', archive_path = '2025' WHERE id = 'old'");
-foreach (['settings' => ['settings' => ['name' => 'x', 'blogTitle' => 'y']], 'theme' => ['theme' => null, 'expectedHash' => null], 'types' => ['types' => null, 'expectedHash' => null]] as $what => $json) {
+foreach (['settings' => ['settings' => ['name' => 'x', 'blogTitle' => 'y']], 'theme' => ['theme' => null, 'expectedHash' => null], 'types' => ['types' => null, 'expectedHash' => null],
+    'theme/restore' => ['name' => 'theme-20000101-000000.json', 'expectedHash' => null]] as $what => $json) {
     [$status, , $body] = $post('/api/editions/old/' . $what, $json);
     check($status === 409 && ($body['reason'] ?? null) === 'edition-past', "a past edition's {$what} are not written");
 }

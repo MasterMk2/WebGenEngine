@@ -308,16 +308,23 @@ final class SiteAdmin
     // ------------------------------------------------------------ the ways (GET|POST /api/settings, /api/theme, /api/types)
 
     /**
-     * One of the screen's ways, after Standalone let an admin in: $what is settings, theme or types.
+     * One of the screen's ways, after Standalone let an admin in: $what is settings, theme or types,
+     * or the theme's versions before (GET theme/history) and one put back (POST theme/restore,
+     * site-settings.md §6).
      *
      * @return array{0: int, 1: array<string, mixed>}
      */
     public function handle(string $method, string $what, string $body): array
     {
+        $ways = ['GET' => ['settings', 'theme', 'types', 'theme/history'], 'POST' => ['settings', 'theme', 'types', 'theme/restore']];
+        if (!in_array($what, $ways[$method] ?? [], true)) {
+            return [405, ['ok' => false, 'reason' => 'method']];
+        }
         if ($method === 'GET') {
             return match ($what) {
                 'settings' => $this->settings(),
                 'theme' => $this->files()->theme(),
+                'theme/history' => $this->files()->themeHistory(),
                 'types' => $this->notASite() ?? $this->files()->types(),
             };
         }
@@ -331,6 +338,7 @@ final class SiteAdmin
         return match ($what) {
             'settings' => $this->putSettings($input),
             'theme' => $this->files()->checkTheme($input, $raw) ?? $this->locked(fn (): array => $this->files()->putTheme($input, $raw)),
+            'theme/restore' => $this->files()->checkRestore($input) ?? $this->locked(fn (): array => $this->files()->restoreTheme($input)),
             'types' => $this->putTypes($input, $raw),
         };
     }

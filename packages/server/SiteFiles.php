@@ -136,6 +136,111 @@ final class SiteFiles
         return [200, ['ok' => true, 'theme' => $theme === null ? null : $raw->theme, 'hash' => $bytes === null ? null : hash('sha256', $bytes), 'rewrote' => $rewrote] + ($unserved === null ? [] : ['unserved' => $unserved])];
     }
 
+    // ------------------------------------------------------------ the theme's versions before (site-settings.md §6)
+
+    /** A version kept in history/ (keep()): its name as GET …/theme/history gives it and POST …/theme/restore takes it. */
+    public const THEME_VERSION = '/^theme-(\d{8})-(\d{6})(?:-(\d{1,4}))?\.json$/D';
+
+    /**
+     * GET …/theme/history: the theme's versions kept before it was replaced (keep(), the newest
+     * HISTORY), the newest first: each one's name, when it was replaced (ms, from its name: UTC), its
+     * SHA-256, the theme (null when it cannot be read: "problem" says why) and whether it is the theme
+     * now. @return array{0: int, 1: array<string, mixed>}
+     */
+    public function themeHistory(): array
+    {
+        $now = is_file($this->dataDir . '/theme.json') ? hash_file('sha256', $this->dataDir . '/theme.json') : null;
+        $versions = [];
+        foreach ($this->themeVersions() as $name => $at) {
+            [$theme, $hash, $problem] = self::readJson($this->dataDir . '/history/' . $name);
+            $versions[] = ['name' => $name, 'at' => $at, 'hash' => $hash, 'theme' => $theme, 'current' => $hash !== null && $hash === $now] + ($problem === null ? [] : ['problem' => $problem]);
+        }
+        return [200, ['ok' => true, 'versions' => $versions, 'hash' => $now, 'kept' => self::HISTORY]];
+    }
+
+    /** What is wrong with a POST …/theme/restore before anything is held: its form. Null: nothing. */
+    public function checkRestore(array $input): ?array
+    {
+        if (!is_string($input['name'] ?? null) || preg_match(self::THEME_VERSION, $input['name']) !== 1 || !array_key_exists('expectedHash', $input) || !self::hashOrNull($input['expectedHash'])) {
+            return [400, ['ok' => false, 'reason' => 'bad-request', 'message' => 'name（履歴の版の名前）と expectedHash（読んだときの hash。無ければ null）が要ります']];
+        }
+        return null;
+    }
+
+    /**
+     * POST …/theme/restore, checked (checkRestore), under the caller's locks: the version named put
+     * back as the theme, as a save puts one (putTheme): the theme now kept in history/ first (so going
+     * back is a version too, and can be gone back from), then every published page written again. The
+     * version is checked as a theme sent is (the renderer's check; where fonts load from as it is now).
+     * Only a name of history/ as keep() makes them is taken, read in that folder alone. @return array{0: int, 1: array<string, mixed>}
+     */
+    public function restoreTheme(array $input): array
+    {
+        $file = $this->dataDir . '/theme.json';
+        $hash = is_file($file) ? hash_file('sha256', $file) : null;
+        if ($hash !== $input['expectedHash']) {
+            return [409, ['ok' => false, 'reason' => 'theme-changed', 'hash' => $hash, 'message' => '色・スタイルがほかの人によって変更されました。再読み込みしてから操作してください']];
+        }
+        $name = (string) $input['name'];
+        if (!array_key_exists($name, $this->themeVersions())) {
+            return [404, ['ok' => false, 'reason' => 'version-unknown', 'message' => 'その版は見つかりません。履歴に残るのは新しい ' . self::HISTORY . ' 件までです。再読み込みしてください']];
+        }
+        // Read once, as arrays (to check) and as objects (to write as it was: {} stays {}).
+        $read = @file_get_contents($this->dataDir . '/history/' . $name);
+        try {
+            $theme = is_string($read) ? json_decode($read, true, 64, JSON_THROW_ON_ERROR) : null;
+            $raw = is_string($read) ? json_decode($read, false, 64, JSON_THROW_ON_ERROR) : null;
+        } catch (\JsonException) {
+            $theme = $raw = null;
+        }
+        if (!is_array($theme) || ($theme !== [] && array_is_list($theme)) || !$raw instanceof \stdClass) {
+            return [422, ['ok' => false, 'reason' => 'theme-invalid', 'message' => 'この版は読み込めないため、復元できません']];
+        }
+        $schema = json_decode((string) file_get_contents($this->source . '/schema.json'), true, 512, JSON_THROW_ON_ERROR);
+        try {
+            Renderer::validateTheme($schema, $theme);
+        } catch (RenderError $e) {
+            return [422, ['ok' => false, 'reason' => 'theme-invalid', 'key' => $e->key, 'message' => 'この版は今の決まりに合わないため、復元できません: ' . $e->getMessage()]];
+        }
+        // Where fonts are loaded from is never changed here (putTheme): a version that loads them from elsewhere is not put back.
+        [$now] = self::readJson($file, true);
+        $before = is_array($now) && is_array($now['font'] ?? null) ? ($now['font']['stylesheet'] ?? null) : null;
+        if ((is_array($theme['font'] ?? null) ? ($theme['font']['stylesheet'] ?? null) : null) !== $before) {
+            return [422, ['ok' => false, 'reason' => 'theme-stylesheet', 'message' => 'この版はフォントの読み込み先が今と違うため、ここでは復元できません。フォントは「フォント」の画面で選んでください']];
+        }
+        $this->hook('write');
+        $bytes = self::encode($raw);
+        [$error, $rewrote, $unserved] = $this->replace($file, $bytes, 'theme');
+        if ($error !== null) {
+            return $error;
+        }
+        return [200, ['ok' => true, 'theme' => $raw, 'hash' => hash('sha256', $bytes), 'rewrote' => $rewrote, 'restored' => $name] + ($unserved === null ? [] : ['unserved' => $unserved])];
+    }
+
+    /**
+     * The theme's versions in history/, the newest first: name => when it was replaced (ms, UTC). Only
+     * regular files named as keep() names them (no link, nothing else of the folder).
+     *
+     * @return array<string, int>
+     */
+    private function themeVersions(): array
+    {
+        $dir = $this->dataDir . '/history';
+        $found = [];
+        foreach (is_dir($dir) && !is_link($dir) ? (scandir($dir) ?: []) : [] as $name) {
+            if (preg_match(self::THEME_VERSION, $name, $m) !== 1 || !is_file($dir . '/' . $name) || is_link($dir . '/' . $name)) {
+                continue;
+            }
+            $at = \DateTimeImmutable::createFromFormat('!Ymd His', $m[1] . ' ' . $m[2], new \DateTimeZone('UTC'));
+            if ($at === false) {
+                continue;
+            }
+            $found[$name] = [$m[1] . $m[2], (int) ($m[3] ?? 1), $at->getTimestamp() * 1000];
+        }
+        uasort($found, static fn (array $a, array $b): int => [$b[0], $b[1]] <=> [$a[0], $a[1]]);
+        return array_map(static fn (array $v): int => $v[2], $found);
+    }
+
     // ------------------------------------------------------------ the data types (data.md §2)
 
     /** GET …/types for a site of pages: types.json, its hash, and the plugins' types that are on. @return array{0: int, 1: array<string, mixed>} */

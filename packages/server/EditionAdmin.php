@@ -50,7 +50,7 @@ final class EditionAdmin
         return [200, ['ok' => true, 'editions' => $this->editions->described(), 'switching' => $this->editions->switching(), 'lastSwitch' => $this->editions->lastSwitchSaid()]];
     }
 
-    /** GET /api/editions/{id}/(settings|theme|types). @return array{0: int, 1: array<string, mixed>} */
+    /** GET /api/editions/{id}/(settings|theme|types|theme/history). @return array{0: int, 1: array<string, mixed>} */
     public function get(string $id, string $what): array
     {
         $row = $this->editions->find($id);
@@ -60,11 +60,13 @@ final class EditionAdmin
         return match ($what) {
             'settings' => $this->settings($row),
             'theme' => $this->theme($row),
+            // The theme's versions before (site-settings.md §6).
+            'theme/history' => $this->files($row)->themeHistory(),
             'types' => $this->types($row),
         };
     }
 
-    /** POST /api/editions/{id}/(settings|theme|types|remove). @return array{0: int, 1: array<string, mixed>} */
+    /** POST /api/editions/{id}/(settings|theme|types|remove|theme/restore). @return array{0: int, 1: array<string, mixed>} */
     public function post(string $id, string $what, string $body): array
     {
         $row = $this->editions->find($id);
@@ -82,6 +84,7 @@ final class EditionAdmin
         return match ($what) {
             'settings' => $this->putSettings($row, $input),
             'theme' => $this->putTheme($row, $input, $raw),
+            'theme/restore' => $this->restoreTheme($row, $input),
             'types' => $this->putTypes($row, $input, $raw),
             'remove' => $this->remove($row, $input),
         };
@@ -208,6 +211,19 @@ final class EditionAdmin
             return $refused;
         }
         return $this->locked($row, fn (array $row): array => $this->files($row)->putTheme($input, $raw));
+    }
+
+    // A version before of the edition's theme put back (site-settings.md §6), as a save is (a past edition's, never).
+    private function restoreTheme(array $row, array $input): array
+    {
+        if ($row['state'] === 'past') {
+            return [409, ['ok' => false, 'reason' => 'edition-past']];
+        }
+        $refused = $this->files($row)->checkRestore($input);
+        if ($refused !== null) {
+            return $refused;
+        }
+        return $this->locked($row, fn (array $row): array => $this->files($row)->restoreTheme($input));
     }
 
     // ------------------------------------------------------------ the data types (editions.md §4, data.md §2)
