@@ -1745,7 +1745,8 @@ if ($hasForms22) {
     // (Since §2.11: what is remembered with the pages it was put in, the names on the pages with theirs;
     // a copy of before it is told by its TypeError, not stopped by it.)
     try {
-        $named22 = new WebGenEngine\Server\ImportForms($list22, [50 => ['name' => 'kept', 'pages' => ['kept-page']]], ['contact' => ['mine' => true], 'all-tags' => ['other' => true], 'kept' => ['kept-page' => true]], []);
+        // (Since §2.12: the record with the fields it was put with, [] when not known; the pages with each form's fields.)
+        $named22 = new WebGenEngine\Server\ImportForms($list22, [50 => ['name' => 'kept', 'pages' => ['kept-page'], 'fields' => []]], ['contact' => ['mine' => ['x']], 'all-tags' => ['other' => ['y']], 'kept' => ['kept-page' => ['z']]], []);
         check(array_slice($named22->names(), 0, 3, true) === [50 => 'kept', 101 => 'all-tags-2', 102 => 'contact-2'] && $named22->another('kept', ['kept' => true]) === 'kept-2' && $find22->another('contact', ['contact' => true]) === 'contact-3', 'a remembered name is kept; a new one passes the names on the site; a second on a page passes every form\'s: ' . json_encode($named22->names()));
     } catch (TypeError $e) {
         check(false, 'the names remembered and on the pages, as §2.11 gives them: ' . $e->getMessage());
@@ -1813,7 +1814,7 @@ check($s === 200 && ($k22['block']['source'] ?? null) === "<Text>[contact-form-7
 
 // What the screen is told of each (D2c labels them): sentences of the screen's words.
 $said22 = $hasForms22 ? WpContent::FORM_MESSAGES : [];
-check(array_keys($said22) === ['cf7-inline', 'cf7-missing', 'cf7-limit', 'cf7-twice', 'cf7-old', 'cf7-in-part', 'cf7-moved'], 'the kinds of note of the forms (cf7-moved: §2.11): ' . json_encode(array_keys($said22)));
+check(array_keys($said22) === ['cf7-inline', 'cf7-missing', 'cf7-limit', 'cf7-twice', 'cf7-old', 'cf7-in-part', 'cf7-moved', 'cf7-total'], 'the kinds of note of the forms (cf7-moved: §2.11, cf7-total: §2.12): ' . json_encode(array_keys($said22)));
 $open22 = array_filter($said22, static fn (string $m): bool => !str_ends_with($m, '。') || preg_match('/足す|外す|外し|消す|確かめ|打つ|書き出|取り込|写す|写し|下見|中身/u', $m) === 1);
 check($said22 !== [] && $open22 === [], 'each ends with 「。」, in the screen\'s words (wording.md): ' . json_encode($open22, JSON_UNESCAPED_UNICODE));
 
@@ -1861,7 +1862,8 @@ check($maxParts23 === 1000 && (int) str_replace('_', '', $coreParts23[1] ?? '0')
     echo json_encode([$s1, $r1['reason'] ?? null, $r1['report']['forms']['placed'] ?? null, $s2, $r2['code'] ?? null, $r2['message'] ?? '', $peak1, memory_get_peak_usage(true), $bytes], JSON_UNESCAPED_UNICODE);
     PHP, '128M');
 $mem23 = json_decode($out23, true) ?? [];
-check($code23 === 0 && ($mem23[0] ?? null) === 200 && ($mem23[2] ?? null) === 200, 'at 128M: 200 forms of 999 components each, put in 40 posts, taken in (' . $code23 . ' ' . substr($out23, 0, 300) . ')');
+// (Since §2.12 one import puts 100,000 components at most: 100 of these 200 places.)
+check($code23 === 0 && ($mem23[0] ?? null) === 200 && ($mem23[2] ?? null) === intdiv(100_000, 999), 'at 128M: 200 forms of 999 components each, put in 40 posts, taken in (' . $code23 . ' ' . substr($out23, 0, 300) . ')');
 check(($mem23[3] ?? null) === 422 && ($mem23[4] ?? null) === 'forms' && str_contains($mem23[5] ?? '', '（詳細: forms[0].source）'), 'forms past the components a form may have: 422, before they are kept (' . json_encode(array_slice($mem23, 3, 3), JSON_UNESCAPED_UNICODE) . ')');
 $one23 = $forms22[0];
 $parts23 = static fn (int $texts): array => ['source' => str_replace("  <Submit>", str_repeat("  <Text>a</Text>\n", $texts) . "  <Submit>", $one23['source'])] + $one23;
@@ -2006,50 +2008,163 @@ $inBox23 = static fn (string $src): bool => preg_match('#<(Quote|Details)\b[^>]*
 check(kindsOf(itemOf($g23['report'] ?? ['items' => []], 52)) === ['cf7-moved'] && kindsOf(itemOf($g23['report'] ?? ['items' => []], 53)) === ['cf7-moved'] && $formsOf22($src23(52)) === ['contact'] && $formsOf22($src23(53)) === ['contact'] && !$inBox23($src23(52)) && !$inBox23($src23(53)), 'a form in details or in a quote is put after it (the box takes no form), said: ' . json_encode([kindsOf(itemOf($g23['report'] ?? ['items' => []], 52)), kindsOf(itemOf($g23['report'] ?? ['items' => []], 53))]));
 [$db23g, $api23g] = [null, null];
 
-// ------------------------------------------------- part 24: a top page as it was made (classic-theme-import.md §3.11)
+// ------------------------------------------------- part 24: the second review of D2b (2026-12-12, wp-plugin-data.md §2.12)
+
+$importForms24 = WebGenEngine\Server\ImportForms::class;
+// Low 6: the names read without parsing gave up silently past pcre.backtrack_limit (an Html box, a
+// comment or a value of a million characters): a form after it was not seen. Said now (false), and
+// the import reads such a page with the parser. A page of the editor's: an Html box of 1.2 MB, then
+// a form "contact": form 50 is not given "contact".
+$big24 = "<Form name=\"before\">\n  <Submit>s</Submit>\n</Form>\n<Html>" . str_repeat('<p>x</p>', 150_000) . "</Html>\n<Form name=\"after\">\n  <Submit>s</Submit>\n</Form>\n";
+$read24 = [];
+$whole24 = WebGenEngine\Server\ImportForms::namesInSource($big24, $read24);
+check($whole24 === false, 'past what the reading takes, it says so (false), never a part as the whole: ' . json_encode([$whole24, array_keys($read24)]));
+[$db24, $api24] = $siteWithBlog('cf7-big-page');
+[$s24] = $api24->handle('POST', '/api/pages/big/load', json_encode(['initialSource' => str_replace(['<Form name="before">', '<Form name="after">'], ['<Form name="small">', '<Form name="contact">'], $big24), 'meta' => ['title' => '大きなページ', 'path' => 'big/index.html']]), $json);
+[, $r24] = (new WpImport($db24, $api24, $format, now: $now))->handle('POST', '/api/import', $sendF($fileA22, true, $all22), 'chief');
+check($s24 === 200 && ($r24['report']['forms']['items'][0]['name'] ?? null) === 'contact-3', 'a form after an Html box of 1.2 MB is seen (the page read with the parser): form 50 is "contact-3", not "contact": ' . json_encode([$s24, $r24['report']['forms']['items'][0]['name'] ?? null]));
+[$db24, $api24] = [null, null];
+
+// Low 7: forms of 1,000 components put five to a page made the check long (300 pages: 13.7 s, and it
+// keeps the server's time limit). One import puts MAX_PLACED components at most; past it, the words
+// stay, said (cf7-total). 125 places of forms of 999 components: 100 put, 25 left.
+$maxPlaced24 = defined($importForms24 . '::MAX_PLACED') ? constant($importForms24 . '::MAX_PLACED') : null;
+check($maxPlaced24 === 100_000 && str_contains(WpContent::FORM_MESSAGES['cf7-total'] ?? '', number_format($maxPlaced24)), 'one import puts ' . json_encode($maxPlaced24) . ' components of forms at most, as its note says');
+$text24 = str_repeat("  <Text>a</Text>\n", 997);
+$heavy24 = array_map(static fn (int $i): array => ['id' => $i, 'hash' => null, 'title' => 't' . $i, 'name' => 'h-' . $i, 'source' => "<Form name=\"h-{$i}\">\n{$text24}  <Submit>送信</Submit>\n</Form>\n"], range(1, 125));
+$pages24 = [];
+for ($p = 1; $p <= 25; $p++) {
+    $pages24[] = $wp(100 + $p, 'page', implode("\n\n", array_map(static fn (int $k): string => '[contact-form-7 id="' . (($p - 1) * 5 + $k) . '"]', range(1, 5))), ['title' => 'p' . $p]);
+}
+[$db24b, $api24b] = $siteWithBlog('cf7-many-parts');
+[$s, $r24b] = (new WpImport($db24b, $api24b, $format, now: $now))->handle('POST', '/api/import', $sendF($export($pages24), true, $heavy24), 'chief');
+$left24 = array_sum(array_map(static fn (array $i): int => count(array_filter($i['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'cf7-total')), $r24b['report']['items'] ?? []));
+check($s === 200 && ($r24b['report']['forms']['placed'] ?? null) === 100 && ($r24b['report']['forms']['notPlaced'] ?? null) === 25 && $left24 === 25, 'past the components one import puts, the words stay, said: ' . json_encode([$s, $r24b['report']['forms']['placed'] ?? null, $r24b['report']['forms']['notPlaced'] ?? null, $left24]));
+[$db24b, $api24b, $heavy24, $pages24] = [null, null, null, null];
+
+// Low 8: the admin put a form of their own, named "contact" too, in place of the one imported, on
+// the same page: the next file's form 50 was "contact" again (only the page remembered has the
+// name). The fields remembered with the name tell them apart: a new name, the one before said. The
+// form imported only edited (a label), its fields the same, keeps its name.
+[$db24c, $api24c] = $siteWithBlog('cf7-swapped');
+$imp24c = new WpImport($db24c, $api24c, $format, now: $now);
+[, $a24] = $imp24c->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+$pageA24 = (string) (itemOf($a24['report'] ?? ['items' => []], 21)['id'] ?? '');
+$draftA24 = (string) $db24c->query('SELECT draft_source FROM pages WHERE id = ' . $db24c->quote($pageA24))->fetchColumn();
+[$sE24] = $api24c->handle('POST', '/api/pages/' . $pageA24 . '/draft', json_encode(['source' => str_replace('label="お名前"', 'label="お名前（フルネーム）"', $draftA24), 'baseRevision' => 0]), $json);
+[, $edited24] = $imp24c->handle('POST', '/api/import', $sendF($fileB22, true, $all22), 'chief');
+$draftE24 = (string) $db24c->query('SELECT draft_source FROM pages WHERE id = ' . $db24c->quote($pageA24))->fetchColumn();
+$own24 = "<Form name=\"contact\">\n      <Field type=\"text\" name=\"order-no\" label=\"注文番号\" />\n      <Submit>送信</Submit>\n    </Form>";
+[$sS24] = $api24c->handle('POST', '/api/pages/' . $pageA24 . '/draft', json_encode(['source' => (string) preg_replace('#<Form name="contact".*?</Form>#s', $own24, $draftE24), 'baseRevision' => 1]), $json);
+[, $b24] = $imp24c->handle('POST', '/api/import', $sendF($fileB22, false, $all22), 'chief');
+$item24 = $b24['report']['forms']['items'][0] ?? [];
+check($sE24 === 200 && ($edited24['report']['forms']['items'][0]['name'] ?? null) === 'contact' && ($edited24['report']['forms']['items'][0]['known'] ?? null) === true, 'the form imported, a label edited: its name kept: ' . json_encode($edited24['report']['forms']['items'][0] ?? null, JSON_UNESCAPED_UNICODE));
+check($sS24 === 200 && ($item24['name'] ?? null) === 'contact-3' && ($item24['known'] ?? null) === false && ($item24['before'] ?? null) === 'contact', 'another form of the same name in its place, on the same page: a new name, the one before said: ' . json_encode($item24, JSON_UNESCAPED_UNICODE));
+[$db24c, $api24c, $imp24c] = [null, null, null];
+
+// The export's own form given a field more in WordPress, exported again (its files 2 and 3): the form
+// keeps its name in both. Each group of fields it has been put with is remembered, so the page of
+// file 1 (the fields before) is still its own (a single group remembered split the name at file 3).
+[$db24w, $api24w] = $siteWithBlog('cf7-reexported');
+$imp24w = new WpImport($db24w, $api24w, $format, now: $now);
+$more24 = $all22;
+$more24[0]['source'] = str_replace('  <Submit>', "  <Field type=\"text\" name=\"your-company\" label=\"会社名\" />\n  <Submit>", $all22[0]['source']);
+[, $w1] = $imp24w->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+[, $w2] = $imp24w->handle('POST', '/api/import', $sendF($fileB22, false, $more24), 'chief');
+[, $w3] = $imp24w->handle('POST', '/api/import', $sendF($export([$wp(23, 'page', '[contact-form-7 id="a1b2c3d"]', ['title' => 'C'])]), false, $more24), 'chief');
+$names24w = array_map(static fn (?array $w): ?string => $w['report']['forms']['items'][0]['name'] ?? null, [$w1, $w2, $w3]);
+check($more24[0]['source'] !== $all22[0]['source'] && $names24w === ['contact', 'contact', 'contact'], 'a form exported again with a field more keeps its name over the files after: ' . json_encode($names24w));
+[$db24w, $api24w, $imp24w] = [null, null, null];
+
+// The record as main (6d0a94c) made it, without "fields": read (its name kept, none of its fields
+// known), and the column added when the next import writes it, its fields and pages then remembered.
+[$db24m, $api24m] = $siteWithBlog('cf7-main-table');
+$imp24m = new WpImport($db24m, $api24m, $format, now: $now);
+[, $m1] = $imp24m->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+$pageA24m = (string) (itemOf($m1['report'] ?? ['items' => []], 21)['id'] ?? '');
+if (in_array('wp_import_forms', tablesOf($db24m), true)) {
+    $db24m->exec('ALTER TABLE wp_import_forms RENAME TO wpf_now');
+    $db24m->exec('CREATE TABLE wp_import_forms (site TEXT NOT NULL, cf7 INTEGER NOT NULL, hash TEXT NOT NULL, name TEXT NOT NULL, pages TEXT NOT NULL, run INTEGER NOT NULL, PRIMARY KEY (site, cf7, hash))');
+    $db24m->exec('INSERT INTO wp_import_forms SELECT site, cf7, hash, name, pages, run FROM wpf_now');
+    $db24m->exec('DROP TABLE wpf_now');
+}
+[, $m2] = $imp24m->handle('POST', '/api/import', $sendF($fileB22, true, $all22), 'chief');
+[$s, $m3] = $imp24m->handle('POST', '/api/import', $sendF($fileB22, false, $all22), 'chief');
+$columns24m = array_column($db24m->query('PRAGMA table_info(wp_import_forms)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+$row24m = in_array('fields', $columns24m, true) ? $db24m->query('SELECT name, pages, fields FROM wp_import_forms WHERE cf7 = 50')->fetchAll(PDO::FETCH_NUM) : [];
+$fields24m = json_decode((string) ($row24m[0][2] ?? ''), true);
+check(($m2['report']['forms']['items'][0]['name'] ?? null) === 'contact' && ($m2['report']['forms']['items'][0]['known'] ?? null) === true && $s === 200 && count($row24m) === 1 && $row24m[0][0] === 'contact' && json_decode((string) $row24m[0][1], true) === [$pageA24m, (string) (itemOf($m3['report'] ?? ['items' => []], 22)['id'] ?? '')] && is_array($fields24m) && count($fields24m) === 1, 'a record made by main: its name kept, and "fields" added and filled at the next import: ' . json_encode([$m2['report']['forms']['items'][0]['name'] ?? null, $s, $columns24m, $row24m], JSON_UNESCAPED_UNICODE));
+[$db24m, $api24m, $imp24m] = [null, null, null];
+
+// Information (a): the record's new columns have defaults: a backup of before them (site, cf7, name,
+// run) is put back over the table as it is now, and the next import works.
+$kData24 = $tmp . '/cf7-old-backup';
+mkdir($kData24, 0775, true);
+$kdb24 = PageStore::openDatabase('sqlite:' . $kData24 . '/wge.sqlite');
+$kapi24 = new Api($kdb24, $tmp . '/cf7-old-backup-site', $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
+$kbackups24 = new Backups($kdb24, $kData24, $tmp . '/cf7-old-backup-site', now: $now, deny: Htaccess::denyAll());
+$kdb24->exec('CREATE TABLE wp_import_forms (site TEXT NOT NULL, cf7 INTEGER NOT NULL, name TEXT NOT NULL, run INTEGER NOT NULL, PRIMARY KEY (site, cf7))');
+$kdb24->exec("INSERT INTO wp_import_forms VALUES ('https://old.example.com', 50, 'contact', 1)");
+$klock24 = $kbackups24->lock();
+$kold24 = $kbackups24->take('manual');
+$kbackups24->unlock($klock24);
+$kdb24->exec('DROP TABLE wp_import_forms');
+$kimp24 = new WpImport($kdb24, $kapi24, $format, now: $now);
+$kimp24->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+try {
+    $kbackups24->restoreDatabase($kold24['id']);
+    $restored24 = $kdb24->query('SELECT site, cf7, hash, name, pages FROM wp_import_forms')->fetchAll(PDO::FETCH_NUM);
+} catch (Throwable $e) {
+    $restored24 = get_class($e) . ': ' . mb_substr($e->getMessage(), 0, 80);
+}
+[$s, $after24] = $kimp24->handle('POST', '/api/import', $sendF($fileB22, false, $all22), 'chief');
+check(is_array($restored24) && array_map(static fn (array $r): array => [(string) $r[0], (int) $r[1], (string) $r[2], (string) $r[3], (string) $r[4]], $restored24) === [['https://old.example.com', 50, '', 'contact', '[]']] && $s === 200 && ($after24['report']['forms']['items'][0]['name'] ?? null) === 'contact-3', 'a backup of the record before its new columns is put back, and the next import works: ' . json_encode([$restored24, $s, $after24['report']['forms']['items'][0]['name'] ?? null], JSON_UNESCAPED_UNICODE));
+[$kdb24, $kapi24, $kbackups24, $kimp24] = [null, null, null, null];
+
+// ------------------------------------------------- part 26: a top page as it was made (classic-theme-import.md §3.11)
 
 // The top page the editor makes when it is first opened (nobody wrote in it, never published, not
 // taken in from an export): taken as none, so that WordPress's front page becomes the site's top page.
 // Its draft is kept as the version before the import; one someone wrote in, published, or taken in
 // before stays (part 7: the front page at its slug).
 $madeTop = "<Section>\n  <Text>ようこそ</Text>\n</Section>\n";
-[$db24, $api24] = $siteWithBlog('top-as-made');
-$api24->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
-$imp24 = new WpImport($db24, $api24, $format, now: $now);
-[$status, $c24] = $imp24->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
-$front24 = itemOf($c24['report'] ?? ['items' => []], 202);
-check($status === 200 && ($front24['id'] ?? null) === 'top' && ($front24['action'] ?? null) === 'create' && kindsOf($front24) === ['became-top'] && ($front24['replaces'] ?? null) === 'top-as-made', 'the check: WordPress\'s front page becomes the top page made as it was: ' . json_encode($front24, JSON_UNESCAPED_UNICODE));
-check($db24->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === $madeTop, 'the check writes nothing');
-[$status, $d24] = $imp24->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
-$top24 = $db24->query("SELECT draft_source, draft_revision, published FROM pages WHERE id = 'top'")->fetch(PDO::FETCH_ASSOC);
-$kept24 = $db24->query("SELECT kind, source FROM versions WHERE page = 'top'")->fetchAll(PDO::FETCH_ASSOC);
-$meta24 = $db24->query("SELECT title, path FROM page_meta WHERE id = 'top'")->fetch(PDO::FETCH_ASSOC);
-check($status === 200 && $top24['draft_source'] !== $madeTop && $top24['published'] === null && (int) $top24['draft_revision'] === 1, 'the import: the top page\'s draft is WordPress\'s front page\'s, not published: ' . json_encode([$status, $top24, $d24['reason'] ?? null], JSON_UNESCAPED_UNICODE));
-check($kept24 === [['kind' => 'import', 'source' => $madeTop]], 'its draft as it was made kept as the version before the import: ' . json_encode($kept24, JSON_UNESCAPED_UNICODE));
-check(($meta24['path'] ?? null) === 'index.html' && ($meta24['title'] ?? null) === 'ホーム', 'its title WordPress\'s front page\'s, its path the top page\'s: ' . json_encode($meta24, JSON_UNESCAPED_UNICODE));
-check($db24->query('SELECT page FROM wp_import_items WHERE wp_id = 202')->fetchColumn() === 'top', 'and remembered as taken in from it');
+[$db26, $api26] = $siteWithBlog('top-as-made');
+$api26->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
+$imp26 = new WpImport($db26, $api26, $format, now: $now);
+[$status, $c26] = $imp26->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+$front26 = itemOf($c26['report'] ?? ['items' => []], 202);
+check($status === 200 && ($front26['id'] ?? null) === 'top' && ($front26['action'] ?? null) === 'create' && kindsOf($front26) === ['became-top'] && ($front26['replaces'] ?? null) === 'top-as-made', 'the check: WordPress\'s front page becomes the top page made as it was: ' . json_encode($front26, JSON_UNESCAPED_UNICODE));
+check($db26->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === $madeTop, 'the check writes nothing');
+[$status, $d26] = $imp26->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+$top26 = $db26->query("SELECT draft_source, draft_revision, published FROM pages WHERE id = 'top'")->fetch(PDO::FETCH_ASSOC);
+$kept26 = $db26->query("SELECT kind, source FROM versions WHERE page = 'top'")->fetchAll(PDO::FETCH_ASSOC);
+$meta26 = $db26->query("SELECT title, path FROM page_meta WHERE id = 'top'")->fetch(PDO::FETCH_ASSOC);
+check($status === 200 && $top26['draft_source'] !== $madeTop && $top26['published'] === null && (int) $top26['draft_revision'] === 1, 'the import: the top page\'s draft is WordPress\'s front page\'s, not published: ' . json_encode([$status, $top26, $d26['reason'] ?? null], JSON_UNESCAPED_UNICODE));
+check($kept26 === [['kind' => 'import', 'source' => $madeTop]], 'its draft as it was made kept as the version before the import: ' . json_encode($kept26, JSON_UNESCAPED_UNICODE));
+check(($meta26['path'] ?? null) === 'index.html' && ($meta26['title'] ?? null) === 'ホーム', 'its title WordPress\'s front page\'s, its path the top page\'s: ' . json_encode($meta26, JSON_UNESCAPED_UNICODE));
+check($db26->query('SELECT page FROM wp_import_items WHERE wp_id = 202')->fetchColumn() === 'top', 'and remembered as taken in from it');
 // Another export's front page: the top page taken in before stays (front-page).
-$other24 = str_replace(['https://old.example.com/?page_id=202', '<wp:post_id>202</wp:post_id>'], ['https://old.example.com/?page_id=902', '<wp:post_id>902</wp:post_id>'], $blocksXml);
-[$status, $o24] = $imp24->handle('POST', '/api/import', $send($other24, true, 'other.xml'), 'chief');
-check($status === 200 && (itemOf($o24['report'] ?? ['items' => []], 902)['id'] ?? 'top') !== 'top' && kindsOf(itemOf($o24['report'] ?? ['items' => []], 902)) === ['front-page'], 'a top page taken in from an export stays: ' . json_encode(itemOf($o24['report'] ?? ['items' => []], 902), JSON_UNESCAPED_UNICODE));
+$other26 = str_replace(['https://old.example.com/?page_id=202', '<wp:post_id>202</wp:post_id>'], ['https://old.example.com/?page_id=902', '<wp:post_id>902</wp:post_id>'], $blocksXml);
+[$status, $o26] = $imp26->handle('POST', '/api/import', $send($other26, true, 'other.xml'), 'chief');
+check($status === 200 && (itemOf($o26['report'] ?? ['items' => []], 902)['id'] ?? 'top') !== 'top' && kindsOf(itemOf($o26['report'] ?? ['items' => []], 902)) === ['front-page'], 'a top page taken in from an export stays: ' . json_encode(itemOf($o26['report'] ?? ['items' => []], 902), JSON_UNESCAPED_UNICODE));
 // A top page published, or someone wrote in it between the check and the import: not taken.
-[$db24p, $api24p] = $siteWithBlog('top-published');
-$api24p->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
-$api24p->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0]), $json);
-[$status, $p24] = (new WpImport($db24p, $api24p, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
-check(kindsOf(itemOf($p24['report'] ?? ['items' => []], 202)) === ['front-page'], 'a top page published stays');
-[$db24r, $api24r] = $siteWithBlog('top-race');
-$api24r->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
-$racing24 = new WpImport($db24r, $api24r, $format, now: $now, testHook: static function (string $at) use ($api24r, $json): void {
+[$db26p, $api26p] = $siteWithBlog('top-published');
+$api26p->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
+$api26p->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0]), $json);
+[$status, $p26] = (new WpImport($db26p, $api26p, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+check(kindsOf(itemOf($p26['report'] ?? ['items' => []], 202)) === ['front-page'], 'a top page published stays');
+[$db26r, $api26r] = $siteWithBlog('top-race');
+$api26r->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
+$racing26 = new WpImport($db26r, $api26r, $format, now: $now, testHook: static function (string $at) use ($api26r, $json): void {
     if ($at === 'planned') {
-        $api24r->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>今書いた</Text>\n", 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
+        $api26r->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>今書いた</Text>\n", 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
     }
 });
-[$status, $r24] = $racing24->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
-check($status === 409 && ($r24['reason'] ?? null) === 'import-busy' && $db24r->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === "<Text>今書いた</Text>\n", 'written in after the check: nothing imported (409), what was written stays: ' . json_encode([$status, $r24['reason'] ?? null]));
-$db24 = $api24 = $imp24 = $db24p = $api24p = $db24r = $api24r = $racing24 = null;
+[$status, $r26] = $racing26->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 409 && ($r26['reason'] ?? null) === 'import-busy' && $db26r->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === "<Text>今書いた</Text>\n", 'written in after the check: nothing imported (409), what was written stays: ' . json_encode([$status, $r26['reason'] ?? null]));
+$db26 = $api26 = $imp26 = $db26p = $api26p = $db26r = $api26r = $racing26 = null;
 
-$db16 = $api16 = $db = $api =$importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
+$db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);
 

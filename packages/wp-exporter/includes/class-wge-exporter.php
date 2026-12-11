@@ -32,6 +32,8 @@ class WGE_Exporter {
 	const STEPS = array( 'plan', 'wxr', 'links', 'site', 'plugins', 'package' );
 	/** How long one step's request goes on, in seconds, at most. */
 	const SLICE = 8;
+	/** Frames a job gives for each of its pages and widths, at most (do=frame). */
+	const FRAMES = 3;
 	/** The largest measured page taken, in bytes (wp-export-core.mjs LIMITS.bytes.page). */
 	const PAGE_BYTES = 33554432;
 	/** The widths measured, and the height of the frame at each. */
@@ -449,9 +451,10 @@ class WGE_Exporter {
 	}
 
 	/**
-	 * The frame's address of one of the job's pages: the page's address (the job's, never the screen's)
-	 * with a mark for one request, and, in this answer, the HttpOnly cookie that goes with it
-	 * (WGE_Exporter_Measure::frame()). The screen asks for it just before it opens the page.
+	 * The frame of one of the job's pages: the page's address (the job's, never the screen's) with a mark
+	 * for one request, the values its two metas will carry, and, in this answer, the HttpOnly cookie that
+	 * goes with the mark (WGE_Exporter_Measure::frame()). The screen asks for it just before it opens the
+	 * page. A job gives FRAMES frames for each of its pages and widths, no more.
 	 *
 	 * @param WGE_Exporter_Job $job The job.
 	 */
@@ -460,7 +463,15 @@ class WGE_Exporter {
 		if ( ! isset( $job->state['pages'][ $kind ]['url'] ) || ! preg_match( '#^https?://#', (string) $job->state['pages'][ $kind ]['url'] ) ) {
 			self::fail( 400, 'page', 'このページは測定の対象ではありません。' );
 		}
-		wp_send_json_success( array( 'url' => WGE_Exporter_Measure::frame( (string) $job->state['pages'][ $kind ]['url'] ) ) );
+		$given = isset( $job->state['frames'] ) ? (int) $job->state['frames'] : 0;
+		if ( $given >= count( $job->state['pages'] ) * count( self::SIZES ) * self::FRAMES ) {
+			self::fail( 429, 'frames', 'このエクスポートで測定のために開けるページの数を超えました。もう一度最初からエクスポートしてください。' );
+		}
+		$job->state['frames'] = $given + 1;
+		if ( ! $job->save() ) {
+			self::fail( 500, 'frames', 'エクスポートの途中のデータを書き込めませんでした。' );
+		}
+		wp_send_json_success( WGE_Exporter_Measure::frame( (string) $job->state['pages'][ $kind ]['url'] ) );
 	}
 
 	/**
