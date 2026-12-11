@@ -552,6 +552,20 @@ file_put_contents($hdata . '/theme.json', '{"color": {}}');
 mkdir($hdata . '/plugins/demo', 0775, true);
 file_put_contents($hdata . '/plugins/demo/plugin.json', '{}');
 file_put_contents($hdata . '/plugins/demo/.secret', 'hidden');
+// A plugin added from the screen (nocode-plugins.md §2.6): copied as the operator's, its picture of
+// up to 2.5 MB too; the folder of the adding's lock and its half-written folders are not.
+mkdir($hdata . '/plugins-added/cards/media', 0775, true);
+file_put_contents($hdata . '/plugins-added/cards/plugin.json', '{}');
+file_put_contents($hdata . '/plugins-added/cards/media/0123456789abcdef.png', str_repeat('x', 2_400_000));
+// A picture named by its bytes' hash, as the adding writes them (the review of 2026-12-11, low): kept once
+// for all backups in backups/media/ with the site's pictures, never put in the site by a restore. The one
+// above, whose name is not its hash, is copied where it is (no other file may be taken for it).
+$pluginPng = "\x89PNG\r\n\x1A\n" . str_repeat("\7", 300);
+$pluginPngName = substr(hash('sha256', $pluginPng), 0, 16) . '.png';
+file_put_contents($hdata . '/plugins-added/cards/media/' . $pluginPngName, $pluginPng);
+mkdir($hdata . '/plugins-added/.new-0123', 0775, true);
+file_put_contents($hdata . '/plugins-added/.new-0123/plugin.json', '{}');
+file_put_contents($hdata . '/plugins-added/.lock', '');
 file_put_contents($hdata . '/first-admin.txt', 'a passphrase of more than twenty characters');
 file_put_contents($hdata . '/audit.jsonl', "{}\n");
 [, $media] = $call($hapi, 'POST', '/api/media', ['data' => base64_encode($png)]);
@@ -569,8 +583,10 @@ check($copy->query('PRAGMA quick_check')->fetchColumn() === 'ok' && (int) $copy-
 $copy = null;
 check(is_file($folder . '/data/theme.json') && is_file($folder . '/data/plugins/demo/plugin.json') && !file_exists($folder . '/data/plugins/demo/.secret') && !file_exists($folder . '/data/first-admin.txt') && !file_exists($folder . '/data/audit.jsonl'), 'the operator\'s files are copied; the passphrase, the audit log and hidden files are not');
 $manifest = json_decode((string) file_get_contents($folder . '/manifest.json'), true);
-check($manifest['media'] === [$pngName] && $manifest['files'] === ['plugins/demo/plugin.json', 'theme.json'] && $manifest['kind'] === 'manual' && $manifest['at'] === $noon && $manifest['published'] === 1 && $manifest['bytes'] > 0, 'the manifest says what is in it: ' . json_encode(array_diff_key($manifest, ['tables' => 1])));
+check($manifest['media'] === [$pngName] && $manifest['files'] === ['plugins-added/cards/media/0123456789abcdef.png', 'plugins-added/cards/plugin.json', 'plugins/demo/plugin.json', 'theme.json'] && !file_exists($folder . '/data/plugins-added/.lock') && !file_exists($folder . '/data/plugins-added/.new-0123') && $manifest['kind'] === 'manual' && $manifest['at'] === $noon && $manifest['published'] === 1 && $manifest['bytes'] > 0, 'the manifest says what is in it: ' . json_encode(array_diff_key($manifest, ['tables' => 1])));
 check(file_get_contents($hdata . '/backups/media/' . $pngName) === $png && file_get_contents($hdata . '/backups/.htaccess') === Htaccess::denyAll(), 'the picture is in the shared folder, and the backups\' folder refuses every request');
+check(($manifest['pluginMedia'] ?? null) === ['plugins-added/cards/media/' . $pluginPngName] && !file_exists($folder . '/data/plugins-added/cards/media/' . $pluginPngName) && @file_get_contents($hdata . '/backups/media/' . $pluginPngName) === $pluginPng && !in_array($pluginPngName, $manifest['media'], true),
+    'a plugin\'s picture named by its hash is kept once, in the shared folder, listed apart from the site\'s pictures: ' . json_encode($manifest['pluginMedia'] ?? null));
 [$status, $reply] = $call($hapi, 'GET', '/api/backups');
 check($status === 200 && $reply['backups'][0]['id'] === $hid && $reply['backups'][0]['complete'] && $reply['backups'][0]['local'] === '2026-12-02T12:00' && $reply['usage']['files'] > 3 && $reply['keep'] === Backups::KEEP && $reply['daily'] === true, 'GET /api/backups lists it, in the site\'s time');
 $held = $hb->lock();
@@ -587,12 +603,16 @@ check($status === 403, 'taking one needs the editor\'s header, as every POST');
 $clock += 60_000;
 $takeNow($hb);
 $store = static fn (string $data): array => array_values(array_filter(scandir($data . '/backups/media') ?: [], static fn (string $n): bool => !str_starts_with($n, '.')));
-check($store($hdata) === [$pngName], 'a second backup adds no copy of a picture already kept');
+$sorted = static function (array $names): array {
+    sort($names);
+    return $names;
+};
+check($store($hdata) === $sorted([$pngName, $pluginPngName]), 'a second backup adds no copy of a picture already kept (the site\'s, nor a plugin\'s)');
 [, $media] = $call($hapi, 'POST', '/api/media', ['data' => base64_encode($gif)]);
 $gifName = basename($media['src']);
 $clock += 60_000;
 $takeNow($hb);
-check(count($store($hdata)) === 2, 'a new picture is one more file');
+check(count($store($hdata)) === 3, 'a new picture is one more file');
 
 // A backup whose pictures are not all copied in the time given is finished by the next cron run.
 $slow = new Backups($hdb, $hdata, $hsite, now: $now, budgetMs: 0, deny: Htaccess::denyAll());
@@ -655,6 +675,7 @@ fclose($pipes[2]);
 proc_close($proc);
 check($copies >= 3 && $written >= 3 && $torn === 0, "copies taken while another process published ({$copies} copies, {$written} writes): in each copy, pages and versions agree ({$torn} not)");
 check(count(array_filter($hb->list(), static fn (array $b): bool => $b['kind'] === 'manual')) > 3 && $hb->prune() !== [] && count(array_filter($hb->list(), static fn (array $b): bool => $b['kind'] === 'manual')) === 3, 'then the old ones taken by hand go, the newest three stay');
+check(is_file($hdata . '/backups/media/' . $pluginPngName) && !is_file($hsite . '/media/' . $pluginPngName), 'a plugin\'s picture the backups kept stays when old ones go, and no restore put it in the site\'s media/');
 
 // ------------------------------------------------- part 10: how many are kept
 

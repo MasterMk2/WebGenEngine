@@ -28,7 +28,7 @@
   "mods": {
     "custom_logo": 12,
     "header_textcolor": "333333",
-    "wge_sample_accent": "#c0392b"
+    "background_color": "fafafa"
   },
   "customCss": ".site-title a { text-decoration: none; }",
   "pages": {

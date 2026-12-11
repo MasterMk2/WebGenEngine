@@ -1,0 +1,338 @@
+{
+ "version": 1,
+ "viewport": 375,
+ "page": "single",
+ "url": "https://books.example.com/2026/07/reading/",
+ "media": [
+  "(max-width: 768px)"
+ ],
+ "body": {
+  "key": "0",
+  "tag": "body",
+  "cls": "wp-theme-umi",
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 375,
+   "h": 1324
+  },
+  "s": {
+   "display": "block",
+   "textAlign": "start",
+   "fontSize": "16px",
+   "fontWeight": "400",
+   "fontFamily": "\"Noto Sans JP\", sans-serif",
+   "lineHeight": "28.8px",
+   "color": "rgb(34, 34, 34)",
+   "backgroundColor": "rgb(255, 255, 255)"
+  },
+  "kids": [
+   {
+    "key": "0/0",
+    "tag": "div",
+    "id": "page",
+    "cls": "site",
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 375,
+     "h": 1324
+    },
+    "kids": [
+     {
+      "key": "0/0/0",
+      "tag": "header",
+      "id": "masthead",
+      "cls": "site-header",
+      "rect": {
+       "x": 0,
+       "y": 0,
+       "w": 375,
+       "h": 96
+      },
+      "s": {
+       "backgroundColor": "rgb(255, 255, 255)",
+       "paddingTop": "32px",
+       "paddingBottom": "32px"
+      },
+      "kids": [
+       {
+        "key": "0/0/0/0",
+        "tag": "p",
+        "cls": "site-title",
+        "rect": {
+         "x": 16,
+         "y": 32,
+         "w": 120,
+         "h": 32
+        },
+        "s": {
+         "fontSize": "20px"
+        },
+        "kids": [
+         {
+          "key": "0/0/0/0/0",
+          "tag": "a",
+          "attrs": {
+           "href": "https://books.example.com/"
+          },
+          "rect": {
+           "x": 16,
+           "y": 32,
+           "w": 120,
+           "h": 32
+          },
+          "text": "海辺の本屋"
+         }
+        ]
+       },
+       {
+        "key": "0/0/0/1",
+        "tag": "nav",
+        "id": "site-navigation",
+        "cls": "main-navigation",
+        "attrs": {
+         "aria-label": "メインメニュー"
+        },
+        "rect": {
+         "x": 295,
+         "y": 32,
+         "w": 64,
+         "h": 32
+        },
+        "marks": [
+         {
+          "at": 0,
+          "mark": "menu primary"
+         },
+         {
+          "at": 1,
+          "mark": "/menu"
+         }
+        ],
+        "kids": [
+         {
+          "key": "0/0/0/1/0",
+          "tag": "button",
+          "cls": "menu-toggle",
+          "attrs": {
+           "aria-controls": "primary-menu",
+           "aria-expanded": "false"
+          },
+          "rect": {
+           "x": 295,
+           "y": 32,
+           "w": 64,
+           "h": 32
+          },
+          "text": "メニュー"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/1",
+      "tag": "div",
+      "id": "content",
+      "cls": "site-content",
+      "rect": {
+       "x": 16,
+       "y": 128,
+       "w": 343,
+       "h": 1040
+      },
+      "s": {
+       "paddingLeft": "16px",
+       "paddingRight": "16px"
+      },
+      "kids": [
+       {
+        "key": "0/0/1/0",
+        "tag": "main",
+        "id": "primary",
+        "cls": "site-main",
+        "rect": {
+         "x": 16,
+         "y": 128,
+         "w": 343,
+         "h": 600
+        },
+        "kids": [
+         {
+          "key": "0/0/1/0/0",
+          "tag": "article",
+          "id": "post-11",
+          "cls": "post type-post",
+          "rect": {
+           "x": 16,
+           "y": 128,
+           "w": 343,
+           "h": 600
+          },
+          "kids": [
+           {
+            "key": "0/0/1/0/0/0",
+            "tag": "header",
+            "cls": "entry-header",
+            "rect": {
+             "x": 16,
+             "y": 128,
+             "w": 343,
+             "h": 76
+            },
+            "kids": [
+             {
+              "key": "0/0/1/0/0/0/0",
+              "tag": "h1",
+              "cls": "entry-title",
+              "rect": {
+               "x": 16,
+               "y": 128,
+               "w": 343,
+               "h": 44
+              },
+              "s": {
+               "fontSize": "30px"
+              },
+              "text": "夏の読書会"
+             }
+            ]
+           },
+           {
+            "key": "0/0/1/0/0/1",
+            "tag": "div",
+            "cls": "entry-content",
+            "rect": {
+             "x": 16,
+             "y": 220,
+             "w": 343,
+             "h": 400
+            },
+            "marks": [
+             {
+              "at": 0,
+              "mark": "content"
+             },
+             {
+              "at": 1,
+              "mark": "/content"
+             }
+            ],
+            "kids": [
+             {
+              "key": "0/0/1/0/0/1/0",
+              "tag": "p",
+              "rect": {
+               "x": 16,
+               "y": 220,
+               "w": 343,
+               "h": 88
+              },
+              "text": "毎月の読書会を開きます。"
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/0/1/1",
+        "tag": "aside",
+        "id": "secondary",
+        "cls": "widget-area",
+        "attrs": {
+         "aria-label": "サイドバー"
+        },
+        "rect": {
+         "x": 16,
+         "y": 760,
+         "w": 343,
+         "h": 408
+        },
+        "marks": [
+         {
+          "at": 0,
+          "mark": "sidebar sidebar-1"
+         },
+         {
+          "at": 1,
+          "mark": "/sidebar"
+         }
+        ],
+        "kids": [
+         {
+          "key": "0/0/1/1/0",
+          "tag": "section",
+          "id": "custom_html-2",
+          "cls": "widget widget_custom_html",
+          "rect": {
+           "x": 16,
+           "y": 760,
+           "w": 343,
+           "h": 72
+          },
+          "kids": [
+           {
+            "key": "0/0/1/1/0/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 16,
+             "y": 760,
+             "w": 343,
+             "h": 28
+            },
+            "s": {
+             "fontSize": "20px"
+            },
+            "text": "営業時間"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/0/2",
+      "tag": "footer",
+      "id": "colophon",
+      "cls": "site-footer",
+      "rect": {
+       "x": 0,
+       "y": 1200,
+       "w": 375,
+       "h": 84
+      },
+      "s": {
+       "color": "rgb(255, 255, 255)",
+       "backgroundColor": "rgb(34, 34, 34)",
+       "paddingTop": "32px",
+       "paddingBottom": "32px"
+      },
+      "kids": [
+       {
+        "key": "0/0/2/0",
+        "tag": "p",
+        "cls": "site-info",
+        "rect": {
+         "x": 16,
+         "y": 1232,
+         "w": 343,
+         "h": 20
+        },
+        "s": {
+         "fontSize": "14px",
+         "textAlign": "center"
+        },
+        "text": "© 海辺の本屋"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

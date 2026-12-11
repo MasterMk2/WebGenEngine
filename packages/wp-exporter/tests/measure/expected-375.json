@@ -1,0 +1,988 @@
+{
+ "version": 1,
+ "viewport": 375,
+ "height": 812,
+ "page": "front",
+ "url": "https://site.test/page.html",
+ "media": [
+  "(max-width: 768px)"
+ ],
+ "size": {
+  "w": 375,
+  "h": 812
+ },
+ "body": {
+  "key": "0",
+  "tag": "body",
+  "cls": "home",
+  "rect": {
+   "x": 0,
+   "y": 0,
+   "w": 375,
+   "h": 746
+  },
+  "s": {
+   "display": "block",
+   "textAlign": "start",
+   "fontSize": "16px",
+   "fontWeight": "400",
+   "fontFamily": "monospace",
+   "lineHeight": "24px",
+   "color": "rgb(51, 51, 51)",
+   "backgroundColor": "rgb(250, 250, 250)"
+  },
+  "kids": [
+   {
+    "key": "0/0",
+    "tag": "a",
+    "cls": "skip-link screen-reader-text",
+    "attrs": {
+     "href": "#primary"
+    },
+    "rect": {
+     "x": 0,
+     "y": 0,
+     "w": 1,
+     "h": 1
+    },
+    "s": {
+     "display": "block",
+     "position": "absolute",
+     "textAlign": "start",
+     "fontSize": "16px",
+     "fontWeight": "400",
+     "fontFamily": "monospace",
+     "lineHeight": "24px",
+     "color": "rgb(192, 57, 43)"
+    },
+    "text": "コンテンツへスキップ"
+   },
+   {
+    "key": "0/3",
+    "tag": "div",
+    "id": "page",
+    "cls": "site",
+    "rect": {
+     "x": 0,
+     "y": 24,
+     "w": 375,
+     "h": 722
+    },
+    "s": {
+     "display": "block",
+     "textAlign": "start",
+     "fontSize": "16px",
+     "fontWeight": "400",
+     "fontFamily": "monospace",
+     "lineHeight": "24px",
+     "color": "rgb(51, 51, 51)"
+    },
+    "kids": [
+     {
+      "key": "0/3/0",
+      "tag": "header",
+      "id": "masthead",
+      "cls": "site-header",
+      "rect": {
+       "x": 0,
+       "y": 24,
+       "w": 375,
+       "h": 74
+      },
+      "s": {
+       "display": "block",
+       "textAlign": "start",
+       "fontSize": "16px",
+       "fontWeight": "400",
+       "fontFamily": "monospace",
+       "lineHeight": "24px",
+       "color": "rgb(51, 51, 51)",
+       "backgroundColor": "rgb(255, 255, 255)",
+       "borderBottomWidth": "1px",
+       "borderBottomColor": "rgb(229, 229, 229)"
+      },
+      "kids": [
+       {
+        "key": "0/3/0/0",
+        "tag": "div",
+        "cls": "wrap",
+        "rect": {
+         "x": 16,
+         "y": 24,
+         "w": 343,
+         "h": 72
+        },
+        "s": {
+         "display": "flex",
+         "justifyContent": "space-between",
+         "alignItems": "center",
+         "textAlign": "start",
+         "marginRight": "16px",
+         "marginLeft": "16px",
+         "maxWidth": "1100px",
+         "fontSize": "16px",
+         "fontWeight": "400",
+         "fontFamily": "monospace",
+         "lineHeight": "24px",
+         "color": "rgb(51, 51, 51)"
+        },
+        "kids": [
+         {
+          "key": "0/3/0/0/0",
+          "tag": "div",
+          "cls": "site-branding",
+          "rect": {
+           "x": 16,
+           "y": 24,
+           "w": 260,
+           "h": 72
+          },
+          "s": {
+           "display": "flex",
+           "alignItems": "center",
+           "columnGap": "12px",
+           "textAlign": "start",
+           "fontSize": "16px",
+           "fontWeight": "400",
+           "fontFamily": "monospace",
+           "lineHeight": "24px",
+           "color": "rgb(51, 51, 51)"
+          },
+          "marks": [
+           {
+            "at": 0,
+            "mark": "logo"
+           },
+           {
+            "at": 1,
+            "mark": "/logo"
+           }
+          ],
+          "kids": [
+           {
+            "key": "0/3/0/0/0/0",
+            "tag": "a",
+            "cls": "custom-logo-link",
+            "attrs": {
+             "href": "https://site.test/"
+            },
+            "rect": {
+             "x": 16,
+             "y": 36,
+             "w": 48,
+             "h": 48
+            },
+            "s": {
+             "display": "block",
+             "textAlign": "start",
+             "fontSize": "16px",
+             "fontWeight": "400",
+             "fontFamily": "monospace",
+             "lineHeight": "24px",
+             "color": "rgb(192, 57, 43)"
+            },
+            "kids": [
+             {
+              "key": "0/3/0/0/0/0/0",
+              "tag": "span",
+              "cls": "custom-logo",
+              "rect": {
+               "x": 16,
+               "y": 36,
+               "w": 48,
+               "h": 48
+              },
+              "s": {
+               "display": "block",
+               "textAlign": "start",
+               "fontSize": "16px",
+               "fontWeight": "400",
+               "fontFamily": "monospace",
+               "lineHeight": "24px",
+               "color": "rgb(192, 57, 43)",
+               "backgroundColor": "rgb(192, 57, 43)"
+              }
+             }
+            ]
+           },
+           {
+            "key": "0/3/0/0/0/1",
+            "tag": "div",
+            "rect": {
+             "x": 76,
+             "y": 32,
+             "w": 200,
+             "h": 56
+            },
+            "s": {
+             "display": "block",
+             "textAlign": "start",
+             "fontSize": "16px",
+             "fontWeight": "400",
+             "fontFamily": "monospace",
+             "lineHeight": "24px",
+             "color": "rgb(51, 51, 51)"
+            },
+            "kids": [
+             {
+              "key": "0/3/0/0/0/1/0",
+              "tag": "p",
+              "cls": "site-title",
+              "rect": {
+               "x": 76,
+               "y": 32,
+               "w": 200,
+               "h": 32
+              },
+              "s": {
+               "display": "block",
+               "textAlign": "start",
+               "fontSize": "24px",
+               "fontWeight": "700",
+               "fontFamily": "monospace",
+               "lineHeight": "32px",
+               "color": "rgb(51, 51, 51)"
+              },
+              "kids": [
+               {
+                "key": "0/3/0/0/0/1/0/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://site.test/"
+                },
+                "rect": {
+                 "x": 76,
+                 "y": 32,
+                 "w": 160,
+                 "h": 32
+                },
+                "s": {
+                 "display": "block",
+                 "textAlign": "start",
+                 "fontSize": "24px",
+                 "fontWeight": "700",
+                 "fontFamily": "monospace",
+                 "lineHeight": "32px",
+                 "color": "rgb(192, 57, 43)"
+                },
+                "text": "合成の商店"
+               }
+              ]
+             },
+             {
+              "key": "0/3/0/0/0/1/1",
+              "tag": "p",
+              "cls": "site-description",
+              "rect": {
+               "x": 76,
+               "y": 64,
+               "w": 200,
+               "h": 24
+              },
+              "s": {
+               "display": "block",
+               "textAlign": "start",
+               "fontSize": "14px",
+               "fontWeight": "400",
+               "fontFamily": "monospace",
+               "lineHeight": "24px",
+               "color": "rgb(119, 119, 119)"
+              },
+              "text": "町の小さなお店です"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/3/0/0/1",
+          "tag": "nav",
+          "id": "site-navigation",
+          "cls": "main-navigation",
+          "rect": {
+           "x": 315,
+           "y": 38,
+           "w": 44,
+           "h": 44
+          },
+          "s": {
+           "display": "block",
+           "textAlign": "start",
+           "fontSize": "16px",
+           "fontWeight": "400",
+           "fontFamily": "monospace",
+           "lineHeight": "24px",
+           "color": "rgb(51, 51, 51)"
+          },
+          "marks": [
+           {
+            "at": 1,
+            "mark": "menu primary"
+           },
+           {
+            "at": 1,
+            "mark": "/menu"
+           }
+          ],
+          "kids": [
+           {
+            "key": "0/3/0/0/1/0",
+            "tag": "button",
+            "cls": "menu-toggle",
+            "attrs": {
+             "aria-controls": "primary-menu",
+             "aria-expanded": "false"
+            },
+            "rect": {
+             "x": 315,
+             "y": 38,
+             "w": 44,
+             "h": 44
+            },
+            "s": {
+             "display": "block",
+             "textAlign": "center",
+             "fontSize": "12px",
+             "fontWeight": "400",
+             "fontFamily": "monospace",
+             "lineHeight": "44px",
+             "color": "rgb(255, 255, 255)",
+             "backgroundColor": "rgb(192, 57, 43)",
+             "borderRadius": "4px"
+            },
+            "text": "MENU"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/3/1",
+      "tag": "div",
+      "id": "content",
+      "cls": "site-content wrap",
+      "rect": {
+       "x": 16,
+       "y": 98,
+       "w": 343,
+       "h": 528
+      },
+      "s": {
+       "display": "block",
+       "columnGap": "40px",
+       "textAlign": "start",
+       "marginRight": "16px",
+       "marginLeft": "16px",
+       "paddingTop": "24px",
+       "paddingBottom": "24px",
+       "maxWidth": "1100px",
+       "fontSize": "16px",
+       "fontWeight": "400",
+       "fontFamily": "monospace",
+       "lineHeight": "24px",
+       "color": "rgb(51, 51, 51)"
+      },
+      "kids": [
+       {
+        "key": "0/3/1/0",
+        "tag": "main",
+        "id": "primary",
+        "cls": "site-main",
+        "rect": {
+         "x": 16,
+         "y": 122,
+         "w": 343,
+         "h": 168
+        },
+        "s": {
+         "display": "block",
+         "textAlign": "start",
+         "fontSize": "16px",
+         "fontWeight": "400",
+         "fontFamily": "monospace",
+         "lineHeight": "24px",
+         "color": "rgb(51, 51, 51)"
+        },
+        "kids": [
+         {
+          "key": "0/3/1/0/0",
+          "tag": "article",
+          "id": "post-5",
+          "cls": "page",
+          "rect": {
+           "x": 16,
+           "y": 122,
+           "w": 343,
+           "h": 168
+          },
+          "s": {
+           "display": "block",
+           "textAlign": "start",
+           "fontSize": "16px",
+           "fontWeight": "400",
+           "fontFamily": "monospace",
+           "lineHeight": "24px",
+           "color": "rgb(51, 51, 51)"
+          },
+          "kids": [
+           {
+            "key": "0/3/1/0/0/0",
+            "tag": "div",
+            "cls": "entry-content",
+            "rect": {
+             "x": 16,
+             "y": 122,
+             "w": 343,
+             "h": 168
+            },
+            "s": {
+             "display": "block",
+             "textAlign": "start",
+             "fontSize": "16px",
+             "fontWeight": "400",
+             "fontFamily": "monospace",
+             "lineHeight": "24px",
+             "color": "rgb(51, 51, 51)"
+            },
+            "marks": [
+             {
+              "at": 0,
+              "mark": "content"
+             },
+             {
+              "at": 3,
+              "mark": "/content"
+             }
+            ],
+            "kids": [
+             {
+              "key": "0/3/1/0/0/0/0",
+              "tag": "h2",
+              "rect": {
+               "x": 16,
+               "y": 122,
+               "w": 343,
+               "h": 40
+              },
+              "s": {
+               "display": "block",
+               "textAlign": "center",
+               "fontSize": "28px",
+               "fontWeight": "700",
+               "fontFamily": "monospace",
+               "lineHeight": "40px",
+               "color": "rgb(51, 51, 51)"
+              },
+              "text": "ようこそ"
+             },
+             {
+              "key": "0/3/1/0/0/0/1",
+              "tag": "p",
+              "rect": {
+               "x": 16,
+               "y": 178,
+               "w": 343,
+               "h": 48
+              },
+              "s": {
+               "display": "block",
+               "textAlign": "center",
+               "marginTop": "16px",
+               "fontSize": "16px",
+               "fontWeight": "400",
+               "fontFamily": "monospace",
+               "lineHeight": "24px",
+               "color": "rgb(51, 51, 51)"
+              },
+              "text": "合成の商店は、町の小さなお店です。"
+             },
+             {
+              "key": "0/3/1/0/0/0/2",
+              "tag": "p",
+              "rect": {
+               "x": 16,
+               "y": 242,
+               "w": 343,
+               "h": 48
+              },
+              "s": {
+               "display": "block",
+               "textAlign": "center",
+               "marginTop": "16px",
+               "fontSize": "16px",
+               "fontWeight": "400",
+               "fontFamily": "monospace",
+               "lineHeight": "24px",
+               "color": "rgb(51, 51, 51)"
+              },
+              "kids": [
+               {
+                "key": "0/3/1/0/0/0/2/0",
+                "tag": "a",
+                "cls": "button",
+                "attrs": {
+                 "href": "https://site.test/contact/"
+                },
+                "rect": {
+                 "x": 107.5,
+                 "y": 242,
+                 "w": 160,
+                 "h": 48
+                },
+                "s": {
+                 "display": "inline-block",
+                 "textAlign": "center",
+                 "paddingTop": "12px",
+                 "paddingRight": "24px",
+                 "paddingBottom": "12px",
+                 "paddingLeft": "24px",
+                 "fontSize": "16px",
+                 "fontWeight": "400",
+                 "fontFamily": "monospace",
+                 "lineHeight": "24px",
+                 "color": "rgb(255, 255, 255)",
+                 "backgroundColor": "rgb(192, 57, 43)",
+                 "borderRadius": "4px"
+                },
+                "text": "お問い合わせ"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "key": "0/3/1/1",
+        "tag": "aside",
+        "id": "secondary",
+        "cls": "widget-area",
+        "attrs": {
+         "aria-label": "サイドバー"
+        },
+        "rect": {
+         "x": 16,
+         "y": 314,
+         "w": 343,
+         "h": 264
+        },
+        "s": {
+         "display": "block",
+         "textAlign": "start",
+         "marginTop": "24px",
+         "fontSize": "16px",
+         "fontWeight": "400",
+         "fontFamily": "monospace",
+         "lineHeight": "24px",
+         "color": "rgb(51, 51, 51)"
+        },
+        "marks": [
+         {
+          "at": 0,
+          "mark": "sidebar sidebar-1"
+         },
+         {
+          "at": 0,
+          "mark": "widget text-2"
+         },
+         {
+          "at": 1,
+          "mark": "/widget"
+         },
+         {
+          "at": 1,
+          "mark": "widget recent-posts-2"
+         },
+         {
+          "at": 2,
+          "mark": "/widget"
+         },
+         {
+          "at": 2,
+          "mark": "/sidebar"
+         }
+        ],
+        "kids": [
+         {
+          "key": "0/3/1/1/0",
+          "tag": "section",
+          "id": "text-2",
+          "cls": "widget widget_text",
+          "rect": {
+           "x": 16,
+           "y": 314,
+           "w": 343,
+           "h": 120
+          },
+          "s": {
+           "display": "block",
+           "textAlign": "start",
+           "marginBottom": "24px",
+           "paddingTop": "16px",
+           "paddingRight": "16px",
+           "paddingBottom": "16px",
+           "paddingLeft": "16px",
+           "fontSize": "16px",
+           "fontWeight": "400",
+           "fontFamily": "monospace",
+           "lineHeight": "24px",
+           "color": "rgb(51, 51, 51)",
+           "backgroundColor": "rgb(255, 255, 255)",
+           "borderRadius": "4px"
+          },
+          "kids": [
+           {
+            "key": "0/3/1/1/0/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 32,
+             "y": 330,
+             "w": 311,
+             "h": 28
+            },
+            "s": {
+             "display": "block",
+             "textAlign": "start",
+             "paddingLeft": "8px",
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "fontFamily": "monospace",
+             "lineHeight": "28px",
+             "color": "rgb(51, 51, 51)",
+             "borderLeftWidth": "4px",
+             "borderLeftColor": "rgb(192, 57, 43)"
+            },
+            "text": "お知らせ"
+           },
+           {
+            "key": "0/3/1/1/0/1",
+            "tag": "div",
+            "cls": "textwidget",
+            "rect": {
+             "x": 32,
+             "y": 358,
+             "w": 311,
+             "h": 24
+            },
+            "s": {
+             "display": "block",
+             "textAlign": "start",
+             "fontSize": "16px",
+             "fontWeight": "400",
+             "fontFamily": "monospace",
+             "lineHeight": "24px",
+             "color": "rgb(51, 51, 51)"
+            },
+            "kids": [
+             {
+              "key": "0/3/1/1/0/1/0",
+              "tag": "p",
+              "cls": "t",
+              "rect": {
+               "x": 32,
+               "y": 358,
+               "w": 311,
+               "h": 24
+              },
+              "s": {
+               "display": "block",
+               "textAlign": "start",
+               "fontSize": "16px",
+               "fontWeight": "400",
+               "fontFamily": "monospace",
+               "lineHeight": "24px",
+               "color": "rgb(51, 51, 51)"
+              },
+              "text": "年末は休みます。"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "key": "0/3/1/1/1",
+          "tag": "section",
+          "id": "recent-posts-2",
+          "cls": "widget widget_recent_entries",
+          "rect": {
+           "x": 16,
+           "y": 458,
+           "w": 343,
+           "h": 120
+          },
+          "s": {
+           "display": "block",
+           "textAlign": "start",
+           "marginBottom": "24px",
+           "paddingTop": "16px",
+           "paddingRight": "16px",
+           "paddingBottom": "16px",
+           "paddingLeft": "16px",
+           "fontSize": "16px",
+           "fontWeight": "400",
+           "fontFamily": "monospace",
+           "lineHeight": "24px",
+           "color": "rgb(51, 51, 51)",
+           "backgroundColor": "rgb(255, 255, 255)",
+           "borderRadius": "4px"
+          },
+          "kids": [
+           {
+            "key": "0/3/1/1/1/0",
+            "tag": "h2",
+            "cls": "widget-title",
+            "rect": {
+             "x": 32,
+             "y": 474,
+             "w": 311,
+             "h": 28
+            },
+            "s": {
+             "display": "block",
+             "textAlign": "start",
+             "paddingLeft": "8px",
+             "fontSize": "18px",
+             "fontWeight": "700",
+             "fontFamily": "monospace",
+             "lineHeight": "28px",
+             "color": "rgb(51, 51, 51)",
+             "borderLeftWidth": "4px",
+             "borderLeftColor": "rgb(192, 57, 43)"
+            },
+            "text": "最近の投稿"
+           },
+           {
+            "key": "0/3/1/1/1/1",
+            "tag": "ul",
+            "rect": {
+             "x": 32,
+             "y": 510,
+             "w": 311,
+             "h": 48
+            },
+            "s": {
+             "display": "block",
+             "textAlign": "start",
+             "marginTop": "8px",
+             "fontSize": "16px",
+             "fontWeight": "400",
+             "fontFamily": "monospace",
+             "lineHeight": "24px",
+             "color": "rgb(51, 51, 51)"
+            },
+            "kids": [
+             {
+              "key": "0/3/1/1/1/1/0",
+              "tag": "li",
+              "rect": {
+               "x": 32,
+               "y": 510,
+               "w": 311,
+               "h": 24
+              },
+              "s": {
+               "display": "list-item",
+               "textAlign": "start",
+               "fontSize": "16px",
+               "fontWeight": "400",
+               "fontFamily": "monospace",
+               "lineHeight": "24px",
+               "color": "rgb(51, 51, 51)"
+              },
+              "kids": [
+               {
+                "key": "0/3/1/1/1/1/0/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://site.test/2026/12/second/"
+                },
+                "rect": {
+                 "x": 32,
+                 "y": 510,
+                 "w": 200,
+                 "h": 24
+                },
+                "s": {
+                 "display": "block",
+                 "textAlign": "start",
+                 "fontSize": "16px",
+                 "fontWeight": "400",
+                 "fontFamily": "monospace",
+                 "lineHeight": "24px",
+                 "color": "rgb(192, 57, 43)"
+                },
+                "text": "2 つ目の記事"
+               }
+              ]
+             },
+             {
+              "key": "0/3/1/1/1/1/1",
+              "tag": "li",
+              "rect": {
+               "x": 32,
+               "y": 534,
+               "w": 311,
+               "h": 24
+              },
+              "s": {
+               "display": "list-item",
+               "textAlign": "start",
+               "fontSize": "16px",
+               "fontWeight": "400",
+               "fontFamily": "monospace",
+               "lineHeight": "24px",
+               "color": "rgb(51, 51, 51)"
+              },
+              "kids": [
+               {
+                "key": "0/3/1/1/1/1/1/0",
+                "tag": "a",
+                "attrs": {
+                 "href": "https://site.test/2026/12/hello/"
+                },
+                "rect": {
+                 "x": 32,
+                 "y": 534,
+                 "w": 200,
+                 "h": 24
+                },
+                "s": {
+                 "display": "block",
+                 "textAlign": "start",
+                 "fontSize": "16px",
+                 "fontWeight": "400",
+                 "fontFamily": "monospace",
+                 "lineHeight": "24px",
+                 "color": "rgb(192, 57, 43)"
+                },
+                "text": "はじめての記事"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "key": "0/3/2",
+      "tag": "footer",
+      "id": "colophon",
+      "cls": "site-footer",
+      "rect": {
+       "x": 0,
+       "y": 626,
+       "w": 375,
+       "h": 120
+      },
+      "s": {
+       "display": "block",
+       "textAlign": "start",
+       "paddingTop": "48px",
+       "paddingBottom": "16px",
+       "fontSize": "16px",
+       "fontWeight": "400",
+       "fontFamily": "monospace",
+       "lineHeight": "24px",
+       "color": "rgb(236, 240, 241)",
+       "backgroundColor": "rgb(44, 62, 80)"
+      },
+      "kids": [
+       {
+        "key": "0/3/2/0",
+        "tag": "div",
+        "cls": "wrap",
+        "rect": {
+         "x": 16,
+         "y": 674,
+         "w": 343,
+         "h": 20
+        },
+        "s": {
+         "display": "block",
+         "textAlign": "start",
+         "marginRight": "16px",
+         "marginLeft": "16px",
+         "maxWidth": "1100px",
+         "fontSize": "16px",
+         "fontWeight": "400",
+         "fontFamily": "monospace",
+         "lineHeight": "24px",
+         "color": "rgb(236, 240, 241)"
+        },
+        "kids": [
+         {
+          "key": "0/3/2/0/0",
+          "tag": "div",
+          "cls": "site-info",
+          "rect": {
+           "x": 16,
+           "y": 674,
+           "w": 343,
+           "h": 20
+          },
+          "s": {
+           "display": "block",
+           "position": "relative",
+           "textAlign": "center",
+           "fontSize": "12px",
+           "fontWeight": "400",
+           "fontFamily": "monospace",
+           "lineHeight": "20px",
+           "color": "rgb(236, 240, 241)"
+          },
+          "text": "© 合成の商店。Powered by .",
+          "texts": [
+           {
+            "at": 0,
+            "text": "© 合成の商店。Powered by "
+           },
+           {
+            "at": 1,
+            "text": "."
+           }
+          ],
+          "kids": [
+           {
+            "key": "0/3/2/0/0/0",
+            "tag": "a",
+            "attrs": {
+             "href": "https://wordpress.org/"
+            },
+            "rect": {
+             "x": 216,
+             "y": 674,
+             "w": 80,
+             "h": 20
+            },
+            "s": {
+             "display": "block",
+             "position": "absolute",
+             "textAlign": "center",
+             "fontSize": "12px",
+             "fontWeight": "400",
+             "fontFamily": "monospace",
+             "lineHeight": "20px",
+             "color": "rgb(192, 57, 43)"
+            },
+            "text": "WordPress"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
