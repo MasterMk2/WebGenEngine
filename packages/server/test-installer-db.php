@@ -296,7 +296,8 @@ $wrong = [
     'db-name' => [['name' => ''], ['name' => 'a;b'], ['name' => 'a`b']],
     'db-user' => [['user' => ''], ['user' => "a'b"], ['user' => 'a b']],
     'db-password' => [['password' => '']],
-    'db-prefix' => [['prefix' => 'WGE_'], ['prefix' => 'wge'], ['prefix' => '1wge_'], ['prefix' => 'abcdefghijklm_']],
+    // (wgck…: the update's self-check's throwaway prefixes, never a site's; the review of the layer, low 7)
+    'db-prefix' => [['prefix' => 'WGE_'], ['prefix' => 'wge'], ['prefix' => '1wge_'], ['prefix' => 'abcdefghijklm_'], ['prefix' => 'wgck_'], ['prefix' => 'wgck0123abcd_']],
 ];
 foreach ($wrong as $reason => $cases) {
     foreach ($cases as $case) {

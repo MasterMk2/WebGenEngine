@@ -220,6 +220,55 @@ foreach ($errors as $what => [$error, $number]) {
 check($numbers === ['a connection\'s' => [2002, 2002, 2002], 'the driver\'s' => [1205, 1205, 1205], 'a statement\'s' => [2006, 2006, 2006], 'none' => [0, 0, 0]], 'the error\'s number, one way: ' . json_encode($numbers));
 $numberSource = (string) file_get_contents(__DIR__ . '/MysqlDb.php');
 check(substr_count($numberSource, '\d{4}') === 1, 'MysqlDb.php reads an error\'s number out of its words in one place (errorNumberIn)');
+
+// The independent review of the layer (2026-12-12; low 1 to 7, its PoC rewrite-cases.php): the layer's
+// edges, without a server.
+$edge = static function (string $sql): string {
+    try {
+        return MysqlSql::statement($sql, 'pfx_')[0];
+    } catch (\Throwable) {
+        return 'refused';
+    }
+};
+// 1. Every table of a FROM's list prefixed, the second after a comma too (it was left: page_meta).
+check($edge('SELECT pages.id FROM pages, page_meta WHERE pages.id = page_meta.id') === 'SELECT pfx_pages.id FROM pfx_pages, pfx_page_meta WHERE pfx_pages.id = pfx_page_meta.id'
+    && $edge('SELECT p.id FROM pages p, page_meta AS m, terms WHERE p.id = m.id') === 'SELECT p.id FROM pfx_pages p, pfx_page_meta AS m, pfx_terms WHERE p.id = m.id'
+    && $edge('SELECT id FROM pages WHERE id IN (1, 2) ORDER BY id, at') === 'SELECT id FROM pfx_pages WHERE id IN (1, 2) ORDER BY id, at', 'low 1: a FROM of tables by commas: each prefixed (and no list after it taken for tables): ' . $edge('SELECT pages.id FROM pages, page_meta WHERE pages.id = page_meta.id'));
+// 2. Strings read as MySQL will read them: a backslash is a character there too (NO_BACKSLASH_ESCAPES),
+//    as in SQLite and in the layer's own reading ('' alone escapes a quote).
+check(str_contains(MysqlSql::SQL_MODE, 'NO_BACKSLASH_ESCAPES') && $edge("SELECT id FROM pages WHERE id = 'x\\' AND id IN (SELECT id FROM deleted_pages)") === "SELECT id FROM pfx_pages WHERE id = 'x\\' AND id IN (SELECT id FROM pfx_deleted_pages)", 'low 2: MySQL reads a backslash in a string as SQLite and the layer do (NO_BACKSLASH_ESCAPES in the session\'s sql_mode)');
+// 3. One statement to a string: a ";" before another statement is refused (one at the end, or in a string, is not).
+check($edge('DELETE FROM pages; DROP TABLE users') === 'refused' && $edge('SAVEPOINT a; DROP TABLE users') === 'refused' && $edge('SELECT 1 FROM pages; ') !== 'refused' && $edge("SELECT 1 FROM pages WHERE id = 'a;b'") !== 'refused', 'low 3: a second statement in the same string is refused, before anything is sent');
+// 4, 5. What every connection is opened with (MysqlDb::connectOptions, by name; options() as PDO's
+//    attributes): connecting bounded, each read bounded, one statement a string; TLS where settings.php asks.
+$connect = static fn (array $settings): mixed => method_exists(MysqlDb::class, 'connectOptions') ? MysqlDb::connectOptions($settings) : null;
+$plain = $connect($good);
+check(is_array($plain) && defined(MysqlDb::class . '::CONNECT_SECONDS') && defined(MysqlDb::class . '::READ_SECONDS') && $plain['timeout'] === constant(MysqlDb::class . '::CONNECT_SECONDS') && constant(MysqlDb::class . '::READ_SECONDS') >= 60
+    && $plain['multiStatements'] === false && array_key_exists('sslCa', $plain) && $plain['sslCa'] === null, 'low 4: connecting and each read bounded, one statement a string: ' . json_encode($plain));
+$tls = ['ssl' => ['ca' => '/etc/ssl/certs/ca-certificates.crt', 'verify' => true]] + $good;
+$withTls = $connect($tls);
+check(MysqlDb::problem($tls) === null && is_array($withTls) && $withTls['sslCa'] === '/etc/ssl/certs/ca-certificates.crt' && $withTls['sslVerify'] === true, 'low 5: TLS: settings.php\'s database may name a CA, the server\'s certificate checked against it');
+foreach (['not a list' => 'yes', 'a key it does not know' => ['ca' => '/x.pem', 'cert' => '/y.pem'], 'no CA' => ['verify' => true], 'a CA not a path' => ['ca' => ''], 'verify not true or false' => ['ca' => '/x.pem', 'verify' => 'yes']] as $what => $ssl) {
+    check(is_string(MysqlDb::problem(['ssl' => $ssl] + $good)), "low 5: TLS settings refused: {$what}");
+}
+// 6. What goes into a record (cron's report, the update's history, an import's reason): a server's
+//    error by its number alone, never its words (they name the user and the host); SQLite's as they are.
+$shown = static fn (string $words): string => method_exists(Db::class, 'errorShown') ? Db::errorShown($words) : $words;
+check($shown("SQLSTATE[HY000] [1045] Access denied for user 'wge_user'@'db.example.com' (using password: YES)") === 'the database refused it (error 1045)'
+    && $shown("SQLSTATE[42000]: Syntax error or access violation: 1142 SELECT command denied to user 'wge_user'@'web.example.com' for table 'wge_pages'") === 'the database refused it (error 1142)'
+    && $shown('SQLSTATE[HY000]: General error: 5 database is locked') === 'SQLSTATE[HY000]: General error: 5 database is locked', 'low 6: a server\'s error said by its number alone, never the user nor the host; SQLite\'s words kept');
+// … and every record an error's words go into says them so: cron's report (the update's, the rewrite's,
+// publishing's and the backups'), an import's or export's reason.
+$recorded = [
+    'Updates.php' => "'error' => Db::errorShown(\$e->getMessage())",
+    'standalone-entry.php' => "'error' => Db::errorShown(\$e->getMessage())",
+    'Cron.php' => "'publish: ' . Db::errorShown(\$e->getMessage())",
+    'Backups.php' => 'Db::errorShown(self::firstLine($e))',
+];
+$notSo = array_keys(array_filter($recorded, static fn (string $line, string $file): bool => !str_contains((string) file_get_contents(__DIR__ . '/' . $file), $line), ARRAY_FILTER_USE_BOTH));
+check($notSo === [] && !str_contains((string) file_get_contents(__DIR__ . '/Cron.php'), "'backups: ' . \$e->getMessage()") && !str_contains((string) file_get_contents(__DIR__ . '/Backups.php'), "' . self::firstLine(\$e) . '"), 'low 6: the records take an error\'s words through Db::errorShown: ' . json_encode($notSo));
+// 7. A prefix of the throwaway ones' form (wgck…, an update's self-check) is never the site's own.
+check(is_string(MysqlDb::problem(['prefix' => 'wgck_'] + $good)) && is_string(MysqlDb::problem(['prefix' => 'wgck0123abcd_'] + $good)) && MysqlDb::problem(['prefix' => 'wgc_'] + $good) === null, 'low 7: a site\'s prefix starting as the self-check\'s throwaway ones (wgck) is refused');
 foreach ([
     'not an array' => 'mysql://example',
     'a key it does not know' => $good + ['charset' => 'utf8'],
@@ -849,6 +898,29 @@ if (!is_string($given) || $given === '') {
     foreach ($prefixTables($sourcePrefix) as $name) {
         $raw->exec('DROP TABLE `' . $name . '`');
     }
+
+    // The review of the layer (low 2 to 4) on this server: a backslash is a character in a string
+    // (NO_BACKSLASH_ESCAPES), and PDO::quote writes a quote as SQLite does; one statement a string;
+    // each read of the site's connection bounded (a server that takes the connection and says nothing).
+    $backslash = thrown(static fn () => $db->query("SELECT 'x\\' AS v")->fetchColumn());
+    $odd = "a'b\\c\\";
+    check($backslash === null && $db->query("SELECT 'x\\' AS v")->fetchColumn() === 'x\\' && $db->quote($odd) === "'a''b\\c\\'" && $db->query('SELECT ' . $db->quote($odd) . ' AS v')->fetchColumn() === $odd, 'low 2: a backslash is a character in a string, as in SQLite; quote() doubles the quote: ' . json_encode([$backslash, $db->quote($odd)]));
+    $opened = (new \ReflectionMethod(MysqlDb::class, 'options'))->invoke(null, $settings);
+    check(($opened[PDO::MYSQL_ATTR_MULTI_STATEMENTS] ?? null) === false && ($opened[PDO::ATTR_TIMEOUT] ?? null) === MysqlDb::CONNECT_SECONDS, 'low 3, 4: the connection takes one statement a string, and connecting is bounded');
+    $silentPort = (static function (): int {
+        $s = stream_socket_server('tcp://127.0.0.1:0');
+        $port = (int) substr((string) strrchr((string) stream_socket_get_name($s, false), ':'), 1);
+        fclose($s);
+        return $port;
+    })();
+    $silent = proc_open([PHP_BINARY, '-r', '$s = stream_socket_server("tcp://127.0.0.1:' . $silentPort . '"); while ($c = @stream_socket_accept($s, 120)) { sleep(60); fclose($c); }'], [], $pipes);
+    usleep(300_000);
+    $started = microtime(true);
+    $silentSaid = thrown(static fn () => new MysqlDb(['host' => '127.0.0.1', 'port' => $silentPort] + $settings, 3));
+    $took = microtime(true) - $started;
+    proc_terminate($silent);
+    proc_close($silent);
+    check($silentSaid !== null && $took < 20 && ini_get('mysqlnd.net_read_timeout') !== '3', 'low 4: a server that says nothing: the site\'s connection gives up within its bound (' . round($took, 1) . ' s), and the bound is put back after');
 
     // Away with this run's tables.
     $other = null;
