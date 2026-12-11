@@ -737,6 +737,8 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
   const menus = isObject(input.menus) ? input.menus : null;
   const widgets = isObject(input.widgets) ? input.widgets : null;
   const home = site?.home ?? input.manifest?.site?.url ?? null;
+  // WordPress's front page when it is a page: its title (the top page's text holds it as its first heading 1).
+  const frontTitle = site?.front?.show === 'page' && typeof site.front.page?.title === 'string' ? cleanWords(site.front.page.title) : '';
   const writer = makeWriter(schema);
   const { E } = writer;
   const templates = createTemplates(schema);
@@ -1820,6 +1822,10 @@ export function inferClassicTheme(data, { schema, defaults, current = defaults, 
         if (navish(n, PAGINATION)) return roleMap.set(n, { type: 'report', code: 'pagination', title: 'ページ送り', why: 'WebGenEngine の記事一覧は、1 ページに全部の記事を表示します', next: '' });
       } else if (kind === 'page' && n.tag === 'h1' && first('title')) {
         // A page's title is the first heading of its own text in WGE (wp-import.md §2.4).
+        return roleMap.set(n, { type: 'part', part: 'Content', dup: true });
+      } else if (kind === 'front' && n.tag === 'h1' && frontTitle !== '' && cleanWords(textOf(n)) === frontTitle && first('title')) {
+        // So is the top page's, when WordPress's front page is a page: the top page's text is that page's
+        // (the import of the posts and pages), its title its first heading 1 (§3.12, 2). Not written again.
         return roleMap.set(n, { type: 'part', part: 'Content', dup: true });
       }
       n.kids.forEach(visit);
