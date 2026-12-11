@@ -399,6 +399,14 @@ foreach ($got['sites'] ?? [] as $s) {
 check(($got['proven'] ?? null) === true && ($got['base'] ?? '') === '/srv/wge' && $siteChoice !== null && ($got['siteDefault'] ?? null) === null && ($got['siteInFolder'] ?? null) === false
     && ($got['progress']['stage'] ?? '') === 'site', 'E: through the FTP check: the site\'s folder offered (e/public_html), the editor at the root of its host: ' . json_encode($got, JSON_UNESCAPED_UNICODE));
 check(!in_array('e/cms', array_column($got['sites'] ?? [], 'label'), true) && !in_array('e/ro', array_column($got['sites'] ?? [], 'label'), true), 'E: the editor\'s own folder and one PHP may not write are not offered');
+// The database (docs/design/mysql.md §4.1): MySQL is offered only where the kit's entry takes it (the
+// one switch, Db::NOT_YET; test-installer-db.php has the rest); chosen all the same, it is refused.
+$entryTakes = !str_contains((string) file_get_contents(__DIR__ . '/PageStore.php'), 'const NOT_YET');
+check(($got['mysql']['ready'] ?? null) === $entryTakes, 'E: MySQL offered only as the entry takes it: ' . json_encode($got['mysql'] ?? null));
+if (!$entryTakes) {
+    [$status, $gotDb] = step($urlE, ['do' => 'site', 'editorUrl' => "{$e}/", 'siteUrl' => "{$siteE}/", 'site' => ['id' => $siteChoice], 'database' => 'mysql'], $browserE);
+    check($status === 409 && ($gotDb['reason'] ?? '') === 'db-not-yet' && glob('/srv/wge/e/wge-*') === [], "E: MySQL chosen all the same is refused, nothing made ({$status} " . ($gotDb['reason'] ?? '') . ')');
+}
 
 // A host that is not this computer: the cookie only over https and for this host alone (__Host-),
 // and an editor's address of http:// is refused even to the one through the FTP check.
