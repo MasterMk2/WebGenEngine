@@ -22,7 +22,8 @@
 # WGE_TEST_PART runs one part after the install, so that a run fits in a time limit (timeout 600): export
 # (the export through the screen, WGE's checks, the temporary files) or cleanup (the clean-up phase). Unset,
 # both. A part's data is in wp-exporter-test/<mode>-<part>/. Stopped by a signal (timeout), it still removes
-# its containers.
+# its containers. wge: only the export WGE's import is tried with (e2e.py --phase wge, then wge-import.sh
+# on its out/export.zip), with the requests' times and memory (the large site's, with more posts).
 #
 # What it needs, fetched beforehand (never into Git): the Docker images wordpress:php8.3-apache,
 # wordpress:cli (only its WP-CLI is used), php:7.4, mariadb:11, php:8.3-apache; and, unpacked under
@@ -47,8 +48,8 @@ ROOT=$(cd "$HERE/../../.." && pwd)
 DL="$ROOT/packages/server/data/wp-exporter-downloads"
 PART="${WGE_TEST_PART:-}"
 case "$PART" in
-	'' | export | cleanup) ;;
-	*) echo "WGE_TEST_PART: export or cleanup"; exit 2 ;;
+	'' | export | cleanup | wge) ;;
+	*) echo "WGE_TEST_PART: export, cleanup or wge"; exit 2 ;;
 esac
 DATA="$ROOT/packages/server/data/wp-exporter-test/$MODE${PART:+-$PART}"
 PLUGIN="${WGE_TEST_PLUGIN:-$ROOT/packages/wp-exporter}"
@@ -88,23 +89,26 @@ printf '{"user":"admin","password":"%s","editorPassword":"%s","exporterPassword"
 chmod 600 "$DATA/secrets.json"
 
 [ "$PLUGIN" = "$ROOT/packages/wp-exporter" ] || echo "== the plugin tested: $PLUGIN (with the tests of $HERE)"
-echo "== $MODE: the temporary folder without WordPress (test-job.php)"
 IMG=php:8.3-apache
 [ "$MODE" = min ] && IMG=php:7.4
-if docker run --rm --pull never -v "$PLUGIN:/p:ro" -v "$HERE:/p/tests:ro" "$IMG" php -d error_reporting=-1 -d display_errors=1 /p/tests/test-job.php; then
-	ok "test-job.php with $IMG"
-else
-	fail "test-job.php with $IMG"
-fi
-if [ "$MODE" = latest ]; then
-	# Again without PHP's sodium functions (WordPress's sodium_compat instead) and without zlib's deflate
-	# (the zip stored).
-	if docker run --rm --pull never -v "$PLUGIN:/p:ro" -v "$HERE:/p/tests:ro" -v "$DL/wordpress-6.0/x/wordpress/wp-includes/sodium_compat:/sc:ro" \
-		-e WGE_TEST_SODIUM_COMPAT=/sc/autoload.php "$IMG" php -d error_reporting=-1 -d display_errors=1 \
-		-d disable_functions=sodium_crypto_aead_xchacha20poly1305_ietf_encrypt,sodium_crypto_aead_xchacha20poly1305_ietf_decrypt,deflate_init /p/tests/test-job.php; then
-		ok "test-job.php with $IMG, sodium_compat and no deflate"
+# (Not in the part wge: only its export is wanted there.)
+if [ "$PART" != wge ]; then
+	echo "== $MODE: the temporary folder without WordPress (test-job.php)"
+	if docker run --rm --pull never -v "$PLUGIN:/p:ro" -v "$HERE:/p/tests:ro" "$IMG" php -d error_reporting=-1 -d display_errors=1 /p/tests/test-job.php; then
+		ok "test-job.php with $IMG"
 	else
-		fail "test-job.php with $IMG, sodium_compat and no deflate"
+		fail "test-job.php with $IMG"
+	fi
+	if [ "$MODE" = latest ]; then
+		# Again without PHP's sodium functions (WordPress's sodium_compat instead) and without zlib's deflate
+		# (the zip stored).
+		if docker run --rm --pull never -v "$PLUGIN:/p:ro" -v "$HERE:/p/tests:ro" -v "$DL/wordpress-6.0/x/wordpress/wp-includes/sodium_compat:/sc:ro" \
+			-e WGE_TEST_SODIUM_COMPAT=/sc/autoload.php "$IMG" php -d error_reporting=-1 -d display_errors=1 \
+			-d disable_functions=sodium_crypto_aead_xchacha20poly1305_ietf_encrypt,sodium_crypto_aead_xchacha20poly1305_ietf_decrypt,deflate_init /p/tests/test-job.php; then
+			ok "test-job.php with $IMG, sodium_compat and no deflate"
+		else
+			fail "test-job.php with $IMG, sodium_compat and no deflate"
+		fi
 	fi
 fi
 
@@ -202,7 +206,15 @@ wpc cron event list --fields=hook --format=csv | grep -q '^wge_exporter_cleanup$
 WIN_OUT=$(wslpath -w "$DATA/out")
 E2E=$(wslpath -w "$HERE/e2e.py")
 SECRETS=$(wslpath -w "$DATA/secrets.json")
-if [ "$PART" != cleanup ]; then
+if [ "$PART" = wge ]; then
+	echo "== the export WGE's import is tried with (e2e.py --phase wge)"
+	if python.exe -B -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE" --phase wge --seed "$(wslpath -w "$DATA/seed.json")"; then
+		ok "the export of the quiet site (out/export.zip), its requests' times and memory, the originals drawn"
+	else
+		fail "e2e.py --phase wge (see $DATA/out/results-wge.json)"
+	fi
+fi
+if [ "$PART" = "" ] || [ "$PART" = export ]; then
 	echo "== the export through the screen (Playwright on Windows)"
 	if python.exe -B -P "$E2E" --base "$URL" ${ALT:+--alt "$ALT"} --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE"; then
 		ok "the export, WGE's check of the zip, the marks, who may not, what a server without .htaccess gives"
@@ -223,7 +235,7 @@ if [ "$PART" != cleanup ]; then
 	fi
 fi
 
-if [ "$PART" != export ]; then
+if [ "$PART" = "" ] || [ "$PART" = cleanup ]; then
 	echo "== the clean-up without WP-Cron, after a failure and after the tab is closed (e2e.py --phase cleanup)"
 	wpc cron event delete wge_exporter_cleanup >/dev/null 2>&1 || true
 	aged=$(wpc eval --user=editor "$NEWJOB")
@@ -238,7 +250,7 @@ if [ "$PART" != export ]; then
 	docker exec "$WP" test -d "$aged" && fail "a job of two hours ago is left after the screen was opened" || ok "opening the screen removes a job of two hours ago"
 fi
 
-if [ "$PART" != cleanup ]; then
+if [ "$PART" = "" ] || [ "$PART" = export ]; then
 	echo "== the temporary files"
 	dir=$(wpc eval --user=admin "$NEWJOB")
 	mode=$(docker exec "$WP" stat -c %a "$dir")
