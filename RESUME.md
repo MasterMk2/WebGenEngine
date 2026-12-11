@@ -713,6 +713,23 @@ main に入ったもの（#163 のあと）：#164（MySQL の PR1：両方で�
 - E3b の低 2 件とトップの続き（作成したときのままのトップに WordPress のトップページの本文を入れる。持ち主の判断を待つ案を推奨として実装）、移行用プラグインの最後の続き（`$_COOKIE` を通さない口の限界を設計書に、始まりの印を `wp_head` の最初に）
 - このあと：MySQL の PR3（表の目録。`WpImport.php` を触る ACF が入ってから）、D2c・D3c（インポートの画面の Contact Form 7・ACF の区画）、E2a を `texts` に合わせる、管理画面の英語化（最後に単独で）
 
+### 進み具合（2026-12-12 の後半）
+
+利用者「判断系は一旦お勧めで進めよう」。持ち主の判断を待っていた項目を設計書から洗い出し、推奨が書かれたものは推奨で決めた（`docs/design/owner-calls-2026-12-12.md`、#180）：推奨で決めた 67 件（うちコードの変更が要るのは 1 件＝site.md §3.2 の版の更新のあとの書き直し）、取得・公開・費用・承認が要るので引き続き聞く 11 件（うち 5 件はユーザーテスト）、推奨が書かれていない 323 件は今の動きのまま（見直すと言われるまで）。決まりはメモリの「持ち主の判断は当面推奨で進める」。
+
+main に入ったもの（#171 のあと。コードの PR はどれも CI の 10 段が通過）：
+- #169 MySQL の層（`MysqlDb.php`・`MysqlSql`、test-db、CI の `mysql` の組 4 つ）、#177 表の目録（`Schema.php`。MySQL は開くときにトランザクションの外で表を作る＝1205 が消えた）、#178 MySQL の試験の第 1・2 段（`test-db-open.php` の `TestDb`。`WGE_TEST_DATABASE` は `WGE_HOME` が無いときだけ。4 つの DB で 8 ファイル＝test-db・notfound・redirects・media・taxonomy・wp-import・standalone・test.php が通過）。入口は `Db::NOT_YET` で MySQL を断ったまま
+- #170 ACF の値の WXR への組み込み（D3b）、#175 インポートの画面の Contact Form 7（D2c。`POST /api/inquiries/notify/add`）、#179 同じく ACF（D3c。`POST /api/types` の dryRun の `dataPages`、確認のチェック、選択肢の言葉）。これで「WordPress からインポート」の画面がテーマの見た目・レイアウト・Contact Form 7・ACF までそろった
+- #172 従来型テーマの言葉の直しと「作成したときのままのトップ」（`WpImport::topAsMade()`）、#173 移行用プラグインの最後の続き、#176 JSON の本文をデコードの前に数える（`Api::jsonFits`、413）
+- #181 記事の題名の見出し 1（classic-theme-import.md §8.3 の 2 の残り）：記事のレイアウトが公開中のときだけ、新しい記事のひな形と WXR のインポートの記事が見出し 1 を書かない。決まった枠は、先頭に見出し 1 が無く、移した記録があるか本文に見出し 1 が 1 つも無い記事に題名を書く。**公開ページの見え方が変わる**：レイアウトの無いサイトで本文に見出し 1 が 1 つも無い記事は、次の書き直しから枠の日付の上に題名が出る（前はどこにも出ていなかった）
+- #174（サイトの設定の Google タグ マネージャー）は、このセッションの外でマージされた（利用者に確かめたが返事はまだ）
+
+動いているもの・PR（この時点）：
+- #182 版の更新のあとに全ページを書き直す（下書き。owner-calls の唯一のコードの項目と、classic-theme-import.md §8.3 の 6 の cron で分ける書き直し）：データのフォルダの `rewrite.json`（`Rewrites`）の `writtenBy` と動いている版が違えば、試用中でない cron の回で全ページの書き直しを始める（1 回 20 秒・memory_limit の 6 割まで、25 単位ごとに錠を取って続きから）。範囲は絞らない（ページ 1,000 と記事 300 で 26 秒）。記事の公開の要求では 3 秒まで書き、残りは cron に預ける。作業コピー `WebGenEngine-parts-plugins`、ブランチ `feat/rebuild-after-update-20261212`。#157 のレビュー担当が独立の安全性レビュー中（作業コピー `WebGenEngine-review-pp`）
+- MySQL の続き（作業コピー `WebGenEngine-mysql`、ブランチ `feat/mysql-backups-20261212`）：test-forms・test-operations を MySQL の組に（`PRAGMA query_only`、`||` の連結）、バックアップを DB に依らない形（表ごとの JSON Lines）に、`--db-export`／`--db-import`。このあとインストーラーの段（§6 の 7）、MySQL の層の独立の安全性レビュー、`Db::NOT_YET` を外すかの判断
+- E2a を `texts` に合わせる（作業コピー `WebGenEngine-classic-ui`、ブランチ `feat/classic-texts-20261212`）：推定の核が子のあいだの文字を `texts` の位置どおりに並べる（フッターの「© 2026 <a>…</a>. Powered by <a>…</a>」の順）
+- このあと：docs/requirements.md の R5 の表を分ける（小）、管理画面の英語化（最後に単独で）
+
 ## 次の一手
 
 2026-12-02 に、利用者の選択で次の 4 つを並べて進め、主担当がレビューと統合をして 1 本ずつ main に入れた：2 段階認証（#52）→ 承認フロー（#53）→ 予約投稿とバックアップ（#54）→ お問い合わせフォーム（#55）。2 段階認証とフォームの受け口は、別のエージェントの独立のセキュリティレビューを通した。
