@@ -5,8 +5,8 @@
 // unserialize() would make objects of it. Here only arrays, strings, integers, floats, booleans and
 // null are read; objects in every form (O, C, E), references (r, R), the escaped string (S) and
 // anything else are refused. The text is read once from the front and checked as it goes: its size,
-// how deep its arrays go and how many elements they hold in all (each array's count checked against
-// what is left before anything in it is read), each string's length in bytes against its closing
+// how deep its arrays go and how many elements they hold, each and in all (each array's count checked
+// against both before anything in it is read), each string's length in bytes against its closing
 // quote, each number's form, the keys (an integer or a string, none twice), nothing after the value.
 // A value read here is the one unserialize($text, ['allowed_classes' => false]) gives; a text is
 // refused with a reason, never with an exception or a warning. Nothing here touches a file or the
@@ -35,6 +35,11 @@ final class PhpSerialized
         'depth' => 16,
         // The elements of all its arrays together.
         'elements' => 10_000,
+        // The elements of one array. Putting a key in PHP's hash table walks the keys already there
+        // that fall in the same place (integers a multiple of the table's size apart, strings of one
+        // hash such as "Ez" and "FY"), so one array of n such keys costs n * n / 2 steps: kept to
+        // 1,000, a key costs 1,000 steps at most (wp-plugin-data.md §9.6.1, decisions 9 and 11).
+        'array' => 1_000,
     ];
 
     /**
@@ -102,7 +107,9 @@ final class PhpSerialized
                 return false;
             }
         } else {
-            // A semicolon or a brace somewhere, neither of them too near the start.
+            // A semicolon or a brace somewhere, neither of them too near the start. (The two places are
+            // WordPress's rule as it is written: what passes the checks below has neither there anyway,
+            // so only "somewhere" decides.)
             $semicolon = strpos($data, ';');
             $brace = strpos($data, '}');
             if (($semicolon === false && $brace === false) || ($semicolon !== false && $semicolon < 3) || ($brace !== false && $brace < 4)) {
@@ -336,7 +343,7 @@ final class PhpSerialized
         $this->at++;
         $this->expect(':');
         $count = $this->count('too-many');
-        if ($count > self::LIMITS['elements'] - $this->elements) {
+        if ($count > self::LIMITS['array'] || $count > self::LIMITS['elements'] - $this->elements) {
             $this->refuse('too-many', $start);
         }
         $this->elements += $count;
@@ -346,10 +353,12 @@ final class PhpSerialized
         for ($i = 0; $i < $count; $i++) {
             $keyAt = $this->at;
             $key = $this->key();
-            if (array_key_exists($key, $array)) {
+            $array[$key] = $this->value($depth);
+            // A key already there is written over, and the array does not grow: one look in the hash
+            // table for each element, not two.
+            if (count($array) !== $i + 1) {
                 $this->refuse('duplicate-key', $keyAt);
             }
-            $array[$key] = $this->value($depth);
         }
         $this->expect('}', 'bad-length');
         return $array;
