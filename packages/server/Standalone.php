@@ -534,7 +534,12 @@ final class Standalone
         } elseif ($need !== 'open' && $need !== 'signed-in' && !in_array($need, $account['can'], true)) {
             $reply = self::json(403, ['ok' => false, 'reason' => 'forbidden', 'need' => $need, 'message' => self::MESSAGES[$need]]);
         } else {
-            $reply = $this->answer($method, $target, $body, $headers, $token, $account);
+            try {
+                $reply = $this->answer($method, $target, $body, $headers, $token, $account);
+            } catch (BodyTooLarge) {
+                // A body input() does not decode (it would take far more than its bytes): as the save API says one.
+                $reply = self::failed('too-large', 413);
+            }
         }
         // A session that is over is forgotten by the browser too.
         if ($token !== null && $account === null && !isset($reply[1]['Set-Cookie'])) {
@@ -760,7 +765,12 @@ final class Standalone
             // A page given a path an old address had: that address's line goes before the page is published
             // there. Only where old addresses are kept: else nothing of the block changes here, as before.
             if ($status === 200 && ($this->api->redirects()?->exists() ?? false) && preg_match('#^/api/pages/[a-z0-9-]+/(load|meta)$#D', $target, $m) === 1) {
-                $input = self::input($body);
+                try {
+                    $input = self::input($body);
+                } catch (BodyTooLarge) {
+                    // Saved already (the save API decoded the same body): not refused here; the block written as for a path.
+                    $input = ['path' => '', 'meta' => ['path' => '']];
+                }
                 if (is_string($m[1] === 'meta' ? ($input['path'] ?? null) : ($input['meta']['path'] ?? null))) {
                     $this->siteBlock();
                 }
@@ -1252,8 +1262,15 @@ final class Standalone
         return $values === [] ? null : implode('.', $values);
     }
 
+    /**
+     * The body as JSON, or null. One that would decode to far more than its bytes (some 60 times them,
+     * within post_max_size; Api::jsonFits) is not decoded: BodyTooLarge, handle() answers 413.
+     */
     private static function input(string $body): ?array
     {
+        if (!Api::jsonFits($body)) {
+            throw new BodyTooLarge();
+        }
         $input = json_decode($body, true);
         return is_array($input) ? $input : null;
     }
@@ -1307,4 +1324,9 @@ final class Standalone
             }
         }
     }
+}
+
+/** A body Standalone::input does not decode (Api::jsonFits): answered 413 "too-large" by handle(). */
+final class BodyTooLarge extends \RuntimeException
+{
 }

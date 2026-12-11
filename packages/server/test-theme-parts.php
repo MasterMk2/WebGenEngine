@@ -383,6 +383,14 @@ check($status === 422 && str_contains($a['message'], '40 個'), 'more than 40 fi
 check($status === 413 && $a['reason'] === 'import-too-large' && str_contains($a['message'], 'header.html'), 'a file over 1,000,000 bytes: 413 naming it');
 [$status, $a] = $post($tp7, $send(array_map(static fn (int $i): array => ['name' => "p{$i}.html", 'text' => str_repeat('a', 900_000)], range(1, 5)), true));
 check($status === 413 && $a['reason'] === 'import-too-large', 'over 4,000,000 bytes together: 413');
+// A body within the limit in bytes may decode to some 60 times them (a list of [0], an array each;
+// the review of D3, low): what decoding would take is counted first (Api::jsonFits). 150,000 of them
+// (0.6 MB, some 35 MB decoded) where 64 MB is left: 413, before it is decoded.
+$memory = (string) ini_get('memory_limit');
+ini_set('memory_limit', (string) (memory_get_usage(true) + 64 * 1048576));
+[$status, $a] = $post($tp7, '{"dryRun":true,"files":[' . rtrim(str_repeat('[0],', 150_000), ',') . ']}');
+ini_set('memory_limit', $memory);
+check($status === 413 && ($a['reason'] ?? null) === 'import-too-large' && str_ends_with($a['message'] ?? '', '。'), 'a body that decodes to far more than its bytes, past half the memory left: 413, said, before it is decoded: ' . json_encode([$status, $a['reason'] ?? null]));
 [$status, $a] = $post($tp7, json_encode(['files' => [['name' => 'header.html', 'text' => "<p>\u{FFFD}</p>"]], 'dryRun' => true]));
 check($status === 200, 'UTF-8 (the replacement character too) is read');
 [$status, $a] = $post($tp7, '{"files":[{"name":"header.html","text":"\udc00"}],"dryRun":true}');

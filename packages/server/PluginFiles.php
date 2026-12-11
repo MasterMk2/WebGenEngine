@@ -92,7 +92,8 @@ final class PluginFiles
             return [404, ['ok' => false, 'reason' => 'not-found']];
         }
         // A body PHP threw away (larger than post_max_size) comes as nothing, though its length was said.
-        if ($body === '' && (int) ($headers['content-length'] ?? 0) > 0) {
+        // So is one that would decode to far more than its bytes (some 60 times them; Api::jsonFits).
+        if (($body === '' && (int) ($headers['content-length'] ?? 0) > 0) || !Api::jsonFits($body)) {
             return [413, ['ok' => false, 'reason' => 'too-large', 'limit' => $this->limit()]];
         }
         $input = json_decode($body, true);
