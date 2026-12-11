@@ -674,12 +674,18 @@ function wgi_write($base, $file, $content, $private = false)
     return !$private || @chmod($file, 0600);
 }
 
-// Written aside and renamed: a reader never finds half of it. Aside under a name starting ".ht", which
-// web servers give no one (not "index.php.wge-…", which one would serve as it is).
+// Where a file is written aside before it is renamed in place: under a name starting ".ht", which web
+// servers give no one (not "index.php.wge-…", which one would serve as it is).
+function wgi_aside($file)
+{
+    return dirname($file) . '/.ht-wge-' . bin2hex(random_bytes(6));
+}
+
+// Written aside and renamed: a reader never finds half of it.
 function wgi_write_whole($file, $content, $private = false)
 {
     $private = $private && wgi_private();
-    $tmp = dirname($file) . '/.ht-wge-' . bin2hex(random_bytes(6));
+    $tmp = wgi_aside($file);
     if (@file_put_contents($tmp, $content) !== strlen($content) || ($private && !@chmod($tmp, 0600)) || !@rename($tmp, $file)) {
         @unlink($tmp);
         return false;
@@ -688,6 +694,36 @@ function wgi_write_whole($file, $content, $private = false)
         @opcache_invalidate($file, true);
     }
     return true;
+}
+
+// A file with a secret in it (MySQL's password in settings.php, mysql.md §4.1): its owner's alone
+// whoever PHP runs as and whether that can be told (not as wgi_private() says), from its first byte:
+// written aside under umask 077, then 0600, then renamed. Whether it ended so is wgi_secret_open's.
+function wgi_write_secret($file, $content)
+{
+    $tmp = wgi_aside($file);
+    $mask = function_exists('umask') ? umask(077) : null;
+    $written = @file_put_contents($tmp, $content) === strlen($content);
+    if ($mask !== null) {
+        umask($mask);
+    }
+    @chmod($tmp, 0600);
+    if (!$written || !@rename($tmp, $file)) {
+        @unlink($tmp);
+        return false;
+    }
+    if (function_exists('opcache_invalidate')) {
+        @opcache_invalidate($file, true);
+    }
+    return true;
+}
+
+// Whether others than its owner may read a file (a server where 0600 cannot be made): said on the screen.
+function wgi_secret_open($file)
+{
+    clearstatcache(true, $file);
+    $mode = @fileperms($file);
+    return !is_int($mode) || ($mode & 0077) !== 0;
 }
 
 // WebGenEngine's folder as the installer made it: its .htaccess that refuses everything and the mark
@@ -1258,9 +1294,15 @@ function wgi_do_extract($in, $kit, $state)
 }
 
 // settings.php with the three addresses and folders, the passphrase for the first admin, and the
-// editor's index.php; the browser then fetches index.php before the switch (§9).
-function wgi_do_configure($in, $kit, $state)
-{
+// editor's index.php; the browser then fetches index.php before the switch (§9). Where MySQL's
+// password comes in, PHP 8.2's traces leave it out (the attribute alone on its line: PHP 7.0 reads it
+// as a comment).
+function wgi_do_configure(
+    #[\SensitiveParameter]
+    $in,
+    $kit,
+    $state
+) {
     if (empty($state['extracted'])) {
         return wgi_fail(409, 'not-extracted', 'ファイルの展開が終わっていません。', $state);
     }
@@ -1316,18 +1358,30 @@ function wgi_do_configure($in, $kit, $state)
         }
     }
     $passphrase = bin2hex(random_bytes(16));
-    if (!wgi_write_whole($home . '/settings.php', $settings, true) || !wgi_write_whole($home . '/data/first-admin.txt', $passphrase . "\n", true)
+    // With MySQL's password in it, settings.php is its owner's alone on every server (wgi_write_secret);
+    // where 0600 could not be made, the screen says so (settingsOpen).
+    $wroteSettings = $database === null ? wgi_write_whole($home . '/settings.php', $settings, true) : wgi_write_secret($home . '/settings.php', $settings);
+    if (!$wroteSettings || !wgi_write_whole($home . '/data/first-admin.txt', $passphrase . "\n", true)
         || !wgi_write_whole(wgi_dir() . '/index.php', $index)) {
         return wgi_fail(507, 'write', '設定のファイルを書き込めませんでした。「続きから試す」を押してください。', $state);
     }
     $state['configured'] = true;
-    return array(200, array('ok' => true, 'progress' => wgi_progress($state), 'preflight' => 'index.php'), $state);
+    $state['settingsOpen'] = $database !== null && wgi_secret_open($home . '/settings.php');
+    $answer = array('ok' => true, 'progress' => wgi_progress($state), 'preflight' => 'index.php');
+    if ($database !== null) {
+        $answer['settingsOpen'] = $state['settingsOpen'];
+    }
+    return array(200, $answer, $state);
 }
 
 // The kit's settings.php with these values in place of its three empty ones, each exactly once; and
 // MySQL's settings, when given, in place of its "'database' => null," (exactly once too).
-function wgi_settings($template, $values, $database = null)
-{
+function wgi_settings(
+    $template,
+    $values,
+    #[\SensitiveParameter]
+    $database = null
+) {
     foreach ($values as $key => $value) {
         $empty = "'" . $key . "' => '',";
         if ($template === '' || substr_count($template, $empty) !== 1) {
@@ -1376,13 +1430,20 @@ function wgi_db_no($status, $reason, $message)
 // then the server itself checked by WebGenEngine's own MysqlDb::installCheck (of the files just
 // checked): ['settings' => …], or why not ['status', 'reason', 'message']. No message says the
 // password; none is the server's own (it names the user and the host).
-function wgi_database($value, $home)
-{
+function wgi_database(
+    #[\SensitiveParameter]
+    $value,
+    $home
+) {
     if (!WGE_MYSQL) {
         return wgi_db_no(409, 'db-not-yet', wgi_db_not_yet());
     }
     if (!is_array($value)) {
         return wgi_db_no(400, 'db-missing', 'データベースの情報を入力してください。');
+    }
+    // The port as a number or its digits: anything else (1e300, true, a list) is refused, never taken for the default.
+    if (isset($value['port']) && !is_string($value['port']) && !is_int($value['port'])) {
+        return wgi_db_no(400, 'db-port', 'ポートは 1〜65535 の数字で入力してください（通常は 3306 のままで構いません）。');
     }
     $text = array();
     foreach (array('host', 'port', 'name', 'user', 'prefix') as $key) {
@@ -1521,7 +1582,7 @@ function wgi_do_activate($in, $kit, $state)
     }
     $deleted = @unlink(__FILE__);
     return array(200, array('ok' => true, 'done' => true, 'passphrase' => $passphrase, 'setup' => 'editor/setup.html', 'ping' => 'api/setup',
-        'selfDeleted' => $deleted, 'inside' => $state['home']['inside']), null);
+        'selfDeleted' => $deleted, 'inside' => $state['home']['inside'], 'settingsOpen' => !empty($state['settingsOpen'])), null);
 }
 
 function wgi_do_reset($in, $kit, $state)
@@ -1550,6 +1611,8 @@ function wgi_page()
 <style nonce="@NONCE@">
 :root { --bg: #f6f7f9; --fg: #1f2328; --muted: #57606a; --line: #d7dbe0; --accent: #0b57d0; --ok: #1a7f37; --warn: #8a5a00; --ng: #c62828; }
 * { box-sizing: border-box; }
+/* Whatever has the hidden attribute is not shown, whatever its own rule says (label is display: block). */
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.7 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif; }
 header { display: flex; gap: 12px; align-items: baseline; padding: 10px 20px; background: #fff; border-bottom: 1px solid var(--line); }
 header span { color: var(--muted); }
@@ -2149,6 +2212,7 @@ summary { cursor: pointer; color: var(--accent); }
     $('to-setup').href = folder + res.setup;
     const notes = [];
     notes.push(res.selfDeleted ? 'インストーラーのファイルは削除しました。' : 'インストーラーのファイルを削除できませんでした。FTP で削除してください（このままでも、編集画面の設定で動かないようになっています）。');
+    if (res.settingsOpen) notes.push('WebGenEngine のフォルダの settings.php（データベースのパスワードが書かれています）を、持ち主だけが読める状態にできませんでした。FTP で settings.php の権限（パーミッション）を 600 に変更してください。');
     let answers = false;
     try {
       const ping = await fetch(folder + res.ping, { cache: 'no-store' });

@@ -81,11 +81,11 @@ if (substr_count($files['home/settings.php'] ?? '', "'database' => null,") !== 1
 // installer only where the kit's entry takes it, that is where its class Db has no NOT_YET; closed
 // when that cannot be told. --try-mysql opens it for the tests: the entry still refuses MySQL there,
 // so such a build stops before the switch (the check of index.php answers 503).
-$pageStore = $files['home/packages/server/PageStore.php'] ?? '';
-if (!str_contains($pageStore, 'final class Db')) {
+$entryTakesMysql = entryTakesMysql($files['home/packages/server/PageStore.php'] ?? '');
+if ($entryTakesMysql === null) {
     fail('home/packages/server/PageStore.php does not have the class Db that says whether the entry takes MySQL');
 }
-if ($tryMysql || !str_contains($pageStore, 'const NOT_YET')) {
+if ($tryMysql || $entryTakesMysql) {
     $template = str_replace(MYSQL_LINE, "define('WGE_MYSQL', true);", $template);
 }
 foreach (['home/.htaccess', 'home/data/.htaccess', 'public/.htaccess', 'home/packages/server/Htaccess.php', 'home/packages/server/Standalone.php', 'home/packages/server/MysqlDb.php'] as $need) {
@@ -205,6 +205,34 @@ function removeTree(string $path): void
         }
     }
     rmdir($path);
+}
+
+/**
+ * Whether the kit's entry takes MySQL, read as PHP reads it (not as a string: a typed constant, or
+ * one written any other way, is still the constant): its PageStore.php loaded by a PHP of its own,
+ * and asked whether the class Db has NOT_YET. Null where there is no class Db, or the file cannot be
+ * loaded; the caller then closes.
+ */
+function entryTakesMysql(string $pageStore): ?bool
+{
+    if ($pageStore === '') {
+        return null;
+    }
+    $file = sys_get_temp_dir() . '/wge-build-pagestore-' . bin2hex(random_bytes(6)) . '.php';
+    if (file_put_contents($file, $pageStore) !== strlen($pageStore)) {
+        @unlink($file);
+        return null;
+    }
+    $ask = 'require $argv[1]; $db = "WebGenEngine\\\\Server\\\\Db"; echo class_exists($db, false) ? (defined($db . "::NOT_YET") ? "closed" : "open") : "none";';
+    $run = proc_open([PHP_BINARY, '-r', $ask, $file], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $said = is_resource($run) ? trim((string) stream_get_contents($pipes[1])) : '';
+    $code = is_resource($run) ? proc_close($run) : 1;
+    unlink($file);
+    return $code !== 0 ? null : match ($said) {
+        'closed' => false,
+        'open' => true,
+        default => null,
+    };
 }
 
 function fail(string $why): never

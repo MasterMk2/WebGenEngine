@@ -667,8 +667,8 @@ final class MysqlDb extends PDO
      *   query        a question about the server refused after connecting (code)
      * Nothing is left: the rights are seen on two tables of its own, {prefix}_probe and
      * {prefix}_probe2, made and taken away; no table of WebGenEngine's is made (the entry makes them,
-     * §2.4). Connecting waits $seconds at most. No exception leaves it: a PDOException's message
-     * names the user and the host.
+     * §2.4). Connecting waits $seconds at most, and each read after it twice that. No exception
+     * leaves it: a PDOException's message names the user and the host.
      *
      * @return array{ok: bool, reason: string, code?: int, version?: string, collation?: string, step?: string}
      */
@@ -681,22 +681,35 @@ final class MysqlDb extends PDO
             return ['ok' => false, 'reason' => 'settings'];
         }
         $prefix = (string) ($settings['prefix'] ?? MysqlSql::DEFAULT_PREFIX);
-        try {
-            $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => $seconds]);
-        } catch (\PDOException $e) {
-            $code = self::errorNumber($e);
-            $reason = match (true) {
-                in_array($code, [1044, 1045, 1698], true) => 'auth',
-                $code === 1049 => 'no-database',
-                in_array($code, [2002, 2003, 2005, 2006, 2013], true) => 'unreachable',
-                default => 'connect',
-            };
-            return ['ok' => false, 'reason' => $reason, 'code' => $code];
+        // ATTR_TIMEOUT bounds the connecting alone: a server that takes the connection and says
+        // nothing would be waited for as long as mysqlnd reads (86400 s). While it checks, each read
+        // waits twice $seconds at most; as it was after.
+        $read = ini_get('mysqlnd.net_read_timeout');
+        if ($read !== false) {
+            ini_set('mysqlnd.net_read_timeout', (string) (2 * $seconds));
         }
         try {
-            return self::installCheckOn($db, $prefix);
-        } catch (\PDOException $e) {
-            return ['ok' => false, 'reason' => 'query', 'code' => self::errorNumber($e)];
+            try {
+                $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => $seconds]);
+            } catch (\PDOException $e) {
+                $code = self::errorNumber($e);
+                $reason = match (true) {
+                    in_array($code, [1044, 1045, 1698], true) => 'auth',
+                    $code === 1049 => 'no-database',
+                    in_array($code, [2002, 2003, 2005, 2006, 2013], true) => 'unreachable',
+                    default => 'connect',
+                };
+                return ['ok' => false, 'reason' => $reason, 'code' => $code];
+            }
+            try {
+                return self::installCheckOn($db, $prefix);
+            } catch (\PDOException $e) {
+                return ['ok' => false, 'reason' => 'query', 'code' => self::errorNumber($e)];
+            }
+        } finally {
+            if ($read !== false) {
+                ini_set('mysqlnd.net_read_timeout', $read);
+            }
         }
     }
 

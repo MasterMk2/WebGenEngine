@@ -616,7 +616,7 @@ WGE_DATA/backups/20261211-150000-auto/
 §4.1 の 2・3 を入れた。§6 の表の 7 のうち `tools/diagnose.php` と安全性の状態の項目、§4.1 の 1 はまだ（下）。
 
 - **スイッチは 1 つ（推奨で決定）**：
-  - インストーラーが MySQL を出すのは、一式の入口が MySQL を受けるときだけ。`tools/build-installer.php` が一式の `PageStore.php` を読み、`final class Db` があって `const NOT_YET` が無いときだけ、インストーラーの `WGE_MYSQL` を true にする。読めなければ閉じる側（`class Db` が無ければビルドが止まる）
+  - インストーラーが MySQL を出すのは、一式の入口が MySQL を受けるときだけ。`tools/build-installer.php` が一式の `PageStore.php` を別の PHP で読み込み、クラス `Db` があって定数 `Db::NOT_YET` が定義されていないときだけ、インストーラーの `WGE_MYSQL` を true にする（文字列では探さない。型付きの定数 `public const string NOT_YET` でも同じに読む。§6.2.1 の低 1）。読み込めない・`Db` が無いときは閉じる側（ビルドが止まる）
   - `NOT_YET` を外せば、同じビルドでインストーラーも MySQL を出す。インストーラーの側に外す所は無い
   - 試験のためのビルドだけ `--try-mysql` で開く。入口は `NOT_YET` で 503 を返すので、このビルドは切り替えの前の確かめ（`index.php` の応答）で止まり、設置を終えられない。誤って配っても、安全側に止まる
 - **`NOT_YET` のあいだの形（推奨で決定）**：段は作るが、リリースのビルドでは画面に出さない（今までの画面と同じ）。サーバーも、`site` の `database: mysql` と `configure` の MySQL の設定を「このバージョンの WebGenEngine では、MySQL・MariaDB はまだ使えません。データベースは SQLite を選んでください。」（`db-not-yet`）で断り、何も作らない
@@ -630,10 +630,11 @@ WGE_DATA/backups/20261211-150000-auto/
 - **サーバー（`tools/installer.php`）**：
   - 「接続を確認」は、`configure` に `database` を付けて送る形にした（別の操作は作らない。§4.1 の「接続の確認が通った要求の中で、そのまま `settings.php` に書く」）
   - 展開の照合（`wgi_same`）のあと、何かを書く前に、欄を確かめる（ホスト名・ポート・データベース名・ユーザー名・パスワード・前置き。パスワードは前後の空白も含めてそのまま）。次に、展開した本体の `MysqlDb::installCheck` を読んで呼ぶ。PHP 8.3 の確かめのあとなので、インストーラー自身は PHP 7.0 で読める書き方のまま（§4.1 の「7.0 でも動く書き方」は、本体を呼ぶ形にしたので要らなくなった）
-  - 通ったときだけ、`settings.php` の `'database' => null,`（ちょうど 1 つ）を設定の配列に置き換える。`settings.php` は今までどおり持ち主だけ（0600）。表は作らない
+  - 通ったときだけ、`settings.php` の `'database' => null,`（ちょうど 1 つ）を設定の配列に置き換える。表は作らない
+  - パスワードの入った `settings.php` は、PHP がだれとして動くか（`wgi_private()`）によらず持ち主だけにする（`wgi_write_secret`：脇に書く一時ファイルから `umask(077)`、0600 にしてから名前を変える）。0600 にできなかったとき（読めるのが持ち主だけでないとき）は、設置の完了の画面で「FTP で権限を 600 に」と言う（`settingsOpen`）。SQLite のときの `settings.php` は今までどおり（PHP が持ち主として動くときだけ 0600。§6.2.1 の低 2）
   - 断りの文は理由ごとに決まった文（`wgi_db_said`）。サーバーの文と例外の文は使わない。バージョンは数字の部分だけ（「MySQL 5.7」「MariaDB 10.4」）。番号は「（エラーコード: …）」、足りない権限は「（詳細: CREATE）」の形で文に添える（wording.md）。5.7 は「管理画面で MySQL 8 のデータベースを作成してください（ConoHa WING では、データベースのマイグレーションで移行できます）」
   - 例外は 1 つも外に出さない（`catch (Throwable)` で「接続できませんでした」に）
-- **`MysqlDb::installCheck`**：接続のあとの問い合わせ（版・照合順序・InnoDB・前置きの表・権限）も try に入れ、投げたら理由 `query`（番号つき）にした。PDOException の文は利用者とホストを含むため。引数に `#[\SensitiveParameter]`。番号は `errorInfo` から取り、無ければ文の `[dddd]` から
+- **`MysqlDb::installCheck`**：接続のあとの問い合わせ（版・照合順序・InnoDB・前置きの表・権限）も try に入れ、投げたら理由 `query`（番号つき）にした。PDOException の文は利用者とホストを含むため。引数に `#[\SensitiveParameter]`。番号は `errorInfo` から取り、無ければ文の `[dddd]` から。接続は 5 秒まで、そのあとの読み込みは確かめのあいだだけ `mysqlnd.net_read_timeout` を 10 秒にして縛り、終わったら戻す（`PDO::ATTR_TIMEOUT` は接続までの上限で、受けて何も言わない相手は 86400 秒まで待つため。§6.2.1 の低 3）
 - **やり直しの道（推奨で決定）**：MySQL の設定は状態のファイルに無いので、`configure` のたびに送る
   - MySQL を選んだのに `database` が無い `configure` は `db-missing` で断る。**黙って SQLite で書かない**
   - SQLite を選んだ設置に `database` が来れば断る
@@ -669,6 +670,25 @@ WGE_DATA/backups/20261211-150000-auto/
   - §6 の 7 の `tools/diagnose.php` と、安全性の状態の「保存先に接続できない」（§3.7）
   - WebGenEngine のフォルダを公開フォルダの中に置く形（installer.md の F・J）では、`settings.php` のパスワードを守るのは `.htaccess` と 0600 だけ（SQLite のデータと同じ扱い）
   - 試験のためのビルドの画面で MySQL を選ぶ所は、pdo_mysql が無いので画面からは選べず、`site` の段をページの要求として送って確かめた
+
+#### 6.2.1 独立の安全性レビュー（中以上 0・低 3・情報 4）の直し（2026-12-12）
+
+レビューでは、パスワードを `settings.php` に書く所（13 通りの値で `php -l` が通り、同じ値で読み戻り、何も実行されない）、配布するビルドで MySQL の道が閉じていること、新しい段が CSRF・FTP の確認を迂回しないことが確かめられた。直したもの：
+
+- **低 1：MySQL を開くかを文字列の一致で決めていた**。`str_contains($pageStore, 'const NOT_YET')` は、型付きのクラス定数（`public const string NOT_YET =`）に書き換えると一致せず、開いてしまう。→ 上の「スイッチは 1 つ」のとおり、別の PHP で読み込んで `defined(Db::class . '::NOT_YET')` で決める（`entryTakesMysql`）
+- **低 2：PHP がインストーラーの持ち主として動かないサーバーでは、パスワード入りの `settings.php` が 0600 にならなかった**（`wgi_private()` が偽のとき、一時ファイルも umask のまま）。→ 上の `wgi_write_secret` と `settingsOpen`
+- **低 3：「5 秒まで」は接続だけで、最初の応答は待ち続けた**（受けて何も言わない相手に 20.9 秒）。→ 上の `mysqlnd.net_read_timeout`。mysqlnd（wordpress:php8.3-apache の mysqli で同じ仕組み）で、25 秒黙る相手に、そのままでは 25.0 秒、10 秒にすると 10.5 秒でエラー 2006 になることを確かめた。`tools/diagnose.php` の確かめにも同じものを入れた（§4.4。別のブランチ）
+- **情報**：
+  - パスワードを受ける `wgi_do_configure`（`$in`）・`wgi_database`（`$value`）・`wgi_settings`（`$database`）に `#[\SensitiveParameter]`。属性はその行だけに置く（PHP 7.0 では `#` からの注釈として読まれる。7.0 の `php -l` で確かめた）
+  - `port` が数でも文字列でもない値（`1e300`・`true`・配列）は、黙って 3306 にせず `db-port` で断る
+  - `do: state` は、FTP の確認の前には `mysql`（pdo_mysql の有無を含む）を返していなかった（`wgi_state_answer` の確認の前の `return` のあと）。試験で縛った（確認の前の答えに `mysql` が無いこと）
+  - 前からある「そのほかのフォルダ」の見出し（「フォルダの場所」）が、選んでいなくても出ていた（`label { display: block }` が `hidden` に勝つ）。→ `[hidden] { display: none !important; }`
+- **試験**（`test-installer-db.php`。どれも直す前に落ちることを先に確かめた。下の 2 つは pdo_mysql のある所だけで動く）：
+  - 型付きの定数に書き換えた写し（`packages/`・`tools/`）のビルドが `WGE_MYSQL` を false にすること（直す前は true で落ちた）
+  - `[hidden]` の規則・`#[\SensitiveParameter]` の 3 か所・`port` の 3 通り（直す前は落ちた。`port` は `db-no-driver` になっていた）
+  - T の組み込みサーバーを fileowner なし（`disable_functions=fileowner`。WebGenEngine のフォルダは編集画面のフォルダの中）で動かし、`WGE_TEST_MYSQL` があるときは、通ったあとの `settings.php` が 0600 で `settingsOpen` が false であること（CI の `mysql` の組だけ。直す前に落ちることは手元では確かめられない）
+  - pdo_mysql があるときは、受けて 40 秒黙る相手に、25 秒より前に `db-unreachable`（か `db-connect`）で返ること（CI の組だけ。同上）
+- **回した試験（main 9b460cd・df0418d を取り込んだあと）**：`test-installer-db.php` 51（PHP 8.3.37。直す前は 45 通過・6 落ち）、`test-installer.sh` の Apache 212・fileowner なし 5・PHP 7.0.33 の画面 1、`php -l tools/installer.php`（PHP 7.0.33）。レビューの PoC（poc1〜3）を当て直し、型付きの定数のビルドが `WGE_MYSQL` false、`port` の小数が `db-port` になった。画面の通しは回していない（`[hidden]` は CSS の規則があることを試験で見た）
 
 ## 7. 持ち主の判断
 
