@@ -1567,7 +1567,9 @@ $pzRoot = $site . '-zip';
 // A site as the entry opens it: the operator's plugins/, WGE's own, plugins-added/ and the source format.
 // $db given: another request to the same site (its own Plugins, read when it starts). $limits: lower
 // limits of a plugin's zip and of the plugins added (PluginFiles), for the tests of them.
-$pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, array $limits = []) use ($pzRoot, $packages, $format, $renderer, $now, $host, $json, $cheap, $pw): array {
+// $forms: the forms the site publishes (Forms::publishedForms), that a plugin's rules are checked against
+// (⑤b); null: the site takes no forms.
+$pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, array $limits = [], ?\Closure $forms = null) use ($pzRoot, $packages, $format, $renderer, $now, $host, $json, $cheap, $pw): array {
     $dir = "{$pzRoot}/{$name}";
     @mkdir("{$dir}/data/plugins", 0775, true);
     @mkdir("{$dir}/site", 0775, true);
@@ -1578,11 +1580,11 @@ $pzSite = static function (string $name, ?array $types = null, ?PDO $db = null, 
         $accounts->addUser('editor', 'editor', $pw['editor']);
     }
     $declared = $types === null ? null : ['version' => 1, 'types' => $types];
-    $plugins = Plugins::open($db, "{$dir}/data/plugins", $declared, $packages . '/plugins', false, "{$dir}/data/" . Plugins::ADDED, $format);
+    $plugins = Plugins::open($db, "{$dir}/data/plugins", $declared, $packages . '/plugins', false, "{$dir}/data/" . Plugins::ADDED, $format, true);
     $media = new \WebGenEngine\Server\Media($db, "{$dir}/site", null, $now, others: static fn (): array => Plugins::mediaOwners($plugins->resolve()['parts']));
     $schema = json_decode((string) file_get_contents($packages . '/source/schema.json'), true, 512, JSON_THROW_ON_ERROR);
     $api = new Api($db, "{$dir}/site", $format, $renderer, $now, hosts: [$host], siteUrl: 'https://fest.example/', site: new Site($name, $schema), data: $plugins->resolve()['data'], plugins: $plugins, media: $media);
-    $files = new \WebGenEngine\Server\PluginFiles($api, $plugins, $format, "{$dir}/site", 'Asia/Tokyo', static fn (): int => 1_765_500_000, limits: $limits);
+    $files = new \WebGenEngine\Server\PluginFiles($api, $plugins, $format, "{$dir}/site", 'Asia/Tokyo', static fn (): int => 1_765_500_000, limits: $limits, forms: $forms);
     $sa = new Standalone($accounts, $api, $db, $packages, "{$dir}/site", ['http://127.0.0.1:8770'], null, $now, copySamples: false, viewerScripts: true, plugins: $plugins, pluginFiles: $files);
     $jar = [];
     $raw = static function (string $method, string $target, ?array $body, string $as) use ($sa, &$jar, $json, $host): array {
@@ -1832,7 +1834,55 @@ $pzForged = $pzImport($d, $pzBuild('forge', ['name' => '記録の偽物', 'permi
 $pzRecord = json_decode((string) @file_get_contents("{$d['added']}/forge/" . Plugins::CHECKED), true);
 check($pzForged[0] === 200 && is_array($pzRecord) && !array_key_exists('forged', $pzRecord) && ($pzRecord['version'] ?? null) === 1 && array_keys($pzRecord['parts'] ?? []) === ['forged']
     && ($pzRecord['parts']['forged']['sha256'] ?? null) === hash('sha256', "<Text>x</Text>\n"), 'a record in a zip added is not written: the one there is this server\'s: ' . json_encode([$pzForged[0], $pzRecord], JSON_UNESCAPED_UNICODE));
-$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = null;
+
+// ⑤b: a plugin with rules (nocode-plugins.md §5.9), added from the screen. The check says each rule as
+// declared (the form it is on, what it does), the rights in WGE's words, and what this site's forms
+// make of it; what it judged that by is in the fingerprint; the rules added from the screen have a limit.
+$pzForms = ['apply' => ['pages' => [['id' => 'apply', 'title' => '出展の申し込み']], 'fields' => [
+    ['name' => 'name', 'label' => 'お名前', 'type' => 'text'],
+    ['name' => 'email', 'label' => 'メールアドレス', 'type' => 'email'],
+    ['name' => 'kind', 'label' => '種類', 'type' => 'select', 'options' => ['模擬店', '展示']],
+]]];
+$g = $pzSite('g', [$pzStall], null, ['addedRules' => 3], static function () use (&$pzForms): array {
+    return $pzForms;
+});
+$pzTell = ['id' => 'tell', 'label' => '申し込みの通知', 'on' => ['form' => 'apply'], 'do' => [['action' => 'notify', 'subject' => '申し込みがありました', 'fields' => ['name']]]];
+$pzKeep = ['id' => 'keep', 'label' => '申し込みをデータに', 'on' => ['form' => 'apply'], 'do' => [['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'email']]]];
+$pzElse = ['id' => 'else', 'label' => '別のフォーム', 'on' => ['form' => 'contact'], 'do' => [['action' => 'notify', 'subject' => '別のフォームの通知']]];
+$pzRuled = static fn (array $rules, array $rights, string $version = '1.0.0', string $id = 'rules'): string => $pzBuild($id, ['name' => '申し込みのルール', 'pluginVersion' => $version, 'permissions' => $rights, 'rules' => $rules], []);
+$pzV1 = $pzRuled([$pzTell, $pzKeep], ['rule-mail', 'rule-entries']);
+[$status, $checked] = $g['req']('POST', '/api/plugin-files/check', ['zip' => $pzV1]);
+check($status === 200 && ($checked['plugin']['permissions'] ?? null) === [['id' => 'rule-mail', 'label' => Plugins::RIGHTS['rule-mail']], ['id' => 'rule-entries', 'label' => Plugins::RIGHTS['rule-entries']]] && ($checked['after'] ?? null) === 'off' && ($checked['plugin']['parts'] ?? null) === [], 'a plugin of rules alone is checked: its rights in WGE\'s words, off until turned on: ' . json_encode($checked, JSON_UNESCAPED_UNICODE));
+check(($checked['plugin']['rules'][0] ?? null) === $pzTell && ($checked['plugin']['rules'][1]['do'][0] ?? null) === ['action' => 'entry', 'type' => 'stall', 'map' => ['name' => 'email'], 'typeLabel' => '出展'], 'each rule is said as declared (the form, the subject, what is copied where), the data type by its name');
+check(count($checked['ruleNotes'] ?? []) === 1 && str_contains($checked['ruleNotes'][0], 'ルール「申し込みをデータに」') && str_contains($checked['ruleNotes'][0], 'メールアドレスの欄のため') && str_contains($checked['ruleNotes'][0], '下書きを作成しません'), 'and what this site\'s forms make of it: a rule copying the e-mail address field makes no draft here: ' . json_encode($checked['ruleNotes'] ?? null, JSON_UNESCAPED_UNICODE));
+// The forms changed since the check (the field is a line of words now): the plan changes, nothing written.
+$pzForms['apply']['fields'][1]['type'] = 'text';
+[$status, $reply] = $g['req']('POST', '/api/plugin-files/import', ['zip' => $pzV1, 'plan' => $checked['plan']]);
+check($status === 409 && ($reply['reason'] ?? null) === 'plan-changed' && ($reply['ruleNotes'] ?? null) === [] && !is_dir("{$g['added']}/rules"), 'what the check said of the site\'s forms is in its fingerprint: changed since, refused, the new check said');
+[$status, $reply] = $g['req']('POST', '/api/plugin-files/import', ['zip' => $pzV1, 'plan' => $reply['plan'] ?? '']);
+$pzOnDisk = array_values(array_diff(scandir("{$g['added']}/rules") ?: [], ['.', '..']));
+check($status === 200 && (array_column($reply['plugins'] ?? [], 'state', 'id')['rules'] ?? null) === 'off' && $pzOnDisk === [Plugins::CHECKED, 'plugin.json'], 'added: off, only plugin.json written (and the record): ' . json_encode($pzOnDisk));
+$pzRow = array_column($g['req']('GET', '/api/plugins')[1]['plugins'] ?? [], null, 'id')['rules'] ?? [];
+check(($pzRow['rules'] ?? null) === [$pzTell, array_replace($pzKeep, ['do' => [$pzKeep['do'][0] + ['typeLabel' => '出展']]])] &&$g['req']('POST', '/api/plugins/rules/enable', ['permissions' => ['rule-mail', 'rule-entries']])[0] === 200, 'the list says its rules beside its rights; turned on with them: ' . json_encode($pzRow['rules'] ?? null, JSON_UNESCAPED_UNICODE));
+// An update with the same rights stays on (a rule on a form this site does not publish said so); one asking
+// for other rights waits for an admin.
+[, $checked] = $g['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell, $pzKeep, $pzElse], ['rule-mail', 'rule-entries'], '1.1.0')]);
+check(($checked['after'] ?? null) === 'on' && ($checked['update'] ?? null) === true && count($checked['ruleNotes'] ?? []) === 1 && str_contains($checked['ruleNotes'][0], 'フォーム「contact」は公開中のページにありません'), 'an update with the same rights stays on; a rule on a form not published is said: ' . json_encode($checked['ruleNotes'] ?? $checked, JSON_UNESCAPED_UNICODE));
+check($g['req']('POST', '/api/plugin-files/import', ['zip' => $pzRuled([$pzTell, $pzKeep, $pzElse], ['rule-mail', 'rule-entries'], '1.1.0'), 'plan' => $checked['plan'] ?? ''])[0] === 200, 'and is added');
+[, $checked] = $g['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell], ['rule-mail'], '2.0.0')]);
+check(($checked['after'] ?? null) === 'changed', 'a version asking for other rights waits for an admin again');
+// The rights are exactly what the rules do.
+[$status, $reply] = $g['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell, $pzKeep], ['rule-entries'], '3.0.0')]);
+check($status === 422 && ($reply['reason'] ?? null) === 'invalid' && ($reply['problem']['key'] ?? null) === 'permissions' && str_contains($reply['problem']['message'] ?? '', 'rule-mail'), 'a rule that tells by e-mail without rule-mail is refused: ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+// The rules added from the screen together (3 here): the one of the same id is not counted, being replaced.
+[$status, $reply] = $g['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell], ['rule-mail'], '1.0.0', 'more-rules')]);
+check($status === 409 && ($reply['reason'] ?? null) === 'too-many' && ($reply['what'] ?? null) === 'rules' && ($reply['limit'] ?? null) === 3, 'past the rules that may be added from the screen: refused: ' . json_encode([$status, $reply], JSON_UNESCAPED_UNICODE));
+[$status] = $g['req']('POST', '/api/plugin-files/check', ['zip' => $pzRuled([$pzTell, $pzKeep, $pzElse], ['rule-mail', 'rule-entries'], '1.2.0')]);
+check($status === 200, 'an update of the one with three is not counted against itself');
+// Where the site takes no forms, the check says the rules do not run here.
+[, $checked] = $b['req']('POST', '/api/plugin-files/check', ['zip' => $pzV1]);
+check(($checked['ruleNotes'] ?? null) === ['このサイトでは公開サイトのフォームを受け付けていないため、ルールは実行されません。'], 'a site that takes no forms says its rules do not run: ' . json_encode($checked['ruleNotes'] ?? $checked, JSON_UNESCAPED_UNICODE));
+$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g = null;
 removeTree($pzRoot);
 
 
