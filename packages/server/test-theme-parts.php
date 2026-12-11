@@ -926,6 +926,22 @@ check($status === 200 && partOf($ch, 'post')['action'] === 'replace' && partOf($
 [$status, $no] = $post($tpB, $send($changed, false, ['expected' => $expectedOf($ch), 'confirm' => ['part-post']]));
 check($status === 409 && $no['reason'] === 'import-confirm' && ($row($dbB, 'part-post')['draft_source'] ?? null) === $postLayout && ($row($dbB, 'part-sidebar')['draft_source'] ?? null) === $sidebarPart, 'the sidebar not confirmed: 409, nothing written (the post\'s layout neither)');
 
+// The review of #200, L-1: a name read aloud with what turns or hides the words around it (Plugins::
+// wordsProblem) is not taken from a theme's files either, as it is not from a classic theme's sources: the
+// layout, the sidebar (and the layout that uses it), the header or footer that would hold one is refused.
+foreach (['a right-to-left override' => "\u{202E}x", 'an isolate' => "x\u{2066}y", 'a right-to-left mark' => "\u{200F}メニュー", 'only what is not seen' => "\u{200B}\u{200B}"] as $whatL1 => $labelL1) {
+    $navL1 = '<!-- wp:navigation ' . json_encode(['ariaLabel' => $labelL1]) . ' --><!-- wp:navigation-link {"label":"a","url":"/x/"} /--><!-- /wp:navigation -->';
+    [$status, $l1] = $post($tpB, $send($one('templates/single.html', '<!-- wp:post-content /-->' . $navL1), true));
+    check($status === 200 && (partOf($l1, 'post')['reason'] ?? null) === 'unexpected' && !array_key_exists('part-post', $expectedOf($l1)), "{$whatL1} in a template's menu: the layout refused: " . json_encode(partOf($l1, 'post')['source'] ?? partOf($l1, 'post'), JSON_UNESCAPED_UNICODE));
+    [$status, $l1h] = $post($tpB, $send([['name' => 'parts/header.html', 'text' => $navL1]], true));
+    check($status === 200 && (partOf($l1h, 'header')['reason'] ?? null) === 'unexpected', "{$whatL1} in a header's menu: refused: " . json_encode(partOf($l1h, 'header')['source'] ?? partOf($l1h, 'header'), JSON_UNESCAPED_UNICODE));
+    [$status, $l1s] = $post($tpB, $send($one('templates/single.html', '<!-- wp:post-content /--><!-- wp:template-part {"slug":"nav-sidebar"} /-->', [['name' => 'parts/nav-sidebar.html', 'text' => $navL1]]), true));
+    check($status === 200 && (partOf($l1s, 'part')['reason'] ?? null) === 'unexpected' && (partOf($l1s, 'post')['reason'] ?? null) === 'part-refused', "{$whatL1} in a sidebar's menu: the sidebar refused, its layout with it");
+}
+// The review of #200, information 4: a text too deep to be read is said so (not "no text in it").
+[$status, $d4] = $post($tpB, $send($one('templates/single.html', str_repeat('<!-- wp:group --><div class="wp-block-group">', 60) . '<!-- wp:post-content /-->' . str_repeat('</div><!-- /wp:group -->', 60)), true));
+check($status === 200 && (partOf($d4, 'post')['reason'] ?? null) === 'deep' && str_contains(partOf($d4, 'post')['message'] ?? '', '入れ子が深すぎる'), 'a text 60 groups deep: not made, said as too deep: ' . json_encode(partOf($d4, 'post'), JSON_UNESCAPED_UNICODE));
+
 // Fuzz: hostile words in a template's words and attributes; every source made parses, is a layout of its
 // kind, and holds no script, no handler, no link of a scheme that runs.
 $payloads = ['<script>alert(1)</script>', '"><img src=x onerror=alert(1)>', "'><svg onload=alert(1)>", '</Text><Html><script>alert(1)</script></Html><Text>', '-->', '<!--', 'javascript:alert(1)', "java\tscript:alert(1)", '//127.0.0.1:9/x', "\u{202E}x", '{{x}}', '${x}', str_repeat('あ', 300)];
