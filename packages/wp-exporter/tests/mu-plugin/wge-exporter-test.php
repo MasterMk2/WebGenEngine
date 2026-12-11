@@ -136,6 +136,31 @@ if ( $GLOBALS['wge_test_measuring'] && get_option( 'wge_test_post_metas' ) ) {
 	);
 }
 
+// The review's fourth round: the server's own metas, with the frame's values, moved out of their places
+// when the tests ask for it (option wge_test_move_metas): "start", the first one from the head into the
+// body; "end", the last one from the body into the head. The screen must not take such a page.
+if ( $GLOBALS['wge_test_measuring'] && in_array( get_option( 'wge_test_move_metas' ), array( 'start', 'end' ), true ) ) {
+	add_action(
+		'template_redirect',
+		static function () {
+			ob_start(
+				static function ( $html ) {
+					$how = get_option( 'wge_test_move_metas' );
+					$re  = 'start' === $how ? '/<meta name="wge-measure" content="[0-9a-f]+">/' : '/<meta name="wge-measure-end" content="[0-9a-f]+">/';
+					if ( ! preg_match( $re, $html, $meta ) ) {
+						return $html;
+					}
+					$html = str_replace( $meta[0], '', $html );
+					return 'start' === $how
+						? preg_replace( '/<body[^>]*>/', '$0' . $meta[0], $html, 1 )
+						: str_replace( '</head>', $meta[0] . '</head>', $html );
+				}
+			);
+		},
+		PHP_INT_MAX
+	);
+}
+
 // Who the user is before init (setup_theme, after every plugin is loaded): a measured page is a visitor's
 // from the start, so that nothing decided before init is the administrator's.
 $GLOBALS['wge_test_user_before_init'] = 0;
@@ -376,6 +401,10 @@ add_action(
 		}
 		if ( 'postmetas' === $do ) {
 			update_option( 'wge_test_post_metas', ! empty( $_POST['on'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			wp_send_json( array( 'ok' => true ) );
+		}
+		if ( 'movemetas' === $do ) {
+			update_option( 'wge_test_move_metas', isset( $_POST['how'] ) ? sanitize_key( wp_unslash( $_POST['how'] ) ) : '' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 			wp_send_json( array( 'ok' => true ) );
 		}
 		// A file put in the current user's job as the job never writes one (no first line, in the clear):

@@ -26,7 +26,8 @@ thrown away, against the WordPress at --base only (any other request is refused 
     a page is measured from its head to its end, and not at all when another plugin sets the user on
     the way (--phase cleanup too); the screen's nonce, copied by a site's script, does not reach the zip.
   - the review's fourth round: the page's two metas carry the values the screen was given for the frame
-    (metas a post carries do not make a page measured, --phase cleanup); a measured page's request
+    in their places (metas a post carries, or the server's moved out of their places, do not make a page
+    measured, --phase cleanup); a measured page's request
     carries none of the signed-in user's cookies (a plugin that reads the log-in cookie finds no one); a
     job gives a bounded number of frames.
 
@@ -315,6 +316,20 @@ def cleanup_phase(a, base):
         check(results['user_set_again']['late, metas in posts'] == 8, f'pages measured while another plugin sets the user and the posts carry the metas (8 must fail): {said[:300]}')
         admin.request.post(ajax, form={'action': 'wge_test', 'do': 'postmetas', 'on': ''})
         admin.request.post(ajax, form={'action': 'wge_test', 'do': 'userback', 'how': ''})
+        # The review's fourth round: the server's own metas, with the frame's values, out of their places
+        # (the mu-plugin moves the first into the body, or the last into the head): not measured. Only the
+        # front page (two widths), to keep the run short.
+        results['metas_moved'] = {}
+        for how in ('start', 'end'):
+            admin.request.post(ajax, form={'action': 'wge_test', 'do': 'movemetas', 'how': how})
+            page.goto(screen)
+            for kind in ('single', 'page', 'list'):
+                page.select_option(f'#wge-page-{kind}', 'none')
+            page.click('#wge-start')
+            said = done(page)
+            results['metas_moved'][how] = said.count('測定できませんでした')
+            check(results['metas_moved'][how] == 2, f'front pages measured with the {how} meta out of its place (2 must fail): {said[:300]}')
+        admin.request.post(ajax, form={'action': 'wge_test', 'do': 'movemetas', 'how': ''})
 
         # A file put in the finished job as the plugin never writes one: the download refuses the job (a
         # page that says so) rather than leaving the file out of the zip.
