@@ -31,6 +31,7 @@ use WebGenEngine\Server\Cron;
 use WebGenEngine\Server\Data;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\Rewrites;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
@@ -868,6 +869,359 @@ check($status === 200 && $plabel() === 'カード' && str_contains($pdraft, 'お
 [$status] = $call($papi, 'POST', '/api/backups/' . $none . '/restore', []);
 check($status === 200 && (int) $pdb->query("SELECT COUNT(*) FROM pages WHERE id = 'part-card'")->fetchColumn() === 0 && (int) $pdb->query('SELECT COUNT(*) FROM part_meta')->fetchColumn() === 0 && !array_key_exists('userParts', $call($papi, 'GET', '/api/pages')[1]), 'put back to before any part: no part, and no name of one left');
 $pdb = $papi = $pb = null;
+
+// ------------------------------------------------- part 12: the published pages written again a step at a time
+// (site.md §3.2, classic-theme-import.md §8.3 の 6). After a new version, its trial over: every page, by
+// cron, in steps that fit a run, a step stopped taken up again where it stood; a page is the old file or
+// the new one meanwhile, never half. After a post changed where pages list the posts: what a request
+// does not write, by cron. A page that cannot be written again stays as it was, and is said.
+$rwHas = class_exists(Rewrites::class);
+check($rwHas, 'the published pages are written again a step at a time (Rewrites)');
+if ($rwHas) {
+    $rwDir = $tmp . '/rewrite';
+    @mkdir("{$rwDir}/data", 0775, true);
+    $rwFile = "{$rwDir}/data/" . Rewrites::FILE;
+    $rwDb = PageStore::openDatabase('sqlite::memory:');
+    $rwMake = static fn (Rewrites $rw, array $more = []): Api => new Api(...['db' => $rwDb, 'siteDir' => "{$rwDir}/site", 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/',
+        'site' => new Site('合成の祭', $schema), 'blog' => new Blog('合成のお知らせ', $format, $renderer, 'https://site.example/blog/'), 'rewrites' => $rw] + $more);
+    $rw = new Rewrites($rwFile, $now);
+    $rwApi = $rwMake($rw);
+    $call($rwApi, 'POST', '/api/pages/top/load', ['initialSource' => "<Section>\n  <Button href=\"/javascript:alert(document.domain)\">押す</Button>\n</Section>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    $call($rwApi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    // As a version before #150 wrote the top page.
+    $rwOld = "<!doctype html>\n<main><a class=\"wge-button\" href=\"javascript:alert(document.domain)\">押す</a></main>\n</html>\n";
+    file_put_contents("{$rwDir}/site/index.html", $rwOld);
+    $rw->markWritten('0.0.9');
+    $report = $rw->cronStep($rwApi, '0.1.0', true);
+    check($report === [] && file_get_contents("{$rwDir}/site/index.html") === $rwOld && $rw->writtenBy() === '0.0.9' && $rw->pending() === null, 'while the new version is on trial, nothing is written again: ' . json_encode($report));
+    $report = $rw->cronStep($rwApi, '0.1.0', false);
+    $rwIndex = (string) file_get_contents("{$rwDir}/site/index.html");
+    check(($report['rewrite']['why'] ?? null) === 'update' && ($report['rewrite']['finished'] ?? null) === true && ($report['rewrite']['pages'] ?? 0) >= 1 && ($report['rewrite']['failed'] ?? null) === []
+        && !str_contains($rwIndex, '"javascript:') && str_contains($rwIndex, 'href="./javascript:alert(document.domain)"') && $rw->writtenBy() === '0.1.0' && $rw->pending() === null,
+        'its trial over, the first cron run writes every page again: the top page of before is a path of this site: ' . json_encode($report));
+    check($rw->cronStep($rwApi, '0.1.0', false) === [], 'the next run writes nothing again');
+    // A full rewrite left halfway by a version (0.1.5): while a newer one is on trial, it is not written on
+    // (after the update is a success, only); a version running that is not the one it was for (gone
+    // back to 0.1.0) starts it again as its own.
+    $rw->startAll('0.1.5', $rwApi->rebuildUnits());
+    file_put_contents("{$rwDir}/site/index.html", $rwOld);
+    $report = $rw->cronStep($rwApi, '0.1.6', true);
+    check($report === [] && file_get_contents("{$rwDir}/site/index.html") === $rwOld && ($rw->pending()['version'] ?? null) === '0.1.5', 'on trial, a full rewrite left by the version before is not written on: ' . json_encode($report));
+    $rw->markWritten('0.1.0');
+    $rw->startAll('0.1.5', $rwApi->rebuildUnits());
+    file_put_contents("{$rwDir}/site/index.html", $rwOld);
+    $report = $rw->cronStep($rwApi, '0.1.0', false);
+    check(($report['rewrite']['version'] ?? null) === '0.1.0' && ($report['rewrite']['finished'] ?? null) === true && $rw->writtenBy() === '0.1.0' && str_contains((string) file_get_contents("{$rwDir}/site/index.html"), 'href="./javascript:'),
+        'the version running (which wrote the pages before) starts a full rewrite left for another again, as its own: ' . json_encode($report));
+
+    // Many pages, a few at a time: each step leaves every page whole (the old file or the new), and one
+    // stopped halfway (an error in it, as a run cut short) is taken up again where it stood by the next.
+    $rwOldPage = static fn (string $id): string => "<!doctype html>\n<p>OLD {$id}</p>\n</html>\n";
+    $rwIds = [];
+    foreach (range(1, 10) as $n) {
+        $id = sprintf('p%02d', $n);
+        $rwIds[] = $id;
+        $call($rwApi, 'POST', "/api/pages/{$id}/load", ['initialSource' => "<Text>新しい {$id}</Text>\n", 'meta' => ['title' => $id, 'path' => "{$id}.html"]]);
+        $call($rwApi, 'POST', "/api/pages/{$id}/publish", ['revision' => 0]);
+    }
+    foreach ($rwIds as $id) {
+        file_put_contents("{$rwDir}/site/{$id}.html", $rwOldPage($id));
+    }
+    $rwWhole = static function () use ($rwIds, $rwDir, $rwOldPage): array {
+        $state = ['old' => 0, 'new' => 0, 'broken' => []];
+        foreach ($rwIds as $id) {
+            $text = (string) @file_get_contents("{$rwDir}/site/{$id}.html");
+            if ($text === $rwOldPage($id)) {
+                $state['old']++;
+            } elseif (str_contains($text, "新しい {$id}") && str_ends_with($text, "</html>\n")) {
+                $state['new']++;
+            } else {
+                $state['broken'][] = $id;
+            }
+        }
+        return $state;
+    };
+    $rwSmall = new Rewrites($rwFile, $now, batch: 2);
+    $rwSmall->startAll('0.2.0', $rwApi->rebuildUnits());
+    $rwLeft = count($rwSmall->pending()['left'] ?? []);
+    $first = $rwSmall->step(static fn (string $unit): array => $rwApi->rebuildUnit($unit), 60.0, 3);
+    $mid = $rwWhole();
+    check($rwLeft > 10 && ($first['written'] ?? null) === 3 && count((new Rewrites($rwFile, $now))->pending()['left'] ?? []) === $rwLeft - 3 && $mid['broken'] === [], 'a step of three: three fewer left, every page whole: ' . json_encode([$rwLeft, $first, $mid]));
+    $calls = 0;
+    try {
+        $rwSmall->step(static function (string $unit) use ($rwApi, &$calls): array {
+            if (++$calls === 4) {
+                throw new RuntimeException('the run is cut short');
+            }
+            return $rwApi->rebuildUnit($unit);
+        }, 60.0);
+        check(false, 'the step cut short throws');
+    } catch (RuntimeException) {
+        $mid = $rwWhole();
+        check(count((new Rewrites($rwFile, $now))->pending()['left'] ?? []) === $rwLeft - 5 && $mid['broken'] === [], 'cut short in its second batch: what the first wrote is noted, every page whole: ' . json_encode($mid));
+    }
+    $rwAgain = new Rewrites($rwFile, $now);
+    $rwSteps = 0;
+    do {
+        $done = $rwAgain->step(static fn (string $unit): array => $rwApi->rebuildUnit($unit), 60.0, 4);
+        $rwSteps++;
+    } while (($done['finished'] ?? false) !== true && $rwSteps < 20);
+    check(($done['finished'] ?? null) === true && $rwWhole() === ['old' => 0, 'new' => 10, 'broken' => []] && $rwAgain->writtenBy() === '0.2.0' && $rwAgain->pending() === null, 'taken up again where it stood, it ends: every page new: ' . json_encode([$rwSteps, $done, $rwWhole()]));
+
+    // A page whose source cannot be read any more is left as it was, and said.
+    $call($rwApi, 'POST', '/api/pages/bad/load', ['initialSource' => "<Text>読める</Text>\n", 'meta' => ['title' => 'bad', 'path' => 'bad.html']]);
+    $call($rwApi, 'POST', '/api/pages/bad/publish', ['revision' => 0]);
+    $rwBad = (string) file_get_contents("{$rwDir}/site/bad.html");
+    $rwDb->exec("UPDATE versions SET source = '<Nope />' WHERE page = 'bad'");
+    $report = $rw->cronStep($rwApi, '0.3.0', false);
+    check(($report['rewrite']['finished'] ?? null) === true && ($report['rewrite']['failed'] ?? null) === ['bad'] && file_get_contents("{$rwDir}/site/bad.html") === $rwBad, 'a page that cannot be written again stays as it was, and is said: ' . json_encode($report));
+    $rwDb->exec("UPDATE versions SET source = '<Text>読める</Text>' WHERE page = 'bad'");
+
+    // A post published where a page lists the posts. Where cron has never run, nothing is left to it: the
+    // request writes all, as before, whatever its time. Where it runs, the request writes what its time
+    // allows (none here) and cron the rest; the version's mark is not touched. Where what is left cannot
+    // be noted, the request writes all, and answers as ever.
+    $rwQuick = new Rewrites($rwFile, $now, requestSeconds: 0.0);
+    $rwCron = new Cron($rwDb, "{$rwDir}/data", $now);
+    $rwApi2 = $rwMake($rwQuick, ['cron' => $rwCron]);
+    $rwNews = static fn (): string => (string) file_get_contents("{$rwDir}/site/news.html");
+    $rwPost = static function (Api $api, string $id, string $title) use ($call): int {
+        $call($api, 'POST', "/api/pages/{$id}/load", ['initialSource' => "<Text>本文</Text>\n", 'meta' => ['title' => $title, 'date' => '2026-12-' . substr($id, 6, 2)]]);
+        return $call($api, 'POST', "/api/pages/{$id}/publish", ['revision' => 0])[0];
+    };
+    $call($rwApi2, 'POST', '/api/pages/news/load', ['initialSource' => "<Section>\n  <RecentPosts />\n</Section>\n", 'meta' => ['title' => 'お知らせ', 'path' => 'news.html']]);
+    $call($rwApi2, 'POST', '/api/pages/news/publish', ['revision' => 0]);
+    $status = $rwPost($rwApi2, '20261210-aaaa', '合成の最初の記事');
+    check($status === 200 && str_contains($rwNews(), '合成の最初の記事') && $rwQuick->pending() === null, 'a post published where cron never ran: the page listing the posts is written in the request, nothing left');
+    $rwCron->run($rwApi2);
+    $status = $rwPost($rwApi2, '20261211-bbbb', '合成の新しい記事');
+    check($status === 200 && !str_contains($rwNews(), '合成の新しい記事') && ($rwQuick->pending()['why'] ?? null) === 'blog-lists', 'where cron runs: the page listing the posts waits for it (the request\'s time used up)');
+    $report = $rwQuick->cronStep($rwApi2, '0.3.0', false);
+    check(($report['rewrite']['why'] ?? null) === 'blog-lists' && ($report['rewrite']['finished'] ?? null) === true && str_contains($rwNews(), '合成の新しい記事') && $rwQuick->writtenBy() === '0.3.0' && $rwQuick->pending() === null,
+        'cron writes it: the page lists the new post: ' . json_encode($report));
+    @mkdir("{$rwDir}/data2/" . Rewrites::FILE . '.lock', 0775, true);
+    $rwApi3 = $rwMake(new Rewrites("{$rwDir}/data2/" . Rewrites::FILE, $now, requestSeconds: 0.0), ['cron' => $rwCron]);
+    $status = $rwPost($rwApi3, '20261212-cccc', '合成の三つ目の記事');
+    check($status === 200 && str_contains($rwNews(), '合成の三つ目の記事'), 'what is left cannot be noted (its lock is a folder): the request writes all, and answers as ever');
+
+    // Where cron has stopped (or never ran), the editor's requests (GET /api/ping, as its catching up with
+    // the pages due) write the pages again a few at a time after a new version, and end; where it runs,
+    // they leave it to cron; on trial, nothing. What is left is said (progress) for the update's screen.
+    $rwTrial = false;
+    $rwP = new Rewrites($rwFile, $now, requestUnits: 3, version: '0.4.0', onTrial: static function () use (&$rwTrial): bool {
+        return $rwTrial;
+    });
+    $rwPApi = $rwMake($rwP, ['cron' => $rwCron]);
+    $rwP->markWritten('0.3.0');
+    file_put_contents("{$rwDir}/site/index.html", $rwOld);
+    $call($rwPApi, 'GET', '/api/ping');
+    check($rwP->writtenBy() === '0.3.0' && $rwP->pending() === null && file_get_contents("{$rwDir}/site/index.html") === $rwOld, 'where cron runs, the editor\'s requests leave the pages to it');
+    $clock += 20 * 60_000;
+    $rwTrial = true;
+    $call($rwPApi, 'GET', '/api/ping');
+    check($rwP->pending() === null && file_get_contents("{$rwDir}/site/index.html") === $rwOld && $rwP->progress() === null, 'on trial, not even where cron has stopped');
+    $rwTrial = false;
+    check($rwP->progress() === ['left' => null, 'stalled' => false], 'the trial over, the pages are said to wait to be written again: ' . json_encode($rwP->progress()));
+    $call($rwPApi, 'GET', '/api/ping');
+    $rwFirst = $rwP->progress();
+    $rwPings = 1;
+    while ($rwP->writtenBy() !== '0.4.0' && $rwPings < 40) {
+        $call($rwPApi, 'GET', '/api/ping');
+        $rwPings++;
+    }
+    check(is_int($rwFirst['left'] ?? null) && $rwFirst['left'] > 0 && $rwPings > 2 && $rwP->writtenBy() === '0.4.0' && $rwP->pending() === null && $rwP->progress() === null
+        && str_contains((string) file_get_contents("{$rwDir}/site/index.html"), 'href="./javascript:'),
+        'where cron has stopped, the editor\'s requests write them a few at a time, and end: ' . json_encode([$rwFirst, $rwPings]));
+
+    // What is left holds only what a site of its shape writes: no post's file where none is a post of a blog,
+    // no page of a site but those in the ledger (a part writes every page: not one of them), nothing else.
+    // (The site's header published: before, its unit wrote every page again.)
+    $call($rwApi2, 'POST', '/api/pages/about/load', ['initialSource' => "<Text>about</Text>\n", 'meta' => ['title' => 'about', 'path' => 'about.html']]);
+    $call($rwApi2, 'POST', '/api/pages/about/publish', ['revision' => 0]);
+    $call($rwApi2, 'POST', '/api/pages/' . Site::HEADER . '/load', ['initialSource' => "<Text>合成の見出し</Text>\n"]);
+    $call($rwApi2, 'POST', '/api/pages/' . Site::HEADER . '/publish', ['revision' => 0]);
+    file_put_contents("{$rwDir}/site/p02.html", $rwOldPage('p02'));
+    file_put_contents("{$rwDir}/site/p01.html", $rwOldPage('p01'));
+    file_put_contents($rwFile, json_encode(['v' => 1, 'writtenBy' => '0.4.0', 'queue' => ['why' => 'blog-lists', 'version' => null, 'since' => 1, 'written' => 0, 'pages' => 0,
+        'left' => ['post:about', 'site:about', 'page:' . Site::HEADER, 'page:nosuch', '@nosuch', 'post:nosuch', 'page:p01'], 'failed' => [str_repeat('長', 100000), "a\x01b", 7, ...array_map(static fn (int $n): string => "f{$n}", range(1, 60))]]]));
+    $report = (new Rewrites($rwFile, $now))->cronStep($rwApi2, '0.4.0', false);
+    $rwFailed = $report['rewrite']['failed'] ?? [];
+    check(!is_file("{$rwDir}/site/blog/about/index.html") && !is_file("{$rwDir}/site/about/index.html") && file_get_contents("{$rwDir}/site/p02.html") === $rwOldPage('p02') && !is_dir("{$rwDir}/site/blog/nosuch")
+        && !str_contains((string) file_get_contents("{$rwDir}/site/p01.html"), 'OLD') && ($report['rewrite']['finished'] ?? null) === true && ($report['rewrite']['pages'] ?? null) === 1,
+        'what is left holds only what this site writes: no post\'s file for a page, a part not taken for a page, an unknown one passed over (nor counted): ' . json_encode(array_diff_key($report['rewrite'] ?? [], ['failed' => 1])));
+    check(count($rwFailed) === 50 && max(array_map('strlen', $rwFailed)) <= 200 && ($rwFailed[0] ?? null) === str_repeat('長', 66) && ($rwFailed[1] ?? null) === 'ab', 'the pages said not written are 50 at most, each cut to whole characters, without control characters: ' . json_encode([count($rwFailed), max(array_map('strlen', $rwFailed === [] ? [''] : $rwFailed)), $rwFailed[1] ?? null]));
+    // Every unit rebuildUnits makes is one its shape writes: a site with its blog, a site alone, a blog
+    // alone, pages without either (none passed over).
+    $shapes = [
+        'site and blog' => $rwApi2,
+        'site' => new Api(...['db' => PageStore::openDatabase('sqlite::memory:'), 'siteDir' => "{$rwDir}/shape-site", 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'site' => new Site('合成の祭', $schema)]),
+        'blog' => new Api(...['db' => PageStore::openDatabase('sqlite::memory:'), 'siteDir' => "{$rwDir}/shape-blog", 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'blog' => new Blog('合成のお知らせ', $format, $renderer, 'https://site.example/')]),
+        'pages' => new Api(...['db' => PageStore::openDatabase('sqlite::memory:'), 'siteDir' => "{$rwDir}/shape-pages", 'format' => $format, 'renderer' => $renderer, 'now' => $now]),
+    ];
+    $call($shapes['site'], 'POST', '/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    $call($shapes['site'], 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    foreach (['20261201-abcd' => '2026-12-01', Site::HEADER => null] as $id => $date) {
+        $call($shapes['blog'], 'POST', "/api/pages/{$id}/load", ['initialSource' => "<Text>{$id}</Text>\n"] + ($date === null ? [] : ['meta' => ['title' => $id, 'date' => $date]]));
+        $call($shapes['blog'], 'POST', "/api/pages/{$id}/publish", ['revision' => 0]);
+    }
+    $call($shapes['pages'], 'POST', '/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n"]);
+    $call($shapes['pages'], 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    $passedOver = [];
+    $kinds = [];
+    foreach ($shapes as $shape => $shapeApi) {
+        $units = $shapeApi->rebuildUnits();
+        foreach ($units as $unit) {
+            if ($shapeApi->rebuildUnit($unit)['skipped'] ?? false) {
+                $passedOver[] = "{$shape}: {$unit}";
+            }
+        }
+        $kinds[$shape] = implode(' ', $units);
+    }
+    check($passedOver === [] && str_contains($kinds['site and blog'], 'post:') && str_contains($kinds['blog'], 'site:20261201-abcd'), 'every unit each shape makes is written (none passed over): ' . json_encode([$passedOver, $kinds]));
+    $shapes = null;
+
+    // A file that cannot be written whole (here a folder where a page's file goes; the folder full is
+    // tried below): the page is left as it was, set apart ("stuck"), and the others are written on in the
+    // same step; the rewrite is not said finished, nor the version noted, until that one is written (each
+    // step tries it again first).
+    $rwFull = new Rewrites($rwFile, $now, version: '0.5.0');
+    file_put_contents("{$rwDir}/site/p05.html", $rwOldPage('p05'));
+    unlink("{$rwDir}/site/p03.html");
+    mkdir("{$rwDir}/site/p03.html/in", 0775, true);
+    $report = $rwFull->cronStep($rwApi2, '0.5.0', false);
+    $first = $report['rewrite'] ?? [];
+    $p05 = (string) file_get_contents("{$rwDir}/site/p05.html");
+    $report = $rwFull->cronStep($rwApi2, '0.5.0', false);
+    $second = $report['rewrite'] ?? [];
+    check(($first['finished'] ?? null) === false && ($first['stalled'] ?? null) === true && ($first['unsaved'] ?? null) === ['p03.html'] && $rwFull->writtenBy() === '0.4.0'
+        && !str_contains($p05, 'OLD') && ($rwFull->pending()['left'] ?? null) === [] && ($rwFull->pending()['stuck'] ?? null) === ['page:p03']
+        && ($second['finished'] ?? null) === false && ($second['written'] ?? null) === 0 && $rwFull->stalled() && $rwFull->progress() === ['left' => 1, 'stalled' => true] && is_dir("{$rwDir}/site/p03.html/in")
+        && array_values(array_filter(scandir("{$rwDir}/site") ?: [], static fn (string $n): bool => str_starts_with($n, '.p0'))) === [],
+        'a file not written whole: left as it was and set apart, the others written on in the same step; not finished, the version not noted: ' . json_encode([$first, $second, $rwFull->pending()]));
+    // While it is stuck, a post's publishing writes what its time allows (here none) and leaves the rest, as
+    // ever: the next step writes those, the stuck one aside (before, the request wrote every page, and the
+    // step stopped at the stuck one first).
+    $rwCron->run($rwApi2);
+    $status = $rwPost($rwApi2, '20261212-dddd', '合成の四つ目の記事');
+    $deferred = !str_contains($rwNews(), '合成の四つ目の記事') && in_array('page:news', $rwFull->pending()['left'] ?? [], true);
+    $report = $rwFull->cronStep($rwApi2, '0.5.0', false);
+    check($status === 200 && $deferred && str_contains($rwNews(), '合成の四つ目の記事') && ($rwFull->pending()['left'] ?? null) === [] && ($rwFull->pending()['stuck'] ?? null) === ['page:p03']
+        && ($report['rewrite']['finished'] ?? null) === false, 'while one is stuck, a post\'s pages are left to the next step as ever, which writes them: ' . json_encode([$status, $deferred, $report, $rwFull->pending()]));
+    removeTree("{$rwDir}/site/p03.html");
+    $report = $rwFull->cronStep($rwApi2, '0.5.0', false);
+    check(($report['rewrite']['finished'] ?? null) === true && ($report['rewrite']['stalled'] ?? null) === false && $rwFull->writtenBy() === '0.5.0' && $rwFull->progress() === null
+        && str_contains((string) file_get_contents("{$rwDir}/site/p03.html"), '新しい p03'), 'written once it can be, it ends: ' . json_encode($report));
+
+    // "@prepare" not written whole (the plugins' scripts and pictures, Google's files: what the pages
+    // load): no page is written before it. It stays first, and the steps stop there until it is written.
+    $rwPrep = new Rewrites($rwFile, $now);
+    $rwPrep->startAll('0.6.0', $rwApi2->rebuildUnits());
+    file_put_contents("{$rwDir}/site/p01.html", $rwOldPage('p01'));
+    $prepFails = static fn (string $unit): array => $unit === '@prepare' ? ['failed' => [], 'unsaved' => ['_wge/plugins/synthetic.js']] : $rwApi2->rebuildUnit($unit);
+    $a = $rwPrep->step($prepFails, 60.0);
+    $b = $rwPrep->step($prepFails, 60.0);
+    check(file_get_contents("{$rwDir}/site/p01.html") === $rwOldPage('p01') && ($rwPrep->pending()['left'][0] ?? null) === '@prepare' && ($a['finished'] ?? null) === false && ($b['finished'] ?? null) === false
+        && ($b['stalled'] ?? null) === true && $rwPrep->writtenBy() === '0.5.0', '"@prepare" not written: no page written before it, it stays first: ' . json_encode([$a, $b, array_slice($rwPrep->pending()['left'] ?? [], 0, 3)]));
+    $c = $rwPrep->step(static fn (string $unit): array => $rwApi2->rebuildUnit($unit), 60.0);
+    check(($c['finished'] ?? null) === true && !str_contains((string) file_get_contents("{$rwDir}/site/p01.html"), 'OLD') && $rwPrep->writtenBy() === '0.6.0', 'written, the pages follow: ' . json_encode($c));
+
+    // Where cron does not run but the editors' requests write what is left (the version running given), a
+    // post's publishing too writes what its time allows (here two units) and leaves the rest: the requests
+    // (GET /api/ping) write it, a few at a time (before, the request wrote every page, whatever their number).
+    $rwV = new Rewrites($rwFile, $now, requestUnits: 2, version: '0.6.0');
+    $rwApiV = $rwMake($rwV, ['cron' => $rwCron]);
+    $clock += 20 * 60_000;
+    $status = $rwPost($rwApiV, '20261213-eeee', '合成の五つ目の記事');
+    $deferred = !str_contains($rwNews(), '合成の五つ目の記事') && in_array('page:news', $rwV->pending()['left'] ?? [], true);
+    $pings = 0;
+    while ($rwV->pending() !== null && $pings < 40) {
+        $call($rwApiV, 'GET', '/api/ping');
+        $pings++;
+    }
+    check($status === 200 && $deferred && $pings > 1 && str_contains($rwNews(), '合成の五つ目の記事') && $rwV->pending() === null, 'where cron does not run, a post\'s pages beyond its time are left to the editors\' requests, which write them: ' . json_encode([$status, $deferred, $pings]));
+    $rwApiV = null;
+    // A publish that cannot write its page's file whole answers so (the version is published; publishing again writes it).
+    unlink("{$rwDir}/site/p04.html");
+    mkdir("{$rwDir}/site/p04.html/in", 0775, true);
+    $call($rwApi2, 'POST', '/api/pages/p04/draft', ['source' => "<Text>新しい p04 の二つ目</Text>\n", 'baseRevision' => 0]);
+    [$status, $reply] = $call($rwApi2, 'POST', '/api/pages/p04/publish', ['revision' => 1]);
+    check($status === 200 && ($reply['ok'] ?? null) === true && ($reply['unsaved'] ?? null) === ['p04.html'], 'a publish whose file is not written whole: done, and the answer says which: ' . json_encode($reply));
+    removeTree("{$rwDir}/site/p04.html");
+    $call($rwApi2, 'POST', '/api/pages/p04/draft', ['source' => "<Text>新しい p04 の三つ目</Text>\n", 'baseRevision' => 1]);
+    [$status, $reply] = $call($rwApi2, 'POST', '/api/pages/p04/publish', ['revision' => 2]);
+    check($status === 200 && !isset($reply['unsaved']) && str_contains((string) file_get_contents("{$rwDir}/site/p04.html"), '三つ目'), 'published again, written, and nothing said: ' . json_encode($reply));
+
+    // A folder that is full (the site's folder on a small tmpfs, /small, where the run has one): a page is
+    // never left empty or half written, the old file stays, and the rewrite is not said finished (nor the
+    // version noted); it goes on once there is room again. Elsewhere (CI), not tried.
+    if (is_dir('/small') && is_writable('/small')) {
+        $fullDir = '/small/rewrite-' . bin2hex(random_bytes(3));
+        $fullDb = PageStore::openDatabase('sqlite::memory:');
+        $fullRw = new Rewrites("{$rwDir}/data3/" . Rewrites::FILE, $now);
+        $fullApi = new Api(...['db' => $fullDb, 'siteDir' => $fullDir, 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/', 'site' => new Site('合成の祭', $schema), 'rewrites' => $fullRw]);
+        $big = "<Section>\n" . str_repeat("  <Text>公開中の本文。この行は書き直しで消えてはいけません。</Text>\n", 300) . "</Section>\n";
+        foreach (['top' => 'index.html', 'about' => 'about.html'] as $id => $path) {
+            $call($fullApi, 'POST', "/api/pages/{$id}/load", ['initialSource' => $big, 'meta' => ['title' => $id, 'path' => $path]]);
+            $call($fullApi, 'POST', "/api/pages/{$id}/publish", ['revision' => 0]);
+        }
+        clearstatcache();
+        $fullSizes = static function () use ($fullDir): array {
+            clearstatcache();
+            return [(int) @filesize("{$fullDir}/index.html"), (int) @filesize("{$fullDir}/about.html")];
+        };
+        $before = $fullSizes();
+        $fill = fopen('/small/filler-' . basename($fullDir), 'w');
+        $chunk = str_repeat('x', 4096);
+        while (@fwrite($fill, $chunk) === 4096) {
+        }
+        fclose($fill);
+        $fullRw->markWritten('1.0.0');
+        $report = $fullRw->cronStep($fullApi, '1.0.1', false);
+        $hidden = array_values(array_filter(scandir($fullDir) ?: [], static fn (string $n): bool => $n[0] === '.' && $n !== '.' && $n !== '..'));
+        check($before[0] > 10_000 && $fullSizes() === $before && ($report['rewrite']['finished'] ?? null) === false && ($report['rewrite']['stalled'] ?? null) === true && $fullRw->writtenBy() === '1.0.0' && $hidden === [],
+            'the folder full: no page emptied, the old files stay, not finished, the version not noted, nothing left beside them: ' . json_encode([$before, $fullSizes(), $report, $hidden]));
+        unlink('/small/filler-' . basename($fullDir));
+        $report = $fullRw->cronStep($fullApi, '1.0.1', false);
+        check(($report['rewrite']['finished'] ?? null) === true && $fullRw->writtenBy() === '1.0.1' && $fullSizes()[0] > 10_000, 'room again, the next run takes it up and ends: ' . json_encode($report));
+        removeTree($fullDir);
+        $fullApi = $fullDb = null;
+    }
+
+    // A site just set up, nothing published yet (here its kind not chosen: pages without a site), cron
+    // never run: an editor's request writes nothing in the site's folder, only notes that this version
+    // has nothing to write again; the kind then chosen (a site), the first publish is not refused by a
+    // file there WGE did not note (before: style.css, written by the rewrite, made it 409 path-occupied).
+    $newDir = $tmp . '/rewrite-new';
+    @mkdir("{$newDir}/data", 0775, true);
+    @mkdir("{$newDir}/site", 0775, true);
+    $newDb = PageStore::openDatabase('sqlite::memory:');
+    $newRw = new Rewrites("{$newDir}/data/" . Rewrites::FILE, $now, version: '0.7.0');
+    $newOpen = static fn (array $more = []): Api => new Api(...['db' => $newDb, 'siteDir' => "{$newDir}/site", 'format' => $format, 'renderer' => $renderer, 'now' => $now,
+        'siteUrl' => 'https://site.example/', 'cron' => new Cron($newDb, "{$newDir}/data", $now), 'rewrites' => $newRw] + $more);
+    [$status] = $call($newOpen(), 'GET', '/api/ping');
+    $written = array_values(array_diff(scandir("{$newDir}/site") ?: [], ['.', '..']));
+    check($status === 200 && $written === [] && $newRw->writtenBy() === '0.7.0' && $newRw->pending() === null, 'nothing published yet: an editor\'s request writes nothing in the site\'s folder, and notes the version: ' . json_encode([$written, $newRw->writtenBy(), $newRw->pending()]));
+    $newSite = $newOpen(['site' => new Site('合成の祭', $schema)]);
+    $call($newSite, 'POST', '/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    [$status, $reply] = $call($newSite, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    check($status === 200 && is_file("{$newDir}/site/index.html"), 'the kind chosen after, the first publish goes through: ' . json_encode([$status, $reply['reason'] ?? null, $reply['path'] ?? null]));
+    // A site of before (pages published, no rewrite.json: from a version before these notes) is written again, as ever.
+    $oldDir = $tmp . '/rewrite-before';
+    @mkdir("{$oldDir}/data", 0775, true);
+    $oldDb = PageStore::openDatabase('sqlite::memory:');
+    $oldRw = new Rewrites("{$oldDir}/data/" . Rewrites::FILE, $now, version: '0.7.0');
+    $oldApi = new Api(...['db' => $oldDb, 'siteDir' => "{$oldDir}/site", 'format' => $format, 'renderer' => $renderer, 'now' => $now, 'siteUrl' => 'https://site.example/',
+        'site' => new Site('合成の祭', $schema), 'cron' => new Cron($oldDb, "{$oldDir}/data", $now), 'rewrites' => $oldRw]);
+    $call($oldApi, 'POST', '/api/pages/top/load', ['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]);
+    $call($oldApi, 'POST', '/api/pages/top/publish', ['revision' => 0]);
+    @unlink("{$oldDir}/data/" . Rewrites::FILE);
+    file_put_contents("{$oldDir}/site/index.html", $rwOld);
+    $call($oldApi, 'GET', '/api/ping');
+    check(!is_file("{$oldDir}/data/" . Rewrites::FILE) ? false : ($oldRw->writtenBy() === '0.7.0' && str_contains((string) file_get_contents("{$oldDir}/site/index.html"), 'トップ')),
+        'pages published and no rewrite.json (a site of before): written again, as ever');
+    $newSite = $newDb = $oldApi = $oldDb = null;
+    $rwApi = $rwApi2 = $rwApi3 = $rwPApi = $rwDb = null;
+}
 
 theEnd:
 $db = null;

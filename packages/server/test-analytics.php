@@ -457,6 +457,9 @@ $runEntry = static function (array $env) use ($entryDir, $token): array {
 };
 [$code, $said, $html] = $runEntry(['WGE_ORIGIN' => 'http://127.0.0.1:8770', 'WGE_SITE_ANALYTICS' => $id]);
 check($code === 0 && str_contains($html, $fileLine($id, '')) && str_contains($html, $verifyLine), '--rebuild with the editor on another origin than the site\'s: written: ' . $said);
+// It notes that this version wrote every page, so cron does not write them again (site.md §3.3).
+$noted = json_decode((string) @file_get_contents($entryDir . '/rewrite.json'), true);
+check(is_array($noted) && preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', (string) ($noted['writtenBy'] ?? '')) === 1 && array_key_exists('queue', $noted) && $noted['queue'] === null, '--rebuild notes the version that wrote every page, nothing left: ' . json_encode($noted));
 [$code, $said, $html] = $runEntry(['WGE_SITE_ANALYTICS' => $id]);
 check($code === 0 && !str_contains($html, 'googletagmanager') && str_contains($html, $verifyLine) && !is_file($entryDir . '/site/_wge/analytics.js'), '--rebuild not knowing where the editor is: as if it shared the site\'s origin (the safe side): not written, the token is: ' . $said);
 [$code, $said, $html] = $runEntry(['WGE_ORIGIN' => 'http://127.0.0.1:8771', 'WGE_SITE_ANALYTICS' => $id]);
@@ -465,6 +468,14 @@ check($code === 0 && !str_contains($html, 'googletagmanager'), '--rebuild with t
 check($code === 0 && str_contains($html, $fileLine($id, '')), '--rebuild where the operator allowed the site\'s scripts: written');
 [$code, $said] = $runEntry(['WGE_SITE_ANALYTICS' => 'UA-12345-1']);
 check($code === 1 && str_contains($said, 'siteAnalytics (WGE_SITE_ANALYTICS)'), 'an ID not of its form stops it, naming the setting: ' . trim($said));
+// A page's file that cannot be written whole (here a folder in its place; the folder full alike): said,
+// it fails, and every page is left to write again (not noted as written by this version).
+unlink($entryDir . '/site/index.html');
+mkdir($entryDir . '/site/index.html/in', 0775, true);
+[$code, $said] = $runEntry([]);
+$noted = json_decode((string) @file_get_contents($entryDir . '/rewrite.json'), true);
+check($code === 1 && str_contains($said, 'could not write ') && str_contains($said, 'index.html') && is_dir($entryDir . '/site/index.html/in') && ($noted['queue']['why'] ?? null) === 'update',
+    '--rebuild that cannot write a page: it says which and fails, the pages left to write again: ' . trim($said) . ' ' . json_encode($noted['queue']['left'] ?? null));
 
 removeTree($tmp);
 $db = $ssDb = $accounts = $api = $forms = null;

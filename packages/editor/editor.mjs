@@ -9,7 +9,7 @@ import { inlineFromDom } from './inline-dom.mjs';
 import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
@@ -3967,9 +3967,12 @@ async function publish() {
   const what = hasParts && isPart(pageId) ? '公開しました。公開中のすべてのページに反映しました'
     : userPartOpen ? '公開しました。この共通パーツを置いた公開中のページに反映しました'
       : layoutOpen ? '公開しました。このレイアウトを使う公開中のページに反映しました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
-  status(`${what}（${clock.format(res.version.at)}）`, 'ok', actions);
+  // Published, but a file of the site could not be written (the server's folder full, say): said
+  // instead, the file being as it was (site.md §3.3).
+  const unsaved = unsavedWords(res.unsaved);
+  status(unsaved || `${what}（${clock.format(res.version.at)}）`, unsaved ? 'error' : 'ok', actions);
   // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
-  scheduling?.afterPublish().then((note) => note && status(`${what}（${clock.format(res.version.at)}）。${note}`, 'ok', actions));
+  scheduling?.afterPublish().then((note) => note && !unsaved && status(`${what}（${clock.format(res.version.at)}）。${note}`, 'ok', actions));
   review?.published();
 }
 

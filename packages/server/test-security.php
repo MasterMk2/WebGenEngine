@@ -915,6 +915,32 @@ $stop = serve(8925, "{$kitPublic}/index.php", []);
 [$status3, $headers3] = fetchFrom('http://127.0.0.1:8925/editor/');
 $stop();
 check($status === 401 && $status2 === 401 && $status3 === 200 && ($headers['cache-control'] ?? null) === 'no-store, private' && ($headers2['cache-control'] ?? null) === 'no-store, private' && ($headers3['cache-control'] ?? null) === 'no-store, private', "through the kit's index.php: ping, the security status and the editor, never kept by a cache ({$status} {$status2} {$status3})");
+// Where cron has never run, an admin's request through the kit's index.php writes the published pages
+// again after a new version (here the pages last noted as another version's), as cron would
+// (site.md §3.3): the entry gives the screens' Api the version running.
+$kdb->exec('DELETE FROM cron_runs');
+file_put_contents("{$kitData}/rewrite.json", json_encode(['v' => 1, 'writtenBy' => '0.0.1', 'queue' => null]) . "\n");
+$proc = proc_open([PHP_BINARY, "{$kitPublic}/index.php", '--add-admin', 'admin'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/', ['PATH' => (string) getenv('PATH')]);
+fwrite($pipes[0], "admin-password-1\n");
+fclose($pipes[0]);
+stream_get_contents($pipes[1]);
+stream_get_contents($pipes[2]);
+$added = proc_close($proc);
+$stop = serve(8925, "{$kitPublic}/index.php", []);
+@file_get_contents('http://127.0.0.1:8925/api/login', false, stream_context_create(['http' => ['method' => 'POST', 'ignore_errors' => true, 'timeout' => 10,
+    'header' => "Content-Type: application/json\r\nX-WGE-Request: 1\r\nOrigin: http://127.0.0.1:8925\r\nSec-Fetch-Site: same-origin\r\n", 'content' => json_encode(['name' => 'admin', 'password' => 'admin-password-1'])]]));
+$cookie = '';
+foreach ($http_response_header ?? [] as $line) {
+    if (preg_match('/^Set-Cookie:\s*([^=;\s]*session[^=;\s]*=[^;]+)/i', $line, $m) === 1) {
+        $cookie = $m[1];
+    }
+}
+$pinged = @file_get_contents('http://127.0.0.1:8925/api/ping', false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 10, 'header' => "Cookie: {$cookie}\r\n"]]));
+$stop();
+$noted = json_decode((string) @file_get_contents("{$kitData}/rewrite.json"), true);
+check($added === 0 && $cookie !== '' && (json_decode((string) $pinged, true)['ok'] ?? null) === true && is_string($noted['writtenBy'] ?? null) && $noted['writtenBy'] !== '0.0.1'
+    && preg_match('/^\d+\.\d+\.\d+$/D', $noted['writtenBy']) === 1 && array_key_exists('queue', $noted) && $noted['queue'] === null,
+    'where cron never ran, an admin\'s request through the kit\'s index.php writes the pages again for the version running: ' . json_encode([$added, $cookie !== '', $noted]));
 removeTree("{$kitHome}/packages/server/dropped.php");
 
 // ------------------------------------------------- part 7: the security review of 2026-12-10 (§4.6)
