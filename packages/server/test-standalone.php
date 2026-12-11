@@ -1922,6 +1922,11 @@ $j2 = $pzSite('j', null, $j['db']);
 [$status, $reply] = $j2['req']('POST', '/api/plugins/aa-op/disable', []);
 check($status === 200 && ($reply['offToo'] ?? null) === [['id' => 'zz-op', 'name' => '名前 zz-op']] && $j['plugins']->approvedFor('zz-op') === null && (array_column($reply['plugins'] ?? [], 'state', 'id')['zz-op'] ?? null) === 'off',
     'turning one off says which approval it forgot, of one that would have come on by itself: ' . json_encode([$status, $reply['offToo'] ?? null], JSON_UNESCAPED_UNICODE));
+$j['db']->exec("INSERT OR REPLACE INTO plugin_state (id, permissions, approved_at) VALUES ('zz-op', '[\"parts\"]', 1000), ('aa-op', '[\"parts\"]', 2000)");
+$j3 = $pzSite('j', null, $j['db']);
+[$status, $reply] = $j3['req']('POST', '/api/plugins/aa-op/disable', ['copy' => true]);
+check($status === 200 && ($reply['copied'] ?? null) === ['card'] && ($reply['offToo'] ?? null) === [['id' => 'zz-op', 'name' => '名前 zz-op']] && $j['plugins']->approvedFor('zz-op') === null,
+    'and so does turning one off with its parts copied to the site: ' . json_encode([$status, $reply['copied'] ?? null, $reply['offToo'] ?? null], JSON_UNESCAPED_UNICODE));
 // What an editor writes on the top page (depth 0) and on the page shown at any address (from the host's
 // root, "/"): no address of it leaves for another kind or another host (the review of #150, PoC 16).
 $pzTop = "<Section>\n  <Heading level=\"1\">トップ</Heading>\n  <Button href=\"/javascript:alert(document.domain)\">押す</Button>\n  <Button href=\"/https://evil.example/\">外へ</Button>\n  <Button href=\"/\\evil.example/x\">裏から</Button>\n  <Embed src=\"/javascript:alert(document.domain)\" title=\"x\" />\n</Section>\n";
@@ -1940,7 +1945,13 @@ foreach (['index.html', '404.html'] as $pzFile) {
     }
 }
 check($pzPub === [200, 200] && $pzGone === [], 'the top page and the page shown at any address keep every address of an editor\'s a path of this site: ' . json_encode([$pzPub, $pzGone], JSON_UNESCAPED_UNICODE));
-$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = $j = $j2 = null;
+// A page published before #150 kept "javascript:…" at the top: written again (as --rebuild and the next
+// publishing do), its source is read as it is (not refused) and the file becomes a path of this site.
+file_put_contents("{$j['dir']}/site/index.html", "<!doctype html>\n<main><a class=\"wge-button\" href=\"javascript:alert(document.domain)\">押す</a></main>\n");
+$j2['api']->rebuildSite();
+$pzIndex = (string) @file_get_contents("{$j['dir']}/site/index.html");
+check(!str_contains($pzIndex, '"javascript:') && str_contains($pzIndex, 'href="./javascript:alert(document.domain)"'), 'a file of before, with "javascript:" in it, is written again as a path of this site');
+$a = $b = $c = $d = $d2 = $e = $f1 = $f2 = $f3 = $g1 = $g2 = $g3 = $g4 = $h = $h2 = $j = $j2 = $j3 = null;
 removeTree($pzRoot);
 
 
