@@ -252,8 +252,8 @@ class WGE_Exporter_Job {
 	}
 
 	/**
-	 * Opens a file of the job to write ("wb") or to add to ("ab"), its first line written when it is
-	 * new (600); false when it cannot be.
+	 * Opens a file of the job to write ("wb") or to add to ("ab", a ".part" file only), its first line
+	 * written when it is new (600); false when it cannot be (or a file to add to is not whole).
 	 *
 	 * @param string $name The name.
 	 * @param string $mode "wb" or "ab".
@@ -261,10 +261,27 @@ class WGE_Exporter_Job {
 	 */
 	public function open( $name, $mode ) {
 		$path = $this->path( $name );
-		if ( ! $this->make_parents( dirname( $path ) ) || is_link( $path ) ) {
+		if ( ! $this->make_parents( dirname( $path ) ) || is_link( $path ) || ( 'ab' === $mode && ! self::added( $name ) ) ) {
 			return false;
 		}
-		$new = 'wb' === $mode || ! file_exists( $path );
+		$new   = 'wb' === $mode || ! file_exists( $path );
+		$write = '';
+		$index = 0;
+		if ( ! $new ) {
+			// Added to: the records go on from the file's own (its write, their number).
+			$there = false;
+			$in    = fopen( $path, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+			if ( false !== $in ) {
+				if ( fread( $in, strlen( self::GUARD ) ) === self::GUARD ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+					$there = WGE_Exporter_Sealed::count( $in );
+				}
+				fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			}
+			if ( false === $there ) {
+				return false;
+			}
+			list( $write, $index ) = $there;
+		}
 		$out = fopen( $path, $mode ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 		if ( false === $out ) {
 			return false;
@@ -273,7 +290,17 @@ class WGE_Exporter_Job {
 			@chmod( $path, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_chmod
 			fwrite( $out, self::GUARD ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
 		}
-		return new WGE_Exporter_Sealed_Writer( $out, $this->bound( $name ), $this->key );
+		return new WGE_Exporter_Sealed_Writer( $out, $this->bound( $name ), $this->key, $write, $index );
+	}
+
+	/**
+	 * Whether a file is one that several requests add to (its records may hold more than one last one).
+	 *
+	 * @param string $name The name.
+	 * @return bool
+	 */
+	private static function added( $name ) {
+		return '.part' === substr( $name, -5 );
 	}
 
 	/**
@@ -312,17 +339,18 @@ class WGE_Exporter_Job {
 			fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 			return false;
 		}
-		return new WGE_Exporter_Sealed_Reader( $in, $this->bound( $name ), $this->key );
+		return new WGE_Exporter_Sealed_Reader( $in, $this->bound( $name ), $this->key, self::added( $name ) );
 	}
 
 	/**
-	 * What a file's records are bound to: the job and the file's name.
+	 * What a file's records are bound to: the job and the file's name (version 2: with the write, the
+	 * record's number and its end; a job's file written by the version before is not read).
 	 *
 	 * @param string $name The name.
 	 * @return string
 	 */
 	private function bound( $name ) {
-		return 'wge-exporter/1 ' . $this->id . ' ' . $name;
+		return 'wge-exporter/2 ' . $this->id . ' ' . $name;
 	}
 
 	/**

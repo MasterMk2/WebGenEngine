@@ -244,6 +244,23 @@ function escapeAttr(s) {
   return escapeText(s).replace(/"/g, '&quot;');
 }
 
+// Whether an address may be written where a browser follows or loads it: the last check, just before it
+// is written (Renderer::safeUrl, the same rules; site.md §3.1). Read as a browser reads it (the C0
+// controls and spaces at either end and every tab and line break dropped): one with a scheme only http
+// or https, and a link's (`href`: a link's address, a quotation's source) mailto or tel too. An embed's
+// (`embed`) is a path of this site (not "//" nor "\\") or one of the places it may load (embedSources
+// with a scheme).
+export function safeUrl(value, kind, embedSources = []) {
+  const read = value.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '').replace(/[\t\n\r]/g, '');
+  const m = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(read);
+  if (m) {
+    const scheme = m[1].toLowerCase();
+    if (kind === 'embed') return embedSources.some((s) => /^[A-Za-z][A-Za-z0-9+.-]*:/.test(s) && read.startsWith(s));
+    return scheme === 'http' || scheme === 'https' || (kind === 'href' && (scheme === 'mailto' || scheme === 'tel'));
+  }
+  return kind !== 'embed' || !/^[/\\]{2}/.test(read);
+}
+
 function slug(value) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 }
@@ -296,6 +313,17 @@ export function validateTheme(schema, theme) {
 export function createRenderer(schema, theme, baseCss) {
   validateTheme(schema, theme);
   const components = new Map(schema.components.map((c) => [c.name, c]));
+  // By component, its attributes of an address and their kind (safeUrl).
+  const urlKinds = new Map(schema.components.map((c) => [c.name, (c.attributes ?? []).filter((a) => a.type === 'url' || a.type === 'embed')
+    .map((a) => [a.name, a.type === 'embed' ? 'embed' : a.name === 'src' ? 'src' : 'href'])]));
+  // `node` without the addresses safeUrl would not write (the same node when there is none).
+  const withSafeUrls = (node) => {
+    const drop = (urlKinds.get(node.type) ?? []).filter(([attr, kind]) => typeof node.props[attr] === 'string' && !safeUrl(node.props[attr], kind, schema.embedSources ?? [])).map(([attr]) => attr);
+    if (drop.length === 0) return node;
+    const props = { ...node.props };
+    for (const attr of drop) delete props[attr];
+    return { ...node, props };
+  };
   const sanitizers = new Map(schema.components.filter((c) => c.kind === 'raw').map((c) => [c.name, createSanitizer(c.sanitize, schema.urlSchemes)]));
   const forms = schema.forms;
   // The words a form writes, in the page's language (rendering.md §7.15): its own, its primary
@@ -489,6 +517,8 @@ export function createRenderer(schema, theme, baseCss) {
       if (path || inert) return `<div${at} class="wge-edit-raw">Html</div>`;
       return trustRaw && !labels.partRaws?.has(node) ? node.raw : sanitizers.get(node.type)(node.raw);
     }
+    // An address safeUrl would not write is left out, as if it were not there.
+    node = withSafeUrls(node);
     // An Embed loads another page: in the editor (on the editor's own origin) it is a frame with its
     // title only, the size it will take, and nothing loaded.
     if ((path || inert) && comp.preview === 'placeholder') {

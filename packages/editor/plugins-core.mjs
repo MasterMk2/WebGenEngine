@@ -72,6 +72,15 @@ export function changedText(name, kind) {
   return kind === 'enable' ? `「${name}」を有効にしました。` : `「${name}」を無効にしました。入力したデータは削除されていません。もう一度有効にすると元どおり表示されます。`;
 }
 
+/**
+ * After turning one off: the plugins left off by a name it had whose approvals it forgot (offToo, the
+ * review of #150), so they do not come on by themselves; "" when there are none.
+ */
+export function offTooText(offToo) {
+  if (!Array.isArray(offToo) || offToo.length === 0) return '';
+  return `名前が重なって止まっていたプラグイン${offToo.map((o) => `「${o.name}」`).join('')}も無効にしました（ひとりでに有効にはなりません）。使うときは、一覧でもう一度有効にしてください。`;
+}
+
 /** Whether a plugin may be deleted here: one added from this screen that is not on (nocode-plugins.md §4.4). */
 export const deletable = (plugin) => plugin?.from === 'added' && plugin.state !== 'on';
 

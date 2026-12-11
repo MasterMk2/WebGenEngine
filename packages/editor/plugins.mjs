@@ -6,7 +6,7 @@
 // copy them to the site (§4.5). A plugin without scripts is added from a zip: checked first, then
 // added, off until it is turned on here.
 
-import { changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, originText, partsLine, rulesLines } from './plugins-core.mjs';
+import { changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -150,7 +150,7 @@ async function change(p, kind, undo = false) {
     const back = kind === 'disable' ? 'enable' : 'disable';
     // Turned on again with pages placing its parts, it is turned off by its row (with the check before it).
     const again = res.plugins.find((q) => q.id === p.id);
-    status(changedText(p.name, kind), '', undo || (back === 'disable' && disableCheck(again)) ? null : { label: '元に戻す', run: () => change(p, back, true) });
+    status(changedText(p.name, kind) + offTooText(res.offToo), '', undo || (back === 'disable' && disableCheck(again)) ? null : { label: '元に戻す', run: () => change(p, back, true) });
     return;
   }
   if (res.reason === 'permissions') {
@@ -205,7 +205,7 @@ function askBeforeDisable(p, li) {
     }
     render(res.plugins);
     document.querySelector(`li[data-id="${p.id}"] .plugin-actions button`)?.focus();
-    status(copiedText(p.name, res.copied), 'ok');
+    status(copiedText(p.name, res.copied) + offTooText(res.offToo), 'ok');
   });
   actions.append(copy, plain, cancel);
   box.append(actions);
