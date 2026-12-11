@@ -1007,9 +1007,9 @@ final class WpImport
             foreach ($plan['writes'] as $w) {
                 if ($asMade && $w['id'] === 'top') {
                     // The top page as it was made (classic-theme-import.md §3.11): its draft replaced, the
-                    // one it had kept as the version before the import; its title and path WordPress's.
+                    // one it had kept as the version before the import; its title and path WordPress's
+                    // (it had no names of its own: topAsMade, read again under this lock).
                     (new PageStore($this->db, 'top', $this->now))->importDraft($w['source']);
-                    $this->db->exec("DELETE FROM page_meta WHERE id = 'top'");
                 } else {
                     // As a page is made from the editor: revision 0, no versions, not published.
                     (new PageStore($this->db, $w['id']))->load($w['source']);
@@ -1981,22 +1981,21 @@ final class WpImport
     // ------------------------------------------------------------ the export's other files (§12.1)
 
     /**
-     * What was taken in before, by WordPress's item (its guid, or the site's address and ?p=): the
-     * page made, and its kind.
-     *
-     * @return array{0: array<string, string>, 1: array<string, string>}
-     */
-    /**
-     * Whether the site's top page is as it was made (classic-theme-import.md §3.11, the owner's call
-     * pending, its recommendation): there, never saved since it was made (revision 0, no time saved),
-     * never published, no version of it, not in the bin, not taken in from an export before. The
-     * editor makes it so when it is first opened; nobody wrote in it, so an import of WordPress's front
-     * page may take its place (its draft kept as the version before the import).
+     * Whether the site's top page is as the editor made it (classic-theme-import.md §3.11, the owner's
+     * call pending, its recommendation): there, never saved since it was made (revision 0, no time
+     * saved), never published, no version of it, not in the bin, not taken in from an export before, not
+     * set for a time, and no names of its own (no page_meta row). The editor opens a page with its source
+     * alone (http-store's load sends no meta), so a top page it made has none; one given a title or a
+     * description (POST …/meta), or made with its names (the zip of a site's source, SiteSource, loads a
+     * new page with its title and path) is someone's (the review of 5d8f228, low-1 and low-2). Nobody
+     * wrote in one as the editor made it, so an import of WordPress's front page may take its place (its
+     * draft kept as the version before the import).
      */
     private function topAsMade(): bool
     {
         $q = $this->db->query("SELECT 1 FROM pages p WHERE p.id = 'top' AND p.draft_revision = 0 AND p.draft_saved_at IS NULL AND p.published IS NULL
-            AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.page = 'top') AND NOT EXISTS (SELECT 1 FROM deleted_pages d WHERE d.id = 'top')");
+            AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.page = 'top') AND NOT EXISTS (SELECT 1 FROM deleted_pages d WHERE d.id = 'top')
+            AND NOT EXISTS (SELECT 1 FROM page_meta m WHERE m.id = 'top')");
         if ($q->fetchColumn() === false) {
             return false;
         }
@@ -2006,6 +2005,12 @@ final class WpImport
         return !$this->hasTable('schedules') || $this->db->query("SELECT 1 FROM schedules WHERE page = 'top'")->fetchColumn() === false;
     }
 
+    /**
+     * What was taken in before, by WordPress's item (its guid, or the site's address and ?p=): the
+     * page made, and its kind.
+     *
+     * @return array{0: array<string, string>, 1: array<string, string>}
+     */
     private function knownItems(): array
     {
         $known = [];

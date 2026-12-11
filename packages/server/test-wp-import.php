@@ -400,7 +400,7 @@ check(itemOf($classicDone['report'], 41)['address'] === '/guide/' && kindsOf(ite
 
 [$db7, $api7] = $siteWithBlog('taken');
 $api7->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
-// Someone wrote in it (saved: a top page as it was made is taken as none, part 24).
+// Someone wrote in it (saved: a top page as it was made is taken as none, part 26).
 $api7->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>トップ</Text>\n", 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
 $api7->handle('POST', '/api/pages/kaisha/load', json_encode(['initialSource' => "<Text>前からのページ</Text>\n", 'meta' => ['title' => '前から', 'path' => 'company/index.html']]), $json);
 $api7->handle('POST', '/api/pages/company-history-index/load', json_encode(['initialSource' => "<Text>id だけ同じ</Text>\n", 'meta' => ['title' => 'id', 'path' => 'other.html']]), $json);
@@ -480,7 +480,7 @@ $rdb = PageStore::openDatabase('sqlite:' . $rData . '/wge.sqlite');
 $rapi = new Api($rdb, $rSite, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
 $backups = new Backups($rdb, $rData, $rSite, now: $now, deny: Htaccess::denyAll());
 $rapi->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>前から</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
-// Written in (a top page as it was made would be WordPress's front page's: part 24).
+// Written in (a top page as it was made would be WordPress's front page's: part 26).
 $rapi->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>前から</Text>\n", 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
 $lock = $backups->lock();
 $before = $backups->take('manual');
@@ -2128,8 +2128,10 @@ check(is_array($restored24) && array_map(static fn (array $r): array => [(string
 // Its draft is kept as the version before the import; one someone wrote in, published, or taken in
 // before stays (part 7: the front page at its slug).
 $madeTop = "<Section>\n  <Text>ようこそ</Text>\n</Section>\n";
+// As the editor opens it: its source, no names of its own (the editor's http-store sends no meta).
+$openTop = static fn (Api $api) => $api->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop], JSON_UNESCAPED_UNICODE), $json);
 [$db26, $api26] = $siteWithBlog('top-as-made');
-$api26->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
+$openTop($api26);
 $imp26 = new WpImport($db26, $api26, $format, now: $now);
 [$status, $c26] = $imp26->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 $front26 = itemOf($c26['report'] ?? ['items' => []], 202);
@@ -2154,7 +2156,7 @@ $api26p->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0])
 [$status, $p26] = (new WpImport($db26p, $api26p, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
 check(kindsOf(itemOf($p26['report'] ?? ['items' => []], 202)) === ['front-page'], 'a top page published stays');
 [$db26r, $api26r] = $siteWithBlog('top-race');
-$api26r->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
+$openTop($api26r);
 $racing26 = new WpImport($db26r, $api26r, $format, now: $now, testHook: static function (string $at) use ($api26r, $json): void {
     if ($at === 'planned') {
         $api26r->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>今書いた</Text>\n", 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
@@ -2162,7 +2164,21 @@ $racing26 = new WpImport($db26r, $api26r, $format, now: $now, testHook: static f
 });
 [$status, $r26] = $racing26->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
 check($status === 409 && ($r26['reason'] ?? null) === 'import-busy' && $db26r->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === "<Text>今書いた</Text>\n", 'written in after the check: nothing imported (409), what was written stays: ' . json_encode([$status, $r26['reason'] ?? null]));
-$db26 = $api26 = $imp26 = $db26p = $api26p = $db26r = $api26r = $racing26 = null;
+// The review of 5d8f228, low-1: a top page given only a title and a description (POST …/meta, a writer
+// may: neither its time saved nor a version) is written in; its names stay, the front page a page.
+[$db26m, $api26m] = $siteWithBlog('top-named');
+$openTop($api26m);
+$api26m->handle('POST', '/api/pages/top/meta', json_encode(['title' => '書き手が付けた題', 'description' => '書き手が書いた説明'], JSON_UNESCAPED_UNICODE), $json);
+[$status, $m26] = (new WpImport($db26m, $api26m, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+$named26 = $db26m->query("SELECT title, description FROM page_meta WHERE id = 'top'")->fetch(PDO::FETCH_ASSOC);
+check($status === 200 && kindsOf(itemOf($m26['report'] ?? ['items' => []], 202)) === ['front-page'] && $named26 === ['title' => '書き手が付けた題', 'description' => '書き手が書いた説明'] && $db26m->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === $madeTop, 'low-1: a top page given a title and a description stays, with them; the front page a page: ' . json_encode([$status, $named26, kindsOf(itemOf($m26['report'] ?? ['items' => []], 202))], JSON_UNESCAPED_UNICODE));
+// Low-2: a top page made with its words and names, as the zip of a site's source makes a new page
+// (SiteSource: load with its title and path, never saved): not as the editor made it; it stays.
+[$db26z, $api26z] = $siteWithBlog('top-from-zip');
+$api26z->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Section>\n  <Text>zip からのトップ</Text>\n</Section>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
+[$status, $z26] = (new WpImport($db26z, $api26z, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 200 && kindsOf(itemOf($z26['report'] ?? ['items' => []], 202)) === ['front-page'] && $db26z->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === "<Section>\n  <Text>zip からのトップ</Text>\n</Section>\n" && $db26z->query("SELECT COUNT(*) FROM versions WHERE page = 'top'")->fetchColumn() == 0, 'low-2: a top page made with its names (as a site\'s zip makes one) stays: ' . json_encode([$status, kindsOf(itemOf($z26['report'] ?? ['items' => []], 202))]));
+$db26 = $api26 = $imp26 = $db26p = $api26p = $db26r = $api26r = $racing26 = $db26m = $api26m = $db26z = $api26z = null;
 
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
