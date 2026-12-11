@@ -598,12 +598,17 @@ test('the top page\'s body: WordPress\'s front page\'s (the import of the posts 
   // The check of the posts and pages says where WordPress's front page goes (WpImport's notes).
   const became = { items: [{ id: 'top', action: 'create', title: 'ようこそ', notes: [{ kind: 'became-top' }] }] };
   const page = { items: [{ id: 'post-1', action: 'create', title: 'x', notes: [] }, { id: 'home', action: 'create', title: 'ホーム', notes: [{ kind: 'front-page' }] }] };
-  assert.deepEqual(core.frontPageOf([became]), { kind: 'top', id: 'top', title: 'ようこそ' });
+  assert.deepEqual(core.frontPageOf([became]), { kind: 'top', id: 'top', title: 'ようこそ', asMade: false });
   assert.deepEqual(core.frontPageOf([{ items: [] }, page]), { kind: 'page', id: 'home', title: 'ホーム' });
   assert.equal(core.frontPageOf([{ items: [{ id: 'home', action: 'exists', notes: [] }] }]), null);
   assert.match(core.frontPageWords(core.frontPageOf([became])), /^トップページの本文は、記事とページのインポートで WordPress のトップページから作成します。$/);
+  // In place of the top page as it was made (WpImport's "replaces", §3.11): said, with where its draft is kept.
+  const asMade = { items: [{ ...became.items[0], replaces: 'top-as-made' }] };
+  assert.equal(core.frontPageOf([asMade]).asMade, true);
+  assert.match(core.frontPageWords(core.frontPageOf([asMade])), /^トップページは作成したときのまま（何も入力されていません）のため、記事とページのインポートで、本文を WordPress のトップページのものに置き換えます。置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残ります。$/);
+  assert.match(core.frontPageWords(core.frontPageOf([asMade]), true), /置き換えました（記事とページのインポート）。置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残っています。$/);
   const words = core.frontPageWords(core.frontPageOf([page]));
-  assert.match(words, /ページ「ホーム」に作成します。トップページに使うには、エディタでページ「ホーム」の「ソース」を開いて内容をコピーし、トップページの「ソース」に貼り付けてください。$/);
+  assert.match(words, /^このサイトのトップページにはすでに内容があるため、WordPress のトップページの本文は、ページ「ホーム」に作成します。トップページに使うには、エディタでページ「ホーム」の「ソース」を開いて内容をコピーし、トップページの「ソース」に貼り付けてください。$/);
   assert.match(core.frontPageWords(core.frontPageOf([page]), true), /ページ「ホーム」に作成しました。/);
   assert.equal(core.frontPageWords(null), '');
   // Nothing of the top page in what is sent, whatever is chosen.

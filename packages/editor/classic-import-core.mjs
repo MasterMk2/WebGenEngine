@@ -723,16 +723,18 @@ export function writePlan(seen, fresh, drafts, chosen) {
 
 /**
  * What becomes of WordPress's front page, from the check (or the import) of the posts and pages
- * (WpImport's notes became-top and front-page): { kind: 'top' } when it becomes the site's top page;
- * { kind: 'page', id, title } when the site has one already and it becomes a page; null otherwise (no
- * front page of its own, or imported before). The top page's body is not made from the theme any more.
+ * (WpImport's notes became-top and front-page): { kind: 'top', asMade } when it becomes the site's top
+ * page (asMade: in place of the top page as it was made, which nobody wrote in: WpImport's "replaces",
+ * §3.11); { kind: 'page', id, title } when the site has one someone wrote in and it becomes a page;
+ * null otherwise (no front page of its own, or imported before). The top page's body is not made from
+ * the theme any more.
  */
 export function frontPageOf(reports) {
   for (const r of reports ?? []) {
     for (const i of r?.items ?? []) {
       if (i.action !== 'create') continue;
       const notes = (i.notes ?? []).map((n) => n.kind);
-      if (i.id === 'top' && notes.includes('became-top')) return { kind: 'top', id: 'top', title: i.title ?? '' };
+      if (i.id === 'top' && notes.includes('became-top')) return { kind: 'top', id: 'top', title: i.title ?? '', asMade: i.replaces === 'top-as-made' };
       if (notes.includes('front-page')) return { kind: 'page', id: i.id, title: i.title || i.id };
     }
   }
@@ -742,8 +744,13 @@ export function frontPageOf(reports) {
 /** What to say of the top page's body (frontPageOf), at the check (`done` false) or after the import. */
 export function frontPageWords(front, done = false) {
   if (front === null) return '';
+  if (front.kind === 'top' && front.asMade) {
+    return done
+      ? 'トップページは作成したときのまま（何も入力されていません）だったため、本文を WordPress のトップページのものに置き換えました（記事とページのインポート）。置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残っています。'
+      : 'トップページは作成したときのまま（何も入力されていません）のため、記事とページのインポートで、本文を WordPress のトップページのものに置き換えます。置き換える前の下書きは、エディタの公開履歴に「インポート前の下書き」として残ります。';
+  }
   if (front.kind === 'top') return done ? 'トップページの本文は、WordPress のトップページから作成しました（記事とページのインポート）。' : 'トップページの本文は、記事とページのインポートで WordPress のトップページから作成します。';
-  return `${done ? `このサイトにはトップページがすでにあったため、WordPress のトップページの本文は、ページ「${front.title}」に作成しました。` : `このサイトにはトップページがすでにあるため、WordPress のトップページの本文は、ページ「${front.title}」に作成します。`}トップページに使うには、エディタでページ「${front.title}」の「ソース」を開いて内容をコピーし、トップページの「ソース」に貼り付けてください。`;
+  return `${done ? `このサイトのトップページにはすでに内容があったため、WordPress のトップページの本文は、ページ「${front.title}」に作成しました。` : `このサイトのトップページにはすでに内容があるため、WordPress のトップページの本文は、ページ「${front.title}」に作成します。`}トップページに使うには、エディタでページ「${front.title}」の「ソース」を開いて内容をコピーし、トップページの「ソース」に貼り付けてください。`;
 }
 
 /** The major plugins' data in the export, as one line each (Contact Form 7 and ACF come in a later version). */

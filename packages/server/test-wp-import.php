@@ -400,6 +400,8 @@ check(itemOf($classicDone['report'], 41)['address'] === '/guide/' && kindsOf(ite
 
 [$db7, $api7] = $siteWithBlog('taken');
 $api7->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>トップ</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
+// Someone wrote in it (saved: a top page as it was made is taken as none, part 24).
+$api7->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>トップ</Text>\n", 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
 $api7->handle('POST', '/api/pages/kaisha/load', json_encode(['initialSource' => "<Text>前からのページ</Text>\n", 'meta' => ['title' => '前から', 'path' => 'company/index.html']]), $json);
 $api7->handle('POST', '/api/pages/company-history-index/load', json_encode(['initialSource' => "<Text>id だけ同じ</Text>\n", 'meta' => ['title' => 'id', 'path' => 'other.html']]), $json);
 $api7->handle('POST', '/api/pages/' . $postId . '/load', json_encode(['initialSource' => "<Text>同じ id の記事</Text>\n", 'meta' => ['title' => '同じ id', 'date' => '2024-05-10']]), $json);
@@ -409,7 +411,7 @@ $imp7 = new WpImport($db7, $api7, $format, now: $now);
 $r7 = $r7['report'] ?? [];
 check($status === 200 && itemOf($r7, 200)['address'] === '/company-2/' && kindsOf(itemOf($r7, 200)) === ['path-taken'], 'an address another page has (one in the trash too) is never taken: /company-2/, said');
 check(itemOf($r7, 201)['id'] === 'company-history-index-2' && itemOf($r7, 201)['address'] === '/company/history/', 'an id taken: the next one');
-check(itemOf($r7, 202)['id'] !== 'top' && itemOf($r7, 202)['address'] === '/home/' && kindsOf(itemOf($r7, 202)) === ['front-page'], 'the top page is never replaced: the front page at its slug, said');
+check(itemOf($r7, 202)['id'] !== 'top' && itemOf($r7, 202)['address'] === '/home/' && kindsOf(itemOf($r7, 202)) === ['front-page'], 'a top page someone wrote in is never replaced: the front page at its slug, said');
 check(itemOf($r7, 100)['id'] !== $postId && str_starts_with(itemOf($r7, 100)['id'], '20240510-'), 'a post id taken: the next one of that day');
 check($db7->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === "<Text>トップ</Text>\n" && $db7->query("SELECT draft_source FROM pages WHERE id = '{$postId}'")->fetchColumn() === "<Text>同じ id の記事</Text>\n", 'the pages there before are as they were');
 
@@ -478,6 +480,8 @@ $rdb = PageStore::openDatabase('sqlite:' . $rData . '/wge.sqlite');
 $rapi = new Api($rdb, $rSite, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: new Site('合成の喫茶店', $schema));
 $backups = new Backups($rdb, $rData, $rSite, now: $now, deny: Htaccess::denyAll());
 $rapi->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => "<Text>前から</Text>\n", 'meta' => ['title' => 'トップ', 'path' => 'index.html']]), $json);
+// Written in (a top page as it was made would be WordPress's front page's: part 24).
+$rapi->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>前から</Text>\n", 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
 $lock = $backups->lock();
 $before = $backups->take('manual');
 $backups->unlock($lock);
@@ -2001,6 +2005,49 @@ check(kindsOf(itemOf($g23['report'] ?? ['items' => []], 51)) === ['cf7-inline'] 
 $inBox23 = static fn (string $src): bool => preg_match('#<(Quote|Details)\b[^>]*(?<!/)>(?:(?!</(?:Quote|Details)>).)*<Form#s', $src) === 1;
 check(kindsOf(itemOf($g23['report'] ?? ['items' => []], 52)) === ['cf7-moved'] && kindsOf(itemOf($g23['report'] ?? ['items' => []], 53)) === ['cf7-moved'] && $formsOf22($src23(52)) === ['contact'] && $formsOf22($src23(53)) === ['contact'] && !$inBox23($src23(52)) && !$inBox23($src23(53)), 'a form in details or in a quote is put after it (the box takes no form), said: ' . json_encode([kindsOf(itemOf($g23['report'] ?? ['items' => []], 52)), kindsOf(itemOf($g23['report'] ?? ['items' => []], 53))]));
 [$db23g, $api23g] = [null, null];
+
+// ------------------------------------------------- part 24: a top page as it was made (classic-theme-import.md §3.11)
+
+// The top page the editor makes when it is first opened (nobody wrote in it, never published, not
+// taken in from an export): taken as none, so that WordPress's front page becomes the site's top page.
+// Its draft is kept as the version before the import; one someone wrote in, published, or taken in
+// before stays (part 7: the front page at its slug).
+$madeTop = "<Section>\n  <Text>ようこそ</Text>\n</Section>\n";
+[$db24, $api24] = $siteWithBlog('top-as-made');
+$api24->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
+$imp24 = new WpImport($db24, $api24, $format, now: $now);
+[$status, $c24] = $imp24->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+$front24 = itemOf($c24['report'] ?? ['items' => []], 202);
+check($status === 200 && ($front24['id'] ?? null) === 'top' && ($front24['action'] ?? null) === 'create' && kindsOf($front24) === ['became-top'] && ($front24['replaces'] ?? null) === 'top-as-made', 'the check: WordPress\'s front page becomes the top page made as it was: ' . json_encode($front24, JSON_UNESCAPED_UNICODE));
+check($db24->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === $madeTop, 'the check writes nothing');
+[$status, $d24] = $imp24->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+$top24 = $db24->query("SELECT draft_source, draft_revision, published FROM pages WHERE id = 'top'")->fetch(PDO::FETCH_ASSOC);
+$kept24 = $db24->query("SELECT kind, source FROM versions WHERE page = 'top'")->fetchAll(PDO::FETCH_ASSOC);
+$meta24 = $db24->query("SELECT title, path FROM page_meta WHERE id = 'top'")->fetch(PDO::FETCH_ASSOC);
+check($status === 200 && $top24['draft_source'] !== $madeTop && $top24['published'] === null && (int) $top24['draft_revision'] === 1, 'the import: the top page\'s draft is WordPress\'s front page\'s, not published: ' . json_encode([$status, $top24, $d24['reason'] ?? null], JSON_UNESCAPED_UNICODE));
+check($kept24 === [['kind' => 'import', 'source' => $madeTop]], 'its draft as it was made kept as the version before the import: ' . json_encode($kept24, JSON_UNESCAPED_UNICODE));
+check(($meta24['path'] ?? null) === 'index.html' && ($meta24['title'] ?? null) === 'ホーム', 'its title WordPress\'s front page\'s, its path the top page\'s: ' . json_encode($meta24, JSON_UNESCAPED_UNICODE));
+check($db24->query('SELECT page FROM wp_import_items WHERE wp_id = 202')->fetchColumn() === 'top', 'and remembered as taken in from it');
+// Another export's front page: the top page taken in before stays (front-page).
+$other24 = str_replace(['https://old.example.com/?page_id=202', '<wp:post_id>202</wp:post_id>'], ['https://old.example.com/?page_id=902', '<wp:post_id>902</wp:post_id>'], $blocksXml);
+[$status, $o24] = $imp24->handle('POST', '/api/import', $send($other24, true, 'other.xml'), 'chief');
+check($status === 200 && (itemOf($o24['report'] ?? ['items' => []], 902)['id'] ?? 'top') !== 'top' && kindsOf(itemOf($o24['report'] ?? ['items' => []], 902)) === ['front-page'], 'a top page taken in from an export stays: ' . json_encode(itemOf($o24['report'] ?? ['items' => []], 902), JSON_UNESCAPED_UNICODE));
+// A top page published, or someone wrote in it between the check and the import: not taken.
+[$db24p, $api24p] = $siteWithBlog('top-published');
+$api24p->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
+$api24p->handle('POST', '/api/pages/top/publish', json_encode(['revision' => 0]), $json);
+[$status, $p24] = (new WpImport($db24p, $api24p, $format, now: $now))->handle('POST', '/api/import', $send($blocksXml, true), 'chief');
+check(kindsOf(itemOf($p24['report'] ?? ['items' => []], 202)) === ['front-page'], 'a top page published stays');
+[$db24r, $api24r] = $siteWithBlog('top-race');
+$api24r->handle('POST', '/api/pages/top/load', json_encode(['initialSource' => $madeTop, 'meta' => ['title' => 'トップページ', 'path' => 'index.html']], JSON_UNESCAPED_UNICODE), $json);
+$racing24 = new WpImport($db24r, $api24r, $format, now: $now, testHook: static function (string $at) use ($api24r, $json): void {
+    if ($at === 'planned') {
+        $api24r->handle('POST', '/api/pages/top/draft', json_encode(['source' => "<Text>今書いた</Text>\n", 'baseRevision' => 0], JSON_UNESCAPED_UNICODE), $json);
+    }
+});
+[$status, $r24] = $racing24->handle('POST', '/api/import', $send($blocksXml, false), 'chief');
+check($status === 409 && ($r24['reason'] ?? null) === 'import-busy' && $db24r->query("SELECT draft_source FROM pages WHERE id = 'top'")->fetchColumn() === "<Text>今書いた</Text>\n", 'written in after the check: nothing imported (409), what was written stays: ' . json_encode([$status, $r24['reason'] ?? null]));
+$db24 = $api24 = $imp24 = $db24p = $api24p = $db24r = $api24r = $racing24 = null;
 
 $db16 = $api16 = $db = $api =$importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;

@@ -877,9 +877,17 @@ final class WpImport
         }
         $this->db->exec('BEGIN IMMEDIATE');
         try {
-            // Counted again under the write lock: another screen may have made a page meanwhile.
+            // Counted again under the write lock: another screen may have made a page meanwhile. The top
+            // page as it was made, which the plan takes as none, only while it still is (topAsMade).
             $site = $this->api->forImport();
             $ids = array_fill_keys($site['ids'], true);
+            $asMade = ($plan['topAsMade'] ?? false) && $this->topAsMade();
+            if ($asMade) {
+                unset($ids['top']);
+                if (($site['paths']['index.html'] ?? null) === 'top') {
+                    unset($site['paths']['index.html']);
+                }
+            }
             $taken = $this->db->prepare('SELECT 1 FROM ' . self::ITEMS . ' i JOIN pages p ON p.id = i.page WHERE i.source = ?');
             // The names of the forms put (wp-plugin-data.md §2.5), decided again: another screen may
             // have put a form of that name meanwhile, or another import remembered one. A second on a
@@ -906,8 +914,15 @@ final class WpImport
             $meta = $this->db->prepare('INSERT INTO page_meta (id, title, date, description, path) VALUES (?, ?, ?, ?, ?)');
             $item = $this->db->prepare('INSERT OR REPLACE INTO ' . self::ITEMS . ' (source, page, run, wp_id, kind, terms, sha256) VALUES (?, ?, ?, ?, ?, ?, ?)');
             foreach ($plan['writes'] as $w) {
-                // As a page is made from the editor: revision 0, no versions, not published.
-                (new PageStore($this->db, $w['id']))->load($w['source']);
+                if ($asMade && $w['id'] === 'top') {
+                    // The top page as it was made (classic-theme-import.md §3.11): its draft replaced, the
+                    // one it had kept as the version before the import; its title and path WordPress's.
+                    (new PageStore($this->db, 'top', $this->now))->importDraft($w['source']);
+                    $this->db->exec("DELETE FROM page_meta WHERE id = 'top'");
+                } else {
+                    // As a page is made from the editor: revision 0, no versions, not published.
+                    (new PageStore($this->db, $w['id']))->load($w['source']);
+                }
                 $meta->execute([$w['id'], $w['meta']['title'], $w['meta']['date'], $w['meta']['description'], $w['meta']['path']]);
                 $item->execute([$w['key'], $w['id'], $run, $w['wp'], $w['kind'], json_encode($w['terms'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $file['sha256']]);
             }
@@ -1470,6 +1485,15 @@ final class WpImport
         $ids = array_fill_keys($site['ids'], true);
         $trash = array_fill_keys($site['deleted'], true);
         $paths = $site['paths'];
+        // The top page as it was made, which nobody wrote in (classic-theme-import.md §3.11): taken as
+        // none, so that WordPress's front page becomes it (write() replaces its draft, keeping it).
+        $topAsMade = $this->topAsMade();
+        if ($topAsMade) {
+            unset($ids['top']);
+            if (($paths['index.html'] ?? null) === 'top') {
+                unset($paths['index.html']);
+            }
+        }
         $pathOf = array_flip($paths);
 
         $others = ['comments' => 0, 'attachments' => 0, 'reusable' => 0, 'menus' => 0, 'theme' => 0, 'forms' => [], 'customFields' => [], 'types' => [], 'statuses' => []];
@@ -1549,6 +1573,10 @@ final class WpImport
             }
             $ids[$id] = true;
             $entry['notes'] = $notes;
+            // (The top page as it was made, replaced: said, so that a screen can say what became of it.)
+            if ($id === 'top' && $topAsMade) {
+                $entry['replaces'] = 'top-as-made';
+            }
             $entries[] = ['action' => 'create', 'id' => $id, 'kind' => $type, 'key' => $key, 'index' => $index] + $entry;
         }
 
@@ -1762,7 +1790,7 @@ final class WpImport
             // in no page are said from it (D2c).
             $report['forms'] = $importForms->report($formUses);
         }
-        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect, 'forms' => $forms, 'base' => $base, 'formNames' => $formNames, 'formCopies' => array_map('strval', array_keys($formCopies)), 'formUses' => $formUses];
+        return ['report' => self::fitReport(self::utf8Deep($report)), 'writes' => $writes, 'posts' => $posts, 'existing' => $existing, 'termLists' => $lists, 'redirects' => array_values($redirects), 'noRedirect' => $noRedirect, 'forms' => $forms, 'base' => $base, 'formNames' => $formNames, 'formCopies' => array_map('strval', array_keys($formCopies)), 'formUses' => $formUses, 'topAsMade' => $topAsMade];
     }
 
     // ------------------------------------------------------------ the forms of Contact Form 7 (wp-plugin-data.md §2.5)
@@ -1826,6 +1854,26 @@ final class WpImport
      *
      * @return array{0: array<string, string>, 1: array<string, string>}
      */
+    /**
+     * Whether the site's top page is as it was made (classic-theme-import.md §3.11, the owner's call
+     * pending, its recommendation): there, never saved since it was made (revision 0, no time saved),
+     * never published, no version of it, not in the bin, not taken in from an export before. The
+     * editor makes it so when it is first opened; nobody wrote in it, so an import of WordPress's front
+     * page may take its place (its draft kept as the version before the import).
+     */
+    private function topAsMade(): bool
+    {
+        $q = $this->db->query("SELECT 1 FROM pages p WHERE p.id = 'top' AND p.draft_revision = 0 AND p.draft_saved_at IS NULL AND p.published IS NULL
+            AND NOT EXISTS (SELECT 1 FROM versions v WHERE v.page = 'top') AND NOT EXISTS (SELECT 1 FROM deleted_pages d WHERE d.id = 'top')");
+        if ($q->fetchColumn() === false) {
+            return false;
+        }
+        if ($this->hasTable(self::ITEMS) && $this->db->query('SELECT 1 FROM ' . self::ITEMS . " WHERE page = 'top'")->fetchColumn() !== false) {
+            return false;
+        }
+        return !$this->hasTable('schedules') || $this->db->query("SELECT 1 FROM schedules WHERE page = 'top'")->fetchColumn() === false;
+    }
+
     private function knownItems(): array
     {
         $known = [];
