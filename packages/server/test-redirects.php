@@ -29,6 +29,8 @@ require __DIR__ . '/Security.php';
 require __DIR__ . '/SiteSource.php';
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
+require __DIR__ . '/PhpSerialized.php';
+require __DIR__ . '/WpData.php';
 require __DIR__ . '/WpImport.php';
 require __DIR__ . '/Redirects.php';
 

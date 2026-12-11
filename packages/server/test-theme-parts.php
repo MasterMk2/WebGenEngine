@@ -25,6 +25,8 @@ require __DIR__ . '/Htaccess.php';
 require __DIR__ . '/Standalone.php';
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
+require __DIR__ . '/PhpSerialized.php';
+require __DIR__ . '/WpData.php';
 require __DIR__ . '/WpImport.php';
 require __DIR__ . '/WpThemeParts.php';
 

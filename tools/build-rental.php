@@ -95,8 +95,8 @@ $server = [...$server, 'Integrity.php', 'Security.php'];
 $server[] = 'Media.php';
 // A blog's categories and tags (docs/design/taxonomy.md).
 $server[] = 'Taxonomy.php';
-// Taking a WordPress export in (docs/design/wp-import.md).
-$server = [...$server, 'Wxr.php', 'WpContent.php', 'WpImport.php'];
+// Taking a WordPress export in (docs/design/wp-import.md), with ACF's values (wp-plugin-data.md §9.11).
+$server = [...$server, 'Wxr.php', 'WpContent.php', 'PhpSerialized.php', 'WpData.php', 'WpImport.php'];
 // A block theme's header and footer made the site's drafts (docs/design/theme-import.md §11).
 $server[] = 'WpThemeParts.php';
 // The people's own e-mail notices (a sign-in from a new browser, requests to publish), and SMTP (mail.md §12–§16).

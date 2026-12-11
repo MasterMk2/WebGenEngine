@@ -26,14 +26,20 @@ require __DIR__ . '/Backups.php';
 require __DIR__ . '/Redirects.php';
 require __DIR__ . '/Wxr.php';
 require __DIR__ . '/WpContent.php';
+require __DIR__ . '/PhpSerialized.php';
+require __DIR__ . '/WpData.php';
 require __DIR__ . '/WpImport.php';
 
 use WebGenEngine\Server\Accounts;
+use WebGenEngine\Server\AcfValue;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Data;
 use WebGenEngine\Server\Htaccess;
+use WebGenEngine\Server\ImportData;
 use WebGenEngine\Server\PageStore;
+use WebGenEngine\Server\PhpSerialized;
 use WebGenEngine\Server\Redirects;
 use WebGenEngine\Server\Schedules;
 use WebGenEngine\Server\Site;
@@ -152,7 +158,7 @@ $isolated = static function (string $code, string $memory) use ($tmp, $packages)
     $file = $tmp . '/isolated-' . bin2hex(random_bytes(4)) . '.php';
     $prelude = '<?php declare(strict_types=1); $packages = ' . var_export($packages, true) . ';' . <<<'PHP'
 
-        foreach (['source/php/SourceFormat.php', 'source/php/Renderer.php', 'server/PageStore.php', 'server/Api.php', 'server/Taxonomy.php', 'server/Blog.php', 'server/Site.php', 'server/Data.php', 'server/Plugins.php', 'server/StaticFiles.php', 'server/Accounts.php', 'server/Htaccess.php', 'server/Standalone.php', 'server/Schedules.php', 'server/Backups.php', 'server/Wxr.php', 'server/WpContent.php', 'server/WpImport.php'] as $f) {
+        foreach (['source/php/SourceFormat.php', 'source/php/Renderer.php', 'server/PageStore.php', 'server/Api.php', 'server/Taxonomy.php', 'server/Blog.php', 'server/Site.php', 'server/Data.php', 'server/Plugins.php', 'server/StaticFiles.php', 'server/Accounts.php', 'server/Htaccess.php', 'server/Standalone.php', 'server/Schedules.php', 'server/Backups.php', 'server/Wxr.php', 'server/WpContent.php', 'server/PhpSerialized.php', 'server/WpData.php', 'server/WpImport.php'] as $f) {
             require $packages . '/' . $f;
         }
         $format = WebGenEngine\Source\SourceFormat::fromSchemaFile($packages . '/source/schema.json');
@@ -2001,6 +2007,275 @@ check(kindsOf(itemOf($g23['report'] ?? ['items' => []], 51)) === ['cf7-inline'] 
 $inBox23 = static fn (string $src): bool => preg_match('#<(Quote|Details)\b[^>]*(?<!/)>(?:(?!</(?:Quote|Details)>).)*<Form#s', $src) === 1;
 check(kindsOf(itemOf($g23['report'] ?? ['items' => []], 52)) === ['cf7-moved'] && kindsOf(itemOf($g23['report'] ?? ['items' => []], 53)) === ['cf7-moved'] && $formsOf22($src23(52)) === ['contact'] && $formsOf22($src23(53)) === ['contact'] && !$inBox23($src23(52)) && !$inBox23($src23(53)), 'a form in details or in a quote is put after it (the box takes no form), said: ' . json_encode([kindsOf(itemOf($g23['report'] ?? ['items' => []], 52)), kindsOf(itemOf($g23['report'] ?? ['items' => []], 53))]));
 [$db23g, $api23g] = [null, null];
+
+// ------------------------------------------------- part 24: ACF's values taken in (acf, wp-plugin-data.md §9.6, §9.11)
+
+$hasAcf24 = class_exists(AcfValue::class) && class_exists(ImportData::class);
+check($hasAcf24, 'the server takes ACF\'s values in (AcfValue, ImportData)');
+$values24 = json_decode((string) file_get_contents($packages . '/source/fixtures/acf/values.json'), true, 512, JSON_THROW_ON_ERROR);
+// What the browser's core sends for the synthetic site with its shops chosen, and the declaration it saves first (import.json; acf-core.test.mjs holds both to the core).
+$shared24 = json_decode((string) file_get_contents($packages . '/source/fixtures/acf/import.json'), true, 512, JSON_THROW_ON_ERROR);
+$acf24 = $shared24['acf'];
+
+// The shared cases (values.json), as the core's convertValue gives them; those kept serialized read
+// from their stored form too, as the import reads a postmeta value (PhpSerialized::readMeta).
+$wrong24 = [];
+foreach ($values24['cases'] as $c) {
+    $spec = is_string($c['spec']) ? $values24['specs'][$c['spec']] : $c['spec'];
+    $want = ['value' => $c['value'], 'notes' => $c['notes']];
+    $got = $hasAcf24 ? AcfValue::convert($spec, $c['raw'], $values24['ctx']) : null;
+    if ($got !== $want) {
+        $wrong24[] = $c['name'] . ': ' . json_encode($got, JSON_UNESCAPED_UNICODE);
+    }
+    if (isset($c['stored'])) {
+        $read = PhpSerialized::readMeta($c['stored']);
+        $again = $hasAcf24 && $read['ok'] ? AcfValue::convert($spec, $read['value'], $values24['ctx']) : null;
+        if ($again !== $want) {
+            $wrong24[] = $c['name'] . ' (stored): ' . json_encode($again, JSON_UNESCAPED_UNICODE);
+        }
+    }
+}
+check(count($values24['cases']) === 77 && $wrong24 === [], 'values.json: the 77 cases as the core converts them (those stored, read from their serialized form too): ' . json_encode(array_slice($wrong24, 0, 4), JSON_UNESCAPED_UNICODE));
+$floats24 = $hasAcf24 ? [AcfValue::convert($values24['specs']['product.in_stock'], PhpSerialized::readMeta('d:1;')['value'])['value'], AcfValue::convert($values24['specs']['product.rating'], PhpSerialized::readMeta('d:-0;')['value'])['value'], AcfValue::convert($values24['specs']['product.price'], PhpSerialized::readMeta('d:5;')['value'])['value']] : null;
+check($floats24 === ['あり', '0', 5], 'floats read from d: as the core reads the numbers JSON gives it: ' . json_encode($floats24, JSON_UNESCAPED_UNICODE));
+
+// The synthetic old site: shops, products, an event and the staff (custom post types), a post and
+// pages with ACF's fields, two attachments and the terms of the channel. Each value as WordPress
+// keeps it: its meta, and "_" its name holding the field's key (written after it, or before).
+$cd24 = static fn (string $s): string => '<![CDATA[' . str_replace(']]>', ']]]]><![CDATA[>', $s) . ']]>';
+$meta24 = static fn (string $k, string $v): string => '<wp:postmeta><wp:meta_key>' . $cd24($k) . '</wp:meta_key><wp:meta_value>' . $cd24($v) . '</wp:meta_value></wp:postmeta>';
+$f24 = static fn (string $name, string $key, string $value, bool $keyFirst = false): string => $keyFirst ? $meta24('_' . $name, $key) . $meta24($name, $value) : $meta24($name, $value) . $meta24('_' . $name, $key);
+$term24 = static fn (int $id, string $tax, string $slug, string $name): string => "<wp:term><wp:term_id>{$id}</wp:term_id><wp:term_taxonomy>{$tax}</wp:term_taxonomy><wp:term_slug>{$slug}</wp:term_slug><wp:term_name>" . $cd24($name) . '</wp:term_name></wp:term>';
+$export24 = static fn (array $items, array $channel = []): string => '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:wp="http://wordpress.org/export/1.2/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>old</title><link>https://old.example.com</link><wp:wxr_version>1.2</wp:wxr_version><wp:base_site_url>https://old.example.com</wp:base_site_url><wp:base_blog_url>https://old.example.com</wp:base_blog_url>' . implode('', $channel) . implode('', $items) . '</channel></rss>';
+$upload24 = 'https://old.example.com/wp-content/uploads/2026/12/';
+$items24 = [
+    $wp(11, 'attachment', '', ['title' => '靴', 'extra' => '<wp:attachment_url>' . $upload24 . 'shoe.jpg</wp:attachment_url>']),
+    $wp(12, 'attachment', '', ['title' => '説明書', 'extra' => '<wp:attachment_url>' . $upload24 . 'manual.pdf</wp:attachment_url>']),
+    $wp(2, 'page', '<p>会社の紹介。</p>', ['title' => '会社概要', 'name' => 'company']),
+    $wp(21, 'shop', '', ['title' => '駅前店', 'name' => 'ekimae', 'extra' => $f24('map', 'field_shop_map', serialize(['address' => '合成県見本市 1-2-3', 'lat' => 35.5, 'lng' => 135.5])) . $f24('mail', 'field_shop_mail', 'info@shop.example.com') . $f24('tel', 'field_shop_tel', '000-0000-0000') . $f24('featured', 'field_shop_featured', '31') . $f24('seats', 'field_shop_seats', 'i:40;')]),
+    $wp(22, 'shop', '', ['title' => '港の店', 'name' => '%e6%b8%af', 'extra' => $f24('featured', 'field_shop_featured', '32', true)]),
+    $wp(31, 'product', '<p>はき心地の<strong>よい</strong>靴です。</p>', ['title' => 'スニーカー', 'name' => 'sneaker', 'extra' => implode('', [
+        $f24('catch', 'field_prod_catch', "春の\t新作"), $f24('notes', 'field_prod_notes', "1行目\r\n2行目", true), $f24('price', 'field_prod_price', '1200'), $f24('rating', 'field_prod_rating', '4.5'),
+        $f24('maker_site', 'field_prod_maker', 'https://maker.example.com/shoes'), $f24('photo', 'field_prod_photo', '11'), $f24('manual', 'field_prod_manual', '12'),
+        $f24('detail', 'field_prod_detail', '<p>説明&amp;注意</p><script>alert(1)</script>'), $f24('video', 'field_prod_video', 'https://video.example.com/watch?v=abc'),
+        $f24('size', 'field_prod_size', 'm'), $f24('colors', 'field_prod_colors', serialize(['0', '2'])), $f24('options', 'field_prod_options', serialize(['gift', '手書きのカード'])),
+        $f24('condition', 'field_prod_condition', '訳あり'), $f24('align', 'field_prod_align', 'right'), $f24('in_stock', 'field_prod_stock', '1'),
+        $f24('buy_link', 'field_prod_buy', serialize(['title' => '購入', 'url' => 'https://store.example.com/item/1', 'target' => ''])), $f24('shop', 'field_prod_shop', '21'), $f24('guide_page', 'field_prod_guide', '2'),
+        $f24('related', 'field_prod_related', serialize(['32', '99'])), $f24('tags_extra', 'field_prod_tags', serialize(['5', '6'])), $f24('release', 'field_prod_release', '20261211'),
+        $f24('sale_start', 'field_prod_sale', '2026-12-11 10:00:00'), $f24('open_time', 'field_prod_open', '09:30:00'), $f24('theme_color', 'field_prod_color', '#c0392b'),
+        $f24('specs', 'field_prod_specs', ''), $f24('specs_size', 'field_prod_specs_size', '27cm'), $f24('specs_origin', 'field_prod_specs_origin', '1'), $f24('specs_inner_material', 'field_prod_specs_inner_main', '綿'),
+        $f24('secret', 'field_prod_secret', 'not-kept-anywhere-24'), $meta24('_thumbnail_id', '11'), $meta24('price_note', 'a custom field of no ACF field: never read'),
+    ])]),
+    $wp(32, 'product', '', ['title' => 'ブーツ', 'name' => 'boots', 'status' => 'private', 'extra' => $f24('price', 'field_prod_price', '12.5') . $f24('shop', 'field_prod_shop', '22') . $f24('in_stock', 'field_prod_stock', 'b:1;') . $f24('colors', 'field_prod_colors', 'a:1:{i:0;s:5:"0";}')]),
+    $wp(33, 'product', '', ['title' => '古い商品', 'name' => 'Old_Item', 'extra' => implode('', [
+        $f24('catch', 'field_prod_catch', str_repeat('x', 300)), $f24('maker_site', 'field_prod_maker', 'javascript:alert(1)'), $f24('colors', 'field_prod_colors', 'O:8:"stdClass":0:{}'),
+        $f24('options', 'field_prod_options', 'a:2:{i:0;s:4:"gift";'), $f24('notes', 'field_prod_notes', str_repeat('あ', 40_000)), $f24('related', 'field_prod_related', serialize(array_map('strval', range(1000, 1249)))),
+    ])]),
+    $wp(34, 'product', '', ['title' => '捨てた商品', 'status' => 'trash']),
+    $wp(41, 'event', '<p>春のお祭りです。</p>', ['title' => '春祭り', 'name' => 'haru', 'terms' => '<category domain="event_area" nicename="north"><![CDATA[北地区]]></category>', 'extra' => $f24('day', 'field_event_day', '20260401') . $f24('place', 'field_event_place', '公園') . $f24('area', 'field_event_area', '6') . $f24('memo', 'field_common_memo', 'メモ') . $f24('extra', 'field_unknown_extra', '追加')]),
+    $wp(51, 'staff', '<p>店長です。</p>', ['title' => '店長', 'name' => 'tencho', 'extra' => $meta24('_thumbnail_id', '11')]),
+    $wp(61, 'post', '<p>お知らせの本文。</p>', ['title' => 'お知らせ', 'extra' => $f24('subtitle', 'field_post_sub', '副題') . $f24('featured', 'field_post_pick', '1') . $f24('contact_mail', 'field_post_mail', 'x@shop.example.com') . $f24('hero', 'field_post_hero', '11') . $f24('mood', 'field_post_mood', 'pop') . $f24('aside', 'field_post_aside', "<p>補足の<b>文</b></p>\n<p>2 行目</p>")]),
+    $wp(62, 'page', '<p>案内の本文。</p>', ['title' => '案内', 'name' => 'guide', 'extra' => $f24('subtitle', 'field_post_sub', '固定ページの副題') . $f24('mood', 'field_post_mood', 'calm') . $f24('aside', 'field_post_aside', 'O:1:"x":0:{}')]),
+];
+$channel24 = [$term24(5, 'product_tag', 'limited', '限定'), $term24(6, 'product_tag', 'new', '新作'), $term24(7, 'event_area', 'north', '北地区')];
+$xml24 = $export24($items24, $channel24);
+/** A site of pages and a blog, with its data types declared (null: none). */
+$acfSite24 = static function (string $name, ?array $declaration, bool $pages = true) use ($tmp, $format, $renderer, $schema, $now): array {
+    $db = PageStore::openDatabase('sqlite::memory:');
+    $api = new Api($db, $tmp . '/' . $name, $format, $renderer, $now, siteUrl: 'https://new.example.com/', blog: new Blog('合成のブログ', $format, $renderer, 'https://new.example.com/blog/'), site: $pages ? new Site('合成の商店', $schema) : null, data: $declaration === null ? null : Data::fromDeclaration($declaration));
+    return [$db, $api, new WpImport($db, $api, $format, now: $now)];
+};
+$send24 = static fn (string $xml, bool $dryRun, mixed $acf, string $name = 'acf.xml'): string => json_encode(['name' => $name, 'data' => base64_encode($xml), 'dryRun' => $dryRun, 'acf' => $acf]);
+$empty24 = ['v' => 1, 'types' => [], 'posts' => [], 'pages' => []];
+/** A thing's fields as kept (its draft), or null. */
+$fields24 = static function (PDO $db, string $id): ?array {
+    $src = $db->query('SELECT draft_source FROM pages WHERE id = ' . $db->quote($id))->fetchColumn();
+    return $src === false ? null : (json_decode((string) $src, true)['fields'] ?? null);
+};
+$entryOf24 = static function (?array $report, int $wpId): ?array {
+    foreach ($report['acf']['entries'] ?? [] as $e) {
+        if ($e['wp'] === $wpId) {
+            return $e;
+        }
+    }
+    return null;
+};
+$codes24 = static fn (?array $entry): array => array_map(static fn (array $n): string => ($n['field'] === '' ? '' : $n['field'] . ':') . $n['code'], $entry['notes'] ?? []);
+
+[$db24, $api24, $imp24] = $acfSite24('acf', $shared24['declaration']);
+// A page at /shop/ already: the shops' list's page is not made there.
+$api24->handle('POST', '/api/pages/shops/load', json_encode(['initialSource' => "<Text>店の一覧</Text>\n", 'meta' => ['title' => '店', 'path' => 'shop/index.html']]), $json);
+
+// Without "acf", the answer is as before: no "acf" in it; "acf": null is the same, byte for byte.
+[$s, $none24] = $imp24->handle('POST', '/api/import', $send($xml24, true), 'chief');
+[$s2, $null24] = $imp24->handle('POST', '/api/import', $send24($xml24, true, null, 'export.xml'), 'chief');
+check($s === 200 && $s2 === 200 && !array_key_exists('acf', $none24['report'] ?? []) && json_encode($none24) === json_encode($null24), 'without acf the answer has none, and acf: null is the same answer');
+
+// The summary (§9.5): sent with an empty acf, before the screen has a plan. Nothing written.
+$tables24 = tablesOf($db24);
+[$s, $sum24] = $imp24->handle('POST', '/api/import', $send24($xml24, true, $empty24), 'chief');
+$byType24 = array_column($sum24['report']['acf']['summary'] ?? [], null, 'type');
+check($s === 200 && tablesOf($db24) === $tables24 && array_keys($byType24) === ['attachment', 'page', 'shop', 'product', 'event', 'staff', 'post'], 'the summary, by post type in the order seen: ' . json_encode([$s, $sum24['message'] ?? null, array_keys($byType24)], JSON_UNESCAPED_UNICODE));
+$product24 = $byType24['product'] ?? [];
+check(($product24['count'] ?? null) === 3 && ($product24['bodies'] ?? null) === 1 && ($product24['images'] ?? null) === 1, 'the products: 3 (not the one in the bin), 1 with a body, 1 with a featured image: ' . json_encode(array_intersect_key($product24, ['count' => 1, 'bodies' => 1, 'images' => 1])));
+check(($product24['fields']['field_prod_price'] ?? null) === ['longest' => 4, 'notInt' => 1] && ($product24['fields']['field_prod_catch'] ?? null) === ['longest' => 300, 'notInt' => 2] && !isset($product24['fields']['field_prod_specs_size_x']), 'each field key\'s longest value and how many are not whole numbers: ' . json_encode([$product24['fields']['field_prod_price'] ?? null, $product24['fields']['field_prod_catch'] ?? null]));
+check(array_intersect(['catch', '_catch', '_thumbnail_id', 'price_note', 'secret'], $product24['metaKeys'] ?? []) === ['catch', '_catch', '_thumbnail_id', 'price_note', 'secret'], 'the meta keys by name (those of "_" too): ' . json_encode(array_slice($product24['metaKeys'] ?? [], 0, 6)));
+check(($byType24['event']['taxonomies'] ?? null) === [['taxonomy' => 'event_area', 'label' => '', 'terms' => ['北地区'], 'most' => 1]], 'the taxonomies: their terms\' names and the most one item has: ' . json_encode($byType24['event']['taxonomies'] ?? null, JSON_UNESCAPED_UNICODE));
+check(!str_contains((string) json_encode($sum24), 'not-kept-anywhere-24') && !str_contains((string) json_encode($sum24), '000-0000-0000') && !str_contains((string) json_encode($sum24, JSON_UNESCAPED_UNICODE), '合成県見本市'), 'no value is in the summary (only names and numbers)');
+
+// A line end (\r\n) in a meta value's CDATA comes as it is here (PHP 8.3's libxml2): a serialized
+// string with one keeps its length and is read (§9.6.1 thought the XML reading would make it shorter).
+$crlf24 = serialize(["赤\r\n青"]);
+$kept24 = Wxr::fromString($export24([$wp(91, 'product', '', ['extra' => $f24('colors', 'field_prod_colors', $crlf24)])]), ['field_prod_colors' => true])['items'][0]['fields']['field_prod_colors'] ?? null;
+check($kept24 === $crlf24 && PhpSerialized::readMeta((string) $kept24)['value'] === ["赤\r\n青"], 'a line end in a CDATA meta value comes as it is, and a serialized value with one is read: ' . json_encode($kept24, JSON_UNESCAPED_UNICODE));
+$plain24 = Wxr::fromString($export24([$wp(92, 'product', '', ['extra' => $f24('colors', 'field_prod_colors', $crlf24)])]));
+check(!array_key_exists('fields', $plain24['items'][0]) && !array_key_exists('metaKeys', $plain24['items'][0]) && !array_key_exists('termIds', $plain24), 'read without acf: no field, no meta key, no term id (as before)');
+
+// The check with the plan: what would be made, nothing written.
+[$s, $check24] = $imp24->handle('POST', '/api/import', $send24($xml24, true, $acf24), 'chief');
+check($s === 200 && tablesOf($db24) === $tables24 && (int) $db24->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%'")->fetchColumn() === 0, 'the check with acf: 200, nothing written: ' . json_encode([$s, $check24['reason'] ?? null, $check24['message'] ?? null], JSON_UNESCAPED_UNICODE));
+$types24 = static fn (?array $r): array => array_map(static fn (array $t): array => [$t['id'], $t['state'], $t['create'], $t['exists'], $t['skip'], $t['archive']['state'] ?? null], $r['acf']['types'] ?? []);
+check($types24($check24['report'] ?? null) === [['product', 'ok', 3, 0, 0, 'create'], ['shop', 'ok', 2, 0, 0, 'taken'], ['event', 'ok', 1, 0, 0, 'create'], ['staff', 'ok', 1, 0, 0, 'create']], 'by type: the things to make, and each list\'s page (not where a page is): ' . json_encode($types24($check24['report'] ?? null)));
+
+// The import.
+[$s, $done24] = $imp24->handle('POST', '/api/import', $send24($xml24, false, $acf24), 'chief');
+$r24 = $done24['report'] ?? [];
+check($s === 200 && $types24($r24) === $types24($check24['report'] ?? null), 'taken in: as the check said: ' . json_encode([$s, $done24['reason'] ?? null, $done24['message'] ?? null, $types24($r24)], JSON_UNESCAPED_UNICODE));
+check(($r24['acf']['entries'] ?? null) === ($check24['report']['acf']['entries'] ?? false), 'each thing and what is said of it, as the check said');
+check(($r24['counts']['create'] ?? null) === 3 && ($r24['counts']['createPosts'] ?? null) === 1 && ($r24['counts']['createPages'] ?? null) === 2, 'the counts of posts and pages are as before (the things and the lists\' pages are counted apart): ' . json_encode($r24['counts'] ?? null));
+$sneaker24 = $fields24($db24, 'data-product-sneaker');
+$expected24 = ['title' => 'スニーカー', 'body' => 'はき心地のよい靴です。', 'catch' => '春の 新作', 'notes' => "1行目\n2行目", 'price' => 1200, 'rating' => '4.5', 'maker_site' => 'https://maker.example.com/shoes', 'manual' => $upload24 . 'manual.pdf',
+    'detail' => '説明&注意', 'video' => 'https://video.example.com/watch?v=abc', 'size' => '中', 'colors' => '赤、緑', 'options' => 'ギフト対応、手書きのカード', 'condition' => '訳あり', 'align' => '右', 'in_stock' => 'あり',
+    'buy_link' => 'https://store.example.com/item/1', 'shop' => 'ekimae', 'guide_page' => '会社概要', 'related' => 'ブーツ', 'tags_extra' => '限定、新作', 'release' => '2026-12-11', 'sale_start' => '2026-12-11 10:00', 'open_time' => '09:30',
+    'theme_color' => '#c0392b', 'specs_size' => '27cm', 'specs_origin' => '海外', 'specs_inner_material' => '綿'];
+check($sneaker24 === $expected24, 'a product\'s values, each made as the core makes it, in the declared order: ' . json_encode($sneaker24, JSON_UNESCAPED_UNICODE));
+check($codes24($entryOf24($r24, 31)) === ['image:image', 'photo:image', 'related:missing'] && ($entryOf24($r24, 31)['images'] ?? null) === [['url' => $upload24 . 'shoe.jpg', 'alt' => '', 'where' => 'acf', 'near' => 'アイキャッチ画像'], ['url' => $upload24 . 'shoe.jpg', 'alt' => '', 'where' => 'acf', 'near' => '写真']], 'and what is said of it: its pictures (their old addresses), a related post not in the file: ' . json_encode($entryOf24($r24, 31), JSON_UNESCAPED_UNICODE));
+$shops24 = array_map('strval', $db24->query("SELECT id FROM pages WHERE id LIKE 'data-shop-%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN));
+$harbour24 = array_values(array_diff($shops24, ['data-shop-ekimae']))[0] ?? '';
+check(count($shops24) === 2 && preg_match('/^data-shop-[0-9a-f]{4}$/D', $harbour24) === 1, 'a post\'s name not of a thing\'s form: four hexadecimal digits: ' . json_encode($shops24));
+$boots24 = $fields24($db24, 'data-product-boots');
+check($boots24 === ['title' => 'ブーツ', 'in_stock' => 'あり', 'shop' => substr($harbour24, strlen('data-shop-'))] && $codes24($entryOf24($r24, 32)) === ['was-private', 'price:not-int', 'colors:unread'], 'another: a ref to the thing another item of the file becomes, a price not whole left empty, a serialized value of a wrong length not read, said as private: ' . json_encode([$boots24, $codes24($entryOf24($r24, 32))], JSON_UNESCAPED_UNICODE));
+$old24 = array_values(array_filter(array_map('strval', $db24->query("SELECT id FROM pages WHERE id LIKE 'data-product-%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN)), static fn (string $id): bool => !in_array($id, ['data-product-sneaker', 'data-product-boots'], true)));
+$oldFields24 = $fields24($db24, $old24[0] ?? '');
+check(count($old24) === 1 && $oldFields24 === ['title' => '古い商品', 'catch' => str_repeat('x', 200)] && $codes24($entryOf24($r24, 33)) === ['catch:cut', 'notes:unread', 'maker_site:not-url', 'colors:unread', 'options:unread', 'related:cut', 'related:missing'], 'values not read (an object, a cut serialized value, one past 100,000 bytes) left empty and said; one cut, an address not one, a list past 200: ' . json_encode([$old24, $oldFields24, $codes24($entryOf24($r24, 33))], JSON_UNESCAPED_UNICODE));
+check(($r24['acf']['counts']['unread'] ?? null) === ['bad-length' => 1, 'object' => 2, 'too-big' => 1, 'truncated' => 1], 'why values were not read, counted (the things\' and the tables\'): ' . json_encode($r24['acf']['counts']['unread'] ?? null));
+check($fields24($db24, 'data-shop-ekimae') === ['title' => '駅前店', 'map' => '合成県見本市 1-2-3', 'mail' => 'info@shop.example.com', 'tel' => '000-0000-0000', 'featured' => 'sneaker', 'seats' => 40] && $fields24($db24, 'data-event-haru') === ['title' => '春祭り', 'body' => '春のお祭りです。', 'day' => '2026-04-01', 'place' => '公園', 'area' => '新作', 'memo' => 'メモ', 'extra' => '追加', 'event_area' => '北地区'] && $fields24($db24, 'data-staff-tencho') === ['title' => '店長', 'body' => '店長です。'], 'a shop (an address read from a map, an int read from i:), an event (a term by its id, the item\'s own term as a choice), the staff');
+$checked24 = true;
+foreach ($db24->query("SELECT id, draft_source FROM pages WHERE id LIKE 'data-%'")->fetchAll(PDO::FETCH_NUM) as [$id, $src]) {
+    $of = explode('-', (string) $id)[1];
+    $checked24 = $checked24 && Data::checkEntry($api24->dataTypes()['data']?->type($of) ?? [], (string) $src) === null && str_ends_with((string) $src, "\n");
+}
+check($checked24 && (int) $db24->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%'")->fetchColumn() === 7, 'every thing made is one its type takes (Data::checkEntry), as the editor writes it');
+check((int) $db24->query("SELECT COUNT(*) FROM page_meta WHERE id LIKE 'data-%'")->fetchColumn() === 0 && (int) $db24->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%' AND published IS NOT NULL")->fetchColumn() === 0, 'things have no page meta (data.md §3) and are drafts');
+$items24r = $db24->query("SELECT kind, COUNT(*) FROM wp_import_items GROUP BY kind ORDER BY kind")->fetchAll(PDO::FETCH_KEY_PAIR);
+check($items24r === ['entry' => 7, 'page' => 5, 'post' => 1], 'remembered: the things, the pages and the lists\' pages (wp_import_items): ' . json_encode($items24r));
+[, $list24] = $api24->handle('GET', '/api/pages', '', []);
+check(count(array_filter($list24['entries'] ?? [], static fn (array $e): bool => $e['type'] === 'product')) === 3, 'the things are listed as the site\'s things');
+$listPage24 = (string) $db24->query("SELECT p.draft_source FROM pages p JOIN page_meta m ON m.id = p.id WHERE m.path = 'events/index.html'")->fetchColumn();
+check(str_contains($listPage24, '<Heading level="1">イベント</Heading>') && str_contains($listPage24, '<Collection type="event" />') && $format->serializeCanonical($format->parse($listPage24)) === $listPage24 && $db24->query("SELECT title FROM page_meta WHERE path = 'product/index.html'")->fetchColumn() === 'product' && $db24->query("SELECT p.id FROM pages p JOIN page_meta m ON m.id = p.id WHERE m.path = 'shop/index.html'")->fetchColumn() === 'shops', 'each list\'s page: a draft at the old list\'s address with its things\' list; not where a page is already: ' . $listPage24);
+// The post's and the page's table (§3.6): at the end of the draft, after its comment; the picture listed, not in it.
+$post24 = $sourceOf($db24, itemOf($r24, 61)['id'] ?? null);
+check(str_contains($post24, "    <!-- WordPress のカスタムフィールド（ACF） -->\n    <Table>\n      <Row>\n        <HeaderCell scope=\"row\">サブタイトル</HeaderCell>\n        <Cell>副題</Cell>\n      </Row>\n      <Row>\n        <HeaderCell scope=\"row\">おすすめ</HeaderCell>\n        <Cell>はい</Cell>\n      </Row>\n      <Row>\n        <HeaderCell scope=\"row\">雰囲気</HeaderCell>\n        <Cell>にぎやか</Cell>\n      </Row>\n      <Row>\n        <HeaderCell scope=\"row\">補足</HeaderCell>\n        <Cell>補足の文<Br />2 行目</Cell>\n      </Row>\n    </Table>") && !str_contains($post24, 'x@shop.example.com') && $format->serializeCanonical($format->parse($post24)) === $post24, 'the post\'s table: a row a value (not the e-mail address, not chosen), lines as line breaks: ' . $post24);
+check(in_array('acf-table', kindsOf(itemOf($r24, 61)), true) && in_array(['url' => $upload24 . 'shoe.jpg', 'alt' => '', 'where' => 'acf', 'near' => '大きな画像'], itemOf($r24, 61)['images'] ?? [], true) && str_contains($sourceOf($db24, itemOf($r24, 62)['id'] ?? null), '<Cell>固定ページの副題</Cell>') && !str_contains($sourceOf($db24, itemOf($r24, 2)['id'] ?? null), 'Table'), 'said on the post, its picture listed; the page\'s table too; none where a page has no value');
+$value24 = array_values(array_filter(itemOf($r24, 62)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'acf-value'));
+check(kindsOf(itemOf($r24, 62)) === ['acf-table', 'acf-value'] && ($value24[0]['detail'] ?? null) === '補足：値の形が想定と違うため、空にしました。' && !str_contains($sourceOf($db24, itemOf($r24, 62)['id'] ?? null), '補足'), 'a value of a page\'s table not read: no row, said with the field\'s name: ' . json_encode(itemOf($r24, 62)['notes'] ?? null, JSON_UNESCAPED_UNICODE));
+check(!str_contains((string) json_encode($r24), 'not-kept-anywhere-24') && !str_contains((string) $db24->query('SELECT group_concat(draft_source) FROM pages')->fetchColumn(), 'not-kept-anywhere-24') && !str_contains((string) $db24->query('SELECT report FROM wp_imports')->fetchColumn(), '000-0000-0000'), 'a password is never read; no value is in the report or the record');
+
+// The same file again: nothing twice.
+$pages24 = (int) $db24->query('SELECT COUNT(*) FROM pages')->fetchColumn();
+[$s, $again24] = $imp24->handle('POST', '/api/import', $send24($xml24, false, $acf24), 'chief');
+check($s === 200 && $types24($again24['report'] ?? null) === [['product', 'ok', 0, 3, 0, 'exists'], ['shop', 'ok', 0, 2, 0, 'taken'], ['event', 'ok', 0, 1, 0, 'exists'], ['staff', 'ok', 0, 1, 0, 'exists']] && (int) $db24->query('SELECT COUNT(*) FROM pages')->fetchColumn() === $pages24, 'the same file again: every thing and list\'s page there already, nothing made: ' . json_encode($types24($again24['report'] ?? null)));
+
+// A site of a blog only: no thing, said in one of two ways; the posts' tables all the same.
+[$dbB24, $apiB24, $impB24] = $acfSite24('acf-blog', null, false);
+[$s, $blog24] = $impB24->handle('POST', '/api/import', $send24($xml24, false, $acf24), 'chief');
+check($s === 200 && ($blog24['report']['acf']['refused']['code'] ?? null) === 'no-pages' && str_contains($blog24['report']['acf']['refused']['message'] ?? '', 'サイトの形を「ホームページとブログ」にすると') && (int) $dbB24->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%'")->fetchColumn() === 0 && str_contains($sourceOf($dbB24, itemOf($blog24['report'] ?? ['items' => []], 61)['id'] ?? null), '<Cell>副題</Cell>'), 'a blog alone, never published: no thing, told how to have data types; the post\'s table made: ' . json_encode($blog24['report']['acf']['refused'] ?? null, JSON_UNESCAPED_UNICODE));
+$dbB24->prepare("INSERT INTO versions (page, id, kind, at, revision, source) VALUES (?, 99, 'publish', 0, 0, '')")->execute([itemOf($blog24['report'] ?? ['items' => []], 61)['id'] ?? '']);
+[$s, $blog24b] = $impB24->handle('POST', '/api/import', $send24($xml24, true, $acf24), 'chief');
+check(($blog24b['report']['acf']['refused']['message'] ?? null) === 'このサイト（ブログだけ）では、データの種類を作成できません。', 'published once: said it cannot: ' . json_encode($blog24b['report']['acf']['refused'] ?? null, JSON_UNESCAPED_UNICODE));
+[$dbB24, $apiB24, $impB24] = [null, null, null];
+
+// A site whose types are not saved: the check reads the plan's own; the import makes none (import-types).
+// The pages whose ids a declaration would keep for things (data.md §7) are said.
+[$dbN24, $apiN24, $impN24] = $acfSite24('acf-undeclared', null);
+(new PageStore($dbN24, 'data-old'))->load("<Text>古いページ</Text>\n");
+$dbN24->prepare('INSERT INTO page_meta (id, title, date, description, path) VALUES (?, ?, ?, ?, ?)')->execute(['data-old', '古いページ', '', '', 'data-old/index.html']);
+[$s, $checkN24] = $impN24->handle('POST', '/api/import', $send24($xml24, true, $acf24), 'chief');
+check($s === 200 && $types24($checkN24['report'] ?? null) === [['product', 'ok', 3, 0, 0, 'create'], ['shop', 'ok', 2, 0, 0, 'create'], ['event', 'ok', 1, 0, 0, 'create'], ['staff', 'ok', 1, 0, 0, 'create']] && ($checkN24['report']['acf']['dataPages'] ?? null) === ['count' => 1, 'pages' => [['id' => 'data-old', 'title' => '古いページ']]], 'types not saved yet: the check reads the plan\'s, and says the page a declaration would hide: ' . json_encode([$types24($checkN24['report'] ?? null), $checkN24['report']['acf']['dataPages'] ?? null], JSON_UNESCAPED_UNICODE));
+check(($checkN24['report']['acf']['entries'] ?? null) === ($r24['acf']['entries'] ?? false), 'and says of each thing what the import with the types saved says');
+[$s, $doneN24] = $impN24->handle('POST', '/api/import', $send24($xml24, false, $acf24), 'chief');
+$statesN24 = array_map(static fn (array $t): array => [$t['id'], $t['state'], $t['reason'] ?? null], $doneN24['report']['acf']['types'] ?? []);
+check($s === 200 && $statesN24 === [['product', 'refused', 'import-types'], ['shop', 'refused', 'import-types'], ['event', 'refused', 'import-types'], ['staff', 'refused', 'import-types']] && (int) $dbN24->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-%' AND id != 'data-old'")->fetchColumn() === 0 && ($doneN24['report']['counts']['create'] ?? null) === 3, 'the import without the types saved: no thing, each type said; the posts and pages made: ' . json_encode($statesN24));
+[$dbN24, $apiN24, $impN24] = [null, null, null];
+
+// A type saved otherwise than the plan says (another screen changed it): that type's things not made.
+$changed24 = $shared24['declaration'];
+$changed24['types'][0]['fields'][5] = ['name' => 'price', 'label' => '価格', 'type' => 'text', 'max' => 50];
+[$dbC24, $apiC24, $impC24] = $acfSite24('acf-changed', $changed24);
+[$s, $doneC24] = $impC24->handle('POST', '/api/import', $send24($xml24, false, $acf24), 'chief');
+check($s === 200 && array_map(static fn (array $t): array => [$t['id'], $t['state']], $doneC24['report']['acf']['types'] ?? []) === [['product', 'refused'], ['shop', 'ok'], ['event', 'ok'], ['staff', 'ok']] && (int) $dbC24->query("SELECT COUNT(*) FROM pages WHERE id LIKE 'data-product-%'")->fetchColumn() === 0 && !array_key_exists('featured', $fields24($dbC24, 'data-shop-ekimae') ?? ['featured' => true]), 'a type saved otherwise: its things not made, the others made (a ref to one not made left empty): ' . json_encode($doneC24['report']['acf']['types'] ?? null, JSON_UNESCAPED_UNICODE));
+[$dbC24, $apiC24, $impC24] = [null, null, null];
+
+// Under the lock (§2.11's way): a thing of the same id made meanwhile → 409, nothing made.
+[$dbR24, $apiR24] = $acfSite24('acf-race', $shared24['declaration']);
+[$s, $race24] = (new WpImport($dbR24, $apiR24, $format, now: $now, testHook: static function (string $at) use ($dbR24): void {
+    if ($at === 'planned') {
+        (new PageStore($dbR24, 'data-product-sneaker'))->load("{\"v\": 1, \"fields\": {}}\n");
+    }
+}))->handle('POST', '/api/import', $send24($xml24, false, $acf24), 'chief');
+check($s === 409 && ($race24['reason'] ?? null) === 'import-busy' && (int) $dbR24->query('SELECT COUNT(*) FROM pages')->fetchColumn() === 1, 'a thing of the same id made meanwhile: 409, nothing made: ' . json_encode([$s, $race24['reason'] ?? null]));
+[$dbR24, $apiR24] = [null, null];
+
+// What is sent is checked as the sender's: 422 (code acf) saying where; too large: 413.
+$bad24 = [
+    'not an object' => 'x',
+    'a key of its own' => $empty24 + ['extra' => 1],
+    'another version' => ['v' => 2] + $empty24,
+    'a type\'s id' => ['types' => [['id' => 'Product'] + $acf24['types'][0]]] + $acf24,
+    'two types of one id' => ['types' => [$acf24['types'][3], $acf24['types'][3]]] + $acf24,
+    'a field of a key of its own' => ['types' => [array_replace($acf24['types'][3], ['fields' => [$acf24['types'][3]['fields'][0] + ['secret' => 'x']]])]] + $acf24,
+    'a kind not known' => ['types' => [array_replace($acf24['types'][3], ['fields' => [array_replace($acf24['types'][3]['fields'][0], ['kind' => 'date'])]])]] + $acf24,
+    'no title' => ['types' => [array_replace($acf24['types'][3], ['fields' => [$acf24['types'][3]['fields'][1]]])]] + $acf24,
+    '31 fields' => ['types' => [array_replace($acf24['types'][3], ['fields' => [$acf24['types'][3]['fields'][0], ...array_map(static fn (int $n): array => ['name' => 'f' . $n, 'label' => 'F', 'kind' => 'text', 'how' => 'text', 'from' => 'acf', 'key' => 'field_x' . $n, 'meta' => 'f' . $n, 'max' => 10], range(1, 30))]])]] + $acf24,
+    'a ref to no type sent' => ['types' => [$acf24['types'][0]]] + $acf24,
+    'a table\'s ref' => ['posts' => [['label' => 'x', 'kind' => 'ref', 'how' => 'post', 'from' => 'acf', 'key' => 'field_x', 'meta' => 'x', 'to' => 'shop', 'target' => 'shop']]] + $empty24,
+    'a field key not of ACF\'s' => ['posts' => [['label' => 'x', 'kind' => 'text', 'how' => 'text', 'from' => 'acf', 'key' => 'price', 'meta' => 'x', 'max' => 10]]] + $empty24,
+];
+$refusals24 = [];
+foreach ($bad24 as $what => $acf) {
+    [$s, $r] = $imp24->handle('POST', '/api/import', $send24($xml24, true, $acf), 'chief');
+    $refusals24[$what] = [$s, $r['reason'] ?? null, $r['code'] ?? null, str_ends_with($r['message'] ?? '', '。')];
+}
+check(array_filter($refusals24, static fn (array $r): bool => $r !== [422, 'import-invalid', 'acf', true]) === [], 'what is not of the form: 422 (code acf), each said in a sentence: ' . json_encode(array_filter($refusals24, static fn (array $r): bool => $r !== [422, 'import-invalid', 'acf', true]), JSON_UNESCAPED_UNICODE));
+[$s, $large24] = $imp24->handle('POST', '/api/import', $send24($xml24, true, ['v' => 1, 'x' => str_repeat('a', 9_000_000)]), 'chief');
+check($s === 413 && str_contains($large24['message'] ?? '', 'ACF'), 'acf counted with the file: past the limit, 413 saying ACF\'s values: ' . json_encode([$s, $large24['message'] ?? null], JSON_UNESCAPED_UNICODE));
+
+// The sentences said (wording.md): each ends with 「。」, none with the words replaced.
+$said24 = $hasAcf24 ? [...array_values(AcfValue::NOTES), ...array_values(ImportData::MESSAGES)] : [];
+preg_match_all("/ImportRefused\\(\\d+, '[a-z-]+', '([^']*)'(?:\\)|, \\[)/u", (string) @file_get_contents(__DIR__ . '/WpData.php'), $thrown24);
+$said24 = [...$said24, ...$thrown24[1]];
+preg_match_all("/(?:取り込|固定ページ|箱（Html）|確かめ|書き出)/u", implode("\n", $said24), $old24w);
+check(count($said24) > 10 && array_filter($said24, static fn (string $m): bool => !str_ends_with($m, '。')) === [] && $old24w[0] === [], 'every sentence of ACF\'s import ends with 「。」 and uses the screens\' words: ' . json_encode(array_values(array_filter($said24, static fn (string $m): bool => !str_ends_with($m, '。'))), JSON_UNESCAPED_UNICODE));
+
+// The memory (§9.6.1): each value read is converted and let go. 60 values of 98 KB nested 12 deep
+// (4,095 arrays each), some 1.5 MB each read: held all, past 128M; read one by one, far within it.
+[$code24, $out24] = $isolated(<<<'PHP'
+    $node = static function (int $depth) use (&$node): string {
+        return $depth === 0 ? 'N;' : 'a:2:{s:1:"a";' . $node($depth - 1) . 's:1:"b";' . $node($depth - 1) . '}';
+    };
+    $big = $node(12);
+    $items = [];
+    for ($i = 1; $i <= 60; $i++) {
+        $items[] = $item($i, '', 'product', '<wp:postmeta><wp:meta_key>colors</wp:meta_key><wp:meta_value><![CDATA[' . $big . ']]></wp:meta_value></wp:postmeta><wp:postmeta><wp:meta_key>_colors</wp:meta_key><wp:meta_value>field_prod_colors</wp:meta_value></wp:postmeta>');
+    }
+    $acf = ['v' => 1, 'types' => [['cpt' => 'product', 'id' => 'product', 'label' => '商品', 'isNew' => true, 'archive' => null, 'fields' => [['name' => 'title', 'label' => 'タイトル', 'kind' => 'text', 'how' => 'title', 'from' => 'title', 'max' => 500], ['name' => 'colors', 'label' => '色', 'kind' => 'text', 'how' => 'choices', 'from' => 'acf', 'key' => 'field_prod_colors', 'meta' => 'colors', 'max' => 500, 'map' => [['0', '赤']]]]]], 'posts' => [], 'pages' => []];
+    [$s, $r] = $imp->handle('POST', '/api/import', json_encode(['name' => 'e.xml', 'data' => base64_encode($export($items)), 'dryRun' => true, 'acf' => $acf]), 'chief');
+    echo json_encode([$s, $r['message'] ?? null, $r['report']['acf']['types'][0]['create'] ?? null, strlen($big), round(memory_get_peak_usage() / 1048576)]);
+    PHP, '128M');
+$mem24 = json_decode($out24, true);
+check($code24 === 0 && is_array($mem24) && $mem24[0] === 200 && $mem24[2] === 60 && $mem24[3] < 100_000 && $mem24[4] < 100, '60 values of 98 KB nested deep, checked at 128M: each read and let go (' . $out24 . ')');
+
+[$db24, $api24, $imp24] = [null, null, null];
 
 $db16 = $api16 = $db = $api =$importer = $db7 = $api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
