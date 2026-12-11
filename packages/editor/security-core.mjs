@@ -31,7 +31,7 @@ const agoWords = (at, now) => {
 const TITLES = {
   cron: '定期実行（cron）', backups: 'バックアップ', 'second-factor': '2 段階認証', php: 'PHP のバージョン', https: 'HTTPS',
   'site-scripts': '公開サイトのフォルダ', 'same-origin': '編集画面と公開サイトのアドレス', passphrase: 'セットアップ用パスフレーズ', files: '本体ファイル',
-  updates: 'WebGenEngine の更新',
+  updates: 'WebGenEngine の更新', database: '保存先のサーバー',
 };
 
 /** What to do about lines outside WebGenEngine's block that changed (§4.8). */
@@ -52,6 +52,14 @@ export function itemWords(item, now, thisYear = null) {
       : 'この項目を確認できませんでした。サーバー管理者に、サーバーのエラーログを確認してもらってください。' };
   }
   switch (item.id) {
+    case 'database': {
+      // MySQL or MariaDB (mysql.md §3.7): no technical words on the editor's screens, the error number as 詳細.
+      const title = '保存先のサーバー';
+      const detail = item.code > 0 ? `（詳細: エラー ${item.code}）` : '';
+      if (item.state === 'unreachable') return { title, text: `保存先のサーバーに接続できません${detail}。しばらくしてから再読み込みしてください。続くときはサーバー管理者に連絡してください。` };
+      if (item.state === 'was-unreachable') return { title, text: `保存先のサーバーに接続できなかったことがあります（最後は${agoWords(item.last, item.now ?? now)}、計 ${item.count} 回${item.code > 0 ? `、詳細: エラー ${item.code}` : ''}）。その間は編集画面が使えず、定期実行（cron）の作業も行われていません。続くときはサーバー管理者に連絡してください。` };
+      return { title, text: '保存先のサーバーに接続できています。' };
+    }
     case 'cron': {
       if (item.state === 'stopping') return { title: '定期実行（cron）', text: `cron は動いていますが、途中で止まった実行があります（この 1 日で ${item.stopped} 回）。止まった回の作業（バックアップなど）は終わっていない可能性があります。サーバー管理者に、cron の出力やエラーログを確認してもらってください。`, link: { href: 'operations.html', text: 'cron の状態を確認' } };
       if (item.state === 'never') return { title: '定期実行（cron）', text: 'cron がまだ一度も実行されていません。実行されるまで、毎日のバックアップは行われず、予約公開はだれかが編集画面を開いたときに行われます。', link: { href: 'operations.html', text: 'cron を登録' } };

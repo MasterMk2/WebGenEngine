@@ -1097,3 +1097,65 @@ final class MysqlStatement extends PDOStatement
         return $this->ignored ? 0 : parent::rowCount();
     }
 }
+
+/**
+ * The times MySQL or MariaDB could not be reached (mysql.md §3.7), noted in the data folder: the
+ * database cannot keep it, being what was not reached. The entry notes one as it answers 503 (or
+ * cron, as it ends with an error); the security status screen tells of them the next time it opens
+ * (Security, the item "database"). Only when, how many times and the server's error number: never
+ * its message, which names the user and the host.
+ */
+final class MysqlOutage
+{
+    public const FILE = 'database-unreachable.json';
+    /** How long after the last one the screen still tells of them. */
+    public const SHOWN_MS = 7 * 86_400_000;
+
+    /** Notes one (never throws: the answer that says so comes first); its error number. */
+    public static function note(string $dataDir, \Throwable $e, int $nowMs): int
+    {
+        $code = self::code($e);
+        try {
+            $file = $dataDir . '/' . self::FILE;
+            $handle = @fopen($file, 'c+');
+            if ($handle === false) {
+                return $code;
+            }
+            if (flock($handle, LOCK_EX)) {
+                $was = json_decode((string) stream_get_contents($handle), true);
+                // Counted again from one once the last is no longer told of (a week).
+                $was = is_array($was) && is_int($was['count'] ?? null) && is_int($was['first'] ?? null) && is_int($was['last'] ?? null) && $nowMs - $was['last'] < self::SHOWN_MS ? $was : null;
+                $now = ['first' => $was['first'] ?? $nowMs, 'last' => $nowMs, 'count' => ($was['count'] ?? 0) + 1, 'code' => $code];
+                ftruncate($handle, 0);
+                rewind($handle);
+                fwrite($handle, json_encode($now, JSON_THROW_ON_ERROR) . "\n");
+                fflush($handle);
+                flock($handle, LOCK_UN);
+            }
+            fclose($handle);
+        } catch (\Throwable) {
+            // Nothing more to do: the answer says it.
+        }
+        return $code;
+    }
+
+    /** @return array{first: int, last: int, count: int, code: int}|null what is noted, null for none */
+    public static function read(string $dataDir): ?array
+    {
+        $file = $dataDir . '/' . self::FILE;
+        $was = is_file($file) && is_readable($file) ? json_decode((string) file_get_contents($file), true) : null;
+        if (!is_array($was) || !is_int($was['first'] ?? null) || !is_int($was['last'] ?? null) || !is_int($was['count'] ?? null) || !is_int($was['code'] ?? null)) {
+            return null;
+        }
+        return ['first' => $was['first'], 'last' => $was['last'], 'count' => $was['count'], 'code' => $was['code']];
+    }
+
+    /** The server's error number of what was thrown (the driver's, else the one in its message), or 0. */
+    public static function code(\Throwable $e): int
+    {
+        if ($e instanceof \PDOException && is_array($e->errorInfo) && is_int($e->errorInfo[1] ?? null) && $e->errorInfo[1] > 0) {
+            return $e->errorInfo[1];
+        }
+        return is_int($e->getCode()) && $e->getCode() > 0 ? $e->getCode() : (preg_match('/\[(\d{4})\]/', $e->getMessage(), $m) === 1 ? (int) $m[1] : 0);
+    }
+}

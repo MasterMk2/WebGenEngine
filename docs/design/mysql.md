@@ -375,6 +375,11 @@ SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も�
 - **公開サイト**は静的なファイルなので影響しない（R6）
 - **cron** は記録できないので、終了コードと標準エラーに理由を出して終わる
 - **安全性の状態の画面**に「保存先に接続できない」の項目を足す（security-status.md）。cron の記録が無いので、次に画面を開いたときに接続を試して出す
+- **実装したこと（§6 の 7、2026-12-12、`feat/mysql-diagnose-20261212`）**：
+  - 入口：`Db::open` が MySQL に接続できない（`PDOException`）とき、データのフォルダの `database-unreachable.json` に書き留める（`MysqlOutage::note`。最初と最後の時刻・回数・エラーの番号だけ。サーバーの文は書かない）。そのうえで、cron（コマンド）は `wge: the database (MySQL or MariaDB) could not be reached (error N); nothing was done` を標準エラーに出して終了コード 1、編集画面と API は上の文で 503（`Retry-After: 60`。API は JSON の `reason: database-unreachable`）。データベースは届かないものなので、書き留める先はデータのフォルダにした
+  - pdo_mysql の無い PHP は「届かない」ではなくサーバーの設定なので、接続の前に今までどおりの断り（「not configured」の 503、コマンドは終了コード 1）にし、書き留めない
+  - 安全性の状態：項目 `database`（「保存先のサーバー」）。MySQL のときだけ出す（入口が `settings.php` の `database` があるときだけ `mysql: true` を渡す）。最初に並べる。今 `SELECT 1` が通らなければ要対応（`unreachable`。番号つき）、書き留めた最後が 1 週間以内なら確認（`was-unreachable`。最後の時刻・回数・番号）、そのほかは OK。1 週間より前の分は数えず、次に書き留めるときは 1 回目から数え直す。言葉は `security-core.mjs`（技術用語を出さず、番号は「詳細: エラー N」）
+  - **今は出る道が無い**：入口は `Db::NOT_YET` で MySQL を断るので、`mysql: true` を渡すのは試験の定数（`WGE_TEST_DATABASE`）の形だけ。`test-security.php` で、SQLite では項目が無いこと、入口が `mysql` を `database` があるときだけ渡し `NOT_YET` で断っていることを縛った
 - 1 つの要求で 1 回だけ接続する。持続的な接続は使わない。単独の形では 1 要求 1 接続
 - **各社の制限**（§3.8）：
   - 接続数の上限は、6 社とも公式の資料に書かれていなかった
@@ -505,6 +510,17 @@ WGE_DATA/backups/20261211-150000-auto/
 - 違いは、MySQL では、新しい版が初めて開いたときに §2.4 の移行が表と列を足すこと
 - DDL はトランザクションの外で、`GET_LOCK` を取ってから流す。途中で止まっても続きから足す
 - 巻き戻したあとも、足した表と列は残る（前の版は知らない表・列を読まない）
+
+### 4.4 サーバー診断（`tools/diagnose.php`）の MySQL・MariaDB の確かめ（§6 の 7、2026-12-12、`feat/mysql-diagnose-20261212`）
+
+- **置き場所と見られる人**：今までの診断と同じ。`ACCESS_KEY` でログインした人だけが見る報告の画面に、「MySQL・MariaDB の接続を確かめる」のフォームを足した（POST、CSRF の値つき。`form-action 'self'`）。設置の前に、FTP で置いて使う単独のファイルのまま（一式が無いので、`MysqlDb.php` は読めない）
+- **入力**：ホスト名（`localhost`）・ポート（3306）・データベース名・ユーザー名・パスワード・テーブル接頭辞（`wge_`）。どれも保存しない。その要求の中で接続して、結果の行を診断の表（グループ「MySQL・MariaDB の接続」）に足す。フォームに戻すのはパスワードのほか
+- **確かめること**（インストーラーの `MysqlDb::installCheck` と同じ判定。PHP 7.0 で読める書き方で書き直した）：pdo_mysql の有無 → 欄の形（インストーラーの欄の確かめと同じ決まり）→ 接続（接続まで 5 秒。接続のあとの応答は、確かめのあいだだけ `mysqlnd.net_read_timeout` を 10 秒にして縛り、終わったら戻す。PHP 7.2 より前では変えられず、そのまま。断りはエラーの番号から「ユーザー名かパスワードが違う」「データベースが無い」「サーバーに届かない」など）→ バージョン（MySQL 8.0.17・MariaDB 10.5 の下限。5.x には MySQL 8 への移行を案内）→ 照合順序（§3.3）→ InnoDB → テーブル接頭辞の表（利用者かページがあれば注意。空の表は前の設置の残りとして OK）→ 権限（使い捨ての表 `{接頭辞}_probe`・`_probe2` で、DROP・CREATE・REFERENCES・ALTER・INDEX・INSERT・UPDATE・DELETE を順に試し、消す。足りない最初のものを出す）
+  - インストーラーと違い、接頭辞の表が使用中でも権限まで確かめる（診断なので止めない）
+- **出さないもの**：行に出すのはバージョン・照合順序・エラーの番号・足りない権限・テーブル接頭辞だけ。ホスト名・データベース名・ユーザー名・パスワード・サーバーの文（例外の文）は出さない。どの例外もこの確かめの中で捕まえる（今までの `wge_collect_server_checks` は例外の文を出すので、そこを通さない）。共有用の結果（JSON）は今までどおり伏せる処理も通る
+- **下限・照合順序・接頭辞の決まりを層とそろえる**：`diagnose.php` の定数 `MIN_MYSQL_VERSION`・`MIN_MARIADB_VERSION`・`MYSQL_COLLATION`・`MARIADB_COLLATION`・`MYSQL_PREFIX`。`test-diagnose.php` が `MysqlSql` の定数と比べ、9 つの版で `MysqlDb::serverOf` と同じものを受けることを確かめる
+- `TOOL_VERSION` を 2 にした（共有用の結果に新しいグループが入りうるため）
+- **試験** `test-diagnose.php`（新しい）：診断の写し（`ACCESS_KEY` を入れ、外への通信の確認先を閉じたポートにしたもの）を PHP の組み込みサーバーで動かし、ログインし、フォームを送る。CSRF の値の無い送信を断ること。サーバーなしでは、pdo_mysql が無ければ「使えない」の 1 行、あれば欄の断りと、閉じたポートで「サーバーに届かない」。`WGE_TEST_MYSQL` があれば（CI の `mysql` の組）、通るサーバー（照合順序が `MysqlDb::serverOf` の選ぶもの、表が残らない）、パスワード違い、データベースが無い、利用者のいる接頭辞、読むだけのユーザー。どの場合も、ページにパスワードが無く、行にホスト名・データベース名・ユーザー名・パスワードが無い。PHP 7.0 で読めることは `test-installer.sh --old-php`（CI の `installer-old-php`）で `php -l` する
 
 ## 5. 試験の方針
 
