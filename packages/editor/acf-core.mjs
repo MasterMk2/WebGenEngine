@@ -120,7 +120,8 @@ function entities(s) {
  */
 export function htmlToText(html) {
   const s = typeof html === 'string' ? html : '';
-  const low = s.toLowerCase();
+  // The end of a script or a style, its letters in either case (ASCII only: the string is searched as it is).
+  const closing = { script: /<\/script/gi, style: /<\/style/gi };
   let out = '';
   let i = 0;
   while (i < s.length) {
@@ -145,9 +146,11 @@ export function htmlToText(html) {
     const name = m === null ? '' : m[1].toLowerCase();
     i = gt + 1;
     if ((name === 'script' || name === 'style') && s[lt + 1] !== '/') {
-      const end = low.indexOf(`</${name}`, i);
-      if (end === -1) break;
-      const close = s.indexOf('>', end);
+      const re = closing[name];
+      re.lastIndex = i;
+      const end = re.exec(s);
+      if (end === null) break;
+      const close = s.indexOf('>', end.index);
       if (close === -1) break;
       i = close + 1;
       continue;
@@ -187,7 +190,7 @@ const DROPPED = {
   gallery: 'ギャラリー（複数の画像）の項目のため移せません。画像は WordPress の画面で確認してください',
   repeater: '繰り返しの項目のため移せません。値は WordPress の画面で確認してください',
   flexible_content: '柔軟コンテンツの項目のため移せません。値は WordPress の画面で確認してください',
-  clone: 'クローンの項目のため移せません。元の項目は、そのフィールドグループで移します',
+  clone: 'クローンの項目のため移せません。クローン先で入力した値は WordPress の画面で確認してください',
   icon_picker: 'アイコンの項目のため移せません',
 };
 
@@ -449,7 +452,7 @@ export function destinationsOf(group, posts = {}) {
 // ------------------------------------------------------------ the server's summary of the WXR files
 
 /**
- * The summary of a post type in the WXR files, read (§9.4): { type, count, label, bodies, images,
+ * The summary of a post type in the WXR files, read (§9.5): { type, count, label, bodies, images,
  * metaKeys, taxonomies: [{ taxonomy, terms, most }], stats: Map(field key → { longest, notInt }),
  * archive }. Counts not given are null (not known).
  */
@@ -828,7 +831,7 @@ const ownChoice = (o, k) => (own(o, k) ? o[k] : undefined);
  * - posts: { post, page }: { groups, fields: [spec + { use }] } (§3.6: a table at the end of each draft).
  * - report: [{ code, level, text, ...where }].
  *
- * $summaries: the server's summary of the WXR files (mergeSummaries' form, §9.4). $opts: { existing
+ * $summaries: the server's summary of the WXR files (mergeSummaries' form, §9.5). $opts: { existing
  * (types.json read, or null), plugins (the plugins' types' ids), posts ({ id: post type }: for a
  * location naming one post), choices: { types: { [post type]: bool }, fields: { [post type]: { [key]:
  * bool } }, kinds: { [post type]: { [key]: kind } }, table: { post|page: { [key]: bool } } } }: what the
@@ -888,16 +891,19 @@ export function planOf(acf, summaries = [], opts = {}) {
   const fieldsOf = (c, ids) => typeFields(c, byDest.get(c.type) ?? [], made, ids, choices, new Set(), []);
   const tentative = new Map();
   for (const c of chosenOnes) tentative.set(c.type, idFromName(c.type, 'type') ?? idFromName(c.label, 'type') ?? 'type');
-  // An id already declared is kept when its type takes the fields; else the type gets a new one.
+  // A type already declared under the id (or one uniqueId would have made of it: product2, …) is
+  // kept when it takes the fields, so importing again adds no type; else the type gets a new id.
   const ids = new Map();
   const kept = new Set();
   const taken = [...existingIds, ...plugins];
+  const sameIds = (base) => [base, ...Array.from({ length: 98 }, (_, k) => `${base.slice(0, 16 - String(k + 2).length)}${k + 2}`)];
   for (const c of chosenOnes) {
     const base = tentative.get(c.type);
-    const was = existing.find((t) => t.id === base);
-    if (was !== undefined && !plugins.includes(base) && !kept.has(base) && takes(was, fieldsOf(c, tentative).filter((f) => f.use))) {
-      ids.set(c.type, base);
-      kept.add(base);
+    const fields = fieldsOf(c, tentative).filter((f) => f.use);
+    const same = sameIds(base).find((id) => !plugins.includes(id) && !kept.has(id) && takes(existing.find((t) => t.id === id), fields));
+    if (same !== undefined) {
+      ids.set(c.type, same);
+      kept.add(same);
       continue;
     }
     const id = uniqueId(base, [...taken, ...ids.values()], 16);
@@ -921,7 +927,7 @@ export function planOf(acf, summaries = [], opts = {}) {
     const fields = use ? typeFields(c, byDest.get(c.type) ?? [], made, ids, choices, said, report) : [];
     const base = tentative.get(c.type);
     if (use && isKept) report.push(tell('acf-kept', 'info', `データの種類「${c.label}」（識別名: ${id}）は作成済みのため、データをそこに追加します。`, { type: c.type }));
-    else if (use && id !== base) report.push(tell('acf-same-id', 'info', `識別名「${base}」は使われているため、データの種類「${c.label}」は識別名「${id}」で作成します。`, { type: c.type }));
+    else if (use && id !== base) report.push(tell('acf-same-id', 'warn', `識別名「${base}」は項目の違うデータの種類が使っているため、データの種類「${c.label}」は識別名「${id}」で作成します。`, { type: c.type }));
     const used = fields.filter((f) => f.use);
     const image = used.find((f) => f.kind === 'image');
     const declaration = { id, label: c.label, title: 'title', fields: used.map(declField), ...(image !== undefined ? { card: { image: image.name } } : {}) };
@@ -1015,7 +1021,7 @@ export function declarationOf(plan, existing = null) {
   return { version: 1, types: [...kept, ...plan.types.filter((t) => t.use && !t.kept).map((t) => t.declaration)] };
 }
 
-/** A spec as the server takes it (§9.5): only what reading a value needs. */
+/** A spec as the server takes it (§9.6): only what reading a value needs. */
 function specToSend(s) {
   const o = { name: s.name, label: s.label, kind: s.kind, how: s.how, from: s.from };
   for (const k of ['key', 'meta', 'taxonomy', 'max', 'map', 'on', 'off']) if (s[k] !== undefined) o[k] = s[k];
@@ -1026,7 +1032,7 @@ function specToSend(s) {
 }
 
 /**
- * What the screen sends the server with the WXR files (POST /api/import's data, §9.5): the types to
+ * What the screen sends the server with the WXR files (POST /api/import's data, §9.6): the types to
  * fill (the post type, the data type's id, whether it is new, the list's address, the specs used) and
  * the posts' and pages' specs (those chosen for the table, and the pictures, whose addresses are listed).
  */
@@ -1039,7 +1045,7 @@ export function importData(plan) {
   };
 }
 
-// ------------------------------------------------------------ a value (§9.5)
+// ------------------------------------------------------------ a value (§9.6)
 
 /** An id of a post, an attachment or a term (a whole number, or its digits), or null. */
 function idOf(v) {

@@ -1,5 +1,5 @@
 {
-  "about": "ACF の値の直し方の共通の見本（docs/design/wp-plugin-data.md §9.5）。acf-core.mjs の convertValue と、D3b のサーバーの同じ処理の両方で回す。spec は名前（specs の鍵）か、その場の指定。raw は PHP の直列化を読んだあとの値（0 から続く鍵の配列は [ ]、ほかの配列は { }）。stored は WXR の postmeta に入っている形（直列化の読み手の見本）。specs の中身は、groups.json と summary.json に shop を選んで作った計画の importData と同じであること（acf-core.test.mjs が確かめる）",
+  "about": "ACF の値の直し方の共通の見本（docs/design/wp-plugin-data.md §9.6）。acf-core.mjs の convertValue と、D3b のサーバーの同じ処理の両方で回す。spec は名前（specs の鍵）か、その場の指定。raw は PHP の直列化を読んだあとの値（0 から続く鍵の配列は [ ]、ほかの配列は { }）。stored は WXR の postmeta に入っている形（直列化の読み手の見本）。specs の中身は、groups.json と summary.json に shop を選んで作った計画の importData と同じであること（acf-core.test.mjs が確かめる）",
   "ctx": {
     "posts": {
       "2": { "title": "会社概要", "type": "page" },
@@ -122,6 +122,12 @@
     { "name": "a post's table: true/false as words", "spec": "posts.field_post_pick", "raw": "1", "value": "はい", "notes": [] },
     { "name": "a post's table: a choice's label", "spec": "posts.field_post_mood", "raw": "pop", "value": "にぎやか", "notes": [] },
     { "name": "a post's table: a value not of the choices kept as written", "spec": "posts.field_post_mood", "raw": "sad", "value": "sad", "notes": [] },
-    { "name": "a post's table: wysiwyg as words", "spec": "posts.field_post_aside", "raw": "<ul><li>一つ</li><li>二つ</li></ul>", "value": "一つ\n二つ", "notes": [] }
+    { "name": "a post's table: wysiwyg as words", "spec": "posts.field_post_aside", "raw": "<ul><li>一つ</li><li>二つ</li></ul>", "value": "一つ\n二つ", "notes": [] },
+    { "name": "html: < and > that are not tags", "spec": "product.detail", "raw": "x < y and y > z", "value": "x < y and y > z", "notes": [] },
+    { "name": "html: a comment not closed takes the rest", "spec": "product.detail", "raw": "前<!-- 閉じない", "value": "前", "notes": [] },
+    { "name": "html: a style, then a script not closed", "spec": "product.detail", "raw": "<style>p{}</style>見える<script>no()", "value": "見える", "notes": [] },
+    { "name": "html: a script's end in other letters' case", "spec": "product.detail", "raw": "İİ<Script>no()</SCRIPT >後", "value": "İİ後", "notes": [] },
+    { "name": "html: references out of range and not known", "spec": "product.detail", "raw": "&#0;&#xD800;&#x1F600;&unknown;&nbsp;x", "value": "😀&unknown; x", "notes": [] },
+    { "name": "html: blocks and lines", "spec": "product.detail", "raw": "<h2>見出し</h2>本文<br>次の行<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>", "value": "見出し\n\n本文\n次の行\n\nab\nc", "notes": [] }
   ]
 }

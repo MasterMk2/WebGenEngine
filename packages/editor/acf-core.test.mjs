@@ -353,8 +353,18 @@ test('ids: from the post type\'s name; a type already declared kept when it take
   const other = { version: 1, types: [{ id: 'product', label: '別の商品', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text' }] }] };
   const beside = planOf(acf, summary, { existing: other, plugins: ['staff'] });
   assert.deepEqual(beside.types.map((t) => t.id), ['product2', 'event', 'staff2']);
-  assert.ok(beside.report.some((r) => r.code === 'acf-same-id' && /product2/.test(r.text)));
-  assertDeclaration(beside, other, ['staff']);
+  assert.ok(beside.report.some((r) => r.code === 'acf-same-id' && r.level === 'warn' && /product2/.test(r.text)));
+  const besideSaved = assertDeclaration(beside, other, ['staff']);
+  // Imported again: the types made under other ids are kept too.
+  const twice = planOf(acf, summary, { existing: besideSaved, plugins: ['staff'] });
+  assert.deepEqual(twice.types.map((t) => [t.id, t.kept]), [['product2', true], ['event', true], ['staff2', true]]);
+  assert.deepEqual(declarationOf(twice, besideSaved), besideSaved);
+  // What is not kept (§9.9): a value longer than the type takes, a choice the type has not. Each gets a type of its own.
+  const longer = mergeSummaries([JSON.parse(read('../source/fixtures/acf/summary.json')).flat(), [{ type: 'product', count: 1, fields: { field_prod_catch: { longest: 300, notInt: 1 } } }]]);
+  assert.deepEqual(planOf(acf, longer, { existing: saved }).types.map((t) => [t.id, t.kept]), [['product2', false], ['event', true], ['staff', true]]);
+  const more = clone(acf);
+  more.groups[0].fields.find((f) => f.key === 'field_prod_size').choices.xs = '極小';
+  assert.deepEqual(planOf(more, summary, { existing: saved }).types.map((t) => [t.id, t.kept]), [['product2', false], ['event', true], ['staff', true]]);
   // Ids from names in other letters, and names no id can be made of.
   const odd = planOf({ version: 1, groups: [] }, [{ type: '商品', count: 1 }, { type: '__proto__', count: 1 }, { type: 'constructor', count: 1 }, { type: 'a-very-long-post-type-name', count: 1 }]);
   assert.deepEqual(odd.types.map((t) => t.id), ['type', 'proto', 'constructor', 'averylongposttyp']);
@@ -557,11 +567,8 @@ test('the summaries of several WXR files as one', () => {
 });
 
 test('HTML as words in time that grows with its length', () => {
+  // What it makes of HTML is held by values.json (its "html:" cases), which the server's port runs too.
   assert.equal(htmlToText('<div>a</div><div>b</div>'), 'a\n\nb');
-  assert.equal(htmlToText('x < y and y > z'), 'x < y and y > z');
-  assert.equal(htmlToText('<style>p{}</style>見える<script>no()'), '見える');
-  assert.equal(htmlToText('前<!-- 閉じない'), '前');
-  assert.equal(htmlToText('&#0;&#xD800;&#x1F600;&unknown;'), '😀&unknown;');
   assert.equal(htmlToText(null), '');
   for (const evil of ['<'.repeat(200000), '<a'.repeat(100000), '<!--'.repeat(50000), '<script>'.repeat(30000), '&#'.repeat(100000)]) {
     const start = performance.now();
@@ -573,9 +580,14 @@ test('HTML as words in time that grows with its length', () => {
 // ------------------------------------------------------------ the report's words
 
 test('the report: every line in the screens\' words (wording.md), ending with 。', () => {
+  const saved = declarationOf(planOf(acf, summary));
+  const nineteen = { version: 1, types: Array.from({ length: 19 }, (_, i) => ({ id: `t${i}`, label: `T${i}`, title: 'n', fields: [{ name: 'n', label: 'N', type: 'text' }] })) };
+  const other = { version: 1, types: [{ id: 'product', label: '別の商品', title: 'name', fields: [{ name: 'name', label: '名前', type: 'text' }] }] };
   const plans = [
     planOf(acf, summary), planOf(acf, summary, { choices: { types: { shop: true } } }), planOf(p0, [{ type: 'post', count: 1 }]),
     planOf({ version: 1, groups: Array.from({ length: 205 }, (_, i) => ({ key: `g${i}`, title: `G${i}`, fields: [], location: [] })) }, []),
+    planOf(acf, summary, { existing: saved }), planOf(acf, summary, { existing: nineteen, choices: { types: { shop: true } } }), planOf(acf, summary, { existing: other }),
+    planOf(acf, [{ type: 'post', count: 1 }]),
   ];
   const lines = [...plans.flatMap((p) => p.report), ...Object.values(NOTE_WORDS).map((text) => ({ code: 'acf-note', level: 'info', text }))];
   const codes = new Set();
@@ -587,7 +599,10 @@ test('the report: every line in the screens\' words (wording.md), ending with �
     for (const old of ['足す', '足し', '外す', '外し', '下見', '取り込', '書き出', '名札', '確かめ', '断ら', '題名', '中身', '見せ方', '打っ']) assert.ok(!r.text.includes(old), `${old}: ${r.text}`);
     assert.ok(!/[ぁ-んァ-ヶ一-龠][A-Za-z]/.test(r.text.replace(/「[^」]*」|（[^）]*）/g, '')), `a space between Japanese and Latin letters: ${r.text}`);
   }
-  for (const code of ['acf-elsewhere', 'acf-location', 'acf-inactive', 'acf-not-candidate', 'acf-personal-name', 'acf-personal-field', 'acf-kind', 'acf-dropped', 'acf-email', 'acf-condition', 'acf-image', 'acf-cut', 'acf-too-many', 'acf-table', 'acf-unread']) {
+  for (const code of [
+    'acf-elsewhere', 'acf-location', 'acf-inactive', 'acf-not-candidate', 'acf-personal-name', 'acf-personal-field', 'acf-kind', 'acf-dropped', 'acf-email', 'acf-condition',
+    'acf-image', 'acf-cut', 'acf-too-many', 'acf-table', 'acf-unread', 'acf-kept', 'acf-same-id', 'acf-types-limit', 'acf-no-items',
+  ]) {
     assert.ok(codes.has(code), code);
   }
 });
