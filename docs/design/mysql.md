@@ -1,72 +1,133 @@
-# MySQL・MariaDB への対応（D13）v0（書きかけ）
+# MySQL・MariaDB への対応（D13）v0
 
-- 状態: **書きかけ（2026-12-11、途中で中断）**。§1 の棚卸しは済み。§2〜§7 は方針の骨組みと根拠だけで、MariaDB での確かめ（§8）はまだ 1 つも回していない。再開するときは §9 から
-- 元にした決定: 要件 D13（SQLite が既定。pdo_sqlite が無いか古すぎる環境ではインストーラーが MySQL/MariaDB に切り替える。データベースの作成を必須にしない。スキーマは SQLite 3.26 で動く範囲）・§5・R6（公開側で PHP を動かさない）・R7（FTP で 1 ファイル）、installer.md（MySQL は未対応として止めている。§1・§16）、operations.md §3（バックアップ・`Backups::KEPT/RESTORED/NOT_COPIED`）、editions.md §3（エディションごとの `wge.sqlite`）、updates.md §11（形を変える版と巻き戻し）
-- 範囲: 設計だけ。コードは変えていない
+- 状態: 設計 v0（2026-12-11）。コードは変えていない。持ち主の判断を待つことがある（§7）
+- 元にした決定:
+  - 要件 D13：SQLite が既定。pdo_sqlite が無いか古すぎる環境では、インストーラーが MySQL/MariaDB に切り替える。データベースの作成を必須にしない。スキーマは SQLite 3.26 で動く範囲
+  - 要件 §5（依存は同梱、PHP 8.3 以上）・R6（公開側で PHP を動かさない）・R7（FTP で 1 ファイル、決まったフォルダのコピーで移設）
+  - installer.md：今は MySQL を未対応として止めている（§1・§16）
+  - operations.md §3（バックアップ・`Backups::KEPT/RESTORED/NOT_COPIED`）、editions.md §3、updates.md §5・§11（自己試験、形を変える版）、wording.md
+- 確かめ方: `mariadb:11`（MariaDB 11.8.10）を手元の Docker で起こし、SQL を流した（§8）。MySQL 8 は手元にイメージが無い。そのため MySQL 8 についての記述は**資料による・未確認**と書き分ける
+
+## 0. 要点
+
+- **方式：薄い方言の層（§2）。**
+  - SQL は今の SQLite の書き方のまま書く。MySQL のときだけ、PDO を継いだクラスが決まった形の SQL を読み替える
+  - SQLite のときは今と同じ素の PDO で、層を通らない。依存は増やさない
+- **型：SQLite の `TEXT` は MySQL ではバイト列（`VARBINARY`・`LONGBLOB`）、`INTEGER` は `BIGINT`（§3.3）。**
+  - 比べ方・並べ方・末尾の空白の扱いが SQLite と同じになることを確かめた
+  - MySQL 8 と MariaDB で照合順序の名前が違う問題にも、文字コードの設定にも左右されない
+- **書き込みは「データベース 1 つにつき書き手 1 人」を再現する（§2.5）。**
+  - 錠の行を、トランザクションの中のどの読み取りよりも前に取る
+  - トランザクションの外の 1 文の書き込みも、同じ錠を取る
+- **物理の表は、設置と版の更新のときにまとめて作る（§2.4）。**
+  - MySQL では DDL がトランザクションを暗黙にコミットするため
+  - コードの `CREATE TABLE IF NOT EXISTS` は、`sqlite_master` を写した台帳の表に 1 行足すことに読み替える
+- **手で直す SQL は 14 文（§1.3）。** どれも SQLite でも同じに動く形に直せる。PHP 8.3・8.5 の SQLite で確かめたので、SQLite の側の挙動は変わらない
+- **エディションは範囲の外にできる（§3.5）。**
+  - `Editions` を組み立てるのは前段の形（`trusted-front.php`）だけで、Docker のイメージなので pdo_sqlite が必ずある
+  - レンタルサーバーの単独の形は、1 つのサイト・1 つのデータベースだけを開く
 
 ## 1. 今の SQL の棚卸し（main 169ce53）
 
-数え方: `packages/server/` の試験でない PHP を PHP のトークナイザーで読み、SQL らしい文字列のかけら（`SELECT`・`INSERT`・`CREATE` などで始まるもの）を拾った。**776 個、37 ファイル**（多い順に `Api.php` 103・`Accounts.php` 79・`PageStore.php` 62・`Notices.php` 56・`FormNotices.php` 44・`Backups.php` 36・`WpImport.php` 36）。文字列をつないで作る文は、かけらごとに数えている。
+数え方:
+
+- `packages/server/` の試験でない PHP を PHP のトークナイザーで読み、SQL らしい文字列のかけら（`SELECT`・`INSERT`・`CREATE` などで始まるもの）を拾った
+- **776 個、37 ファイル**。多い順に `Api.php` 103・`Accounts.php` 79・`PageStore.php` 62・`Notices.php` 56・`FormNotices.php` 44・`Backups.php` 36・`WpImport.php` 36
+- 文字列をつないで作る文は、かけらごとに数えている。つないだ文で漏れたものは grep で補った
 
 ### 1.1 データベースの開き方
 
-- 開く所は `PageStore::openDatabase($dsn)` が 1 つ（`new PDO`・`PRAGMA foreign_keys = ON`・ページの表を作る）。呼ぶのは `standalone-entry.php`・`trusted-front.php`（どちらもそのあと `PRAGMA busy_timeout = 5000`）・`router.php`・`Editions.php`（エディションごとの `editions/<id>/wge.sqlite`）
-- ほかに `Backups.php` が写しのファイルを直接 `new PDO('sqlite:…')` で 3 か所開く
-- **1 つのサイトに SQLite のファイルが複数ある**：`WGE_DATA/wge.sqlite`（最初のエディション＋サーバー全体の表）と、エディションごとの `editions/<id>/wge.sqlite`（editions.md §3）。MySQL では、これを 1 つのデータベースの中の「表の名前の前置き」で分けるしかない（§3.5）
-- 試験も直接 SQLite を開く：`new PDO`・`openDatabase` が 22 ファイルで計 205 か所、`sqlite_master` が 18 ファイルで 47 か所。php -S を起こす試験が 9 本
+- 開く所は `PageStore::openDatabase($dsn)` の 1 つ。中で `new PDO`・`PRAGMA foreign_keys = ON`・ページの表を作る
+- これを呼ぶのは次の 4 か所。入口では、開いたあとに `PRAGMA busy_timeout = 5000`
+  - `standalone-entry.php`：単独の形。`WGE_DATA/wge.sqlite` を 1 つだけ開く
+  - `trusted-front.php`：前段の形。エディションごとに開く
+  - `router.php`：開発用
+  - `Editions.php`：エディションを作るとき
+- ほかに `Backups.php` が、写しのファイルを直接 `new PDO('sqlite:…')` で 3 か所開く（SQLite のバックアップの形。§4.2）
+- 試験も SQLite を直接開く
+  - `new PDO`・`openDatabase` が 22 ファイルで計 205 か所
+  - `sqlite_master` が 18 ファイルで 47 か所
+  - php -S を起こす試験が 9 本
 
 ### 1.2 SQLite に固有の書き方（試験でない PHP）
 
-| 種類 | 件数 | 主なファイル | MySQL での形 | まとめて直せるか |
+| 種類 | 件数 | 主なファイル | MySQL での形 | 直し方 |
 |---|---|---|---|---|
-| `CREATE TABLE IF NOT EXISTS` | 48（表 47） | Accounts 7・PageStore 6・Api 4 ほか 22 ファイル | 型の読み替えが要る（下の 5 行） | 層で読み替えられる（§2.3） |
-| `TEXT` の主キー・一意・索引・参照の列 | 主キー 30 ほか | ほぼ全部の表 | MySQL は `TEXT` に索引を張れない → `VARCHAR(n)` | 規則で読み替え。長さの決めが要る（§3.3） |
-| `INTEGER`（時刻はミリ秒） | 全表 | — | MySQL の `INT` は 32 ビット（約 21 億）でミリ秒の時刻があふれる → `BIGINT` | 機械的 |
-| `TEXT`（本文・版のソース・JSON） | 全表 | `versions.source`・`pages.draft_source` など | MySQL の `TEXT` は 64KB まで → `LONGTEXT`。送れる大きさは `max_allowed_packet` に縛られる | 機械的 |
-| `INTEGER PRIMARY KEY`・`AUTOINCREMENT` | 14・4 | Accounts・Design・FormNotices ほか | `BIGINT AUTO_INCREMENT`。番号を使い回さない（SQLite は最大の行を消すと次に同じ番号を使う。取り消したトランザクションの番号も） | 機械的。番号に頼る試験だけ注意 |
-| 部分索引 `… WHERE state = 'live'` | 1 | Editions（公開中は 1 行だけ） | MySQL・MariaDB には無い。生成列＋一意索引か、錠の中での確かめ | 手で 1 か所 |
-| `CHECK (…)` | 7 | Editions・Passkeys・Accounts ほか | MySQL 8.0.16 以上・MariaDB 10.2 以上で効く | そのまま |
-| 列の中の `REFERENCES`・`ON DELETE CASCADE` | 14・5 | Api・PageStore・Accounts | MySQL 8.0 は列の中の `REFERENCES` を読み捨てる（表の `FOREIGN KEY` にしないと効かない、と理解している。未確認）。`TEXT` の列は参照に使えない | 読み替えで表の制約にする |
-| `DEFAULT ''` を `TEXT` に | 13 の一部 | PageStore・Accounts・WpImport | MySQL は `TEXT` に文字の既定値を置けない（8.0.13 以上の式 `DEFAULT ('')` なら可）。MariaDB 10.2 以上は可 | 読み替え |
-| `CREATE INDEX IF NOT EXISTS` | 9 | Accounts・FormRules ほか | MySQL 8 に `IF NOT EXISTS` は無い（MariaDB にはある） | 表を作る文に入れるか、有無を見て作る |
-| `PRAGMA table_info` ＋ `ALTER TABLE … ADD COLUMN`（開くたびの列の追加） | 5・5 | PageStore・Editions・Notices・WpImport | `information_schema.COLUMNS`。**DDL は MySQL では暗黙にコミットする** | §2.4 |
-| `sqlite_master`（表があるか） | 44 | Api 5・Editions 5・SiteSource 4 ほか 24 ファイル | `information_schema.TABLES`。ただし「表がある＝その機能を使った」という意味で使っている所が多い（`Editions::exist()` など） | §2.4 の「表の台帳」で 1 か所に |
-| `sqlite_master` の DDL の文を写す | 3 | Backups（写し・復元）・EditionSwitch（`ensureTable`） | MySQL には SQLite の DDL の文が無い | §2.4・§4.2 |
-| `PRAGMA foreign_keys`・`busy_timeout`・`journal_mode`・`quick_check` | 19 | Backups 10 ほか | `SET FOREIGN_KEY_CHECKS`・錠の待ち時間・（無し）・（無し） | 層で |
-| `BEGIN IMMEDIATE`（書き込みの錠を先に取る） | 23 | Api・FormNotices・Notices ほか 14 ファイル | §2.5（データベース 1 つにつき書き手 1 人を再現する） | 層で 1 か所 |
-| `PDO::beginTransaction()`（SQLite では DEFERRED） | 19 | EditionSwitch 5・Editions 4・MovedPages 4 ほか | 同上 | 層で |
-| `SAVEPOINT` | 2 | Taxonomy・WpImport | 同じ構文で動く見込み | そのまま |
-| `INSERT OR IGNORE` | 11 | Accounts 3・Passkeys 2 ほか | `INSERT IGNORE`。**重複のほかの誤り（NOT NULL・長すぎ・参照）も警告に落ちる**。`rowCount()` で「使い済み」を見る所がある（SvcAuth の nonce・PrivateView の切符・Passkeys の challenge） | 層で読み替え＋警告の確かめ（§2.3） |
-| `INSERT OR REPLACE` | 18 | Integrity 3・Accounts 2・Api 2 ほか | `REPLACE INTO`（消して入れ直す、と同じ意味）。対象の表に `ON DELETE CASCADE` の親は無かった | 機械的 |
-| `ON CONFLICT(…) DO UPDATE SET x = excluded.x` | 7 | Api 4・Notices 2・Schedules 1 | `ON DUPLICATE KEY UPDATE x = VALUES(x)`（MySQL 8.0.20 からは非推奨の警告。MariaDB は行の別名を持たないので両方で動くのはこの形）。対象の表は一意の鍵が主キーだけ | 層で読み替え |
-| `IN (SELECT … LIMIT …)` | 3 | PageStore（自動保存の版の整理）・Notices・Cron | MySQL・MariaDB とも不可 | 手で（派生表でくるむ） |
-| 同じ表を見る副問い合わせの `DELETE` | 7 | FormNotices 2・Notices 2・Cron・FormRules・PageStore | MySQL は誤り 1093。MariaDB は 10.3.1 から可（と理解している。未確認） | 手で |
-| `LIMIT ?` | 2 | PageStore・Schedules | PDO の MySQL で「準備文をまねる」設定（既定）だと `LIMIT '30'` になり誤り | 接続の設定（§3.2）で |
-| `rowid` | 4 | Cron 3・Backups 1 | 無い。`cron_runs` に主キーの列を足す | 手で 1 表 |
-| `ATTACH DATABASE` | 2 | Backups（写しと復元） | 無い | §4.2 で作り直し |
-| 列名 `"of"`（二重引用符） | 8 | Api 7・EditionCopy 1 | `OF` は MySQL の予約語。MySQL は既定で `"of"` を**文字列**と読む（`WHERE "of" = ?` が黙って違う意味になる） | セッションの `sql_mode` に `ANSI_QUOTES`（§3.2） |
-| `GROUP BY` の外の列を選ぶ | 1 | FormNotices（`t.title`） | MySQL の既定 `ONLY_FULL_GROUP_BY` で誤り | 手で（`MAX(t.title)`） |
-| `LIKE` | 9 | Api 5・SiteFiles 2 ほか | SQLite は ASCII の大小を区別しない。今の使い方はどれも `'part-%'`・`'data-%'` などの小文字の印で、区別しても結果は同じ見込み | 照合順序（§3.3）と合わせて確かめる |
-| `substr`・`instr`・`COALESCE`・`CASE`・`MAX`・`COUNT` | 5・3・9・1・18・47 | — | 同じ名前で動く | そのまま |
-| 無かったもの | 0 | — | `RETURNING`・`datetime()`・`strftime`・SQL の `json_*`・`COLLATE`・`GLOB`・SQL の `\|\|`・`OFFSET`・`UNION`・`WITH`・`typeof`・`CAST`・全文検索 | — |
+| `CREATE TABLE IF NOT EXISTS` | 48 表 | Accounts 7・PageStore 6・Api 4 ほか 22 ファイル | §3.3 の型で読み替える | 層（§2.3・§2.4） |
+| `ALTER TABLE … ADD COLUMN`（開くたびの列の追加） | 5 | PageStore 2・Editions・Notices・WpImport | 設置・更新のときに最新の形で作る。**`page_meta.path` は `ALTER` にしか無い**ので、`CREATE` の文だけを読むと漏れる（§8.1） | 層（§2.4） |
+| `TEXT` の主キー・一意・索引・参照の列 | 45 列 | ほぼ全部の表 | `VARBINARY(n)`。長さは §3.4 | 層 |
+| ほかの `TEXT`（本文・版・JSON など） | 95 列 | `versions.source`・`pages.draft_source` など | `LONGBLOB`（MySQL の `TEXT` は 64KB まで） | 層 |
+| `INTEGER`（時刻はミリ秒） | 107 列 | 全表 | `BIGINT`（`INT` ではミリ秒があふれて誤り 1264。§8.2 P11） | 層 |
+| `INTEGER PRIMARY KEY`・`AUTOINCREMENT` | 14・4 | Accounts・Design・FormNotices ほか | `BIGINT AUTO_INCREMENT`（12 表）。`CHECK (id = 1)` の 1 行だけの表（`design_draft`・`form_notify`）には付けない（付けると誤り 1901） | 層 |
+| 部分索引 `… WHERE state = 'live'` | 1 | Editions（公開中は 1 行だけ） | 生成列＋一意索引（確かめた） | 層 |
+| `CHECK (…)` | 7 | Editions 2・Passkeys 2 ほか | そのまま。MariaDB 10.2 以上・MySQL 8.0.16 以上で効く（MariaDB で確かめた） | 層 |
+| 列の中の `REFERENCES`・`ON DELETE CASCADE` | 文 14（制約 15）・5 | PageStore 4・Api 4・Accounts 3 ほか | 表の `FOREIGN KEY` にして出す。MySQL 8.0 は列の中の `REFERENCES` を読み捨てる、と資料にある（未確認） | 層 |
+| `TEXT` の既定値 `DEFAULT ''` など | 9 列 | PageStore・Accounts・WpImport・Taxonomy ほか | `DEFAULT ('')`（式の形）。MySQL 8.0.13 以上と MariaDB で通る形で、MariaDB で確かめた | 層 |
+| `CREATE INDEX IF NOT EXISTS` | 9 | Accounts 3・FormRules 2 ほか | 表を作る文の中の `KEY`。MySQL 8 には `CREATE INDEX IF NOT EXISTS` が無い、と資料にある | 層 |
+| `sqlite_master`（表があるか・DDL の文） | 44 | Api 5・Editions 5・SiteSource 4 ほか 24 ファイル | 台帳の表 `{前置き}_master`（§2.4）。名前は前置きなしで持つので、`name = 'schedules'` のような文はそのまま動く | 層 |
+| `PRAGMA table_info`・`foreign_keys`・`busy_timeout` ほか | 19 | Backups 10 ほか | `information_schema.COLUMNS`・`SET FOREIGN_KEY_CHECKS`・`innodb_lock_wait_timeout` | 層 |
+| `BEGIN IMMEDIATE` | 23 | Api・FormNotices・Notices ほか 14 ファイル | 錠の行（§2.5） | 層 |
+| `PDO::beginTransaction()`（SQLite では DEFERRED） | 19 | EditionSwitch 5・Editions 4・MovedPages 4 ほか | 同上（書き込みとして扱う） | 層 |
+| `INSERT OR IGNORE` | 11 | Accounts 3・Passkeys 2 ほか | `INSERT IGNORE`＋`SHOW WARNINGS` の確かめ（§2.3） | 層 |
+| `INSERT OR REPLACE` | 18 | Integrity 3・Accounts 2・Api 2 ほか | `REPLACE INTO`。親の行を入れ直すと `ON DELETE CASCADE` の子が消えるのは SQLite と同じ（両方で確かめた）。対象の表に、子を持つ親は無い | 層 |
+| `ON CONFLICT(…) DO UPDATE SET x = excluded.x` | 7 | Api 4・Notices 2・Schedules 1 | `ON DUPLICATE KEY UPDATE x = VALUES(x)`。MariaDB は行の別名 `AS new` を持たない（§8.2 P8） | 層 |
+| `rowid` | 4 | Cron 3（`cron_runs`）・Backups 1（SQLite の写しだけ） | `cron_runs` にだけ、`rowid` という名前の `AUTO_INCREMENT` の列を足す（SQL は変えない） | 層 |
+| 列名 `"of"`（二重引用符） | 8 | Api 7・EditionCopy 1 | セッションの `sql_mode` に `ANSI_QUOTES`。無いと `"of"` は文字列になり、`WHERE "of" = ?` が**誤りなく 0 件**になる（§8.2 P5） | 接続の設定 |
+| `LIKE` | 9 | Api 5・SiteFiles 2 ほか | バイト列では大小を区別する（SQLite は ASCII の大小を区別しない）。ただ今の使い方は、どれも小文字の印（`'part-%'`・`'data-%'`・`'review-%'`）を、小文字だけの値（ページの id は `[a-z0-9-]`）に当てるので、結果は同じ | そのまま |
+| `substr`・`instr`・`COALESCE`・`CASE`・`MAX`・`COUNT` | 5・3・9・1・18・47 | — | 同じ名前で動く。`substr`・`instr` はバイトで数えるが、使っている値はどれも ASCII | そのまま |
+| `ATTACH DATABASE` | 2 | Backups（写しと復元） | 無い | §4.2 で別の形に |
+| 無かったもの | 0 | — | `RETURNING`・`datetime()`・`strftime`・SQL の `json_*`・`COLLATE`・`GLOB`・SQL の `\|\|`・`OFFSET`・`UNION`・`WITH`・`typeof`・`CAST`・全文検索・`DROP TABLE` | — |
 
-- **日時**：すべてミリ秒の整数（PHP で作る）。SQL の日時関数は使っていない。`BIGINT` にすればよい
-- **JSON**：文字列として持つだけ（`json_encode` した `TEXT`）。SQL の JSON 関数は使っていない
-- **全文検索**：無い（サイト内検索は v2）
-- **型の緩さ**：PDO の `execute([...])` はすべて文字列で渡す。`true`/`false` を渡すと `'1'`/`''` になり、MySQL の厳しいモードでは整数の列に `''` は誤り。渡している所はまだ数えていない（§9）
+- **日時**：すべてミリ秒の整数（PHP で作る）。SQL の日時関数は使っていない
+- **JSON**：`json_encode` した文字列を `TEXT` で持つだけ
+- **全文検索**：無い。サイト内検索は v2 で、静的サイトで動く方式（要件 §4）
+- **型の緩さ**：
+  - PDO の `execute([...])` に `false` を渡すと、SQLite は整数の列に文字列 `''` を入れる（確かめた）。MySQL の厳しいモードでは誤り 1366 になる（確かめた）
+  - 真偽を渡す所を grep で探したところ、6 か所ともすべて `? 1 : 0` で整数にしていた
+  - 見落としがあっても、MariaDB で試験を回すと誤りになって見つかる
+- **`rowCount()`**：
+  - 読むのは `DELETE`・`UPDATE`・`INSERT OR IGNORE` のあとだけ（16 か所）
+  - `REPLACE` と `ON CONFLICT` のあとでは読んでいない。MySQL はこの 2 つで 2 を返すことがある（§8.3 C1）
 
-### 1.3 表の一覧
+### 1.3 手で直す SQL（14 文。どれも SQLite でも同じに動く形）
 
-47 表。`Backups::NOT_COPIED`（13）・`RESTORED`（16）・`KEPT`（32）の 3 つの定数と、`SiteSource::TABLES` がすでに表の名前を並べていて、試験がソースの `CREATE TABLE` を読んで「どれかに入っているか」を確かめている。**この「ソースの CREATE TABLE を全部読む試験」の形を、MySQL の表の定義の取りこぼしの検査にもそのまま使う**（§2.3・§6）。
+| 書き方 | 文 | ファイル | 直した形 | 理由 |
+|---|---|---|---|---|
+| `… NOT IN (SELECT … ORDER BY … LIMIT n)` | 4 | PageStore（自動保存の版の整理）・Notices（ログインした端末）・Cron（記録）・WpImport（インポートの記録） | `NOT IN (SELECT id FROM (SELECT … LIMIT n) AS keep)` | MySQL・MariaDB とも誤り 1235（MariaDB で確かめた） |
+| 同じ表を見る副問い合わせの `DELETE` | 8（上の 4 を含む） | FormNotices 2・Notices 2・FormRules・PageStore・Cron・WpImport | `(SELECT m FROM (SELECT MAX(id) - n AS m FROM t) AS x)` | MySQL は誤り 1093（資料による。MariaDB 11.8 は通った） |
+| `GROUP BY` の外の列 | 1 | FormNotices（`t.title`） | `MAX(t.title)` | `ONLY_FULL_GROUP_BY` で誤り 1055（MariaDB で確かめた。MySQL は既定で有効） |
+| `RELEASE x` | 4 | Taxonomy 2・WpImport 2 | `RELEASE SAVEPOINT x` | MySQL・MariaDB の構文は `SAVEPOINT` が要る（MariaDB で誤り 1064 を確かめた） |
+| `LIMIT ?` | 2（PageStore の 1 つは上の 4 と同じ文） | PageStore・Schedules | `LIMIT ` . (int) で埋め込む（ほかの 3 か所と同じ書き方） | PDO が文字列で束縛すると `LIMIT '30'` になり誤り 1064。MySQL 8 の準備文が文字列の `LIMIT` を受けるかは未確認 |
 
-エディションとの関係（editions.md §3）：サーバー全体の表は最初のエディションの `wge.sqlite` だけにあり、エディションごとの表は各ファイルにある。
+- 文の数は、重なりを除いて 8＋1＋4＋1＝14
+- 直した形は、PHP 8.3（SQLite 3.46.1）と PHP 8.5（SQLite 3.53.4）で、直す前と同じ結果になることを確かめた（§8.4）
+- SQLite 3.26 では回していない。ただし派生表と `RELEASE SAVEPOINT` は 3.26 より前からある機能
 
-### 1.4 トランザクションと錠
+### 1.4 表の一覧
 
-- 書き込みの錠：`BEGIN IMMEDIATE` 23 か所＋`beginTransaction()` 19 か所。SQLite は**データベースのファイル 1 つにつき書き手は 1 人**で、`BEGIN IMMEDIATE` の間は、ほかの接続の**ただの 1 文の書き込みも**待たされる。今のコードの「確かめてから書く」は、この性質に頼っている（PageStore の版の衝突の判定など。server.md §2）
-- 待つ時間：入口で `busy_timeout = 5000`
-- **表を作る文をトランザクションの中で流す所がある**（`Reviews::request` は「断ったら表を残さない」ために書き込みの錠の中で `CREATE TABLE`。`Editions::setVisibility` も「呼び手のトランザクションの中で」）。SQLite では取り消せば表も消えるが、MySQL では DDL がその場でコミットしてしまう
-- ファイルの錠（`flock`）と組み合わせる所：Backups・Cron・EditionAdmin・Editions・FormRules・Integrity・Plugins・PrivateView・SiteAdmin・Updates。ファイルの錠 → DB の錠の順。MySQL になってもファイルの錠はそのまま使える
+48 表。
+
+- `Backups::KEPT`（32）と `RESTORED`（16）が、ちょうど全部を分けている。試験がソースの `CREATE TABLE` を読み、どちらかに入っているかを確かめている。`NOT_COPIED` は `KEPT` のうちの 13
+- `SiteSource::TABLES` も表の名前を並べている
+- **この「ソースの `CREATE TABLE` を全部読む試験」の形を、MySQL の表の目録の取りこぼしの検査にも使う**（§2.4・§6）
+- サーバー全体の表とエディションごとの表の分け方は editions.md §3。単独の形では、1 つのデータベースに 48 表すべてが入りうる
+- 機能を使うまで作らない表が多い（`Reviews`・`edition_visibility`・`schedules` など）。「機能を使わなければ表は増えない」ことを試験で確かめている（operations.md §4）
+
+### 1.5 トランザクションと錠
+
+- **SQLite は、データベースのファイル 1 つにつき書き手は 1 人。**
+  - `BEGIN IMMEDIATE` の間は、ほかの接続の書き込みが、トランザクションの外の 1 文でも待たされる
+  - 今のコードの「確かめてから書く」は、この性質に頼っている（PageStore の版の衝突の判定。server.md §2）
+- 待つ時間は、入口で `busy_timeout = 5000`
+- **表を作る文を、トランザクションの中で流す所がある。**
+  - `Reviews::request` は、「断ったら表を残さない」ために、書き込みの錠の中で `CREATE TABLE` する
+  - `Editions::setVisibility` も、呼び手のトランザクションの中で作る
+  - SQLite では、取り消せば表も消える（確かめた）
+  - MySQL では、DDL がその場でトランザクションをコミットするので、その前の書き込みも取り消せなくなる（確かめた。§8.2 P19）
+- 1 つの要求が 2 つのデータベースを開くのは、前段の形だけ（サーバー全体とエディション）。`trusted-front.php` の `$openDatabase` は、データベースごとに接続を 1 つ持つ
+- ファイルの錠（`flock`）と組み合わせる所がある：Backups・Cron・EditionAdmin・Editions・FormRules・Integrity・Plugins・PrivateView・SiteAdmin・Updates
+  - 順はファイルの錠 → DB の錠
+  - ファイルの錠は、MySQL になってもそのまま使える
 
 ## 2. 方式の比較と推奨
 
@@ -74,50 +135,92 @@
 
 | 案 | 中身 | 依存 | 書き換える量 | 並行の担当への影響 |
 |---|---|---|---|---|
-| (a) 薄い方言の層 | `Db` クラス 1 つ。SQL は今の SQLite の書き方のまま書き、MySQL のときだけ層が決まった部分集合を読み替える（§2.3）。錠・表の有無・列の一覧・写しは層のメソッド | なし | `new PDO` の 4 か所、`BEGIN IMMEDIATE`/`COMMIT` の 23＋19 か所、`sqlite_master` 44 か所、`PRAGMA` 19 か所を層の呼び出しに。ふつうの SQL 700 余りは変えない | 小さい。新しい表も今の書き方で書ける |
-| (b) 共通の部分集合だけで書く | 両方で動く SQL に全部書き直す | なし | 776 か所を見直す。`INSERT OR IGNORE`・`ON CONFLICT` は共通の形が無く、結局分岐が要る | 大きい。新しい SQL を書く全員が両方の方言を知る必要 |
-| (c) クエリビルダー・ORM | Doctrine DBAL など | 依存が増える（配布物・インストーラーが大きくなる。要件 §5「依存は同梱」・R7 のファイル数） | 全部 | 最大 |
+| (a) 薄い方言の層 | SQL は今の SQLite の書き方のまま。MySQL のときだけ、PDO を継いだクラスが決まった部分集合を読み替える（§2.3） | なし | 開く所 4 か所と、手で直す 14 文（§1.3）。ふつうの SQL 750 余りは変えない | 小さい。表を足す人も今の書き方で書ける |
+| (b) 共通の部分集合だけで書く | 両方で動く SQL に全部書き直す | なし | 776 か所を見直す。`INSERT OR IGNORE`・`ON CONFLICT`・表の作り方・錠は共通の形が無く、結局分岐が要る | 大きい。新しい SQL を書く全員が、両方の方言を知る必要がある |
+| (c) クエリビルダー・ORM | Doctrine DBAL など | 依存が増える。インストーラーが大きくなる（今 約 1.2MB・150 ファイル。R7 のファイル数） | 全部 | 最大 |
 
 ### 2.2 推奨：(a) 薄い方言の層
 
-理由：
+- **依存を増やさない。** 足すのは PHP の数ファイル
+- **SQLite の側は今の素の PDO のまま**で、層を通らない。SQLite の挙動が変わらないので、今の試験はそのまま意味を持つ
+- **PDO を継ぐ**（`final class MysqlDb extends PDO`）。
+  - コードの 30 余りのクラスは `PDO $db` を受け取っているが、型も呼び出しも変えずに済む
+  - `prepare()` が返す文は、`PDO::ATTR_STATEMENT_CLASS` で自前のクラス（`PDOStatement` を継ぐ）にする。その `execute()` で、錠と警告の確かめを挟む
+  - 継いだクラスが `PDO` の型の引数に渡ること、`exec()` と文の `execute()` を横取りできることは、SQLite の PDO で確かめた（§8.4。MySQL の PDO では未確認）
+- **読み替えられない書き方は、層が例外にする**（`ATTACH`、`cron_runs` 以外の `rowid` など）。手で直す 14 文は §1.3
 
-- 依存を増やさない。インストーラー（今 約 1.2MB・150 ファイル）に足すのは PHP 1〜2 ファイル
-- SQLite の挙動は 1 バイトも変えない（層は SQLite のときは素通し）。今の試験はそのまま通るはず
-- 並行で表を足す PR が入り続けても、書き手は今の書き方のまま。読み替えられない書き方は試験で落とす（§6）
+### 2.3 層が読み替えるもの（決まった部分集合だけ）
 
-### 2.3 読み替えの範囲（決まった部分集合だけ）
+| SQLite の書き方 | MySQL で送るもの |
+|---|---|
+| 表の名前（`FROM`・`JOIN`・`INTO`・`UPDATE`・`TABLE`・`REFERENCES`・索引の `ON` のあと、と `名前.列` の修飾） | 前置きを付けた名前（§3.6）。文字列の中は読み替えない。`terms` は表の名前で、`wp_import_items` の列の名前でもあるため、単語で置き換える方式は使えない（位置で見る） |
+| `sqlite_master` | `{前置き}_master`（§2.4） |
+| `CREATE TABLE IF NOT EXISTS …`・`CREATE INDEX IF NOT EXISTS …`・`ALTER TABLE … ADD COLUMN …` | DDL は送らない。台帳に行を足すだけ（§2.4） |
+| `PRAGMA table_info(x)` | `information_schema.COLUMNS` から、`name` の列の形で返す |
+| `PRAGMA foreign_keys = ON/OFF` | `SET FOREIGN_KEY_CHECKS = 1/0`（トランザクションをコミットしない。確かめた） |
+| `PRAGMA busy_timeout = n` | `SET SESSION innodb_lock_wait_timeout = ⌈n/1000⌉` |
+| `BEGIN IMMEDIATE`・`BEGIN`・`beginTransaction()`／`COMMIT`・`ROLLBACK` | §2.5 |
+| `INSERT OR IGNORE` | `INSERT IGNORE`。実行のあと `SHOW WARNINGS` を見て、重複（1062）以外の警告があれば取り消して例外にする。`INSERT IGNORE` は、長すぎる値を切り詰め、NOT NULL の列に `''` を入れ、参照の誤りを黙って飛ばすため（確かめた。§8.2 P7） |
+| `INSERT OR REPLACE` | `REPLACE INTO` |
+| `ON CONFLICT(k) DO UPDATE SET a = excluded.a` | `ON DUPLICATE KEY UPDATE a = VALUES(a)`。表の名前の修飾（`page_meta.description`）にも前置きを付ける。対象の 7 表は一意の鍵が主キーだけなので、衝突の対象は同じ |
 
-層は SQL を一般に解釈しない。§1.2 の表の「層で」の行だけを、決まった形で読み替える。
+- 読み替えた結果は、SQL の文字列ごとに覚えておく（同じ SQL を何度も読み替えない）
+- `cron_runs` には `rowid` という名前の `BIGINT AUTO_INCREMENT` の主キーを持たせ、SQL はそのまま通す
 
-- `CREATE TABLE`：型（`INTEGER`→`BIGINT`、`INTEGER PRIMARY KEY`→`BIGINT AUTO_INCREMENT PRIMARY KEY`、`TEXT`→ 鍵に使う列は `VARCHAR(n)`・ほかは `LONGTEXT`）、列の中の `REFERENCES` → 表の `FOREIGN KEY`、`DEFAULT ''` の扱い、`ENGINE=InnoDB`・文字コードの指定を足す
-- `INSERT OR IGNORE` → `INSERT IGNORE` のあとに `SHOW WARNINGS` を見て、重複（1062）以外の警告があれば例外にする（黙ってデータが欠けるのを防ぐ）
-- `INSERT OR REPLACE` → `REPLACE INTO`
-- `ON CONFLICT(…) DO UPDATE SET … excluded.x …` → `ON DUPLICATE KEY UPDATE … VALUES(x) …`（`page_meta.description` のような表名つきの列も前置きを付けて読み替える）
-- 表の名前に前置きを付ける（§3.5）。今の SQL の表名は文字列に直に書いてあるので、読み替えで付けるか、書き方の約束（例 `{pages}`）を入れるかは §7 の判断 3
-- 読み替えられない書き方（`IN (SELECT … LIMIT)` など）は層では直さず、SQL そのものを両方で動く形に直す（10 か所ほど。§1.2 の「手で」）
+### 2.4 表を作る時と、表の台帳
 
-### 2.4 表の有無と、表を作る時
+**物理の表は、設置のときと、版が変わって最初に開いたときに、まとめて作る。**
 
-MySQL では、**物理の表は設置のときと版の更新のときにまとめて作り**、コードの `CREATE TABLE IF NOT EXISTS` は「表の台帳」（前置きごとの小さな表。名前と SQLite の DDL の文）に 1 行足すことに読み替える。台帳への書き込みは同じトランザクションの中なので、取り消せば「表はまだ無い」に戻る。`sqlite_master` を見ていた所（表があるか・DDL の文を写す）は層のメソッドにし、MySQL では台帳を見る。
-
-- 理由：SQLite の「機能を使うまで表を作らない」（`Editions::exist()`・`Reviews` など。古い版で開けるように）を変えずに、DDL の暗黙のコミットを避ける
-- 列の追加（`PRAGMA table_info` ＋ `ALTER TABLE`）は、MySQL では設置・更新のときに最新の形で作るので、開くたびの追加は何もしないで済む
-- そのために、全部の表の DDL を 1 か所から引ける必要がある。案：各クラスの DDL を定数にし、`Schema` が並べる。取りこぼしは、今の `KEPT`/`RESTORED` の試験と同じく、ソースの `CREATE TABLE` を全部読む試験で落とす
+- コードの `CREATE TABLE IF NOT EXISTS` は、台帳の表 `{前置き}_master` に 1 行足すことに読み替える。列は `type`・`name`・`tbl_name`・`sql` で、`sqlite_master` と同じ形
+- 台帳への書き込みは同じトランザクションの中なので、取り消せば「表はまだ無い」に戻る
+- 理由：
+  - SQLite の「機能を使うまで表を作らない」を変えずに済む（`Editions::exist()`・`Reviews` など。古い版で開けるように、機能を使わなければデータベースを変えないように）
+  - そのうえで、MySQL の DDL の暗黙のコミットを避けられる
+- `sqlite_master` を読む 44 か所は、台帳を読むようにするだけで動く（名前は前置きなしで持つ）
+- **表の目録**：全部の表の DDL を 1 か所から引ける必要がある
+  - 各クラスが、自分の DDL（`CREATE` と、あとから足した列）を定数で持つ。目録のクラスがそれを並べる
+  - 試験は、ソースの `CREATE TABLE` と `ALTER TABLE … ADD COLUMN` を全部読み、目録に入っていることを確かめる
+  - 今の `KEPT`/`RESTORED` の試験と同じ形。表を足す PR は、目録に 1 行足さないと落ちる
+- **作り直しの手順（移行）**：
+  - 目録と `information_schema` を比べ、無い表と列を足す。足すだけにする（updates.md §11 の決まり）
+  - 途中で止まっても、次に開いたときに続きから足す（どの手順も「無ければ作る」）
+  - 2 つの要求が同時に始めないよう、`GET_LOCK('{前置き}migrate', 10)` を取る
+  - DDL の待ち時間は、接続ごとに `lock_wait_timeout` を短くする（MariaDB の既定は 86400 秒＝1 日。確かめた）
+- 物理の表が先にあるので、台帳に無い表を読んだときの答えが SQLite と違う：SQLite は「表が無い」誤り、MySQL は 0 件。ただ、どの読み取りも表の有無を先に確かめているので、今の流れには出ない
+- 採らなかった案：DDL を、使う時に別の接続で流す
+  - MariaDB 11.8 では、親の表に書いているトランザクションがあっても、別の接続から参照つきの表を作れた（§8.3 C4）
+  - ただし MySQL 8 の錠の待ち方は確かめていない。それに、毎回の要求に DDL の権限が要る
 
 ### 2.5 書き込みの錠
 
-SQLite の「データベース 1 つにつき書き手 1 人」を MySQL で再現する：前置きごとに錠の表（1 行）を置き、書き込みのトランザクションの最初に `SELECT … FOR UPDATE` でその行を取る。トランザクションの外の 1 文の書き込みも、層が同じ錠を取ってから流す（SQLite では、それも `BEGIN IMMEDIATE` を待つため）。
+**錠の表 `{前置き}_lock`（1 行）を、書き込みのトランザクションの最初、どの読み取りよりも前に `SELECT … FOR UPDATE` で取る。** トランザクションの外の 1 文の書き込み（`INSERT`・`UPDATE`・`DELETE`・`REPLACE`）も、層が「開始・錠・その文・コミット」で包む。
 
-- 錠の行はコミット・取り消しで外れる（`GET_LOCK` は接続ごとで、取り消しでは外れない）
-- 待ち時間は `innodb_lock_wait_timeout` を接続ごとに 5 秒（今の `busy_timeout` と同じ）
-- 1 つの要求が 2 つのデータベース（サーバー全体とエディション）を開く所があるので、**前置きごとに接続を分ける**（1 つの接続で 2 つ目の `START TRANSACTION` を出すと、1 つ目が暗黙にコミットされる）。1 要求あたりの接続は 2〜3（§3.4 の接続数の上限）
+確かめたこと（§8.3 C2・C3）：
 
-## 3. 接続と設定（骨組み）
+- 錠を持っている間、ほかの接続の錠は `innodb_lock_wait_timeout` まで待ってから誤り 1205 になる
+- 錠を取らない書き込みは、待たずに通ってしまう。SQLite ではそれも待つので、トランザクションの外の書き込みも包む必要がある
+- 錠を取ってから読めば、錠を取るまでにほかの接続がコミットしたものが見える。REPEATABLE READ でも、最初の読み取りで、見える時点が決まるため
+- **錠より前に読むと、古いものを見続ける。**
+  - MariaDB 11.8 では、その行を `FOR UPDATE` で読むと誤り 1020 になる（`innodb_snapshot_isolation` が既定で有効）
+  - レンタルサーバーの MariaDB 10.5・10.11 にこの守りがあるかは確かめていない
+  - **だから「錠を最初に取る」を規則にし、1020 に頼らない**
+- 同じ接続で 2 つ目の `START TRANSACTION` を出すと、1 つ目がコミットされる（確かめた）。層は入れ子を例外にする（SQLite でも `BEGIN` の入れ子は誤りなので、今のコードには無いはず）
+
+そのほか：
+
+- `beginTransaction()`（SQLite では DEFERRED）も書き込みとして扱い、最初に錠を取る。読むだけのトランザクションでも、短く待つだけで済む
+- 錠の行は、コミットでも取り消しでも外れる。`GET_LOCK` は接続ごとの錠で、取り消しでは外れないので使わない
+- 待ち時間は `innodb_lock_wait_timeout = 5`（今の `busy_timeout` と同じ）
+- 分離レベルは InnoDB の既定（REPEATABLE READ）のまま。錠を最初に取るので、書き手から見た結果は SQLite と同じ
+
+## 3. 接続と設定
 
 ### 3.1 接続情報の置き場所
 
-`settings.php`（WGE のフォルダ。公開フォルダの外に置けるサーバーでは外。インストーラーが作るときは持ち主だけの権限 0600。installer.md §7.2）に、`smtp` と同じ形で持つ：
+接続情報は `settings.php` に、`smtp` と同じ形で持つ。
+
+- `settings.php` は WGE のフォルダにある。公開フォルダの外に置けるサーバーでは外
+- インストーラーが作るときは、持ち主だけの権限 0600 にする（installer.md §7.2）
 
 ```php
 'database' => [
@@ -131,120 +234,439 @@ SQLite の「データベース 1 つにつき書き手 1 人」を MySQL で再
 ],
 ```
 
-`'database' => null`（既定）は今までどおり SQLite。パスワードは画面・応答・変更の記録・バックアップの一覧に出さない。
+- `'database' => null`（既定）なら、今までどおり SQLite（`WGE_DATA/wge.sqlite`）
+- パスワードは、画面・応答・変更の記録・バックアップの一覧・エラーの文に出さない
+- バックアップは `settings.php` を写さない（今の `DATA_FILES` の外）
+- 前段の形（Docker）は pdo_sqlite が必ずあるので、MySQL の設定は単独の形だけで読む
 
 ### 3.2 接続ごとの設定
 
-- `utf8mb4`（4 バイトの文字・絵文字のため）
-- `sql_mode` は WGE が接続ごとに決める（サーバーの既定に任せない）：`ANSI_QUOTES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY` を案とする。`ANSI_QUOTES` は `"of"` と `Backups::quote()` の二重引用符の識別子のため
-- `time_zone = '+00:00'`（日時は PHP で作るミリ秒なので、ほぼ影響しない）
-- PDO：`ATTR_EMULATE_PREPARES => false`（`LIMIT ?` のため）、`MYSQL_ATTR_FOUND_ROWS => true`（`UPDATE` の `rowCount()` を SQLite と同じ「当たった行の数」にする。値の変わらない更新が 0 にならないように）。PHP 8.5 で `PDO::MYSQL_ATTR_*` の定数が `Pdo\Mysql::ATTR_*` に移ったかは未確認
-- 分離レベル：InnoDB の既定（REPEATABLE READ）のまま。錠の行を取ってから最初の読み取りをするので、書き込みのトランザクションは最新を見る（§8 で確かめる）
+| 項目 | 値 | 理由・確かめたこと |
+|---|---|---|
+| `sql_mode` | `ANSI_QUOTES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY` | 各社で違うので、サーバーの既定に任せない。`ANSI_QUOTES` は `"of"` と `Backups::quote()` の二重引用符のため（無いと黙って違う結果になる。P5）。厳しいモードは、長すぎる値と整数の列の `''` を誤りにする（P11・§8.1） |
+| 文字コード | `SET NAMES utf8mb4` | 列はバイト列なので値は変換されない。文字の定数と誤りの文のため |
+| `time_zone` | `'+00:00'` | 日時は PHP で作るミリ秒なので、ほぼ影響しない |
+| `innodb_lock_wait_timeout` | 5 | 今の `busy_timeout` と同じ |
+| `lock_wait_timeout` | 10 | 移行のときだけ流す DDL が、1 日待たないように（MariaDB の既定 86400 を確かめた） |
+| PDO | `ATTR_ERRMODE => EXCEPTION`、`ATTR_EMULATE_PREPARES => false`、`MYSQL_ATTR_FOUND_ROWS => true`、`ATTR_STATEMENT_CLASS => 層の文` | `FOUND_ROWS` は、`UPDATE` の `rowCount()` を SQLite と同じ「当たった行の数」にする（値の変わらない更新が 0 でなく 1 になる。mysqli の同じ旗で確かめた。C1）。`INSERT IGNORE` の重複は、旗があっても 0 で SQLite と同じ |
 
-### 3.3 照合順序と鍵の長さ
+- PHP 8.4 で `Pdo\Mysql::ATTR_FOUND_ROWS` ができた。`PDO::MYSQL_ATTR_*` の定数がどの版で非推奨になるかは未確認なので、`defined()` で選ぶ
+- 返る値の型：PHP 8.1 から、pdo_mysql は整数を `int` で返す（資料による）。mysqli の文字列のやり取り（テキストプロトコル）では文字列で返った。PDO では未確認（§9）
 
-- SQLite の比べ方（`BINARY`。バイトで比べ、末尾の空白も区別）に合わせ、すべての文字の列を「バイナリ・末尾の空白を区別する」照合順序にする。名前が製品で違う：MySQL 8 は `utf8mb4_0900_bin`、MariaDB は `utf8mb4_nopad_bin`。`utf8mb4_bin` は末尾の空白を無視する（PAD SPACE）ので、主キーの `'a'` と `'a '` が同じとみなされる（§8 で確かめる）
-- 鍵に使う `VARCHAR` の長さ：InnoDB の索引は 1 列 3,072 バイト（utf8mb4 で 768 文字）まで。複合の鍵は合計で同じ上限。既定を 191 文字にし、道（`site_files.path`・`redirects.from_path`・`moved_pages.path` など）だけ長くする案。長すぎる値は厳しいモードで誤りになる（黙って切れない）ので、今の入力の検査の上限と合うかを §9 で表ごとに確かめる
+### 3.3 型と照合：SQLite の `TEXT` はバイト列にする
 
-### 3.4 レンタルサーバーの制限（各社の公式の資料、2026-12-11 に調べたもの。下書きの抜粋）
+SQLite の比べ方（`BINARY`）は、バイトで比べ、末尾の空白も区別し、バイトの順に並べる。これに合わせるため、**文字の列はすべて MySQL のバイト列にする**。鍵に使う列は `VARBINARY(n)`、ほかは `LONGBLOB`。
 
-| 社 | 種類と版 | DB の数 | 容量 | 接続先 | 名前の前置き |
-|---|---|---|---|---|---|
-| エックスサーバー | MariaDB 10.5・10.11（旧サーバーは MySQL 5.7） | 無制限 | 1 DB 5GB が目安 | MariaDB は `localhost`（旧 5.7 は別のホスト） | サーバー ID_ |
-| シン・レンタルサーバー | MariaDB 10.5・10.11 | 無制限 | 1 DB 5GB が目安 | `localhost` | サーバー ID_ |
-| ConoHa WING | MySQL 8.4（2026-04-07 より前の契約は 5.7） | 無制限（抜粋） | 4.5GB と 5.0GB で公式どうしが食い違う | `mysqlXXX.conoha.ne.jp` 形 | 未確認 |
-| ロリポップ | 新しく作る DB は MySQL 8.4（2026-06-09 から） | ライト 50・スタンダード 100 | ディスク容量に合算 | `mysqlNNN.phy.lolipop.lan` 形 | 名前にハイフンが入る（非公式） |
-| さくら | MySQL 8.0（古い DB も残る） | スタンダード 50 | 契約全体でスタンダード 3GB | `mysql80.<アカウント>.sakura.ne.jp` 形 | アカウント名_（合わせて 32 文字以内） |
-| mixhost | MariaDB 10.5・10.11 | 無制限 | ディスク容量の範囲 | `localhost` | cPanel のユーザー名_（非公式） |
+確かめたこと（§8.2 P6、§8.4）：
 
-- 接続数の上限と、照合順序を選べるかは、6 社とも公式の資料に書かれていなかった（制限が無いという意味ではない）
-- 出典の URL は、再開のときに §10 に移す（下調べの報告にある）
-- 設計に効くこと：**MySQL 8 系（3 社）と MariaDB 10.5 以上（3 社）の両方が要る**。旧サーバーに MySQL 5.7 が残る（下限をどうするかは §7 の判断 1）。接続先は `localhost` でない社が 3 社あるので、画面で必ず聞く。DB の名前は推測できない
+| 比べたこと | SQLite | `utf8mb4_bin` | `utf8mb4_nopad_bin` | `VARBINARY`・`LONGBLOB` |
+|---|---|---|---|---|
+| 主キーの `'a'` と `'a '` | 別の行 | 同じ（重複の誤り） | 別の行 | 別の行 |
+| `LONGTEXT` の `'x' = 'x '` | 違う | 同じとみなす | — | 違う |
+| 並べ方（b・B・あ・a） | B,a,b,あ | — | — | B,a,b,あ（同じ） |
+| 正しくない UTF-8 のバイト | そのまま持つ | — | — | そのまま持つ |
+| `'Part-x' LIKE 'part-%'` | 真 | 偽 | — | 偽（§1.2 の `LIKE` の行） |
 
-### 3.5 表の名前の前置き
+- **文字の型で合わせない理由：**
+  - 文字の型で合わせるには、末尾の空白を区別する照合順序が要る。その名前が製品で違う（MySQL 8 は `utf8mb4_0900_bin`、MariaDB は `utf8mb4_nopad_bin`）
+  - MariaDB 11.8 には `utf8mb4_0900_bin` という名前もあったが、レンタルサーバーの 10.5・10.11 にあるかは確かめていない。MySQL 5.7 には、どちらも無い
+  - バイト列なら、どの版でも同じになる
+- **SQL の中で本文を比べる所がある**（EditionSwitch の `p.draft_source != (SELECT v.source …)` など）。末尾の空白を無視する照合順序では、空白だけが違う版を「同じ」とみなしてしまう
+- **MariaDB 11.8 の既定の照合順序は `utf8mb4_uca1400_ai_ci`**（大小と濁点を区別しない）だった。指定しなければ、主キーの `Page` と `page` が重複になる
+- **費用：**
+  - phpMyAdmin では中身が 16 進や「BLOB」と出て読みにくい。ただ、WGE はデータベースを直接触ることを想定していない
+  - `LONGBLOB` の `ORDER BY` は、先頭の `max_sort_length`（既定 1024 バイト）だけで並べる。並べている列はどれも短い
+  - 全文検索は使えないが、使う予定は無い（サイト内検索は静的な方式）
 
-- 1 つのデータベースを WordPress などと共有する契約があるので、前置きを付ける（既定 `wge_`）。エディションは `wge_<id>_`（MySQL の表名は 64 文字まで）
-- エディションを一覧から外す（editions.md §8.1）・入れ替える（§9）でフォルダを動かす所は、MySQL では表の名前を変える（`RENAME TABLE` は複数の表を 1 文で変えられる）か、台帳で前置きを持つ。§9 で詰める
+型の読み替えの規則（試作で 48 表に当てた。§8.1）：
 
-### 3.6 接続できないとき
+| SQLite | MySQL |
+|---|---|
+| `INTEGER` | `BIGINT` |
+| `INTEGER PRIMARY KEY`（`CHECK` なし） | `BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY` |
+| `INTEGER PRIMARY KEY CHECK (id = 1)` | `BIGINT NOT NULL PRIMARY KEY CHECK (id = 1)` |
+| `TEXT` で鍵（主キー・一意・索引・参照）に使う列 | `VARBINARY(n)`（§3.4） |
+| ほかの `TEXT` | `LONGBLOB`（既定値は `DEFAULT ('…')`） |
+| 列の中の `REFERENCES t(c) [ON DELETE CASCADE]` | 表の `FOREIGN KEY (列) REFERENCES 前置きt (c) …` |
+| `CREATE [UNIQUE] INDEX` | 表の中の `[UNIQUE] KEY` |
+| `CREATE UNIQUE INDEX i ON t (state) WHERE state = 'live'` | 生成列 `i TINYINT AS (CASE WHEN state = 'live' THEN 1 END) STORED` と `UNIQUE KEY (i)` |
+| 表の付け足し | `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin` |
 
-- 編集画面と API は 503 と「データベースに接続できませんでした。しばらくしてから再読み込みしてください（詳細: …）」。公開サイトは静的なファイルなので影響しない（R6）
-- cron は記録だけ残して終わる。安全性の状態の画面に項目を足す（security-status.md）
-- 1 要求で 1 回だけ接続する（持続的な接続は使わない）
+- `AUTO_INCREMENT` は番号を使い回さない
+  - SQLite は、取り消したトランザクションの番号も、最大の行を消したあとの番号も使い回す（どちらも確かめた。SQLite は 1,2、MariaDB は 1,4）
+  - そのため、番号そのものを比べる試験は答えが変わりうる
+  - 「最大の番号から n 以内を残す」整理（FormNotices など）は、番号に飛びがあると、残る件数が少し減る
 
-## 4. インストーラーと移し替え（骨組み）
+### 3.4 鍵の長さ
+
+- InnoDB の索引は、合計 3,072 バイトまで（確かめた。`VARBINARY(3072)` は通り、3073 と、合計が超える複合の鍵は誤り 1071）
+- バイト列なので、長さはバイトで数える。コードの上限も、バイトかそれに近い数え方
+
+| 列 | 長さ | コードの上限 |
+|---|---|---|
+| 既定（ページ・利用者・エディション・プラグイン・分類の id、トークンのハッシュ、nonce、ファイル名など） | `VARBINARY(255)` | ページの id 64 文字（`[a-z0-9-]`）、利用者 32、エディション 32、プラグイン 32、分類の slug 64、nonce 64、ハッシュ 64、`archive_path` 129、`media.file` 21 |
+| 道：`site_files.path`・`moved_pages.path`・`moved_pages_hidden.path`・`stopped_pages.path`・`redirects.from_path` | `VARBINARY(1000)` | `Redirects::MAX_PATH` は 1,000 バイト（デコードした UTF-8）。ページの道は `Site::PATH` で 265 文字まで |
+| `passkeys.credential`（一意） | `VARBINARY(1400)` | 資格情報の id は 1,023 バイトまで。base64url で 1,364 文字 |
+| `wp_import_items.source`（主キー） | `LONGBLOB` と、生成列 `source_key BINARY(32) AS (UNHEX(SHA2(source, 256))) STORED` の `UNIQUE` | 下の注を参照 |
+
+- `wp_import_items.source` を生成列で持つ理由：
+  - WordPress の guid は 2,048 文字（`mb_strlen`）まで、つまり最大 8,192 バイトで、索引に入らない
+  - MariaDB は生成列を主キーにできない（誤り 1903）ので、主キーは置かない
+  - `REPLACE` は一意の鍵で置き換わる（確かめた）
+- 複合の鍵（`login_devices`・`terms`・`versions`・`post_terms` など）は、合計 510 バイト以下
+- 上限をコードで確かめていない列もある（`integrity_state.k`・`operator_files.name`・`passkey_secrets.name`・`login_attempts.name`）。どれも値は短い固定の形で、255 バイトを超えれば厳しいモードで誤り 1406 になり、黙って切れない（確かめた）
+
+### 3.5 エディション
+
+- `Editions` を組み立てるのは前段の形（`trusted-front.php`）だけ。単独の形（`standalone-entry.php`）は `Editions` の定数を読むだけ
+- 前段の形は Docker のイメージで動き、pdo_sqlite が必ずある。**だから D13 の範囲（レンタルサーバー）にエディションは入らない**
+- 単独の形にエディションを足すとき（editions.md §2 の「つもり」）のために、方針だけ決めておく：
+  - エディションの「データベース」は、データのフォルダと表の前置きの組にする
+  - 前置きは、エディションのデータのフォルダのファイル（例 `database.json`）に書く。フォルダを動かす操作（一覧から外す）でも、組が崩れないように
+  - 前置きごとに接続を分ける（同じ接続で 2 つ目のトランザクションを始めると、1 つ目がコミットされるため。§2.5）
+  - `RENAME TABLE` は複数の表を 1 文で変えられる（確かめた）が、この方針なら使わずに済む
+
+### 3.6 表の名前の前置き
+
+- 1 つのデータベースを WordPress などと共有する契約があるので、前置きを付ける。既定は `wge_`
+- 前置きの決まり：英小文字で始まる、英小文字・数字 12 文字までに `_` を付けたもの。MySQL の表の名前は 64 文字までで、WGE の表の名前で最長のものは 19 文字
+- 層の表は `{前置き}_master`（台帳）と `{前置き}_lock`（錠）の 2 つ。WGE の表の名前は英小文字で始まるので、`_` で始まるこの名前とは重ならない
+- インストーラーは、その前置きの表がすでにあれば止める（ほかの WGE かもしれないため）
+
+### 3.7 接続できないとき・各社の制限
+
+- **編集画面と API は 503 を返す。**
+  - 画面の文は、wording.md の規則 1 に合わせて技術用語を出さない：「保存先のサーバーに接続できませんでした。しばらくしてから再読み込みしてください。続くときはサーバー管理者に連絡してください（詳細: …）」
+  - 詳細は接続の誤りの番号だけにする。ホスト名・利用者名・パスワードは出さない
+- **公開サイト**は静的なファイルなので影響しない（R6）
+- **cron** は記録できないので、終了コードと標準エラーに理由を出して終わる
+- **安全性の状態の画面**に「保存先に接続できない」の項目を足す（security-status.md）。cron の記録が無いので、次に画面を開いたときに接続を試して出す
+- 1 つの要求で 1 回だけ接続する。持続的な接続は使わない。単独の形では 1 要求 1 接続
+- **各社の制限**（§3.8）：
+  - 接続数の上限は、6 社とも公式の資料に書かれていなかった
+  - 容量は、1 DB 5GB の目安（エックスサーバー・シン）、契約全体で 3GB（さくらのスタンダード）など
+
+### 3.8 レンタルサーバー 6 社のデータベース（各社の公式の資料。2026-12-11 に調べた）
+
+確度の印は docs/research/rental-servers-2026-10.md と同じ（◎ 本文を直接読んだ、○ 公式だが検索の抜粋だけ、非公式）。出典は §10。
+
+| 社 | 種類と版 | 作れる数 | 容量 | 接続先 | 名前 | 作り方 |
+|---|---|---|---|---|---|---|
+| エックスサーバー | MariaDB 10.5・10.11 ◎（新規は 10.11 ○）。旧サーバーは MySQL 5.7 ◎ | 無制限 ◎ | 1 DB 5GB が目安。超えると制限の対象になりうる ◎ | MariaDB は `localhost`、旧 5.7 は別のホスト ◎ | DB 名・ユーザー名とも「サーバー ID_」で始まる ◎ | サーバーパネルの「MySQL設定」で、DB の追加・ユーザーの追加・ユーザーへの権限の付与を別々に行う ◎ |
+| シン・レンタルサーバー | MariaDB 10.5・10.11 ◎ | 無制限 ◎ | 1 DB 5GB が目安 ◎ | `localhost` ◎ | 「サーバー ID_」◎ | エックスサーバーと同じ 3 つの手順 ◎ |
+| ConoHa WING | MySQL。2026-04-07 以降の契約とマイグレーション済みは 8.4、それより前の契約は 5.7 ◎ | 無制限 ○ | **資料どうしが食い違う**：サポートの FAQ（データベース）は「4.5GB/1個」◎、トップページの仕様表は「5.0GB/個」○。容量は増やせない ◎ | `mysqlXXX.conoha.ne.jp` の形 ◎ | 前置きは未確認 | コントロールパネルの「サイト管理＞データベース」で DB を作り、ユーザーを作るときに接続先の DB を選ぶ ◎ |
+| ロリポップ | 新しく作る DB は MySQL 8.4（2026-06-09 から）。既存の DB は作ったときの版 ◎ | ライト 50・スタンダード 100 ◎ | 1 DB の上限の記載なし。ディスク容量に合算 ◎ | `mysqlNNN.phy.lolipop.lan` の形 ◎ | DB 名にハイフンが入る（非公式） | ユーザー専用ページの「データベース」。ユーザーは DB と一緒にできる ◎ |
+| さくら | MySQL 8.0（古い版の DB も残る）◎ | スタンダード 50 ◎ | 契約全体でスタンダード 3GB ◎ | `mysql80.<アカウント名>.sakura.ne.jp` の形 ◎ | 「アカウント名_」で始まり 32 文字以内。8.0 では DB 名とユーザー名が同じ ◎ | コントロールパネルの「Webサイト/データ＞データベース＞新規追加」。ユーザーは DB ごとに自動でできる ◎ |
+| mixhost | MariaDB 10.5・10.11 ◎（新しいサーバーは 10.11 ○） | 無制限 ◎ | 契約のディスク容量の範囲 ◎ | `localhost` ◎ | 「cPanel のユーザー名_」（非公式） | cPanel の「MySQLデータベースウィザード」で、DB・ユーザー・権限の 3 段階 ◎ |
+
+- **文字コード：**
+  - さくらは既定が utf8mb4 ◎。エックスサーバー・シンは作るときに選べる ◎。ほかは「UTF-8」とだけある ◎
+  - WGE は列をバイト列にし、接続で utf8mb4 を指定するので、DB の既定の文字コードに左右されない（§3.3）
+- 6 社とも phpMyAdmin がある ◎
+- **設計に効くこと：**
+  - **MySQL 8 系（ConoHa・ロリポップ・さくら）と MariaDB 10.5 以上（エックスサーバー・シン・mixhost）の両方が要る**
+  - 旧サーバーと古い契約に MySQL 5.7 が残る（ConoHa の 2026-04-07 より前の契約、エックスサーバーの旧サーバー）。要件 R7 が「SQLite の記載が無い」と名指しする ConoHa の既存の契約は、ほぼ 5.7（§7 の判断 1）
+  - 接続先が `localhost` でない社が 3 社ある → 画面で必ず聞く
+  - DB の名前に決まった前置きが付き、推測できない → 画面で入力してもらう。WGE は DB を作らず、作られた DB に接続するだけ
+  - ユーザーの作り方が 3 通りある（別々の手順・DB に紐付けて作る・DB ごとに自動）→ 案内は社ごとに書く
+
+## 4. インストーラーと移し替え
 
 ### 4.1 インストーラーの流れ
 
-今は「SQLite が無ければ止める」（installer.md §1・`wgi_checks` の `sqlite`）。足すもの：
+今は「SQLite が無ければ止める」（installer.md §1・`wgi_checks` の `sqlite`）。これを次のように変える。
 
-1. 環境の確認で SQLite が無いか古く、pdo_mysql があれば、止めずに「データベースの設定」の段を出す（どちらも無ければ今までどおり止める）
-2. 画面は、サーバー会社ごとの作り方のページへの案内（社ごとに手順が違う：DB とユーザーと権限が別の手順の社、DB ごとにユーザーが自動でできる社）と、ホスト名・DB 名・ユーザー名・パスワード・前置きの欄。接続を試し、版（MySQL 8.0 以上か MariaDB 10.5 以上の案）・InnoDB・utf8mb4・表を作る権限・前置きの表がまだ無いことを確かめてから進む
-3. 確かめが通ったら、`settings.php` に書き、表を作る（§2.4）
-- インストーラーは PHP 7.0 で読める書き方（installer.md §4）なので、ここも同じ制約
-- 所要 10 分の目標を外れうることは要件 R7 のとおり
+1. **環境の確認**：
+   - SQLite が無いか古く、pdo_mysql があれば、止めずに注意を出して進む：「SQLite が使えないので、MySQL を使います。設置の途中で、サーバーの管理画面でデータベースを作っていただきます」
+   - どちらも無ければ、今までどおり止める
+2. **FTP の確認・公開サイトの場所**：今までどおり。FTP の確認を通ったブラウザだけが、次の段で接続情報を送れる
+3. **設置の段に「データベースの設定」を挟む**（展開と照合のあと、設定の書き込みの前）：
+   - 上に、サーバー会社ごとの作り方への案内を置く（§3.8 の 6 社と「そのほか」。リンクは各社の公式のマニュアル）。DB・ユーザー・権限の手順の違いを、社ごとに 1〜2 文で書く
+   - 欄：
+     - ホスト名（既定 `localhost`。説明は「サーバーの管理画面に表示されるホスト名」）
+     - ポート（既定 3306。畳んでおく）
+     - データベース名
+     - ユーザー名
+     - パスワード
+     - 表の名前の前置き（既定 `wge_`。畳んでおく）
+   - 「接続を確認」を押すと、サーバーが接続して次を確かめる：
+     - 版（§7 の判断 1）
+     - InnoDB
+     - 表を作る・変える・消す・参照を張る権限（使い捨ての表 `{前置き}_probe` を作って消す）
+     - その前置きの表がまだ無いこと
+   - 失敗は「何が起きたか」と「どうするか」を 1〜2 文で示す。例：
+     - 「ユーザー名かパスワードが違います。管理画面で確認してください」
+     - 「このデータベースの版（MySQL 5.7）は使えません。管理画面で新しいデータベースを作ってください」
+   - 通ったら `settings.php` の `database` に書き、表を作る（展開した本体で、§2.4 の移行を 1 回流す）
+4. あとは今までどおり（切り替え → 最初の管理者 → 2 段階認証 → サイトの種類 → cron）
+
+- **パスワードを状態のファイルに置かない。**
+  - 状態のファイル（`wge-install-<20 桁>.state.php`）は公開フォルダの中にある。HTTP では空の 404 になるが、それでも置かない
+  - 接続の確認が通った要求の中で、そのまま `settings.php` に書く（WGE のフォルダ。0600 にできるサーバーでは 0600）
+- **PHP の版**：インストーラーは PHP 7.0 で読める書き方なので（installer.md §4）、この段も同じ制約にする。接続は PDO の mysql で、7.0 でも動く書き方にする
+- **画面の言葉**：インストーラーの段では「データベース」「MySQL」「ホスト名」を使う
+  - サーバーの管理画面と説明書に、同じ言葉で出てくるため。installer.md §14 で .htaccess・SSL・FTP・cron を使うのと同じ理由で、インストーラーはすでに「データベース（SQLite）」と書いている
+  - 編集画面には出さない（§3.7）
+- 所要 10 分の目標を外れうることは、要件 R7 のとおり
 
 ### 4.2 バックアップと復元・SQLite ⇄ MySQL の移し替え
 
-- 今のバックアップは SQLite のファイル（`ATTACH` で写す）。MySQL の契約は pdo_sqlite が無いことが多い（それが切り替えの理由）ので、**バックアップの形を DB に依らない形にする**必要がある。案：表ごとの JSON Lines（1 行 1 件）と、表の一覧・行数・SHA-256 を `manifest.json` に。復元は今と同じく `RESTORED` の表を 1 つの書き込みのトランザクションで入れ直す
-- 同じ形を使えば、SQLite ⇄ MySQL の移し替えは「片方でバックアップを取り、もう片方で全部の表を戻す」になる（画面に出すかは §7 の判断 4）
-- 今の SQLite のバックアップ（`wge.sqlite`）を読めることは残す（古いバックアップのため）。更新の試験（updates.md §5 の自己試験はバックアップの `wge.sqlite` の写しで動く）は、MySQL では写しの前置き（例 `wge_chk_`）に戻して動かす案。DB の容量を一時的に 2 倍使う
+今のバックアップは SQLite のファイルで、`ATTACH` で写している（operations.md §3.2）。MySQL の契約は pdo_sqlite が無いことが多い（それが切り替えの理由）。そのため、**MySQL のバックアップは DB に依らない形にする**：
+
+```
+WGE_DATA/backups/20261211-150000-auto/
+  tables/<表>.jsonl       1 行 1 件。列の名前 → 値。正しい UTF-8 でない値は {"b64": "…"}
+  data/theme.json など     今と同じ
+  manifest.json           今の中身に、形（"jsonl"）・表ごとの行数と SHA-256・目録の版
+```
+
+- **写すとき**：
+  - 1 つの読み取りのトランザクション（`START TRANSACTION WITH CONSISTENT SNAPSHOT`）の中で、表ごとに読む
+  - 書き手を止めない（SQLite の写しは書き手を待たせる）
+  - 写す表・写さない表は、今の `NOT_COPIED` のまま
+- **戻すとき**：
+  - 今と同じく `RESTORED` の表だけを、1 つの書き込みのトランザクション（錠の行）の中で消して入れ直す
+  - `SET FOREIGN_KEY_CHECKS = 0` は、トランザクションをコミットしない（確かめた）
+  - 1 行ずつ入れるので、`max_allowed_packet`（MariaDB の既定 16MB を確かめた）は 1 件の大きさ（`MAX_SOURCE` 2MB）だけ見ればよい
+- **SQLite のバックアップ**（`wge.sqlite`）は今のまま。SQLite の契約で動いているサイトの挙動は変えない
+- **SQLite ⇄ MySQL の移し替え**：
+  - 同じ jsonl の形で、片方で全部の表を書き出し、もう片方で**全部の表**（`KEPT` も含めて）を入れる
+  - まずはコマンド（`php index.php --db-export <フォルダ>`・`--db-import <フォルダ>`）だけを作る（§7 の判断 4）
+  - SQLite から書き出すときも、同じ jsonl を作れるようにする
+- **MySQL では、R7 の「決まったフォルダのコピーだけで移設」は成り立たない。**
+  - データがフォルダの外（DB）にあるため
+  - operations.md §3.2 の「バックアップの `wge.sqlite` を、運営者が手で置き直して戻す」も同じく成り立たない
+  - MySQL の契約では、全部の表を入れるコマンドがその代わりになる。README とサーバー管理者向けの説明に書く
+- **更新の自己試験**（updates.md §5）：
+  - 今は、バックアップの `wge.sqlite` を `data/updates/check-*/` に写し、新しい版をそれに当てて動かす
+  - MySQL では、バックアップの jsonl を使い捨ての前置き（例 `wge_chk1_`）の表に入れて動かし、終わったら消す
+  - DB の容量を一時的に 2 倍使う（さくらのスタンダードは契約全体で 3GB）
+  - 入れられないとき（容量・権限）は「自己試験の準備ができない」と同じ扱いにする（版の失敗にしない。updates.md §5 の今の決まり）
 
 ### 4.3 版の更新での形の変更
 
-updates.md §11 の決まり（足すだけ）は MySQL でも同じ。違いは、MySQL では版を当てたあとに層が新しい表・列をまとめて作ること（§2.4）。DDL はトランザクションの外で、錠の行を取ってから流す。
+- updates.md §11 の決まり（足すだけ・前の版で読める形だけ）は、MySQL でも同じ
+- 違いは、MySQL では、新しい版が初めて開いたときに §2.4 の移行が表と列を足すこと
+- DDL はトランザクションの外で、`GET_LOCK` を取ってから流す。途中で止まっても続きから足す
+- 巻き戻したあとも、足した表と列は残る（前の版は知らない表・列を読まない）
 
-## 5. 試験の方針（骨組み）
+## 5. 試験の方針
 
-- 手元の PHP のイメージ（`php:8.3-apache`・`php:8.5-cli-alpine`・`php:8.3-cli`）には **pdo_mysql が無い**（2026-12-11 に `PDO::getAvailableDrivers()` で確かめた。`sqlite` だけ）。手元で PHP から MariaDB を試すには、pdo_mysql の入ったイメージが要る（取得・作成は §7 の判断 6）。`wordpress:php8.3-apache` には mysqli がある（行数の数え方など、接続の性質だけは試せる）
-- CI：`shivammathur/setup-php` の `extensions` に `pdo_mysql` を足し、`services:` で `mariadb:11`（と、決まれば `mysql:8.4`）を起こす。全部の試験を MySQL でも回すと CI の時間がおよそ 2 倍。案：PHP 8.3 の 1 版だけで MySQL の組を回す
-- 方言の差の試験：`fixtures/store.json` と同じく、決まった操作の列を両方の DB に流して答えを比べる
-- 読み替えの試験：ソースの `CREATE TABLE` を全部読み、層が読み替えられること、MariaDB で作れることを確かめる（取りこぼしの検査）
-- 手元の Docker は `flock /tmp/wge-docker.lock`・`timeout 600`・`--pull never`・1 回ずつ
+- **手元の PHP のイメージには pdo_mysql が無い。**
+  - 4 つとも無かった：`php:8.3-apache`・`php:8.3-cli`・`php:8.5-cli-alpine`・`wordpress:php8.3-apache`（`PDO::getAvailableDrivers()` で確かめた）。`wordpress` のイメージには mysqli がある
+  - 手元で WGE のコードを MariaDB に当てるには、pdo_mysql の入ったイメージが要る（§7 の判断 6）
+  - それまでは、手元では MariaDB のクライアントと mysqli で方言を確かめ、WGE のコードは CI で回す
+- **CI**：
+  - `shivammathur/setup-php` の `extensions` に `pdo_mysql` を足し、`services:` で DB を起こす
+  - `services:` のイメージは GitHub の側で取得するので、手元の取得の判断（判断 2）とは別に決められる
+  - 案：PHP 8.3 の 1 版だけで、DB の版を並べる（MariaDB 10.5・10.11、MySQL 8.0・8.4。6 社の版）。並列に回るので、待ち時間はほぼ今のまま（1 回 1.5〜2 分）
+- **新しい試験**：
+  - `test-db.php`（方言の試験）：同じ筋書きを SQLite と（設定があれば）MySQL に流し、答えを比べる。比べるもの：
+    - 錠（2 つの接続で、待つこと・錠の外の書き込みも待つこと）
+    - `rowCount()`
+    - `INSERT IGNORE` の警告で例外になること
+    - `ON DUPLICATE KEY UPDATE`
+    - 前置きの読み替え（`terms` の列は読み替えない）
+    - 台帳の表の有無（取り消すと「無い」に戻る）
+    - 末尾の空白と並べ方
+  - 目録の試験：ソースの `CREATE TABLE` と `ALTER TABLE … ADD COLUMN` を全部読み、目録に入っていることを確かめる。目録の全部を読み替えて、MySQL で作れることも確かめる
+  - 今の試験を MySQL でも回す：試験が SQLite を直接開く 205 か所を、設定に従って開く小さな関数に寄せる。ファイルごとの PR にし、終わったものから CI の MySQL の組に足す
+- **手元の Docker**：
+  - `wsl -d Ubuntu -- flock /tmp/wge-docker.lock timeout 600 …` と `--pull never` で、1 回ずつ回し、終わったら止める
+  - 今回の確かめ（§8）は、MariaDB の起動を含めて 1 回 1〜2 分だった
 
-## 6. 実装の分け方（骨組み）
+## 6. 実装の分け方
 
-1. `Db` の層（SQLite は素通し）と、`new PDO` の 4 か所・`BEGIN IMMEDIATE` などを層の呼び出しに替える PR。挙動は変えない。今の試験が通ることで確かめる
-2. `sqlite_master`・`PRAGMA` を層のメソッドに替える PR（ファイルごとに分けられる）
-3. 両方で動かない SQL（`IN (SELECT … LIMIT)`・同じ表の副問い合わせ・`GROUP BY`・`rowid`）を直す PR
-4. MySQL の読み替え・表の台帳・錠・接続の設定と、MariaDB の CI
-5. バックアップの形（§4.2）
-6. インストーラーの段
-7. エディションの前置き
+| 順 | PR | 中身 | SQLite の挙動 | 衝突しやすさ |
+|---|---|---|---|---|
+| 1 | 両方で動く SQL へ | §1.3 の 14 文 | 変わらない（確かめた形） | 低い（触る行が決まっている） |
+| 2 | 開き方を 1 か所に | `Db::open($settings, $dataDir)`。SQLite のときは今の `openDatabase` と同じ。呼ぶ所は 4 か所。`settings.php` の `database` を読み、MySQL なら「まだ使えません」で止める | 変わらない | 低い |
+| 3 | 表の目録 | 各クラスの DDL を定数にする、目録のクラス、取りこぼしの試験 | 変わらない（DDL の文字列は同じ） | 中（22 ファイルの `CREATE TABLE` の行。表を足す PR と重なりうる） |
+| 4 | MySQL の層 | `MysqlDb`・文のクラス・読み替え・台帳・錠・移行・接続の設定。`test-db.php`。CI に DB の組（まず `test-db.php` と `test.php`） | 変わらない（層を通らない） | 低い（新しいファイル） |
+| 5 | 試験を両方で | 試験の開き方を寄せ、CI の MySQL の組を広げる（ファイルごと） | 変わらない | 中（試験のファイル） |
+| 6 | バックアップと移し替え | jsonl の形、MySQL の写しと復元、`--db-export`・`--db-import`、自己試験の使い捨ての前置き | 変わらない（SQLite は今の形） | 中（`Backups.php`・`Updates.php`） |
+| 7 | インストーラー | データベースの設定の段（§4.1）、`tools/diagnose.php`、安全性の状態の項目 | — | 中（`tools/installer.php`） |
 
-- 1〜3 は SQLite のままで入れられ、並行の担当と衝突しにくい（触る行が決まっている）。表を足す PR が並行で入っても、4 の取りこぼしの試験が落ちて気づける
+- 1〜3 は SQLite のままで入れられ、それぞれ単独でも意味がある（1 は SQL の整理、2 は開き方の整理、3 は表の一覧）
+- 表を足す PR が並行で入り続けても、3 の取りこぼしの試験が落ちるので気づける（直すのは目録に 1 行足すだけ）。4 のあとは、CI の MySQL の組もその表で落ちる
+- エディションの MySQL 対応は、単独の形にエディションを足すときに、§3.5 の方針で行う（上の 7 つには入れない）
 
-## 7. 持ち主の判断（候補。推奨は暫定）
+## 7. 持ち主の判断
 
-1. **対象の版**：MySQL 8.0 以上と MariaDB 10.5 以上（推奨）か、MySQL 5.7 も入れるか。5.7 は旧サーバーに残るが、MySQL 本体の保守は終わっている
-2. **MySQL 8 のイメージを取得してよいか**：ConoHa・ロリポップ・さくらが MySQL 8.0/8.4。照合順序の名前・`ONLY_FULL_GROUP_BY` の判定・同じ表の副問い合わせなど、MariaDB と違う所がある。推奨は取得して CI と手元の両方で回す
-3. **表の名前の前置きの書き方**：層が SQL の中の表名を読み替える（今の SQL を変えない）か、`{pages}` のような約束で書く（全部の SQL を一度書き換える）か。推奨はまだ決めていない（§9）
-4. **SQLite ⇄ MySQL の移し替えを画面に出すか**：推奨は、最初はコマンド（cron と同じく CLI）だけ
-5. **CI に MariaDB を足すか**：推奨は足す（PHP 8.3 の 1 版だけ）
-6. **手元で pdo_mysql 入りのイメージを作るか**：作るには拡張の取得が要る
-7. **前置きの既定**：`wge_` を推奨。画面で変えられるようにするか
+| # | 論点 | 選択肢 | 推奨 |
+|---|---|---|---|
+| 1 | 対象の版 | A：MySQL 8.0.16 以上と MariaDB 10.5 以上。5.7 のときは、インストーラーが「新しい版のデータベースを作ってください」と案内して止める／B：MySQL 5.7 も入れる | **A**。理由は 2 つ。(1) 5.7 は MySQL 本体の保守が終わっている。(2) 入れると費用が 3 つかかる：`CHECK` が効かず 7 か所の守りが無くなる。`LONGBLOB` に既定値を置けず、9 列についてコードがいつも値を渡すかを確かめる必要がある。試験の組が 1 つ増える。新しい契約で新しく作る DB は、どの社も MySQL 8.0 以上か MariaDB 10.5 以上。ただし ConoHa の 2026-04-07 より前の契約の人には、マイグレーションの手順の案内が要る（マイグレーションの機能はある）。エックスサーバーの旧サーバーで新しい版を選べるかは未確認 |
+| 2 | MySQL 8 のイメージを手元に取得してよいか | A：`mysql:8.0`・`mysql:8.4` を取得し、手元でも回す／B：手元は MariaDB だけにし、MySQL 8 は CI（`services:`）だけで回す | **B**。CI の `services:` は GitHub の側で取得するので、手元の取得は要らない。MySQL 8 の違い（同じ表の副問い合わせ、`LIMIT` の束縛、列の中の `REFERENCES`）は、§1.3 の直し方でどちらでも動く形にしてある。PR 4 で手元の繰り返しが遅ければ、A を頼む |
+| 3 | 表の名前の前置きの付け方 | A：層が、SQL の中の表名を位置で読み替える（今の SQL を変えない）／B：`{pages}` のような約束で、全部の SQL を書き直す | **A**。776 のかけらを変えずに済み、表を足す人も今の書き方のまま書ける。`terms`（表と列の両方の名前）があるので、単語で置き換えず、`FROM` などのあとだけを読み替える。読み替えの誤りは、CI の MySQL の組で落ちる |
+| 4 | SQLite ⇄ MySQL の移し替えを画面に出すか | A：最初はコマンド（`--db-export`・`--db-import`）だけ／B：画面にも出す | **A**。使う人が少ない。画面にすると、書き出したファイル（個人のデータ・パスワードのハッシュを含む）の扱いを画面で説明する必要が出る |
+| 5 | CI に DB の組を足すか | A：PHP 8.3 の 1 版で、MariaDB 10.5・10.11・MySQL 8.0・8.4 を並べる／B：MariaDB 11 だけ／C：足さない | **A**。6 社の版そのものを回せる。並列なので、待ち時間はほぼ変わらない。足さないと、MySQL の側が壊れても気づけない |
+| 6 | 手元に pdo_mysql 入りのイメージを作るか | A：作る（拡張を作るための取得が要る）／B：作らず、CI に任せる | **B**（今は）。手元でも、MariaDB のクライアントと mysqli で方言は確かめられた。PR 4 で繰り返しが遅ければ A |
+| 7 | 前置きの既定と、変えられるか | A：`wge_` に固定／B：既定は `wge_` で、インストーラーで変えられる | **B**。1 つの DB に 2 つの WGE を置く人のため。前置きの決まりは §3.6 |
+| 8 | 文字の列の型 | A：バイト列（`VARBINARY`・`LONGBLOB`）／B：utf8mb4 の文字の型と、末尾の空白を区別する照合順序（MySQL 8 と MariaDB で名前を変える） | **A**。SQLite と同じ比べ方・並べ方になることを確かめた。B は版ごとに照合順序の名前を選ぶ必要があり、5.7 にはその照合順序が無い。A の費用は、phpMyAdmin で読みにくいこと（§3.3） |
+| 9 | 更新の自己試験を、MySQL でどう回すか | A：使い捨ての前置きの表にバックアップを入れて回す（DB を一時的に 2 倍使う）／B：MySQL では、DB を使う部分の自己試験を飛ばす | **A**。入れられないときは、今の決まりどおり飛ばす（版の失敗にしない） |
 
-## 8. 確かめたこと・確かめていないこと
+## 8. 確かめたこと（2026-12-11）
 
-確かめたこと（2026-12-11）：
+条件：
 
-- §1 の件数（PHP 8.3 のトークナイザーで、main 169ce53 の `packages/server/` を読んだ）
-- 手元の PHP のイメージに pdo_mysql が無いこと（§5）
+- 手元の Docker（`flock /tmp/wge-docker.lock`・`timeout 600`・`--pull never`）で回した
+- `mariadb:11` の中身は **MariaDB 11.8.10**
+- MySQL 8 と、レンタルサーバーの MariaDB 10.5・10.11 では回していない
+- pdo_mysql では回していない（mysqli と MariaDB のクライアントだけ）
+- 確かめに使ったスクリプトは、作業コピーに残していない
 
-確かめていないこと（MariaDB でまだ 1 つも回していない）：
+### 8.1 48 表の読み替え（試作）
 
-- 47 表を読み替えて `mariadb:11` で作れるか（予約語・鍵の長さ・`DEFAULT`・`CHECK`・生成列での部分索引の代わり）
-- `IN (SELECT … LIMIT)`・同じ表の副問い合わせの `DELETE` が MariaDB 11 で通るか
-- `utf8mb4_bin` と `utf8mb4_nopad_bin` の末尾の空白、`LIKE` の大小
-- `INSERT IGNORE` の警告、`REPLACE`、`ON DUPLICATE KEY UPDATE … VALUES()`、`CLIENT_FOUND_ROWS` での行数
-- DDL の暗黙のコミット、錠の行の待ちと待ち時間、別の接続の DDL と参照の錠の組み合わせ
-- 列の中の `REFERENCES` が MySQL 8 で効くか
+§3.3 の規則を試作で書き、ソースの `CREATE TABLE`（48 表）と `CREATE INDEX`（9）を読み替えて流した。
 
-## 9. 再開するときにすること
+- **1 回目**：45 表がそのまま作れた（外部キー 15・`VARBINARY` 45 列・`LONGBLOB` 95 列・`BIGINT` 107 列・生成列 1）
+  - 作れなかった 3 表は、規則の誤りだった。§3.3・§3.4 の規則に直した
+  - `design_draft`・`form_notify`：`CHECK (id = 1)` の列に `AUTO_INCREMENT` を付けていた（誤り 1901）
+  - `wp_import_items`：生成列を主キーにしていた（誤り 1903）
+- **2 回目**：直した形を流した
+  - `design_draft`：作れて、2 行目を `CHECK` で断った
+  - `wp_import_items`：作れた。6,144 バイトの `source` で `REPLACE` が置き換わり、`source_key` の索引で引けた
+  - `form_notify` は `design_draft` と同じ形だが、流していない
+- **`page_meta.path` が無かった**（誤り 1054）。この列は `ALTER TABLE` にしか無い。目録は、`CREATE` と列の追加の両方を持つ必要がある（§2.4）
+- 作った表で確かめたこと：
+  - 利用者を消すと、セッションも消える（`ON DELETE CASCADE`）
+  - 役割の `CHECK`
+  - 無いページの版を断る（外部キー）
+  - `page_meta.description` の既定値 `''`
+  - `page_lang` の `"of"`（`ANSI_QUOTES`）
+  - 公開中のエディションは 1 つだけ（2 つ目を断り、入れ替えは通る）
+  - 1,364 バイトの資格情報と、1,000 バイトの道（マルチバイト）が入る
+  - `terms` の `(kind, slug)` の一意
+  - 256 バイトのページの id を断る（誤り 1406）
 
-1. `mariadb:11` を起こし（`flock`・`timeout 600`・`--pull never`・1 回）、§8 の「確かめていないこと」を `mariadb` のクライアントで流す。読み替えは試作のスクリプトを標準入力で渡し、作業コピーにファイルを残さない
-2. 鍵の列の長さを表ごとに、今の入力の検査の上限と照らす（§3.3）
-3. `true`/`false` を `execute` に渡している所を数える（§1.2 の型の緩さ）
-4. エディションの入れ替え・外すときの表の扱い（§3.5）を EditionSwitch・EditionCopy・Editions を読んで詰める
-5. §3.4 の出典を §10 に移し、§7 の判断 3 の推奨を決める
-6. 冒頭の状態を「設計 v0」に直す
+### 8.2 方言（MariaDB のクライアント）
+
+| # | 確かめたこと | 結果 |
+|---|---|---|
+| P0 | サーバーの既定 | 文字コード utf8mb4、照合順序 `utf8mb4_uca1400_ai_ci`、`sql_mode` `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`、行の形 dynamic、`max_allowed_packet` 16MB、`innodb_lock_wait_timeout` 50、`lock_wait_timeout` 86400、`max_connections` 151、分離レベル REPEATABLE-READ |
+| P1 | `NOT IN (SELECT … LIMIT 3)` | 誤り 1235。派生表でくるむと通る |
+| P2 | 同じ表の副問い合わせの `DELETE` | 11.8 では通る。派生表の形も通る |
+| P3 | `LIMIT '1'` | 誤り 1064 |
+| P4 | `GROUP BY` の外の列 | `ONLY_FULL_GROUP_BY` で誤り 1055。`MAX()` で通る |
+| P5 | `"of"` | `ANSI_QUOTES` が無いと、`WHERE "of" = 'top'` が誤りなく 0 件、表を作る文は誤り 1064。あれば 1 件 |
+| P6 | 末尾の空白・大小・並べ方 | §3.3 の表のとおり。`LIKE … ESCAPE '!'` は通る |
+| P7 | `INSERT IGNORE` | 重複は警告 1062。長すぎる値は警告 1265 で、`abcd` に切られて入る。NULL は警告 1048 で `''` が入る。参照の誤りは警告 1452 で入らない。`IGNORE` なしの長すぎる値は誤り 1406 |
+| P8 | `ON DUPLICATE KEY UPDATE … VALUES()` | 通る（警告なし）。`COALESCE(VALUES(b), b)` と表名の修飾も通る。行の別名 `AS new` は誤り 1064 |
+| P9 | 親の `REPLACE` と `ON DELETE CASCADE` | 子が消える（SQLite も同じ） |
+| P10 | `AUTO_INCREMENT` の番号 | 1,4。取り消しと最大の行の削除で番号が飛ぶ（SQLite は 1,2） |
+| P11 | ミリ秒と `''` | `INT` は誤り 1264、`BIGINT` は通る。`BIGINT` に `''` は誤り 1366 |
+| P12 | `LONGBLOB` の既定値 | `DEFAULT ''` も `DEFAULT ('')` も通る（MySQL 8 は式の形だけ、と資料にある） |
+| P13 | `CREATE INDEX IF NOT EXISTS` | 通る（2 回目は注意 1061） |
+| P14 | 列の中の `REFERENCES` | 11.8 では外部キーとして効く |
+| P15 | `CHECK` | 効く（誤り 4025） |
+| P16 | 生成列（VIRTUAL）の一意索引 | 効く |
+| P17 | 鍵の長さ | `VARCHAR(1000)` utf8mb4 は誤り 1071。`VARCHAR(768)` は通る。`VARBINARY(3072)` は通る。3073 と、合計 3,100 バイトの複合は誤り 1071 |
+| P18 | `RELEASE taxonomy` | 誤り 1064。`RELEASE SAVEPOINT taxonomy` と `ROLLBACK TO taxonomy` は通る |
+| P19 | トランザクションの中の DDL | 表があってもなくても、`CREATE TABLE IF NOT EXISTS` のあとの `ROLLBACK` で前の行が残る。2 つ目の `START TRANSACTION` も同じ。`SET FOREIGN_KEY_CHECKS` はコミットしない |
+| P20 | `RENAME TABLE a TO b, c TO d` | 通る |
+| P21 | バイト列の `INSTR`・`SUBSTR` | 通る |
+| E3 | 照合順序の名前・スナップショットの守り | 11.8 には `utf8mb4_0900_bin` などの名前がある。`innodb_snapshot_isolation` は有効 |
+| E4 | `information_schema` | 表の有無と列の一覧が引ける |
+
+### 8.3 2 つの接続（`wordpress:php8.3-apache` の PHP 8.3 と mysqli）
+
+| # | 確かめたこと | 結果 |
+|---|---|---|
+| C1 | 行数（`CLIENT_FOUND_ROWS` の有無） | 同じ値の `UPDATE`：なし 0・あり 1。`INSERT IGNORE`：重複 0・新しい行 1。`ON DUPLICATE KEY UPDATE`：同じ値は なし 0・あり 1、変わる値 2、新しい行 1。`REPLACE`：ある行 2・新しい行 1 |
+| C2 | 錠の行 | A が持つ間、B の `FOR UPDATE` は 1,000ms 待って誤り 1205。B の錠を取らない書き込みは 6ms で通り、A から見えた |
+| C3 | 錠と読み取りの順 | 錠を取ってから読むと、取る前にコミットされた値（2）が見える。そのあとの錠の外のコミット（3）は見えない（スナップショット）。錠の前に読むと、古い値（3）のまま。その行の `FOR UPDATE` は誤り 1020 |
+| C4 | 別の接続の DDL | A が親の表に書いている間に、B が参照つきの表を作れた（31ms）。A が読んでいる間も同じ |
+| C5 | 準備文の `LIMIT ?` | 整数でも文字列でも、束縛して通る（MariaDB 11.8。MySQL 8 と PDO では未確認） |
+| C6 | 同じ接続の 2 つ目の `START TRANSACTION` | 1 つ目の書き込みがコミットされる |
+
+### 8.4 SQLite の側（PHP 8.3.37・SQLite 3.46.1 と、PHP 8.5.12・SQLite 3.53.4）
+
+- **同じ問いへの SQLite の答え：**
+  - 親の `INSERT OR REPLACE` で子が消える
+  - `'a'` と `'a '` は別の行
+  - `'Part-x' LIKE 'part-%'` は真
+  - 同じ値の `UPDATE` の `rowCount()` は 1、`INSERT OR IGNORE` の重複は 0
+  - `RELEASE taxonomy` も `IN (SELECT … LIMIT 3)` も通る
+  - 番号は 1,2
+  - トランザクションの中の DDL は、行も表も取り消される
+  - `LIMIT ?` に `'1'` を束縛しても通る
+  - `execute([false])` は、整数の列に `text:''` を入れる
+  - 並べ方は `42,61,62,e38182`
+- §1.3 の直した形（派生表 2 種・`ROLLBACK TO SAVEPOINT`/`RELEASE SAVEPOINT`・`MAX(t.title)`）は、直す前と同じ結果になる（PHP 8.3 と 8.5）
+- PDO を継いだクラスは `PDO` の型の引数に渡り、`exec()` と、`ATTR_STATEMENT_CLASS` の文の `execute()` を横取りできる（PHP 8.3 と 8.5。SQLite の PDO で）
+- 手元の PHP のイメージ 4 つに pdo_mysql が無い（§5）
+
+## 9. 確かめていないこと
+
+- **MySQL 8.0・8.4 と、MariaDB 10.5・10.11 で回すこと。** 版に依りうるものは次のとおり。どれも §1.3・§2・§3 の形で、版に頼らずに済むようにした
+  - 同じ表の副問い合わせの `DELETE`（MySQL は誤り 1093、と資料にある）
+  - 列の中の `REFERENCES`
+  - `LONGBLOB` の既定値の書き方
+  - `CREATE INDEX IF NOT EXISTS`
+  - `innodb_snapshot_isolation`（11.8 の既定）
+  - 準備文の文字列の `LIMIT`
+  - `ONLY_FULL_GROUP_BY` の判定
+- **pdo_mysql で回すこと**：
+  - `ATTR_EMULATE_PREPARES => false`
+  - `MYSQL_ATTR_FOUND_ROWS`（mysqli の同じ旗では確かめた）
+  - 返る値の型
+  - `ATTR_STATEMENT_CLASS` が、MySQL の PDO でも同じに動くこと
+  - PHP 8.4・8.5 での定数の名前
+- レンタルサーバーの実機（接続数の上限、権限、接続先のホスト、容量の上限に達したときの誤り）
+- `form_notify` の直した形（`design_draft` と同じ形）
+- WGE のコードそのものを MySQL で動かすこと（層がまだ無い）
+- MariaDB で、別の接続の DDL（§2.4 の採らなかった案）が錠を待たなかったことが、MySQL 8 でも同じか
+- `LONGBLOB` の `ORDER BY` が 1,024 バイトで切れて、並べ方が変わる列が無いこと（並べている列は短いと見ているが、数えていない）
+
+## 10. 出典（2026-12-11 に読んだ）
+
+エックスサーバー：
+- ◎ [データベース仕様一覧](https://www.xserver.ne.jp/manual/man_db_spec.php)
+- ◎ [MySQLの設定](https://www.xserver.ne.jp/manual/man_db_setting.php)
+- ◎ [FAQ：データベースサーバーへ接続が出来ません。](https://www.xserver.ne.jp/support/faq/service_db_expire.php)
+- ◎ [FAQ：MySQLのバージョンを教えてください。](https://www.xserver.ne.jp/support/faq/service_db_version.php)
+
+シン・レンタルサーバー：
+- ◎ [データベース仕様一覧](https://www.shin-server.jp/support/manual/man_db_spec.php)
+- ◎ [MySQLの設定](https://www.shin-server.jp/support/manual/man_db_setting.php)
+
+ConoHa WING：
+- ◎ [データベース｜ConoHa WINGサポート（FAQ。容量「4.5GB/1個」）](https://support.conoha.jp/wing/faq/database-q/)
+- ◎ [データベースを作成する](https://support.conoha.jp/w/createdatabase/)
+- ◎ [データベースユーザーを作成する](https://support.conoha.jp/w/createdatabaseuser/)
+- ◎ [データベースマイグレーションについて](https://support.conoha.jp/w/databasemigration/)
+- ◎ [お知らせ一覧（MySQL8.4対応のお知らせ）](https://conoha.jp/wing/news)
+- ○ [トップページの仕様表（容量「5.0GB/個」）](https://www.conoha.jp/)
+
+ロリポップ！：
+- ◎ [サーバーの仕様](https://lolipop.jp/service/server-spec/)
+- ◎ [料金プラン](https://lolipop.jp/service/plan/)
+- ◎ [MySQL 8.4提供予定のお知らせ](https://lolipop.jp/info/news/8132/)
+- ◎ [メンテナンスのお知らせ（mysql401〜404）](https://lolipop.jp/info/mainte/8260)
+- ◎ [WordPressの設置方法（データベースの作成の手順を含む）](https://lolipop.jp/manual/blog/wordpress/)
+- 非公式 [ロリポップの MySQL に接続する記事](https://prograshi.com/platform/server/connect-mysql-from-lolipop)
+
+さくらのレンタルサーバ：
+- ◎ [基本仕様を知りたい](https://help.sakura.ad.jp/rs/2251/)
+- ◎ [データベースの作成・追加・削除・パスワード再設定をしたい](https://help.sakura.ad.jp/rs/2190/)
+- ◎ [データベースの制限事項を知りたい](https://help.sakura.ad.jp/rs/2192/)
+- ◎ [データベースをアップグレードしたい](https://help.sakura.ad.jp/rs/2193/)
+- ◎ [移行ツールを使いたい](https://help.sakura.ad.jp/rs/2758/)
+- ◎ [MySQL（機能の紹介）](https://rs.sakura.ad.jp/function/mysql/)
+
+mixhost：
+- ◎ [データベース関連の仕様一覧](https://help.mixhost.jp/articles/115003742232)
+- ◎ [プラン表](https://mixhost.jp/hosting/web/)
+- ◎ [WordPressのサーバー移転方法（Duplicatorを使用。データベースの作成の手順を含む）](https://help.mixhost.jp/articles/4408107175577)
+- ○ [新仕様サーバーの特長・変更点について](https://mixhost.jp/news/1829)
+- 非公式 [cPanel で MySQL のデータベースを作る記事](https://unlimitedchaos.net/uc/how-to-create-mysql-database-mixhost-cpanel)
+
+## 11. 統合するときの注意（主担当へ）
+
+- **`settings.php` のひな形**：
+  - インストーラーは、ひな形の決まった行（`'editorUrl' => '',` など）がちょうど 1 つずつあることを確かめてから置き換えている（installer.md §3）
+  - `'database' => null,` の行を足すときは、ひな形・`tools/build-installer.php` の確かめ・`tools/installer.php` の置き換えを合わせる
+  - 値は `var_export` で書く（文字列をつなげない）
+- **改ざんの照合**：`settings.php` の値は照合の外（security-status.md §4）。`database` も同じ扱いになることを確かめる
+- **表を足す人への決まり**：requirements.md §5 の「SQLite 3.26 で動く範囲」に、MySQL の側では §3.3 の型の規則と §1.3 の直し方が加わる。決まり（目録に 1 行足す・§1.3 の書き方を使わない）を、workflow.md か server.md に 1 行足す
+- **MySQL の契約での移設と手での復元**：operations.md §3.2 の「運営者がバックアップの `wge.sqlite` を手で置き直して戻せる」と、R7 の「決まったフォルダのコピーだけで移設」は、MySQL の契約では成り立たない（§4.2）。README と operations.md に、MySQL のときの代わり（`--db-import`）を書く
