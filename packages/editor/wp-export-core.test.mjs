@@ -330,6 +330,60 @@ test('json files: what readers rely on', () => {
   assert.deepEqual(r.refused, []);
 });
 
+test('aioseo.json: All in One SEO\'s values (wp-plugin-data.md §10.3), each checked as the server checks them again', () => {
+  const aioseo = {
+    version: 1, plugin: '4.9.8', unread: 2,
+    posts: [
+      { id: 10, type: 'post', title: '', description: '春のセールのご案内。', noindex: false, canonical: 'https://shop.example.com/2026/12/hello/' },
+      { id: 2, type: 'page', title: '会社概要 | 合成の商店', description: '', noindex: true, canonical: '' },
+    ],
+  };
+  assert.deepEqual(fileKind('plugins/aioseo.json'), { kind: 'aioseo' });
+  const ok = checkExport(withFile('plugins/aioseo.json', bytesOf(aioseo)));
+  assert.deepEqual(ok.refused, []);
+  assert.deepEqual(ok.plugins.aioseo, aioseo);
+  assert.equal(checkExport(sample()).plugins.aioseo, null, 'the sample has none');
+  const refused = (change) => {
+    const a = structuredClone(aioseo);
+    change(a);
+    return refusedOf(checkExport(withFile('plugins/aioseo.json', bytesOf(a))), 'plugins/aioseo.json');
+  };
+  assert.match(refused((a) => { a.posts[1].id = 10; }).why, /posts\[1\]\.id/, 'an id twice');
+  for (const canonical of ['javascript:alert(1)', 'data:text/html,x', '//evil.example.com/', '/relative/', 'https://shop.example.com/a\u0000b', 'https://shop.example.com/a\u007fb', `https://shop.example.com/${'a'.repeat(2048)}`, null]) {
+    assert.ok(refused((a) => { a.posts[0].canonical = canonical; }), `canonical ${JSON.stringify(canonical)}`);
+  }
+  assert.ok(refused((a) => { a.posts[0].title = 'x'.repeat(10001); }));
+  assert.ok(refused((a) => { a.posts[0].description = 1; }));
+  assert.ok(refused((a) => { a.posts[0].noindex = 'no'; }));
+  assert.ok(refused((a) => { a.posts[0].type = 'Post?'; }));
+  assert.ok(refused((a) => { delete a.unread; }), 'how many were not read is always said');
+  assert.ok(refused((a) => { a.unread = -1; }));
+  assert.ok(refused((a) => { a.version = 2; }));
+});
+
+test('site.json: the post types registered (wp-plugin-data.md §10.1), and an export of an older plugin without them', () => {
+  const types = [
+    { name: 'product', label: '商品', hasArchive: true, archive: '/products/' },
+    { name: 'staff', label: 'スタッフ', hasArchive: false, archive: null },
+    { name: 'news-jp', label: 'ニュース', hasArchive: true, archive: '/%E3%83%8B%E3%83%A5%E3%83%BC%E3%82%B9/' },
+    { name: 'plain', label: '', hasArchive: true, archive: null },
+  ];
+  const ok = checkExport(withJson('site/site.json', (s) => { s.postTypes = types; }));
+  assert.deepEqual(ok.refused, []);
+  assert.deepEqual(ok.site.postTypes, types);
+  assert.equal(checkExport(sample()).site.postTypes, undefined, 'the sample has none: read as before');
+  const refused = (change) => refusedOf(checkExport(withJson('site/site.json', (s) => { s.postTypes = types.map((t) => ({ ...t })); change(s.postTypes); })), 'site/site.json');
+  assert.match(refused((t) => { t[1].name = 'product'; }).why, /postTypes\[1\]\.name/, 'a name twice');
+  for (const name of ['', 'Product', 'a'.repeat(21), '__proto__x?', 1]) assert.ok(refused((t) => { t[0].name = name; }), `name ${String(name)}`);
+  assert.match(refused((t) => { t[0].label = 'x'.repeat(1001); }).why, /postTypes\[0\]\.label/);
+  assert.ok(refused((t) => { t[0].hasArchive = 'yes'; }));
+  for (const archive of ['products/', '//evil.example.com/', '/a//b/', '/../', '/a/./', '/products', '/a b/', 'javascript:alert(1)', '/<b>/', `/${'a'.repeat(200)}/`, '', '/', 1]) {
+    assert.ok(refused((t) => { t[0].archive = archive; }), `archive ${String(archive)}`);
+  }
+  assert.ok(refused((t) => { t.length = 0; for (let i = 0; i <= LIMITS.postTypes; i++) t.push({ name: `t${i}`, label: '', hasArchive: false, archive: null }); }), `more than ${LIMITS.postTypes}`);
+  assert.ok(refused((t) => { t[0] = 'product'; }));
+});
+
 // ------------------------------------------------------------ a measured page
 
 const box = () => json(sample(), 'pages/front-1280.json');

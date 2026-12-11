@@ -37,8 +37,25 @@ export function typesThere(res) {
   return { ok: false, why: 'データの種類を読み込めなかったため、データの種類は作成しません。' };
 }
 
-/** The summaries of the WXR files checked (each report's acf.summary) as one (mergeSummaries). */
-export const summariesOf = (reports) => mergeSummaries(reports.map((r) => (Array.isArray(r?.acf?.summary) ? r.acf.summary : [])));
+/**
+ * The summaries of the WXR files checked (each report's acf.summary) as one (mergeSummaries), with what
+ * the export's site.json says of each post type registered (postTypes, wp-plugin-data.md §10.1): its
+ * label where the summary has none, and its list's path, or false when it has no list (the core then
+ * makes no list's page); a list whose address is not a path (null) leaves the summary's as it was.
+ * postTypes is read as wp-export-core.mjs checked it; the core reads label and archive again.
+ */
+export function summariesOf(reports, postTypes = null) {
+  const merged = mergeSummaries(reports.map((r) => (Array.isArray(r?.acf?.summary) ? r.acf.summary : [])));
+  if (!Array.isArray(postTypes)) return merged;
+  const byName = new Map(postTypes.filter((t) => isObject(t) && typeof t.name === 'string').map((t) => [t.name, t]));
+  return merged.map((s) => {
+    const t = byName.get(s.type);
+    if (t === undefined) return s;
+    const label = s.label || str(t.label);
+    const archive = t.hasArchive !== true ? false : typeof t.archive === 'string' ? t.archive : s.archive;
+    return { ...s, label, archive };
+  });
+}
 
 // ------------------------------------------------------------ what the screen chose
 
