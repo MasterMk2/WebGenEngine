@@ -61,6 +61,8 @@ final class ImportForms
     public const MAX_PLACED = 100_000;
     /** What one is, and no more. */
     private const KEYS = ['hash', 'id', 'name', 'source', 'title'];
+    /** The fields a form has been put with, remembered at most (the newest first; record()). */
+    private const FIELDS_KEPT = 20;
     /** The pages listed for a form in the report at most (all are counted). */
     private const LISTED = 20;
     /** A form's title in the report, in characters at most. */
@@ -79,7 +81,7 @@ final class ImportForms
 
     /**
      * @param list<array{id: int, hash: ?string, title: string, name: string, tree: string, parts: int, fields: string}> $forms as read() gives them
-     * @param array<int, array{name: string, pages: list<string>, fields: string}> $recorded what was remembered of this old site's forms (by their ids, of the same hash): the name, the pages it was put in under it, and its fields (fieldsOf; '' when not remembered)
+     * @param array<int, array{name: string, pages: list<string>, fields: list<string>}> $recorded what was remembered of this old site's forms (by their ids, of the same hash): the name, the pages it was put in under it, and the fields it was put with (fieldsOf; each the export's form has had, [] when not remembered)
      * @param array<string, array<string, list<string>>> $onPages the names of the forms on the site's pages (drafts, published and scheduled versions, the bin's), each with the pages that have it and the fields of each form so named there
      * @param array<string, true> $taken more names a new one may not take: every name remembered, those the site's rules name
      */
@@ -87,7 +89,8 @@ final class ImportForms
     {
         // A remembered name stays while no page but those it was put in has a form of that name (an
         // admin may have renamed the form put, then named another so), and the forms so named there
-        // have the fields it was put with (another form put in its place, on the same page: §2.12). A
+        // have fields it was put with (another form put in its place, on the same page: §2.12; the
+        // export's own form may have changed its fields between exports, so each it has had counts). A
         // new form keeps the core's name unless the site has it, and then takes the first free one past
         // every name here and every new form's own: a form whose name is free keeps it, whichever forms
         // are renamed before it.
@@ -101,8 +104,8 @@ final class ImportForms
             $this->byId[$f['id']] = $i;
             $was = $recorded[$f['id']] ?? null;
             $same = $was !== null && array_diff_key($onPages[$was['name']] ?? [], array_flip($was['pages'])) === [];
-            foreach ($same && $was['fields'] !== '' ? $onPages[$was['name']] ?? [] : [] as $fieldsThere) {
-                $same = $same && array_diff($fieldsThere, [$was['fields']]) === [];
+            foreach ($same && $was['fields'] !== [] ? $onPages[$was['name']] ?? [] : [] as $fieldsThere) {
+                $same = $same && array_diff($fieldsThere, $was['fields']) === [];
             }
             if ($same) {
                 $kept[$f['id']] = $was['name'];
@@ -318,10 +321,12 @@ final class ImportForms
     /**
      * What is remembered of the forms put (wp_import_forms), by their ids: the hash ('' for none), the
      * name, the pages put in under it (those remembered before added, while the name is kept) and the
-     * form's fields (fieldsOf: what tells it from another of the same name put in its place, §2.12).
+     * fields it has been put with (fieldsOf: what tells it from another of the same name put in its
+     * place, §2.12; those remembered before kept too, FIELDS_KEPT of them, as the export's form may have
+     * changed its fields between exports and its pages put before still have the old ones).
      *
      * @param list<array{page: string, title: string, refs: list<array{id: ?int, name: ?string, placed: bool, kind: ?string}>}> $uses
-     * @return array<int, array{hash: string, name: string, pages: list<string>, fields: string}>
+     * @return array<int, array{hash: string, name: string, pages: list<string>, fields: list<string>}>
      */
     public function record(array $uses): array
     {
@@ -339,8 +344,10 @@ final class ImportForms
             if (!isset($pages[$f['id']])) {
                 continue;
             }
-            $before = isset($this->known[$f['id']]) ? array_fill_keys($this->recorded[$f['id']]['pages'], true) : [];
-            $out[$f['id']] = ['hash' => $f['hash'] ?? '', 'name' => $this->names[$f['id']], 'pages' => array_map('strval', array_keys($before + $pages[$f['id']])), 'fields' => $f['fields']];
+            $known = isset($this->known[$f['id']]);
+            $before = $known ? array_fill_keys($this->recorded[$f['id']]['pages'], true) : [];
+            $fields = array_slice(array_values(array_unique([$f['fields'], ...($known ? $this->recorded[$f['id']]['fields'] : [])])), 0, self::FIELDS_KEPT);
+            $out[$f['id']] = ['hash' => $f['hash'] ?? '', 'name' => $this->names[$f['id']], 'pages' => array_map('strval', array_keys($before + $pages[$f['id']])), 'fields' => $fields];
         }
         return $out;
     }
@@ -1019,7 +1026,7 @@ final class WpImport
                 }
                 $form = $this->db->prepare('INSERT OR REPLACE INTO ' . self::FORMS . ' (site, cf7, hash, name, pages, run, fields) VALUES (?, ?, ?, ?, ?, ?, ?)');
                 foreach ($again->record($plan['formUses']) as $cf7 => $r) {
-                    $form->execute([$plan['base'], $cf7, $r['hash'], $r['name'], json_encode($r['pages'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $run, $r['fields']]);
+                    $form->execute([$plan['base'], $cf7, $r['hash'], $r['name'], json_encode($r['pages'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $run, json_encode($r['fields'], JSON_THROW_ON_ERROR)]);
                 }
             }
             $this->termsGiven = null;
@@ -1877,7 +1884,10 @@ final class WpImport
                 $taken[(string) $r['name']] = true;
                 if ((string) $r['site'] === $base) {
                     $pages = json_decode((string) ($r['pages'] ?? '[]'), true);
-                    $rows[(int) $r['cf7']][(string) ($r['hash'] ?? '')] = ['name' => (string) $r['name'], 'pages' => is_array($pages) ? array_map('strval', $pages) : [], 'fields' => (string) ($r['fields'] ?? '')];
+                    // Its fields: the groups it has been put with (a JSON list); none known for a row made
+                    // before they were remembered ('').
+                    $fields = json_decode((string) ($r['fields'] ?? ''), true);
+                    $rows[(int) $r['cf7']][(string) ($r['hash'] ?? '')] = ['name' => (string) $r['name'], 'pages' => is_array($pages) ? array_map('strval', $pages) : [], 'fields' => is_array($fields) ? array_values(array_filter($fields, 'is_string')) : []];
                 }
             }
         }

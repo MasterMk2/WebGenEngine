@@ -1741,8 +1741,8 @@ if ($hasForms22) {
     // (Since §2.11: what is remembered with the pages it was put in, the names on the pages with theirs;
     // a copy of before it is told by its TypeError, not stopped by it.)
     try {
-        // (Since §2.12: the record with its fields, '' when not known; the pages with each form's fields.)
-        $named22 = new WebGenEngine\Server\ImportForms($list22, [50 => ['name' => 'kept', 'pages' => ['kept-page'], 'fields' => '']], ['contact' => ['mine' => ['x']], 'all-tags' => ['other' => ['y']], 'kept' => ['kept-page' => ['z']]], []);
+        // (Since §2.12: the record with the fields it was put with, [] when not known; the pages with each form's fields.)
+        $named22 = new WebGenEngine\Server\ImportForms($list22, [50 => ['name' => 'kept', 'pages' => ['kept-page'], 'fields' => []]], ['contact' => ['mine' => ['x']], 'all-tags' => ['other' => ['y']], 'kept' => ['kept-page' => ['z']]], []);
         check(array_slice($named22->names(), 0, 3, true) === [50 => 'kept', 101 => 'all-tags-2', 102 => 'contact-2'] && $named22->another('kept', ['kept' => true]) === 'kept-2' && $find22->another('contact', ['contact' => true]) === 'contact-3', 'a remembered name is kept; a new one passes the names on the site; a second on a page passes every form\'s: ' . json_encode($named22->names()));
     } catch (TypeError $e) {
         check(false, 'the names remembered and on the pages, as §2.11 gives them: ' . $e->getMessage());
@@ -2057,6 +2057,40 @@ $item24 = $b24['report']['forms']['items'][0] ?? [];
 check($sE24 === 200 && ($edited24['report']['forms']['items'][0]['name'] ?? null) === 'contact' && ($edited24['report']['forms']['items'][0]['known'] ?? null) === true, 'the form imported, a label edited: its name kept: ' . json_encode($edited24['report']['forms']['items'][0] ?? null, JSON_UNESCAPED_UNICODE));
 check($sS24 === 200 && ($item24['name'] ?? null) === 'contact-3' && ($item24['known'] ?? null) === false && ($item24['before'] ?? null) === 'contact', 'another form of the same name in its place, on the same page: a new name, the one before said: ' . json_encode($item24, JSON_UNESCAPED_UNICODE));
 [$db24c, $api24c, $imp24c] = [null, null, null];
+
+// The export's own form given a field more in WordPress, exported again (its files 2 and 3): the form
+// keeps its name in both. Each group of fields it has been put with is remembered, so the page of
+// file 1 (the fields before) is still its own (a single group remembered split the name at file 3).
+[$db24w, $api24w] = $siteWithBlog('cf7-reexported');
+$imp24w = new WpImport($db24w, $api24w, $format, now: $now);
+$more24 = $all22;
+$more24[0]['source'] = str_replace('  <Submit>', "  <Field type=\"text\" name=\"your-company\" label=\"会社名\" />\n  <Submit>", $all22[0]['source']);
+[, $w1] = $imp24w->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+[, $w2] = $imp24w->handle('POST', '/api/import', $sendF($fileB22, false, $more24), 'chief');
+[, $w3] = $imp24w->handle('POST', '/api/import', $sendF($export([$wp(23, 'page', '[contact-form-7 id="a1b2c3d"]', ['title' => 'C'])]), false, $more24), 'chief');
+$names24w = array_map(static fn (?array $w): ?string => $w['report']['forms']['items'][0]['name'] ?? null, [$w1, $w2, $w3]);
+check($more24[0]['source'] !== $all22[0]['source'] && $names24w === ['contact', 'contact', 'contact'], 'a form exported again with a field more keeps its name over the files after: ' . json_encode($names24w));
+[$db24w, $api24w, $imp24w] = [null, null, null];
+
+// The record as main (6d0a94c) made it, without "fields": read (its name kept, none of its fields
+// known), and the column added when the next import writes it, its fields and pages then remembered.
+[$db24m, $api24m] = $siteWithBlog('cf7-main-table');
+$imp24m = new WpImport($db24m, $api24m, $format, now: $now);
+[, $m1] = $imp24m->handle('POST', '/api/import', $sendF($fileA22, false, $all22), 'chief');
+$pageA24m = (string) (itemOf($m1['report'] ?? ['items' => []], 21)['id'] ?? '');
+if (in_array('wp_import_forms', tablesOf($db24m), true)) {
+    $db24m->exec('ALTER TABLE wp_import_forms RENAME TO wpf_now');
+    $db24m->exec('CREATE TABLE wp_import_forms (site TEXT NOT NULL, cf7 INTEGER NOT NULL, hash TEXT NOT NULL, name TEXT NOT NULL, pages TEXT NOT NULL, run INTEGER NOT NULL, PRIMARY KEY (site, cf7, hash))');
+    $db24m->exec('INSERT INTO wp_import_forms SELECT site, cf7, hash, name, pages, run FROM wpf_now');
+    $db24m->exec('DROP TABLE wpf_now');
+}
+[, $m2] = $imp24m->handle('POST', '/api/import', $sendF($fileB22, true, $all22), 'chief');
+[$s, $m3] = $imp24m->handle('POST', '/api/import', $sendF($fileB22, false, $all22), 'chief');
+$columns24m = array_column($db24m->query('PRAGMA table_info(wp_import_forms)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+$row24m = in_array('fields', $columns24m, true) ? $db24m->query('SELECT name, pages, fields FROM wp_import_forms WHERE cf7 = 50')->fetchAll(PDO::FETCH_NUM) : [];
+$fields24m = json_decode((string) ($row24m[0][2] ?? ''), true);
+check(($m2['report']['forms']['items'][0]['name'] ?? null) === 'contact' && ($m2['report']['forms']['items'][0]['known'] ?? null) === true && $s === 200 && count($row24m) === 1 && $row24m[0][0] === 'contact' && json_decode((string) $row24m[0][1], true) === [$pageA24m, (string) (itemOf($m3['report'] ?? ['items' => []], 22)['id'] ?? '')] && is_array($fields24m) && count($fields24m) === 1, 'a record made by main: its name kept, and "fields" added and filled at the next import: ' . json_encode([$m2['report']['forms']['items'][0]['name'] ?? null, $s, $columns24m, $row24m], JSON_UNESCAPED_UNICODE));
+[$db24m, $api24m, $imp24m] = [null, null, null];
 
 // Information (a): the record's new columns have defaults: a backup of before them (site, cf7, name,
 // run) is put back over the table as it is now, and the next import works.
