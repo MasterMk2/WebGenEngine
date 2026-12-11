@@ -269,7 +269,7 @@
 
 | 項目 | 値 | 理由・確かめたこと |
 |---|---|---|
-| `sql_mode` | `ANSI_QUOTES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY` | 各社で違うので、サーバーの既定に任せない。`ANSI_QUOTES` は `"of"` と `Backups::quote()` の二重引用符のため（無いと黙って違う結果になる。P5）。厳しいモードは、長すぎる値と整数の列の `''` を誤りにする（P11・§8.1） |
+| `sql_mode` | `ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY` | 各社で違うので、サーバーの既定に任せない。`ANSI_QUOTES` は `"of"` と `Backups::quote()` の二重引用符のため（無いと黙って違う結果になる。P5）。`PIPES_AS_CONCAT` は `a \|\| b` を SQLite と同じ文字列の連結にするため（MySQL の既定では OR で、誤りにならず違う答えになる。2026-12-12 に足した。本体の SQL には `\|\|` が無く、試験に 1 つあった）。厳しいモードは、長すぎる値と整数の列の `''` を誤りにする（P11・§8.1） |
 | 文字コード | `SET NAMES utf8mb4 COLLATE <§3.3 の照合順序>` | 接続の文字コードが utf8mb4 でないと、絵文字などの 4 バイトの文字が化けるか、誤りになる。文字の定数（`'part-%'` など）の照合順序も列と同じにする |
 | `time_zone` | `'+00:00'` | 日時は PHP で作るミリ秒なので、ほぼ影響しない |
 | `innodb_lock_wait_timeout` | 5 | 今の `busy_timeout` と同じ |
@@ -536,7 +536,7 @@ WGE_DATA/backups/20261211-150000-auto/
 | 2 | `feat/db-open-20261212`（1 のブランチから） | 実装した。`Db`（`Db::connect` と `Db::open`）を `PageStore.php` に置き、WebGenEngine が PDO を作る所をすべてそこに寄せた：`PageStore::openDatabase`・入口 3 つ（`standalone-entry.php`・`trusted-front.php`・`router.php`）・`Editions.php`（新しいエディション）・`Backups.php`（写しの 3 か所）。`busy_timeout` は `Db::open` が入れる（今までどおり、入口 2 つは 5 秒、開発用の `router.php` と新しいエディションは入れない）。`settings.php` の `database` は、null か無いときだけ通し、MySQL を名指しすると「この版では使えません」で止める（何も作らない）。試験は `test-standalone.php` に 3 件 |
 | 4 | `feat/mysql-layer-20261212`（2 の、main を取り込んだ origin のブランチから。2 がまだ main に無いため） | 目録に依らない部分を実装した（下）。表を作るのは §2.4 の「PR 4 の形」。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`） |
 | 3 | `feat/table-catalog-20261212`（main から） | 実装した（下）。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`。§6 の 5 のあとで外す） |
-| 5 | `feat/mysql-tests-20261212`（main から。PR #178） | 第 1 段・第 2 段（下）。CI の `mysql` の組で 7 つの試験を回す |
+| 5 | `feat/mysql-tests-20261212`（main から。PR #178、マージ済み）と `feat/mysql-backups-20261212` | 第 1 段・第 2 段・第 3 段（下）。CI の `mysql` の組で 9 つの試験を回す |
 | 6・7 | — | まだ |
 
 - **§6 の 5 の第 1 段で入れたもの（2026-12-12）**：
@@ -563,7 +563,11 @@ WGE_DATA/backups/20261211-150000-auto/
   - 載せた試験に足したもの：`test-wp-import.php`・`test-standalone.php`。MySQL で飛ばす確かめ：バックアップと復元（`test-wp-import` 3・`test-standalone` 1）、古い版の表を手で作る確かめ（`test-wp-import` 1）。`test-wp-import` の、メモリを測るために別の PHP で動かす所は、その中で SQLite のまま。`test-standalone` の入口の `--cron` は、MySQL では `WGE_BACKUPS=0` で回す（cron は既定で日ごとのバックアップを取るが、その MySQL の形がまだ無い。**`NOT_YET` を外す前の条件**：§6 の 6）
   - `test-db.php`：part 2 に、定数を定めても `WGE_HOME` があれば断ること、part 5 に、定数で入口が MySQL を使い `wge.sqlite` を作らないこと
   - CI の `mysql` の組は、4 つの DB すべてで 7 つの試験を回す（第 1 段の時間から見積もって 1 つの組で数分。延びすぎたら、重いものを MariaDB 10.11 と MySQL 8.4 だけにする）
-  - まだ載せていない：`test-forms.php`（`PRAGMA query_only`、`trusted-front.php` を子のプロセスで動かす所、`type || ' ' || name` の連結＝MySQL では OR、バックアップの写しを開く所の手当てが要る）、`test-operations.php`（第 8 部から後がバックアップの写し。第 6 部の `--cron` が日ごとのバックアップを取る）
+  - まだ載せていない：`test-forms.php`（`PRAGMA query_only`、`trusted-front.php` を子のプロセスで動かす所、`type || ' ' || name` の連結＝MySQL では OR、バックアップの写しを開く所の手当てが要る）、`test-operations.php`（第 8 部から後がバックアップの写し。第 6 部の `--cron` が日ごとのバックアップを取る）。第 3 段で載せた（下）
+- **第 3 段（2026-12-12、`feat/mysql-backups-20261212`）**：`test-forms.php`・`test-operations.php` を載せた
+  - 層の `sql_mode` に `PIPES_AS_CONCAT` を足した（§3.2）。`a || b` が SQLite と同じ文字列の連結になる。本体の SQL に `||` は無く（文字列を読んで確かめた）、試験の `type || ' ' || name` はそのまま両方で動く。`test-db.php` の part 5 に、同じ文が SQLite と同じ答えになる確かめを足した
+  - MySQL で飛ばす確かめ：`PRAGMA query_only` で書き込みを断らせる所、`CREATE VIEW` で表を壊す所、`trusted-front.php`（データは SQLite。§3.5）、バックアップ（`test-forms` 1・`test-operations` の第 6 部の 1 と第 8 部から後）。`test-operations` の第 6 部の入口の `--cron` は、MySQL では `WGE_BACKUPS=0`。バックアップの確かめは、§6 の 6 のあとで MySQL にも載せる
+  - `test-forms` のバックアップの確かめは、表の有無を写しのファイルではなく `manifest.json` の `tables` で見る形にした（SQLite での答えは同じ）
 
 - **§6 の 3 で入れたもの**：
   - `Schema.php`（新しいファイル。`tools/build-rental.php` の一覧と `standalone-entry.php` に、`MysqlDb.php` と並べて足した）：`Schema::TABLES`（49 表・63 文）、`digest()`（目録の版）、`has()`（目録の文か）
