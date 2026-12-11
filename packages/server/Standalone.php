@@ -91,7 +91,7 @@ final class Standalone
         // Telling people by e-mail that a message came (mail.md §4): where someone's personal data
         // may be sent, so admins only. The list says to editors whether it is on, without the addresses.
         ['GET', '#^/api/inquiries/notify$#D', 'admin'],
-        ['POST', '#^/api/inquiries/notify(?:/test)?$#D', 'admin'],
+        ['POST', '#^/api/inquiries/notify(?:/test|/add)?$#D', 'admin'],
         // The forms' rules (FormRules.php, rules.md): they send the notices and make data from what was
         // typed, so admins only, as the notices' settings. The test sends nothing and makes nothing.
         ['GET', '#^/api/rules$#D', 'admin'],

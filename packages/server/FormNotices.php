@@ -40,6 +40,7 @@ final class FormNotices
         'invalid-address' => '「%s」は宛先にできません。英数字と . _ + - の名前、@、ドメイン名（example.jp など）の形にしてください',
         'address-twice' => '「%s」が 2 回入力されています',
         'no-recipients' => '宛先を 1 件以上入力してください',
+        'notify-changed' => '通知の設定が、ほかの画面で変更されました。再読み込みしてから保存してください',
         // The plain words first; for the server's administrator, after them, the setting （設定名: …）
         // or what PHP says （詳細: …） (wording.md, after §3.5). The four "no-…" are the editor's
         // NOT_READY (inquiries-core.mjs) as well.
@@ -112,8 +113,11 @@ final class FormNotices
     // ------------------------------------------------------------ the editor's ways (admins only, Standalone::ROUTES)
 
     /**
-     * GET /api/inquiries/notify (the settings, whether this server can send, the last notice),
-     * POST /api/inquiries/notify ({"on", "to", "content"}) and POST /api/inquiries/notify/test
+     * GET /api/inquiries/notify (the settings with their hash, whether this server can send, the last
+     * notice), POST /api/inquiries/notify ({"on", "to", "content"}, and "expectedHash": the hash read,
+     * so that a change made meanwhile is not written over), POST /api/inquiries/notify/add ({"to"}: the
+     * addresses added to the recipients as they are when it is written, nothing else changed: the
+     * import of Contact Form 7's forms, wp-plugin-data.md §2.13) and POST /api/inquiries/notify/test
      * ({"to"}: the addresses on the screen, saved or not).
      *
      * @return array{0: int, 1: array<string, mixed>}
@@ -126,6 +130,9 @@ final class FormNotices
         if ($method === 'POST' && $target === '/api/inquiries/notify') {
             return $this->save($input ?? []);
         }
+        if ($method === 'POST' && $target === '/api/inquiries/notify/add') {
+            return $this->add($input ?? []);
+        }
         if ($method === 'POST' && $target === '/api/inquiries/notify/test') {
             return $this->test($input ?? []);
         }
@@ -136,7 +143,13 @@ final class FormNotices
     private function shown(): array
     {
         $s = $this->settings();
-        return ['on' => $s['on'], 'to' => $s['to'], 'content' => $s['content'], 'mail' => $this->mail->state(), 'perHour' => $this->limits['perHour'], 'last' => $this->last()];
+        return ['on' => $s['on'], 'to' => $s['to'], 'content' => $s['content'], 'hash' => self::hashOf($s), 'mail' => $this->mail->state(), 'perHour' => $this->limits['perHour'], 'last' => $this->last()];
+    }
+
+    /** The settings' hash (what GET gives and a save is checked against): on, the recipients, content. */
+    private static function hashOf(array $s): string
+    {
+        return hash('sha256', json_encode([$s['on'], $s['to'], $s['content']], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
     }
 
     private function save(array $input): array
@@ -144,16 +157,89 @@ final class FormNotices
         $on = $input['on'] ?? null;
         $content = $input['content'] ?? null;
         $to = $input['to'] ?? null;
-        if (!is_bool($on) || !is_bool($content) || !is_array($to) || !array_is_list($to) || array_diff(array_keys($input), ['on', 'to', 'content']) !== []) {
+        if (!is_bool($on) || !is_bool($content) || !is_array($to) || !array_is_list($to) || array_diff(array_keys($input), ['on', 'to', 'content', 'expectedHash']) !== []) {
+            return [400, ['ok' => false, 'reason' => 'bad-request']];
+        }
+        // The hash read (the settings' screen): optional; a hash when it is given.
+        $expected = $input['expectedHash'] ?? null;
+        if (array_key_exists('expectedHash', $input) && !(is_string($expected) && preg_match('/^[0-9a-f]{64}$/D', $expected) === 1)) {
             return [400, ['ok' => false, 'reason' => 'bad-request']];
         }
         $problem = self::recipientsProblem($to, $on);
         if ($problem !== null) {
             return [422, ['ok' => false, 'reason' => 'notify-invalid'] + $problem];
         }
-        $before = $this->settings();
-        // Turned on: from the messages that come after (not every message kept so far, at once).
-        $since = $on && !$before['on'] ? $this->newest() : $before['since'];
+        $this->makeSettings();
+        // Read, checked and written at once: an addition (or another admin's save) is not lost between.
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $before = $this->settings();
+            if ($expected !== null && $expected !== self::hashOf($before)) {
+                $this->db->exec('ROLLBACK');
+                return [409, ['ok' => false, 'reason' => 'notify-changed', 'hash' => self::hashOf($before), 'message' => self::MESSAGES['notify-changed']]];
+            }
+            // Turned on: from the messages that come after (not every message kept so far, at once).
+            $since = $on && !$before['on'] ? $this->newest() : $before['since'];
+            $this->write($on, $to, $content, $since);
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+        return [200, ['ok' => true] + $this->shown()];
+    }
+
+    /**
+     * POST /api/inquiries/notify/add ({"to"}): the addresses added after the recipients as they are when
+     * it is written (one there, letter case aside, not again), on and content as they are; the
+     * recipients checked as a save checks them. The import of Contact Form 7's forms (wp-plugin-data.md
+     * §2.13; the review of D2c, low-1): it never writes the settings it read before over a change made
+     * meanwhile. Answers the settings and `added` (those added).
+     */
+    private function add(array $input): array
+    {
+        $to = $input['to'] ?? null;
+        if (!is_array($to) || !array_is_list($to) || $to === [] || array_diff(array_keys($input), ['to']) !== []) {
+            return [400, ['ok' => false, 'reason' => 'bad-request']];
+        }
+        foreach ($to as $address) {
+            $problem = self::recipientsProblem([$address], false);
+            if ($problem !== null) {
+                return [422, ['ok' => false, 'reason' => 'notify-invalid'] + $problem];
+            }
+        }
+        $this->makeSettings();
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $before = $this->settings();
+            $all = $before['to'];
+            $seen = array_fill_keys(array_map(strtolower(...), $all), true);
+            $added = [];
+            foreach ($to as $address) {
+                if (!isset($seen[strtolower($address)])) {
+                    $seen[strtolower($address)] = true;
+                    $all[] = $address;
+                    $added[] = $address;
+                }
+            }
+            $problem = self::recipientsProblem($all, $before['on']);
+            if ($problem !== null) {
+                $this->db->exec('ROLLBACK');
+                return [422, ['ok' => false, 'reason' => 'notify-invalid'] + $problem];
+            }
+            if ($added !== []) {
+                $this->write($before['on'], $all, $before['content'], $before['since']);
+            }
+            $this->db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $this->db->exec('ROLLBACK');
+            throw $e;
+        }
+        return [200, ['ok' => true, 'added' => $added] + $this->shown()];
+    }
+
+    private function makeSettings(): void
+    {
         $this->db->exec('CREATE TABLE IF NOT EXISTS form_notify (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             enabled INTEGER NOT NULL,
@@ -162,9 +248,12 @@ final class FormNotices
             since INTEGER NOT NULL,
             changed_at INTEGER NOT NULL
         )');
+    }
+
+    private function write(bool $on, array $to, bool $content, int $since): void
+    {
         $this->db->prepare('INSERT OR REPLACE INTO form_notify (id, enabled, recipients, content, since, changed_at) VALUES (1, ?, ?, ?, ?, ?)')
             ->execute([$on ? 1 : 0, json_encode($to, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $content ? 1 : 0, $since, ($this->now)()]);
-        return [200, ['ok' => true] + $this->shown()];
     }
 
     /**

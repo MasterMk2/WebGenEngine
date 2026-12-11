@@ -327,7 +327,9 @@ test('the rule\'s subject: tags out, empty quotes out, the form\'s words when no
   assert.deepEqual(ruleSubject('「 [your-subject] 」（[your-name]）', 'x'), { subject: 'フォーム「x」の送信', fixed: false });
   assert.deepEqual(ruleSubject('— : —', 'x'), { subject: 'フォーム「x」の送信', fixed: false });
   assert.equal(ruleSubject('あ'.repeat(100), 'x').subject, 'あ'.repeat(60));
-  assert.equal(ruleSubject('', 'い'.repeat(100)).subject, `フォーム「${'い'.repeat(53)}」の送信`);
+  // 60 characters at most, as the rules take (51 of the title and 「フォーム「」の送信」; the review of D2c).
+  assert.equal(ruleSubject('', 'い'.repeat(100)).subject, `フォーム「${'い'.repeat(51)}」の送信`);
+  assert.equal(checkRules({ version: 1, rules: [{ id: 'x', label: 'x', enabled: true, on: { form: 'x' }, do: [{ action: 'notify', subject: ruleSubject('', 'い'.repeat(100)).subject }] }] }), null);
   assert.equal(ruleSubject('a\u0000b\r\nc', 'x').subject, 'ab c');
 });
 

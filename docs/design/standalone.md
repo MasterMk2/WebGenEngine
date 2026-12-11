@@ -88,7 +88,7 @@
 | POST | `/api/forms/{ページ}/{フォーム}` | だれでも。公開サイトのフォームの送り先。§4.8 の例外（2026-12-02。forms.md §3.2） |
 | GET | `/api/inquiries`、`/api/inquiries/count`、`/api/inquiries/{番号}` | `publish`（フォームに届いたもの。個人情報なので書き手には見せない。forms.md §7） |
 | POST | `/api/inquiries/{番号}/read`、`/delete`、`/api/inquiries/delete`（まとめて） | `publish` |
-| GET・POST | `/api/inquiries/notify`、POST `/api/inquiries/notify/test` | `admin`（届いたことのメールの通知の設定と、試しに送る。2026-12-09。mail.md §4.7） |
+| GET・POST | `/api/inquiries/notify`、POST `/api/inquiries/notify/test`・`/api/inquiries/notify/add` | `admin`（届いたことのメールの通知の設定と、試しに送る。2026-12-09。宛先を足すだけの道は 2026-12-12。mail.md §4.7） |
 | GET・POST | `/api/rules`、POST `/api/rules/test` | `admin`（フォームのルール。テストは何も送らず作らない。2026-12-11。rules.md §6） |
 | GET・POST | 予約（`/api/schedules`・`/api/pages/{id}/schedule`・`/unschedule`）、cron の状態（`/api/cron`）、バックアップ（`/api/backups`・`/api/backups/{id}/restore`） | operations.md §2・§3 の表（予約は `edit`／`publish`、ほかは `admin`） |
 | POST | `/api/users/{名前}/second-factor` | `admin`（その人の 2 段階認証を外す。§10.6） |

@@ -2,7 +2,7 @@
 // (docs/design/wp-plugin-data.md §4, D2c), with the DOM: what the check says of each form (where it is
 // put, its fields, what is not moved), the rules proposed for the forms put and the recipients offered
 // (none chosen at first: §7.1 の 2); after the import, the rules chosen saved (POST /api/rules) and the
-// recipients chosen added (POST /api/inquiries/notify), then what was done. Every word read from the
+// recipients chosen added (POST /api/inquiries/notify/add), then what was done. Every word read from the
 // export (titles, labels, the report's words) is set as text. The work without the DOM is
 // cf7-import-core.mjs's.
 
@@ -43,7 +43,7 @@ export function checkNodes(cf7, reports, site) {
 
 /** One form: where it is put, its fields from → to, the report (what was not moved), the auto-reply's words. */
 function formDetails(f, m) {
-  const title = f.title || f.name;
+  const title = f.shown;
   const pages = m?.pages ?? [];
   const place = placeOf(m);
   const where = f.source === null ? '作成できません' : place === 'put' ? `${pages.length} ページに置きます` : place === 'before' ? '前のインポートで置いています' : 'どのページにも置きません';
@@ -69,7 +69,10 @@ function formDetails(f, m) {
   return h('details', { class: 'wpi-more cf7-form' }, h('summary', {}, text('span', '', title), text('span', 'wpi-detail', `（${where}）`)), ...body);
 }
 
-/** The rules proposed, for the forms put (each a check box; those whose subject keeps fixed words chosen at first). */
+/**
+ * The rules proposed, for the forms put (each a check box; those whose subject keeps fixed words chosen
+ * at first, unless it has an address in it: said why).
+ */
 function rulesNodes(cf7, across, site) {
   const box = h('fieldset', { class: 'wpi-part cf7-rules' }, h('legend', { text: '通知のルール' }));
   if (!site?.rules?.ok) {
@@ -87,7 +90,8 @@ function rulesNodes(cf7, across, site) {
     const subject = p.rule ? p.rule.do[0].subject : '';
     const input = h('input', { type: 'checkbox', id, value: String(p.formId), checked: p.state === 'new' && p.checked, disabled: p.state !== 'new', 'data-cf7-rule': String(p.formId), 'aria-describedby': `${id}-why` });
     const words = p.state === 'new' ? `「${p.title}」：件名「${subject}」で通知するルールを作成` : `「${p.title}」`;
-    box.append(h('div', { class: 'cti-take' }, h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', words)), h('p', { class: 'wpi-detail', id: `${id}-why`, text: p.state === 'new' ? `ルールの名前「${p.rule.label}」` : p.why })));
+    const why = p.state === 'new' ? `ルールの名前「${p.rule.label}」。${p.note}` : p.why;
+    box.append(h('div', { class: 'cti-take' }, h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', words)), h('p', { class: 'wpi-detail', id: `${id}-why`, text: why })));
   }
   return box;
 }
@@ -108,14 +112,16 @@ function recipientNodes(cf7, site) {
   box.append(text('p', 'posts-hint', `選択したアドレスだけを追加します。${RECIPIENT_NOTE.replace(/^このアドレスは/u, '追加したアドレスは')}Contact Form 7 の宛先はフォームごとでしたが、WebGenEngine の通知の宛先はサイトで 1 つです。`));
   for (const r of choices) {
     const id = newId('cf7-to');
-    const forms = `（${r.forms.map((t) => `「${t}」`).join('・')}の宛先）`;
+    // Cc or Bcc in WordPress (the extra headers) said so: a hidden copy is not taken for a recipient.
+    const forms = `（${r.forms.map((t) => `「${t}」`).join('・')}の${r.via === '' ? '宛先' : ` ${r.via}`}）`;
+    const via = r.via === '' ? '' : `WordPress では ${r.via} の宛先でした（メールの追加のヘッダー）。`;
     if (r.kind === 'admin') {
       const input = h('input', { type: 'email', id, autocomplete: 'off', 'data-cf7-to-typed': '1', 'aria-describedby': `${id}-why` });
-      box.append(h('div', { class: 'form-field cf7-admin' }, h('label', { for: id, text: `WordPress の管理者のメールアドレス${forms}` }), input, h('p', { class: 'wpi-detail', id: `${id}-why`, text: `${r.note}空のままなら追加しません。` })));
+      box.append(h('div', { class: 'form-field cf7-admin' }, h('label', { for: id, text: `WordPress の管理者のメールアドレス${forms}` }), input, h('p', { class: 'wpi-detail', id: `${id}-why`, text: `${via}${r.note}空のままなら追加しません。` })));
       continue;
     }
     const input = h('input', { type: 'checkbox', id, value: r.address, checked: false, disabled: r.state !== 'new', 'data-cf7-to': '1', 'aria-describedby': `${id}-why` });
-    box.append(h('div', { class: 'cti-take' }, h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', `${r.address}${forms}`)), h('p', { class: 'wpi-detail', id: `${id}-why`, text: r.state === 'new' ? '' : r.note })));
+    box.append(h('div', { class: 'cti-take' }, h('label', { class: 'wpi-confirm', for: id }, input, text('span', '', `${r.address}${forms}`)), h('p', { class: 'wpi-detail', id: `${id}-why`, text: r.state === 'new' ? via : r.note })));
   }
   return box;
 }
@@ -131,11 +137,11 @@ export function chosen(root) {
 /**
  * After the posts and pages: the rules chosen saved for the forms put (made again from the import's
  * reports, the rules read again), then the addresses chosen added. Each step's failure is said alone.
- * Returns { across, rules: { added, why }, recipients: { added, why } }.
+ * Returns { across, rules: { added, why }, recipients: { added, there (already recipients), why } }.
  */
 export async function afterImport(cf7, reports, pick) {
   const across = formsAcross(reports);
-  const done = { across, rules: { added: [], why: '' }, recipients: { added: [], why: '' } };
+  const done = { across, rules: { added: [], why: '' }, recipients: { added: [], there: [], why: '' } };
   if (pick.rules.size > 0) {
     const res0 = await call('/rules');
     // (rules.json that cannot be read is never written over from here: rulesThere.)
@@ -155,16 +161,18 @@ export async function afterImport(cf7, reports, pick) {
     }
   }
   if (pick.to.length > 0) {
-    const now = await call('/inquiries/notify');
-    if (!now.ok) done.recipients.why = `通知の設定を読めませんでした：${refusalWords(now)}`;
-    else {
-      const after = notifyAfter(now, pick.to);
-      if (!after.ok) done.recipients.why = after.why;
-      else if (after.body !== null) {
-        const res = await call('/inquiries/notify', after.body);
-        if (res.ok) done.recipients.added = after.added;
-        else done.recipients.why = typeof res.message === 'string' ? res.message : refusalWords(res);
-      }
+    // Only the addresses to add go; the server adds them to the recipients as they are when it writes
+    // (the review of D2c, low-1: never the settings read before, written over another admin's change).
+    const after = notifyAfter(null, pick.to);
+    if (!after.ok) done.recipients.why = after.why;
+    else if (after.body !== null) {
+      const res = await call('/inquiries/notify/add', after.body);
+      if (res.ok) {
+        const added = Array.isArray(res.added) ? res.added.filter((a) => typeof a === 'string') : [];
+        const have = new Set(added.map((a) => a.toLowerCase()));
+        done.recipients.added = added;
+        done.recipients.there = after.body.to.filter((a) => !have.has(a.toLowerCase()));
+      } else done.recipients.why = typeof res.message === 'string' ? res.message : refusalWords(res);
     }
   }
   return done;
@@ -179,7 +187,7 @@ export function resultNodes(cf7, done) {
   for (const f of done.across.size > 0 ? cf7.forms : []) {
     const m = done.across.get(f.id);
     if (f.source === null) continue;
-    const title = f.title || f.name;
+    const title = f.shown;
     const place = placeOf(m);
     lines.push(text('li', '', place === 'put' ? `「${title}」を ${m.pages.length} ページに置きました（識別名 ${m.name}）：${m.pages.map((p) => `「${p.title}」`).join('・')}`
       : place === 'before' ? `「${title}」は、前のインポートでページに置いたものです（識別名 ${m.name}）。` : `「${title}」は、どのページにも置いていません。`));
@@ -187,6 +195,7 @@ export function resultNodes(cf7, done) {
   for (const r of done.rules.added) lines.push(text('li', '', `通知のルール「${r.label}」を作成しました。`));
   if (done.rules.why) lines.push(h('li', { class: 'problem', text: done.rules.why }));
   if (done.recipients.added.length > 0) lines.push(text('li', '', `通知の宛先に ${done.recipients.added.join('・')} を追加しました。サイトのすべてのお問い合わせフォームの通知が届きます。`));
+  if ((done.recipients.there ?? []).length > 0) lines.push(text('li', '', `${done.recipients.there.join('・')} は、すでに通知の宛先にあったため、追加していません。`));
   if (done.recipients.why) lines.push(h('li', { class: 'problem', text: `通知の宛先を追加できませんでした：${done.recipients.why}` }));
   out.push(h('ul', { class: 'wpi-summary' }, lines));
   const links = [];

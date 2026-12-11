@@ -141,8 +141,9 @@ https://cms.example.com/editor/inquiries.html#i=12
 
 | メソッド | 道 | 要るもの | 中身 |
 |---|---|---|---|
-| GET | `/api/inquiries/notify` | `admin` | `on`・`to`・`content`・`mail`（`ready`・`reason`・`from`）・`perHour`・`last`（最後の通知：時刻・件数・`state`・`reason`） |
-| POST | `/api/inquiries/notify` | `admin` | `{"on": bool, "to": [..], "content": bool}`。ほかの鍵・形は 400、宛先の誤りは 422 `notify-invalid`（`problem`：`too-many`・`invalid-address`・`address-twice`・`no-recipients`、`message`） |
+| GET | `/api/inquiries/notify` | `admin` | `on`・`to`・`content`・`hash`（オン・宛先・内容を含めるの sha256。2026-12-12）・`mail`（`ready`・`reason`・`from`）・`perHour`・`last`（最後の通知：時刻・件数・`state`・`reason`） |
+| POST | `/api/inquiries/notify` | `admin` | `{"on": bool, "to": [..], "content": bool, "expectedHash"?: 読んだ hash}`。ほかの鍵・形は 400、宛先の誤りは 422 `notify-invalid`（`problem`：`too-many`・`invalid-address`・`address-twice`・`no-recipients`、`message`）。`expectedHash` が今の `hash` と違えば 409 `notify-changed`（`hash`・`message`）で何も書かない（省けば前のとおり。設定の画面はいつも付ける。2026-12-12） |
+| POST | `/api/inquiries/notify/add` | `admin` | `{"to": [..]}`（1 件以上）。そのときの宛先の後ろに足す（あるものは大文字小文字を問わず足さない）。オン・オフ・内容を含めるは変えない。検査は保存と同じ（足したあとで 5 件まで）。答えは設定と `added`。WordPress の Contact Form 7 のインポートが使う（wp-plugin-data.md §2.13。2026-12-12） |
 | POST | `/api/inquiries/notify/test` | `admin` | `{"to": [..]}`（省けば保存した宛先）。§4.6 |
 
 - `GET /api/inquiries`（一覧、`publish`）に `notify`（`on`・`content`・`failed`：オンのあいだに最後の通知が渡せなかったとき、その時刻と理由）と、1 件ごとの `notice`（`sent`・`failed`・`sending`・`held`。オンにする前やオフのあいだのものには無い）を足した。`GET /api/inquiries/count`・削除の答えは変えていない

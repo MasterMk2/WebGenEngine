@@ -7,6 +7,7 @@
 // shows it as text only.
 
 import { ADMIN_NOTE, convertCf7, RECIPIENT_NOTE, toImport } from './cf7-core.mjs';
+import { plainLabel } from './classic-theme-core.mjs';
 import { FORM_VALUES, NAME_MAX, nameAmong } from './forms-core.mjs';
 import { MAX_RECIPIENTS, validAddress } from './inquiries-core.mjs';
 import { checkRules, MAX_RULES } from './rules-core.mjs';
@@ -15,7 +16,10 @@ export { ADMIN_NOTE, RECIPIENT_NOTE };
 
 /**
  * plugins/cf7.json of a checked export converted: null without one; { ok: false, why } when it cannot be
- * read; else convertCf7's result with `send` (toImport: what goes to the server).
+ * read; else convertCf7's result with `send` (toImport: what goes to the server) and, on each form,
+ * `shown`: its title as the screen says it, nothing in it that turns or hides the words around it and
+ * none of the screens' brackets (plainLabel, as the rules' label and subject: cf7-core.mjs ruleOf; the
+ * review of D2c, low-2), its name when nothing is left. What goes to the server (toImport) is as it was.
  */
 export function cf7Of(checked, schema) {
   const cf7 = checked?.plugins?.cf7 ?? null;
@@ -27,8 +31,12 @@ export function cf7Of(checked, schema) {
     return { ok: false, why: 'Contact Form 7 のフォームを変換できませんでした。' };
   }
   if (!conv.ok) return { ok: false, why: conv.why };
-  return { ...conv, send: toImport(conv) };
+  const forms = conv.forms.map((f) => ({ ...f, shown: plainLabel(f.title) || f.name }));
+  return { ...conv, forms, send: toImport(conv) };
 }
+
+// An address in a subject (a URL, www., an e-mail address): the export's words a notice would carry.
+const ADDRESS = /:\/\/|\bwww\.|[^\s@]+@[^\s@]+\.[^\s@]+/iu;
 
 // The words a WXR file names a form of Contact Form 7 with (a shortcode or a block: §2.5), in ASCII.
 const NEEDLE = [...'contact-form-7'].map((c) => c.charCodeAt(0));
@@ -110,8 +118,8 @@ export function fieldRows(form) {
 /**
  * The rules proposed (§2.6), for the forms put on a page only, this time or by an import before (placeOf;
  * D2b's hand-over: the import avoids a rule's on.form, so a rule made for a form not put yet would push
- * it to another name). Each: { formId,
- * title, state, checked, rule?, why }. state: 'new' (offered: on.form the server's name, the id
+ * it to another name). Each: { formId, title (as shown), state, checked, rule?, why, note }. A subject
+ * with an address in it is not chosen at first; `note` says why. state: 'new' (offered: on.form the server's name, the id
  * wp-<name>, -2… past the rules there and those proposed before it), 'same' (a rule for that form with
  * that subject is there: not made again), 'unplaced', 'full' (past MAX_RULES with those there).
  * `current`: the rules there (GET /api/rules' rules.rules, [] for none).
@@ -124,12 +132,16 @@ export function rulePlans(cf7, across, current = []) {
   for (const f of cf7.forms) {
     if (f.rule === null || f.source === null) continue;
     const m = across.get(f.id);
-    const base = { formId: f.id, title: f.title || f.name, checked: false };
+    const shown = f.shown ?? (plainLabel(f.title) || f.name);
+    const base = { formId: f.id, title: shown, checked: false, note: '' };
     if (placeOf(m) === 'none') {
       out.push({ ...base, state: 'unplaced', why: 'どのページにも置かれないため、通知のルールは作成しません。' });
       continue;
     }
     const subject = f.rule.rule.do[0]?.subject;
+    // A subject with an address (a URL, www., an e-mail address) is not chosen at first (the review of
+    // D2c, low-3): an export's words in the site's notices are the admin's to choose, not the default.
+    const addressed = ADDRESS.test(subject ?? '');
     if (current.some((r) => r?.on?.form === m.name && r?.do?.some((d) => d?.action === 'notify' && d.subject === subject))) {
       out.push({ ...base, state: 'same', why: '同じ件名で通知するルールが、このフォームにすでにあります。' });
       continue;
@@ -146,7 +158,8 @@ export function rulePlans(cf7, across, current = []) {
       out.push({ ...base, state: 'full', why: '通知のルールを作成できません。' });
       continue;
     }
-    out.push({ ...base, state: 'new', checked: f.rule.checked, rule, why: '' });
+    const note = addressed ? '件名にアドレス（URL・メールアドレス）があるため、選択していません。件名を確認してから選択してください。' : '';
+    out.push({ ...base, state: 'new', checked: f.rule.checked && !addressed, rule, why: '', note });
   }
   return out;
 }
@@ -177,30 +190,45 @@ export function rulesToSave(current, plans, chosen) {
 
 /**
  * The recipients offered (§2.6, the owner's decision 2: fixed addresses only, none chosen at first):
- * [{ key, kind: 'address' | 'admin', address, forms: [titles], state: 'new' | 'already', note }]. The
- * administrator's address of WordPress is not in the export: typed in (ADMIN_NOTE). `notify`: GET
- * /api/inquiries/notify's settings (null when not read).
+ * [{ key, kind: 'address' | 'admin', address, forms: [titles], via, state: 'new' | 'already', note }].
+ * The administrator's address of WordPress is not in the export: typed in (ADMIN_NOTE). `via`: '' when
+ * it was a recipient (To) of a form, else where it was in the extra headers ('Cc', 'Bcc', 'Cc・Bcc':
+ * the review of D2c, information; a hidden copy is said so). `notify`: GET /api/inquiries/notify's
+ * settings (null when not read).
  */
 export function recipientChoices(cf7, notify) {
   if (!cf7?.ok) return [];
   const have = new Set((notify?.to ?? []).map((a) => String(a).toLowerCase()));
-  const titleOf = new Map(cf7.forms.map((f) => [f.id, f.title || f.name]));
+  const titleOf = new Map(cf7.forms.map((f) => [f.id, f.shown ?? (f.title || f.name)]));
+  const keyOf = (r) => (r.kind === 'admin' ? '\n' : String(r.address).toLowerCase());
+  const vias = new Map();
+  for (const f of cf7.forms) {
+    for (const r of f.recipients ?? []) vias.set(keyOf(r), (vias.get(keyOf(r)) ?? new Set()).add(r.via));
+  }
+  const viaOf = (r) => {
+    const v = vias.get(keyOf(r)) ?? new Set(['to']);
+    return v.has('to') ? '' : [v.has('cc') ? 'Cc' : '', v.has('bcc') ? 'Bcc' : ''].filter(Boolean).join('・');
+  };
   return cf7.recipients.map((r, i) => {
     const forms = r.forms.map((id) => titleOf.get(id) ?? String(id));
-    if (r.kind === 'admin') return { key: `admin-${i}`, kind: 'admin', address: null, forms, state: 'new', note: ADMIN_NOTE };
+    const via = viaOf(r);
+    if (r.kind === 'admin') return { key: `admin-${i}`, kind: 'admin', address: null, forms, via, state: 'new', note: ADMIN_NOTE };
     const already = have.has(r.address.toLowerCase());
-    return { key: `address-${i}`, kind: 'address', address: r.address, forms, state: already ? 'already' : 'new', note: already ? '今の通知の宛先にすでにあります。' : RECIPIENT_NOTE };
+    return { key: `address-${i}`, kind: 'address', address: r.address, forms, via, state: already ? 'already' : 'new', note: already ? '今の通知の宛先にすでにあります。' : RECIPIENT_NOTE };
   });
 }
 
 /**
- * The notices' settings after adding the addresses chosen (typed or ticked): { ok: true, body: { on,
- * to, content }, added } (on and content as they are: §2.6) or { ok: false, why }. Each address is
- * checked as the server checks one; none twice (letter case aside); MAX_RECIPIENTS at most.
+ * What to add of the addresses chosen (typed or ticked), for POST /api/inquiries/notify/add: { ok:
+ * true, body: { to } (null for none), added } or { ok: false, why }. Only the addresses to add are
+ * sent, never the whole settings: the server adds them to the recipients as they are when it writes,
+ * on and content as they are (§2.6; the review of D2c, low-1: a change another admin made meanwhile is
+ * kept). Each address is checked as the server checks one; none twice, nor one in `notify`'s (the
+ * settings read, null for none; letter case aside); MAX_RECIPIENTS at most with those.
  */
 export function notifyAfter(notify, chosen) {
-  const to = [...(notify?.to ?? [])];
-  const have = new Set(to.map((a) => a.toLowerCase()));
+  const there = notify?.to ?? [];
+  const have = new Set(there.map((a) => String(a).toLowerCase()));
   const added = [];
   for (const raw of chosen) {
     const a = String(raw).trim();
@@ -208,12 +236,11 @@ export function notifyAfter(notify, chosen) {
     if (!validAddress(a)) return { ok: false, why: `「${a}」はメールアドレスの形ではありません。` };
     if (have.has(a.toLowerCase())) continue;
     have.add(a.toLowerCase());
-    to.push(a);
     added.push(a);
   }
   if (added.length === 0) return { ok: true, body: null, added };
-  if (to.length > MAX_RECIPIENTS) return { ok: false, why: `通知の宛先は ${MAX_RECIPIENTS} 件までです（今の宛先が ${to.length - added.length} 件あります）。` };
-  return { ok: true, body: { on: notify?.on === true, to, content: notify?.content === true }, added };
+  if (there.length + added.length > MAX_RECIPIENTS) return { ok: false, why: `通知の宛先は ${MAX_RECIPIENTS} 件までです（今の宛先が ${there.length} 件あります）。` };
+  return { ok: true, body: { to: added }, added };
 }
 
 /** What the server says when the forms sent do not match the converter's (422 code forms): the screen's own mistake. */
