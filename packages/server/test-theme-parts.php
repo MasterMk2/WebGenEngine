@@ -551,6 +551,16 @@ check($status === 200 && $row($dbC, 'top')['draft_source'] === $cTop && (int) $d
 // What a draft may not be saved with is not written; the rest is.
 [$status, $a] = $post($tpC, $sendSources(['header' => "<Section>\n  <Text>閉じていない\n</Section>\n", 'footer' => $trial . "<Section>\n  <PostTitle />\n</Section>\n", 'top' => $cTop . "<Text>足した</Text>\n"], true));
 check($status === 200 && array_column($a['parts'], 'action') === ['refused', 'refused', 'replace'] && partOf($a, 'header')['reason'] === 'invalid' && str_contains(partOf($a, 'header')['message'], 'ヘッダー') && str_contains(partOf($a, 'footer')['message'], 'template-only') && $a['counts']['write'] === 1, 'a source that does not parse, a part of a layout only: not written, said; the top page is: ' . json_encode(array_column($a['parts'], 'message'), JSON_UNESCAPED_UNICODE));
+// Parts the conversion never makes (the review of E3a, I2): not written, said. Published they would be
+// made harmless, but a classic theme's drafts are only what the conversion writes.
+[$status, $a] = $post($tpC, $sendSources([
+    'header' => $trial . "<Section>\n  <Html><b>x</b></Html>\n</Section>\n",
+    'footer' => $trial . "<Section>\n  <Embed src=\"/m.html\" title=\"地図\" />\n</Section>\n",
+    'top' => $trial . "<Section>\n  <Form name=\"contact\">\n    <Field type=\"text\" name=\"name\" label=\"お名前\" />\n    <Submit>送信</Submit>\n  </Form>\n</Section>\n",
+], true));
+check($status === 200 && array_column($a['parts'], 'action') === ['refused', 'refused', 'refused'] && array_column($a['parts'], 'reason') === ['unexpected', 'unexpected', 'unexpected'] && str_contains(partOf($a, 'header')['message'], 'Html') && str_ends_with(partOf($a, 'top')['message'], '。') && $a['counts']['write'] === 0, 'Html, Embed and Form in a classic theme\'s drafts: refused, said: ' . json_encode(array_column($a['parts'], 'message') ?: $a, JSON_UNESCAPED_UNICODE));
+$allowedC = (new ReflectionClassConstant(WpThemeParts::class, 'SOURCE_COMPONENTS'))->getValue();
+check(array_intersect(['Html', 'Embed', 'Form', 'Field', 'Submit', 'Part', 'Content'], $allowedC) === [] && in_array('Nav', $allowedC, true) && in_array('RecentPosts', $allowedC, true), 'the parts taken: those the conversion makes (classic-import-core.test.mjs holds every sample\'s to them)');
 // The shape asked for.
 foreach ([
     'no sources' => ['sources' => [], 'dryRun' => true],

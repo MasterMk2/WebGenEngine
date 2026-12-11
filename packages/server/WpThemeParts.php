@@ -36,6 +36,12 @@ final class WpThemeParts
     public const AREAS = ['header' => Site::HEADER, 'footer' => Site::FOOTER];
     /** What a classic theme's sources may make (classic-theme-import.md §3.6): the parts, and the top page. */
     public const SOURCE_AREAS = self::AREAS + ['top' => 'top'];
+    /**
+     * The components a classic theme's conversion writes in a header, a footer or a top page
+     * (classic-theme-core.mjs; classic-import-core.test.mjs holds every sample's to this list): no other
+     * is taken in these drafts, Html, Embed and Form among them (the review of E3a, I2).
+     */
+    public const SOURCE_COMPONENTS = ['Section', 'Stack', 'Grid', 'Heading', 'Text', 'Button', 'Image', 'Link', 'Nav', 'NavLink', 'List', 'ListItem', 'SkipLink', 'Strong', 'Em', 'Small', 'Br', 'RecentPosts', 'TermList'];
     /** Each area in the screen's words. */
     private const AREA_WORDS = ['header' => 'ヘッダー', 'footer' => 'フッター', 'top' => 'トップページ'];
     /** A part's pictures listed at most (all are counted). */
@@ -534,12 +540,33 @@ final class WpThemeParts
             return ['no-top', 'このサイトにはトップページがありません（ブログだけのサイトのため）。'];
         }
         $problem = $this->api->draftProblem($id, $source);
-        if ($problem === null) {
-            return null;
+        if ($problem !== null) {
+            // The editor's words for it speak of what is typed in the editor: the code alone here.
+            $said = $problem[1];
+            return ['invalid', 'このサイトでは、変換した' . self::AREA_WORDS[$area] . 'を下書きとして保存できません（エラーコード: ' . (string) ($said['code'] ?? $said['reason'] ?? 'invalid') . '）。'];
         }
-        // The editor's words for it speak of what is typed in the editor: the code alone here.
-        $said = $problem[1];
-        return ['invalid', 'このサイトでは、変換した' . self::AREA_WORDS[$area] . 'を下書きとして保存できません（エラーコード: ' . (string) ($said['code'] ?? $said['reason'] ?? 'invalid') . '）。'];
+        $other = $this->componentsOutside($source);
+        if ($other !== []) {
+            return ['unexpected', 'WordPress のテーマの変換が作らない部品（' . implode('・', $other) . '）があるため、' . self::AREA_WORDS[$area] . 'はインポートできません。'];
+        }
+        return null;
+    }
+
+    /** The components of a source (one that parses) not in SOURCE_COMPONENTS, each once, five at most. @return list<string> */
+    private function componentsOutside(string $source): array
+    {
+        $out = [];
+        $stack = [$this->format->parse($source)];
+        while ($stack !== []) {
+            $n = array_pop($stack);
+            if (!in_array($n->type, ['document', 'text', 'comment'], true) && !in_array($n->type, self::SOURCE_COMPONENTS, true)) {
+                $out[$n->type] = true;
+            }
+            foreach ($n->children ?? [] as $kid) {
+                $stack[] = $kid;
+            }
+        }
+        return array_slice(array_keys($out), 0, 5);
     }
 
     // ------------------------------------------------------------ the import
