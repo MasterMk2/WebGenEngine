@@ -369,11 +369,23 @@ function loadPage(name, box) {
   return page;
 }
 
+// What a box takes from its ancestors (the inherited styles, its ground) is found once a box, from its
+// parent's, and kept for the box (the boxes do not change once read): a box deep in a long chain does
+// not look through its ancestors again at each call (the review of #185: 60 deep over 19,000 children).
+const INHERITS = new WeakMap();
+const GROUNDS = new WeakMap();
+
 function st(n, k) {
   const s = isObject(n.b.s) ? n.b.s : {};
   if (own(s, k)) return String(s[k]);
   if (own(STYLE_DEFAULTS, k)) return STYLE_DEFAULTS[k];
-  if (INHERITED.includes(k)) return n.parent ? st(n.parent, k) : ROOT_STYLE[k];
+  if (INHERITED.includes(k)) {
+    if (!n.parent) return ROOT_STYLE[k];
+    let kept = INHERITS.get(n);
+    if (kept === undefined) INHERITS.set(n, (kept = new Map()));
+    if (!kept.has(k)) kept.set(k, st(n.parent, k));
+    return kept.get(k);
+  }
   if (k === 'display') return INLINE_TAGS.has(n.tag) || n.tag === 'img' ? 'inline' : n.tag === 'li' ? 'list-item' : 'block';
   return '';
 }
@@ -383,17 +395,19 @@ const hexOf = (v) => {
 };
 const solid = (hex) => hex !== null && parseColor(hex).a > 0;
 const WHITE = parseColor('#ffffff');
-/** The colour a box's words stand on: its own ground or its nearest ancestor's, drawn over white. */
-function groundOf(n) {
-  const chain = [];
-  for (let x = n; x; x = x.parent) chain.push(x);
-  let g = WHITE;
-  for (const x of chain.reverse()) {
-    const h = hexOf(st(x, 'backgroundColor'));
+// The ground as a colour (not yet rounded): its parent's, with its own drawn over it when it has one.
+function groundColor(n) {
+  let g = GROUNDS.get(n);
+  if (g === undefined) {
+    g = n.parent ? groundColor(n.parent) : WHITE;
+    const h = hexOf(st(n, 'backgroundColor'));
     if (solid(h)) g = over(parseColor(h), g);
+    GROUNDS.set(n, g);
   }
-  return toHex(g);
+  return g;
 }
+/** The colour a box's words stand on: its own ground or its nearest ancestor's, drawn over white. */
+const groundOf = (n) => toHex(groundColor(n));
 const ownGround = (n) => {
   const h = hexOf(st(n, 'backgroundColor'));
   return solid(h) ? toHex(over(parseColor(h), parseColor(groundOf(n.parent ?? n)))) : null;
@@ -424,9 +438,15 @@ const LANDMARK = {
   content: (n) => n.attrs.role === 'main' || n.tag === 'main',
   sidebar: (n) => n.attrs.role === 'complementary' || (n.tag === 'aside' && ![...ancestors(n)].some((a) => a.tag === 'article')),
 };
+// The box and all in it, each before its children, the children in order. With a stack (not yield* a
+// level): a box deep in a chain is handed on once, not once a level (the review of #185).
 function* walk(n) {
-  yield n;
-  for (const k of n.kids) yield* walk(k);
+  const stack = [n];
+  while (stack.length > 0) {
+    const x = stack.pop();
+    yield x;
+    for (let i = x.kids.length - 1; i >= 0; i--) stack.push(x.kids[i]);
+  }
 }
 const find = (root, test) => {
   for (const n of walk(root)) if (test(n)) return n;
