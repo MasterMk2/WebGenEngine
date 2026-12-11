@@ -898,7 +898,7 @@ foreach ($folders as $name => [$files]) {
 }
 // The starter a developer makes (tools/new-plugin.php), checked as it is written.
 [$exit, $out] = toolOf('new-plugin.php', 'made', $base);
-check($exit === 0 && str_contains($out, "php tools/check-plugin.php {$base}/made"), 'new-plugin says how to check what it made: ' . $out);
+check($exit === 0 && str_contains($out, "php tools/check-plugin.php {$base}/made") && str_contains($out, "php tools/plugin-dev.php {$base}/made"), 'new-plugin says how to see and check what it made: ' . $out);
 $folders['made'] = [[], 0];
 // What the server says of each, reading the folder they are in as the site on its own does, and behind a front.
 $server =array_column(Plugins::open(new PDO('sqlite::memory:'), $base, null, null, false, null, $format, true)->resolve()['list'], null, 'id');
@@ -1140,6 +1140,175 @@ chdir((string) $cwd);
 [$exit2, $out2] = tool("{$base}/hello/", '--json');
 check($exit === 0 && $exit2 === 0 && (json_decode($out, true)['id'] ?? null) === 'hello' && (json_decode($out2, true)['id'] ?? null) === 'hello', 'the folder given as "." or with a slash after it');
 removeTree($base);
+
+// ------------------------------------------------- part 7: tools/plugin-dev.php (the development server)
+/** A request to 127.0.0.1:$port, with the Host $host (none when null): [status, head, body]. */
+function http(int $port, string $method, string $path, ?string $host, string $body = '', array $headers = []): array
+{
+    $socket = @stream_socket_client("tcp://127.0.0.1:{$port}", $errno, $error, 5);
+    if ($socket === false) {
+        return [0, '', ''];
+    }
+    stream_set_timeout($socket, 60);
+    $lines = ["{$method} {$path} HTTP/1.0"];
+    if ($host !== null) {
+        $lines[] = "Host: {$host}";
+    }
+    foreach ($headers as $name => $value) {
+        $lines[] = "{$name}: {$value}";
+    }
+    $lines[] = 'Content-Length: ' . strlen($body);
+    fwrite($socket, implode("\r\n", $lines) . "\r\n\r\n" . $body);
+    $raw = (string) stream_get_contents($socket);
+    fclose($socket);
+    [$head, $content] = array_pad(explode("\r\n\r\n", $raw, 2), 2, '');
+    return [preg_match('#^HTTP/\S+ (\d{3})#', $head, $m) === 1 ? (int) $m[1] : 0, $head, $content];
+}
+
+/**
+ * The development server for the plugin folder $plugin, started as the tool starts it (PHP's built-in server,
+ * the tool its router), with its data in $data: [the process, its port]. Stopped by devStop().
+ *
+ * @return array{0: resource, 1: int}
+ */
+function devStart(string $plugin, string $data, string $log): array
+{
+    for ($try = 0; $try < 5; $try++) {
+        $port = random_int(20000, 45000);
+        $env = getenv() + [];
+        $env['WGE_PLUGIN_DEV'] = $plugin;
+        $env['WGE_PLUGIN_DEV_DATA'] = $data;
+        $env['WGE_PLUGIN_DEV_PORT'] = (string) $port;
+        @mkdir($data . '/root', 0775, true);
+        $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:{$port}", '-t', $data . '/root', dirname(__DIR__, 2) . '/tools/plugin-dev.php'], [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, null, $env);
+        for ($wait = 0; $wait < 50; $wait++) {
+            $socket = @stream_socket_client("tcp://127.0.0.1:{$port}", $errno, $error, 0.2);
+            if ($socket !== false) {
+                fclose($socket);
+                return [$proc, $port];
+            }
+            if (!(proc_get_status($proc)['running'] ?? false)) {
+                break;
+            }
+            usleep(100_000);
+        }
+        proc_terminate($proc);
+        proc_close($proc);
+    }
+    throw new \RuntimeException('the development server did not start: ' . @file_get_contents($log));
+}
+
+/** @param resource $proc */
+function devStop($proc): void
+{
+    proc_terminate($proc);
+    proc_close($proc);
+}
+
+$dev = sys_get_temp_dir() . '/wge-test-plugin-dev-' . bin2hex(random_bytes(4));
+mkdir("{$dev}/plugins", 0775, true);
+[$exit] = toolOf('new-plugin.php', 'hello', "{$dev}/plugins");
+check($exit === 0, 'the starter is made');
+// A plugin beside it with a script: read, listed, never turned on by the server of another.
+mkdir("{$dev}/plugins/menu");
+file_put_contents("{$dev}/plugins/menu/plugin.json", '{"version": 1, "id": "menu", "name": "メニュー", "permissions": ["viewer-script"], "scripts": [{"file": "menu.js", "on": "nav"}]}');
+file_put_contents("{$dev}/plugins/menu/menu.js", "// menu\n");
+[$server, $port] = devStart("{$dev}/plugins/hello", "{$dev}/data", "{$dev}/server.log");
+$host = "127.0.0.1:{$port}";
+$status = static function () use (&$port, &$host): array {
+    [$code, , $body] = http($port, 'GET', '/dev/status', $host);
+    return ['code' => $code] + (json_decode($body, true) ?? []);
+};
+try {
+    // The starter read as the site on its own reads it, turned on, and placed in the top page, published.
+    $first = $status();
+    check($first['code'] === 200 && $first['ok'] === true && $first['version'] === 1 && $first['id'] === 'hello' && $first['name'] === 'あいさつ' && $first['problem'] === null,
+        'the development server reads the starter: ' . json_encode($first, JSON_UNESCAPED_UNICODE) . (string) @file_get_contents("{$dev}/server.log"));
+    check($status()['version'] === 1, 'asked again, nothing changed: the same version, nothing read again');
+    [$code, $head, $html] = http($port, 'GET', '/site/index.html', $host);
+    check($code === 200 && str_contains($html, 'ようこそ、私たちのサイトへ。') && str_contains($html, '<script src="/dev/live.js" defer></script>') && !str_contains($html, '<Part'),
+        'the top page places the starter\'s part, published, with the script that asks for changes: ' . substr($html, 0, 300));
+    [$code, , $body] = http($port, 'GET', '/api/ping', $host);
+    $ping = json_decode($body, true) ?? [];
+    check($code === 200 && ($ping['parts'] ?? null) === true && ($ping['plugins'] ?? null) === true && ($ping['siteName'] ?? null) === 'プラグインの開発', 'the editor\'s API: a site of pages with parts and plugins: ' . $body);
+    [$code, , $body] = http($port, 'GET', '/api/plugins', $host);
+    $states = array_column(json_decode($body, true)['plugins'] ?? [], 'state', 'id');
+    check($code === 200 && $states === ['hello' => 'on', 'menu' => 'off'], 'the plugin turned on; the one beside it read and off: ' . json_encode($states));
+    [$code, , $html] = http($port, 'GET', '/editor/', $host);
+    check($code === 200 && str_contains($html, 'editor.mjs') && str_contains($html, '<script src="/dev/live.js" defer></script>'), 'the editor, with the script that asks for changes');
+    [$code, $head, $js] = http($port, 'GET', '/dev/live.js', $host);
+    check($code === 200 && str_contains($head, 'text/javascript') && str_contains($js, "fetch('/dev/status'") && str_contains($js, 'textContent') && !str_contains($js, 'innerHTML'), 'the script, its words put as text');
+    [$code, , $html] = http($port, 'GET', '/dev/', $host);
+    check($code === 200 && str_contains($html, 'hello「あいさつ」は読めます。') && str_contains($html, '/dev/live.js'), 'the server\'s own page says the plugin is read: ' . substr($html, 0, 200));
+    // Saved: the next question reads it again, and the site's page is written again with the part as it is now.
+    $wge = "{$dev}/plugins/hello/hello.wge";
+    file_put_contents($wge, str_replace('ようこそ、私たちのサイトへ。', '保存した新しい文', (string) file_get_contents($wge)));
+    $second = $status();
+    [, , $html] = http($port, 'GET', '/site/index.html', $host);
+    check($second['ok'] === true && $second['version'] === 2 && str_contains($html, '保存した新しい文') && !str_contains($html, 'ようこそ、私たちのサイトへ。'),
+        'a file saved: the next question has a new version, the site\'s page the new part: ' . json_encode($second, JSON_UNESCAPED_UNICODE));
+    // One that cannot be read: said as check-plugin says it; the site's pages left as they were. Then read again.
+    $json = "{$dev}/plugins/hello/plugin.json";
+    $good = (string) file_get_contents($json);
+    file_put_contents($json, str_replace('"name": "あいさつ"', '"name": ""', $good));
+    $third = $status();
+    [, $checked] = tool("{$dev}/plugins/hello", '--json');
+    [, , $html] = http($port, 'GET', '/site/index.html', $host);
+    check($third['ok'] === false && $third['version'] === 3 && $third['problem'] !== null && $third['problem'] === (json_decode($checked, true)['problem'] ?? 'none') && str_contains($html, '保存した新しい文'),
+        'a plugin that cannot be read: why, as check-plugin says it; the site as it was: ' . json_encode([$third, json_decode($checked, true)['problem'] ?? null], JSON_UNESCAPED_UNICODE));
+    [, , $html] = http($port, 'GET', '/dev/', $host);
+    check(str_contains($html, 'hello は読めません — plugin.json の name: ' . htmlspecialchars((string) ($third['problem']['message'] ?? ''), ENT_QUOTES)), 'the server\'s own page says why: ' . substr($html, 0, 400));
+    file_put_contents($json, $good);
+    $fourth = $status();
+    check($fourth['ok'] === true && $fourth['version'] === 4, 'read again once mended');
+    // Only this machine's names at its port, on every path; nothing but what it serves.
+    $refused = [];
+    foreach (['/dev/', '/dev/status', '/dev/live.js', '/editor/', '/editor/index.html', '/site/index.html', '/api/ping', '/api/plugins', '/source/theme.json', '/'] as $path) {
+        foreach (['evil.example:' . $port, "127.0.0.1:" . ($port + 1), "localhost.evil.example:{$port}", null] as $other) {
+            [$code, , $body] = http($port, 'GET', $path, $other);
+            if ($code !== 403 || str_contains($body, 'あいさつ')) {
+                $refused[] = "{$path} {$other} {$code}";
+            }
+        }
+    }
+    check($refused === [], 'every other Host is refused on every path: ' . implode(', ', $refused));
+    [$code] = http($port, 'GET', '/dev/status', "localhost:{$port}");
+    check($code === 200, 'localhost at its port is this machine too');
+    $served = [];
+    foreach (['/editor/../server/router.php', '/source/../server/Api.php', '/tools/plugin-dev.php', '/packages/server/router.php', '/site/../plugin-dev.json', '/site/.htaccess', '/editor/%2e%2e/server/Plugins.php'] as $path) {
+        [$code, , $body] = http($port, 'GET', $path, $host);
+        if ($code !== 404 || str_contains($body, '<?php')) {
+            $served[] = "{$path} {$code}";
+        }
+    }
+    check($served === [], 'nothing outside what it serves: ' . implode(', ', $served));
+    check($status()['version'] === 4, 'the refused requests read nothing again');
+} finally {
+    devStop($server);
+}
+$log = (string) @file_get_contents("{$dev}/server.log");
+check(preg_match('/PHP (?:Warning|Notice|Deprecated|Fatal)|Uncaught/', $log) !== 1, 'the server said no warning nor error: ' . substr($log, 0, 600));
+// A plugin with a script is read, never turned on by this server: an admin does it on the plugins' screen.
+[$server, $port] = devStart("{$dev}/plugins/menu", "{$dev}/data-menu", "{$dev}/server-menu.log");
+$host = "127.0.0.1:{$port}";
+try {
+    $menu = $status();
+    [, , $body] = http($port, 'GET', '/api/plugins', $host);
+    check($menu['ok'] === true && count($menu['notes']) === 1 && str_contains($menu['notes'][0], 'スクリプト') && (array_column(json_decode($body, true)['plugins'] ?? [], 'state', 'id')['menu'] ?? null) === 'off',
+        'a plugin with a script is read and left off: ' . json_encode($menu, JSON_UNESCAPED_UNICODE));
+} finally {
+    devStop($server);
+}
+// Started from the command line: what it refuses before it starts anything.
+foreach ([[[], 'give the folder'], [["{$dev}/nothing"], 'is not a folder'], [["{$dev}/plugins/hello", '--port=80'], 'unknown argument'], [["{$dev}/plugins/hello", '--listen=example.com'], 'unknown argument'],
+    [["{$dev}/plugins/hello", "--data={$dev}/plugins/hello/data"], 'outside the plugin'], [["{$dev}/plugins/hello", '--data=' . "{$dev}/plugins/hello/x/../y"], 'outside the plugin']] as [$args, $said]) {
+    [$exit, $out, $err] = toolOf('plugin-dev.php', ...$args);
+    check($exit === 2 && $out === '' && str_contains($err, $said) && !is_dir("{$dev}/plugins/hello/data") && !is_dir("{$dev}/plugins/hello/y"), 'plugin-dev refuses ' . json_encode($args) . ": {$err}");
+}
+mkdir("{$dev}/Bad_Name");
+[$exit, , $err] = toolOf('plugin-dev.php', "{$dev}/Bad_Name");
+check($exit === 2 && str_contains($err, "folder's name is the plugin's id"), 'plugin-dev refuses a folder not named as an id: ' . $err);
+removeTree($dev);
 
 foreach ($failures as $f) {
     echo "FAIL: {$f}\n";
