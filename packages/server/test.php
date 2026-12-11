@@ -3753,6 +3753,13 @@ $ltT2 = $ltFile('blog/t2/index.html');
 check(!$ltApi->postsInLayout() && substr_count($ltT1, '<h1') === 1 && str_contains($ltT1, "<h1 class=\"wge-heading\">題の無い記事 &amp; &lt;b&gt;</h1>\n    <time class=\"wge-post-date\" datetime=\"2026-12-03\">"),
     "no layout: a post of no heading 1 has its title written by the blog's frame above its date (before: none): " . substr($ltT1, (int) strpos($ltT1, 'wge-post-head'), 300));
 check(substr_count($ltT2, '<h1') === 1 && str_contains($ltT2, '<h1 class="wge-heading">二番目の見出し</h1>') && !str_contains($ltT2, '二つ目の題</h1>'), 'a post whose heading 1 is not first keeps it as its title; the frame writes none (as before)');
+// A heading 1 in an Html box: the post's own, the frame writes none. (A part people make holds none:
+// part-heading1, so none comes into a post from one.)
+check(($lt('/api/pages/part-banner/load', ['initialSource' => "<Heading level=\"1\">部品の見出し</Heading>\n"])[1]['reason'] ?? null) === 'part-heading1', 'a part holds no heading 1');
+$lt('/api/pages/t4/load', ['initialSource' => "<Section>\n  <Html><h1>箱の見出し</h1><p>箱の本文</p></Html>\n</Section>\n", 'meta' => ['title' => '四つ目の題', 'date' => '2026-11-30']]);
+$ltPublish('t4');
+$ltT4 = $ltFile('blog/t4/index.html');
+check(substr_count($ltT4, '<h1') === 1 && str_contains($ltT4, '<h1>箱の見出し</h1>') && !str_contains($ltT4, '四つ目の題</h1>'), "a heading 1 in an Html box: the post's, the frame writes none: " . substr_count($ltT4, '<h1'));
 $lt('/api/pages/part-post/load', ['initialSource' => "<Stack>\n  <PostTitle />\n  <Content />\n</Stack>\n"]);
 check(!$ltApi->postsInLayout(), "the posts' layout as a draft only: a new post is not yet in it");
 $ltPublish('part-post');

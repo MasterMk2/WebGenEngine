@@ -981,11 +981,14 @@ final class Api
         return null;
     }
 
-    /** Whether $node holds a heading 1 anywhere in it. */
+    /** Whether $node holds a heading 1 anywhere in it: a Heading of level 1, or an <h1> in an Html box. */
     private static function hasHeading1(Node $node): bool
     {
         foreach ($node->children ?? [] as $child) {
             if ($child->type === 'Heading' && ($child->props['level'] ?? null) === '1') {
+                return true;
+            }
+            if (is_string($child->raw ?? null) && preg_match('/<h1[\s>\/]/i', $child->raw) === 1) {
                 return true;
             }
             if (self::hasHeading1($child)) {
@@ -4397,10 +4400,8 @@ final class Api
             // In the posts' layout (classic-theme-import.md §3.7): its PostTitle, PostDate and the rest in
             // place of the blog's own frame. A post set to none, and every post while there is none, as before.
             $layout = $this->layoutOff($pageId) ? null : $this->layoutOf(Site::layoutId('post'), 2);
-            // Its title moved out of its text, or never in it (a post made while the posts' layout was
-            // published: no heading 1 at all), the frame writes it (§8.3 の 2). A post with a heading 1
-            // elsewhere than first keeps it as its title, as before.
-            $frameTitle = $layout === null && self::titleAt($doc) === null && ($this->titleMoved($pageId) || !self::hasHeading1($doc)) ? $title : null;
+            // No heading 1 first in its own text (looked at before its parts are put in).
+            $noTitleFirst = self::titleAt($doc) === null;
             // A heading 1 first in its text that says other words than its title stays its title, and
             // the layout's PostTitle is left empty: one heading 1, none of its words lost.
             $ownTitle = self::titleAt($doc) !== null && self::titleAt($doc, $title) === null;
@@ -4408,6 +4409,11 @@ final class Api
                 $doc = $this->inLayout($layout, $doc, $title);
             }
             $doc = $this->expandIn($doc, 2);
+            // Its title moved out of its text, or never in it (a post made while the posts' layout was
+            // published: no heading 1 at all, its Html boxes' <h1> counted, its parts put in: though a part
+            // holds none, part-heading1), the frame writes it (§8.3 の 2). A post with a heading 1
+            // elsewhere than first keeps it as its title, as before.
+            $frameTitle = $layout === null && $noTitleFirst && ($this->titleMoved($pageId) || !self::hasHeading1($doc)) ? $title : null;
             $header = $this->partOf(Site::HEADER, 2);
             $footer = $this->partOf(Site::FOOTER, 2);
             self::markCurrentIn('blog/' . $pageId . '/index.html', 2, $doc, $header, $footer);
