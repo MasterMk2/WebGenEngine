@@ -43,14 +43,175 @@ final class Blog
      * @param array<string, string> $more more for the head: a site's icon (site.md §10)
      * @param array<string, mixed> $scripts the plugins' scripts for it (rendering.md §7.9): a site's menu that folds
      * @param list<array{id: int, name: string, href: string}> $categories the categories with published posts (taxonomy.md §5.3), listed under the posts; none: as before
+     * @param Renderer|null $renderer the one to write it with (a site's, with the blog's boxes in its header and footer filled, Api::blogIn); null: the blog's own
      * @return array<string, string|null> null removes the file
      */
-    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = [], array $categories = []): array
+    public function files(array $posts, ?Document $header = null, ?Document $footer = null, array $more = [], array $scripts = [], array $categories = [], ?Renderer $renderer = null): array
     {
-        $head = ($this->noindex ? ['robots' => 'noindex'] : []) + ($this->siteUrl === null ? [] : ['url' => rtrim($this->siteUrl, '/') . '/', 'type' => 'website', 'siteName' => $this->title]) + $more;
+        $head = $this->contentsHead($more);
         // In a site (site.md §9) the contents page carries the site's header and footer, made for it.
-        $html = $this->renderer->renderPage($this->format->parse($this->contentsSource()), $this->title, 'ja', 'style.css', false, $head, $header, $footer, $scripts);
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($this->contentsSource()), $this->title, 'ja', 'style.css', false, $head, $header, $footer, $scripts);
         return ['index.html' => self::insertIntoMain($html, '', $this->contentsList($posts, '', $categories)), 'feed.xml' => $this->feed($posts)];
+    }
+
+    /** The head of the contents page: for search engines and sharing where the site has an address, and $more. */
+    public function contentsHead(array $more = []): array
+    {
+        return ($this->noindex ? ['robots' => 'noindex'] : []) + ($this->siteUrl === null ? [] : ['url' => rtrim($this->siteUrl, '/') . '/', 'type' => 'website', 'siteName' => $this->title]) + $more;
+    }
+
+    /** Whether the blog has its feed (feed.xml): where the site has an address and is for search engines. */
+    public function hasFeed(): bool
+    {
+        return $this->siteUrl !== null && !$this->noindex;
+    }
+
+    // ------------------------------------------------------------ a layout's boxes (rendering.md §7.21)
+    // What the server puts in the boxes a layout's parts write (Renderer::withBlog), each as the lines
+    // inside its box, one step in from $indent: the markup of the blog's own frame and contents page,
+    // with the same classes, every value escaped. $toBlog is the way from the page to the blog's folder.
+
+    /** The post's title as the page's first heading (PostTitle). */
+    public static function titleBox(string $title, string $indent): string
+    {
+        return $indent . '  <h1 class="wge-heading">' . self::h($title) . "</h1>\n";
+    }
+
+    /** The post's date (PostDate). */
+    public static function dateBox(string $date, string $indent): string
+    {
+        return $indent . '  ' . self::time('wge-post-date', $date) . "\n";
+    }
+
+    /**
+     * The post's categories or tags (PostTerms), as links ({name, href}); null with none.
+     *
+     * @param list<array{name: string, href: string}> $terms
+     */
+    public static function termsBox(string $kind, array $terms, string $indent): ?string
+    {
+        if ($terms === []) {
+            return null;
+        }
+        [$class, $label] = $kind === 'tags' ? ['wge-post-tags', 'タグ'] : ['wge-post-categories', 'カテゴリー'];
+        $out = $indent . '  <ul class="' . $class . '" aria-label="' . $label . "\">\n";
+        foreach ($terms as $t) {
+            $out .= $indent . '    <li><a href="' . self::h($t['href']) . '">' . self::h($t['name']) . "</a></li>\n";
+        }
+        return $out . $indent . "  </ul>\n";
+    }
+
+    /** The posts on either side (PostPager), older first; null with neither. */
+    public static function pagerBox(?array $newer, ?array $older, string $toBlog, string $indent): ?string
+    {
+        if ($newer === null && $older === null) {
+            return null;
+        }
+        $link = static fn (array $post, string $class, string $rel, string $label): string => $indent . '    <a class="wge-post-pager-link ' . $class . '" href="' . self::h($toBlog . $post['id']) . '/" rel="' . $rel . '">'
+            . '<span class="wge-post-pager-label">' . $label . '</span><span class="wge-post-pager-title">' . self::h($post['title']) . "</span></a>\n";
+        return $indent . "  <nav class=\"wge-post-pager\" aria-label=\"前後の記事\">\n"
+            . ($older !== null ? $link($older, 'wge-post-older', 'prev', '‹ 前の記事') : '')
+            . ($newer !== null ? $link($newer, 'wge-post-newer', 'next', '次の記事 ›') : '')
+            . $indent . "  </nav>\n";
+    }
+
+    /**
+     * A list's heading (ListTitle): the blog's name on its contents page; on a category's or tag's page
+     * what it is, its name and its description.
+     *
+     * @param array{kind: string, name: string, description: string}|null $term
+     */
+    public function listTitleBox(?array $term, string $indent): string
+    {
+        $in = $indent . '  ';
+        if ($term === null) {
+            return $in . '<h1 class="wge-heading">' . self::h($this->title) . "</h1>\n";
+        }
+        return $in . '<p class="wge-text wge-size-sm wge-tone-muted">' . self::h(self::KIND_WORDS[$term['kind']] ?? $term['kind']) . "</p>\n"
+            . $in . '<h1 class="wge-heading">' . self::h($term['name']) . "</h1>\n"
+            . ($term['description'] !== '' ? $in . '<p class="wge-text">' . self::h($term['description']) . "</p>\n" : '');
+    }
+
+    /**
+     * Posts as the contents page lists them (PostList, and RecentPosts but as titles): rows by default,
+     * as cards in two or three columns, the picture at the end, the start, on top or none ($props of
+     * the part, checked by the parser). "image" is each post's picture as seen from the page.
+     *
+     * @param list<array{id: string, title: string, date: string, description?: string, image?: string|null}> $posts
+     * @param array<string, string> $props
+     */
+    public static function postsBox(array $posts, string $toBlog, array $props, string $indent): string
+    {
+        $cards = ($props['view'] ?? null) === 'cards';
+        $classes = ['wge-posts'];
+        if ($cards) {
+            $classes[] = 'wge-posts-cards';
+            $classes[] = 'wge-posts-columns-' . (($props['columns'] ?? '2') === '3' ? '3' : '2');
+        }
+        $thumb = in_array($props['thumb'] ?? null, ['start', 'end', 'top', 'none'], true) ? $props['thumb'] : null;
+        // A class only where it changes something (base.css "@layout"): the rows have the picture at
+        // the end and the cards on top already, and with none there is no picture.
+        if ($thumb === 'start' || $thumb === 'top' || ($thumb === 'end' && $cards)) {
+            $classes[] = 'wge-posts-thumb-' . $thumb;
+        }
+        $in = $indent . '  ';
+        if ($posts === []) {
+            return $in . '<div class="' . implode(' ', $classes) . "\">\n" . $in . "  <p class=\"wge-posts-empty\">まだ記事はありません。</p>\n" . $in . "</div>\n";
+        }
+        $lines = ['<div class="' . implode(' ', $classes) . '">', '  <ol class="wge-posts-list">'];
+        foreach ($posts as $post) {
+            $lines[] = '    <li class="wge-posts-item">';
+            $lines[] = '      <div class="wge-posts-body">';
+            $lines[] = '        ' . self::time('wge-posts-date', $post['date']);
+            $lines[] = '        <h2 class="wge-posts-title"><a href="' . self::h($toBlog . $post['id']) . '/">' . self::h($post['title']) . '</a></h2>';
+            if (($post['description'] ?? '') !== '') {
+                $lines[] = '        <p class="wge-posts-description">' . self::h($post['description']) . '</p>';
+            }
+            $lines[] = '      </div>';
+            if (($post['image'] ?? null) !== null && $thumb !== 'none') {
+                $lines[] = '      <img class="wge-posts-thumb" src="' . self::h($post['image']) . '" alt="" loading="lazy" decoding="async">';
+            }
+            $lines[] = '    </li>';
+        }
+        $lines[] = '  </ol>';
+        $lines[] = '</div>';
+        return implode('', array_map(static fn (string $l): string => $in . $l . "\n", $lines));
+    }
+
+    /**
+     * The latest posts as their titles only (RecentPosts view="titles"), each a link; null with none.
+     *
+     * @param list<array{id: string, title: string}> $posts
+     */
+    public static function titlesBox(array $posts, string $toBlog, string $indent): ?string
+    {
+        if ($posts === []) {
+            return null;
+        }
+        $out = $indent . "  <ul class=\"wge-recent-posts\">\n";
+        foreach ($posts as $post) {
+            $out .= $indent . '    <li><a href="' . self::h($toBlog . $post['id']) . '/">' . self::h($post['title']) . "</a></li>\n";
+        }
+        return $out . $indent . "  </ul>\n";
+    }
+
+    /**
+     * The blog's categories or tags that have a published post (TermList), as the contents page lists
+     * its categories ({id, name, href}, the href from the blog's folder), the one a page is of marked;
+     * null with none.
+     *
+     * @param list<array{id: int, name: string, href: string}> $terms
+     */
+    public static function termListBox(string $kind, array $terms, string $toBlog, ?int $current, string $indent): ?string
+    {
+        if ($terms === []) {
+            return null;
+        }
+        $out = $indent . '  <ul class="wge-posts-categories-list" aria-label="' . ($kind === 'tags' ? 'タグ' : 'カテゴリー') . "\">\n";
+        foreach ($terms as $t) {
+            $out .= $indent . '    <li><a href="' . self::h($toBlog . $t['href']) . '"' . ($t['id'] === $current ? ' aria-current="page"' : '') . '>' . self::h($t['name']) . "</a></li>\n";
+        }
+        return $out . $indent . "  </ul>\n";
     }
 
     /** What each kind is called on its pages (taxonomy.md §5). */
@@ -66,13 +227,14 @@ final class Blog
      * @param list<array{id: int, name: string, href: string}> $categories the categories with published posts, each href from the blog's folder
      * @param array<string, mixed> $head
      * @param array<string, mixed> $scripts
+     * @param Renderer|null $renderer as files() takes it
      */
-    public function archive(string $kind, int $id, string $name, string $description, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = []): string
+    public function archive(string $kind, int $id, string $name, string $description, array $posts, string $up, array $categories, ?Document $header, ?Document $footer, array $head, array $scripts = [], ?Renderer $renderer = null): string
     {
         $words = self::KIND_WORDS[$kind] ?? $kind;
         $source = "<Section background=\"subtle\" padding=\"md\" width=\"narrow\">\n  <Stack>\n    <Text size=\"sm\" tone=\"muted\">" . self::text($words) . "</Text>\n    <Heading level=\"1\">" . self::text($name) . "</Heading>\n"
             . ($description !== '' ? '    <Text>' . self::text($description) . "</Text>\n" : '') . "  </Stack>\n</Section>\n";
-        $html = $this->renderer->renderPage($this->format->parse($source), $words . '：' . $name . ' – ' . $this->title, 'ja', $up . 'style.css', false, $head, $header, $footer, $scripts);
+        $html = ($renderer ?? $this->renderer)->renderPage($this->format->parse($source), $words . '：' . $name . ' – ' . $this->title, 'ja', $up . 'style.css', false, $head, $header, $footer, $scripts);
         $before = "<div class=\"wge-archive-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"" . self::h($up) . '">‹ ' . self::h($this->title) . "</a></p>\n  </div>\n</div>\n";
         return self::insertIntoMain($html, $before, $this->contentsList($posts, $up, $categories, $kind === 'category' ? $id : null, true));
     }
@@ -141,9 +303,12 @@ final class Blog
     // published posts on either side ({id, title}, blog.md §10); with neither, the frame is as before.
     // $terms are its categories, listed under the date, and its tags, before the posts on either side
     // ({name, href}, the href from the post; taxonomy.md §5.2); with none, the frame is as before.
-    public function framePost(string $page, string $date, ?array $newer = null, ?array $older = null, ?array $terms = null): string
+    // $title is the post's title when its own text no longer has it as its first heading (moved to the
+    // layout's PostTitle, classic-theme-import.md §8.3 の 2): written above its date; null, as before.
+    public function framePost(string $page, string $date, ?array $newer = null, ?array $older = null, ?array $terms = null, ?string $title = null): string
     {
         $head = "<div class=\"wge-post-head\">\n  <div>\n    <p class=\"wge-post-crumb\"><a href=\"../\">‹ " . self::h($this->title) . "</a></p>\n    "
+            . ($title === null ? '' : '<h1 class="wge-heading">' . self::h($title) . "</h1>\n    ")
             . self::time('wge-post-date', $date) . "\n" . self::termList('wge-post-categories', 'カテゴリー', $terms['categories'] ?? []) . "  </div>\n</div>\n";
         $tags = self::termList('wge-post-tags', 'タグ', $terms['tags'] ?? []);
         if ($newer === null && $older === null) {

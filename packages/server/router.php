@@ -58,6 +58,8 @@ if (str_starts_with($path, '/api/')) {
     // The fonts admins chose on the screen, over the theme, as with trusted-front.php (design.md).
     $design = devDesign($db, $data, $packages);
     $renderer = Renderer::fromFiles($packages . '/source', devTheme($data))->withTheme($design->theme(...));
+    // The layouts' rules in style.css while the site uses layouts or their parts (rendering.md §7.21).
+    $renderer = $renderer->withLayoutStyles(static fn (): bool => Api::layoutsUsed($db));
     // WGE_BLOG_TITLE makes the site a blog, and WGE_SITE_NAME a site of pages, as with trusted-front.php.
     $blogTitle = trim((string) getenv('WGE_BLOG_TITLE'));
     $siteName = trim((string) getenv('WGE_SITE_NAME'));

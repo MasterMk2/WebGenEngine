@@ -545,7 +545,7 @@ rendering.md §7.21。`template` を渡したときだけ、本文をレイア�
 
 **確かめていないこと**
 
-- サーバー（T2）が無いので、予約の行・ページの種類ごとの当て方・空の箱の中身・`withLayoutStyles`・書き直しは、どれも試していない。PHP の `withBlog` は PHP だけの確かめ 1 件（§14.7）だけ。文字列でない `blogHref` は、JS では `E_BLOG_HREF`、PHP では型の誤り（`TypeError`。`withBlogLinks` の引数の型）になる（サーバーは文字列か null しか渡さない）
+- （T2 で試した。classic-theme-import.md §3.7.11 の「確かめたこと」）サーバー（T2）が無いので、予約の行・ページの種類ごとの当て方・空の箱の中身・`withLayoutStyles`・書き直しは、どれも試していない。PHP の `withBlog` は PHP だけの確かめ 1 件（§14.7）だけ。文字列でない `blogHref` は、JS では `E_BLOG_HREF`、PHP では型の誤り（`TypeError`。`withBlogLinks` の引数の型）になる（サーバーは文字列か null しか渡さない）
 - 記事の本文の区画（`Section`）をレイアウトの列（`Grid` の中の `Stack`）に入れたときの見た目。区画の上下・左右の余白が列の中でも付く（Playwright の画像で、本文の上下に大きな余白が出るのを見た）。classic-theme-import.md §4.5 の未確認の項目。ひな形（T3）で決める
 - エディタ（T3）：挿入の一覧には出ない（一覧は `editor.mjs` の `MENU` の名前だけを出す）。右の欄は部品の属性をスキーマから並べるので、新しい部品を選ぶと属性の欄が出るはず（画面では見ていない）。プレビューの枠の文字（`layoutLabel`）は渡していない
 - PHP 8.4（CI）。Chromium 以外のブラウザ。前段の形（レイアウトは単独の形だけ。§8.3 の 8 の決定）
@@ -561,6 +561,8 @@ rendering.md §7.21。`template` を渡したときだけ、本文をレイア�
 6. `BlogLink` の HTML にクラス（`wge-blog-link`・`-index`・`-feed`）を付けた（エディタでその場で直した文から読み戻すため。クラスが無いと `Link` として読まれる）。クラスには CSS の規則が要る（R4 の検査）ので、`text-underline-offset: 0.15em` を当てた。同じ文の `Link` と下線の位置がわずかに違う。クラスを付けずに、エディタのプレビューだけに印を付ける形もある
 
 **T2（サーバー）への引き継ぎ**
+
+> T2 で作った（2026-12-11、classic-theme-import.md §3.7.11）。下の項目はすべて入れた。違えた所：一覧のページには本文の無い文書ではなく null を渡した（`expandTemplate(layout, null)`）。`once` の決まりは下書きの保存でも確かめる。行と列の無い `PartError` は、そのページを前のファイルのままにする（パーツの書き直しと同じ）。cron で分ける書き直しは作っていない。持ち主の判断 4（ブログの無いサイトの `BlogLink`）は、保存を断らず文だけを書く形のまま
 
 - レイアウトの行（予約の `part-post`・`part-posts`・`part-page`・`part-front`）の公開中の版を、ページの種類ごとに `withTemplate` で渡す（classic-theme-import.md §3.7.4 の表。トップは `part-front`、無ければ `part-page`）。一覧のページ（ブログのトップ・カテゴリー・タグ）には、本文の無い文書（`parse('')`）を渡す（一覧のレイアウトに `Content` は無い）
 - 保存の断り：レイアウトの行は `templateProblem(doc, 種類)`、ほかのソース（ページ・記事・ヘッダー・フッター・パーツの定義・404）は `templateProblem(doc, null)`。`once` の決まりは公開のときにも要る（下書きでは `Content` の無いレイアウトを保存させるか、は T2 で決める）。展開の断り（`TemplateError`）は公開・書き直しのとき

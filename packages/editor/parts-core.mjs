@@ -6,8 +6,10 @@
 import { nameFromWords } from './forms-core.mjs';
 
 export const PART_PREFIX = 'part-';
-/** Names a part people make may not take (Site::RESERVED_PARTS): the header's and footer's, the templates'. */
+/** Names a part people make may not take (Site::RESERVED_PARTS): the header's and footer's, the layouts'. */
 export const RESERVED_PARTS = ['header', 'footer', 'post', 'posts', 'page', 'front'];
+/** Nor the layouts' of the site's other languages (Site::isUserPart: page-en, front-en for each of Site::LANG_NAMES). */
+const RESERVED_LANG_LAYOUTS = ['ja', 'en'].flatMap((lang) => [`page-${lang}`, `front-${lang}`]);
 /** The longest name the source takes (source-format.mjs MAX_IDENT), and its shape. */
 export const NAME_MAX = 32;
 const IDENT = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -22,7 +24,7 @@ export const SLOT_WORDS = { Heading: '見出し', Text: '文章', Button: 'ボ�
 export function isUserPartId(id) {
   if (typeof id !== 'string' || !id.startsWith(PART_PREFIX)) return false;
   const name = id.slice(PART_PREFIX.length);
-  return name.length <= NAME_MAX && IDENT.test(name) && !RESERVED_PARTS.includes(name) && !name.startsWith('header-') && !name.startsWith('footer-');
+  return name.length <= NAME_MAX && IDENT.test(name) && !RESERVED_PARTS.includes(name) && !RESERVED_LANG_LAYOUTS.includes(name) && !name.startsWith('header-') && !name.startsWith('footer-');
 }
 
 export const partIdOf = (name) => `${PART_PREFIX}${name}`;
