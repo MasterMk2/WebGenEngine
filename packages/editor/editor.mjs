@@ -9,7 +9,7 @@ import { inlineFromDom } from './inline-dom.mjs';
 import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, shownLater, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
@@ -3982,10 +3982,11 @@ async function publish() {
       : layoutOpen ? '公開しました。このレイアウトを使う公開中のページに反映しました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
   // Published, but a file of the site could not be written (the server's folder full, say): said
   // instead, the file being as it was (site.md §3.3).
+  // On a server, the site may show it only some minutes later (a cache in front, requirements §3.3).
   const unsaved = unsavedWords(res.unsaved);
-  status(unsaved || `${what}（${clock.format(res.version.at)}）`, unsaved ? 'error' : 'ok', actions);
+  status(unsaved || shownLater(`${what}（${clock.format(res.version.at)}）`, serverMode), unsaved ? 'error' : 'ok', actions);
   // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
-  scheduling?.afterPublish().then((note) => note && !unsaved && status(`${what}（${clock.format(res.version.at)}）。${note}`, 'ok', actions));
+  scheduling?.afterPublish().then((note) => note && !unsaved && status(shownLater(`${what}（${clock.format(res.version.at)}）。${note}`, serverMode), 'ok', actions));
   review?.published();
 }
 
@@ -4068,11 +4069,13 @@ async function undoPublish(versionId, unpublish = false) {
   }
   showSaveState(restingSaveState());
   renderHistory();
-  if (unpublish && layoutOpen) status('非公開にしました。このレイアウトを使っていたページは、今の決まった見た目に戻りました。内容は下書きに残っています', 'ok');
-  else if (!unpublish && layoutOpen) status(res.published ? '公開を取り消しました。このレイアウトを使うページは、前の内容に戻りました' : '公開を取り消しました。このレイアウトを使っていたページは、今の決まった見た目に戻りました', 'ok');
-  else if (unpublish) status(hasParts && isPart(pageId) ? '非公開にしました。どのページにも表示されていません。内容は下書きに残っています' : '非公開にしました。サイトには表示されません。内容は下書きに残っているので、もう一度「公開」を押せば元に戻ります', 'ok');
-  else if (hasParts && isPart(pageId)) status(res.published ? '公開を取り消しました。すべてのページが前の内容に戻りました' : '公開を取り消しました。どのページにも表示されていません', 'ok');
-  else status(res.published ? '公開を取り消しました。公開中のページは前の内容に戻りました' : '公開を取り消しました。このページは公開されていません', 'ok');
+  // On a server, the site may show it only some minutes later (a cache in front, requirements §3.3).
+  const done = (text) => status(shownLater(text, serverMode), 'ok');
+  if (unpublish && layoutOpen) done('非公開にしました。このレイアウトを使っていたページは、今の決まった見た目に戻りました。内容は下書きに残っています');
+  else if (!unpublish && layoutOpen) done(res.published ? '公開を取り消しました。このレイアウトを使うページは、前の内容に戻りました' : '公開を取り消しました。このレイアウトを使っていたページは、今の決まった見た目に戻りました');
+  else if (unpublish) done(hasParts && isPart(pageId) ? '非公開にしました。どのページにも表示されていません。内容は下書きに残っています' : '非公開にしました。サイトには表示されません。内容は下書きに残っているので、もう一度「公開」を押せば元に戻ります');
+  else if (hasParts && isPart(pageId)) done(res.published ? '公開を取り消しました。すべてのページが前の内容に戻りました' : '公開を取り消しました。どのページにも表示されていません');
+  else done(res.published ? '公開を取り消しました。公開中のページは前の内容に戻りました' : '公開を取り消しました。このページは公開されていません');
 }
 
 // Asked first: the page leaves the public site at once, and one click does not bring it back.
