@@ -44,6 +44,13 @@ final class Plugins
      * around it (the bidi controls), C1 controls, and the line and paragraph separators.
      */
     private const SPOOF = '/[\x{0080}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{2028}\x{2029}\x{FFF9}-\x{FFFB}]/u';
+    /**
+     * Nor, anywhere (the second review of ⑤b, 低-a): any format character (Cf: zero widths, the tags that
+     * hide an ASCII text, the soft hyphen, WJ, the BOM, U+180E…), a variation selector (U+FE0F after an
+     * emoji too: the emoji is shown without it), the Mongolian ones, CGJ, the Hangul fillers and the Khmer
+     * signs that show nothing.
+     */
+    private const HIDDEN = '/[\p{Cf}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}\x{180B}-\x{180D}\x{180F}\x{034F}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{17B4}\x{17B5}]/u';
     /** A script is a file in the plugin's own folder (no folders below it), run on the pages it is for. */
     private const SCRIPT_FILE = '/^[a-z0-9][a-z0-9_-]{0,63}\.js$/D';
     /** Which pages a script goes in: those with a list of data, those with a menu that folds (plugins.md §8). */
@@ -535,6 +542,29 @@ final class Plugins
             } catch (DataError $e) {
                 return [$e->key, $e->getMessage()];
             }
+            // The labels of its types and their fields (and their translations), said before it is approved,
+            // are words of the plugin's too (the second review of ⑤b, 低-b). types.json is as it was.
+            foreach ($m['types'] as $i => $t) {
+                $words = ["types[{$i}].label" => $t['label']];
+                foreach ($t['fields'] as $j => $f) {
+                    $words["types[{$i}].fields[{$j}].label"] = $f['label'];
+                }
+                foreach ($t['i18n'] ?? [] as $lang => $w) {
+                    if (isset($w['label'])) {
+                        $words["types[{$i}].i18n.{$lang}.label"] = $w['label'];
+                    }
+                    foreach ($w['fields'] ?? [] as $name => $fw) {
+                        if (isset($fw['label'])) {
+                            $words["types[{$i}].i18n.{$lang}.fields.{$name}.label"] = $fw['label'];
+                        }
+                    }
+                }
+                foreach ($words as $at => $word) {
+                    if (is_string($word) && ($bad = self::wordsProblem($word)) !== null) {
+                        return [$at, $bad];
+                    }
+                }
+            }
         }
         if (array_key_exists('scripts', $m)) {
             $scripts = $m['scripts'];
@@ -701,15 +731,20 @@ final class Plugins
     }
 
     /**
-     * What is wrong with words a plugin shows before it is approved (SPOOF), or null: a character that
-     * turns or hides the words around it, or nothing that can be seen (spaces, zero widths, the BOM only).
+     * What is wrong with words a plugin shows before it is approved (SPOOF, HIDDEN), or null: a character
+     * that turns or hides the words around it, one that shows nothing, or no character to see at all (a
+     * letter, a digit, a punctuation mark or a symbol other than the braille blank; the second review of
+     * ⑤b, 低-a: spaces, combining marks, enclosing marks alone are none).
      */
     private static function wordsProblem(string $s): ?string
     {
         if (preg_match(self::SPOOF, $s) === 1) {
             return '書字方向を変える制御文字、改行に当たる文字、C1 制御文字は使えません';
         }
-        if (preg_match('/^[\p{Z}\p{Cf}\s]*$/uD', $s) === 1) {
+        if (preg_match(self::HIDDEN, $s) === 1) {
+            return '表示されない文字（ゼロ幅の文字・タグ文字・ソフトハイフン・異体字セレクタ・ハングルの埋め字など）は使えません';
+        }
+        if (preg_match('/[\p{L}\p{N}\p{P}\p{S}]/u', str_replace("\u{2800}", '', $s)) !== 1) {
             return '見える文字を含めてください';
         }
         return null;

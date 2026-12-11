@@ -14,7 +14,11 @@
 // time on the page and a Buffer in the tests.
 
 import { inferClassicTheme } from './classic-theme-core.mjs';
+import { previewFailed } from './preview-core.mjs';
 import { checkEntries, checkExport, LIMITS, shownName } from './wp-export-core.mjs';
+
+// The previews' frame and document, shared with the block theme's (preview-core.mjs).
+export { PREVIEW_CSP, PREVIEW_SANDBOX, previewDocument } from './preview-core.mjs';
 
 const AGAIN = '移行用プラグインでもう一度エクスポートし、作成された zip を選択してください。';
 const refuse = (code, why) => ({ ok: false, code, why });
@@ -474,39 +478,8 @@ export function skeleton(page, max = 2000) {
   return { width, height: height || Math.max(0, ...boxes.map((b) => b.y + b.h)), boxes, more };
 }
 
-/**
- * The converted preview's frame (the review of E3a, M1): sandboxed as every other preview of the editor
- * (no script runs in it; its own origin kept, so that the screen sizes it to its height), and a CSP of
- * its own first in its document: nothing is loaded but this site's own pictures (the placeholder
- * photo), and styles inline.
- */
-export const PREVIEW_SANDBOX = 'allow-same-origin';
-export const PREVIEW_CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'";
-const PREVIEW_HEAD = `<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">`;
-// The preview's own lines: the note in place of a page's body.
-const PREVIEW_CSS = '.wge-edit-raw { padding: 12px; border: 1px dashed currentColor; font: 12px ui-monospace, monospace; opacity: 0.7; } .wpi-preview-main { padding: 24px 16px; color: #6b6b6b; font: 14px/1.6 system-ui, sans-serif; text-align: center; border-block: 1px dashed #c8c8c8; margin: 0; }';
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-/** The preview's document when it could not be drawn. */
-export const PREVIEW_FAILED = `${PREVIEW_HEAD}</head><body style="font: 14px/1.6 system-ui, sans-serif; padding: 12px">プレビューを表示できませんでした。インポートしたあと、エディタで確認してください。</body></html>`;
-
-/**
- * The preview's document (its srcdoc): the CSP first in its head, then the stylesheet, the header, the
- * page's body (or the note, as text) and the footer. fragment(source) draws a source (WebGenEngine's
- * own renderer, inert); stylesheet is the renderer's.
- */
-export function previewDocument(parts, { fragment, stylesheet }) {
-  const block = (tag, cls, src) => (src === null ? '' : `<${tag} class="${cls}">\n${fragment(src)}</${tag}>`);
-  const main = parts.main !== null ? `<main class="wge-page">\n${fragment(parts.main)}</main>` : `<main class="wge-page"><p class="wpi-preview-main">${escapeHtml(parts.note)}</p></main>`;
-  return [
-    `${PREVIEW_HEAD}<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">`,
-    `<style>${stylesheet}${PREVIEW_CSS}</style></head><body>`,
-    block('header', 'wge-site-header', parts.header),
-    main,
-    block('footer', 'wge-site-footer', parts.footer),
-    '</body></html>',
-  ].join('\n');
-}
+/** The converted preview's document when it could not be drawn (the frame and document: preview-core.mjs). */
+export const PREVIEW_FAILED = previewFailed('プレビューを表示できませんでした。インポートしたあと、エディタで確認してください。');
 
 /** The kinds of layouts (classic-theme-import.md §3.7), in the order the screen lists them. */
 export const LAYOUT_KINDS = ['post', 'posts', 'page', 'front'];
