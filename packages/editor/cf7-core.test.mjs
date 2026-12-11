@@ -465,7 +465,7 @@ test('hostile input: the readers go forward once', () => {
     const t = performance.now();
     const f = one(form);
     const ms = performance.now() - t;
-    // Each takes some milliseconds here (Node 22, 15 at most); a reader that went back over the input
+    // Each takes some milliseconds here (Node 22, 20 at most); a reader that went back over the input
     // took 300 ms to seconds ("[a " and "<a" in §2.9's broken copies).
     assert.ok(ms < 300, `${form.slice(0, 12)}…: ${ms.toFixed(0)} ms`);
     if (f.source !== null) sound({ ok: true, forms: [f] });
