@@ -233,7 +233,8 @@ test('a report too large lists no page and no name: what is made, and the catego
 test('the screen says what the server says (third review, L3): インポート・エクスポート, the details after the sentence', () => {
   const html = read('./import.html');
   assert.doesNotMatch(html, /書き出/);
-  assert.match(html, /<label for="file">WordPress のエクスポートファイル（\.xml）<\/label>/);
+  // The migration plugin's zip is chosen in the same field (classic-theme-import.md E3a).
+  assert.match(html, /<label for="file">WordPress のエクスポートファイル（\.xml）、または移行用プラグインの zip<\/label>/);
   assert.doesNotMatch(fileProblem({ size: 0 }, 1000), /書き出/);
   const big = fileProblem({ size: 9 * 1024 * 1024 }, 8 * 1024 * 1024);
   assert.doesNotMatch(big, /書き出/);

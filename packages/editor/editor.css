@@ -1376,6 +1376,52 @@ body:not([data-wge-can]) .review-ask, body[data-wge-can~="publish"] .review-ask 
 .wpi-preview { display: block; width: 100%; height: 320px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .wpi-actions button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
 
+/* The migration plugin's zip (classic-theme-import.md §3.5, E3a): the check in blocks (posts and pages,
+   the theme's look on trial, the plugins' data, what to import), the measured page's outline beside the
+   converted page's preview, the report by area, and the result. */
+.trial-tag { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--warn); border-radius: 4px; color: var(--warn); font-size: 12px; font-weight: 600; line-height: 1.6; vertical-align: 1px; }
+.wpi-block { display: grid; gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.wpi-block-body { display: grid; gap: 8px; min-width: 0; }
+.wpi-block-body > *, .wpi-block > p { margin: 0; }
+.wpi-summary .problem, .wpi-summary li.problem { color: var(--danger); }
+.cti-choices { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+.cti-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.cti-choice legend { float: left; margin-right: 10px; padding: 0; color: var(--muted); font-size: 13px; line-height: 32px; }
+.cti-option { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; }
+.cti-option input { margin: 0; width: 16px; height: 16px; }
+.cti-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; align-items: start; }
+.cti-side { display: grid; gap: 4px; margin: 0; min-width: 0; }
+.cti-side figcaption { font-size: 13px; font-weight: 600; }
+.cti-old-box { position: relative; max-height: 480px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.cti-outline { position: relative; }
+.cti-box { position: absolute; overflow: hidden; padding: 0 2px; border: 1px solid rgba(95, 104, 115, 0.4); color: #3b434c; font-size: 10px; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
+.cti-box.cti-picture { border-color: #8a94a0; background: repeating-linear-gradient(45deg, #eef0f3 0 6px, #f8f9fa 6px 12px); }
+.cti-box.cti-link { border-color: rgba(11, 87, 208, 0.55); color: var(--accent); }
+.cti-box.cti-field { border-style: dashed; }
+.cti-mark { position: absolute; border: 3px solid var(--danger); border-radius: 3px; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
+.cti-none { margin: 10px; color: var(--muted); font-size: 13px; }
+.cti-frame-box { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.cti-frame { display: block; border: 0; background: #fff; transform-origin: 0 0; }
+.cti-group { display: grid; gap: 2px; }
+.cti-group-title { margin: 6px 0 0; font-size: 13px; }
+.cti-lines li { overflow-wrap: anywhere; }
+.cti-tag { display: inline-block; padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.5; }
+.cti-tag.cti-skip, .cti-tag.cti-choose { color: var(--warn); }
+.cti-place { min-height: 24px; padding: 0 8px; font-size: 12px; }
+.cti-images th:nth-child(1) { width: 50%; }
+.cti-apply { gap: 4px; }
+.cti-take { display: grid; gap: 0; padding: 4px 0; }
+.cti-take .wpi-detail { padding-left: 26px; }
+.cti-take input:disabled + * { color: var(--muted); }
+.wpi-confirm:has(input:disabled) { color: var(--muted); font-weight: 400; cursor: default; }
+a.button-link { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); text-decoration: none; color: var(--text); }
+a.button-link.primary { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+a.button-link.primary:hover { background: #0842a0; }
+.import-handed { display: grid; gap: 4px; }
+.import-handed[hidden] { display: none; }
+.import-handed h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.import-handed p { margin: 0; }
+
 /* アドレスの転送 (redirects.html, docs/design/redirects.md §5): each row the old address, where it goes
    and its state (and why) on the left; where it came from and 「削除」 on the right, in the same place in
    every row (below the rest on a phone). */

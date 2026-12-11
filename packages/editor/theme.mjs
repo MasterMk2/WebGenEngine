@@ -168,8 +168,23 @@ function render() {
 function mountImporter(readOnly) {
   importer = null;
   $('import').hidden = true;
-  import('./theme-import.mjs').then(({ mountImport }) => {
+  Promise.all([import('./theme-import.mjs'), import('./classic-handoff-core.mjs')]).then(([{ mountImport }, { HAND_KEY, handedTheme }]) => {
+    // A classic theme's values handed from 「WordPress からインポート」 (classic-theme-import.md §2.7), within the hour.
+    let handed = null;
+    try {
+      handed = readOnly ? null : handedTheme(sessionStorage.getItem(HAND_KEY), Date.now());
+    } catch {
+      handed = null;
+    }
     importer = mountImport({
+      handed,
+      letGo: () => {
+        try {
+          sessionStorage.removeItem(HAND_KEY);
+        } catch {
+          // Nothing kept to let go.
+        }
+      },
       host: $('import-body'),
       schema,
       defaults: loaded.defaults,
@@ -182,6 +197,7 @@ function mountImporter(readOnly) {
       fieldWords: (k) => fields.find((f) => f.key === k)?.label ?? k,
     });
     $('import').hidden = false;
+    if (handed !== null) $('import').open = true;
     importer.update(draft, { sending });
   }, () => {});
 }
