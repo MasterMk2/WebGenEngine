@@ -713,13 +713,27 @@ final class MysqlDb extends PDO
         }
     }
 
-    /** The server's error number of a PDOException (the driver's, else the one in its message), or 0. */
-    private static function errorNumber(\PDOException $e): int
+    /**
+     * The server's error number of what was thrown: the driver's (a PDOException's errorInfo), else
+     * the one in its words (errorNumberIn), else 0. The one way WebGenEngine takes it (the installer's
+     * check, the outages noted, an update's self-check); never the words themselves, which name the
+     * user and the host.
+     */
+    public static function errorNumber(\Throwable $e): int
     {
-        if (is_array($e->errorInfo) && is_int($e->errorInfo[1] ?? null) && $e->errorInfo[1] > 0) {
+        if ($e instanceof \PDOException && is_array($e->errorInfo) && is_int($e->errorInfo[1] ?? null) && $e->errorInfo[1] > 0) {
             return $e->errorInfo[1];
         }
-        return is_int($e->getCode()) && $e->getCode() > 0 ? $e->getCode() : (preg_match('/\[(\d{4})\]/', $e->getMessage(), $m) === 1 ? (int) $m[1] : 0);
+        return is_int($e->getCode()) && $e->getCode() > 0 ? $e->getCode() : self::errorNumberIn($e->getMessage());
+    }
+
+    /**
+     * The server's error number in a database's words as PDO gives them: "[2002]" as a connection
+     * says it, "error: 2006" as a statement does (not SQLSTATE's five characters); 0 for none.
+     */
+    public static function errorNumberIn(string $words): int
+    {
+        return preg_match('/(?:\[|error: )(\d{4})\b/', $words, $m) === 1 ? (int) $m[1] : 0;
     }
 
     /**
@@ -1242,21 +1256,39 @@ final class MysqlOutage
     public const FILE = 'database-unreachable.json';
     /** How long after the last one the screen still tells of them. */
     public const SHOWN_MS = 7 * 86_400_000;
+    /** How far after now the last may be and still be taken (the web's and cron's clocks a little apart). */
+    public const AHEAD_MS = 300_000;
 
-    /** Notes one (never throws: the answer that says so comes first); its error number. */
+    /**
+     * Notes one (never throws: the answer that says so comes first); its error number. The note is
+     * the data folder's own file: one that is a link, or becomes one while it is opened, is neither
+     * written nor read through (it could be another's file, or one the note would overwrite).
+     */
     public static function note(string $dataDir, \Throwable $e, int $nowMs): int
     {
         $code = self::code($e);
         try {
             $file = $dataDir . '/' . self::FILE;
+            if (is_link($file)) {
+                return $code;
+            }
             $handle = @fopen($file, 'c+');
             if ($handle === false) {
+                return $code;
+            }
+            // What was opened is what is there, and not through a link put in place meanwhile.
+            $opened = fstat($handle);
+            $there = @lstat($file);
+            if ($opened === false || $there === false || is_link($file) || $opened['ino'] !== $there['ino'] || $opened['dev'] !== $there['dev']) {
+                fclose($handle);
                 return $code;
             }
             if (flock($handle, LOCK_EX)) {
                 $was = json_decode((string) stream_get_contents($handle), true);
                 // Counted again from one once the last is no longer told of (a week).
-                $was = is_array($was) && is_int($was['count'] ?? null) && is_int($was['first'] ?? null) && is_int($was['last'] ?? null) && $nowMs - $was['last'] < self::SHOWN_MS ? $was : null;
+                // (and from one where what is there cannot be, as read() would not take it).
+                $was = is_array($was) && is_int($was['count'] ?? null) && is_int($was['first'] ?? null) && is_int($was['last'] ?? null) && $nowMs - $was['last'] < self::SHOWN_MS
+                    && $was['count'] >= 1 && $was['first'] <= $was['last'] && $was['last'] <= $nowMs + self::AHEAD_MS ? $was : null;
                 $now = ['first' => $was['first'] ?? $nowMs, 'last' => $nowMs, 'count' => ($was['count'] ?? 0) + 1, 'code' => $code];
                 ftruncate($handle, 0);
                 rewind($handle);
@@ -1271,23 +1303,30 @@ final class MysqlOutage
         return $code;
     }
 
-    /** @return array{first: int, last: int, count: int, code: int}|null what is noted, null for none */
-    public static function read(string $dataDir): ?array
+    /**
+     * What is noted, null for none, or for a note that cannot be: a link (never read through), or
+     * values that cannot be (a count below one, the first after the last, the last more than
+     * AHEAD_MS after $nowMs, a number below none). $nowMs: now by the caller's clock (the screen's).
+     *
+     * @return array{first: int, last: int, count: int, code: int}|null
+     */
+    public static function read(string $dataDir, ?int $nowMs = null): ?array
     {
         $file = $dataDir . '/' . self::FILE;
-        $was = is_file($file) && is_readable($file) ? json_decode((string) file_get_contents($file), true) : null;
+        $was = !is_link($file) && is_file($file) && is_readable($file) ? json_decode((string) file_get_contents($file), true) : null;
         if (!is_array($was) || !is_int($was['first'] ?? null) || !is_int($was['last'] ?? null) || !is_int($was['count'] ?? null) || !is_int($was['code'] ?? null)) {
+            return null;
+        }
+        $nowMs ??= (int) floor(microtime(true) * 1000);
+        if ($was['count'] < 1 || $was['first'] > $was['last'] || $was['last'] > $nowMs + self::AHEAD_MS || $was['code'] < 0) {
             return null;
         }
         return ['first' => $was['first'], 'last' => $was['last'], 'count' => $was['count'], 'code' => $was['code']];
     }
 
-    /** The server's error number of what was thrown (the driver's, else the one in its message), or 0. */
+    /** The server's error number of what was thrown (MysqlDb::errorNumber, the one way it is taken). */
     public static function code(\Throwable $e): int
     {
-        if ($e instanceof \PDOException && is_array($e->errorInfo) && is_int($e->errorInfo[1] ?? null) && $e->errorInfo[1] > 0) {
-            return $e->errorInfo[1];
-        }
-        return is_int($e->getCode()) && $e->getCode() > 0 ? $e->getCode() : (preg_match('/\[(\d{4})\]/', $e->getMessage(), $m) === 1 ? (int) $m[1] : 0);
+        return MysqlDb::errorNumber($e);
     }
 }
