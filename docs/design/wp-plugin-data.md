@@ -1730,15 +1730,21 @@ WordPress
 - どちらが勝つか（推奨で決定）：登録の定義が、ACF の投稿タイプの設定（`acf.json` の `has_archive`）より先。ACF の投稿タイプも `register_post_type` で登録されるので、登録の定義のほうが、そのサイトで実際に動いていた値になる
 - 核（`acf-core.mjs`）は、要約の `archive` に `false` を受けるようにした（前は文字列か `null`）。`mergeSummaries` は `??=` で合わせるので、`false` もそのまま残る。パスは核の正規表現（`/^\/[a-z0-9/_%.-]{0,200}$/i`）で読み直す
 - 日本語のスラッグの一覧：核は `known: true` の一覧として送り、サーバーの `listPath` が WGE のページのアドレスにできないので `invalid` と言う（作らない）。前の推定（`/<スラッグ>/`）と違い、元のアドレスが報告に残る。画面にはパーセントエンコードのまま出る
+- 効く範囲：ACF の区画（`acf.json` がある書き出し）だけ。ACF が無いサイト（Custom Post Type UI だけのサイトなど）では、画面は要約を使わないので、`postTypes` も使わない。そうしたサイトの投稿タイプの記事は、今までどおり「ほかの種類」として数えるだけ（wp-import.md）。ACF の無いサイトの投稿タイプをデータの種類にするかは、決めていない（主担当の判断に回す）
 
 **確かめたこと（2026-12-12）**
 
 - node（Windows の node 22.19.0）：`wp-export-core.test.mjs`（`postTypes` の受け入れ・前の版の書き出し・名前の重なり・誤った名前とラベルと真偽・一覧のパス 13 通り・201 件・配列でない件）、`acf-import-core.test.mjs`（名前と一覧の当て方、ACF の投稿タイプの一覧が残る場合、WXR に無い種類、前の版と同じ答え、核が読み直す）。`acf-core.test.mjs`・`classic-import-core.test.mjs` も合わせて 176 件、失敗 0
-- 移行用プラグイン：`packages/wp-exporter/tests/test-plugin-data.php`（WordPress を使わず、呼ぶ関数を代わりに書いた試験）を PHP 7.4.33 と 8.3.37 で 20 件、失敗 0。サブフォルダのサイト、プレーンのパーマリンク、日本語のスラッグ、別のホスト、ホームのフォルダの外、ホームそのもの、長すぎる、符号になる文字、200 件まで。`php -l` も両方の版で通した
+- 移行用プラグイン：`packages/wp-exporter/tests/test-plugin-data.php`（WordPress を使わず、呼ぶ関数を代わりに書いた試験）を PHP 7.4.33 と 8.3.37 で、投稿タイプの分 24 件、失敗 0（§10.3 の分と合わせて 38 件）
+  - サブフォルダのサイト、プレーンのパーマリンク、日本語のスラッグ、別のホスト、ホームのフォルダの外、ホームそのもの、長すぎる、符号になる文字、200 件まで
+  - `.`・`..`（符号のものも）の区切りは `null`（読み手が断る形を書かない）。UTF-8 でない名前は、その部分を除く（`site.json` ごと断られないように）
+  - `php -l` も両方の版で通した
+- サーバー：`test-wp-import.php` の part 25 に、登録の一覧のアドレス（`known: true`）7 通りを足した。日本語・`/blog/`・`/blog/news/`・`/media/`（ほかに使う場所）・5 段・`..` は `invalid`、`/shop/staff_list/` は作る
 - `run-wp.sh`（実物の WordPress での通し）には、この試験をつないでいない。別の担当が同じ時期に `run-wp.sh` を作り直しているため
 - 実物の WordPress 7.2（手元の `wordpress:php8.3-apache` と `mariadb:11`、別の名前のコンテナで 1 回だけ。WP-CLI の `eval-file`。Git の外の使い捨てのスクリプト）で `post_types()` を呼んだ（§10.3 の作業のあと）
   - `/%postname%/` のとき：`product` は `/product/`、`has_archive` が `events` の型は `/events/`、日本語のスラッグは `/%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B/`、一覧の無い型は `null`。公開でない型は入らない。名前の文字参照は解けた
   - プレーンのパーマリンクのとき：一覧はどれも `null`
+  - その状態で `WGE_Exporter::json(WGE_Exporter_Site::site([]))` を書き出し、WGE の読み手（`wp-export-core.mjs` の `readFile('site/site.json', …)`）に通した。断られず、`postTypes` が上のとおり読めた
   - 分かったこと：管理画面の外でパーマリンクがプレーンのときに登録された型は、`rewrite` が配列にならず、一覧のアドレスは `?post_type=` になる（WordPress の `register_post_type` の決まり）。書き出しは管理画面の中で動くので、ふつうは起きない
 
 ### 10.2 SEO SIMPLE PACK（推奨 2）
@@ -1787,7 +1793,7 @@ WordPress
 
 **確かめたこと（2026-12-12）**
 
-- 移行用プラグイン：`packages/wp-exporter/tests/test-plugin-data.php` に足し、PHP 7.4.33 と 8.3.37 で 34 件、失敗 0。REST API の答えは試験の中で作った（All in One SEO そのものではない）
+- 移行用プラグイン：`packages/wp-exporter/tests/test-plugin-data.php` に 14 件を足し、PHP 7.4.33 と 8.3.37 で全体 38 件、失敗 0。REST API の答えと一時のフォルダ（Job）は試験の中で作った代役（All in One SEO そのものではない）
   - 独自のタイトルがある件・無い件、`robots` の `noindex`（語の一部は数えない）、http(s) でない・空白のある・長すぎる `canonical`
   - 欄の無い版・REST のエラー・例外・経路の無い件を読めないものとして数える
   - 10,000 バイトで文字の途中で切らない
@@ -1797,6 +1803,7 @@ WordPress
   - 欄が無いときは読めない件になる
   - 欄があるときは、公開・下書き・非公開の固定ページの値を管理者として読める。下書きの `noindex` を読む
   - `_fields` のため本文のフィルター（`the_content`）は一度も呼ばれない
+  - 実物の一時のフォルダ（`WGE_Exporter_Job::create`）で `write_aioseo` を最後まで回した。`plugins/aioseo.json`（6 件、`unread` 0）ができ、途中のファイルは消えた。その JSON を、画面の読み手（`readFile('plugins/aioseo.json', …)`）とサーバーの `WpImport::readAioseo`（PHP 8.3）に通し、どちらも断らずに 6 件を読んだ
 - `e2e.py`（`run-wp.sh` の通し）の「プラグインのデータ」の期待に `aioseo: False` を足した（`check-export.mjs` が `PLUGINS` の全部を真偽で出すため）。`run-wp.sh` そのものは回していない
 
 **確かめていないこと**

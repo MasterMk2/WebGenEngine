@@ -235,6 +235,13 @@ check( '/a/b/' === WGE_Exporter_Site::archive_path( 'https://EXAMPLE.com/shop/a/
 check( '/%3Cb%3E/%22q%22/%7E/' === WGE_Exporter_Site::archive_path( 'https://example.com/shop/<b>/"q"/~/', $home ), 'every other character percent-encoded (no markup, no quote)' );
 $path = WGE_Exporter_Site::archive_path( 'https://example.com/shop/a%2Fb/', $home );
 check( '/a%2Fb/' === $path, 'an encoded "/" stays one segment: ' . $path );
+foreach ( array( 'https://example.com/shop/a/../b/', 'https://example.com/shop/./a/', 'https://example.com/shop/a/%2E%2E/' ) as $link ) {
+	check( null === WGE_Exporter_Site::archive_path( $link, $home ), 'a segment "." or ".." (as WGE refuses it): ' . $link );
+}
+// A label not in UTF-8 is written without what is not (site.json stays JSON WGE reads).
+$GLOBALS['wge_test']['types'] = array( 'product' => type( "商品\xff\xfe", false ) );
+$bad = WGE_Exporter_Site::post_types();
+check( in_array( $bad[0]['label'], array( '商品', '' ), true ) && false !== json_encode( $bad ), 'a label not in UTF-8: what is not dropped (or none, as iconv gives it): ' . bin2hex( $bad[0]['label'] ) );
 
 // POST_TYPES at most.
 $GLOBALS['wge_test']['types'] = array();

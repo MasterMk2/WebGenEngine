@@ -642,9 +642,9 @@ classic-theme-import.md §7 の D0・D1・T5。ブランチ `feat/wp-import-link
   - 報告の `aioseo`・`ssp` の数。説明文の `%` を Yoast の変数として読まない
   - `yoast.json` と両方を送ると Yoast が先になる
   - 誤った形 9 通りと、http(s) でない・空白や制御文字を含む・長すぎる `canonical` 11 通りを 422 で断る。断りの文は「。」で終わる
-  - 20,001 件を断る。画面の上限を超える大きさ（128M の別の PHP）で 413 になり、`--aioseo` を言う
+  - 小さな件で 20,001 件を 422（「20000 件まで」）で断り、20,000 件は受ける。画面の上限を超える大きさ（128M の別の PHP）で 413 になり、`--aioseo` を言う
   - コマンドラインの `--aioseo`（`--yoast` と一緒・順不同。All in One SEO のデータでないファイルは断る）
-  - 全体で 590 件、失敗 0（part 3・part 20・part 29 も通る）
+  - 全体で 598 件、失敗 0（part 3・part 20・part 29 も通る。part 25 に、登録の投稿タイプの一覧のアドレス 7 通りを足した。wp-plugin-data.md §10.1）
 - node（Windows の node 22.19.0）
   - `wp-export-core.test.mjs`：`aioseo.json` の受け入れと、断る形 16 通り
   - `classic-import-core.test.mjs`：送るときに足す・数える・無ければ足さない、事前チェックの行、413 の文

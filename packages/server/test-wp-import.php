@@ -2432,6 +2432,12 @@ $many25 = array_map(static fn (int $i): string => $wp(1000 + $i, 'staff', '', ['
 [$dbG25, $apiG25, $impG25] = $acfSite25('acf-many', $shared25['declaration']);
 [$s, $listed25] = $impG25->handle('POST', '/api/import', $send25($export25($many25), true, ['types' => [array_replace($acf25['types'][3], ['archive' => ['path' => '/日本語/', 'known' => false]])]] + $staff25), 'chief');
 check($s === 200 && ($listed25['report']['acf']['types'][0]['archive']['state'] ?? null) === 'invalid' && count($listed25['report']['acf']['entries'] ?? []) === 200 && ($listed25['report']['acf']['entriesTrimmed'] ?? false) === true && ($listed25['report']['acf']['counts']['create'] ?? null) === 201, 'a list\'s address of no page\'s form: none made, said; 201 things: 200 listed, all counted: ' . json_encode([$s, $listed25['report']['acf']['types'][0]['archive'] ?? null, $listed25['report']['acf']['counts']['create'] ?? null]));
+// The lists' addresses the export's registered post types give (wp-plugin-data.md §10.1: known, of
+// several segments, percent-encoded): only those of a page's form, not in the places kept for others.
+foreach (['/%E3%81%8A%E7%9F%A5%E3%82%89%E3%81%9B/' => 'invalid', '/blog/' => 'invalid', '/blog/news/' => 'invalid', '/media/' => 'invalid', '/a/b/c/d/e/' => 'invalid', '/../staff/' => 'invalid', '/shop/staff_list/' => 'create'] as $path => $state) {
+    [$s, $listed25] = $impG25->handle('POST', '/api/import', $send25($export25([$wp(1500, 'staff', '', ['name' => 'one'])]), true, ['types' => [array_replace($acf25['types'][3], ['archive' => ['path' => $path, 'known' => true]])]] + $staff25), 'chief');
+    check($s === 200 && ($listed25['report']['acf']['types'][0]['archive']['state'] ?? null) === $state, "a registered post type's list at {$path}: {$state} (" . json_encode($listed25['report']['acf']['types'][0]['archive'] ?? $listed25) . ')');
+}
 [$dbG25, $apiG25, $impG25] = [null, null, null];
 
 // One record a guid, the lists' pages' too (the review of D3b, 2026-12-12): a list's page is remembered
@@ -2812,8 +2818,12 @@ foreach (['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', '//e
     check($status === 422 && ($reply['code'] ?? null) === 'aioseo' && str_contains($reply['message'] ?? '', 'posts[0].canonical'), 'a canonical address that is not http(s) is refused: ' . json_encode($canonical) . " {$status}");
 }
 check(array_filter($said30, static fn (string $m): bool => !str_ends_with($m, '。')) === [], 'each refusal ends with 「。」');
-[$status] = $imp30c->handle('POST', '/api/import', $send30(['posts' => array_map(static fn (int $i): array => ['id' => $i] + $post30, range(1, WpImport::MAX_LINKS + 1))] + $aioseo30), 'chief');
-check($status === 422 || $status === 413, 'more posts than the table of addresses may have: refused (' . $status . ')');
+// Small posts, so that it is their number that is refused, not their size.
+$small30 = static fn (int $n): array => ['posts' => array_map(static fn (int $i): array => ['id' => $i, 'type' => '', 'title' => '', 'description' => '', 'noindex' => false, 'canonical' => ''], range(1, $n))] + $aioseo30;
+[$status, $reply] = $imp30c->handle('POST', '/api/import', $send30($small30(WpImport::MAX_LINKS + 1)), 'chief');
+check($status === 422 && str_contains($reply['message'] ?? '', 'posts（' . WpImport::MAX_LINKS . ' 件まで）'), 'more posts than the table of addresses may have: refused, saying how many (' . $status . ' ' . ($reply['message'] ?? '') . ')');
+[$status] = $imp30c->handle('POST', '/api/import', $send30($small30(WpImport::MAX_LINKS)), 'chief');
+check($status === 200, 'as many as it may have: taken (' . $status . ')');
 [$db30c, $api30c, $imp30c] = [null, null, null];
 // Counted with the file against the screen's limit, as Yoast's (extraBytes): too large together is 413, naming --aioseo.
 [$code30, $out30] = $isolated('$big = ["version" => 1, "plugin" => "4.9.8", "unread" => 0, "posts" => array_map(static fn (int $i): array => ["id" => $i, "type" => "post", "title" => str_repeat("あ", 3000), "description" => str_repeat("い", 3000), "noindex" => false, "canonical" => ""], range(1, 500))];'

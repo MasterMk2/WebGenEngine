@@ -561,7 +561,7 @@ final class WpImport
         // All in One SEO's title for search results (§12.7), as it wrote it out: the same as Yoast SEO's.
         'aioseo-title' => 'All in One SEO で、検索結果用のタイトルが別に設定されていました。WebGenEngine にはこの設定が無いため、ページのタイトルは WordPress のタイトルのままです。必要ならタイトルを変更してください。',
         // Two SEO plugins with a description of the page (§12.6): the one not used, said.
-        'seo-other' => 'ほかの SEO プラグインにも説明文がありましたが、使っていません（優先する順は、Yoast SEO・All in One SEO・SEO SIMPLE PACK）。必要なら説明文を変更してください。',
+        'seo-other' => 'ほかの SEO プラグインにも説明文がありましたが、使っていません（使う順は、移行用プラグインが書き出した Yoast SEO・All in One SEO の値、次に記事に保存されていた Yoast SEO・SEO SIMPLE PACK の値）。必要なら説明文を変更してください。',
         'date-missing' => 'WordPress に日付が無かったため、インポートした日にしました。',
         'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます。',
         'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます。',

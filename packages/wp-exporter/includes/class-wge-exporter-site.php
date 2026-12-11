@@ -231,7 +231,7 @@ class WGE_Exporter_Site {
 				continue;
 			}
 			$label = isset( $type->labels->name ) && is_string( $type->labels->name ) && '' !== $type->labels->name ? $type->labels->name : ( isset( $type->label ) ? (string) $type->label : '' );
-			$label = html_entity_decode( $label, ENT_QUOTES, 'UTF-8' );
+			$label = (string) wp_check_invalid_utf8( html_entity_decode( $label, ENT_QUOTES, 'UTF-8' ), true );
 			$out[] = array(
 				'name'       => $name,
 				'label'      => strlen( $label ) > 1000 ? '' : $label,
@@ -245,7 +245,8 @@ class WGE_Exporter_Site {
 	/**
 	 * A list's address as a path from the home address's ("/product/"), its segments percent-encoded
 	 * (a Japanese slug is read by WGE as what it is: not a page's path, said), or null when it is not one
-	 * (another host, a query, longer than 200 characters).
+	 * (another host, a query, a segment "." or "..", longer than 200 characters): what WGE's check of
+	 * site.json would refuse is never written.
 	 *
 	 * @param mixed  $link The list's address (get_post_type_archive_link).
 	 * @param string $home The home address's path, ending with "/".
@@ -266,8 +267,12 @@ class WGE_Exporter_Site {
 		}
 		$segments = array();
 		foreach ( explode( '/', substr( $path, strlen( $home ) ) ) as $segment ) {
+			$segment = rawurldecode( $segment );
+			if ( '.' === $segment || '..' === $segment ) {
+				return null;
+			}
 			if ( '' !== $segment ) {
-				$segments[] = str_replace( '~', '%7E', rawurlencode( rawurldecode( $segment ) ) );
+				$segments[] = str_replace( '~', '%7E', rawurlencode( $segment ) );
 			}
 		}
 		$out = '/' . implode( '/', $segments ) . ( array() === $segments ? '' : '/' );
