@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { declarationOf, importData } from './acf-core.mjs';
 import {
   acfBytes, acfData, acfEmpty, acfOf, acfPlan, acfReports, acfSummary, archiveWords, chooseField, chooseKind, chooseTable, chooseType, dataMade, entryNotes, entryWords,
-  factWords, fieldRows, fileWants, limitLines, nameWords, newChoices, otherLines, probeData, saveTypes, summariesOf, tableRows, typeLines, typesThere, typesToSave,
+  factWords, fieldRows, fileWants, limitLines, nameWords, newChoices, otherLines, probeData, savedWhy, saveTypes, summariesOf, tableRows, typeLines, typesThere, typesToSave,
   withoutDataTypes, withoutNew,
 } from './acf-import-core.mjs';
 import { tooLargeOf, wxrBody, wxrSends } from './classic-import-core.mjs';
@@ -233,6 +233,24 @@ test('names read keep nothing that turns or hides the words, nor the screens\' b
   assert.equal(entryWords({ title: '\u{202E}靴「', action: 'skip', message: '\u{2066}作成できません。' }), '「靴『」：作成できません。');
   assert.deepEqual(entryNotes({ notes: [{ label: '価格\u{200F}', message: '整数ではないため、空にしました。' }, 'x'] }), ['項目「価格」：整数ではないため、空にしました。']);
   assert.equal(nameWords('\u{200B}'), '（名前なし）');
+});
+
+test('the section\'s words are the screens\' (wording.md): the core\'s sentences and the screen\'s strings', () => {
+  const plan = acfPlan(GROUPS, summariesOf(REPORTS), SITE, newChoices());
+  const sentences = [
+    ...['create', 'exists', 'taken', 'invalid', 'too-big-file'].flatMap((state) => [archiveWords({ path: '/p/', state }), archiveWords({ path: '/p/', state }, true)]),
+    factWords({ state: 'ok', create: 1, exists: 1, skip: 1 }), factWords({ state: 'ok', create: 0, exists: 0, skip: 0 }),
+    typesThere({ ok: true, problem: 'x' }).why, typesThere({ ok: false, reason: 'not-a-site' }).why, typesThere({ ok: false }).why,
+    savedWhy('データの種類がほかの人によって変更されました'), acfSummary(plan, SITE, GROUPS), acfSummary(acfPlan({ groups: [] }, [], SITE, newChoices()), SITE, { groups: [] }),
+    entryWords({ title: 't', action: 'exists' }), entryWords({ title: 't', action: 'skip' }), ...entryNotes({ notes: [{ label: 'l', code: 'cut' }, { label: 'l', code: 'x' }] }),
+  ];
+  // The screen's own strings (acf-import.mjs: it reads the session, so its words are read as text).
+  const screen = [...read('./acf-import.mjs').matchAll(/'([^']*[ぁ-んァ-ヶ一-龠][^']*)'|`([^`]*[ぁ-んァ-ヶ一-龠][^`]*)`/gu)].map((m) => m[1] ?? m[2]);
+  assert.ok(screen.length > 20);
+  for (const s of [...sentences, ...screen]) {
+    for (const old of ['足す', '足し', '外す', '外し', '外せ', '下見', '取り込', '書き出', '書き直', '名札', '確かめ', '断ら', '題名', '中身', '打っ', '出ません', '出ます']) assert.ok(!s.includes(old), `${old}: ${s}`);
+  }
+  for (const s of sentences) assert.ok(s.endsWith('。'), s);
 });
 
 test('the posts\' tables: the notes the server says have labels; a picture of ACF\'s is listed by its field', () => {

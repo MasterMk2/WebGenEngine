@@ -7,7 +7,7 @@
 // Every word read from the export (a post type's, a group's, a field's name, a title) is the old site's:
 // the screen shows it as text only, and through plainLabel (names) or plainWords (sentences).
 
-import { choiceKey, declarationOf, importData, markWords, mergeSummaries, planOf } from './acf-core.mjs';
+import { choiceKey, declarationOf, importData, markWords, mergeSummaries, NOTE_WORDS, planOf } from './acf-core.mjs';
 import { plainLabel, plainWords } from './classic-theme-core.mjs';
 import { refusalWords } from './import-core.mjs';
 import { KIND_WORDS } from './types-core.mjs';
@@ -198,7 +198,7 @@ const ELSEWHERE = /^acf-(personal-|kept$)/;
  * own): the fields past 30 not chosen, its id taken, past 20 types. Under its check box, since a choice
  * undone by a limit is said there.
  */
-export const typeLines = (plan, cpt) => plan.report.filter((r) => r.type === cpt && r.key === undefined && !ELSEWHERE.test(r.code) && r.code !== 'acf-not-candidate' && r.code !== 'acf-no-items').map((r) => r.text);
+export const typeLines = (plan, cpt) => plan.report.filter((r) => r.type === cpt && r.key === undefined && !ELSEWHERE.test(r.code) && !['acf-not-candidate', 'acf-no-items', 'acf-choices-limit'].includes(r.code)).map((r) => r.text);
 
 /** The report's lines on the whole: past the choices' limit (a choice undone, said at the top). */
 export const limitLines = (plan) => plan.report.filter((r) => r.code === 'acf-choices-limit').map((r) => r.text);
@@ -308,6 +308,12 @@ export async function saveTypes(state, call) {
 }
 
 /**
+ * The result's line when the new types could not be saved: why (the server's words), and what to do
+ * next: the data types' screen, then the zip again (the posts and pages made are not made again).
+ */
+export const savedWhy = (why) => `データの種類を保存できなかったため、新しいデータの種類のデータは作成していません：${sentence(why).replace(/[。.]?$/u, '。')}「データの種類」の画面で確認してから、もう一度 zip を選択してインポートしてください（インポート済みの記事とページは作成しません）。`;
+
+/**
  * The "acf" sent when the declaration could not be saved: without the new types (the server would not
  * make their items: import-types), the types kept and the tables as they were. Null when nothing is left.
  */
@@ -325,4 +331,4 @@ export function entryWords(e) {
 }
 
 /** An item's notes, one line each (「項目「価格」：整数ではないため、空にしました。」). */
-export const entryNotes = (e) => (Array.isArray(e.notes) ? e.notes : []).filter(isObject).map((x) => `項目「${nameWords(x.label, str(x.field) || '項目')}」：${sentence(x.message)}`);
+export const entryNotes = (e) => (Array.isArray(e.notes) ? e.notes : []).filter(isObject).map((x) => `項目「${nameWords(x.label, str(x.field) || '項目')}」：${sentence(x.message) || (Object.hasOwn(NOTE_WORDS, str(x.code)) ? NOTE_WORDS[x.code] : '値を移せませんでした。')}`);

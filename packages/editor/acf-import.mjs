@@ -9,9 +9,12 @@
 import { h, text } from './admin-dom.mjs';
 import {
   acfReports, acfSummary, archiveWords, chooseField, chooseKind, chooseTable, chooseType, entryNotes, entryWords, factWords, fieldRows, kindWords, limitLines,
-  markLines, nameWords, otherLines, saveTypes, sentence, tableRows, typeLines, typesThere,
+  markLines, nameWords, otherLines, savedWhy, saveTypes, sentence, tableRows, typeLines, typesThere,
 } from './acf-import-core.mjs';
 import { call } from './session.mjs';
+
+// What the section says of when and how its things are made (the words checked by the tests: wording.md).
+export const SECTION_HINT = 'データの種類とデータ、記事・固定ページの表は、「記事とページ」をインポートするときに作成します。データは下書きです。データの種類はインポートの前に保存します（保存すると公開中のページが更新されますが、見た目は変わりません。データは、ページにデータの一覧を置くまで公開ページに表示されません）。';
 
 /** The site's data types (GET /api/types), read before the section is drawn (and again before they are saved: saveTypes). */
 export const readTypes = async () => typesThere(await call('/types'));
@@ -25,7 +28,7 @@ export function checkNodes(state, change) {
   const { plan, site, facts } = state;
   const out = [text('h4', 'wpi-sub', 'カスタムフィールド（ACF）')];
   out.push(text('p', 'posts-hint', acfSummary(plan, site, state.acf)));
-  out.push(text('p', 'posts-hint', 'データの種類とデータ、記事・固定ページの表は、「記事とページ」をインポートするときに作成します。データは下書きです。データの種類はインポートの前に保存します（保存すると公開中のページが書き直されますが、見た目は変わりません。データは、ページにデータの一覧を置くまで公開ページに出ません）。'));
+  out.push(text('p', 'posts-hint', SECTION_HINT));
   if (!site.ok) out.push(text('p', 'posts-status warn', facts?.refused?.message ? sentence(facts.refused.message) : site.why));
   else if (facts?.refused?.message) out.push(text('p', 'posts-status warn', sentence(facts.refused.message)));
   if (state.factsWhy) out.push(text('p', 'posts-status warn', `データの件数を事前チェックできませんでした：${state.factsWhy}`));
@@ -112,7 +115,7 @@ function fieldsNodes(state, type, i, change) {
       h('td', { 'data-label': '使う' }, h('label', { class: 'acf-use' }, use)),
       h('td', { 'data-label': 'WordPress の項目', text: nameWords(r.label) }),
       h('td', { 'data-label': '入力形式' }, kind),
-      h('td', { 'data-label': '注意', text: r.locked ? 'データのタイトルです（外せません）。' : r.notes.map(sentence).join('') })));
+      h('td', { 'data-label': '注意', text: r.locked ? 'データのタイトルです。いつも使います。' : r.notes.map(sentence).join('') })));
   });
   const did = `acf-fields-${i}`;
   return h('details', { class: 'wpi-more acf-fields', id: did, open: state.open.has(did), ontoggle: (e) => (e.target.open ? state.open.add(did) : state.open.delete(did)) },
@@ -147,7 +150,7 @@ export function resultNodes(done, reports) {
   const all = acfReports(reports);
   const lines = [];
   if (done.added.length > 0) lines.push(text('li', '', `データの種類 ${done.added.map((l) => `「${nameWords(l)}」`).join('')}を保存しました。`));
-  if (done.why) lines.push(h('li', { class: 'problem', text: `データの種類を保存できなかったため、新しいデータの種類のデータは作成していません：${sentence(done.why)}` }));
+  if (done.why) lines.push(h('li', { class: 'problem', text: savedWhy(done.why) }));
   if (all.refused?.message) lines.push(h('li', { class: 'problem', text: sentence(all.refused.message) }));
   for (const [, t] of all.types) {
     if (t.state === 'refused') {
