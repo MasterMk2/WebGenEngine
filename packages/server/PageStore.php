@@ -100,8 +100,10 @@ final class PageStore
             $lastSource = $this->value('SELECT source FROM versions WHERE page = ? ORDER BY id DESC LIMIT 1');
             if (($lastAuto === null || $at - (int) $lastAuto >= $this->checkpointEvery) && $source !== $lastSource) {
                 $this->addVersion('auto', $at, $revision, $source, null);
+                // The LIMIT in a table of its own, and a number in the text: MySQL takes neither a
+                // LIMIT in an IN nor a quoted one (docs/design/mysql.md §1.3).
                 $this->run("DELETE FROM versions WHERE page = ? AND kind = 'auto' AND id NOT IN
-                    (SELECT id FROM versions WHERE page = ? AND kind = 'auto' ORDER BY id DESC LIMIT ?)", [$this->pageId, $this->pageId, $this->keepAuto]);
+                    (SELECT id FROM (SELECT id FROM versions WHERE page = ? AND kind = 'auto' ORDER BY id DESC LIMIT " . $this->keepAuto . ') AS keep)', [$this->pageId, $this->pageId]);
             }
             return ['ok' => true, 'revision' => $revision, 'savedAt' => $at] + $this->state($this->page());
         });
