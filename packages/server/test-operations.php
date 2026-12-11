@@ -472,8 +472,6 @@ check($status === 200, 'once cancelled, a draft\'s title is the writer\'s again'
 $entryData = $tmp . '/entry-data';
 $run = static function (string $entry, array $args, array $env = []) use ($entryData): array {
     $inherited = array_diff_key(getenv(), ['WGE_ORIGIN' => 1, 'WGE_SITE_NAME' => 1, 'WGE_BLOG_TITLE' => 1, 'WGE_SITE_DIR' => 1, 'WGE_SITE_URL' => 1, 'WGE_TIME_ZONE' => 1]);
-    // On MySQL without the day's backup: a backup is a copy of SQLite's file, MySQL's form still to come (mysql.md §6, 6).
-    $env += TestDb::onMysql() ? ['WGE_BACKUPS' => '0'] : [];
     $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', ...TestDb::entryArgs($env['WGE_DATA'] ?? $entryData), __DIR__ . '/' . $entry, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + ['WGE_DATA' => $entryData] + $inherited);
     fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]);
@@ -502,10 +500,10 @@ if (TestDb::sqliteOnly('trusted-front.php, whose data is SQLite\'s (mysql.md §3
     [$code, , $err] = $run('trusted-front.php', ['--cron']);
     check($code === 1 && str_contains($err, 'WGE_SVC_KEY_FILE'), 'and, as --rebuild, refuses without the key');
 }
-if (TestDb::sqliteOnly('a backup and its restore (a copy of SQLite\'s file; mysql.md §6, 6)')) {
-    $taken = array_values(array_filter(scandir($entryData . '/backups') ?: [], static fn (string $n): bool => preg_match('/^' . Backups::ID . '$/D', $n) === 1));
-    check(count($taken) === 1 && str_ends_with($taken[0], '-auto'), 'the first run took the day\'s backup, the next ones the same day did not: ' . json_encode($taken));
-}
+// On MySQL too: the day's backup there is the tables' rows (mysql.md §4.2).
+$taken = array_values(array_filter(scandir($entryData . '/backups') ?: [], static fn (string $n): bool => preg_match('/^' . Backups::ID . '$/D', $n) === 1));
+check(count($taken) === 1 && str_ends_with($taken[0], '-auto'), 'the first run took the day\'s backup, the next ones the same day did not: ' . json_encode($taken));
+check(TestDb::onMysql() === is_file($entryData . '/backups/' . ($taken[0] ?? '-') . '/tables/pages.jsonl'), 'as SQLite\'s file on SQLite, as the rows on MySQL');
 [$code] = $run('standalone-entry.php', ['--cron'], ['WGE_BACKUPS' => '0', 'WGE_DATA' => $entryData . '-off']);
 check($code === 0 && !is_dir($entryData . '-off/backups'), 'WGE_BACKUPS=0: cron takes none');
 $edb = null;

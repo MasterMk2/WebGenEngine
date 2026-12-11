@@ -1428,8 +1428,7 @@ file_put_contents($ssEntry . '/site.json', json_encode(['blogTitle' => '画面�
 check($code === 0 && str_contains((string) @file_get_contents($ssEntry . '/site/index.html'), '画面のブログ'), '--rebuild writes the blog the screen chose (its contents page): ' . $out);
 [$code, $out] = $runIn(['--rebuild'], ['WGE_BLOG_TITLE' => '運営者のブログ']);
 check($code === 0 && str_contains((string) file_get_contents($ssEntry . '/site/index.html'), '運営者のブログ'), 'what the environment says comes first');
-// (On MySQL without the day's backup: a backup is a copy of SQLite's file, MySQL's form is still to come, mysql.md §6, 6.)
-[$code] = $runIn(['--cron'], TestDb::onMysql() ? ['WGE_BACKUPS' => '0'] : []);
+[$code] = $runIn(['--cron']);
 check($code === 0, '--cron runs with it');
 file_put_contents($ssEntry . '/site.json', '{"blogTitle":');
 [$code, , $err] = $runIn(['--rebuild']);
