@@ -1,7 +1,8 @@
 <?php
 // Tests for the MySQL layer (MysqlDb.php; docs/design/mysql.md §2, §3, §6 PR 4):
 //   1  SQLite does not go through it: Db::open gives a plain PDO, as before
-//   2  settings.php's database: what is refused and why, never saying its password
+//   2  settings.php's database: what is refused and why, never saying its password; the entry
+//      refuses one written right too (Db::NOT_YET) until the table catalog is in (mysql.md §2.4)
 //   3  the reading, as strings: the tables' names prefixed where they stand as tables (not "terms"
 //      the column, not in strings), sqlite_master as the ledger, INSERT OR IGNORE and OR REPLACE,
 //      ON CONFLICT … DO UPDATE, RELEASE, the PRAGMAs, what is refused (ATTACH, DROP, …); and every
@@ -13,8 +14,10 @@
 //      and noted in the ledger; a page saved, published and its autosaves pruned through PageStore;
 //      keys, order and counts the same as SQLite's (the same statements run on both); a write
 //      outside a transaction waits for another's lock; a second transaction refused; a table made
-//      inside a transaction (on a second connection) taken back from the ledger by its rollback;
-//      a column added; an index on a long text column; one live edition
+//      inside a transaction (on a second connection) taken back from the ledger by its rollback
+//      (MariaDB; on MySQL 8 the known limit 1205, told); a table made inside a transaction that had
+//      read, read in it (1412 on all four, the known limit, told); a column added; an index on a
+//      long text column; one live edition
 // Usage: php packages/server/test-db.php [--sql]
 //   --sql prints the tables as MySQL makes them (prefix wge_, MariaDB's collation), for a server's
 //   client; nothing is tested.
@@ -47,6 +50,16 @@ function check(bool $ok, string $what): void
     } else {
         $failures[] = $what;
     }
+}
+
+function removeTree(string $dir): void
+{
+    foreach (scandir($dir) ?: [] as $name) {
+        if ($name !== '.' && $name !== '..') {
+            is_dir("{$dir}/{$name}") && !is_link("{$dir}/{$name}") ? removeTree("{$dir}/{$name}") : unlink("{$dir}/{$name}");
+        }
+    }
+    rmdir($dir);
 }
 
 /** The message of what $run throws, or null when it throws nothing. */
@@ -155,6 +168,21 @@ foreach ([
     check(is_string($problem) && str_starts_with($problem, 'settings.php: database') && !str_contains($problem, 'change-me'), "refused, saying why and not the password: {$what} (" . ($problem ?? 'taken') . ')');
 }
 check(str_contains((string) thrown(static fn () => Db::open($tmp, ['driver' => 'mysql'] + $good + ['x' => 1])), 'does not know'), 'Db::open refuses settings refused');
+// The entry refuses MySQL's settings written right too (Db::NOT_YET), before anything is made: on
+// MySQL 8, a table cannot be made while a transaction writes the table it refers to (1205), and on
+// both a table made inside a transaction cannot be read in it (1412; part 5, mysql.md §2.4). Until
+// the table catalog makes every table outside any transaction (§6, 3), this must hold.
+$kit = $tmp . '-kit';
+mkdir($kit . '/site', 0777, true);
+file_put_contents($kit . '/settings.php', "<?php\nreturn ['siteDir' => __DIR__ . '/site', 'data' => 'data', 'database' => " . var_export($good, true) . "];\n");
+$entry = 'define("WGE_HOME", ' . var_export($kit, true) . '); require ' . var_export(__DIR__ . '/standalone-entry.php', true) . ';';
+$proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-r', $entry, '--', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
+fclose($pipes[0]);
+stream_get_contents($pipes[1]);
+$said = (string) stream_get_contents($pipes[2]);
+$code = proc_close($proc);
+check($code === 1 && str_contains($said, Db::NOT_YET) && !str_contains($said, 'change-me') && !is_dir($kit . '/data'), 'the entry refuses MySQL\'s settings written right, until the table catalog is in (Db::NOT_YET), making nothing: ' . trim($said));
+removeTree($kit);
 
 // ------------------------------------------------- part 3: the reading, as strings
 
@@ -401,12 +429,22 @@ if (!is_string($given) || $given === '') {
     $db->exec('COMMIT');
     check($other->exec("INSERT INTO t_keys (k, v) VALUES ('w', 'w')") === 1, 'after the commit, the write goes through');
 
-    // A table made inside a transaction: on a second connection, noted in the transaction.
+    // A table made inside a transaction: on a second connection, noted in the transaction. MariaDB
+    // makes it. MySQL 8 does not (known, mysql.md §2.4 and §8.6): no table referring to one that a
+    // transaction is writing can be made on another connection until that transaction ends (1205);
+    // the table catalog (§6, 3) makes every table outside any transaction, and until then the entry
+    // refuses MySQL (part 2).
+    $mariaDb = str_contains(strtolower($db->server()), 'mariadb');
     $hasChild = static fn (PDO $on): int => (int) $on->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 't_child'")->fetchColumn();
     $db->exec('BEGIN IMMEDIATE');
     $db->exec("UPDATE pages SET draft_saved_at = draft_saved_at WHERE id = 'top'");
     $madeIn = thrown(static fn () => $db->exec('CREATE TABLE IF NOT EXISTS t_child (id INTEGER PRIMARY KEY, page TEXT NOT NULL REFERENCES pages(id))'));
-    check($madeIn === null, 'a table referring to pages made inside a transaction that wrote pages (a second connection): ' . ($madeIn ?? 'made'));
+    if ($mariaDb) {
+        check($madeIn === null, 'MariaDB: a table referring to pages made inside a transaction that wrote pages (a second connection): ' . ($madeIn ?? 'made'));
+    } else {
+        check($madeIn === null || str_contains($madeIn, '1205'), 'MySQL: a table referring to pages, inside a transaction that wrote pages, made or waits (1205, the known limit): ' . ($madeIn ?? 'made'));
+        $info[] = 'MySQL, known limit until the table catalog (mysql.md §2.4): a table referring to pages made inside a transaction that wrote pages (a second connection): ' . ($madeIn ?? 'made, the limit did not show');
+    }
     if ($madeIn === null) {
         $db->exec("INSERT INTO t_child (page) VALUES ('top')");
         check($hasChild($db) === 1, 'inside the transaction, the table is there');
@@ -418,16 +456,17 @@ if (!is_string($given) || $given === '') {
     } else {
         $db->exec('ROLLBACK');
     }
-    // Known to fail on InnoDB, told here rather than tested: a table made inside a transaction that
-    // has read already (its snapshot is older than the table) cannot be read in it (error 1412). The
-    // code does so once (Reviews::request); making every table when the database is first opened
-    // (mysql.md §2.4, with the table catalog, §6 3) takes this away.
+    // Known on InnoDB, MySQL and MariaDB alike (CI, 2026-12-12: MariaDB 10.5, 10.11, MySQL 8.0, 8.4):
+    // a table made inside a transaction that has read already (its snapshot is older than the table)
+    // cannot be read in it (1412). The code does so once (Reviews::request); the table catalog (§6, 3)
+    // takes it away. Told, and held to be that error or a read.
     $db->exec('BEGIN IMMEDIATE');
     $db->query("SELECT COUNT(*) FROM pages WHERE id = 'top'")->fetchColumn();
     $db->exec('CREATE TABLE IF NOT EXISTS t_late (id INTEGER PRIMARY KEY, note TEXT)');
     $late = thrown(static fn () => $db->query('SELECT COUNT(*) FROM t_late')->fetchColumn());
     $db->exec('ROLLBACK');
-    $info[] = 'a table made inside a transaction that had read, read in it: ' . ($late ?? 'read');
+    check($late === null || str_contains($late, '1412'), 'a table made inside a transaction that had read: read in it, or 1412 (the known limit): ' . ($late ?? 'read'));
+    $info[] = ($mariaDb ? 'MariaDB' : 'MySQL') . ', known limit until the table catalog (mysql.md §2.4): a table made inside a transaction that had read, read in it: ' . ($late ?? 'read');
 
     // A column added, an index on a text column, one live edition.
     $db->exec('ALTER TABLE t_keys ADD COLUMN note TEXT');
@@ -455,10 +494,7 @@ if (!is_string($given) || $given === '') {
     $info[] = 'tables of this run dropped: ' . count($names);
 }
 
-foreach (glob($tmp . '/*') ?: [] as $file) {
-    unlink($file);
-}
-rmdir($tmp);
+removeTree($tmp);
 
 foreach ($info as $line) {
     echo "  {$line}\n";
