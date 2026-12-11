@@ -51,6 +51,7 @@ final class AcfValue
         'not-url' => 'アドレスの形ではないため、空にしました。',
         'not-choice' => '選択肢に無い値のため、空にしました。',
         'missing' => '参照先（記事・ファイル・カテゴリーなど）がエクスポートファイルに無いため、移せない値があります。',
+        'elsewhere' => '参照先（記事・ファイルなど）が別の WordPress のエクスポートファイルにあるため、移せない値があります。',
         'unread' => '値の形が想定と違うため、空にしました。',
         'as-is' => '日付・時刻の形が想定と違うため、書かれたままの文字にしました。',
         'image' => '画像は移りません。元の画像のアドレスを一覧に表示します。',
@@ -79,6 +80,10 @@ final class AcfValue
         $posts = is_array($ctx['posts'] ?? null) ? $ctx['posts'] : [];
         $files = is_array($ctx['attachments'] ?? null) ? $ctx['attachments'] : [];
         $terms = is_array($ctx['terms'] ?? null) ? $ctx['terms'] : [];
+        // The ids of the export's other WXR files (content/links.json: id => type): a value pointing there
+        // is said as such, not as missing (classic-theme-import.md §3.12, 3). Not moved: its title is not here.
+        $elsewhere = is_array($ctx['elsewhere'] ?? null) ? $ctx['elsewhere'] : [];
+        $notHere = static fn (?string $id): array => ['code' => $id !== null && array_key_exists($id, $elsewhere) && !array_key_exists($id, $posts) ? 'elsewhere' : 'missing'];
         $one = self::scalar($raw);
         if ($one === null && !in_array($how, self::MANY, true) && !in_array($how, ['link', 'map', 'bool'], true)) {
             return ['value' => '', 'notes' => [['code' => 'unread']]];
@@ -118,7 +123,7 @@ final class AcfValue
                     $id = self::idOf($raw);
                     $s = array_key_exists($id, $files) ? self::scalar($files[$id]) : null;
                     if ($s === null) {
-                        return ['value' => '', 'notes' => [['code' => 'missing']]];
+                        return ['value' => '', 'notes' => [$notHere($id)]];
                     }
                 } else {
                     $s = $one;
@@ -183,7 +188,7 @@ final class AcfValue
                 if (($spec['kind'] ?? null) === 'ref') {
                     $key = $post !== null && ($post['type'] ?? null) === ($spec['target'] ?? null) && is_string($post['key'] ?? null) && self::isKeyOf((string) ($spec['to'] ?? ''), $post['key']) ? $post['key'] : null;
                     if ($key === null) {
-                        return ['value' => '', 'notes' => [...$notes, ['code' => 'missing']]];
+                        return ['value' => '', 'notes' => [...$notes, $notHere($id)]];
                     }
                     return ['value' => $key, 'notes' => $notes];
                 }
@@ -192,26 +197,28 @@ final class AcfValue
                 } elseif ($id === null && count($items) === 1) {
                     $s = $items[0];
                 } else {
-                    return ['value' => '', 'notes' => [...$notes, ['code' => 'missing']]];
+                    return ['value' => '', 'notes' => [...$notes, $notHere($id)]];
                 }
                 break;
             case 'posts':
             case 'terms':
                 $found = [];
-                $lost = 0;
+                $away = [];
                 foreach (self::listOf($raw, $notes) as $item) {
                     $id = self::idOf($item);
                     $name = $how === 'posts'
                         ? ($id !== null && array_key_exists($id, $posts) && self::isObject($posts[$id]) ? self::scalar($posts[$id]['title'] ?? null) : null)
                         : ($id !== null && array_key_exists($id, $terms) ? self::scalar($terms[$id]) : null);
                     if ($name === null) {
-                        $lost++;
+                        $away[$how === 'posts' ? $notHere($id)['code'] : 'missing'] = true;
                     } else {
                         $found[] = $name;
                     }
                 }
-                if ($lost > 0) {
-                    $notes[] = ['code' => 'missing'];
+                foreach (['elsewhere', 'missing'] as $code) {
+                    if (isset($away[$code])) {
+                        $notes[] = ['code' => $code];
+                    }
                 }
                 $s = implode('、', $found);
                 break;
@@ -596,6 +603,7 @@ final class ImportData
      * @param array<string, string> $known what was taken in before (wp_import_items: source → page)
      * @param array<string, string> $knownKind and as what
      * @param bool $check the check before the import (the summary said; the types not saved yet checked by the specs' own)
+     * @param array<string, string> $elsewhere the ids of the export's other files (content/links.json: id => type)
      */
     public function __construct(
         private readonly PDO $db,
@@ -608,9 +616,11 @@ final class ImportData
         private readonly array $known,
         private readonly array $knownKind,
         private readonly bool $check,
+        private readonly array $elsewhere = [],
     ) {
         // What a value may name (convertValue's ctx), of this file only: the export's other files
-        // (content/links.json) list posts and pages alone, without titles (§9.11).
+        // (content/links.json) list their items without titles (§9.11). A value naming one of them is
+        // said as such ($elsewhere; classic-theme-import.md §3.12, 3).
         foreach ($wxr['items'] as $it) {
             $id = (string) $it['id'];
             if ($it['type'] === 'attachment') {
@@ -1178,7 +1188,7 @@ final class ImportData
                     unset($read);
                 }
         }
-        $made = AcfValue::convert($spec, $raw, ['posts' => $this->posts, 'attachments' => $this->files, 'terms' => $this->terms]);
+        $made = AcfValue::convert($spec, $raw, ['posts' => $this->posts, 'attachments' => $this->files, 'terms' => $this->terms, 'elsewhere' => $this->elsewhere]);
         unset($raw);
         foreach ($made['notes'] as $n => $note) {
             if (isset($note['url'])) {

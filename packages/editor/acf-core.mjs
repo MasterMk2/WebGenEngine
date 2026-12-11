@@ -1124,6 +1124,10 @@ export function convertValue(spec, raw, ctx = {}) {
   const posts = isObject(ctx.posts) ? ctx.posts : {};
   const files = isObject(ctx.attachments) ? ctx.attachments : {};
   const terms = isObject(ctx.terms) ? ctx.terms : {};
+  // The ids of the export's other WXR files (content/links.json: id → type): a value pointing there is
+  // said as such, not as missing (classic-theme-import.md §3.12, 3). Not moved: its title is not here.
+  const elsewhere = isObject(ctx.elsewhere) ? ctx.elsewhere : {};
+  const lost = (id) => ({ code: id !== null && own(elsewhere, id) && !own(posts, id) ? 'elsewhere' : 'missing' });
   const one = scalar(raw);
   const many = LISTS.has(spec.how) || spec.how === 'select' || spec.how === 'tax';
   if (one === null && !many && spec.how !== 'link' && spec.how !== 'map' && spec.how !== 'bool') {
@@ -1167,7 +1171,7 @@ export function convertValue(spec, raw, ctx = {}) {
         const id = idOf(raw);
         s = own(files, id) ? scalar(files[id]) : null;
         if (s === null) {
-          notes.push({ code: 'missing' });
+          notes.push(lost(id));
           return done('');
         }
       } else s = one;
@@ -1237,7 +1241,7 @@ export function convertValue(spec, raw, ctx = {}) {
       if (spec.kind === 'ref') {
         const key = post !== null && post.type === spec.target && typeof post.key === 'string' && entryId(spec.to, post.key) !== null ? post.key : null;
         if (key === null) {
-          notes.push({ code: 'missing' });
+          notes.push(lost(id));
           return done('');
         }
         return done(key);
@@ -1245,7 +1249,7 @@ export function convertValue(spec, raw, ctx = {}) {
       if (post !== null && scalar(post.title) !== null) s = scalar(post.title);
       else if (id === null && items.length === 1) s = items[0];
       else {
-        notes.push({ code: 'missing' });
+        notes.push(lost(id));
         return done('');
       }
       break;
@@ -1253,16 +1257,16 @@ export function convertValue(spec, raw, ctx = {}) {
     case 'posts':
     case 'terms': {
       const found = [];
-      let lost = 0;
+      const away = new Set();
       for (const item of listOf(raw, notes)) {
         const id = idOf(item);
         const name = spec.how === 'posts'
           ? (id !== null && own(posts, id) && isObject(posts[id]) ? scalar(posts[id].title) : null)
           : (id !== null && own(terms, id) ? scalar(terms[id]) : null);
-        if (name === null) lost++;
+        if (name === null) away.add(spec.how === 'posts' ? lost(id).code : 'missing');
         else found.push(name);
       }
-      if (lost > 0) notes.push({ code: 'missing' });
+      for (const code of ['elsewhere', 'missing']) if (away.has(code)) notes.push({ code });
       s = found.join('、');
       break;
     }
@@ -1316,6 +1320,7 @@ export const NOTE_WORDS = {
   'not-url': 'アドレスの形ではないため、空にしました。',
   'not-choice': '選択肢に無い値のため、空にしました。',
   missing: '参照先（記事・ファイル・カテゴリーなど）がエクスポートファイルに無いため、移せない値があります。',
+  elsewhere: '参照先（記事・ファイルなど）が別の WordPress のエクスポートファイルにあるため、移せない値があります。',
   unread: '値の形が想定と違うため、空にしました。',
   'as-is': '日付・時刻の形が想定と違うため、書かれたままの文字にしました。',
   image: '画像は移りません。元の画像のアドレスを一覧に表示します。',

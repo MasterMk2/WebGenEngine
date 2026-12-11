@@ -1724,7 +1724,7 @@ final class WpImport
         // ACF's values sent with the file (wp-plugin-data.md §9.11): the posts' and pages' tables made
         // with them, then the things of the data types.
         $acf = $extras['acf'] ?? null;
-        $data = $acf === null ? null : new ImportData($this->db, $this->format, $acf, $wxr, $site, $this->api->dataTypes(), $base, $known, $knownKind, ($extras['check'] ?? false) === true);
+        $data = $acf === null ? null : new ImportData($this->db, $this->format, $acf, $wxr, $site, $this->api->dataTypes(), $base, $known, $knownKind, ($extras['check'] ?? false) === true, elsewhere: $links['all'] ?? []);
 
         $memory = (string) ini_get('memory_limit');
         $this->elements = WpContent::elementsFor($memory);
@@ -2235,7 +2235,7 @@ final class WpImport
      * a file: checked again here (it is the sender's), its posts and pages kept (the rest, and those
      * never taken in, as WordPress's trash, are not links to anything made). Null when none was sent.
      *
-     * @return array{base: string, items: list<array{id: int, type: string, status: string, guid: string, link: string, date: string, name: string, parent: int, file: ?int}>}|null
+     * @return array{base: string, items: list<array{id: int, type: string, status: string, guid: string, link: string, date: string, name: string, parent: int, file: ?int}>, all: array<string, string>}|null
      */
     public static function readLinks(mixed $links): ?array
     {
@@ -2259,6 +2259,7 @@ final class WpImport
         }
         $ids = [];
         $out = [];
+        $all = [];
         foreach ($links['items'] as $i => $it) {
             $at = 'items[' . $i . ']';
             if (!is_array($it)) {
@@ -2289,8 +2290,10 @@ final class WpImport
             if (($it['type'] === 'post' || $it['type'] === 'page') && !in_array($it['status'], self::LEFT, true)) {
                 $out[] = ['id' => $it['id'], 'type' => $it['type'], 'status' => $it['status'], 'guid' => $it['guid'], 'link' => $it['link'], 'date' => $it['date'], 'name' => $it['name'], 'parent' => $it['parent'], 'file' => $file];
             }
+            $all[(string) $it['id']] = $it['type'];
         }
-        return ['base' => $links['base'], 'items' => $out];
+        // Every item's id and type too: what a value of ACF may point to in another file (ImportData).
+        return ['base' => $links['base'], 'items' => $out, 'all' => $all];
     }
 
     /**
