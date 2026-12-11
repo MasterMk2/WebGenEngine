@@ -309,6 +309,11 @@ button.danger { color: var(--danger); }
 .part-save { display: grid; gap: 4px; margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
 .part-save > button { justify-self: start; }
 .parts-sub { margin: 16px 0 4px; font-size: 14px; }
+/* 「レイアウトを使わない」 in the panel of a page in a layout (classic-theme-import.md §3.7.5). */
+.layout-choice { display: grid; gap: 4px; margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.layout-choice-row { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.layout-choice input { flex: none; width: 20px; height: 20px; margin: 0; }
+.layout-choice .note { margin: 0; }
 .align-dialog iframe { display: block; width: 100%; height: min(50vh, 420px); margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .align-diff { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
 .align-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

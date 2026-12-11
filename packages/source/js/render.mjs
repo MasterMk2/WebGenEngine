@@ -492,6 +492,9 @@ export function createRenderer(schema, theme, baseCss) {
     // An Embed loads another page: in the editor (on the editor's own origin) it is a frame with its
     // title only, the size it will take, and nothing loaded.
     if ((path || inert) && comp.preview === 'placeholder') {
+      // A page drawn in its layout in the editor (rendering.md §7.21): the page's own preview, with
+      // its own paths, where the layout's Content is.
+      if (comp.render.content && typeof labels.contentHtml === 'string') return labels.contentHtml;
       const words = comp.render.collection ? (labels.collection?.(node.props) ?? node.props.type)
         : comp.render.langSwitch ? (labels.langSwitch ?? comp.name)
           : comp.render.content || comp.render.blog ? (labels.layout?.(node.type, node.props) ?? comp.name)
@@ -561,8 +564,10 @@ export function createRenderer(schema, theme, baseCss) {
   }
 
   // `partLabel(name, code)` names, in the editor's preview, the frame of a Part that cannot be drawn.
-  function fragment(doc, indent, { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null, embedLabel = null, partLabel = null, layoutLabel = null, blogHref = null, feedHref = null } = {}, partRaws = null, inPlace = null) {
-    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction, embed: embedLabel, partRaws, inPlace, partLabel, layout: layoutLabel, blogHref, feedHref, preview: annotate || inert };
+  // `contentHtml` is written in place of a layout's Content in the editor's preview (a page drawn in its
+  // layout: the page's own preview, with its own paths).
+  function fragment(doc, indent, { annotate = false, trustRaw = false, inert = false, collectionLabel = null, langSwitchLabel = null, lang = 'ja', formAction = null, embedLabel = null, partLabel = null, layoutLabel = null, blogHref = null, feedHref = null, contentHtml = null } = {}, partRaws = null, inPlace = null) {
+    const labels = { collection: collectionLabel, langSwitch: langSwitchLabel, lang, formAction, embed: embedLabel, partRaws, inPlace, partLabel, layout: layoutLabel, blogHref, feedHref, preview: annotate || inert, contentHtml };
     return doc.children
       .map((c, i) => renderNode(c, indent, annotate ? [i] : null, trustRaw, inert, labels))
       .filter((s) => s !== null)

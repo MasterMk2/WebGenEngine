@@ -4,6 +4,8 @@
 
 /** The groups, in the menu's order: what is used most first, then what is used to build a page. */
 export const GROUPS = [
+  // A layout's own parts (classic-theme-import.md §3.7.5): the editor gives them this group in a layout only.
+  { id: 'layout-parts', label: 'レイアウトの部品' },
   { id: 'basic', label: '基本' },
   { id: 'media', label: '画像・動画・地図' },
   { id: 'lists', label: '表・リスト' },
