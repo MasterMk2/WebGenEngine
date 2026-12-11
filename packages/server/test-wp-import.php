@@ -2716,6 +2716,46 @@ check($in28[3] !== '' && $format->serializeCanonical($format->parse($in28[3])) =
 check(is_array($check28) && is_array($done28) && $check28['counts']['create'] === $done28['counts']['create'] && $done28['counts']['createPosts'] === 2 && $done28['counts']['createPages'] === 1, 'the check and the import make the same: two posts, one page');
 $apiNone28 = $apiDraft28 = $apiIn28 = null;
 
+// ------------------------------------------------- part 29: SEO SIMPLE PACK's title and description (post meta, wp-import.md §12.6)
+
+// Its post meta as WordPress exports it (no plugin's files: the keys and snippet tags as its documents
+// say them). The site's name is the WXR's (channel title "old").
+$meta29 = static fn (array $pairs): string => implode('', array_map(static fn (string $k, string $v): string => '<wp:postmeta><wp:meta_key><![CDATA[' . $k . ']]></wp:meta_key><wp:meta_value><![CDATA[' . $v . ']]></wp:meta_value></wp:postmeta>', array_keys($pairs), $pairs));
+$xml29 = $export([
+    $wp(1, 'post', '<p>本文。</p>', ['title' => '春のセール', 'name' => 'spring', 'extra' => $meta29(['ssp_meta_description' => '%_page_title_%のご案内です（%_site_title_%）。', 'ssp_meta_title' => '%_page_title_% %_sep_% %_site_title_%', 'ssp_meta_robots' => 'noindex'])]),
+    $wp(2, 'post', '<p>本文。</p>', ['title' => '夏のセール', 'name' => 'summer', 'extra' => $meta29(['ssp_meta_title' => '特別な  タイトル'])]),
+    $wp(3, 'page', '<p>本文。</p>', ['title' => '会社概要', 'name' => 'company', 'extra' => $meta29(['ssp_meta_title' => '%_page_title_%', 'ssp_meta_description' => '会社の概要です。'])]),
+    $wp(4, 'post', '<p>本文。</p>', ['title' => '両方', 'name' => 'both', 'extra' => $meta29(['_yoast_wpseo_metadesc' => 'Yoast の説明文です。', 'ssp_meta_description' => 'SSP の説明文です。'])]),
+    $wp(5, 'post', '<p>本文。</p>', ['title' => '同じ', 'name' => 'same', 'extra' => $meta29(['_yoast_wpseo_metadesc' => '同じ説明文です。', 'ssp_meta_description' => ' 同じ説明文です。 '])]),
+    $wp(6, 'post', '<p>本文。</p>', ['title' => '残るタグ', 'name' => 'tags', 'extra' => $meta29(['ssp_meta_description' => '%_tagline_% の店です。'])]),
+    $wp(7, 'post', '<p>本文。</p>', ['title' => '空白', 'name' => 'blank', 'extra' => $meta29(['ssp_meta_description' => "  \n "])]),
+    $wp(8, 'post', '<p>本文。</p>', ['title' => '危ない', 'name' => 'hostile', 'extra' => $meta29(['ssp_meta_description' => "<script>alert(1)</script>説明\x7f文\t\r\nです。" . str_repeat('長', 400), 'ssp_meta_title' => '<b>太字</b>'])]),
+]);
+[$db29, $api29] = $siteWithBlog('ssp');
+$imp29 = new WpImport($db29, $api29, $format, now: $now);
+[$s, $check29] = $imp29->handle('POST', '/api/import', $send($xml29, true), 'chief');
+[$s2, $done29] = $imp29->handle('POST', '/api/import', $send($xml29, false), 'chief');
+$r29 = $done29['report'] ?? ['items' => []];
+$desc29 = static fn (int $wp): ?string => ($d = $db29->query('SELECT description FROM page_meta WHERE id = ' . $db29->quote((string) (itemOf($r29, $wp)['id'] ?? '')))->fetchColumn()) === false ? null : (string) $d;
+$note29 = static fn (int $wp, string $kind): ?string => array_values(array_filter(itemOf($r29, $wp)['notes'] ?? [], static fn (array $n): bool => $n['kind'] === $kind))[0]['detail'] ?? null;
+check($s === 200 && $s2 === 200 && array_map(static fn (array $i): array => kindsOf($i), $check29['report']['items'] ?? []) === array_map(static fn (array $i): array => kindsOf($i), $r29['items']), 'the check says what the import does: ' . $s . ' ' . mb_substr((string) json_encode($check29['message'] ?? null, JSON_UNESCAPED_UNICODE), 0, 300));
+check($desc29(1) === '春のセールのご案内です（old）。' && $desc29(3) === '会社の概要です。', 'its description goes in, the page\'s title and the site\'s name filled: ' . json_encode([$desc29(1), $desc29(3)], JSON_UNESCAPED_UNICODE));
+check($note29(1, 'ssp-title-variables') === '春のセール %_sep_% old' && $note29(2, 'ssp-title') === '特別な タイトル' && array_intersect(kindsOf(itemOf($r29, 3)), ['ssp-title', 'ssp-title-variables']) === [], 'its title for search results: said, with its separator left and said as a tag; one that is the page\'s title not said: ' . json_encode([kindsOf(itemOf($r29, 1)), kindsOf(itemOf($r29, 2)), kindsOf(itemOf($r29, 3))]));
+check($desc29(4) === 'Yoast の説明文です。' && $note29(4, 'seo-other') === 'SEO SIMPLE PACK：SSP の説明文です。' && $desc29(5) === '同じ説明文です。' && !in_array('seo-other', kindsOf(itemOf($r29, 5)), true), 'both: Yoast SEO\'s first, SEO SIMPLE PACK\'s said when it is not the same: ' . json_encode([$desc29(4), kindsOf(itemOf($r29, 5))], JSON_UNESCAPED_UNICODE));
+check($desc29(6) === '%_tagline_% の店です。' && $note29(6, 'ssp-variables') === '%_tagline_% の店です。' && !in_array('yoast-variables', kindsOf(itemOf($r29, 6)), true), 'a tag this import does not know is left, and said as SEO SIMPLE PACK\'s');
+check($desc29(7) === '' && ($r29['ssp'] ?? null) === ['used' => 4], 'a description of spaces only is none; the report counts the pages its description went to: ' . json_encode($r29['ssp'] ?? null));
+$hostile29 = (string) $desc29(8);
+check(!str_contains($hostile29, '<') && !str_contains($hostile29, 'script') && preg_match('/[\x00-\x1f\x7f]/', $hostile29) === 0 && mb_strlen($hostile29) === 300 && in_array('description-long', kindsOf(itemOf($r29, 8)), true) && $note29(8, 'ssp-title') === '太字', 'the old site\'s words as Yoast SEO\'s are read: no markup, no control characters, 300 characters at most: ' . json_encode(mb_substr($hostile29, 0, 20), JSON_UNESCAPED_UNICODE));
+check(($r29['others']['customFields'] ?? null) === [['key' => 'ssp_meta_robots', 'count' => 1]], 'its keys read are not custom fields; the others still are (said as not taken in): ' . json_encode($r29['others']['customFields'] ?? null));
+check(!isset($r29['yoast']) && !isset(($plain20['report'] ?? [])['ssp']), 'no "yoast" without Yoast\'s data; no "ssp" where none of its descriptions went in');
+// With Yoast's data (as its export writes it), on a site of its own: Yoast's description of the post first, SSP's said.
+[$db29, $api29] = $siteWithBlog('ssp-yoast');
+$imp29 = new WpImport($db29, $api29, $format, now: $now);
+[$s, $y29] = $imp29->handle('POST', '/api/import', json_encode(['name' => 'export.xml', 'data' => base64_encode($xml29), 'dryRun' => true, 'yoast' => ['version' => 1, 'plugin' => '26.0', 'titles' => [], 'posts' => [['id' => 1, 'type' => 'post', 'title' => '', 'description' => 'Yoast が書き出す説明文。', 'noindex' => false]]]]), 'chief');
+$item29 = itemOf($y29['report'] ?? ['items' => []], 1);
+check($s === 200 && array_values(array_filter($item29['notes'] ?? [], static fn (array $n): bool => $n['kind'] === 'seo-other'))[0]['detail'] === 'SEO SIMPLE PACK：春のセールのご案内です（old）。' && ($y29['report']['yoast'] ?? null) === ['posts' => 1, 'used' => 1] && ($y29['report']['ssp'] ?? null) === ['used' => 3], 'Yoast\'s data first: the post\'s description is Yoast\'s, SSP\'s said: ' . json_encode([kindsOf($item29), $y29['report']['ssp'] ?? null]));
+[$db29, $api29, $imp29] = [null, null, null];
+
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);

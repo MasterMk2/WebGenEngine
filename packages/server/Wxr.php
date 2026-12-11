@@ -46,8 +46,12 @@ final class Wxr
     private const NS_DC = 'http://purl.org/dc/elements/1.1/';
     /** WordPress's names: http://wordpress.org/export/1.0/ to 1.2/ (and its excerpt/ beside each). */
     private const NS_WP = 'http://wordpress.org/export/1.';
-    /** The post meta that is read; a key without "_" is a custom field, only counted. */
-    private const META = ['_yoast_wpseo_metadesc', '_yoast_wpseo_title', '_thumbnail_id', '_wp_attachment_image_alt'];
+    /**
+     * The post meta that is read; a key without "_" is a custom field, only counted. SEO SIMPLE PACK's
+     * title and description (wp-import.md §12.6) are read; its other keys (ssp_meta_robots and the rest)
+     * stay custom fields, said as not taken in.
+     */
+    private const META = ['_yoast_wpseo_metadesc', '_yoast_wpseo_title', 'ssp_meta_description', 'ssp_meta_title', '_thumbnail_id', '_wp_attachment_image_alt'];
     /**
      * Read for ACF's fields ($fields, wp-plugin-data.md §9.11): a meta value at most, in bytes, as a
      * serialized one is read at most (PhpSerialized::LIMITS bytes); a longer one is kept as false (not

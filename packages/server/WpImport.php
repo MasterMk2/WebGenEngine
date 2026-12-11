@@ -549,11 +549,17 @@ final class WpImport
     public const MESSAGES = [
         'title-empty' => 'WordPress ではタイトルが空でした。「（タイトルなし）」にしました。',
         'title-long' => 'タイトルが 120 文字を超えていたため、切りました。',
-        'description-long' => '説明文（抜粋・Yoast SEO）が 300 文字を超えていたため、切りました。',
+        'description-long' => '説明文（抜粋・SEO プラグインの説明文）が 300 文字を超えていたため、切りました。',
         'yoast-variables' => '説明文に Yoast SEO の変数（%%title%% など）があります。そのままでは文字として表示されるので、修正してください。',
         // Yoast SEO's title for search results (§12.2): WGE has none of its own, so it is only said.
         'yoast-title' => 'Yoast SEO で、検索結果用のタイトルが別に設定されていました。WebGenEngine にはこの設定が無いため、ページのタイトルは WordPress のタイトルのままです。必要ならタイトルを変更してください。',
         'yoast-title-variables' => 'Yoast SEO の検索結果用のタイトルに、置き換えられない変数（%%title%% など）があります。WebGenEngine にはこの設定が無いため、インポートしていません。WordPress の画面で実際のタイトルを確認してください。',
+        // SEO SIMPLE PACK's (§12.6): the same as Yoast SEO's; its snippet tags are %_page_title_% and the like.
+        'ssp-variables' => '説明文に SEO SIMPLE PACK のスニペットタグ（%_sep_% など）があります。そのままでは文字として表示されるので、修正してください。',
+        'ssp-title' => 'SEO SIMPLE PACK で、検索結果用のタイトルが別に設定されていました。WebGenEngine にはこの設定が無いため、ページのタイトルは WordPress のタイトルのままです。必要ならタイトルを変更してください。',
+        'ssp-title-variables' => 'SEO SIMPLE PACK の検索結果用のタイトルに、置き換えられないスニペットタグ（%_sep_% など）があります。WebGenEngine にはこの設定が無いため、インポートしていません。WordPress の画面で実際のタイトルを確認してください。',
+        // Two SEO plugins with a description of the page (§12.6): the one not used, said.
+        'seo-other' => 'ほかの SEO プラグインにも説明文がありましたが、使っていません（優先する順は、Yoast SEO・SEO SIMPLE PACK）。必要なら説明文を変更してください。',
         'date-missing' => 'WordPress に日付が無かったため、インポートした日にしました。',
         'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます。',
         'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます。',
@@ -1742,6 +1748,7 @@ final class WpImport
         $lists = self::termLists($termsRead);
         $yoast = $extras['yoast'] ?? null;
         $yoastUsed = 0;
+        $sspUsed = 0;
         $writes = [];
         $posts = [];
         $existing = [];
@@ -1760,10 +1767,13 @@ final class WpImport
                 $notes[] = self::note('terms-cut', 'カテゴリー ' . count($give['category']) . ' 個・タグ ' . count($give['tag']) . ' 個');
             }
             $title = self::title($it['title'], $notes);
-            // Yoast SEO's description, and its title for search results said (§12.2).
-            [$metadesc, $fromYoast] = self::yoast($it, $e['kind'], $yoast, $source['title'], $notes);
-            $yoastUsed += $fromYoast ? 1 : 0;
-            $description = self::description($metadesc, $it['excerpt'], $notes);
+            // The SEO plugins' description, and their titles for search results said (§12.2, §12.6).
+            $seo = self::yoast($it, $e['kind'], $yoast, $source['title'], $notes);
+            $yoastUsed += $seo['used'] ? 1 : 0;
+            $ssp = self::ssp($it, $source['title'], $notes);
+            [$metadesc, $from] = self::firstDescription([['yoast', $seo['data']], ['yoast', $seo['meta']], ['ssp', $ssp]], $notes);
+            $sspUsed += $from === 'ssp' ? 1 : 0;
+            $description = self::description($metadesc, $from, $it['excerpt'], $notes);
             if ($it['status'] === 'private') {
                 $notes[] = self::note('was-private');
             }
@@ -1934,6 +1944,10 @@ final class WpImport
         if ($yoast !== null) {
             // Its posts, and the pages made whose description or title for search results came from them.
             $report['yoast'] = ['posts' => count($yoast['posts']), 'used' => $yoastUsed];
+        }
+        if ($sspUsed > 0) {
+            // The pages made whose description came from SEO SIMPLE PACK's post meta (§12.6).
+            $report['ssp'] = ['used' => $sspUsed];
         }
         if ($importForms !== null) {
             // Each form's name, where it was put and where not (§2.5): the screen's rules and the forms
@@ -2633,15 +2647,17 @@ final class WpImport
     }
 
     /**
-     * Yoast SEO's of a page to make (§12.2): the description to keep (Yoast's own, its variables
-     * filled, or as WordPress kept it; the excerpt is description()'s), and whether Yoast's data
-     * ($yoast, readYoast) gave it. Its title for search results (_yoast_wpseo_title, the post's own:
-     * Yoast's template is the rest's) has no place here, WGE writing the page's title: said in a note,
-     * as Yoast writes it out where its data has the post (same id and kind), else with its variables
-     * filled as the data says (its separator, its template), else as it is; said only when it is not
-     * the title nor the template's, and as variables when some are left.
+     * Yoast SEO's of a page to make (§12.2): its descriptions, as its data ($yoast, readYoast) gives
+     * the post (Yoast's own as it writes it out: "data") and as WordPress kept it (its variables
+     * filled when the data was sent: "meta"); firstDescription takes one, the excerpt is
+     * description()'s. "used": whether Yoast's data gave the description or the title. Its title for
+     * search results (_yoast_wpseo_title, the post's own: Yoast's template is the rest's) has no place
+     * here, WGE writing the page's title: said in a note, as Yoast writes it out where its data has
+     * the post (same id and kind), else with its variables filled as the data says (its separator, its
+     * template), else as it is; said only when it is not the title nor the template's, and as variables
+     * when some are left.
      *
-     * @return array{0: string, 1: bool}
+     * @return array{data: string, meta: string, used: bool}
      */
     private static function yoast(array $it, string $kind, ?array $yoast, string $siteName, array &$notes): array
     {
@@ -2650,17 +2666,15 @@ final class WpImport
             $post = null;
         }
         $vars = $yoast === null ? null : self::yoastVars($it, $siteName, $yoast['separator']);
-        $used = false;
-        $description = (string) ($it['meta']['_yoast_wpseo_metadesc'] ?? '');
-        if ($post !== null && self::line($post['description']) !== '') {
-            $description = $post['description'];
-            $used = true;
-        } elseif ($vars !== null && $description !== '') {
-            $description = self::fill($description, $vars);
+        $data = $post === null ? '' : $post['description'];
+        $used = self::line($data) !== '';
+        $meta = (string) ($it['meta']['_yoast_wpseo_metadesc'] ?? '');
+        if ($vars !== null && $meta !== '') {
+            $meta = self::fill($meta, $vars);
         }
         $raw = self::line((string) ($it['meta']['_yoast_wpseo_title'] ?? ''));
         if ($raw === '') {
-            return [$description, $used];
+            return ['data' => $data, 'meta' => $meta, 'used' => $used];
         }
         $given = $post === null ? '' : self::line($post['title']);
         $seo = $given !== '' ? $given : ($vars === null ? $raw : self::fill($raw, $vars));
@@ -2670,7 +2684,71 @@ final class WpImport
         } elseif ($seo !== self::line($it['title']) && ($vars === null || $seo !== self::fill($yoast['templates'][$kind] ?? '', $vars))) {
             $notes[] = self::note('yoast-title', $seo);
         }
-        return [$description, $used];
+        return ['data' => $data, 'meta' => $meta, 'used' => $used];
+    }
+
+    /** SEO SIMPLE PACK's snippet tags (%_page_title_%), as its documents list them (§12.6). */
+    private const SSP_TAG = '/%_([a-z][a-z_]*?)_%/';
+
+    /**
+     * SEO SIMPLE PACK's of a page to make (§12.6): its description (ssp_meta_description, the post's
+     * own: SSP's settings make the rest's, and those are not in the WXR), its snippet tags filled as
+     * this import knows them (sspFill). Its title for search results (ssp_meta_title) said as Yoast
+     * SEO's is: as variables when tags are left, else when it is not the page's title.
+     */
+    private static function ssp(array $it, string $siteName, array &$notes): string
+    {
+        $vars = ['page_title' => self::line($it['title']), 'site_title' => self::line($siteName)];
+        $description = (string) ($it['meta']['ssp_meta_description'] ?? '');
+        $description = $description === '' ? '' : self::sspFill($description, $vars);
+        $raw = self::line((string) ($it['meta']['ssp_meta_title'] ?? ''));
+        if ($raw !== '') {
+            $seo = self::sspFill($raw, $vars);
+            if (preg_match(self::SSP_TAG, $seo) === 1) {
+                $notes[] = self::note('ssp-title-variables', $seo);
+            } elseif ($seo !== self::line($it['title'])) {
+                $notes[] = self::note('ssp-title', $seo);
+            }
+        }
+        return $description;
+    }
+
+    /**
+     * SEO SIMPLE PACK's snippet tags filled: the page's title (%_page_title_%) and the site's name
+     * (%_site_title_%, the WXR's); the rest (its separator, the tagline: SSP's settings) left as they
+     * are, the spaces put together.
+     */
+    private static function sspFill(string $text, array $vars): string
+    {
+        $filled = preg_replace_callback(self::SSP_TAG, static fn (array $m): string => $vars[$m[1]] ?? $m[0], $text);
+        return trim((string) preg_replace('/\s+/u', ' ', (string) $filled));
+    }
+
+    /**
+     * Of the SEO plugins' descriptions of a page, in the order taken (§12.6: [plugin, text], the plugin
+     * "yoast" or "ssp"), the first that is not empty, and its plugin ('' when none is: description()
+     * takes the excerpt). Another plugin's that is not empty and not the same is said (seo-other), with
+     * its plugin's name.
+     *
+     * @param list<array{0: string, 1: string}> $taken
+     * @return array{0: string, 1: string}
+     */
+    private static function firstDescription(array $taken, array &$notes): array
+    {
+        $names = ['yoast' => 'Yoast SEO', 'ssp' => 'SEO SIMPLE PACK'];
+        [$text, $from] = ['', ''];
+        foreach ($taken as [$plugin, $candidate]) {
+            $line = self::line($candidate);
+            if ($line === '') {
+                continue;
+            }
+            if ($from === '') {
+                [$text, $from] = [$candidate, $plugin];
+            } elseif ($plugin !== $from && $line !== self::line($text)) {
+                $notes[] = self::note('seo-other', $names[$plugin] . '：' . $line);
+            }
+        }
+        return [$text, $from];
     }
 
     /**
@@ -2756,12 +2834,16 @@ final class WpImport
         return ['separator' => self::SEPARATORS[$text('separator')] ?? '-', 'templates' => ['post' => $text('title-post'), 'page' => $text('title-page')], 'posts' => $posts];
     }
 
-    /** The description: Yoast SEO's, else the excerpt; one line, 300 characters at most. */
-    private static function description(string $yoast, string $excerpt, array &$notes): string
+    /**
+     * The description: an SEO plugin's ($from: firstDescription's), else the excerpt; one line, 300
+     * characters at most. Variables left are said: SEO SIMPLE PACK's snippet tags in its description,
+     * else Yoast SEO's (in the excerpt too, as before).
+     */
+    private static function description(string $seo, string $from, string $excerpt, array &$notes): string
     {
-        $text = self::line($yoast !== '' ? $yoast : $excerpt);
-        if (str_contains($text, '%%')) {
-            $notes[] = self::note('yoast-variables', $text);
+        $text = self::line($seo !== '' ? $seo : $excerpt);
+        if ($from === 'ssp' ? preg_match(self::SSP_TAG, $text) === 1 : str_contains($text, '%%')) {
+            $notes[] = self::note($from === 'ssp' ? 'ssp-variables' : 'yoast-variables', $text);
         }
         if (mb_strlen($text) > self::MAX_DESCRIPTION) {
             $notes[] = self::note('description-long');

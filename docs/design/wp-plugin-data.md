@@ -1736,3 +1736,8 @@ WordPress
 - node（Windows の node 22.19.0）：`wp-export-core.test.mjs`（`postTypes` の受け入れ・前の版の書き出し・名前の重なり・誤った名前とラベルと真偽・一覧のパス 13 通り・201 件・配列でない件）、`acf-import-core.test.mjs`（名前と一覧の当て方、ACF の投稿タイプの一覧が残る場合、WXR に無い種類、前の版と同じ答え、核が読み直す）。`acf-core.test.mjs`・`classic-import-core.test.mjs` も合わせて 176 件、失敗 0
 - 移行用プラグイン：`packages/wp-exporter/tests/test-plugin-data.php`（WordPress を使わず、呼ぶ関数を代わりに書いた試験）を PHP 7.4.33 と 8.3.37 で 20 件、失敗 0。サブフォルダのサイト、プレーンのパーマリンク、日本語のスラッグ、別のホスト、ホームのフォルダの外、ホームそのもの、長すぎる、符号になる文字、200 件まで。`php -l` も両方の版で通した
 - `run-wp.sh`（実物の WordPress での通し）には、この試験をつないでいない。別の担当が同じ時期に `run-wp.sh` を作り直しているため
+
+### 10.2 SEO SIMPLE PACK（推奨 2）
+
+- 値は postmeta（`ssp_meta_*`）で WXR に入るので、移行用プラグインは変えていない。サーバーが WXR から読み、Yoast SEO と同じ入れ先に入れる
+- 入れ先・確かめ・Yoast SEO と両方あるときの優先する順（推奨で決定）は wp-import.md §12.6
