@@ -283,7 +283,7 @@ final class FormNotices
      * §4.3), and not in the rule's words; past the hour's limit, it waits as any message does. While
      * off, a notice past the limit is not sent (nothing tells of it later).
      *
-     * @param array{label: string, subject: string, fields: list<string>|null, made: list<string>} $mail
+     * @param array{label: string, subject: string, fields: list<string>|null, made: list<string>, plugin?: string} $mail plugin: the name of the plugin whose rule it is
      * @return array{0: string, 1: string|null} [ok|failed|skipped, why]
      */
     public function tellRule(int $id, array $mail): array
@@ -514,7 +514,8 @@ final class FormNotices
         $extra = [];
         $lines = [
             "{$this->siteName}のお問い合わせフォームに、新しいお問い合わせが届きました。",
-            self::oneLine("ルール「{$mail['label']}」の条件に合ったため、このルールの件名で通知しています。"),
+            // A plugin's rule says whose it is (nocode-plugins.md §5.9).
+            self::oneLine((isset($mail['plugin']) ? "プラグイン「{$mail['plugin']}」の" : '') . "ルール「{$mail['label']}」の条件に合ったため、このルールの件名で通知しています。"),
             '',
             '届いた日時：' . $this->time((int) $m['at']),
             'フォーム：' . self::where((string) $m['page'], $m['title'], (string) $m['form']),

@@ -163,10 +163,22 @@ final class FormRules
         if (!is_array($rules) || count($rules) > self::MAX_RULES) {
             return self::wrong('rules', 'rules');
         }
+        return self::checkEach($rules, 'rules');
+    }
+
+    /**
+     * What is wrong with each rule of a list (decoded as objects), or null: the rules of rules.json and
+     * those a plugin.json declares (Plugins::check, nocode-plugins.md §4.2), by the same rules, each
+     * named as "<$at>[<n>]…". How many there may be is the caller's.
+     *
+     * @param list<mixed> $rules
+     * @return array{at: string, code: string, message: string}|null
+     */
+    public static function checkEach(array $rules, string $at): ?array
+    {
         $ids = [];
         foreach ($rules as $i => $rule) {
-            $at = "rules[{$i}]";
-            if (($bad = self::checkRule($rule, $at, $ids)) !== null) {
+            if (($bad = self::checkRule($rule, "{$at}[{$i}]", $ids)) !== null) {
                 return $bad;
             }
         }
@@ -506,7 +518,52 @@ final class FormRules
         if ($now['problem'] !== null) {
             error_log('wge: rules.json is not right; the forms\' rules do not run');
         }
-        return array_values(array_filter($now['rules'] ?? [], static fn (array $r): bool => ($r['enabled'] ?? true) === true && $r['on']['form'] === $form));
+        // The site's own first, then the plugins' (nocode-plugins.md §5.9): a plugin's never comes before them.
+        return array_values(array_filter([...$now['rules'] ?? [], ...$this->pluginRules()], static fn (array $r): bool => ($r['enabled'] ?? true) === true && $r['on']['form'] === $form));
+    }
+
+    /**
+     * The rules of the plugins that are on (Plugins::resolve, nocode-plugins.md §5.9), in the order the
+     * plugins take names: each as a rule of rules.json, recorded as "<plugin>:<rule>" (a site rule's id
+     * has no ":", so the two never meet in rule_runs), with the plugin it is of and its own id. None
+     * where no plugin read has rules (resolve() is not asked then), or when they cannot be read.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function pluginRules(): array
+    {
+        $plugins = ($this->site)()['plugins'] ?? null;
+        if (!$plugins instanceof Plugins || !$plugins->hasRules()) {
+            return [];
+        }
+        try {
+            $out = [];
+            foreach ($plugins->resolve()['rules'] as $r) {
+                $out[] = array_replace($r['rule'], ['id' => $r['plugin'] . ':' . $r['rule']['id']]) + ['plugin' => ['id' => $r['plugin'], 'name' => $r['pluginName']], 'ruleId' => $r['rule']['id']];
+            }
+            return $out;
+        } catch (\Throwable) {
+            error_log('wge: the plugins\' rules could not be read; they do not run');
+            return [];
+        }
+    }
+
+    /**
+     * What a plugin's rules name that this site has not, or must not do (refs()), by rule (its index
+     * in $rules): each code and words. A copy refused (an e-mail address or a telephone number) blocks
+     * no saving here, as the site's own rules do: it is said that the draft is not made on this site,
+     * as it runs (draft()).
+     *
+     * @param list<array<string, mixed>> $rules
+     * @return array<int, list<array{code: string, message: string}>>
+     */
+    public static function pluginRefs(array $rules, array $forms, array $types): array
+    {
+        $out = [];
+        foreach (self::refs($rules, $forms, $types) as $p) {
+            $out[$p['rule']][] = ['code' => $p['code'], 'message' => $p['blocking'] ? $p['message'] . '。このサイトでは、このルールはデータの下書きを作成しません' : $p['message']];
+        }
+        return $out;
     }
 
     /** Objects decoded as arrays, once checked: what the rules hold is read as arrays from here on. */
@@ -595,7 +652,7 @@ final class FormRules
                 $this->record($id, $rule['id'], 'notify', 'failed', 'no-notices');
                 return;
             }
-            [$state, $reason] = $this->notices->tellRule($id, ['label' => (string) $rule['label'], 'subject' => (string) $mail['action']['subject'], 'fields' => $mail['action']['fields'] ?? null, 'made' => $made]);
+            [$state, $reason] = $this->notices->tellRule($id, ['label' => (string) $rule['label'], 'subject' => (string) $mail['action']['subject'], 'fields' => $mail['action']['fields'] ?? null, 'made' => $made] + (isset($rule['plugin']['name']) ? ['plugin' => (string) $rule['plugin']['name']] : []));
             $this->record($id, $rule['id'], 'notify', $state, $reason);
         } catch (\Throwable) {
             error_log('wge: a contact form notice could not be sent');
@@ -942,7 +999,13 @@ final class FormRules
         $now = $this->current();
         $types = $this->types();
         $notify = $this->notices?->preview();
-        return [
+        // The plugins' rules that run after the site's (nocode-plugins.md §5.9), only when there are any.
+        // The screen shows them without changing them: a plugin's rules change with a new version of it,
+        // and stop when it is turned off.
+        $plugin = $this->pluginRules();
+        $refs = $plugin === [] ? [] : self::pluginRefs($plugin, $forms, $types);
+        $pluginShown = array_map(static fn (int $i, array $r): array => $r + ['problems' => $refs[$i] ?? []], array_keys($plugin), $plugin);
+        return ($pluginShown === [] ? [] : ['pluginRules' => $pluginShown]) + [
             'rules' => $now['raw'],
             'hash' => $now['hash'],
             'problems' => $now['rules'] === null ? [] : self::refs($now['rules'], $forms, $types),
@@ -1046,6 +1109,8 @@ final class FormRules
         } else {
             $rules = $this->current()['rules'] ?? [];
         }
+        // The plugins' rules run after the site's, as they would (nocode-plugins.md §5.9).
+        $rules = [...$rules, ...$this->pluginRules()];
         $shown = self::formsShown($published);
         $fields = array_column($shown, 'fields', 'name')[$form] ?? null;
         if ($fields === null) {
@@ -1115,7 +1180,7 @@ final class FormRules
                 }
                 $actions[] = $a + ['state' => 'would', 'values' => $shownValues];
             }
-            $results[] = ['id' => $rule['id'], 'label' => $rule['label'], 'enabled' => ($rule['enabled'] ?? true) === true, 'applies' => $applies, 'meets' => $applies && $meets, 'conditions' => $each, 'actions' => $actions];
+            $results[] = ['id' => $rule['id'], 'label' => $rule['label'], 'enabled' => ($rule['enabled'] ?? true) === true, 'applies' => $applies, 'meets' => $applies && $meets, 'conditions' => $each, 'actions' => $actions] + (isset($rule['plugin']) ? ['plugin' => $rule['plugin']] : []);
         }
         $notify = $this->notices?->preview();
         if ($notify === null) {
@@ -1127,7 +1192,8 @@ final class FormRules
             $labels = array_values(array_map(static fn (array $f): string => $f['label'], array_filter($fields, static fn (array $f): bool => $names === null || in_array($f['name'], $names, true))));
             $state = $notify['to'] === [] ? 'no-recipients'
                 : ($notify['used'] >= $notify['perHour'] ? ($notify['on'] ? 'held' : 'limit') : ($notify['on'] && $notify['waiting'] > 0 ? 'together' : 'would'));
-            $mail = ['by' => 'rule', 'rule' => $chosen['rule']['label'], 'subject' => $notify['prefix'] . $chosen['action']['subject'], 'on' => $notify['on'], 'to' => $notify['to'], 'content' => $notify['content'], 'fields' => $notify['content'] ? $labels : [], 'state' => $state];
+            $mail = ['by' => 'rule', 'rule' => $chosen['rule']['label'], 'subject' => $notify['prefix'] . $chosen['action']['subject'], 'on' => $notify['on'], 'to' => $notify['to'], 'content' => $notify['content'], 'fields' => $notify['content'] ? $labels : [], 'state' => $state]
+                + (isset($chosen['rule']['plugin']['name']) ? ['plugin' => $chosen['rule']['plugin']['name']] : []);
         }
         return [200, ['ok' => true, 'form' => $form, 'rules' => $results, 'mail' => $mail]];
     }
