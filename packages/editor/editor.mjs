@@ -9,7 +9,7 @@ import { inlineFromDom } from './inline-dom.mjs';
 import { colorOf, markedThroughout, putMark, takeMark, touches } from './inline-marks.mjs';
 import { createPageStore } from './store.mjs';
 import { openServerPage } from './http-store.mjs';
-import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
+import { addressOf, addressShown, cleanTitle, deletedWords, embedLabel, embedSrcFrom, embedTitleFrom, FOOTER, HEADER, isPart as isPartOf, LANG_WORDS, nameOfPath, nameWidth, NOT_FOUND, notFoundTemplate, PAGE_ID, partLang, partTemplate, postTemplate, readAddress, shownLater, unsavedWords, youtubeEmbedFrom } from './posts-core.mjs';
 import { base64Of, IMAGE_MAX, imageForUpload, uploadName } from './media.mjs';
 import { currentAccount, enrollNeeded, goToEnroll, goToLogin, loginNeeded, offerSignIn, showAccount, signedOut } from './session.mjs';
 import { scheduleInEditor } from './operations-ui.mjs';
@@ -19,6 +19,7 @@ import { defaultGroup, groupAfter, groupChoices, typeChoices } from './data-core
 import { choicesFromText, fieldAttrShown, fieldKey, followedName, FORM_ATTRS, FORM_MENU, FORM_NAMES, FORM_PRESET_NAMES, FORM_TEMPLATES, FORM_VALUES, formClosedWords, freeName, isFormClosed, nameKeys, nameProblemWords, namesTaken, namesToMend, problemPath, readName, textFromChoices, withOwnNames } from './forms-core.mjs';
 import { imageSizeProps, imageSizeWords } from './media-core.mjs';
 import { joinNext, joinPrevious, leaveList, listMarker, paragraphToList, removeEmptyItem, splitItem, withoutMarker } from './lists-core.mjs';
+import { blockOrder, canvasAction, chosenBlockWords, cutWords, EDGE_WORDS, movedWords, pasteRefusal, pasteTarget, step } from './keys-core.mjs';
 
 const fetchText = (p) => fetch(p).then((r) => {
   if (!r.ok) throw new Error(`${p}: ${r.status}`);
@@ -252,6 +253,7 @@ const state = {
   hover: null,
   insertAt: null, // { parent, index, guide } of the insertion point under the pointer
   editing: null, // { path, el } while a block is edited in place in the preview
+  cut: null, // { path, source } of a block cut with Ctrl+X, until it is pasted (editor-ux.md §4.3)
   undo: [],
   redo: [],
 };
@@ -728,6 +730,11 @@ function drawOverlay(drag = null) {
   if (state.hover && !samePath(state.hover, state.selected)) {
     const el = elementFor(state.hover);
     if (el) addBox('hover', el.getBoundingClientRect());
+  }
+  // A block cut with Ctrl+X, while the page is as it was cut (editor-ux.md §4.3).
+  if (state.cut && state.cut.source === state.source) {
+    const el = elementFor(state.cut.path);
+    if (el) addBox('cut', el.getBoundingClientRect());
   }
   if (state.selected) {
     const el = elementFor(state.selected);
@@ -1805,6 +1812,8 @@ function onEditKey(e) {
     finishEditing();
     frame.blur();
     window.focus();
+    // The keys go on from the preview: ↑↓ choose, Enter writes again, Esc chooses the box (§4.3).
+    frameWrap.focus({ preventScroll: true });
   } else if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     if (nodeAt(state.doc, ed.path).type === 'Text') splitParagraph();
@@ -1914,7 +1923,7 @@ function renderBlockbar() {
   blockbar.replaceChildren();
   if (!path) return;
   const handle = button('⠿', null, 'handle');
-  handle.title = 'ドラッグで移動（Alt+↑↓ でも移動できます）';
+  handle.title = 'ドラッグで移動（Alt+↑↓ で前後へ、Ctrl+X → 移動先を選択 → Ctrl+V でほかの場所へ移動できます）';
   handle.setAttribute('aria-label', '移動');
   handle.addEventListener('pointerdown', startHandleDrag);
 
@@ -3006,7 +3015,11 @@ function renderProps() {
     const p = document.createElement('p');
     p.className = 'empty';
     p.textContent = 'プレビューの部品をクリックすると、ここで設定を変更できます。見出しや文章は、クリックした場所からそのまま入力できます。部品を選ぶと表示される ⠿ をドラッグすると移動でき、部品のあいだにマウスを置くと表示される ＋ で部品を追加できます。';
-    panel.append(p);
+    // The same by the keyboard alone (editor-ux.md §4.3).
+    const keys = document.createElement('p');
+    keys.className = 'empty';
+    keys.textContent = 'キーボードでは、Tab でプレビューに移り、↑↓ で部品を選択、Enter で入力を始め、Esc で終えます。Alt+↑↓ で前後へ、Ctrl+X のあと移動先を選んで Ctrl+V でほかの場所へ移動できます。';
+    panel.append(p, keys);
     return;
   }
   const comp = components.get(node.type);
@@ -3969,10 +3982,11 @@ async function publish() {
       : layoutOpen ? '公開しました。このレイアウトを使う公開中のページに反映しました' : siteMode && pageId === NOT_FOUND ? notFoundPublished(res.htaccess) : '公開しました';
   // Published, but a file of the site could not be written (the server's folder full, say): said
   // instead, the file being as it was (site.md §3.3).
+  // On a server, the site may show it only some minutes later (a cache in front, requirements §3.3).
   const unsaved = unsavedWords(res.unsaved);
-  status(unsaved || `${what}（${clock.format(res.version.at)}）`, unsaved ? 'error' : 'ok', actions);
+  status(unsaved || shownLater(`${what}（${clock.format(res.version.at)}）`, serverMode), unsaved ? 'error' : 'ok', actions);
   // A schedule of this draft or an older one has nothing left to do (operations.md §2.2).
-  scheduling?.afterPublish().then((note) => note && !unsaved && status(`${what}（${clock.format(res.version.at)}）。${note}`, 'ok', actions));
+  scheduling?.afterPublish().then((note) => note && !unsaved && status(shownLater(`${what}（${clock.format(res.version.at)}）。${note}`, serverMode), 'ok', actions));
   review?.published();
 }
 
@@ -4055,11 +4069,13 @@ async function undoPublish(versionId, unpublish = false) {
   }
   showSaveState(restingSaveState());
   renderHistory();
-  if (unpublish && layoutOpen) status('非公開にしました。このレイアウトを使っていたページは、今の決まった見た目に戻りました。内容は下書きに残っています', 'ok');
-  else if (!unpublish && layoutOpen) status(res.published ? '公開を取り消しました。このレイアウトを使うページは、前の内容に戻りました' : '公開を取り消しました。このレイアウトを使っていたページは、今の決まった見た目に戻りました', 'ok');
-  else if (unpublish) status(hasParts && isPart(pageId) ? '非公開にしました。どのページにも表示されていません。内容は下書きに残っています' : '非公開にしました。サイトには表示されません。内容は下書きに残っているので、もう一度「公開」を押せば元に戻ります', 'ok');
-  else if (hasParts && isPart(pageId)) status(res.published ? '公開を取り消しました。すべてのページが前の内容に戻りました' : '公開を取り消しました。どのページにも表示されていません', 'ok');
-  else status(res.published ? '公開を取り消しました。公開中のページは前の内容に戻りました' : '公開を取り消しました。このページは公開されていません', 'ok');
+  // On a server, the site may show it only some minutes later (a cache in front, requirements §3.3).
+  const done = (text) => status(shownLater(text, serverMode), 'ok');
+  if (unpublish && layoutOpen) done('非公開にしました。このレイアウトを使っていたページは、今の決まった見た目に戻りました。内容は下書きに残っています');
+  else if (!unpublish && layoutOpen) done(res.published ? '公開を取り消しました。このレイアウトを使うページは、前の内容に戻りました' : '公開を取り消しました。このレイアウトを使っていたページは、今の決まった見た目に戻りました');
+  else if (unpublish) done(hasParts && isPart(pageId) ? '非公開にしました。どのページにも表示されていません。内容は下書きに残っています' : '非公開にしました。サイトには表示されません。内容は下書きに残っているので、もう一度「公開」を押せば元に戻ります');
+  else if (hasParts && isPart(pageId)) done(res.published ? '公開を取り消しました。すべてのページが前の内容に戻りました' : '公開を取り消しました。どのページにも表示されていません');
+  else done(res.published ? '公開を取り消しました。公開中のページは前の内容に戻りました' : '公開を取り消しました。このページは公開されていません');
 }
 
 // Asked first: the page leaves the public site at once, and one click does not bring it back.
@@ -4453,7 +4469,19 @@ document.addEventListener('keydown', onKey);
 
 function onKey(e) {
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement;
-  if (typing) return;
+  // While an input method composes, its keys are its own (R2).
+  if (typing || e.isComposing || e.keyCode === 229) return;
+  // A block cut before the page changed waits no more (its mark is gone): Esc chooses the box again.
+  if (e.key === 'Escape' && state.cut && state.cut.source !== state.source) state.cut = null;
+  // Choosing, writing and moving blocks from the keyboard (editor-ux.md §4.3, keys-core.mjs): on the
+  // preview itself (its frame, or its page while nothing is written there), never on a button or a menu.
+  const onCanvas = e.target === frameWrap || (e.target?.ownerDocument != null && e.target.ownerDocument === previewDoc());
+  const action = canvasAction(e, { onCanvas, selected: Boolean(state.selected), cut: Boolean(state.cut) });
+  if (action !== null) {
+    e.preventDefault();
+    canvasKey(action);
+    return;
+  }
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   if (mod && key === '/') {
@@ -4470,7 +4498,9 @@ function onKey(e) {
     duplicateSelected();
   } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && state.selected) {
     e.preventDefault();
+    const before = state.source;
     moveBy(e.key === 'ArrowUp' ? -1 : 1);
+    if (state.source !== before && state.selected) say(movedWords(placeOf(state.selected)));
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && state.selected) {
     e.preventDefault();
     removeSelected();
@@ -4478,7 +4508,136 @@ function onKey(e) {
     // After Esc ends editing, the next Esc climbs to the parent, then clears the selection.
     // selectOnly, since select() would start editing again.
     selectOnly(state.selected && state.selected.length > 1 ? state.selected.slice(0, -1) : null);
+    if (onCanvas) say(state.selected ? chosenBlockWords(placeOf(state.selected)) : '部品の選択を解除しました。');
   }
+}
+
+// ------------------------------------------------- choosing and moving blocks by the keys (editor-ux.md §4.3)
+
+// Tells a screen reader (the preview's live line): emptied first, so the same words are said again.
+function say(words) {
+  const el = $('canvas-said');
+  if (!el) return;
+  el.textContent = '';
+  requestAnimationFrame(() => {
+    el.textContent = words;
+  });
+}
+
+// A block as the keys say it: its name, its words (a text block's, a picture's alternative text),
+// the box it is in and its place there (comments not counted).
+function placeOf(path) {
+  const node = nodeAt(state.doc, path);
+  const parent = path.slice(0, -1);
+  const box = nodeAt(state.doc, parent);
+  const text = kindOf(node) === 'text' ? elementFor(path)?.textContent ?? '' : node.type === 'Image' ? node.props.alt ?? '' : '';
+  const place = box.children.slice(0, path.at(-1)).filter((c) => c.type !== 'comment').length + 1;
+  return { name: blockName(node), text, box: parent.length === 0 ? NAMES.document : blockName(box), place };
+}
+
+// The blocks the preview draws, in its order (the page itself and the parts around it have no path).
+const drawnBlocks = () => blockOrder([...(previewDoc()?.querySelectorAll('[data-wge-path]') ?? [])].map((el) => el.dataset.wgePath));
+
+// Chooses a block from the keys: in view, framed, said. Writing in another one ends first.
+function chooseByKey(path) {
+  if (state.editing) finishEditing();
+  selectOnly(path);
+  elementFor(path)?.scrollIntoView({ block: 'nearest' });
+  drawOverlay();
+  say(chosenBlockWords(placeOf(path)));
+}
+
+function canvasKey(action) {
+  if (action === 'cancel-cut') {
+    state.cut = null;
+    drawOverlay();
+    status('');
+    say('移動をやめました。');
+    return;
+  }
+  if (state.sourceError) {
+    say('ソースにエラーがあります。修正してから操作してください。');
+    return;
+  }
+  if (action === 'enter') return enterSelected();
+  if (action === 'cut') return cutSelected();
+  if (action === 'paste') return pasteCut();
+  const next = step(drawnBlocks(), state.selected, action);
+  if (next.path) chooseByKey(next.path);
+  else say(EDGE_WORDS[next.edge] ?? '');
+}
+
+// Enter: writing in a block of words (a Part's first slot of words), else into a box (its first block).
+function enterSelected() {
+  const path = state.selected;
+  const node = path && nodeAt(state.doc, path);
+  if (!node) return;
+  if (kindOf(node) === 'text') {
+    startEditing(path, null);
+    return;
+  }
+  const slot = node.type === 'Part' ? partSlots(node).find((s) => kindOf({ type: s.type }) === 'text') : null;
+  if (slot) {
+    selectSlot(path, slot, null);
+    return;
+  }
+  const inside = step(drawnBlocks(), path, 'child');
+  if (inside.path) chooseByKey(inside.path);
+  else say('この部品には、ここで入力する文字がありません。設定は右の欄で変更できます。');
+}
+
+// Ctrl+X: the block waits, marked, for where it goes (nothing is taken out until Ctrl+V). Said by the
+// status line (role="status"), once.
+function cutSelected() {
+  const path = state.selected;
+  const name = blockName(nodeAt(state.doc, path));
+  state.cut = { path, source: state.source, name };
+  drawOverlay();
+  status(cutWords(name), '', { label: '移動をやめる', run: () => canvasKey('cancel-cut') });
+}
+
+// Ctrl+V: the block cut goes where pasteTarget says, as one move (one step of 元に戻す). What becomes
+// of it is said by the status line (role="status").
+function pasteCut() {
+  const cut = state.cut;
+  const refuse = (why, box = '') => status(pasteRefusal(why, cut.name, box), 'error');
+  // Any change of the page since moves the paths: the block is cut again.
+  if (cut.source !== state.source) {
+    state.cut = null;
+    drawOverlay();
+    refuse('stale');
+    return;
+  }
+  const isBox = (p) => {
+    const n = nodeAt(state.doc, p);
+    return Boolean(n) && kindOf(n) === 'container' && n.type !== 'Part';
+  };
+  const moving = nodeAt(state.doc, cut.path).type;
+  const t = pasteTarget(cut.path, state.selected, { isBox, count: (p) => nodeAt(state.doc, p).children.length, takes: (p) => placeable(nodeAt(state.doc, p).type, moving) });
+  if (t.error) {
+    refuse(t.error);
+    return;
+  }
+  const box = nodeAt(state.doc, t.parent);
+  if (!placeable(box.type, nodeAt(state.doc, cut.path).type)) {
+    refuse('place', t.parent.length === 0 ? NAMES.document : blockName(box));
+    return;
+  }
+  const args = moveArgs(cut.path, t.parent, t.index);
+  if (args.error) {
+    refuse('self');
+    return;
+  }
+  state.cut = null;
+  if (args.noop) {
+    drawOverlay();
+    say(`${cut.name}は、すでにその位置にあります。`);
+    return;
+  }
+  const before = state.source;
+  moveBlock(cut.path, args);
+  if (state.source === before) return;
+  status(movedWords(placeOf(state.selected)), 'ok', { label: '元に戻す', run: undo });
 }
 
 // ------------------------------------------------------------------- start

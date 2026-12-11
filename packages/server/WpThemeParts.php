@@ -24,8 +24,20 @@ use WebGenEngine\Source\SourceFormat;
 
 final class WpThemeParts
 {
-    /** Files chosen at once at most (a theme's parts with the patterns they use; as theme-import.md §2.1). */
-    public const MAX_FILES = 40;
+    /**
+     * Files chosen at once at most: a theme's folder's parts, templates and patterns (theme-import.md
+     * §12.2; a theme of WordPress 6.5 on may have over a hundred patterns), the site editor's changes
+     * with them. What they may weigh in all is not raised (MAX_TOTAL, limit()).
+     */
+    public const MAX_FILES = 300;
+    /**
+     * The templates each layout is made of, the first there (theme-import.md §12.3, as WordPress's
+     * template hierarchy chooses them: from memory, not checked against WordPress).
+     */
+    public const TEMPLATE_ORDER = ['post' => ['single-post', 'single', 'singular'], 'posts' => ['home', 'index', 'archive'], 'page' => ['page', 'singular'], 'front' => ['front-page']];
+    /** The folders a theme keeps its templates and its parts in (and their names before WordPress 5.9). */
+    private const TEMPLATE_FOLDERS = ['templates', 'block-templates'];
+    private const PART_FOLDERS = ['parts', 'block-template-parts'];
     /** One file at most, as one post of an export (Wxr::MAX_CONTENT, wp-import.md §2.6). */
     public const MAX_FILE = 1_000_000;
     /** All of them at most (less where the server takes less: limit()). */
@@ -159,11 +171,13 @@ final class WpThemeParts
     // ------------------------------------------------------------ the files
 
     /**
-     * The files chosen: the theme's parts (.html, by their slug, the name without .html) and patterns
-     * (.php, by the slug their header says), and each file's line in the report (what it was read as,
-     * or why not). Refused whole for too many, too large or not UTF-8.
+     * The files chosen: the theme's parts (.html in parts/, or in no folder, by their slug: the name
+     * without .html), its templates (.html in templates/; theme-import.md §12.2) and patterns (.php, by
+     * the slug their header says), and each file's line in the report (what it was read as, or why
+     * not). A file the site editor changed (edited: true, taken from an export by the screen, §12.6) is
+     * used before the theme's file of its name. Refused whole for too many, too large or not UTF-8.
      *
-     * @return array{parts: array<string, array{name: string, markup: string, php: list<string>}>, patterns: array<string, array{name: string, markup: string, php: list<string>}>, list: list<array<string, mixed>>}
+     * @return array{parts: array<string, array{name: string, markup: string, php: list<string>, edited: bool}>, templates: array<string, array{name: string, markup: string, php: list<string>, edited: bool}>, patterns: array<string, array{name: string, markup: string, php: list<string>}>, list: list<array<string, mixed>>}
      */
     private static function readFiles(array $files, int $limit): array
     {
@@ -173,13 +187,20 @@ final class WpThemeParts
         if (count($files) > self::MAX_FILES) {
             throw new ImportRefused(422, 'import-invalid', '一度に選択できるファイルは ' . self::MAX_FILES . ' 個までです。');
         }
-        $out = ['parts' => [], 'patterns' => [], 'list' => []];
-        $total = 0;
+        $out = ['parts' => [], 'templates' => [], 'patterns' => [], 'list' => []];
         foreach ($files as $file) {
-            if (!is_array($file) || !is_string($file['name'] ?? null) || !is_string($file['text'] ?? null)) {
+            if (!is_array($file) || !is_string($file['name'] ?? null) || !is_string($file['text'] ?? null) || !is_bool($file['edited'] ?? false)) {
                 throw new ImportRefused(400, 'bad-request', '要求の形が正しくありません。');
             }
+        }
+        // The site editor's first (in the order sent): a theme's file of the same name then comes after
+        // it, and is not used.
+        $files = [...array_values(array_filter($files, static fn (array $f): bool => ($f['edited'] ?? false) === true)), ...array_values(array_filter($files, static fn (array $f): bool => ($f['edited'] ?? false) !== true))];
+        $total = 0;
+        foreach ($files as $file) {
+            $edited = ($file['edited'] ?? false) === true;
             $name = self::fileName($file['name']);
+            $folder = self::folderOf($file['name']);
             $text = $file['text'];
             $total += strlen($text);
             if (strlen($text) > self::MAX_FILE) {
@@ -192,17 +213,24 @@ final class WpThemeParts
                 throw new ImportRefused(422, 'import-invalid', "「{$name}」は UTF-8 のテキストではありません。テーマのフォルダのファイルをそのまま選択してください。");
             }
             $text = (string) preg_replace('/^\xEF\xBB\xBF/', '', $text);
-            $lower = strtolower($name);
+            $lower = strtolower(basename(str_replace('\\', '/', $name)));
             if (str_ends_with($lower, '.html')) {
                 $slug = substr($lower, 0, -5);
-                if (preg_match('/^[a-z0-9][a-z0-9_-]{0,99}$/D', $slug) !== 1) {
-                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => 'パーツの名前は英小文字・数字・ハイフン・アンダースコアにしてください。'];
-                } elseif (isset($out['parts'][$slug])) {
-                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => '同じ名前のパーツがすでに選択されています。'];
+                $what = in_array($folder, self::TEMPLATE_FOLDERS, true) ? 'template' : ($folder === null || in_array($folder, self::PART_FOLDERS, true) ? 'part' : null);
+                $set = $what === 'template' ? 'templates' : 'parts';
+                $words = $what === 'template' ? 'テンプレート' : 'パーツ';
+                if ($what === null || ($edited && $folder === null)) {
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => 'parts・templates フォルダのほかの .html は読み込みません。'];
+                } elseif (preg_match('/^[a-z0-9][a-z0-9_-]{0,99}$/D', $slug) !== 1) {
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => $words . 'の名前は英小文字・数字・ハイフン・アンダースコアにしてください。'];
+                } elseif (isset($out[$set][$slug])) {
+                    $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => $out[$set][$slug]['edited'] ? 'サイトエディターで変更した同じ名前の' . $words . 'を使います。' : '同じ名前の' . $words . 'がすでに選択されています。'];
                 } else {
-                    $out['parts'][$slug] = ['name' => $name, 'markup' => $text, 'php' => []];
-                    $out['list'][] = ['name' => $name, 'kind' => 'part', 'slug' => $slug];
+                    $out[$set][$slug] = ['name' => $name, 'markup' => $text, 'php' => [], 'edited' => $edited];
+                    $out['list'][] = ['name' => $name, 'kind' => $what, 'slug' => $slug] + ($edited ? ['edited' => true] : []);
                 }
+            } elseif ($edited) {
+                $out['list'][] = ['name' => $name, 'kind' => 'ignored', 'reason' => 'parts・templates フォルダのほかの .html は読み込みません。'];
             } elseif (str_ends_with($lower, '.php')) {
                 $pattern = self::readPattern($text);
                 if ($pattern === null) {
@@ -291,6 +319,49 @@ final class WpThemeParts
      * @return array{header: ?string, footer: ?string} slugs
      */
     private static function assignOf(mixed $said, array $files): array
+    {
+        return self::partsAssigned($said, $files) + self::layoutsAssigned($said, $files);
+    }
+
+    /**
+     * The template each layout is made of (theme-import.md §12.3): as the screen chose it (a template's
+     * name, or null for none), else the first of TEMPLATE_ORDER there. None where no template was chosen
+     * (the answer to a header's and footer's files alone is as before).
+     *
+     * @return array<string, ?string> by kind of layout, the template's slug
+     */
+    private static function layoutsAssigned(mixed $said, array $files): array
+    {
+        if ($files['templates'] === []) {
+            return [];
+        }
+        $byName = [];
+        foreach ($files['templates'] as $slug => $template) {
+            $byName[$template['name']] = $slug;
+        }
+        $out = [];
+        foreach (self::TEMPLATE_ORDER as $kind => $order) {
+            if (is_array($said) && array_key_exists($kind, $said)) {
+                $name = $said[$kind];
+                if ($name !== null && (!is_string($name) || !isset($byName[self::fileName($name)]))) {
+                    throw new ImportRefused(422, 'import-invalid', self::AREA_WORDS[$kind] . 'にするファイルは、選択したテンプレート（templates フォルダの .html）から選んでください。');
+                }
+                $out[$kind] = $name === null ? null : $byName[self::fileName($name)];
+                continue;
+            }
+            $out[$kind] = null;
+            foreach ($order as $slug) {
+                if (isset($files['templates'][$slug])) {
+                    $out[$kind] = $slug;
+                    break;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** The parts the header and the footer are (as the screen chose them, else by their names). */
+    private static function partsAssigned(mixed $said, array $files): array
     {
         $byName = [];
         foreach ($files['parts'] as $slug => $part) {
@@ -400,6 +471,8 @@ final class WpThemeParts
             'more' => $site['more'],
             'parts' => array_map(static fn (array $p): array => ['markup' => $p['markup'], 'php' => $p['php']], $files['parts']),
             'patterns' => array_map(static fn (array $p): array => ['markup' => $p['markup'], 'php' => $p['php']], $files['patterns']),
+            // (A template's lists of posts need the site's blog.)
+            'blog' => $site['kind']['blog'],
         ];
         $parts = [];
         $writes = [];
@@ -426,6 +499,12 @@ final class WpThemeParts
                 continue;
             }
             $source = $made['source'];
+            // The names read aloud, the pictures and the slots held as a classic theme's (the review of #200, L-1).
+            $other = $this->componentsOutside($source, false, true);
+            if ($other !== []) {
+                $parts[] = $part + ['action' => 'refused', 'reason' => 'unexpected', 'message' => self::unexpected($other, self::AREA_WORDS[$area])];
+                continue;
+            }
             $action = match (true) {
                 $now['state'] === 'none' => 'create',
                 $now['draft'] === $source => 'same',
@@ -438,6 +517,9 @@ final class WpThemeParts
                 $writes[$id] = ['area' => $area, 'source' => $source, 'revision' => $now['revision'], 'confirm' => $confirm];
             }
         }
+        if ($files['templates'] !== []) {
+            $this->planLayouts($content, $files, $assign, $theme, $parts, $writes);
+        }
         $notes = 0;
         $images = 0;
         foreach ($parts as &$p) {
@@ -449,13 +531,101 @@ final class WpThemeParts
         unset($p);
         $report = [
             'files' => $files['list'],
-            'assign' => ['header' => $assign['header'] === null ? null : $files['parts'][$assign['header']]['name'], 'footer' => $assign['footer'] === null ? null : $files['parts'][$assign['footer']]['name']],
+            'assign' => ['header' => $assign['header'] === null ? null : $files['parts'][$assign['header']]['name'], 'footer' => $assign['footer'] === null ? null : $files['parts'][$assign['footer']]['name']]
+                + array_map(static fn (?string $slug): ?string => $slug === null ? null : $files['templates'][$slug]['name'], array_diff_key($assign, self::AREAS)),
             'site' => $site['kind'] + ['name' => $site['siteName'], 'menu' => count($site['menu']), 'more' => $site['more']],
             'langs' => $site['langs'],
             'parts' => $parts,
             'counts' => ['write' => count($writes), 'notes' => $notes, 'images' => $images],
         ];
         return ['report' => $report, 'writes' => $writes];
+    }
+
+    /**
+     * The layouts a block theme's templates make (theme-import.md §12), and the parts people make its
+     * sidebars become, each planned as a classic theme's sources are (planOne: the same checks and
+     * writing), with its file, notes and pictures. A layout this site takes none of is not converted.
+     */
+    private function planLayouts(WpContent $content, array $files, array $assign, array $theme, array &$parts, array &$writes): void
+    {
+        $for = $this->api->forImport();
+        $skip = array_values(array_filter([$assign['header'], $assign['footer']], 'is_string'));
+        $sidebars = [];
+        $made = function (\Closure $convert, string $words) {
+            try {
+                $out = $convert();
+                return [$out, null];
+            } catch (ContentTooBig $e) {
+                return [null, $e->reason];
+            } catch (\Throwable $e) {
+                error_log('wge: a theme\'s ' . $words . ' was not converted: ' . get_class($e) . ': ' . $e->getMessage());
+                return [null, 'unconvertible'];
+            }
+        };
+        $info = static fn (?array $out, string $file): array => ['file' => $file, 'notes' => $out['notes'] ?? [], 'images' => array_slice($out['images'] ?? [], 0, self::IMAGES_LISTED), 'imageCount' => count($out['images'] ?? [])];
+        foreach (array_keys(self::TEMPLATE_ORDER) as $kind) {
+            $id = self::LAYOUT_AREAS[$kind];
+            $slug = $assign[$kind] ?? null;
+            if ($slug === null) {
+                $parts[] = ['id' => $id, 'area' => $kind, 'file' => null, 'now' => $this->partState($id), 'action' => 'none'];
+                continue;
+            }
+            $file = $files['templates'][$slug]['name'];
+            if ($this->api->layoutKind($id) === null) {
+                $parts[] = ['id' => $id, 'area' => $kind, 'file' => $file, 'now' => $this->partState($id), 'action' => 'refused', 'reason' => 'no-layout', 'message' => 'このサイトでは、' . self::AREA_WORDS[$kind] . 'を作成できません。'];
+                continue;
+            }
+            [$out, $reason] = $made(fn (): array => $content->template($files['templates'][$slug]['markup'], $kind, $theme + ['self' => 'template:' . $slug, 'skip' => $skip]), self::AREA_WORDS[$kind]);
+            $more = $info($out, $file);
+            if ($out !== null && $reason === null && $out['source'] === null) {
+                $reason = $out['plain'] ? 'plain' : (($out['deep'] ?? false) ? 'deep' : 'template-missing');
+            }
+            if ($reason !== null) {
+                $parts[] = ['id' => $id, 'area' => $kind] + $more + ['now' => $this->partState($id), 'action' => 'refused', 'reason' => $reason, 'message' => self::notMade($reason, $kind, $out['missing'] ?? null)];
+                continue;
+            }
+            $this->planOne($kind, $id, $out['source'], $more, $for, $parts, $writes, true);
+            foreach ($out['sidebars'] as $name => $partSlug) {
+                $sidebars[$name] ??= $partSlug;
+            }
+        }
+        $n = 0;
+        foreach ($sidebars as $name => $partSlug) {
+            $id = Site::PART_PREFIX . $name;
+            // (Numbered: a name of the theme's in the name to show could be longer than a part's name may be.)
+            $label = ++$n === 1 ? 'サイドバー' : 'サイドバー ' . $n;
+            // The parts people make an import may make at once, as a classic theme's (MAX_SOURCE_PARTS):
+            // past them, refused, and the layouts that use them with them.
+            if ($n > self::MAX_SOURCE_PARTS) {
+                $parts[] = ['id' => $id, 'area' => 'part', 'name' => $name, 'label' => $label, 'file' => $files['parts'][$partSlug]['name'], 'now' => $this->partState($id), 'action' => 'refused', 'reason' => 'too-many-parts', 'message' => '一度に作成できるサイドバーの共通パーツは ' . self::MAX_SOURCE_PARTS . ' 個までです。'];
+                continue;
+            }
+            [$out, $reason] = $made(fn (): array => $content->sidebar($files['parts'][$partSlug]['markup'], $theme + ['self' => 'part:' . $partSlug]), '共通パーツ「' . $label . '」');
+            $more = ['name' => $name, 'label' => $label] + $info($out, $files['parts'][$partSlug]['name']);
+            if ($out !== null && $reason === null && $out['empty']) {
+                $reason = 'empty';
+            }
+            if ($reason !== null) {
+                $parts[] = ['id' => $id, 'area' => 'part'] + $more + ['now' => $this->partState($id), 'action' => 'refused', 'reason' => $reason, 'message' => self::REFUSED[$reason] ?? self::REFUSED['unconvertible']];
+                continue;
+            }
+            $this->planOne('part', $id, $out['source'], $more, $for, $parts, $writes, true);
+        }
+        $this->refuseLayoutsOfRefusedParts($parts, $writes);
+    }
+
+    /** Why a template makes no layout, in the screen's words. */
+    private static function notMade(string $reason, string $kind, ?string $missing): string
+    {
+        $words = self::AREA_WORDS[$kind];
+        return match ($reason) {
+            'plain' => 'テンプレートは本文だけのため、' . $words . 'は作成しません（今の決まった見た目と同じです）。',
+            'deep' => 'テンプレートのグループなどの入れ子が深すぎるため、' . ($missing === 'PostList' ? '記事の一覧' : '本文') . 'の場所を読めませんでした。' . $words . 'は作成しません。',
+            'template-missing' => $missing === 'PostList'
+                ? 'テンプレートに記事の一覧（クエリーループのブロック）が無いため、' . $words . 'は作成しません。'
+                : 'テンプレートに本文（投稿コンテンツのブロック）が無いため、' . $words . 'は作成しません。',
+            default => self::REFUSED[$reason] ?? self::REFUSED['unconvertible'],
+        };
     }
 
     // ------------------------------------------------------------ a classic theme's sources
@@ -530,43 +700,64 @@ final class WpThemeParts
         }
         $parts = [];
         $writes = [];
-        // One area or part people make: what it would do, and what to write.
-        $plan = function (string $area, string $id, ?string $source, array $more = []) use ($for, &$parts, &$writes): void {
-            $now = $this->partState($id);
-            $part = ['id' => $id, 'area' => $area] + $more + ['now' => $now];
-            if ($source === null) {
-                $parts[] = $part + ['action' => 'none'];
-                return;
-            }
-            $why = $this->refusedSource($area, $id, $source, $for, $more['label'] ?? null);
-            if ($why !== null) {
-                $parts[] = $part + ['action' => 'refused', 'reason' => $why[0], 'message' => $why[1]];
-                return;
-            }
-            $action = match (true) {
-                $now['state'] === 'none' => 'create',
-                $now['draft'] === $source => 'same',
-                default => 'replace',
-            };
-            // A part people make is made with its words (「共通パーツとして保存…」), so one there is never
-            // replaced without the admin saying so, even one never saved since (the review of E3b, L-2).
-            $confirm = $action === 'replace' && ($area === 'part' || $now['state'] !== 'untouched');
-            $parts[] = $part + ['action' => $action, 'confirm' => $confirm];
-            if ($action !== 'same') {
-                $writes[$id] = ['area' => $area, 'words' => self::wordsOf($area, $more['label'] ?? null), 'source' => $source, 'revision' => $now['revision'], 'confirm' => $confirm]
-                    + (isset($more['label']) ? ['label' => $more['label']] : []);
-            }
-        };
         foreach (self::SOURCE_AREAS as $area => $id) {
             if (array_key_exists($area, $sources)) {
-                $plan($area, $id, $sources[$area]);
+                $this->planOne($area, $id, $sources[$area], [], $for, $parts, $writes);
             }
         }
         foreach ($userParts as $p) {
-            $plan('part', Site::PART_PREFIX . $p['name'], $p['source'], ['name' => $p['name'], 'label' => $p['label']]);
+            $this->planOne('part', Site::PART_PREFIX . $p['name'], $p['source'], ['name' => $p['name'], 'label' => $p['label']], $for, $parts, $writes);
         }
-        // A layout naming a part this request's check refused is not written alone: it could not be
-        // published (part-missing) until someone made the part (the review of E3b, information).
+        $this->refuseLayoutsOfRefusedParts($parts, $writes);
+        foreach ($parts as &$p) {
+            unset($p['now']['draft']);
+        }
+        unset($p);
+        $report = ['site' => ['pages' => $for['site'], 'blog' => $for['blog']], 'parts' => $parts, 'counts' => ['write' => count($writes)]];
+        return ['report' => $report, 'writes' => $writes];
+    }
+
+    /**
+     * One area (header, footer, top page, a layout) or part people make (area "part", with its name and
+     * its name to show in $more): what it would do to the site's page (make it, replace its draft, asking
+     * first where someone wrote in it or it is published, nothing for the same, or refused: refusedSource),
+     * and what to write. $ours: a source converted here (a block theme's), not sent converted.
+     */
+    private function planOne(string $area, string $id, ?string $source, array $more, array $for, array &$parts, array &$writes, bool $ours = false): void
+    {
+        $now = $this->partState($id);
+        $part = ['id' => $id, 'area' => $area] + $more + ['now' => $now];
+        if ($source === null) {
+            $parts[] = $part + ['action' => 'none'];
+            return;
+        }
+        $why = $this->refusedSource($area, $id, $source, $for, $more['label'] ?? null, $ours);
+        if ($why !== null) {
+            $parts[] = $part + ['action' => 'refused', 'reason' => $why[0], 'message' => $why[1]];
+            return;
+        }
+        $action = match (true) {
+            $now['state'] === 'none' => 'create',
+            $now['draft'] === $source => 'same',
+            default => 'replace',
+        };
+        // A part people make is made with its words (「共通パーツとして保存…」), so one there is never
+        // replaced without the admin saying so, even one never saved since (the review of E3b, L-2).
+        $confirm = $action === 'replace' && ($area === 'part' || $now['state'] !== 'untouched');
+        // (A converted source is sent back to be shown: one sent converted is the screen's already.)
+        $parts[] = $part + ($ours ? ['source' => $source] : []) + ['action' => $action, 'confirm' => $confirm];
+        if ($action !== 'same') {
+            $writes[$id] = ['area' => $area, 'words' => self::wordsOf($area, $more['label'] ?? null), 'source' => $source, 'revision' => $now['revision'], 'confirm' => $confirm]
+                + (isset($more['label']) ? ['label' => $more['label']] : []);
+        }
+    }
+
+    /**
+     * A layout naming a part this request's check refused is not written alone: it could not be
+     * published (part-missing) until someone made the part (the review of E3b, information).
+     */
+    private function refuseLayoutsOfRefusedParts(array &$parts, array &$writes): void
+    {
         $refusedParts = [];
         foreach ($parts as $p) {
             if ($p['area'] === 'part' && $p['action'] === 'refused') {
@@ -586,12 +777,6 @@ final class WpThemeParts
             }
         }
         unset($p);
-        foreach ($parts as &$p) {
-            unset($p['now']['draft']);
-        }
-        unset($p);
-        $report = ['site' => ['pages' => $for['site'], 'blog' => $for['blog']], 'parts' => $parts, 'counts' => ['write' => count($writes)]];
-        return ['report' => $report, 'writes' => $writes];
     }
 
     /** An area, or a part people make (area "part") with its name to show, in the screen's words. */
@@ -601,7 +786,7 @@ final class WpThemeParts
     }
 
     /** Why a classic theme's source is not written: [reason, the screen's words], or null. */
-    private function refusedSource(string $area, string $id, string $source, array $for, mixed $label = null): ?array
+    private function refusedSource(string $area, string $id, string $source, array $for, mixed $label = null, bool $ours = false): ?array
     {
         $words = self::wordsOf($area, $label);
         // (Neither the parts nor the top page can be deleted: none is in the bin.)
@@ -627,11 +812,21 @@ final class WpThemeParts
             $said = $problem[1];
             return ['invalid', 'このサイトでは、変換した' . $words . 'を下書きとして保存できません（エラーコード: ' . (string) ($said['code'] ?? $said['reason'] ?? 'invalid') . '）。'];
         }
-        $other = $this->componentsOutside($source, isset(self::LAYOUT_AREAS[$area]));
+        // A source sent converted (a classic theme's, made in the browser) holds only what that conversion
+        // writes; one converted here (a block theme's, $ours) is held by the converter's tests instead, but
+        // for the names read aloud, the pictures and the slots, held to the same as a classic theme's (the
+        // review of #200, L-1: a menu's name of the theme's with what turns the words around it).
+        $other = $this->componentsOutside($source, isset(self::LAYOUT_AREAS[$area]), $ours);
         if ($other !== []) {
-            return ['unexpected', 'WordPress のテーマの変換が作らない部品（' . implode('・', $other) . '）があるため、' . $words . 'はインポートできません。'];
+            return ['unexpected', self::unexpected($other, $words)];
         }
         return null;
+    }
+
+    /** Why a source holding what componentsOutside found is not written, in the screen's words. */
+    private static function unexpected(array $other, string $words): string
+    {
+        return 'WordPress のテーマの変換が作らない部品（' . implode('・', $other) . '）があるため、' . $words . 'はインポートできません。';
     }
 
     /**
@@ -639,11 +834,12 @@ final class WpThemeParts
      * a layout), each once, five at most; and what the conversion never writes in those it does (the
      * review of E3b, information): a slot (a page fills none of these), a picture other than the
      * placeholder (WpContent::PLACEHOLDER, this site's), a name read aloud (aria-label) with words that
-     * turn or hide those around them (Plugins::wordsProblem).
+     * turn or hide those around them (Plugins::wordsProblem). $marksOnly: those three alone, whatever the
+     * components (a block theme's source, converted here: the review of #200, L-1).
      *
      * @return list<string>
      */
-    private function componentsOutside(string $source, bool $layout = false): array
+    private function componentsOutside(string $source, bool $layout = false, bool $marksOnly = false): array
     {
         $allowed = $layout ? [...self::SOURCE_COMPONENTS, ...self::LAYOUT_COMPONENTS] : self::SOURCE_COMPONENTS;
         $out = [];
@@ -651,7 +847,7 @@ final class WpThemeParts
         while ($stack !== []) {
             $n = array_pop($stack);
             if (!in_array($n->type, ['document', 'text', 'comment'], true)) {
-                if (!in_array($n->type, $allowed, true)) {
+                if (!$marksOnly && !in_array($n->type, $allowed, true)) {
                     $out[$n->type] = true;
                 }
                 if (array_key_exists('slot', $n->props)) {
@@ -825,8 +1021,21 @@ final class WpThemeParts
     /** A file's name as said in the report: its last part, one line, 200 characters at most. */
     private static function fileName(string $name): string
     {
+        $folder = self::folderOf($name);
         $name = self::line(basename(str_replace('\\', '/', $name)));
-        return $name === '' ? '（名前なし）' : mb_substr($name, 0, 200);
+        $name = $name === '' ? '（名前なし）' : $name;
+        return mb_substr(($folder === null ? '' : $folder . '/') . $name, 0, 200);
+    }
+
+    /** The folder a file was chosen in (the last one of its name, lower case: "templates"), or null for none. */
+    private static function folderOf(string $name): ?string
+    {
+        $segments = explode('/', str_replace('\\', '/', $name));
+        if (count($segments) < 2) {
+            return null;
+        }
+        $folder = strtolower(self::line($segments[count($segments) - 2]));
+        return $folder === '' ? null : mb_substr($folder, 0, 100);
     }
 
     /** Bytes as the screen says them (「1 MB」, a million bytes, as the limits here are counted). */

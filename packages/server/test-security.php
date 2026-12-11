@@ -26,6 +26,8 @@ require __DIR__ . '/Cron.php';
 require __DIR__ . '/Backups.php';
 require __DIR__ . '/Integrity.php';
 require __DIR__ . '/Security.php';
+// The database's item (MysqlOutage, mysql.md §3.7).
+require __DIR__ . '/MysqlDb.php';
 // Security counts the second step as the gate does (Passkeys::needsMoreThanPassword), and the table's
 // passkey rows are asked too (passkey.md §3, §6).
 require __DIR__ . '/Passkeys.php';
@@ -36,8 +38,10 @@ use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Backups;
 use WebGenEngine\Server\Blog;
 use WebGenEngine\Server\Cron;
+use WebGenEngine\Server\Db;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
+use WebGenEngine\Server\MysqlOutage;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Passkeys;
 use WebGenEngine\Server\Security;
@@ -510,6 +514,63 @@ $report = $security()->report();
 check(array_column($report['items'], 'id') === ['cron', 'backups', 'second-factor', 'php', 'https', 'site-scripts', 'same-origin', 'files'] && $report['now'] === $clock, 'the items, in their order: ' . json_encode(array_column($report['items'], 'id')));
 // cron
 check($item($report, 'cron') === ['id' => 'cron', 'level' => 'alert', 'state' => 'never', 'lastRun' => null, 'now' => $clock], 'cron that never ran: an alert');
+// The database (mysql.md §3.7): an item only where the data is on MySQL or MariaDB. The entry asks
+// for it only then, and refuses MySQL while Db::NOT_YET stands: no server shows it yet.
+$entryText = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
+check($item($report, 'database') === null, 'SQLite: no item for the database');
+check(str_contains($entryText, "'mysql' => \$database !== null,") && (defined(Db::class . '::NOT_YET') === str_contains($entryText, '? Db::NOT_YET : null')), 'the entry asks for the database\'s item only with MySQL, and refuses MySQL while Db::NOT_YET stands');
+// With MySQL, as the entry will ask once it takes one (SQLite's PDO standing in for the server here).
+$outage = new \PDOException('SQLSTATE[HY000] [2002] Connection refused (wge_user@db.example.com)');
+$databaseItem = static fn (?\PDO $on = null): ?array => $item((new Security($accounts, $cron, $backups, $integrity, ['mysql' => true] + $setup, $now, $on ?? $db))->report(), 'database');
+$first = (new Security($accounts, $cron, $backups, $integrity, ['mysql' => true] + $setup, $now, $db))->report()['items'][0]['id'] ?? null;
+check($databaseItem() === ['id' => 'database', 'level' => 'ok', 'state' => 'ok'] && $first === 'database', 'MySQL answering, nothing noted: the item first, ok');
+check(MysqlOutage::note($data, $outage, $clock - 3_600_000) === 2002 && MysqlOutage::note($data, $outage, $clock - 60_000) === 2002, 'the times it was not reached noted, with the server\'s error number');
+$noted = (string) file_get_contents("{$data}/" . MysqlOutage::FILE);
+check(MysqlOutage::read($data, $clock) === ['first' => $clock - 3_600_000, 'last' => $clock - 60_000, 'count' => 2, 'code' => 2002] && !str_contains($noted, 'wge_user') && !str_contains($noted, 'example.com'), 'noted: when, how many times, the error number; never the server\'s words (the user, the host): ' . trim($noted));
+check($databaseItem() === ['id' => 'database', 'level' => 'notice', 'state' => 'was-unreachable', 'last' => $clock - 60_000, 'count' => 2, 'code' => 2002, 'now' => $clock], 'told the next time the screen opens (a notice): ' . json_encode($databaseItem()));
+$clock += MysqlOutage::SHOWN_MS;
+check($databaseItem() === ['id' => 'database', 'level' => 'ok', 'state' => 'ok'], 'a week after the last: told no more');
+MysqlOutage::note($data, $outage, $clock);
+check((MysqlOutage::read($data, $clock)['count'] ?? null) === 1 && (MysqlOutage::read($data, $clock)['first'] ?? null) === $clock, 'one noted after that counts from one again');
+$clock -= MysqlOutage::SHOWN_MS;
+unlink("{$data}/" . MysqlOutage::FILE);
+// Not answering now (gone away in the middle of the request): an alert with the number alone.
+$gone = new class ('sqlite::memory:') extends \PDO {
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): \PDOStatement|false
+    {
+        throw new \PDOException('SQLSTATE[HY000] [2006] MySQL server has gone away (wge_user@db.example.com)');
+    }
+};
+$goneItem = $databaseItem($gone);
+check($goneItem === ['id' => 'database', 'level' => 'alert', 'state' => 'unreachable', 'code' => 2006, 'now' => $clock] && !str_contains((string) json_encode($goneItem), 'wge_user'), 'not answering now: an alert, the error number alone: ' . json_encode($goneItem));
+check(MysqlOutage::read($data) === null && MysqlOutage::read("{$data}/nowhere") === null, 'nothing noted: nothing read');
+// The note is the data folder's own file: one that is a link (to another's file, or one the note
+// would overwrite) is never written nor read through (#190's review, a note).
+$noteFile = "{$data}/" . MysqlOutage::FILE;
+$elsewhere = "{$data}/elsewhere.json";
+$elsewhereText = json_encode(['first' => $clock - 60_000, 'last' => $clock - 60_000, 'count' => 5, 'code' => 2002]) . "\n";
+file_put_contents($elsewhere, $elsewhereText);
+symlink($elsewhere, $noteFile);
+MysqlOutage::note($data, $outage, $clock);
+check(file_get_contents($elsewhere) === $elsewhereText && is_link($noteFile), 'a note that is a link: nothing written through it');
+check(MysqlOutage::read($data, $clock) === null, 'nor read through it: ' . json_encode(MysqlOutage::read($data, $clock)));
+unlink($noteFile);
+unlink($elsewhere);
+// What cannot be is not taken (#190's review, a note): a count of one or more, the first not after
+// the last, the last not after now (a few minutes' leeway).
+foreach ([
+    'a count of none' => ['first' => $clock - 60_000, 'last' => $clock - 60_000, 'count' => 0, 'code' => 2002],
+    'a count below none' => ['first' => $clock - 60_000, 'last' => $clock - 60_000, 'count' => -3, 'code' => 2002],
+    'the first after the last' => ['first' => $clock - 60_000, 'last' => $clock - 120_000, 'count' => 2, 'code' => 2002],
+    'the last after now' => ['first' => $clock - 60_000, 'last' => $clock + 86_400_000, 'count' => 2, 'code' => 2002],
+    'a number below none' => ['first' => $clock - 60_000, 'last' => $clock - 60_000, 'count' => 1, 'code' => -1],
+] as $what => $bad) {
+    file_put_contents($noteFile, json_encode($bad) . "\n");
+    check(MysqlOutage::read($data, $clock) === null, "a note that cannot be ({$what}): not taken");
+}
+file_put_contents($noteFile, json_encode(['first' => $clock - 60_000, 'last' => $clock + 60_000, 'count' => 1, 'code' => 2002]) . "\n");
+check((MysqlOutage::read($data, $clock)['count'] ?? null) === 1, 'the last a minute after now (clocks a little apart): taken');
+unlink($noteFile);
 $format = SourceFormat::fromSchemaFile("{$packages}/source/schema.json");
 $renderer = Renderer::fromFiles("{$packages}/source");
 $apiForCron = new Api($db, $siteDir, $format, $renderer, $now, hosts: ['cms.example.com']);
@@ -746,6 +807,8 @@ $samples = [
     ['GET', '/api/backups'], ['POST', '/api/backups'], ['POST', '/api/backups/20261201-000000-auto/restore'], ['GET', '/api/design'], ['POST', '/api/design/draft'],
     ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/account'], ['POST', '/api/account/reauth'], ['POST', '/api/account/second-factor/begin'],
     ['POST', '/api/account/sessions/end-others'], ['POST', '/api/users/nobody/second-factor'], ['GET', '/api/security'], ['POST', '/api/security/quarantine'],
+    // The theme's versions before, and one put back (site-settings.md §6.1).
+    ['GET', '/api/theme/history'], ['POST', '/api/theme/restore'],
     // The media list (media.md) and a blog's categories and tags (taxonomy.md).
     ['GET', '/api/media'], ['POST', '/api/media/0123456789abcdef.png/delete'], ['GET', '/api/terms'], ['POST', '/api/terms'], ['POST', '/api/pages/nopage/terms'],
     // Taking a WordPress export in (wp-import.md), a block theme's header and footer (theme-import.md §11),

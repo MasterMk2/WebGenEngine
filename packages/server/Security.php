@@ -46,8 +46,9 @@ final class Security
     /**
      * @param array{secondFactorRequired?: bool, editorOrigins?: list<string>, siteUrl?: ?string, sameOriginScripts?: bool, sameOriginPasskeys?: bool,
      *              siteDir?: string, siteHtaccess?: bool|string, siteSkip?: list<string>, passphraseFile?: ?string,
-     *              phpVersion?: string, documentRoot?: ?string, home?: ?string, data?: ?string, updates?: ?\Closure} $setup
-     *              (updates: the updates' item, Updates::item; null or none: no item)
+     *              phpVersion?: string, documentRoot?: ?string, home?: ?string, data?: ?string, updates?: ?\Closure, mysql?: bool} $setup
+     *              (updates: the updates' item, Updates::item; null or none: no item. mysql: the data is on
+     *              MySQL or MariaDB, for the item "database")
      */
     public function __construct(
         private readonly Accounts $accounts,
@@ -182,6 +183,11 @@ final class Security
     {
         $now = ($this->now)();
         $items = [];
+        // The database (mysql.md §3.7): only where the site's data is on MySQL or MariaDB. While the
+        // entry refuses one (Db::NOT_YET), none is: no item.
+        if (($this->setup['mysql'] ?? false) === true) {
+            $items[] = self::guarded(fn (): array => $this->databaseItem(), ['id' => 'database', 'level' => 'alert', 'state' => 'error']);
+        }
         foreach ([
             'cron' => fn (): array => $this->cronItem(),
             'backups' => fn (): array => $this->backupsItem(),
@@ -219,6 +225,26 @@ final class Security
             error_log('wge: security: ' . $e->getMessage());
             return $instead;
         }
+    }
+
+    /**
+     * MySQL or MariaDB (mysql.md §3.7): whether it answers now, and the times it could not be reached
+     * as the entry noted them in the data folder (MysqlOutage), for a week after the last; while it
+     * was not, nothing answered, this screen neither. The server's error number alone, never its words.
+     */
+    private function databaseItem(): array
+    {
+        $now = ($this->now)();
+        try {
+            $this->db?->query('SELECT 1');
+        } catch (\Throwable $e) {
+            return ['id' => 'database', 'level' => 'alert', 'state' => 'unreachable', 'code' => MysqlOutage::code($e), 'now' => $now];
+        }
+        $noted = MysqlOutage::read((string) ($this->setup['data'] ?? ''), $now);
+        if ($noted !== null && $now - $noted['last'] < MysqlOutage::SHOWN_MS) {
+            return ['id' => 'database', 'level' => 'notice', 'state' => 'was-unreachable', 'last' => $noted['last'], 'count' => $noted['count'], 'code' => $noted['code'], 'now' => $now];
+        }
+        return ['id' => 'database', 'level' => 'ok', 'state' => 'ok'];
     }
 
     // A run that started long enough ago and never finished was stopped on its way (killed for memory or

@@ -197,6 +197,7 @@ use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Mail;
+use WebGenEngine\Server\MysqlOutage;
 use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\Passkeys;
@@ -247,10 +248,20 @@ if ($kit !== null) {
     }
 }
 // The updater's trial of this version (updates.md §5): the data and the site are copies, in folders
-// of the check's own, never the site's.
+// of the check's own, never the site's. A backup of rows (MySQL's, mysql.md §4.2) comes as --rows=,
+// which fill a database of the check's own; on MySQL, tables of a throwaway prefix of the updater's
+// (--db-prefix=), which it takes away after.
 $check = $cli && $home !== null && ($args[0] ?? '') === '--self-check' ? [(string) ($args[1] ?? ''), (string) ($args[2] ?? '')] : null;
-if ($check !== null && (count($args) !== 3 || !is_dir($check[0]) || !is_dir($check[1]))) {
-    return $refuse('usage: php index.php --self-check <data folder> <site folder> (the updater runs it)');
+$checkMore = [];
+foreach ($check === null ? [] : array_slice($args, 3) as $more) {
+    if ($checkMore === null || preg_match('/^--(rows|db-prefix)=(.+)$/D', (string) $more, $m) !== 1 || isset($checkMore[$m[1]])) {
+        $checkMore = null;
+        break;
+    }
+    $checkMore[$m[1]] = $m[2];
+}
+if ($check !== null && ($checkMore === null || count($args) < 3 || !is_dir($check[0]) || !is_dir($check[1]) || (isset($checkMore['rows']) && !is_dir($checkMore['rows'])) || (isset($checkMore['db-prefix']) && !isset($checkMore['rows'])))) {
+    return $refuse('usage: php index.php --self-check <data folder> <site folder> [--rows=<folder> [--db-prefix=<prefix>]] (the updater runs it)');
 }
 $setting = static function (string $key, string $env) use ($home, $file): string {
     $value = $home !== null ? ($file[$key] ?? '') : getenv($env);
@@ -298,15 +309,85 @@ foreach ($skip as $folder) {
 // line's auto_prepend_file), names their server without settings.php; nothing on a server defines it.
 $testDatabase = $home === null && defined('WGE_TEST_DATABASE') ? constant('WGE_TEST_DATABASE') : null;
 $database = $home !== null ? ($file['database'] ?? null) : $testDatabase;
+// A self-check on MySQL works on tables of its own (a throwaway prefix of the updater's, of its form,
+// never the site's own prefix), filled from a backup's rows: never on the site's tables.
+if ($check !== null && ($database !== null || isset($checkMore['db-prefix']))) {
+    $throwaway = (string) ($checkMore['db-prefix'] ?? '');
+    if (!is_array($database) || preg_match(\WebGenEngine\Server\MysqlDb::THROWAWAY, $throwaway) !== 1 || $throwaway === (string) ($database['prefix'] ?? \WebGenEngine\Server\MysqlSql::DEFAULT_PREFIX)) {
+        return $refuse('self-check: on MySQL, only on the tables of a throwaway prefix of the updater\'s (--db-prefix=), filled from a backup\'s rows (--rows=), never on the site\'s own');
+    }
+    $database = ['prefix' => $throwaway] + $database;
+}
 $databaseProblem = Db::databaseProblem($database) ?? ($database !== null && $testDatabase === null ? Db::NOT_YET : null);
 if ($databaseProblem !== null) {
     return $refuse($databaseProblem);
 }
+// A PHP that cannot connect to one is the server's setting, not the database not reached (below).
+if ($database !== null && !in_array('mysql', \PDO::getAvailableDrivers(), true)) {
+    return $refuse('settings.php: database names MySQL or MariaDB, but this PHP has no pdo_mysql (docs/design/mysql.md)');
+}
 if (!is_dir($data)) {
     mkdir($data, 0775, true);
 }
-$db = Db::open($data, $database);
+try {
+    $db = Db::open($data, $database);
+} catch (\PDOException $e) {
+    // A self-check whose database the server would not open (its limit of connections, not reached,
+    // full; Updates::serverWouldNot): its copy of the data not made ready, not the version's failure
+    // (Updates::NOT_PREPARED). Anything else (the version's own making of its tables) fails it, as
+    // before; on MySQL said with the error's number alone. The server's words are not said (they
+    // name the user and the host), and no outage of the site's is noted for a check's copy.
+    if ($check !== null) {
+        if (Updates::serverWouldNot($e->getMessage())) {
+            fwrite(STDERR, Updates::NOT_PREPARED . "its database could not be opened\n");
+            exit(Updates::NOT_PREPARED_CODE);
+        }
+        if ($database !== null) {
+            fwrite(STDERR, 'wge: self-check: its database refused it (error ' . MysqlOutage::code($e) . ")\n");
+            exit(1);
+        }
+        throw $e;
+    }
+    if ($database === null) {
+        throw $e;
+    }
+    // MySQL or MariaDB not reached (mysql.md §3.7): noted in the data folder for the security status
+    // screen (MysqlOutage), and said with the server's error number alone, never its words (they
+    // name the user and the host). Cron ends with an error; the editor and the API answer 503.
+    $code = MysqlOutage::note($data, $e, (int) floor(microtime(true) * 1000));
+    if ($cli) {
+        fwrite(STDERR, "wge: the database (MySQL or MariaDB) could not be reached (error {$code}); nothing was done\n");
+        exit(1);
+    }
+    error_log("wge: the database (MySQL or MariaDB) could not be reached (error {$code})");
+    http_response_code(503);
+    header('Cache-Control: no-store, private');
+    header('Retry-After: 60');
+    $words = '保存先のサーバーに接続できませんでした。しばらくしてから再読み込みしてください。続くときはサーバー管理者に連絡してください（詳細: エラー ' . $code . '）。';
+    if (str_contains((string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH), '/api/')) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'reason' => 'database-unreachable', 'message' => $words], JSON_UNESCAPED_UNICODE), "\n";
+    } else {
+        header('Content-Type: text/plain; charset=utf-8');
+        echo $words, "\n";
+    }
+    return true;
+}
 $accounts = new Accounts($db);
+
+// The self-check's own database filled from the backup's rows (--rows; Updates::fillCheck), before
+// anything reads it: rows it cannot read back or does not know fail the version; the server
+// refusing them (its limits, a full disk) is its copy not made ready.
+if ($check !== null && isset($checkMore['rows'])) {
+    $unfilled = Updates::fillCheck($db, $checkMore['rows']);
+    if ($unfilled !== null && !$unfilled['prepared']) {
+        fwrite(STDERR, Updates::NOT_PREPARED . "the database refused the backup's rows\n");
+        exit(Updates::NOT_PREPARED_CODE);
+    }
+    if ($unfilled !== null) {
+        return $refuse('self-check: ' . $unfilled['reason']);
+    }
+}
 
 // Every table written to a folder, or put in from one (docs/design/mysql.md §4.2): to move the site
 // between SQLite and MySQL or MariaDB, or to another server. The rows alone; the site's files and
@@ -455,7 +536,7 @@ $rewrites = new Rewrites($data . '/' . Rewrites::FILE, version: Updates::VERSION
     $updates?->rewritten((string) $done['version'], $done['pages'], $done['failed']);
 });
 $updates = $kit !== null && $check === null
-    ? new Updates($kit, $home, $indexFile !== false && basename($indexFile) === 'index.php' ? $indexFile : null, $data, $autoUpdate, backups: $backups, php: $cli ? PHP_BINARY : null)
+    ? new Updates($kit, $home, $indexFile !== false && basename($indexFile) === 'index.php' ? $indexFile : null, $data, $autoUpdate, backups: $backups, php: $cli ? PHP_BINARY : null, database: is_array($database) ? $database : null)
     : null;
 // The e-mail notices wait here until the answer is out, and are sent then (mail.md §22): a visitor's
 // message, a sign-in or a request to publish is answered without waiting for the mail server. The
@@ -510,6 +591,8 @@ $security = new Security($accounts, $cron, $backups, $integrity, [
     'data' => $data,
     // The updates' item (updates.md §8): a rental server's kit only.
     'updates' => $updates === null ? null : $updates->item(...),
+    // The database's item (mysql.md §3.7): the data on MySQL or MariaDB, never while the entry refuses it.
+    'mysql' => $database !== null,
 ], db: $db);
 // The updater's trial of this version (updates.md §5): it loaded, opened the copy of the data, and
 // writes the published pages into the check's own folder. Nothing else is done.

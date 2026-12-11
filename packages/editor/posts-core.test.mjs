@@ -302,3 +302,14 @@ test('published, but a file of the site not written (the folder full): said, wit
   assert.equal(unsavedWords([]), '');
   assert.equal(unsavedWords(undefined), '');
 });
+
+test('published or taken off on a server: the site may show the change only some minutes later (a cache in front), said after', async () => {
+  const { shownLater } = await import('./posts-core.mjs');
+  // The editor's words end without a full stop; the list's with one.
+  assert.equal(shownLater('公開しました（10:00）'), '公開しました（10:00）。サイトの表示が変わるまで、数分かかることがあります');
+  assert.equal(shownLater('「お知らせ」を非公開にしました。下書きとして一覧にあります。'), '「お知らせ」を非公開にしました。下書きとして一覧にあります。サイトの表示が変わるまで、数分かかることがあります。');
+  // Not on the editor alone (nothing goes to a site), nor twice.
+  assert.equal(shownLater('公開しました（10:00）', false), '公開しました（10:00）');
+  assert.equal(shownLater(shownLater('公開しました')), shownLater('公開しました'));
+  assert.equal(shownLater(''), '');
+});

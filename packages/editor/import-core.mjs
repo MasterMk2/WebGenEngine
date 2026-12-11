@@ -63,6 +63,14 @@ export const KIND_LABELS = {
   'theme-part-missing': 'パーツ（ファイルなし）',
   'theme-pattern-missing': 'パターン（ファイルなし）',
   'theme-php': 'PHP の処理',
+  // A theme's templates made layouts (theme-import.md §12).
+  'theme-template-twice': 'レイアウトの部品（2 つ目から）',
+  'theme-template-kind': 'レイアウトに置けないブロック',
+  'theme-page-title': 'ページのタイトル',
+  'theme-post-template': '記事の一覧の表示',
+  'theme-title-added': '記事のタイトル',
+  'theme-sidebar': 'サイドバー',
+  'theme-header-footer': 'ヘッダー・フッター（テンプレートの中）',
   // Contact Form 7's forms put in the pages (WpContent::FORM_MESSAGES; wp-plugin-data.md §2.10, D2c).
   'cf7-inline': 'Contact Form 7（文の途中）',
   'cf7-missing': 'Contact Form 7（見つからないフォーム）',

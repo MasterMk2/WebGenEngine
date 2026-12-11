@@ -653,6 +653,152 @@ final class MysqlDb extends PDO
     }
 
     /**
+     * The installer's check of a database (mysql.md §4.1), as a reason and what goes with it, never a
+     * message of the server's (those name the user and the host) nor the password:
+     *   ok           all is well
+     *   no-driver    this PHP has no pdo_mysql
+     *   settings     the settings are not of the form problem() takes
+     *   auth, no-database, unreachable, connect (code: the server's error number)
+     *   mysql5, old  a server older than §7.1 takes (version)
+     *   collation    the collation for it is not there (collation); innodb: InnoDB is not there
+     *   in-use       the prefix's tables hold people or pages (§3.6: empty ones are a setting up's left over)
+     *   privileges   a right the layer needs is not given (step: create, references, alter, index,
+     *                write, update, delete, drop)
+     *   query        a question about the server refused after connecting (code)
+     * Nothing is left: the rights are seen on two tables of its own, {prefix}_probe and
+     * {prefix}_probe2, made and taken away; no table of WebGenEngine's is made (the entry makes them,
+     * §2.4). Connecting waits $seconds at most, and each read after it twice that. No exception
+     * leaves it: a PDOException's message names the user and the host.
+     *
+     * @return array{ok: bool, reason: string, code?: int, version?: string, collation?: string, step?: string}
+     */
+    public static function installCheck(#[\SensitiveParameter] mixed $settings, int $seconds = 5): array
+    {
+        if (!in_array('mysql', PDO::getAvailableDrivers(), true)) {
+            return ['ok' => false, 'reason' => 'no-driver'];
+        }
+        if (self::problem($settings) !== null) {
+            return ['ok' => false, 'reason' => 'settings'];
+        }
+        $prefix = (string) ($settings['prefix'] ?? MysqlSql::DEFAULT_PREFIX);
+        // ATTR_TIMEOUT bounds the connecting alone: a server that takes the connection and says
+        // nothing would be waited for as long as mysqlnd reads (86400 s). While it checks, each read
+        // waits twice $seconds at most; as it was after.
+        $read = ini_get('mysqlnd.net_read_timeout');
+        if ($read !== false) {
+            ini_set('mysqlnd.net_read_timeout', (string) (2 * $seconds));
+        }
+        try {
+            try {
+                $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => $seconds]);
+            } catch (\PDOException $e) {
+                $code = self::errorNumber($e);
+                $reason = match (true) {
+                    in_array($code, [1044, 1045, 1698], true) => 'auth',
+                    $code === 1049 => 'no-database',
+                    in_array($code, [2002, 2003, 2005, 2006, 2013], true) => 'unreachable',
+                    default => 'connect',
+                };
+                return ['ok' => false, 'reason' => $reason, 'code' => $code];
+            }
+            try {
+                return self::installCheckOn($db, $prefix);
+            } catch (\PDOException $e) {
+                return ['ok' => false, 'reason' => 'query', 'code' => self::errorNumber($e)];
+            }
+        } finally {
+            if ($read !== false) {
+                ini_set('mysqlnd.net_read_timeout', $read);
+            }
+        }
+    }
+
+    /**
+     * The server's error number of what was thrown: the driver's (a PDOException's errorInfo), else
+     * the one in its words (errorNumberIn), else 0. The one way WebGenEngine takes it (the installer's
+     * check, the outages noted, an update's self-check); never the words themselves, which name the
+     * user and the host.
+     */
+    public static function errorNumber(\Throwable $e): int
+    {
+        if ($e instanceof \PDOException && is_array($e->errorInfo) && is_int($e->errorInfo[1] ?? null) && $e->errorInfo[1] > 0) {
+            return $e->errorInfo[1];
+        }
+        return is_int($e->getCode()) && $e->getCode() > 0 ? $e->getCode() : self::errorNumberIn($e->getMessage());
+    }
+
+    /**
+     * The server's error number in a database's words as PDO gives them: "[2002]" as a connection
+     * says it, "error: 2006" as a statement does (not SQLSTATE's five characters); 0 for none.
+     */
+    public static function errorNumberIn(string $words): int
+    {
+        return preg_match('/(?:\[|error: )(\d{4})\b/', $words, $m) === 1 ? (int) $m[1] : 0;
+    }
+
+    /**
+     * installCheck past the connection: the version, the collation, InnoDB, the prefix's tables, the rights.
+     *
+     * @return array{ok: bool, reason: string, version?: string, collation?: string, step?: string}
+     */
+    private static function installCheckOn(PDO $db, string $prefix): array
+    {
+        $version = (string) $db->query('SELECT VERSION()')->fetchColumn();
+        try {
+            $collation = self::serverOf($version)[1];
+        } catch (\RuntimeException) {
+            $mysql5 = stripos($version, 'mariadb') === false && preg_match('/^5\./', $version) === 1;
+            return ['ok' => false, 'reason' => $mysql5 ? 'mysql5' : 'old', 'version' => $version];
+        }
+        $there = $db->prepare('SELECT COUNT(*) FROM information_schema.COLLATIONS WHERE COLLATION_NAME = ?');
+        $there->execute([$collation]);
+        if ((int) $there->fetchColumn() === 0) {
+            return ['ok' => false, 'reason' => 'collation', 'version' => $version, 'collation' => $collation];
+        }
+        $innodb = strtoupper((string) $db->query("SELECT SUPPORT FROM information_schema.ENGINES WHERE ENGINE = 'InnoDB'")->fetchColumn());
+        if (!in_array($innodb, ['YES', 'DEFAULT'], true)) {
+            return ['ok' => false, 'reason' => 'innodb', 'version' => $version];
+        }
+        // The prefix's tables: in use where they hold people or pages (§3.6). "_" in a LIKE is any character.
+        $ours = $db->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE ? ESCAPE '!'");
+        $ours->execute([str_replace('_', '!_', $prefix) . '%']);
+        $tables = array_map('strval', $ours->fetchAll(PDO::FETCH_COLUMN));
+        foreach (['users', 'pages'] as $table) {
+            if (in_array($prefix . $table, $tables, true) && (int) $db->query('SELECT COUNT(*) FROM `' . $prefix . $table . '`')->fetchColumn() > 0) {
+                return ['ok' => false, 'reason' => 'in-use', 'version' => $version];
+            }
+        }
+        // The rights the layer uses, on two tables of its own (one left by a check stopped is taken first).
+        $one = '`' . $prefix . '_probe`';
+        $two = '`' . $prefix . '_probe2`';
+        $table = "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE={$collation}";
+        $steps = [
+            ['drop', "DROP TABLE IF EXISTS {$two}, {$one}"],
+            ['create', "CREATE TABLE {$one} (id BIGINT NOT NULL PRIMARY KEY, note VARCHAR(255)) {$table}"],
+            ['references', "CREATE TABLE {$two} (id BIGINT NOT NULL PRIMARY KEY, up BIGINT, FOREIGN KEY (up) REFERENCES {$one} (id) ON DELETE CASCADE) {$table}"],
+            ['alter', "ALTER TABLE {$one} ADD COLUMN more LONGTEXT"],
+            ['index', "CREATE INDEX probe_note ON {$one} (note)"],
+            ['write', "INSERT INTO {$one} (id, note) VALUES (1, 'x')"],
+            ['update', "UPDATE {$one} SET note = 'y' WHERE id = 1"],
+            ['delete', "DELETE FROM {$one}"],
+            ['drop', "DROP TABLE {$two}, {$one}"],
+        ];
+        foreach ($steps as [$step, $sql]) {
+            try {
+                $db->exec($sql);
+            } catch (\PDOException) {
+                try {
+                    $db->exec("DROP TABLE IF EXISTS {$two}, {$one}");
+                } catch (\PDOException) {
+                    // Not even that right: said below.
+                }
+                return ['ok' => false, 'reason' => 'privileges', 'step' => $step, 'version' => $version];
+            }
+        }
+        return ['ok' => true, 'reason' => 'ok', 'version' => $version, 'collation' => $collation];
+    }
+
+    /**
      * Whether the server is MariaDB, and the collation for it: MySQL 8.0.17 or later
      * (utf8mb4_0900_bin is from 8.0.17), MariaDB 10.5 or later (mysql.md §7.1).
      *
@@ -695,6 +841,62 @@ final class MysqlDb extends PDO
     public function server(): string
     {
         return $this->server;
+    }
+
+    /**
+     * The prefix of an updater's self-check (Updates, updates.md §5; mysql.md §4.2): "wgck", eight hex
+     * digits, "_". The self-check fills tables of one from a backup's rows, on the site's server, and
+     * the updater takes them away after. Of the form PREFIX takes, and never the site's own (both
+     * the updater and the version checked refuse that one).
+     */
+    public const THROWAWAY = '/^wgck[0-9a-f]{8}_$/D';
+
+    /** A new throwaway prefix; random, so that nothing need know it but the updater that notes it. */
+    public static function throwawayPrefix(): string
+    {
+        return 'wgck' . bin2hex(random_bytes(4)) . '_';
+    }
+
+    /**
+     * Every table of a throwaway prefix taken away, on the server of $settings (settings.php's
+     * database), through a connection of its own: the layer neither drops nor names another prefix's
+     * tables. Only a prefix of THROWAWAY's form and not the site's own (false, nothing done); only
+     * the tables whose names start with it. True when none is left; false when the server could not
+     * be asked, or a table was held too long (never an exception, never its words; the caller keeps
+     * the prefix noted, to try again). It runs inside the updates' lock, in cron: every wait is
+     * bounded (connecting 5 s, each read 10 s, a table's lock 10 s).
+     */
+    public static function dropThrowaway(#[\SensitiveParameter] array $settings, string $prefix): bool
+    {
+        if (preg_match(self::THROWAWAY, $prefix) !== 1 || $prefix === (string) ($settings['prefix'] ?? MysqlSql::DEFAULT_PREFIX) || self::problem($settings) !== null) {
+            return false;
+        }
+        $read = ini_get('mysqlnd.net_read_timeout');
+        if ($read !== false) {
+            ini_set('mysqlnd.net_read_timeout', '10');
+        }
+        try {
+            $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5]);
+            // A table still held by the check's own connection (a run stopped on its way): not waited for a year.
+            $db->exec('SET SESSION lock_wait_timeout = 10');
+            $db->exec('SET SESSION innodb_lock_wait_timeout = 10');
+            $db->exec('SET FOREIGN_KEY_CHECKS = 0');
+            $ours = $db->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE ? ESCAPE '!'");
+            $ours->execute([str_replace('_', '!_', $prefix) . '%']);
+            foreach (array_map('strval', $ours->fetchAll(PDO::FETCH_COLUMN)) as $table) {
+                if (str_starts_with($table, $prefix)) {
+                    $db->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
+                }
+            }
+            $ours->execute([str_replace('_', '!_', $prefix) . '%']);
+            return $ours->fetchAll(PDO::FETCH_COLUMN) === [];
+        } catch (\Throwable) {
+            return false;
+        } finally {
+            if ($read !== false) {
+                ini_set('mysqlnd.net_read_timeout', $read);
+            }
+        }
     }
 
     public function exec(string $statement): int|false
@@ -1095,5 +1297,92 @@ final class MysqlStatement extends PDOStatement
     public function rowCount(): int
     {
         return $this->ignored ? 0 : parent::rowCount();
+    }
+}
+
+/**
+ * The times MySQL or MariaDB could not be reached (mysql.md §3.7), noted in the data folder: the
+ * database cannot keep it, being what was not reached. The entry notes one as it answers 503 (or
+ * cron, as it ends with an error); the security status screen tells of them the next time it opens
+ * (Security, the item "database"). Only when, how many times and the server's error number: never
+ * its message, which names the user and the host.
+ */
+final class MysqlOutage
+{
+    public const FILE = 'database-unreachable.json';
+    /** How long after the last one the screen still tells of them. */
+    public const SHOWN_MS = 7 * 86_400_000;
+    /** How far after now the last may be and still be taken (the web's and cron's clocks a little apart). */
+    public const AHEAD_MS = 300_000;
+
+    /**
+     * Notes one (never throws: the answer that says so comes first); its error number. The note is
+     * the data folder's own file: one that is a link, or becomes one while it is opened, is neither
+     * written nor read through (it could be another's file, or one the note would overwrite).
+     */
+    public static function note(string $dataDir, \Throwable $e, int $nowMs): int
+    {
+        $code = self::code($e);
+        try {
+            $file = $dataDir . '/' . self::FILE;
+            if (is_link($file)) {
+                return $code;
+            }
+            $handle = @fopen($file, 'c+');
+            if ($handle === false) {
+                return $code;
+            }
+            // What was opened is what is there, and not through a link put in place meanwhile.
+            $opened = fstat($handle);
+            $there = @lstat($file);
+            if ($opened === false || $there === false || is_link($file) || $opened['ino'] !== $there['ino'] || $opened['dev'] !== $there['dev']) {
+                fclose($handle);
+                return $code;
+            }
+            if (flock($handle, LOCK_EX)) {
+                $was = json_decode((string) stream_get_contents($handle), true);
+                // Counted again from one once the last is no longer told of (a week).
+                // (and from one where what is there cannot be, as read() would not take it).
+                $was = is_array($was) && is_int($was['count'] ?? null) && is_int($was['first'] ?? null) && is_int($was['last'] ?? null) && $nowMs - $was['last'] < self::SHOWN_MS
+                    && $was['count'] >= 1 && $was['first'] <= $was['last'] && $was['last'] <= $nowMs + self::AHEAD_MS ? $was : null;
+                $now = ['first' => $was['first'] ?? $nowMs, 'last' => $nowMs, 'count' => ($was['count'] ?? 0) + 1, 'code' => $code];
+                ftruncate($handle, 0);
+                rewind($handle);
+                fwrite($handle, json_encode($now, JSON_THROW_ON_ERROR) . "\n");
+                fflush($handle);
+                flock($handle, LOCK_UN);
+            }
+            fclose($handle);
+        } catch (\Throwable) {
+            // Nothing more to do: the answer says it.
+        }
+        return $code;
+    }
+
+    /**
+     * What is noted, null for none, or for a note that cannot be: a link (never read through), or
+     * values that cannot be (a count below one, the first after the last, the last more than
+     * AHEAD_MS after $nowMs, a number below none). $nowMs: now by the caller's clock (the screen's).
+     *
+     * @return array{first: int, last: int, count: int, code: int}|null
+     */
+    public static function read(string $dataDir, ?int $nowMs = null): ?array
+    {
+        $file = $dataDir . '/' . self::FILE;
+        $was = !is_link($file) && is_file($file) && is_readable($file) ? json_decode((string) file_get_contents($file), true) : null;
+        if (!is_array($was) || !is_int($was['first'] ?? null) || !is_int($was['last'] ?? null) || !is_int($was['count'] ?? null) || !is_int($was['code'] ?? null)) {
+            return null;
+        }
+        $nowMs ??= (int) floor(microtime(true) * 1000);
+        if ($was['count'] < 1 || $was['first'] > $was['last'] || $was['last'] > $nowMs + self::AHEAD_MS || $was['code'] < 0) {
+            return null;
+        }
+        return ['first' => $was['first'], 'last' => $was['last'], 'count' => $was['count'], 'code' => $was['code']];
+    }
+
+    /** The server's error number of what was thrown (MysqlDb::errorNumber, the one way it is taken). */
+    public static function code(\Throwable $e): int
+    {
+        return MysqlDb::errorNumber($e);
     }
 }

@@ -112,6 +112,9 @@ final class Standalone
         // admins (SiteAdmin, site-settings.md §2).
         ['GET', '#^/api/(?:settings|theme|types)$#D', 'admin'],
         ['POST', '#^/api/(?:settings|theme|types)$#D', 'admin'],
+        // The theme's versions before, and one put back (site-settings.md §6): admins, as the theme.
+        ['GET', '#^/api/theme/history$#D', 'admin'],
+        ['POST', '#^/api/theme/restore$#D', 'admin'],
         // The site's source as a zip, taken out and put back as drafts (SiteSource, site-export.md §6):
         // every draft and the site's settings at once, so admins only.
         ['GET', '#^/api/site-source$#D', 'admin'],
@@ -662,7 +665,8 @@ final class Standalone
             return self::json($status, $reply);
         }
         // The site's settings, theme and data types (site-settings.md): written, and every published page again.
-        if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types)$#D', $target, $m) === 1) {
+        // The theme's versions before, and one put back (site-settings.md §6), as the theme.
+        if ($this->siteAdmin !== null && preg_match('#^/api/(settings|theme|types|theme/history|theme/restore)$#D', $target, $m) === 1) {
             [$status, $reply] = $this->siteAdmin->handle($method, $m[1], $body);
             return self::json($status, $reply);
         }

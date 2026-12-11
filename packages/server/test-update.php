@@ -1523,6 +1523,89 @@ if ($gRewrite === null) {
     put("{$data}/rewrite.json", $gRewrite);
 }
 
+// ------------------------------------------------- part 15: the switch's backup as rows (MySQL's form, mysql.md §4.2)
+
+// The backups in the form MySQL's have (tables/<table>.jsonl, forced here on SQLite): the
+// self-check fills a database of its own from the rows (SQLite's file made new in its data
+// folder; on MySQL tables of a throwaway prefix, test-db.php part 5), the digest is of the rows,
+// and rows changed while the check runs are no ground to switch on.
+$rowsUpdates = static function (array $fx, string $home, string $public, string $data): Updates {
+    $db = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
+    return updatesFor($fx, $home, $public, $data, ['backups' => new Backups($db, $data, dirname($home) . '/site', deny: Htaccess::denyAll(), format: 'jsonl')]);
+};
+[, $home, $public, $data] = freshKit($fx, 'rows');
+$rowsDb = PageStore::openDatabase('sqlite:' . $data . '/wge.sqlite');
+(new PageStore($rowsDb, 'top'))->load("<Section>\n  <Heading level=\"1\">行のトップ</Heading>\n</Section>\n");
+$rowsDb = null;
+[$s17, $zip17] = repack($fx, '0.1.17');
+publish($fx, $s17, Updates::packageName('0.1.17'), $zip17);
+$done = $rowsUpdates($fx, $home, $public, $data)->now();
+$rowsBackups = glob("{$data}/backups/*-update", GLOB_ONLYDIR) ?: [];
+$program = programOf($public);
+check(($done['ok'] ?? null) === true && !isset($done['selfCheck']) && str_starts_with(basename($program), '0.1.17-') && count($rowsBackups) === 1 && is_file("{$rowsBackups[0]}/tables/pages.jsonl") && !is_file("{$rowsBackups[0]}/wge.sqlite"),
+    'rows: the switch\'s self-check filled a database of its own from the backup\'s rows, and passed: ' . json_encode($done));
+$trialRows = json_decode((string) @file_get_contents("{$program}/trial.json"), true);
+check(preg_match('/^[0-9a-f]{64}$/D', (string) ($trialRows['digest'] ?? '')) === 1 && glob("{$data}/updates/check-*") === [] && !is_file("{$data}/updates/" . Updates::CHECK_PREFIXES), 'rows: the backup\'s digest beside the version; nothing of the check left');
+// The trial's own check (cron, the new version's entry) on the same rows: tried on them, as the switch took them.
+entry($public, ['--cron']);
+check((stateOf($data)['trial']['checked'] ?? null) === 'after', 'rows: the trial\'s check tried on the backup\'s rows (the digest the same): ' . json_encode(stateOf($data)['trial'] ?? null));
+// Rows changed while the switch's check runs (the new version's check does it itself): not switched to.
+[$s18, $zip18] = repack($fx, '0.1.18', static function (array $files): array {
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    if (!is_file(WGE_HOME . '/trial.json')) {\n        foreach (glob(dirname(\$check[0], 3) . '/backups/*/tables/pages.jsonl') ?: [] as \$wgeRows) {\n            file_put_contents(\$wgeRows, \"{}\\n\", FILE_APPEND);\n        }\n    }\n", $files['program/packages/server/standalone-entry.php']);
+    return $files;
+});
+[, $home, $public, $data] = freshKit($fx, 'rows-changed');
+publish($fx, $s18, Updates::packageName('0.1.18'), $zip18);
+$done = $rowsUpdates($fx, $home, $public, $data)->now();
+check(($done['reason'] ?? null) === 'backup-changed' && programOf($public) === realpath($home) && versionFolders($home) === [], 'rows: the backup\'s rows changed during the switch\'s check: not switched to: ' . json_encode($done));
+// The version checked never works on the site's own tables: on MySQL only on a throwaway prefix the
+// updater gives (of its form, not the site's), filled from rows; on SQLite no prefix is taken.
+[, $home, $public, $data] = freshKit($fx, 'rows-refused');
+mkdir("{$data}/c-data", 0775, true);
+mkdir("{$data}/c-site", 0775, true);
+mkdir("{$data}/c-rows", 0775, true);
+$selfCheck = static fn (array $more): array => entry($public, ['--self-check', "{$data}/c-data", "{$data}/c-site", ...$more]);
+[$code, $said] = $selfCheck(['--db-prefix=wgck0123abcd_']);
+check($code === 1 && str_contains($said, 'usage:'), 'a throwaway prefix without rows: refused: ' . $said);
+[$code, $said] = $selfCheck(['--rows=' . "{$data}/c-rows", '--db-prefix=wgck0123abcd_']);
+check($code === 1 && str_contains($said, 'never on the site\'s own'), 'SQLite: a throwaway prefix given: refused: ' . $said);
+$siteSettings = (string) file_get_contents("{$home}/settings.php");
+file_put_contents("{$home}/settings.php", str_replace("'autoUpdate' => 'patch'];", "'autoUpdate' => 'patch', 'database' => ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => 9, 'name' => 'example_wge', 'user' => 'example_wge', 'password' => 'change-me', 'prefix' => 'wge_']];", $siteSettings));
+foreach ([[], ['--rows=' . "{$data}/c-rows"], ['--rows=' . "{$data}/c-rows", '--db-prefix=wge_'], ['--rows=' . "{$data}/c-rows", '--db-prefix=wgck0123abc_']] as $more) {
+    [$code, $said] = $selfCheck($more);
+    check($code === 1 && str_contains($said, 'never on the site\'s own') && !str_contains($said, 'change-me'), 'MySQL: a self-check without a throwaway prefix of its form is refused before anything is opened: ' . json_encode($more) . ' ' . $said);
+}
+[$code, $said] = $selfCheck(['--rows=' . "{$data}/c-rows", '--db-prefix=wgck0123abcd_']);
+check($code === 1 && str_contains($said, \WebGenEngine\Server\Db::NOT_YET), 'MySQL with a throwaway prefix: then refused as the entry refuses MySQL for now (Db::NOT_YET): ' . $said);
+file_put_contents("{$home}/settings.php", $siteSettings);
+// A check that could not be made ready (its database not opened, or the server refusing the rows:
+// the server's limit of connections, a full disk) says so in a line of its own and exit code 3
+// (Updates::NOT_PREPARED): no failure of the version (mysql.md §4.2). Before the switch: not switched
+// to, tried again later ("write"), never marked failed; on trial: the trial goes on without its
+// check, the version not put back.
+$notPrepared = static fn (string $when): \Closure => static function (array $files) use ($when): array {
+    $files['program/packages/server/standalone-entry.php'] = str_replace("if (\$check !== null) {\n", "if (\$check !== null) {\n    if ({$when}) {\n        fwrite(STDERR, \"wge: self-check not prepared: the database refused the rows (a test)\\n\");\n        exit(3);\n    }\n", $files['program/packages/server/standalone-entry.php']);
+    return $files;
+};
+[$s19, $zip19] = repack($fx, '0.1.19', $notPrepared('true'));
+[, $home, $public, $data] = freshKit($fx, 'not-prepared');
+publish($fx, $s19, Updates::packageName('0.1.19'), $zip19);
+[$code, $said] = entry($public, ['--update']);
+$state = stateOf($data);
+check(programOf($public) === realpath($home) && ($state['tried']['reason'] ?? null) === 'write' && !isset($state['failed']['0.1.19']) && versionFolders($home) === [], 'a check not made ready before the switch: not switched to, tried again later, not failed: ' . json_encode([$code, $said, $state['tried'] ?? null, $state['failed'] ?? null]));
+[$s20, $zip20] = repack($fx, '0.1.20', $notPrepared("is_file(WGE_HOME . '/trial.json')"));
+[, $home, $public, $data] = freshKit($fx, 'not-prepared-trial');
+publish($fx, $s20, Updates::packageName('0.1.20'), $zip20);
+entry($public, ['--update']);
+entry($public, ['--cron']);
+$state = stateOf($data);
+check(str_starts_with(basename(programOf($public)), '0.1.20-') && ($state['trial']['checked'] ?? null) === 'skipped' && !isset($state['failed']['0.1.20']), 'a check not made ready on trial: the trial goes on without it, the version not put back: ' . json_encode([basename(programOf($public)), $state['trial'] ?? null, array_column($state['history'] ?? [], 'event')]));
+check(Updates::NOT_PREPARED === 'wge: self-check not prepared: ' && Updates::NOT_PREPARED_CODE === 3, 'the line and the exit code the tests above give are the updater\'s');
+// Which errors of a version's database are the server's own (not prepared), and which a version's (failed).
+$serverOwn = ['SQLSTATE[HY000] [1040] Too many connections', 'SQLSTATE[HY000] [2002] Connection refused', 'SQLSTATE[HY000]: General error: 2006 MySQL server has gone away', 'SQLSTATE[HY000]: General error: 1114 The table \'wgck0123abcd_pages\' is full', 'SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction', 'SQLSTATE[HY000]: General error: 13 database or disk is full'];
+$versionOwn = ['SQLSTATE[42000]: Syntax error or access violation: 1064 You have an error in your SQL syntax', 'SQLSTATE[HY000]: General error: 1 no such table: pages', 'SQLSTATE[42S22]: Column not found: 1054 Unknown column', 'nothing put in; tables this version does not know: x', 'SQLSTATE[HY000]: General error: 11 database disk image is malformed'];
+check(array_filter($serverOwn, static fn (string $w): bool => !Updates::serverWouldNot($w)) === [] && array_filter($versionOwn, Updates::serverWouldNot(...)) === [], 'the server\'s own conditions (connections, not reached, full, a lock) make a check not prepared; what a version runs into fails it');
+
 // ------------------------------------------------- part 11: the main checks, each taken out (mutants)
 
 $fixtureFile = "{$tmp}/fixture.json";
