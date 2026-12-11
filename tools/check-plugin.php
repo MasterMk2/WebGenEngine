@@ -119,8 +119,10 @@ function relink(Node $node): void
 /**
  * The plugin's parts drawn as a page that places them is written, in $dir: each as its definition is (its
  * slots' own content), then with "見本：<the slot's label>" in each slot of words, as a page fills it
- * (Parts::expand, lenient: a Fill that does not fit keeps the slot's own, and is said). The page, its
- * stylesheet, the pictures the parts use, and the mark that this wrote it.
+ * (Parts::expand, lenient: a Fill that does not fit keeps the slot's own, and is said). Each is placed and
+ * drawn on a page of its own first, as a site's page would hold it (the limits of a page are each one's),
+ * so one that cannot be drawn is said and the others are drawn. The page, its stylesheet, the pictures the
+ * parts use, and the mark that this wrote it; nothing when none could be drawn.
  *
  * @param array<string, array<string, mixed>> $parts as Plugins::resolve gives them
  * @return array{files: list<string>, notices: list<string>}
@@ -128,36 +130,61 @@ function relink(Node $node): void
 function preview(array $parts, string $title, SourceFormat $format, string $dir): array
 {
     $kinds = array_column($format->schema()['components'], 'kind', 'name');
-    $defs = [];
-    $source = '';
+    $renderer = Renderer::fromFiles(__DIR__ . '/../packages/source');
+    $expander = new Parts($format);
+    $drawn = [];
+    $notices = [];
+    $media = [];
     foreach ($parts as $name => $part) {
-        $bytes = Plugins::partSource($part);
-        if ($bytes === null) {
-            continue;
-        }
-        $def = $format->parse($bytes);
-        $defs[$name] = $def;
-        $fills = '';
-        foreach ($part['slots'] as $slot) {
-            $node = slotNode($def->children, $slot['name']);
-            if ($node !== null && ($kinds[$node->type] ?? null) === 'text') {
-                $fills .= "  <Fill slot=\"{$slot['name']}\">見本：" . inSource($slot['label']) . "</Fill>\n";
+        try {
+            $bytes = Plugins::partSource($part);
+            if ($bytes === null) {
+                throw new \RuntimeException('定義のファイルが、確かめたときから変わっています');
             }
-        }
-        $source .= "<Section padding=\"lg\">\n  <Heading level=\"2\">" . inSource($part['label']) . "（{$name}）</Heading>\n  <Text tone=\"muted\">定義のまま</Text>\n</Section>\n<Part name=\"{$name}\"></Part>\n";
-        if ($fills !== '') {
-            $source .= "<Section padding=\"lg\">\n  <Text tone=\"muted\">差し込み口に見本の文字を入れたとき</Text>\n</Section>\n<Part name=\"{$name}\">\n{$fills}</Part>\n";
+            $def = $format->parse($bytes);
+            $fills = '';
+            foreach ($part['slots'] as $slot) {
+                $node = slotNode($def->children, $slot['name']);
+                if ($node !== null && ($kinds[$node->type] ?? null) === 'text') {
+                    $fills .= "  <Fill slot=\"{$slot['name']}\">見本：" . inSource($slot['label']) . "</Fill>\n";
+                }
+            }
+            $placed = ['定義のまま' => "<Part name=\"{$name}\"></Part>\n"] + ($fills === '' ? [] : ['差し込み口に見本の文字を入れたとき' => "<Part name=\"{$name}\">\n{$fills}</Part>\n"]);
+            $pages = [];
+            $heading = "  <Heading level=\"2\">" . inSource($part['label']) . "（{$name}）</Heading>\n";
+            foreach ($placed as $what => $source) {
+                $found = [];
+                [$page] = $expander->expand($format->parse("<Section padding=\"lg\">\n{$heading}  <Text tone=\"muted\">{$what}</Text>\n</Section>\n{$source}"), [$name => $def], true, $found);
+                $renderer->renderFragment($page);
+                $pages[] = $page;
+                $heading = '';
+                foreach ($found as $n) {
+                    $notices[] = "{$name}" . ($n['slot'] === null ? '' : "（{$n['slot']}）") . ": {$n['message']}";
+                }
+            }
+            array_push($drawn, ...$pages);
+            $media += array_fill_keys(array_map(static fn (string|int $m): string => $part['dir'] . '/media/' . $m, array_keys($part['media'])), true);
+        } catch (\Throwable $e) {
+            $notices[] = "{$name}: 見本を描けませんでした（{$e->getMessage()}）";
         }
     }
-    $notices = [];
-    [$page] = (new Parts($format))->expand($format->parse($source), $defs, true, $notices);
+    if ($drawn === []) {
+        return ['files' => [], 'notices' => $notices];
+    }
+    // The pages drawn, one after another on one page (as Parts::expand gives a page: written in the canonical form).
+    $page = new \WebGenEngine\Source\Document('', "\n");
+    $page->children = array_merge(...array_map(static fn (Node $p): array => $p->children ?? [], $drawn));
+    $page->nodeCount = array_sum(array_map(static fn (Node $p): int => (int) ($p->nodeCount ?? 0), $drawn));
+    $page->childrenDirty = true;
+    $page->origCount = 0;
     relink($page);
-    $renderer = Renderer::fromFiles(__DIR__ . '/../packages/source');
-    $files = ['index.html' => $renderer->renderPage($page, $title), 'style.css' => $renderer->stylesheet()];
-    foreach ($parts as $part) {
-        foreach (array_keys($part['media']) as $m) {
-            $files['media/' . $m] = (string) file_get_contents($part['dir'] . '/media/' . $m);
-        }
+    try {
+        $files = ['index.html' => $renderer->renderPage($page, $title), 'style.css' => $renderer->stylesheet()];
+    } catch (\Throwable $e) {
+        return ['files' => [], 'notices' => [...$notices, "見本を描けませんでした（{$e->getMessage()}）"]];
+    }
+    foreach (array_keys($media) as $file) {
+        $files['media/' . basename($file)] = (string) file_get_contents($file);
     }
     if (!is_dir($dir) && !@mkdir($dir, 0775, true)) {
         cannot("cannot make {$dir}");
@@ -433,8 +460,8 @@ if ($problem !== null) {
         $lines[] = "共通パーツ: {$part['name']}「{$part['label']}」" . ($slots === '' ? '' : " 差し込み口: {$slots}") . ($part['media'] === [] ? '' : ' 画像・PDF: ' . count($part['media']) . ' 個');
     }
     foreach ($p['rules'] as $r) {
-        $what = implode('、', array_map(static fn (array $a): string => $a['action'] === 'notify' ? "メールで知らせる（件名「{$a['subject']}」）" : 'データの下書きを作る（' . ($a['typeLabel'] ?? $a['type']) . '）', $r['do']));
-        $lines[] = "ルール: {$r['id']}「{$r['label']}」 フォーム {$r['form']} が送信されたとき: {$what}" . ($r['enabled'] ? '' : '（止めてあります）');
+        $what = implode('、', array_map(static fn (array $a): string => $a['action'] === 'notify' ? "メールで通知（件名「{$a['subject']}」）" : 'データの下書きを作成（' . ($a['typeLabel'] ?? $a['type']) . '）', $r['do']));
+        $lines[] = "ルール: {$r['id']}「{$r['label']}」 フォーム {$r['form']} が送信されたとき: {$what}" . ($r['enabled'] ? '' : '（無効）');
     }
     foreach ($p['scripts'] as $s) {
         $lines[] = "スクリプト: {$s['file']}（{$s['on']}）";
@@ -446,8 +473,11 @@ if ($problem !== null) {
         }
     }
     if (isset($out['preview'])) {
-        $lines[] = $out['preview']['folder'] === null ? '見本: 共通パーツが無いので、書きませんでした'
-            : "見本: {$out['preview']['folder']}/index.html をブラウザで開いてください（" . implode('、', $out['preview']['files']) . ' を書きました）';
+        $lines[] = match (true) {
+            $out['preview']['folder'] === null => '見本: 共通パーツが無いので、書きませんでした',
+            $out['preview']['files'] === [] => '見本: 描ける共通パーツが無かったので、書きませんでした',
+            default => "見本: {$out['preview']['folder']}/index.html をブラウザで開いてください（" . implode('、', $out['preview']['files']) . ' を書きました）',
+        };
         foreach ($out['preview']['notices'] as $n) {
             $lines[] = "  - {$n}";
         }
@@ -458,11 +488,12 @@ if ($problem !== null) {
             $lines[] = '  このプラグインにルールはありません';
         }
         foreach ($out['try']['rules'] as $r) {
-            $lines[] = "  ルール {$r['rule']}「{$r['label']}」: " . (!$r['on'] ? '止めてあります' : (!$r['applies'] ? 'ほかのフォームのルールです' : ($r['meets'] ? '条件に合います' : '条件に合いません')));
+            $lines[] = "  ルール {$r['rule']}「{$r['label']}」: " . (!$r['on'] ? '無効のため実行されません' : (!$r['applies'] ? 'ほかのフォームのルールです' : ($r['meets'] ? '条件に合います' : '条件に合いません')));
             foreach ($r['meets'] ? $r['actions'] : [] as $a) {
                 $lines[] = '    - ' . match (true) {
-                    $a['action'] === 'notify' && $a['state'] === 'would' => "メールで知らせます（件名「{$a['subject']}」、含める欄: " . ($a['fields'] === null ? 'すべて' : implode('、', $a['fields'])) . '）',
-                    $a['state'] === 'skipped' => ($a['action'] === 'notify' ? 'メールで知らせる' : 'データの下書きを作る') . '動作は動きません（' . ($a['reason'] === 'one-mail' ? '1 回の送信でメールは 1 通まで' : '1 回の送信で動く動作は ' . FormRules::MAX_RUN . ' 個まで') . '）',
+                    $a['action'] === 'notify' && $a['state'] === 'would' => "メールで通知します（件名「{$a['subject']}」、含める欄: " . ($a['fields'] === null ? 'すべて' : implode('、', $a['fields'])) . '）',
+                    $a['state'] === 'skipped' && $a['reason'] === 'one-mail' => 'メールで通知：先のルールの通知が送信されるため、このルールからは送信しません（1 回の送信でメールは 1 通まで）',
+                    $a['state'] === 'skipped' => ($a['action'] === 'notify' ? 'メールで通知' : 'データの下書き') . '：1 回の送信で実行する動作は ' . FormRules::MAX_RUN . ' 個までのため、実行しません',
                     $a['state'] === 'elsewhere' => "データの種類 {$a['type']} はこのプラグインに無いため、下書きはここでは試せません",
                     $a['state'] === 'refused' => "データ「{$a['typeLabel']}」の下書きは作成しません: " . draftRefusal($a['reason']),
                     default => "データ「{$a['typeLabel']}」の下書きを作成します: " . json_encode($a['draft'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),

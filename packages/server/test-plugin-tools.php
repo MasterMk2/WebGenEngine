@@ -765,10 +765,13 @@ foreach ($changes as $change) {
     }
 }
 check($gaps === 20, "the things a schema cannot say are named ({$gaps})");
-// And the two ways the schema is stricter than the server: $schema not words, slots written as {} (read as []).
+// And the ways the schema is stricter than the server: $schema not words; a list that may be empty written as
+// {} (read as an empty list: a part's slots, a type's sort, a card's meta).
 $stricter = [
     '$schema as a number' => static fn (\stdClass $m) => $m->{'$schema'} = 5,
     'slots written as {}' => static fn (\stdClass $m) => $m->parts[0]->slots = new \stdClass(),
+    'sort written as {}' => static fn (\stdClass $m) => $m->types[0]->sort = new \stdClass(),
+    'a card\'s meta written as {}' => static fn (\stdClass $m) => $m->types[0]->card->meta = new \stdClass(),
 ];
 foreach ($stricter as $what => $change) {
     $m = asObjects($rich);
@@ -855,6 +858,10 @@ $folders = [
     'my-menu' => [['plugin.json' => '{"version": 1, "id": "my-menu", "name": "メニュー", "permissions": ["viewer-script"], "scripts": [{"file": "menu.js", "on": "nav"}]}', 'menu.js' => "// menu\n"], 0],
     'elsewhere' => [['plugin.json' => '{"version": 1, "id": "elsewhere", "name": "よその種類へ", "permissions": ["rule-entries"], "rules": [{"id": "keep", "label": "保存する", "on": {"form": "contact"}, "do": [{"action": "entry", "type": "inquiry", "map": {"body": "message"}}]}]}'], 0],
     'no-json' => [['plugin.json' => '{"version": 1,'], 1],
+    // A part as large as a page holds (each drawn on a page of its own, never two on one), one with a list of data.
+    'big' => [['plugin.json' => Plugins::starter('big')['plugin.json'], 'big.wge' => "<Section>\n  <Text slot=\"message\">a</Text>\n" . str_repeat("  <Text>x</Text>\n", 11999) . "</Section>\n"], 0],
+    'listing' => [['plugin.json' => '{"version": 1, "id": "listing", "name": "一覧のパーツ", "permissions": ["data-types", "parts"], "types": [{"id": "stall", "label": "出展", "title": "name", "fields": [{"name": "name", "label": "名前", "type": "text"}]}], "parts": [{"name": "stalls", "label": "出展の一覧", "file": "stalls.wge", "slots": [{"name": "title", "label": "見出し"}]}]}',
+        'stalls.wge' => "<Section>\n  <Heading level=\"2\" slot=\"title\">出展</Heading>\n  <Collection type=\"stall\" />\n</Section>\n"], 0],
     'mails' => [['plugin.json' => '{"version": 1, "id": "mails", "name": "二つの通知", "permissions": ["rule-mail"], "rules": [{"id": "first", "label": "一通目", "on": {"form": "contact"}, "do": [{"action": "notify", "subject": "一通目"}]}, {"id": "second", "label": "二通目", "on": {"form": "contact"}, "do": [{"action": "notify", "subject": "二通目"}]}, {"id": "off", "label": "止めた", "enabled": false, "on": {"form": "contact"}, "do": [{"action": "notify", "subject": "三通目"}]}]}'], 0],
 ];
 foreach ($folders as $name => [$files]) {
@@ -936,6 +943,14 @@ check($exit === 0 && is_array($said) && array_key_exists('folder', $said) && $sa
 [$exit, $out] = tool("{$base}/hello", "--preview={$outDir}/hello");
 $html = (string) @file_get_contents("{$outDir}/hello/index.html");
 check($exit === 0 && str_contains($out, "見本: {$outDir}/hello/index.html") && str_contains($html, 'ようこそ、私たちのサイトへ。') && str_contains($html, '見本：あいさつの文'), 'the starter drawn, said as text: ' . $out);
+[$exit, $out, $err] = tool("{$base}/big", '--json', "--preview={$outDir}/big");
+$said = json_decode($out, true)['preview'] ?? null;
+check($exit === 0 && $err === '' && ($said['files'] ?? null) === ['index.html', 'style.css'] && $said['notices'] === [] && substr_count((string) @file_get_contents("{$outDir}/big/index.html"), '>x</p>') === 2 * 11999,
+    'a part as large as a page holds is drawn twice (each on a page of its own first): ' . json_encode($said, JSON_UNESCAPED_UNICODE) . $err);
+[$exit, $out, $err] = tool("{$base}/listing", '--json', "--preview={$outDir}/listing");
+$said = json_decode($out, true)['preview'] ?? null;
+check($exit === 0 && $err === '' && ($said['files'] ?? null) === ['index.html', 'style.css'] && str_contains((string) @file_get_contents("{$outDir}/listing/index.html"), '見本：見出し'),
+    'a part with a list of data is drawn (the list as a page without data shows it): ' . json_encode($said, JSON_UNESCAPED_UNICODE) . $err);
 // --try: the rules tried on a submission, nothing sent nor kept.
 $submit = static function (array $submission) use ($outDir): string {
     $file = $outDir . '/submission-' . bin2hex(random_bytes(3)) . '.json';
