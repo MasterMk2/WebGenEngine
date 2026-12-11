@@ -13,6 +13,8 @@
 import { createRenderer } from '../source/js/render.mjs';
 import { createSourceFormat } from '../source/js/source-format.mjs';
 import { h, newId, status, text } from './admin-dom.mjs';
+import { cf7Of, FORMS_REFUSAL, isFormsRefusal } from './cf7-import-core.mjs';
+import * as cf7Ui from './cf7-import.mjs';
 import { HAND_KEY, handOver } from './classic-handoff-core.mjs';
 import {
   anyDraft, checkedItems, classicPlan, contentTotals, dayWords, DRAFT_AREAS, draftChoices, frameWords, frontPageOf, frontPageWords, openExport, PAGE_WORDS, pluginLines, PREVIEW_FAILED,
@@ -95,7 +97,9 @@ export async function checkZip(file, context) {
   } catch {
     plan = null;
   }
-  const sends = wxrSends(checked, ctx.limits?.bytes);
+  // Contact Form 7's forms (wp-plugin-data.md D2c): sent with the WXR files that name them.
+  const cf7 = cf7Of(checked, assets.schema);
+  const sends = wxrSends(checked, ctx.limits?.bytes, cf7?.ok ? cf7.send : null);
   const tooLarge = tooLargeWords(sends, ctx.limits?.bytes, sizeLabel);
   const reports = [];
   // The first CHECK_FILES files are checked; the rest only when they are imported (the review of E3a, L2).
@@ -106,7 +110,7 @@ export async function checkZip(file, context) {
       const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, true));
       if (!res.ok) {
         if (signedOut(res)) offerSignIn(() => checkZip(file, context));
-        reports.push({ name: item.name, why: refusalWords(res) });
+        reports.push({ name: item.name, why: isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res) });
         break;
       }
       reports.push({ name: item.name, report: res.report });
@@ -134,9 +138,11 @@ export async function checkZip(file, context) {
     }
   }
   const front = frontPageOf(reports.filter((r) => r.report).map((r) => r.report));
+  // The rules there and the notices' settings, for the rules and the recipients offered.
+  const site = cf7?.ok ? await cf7Ui.readSite() : null;
   ctx.busy(false);
   status(line, '');
-  cur = { file, checked, plan, sends, tooLarge, reports, rest, parts, partsWhy, assets, front };
+  cur = { file, checked, plan, sends, tooLarge, reports, rest, parts, partsWhy, assets, front, cf7, site };
   view = { kind: 'front', width: 1280, mark: null };
   showCheck();
 }
@@ -151,6 +157,9 @@ function showCheck() {
   $('zip-content').replaceChildren(...contentNodes());
   $('zip-theme').replaceChildren(...(plan === null ? [text('p', 'posts-status error', 'テーマの見た目を変換できませんでした。記事とページだけをインポートできます。')] : themeNodes()));
   $('zip-plugins').replaceChildren(...pluginLines(checked).map((l) => text('li', '', l)));
+  const forms = cf7Ui.checkNodes(cur.cf7, cur.reports.filter((r) => r.report).map((r) => r.report), cur.site);
+  $('zip-forms').replaceChildren(...(forms ?? []));
+  $('zip-forms').hidden = forms === null;
   drawChoices();
   $('zip-check').hidden = false;
   $('zip-check-title').focus();
@@ -487,18 +496,25 @@ async function run() {
   ctx.busy(true);
   $('zip-run').textContent = 'インポートしています…';
   $('zip-run').setAttribute('aria-disabled', 'true');
-  for (const b of document.querySelectorAll('#zip-choices input')) b.disabled = true;
-  const done = { content: [], contentWhy: '', drafts: null, draftsWhy: '', handed: false };
+  // Contact Form 7's rules and recipients chosen, read before the section is shut.
+  const pick = cf7Ui.chosen($('zip-forms'));
+  for (const b of document.querySelectorAll('#zip-choices input, #zip-forms input')) b.disabled = true;
+  const done = { content: [], contentWhy: '', drafts: null, draftsWhy: '', handed: false, forms: null };
   if (take.has('content')) {
     for (const [i, item] of sends.items.entries()) {
       status($('zip-run-status'), `記事とページをインポートしています…（${i + 1} / ${sends.items.length}）`);
       const res = await call('/import', wxrBody(file.name, item, await base64Of(new Blob([item.bytes])), sends.extras, false));
       if (!res.ok) {
-        done.contentWhy = `${item.name} をインポートできませんでした：${refusalWords(res)}`;
+        done.contentWhy = `${item.name} をインポートできませんでした：${isFormsRefusal(res) ? FORMS_REFUSAL : refusalWords(res)}`;
         break;
       }
       done.content.push({ name: item.name, report: res.report });
     }
+  }
+  // The rules for the forms put, then the recipients (wp-plugin-data.md §4 の 3・4): each failure said alone.
+  if (done.contentWhy === '' && cur.cf7?.ok && (pick.rules.size > 0 || pick.to.length > 0 || done.content.length > 0)) {
+    status($('zip-run-status'), 'お問い合わせフォームの通知のルールと宛先を保存しています…');
+    done.forms = await cf7Ui.afterImport(cur.cf7, done.content.map((c) => c.report), pick);
   }
   const areas = new Set(DRAFT_AREAS.map(([a]) => a).filter((a) => take.has(a)));
   if (done.contentWhy === '' && areas.size > 0) {
@@ -580,6 +596,9 @@ function showResult(done, take) {
     }
     if (cur.plan) out.push(...reportNodes(cur.plan, 'h4', false));
   }
+
+  // Contact Form 7's forms: where they were put, the rules made, the recipients added (D2c).
+  if (done.forms !== null) out.push(...cf7Ui.resultNodes(cur.cf7, done.forms));
 
   // The posts and pages, each file as the import of one file says it. Where the header was made from
   // the menus of the export, its menu items are not "left out" (as the import of a WXR file says).

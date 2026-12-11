@@ -1,0 +1,112 @@
+// Tests of Contact Form 7 on the screen of the migration plugin's zip (cf7-import-core.mjs, wp-plugin-data.md
+// D2c): what goes with which WXR file, the server's report taken together, the rules proposed (their
+// on.form the server's name, their ids past those there) and the recipients chosen.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { toImport } from './cf7-core.mjs';
+import {
+  ADMIN_NOTE, cf7Of, fieldRows, formsAcross, formsBytes, formsSummary, isFormsRefusal, mentionsCf7, notifyAfter, RECIPIENT_NOTE, recipientChoices, rulePlans, rulesToSave,
+} from './cf7-import-core.mjs';
+import { wxrBody, wxrSends } from './classic-import-core.mjs';
+import { checkRules } from './rules-core.mjs';
+
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+const schema = JSON.parse(read('../source/schema.json'));
+const P0 = JSON.parse(read('../source/fixtures/wp-export/plugins/cf7.json'));
+const SYNTH = JSON.parse(read('../source/fixtures/cf7/forms.json'));
+const enc = (s) => new TextEncoder().encode(s);
+
+// The server's report of one WXR file's forms (§2.10), as the import answers it.
+const report = (items) => ({ forms: { sent: items.length, placed: 0, notPlaced: 0, missing: 0, items } });
+const item = (id, name, pages = [], more = {}) => ({ id, title: `題${id}`, name, known: false, placed: pages.length, pages: pages.map((p) => ({ id: p, title: `ページ ${p}`, name })), notPlaced: 0, notPlacedPages: [], ...more });
+
+test('plugins/cf7.json converted once; only toImport goes to the server; none, or one that cannot be read, said', () => {
+  const c = cf7Of({ plugins: { cf7: P0 } }, schema);
+  assert.equal(c.ok, true);
+  assert.deepEqual(c.send, toImport(c));
+  assert.deepEqual(Object.keys(c.send[0]).sort(), ['hash', 'id', 'name', 'source', 'title']);
+  assert.equal(cf7Of({ plugins: {} }, schema), null);
+  assert.equal(cf7Of({ plugins: { cf7: { forms: 'x' } } }, schema).ok, false);
+});
+
+test('the forms go only with the WXR files that name Contact Form 7, and count against the limit with them', () => {
+  assert.equal(mentionsCf7(enc('<p>[contact-form-7 id="50" title="x"]</p>')), true);
+  assert.equal(mentionsCf7(enc('<!-- wp:contact-form-7/contact-form-selector {"id":50} /-->')), true);
+  assert.equal(mentionsCf7(enc('contact-form-6 contact form 7 contact-form-')), false);
+  assert.equal(mentionsCf7(new Uint8Array(0)), false);
+  const c = cf7Of({ plugins: { cf7: SYNTH } }, schema);
+  const files = new Map([['content/wxr-001.xml', enc('<p>[contact-form-7 id="101"]</p>')], ['content/wxr-002.xml', enc('<p>本文だけ</p>')]]);
+  const checked = { wxr: ['content/wxr-001.xml', 'content/wxr-002.xml'], files, links: null, plugins: { yoast: null } };
+  const sends = wxrSends(checked, 1e9, c.send);
+  assert.deepEqual(sends.items.map((i) => i.forms === null ? null : i.forms.length), [4, null]);
+  const body = wxrBody('x.zip', sends.items[0], 'QUJD', sends.extras, true);
+  assert.deepEqual(body.forms, c.send);
+  assert.ok(!('forms' in wxrBody('x.zip', sends.items[1], 'QUJD', sends.extras, true)), 'no forms key without them (the server takes the body as before)');
+  // The limit: the file with the forms is too large, the other is not.
+  const limit = files.get('content/wxr-001.xml').length + formsBytes(c.send) - 1;
+  assert.deepEqual(wxrSends(checked, limit, c.send).tooLarge, ['content/wxr-001.xml']);
+  assert.deepEqual(wxrSends(checked, 1e9, []).items.map((i) => i.forms), [null, null]);
+});
+
+test('the server\'s report taken together across the files: the last name, the pages each once, before', () => {
+  const across = formsAcross([
+    report([item(101, 'all-tags', ['p1']), item(102, 'contact-2')]),
+    report([item(101, 'all-tags', ['p1', 'p2']), item(102, 'contact-3', [], { before: 'contact-2', known: true })]),
+  ]);
+  assert.deepEqual(across.get(101).pages.map((p) => p.id), ['p1', 'p2']);
+  assert.deepEqual([across.get(102).name, across.get(102).before, across.get(102).known, across.get(102).pages], ['contact-3', 'contact-2', true, []]);
+  const c = cf7Of({ plugins: { cf7: SYNTH } }, schema);
+  assert.equal(formsSummary(c, across), 'お問い合わせフォーム（Contact Form 7）：4 件。1 件はページに置かれます（2 ページ）。3 件はどのページにも置かれません。');
+  assert.equal(formsSummary(null, across), '');
+  const rows = fieldRows(c.forms[0]);
+  assert.ok(rows.length > 0 && rows.every((r) => typeof r.from === 'string' && /（.+）$/.test(r.to)), JSON.stringify(rows.slice(0, 3)));
+});
+
+test('the rules: for the forms put only, on.form the server\'s name, ids past those there, the same not made twice', () => {
+  const c = cf7Of({ plugins: { cf7: SYNTH } }, schema);
+  // 101 put as all-tags; 102 put but renamed by the server; 103 not put; 104 has no rule.
+  const across = formsAcross([report([item(101, 'all-tags', ['p1']), item(102, 'contact-5', ['p2']), item(103, 'no-labels')])]);
+  const current = [{ id: 'wp-all-tags', label: '前からのルール', enabled: true, on: { form: 'other' }, do: [{ action: 'notify', subject: '別' }] }];
+  const plans = rulePlans(c, across, current);
+  assert.deepEqual(plans.map((p) => [p.formId, p.state]), [[101, 'new'], [102, 'new'], [103, 'unplaced']]);
+  assert.deepEqual(plans.map((p) => p.rule?.id ?? null), ['wp-all-tags-2', 'wp-contact-5', null]);
+  assert.deepEqual(plans.map((p) => p.rule?.on.form ?? null), ['all-tags', 'contact-5', null]);
+  // Checked at first only where a fixed subject is left (the core's choice, §2.6).
+  assert.deepEqual(plans.map((p) => p.checked), [true, false, false]);
+  for (const p of plans.filter((x) => x.rule)) assert.equal(checkRules({ version: 1, rules: [...current, p.rule] }), null);
+  // Saved: those chosen, after those there; none chosen, nothing.
+  const saved = rulesToSave(current, plans, new Set([102]));
+  assert.equal(saved.ok, true);
+  assert.deepEqual(saved.doc.rules.map((r) => r.id), ['wp-all-tags', 'wp-contact-5']);
+  assert.equal(rulesToSave(current, plans, new Set()).doc, null);
+  // The same import again: a rule for that form with that subject is there, not proposed again.
+  const again = rulePlans(c, across, saved.doc.rules);
+  assert.deepEqual(again.map((p) => p.state), ['new', 'same', 'unplaced']);
+  // Twenty rules there: no more.
+  const full = Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, label: 'x', enabled: true, on: { form: 'x' }, do: [{ action: 'notify', subject: 'x' }] }));
+  assert.ok(rulePlans(c, across, full).filter((p) => p.state !== 'unplaced').every((p) => p.state === 'full'));
+});
+
+test('the recipients: fixed addresses only, none chosen at first, those there already said; added to the site\'s one list', () => {
+  const c = cf7Of({ plugins: { cf7: SYNTH } }, schema);
+  const choices = recipientChoices(c, { on: true, to: ['INFO@example.com'], content: false });
+  assert.deepEqual(choices.map((r) => [r.kind, r.address, r.state]), [['address', 'info@example.com', 'already'], ['admin', null, 'new'], ['address', 'team@example.com', 'new'], ['address', 'cc@example.com', 'new'], ['address', 'web@example.com', 'new']]);
+  assert.ok(choices.every((r) => !('checked' in r) || r.checked === false));
+  assert.equal(choices[1].note, ADMIN_NOTE);
+  assert.equal(choices[2].note, RECIPIENT_NOTE);
+  assert.deepEqual(choices[2].forms, ['全部の欄']);
+  // Added after those there, on and content as they are; one there (letter case aside) once.
+  const after = notifyAfter({ on: false, to: ['a@example.com'], content: true }, ['team@example.com', 'A@example.com', ' admin@example.com ']);
+  assert.deepEqual(after, { ok: true, body: { on: false, to: ['a@example.com', 'team@example.com', 'admin@example.com'], content: true }, added: ['team@example.com', 'admin@example.com'] });
+  assert.equal(notifyAfter({ on: true, to: ['a@example.com'], content: false }, []).body, null);
+  assert.match(notifyAfter({ to: [] }, ['not an address']).why, /メールアドレスの形ではありません/);
+  assert.match(notifyAfter({ to: ['1@example.com', '2@example.com', '3@example.com', '4@example.com'] }, ['5@example.com', '6@example.com']).why, /5 件まで/);
+  assert.equal(recipientChoices(null, null).length, 0);
+});
+
+test('a refusal of the forms sent (422 code forms) is the screen\'s own mistake', () => {
+  assert.equal(isFormsRefusal({ ok: false, reason: 'import-invalid', code: 'forms' }), true);
+  assert.equal(isFormsRefusal({ ok: false, reason: 'import-invalid', code: 'links-site' }), false);
+});
