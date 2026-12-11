@@ -1528,6 +1528,11 @@ final class WpImport
                 continue;
             }
             $seen[$key] = true;
+            // One record a guid: an item of a guid taken in as a thing of a data type (wp-plugin-data.md §9.11) is not made again as a post or a page.
+            if (isset($known[$key]) && isset($ids[$known[$key]]) && ($knownKind[$key] ?? null) === 'entry') {
+                $entries[] = $entry + ['reason' => 'duplicate', 'message' => self::SKIPS['duplicate']];
+                continue;
+            }
             if (isset($known[$key]) && isset($ids[$known[$key]])) {
                 $id = $known[$key];
                 $reason = isset($trash[$id]) ? 'exists-trash' : 'exists';
@@ -1687,7 +1692,7 @@ final class WpImport
         }
         // The things of ACF's values and their lists' pages (§9.11), after the posts and pages: their
         // ids and paths taken, within what is left of the sources' budget.
-        $dataWrites = $data?->things($ids, $paths, $budget - $kept);
+        $dataWrites = $data?->things($ids, $paths, $budget - $kept, $seen);
         // The forms put in the pages made, by their ids: their names are remembered when written.
         $placed = [];
         foreach ($formUses as $u) {
@@ -1901,6 +1906,11 @@ final class WpImport
             }
             $seen[$key] = true;
             $entry = ['wp' => $l['id'], 'type' => $l['type'], 'kind' => $l['type'], 'oldUrl' => $l['link'], 'key' => $key, 'file' => $l['file'], 'address' => null, 'planned' => false];
+            // A guid taken in as a thing of a data type (wp-plugin-data.md §9.11): no page's address, nor one to be.
+            if (isset($known[$key]) && isset($ids[$known[$key]]) && ($knownKind[$key] ?? null) === 'entry') {
+                $out[] = $entry;
+                continue;
+            }
             if (isset($known[$key]) && isset($ids[$known[$key]])) {
                 $id = $known[$key];
                 $kind = $knownKind[$key] ?? $l['type'];

@@ -468,6 +468,15 @@ final class ImportData
     /** Statuses never taken in (as WpImport). */
     private const LEFT = ['trash', 'auto-draft', 'inherit'];
     /**
+     * Post types never things (acf-core.mjs's not candidates, §9.3): those the import takes otherwise
+     * (posts, pages, media, menus, reusable blocks, Contact Form 7's forms), WordPress's own data (as
+     * WpImport::THEME) and ACF's own settings. Sent as a type's, refused: an item is recorded once by its
+     * guid (wp_import_items), so a post made a thing too would take the post's record.
+     */
+    private const NOT_TYPES = ['post', 'page', 'attachment', 'nav_menu_item', 'wp_block', 'wpcf7_contact_form',
+        'wp_template', 'wp_template_part', 'wp_global_styles', 'wp_navigation', 'wp_font_family', 'wp_font_face', 'custom_css', 'customize_changeset', 'oembed_cache', 'user_request', 'revision',
+        'acf-field-group', 'acf-field', 'acf-post-type', 'acf-taxonomy', 'acf-ui-options-page'];
+    /**
      * The summary at most (it goes in the check's report, within WpImport's MAX_REPORT): post types,
      * a type's meta keys and field keys, its taxonomies, a taxonomy's terms (one past a choice's 50,
      * for the core to see it takes none; a name cut to one past a choice's 40 characters, for the
@@ -595,7 +604,7 @@ final class ImportData
             if (!self::isMap($t) || array_diff(array_keys($t), ['cpt', 'id', 'label', 'isNew', 'archive', 'fields']) !== []) {
                 $wrong($at);
             }
-            if (!is_string($t['cpt'] ?? null) || $t['cpt'] === '' || strlen($t['cpt']) > 200 || !mb_check_encoding($t['cpt'], 'UTF-8') || preg_match('/[\x00-\x1f\x7f]/', $t['cpt']) === 1 || isset($cpts[$t['cpt']])) {
+            if (!is_string($t['cpt'] ?? null) || $t['cpt'] === '' || strlen($t['cpt']) > 200 || !mb_check_encoding($t['cpt'], 'UTF-8') || preg_match('/[\x00-\x1f\x7f]/', $t['cpt']) === 1 || isset($cpts[$t['cpt']]) || in_array($t['cpt'], self::NOT_TYPES, true)) {
                 $wrong($at . '.cpt');
             }
             if (!is_string($t['id'] ?? null) || preg_match(self::TYPE_ID, $t['id']) !== 1 || isset($ids[$t['id']])) {
@@ -1037,18 +1046,22 @@ final class ImportData
      * (Data::checkEntry), a value refused left empty and said. A list's page where its address is
      * free. $ids and $paths are the site's with what this import makes; $room the sources' budget left.
      *
+     * One record a guid (wp_import_items): an item whose guid this file's posts and pages take
+     * ($taken), or one taken in before as a post or a page, is a duplicate.
+     *
      * @param array<string, true> $ids
      * @param array<string, string> $paths
+     * @param array<string, true> $taken the guids of this file's posts and pages
      * @return list<array{id: string, kind: string, key: string, wp: int, source: string, meta?: array<string, string>}>
      */
-    public function things(array $ids, array $paths, int $room): array
+    public function things(array $ids, array $paths, int $room, array $taken = []): array
     {
         $writes = [];
         $used = 0;
         $full = false;
         // The names first: a ref names the thing another item becomes.
         $plan = [];
-        $seen = [];
+        $seen = $taken;
         foreach ($this->types as $n => $t) {
             if ($t['type'] === null) {
                 continue;
@@ -1067,8 +1080,12 @@ final class ImportData
                 $seen[$key] = true;
                 $was = $this->known[$key] ?? null;
                 if ($was !== null && isset($ids[$was])) {
+                    if (($this->knownKind[$key] ?? '') !== 'entry') {
+                        $plan[] = [$n, $index, $key, $entry + ['action' => 'skip', 'reason' => 'duplicate']];
+                        continue;
+                    }
                     $prefix = Data::PREFIX . $spec['id'] . '-';
-                    if (($this->knownKind[$key] ?? '') === 'entry' && str_starts_with($was, $prefix)) {
+                    if (str_starts_with($was, $prefix)) {
                         $this->posts[(string) $it['id']]['key'] = substr($was, strlen($prefix));
                     }
                     $plan[] = [$n, $index, $key, $entry + ['action' => 'exists', 'reason' => 'exists', 'id' => $was]];

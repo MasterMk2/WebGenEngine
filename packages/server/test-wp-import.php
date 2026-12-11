@@ -2123,11 +2123,13 @@ check(array_intersect(['catch', '_catch', '_thumbnail_id', 'price_note', 'secret
 check(($byType24['event']['taxonomies'] ?? null) === [['taxonomy' => 'event_area', 'label' => '', 'terms' => ['北地区'], 'most' => 1]], 'the taxonomies: their terms\' names and the most one item has: ' . json_encode($byType24['event']['taxonomies'] ?? null, JSON_UNESCAPED_UNICODE));
 check(!str_contains((string) json_encode($sum24), 'not-kept-anywhere-24') && !str_contains((string) json_encode($sum24), '000-0000-0000') && !str_contains((string) json_encode($sum24, JSON_UNESCAPED_UNICODE), '合成県見本市'), 'no value is in the summary (only names and numbers)');
 
-// A line end (\r\n) in a meta value's CDATA comes as it is here (PHP 8.3's libxml2): a serialized
-// string with one keeps its length and is read (§9.6.1 thought the XML reading would make it shorter).
+// A line end (\r\n) in a meta value's CDATA: with the image's libxml2 it comes as it is and a
+// serialized string with one is read; a libxml2 that makes it \n (as XML says) makes it shorter, and
+// it is refused as of a wrong length (bad-length, counted). Either is taken here (the version varies).
 $crlf24 = serialize(["赤\r\n青"]);
 $kept24 = Wxr::fromString($export24([$wp(91, 'product', '', ['extra' => $f24('colors', 'field_prod_colors', $crlf24)])]), ['field_prod_colors' => true])['items'][0]['fields']['field_prod_colors'] ?? null;
-check($kept24 === $crlf24 && PhpSerialized::readMeta((string) $kept24)['value'] === ["赤\r\n青"], 'a line end in a CDATA meta value comes as it is, and a serialized value with one is read: ' . json_encode($kept24, JSON_UNESCAPED_UNICODE));
+$crlfRead24 = PhpSerialized::readMeta((string) $kept24);
+check(($kept24 === $crlf24 && ($crlfRead24['value'] ?? null) === ["赤\r\n青"]) || ($kept24 === str_replace("\r\n", "\n", $crlf24) && ($crlfRead24['reason'] ?? null) === 'bad-length'), 'a line end in a CDATA meta value: as it is and read, or made \n and refused as of a wrong length (libxml2 ' . LIBXML_DOTTED_VERSION . '): ' . json_encode($kept24, JSON_UNESCAPED_UNICODE));
 $plain24 = Wxr::fromString($export24([$wp(92, 'product', '', ['extra' => $f24('colors', 'field_prod_colors', $crlf24)])]));
 check(!array_key_exists('fields', $plain24['items'][0]) && !array_key_exists('metaKeys', $plain24['items'][0]) && !array_key_exists('termIds', $plain24), 'read without acf: no field, no meta key, no term id (as before)');
 
@@ -2240,15 +2242,33 @@ $bad24 = [
     'a ref to no type sent' => ['types' => [$acf24['types'][0]]] + $acf24,
     'a table\'s ref' => ['posts' => [['label' => 'x', 'kind' => 'ref', 'how' => 'post', 'from' => 'acf', 'key' => 'field_x', 'meta' => 'x', 'to' => 'shop', 'target' => 'shop']]] + $empty24,
     'a field key not of ACF\'s' => ['posts' => [['label' => 'x', 'kind' => 'text', 'how' => 'text', 'from' => 'acf', 'key' => 'price', 'meta' => 'x', 'max' => 10]]] + $empty24,
+    'a post type the import takes otherwise' => ['types' => [array_replace($acf24['types'][3], ['cpt' => 'post'])]] + $acf24,
 ];
 $refusals24 = [];
 foreach ($bad24 as $what => $acf) {
     [$s, $r] = $imp24->handle('POST', '/api/import', $send24($xml24, true, $acf), 'chief');
     $refusals24[$what] = [$s, $r['reason'] ?? null, $r['code'] ?? null, str_ends_with($r['message'] ?? '', '。')];
 }
-check(array_filter($refusals24, static fn (array $r): bool => $r !== [422, 'import-invalid', 'acf', true]) === [], 'what is not of the form: 422 (code acf), each said in a sentence: ' . json_encode(array_filter($refusals24, static fn (array $r): bool => $r !== [422, 'import-invalid', 'acf', true]), JSON_UNESCAPED_UNICODE));
+check(count($refusals24) === 13 && array_filter($refusals24, static fn (array $r): bool => $r !== [422, 'import-invalid', 'acf', true]) === [], 'what is not of the form: 422 (code acf), each said in a sentence: ' . json_encode(array_filter($refusals24, static fn (array $r): bool => $r !== [422, 'import-invalid', 'acf', true]), JSON_UNESCAPED_UNICODE));
 [$s, $large24] = $imp24->handle('POST', '/api/import', $send24($xml24, true, ['v' => 1, 'x' => str_repeat('a', 9_000_000)]), 'chief');
 check($s === 413 && str_contains($large24['message'] ?? '', 'ACF'), 'acf counted with the file: past the limit, 413 saying ACF\'s values: ' . json_encode([$s, $large24['message'] ?? null], JSON_UNESCAPED_UNICODE));
+
+// One record a guid (wp_import_items): an item of a custom post type with a post's guid is not made a
+// thing (the post keeps its record); a post with the guid of a thing made before is not made a post.
+$staff24 = ['types' => [$acf24['types'][3]], 'posts' => [], 'pages' => [], 'v' => 1];
+[$dbG24, $apiG24, $impG24] = $acfSite24('acf-guid', $shared24['declaration']);
+[$s, $guid24] = $impG24->handle('POST', '/api/import', $send24($export24([$wp(81, 'post', '<p>記事。</p>'), $wp(82, 'staff', '<p>同じ guid。</p>', ['guid' => 'https://old.example.com/?p=81'])]), false, $staff24), 'chief');
+$rows24 = $dbG24->query("SELECT kind, page FROM wp_import_items WHERE source = 'https://old.example.com/?p=81'")->fetchAll(PDO::FETCH_NUM);
+check($s === 200 && ($guid24['report']['counts']['createPosts'] ?? null) === 1 && (($entryOf24($guid24['report'] ?? null, 82)['reason'] ?? null) === 'duplicate') && count($rows24) === 1 && $rows24[0][0] === 'post', 'a thing of a post\'s guid: a duplicate, the post\'s record kept: ' . json_encode([$s, $rows24, $entryOf24($guid24['report'] ?? null, 82)], JSON_UNESCAPED_UNICODE));
+[, $first24] = $impG24->handle('POST', '/api/import', $send24($export24([$wp(83, 'staff', '<p>先に件。</p>', ['name' => 'first'])]), false, $staff24), 'chief');
+[$s, $later24] = $impG24->handle('POST', '/api/import', $send($export24([$wp(84, 'post', '<p>あとから記事。</p>', ['guid' => 'https://old.example.com/?p=83'])]), false), 'chief');
+check($s === 200 && (itemOf($later24['report'] ?? ['items' => []], 84)['reason'] ?? null) === 'duplicate' && ($later24['report']['counts']['create'] ?? null) === 0 && $dbG24->query("SELECT kind FROM wp_import_items WHERE source = 'https://old.example.com/?p=83'")->fetchColumn() === 'entry', 'a post of the guid of a thing made before: a duplicate, not made, the thing\'s record kept: ' . json_encode(itemOf($later24['report'] ?? ['items' => []], 84), JSON_UNESCAPED_UNICODE));
+// A list's address of no page's form: no page, said; more things than a report lists: all counted.
+$many24 = array_map(static fn (int $i): string => $wp(1000 + $i, 'staff', '', ['name' => 's' . $i]), range(1, 201));
+[$dbG24, $apiG24, $impG24] = $acfSite24('acf-many', $shared24['declaration']);
+[$s, $listed24] = $impG24->handle('POST', '/api/import', $send24($export24($many24), true, ['types' => [array_replace($acf24['types'][3], ['archive' => ['path' => '/日本語/', 'known' => false]])]] + $staff24), 'chief');
+check($s === 200 && ($listed24['report']['acf']['types'][0]['archive']['state'] ?? null) === 'invalid' && count($listed24['report']['acf']['entries'] ?? []) === 200 && ($listed24['report']['acf']['entriesTrimmed'] ?? false) === true && ($listed24['report']['acf']['counts']['create'] ?? null) === 201, 'a list\'s address of no page\'s form: none made, said; 201 things: 200 listed, all counted: ' . json_encode([$s, $listed24['report']['acf']['types'][0]['archive'] ?? null, $listed24['report']['acf']['counts']['create'] ?? null]));
+[$dbG24, $apiG24, $impG24] = [null, null, null];
 
 // The sentences said (wording.md): each ends with 「。」, none with the words replaced.
 $said24 = $hasAcf24 ? [...array_values(AcfValue::NOTES), ...array_values(ImportData::MESSAGES)] : [];
