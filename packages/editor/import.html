@@ -18,16 +18,49 @@
   <section class="wpi-section" aria-labelledby="import-title">
     <h1 id="import-title">WordPress からインポート</h1>
     <p class="posts-hint">WordPress の「ツール → エクスポート」で「すべてのコンテンツ」を選んでエクスポートしたファイル（.xml）から、記事とページ（WordPress の固定ページ）を下書きとして作成します。公開はしません。画像は仮の写真で入るので、インポートしたあとで差し替えてください。</p>
+    <p class="posts-hint">WordPress に移行用プラグイン（WebGenEngine へエクスポート）を入れて作成した zip を選択すると、本文・テーマの見た目・主要プラグインのデータをまとめてインポートできます。</p>
   </section>
   <p class="posts-status" id="status" role="status" aria-live="polite">読み込んでいます…</p>
 
   <section class="wpi-section" id="choose" aria-labelledby="choose-title" hidden>
     <h2 id="choose-title">1. ファイルを選択</h2>
     <div class="form-field">
-      <label for="file">WordPress のエクスポートファイル（.xml）</label>
-      <input type="file" id="file" accept=".xml,text/xml,application/xml" aria-describedby="file-note">
+      <label for="file">WordPress のエクスポートファイル（.xml）、または移行用プラグインの zip</label>
+      <input type="file" id="file" accept=".xml,text/xml,application/xml,.zip,application/zip" aria-describedby="file-note">
       <p class="posts-hint" id="file-note">選択すると、作成するものを事前チェックします（まだインポートしません）。</p>
     </div>
+  </section>
+
+  <section class="wpi-section" id="zip-check" aria-labelledby="zip-check-title" hidden>
+    <h2 id="zip-check-title" tabindex="-1">2. 事前チェック</h2>
+    <ul class="wpi-summary" id="zip-about"></ul>
+    <section class="wpi-block" aria-labelledby="zip-content-title">
+      <h3 class="wpi-sub" id="zip-content-title">記事とページ</h3>
+      <div class="wpi-block-body" id="zip-content"></div>
+    </section>
+    <section class="wpi-block" aria-labelledby="zip-theme-title">
+      <h3 class="wpi-sub" id="zip-theme-title">テーマの見た目 <span class="trial-tag">試験提供</span></h3>
+      <p class="posts-hint">従来型のテーマの見た目を、ページの表示結果から推定して変換します。試験提供のため、見た目が同じになることは保証しません。変換できなかった箇所は一覧に表示します。インポートするまでサイトは変わりません。</p>
+      <div class="wpi-block-body" id="zip-theme"></div>
+    </section>
+    <section class="wpi-block" aria-labelledby="zip-plugins-title">
+      <h3 class="wpi-sub" id="zip-plugins-title">主要プラグインのデータ</h3>
+      <ul class="wpi-summary" id="zip-plugins"></ul>
+    </section>
+    <section class="wpi-block" aria-labelledby="zip-apply-title">
+      <h3 class="wpi-sub" id="zip-apply-title">インポートするもの</h3>
+      <div class="wpi-choices" id="zip-choices"></div>
+      <p class="posts-hint" id="zip-privacy">コメントと、メールアドレス・IP アドレスはインポートしません。WebGenEngine には残りません。作成者は表示名（表示名が無いときはログイン名）だけをインポートの記録に残します。測ったページの内容とサイトの情報は、このブラウザの中で変換に使うだけで、サーバーには送りません。</p>
+      <div class="wpi-actions">
+        <button type="button" class="primary" id="zip-run" aria-describedby="zip-run-status">下書きとしてインポート</button>
+        <p class="posts-status" id="zip-run-status" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+  </section>
+
+  <section class="wpi-section" id="zip-result" aria-labelledby="zip-result-title" hidden>
+    <h2 id="zip-result-title" tabindex="-1">インポートの結果</h2>
+    <div class="wpi-block-body" id="zip-result-body"></div>
   </section>
 
   <section class="wpi-section" id="check" aria-labelledby="check-title" hidden>

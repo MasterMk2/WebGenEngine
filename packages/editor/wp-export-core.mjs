@@ -69,7 +69,15 @@ export const LIMITS = {
   // A file larger than ratioFrom may be at most ratio times its compressed size (a zip bomb).
   ratio: 200,
   ratioFrom: 1024 * 1024,
+  // All the files, past ratioTotalFrom, at most ratioTotal times the zip's own size: many files of
+  // 1 MB or less have no ratio of their own (the review of E3a, L2).
+  ratioTotal: 50,
+  ratioTotalFrom: 16 * 1024 * 1024,
   wxrFiles: 999,
+  // The WXR files the screen holds and sends, one by one: the plugin writes 300 items (about 3 MB) a
+  // file, so a site of 5,000 posts has some 17 (the review of E3a, L2).
+  wxrCount: 100,
+  wxrTotalBytes: 512 * 1024 * 1024,
   // One file of each kind.
   bytes: {
     manifest: 1024 * 1024, wxr: 64 * 1024 * 1024, links: 32 * 1024 * 1024,
@@ -87,8 +95,9 @@ export const LIMITS = {
     cf7: { depth: 16, values: 200000, array: 10000, string: 2000000 },
     acf: { depth: 64, values: 500000, array: 20000, string: 200000 },
   },
-  // A measured page (§2.3).
-  page: { elements: 20000, depth: 64, text: 500, id: 200, cls: 1000, value: 2048, marks: 200, media: 500, mediaText: 500, coordinate: 10000000 },
+  // A measured page (§2.3). marks: a box's; marksPage: the whole page's (a page the plugin measures has
+  // some tens; the conversion looks through them for each box. The review of E3a, L1).
+  page: { elements: 20000, depth: 64, text: 500, id: 200, cls: 1000, value: 2048, marks: 200, marksPage: 1000, media: 500, mediaText: 500, coordinate: 10000000 },
   // How deep ACF's fields may nest (sub_fields, layouts).
   acfNesting: 16,
 };
@@ -218,6 +227,9 @@ export function checkEntries(entries, zipBytes = 0) {
   const seen = new Set();
   const files = [];
   let total = 0;
+  let wxrCount = 0;
+  let wxrTotal = 0;
+  const MB = (n) => `${Math.round(n / (1024 * 1024))} MB`;
   for (const e of entries) {
     const name = isObject(e) && typeof e.name === 'string' ? e.name : '';
     const shown = shownName(name);
@@ -245,7 +257,16 @@ export function checkEntries(entries, zipBytes = 0) {
     total += size;
     if (total > LIMITS.totalBytes) return refuse('total', 'zip を展開すると大きくなりすぎます（2 GB まで）。');
     if (kind.kind === 'wxr' && kind.number > LIMITS.wxrFiles) return refuse('name', `zip の中に、移行用プラグインが作成しない名前のファイル（${shown}）があります。${AGAIN}`);
+    if (kind.kind === 'wxr') {
+      wxrTotal += size;
+      if (++wxrCount > LIMITS.wxrCount) return refuse('wxr-many', `WordPress のエクスポートファイルが多すぎます（${LIMITS.wxrCount} 個まで）。記事の多いサイトは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。`);
+      if (wxrTotal > LIMITS.wxrTotalBytes) return refuse('wxr-total', `WordPress のエクスポートファイルが、合わせて大きすぎます（${MB(LIMITS.wxrTotalBytes)} まで）。記事の多いサイトは、サーバー管理者がコマンドラインでインポートできます（詳細: --import-wxr）。`);
+    }
     files.push(name);
+  }
+  // All that comes out, against the zip itself (each file of 1 MB or less has no ratio of its own).
+  if (zipBytes > 0 && total > LIMITS.ratioTotalFrom && total > zipBytes * LIMITS.ratioTotal) {
+    return refuse('ratio-total', `zip を展開すると、zip の大きさに比べて大きくなりすぎます（${LIMITS.ratioTotal} 倍まで）。${AGAIN}`);
   }
   return { ok: true, files };
 }
@@ -527,10 +548,13 @@ export function pageProblem(box, expect = null) {
     // Walked without recursion: [node, where, depth].
     const stack = [[box.body, 'body', 1]];
     let count = 0;
+    let marks = 0;
     while (stack.length > 0) {
       const [n, where, depth] = stack.pop();
       if (++count > L.elements) wrong('（要素の数）');
       const kids = checkNode(n, where, depth);
+      marks += Array.isArray(n.marks) ? n.marks.length : 0;
+      if (marks > L.marksPage) wrong('（印の数）');
       for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], `${where}.kids[${i}]`, depth + 1]);
     }
   } catch (e) {

@@ -575,6 +575,20 @@ test('links: this site\'s pages by origin and path, others kept, the rest refuse
   assert.deepEqual(linkTarget('https://example.com/shopping/', 'https://example.com/shop'), { href: 'https://example.com/shopping/' });
 });
 
+test('links: this site\'s address never becomes another host\'s ("//", "\\" after the root; the review of E3a, L3)', () => {
+  const home = 'https://shop.example.com';
+  // Read as this site's page, "//127.0.0.1:8799/x" would be published as a link to another host.
+  for (const raw of ['https://shop.example.com//127.0.0.1:8799/x', 'https://shop.example.com/\\127.0.0.1:8799/x', 'https://shop.example.com/\\\\127.0.0.1:8799/x', 'https://shop.example.com///127.0.0.1:8799/x']) {
+    const got = linkTarget(raw, home, 'https://shop.example.com/');
+    assert.deepEqual(got, { href: '/127.0.0.1:8799/x' }, raw);
+  }
+  assert.deepEqual(linkTarget('https://example.com/shop//evil.example/x', 'https://example.com/shop'), { href: '/evil.example/x' });
+  assert.deepEqual(linkTarget('//shop.example.com//evil.example/', home, 'https://shop.example.com/a/'), { href: '/evil.example/' });
+  // Inside the path, as it was.
+  assert.deepEqual(linkTarget('https://shop.example.com/a//b', home), { href: '/a//b' });
+  for (const raw of ['https://shop.example.com//127.0.0.1:8799/x', 'https://shop.example.com/\\evil.example/']) assert.ok(!linkTarget(raw, home).href.startsWith('//'), raw);
+});
+
 test('measured words: no control characters, no lone surrogates, one space for a run', () => {
   assert.equal(cleanWords(' a\u0007b \n\t c '), 'a b c');
   assert.equal(cleanWords('x\ud800y'), 'x\ufffdy');
