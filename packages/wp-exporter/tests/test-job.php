@@ -8,8 +8,16 @@
  *   - a folder that is already there (a link planted at its name) is refused, never written into;
  *   - deactivating or deleting the plugin removes this site's jobs only: another site's job, or one of an
  *     older version of the plugin that no list here names, is removed for its age only.
+ * From its second round:
+ *   - what is kept is sealed (a server that serves the .php files as they are gives nothing of them): read
+ *     back as written, refused when changed on disk or moved to another name, and a job without its key
+ *     is not taken;
+ *   - the zip: a job with a file it did not write, or larger than the zip may be, is refused before
+ *     anything is sent; the zip holds every file as written; a file changed on disk leaves it without its
+ *     end.
  *
- * Run with PHP 7.4 and 8.3 (run-wp.sh does): php test-job.php
+ * Run with PHP 7.4 and 8.3 (run-wp.sh does): php test-job.php. With WGE_TEST_SODIUM_COMPAT set to
+ * WordPress's sodium_compat/autoload.php and PHP's own functions disabled, the same with sodium_compat.
  *
  * @package WGE_Exporter
  */
@@ -113,6 +121,11 @@ function wp_clear_scheduled_hook( $h ) {
 	return 0;
 }
 
+// The compat run (run-wp.sh): PHP's sodium functions disabled, WordPress's sodium_compat in their place.
+if ( getenv( 'WGE_TEST_SODIUM_COMPAT' ) && ! function_exists( 'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' ) ) {
+	require getenv( 'WGE_TEST_SODIUM_COMPAT' );
+}
+
 require __DIR__ . '/../includes/class-wge-exporter-job.php';
 
 $failures = array();
@@ -211,9 +224,133 @@ foreach ( $other as $dir ) {
 check( ! is_dir( $third->dir ), 'deactivation removes this site\'s job' );
 check( ! is_dir( $old ), 'a job folder no list names is removed when it is old' );
 
+// ------------------------------------------------------------ what is kept is sealed (second round)
+
+// The files of a job as a request writes and reads them (the plugin's own way, whatever it gives).
+$put   = static function ( $h, $bytes ) {
+	return is_resource( $h ) ? fwrite( $h, $bytes ) : $h->write( $bytes );
+};
+$shut  = static function ( $h ) {
+	return is_resource( $h ) ? fclose( $h ) : $h->close();
+};
+$lines = static function ( $h ) {
+	$out = array();
+	while ( false !== $h && false !== ( $line = ( is_resource( $h ) ? fgets( $h ) : $h->line() ) ) ) {
+		$out[] = $line;
+	}
+	if ( false !== $h ) {
+		is_resource( $h ) ? fclose( $h ) : $h->close();
+	}
+	return $out;
+};
+$flip  = static function ( $path ) {
+	$bytes = (string) file_get_contents( $path );
+	$at    = strlen( $bytes ) - 5;
+	$bytes[ $at ] = chr( ord( $bytes[ $at ] ) ^ 1 );
+	file_put_contents( $path, $bytes );
+};
+
+$job    = WGE_Exporter_Job::create( array( 'pages' => array() ) );
+$secret = '<rss>visitor@example.com 192.0.2.10 ' . str_repeat( 'abcdefgh', 20000 ) . '</rss>';
+$job->write( 'content/wxr-001.xml', $secret );
+$raw = (string) file_get_contents( $job->path( 'content/wxr-001.xml' ) );
+check( 0 === strpos( $raw, WGE_Exporter_Job::GUARD ) && false === strpos( $raw, 'visitor@example.com' ) && false === strpos( $raw, 'abcdefgh' ), 'a kept file holds nothing of what was written in the clear' );
+check( $secret === $job->read( 'content/wxr-001.xml' ), 'a kept file of more than one record is read back as it was written' );
+foreach ( array( "a\n", "b\nc", "\n" ) as $part ) {
+	$h = $job->open( 'content/links.part', 'ab' );
+	$put( $h, $part );
+	$shut( $h );
+}
+check( array( "a\n", "b\n", "c\n" ) === $lines( $job->reader( 'content/links.part' ) ), 'a file added to by three requests is read back line by line' );
+$job->write( 'site/site.json', '' );
+check( '' === $job->read( 'site/site.json' ), 'an empty file is read back empty' );
+$flip( $job->path( 'content/wxr-001.xml' ) );
+check( false === $job->read( 'content/wxr-001.xml' ), 'a kept file changed on disk is refused' );
+$job->write( 'pages/front-1280.json', '{"version":1}' );
+copy( $job->path( 'pages/front-1280.json' ), $job->path( 'pages/front-375.json' ) );
+check( false === $job->read( 'pages/front-375.json' ), 'a kept file moved to another name is refused' );
+$jobs = get_option( WGE_Exporter_Job::OPTION );
+unset( $jobs[ $job->id ]['key'] );
+update_option( WGE_Exporter_Job::OPTION, $jobs );
+check( null === WGE_Exporter_Job::load( $job->id ), 'a job without its key (an older version\'s) is not taken' );
+WGE_Exporter_Job::remove( $job->id );
+
+// ------------------------------------------------------------ the zip (second round)
+
+require __DIR__ . '/../includes/class-wge-exporter-package.php';
+
+/** A zip's files read back by its central directory (false when it has no end, or a file is not right). */
+function unzip( $zip ) {
+	$end = strrpos( $zip, "PK\x05\x06" );
+	if ( false === $end || strlen( $zip ) - $end < 22 ) {
+		return false;
+	}
+	$e   = unpack( 'Vsig/vdisk/vstart/vhere/vcount/Vsize/Voffset/vcomment', substr( $zip, $end, 22 ) );
+	$out = array();
+	$at  = $e['offset'];
+	for ( $i = 0; $i < $e['count']; $i++ ) {
+		$c = unpack( 'Vsig/vmade/vneed/vflags/vmethod/vtime/vdate/Vcrc/Vpacked/Vsize/vname/vextra/vcomment/vdisk/vint/Vext/Voffset', substr( $zip, $at, 46 ) );
+		if ( 0x02014b50 !== $c['sig'] ) {
+			return false;
+		}
+		$name = substr( $zip, $at + 46, $c['name'] );
+		$at  += 46 + $c['name'] + $c['extra'] + $c['comment'];
+		$l    = unpack( 'Vsig/vneed/vflags/vmethod/vtime/vdate/Vcrc/Vpacked/Vsize/vname/vextra', substr( $zip, $c['offset'], 30 ) );
+		if ( 0x04034b50 !== $l['sig'] ) {
+			return false;
+		}
+		$data = substr( $zip, $c['offset'] + 30 + $l['name'] + $l['extra'], $c['packed'] );
+		$data = 8 === $c['method'] ? @gzinflate( $data ) : $data;
+		if ( false === $data || strlen( $data ) !== $c['size'] || ( crc32( $data ) & 0xffffffff ) !== $c['crc'] ) {
+			return false;
+		}
+		$out[ $name ] = $data;
+	}
+	ksort( $out );
+	return $out;
+}
+
+$job  = WGE_Exporter_Job::create( array( 'pages' => array() ) );
+$want = array(
+	'content/wxr-001.xml'   => str_repeat( "<item>x</item>\n", 30000 ),
+	'content/links.json'    => '',
+	'site/site.json'        => "bin\x00\xff" . WGE_Exporter_Job::GUARD . 'tail',
+	'pages/front-1280.json' => 'x',
+);
+$listed = array();
+foreach ( $want as $name => $bytes ) {
+	$job->write( $name, $bytes );
+	$listed[] = array(
+		'path'   => $name,
+		'size'   => strlen( $bytes ),
+		'sha256' => hash( 'sha256', $bytes ),
+	);
+}
+$manifest = json_encode( array( 'format' => 1, 'files' => $listed ) );
+$job->write( 'manifest.json', $manifest );
+$want['manifest.json'] = $manifest;
+ksort( $want );
+$checks = method_exists( 'WGE_Exporter_Package', 'check' );
+check( $checks && true === WGE_Exporter_Package::check( $job ), 'a whole job may be zipped' );
+ob_start();
+WGE_Exporter_Package::stream( $job );
+$zip = (string) ob_get_clean();
+check( $want === unzip( $zip ), 'the zip holds every file as it was written (' . ( function_exists( 'deflate_init' ) ? 'deflated' : 'stored' ) . ')' );
+check( $checks && is_wp_error( WGE_Exporter_Package::check( $job, 1024 ) ), 'a job larger than the zip may be is refused before anything is sent' );
+file_put_contents( $job->dir . '/content/wxr-002.xml.php', '<rss>planted</rss>' );
+check( $checks && is_wp_error( WGE_Exporter_Package::check( $job ) ), 'a job with a file it did not write is refused before anything is sent' );
+unlink( $job->dir . '/content/wxr-002.xml.php' );
+$flip( $job->path( 'content/wxr-001.xml' ) );
+ob_start();
+WGE_Exporter_Package::stream( $job );
+$zip = (string) ob_get_clean();
+check( false === unzip( $zip ), 'a zip with a file changed on disk is left without its end' );
+WGE_Exporter_Job::remove( $job->id );
+
 // ------------------------------------------------------------ the end
 
-echo 'php ' . PHP_VERSION . ' (export\'s temporary folder): ' . $passed . ' passed, ' . count( $failures ) . " failed\n";
+$sealed = function_exists( 'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' ) ? ( ( new ReflectionFunction( 'sodium_crypto_aead_xchacha20poly1305_ietf_encrypt' ) )->isInternal() ? 'sodium' : 'sodium_compat' ) : ( class_exists( 'ParagonIE_Sodium_Compat' ) ? 'sodium_compat' : 'no sodium' );
+echo 'php ' . PHP_VERSION . ' (export\'s temporary folder; ' . $sealed . ', ' . ( function_exists( 'deflate_init' ) ? 'deflate' : 'no deflate' ) . '): ' . $passed . ' passed, ' . count( $failures ) . " failed\n";
 foreach ( $failures as $f ) {
 	echo "FAIL {$f}\n";
 }

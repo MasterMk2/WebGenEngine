@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterWords, changedText, checkLines, copiedText, deletable, describePlugin, disableCheck, importRefusal, originText, pagesLine, partsLine, ruleLine, rulesLines, RULES_PRIVACY } from './plugins-core.mjs';
 
 test('a plugin that is off offers to be turned on with its rights', () => {
@@ -122,6 +123,8 @@ test('the check of a zip in lines: what it adds, what becomes of it, what stops,
   assert.ok(checkLines({ plugin: { external: [], externalOthers: 1 }, after: 'off' }).includes('ほかのサイトの画像・埋め込み・リンクを含みます: ほか 1 件'));
   // Approved before and left off now by a name taken: said so.
   assert.match(afterWords('clash'), /インポートしても動作しません/);
+  // One left off by a name this frees is turned off, not on (the review of 2026-12-11).
+  assert.ok(checkLines({ plugin: {}, after: 'on', offToo: [{ id: 'pb', name: 'B の部品' }] }).includes('名前が重なって止まっていたプラグイン「B の部品」は、無効になります。使うときは、一覧でもう一度有効にしてください。'));
   assert.deepEqual(checkLines({ plugin: { parts: [] }, after: 'off' }), [afterWords('off')]);
   assert.match(afterWords('on'), /有効のまま/);
 });
@@ -150,4 +153,21 @@ test('why a zip was refused: the server\'s words for scripts and ids, the place 
   // The limits and a version that would take a name (the review of 2026-12-11): as the server says them.
   for (const reason of ['too-many', 'too-large', 'clash']) assert.equal(importRefusal({ reason, message: 'x。' }), 'x。');
   assert.equal(importRefusal({ reason: 'too-large', limit: 1 }), null);
+});
+
+test('the hosts the check says are those a browser goes to: the fixture\'s "browser" is how the URL standard reads each (Plugins::hostOf says "said", test.php)', () => {
+  const { base, cases } = JSON.parse(readFileSync(new URL('../server/fixtures/external-hosts.json', import.meta.url), 'utf8'));
+  const own = new URL(base).hostname;
+  for (const c of cases) {
+    let host = null;
+    try {
+      const h = new URL(c.url, base).hostname;
+      host = h === own || h === '' ? null : h;
+    } catch {
+      host = null;
+    }
+    assert.equal(host, c.browser, JSON.stringify(c.url));
+    // Where a browser goes to another site, the check says something.
+    if (c.browser !== null) assert.notEqual(c.said, null, JSON.stringify(c.url));
+  }
 });

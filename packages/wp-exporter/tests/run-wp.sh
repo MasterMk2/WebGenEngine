@@ -13,6 +13,10 @@
 # A third argument adds that many more posts (the large site's test); the WXR files are then split at the
 # plugin's own size, else at 4 posts so that the small site is split too.
 #
+# WGE_TEST_PLUGIN (a folder, outside Git) tests that copy of the plugin instead of packages/wp-exporter,
+# with these tests (the tests' folder is laid over its own): how the tests ran on the code before a fix.
+#   wsl -d Ubuntu -- env WGE_TEST_PLUGIN=<WSL path> flock /tmp/wge-docker.lock sh <...>/run-wp.sh latest
+#
 # What it needs, fetched beforehand (never into Git): the Docker images wordpress:php8.3-apache,
 # wordpress:cli (only its WP-CLI is used), php:7.4, mariadb:11, php:8.3-apache; and, unpacked under
 # packages/server/data/wp-exporter-downloads/<name>/x/: WordPress 6.0 and the three plugins from
@@ -35,6 +39,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 DL="$ROOT/packages/server/data/wp-exporter-downloads"
 DATA="$ROOT/packages/server/data/wp-exporter-test/$MODE"
+PLUGIN="${WGE_TEST_PLUGIN:-$ROOT/packages/wp-exporter}"
 case "$MODE" in
 	latest) PORT=8792; ALT_PORT=8793 ;;
 	min) PORT=8793; ALT_PORT= ;;
@@ -69,13 +74,25 @@ XPW=$(secret)
 printf '{"user":"admin","password":"%s","editorPassword":"%s","exporterPassword":"%s"}\n' "$PW" "$EPW" "$XPW" > "$DATA/secrets.json"
 chmod 600 "$DATA/secrets.json"
 
+[ "$PLUGIN" = "$ROOT/packages/wp-exporter" ] || echo "== the plugin tested: $PLUGIN (with the tests of $HERE)"
 echo "== $MODE: the temporary folder without WordPress (test-job.php)"
 IMG=php:8.3-apache
 [ "$MODE" = min ] && IMG=php:7.4
-if docker run --rm --pull never -v "$ROOT/packages/wp-exporter:/p:ro" "$IMG" php -d error_reporting=-1 -d display_errors=1 /p/tests/test-job.php; then
+if docker run --rm --pull never -v "$PLUGIN:/p:ro" -v "$HERE:/p/tests:ro" "$IMG" php -d error_reporting=-1 -d display_errors=1 /p/tests/test-job.php; then
 	ok "test-job.php with $IMG"
 else
 	fail "test-job.php with $IMG"
+fi
+if [ "$MODE" = latest ]; then
+	# Again without PHP's sodium functions (WordPress's sodium_compat instead) and without zlib's deflate
+	# (the zip stored).
+	if docker run --rm --pull never -v "$PLUGIN:/p:ro" -v "$HERE:/p/tests:ro" -v "$DL/wordpress-6.0/x/wordpress/wp-includes/sodium_compat:/sc:ro" \
+		-e WGE_TEST_SODIUM_COMPAT=/sc/autoload.php "$IMG" php -d error_reporting=-1 -d display_errors=1 \
+		-d disable_functions=sodium_crypto_aead_xchacha20poly1305_ietf_encrypt,sodium_crypto_aead_xchacha20poly1305_ietf_decrypt,deflate_init /p/tests/test-job.php; then
+		ok "test-job.php with $IMG, sodium_compat and no deflate"
+	else
+		fail "test-job.php with $IMG, sodium_compat and no deflate"
+	fi
 fi
 
 echo "== $MODE: starting WordPress at $URL"
@@ -90,7 +107,7 @@ until docker exec "$DB" healthcheck.sh --connect >/dev/null 2>&1; do
 done
 
 CONFIG="define('WP_HTTP_BLOCK_EXTERNAL', true); define('AUTOMATIC_UPDATER_DISABLED', true); define('WP_AUTO_UPDATE_CORE', false); define('DISABLE_WP_CRON', true); define('WP_MAX_MEMORY_LIMIT', '128M'); define('WP_DEBUG_DISPLAY', false); define('WP_DEBUG_LOG', true);"
-set -- -v "$ROOT/packages/wp-exporter:/var/www/html/wp-content/plugins/wge-exporter:ro" \
+set -- -v "$PLUGIN:/var/www/html/wp-content/plugins/wge-exporter:ro" \
 	-v "$HERE/theme/wge-sample-classic:/var/www/html/wp-content/themes/wge-sample-classic:ro" \
 	-v "$HERE/mu-plugin:/var/www/html/wp-content/mu-plugins:ro" \
 	-v "$DATA/wp-cli.phar:/opt/wp-cli.phar:ro" \
@@ -110,7 +127,7 @@ if [ "$MODE" = latest ]; then
 	wpc() { docker exec -u 33:33 "$WP" php -d memory_limit=512M /opt/wp-cli.phar --path=/var/www/html "$@"; }
 else
 	# PHP 7.4's own check of the plugin's syntax (Yoast's, CF7's and ACF's code paths do not run here).
-	lint=$(docker run --rm --pull never -v "$ROOT/packages/wp-exporter:/p:ro" php:7.4 sh -c 'n=0; bad=0; for f in $(find /p -name "*.php" -not -path "/p/tests/*"); do n=$((n + 1)); php -l "$f" >/dev/null 2>&1 || bad=$((bad + 1)); done; echo "$n $bad"')
+	lint=$(docker run --rm --pull never -v "$PLUGIN:/p:ro" php:7.4 sh -c 'n=0; bad=0; for f in $(find /p -name "*.php" -not -path "/p/tests/*"); do n=$((n + 1)); php -l "$f" >/dev/null 2>&1 || bad=$((bad + 1)); done; echo "$n $bad"')
 	[ "${lint#* }" = 0 ] && ok "php -l of PHP 7.4: ${lint% *} files, no error" || fail "php -l of PHP 7.4: ${lint#* } of ${lint% *} files"
 	printf 'FROM php:7.4\nRUN docker-php-ext-install mysqli >/dev/null\n' | docker build -q --pull=false -t wge-wpx-php74 - >/dev/null
 	docker run -d --name "$WP" --network "$NET" -p "127.0.0.1:$PORT:80" --pull never -e PHP_CLI_SERVER_WORKERS=4 \
@@ -173,7 +190,7 @@ echo "== the export through the screen (Playwright on Windows)"
 WIN_OUT=$(wslpath -w "$DATA/out")
 E2E=$(wslpath -w "$HERE/e2e.py")
 SECRETS=$(wslpath -w "$DATA/secrets.json")
-if python.exe -P "$E2E" --base "$URL" ${ALT:+--alt "$ALT"} --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE"; then
+if python.exe -B -P "$E2E" --base "$URL" ${ALT:+--alt "$ALT"} --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE"; then
 	ok "the export, WGE's check of the zip, the marks, who may not, what a server without .htaccess gives"
 else
 	fail "e2e.py (see $DATA/out/results.json)"
@@ -196,7 +213,7 @@ wpc cron event delete wge_exporter_cleanup >/dev/null 2>&1 || true
 aged=$(wpc eval --user=editor "$NEWJOB")
 wpc eval '$jobs = get_option( "wge_exporter_jobs" ); foreach ( $jobs as $id => $j ) { $jobs[ $id ]["created"] -= 2 * HOUR_IN_SECONDS; } update_option( "wge_exporter_jobs", $jobs, false );' >/dev/null
 docker exec "$WP" touch -d '2 hours ago' "$aged"
-if python.exe -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE" --phase cleanup; then
+if python.exe -B -P "$E2E" --base "$URL" --secrets "$SECRETS" --out "$WIN_OUT" --mode "$MODE" --phase cleanup; then
 	ok "a failed export and a closed tab leave no job folder"
 else
 	fail "e2e.py --phase cleanup (see $DATA/out/results-cleanup.json)"

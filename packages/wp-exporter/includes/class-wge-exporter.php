@@ -44,7 +44,7 @@ class WGE_Exporter {
 
 	/** Hooks. */
 	public static function init() {
-		add_action( 'init', array( 'WGE_Exporter_Measure', 'maybe_start' ), 1 );
+		WGE_Exporter_Measure::hooks();
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ) );
 		add_action( 'wp_ajax_wge_exporter', array( __CLASS__, 'ajax' ) );
 		add_action( 'admin_post_wge_exporter_download', array( __CLASS__, 'download' ) );
@@ -274,7 +274,7 @@ class WGE_Exporter {
 			</div>
 			<?php if ( WGE_Exporter_Job::in_public() ) : ?>
 				<div class="notice notice-warning inline">
-					<p>WordPress の一時フォルダが、サイトの公開フォルダ（wp-content など）の中にあります。エクスポートの途中のファイルは Web から読めない形で置き、ダウンロードしたあとに削除しますが、wp-config.php の <code>WP_TEMP_DIR</code> で公開されない場所を一時フォルダに指定することをお勧めします。設定はサーバー管理者に依頼してください。</p>
+					<p>WordPress の一時フォルダが、サイトの公開フォルダ（wp-content など）の中にあります。エクスポートの途中のファイルは暗号化して Web から読めない形で置き、ダウンロードしたあとに削除しますが、wp-config.php の <code>WP_TEMP_DIR</code> で公開されない場所を一時フォルダに指定することをお勧めします。設定はサーバー管理者に依頼してください。</p>
 				</div>
 			<?php endif; ?>
 			<h2>測定するページ</h2>
@@ -602,14 +602,16 @@ class WGE_Exporter {
 				}
 				return array( $at[0] + 1, 0 );
 			default:
-				WGE_Exporter_Package::write_manifest( $job );
-				return null;
+				$checked = WGE_Exporter_Package::write_manifest( $job );
+				return true === $checked ? null : $checked;
 		}
 	}
 
 	/**
 	 * admin-post.php?action=wge_exporter_download (POST): the zip, written as it goes, then nothing of the
-	 * job is left (also when the download is broken off: the request goes on to the end).
+	 * job is left (also when the download is broken off: the request goes on to the end, with no time
+	 * limit where PHP lets it be lifted). A job that cannot be zipped whole is refused before anything is
+	 * sent (WGE_Exporter_Package::check()).
 	 */
 	public static function download() {
 		if ( ! isset( $_SERVER['REQUEST_METHOD'] ) || 'POST' !== $_SERVER['REQUEST_METHOD'] ) {
@@ -622,6 +624,13 @@ class WGE_Exporter {
 		$job = WGE_Exporter_Job::load( isset( $_POST['job'] ) ? sanitize_key( wp_unslash( $_POST['job'] ) ) : '' );
 		if ( null === $job || empty( $job->state['done'] ) || ! $job->has( 'manifest.json' ) ) {
 			wp_die( esc_html( 'ダウンロードするファイルが見つかりません。もう一度エクスポートしてください。' ), 404 );
+		}
+		$checked = WGE_Exporter_Package::check( $job );
+		if ( is_wp_error( $checked ) ) {
+			wp_die( esc_html( $checked->get_error_message() ), 500 );
+		}
+		if ( function_exists( 'set_time_limit' ) && false === strpos( (string) ini_get( 'disable_functions' ), 'set_time_limit' ) ) {
+			set_time_limit( 0 );
 		}
 		ignore_user_abort( true );
 		while ( ob_get_level() > 0 ) {

@@ -3926,6 +3926,19 @@ $poPut('plugins-added', 'ac-first', ['name' => '先のもの', 'permissions' => 
 $poPlugins->reread();
 check($po('/api/plugins/zz-later/enable', ['permissions' => ['parts']])[0] === 200 && $po('/api/plugins/ac-first/enable', ['permissions' => ['parts']])[0] === 409
     && ($poStates()['zz-later'] ?? null) === 'on', 'of two added from the screen, the one approved first keeps the name, though its id comes later');
+// The host of another site the check says for each URL (fixtures/external-hosts.json, shared with the
+// editor's test, which reads "browser" with the URL standard): what was said for it, and never nothing
+// where a browser goes to another site (any number of "/" and "\" before the host, as a browser reads them).
+$hostCases = json_decode((string) file_get_contents(__DIR__ . '/fixtures/external-hosts.json'), true, 8, JSON_THROW_ON_ERROR)['cases'];
+$hostWrong = [];
+foreach ($hostCases as $c) {
+    $said = Plugins::hostOf($c['url']);
+    $said = $said !== null && str_starts_with($said, '?') ? '?' : $said;
+    if ($said !== $c['said'] || ($c['browser'] !== null && $said === null)) {
+        $hostWrong[] = json_encode($c['url']) . ' → ' . json_encode($said) . ' (' . json_encode($c['said']) . ')';
+    }
+}
+check(count($hostCases) > 50 && $hostWrong === [], 'the host said for each URL is the one a browser goes to: ' . implode(', ', $hostWrong));
 $poApi = $poPlugins = $poDb = null;
 removeTree($poDir);
 

@@ -11,7 +11,8 @@ iframe at 1280px and 375px and measures it with packages/editor/classic-measure.
   - no request leaves the made-up origin (https://site.test, served from the files here).
 
 Local only (not in CI; classic-theme-import.md §7). Playwright for Python with its own Chromium, in a
-profile of its own that is thrown away. Usage: python -P packages/wp-exporter/tests/measure-page.py [--update]
+profile of its own that is thrown away. Usage: python -B -P packages/wp-exporter/tests/measure-page.py [--update]
+(-B: Python writes no bytecode beside the tests.)
 """
 
 import json
