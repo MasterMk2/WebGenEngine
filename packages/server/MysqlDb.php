@@ -697,6 +697,49 @@ final class MysqlDb extends PDO
         return $this->server;
     }
 
+    /**
+     * The prefix of an updater's self-check (Updates, updates.md §5; mysql.md §4.2): "wgck", eight hex
+     * digits, "_". The self-check fills tables of one from a backup's rows, on the site's server, and
+     * the updater takes them away after. Of the form PREFIX takes, and never the site's own (both
+     * the updater and the version checked refuse that one).
+     */
+    public const THROWAWAY = '/^wgck[0-9a-f]{8}_$/D';
+
+    /** A new throwaway prefix; random, so that nothing need know it but the updater that notes it. */
+    public static function throwawayPrefix(): string
+    {
+        return 'wgck' . bin2hex(random_bytes(4)) . '_';
+    }
+
+    /**
+     * Every table of a throwaway prefix taken away, on the server of $settings (settings.php's
+     * database), through a connection of its own: the layer neither drops nor names another prefix's
+     * tables. Only a prefix of THROWAWAY's form and not the site's own (false, nothing done); only
+     * the tables whose names start with it. True when none is left; false when the server could not
+     * be asked (never an exception, never its words).
+     */
+    public static function dropThrowaway(#[\SensitiveParameter] array $settings, string $prefix): bool
+    {
+        if (preg_match(self::THROWAWAY, $prefix) !== 1 || $prefix === (string) ($settings['prefix'] ?? MysqlSql::DEFAULT_PREFIX) || self::problem($settings) !== null) {
+            return false;
+        }
+        try {
+            $db = new PDO(self::dsn($settings), (string) $settings['user'], (string) $settings['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5]);
+            $db->exec('SET FOREIGN_KEY_CHECKS = 0');
+            $ours = $db->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE ? ESCAPE '!'");
+            $ours->execute([str_replace('_', '!_', $prefix) . '%']);
+            foreach (array_map('strval', $ours->fetchAll(PDO::FETCH_COLUMN)) as $table) {
+                if (str_starts_with($table, $prefix)) {
+                    $db->exec('DROP TABLE IF EXISTS `' . str_replace('`', '``', $table) . '`');
+                }
+            }
+            $ours->execute([str_replace('_', '!_', $prefix) . '%']);
+            return $ours->fetchAll(PDO::FETCH_COLUMN) === [];
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     public function exec(string $statement): int|false
     {
         [$sql, $kind] = MysqlSql::statement($statement, $this->prefix);

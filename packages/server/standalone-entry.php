@@ -247,10 +247,20 @@ if ($kit !== null) {
     }
 }
 // The updater's trial of this version (updates.md §5): the data and the site are copies, in folders
-// of the check's own, never the site's.
+// of the check's own, never the site's. A backup of rows (MySQL's, mysql.md §4.2) comes as --rows=,
+// which fill a database of the check's own; on MySQL, tables of a throwaway prefix of the updater's
+// (--db-prefix=), which it takes away after.
 $check = $cli && $home !== null && ($args[0] ?? '') === '--self-check' ? [(string) ($args[1] ?? ''), (string) ($args[2] ?? '')] : null;
-if ($check !== null && (count($args) !== 3 || !is_dir($check[0]) || !is_dir($check[1]))) {
-    return $refuse('usage: php index.php --self-check <data folder> <site folder> (the updater runs it)');
+$checkMore = [];
+foreach ($check === null ? [] : array_slice($args, 3) as $more) {
+    if ($checkMore === null || preg_match('/^--(rows|db-prefix)=(.+)$/D', (string) $more, $m) !== 1 || isset($checkMore[$m[1]])) {
+        $checkMore = null;
+        break;
+    }
+    $checkMore[$m[1]] = $m[2];
+}
+if ($check !== null && ($checkMore === null || count($args) < 3 || !is_dir($check[0]) || !is_dir($check[1]) || (isset($checkMore['rows']) && !is_dir($checkMore['rows'])) || (isset($checkMore['db-prefix']) && !isset($checkMore['rows'])))) {
+    return $refuse('usage: php index.php --self-check <data folder> <site folder> [--rows=<folder> [--db-prefix=<prefix>]] (the updater runs it)');
 }
 $setting = static function (string $key, string $env) use ($home, $file): string {
     $value = $home !== null ? ($file[$key] ?? '') : getenv($env);
@@ -298,7 +308,16 @@ foreach ($skip as $folder) {
 // line's auto_prepend_file), names their server without settings.php; nothing on a server defines it.
 $testDatabase = $home === null && defined('WGE_TEST_DATABASE') ? constant('WGE_TEST_DATABASE') : null;
 $database = $home !== null ? ($file['database'] ?? null) : $testDatabase;
-$databaseProblem = Db::databaseProblem($database) ?? ($database !== null && $testDatabase === null ? Db::NOT_YET : null);
+// A self-check on MySQL works on tables of its own (a throwaway prefix of the updater's, of its form,
+// never the site's own prefix), filled from a backup's rows: never on the site's tables.
+if ($check !== null && ($database !== null || isset($checkMore['db-prefix']))) {
+    $throwaway = (string) ($checkMore['db-prefix'] ?? '');
+    if (!is_array($database) || preg_match(\WebGenEngine\Server\MysqlDb::THROWAWAY, $throwaway) !== 1 || $throwaway === (string) ($database['prefix'] ?? \WebGenEngine\Server\MysqlSql::DEFAULT_PREFIX)) {
+        return $refuse('self-check: on MySQL, only on the tables of a throwaway prefix of the updater\'s (--db-prefix=), filled from a backup\'s rows (--rows=), never on the site\'s own');
+    }
+    $database = ['prefix' => $throwaway] + $database;
+}
+$databaseProblem =Db::databaseProblem($database) ?? ($database !== null && $testDatabase === null ? Db::NOT_YET : null);
 if ($databaseProblem !== null) {
     return $refuse($databaseProblem);
 }
@@ -307,6 +326,16 @@ if (!is_dir($data)) {
 }
 $db = Db::open($data, $database);
 $accounts = new Accounts($db);
+
+// The self-check's own database filled from the backup's rows (--rows; Updates::fillCheck), before
+// anything reads it.
+if ($check !== null && isset($checkMore['rows'])) {
+    try {
+        Updates::fillCheck($db, $checkMore['rows']);
+    } catch (\Throwable $e) {
+        return $refuse('self-check: ' . $e->getMessage());
+    }
+}
 
 // Every table written to a folder, or put in from one (docs/design/mysql.md §4.2): to move the site
 // between SQLite and MySQL or MariaDB, or to another server. The rows alone; the site's files and
@@ -455,7 +484,7 @@ $rewrites = new Rewrites($data . '/' . Rewrites::FILE, version: Updates::VERSION
     $updates?->rewritten((string) $done['version'], $done['pages'], $done['failed']);
 });
 $updates = $kit !== null && $check === null
-    ? new Updates($kit, $home, $indexFile !== false && basename($indexFile) === 'index.php' ? $indexFile : null, $data, $autoUpdate, backups: $backups, php: $cli ? PHP_BINARY : null)
+    ? new Updates($kit, $home, $indexFile !== false && basename($indexFile) === 'index.php' ? $indexFile : null, $data, $autoUpdate, backups: $backups, php: $cli ? PHP_BINARY : null, database: is_array($database) ? $database : null)
     : null;
 // The e-mail notices wait here until the answer is out, and are sent then (mail.md §22): a visitor's
 // message, a sign-in or a request to publish is answered without waiting for the mail server. The

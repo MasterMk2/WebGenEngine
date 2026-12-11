@@ -253,6 +253,28 @@ final class Backups
         return self::readJson($this->dir() . '/' . $id . '/' . self::MANIFEST);
     }
 
+    /**
+     * A backup's tables as rows (format "jsonl"; mysql.md §4.2), finished or still copying its
+     * pictures (<id>.partial/, whose rows are whole): their folder, and what of its manifest says
+     * what they are (format, tables, sha256; not the pictures, which finishing it adds). Null for a
+     * copy of SQLite's file, or no such backup. The updater's self-check fills a database of its own
+     * from them (Updates, updates.md §5), as an import does (import()).
+     *
+     * @return array{dir: string, manifest: array{format: string, tables: array<string, int>, sha256: array<string, string>}}|null
+     */
+    public function rowsOf(string $id): ?array
+    {
+        if (preg_match('/^' . self::ID . '$/D', $id) !== 1) {
+            return null;
+        }
+        $dir = $this->dir() . '/' . $id;
+        $info = is_dir($dir) ? self::readJson($dir . '/' . self::MANIFEST) : self::readJson(($dir .= self::PARTIAL) . '/' . self::PROGRESS);
+        if ($info === null || ($info['format'] ?? 'sqlite') !== 'jsonl' || !is_array($info['tables'] ?? null) || !is_array($info['sha256'] ?? null) || !is_dir($dir . '/' . self::TABLES) || is_link($dir . '/' . self::TABLES)) {
+            return null;
+        }
+        return ['dir' => $dir . '/' . self::TABLES, 'manifest' => ['format' => 'jsonl', 'tables' => $info['tables'], 'sha256' => $info['sha256']]];
+    }
+
     // ------------------------------------------------------------ taking one (the caller holds the lock)
 
     /**
