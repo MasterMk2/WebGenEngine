@@ -54,6 +54,21 @@ final class Updates
     /** A version folder's name (as Integrity reads them). */
     public const FOLDER = Integrity::VERSION_FOLDER;
 
+    /**
+     * The throwaway prefixes of the self-checks on MySQL (mysql.md §4.2), in the updates' folder: each
+     * written here before its tables are made, taken out once they are taken away, so that one a run
+     * stopped on its way leaves is taken away by the next (sweepChecks()).
+     */
+    public const CHECK_PREFIXES = 'check-prefixes.json';
+    /**
+     * What a version's self-check says, and exits with, when its copy of the data could not be made
+     * ready (its database not opened, or the server refusing the rows: the server's limit of
+     * connections, a full disk; mysql.md §4.2): not the version's failure, as "prepare" (updates.md §5).
+     * A version that says it falsely gains nothing: it is not switched to, or its trial goes on unchecked.
+     */
+    public const NOT_PREPARED = 'wge: self-check not prepared: ';
+    public const NOT_PREPARED_CODE = 3;
+
     private const VERSION_RE = '/^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$/D';
     /** index.php's one line naming the program, as Integrity reads it (security-status.md §4.1). */
     private const HOME_LINE = '/^\$home = (__DIR__ \. )?\'([A-Za-z0-9._\/~-]*)\';$/m';
@@ -112,6 +127,11 @@ final class Updates
         private readonly ?string $webPhp = null,
         /** How long one fetch may take at most, from its start to its last byte (the tests give less) */
         private readonly int $fetchSeconds = 120,
+        /**
+         * settings.php's database (MySQL or MariaDB, mysql.md §3.1): the self-check fills tables of a
+         * throwaway prefix on it, and takes them away after. Null: SQLite, as before.
+         */
+        private readonly ?array $database = null,
     ) {
         if (!in_array($policy, self::POLICIES, true)) {
             throw new \InvalidArgumentException('policy: ' . $policy);
@@ -414,8 +434,10 @@ final class Updates
     /**
      * What a backup holds for a self-check (its database and the data folder's files), as one SHA-256:
      * written beside the version at the switch, compared before its trial's check, so that a backup
-     * changed in the data folder since is not tried on (the second review of 2026-12-11). Null when
-     * the backup is not there.
+     * changed in the data folder since is not tried on (the second review of 2026-12-11). Its
+     * database: SQLite's file, or its tables as rows (format "jsonl", MySQL's; mysql.md §4.2) with
+     * what its manifest says of them (not the pictures, which finishing it adds). Null when the
+     * backup is not there.
      */
     private function backupDigest(?string $backup): ?string
     {
@@ -424,10 +446,20 @@ final class Updates
         }
         $from = $this->backups->dir() . '/' . $backup;
         $from = is_dir($from) ? $from : $from . '.partial';
-        if (!is_file($from . '/wge.sqlite') || is_link($from . '/wge.sqlite')) {
+        $rows = $this->backups->rowsOf($backup);
+        if ($rows !== null) {
+            $parts = ['rows ' . json_encode($rows['manifest'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)];
+            foreach (scandir($rows['dir']) ?: [] as $name) {
+                $path = $rows['dir'] . '/' . $name;
+                if ($name !== '.' && $name !== '..') {
+                    $parts[] = 'tables/' . $name . ' ' . (is_file($path) && !is_link($path) ? hash_file('sha256', $path) : 'not a file');
+                }
+            }
+        } elseif (!is_file($from . '/wge.sqlite') || is_link($from . '/wge.sqlite')) {
             return null;
+        } else {
+            $parts = ['wge.sqlite ' . hash_file('sha256', $from . '/wge.sqlite')];
         }
-        $parts = ['wge.sqlite ' . hash_file('sha256', $from . '/wge.sqlite')];
         $stack = [''];
         while ($stack !== []) {
             $rel = array_pop($stack);
@@ -1089,12 +1121,14 @@ final class Updates
                 $report['settled'] = $settled;
             }
             // The version folders neither running nor kept to go back to (after a rollback, say), and
-            // the copies of a self-check left by a run that was stopped (none runs while the lock is held).
-            if (is_dir($this->kit . '/' . Integrity::VERSIONS) || glob($this->dir() . '/check-*', GLOB_ONLYDIR) !== []) {
+            // the copies of a self-check left by a run that was stopped (none runs while the lock is
+            // held), with the tables of its throwaway prefix on MySQL.
+            if (is_dir($this->kit . '/' . Integrity::VERSIONS) || glob($this->dir() . '/check-*', GLOB_ONLYDIR) !== [] || is_file($this->dir() . '/' . self::CHECK_PREFIXES)) {
                 $pruned = $this->locked(function (): array {
                     foreach (glob($this->dir() . '/check-*', GLOB_ONLYDIR) ?: [] as $left) {
                         self::removeTree($left);
                     }
+                    $this->sweepChecks();
                     return ['ok' => true, 'pruned' => $this->prune()];
                 });
                 if (($pruned['pruned'] ?? []) !== []) {
@@ -1487,20 +1521,115 @@ final class Updates
         if ($index === null || $backup === null) {
             return ['ok' => null, 'output' => '', 'why' => 'prepare'];
         }
+        // Tables of a throwaway prefix a self-check stopped on its way left on MySQL: taken away first.
+        $this->sweepChecks();
         $dir = $this->dir() . '/check-' . bin2hex(random_bytes(6));
+        $prefix = null;
         try {
             // A backup whose pictures are still being copied is <id>.partial/ (its database is whole).
             $from = $this->backups->dir() . '/' . $backup;
             $from = is_dir($from) ? $from : $from . '.partial';
-            if (!@mkdir($dir . '/data', 0775, true) || !@mkdir($dir . '/site', 0775, true) || !@copy($from . '/wge.sqlite', $dir . '/data/wge.sqlite')
+            // Its database: SQLite's file copied, or its tables as rows (MySQL's backups; mysql.md
+            // §4.2), which the version fills a database of its own with (--rows): SQLite's file made
+            // new in the check's data folder, or on MySQL tables of a throwaway prefix (--db-prefix),
+            // noted before they are made and taken away after, whatever the check did.
+            $rows = $this->backups->rowsOf($backup);
+            $more = [];
+            if (!@mkdir($dir . '/data', 0775, true) || !@mkdir($dir . '/site', 0775, true)
+                || ($rows === null ? !@copy($from . '/wge.sqlite', $dir . '/data/wge.sqlite') : !@mkdir($dir . '/rows/tables', 0775, true) || !self::copyTree($rows['dir'], $dir . '/rows/tables') || !self::put($dir . '/rows/manifest.json', json_encode($rows['manifest'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n"))
                 || !self::copyTree($from . '/data', $dir . '/data') || @file_put_contents($dir . '/index.php', $index) !== strlen($index)) {
                 return ['ok' => null, 'output' => 'the copy of the data could not be made', 'why' => 'prepare'];
             }
+            if ($rows !== null) {
+                $more[] = '--rows=' . $dir . '/rows';
+                if ($this->database !== null) {
+                    $prefix = MysqlDb::throwawayPrefix();
+                    if (!$this->noteCheckPrefix($prefix, true)) {
+                        $prefix = null;
+                        return ['ok' => null, 'output' => 'the throwaway prefix could not be noted', 'why' => 'prepare'];
+                    }
+                    $more[] = '--db-prefix=' . $prefix;
+                }
+            }
             // What stops it is logged to its standard error (index.php turns the display off).
-            return $this->run([$this->php, '-d', 'log_errors=1', '-d', 'error_log=', $dir . '/index.php', '--self-check', $dir . '/data', $dir . '/site'], $version);
+            return $this->run([$this->php, '-d', 'log_errors=1', '-d', 'error_log=', $dir . '/index.php', '--self-check', $dir . '/data', $dir . '/site', ...$more], $version);
         } finally {
             self::removeTree($dir);
+            if ($prefix !== null && MysqlDb::dropThrowaway($this->database, $prefix)) {
+                $this->noteCheckPrefix($prefix, false);
+            }
         }
+    }
+
+    /**
+     * The throwaway prefixes noted (CHECK_PREFIXES): $prefix added ($add) or taken out. False when the
+     * note could not be written (then no table of it is made).
+     */
+    private function noteCheckPrefix(string $prefix, bool $add): bool
+    {
+        $noted = array_values(array_filter($this->checkPrefixes(), static fn (string $p): bool => $p !== $prefix));
+        if ($add) {
+            $noted[] = $prefix;
+        }
+        $file = $this->dir() . '/' . self::CHECK_PREFIXES;
+        if ($noted === []) {
+            return !is_file($file) || @unlink($file);
+        }
+        return self::put($file, json_encode($noted, JSON_THROW_ON_ERROR) . "\n");
+    }
+
+    /** @return list<string> the throwaway prefixes noted, each of their form (MysqlDb::THROWAWAY) */
+    private function checkPrefixes(): array
+    {
+        $noted = json_decode((string) Integrity::readText($this->dir() . '/' . self::CHECK_PREFIXES), true);
+        return is_array($noted) ? array_values(array_filter($noted, static fn (mixed $p): bool => is_string($p) && preg_match(MysqlDb::THROWAWAY, $p) === 1)) : [];
+    }
+
+    /**
+     * The tables of the throwaway prefixes noted, taken away (a self-check stopped on its way, the
+     * server down while it was taken away): each prefix taken out of the note once none is left. Only
+     * the prefixes noted, never another table: the site's own prefix and any other are refused by
+     * MysqlDb::dropThrowaway too. Never throws. The caller holds the updates' lock.
+     */
+    private function sweepChecks(): void
+    {
+        if ($this->database === null) {
+            return;
+        }
+        foreach ($this->checkPrefixes() as $prefix) {
+            if (MysqlDb::dropThrowaway($this->database, $prefix)) {
+                $this->noteCheckPrefix($prefix, false);
+            }
+        }
+    }
+
+    /**
+     * The self-check's own database filled from a backup's rows (--rows; mysql.md §4.2): $db is the
+     * new version's, empty (SQLite's file made new, or MySQL's tables of a throwaway prefix), and
+     * the rows go in as an import puts them (Backups::import: checked whole first, every table the
+     * version knows). Null when they are in; else why not, and whether it is the version's
+     * failure: rows it cannot read back or does not know fail it ("prepared" true); the server
+     * refusing them (its limits, a full disk) does not ("prepared" false, NOT_PREPARED).
+     *
+     * @return array{prepared: bool, reason: string}|null
+     */
+    public static function fillCheck(\PDO $db, string $rows): ?array
+    {
+        $done = Backups::import($db, $rows, false);
+        return $done['ok'] ? null : ['prepared' => empty($done['failed']) || !self::serverWouldNot((string) ($done['reason'] ?? '')), 'reason' => 'the backup\'s rows could not be put in: ' . (string) ($done['reason'] ?? '')];
+    }
+
+    /**
+     * Whether a database's error (its words, as PDO gives them) is the server's own condition, not
+     * what a version did: MySQL's or MariaDB's limits of connections (1040, 1203, 1226), not reached
+     * or gone (2002, 2003, 2005, 2006, 2013), a lock waited for too long (1205), out of room or
+     * memory (1021, 1037, 1038, 1041, 1114); SQLite's full disk (13). Only those make a self-check
+     * "not prepared" (NOT_PREPARED); anything else a version's open or rows run into fails it.
+     */
+    public static function serverWouldNot(string $words): bool
+    {
+        return preg_match('/(?:\[|error: )(1040|1203|1226|2002|2003|2005|2006|2013|1205|1021|1037|1038|1041|1114)\b/', $words) === 1
+            || preg_match('/General error: 13 database or disk is full/', $words) === 1;
     }
 
     // Runs the self-check (no shell: the command as a list), at most SELF_CHECK_SECONDS.
@@ -1544,6 +1673,10 @@ final class Updates
         // Only this check's own time, or PHP's fatal line for them with its exit code 255.
         if (!$ok && ($tooLong || ($code === 255 && preg_match(self::LIMITS, $out) === 1))) {
             return ['ok' => null, 'output' => $shown, 'why' => 'resources'];
+        }
+        // Its copy of the data could not be made ready (its database, mysql.md §4.2): not the version's failure either.
+        if (!$ok && $code === self::NOT_PREPARED_CODE && str_contains($out, self::NOT_PREPARED)) {
+            return ['ok' => null, 'output' => $shown, 'why' => 'prepare'];
         }
         return ['ok' => $ok, 'output' => $shown];
     }
