@@ -39,7 +39,8 @@ final class Backups
      * fonts, design.md §6), so the site looks as it did. A backup taken before the design was first
      * saved has none of it: the site goes back to the operator's theme as it is. And which pages were
      * taken in from WordPress (wp-import.md §6.3): put back with the pages, so that one taken away by
-     * the restore is taken in again next time, not passed over as taken in. And the names of the parts
+     * the restore is taken in again next time, not passed over as taken in; and the names given there
+     * to Contact Form 7's forms (wp-plugin-data.md §2.5), as the pages put back have them. And the names of the parts
      * people made and of their slots (nocode-plugins.md §2.6): put back with the parts' rows, which
      * are pages, so the two never disagree. And which data the forms' rules made (rules.md §3.3): put
      * back with the pages, so the drafts no one has looked at are counted as the pages put back have them.
@@ -47,7 +48,7 @@ final class Backups
      * layout's (classic-theme-import.md §3.7): put back with the pages and their versions. The layouts
      * themselves are pages.
      */
-    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms', 'wp_import_items', 'part_meta', 'rule_entries', 'page_layout', 'post_titles'];
+    public const RESTORED = ['pages', 'versions', 'page_meta', 'deleted_pages', 'page_lang', 'schedules', 'review_requests', 'design_draft', 'design_versions', 'terms', 'post_terms', 'wp_import_items', 'wp_import_forms', 'part_meta', 'rule_entries', 'page_layout', 'post_titles'];
     /**
      * Tables a restore keeps as they are now. The people and how they sign in (putting them back
      * would bring back someone who was disabled, or a password that was changed because it leaked),

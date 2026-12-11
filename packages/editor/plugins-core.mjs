@@ -84,10 +84,18 @@ export function offTooText(offToo) {
 /** Whether a plugin may be deleted here: one added from this screen that is not on (nocode-plugins.md §4.4). */
 export const deletable = (plugin) => plugin?.from === 'added' && plugin.state !== 'on';
 
-/** What a plugin adds besides types and scripts: its parts, as one line (nothing without them). */
+// "追加するもの: <kind> 「a」「b」" in segments (as ruleLine's): each name the plugin wrote apart, to be shown
+// isolated (the second review of ⑤b, 低-b); none without any.
+const addsLine = (kind, labels) => (labels.length === 0 ? [] : [{ text: `追加するもの: ${kind} ` }, ...labels.flatMap((l) => [{ text: '「' }, { text: String(l ?? ''), value: true }, { text: '」' }])]);
+
+/** What a plugin adds besides types and scripts: its parts, as one line in segments (none without them). */
 export function partsLine(plugin) {
-  const parts = Array.isArray(plugin?.parts) ? plugin.parts : [];
-  return parts.length === 0 ? '' : `追加するもの: 共通パーツ ${parts.map((p) => `「${p.label}」`).join('')}`;
+  return addsLine('共通パーツ', (Array.isArray(plugin?.parts) ? plugin.parts : []).map((p) => p.label));
+}
+
+/** Its data types, as one line in segments (none without them). */
+export function typesLine(plugin) {
+  return addsLine('データの種類', (Array.isArray(plugin?.types) ? plugin.types : []).map((t) => t.label));
 }
 
 // ------------------------------------------------------------ a plugin's rules (nocode-plugins.md §5.9)
@@ -215,11 +223,15 @@ export function afterWords(after) {
 export function checkLines(res) {
   const p = res?.plugin ?? {};
   const lines = [];
+  // What it adds, each name it wrote apart (segments, shown isolated; the second review of ⑤b, 低-b).
   const what = [
-    ...(p.parts ?? []).map((x) => `共通パーツ「${x.label}」`),
-    ...(p.types ?? []).map((x) => `データの種類「${x.label}」`),
+    ...(p.parts ?? []).map((x) => ['共通パーツ「', x.label]),
+    ...(p.types ?? []).map((x) => ['データの種類「', x.label]),
   ];
-  if (what.length > 0) lines.push(`追加するもの: ${what.join('、')}${p.media > 0 ? `（共通パーツが使う画像 ${p.media} 個を含みます）` : ''}`);
+  if (what.length > 0) {
+    lines.push([{ text: '追加するもの: ' }, ...what.flatMap(([kind, label], i) => [{ text: `${i > 0 ? '、' : ''}${kind}` }, { text: String(label ?? ''), value: true }, { text: '」' }]),
+      ...(p.media > 0 ? [{ text: `（共通パーツが使う画像 ${p.media} 個を含みます）` }] : [])]);
+  }
   // Its rules (§5.9): each as declared, what copying into data means, and what this site makes of them.
   lines.push(...rulesLines(p));
   if ((p.rules ?? []).some((r) => (r.do ?? []).some((a) => a.action === 'entry'))) lines.push(RULES_PRIVACY);

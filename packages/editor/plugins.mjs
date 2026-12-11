@@ -6,7 +6,7 @@
 // copy them to the site (§4.5). A plugin without scripts is added from a zip: checked first, then
 // added, off until it is turned on here.
 
-import { changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines } from './plugins-core.mjs';
+import { changedText, checkLines, copiedText, deletable, deleteWords, describePlugin, disableCheck, importRefusal, offTooText, originText, partsLine, rulesLines, typesLine } from './plugins-core.mjs';
 import { enrollNeeded, goToEnroll, goToLogin, loginNeeded, showAccount } from './session.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -47,18 +47,21 @@ const text = (tag, className, content) => {
   return el;
 };
 
-// A line of the list or of the check: words, or a rule's segments (plugins-core.mjs's ruleLine; the review
-// of ⑤b, 低-1): what the plugin wrote each in a <bdi> of its own, the rule's state as a mark before it.
-const line = (content) => {
-  if (!Array.isArray(content)) return text('li', '', content);
-  const li = document.createElement('li');
+// A line of the list or of the check: words, or segments (plugins-core.mjs's ruleLine, partsLine, typesLine;
+// the reviews of ⑤b, 低-1・低-b): what the plugin wrote each in a <bdi> of its own, a rule's state as a mark
+// before it.
+const segmented = (tag, className, content) => {
+  if (!Array.isArray(content)) return text(tag, className, content);
+  const el = document.createElement(tag);
+  if (className) el.className = className;
   for (const s of content) {
-    if (s.state) li.append(text('span', `rule-state rule-state-${s.state}`, s.text));
-    else if (s.value) li.append(text('bdi', 'rule-value', s.text));
-    else li.append(s.text);
+    if (s.state) el.append(text('span', `rule-state rule-state-${s.state}`, s.text));
+    else if (s.value) el.append(text('bdi', 'rule-value', s.text));
+    else el.append(s.text);
   }
-  return li;
+  return el;
 };
+const line = (content) => segmented('li', '', content);
 
 // A button of a plugin's row: its name says whose it is (two rows may show the same words).
 const actionButton = (label, aria, className, run) => {
@@ -94,10 +97,8 @@ function render(plugins) {
     const about = [p.id, p.version ? `バージョン ${p.version}` : '', originText(p)].filter(Boolean).join('・');
     li.append(text('p', 'plugin-id', about));
     if (p.description) li.append(text('p', 'plugin-description', p.description));
-    if (Array.isArray(p.types) && p.types.length > 0) {
-      li.append(text('p', 'plugin-adds', `追加するもの: データの種類 ${p.types.map((t) => `「${t.label}」`).join('')}`));
-    }
-    if (partsLine(p)) li.append(text('p', 'plugin-adds', partsLine(p)));
+    if (typesLine(p).length > 0) li.append(segmented('p', 'plugin-adds', typesLine(p)));
+    if (partsLine(p).length > 0) li.append(segmented('p', 'plugin-adds', partsLine(p)));
     // Its rules (nocode-plugins.md §5.9), each as declared, above the rights they need.
     const rules = rulesLines(p);
     if (rules.length > 0) {
