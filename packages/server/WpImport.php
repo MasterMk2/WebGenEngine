@@ -1729,6 +1729,10 @@ final class WpImport
         $memory = (string) ini_get('memory_limit');
         $this->elements = WpContent::elementsFor($memory);
         $content = new WpContent($this->format, WpContent::sanitizerFor($this->format), $attachments, $reusable, $linkTo, $hosts, $base, $this->elements, $importForms);
+        // With the posts' layout published, a post's title is its PostTitle: no heading 1 of it is
+        // written in its text (classic-theme-import.md §8.3 の 2, §3.7.8). Without one, as before (the
+        // blog's own frame shows the text's heading 1). The pages keep theirs. Asked once (it reads the layout).
+        $postsInLayout = $this->api->postsInLayout();
         // The sources of the pages to write, kept until the transaction: past sourceBudget (or the
         // converter's budget for the file's expanding), the rest wait for another import, not converted.
         $budget = self::sourceBudget($memory);
@@ -1778,14 +1782,15 @@ final class WpImport
             }
             // Its ACF values' table, at the end (§3.6): one that makes the page too large is left out, said.
             $table = $data?->table($it, $e['kind'], $this->elements);
+            $heading = !($postsInLayout && $e['kind'] === 'post');
             try {
                 try {
-                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id'], $table['nodes'] ?? []);
+                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id'], $table['nodes'] ?? [], $heading);
                 } catch (ContentTooBig $tooBig) {
                     if (($table['nodes'] ?? []) === [] || $tooBig->reason === 'too-big-file') {
                         throw $tooBig;
                     }
-                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id']);
+                    $made = $content->page($title, $it['content'], $e['kind'] === 'page' ? 'normal' : 'narrow', $featured, $it['link'], $it['id'], [], $heading);
                     $table = ['nodes' => [], 'notes' => [ImportData::tableLeft()], 'images' => $table['images']];
                 }
             } catch (ContentTooBig $tooBig) {
