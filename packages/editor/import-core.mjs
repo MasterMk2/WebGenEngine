@@ -40,6 +40,7 @@ export const KIND_LABELS = {
   'was-private': '非公開',
   'was-protected': 'パスワード保護',
   'was-future': '予約投稿',
+  'page-builder': 'ページビルダー',
   'path-changed': 'アドレスの変更',
   'path-taken': 'アドレスの重複',
   'front-page': 'トップページ',

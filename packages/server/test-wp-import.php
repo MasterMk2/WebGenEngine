@@ -2716,6 +2716,42 @@ check($in28[3] !== '' && $format->serializeCanonical($format->parse($in28[3])) =
 check(is_array($check28) && is_array($done28) && $check28['counts']['create'] === $done28['counts']['create'] && $done28['counts']['createPosts'] === 2 && $done28['counts']['createPages'] === 1, 'the check and the import make the same: two posts, one page');
 $apiNone28 = $apiDraft28 = $apiIn28 = null;
 
+// ------------------------------------------------- part 29: WordPress's [audio], [video] and [playlist]; page builders (wp-import.md §4.2, §4.4)
+
+$buildersXml = (string) file_get_contents($fixtures . '/builders.xml');
+[$db29, $api29] = $siteWithBlog('builders');
+$imp29 = new WpImport($db29, $api29, $format, now: $now);
+[$status, $dry29] = $imp29->handle('POST', '/api/import', $send($buildersXml, true, 'builders.xml'), 'chief');
+$builder29 = static function (array $report, int $wp): ?string {
+    foreach (itemOf($report, $wp)['notes'] ?? [] as $n) {
+        if ($n['kind'] === 'page-builder') {
+            return $n['detail'];
+        }
+    }
+    return null;
+};
+$found29 = array_map(static fn (int $wp): ?string => $builder29($dry29['report'] ?? [], $wp), [301, 310, 311, 312, 313, 314, 315, 316]);
+check($status === 200 && $found29 === [null, 'WPBakery Page Builder', 'Elementor', 'Divi Builder', 'Beaver Builder', 'Elementor・Oxygen', null, null], 'page builders found by their meta or shortcodes, each named; a builder\'s shortcode as words and meta left behind are not: ' . json_encode($found29, JSON_UNESCAPED_UNICODE));
+check(in_array('page-builder', array_column(itemOf($dry29['report'], 310)['notes'] ?? [], 'kind'), true) && in_array('shortcode', array_column(itemOf($dry29['report'], 310)['notes'] ?? [], 'kind'), true), 'a builder\'s page: said, its shortcodes too (as before)');
+[$status, $done29] = $imp29->handle('POST', '/api/import', $send($buildersXml, false, 'builders.xml'), 'chief');
+$source29 = static fn (int $wp): string => (string) $db29->query("SELECT draft_source FROM pages WHERE id = '" . (itemOf($done29['report'] ?? [], $wp)['id'] ?? '') . "'")->fetchColumn();
+$s29 = $source29(301);
+$kinds29 = array_column(itemOf($done29['report'] ?? [], 301)['notes'] ?? [], 'kind');
+check($status === 200 && str_contains($s29, '<Link href="https://old.example.com/wp-content/uploads/2024/06/talk.mp3">音声：talk.mp3</Link>') && str_contains($s29, '<Link href="https://old.example.com/wp-content/uploads/2024/06/lesson.mp4">動画：lesson.mp4</Link>'), '[audio] and [video] (an address from the root read as the old site\'s): links to the old site\'s files: ' . $s29);
+check(str_contains($s29, '<Embed src="https://www.youtube-nocookie.com/embed/abcdefghijk" title="YouTube の動画" />'), '[video] of YouTube: embedded');
+check(substr_count($s29, '音声：talk.mp3') === 2 && substr_count($s29, '動画：lesson.mp4') === 2 && substr_count($s29, '音声：lesson.mp4') === 1 && !str_contains($s29, 'room.jpg'), '[playlist ids]: each attachment; [playlist type="video"]: the post\'s videos (not its picture)');
+check(str_contains($s29, '<Text>[audio] は、音声のショートコードの書き方の例です。</Text>') && in_array('media', $kinds29, true) && !in_array('shortcode', $kinds29, true), '[[audio]] is the words [audio]; the files said (media), no shortcode left: ' . json_encode($kinds29));
+check($builder29($done29['report'] ?? [], 311) === 'Elementor' && str_contains($source29(311), 'ピアノとギターのレッスンがあります。'), 'the import says the builder too, the words of the page kept');
+// Hostile: a script's address, one from the root of another host, attachments that are not there or many
+// times over, ten thousand never closed, a long address; never read on to the end, never a script's link.
+$content29 = new WpContent($format, WpContent::sanitizerFor($format), [1 => ['url' => 'https://old.example.com/wp-content/uploads/a.mp3', 'alt' => '', 'parent' => 5]], [], static fn (string $u): ?string => null, ['old.example.com'], 'https://old.example.com');
+$m29 = $content29->page('音', '[audio src="javascript:alert(1)"][video mp4="//evil.example/x.mp4"][playlist ids="99999,-1,abc"][playlist ids="' . implode(',', array_fill(0, 2000, 1)) . '"]', 'narrow', null, 'https://old.example.com/?p=5', 5);
+check(!str_contains($m29['source'], 'javascript:') && str_contains($m29['source'], 'href="https://evil.example/x.mp4"') && substr_count($m29['source'], '音声：a.mp3') === 1 && str_contains($m29['source'], '[playlist ids="99999,-1,abc"]') && in_array('shortcode', array_column($m29['notes'], 'kind'), true), 'a script\'s address not linked; one from another host\'s root made https; an attachment once; none there left as words (said): ' . $m29['source']);
+$t29 = microtime(true);
+$m29b = $content29->page('音', str_repeat('[video]', 10_000) . str_repeat('[audio src="x', 3000) . '[audio mp3="https://old.example.com/' . str_repeat('a', 100_000) . '.mp3"]', 'narrow', null, 'https://old.example.com/?p=6', 6);
+check(microtime(true) - $t29 < 10 && is_string($m29b['source']), 'ten thousand [video] never closed and a long address: made in time (' . round(microtime(true) - $t29, 2) . ' s)');
+$db29 = $api29 = $imp29 = $content29 = null;
+
 $db16 = $api16 = $db = $api = $importer = $db7 =$api7 = $imp7 = $db8 = $api8 = $failing = $racing = $db11 = $api11 = $db11b = $api11b = $withTerms = $refusing = $sdb = $sapi = $db14 = $api14 = $db15 = $api15 = $imp15 = null;
 $blogOnlyDb = $blogOnly = $siteOnlyDb = $siteOnly = $plainDb = $plain = $plainImporter = $edDb = $edition = null;
 removeTree($tmp);

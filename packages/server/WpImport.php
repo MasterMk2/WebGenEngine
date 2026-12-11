@@ -558,6 +558,8 @@ final class WpImport
         'was-private' => 'WordPress では非公開でした。公開すると誰でも読めます。',
         'was-protected' => 'WordPress ではパスワードで保護されていました。公開すると誰でも読めます。',
         'was-future' => 'WordPress では予約投稿でした。「日時を指定して公開」で予約できます。',
+        // A page builder's page (wp-import.md §4.4): found by its marks, never guessed from how it looks.
+        'page-builder' => 'ページビルダーで作られたページです。ビルダーの配置・部品・見た目は変換できないため、本文に残っていた文と画像だけをインポートしました。元のページと比べて作り直してください。',
         'path-changed' => 'WordPress のアドレスの形が WebGenEngine で使えないため、アドレスが変わります。',
         'path-taken' => '同じアドレスのページがすでにあるため、別のアドレスにしました。',
         'front-page' => 'WordPress ではトップページでした。このサイトにトップページがすでにあるため、ふつうのページにしました。',
@@ -1773,6 +1775,10 @@ final class WpImport
             if ($it['status'] === 'future') {
                 $notes[] = self::note('was-future', $it['date']);
             }
+            $builder = self::builderOf($it);
+            if ($builder !== null) {
+                $notes[] = self::note('page-builder', $builder);
+            }
             $thumb = (int) ($it['meta']['_thumbnail_id'] ?? 0);
             $featured = isset($attachments[$thumb]) ? ['url' => $attachments[$thumb]['url'], 'alt' => $attachments[$thumb]['alt']] : null;
             unset($entries[$n]['index']);
@@ -2878,6 +2884,51 @@ final class WpImport
             return $out;
         }
         return $value;
+    }
+
+    /**
+     * The page builders an item was made with (wp-import.md §4.4), in the report's words, or null: by the
+     * post meta they keep a page's design in (Wxr's "builderMeta") or the shortcodes they write its content
+     * as ("[[vc_row]]" is the words of one, not one). Never guessed from how the page looks. The names of
+     * the meta and the shortcodes are from memory, not checked against the builders.
+     */
+    private static function builderOf(array $it): ?string
+    {
+        $meta = is_array($it['builderMeta'] ?? null) ? $it['builderMeta'] : [];
+        $content = (string) ($it['content'] ?? '');
+        $has = static fn (string $pattern): bool => preg_match($pattern, $content) === 1;
+        $found = [];
+        if (($meta['_elementor_edit_mode'] ?? '') === 'builder' || (trim($meta['_elementor_data'] ?? '') !== '' && trim($meta['_elementor_data'] ?? '') !== '[]' && str_contains($content, 'elementor'))) {
+            $found[] = 'Elementor';
+        }
+        if (($meta['_wpb_vc_js_status'] ?? '') === 'true' || $has('/(?<!\[)\[vc_(?:row|column|section)\b/')) {
+            $found[] = 'WPBakery Page Builder';
+        }
+        if (($meta['_et_pb_use_builder'] ?? '') === 'on' || $has('/(?<!\[)\[et_pb_section\b/')) {
+            $found[] = 'Divi Builder';
+        }
+        if (($meta['_fl_builder_enabled'] ?? '') === '1') {
+            $found[] = 'Beaver Builder';
+        }
+        if ($has('/(?<!\[)\[fusion_builder_container\b/')) {
+            $found[] = 'Avada（Fusion Builder）';
+        }
+        if (isset($meta['_bricks_page_content_2'])) {
+            $found[] = 'Bricks';
+        }
+        if (isset($meta['ct_builder_shortcodes']) || $has('/(?<!\[)\[ct_section\b/')) {
+            $found[] = 'Oxygen';
+        }
+        if (isset($meta['panels_data'])) {
+            $found[] = 'SiteOrigin Page Builder';
+        }
+        if (isset($meta['tve_updated_post'])) {
+            $found[] = 'Thrive Architect';
+        }
+        if (isset($meta['_cornerstone_data']) || $has('/(?<!\[)\[cs_(?:section|content)\b/')) {
+            $found[] = 'Cornerstone';
+        }
+        return $found === [] ? null : implode('・', $found);
     }
 
     private static function note(string $kind, string $detail = ''): array

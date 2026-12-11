@@ -199,6 +199,8 @@ items:    id, type, status, title, link, guid, creator, date, name, parent, pass
 | ほかの埋め込み（X・Instagram・Vimeo など） | URL へのリンクの文章（報告する） |
 | ファイル `core/file` | ボタン（旧サイトのアドレスのまま。報告する） |
 | 音声・動画 `core/audio`・`core/video`・`<audio>`・`<video>` | ファイルへのリンクの文章（報告する） |
+| 音声・動画のショートコード `[audio]`・`[video]`（2026-12-12、B8） | 上と同じ（ブロックエディタの音声・動画と同じ形にしてから変換する）。ファイルは `src` か拡張子の名前の属性（`mp3`・`mp4` など）、無ければ `[video]…[/video]` のあいだのアドレス（2,048 文字まで。閉じないものを本文の終わりまで読まない）。YouTube の動画は埋め込み `Embed`。ファイルの無いものは文字のまま（ショートコードとして報告） |
+| 再生リスト `[playlist]`（同上） | `ids` の添付ファイルを 1 つずつ上と同じに（同じものは 1 回、ギャラリーと同じ数まで）。`ids` が無ければ、その件の添付ファイルのうち種類（`type="video"` なら動画、ほかは音声）の拡張子のもの。1 つも無ければ文字のまま |
 | 詩 `core/verse` | 文章（行ごとに改行） |
 | コード `core/code`・整形済み `core/preformatted`・`<pre>` | Html の箱の `<pre>`（報告する） |
 | カスタム HTML `core/html` | Html の箱（無害化した中身。報告する） |
@@ -225,6 +227,39 @@ items:    id, type, status, title, link, guid, creator, date, name, parent, pass
 
 - 旧サイトの中のリンクで、取り込んだ件を指すものは、新しいアドレスに書き換える（固定ページは `/company/history/`、記事は `/blog/<id>/`。サイトでは公開のときにページの深さで相対に直る。site.md §3.1）。`?p=12`・`?page_id=12` の形も同じ
 - 中身の無い段落（`<p>&nbsp;</p>` など、空白と改行の無い空白だけのもの）は置かない
+
+### 4.4 ページビルダーで作られたページ（2026-12-12、B9）
+
+要件 §3.5 の「変換できなかった箇所は必ず一覧で報告」のため、ページビルダーで作られた件を見つけて、件ごとに「ページビルダーで作られたページ」（注記 `page-builder`。詳細はビルダーの名前）と報告する。**表示結果から配置を推定することはしない**（大きいので版の判断）。本文に残っている文と画像は、今までどおり §4.2 の表で取り込む（ビルダーのショートコードは §4.3 のとおり文字のまま残り、報告される）。
+
+見分け方（ビルダーの印の名前は記憶による。実物のビルダーの書き出しでは確かめていない）:
+
+| ビルダー | 投稿のメタ（`Wxr` の `builderMeta`） | 本文 |
+|---|---|---|
+| Elementor | `_elementor_edit_mode` が `builder`。または `_elementor_data` が空でなく、本文に `elementor` がある | — |
+| WPBakery Page Builder | `_wpb_vc_js_status` が `true` | `[vc_row`・`[vc_column`・`[vc_section` |
+| Divi Builder | `_et_pb_use_builder` が `on` | `[et_pb_section` |
+| Beaver Builder | `_fl_builder_enabled` が `1` | — |
+| Avada（Fusion Builder） | — | `[fusion_builder_container` |
+| Bricks | `_bricks_page_content_2` がある | — |
+| Oxygen | `ct_builder_shortcodes` がある | `[ct_section` |
+| SiteOrigin Page Builder | `panels_data` がある | — |
+| Thrive Architect | `tve_updated_post` がある | — |
+| Cornerstone | `_cornerstone_data` がある | `[cs_section`・`[cs_content` |
+
+- 本文のショートコードは `[[vc_row]]`（文字の `[vc_row]`）を数えない。ビルダーをやめたあとに残るメタ（`_et_pb_use_builder` が `off`、`_wpb_vc_js_status` が `false`、本文に `elementor` の無い `_elementor_data`）でも報告しない
+- `Wxr` は、上のメタの鍵を持つ件にだけ `builderMeta`（鍵ごとに 1 回、値の最初の 40 文字）を付ける。ほかの件の読み方は前と同じ
+- 2 つ以上のビルダーの印がある件は、名前を「・」でつないで 1 行にする
+
+確かめたこと（B8・B9、2026-12-12）:
+
+- `test-wp-import.php` の部 29（9 件。全体で 557 件すべて通過、前は 548 件）。見本 `fixtures/wxr/builders.xml`（手で書いた合成の書き出し）で、事前チェックと取り込み
+  - `[audio]`・`[video]`（ルートからのアドレスも）が旧サイトのファイルへのリンクに、YouTube の `[video]` が埋め込みに、`[playlist ids]` が添付ファイルごとに、`[playlist type="video"]` がその件の動画だけ（画像は入れない）に。`[[audio]]` は文字。ショートコードの報告は残らず、音声・動画の報告（`media`）が出る
+  - ビルダー 5 種類（WPBakery・Elementor・Divi・Beaver Builder、Elementor と Oxygen の両方）を名前つきで報告し、ビルダーでない 3 件（ショートコードの書き方の例・やめたあとのメタ・記事）は報告しない。ビルダーのページのショートコードも今どおり報告する。取り込みでも同じ報告で、ページの文は残る
+  - 敵対的なもの: `javascript:` のアドレス（リンクにしない）、ほかのホストのルートからのアドレス（https にする）、無い添付ファイル（文字のまま、報告）、同じ添付ファイル 2,000 回（1 回）、閉じない `[video]` 1 万個と閉じない属性 3,000 個と 10 万文字のアドレス（時間の内に作る）
+- `test-theme-parts.php` 209 件、node の試験 1,064 件、すべて通過
+
+確かめていないこと: 実物のビルダー（Elementor など）の書き出しと、WordPress 本体の `[audio]`・`[video]`・`[playlist]` の属性の全部（記憶による）。ビルダーのショートコードを外して中の文だけにすること（今は文字のまま残る）は、表示の推定に近いので版の判断として残した
 
 ## 5. 報告
 

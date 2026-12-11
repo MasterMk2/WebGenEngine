@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- A synthetic export (written by hand; no real site's): WordPress's own [audio], [video] and [playlist]
+     shortcodes, and pages made with page builders, found by their post meta or their shortcodes (wp-import.md
+     §4.2, §4.4), with two that are not (a builder's shortcode written as words, a builder's meta left behind). -->
+<rss version="2.0"
+	xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:wp="http://wordpress.org/export/1.2/"
+>
+<channel>
+	<title>合成の音楽教室</title>
+	<link>https://old.example.com</link>
+	<wp:wxr_version>1.2</wp:wxr_version>
+	<wp:base_site_url>https://old.example.com</wp:base_site_url>
+	<wp:base_blog_url>https://old.example.com</wp:base_blog_url>
+	<item>
+		<title><![CDATA[talk]]></title>
+		<wp:post_id>300</wp:post_id>
+		<wp:post_date>2024-06-01 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[talk]]></wp:post_name>
+		<wp:status><![CDATA[inherit]]></wp:status>
+		<wp:post_parent>301</wp:post_parent>
+		<wp:post_type><![CDATA[attachment]]></wp:post_type>
+		<wp:attachment_url><![CDATA[https://old.example.com/wp-content/uploads/2024/06/talk.mp3]]></wp:attachment_url>
+	</item>
+	<item>
+		<title><![CDATA[lesson]]></title>
+		<wp:post_id>302</wp:post_id>
+		<wp:post_date>2024-06-01 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[lesson]]></wp:post_name>
+		<wp:status><![CDATA[inherit]]></wp:status>
+		<wp:post_parent>301</wp:post_parent>
+		<wp:post_type><![CDATA[attachment]]></wp:post_type>
+		<wp:attachment_url><![CDATA[https://old.example.com/wp-content/uploads/2024/06/lesson.mp4]]></wp:attachment_url>
+	</item>
+	<item>
+		<title><![CDATA[room]]></title>
+		<wp:post_id>303</wp:post_id>
+		<wp:post_date>2024-06-01 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[room]]></wp:post_name>
+		<wp:status><![CDATA[inherit]]></wp:status>
+		<wp:post_parent>301</wp:post_parent>
+		<wp:post_type><![CDATA[attachment]]></wp:post_type>
+		<wp:attachment_url><![CDATA[https://old.example.com/wp-content/uploads/2024/06/room.jpg]]></wp:attachment_url>
+	</item>
+	<item>
+		<title><![CDATA[発表会の記録]]></title>
+		<link>https://old.example.com/2024/06/recital/</link>
+		<content:encoded><![CDATA[発表会の様子を公開しました。
+
+[audio mp3="https://old.example.com/wp-content/uploads/2024/06/talk.mp3"]
+
+[video width="640" height="360" src="/wp-content/uploads/2024/06/lesson.mp4"][/video]
+
+[video]https://www.youtube.com/watch?v=abcdefghijk[/video]
+
+[playlist ids="300,302"]
+
+[playlist type="video"]
+
+[[audio]] は、音声のショートコードの書き方の例です。]]></content:encoded>
+		<wp:post_id>301</wp:post_id>
+		<wp:post_date>2024-06-02 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[recital]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[post]]></wp:post_type>
+	</item>
+	<item>
+		<title><![CDATA[教室について]]></title>
+		<link>https://old.example.com/about/</link>
+		<content:encoded><![CDATA[[vc_row][vc_column][vc_column_text]<p>駅前の小さな音楽教室です。</p>[/vc_column_text][/vc_column][/vc_row]]]></content:encoded>
+		<wp:post_id>310</wp:post_id>
+		<wp:post_date>2024-06-03 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[about]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[page]]></wp:post_type>
+		<wp:postmeta>
+			<wp:meta_key><![CDATA[_wpb_vc_js_status]]></wp:meta_key>
+			<wp:meta_value><![CDATA[true]]></wp:meta_value>
+		</wp:postmeta>
+	</item>
+	<item>
+		<title><![CDATA[レッスン]]></title>
+		<link>https://old.example.com/lessons/</link>
+		<content:encoded><![CDATA[<div class="elementor elementor-311"><p>ピアノとギターのレッスンがあります。</p></div>]]></content:encoded>
+		<wp:post_id>311</wp:post_id>
+		<wp:post_date>2024-06-03 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[lessons]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[page]]></wp:post_type>
+		<wp:postmeta>
+			<wp:meta_key><![CDATA[_elementor_edit_mode]]></wp:meta_key>
+			<wp:meta_value><![CDATA[builder]]></wp:meta_value>
+		</wp:postmeta>
+		<wp:postmeta>
+			<wp:meta_key><![CDATA[_elementor_data]]></wp:meta_key>
+			<wp:meta_value><![CDATA[[{"id":"a1","elType":"section","elements":[]}]]]></wp:meta_value>
+		</wp:postmeta>
+	</item>
+	<item>
+		<title><![CDATA[料金]]></title>
+		<link>https://old.example.com/price/</link>
+		<content:encoded><![CDATA[[et_pb_section][et_pb_row][et_pb_column type="4_4"][et_pb_text]<p>月謝は 1 か月ごとです。</p>[/et_pb_text][/et_pb_column][/et_pb_row][/et_pb_section]]]></content:encoded>
+		<wp:post_id>312</wp:post_id>
+		<wp:post_date>2024-06-03 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[price]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[page]]></wp:post_type>
+		<wp:postmeta>
+			<wp:meta_key><![CDATA[_et_pb_use_builder]]></wp:meta_key>
+			<wp:meta_value><![CDATA[on]]></wp:meta_value>
+		</wp:postmeta>
+	</item>
+	<item>
+		<title><![CDATA[アクセス]]></title>
+		<link>https://old.example.com/access/</link>
+		<content:encoded><![CDATA[<div class="fl-builder-content"><p>駅から歩いて 3 分です。</p></div>]]></content:encoded>
+		<wp:post_id>313</wp:post_id>
+		<wp:post_date>2024-06-03 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[access]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[page]]></wp:post_type>
+		<wp:postmeta>
+			<wp:meta_key><![CDATA[_fl_builder_enabled]]></wp:meta_key>
+			<wp:meta_value><![CDATA[1]]></wp:meta_value>
+		</wp:postmeta>
+	</item>
+	<item>
+		<title><![CDATA[講師]]></title>
+		<link>https://old.example.com/teachers/</link>
+		<content:encoded><![CDATA[<p>講師の紹介です。</p>]]></content:encoded>
+		<wp:post_id>314</wp:post_id>
+		<wp:post_date>2024-06-03 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[teachers]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[page]]></wp:post_type>
+		<wp:postmeta>
+			<wp:meta_key><![CDATA[ct_builder_shortcodes]]></wp:meta_key>
+			<wp:meta_value><![CDATA[[ct_section ct_id='1'][/ct_section]]]></wp:meta_value>
+		</wp:postmeta>
+		<wp:postmeta>
+			<wp:meta_key><![CDATA[_elementor_edit_mode]]></wp:meta_key>
+			<wp:meta_value><![CDATA[builder]]></wp:meta_value>
+		</wp:postmeta>
+	</item>
+	<item>
+		<title><![CDATA[ショートコードの書き方]]></title>
+		<link>https://old.example.com/howto/</link>
+		<content:encoded><![CDATA[<p>[[vc_row]] や [[et_pb_section]] は、ページビルダーのショートコードの書き方の例です。</p>]]></content:encoded>
+		<wp:post_id>315</wp:post_id>
+		<wp:post_date>2024-06-03 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[howto]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[page]]></wp:post_type>
+		<wp:postmeta>
+			<wp:meta_key><![CDATA[_et_pb_use_builder]]></wp:meta_key>
+			<wp:meta_value><![CDATA[off]]></wp:meta_value>
+		</wp:postmeta>
+		<wp:postmeta>
+			<wp:meta_key><![CDATA[_wpb_vc_js_status]]></wp:meta_key>
+			<wp:meta_value><![CDATA[false]]></wp:meta_value>
+		</wp:postmeta>
+	</item>
+	<item>
+		<title><![CDATA[お知らせ]]></title>
+		<link>https://old.example.com/news/</link>
+		<content:encoded><![CDATA[<!-- wp:paragraph --><p>ブロックエディタに戻したページです。</p><!-- /wp:paragraph -->]]></content:encoded>
+		<wp:post_id>316</wp:post_id>
+		<wp:post_date>2024-06-03 10:00:00</wp:post_date>
+		<wp:post_name><![CDATA[news]]></wp:post_name>
+		<wp:status><![CDATA[publish]]></wp:status>
+		<wp:post_parent>0</wp:post_parent>
+		<wp:post_type><![CDATA[page]]></wp:post_type>
+		<wp:postmeta>
+			<wp:meta_key><![CDATA[_elementor_data]]></wp:meta_key>
+			<wp:meta_value><![CDATA[[{"id":"b1","elType":"section","elements":[]}]]]></wp:meta_value>
+		</wp:postmeta>
+	</item>
+</channel>
+</rss>

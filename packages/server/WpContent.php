@@ -1510,7 +1510,61 @@ final class WpContent
         $text = preg_replace_callback('/\[caption([^\]]*)\](.*?)\[\/caption\]/s', fn (array $m): string => $this->captionHtml($m[1], $m[2]), $text) ?? $text;
         // Its attributes end at the next "[" too: one never closed would be read to the end each time.
         $text = preg_replace_callback('/(?<!\[)\[gallery((?:\s[^\[\]]*)?)\](?!\])/', fn (array $m): string => $this->galleryHtml($m[0], $m[1]), $text) ?? $text;
-        return preg_replace_callback('/\[embed[^\]]*\](.*?)\[\/embed\]/s', fn (array $m): string => $this->placeholder('embed', trim(strip_tags($m[1]))), $text) ?? $text;
+        $text = preg_replace_callback('/\[embed[^\]]*\](.*?)\[\/embed\]/s', fn (array $m): string => $this->placeholder('embed', trim(strip_tags($m[1]))), $text) ?? $text;
+        // WordPress's own players (wp-import.md §4.2): [audio] and [video] (its address in an attribute, or
+        // between it and its closer, 2,048 characters at most: one never closed is not read on to the end),
+        // as the block editor's audio and video, a link to the old site's file (said); [playlist] each of
+        // its attachments so. Left as words where there is no file (said as a shortcode).
+        $text = preg_replace_callback('/(?<!\[)\[(audio|video)((?:\s[^\[\]]*)?)\](?:([^\[]{0,2048})\[\/\1\])?(?!\])/', fn (array $m): string => $this->mediaHtml($m[0], $m[1], self::attrs($m[2]), $m[3] ?? ''), $text) ?? $text;
+        return preg_replace_callback('/(?<!\[)\[playlist((?:\s[^\[\]]*)?)\](?!\])/', fn (array $m): string => $this->playlistHtml($m[0], self::attrs($m[1])), $text) ?? $text;
+    }
+
+    /** The files WordPress's [audio] and [video] (and [playlist]) take, by the attributes they are named in. */
+    private const MEDIA_KEYS = ['audio' => ['src', 'mp3', 'm4a', 'ogg', 'wav', 'wma', 'flac'], 'video' => ['src', 'mp4', 'm4v', 'webm', 'ogv', 'wmv', 'flv']];
+    /** An attachment's file of each kind, by its extension. */
+    private const MEDIA_FILES = ['audio' => '/\.(mp3|m4a|ogg|oga|wav|wma|flac|aac)$/i', 'video' => '/\.(mp4|m4v|webm|ogv|wmv|flv|mov)$/i'];
+
+    /** [audio] or [video] as the block editor's (a figure of an <audio> or <video>), a video of YouTube embedded; $whole where it names no file. */
+    private function mediaHtml(string $whole, string $kind, array $attrs, string $inner): string
+    {
+        $src = '';
+        foreach (self::MEDIA_KEYS[$kind] as $key) {
+            if (trim($attrs[$key] ?? '') !== '') {
+                $src = trim($attrs[$key]);
+                break;
+            }
+        }
+        if ($src === '') {
+            $src = trim(html_entity_decode(strip_tags($inner), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
+        if ($src === '') {
+            return $whole;
+        }
+        if ($kind === 'video' && self::youtube($src) !== null) {
+            return $this->placeholder('embed', $src);
+        }
+        return "\n\n<figure class=\"wp-block-{$kind}\"><{$kind} controls src=\"" . htmlspecialchars($src) . "\"></{$kind}></figure>\n\n";
+    }
+
+    /** [playlist] (audio, or type="video"): each of its attachments (ids, else the page's own of the kind) as mediaHtml makes one. */
+    private function playlistHtml(string $whole, array $attrs): string
+    {
+        $kind = ($attrs['type'] ?? '') === 'video' ? 'video' : 'audio';
+        $ids = isset($attrs['ids'])
+            ? array_map('intval', preg_split('/\s*,\s*/', trim($attrs['ids'])) ?: [])
+            : array_keys(array_filter($this->attachments, fn (array $x): bool => $x['parent'] === $this->itemId && $this->itemId !== 0 && preg_match(self::MEDIA_FILES[$kind], (string) parse_url($x['url'], PHP_URL_PATH)) === 1));
+        // Each once, MAX_GALLERY at most; what they add counts against the page's expansion (as [gallery]).
+        $html = '';
+        foreach (array_slice(array_values(array_unique($ids)), 0, self::MAX_GALLERY) as $id) {
+            if (isset($this->attachments[$id])) {
+                $html .= "<figure class=\"wp-block-{$kind}\"><{$kind} controls src=\"" . htmlspecialchars($this->attachments[$id]['url']) . "\"></{$kind}></figure>";
+            }
+        }
+        if ($html === '') {
+            return $whole;
+        }
+        $this->grow(strlen($html));
+        return "\n\n{$html}\n\n";
     }
 
     private function captionHtml(string $attrs, string $inner): string
