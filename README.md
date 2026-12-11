@@ -1,56 +1,74 @@
 # WebGenEngine
 
-WordPress の上位互換を目指す CMS です。**試作の段階で、まだ実際のサイトの運用には使えません。**
+PHP で動く CMS です。ブラウザの画面でページを作ると、人が読めるソースとして保存され、公開するページは静的な HTML として書き出されます。国内のレンタルサーバー（PHP 8.3 以上と SQLite）に置けることを前提に作っています。
 
-目指しているもの（詳しくは [docs/requirements.md](docs/requirements.md)）：
+**開発中です。** 配布する版（リリース）はまだありません。自動更新の署名の鍵もまだ無く、MySQL・MariaDB への保存は作りかけです（今の版は使えないものとして断ります）。
 
-- 専門知識のない人が、GUI だけでサイトを作って運用できる
-- GUI で作ったページが、人の読めるソースになる。ソースを直すと GUI に戻る（双方向）
-- 国内のレンタルサーバー（PHP）に置ける。公開するページは静的な HTML として書き出し、表示に PHP を使わない
-- WordPress から内容を移し、テーマを変換できる
+## 特徴
 
-## いまできること
+- **読めるソース**：画面で置いた部品も、`<Section>`・`<Heading>` のような短いソースになります。ソースを直すと画面に戻ります（[source-format.md](docs/design/source-format.md)）。
+- **静的な公開ページ**：公開のたびに HTML を書き出します。閲覧者のアクセスでは PHP を動かしません（[rendering.md](docs/design/rendering.md)）。
+- **PHP を動かさないプラグイン**：プラグインは、部品・データの種類・簡単なルールを宣言する形だけです。画面から作れて、宣言した範囲の外には触れません（[nocode-plugins.md](docs/design/nocode-plugins.md)）。
+- **レンタルサーバー向け**：1 ファイルのインストーラーを FTP で置いて、ブラウザで開くと設置できます（[installer.md](docs/design/installer.md)）。
 
-| 部品 | 場所 | 内容 |
-|---|---|---|
-| ソース形式 | `packages/source/` | ページのソースの読み書き（JS と PHP の 2 つの実装）と、公開用の HTML・CSS の書き出し。仕様は [docs/design/source-format.md](docs/design/source-format.md)・[rendering.md](docs/design/rendering.md) |
-| エディタ | `packages/editor/` | ブラウザで動く編集画面。プレビューの上で書く・部品を動かす・下書き・公開・版の履歴。仕様は [docs/design/editor.md](docs/design/editor.md)・[editor-ux.md](docs/design/editor-ux.md) |
-| 保存 API | `packages/server/` | PHP と SQLite の保存先。公開すると静的な HTML を書き出す。仕様は [docs/design/server.md](docs/design/server.md) |
+## できること
 
-**保存 API にはまだログインがありません。** 開いた人は誰でも保存・公開できるので、`127.0.0.1` の外に出さないでください。
+| 分野 | 内容 |
+|---|---|
+| 編集 | プレビューの上で書く・部品を動かす、揃え先のガイド、ずれの一覧と 1 クリックでの修正、下書き・公開・版の履歴、ソースの画面 |
+| サイト | ページ、記事（ブログ）、カテゴリーとタグ、メディア、テーマ（色・書体・余白）、データの種類と一覧、日本語と英語の 2 言語、年ごとのサイト（エディション）、転送、サイトマップとフィード |
+| 運用 | ログイン（パスキー、2 段階認証）、役割（管理者・編集者・書き手）、承認の流れ、予約公開、バックアップと復元、お問い合わせフォームとメールの知らせ、安全性の状態の画面、改ざんの検知、Google アナリティクスとタグ マネージャー |
+| 取り込み | WordPress の書き出し（WXR）から記事・固定ページ・カテゴリー・タグと、元の URL からの転送。Yoast SEO・Contact Form 7・ACF のデータ。テーマの見た目（従来型テーマは移行用プラグインで測って推定、ブロックテーマはヘッダーとフッター） |
 
-利用者のログインと権限を持つアプリの後ろに置く形（前段が許した要求だけを署名付きで中継する）は使えます。入口は `packages/server/trusted-front.php`、コンテナは `Dockerfile` です。仕組みと設定は [docs/design/server.md](docs/design/server.md) §6 にあります。
+設計と決めたことは [docs/design/](docs/design/) に、要件は [docs/requirements.md](docs/requirements.md) にあります。
 
-ブログとしても使えます（`WGE_BLOG_TITLE`）。記事の一覧から書き始め、題名・日付・画像をエディタで直し、公開のたびに目次とフィード（RSS）を作り直します。仕組みは [docs/design/blog.md](docs/design/blog.md) にあります。
+## 構成
 
-## 動かし方
+| 場所 | 内容 |
+|---|---|
+| `packages/source/` | ページのソースの読み書きと、HTML・CSS の書き出し。JS と PHP の 2 つの実装があり、同じ結果を返すことを試験で確かめています |
+| `packages/editor/` | ブラウザで動く管理画面とエディタ |
+| `packages/server/` | PHP の保存先と公開。ログイン、予約、バックアップ、フォーム、取り込み、自動更新など |
+| `packages/plugins/` | 同梱のプラグイン（ナビゲーションのメニュー、一覧の絞り込み） |
+| `packages/wp-exporter/` | WordPress に入れる移行用プラグイン。テーマの見た目と、主要なプラグインのデータを書き出します |
+| `tools/` | レンタルサーバー向けの一式とインストーラーを作る道具、サーバー診断（`diagnose.php`）、プラグインのひな形（`new-plugin.php`） |
+| `docs/` | 要件、設計、調査 |
 
-エディタだけ（保存はブラウザの中）：
+## 動かし方（開発）
 
-```
+エディタだけ（保存はブラウザの中）。Node.js 22 で確かめています。
+
+```sh
 node packages/editor/serve.mjs
 ```
 
-`http://127.0.0.1:8765/editor/` を開きます。Node.js 22 で確かめています。
+`http://127.0.0.1:8765/editor/` を開きます。
 
-保存 API と一緒に動かすには、Docker と `php:8.3-apache` のイメージが要ります。
+ログインつきで動かすには、Docker と `php:8.3-apache` のイメージが要ります。Windows では WSL の中で動かします。
 
+```sh
+sh packages/server/run-dev-standalone.sh
+docker exec -it wge-standalone-8770 php packages/server/standalone-entry.php --add-admin <名前>
 ```
-sh packages/server/run-dev.sh
-```
 
-`http://127.0.0.1:8766/editor/` を開きます。
+2 行目で最初の管理者を作り（パスワードは画面に出ない形で聞かれます）、`http://127.0.0.1:8770/editor/` を開きます。データは `packages/server/data/`（Git の対象外）に置かれます。
+
+`packages/server/run-dev.sh` はログインの無い開発用です。開いた人は誰でも保存・公開できるので、`127.0.0.1` の外に出さないでください。
+
+レンタルサーバーに置く一式は `php tools/build-rental.php <出力先>`、インストーラーは `php tools/build-installer.php` で作れます。置き方は [standalone.md](docs/design/standalone.md) §8 と [installer.md](docs/design/installer.md) にあります。
 
 ## テスト
 
-```
+```sh
 node packages/source/js/run-fixtures.mjs
 node --test packages/editor/*.test.mjs
 php packages/source/php/run-fixtures.php
 php packages/server/test.php
 ```
 
-PHP は 8.3 以上（`mbstring` と `pdo_sqlite` が要ります）。CI では PHP 8.3・8.4・8.5 で回しています。JS と PHP の実装が同じ結果を返すことは、共通のテストデータ（`packages/source/fixtures/`）と、無作為の入力で食い違いを探すテスト（`packages/source/differential/`）で確かめています。
+PHP は 8.3 以上（`mbstring` と `pdo_sqlite` が要ります）。サーバーの試験は `packages/server/test-*.php` に分かれていて、`sh packages/server/test-docker.sh` で Docker の PHP 8.3・8.5 でまとめて回せます。レンタルサーバーと同じ置き方を Apache で確かめる試験は `sh packages/server/test-apache.sh` です。
+
+CI では PHP 8.3・8.4・8.5 と、MariaDB 10.5・10.11、MySQL 8.0・8.4 で回しています。
 
 ## ライセンス
 
