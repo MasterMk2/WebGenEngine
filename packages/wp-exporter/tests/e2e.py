@@ -38,6 +38,7 @@ Writes <folder>/results.json and <folder>/export.zip; exits 1 when something fai
 import argparse
 import base64
 import json
+import os
 import re
 import subprocess
 import sys
@@ -48,6 +49,13 @@ from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlun
 from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
+
+
+def launch(p):
+    """Playwright's Chromium; another build on disk when WGE_TEST_CHROMIUM names its executable (when the
+    one this Playwright pins is not installed), passed on from WSL with WSLENV."""
+    exe = os.environ.get('WGE_TEST_CHROMIUM', '')
+    return p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
 
 
 def strip_marks(node):
@@ -247,7 +255,7 @@ def cleanup_phase(a, base):
             failures.append(what)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = launch(p)
         admin = browser.new_context(viewport={'width': 1400, 'height': 1000})
         admin.set_default_timeout(120000)
         admin.set_default_navigation_timeout(120000)
@@ -403,7 +411,7 @@ def main():
         context.route('**/*', route)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = launch(p)
 
         # ---------------------------------------------- the export, by an administrator
         admin = browser.new_context(viewport={'width': 1400, 'height': 1000}, accept_downloads=True)
