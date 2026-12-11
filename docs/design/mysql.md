@@ -269,7 +269,7 @@
 
 | 項目 | 値 | 理由・確かめたこと |
 |---|---|---|
-| `sql_mode` | `ANSI_QUOTES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY` | 各社で違うので、サーバーの既定に任せない。`ANSI_QUOTES` は `"of"` と `Backups::quote()` の二重引用符のため（無いと黙って違う結果になる。P5）。厳しいモードは、長すぎる値と整数の列の `''` を誤りにする（P11・§8.1） |
+| `sql_mode` | `ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION,ONLY_FULL_GROUP_BY` | 各社で違うので、サーバーの既定に任せない。`ANSI_QUOTES` は `"of"` と `Backups::quote()` の二重引用符のため（無いと黙って違う結果になる。P5）。`PIPES_AS_CONCAT` は `a \|\| b` を SQLite と同じ文字列の連結にするため（MySQL の既定では OR で、誤りにならず違う答えになる。2026-12-12 に足した。本体の SQL には `\|\|` が無く、試験に 1 つあった）。厳しいモードは、長すぎる値と整数の列の `''` を誤りにする（P11・§8.1） |
 | 文字コード | `SET NAMES utf8mb4 COLLATE <§3.3 の照合順序>` | 接続の文字コードが utf8mb4 でないと、絵文字などの 4 バイトの文字が化けるか、誤りになる。文字の定数（`'part-%'` など）の照合順序も列と同じにする |
 | `time_zone` | `'+00:00'` | 日時は PHP で作るミリ秒なので、ほぼ影響しない |
 | `innodb_lock_wait_timeout` | 5 | 今の `busy_timeout` と同じ |
@@ -479,6 +479,25 @@ WGE_DATA/backups/20261211-150000-auto/
   - DB の容量を一時的に 2 倍使う（さくらのスタンダードは契約全体で 3GB）
   - 入れられないとき（容量・権限）は「自己試験の準備ができない」と同じ扱いにする（版の失敗にしない。updates.md §5 の今の決まり）
   - バックアップの中身のハッシュ（`Updates::backupDigest`。updates.md §6 の N1 の守り）は、jsonl の形では `tables/*.jsonl` を対象に含める（今の `wge.sqlite` の代わり）
+- **実装したこと（§6 の 6、2026-12-12、`feat/mysql-backups-20261212`）**：
+  - 形：`Backups` の `format`（`sqlite`／`jsonl`）。既定は、SQLite なら今のファイルの写し（挙動は変えない）、MySQL・MariaDB なら `tables/<表>.jsonl`。`manifest.json` には `format: "jsonl"`・表ごとの行数（`tables`）・SHA-256（`sha256`）を書く。表を作る文（台帳の `sql`）は書かない（下の「行だけ、文は流さない」）。目録の版は書いていない
+  - 書き出し（`Backups::writeTables`）：列は `PRAGMA table_info` のもの（MySQL だけの列＝`rowid`・ハッシュの鍵・公開中のエディションの列は書かない）、行は主キーの順（主キーの無い `cron_runs` は `rowid` の順）。同じ行なら SQLite と MySQL で同じバイトになる。正しい UTF-8 でない値は `{"b64": …}`
+  - **写すときの一貫性は、層の書き込みの錠を取ったトランザクションの中で読む形にした**（書き手は、SQLite の写しのときと同じく待つ）。`START TRANSACTION WITH CONSISTENT SNAPSHOT` で書き手を止めない形は、層に読み取り専用の口が要るので、まだ入れていない
+  - MySQL では、表を読むあいだだけ結果をバッファしない（`Pdo\Mysql::ATTR_USE_BUFFERED_QUERY`、8.3 では `PDO::MYSQL_ATTR_USE_BUFFERED_QUERY` を、その表を読み終えるまで false に）。行は来た順にファイルへ書き、全部がメモリに載らない。読み終えるまで同じ接続でほかの文を流さない（安全性レビューのあと、2026-12-12）
+  - 戻すとき：行の形のバックアップは、先に全部を読んで確かめる（`Backups::checkTables`：表ごとの行数と SHA-256、MySQL に入れるなら `b64` の値が無いこと。1 行は 16MB まで、問題は 100 件まで言う）。そのあと、今の SQLite の写しの戻し方と同じく、1 つの書き込みのトランザクション・外部キーを切って、`RESTORED` の表を空にして入れ直し、時刻の過ぎた予約を落とす
+  - **行だけ、文は流さない**（安全性レビューの高・中、2026-12-12）：書き出しやバックアップから来た SQL は実行しない。まだ無い表は、この版が作る形（目録 `Schema.php` の文＝クラスの文。表・索引、列は無いときだけ足す）で作る。**前からある SQLite の写しの戻し方も同じにした**（写しの `sqlite_master.sql` を流していたので、データのフォルダに置かれた写しのトリガーなどが本体の DB に入った）。入れるとき（`--db-import`）は、この版が知らない表と列を断る（WGE は表も列も消さないので、知らない表・列は後の版のものか手で作ったもの）。バックアップから戻すときは、知らない列は今までどおり落とす（版の更新を戻したあと、後の版のバックアップを戻すことがあるため）
+  - **SQLite の写し（`wge.sqlite`）のバックアップは、今までどおり読める**。SQLite では今の `ATTACH` の道のまま。MySQL では、その写しを pdo_sqlite の別の接続で開いて、同じ戻し方で入れる
+  - `--db-export <フォルダ>`・`--db-import <フォルダ> [--replace]`（`standalone-entry.php`。安全性レビューのあと、2026-12-12）：
+    - 書き出すのはサイトの表。その場限りの表（`Backups::EXPORT_SKIPPED`：セッションとその情報・サインインの試み・nonce・閲覧の券・パスキーのチャレンジとその鍵・サインインしたブラウザ・このサーバーのファイルの照合）は書かない。利用者・2 段階認証の秘密・復旧コード・パスキーは書く（移したあとも同じようにサインインできるように）。そのため書き出しは、データのフォルダと同じく守るもの（`wge.sqlite` と同じ扱いの、秘密の入れ物）。お問い合わせの中身（`form_messages`）と利用者のメールアドレス（`user_mail`）も入る（個人情報）。運用者は、移し終えたら書き出しを消す。合言葉での暗号化は案（まだ作らない）
+    - 書き出し先は、新しく作るフォルダだけ（すでにあるフォルダは、空でも断る。他人のものやリンクかもしれないため）。公開サイトのフォルダの中と、その親のフォルダの下（public_html のような、ほかのサイトの公開フォルダかもしれない所）は断る。ただしデータのフォルダの中はよい（同じ秘密をもう持っているため）。サイトがさらに深い所にあるとき（`public_html/sites/main`）は、サイトより上のフォルダのうち、公開フォルダによくある名前のもの（`Backups::PUBLIC_FOLDERS`：public_html・www・htdocs・html・httpdocs・wwwroot・web・public）の下も断る（#184 の見直しの低。名前で見るので、ほかの名前の公開フォルダは外れる＝そのときの守りは推測できない名前と `.htaccess`）
+    - 中に、推測できない名前のフォルダ（`wge-export-<16 進 20 桁>`）を作り、その中に `manifest.json` と `tables/` を書く。コマンドはその場所を言う（`--db-import` にはそこを渡す）。`.htaccess` を読まないサーバーでも、名前を当てて読めないように
+    - umask 077 の下で作る（フォルダ 0700、ファイルは最初から 0600。表のファイルは既にあるものに書かない `x` で開く）。外側のフォルダに、すべてを拒否する `.htaccess` を置く
+    - 入れるときは、全部を確かめてから 1 つのトランザクションで。入れ先の表にもう行があれば断る。`--replace` は、利用者と 2 段階認証も含めて置き換える（使い方の文に書いた）
+    - 断ったとき（409）と失敗したとき（500）も、1 行の理由で終わり、監査の記録に `/command-line/db-export`・`db-import` を書く。途中の失敗はトランザクションごと巻き戻る
+    - 案として残すもの：書き出しを合言葉で暗号化すること（今回は入れていない）
+  - `NOT_YET` がある間、MySQL への `--db-import` は、試験の定数（`WGE_TEST_DATABASE`）のときしか通らない。SQLite では、マージした時点で動く
+  - MySQL では、戻したあとの採番が続きからになる（SQLite は最大＋1）
+  - **見送ったもの**：更新の自己試験を使い捨ての前置きの表で回すこと、`Updates::backupDigest` を `tables/*.jsonl` に広げること。どちらも `Updates.php` で、並行の担当がその周りを直しているため。MySQL で版の更新を動かす前の条件（`NOT_YET` を外す前に要る）
 
 ### 4.3 版の更新での形の変更
 
@@ -536,8 +555,9 @@ WGE_DATA/backups/20261211-150000-auto/
 | 2 | `feat/db-open-20261212`（1 のブランチから） | 実装した。`Db`（`Db::connect` と `Db::open`）を `PageStore.php` に置き、WebGenEngine が PDO を作る所をすべてそこに寄せた：`PageStore::openDatabase`・入口 3 つ（`standalone-entry.php`・`trusted-front.php`・`router.php`）・`Editions.php`（新しいエディション）・`Backups.php`（写しの 3 か所）。`busy_timeout` は `Db::open` が入れる（今までどおり、入口 2 つは 5 秒、開発用の `router.php` と新しいエディションは入れない）。`settings.php` の `database` は、null か無いときだけ通し、MySQL を名指しすると「この版では使えません」で止める（何も作らない）。試験は `test-standalone.php` に 3 件 |
 | 4 | `feat/mysql-layer-20261212`（2 の、main を取り込んだ origin のブランチから。2 がまだ main に無いため） | 目録に依らない部分を実装した（下）。表を作るのは §2.4 の「PR 4 の形」。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`） |
 | 3 | `feat/table-catalog-20261212`（main から） | 実装した（下）。入口は `settings.php` の MySQL を断ったまま（`Db::NOT_YET`。§6 の 5 のあとで外す） |
-| 5 | `feat/mysql-tests-20261212`（main から。PR #178） | 第 1 段・第 2 段（下）。CI の `mysql` の組で 7 つの試験を回す |
-| 6・7 | — | まだ |
+| 5 | `feat/mysql-tests-20261212`（main から。PR #178、マージ済み）と `feat/mysql-backups-20261212` | 第 1 段・第 2 段・第 3 段（下）。CI の `mysql` の組で 11 のファイル（`test-db`・`test-db-rows` と 9 つの試験）を回す |
+| 6 | `feat/mysql-backups-20261212` | バックアップの行の形、`--db-export`・`--db-import`（§4.2 の「実装したこと」）。更新の自己試験と `backupDigest` は見送り。試験 `test-db-rows.php`（新しい） |
+| 7 | — | まだ |
 
 - **§6 の 5 の第 1 段で入れたもの（2026-12-12）**：
   - `test-db-open.php`（新しいファイル。名前が `test` で始まるので、ソースを読む試験は拾わない）：`TestDb::open($dsn)`・`TestDb::connect($dsn)`・`TestDb::sqliteOnly($what)`
@@ -560,10 +580,14 @@ WGE_DATA/backups/20261211-150000-auto/
   - `TestDb::end()` は、試験が開いたまま残したトランザクションを、表を消す前に取り消し、その数を言う（落ちた試験が錠を持ったまま後片付けを待たせないため）
   - 入口：**持ち主の判断は (b)**。入口を読む前に定数 `WGE_TEST_DATABASE` を定めたときだけ、`settings.php` を使わない形（`WGE_HOME` なし）で、その MySQL の設定を `Db::NOT_YET` を通して使う。`WGE_HOME` がある形（レンタルサーバーの `index.php`）では読まない。本番では誰も定めない。環境変数（案 a）は本番の環境でも通る道になるので選ばなかった
   - `TestDb::entryArgs($dataDir)`：入口のコマンドに足す `-d auto_prepend_file=…`。その中で定数を、`$dataDir/wge.sqlite` のデータベースの前置きで定める。親の `TestDb::open('sqlite:' . $dataDir . '/wge.sqlite')` と同じ前置きになる（入口は MySQL ではファイルを作らないので、ファイルが一度もできていない間も同じ前置き）
-  - 載せた試験に足したもの：`test-wp-import.php`・`test-standalone.php`。MySQL で飛ばす確かめ：バックアップと復元（`test-wp-import` 3・`test-standalone` 1）、古い版の表を手で作る確かめ（`test-wp-import` 1）。`test-wp-import` の、メモリを測るために別の PHP で動かす所は、その中で SQLite のまま。`test-standalone` の入口の `--cron` は、MySQL では `WGE_BACKUPS=0` で回す（cron は既定で日ごとのバックアップを取るが、その MySQL の形がまだ無い。**`NOT_YET` を外す前の条件**：§6 の 6）
+  - 載せた試験に足したもの：`test-wp-import.php`・`test-standalone.php`。MySQL で飛ばす確かめ：バックアップと復元（`test-wp-import` 3・`test-standalone` 1）、古い版の表を手で作る確かめ（`test-wp-import` 1）。`test-wp-import` の、メモリを測るために別の PHP で動かす所は、その中で SQLite のまま。`test-standalone` の入口の `--cron` は、MySQL では `WGE_BACKUPS=0` で回していた（cron は既定で日ごとのバックアップを取るが、その MySQL の形がまだ無かった。§6 の 6 で行の形を入れ、76d3538 で外した）
   - `test-db.php`：part 2 に、定数を定めても `WGE_HOME` があれば断ること、part 5 に、定数で入口が MySQL を使い `wge.sqlite` を作らないこと
   - CI の `mysql` の組は、4 つの DB すべてで 7 つの試験を回す（第 1 段の時間から見積もって 1 つの組で数分。延びすぎたら、重いものを MariaDB 10.11 と MySQL 8.4 だけにする）
-  - まだ載せていない：`test-forms.php`（`PRAGMA query_only`、`trusted-front.php` を子のプロセスで動かす所、`type || ' ' || name` の連結＝MySQL では OR、バックアップの写しを開く所の手当てが要る）、`test-operations.php`（第 8 部から後がバックアップの写し。第 6 部の `--cron` が日ごとのバックアップを取る）
+  - まだ載せていない：`test-forms.php`（`PRAGMA query_only`、`trusted-front.php` を子のプロセスで動かす所、`type || ' ' || name` の連結＝MySQL では OR、バックアップの写しを開く所の手当てが要る）、`test-operations.php`（第 8 部から後がバックアップの写し。第 6 部の `--cron` が日ごとのバックアップを取る）。第 3 段で載せた（下）
+- **第 3 段（2026-12-12、`feat/mysql-backups-20261212`）**：`test-forms.php`・`test-operations.php` を載せた
+  - 層の `sql_mode` に `PIPES_AS_CONCAT` を足した（§3.2）。`a || b` が SQLite と同じ文字列の連結になる。本体の SQL に `||` は無く（文字列を読んで確かめた）、試験の `type || ' ' || name` はそのまま両方で動く。`test-db.php` の part 5 に、同じ文が SQLite と同じ答えになる確かめを足した
+  - MySQL で飛ばす確かめ：`PRAGMA query_only` で書き込みを断らせる所、`CREATE VIEW` で表を壊す所、`trusted-front.php`（データは SQLite。§3.5）、バックアップ（`test-forms` 1・`test-operations` の第 8 部から後）。§6 の 6 のあと（76d3538）、`test-standalone`・`test-operations` の第 6 部の入口の `--cron` は MySQL でも日ごとのバックアップを取る（行の形）。ほかのバックアップの確かめ（6 か所と第 8 部から後）は、まだ SQLite だけ。Api を通して取る・戻すことは、MySQL では CI でも確かめていない
+  - `test-forms` のバックアップの確かめは、表の有無を写しのファイルではなく `manifest.json` の `tables` で見る形にした（SQLite での答えは同じ）
 
 - **§6 の 3 で入れたもの**：
   - `Schema.php`（新しいファイル。`tools/build-rental.php` の一覧と `standalone-entry.php` に、`MysqlDb.php` と並べて足した）：`Schema::TABLES`（49 表・63 文）、`digest()`（目録の版）、`has()`（目録の文か）
