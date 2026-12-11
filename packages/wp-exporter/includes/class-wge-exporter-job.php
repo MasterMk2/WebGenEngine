@@ -7,8 +7,10 @@
  * id that cannot be guessed, made 700 by this request and no one else's. WordPress falls back to
  * wp-content/ when PHP has no usable temporary folder, and a server may serve that without reading
  * .htaccess (nginx, IIS, Apache with AllowOverride None). So nothing is kept there as it is: every file
- * is a .php whose first line stops PHP at once (GUARD), and is read back without that line; a server
- * that runs PHP gives nothing for it. The zip is never kept: the download writes it as it goes. The
+ * is a .php whose first line stops PHP at once (GUARD), and a server that runs PHP gives nothing for it;
+ * what follows that line is sealed with the job's key (class-wge-exporter-sealed.php), so a server that
+ * serves the file as it is (no PHP there) gives nothing in the clear either. The key is in the list of
+ * jobs (the database), not in the folder. The zip is never kept: the download writes it as it goes. The
  * folder also gets an index.php and an .htaccess that refuses every request, for the servers that read it.
  *
  * A job belongs to the user who started it; each user has one at most. What is left is removed an hour
@@ -23,12 +25,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-wge-exporter-sealed.php';
+
 /**
  * An export's folder and state.
  */
 class WGE_Exporter_Job {
 
-	/** The option that lists the jobs: id => array( 'user', 'created', 'dir' ). */
+	/** The option that lists the jobs: id => array( 'user', 'created', 'dir', 'key' ). */
 	const OPTION = 'wge_exporter_jobs';
 	/** The scheduled clean-up's hook. */
 	const CLEANUP = 'wge_exporter_cleanup';
@@ -48,16 +52,20 @@ class WGE_Exporter_Job {
 	public $dir;
 	/** @var array The state (state.json). */
 	public $state;
+	/** @var string The key its files are sealed with. */
+	private $key;
 
 	/**
 	 * @param string $id    The job's id.
 	 * @param string $dir   Its folder.
 	 * @param array  $state Its state.
+	 * @param string $key   Its key.
 	 */
-	private function __construct( $id, $dir, array $state ) {
+	private function __construct( $id, $dir, array $state, $key ) {
 		$this->id    = $id;
 		$this->dir   = $dir;
 		$this->state = $state;
+		$this->key   = $key;
 	}
 
 	/**
@@ -123,17 +131,22 @@ class WGE_Exporter_Job {
 		if ( ! wp_is_writable( $base ) ) {
 			return new WP_Error( 'wge-temp', 'WordPress の一時フォルダに書き込めません。サーバー管理者に確認してください。' );
 		}
+		if ( ! WGE_Exporter_Sealed::available() ) {
+			return new WP_Error( 'wge-temp', 'この PHP では、エクスポートの途中のファイルを暗号化できません（sodium がありません）。サーバー管理者に確認してください。' );
+		}
 		$id  = strtolower( wp_generate_password( 32, false, false ) );
 		$dir = self::folder( $id );
 		if ( ! self::make_folder( $dir ) ) {
 			return new WP_Error( 'wge-temp', 'WordPress の一時フォルダにフォルダを作成できません。サーバー管理者に確認してください。' );
 		}
 		self::shield( $dir );
+		$key         = WGE_Exporter_Sealed::key();
 		$jobs        = self::all();
 		$jobs[ $id ] = array(
 			'user'    => $user,
 			'created' => time(),
 			'dir'     => $dir,
+			'key'     => base64_encode( $key ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- a key kept in the database.
 		);
 		update_option( self::OPTION, $jobs, false );
 		$state = array_merge(
@@ -144,8 +157,11 @@ class WGE_Exporter_Job {
 				'created' => time(),
 			)
 		);
-		$job = new self( $id, $dir, $state );
-		$job->save();
+		$job = new self( $id, $dir, $state, $key );
+		if ( ! $job->save() ) {
+			self::remove( $id );
+			return new WP_Error( 'wge-temp', 'WordPress の一時フォルダにファイルを書き込めません。サーバー管理者に確認してください。' );
+		}
 		return $job;
 	}
 
@@ -195,7 +211,12 @@ class WGE_Exporter_Job {
 		if ( is_link( $dir ) || ! is_dir( $dir ) || time() - (int) $jobs[ $id ]['created'] > self::MAX_AGE ) {
 			return null;
 		}
-		$job   = new self( $id, $dir, array() );
+		// A job without its key (an older version's) is not taken: what it kept is not sealed.
+		$key = isset( $jobs[ $id ]['key'] ) ? base64_decode( (string) $jobs[ $id ]['key'], true ) : false; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- a key kept in the database.
+		if ( ! is_string( $key ) || WGE_Exporter_Sealed::KEY !== strlen( $key ) || ! WGE_Exporter_Sealed::available() ) {
+			return null;
+		}
+		$job   = new self( $id, $dir, array(), $key );
 		$text  = $job->read( 'state.json' );
 		$state = is_string( $text ) ? json_decode( $text, true ) : null;
 		if ( ! is_array( $state ) ) {
@@ -206,10 +227,12 @@ class WGE_Exporter_Job {
 	}
 
 	/**
-	 * Writes the state.
+	 * Writes the state: whether it was written.
+	 *
+	 * @return bool
 	 */
 	public function save() {
-		$this->write( 'state.json', wp_json_encode( $this->state ) );
+		return $this->write( 'state.json', wp_json_encode( $this->state ) );
 	}
 
 	/**
@@ -224,18 +247,17 @@ class WGE_Exporter_Job {
 		if ( false === $out ) {
 			return false;
 		}
-		$done = false !== fwrite( $out, $bytes ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
-		fclose( $out ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-		return $done;
+		$out->write( $bytes );
+		return $out->close();
 	}
 
 	/**
 	 * Opens a file of the job to write ("wb") or to add to ("ab"), its first line written when it is
-	 * new; false when it cannot be.
+	 * new (600); false when it cannot be.
 	 *
 	 * @param string $name The name.
 	 * @param string $mode "wb" or "ab".
-	 * @return resource|false
+	 * @return WGE_Exporter_Sealed_Writer|false
 	 */
 	public function open( $name, $mode ) {
 		$path = $this->path( $name );
@@ -248,13 +270,14 @@ class WGE_Exporter_Job {
 			return false;
 		}
 		if ( $new ) {
+			@chmod( $path, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_chmod
 			fwrite( $out, self::GUARD ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite
 		}
-		return $out;
+		return new WGE_Exporter_Sealed_Writer( $out, $this->bound( $name ), $this->key );
 	}
 
 	/**
-	 * A file of the job as it was written, or false.
+	 * A file of the job as it was written, or false (not there, not one the job wrote, or changed).
 	 *
 	 * @param string $name The name.
 	 * @return string|false
@@ -264,17 +287,17 @@ class WGE_Exporter_Job {
 		if ( false === $in ) {
 			return false;
 		}
-		$bytes = stream_get_contents( $in );
-		fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+		$bytes = $in->rest();
+		$in->close();
 		return $bytes;
 	}
 
 	/**
 	 * A file of the job opened to read, past its first line; false when it is not there or not one the
-	 * job wrote.
+	 * job wrote. (A record changed on disk is found as it is read: the reader's failed().)
 	 *
 	 * @param string $name The name.
-	 * @return resource|false
+	 * @return WGE_Exporter_Sealed_Reader|false
 	 */
 	public function reader( $name ) {
 		$path = $this->path( $name );
@@ -289,7 +312,17 @@ class WGE_Exporter_Job {
 			fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 			return false;
 		}
-		return $in;
+		return new WGE_Exporter_Sealed_Reader( $in, $this->bound( $name ), $this->key );
+	}
+
+	/**
+	 * What a file's records are bound to: the job and the file's name.
+	 *
+	 * @param string $name The name.
+	 * @return string
+	 */
+	private function bound( $name ) {
+		return 'wge-exporter/1 ' . $this->id . ' ' . $name;
 	}
 
 	/**
@@ -303,29 +336,30 @@ class WGE_Exporter_Job {
 	}
 
 	/**
-	 * A file's size as it was written (without its first line).
+	 * A file's size and SHA-256 as it was written: array( size, sha256 ), or false (not there, not one
+	 * the job wrote, or changed).
 	 *
 	 * @param string $name The name.
-	 * @return int
+	 * @return array|false
 	 */
-	public function size( $name ) {
-		return max( 0, (int) filesize( $this->path( $name ) ) - strlen( self::GUARD ) );
-	}
-
-	/**
-	 * A file's SHA-256 as it was written (without its first line).
-	 *
-	 * @param string $name The name.
-	 * @return string
-	 */
-	public function sha256( $name ) {
-		$in  = $this->reader( $name );
-		$ctx = hash_init( 'sha256' );
-		if ( false !== $in ) {
-			hash_update_stream( $ctx, $in );
-			fclose( $in ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+	public function digest( $name ) {
+		$in = $this->reader( $name );
+		if ( false === $in ) {
+			return false;
 		}
-		return hash_final( $ctx );
+		$ctx  = hash_init( 'sha256' );
+		$size = 0;
+		while ( true ) {
+			$chunk = $in->read( WGE_Exporter_Sealed::RECORD );
+			if ( false === $chunk || '' === $chunk ) {
+				break;
+			}
+			hash_update( $ctx, $chunk );
+			$size += strlen( $chunk );
+		}
+		$broken = $in->failed();
+		$in->close();
+		return $broken ? false : array( $size, hash_final( $ctx ) );
 	}
 
 	/**

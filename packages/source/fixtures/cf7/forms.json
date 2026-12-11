@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "plugin": "6.2.6",
+  "forms": [
+    {
+      "id": 101,
+      "title": "全部の欄",
+      "slug": "all-tags",
+      "locale": "ja",
+      "hash": "0a1b2c3",
+      "shortcode": "[contact-form-7 id=\"0a1b2c3\" title=\"全部の欄\"]",
+      "properties": {
+        "form": "<p>以下のフォームからお問い合わせください。<a href=\"https://example.com/privacy/\">個人情報の取り扱い</a>をご確認ください。</p>\n\n<label> お名前（必須）\n    [text* your-name autocomplete:name placeholder \"山田 太郎\"] </label>\n\n<label> メールアドレス\n    [email* your-email autocomplete:email] </label>\n\n<label> 電話番号\n    [tel your-tel autocomplete:tel] </label>\n\n<label> ウェブサイト\n    [url your-site] </label>\n\n<label> 人数\n    [number your-count min:1 max:10] </label>\n\n<label> 満足度\n    [range your-score min:1 max:5] </label>\n\n<label> 希望日\n    [date your-date] </label>\n\n<label> ご用件\n    [select* your-topic include_blank \"見積もり\" \"取材\" \"その他\"] </label>\n\n<label> 担当部署\n    [select your-department \"営業|sales@example.com\" \"採用|jobs@example.com\"] </label>\n\n<label> 関心のある製品\n    [select your-products multiple first_as_label \"選んでください\" \"製品 A\" \"製品 B\"] </label>\n\n性別（任意）\n[radio your-gender default:1 \"回答しない\" \"女性\" \"男性\"]\n\nご興味のある分野\n[checkbox* your-areas \"デザイン\" \"開発\" \"運用\"]\n\n[checkbox your-news \"お知らせを受け取る\"]\n\n連絡方法\n[checkbox your-contact exclusive \"メール\" \"電話\"]\n\n<label> 件名\n    [text* your-subject maxlength:300] </label>\n\n<label> メッセージ本文\n    [textarea* your-message 40x10] </label>\n\n<label> 添付ファイル\n    [file* your-file limit:1mb filetypes:pdf] </label>\n\n[hidden form-from \"web\"]\n\n<p>クイズ<br />[quiz your-quiz \"1+1は？|2\"]</p>\n\n[acceptance your-consent] <a href=\"https://example.com/terms/\">利用規約</a>に同意します [/acceptance]\n\n[count your-message]\n[response]\n[submit \"送信する\"]\n[submit \"もう一度送信\"]",
+        "mail": {
+          "active": true,
+          "subject": "[_site_title] お問い合わせ：[your-subject]",
+          "sender": "[_site_title] <wordpress@example.com>",
+          "recipient": "info@example.com, [your-email], [_site_admin_email], [your-department], [_post_author_email], 営業チーム <team@example.com>, INFO@example.com, not-an-address",
+          "body": "お名前: [your-name]\nメール: [your-email]\n分野: [your-areas]\n本文:\n[_raw_your-message]",
+          "additional_headers": "Reply-To: [your-email]\nCc: cc@example.com, [your-email]\nBcc: [your-tel]\nX-Mailer: test",
+          "attachments": "[your-file]",
+          "use_html": true,
+          "exclude_blank": false
+        },
+        "mail_2": {
+          "active": true,
+          "subject": "[_site_title] お問い合わせを受け付けました",
+          "sender": "[_site_title] <wordpress@example.com>",
+          "recipient": "[your-email]",
+          "body": "[your-name] 様\nお問い合わせありがとうございました。",
+          "additional_headers": "Reply-To: info@example.com",
+          "attachments": "",
+          "use_html": false,
+          "exclude_blank": false
+        },
+        "messages": {
+          "mail_sent_ok": "送信しました。担当者からご連絡します。",
+          "mail_sent_ng": "送信できませんでした。"
+        },
+        "additional_settings": "subscribers_only: on\nacceptance_as_validation: on"
+      }
+    },
+    {
+      "id": 102,
+      "title": "旧形式のフォーム",
+      "slug": "%e6%97%a7%e5%bd%a2%e5%bc%8f-2",
+      "locale": "ja",
+      "hash": "1b2c3d4",
+      "shortcode": "[contact-form-7 id=\"1b2c3d4\" title=\"旧形式のフォーム\"]",
+      "properties": {
+        "form": "<p>お名前 (必須)<br />\n    [text* your-name 40/100] </p>\n\n<p>メールアドレス (必須)<br />\n    [email* your-email watermark \"you@example.com\"] </p>\n\n<p>題名<br />\n    [text your-subject] </p>\n\n<p>メッセージ本文<br />\n    [textarea your-message] </p>\n\n<p>画像の文字を入力してください<br />\n    [captchac captcha-1] [captchar captcha-1]</p>\n\n<p>[acceptance accept-this-1] 個人情報の取り扱いに同意します</p>\n\n<p>[submit \"送信\"]</p>",
+        "mail": {
+          "subject": "[your-subject]",
+          "sender": "[your-name] <[your-email]>",
+          "recipient": "web@example.com",
+          "body": "[your-message]",
+          "additional_headers": "Reply-To: [your-subject]",
+          "attachments": "",
+          "use_html": false,
+          "exclude_blank": false
+        },
+        "mail_2": {
+          "active": false,
+          "subject": "",
+          "sender": "",
+          "recipient": "",
+          "body": "",
+          "additional_headers": "",
+          "attachments": "",
+          "use_html": false,
+          "exclude_blank": false
+        },
+        "additional_settings": ""
+      }
+    },
+    {
+      "id": 103,
+      "title": "見出しの無いフォーム",
+      "slug": "no-labels",
+      "locale": "ja",
+      "hash": "2c3d4e5",
+      "shortcode": "[contact-form-7 id=\"2c3d4e5\" title=\"見出しの無いフォーム\"]",
+      "properties": {
+        "form": "[text* your-name placeholder \"お名前\"]\n[email* your-email placeholder \"メールアドレス\"]\n[tel your-tel]\n[textarea your-message placeholder \"お問い合わせ内容（必須）\"]\n[submit]",
+        "mail": {
+          "active": true,
+          "subject": "お問い合わせがありました",
+          "sender": "[_site_title] <wordpress@example.com>",
+          "recipient": "[your-email]",
+          "body": "[your-name]\n[your-email]\n[your-tel]\n[your-message]",
+          "additional_headers": "",
+          "attachments": "",
+          "use_html": false,
+          "exclude_blank": false
+        },
+        "messages": {},
+        "additional_settings": ""
+      }
+    },
+    {
+      "id": 104,
+      "title": "囲む形と知らないタグ",
+      "slug": "wrapped",
+      "locale": "ja",
+      "hash": "nothex!",
+      "shortcode": "[contact-form-7 id=\"104\" title=\"囲む形と知らないタグ\"]",
+      "properties": {
+        "form": "<p>[[text not-a-tag]] は文字として表示されます。[Note] と [必須] も文字です。</p>\n\n[group extra]\n<label> 会社名\n    [text company autocomplete:organization] </label>\n[/group]\n\n[dynamictext dt-source \"CF7_URL\"]\n\n[textarea your-message]ご用件をご記入ください[/textarea]\n\n[acceptance your-consent optional invert]案内を受け取らない[/acceptance]\n\n[text 1bad-name]\n\n[mytag]囲んだ文[/mytag]\n\n<script>alert(1)</script>\n<p><a href=\"javascript:alert(1)\">危ないリンク</a></p>",
+        "mail": {
+          "active": true,
+          "subject": "[_site_title] 会社からの問い合わせ",
+          "sender": "[_site_title] <wordpress@example.com>",
+          "recipient": "info@example.com",
+          "body": "[company]",
+          "additional_headers": "",
+          "attachments": "",
+          "use_html": false,
+          "exclude_blank": false
+        },
+        "additional_settings": "skip_mail: on"
+      }
+    }
+  ]
+}

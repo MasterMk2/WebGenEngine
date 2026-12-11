@@ -3,7 +3,10 @@
  * Settings of the WordPress the migration plugin is tested in (run-wp.sh), never shipped: small WXR
  * files so that a small site is split, pages measured without the section marks when asked
  * (?wge_nomarks=1, to see that the marks change nothing), the signed-in user's own nonces, links a
- * theme writes for a signed-in user, and a WXR file that fails when asked.
+ * theme writes for a signed-in user, and a WXR file that fails when asked. On a measured page: what the
+ * server still holds of the measuring's arguments, who the user was before init, the cache constants
+ * not set, and a site's script that copies the addresses into words, labels and links. And, when asked:
+ * the frame's cookie dropped, a file planted in a job.
  *
  * @package WGE_Exporter
  */
@@ -36,18 +39,134 @@ $GLOBALS['wge_test_nomarks'] = false;
 add_action(
 	'init',
 	static function () {
-		if ( ! isset( $_GET['wge_nomarks'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		// The measuring's first request is sent on (302) with its other arguments: left as it is there,
+		// and read on the request it is sent on to.
+		if ( ! isset( $_GET['wge_nomarks'] ) || isset( $_GET['wge_measure'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			return;
 		}
 		$GLOBALS['wge_test_nomarks'] = true;
 		unset( $_GET['wge_nomarks'], $_REQUEST['wge_nomarks'] );
-		foreach ( array( 'REQUEST_URI', 'QUERY_STRING' ) as $key ) {
+		foreach ( array( 'REQUEST_URI', 'QUERY_STRING', 'REDIRECT_QUERY_STRING' ) as $key ) {
 			if ( isset( $_SERVER[ $key ] ) ) {
-				$_SERVER[ $key ] = (string) preg_replace( '/[?&]?wge_nomarks=1$/', '', (string) $_SERVER[ $key ] );
+				$value           = (string) preg_replace( '/(^|[?&])wge_nomarks=1(&|$)/', '$1', (string) $_SERVER[ $key ] );
+				$_SERVER[ $key ] = (string) preg_replace( '/[?&]$/', '', $value );
 			}
 		}
 	},
 	0
+);
+
+// Whether the request is one of the measuring's (its first address, or the one the plugin sends the
+// frame on to): read before anything takes the arguments out. What follows writes on those pages only.
+$GLOBALS['wge_test_measuring'] = isset( $_GET['wge_measure'] ) || isset( $_GET['wge_frame'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+
+// The review's second round: the frame's cookie not sent back (a browser or a proxy that drops it), when
+// the tests ask for it (the option wge_test_drop_frame_cookie): the page must not be measured.
+if ( $GLOBALS['wge_test_measuring'] && get_option( 'wge_test_drop_frame_cookie' ) ) {
+	foreach ( array_keys( $_COOKIE ) as $name ) {
+		if ( 0 === strpos( (string) $name, 'wge_frame' ) ) {
+			unset( $_COOKIE[ $name ] );
+		}
+	}
+}
+
+// Who the user is before init (setup_theme, after every plugin is loaded): a measured page is a visitor's
+// from the start, so that nothing decided before init is the administrator's.
+$GLOBALS['wge_test_user_before_init'] = 0;
+add_action(
+	'setup_theme',
+	static function () {
+		if ( $GLOBALS['wge_test_measuring'] ) {
+			$GLOBALS['wge_test_user_before_init'] = get_current_user_id();
+		}
+	}
+);
+
+// On a measured page, what the server still holds of the measuring's arguments (any value of the request
+// that names them, the cookie's header included), who the user was before init, and which of the page
+// caches' "do not cache" constants are not set: written so that the tests see them in the page.
+add_action(
+	'wp_footer',
+	static function () {
+		if ( ! $GLOBALS['wge_test_measuring'] ) {
+			return;
+		}
+		$found = array();
+		$look  = static function ( $where, $values ) use ( &$found, &$look ) {
+			foreach ( (array) $values as $key => $value ) {
+				if ( is_array( $value ) ) {
+					$look( $where . '.' . $key, $value );
+					continue;
+				}
+				if ( preg_match( '/wge_measure|_wpnonce|wge_frame/', (string) $key . '=' . (string) $value ) ) {
+					$found[] = $where . '.' . $key;
+				}
+			}
+		};
+		$look( 'GET', $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$look( 'REQUEST', $_REQUEST ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$look( 'COOKIE', $_COOKIE );
+		$look( 'SERVER', $_SERVER );
+		if ( array() !== $found ) {
+			echo '<p class="wge-test-server-args">' . esc_html( implode( ' ', $found ) ) . '</p>';
+		}
+		if ( $GLOBALS['wge_test_user_before_init'] > 0 ) {
+			echo '<p class="wge-test-early-user">' . (int) $GLOBALS['wge_test_user_before_init'] . '</p>';
+		}
+		$missing = array();
+		foreach ( array( 'DONOTCACHEPAGE', 'DONOTCACHEOBJECT', 'DONOTCACHEDB', 'DONOTMINIFY', 'DONOTCDN' ) as $name ) {
+			if ( ! defined( $name ) ) {
+				$missing[] = $name;
+			}
+		}
+		if ( array() !== $missing ) {
+			echo '<p class="wge-test-cache-missing">' . esc_html( implode( ' ', $missing ) ) . '</p>';
+		}
+	},
+	90
+);
+
+// A site's script on a measured page (share buttons are often made so): links and words made from the
+// page's own address, and from the frame's address as the export screen gave it (window.frameElement,
+// which a script of the same origin can read): encoded once and four times, in base64, as words and as
+// an aria-label. None of the measuring's nonce may reach the export. (Out of the page's flow, so that
+// the words, longer or shorter with the address, move nothing else of the page.)
+add_action(
+	'wp_footer',
+	static function () {
+		if ( ! $GLOBALS['wge_test_measuring'] ) {
+			return;
+		}
+		?>
+<div class="wge-test-js" id="wge-test-js" style="position:absolute;top:0;left:0;width:200px;height:20px;overflow:hidden;font-size:4px"><script>
+(function () {
+  var box = document.getElementById('wge-test-js');
+  var add = function (href, words, label) {
+    var a = document.createElement('a');
+    a.href = href;
+    a.textContent = words;
+    if (label) a.setAttribute('aria-label', label);
+    box.appendChild(a);
+  };
+  var copies = function (name, address) {
+    var e4 = address;
+    for (var i = 0; i < 4; i++) e4 = encodeURIComponent(e4);
+    add('https://share.example.com/?u=' + encodeURIComponent(address), name + '-share-1');
+    add('https://share.example.com/?u=' + e4, name + '-share-4');
+    add('https://share.example.com/?b=' + btoa(address), name + '-share-b64', 'Share ' + address);
+    var p = document.createElement('p');
+    p.textContent = name + '-words ' + address + ' ' + btoa(address);
+    box.appendChild(p);
+  };
+  copies('here', location.href);
+  var frame = null;
+  try { frame = window.frameElement; } catch (e) { frame = null; }
+  if (frame) copies('frame', frame.getAttribute('src') || '');
+})();
+</script></div>
+		<?php
+	},
+	95
 );
 add_filter(
 	'wge_exporter_marks',
@@ -76,16 +195,16 @@ add_action(
 	100
 );
 
-// A plugin or theme that keeps the address it was asked for before the migration plugin takes the
-// measuring's arguments out (read on init before it, as a cache or share plugin may), and writes links
-// with it whoever is signed in: only the export screen's second line (admin.js, clean()) can take them
-// out. The address itself, a share link with it encoded once and twice, a link of this site with
-// arguments named like nonces, the log-in page and an admin page.
+// A plugin or theme that keeps the address it was asked for on init before the migration plugin (as a
+// cache or share plugin may), and writes links with it whoever is signed in, on a measured page: the
+// address itself, a share link with it encoded once and twice, a link of this site with arguments named
+// like nonces, the log-in page and an admin page. The screen's second line (admin.js, clean()) takes out
+// what is left of them.
 $GLOBALS['wge_test_early_here'] = '';
 add_action(
 	'init',
 	static function () {
-		if ( isset( $_GET['wge_measure'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( $GLOBALS['wge_test_measuring'] ) {
 			$GLOBALS['wge_test_early_here'] = home_url( add_query_arg( null, null ) );
 		}
 	},
@@ -143,6 +262,22 @@ add_action(
 		if ( 'break' === $do ) {
 			update_option( 'wge_test_break_wxr', ! empty( $_POST['on'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
 			wp_send_json( array( 'ok' => true ) );
+		}
+		if ( 'dropcookie' === $do ) {
+			update_option( 'wge_test_drop_frame_cookie', ! empty( $_POST['on'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			wp_send_json( array( 'ok' => true ) );
+		}
+		// A file put in the current user's job as the job never writes one (no first line, in the clear):
+		// the download must refuse the job rather than leave it out of the zip.
+		if ( 'plant' === $do ) {
+			$planted = array();
+			foreach ( WGE_Exporter_Job::all() as $job ) {
+				if ( (int) $job['user'] === get_current_user_id() && isset( $job['dir'] ) && is_dir( $job['dir'] . '/content' ) ) {
+					file_put_contents( $job['dir'] . '/content/wxr-099.xml.php', '<rss>planted</rss>' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+					$planted[] = basename( $job['dir'] );
+				}
+			}
+			wp_send_json( array( 'planted' => $planted ) );
 		}
 		$dirs = glob( $base . '/wge-export-*', GLOB_ONLYDIR );
 		if ( 'jobs' === $do ) {

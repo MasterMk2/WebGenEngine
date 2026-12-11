@@ -1,10 +1,10 @@
 # WordPress の主要プラグインのデータの移し方（Contact Form 7・ACF）v0
 
-- 状態: 設計だけ。コードは変えていない。試作もしていない（§8）。§7 の 12 項目は 2026-12-11 に持ち主が決めた（§7.1。6 と 7 は推奨と違う）
+- 状態: 設計。D2a（Contact Form 7 のフォームの核 `cf7-core.mjs`）と D3a（ACF のデータの核 `acf-core.mjs`）は 2026-12-11 に実装した（§2.9・§9）。ほかはまだ作っていない（§8）。W4 は持ち主の決定（§7.1 の 6）で作らない。§7 の 12 項目は 2026-12-11 に持ち主が決めた（§7.1。6 と 7 は推奨と違う）
 - 範囲: classic-theme-import.md §7 の **D2**（Contact Form 7 → WGE のフォーム）と **D3**（ACF → データの種類）。Yoast（D1）と分けた WXR の対応表（D0）は wp-import.md §12 で入っている
 - 元にした要件: 要件 §1 の 3（主要プラグインのデータ：カスタムフィールド・フォーム定義）、§4 の表（主要プラグインのデータ移行は必須。お問い合わせフォームは初期版）、§3.5（変換できなかった箇所は必ず一覧で報告）、R2・R6
 - 元にした決定
-  - classic-theme-import.md §1.5（持ち主の決定 §8.2 の 6）：Contact Form 7 と ACF は、移行用プラグインの書き出し（`plugins/cf7.json`・`plugins/acf.json`）だけで扱う。WGE は PHP の直列化を読まない
+  - classic-theme-import.md §1.5（持ち主の決定 §8.2 の 6）：Contact Form 7 と ACF は、移行用プラグインの書き出し（`plugins/cf7.json`・`plugins/acf.json`）だけで扱う。WGE は PHP の直列化を読まない（ACF の値については、§7.1 の 6 で変えた）
   - 同 §1.4.2（§8.2 の 4）：書き出しは WordPress の標準と同じく個人情報も入れる。Contact Form 7 の通知の宛先・差出人も入る。WGE はメールアドレスを取り込まない
   - rules.md（フォームのルール。ルールは宛先を持たない・送った人への控えは作らない §3.2）、mail.md §4（通知は 1 時間 10 通、既定は中身を載せない）、forms.md（欄の種類・公開の決まり）、data.md（データの種類の宣言・1 件）、wp-import.md（下書きだけ・報告・2 回入れても重ならない）
 - 関係する実装: `packages/editor/wp-export-core.mjs`（P0。書き出しの形と検査）、見本 `packages/source/fixtures/wp-export/plugins/`、移行用プラグイン（PR #138、ブランチ `feat/wp-exporter-20261211`）の `class-wge-exporter-plugins.php`・`class-wge-exporter-content.php`
@@ -17,10 +17,10 @@
 3. **宛先は勝手に写さない。** 決まったアドレスだけを候補として画面に出し、管理者がチェックしたものを通知の宛先に追加する。WGE の宛先はサイトで 1 つなので、足した宛先はほかのフォームの通知も受ける。送った人の入力で決まる宛先は、候補にも出さない。WGE にはルールの宛先も控えのメールも無いので、閲覧者が WGE に任意のアドレスへ送らせる道はできない（§2.6。判断 2）
 4. **件名と本文の欄は、フォームごとのルールにする。** 件名に送信内容は入らないので、固定の文だけを残す。控えのメール（mail_2）・フォームごとのメッセージは移さず、報告する（§2.6・§2.7。判断 3・4）
 5. **ACF の芯の食い違い**：ACF は「投稿に付く項目」、WGE のデータの種類は「独立の一覧」。そこで、独自の投稿タイプ（CPT）に付くグループはデータの種類にし、CPT の件をデータの 1 件の下書きにする。記事・固定ページに付く値は、データの種類にはしない（§3.1。判断 7・8）
-6. **ACF の値は WXR の postmeta にしか無い。** チェックボックス・複数選択・関連・リンクなどは PHP の直列化で入っている。決定（直列化を読まない）を守るため、移行用プラグインに値を JSON で書かせる案を推奨する（§3.3。判断 6）
+6. **ACF の値は WXR の postmeta にしか無い。** チェックボックス・複数選択・関連・リンクなどは PHP の直列化で入っている。v0 では、決定（直列化を読まない）を守るため、移行用プラグインに値を JSON で書かせる案を推奨した（§3.3。判断 6）。持ち主の決定（§7.1 の 6）で、サーバー（D3b）が `unserialize()` を使わない小さな読み手で postmeta を読むことにした（§9.6）
 7. **データの種類の入力形式は 7 つだけ**（文字・複数行・選択肢・画像・URL・整数・参照）。真偽・日付・複数選択・入れ子は近い形式に寄せるか、移さない（§3.4。判断 9・10）
 8. **作るものは下書き。** ページ・記事・データの件は下書き。データの種類の宣言（`types.json`）には下書きが無いので、事前チェックで中身を見せてから保存する（§4）
-9. **実装は 7 本に分ける**：W4（プラグインの追加）・D2a・D2b・D3a・D3b と、画面の D2c・D3c（E3a のあと）。手元の Docker の WordPress で通しの試験をする（§6）
+9. **実装は 6 本に分ける**：D2a・D2b・D3a・D3b と、画面の D2c・D3c（E3a のあと）。v0 の W4（プラグインの追加）は、持ち主の決定（§7.1 の 6）で作らない。手元の Docker の WordPress で通しの試験をする（§6）
 
 ## 1. 前提
 
@@ -172,6 +172,9 @@ zip（ブラウザ）── checkExport ── plugins/cf7.json
 | `cf7-messages` | メッセージを変えていた |
 | `cf7-members` | `subscribers_only`（ログインした人だけ）だった |
 | `cf7-unread` | フォームが大きすぎて変換しなかった（§5） |
+| `cf7-option` | オプションが効かなくなる（`maxlength`・`invert`・`free_text`・必須の複数のチェック。§2.9 で足した） |
+| `cf7-literal` | Contact Form 7 でも欄になっていなかったタグを、文字のまま移した（§2.9 で足した） |
+| `cf7-cut` | 見出し・文を上限で切った（§2.9 で足した） |
 
 ### 2.5 本文の中のフォームを置き換える（WpContent）
 
@@ -255,6 +258,73 @@ Contact Form 7 の Mail の項目は `recipient`・`sender`・`subject`・`body`
 - 1 ページに 6 つ以上・同じ名前が 2 つ → §2.5
 - 送信ボタンが無い → `Submit`（「送信」）を最後に足して報告
 - 送り先が作れない置き方（公開サイトのアドレスが無い。forms.md §3.1）→ 「この設定では、フォームは「いまは送れません」と表示されます」
+
+### 2.9 D2a の実装（2026-12-11）
+
+- 実装：`packages/editor/cf7-core.mjs`（DOM なし）。試験：`packages/editor/cf7-core.test.mjs`。合成の見本：`packages/source/fixtures/cf7/forms.json`（`cf7.json` と同じ形で P0 の検査を通る。実在のサイトのフォームは写していない。アドレスは example.com の下だけ）
+- P0 の見本 `fixtures/wp-export/plugins/cf7.json` は変えていない（目録の大きさと sha256、`wp-export-core.test.mjs` が縛っている）。合成の見本は `fixtures/` の直下に置かない（直下の `*.json` は `run-fixtures.mjs` がソース形式の共通テストデータとして読む）
+- 持ち主の決定（§7.1 の 1〜4）をそのまま入れた：欄の種類は 6 種類に寄せて報告、宛先は決まったアドレスだけを候補にして既定はチェックなし、件名と本文の欄はルールの案（件名に固定の文が残るときだけ既定でチェック）、メッセージと控えのメールは報告だけ
+
+**D2b（サーバー）・D2c（画面）に渡すもの**
+
+- `convertCf7(cf7, { schema })` → `{ ok: true, forms, skipped, recipients }`（形が違えば `{ ok: false, code, why }`）
+  - `forms`：フォームごと（200 個まで）に `id`・`hash`・`title`・`name`・`source`（作れなければ `null`）・`fields`（`name`・`type`・`label`・`required`・`tag`（元のタグの種類）・`from`（元の名前））・`report`・`rule`（`{ rule, checked }` か `null`）・`recipients`・`mail2`（`{ subject, body }` か `null`）・`sentOk`（`mail_sent_ok` の文）・`members`（`subscribers_only`）
+  - `skipped`：201 個目からのフォームの `id` と `title`
+  - `recipients`：全部のフォームの候補を 1 つずつ（大文字小文字だけの違いは同じ）。`{ kind: 'address' | 'admin', address, forms: [元の id], checked: false }`。`admin`（`[_site_admin_email]`）はアドレスが無く、管理者が入力する
+- `toImport(result)` → `[{ id, hash, title, name, source }]`。**サーバーへ送るのはこれだけ**（§2.1 の `forms`）。宛先・メールの設定・報告は入らない（試験で確かめた）
+  - `source`：`Form` 1 つ（先頭にコメント無し）。UTF-8 で 64 KB まで。パースすると同じ文字列に戻る。中は `Field`・`Submit`・`Text` だけ、欄 30 個まで、送信ボタンあり、欄の名前は重ならない
+  - `name`：核が決めた名前。同じ `cf7.json` の中では重ならない（`contact`・`contact-2`…）。サイトの中の重なりはサーバーが直す（§2.5）
+  - `hash`：16 進 7〜40 文字のときだけ。合わないときは `null`（判断を待つこと 1）
+  - `title`：`cf7.json` の題名（制御文字を外したもの）。§2.5 の探す順の 3 つ目に使う
+- 報告の 1 件：`{ code, text, tag, name, field, strong?, label? }`。`text` は画面にそのまま出せる文（wording.md の言葉で、句点で終わる。§2.2 の表の文は案で、言葉はこちらに揃えた：「確かめる」→「確認」など）。`strong` は目立つ注意（必須のファイルの欄・ログインした人だけのフォーム）。`label` は一緒に外した見出し（下の 8）
+- ルールの案：`rule.on.form` と `rule.id`（`wp-<名前>`）は核の名前。D2c は、インポートのあとサーバーが決めた名前（§2.5 の報告の `forms`）に `on.form` を差し替え、今のルールの id と重なれば `-2`… にしてから `POST /api/rules` する。案はどれも `checkRules`（rules-core.mjs）を通る
+- 画面に出す文の定数：`RECIPIENT_NOTE`（§2.6 の案のまま）・`ADMIN_NOTE`。「送り先が作れない置き方」（§2.8 の最後）は画面が ping で知るので、核は出さない
+
+**決めたこと（§2.2〜§2.8 に無かった細部）**
+
+1. **何をタグとみなすか。** Contact Form 7 は、登録された種類だけをタグとして読む（`tag_regex()`）。核は、6.2.6 の本体と Really Simple CAPTCHA の種類に加えて、英小文字で始まる名前（`[a-z][a-z0-9_-]*`）の `[名前 …]` を「知らないタグ」として読む。`[Note]`・`[必須]`・`[1]` は文字のまま
+2. **タグの中身は最初の `]` まで**（Contact Form 7 と同じ）。ただし中身に `[` があればタグとして読まない。前から 1 回で読むため（許すと、`[a ` を並べた入力で 3.4 秒かかった）。Contact Form 7 と違うのは、引用符の値に `[` を書いたタグだけ
+3. **名前の要るタグ**（`text` など）で、名前が無い・Contact Form 7 が受けない名前（数字で始まるなど）のものは、Contact Form 7 と同じく文字のまま出す（`cf7-literal`）。オプションの形が `parse_atts()` に合わないものも同じ
+4. **囲む形**は、タグの直後から次の `[` までの後ろが `[/種類]` のときだけ（`tag_regex()` の `([^[]*?)\[\/\2\]`）。欄を囲む `[group]…[/group]` は囲む形にならないので、開きと閉じのタグだけを外し、中身は残る。知らないタグが囲んだ文も残す
+5. **見出し**は §2.3 の順に、選択の `first_as_label` の最初の値を 3 の前に足した。同意の欄は「囲んだ文、無ければ最初の値（acceptance.php）、`<label>` の文、前の文、同じ段落の後ろの文」。後ろの文は古い書き方（`[acceptance x] 同意します`）のため
+6. **必須の印**として外すもの（必須の欄だけ。末尾から）：「（必須）」「(必須)」「(required)」（大文字小文字を問わない）「*」「＊」「※」「【必須】」「[必須]」「［必須］」「※必須」と、空白のあとの「必須」（`<span>必須</span>` の飾り）
+7. 複数のチェックで欄が 30 個を超えるときは、**後ろのものから**選択の欄にする。それでも超える分は 31 個目から外して報告する
+8. ファイル・クイズ・CAPTCHA の入力欄・支払いの欄は、**前の文（見出し）も一緒に外す**（報告の `label` に残す）。残すと、外した欄の見出しだけがページに残るため
+9. **名前**：§2.3 の直し方に、ハイフンの連なりを 1 つにし、32 文字で切った末尾のハイフンを落とすことを足した（ソースの `ident` に通すため）。フォームの名前は、数字で始まるとき `f-` ではなく `contact-` を前に付ける。日本語の題名のスラッグは百分率の符号で入るので、ほどいてから直す（見本の「旧形式-2」は `contact-2`）
+10. **宛先の候補**は、`[` も `]` も含まず、`名前 <アドレス>` をほどいたものが `validAddress`（inquiries-core.mjs。サーバーの `Mail::validAddress` と同じ）に通るものだけ。全角の英字は半角に読まない。`_` で始まらないタグはすべて入力の扱い（フォームに今無い欄の名前でも、`[your-name]@example.com` のように混ざっていても）。パイプのある欄のタグ（`_raw_` も）は振り分けの扱い。どちらも候補にせず、振り分けの右側（アドレス）は報告の文にも出さない。控えのメール（`mail_2`）の宛先は読まない
+11. `demo_mode`・`skip_mail` が on のフォームは、ルールの案も宛先の候補も作らない（WordPress でメールを送っていなかったため）。`mail.active` が `false` のときも同じ。`active` が無いときは有効とみなす。欄が 1 つも無いフォームにも案を作らない
+12. ルールの案で、本文に欄が 1 つも出ないときは `fields: []`（本文に欄を載せない）
+13. **メッセージ**は、既定の文から変えたかを見分けない（既定の文は言語と版で違い、確かめていない）。メッセージを持つフォームはいつも `cf7-messages` を出し、`mail_sent_ok` の文を `sentOk` に入れる
+14. 上限（§5）に足したもの：メールの設定の 1 つの文字列 65,536 文字（超えたらメールの設定を読まず報告）、宛先は To・Cc・Bcc で 100 件、送信ボタンの文 100 文字、画面に渡す控えのメールとメッセージの文 2,000 文字
+15. 文字の扱い：HTML の実体参照をほどいてから、制御文字（タブと改行を除く）を外し、対でないサロゲートを U+FFFD にする（`&#13;` が単独の CR になってパースで断られる、`&#1;` が残る、のを防ぐ）。`<script>`・`<style>` などは中身ごと読まない。リンクはソースの `url` に合うものだけ（`javascript:` などは文字だけ）
+
+**確かめたこと（2026-12-11、Windows の Node 22.19.0）**
+
+- `node --test packages/editor/cf7-core.test.mjs`：20 件すべて通過
+  - P0 の見本から、§2.3 のソースの案と 1 字も違わないソースができる。ルールの案は件名「フォーム「お問い合わせ」の送信」で既定はチェックなし、候補は管理者の 1 つだけ
+  - 合成の見本 4 つ（中核のタグを全部・旧形式・見出しの無い形・囲む形と知らないタグ）。どれも P0 の `readFile` を通る。作ったソースは、パースして同じ文字列に戻り、`Form` 1 つで、公開の決まり（`Forms::publishProblem` を試験の中で数え直した）に当たるものは報告している
+  - 宛先の分け方（決まったアドレス・管理者・入力のタグ・パイプ・特別なタグ・形の違うもの・混ざった形・全角）。振り分けのアドレスが、ソースにもサーバーへ送るものにも入らない
+  - ルールの案が `checkRules`・`checkRefs`（rules-core.mjs）を通る
+  - 上限（フォーム 200 個・65,536 文字・タグ 200 個・欄 30 個・選択肢・見出し・文・合計 10,000 文字）、`__proto__`・`constructor`・`toString` の名前（`Object.prototype` に何も足されない）、制御文字・単独のサロゲート、前から 1 回で読むこと（約 65,000 文字の 14 通りの入力が、手元ではどれも 20 ms 以内。試験の上限は 300 ms）
+  - 報告の文がすべて句点で終わり、wording.md で替えた言葉（足す・外す・確かめる・中身など）を使っていない
+- 壊した複製 13 通り（1 か所だけ変えた写しを試験の隣に置いて `WGE_CF7_CORE` で読ませ、回したあと消した）が、どれも落ちる（落ちた件数）：パイプの欄を候補にする（3）、フォームに無い名前のタグを候補にする（1）、パイプの右側を選択肢にする（3）、文の空白を整えない（5）、名前のハイフンの連なりを残す（1）、欄 30 個の上限を外す（1）、複数のチェックを選択にしない（1）、実体参照を制御文字の除去のあとで読む（1）、ルールの案をいつもチェックする（2）、`[[x]]` を読まない（2）、タグの中身に `[` を許す（1。3.4 秒）、HTML のタグの中身に `<` を許す（1。750 ms）、名前の重なりを直さない（1）。最後の前の 2 つは、はじめ時間の試験が甘くて落ちなかったので、入力を足し、上限を 300 ms にした
+- `node --test packages/editor/*.test.mjs`：825 件すべて通過。`node packages/source/js/run-fixtures.mjs`：753 件通過（ソース形式は変えていない）。PHP の試験は回していない（PHP は変えていない）
+- Contact Form 7 の読み方は、2026-12-11 に公式のソース（GitHub の trunk）で確かめた：`form-tags-manager.php`（`tag_regex()`・`scan_callback()`・`parse_atts()`）、`form-tag.php`（`get_maxlength_option()`・`get_autocomplete_option()`）、`formatting.php`（`wpcf7_get_unicode_whitespaces()`）、`validation-functions.php`（`wpcf7_is_name()`）、`pipe.php`、`modules/checkbox.php`（`radio` に `*` は無く、ラジオはいつも必須）、`modules/acceptance.php`（文は囲んだ文か最初の値）、`modules/select.php`（`first_as_label`）、`modules/text.php`（`placeholder`・`watermark`）、`mail.php`・`mail-tag.php`（メールのタグ・`_raw_`・`_format_`）、`contact-form.php`（`additional_setting()`・`is_true()`：値は `on`・`true`・`1` だけ）
+
+**確かめていないこと**
+
+- 実物の書き出し（Contact Form 7 のある WordPress から移行用プラグインで書いた zip）。§6 の通しの試験で確かめる
+- サーバー（D2b）と画面（D2c）。作ったのは核だけ
+- Contact Form 7 の版による違い。読んだのは trunk で、古い書き方（`<p>`・`<br />`・「(必須)」・`watermark`・`40/100`）は見本に手で書いたもの
+- 1 つ目のメールの `active` が Contact Form 7 で使われるか（`false` なら案を作らない扱いにした）
+- 条件つきの表示（`[group]`）以外の、第三者のプラグインのタグ（ステップ・繰り返しなど）が実際にどう書かれるか。どれも「知らないタグ」として外して報告する
+- 本物のブラウザでの動き（核は DOM を使わない。Node だけで試した）
+
+**持ち主の判断を待つこと**
+
+1. `hash` が 16 進 7〜40 文字でないフォーム（壊れた書き出し・古い版）を `hash: null` で送ってよいか。今の §5 の表では、サーバーは `hash` を 16 進 7〜40 文字と決めている。案は「`null` も受け、hash では探さない」（`id` と題名で探せる）。D2b で決める
+2. 見出しから外す「必須」の印の一覧（決めたことの 6）。空白のあとの「必須」も外すので、必須の欄の見出しが「〇〇 必須」で終わると「必須」が消える
+3. ファイル・クイズ・CAPTCHA の前の文を一緒に外すこと（決めたことの 8）。外した文は報告にだけ残る
 
 ## 3. D3 ACF → データの種類
 
@@ -499,6 +569,7 @@ P0（main）─┬─ D2a ── D2b ─┐
 - すぐ始められるもの：D2a・D3a（どちらも main の P0 の上で、node だけで試せる）。W4 は #138 が入ってから
 - D2 は W4 を待たない。D2 だけを先に出せる
 - 判断 6 が B なら W4 は要らず、D3b が WXR の postmeta の素の値を読む（読み方は §3.3 の「B を選んだとき」）
+- 持ち主の決定（§7.1 の 6）は C だったので、W4 は作らない。D3b は D3a だけを待ち、値は小さな直列化の読み手で postmeta から読む（§9.6）。上の図と表の W4 は v0 の案として残す
 
 **試験の方針**
 
@@ -575,7 +646,7 @@ P0（main）─┬─ D2a ── D2b ─┐
 
 ### 8.2 確かめていないこと
 
-- 試作は作っていない（核の読み手も、サーバーの置き換えも）。§2.3 のソースの見本は、手で書いた案
+- D2a の核は作った（§2.9。確かめていないことも §2.9）。サーバーの置き換え（D2b）・画面（D2c）・D3 は作っていない。§2.3 のソースの案は、核が P0 の見本から作るソースと同じ（試験で確かめた）
 - 実物の書き出し（Contact Form 7 と ACF のデータを持つ WordPress から、プラグインで書いた zip）。D2a・D3a・W4 の試験で確かめる（§6）
 - Contact Form 7
   - 公式の文書（contactform7.com のタグの書き方・メールの設定・特別なメールタグ・設定の検査・追加設定・メッセージ）は 403 で読めなかった。§2 の事実はソース（trunk 6.2.6）による
@@ -624,3 +695,161 @@ ACF（M = `https://raw.githubusercontent.com/AdvancedCustomFields/acf/master/`�
 WordPress
 
 - W1 書き出し：https://raw.githubusercontent.com/WordPress/wordpress-develop/trunk/src/wp-admin/includes/export.php、https://developer.wordpress.org/reference/functions/register_post_type/
+
+## 9. D3a ACF のデータの核（2026-12-11）
+
+- 入れたもの：`packages/editor/acf-core.mjs`（DOM なし）、試験 `packages/editor/acf-core.test.mjs`、見本 `packages/source/fixtures/acf/`（`groups.json`・`summary.json`・`values.json`）。サーバー（D3b）と画面（D3c）はまだ
+- §7.1 の決定 6（C）により、§3.3 の A（`plugins/acf-values.json`）と §3.8（W4）は使わない。値は D3b が WXR の postmeta から読む（§9.6）。§3.3 の「B を選んだとき」の照らし方（フィールドキーで照らす、group の子は `親_子`）は、直列化で入る種類にも当てて使う
+- §7.1 の決定 7（B）により、§3.5 の「どの CPT を移すか」は §9.3 に置き換える。§3.4・§3.5 の名前の作り方は §9.4 に置き換える
+
+### 9.1 核の形
+
+| 関数 | 中身 |
+|---|---|
+| `planOf(acf, summaries, opts)` | 計画：`candidates`（候補と注意の印）、`types`（作る・使うデータの種類、項目ごとの spec と `use`、宣言）、`posts`（記事・固定ページの表の項目）、`report` |
+| `declarationOf(plan, existing)` | 保存する `types.json`（今の宣言の後ろに、新しい種類を足したもの） |
+| `importData(plan)` | `POST /api/import` の `data`（§9.6） |
+| `convertValue(spec, raw, ctx)` | WordPress の値 1 つ（直列化を読んだあと）を項目の値に。`{ value, notes }` |
+| `mergeSummaries(lists)` | WXR のファイルごとの要約（§9.5）を 1 つに |
+| `readGroups`・`destinationsOf`・`personalMarks`・`markWords`・`htmlToText`・`NOTE_WORDS` | 中で使うもの（画面と試験も使う） |
+
+- 画面の選択は `opts.choices`（`types`・`fields`・`kinds`・`table`）に入れて、`planOf` をもう一度呼ぶ。核は状態を持たない。項目を名指す鍵は `choiceKey`（ACF のフィールドキー、`body`・`image`、`tax:<タクソノミー>`）
+- 入力は信じない。上限（`LIMITS`）：グループ 200、1 グループのフィールド 500（入れ子と `layouts` の中も数える）、入れ子 16、選択肢 1,000、表示の条件 50 組 × 20、要約の投稿タイプ 200・メタの鍵 500・ターム 500、1 つの値 100,000 字、1 つの値の項目 200 個。超えたものは読まずに報告する
+- 読んだ名前は自分の鍵でだけ引き（`__proto__`・`constructor` もただの名前）、ふつうのオブジェクトの鍵にしない。選択肢は `[[値, ラベル]]` の組で持つ。`choices`・`layouts` は配列でもオブジェクトでも読む（配列の選択肢は添字が値）
+
+### 9.2 グループの行き先（§3.2 の細部）
+
+- AND の組の中：`post_type ==` があればその種類（違う種類が 2 つなら行き先なし）。無ければ、記事の条件（`post_category`・`post_format`・`post_taxonomy`・`post_template`）だけなら記事、固定ページの条件（`page_template`・`page_type`・`page_parent`・`page`）だけなら固定ページ、両方か、どちらも無ければ決めない
+- `post_status`・`current_user`・`current_user_role` は表示を絞るだけなので、行き先に使わない（値は件にある）
+- `post == <id>` は、その id の投稿タイプが分かるとき（`opts.posts`）だけ使う。分からなければ決めない
+- 知らない `param`（ほかのプラグインの条件）と知らない演算子は、条件として使わずに報告する。`post_type` が決まっていれば、そこに移す
+- `post_type == attachment` と、ほかの道で扱う種類（§9.3）を名指す組は、移さない（`acf-elsewhere`）
+- 無効のグループ（`active: false`）は移さずに報告する（`acf-inactive`）
+
+### 9.3 候補と注意の印（決定 7）
+
+- 候補：要約（§9.5）にあるすべての投稿タイプ。ただし次は候補にせず、理由つきで報告する（`acf-not-candidate`、info）
+  - ほかの道で扱う種類：`post`・`page`（記事・固定ページ）、`attachment`、`nav_menu_item`、`wp_block`、`wpcf7_contact_form`（D2）
+  - WordPress の内部のデータ：`WpImport::THEME` と同じ 11 種類
+  - ACF の設定：`acf-field-group`・`acf-field`・`acf-post-type`・`acf-taxonomy`・`acf-ui-options-page`
+- 注意の印（`marks`）
+  - `personal-name`：投稿タイプのスラッグとラベルを英数字の語に分け（`_`・`-`・空白で）、語が `order`・`member`・`customer`・`subscription`・`payment`・`booking`・`reservation`・`inquiry`・`contact`・`feedback`・`flamingo` などに当たる（複数形も）。部分一致はしない（`border` は `order` ではない）。日本語のラベルは「注文」「会員」「顧客」「予約」「問い合わせ」などを含むか
+  - `personal-field`：その種類に付く ACF のフィールド（種類が `email`・`google_map`、名前とラベルの語が `email`・`mail`・`tel`・`phone`・`fax`・`address`・`zip`・`postcode` など、ラベルが「メール」「電話」「住所」「郵便番号」などを含む）と、要約のメタの鍵（先頭の `_` を除いて同じ照らし方。WooCommerce の注文の `_billing_email` など）
+  - 印のある候補は既定で選ばない。報告（`acf-personal-name`・`acf-personal-field`、warn）に、当たった語と項目（5 つまで）を書く
+  - 印の無い候補は既定で選ぶ（§9.10 の 1）
+- 語の一覧は `acf-core.mjs` の `PERSONAL_NAMES`・`PERSONAL_FIELDS`。誤検知（店舗の住所・電話、スタッフ紹介の `team_member`）は、印が付いても画面で選べるので、取りこぼしより害が小さいと見た
+
+### 9.4 項目の作り方（§3.4・§3.5 からの変更と細部）
+
+- **名前**：`types-core.mjs` の `idFromName`・`uniqueId`（データの種類の画面と同じ作り方）。§3.4 の `f_`・`_2` は使わない
+  - 項目：ACF の postmeta の鍵（group の子は `親_子`）から。英字が無ければラベル、それも無ければ `field`。重なれば `price2`。`title`・`body`・`image` は予約
+  - 種類：投稿タイプのスラッグから（`-`・`_` を除く）。無ければラベル、それも無ければ `type`。今の宣言とプラグインの型の id を避ける（`product2`）
+- **今の宣言に同じ id の種類があるとき**：その id か、`uniqueId` がそこから作る id（`product2`…）の種類のうち、作る項目を受けられる（同じ名前と入力形式、選択肢を含む、`max` が足りる、`ref` の先が同じ）最初のものを使い、宣言に足さない（`kept`、info）。項目が同じなら、もう一度インポートしても種類は増えない（§4 の 3）。受けられる種類が無ければ別の id で作る（`acf-same-id`、warn）。前のインポートのあとに値が長くなった、ACF の選択肢が増えたときも別に作る（§9.9・§9.10 の 3）
+- **並び**：タイトル（`text`・500・必須）、本文（`longtext`・5,000。要約で本文のある件が 0 なら作らない）、アイキャッチ画像（同じく 0 なら作らない）、グループの `menu_order` 順のフィールド、要約のタクソノミー
+- **30 個**：先頭から 30 個を使い、残りは選ばない（`acf-too-many`）。画面で選び直す。タイトルは外せない
+- **20 種類**：今の種類と合わせて 20 個を超える分は作らない（`acf-types-limit`）。そこを指す `post_object` は `text` になる
+- **入力形式**（§3.4 の表と違う所と細部）
+  - `text`・`email`・`color_picker`：`text`。`max` は要約の最長を 200〜500 にはめたもの。最長が 500 を超えれば `longtext`。要約が無ければ 500。**`max` はいつも書く**（書かないと既定の 200 になり、201 字以上の値が検査で落ちる）
+  - `number`・`range`：ACF の `step` が整数（空も）で、要約で全部の値が整数なら `int`。ほかは `text`（200）。要約が無いときも `text`（値を失わない側）
+  - `radio` で「その他」（`other_choice`）が有効なら `text`（選択肢に無い値もそのまま）
+  - 選択肢：ラベル（同じものは 1 つ）が 1〜50 個、どれも 40 字以内で空でなければ `choice`。ほかは `text`
+  - `true_false`：`choice`。`ui_on_text`・`ui_off_text` が両方あって違えばそれ、ほかは「はい」「いいえ」
+  - `post_object`・`page_link`（1 つ）：指せる投稿タイプが 1 つで、作る（または使う）データの種類で、自分の種類でなければ `ref`（data.md §9.1。自分の種類は指せない）。ほかは `text`（タイトル）
+  - ACF の `taxonomy` のフィールド：`text`（名前を「、」でつなぐ）。投稿タイプのタクソノミー（要約）は、ターム 1〜50 個、どの件も 1 つ以下、どれも 40 字以内なら `choice`
+  - 日付・日時・時刻・色：`text`（500）
+  - `repeater`・`flexible_content`・`clone`・`gallery`・`icon_picker` は warn、`password`・`user` は info で報告して移さない。`message`・`accordion`・`tab` は何もしない。知らない種類（ほかのプラグインのフィールド）は報告して移さない
+  - `instructions` は HTML を文字にして、1 行・200 字の `hint` に
+- **入力形式の切り替え**：項目ごとの `alternatives`（`text`↔`longtext`、`int`↔`text`、`choice`↔`text`、`ref`↔`text`）の中だけ、画面の `choices.kinds` で選べる
+- **カード**：使う項目の最初の画像（アイキャッチ、無ければ ACF の画像）を `card.image`
+- **一覧のアドレス**（決定 11）：ACF で作った投稿タイプは `has_archive`・`has_archive_slug` から（`known: true`）。要約に `archive` があればそれ。ほかは `/<スラッグ>/` の推測（`known: false`）。空いているかは D3b が見る
+- **記事・固定ページの表**（決定 8）：値はみな文字（1 行は `text` 500、複数行は `longtext`）。既定ではメール・URL・リンク・ファイル・画像を選ばない。画像は表に入れず、元のアドレスを画像の一覧に出す（だから画像の spec は選ばなくても送る）
+
+### 9.5 WXR の要約（D3b が返し、核が受ける）
+
+事前チェックの答えに、WXR のファイルごとの投稿タイプの要約を入れる。画面は `mergeSummaries` で 1 つにして `planOf` に渡す。見本は `fixtures/acf/summary.json`（ファイル 2 つ分）。
+
+```json
+[{ "type": "product", "count": 12, "label": "", "bodies": 10, "images": 3,
+   "metaKeys": ["price", "_price", "_billing_email"],
+   "taxonomies": [{ "taxonomy": "product_cat", "label": "", "terms": ["靴", "鞄"], "most": 1 }],
+   "fields": { "field_6750a1b2c3d4f": { "longest": 5, "notInt": 0 } },
+   "archive": "/product/" }]
+```
+
+- 数える件は、今の記事・ページと同じく、ゴミ箱・自動の下書き・版（`inherit`）を除く（wp-import.md §2.1）
+- `bodies`：本文が空でない件の数。`images`：`_thumbnail_id` のある件の数。分からなければ省く（核は「ある」とみなす）
+- `metaKeys`：その種類の件の postmeta の鍵の名前（`_` で始まるものも。値は入れない）。500 個・各 200 字まで
+- `taxonomies`：件の `category domain="…"` ごとに、タームの名前（500 個まで）と、1 件が持つタームの最多
+- `fields`：鍵 `K`（`_` で始まらない）のうち、同じ件の `_K` の値が `field_` で始まるものを、`_K` の値（フィールドキー）ごとに数える。`longest` は値の文字列（直列化を読む前）の長さ（コードポイント）の最長、`notInt` は空でない値のうち `^-?[0-9]+$` に合わないか ±1,000,000,000 を超えるものの数。計画が決まる前に数えられるよう、計画に関係なく数える
+- `label`・`archive`：サーバーに分かるときだけ（今の WXR からは分からない。W4 を作らないため）
+
+### 9.6 D3b（サーバー）への引き継ぎ：値の読み方
+
+`importData(plan)` を `POST /api/import` の `data` として受ける（事前チェックでは §3.7 のとおり、宣言の案 `declarationOf(plan, 今の宣言)` も）。
+
+```json
+{ "v": 1,
+  "types": [{ "cpt": "product", "id": "product", "isNew": true, "archive": { "path": "/product/", "known": false },
+              "fields": [{ "name": "price", "label": "価格", "kind": "int", "how": "number", "from": "acf", "key": "field_…", "meta": "price" }] }],
+  "posts": ["記事の表の項目（名前の無い spec）"], "pages": ["固定ページの表の項目"] }
+```
+
+1. 件ごとに `wp:postmeta` を全部集めてから照らす（`_K` が `K` より後に来ることがある）
+2. `from: "acf"` の項目：鍵 `K`（`_` で始まらない）の値を、同じ件の `_K` の値がその項目の `key`（フィールドキー）に当たるときだけ読む。名前（`meta`）だけでは照らさない（§3.3）。どの項目の一覧で照らすかは件の種類で決まる（CPT は `types[].cpt`、`post`・`page` は `posts`・`pages`）
+3. 値の文字列は、WordPress の `get_post_meta` と同じく `is_serialized()` の規則で、直列化の形なら小さな読み手で読み、ほかは文字列のまま渡す。WordPress は保存のときに、直列化に見える文字列をもう一度直列化する（`maybe_serialize`）ので、利用者が打った `a:1:{…` は `s:…` として入っていて、読むと元の文字列に戻る。§3.3 の「`a:` で始まるかで決めない」の心配は、この規則なら当たらない。ただしこれは WordPress のソースの記憶による（D3b で `wp-includes/functions.php` を読んで確かめる）
+4. 読み手（決定 6）：PHP の `unserialize()` を使わない。読むのは `a`・`s`・`i`・`b`・`d`・`N` だけで、`O`・`C`・`E`・`r`・`R` とほかの形は断る。`s` の長さはバイトで数え、UTF-8 として正しくなければ断る。深さ 16、要素 10,000、1 つの値 100,000 バイト（§3.3）まで。読み終えて余りがあれば断る。断った値は空にし、注記 `unread`
+5. 読んだ配列は、鍵が 0 から順に続けば（`array_is_list`）リスト、ほかは鍵を文字列にしたオブジェクトとして直し方に渡す。`values.json` の `stored`（WXR の中の形）と `raw`（読んだ形）が見本（12 件）
+6. 直し方は `convertValue` と同じにする（`values.json` の 73 件を PHP でも回す。名前の付いた `spec` は、合成の見本で `shop` を選んだ計画の `importData` と同じで、`acf-core.test.mjs` が確かめている）
+   - `title` は `wp:title`、`body` は `content:encoded`、`thumbnail` は `_thumbnail_id`、`tax` はその件の `category domain="<taxonomy>"` の名前の一覧
+   - `ctx`：`posts`（id → タイトル・投稿タイプ・データになるならその名前 `key`）、`attachments`（id → `wp:attachment_url`）、`terms`（`term_id` → 名前）。添付やタームが別の WXR ファイルにあることがあるので、インポート 1 回の中でどう覚えるかを D3b で決める
+   - 文字：1 行は制御文字（改行・タブも）を空白にし、前後の空白を除き、`max` 字（コードポイント）で切る。複数行は `\r\n`・`\r` を `\n` にし、改行とタブのほかの制御文字を除く。孤立したサロゲートは除く（PHP では UTF-8 の誤りとして来ない）
+   - HTML（`wysiwyg`・本文）を文字に（`htmlToText`。描かない）：前から 1 回読む。`<p>`・`<div>`・`<h1>`〜`<h6>`・`<blockquote>`・`<pre>`・`<ul>`・`<ol>`・`<table>`・`<section>`・`<article>`・`<header>`・`<footer>`・`<figure>`・`<hr>`・`<dl>`・`<address>` は開きも閉じも空行、`<br>`・`<li>`・`<tr>`・`<dt>`・`<dd>`・`<figcaption>`・`<caption>` は開きだけ改行、ほかのタグは消す。`<script>`・`<style>` は閉じのタグ（英字の大文字小文字を問わない）まで消し、閉じが無ければ残りを全部消す。閉じない `<!--` も残りを消す。`>` の無い `<` から後は文字のまま。参照は `&amp;`・`&lt;`・`&gt;`・`&quot;`・`&apos;`・`&#39;`・`&nbsp;`（空白）と数の参照（0・サロゲート・範囲外は消す）だけ読み、ほかはそのまま。最後に空白とタブの続きを 1 つに、行の前後の空白を除き、3 つ以上の改行を 2 つに、前後を除く
+   - アドレスは `data-core.mjs`（`Data.php`）と同じ形と 2,000 字。整数は `^[-+]?[0-9]{1,10}$` で ±10 億。選択肢は `map` でラベルに直し、`values` に無ければ空。`ref` は件の名前が `data-<to>-<名前>` に収まる形のときだけ
+   - 注記（`notes`）：`cut`・`not-int`・`not-url`・`not-choice`・`missing`・`unread`・`as-is`・`image`（`url` つき）。文は `NOTE_WORDS`
+7. 1 件の値は `Data::checkEntry` を通す。合わない値は空にして、件と項目を報告する（§3.5）
+8. 記事・固定ページの表：`posts`・`pages` の項目の順に、値が空でないものを行にする（見出しは `label`）。`how: "image"` は表に入れず、元のアドレスを画像の一覧に出す
+9. `password`・`user` などの移さない種類は `importData` に入らない。入ってきても `convertValue` は読まない（`unread`）
+
+### 9.7 D3c（画面）への引き継ぎ
+
+- 事前チェックの答えの要約を `mergeSummaries` でまとめ、`planOf(acf.json, 要約, { existing, plugins, choices })` を呼ぶ
+- 区画「データの種類（ACF）」：`candidates`（`marks` は `markWords` の文を注意として出し、既定のチェックは `selected`）、`types[].fields`（`use` のチェックと、`alternatives` からの入力形式の選択）、`posts`（表に含める項目のチェック）、`report`（`level: "warn"` を目立たせる。`acf-not-candidate`・`acf-table` は info）
+- 選択は `choices` に入れて `planOf` を呼び直す。種類の選択を変えると、ほかの種類の `ref` も変わる（指す種類を作らないと `text`）
+- 保存は §4 の 3 の 1：`declarationOf(plan, 今の宣言)` を `POST /api/types`（`dryRun` のあと `expectedHash`）。同じ id の種類を使うとき（`kept`）は宣言を変えない
+
+### 9.8 確かめたこと（2026-12-11）
+
+- `node --test packages/editor/acf-core.test.mjs`：96 件通過
+  - 宣言の案は、`Data::fromDeclaration` の規則を、`types-core.mjs` の数（`KINDS`・`LIMITS`・`PLACES`・`TYPE_ID`・`FIELD_NAME`）を使って試験の中に書き写したもので確かめた。計画は、既定、店舗を選ぶ、全部を選んで項目と入力形式を変える、20 種類を超える、今の宣言とプラグインの型があるとき、日本語や `__proto__` の名前のとき。新しい種類は `mendType` で変わらない。写しそのものも、壊した宣言 8 通りを `Data.php` の `DataError` と同じ鍵で断り、プラグインの型の id を断ることを確かめた（`Data.php` に通したのは下の PHP の 1 回）
+  - `values.json` の 73 件（HTML を文字にする件 10 を含む）。直列化の形の 12 件は、試験の中の PHP の `serialize()` の写しで `raw` と照らした。直した値は `data-core.mjs` の `checkEntry` を通る
+  - P0 の見本の `acf.json` と、合成の見本（ACF の 36 種類すべて、group の中の group、`layouts` がオブジェクトの flexible_content、clone、表示の条件の組）。合成の見本は P0 の検査（`readFile`）を通る
+  - 壊した入力：`__proto__`・`constructor`・`toString` の選択肢と投稿タイプ、`choices`・`layouts` の配列とオブジェクト、形の違うフィールド、グループ 205 個、フィールド 501 個（`layouts` と repeater の中で数える）、入れ子 20、表示の条件 51 組、形の違う要約。`Object.prototype` は汚れない
+  - HTML を文字にする処理：`<` 20 万個などの悪い入力 5 通りが、どれも 1 秒以内
+  - 報告の文：句点で終わる、wording.md の変更前の言葉が無い、日本語と英字のあいだに空白がある
+- 壊した複製 20 通り（印のある候補も選ぶ、項目の上限を 31 に、自分を指す `ref`、`max` を書かない、鍵を `in` で見る、配列の選択肢の値をラベルに、script を飛ばさない、URL の形を見ない、入れ子の上限なし、ほかの道の種類も候補に、整数の範囲を見ない、名前の部分一致、1 行の値の制御文字を残す、今の種類を 20 に数えない、受けられない種類を使う、パスワードを移す、メタの鍵を見ない、`ref` の名前の形を見ない、前に作った `product2` を使わない、script の閉じを大文字小文字で区別する）で、どれも試験が落ちる。`ref` の名前の形の 1 通りは初めは落ちなかったので、`values.json` に件を足した。複製は `WGE_ACF_CORE` で読ませ、同じフォルダに一時に置き、終わったら削除して `git status` で残りが無いことを確かめた
+- `node --test packages/editor/*.test.mjs`（901 件）と `node packages/source/js/run-fixtures.mjs`（753 件）が通る（ほかを壊していない）
+- PHP：Docker の `php:8.3-apache`（PHP 8.3.36）で、本物の `Data::fromDeclaration` に、6 通りの計画（既定、店舗を選ぶ、全部を選んで項目と入力形式を変える、P0 の見本、日本語や `__proto__` の名前、別の `product` の種類がある今の宣言）の宣言を読ませた（どれも読めた）。`Data::checkEntry` に、`values.json` の種類の項目の値 67 件を 1 件ずつ通した（どれも通った）。最後に回したのは、今の核から使っていない読み取りを消す前のコミット（値と宣言は変わらない）。PHP の試験のファイルには入れていない（D3b で `test-wp-import.php` に入れる）
+
+### 9.9 確かめていないこと
+
+- 実物の ACF の書き出しと WXR（移行用プラグイン #138 の今の書き出しで、ACF の無料版のグループと値を持つ WordPress から）。§6 の手元の Docker の WordPress での通しの試験は D3b のあと
+- `acf.json` の `postTypes`・`taxonomies` の形（`post_type`・`labels.name`・`has_archive`・`has_archive_slug`・`taxonomy`）は ACF のソースの記憶による
+- ACF の値の保存の形（§8.2 のまま）。`number` の `step` が空のときにブラウザが整数しか受けないこと、`page_link` がアーカイブのアドレスを文字で持つこと、1 つの `taxonomy` が id の文字列で入ること
+- WordPress の `maybe_serialize` の二重の直列化（§9.6 の 3）
+- 注意の印の語の取りこぼし・誤検知の割合（実在のサイトでは試していない。合成の見本と語の試験だけ）
+- 上限いっぱいの `acf.json` での時間
+- サーバーの直列化の読み手と、値の直し方の PHP の写し（D3b）
+- もう一度インポートしたときの種類の使い回しの限り：値が前より長くなった（`max` が足りない）、ACF の選択肢が増えた、指す先の種類が別の id（`product2`）で作られていた（`ref` の先を、仮の id で比べる）ときは、今の種類を使わず別の id で作る（前の 2 つは試験で固定した）
+
+### 9.10 持ち主の判断を待つこと
+
+1. **印の無い候補を既定で選ぶか**（決定 7 の「すべて候補」）
+   - A. 選ぶ【今の実装】：利点：CPT UI などで作った種類（実績・スタッフ紹介など）も、そのまま移る。欠点：ほかのプラグインが中で使う種類（ページビルダーのテンプレートなど）も既定で選ばれ、要らないデータの種類ができる
+   - B. ACF のグループが付く種類と ACF で作った種類だけを既定で選ぶ（ほかは候補に出すが選ばない）：利点：要らない種類ができにくい。欠点：ACF を使わない CPT は手でチェックする
+2. **仕事の連絡先を持つ種類**（店舗の住所・電話、地図など）にも印が付き、既定で選ばれない（決定どおりに実装した）
+   - A. このまま【今の実装】：利点：取りこぼしが少ない。欠点：店舗一覧のような、個人情報でない種類もチェックの手間が 1 つ増える
+   - B. `google_map` と会社の連絡先らしい項目（ラベルに「店舗」「会社」を含むなど）は印から除く：利点：手間が減る。欠点：見分けの規則が増え、取りこぼしが出うる
+3. **もう一度インポートしたとき、前に作ったデータの種類が新しい項目を受けられない場合**（値が長くなった、選択肢が増えたなど。§9.4）
+   - A. 別の id の種類を新しく作り、warn で知らせる【今の実装】：利点：今の種類と、そこにあるデータを変えない。欠点：同じ投稿タイプの種類が 2 つでき、前のデータと新しいデータが分かれる
+   - B. 今の種類を使い、宣言の項目を広げる（`max` を上げる、選択肢を足す）：利点：種類が 1 つのまま。欠点：保存すると公開中のページが書き直される。広げられない変化（入力形式が変わった）は別に扱う
+   - C. 今の種類を使い、合わない値は空にして報告する：利点：宣言を変えない。欠点：値が欠ける

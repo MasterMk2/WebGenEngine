@@ -1261,20 +1261,27 @@ final class Api
         if ($problem !== null) {
             return $problem;
         }
-        if ($action === 'disable' && array_key_exists('copy', $input)) {
-            if ($input['copy'] !== true) {
-                return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        if ($action === 'disable' && array_key_exists('copy', $input) && $input['copy'] !== true) {
+            return self::reply(400, ['ok' => false, 'reason' => 'bad-request']);
+        }
+        // One change of which plugins are on at a time, judged with the folders as they are now, not as
+        // this request read them when it began (Plugins::locked, as adding one from the screen does; the
+        // review of 2026-12-11): a version added meanwhile is seen.
+        [$status, $answer] = $this->plugins->locked(function () use ($id, $action, $input): array {
+            $this->pluginsRead();
+            if ($action === 'disable' && array_key_exists('copy', $input)) {
+                return $this->copyPartsAndDisable($id);
             }
-            return $this->copyPartsAndDisable($id);
-        }
-        $refused = $action === 'enable'
-            ? $this->plugins->enable($id, $input['permissions'] ?? null, $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000))
-            : $this->plugins->disable($id);
-        if ($refused !== null) {
-            return self::reply($refused[0], $refused[1]);
-        }
-        $this->pluginsChanged();
-        return self::reply(200, ['ok' => true, 'plugins' => $this->pluginList()]);
+            $refused = $action === 'enable'
+                ? $this->plugins->enable($id, $input['permissions'] ?? null, $this->now !== null ? ($this->now)() : (int) floor(microtime(true) * 1000))
+                : $this->plugins->disable($id);
+            if ($refused !== null) {
+                return $refused;
+            }
+            $this->pluginsChanged();
+            return [200, ['ok' => true, 'plugins' => $this->pluginList()]];
+        });
+        return self::reply($status, $answer);
     }
 
     /**

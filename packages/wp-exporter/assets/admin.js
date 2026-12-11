@@ -69,20 +69,23 @@ async function post(fields) {
   return answer.data;
 }
 
-// What never leaves this screen in a measured page (the server already writes the page as a visitor sees
-// it and without the measuring's arguments; this is the second line):
-//   - the measuring's nonce, anywhere in an address, as it is or percent-encoded (a share link or a
-//     "log out and come back" link can carry the current address inside its own): the address is dropped;
+// What never leaves this screen in a measured page (the server sends the frame on to an address without
+// the nonce, and writes the page as a visitor sees it without the measuring's arguments; this is the
+// second line, for what a site's script still finds, such as the frame's own src in the screen):
+//   - the measuring's nonce, in any string of the page (its words, their parts, every attribute), as it
+//     is, percent-encoded any number of times, or in base64: an attribute is dropped, a word taken out;
 //   - in this site's addresses, the arguments named like a nonce (…nonce…, …security…) or the measuring's
-//     (wge_measure): taken out;
+//     (wge_measure, wge_frame): taken out;
 //   - this site's addresses of its admin screens and its log-in page: dropped.
-const DROP = /^wge_measure$|nonce|security/i;
+const DROP = /^wge_measure$|^wge_frame$|nonce|security/i;
 const ADMIN = new URL('./', config.ajax).pathname;
 const LOGIN = ADMIN.replace(/wp-admin\/$/, 'wp-login.php');
+const metaOf = Document.prototype.querySelector;
 
+/** A string percent-decoded again and again (8 times at most). */
 const decoded = (s) => {
   let out = s;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 8; i++) {
     try {
       const next = decodeURIComponent(out);
       if (next === out) break;
@@ -94,18 +97,49 @@ const decoded = (s) => {
   return out;
 };
 
-/** A measured page with what must not leave this screen (above) taken out of its addresses. */
+/** Whether a string carries the nonce: as it is, percent-decoded, or in a run of base64 (decoded too). */
+function carries(s, nonce, depth = 0) {
+  if (nonce === '' || typeof s !== 'string') return false;
+  for (const v of [s, decoded(s)]) {
+    if (v.includes(nonce)) return true;
+    if (depth >= 2) continue;
+    for (const m of v.matchAll(/[A-Za-z0-9+/_-]{16,}={0,2}/g)) {
+      const t = m[0].replace(/-/g, '+').replace(/_/g, '/');
+      let text;
+      try {
+        text = atob(t + '='.repeat((4 - (t.length % 4)) % 4));
+      } catch {
+        continue;
+      }
+      if (carries(text, nonce, depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
+/** Words without those that carry the nonce. */
+const without = (text, nonce) => text.split(/(\s+)/).filter((w) => !carries(w, nonce)).join('').replace(/\s{2,}/g, ' ').trim();
+
+/** A measured page with what must not leave this screen (above) taken out. */
 function clean(box, nonce) {
   const stack = [box.body];
   while (stack.length > 0) {
     const n = stack.pop();
+    if (typeof n.text === 'string' && carries(n.text, nonce)) {
+      n.text = without(n.text, nonce);
+      if (n.text === '') delete n.text;
+    }
+    if (Array.isArray(n.texts)) {
+      for (const t of n.texts) if (typeof t.text === 'string' && carries(t.text, nonce)) t.text = without(t.text, nonce);
+      n.texts = n.texts.filter((t) => t.text !== '');
+      if (n.texts.length === 0) delete n.texts;
+    }
+    for (const [name, value] of Object.entries(n.attrs ?? {})) {
+      if (carries(value, nonce)) delete n.attrs[name];
+    }
     for (const name of ['href', 'src']) {
       const value = n.attrs?.[name];
       if (typeof value !== 'string' || value.startsWith('#')) continue;
-      if (nonce !== '' && (value.includes(nonce) || decoded(value).includes(nonce))) {
-        delete n.attrs[name];
-        continue;
-      }
       let u;
       try {
         u = new URL(value);
@@ -180,6 +214,12 @@ function measureOne(target) {
       // Another origin, or a page that refuses to be framed: nothing can be read.
       if (doc === null) {
         done({ failed: 'frame-refused' });
+        return;
+      }
+      // A page the server did not write in measuring (a refusal, a page of the administrator's): not
+      // measured.
+      if (metaOf.call(doc, 'meta[name="wge-measure"]') === null) {
+        done({ failed: 'error' });
         return;
       }
       try {
