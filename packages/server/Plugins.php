@@ -230,6 +230,73 @@ final class Plugins
         $this->db->prepare('DELETE FROM plugin_state WHERE id = ?')->execute([$id]);
     }
 
+    /**
+     * Runs $change, a change of which plugins are on (turning one on or off, adding, updating or deleting
+     * one from the screen), one at a time: holding plugins-added/.lock, with the folders read again
+     * first, so that it judges what is there now, not what this request read when it began (the review
+     * of 2026-12-11). Without plugins-added/ there is no lock to take (no plugin was added from the
+     * screen, and a new one is always off): the folders are read again all the same.
+     *
+     * @param \Closure(): array{0: int, 1: array<string, mixed>} $change
+     * @param array{0: int, 1: array<string, mixed>} $cannot what is answered when the lock cannot be taken
+     * @return array{0: int, 1: array<string, mixed>}
+     */
+    public function locked(\Closure $change, array $cannot = [500, ['ok' => false, 'reason' => 'storage']]): array
+    {
+        $added = $this->added;
+        $lock = null;
+        if ($added !== null && is_dir($added) && !is_link($added)) {
+            $lock = @fopen($added . '/.lock', 'c');
+            if ($lock === false || !flock($lock, LOCK_EX)) {
+                return $cannot;
+            }
+        }
+        try {
+            $this->reread();
+            return $change();
+        } finally {
+            if ($lock !== null) {
+                flock($lock, LOCK_UN);
+                fclose($lock);
+            }
+        }
+    }
+
+    /**
+     * A plugin that is not on never comes on by itself (the review of 2026-12-11): what resolve() comes to
+     * with $approvals (and $instead, as there), and the ids of those not on in $now that would be on there,
+     * $except apart (the one an admin is adding). Each was approved and left off by a name another had
+     * (clash): its approval is to be forgotten, so it stays off until an admin turns it on again, seeing
+     * what it does. Without them, again, until none would.
+     *
+     * @param array<string, mixed> $now resolve() as it is
+     * @param array<string, list<string>> $approvals
+     * @param array<string, array<string, mixed>|null>|null $instead
+     * @return array{0: array<string, mixed>, 1: list<string>}
+     */
+    public function comingOn(array $now, array $approvals, ?array $instead = null, ?string $except = null): array
+    {
+        $wasOn = array_fill_keys(array_map('strval', array_column(array_filter($now['list'], static fn (array $r): bool => $r['state'] === 'on'), 'id')), true);
+        $forget = [];
+        while (true) {
+            $tried = $this->resolve($approvals, $instead);
+            $new = [];
+            foreach ($tried['list'] as $row) {
+                $one = (string) $row['id'];
+                if ($row['state'] === 'on' && $one !== $except && !isset($wasOn[$one])) {
+                    $new[] = $one;
+                }
+            }
+            if ($new === []) {
+                return [$tried, $forget];
+            }
+            foreach ($new as $one) {
+                unset($approvals[$one]);
+                $forget[] = $one;
+            }
+        }
+    }
+
     /** The rights approved for $id, or null when none were. @return list<string>|null */
     public function approvedFor(string $id): ?array
     {
@@ -649,15 +716,17 @@ final class Plugins
     /**
      * The host of another site a browser goes to for $url, read as a browser reads it (the URL
      * standard): tabs and line breaks dropped, "\" as "/", any number of slashes after "http(s):",
-     * "//" (or "/\", "\\") on its own; the user's part up to the last "@" and the port left out,
+     * two or more on their own ("//", "///", "/\", "\\\"…: a browser skips them all before the host;
+     * the review of 2026-12-11); the user's part up to the last "@" and the port left out,
      * percent-escapes decoded. An ASCII name (or [IPv6]) as it is; one that cannot be shown so (an
-     * IDN's own letters, a name a look-alike could hide in) as "?" and a hash of it, counted apart
-     * (PluginFiles::externalOf). Null: not another site's.
+     * IDN's own letters, a name a look-alike could hide in, one of dots only) as "?" and a hash of it,
+     * counted apart (PluginFiles::externalOf). Null: not another site's. A number for an IPv4 address
+     * (0x7f.1) is said as written. fixtures/external-hosts.json has the cases, with how a browser reads them.
      */
     public static function hostOf(string $url): ?string
     {
         $url = str_replace(["\t", "\n", "\r"], '', trim($url, "\x00..\x20"));
-        if (preg_match('#^(?:https?:[/\\\\]*|[/\\\\]{2})([^/\\\\?\#]*)#i', $url, $m) !== 1) {
+        if (preg_match('#^(?:https?:[/\\\\]*|[/\\\\]{2,})([^/\\\\?\#]*)#i', $url, $m) !== 1) {
             return null;
         }
         $at = strrpos($m[1], '@');
@@ -665,12 +734,13 @@ final class Plugins
         if (preg_match('/^\[[0-9a-f:.]+\](?::\d*)?$/iD', $host) === 1) {
             return strtolower(substr($host, 0, (int) strpos($host, ']') + 1));
         }
-        $host = strtolower(rtrim(rawurldecode((string) preg_replace('/:\d*$/D', '', $host)), '.'));
-        if ($host === '') {
+        $written = strtolower(rawurldecode((string) preg_replace('/:\d*$/D', '', $host)));
+        if ($written === '') {
             return null;
         }
         // Never shown, only counted: kept by a hash of the name (any bytes, one entry for one name).
-        return preg_match('/^[a-z0-9.-]{1,253}$/D', $host) === 1 ? $host : '?' . substr(hash('sha256', $host), 0, 16);
+        $host = rtrim($written, '.');
+        return preg_match('/^[a-z0-9.-]{1,253}$/D', $host) === 1 ? $host : '?' . substr(hash('sha256', $written), 0, 16);
     }
 
     /** The name of what was checked when a plugin was added from the screen, beside its files: never one a zip writes. */
@@ -1198,13 +1268,21 @@ final class Plugins
         return null;
     }
 
-    /** Turns a plugin off: what it added is no longer used, and nothing kept is removed. */
+    /**
+     * Turns a plugin off: what it added is no longer used, and nothing kept is removed. One left off by a
+     * name it had (approved, clash) is not turned on by this: its approval is forgotten too (comingOn),
+     * in the same write.
+     */
     public function disable(string $id): ?array
     {
         if ($this->find($id) === null) {
             return [404, ['ok' => false, 'reason' => 'not-found']];
         }
-        $this->db->prepare('DELETE FROM plugin_state WHERE id = ?')->execute([$id]);
+        $approvals = $this->approved();
+        unset($approvals[$id]);
+        [, $forget] = $this->comingOn($this->resolve(), $approvals);
+        $ids = [$id, ...$forget];
+        $this->db->prepare('DELETE FROM plugin_state WHERE id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')')->execute($ids);
         return null;
     }
 

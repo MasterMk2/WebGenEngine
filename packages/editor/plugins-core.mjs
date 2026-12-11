@@ -139,6 +139,8 @@ export function checkLines(res) {
   if (Array.isArray(res?.stops) && res.stops.length > 0) lines.push(`共通パーツを使っている ${res.stops.length} ページ（${pagesLine(res.stops)}）は、次に公開するときに「共通パーツがありません」と断られます。`);
   // The server says which one stops (this one: the one on first keeps the name); the way out is a version renamed.
   for (const clash of res?.clashes ?? []) lines.push(`${clash}名前を変更した版をインポートしてください。`);
+  // Those left off by a name this one frees are not turned on by it (the review of 2026-12-11): they are turned off.
+  for (const o of res?.offToo ?? []) lines.push(`名前が重なって止まっていたプラグイン「${o.name}」は、無効になります。使うときは、一覧でもう一度有効にしてください。`);
   // The other sites its parts show or link to (the review of 2026-12-11): those past 30 and those whose
   // names cannot be shown are counted, never left out.
   const hosts = Array.isArray(p.external) ? p.external : [];
