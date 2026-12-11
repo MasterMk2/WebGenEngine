@@ -630,8 +630,9 @@ final class Reviews
  * Where WebGenEngine opens its databases (docs/design/mysql.md §6, PR 2): every PDO it makes is made
  * here. Kept in this file, beside the pages' tables PageStore::openDatabase makes, so that every entry
  * and test that reads PageStore has it (as Reviews). A database named in settings.php ("database":
- * MySQL or MariaDB, requirements D13) is opened through MysqlDb (MysqlDb.php, read by the entry); the
- * entry still refuses one (NOT_YET) until the table catalog and the tests on MySQL are in (§6, 3 and 5).
+ * MySQL or MariaDB, requirements D13) is opened through MysqlDb (MysqlDb.php and its catalog of the
+ * tables, Schema.php, read by the entry); the entry still refuses one (NOT_YET) until the tests run
+ * whole on MySQL too (§6, 5).
  */
 final class Db
 {
