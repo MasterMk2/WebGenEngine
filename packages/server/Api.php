@@ -4925,6 +4925,17 @@ final class Api
         return Rewrites::names($this->notSaved);
     }
 
+    /**
+     * Whether anything is published (a page, a post, a part, an entry, one deleted since too) or in the
+     * ledger of the files WGE wrote: a site with neither has no file in its folder that a version before
+     * wrote, nothing for Rewrites to write again.
+     */
+    public function hasPublished(): bool
+    {
+        return $this->db->query('SELECT 1 FROM pages WHERE published IS NOT NULL LIMIT 1')->fetchColumn() !== false
+            || $this->db->query('SELECT 1 FROM site_files LIMIT 1')->fetchColumn() !== false;
+    }
+
     /** @return list<string> */
     private function rebuildPages(): array
     {
@@ -5823,6 +5834,10 @@ final class Rewrites
 
     // Whether a step may write now, the full rewrite started first when the version running did not write
     // the pages (cronStep says how). On trial, a full rewrite is not written on: what a request left is.
+    // A site with nothing published (one just set up: no page that a version before wrote) has nothing
+    // to write again: the version is only noted. Before, the rewrite of a site set up a moment before
+    // (its kind not chosen yet: pages without a site) wrote style.css in its folder, which the site's
+    // first publish then refused as a file WGE did not write (the review of #182, test-apache.sh's D).
     private function begin(Api $api, string $version, bool $trial): bool
     {
         $s = $this->read();
@@ -5832,6 +5847,10 @@ final class Rewrites
             return !$update;
         }
         if (!($update && $q['version'] === $version) && ($s['writtenBy'] !== $version || $update)) {
+            if (!$api->hasPublished()) {
+                $this->markWritten($version);
+                return true;
+            }
             $this->startAll($version, $api->rebuildUnits());
         }
         return true;
