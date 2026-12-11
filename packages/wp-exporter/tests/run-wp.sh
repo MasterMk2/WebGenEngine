@@ -1,9 +1,11 @@
 #!/bin/sh
 # The migration plugin's tests in a WordPress of its own (docs/design/classic-theme-import.md §5.1, §7).
-# Local only, never in CI. Runs in WSL with Docker, under the lock all the agents share, one run at a time:
+# Local only, never in CI. Runs in WSL with Docker, holding one of the slots all the agents share
+# (wge-docker-slot), one run of this script at a time (its containers' names and ports are fixed: see that
+# 8792 and 8793 are free before it starts):
 #
-#   wsl -d Ubuntu -- flock /tmp/wge-docker.lock sh <WSL path>/packages/wp-exporter/tests/run-wp.sh latest
-#   wsl -d Ubuntu -- flock /tmp/wge-docker.lock sh <WSL path>/packages/wp-exporter/tests/run-wp.sh min
+#   wsl -d Ubuntu -- bash -lc "wge-docker-slot timeout 600 sh '<WSL path>/packages/wp-exporter/tests/run-wp.sh' latest"
+#   wsl -d Ubuntu -- bash -lc "wge-docker-slot timeout 600 sh '<WSL path>/packages/wp-exporter/tests/run-wp.sh' min"
 #
 # latest: the official wordpress:php8.3-apache (WordPress 7.2) with Yoast SEO, Contact Form 7 and ACF,
 #         PHP without a usable system temporary folder (WordPress then keeps its temporary files in
@@ -15,7 +17,7 @@
 #
 # WGE_TEST_PLUGIN (a folder, outside Git) tests that copy of the plugin instead of packages/wp-exporter,
 # with these tests (the tests' folder is laid over its own): how the tests ran on the code before a fix.
-#   wsl -d Ubuntu -- env WGE_TEST_PLUGIN=<WSL path> flock /tmp/wge-docker.lock sh <...>/run-wp.sh latest
+#   wsl -d Ubuntu -- bash -lc "WGE_TEST_PLUGIN='<WSL path>' wge-docker-slot timeout 600 sh '<...>/run-wp.sh' latest"
 #
 # WGE_TEST_PART runs one part after the install, so that a run fits in a time limit (timeout 600): export
 # (the export through the screen, WGE's checks, the temporary files) or cleanup (the clean-up phase). Unset,
