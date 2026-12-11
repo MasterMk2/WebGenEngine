@@ -29,10 +29,12 @@ require __DIR__ . '/PhpSerialized.php';
 require __DIR__ . '/WpData.php';
 require __DIR__ . '/WpImport.php';
 require __DIR__ . '/WpThemeParts.php';
+require __DIR__ . '/Media.php';
 
 use WebGenEngine\Server\Accounts;
 use WebGenEngine\Server\Api;
 use WebGenEngine\Server\Blog;
+use WebGenEngine\Server\Media;
 use WebGenEngine\Server\PageStore;
 use WebGenEngine\Server\Site;
 use WebGenEngine\Server\Standalone;
@@ -945,6 +947,8 @@ $mediaT = '<!-- wp:shortcode -->[audio src="/assets/a.mp3"]<!-- /wp:shortcode --
 $mtSources = (partOf($mt, 'header')['source'] ?? '') . (partOf($mt, 'post')['source'] ?? '');
 $mtNotes = array_column(array_values(array_filter([...partOf($mt, 'header')['notes'] ?? [], ...partOf($mt, 'post')['notes'] ?? []], static fn (array $n): bool => $n['kind'] === 'theme-media')), 'detail');
 check($status === 200 && !str_contains($mtSources, 'theme.invalid') && !str_contains($mtSources, '<Link') && substr_count($mtSources, '音声：a.mp3') === 2 && substr_count($mtSources, '動画：v.mp4') === 2 && $mtNotes === ['/assets/a.mp3', '/assets/v.mp4', '/assets/a.mp3', '/assets/v.mp4'], 'a theme\'s audio and video: their names, no link, said with the theme\'s address: ' . $mtSources . json_encode($mtNotes));
+// Media takes no audio or video (Media::FILE): the note does not ask to upload them.
+check(preg_match('/(?:mp3|mp4|webm|ogg|wav|m4a)/i', Media::FILE) === 0 && !str_contains(WpContent::MESSAGES['theme-media'], 'アップロードして'), 'a theme\'s audio and video: Media takes none, and the note does not ask to upload them');
 
 // The review of #200, information 4: a text too deep to be read is said so (not "no text in it").
 [$status, $d4] = $post($tpB, $send($one('templates/single.html', str_repeat('<!-- wp:group --><div class="wp-block-group">', 60) . '<!-- wp:post-content /-->' . str_repeat('</div><!-- /wp:group -->', 60)), true));

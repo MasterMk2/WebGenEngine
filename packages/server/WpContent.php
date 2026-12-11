@@ -125,7 +125,8 @@ final class WpContent
         'theme-title-added' => 'テンプレートに記事のタイトルが無かったため、本文の前に追加しました。',
         'theme-sidebar' => 'サイドバーのパーツを、共通パーツとして置けなかった所があります（名前が共通パーツに使えない、1 つのレイアウトに 4 つ以上ある、同じものが 2 回以上ある）。4 つ目と名前の使えないものはレイアウトの中に展開し、2 回目からは置いていません。',
         'theme-header-footer' => 'テンプレートが使っている別のヘッダー・フッターのパーツの代わりに、サイトの共通パーツのヘッダー・フッターを使います。',
-        'theme-media' => 'テーマのフォルダの音声・動画のファイルはインポートしていないため、ファイルの名前だけを残しました。ファイルをアップロードして、リンクを追加してください。',
+        // Media takes no audio or video (Media::FILE): not to be asked of anyone.
+        'theme-media' => 'テーマのフォルダの音声・動画のファイルはインポートしていないため、ファイルの名前だけを残しました（WebGenEngine のメディアには音声・動画をアップロードできません）。動画は YouTube の埋め込みにするか、ファイルを置いた場所へのリンクを追加してください。',
     ];
     /** A template's sidebars (parts people make) at most (theme-import.md §12.4): past them, put in where they stand. */
     public const MAX_SIDEBARS = 3;
