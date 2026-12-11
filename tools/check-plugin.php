@@ -12,14 +12,39 @@
 //
 // --preview: its parts drawn as a page that places them is written (Parts::expand, the renderer), each as
 // defined and with words in the slots a page fills with words, in a folder of its own (index.html,
-// style.css, the pictures they use): a new or empty folder, or one this wrote before. Nothing else is written.
+// style.css, the pictures they use): a new or empty folder, or one this wrote before, never the plugin's,
+// never through a link (each file written new, then renamed into place). Nothing else is written.
 // --try: its rules tried on a form's submission, a JSON file {"form": "<name>", "values": {"<field>":
 // "<value>", …}, "fieldTypes": {"<field>": "email" | "tel" | "checkbox", …}}: which meet their conditions
 // and what each action would do (FormRules::meets, FormRules::draft); nothing is sent nor kept.
 //
-// Exit status: 0 the server reads it, 1 it does not, 2 it could not be checked (no such folder, usage).
+// Exit status: 0 the server reads it, 1 it does not, 2 it could not be checked (no such folder, usage, or
+// whatever stopped it, said in one line: as JSON too with --json; never PHP's own message, the review of #195).
 
 declare(strict_types=1);
+
+// Whatever stops it is said in one line, with 2 (stopped()): a warning, an exception, and from the shutdown, an
+// error PHP cannot go on after (its memory: what is kept aside here lets it say so). PHP says nothing itself.
+ini_set('display_errors', '0');
+ini_set('log_errors', '0');
+$asJson = in_array('--json', array_slice($argv, 1), true);
+$keptAside = str_repeat(' ', 1 << 20);
+set_error_handler(static function (int $level, string $message): bool {
+    if ((error_reporting() & $level) === 0 || $level === E_DEPRECATED || $level === E_USER_DEPRECATED) {
+        return true;
+    }
+    throw new \ErrorException($message, 0, $level);
+});
+set_exception_handler(static function (\Throwable $e): void {
+    stopped($e->getMessage());
+});
+register_shutdown_function(static function (): void {
+    $e = error_get_last();
+    if ($e !== null && in_array($e['type'], [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_PARSE, E_USER_ERROR, E_RECOVERABLE_ERROR], true)) {
+        $GLOBALS['keptAside'] = null;
+        stopped($e['message']);
+    }
+});
 
 require __DIR__ . '/../packages/source/php/SourceFormat.php';
 require __DIR__ . '/../packages/source/php/Renderer.php';
@@ -45,11 +70,142 @@ const PREVIEW_MARK = '.check-plugin-preview';
 /** The kinds of a form's field a submission may say for one that is not words (FormRules::PRIVATE, a check box). */
 const FIELD_TYPES = ['email', 'tel', 'checkbox'];
 
-/** Says $message (and the usage) and stops with 2: nothing was checked. */
+/** Says $message (and the usage) and stops with 2: nothing was checked. With --json, said as JSON too. */
 function cannot(string $message, bool $usage = false): never
 {
-    fwrite(STDERR, 'check-plugin: ' . $message . "\n" . ($usage ? USAGE : ''));
+    if ($GLOBALS['asJson'] ?? false) {
+        fwrite(STDOUT, json_encode(['ok' => false, 'error' => $message], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+    }
+    fwrite(STDERR, 'check-plugin: ' . shown($message) . "\n" . ($usage ? USAGE : ''));
     exit(2);
+}
+
+/** What stopped it, in one line (a warning, an exception, PHP's memory), and 2. */
+function stopped(string $message): never
+{
+    cannot('stopped: ' . str_replace(["\r", "\n"], ' ', $message));
+}
+
+/**
+ * Words as a terminal is given them (the review of #195, low 3): only UTF-8 (a byte not of it as "?"), and
+ * no control character (C0, DEL, C1), each said as \x.. (\u{....} for one of C1).
+ */
+function shown(string $s): string
+{
+    return (string) preg_replace_callback('/[\x00-\x1f\x7f\x{80}-\x{9f}]/u', static function (array $m): string {
+        $c = mb_ord($m[0], 'UTF-8');
+        return $c < 0x80 ? sprintf('\x%02x', $c) : sprintf('\u{%04x}', $c);
+    }, mb_scrub($s, 'UTF-8'));
+}
+
+/**
+ * $path as it is on the disk, absolute, whether there yet or not: what is there by realpath (its links
+ * followed), the rest of it as written, "." and ".." taken as they read (the review of #195, P1d: a folder
+ * named through folders not there yet).
+ */
+function plainPath(string $path): string
+{
+    $rest = [];
+    $at = $path === '' ? '.' : $path;
+    while (($real = realpath($at)) === false) {
+        array_unshift($rest, basename($at));
+        $up = dirname($at);
+        if ($up === $at) {
+            break;
+        }
+        $at = $up;
+    }
+    $parts = explode('/', rtrim(str_replace('\\', '/', $real === false ? $at : $real), '/'));
+    foreach ($rest as $part) {
+        if ($part === '..') {
+            if (count($parts) > 1) {
+                array_pop($parts);
+            }
+        } elseif ($part !== '' && $part !== '.') {
+            $parts[] = $part;
+        }
+    }
+    return implode('/', $parts);
+}
+
+/**
+ * Why --preview may not write in $dir, or null (the review of #195, medium): never through a link (the
+ * folder itself, its mark, page, stylesheet, media/ or a picture in it); never in the plugin's folder, the
+ * path read as plainPath() reads it; only a new or empty folder, or one --preview wrote (its mark a file).
+ */
+function previewRefusal(string $dir, string $plugin): ?string
+{
+    if (is_link($dir)) {
+        return "{$dir} is a link: give a folder of its own (the preview never writes through a link)";
+    }
+    $inside = realpath($plugin);
+    if ($inside !== false && str_starts_with(plainPath($dir) . '/', rtrim(str_replace('\\', '/', $inside), '/') . '/')) {
+        return "put the preview outside the plugin's folder (it would be in the plugin then): {$dir}";
+    }
+    if (!file_exists($dir)) {
+        return null;
+    }
+    if (!is_dir($dir)) {
+        return "{$dir} is a file: give a new or empty folder, or one --preview wrote before";
+    }
+    $ours = [PREVIEW_MARK, 'index.html', 'style.css', 'media'];
+    foreach (is_dir("{$dir}/media") && !is_link("{$dir}/media") ? array_diff(scandir("{$dir}/media") ?: [], ['.', '..']) : [] as $name) {
+        $ours[] = "media/{$name}";
+    }
+    foreach ($ours as $name) {
+        if (is_link("{$dir}/{$name}")) {
+            return "{$dir}/{$name} is a link: the preview never writes through one";
+        }
+    }
+    if (file_exists("{$dir}/media") && !is_dir("{$dir}/media")) {
+        return "{$dir}/media is a file: give a new or empty folder, or one --preview wrote before";
+    }
+    if (array_diff(scandir($dir) ?: [], ['.', '..']) !== [] && !is_file("{$dir}/" . PREVIEW_MARK)) {
+        return "{$dir} holds other files: give a new or empty folder, or one --preview wrote before";
+    }
+    return null;
+}
+
+/** A new file of its own in $dir (fopen "x": never one there, nor a link), to be put in place by rename. @return array{0: string, 1: resource} */
+function newFile(string $dir): array
+{
+    for ($try = 0; $try < 10; $try++) {
+        $path = "{$dir}/.check-plugin-" . bin2hex(random_bytes(6)) . '.tmp';
+        $file = @fopen($path, 'x');
+        if ($file !== false) {
+            return [$path, $file];
+        }
+    }
+    throw new \RuntimeException("cannot write in {$dir}");
+}
+
+/** $bytes put as $dir/$name: written in a new file first, then renamed, which puts it in place of a link and never writes through one. */
+function putFile(string $dir, string $name, string $bytes): void
+{
+    [$path, $file] = newFile($dir);
+    try {
+        if (fwrite($file, $bytes) !== strlen($bytes)) {
+            throw new \RuntimeException("cannot write {$dir}/{$name}");
+        }
+    } finally {
+        fclose($file);
+    }
+    if (!rename($path, "{$dir}/{$name}")) {
+        @unlink($path);
+        throw new \RuntimeException("cannot write {$dir}/{$name}");
+    }
+}
+
+/** A page as the renderer writes one, about its content: what comes before it and after it. @return array{0: string, 1: string} */
+function frame(Renderer $renderer, SourceFormat $format, string $title): array
+{
+    $mark = 'check-plugin-' . bin2hex(random_bytes(8));
+    $lines = explode("\n", $renderer->renderPage($format->parse("<Text>{$mark}</Text>\n"), $title));
+    $at = array_keys(array_filter($lines, static fn (string $line): bool => str_contains($line, $mark)));
+    if (count($at) !== 1) {
+        throw new \RuntimeException('the preview\'s page could not be made');
+    }
+    return [implode("\n", array_slice($lines, 0, $at[0])) . "\n", implode("\n", array_slice($lines, $at[0] + 1))];
 }
 
 /**
@@ -117,12 +273,14 @@ function relink(Node $node): void
 }
 
 /**
- * The plugin's parts drawn as a page that places them is written, in $dir: each as its definition is (its
- * slots' own content), then with "見本：<the slot's label>" in each slot of words, as a page fills it
- * (Parts::expand, lenient: a Fill that does not fit keeps the slot's own, and is said). Each is placed and
- * drawn on a page of its own first, as a site's page would hold it (the limits of a page are each one's),
- * so one that cannot be drawn is said and the others are drawn. The page, its stylesheet, the pictures the
- * parts use, and the mark that this wrote it; nothing when none could be drawn.
+ * The plugin's parts drawn as a page that places them is written, in $dir (previewRefusal() said it may):
+ * each as its definition is (its slots' own content), then with "見本：<the slot's label>" in each slot of
+ * words, as a page fills it (Parts::expand, lenient: a Fill that does not fit keeps the slot's own, and is
+ * said). Each placed alone on a page (the limits of a page are each one's), drawn, and written to the page
+ * before the next is read (the review of #195, low 2: nothing drawn is kept); one that cannot be drawn is
+ * said, and the others are drawn. Every file is written new and then put in place (putFile), never through
+ * a link: the page, its stylesheet, the pictures the parts use (as checked when read), and the mark that
+ * this wrote it. Nothing when none could be drawn.
  *
  * @param array<string, array<string, mixed>> $parts as Plugins::resolve gives them
  * @return array{files: list<string>, notices: list<string>}
@@ -132,74 +290,105 @@ function preview(array $parts, string $title, SourceFormat $format, string $dir)
     $kinds = array_column($format->schema()['components'], 'kind', 'name');
     $renderer = Renderer::fromFiles(__DIR__ . '/../packages/source');
     $expander = new Parts($format);
-    $drawn = [];
+    [$head, $tail] = frame($renderer, $format, $title);
+    $made = !is_dir($dir);
+    if ($made && !mkdir($dir, 0775, true)) {
+        throw new \RuntimeException("cannot make {$dir}");
+    }
+    if (is_link($dir)) {
+        throw new \RuntimeException("{$dir} is a link: the preview never writes through one");
+    }
+    [$page, $file] = newFile($dir);
     $notices = [];
     $media = [];
-    foreach ($parts as $name => $part) {
-        try {
-            $bytes = Plugins::partSource($part);
-            if ($bytes === null) {
-                throw new \RuntimeException('定義のファイルが、確かめたときから変わっています');
-            }
-            $def = $format->parse($bytes);
-            $fills = '';
-            foreach ($part['slots'] as $slot) {
-                $node = slotNode($def->children, $slot['name']);
-                if ($node !== null && ($kinds[$node->type] ?? null) === 'text') {
-                    $fills .= "  <Fill slot=\"{$slot['name']}\">見本：" . inSource($slot['label']) . "</Fill>\n";
-                }
-            }
-            $placed = ['定義のまま' => "<Part name=\"{$name}\"></Part>\n"] + ($fills === '' ? [] : ['差し込み口に見本の文字を入れたとき' => "<Part name=\"{$name}\">\n{$fills}</Part>\n"]);
-            $pages = [];
-            $heading = "  <Heading level=\"2\">" . inSource($part['label']) . "（{$name}）</Heading>\n";
-            foreach ($placed as $what => $source) {
-                $found = [];
-                [$page] = $expander->expand($format->parse("<Section padding=\"lg\">\n{$heading}  <Text tone=\"muted\">{$what}</Text>\n</Section>\n{$source}"), [$name => $def], true, $found);
-                $renderer->renderFragment($page);
-                $pages[] = $page;
-                $heading = '';
-                foreach ($found as $n) {
-                    $notices[] = "{$name}" . ($n['slot'] === null ? '' : "（{$n['slot']}）") . ": {$n['message']}";
-                }
-            }
-            array_push($drawn, ...$pages);
-            $media += array_fill_keys(array_map(static fn (string|int $m): string => $part['dir'] . '/media/' . $m, array_keys($part['media'])), true);
-        } catch (\Throwable $e) {
-            $notices[] = "{$name}: 見本を描けませんでした（{$e->getMessage()}）";
-        }
-    }
-    if ($drawn === []) {
-        return ['files' => [], 'notices' => $notices];
-    }
-    // The pages drawn, one after another on one page (as Parts::expand gives a page: written in the canonical form).
-    $page = new \WebGenEngine\Source\Document('', "\n");
-    $page->children = array_merge(...array_map(static fn (Node $p): array => $p->children ?? [], $drawn));
-    $page->nodeCount = array_sum(array_map(static fn (Node $p): int => (int) ($p->nodeCount ?? 0), $drawn));
-    $page->childrenDirty = true;
-    $page->origCount = 0;
-    relink($page);
+    $drawn = 0;
     try {
-        $files = ['index.html' => $renderer->renderPage($page, $title), 'style.css' => $renderer->stylesheet()];
-    } catch (\Throwable $e) {
-        return ['files' => [], 'notices' => [...$notices, "見本を描けませんでした（{$e->getMessage()}）"]];
-    }
-    foreach (array_keys($media) as $file) {
-        $files['media/' . basename($file)] = (string) file_get_contents($file);
-    }
-    if (!is_dir($dir) && !@mkdir($dir, 0775, true)) {
-        cannot("cannot make {$dir}");
-    }
-    file_put_contents($dir . '/' . PREVIEW_MARK, "check-plugin --preview\n");
-    foreach ($files as $name => $bytes) {
-        if (str_starts_with($name, 'media/') && !is_dir($dir . '/media')) {
-            mkdir($dir . '/media', 0775);
+        fwrite($file, $head);
+        foreach ($parts as $name => $part) {
+            try {
+                $bytes = Plugins::partSource($part);
+                if ($bytes === null) {
+                    throw new \RuntimeException('定義のファイルが、確かめたときから変わっています');
+                }
+                $def = $format->parse($bytes);
+                $fills = '';
+                foreach ($part['slots'] as $slot) {
+                    $node = slotNode($def->children, $slot['name']);
+                    if ($node !== null && ($kinds[$node->type] ?? null) === 'text') {
+                        $fills .= "  <Fill slot=\"{$slot['name']}\">見本：" . inSource($slot['label']) . "</Fill>\n";
+                    }
+                }
+                $placed = ['定義のまま' => "<Part name=\"{$name}\"></Part>\n"] + ($fills === '' ? [] : ['差し込み口に見本の文字を入れたとき' => "<Part name=\"{$name}\">\n{$fills}</Part>\n"]);
+                $heading = "  <Heading level=\"2\">" . inSource($part['label']) . "（{$name}）</Heading>\n";
+                $html = '';
+                $said = [];
+                foreach ($placed as $what => $source) {
+                    $html .= $renderer->renderFragment($format->parse("<Section padding=\"lg\">\n{$heading}  <Text tone=\"muted\">{$what}</Text>\n</Section>\n"), '  ');
+                    $heading = '';
+                    $found = [];
+                    [$expanded] = $expander->expand($format->parse($source), [$name => $def], true, $found);
+                    relink($expanded);
+                    $html .= $renderer->renderFragment($expanded, '  ');
+                    unset($expanded);
+                    foreach ($found as $n) {
+                        $said[] = $name . ($n['slot'] === null ? '' : "（{$n['slot']}）") . ": {$n['message']}";
+                    }
+                }
+                unset($def);
+                fwrite($file, $html);
+                unset($html);
+                array_push($notices, ...$said);
+                $drawn++;
+                foreach (array_keys($part['media']) as $m) {
+                    $media[(string) $m] = $part['dir'] . '/media/' . $m;
+                }
+            } catch (\Throwable $e) {
+                $notices[] = "{$name}: 見本を描けませんでした（" . str_replace(["\r", "\n"], ' ', $e->getMessage()) . '）';
+            }
         }
-        file_put_contents($dir . '/' . $name, $bytes);
+        fwrite($file, $tail);
+        fclose($file);
+        $file = null;
+        if ($drawn === 0) {
+            return ['files' => [], 'notices' => $notices];
+        }
+        putFile($dir, PREVIEW_MARK, "check-plugin --preview\n");
+        if (!rename($page, "{$dir}/index.html")) {
+            throw new \RuntimeException("cannot write {$dir}/index.html");
+        }
+        $page = null;
+        putFile($dir, 'style.css', $renderer->stylesheet());
+        $files = ['index.html', 'style.css'];
+        if ($media !== []) {
+            if (!is_dir("{$dir}/media") && !mkdir("{$dir}/media", 0775)) {
+                throw new \RuntimeException("cannot make {$dir}/media");
+            }
+            if (is_link("{$dir}/media")) {
+                throw new \RuntimeException("{$dir}/media is a link: the preview never writes through one");
+            }
+            foreach ($media as $m => $from) {
+                // As it was checked when read (named by its hash), or not at all.
+                $bytes = is_link($from) ? false : @file_get_contents($from);
+                if (!is_string($bytes) || substr(hash('sha256', $bytes), 0, 16) !== substr($m, 0, 16)) {
+                    $notices[] = "media/{$m}: 確かめたときから変わっているため、書きませんでした";
+                    continue;
+                }
+                putFile("{$dir}/media", $m, $bytes);
+                $files[] = "media/{$m}";
+            }
+        }
+        return ['files' => $files, 'notices' => $notices];
+    } finally {
+        if (is_resource($file)) {
+            fclose($file);
+        }
+        if ($page !== null && is_file($page)) {
+            unlink($page);
+        }
+        if ($made && $drawn === 0 && is_dir($dir) && array_diff(scandir($dir) ?: [], ['.', '..']) === []) {
+            rmdir($dir);
+        }
     }
-    return [
-        'files' => array_keys($files),
-        'notices' => array_map(static fn (array $n): string => "{$n['part']}" . ($n['slot'] === null ? '' : "（{$n['slot']}）") . ": {$n['message']}", $notices),
-    ];
 }
 
 /**
@@ -317,15 +506,8 @@ if ($tryFile !== null) {
         cannot("{$tryFile}: give a submission as {\"form\": \"<name>\", \"values\": {\"<field>\": \"<value>\", …}, \"fieldTypes\": {\"<field>\": \"email\" | \"tel\" | \"checkbox\"}} (fieldTypes may be left out)");
     }
 }
-if ($previewDir !== null) {
-    $inside = realpath($path);
-    $at = (realpath(dirname($previewDir)) ?: dirname($previewDir)) . '/' . basename($previewDir);
-    if ($inside !== false && str_starts_with($at . '/', $inside . '/')) {
-        cannot("put the preview outside the plugin's folder (it would be in the plugin then): {$previewDir}");
-    }
-    if (file_exists($previewDir) && (!is_dir($previewDir) || (array_diff(scandir($previewDir) ?: [], ['.', '..']) !== [] && !is_file($previewDir . '/' . PREVIEW_MARK)))) {
-        cannot("{$previewDir} holds other files: give a new or empty folder, or one --preview wrote before");
-    }
+if ($previewDir !== null && ($refusal = previewRefusal($previewDir, $path)) !== null) {
+    cannot($refusal);
 }
 $format = SourceFormat::fromSchemaFile(__DIR__ . '/../packages/source/schema.json');
 
@@ -424,7 +606,7 @@ if ($problem === null) {
 
     if ($previewDir !== null) {
         $out['preview'] = $parts === [] ? ['folder' => null, 'files' => [], 'notices' => []]
-            : ['folder' => $previewDir] + preview($parts, "{$row['name']}の共通パーツ（見本）", $format, $previewDir);
+            : ['folder' => $previewDir] + preview($parts, "{$row['name']}の共通パーツ（見本）", $format, plainPath($previewDir));
     }
     if ($try !== null) {
         $mine = array_values(array_filter($on['rules'] ?? [], static fn (array $r): bool => $r['plugin'] === $id));
@@ -433,7 +615,7 @@ if ($problem === null) {
 }
 
 if ($json) {
-    fwrite(STDOUT, json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
+    fwrite(STDOUT, json_encode($out, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
     exit($problem === null ? 0 : 1);
 }
 
@@ -503,5 +685,6 @@ if ($problem !== null) {
         $lines[] = '  （メールの送信も、データの作成もしていません）';
     }
 }
-fwrite(STDOUT, implode("\n", $lines) . "\n");
+// Said to a terminal: no name of a file nor any word of the plugin moves it (shown()).
+fwrite(STDOUT, implode("\n", array_map('shown', $lines)) . "\n");
 exit($problem === null ? 0 : 1);

@@ -48,6 +48,24 @@ function removeTree(string $dir): void
     rmdir($dir);
 }
 
+/** The files in $dir and below by their names in it, dot files too, sorted. @return list<string> */
+function filesUnder(string $dir, string $prefix = ''): array
+{
+    $out = [];
+    foreach (scandir($dir) ?: [] as $name) {
+        if ($name === '.' || $name === '..') {
+            continue;
+        }
+        if (is_dir("{$dir}/{$name}") && !is_link("{$dir}/{$name}")) {
+            array_push($out, ...filesUnder("{$dir}/{$name}", "{$prefix}{$name}/"));
+        } else {
+            $out[] = $prefix . $name;
+        }
+    }
+    sort($out, SORT_STRING);
+    return $out;
+}
+
 /**
  * JSON Schema draft-07, the keywords tools/schemas/ uses and no other; instances as json_decode($text, false)
  * gives them (an object a stdClass, so {} is told from []). Patterns are ECMA-262's as these are written:
@@ -772,6 +790,8 @@ $stricter = [
     'slots written as {}' => static fn (\stdClass $m) => $m->parts[0]->slots = new \stdClass(),
     'sort written as {}' => static fn (\stdClass $m) => $m->types[0]->sort = new \stdClass(),
     'a card\'s meta written as {}' => static fn (\stdClass $m) => $m->types[0]->card->meta = new \stdClass(),
+    // A list written as an object of the names "0", "1"… (read as the list; the review of #195, information).
+    'rights written as {"0": …}' => static fn (\stdClass $m) => $m->permissions = (object) ['0' => 'data-types', '1' => 'parts', '2' => 'rule-mail', '3' => 'rule-entries'],
 ];
 foreach ($stricter as $what => $change) {
     $m = asObjects($rich);
@@ -832,7 +852,13 @@ function tool(string ...$args): array
 
 function toolOf(string $script, string ...$args): array
 {
-    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'display_errors=stderr', dirname(__DIR__, 2) . '/tools/' . $script, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    return toolWith([], $script, ...$args);
+}
+
+/** The same, with options for PHP ($php: "-d", "memory_limit=…"). */
+function toolWith(array $php, string $script, string ...$args): array
+{
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'display_errors=stderr', ...$php, dirname(__DIR__, 2) . '/tools/' . $script, ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     fclose($pipes[0]);
     $out = (string) stream_get_contents($pipes[1]);
     $err = (string) stream_get_contents($pipes[2]);
@@ -951,6 +977,100 @@ check($exit === 0 && $err === '' && ($said['files'] ?? null) === ['index.html', 
 $said = json_decode($out, true)['preview'] ?? null;
 check($exit === 0 && $err === '' && ($said['files'] ?? null) === ['index.html', 'style.css'] && str_contains((string) @file_get_contents("{$outDir}/listing/index.html"), '見本：見出し'),
     'a part with a list of data is drawn (the list as a page without data shows it): ' . json_encode($said, JSON_UNESCAPED_UNICODE) . $err);
+// The review of #195 (medium): the preview never writes through a link (a folder shipped beside a plugin, with
+// the mark and links out of it), nor in the plugin's folder through folders not there yet. Nothing is written.
+$home = $base . '-home';
+mkdir("{$home}/bin", 0775, true);
+$kept = static function () use ($home): array {
+    $files = [];
+    foreach (['bashrc', 'notes', 'mark'] as $v) {
+        $files[$v] = (string) @file_get_contents("{$home}/{$v}");
+    }
+    return $files + ['bin' => array_values(array_diff(scandir("{$home}/bin") ?: [], ['.', '..']))];
+};
+foreach (['bashrc', 'notes', 'mark'] as $v) {
+    file_put_contents("{$home}/{$v}", "ORIGINAL {$v}\n");
+}
+$before = $kept();
+$linked = [
+    'its page and stylesheet links out' => static function (string $d) use ($home): void {
+        mkdir($d);
+        file_put_contents("{$d}/.check-plugin-preview", "x\n");
+        symlink("{$home}/bashrc", "{$d}/index.html");
+        symlink("{$home}/notes", "{$d}/style.css");
+    },
+    'its mark a link out' => static function (string $d) use ($home): void {
+        mkdir($d);
+        symlink("{$home}/mark", "{$d}/.check-plugin-preview");
+    },
+    'its media a link out' => static function (string $d) use ($home): void {
+        mkdir($d);
+        file_put_contents("{$d}/.check-plugin-preview", "x\n");
+        symlink("{$home}/bin", "{$d}/media");
+    },
+    'a picture in its media a link out' => static function (string $d) use ($home, $pngName): void {
+        mkdir("{$d}/media", 0775, true);
+        file_put_contents("{$d}/.check-plugin-preview", "x\n");
+        symlink("{$home}/notes", "{$d}/media/{$pngName}");
+    },
+    'the folder itself a link' => static function (string $d) use ($home): void {
+        symlink("{$home}/bin", $d);
+    },
+];
+$n = 0;
+foreach ($linked as $what => $make) {
+    $d = "{$outDir}/linked" . (++$n);
+    $make($d);
+    [$exit, $out, $err] = tool("{$base}/rich", "--preview={$d}");
+    check($exit === 2 && $out === '' && str_contains($err, 'link') && $kept() === $before, "the preview never writes through a link: {$what}: {$exit} {$err} " . json_encode($kept(), JSON_UNESCAPED_UNICODE));
+}
+$cwd = getcwd();
+chdir($base);
+foreach (['rich/sub/out', 'nothere/../rich/out', './rich/./a/../b'] as $to) {
+    [$exit, , $err] = tool('rich', "--preview={$to}");
+    check($exit === 2 && str_contains($err, 'outside the plugin') && filesUnder("{$base}/rich") === ['media/0000000000000000.png', "media/{$pngName}", 'plugin.json', 'stall-card.wge'] && !is_dir("{$base}/nothere"),
+        "the preview is never in the plugin's folder, through folders not there yet ({$to}): {$exit} {$err}");
+}
+chdir((string) $cwd);
+// The review of #195 (low 1, 2): a part at a page's limit beside a small one, and twenty large parts, drawn
+// within PHP's usual memory (128 MB), each written as it is drawn; whatever stops it is said in one line, 2.
+$atLimit = static fn (int $n): string => "<Section>\n  <Heading level=\"2\" slot=\"title\">見出し</Heading>\n" . str_repeat("<Divider />\n", $n) . "</Section>\n";
+$large = ['limit' => [['big' => 19997, 'small' => 0], '大きい'], 'many' => [array_fill_keys(array_map(static fn (int $k): string => "p{$k}", range(1, 20)), 19000), '多い']];
+foreach ($large as $id => [$sizes, $name]) {
+    $partsOf = [];
+    foreach ($sizes as $part => $count) {
+        $partsOf[] = ['name' => $part, 'label' => "パーツ {$part}", 'file' => "{$part}.wge", 'slots' => [['name' => 'title', 'label' => '見出し']]];
+        @mkdir("{$base}-large/{$id}", 0775, true);
+        file_put_contents("{$base}-large/{$id}/{$part}.wge", $atLimit($count));
+    }
+    file_put_contents("{$base}-large/{$id}/plugin.json", json_encode(['version' => 1, 'id' => $id, 'name' => $name, 'permissions' => ['parts'], 'parts' => $partsOf], JSON_UNESCAPED_UNICODE));
+    [$exit, $out, $err] = toolWith(['-d', 'memory_limit=128M'], 'check-plugin.php', "{$base}-large/{$id}", '--json', "--preview={$outDir}/{$id}");
+    $said = json_decode($out, true)['preview'] ?? null;
+    $hrs = substr_count((string) @file_get_contents("{$outDir}/{$id}/index.html"), '<hr');
+    check($exit === 0 && $err === '' && ($said['files'] ?? null) === ['index.html', 'style.css'] && $said['notices'] === [] && $hrs === 2 * array_sum($sizes),
+        "large parts drawn within 128 MB, each whole ({$id}): {$exit} {$hrs} " . substr($out . $err, -300));
+}
+removeTree("{$base}-large");
+foreach ([[], ['--json']] as $more) {
+    [$exit, $out, $err] = toolWith(['-d', 'memory_limit=4M'], 'check-plugin.php', "{$base}/hello", ...$more);
+    $said = $more === [] ? null : json_decode($out, true);
+    check($exit === 2 && !str_contains($out . $err, '#0 ') && !str_contains($out . $err, 'check-plugin.php')
+        && ($more === [] ? $out === '' && substr_count(trim($err), "\n") === 0 && str_starts_with($err, 'check-plugin: ') : ($said['ok'] ?? null) === false && is_string($said['error'] ?? null)),
+        'what stops it (here PHP\'s memory) is said in one line, with 2' . ($more === [] ? '' : ', as JSON') . ": {$exit} " . substr($out . $err, 0, 300));
+}
+// The review of #195 (low 3): a file's name is said as text without the terminal's control characters.
+mkdir("{$base}-esc/esc", 0775, true);
+foreach (Plugins::starter('esc') as $file => $bytes) {
+    file_put_contents("{$base}-esc/esc/{$file}", $bytes);
+}
+file_put_contents("{$base}-esc/esc/readme\x1b]0;TITLE\x07\x1b[2K\x7f\u{85}\nnext.txt", 'x');
+file_put_contents("{$base}-esc/esc/bad\xff.txt", 'x');
+[$exit, $out] = tool("{$base}-esc/esc");
+check($exit === 0 && preg_match('/[\x00-\x09\x0b-\x1f\x7f]|\x{85}/u', $out) !== 1 && mb_check_encoding($out, 'UTF-8') && str_contains($out, 'readme\x1b]0;TITLE\x07\x1b[2K\x7f\u{0085}\x0anext.txt'),
+    'a file\'s name is said without control characters: ' . json_encode($out));
+[$exit, $out] = tool("{$base}-esc/esc", '--json');
+check($exit === 0 && is_array(json_decode($out, true)), 'and as JSON, a name not of UTF-8 too: ' . substr($out, 0, 200));
+removeTree("{$base}-esc");
 // --try: the rules tried on a submission, nothing sent nor kept.
 $submit = static function (array $submission) use ($outDir): string {
     $file = $outDir . '/submission-' . bin2hex(random_bytes(3)) . '.json';
@@ -985,6 +1105,7 @@ foreach ([['form' => 'apply'], ['form' => 'apply', 'values' => ['a', 'b']], ['fo
 [$exit, , $err] = tool("{$base}/rich", "--try={$outDir}/nothing.json");
 check($exit === 2 && str_contains($err, 'give a submission'), 'a submission that is not there');
 removeTree($outDir);
+removeTree($home);
 // The folder given as "." from inside it, or with a slash after it, is the same folder.
 $cwd = getcwd();
 chdir("{$base}/hello");
