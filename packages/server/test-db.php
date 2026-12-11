@@ -222,6 +222,38 @@ check(str_contains((string) file_get_contents(__DIR__ . '/standalone-entry.php')
 $entryText = (string) file_get_contents(__DIR__ . '/standalone-entry.php');
 $rentalText = (string) file_get_contents(dirname(__DIR__, 2) . '/tools/build-rental.php');
 check(str_contains($entryText, "require __DIR__ . '/MysqlDb.php';\nrequire __DIR__ . '/Schema.php';") && str_contains($rentalText, "'MysqlDb.php', 'Schema.php'"), 'the entry reads MysqlDb.php and its catalog, Schema.php; tools/build-rental.php puts both in a rental server\'s files');
+// A server not reached (mysql.md §3.7), through the tests' constant (the only way to MySQL while
+// Db::NOT_YET stands): nothing listens on its port. The entry ends with an error and the server's
+// error number alone (cron does so), and notes it in the data folder for the security status screen
+// (MysqlOutage); never the password, the user or the host. A PHP without pdo_mysql is refused as a
+// setting of the server's, before anything is made, noting nothing.
+$driver = in_array('mysql', PDO::getAvailableDrivers(), true);
+$probe = stream_socket_server('tcp://127.0.0.1:0');
+$closed = (int) substr((string) strrchr((string) stream_socket_get_name($probe, false), ':'), 1);
+fclose($probe);
+$unreached = ['host' => '127.0.0.1', 'port' => $closed, 'user' => 'wge_unreached_user', 'password' => 'change-me-unreached', 'prefix' => 'wgu_'] + $good;
+$unreachedData = $tmp . '-unreached';
+$prepend = $tmp . '-unreached.php';
+file_put_contents($prepend, "<?php\ndefine('WGE_TEST_DATABASE', " . var_export($unreached, true) . ");\n");
+for ($run = 1; $run <= 2; $run++) {
+    $proc = proc_open([PHP_BINARY, '-d', 'error_reporting=-1', '-d', 'auto_prepend_file=' . $prepend, __DIR__ . '/standalone-entry.php', '--rebuild'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, ['WGE_DATA' => $unreachedData] + array_diff_key(getenv(), ['WGE_DATA' => 1, 'WGE_SITE_DIR' => 1]));
+    fclose($pipes[0]);
+    $said = (string) stream_get_contents($pipes[1]) . (string) stream_get_contents($pipes[2]);
+    $code = proc_close($proc);
+    $noted = \WebGenEngine\Server\MysqlOutage::read($unreachedData);
+    $kept = is_file($unreachedData . '/' . \WebGenEngine\Server\MysqlOutage::FILE) ? (string) file_get_contents($unreachedData . '/' . \WebGenEngine\Server\MysqlOutage::FILE) : '';
+    $secret = static fn (string $text): bool => str_contains($text, 'change-me') || str_contains($text, 'wge_unreached_user') || str_contains($text, '127.0.0.1');
+    if ($driver) {
+        check($code === 1 && preg_match('/^wge: the database \(MySQL or MariaDB\) could not be reached \(error \d+\); nothing was done$/m', $said) === 1 && !$secret($said)
+            && ($noted['count'] ?? null) === $run && !$secret($kept) && !is_file($unreachedData . '/wge.sqlite'), "not reached (run {$run}): an error with the number alone, noted in the data folder, nothing else made: " . trim($said) . ' ' . trim($kept));
+    } else {
+        check($code === 1 && str_contains($said, 'this PHP has no pdo_mysql') && !$secret($said) && $noted === null && !is_dir($unreachedData), "no pdo_mysql (run {$run}): refused as the server's setting, nothing made nor noted: " . trim($said));
+    }
+}
+unlink($prepend);
+if (is_dir($unreachedData)) {
+    removeTree($unreachedData);
+}
 
 // ------------------------------------------------- part 3: the reading, as strings
 
