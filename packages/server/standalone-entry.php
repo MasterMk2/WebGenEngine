@@ -197,6 +197,7 @@ use WebGenEngine\Server\FormRules;
 use WebGenEngine\Server\Htaccess;
 use WebGenEngine\Server\Integrity;
 use WebGenEngine\Server\Mail;
+use WebGenEngine\Server\MysqlOutage;
 use WebGenEngine\Server\Notices;
 use WebGenEngine\Server\Outbox;
 use WebGenEngine\Server\Passkeys;
@@ -321,6 +322,10 @@ $databaseProblem = Db::databaseProblem($database) ?? ($database !== null && $tes
 if ($databaseProblem !== null) {
     return $refuse($databaseProblem);
 }
+// A PHP that cannot connect to one is the server's setting, not the database not reached (below).
+if ($database !== null && !in_array('mysql', \PDO::getAvailableDrivers(), true)) {
+    return $refuse('settings.php: database names MySQL or MariaDB, but this PHP has no pdo_mysql (docs/design/mysql.md)');
+}
 if (!is_dir($data)) {
     mkdir($data, 0775, true);
 }
@@ -329,13 +334,44 @@ try {
 } catch (\PDOException $e) {
     // A self-check whose database the server would not open (its limit of connections, not reached,
     // full; Updates::serverWouldNot): its copy of the data not made ready, not the version's failure
-    // (Updates::NOT_PREPARED). The server's words are not said (they name the user and the host).
-    // Anything else (the version's own making of its tables) fails it, as before.
-    if ($check !== null && Updates::serverWouldNot($e->getMessage())) {
-        fwrite(STDERR, Updates::NOT_PREPARED . "its database could not be opened\n");
-        exit(Updates::NOT_PREPARED_CODE);
+    // (Updates::NOT_PREPARED). Anything else (the version's own making of its tables) fails it, as
+    // before; on MySQL said with the error's number alone. The server's words are not said (they
+    // name the user and the host), and no outage of the site's is noted for a check's copy.
+    if ($check !== null) {
+        if (Updates::serverWouldNot($e->getMessage())) {
+            fwrite(STDERR, Updates::NOT_PREPARED . "its database could not be opened\n");
+            exit(Updates::NOT_PREPARED_CODE);
+        }
+        if ($database !== null) {
+            fwrite(STDERR, 'wge: self-check: its database refused it (error ' . MysqlOutage::code($e) . ")\n");
+            exit(1);
+        }
+        throw $e;
     }
-    throw $e;
+    if ($database === null) {
+        throw $e;
+    }
+    // MySQL or MariaDB not reached (mysql.md §3.7): noted in the data folder for the security status
+    // screen (MysqlOutage), and said with the server's error number alone, never its words (they
+    // name the user and the host). Cron ends with an error; the editor and the API answer 503.
+    $code = MysqlOutage::note($data, $e, (int) floor(microtime(true) * 1000));
+    if ($cli) {
+        fwrite(STDERR, "wge: the database (MySQL or MariaDB) could not be reached (error {$code}); nothing was done\n");
+        exit(1);
+    }
+    error_log("wge: the database (MySQL or MariaDB) could not be reached (error {$code})");
+    http_response_code(503);
+    header('Cache-Control: no-store, private');
+    header('Retry-After: 60');
+    $words = '保存先のサーバーに接続できませんでした。しばらくしてから再読み込みしてください。続くときはサーバー管理者に連絡してください（詳細: エラー ' . $code . '）。';
+    if (str_contains((string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH), '/api/')) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'reason' => 'database-unreachable', 'message' => $words], JSON_UNESCAPED_UNICODE), "\n";
+    } else {
+        header('Content-Type: text/plain; charset=utf-8');
+        echo $words, "\n";
+    }
+    return true;
 }
 $accounts = new Accounts($db);
 
@@ -555,6 +591,8 @@ $security = new Security($accounts, $cron, $backups, $integrity, [
     'data' => $data,
     // The updates' item (updates.md §8): a rental server's kit only.
     'updates' => $updates === null ? null : $updates->item(...),
+    // The database's item (mysql.md §3.7): the data on MySQL or MariaDB, never while the entry refuses it.
+    'mysql' => $database !== null,
 ], db: $db);
 // The updater's trial of this version (updates.md §5): it loaded, opened the copy of the data, and
 // writes the published pages into the check's own folder. Nothing else is done.

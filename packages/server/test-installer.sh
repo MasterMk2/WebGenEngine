@@ -30,8 +30,10 @@ image=${WGE_APACHE_IMAGE:-php:8.3-apache}
 case "${1:-}" in
   --here) ;;
   --old-php)
-    # PHP 7.0 reads the installer, and answers only that PHP must be switched (§4).
+    # PHP 7.0 reads the installer, and answers only that PHP must be switched (§4). The server
+    # diagnosis is written for PHP 7.0 too (its check of MySQL among it): read here as well.
     php -l tools/installer.php >/dev/null
+    php -l tools/diagnose.php >/dev/null
     php -S 127.0.0.1:8099 tools/installer.php >/dev/null 2>&1 &
     server=$!
     sleep 1
