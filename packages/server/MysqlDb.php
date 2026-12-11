@@ -764,11 +764,15 @@ final class MysqlDb extends PDO
         return $statement;
     }
 
-    /** A write transaction: the lock first, before anything is read (§2.5). A second one is refused. */
+    /**
+     * A write transaction: the lock first, before anything is read (§2.5). A second one is refused,
+     * in SQLite's words: the code takes them to mean that it runs inside its caller's transaction
+     * (Api::inOneWrite, Taxonomy::locked), and the open one goes on.
+     */
     public function beginTransaction(): bool
     {
         if (parent::inTransaction()) {
-            throw new \PDOException('a transaction is open already: MySQL would commit it at a second one (docs/design/mysql.md §2.5)');
+            throw new \PDOException('cannot start a transaction within a transaction (as SQLite says; MySQL would commit the one open, docs/design/mysql.md §2.5)');
         }
         parent::beginTransaction();
         try {

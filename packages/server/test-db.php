@@ -642,8 +642,16 @@ if (!is_string($given) || $given === '') {
     $ms = (int) ((microtime(true) - $started) * 1000);
     check($waited !== null && str_contains($waited, '1205') && $ms >= 800, "a write outside a transaction waits for the lock another holds, then gives up ({$ms} ms): " . ($waited ?? 'it did not wait'));
     check((int) $other->query("SELECT COUNT(*) FROM t_keys WHERE k = 'a'")->fetchColumn() === 1, 'reading does not wait');
-    check(str_contains((string) thrown(static fn () => $db->exec('BEGIN IMMEDIATE')), 'open already'), 'a second transaction on one connection is refused (MySQL would commit the first)');
+    // Refused in SQLite's words, which the code reads as "inside the caller's transaction"
+    // (Api::inOneWrite, Taxonomy::locked); the open one goes on.
+    $db->exec("INSERT INTO t_keys (k, v) VALUES ('before', 'before')");
+    check(str_contains((string) thrown(static fn () => $db->exec('BEGIN IMMEDIATE')), 'within a transaction') && $db->inTransaction(), 'a second transaction on one connection is refused, as SQLite refuses it (MySQL would commit the first), the first still open');
     $db->exec('COMMIT');
+    check((int) $db->query("SELECT COUNT(*) FROM t_keys WHERE k = 'before'")->fetchColumn() === 1, 'its write committed with it');
+    $lite = Db::connect('sqlite::memory:');
+    $lite->exec('BEGIN IMMEDIATE');
+    check(str_contains((string) thrown(static fn () => $lite->exec('BEGIN IMMEDIATE')), 'within a transaction'), 'SQLite\'s own words, the same');
+    $lite = null;
     check($other->exec("INSERT INTO t_keys (k, v) VALUES ('w', 'w')") === 1, 'after the commit, the write goes through');
 
     // A table of the catalog made by the code inside a transaction that has read pages (its snapshot

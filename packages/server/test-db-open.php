@@ -94,12 +94,30 @@ final class TestDb
     /**
      * The prefixes dropped and the line told at the end of a run on MySQL (a shutdown function). The
      * test's connections may still be open then, one in a transaction if the test stopped inside one:
-     * a table it holds is left, after a few seconds' wait (admin()), and the line is told all the same.
+     * that one is rolled back first (its lock let go), and told; a table still held is left, after a
+     * few seconds' wait (admin()), and the line is told all the same.
      */
     public static function end(): void
     {
         $dropped = 0;
         $left = [];
+        $open = 0;
+        foreach (self::$users as $users) {
+            foreach ($users as $user) {
+                $db = $user->get();
+                try {
+                    if ($db instanceof PDO && $db->inTransaction()) {
+                        $db->rollBack();
+                        $open++;
+                    }
+                } catch (\Throwable $e) {
+                    $left[] = 'a transaction not rolled back: ' . $e->getMessage();
+                }
+            }
+        }
+        if ($open > 0) {
+            echo "  mysql: transactions the test left open, rolled back: {$open}\n";
+        }
         try {
             $admin = self::admin();
             $admin->exec('SET FOREIGN_KEY_CHECKS = 0');
